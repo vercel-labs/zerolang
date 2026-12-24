@@ -50,6 +50,14 @@ import {
 } from "../foreign/elf-symbols.ts";
 import { resolveForeignAbiContext, type ForeignSignatureId } from "../foreign/abi.ts";
 import type { ElfSymbolProvenance } from "../foreign/subject.ts";
+import { parseHexInput } from "../verify/parse-hex.ts";
+import {
+  hexToBytes,
+  leafResultMatchesExpected,
+  parseExpectedLeafInt,
+  parseSuite,
+  type ExpectedLeafInt,
+} from "./runner.ts";
 import { CoverageAccumulator, writeCovRawToDir } from "../coverage/collect.ts";
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 import { loadProject, testsDigest } from "../project/project.ts";
@@ -219,9 +227,21 @@ function debugFlag(flag: string, value: string, slots: DebugSlots): Failure | nu
   return null;
 }
 
+export const MAX_BATCH_LEAF_CASES = 64;
+const MAX_LEAF_TEXT_FILE_BYTES = 256 * 1024;
+
+export type LeafCaseSpec = {
+  name: string;
+  stdinHex: string;
+  stdin: Uint8Array;
+  expected: ExpectedLeafInt | null;
+  expectedText: string | null;
+};
+
 export type Options = {
   code: Uint8Array | null;
   stdin: Uint8Array;
+  cases: LeafCaseSpec[];
   limits: GuestLimits;
   maxSteps: number;
   predict: PredictedStep[] | null;
@@ -474,21 +494,58 @@ function readText(path: string): string | null {
   return bytes === null ? null : new TextDecoder("utf-8").decode(bytes);
 }
 
+function hexNibble(code: number): number {
+  if (code >= 48 && code <= 57) return code - 48;
+  if (code >= 65 && code <= 70) return code - 55;
+  if (code >= 97 && code <= 102) return code - 87;
+  return -1;
+}
+
 function hexBytes(text: string): Uint8Array | null {
-  if (text.length % 2 !== 0) return null;
-  const out: Uint8Array = new Uint8Array(text.length / 2);
+  const cleaned: string = text.replace(/[\t\n\r ]+/g, "");
+  if (cleaned.length % 2 !== 0) return null;
+  const out: Uint8Array = new Uint8Array(cleaned.length / 2);
   for (let i = 0; i < out.length; i++) {
-    const byte: number = parseInt(text.slice(i * 2, i * 2 + 2), 16);
-    if (Number.isNaN(byte)) return null;
-    out[i] = byte;
+    const hi: number = hexNibble(cleaned.charCodeAt(i * 2));
+    const lo: number = hexNibble(cleaned.charCodeAt(i * 2 + 1));
+    if (hi < 0 || lo < 0) return null;
+    out[i] = (hi << 4) | lo;
   }
   return out;
+}
+
+function parseCaseSpec(spec: string, idx: number): { ok: true; item: LeafCaseSpec } | { ok: false; detail: string } {
+  const eq = spec.indexOf("=");
+  const hexPart = (eq >= 0 ? spec.slice(0, eq) : spec).trim();
+  const expPart = eq >= 0 ? spec.slice(eq + 1).trim() : null;
+  const stdin = hexBytes(hexPart);
+  if (stdin === null) {
+    return { ok: false, detail: "--case " + spec + " has invalid stdin hex" };
+  }
+  let expected: ExpectedLeafInt | null = null;
+  if (expPart !== null) {
+    expected = parseExpectedLeafInt(expPart);
+    if (expected === null) {
+      return { ok: false, detail: "--case " + spec + " expected value must be a 64-bit signed or unsigned decimal integer" };
+    }
+  }
+  return {
+    ok: true,
+    item: {
+      name: "case_" + String(idx),
+      stdinHex: hexPart,
+      stdin,
+      expected,
+      expectedText: expPart,
+    },
+  };
 }
 
 export function parseArgs(args: readonly string[]): OptionsReply {
   const options: Options = {
     code: null,
     stdin: new Uint8Array(0),
+    cases: [],
     limits: {
       timeoutMs: DEFAULT_LIMITS.timeoutMs,
       cpuMs: DEFAULT_LIMITS.cpuMs,
@@ -521,6 +578,10 @@ export function parseArgs(args: readonly string[]): OptionsReply {
   let callerStackBytesGiven = false;
   let u64Arg: ForeignU64Arg | undefined = undefined;
   let codeFlagGiven = false;
+  let hexFilePath: string | null = null;
+  let hexFileWordOrder: "bytes" | "le32" = "bytes";
+  let stdinFlagGiven = false;
+  let casesFilePath: string | null = null;
   for (let i = 1; i < args.length; i++) {
     const flag: string = args[i] as string;
     if (flag === "--json") continue;
@@ -547,15 +608,45 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     const value: string | undefined = args[i + 1];
     if (value === undefined) return { options: null, error: "usage", detail: flag + " needs a value" };
     if (flag === "--code") {
+      if (codeFlagGiven) return { options: null, error: "usage", detail: "pass only one of --code, --code-hex, or --file" };
       const bytes: Uint8Array | null = readBytes(value);
       if (bytes === null) return { options: null, error: "code-unreadable", detail: value };
       options.code = bytes;
       codeFlagGiven = true;
     } else if (flag === "--code-hex") {
+      if (codeFlagGiven) return { options: null, error: "usage", detail: "pass only one of --code, --code-hex, or --file" };
       const bytes: Uint8Array | null = hexBytes(value);
       if (bytes === null) return { options: null, error: "code-unreadable", detail: "--code-hex is not hex" };
       options.code = bytes;
       codeFlagGiven = true;
+    } else if (flag === "--file") {
+      if (codeFlagGiven) return { options: null, error: "usage", detail: "pass only one of --code, --code-hex, or --file" };
+      const read = readWasmTextFileBounded(value, MAX_LEAF_TEXT_FILE_BYTES);
+      if (read.ok === false) {
+        return {
+          options: null,
+          error: "code-unreadable",
+          detail: read.kind === "too-large" ? value + " exceeds size cap" : read.detail,
+        };
+      }
+      const parsedHex = parseHexInput(read.text);
+      if (parsedHex.ok === false) {
+        return { options: null, error: "usage", detail: "invalid hex in " + value + ": " + parsedHex.error.message };
+      }
+      options.code = Uint8Array.from(parsedHex.bytes);
+      hexFilePath = value;
+      hexFileWordOrder = parsedHex.wordOrder;
+      codeFlagGiven = true;
+    } else if (flag === "--case") {
+      if (options.cases.length >= MAX_BATCH_LEAF_CASES) {
+        return { options: null, error: "usage", detail: "at most " + String(MAX_BATCH_LEAF_CASES) + " --case entries are allowed" };
+      }
+      const parsedCase = parseCaseSpec(value, options.cases.length + 1);
+      if (parsedCase.ok === false) return { options: null, error: "usage", detail: parsedCase.detail };
+      options.cases.push(parsedCase.item);
+    } else if (flag === "--cases") {
+      if (casesFilePath !== null) return { options: null, error: "usage", detail: "pass --cases at most once" };
+      casesFilePath = value;
     } else if (flag === "--elf") {
       elfPath = value;
     } else if (flag === "--symbol") {
@@ -587,10 +678,12 @@ export function parseArgs(args: readonly string[]): OptionsReply {
       const bytes: Uint8Array | null = readBytes(value);
       if (bytes === null) return { options: null, error: "stdin-unreadable", detail: value };
       options.stdin = bytes;
+      stdinFlagGiven = true;
     } else if (flag === "--stdin-hex") {
       const bytes: Uint8Array | null = hexBytes(value);
       if (bytes === null) return { options: null, error: "stdin-unreadable", detail: "--stdin-hex is not hex" };
       options.stdin = bytes;
+      stdinFlagGiven = true;
     } else if (flag === "--timeout-ms") {
       options.limits.timeoutMs = Number(value);
     } else if (flag === "--cpu-ms") {
@@ -718,6 +811,60 @@ export function parseArgs(args: readonly string[]): OptionsReply {
       detail: "--abi, --signature, --caller-stack-bytes, and --u64-arg require --elf <path> --symbol <name>",
     };
   }
+  if (hexFilePath !== null) {
+    if (hexFileWordOrder === "le32" && options.targetArch !== AARCH64_ARCH.id) {
+      return { options: null, error: "usage", detail: "word-order: le32 requires --target linux-aarch64" };
+    }
+    if (options.sourcePath === null) {
+      options.sourcePath = hexFilePath;
+    }
+  }
+  if (casesFilePath !== null) {
+    const read = readWasmTextFileBounded(casesFilePath, MAX_LEAF_TEXT_FILE_BYTES);
+    if (read.ok === false) {
+      return {
+        options: null,
+        error: "usage",
+        detail: read.kind === "too-large" ? casesFilePath + " exceeds size cap" : read.detail,
+      };
+    }
+    const suiteReply = parseSuite(read.text);
+    if (suiteReply.suite === null) return { options: null, error: "usage", detail: "invalid --cases file: " + suiteReply.detail };
+    if (suiteReply.suite.cases.length === 0) {
+      return { options: null, error: "usage", detail: "--cases file must contain at least one case" };
+    }
+    if (options.cases.length + suiteReply.suite.cases.length > MAX_BATCH_LEAF_CASES) {
+      return { options: null, error: "usage", detail: "at most " + String(MAX_BATCH_LEAF_CASES) + " total cases are allowed" };
+    }
+    for (const tc of suiteReply.suite.cases) {
+      const stdinArr = hexToBytes(tc.stdin_hex);
+      if (stdinArr === null) {
+        return { options: null, error: "usage", detail: "case " + tc.name + " has invalid stdin_hex" };
+      }
+      const exp = parseExpectedLeafInt(tc.stdout);
+      if (exp === null) {
+        return { options: null, error: "usage", detail: "case " + tc.name + " stdout must be a 64-bit decimal integer" };
+      }
+      options.cases.push({
+        name: tc.name,
+        stdinHex: tc.stdin_hex,
+        stdin: Uint8Array.from(stdinArr),
+        expected: exp,
+        expectedText: tc.stdout.trim(),
+      });
+    }
+  }
+  if (options.cases.length > 0) {
+    if (stdinFlagGiven) {
+      return { options: null, error: "usage", detail: "--case/--cases cannot be combined with --stdin or --stdin-hex" };
+    }
+    if (options.foreign !== null) {
+      return { options: null, error: "usage", detail: "--case/--cases cannot be combined with --elf --symbol" };
+    }
+    if (options.breakOffsets.length > 0 || options.watchpoints.length > 0 || options.predict !== null) {
+      return { options: null, error: "usage", detail: "--case/--cases cannot be combined with --break-offset, --watch-addr, or --predict" };
+    }
+  }
   if (options.compact && (options.breakOffsets.length > 0 || options.watchpoints.length > 0 || options.predict !== null)) {
     return {
       options: null,
@@ -833,6 +980,119 @@ function emit(
   process.stdout.write(JSON.stringify(out) + "\n");
 }
 
+function runLeafBatch(options: Options, code: Uint8Array): number {
+  const results: {
+    name: string;
+    stdin_hex: string;
+    ok: boolean;
+    outcome: string;
+    result: string;
+    resultDec: string;
+    expected: string | null;
+    exit: number;
+    faultClass: FaultClass | null;
+  }[] = [];
+  let passed = 0;
+  let allHaveExpected = true;
+  let verified = false;
+  for (let i = 0; i < options.cases.length; i++) {
+    const c = options.cases[i] as LeafCaseSpec;
+    if (c.expected === null) allHaveExpected = false;
+    const reply = runGuest({
+      code,
+      stdin: c.stdin,
+      limits: options.limits,
+      trace: false,
+      maxSteps: options.maxSteps,
+      unverified: options.unverified,
+      requireNamespaces: options.requireNamespaces,
+      breakOffsets: [],
+      watchpoints: [],
+      targetArch: options.targetArch === "" ? undefined : options.targetArch,
+      profileId: options.profileId === "" ? undefined : options.profileId,
+      maxVirtualBytes: options.maxVirtualBytes > 0 ? options.maxVirtualBytes : undefined,
+      allowAdvisoryRss: options.allowAdvisoryRss ? true : undefined,
+      cgroupRoot: options.cgroupRoot !== "" ? options.cgroupRoot : undefined,
+    });
+    if (reply.error === "unverified") {
+      const verdict = reply.verification;
+      const vCode = verdict === null ? "unverified" : verdict.code;
+      const message = verdict === null ? reply.detail : verdict.message;
+      process.stdout.write(JSON.stringify({ ok: false, error: "unverified", code: vCode, message }) + "\n");
+      return EXIT_FAIL;
+    }
+    if (reply.error !== "") return printError(reply.error, reply.detail, EXIT_USAGE);
+    verified = reply.verified;
+    const run = reply.run;
+    const triage = triageRun(run);
+    const matched =
+      c.expected === null
+        ? run.ok
+        : run.ok && leafResultMatchesExpected(run.outcome, run.result, run.resultDec, c.expected);
+    if (matched) passed += 1;
+    results.push({
+      name: c.name,
+      stdin_hex: c.stdinHex,
+      ok: matched,
+      outcome: run.outcome,
+      result: run.result,
+      resultDec: run.resultDec,
+      expected: c.expectedText,
+      exit: run.exit,
+      faultClass: triage.faultClass,
+    });
+  }
+  const allOk = passed === results.length;
+  if (options.compact) {
+    if (allOk) {
+      if (allHaveExpected) {
+        process.stdout.write(
+          JSON.stringify({ ok: true, verified, cases: results.length, passed }) + "\n",
+        );
+      } else {
+        const compactResults: { name: string; stdin_hex: string; result: string; resultDec: string }[] = [];
+        for (const r of results) {
+          compactResults.push({ name: r.name, stdin_hex: r.stdin_hex, result: r.result, resultDec: r.resultDec });
+        }
+        process.stdout.write(
+          JSON.stringify({ ok: true, verified, cases: results.length, passed, results: compactResults }) + "\n",
+        );
+      }
+      return EXIT_OK;
+    }
+    const failed: {
+      name: string;
+      stdin_hex: string;
+      expected: string | null;
+      outcome: string;
+      result: string;
+      resultDec: string;
+      faultClass: FaultClass | null;
+    }[] = [];
+    for (const r of results) {
+      if (!r.ok && failed.length < 10) {
+        failed.push({
+          name: r.name,
+          stdin_hex: r.stdin_hex,
+          expected: r.expected,
+          outcome: r.outcome,
+          result: r.result,
+          resultDec: r.resultDec,
+          faultClass: r.faultClass,
+        });
+      }
+    }
+    process.stdout.write(
+      JSON.stringify({ ok: false, verified, cases: results.length, passed, failed }) + "\n",
+    );
+    return EXIT_FAIL;
+  }
+  process.stdout.write(
+    JSON.stringify({ ok: allOk, verified, cases: results.length, passed, failed: results.length - passed, results }) + "\n",
+  );
+  return allOk ? EXIT_OK : EXIT_FAIL;
+}
+
 function runLeaf(args: readonly string[], trace: boolean): number {
   const parsed: OptionsReply = parseArgs(args);
   if (parsed.options === null) return printError(parsed.error, parsed.detail, EXIT_USAGE);
@@ -840,7 +1100,13 @@ function runLeaf(args: readonly string[], trace: boolean): number {
   if (trace && options.compact) {
     return printError("usage", "--compact is not supported on trace-leaf", EXIT_USAGE);
   }
+  if (trace && options.cases.length > 0) {
+    return printError("usage", "--case/--cases is not supported on trace-leaf", EXIT_USAGE);
+  }
   const code: Uint8Array = options.code as Uint8Array;
+  if (options.cases.length > 0) {
+    return runLeafBatch(options, code);
+  }
   const reply = runGuest({
     code,
     stdin: options.stdin,

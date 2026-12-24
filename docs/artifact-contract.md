@@ -1314,6 +1314,18 @@ refused as `cov-empty-target`.
     `{ ok, code, message, file[, scope], problem_count, problems }` (up to 10 problems) on failure.
   - `lint-offsets --compact` emits `{ ok, code, file[, scope], problems: [] }` on pass, and
     `{ ok, code, message, file[, scope], problem_count, problems }` (up to 10 problems) on failure.
+  - `run-leaf` also accepts `--file <leaf.hex>` (parsing `.hex` source including offsets,
+    comments, and AArch64 `; word-order: le32`, and defaulting `--source` to `<leaf.hex>`) and
+    batch cases via repeatable `--case <stdin_hex>[=<expected_int>]` or `--cases <json-file>`
+    (up to 64 cases; 64-bit signed/unsigned decimal expected values). With `--compact`, batch
+    runs emit `{ ok: true, verified, cases, passed }` when all cases have passing expectations
+    (or include `results` when expectations are omitted), and `{ ok: false, verified, cases, passed, failed }`
+    (up to 10 failures) on failure/mismatch. Combining `--case`/`--cases` with `--stdin`,
+    `--stdin-hex`, `--elf`, `--break-offset`, `--watch-addr`, `--predict`, or `trace-leaf` exits 2.
+  - `catalog search --compact` emits `{ ok, matched, matches: [{ id, target, profile, bytes, summary }] }`;
+    `catalog show --compact` emits `{ ok, id, target, profile, bytes, summary, params, returns, clobbers[, hex][, wrote] }`.
+  - `observe --compact` emits `{ ok, revision, range_id, file_offset, capacity, used_length, instructions, bytes_hex }`
+    (omitting the decoded instruction table). Combining `observe --compact` with `--flow` exits 2.
   - When `--scope` and `--compact` are combined on `verify-leaf`, `lint`, or `lint-offsets`, the
     full check still runs and the compact summary includes `scope` (the scope spec string).
   - `new --compact` and `create --compact` emit `{ ok, dir, target, abi, revision, ranges, range_id, used_length, cases }` (where `cases` is the count).

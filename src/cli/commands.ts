@@ -1631,6 +1631,22 @@ function observeCommand(args: Args): number {
     receipt_digest: revision.sealed.seal.digest,
     instructions,
   };
+  if (hasFlag(args, "compact") && hasFlag(args, "flow")) {
+    return usageError("--compact cannot be combined with --flow");
+  }
+  if (hasFlag(args, "compact")) {
+    emit(JSON.stringify({
+      ok: true,
+      revision: current,
+      range_id: range.range_id,
+      file_offset: range.file_offset,
+      capacity: range.capacity,
+      used_length: range.used_length,
+      instructions: instructions.length,
+      bytes_hex: toHex(bytes),
+    }));
+    return EXIT_OK;
+  }
   /* The state before every instruction is a large answer for a large range, so it is
    * reported when it is asked for. The boundaries above are always reported. */
   if (hasFlag(args, "flow")) {
