@@ -181,13 +181,16 @@ jobs:
         run: pnpm run lockstep:wasm
 
   prove:
-    name: Verify (Z3 5.4.1 + Bitwuzla 0.11.1 live proofs, ${{ matrix.runtime }})
+    name: Verify (Z3 5.4.1 + Bitwuzla 0.11.1 live proofs, ${{ matrix.runtime }}, shard ${{ matrix.shard }} of 3)
     runs-on: ubuntu-latest
+    # Three shards of the same suite, each on its own runner: the whole run outgrew a single
+    # twenty-five minute job, and the budget stays where it is.
     timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
         runtime: [node, strict]
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
 
@@ -242,14 +245,16 @@ jobs:
         if: matrix.runtime == 'strict'
         run: pnpm run build
 
-      - name: Run live Z3 + Bitwuzla proofs on ${{ matrix.runtime }} (fails if solvers missing)
+      - name: Run live Z3 + Bitwuzla proofs on ${{ matrix.runtime }}, shard ${{ matrix.shard }} (fails if solvers missing)
         env:
           ZERO_REQUIRE_Z3: "1"
           ZERO_REQUIRE_BITWUZLA: "1"
+          PROVE_SHARD: ${{ matrix.shard }}
+          PROVE_SHARDS: "3"
         run: pnpm run test:prove:${{ matrix.runtime }}
 
       - name: Run deterministic 5-cold-run proof stability regression gate
-        if: matrix.runtime == 'node'
+        if: matrix.runtime == 'node' && matrix.shard == 1
         run: pnpm run test:prove:stability
 
   arm64-model-vs-cpu:
