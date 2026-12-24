@@ -1,0 +1,311 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "kind": 0
+      }
+    },
+    {
+      "name": "lbrace",
+      "buffers": {
+        "buf": "7b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "kind": 1
+      }
+    },
+    {
+      "name": "rbrace",
+      "buffers": {
+        "buf": "7d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "kind": 2
+      }
+    },
+    {
+      "name": "lbrack",
+      "buffers": {
+        "buf": "5b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "kind": 3
+      }
+    },
+    {
+      "name": "rbrack",
+      "buffers": {
+        "buf": "5d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "kind": 4
+      }
+    },
+    {
+      "name": "quote",
+      "buffers": {
+        "buf": "22686922"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "kind": 5
+      }
+    },
+    {
+      "name": "minus",
+      "buffers": {
+        "buf": "2d31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "kind": 6
+      }
+    },
+    {
+      "name": "digit_zero",
+      "buffers": {
+        "buf": "30"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "kind": 6
+      }
+    },
+    {
+      "name": "digit_nine",
+      "buffers": {
+        "buf": "39"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "kind": 6
+      }
+    },
+    {
+      "name": "true_start",
+      "buffers": {
+        "buf": "74727565"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "kind": 7
+      }
+    },
+    {
+      "name": "false_start",
+      "buffers": {
+        "buf": "66616c7365"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "kind": 8
+      }
+    },
+    {
+      "name": "null_start",
+      "buffers": {
+        "buf": "6e756c6c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "kind": 9
+      }
+    },
+    {
+      "name": "colon",
+      "buffers": {
+        "buf": "3a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "kind": 10
+      }
+    },
+    {
+      "name": "comma",
+      "buffers": {
+        "buf": "2c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "kind": 11
+      }
+    },
+    {
+      "name": "space_invalid",
+      "buffers": {
+        "buf": "207b"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "kind": -1
+      }
+    },
+    {
+      "name": "plus_invalid",
+      "buffers": {
+        "buf": "2b31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "kind": -1
+      }
+    },
+    {
+      "name": "slash_invalid",
+      "buffers": {
+        "buf": "2f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "kind": -1
+      }
+    },
+    {
+      "name": "alpha_invalid",
+      "buffers": {
+        "buf": "78"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1
+      },
+      "returns": {
+        "kind": -1
+      }
+    }
+  ]
+}

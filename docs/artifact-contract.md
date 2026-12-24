@@ -1027,10 +1027,12 @@ catalog/<group>/<name>@<version>/
 - A placed bundle is never rewritten in place. A replacement that changes a range's length
   is the author's bytes to supply, and `offset propose` reports the displacements that have
   to move with it.
-- A bundle enters a program only through `zero catalog place --project <dir> --bundle <dir>
-  --range <id>`. The command validates and statically verifies the bundle, decodes
-  `x86_64/code.hex` verbatim into the range, pads the rest of the capacity with `0xCC`, sets the
-  range's `used_length` to the bundle's `code_bytes`, and publishes a revision whose range
+- A bundle enters a program only through `zero catalog place --project <dir> (--bundle <dir> |
+  --id <domain/name[@ver]>) --range <id>`. The command validates and statically verifies the
+  bundle, decodes its sealed hex source verbatim into the range, pads the rest of the capacity with
+  `0xCC`, sets the range's `used_length` to the bundle's `code_bytes`, returns the placed range
+  offset and compact callee ABI (`offset`, `summary`, `params`, `returns`, `clobbers`), and
+  publishes a revision whose range
   table and receipt record the bundle's `id`, `version`, and `bundle_digest`. `project.json`
   then carries one `catalog_ranges` record for that range, which is the list `verify-elf`
   reads. The range is in both the range table, which records the pin, and `catalog_ranges`,
@@ -1336,7 +1338,7 @@ refused as `cov-empty-target`.
   - `receipt --compact` emits `{ ok, code, revision, receipt_digest, ranges, cases }`.
   - `fmt --compact` emits `{ ok, code, file, changed, check }` on pass (`{ ok: false, code, message, file, ... }` on refusal);
     `pack --compact` emits `{ ok, code, file, out, bytes, executable }`;
-    `catalog place --compact` emits `{ ok, revision, range, bundle, used_length, capacity }`;
+    `catalog place --compact` emits `{ ok, revision, range, offset, bundle, used_length, capacity, summary, params, returns, clobbers }`;
     `offset propose --compact` (or `--json` under compact mode) emits `{ ok, at, delta, relocated, proposed_hex, suggested_commands }`
     (or `{ ok, delta, shifted, diff }` for WebAssembly);
     `audit --compact` emits `{ ok, code, project, total_exceptions, max_exceptions, unsafe_bytes, total_code_bytes, problems }`
