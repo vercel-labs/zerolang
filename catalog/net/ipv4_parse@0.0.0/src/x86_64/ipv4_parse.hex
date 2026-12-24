@@ -1,0 +1,57 @@
+0000: 31 d2                 ; xor edx, edx
+0002: 45 31 c0              ; xor r8d, r8d
+0005: 45 31 c9              ; xor r9d, r9d
+0008: 45 31 d2              ; xor r10d, r10d
+000b: 45 31 db              ; xor r11d, r11d
+000e: 48 39 f2              ; loop: cmp rdx, rsi
+0011: 0f 83 7b 00 00 00     ; jae eof
+0017: 41 83 f8 03           ; cmp r8d, 3
+001b: 74 6d                 ; je next
+001d: 0f b6 0c 17           ; movzx ecx, byte [rdi+rdx]
+0021: 45 85 c0              ; test r8d, r8d
+0024: 75 21                 ; jne st_12
+0026: 83 f9 30              ; cmp ecx, 0x30
+0029: 75 08                 ; jne st0_nz
+002b: 41 b8 01 00 00 00     ; mov r8d, 1
+0031: eb 57                 ; jmp next
+0033: 8d 41 cf              ; st0_nz: lea eax, [rcx-0x31]
+0036: 83 f8 08              ; cmp eax, 8
+0039: 77 49                 ; ja set_err
+003b: 44 8d 50 01           ; lea r10d, [rax+1]
+003f: 41 b8 02 00 00 00     ; mov r8d, 2
+0045: eb 43                 ; jmp next
+0047: 83 f9 2e              ; st_12: cmp ecx, 0x2e
+004a: 75 18                 ; jne st_digit
+004c: 41 83 f9 03           ; cmp r9d, 3
+0050: 73 32                 ; jae set_err
+0052: 41 c1 e3 08           ; shl r11d, 8
+0056: 45 09 d3              ; or r11d, r10d
+0059: 45 31 d2              ; xor r10d, r10d
+005c: 41 ff c1              ; inc r9d
+005f: 45 31 c0              ; xor r8d, r8d
+0062: eb 26                 ; jmp next
+0064: 41 83 f8 02           ; st_digit: cmp r8d, 2
+0068: 75 1a                 ; jne set_err
+006a: 8d 41 d0              ; lea eax, [rcx-0x30]
+006d: 83 f8 09              ; cmp eax, 9
+0070: 77 12                 ; ja set_err
+0072: 45 6b d2 0a           ; imul r10d, r10d, 10
+0076: 41 01 c2              ; add r10d, eax
+0079: 41 81 fa ff 00 00 00  ; cmp r10d, 255
+0080: 77 02                 ; ja set_err
+0082: eb 06                 ; jmp next
+0084: 41 b8 03 00 00 00     ; set_err: mov r8d, 3
+008a: 48 ff c2              ; next: inc rdx
+008d: e9 7c ff ff ff        ; jmp loop
+0092: 41 83 f9 03           ; eof: cmp r9d, 3
+0096: 75 17                 ; jne ret_err
+0098: 41 83 f8 01           ; cmp r8d, 1
+009c: 74 06                 ; je ok
+009e: 41 83 f8 02           ; cmp r8d, 2
+00a2: 75 0b                 ; jne ret_err
+00a4: 41 c1 e3 08           ; ok: shl r11d, 8
+00a8: 45 09 d3              ; or r11d, r10d
+00ab: 44 89 d8              ; mov eax, r11d
+00ae: c3                    ; ret
+00af: 48 c7 c0 ff ff ff ff  ; ret_err: mov rax, -1
+00b6: c3                    ; ret

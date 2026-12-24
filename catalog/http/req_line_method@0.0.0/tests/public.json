@@ -1,0 +1,243 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "method_code": 0
+      }
+    },
+    {
+      "name": "get_no_space",
+      "buffers": {
+        "buf": "474554"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "method_code": 0
+      }
+    },
+    {
+      "name": "get_ok",
+      "buffers": {
+        "buf": "474554202f20485454502f312e310d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 16
+        },
+        "len": 16
+      },
+      "returns": {
+        "method_code": 1
+      }
+    },
+    {
+      "name": "post_ok",
+      "buffers": {
+        "buf": "504f5354202f61706920485454502f312e31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "method_code": 2
+      }
+    },
+    {
+      "name": "put_ok",
+      "buffers": {
+        "buf": "505554202f6974656d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "method_code": 3
+      }
+    },
+    {
+      "name": "delete_ok",
+      "buffers": {
+        "buf": "44454c455445202f6974656d2f3120"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 15
+        },
+        "len": 15
+      },
+      "returns": {
+        "method_code": 4
+      }
+    },
+    {
+      "name": "head_ok",
+      "buffers": {
+        "buf": "48454144202f6865616c7468"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 12
+        },
+        "len": 12
+      },
+      "returns": {
+        "method_code": 5
+      }
+    },
+    {
+      "name": "patch_ok",
+      "buffers": {
+        "buf": "5041544348202f75"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "method_code": 6
+      }
+    },
+    {
+      "name": "options_ok",
+      "buffers": {
+        "buf": "4f5054494f4e53202a20485454502f312e31"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 18
+        },
+        "len": 18
+      },
+      "returns": {
+        "method_code": 7
+      }
+    },
+    {
+      "name": "lowercase_get_bad",
+      "buffers": {
+        "buf": "676574202f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "method_code": 0
+      }
+    },
+    {
+      "name": "post_tab_bad",
+      "buffers": {
+        "buf": "504f5354092f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "method_code": 0
+      }
+    },
+    {
+      "name": "options_short",
+      "buffers": {
+        "buf": "4f5054494f4e53"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "method_code": 0
+      }
+    },
+    {
+      "name": "delete_typo",
+      "buffers": {
+        "buf": "44454c45544558202f"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "method_code": 0
+      }
+    },
+    {
+      "name": "connect_unlisted",
+      "buffers": {
+        "buf": "434f4e4e45435420613a343433"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 13
+        },
+        "len": 13
+      },
+      "returns": {
+        "method_code": 0
+      }
+    }
+  ]
+}
