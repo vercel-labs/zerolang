@@ -349,4 +349,21 @@ test("AX scorer rejects host_unavailable records, negative/zero-token green metr
   const failTokV = scoreAxGateRecords(failedTokSet, { controlArm: "before", treatmentArm: "after" });
   assert.equal(failTokV.ok, false);
   assert.ok(failTokV.failures.some((f) => f.code === "ax-regression-tokens" && f.message.includes("all-attempts")));
+
+  // Wall-time regression confined strictly to failed pairs must fail closed when compareWall=true.
+  const failedWallSet = makePairedSet();
+  for (let i = 0; i < failedWallSet.length; i++) {
+    const r = failedWallSet[i]!;
+    if (r.task_id === "G1-A01" && r.replicate === 1) {
+      failedWallSet[i] =
+        r.arm === "before"
+          ? { ...r, status: "failed", wall_ms: 5_000 }
+          : { ...r, status: "failed", wall_ms: 120_000 };
+    }
+  }
+  const failWallOff = scoreAxGateRecords(failedWallSet, { controlArm: "before", treatmentArm: "after", compareWall: false });
+  assert.equal(failWallOff.ok, true);
+  const failWallOn = scoreAxGateRecords(failedWallSet, { controlArm: "before", treatmentArm: "after", compareWall: true });
+  assert.equal(failWallOn.ok, false);
+  assert.ok(failWallOn.failures.some((f) => f.code === "ax-regression-wall" && f.message.includes("all-attempts")));
 });

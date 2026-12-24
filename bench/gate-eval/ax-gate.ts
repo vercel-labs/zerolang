@@ -522,21 +522,25 @@ export function scoreAxGateRecords(
       checkAxisNonInferiority(cmp.wall_time, margin, "ax-regression-wall", "wall time", model, failures);
     }
 
-    // All-attempts (failure-inclusive) spend and token checks: never allow regressions
+    // All-attempts (failure-inclusive) spend, token, and wall checks: never allow regressions
     // confined to failed/cap_hit runs to slip past green-pair bootstrap estimates.
     let ctrlAllCost = 0;
     let treatAllCost = 0;
     let ctrlAllTokens = 0;
     let treatAllTokens = 0;
+    let ctrlAllWall = 0;
+    let treatAllWall = 0;
     for (let i = 0; i < ctrl.length; i++) {
       const r = ctrl[i]!;
       ctrlAllCost += r.cost_usd;
       ctrlAllTokens += r.input_tokens + r.output_tokens;
+      ctrlAllWall += r.wall_ms;
     }
     for (let i = 0; i < treat.length; i++) {
       const r = treat[i]!;
       treatAllCost += r.cost_usd;
       treatAllTokens += r.input_tokens + r.output_tokens;
+      treatAllWall += r.wall_ms;
     }
     if (
       (ctrlAllCost === 0 && treatAllCost > 0) ||
@@ -558,6 +562,18 @@ export function scoreAxGateRecords(
         code: "ax-regression-tokens",
         model,
         message: `all-attempts total tokens regressed past ${margin.toFixed(2)}× margin (${mult.toFixed(2)}× more tokens: control=${String(ctrlAllTokens)}, treatment=${String(treatAllTokens)})`,
+      });
+    }
+    if (
+      compareWall &&
+      ((ctrlAllWall === 0 && treatAllWall > 0) ||
+        (ctrlAllWall > 0 && treatAllWall > ctrlAllWall * margin))
+    ) {
+      const mult = ctrlAllWall > 0 ? treatAllWall / ctrlAllWall : Number.POSITIVE_INFINITY;
+      failures.push({
+        code: "ax-regression-wall",
+        model,
+        message: `all-attempts wall time regressed past ${margin.toFixed(2)}× margin (${mult.toFixed(2)}× slower: control=${String(ctrlAllWall)}ms, treatment=${String(treatAllWall)}ms)`,
       });
     }
   }
