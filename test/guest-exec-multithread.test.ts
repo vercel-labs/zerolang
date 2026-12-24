@@ -608,6 +608,90 @@ test(
         ([from, to, hits]) => from > to && hits >= 7,
       );
       assert.ok(backEdges.length >= 1, "worker-only loop back-edge must be recorded in coverage.edges");
+
+      // 14. Regression (Agent Review PRRT_kwDOSejWrM7IfG84): delivering SIGURG to a single-stepping
+      //     worker under `--coverage` enters the signal handler with x86-64 `TRAP_UNK (5)` and MUST
+      //     complete cleanly with `outcome: "exited", exit: 0`, never falsely terminating as `trap`!
+      const workerSigSrc = join(dir, "mt-worker-sigurg-cov.c");
+      const workerSigBin = join(dir, "mt-worker-sigurg-cov.elf");
+      writeFileSync(
+        workerSigSrc,
+        [
+          "#define _GNU_SOURCE",
+          "#include <signal.h>",
+          "#include <stdatomic.h>",
+          "#include <stdint.h>",
+          "#include <string.h>",
+          "#include <sys/mman.h>",
+          "#include <sys/syscall.h>",
+          "#include <unistd.h>",
+          "static atomic_int g_ready = 0;",
+          "static atomic_int g_wtid = 0;",
+          "static atomic_int g_got = 0;",
+          "static void on_urg(int sig) { (void)sig; atomic_store(&g_got, 1); }",
+          "static void worker_fn(void) {",
+          "  atomic_store(&g_wtid, (int)syscall(SYS_gettid));",
+          "  atomic_store(&g_ready, 1);",
+          "  while (atomic_load(&g_got) == 0) {}",
+          "  syscall(SYS_exit, 0);",
+          "}",
+          "int main(void) {",
+          "  struct sigaction sa;",
+          "  memset(&sa, 0, sizeof sa);",
+          "  sa.sa_handler = on_urg;",
+          "  sigaction(SIGURG, &sa, NULL);",
+          "  uint8_t *stk = mmap(NULL, 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);",
+          "  uint64_t *sp = (uint64_t *)(stk + 65536 - 16);",
+          "  sp[0] = (uint64_t)(uintptr_t)worker_fn;",
+          "  uint64_t flags = 0x00050f00ULL;",
+          "  long ret;",
+          "  __asm__ volatile(",
+          '    "movq %1, %%rdi\\n\\t"',
+          '    "movq %2, %%rsi\\n\\t"',
+          '    "xorq %%rdx, %%rdx\\n\\t"',
+          '    "xorq %%r10, %%r10\\n\\t"',
+          '    "xorq %%r8, %%r8\\n\\t"',
+          '    "movq $56, %%rax\\n\\t"',
+          '    "syscall\\n\\t"',
+          '    "testq %%rax, %%rax\\n\\t"',
+          '    "jnz 1f\\n\\t"',
+          '    "ret\\n\\t"',
+          '    "1:\\n\\t"',
+          '    : "=a"(ret) : "r"(flags), "r"(sp) : "rdi","rsi","rdx","r10","r8","rcx","r11","memory"',
+          "  );",
+          "  while (atomic_load(&g_ready) == 0) {}",
+          "  syscall(SYS_tgkill, getpid(), atomic_load(&g_wtid), SIGURG);",
+          "  while (atomic_load(&g_got) == 0) {}",
+          "  return atomic_load(&g_got) == 1 ? 0 : 9;",
+          "}",
+          "",
+        ].join("\n"),
+      );
+      const ccWSig = spawnSync("clang", ["-O1", "-fPIE", "-static-pie", "-o", workerSigBin, workerSigSrc], {
+        encoding: "utf8",
+      });
+      assert.equal(ccWSig.status, 0, ccWSig.stderr);
+      const rWSig = spawnSync(
+        guestBin,
+        [
+          "--allow-no-namespaces",
+          "--unverified",
+          "--elf",
+          workerSigBin,
+          "--elf-mode",
+          "static-pie",
+          "--allow-syscalls",
+          "runtime-go",
+          "--coverage",
+          "--max-coverage-steps",
+          "500000",
+        ],
+        { encoding: "utf8", timeout: 20_000 },
+      );
+      assert.equal(rWSig.status, 0, rWSig.stderr || rWSig.stdout);
+      const jWSig = JSON.parse(rWSig.stdout);
+      assert.equal(jWSig.outcome, "exited", "worker SIGURG signal-handler entry under coverage must not trap");
+      assert.equal(jWSig.exit, 0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
