@@ -1,0 +1,20 @@
+0000: 89 f0          ; mov eax, esi
+0002: a8 01          ; test al, 1
+0004: 75 2b          ; jnz invalid
+0006: 31 d2          ; xor edx, edx
+0008: 48 39 f2       ; loop: cmp rdx, rsi
+000b: 73 1e          ; jae valid
+000d: 0f b6 0c 17    ; movzx ecx, byte [rdi + rdx]
+0011: 44 8d 41 d0    ; lea r8d, [rcx - 0x30]
+0015: 41 83 f8 09    ; cmp r8d, 9
+0019: 76 0b          ; jbe next
+001b: 83 c9 20       ; or ecx, 0x20
+001e: 83 e9 61       ; sub ecx, 0x61
+0021: 83 f9 05       ; cmp ecx, 5
+0024: 77 0b          ; ja invalid
+0026: 48 ff c2       ; next: inc rdx
+0029: eb dd          ; jmp loop
+002b: b8 01 00 00 00 ; valid: mov eax, 1
+0030: c3             ; ret
+0031: 31 c0          ; invalid: xor eax, eax
+0033: c3             ; ret

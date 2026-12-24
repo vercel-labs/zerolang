@@ -1,0 +1,226 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "field_len": 0
+      }
+    },
+    {
+      "name": "unquoted_comma",
+      "buffers": {
+        "buf": "6162632c646566"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "field_len": 3
+      }
+    },
+    {
+      "name": "unquoted_crlf",
+      "buffers": {
+        "buf": "6162630d0a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5
+      },
+      "returns": {
+        "field_len": 3
+      }
+    },
+    {
+      "name": "unquoted_eof",
+      "buffers": {
+        "buf": "616263"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "field_len": 3
+      }
+    },
+    {
+      "name": "leading_comma",
+      "buffers": {
+        "buf": "2c616263"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "field_len": 0
+      }
+    },
+    {
+      "name": "quoted_comma",
+      "buffers": {
+        "buf": "22616263222c646566"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "field_len": 5
+      }
+    },
+    {
+      "name": "quoted_escaped",
+      "buffers": {
+        "buf": "2261222262222c63"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "field_len": 6
+      }
+    },
+    {
+      "name": "quoted_with_comma_nl",
+      "buffers": {
+        "buf": "22612c620a6322"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 7
+        },
+        "len": 7
+      },
+      "returns": {
+        "field_len": 7
+      }
+    },
+    {
+      "name": "quoted_empty_eof",
+      "buffers": {
+        "buf": "2222"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2
+      },
+      "returns": {
+        "field_len": 2
+      }
+    },
+    {
+      "name": "quoted_four_quotes",
+      "buffers": {
+        "buf": "22222222"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "field_len": 4
+      }
+    },
+    {
+      "name": "unclosed_quote",
+      "buffers": {
+        "buf": "22756e636c6f736564"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9
+      },
+      "returns": {
+        "field_len": -1
+      }
+    },
+    {
+      "name": "stray_after_quote",
+      "buffers": {
+        "buf": "226162632278"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 6
+        },
+        "len": 6
+      },
+      "returns": {
+        "field_len": -1
+      }
+    },
+    {
+      "name": "odd_quotes_comma",
+      "buffers": {
+        "buf": "2222222c"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "field_len": -1
+      }
+    }
+  ]
+}
