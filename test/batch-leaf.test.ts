@@ -145,6 +145,8 @@ test("run-leaf --file and --case/--cases verify and test multiple x86-64 and AAr
     assert.equal(runCli(["run-leaf", "--file", x64File, "--case", "+1=1"]).status, 2);
     assert.equal(runCli(["run-leaf", "--file", x64File, "--stdin-hex", "6g"]).status, 2);
     assert.equal(runCli(["run-leaf", "--file", x64File, "--case", "61=notanumber"]).status, 2);
+    // Space-separated hex bytes remain accepted on --code-hex and --case.
+    assert.equal(runCli(["run-leaf", "--code-hex", "31 c0 c3", "--case", "61 62=0", "--compact"]).status, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

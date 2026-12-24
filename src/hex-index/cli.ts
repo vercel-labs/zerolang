@@ -7,13 +7,19 @@
  *
  * Commands return `HexIndexCliResult` and write nothing directly.
  */
-import { buildHexIndex } from "./index-cmd.ts";
+import {
+  buildHexIndex,
+  DEFAULT_RAW_INDEX_LIMIT,
+  formatIndexRaw,
+  MAX_RAW_INDEX_LIMIT,
+} from "./index-cmd.ts";
 import { parseNonNegativeOffset, readHexFileBounded, resolveHexIndexTarget } from "./parse.ts";
 import { interceptScopedCheck, type HexIndexCliResult } from "./scoped-check.ts";
 import {
   DEFAULT_SEARCH_LIMIT,
   MAX_SEARCH_CONTEXT,
   MAX_SEARCH_LIMIT,
+  formatSearchRaw,
   hasAnySearchFilter,
   parseBytePattern,
   searchHexText,
@@ -129,6 +135,20 @@ function runIndexCommand(argv: readonly string[]): HexIndexCliResult {
     }
   }
 
+  const rawOutput = hasFlag(flags, "raw");
+  let rawLimit = DEFAULT_RAW_INDEX_LIMIT;
+  const limitArg = flagValue(flags, "limit");
+  if (limitArg !== null) {
+    if (rawOutput === false) {
+      return usageResult("--limit on index requires --raw");
+    }
+    const parsed = parseBoundedInt(limitArg, 1, MAX_RAW_INDEX_LIMIT);
+    if (parsed === null) {
+      return usageResult(`--limit must be an integer between 1 and ${String(MAX_RAW_INDEX_LIMIT)}`);
+    }
+    rawLimit = parsed;
+  }
+
   const read = readHexFileBounded(file);
   if (read.ok === false) {
     if (read.kind === "too-large") {
@@ -153,6 +173,10 @@ function runIndexCommand(argv: readonly string[]): HexIndexCliResult {
         file,
       }),
     );
+  }
+
+  if (rawOutput) {
+    return textResult(EXIT_OK, formatIndexRaw(result, rawLimit));
   }
 
   return jsonResult(EXIT_OK, JSON.stringify(result));
@@ -240,6 +264,7 @@ function runSearchCommand(argv: readonly string[]): HexIndexCliResult {
     return usageResult(read.message);
   }
 
+  const rawOutput = hasFlag(flags, "raw");
   const result = searchHexText(read.text, file, target, query, base);
   if (result.ok === false) {
     return jsonResult(
@@ -253,6 +278,10 @@ function runSearchCommand(argv: readonly string[]): HexIndexCliResult {
         file,
       }),
     );
+  }
+
+  if (rawOutput) {
+    return textResult(EXIT_OK, formatSearchRaw(result));
   }
 
   return jsonResult(EXIT_OK, JSON.stringify(result));

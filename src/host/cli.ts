@@ -502,11 +502,12 @@ function hexNibble(code: number): number {
 }
 
 function hexBytes(text: string): Uint8Array | null {
-  if (text.length % 2 !== 0) return null;
-  const out: Uint8Array = new Uint8Array(text.length / 2);
+  const cleaned: string = text.replace(/[\t\n\r ]+/g, "");
+  if (cleaned.length % 2 !== 0) return null;
+  const out: Uint8Array = new Uint8Array(cleaned.length / 2);
   for (let i = 0; i < out.length; i++) {
-    const hi: number = hexNibble(text.charCodeAt(i * 2));
-    const lo: number = hexNibble(text.charCodeAt(i * 2 + 1));
+    const hi: number = hexNibble(cleaned.charCodeAt(i * 2));
+    const lo: number = hexNibble(cleaned.charCodeAt(i * 2 + 1));
     if (hi < 0 || lo < 0) return null;
     out[i] = (hi << 4) | lo;
   }
