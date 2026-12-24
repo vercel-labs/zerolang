@@ -1,0 +1,16 @@
+0000: 45 31 d2       ; xor r10d, r10d
+0003: 31 c9          ; xor ecx, ecx
+0005: 48 39 f1       ; cmp rcx, rsi
+0008: 73 10          ; jae 0x1a
+000a: 44 0f b6 04 0f ; movzx r8d, byte [rdi + rcx]
+000f: 45 09 c2       ; or r10d, r8d
+0012: 48 ff c1       ; inc rcx
+0015: 48 39 f1       ; cmp rcx, rsi
+0018: 72 f0          ; jb 0x0a
+001a: 44 89 d0       ; mov eax, r10d
+001d: 83 e8 01       ; sub eax, 1
+0020: c1 e8 1f       ; shr eax, 31
+0023: 45 31 c0       ; xor r8d, r8d
+0026: 45 31 d2       ; xor r10d, r10d
+0029: 29 c9          ; sub ecx, ecx
+002b: c3             ; ret

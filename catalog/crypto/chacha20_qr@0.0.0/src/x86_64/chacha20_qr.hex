@@ -1,0 +1,25 @@
+0000: 8b 07       ; mov eax, dword [rdi]
+0002: 8b 4f 04    ; mov ecx, dword [rdi + 4]
+0005: 8b 57 08    ; mov edx, dword [rdi + 8]
+0008: 44 8b 47 0c ; mov r8d, dword [rdi + 12]
+000c: 01 c8       ; add eax, ecx
+000e: 41 31 c0    ; xor r8d, eax
+0011: 41 c1 c0 10 ; rol r8d, 16
+0015: 44 01 c2    ; add edx, r8d
+0018: 31 d1       ; xor ecx, edx
+001a: c1 c1 0c    ; rol ecx, 12
+001d: 01 c8       ; add eax, ecx
+001f: 41 31 c0    ; xor r8d, eax
+0022: 41 c1 c0 08 ; rol r8d, 8
+0026: 44 01 c2    ; add edx, r8d
+0029: 31 d1       ; xor ecx, edx
+002b: c1 c1 07    ; rol ecx, 7
+002e: 89 07       ; mov dword [rdi], eax
+0030: 89 4f 04    ; mov dword [rdi + 4], ecx
+0033: 89 57 08    ; mov dword [rdi + 8], edx
+0036: 44 89 47 0c ; mov dword [rdi + 12], r8d
+003a: 31 c0       ; xor eax, eax
+003c: 31 d2       ; xor edx, edx
+003e: 45 31 c0    ; xor r8d, r8d
+0041: 29 c9       ; sub ecx, ecx
+0043: c3          ; ret
