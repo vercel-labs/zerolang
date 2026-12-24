@@ -157,3 +157,25 @@ export {
   parsePilotBytes,
   type PortablePilotSpec,
 } from "./portable-pilots.ts";
+
+export {
+  FIXED_LINUX_X64_STARTUP_SYSCALLS,
+  HOST_SLOT_SUMMARIES,
+  LINUX_X64_SYSCALL_NAMES,
+  computeHostSummaryProofDigest,
+  deriveLinuxPortableSyscallAllowlist,
+  verifyLinuxAbiSeam,
+  type AbiSeamChunkReport,
+  type DerivedSyscallAllowlistResult,
+  type HostReturnDomain,
+  type HostSlotSummary,
+  type VerifyLinuxAbiSeamResult,
+} from "./host-summaries.ts";
+
+export {
+  PINGPONG_EXPECTED_RESPONSE,
+  PORTABLE_PINGPONG_ALLOWED_SLOTS,
+  PORTABLE_PINGPONG_RODATA_BYTES,
+  PORTABLE_PINGPONG_X64_HEX,
+  parsePortablePingpongBytes,
+} from "./portable-pingpong.ts";
