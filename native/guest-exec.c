@@ -633,6 +633,9 @@ static int g_is_runtime_profile = 0;
 /* Non-zero when guarded thread-only `clone` is declared (`runtime-go` or custom list with `clone`). */
 static int g_allow_multithread = 0;
 static const char *g_extra_code_path = NULL;
+/* How many bytes of case-supplied code the run maps, so a trap inside it can be told apart from a
+ * trap the helper itself arranged. */
+static uint64_t g_extra_code_len = 0;
 #define MAX_GUEST_THREADS 16
 /* Built from the declared set; the child installs it unchanged (or tightens it when
  * Landlock is the only filesystem boundary). */
@@ -3448,6 +3451,13 @@ static void record_hit(run_state *st, int slot, int kind, uint64_t dr6, uint64_t
   }
 }
 
+/* True when an address lies in the code the case supplied. The helper places no trap there, so a
+ * trap it stops on came from the guest's own bytes and is a fault, never something to step past. */
+static int extra_code_contains(uint64_t rip) {
+  return g_extra_code_len != 0 && rip >= (uint64_t)EXTRA_CODE_BASE + PAGE &&
+         rip < (uint64_t)EXTRA_CODE_BASE + PAGE + g_extra_code_len;
+}
+
 /* Check whether `rip` holds a guest trap instruction in either leaf mode (single code range)
  * or ELF mode (mapped segments backed by the ELF file buffer `code[0..file_len)`). */
 static int guest_image_trap_at(const uint8_t *code, uint64_t file_len, uint64_t base, uint64_t code_len,
@@ -3709,7 +3719,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
         uint64_t wprev = widx >= 0 ? threads.prev_rip[widx] : 0;
         /* Fail closed: only a genuine kernel `TRAP_TRACE` stop that is neither a software
          * breakpoint (`int3`/`brk`) nor a guest image trap instruction may continue stepping. */
-        if (!is_single_step_trap(tid) || guest_is_brkpt_stop(tid) ||
+        if (!is_single_step_trap(tid) || guest_is_brkpt_stop(tid) || extra_code_contains(wrip) ||
             guest_image_trap_at(code, code_file_len, g_share->code_base, g_share->code_len, wprev, wrip, program)) {
           fault_from_stop(tid, SIGTRAP, &st->fault);
           guest_adjust_trap_pc(code, g_share->code_len, g_share->code_base, wrip, &st->fault.rip, &st->offset_known);
@@ -3932,7 +3942,8 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           else ptrace(PTRACE_SINGLESTEP, pid, NULL, NULL);
           continue;
         }
-        if (!single_step || guest_image_trap_at(code, code_file_len, base, code_len, prev_rip, rip, program)) {
+        if (!single_step || extra_code_contains(rip) ||
+            guest_image_trap_at(code, code_file_len, base, code_len, prev_rip, rip, program)) {
           fault_from_stop(pid, SIGTRAP, &st->fault);
           guest_adjust_trap_pc(code, code_len, base, rip, &st->fault.rip, &st->offset_known);
           st->have_fault = 1;
@@ -5296,7 +5307,15 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--safe-flush-dest-id") == 0) safe_flush_dest_id = v;
     else if (strcmp(a, "--safe-write-root") == 0) safe_write_root = v;
     else if (strcmp(a, "--require-isa") == 0) require_isa_arg = v;
-    else if (strcmp(a, "--extra-code") == 0) g_extra_code_path = v;
+    else if (strcmp(a, "--extra-code") == 0) {
+      g_extra_code_path = v;
+      struct stat extra_st;
+      if (stat(v, &extra_st) != 0 || !S_ISREG(extra_st.st_mode) || extra_st.st_size < 0 ||
+          (uint64_t)extra_st.st_size > MAX_EXTRA_CODE) {
+        return fail(2, "extra-code", "the code a case supplied is not a readable regular file");
+      }
+      g_extra_code_len = (uint64_t)extra_st.st_size;
+    }
     else if (strcmp(a, "--fixture-dir") == 0) fixture_path = v;
     else if (strcmp(a, "--output-dir") == 0) output_path = v;
     else if (strcmp(a, "--allow-syscalls") == 0) syscall_spec = v;
