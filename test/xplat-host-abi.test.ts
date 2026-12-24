@@ -1,0 +1,672 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { join } from "node:path";
+
+import {
+  HOST_ABI_SEALED,
+  HOST_ABI_SLOTS,
+  HOST_ABI_VERSION,
+  HOST_ACTIVE_SLOT_COUNT,
+  HOST_ERRNO,
+  HOST_HANDLE_TABLE_CAPACITY,
+  HOST_OPEN_FLAGS,
+  HOST_SLOT_STRIDE_BYTES,
+  HOST_TABLE_BYTES,
+  HOST_TABLE_SLOTS,
+  MAX_PORTABLE_STACK_BYTES,
+  XPLAT_112K_LAYOUT,
+  auditLinuxExamples,
+  computeHostAbiSummaryDigest,
+  hostSlotByIndex,
+  hostSlotByName,
+  hostSlotByOffset,
+  packTaggedHandle,
+  resolveAllowedHostSlots,
+  slotIndexFromOffset,
+  slotOffset,
+  unpackTaggedHandle,
+  verifyCore,
+} from "../src/xplat/index.ts";
+import { ROOT } from "./harness.ts";
+
+function le32(n: number): number[] {
+  return [n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, (n >>> 24) & 0xff];
+}
+
+/** Encodes x86-64 `call rel32` placed at byte offset `pc` targeting `targetOffset`. */
+function x64Call(pc: number, targetOffset: number): number[] {
+  const rel = targetOffset - (pc + 5);
+  return [0xe8, ...le32(rel)];
+}
+
+/** Encodes x86-64 `jmp rel32` placed at byte offset `pc` targeting `targetOffset`. */
+function x64Jmp(pc: number, targetOffset: number): number[] {
+  const rel = targetOffset - (pc + 5);
+  return [0xe9, ...le32(rel)];
+}
+
+/** Encodes AArch64 `bl imm26` placed at byte offset `pc` targeting `targetOffset`. */
+function arm64Bl(pc: number, targetOffset: number): number[] {
+  const deltaWords = (targetOffset - pc) >> 2;
+  const word = (0x94000000 | (deltaWords & 0x03ffffff)) >>> 0;
+  return le32(word);
+}
+
+/** Encodes AArch64 `b imm26` placed at byte offset `pc` targeting `targetOffset`. */
+function arm64B(pc: number, targetOffset: number): number[] {
+  const deltaWords = (targetOffset - pc) >> 2;
+  const word = (0x14000000 | (deltaWords & 0x03ffffff)) >>> 0;
+  return le32(word);
+}
+
+test("canonical host-abi-v1-draft table has 33 active slots, 64 reserved slots, pinned flags, and tagged handles", () => {
+  assert.equal(HOST_ABI_VERSION, "host-abi-v1-draft");
+  assert.equal(HOST_ABI_SEALED, false);
+  assert.equal(HOST_TABLE_SLOTS, 64);
+  assert.equal(HOST_SLOT_STRIDE_BYTES, 16);
+  assert.equal(HOST_TABLE_BYTES, 0x400);
+  assert.equal(HOST_ACTIVE_SLOT_COUNT, 33);
+  assert.equal(HOST_ABI_SLOTS.length, 33);
+
+  const seenNames = new Set<string>();
+  for (let i = 0; i < HOST_ABI_SLOTS.length; i++) {
+    const s = HOST_ABI_SLOTS[i]!;
+    assert.equal(s.index, i);
+    assert.equal(s.offset, -16 * (i + 1));
+    assert.equal(slotOffset(i), s.offset);
+    assert.equal(slotIndexFromOffset(s.offset), i);
+    assert.equal(hostSlotByIndex(i), s);
+    assert.equal(hostSlotByName(s.name), s);
+    assert.equal(hostSlotByOffset(s.offset), s);
+    assert.equal(seenNames.has(s.name), false);
+    seenNames.add(s.name);
+  }
+
+  assert.equal(hostSlotByName("host_exit")!.noreturn, true);
+  assert.equal(hostSlotByName("host_seek")!.index, 25);
+  assert.equal(hostSlotByName("host_poll_wait")!.index, 32);
+  assert.equal(hostSlotByOffset(slotOffset(33)), null);
+  assert.equal(slotIndexFromOffset(slotOffset(33)), 33);
+  assert.equal(slotIndexFromOffset(slotOffset(63)), 63);
+  assert.equal(slotIndexFromOffset(-0x410), -1);
+  assert.equal(slotIndexFromOffset(-0x14), -1);
+
+  // Pinned portable O_* bits and errno signs.
+  assert.equal(HOST_OPEN_FLAGS.RDONLY, 0x0001);
+  assert.equal(HOST_OPEN_FLAGS.NOFOLLOW, 0x0100);
+  assert.equal(HOST_ERRNO.EBADF, -9);
+  assert.equal(HOST_ERRNO.EAGAIN, -11);
+
+  // 112 KiB RW layout non-overlap (16 KiB aligned on Apple silicon).
+  assert.equal(XPLAT_112K_LAYOUT.contextBytes, 0x4000);
+  assert.equal(XPLAT_112K_LAYOUT.shimStateBytes, 0x8000);
+  assert.equal(XPLAT_112K_LAYOUT.scratchBytes, 0x10000);
+  assert.equal(
+    XPLAT_112K_LAYOUT.contextBytes + XPLAT_112K_LAYOUT.shimStateBytes + XPLAT_112K_LAYOUT.scratchBytes,
+    XPLAT_112K_LAYOUT.rwTotalBytes,
+  );
+  assert.equal(XPLAT_112K_LAYOUT.contextOffset % 0x4000, 0);
+  assert.equal(XPLAT_112K_LAYOUT.shimStateOffset % 0x4000, 0);
+  assert.equal(XPLAT_112K_LAYOUT.scratchOffset % 0x4000, 0);
+
+  // Tagged handle table pack/unpack.
+  assert.equal(HOST_HANDLE_TABLE_CAPACITY, 1024);
+  assert.deepEqual(unpackTaggedHandle(0), { gen: 0, idx: 0, isStdio: true });
+  assert.deepEqual(unpackTaggedHandle(2), { gen: 0, idx: 2, isStdio: true });
+  assert.equal(unpackTaggedHandle(3), null); // non-stdio requires gen >= 1
+  const h = packTaggedHandle(7, 42);
+  assert.deepEqual(unpackTaggedHandle(h), { gen: 7, idx: 42, isStdio: false });
+  assert.equal(unpackTaggedHandle(packTaggedHandle(1, 1024)), null);
+
+  // Slot resolution & summary digest determinism.
+  const okRes = resolveAllowedHostSlots(["host_write", "host_exit"]);
+  assert.equal(okRes.ok, true);
+  if (okRes.ok) assert.deepEqual(okRes.canonicalNames, ["host_exit", "host_write"]);
+  assert.equal(resolveAllowedHostSlots(["host_bogus"]).ok, false);
+  assert.equal(resolveAllowedHostSlots(["host_exit", "host_exit"]).ok, false);
+
+  const d1 = computeHostAbiSummaryDigest();
+  const d2 = computeHostAbiSummaryDigest();
+  assert.equal(d1, d2);
+  assert.match(d1, /^sha256:[0-9a-f]{64}$/);
+});
+
+test("verifyCore accepts valid portable x86-64 and AArch64 cores with host calls, internal calls, and preserved callee-saved regs", () => {
+  // x86-64 core: push rbx; mov rbx, rdi; call helper; mov rdi, rax; pop rbx; call host_exit;
+  // helper: mov rax, rbx; ret
+  const mainPart: number[] = [];
+  mainPart.push(0x53); // 0: push rbx
+  mainPart.push(0x48, 0x89, 0xfb); // 1: mov rbx, rdi
+  const callHelperPc = mainPart.length; // 4
+  const helperOffset = 4 + 5 + 3 + 1 + 5; // 18
+  mainPart.push(...x64Call(callHelperPc, helperOffset)); // 4..8: call helper
+  mainPart.push(0x48, 0x89, 0xc7); // 9..11: mov rdi, rax
+  mainPart.push(0x5b); // 12: pop rbx
+  mainPart.push(...x64Call(13, slotOffset(0))); // 13..17: call host_exit
+  // helper at 18: mov rax, rbx; ret
+  mainPart.push(0x48, 0x89, 0xd8, 0xc3);
+
+  const x64Ok = verifyCore({
+    isa: "x86_64",
+    bytes: mainPart,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(x64Ok.ok, true, x64Ok.ok ? "" : x64Ok.message);
+  if (x64Ok.ok) {
+    assert.deepEqual(x64Ok.calledHostSlots, ["host_exit"]);
+    assert.deepEqual(x64Ok.functionEntries, [0, helperOffset]);
+    assert.equal(x64Ok.maxStackBytes, 16); // push rbx (8) + call helper return push (8)
+    assert.equal(x64Ok.coreMainReturns, false);
+  }
+
+  // AArch64 core: stp x29, x30, [sp, #-16]!; bl host_clock_mono_ns; fmov d0, d8; ldp x29, x30, [sp], #16; ret
+  const armOkBytes: number[] = [
+    0xfd, 0x7b, 0xbf, 0xa9, // 0: stp x29, x30, [sp, #-16]!
+    ...arm64Bl(4, slotOffset(6)), // 4: bl host_clock_mono_ns (slot 6)
+    0x00, 0x41, 0x60, 0x1e, // 8: fmov d0, d8 (reads low 64b of v8, preserved across bl!)
+    0xfd, 0x7b, 0xc1, 0xa8, // 12: ldp x29, x30, [sp], #16
+    0xc0, 0x03, 0x5f, 0xd6, // 16: ret
+  ];
+  const armOk = verifyCore({
+    isa: "aarch64",
+    bytes: armOkBytes,
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(armOk.ok, true, armOk.ok ? "" : armOk.message);
+  if (armOk.ok) {
+    assert.deepEqual(armOk.calledHostSlots, ["host_clock_mono_ns"]);
+    assert.equal(armOk.maxStackBytes, 16);
+    assert.equal(armOk.coreMainReturns, true);
+  }
+});
+
+test("verifyCore refuses raw syscalls, reserved/undeclared host slots, non-call host jumps, red zone, std, and x18", () => {
+  // Raw x86-64 syscall
+  const rSysX64 = verifyCore({ isa: "x86_64", bytes: [0x0f, 0x05, 0xc3], allowedHostSlots: [] });
+  assert.equal(rSysX64.ok, false);
+  if (!rSysX64.ok) assert.equal(rSysX64.code, "core-raw-syscall-forbidden");
+
+  // Raw AArch64 svc #0
+  const rSysArm = verifyCore({ isa: "aarch64", bytes: [0x01, 0x00, 0x00, 0xd4, 0xc0, 0x03, 0x5f, 0xd6], allowedHostSlots: [] });
+  assert.equal(rSysArm.ok, false);
+  if (!rSysArm.ok) assert.equal(rSysArm.code, "core-raw-syscall-forbidden");
+
+  // Reserved host slot 33 (-0x220)
+  const rRes = verifyCore({ isa: "x86_64", bytes: [...x64Call(0, slotOffset(33)), 0xc3], allowedHostSlots: ["host_exit"] });
+  assert.equal(rRes.ok, false);
+  if (!rRes.ok) assert.equal(rRes.code, "core-reserved-host-slot");
+
+  // Undeclared active host slot 12 (host_open)
+  const rUndecl = verifyCore({ isa: "x86_64", bytes: [...x64Call(0, slotOffset(12)), 0xc3], allowedHostSlots: ["host_exit"] });
+  assert.equal(rUndecl.ok, false);
+  if (!rUndecl.ok) assert.equal(rUndecl.code, "core-disallowed-host-slot");
+
+  // Jump (non-call) to host slot 0
+  const rJmpSlot = verifyCore({ isa: "x86_64", bytes: [...x64Jmp(0, slotOffset(0))], allowedHostSlots: ["host_exit"] });
+  assert.equal(rJmpSlot.ok, false);
+  if (!rJmpSlot.ok) assert.equal(rJmpSlot.code, "core-host-slot-must-call");
+
+  // AArch64 b (non-bl) to host slot 0
+  const rArmB = verifyCore({ isa: "aarch64", bytes: [...arm64B(0, slotOffset(0))], allowedHostSlots: ["host_exit"] });
+  assert.equal(rArmB.ok, false);
+  if (!rArmB.ok) assert.equal(rArmB.code, "core-host-slot-must-call");
+
+  // x86-64 below-SP red zone load: mov rax, [rsp - 8]; ret
+  const rRedZone = verifyCore({ isa: "x86_64", bytes: [0x48, 0x8b, 0x44, 0x24, 0xf8, 0xc3], allowedHostSlots: [] });
+  assert.equal(rRedZone.ok, false);
+  if (!rRedZone.ok) assert.equal(rRedZone.code, "core-red-zone-forbidden");
+
+  // x86-64 std (direction flag)
+  const rStd = verifyCore({ isa: "x86_64", bytes: [0xfd, 0xc3], allowedHostSlots: [] });
+  assert.equal(rStd.ok, false);
+  if (!rStd.ok) assert.equal(rStd.code, "core-df-forbidden");
+
+  // AArch64 x18 platform register
+  const rX18 = verifyCore({ isa: "aarch64", bytes: [0xe0, 0x03, 0x12, 0xaa, 0xc0, 0x03, 0x5f, 0xd6], allowedHostSlots: [] });
+  assert.equal(rX18.ok, false);
+  if (!rX18.ok) assert.equal(rX18.code, "core-platform-reg-forbidden");
+});
+
+test("verifyCore catches post-call clobbered GPR, XMM, YMM, ZMM, opmask k1, and AArch64 upper v8 reads", () => {
+  // x86-64: call host_clock_mono_ns; mov rax, rdi; ret (rdi clobbered by call!)
+  const clobGpr = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0x48, 0x89, 0xf8, 0xc3],
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(clobGpr.ok, false);
+  if (!clobGpr.ok) assert.equal(clobGpr.code, "core-clobbered-reg-read");
+
+  // x86-64: pxor xmm1, xmm1; call host_clock_mono_ns; movdqa xmm0, xmm1; ret
+  const clobXmm = verifyCore({
+    isa: "x86_64",
+    bytes: [0x66, 0x0f, 0xef, 0xc9, ...x64Call(4, slotOffset(6)), 0x66, 0x0f, 0x6f, 0xc1, 0xc3],
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(clobXmm.ok, false);
+  if (!clobXmm.ok) assert.equal(clobXmm.code, "core-clobbered-reg-read");
+
+  // x86-64: vpxor ymm1, ymm1, ymm1; call host_clock_mono_ns; vmovdqa ymm0, ymm1; ret
+  const clobYmm = verifyCore({
+    isa: "x86_64",
+    bytes: [0xc5, 0xf5, 0xef, 0xc9, ...x64Call(4, slotOffset(6)), 0xc5, 0xfd, 0x6f, 0xc1, 0xc3],
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(clobYmm.ok, false);
+  if (!clobYmm.ok) assert.equal(clobYmm.code, "core-clobbered-reg-read");
+
+  // x86-64 EVEX ZMM + opmask k1 read after call: call host_clock_mono_ns; vmovdqa64 zmm0{k1}, zmm1; ret
+  const clobZmmK = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0x62, 0xf1, 0xfd, 0x49, 0x6f, 0xc1, 0xc3],
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(clobZmmK.ok, false);
+  if (!clobZmmK.ok) assert.equal(clobZmmK.code, "core-clobbered-reg-read");
+
+  // AArch64: stp x29, x30, [sp, #-16]!; bl host_clock_mono_ns; mov v0.16b, v8.16b (reads clobbered upper 64b of v8!); ldp; ret
+  const clobArmV8Hi = verifyCore({
+    isa: "aarch64",
+    bytes: [
+      0xfd, 0x7b, 0xbf, 0xa9,
+      ...arm64Bl(4, slotOffset(6)),
+      0x00, 0x1d, 0xa8, 0x4e, // mov v0.16b, v8.16b (128-bit read of v8!)
+      0xfd, 0x7b, 0xc1, 0xa8,
+      0xc0, 0x03, 0x5f, 0xd6,
+    ],
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(clobArmV8Hi.ok, false);
+  if (!clobArmV8Hi.ok) assert.equal(clobArmV8Hi.code, "core-clobbered-reg-read");
+
+  // AArch64: bl host_clock_mono_ns; ret (without saving/restoring x30!)
+  const clobArmLr = verifyCore({
+    isa: "aarch64",
+    bytes: [...arm64Bl(0, slotOffset(6)), 0xc0, 0x03, 0x5f, 0xd6],
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(clobArmLr.ok, false);
+  if (!clobArmLr.ok) assert.equal(clobArmLr.code, "core-clobbered-reg-read");
+});
+
+test("verifyCore enforces balanced stack, callee-saved preservation, recursion ban, AArch64 SP alignment, and 192 KiB stack ceiling", () => {
+  // Unbalanced ret: push rbx; ret
+  const unbal = verifyCore({ isa: "x86_64", bytes: [0x53, 0xc3], allowedHostSlots: [] });
+  assert.equal(unbal.ok, false);
+  if (!unbal.ok) assert.equal(unbal.code, "core-unbalanced-ret");
+
+  // Clobbered callee-saved at ret: mov rbx, rdi; ret
+  const clobCallee = verifyCore({ isa: "x86_64", bytes: [0x48, 0x89, 0xfb, 0xc3], allowedHostSlots: [] });
+  assert.equal(clobCallee.ok, false);
+  if (!clobCallee.ok) assert.equal(clobCallee.code, "core-callee-saved-clobbered");
+
+  // Loop stack drift: 0: push rbx (1B); 1: jmp 0 (eb fd)
+  const drift = verifyCore({ isa: "x86_64", bytes: [0x53, 0xeb, 0xfd], allowedHostSlots: [] });
+  assert.equal(drift.ok, false);
+  if (!drift.ok) assert.equal(drift.code, "core-loop-stack-drift");
+
+  // Direct recursion: 0: call 0; ret
+  const recur = verifyCore({ isa: "x86_64", bytes: [...x64Call(0, 0), 0xc3], allowedHostSlots: [] });
+  assert.equal(recur.ok, false);
+  if (!recur.ok) assert.equal(recur.code, "core-recursion-forbidden");
+
+  // Exceeds 192 KiB (196,608 B) portable ceiling: sub rsp, 0x31000 (200,704 B); add rsp, 0x31000; ret
+  const overCeiling = verifyCore({
+    isa: "x86_64",
+    bytes: [0x48, 0x81, 0xec, ...le32(0x31000), 0x48, 0x81, 0xc4, ...le32(0x31000), 0xc3],
+    allowedHostSlots: [],
+  });
+  assert.equal(overCeiling.ok, false);
+  if (!overCeiling.ok) assert.equal(overCeiling.code, "core-stack-ceiling-exceeded");
+
+  // Exactly at 192 KiB (0x30000 = 196,608 B) passes:
+  const atCeiling = verifyCore({
+    isa: "x86_64",
+    bytes: [0x48, 0x81, 0xec, ...le32(MAX_PORTABLE_STACK_BYTES), 0x48, 0x81, 0xc4, ...le32(MAX_PORTABLE_STACK_BYTES), 0xc3],
+    allowedHostSlots: [],
+  });
+  assert.equal(atCeiling.ok, true);
+  if (atCeiling.ok) assert.equal(atCeiling.maxStackBytes, MAX_PORTABLE_STACK_BYTES);
+
+  // AArch64 unaligned SP at bl: sub sp, sp, #8; bl host_exit
+  const armUnalign = verifyCore({
+    isa: "aarch64",
+    bytes: [0xff, 0x23, 0x00, 0xd1, ...arm64Bl(4, slotOffset(0))],
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(armUnalign.ok, false);
+  if (!armUnalign.ok) assert.equal(armUnalign.code, "core-sp-unaligned");
+
+  // Saved callee-saved slot invalidated when freed via add rsp, 8 before re-allocating and popping:
+  // push rbx; mov rbx, rdi; add rsp, 8; sub rsp, 8; pop rbx; ret
+  const freedSlot = verifyCore({
+    isa: "x86_64",
+    bytes: [0x53, 0x48, 0x89, 0xfb, 0x48, 0x83, 0xc4, 0x08, 0x48, 0x83, 0xec, 0x08, 0x5b, 0xc3],
+    allowedHostSlots: [],
+  });
+  assert.equal(freedSlot.ok, false);
+  if (!freedSlot.ok) assert.equal(freedSlot.code, "core-callee-saved-clobbered");
+
+  // Partial-width store overlapping saved rbx slot ([rsp + 4]) invalidates saved rbx:
+  // push rbx; mov rbx, rdi; mov dword [rsp + 4], edi; pop rbx; ret
+  const partialOverlap = verifyCore({
+    isa: "x86_64",
+    bytes: [0x53, 0x48, 0x89, 0xfb, 0x89, 0x7c, 0x24, 0x04, 0x5b, 0xc3],
+    allowedHostSlots: [],
+  });
+  assert.equal(partialOverlap.ok, false);
+  if (!partialOverlap.ok) assert.equal(partialOverlap.code, "core-callee-saved-clobbered");
+
+  // Security Review (1): x86-64 `pop rsp` loads arbitrary SP from memory and must be refused.
+  const popRsp = verifyCore({
+    isa: "x86_64",
+    bytes: [0x57, 0x5c, 0xc3], // push rdi; pop rsp; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(popRsp.ok, false);
+  if (!popRsp.ok) assert.equal(popRsp.code, "core-dynamic-stack-forbidden");
+
+  // Security Review (2): AArch64 `ret x0` (any non-x30 return register) is an indirect branch (including in leaf mode).
+  const retX0Leaf = verifyCore({
+    isa: "aarch64",
+    bytes: [0x00, 0x00, 0x5f, 0xd6], // ret x0
+    allowedHostSlots: [],
+    entryMode: "leaf",
+  });
+  assert.equal(retX0Leaf.ok, false);
+  if (!retX0Leaf.ok) assert.equal(retX0Leaf.code, "core-indirect-branch-forbidden");
+
+  const retX0Core = verifyCore({
+    isa: "aarch64",
+    bytes: [0x00, 0x00, 0x5f, 0xd6], // ret x0
+    allowedHostSlots: [],
+  });
+  assert.equal(retX0Core.ok, false);
+  if (!retX0Core.ok) assert.equal(retX0Core.code, "core-indirect-branch-forbidden");
+
+  // Security Review (3a): AArch64 non-SP `ldr x30, [x0]` must fall back to generic handling and clobber preserved x30.
+  const nonSpLdrX30 = verifyCore({
+    isa: "aarch64",
+    bytes: [0x1e, 0x00, 0x40, 0xf9, 0xc0, 0x03, 0x5f, 0xd6], // ldr x30, [x0]; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(nonSpLdrX30.ok, false);
+  if (!nonSpLdrX30.ok) assert.equal(nonSpLdrX30.code, "core-callee-saved-clobbered");
+
+  // Security Review (3b): AArch64 non-SP aliased `str x0, [x0]` must clear saved stack slots so ldp cannot forge preserved x30.
+  const aliasedStrArm = verifyCore({
+    isa: "aarch64",
+    bytes: [
+      0xfd, 0x7b, 0xbf, 0xa9, // 0: stp x29, x30, [sp, #-16]!
+      0x00, 0x00, 0x00, 0xf9, // 4: str x0, [x0] (unknown-base store may alias saved x30 slot!)
+      ...arm64Bl(8, slotOffset(6)), // 8: bl host_clock_mono_ns
+      0xfd, 0x7b, 0xc1, 0xa8, // 12: ldp x29, x30, [sp], #16
+      0xc0, 0x03, 0x5f, 0xd6, // 16: ret
+    ],
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(aliasedStrArm.ok, false);
+  if (!aliasedStrArm.ok) assert.equal(aliasedStrArm.code, "core-callee-saved-clobbered");
+});
+
+test("verifyCore handles 10,000-NOP cores iteratively, tracks x86-64 partial GPR writes, enforces AArch64 d8-d15 preservation, and defines arithmetic flags", () => {
+  // 1. PRRT_kwDOSejWrM7IuaBF: 10,000 NOPs + ret must verify without stack overflow.
+  const tenThousandNops = new Array<number>(10_001).fill(0x90);
+  tenThousandNops[10_000] = 0xc3;
+  const bigRes = verifyCore({ isa: "x86_64", bytes: tenThousandNops, allowedHostSlots: [] });
+  assert.equal(bigRes.ok, true, bigRes.ok ? "" : bigRes.message);
+  if (bigRes.ok) assert.equal(bigRes.insnCount, 10_001);
+
+  // 2. PRRT_kwDOSejWrM7IuaBN: 8-bit or 16-bit write to a post-call clobbered GPR must NOT mark upper bits defined.
+  const partial8Read64 = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0x40, 0xb6, 0x01, 0x48, 0x89, 0xf0, 0xc3], // call; mov sil, 1; mov rax, rsi; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(partial8Read64.ok, false);
+  if (!partial8Read64.ok) assert.equal(partial8Read64.code, "core-clobbered-reg-read");
+
+  const partial16Read64 = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0x66, 0xbe, 0x01, 0x00, 0x48, 0x89, 0xf0, 0xc3], // call; mov si, 1; mov rax, rsi; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(partial16Read64.ok, false);
+  if (!partial16Read64.ok) assert.equal(partial16Read64.code, "core-clobbered-reg-read");
+
+  // Positive counterparts: reading only sil after `mov sil, 1` OR writing 32-bit `mov esi, 1` (zero-extends to 64b) pass.
+  const partial8Read8 = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0x40, 0xb6, 0x01, 0x40, 0x88, 0xf0, 0xc3], // call; mov sil, 1; mov al, sil; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(partial8Read8.ok, true, partial8Read8.ok ? "" : partial8Read8.message);
+
+  const write32Read64 = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0xbe, 0x01, 0x00, 0x00, 0x00, 0x48, 0x89, 0xf0, 0xc3], // call; mov esi, 1; mov rax, rsi; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(write32Read64.ok, true, write32Read64.ok ? "" : write32Read64.message);
+
+  // 3. PRRT_kwDOSejWrM7IuaBT: AArch64 `fmov d8, d9; ret` must fail without saving/restoring d8.
+  const clobD8 = verifyCore({
+    isa: "aarch64",
+    bytes: [0x28, 0x41, 0x60, 0x1e, 0xc0, 0x03, 0x5f, 0xd6], // fmov d8, d9; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(clobD8.ok, false);
+  if (!clobD8.ok) assert.equal(clobD8.code, "core-callee-saved-clobbered");
+
+  // Positive counterpart: saving and restoring d8/d9 with stp/ldp passes.
+  const savedD8 = verifyCore({
+    isa: "aarch64",
+    bytes: [
+      0xe8, 0x27, 0xbf, 0x6d, // stp d8, d9, [sp, #-16]!
+      0x28, 0x41, 0x60, 0x1e, // fmov d8, d9
+      0xe8, 0x27, 0xc1, 0x6c, // ldp d8, d9, [sp], #16
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(savedD8.ok, true, savedD8.ok ? "" : savedD8.message);
+
+  // 4. PRRT_kwDOSejWrM7IuaBZ: arithmetic `sub edi, 1; jnz 0; ret` defines flags and verifies cleanly.
+  const subJnz = verifyCore({
+    isa: "x86_64",
+    bytes: [0x83, 0xef, 0x01, 0x75, 0xfb, 0xc3], // 0: sub edi, 1 (3B); 3: jnz 0 (2B); 5: ret
+    allowedHostSlots: [],
+  });
+  assert.equal(subJnz.ok, true, subJnz.ok ? "" : subJnz.message);
+
+  // Flags are still undefined immediately after a host call (call; jnz 0; ret fails).
+  const postCallJnz = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0x75, 0xf9, 0xc3],
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(postCallJnz.ok, false);
+  if (!postCallJnz.ok) assert.equal(postCallJnz.code, "core-clobbered-reg-read");
+
+  // Security Review (25aba07): CLD writes only DF and must NOT mark arithmetic flags defined.
+  const cldJz = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0xfc, 0x74, 0x00, 0xc3], // call; cld; jz +0; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(cldJz.ok, false);
+  if (!cldJz.ok) assert.equal(cldJz.code, "core-clobbered-reg-read");
+
+  const cldSetz = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0xfc, 0x0f, 0x94, 0xc0, 0xc3], // call; cld; setz al; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(cldSetz.ok, false);
+  if (!cldSetz.ok) assert.equal(cldSetz.code, "core-clobbered-reg-read");
+
+  // CLC writes only CF, not ZF, so `clc; jz` after host call must be refused.
+  const clcJz = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0xf8, 0x74, 0x00, 0xc3], // call; clc; jz +0; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(clcJz.ok, false);
+  if (!clcJz.ok) assert.equal(clcJz.code, "core-clobbered-reg-read");
+
+  // `inc` updates ZF/SF/OF/PF but leaves CF untouched, so `inc eax; jc` after host call must be refused.
+  const incJc = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0xff, 0xc0, 0x72, 0x00, 0xc3], // call; inc eax; jc +0; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(incJc.ok, false);
+  if (!incJc.ok) assert.equal(incJc.code, "core-clobbered-reg-read");
+
+  // Positive counterparts: STC defines CF (`stc; jc` passes), and CMP followed by CLD preserves ZF (`cmp; cld; jz` passes).
+  const stcJc = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0xf9, 0x72, 0x00, 0xc3], // call; stc; jc +0; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(stcJc.ok, true, stcJc.ok ? "" : stcJc.message);
+
+  const cmpCldJz = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0x48, 0x83, 0xf8, 0x00, 0xfc, 0x74, 0x00, 0xc3], // call; cmp rax, 0; cld; jz +0; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(cmpCldJz.ok, true, cmpCldJz.ok ? "" : cmpCldJz.message);
+
+  // Agent Review follow-up (r5050142133): CL-count shifts read only `cl` (low 8 bits of RCX), not full RCX.
+  const clShiftOk = verifyCore({
+    isa: "x86_64",
+    bytes: [0xb1, 0x01, 0x48, 0xd3, 0xe7, 0xc3], // mov cl, 1; shl rdi, cl; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(clShiftOk.ok, true, clShiftOk.ok ? "" : clShiftOk.message);
+
+  const postCallClShiftOk = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0xb1, 0x01, 0x48, 0xd3, 0xe0, 0xc3], // call; mov cl, 1; shl rax, cl; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(postCallClShiftOk.ok, true, postCallClShiftOk.ok ? "" : postCallClShiftOk.message);
+
+  // AArch64 non-S arithmetic (`add`, `sub`) does NOT set NZCV, so reading flags (`b.eq`) must be refused.
+  const armNonSAddBeq = verifyCore({
+    isa: "aarch64",
+    bytes: [0x00, 0x04, 0x00, 0x91, 0x20, 0x00, 0x00, 0x54, 0xc0, 0x03, 0x5f, 0xd6], // add x0, x0, #1; b.eq +4; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(armNonSAddBeq.ok, false);
+  if (!armNonSAddBeq.ok) assert.equal(armNonSAddBeq.code, "core-clobbered-reg-read");
+
+  const armNonSSubBeq = verifyCore({
+    isa: "aarch64",
+    bytes: [0x00, 0x04, 0x00, 0xd1, 0x20, 0x00, 0x00, 0x54, 0xc0, 0x03, 0x5f, 0xd6], // sub x0, x0, #1; b.eq +4; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(armNonSSubBeq.ok, false);
+  if (!armNonSSubBeq.ok) assert.equal(armNonSSubBeq.code, "core-clobbered-reg-read");
+
+  // Positive AArch64 S-form counterparts (`adds` / `subs` followed by `b.eq`) define NZCV and pass.
+  const armAddsBeq = verifyCore({
+    isa: "aarch64",
+    bytes: [0x00, 0x04, 0x00, 0xb1, 0x20, 0x00, 0x00, 0x54, 0xc0, 0x03, 0x5f, 0xd6], // adds x0, x0, #1; b.eq +4; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(armAddsBeq.ok, true, armAddsBeq.ok ? "" : armAddsBeq.message);
+
+  const armSubsBeq = verifyCore({
+    isa: "aarch64",
+    bytes: [0x00, 0x04, 0x00, 0xf1, 0x20, 0x00, 0x00, 0x54, 0xc0, 0x03, 0x5f, 0xd6], // subs x0, x0, #1; b.eq +4; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(armSubsBeq.ok, true, armSubsBeq.ok ? "" : armSubsBeq.message);
+
+  // Agent Review (PRRT_kwDOSejWrM7IuuNr): x86-64 immediate shift/rotate counts are masked (& 0x1f / & 0x3f).
+  // `shl eax, 32` (32 & 0x1f == 0) and `shl rax, 64` (64 & 0x3f == 0) leave flags untouched and must fail after host call.
+  const shl32ZeroEff = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0xc1, 0xe0, 0x20, 0x74, 0x00, 0xc3], // call; shl eax, 32; jz +0; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(shl32ZeroEff.ok, false);
+  if (!shl32ZeroEff.ok) assert.equal(shl32ZeroEff.code, "core-clobbered-reg-read");
+
+  const shl64ZeroEff = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0x48, 0xc1, 0xe0, 0x40, 0x74, 0x00, 0xc3], // call; shl rax, 64; jz +0; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(shl64ZeroEff.ok, false);
+  if (!shl64ZeroEff.ok) assert.equal(shl64ZeroEff.code, "core-clobbered-reg-read");
+
+  // Positive counterpart: `shl rax, 65` has effective count `65 & 0x3f == 1`, defining ZF/OF/CF and passing.
+  const shl65Eff1 = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0x48, 0xc1, 0xe0, 0x41, 0x74, 0x00, 0xc3], // call; shl rax, 65; jz +0; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(shl65Eff1.ok, true, shl65Eff1.ok ? "" : shl65Eff1.message);
+
+  // Carry-consuming AArch64 `ngcs` must require C defined first: refused at entry and after host call.
+  const armEntryNgcs = verifyCore({
+    isa: "aarch64",
+    bytes: [0xe0, 0x03, 0x00, 0xfa, 0x22, 0x00, 0x00, 0x54, 0xc0, 0x03, 0x5f, 0xd6], // ngcs x0, x0; b.cs +4; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(armEntryNgcs.ok, false);
+  if (!armEntryNgcs.ok) assert.equal(armEntryNgcs.code, "core-clobbered-reg-read");
+
+  const armPostCallNgcs = verifyCore({
+    isa: "aarch64",
+    bytes: [
+      0xfd, 0x7b, 0xbf, 0xa9, // 0: stp x29, x30, [sp, #-16]!
+      ...arm64Bl(4, slotOffset(6)), // 4: bl host_clock_mono_ns
+      0xe0, 0x03, 0x00, 0xfa, // 8: ngcs x0, x0 (carry undefined after bl!)
+      0x22, 0x00, 0x00, 0x54, // 12: b.cs +4
+      0xfd, 0x7b, 0xc1, 0xa8, // 16: ldp x29, x30, [sp], #16
+      0xc0, 0x03, 0x5f, 0xd6, // 20: ret
+    ],
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(armPostCallNgcs.ok, false);
+  if (!armPostCallNgcs.ok) assert.equal(armPostCallNgcs.code, "core-clobbered-reg-read");
+
+  // Positive counterpart: `subs` defines C before `ngcs; b.cs; ret`.
+  const armSubsNgcsOk = verifyCore({
+    isa: "aarch64",
+    bytes: [
+      0x00, 0x04, 0x00, 0xf1, // 0: subs x0, x0, #1 (defines NZCV incl. C)
+      0xe0, 0x03, 0x00, 0xfa, // 4: ngcs x0, x0
+      0x22, 0x00, 0x00, 0x54, // 8: b.cs +4
+      0xc0, 0x03, 0x5f, 0xd6, // 12: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(armSubsNgcsOk.ok, true, armSubsNgcsOk.ok ? "" : armSubsNgcsOk.message);
+});
+
+test("read-only Phase 2 audit covers all 26 existing Linux x86-64 examples with zero early decode stops", () => {
+  const summary = auditLinuxExamples(join(ROOT, "examples"));
+  assert.equal(summary.examplesAudited, 26);
+  assert.equal(summary.totalRedZoneAccesses, 0);
+  assert.equal(summary.totalIndirectBranches, 0);
+  assert.ok(summary.totalRawSyscalls >= 190);
+  assert.ok(summary.examplesWithClobberHazards >= 19);
+  assert.equal(summary.examplesExceedingPortableStackCeiling, 1); // ls (203,312 B > 196,608 B)
+
+  for (let i = 0; i < summary.entries.length; i++) {
+    const e = summary.entries[i]!;
+    assert.equal(e.decodeStoppedEarly, false, `${e.name} stopped decoding early`);
+    assert.ok(e.decodedInsns > 0, `${e.name} decoded zero instructions`);
+  }
+
+  const pingpong = summary.entries.find((e) => e.name === "pingpong");
+  assert.ok(pingpong !== undefined);
+  assert.equal(pingpong.fitsPortableStackCeiling, true);
+  assert.ok(pingpong.retCount > 0); // helper leaves use ret
+  assert.ok(pingpong.postSyscallClobberHazards > 0);
+});
