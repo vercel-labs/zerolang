@@ -74,7 +74,51 @@ export type ReceiptValidationResult =
 const SHA256_RE = /^sha256:[0-9a-f]{64}$/;
 
 export function isSha256Digest(value: string): boolean {
-  return SHA256_RE.test(value);
+  return typeof value === "string" && SHA256_RE.test(value);
+}
+
+function isWriteSafetyStatus(value: string): boolean {
+  return value === "proved-in-bounds" || value === "not-checked";
+}
+
+function isOsBoundaryKind(value: string): boolean {
+  return (
+    value === "static-syscall-allowlist" ||
+    value === "host-table-only" ||
+    value === "host-table+sandbox"
+  );
+}
+
+function isLauncherPolicyKind(value: string): boolean {
+  return (
+    value === "not-run" ||
+    value === "linux-sandbox" ||
+    value === "macos-non-admin" ||
+    value === "macos-seatbelt-opt" ||
+    value === "win32-job-acg"
+  );
+}
+
+function isSigningProfileKind(value: string): boolean {
+  return (
+    value === "none" ||
+    value === "macos-adhoc-hardened" ||
+    value === "macos-lab-trace" ||
+    value === "external-resigned"
+  );
+}
+
+function isLauncherValidForOs(os: "linux" | "darwin" | "win32", policy: LauncherPolicyKind): boolean {
+  if (policy === "not-run") return true;
+  if (os === "linux") return policy === "linux-sandbox";
+  if (os === "darwin") return policy === "macos-non-admin" || policy === "macos-seatbelt-opt";
+  return policy === "win32-job-acg";
+}
+
+function isSandboxedLauncherForOs(os: "linux" | "darwin" | "win32", policy: LauncherPolicyKind): boolean {
+  if (os === "linux") return policy === "linux-sandbox";
+  if (os === "darwin") return policy === "macos-seatbelt-opt";
+  return false;
 }
 
 /** Canonicalizes a list of host slot names into sorted unique entries. */
@@ -116,9 +160,10 @@ export function computeVerifiedSubjectDigest(input: VerifiedSubjectInput): strin
 }
 
 function isSortedUniqueNonEmpty(items: readonly string[]): boolean {
+  if (!Array.isArray(items)) return false;
   for (let i = 0; i < items.length; i++) {
-    const cur = items[i] as string;
-    if (cur.length === 0) return false;
+    const cur = items[i];
+    if (typeof cur !== "string" || cur.length === 0) return false;
     if (i > 0 && (items[i - 1] as string) >= cur) return false;
   }
   return true;
@@ -132,6 +177,9 @@ export function validatePortableReceipt(
   receipt: PortableReceipt,
   opts: { readonly normalRunMode?: boolean } = {},
 ): ReceiptValidationResult {
+  if (receipt === null || typeof receipt !== "object") {
+    return { ok: false, code: "receipt-invalid-schema", message: "receipt must be an object" };
+  }
   if (receipt.schema !== PORTABLE_RECEIPT_SCHEMA) {
     return { ok: false, code: "receipt-invalid-schema", message: `unexpected schema: ${String(receipt.schema)}` };
   }
@@ -143,7 +191,7 @@ export function validatePortableReceipt(
     return {
       ok: false,
       code: "receipt-isa-mismatch",
-      message: `receipt isa '${receipt.isa}' disagrees with target '${target.id}' isa '${target.isa}'`,
+      message: `receipt isa '${String(receipt.isa)}' disagrees with target '${target.id}' isa '${target.isa}'`,
     };
   }
   if (
@@ -165,6 +213,41 @@ export function validatePortableReceipt(
       ok: false,
       code: "receipt-invalid-slots",
       message: "allowed_host_slots must be sorted, unique, non-empty slot names",
+    };
+  }
+  if (!isWriteSafetyStatus(receipt.write_safety)) {
+    return {
+      ok: false,
+      code: "receipt-invalid-write-safety",
+      message: `unknown or missing write_safety: ${String(receipt.write_safety)}`,
+    };
+  }
+  if (!isOsBoundaryKind(receipt.os_boundary)) {
+    return {
+      ok: false,
+      code: "receipt-invalid-boundary",
+      message: `unknown or missing os_boundary: ${String(receipt.os_boundary)}`,
+    };
+  }
+  if (!isLauncherPolicyKind(receipt.launcher_policy)) {
+    return {
+      ok: false,
+      code: "receipt-invalid-launcher-policy",
+      message: `unknown or missing launcher_policy: ${String(receipt.launcher_policy)}`,
+    };
+  }
+  if (!isSigningProfileKind(receipt.signing_profile)) {
+    return {
+      ok: false,
+      code: "receipt-invalid-signing-profile",
+      message: `unknown or missing signing_profile: ${String(receipt.signing_profile)}`,
+    };
+  }
+  if (!isLauncherValidForOs(target.os, receipt.launcher_policy)) {
+    return {
+      ok: false,
+      code: "receipt-invalid-launcher-policy",
+      message: `launcher_policy '${receipt.launcher_policy}' is incompatible with target '${target.id}'`,
     };
   }
 
@@ -204,11 +287,14 @@ export function validatePortableReceipt(
     }
   }
 
-  if (receipt.os_boundary === "host-table+sandbox" && receipt.launcher_policy === "not-run") {
+  if (
+    receipt.os_boundary === "host-table+sandbox" &&
+    !isSandboxedLauncherForOs(target.os, receipt.launcher_policy)
+  ) {
     return {
       ok: false,
       code: "receipt-unattested-sandbox",
-      message: "static verification cannot attest host-table+sandbox when launcher_policy='not-run'",
+      message: `os_boundary='host-table+sandbox' is not attested by launcher_policy='${receipt.launcher_policy}' on '${target.id}'`,
     };
   }
 

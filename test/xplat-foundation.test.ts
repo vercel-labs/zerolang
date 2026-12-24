@@ -230,6 +230,61 @@ test("validatePortableReceipt accepts valid receipts and fails closed on safety/
   assert.equal(unattestedSandbox.ok, false);
   if (!unattestedSandbox.ok) assert.equal(unattestedSandbox.code, "receipt-unattested-sandbox");
 
+  // macOS host-table+sandbox requires macos-seatbelt-opt, not macos-non-admin.
+  const macNonAdminSandbox = validatePortableReceipt({
+    ...validMac,
+    os_boundary: "host-table+sandbox",
+    launcher_policy: "macos-non-admin",
+  });
+  assert.equal(macNonAdminSandbox.ok, false);
+  if (!macNonAdminSandbox.ok) assert.equal(macNonAdminSandbox.code, "receipt-unattested-sandbox");
+
+  const macSeatbeltSandbox = validatePortableReceipt({
+    ...validMac,
+    os_boundary: "host-table+sandbox",
+    launcher_policy: "macos-seatbelt-opt",
+  });
+  assert.equal(macSeatbeltSandbox.ok, true);
+
+  // Windows has no OS sandbox in v1: win32-job-acg cannot attest host-table+sandbox.
+  const winClaimedSandbox = validatePortableReceipt({
+    ...validWin,
+    os_boundary: "host-table+sandbox",
+    launcher_policy: "win32-job-acg",
+  });
+  assert.equal(winClaimedSandbox.ok, false);
+  if (!winClaimedSandbox.ok) assert.equal(winClaimedSandbox.code, "receipt-unattested-sandbox");
+
+  // Cross-OS launcher mismatch is refused.
+  const crossOsLauncher = validatePortableReceipt({
+    ...validMac,
+    launcher_policy: "linux-sandbox",
+  });
+  assert.equal(crossOsLauncher.ok, false);
+  if (!crossOsLauncher.ok) assert.equal(crossOsLauncher.code, "receipt-invalid-launcher-policy");
+
+  // Untrusted parsed JSON with omitted, null, or unknown signing_profile / enum fields fails closed.
+  const parsedUnknownSig = JSON.parse(JSON.stringify(validMac)) as Record<string, unknown>;
+  delete parsedUnknownSig["signing_profile"];
+  const omittedSigRes = validatePortableReceipt(parsedUnknownSig as unknown as PortableReceipt, { normalRunMode: true });
+  assert.equal(omittedSigRes.ok, false);
+  if (!omittedSigRes.ok) assert.equal(omittedSigRes.code, "receipt-invalid-signing-profile");
+
+  parsedUnknownSig["signing_profile"] = null;
+  const nullSigRes = validatePortableReceipt(parsedUnknownSig as unknown as PortableReceipt, { normalRunMode: true });
+  assert.equal(nullSigRes.ok, false);
+  if (!nullSigRes.ok) assert.equal(nullSigRes.code, "receipt-invalid-signing-profile");
+
+  parsedUnknownSig["signing_profile"] = "macos-custom-unsigned";
+  const bogusSigRes = validatePortableReceipt(parsedUnknownSig as unknown as PortableReceipt, { normalRunMode: true });
+  assert.equal(bogusSigRes.ok, false);
+  if (!bogusSigRes.ok) assert.equal(bogusSigRes.code, "receipt-invalid-signing-profile");
+
+  const parsedUnknownBoundary = { ...validMac, os_boundary: "unknown-boundary" } as unknown as PortableReceipt;
+  const bogusBoundRes = validatePortableReceipt(parsedUnknownBoundary);
+  assert.equal(bogusBoundRes.ok, false);
+  if (!bogusBoundRes.ok) assert.equal(bogusBoundRes.code, "receipt-invalid-boundary");
+
   const unsortedSlots = validatePortableReceipt({ ...validMac, allowed_host_slots: ["host_write", "host_exit"] });
   assert.equal(unsortedSlots.ok, false);
   if (!unsortedSlots.ok) assert.equal(unsortedSlots.code, "receipt-invalid-slots");
