@@ -552,6 +552,38 @@ test("verifyCore handles 10,000-NOP cores iteratively, tracks x86-64 partial GPR
     allowedHostSlots: ["host_clock_mono_ns"],
   });
   assert.equal(postCallClShiftOk.ok, true, postCallClShiftOk.ok ? "" : postCallClShiftOk.message);
+
+  // AArch64 non-S arithmetic (`add`, `sub`) does NOT set NZCV, so reading flags (`b.eq`) must be refused.
+  const armNonSAddBeq = verifyCore({
+    isa: "aarch64",
+    bytes: [0x00, 0x04, 0x00, 0x91, 0x20, 0x00, 0x00, 0x54, 0xc0, 0x03, 0x5f, 0xd6], // add x0, x0, #1; b.eq +4; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(armNonSAddBeq.ok, false);
+  if (!armNonSAddBeq.ok) assert.equal(armNonSAddBeq.code, "core-clobbered-reg-read");
+
+  const armNonSSubBeq = verifyCore({
+    isa: "aarch64",
+    bytes: [0x00, 0x04, 0x00, 0xd1, 0x20, 0x00, 0x00, 0x54, 0xc0, 0x03, 0x5f, 0xd6], // sub x0, x0, #1; b.eq +4; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(armNonSSubBeq.ok, false);
+  if (!armNonSSubBeq.ok) assert.equal(armNonSSubBeq.code, "core-clobbered-reg-read");
+
+  // Positive AArch64 S-form counterparts (`adds` / `subs` followed by `b.eq`) define NZCV and pass.
+  const armAddsBeq = verifyCore({
+    isa: "aarch64",
+    bytes: [0x00, 0x04, 0x00, 0xb1, 0x20, 0x00, 0x00, 0x54, 0xc0, 0x03, 0x5f, 0xd6], // adds x0, x0, #1; b.eq +4; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(armAddsBeq.ok, true, armAddsBeq.ok ? "" : armAddsBeq.message);
+
+  const armSubsBeq = verifyCore({
+    isa: "aarch64",
+    bytes: [0x00, 0x04, 0x00, 0xf1, 0x20, 0x00, 0x00, 0x54, 0xc0, 0x03, 0x5f, 0xd6], // subs x0, x0, #1; b.eq +4; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(armSubsBeq.ok, true, armSubsBeq.ok ? "" : armSubsBeq.message);
 });
 
 test("read-only Phase 2 audit covers all 26 existing Linux x86-64 examples with zero early decode stops", () => {

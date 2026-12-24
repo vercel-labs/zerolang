@@ -73,10 +73,14 @@ const ALL_ARITH_FLAGS: readonly string[] = [
   "flag:pf",
 ];
 
-const FULL_FLAG_PRODUCERS: ReadonlySet<string> = new Set([
+const X64_FULL_FLAG_PRODUCERS: ReadonlySet<string> = new Set([
   "add", "sub", "adc", "sbb", "cmp", "neg", "and", "or", "xor", "test",
   "comisd", "comiss", "ucomisd", "ucomiss",
-  "adds", "subs", "adcs", "sbcs", "ands", "bics", "cmn", "tst", "fcmp", "fcmpe", "ccmp", "ccmn",
+]);
+
+const ARM64_FLAG_PRODUCERS: ReadonlySet<string> = new Set([
+  "adds", "subs", "adcs", "sbcs", "ands", "bics",
+  "cmn", "cmp", "tst", "fcmp", "fcmpe", "ccmp", "ccmn", "negs", "ngcs",
 ]);
 
 function deleteAllFlags(defined: Set<string>): void {
@@ -97,12 +101,29 @@ function addAllFlags(defined: Set<string>, isa: IsaId): void {
 
 /**
  * Updates exact per-flag definedness (`cf`, `zf`, `sf`, `of`, `pf`) according to the
- * instruction's architectural flag writes. Fail-closed: any unrecognized flag-modifying
- * instruction undefines all arithmetic flags rather than assuming they are defined.
+ * instruction's ISA-specific architectural flag writes. Fail-closed: any unrecognized
+ * flag-modifying instruction undefines all arithmetic flags rather than assuming they
+ * are defined.
  */
 function applyFlagWrites(isa: IsaId, insn: DecodedInsn, defined: Set<string>): void {
   const op = insn.opName;
 
+  if (isa === "aarch64") {
+    // On AArch64, ONLY explicit S-form and compare instructions update NZCV;
+    // non-S arithmetic (`add`, `sub`, `and`, `neg`, etc.) never writes flags.
+    if (ARM64_FLAG_PRODUCERS.has(op)) {
+      addAllFlags(defined, "aarch64");
+      return;
+    }
+    if (insn.flagEffect === "none") {
+      return;
+    }
+    // Fail-closed: unknown AArch64 flag-touching op undefines NZCV.
+    deleteAllFlags(defined);
+    return;
+  }
+
+  // x86-64 flag-write semantics:
   // Direction-flag-only ops (`cld`, `std`) never write arithmetic flags.
   if (op === "cld" || op === "std") {
     return;
@@ -129,12 +150,12 @@ function applyFlagWrites(isa: IsaId, insn: DecodedInsn, defined: Set<string>): v
     defined.add("flag:zf");
     defined.add("flag:sf");
     defined.add("flag:of");
-    if (isa === "x86_64") defined.add("flag:pf");
+    defined.add("flag:pf");
     return;
   }
 
-  if (FULL_FLAG_PRODUCERS.has(op)) {
-    addAllFlags(defined, isa);
+  if (X64_FULL_FLAG_PRODUCERS.has(op)) {
+    addAllFlags(defined, "x86_64");
     return;
   }
 
@@ -142,13 +163,13 @@ function applyFlagWrites(isa: IsaId, insn: DecodedInsn, defined: Set<string>): v
   // and count > 1 leaves OF undefined; only constant count === 1 defines all five flags.
   if (op === "shl" || op === "sal" || op === "shr" || op === "sar") {
     if (insn.shiftCountKind === "one") {
-      addAllFlags(defined, isa);
+      addAllFlags(defined, "x86_64");
     } else if (insn.shiftCountKind === "imm" && insn.immediate !== null && insn.immediate > 0) {
       defined.add("flag:cf");
       defined.add("flag:zf");
       defined.add("flag:sf");
       defined.delete("flag:of");
-      if (isa === "x86_64") defined.add("flag:pf");
+      defined.add("flag:pf");
     } else if (insn.shiftCountKind === "reg") {
       // Variable count may be 0 (preserves existing flags) or > 1 (undefines OF).
       defined.delete("flag:of");
@@ -192,7 +213,7 @@ function applyFlagWrites(isa: IsaId, insn: DecodedInsn, defined: Set<string>): v
   }
 
   if (insn.flagEffect === "cmp" || insn.flagEffect === "test" || insn.flagEffect === "zero_only") {
-    addAllFlags(defined, isa);
+    addAllFlags(defined, "x86_64");
     return;
   }
   if (insn.flagEffect === "clobber") {
