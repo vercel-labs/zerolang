@@ -241,11 +241,14 @@ function applyFlagWrites(isa: IsaId, insn: DecodedInsn, defined: Set<string>): v
 function pushRequiredFlagKeys(isa: IsaId, insn: DecodedInsn, keys: string[]): void {
   const op = insn.opName;
   if (
+    insn.opClass === "alu_carry" ||
     op === "adc" ||
     op === "sbb" ||
     op === "adcs" ||
     op === "sbcs" ||
     op === "sbc" ||
+    op === "ngc" ||
+    op === "ngcs" ||
     op === "cmc" ||
     op === "rcl" ||
     op === "rcr"
@@ -254,10 +257,15 @@ function pushRequiredFlagKeys(isa: IsaId, insn: DecodedInsn, keys: string[]): vo
   }
 
   const isCondFlagReader =
+    (insn.condition !== null &&
+      op !== "cbz" &&
+      op !== "cbnz" &&
+      op !== "tbz" &&
+      op !== "tbnz" &&
+      insn.condition !== "al" &&
+      insn.condition !== "nv") ||
     (insn.branchKind === "jcc" && op !== "cbz" && op !== "cbnz" && op !== "tbz" && op !== "tbnz") ||
-    (isa === "x86_64" && (insn.opClass === "cmov" || insn.opClass === "setcc")) ||
-    (isa === "aarch64" &&
-      (op === "csel" || op === "csinc" || op === "csinv" || op === "csneg" || op === "cset" || op === "ccmp" || op === "ccmn"));
+    (isa === "x86_64" && (insn.opClass === "cmov" || insn.opClass === "setcc"));
 
   if (!isCondFlagReader) return;
 

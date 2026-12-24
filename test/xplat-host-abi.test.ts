@@ -610,6 +610,43 @@ test("verifyCore handles 10,000-NOP cores iteratively, tracks x86-64 partial GPR
     allowedHostSlots: ["host_clock_mono_ns"],
   });
   assert.equal(shl65Eff1.ok, true, shl65Eff1.ok ? "" : shl65Eff1.message);
+
+  // Carry-consuming AArch64 `ngcs` must require C defined first: refused at entry and after host call.
+  const armEntryNgcs = verifyCore({
+    isa: "aarch64",
+    bytes: [0xe0, 0x03, 0x00, 0xfa, 0x22, 0x00, 0x00, 0x54, 0xc0, 0x03, 0x5f, 0xd6], // ngcs x0, x0; b.cs +4; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(armEntryNgcs.ok, false);
+  if (!armEntryNgcs.ok) assert.equal(armEntryNgcs.code, "core-clobbered-reg-read");
+
+  const armPostCallNgcs = verifyCore({
+    isa: "aarch64",
+    bytes: [
+      0xfd, 0x7b, 0xbf, 0xa9, // 0: stp x29, x30, [sp, #-16]!
+      ...arm64Bl(4, slotOffset(6)), // 4: bl host_clock_mono_ns
+      0xe0, 0x03, 0x00, 0xfa, // 8: ngcs x0, x0 (carry undefined after bl!)
+      0x22, 0x00, 0x00, 0x54, // 12: b.cs +4
+      0xfd, 0x7b, 0xc1, 0xa8, // 16: ldp x29, x30, [sp], #16
+      0xc0, 0x03, 0x5f, 0xd6, // 20: ret
+    ],
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(armPostCallNgcs.ok, false);
+  if (!armPostCallNgcs.ok) assert.equal(armPostCallNgcs.code, "core-clobbered-reg-read");
+
+  // Positive counterpart: `subs` defines C before `ngcs; b.cs; ret`.
+  const armSubsNgcsOk = verifyCore({
+    isa: "aarch64",
+    bytes: [
+      0x00, 0x04, 0x00, 0xf1, // 0: subs x0, x0, #1 (defines NZCV incl. C)
+      0xe0, 0x03, 0x00, 0xfa, // 4: ngcs x0, x0
+      0x22, 0x00, 0x00, 0x54, // 8: b.cs +4
+      0xc0, 0x03, 0x5f, 0xd6, // 12: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(armSubsNgcsOk.ok, true, armSubsNgcsOk.ok ? "" : armSubsNgcsOk.message);
 });
 
 test("read-only Phase 2 audit covers all 26 existing Linux x86-64 examples with zero early decode stops", () => {
