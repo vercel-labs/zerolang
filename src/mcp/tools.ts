@@ -393,9 +393,8 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
         flag: "scope",
         prop: "scope",
         kind: "string",
-        triggersExperimental: "hex-index",
         description:
-          "Optional hex-index scope filter: routine name, lines:10..50, L10..L50, or 0x1100..0x1234",
+          "Optional scope filter: routine name, lines:10..50, L10..L50, or 0x1100..0x1234",
       },
     ],
   },
@@ -457,11 +456,11 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
   },
   {
     name: "hex-index-search",
-    title: "zero hex-index search",
+    title: "zero search",
     argv: ["search"],
-    experimental: "hex-index",
+    experimental: null,
     description:
-      "Read-only structured search over a .hex file without loading the full file into context (backed by --experimental=hex-index). Supply at least one filter. Multiple filters combine with logical AND.",
+      "Read-only structured search over a .hex file without loading the full file into context. Supply at least one filter. Multiple filters combine with logical AND.",
     options: [
       {
         flag: "file",
@@ -559,11 +558,11 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
   },
   {
     name: "hex-index-slice",
-    title: "zero hex-index slice",
+    title: "zero slice",
     argv: ["slice"],
-    experimental: "hex-index",
+    experimental: null,
     description:
-      "Read-only extraction of one routine, label block, line range, or byte-offset range from a .hex file without loading the full file (backed by --experimental=hex-index). Pass exactly one selector (routine, label, lines, or range).",
+      "Read-only extraction of one routine, label block, line range, or byte-offset range from a .hex file without loading the full file. Pass exactly one selector (routine, label, lines, or range).",
     options: [
       {
         flag: "file",

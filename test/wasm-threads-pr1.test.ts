@@ -564,7 +564,7 @@ test("PR 1 fail-closed consumer gate matrix refuses threads targets and shared/a
   }
 
   // Scoped hex-index verify-wasm-leaf still refuses threads target/profile fail-closed
-  const rIdxVer = runCli(["--experimental=hex-index", "verify-wasm-leaf", "--scope", "atomics67", "--wasm", wasmPath, "--target", "wasm32-core-threads"]);
+  const rIdxVer = runCli(["verify-wasm-leaf", "--scope", "atomics67", "--wasm", wasmPath, "--target", "wasm32-core-threads"]);
   assert.equal(rIdxVer.status, 1, rIdxVer.stdout + rIdxVer.stderr);
   assert.equal((JSON.parse(rIdxVer.stdout) as { code: string }).code, "target-not-implemented");
 });

@@ -1,16 +1,8 @@
-# Experimental: hex-index
+# Indexing, search, slice, and scoped checks
 
-`hex-index` provides read-only indexing, search, slicing, and scoped check output for `.hex` source files across `linux-x86_64`, `linux-aarch64`, `wasm32`, and `wasm64`.
+`zero index`, `zero search`, `zero slice`, and `--scope` provide read-only indexing, search, slicing, and scoped check output for `.hex` source files across `linux-x86_64`, `linux-aarch64`, `wasm32`, `wasm64`, and WebAssembly Threads.
 
-No command in `hex-index` writes, modifies, or moves bytes. Every command decodes code spans through both the primary decoder and the cross-check decoder and refuses input it cannot decode or prove.
-
-## Enabling the feature
-
-Pass `--experimental=hex-index` before or after the subcommand, or set `ZERO_EXPERIMENTAL=hex-index`. Comma-separated lists and repeated `--experimental=` flags are supported by the experimental registry (`docs/experimental/README.md`). The `=` is required.
-
-Without an opt-in, `zero index`, `zero search`, and `zero slice` exit with status `2` as unknown commands, `--scope` is inactive, and `--help` / `--help --json` remain unchanged.
-
-With `--experimental=hex-index`, `--help` appends an `Experimental:` section listing `zero index`, `zero search`, and `zero slice`, and `--help --json` adds a `hex-index` entry under `experimental`.
+No command writes, modifies, or moves bytes. Every command decodes code spans through both the primary decoder and the cross-check decoder and refuses input it cannot decode or prove.
 
 ## Targets
 
@@ -29,18 +21,18 @@ Unknown targets exit with status `2`. If an ELF64 header at offset `0` declares 
 
 ## Commands
 
-All commands print one-line JSON to `stdout` with `"experimental":"hex-index"` attached by the registry framework. Both `;` and `#` comments and `# word-order: le32` declarations are parsed.
+All commands print one-line JSON to `stdout`. Both `;` and `#` comments and `# word-order: le32` declarations are parsed.
 
 Exit codes:
 
 - `0`: command succeeded
 - `1`: input refused (parse error, decode failure, cross-check disagreement, target mismatch, or selector not found)
-- `2`: usage error (missing flag, invalid flag value, symlink or unreadable file, or invalid `--experimental` flag)
+- `2`: usage error (missing flag, invalid flag value, or symlink or unreadable file)
 
 ### `zero index`
 
 ```sh
-zero --experimental=hex-index index --file <path> [--target <id>] [--base <offset>]
+zero index --file <path> [--target <id>] [--base <offset>]
 ```
 
 Parses and decodes all code spans in `<path>` and emits one entry per routine.
@@ -63,7 +55,7 @@ Routine boundaries on native targets are placed at code-span starts, direct call
 ### `zero search`
 
 ```sh
-zero --experimental=hex-index search --file <path> [--target <id>] [--base <offset>] [filters...] [--limit <n>] [--context <n>]
+zero search --file <path> [--target <id>] [--base <offset>] [filters...] [--limit <n>] [--context <n>]
 ```
 
 Searches `<path>` without returning the whole file. Supply at least one filter. Multiple filters combine with logical AND.
@@ -88,7 +80,7 @@ Output options:
 ### `zero slice`
 
 ```sh
-zero --experimental=hex-index slice --file <path> [--target <id>] [--base <offset>] (<selector>) [--context <n>] [--with-disasm] [--raw]
+zero slice --file <path> [--target <id>] [--base <offset>] (<selector>) [--context <n>] [--with-disasm] [--raw]
 ```
 
 Extracts a single routine, label block, line range, or byte range from `<path>` verbatim. Pass exactly one selector:
@@ -106,7 +98,7 @@ Output options:
 
 ## Scoped check output (`--scope`)
 
-The check commands accept `--scope <spec>` when `--experimental=hex-index` is enabled:
+The check commands accept `--scope <spec>`:
 
 - `zero lint`
 - `zero lint-offsets`

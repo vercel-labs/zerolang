@@ -5,15 +5,15 @@
  * filters printed output so the caller sees findings for the edited span plus anything
  * broken elsewhere. Exit codes are identical to an unscoped run.
  */
-import type { SourceContext } from "../../host/source-json.ts";
-import type { LintFinding, LintReport } from "../../lint/lint.ts";
-import type { OffsetCheck, OffsetProblem } from "../../lint/offsets.ts";
-import type { AuthoredRange, ElfVerifyResult } from "../../verify/elf.ts";
-import type { InstructionSummary, VerifyResult } from "../../verify/index.ts";
-import type { ByteSourceMap, SourceLine } from "../../verify/source-map.ts";
-import { decodeWasmModule } from "../../wasm/decode.ts";
-import type { WasmValidateResult } from "../../wasm/validate.ts";
-import type { WasmLeafVerifyResult } from "../../wasm/verify-leaf.ts";
+import type { SourceContext } from "../host/source-json.ts";
+import type { LintFinding, LintReport } from "../lint/lint.ts";
+import type { OffsetCheck, OffsetProblem } from "../lint/offsets.ts";
+import type { AuthoredRange, ElfVerifyResult } from "../verify/elf.ts";
+import type { InstructionSummary, VerifyResult } from "../verify/index.ts";
+import type { ByteSourceMap, SourceLine } from "../verify/source-map.ts";
+import { decodeWasmModule } from "../wasm/decode.ts";
+import type { WasmValidateResult } from "../wasm/validate.ts";
+import type { WasmLeafVerifyResult } from "../wasm/verify-leaf.ts";
 import { analyzeHexText } from "./analyze.ts";
 import {
   buildByteLineIndex,

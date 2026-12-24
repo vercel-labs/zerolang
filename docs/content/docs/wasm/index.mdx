@@ -363,8 +363,7 @@ as `wasm-decode-limit`. [Commands](/docs/wasm/commands) lists each limit.
   `--worker-only` for `wasm*-browser-threads` `wait`), enforces `atomic_only` sub-region access
   discipline, 2-pass `alignMod` alignment, and imported-shared active-data/`start` checks, and
   reports `assumptions` and `race_freedom: "not-checked"`.
-- `fmt`, `lint`, `lint-offsets`, `offset propose`, and `--experimental=hex-index` (`index`,
-  `search`, `slice`, `--scope`) read and check a WebAssembly hex source when `--target` names a
+- `fmt`, `lint`, `lint-offsets`, `offset propose`, `index`, `search`, `slice`, and `--scope` read and check a WebAssembly hex source when `--target` names a
   `wasm32-*`, `wasm64-*`, `wasm32-threads`, `wasm64-threads`, or `wasm{32,64}-{core,browser}-threads`
   target (scoped `verify-wasm-leaf` stays refused on threads targets).
 - Opt-in `--experimental=prove prove` supports `--target wasm32`, `--target wasm64`,

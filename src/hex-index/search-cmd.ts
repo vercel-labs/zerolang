@@ -5,9 +5,9 @@
  * pattern, canonical register/local/global, syscall name or number, callers, callees,
  * and author comments without reading the entire file into context.
  */
-import { archById, archNormalizeReg } from "../../arch/descriptor.ts";
-import { sliceHex } from "../../verify/bytes.ts";
-import { splitComment } from "../../verify/parse-hex.ts";
+import { archById, archNormalizeReg } from "../arch/descriptor.ts";
+import { sliceHex } from "../verify/bytes.ts";
+import { splitComment } from "../verify/parse-hex.ts";
 import {
   analyzeHexText,
   findByteLineIdxFromAnalyzed,
@@ -40,6 +40,8 @@ export type SearchQuery = {
   calls: string | null;
   calledBy: string | null;
   comment: string | null;
+  readsMem?: boolean;
+  writesMem?: boolean;
   limit: number;
   context: number;
 };
@@ -74,7 +76,9 @@ export function hasAnySearchFilter(q: SearchQuery): boolean {
     q.syscall !== null ||
     q.calls !== null ||
     q.calledBy !== null ||
-    q.comment !== null
+    q.comment !== null ||
+    q.readsMem === true ||
+    q.writesMem === true
   );
 }
 
@@ -215,6 +219,8 @@ function insnMatchesFilters(
   mnemonicLower: string | null,
   regNorm: string | null,
   syscallLower: string | null,
+  readsMem: boolean,
+  writesMem: boolean,
 ): boolean {
   if (
     mnemonicLower !== null &&
@@ -232,6 +238,12 @@ function insnMatchesFilters(
     }
   }
   if (syscallLower !== null && insnMatchesSyscall(insn, syscallLower) === false) {
+    return false;
+  }
+  if (readsMem && insn.memReads <= 0) {
+    return false;
+  }
+  if (writesMem && insn.memWrites <= 0) {
     return false;
   }
   return true;
@@ -281,7 +293,10 @@ export function searchHexText(
   const mnemonicLower = query.mnemonic !== null ? query.mnemonic.toLowerCase() : null;
   const regNorm = query.reg !== null ? normalizeSearchReg(target, query.reg) : null;
   const syscallLower = query.syscall !== null ? query.syscall.toLowerCase() : null;
-  const hasInsnFilter = mnemonicLower !== null || regNorm !== null || syscallLower !== null;
+  const readsMem = query.readsMem === true;
+  const writesMem = query.writesMem === true;
+  const hasInsnFilter =
+    mnemonicLower !== null || regNorm !== null || syscallLower !== null || readsMem || writesMem;
 
   // Mode 1: Exact byte pattern search (honoring any instruction/routine/text/comment filters).
   if (query.bytes !== null) {
@@ -312,7 +327,7 @@ export function searchHexText(
         while (idx < analyzed.instructions.length) {
           const cand = analyzed.instructions[idx] as IndexedInstruction;
           if (cand.fileOffset >= matchEnd) break;
-          if (insnMatchesFilters(cand, mnemonicLower, regNorm, syscallLower)) {
+          if (insnMatchesFilters(cand, mnemonicLower, regNorm, syscallLower, readsMem, writesMem)) {
             foundInsn = cand;
             break;
           }
@@ -362,7 +377,7 @@ export function searchHexText(
       if (allowedRoutines !== null && allowedRoutines.has(insn.routineName) === false) {
         continue;
       }
-      if (insnMatchesFilters(insn, mnemonicLower, regNorm, syscallLower) === false) {
+      if (insnMatchesFilters(insn, mnemonicLower, regNorm, syscallLower, readsMem, writesMem) === false) {
         continue;
       }
       const rawLine = analyzed.sourceLines[insn.line - 1] as string;
@@ -426,6 +441,11 @@ export function searchHexText(
         analyzed.origin + (analyzed.lineByOffsetStart[i] as number),
       );
     }
+    const routineStartLine = new Map<string, number>();
+    for (let i = 0; i < routines.length; i++) {
+      const r = routines[i] as RoutineEntry;
+      routineStartLine.set(r.name, r.span.startLine);
+    }
     for (let l = 1; l <= analyzed.sourceLines.length; l++) {
       const rawLine = analyzed.sourceLines[l - 1] as string;
       const routine = routineNameForLine(routines, l);
@@ -434,7 +454,8 @@ export function searchHexText(
       }
       if (queryLower !== null) {
         const hitLine = rawLine.toLowerCase().indexOf(queryLower) >= 0;
-        const hitRoutine = routine !== null && routine.toLowerCase().indexOf(queryLower) >= 0;
+        const isRoutineHeader = routine !== null && routineStartLine.get(routine) === l;
+        const hitRoutine = isRoutineHeader && routine.toLowerCase().indexOf(queryLower) >= 0;
         if (hitLine === false && hitRoutine === false) continue;
       }
       if (commentLower !== null) {

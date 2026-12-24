@@ -6,11 +6,10 @@ import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { ROOT, cli, runCli } from "../harness.ts";
-import { EXPERIMENTAL_ENV } from "../../src/experimental/registry.ts";
-import { analyzeHexText } from "../../src/experimental/hex-index/analyze.ts";
-import { isLocationInScope } from "../../src/experimental/hex-index/scope.ts";
-import { estimateTokens } from "../../src/experimental/hex-index/tokens.ts";
+import { ROOT, cli, runCli } from "./harness.ts";
+import { analyzeHexText } from "../src/hex-index/analyze.ts";
+import { isLocationInScope } from "../src/hex-index/scope.ts";
+import { estimateTokens } from "../src/hex-index/tokens.ts";
 
 function runCliWithEnv(args: readonly string[], env: Record<string, string>) {
   const { file, prefix } = cli();
@@ -36,81 +35,36 @@ function makeTempDir(prefix: string): string {
 }
 
 // ---------------------------------------------------------------------------
-// 1. Experimental flag gate
+// 1. Stable CLI surface (promoted out of --experimental)
 // ---------------------------------------------------------------------------
 
-test("hex-index commands stay hidden without opt-in and appear in --help with --experimental=hex-index", () => {
-  for (const cmd of ["index", "search", "slice"]) {
-    const res = runCli([cmd, "--file", "examples/ls/src/x86_64/ls.hex"]);
-    assert.equal(res.status, 2, `${cmd} without experimental flag exits 2`);
-    assert.equal(res.stdout, "");
-    const err = JSON.parse(res.stderr) as { ok: boolean; error: string; command: string };
-    assert.equal(err.ok, false);
-    assert.equal(err.error, "unknown-command");
-    assert.equal(err.command, cmd);
-  }
-
-  // Stable --help --json must not include experimental commands or experimental array.
+test("index, search, slice, and --scope are stable commands listed in --help without opt-in", () => {
   const help = runCli(["--help", "--json"]);
   assert.equal(help.status, 0);
   const helpObj = JSON.parse(help.stdout) as { commands: string[]; experimental?: unknown };
-  assert.equal(helpObj.commands.includes("index"), false);
-  assert.equal(helpObj.commands.includes("search"), false);
-  assert.equal(helpObj.commands.includes("slice"), false);
+  assert.equal(helpObj.commands.includes("index"), true);
+  assert.equal(helpObj.commands.includes("search"), true);
+  assert.equal(helpObj.commands.includes("slice"), true);
   assert.equal("experimental" in helpObj, false);
 
-  // With --experimental=hex-index, --help --json lists hex-index under experimental.
-  const optInHelp = runCli(["--experimental=hex-index", "--help", "--json"]);
-  assert.equal(optInHelp.status, 0);
-  const optInObj = JSON.parse(optInHelp.stdout) as {
-    commands: string[];
-    experimental: Array<{ name: string; commands: string[] }>;
-  };
-  assert.deepEqual(optInObj.commands, helpObj.commands);
-  assert.equal(optInObj.experimental.length, 1);
-  assert.equal(optInObj.experimental[0]!.name, "hex-index");
-  assert.deepEqual(optInObj.experimental[0]!.commands, ["index", "search", "slice"]);
-});
+  const idxRes = runCli(["index", "--file", "test/fixtures/arm64/count-newlines.hex", "--target", "arm64"]);
+  assert.equal(idxRes.status, 0, idxRes.stderr);
+  assert.equal(idxRes.stdout.trimEnd().includes("\n"), false, "JSON report is one line");
+  const idxOut = JSON.parse(idxRes.stdout) as { ok: boolean; routineCount: number; experimental?: string };
+  assert.equal(idxOut.ok, true);
+  assert.equal(idxOut.routineCount, 1);
+  assert.equal("experimental" in idxOut, false);
 
-test("--experimental=hex-index works before/after command, in env, and stamps experimental field", () => {
-  const forms: readonly (readonly string[])[] = [
-    ["--experimental=hex-index", "index", "--file", "test/fixtures/arm64/count-newlines.hex", "--target", "arm64"],
-    ["index", "--experimental=hex-index", "--file", "test/fixtures/arm64/count-newlines.hex", "--target", "arm64"],
-    ["--experimental=hex-index,hex-index", "index", "--file", "test/fixtures/arm64/count-newlines.hex", "--target", "arm64"],
-  ];
-  for (const argv of forms) {
-    const res = runCli(argv);
-    assert.equal(res.status, 0, `expected exit 0 for ${argv.join(" ")}, stderr=${res.stderr}`);
-    assert.equal(res.stdout.trimEnd().includes("\n"), false, "experimental JSON report is one line");
-    const out = JSON.parse(res.stdout) as { ok: boolean; routineCount: number; experimental: string };
-    assert.equal(out.ok, true);
-    assert.equal(out.routineCount, 1);
-    assert.equal(out.experimental, "hex-index");
-  }
+  // Unknown flags on promoted commands fail closed with exit 2.
+  const badFlag = runCli(["search", "--file", "examples/ls/src/x86_64/ls.hex", "--no-such-flag"]);
+  assert.equal(badFlag.status, 2);
 
-  // Env var opt-in via ZERO_EXPERIMENTAL=hex-index.
-  const envRes = runCliWithEnv(
-    ["index", "--file", "test/fixtures/arm64/count-newlines.hex", "--target", "arm64"],
-    { [EXPERIMENTAL_ENV]: "hex-index" },
-  );
-  assert.equal(envRes.status, 0, envRes.stderr);
-  const envOut = JSON.parse(envRes.stdout) as { ok: boolean; experimental: string };
-  assert.equal(envOut.ok, true);
-  assert.equal(envOut.experimental, "hex-index");
-
-  // Unscoped check command under --experimental=hex-index falls through to stable lint unchanged.
-  const fallthrough = runCli([
-    "--experimental=hex-index",
-    "lint",
-    "--file",
-    "test/fixtures/arm64/count-newlines.hex",
-    "--target",
-    "linux-aarch64",
-  ]);
-  assert.equal(fallthrough.status, 0, fallthrough.stderr);
-  const ftObj = JSON.parse(fallthrough.stdout) as { ok: boolean; scope?: unknown };
-  assert.equal(ftObj.ok, true);
-  assert.equal("scope" in ftObj, false);
+  // Unscoped check command runs unchanged without a scope object.
+  const unscoped = runCli(["lint", "--file", "test/fixtures/arm64/count-newlines.hex", "--target", "linux-aarch64"]);
+  assert.equal(unscoped.status, 0, unscoped.stderr);
+  const unscopedObj = JSON.parse(unscoped.stdout) as { ok: boolean; scope?: unknown };
+  assert.equal(unscopedObj.ok, true);
+  assert.equal("scope" in unscopedObj, false);
 });
 
 // ---------------------------------------------------------------------------
@@ -118,7 +72,7 @@ test("--experimental=hex-index works before/after command, in env, and stamps ex
 // ---------------------------------------------------------------------------
 
 test("zero index indexes x86-64 multi-routine ELF files (ls.hex and ocean.hex) with call graph and syscalls", () => {
-  const lsRes = runCli(["--experimental=hex-index", "index", "--file", "examples/ls/src/x86_64/ls.hex"]);
+  const lsRes = runCli(["index", "--file", "examples/ls/src/x86_64/ls.hex"]);
   assert.equal(lsRes.status, 0, lsRes.stderr);
   const ls = JSON.parse(lsRes.stdout) as {
     ok: boolean;
@@ -158,7 +112,7 @@ test("zero index indexes x86-64 multi-routine ELF files (ls.hex and ocean.hex) w
   assert.ok(openDir.callers.includes("_start"));
   assert.ok(openDir.syscalls.some((s) => s.name === "openat" && s.number === 257));
 
-  const oceanRes = runCli(["--experimental=hex-index", "index", "--file", "examples/ocean/src/x86_64/ocean.hex", "--compact"]);
+  const oceanRes = runCli(["index", "--file", "examples/ocean/src/x86_64/ocean.hex", "--compact"]);
   assert.equal(oceanRes.status, 0, oceanRes.stderr);
   assert.equal(oceanRes.stdout.trimEnd().includes("\n"), false, "--compact emits one line");
   const ocean = JSON.parse(oceanRes.stdout) as {
@@ -176,7 +130,6 @@ test("zero index indexes x86-64 multi-routine ELF files (ls.hex and ocean.hex) w
 
 test("zero index indexes arm64 leaves, syscalls, and multi-routine stack frames", () => {
   const nlRes = runCli([
-    "--experimental=hex-index",
     "index",
     "--file",
     "test/fixtures/arm64/count-newlines.hex",
@@ -202,7 +155,6 @@ test("zero index indexes arm64 leaves, syscalls, and multi-routine stack frames"
   assert.deepEqual(nl.routines[0]!.internalLabels, ["loop", "skip", "done"]);
 
   const sysRes = runCli([
-    "--experimental=hex-index",
     "index",
     "--file",
     "catalog/sys-arm64/openat@0.0.0/aarch64/code.hex",
@@ -235,7 +187,7 @@ test("zero index indexes arm64 leaves, syscalls, and multi-routine stack frames"
       "",
     ].join("\n"),
   );
-  const multiRes = runCli(["--experimental=hex-index", "index", "--file", file, "--target", "arm64"]);
+  const multiRes = runCli(["index", "--file", file, "--target", "arm64"]);
   assert.equal(multiRes.status, 0, multiRes.stderr);
   const multi = JSON.parse(multiRes.stdout) as {
     routineCount: number;
@@ -259,7 +211,6 @@ test("zero index indexes arm64 leaves, syscalls, and multi-routine stack frames"
 
 test("zero index indexes wasm32 modules (ocean-wasm), standalone streams, and WASI imports", () => {
   const oceanRes = runCli([
-    "--experimental=hex-index",
     "index",
     "--file",
     "examples/ocean-wasm/src/wasm32/ocean.hex",
@@ -294,7 +245,6 @@ test("zero index indexes wasm32 modules (ocean-wasm), standalone streams, and WA
 
   // Standalone wasm32 instruction stream.
   const sumRes = runCli([
-    "--experimental=hex-index",
     "index",
     "--file",
     "test/fixtures/wasm/sum-loop.hex",
@@ -329,7 +279,7 @@ test("zero index indexes wasm32 modules (ocean-wasm), standalone streams, and WA
       "",
     ].join("\n"),
   );
-  const wasiRes = runCli(["--experimental=hex-index", "index", "--file", wasiFile, "--target", "wasm32-wasi"]);
+  const wasiRes = runCli(["index", "--file", wasiFile, "--target", "wasm32-wasi"]);
   assert.equal(wasiRes.status, 0, wasiRes.stderr);
   const wasi = JSON.parse(wasiRes.stdout) as {
     routines: Array<{
@@ -353,7 +303,7 @@ test("zero index fails closed on undecodable bytes, target mismatch, and symlink
   // Undecodable x86-64 trap byte in code span.
   const badX64 = join(dir, "bad-x64.hex");
   writeFileSync(badX64, "0000: 31 c0 ; xor eax, eax\n0002: cc ; int3\n");
-  const badX64Res = runCli(["--experimental=hex-index", "index", "--file", badX64]);
+  const badX64Res = runCli(["index", "--file", badX64]);
   assert.equal(badX64Res.status, 1);
   const badX64Out = JSON.parse(badX64Res.stdout) as { ok: boolean; code: string; line: number };
   assert.equal(badX64Out.ok, false);
@@ -362,26 +312,26 @@ test("zero index fails closed on undecodable bytes, target mismatch, and symlink
   // Undecodable arm64 truncated bytes.
   const badArm64 = join(dir, "bad-arm64.hex");
   writeFileSync(badArm64, "0000: c0 03 5f ; truncated\n");
-  const badArm64Res = runCli(["--experimental=hex-index", "index", "--file", badArm64, "--target", "arm64"]);
+  const badArm64Res = runCli(["index", "--file", badArm64, "--target", "arm64"]);
   assert.equal(badArm64Res.status, 1);
   assert.equal((JSON.parse(badArm64Res.stdout) as { ok: boolean }).ok, false);
 
   // Undecodable wasm32 illegal opcode.
   const badWasm = join(dir, "bad-wasm.hex");
   writeFileSync(badWasm, "0000: ff ; reserved opcode\n");
-  const badWasmRes = runCli(["--experimental=hex-index", "index", "--file", badWasm, "--target", "wasm32"]);
+  const badWasmRes = runCli(["index", "--file", badWasm, "--target", "wasm32"]);
   assert.equal(badWasmRes.status, 1);
   assert.equal((JSON.parse(badWasmRes.stdout) as { ok: boolean }).ok, false);
 
   // Target mismatch on ELF64 header.
-  const mismatch = runCli(["--experimental=hex-index", "index", "--file", "examples/ls/src/x86_64/ls.hex", "--target", "arm64"]);
+  const mismatch = runCli(["index", "--file", "examples/ls/src/x86_64/ls.hex", "--target", "arm64"]);
   assert.equal(mismatch.status, 1);
   assert.equal((JSON.parse(mismatch.stdout) as { code: string }).code, "target-mismatch");
 
   // Symlink refused.
   const linkPath = join(dir, "link.hex");
   symlinkSync(join(ROOT, "examples/ls/src/x86_64/ls.hex"), linkPath);
-  const symRes = runCli(["--experimental=hex-index", "index", "--file", linkPath]);
+  const symRes = runCli(["index", "--file", linkPath]);
   assert.equal(symRes.status, 2);
 });
 
@@ -391,7 +341,7 @@ test("zero index fails closed on undecodable bytes, target mismatch, and symlink
 
 test("zero search finds syscalls, mnemonics, bytes, registers, callers, callees, and comments across architectures", () => {
   // x86-64 syscall + routine caller search.
-  const scRes = runCli(["--experimental=hex-index", "search", "--file", "examples/ls/src/x86_64/ls.hex", "--syscall", "openat"]);
+  const scRes = runCli(["search", "--file", "examples/ls/src/x86_64/ls.hex", "--syscall", "openat"]);
   assert.equal(scRes.status, 0, scRes.stderr);
   const sc = JSON.parse(scRes.stdout) as { ok: boolean; totalMatches: number; matches: Array<{ routine: string; mnemonic: string }> };
   assert.equal(sc.ok, true);
@@ -399,13 +349,13 @@ test("zero search finds syscalls, mnemonics, bytes, registers, callers, callees,
   assert.ok(sc.matches.some((m) => m.routine === "open_dir" && m.mnemonic === "syscall"));
 
   // x86-64 callers of sys_mmap in ocean.hex.
-  const callsRes = runCli(["--experimental=hex-index", "search", "--file", "examples/ocean/src/x86_64/ocean.hex", "--calls", "sys_mmap"]);
+  const callsRes = runCli(["search", "--file", "examples/ocean/src/x86_64/ocean.hex", "--calls", "sys_mmap"]);
   assert.equal(callsRes.status, 0, callsRes.stderr);
   const calls = JSON.parse(callsRes.stdout) as { matches: Array<{ routine: string }> };
   assert.ok(calls.matches.some((m) => m.routine === "ocean_main"));
 
   // x86-64 exact byte search (`0f 05`).
-  const bytesRes = runCli(["--experimental=hex-index", "search", "--file", "examples/ls/src/x86_64/ls.hex", "--bytes", "0f 05", "--limit", "3"]);
+  const bytesRes = runCli(["search", "--file", "examples/ls/src/x86_64/ls.hex", "--bytes", "0f 05", "--limit", "3"]);
   assert.equal(bytesRes.status, 0, bytesRes.stderr);
   const bytesOut = JSON.parse(bytesRes.stdout) as { totalMatches: number; returned: number; truncated: boolean };
   assert.ok(bytesOut.totalMatches > 3);
@@ -414,7 +364,6 @@ test("zero search finds syscalls, mnemonics, bytes, registers, callers, callees,
 
   // arm64 mnemonic + register search.
   const armRes = runCli([
-    "--experimental=hex-index",
     "search",
     "--file",
     "test/fixtures/arm64/count-newlines.hex",
@@ -432,7 +381,6 @@ test("zero search finds syscalls, mnemonics, bytes, registers, callers, callees,
 
   // wasm32 mnemonic + label search.
   const wasmRes = runCli([
-    "--experimental=hex-index",
     "search",
     "--file",
     "examples/ocean-wasm/src/wasm32/ocean.hex",
@@ -449,12 +397,18 @@ test("zero search finds syscalls, mnemonics, bytes, registers, callers, callees,
   assert.equal(wasmOut.matches[0]!.routine, "sincos");
 
   // Negative: no filter -> exit 2.
-  const noFilter = runCli(["--experimental=hex-index", "search", "--file", "examples/ls/src/x86_64/ls.hex"]);
+  const noFilter = runCli(["search", "--file", "examples/ls/src/x86_64/ls.hex"]);
   assert.equal(noFilter.status, 2);
 
   // Negative: bad --bytes -> exit 2.
-  const badBytes = runCli(["--experimental=hex-index", "search", "--file", "examples/ls/src/x86_64/ls.hex", "--bytes", "zz"]);
+  const badBytes = runCli(["search", "--file", "examples/ls/src/x86_64/ls.hex", "--bytes", "zz"]);
   assert.equal(badBytes.status, 2);
+
+  // --query matching a routine name hits call sites and header line only, not every body line.
+  const qRoutine = runCli(["search", "--file", "examples/wc/src/x86_64/wc.hex", "--query", "print_one"]);
+  assert.equal(qRoutine.status, 0, qRoutine.stderr);
+  const qObj = JSON.parse(qRoutine.stdout) as { totalMatches: number };
+  assert.ok(qObj.totalMatches <= 5, `expected <=5 matches for --query print_one, got ${String(qObj.totalMatches)}`);
 });
 
 // ---------------------------------------------------------------------------
@@ -466,7 +420,6 @@ test("zero slice extracts routine, label, line range, and byte range without mod
 
   // Slice by routine with disassembly.
   const rRes = runCli([
-    "--experimental=hex-index",
     "slice",
     "--file",
     "examples/ocean/src/x86_64/ocean.hex",
@@ -490,7 +443,6 @@ test("zero slice extracts routine, label, line range, and byte range without mod
 
   // Slice raw text output.
   const rawRes = runCli([
-    "--experimental=hex-index",
     "slice",
     "--file",
     "examples/ocean/src/x86_64/ocean.hex",
@@ -503,7 +455,6 @@ test("zero slice extracts routine, label, line range, and byte range without mod
 
   // Slice wasm32 function by export name.
   const wRes = runCli([
-    "--experimental=hex-index",
     "slice",
     "--file",
     "examples/ocean-wasm/src/wasm32/ocean.hex",
@@ -520,7 +471,6 @@ test("zero slice extracts routine, label, line range, and byte range without mod
 
   // Slice arm64 by byte range and line range.
   const aRange = runCli([
-    "--experimental=hex-index",
     "slice",
     "--file",
     "test/fixtures/arm64/count-newlines.hex",
@@ -536,7 +486,6 @@ test("zero slice extracts routine, label, line range, and byte range without mod
 
   // Slice by internal label.
   const aLabel = runCli([
-    "--experimental=hex-index",
     "slice",
     "--file",
     "test/fixtures/arm64/count-newlines.hex",
@@ -549,13 +498,12 @@ test("zero slice extracts routine, label, line range, and byte range without mod
   assert.match((JSON.parse(aLabel.stdout) as { text: string }).text, /ret/);
 
   // Negative: missing routine -> exit 1.
-  const missing = runCli(["--experimental=hex-index", "slice", "--file", "examples/ocean/src/x86_64/ocean.hex", "--routine", "no_such_fn"]);
+  const missing = runCli(["slice", "--file", "examples/ocean/src/x86_64/ocean.hex", "--routine", "no_such_fn"]);
   assert.equal(missing.status, 1);
   assert.equal((JSON.parse(missing.stdout) as { code: string }).code, "routine-not-found");
 
   // Negative: multiple selectors -> exit 2.
   const multiSel = runCli([
-    "--experimental=hex-index",
     "slice",
     "--file",
     "examples/ocean/src/x86_64/ocean.hex",
@@ -601,7 +549,7 @@ test("zero lint --scope suppresses outside advisories but ALWAYS reports problem
   assert.ok(fullAdvOut.advisories.length >= 1, "unscoped lint reports advisory in routine_b");
 
   // Scoped to routine_a: exit 0, outside advisory suppressed.
-  const scopedAdv = runCli(["--experimental=hex-index", "lint", "--file", advFile, "--scope", "routine_a"]);
+  const scopedAdv = runCli(["lint", "--file", advFile, "--scope", "routine_a"]);
   assert.equal(scopedAdv.status, 0, scopedAdv.stderr);
   const scopedAdvOut = JSON.parse(scopedAdv.stdout) as {
     ok: boolean;
@@ -629,7 +577,6 @@ test("zero lint --scope suppresses outside advisories but ALWAYS reports problem
     ].join("\n"),
   );
   const brokenRes = runCli([
-    "--experimental=hex-index",
     "lint",
     "--file",
     brokenOutside,
@@ -666,7 +613,6 @@ test("zero lint --scope suppresses outside advisories but ALWAYS reports problem
     ].join("\n"),
   );
   const armLint = runCli([
-    "--experimental=hex-index",
     "lint",
     "--file",
     armBroken,
@@ -690,7 +636,6 @@ test("zero lint --scope suppresses outside advisories but ALWAYS reports problem
     ].join("\n"),
   );
   const wasmOff = runCli([
-    "--experimental=hex-index",
     "lint-offsets",
     "--file",
     wasmBroken,
@@ -712,7 +657,6 @@ test("zero lint --scope suppresses outside advisories but ALWAYS reports problem
 test("verify-leaf, verify-elf, validate-wasm, and verify-wasm-leaf honor --scope without skipping full checks", () => {
   // verify-leaf: passing x86-64 leaf scoped to first 2 bytes omits later instructions.
   const leafOk = runCli([
-    "--experimental=hex-index",
     "verify-leaf",
     "--hex",
     "31 c0 48 83 c0 01 c3",
@@ -732,7 +676,6 @@ test("verify-leaf, verify-elf, validate-wasm, and verify-wasm-leaf honor --scope
 
   // verify-leaf: failing x86-64 leaf where `syscall` (0f 05) is OUTSIDE scope MUST still fail!
   const leafFail = runCli([
-    "--experimental=hex-index",
     "verify-leaf",
     "--hex",
     "31 c0 0f 05 c3",
@@ -753,7 +696,6 @@ test("verify-leaf, verify-elf, validate-wasm, and verify-wasm-leaf honor --scope
 
   // verify-leaf arm64: passing leaf with --scope.
   const armLeafOk = runCli([
-    "--experimental=hex-index",
     "verify-leaf",
     "--file",
     "test/fixtures/arm64/count-newlines.hex",
@@ -771,7 +713,6 @@ test("verify-leaf, verify-elf, validate-wasm, and verify-wasm-leaf honor --scope
   const createRes = runCli(["create", projDir, "--template", "elf64-pie"]);
   assert.equal(createRes.status, 0, createRes.stderr);
   const elfRes = runCli([
-    "--experimental=hex-index",
     "verify-elf",
     "--elf",
     join(projDir, "app"),
@@ -791,7 +732,6 @@ test("verify-leaf, verify-elf, validate-wasm, and verify-wasm-leaf honor --scope
 
   // validate-wasm: passing module with --scope prepare.
   const vwRes = runCli([
-    "--experimental=hex-index",
     "validate-wasm",
     "--file",
     "examples/ocean-wasm/src/wasm32/ocean.hex",
@@ -807,7 +747,6 @@ test("verify-leaf, verify-elf, validate-wasm, and verify-wasm-leaf honor --scope
   // verify-wasm-leaf: passing leaf body (`00 20 00 20 01 6a 0b` = (i32, i32) -> i32 add) with --scope,
   // and failing leaf where violation is OUTSIDE --scope must still fail.
   const vwlRes = runCli([
-    "--experimental=hex-index",
     "verify-wasm-leaf",
     "--hex",
     "00 20 00 20 01 6a 0b",
@@ -818,7 +757,6 @@ test("verify-leaf, verify-elf, validate-wasm, and verify-wasm-leaf honor --scope
   assert.equal((JSON.parse(vwlRes.stdout) as { ok: boolean }).ok, true);
 
   const vwlFail = runCli([
-    "--experimental=hex-index",
     "verify-wasm-leaf",
     "--hex",
     "00 20 00 20 01 6a 40 00 0b",
@@ -836,7 +774,6 @@ test("verify-leaf, verify-elf, validate-wasm, and verify-wasm-leaf honor --scope
 
   // Negative: unknown routine name in --scope refuses with scope-not-found (exit 1).
   const badScope = runCli([
-    "--experimental=hex-index",
     "lint",
     "--file",
     "test/fixtures/arm64/count-newlines.hex",
@@ -850,7 +787,6 @@ test("verify-leaf, verify-elf, validate-wasm, and verify-wasm-leaf honor --scope
 
   // Negative: invalid --scope syntax refuses with exit 2.
   const syntaxScope = runCli([
-    "--experimental=hex-index",
     "lint",
     "--file",
     "test/fixtures/arm64/count-newlines.hex",
@@ -860,6 +796,26 @@ test("verify-leaf, verify-elf, validate-wasm, and verify-wasm-leaf honor --scope
     "0x20..0x10",
   ]);
   assert.equal(syntaxScope.status, 2);
+
+  // Negative: verify-leaf --scope refuses unsupported foreign-ABI / ELF / rodata flags fail-closed (exit 2).
+  for (const extra of [
+    ["--abi", "sysv-x86_64"],
+    ["--signature", "u64(u64)"],
+    ["--caller-stack-bytes", "16"],
+    ["--rodata-hex", "00"],
+    ["--elf", "examples/wc/src/x86_64/wc.hex"],
+  ]) {
+    const badCombo = runCli([
+      "verify-leaf",
+      "--hex",
+      "31 c0 c3",
+      "--scope",
+      "0x0..0x2",
+      ...extra,
+    ]);
+    assert.equal(badCombo.status, 2, `verify-leaf --scope with ${extra[0]} must fail closed`);
+    assert.ok(badCombo.stderr.includes(extra[0] as string));
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -927,7 +883,6 @@ test("0grep-size (~367k tokens) single .hex navigation reads dramatically fewer 
 
   // Navigation task: locate the routine issuing `openat` and read only that routine's code.
   const searchRes = runCli([
-    "--experimental=hex-index",
     "search",
     "--file",
     bigFile,
@@ -944,7 +899,6 @@ test("0grep-size (~367k tokens) single .hex navigation reads dramatically fewer 
   assert.equal(searchOut.matches[0]!.routine, "scan_open_input");
 
   const sliceRes = runCli([
-    "--experimental=hex-index",
     "slice",
     "--file",
     bigFile,
@@ -966,7 +920,7 @@ test("0grep-size (~367k tokens) single .hex navigation reads dramatically fewer 
   assert.ok(afterTokens < wholeFileTokens / 50, `expected >=50x token reduction, got ${String(wholeFileTokens)} -> ${String(afterTokens)}`);
 
   // Verify index also succeeds cleanly on the full ~367k-token file.
-  const idxRes = runCli(["--experimental=hex-index", "index", "--file", bigFile, "--compact"]);
+  const idxRes = runCli(["index", "--file", bigFile, "--compact"]);
   assert.equal(idxRes.status, 0, idxRes.stderr);
   const idxOut = JSON.parse(idxRes.stdout) as { ok: boolean; routineCount: number; totalTokens: number };
   assert.equal(idxOut.ok, true);
@@ -1017,7 +971,6 @@ test("security regression 2: scoped verify-wasm-leaf reads `self` and refuses no
 
   // Leaf body calling function 2 (`00` locals, `local.get 0`, `local.get 1`, `call 2`, `end`).
   const selfCallRes = runCli([
-    "--experimental=hex-index",
     "verify-wasm-leaf",
     "--hex",
     "00 20 00 20 01 10 02 0b",
@@ -1041,7 +994,6 @@ test("security regression 2: scoped verify-wasm-leaf reads `self` and refuses no
     }),
   );
   const badCallsRes = runCli([
-    "--experimental=hex-index",
     "verify-wasm-leaf",
     "--hex",
     "00 20 00 20 01 10 02 0b",
@@ -1074,7 +1026,7 @@ test("review regression 1: byte-range scopes exclude out-of-range offsets on an 
   const file = join(dir, "same-line.hex");
   writeFileSync(file, "0000: e9 00 00 00 00 c3 ; packed\n");
 
-  const outOfRange = runCli(["--experimental=hex-index", "lint", "--file", file, "--scope", "0x5..0x6"]);
+  const outOfRange = runCli(["lint", "--file", file, "--scope", "0x5..0x6"]);
   assert.equal(outOfRange.status, 0, outOfRange.stderr);
   const outObj = JSON.parse(outOfRange.stdout) as {
     advisories: unknown[];
@@ -1083,7 +1035,7 @@ test("review regression 1: byte-range scopes exclude out-of-range offsets on an 
   assert.equal(outObj.advisories.length, 0);
   assert.equal(outObj.scope.suppressedAdvisories, 1);
 
-  const inRange = runCli(["--experimental=hex-index", "lint", "--file", file, "--scope", "0x0..0x5"]);
+  const inRange = runCli(["lint", "--file", file, "--scope", "0x0..0x5"]);
   assert.equal(inRange.status, 0, inRange.stderr);
   const inObj = JSON.parse(inRange.stdout) as {
     advisories: Array<{ instructionOffset: number }>;
@@ -1096,13 +1048,12 @@ test("review regression 1: byte-range scopes exclude out-of-range offsets on an 
 
 test("review regression 2: combining --bytes with --mnemonic, --reg, or --syscall enforces logical AND", () => {
   // All `0f 05` bytes in ls.hex vs those specifically invoking `openat`.
-  const allSyscalls = runCli(["--experimental=hex-index", "search", "--file", "examples/ls/src/x86_64/ls.hex", "--bytes", "0f 05"]);
+  const allSyscalls = runCli(["search", "--file", "examples/ls/src/x86_64/ls.hex", "--bytes", "0f 05"]);
   assert.equal(allSyscalls.status, 0, allSyscalls.stderr);
   const allCount = (JSON.parse(allSyscalls.stdout) as { totalMatches: number }).totalMatches;
   assert.ok(allCount > 2);
 
   const onlyOpenat = runCli([
-    "--experimental=hex-index",
     "search",
     "--file",
     "examples/ls/src/x86_64/ls.hex",
@@ -1121,7 +1072,6 @@ test("review regression 2: combining --bytes with --mnemonic, --reg, or --syscal
 
   // Contradictory conjunction (`0f 05` is `syscall`, not `add`) must return 0 matches.
   const impossible = runCli([
-    "--experimental=hex-index",
     "search",
     "--file",
     "examples/ls/src/x86_64/ls.hex",
@@ -1138,7 +1088,6 @@ test("review regression 2: combining --bytes with --mnemonic, --reg, or --syscal
   const leaf = join(dir, "leaf.hex");
   writeFileSync(leaf, "0000: 31 c0 ; xor eax, eax\n0002: c3 ; ret\n");
   const wrongReg = runCli([
-    "--experimental=hex-index",
     "search",
     "--file",
     leaf,
@@ -1151,7 +1100,6 @@ test("review regression 2: combining --bytes with --mnemonic, --reg, or --syscal
   assert.equal((JSON.parse(wrongReg.stdout) as { totalMatches: number }).totalMatches, 0);
 
   const rightReg = runCli([
-    "--experimental=hex-index",
     "search",
     "--file",
     leaf,
@@ -1186,7 +1134,6 @@ test("review regression 3: verify-leaf --scope aligns nonzero byte rulers with z
     ].join("\n"),
   );
   const okRes = runCli([
-    "--experimental=hex-index",
     "verify-leaf",
     "--file",
     okFile,
@@ -1216,7 +1163,6 @@ test("review regression 3: verify-leaf --scope aligns nonzero byte rulers with z
     ].join("\n"),
   );
   const failIn = runCli([
-    "--experimental=hex-index",
     "verify-leaf",
     "--file",
     failFile,
@@ -1231,7 +1177,6 @@ test("review regression 3: verify-leaf --scope aligns nonzero byte rulers with z
   assert.equal(failInOut.scope.brokenElsewhere, false);
 
   const failOut = runCli([
-    "--experimental=hex-index",
     "verify-leaf",
     "--file",
     failFile,

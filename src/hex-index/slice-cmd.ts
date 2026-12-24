@@ -5,8 +5,8 @@
  * Read-only: emits the exact unmodified lines and optional decoded mnemonics. Never writes
  * or moves any byte.
  */
-import { sliceHex } from "../../verify/bytes.ts";
-import { splitComment } from "../../verify/parse-hex.ts";
+import { sliceHex } from "../verify/bytes.ts";
+import { splitComment } from "../verify/parse-hex.ts";
 import { analyzeHexText } from "./analyze.ts";
 import { parseNonNegativeOffset } from "./parse.ts";
 import { estimateTokens } from "./tokens.ts";

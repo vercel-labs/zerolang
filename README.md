@@ -114,8 +114,8 @@ assembles, synthesizes, relocates, or rewrites instructions.
 | Native targets | `linux-x86_64`, `linux-aarch64` (statically linked PIE ELF64) |
 | WebAssembly targets | `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, `wasm64-browser`, `wasm32-core-threads`, `wasm32-browser-threads`, `wasm64-core-threads`, `wasm64-browser-threads` |
 | Leaf profiles | `zerolang-leaf-v1` (x86-64), `zerolang-leaf-arm64-v1` (AArch64), `zerolang-wasm32-leaf-v1` (wasm32), `zerolang-wasm64-leaf-v1` (wasm64), `zerolang-wasm32-threads-v1` / `zerolang-wasm64-threads-v1` (wasm threads) |
-| CLI commands | `verify`, `audit`, `verify-leaf`, `infer-contract`, `verify-elf`, `symbols`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `fmt`, `lint`, `lsp`, `mcp`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset`, `pack`, `skills`, `host-features`, `project-abi`, `validate-wasm`, `trace`, `verify-wasm-leaf` (plus `--version`, `--help`, and experimental `coverage`) |
-| Experimental commands | `zero coverage` (machine-code coverage), opt-in `--experimental=hex-index` (`index`, `search`, `slice`, `--scope`), and opt-in `--experimental=prove` (`spec-check`, `spec-fmt`, `spec-eval`, `prove` for x86-64, AArch64, ELF64 symbols, wasm32, wasm64, and wasm32-threads / wasm64-threads, with functional, shared-memory trap-safety, and side-channel proofs) |
+| CLI commands | `verify`, `audit`, `verify-leaf`, `infer-contract`, `verify-elf`, `symbols`, `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `profile`, `lint-offsets`, `fmt`, `lint`, `index`, `search`, `slice`, `lsp`, `mcp`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `offset`, `pack`, `skills`, `host-features`, `project-abi`, `validate-wasm`, `trace`, `verify-wasm-leaf` (plus `--version`, `--help`, `--scope`, and experimental `coverage`) |
+| Experimental commands | `zero coverage` (machine-code coverage) and opt-in `--experimental=prove` (`spec-check`, `spec-fmt`, `spec-eval`, `prove` for x86-64, AArch64, ELF64 symbols, wasm32, wasm64, and wasm32-threads / wasm64-threads, with functional, shared-memory trap-safety, and side-channel proofs) |
 | Documentation | [zerolang.ai](https://zerolang.ai) |
 
 A project directory holds one binary image (`app`) and the records that bind its specification and
@@ -268,9 +268,6 @@ experimental on the main command surface, and two additional feature sets requir
   `zero coverage --project`) with LCOV 2.0 and JSON export, annotated hex listings, threshold
   gates, and byte-pinned exclusions for `linux-aarch64` (built-in emulator) and `linux-x86_64`
   leaves (`guest-exec`).
-- `--experimental=hex-index`: read-only `zero index`, `zero search`, and `zero slice` over `.hex`
-  files across `linux-x86_64`, `linux-aarch64`, `wasm32`, `wasm64`, `wasm32-threads`, and
-  `wasm64-threads`, plus `--scope` filtering on check commands. See `docs/experimental/hex-index.md`.
 - `--experimental=prove`: `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, and SMT-LIB2
   functional-correctness proving (`zero prove`) for `linux-x86_64` (scalar, SSE2, AVX2 + BMI1 +
   `bzhi` + `popcnt`, and AVX-512 EVEX integer + opmask, including verified `--callee` and

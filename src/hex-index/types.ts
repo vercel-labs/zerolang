@@ -2,7 +2,7 @@
  * Plain-data types for the experimental `hex-index` module.
  */
 
-import type { ProofTarget } from "../../arch/targets.ts";
+import type { ProofTarget } from "../arch/targets.ts";
 
 export type HexIndexArchId = ProofTarget;
 

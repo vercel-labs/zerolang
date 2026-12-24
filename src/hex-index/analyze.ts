@@ -5,19 +5,19 @@
  * Read-only lab equipment: decodes bytes through zerolang's primary and cross-check
  * decoders, refuses undecodable or disagreeing code spans, and never writes or moves bytes.
  */
-import { archById, archNormalizeReg, type ArchDescriptor } from "../../arch/descriptor.ts";
-import { crossCheckForArch, decodeForArch } from "../../arch/dispatch.ts";
-import type { DecodedInsn } from "../../arch/insn.ts";
-import type { ByteSourceMap } from "../../verify/source-map.ts";
-import { crossCheckWasmInstructions, crossCheckWasmModule } from "../../wasm/cross-check.ts";
+import { archById, archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
+import { crossCheckForArch, decodeForArch } from "../arch/dispatch.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
+import type { ByteSourceMap } from "../verify/source-map.ts";
+import { crossCheckWasmInstructions, crossCheckWasmModule } from "../wasm/cross-check.ts";
 import {
   decodeWasmInstructions,
   decodeWasmModule,
   type WasmDecodedCodeBody,
   type WasmDecodedModule,
   type WasmInsn,
-} from "../../wasm/decode.ts";
-import { WASM_MAGIC, WASM_VERSION } from "../../wasm/types.ts";
+} from "../wasm/decode.ts";
+import { WASM_MAGIC, WASM_VERSION } from "../wasm/types.ts";
 import {
   buildByteLineIndex,
   extractCodeSpans,
