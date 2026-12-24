@@ -104,6 +104,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/user.h>
+#include <sys/vfs.h>
 #include <sys/wait.h>
 #include <sys/auxv.h>
 #include <time.h>
@@ -124,6 +125,8 @@
 #define MAX_STEPS ((uint64_t)65536)
 #define MAX_TIMEOUT_MS ((uint64_t)300000)
 #define MAX_RSS_BYTES ((uint64_t)1024 * 1024 * 1024)
+#define MAX_VIRTUAL_BYTES ((uint64_t)16ULL * 1024 * 1024 * 1024)
+#define CGROUP2_SUPER_MAGIC_VAL 0x63677270UL
 #define MAX_CAPTURE ((uint64_t)4 * 1024 * 1024)
 #define MAX_STDOUT_CAPTURE ((uint64_t)64 * 1024 * 1024)
 #define OUTPUT_FSIZE_LIMIT ((uint64_t)64 * 1024 * 1024)
@@ -194,7 +197,19 @@ static const char *signal_name(int sig) {
 }
 
 static const char *const OUTCOMES[] = {"returned", "exited", "trap",      "fault", "seccomp",
-                                       "timeout",  "cpu-limit", "step-limit", "setup", "none"};
+                                       "timeout",  "cpu-limit", "step-limit", "rss-limit", "setup", "none"};
+
+enum {
+  MEM_ENFORCE_RLIMIT_AS = 0,
+  MEM_ENFORCE_CGROUP_V2,
+  MEM_ENFORCE_ADVISORY,
+};
+
+static const char *mem_enforcement_name(int mode) {
+  if (mode == MEM_ENFORCE_CGROUP_V2) return "cgroup-v2";
+  if (mode == MEM_ENFORCE_ADVISORY) return "advisory-poll";
+  return "rlimit-as";
+}
 
 typedef struct {
   uint32_t signo, code;
@@ -1007,7 +1022,7 @@ typedef struct {
   int root_tmpfs;
   const char *fixture_dir;
   const char *output_dir;
-  uint64_t cpu_ms, rss_bytes;
+  uint64_t cpu_ms, rss_bytes, max_virtual_bytes;
   /* Opt-in foreign leaf ABI + relative-VA RODATA layout (zero/NONE for default .hex leaves). */
   int foreign_abi;
   int foreign_sig;
@@ -1042,7 +1057,7 @@ typedef struct {
   volatile region_rec region[MAX_REGIONS];
 } shared_page;
 enum { OUT_RETURNED, OUT_EXITED, OUT_TRAP, OUT_FAULT, OUT_SECCOMP, OUT_TIMEOUT, OUT_CPU_LIMIT,
-       OUT_STEP_LIMIT, OUT_SETUP, OUT_NONE };
+       OUT_STEP_LIMIT, OUT_RSS_LIMIT, OUT_SETUP, OUT_NONE };
 /* offset, rax, rdi, rsi, rcx, rdx, r8, r9, r10, r11, rflags */
 typedef struct { uint64_t v[GUEST_NSTEP_FIELDS]; } trace_step;
 
@@ -2226,7 +2241,8 @@ static void child_run(const guest_plan *plan) {
   uint64_t cpu_s = (plan->cpu_ms + 999) / 1000;
   if (cpu_s < 1) cpu_s = 1;
   uint64_t as_limit = 0;
-  if (add_u64(mapped, plan->rss_bytes, &as_limit) != 0) _exit(CHILD_ELF_LAYOUT);
+  uint64_t virt_headroom = plan->max_virtual_bytes > plan->rss_bytes ? plan->max_virtual_bytes : plan->rss_bytes;
+  if (add_u64(mapped, virt_headroom, &as_limit) != 0) _exit(CHILD_ELF_LAYOUT);
   uint64_t fsize_limit = plan->output_dir != NULL ? OUTPUT_FSIZE_LIMIT : 0;
   set_limit(RLIMIT_CORE, 0, 0);
   set_limit(RLIMIT_CPU, cpu_s, cpu_s + 1);
@@ -2462,8 +2478,9 @@ typedef struct {
 } cov_edge;
 
 typedef struct {
-  int outcome, status, sig, timed_out, have_fault, started, returned, reaped, exit_code, out_fd, err_fd, pipe_fd;
+  int outcome, status, sig, timed_out, rss_exceeded, have_fault, started, returned, reaped, exit_code, out_fd, err_fd, pipe_fd;
   int offset_known, hw_armed;
+  uint64_t advisory_rss_limit;
   int hw_hit_count, hw_hits_truncated, hw_slot_hits[GUEST_HW_SLOTS];
   hw_hit hit[MAX_HW_HITS];
   uint64_t steps, wall_us, result;
@@ -2562,13 +2579,381 @@ typedef struct { capture *out, *err, *pipe; int out_fd, err_fd, pipe_fd; } pipes
  * yields instead of sleeping on a poll timeout, which keeps a round trip in the
  * microsecond range. A child running under a plain continue needs no polling either, but
  * the deadline still has to be checked, so there the parent sleeps briefly. */
-static int wait_stop(int pid, int *status, uint64_t deadline, pipes *pl, int *timed_out, int spin) {
+/* ---- kernel-enforced cgroup v2 memory boundary ----------------------- */
+
+typedef struct {
+  int active;
+  int parent_fd;
+  int leaf_fd;
+  char leaf_name[128];
+} cgroup_ctx;
+
+static void cgroup_init(cgroup_ctx *cg) {
+  cg->active = 0;
+  cg->parent_fd = -1;
+  cg->leaf_fd = -1;
+  cg->leaf_name[0] = '\0';
+}
+
+static int cgroup_read_at(int dirfd, const char *name, char *buf, size_t cap) {
+  int fd = openat(dirfd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) return -1;
+  ssize_t n = read(fd, buf, cap - 1);
+  close(fd);
+  if (n < 0) return -1;
+  buf[n] = '\0';
+  return 0;
+}
+
+static int cgroup_write_at(int dirfd, const char *name, const char *text) {
+  int fd = openat(dirfd, name, O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) return -1;
+  size_t len = strlen(text);
+  ssize_t n = write(fd, text, len);
+  int saved = errno;
+  close(fd);
+  errno = saved;
+  return (n >= 0 && (size_t)n == len) ? 0 : -1;
+}
+
+/* Open a validated cgroup v2 directory under `/sys/fs/cgroup` without following symlinks. */
+static int cgroup_open_verified_dir(const char *path) {
+  if (path == NULL || strncmp(path, "/sys/fs/cgroup", 14) != 0) return -1;
+  if (path[14] != '\0' && path[14] != '/') return -1;
+  int root = open("/sys/fs/cgroup", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (root < 0) return -1;
+  struct statfs sfs;
+  if (fstatfs(root, &sfs) != 0 || (unsigned long)sfs.f_type != CGROUP2_SUPER_MAGIC_VAL) {
+    close(root);
+    return -1;
+  }
+  const char *rel = path + 14;
+  while (*rel == '/') rel++;
+  if (*rel == '\0') return root;
+  int cur = root;
+  while (*rel != '\0') {
+    const char *slash = strchr(rel, '/');
+    size_t clen = slash != NULL ? (size_t)(slash - rel) : strlen(rel);
+    if (clen == 0 || clen >= 255) {
+      close(cur);
+      return -1;
+    }
+    char comp[256];
+    memcpy(comp, rel, clen);
+    comp[clen] = '\0';
+    if (strcmp(comp, ".") == 0 || strcmp(comp, "..") == 0) {
+      close(cur);
+      return -1;
+    }
+    int next = openat(cur, comp, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    close(cur);
+    if (next < 0) return -1;
+    if (fstatfs(next, &sfs) != 0 || (unsigned long)sfs.f_type != CGROUP2_SUPER_MAGIC_VAL) {
+      close(next);
+      return -1;
+    }
+    cur = next;
+    rel += clen;
+    while (*rel == '/') rel++;
+  }
+  return cur;
+}
+
+static int read_proc_cgroup_v2_path(const char *proc_path, char *out, size_t cap) {
+  int fd = open(proc_path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return -1;
+  char buf[4096];
+  ssize_t n = read(fd, buf, sizeof buf - 1);
+  close(fd);
+  if (n <= 0) return -1;
+  buf[n] = '\0';
+  char *line = buf;
+  while (line != NULL && *line != '\0') {
+    char *nl = strchr(line, '\n');
+    if (nl != NULL) *nl = '\0';
+    if (strncmp(line, "0::", 3) == 0) {
+      const char *rel = line + 3;
+      if (strlen(rel) + 1 > cap) return -1;
+      snprintf(out, cap, "%s", rel);
+      return 0;
+    }
+    line = nl != NULL ? nl + 1 : NULL;
+  }
+  return -1;
+}
+
+static int cgroup_has_word(const char *list, const char *word) {
+  size_t wlen = strlen(word);
+  const char *p = list;
+  while (*p != '\0') {
+    while (*p == ' ' || *p == '\t' || *p == '\n') p++;
+    const char *start = p;
+    while (*p != '\0' && *p != ' ' && *p != '\t' && *p != '\n') p++;
+    if ((size_t)(p - start) == wlen && memcmp(start, word, wlen) == 0) return 1;
+  }
+  return 0;
+}
+
+static int cgroup_discover_parent_fd(const char *override_root) {
+  char path[4096];
+  if (override_root != NULL && override_root[0] != '\0') {
+    return cgroup_open_verified_dir(override_root);
+  }
+  char rel[2048];
+  if (read_proc_cgroup_v2_path("/proc/self/cgroup", rel, sizeof rel) != 0) return -1;
+  if (rel[0] == '/' && rel[1] == '\0') {
+    snprintf(path, sizeof path, "/sys/fs/cgroup");
+  } else {
+    snprintf(path, sizeof path, "/sys/fs/cgroup%s", rel);
+  }
+  return cgroup_open_verified_dir(path);
+}
+
+static void cgroup_cleanup(cgroup_ctx *cg) {
+  if (!cg->active) return;
+  if (cg->leaf_fd >= 0) {
+    (void)cgroup_write_at(cg->leaf_fd, "cgroup.kill", "1\n");
+    char procs[4096];
+    if (cgroup_read_at(cg->leaf_fd, "cgroup.procs", procs, sizeof procs) == 0) {
+      char *p = procs;
+      while (*p != '\0') {
+        char *end = NULL;
+        long v = strtol(p, &end, 10);
+        if (end == p) break;
+        if (v > 1) kill((pid_t)v, SIGKILL);
+        p = end;
+        while (*p == '\n' || *p == ' ' || *p == '\t') p++;
+      }
+    }
+    close(cg->leaf_fd);
+    cg->leaf_fd = -1;
+  }
+  if (cg->parent_fd >= 0) {
+    if (cg->leaf_name[0] != '\0') {
+      for (int attempt = 0; attempt < 40; attempt++) {
+        if (unlinkat(cg->parent_fd, cg->leaf_name, AT_REMOVEDIR) == 0) break;
+        if (errno == ENOENT) break;
+        struct timespec ts = {0, 5 * 1000 * 1000};
+        nanosleep(&ts, NULL);
+      }
+    }
+    close(cg->parent_fd);
+    cg->parent_fd = -1;
+  }
+  cg->leaf_name[0] = '\0';
+  cg->active = 0;
+}
+
+static cgroup_ctx *g_active_cg = NULL;
+static void cgroup_atexit_cleanup(void) {
+  if (g_active_cg != NULL) cgroup_cleanup(g_active_cg);
+}
+
+static int host_has_active_swap(void) {
+  int fd = open("/proc/swaps", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return 1; /* Fail closed when host swap state cannot be read. */
+  char buf[4096];
+  ssize_t n = read(fd, buf, sizeof buf - 1);
+  close(fd);
+  if (n < 0) return 1;
+  buf[n] = '\0';
+  char *nl = strchr(buf, '\n');
+  if (nl == NULL) return 0;
+  const char *p = nl + 1;
+  while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+  return *p != '\0' ? 1 : 0;
+}
+
+/* Close every open descriptor >= `min_fd` in the child before entering guest code.
+ * Checks `close_range`'s return value and falls back to `/proc/self/fd` or bounded
+ * `RLIMIT_NOFILE`, failing closed (`_exit(126)`) if any descriptor cannot be closed. */
+static void close_fds_from(int min_fd) {
+  if (syscall(SYS_close_range, (unsigned int)min_fd, ~0u, 0) == 0) return;
+  int dirfd = open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (dirfd >= 0) {
+    DIR *d = fdopendir(dirfd);
+    if (d == NULL) _exit(126);
+    int fds[1024];
+    int n = 0;
+    for (;;) {
+      struct dirent *ent = readdir(d);
+      if (ent == NULL) break;
+      if (ent->d_name[0] < '0' || ent->d_name[0] > '9') continue;
+      char *end = NULL;
+      long fd = strtol(ent->d_name, &end, 10);
+      if (end == NULL || *end != '\0' || fd < (long)min_fd || fd == dirfd) continue;
+      if (n < (int)(sizeof fds / sizeof fds[0])) fds[n++] = (int)fd;
+      else if (close((int)fd) != 0 && errno != EBADF) _exit(126);
+    }
+    closedir(d);
+    for (int i = 0; i < n; i++) {
+      if (close(fds[i]) != 0 && errno != EBADF) _exit(126);
+    }
+    return;
+  }
+  struct rlimit rl;
+  if (getrlimit(RLIMIT_NOFILE, &rl) != 0 || rl.rlim_cur == RLIM_INFINITY || rl.rlim_cur > 1048576ULL) {
+    _exit(126);
+  }
+  for (int fd = min_fd; (rlim_t)fd < rl.rlim_cur; fd++) {
+    if (close(fd) != 0 && errno != EBADF) _exit(126);
+  }
+}
+
+static int cgroup_create_and_configure(const char *override_root, uint64_t rss_bytes, cgroup_ctx *cg,
+                                       char *reason, size_t reason_cap) {
+  cgroup_init(cg);
+  int parent_fd = cgroup_discover_parent_fd(override_root);
+  if (parent_fd < 0) {
+    snprintf(reason, reason_cap, "no writable cgroup v2 parent directory");
+    return -1;
+  }
+  char sub[512];
+  if (cgroup_read_at(parent_fd, "cgroup.subtree_control", sub, sizeof sub) != 0) {
+    close(parent_fd);
+    snprintf(reason, reason_cap, "cannot read cgroup.subtree_control");
+    return -1;
+  }
+  if (!cgroup_has_word(sub, "memory")) {
+    if (cgroup_write_at(parent_fd, "cgroup.subtree_control", "+memory\n") != 0 ||
+        cgroup_read_at(parent_fd, "cgroup.subtree_control", sub, sizeof sub) != 0 ||
+        !cgroup_has_word(sub, "memory")) {
+      close(parent_fd);
+      snprintf(reason, reason_cap, "memory controller is not enabled in cgroup.subtree_control");
+      return -1;
+    }
+  }
+  static uint64_t cg_seq = 0;
+  cg_seq++;
+  snprintf(cg->leaf_name, sizeof cg->leaf_name, "zero-guest-%d-%llu", (int)getpid(), (unsigned long long)cg_seq);
+  if (mkdirat(parent_fd, cg->leaf_name, 0700) != 0) {
+    close(parent_fd);
+    cg->leaf_name[0] = '\0';
+    snprintf(reason, reason_cap, "cannot create transient cgroup directory (errno=%d)", errno);
+    return -1;
+  }
+  int leaf_fd = openat(parent_fd, cg->leaf_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (leaf_fd < 0) {
+    unlinkat(parent_fd, cg->leaf_name, AT_REMOVEDIR);
+    close(parent_fd);
+    cg->leaf_name[0] = '\0';
+    snprintf(reason, reason_cap, "cannot open transient cgroup directory");
+    return -1;
+  }
+  cg->parent_fd = parent_fd;
+  cg->leaf_fd = leaf_fd;
+  cg->active = 1;
+
+  char numbuf[64], readback[128];
+  snprintf(numbuf, sizeof numbuf, "%llu\n", (unsigned long long)rss_bytes);
+  if (cgroup_write_at(leaf_fd, "memory.max", numbuf) != 0 ||
+      cgroup_read_at(leaf_fd, "memory.max", readback, sizeof readback) != 0) {
+    cgroup_cleanup(cg);
+    snprintf(reason, reason_cap, "cannot write/verify memory.max");
+    return -1;
+  }
+  char *end = NULL;
+  unsigned long long verified_max = strtoull(readback, &end, 10);
+  if (end == readback || verified_max == 0 || verified_max > (unsigned long long)(rss_bytes + PAGE)) {
+    cgroup_cleanup(cg);
+    snprintf(reason, reason_cap, "memory.max readback mismatch");
+    return -1;
+  }
+  int swap_probe = openat(leaf_fd, "memory.swap.max", O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (swap_probe >= 0) {
+    close(swap_probe);
+    if (cgroup_write_at(leaf_fd, "memory.swap.max", "0\n") != 0 ||
+        cgroup_read_at(leaf_fd, "memory.swap.max", readback, sizeof readback) != 0 ||
+        readback[0] != '0') {
+      cgroup_cleanup(cg);
+      snprintf(reason, reason_cap, "cannot pin memory.swap.max to 0");
+      return -1;
+    }
+  } else if (host_has_active_swap()) {
+    cgroup_cleanup(cg);
+    snprintf(reason, reason_cap, "host swap is active and memory.swap.max is unavailable");
+    return -1;
+  }
+  if (cgroup_write_at(leaf_fd, "memory.oom.group", "1\n") != 0 ||
+      cgroup_read_at(leaf_fd, "memory.oom.group", readback, sizeof readback) != 0 ||
+      readback[0] != '1') {
+    cgroup_cleanup(cg);
+    snprintf(reason, reason_cap, "cannot pin memory.oom.group to 1");
+    return -1;
+  }
+  return 0;
+}
+
+static int cgroup_attach_and_verify(const cgroup_ctx *cg, pid_t child_pid) {
+  if (!cg->active || cg->leaf_fd < 0) return -1;
+  char pid_str[32];
+  snprintf(pid_str, sizeof pid_str, "%d\n", (int)child_pid);
+  if (cgroup_write_at(cg->leaf_fd, "cgroup.procs", pid_str) != 0) return -1;
+  char proc_path[64], cpath[2048];
+  snprintf(proc_path, sizeof proc_path, "/proc/%d/cgroup", (int)child_pid);
+  if (read_proc_cgroup_v2_path(proc_path, cpath, sizeof cpath) != 0) return -1;
+  size_t clen = strlen(cpath);
+  size_t nlen = strlen(cg->leaf_name);
+  if (clen < nlen + 1 || cpath[clen - nlen - 1] != '/' || strcmp(cpath + clen - nlen, cg->leaf_name) != 0) {
+    return -1;
+  }
+  return 0;
+}
+
+static int cgroup_read_oom_events(const cgroup_ctx *cg, uint64_t *oom_kill, uint64_t *oom_group_kill) {
+  *oom_kill = 0;
+  *oom_group_kill = 0;
+  if (!cg->active || cg->leaf_fd < 0) return -1;
+  char buf[2048];
+  if (cgroup_read_at(cg->leaf_fd, "memory.events", buf, sizeof buf) != 0) return -1;
+  char *line = buf;
+  while (line != NULL && *line != '\0') {
+    char *nl = strchr(line, '\n');
+    if (nl != NULL) *nl = '\0';
+    if (strncmp(line, "oom_kill ", 9) == 0) {
+      *oom_kill = strtoull(line + 9, NULL, 10);
+    } else if (strncmp(line, "oom_group_kill ", 15) == 0) {
+      *oom_group_kill = strtoull(line + 15, NULL, 10);
+    }
+    line = nl != NULL ? nl + 1 : NULL;
+  }
+  return 0;
+}
+
+static int read_proc_rss_bytes(pid_t pid, uint64_t *rss_out) {
+  char path[64], buf[256];
+  snprintf(path, sizeof path, "/proc/%d/statm", (int)pid);
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return -1;
+  ssize_t n = read(fd, buf, sizeof buf - 1);
+  close(fd);
+  if (n <= 0) return -1;
+  buf[n] = '\0';
+  char *p = buf;
+  while (*p != '\0' && *p != ' ') p++;
+  while (*p == ' ') p++;
+  if (*p == '\0') return -1;
+  unsigned long long rss_pages = strtoull(p, NULL, 10);
+  uint64_t bytes = 0;
+  if (mul_u64((uint64_t)rss_pages, PAGE, &bytes) != 0) return -1;
+  *rss_out = bytes;
+  return 0;
+}
+
+static int probe_landlock_abi(void) {
+  long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
+  return abi >= 1 ? 1 : 0;
+}
+
+static int wait_stop(int pid, int *status, uint64_t deadline, pipes *pl, int *timed_out, int spin,
+                     uint64_t advisory_rss_limit, int *rss_exceeded) {
   struct pollfd fds[3] = {{pl->out_fd, POLLIN, 0}, {pl->err_fd, POLLIN, 0}, {pl->pipe_fd, POLLIN, 0}};
   /* A stop that arrives within a few hundred yields is the common case: the guest went
    * straight from a resumed stop into the next trap. Yielding first keeps that round trip
    * in the microsecond range instead of paying a poll timeout for it. A guest that runs
    * for longer sleeps on the pipes and costs nothing. */
   uint64_t yields = spin ? 1u << 30 : 500;
+  uint64_t poll_count = 0;
   for (;;) {
     int r = waitpid(pid, status, WNOHANG);
     if (r == pid) return 1;
@@ -2578,6 +2963,13 @@ static int wait_stop(int pid, int *status, uint64_t deadline, pipes *pl, int *ti
     /* The pipe is drained while the guest runs, not after it: a routine that writes more than
      * the capture holds would otherwise block on a full pipe and be killed at the deadline. */
     if (pl->pipe_fd >= 0) drain(pl->pipe_fd, pl->pipe);
+    if (advisory_rss_limit > 0 && rss_exceeded != NULL && ((poll_count++ & 7u) == 0)) {
+      uint64_t cur_rss = 0;
+      if (read_proc_rss_bytes((pid_t)pid, &cur_rss) == 0 && cur_rss > advisory_rss_limit) {
+        *rss_exceeded = 1;
+        return 0;
+      }
+    }
     if (now_us() > deadline) {
       *timed_out = 1;
       return 0;
@@ -2740,7 +3132,8 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
    * is over either way: kill whatever the child is doing and reap it here. Its status is
    * still the initial zero on this path, and a zero status reads as a clean exit, so the
    * check has to be on whether this code saw the child die, not on the status. */
-  int first = wait_stop(pid, &st->status, deadline, &pl, &st->timed_out, single_step);
+  int first = wait_stop(pid, &st->status, deadline, &pl, &st->timed_out, single_step,
+                        st->advisory_rss_limit, &st->rss_exceeded);
   if (first != 1 || !WIFSTOPPED(st->status)) {
     if (first == 1) {
       st->reaped = 1;
@@ -2775,7 +3168,9 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
   ptrace(PTRACE_CONT, pid, NULL, NULL);
 
   for (;;) {
-    if (wait_stop(pid, &st->status, deadline, &pl, &st->timed_out, single_step) != 1) return;
+    if (wait_stop(pid, &st->status, deadline, &pl, &st->timed_out, single_step,
+                  st->advisory_rss_limit, &st->rss_exceeded) != 1)
+      return;
     if (WIFEXITED(st->status) || WIFSIGNALED(st->status)) {
       st->reaped = 1;
       /* Always tear down the guest's entire process group on exit so no background child
@@ -4196,6 +4591,10 @@ int main(int argc, char **argv) {
   const char *extra_argv[MAX_ARGV];
   int extra_argc = 0;
   uint64_t timeout_ms = 2000, cpu_ms = 1000, rss_bytes = 16 * 1024 * 1024;
+  uint64_t max_virtual_bytes = 0;
+  int max_virtual_bytes_given = 0;
+  int allow_advisory_rss = 0;
+  const char *cgroup_root = NULL;
   uint64_t stdout_cap = 65536, stderr_cap = 65536, max_steps = 4096;
   uint64_t max_cov_steps = COV_DEFAULT_MAX_STEPS;
   uint64_t max_code = MAX_CODE, max_input = MAX_INPUT, stack_bytes = STACK_SIZE;
@@ -4261,6 +4660,10 @@ int main(int argc, char **argv) {
     }
     if (strcmp(a, "--allow-no-namespaces") == 0) {
       require_namespaces = 0;
+      continue;
+    }
+    if (strcmp(a, "--allow-advisory-rss") == 0) {
+      allow_advisory_rss = 1;
       continue;
     }
     if (*v == 0 && strcmp(a, "--argv") != 0) return fail(2, "usage", a);
@@ -4411,6 +4814,11 @@ int main(int argc, char **argv) {
     } else if (strcmp(a, "--code-va") == 0) {
       if (parse_u64(v, &code_va) != 0) return fail(2, "usage", v);
       code_va_given = 1;
+    } else if (strcmp(a, "--max-virtual-bytes") == 0) {
+      if (parse_u64(v, &max_virtual_bytes) != 0) return fail(2, "bad-limit", a);
+      max_virtual_bytes_given = 1;
+    } else if (strcmp(a, "--cgroup-root") == 0) {
+      cgroup_root = v;
     } else if (strcmp(a, "--rodata") == 0) {
       if (foreign_ro_count >= MAX_FOREIGN_RODATA) return fail(2, "elf-rodata-limit", a);
       const char *colon = strchr(v, ':');
@@ -4568,6 +4976,12 @@ int main(int argc, char **argv) {
   if (too_large) return fail(2, elf_path != NULL ? "elf-too-large" : "code-too-large", NULL);
   if (code_len == 0) return fail(2, elf_path != NULL ? "elf-empty" : "code-empty", NULL);
   elf_image image;
+  if (max_virtual_bytes_given) {
+    if (max_virtual_bytes == 0 || max_virtual_bytes > MAX_VIRTUAL_BYTES) {
+      return fail(2, "bad-limit", "--max-virtual-bytes");
+    }
+  }
+  uint64_t eff_mem_span = max_virtual_bytes > rss_bytes ? max_virtual_bytes : rss_bytes;
   if (elf_path != NULL) {
     const char *error = NULL;
     if (elf_parse(code, code_len, &image, elf_mode_static_pie, &error) != 0) return fail(2, error, NULL);
@@ -4577,11 +4991,11 @@ int main(int argc, char **argv) {
         return fail(2, "rss-limit-exceeded", "ELF segments exceed the address-space bound");
       }
     }
-    if (needed > rss_bytes) {
+    if (needed > eff_mem_span) {
       char detail[192];
       snprintf(detail, sizeof detail,
                "ELF segments and stack require %llu bytes, which exceeds --rss-bytes %llu; raise --rss-bytes to at least %llu",
-               (unsigned long long)needed, (unsigned long long)rss_bytes, (unsigned long long)needed);
+               (unsigned long long)needed, (unsigned long long)eff_mem_span, (unsigned long long)needed);
       return fail(2, "rss-limit-exceeded", detail);
     }
   }
@@ -4658,6 +5072,30 @@ int main(int argc, char **argv) {
   g_share = (shared_page *)shared;
   g_share->code_len = code_len;
 
+  /* When `--max-virtual-bytes` exceeds `--rss-bytes`, decouple RLIMIT_AS from resident memory
+   * using a kernel-enforced transient cgroup v2 leaf (`memory.max`, `memory.swap.max = 0`,
+   * `memory.oom.group = 1`). Refuse closed with `memory-boundary-unavailable` if delegated
+   * cgroup v2 memory control is unavailable unless `--allow-advisory-rss` is explicitly set. */
+  int mem_enforcement = MEM_ENFORCE_RLIMIT_AS;
+  cgroup_ctx cg;
+  cgroup_init(&cg);
+  if (max_virtual_bytes_given && max_virtual_bytes > rss_bytes) {
+    char cg_reason[192] = {0};
+    if (cgroup_create_and_configure(cgroup_root, rss_bytes, &cg, cg_reason, sizeof cg_reason) == 0) {
+      g_active_cg = &cg;
+      atexit(cgroup_atexit_cleanup);
+      mem_enforcement = MEM_ENFORCE_CGROUP_V2;
+    } else if (allow_advisory_rss) {
+      mem_enforcement = MEM_ENFORCE_ADVISORY;
+    } else {
+      char cap_detail[384];
+      snprintf(cap_detail, sizeof cap_detail,
+               "%s (hostCapabilities: landlock=%s seccomp=true cgroupV2Memory=false)",
+               cg_reason, probe_landlock_abi() ? "true" : "false");
+      return fail(2, "memory-boundary-unavailable", cap_detail);
+    }
+  }
+
   /* The namespaces are created before the fork, so the guest is PID 1 of its own pid
    * namespace. A host that cannot provide them is a setup error unless the caller said
    * the run may go ahead without them. */
@@ -4666,8 +5104,10 @@ int main(int argc, char **argv) {
   long ns = syscall(SYS_unshare, CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC |
                                     CLONE_NEWUTS | CLONE_NEWPID);
   int namespaces = ns == 0;
-  if (!namespaces && require_namespaces)
+  if (!namespaces && require_namespaces) {
+    cgroup_cleanup(&cg);
     return fail(2, "namespaces-unavailable", "the guest needs unprivileged namespaces");
+  }
   int id_map_ok = namespaces && write_id_map(orig_uid, orig_gid) == 0;
 
   /* An empty root for this run, created after the namespaces so it belongs to them. Back it
@@ -4793,7 +5233,16 @@ int main(int argc, char **argv) {
   /* The child holds the write end of `live`; the helper keeps the read end for as long as it
    * lives. A write that nobody can read means the helper is gone. */
   int live[2];
+  int cg_sync[2] = {-1, -1};
+  if (mem_enforcement == MEM_ENFORCE_CGROUP_V2 && pipe(cg_sync) != 0) {
+    cgroup_cleanup(&cg);
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+    return fail(2, "setup", "cgroup sync pipe");
+  }
   if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0 || pipe(live) != 0) {
+    if (cg_sync[0] >= 0) close(cg_sync[0]);
+    if (cg_sync[1] >= 0) close(cg_sync[1]);
+    cgroup_cleanup(&cg);
     cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "setup", "pipes");
   }
@@ -4801,6 +5250,9 @@ int main(int argc, char **argv) {
     int fd = i == 0 ? out_pipe[0] : i == 1 ? err_pipe[0] : case_out[0];
     if (fd < 0) continue;
     if (fcntl(fd, F_SETFL, O_NONBLOCK) != 0) {
+      if (cg_sync[0] >= 0) close(cg_sync[0]);
+      if (cg_sync[1] >= 0) close(cg_sync[1]);
+      cgroup_cleanup(&cg);
       cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
       return fail(2, "setup", "nonblock");
     }
@@ -4808,46 +5260,53 @@ int main(int argc, char **argv) {
 
   pid_t pid = fork();
   if (pid < 0) {
+    if (cg_sync[0] >= 0) close(cg_sync[0]);
+    if (cg_sync[1] >= 0) close(cg_sync[1]);
+    cgroup_cleanup(&cg);
     cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "setup", "fork");
   }
   if (pid == 0) {
-    /* A guest must never outlive its helper. PTRACE_O_EXITKILL is only set once the child
-     * has reached the stop its tracer waits for, so a helper that dies before that stop (a
-     * caller's timeout, a signal, a crash) used to leave a child that went on to raise
-     * SIGSTOP with no tracer and stayed stopped forever. Ask the kernel to kill the child
-     * when its parent goes away, and say so on `live` in the same breath: a helper that died
-     * between the fork and the request leaves nobody to read that byte, and SIGPIPE ends the
-     * child there. A parent that is alive reads nothing, which costs one pipe.
-     * The child leads its own process group as well, so anything the guest forks for itself
-     * is killed with it; the helper kills that group too. */
     signal(SIGPIPE, SIG_DFL);
     prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0);
     close(live[0]);
     if (write(live[1], "1", 1) != 1) _exit(CHILD_PARENT_GONE);
     close(live[1]);
     setpgid(0, 0);
+    /* Pre-mapping cgroup v2 handshake: block before mapping a single guest page until the
+     * parent has written our PID into `cgroup.procs` and verified `/proc/<pid>/cgroup`.
+     * Explicitly close the inherited cgroup directory fds in the child immediately so they
+     * can never survive into guest code even if `close_range` is unavailable. */
+    if (cg.leaf_fd >= 0) {
+      close(cg.leaf_fd);
+      cg.leaf_fd = -1;
+    }
+    if (cg.parent_fd >= 0) {
+      close(cg.parent_fd);
+      cg.parent_fd = -1;
+    }
+    if (cg_sync[0] >= 0) {
+      close(cg_sync[1]);
+      char go = 0;
+      if (read(cg_sync[0], &go, 1) != 1 || go != 'G') _exit(125);
+      close(cg_sync[0]);
+    }
     dup2(in_fd, 0);
     dup2(out_pipe[1], 1);
     dup2(err_pipe[1], 2);
-    /* A case's pipes keep the descriptors the routine's contract names, three to read and four
-     * to write. Only the ends the case asked for survive, and nothing else above two does: a
-     * descriptor the supervisor owns must never reach the guest, because a guest that clears the
-     * non-blocking flag on the supervisor's capture pipe would stall the loop that enforces its
-     * deadline. */
     if (pipe_in_read >= 0 && pipe_in_read != 3 && dup2(pipe_in_read, 3) < 0) _exit(126);
     if (pipe_out_write >= 0 && pipe_out_write != 4 && dup2(pipe_out_write, 4) < 0) _exit(126);
     if (case_in[1] >= 0 && case_in[1] != 3 && case_in[1] != 4) close(case_in[1]);
     if (case_out[0] >= 0 && case_out[0] != 3 && case_out[0] != 4) close(case_out[0]);
     if (pipe_in_read >= 0 && pipe_out_write >= 0) {
-      syscall(SYS_close_range, 5u, ~0u, 0);
+      close_fds_from(5);
     } else if (pipe_in_read >= 0) {
-      syscall(SYS_close_range, 4u, ~0u, 0);
+      close_fds_from(4);
     } else if (pipe_out_write >= 0) {
       close(3);
-      syscall(SYS_close_range, 5u, ~0u, 0);
+      close_fds_from(5);
     } else {
-      syscall(SYS_close_range, 3u, ~0u, 0);
+      close_fds_from(3);
     }
     guest_plan plan;
     memset(&plan, 0, sizeof plan);
@@ -4867,6 +5326,7 @@ int main(int argc, char **argv) {
     plan.output_dir = output_staged ? output_stage : NULL;
     plan.cpu_ms = coverage && cpu_ms < 30000 ? 30000 : cpu_ms;
     plan.rss_bytes = rss_bytes;
+    plan.max_virtual_bytes = max_virtual_bytes_given ? max_virtual_bytes : 0;
     plan.foreign_abi = foreign_abi;
     plan.foreign_sig = foreign_sig;
     plan.caller_stack_bytes = caller_stack_bytes;
@@ -4895,9 +5355,36 @@ int main(int argc, char **argv) {
   /* Closed by the helper's exit, which is what tells the child it is on its own. */
   close(live[1]);
 
+  if (mem_enforcement == MEM_ENFORCE_CGROUP_V2) {
+    close(cg_sync[0]);
+    if (cgroup_attach_and_verify(&cg, pid) != 0) {
+      close(cg_sync[1]);
+      kill(pid, SIGKILL);
+      kill(-pid, SIGKILL);
+      int dummy = 0;
+      while (waitpid(pid, &dummy, 0) < 0 && errno == EINTR) {}
+      cgroup_cleanup(&cg);
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+      return fail(2, "memory-boundary-unavailable", "failed to attach child process to cgroup v2 leaf");
+    }
+    char go = 'G';
+    ssize_t wn = write(cg_sync[1], &go, 1);
+    close(cg_sync[1]);
+    if (wn != 1) {
+      kill(pid, SIGKILL);
+      kill(-pid, SIGKILL);
+      int dummy = 0;
+      while (waitpid(pid, &dummy, 0) < 0 && errno == EINTR) {}
+      cgroup_cleanup(&cg);
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+      return fail(2, "setup", "cgroup sync handshake failed");
+    }
+  }
+
   run_state st;
   memset(&st, 0, sizeof st);
   st.outcome = OUT_NONE;
+  st.advisory_rss_limit = mem_enforcement == MEM_ENFORCE_ADVISORY ? rss_bytes : 0;
   st.out.limit = stdout_cap;
   st.err.limit = stderr_cap;
   /* The capture stops one byte past what the case expects, which is enough to tell a longer write
@@ -4930,6 +5417,14 @@ int main(int argc, char **argv) {
   st.wall_us = now_us() - start;
   if (!st.reaped) kill_and_reap(pid, &st);
   kill(-pid, SIGKILL);
+  /* Read cgroup v2 `memory.events` BEFORE tearing down the transient leaf so OOM attribution
+   * is strictly event-based (`oom_kill > 0 || oom_group_kill > 0`) rather than guessed from
+   * `SIGKILL` alone. Always remove the transient cgroup before returning on any path. */
+  uint64_t cg_oom_kill = 0, cg_oom_group_kill = 0;
+  if (mem_enforcement == MEM_ENFORCE_CGROUP_V2) {
+    (void)cgroup_read_oom_events(&cg, &cg_oom_kill, &cg_oom_group_kill);
+    cgroup_cleanup(&cg);
+  }
   drain(out_pipe[0], &st.out);
   drain(err_pipe[0], &st.err);
   if (case_out[0] >= 0) {
@@ -5002,7 +5497,12 @@ int main(int argc, char **argv) {
     st.sig = (int)st.fault.signo;
     st.exit_code = 128 + st.sig;
   }
-  if (st.timed_out) {
+  if (cg_oom_kill > 0 || cg_oom_group_kill > 0 || st.rss_exceeded) {
+    st.outcome = OUT_RSS_LIMIT;
+    st.have_fault = 0;
+    st.sig = SIGKILL;
+    st.exit_code = 128 + SIGKILL;
+  } else if (st.timed_out) {
     st.outcome = OUT_TIMEOUT;
     st.exit_code = 128 + SIGKILL;
   } else if (st.outcome == OUT_NONE) {
@@ -5095,6 +5595,9 @@ int main(int argc, char **argv) {
            (unsigned long long)g_share->stack_top);
   out_addf(&b, ",\"mode\":\"%s\",\"entry\":\"0x%llx\",\"hwBreakpoints\":%d",
            elf_path != NULL ? "elf" : "leaf", (unsigned long long)g_share->entry, st.hw_armed);
+  if (max_virtual_bytes_given) {
+    out_addf(&b, ",\"memoryEnforcement\":\"%s\"", mem_enforcement_name(mem_enforcement));
+  }
   /* The debug slots the run armed, in the order the caller named them, and every stop they
    * took. Both are always present, as [] when the run named none, so a reply has one shape. */
   out_addf(&b, ",\"hwSlots\":[");

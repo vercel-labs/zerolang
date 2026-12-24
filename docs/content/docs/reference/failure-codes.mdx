@@ -214,6 +214,7 @@ caller runs with a contract attached.
 | `guest-build`, `guest-spawn`, `guest-exec-missing`, `guest-nonsense` | <Num>2</Num> | The helper cannot be built, started, found beside the binary, or understood |
 | `wsl-missing`, `wsl-no-distribution`, `wsl-not-wsl2` | <Num>2</Num> | A Windows host cannot start the Linux guest: WSL2 is not installed, no distribution is installed, or the default distribution runs WSL1 |
 | `namespaces-unavailable`, `isolation-unavailable` | <Num>2</Num> | The host cannot give the guest its namespaces or the isolation it requires |
+| `memory-boundary-unavailable` | <Num>2</Num> | `--max-virtual-bytes` exceeds `--rss-bytes`, but delegated cgroup v2 memory enforcement is unavailable on this host and `--allow-advisory-rss` was not passed |
 | `cpu-feature-missing` | <Num>2</Num> | The host CPU lacks a feature the guest's code needs, so the verified leaf or image never starts. The detail names the missing features |
 | `cpu-scan-undecodable` | <Num>2</Num> | The helper cannot decode the code it must scan for the CPU level, so it refuses before a guest starts |
 | `setup` | <Num>2</Num> | The guest could not be set up, and no guest instruction ran |
