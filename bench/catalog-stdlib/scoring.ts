@@ -88,6 +88,7 @@ export type ScoredComparison = {
   treatment_green_rate: number;
   pass_rate_delta_pp: number;
   hidden_wrong_total: number;
+  control_hidden_wrong_total: number;
   executed_adoption_rate: number;
   executed_catalog_byte_share: number;
   token_improvement: RatioEstimate;
@@ -329,12 +330,20 @@ export function scorePairedComparison(
   const reasons: string[] = [];
   const allRuns: EvalRunRecord[] = [...controlRuns, ...treatmentRuns];
 
-  let hiddenWrong = 0;
-  // Fail closed on missing host, stale index digest, or hidden wrong answers on ANY run
-  // (including unpaired runs so no failing run can be silently dropped from safety accounting).
+  let controlHiddenWrong = 0;
+  let treatmentHiddenWrong = 0;
+  // Fail closed on missing host or stale index digest across ANY run (including unpaired runs).
+  // Hidden wrong answers are tracked per arm so a control-arm hand-coding bug never penalizes
+  // a candidate catalog that eliminated the bug, while any treatment wrong answer (even on an
+  // unpaired run) still fails closed.
+  for (let i = 0; i < controlRuns.length; i++) {
+    controlHiddenWrong += (controlRuns[i] as EvalRunRecord).hidden_wrong_answers;
+  }
+  for (let i = 0; i < treatmentRuns.length; i++) {
+    treatmentHiddenWrong += (treatmentRuns[i] as EvalRunRecord).hidden_wrong_answers;
+  }
   for (let i = 0; i < allRuns.length; i++) {
     const r = allRuns[i] as EvalRunRecord;
-    hiddenWrong += r.hidden_wrong_answers;
     if (r.status === "host_unavailable") {
       reasons.push(`host-unavailable on ${r.run_id} (${r.task_id})`);
     }
@@ -451,8 +460,10 @@ export function scorePairedComparison(
           ctrlTokenRatio.ci95_low >= minAllowedRatio &&
           ctrlWallRatio.ci95_low >= minAllowedRatio));
 
-  if (hiddenWrong > cfg.hidden_wrong_answers_allowed) {
-    reasons.push(`hidden-wrong-answers: ${String(hiddenWrong)} > ${String(cfg.hidden_wrong_answers_allowed)}`);
+  const gatedHiddenWrong =
+    mode === "aa" ? controlHiddenWrong + treatmentHiddenWrong : treatmentHiddenWrong;
+  if (gatedHiddenWrong > cfg.hidden_wrong_answers_allowed) {
+    reasons.push(`hidden-wrong-answers: ${String(gatedHiddenWrong)} > ${String(cfg.hidden_wrong_answers_allowed)}`);
   }
 
   if (mode === "aa") {
@@ -479,7 +490,8 @@ export function scorePairedComparison(
       control_green_rate: ctrlRate,
       treatment_green_rate: treatRate,
       pass_rate_delta_pp: passDeltaPp,
-      hidden_wrong_total: hiddenWrong,
+      hidden_wrong_total: treatmentHiddenWrong,
+      control_hidden_wrong_total: controlHiddenWrong,
       executed_adoption_rate: executedAdoptionRate,
       executed_catalog_byte_share: executedCatalogByteShare,
       token_improvement: tokenImprovement,
@@ -542,7 +554,8 @@ export function scorePairedComparison(
     control_green_rate: ctrlRate,
     treatment_green_rate: treatRate,
     pass_rate_delta_pp: passDeltaPp,
-    hidden_wrong_total: hiddenWrong,
+    hidden_wrong_total: treatmentHiddenWrong,
+    control_hidden_wrong_total: controlHiddenWrong,
     executed_adoption_rate: executedAdoptionRate,
     executed_catalog_byte_share: executedCatalogByteShare,
     token_improvement: tokenImprovement,

@@ -276,6 +276,10 @@ test("darwin-aarch64 verifies raw scalar leaves with the Apple register rules", 
   const body = parseJsonOut(result.stdout);
   assert.equal(body.code, "verified");
   assert.equal((body.leaf as JsonRecord).profile, "zerolang-leaf-darwin-arm64-v1");
+  const compact = runCli([...args, "--hex", LENGTH_LEAF, "--compact"]);
+  assert.equal(compact.status, 0, compact.stderr);
+  assert.equal(parseJsonOut(compact.stdout).profile, "zerolang-leaf-darwin-arm64-v1");
+  assert.equal(runCli([...args, "--hex", LENGTH_LEAF, "--compact", "--abi", "aapcs64"]).status, 2);
   assert.equal(body.scope, "leaf-only");
   assert.equal(body.project_and_prove_supported, false);
   assert.equal((body.oracle as JsonRecord).name, "builtin-arm64");

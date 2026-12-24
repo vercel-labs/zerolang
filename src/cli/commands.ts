@@ -138,7 +138,15 @@ import {
 import { runGuest, type RunReply } from "../host/guest-exec.ts";
 import { readRegularBytesBounded } from "../host/io.ts";
 import { runMachO } from "../host/macho.ts";
-import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
+import {
+  formatLeafCaseDetail,
+  hexToBytes,
+  leafResultMatchesExpected,
+  limitsFor,
+  parseExpectedLeafInt,
+  parseSuite,
+  type TestCase,
+} from "../host/runner.ts";
 import { runFmt } from "../fmt/cli.ts";
 import { runLint } from "../lint/lint.ts";
 import { checkOffsets } from "../lint/offsets.ts";
@@ -283,9 +291,9 @@ export const USAGE = [
   "                                          rewrite a hex source in canonical form (with --fix-sizes: recompute wasm sizes, verify, and format)",
   "  zero lint --file <path> [--base <hex>] [--scope <spec>] [--json]",
   "                                          check rulers, branches, comments, and encodings",
-  "  zero index --file <path> [--target <id>] [--base <hex>]",
+  "  zero index --file <path> [--target <id>] [--base <hex>] [--raw [--limit <n>]]",
   "                                          index routines, spans, call edges, registers, stack, memory, and syscalls",
-  "  zero search --file <path> [--target <id>] [--query|--label|--mnemonic|--bytes|--reg|--syscall|--calls|--called-by|--comment ...]",
+  "  zero search --file <path> [--target <id>] [--query|--label|--mnemonic|--bytes|--reg|--syscall|--calls|--called-by|--comment ...] [--raw]",
   "                                          search a .hex file without loading the full file",
   "  zero slice --file <path> [--target <id>] (--routine <name> | --label <name> | --lines <a..b> | --range <a..b>) [--with-disasm] [--raw]",
   "                                          extract one routine, label, line range, or byte range from a .hex file",
@@ -295,8 +303,8 @@ export const USAGE = [
   "  zero catalog verify   --dir <bundle-dir> [--json]  verify a catalog bundle against its contract",
   "  zero catalog search   [--q <query>] [--target <id>] [--profile <id>] [--domain <d>] [--limit N] [--json]",
   "                                          search verified catalog bundles without dumping the full index",
-  "  zero catalog show     --id <domain/name[@ver]> [--target <id>] [--hex] [--json]",
-  "                                          inspect one catalog routine's ABI, summary, and optional verbatim hex",
+  "  zero catalog show     --id <domain/name[@ver]> [--target <id>] [--hex] [--out <file>] [--json]",
+  "                                          inspect one catalog routine's ABI, summary, and optional verbatim hex copy",
   "  zero catalog place --project <dir> --bundle <dir> --range <id>",
   "                                          pin a bundle's bytes into a project range",
   "  zero run-leaf   (--code FILE | --code-hex HEX) [--target <id>] [--json]   run one leaf",
@@ -998,17 +1006,12 @@ function runCases(
       return { ok: false, code, message: reply.error + ": " + reply.detail, results };
     }
     const run = reply.run;
-    const expected = expectedResult(testCase);
-    const ok =
-      expected !== null &&
-      run.outcome === "returned" &&
-      run.resultDec === String(expected);
+    const expected = parseExpectedLeafInt(testCase.stdout);
+    const ok = leafResultMatchesExpected(run.outcome, run.result, run.resultDec, expected);
     results.push({
       name: testCase.name,
       ok,
-      detail: ok
-        ? "returned " + run.resultDec
-        : "expected " + (expected === null ? "a decimal line" : String(expected)) + ", got " + run.outcome + " " + run.resultDec,
+      detail: formatLeafCaseDetail(run.outcome, run.result, run.resultDec, expected, ok),
     });
   }
   for (const result of results) {
@@ -1017,16 +1020,6 @@ function runCases(
     }
   }
   return { ok: true, results };
-}
-
-/** The expected return value a case names in `stdout`, as a decimal line. */
-function expectedResult(testCase: TestCase): number | null {
-  const text = testCase.stdout.trim();
-  if (/^-?[0-9]+$/.test(text) === false) {
-    return null;
-  }
-  const value = Number(text);
-  return Number.isSafeInteger(value) ? value : null;
 }
 
 type SuiteState =
@@ -1733,6 +1726,7 @@ function rangeFlow(
  * and nothing is written.
  */
 function lintOffsetsCommand(args: Args): number {
+  const compact = hasFlag(args, "compact");
   const file = flagValue(args, "file");
   if (file === null) {
     return usageError("lint-offsets needs --file <path>");
@@ -1759,13 +1753,14 @@ function lintOffsetsCommand(args: Args): number {
   }
   const parsed = parseHexWithMap(text, file);
   if (parsed.ok === false) {
-    emit(JSON.stringify({
+    const errObj = {
       ok: false,
       code: parsed.error.code,
       message: parsed.error.message,
       line: parsed.error.line,
       file,
-    }, null, 2));
+    };
+    emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
     return EXIT_REJECTED;
   }
   const report = wasm !== null
@@ -1774,6 +1769,26 @@ function lintOffsetsCommand(args: Args): number {
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
   const first = report.problems[0] ?? null;
+  if (compact) {
+    if (first === null) {
+      emit(JSON.stringify({
+        ok: true,
+        code: "offsets-match",
+        file: report.file,
+        problems: [],
+      }));
+      return EXIT_OK;
+    }
+    emit(JSON.stringify({
+      ok: false,
+      code: first.code,
+      message: first.message,
+      file: report.file,
+      problem_count: report.problems.length,
+      problems: report.problems.slice(0, 10),
+    }));
+    return EXIT_REJECTED;
+  }
   emit(JSON.stringify({
     ok: first === null,
     code: first === null ? "offsets-match" : first.code,

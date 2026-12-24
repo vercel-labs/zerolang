@@ -184,10 +184,26 @@ const STEPS: Step[] = [
   { args: (dir) => ["coverage", "export", "--project", join(dir, "arm64-cov"), "--counters", join(dir, "arm64-cov-out"), "--format", "cobertura", "-o", join(dir, "arm64-cobertura.xml")] },
   // Promoted hex-index commands (index, search, slice) and --scope check output parity.
   { args: () => ["index", "--file", "examples/wc/src/x86_64/wc.hex"] },
+  { args: () => ["index", "--file", "examples/wc/src/x86_64/wc.hex", "--raw"] },
+  { args: () => ["index", "--file", "examples/wc/src/x86_64/wc.hex", "--raw", "--limit", "3"] },
+  { args: () => ["index", "--file", "examples/wc/src/x86_64/wc.hex", "--limit", "3"] },
+  { args: () => ["search", "--file", "examples/wc/src/x86_64/wc.hex", "--mnemonic", "call", "--raw"] },
   { args: () => ["search", "--file", "examples/wc/src/x86_64/wc.hex", "--label", "print_one"] },
   { args: () => ["slice", "--file", "examples/wc/src/x86_64/wc.hex", "--routine", "put_num", "--raw"] },
   { args: () => ["lint-offsets", "--file", "examples/wc/src/x86_64/wc.hex", "--scope", "print_one"] },
   { args: () => ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex", "--scope", "lines:1..5"] },
+  // Compact single-line summary JSON parity (--compact).
+  { args: () => ["verify-leaf", "--hex", LEAF, "--compact"] },
+  { args: () => ["verify-leaf", "--hex", "0f 05 c3", "--compact"] },
+  { args: (dir) => ["verify", "--project", join(dir, "image"), "--compact"] },
+  { args: () => ["run-leaf", "--code-hex", "31c0c3", "--stdin-hex", "", "--compact"] },
+  { args: (dir) => ["run-elf", "--elf", join(dir, "image", "app"), "--project", join(dir, "image"), "--stdin-hex", "616263", "--compact"] },
+  { args: () => ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex", "--compact"] },
+  { args: () => ["lint-offsets", "--file", "examples/wc/src/x86_64/wc.hex", "--compact"] },
+  { args: () => ["verify-leaf", "--hex", LEAF, "--scope", "0x0..0x6", "--compact"] },
+  { args: () => ["lint", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex", "--scope", "lines:1..5", "--compact"] },
+  { args: () => ["lint-offsets", "--file", "examples/wc/src/x86_64/wc.hex", "--scope", "print_one", "--compact"] },
+  { args: () => ["run-leaf", "--code-hex", "31c0c3", "--break-offset", "0", "--compact"] },
 ];
 
 type Transcript = { status: number; stdout: string; stderr: string; dir: string };

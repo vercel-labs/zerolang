@@ -501,6 +501,15 @@ function flagValue(flags: readonly Flag[], name: string): string | null {
   return null;
 }
 
+function hasFlag(flags: readonly Flag[], name: string): boolean {
+  for (const flag of flags) {
+    if (flag.name === name) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function emit(text: string): void {
   process.stdout.write(text + "\n");
 }
@@ -530,6 +539,7 @@ function offsetNumber(text: string): number | null {
  */
 export function runLint(argv: readonly string[]): number {
   const flags = parseFlags(argv);
+  const compact = hasFlag(flags, "compact");
   const file = flagValue(flags, "file");
   if (file === null) {
     return usageError("lint needs --file <path>");
@@ -557,13 +567,14 @@ export function runLint(argv: readonly string[]): number {
 
   const parsed = parseHexWithMap(text, file);
   if (parsed.ok === false) {
-    emit(JSON.stringify({
+    const errObj = {
       ok: false,
       code: parsed.error.code,
       message: parsed.error.message,
       line: parsed.error.line,
       file,
-    }, null, 2));
+    };
+    emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
     return EXIT_REFUSED;
   }
 
@@ -573,13 +584,37 @@ export function runLint(argv: readonly string[]): number {
       ? lintArm64Source(parsed.map, base)
       : lintSource(parsed.map, base);
   if (outcome.ok === false) {
-    emit(JSON.stringify({
+    const errObj = {
       ok: false,
       code: outcome.code,
       message: outcome.message,
       line: outcome.line,
       file,
-    }, null, 2));
+    };
+    emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
+    return EXIT_REFUSED;
+  }
+
+  if (compact) {
+    const first = outcome.report.problems[0] ?? null;
+    if (first === null) {
+      emit(JSON.stringify({
+        ok: true,
+        code: "lint-clean",
+        file: outcome.report.file,
+        problems: [],
+        advisories: outcome.report.advisories.length,
+      }));
+      return EXIT_OK;
+    }
+    emit(JSON.stringify({
+      ok: false,
+      code: first.code,
+      message: first.message,
+      file: outcome.report.file,
+      problem_count: outcome.report.problems.length,
+      problems: outcome.report.problems.slice(0, 10),
+    }));
     return EXIT_REFUSED;
   }
 

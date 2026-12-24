@@ -827,6 +827,34 @@ function initCallerSlotStates(window: CallerStackWindow): Map<number, CallerSlot
   return out;
 }
 
+/**
+ * Merges a foreign ABI's preserved register set with mandatory architectural return-address
+ * invariants from the default profile so a foreign ABI descriptor can never drop link-register
+ * (`x30`) preservation on AArch64.
+ */
+function mergeForeignPreservedRegs(
+  profile: LeafProfile,
+  abiCtx: ForeignAbiVerifyContext,
+  arch: ArchDescriptor,
+): readonly string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (raw: string): void => {
+    const canon = archNormalizeReg(arch, raw);
+    if (!seen.has(canon)) {
+      seen.add(canon);
+      out.push(canon);
+    }
+  };
+  for (let i = 0; i < abiCtx.preservedRegs.length; i++) {
+    add(abiCtx.preservedRegs[i] as string);
+  }
+  if (arch.id === "linux-aarch64" || profile.calleeSaved.indexOf("x30") >= 0) {
+    add("x30");
+  }
+  return out;
+}
+
 function buildForeignAbiEntryState(
   abiCtx: ForeignAbiVerifyContext,
   profile: LeafProfile,
@@ -836,8 +864,8 @@ function buildForeignAbiEntryState(
   for (let i = 0; i < arch.gprCount; i++) {
     regs[i] = topVal();
   }
-  for (let i = 0; i < abiCtx.preservedRegs.length; i++) {
-    const idx = archGprIndex(arch, abiCtx.preservedRegs[i] as string);
+  for (let i = 0; i < profile.calleeSaved.length; i++) {
+    const idx = archGprIndex(arch, profile.calleeSaved[i] as string);
     if (idx >= 0) {
       regs[idx] = { tag: "saved", origReg: idx };
     }
@@ -848,6 +876,12 @@ function buildForeignAbiEntryState(
       if (idx >= 0) {
         regs[idx] = val;
       }
+    }
+  }
+  if (arch.id === "linux-aarch64") {
+    const lrIdx = archGprIndex(arch, "x30");
+    if (lrIdx >= 0) {
+      regs[lrIdx] = { tag: "saved", origReg: lrIdx };
     }
   }
   const frame = emptyFrame(abiCtx.entryStackResidue);
@@ -948,10 +982,10 @@ export function structureStates(
     }
   }
 
-  if (abiCtx !== null) {
-    profile = { ...profile, calleeSaved: abiCtx.preservedRegs };
-  }
   const arch = archForLeaf(profile.target);
+  if (abiCtx !== null) {
+    profile = { ...profile, calleeSaved: mergeForeignPreservedRegs(profile, abiCtx, arch) };
+  }
 
   // A contract decides what the routine enters with: which registers hold parameters,
   // which regions the pointers point into, and which region the length variable
@@ -1236,6 +1270,9 @@ function verifyStructureCore(
   const tailSet = solved.tailCallOffsets;
   const tailCallTargets = solved.tailCallTargets;
   const arch = archForLeaf(profile.target);
+  if (abiCtx !== null) {
+    profile = { ...profile, calleeSaved: mergeForeignPreservedRegs(profile, abiCtx, arch) };
+  }
   let maxStackBytes = 0;
   let branches = 0;
   let calls = 0;

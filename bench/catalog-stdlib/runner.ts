@@ -553,6 +553,40 @@ function spawnFxAsk(
   });
 }
 
+/**
+ * The hand-authoring quick reference the prompt shows. Every line is a command the built
+ * `zero` accepts, and the Run line's arguments come from `handAuthorRunArgs`, so a test can
+ * run exactly what the prompt documents.
+ */
+export function handAuthorQuickReference(task: { target: string; profile: string }, zeroWrapper: string): string[] {
+  const run = [zeroWrapper, ...handAuthorRunArgs(task, "\"<code-hex>\"", "\"<stdin-hex>\"")].map(shellWord).join(" ");
+  return [
+    `- Verify: \`${zeroWrapper} verify-leaf --target ${task.target} --profile ${task.profile} --file ./leaf.hex\``,
+    `- Lint: \`${zeroWrapper} lint --target ${task.target} --file ./leaf.hex\``,
+    `- Run: \`${run}\``,
+  ];
+}
+
+/** One argument as a shell would need it written, quoting a value that holds a space. */
+function shellWord(word: string): string {
+  return word.indexOf(" ") >= 0 ? `"${word}"` : word;
+}
+
+/** The `run-leaf` argv behind the quick reference's Run line. */
+export function handAuthorRunArgs(task: { target: string; profile: string }, codeHex: string, inputHex: string): string[] {
+  return [
+    "run-leaf",
+    "--target",
+    task.target,
+    "--profile",
+    task.profile,
+    "--code-hex",
+    codeHex,
+    "--stdin-hex",
+    inputHex,
+  ];
+}
+
 function buildArmPrompt(
   task: ManifestTask,
   arm: EvalArm,
@@ -567,7 +601,9 @@ function buildArmPrompt(
           `Skill docs live in \`${skillDir}/\`. Verified routine catalog bundles live in \`${catalogDir}/\`.`,
           `Run ONE filtered discovery command first:`,
           `  \`${zeroWrapper} catalog search --catalog-dir ${catalogDir} --target ${task.target} --profile ${task.profile} --q "<3-5 keywords>" --limit 5\``,
-          `If a match satisfies the exact specification, read its unmodified sealed source at \`${catalogDir}/<source_hex>\` (or run \`${zeroWrapper} catalog show --catalog-dir ${catalogDir} --id <id> --target ${task.target} --hex\`) and write those exact bytes verbatim to \`./leaf.hex\`.`,
+          `If a match satisfies the exact specification, copy it verbatim with ONE drop-in command (which validates seals and static verification automatically):`,
+          `  \`${zeroWrapper} catalog show --catalog-dir ${catalogDir} --id <id> --target ${task.target} --out ./leaf.hex\``,
+          `Then finish immediately (sealed catalog routines are already verified, linted, and tested; do NOT waste turns reading skill docs or re-running run-leaf loops on an unmodified catalog routine).`,
           `If \`matches\` is empty or none match the specification, abstain immediately and author \`./leaf.hex\` directly without searching further.`,
           `Do NOT list or read the entire \`${catalogDir}/\` tree, and do NOT read files outside your working directory, \`${skillDir}/\`, and \`${catalogDir}/\`.`,
         ].join("\n");
@@ -588,11 +624,10 @@ function buildArmPrompt(
     `- Profile: \`${task.profile}\``,
     `- Specification: ${task.intent}`,
     "",
-    "Deliverable:",
-    `1. Write the routine as framed hex to \`./leaf.hex\`.`,
-    `2. Verify with \`${zeroWrapper} verify-leaf --target ${task.target} --profile ${task.profile} --file ./leaf.hex\`.`,
-    `3. Check \`${zeroWrapper} lint --target ${task.target} --file ./leaf.hex\` (0 problems) and test edge cases with \`${zeroWrapper} run-leaf\`.`,
-    "Keep your work concise and finish as soon as `./leaf.hex` is verified and tested.",
+    "CLI quick reference (when authoring by hand):",
+    ...handAuthorQuickReference(task, zeroWrapper),
+    "",
+    "Deliverable: write the verified routine as framed hex to `./leaf.hex` and finish concisely.",
   ]
     .filter((s) => s.length > 0)
     .join("\n");
