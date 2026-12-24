@@ -3195,14 +3195,21 @@ static void thread_table_remove(thread_table *tt, pid_t tid) {
   tt->count--;
 }
 
-/* True only when the current SIGTRAP stop was genuinely produced by `PTRACE_SINGLESTEP`
- * (`TRAP_TRACE = 2`). Fails closed (returns 0) on `int3` (`SI_KERNEL` / `TRAP_BRKPT`),
- * guest-sent `SIGTRAP`, or `PTRACE_GETSIGINFO` failure. */
+/* True only when the current SIGTRAP stop was genuinely produced by `PTRACE_SINGLESTEP`:
+ * - On x86-64: `TRAP_TRACE (2)` for ordinary instructions, or `TRAP_BRKPT (1)` when Linux
+ *   steps across `syscall` / signal-handler entry (whereas `int3` delivers `SI_KERNEL = 0x80`
+ *   and is also caught by `guest_is_brkpt_stop` and `guest_image_trap_at`).
+ * - On AArch64: `TRAP_TRACE (2)` only (`brk #imm` delivers `TRAP_BRKPT = 1`).
+ * Fails closed (returns 0) on `SI_KERNEL`, guest-sent `SI_TKILL`/`SI_USER`, or `PTRACE_GETSIGINFO` failure. */
 static int is_single_step_trap(pid_t tid) {
   siginfo_t si;
   memset(&si, 0, sizeof si);
   if (ptrace(PTRACE_GETSIGINFO, tid, NULL, &si) != 0) return 0;
+#if defined(__x86_64__)
+  return si.si_code == 2 /* TRAP_TRACE */ || si.si_code == 1 /* TRAP_BRKPT (syscall/sigframe step) */;
+#else
   return si.si_code == 2 /* TRAP_TRACE */;
+#endif
 }
 
 static void kill_and_reap_threads(thread_table *tt, run_state *st) {

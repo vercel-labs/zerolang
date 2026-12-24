@@ -301,13 +301,14 @@ static inline void guest_adjust_trap_pc(const uint8_t *code, uint64_t code_len, 
   }
 }
 
-/* Whether the current SIGTRAP stop came from a software breakpoint (`int3`: SI_KERNEL = 0x80
- * or TRAP_BRKPT = 1), as opposed to a single-step (`TRAP_TRACE = 2`). */
+/* Whether the current SIGTRAP stop came from an x86-64 software breakpoint (`int3`, which
+ * Linux delivers with `SI_KERNEL = 0x80`), as opposed to a single-step stop (`TRAP_TRACE = 2`,
+ * or `TRAP_BRKPT = 1` when stepping across `syscall` or signal-handler entry). */
 static inline int guest_is_brkpt_stop(int pid) {
   siginfo_t si;
   memset(&si, 0, sizeof si);
   if (ptrace(PTRACE_GETSIGINFO, pid, NULL, &si) != 0) return 0;
-  return si.si_code == SI_KERNEL || si.si_code == 1 /* TRAP_BRKPT */;
+  return si.si_code == SI_KERNEL;
 }
 
 /* ---- hardware debug registers ---------------------------------------- */
