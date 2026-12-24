@@ -195,6 +195,55 @@ test("a leaf case cannot declare a syscall outside the set it is allowed", () =>
 // mov eax, 3 (close) ; mov edi, 1 ; syscall ; ret
 const CLOSE_STDOUT = [0xb8, 0x03, 0x00, 0x00, 0x00, 0xbf, 0x01, 0x00, 0x00, 0x00, 0x0f, 0x05, 0xc3];
 
+/* clone(CLONE_VM|CLONE_FS|CLONE_FILES|CLONE_SIGHAND|CLONE_THREAD = 0x10f00, rsp-0x200) ;
+ * the child leaves through exit, the parent returns the thread id. A leaf declaring clone is
+ * asking for a thread, and the supervisor has to treat the new task as one: the failure this
+ * pins is a leaf whose clone was allowed by the filter and killed by the supervisor, which
+ * surfaced as a seccomp ending with no syscall named. */
+const CLONE_A_THREAD = [
+  0x48, 0xc7, 0xc7, 0x00, 0x0f, 0x01, 0x00,
+  0x48, 0x89, 0xe6,
+  0x48, 0x81, 0xee, 0x00, 0x02, 0x00, 0x00,
+  0x31, 0xd2,
+  0x45, 0x31, 0xd2,
+  0x45, 0x31, 0xc0,
+  0xb8, 0x38, 0x00, 0x00, 0x00,
+  0x0f, 0x05,
+  0x48, 0x85, 0xc0,
+  0x74, 0x0a,
+  0xc3,
+  ...Array.from({ length: 9 }, () => 0x90),
+  0xb8, 0x3c, 0x00, 0x00, 0x00,
+  0x31, 0xff,
+  0x0f, 0x05,
+];
+
+// mov eax, 39 (getpid) ; syscall ; ret -- a call a leaf case may not declare.
+const CALL_GETPID = [0xb8, 0x27, 0x00, 0x00, 0x00, 0x0f, 0x05, 0xc3];
+
+test("a refused syscall is named in the reply", () => {
+  const reply = runOrSkip(leaf(CALL_GETPID, { leafSyscalls: [] }));
+  if (reply === null) return;
+  assert.equal(reply.run.outcome, "seccomp", "the call is refused");
+  const named = reply.run.seccomp?.syscallNr;
+  assert.equal(named, 39, "and the reply says which call: " + String(named));
+});
+
+test("a leaf that declares clone gets a thread, run after run", () => {
+  const first = runOrSkip(leaf(CLONE_A_THREAD, { leafSyscalls: ["clone", "exit"] }));
+  if (first === null) return;
+  assert.equal(first.run.outcome, "returned", "the caller returns the thread id");
+  assert.ok(Number(first.run.result) > 0, "the id is a real thread: " + String(first.run.result));
+  /* A thread is a second task the supervisor has to start and reap, so one answer is not
+   * evidence: forty runs in a row must all answer the same way. */
+  for (let i = 0; i < 40; i++) {
+    const again = runOrSkip(leaf(CLONE_A_THREAD, { leafSyscalls: ["clone", "exit"] }));
+    if (again === null) return;
+    assert.equal(again.run.outcome, "returned", "run " + String(i + 2) + " returned a thread id");
+    assert.ok(Number(again.run.result) > 0);
+  }
+});
+
 test("a re-entrant run keeps descriptor state between its calls", () => {
   const once = runOrSkip(leaf(CLOSE_STDOUT, { leafSyscalls: ["close"] }));
   if (once === null) return;

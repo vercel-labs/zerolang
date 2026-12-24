@@ -420,6 +420,10 @@ static const char *const LEAF_CASE_SYSCALLS[] = {
     "read",     "write",   "exit_group", "rt_sigreturn", "mmap",   "munmap", "mprotect",
     "close",    "fstat",   "newfstatat", "getdents64",   "getcwd", "lseek",  "open",
     "openat",   "pread64", "readv",      "writev",       "dup",    "fcntl", "futex",
+    /* A leaf may create a thread of its own: the supervisor already tracks a cloned task as a
+     * thread rather than a process to kill, so a routine whose contract says it spawns a worker
+     * can be run the way it is meant to run. */
+    "clone",    "exit",
 #ifdef SYS_dup2
     "dup2",
 #endif
@@ -1012,6 +1016,11 @@ static int declare_leaf_case_syscalls(const char *spec, char *bad, size_t bad_si
   char *save = NULL;
   for (char *token = strtok_r(copy, ", \t", &save); token != NULL; token = strtok_r(NULL, ", \t", &save)) {
     if (add_declared(token, bad, bad_size) != 0) return -1;
+    /* A leaf that declares clone means to create a thread, and the supervisor has to know that
+     * before the guest runs. Without this the filter lets the clone through and the supervisor
+     * kills the new task as a process it never expected, which reads as a seccomp ending with no
+     * syscall named: the trap it reports is the clone event, not a refused call. */
+    if (strcmp(token, "clone") == 0) g_allow_multithread = 1;
   }
   build_filter(1, 1, 0);
   return 0;
@@ -2675,6 +2684,7 @@ typedef struct {
 } cov_edge;
 
 typedef struct {
+  uint64_t seccomp_nr;
   int outcome, status, sig, timed_out, rss_exceeded, have_fault, started, returned, reaped, exit_code, out_fd, err_fd, pipe_fd;
   int offset_known, hw_armed;
   uint64_t advisory_rss_limit;
@@ -3885,6 +3895,11 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       kill_and_reap_threads(&threads, st);
       return;
     } else if (sig == SIGSYS) {
+      /* Name the call the filter refused: "the run ended in seccomp" does not say what to
+       * declare, and a reader should not have to rebuild the helper to find out. The stop
+       * arrives with the number still in the register the calling convention passes it in. */
+      guest_regs_t seccomp_regs;
+      if (guest_get_regs(pid, &seccomp_regs) == 0) st->seccomp_nr = guest_reg_syscall_nr(&seccomp_regs);
       st->outcome = OUT_SECCOMP;
       kill_and_reap_threads(&threads, st);
       return;
@@ -6076,6 +6091,9 @@ int main(int argc, char **argv) {
 
   outbuf b = {0};
   out_addf(&b, "{\"ok\":%s,\"outcome\":\"%s\"", ok ? "true" : "false", OUTCOMES[st.outcome]);
+  if (st.outcome == OUT_SECCOMP && st.seccomp_nr != 0) {
+    out_addf(&b, ",\"seccomp\":{\"syscallNr\":%llu}", (unsigned long long)st.seccomp_nr);
+  }
   out_addf(&b, ",\"result\":\"0x%llx\",\"resultDec\":\"%lld\"", (unsigned long long)st.result,
            (long long)(int64_t)st.result);
   if (st.have_pipe_out) {

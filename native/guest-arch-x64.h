@@ -221,6 +221,10 @@ static inline void guest_set_pc(guest_regs_t *r, uint64_t value) { r->rip = valu
 
 static inline uint64_t guest_reg_pc(const guest_regs_t *r) { return (uint64_t)r->rip; }
 static inline uint64_t guest_reg_sp(const guest_regs_t *r) { return (uint64_t)r->rsp; }
+/* The number of the syscall the guest is in, or was refused: the register the calling
+ * convention passes it in, which a SIGSYS stop leaves intact for the supervisor. */
+static inline uint64_t guest_reg_syscall_nr(const guest_regs_t *r) { return (uint64_t)r->orig_rax; }
+
 static inline uint64_t guest_reg_ret(const guest_regs_t *r) { return (uint64_t)r->rax; }
 
 static inline void guest_regs_from_ptrace(const guest_regs_t *r, uint64_t out[GUEST_NGREGS]) {
