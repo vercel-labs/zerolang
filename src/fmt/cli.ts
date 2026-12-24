@@ -13,6 +13,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 
+import { resolveOutputModeFromFlags } from "../cli/output-mode.ts";
 import { formatArm64Source } from "../arm64/hex-tools.ts";
 import { defaultAbiForTarget, shellQuoteArgOrNull } from "../project/project.ts";
 import { parseHexWithMap } from "../verify/source-map.ts";
@@ -32,7 +33,7 @@ const EXIT_OK = 0;
 const EXIT_REFUSED = 1;
 const EXIT_USAGE = 2;
 
-const BOOLEAN_FMT_FLAGS: readonly string[] = ["check", "fix-sizes", "require-padded", "json"];
+const BOOLEAN_FMT_FLAGS: readonly string[] = ["check", "fix-sizes", "require-padded", "json", "compact", "no-compact"];
 
 type Flag = { name: string; value: string | null };
 
@@ -183,6 +184,11 @@ function resolveFixSizesProfile(
  */
 export function runFmt(argv: readonly string[]): number {
   const flags = parse(argv);
+  const mode = resolveOutputModeFromFlags(has(flags, "compact"), has(flags, "no-compact"));
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
   const file = flagValue(flags, "file");
   if (file === null) {
     return usageError("fmt needs --file <path>");
@@ -251,7 +257,7 @@ export function runFmt(argv: readonly string[]): number {
       maxOutputChars: MAX_WASM_FMT_OUTPUT_CHARS,
     });
     if (fixed.ok === false) {
-      emit(JSON.stringify({
+      const errObj = {
         ok: false,
         code: fixed.code,
         message: fixed.message,
@@ -261,11 +267,16 @@ export function runFmt(argv: readonly string[]): number {
         funcIndex: fixed.funcIndex ?? null,
         offset: fixed.offset ?? null,
         bytesHex: fixed.bytesHex ?? null,
-      }, null, 2));
+      };
+      emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
       return EXIT_REFUSED;
     }
 
     if (fixed.changed === false) {
+      if (compact) {
+        emit(JSON.stringify({ ok: true, code: "format-ok", file, changed: false, check }));
+        return EXIT_OK;
+      }
       emit(JSON.stringify({
         ok: true,
         code: "format-ok",
@@ -278,10 +289,15 @@ export function runFmt(argv: readonly string[]): number {
     }
 
     if (check) {
+      const suggestion = formatFixSizesRepairSuggestion(file, target, profileArg, requirePadded);
+      if (compact) {
+        emit(JSON.stringify({ ok: false, code: "not-formatted", message: suggestion, file, changed: true, check: true }));
+        return EXIT_REFUSED;
+      }
       emit(JSON.stringify({
         ok: false,
         code: "not-formatted",
-        message: formatFixSizesRepairSuggestion(file, target, profileArg, requirePadded),
+        message: suggestion,
         changed: true,
         check: true,
         ...fixed.report,
@@ -293,6 +309,10 @@ export function runFmt(argv: readonly string[]): number {
       writeFileSync(file, fixed.text);
     } catch (error) {
       return usageError("cannot write " + file + ": " + (error as Error).message);
+    }
+    if (compact) {
+      emit(JSON.stringify({ ok: true, code: "formatted", file, changed: true, check: false }));
+      return EXIT_OK;
     }
     emit(JSON.stringify({
       ok: true,
@@ -314,13 +334,14 @@ export function runFmt(argv: readonly string[]): number {
 
   const parsed = parseHexWithMap(text, file);
   if (parsed.ok === false) {
-    emit(JSON.stringify({
+    const errObj = {
       ok: false,
       code: parsed.error.code,
       message: parsed.error.message,
       line: parsed.error.line,
       file,
-    }, null, 2));
+    };
+    emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
     return EXIT_REFUSED;
   }
 
@@ -330,18 +351,23 @@ export function runFmt(argv: readonly string[]): number {
       ? formatArm64Source(parsed.map, text)
       : formatSource(parsed.map, text);
   if (formatted.ok === false) {
-    emit(JSON.stringify({
+    const errObj = {
       ok: false,
       code: formatted.code,
       message: formatted.message,
       line: formatted.line,
       file,
-    }, null, 2));
+    };
+    emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
     return EXIT_REFUSED;
   }
 
   const report: FormatReport = formatted.report;
   if (formatted.changed === false) {
+    if (compact) {
+      emit(JSON.stringify({ ok: true, code: "format-ok", file, changed: false, check }));
+      return EXIT_OK;
+    }
     emit(JSON.stringify({
       ok: true,
       code: "format-ok",
@@ -354,10 +380,15 @@ export function runFmt(argv: readonly string[]): number {
   }
 
   if (check) {
+    const suggestion = formatRepairSuggestion(file, target);
+    if (compact) {
+      emit(JSON.stringify({ ok: false, code: "not-formatted", message: suggestion, file, changed: true, check: true }));
+      return EXIT_REFUSED;
+    }
     emit(JSON.stringify({
       ok: false,
       code: "not-formatted",
-      message: formatRepairSuggestion(file, target),
+      message: suggestion,
       changed: true,
       check: true,
       ...report,
@@ -369,6 +400,10 @@ export function runFmt(argv: readonly string[]): number {
     writeFileSync(file, formatted.text);
   } catch (error) {
     return usageError("cannot write " + file + ": " + (error as Error).message);
+  }
+  if (compact) {
+    emit(JSON.stringify({ ok: true, code: "formatted", file, changed: true, check: false }));
+    return EXIT_OK;
   }
   emit(JSON.stringify({
     ok: true,

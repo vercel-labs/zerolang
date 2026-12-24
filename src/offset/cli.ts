@@ -16,6 +16,7 @@
 import { readFileSync } from "node:fs";
 
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
+import { resolveOutputModeFromFlags } from "../cli/output-mode.ts";
 import { findRange, hasUnsafePathChars, isSafeRangeId, loadProject, shellQuoteArgOrNull } from "../project/project.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { lineAtOffset, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
@@ -139,8 +140,19 @@ function codeWindow(
   };
 }
 
+function hasFlag(args: OffsetArgs, name: string): boolean {
+  for (const flag of args.flags) {
+    if (flag.name === name) return true;
+  }
+  return false;
+}
+
 /** `zero offset propose …` */
 export function offsetCommand(args: OffsetArgs): number {
+  const outMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (outMode.ok === false) {
+    return usageError(outMode.detail);
+  }
   if (args.sub !== "propose") {
     const given = args.sub === null ? "no subcommand" : "subcommand " + args.sub;
     return usageError("offset: " + given + "; the only form is `zero offset propose`");
@@ -272,7 +284,14 @@ export function offsetCommand(args: OffsetArgs): number {
     if (wasmProp.ok === false) {
       return refuse(wasmProp.code, wasmProp.message, wasmProp.offset);
     }
-    if (args.json) {
+    if (outMode.explicitCompact || (args.json && outMode.compact)) {
+      emit(JSON.stringify({
+        ok: true,
+        delta: wasmProp.delta,
+        shifted: wasmProp.shifted_instructions.length,
+        diff: wasmProp.diff,
+      }));
+    } else if (args.json) {
       emit(JSON.stringify(wasmProp, null, 2));
     } else {
       emit(
@@ -404,6 +423,17 @@ export function offsetCommand(args: OffsetArgs): number {
     suggested_write: suggestedWrite,
   };
 
+  if (outMode.explicitCompact || (args.json && outMode.compact)) {
+    emit(JSON.stringify({
+      ok: true,
+      at: proposal.at,
+      delta: proposal.delta,
+      relocated: proposal.relocated.length,
+      proposed_hex: proposal.proposed_hex,
+      suggested_commands: suggested,
+    }));
+    return EXIT_OK;
+  }
   if (args.json) {
     emit(JSON.stringify(report, null, 2));
     return EXIT_OK;
