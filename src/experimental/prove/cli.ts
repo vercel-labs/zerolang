@@ -67,6 +67,15 @@ import {
 } from "./cache.ts";
 import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
+import {
+  buildProveDag,
+  defaultProveAllJobs,
+  discoverProveAllTargetsInDir,
+  executeProveAllDag,
+  loadProveAllManifest,
+  type ProveAllSharedOptions,
+  type ProveAllTargetSpec,
+} from "./prove-all.ts";
 import { canonicalX64RegBase, parseProofHints, subRegForSort, type CalleeImplicitParam, type CalleeSummaryHint, type ProofHints } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
 import {
@@ -3229,6 +3238,149 @@ async function runProveAsync(args: readonly string[]): Promise<ExperimentalResul
   return formatProveBatch(prep, batch, solvedQueries);
 }
 
+function prepareProveAll(
+  args: readonly string[],
+):
+  | { kind: "done"; result: ExperimentalResult }
+  | {
+      kind: "run";
+      mode: "manifest" | "dir";
+      targets: ProveAllTargetSpec[];
+      dag: Extract<ReturnType<typeof buildProveDag>, { ok: true }>;
+      shared: ProveAllSharedOptions;
+    } {
+  const flags = parseFlags(args);
+  const manifestPath = flagValue(flags, "manifest");
+  const dirPath = flagValue(flags, "dir");
+  const hasManifest = manifestPath !== null && manifestPath.length > 0;
+  const hasDir = dirPath !== null && dirPath.length > 0;
+  if (hasManifest === hasDir) {
+    return {
+      kind: "done",
+      result: usageError("prove-all requires exactly one of --manifest <path> or --dir <path>"),
+    };
+  }
+
+  const jobsRaw = flagValue(flags, "jobs");
+  let jobs = defaultProveAllJobs();
+  if (jobsRaw !== null) {
+    const parsedJ = Number(jobsRaw);
+    if (!Number.isInteger(parsedJ) || parsedJ < 1 || parsedJ > 32) {
+      return { kind: "done", result: usageError("--jobs must be an integer in [1, 32]") };
+    }
+    jobs = parsedJ;
+  }
+
+  const solverRaw = flagValue(flags, "solver");
+  if (
+    solverRaw !== null &&
+    solverRaw !== "none" &&
+    solverRaw !== "z3" &&
+    solverRaw !== "bitwuzla" &&
+    solverRaw !== "portfolio" &&
+    solverRaw !== "auto"
+  ) {
+    return {
+      kind: "done",
+      result: usageError("--solver must be one of none, z3, bitwuzla, portfolio, auto"),
+    };
+  }
+  const crosscheckSolver = flags.some((f) => f.name === "crosscheck-solver");
+  if (crosscheckSolver && solverRaw === "none") {
+    return {
+      kind: "done",
+      result: usageError("--crosscheck-solver cannot be combined with --solver none"),
+    };
+  }
+
+  const timeoutRaw = flagValue(flags, "timeout-ms");
+  if (timeoutRaw !== null) {
+    const parsedT = Number(timeoutRaw);
+    if (!Number.isFinite(parsedT) || parsedT < 100 || parsedT > 60_000) {
+      return { kind: "done", result: usageError("--timeout-ms must be in [100, 60000]") };
+    }
+  }
+  const rlimitRaw = flagValue(flags, "rlimit");
+  if (rlimitRaw !== null) {
+    const parsedR = Number(rlimitRaw);
+    if (!Number.isInteger(parsedR) || parsedR < MIN_SOLVER_RLIMIT || parsedR > MAX_SOLVER_RLIMIT) {
+      return {
+        kind: "done",
+        result: usageError(`--rlimit must be an integer in [${String(MIN_SOLVER_RLIMIT)}, ${String(MAX_SOLVER_RLIMIT)}]`),
+      };
+    }
+  }
+  const cacheMaxMbRaw = flagValue(flags, "cache-max-mb");
+  if (cacheMaxMbRaw !== null) {
+    const parsedMb = Number(cacheMaxMbRaw);
+    if (!Number.isInteger(parsedMb) || parsedMb < 1 || parsedMb > 10_240) {
+      return { kind: "done", result: usageError("--cache-max-mb must be an integer in [1, 10240]") };
+    }
+  }
+
+  const mode: "manifest" | "dir" = hasManifest ? "manifest" : "dir";
+  const loaded = hasManifest
+    ? loadProveAllManifest(manifestPath as string)
+    : discoverProveAllTargetsInDir(dirPath as string, flagValue(flags, "arch"), flagValue(flags, "target"));
+  if (!loaded.ok) {
+    return {
+      kind: "done",
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: loaded.code, message: loaded.message })),
+    };
+  }
+  if (loaded.targets.length === 0) {
+    return {
+      kind: "done",
+      result: jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({ ok: false, code: "prove-all-no-targets", message: "no proveable targets discovered" }),
+      ),
+    };
+  }
+
+  const dag = buildProveDag(loaded.targets);
+  if (!dag.ok) {
+    return {
+      kind: "done",
+      result: jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          code: dag.code,
+          message: dag.message,
+          cycle_ids: dag.cycleIds,
+        }),
+      ),
+    };
+  }
+
+  const shared: ProveAllSharedOptions = {
+    solver: solverRaw,
+    crosscheckSolver,
+    timeoutMs: timeoutRaw,
+    rlimit: rlimitRaw,
+    noCache: flags.some((f) => f.name === "no-cache"),
+    cacheDir: flagValue(flags, "cache-dir"),
+    cacheMaxMb: cacheMaxMbRaw,
+    noPersistentZ3: flags.some((f) => f.name === "no-persistent-z3"),
+    jobs,
+    failFast: flags.some((f) => f.name === "fail-fast"),
+  };
+
+  return { kind: "run", mode, targets: loaded.targets, dag, shared };
+}
+
+function runProveAll(_args: readonly string[]): ExperimentalResult {
+  return usageError("prove-all requires async CLI dispatch");
+}
+
+async function runProveAllAsync(args: readonly string[]): Promise<ExperimentalResult> {
+  const prep = prepareProveAll(args);
+  if (prep.kind === "done") return prep.result;
+  const report = await executeProveAllDag(prep.targets, prep.dag, prep.mode, prep.shared, runProveAsync);
+  return jsonOut(report.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(report));
+}
+
 export const PROVE_FEATURE: ExperimentalFeature = {
   name: "prove",
   summary: "Check, evaluate, and SMT-prove zerolang-spec-v1 routine specifications",
@@ -3253,6 +3405,12 @@ export const PROVE_FEATURE: ExperimentalFeature = {
       summary: "emit SMT-LIB2 VCs and discharge functional-correctness proofs over x86-64, aarch64, wasm32, or wasm64 code",
       run: runProve,
       runAsync: runProveAsync,
+    },
+    {
+      name: "prove-all",
+      summary: "prove a call-graph DAG of routines bottom-up in one process (--manifest or --dir)",
+      run: runProveAll,
+      runAsync: runProveAllAsync,
     },
   ],
 };

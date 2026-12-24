@@ -75,6 +75,27 @@ export {
 } from "./counterexample.ts";
 export { PROVE_FEATURE } from "./cli.ts";
 export {
+  buildProveDag,
+  buildTargetProveArgs,
+  defaultProveAllJobs,
+  discoverProveAllTargetsInDir,
+  executeProveAllDag,
+  loadProveAllManifest,
+  MAX_PROVE_ALL_DEPS_PER_TARGET,
+  MAX_PROVE_ALL_MANIFEST_BYTES,
+  MAX_PROVE_ALL_SCAN_DEPTH,
+  MAX_PROVE_ALL_SCAN_DIRS,
+  MAX_PROVE_ALL_TARGETS,
+  PROVE_ALL_MANIFEST_SCHEMA,
+  PROVE_ALL_REPORT_SCHEMA,
+  type ProveAllDagResult,
+  type ProveAllReport,
+  type ProveAllRunner,
+  type ProveAllSharedOptions,
+  type ProveAllTargetOutcome,
+  type ProveAllTargetSpec,
+} from "./prove-all.ts";
+export {
   isPersistentZ3Safe,
   PersistentZ3Pool,
   type PersistentZ3PoolStats,
