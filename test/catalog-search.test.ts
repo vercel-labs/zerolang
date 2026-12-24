@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -229,6 +229,28 @@ test("catalog search and show fail closed on tampered source/contract and suppor
       assert.equal(showNested.code_bytes, 201);
       assert.equal(showNested.hex, readFileSync(join(srcBundle, "src/x86_64/validate.hex"), "utf8"));
     }
+
+    // 4. `catalog show --out <path>` validates + verifies and writes verbatim hex; refuses symlink targets.
+    const outFile = join(tmp, "copied.hex");
+    const showOut = showCatalogRoutine("utf8/validate@0.0.0", {
+      catalogDir: tmp,
+      target: "linux-x86_64",
+      outPath: outFile,
+    });
+    assert.equal(showOut.ok, true, showOut.ok ? "" : showOut.message);
+    if (showOut.ok) {
+      assert.equal(showOut.wrote, outFile);
+      assert.equal(readFileSync(outFile, "utf8"), readFileSync(join(srcBundle, "src/x86_64/validate.hex"), "utf8"));
+    }
+    const symOut = join(tmp, "link.hex");
+    symlinkSync(outFile, symOut);
+    const badSym = showCatalogRoutine("utf8/validate@0.0.0", {
+      catalogDir: tmp,
+      target: "linux-x86_64",
+      outPath: symOut,
+    });
+    assert.equal(badSym.ok, false);
+    if (!badSym.ok) assert.equal(badSym.code, "usage");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

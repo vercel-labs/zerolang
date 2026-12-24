@@ -282,6 +282,22 @@ test("scoring regressions: negative-control timeout, target pass-rate regression
   assert.equal(rUnp.hidden_wrong_total, 1);
   assert.ok(rUnp.reasons.some((s) => s.includes("hidden-wrong-answers")));
   assert.ok(rUnp.reasons.some((s) => s.includes("unpaired-runs")));
+
+  // Regression 4: Control-arm hand-coding wrong answers must not fail a candidate treatment with 0 hidden wrong answers.
+  const ctrlBugC = [
+    makeRun({ run_id: "cb-c1", task_id: "P0-T01", replicate: 1, status: "failed", hidden_wrong_answers: 4, input_tokens: 100000, output_tokens: 10000, wall_ms: 40000 }),
+    makeRun({ run_id: "cb-c2", task_id: "P0-T01", replicate: 2, status: "green", input_tokens: 100000, output_tokens: 10000, wall_ms: 40000 }),
+    makeRun({ run_id: "cb-c3", task_id: "P0-T01", replicate: 3, status: "green", input_tokens: 100000, output_tokens: 10000, wall_ms: 40000 }),
+  ];
+  const ctrlBugT = [
+    makeRun({ run_id: "cb-t1", task_id: "P0-T01", replicate: 1, arm: "candidate_catalog", input_tokens: 40000, output_tokens: 3000, wall_ms: 15000, linked_catalog_bytes: 120, executed_catalog_bytes: 120, authored_bytes: 0 }),
+    makeRun({ run_id: "cb-t2", task_id: "P0-T01", replicate: 2, arm: "candidate_catalog", input_tokens: 40000, output_tokens: 3000, wall_ms: 15000, linked_catalog_bytes: 120, executed_catalog_bytes: 120, authored_bytes: 0 }),
+    makeRun({ run_id: "cb-t3", task_id: "P0-T01", replicate: 3, arm: "candidate_catalog", input_tokens: 40000, output_tokens: 3000, wall_ms: 15000, linked_catalog_bytes: 120, executed_catalog_bytes: 120, authored_bytes: 0 }),
+  ];
+  const rCtrlBug = scorePairedComparison(ctrlBugC, ctrlBugT, BASE_CFG, "gate");
+  assert.equal(rCtrlBug.ok, true, `expected gate-pass when only control had wrong answers: ${rCtrlBug.reasons.join("; ")}`);
+  assert.equal(rCtrlBug.hidden_wrong_total, 0);
+  assert.equal(rCtrlBug.control_hidden_wrong_total, 4);
 });
 
 test("live fx runner refuses missing --out-dir and any --out-dir inside the repository", () => {

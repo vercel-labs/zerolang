@@ -6,7 +6,7 @@
  * via `profileAdmits`, scores lexical + Rosetta-alias matches, and abstains cleanly
  * (`matches: []`) when no routine satisfies the query and compatibility filters.
  */
-import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
@@ -24,6 +24,7 @@ import {
 import { catalogRoot } from "./place.ts";
 import { MANIFEST_SCHEMA_V2, manifestCodeHexRelPath } from "./schema.ts";
 import { readContainedRegularFile, validateBundleDir } from "./validate.ts";
+import { verifyCatalogBundle } from "./verify.ts";
 
 export type CatalogSearchMatch = {
   id: string;
@@ -69,6 +70,7 @@ export type CatalogShowReport =
       stack_bytes: number;
       stack_align: number;
       hex?: string;
+      wrote?: string;
     }
   | {
       ok: false;
@@ -242,10 +244,17 @@ type BundleLoadOutcome =
   | { ok: true; bundle: IndexedBundle; rootReal: string; codeRel: string }
   | { ok: false; code: string; message: string };
 
-function loadValidatedBundle(domain: string, bname: string, bdir: string): BundleLoadOutcome {
-  const validated = validateBundleDir(bdir);
-  if (validated.ok === false) {
-    return { ok: false, code: validated.code, message: validated.message };
+function loadValidatedBundle(
+  domain: string,
+  bname: string,
+  bdir: string,
+  validateSeals: boolean = true,
+): BundleLoadOutcome {
+  if (validateSeals) {
+    const validated = validateBundleDir(bdir);
+    if (validated.ok === false) {
+      return { ok: false, code: validated.code, message: validated.message };
+    }
   }
   let rootReal: string;
   try {
@@ -389,7 +398,7 @@ function loadValidatedBundle(domain: string, bname: string, bdir: string): Bundl
   };
 }
 
-function scanCatalogBundles(catalogDir: string): IndexedBundle[] {
+function scanCatalogBundles(catalogDir: string, validateSeals: boolean = true): IndexedBundle[] {
   const out: IndexedBundle[] = [];
   if (!existsSync(catalogDir)) return out;
   let domains: string[];
@@ -421,7 +430,7 @@ function scanCatalogBundles(catalogDir: string): IndexedBundle[] {
       const bname = bundleNames[bi] as string;
       const bdir = join(domainPath, bname);
       if (!existsSync(join(bdir, "manifest.json"))) continue;
-      const loaded = loadValidatedBundle(domain, bname, bdir);
+      const loaded = loadValidatedBundle(domain, bname, bdir, validateSeals);
       if (!loaded.ok) continue;
       out.push(loaded.bundle);
     }
@@ -520,7 +529,10 @@ function scoreBundle(
 
 export function searchCatalog(options: CatalogSearchOptions): CatalogSearchReport {
   const dir = resolveCatalogDir(options.catalogDir);
-  const all = scanCatalogBundles(dir);
+  // Scan metadata first (using readContainedRegularFile) so target/profile/query filters eliminate
+  // non-matching bundles before hashing, then strictly validate every matching candidate's seals
+  // via `validateBundleDir` before returning it.
+  const all = scanCatalogBundles(dir, false);
   const targetFilter = options.target !== undefined && options.target !== null && options.target.length > 0 ? options.target : null;
   const profileFilter = options.profile !== undefined && options.profile !== null && options.profile.length > 0 ? options.profile : null;
   const domainFilter = options.domain !== undefined && options.domain !== null && options.domain.length > 0 ? options.domain : null;
@@ -564,40 +576,53 @@ export function searchCatalog(options: CatalogSearchOptions): CatalogSearchRepor
     }
   }
 
-  const scored: CatalogSearchMatch[] = [];
+  type ScoredCandidate = { match: CatalogSearchMatch; bundleDir: string };
+  const scored: ScoredCandidate[] = [];
   for (let i = 0; i < eligible.length; i++) {
     const b = eligible[i] as IndexedBundle;
     const score = scoreBundle(b, queryRaw, specificTokens, allTokens, aliasHits, df, Math.max(1, all.length));
     if (score <= 0) continue;
     scored.push({
-      id: b.id,
-      version: b.version,
-      target: b.target,
-      profile: b.profile,
-      code_bytes: b.codeBytes,
-      source_hex: b.sourceHexRel,
-      summary: b.summary,
-      score,
+      bundleDir: b.bundleDir,
+      match: {
+        id: b.id,
+        version: b.version,
+        target: b.target,
+        profile: b.profile,
+        code_bytes: b.codeBytes,
+        source_hex: b.sourceHexRel,
+        summary: b.summary,
+        score,
+      },
     });
   }
 
   scored.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    if (a.code_bytes !== b.code_bytes) return a.code_bytes - b.code_bytes;
-    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    if (b.match.score !== a.match.score) return b.match.score - a.match.score;
+    if (a.match.code_bytes !== b.match.code_bytes) return a.match.code_bytes - b.match.code_bytes;
+    return a.match.id < b.match.id ? -1 : a.match.id > b.match.id ? 1 : 0;
   });
+
+  // Fail closed: validate bundle seals on every candidate match before surfacing it.
+  const verifiedMatches: CatalogSearchMatch[] = [];
+  for (let i = 0; i < scored.length; i++) {
+    const item = scored[i] as ScoredCandidate;
+    const checked = validateBundleDir(join(dir, item.bundleDir));
+    if (!checked.ok) continue;
+    verifiedMatches.push(item.match);
+  }
 
   return {
     ok: true,
     total_scanned: all.length,
-    matched: scored.length,
-    matches: scored.slice(0, limit),
+    matched: verifiedMatches.length,
+    matches: verifiedMatches.slice(0, limit),
   };
 }
 
 export function showCatalogRoutine(
   idOrRef: string,
-  options?: { catalogDir?: string | null; target?: string | null; includeHex?: boolean },
+  options?: { catalogDir?: string | null; target?: string | null; includeHex?: boolean; outPath?: string | null },
 ): CatalogShowReport {
   const dir = resolveCatalogDir(options?.catalogDir);
   const trimmed = idOrRef.trim();
@@ -609,13 +634,17 @@ export function showCatalogRoutine(
   const wantVersion = atIdx >= 0 ? trimmed.slice(atIdx + 1) : null;
   const targetFilter = options?.target !== undefined && options?.target !== null && options.target.length > 0 ? options.target : null;
 
-  const all = scanCatalogBundles(dir);
+  const all = scanCatalogBundles(dir, false);
   let found: IndexedBundle | null = null;
   for (let i = 0; i < all.length; i++) {
     const b = all[i] as IndexedBundle;
     if (b.id !== wantId) continue;
     if (wantVersion !== null && b.version !== wantVersion) continue;
     if (targetFilter !== null && b.target !== targetFilter) continue;
+    const recheck = validateBundleDir(join(dir, b.bundleDir));
+    if (recheck.ok === false) {
+      return { ok: false, code: recheck.code, message: recheck.message };
+    }
     found = b;
     break;
   }
@@ -674,11 +703,18 @@ export function showCatalogRoutine(
     stack_bytes: found.stackBytes,
     stack_align: found.stackAlign,
   };
-  if (options?.includeHex === true) {
+  const wantOut = options?.outPath !== undefined && options?.outPath !== null && options.outPath.trim().length > 0;
+  if (options?.includeHex === true || wantOut) {
     const bdir = join(dir, found.bundleDir);
     const recheck = validateBundleDir(bdir);
     if (recheck.ok === false) {
       return { ok: false, code: recheck.code, message: recheck.message };
+    }
+    if (wantOut) {
+      const verified = verifyCatalogBundle(bdir, false);
+      if (verified.ok === false) {
+        return { ok: false, code: verified.code, message: verified.message };
+      }
     }
     let rootReal: string;
     try {
@@ -690,7 +726,23 @@ export function showCatalogRoutine(
     if (loadedHex.ok === false) {
       return { ok: false, code: "contract-violation", message: loadedHex.message };
     }
-    out.hex = loadedHex.data.toString("utf8");
+    const hexText = loadedHex.data.toString("utf8");
+    if (options?.includeHex === true) {
+      out.hex = hexText;
+    }
+    if (wantOut) {
+      const dest = resolve(options!.outPath as string);
+      try {
+        const st = lstatSync(dest);
+        if (st.isSymbolicLink() || st.isDirectory()) {
+          return { ok: false, code: "usage", message: `--out refuses symlink or directory target: ${dest}` };
+        }
+      } catch {
+        // Destination does not exist yet; safe to create.
+      }
+      writeFileSync(dest, hexText, "utf8");
+      out.wrote = options!.outPath as string;
+    }
   }
   return out;
 }
