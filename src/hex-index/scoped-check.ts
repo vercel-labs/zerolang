@@ -275,6 +275,35 @@ function runScopedLint(args: readonly string[], scopeSpec: ScopeSpec): HexIndexC
     );
   }
 
+  if (hasFlagToken(args, "--compact")) {
+    const first = outcome.report.problems[0] ?? null;
+    if (first === null) {
+      return jsonResult(
+        EXIT_OK,
+        JSON.stringify({
+          ok: true,
+          code: "lint-clean",
+          file: outcome.report.file,
+          scope: resolved.scope.spec,
+          problems: [],
+          advisories: outcome.report.advisories.length,
+        }),
+      );
+    }
+    return jsonResult(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: first.code,
+        message: first.message,
+        file: outcome.report.file,
+        scope: resolved.scope.spec,
+        problem_count: outcome.report.problems.length,
+        problems: outcome.report.problems.slice(0, 10),
+      }),
+    );
+  }
+
   const payload = buildScopedLintPayload(outcome.report, resolved.scope);
   return jsonResult(outcome.report.problems.length === 0 ? EXIT_OK : EXIT_REFUSED, payload);
 }
@@ -353,6 +382,34 @@ function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): He
     : target === "linux-aarch64"
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
+  if (hasFlagToken(args, "--compact")) {
+    const first = report.problems[0] ?? null;
+    if (first === null) {
+      return jsonResult(
+        EXIT_OK,
+        JSON.stringify({
+          ok: true,
+          code: "offsets-match",
+          file: report.file,
+          scope: resolved.scope.spec,
+          problems: [],
+        }),
+      );
+    }
+    return jsonResult(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: first.code,
+        message: first.message,
+        file: report.file,
+        scope: resolved.scope.spec,
+        problem_count: report.problems.length,
+        problems: report.problems.slice(0, 10),
+      }),
+    );
+  }
+
   const payload = buildScopedOffsetsPayload(report, resolved.scope);
   return jsonResult(report.problems.length === 0 ? EXIT_OK : EXIT_REFUSED, payload);
 }
@@ -546,6 +603,34 @@ function runScopedVerifyLeaf(args: readonly string[], scopeSpec: ScopeSpec): Hex
     mapped !== null && mapped.ok === true && result.offset !== null
       ? sourceForOffset(mapped.map, result.offset)
       : null;
+  if (hasFlagToken(args, "--compact")) {
+    if (result.ok) {
+      return jsonResult(
+        EXIT_OK,
+        JSON.stringify({
+          ok: true,
+          code: result.code,
+          bytes: result.leaf.bytes,
+          profile: result.leaf.profile,
+          instructions: result.instructions.length,
+          scope: resolvedScope.scope.spec,
+        }),
+      );
+    }
+    return jsonResult(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: result.code,
+        message: result.message,
+        offset: result.offset,
+        bytesHex: result.bytesHex,
+        violatedInvariant: result.violatedInvariant,
+        source,
+        scope: resolvedScope.scope.spec,
+      }),
+    );
+  }
   const payload = buildScopedVerifyLeafPayload(result, resolvedScope.scope, source);
   return jsonResult(result.ok ? EXIT_OK : EXIT_REFUSED, payload);
 }

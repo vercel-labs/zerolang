@@ -1287,6 +1287,29 @@ refused as `cov-empty-target`.
   unsigned (`0..18446744073709551615`) ranges, matched bit-for-bit against the 64-bit return
   register (`rax` / `x0`). Values outside `[-2^63, 2^64 - 1]` or non-decimal strings fail
   closed as `case-failed`.
+- `zero verify-leaf`, `zero verify`, `zero run-leaf`, `zero run-elf`, `zero lint`, and
+  `zero lint-offsets` accept `--compact` to emit single-line summary JSON with the same
+  exit status (`0`, `1`, or `2`) and unchanged verification/execution semantics:
+  - `verify-leaf --compact` emits `{ ok, code, bytes, profile, instructions[, elf_symbol] }` on
+    pass and `{ ok, code, message, offset, bytesHex, violatedInvariant[, source][, elf_symbol] }`
+    on refusal.
+  - `verify --compact` emits `{ ok, code, project, target, abi, ranges, cached_ranges, verified_ranges }`
+    (with `{ range_id, kind, ok, bytes, cached }` per range) on pass, and
+    `{ ok, code, message, project, failed_ranges, elf_error, lint_problems }` (up to 10 lint problems)
+    on refusal.
+  - `run-leaf --compact` emits `{ ok, outcome, result, resultDec, exit, verified[, elf_symbol] }`
+    on pass, and `{ ok, outcome, result, resultDec, exit, signal, signalName, faultClass, faultRegion, faultOffset, source, verified }`
+    on failure. Combining `--compact` with `--break-offset`, `--watch-addr`, `--predict`, or
+    `trace-leaf` exits 2 as a usage error.
+  - `run-elf --compact` emits `{ ok, outcome, exit, stdout, stderr, stdoutTruncated, stderrTruncated, verified }`
+    on pass, and `{ ok, outcome, exit, signal, signalName, faultClass, faultRegion, faultOffset, stdout, stderr, stdoutTruncated, stderrTruncated, source, verified }`
+    on failure. Combining `--compact` with `--break-offset` or `--watch-addr` exits 2.
+  - `lint --compact` emits `{ ok, code, file[, scope], problems: [], advisories }` on pass, and
+    `{ ok, code, message, file[, scope], problem_count, problems }` (up to 10 problems) on failure.
+  - `lint-offsets --compact` emits `{ ok, code, file[, scope], problems: [] }` on pass, and
+    `{ ok, code, message, file[, scope], problem_count, problems }` (up to 10 problems) on failure.
+  - When `--scope` and `--compact` are combined on `verify-leaf`, `lint`, or `lint-offsets`, the
+    full check still runs and the compact summary includes `scope` (the scope spec string).
 - `zero coverage --wasm <path> --cases <json> [--target wasm32-core|wasm64-core]` collects
   verified instruction, branch (`if`, `br_if`, `br_table` selector arms, `select`), and true
   call-entry coverage through the built-in `wasm32`/`wasm64` stepping interpreter (`onStep`,

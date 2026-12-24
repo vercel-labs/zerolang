@@ -20,22 +20,23 @@ zero catalog place --project multi --bundle <dir> --range callee
 zero slice --file prog.hex (--routine <n> | --label <n> | --lines <a..b> | --range <a..b>) [--raw]
 zero search --file prog.hex (--label <n> | --query <t> | --mnemonic <op> | --bytes <hex> | --reg <r> | --syscall <n>)
 zero index --file prog.hex [--target <id>]
-zero verify-leaf [--target <id>] [--profile <id>] --file leaf.hex [--scope <spec>]
+zero verify-leaf [--target <id>] [--profile <id>] --file leaf.hex [--scope <spec>] [--compact]
 zero fmt [--target <id>] --file leaf.hex [--check|--fix-sizes]
-zero lint [--target <id>] --file leaf.hex [--scope <spec>]
-zero lint-offsets [--target <id>] --file prog.hex [--scope <spec>]
+zero lint [--target <id>] --file leaf.hex [--scope <spec>] [--compact]
+zero lint-offsets [--target <id>] --file prog.hex [--scope <spec>] [--compact]
 zero offset propose (--project demo --range leaf_main | --file prog.hex) --at <off> --expected "<hex>" --new "<hex>"
 zero write --project demo --range leaf_main --leaf-file leaf.hex [--intent-file intent.md --tests-file tests.json]
 zero edit --project demo --range leaf_main --offset <n> --expected "<hex>" --new "<hex>"
-zero verify --project demo && zero test --project demo && zero receipt --project demo
-zero run-leaf [--target <id>] [--profile <id>] --code-hex "<mem-order-hex>" --stdin-hex "616263"
-zero run-elf --elf demo/app --project demo --stdin-hex "616263"
+zero verify --project demo [--compact] && zero test --project demo && zero receipt --project demo
+zero run-leaf [--target <id>] [--profile <id>] --code-hex "<mem-order-hex>" --stdin-hex "616263" [--compact]
+zero run-elf --elf demo/app --project demo --stdin-hex "616263" [--compact]
 zero pack --file prog.hex --out prog [--executable]
 ```
 
 - **Leaf ABIs:** `linux-x86_64` `(rdi=buf, rsi=len 0..4096) -> rax`; `linux-aarch64` `(x0=buf, x1=len 0..4096) -> x0` (`; word-order: le32` on line 1 or memory-order; `run-leaf --code-hex` is space-free memory-order).
 - **Projects:** `tests/public.json` = `{"cases":[{"name":"t","stdin_hex":"616263","stdout":"294\n","exit":0}]}`. Criteria freeze after the first authored `write` (omit `--intent-file`/`--tests-file` later).
 - **Placed x86-64 calls:** `call rel32` (`e8 <le32>`), `rel32 = callee_offset - (caller_offset + call_insn_offset + 5)`.
+- **Compact output:** pass `--compact` to `verify-leaf`, `verify`, `run-leaf`, `run-elf`, `lint`, and `lint-offsets` for single-line summary JSON (exit codes and actionable refusal fields unchanged).
 - **Large `.hex` files (100+ lines):** call `zero slice --file prog.hex --routine <name> --raw` directly when known, `zero search` to find routines/ops, and `--scope <routine|lines:a..b|0x..0x>` on check commands (full check still runs). Read small leaves directly.
 
 ## MCP server
