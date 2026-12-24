@@ -3573,6 +3573,15 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       st->reaped = 1;
       kill(-pid, SIGKILL);
       st->status = threads.any_nonzero_exit ? threads.last_nonzero_status : threads.leader_status;
+      /* A guest that reported its return through the stub's trap has returned: the value the
+       * trap carried is the run's answer. A signal that lands while the guest is being let out
+       * is teardown, not a fault, and it must not overwrite an answer already given. A run whose
+       * exit is delayed can be reached this way, which is why it stayed invisible until a guest
+       * shared its run with other processes. */
+      if (st->returned) {
+        st->outcome = OUT_RETURNED;
+        return;
+      }
       if (WIFSIGNALED(st->status)) {
         int died = WTERMSIG(st->status);
         if (died == SIGSYS) {
