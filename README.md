@@ -157,8 +157,8 @@ connection at 3 s.
   cover the server's main `epoll` loop, so tests send a byte every second and verify when the server
   closes the connection.
 
-Run `zero --experimental=prove spec-fmt` to print a routine's formal `spec.json` in infix notation
-next to `intent.md`.
+Run `zero --experimental=prove spec-fmt --spec <path>` to print a routine's formal `spec.json` in
+infix notation next to `intent.md`.
 
 ## Proofs
 
