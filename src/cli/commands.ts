@@ -1686,6 +1686,7 @@ function rangeFlow(
  * and nothing is written.
  */
 function lintOffsetsCommand(args: Args): number {
+  const compact = hasFlag(args, "compact");
   const file = flagValue(args, "file");
   if (file === null) {
     return usageError("lint-offsets needs --file <path>");
@@ -1720,13 +1721,14 @@ function lintOffsetsCommand(args: Args): number {
   }
   const parsed = parseHexWithMap(text, file);
   if (parsed.ok === false) {
-    emit(JSON.stringify({
+    const errObj = {
       ok: false,
       code: parsed.error.code,
       message: parsed.error.message,
       line: parsed.error.line,
       file,
-    }, null, 2));
+    };
+    emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
     return EXIT_REJECTED;
   }
   const isThreads =
@@ -1739,6 +1741,26 @@ function lintOffsetsCommand(args: Args): number {
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
   const first = report.problems[0] ?? null;
+  if (compact) {
+    if (first === null) {
+      emit(JSON.stringify({
+        ok: true,
+        code: "offsets-match",
+        file: report.file,
+        problems: [],
+      }));
+      return EXIT_OK;
+    }
+    emit(JSON.stringify({
+      ok: false,
+      code: first.code,
+      message: first.message,
+      file: report.file,
+      problem_count: report.problems.length,
+      problems: report.problems.slice(0, 10),
+    }));
+    return EXIT_REJECTED;
+  }
   emit(JSON.stringify({
     ok: first === null,
     code: first === null ? "offsets-match" : first.code,

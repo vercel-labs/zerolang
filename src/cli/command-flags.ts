@@ -5,9 +5,9 @@
  * also accepts `--json`.
  */
 const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
-  ["verify", ["project", "layout", "max-bss-bytes", "cet", "bti-pac", "indirect-targets", "source", "range", "require-guard-gaps", "full", "memory-subregions", "memory-subregions-file"]],
+  ["verify", ["project", "layout", "max-bss-bytes", "cet", "bti-pac", "indirect-targets", "source", "range", "require-guard-gaps", "full", "memory-subregions", "memory-subregions-file", "compact"]],
   ["audit", ["project", "source", "range", "fuzz-report"]],
-  ["verify-leaf", ["hex", "file", "elf", "symbol", "symbol-va", "abi", "signature", "caller-stack-bytes", "calls", "caller-va", "target", "profile", "contract", "rodata-hex", "rodata-va", "code-va", "scope"]],
+  ["verify-leaf", ["hex", "file", "elf", "symbol", "symbol-va", "abi", "signature", "caller-stack-bytes", "calls", "caller-va", "target", "profile", "contract", "rodata-hex", "rodata-va", "code-va", "scope", "compact"]],
   ["infer-contract", ["hex", "file", "elf", "symbol", "symbol-va", "abi", "signature", "caller-stack-bytes", "target", "profile", "id", "overrides", "calls", "caller-va"]],
   ["symbols", ["elf", "match"]],
   ["verify-wasm-leaf", ["hex", "file", "wasm", "target", "profile", "func", "calls", "params", "results", "memory-pages", "memory-subregions", "memory-subregions-file", "assume-leaf-abi", "ptr-align", "worker-only", "scope"]],
@@ -34,9 +34,9 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["revisions", ["project"]],
   ["receipt", ["project"]],
   ["rollback", ["project", "to"]],
-  ["lint-offsets", ["file", "base", "target", "scope"]],
+  ["lint-offsets", ["file", "base", "target", "scope", "compact"]],
   ["fmt", ["file", "check", "target", "fix-sizes", "profile", "require-padded"]],
-  ["lint", ["file", "base", "target", "scope"]],
+  ["lint", ["file", "base", "target", "scope", "compact"]],
   ["index", ["file", "target", "base", "compact"]],
   ["search", ["file", "target", "base", "query", "text", "label", "mnemonic", "op", "bytes", "reg", "register", "syscall", "calls", "called-by", "comment", "reads-mem", "writes-mem", "limit", "context", "compact"]],
   ["slice", ["file", "target", "base", "routine", "label", "lines", "range", "offset", "bytes", "context", "with-disasm", "raw", "compact"]],

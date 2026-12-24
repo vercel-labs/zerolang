@@ -1268,6 +1268,26 @@ refused as `cov-empty-target`.
   `BRDA` line; a `DA` count is the highest count of the counted instructions on its line, so a
   function that is hit always has at least one hit line), a Cobertura (`coverage-04.dtd`) XML
   file, or `zerolang-coverage-v1` JSON.
+- `zero verify-leaf`, `zero verify`, `zero run-leaf`, `zero run-elf`, `zero lint`, and
+  `zero lint-offsets` accept `--compact` to emit single-line summary JSON with the same
+  exit status (`0`, `1`, or `2`) and unchanged verification/execution semantics:
+  - `verify-leaf --compact` emits `{ ok, code, bytes, profile, instructions[, elf_symbol] }` on
+    pass and `{ ok, code, message, offset, bytesHex, violatedInvariant[, source][, elf_symbol] }`
+    on refusal.
+  - `verify --compact` emits `{ ok, code, project, target, abi, ranges, cached_ranges, verified_ranges }`
+    (with `{ range_id, kind, ok, bytes, cached }` per range) on pass, and
+    `{ ok, code, message, project, failed_ranges, elf_error, lint_problems }` (up to 10 lint problems)
+    on refusal.
+  - `run-leaf --compact` emits `{ ok, outcome, result, resultDec, exit, verified[, elf_symbol] }`
+    on pass, and `{ ok, outcome, result, resultDec, exit, signal, signalName, faultClass, faultRegion, faultOffset, source, verified }`
+    on failure.
+  - `run-elf --compact` emits `{ ok, outcome, exit, stdout, stderr, verified }` on pass, and
+    `{ ok, outcome, exit, signal, signalName, faultClass, faultRegion, faultOffset, stdout, stderr, source, verified }`
+    on failure.
+  - `lint --compact` emits `{ ok, code, file, problems: [], advisories }` on pass, and
+    `{ ok, code, message, file, problem_count, problems }` (up to 10 problems) on failure.
+  - `lint-offsets --compact` emits `{ ok, code, file, problems: [] }` on pass, and
+    `{ ok, code, message, file, problem_count, problems }` (up to 10 problems) on failure.
 - `zero coverage --wasm <path> --cases <json> [--target wasm32-core|wasm64-core]` collects
   verified instruction, branch (`if`, `br_if`, `br_table` selector arms, `select`), and true
   call-entry coverage through the built-in `wasm32`/`wasm64` stepping interpreter (`onStep`,

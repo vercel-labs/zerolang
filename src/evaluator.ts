@@ -720,6 +720,7 @@ function verifyCommand(args: readonly string[]): number {
     jumpTableCtx,
     abiCtx,
   );
+  const compact = args.indexOf("--compact") >= 0;
   if (resolvedSymbol !== null) {
     const { provenance } = buildSymbolSubjectAndProvenance(resolvedSymbol, {
       profileId: profile.id,
@@ -728,6 +729,33 @@ function verifyCommand(args: readonly string[]): number {
       callerStackBytes: effectiveCallerStackBytes,
       contractSha256,
     });
+    if (compact) {
+      if (result.ok) {
+        process.stdout.write(
+          JSON.stringify({
+            ok: true,
+            code: result.code,
+            bytes: result.leaf.bytes,
+            profile: result.leaf.profile,
+            instructions: result.instructions.length,
+            elf_symbol: provenance,
+          }) + "\n",
+        );
+      } else {
+        process.stdout.write(
+          JSON.stringify({
+            ok: false,
+            code: result.code,
+            message: result.message,
+            offset: result.offset,
+            bytesHex: result.bytesHex,
+            violatedInvariant: result.violatedInvariant,
+            elf_symbol: provenance,
+          }) + "\n",
+        );
+      }
+      return result.ok ? EXIT_OK : EXIT_REJECTED;
+    }
     process.stdout.write(JSON.stringify({ ...result, elf_symbol: provenance }, null, 2) + "\n");
     return result.ok ? EXIT_OK : EXIT_REJECTED;
   }
@@ -738,7 +766,58 @@ function verifyCommand(args: readonly string[]): number {
     const mapped = parseHexWithMap(text, fileArg);
     const source =
       mapped.ok === true && result.offset !== null ? sourceForOffset(mapped.map, result.offset) : null;
+    if (compact) {
+      if (result.ok) {
+        process.stdout.write(
+          JSON.stringify({
+            ok: true,
+            code: result.code,
+            bytes: result.leaf.bytes,
+            profile: result.leaf.profile,
+            instructions: result.instructions.length,
+          }) + "\n",
+        );
+      } else {
+        process.stdout.write(
+          JSON.stringify({
+            ok: false,
+            code: result.code,
+            message: result.message,
+            offset: result.offset,
+            bytesHex: result.bytesHex,
+            violatedInvariant: result.violatedInvariant,
+            source,
+          }) + "\n",
+        );
+      }
+      return result.ok ? EXIT_OK : EXIT_REJECTED;
+    }
     process.stdout.write(JSON.stringify({ ...result, source }, null, 2) + "\n");
+    return result.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+  if (compact) {
+    if (result.ok) {
+      process.stdout.write(
+        JSON.stringify({
+          ok: true,
+          code: result.code,
+          bytes: result.leaf.bytes,
+          profile: result.leaf.profile,
+          instructions: result.instructions.length,
+        }) + "\n",
+      );
+    } else {
+      process.stdout.write(
+        JSON.stringify({
+          ok: false,
+          code: result.code,
+          message: result.message,
+          offset: result.offset,
+          bytesHex: result.bytesHex,
+          violatedInvariant: result.violatedInvariant,
+        }) + "\n",
+      );
+    }
     return result.ok ? EXIT_OK : EXIT_REJECTED;
   }
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
@@ -2076,6 +2155,7 @@ function projectVerifyCommand(args: readonly string[]): number {
   const rangeArg = flagValue(args, "--range");
   const requireGuardGaps = args.indexOf("--require-guard-gaps") >= 0;
   const full = args.indexOf("--full") >= 0;
+  const compact = args.indexOf("--compact") >= 0;
   if (projectArg === null) {
     return usageError("verify needs --project <dir>");
   }
@@ -2147,6 +2227,62 @@ function projectVerifyCommand(args: readonly string[]): number {
     sourceName: sourceArg,
     sourceRangeId: rangeArg,
   });
+  if (compact) {
+    if (report.ok) {
+      const ranges: { range_id: string; kind: "authored" | "catalog"; ok: boolean; bytes: number; cached: boolean }[] = [];
+      for (let i = 0; i < report.ranges.length; i++) {
+        const r = report.ranges[i]!;
+        ranges.push({
+          range_id: r.range_id,
+          kind: r.kind,
+          ok: r.ok,
+          bytes: r.bytes,
+          cached: r.cached,
+        });
+      }
+      process.stdout.write(
+        JSON.stringify({
+          ok: true,
+          code: report.code,
+          project: report.project,
+          target: report.target,
+          abi: report.abi,
+          ranges,
+          cached_ranges: report.cached_ranges,
+          verified_ranges: report.verified_ranges,
+        }) + "\n",
+      );
+    } else {
+      const failedRanges: { range_id: string; code: string; message: string; offset: number | null }[] = [];
+      for (let i = 0; i < report.ranges.length; i++) {
+        const r = report.ranges[i]!;
+        if (!r.ok) {
+          failedRanges.push({
+            range_id: r.range_id,
+            code: r.code,
+            message: r.message,
+            offset: r.offset,
+          });
+        }
+      }
+      const elfError =
+        report.elf !== null && !report.elf.ok
+          ? { code: report.elf.code, message: report.elf.message }
+          : null;
+      process.stdout.write(
+        JSON.stringify({
+          ok: false,
+          code: report.code,
+          message: report.message,
+          project: report.project,
+          failed_ranges: failedRanges,
+          elf_error: elfError,
+          lint_problems: report.lint.problems.slice(0, 10),
+        }) + "\n",
+      );
+    }
+    return report.ok ? EXIT_OK : EXIT_REJECTED;
+  }
   process.stdout.write(JSON.stringify(report, null, 2) + "\n");
   return report.ok ? EXIT_OK : EXIT_REJECTED;
 }

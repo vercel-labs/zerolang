@@ -247,6 +247,8 @@ export type Options = {
   cgroupRoot: string;
   /** Opt-in foreign-symbol execution context (`--elf --symbol`), or null for `.hex` runs. */
   foreign: ForeignRunLeafContext | null;
+  /** Emit concise single-line summary JSON (`--compact`). */
+  compact: boolean;
 };
 
 export type OptionsReply = {
@@ -508,6 +510,7 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     allowAdvisoryRss: false,
     cgroupRoot: "",
     foreign: null,
+    compact: false,
   };
   let elfPath: string | null = null;
   let symbolName: string | null = null;
@@ -535,6 +538,10 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     }
     if (flag === "--allow-advisory-rss") {
       options.allowAdvisoryRss = true;
+      continue;
+    }
+    if (flag === "--compact") {
+      options.compact = true;
       continue;
     }
     const value: string | undefined = args[i + 1];
@@ -725,8 +732,55 @@ function emit(
   source: SourceContext | null,
   hits: HitOutput[],
   elfSymbol: ElfSymbolProvenance | null = null,
+  compact = false,
 ): void {
   const triage = triageRun(run);
+  if (compact && run.trace.length === 0 && diff === null) {
+    if (run.ok) {
+      if (elfSymbol !== null) {
+        process.stdout.write(
+          JSON.stringify({
+            ok: true,
+            outcome: run.outcome,
+            result: run.result,
+            resultDec: run.resultDec,
+            exit: run.exit,
+            verified,
+            elf_symbol: elfSymbol,
+          }) + "\n",
+        );
+      } else {
+        process.stdout.write(
+          JSON.stringify({
+            ok: true,
+            outcome: run.outcome,
+            result: run.result,
+            resultDec: run.resultDec,
+            exit: run.exit,
+            verified,
+          }) + "\n",
+        );
+      }
+      return;
+    }
+    process.stdout.write(
+      JSON.stringify({
+        ok: false,
+        outcome: run.outcome,
+        result: run.result,
+        resultDec: run.resultDec,
+        exit: run.exit,
+        signal: run.signal,
+        signalName: run.signalName,
+        faultClass: triage.faultClass,
+        faultRegion: triage.faultRegion,
+        faultOffset: run.fault === null ? null : run.fault.offset,
+        source,
+        verified,
+      }) + "\n",
+    );
+    return;
+  }
   const out: Output = {
     ok: run.ok,
     outcome: run.outcome,
@@ -837,6 +891,7 @@ function runLeaf(args: readonly string[], trace: boolean): number {
     source,
     hitsWithSource(run.hwHits, options.sourcePath),
     options.foreign === null ? null : options.foreign.provenance,
+    options.compact,
   );
   if (diff !== null && !diff.ok) return EXIT_FAIL;
   return run.ok ? EXIT_OK : EXIT_FAIL;
@@ -938,6 +993,8 @@ export type ElfOptions = {
   allowAdvisoryRss: boolean;
   /** Optional delegated cgroup v2 parent directory override under `/sys/fs/cgroup`. */
   cgroupRoot: string;
+  /** Emit concise single-line summary JSON (`--compact`). */
+  compact: boolean;
 };
 
 export type ElfOptionsReply = {
@@ -975,6 +1032,7 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     maxVirtualBytes: 0,
     allowAdvisoryRss: false,
     cgroupRoot: "",
+    compact: false,
   };
   let elfPath: string | null = null;
   let stdinPath: string | null = null;
@@ -996,6 +1054,10 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     }
     if (flag === "--allow-advisory-rss") {
       options.allowAdvisoryRss = true;
+      continue;
+    }
+    if (flag === "--compact") {
+      options.compact = true;
       continue;
     }
     const value: string | undefined = args[i + 1];
@@ -1252,6 +1314,38 @@ function runElfCommand(args: readonly string[]): number {
   const faultClass: FaultClass | null = triage.faultClass;
   const source: SourceContext | null =
     options.sourcePath === null ? null : sourceAt(options.sourcePath, imageOffsetOf(run));
+  if (options.compact) {
+    if (run.ok) {
+      process.stdout.write(
+        JSON.stringify({
+          ok: true,
+          outcome: run.outcome,
+          exit: run.exit,
+          stdout: run.stdout,
+          stderr: run.stderr,
+          verified,
+        }) + "\n",
+      );
+    } else {
+      process.stdout.write(
+        JSON.stringify({
+          ok: false,
+          outcome: run.outcome,
+          exit: run.exit,
+          signal: run.signal,
+          signalName: run.signalName,
+          faultClass,
+          faultRegion: triage.faultRegion,
+          faultOffset: run.fault === null ? null : run.fault.offset,
+          stdout: run.stdout,
+          stderr: run.stderr,
+          source,
+          verified,
+        }) + "\n",
+      );
+    }
+    return run.ok ? EXIT_OK : EXIT_FAIL;
+  }
   const out: ElfOutput = {
     ok: run.ok,
     outcome: run.outcome,
