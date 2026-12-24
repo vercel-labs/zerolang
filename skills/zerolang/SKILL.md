@@ -17,10 +17,14 @@ zero --version --json
 zero --help
 zero host-features --json
 zero new demo [--template elf64-pie|elf64-pie-simd|elf64-pie-avx2|elf64-pie-avx2-cet|elf64-pie-avx512|elf64-pie-avx512-cet|elf64-pie-cet|elf64-pie-arm64|elf64-pie-neon-arm64|elf64-pie-bti-arm64|elf64-pie-neon-bti-arm64]
-zero verify-leaf [--target <id>] [--profile <id>] --file leaf.hex
+zero search --file prog.hex (--label <name> | --query <text> | --mnemonic <op> | --bytes <hex> | --reg <r> | --syscall <name>)
+zero slice --file prog.hex (--routine <name> | --label <name> | --lines <a..b> | --range <a..b>) [--with-disasm] [--raw]
+zero index --file prog.hex [--target <id>]
+zero verify-leaf [--target <id>] [--profile <id>] --file leaf.hex [--scope <spec>]
 zero fmt [--target <id>] --file leaf.hex --check
 zero fmt --target <wasm-id> --fix-sizes [--profile <id>] [--require-padded] --file mod.hex
-zero lint [--target <id>] --file leaf.hex
+zero lint [--target <id>] --file leaf.hex [--scope <spec>]
+zero lint-offsets [--target <id>] --file prog.hex [--scope <spec>]
 zero write --project demo --range leaf_main \
   --leaf-file leaf.hex --intent-file intent.md --tests-file tests.json
 zero verify --project demo
@@ -42,6 +46,7 @@ zero coverage show --project demo --counters cov --only-uncovered
 zero coverage export --project demo --counters cov --format lcov --listing-dir listings -o tested.info
 ```
 
+- On multi-routine `.hex` files (100+ lines), read only what you need: run `zero slice --file prog.hex --routine <name> --raw` directly when the routine name is known, use `zero search` to locate routines/instructions (`--label`, `--mnemonic`, `--bytes`, `--reg`, `--syscall`, `--calls`), and pass `--scope <routine|lines:a..b|0x..0x>` to `lint`, `lint-offsets`, `verify-leaf`, `verify-wasm-leaf`, `verify-elf`, or `validate-wasm` (the full check still runs). On small single-routine leaves, read the file directly.
 - Default target is `linux-x86_64` (native `guest-exec` on Linux x86-64).
 - `linux-aarch64` runs on the built-in AArch64 emulator on every host without `guest-exec`.
 - `wasm32-*`, `wasm64-*`, and `wasm{32,64}-{core,browser}-threads` run on the built-in WebAssembly interpreter on every host.

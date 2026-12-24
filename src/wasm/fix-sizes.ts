@@ -64,6 +64,7 @@ type PlaceholderHexLine = {
   endByte: number;
   spanKind: SpanKind;
   hasRuler: boolean;
+  rulerOffset: number | null;
   hasPlaceholderRuler: boolean;
   annotation: string;
 };
@@ -195,6 +196,7 @@ function parseWasmHexWithPlaceholders(text: string): PlaceholderParseResult {
         endByte: startByte,
         spanKind,
         hasRuler: false,
+        rulerOffset: null,
         hasPlaceholderRuler: false,
         annotation,
       });
@@ -202,6 +204,7 @@ function parseWasmHexWithPlaceholders(text: string): PlaceholderParseResult {
     }
 
     let hasRuler = false;
+    let rulerOffset: number | null = null;
     let hasPlaceholderRuler = false;
     const colon = body.indexOf(":");
     if (colon >= 0 && colon <= 8) {
@@ -216,6 +219,7 @@ function parseWasmHexWithPlaceholders(text: string): PlaceholderParseResult {
           return { ok: false, error: makeLineError("bad-offset", lineNumber, head, head) };
         }
         hasRuler = true;
+        rulerOffset = parseInt(digits, 16);
         body = body.slice(colon + 1).trim();
       }
     }
@@ -259,6 +263,7 @@ function parseWasmHexWithPlaceholders(text: string): PlaceholderParseResult {
       endByte: bytes.length,
       spanKind,
       hasRuler,
+      rulerOffset,
       hasPlaceholderRuler,
       annotation,
     });
@@ -392,8 +397,11 @@ function spliceLines(
       continue;
     }
 
-    const dataRulerShifted = rec.spanKind === "data" && rec.hasRuler && lineNewStart !== rec.startByte;
-    if (!touchedByPatch && !rec.hasPlaceholderRuler && !dataRulerShifted) {
+    const dataRulerStale =
+      rec.spanKind === "data" &&
+      rec.hasRuler &&
+      (rec.rulerOffset === null || rec.rulerOffset !== lineNewStart);
+    if (!touchedByPatch && !rec.hasPlaceholderRuler && !dataRulerStale) {
       rendered.push(rec.rawText);
       continue;
     }

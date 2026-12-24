@@ -570,3 +570,45 @@ test("failure cases refuse to write and leave the input file untouched", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("data span edits with unchanged LEB128 width rewrite stale data rulers", () => {
+  const dir = fresh();
+  try {
+    // Padded module where section 11 lives under `; data:` and an edit inside the data span
+    // grew seg 0 from 2 bytes to 4 bytes without changing any LEB128 width (all 5-byte padded).
+    const src = [
+      "0000: 00 61 73 6d 01 00 00 00     ; header",
+      "0008: 01 84 80 80 80 00           ; type section",
+      "000e: 01 60 00 00                 ; () -> ()",
+      "0012: 03 82 80 80 80 00           ; function section",
+      "0018: 01 00                       ; F0 -> T0",
+      "001a: 05 84 80 80 80 00           ; memory section",
+      "0020: 01 01 01 01                 ; 1 memory [1..1]",
+      "0024: 0a 88 80 80 80 00           ; code section",
+      "002a: 01                          ; 1 body",
+      "002b: 82 80 80 80 00              ; body_size = 2",
+      "0030: 00 0b                       ; empty body",
+      "0032: 0b 88 80 80 80 00           ; data: data section (stale size 8, now 10)",
+      "0038: 01 00 41 00 0b 04           ; seg 0 header (grew from 2 to 4 bytes)",
+      "003e: 61 62 63 64                 ; payload \"abcd\" (4 bytes)",
+      "003e: 00 00                       ; stale ruler (should be 0042, not part of seg 0)",
+      "",
+    ].join("\n");
+    // Adjust: seg 0 with 6 bytes across two lines so line 2 has a stale ruler 003e instead of 0042.
+    const validSrc = src
+      .replace("0038: 01 00 41 00 0b 04", "0038: 01 00 41 00 0b 06")
+      .replace("stale ruler (should be 0042, not part of seg 0)", "stale ruler (should be 0042)");
+    const file = join(dir, "data-span-stale.hex");
+    writeFileSync(file, validSrc);
+
+    const res = runCli(["fmt", "--target", "wasm32-core", "--fix-sizes", "--require-padded", "--file", file]);
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    const out = readFileSync(file, "utf8");
+    assert.match(out, /^0042: 00 00/m);
+    assert.equal(runCli(["validate-wasm", "--target", "wasm32-core", "--require-padded", "--file", file]).status, 0);
+    assert.equal(runCli(["lint-offsets", "--target", "wasm32-core", "--file", file]).status, 0);
+    assert.equal(runCli(["fmt", "--target", "wasm32-core", "--check", "--file", file]).status, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
