@@ -1132,6 +1132,12 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
       const arr = arrName(0, q);
       return okInsn(bytes, offset, u === 0 ? "cnt" : "mvn", vecArr(rd, arr) + ", " + vecArr(rn, arr));
     }
+    if ((opcode === 2 || opcode === 6) && size <= 2) {
+      const srcArr = arrName(size, q);
+      const dstArr = size === 2 && q === 0 ? "1d" : arrName(size + 1, q);
+      const mnem = opcode === 6 ? (u === 0 ? "sadalp" : "uadalp") : (u === 0 ? "saddlp" : "uaddlp");
+      return okInsn(bytes, offset, mnem, vecArr(rd, dstArr) + ", " + vecArr(rn, srcArr));
+    }
     if (u === 0 && opcode === 18 && size <= 2) {
       const dstArr = arrName(size, q);
       const srcArr = arrName(size + 1, 1);
