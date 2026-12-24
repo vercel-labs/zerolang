@@ -39,7 +39,7 @@ import {
 import { catalogRoot } from "./place.ts";
 import { MANIFEST_SCHEMA_V2, manifestCodeHexRelPath } from "./schema.ts";
 import { readContainedRegularFile, resolveSealedRoutinePaths, resolveSealedWasmRoutinePaths, validateBundleDir } from "./validate.ts";
-import { verifyCatalogBundle } from "./verify.ts";
+import { verifyCatalogBundleWithSource } from "./verify.ts";
 import { findSealedWasmCodeHex, wasmAnatomyArchDir } from "./wasm-contract.ts";
 
 export type CatalogSearchMatch = {
@@ -752,6 +752,62 @@ function isCatalogVersionShape(text: string): boolean {
   return isCatalogSegment(text);
 }
 
+export type CopyVerifiedBundleResult =
+  | { ok: true; relPath: string; text: string }
+  | { ok: false; code: string; message: string };
+
+/**
+ * Verifies a catalog bundle and copies the exact in-memory source buffer that passed
+ * verification to `outPath` without ever re-reading the bundle source file from disk.
+ *
+ * `afterVerify` is an optional hook used by tests to swap the on-disk bundle source
+ * between verification and writing and prove the writer still emits only verified bytes.
+ */
+export function copyVerifiedBundleSource(
+  bdir: string,
+  outPath: string,
+  afterVerify?: () => void,
+): CopyVerifiedBundleResult {
+  const verified = verifyCatalogBundleWithSource(bdir, false);
+  if (verified.report.ok === false || verified.source === null) {
+    return { ok: false, code: verified.report.code, message: verified.report.message };
+  }
+  if (afterVerify !== undefined) {
+    afterVerify();
+  }
+  const dest = resolve(outPath);
+  let bundleReal: string;
+  try {
+    bundleReal = realpathSync(bdir);
+  } catch (err) {
+    return { ok: false, code: "contract-violation", message: (err as Error).message };
+  }
+  let destReal: string | null = null;
+  try {
+    destReal = realpathSync(dest);
+  } catch {
+    // If `dest` does not exist yet, resolve its parent directory so a symlinked parent
+    // pointing inside `bundleReal` cannot bypass the self-overwrite refusal.
+    try {
+      destReal = join(realpathSync(dirname(dest)), basename(dest));
+    } catch {
+      destReal = null;
+    }
+  }
+  if (destReal !== null ? isSameOrInside(destReal, bundleReal) : isSameOrInside(dest, resolve(bdir))) {
+    return {
+      ok: false,
+      code: "usage",
+      message: `--out refuses to overwrite the catalog bundle it copies from: ${dest}`,
+    };
+  }
+  const written = writeCopyAtomically(dest, verified.source.text);
+  if (written.ok === false) {
+    return { ok: false, code: written.code, message: written.message };
+  }
+  return { ok: true, relPath: verified.source.relPath, text: verified.source.text };
+}
+
 export function showCatalogRoutine(
   idOrRef: string,
   options?: { catalogDir?: string | null; target?: string | null; includeHex?: boolean; outPath?: string | null },
@@ -849,62 +905,29 @@ export function showCatalogRoutine(
     stack_align: found.stackAlign,
   };
   const wantOut = options?.outPath !== undefined && options?.outPath !== null && options.outPath.trim().length > 0;
-  if (options?.includeHex === true || wantOut) {
+  if (wantOut) {
+    const bdir = join(dir, found.bundleDir);
+    const copied = copyVerifiedBundleSource(bdir, options!.outPath as string);
+    if (copied.ok === false) {
+      return { ok: false, code: copied.code, message: copied.message };
+    }
+    out.source_hex = `${found.bundleDir}/${copied.relPath}`;
+    if (options?.includeHex === true) {
+      out.hex = copied.text;
+    }
+    out.wrote = options!.outPath as string;
+  } else if (options?.includeHex === true) {
     const bdir = join(dir, found.bundleDir);
     const recheck = validateBundleDir(bdir);
     if (recheck.ok === false) {
       return { ok: false, code: recheck.code, message: recheck.message };
     }
-    if (wantOut) {
-      const verified = verifyCatalogBundle(bdir, false);
-      if (verified.ok === false) {
-        return { ok: false, code: verified.code, message: verified.message };
-      }
-    }
-    // One in-memory copy of the source the verifier approved serves both `--hex` and `--out`,
-    // so a copy can never come from a different file than the one that was verified.
     const source = verifiedRoutineSource(bdir);
     if (source.ok === false) {
       return { ok: false, code: source.code, message: source.message };
     }
-    const hexText = source.text;
     out.source_hex = `${found.bundleDir}/${source.relPath}`;
-    if (options?.includeHex === true) {
-      out.hex = hexText;
-    }
-    if (wantOut) {
-      const dest = resolve(options!.outPath as string);
-      let bundleReal: string;
-      try {
-        bundleReal = realpathSync(bdir);
-      } catch (err) {
-        return { ok: false, code: "contract-violation", message: (err as Error).message };
-      }
-      let destReal: string | null = null;
-      try {
-        destReal = realpathSync(dest);
-      } catch {
-        // If `dest` does not exist yet, resolve its parent directory so a symlinked parent
-        // pointing inside `bundleReal` cannot bypass the self-overwrite refusal.
-        try {
-          destReal = join(realpathSync(dirname(dest)), basename(dest));
-        } catch {
-          destReal = null;
-        }
-      }
-      if (destReal !== null ? isSameOrInside(destReal, bundleReal) : isSameOrInside(dest, resolve(bdir))) {
-        return {
-          ok: false,
-          code: "usage",
-          message: `--out refuses to overwrite the catalog bundle it copies from: ${dest}`,
-        };
-      }
-      const written = writeCopyAtomically(dest, hexText);
-      if (written.ok === false) {
-        return { ok: false, code: written.code, message: written.message };
-      }
-      out.wrote = options!.outPath as string;
-    }
+    out.hex = source.text;
   }
   return out;
 }

@@ -5,7 +5,7 @@ import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, re
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { searchCatalog, showCatalogRoutine } from "../src/catalog/search.ts";
+import { copyVerifiedBundleSource, searchCatalog, showCatalogRoutine } from "../src/catalog/search.ts";
 import { computeBundleDigest } from "../src/catalog/validate.ts";
 import { ROOT, runCli } from "./harness.ts";
 
@@ -478,6 +478,50 @@ test("unversioned catalog show skips a corrupted older version when a valid matc
     const pinnedOld = showCatalogRoutine("utf8/validate@0.0.0", { catalogDir: tmp, target: "linux-x86_64" });
     assert.equal(pinnedOld.ok, false);
     if (!pinnedOld.ok) assert.equal(pinnedOld.code, "catalog-digest-mismatch");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("catalog show --out verifies and writes one in-memory buffer even if the on-disk source is swapped after verification", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zl-single-read-"));
+  try {
+    // 1. Native bundle: swap canonical hex file on disk immediately after verifyCatalogBundleWithSource returns.
+    const nativeDir = join(tmp, "utf8/validate@0.0.0");
+    mkdirSync(join(tmp, "utf8"), { recursive: true });
+    cpSync(join(ROOT, "catalog/utf8/validate@0.0.0"), nativeDir, { recursive: true });
+    const nativeHexPath = join(nativeDir, "src/x86_64/validate.hex");
+    const nativeOriginal = readFileSync(nativeHexPath, "utf8");
+    const nativeOut = join(tmp, "native-copied.hex");
+    const swappedPayload = "0000: 90 ; unverified swapped bytes\n0001: c3 ; ret\n";
+
+    const nativeRes = copyVerifiedBundleSource(nativeDir, nativeOut, () => {
+      writeFileSync(nativeHexPath, swappedPayload, "utf8");
+    });
+    assert.equal(nativeRes.ok, true, nativeRes.ok ? "" : nativeRes.message);
+    assert.equal(readFileSync(nativeOut, "utf8"), nativeOriginal, "--out must write the exact verified buffer, never the swapped on-disk file");
+    assert.notEqual(readFileSync(nativeOut, "utf8"), swappedPayload);
+
+    // 2. Wasm bundle: same swap test on a v2 wasm bundle.
+    const wasmDir = join(tmp, "wasm/bounded_wait32@0.0.0");
+    mkdirSync(join(tmp, "wasm"), { recursive: true });
+    cpSync(join(ROOT, "catalog/wasm/bounded_wait32@0.0.0"), wasmDir, { recursive: true });
+    const wasmHexPath = join(wasmDir, "src/wasm32/bounded_wait32.hex");
+    const wasmOriginal = readFileSync(wasmHexPath, "utf8");
+    const wasmOut = join(tmp, "wasm-copied.hex");
+
+    const wasmRes = copyVerifiedBundleSource(wasmDir, wasmOut, () => {
+      writeFileSync(wasmHexPath, swappedPayload, "utf8");
+    });
+    assert.equal(wasmRes.ok, true, wasmRes.ok ? "" : wasmRes.message);
+    assert.equal(readFileSync(wasmOut, "utf8"), wasmOriginal, "wasm --out must write the exact verified buffer, never the swapped file");
+
+    // 3. After the swap, any subsequent copy attempt must fail closed on digest mismatch and write nothing.
+    const afterSwapOut = join(tmp, "after-swap.hex");
+    const afterSwap = copyVerifiedBundleSource(nativeDir, afterSwapOut);
+    assert.equal(afterSwap.ok, false);
+    if (!afterSwap.ok) assert.equal(afterSwap.code, "catalog-digest-mismatch");
+    assert.equal(existsSync(afterSwapOut), false);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
