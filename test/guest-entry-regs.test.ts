@@ -229,6 +229,68 @@ test("a refused syscall is named in the reply", () => {
   assert.equal(named, 39, "and the reply says which call: " + String(named));
 });
 
+/* clone(0x10f00, rsp-0x200) ; the caller then blocks in FUTEX_WAIT for a word nobody wakes, and
+ * the thread runs `body`. Two shapes are built from this: the thread calling a syscall the case
+ * did not declare, and the thread looping for ever. */
+function cloneAndThread(body: readonly number[], caller: readonly number[]): number[] {
+  const head = [
+    0x48, 0xc7, 0xc7, 0x00, 0x0f, 0x01, 0x00,
+    0x48, 0x89, 0xe6,
+    0x48, 0x81, 0xee, 0x00, 0x02, 0x00, 0x00,
+    0x31, 0xd2,
+    0x45, 0x31, 0xd2,
+    0x45, 0x31, 0xc0,
+    0xb8, 0x38, 0x00, 0x00, 0x00,
+    0x0f, 0x05,
+    0x48, 0x85, 0xc0,
+  ];
+  const jump = head.length;
+  const target = jump + 2 + caller.length;
+  return [...head, 0x74, target - (jump + 2), ...caller, ...body];
+}
+
+/* mov qword [rsp], 0 ; mov rdi, rsp ; xor esi, esi ; xor edx, edx ; mov eax, 202 ; syscall ; ret
+ * The caller waits on its own stack word, which nobody wakes: it executes nothing while the
+ * thread runs, so any step the run reports came from the thread. */
+const WAIT_FOREVER = [
+  0x48, 0xc7, 0x04, 0x24, 0x00, 0x00, 0x00, 0x00,
+  0x48, 0x89, 0xe7,
+  0x31, 0xf6,
+  0x31, 0xd2,
+  0xb8, 0xca, 0x00, 0x00, 0x00,
+  0x0f, 0x05,
+  0xc3,
+];
+
+// mov eax, 39 (getpid) ; syscall -- a call the case does not declare.
+const THREAD_CALLS_GETPID = [0xb8, 0x27, 0x00, 0x00, 0x00, 0x0f, 0x05];
+
+test("a syscall a thread is refused is named in the reply", () => {
+  const reply = runOrSkip(
+    leaf(cloneAndThread(THREAD_CALLS_GETPID, WAIT_FOREVER), {
+      leafSyscalls: ["clone", "futex", "exit"],
+    }),
+  );
+  if (reply === null) return;
+  assert.equal(reply.run.outcome, "seccomp", "the thread's call is refused");
+  assert.equal(reply.run.seccomp?.syscallNr, 39, "and the reply names it: " + String(reply.run.seccomp?.syscallNr));
+});
+
+test("a thread's instructions count against the step budget", () => {
+  /* jmp $ in the thread: an endless loop of one instruction. With a trace and a budget of 50,
+   * the run must stop at the budget rather than run the caller's deadline out. */
+  const reply = runOrSkip(
+    leaf(cloneAndThread([0xeb, 0xfe], WAIT_FOREVER), {
+      leafSyscalls: ["clone", "futex", "exit"],
+      trace: true,
+      maxSteps: 50,
+    }),
+  );
+  if (reply === null) return;
+  assert.equal(reply.run.outcome, "step-limit", "the budget stops it: " + String(reply.run.outcome));
+  assert.equal((reply.run.trace ?? []).length, 50, "and the trace holds the steps it took");
+});
+
 test("a leaf that declares clone gets a thread, run after run", () => {
   const first = runOrSkip(leaf(CLONE_A_THREAD, { leafSyscalls: ["clone", "exit"] }));
   if (first === null) return;

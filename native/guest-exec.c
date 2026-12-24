@@ -3674,10 +3674,16 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           kill_and_reap_threads(&threads, st);
           return;
         }
-        if (st->trace != NULL && st->steps >= max_steps) {
-          st->outcome = OUT_STEP_LIMIT;
-          kill_and_reap_threads(&threads, st);
-          return;
+        /* A worker executes the same code the leader does, so its instruction is counted and
+         * traced the same way: a run that hid its work in a thread would otherwise report fewer
+         * steps than it took, and could spend more than the budget it was given. */
+        if (st->trace != NULL) {
+          if (st->steps >= max_steps) {
+            st->outcome = OUT_STEP_LIMIT;
+            kill_and_reap_threads(&threads, st);
+            return;
+          }
+          guest_trace_step_from_regs(&wregs, wrip - g_share->code_base, st->trace[st->steps++].v);
         }
         if (st->cov_insns != NULL) {
           uint64_t cov_off = 0;
@@ -3723,6 +3729,10 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
         return;
       }
       if (sig == SIGSYS) {
+        /* A worker's refused call is named the same way the leader's is: the stop is the
+         * worker's, and its registers still hold the number the calling convention passes. */
+        guest_regs_t worker_seccomp;
+        if (guest_get_regs(tid, &worker_seccomp) == 0) st->seccomp_nr = guest_reg_syscall_nr(&worker_seccomp);
         st->outcome = OUT_SECCOMP;
         kill_and_reap_threads(&threads, st);
         return;
