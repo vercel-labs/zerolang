@@ -460,8 +460,10 @@ export function scorePairedComparison(
           ctrlTokenRatio.ci95_low >= minAllowedRatio &&
           ctrlWallRatio.ci95_low >= minAllowedRatio));
 
-  if (mode === "gate" && treatmentHiddenWrong > cfg.hidden_wrong_answers_allowed) {
-    reasons.push(`hidden-wrong-answers: ${String(treatmentHiddenWrong)} > ${String(cfg.hidden_wrong_answers_allowed)}`);
+  const gatedHiddenWrong =
+    mode === "aa" ? controlHiddenWrong + treatmentHiddenWrong : treatmentHiddenWrong;
+  if (gatedHiddenWrong > cfg.hidden_wrong_answers_allowed) {
+    reasons.push(`hidden-wrong-answers: ${String(gatedHiddenWrong)} > ${String(cfg.hidden_wrong_answers_allowed)}`);
   }
 
   if (mode === "aa") {

@@ -21,7 +21,7 @@ import {
   writeSync,
 } from "node:fs";
 import { randomBytes } from "node:crypto";
-import { dirname, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 
 import { archById } from "../arch/descriptor.ts";
 import { profileAdmits } from "../verify/isa-policy.ts";
@@ -771,6 +771,7 @@ export function showCatalogRoutine(
 
   const all = scanCatalogBundles(dir, false);
   let found: IndexedBundle | null = null;
+  let firstInvalid: { code: string; message: string } | null = null;
   for (let i = 0; i < all.length; i++) {
     const b = all[i] as IndexedBundle;
     if (b.id !== wantId) continue;
@@ -778,13 +779,22 @@ export function showCatalogRoutine(
     if (targetFilter !== null && b.target !== targetFilter) continue;
     const recheck = validateBundleDir(join(dir, b.bundleDir));
     if (recheck.ok === false) {
-      return { ok: false, code: recheck.code, message: recheck.message };
+      if (wantVersion !== null) {
+        return { ok: false, code: recheck.code, message: recheck.message };
+      }
+      if (firstInvalid === null) {
+        firstInvalid = { code: recheck.code, message: recheck.message };
+      }
+      continue;
     }
     found = b;
     break;
   }
 
   if (found === null) {
+    if (firstInvalid !== null) {
+      return { ok: false, code: firstInvalid.code, message: firstInvalid.message };
+    }
     // If a matching bundle directory exists on disk but failed seal validation, report the
     // validation refusal code rather than a generic not-found.
     const slashIdx = wantId.indexOf("/");
@@ -874,7 +884,13 @@ export function showCatalogRoutine(
       try {
         destReal = realpathSync(dest);
       } catch {
-        // A destination that does not exist yet resolves after the atomic rename.
+        // If `dest` does not exist yet, resolve its parent directory so a symlinked parent
+        // pointing inside `bundleReal` cannot bypass the self-overwrite refusal.
+        try {
+          destReal = join(realpathSync(dirname(dest)), basename(dest));
+        } catch {
+          destReal = null;
+        }
       }
       if (destReal !== null ? isSameOrInside(destReal, bundleReal) : isSameOrInside(dest, resolve(bdir))) {
         return {

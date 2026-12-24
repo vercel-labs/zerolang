@@ -416,6 +416,68 @@ test("catalog show --out refuses a planted symlink, its own bundle, a traversal 
     assert.equal(lstatSync(existing).isSymbolicLink(), false);
     const leftovers = readdirSync(tmp).filter((name) => name.startsWith(".zero-show-"));
     assert.deepEqual(leftovers, [], "temporary copy files must not survive");
+
+    // A symlinked parent directory pointing into the copied bundle must also be refused.
+    const parentLink = join(tmp, "bundle-parent-link");
+    symlinkSync(join(ROOT, "catalog/utf8/validate@0.0.0"), parentLink);
+    const viaParentLink = showCatalogRoutine("utf8/validate@0.0.0", {
+      catalogDir: join(ROOT, "catalog"),
+      target: "linux-x86_64",
+      outPath: join(parentLink, "injected.hex"),
+    });
+    assert.equal(viaParentLink.ok, false, "--out must refuse writing through a symlinked parent into the copied bundle");
+    if (!viaParentLink.ok) assert.equal(viaParentLink.code, "usage");
+    assert.equal(existsSync(join(ROOT, "catalog/utf8/validate@0.0.0/injected.hex")), false);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("unversioned catalog show skips a corrupted older version when a valid matching version exists", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zl-multi-ver-"));
+  try {
+    const srcBundle = join(ROOT, "catalog/utf8/validate@0.0.0");
+    mkdirSync(join(tmp, "utf8"), { recursive: true });
+
+    // Corrupted 0.0.0 (sorts before 0.0.1)
+    const oldDir = join(tmp, "utf8/validate@0.0.0");
+    cpSync(srcBundle, oldDir, { recursive: true });
+    writeFileSync(join(oldDir, "src/x86_64/validate.hex"), "0000: 31 c0 ; tampered\n0002: c3 ; ret\n", "utf8");
+
+    // Valid 0.0.1
+    const newDir = join(tmp, "utf8/validate@0.0.1");
+    cpSync(srcBundle, newDir, { recursive: true });
+    const cObj = JSON.parse(readFileSync(join(newDir, "contract.json"), "utf8")) as { version: string };
+    cObj.version = "0.0.1";
+    const cText = JSON.stringify(cObj, null, 2) + "\n";
+    writeFileSync(join(newDir, "contract.json"), cText, "utf8");
+    const mObj = JSON.parse(readFileSync(join(newDir, "manifest.json"), "utf8")) as {
+      version: string;
+      files: Record<string, string>;
+      bundle_digest: string;
+    };
+    mObj.version = "0.0.1";
+    mObj.files["contract.json"] = sha256Of(cText);
+    const entries = Object.keys(mObj.files)
+      .sort()
+      .map((path) => ({ path, sha256: mObj.files[path] as string }));
+    mObj.bundle_digest = computeBundleDigest(entries, "routine");
+    writeFileSync(join(newDir, "manifest.json"), JSON.stringify(mObj, null, 2) + "\n", "utf8");
+
+    const sr = searchCatalog({ catalogDir: tmp, target: "linux-x86_64", profile: "zerolang-func-v2", query: "utf8 validate" });
+    assert.equal(sr.matches.length, 1);
+    assert.equal(sr.matches[0]?.version, "0.0.1");
+
+    const unversioned = showCatalogRoutine("utf8/validate", { catalogDir: tmp, target: "linux-x86_64" });
+    assert.equal(unversioned.ok, true, unversioned.ok ? "" : unversioned.message);
+    if (unversioned.ok) {
+      assert.equal(unversioned.version, "0.0.1");
+    }
+
+    // Pinned lookup of the corrupted version must still fail closed with its digest mismatch.
+    const pinnedOld = showCatalogRoutine("utf8/validate@0.0.0", { catalogDir: tmp, target: "linux-x86_64" });
+    assert.equal(pinnedOld.ok, false);
+    if (!pinnedOld.ok) assert.equal(pinnedOld.code, "catalog-digest-mismatch");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

@@ -301,6 +301,22 @@ test("scoring regressions: negative-control timeout, target pass-rate regression
   assert.equal(rCtrlBug.ok, true, `expected gate-pass when only control had wrong answers: ${rCtrlBug.reasons.join("; ")}`);
   assert.equal(rCtrlBug.hidden_wrong_total, 0);
   assert.equal(rCtrlBug.control_hidden_wrong_total, 4);
+
+  // Regression 5: In A/A mode, hidden wrong answers in EITHER arm MUST fail closed (aa-fail).
+  const aaC = [1, 2, 3].map((rep) =>
+    makeRun({ run_id: `aa-c-${rep}`, task_id: "P0-T01", replicate: rep, input_tokens: 100000, output_tokens: 10000, wall_ms: 40000, hidden_wrong_answers: rep === 1 ? 1 : 0 }),
+  );
+  const aaT = [1, 2, 3].map((rep) =>
+    makeRun({ run_id: `aa-t-${rep}`, task_id: "P0-T01", replicate: rep, arm: "no_catalog", input_tokens: 100000, output_tokens: 10000, wall_ms: 40000 }),
+  );
+  const rAaCtrlWrong = scorePairedComparison(aaC, aaT, BASE_CFG, "aa");
+  assert.equal(rAaCtrlWrong.ok, false);
+  assert.equal(rAaCtrlWrong.code, "aa-fail");
+  assert.ok(rAaCtrlWrong.reasons.some((s) => s.includes("hidden-wrong-answers")));
+  const rAaTreatWrong = scorePairedComparison(aaT, aaC, BASE_CFG, "aa");
+  assert.equal(rAaTreatWrong.ok, false);
+  assert.equal(rAaTreatWrong.code, "aa-fail");
+  assert.ok(rAaTreatWrong.reasons.some((s) => s.includes("hidden-wrong-answers")));
 });
 
 test("live fx runner refuses missing --out-dir and any --out-dir inside the repository", () => {
