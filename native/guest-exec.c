@@ -3254,6 +3254,25 @@ static void kill_and_reap_threads(thread_table *tt, run_state *st) {
   st->reaped = 1;
 }
 
+/* Poll any live tracked TID so advisory RSS enforcement stays active even if the
+ * thread-group leader calls SYS_exit while worker threads continue allocating. */
+static int check_advisory_rss(int leader, const thread_table *tt, uint64_t advisory_rss_limit) {
+  if (advisory_rss_limit == 0) return 0;
+  uint64_t cur_rss = 0;
+  int got_rss = 0;
+  if (tt != NULL && tt->count > 0) {
+    for (int i = 0; i < tt->count; i++) {
+      if (read_proc_rss_bytes(tt->tids[i], &cur_rss) == 0 && cur_rss > 0) {
+        got_rss = 1;
+        break;
+      }
+    }
+  } else if (read_proc_rss_bytes((pid_t)leader, &cur_rss) == 0) {
+    got_rss = 1;
+  }
+  return got_rss && cur_rss > advisory_rss_limit;
+}
+
 static int wait_stop(int leader, const thread_table *tt, int any_tid, pid_t *out_tid, int *status,
                      uint64_t deadline, pipes *pl, int *timed_out, int spin,
                      uint64_t advisory_rss_limit, int *rss_exceeded) {
@@ -3261,6 +3280,12 @@ static int wait_stop(int leader, const thread_table *tt, int any_tid, pid_t *out
   uint64_t yields = spin ? 1u << 30 : 500;
   uint64_t poll_count = 0;
   for (;;) {
+    /* Enforce the wall-clock deadline before reaping a pending stop so concurrent worker
+     * signal floods that keep waitpid continuously ready cannot starve timeout checks. */
+    if (now_us() > deadline) {
+      *timed_out = 1;
+      return 0;
+    }
     pid_t r = waitpid(any_tid ? -1 : leader, status, WNOHANG | __WALL);
     if (r > 0) {
       if (out_tid != NULL) *out_tid = r;
@@ -3271,21 +3296,7 @@ static int wait_stop(int leader, const thread_table *tt, int any_tid, pid_t *out
     drain(pl->err_fd, pl->err);
     if (pl->pipe_fd >= 0) drain(pl->pipe_fd, pl->pipe);
     if (advisory_rss_limit > 0 && rss_exceeded != NULL && ((poll_count++ & 7u) == 0)) {
-      /* Poll any live tracked TID so advisory RSS enforcement stays active even if the
-       * thread-group leader calls SYS_exit while worker threads continue allocating. */
-      uint64_t cur_rss = 0;
-      int got_rss = 0;
-      if (tt != NULL && tt->count > 0) {
-        for (int i = 0; i < tt->count; i++) {
-          if (read_proc_rss_bytes(tt->tids[i], &cur_rss) == 0 && cur_rss > 0) {
-            got_rss = 1;
-            break;
-          }
-        }
-      } else if (read_proc_rss_bytes((pid_t)leader, &cur_rss) == 0) {
-        got_rss = 1;
-      }
-      if (got_rss && cur_rss > advisory_rss_limit) {
+      if (check_advisory_rss(leader, tt, advisory_rss_limit)) {
         *rss_exceeded = 1;
         return 0;
       }
@@ -3491,7 +3502,32 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
   st->hw_armed = armed;
   ptrace(PTRACE_CONT, pid, NULL, NULL);
 
+  uint64_t supervisor_events = 0;
   for (;;) {
+    /* Check wall-clock deadline on every iteration and bound events processed between pipe
+     * drains and advisory-RSS polls so high-rate worker signal/clone events cannot starve them. */
+    if (now_us() > deadline) {
+      st->timed_out = 1;
+      kill_and_reap_threads(&threads, st);
+      return;
+    }
+    if (supervisor_events >= 64) {
+      supervisor_events = 0;
+      drain(pl.out_fd, pl.out);
+      drain(pl.err_fd, pl.err);
+      if (pl.pipe_fd >= 0) drain(pl.pipe_fd, pl.pipe);
+      if (st->advisory_rss_limit > 0 &&
+          check_advisory_rss(pid, &threads, st->advisory_rss_limit)) {
+        st->rss_exceeded = 1;
+        kill_and_reap_threads(&threads, st);
+        return;
+      }
+      if (now_us() > deadline) {
+        st->timed_out = 1;
+        kill_and_reap_threads(&threads, st);
+        return;
+      }
+    }
     int wstatus = 0;
     pid_t tid = pid;
     if (wait_stop(pid, &threads, 1, &tid, &wstatus, deadline, &pl, &st->timed_out, single_step,
@@ -3499,6 +3535,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       kill_and_reap_threads(&threads, st);
       return;
     }
+    supervisor_events++;
     if (WIFEXITED(wstatus) || WIFSIGNALED(wstatus)) {
       thread_table_remove(&threads, tid);
       if (tid == pid) {

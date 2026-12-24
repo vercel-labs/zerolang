@@ -11,7 +11,7 @@ import { spawnSync } from "node:child_process";
 import test from "node:test";
 import { verifyLeaf, LEAF_PROFILE, FUNC_V2_PROFILE, SIMD_PROFILE, profileById } from "../src/verify/index.ts";
 import { LEAF_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
-import { resolveForeignAbiContext } from "../src/foreign/abi.ts";
+import { defaultForeignProveBindings, resolveForeignAbiContext } from "../src/foreign/abi.ts";
 import {
   emitArm64ProofVcs,
   emitX64ProofVcs,
@@ -837,4 +837,346 @@ test("foreign ABI security regressions: caller-slot walk sync, loop widening xmm
   const rZmm15 = verifyLeaf(dirtyZmm15, avx512, null, null, null, "bytes", null, null, goAvx512.verifyCtx);
   assert.equal(rZmm15.ok, false);
   assert.equal(rZmm15.code, "abi-violation");
+});
+
+test("foreign ABI security regression: AArch64 x30/LR preservation always applies across all foreign ABIs", () => {
+  // `mov x30, x0; ret` — clobbers link register without restoring it, allowing return outside the verified CFG.
+  const clobberX30 = arm64Words([0xaa0003fe, 0xd65f03c0]);
+
+  for (const cfg of [
+    { abi: "zerolang-leaf-v1", callerStackBytes: 0 },
+    { abi: "aapcs64", callerStackBytes: 0 },
+    { abi: "go-internal", callerStackBytes: 0 },
+    { abi: "go-abi0", callerStackBytes: 16 },
+  ]) {
+    const res = resolveForeignAbiContext({
+      abi: cfg.abi,
+      target: "linux-aarch64",
+      signature: "u64-to-u64",
+      callerStackBytes: cfg.callerStackBytes,
+      profile: LEAF_ARM64_PROFILE,
+      hasExplicitContract: false,
+    });
+    assert.equal(res.ok, true, `expected ${cfg.abi} to resolve`);
+    if (!res.ok) continue;
+    assert.ok(
+      res.spec.preservedRegs.includes("x30"),
+      `foreign ABI ${cfg.abi} on linux-aarch64 must preserve x30`,
+    );
+    const v = verifyLeaf(clobberX30, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, null, res.verifyCtx);
+    assert.equal(v.ok, false, `clobbering x30 under ${cfg.abi} must fail closed`);
+    assert.equal(v.code, "stack-imbalance");
+  }
+
+  // Defense-in-depth: even a synthetic ForeignAbiVerifyContext omitting x30 must merge default LR preservation.
+  const syntheticCtx = {
+    abiId: "aapcs64",
+    target: "linux-aarch64" as const,
+    signatureId: "u64-to-u64",
+    preservedRegs: ["x29"],
+    entryStackResidue: "mod16_0" as const,
+    requireXmm15ZeroAtRet: false,
+    callerStack: null,
+  };
+  const vSynth = verifyLeaf(clobberX30, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, null, syntheticCtx);
+  assert.equal(vSynth.ok, false, "synthetic abiCtx omitting x30 must still enforce x30 preservation");
+  assert.equal(vSynth.code, "stack-imbalance");
+
+  // Positive control: saving x30 to the local frame, modifying it, and restoring it before ret still verifies.
+  // `sub sp, sp, #16; str x30, [sp]; mov x30, x0; ldr x30, [sp]; add sp, sp, #16; ret`
+  const saveRestoreX30 = arm64Words([
+    0xd10043ff,
+    0xf90003fe,
+    0xaa0003fe,
+    0xf94003fe,
+    0x910043ff,
+    0xd65f03c0,
+  ]);
+  for (const abi of ["aapcs64", "go-internal"] as const) {
+    const res = resolveForeignAbiContext({
+      abi,
+      target: "linux-aarch64",
+      signature: "u64-to-u64",
+      callerStackBytes: 0,
+      profile: LEAF_ARM64_PROFILE,
+      hasExplicitContract: false,
+    });
+    assert.equal(res.ok, true);
+    if (!res.ok) continue;
+    const vOk = verifyLeaf(saveRestoreX30, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, null, res.verifyCtx);
+    assert.equal(vOk.ok, true, `${abi} save/restore of x30 failed: ${vOk.ok ? "" : vOk.message}`);
+  }
+});
+
+test("foreign ABI security regression: proof defaults bind by position and never silently fall back to System V on renamed params", () => {
+  const z3Info = resolveSolver("z3");
+  const bwInfo = resolveSolver("bitwuzla");
+  if (process.env.ZERO_REQUIRE_Z3 === "1") {
+    assert.equal(z3Info.ok, true, "ZERO_REQUIRE_Z3=1 requires z3 on PATH");
+  }
+  if (!z3Info.ok && !bwInfo.ok) {
+    return;
+  }
+  const solver = z3Info.ok ? "z3" : "bitwuzla";
+
+  // Go ABIInternal x86-64 u64-to-u64: arg 0 is `rax`, return is `rax`.
+  // `add rax, 1; ret`
+  const goAddOne = hexBytes("48 83 c0 01 c3");
+  // Wrong (SysV) routine: reads `rdi` instead of Go ABIInternal `rax`.
+  // `mov rax, rdi; add rax, 1; ret`
+  const sysvAddOne = hexBytes("48 89 f8 48 83 c0 01 c3");
+
+  // Spec uses renamed parameter `n` (not `x`) and renamed return `out`.
+  const renamedSpecText = JSON.stringify({
+    schema: "zerolang-spec-v1",
+    params: [{ name: "n", kind: "int", sort: "u64" }],
+    returns: [{ name: "out", sort: "u64" }],
+    requires: [],
+    ensures: [
+      {
+        op: "eq",
+        a: { op: "result", name: "out" },
+        b: { op: "add", a: { op: "param", name: "n" }, b: { op: "lit", sort: "u64", v: "1" } },
+      },
+    ],
+  });
+
+  // Spec with an extra unbound parameter beyond `u64-to-u64` (1 positional input).
+  const extraParamSpecText = JSON.stringify({
+    schema: "zerolang-spec-v1",
+    params: [
+      { name: "n", kind: "int", sort: "u64" },
+      { name: "extra", kind: "int", sort: "u64" },
+    ],
+    returns: [{ name: "out", sort: "u64" }],
+    requires: [],
+    ensures: [
+      {
+        op: "eq",
+        a: { op: "result", name: "out" },
+        b: { op: "add", a: { op: "param", name: "n" }, b: { op: "lit", sort: "u64", v: "1" } },
+      },
+    ],
+  });
+
+  withTempDir((dir) => {
+    const goElf = join(dir, "go-add1.elf");
+    const sysvElf = join(dir, "sysv-add1.elf");
+    const renamedSpecPath = join(dir, "renamed.spec.json");
+    const extraSpecPath = join(dir, "extra.spec.json");
+    writeFileSync(goElf, buildMinimalElf64(goAddOne, "pkg.AddOne", "x64"));
+    writeFileSync(sysvElf, buildMinimalElf64(sysvAddOne, "pkg.SysvAddOne", "x64"));
+    writeFileSync(renamedSpecPath, renamedSpecText);
+    writeFileSync(extraSpecPath, extraParamSpecText);
+
+    // 1. Valid Go ABIInternal routine MUST prove with renamed param `n` (no --hints).
+    const okRes = runCli([
+      "--experimental=prove",
+      "prove",
+      "--elf", goElf,
+      "--symbol", "pkg.AddOne",
+      "--abi", "go-internal",
+      "--signature", "u64-to-u64",
+      "--spec", renamedSpecPath,
+      "--solver", solver,
+    ]);
+    assert.equal(okRes.status, 0, okRes.stderr || okRes.stdout);
+    const okJson = JSON.parse(okRes.stdout);
+    assert.equal(okJson.ok, true);
+    assert.equal(okJson.verdict, "PROVED");
+
+    // 2. SysV routine (`rdi + 1`) MUST NOT prove under `--abi go-internal` when param is renamed to `n`.
+    const badRes = runCli([
+      "--experimental=prove",
+      "prove",
+      "--elf", sysvElf,
+      "--symbol", "pkg.SysvAddOne",
+      "--abi", "go-internal",
+      "--signature", "u64-to-u64",
+      "--spec", renamedSpecPath,
+      "--solver", solver,
+    ]);
+    assert.notEqual(badRes.status, 0, "SysV routine must not verify as Go ABIInternal on renamed param");
+    const badJson = JSON.parse(badRes.stdout);
+    assert.notEqual(badJson.verdict, "PROVED");
+
+    // 3. Extra unbound parameter beyond signature arity MUST refuse rather than fall back to System V `rsi`.
+    const extraRes = runCli([
+      "--experimental=prove",
+      "prove",
+      "--elf", goElf,
+      "--symbol", "pkg.AddOne",
+      "--abi", "go-internal",
+      "--signature", "u64-to-u64",
+      "--spec", extraSpecPath,
+      "--solver", solver,
+    ]);
+    assert.notEqual(extraRes.status, 0, "extra unbound param must refuse under foreign ABI");
+    const extraJson = JSON.parse(extraRes.stdout);
+    assert.equal(extraJson.ok, false);
+    assert.equal(extraJson.code, "prove-foreign-abi-unbound");
+  });
+});
+
+test("foreign ABI security regression: Go ABI0 proof defaults bind result to stack slot rather than register", () => {
+  for (const target of ["linux-x86_64", "linux-aarch64"] as const) {
+    assert.equal(defaultForeignProveBindings("go-abi0", target, "u64-to-u64").retReg, "stack_u64:+16");
+    assert.equal(defaultForeignProveBindings("go-abi0", target, "buf-len-to-u64").retReg, "stack_u64:+24");
+    assert.equal(defaultForeignProveBindings("go-abi0", target, "string-to-u64").retReg, "stack_u64:+24");
+    assert.equal(defaultForeignProveBindings("go-abi0", target, "bytes-slice-to-u64").retReg, "stack_u64:+32");
+  }
+
+  const z3Info = resolveSolver("z3");
+  const bwInfo = resolveSolver("bitwuzla");
+  if (process.env.ZERO_REQUIRE_Z3 === "1") {
+    assert.equal(z3Info.ok, true, "ZERO_REQUIRE_Z3=1 requires z3 on PATH");
+  }
+  if (!z3Info.ok && !bwInfo.ok) {
+    return;
+  }
+  const solver = z3Info.ok ? "z3" : "bitwuzla";
+
+  // Broken x86-64 Go ABI0 routine: returns `x + 1` in `rax` without writing stack result slot `[rsp+16]`.
+  // `mov rax, [rsp+8]; add rax, 1; ret`
+  const brokenX64Abi0 = hexBytes("48 8b 44 24 08 48 83 c0 01 c3");
+  // Valid x86-64 Go ABI0 routine: writes `x + 1` to `[rsp+16]` and clears `rax`.
+  // `mov rcx, [rsp+8]; add rcx, 1; mov [rsp+16], rcx; xor eax, eax; ret`
+  const validX64Abi0 = hexBytes("48 8b 4c 24 08 48 83 c1 01 48 89 4c 24 10 31 c0 c3");
+
+  // Broken AArch64 Go ABI0 routine: writes result to `x0` instead of `[sp, #16]`.
+  // `ldr x0, [sp, #8]; add x0, x0, #1; ret`
+  const brokenArm64Abi0 = arm64Words([0xf94007e0, 0x91000400, 0xd65f03c0]);
+  // Valid AArch64 Go ABI0 routine: writes `x + 1` to `[sp, #16]` and zeroes `x0`.
+  // `ldr x1, [sp, #8]; add x1, x1, #1; str x1, [sp, #16]; mov x0, #0; ret`
+  const validArm64Abi0 = arm64Words([0xf94007e1, 0x91000421, 0xf9000be1, 0xd2800000, 0xd65f03c0]);
+
+  const addOneSpecText = JSON.stringify({
+    schema: "zerolang-spec-v1",
+    params: [{ name: "x", kind: "int", sort: "u64" }],
+    returns: [{ name: "r", sort: "u64" }],
+    requires: [],
+    ensures: [
+      {
+        op: "eq",
+        a: { op: "result", name: "r" },
+        b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: "1" } },
+      },
+    ],
+  });
+
+  const twoRetSpecText = JSON.stringify({
+    schema: "zerolang-spec-v1",
+    params: [{ name: "x", kind: "int", sort: "u64" }],
+    returns: [
+      { name: "r0", sort: "u64" },
+      { name: "r1", sort: "u64" },
+    ],
+    requires: [],
+    ensures: [
+      {
+        op: "eq",
+        a: { op: "result", name: "r0" },
+        b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: "1" } },
+      },
+    ],
+  });
+
+  withTempDir((dir) => {
+    const brokenX64Elf = join(dir, "broken-abi0-x64.elf");
+    const validX64Elf = join(dir, "valid-abi0-x64.elf");
+    const brokenArmElf = join(dir, "broken-abi0-arm64.elf");
+    const validArmElf = join(dir, "valid-abi0-arm64.elf");
+    const specPath = join(dir, "add1.spec.json");
+    const twoRetSpecPath = join(dir, "two-ret.spec.json");
+
+    writeFileSync(brokenX64Elf, buildMinimalElf64(brokenX64Abi0, "pkg.BrokenAbi0", "x64"));
+    writeFileSync(validX64Elf, buildMinimalElf64(validX64Abi0, "pkg.ValidAbi0", "x64"));
+    writeFileSync(brokenArmElf, buildMinimalElf64(brokenArm64Abi0, "pkg.BrokenAbi0", "arm64"));
+    writeFileSync(validArmElf, buildMinimalElf64(validArm64Abi0, "pkg.ValidAbi0", "arm64"));
+    writeFileSync(specPath, addOneSpecText);
+    writeFileSync(twoRetSpecPath, twoRetSpecText);
+
+    // 1. x86-64: broken routine that only sets `rax` MUST NOT prove under `--abi go-abi0`.
+    const brokenX64Res = runCli([
+      "--experimental=prove",
+      "prove",
+      "--elf", brokenX64Elf,
+      "--symbol", "pkg.BrokenAbi0",
+      "--abi", "go-abi0",
+      "--signature", "u64-to-u64",
+      "--caller-stack-bytes", "16",
+      "--spec", specPath,
+      "--solver", solver,
+    ]);
+    assert.notEqual(brokenX64Res.status, 0, "ABI0 routine returning only in rax must not prove");
+    assert.notEqual(JSON.parse(brokenX64Res.stdout).verdict, "PROVED");
+
+    // 2. x86-64: valid routine writing `[rsp+16]` (while zeroing `rax`) MUST prove without explicit ret_bindings.
+    const validX64Res = runCli([
+      "--experimental=prove",
+      "prove",
+      "--elf", validX64Elf,
+      "--symbol", "pkg.ValidAbi0",
+      "--abi", "go-abi0",
+      "--signature", "u64-to-u64",
+      "--caller-stack-bytes", "16",
+      "--spec", specPath,
+      "--solver", solver,
+    ]);
+    assert.equal(validX64Res.status, 0, validX64Res.stderr || validX64Res.stdout);
+    const validX64Json = JSON.parse(validX64Res.stdout);
+    assert.equal(validX64Json.ok, true);
+    assert.equal(validX64Json.verdict, "PROVED");
+
+    // 3. AArch64: broken routine that only sets `x0` MUST NOT prove under `--abi go-abi0`.
+    const brokenArmRes = runCli([
+      "--experimental=prove",
+      "prove",
+      "--target", "linux-aarch64",
+      "--elf", brokenArmElf,
+      "--symbol", "pkg.BrokenAbi0",
+      "--abi", "go-abi0",
+      "--signature", "u64-to-u64",
+      "--caller-stack-bytes", "16",
+      "--spec", specPath,
+      "--solver", solver,
+    ]);
+    assert.notEqual(brokenArmRes.status, 0, "AArch64 ABI0 routine returning only in x0 must not prove");
+    assert.notEqual(JSON.parse(brokenArmRes.stdout).verdict, "PROVED");
+
+    // 4. AArch64: valid routine writing `[sp, #16]` (while zeroing `x0`) MUST prove without explicit ret_bindings.
+    const validArmRes = runCli([
+      "--experimental=prove",
+      "prove",
+      "--target", "linux-aarch64",
+      "--elf", validArmElf,
+      "--symbol", "pkg.ValidAbi0",
+      "--abi", "go-abi0",
+      "--signature", "u64-to-u64",
+      "--caller-stack-bytes", "16",
+      "--spec", specPath,
+      "--solver", solver,
+    ]);
+    assert.equal(validArmRes.status, 0, validArmRes.stderr || validArmRes.stdout);
+    const validArmJson = JSON.parse(validArmRes.stdout);
+    assert.equal(validArmJson.ok, true);
+    assert.equal(validArmJson.verdict, "PROVED");
+
+    // 5. Extra unbound return value under `--abi go-abi0` MUST refuse rather than fall back to `rdx`.
+    const twoRetRes = runCli([
+      "--experimental=prove",
+      "prove",
+      "--elf", validX64Elf,
+      "--symbol", "pkg.ValidAbi0",
+      "--abi", "go-abi0",
+      "--signature", "u64-to-u64",
+      "--caller-stack-bytes", "16",
+      "--spec", twoRetSpecPath,
+      "--solver", solver,
+    ]);
+    assert.notEqual(twoRetRes.status, 0);
+    const twoRetJson = JSON.parse(twoRetRes.stdout);
+    assert.equal(twoRetJson.ok, false);
+    assert.equal(twoRetJson.code, "prove-foreign-abi-unbound");
+  });
 });
