@@ -636,6 +636,10 @@ static const char *g_extra_code_path = NULL;
 /* How many bytes of case-supplied code the run maps, so a trap inside it can be told apart from a
  * trap the helper itself arranged. */
 static uint64_t g_extra_code_len = 0;
+/* The bytes themselves, and where the guest sees them, so a stop in that code is classified the
+ * way the bundle's own image is: a trap only when the instruction the guest stopped on really is
+ * one, never merely because the address is in range. */
+static uint8_t *g_extra_code_bytes = NULL;
 #define MAX_GUEST_THREADS 16
 /* Built from the declared set; the child installs it unchanged (or tightens it when
  * Landlock is the only filesystem boundary). */
@@ -3451,11 +3455,12 @@ static void record_hit(run_state *st, int slot, int kind, uint64_t dr6, uint64_t
   }
 }
 
-/* True when an address lies in the code the case supplied. The helper places no trap there, so a
- * trap it stops on came from the guest's own bytes and is a fault, never something to step past. */
-static int extra_code_contains(uint64_t rip) {
-  return g_extra_code_len != 0 && rip >= (uint64_t)EXTRA_CODE_BASE + PAGE &&
-         rip < (uint64_t)EXTRA_CODE_BASE + PAGE + g_extra_code_len;
+/* True when the guest stopped on a trap instruction that lives in the code it was given. The
+ * address alone is not enough: a trace single-steps every instruction there, and each of those
+ * stops is an ordinary step. Only a stop that follows a trap opcode is the guest's own verdict. */
+static int extra_code_trap_at(uint64_t prev_pc, uint64_t pc) {
+  if (g_extra_code_len == 0 || g_extra_code_bytes == NULL) return 0;
+  return guest_trap_at(g_extra_code_bytes, g_extra_code_len, (uint64_t)EXTRA_CODE_BASE + PAGE, prev_pc, pc);
 }
 
 /* Check whether `rip` holds a guest trap instruction in either leaf mode (single code range)
@@ -3719,7 +3724,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
         uint64_t wprev = widx >= 0 ? threads.prev_rip[widx] : 0;
         /* Fail closed: only a genuine kernel `TRAP_TRACE` stop that is neither a software
          * breakpoint (`int3`/`brk`) nor a guest image trap instruction may continue stepping. */
-        if (!is_single_step_trap(tid) || guest_is_brkpt_stop(tid) || extra_code_contains(wrip) ||
+        if (!is_single_step_trap(tid) || guest_is_brkpt_stop(tid) || extra_code_trap_at(wprev, wrip) ||
             guest_image_trap_at(code, code_file_len, g_share->code_base, g_share->code_len, wprev, wrip, program)) {
           fault_from_stop(tid, SIGTRAP, &st->fault);
           guest_adjust_trap_pc(code, g_share->code_len, g_share->code_base, wrip, &st->fault.rip, &st->offset_known);
@@ -3942,7 +3947,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           else ptrace(PTRACE_SINGLESTEP, pid, NULL, NULL);
           continue;
         }
-        if (!single_step || extra_code_contains(rip) ||
+        if (!single_step || extra_code_trap_at(prev_rip, rip) ||
             guest_image_trap_at(code, code_file_len, base, code_len, prev_rip, rip, program)) {
           fault_from_stop(pid, SIGTRAP, &st->fault);
           guest_adjust_trap_pc(code, code_len, base, rip, &st->fault.rip, &st->offset_known);
@@ -5315,6 +5320,14 @@ int main(int argc, char **argv) {
         return fail(2, "extra-code", "the code a case supplied is not a readable regular file");
       }
       g_extra_code_len = (uint64_t)extra_st.st_size;
+      free(g_extra_code_bytes);
+      g_extra_code_bytes = malloc((size_t)g_extra_code_len);
+      if (g_extra_code_bytes == NULL) return fail(2, "extra-code", "cannot hold the code a case supplied");
+      int extra_fd = open(v, O_RDONLY | O_CLOEXEC);
+      if (extra_fd < 0) return fail(2, "extra-code", "the code a case supplied cannot be opened");
+      ssize_t extra_got = read(extra_fd, g_extra_code_bytes, (size_t)g_extra_code_len);
+      close(extra_fd);
+      if (extra_got != (ssize_t)g_extra_code_len) return fail(2, "extra-code", "the code a case supplied changed while it was read");
     }
     else if (strcmp(a, "--fixture-dir") == 0) fixture_path = v;
     else if (strcmp(a, "--output-dir") == 0) output_path = v;

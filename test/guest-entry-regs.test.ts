@@ -312,6 +312,23 @@ test("a thread's instructions count against the step budget", () => {
  * caused, which is what this test exists to prevent. */
 const CALL_EXTRA_CODE = [0xb8, 0x00, 0x10, 0x00, 0x11, 0xff, 0xd0, 0x31, 0xc0, 0xc3];
 
+test("an ordinary instruction in the code a case supplied still steps normally", () => {
+  /* The trace single-steps every instruction, including the ones in the case's own code. A stop
+   * that follows an ordinary instruction there is a step, not the guest's trap: classifying it by
+   * address alone would fail every call into a callback before the callback ran. */
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-extra-"));
+  const extra = join(dir, "code.bin");
+  try {
+    writeFileSync(extra, Uint8Array.from([0xc3]), { mode: 0o444 });
+    const reply = runOrSkip(leaf(CALL_EXTRA_CODE, { extraCodePath: extra, trace: true, maxSteps: 200 }));
+    if (reply === null) return;
+    assert.equal(reply.run.outcome, "returned", "the callback runs and returns: " + String(reply.run.outcome));
+    assert.equal(reply.run.result, "0x0", "with the value the guest's own code produced");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a trap inside the code a case supplied is the run's verdict, not a step", () => {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-extra-"));
   const extra = join(dir, "code.bin");
