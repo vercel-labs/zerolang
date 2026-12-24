@@ -209,7 +209,7 @@ export function gatewayExitCode(
   mode: string,
   comparisons: readonly PairedArmSummary[],
 ): number {
-  if (mode === "aa") {
+  if (mode === "aa" || mode === "ablate") {
     const ok = comparisons.length > 0 && comparisons.every((c) => c.catalog_harness_scorecard.ok);
     return ok ? 0 : 1;
   }
