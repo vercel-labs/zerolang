@@ -487,6 +487,71 @@ test("verifyCore handles 10,000-NOP cores iteratively, tracks x86-64 partial GPR
   });
   assert.equal(postCallJnz.ok, false);
   if (!postCallJnz.ok) assert.equal(postCallJnz.code, "core-clobbered-reg-read");
+
+  // Security Review (25aba07): CLD writes only DF and must NOT mark arithmetic flags defined.
+  const cldJz = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0xfc, 0x74, 0x00, 0xc3], // call; cld; jz +0; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(cldJz.ok, false);
+  if (!cldJz.ok) assert.equal(cldJz.code, "core-clobbered-reg-read");
+
+  const cldSetz = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0xfc, 0x0f, 0x94, 0xc0, 0xc3], // call; cld; setz al; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(cldSetz.ok, false);
+  if (!cldSetz.ok) assert.equal(cldSetz.code, "core-clobbered-reg-read");
+
+  // CLC writes only CF, not ZF, so `clc; jz` after host call must be refused.
+  const clcJz = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0xf8, 0x74, 0x00, 0xc3], // call; clc; jz +0; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(clcJz.ok, false);
+  if (!clcJz.ok) assert.equal(clcJz.code, "core-clobbered-reg-read");
+
+  // `inc` updates ZF/SF/OF/PF but leaves CF untouched, so `inc eax; jc` after host call must be refused.
+  const incJc = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0xff, 0xc0, 0x72, 0x00, 0xc3], // call; inc eax; jc +0; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(incJc.ok, false);
+  if (!incJc.ok) assert.equal(incJc.code, "core-clobbered-reg-read");
+
+  // Positive counterparts: STC defines CF (`stc; jc` passes), and CMP followed by CLD preserves ZF (`cmp; cld; jz` passes).
+  const stcJc = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0xf9, 0x72, 0x00, 0xc3], // call; stc; jc +0; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(stcJc.ok, true, stcJc.ok ? "" : stcJc.message);
+
+  const cmpCldJz = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0x48, 0x83, 0xf8, 0x00, 0xfc, 0x74, 0x00, 0xc3], // call; cmp rax, 0; cld; jz +0; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(cmpCldJz.ok, true, cmpCldJz.ok ? "" : cmpCldJz.message);
+
+  // Agent Review follow-up (r5050142133): CL-count shifts read only `cl` (low 8 bits of RCX), not full RCX.
+  const clShiftOk = verifyCore({
+    isa: "x86_64",
+    bytes: [0xb1, 0x01, 0x48, 0xd3, 0xe7, 0xc3], // mov cl, 1; shl rdi, cl; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(clShiftOk.ok, true, clShiftOk.ok ? "" : clShiftOk.message);
+
+  const postCallClShiftOk = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0xb1, 0x01, 0x48, 0xd3, 0xe0, 0xc3], // call; mov cl, 1; shl rax, cl; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(postCallClShiftOk.ok, true, postCallClShiftOk.ok ? "" : postCallClShiftOk.message);
 });
 
 test("read-only Phase 2 audit covers all 26 existing Linux x86-64 examples with zero early decode stops", () => {

@@ -65,10 +65,208 @@ const ARM64_CALLEE_SAVED: readonly string[] = [
   "v8_lo", "v9_lo", "v10_lo", "v11_lo", "v12_lo", "v13_lo", "v14_lo", "v15_lo",
 ];
 
-/** Instructions whose architectural condition flags are genuinely undefined after execution. */
-const UNDEFINED_FLAGS_OPS: ReadonlySet<string> = new Set([
-  "mul", "imul", "div", "idiv", "bsf", "bsr",
+const ALL_ARITH_FLAGS: readonly string[] = [
+  "flag:cf",
+  "flag:zf",
+  "flag:sf",
+  "flag:of",
+  "flag:pf",
+];
+
+const FULL_FLAG_PRODUCERS: ReadonlySet<string> = new Set([
+  "add", "sub", "adc", "sbb", "cmp", "neg", "and", "or", "xor", "test",
+  "comisd", "comiss", "ucomisd", "ucomiss",
+  "adds", "subs", "adcs", "sbcs", "ands", "bics", "cmn", "tst", "fcmp", "fcmpe", "ccmp", "ccmn",
 ]);
+
+function deleteAllFlags(defined: Set<string>): void {
+  for (let i = 0; i < ALL_ARITH_FLAGS.length; i++) {
+    defined.delete(ALL_ARITH_FLAGS[i]!);
+  }
+}
+
+function addAllFlags(defined: Set<string>, isa: IsaId): void {
+  defined.add("flag:cf");
+  defined.add("flag:zf");
+  defined.add("flag:sf");
+  defined.add("flag:of");
+  if (isa === "x86_64") {
+    defined.add("flag:pf");
+  }
+}
+
+/**
+ * Updates exact per-flag definedness (`cf`, `zf`, `sf`, `of`, `pf`) according to the
+ * instruction's architectural flag writes. Fail-closed: any unrecognized flag-modifying
+ * instruction undefines all arithmetic flags rather than assuming they are defined.
+ */
+function applyFlagWrites(isa: IsaId, insn: DecodedInsn, defined: Set<string>): void {
+  const op = insn.opName;
+
+  // Direction-flag-only ops (`cld`, `std`) never write arithmetic flags.
+  if (op === "cld" || op === "std") {
+    return;
+  }
+
+  // Carry-flag-only ops write CF and leave ZF/SF/OF/PF untouched.
+  if (op === "clc" || op === "stc" || op === "cmc") {
+    defined.add("flag:cf");
+    return;
+  }
+
+  // Bit-test ops write CF and leave OF/SF/ZF/PF undefined.
+  if (op === "bt" || op === "bts" || op === "btr" || op === "btc") {
+    defined.add("flag:cf");
+    defined.delete("flag:zf");
+    defined.delete("flag:sf");
+    defined.delete("flag:of");
+    defined.delete("flag:pf");
+    return;
+  }
+
+  // `inc` and `dec` on x86-64 update ZF/SF/OF/PF and leave CF untouched.
+  if (op === "inc" || op === "dec") {
+    defined.add("flag:zf");
+    defined.add("flag:sf");
+    defined.add("flag:of");
+    if (isa === "x86_64") defined.add("flag:pf");
+    return;
+  }
+
+  if (FULL_FLAG_PRODUCERS.has(op)) {
+    addAllFlags(defined, isa);
+    return;
+  }
+
+  // Shifts and rotates on x86-64: variable CL-count shifts may be count 0 (flags untouched)
+  // and count > 1 leaves OF undefined; only constant count === 1 defines all five flags.
+  if (op === "shl" || op === "sal" || op === "shr" || op === "sar") {
+    if (insn.shiftCountKind === "one") {
+      addAllFlags(defined, isa);
+    } else if (insn.shiftCountKind === "imm" && insn.immediate !== null && insn.immediate > 0) {
+      defined.add("flag:cf");
+      defined.add("flag:zf");
+      defined.add("flag:sf");
+      defined.delete("flag:of");
+      if (isa === "x86_64") defined.add("flag:pf");
+    } else if (insn.shiftCountKind === "reg") {
+      // Variable count may be 0 (preserves existing flags) or > 1 (undefines OF).
+      defined.delete("flag:of");
+    }
+    return;
+  }
+
+  if (op === "rol" || op === "ror" || op === "rcl" || op === "rcr") {
+    if (insn.shiftCountKind === "one") {
+      defined.add("flag:cf");
+      defined.add("flag:of");
+    } else if (insn.shiftCountKind === "imm" && insn.immediate !== null && insn.immediate > 0) {
+      defined.add("flag:cf");
+      defined.delete("flag:of");
+    } else if (insn.shiftCountKind === "reg") {
+      defined.delete("flag:of");
+    }
+    return;
+  }
+
+  // Multiply/divide/bit-scan ops leave most or all arithmetic flags undefined.
+  if (op === "mul" || op === "imul") {
+    defined.add("flag:cf");
+    defined.add("flag:of");
+    defined.delete("flag:zf");
+    defined.delete("flag:sf");
+    defined.delete("flag:pf");
+    return;
+  }
+  if (op === "bsf" || op === "bsr") {
+    defined.add("flag:zf");
+    defined.delete("flag:cf");
+    defined.delete("flag:sf");
+    defined.delete("flag:of");
+    defined.delete("flag:pf");
+    return;
+  }
+  if (op === "div" || op === "idiv") {
+    deleteAllFlags(defined);
+    return;
+  }
+
+  if (insn.flagEffect === "cmp" || insn.flagEffect === "test" || insn.flagEffect === "zero_only") {
+    addAllFlags(defined, isa);
+    return;
+  }
+  if (insn.flagEffect === "clobber") {
+    // Fail-closed: unknown flag-clobbering instruction undefines all arithmetic flags.
+    deleteAllFlags(defined);
+  }
+}
+
+/** Appends exact per-flag keys read by an instruction (fail-closed on unknown conditions). */
+function pushRequiredFlagKeys(isa: IsaId, insn: DecodedInsn, keys: string[]): void {
+  const op = insn.opName;
+  if (
+    op === "adc" ||
+    op === "sbb" ||
+    op === "adcs" ||
+    op === "sbcs" ||
+    op === "sbc" ||
+    op === "cmc" ||
+    op === "rcl" ||
+    op === "rcr"
+  ) {
+    keys.push("flag:cf");
+  }
+
+  const isCondFlagReader =
+    (insn.branchKind === "jcc" && op !== "cbz" && op !== "cbnz" && op !== "tbz" && op !== "tbnz") ||
+    (isa === "x86_64" && (insn.opClass === "cmov" || insn.opClass === "setcc")) ||
+    (isa === "aarch64" &&
+      (op === "csel" || op === "csinc" || op === "csinv" || op === "csneg" || op === "cset" || op === "ccmp" || op === "ccmn"));
+
+  if (!isCondFlagReader) return;
+
+  const cond = insn.condition;
+  if (cond === "e" || cond === "ne" || cond === "eq" || cond === "z" || cond === "nz") {
+    keys.push("flag:zf");
+    return;
+  }
+  if (
+    cond === "b" || cond === "ae" || cond === "c" || cond === "nc" ||
+    cond === "nae" || cond === "nb" || cond === "hs" || cond === "lo" ||
+    cond === "cs" || cond === "cc"
+  ) {
+    keys.push("flag:cf");
+    return;
+  }
+  if (cond === "be" || cond === "a" || cond === "na" || cond === "nbe" || cond === "hi" || cond === "ls") {
+    keys.push("flag:cf", "flag:zf");
+    return;
+  }
+  if (cond === "s" || cond === "ns" || cond === "mi" || cond === "pl") {
+    keys.push("flag:sf");
+    return;
+  }
+  if (cond === "o" || cond === "no" || cond === "vs" || cond === "vc") {
+    keys.push("flag:of");
+    return;
+  }
+  if (cond === "p" || cond === "np" || cond === "pe" || cond === "po") {
+    keys.push("flag:pf");
+    return;
+  }
+  if (cond === "l" || cond === "ge" || cond === "nge" || cond === "nl" || cond === "lt") {
+    keys.push("flag:sf", "flag:of");
+    return;
+  }
+  if (cond === "le" || cond === "g" || cond === "ng" || cond === "nle" || cond === "gt") {
+    keys.push("flag:zf", "flag:sf", "flag:of");
+    return;
+  }
+  // Fail-closed: unknown/unhandled condition requires all arithmetic flags.
+  for (let i = 0; i < ALL_ARITH_FLAGS.length; i++) {
+    keys.push(ALL_ARITH_FLAGS[i]!);
+  }
+}
 
 const X64_CALLER_SAVED_GPRS: readonly string[] = [
   "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11",
@@ -301,22 +499,6 @@ function isSelfZeroingIdiom(isa: IsaId, insn: DecodedInsn): boolean {
   return false;
 }
 
-function insnReadsFlags(isa: IsaId, insn: DecodedInsn): boolean {
-  if (insn.branchKind === "jcc" && insn.opName !== "cbz" && insn.opName !== "cbnz" && insn.opName !== "tbz" && insn.opName !== "tbnz") {
-    return true;
-  }
-  if (isa === "x86_64") {
-    if (insn.opClass === "cmov" || insn.opClass === "setcc" || insn.opName === "adc" || insn.opName === "sbb") {
-      return true;
-    }
-  } else {
-    if (insn.opName === "csel" || insn.opName === "csinc" || insn.opName === "csinv" || insn.opName === "csneg" || insn.opName === "cset" || insn.opName === "adcs" || insn.opName === "adc" || insn.opName === "sbc" || insn.opName === "sbcs") {
-      return true;
-    }
-  }
-  return false;
-}
-
 function addX64VectorWrite(defined: Set<string>, reg: string, insn: DecodedInsn): void {
   if (reg.startsWith("zmm")) {
     const idx = reg.slice(3);
@@ -345,7 +527,7 @@ function addX64VectorWrite(defined: Set<string>, reg: string, insn: DecodedInsn)
 }
 
 function applyPostCallClobbers(isa: IsaId, defined: Set<string>, noreturn: boolean): void {
-  defined.delete("flags");
+  deleteAllFlags(defined);
   if (isa === "x86_64") {
     for (let i = 0; i < X64_CALLER_SAVED_GPRS.length; i++) {
       deleteX64GprFull(defined, X64_CALLER_SAVED_GPRS[i]!);
@@ -462,6 +644,9 @@ function requiredReadKeys(isa: IsaId, insn: DecodedInsn): string[] {
         );
         if (usedAsMemAddr) {
           pushX64GprReadKeys(keys, gpr, "full64");
+        } else if (insn.shiftCountKind === "reg" && gpr === "rcx" && gpr !== normDst) {
+          // Variable shift/rotate count reads only the low 8-bit `cl` register.
+          pushX64GprReadKeys(keys, gpr, "low8");
         } else {
           let sub: SubRegKind | null = x64SubRegForRawName(raw);
           if (sub === null && gpr === normSrc && insn.srcSubReg !== null) sub = insn.srcSubReg;
@@ -486,9 +671,7 @@ function requiredReadKeys(isa: IsaId, insn: DecodedInsn): string[] {
   if (isa === "x86_64" && insn.evexMask !== undefined && insn.evexMask > 0) {
     keys.push("k" + String(insn.evexMask));
   }
-  if (insnReadsFlags(isa, insn)) {
-    keys.push("flags");
-  }
+  pushRequiredFlagKeys(isa, insn, keys);
   return keys;
 }
 
@@ -1088,15 +1271,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         }
       }
 
-      if (insn.flagEffect === "cmp" || insn.flagEffect === "test" || insn.flagEffect === "zero_only") {
-        nextDefined.add("flags");
-      } else if (insn.flagEffect === "clobber") {
-        if (UNDEFINED_FLAGS_OPS.has(insn.opName)) {
-          nextDefined.delete("flags");
-        } else {
-          nextDefined.add("flags");
-        }
-      }
+      applyFlagWrites(isa, insn, nextDefined);
 
       return { next: { defined: nextDefined, preserved: nextPreserved, savedSlots: nextSlots } };
     };
