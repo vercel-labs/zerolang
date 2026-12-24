@@ -312,6 +312,8 @@ export type GuestRequest = {
    * this is explicit and never implied.
    */
   rwInput?: boolean;
+  /** A file of code the case supplies, mapped read-execute outside the bundle's own image. */
+  extraCodePath?: string;
   /**
    * Capture the input region after the run, which is how a case compares its post images.
    * Only a leaf run may ask for it.
@@ -671,6 +673,8 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
     args.push(pairs.join(","));
   }
   if (req.rwInput === true) args.push("--rw-input");
+  if (req.extraCodePath !== undefined) args.push("--extra-code", guestPath(req.extraCodePath));
+  if (process.env.FX_ARGS === "1") process.stderr.write("LAUNCH " + args.join(" ") + "\n");
   if (req.dumpInput === true) {
     args.push("--dump-input");
     args.push(guestPath(dumpInputPath(stdinPath)));

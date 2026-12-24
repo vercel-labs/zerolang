@@ -54,12 +54,22 @@ export type CasePlan = {
   rwInput?: boolean;
   /** Files the guest must find in its read-only fixture directory. */
   files?: Record<string, string>;
+  /** Code the case supplies, as plain hex, and the base the helper maps it at. */
+  extraCode?: string;
+  extraCodeBase: number;
   target: string;
 };
 
 export type PlanResult = { ok: true; plan: CasePlan } | { ok: false; code: string; message: string };
 
 const BUFFER_ALIGN = 16;
+
+/**
+ * Where the helper maps the code a case supplies. The mapping owns a guard page below the code,
+ * so its first byte is one page above the base the helper is given; both sides read this
+ * constant, and the helper's own comment says the same.
+ */
+export const EXTRA_CODE_ADDRESS = 0x11001000;
 
 function bytesOf(hex: string): number[] | null {
   if (hex.trim().length === 0) return [];
@@ -105,6 +115,8 @@ type CaseLayout = {
   image: number[];
   pinned: boolean;
   base: number;
+  /** Where the case's own code is mapped, so a parameter naming it gets a real address. */
+  extraCodeBase: number;
 };
 
 /** One step's worth of expectations, as the planner reads them. */
@@ -186,7 +198,9 @@ function planLayout(
   let pinned = bufferNames.some((name) => wordForm(one.buffers[name] as BufferSpec));
   for (const step of steps) {
     for (const name of Object.keys(step.post)) if (wordForm(step.post[name] as BufferSpec)) pinned = true;
+    for (const arg of Object.values(step.params)) if (arg.kind === "buffer_addr") pinned = true;
   }
+  if (process.env.FX_PLAN_DEBUG === "1") process.stderr.write("PINNED " + String(pinned) + " steps " + String(steps.length) + "\n");
   const bufferByName = new Map<string, PlannedBuffer>();
   for (const b of buffers) bufferByName.set(b.name, b);
   const layout: CaseLayout = {
@@ -195,6 +209,7 @@ function planLayout(
     image,
     pinned,
     base: pinned ? inputBaseFor(INPUT_PIN, image.length) : 0,
+    extraCodeBase: EXTRA_CODE_ADDRESS,
   };
 
   if (pinned) {
@@ -228,6 +243,22 @@ function planStep(
     const arg = step.params[p.name] as CaseParamArg;
     if (arg.kind === "u64") {
       const split = splitU64(arg.dec);
+      params.push({ name: p.name, kind: "int", reg: p.reg, lo: split.lo, hi: split.hi });
+      continue;
+    }
+    if (arg.kind === "buffer_addr") {
+      const buffer = layout.buffers.find((b) => b.name === arg.buffer);
+      if (buffer === undefined) {
+        return { ok: false, code: "case-missing-buffer", message: `parameter ${p.name} names an undeclared buffer` };
+      }
+      if (process.env.FX_PLAN_DEBUG === "1") process.stderr.write("ADDR pinned=" + String(layout.pinned) + " base=" + String(layout.base) + " bufoff=" + String(buffer.offset) + "\n");
+      const split = splitU64((BigInt(layout.pinned ? layout.base : 0) + BigInt(buffer.offset + arg.offset)).toString(10));
+      params.push({ name: p.name, kind: "int", reg: p.reg, lo: split.lo, hi: split.hi });
+      continue;
+    }
+    if (arg.kind === "code") {
+      /* The offset the case wrote, turned into the address the helper maps that code at. */
+      const split = splitU64((BigInt(layout.extraCodeBase) + BigInt(arg.dec)).toString(10));
       params.push({ name: p.name, kind: "int", reg: p.reg, lo: split.lo, hi: split.hi });
       continue;
     }
@@ -329,6 +360,8 @@ function planStep(
       post,
       postTolerance: step.postTolerance,
       inputAddr: layout.pinned ? INPUT_PIN : undefined,
+      extraCode: one.extraCode,
+      extraCodeBase: layout.extraCodeBase,
       syscalls: one.syscalls,
       sameProcess: one.sameProcess === true,
       pipeIn: one.pipeIn,

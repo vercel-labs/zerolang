@@ -116,6 +116,10 @@
 #define CODE_BASE ((uint64_t)0x10000000)
 #define INPUT_BASE ((uint64_t)0x20000000)
 #define STACK_BASE ((uint64_t)0x30000000)
+/* A second read-execute region for code a case supplies: the function a routine is meant to call,
+ * not part of the bundle under test. Fixed here so both sides agree, one page plus its guard. */
+#define EXTRA_CODE_BASE ((uint64_t)0x11000000)
+#define MAX_EXTRA_CODE ((uint64_t)65536)
 #define SHARE_BASE ((uint64_t)0x50000000)
 #define PIE_LOAD_BASE ((uint64_t)0x60000000)
 #define STACK_SIZE ((uint64_t)64 * 1024)
@@ -628,6 +632,7 @@ static int g_declared_count;
 static int g_is_runtime_profile = 0;
 /* Non-zero when guarded thread-only `clone` is declared (`runtime-go` or custom list with `clone`). */
 static int g_allow_multithread = 0;
+static const char *g_extra_code_path = NULL;
 #define MAX_GUEST_THREADS 16
 /* Built from the declared set; the child installs it unchanged (or tightens it when
  * Landlock is the only filesystem boundary). */
@@ -2281,6 +2286,34 @@ static void child_run(const guest_plan *plan) {
   if (plan->output_dir != NULL && write_fd < 0) _exit(CHILD_NO_OUTPUT);
   /* The read-only fixture directory and optional writable output directory are bind-mounted
    * inside the empty root before chroot. */
+  /* Code the case supplies for the routine to call: mapped read-execute at a fixed base before
+   * the guest root is entered, so the host path is still reachable, and sealed like the bundle's
+   * own code before the first instruction runs. */
+  if (g_extra_code_path != NULL) {
+    int efd = open(g_extra_code_path, O_RDONLY | O_CLOEXEC);
+    if (efd < 0) _exit(CHILD_ELF_LAYOUT);
+    uint8_t extra[4096];
+    ssize_t extra_len = 0;
+    for (;;) {
+      ssize_t got = read(efd, extra + extra_len, sizeof extra - (size_t)extra_len);
+      if (got < 0) _exit(CHILD_ELF_LAYOUT);
+      if (got == 0) break;
+      extra_len += got;
+      if ((size_t)extra_len >= sizeof extra) _exit(CHILD_ELF_LAYOUT);
+    }
+    close(efd);
+    if (extra_len > 0) {
+      uint64_t extra_pages = 0;
+      if (round_up_page((uint64_t)extra_len, &extra_pages) != 0 || extra_pages > MAX_EXTRA_CODE) _exit(CHILD_ELF_LAYOUT);
+      uint64_t extra_total = 0;
+      uint8_t *extra_map = map_guarded(EXTRA_CODE_BASE, (uint64_t)extra_len, &extra_total);
+      if (extra_map == NULL || mprotect(extra_map, extra_pages, PROT_READ | PROT_WRITE) != 0) _exit(121);
+      memcpy(extra_map, extra, (size_t)extra_len);
+      __builtin___clear_cache((char *)extra_map, (char *)extra_map + extra_len);
+      if (mprotect(extra_map, extra_pages, PROT_READ | PROT_EXEC) != 0) _exit(121);
+      add_region(REG_CODE, PERM_RX, (uint64_t)(uintptr_t)extra_map, extra_pages, 0);
+    }
+  }
   int fixture_mounted = 0;
   if (read_fd >= 0 && plan->root != NULL) {
     char target[4096];
@@ -5263,6 +5296,7 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--safe-flush-dest-id") == 0) safe_flush_dest_id = v;
     else if (strcmp(a, "--safe-write-root") == 0) safe_write_root = v;
     else if (strcmp(a, "--require-isa") == 0) require_isa_arg = v;
+    else if (strcmp(a, "--extra-code") == 0) g_extra_code_path = v;
     else if (strcmp(a, "--fixture-dir") == 0) fixture_path = v;
     else if (strcmp(a, "--output-dir") == 0) output_path = v;
     else if (strcmp(a, "--allow-syscalls") == 0) syscall_spec = v;
