@@ -132,7 +132,15 @@ import {
   type PlacementProblem,
 } from "../catalog/place.ts";
 import { runGuest, type RunReply } from "../host/guest-exec.ts";
-import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
+import {
+  formatLeafCaseDetail,
+  hexToBytes,
+  leafResultMatchesExpected,
+  limitsFor,
+  parseExpectedLeafInt,
+  parseSuite,
+  type TestCase,
+} from "../host/runner.ts";
 import { runFmt } from "../fmt/cli.ts";
 import { runLint } from "../lint/lint.ts";
 import { checkOffsets } from "../lint/offsets.ts";
@@ -282,8 +290,8 @@ export const USAGE = [
   "  zero catalog verify   --dir <bundle-dir> [--json]  verify a catalog bundle against its contract",
   "  zero catalog search   [--q <query>] [--target <id>] [--profile <id>] [--domain <d>] [--limit N] [--json]",
   "                                          search verified catalog bundles without dumping the full index",
-  "  zero catalog show     --id <domain/name[@ver]> [--target <id>] [--hex] [--json]",
-  "                                          inspect one catalog routine's ABI, summary, and optional verbatim hex",
+  "  zero catalog show     --id <domain/name[@ver]> [--target <id>] [--hex] [--out <file>] [--json]",
+  "                                          inspect one catalog routine's ABI, summary, and optional verbatim hex copy",
   "  zero catalog place --project <dir> --bundle <dir> --range <id>",
   "                                          pin a bundle's bytes into a project range",
   "  zero run-leaf    --code FILE [--json]   run a leaf in the isolated guest",
@@ -985,17 +993,12 @@ function runCases(
       return { ok: false, code, message: reply.error + ": " + reply.detail, results };
     }
     const run = reply.run;
-    const expected = expectedResult(testCase);
-    const ok =
-      expected !== null &&
-      run.outcome === "returned" &&
-      run.resultDec === String(expected);
+    const expected = parseExpectedLeafInt(testCase.stdout);
+    const ok = leafResultMatchesExpected(run.outcome, run.result, run.resultDec, expected);
     results.push({
       name: testCase.name,
       ok,
-      detail: ok
-        ? "returned " + run.resultDec
-        : "expected " + (expected === null ? "a decimal line" : String(expected)) + ", got " + run.outcome + " " + run.resultDec,
+      detail: formatLeafCaseDetail(run.outcome, run.result, run.resultDec, expected, ok),
     });
   }
   for (const result of results) {
@@ -1004,16 +1007,6 @@ function runCases(
     }
   }
   return { ok: true, results };
-}
-
-/** The expected return value a case names in `stdout`, as a decimal line. */
-function expectedResult(testCase: TestCase): number | null {
-  const text = testCase.stdout.trim();
-  if (/^-?[0-9]+$/.test(text) === false) {
-    return null;
-  }
-  const value = Number(text);
-  return Number.isSafeInteger(value) ? value : null;
 }
 
 type SuiteState =

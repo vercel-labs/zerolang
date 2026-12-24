@@ -1059,6 +1059,20 @@ catalog/<group>/<name>@<version>/
 - Benchmarks charge catalog bytes to executable size, and report model-authored bytes
   separately from unchanged catalog bytes.
 
+`zero catalog search` and `zero catalog show` read a bundle's metadata without trusting it:
+every bundle a search returns, and the bundle a show reports, is revalidated against its
+sealed digests first, so a tampered bundle is `catalog-digest-mismatch` rather than a match.
+A bundle whose routine source is not the one the verifier would read has no advertised
+`source_hex` at all, because a copy of it would name bytes nothing verified.
+
+`zero catalog show --out <file>` copies the routine source the bundle verifier approves,
+byte for byte, from the same in-memory copy it verifies. It refuses a bundle that seals more
+than one candidate source for its target (`contract-violation`), a destination that is a
+symlink, a directory, or another non-file, and a destination inside the bundle it reads
+(`usage`). The copy is staged as a fresh file opened `O_CREAT|O_EXCL|O_NOFOLLOW` in the
+destination directory, checked as a regular file by its descriptor, and renamed over the
+destination, so no write is ever redirected through a link planted at the destination name.
+
 ### 12.1 `catalog verify`
 
 `zero catalog verify --dir <bundle-dir>` runs the bundle verifier and then the bundle's
@@ -1268,6 +1282,11 @@ refused as `cov-empty-target`.
   `BRDA` line; a `DA` count is the highest count of the counted instructions on its line, so a
   function that is hit always has at least one hit line), a Cobertura (`coverage-04.dtd`) XML
   file, or `zerolang-coverage-v1` JSON.
+- Leaf project test cases in `tests/public.json` accept decimal integer `stdout` strings
+  across the full 64-bit signed (`-9223372036854775808..9223372036854775807`) and 64-bit
+  unsigned (`0..18446744073709551615`) ranges, matched bit-for-bit against the 64-bit return
+  register (`rax` / `x0`). Values outside `[-2^63, 2^64 - 1]` or non-decimal strings fail
+  closed as `case-failed`.
 - `zero verify-leaf`, `zero verify`, `zero run-leaf`, `zero run-elf`, `zero lint`, and
   `zero lint-offsets` accept `--compact` to emit single-line summary JSON with the same
   exit status (`0`, `1`, or `2`) and unchanged verification/execution semantics:

@@ -1,10 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
+  handAuthorQuickReference,
+  handAuthorRunArgs,
   isCapExceeded,
   isHostUnavailableError,
   parseFxSessionUsage,
@@ -16,7 +19,7 @@ import {
   type GateConfig,
   type TaskRole,
 } from "../bench/catalog-stdlib/scoring.ts";
-import { ROOT } from "./harness.ts";
+import { ROOT, cli, readHexFile, runCli } from "./harness.ts";
 
 const BENCH_DIR = join(ROOT, "bench", "catalog-stdlib");
 const RUNNER = join(BENCH_DIR, "runner.ts");
@@ -282,6 +285,38 @@ test("scoring regressions: negative-control timeout, target pass-rate regression
   assert.equal(rUnp.hidden_wrong_total, 1);
   assert.ok(rUnp.reasons.some((s) => s.includes("hidden-wrong-answers")));
   assert.ok(rUnp.reasons.some((s) => s.includes("unpaired-runs")));
+
+  // Regression 4: Control-arm hand-coding wrong answers must not fail a candidate treatment with 0 hidden wrong answers.
+  const ctrlBugC = [
+    makeRun({ run_id: "cb-c1", task_id: "P0-T01", replicate: 1, status: "failed", hidden_wrong_answers: 4, input_tokens: 100000, output_tokens: 10000, wall_ms: 40000 }),
+    makeRun({ run_id: "cb-c2", task_id: "P0-T01", replicate: 2, status: "green", input_tokens: 100000, output_tokens: 10000, wall_ms: 40000 }),
+    makeRun({ run_id: "cb-c3", task_id: "P0-T01", replicate: 3, status: "green", input_tokens: 100000, output_tokens: 10000, wall_ms: 40000 }),
+  ];
+  const ctrlBugT = [
+    makeRun({ run_id: "cb-t1", task_id: "P0-T01", replicate: 1, arm: "candidate_catalog", input_tokens: 40000, output_tokens: 3000, wall_ms: 15000, linked_catalog_bytes: 120, executed_catalog_bytes: 120, authored_bytes: 0 }),
+    makeRun({ run_id: "cb-t2", task_id: "P0-T01", replicate: 2, arm: "candidate_catalog", input_tokens: 40000, output_tokens: 3000, wall_ms: 15000, linked_catalog_bytes: 120, executed_catalog_bytes: 120, authored_bytes: 0 }),
+    makeRun({ run_id: "cb-t3", task_id: "P0-T01", replicate: 3, arm: "candidate_catalog", input_tokens: 40000, output_tokens: 3000, wall_ms: 15000, linked_catalog_bytes: 120, executed_catalog_bytes: 120, authored_bytes: 0 }),
+  ];
+  const rCtrlBug = scorePairedComparison(ctrlBugC, ctrlBugT, BASE_CFG, "gate");
+  assert.equal(rCtrlBug.ok, true, `expected gate-pass when only control had wrong answers: ${rCtrlBug.reasons.join("; ")}`);
+  assert.equal(rCtrlBug.hidden_wrong_total, 0);
+  assert.equal(rCtrlBug.control_hidden_wrong_total, 4);
+
+  // Regression 5: In A/A mode, hidden wrong answers in EITHER arm MUST fail closed (aa-fail).
+  const aaC = [1, 2, 3].map((rep) =>
+    makeRun({ run_id: `aa-c-${rep}`, task_id: "P0-T01", replicate: rep, input_tokens: 100000, output_tokens: 10000, wall_ms: 40000, hidden_wrong_answers: rep === 1 ? 1 : 0 }),
+  );
+  const aaT = [1, 2, 3].map((rep) =>
+    makeRun({ run_id: `aa-t-${rep}`, task_id: "P0-T01", replicate: rep, arm: "no_catalog", input_tokens: 100000, output_tokens: 10000, wall_ms: 40000 }),
+  );
+  const rAaCtrlWrong = scorePairedComparison(aaC, aaT, BASE_CFG, "aa");
+  assert.equal(rAaCtrlWrong.ok, false);
+  assert.equal(rAaCtrlWrong.code, "aa-fail");
+  assert.ok(rAaCtrlWrong.reasons.some((s) => s.includes("hidden-wrong-answers")));
+  const rAaTreatWrong = scorePairedComparison(aaT, aaC, BASE_CFG, "aa");
+  assert.equal(rAaTreatWrong.ok, false);
+  assert.equal(rAaTreatWrong.code, "aa-fail");
+  assert.ok(rAaTreatWrong.reasons.some((s) => s.includes("hidden-wrong-answers")));
 });
 
 test("live fx runner refuses missing --out-dir and any --out-dir inside the repository", () => {
@@ -335,4 +370,123 @@ test("live fx runner fails closed on malformed usage, enforces token/attempt cap
   assert.equal(isHostUnavailableError("guest-exec-missing"), true);
   assert.equal(isHostUnavailableError("host-unavailable"), true);
   assert.equal(isHostUnavailableError("unverified"), false);
+});
+
+/** Splits one documented command line into argv, honoring the double quotes the prompt writes. */
+function splitDocumentedCommand(command: string): string[] {
+  const words: string[] = [];
+  let current = "";
+  let quoted = false;
+  for (const ch of command) {
+    if (ch === '"') {
+      quoted = !quoted;
+      continue;
+    }
+    if (ch === " " && !quoted) {
+      if (current.length > 0) words.push(current);
+      current = "";
+      continue;
+    }
+    current += ch;
+  }
+  if (current.length > 0) words.push(current);
+  return words;
+}
+
+/** The `zero` command line as absolute argv, so a documented command can run in any directory. */
+function zeroArgv(): string[] {
+  const { file, prefix } = cli();
+  const absolute = (part: string): string => (part.startsWith("/") ? part : join(ROOT, part));
+  return [absolute(file), ...prefix.map(absolute)];
+}
+
+/** Runs one documented command line in `cwd` with the prompt's wrapper replaced by this build. */
+function runDocumented(command: string, wrapper: string, cwd: string): { status: number; stdout: string; stderr: string } {
+  const argv = splitDocumentedCommand(command);
+  assert.equal(argv[0], wrapper, `documented command must start with the wrapper: ${command}`);
+  const zero = zeroArgv();
+  const result = spawnSync(zero[0] as string, [...zero.slice(1), ...argv.slice(1)], {
+    cwd,
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  return { status: result.status ?? -1, stdout: result.stdout ?? "", stderr: result.stderr ?? "" };
+}
+
+test("hand-authoring quick reference documents only supported commands, and each documented command runs", () => {
+  const manifest = JSON.parse(readFileSync(join(BENCH_DIR, "manifest.json"), "utf8")) as {
+    tasks: { id: string; target: string; profile: string; reference_hex: string }[];
+  };
+  const pairs: { target: string; profile: string; referenceHex: string }[] = [];
+  for (const task of manifest.tasks) {
+    if (pairs.some((p) => p.target === task.target && p.profile === task.profile)) continue;
+    pairs.push({ target: task.target, profile: task.profile, referenceHex: task.reference_hex });
+  }
+  assert.ok(pairs.length >= 2, "the manifest must cover more than one target/profile pair");
+
+  const wrapper = "zero";
+  const sandbox = mkdtempSync(join(tmpdir(), "zl-quickref-"));
+  try {
+    for (const pair of pairs) {
+      const lines = handAuthorQuickReference({ target: pair.target, profile: pair.profile }, wrapper);
+      const label = `${pair.target}/${pair.profile}`;
+      assert.equal(lines.join("\n").includes("--input-hex"), false, `${label}: the quick reference must not name a flag run-leaf rejects`);
+      assert.equal(lines.length, 3, `${label}: verify, lint, and run`);
+      const commands: string[] = [];
+      for (const line of lines) {
+        const command = /`([^`]+)`/.exec(line)?.[1];
+        assert.ok(command !== undefined, `${label}: each line holds one backticked command: ${line}`);
+        assert.equal(command.includes("--input-hex"), false, `${label}: ${command}`);
+        commands.push(command);
+      }
+
+      // Verify and lint the documented way, against a real reference leaf in a workspace of its own.
+      copyFileSync(join(BENCH_DIR, pair.referenceHex), join(sandbox, "leaf.hex"));
+      for (const [name, documented] of [["verify", commands[0] as string], ["lint", commands[1] as string]] as const) {
+        const out = runDocumented(documented, wrapper, sandbox);
+        assert.equal(out.status, 0, `${label}: documented ${name} failed: ${out.stdout}${out.stderr}`);
+        assert.equal((JSON.parse(out.stdout) as { ok: boolean }).ok, true, `${label}: documented ${name} not ok`);
+      }
+
+      // Run it with the documented flags and inline hex, which must never be a usage error.
+      const codeHex = readHexFile(join(sandbox, "leaf.hex")).toString("hex");
+      const runArgv = handAuthorRunArgs({ target: pair.target, profile: pair.profile }, codeHex, "00");
+      const runWords = splitDocumentedCommand(commands[2] as string);
+      assert.equal(runWords[0], wrapper, `${label}: the run line must start with the wrapper`);
+      const documented = runWords
+        .slice(1)
+        .map((word) => (word === "<code-hex>" ? codeHex : word === "<stdin-hex>" ? "00" : word));
+      assert.deepEqual(documented, runArgv, `${label}: the prompt's run line must be the argv form`);
+      const zero = zeroArgv();
+      const run = spawnSync(zero[0] as string, [...zero.slice(1), ...runArgv], {
+        cwd: sandbox,
+        encoding: "utf8",
+        timeout: 60_000,
+      });
+      // run-leaf reports a refusal (a usage error included) as JSON on stderr, a run on stdout.
+      const runText = (run.stdout ?? "").trim().length > 0 ? (run.stdout as string) : (run.stderr ?? "");
+      const runJson = JSON.parse(runText.trim()) as { ok?: boolean; error?: string };
+      assert.notEqual(runJson.error, "usage", `${label}: run-leaf rejected the documented flags: ${runText}`);
+      if (runJson.ok === true) {
+        assert.equal(run.status, 0, `${label}: a documented run that succeeded must exit 0`);
+      } else {
+        // A host without the isolation helper or its namespaces reports that instead of running;
+        // the contract this test holds is that the documented flags themselves are accepted.
+        assert.equal(typeof runJson.error, "string", `${label}: a refusal must name its reason: ${runText}`);
+      }
+    }
+  } finally {
+    rmSync(sandbox, { recursive: true, force: true });
+  }
+
+  // Negative fixture: the spelling the quick reference used to show is refused as a usage error.
+  const legacy = runCli(["run-leaf", "--code-hex", "31c0c3", "--input-hex", "00"]);
+  const legacyJson = JSON.parse((legacy.stdout.trim().length > 0 ? legacy.stdout : legacy.stderr).trim()) as {
+    ok: boolean;
+    error?: string;
+    detail?: string;
+  };
+  assert.equal(legacyJson.ok, false);
+  assert.equal(legacyJson.error, "usage");
+  assert.equal(legacyJson.detail, "--input-hex");
 });

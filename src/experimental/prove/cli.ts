@@ -132,7 +132,7 @@ import {
   type ParsedForeignElf,
   type ResolvedElfSymbol,
 } from "../../foreign/elf-symbols.ts";
-import { defaultForeignProveBindings, resolveForeignAbiContext } from "../../foreign/abi.ts";
+import { defaultForeignProveBindings, resolveForeignAbiContext, type ForeignProveDefaults } from "../../foreign/abi.ts";
 import type { ForeignAbiVerifyContext } from "../../verify/domain.ts";
 import type { ElfSymbolProvenance } from "../../foreign/subject.ts";
 import { DEFAULT_QUANTIFIER_CAP, MAX_QUANTIFIER_CAP, PROOF_RECEIPT_SCHEMA, type RoutineSpec, type SpecExpr, type SpecFold, type SpecParam, type SpecSort } from "./types.ts";
@@ -1742,7 +1742,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
   let effectiveAbiId: string = profile.abi;
   let effectiveSignatureId: string | null = null;
   let effectiveCallerStackBytes = 0;
-  let defaultForeignBindings: { regBindings: Record<string, string>; retReg: string | null } | null = null;
+  let defaultForeignBindings: ForeignProveDefaults | null = null;
   if (abiFlag !== null || signatureFlag !== null || callerStackBytesFlag !== null) {
     if (target !== "linux-x86_64" && target !== "linux-aarch64") {
       return donePrep(usageError("--abi, --signature, and --caller-stack-bytes require linux-x86_64 or linux-aarch64"));
@@ -2606,7 +2606,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     }
   }
 
-  if (defaultForeignBindings !== null && (target === "linux-x86_64" || target === "linux-aarch64")) {
+  if (foreignAbiCtx !== null && (target === "linux-x86_64" || target === "linux-aarch64")) {
     const baseHints: ProofHints =
       hints !== null
         ? {
@@ -2625,21 +2625,69 @@ function prepareProve(args: readonly string[]): PreparedProve {
     for (let i = 0; i < baseHints.regBindings.length; i++) {
       boundParams.add((baseHints.regBindings[i] as { param: string }).param);
     }
+    const isNonDefaultForeignAbi =
+      effectiveAbiId !== "zerolang-leaf-v1" && effectiveAbiId !== "sysv" && effectiveAbiId !== "aapcs64";
     for (let i = 0; i < parsedSpec.spec.params.length; i++) {
-      const sp = parsedSpec.spec.params[i] as { name: string };
-      if (boundParams.has(sp.name)) continue;
-      const defaultLoc = defaultForeignBindings.regBindings[sp.name];
-      if (defaultLoc !== undefined) {
+      const sp = parsedSpec.spec.params[i] as { name: string; abiReg?: string };
+      if (boundParams.has(sp.name) || sp.abiReg !== undefined) continue;
+      if (defaultForeignBindings !== null && i < defaultForeignBindings.paramLocs.length) {
+        const defaultLoc = defaultForeignBindings.paramLocs[i] as string;
         baseHints.regBindings.push({ param: sp.name, reg: defaultLoc });
+        boundParams.add(sp.name);
+      } else if (defaultForeignBindings !== null || isNonDefaultForeignAbi) {
+        const sigDesc =
+          effectiveSignatureId !== null
+            ? `foreign signature '${effectiveSignatureId}' (${String(defaultForeignBindings?.paramLocs.length ?? 0)} positional inputs) under --abi '${effectiveAbiId}'`
+            : `--abi '${effectiveAbiId}'`;
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "ERROR",
+              code: "prove-foreign-abi-unbound",
+              proof_mode: proofMode,
+              contract_sha256: contractSha256,
+              message: `parameter '${sp.name}' at index ${String(i)} has no binding for ${sigDesc}; provide explicit reg_bindings in hints`,
+            }),
+          ),
+        );
       }
     }
-    if (
-      defaultForeignBindings.retReg !== null &&
-      baseHints.retBindings.length === 0 &&
-      parsedSpec.spec.returns.length === 1
-    ) {
-      const sr = parsedSpec.spec.returns[0] as { name: string };
-      baseHints.retBindings.push({ result: sr.name, loc: defaultForeignBindings.retReg });
+    const boundReturns = new Set<string>();
+    for (let i = 0; i < baseHints.retBindings.length; i++) {
+      boundReturns.add((baseHints.retBindings[i] as { result: string }).result);
+    }
+    if (baseHints.retExprs !== undefined) {
+      for (let i = 0; i < baseHints.retExprs.length; i++) {
+        boundReturns.add((baseHints.retExprs[i] as { result: string }).result);
+      }
+    }
+    for (let i = 0; i < parsedSpec.spec.returns.length; i++) {
+      const sr = parsedSpec.spec.returns[i] as { name: string; abiReg?: string };
+      if (boundReturns.has(sr.name) || sr.abiReg !== undefined) continue;
+      if (i === 0 && defaultForeignBindings !== null && defaultForeignBindings.retReg !== null) {
+        baseHints.retBindings.push({ result: sr.name, loc: defaultForeignBindings.retReg });
+        boundReturns.add(sr.name);
+      } else if (defaultForeignBindings !== null || isNonDefaultForeignAbi) {
+        const sigDesc =
+          effectiveSignatureId !== null
+            ? `foreign signature '${effectiveSignatureId}' under --abi '${effectiveAbiId}'`
+            : `--abi '${effectiveAbiId}'`;
+        return donePrep(
+          jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "ERROR",
+              code: "prove-foreign-abi-unbound",
+              proof_mode: proofMode,
+              contract_sha256: contractSha256,
+              message: `result '${sr.name}' at index ${String(i)} has no binding for ${sigDesc}; provide explicit ret_bindings in hints`,
+            }),
+          ),
+        );
+      }
     }
     hints = baseHints;
   }

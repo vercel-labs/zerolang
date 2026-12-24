@@ -111,7 +111,7 @@ const USAGE: string = [
   `  ${NAME} catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle`,
   `  ${NAME} catalog validate --contract <file>  [--json]  validate one catalog contract`,
   `  ${NAME} catalog search   [--q <query>] [--target <id>] [--profile <id>] [--domain <d>] [--limit N] [--json]  search verified catalog bundles`,
-  `  ${NAME} catalog show     --id <domain/name[@ver]> [--target <id>] [--hex] [--json]  inspect one catalog routine`,
+  `  ${NAME} catalog show     --id <domain/name[@ver]> [--target <id>] [--hex] [--out <file>] [--json]  inspect or copy one catalog routine`,
   `  ${NAME} catalog place --project <dir> --bundle <dir> --range <id>  pin a bundle into a project range`,
   `  ${NAME} run-leaf   --code <path>  [--json]  run one leaf in an isolated guest`,
   `  ${NAME} trace-leaf --code <path>  [--json]  the same run, with an instruction trace`,
@@ -1281,11 +1281,13 @@ function catalogCommand(args: readonly string[]): number {
     }
     const catalogDirArg = flagValue(rest, "--catalog-dir");
     const targetArg = flagValue(rest, "--target");
+    const outArg = flagValue(rest, "--out");
     const includeHex = rest.indexOf("--hex") >= 0;
     const report = showCatalogRoutine(idArg, {
       catalogDir: catalogDirArg,
       target: targetArg,
       includeHex,
+      outPath: outArg,
     });
     process.stdout.write(JSON.stringify(report) + "\n");
     return report.ok ? EXIT_OK : EXIT_REJECTED;

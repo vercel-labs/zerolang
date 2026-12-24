@@ -6,11 +6,26 @@
  * via `profileAdmits`, scores lexical + Rosetta-alias matches, and abstains cleanly
  * (`matches: []`) when no routine satisfies the query and compatibility filters.
  */
-import { existsSync, readdirSync, realpathSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
+import { randomBytes } from "node:crypto";
+import { basename, dirname, join, resolve, sep } from "node:path";
 
-import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
+import { archById } from "../arch/descriptor.ts";
 import { profileAdmits } from "../verify/isa-policy.ts";
+import { isWasmTarget } from "../wasm/targets.ts";
 import {
   asArr,
   asObj,
@@ -23,7 +38,9 @@ import {
 } from "./json.ts";
 import { catalogRoot } from "./place.ts";
 import { MANIFEST_SCHEMA_V2, manifestCodeHexRelPath } from "./schema.ts";
-import { readContainedRegularFile, validateBundleDir } from "./validate.ts";
+import { readContainedRegularFile, resolveSealedRoutinePaths, resolveSealedWasmRoutinePaths, validateBundleDir } from "./validate.ts";
+import { verifyCatalogBundleWithSource } from "./verify.ts";
+import { findSealedWasmCodeHex, wasmAnatomyArchDir } from "./wasm-contract.ts";
 
 export type CatalogSearchMatch = {
   id: string;
@@ -69,6 +86,7 @@ export type CatalogShowReport =
       stack_bytes: number;
       stack_align: number;
       hex?: string;
+      wrote?: string;
     }
   | {
       ok: false;
@@ -242,10 +260,17 @@ type BundleLoadOutcome =
   | { ok: true; bundle: IndexedBundle; rootReal: string; codeRel: string }
   | { ok: false; code: string; message: string };
 
-function loadValidatedBundle(domain: string, bname: string, bdir: string): BundleLoadOutcome {
-  const validated = validateBundleDir(bdir);
-  if (validated.ok === false) {
-    return { ok: false, code: validated.code, message: validated.message };
+function loadValidatedBundle(
+  domain: string,
+  bname: string,
+  bdir: string,
+  validateSeals: boolean = true,
+): BundleLoadOutcome {
+  if (validateSeals) {
+    const validated = validateBundleDir(bdir);
+    if (validated.ok === false) {
+      return { ok: false, code: validated.code, message: validated.message };
+    }
   }
   let rootReal: string;
   try {
@@ -297,28 +322,21 @@ function loadValidatedBundle(domain: string, bname: string, bdir: string): Bundl
     return { ok: false, code: "contract-violation", message: `bundle ${domain}/${bname} is missing required metadata` };
   }
 
+  // Resolve the single routine source the verifier would check, and refuse rather than guess:
+  // an unknown target or a bundle sealing more than one candidate source has no canonical copy.
   const arch = archById(target);
   let codeRel: string | null = null;
   if (arch !== null) {
     codeRel = manifestCodeHexRelPath(sealedPaths, arch);
-    if (codeRel === null && sealedPaths.indexOf(arch.codeHexFile) >= 0) {
-      codeRel = arch.codeHexFile;
-    }
-  } else {
-    for (let si = 0; si < sealedPaths.length; si++) {
-      const sp = sealedPaths[si] as string;
-      if (sp.endsWith(".hex") || sp.endsWith(".wasm")) {
-        codeRel = sp;
-        break;
-      }
-    }
+  } else if (isWasmTarget(target)) {
+    codeRel = findSealedWasmCodeHex(sealedPaths, wasmAnatomyArchDir(target));
   }
   if (codeRel === null) {
-    const fallback = manifestCodeHexRelPath(sealedPaths, DEFAULT_ARCH);
-    if (fallback !== null) codeRel = fallback;
-  }
-  if (codeRel === null) {
-    return { ok: false, code: "contract-violation", message: `bundle ${domain}/${bname} seals no routine source` };
+    return {
+      ok: false,
+      code: "contract-violation",
+      message: `bundle ${domain}/${bname} does not seal one routine source for target ${target}`,
+    };
   }
 
   let summary = "";
@@ -389,7 +407,7 @@ function loadValidatedBundle(domain: string, bname: string, bdir: string): Bundl
   };
 }
 
-function scanCatalogBundles(catalogDir: string): IndexedBundle[] {
+function scanCatalogBundles(catalogDir: string, validateSeals: boolean = true): IndexedBundle[] {
   const out: IndexedBundle[] = [];
   if (!existsSync(catalogDir)) return out;
   let domains: string[];
@@ -421,7 +439,7 @@ function scanCatalogBundles(catalogDir: string): IndexedBundle[] {
       const bname = bundleNames[bi] as string;
       const bdir = join(domainPath, bname);
       if (!existsSync(join(bdir, "manifest.json"))) continue;
-      const loaded = loadValidatedBundle(domain, bname, bdir);
+      const loaded = loadValidatedBundle(domain, bname, bdir, validateSeals);
       if (!loaded.ok) continue;
       out.push(loaded.bundle);
     }
@@ -520,7 +538,10 @@ function scoreBundle(
 
 export function searchCatalog(options: CatalogSearchOptions): CatalogSearchReport {
   const dir = resolveCatalogDir(options.catalogDir);
-  const all = scanCatalogBundles(dir);
+  // Scan metadata first (using readContainedRegularFile) so target/profile/query filters eliminate
+  // non-matching bundles before hashing, then strictly validate every matching candidate's seals
+  // via `validateBundleDir` before returning it.
+  const all = scanCatalogBundles(dir, false);
   const targetFilter = options.target !== undefined && options.target !== null && options.target.length > 0 ? options.target : null;
   const profileFilter = options.profile !== undefined && options.profile !== null && options.profile.length > 0 ? options.profile : null;
   const domainFilter = options.domain !== undefined && options.domain !== null && options.domain.length > 0 ? options.domain : null;
@@ -564,40 +585,232 @@ export function searchCatalog(options: CatalogSearchOptions): CatalogSearchRepor
     }
   }
 
-  const scored: CatalogSearchMatch[] = [];
+  type ScoredCandidate = { match: CatalogSearchMatch; bundleDir: string };
+  const scored: ScoredCandidate[] = [];
   for (let i = 0; i < eligible.length; i++) {
     const b = eligible[i] as IndexedBundle;
     const score = scoreBundle(b, queryRaw, specificTokens, allTokens, aliasHits, df, Math.max(1, all.length));
     if (score <= 0) continue;
     scored.push({
-      id: b.id,
-      version: b.version,
-      target: b.target,
-      profile: b.profile,
-      code_bytes: b.codeBytes,
-      source_hex: b.sourceHexRel,
-      summary: b.summary,
-      score,
+      bundleDir: b.bundleDir,
+      match: {
+        id: b.id,
+        version: b.version,
+        target: b.target,
+        profile: b.profile,
+        code_bytes: b.codeBytes,
+        source_hex: b.sourceHexRel,
+        summary: b.summary,
+        score,
+      },
     });
   }
 
   scored.sort((a, b) => {
-    if (b.score !== a.score) return b.score - a.score;
-    if (a.code_bytes !== b.code_bytes) return a.code_bytes - b.code_bytes;
-    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    if (b.match.score !== a.match.score) return b.match.score - a.match.score;
+    if (a.match.code_bytes !== b.match.code_bytes) return a.match.code_bytes - b.match.code_bytes;
+    return a.match.id < b.match.id ? -1 : a.match.id > b.match.id ? 1 : 0;
   });
+
+  // Fail closed: validate bundle seals on every candidate match before surfacing it.
+  const verifiedMatches: CatalogSearchMatch[] = [];
+  for (let i = 0; i < scored.length; i++) {
+    const item = scored[i] as ScoredCandidate;
+    const checked = validateBundleDir(join(dir, item.bundleDir));
+    if (!checked.ok) continue;
+    verifiedMatches.push(item.match);
+  }
 
   return {
     ok: true,
     total_scanned: all.length,
-    matched: scored.length,
-    matches: scored.slice(0, limit),
+    matched: verifiedMatches.length,
+    matches: verifiedMatches.slice(0, limit),
   };
+}
+
+/**
+ * The one routine source the verifier checks for this bundle, with the bytes it verified.
+ *
+ * The wasm resolver refuses a bundle that seals more than one `src/<arch>/*.hex`, and the
+ * native resolver does the same for `src/<arch>/*.hex`, so a copy is never taken from a
+ * file other than the one `verifyCatalogBundle` approved.
+ */
+function verifiedRoutineSource(bdir: string): { ok: true; relPath: string; text: string } | { ok: false; code: string; message: string } {
+  const wasm = resolveSealedWasmRoutinePaths(bdir);
+  if (wasm.ok) return { ok: true, relPath: wasm.codeHexRelPath, text: wasm.codeHexData.toString("utf8") };
+  if (wasm.notWasm === false) return { ok: false, code: wasm.code, message: wasm.message };
+  const native = resolveSealedRoutinePaths(bdir);
+  if (native.ok) return { ok: true, relPath: native.codeHexRelPath, text: native.codeHexData.toString("utf8") };
+  return { ok: false, code: native.code, message: native.message };
+}
+
+const COPY_WRITE_FLAGS: number =
+  constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW);
+
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+
+function isRefusedCopyTarget(fullPath: string): boolean {
+  try {
+    const st = lstatSync(fullPath);
+    return st.isSymbolicLink() || !st.isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Writes `text` to `dest` so that no other process can redirect the write.
+ *
+ * The bytes go to a freshly created (`O_CREAT|O_EXCL|O_NOFOLLOW`) file in the destination
+ * directory, whose descriptor is checked to be a regular file, and only then is it renamed
+ * over `dest`. No `lstat` guards a write in place: the commit is a rename, which never
+ * follows a link, so a symlink planted at `dest` is replaced rather than written through,
+ * and an existing symlink, directory, or other non-file is refused outright.
+ */
+function writeCopyAtomically(dest: string, text: string): { ok: true } | { ok: false; code: string; message: string } {
+  if (isRefusedCopyTarget(dest)) {
+    return { ok: false, code: "usage", message: `--out refuses symlink or non-file target: ${dest}` };
+  }
+  const parent = dirname(dest);
+  const tmpPath = join(parent, ".zero-show-" + String(process.pid) + "-" + randomBytes(6).toString("hex") + ".tmp");
+  let fd = -1;
+  try {
+    fd = openSync(tmpPath, COPY_WRITE_FLAGS, 0o644);
+    const opened = fstatSync(fd);
+    if (opened.isFile() === false) {
+      return { ok: false, code: "usage", message: `--out refuses non-file target: ${dest}` };
+    }
+    const buf: Buffer = Buffer.from(text, "utf8");
+    let offset = 0;
+    while (offset < buf.length) {
+      const n = writeSync(fd, buf, offset, buf.length - offset);
+      if (n <= 0) return { ok: false, code: "write-failed", message: "short write to " + tmpPath };
+      offset += n;
+    }
+    closeSync(fd);
+    fd = -1;
+    if (O_NOFOLLOW_FLAG === 0 && isRefusedCopyTarget(dest)) {
+      return { ok: false, code: "usage", message: `--out refuses symlink or non-file target: ${dest}` };
+    }
+    renameSync(tmpPath, dest);
+    return { ok: true };
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    return { ok: false, code: "write-failed", message: "cannot write " + dest + ": " + detail };
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // The descriptor is already unusable; the refusal below is the report.
+      }
+    }
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // The rename consumed the temporary file, or it was never created.
+    }
+  }
+}
+
+/** True when `candidate` is `root` or sits inside it, comparing resolved paths. */
+function isSameOrInside(candidate: string, root: string): boolean {
+  if (candidate === root) return true;
+  const prefix = root.endsWith(sep) ? root : root + sep;
+  return candidate.startsWith(prefix);
+}
+
+/** A catalog path segment: one plain name, never `.`, `..`, or anything holding a separator. */
+function isCatalogSegment(text: string): boolean {
+  if (text.length === 0 || text === "." || text === "..") return false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i] as string;
+    const ok =
+      (ch >= "a" && ch <= "z") ||
+      (ch >= "A" && ch <= "Z") ||
+      (ch >= "0" && ch <= "9") ||
+      ch === "_" ||
+      ch === "-" ||
+      ch === ".";
+    if (!ok) return false;
+  }
+  return true;
+}
+
+/**
+ * `--id` is a catalog identifier, not a path: it must be exactly `<domain>/<name>` where both
+ * segments are plain names, so a supplied `..` or separator can never walk out of the catalog.
+ */
+function isCatalogIdShape(text: string): boolean {
+  const slashIdx = text.indexOf("/");
+  if (slashIdx <= 0 || slashIdx !== text.lastIndexOf("/")) return false;
+  return isCatalogSegment(text.slice(0, slashIdx)) && isCatalogSegment(text.slice(slashIdx + 1));
+}
+
+function isCatalogVersionShape(text: string): boolean {
+  return isCatalogSegment(text);
+}
+
+export type CopyVerifiedBundleResult =
+  | { ok: true; relPath: string; text: string }
+  | { ok: false; code: string; message: string };
+
+/**
+ * Verifies a catalog bundle and copies the exact in-memory source buffer that passed
+ * verification to `outPath` without ever re-reading the bundle source file from disk.
+ *
+ * `afterVerify` is an optional hook used by tests to swap the on-disk bundle source
+ * between verification and writing and prove the writer still emits only verified bytes.
+ */
+export function copyVerifiedBundleSource(
+  bdir: string,
+  outPath: string,
+  afterVerify?: () => void,
+): CopyVerifiedBundleResult {
+  const verified = verifyCatalogBundleWithSource(bdir, false);
+  if (verified.report.ok === false || verified.source === null) {
+    return { ok: false, code: verified.report.code, message: verified.report.message };
+  }
+  if (afterVerify !== undefined) {
+    afterVerify();
+  }
+  const dest = resolve(outPath);
+  let bundleReal: string;
+  try {
+    bundleReal = realpathSync(bdir);
+  } catch (err) {
+    return { ok: false, code: "contract-violation", message: (err as Error).message };
+  }
+  let destReal: string | null = null;
+  try {
+    destReal = realpathSync(dest);
+  } catch {
+    // If `dest` does not exist yet, resolve its parent directory so a symlinked parent
+    // pointing inside `bundleReal` cannot bypass the self-overwrite refusal.
+    try {
+      destReal = join(realpathSync(dirname(dest)), basename(dest));
+    } catch {
+      destReal = null;
+    }
+  }
+  if (destReal !== null ? isSameOrInside(destReal, bundleReal) : isSameOrInside(dest, resolve(bdir))) {
+    return {
+      ok: false,
+      code: "usage",
+      message: `--out refuses to overwrite the catalog bundle it copies from: ${dest}`,
+    };
+  }
+  const written = writeCopyAtomically(dest, verified.source.text);
+  if (written.ok === false) {
+    return { ok: false, code: written.code, message: written.message };
+  }
+  return { ok: true, relPath: verified.source.relPath, text: verified.source.text };
 }
 
 export function showCatalogRoutine(
   idOrRef: string,
-  options?: { catalogDir?: string | null; target?: string | null; includeHex?: boolean },
+  options?: { catalogDir?: string | null; target?: string | null; includeHex?: boolean; outPath?: string | null },
 ): CatalogShowReport {
   const dir = resolveCatalogDir(options?.catalogDir);
   const trimmed = idOrRef.trim();
@@ -607,20 +820,37 @@ export function showCatalogRoutine(
   const atIdx = trimmed.indexOf("@");
   const wantId = atIdx >= 0 ? trimmed.slice(0, atIdx) : trimmed;
   const wantVersion = atIdx >= 0 ? trimmed.slice(atIdx + 1) : null;
+  if (!isCatalogIdShape(wantId) || (wantVersion !== null && !isCatalogVersionShape(wantVersion))) {
+    return { ok: false, code: "usage", message: `catalog show needs --id <domain/name[@version]>: ${trimmed}` };
+  }
   const targetFilter = options?.target !== undefined && options?.target !== null && options.target.length > 0 ? options.target : null;
 
-  const all = scanCatalogBundles(dir);
+  const all = scanCatalogBundles(dir, false);
   let found: IndexedBundle | null = null;
+  let firstInvalid: { code: string; message: string } | null = null;
   for (let i = 0; i < all.length; i++) {
     const b = all[i] as IndexedBundle;
     if (b.id !== wantId) continue;
     if (wantVersion !== null && b.version !== wantVersion) continue;
     if (targetFilter !== null && b.target !== targetFilter) continue;
+    const recheck = validateBundleDir(join(dir, b.bundleDir));
+    if (recheck.ok === false) {
+      if (wantVersion !== null) {
+        return { ok: false, code: recheck.code, message: recheck.message };
+      }
+      if (firstInvalid === null) {
+        firstInvalid = { code: recheck.code, message: recheck.message };
+      }
+      continue;
+    }
     found = b;
     break;
   }
 
   if (found === null) {
+    if (firstInvalid !== null) {
+      return { ok: false, code: firstInvalid.code, message: firstInvalid.message };
+    }
     // If a matching bundle directory exists on disk but failed seal validation, report the
     // validation refusal code rather than a generic not-found.
     const slashIdx = wantId.indexOf("/");
@@ -674,23 +904,30 @@ export function showCatalogRoutine(
     stack_bytes: found.stackBytes,
     stack_align: found.stackAlign,
   };
-  if (options?.includeHex === true) {
+  const wantOut = options?.outPath !== undefined && options?.outPath !== null && options.outPath.trim().length > 0;
+  if (wantOut) {
+    const bdir = join(dir, found.bundleDir);
+    const copied = copyVerifiedBundleSource(bdir, options!.outPath as string);
+    if (copied.ok === false) {
+      return { ok: false, code: copied.code, message: copied.message };
+    }
+    out.source_hex = `${found.bundleDir}/${copied.relPath}`;
+    if (options?.includeHex === true) {
+      out.hex = copied.text;
+    }
+    out.wrote = options!.outPath as string;
+  } else if (options?.includeHex === true) {
     const bdir = join(dir, found.bundleDir);
     const recheck = validateBundleDir(bdir);
     if (recheck.ok === false) {
       return { ok: false, code: recheck.code, message: recheck.message };
     }
-    let rootReal: string;
-    try {
-      rootReal = realpathSync(bdir);
-    } catch (err) {
-      return { ok: false, code: "contract-violation", message: (err as Error).message };
+    const source = verifiedRoutineSource(bdir);
+    if (source.ok === false) {
+      return { ok: false, code: source.code, message: source.message };
     }
-    const loadedHex = readContainedRegularFile(rootReal, join(dir, found.sourceHexRel));
-    if (loadedHex.ok === false) {
-      return { ok: false, code: "contract-violation", message: loadedHex.message };
-    }
-    out.hex = loadedHex.data.toString("utf8");
+    out.source_hex = `${found.bundleDir}/${source.relPath}`;
+    out.hex = source.text;
   }
   return out;
 }
