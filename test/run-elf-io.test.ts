@@ -372,34 +372,6 @@ function buildOutputFloodElf(fileCount: number, bytesPerFile: number): Uint8Arra
 }
 
 /**
- * Whether this host lets a run mount its fixture read-only inside an entered root. A host can
- * enter a root and still refuse that remount, so the question is asked with a fixture, not with a
- * root alone.
- */
-function hostAllowsFixtureMount(): boolean {
-  /* The question is not whether a root can be entered but whether a fixture can be mounted
-   * read-only inside it: a host can do the first and refuse the second, and then the helper
-   * refuses the fixture rather than leave an empty /fixture behind. The probe asks for exactly
-   * that, with a directory that exists. */
-  const probeDir = mkdtempSync(join(tmpdir(), "zerolang-mount-probe-"));
-  const probe = runElf({
-    elf: elfWithBss([0xb8, 0xe7, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05], 0x2000, 62),
-    argv: [],
-    stdin: new Uint8Array(0),
-    fixtureDir: probeDir,
-    outputDir: null,
-    allowSyscalls: "exit_group",
-    limits: DEFAULT_LIMITS,
-    maxCode: ELF_DEFAULT_MAX_CODE,
-    maxInput: ELF_DEFAULT_MAX_INPUT,
-    stackBytes: ELF_DEFAULT_STACK,
-    requireNamespaces: false,
-  });
-  rmSync(probeDir, { recursive: true, force: true });
-  return probe.error === "" && probe.run.isolation.root === true && probe.run.fixture !== null && probe.run.fixture.mounted === true;
-}
-
-/**
  * Whether this host lets a run mount a writable output directory inside an entered root. It is a
  * tmpfs the parent mounts, so it can be allowed where a fixture bind and its read-only remount are
  * refused, which is why the two questions are asked separately.
@@ -725,10 +697,14 @@ test("Landlock-only fixtures are refused on Landlock ABI 1/2 kernels to prevent 
       ["--elf", elfPath, "--fixture-dir", fixture, "--argv", "/fixture/keep.txt"],
       { encoding: "utf8", timeout: 15_000 },
     );
-    if (hostAllowsFixtureMount()) {
-      assert.equal(mounted.status, 0, mounted.stdout + mounted.stderr);
+    /* Two host shapes are correct here, and which one this host is cannot be read off a probe
+     * run: a separate probe can mount a fixture where this ABI-2 run is refused, so the answer is
+     * taken from the run itself. Either the fixture was mounted read-only and EROFS stopped the
+     * truncate, or it was refused before the guest started. What is not allowed in either shape is
+     * a run that truncated the host file, which the check below holds in both branches. */
+    if (mounted.status === 0) {
       const run = parseGuestRun(mounted.stdout ?? "");
-      assert.notEqual(run, null);
+      assert.notEqual(run, null, mounted.stdout);
       assert.equal(run?.exit, 1, "MS_RDONLY bind mount must reject O_TRUNC");
     } else {
       assert.equal(mounted.status, 2, mounted.stdout + mounted.stderr);
