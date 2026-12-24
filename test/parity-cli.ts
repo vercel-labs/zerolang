@@ -209,6 +209,10 @@ const STEPS: Step[] = [
   { args: () => ["catalog", "show", "--id", "core/fnv1a_64@0.0.0", "--no-compact"] },
   { args: () => ["verify-leaf", "--hex", LEAF, "--no-compact"] },
   { args: () => ["verify-leaf", "--hex", LEAF, "--compact", "--no-compact"] },
+  { args: () => ["fmt", "--file", "catalog/core/strlen@0.0.0/x86_64/code.hex", "--check", "--compact"] },
+  { args: () => ["offset", "propose", "--file", "test/fixtures/arm64/count-newlines.hex", "--target", "linux-aarch64", "--at", "0x0c", "--expected", "7f 28 00 71", "--new", "1f 20 03 d5 7f 28 00 71", "--compact"] },
+  { args: (dir) => ["audit", "--project", join(dir, "compact-proj"), "--compact"] },
+  { args: (dir) => ["revisions", "--project", join(dir, "compact-proj"), "--compact"] },
 ];
 
 type Transcript = { status: number; stdout: string; stderr: string; dir: string };

@@ -1334,6 +1334,14 @@ refused as `cov-empty-target`.
     `{ ok, code, range, executed: true, cases, passed }` on pass, and `{ ok, code, message, range, executed: true, failed }` (up to 10 failing cases) on failure. Combining `test --compact`
     with `--threads`, `--scripts`, `--coverage`, or `--coverage-dir` exits 2.
   - `receipt --compact` emits `{ ok, code, revision, receipt_digest, ranges, cases }`.
+  - `fmt --compact` emits `{ ok, code, file, changed, check }` on pass (`{ ok: false, code, message, file, ... }` on refusal);
+    `pack --compact` emits `{ ok, code, file, out, bytes, executable }`;
+    `catalog place --compact` emits `{ ok, revision, range, bundle, used_length, capacity }`;
+    `offset propose --compact` (or `--json` under compact mode) emits `{ ok, at, delta, relocated, proposed_hex, suggested_commands }`
+    (or `{ ok, delta, shifted, diff }` for WebAssembly);
+    `audit --compact` emits `{ ok, code, project, total_exceptions, max_exceptions, unsafe_bytes, total_code_bytes, problems }`
+    (up to 10 problems); `revisions`, `rollback`, and `project-abi` emit single-line JSON under `--compact`.
+    All of these validate output mode before reading or mutating files.
 - Output verbosity defaults and overrides (`ZERO_OUTPUT`, `--compact`, `--no-compact`):
   - Precedence (highest first): (1) explicit `--compact` or `--no-compact` (passing both exits 2);
     (2) `ZERO_OUTPUT=compact` or `ZERO_OUTPUT=full` (ASCII case-insensitive; any other non-empty

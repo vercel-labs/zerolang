@@ -105,9 +105,10 @@ $ echo $?
 
 ## Output verbosity
 
-Commands that support compact summaries (`verify-leaf`, `verify`, `run-leaf`, `run-elf`, `lint`,
-`lint-offsets`, `new`, `create`, `observe`, `edit`, `write`, `test`, `receipt`, `catalog search`,
-and `catalog show`) emit full JSON by default for interactive terminals, scripts, CI, and `zero mcp`.
+Commands that support compact summaries (`verify-leaf`, `verify`, `audit`, `run-leaf`, `run-elf`,
+`lint`, `lint-offsets`, `fmt`, `pack`, `offset propose`, `new`, `create`, `observe`, `edit`, `write`,
+`test`, `revisions`, `receipt`, `rollback`, `project-abi`, `catalog place`, `catalog search`, and
+`catalog show`) emit full JSON by default for interactive terminals, scripts, CI, and `zero mcp`.
 When `zero` detects a coding-agent environment, those commands default to single-line compact summary
 JSON with the same exit codes and verification semantics.
 
@@ -200,7 +201,7 @@ commands in the first position, not flags that a command takes after its name.
 | `--code` | `run-leaf`, `trace-leaf` |
 | `--code-hex` | `run-leaf`, `trace-leaf` |
 | `--code-va` | `verify-leaf` |
-| `--compact` | `verify`, `verify-leaf`, `run-leaf`, `run-elf`, `lint`, `lint-offsets`, `new`, `create`, `observe`, `edit`, `write`, `test`, `receipt`, `catalog search`, `catalog show` |
+| `--compact` | `verify`, `audit`, `verify-leaf`, `run-leaf`, `run-elf`, `lint`, `lint-offsets`, `fmt`, `pack`, `offset propose`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `project-abi`, `catalog place`, `catalog search`, `catalog show` |
 | `--contract` | `catalog validate`, `verify-leaf` |
 | `--counters` | `coverage` (experimental) |
 | `--coverage` | `test`, `fuzz` (experimental) |
@@ -248,7 +249,7 @@ commands in the first position, not flags that a command takes after its name.
 | `--memory-subregions` | `verify`, `verify-wasm-leaf` |
 | `--memory-subregions-file` | `verify`, `verify-wasm-leaf` |
 | `--new` | `edit`, `offset propose` |
-| `--no-compact` | `verify`, `verify-leaf`, `run-leaf`, `run-elf`, `lint`, `lint-offsets`, `new`, `create`, `observe`, `edit`, `write`, `test`, `receipt`, `catalog search`, `catalog show` |
+| `--no-compact` | `verify`, `audit`, `verify-leaf`, `run-leaf`, `run-elf`, `lint`, `lint-offsets`, `fmt`, `pack`, `offset propose`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `project-abi`, `catalog place`, `catalog search`, `catalog show` |
 | `--no-memory-events` | `trace` |
 | `--no-shrink` | `fuzz` |
 | `--no-simd` | `validate-wasm` |

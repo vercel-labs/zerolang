@@ -2158,6 +2158,10 @@ function parseFuzzHitsFile(path: string): Map<string, number> | null {
 }
 
 function auditCommand(args: readonly string[]): number {
+  const mode = resolveOutputMode(args);
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
   const projectArg = flagValue(args, "--project");
   const sourceArg = flagValue(args, "--source");
   const rangeArg = flagValue(args, "--range");
@@ -2192,6 +2196,21 @@ function auditCommand(args: readonly string[]): number {
     sourceRangeId: rangeArg,
     fuzzHitsById,
   });
+  if (mode.compact) {
+    process.stdout.write(
+      JSON.stringify({
+        ok: report.ok,
+        code: report.code,
+        project: report.project,
+        total_exceptions: report.total_exceptions,
+        max_exceptions: report.max_exceptions,
+        unsafe_bytes: report.unsafe_bytes,
+        total_code_bytes: report.total_code_bytes,
+        problems: report.problems.slice(0, 10),
+      }) + "\n",
+    );
+    return report.ok ? EXIT_OK : EXIT_REJECTED;
+  }
   process.stdout.write(JSON.stringify(report, null, 2) + "\n");
   return report.ok ? EXIT_OK : EXIT_REJECTED;
 }

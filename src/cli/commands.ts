@@ -3001,12 +3001,17 @@ function testCommand(args: Args): number {
 }
 
 function revisionsCommand(args: Args): number {
+  const revMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (revMode.ok === false) {
+    return usageError(revMode.detail);
+  }
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
     return loaded.status;
   }
   const project = loaded.project;
-  emit(JSON.stringify({ ok: true, project: project.dir, current: currentDigest(project.dir), revisions: listRevisions(project.dir) }, null, 2));
+  const payload = { ok: true, project: project.dir, current: currentDigest(project.dir), revisions: listRevisions(project.dir) };
+  emit(revMode.compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2));
   return EXIT_OK;
 }
 
@@ -3130,6 +3135,10 @@ function rangesFromRecords(records: readonly RangeRecord[]): RangeSpec[] {
 }
 
 function rollbackCommand(args: Args): number {
+  const rbMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (rbMode.ok === false) {
+    return usageError(rbMode.detail);
+  }
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
     return loaded.status;
@@ -3218,13 +3227,14 @@ function rollbackCommand(args: Args): number {
     restoreProjectFileText(project.dir, ["tests", "public.json"], previousTests);
     return refuse(result.code, result.message);
   }
-  emit(JSON.stringify({
+  const rbPayload = {
     ok: true,
     revision: result.digest,
     replaced: result.replaced,
     intent_restored: revision.intent !== null,
     tests_restored: revision.tests !== null,
-  }, null, 2));
+  };
+  emit(rbMode.compact ? JSON.stringify(rbPayload) : JSON.stringify(rbPayload, null, 2));
   return EXIT_OK;
 }
 
@@ -3239,6 +3249,10 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   const unknownFlag = unknownFlagMessage("catalog place", args);
   if (unknownFlag !== null) return usageError(unknownFlag);
   const parsed = parseArgs(args);
+  const placeMode = resolveOutputModeFromFlags(hasFlag(parsed, "compact"), hasFlag(parsed, "no-compact"));
+  if (placeMode.ok === false) {
+    return usageError(placeMode.detail);
+  }
   const projectArg = flagValue(parsed, "project");
   const bundleArg = flagValue(parsed, "bundle");
   const rangeId = flagValue(parsed, "range");
@@ -3336,6 +3350,17 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   if (published.ok === false) {
     restoreProjectText(project.dir, previousText);
     return refuse(published.code, published.message);
+  }
+  if (placeMode.compact) {
+    emit(JSON.stringify({
+      ok: true,
+      revision: published.digest,
+      range: range.range_id,
+      bundle: bundle.id + "@" + bundle.version,
+      used_length: bundle.bytes.length,
+      capacity: range.capacity,
+    }));
+    return EXIT_OK;
   }
   emit(JSON.stringify({
     ok: true,
@@ -3720,6 +3745,10 @@ export function writePackFile(
  * Never assembles, relocates, or synthesizes any instruction byte.
  */
 function packCommand(args: Args): number {
+  const packMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (packMode.ok === false) {
+    return usageError(packMode.detail);
+  }
   const file = flagValue(args, "file");
   const outPath = flagValue(args, "out");
   if (file === null || outPath === null) {
@@ -3738,18 +3767,30 @@ function packCommand(args: Args): number {
   }
   const packed = packHexWithGaps(input.text);
   if (packed.ok === false) {
-    emit(JSON.stringify({
+    const errObj = {
       ok: false,
       code: packed.error.code,
       message: packed.error.message,
       line: packed.error.line,
       file,
-    }, null, 2));
+    };
+    emit(packMode.compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
     return EXIT_REJECTED;
   }
   const written = writePackFile(outPath, packed.buffer, executable);
   if (written.ok === false) {
     return refuse(written.code, written.message);
+  }
+  if (packMode.compact) {
+    emit(JSON.stringify({
+      ok: true,
+      code: "packed",
+      file,
+      out: outPath,
+      bytes: packed.buffer.length,
+      executable,
+    }));
+    return EXIT_OK;
   }
   emit(JSON.stringify({
     ok: true,
@@ -3783,6 +3824,10 @@ function hostFeaturesCommand(wantsJson: boolean): number {
 }
 
 function projectAbiCommand(parsed: Args): number {
+  const abiMode = resolveOutputModeFromFlags(hasFlag(parsed, "compact"), hasFlag(parsed, "no-compact"));
+  if (abiMode.ok === false) {
+    return usageError(abiMode.detail);
+  }
   const dir = flagValue(parsed, "project") ?? (parsed.positionals.length > 0 ? (parsed.positionals[0] as string) : null);
   const nextAbi = flagValue(parsed, "abi");
   if (dir === null || nextAbi === null) {
@@ -3835,20 +3880,15 @@ function projectAbiCommand(parsed: Args): number {
     updated.memory_subregions = project.file.memory_subregions;
   }
   writeFileSync(projectPath(dir), JSON.stringify(updated, null, 2) + "\n", "utf8");
-  emit(
-    JSON.stringify(
-      {
-        ok: true,
-        code: "project-abi-updated",
-        project: dir,
-        target: project.file.target,
-        previous_abi: previousAbi,
-        abi: nextAbi,
-      },
-      null,
-      2,
-    ),
-  );
+  const abiPayload = {
+    ok: true,
+    code: "project-abi-updated",
+    project: dir,
+    target: project.file.target,
+    previous_abi: previousAbi,
+    abi: nextAbi,
+  };
+  emit(abiMode.compact ? JSON.stringify(abiPayload) : JSON.stringify(abiPayload, null, 2));
   return EXIT_OK;
 }
 
