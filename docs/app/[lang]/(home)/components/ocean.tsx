@@ -5,16 +5,17 @@ import still from "./ocean-wasm.webp";
 import s from "../home.module.css";
 
 export function Ocean() {
-  const ref = useRef<HTMLCanvasElement>(null);
+  const host = useRef<HTMLDivElement>(null);
   const toggle = useRef<() => void>(() => {});
   const [playing, setPlaying] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [drawn, setDrawn] = useState(false);
 
   useEffect(() => {
-    const canvas = ref.current;
+    // Client navigation can preserve the DOM while restarting this effect.
+    // Each worker needs a fresh canvas: control can only transfer once.
+    const canvas = document.createElement("canvas");
     if (
-      !canvas ||
+      !host.current ||
       !canvas.transferControlToOffscreen ||
       !("gpu" in navigator) ||
       !navigator.gpu
@@ -22,6 +23,9 @@ export function Ocean() {
       setFailed(true);
       return;
     }
+    setFailed(false);
+    canvas.style.opacity = "0";
+    host.current.append(canvas);
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
     const phone = matchMedia("(max-width: 639px)");
     const controller = new AbortController();
@@ -39,14 +43,14 @@ export function Ocean() {
       cancelAnimationFrame(frame);
       controller.abort();
       worker?.terminate();
+      canvas.remove();
     }
     function fail() {
       if (signal.aborted) return;
       stop();
-      setDrawn(false);
       setFailed(true);
     }
-    async function start(target: HTMLCanvasElement) {
+    async function start() {
       try {
         const [program, shader] = await Promise.all([
           fetch("/api/ocean/ocean.wasm", { signal }),
@@ -63,12 +67,12 @@ export function Ocean() {
           if (data === "failed") return fail();
           if (data === "drawn" && firstFrame && !paused) {
             firstFrame = false;
-            setDrawn(true);
+            canvas.style.opacity = "1";
           }
           busy = false;
           schedule();
         };
-        const offscreen = target.transferControlToOffscreen();
+        const offscreen = canvas.transferControlToOffscreen();
         worker.postMessage({ canvas: offscreen, wasm, shader: code }, [
           offscreen,
           wasm,
@@ -89,9 +93,9 @@ export function Ocean() {
       if (!worker) {
         // One more animation frame ensures the server-rendered still paints first.
         frame = requestAnimationFrame(() => {
-          if (!active() || !canvas) return;
+          if (!active()) return;
           busy = true;
-          void start(canvas);
+          void start();
         });
         return;
       }
@@ -126,7 +130,7 @@ export function Ocean() {
         paused = motion.matches;
         if (paused) {
           firstFrame = true;
-          setDrawn(false);
+          canvas.style.opacity = "0";
         }
         sync();
       },
@@ -149,11 +153,7 @@ export function Ocean() {
           fetchPriority="high"
           alt="Sunlight on the waves in the 10-second ocean-wasm loop"
         />
-        <canvas
-          ref={ref}
-          aria-hidden="true"
-          style={{ opacity: drawn ? 1 : 0 }}
-        />
+        <div ref={host} aria-hidden="true" />
       </div>
       <figcaption>
         <a href="https://github.com/vercel-labs/zerolang/tree/main/examples/ocean-wasm">
