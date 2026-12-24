@@ -92,6 +92,7 @@ import {
   type GuestIsolation,
   type GuestLimitsEcho,
   type GuestRun,
+  type MemoryEnforcementMode,
   type TraceStep,
 } from "./protocol.ts";
 import { sourceForOffset, type SourceContext } from "./source-json.ts";
@@ -238,6 +239,12 @@ export type Options = {
   targetArch: string;
   /** Optional ISA profile ID (`--profile`), or empty when using target default. */
   profileId: string;
+  /** Opt-in virtual address space ceiling decoupled from `--rss-bytes` via cgroup v2. */
+  maxVirtualBytes: number;
+  /** Opt-in weaker advisory RSS polling fallback when delegated cgroup v2 is unavailable. */
+  allowAdvisoryRss: boolean;
+  /** Optional delegated cgroup v2 parent directory override under `/sys/fs/cgroup`. */
+  cgroupRoot: string;
   /** Opt-in foreign-symbol execution context (`--elf --symbol`), or null for `.hex` runs. */
   foreign: ForeignRunLeafContext | null;
 };
@@ -309,6 +316,7 @@ type Output = {
   hwHitsTruncated: boolean;
   verified: boolean;
   wallUs: number;
+  memoryEnforcement?: MemoryEnforcementMode;
   elf_symbol?: ElfSymbolProvenance;
 };
 
@@ -496,6 +504,9 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     watchpoints: [],
     targetArch: "",
     profileId: "",
+    maxVirtualBytes: 0,
+    allowAdvisoryRss: false,
+    cgroupRoot: "",
     foreign: null,
   };
   let elfPath: string | null = null;
@@ -520,6 +531,10 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     }
     if (flag === "--allow-no-namespaces") {
       options.requireNamespaces = false;
+      continue;
+    }
+    if (flag === "--allow-advisory-rss") {
+      options.allowAdvisoryRss = true;
       continue;
     }
     const value: string | undefined = args[i + 1];
@@ -575,6 +590,14 @@ export function parseArgs(args: readonly string[]): OptionsReply {
       options.limits.cpuMs = Number(value);
     } else if (flag === "--rss-bytes") {
       options.limits.rssBytes = Number(value);
+    } else if (flag === "--max-virtual-bytes") {
+      const count: number | null = readCount(value);
+      if (count === null || count < 1) {
+        return { options: null, error: "usage", detail: "--max-virtual-bytes must be a positive integer" };
+      }
+      options.maxVirtualBytes = count;
+    } else if (flag === "--cgroup-root") {
+      options.cgroupRoot = value;
     } else if (flag === "--stdout-cap") {
       options.limits.stdoutCap = Number(value);
     } else if (flag === "--max-steps") {
@@ -740,6 +763,9 @@ function emit(
      * Node run and a shipped-binary run print identical bytes by default. */
     wallUs: timings ? run.wallUs : 0,
   };
+  if (run.memoryEnforcement !== undefined) {
+    out.memoryEnforcement = run.memoryEnforcement;
+  }
   if (elfSymbol !== null) {
     out.elf_symbol = elfSymbol;
   }
@@ -763,6 +789,9 @@ function runLeaf(args: readonly string[], trace: boolean): number {
     watchpoints: options.watchpoints,
     targetArch: options.targetArch === "" ? undefined : options.targetArch,
     profileId: options.profileId === "" ? undefined : options.profileId,
+    maxVirtualBytes: options.maxVirtualBytes > 0 ? options.maxVirtualBytes : undefined,
+    allowAdvisoryRss: options.allowAdvisoryRss ? true : undefined,
+    cgroupRoot: options.cgroupRoot !== "" ? options.cgroupRoot : undefined,
     foreign: options.foreign ?? undefined,
   });
   if (reply.error === "unverified") {
@@ -856,6 +885,7 @@ type ElfOutput = {
   hwHitsTruncated: boolean;
   verified: boolean;
   wallUs: number;
+  memoryEnforcement?: MemoryEnforcementMode;
   source: SourceContext | null;
 };
 
@@ -902,6 +932,12 @@ export type ElfOptions = {
   watchpoints: Watchpoint[];
   /** Opt-in ELF admission mode (`strict` default, or `static-pie`). */
   elfMode: ElfMode;
+  /** Opt-in virtual address space ceiling decoupled from `--rss-bytes` via cgroup v2. */
+  maxVirtualBytes: number;
+  /** Opt-in weaker advisory RSS polling fallback when delegated cgroup v2 is unavailable. */
+  allowAdvisoryRss: boolean;
+  /** Optional delegated cgroup v2 parent directory override under `/sys/fs/cgroup`. */
+  cgroupRoot: string;
 };
 
 export type ElfOptionsReply = {
@@ -936,6 +972,9 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     breakOffsets: [],
     watchpoints: [],
     elfMode: "strict",
+    maxVirtualBytes: 0,
+    allowAdvisoryRss: false,
+    cgroupRoot: "",
   };
   let elfPath: string | null = null;
   let stdinPath: string | null = null;
@@ -953,6 +992,10 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     }
     if (flag === "--allow-no-namespaces") {
       options.requireNamespaces = false;
+      continue;
+    }
+    if (flag === "--allow-advisory-rss") {
+      options.allowAdvisoryRss = true;
       continue;
     }
     const value: string | undefined = args[i + 1];
@@ -998,6 +1041,14 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
       options.limits.cpuMs = Number(value);
     } else if (flag === "--rss-bytes") {
       options.limits.rssBytes = Number(value);
+    } else if (flag === "--max-virtual-bytes") {
+      const count: number | null = readCount(value);
+      if (count === null || count < 1) {
+        return { options: null, error: "usage", detail: "--max-virtual-bytes must be a positive integer" };
+      }
+      options.maxVirtualBytes = count;
+    } else if (flag === "--cgroup-root") {
+      options.cgroupRoot = value;
     } else if (flag === "--stdout-cap") {
       options.limits.stdoutCap = Number(value);
     } else if (flag === "--break-offset" || flag === "--watch-addr") {
@@ -1126,6 +1177,9 @@ function runElfCommand(args: readonly string[]): number {
   const reply = runElf({
     elf: options.elf as Uint8Array,
     elfMode: options.elfMode === "static-pie" ? "static-pie" : undefined,
+    maxVirtualBytes: options.maxVirtualBytes > 0 ? options.maxVirtualBytes : undefined,
+    allowAdvisoryRss: options.allowAdvisoryRss ? true : undefined,
+    cgroupRoot: options.cgroupRoot !== "" ? options.cgroupRoot : undefined,
     argv: options.argv,
     stdin: options.stdin,
     fixtureDir: options.fixtureDir,
@@ -1232,6 +1286,9 @@ function runElfCommand(args: readonly string[]): number {
     wallUs: options.timings ? run.wallUs : 0,
     source,
   };
+  if (run.memoryEnforcement !== undefined) {
+    out.memoryEnforcement = run.memoryEnforcement;
+  }
   process.stdout.write(JSON.stringify(out) + "\n");
   return run.ok ? EXIT_OK : EXIT_FAIL;
 }
@@ -1700,6 +1757,10 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
       options.fuzzArgv = true;
       continue;
     }
+    if (flag === "--allow-advisory-rss") {
+      options.allowAdvisoryRss = true;
+      continue;
+    }
     if (flag === "--allow-no-namespaces") {
       options.requireNamespaces = false;
       continue;
@@ -1784,6 +1845,14 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
       options.limits.cpuMs = Number(value);
     } else if (flag === "--rss-bytes") {
       options.limits.rssBytes = Number(value);
+    } else if (flag === "--max-virtual-bytes") {
+      const count: number | null = readCount(value);
+      if (count === null || count < 1) {
+        return fuzzUsage("--max-virtual-bytes must be a positive integer");
+      }
+      options.maxVirtualBytes = count;
+    } else if (flag === "--cgroup-root") {
+      options.cgroupRoot = value;
     } else if (flag === "--stdout-cap") {
       options.limits.stdoutCap = Number(value);
     } else {

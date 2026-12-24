@@ -27,7 +27,10 @@ export type GuestOutcome =
   | "timeout"
   | "cpu-limit"
   | "step-limit"
+  | "rss-limit"
   | "setup";
+
+export type MemoryEnforcementMode = "rlimit-as" | "cgroup-v2" | "advisory-poll";
 
 export type GuestFault = {
   signal: number;
@@ -226,6 +229,8 @@ export type GuestRun = {
   trace: TraceStep[];
   /** Present when the helper ran with `--coverage` on a leaf (`--code`). */
   coverage?: GuestCoverage;
+  /** Present when `--max-virtual-bytes` was explicitly requested. */
+  memoryEnforcement?: MemoryEnforcementMode;
   /** Microseconds of wall clock, measured by the helper. */
   wallUs: number;
 };
@@ -249,6 +254,7 @@ export const OUTCOMES: readonly GuestOutcome[] = [
   "timeout",
   "cpu-limit",
   "step-limit",
+  "rss-limit",
   "setup",
 ];
 
@@ -319,6 +325,14 @@ export function parseGuestRun(text: string): GuestRun | null {
     if (!Array.isArray(raw.calls) || raw.calls.some((item: unknown) => typeof item !== "string")) return null;
   }
   if (raw.output === undefined) raw.output = null;
+  if (
+    raw.memoryEnforcement !== undefined &&
+    raw.memoryEnforcement !== "rlimit-as" &&
+    raw.memoryEnforcement !== "cgroup-v2" &&
+    raw.memoryEnforcement !== "advisory-poll"
+  ) {
+    return null;
+  }
   if (raw.coverage !== undefined) {
     const cov = raw.coverage;
     if (

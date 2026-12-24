@@ -198,6 +198,9 @@ nothing runs. `--project` and `--unverified` together are a usage error.
 | `--fixture-dir <dir>` | none | The one directory the guest may read, read-only. `fixture.path` in the report names the path to open |
 | `--output-dir <dir>` | none | Optional directory mounted read-write at `/output` for guest output files |
 | `--elf-mode <mode>` | `strict` | ELF admission mode: `strict` (zero-relocation static images) or `static-pie` (admits `ET_DYN` with `PT_DYNAMIC` and zero `DT_NEEDED`, still refusing `PT_INTERP`) |
+| `--max-virtual-bytes <bytes>` | omitted | Decouples `RLIMIT_AS` from `--rss-bytes` using a kernel-enforced transient cgroup v2 leaf (`memory.max`, `memory.swap.max = 0`, `memory.oom.group = 1`) attached before the child maps any guest page, refusing with `memory-boundary-unavailable` if delegated cgroup v2 memory control is unavailable |
+| `--allow-advisory-rss` | off | Opt-in weaker fallback that polls `/proc/<pid>/statm` when `--max-virtual-bytes` is requested on a host without delegated cgroup v2, reporting `memoryEnforcement: "advisory-poll"` |
+| `--cgroup-root <dir>` | auto | Verified delegated cgroup v2 parent directory under `/sys/fs/cgroup` for transient guest memory cgroups |
 | `--allow-syscalls <list>` | `elf-static` | A profile (`elf-static`, `runtime-libc`, `leaf`) or a list of syscall names. Both named profiles and custom lists enforce mandatory BPF guards banning `PROT_EXEC` on `mmap`/`mprotect`, restricting `prctl` to read-only/name options, and returning `ENOSYS` for `clone3`. Under `runtime-libc`, `SIGALRM` and `SIGPIPE` are delivered to the guest while fatal signals always terminate as faults |
 | `--max-code <n>` | <Num>16777216</Num> | The largest image the helper reads |
 | `--max-input <n>` | <Num>1048576</Num> | The largest input the helper reads |

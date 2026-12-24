@@ -48,6 +48,9 @@ bytes, the guest executes the image as written, and the line map only reads the 
 | `--show <n>` | <Num>64</Num> | Bytes of a crashing input the report prints |
 | `--no-shrink` | off | Report the input as found, without shrinking it |
 | `--elf-mode <mode>` | `strict` | ELF admission mode (`strict` or `static-pie`), forwarded to `run-elf` |
+| `--max-virtual-bytes <bytes>` | omitted | Virtual address-space ceiling decoupled from `--rss-bytes` via cgroup v2, forwarded to `run-elf` |
+| `--allow-advisory-rss` | off | Opt-in weaker `/proc/<pid>/statm` fallback when delegated cgroup v2 is unavailable |
+| `--cgroup-root <dir>` | auto | Verified delegated cgroup v2 parent directory under `/sys/fs/cgroup` |
 | `--allow-syscalls <list>` | `elf-static` | The declared syscall set (`elf-static`, `runtime-libc`, or a list), as `run-elf` reads it |
 | `--fixture-dir <dir>` | none | A directory mounted read-only at `/fixture` |
 | `--timeout-ms <n>` | <Num>1000</Num> | Wall-clock limit for one case (`5000` for `--wasm`) |

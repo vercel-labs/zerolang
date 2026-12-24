@@ -254,6 +254,12 @@ export type GuestRequest = {
   targetArch?: string;
   /** Optional ISA profile ID used to verify the leaf (defaults to the target's leaf profile). */
   profileId?: string;
+  /** Opt-in virtual address space ceiling decoupled from `--rss-bytes` via cgroup v2. */
+  maxVirtualBytes?: number;
+  /** Opt-in weaker advisory RSS polling fallback when delegated cgroup v2 is unavailable. */
+  allowAdvisoryRss?: boolean;
+  /** Optional delegated cgroup v2 parent directory override under `/sys/fs/cgroup`. */
+  cgroupRoot?: string;
   /** Opt-in foreign-symbol execution context (undefined for default `.hex` leaves). */
   foreign?: ForeignRunLeafContext;
   /** Internal staged RODATA temp files for `guestArguments` (populated by `runGuest`). */
@@ -603,6 +609,15 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
       args.push("--regs");
       args.push(pairs.join(","));
     }
+  }
+  if (req.maxVirtualBytes !== undefined && req.maxVirtualBytes > 0) {
+    args.push("--max-virtual-bytes", String(Math.floor(req.maxVirtualBytes)));
+  }
+  if (req.allowAdvisoryRss === true) {
+    args.push("--allow-advisory-rss");
+  }
+  if (req.cgroupRoot !== undefined && req.cgroupRoot.length > 0) {
+    args.push("--cgroup-root", req.cgroupRoot);
   }
   if (req.foreign !== undefined) {
     const f = req.foreign;
@@ -1058,6 +1073,12 @@ export type ElfRequest = {
   elf: Uint8Array;
   /** Opt-in ELF admission mode (`"strict"` default, or `"static-pie"`). */
   elfMode?: ElfMode;
+  /** Opt-in virtual address space ceiling decoupled from `--rss-bytes` via cgroup v2. */
+  maxVirtualBytes?: number;
+  /** Opt-in weaker advisory RSS polling fallback when delegated cgroup v2 is unavailable. */
+  allowAdvisoryRss?: boolean;
+  /** Optional delegated cgroup v2 parent directory override under `/sys/fs/cgroup`. */
+  cgroupRoot?: string;
   /** Arguments after argv[0], which is always `image`. */
   argv: readonly string[];
   stdin: Uint8Array;
@@ -1164,6 +1185,15 @@ export function elfArguments(req: ElfRequest, elfPath: string, stdinPath: string
   ];
   if (req.elfMode === "static-pie") {
     args.push("--elf-mode", "static-pie");
+  }
+  if (req.maxVirtualBytes !== undefined && req.maxVirtualBytes > 0) {
+    args.push("--max-virtual-bytes", String(Math.floor(req.maxVirtualBytes)));
+  }
+  if (req.allowAdvisoryRss === true) {
+    args.push("--allow-advisory-rss");
+  }
+  if (req.cgroupRoot !== undefined && req.cgroupRoot.length > 0) {
+    args.push("--cgroup-root", req.cgroupRoot);
   }
   if (req.requireIsa !== undefined) {
     args.push("--require-isa", req.requireIsa);
