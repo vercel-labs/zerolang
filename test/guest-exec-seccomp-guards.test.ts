@@ -328,6 +328,71 @@ test("mandatory seccomp BPF guards: mprotect/mmap PROT_EXEC and prctl(PR_SET_MM)
     const jClone3 = JSON.parse(rClone3.stdout);
     assert.equal(jClone3.outcome, "exited");
     assert.equal(jClone3.exit, 38); // ENOSYS!
+
+    // G. Security regression 1: custom `--allow-syscalls clone3,exit_group` MUST be refused so
+    //    untraced child processes cannot be spawned and outlive the supervisor.
+    const rClone3Allow = runCli(["run-elf", "--allow-no-namespaces", "--unverified", "--elf", clone3Path, "--allow-syscalls", "clone3,exit_group"]);
+    assert.equal(rClone3Allow.status, 1);
+    assert.equal(JSON.parse(rClone3Allow.stderr).error, "unknown-syscall");
+
+    // H. Security regression 2: `tgkill` targeting any other PID (such as the host test runner's
+    //    own `process.pid` under `--allow-no-namespaces`) MUST trap with `seccomp` under BOTH
+    //    `runtime-libc` and custom `--allow-syscalls tgkill,exit_group`, while self-signaling
+    //    `tgkill(getpid(), getpid(), 0)` succeeds!
+    const otherPid = process.pid;
+    const tgkillOther = [
+      0xbf, otherPid & 0xff, (otherPid >>> 8) & 0xff, (otherPid >>> 16) & 0xff, (otherPid >>> 24) & 0xff, // mov edi, otherPid
+      0x89, 0xfe,                   // mov esi, edi
+      0x31, 0xd2,                   // xor edx, edx (sig = 0)
+      0xb8, 234, 0x00, 0x00, 0x00,  // mov eax, 234 (SYS_tgkill)
+      0x0f, 0x05,
+      ...EXIT0_X64,
+    ];
+    const tgkillOtherPath = join(dir, "tgkill-other.elf");
+    writeFileSync(tgkillOtherPath, buildCraftedX64Elf({ eType: 3, baseVa: 0, codeBytes: tgkillOther }));
+    for (const syscalls of ["runtime-libc", "tgkill,exit_group"]) {
+      const rOther = runCli(["run-elf", "--allow-no-namespaces", "--unverified", "--elf", tgkillOtherPath, "--allow-syscalls", syscalls]);
+      assert.equal(rOther.status, 1, `tgkill(otherPid) under ${syscalls} must fail`);
+      assert.equal(JSON.parse(rOther.stdout).outcome, "seccomp", `tgkill(otherPid) under ${syscalls} must trap with seccomp`);
+    }
+
+    // High 32-bit bypass on tgkill (`tgkill((1ULL << 32) | getpid(), getpid(), 0)`) MUST trap too!
+    const tgkillHi = [
+      0xb8, 39, 0x00, 0x00, 0x00,                     // mov eax, 39 (SYS_getpid)
+      0x0f, 0x05,                                     // syscall -> rax = self_pid
+      0x48, 0x89, 0xc6,                               // mov rsi, rax (tid = self_pid)
+      0x48, 0xb9, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // movabs rcx, 1<<32
+      0x48, 0x09, 0xc8,                               // or rax, rcx
+      0x48, 0x89, 0xc7,                               // mov rdi, rax (tgid = (1<<32) | self_pid)
+      0x31, 0xd2,                                     // xor edx, edx
+      0xb8, 234, 0x00, 0x00, 0x00,                    // mov eax, 234 (SYS_tgkill)
+      0x0f, 0x05,
+      ...EXIT0_X64,
+    ];
+    const tgkillHiPath = join(dir, "tgkill-hi.elf");
+    writeFileSync(tgkillHiPath, buildCraftedX64Elf({ eType: 3, baseVa: 0, codeBytes: tgkillHi }));
+    const rTgHi = runCli(["run-elf", "--allow-no-namespaces", "--unverified", "--elf", tgkillHiPath, "--allow-syscalls", "getpid,tgkill,exit_group"]);
+    assert.equal(rTgHi.status, 1);
+    assert.equal(JSON.parse(rTgHi.stdout).outcome, "seccomp");
+
+    // Self-signaling `tgkill(getpid(), getpid(), 0)` MUST succeed under both runtime-libc and custom lists!
+    const tgkillSelf = [
+      0xb8, 39, 0x00, 0x00, 0x00,  // mov eax, 39 (SYS_getpid)
+      0x0f, 0x05,                  // syscall -> rax = self_pid
+      0x48, 0x89, 0xc7,            // mov rdi, rax
+      0x48, 0x89, 0xc6,            // mov rsi, rax
+      0x31, 0xd2,                  // xor edx, edx
+      0xb8, 234, 0x00, 0x00, 0x00, // mov eax, 234 (SYS_tgkill)
+      0x0f, 0x05,
+      ...EXIT0_X64,
+    ];
+    const tgkillSelfPath = join(dir, "tgkill-self.elf");
+    writeFileSync(tgkillSelfPath, buildCraftedX64Elf({ eType: 3, baseVa: 0, codeBytes: tgkillSelf }));
+    for (const syscalls of ["runtime-libc", "getpid,tgkill,exit_group"]) {
+      const rSelf = runCli(["run-elf", "--allow-no-namespaces", "--unverified", "--elf", tgkillSelfPath, "--allow-syscalls", syscalls]);
+      assert.equal(rSelf.status, 0, rSelf.stderr || rSelf.stdout);
+      assert.equal(JSON.parse(rSelf.stdout).outcome, "exited");
+    }
   });
 });
 

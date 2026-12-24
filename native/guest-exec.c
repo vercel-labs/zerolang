@@ -344,9 +344,6 @@ static const syscall_name SYSCALL_NAMES[] = {
 #ifdef SYS_ppoll
     {"ppoll", SYS_ppoll},
 #endif
-#ifdef SYS_clone3
-    {"clone3", SYS_clone3},
-#endif
     {"getpid", SYS_getpid},
     {"gettid", SYS_gettid},
     {"getuid", SYS_getuid},
@@ -597,15 +594,16 @@ static uint8_t bpf_jmp_off(size_t target, size_t cur) {
 /* Turn a declared set into one filter:
  *   1. Architecture check (mismatch -> SECCOMP_RET_TRAP).
  *   2. Plain declared syscalls -> SECCOMP_RET_ALLOW.
- *   3. Mandatory `clone3` -> SECCOMP_RET_ERRNO | ENOSYS (unless explicitly declared).
+ *   3. Mandatory `clone3` -> SECCOMP_RET_ERRNO | ENOSYS (unconditional, never admitted).
  *   4. Landlock-only path-metadata `EACCES` fallback when `g_is_runtime_profile != 0`.
  *   5. Mandatory argument guards applied to BOTH named profiles AND custom `--allow-syscalls`:
  *      - `mmap` / `mprotect`: trap whenever `(prot & PROT_EXEC) != 0`
  *      - `prctl`: check both 32-bit halves of `args[0]` (`hi == 0` and `lo` in explicit allowlist)
+ *      - `tgkill`: check both 32-bit halves of `args[0]` (`tgid`) and `args[1]` (`tid`) equal `self_pid`
  *      - `openat` / `open`: reject `O_PATH` (Landlock-only) and `O_CREAT`/`__O_TMPFILE` (no tmpfs)
  *   6. Default -> SECCOMP_RET_TRAP.
  */
-static void build_filter(int allow_path_meta, int allow_create) {
+static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pid) {
   int plain[MAX_DECLARED];
   int eacces_meta[MAX_DECLARED];
   int m = 0;
@@ -615,7 +613,7 @@ static void build_filter(int allow_path_meta, int allow_create) {
   int guard_mmap = 0;
   int guard_mprotect = 0;
   int guard_prctl = 0;
-  int clone3_declared = 0;
+  int guard_tgkill = 0;
   uint32_t open_reject_mask = 0;
   if (!allow_path_meta) open_reject_mask |= (uint32_t)O_PATH;
   if (!allow_create) {
@@ -627,7 +625,8 @@ static void build_filter(int allow_path_meta, int allow_create) {
   for (int i = 0; i < g_declared_count; i++) {
     int nr = g_declared[i];
 #ifdef SYS_clone3
-    if (nr == SYS_clone3) clone3_declared = 1;
+    /* Never allow clone3 to create untraced processes; always handled below as ENOSYS. */
+    if (nr == SYS_clone3) continue;
 #endif
     if (!allow_path_meta && is_path_metadata_syscall(nr)) {
       if (g_is_runtime_profile) eacces_meta[me++] = nr;
@@ -648,6 +647,12 @@ static void build_filter(int allow_path_meta, int allow_create) {
       continue;
     }
 #endif
+#ifdef SYS_tgkill
+    if (nr == SYS_tgkill) {
+      guard_tgkill = 1;
+      continue;
+    }
+#endif
     if (open_reject_mask != 0) {
       if (nr == SYS_openat) {
         guard_openat = 1;
@@ -663,7 +668,7 @@ static void build_filter(int allow_path_meta, int allow_create) {
     plain[m++] = nr;
   }
 #ifdef SYS_clone3
-  int emit_clone3_enosys = !clone3_declared;
+  int emit_clone3_enosys = 1;
 #else
   int emit_clone3_enosys = 0;
 #endif
@@ -676,8 +681,10 @@ static void build_filter(int allow_path_meta, int allow_create) {
   if (guard_open) body += 3;
   if (guard_mmap) body += 3;
   if (guard_mprotect) body += 3;
-  /* prctl guard: JEQ nr (1) + LD hi (1) + JNE 0->trap (1) + LD lo (1) + ALLOWED_PRCTL_COUNT JEQs + JMP trap (1) */
+  /* prctl guard: JEQ nr (1) + LD hi (1) + JEQ 0 (1) + LD lo (1) + ALLOWED_PRCTL_COUNT JEQs + JA trap (1) */
   if (guard_prctl) body += 4 + ALLOWED_PRCTL_COUNT + 1;
+  /* tgkill guard: JEQ nr (1) + args[0] hi/lo (4) + args[1] hi/lo (4) = 9 insns */
+  if (guard_tgkill) body += 9;
 
   size_t idx_trap = body;
   size_t idx_allow = body + 1;
@@ -764,6 +771,31 @@ static void build_filter(int allow_path_meta, int allow_create) {
     g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JA, ja_trap, 0, 0);
   }
 #endif
+#ifdef SYS_tgkill
+  if (guard_tgkill) {
+    /* Restrict tgkill(tgid, tid, sig) strictly to the guest's own single-thread PID/TID so
+     * an untrusted ELF under --allow-no-namespaces can never signal the supervisor or any
+     * other same-UID host process. Checks both 32-bit halves of args[0] and args[1]. */
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_tgkill, 0, 8);
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4);
+    uint8_t jf_t0 = bpf_jmp_off(idx_trap, k);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, jf_t0);
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
+    uint8_t jf_t1 = bpf_jmp_off(idx_trap, k);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, self_pid, 0, jf_t1);
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]) + 4);
+    uint8_t jf_t2 = bpf_jmp_off(idx_trap, k);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, jf_t2);
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]));
+    uint8_t jt_ok = bpf_jmp_off(idx_allow, k);
+    uint8_t jf_t3 = bpf_jmp_off(idx_trap, k);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, self_pid, jt_ok, jf_t3);
+  }
+#endif
   if (k != idx_trap) _exit(120);
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
@@ -789,7 +821,7 @@ static int declare_leaf_case_syscalls(const char *spec, char *bad, size_t bad_si
   for (char *token = strtok_r(copy, ", \t", &save); token != NULL; token = strtok_r(NULL, ", \t", &save)) {
     if (add_declared(token, bad, bad_size) != 0) return -1;
   }
-  build_filter(1, 1);
+  build_filter(1, 1, 0);
   return 0;
 }
 
@@ -800,20 +832,20 @@ static int declare_syscalls(const char *spec, char *bad, size_t bad_size) {
   if (strcmp(spec, "leaf") == 0 || strcmp(spec, "leaf-v1") == 0) {
     for (size_t i = 0; i < LEAF_SYSCALL_COUNT; i++)
       if (add_declared(LEAF_SYSCALLS[i], bad, bad_size) != 0) return -1;
-    build_filter(1, 1);
+    build_filter(1, 1, 0);
     return 0;
   }
   if (strcmp(spec, "elf-static") == 0) {
     for (size_t i = 0; i < ELF_SYSCALL_COUNT; i++)
       if (add_declared(ELF_SYSCALLS[i], bad, bad_size) != 0) return -1;
-    build_filter(1, 1);
+    build_filter(1, 1, 0);
     return 0;
   }
   if (strcmp(spec, "runtime-libc") == 0) {
     g_is_runtime_profile = 1;
     for (size_t i = 0; i < RUNTIME_LIBC_SYSCALL_COUNT; i++)
       if (add_declared(RUNTIME_LIBC_SYSCALLS[i], bad, bad_size) != 0) return -1;
-    build_filter(1, 1);
+    build_filter(1, 1, 0);
     return 0;
   }
   char copy[1024];
@@ -830,7 +862,7 @@ static int declare_syscalls(const char *spec, char *bad, size_t bad_size) {
     snprintf(bad, bad_size, "the declared list is empty");
     return -1;
   }
-  build_filter(1, 1);
+  build_filter(1, 1, 0);
   return 0;
 }
 
@@ -2350,12 +2382,11 @@ static void child_run(const guest_plan *plan) {
    * file access where it does not. With neither, the guest would run with the host's file
    * system in reach, which is a setup error and not a weaker run: the guest never starts. */
   if (!root_ok && !fs_ok) _exit(CHILD_NO_ISOLATION);
-  /* When Landlock is the only filesystem boundary, tighten seccomp to block path-based
-   * metadata syscalls and O_PATH opens that Landlock does not restrict. When chroot runs on
-   * a host-backed root without tmpfs or Landlock, also block filesystem entry creation. */
+  /* Rebuild seccomp in the child with the child's own PID so `tgkill` is pinned strictly
+   * to the child's single-thread `(tgid, tid)`, and Landlock-only / non-tmpfs guards apply. */
   int allow_path_meta = root_ok ? 1 : 0;
   int allow_create = (root_ok && !fs_ok && !plan->root_tmpfs) ? 0 : 1;
-  if (!allow_path_meta || !allow_create) build_filter(allow_path_meta, allow_create);
+  build_filter(allow_path_meta, allow_create, (uint32_t)getpid());
 
   /* The shared page carries addresses and the isolation result. Unmap it from the child
    * before stopping for the tracer so the guest has no mapping to remap or modify. */
@@ -2746,6 +2777,9 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
     if (wait_stop(pid, &st->status, deadline, &pl, &st->timed_out, single_step) != 1) return;
     if (WIFEXITED(st->status) || WIFSIGNALED(st->status)) {
       st->reaped = 1;
+      /* Always tear down the guest's entire process group on exit so no background child
+       * process can ever outlive the supervisor. */
+      kill(-pid, SIGKILL);
       /* A death that never became a stop: the kernel killed the guest outright. Which
        * signal did it names the outcome, and it is the kernel's word, not the guest's. */
       if (WIFSIGNALED(st->status)) {
@@ -4894,6 +4928,7 @@ int main(int argc, char **argv) {
   run_guest(pid, deadline, max_steps, code, code_len, trace || coverage, elf_path != NULL, &st);
   st.wall_us = now_us() - start;
   if (!st.reaped) kill_and_reap(pid, &st);
+  kill(-pid, SIGKILL);
   drain(out_pipe[0], &st.out);
   drain(err_pipe[0], &st.err);
   if (case_out[0] >= 0) {
