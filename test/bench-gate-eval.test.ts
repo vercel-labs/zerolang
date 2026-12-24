@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -12,8 +12,13 @@ import {
   materializeArmAssets,
   stripMarkdownSection,
 } from "../bench/gate-eval/ablation.ts";
+import { prepareTaskWorkspace, type GateTask } from "../bench/gate-eval/oracles.ts";
 import { computeApiCost, DEFAULT_MODEL_PRICING } from "../bench/gate-eval/pricing.ts";
-import { isGateCapExceeded, parseSessionMetrics } from "../bench/gate-eval/runner.ts";
+import {
+  gatewayExitCode,
+  isGateCapExceeded,
+  parseSessionMetrics,
+} from "../bench/gate-eval/runner.ts";
 import {
   compareGateArms,
   formatCostMultiplier,
@@ -133,6 +138,7 @@ test("session usage parser and sink analyzer attribute whole-file reads, skill r
     steps: 4,
     tool_calls: [
       { name: "read_file", arguments: { path: "/tmp/skill/SKILL.md" }, result: { bytes: 3200, text: "# zerolang" } },
+      { name: "read_file", arguments: { path: "/tmp/index-stock.txt" }, result: { bytes: 4100, text: "# index" } },
       { name: "read_file", arguments: { path: "./wc.hex" }, result: { bytes: 28000, text: "0000: 7f 45" } },
       {
         name: "shell",
@@ -164,6 +170,8 @@ test("session usage parser and sink analyzer attribute whole-file reads, skill r
   assert.equal(parsed.sinks.wholeFileReadBytes, 28000);
   assert.equal(parsed.sinks.skillReadCalls, 1);
   assert.equal(parsed.sinks.skillReadBytes, 3200);
+  assert.equal(parsed.sinks.indexReadCalls, 1);
+  assert.equal(parsed.sinks.indexReadBytes, 4100);
   assert.equal(parsed.sinks.errorOutputCalls, 1);
   assert.equal(parsed.sinks.retryCalls, 1);
   assert.equal(parsed.sinks.searchSliceCalls, 1);
@@ -172,12 +180,112 @@ test("session usage parser and sink analyzer attribute whole-file reads, skill r
   const sinks = analyzeToolCallSinks([]);
   assert.equal(sinks.totalToolCalls, 0);
 
-  assert.equal(parseSessionMetrics(1, payload).valid, false);
+  // Nonzero session exit marks valid=false so it cannot pass, but preserves billed usage and sinks.
+  const failedParsed = parseSessionMetrics(1, payload);
+  assert.equal(failedParsed.valid, false);
+  assert.equal(failedParsed.inputTokens, 42000);
+  assert.equal(failedParsed.outputTokens, 3200);
+  assert.equal(failedParsed.cacheReadTokens, 28000);
+  assert.equal(failedParsed.sinks.indexReadCalls, 1);
+  assert.equal(failedParsed.sinks.wholeFileReadCalls, 1);
+
   assert.equal(parseSessionMetrics(0, "bad-json").valid, false);
   assert.equal(
     isGateCapExceeded(false, 5_000, parsed, { max_attempts: 5, max_total_tokens: 40_000, max_wall_ms: 60_000 }),
     true,
   );
+  assert.equal(
+    isGateCapExceeded(false, 5_000, failedParsed, { max_attempts: 5, max_total_tokens: 40_000, max_wall_ms: 60_000 }),
+    true,
+  );
+});
+
+test("ablation security guards reject shell metacharacters and skill path traversal, and gatewayExitCode fails on aa-fail", () => {
+  assert.throws(() => buildZeroWrapperScript("/bin/zero", ["cmd:slice; id"]), /Invalid command/);
+  assert.throws(() => buildZeroWrapperScript("/bin/zero", ["flag:--scope$(id)"]), /Invalid flag/);
+  assert.throws(
+    () => buildZeroWrapperScript("/bin/zero", ["enable-experimental:prove`id`"]),
+    /Invalid experimental feature/,
+  );
+  assert.throws(
+    () => buildZeroWrapperScript("/bin/zero", ["block-experimental:hex_index;rm -rf /"]),
+    /Invalid experimental feature/,
+  );
+
+  const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-ablate-sec-"));
+  try {
+    assert.throws(
+      () =>
+        materializeArmAssets(tmpDir, {
+          name: "traversal",
+          zeroBin: join(ROOT, "src", "cli.ts"),
+          skillDir: join(ROOT, "skills", "zerolang"),
+          ablateSkill: ["file:../../package.json"],
+          ablateTool: [],
+        }),
+      /escapes skill directory/,
+    );
+    assert.throws(
+      () =>
+        materializeArmAssets(tmpDir, {
+          name: "..",
+          zeroBin: join(ROOT, "src", "cli.ts"),
+          skillDir: join(ROOT, "skills", "zerolang"),
+          ablateSkill: [],
+          ablateTool: [],
+        }),
+      /Invalid arm name/,
+    );
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // Gateway A/A exit code returns 1 when any comparison reports aa-fail, and 0 when all pass.
+  const passCmp = {
+    catalog_harness_scorecard: { ok: true, code: "aa-pass" },
+  } as Parameters<typeof gatewayExitCode>[1][number];
+  const failCmp = {
+    catalog_harness_scorecard: { ok: false, code: "aa-fail" },
+  } as Parameters<typeof gatewayExitCode>[1][number];
+  assert.equal(gatewayExitCode("aa", [passCmp]), 0);
+  assert.equal(gatewayExitCode("aa", [passCmp, failCmp]), 1);
+  assert.equal(gatewayExitCode("aa", []), 1);
+  assert.equal(gatewayExitCode("eval", []), 0);
+});
+
+test("prepareTaskWorkspace refuses symlinks without overwriting target files and verifyFixtures uses mkdtemp", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fixture-symlink-"));
+  try {
+    const victim = join(dir, "victim.txt");
+    writeFileSync(victim, "DO_NOT_OVERWRITE", "utf8");
+
+    const nlTask: GateTask = {
+      id: "G2-E02",
+      name: "nl_hex_targeted_edit",
+      gate: 2,
+      kind: "edit",
+      target: "linux-x86_64",
+      profile: "standalone-elf64",
+      deliverable: "nl",
+      fixture: "examples/nl/src/x86_64/nl.hex",
+      intent: "test",
+    };
+
+    // 1. Symlink planted at destination file must be refused without touching victim.
+    const workA = join(dir, "work-a");
+    mkdirSync(workA, { mode: 0o700 });
+    symlinkSync(victim, join(workA, "nl.hex"));
+    assert.throws(() => prepareTaskWorkspace(nlTask, workA), /symlink|ELOOP/i);
+    assert.equal(readFileSync(victim, "utf8"), "DO_NOT_OVERWRITE");
+
+    // 2. Symlink planted at workspace directory itself must be refused.
+    const workLink = join(dir, "work-link");
+    symlinkSync(workA, workLink);
+    assert.throws(() => prepareTaskWorkspace(nlTask, workLink), /symlink/i);
+    assert.equal(readFileSync(victim, "utf8"), "DO_NOT_OVERWRITE");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test("verify-fixtures prepares all Gate 1-4 workspaces cleanly", () => {

@@ -5,7 +5,18 @@
  * Kept strictly separate from `runner.ts` and never exposed to agent prompts.
  */
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 import { DEFAULT_LIMITS, runGuest } from "../../src/host/guest-exec.ts";
@@ -131,9 +142,54 @@ const STARTER_LOWER_TESTS = JSON.stringify(
   2,
 );
 
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+
+function assertNotSymlink(targetPath: string): void {
+  try {
+    if (lstatSync(targetPath).isSymbolicLink()) {
+      throw new Error(`Refusing to follow symlink: ${targetPath}`);
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return;
+    throw err;
+  }
+}
+
+function writeFileNoFollow(filePath: string, data: string | Buffer): void {
+  assertNotSymlink(filePath);
+  const flags = constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | O_NOFOLLOW_FLAG;
+  const fd = openSync(filePath, flags, 0o600);
+  try {
+    writeFileSync(fd, data);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function copyDirNoFollow(srcDir: string, dstDir: string): void {
+  assertNotSymlink(dstDir);
+  mkdirSync(dstDir, { recursive: true, mode: 0o700 });
+  const entries = readdirSync(srcDir).sort();
+  for (let i = 0; i < entries.length; i++) {
+    const name = entries[i] as string;
+    const srcPath = join(srcDir, name);
+    const dstPath = join(dstDir, name);
+    const st = lstatSync(srcPath);
+    if (st.isSymbolicLink()) {
+      throw new Error(`Refusing to copy symlink fixture: ${srcPath}`);
+    }
+    if (st.isDirectory()) {
+      copyDirNoFollow(srcPath, dstPath);
+    } else if (st.isFile() && statSync(srcPath).isFile()) {
+      writeFileNoFollow(dstPath, readFileSync(srcPath));
+    }
+  }
+}
+
 /** Sets up the task's starting files inside an isolated session workspace. */
 export function prepareTaskWorkspace(task: GateTask, workDir: string): void {
-  mkdirSync(workDir, { recursive: true });
+  assertNotSymlink(workDir);
+  mkdirSync(workDir, { recursive: true, mode: 0o700 });
 
   if (task.fixture === "pie-count-lower-bug" || task.fixture === "pie-count-lower-ok") {
     const leafHex =
@@ -141,11 +197,12 @@ export function prepareTaskWorkspace(task: GateTask, workDir: string): void {
     const leafFile = join(workDir, "leaf.hex");
     const intentFile = join(workDir, "_init_intent.md");
     const testsFile = join(workDir, "_init_tests.json");
-    writeFileSync(leafFile, leafHex, "utf8");
-    writeFileSync(intentFile, STARTER_LOWER_INTENT, "utf8");
-    writeFileSync(testsFile, STARTER_LOWER_TESTS + "\n", "utf8");
+    writeFileNoFollow(leafFile, leafHex);
+    writeFileNoFollow(intentFile, STARTER_LOWER_INTENT);
+    writeFileNoFollow(testsFile, STARTER_LOWER_TESTS + "\n");
 
     const projDir = join(workDir, "proj");
+    assertNotSymlink(projDir);
     const mk = runZeroInternal(["new", projDir, "--template", "elf64-pie"], workDir);
     if (mk.status !== 0) {
       throw new Error(`prepareTaskWorkspace(${task.id}): zero new failed: ${mk.stdout} ${mk.stderr}`);
@@ -173,19 +230,21 @@ export function prepareTaskWorkspace(task: GateTask, workDir: string): void {
   }
 
   if (task.fixture === "examples/nl/src/x86_64/nl.hex") {
-    cpSync(join(REPO_ROOT, task.fixture), join(workDir, "nl.hex"));
+    writeFileNoFollow(join(workDir, "nl.hex"), readFileSync(join(REPO_ROOT, task.fixture)));
     return;
   }
 
   if (task.fixture === "examples/wc/src/x86_64/wc.hex") {
-    cpSync(join(REPO_ROOT, task.fixture), join(workDir, "wc.hex"));
+    writeFileNoFollow(join(workDir, "wc.hex"), readFileSync(join(REPO_ROOT, task.fixture)));
     return;
   }
 
   if (task.fixture === "catalog-bundle-split-eq") {
     const dest = join(workDir, "catalog", "cli", "opt_split_eq@0.0.0");
-    mkdirSync(dirname(dest), { recursive: true });
-    cpSync(join(REPO_ROOT, "catalog", "cli", "opt_split_eq@0.0.0"), dest, { recursive: true });
+    assertNotSymlink(join(workDir, "catalog"));
+    assertNotSymlink(join(workDir, "catalog", "cli"));
+    mkdirSync(dirname(dest), { recursive: true, mode: 0o700 });
+    copyDirNoFollow(join(REPO_ROOT, "catalog", "cli", "opt_split_eq@0.0.0"), dest);
   }
 }
 

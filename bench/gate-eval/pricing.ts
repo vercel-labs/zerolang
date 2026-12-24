@@ -117,6 +117,9 @@ export function loadPricingTable(
   }
   const raw = JSON.parse(readFileSync(pricingFilePath, "utf8")) as Record<string, unknown>;
   for (const [id, entry] of Object.entries(raw)) {
+    if (id === "__proto__" || id === "constructor" || id === "prototype") {
+      continue;
+    }
     if (typeof entry !== "object" || entry === null) {
       continue;
     }

@@ -21,13 +21,17 @@
  */
 import { spawn } from "node:child_process";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { EvalCaps, GateConfig, RunStatus } from "../catalog-stdlib/scoring.ts";
@@ -109,8 +113,22 @@ function gateConfigFrom(manifest: GateManifest): GateConfig {
 }
 
 function isPathInsideRepo(candidate: string): boolean {
-  const rel = relative(REPO_ROOT, resolve(candidate));
-  return rel === "" || (!rel.startsWith("..") && !resolve(candidate).startsWith(REPO_ROOT + "/.."));
+  const resolved = resolve(candidate);
+  const rel = relative(REPO_ROOT, resolved);
+  if (rel === "" || (!rel.startsWith("..") && !isAbsolute(rel))) {
+    return true;
+  }
+  if (existsSync(resolved)) {
+    try {
+      const realRepo = realpathSync(REPO_ROOT);
+      const realCand = realpathSync(resolved);
+      const realRel = relative(realRepo, realCand);
+      return realRel === "" || (!realRel.startsWith("..") && !isAbsolute(realRel));
+    } catch {
+      return true;
+    }
+  }
+  return false;
 }
 
 const EMPTY_SINKS: TokenSinkStats = {
@@ -133,18 +151,6 @@ const EMPTY_SINKS: TokenSinkStats = {
 };
 
 export function parseSessionMetrics(exitCode: number, stdout: string): ParsedSessionMetrics {
-  if (exitCode !== 0) {
-    return {
-      valid: false,
-      inputTokens: 0,
-      outputTokens: 0,
-      cacheReadTokens: 0,
-      cacheWriteTokens: 0,
-      attempts: 1,
-      steps: 0,
-      sinks: EMPTY_SINKS,
-    };
-  }
   try {
     const parsed = JSON.parse(stdout) as {
       usage?: {
@@ -174,7 +180,7 @@ export function parseSessionMetrics(exitCode: number, stdout: string): ParsedSes
     const attempts = Math.max(1, sinks.verifyCalls + sinks.lintCalls > 0 ? sinks.retryCalls + 1 : 1);
 
     return {
-      valid: validNums,
+      valid: exitCode === 0 && validNums,
       inputTokens: validNums ? (inTok as number) : 0,
       outputTokens: validNums ? (outTok as number) : 0,
       cacheReadTokens:
@@ -199,6 +205,17 @@ export function parseSessionMetrics(exitCode: number, stdout: string): ParsedSes
   }
 }
 
+export function gatewayExitCode(
+  mode: string,
+  comparisons: readonly PairedArmSummary[],
+): number {
+  if (mode === "aa") {
+    const ok = comparisons.length > 0 && comparisons.every((c) => c.catalog_harness_scorecard.ok);
+    return ok ? 0 : 1;
+  }
+  return 0;
+}
+
 export function isGateCapExceeded(
   timedOut: boolean,
   wallMs: number,
@@ -209,7 +226,7 @@ export function isGateCapExceeded(
     timedOut ||
     wallMs > caps.max_wall_ms ||
     metrics.attempts > caps.max_attempts ||
-    (metrics.valid && metrics.inputTokens + metrics.outputTokens > caps.max_total_tokens)
+    metrics.inputTokens + metrics.outputTokens > caps.max_total_tokens
   );
 }
 
@@ -493,21 +510,24 @@ function selectTasks(
 
 function verifyFixtures(tasks: readonly GateTask[]): { ok: boolean; checked: { id: string; ok: boolean; detail: string }[] } {
   const checked: { id: string; ok: boolean; detail: string }[] = [];
-  const tmpBase = join("/tmp", `zerolang-gate-fixtures-${String(process.pid)}`);
-  rmSync(tmpBase, { recursive: true, force: true });
+  const tmpBase = mkdtempSync(join(tmpdir(), "zerolang-gate-fixtures-"));
+  chmodSync(tmpBase, 0o700);
   let allOk = true;
-  for (let i = 0; i < tasks.length; i++) {
-    const t = tasks[i]!;
-    const dir = join(tmpBase, t.id);
-    try {
-      prepareTaskWorkspace(t, dir);
-      checked.push({ id: t.id, ok: true, detail: "prepared" });
-    } catch (err) {
-      allOk = false;
-      checked.push({ id: t.id, ok: false, detail: err instanceof Error ? err.message : String(err) });
+  try {
+    for (let i = 0; i < tasks.length; i++) {
+      const t = tasks[i]!;
+      const dir = join(tmpBase, t.id);
+      try {
+        prepareTaskWorkspace(t, dir);
+        checked.push({ id: t.id, ok: true, detail: "prepared" });
+      } catch (err) {
+        allOk = false;
+        checked.push({ id: t.id, ok: false, detail: err instanceof Error ? err.message : String(err) });
+      }
     }
+  } finally {
+    rmSync(tmpBase, { recursive: true, force: true });
   }
-  rmSync(tmpBase, { recursive: true, force: true });
   return { ok: allOk, checked };
 }
 
@@ -844,7 +864,7 @@ async function main(): Promise<void> {
       "utf8",
     );
     process.stdout.write(JSON.stringify(out, null, 2) + "\n");
-    process.exit(0);
+    process.exit(gatewayExitCode(mode, comparisons));
   }
 
   process.stderr.write(

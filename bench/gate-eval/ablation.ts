@@ -17,7 +17,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 
 export type ArmConfig = {
   readonly name: string;
@@ -160,10 +160,35 @@ function collectFilesRecursive(dir: string, out: string[]): void {
   }
 }
 
+const SAFE_TOKEN_RE = /^[a-z0-9][a-z0-9-]*$/;
+const SAFE_FLAG_RE = /^--[a-z0-9][a-z0-9-]*$/;
+
+function shellSingleQuote(value: string): string {
+  return "'" + value.replace(/'/g, "'\\''") + "'";
+}
+
+function requireSafeToken(value: string, label: string): string {
+  if (!SAFE_TOKEN_RE.test(value)) {
+    throw new Error(`Invalid ${label} in ablation spec: ${JSON.stringify(value)}`);
+  }
+  return value;
+}
+
+function requireSafeFlag(value: string): string {
+  const normalized = value.startsWith("--") ? value : `--${value}`;
+  if (!SAFE_FLAG_RE.test(normalized)) {
+    throw new Error(`Invalid flag in ablation spec: ${JSON.stringify(value)}`);
+  }
+  return normalized;
+}
+
 export function buildZeroWrapperScript(
   zeroBin: string,
   ablateTool: readonly string[],
 ): string {
+  if (zeroBin.includes("\0") || zeroBin.includes("\n") || zeroBin.includes("\r")) {
+    throw new Error("Invalid zero binary path");
+  }
   const blockedCmds: string[] = [];
   const blockedFlags: string[] = [];
   const blockedExperimental: string[] = [];
@@ -172,21 +197,26 @@ export function buildZeroWrapperScript(
   for (let i = 0; i < ablateTool.length; i++) {
     const spec = ablateTool[i] as string;
     if (spec.startsWith("cmd:")) {
-      blockedCmds.push(spec.slice("cmd:".length).trim());
+      blockedCmds.push(requireSafeToken(spec.slice("cmd:".length).trim(), "command"));
     } else if (spec.startsWith("flag:")) {
-      const raw = spec.slice("flag:".length).trim();
-      blockedFlags.push(raw.startsWith("--") ? raw : `--${raw}`);
+      blockedFlags.push(requireSafeFlag(spec.slice("flag:".length).trim()));
     } else if (spec.startsWith("block-experimental:")) {
-      blockedExperimental.push(spec.slice("block-experimental:".length).trim());
+      blockedExperimental.push(
+        requireSafeToken(spec.slice("block-experimental:".length).trim(), "experimental feature"),
+      );
     } else if (spec.startsWith("enable-experimental:")) {
-      enabledExperimental.push(spec.slice("enable-experimental:".length).trim());
+      enabledExperimental.push(
+        requireSafeToken(spec.slice("enable-experimental:".length).trim(), "experimental feature"),
+      );
+    } else {
+      throw new Error(`Unknown tool ablation spec: ${JSON.stringify(spec)}`);
     }
   }
 
   const isTs = zeroBin.endsWith(".ts");
   const execLine = isTs
-    ? `exec ${JSON.stringify(process.execPath)} ${JSON.stringify(zeroBin)} "$@"`
-    : `exec ${JSON.stringify(zeroBin)} "$@"`;
+    ? `exec ${shellSingleQuote(process.execPath)} ${shellSingleQuote(zeroBin)} "$@"`
+    : `exec ${shellSingleQuote(zeroBin)} "$@"`;
 
   const lines: string[] = [
     "#!/usr/bin/env bash",
@@ -194,24 +224,35 @@ export function buildZeroWrapperScript(
   ];
 
   if (enabledExperimental.length > 0) {
+    const joined = enabledExperimental.join(",");
     lines.push(
-      `if [ -n "\${ZERO_EXPERIMENTAL:-}" ]; then export ZERO_EXPERIMENTAL="\${ZERO_EXPERIMENTAL},${enabledExperimental.join(",")}"; else export ZERO_EXPERIMENTAL="${enabledExperimental.join(",")}"; fi`,
+      `if [ -n "\${ZERO_EXPERIMENTAL:-}" ]; then export ZERO_EXPERIMENTAL="\${ZERO_EXPERIMENTAL},${joined}"; else export ZERO_EXPERIMENTAL=${shellSingleQuote(joined)}; fi`,
     );
   }
 
   if (blockedExperimental.length > 0) {
     lines.push("unset ZERO_EXPERIMENTAL");
     for (const feat of blockedExperimental) {
+      const errJson = JSON.stringify({
+        ok: false,
+        code: "usage",
+        message: `feature disabled in ablation: ${feat}`,
+      });
       lines.push(
-        `for arg in "$@"; do case "$arg" in --experimental=*${feat}*) echo '{"ok":false,"code":"usage","message":"feature disabled in ablation: ${feat}"}' >&2; exit 2;; esac; done`,
+        `for arg in "$@"; do case "$arg" in --experimental=*${feat}*) printf '%s\\n' ${shellSingleQuote(errJson)} >&2; exit 2;; esac; done`,
       );
     }
   }
 
   if (blockedFlags.length > 0) {
     for (const flag of blockedFlags) {
+      const errJson = JSON.stringify({
+        ok: false,
+        code: "usage",
+        message: `flag disabled in ablation: ${flag}`,
+      });
       lines.push(
-        `for arg in "$@"; do case "$arg" in ${flag}|${flag}=*) echo '{"ok":false,"code":"usage","message":"flag disabled in ablation: ${flag}"}' >&2; exit 2;; esac; done`,
+        `for arg in "$@"; do case "$arg" in ${shellSingleQuote(flag)}|${shellSingleQuote(flag)}=*) printf '%s\\n' ${shellSingleQuote(errJson)} >&2; exit 2;; esac; done`,
       );
     }
   }
@@ -220,8 +261,13 @@ export function buildZeroWrapperScript(
     lines.push('first_cmd=""');
     lines.push('for arg in "$@"; do case "$arg" in --experimental=*) continue;; *) first_cmd="$arg"; break;; esac; done');
     for (const cmd of blockedCmds) {
+      const errJson = JSON.stringify({
+        ok: false,
+        error: "unknown-command",
+        command: cmd,
+      });
       lines.push(
-        `if [ "$first_cmd" = ${JSON.stringify(cmd)} ]; then echo '{"ok":false,"error":"unknown-command","command":${JSON.stringify(cmd)}}' >&2; exit 2; fi`,
+        `if [ "$first_cmd" = ${shellSingleQuote(cmd)} ]; then printf '%s\\n' ${shellSingleQuote(errJson)} >&2; exit 2; fi`,
       );
     }
   }
@@ -235,11 +281,18 @@ export function materializeArmAssets(
   arm: ArmConfig,
 ): BuiltArmAssets {
   const safeName = arm.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-  const armDir = join(assetsRoot, safeName);
+  if (safeName.length === 0 || safeName === "." || safeName === "..") {
+    throw new Error(`Invalid arm name: ${JSON.stringify(arm.name)}`);
+  }
+  const resolvedAssetsRoot = resolve(assetsRoot);
+  const armDir = resolve(resolvedAssetsRoot, safeName);
+  if (!armDir.startsWith(resolvedAssetsRoot + sep)) {
+    throw new Error(`Arm directory escapes assets root: ${arm.name}`);
+  }
   rmSync(armDir, { recursive: true, force: true });
   mkdirSync(armDir, { recursive: true });
 
-  const skillDest = join(armDir, "skill");
+  const skillDest = resolve(armDir, "skill");
   mkdirSync(skillDest, { recursive: true });
 
   const stripEntireSkill = arm.ablateSkill.includes("strip-skill");
@@ -250,7 +303,13 @@ export function materializeArmAssets(
       const spec = arm.ablateSkill[i] as string;
       if (spec.startsWith("file:")) {
         const rel = spec.slice("file:".length).trim().replace(/^\/+/, "");
-        const target = join(skillDest, rel);
+        if (rel.length === 0 || rel.includes("\0")) {
+          throw new Error(`Invalid skill file ablation spec: ${JSON.stringify(spec)}`);
+        }
+        const target = resolve(skillDest, rel);
+        if (target === skillDest || !target.startsWith(skillDest + sep)) {
+          throw new Error(`Skill file ablation escapes skill directory: ${JSON.stringify(spec)}`);
+        }
         if (existsSync(target)) {
           rmSync(target, { recursive: true, force: true });
         }
@@ -360,8 +419,12 @@ export function analyzeToolCallSinks(
       skillReadBytes += resultBytes;
     }
 
-    // 2. Whole-file reads of .hex / source files (vs bounded line slices or zero search/slice)
+    // 2. Whole-file reads of .hex / source files and index reads (vs bounded line slices or zero search/slice)
     if (name === "read_file") {
+      if (pathArg.includes("index-")) {
+        indexReadCalls += 1;
+        indexReadBytes += resultBytes;
+      }
       const lineCount = args["line_count"];
       const isHex = pathArg.endsWith(".hex");
       const isBoundedSmall = typeof lineCount === "number" && lineCount <= 120;
@@ -374,7 +437,7 @@ export function analyzeToolCallSinks(
         wholeFileReadCalls += 1;
         wholeFileReadBytes += resultBytes;
       }
-      if (/\b(zero|\/zero)\b[^;\n]*\bindex\b/.test(cmdArg) || pathArg.includes("index-")) {
+      if (/\b(zero|\/zero)\b[^;\n]*\bindex\b/.test(cmdArg) || /\bindex-/.test(cmdArg)) {
         indexReadCalls += 1;
         indexReadBytes += resultBytes;
       }
@@ -391,9 +454,6 @@ export function analyzeToolCallSinks(
       if (/\b(lint|lint-offsets)\b/.test(cmdArg)) {
         lintCalls += 1;
       }
-    } else if (name === "read_file" && pathArg.includes("index-")) {
-      indexReadCalls += 1;
-      indexReadBytes += resultBytes;
     }
 
     // 3. Error output & retries
