@@ -2319,6 +2319,21 @@ function decodeNeonTwoRegMisc(word: number, offset: number, bytes: readonly numb
       dstReg: dst, srcReg: src, readsRegs: [src], writesRegs: [dst], opWidth, srcWidth: opWidth,
     });
   }
+  // SADDLP / UADDLP (opcode=2) and SADALP / UADALP (opcode=6): size in 0..2 (size=3 is unallocated).
+  if ((opcode === 2 || opcode === 6) && size <= 2) {
+    const accumulate = opcode === 6;
+    const name = accumulate
+      ? (uBit === 0 ? "sadalp" : "uadalp")
+      : (uBit === 0 ? "saddlp" : "uaddlp");
+    return makeInsn(offset, bytes, "neon_pairwise", name, {
+      dstReg: dst,
+      srcReg: src,
+      readsRegs: accumulate ? [dst, src] : [src],
+      writesRegs: [dst],
+      opWidth,
+      srcWidth: opWidth,
+    });
+  }
   // XTN / XTN2: U=0, opcode=10010 (18), size in 0..2.
   if (uBit === 0 && opcode === 18 && size <= 2) {
     return makeInsn(offset, bytes, "neon_narrow", qBit === 1 ? "xtn2" : "xtn", {
