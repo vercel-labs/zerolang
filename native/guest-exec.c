@@ -3573,12 +3573,14 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       st->reaped = 1;
       kill(-pid, SIGKILL);
       st->status = threads.any_nonzero_exit ? threads.last_nonzero_status : threads.leader_status;
-      /* A guest that reported its return through the stub's trap has returned: the value the
-       * trap carried is the run's answer. A signal that lands while the guest is being let out
-       * is teardown, not a fault, and it must not overwrite an answer already given. A run whose
-       * exit is delayed can be reached this way, which is why it stayed invisible until a guest
-       * shared its run with other processes. */
-      if (st->returned) {
+      /* A guest that reported the return of its last call has returned: the value the trap
+       * carried is the run's answer. A signal that lands while the guest is being let out is
+       * teardown, not a fault, and it must not overwrite an answer already given. A run whose exit
+       * is delayed can be reached this way, which is why it stayed invisible until a guest shared
+       * its run with other processes. The count matters: a `--calls` run that died between calls
+       * has a returned flag from an earlier call and no answer for the last one, so it stays a
+       * fault. */
+      if (st->returned && st->calls_done >= (g_calls > 1 ? g_calls : 1)) {
         st->outcome = OUT_RETURNED;
         return;
       }
@@ -6063,7 +6065,9 @@ int main(int argc, char **argv) {
     st.outcome = OUT_TIMEOUT;
     st.exit_code = 128 + SIGKILL;
   } else if (st.outcome == OUT_NONE) {
-    if (st.returned) {
+    /* A run is a return only when the call it was asked for is the one that answered: with
+     * several calls, a returned flag from an earlier call says nothing about the last one. */
+    if (st.returned && st.calls_done >= (g_calls > 1 ? g_calls : 1)) {
       st.outcome = OUT_RETURNED;
     } else if (WIFEXITED(st.status) && !st.started) {
       st.outcome = OUT_SETUP;
@@ -6081,7 +6085,10 @@ int main(int argc, char **argv) {
     st.sig = SIGXCPU;
     st.exit_code = 128 + SIGXCPU;
   }
-  int ok = st.outcome == OUT_RETURNED || st.outcome == OUT_EXITED;
+  /* A run that was asked for several calls and answered fewer has not finished, whatever the
+   * ending looked like: the reply must not present it as a run that did what it was asked. */
+  int ok = (st.outcome == OUT_RETURNED || st.outcome == OUT_EXITED) &&
+           (g_calls > 1 ? st.calls_done >= g_calls : 1);
 
   outbuf b = {0};
   out_addf(&b, "{\"ok\":%s,\"outcome\":\"%s\"", ok ? "true" : "false", OUTCOMES[st.outcome]);
