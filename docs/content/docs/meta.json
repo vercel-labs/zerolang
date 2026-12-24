@@ -1,6 +1,6 @@
 {
   "title": "zerolang",
-  "description": "The toolchain for agent-written machine code",
+  "description": "Machine code tools and conventions",
   "root": true,
   "pages": [
     "index",

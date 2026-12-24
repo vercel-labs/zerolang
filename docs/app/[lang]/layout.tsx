@@ -16,7 +16,7 @@ export const generateStaticParams = () =>
 
 const ogTitle = "zerolang";
 const ogDescription =
-  "The toolchain for agent-written machine code";
+  "Machine code tools and conventions";
 const ogImage = versionedOgImage("/og", ogTitle);
 
 export const metadata: Metadata = {
