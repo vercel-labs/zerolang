@@ -409,6 +409,86 @@ test("verifyCore enforces balanced stack, callee-saved preservation, recursion b
   if (!aliasedStrArm.ok) assert.equal(aliasedStrArm.code, "core-callee-saved-clobbered");
 });
 
+test("verifyCore handles 10,000-NOP cores iteratively, tracks x86-64 partial GPR writes, enforces AArch64 d8-d15 preservation, and defines arithmetic flags", () => {
+  // 1. PRRT_kwDOSejWrM7IuaBF: 10,000 NOPs + ret must verify without stack overflow.
+  const tenThousandNops = new Array<number>(10_001).fill(0x90);
+  tenThousandNops[10_000] = 0xc3;
+  const bigRes = verifyCore({ isa: "x86_64", bytes: tenThousandNops, allowedHostSlots: [] });
+  assert.equal(bigRes.ok, true, bigRes.ok ? "" : bigRes.message);
+  if (bigRes.ok) assert.equal(bigRes.insnCount, 10_001);
+
+  // 2. PRRT_kwDOSejWrM7IuaBN: 8-bit or 16-bit write to a post-call clobbered GPR must NOT mark upper bits defined.
+  const partial8Read64 = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0x40, 0xb6, 0x01, 0x48, 0x89, 0xf0, 0xc3], // call; mov sil, 1; mov rax, rsi; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(partial8Read64.ok, false);
+  if (!partial8Read64.ok) assert.equal(partial8Read64.code, "core-clobbered-reg-read");
+
+  const partial16Read64 = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0x66, 0xbe, 0x01, 0x00, 0x48, 0x89, 0xf0, 0xc3], // call; mov si, 1; mov rax, rsi; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(partial16Read64.ok, false);
+  if (!partial16Read64.ok) assert.equal(partial16Read64.code, "core-clobbered-reg-read");
+
+  // Positive counterparts: reading only sil after `mov sil, 1` OR writing 32-bit `mov esi, 1` (zero-extends to 64b) pass.
+  const partial8Read8 = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0x40, 0xb6, 0x01, 0x40, 0x88, 0xf0, 0xc3], // call; mov sil, 1; mov al, sil; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(partial8Read8.ok, true, partial8Read8.ok ? "" : partial8Read8.message);
+
+  const write32Read64 = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0xbe, 0x01, 0x00, 0x00, 0x00, 0x48, 0x89, 0xf0, 0xc3], // call; mov esi, 1; mov rax, rsi; ret
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(write32Read64.ok, true, write32Read64.ok ? "" : write32Read64.message);
+
+  // 3. PRRT_kwDOSejWrM7IuaBT: AArch64 `fmov d8, d9; ret` must fail without saving/restoring d8.
+  const clobD8 = verifyCore({
+    isa: "aarch64",
+    bytes: [0x28, 0x41, 0x60, 0x1e, 0xc0, 0x03, 0x5f, 0xd6], // fmov d8, d9; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(clobD8.ok, false);
+  if (!clobD8.ok) assert.equal(clobD8.code, "core-callee-saved-clobbered");
+
+  // Positive counterpart: saving and restoring d8/d9 with stp/ldp passes.
+  const savedD8 = verifyCore({
+    isa: "aarch64",
+    bytes: [
+      0xe8, 0x27, 0xbf, 0x6d, // stp d8, d9, [sp, #-16]!
+      0x28, 0x41, 0x60, 0x1e, // fmov d8, d9
+      0xe8, 0x27, 0xc1, 0x6c, // ldp d8, d9, [sp], #16
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(savedD8.ok, true, savedD8.ok ? "" : savedD8.message);
+
+  // 4. PRRT_kwDOSejWrM7IuaBZ: arithmetic `sub edi, 1; jnz 0; ret` defines flags and verifies cleanly.
+  const subJnz = verifyCore({
+    isa: "x86_64",
+    bytes: [0x83, 0xef, 0x01, 0x75, 0xfb, 0xc3], // 0: sub edi, 1 (3B); 3: jnz 0 (2B); 5: ret
+    allowedHostSlots: [],
+  });
+  assert.equal(subJnz.ok, true, subJnz.ok ? "" : subJnz.message);
+
+  // Flags are still undefined immediately after a host call (call; jnz 0; ret fails).
+  const postCallJnz = verifyCore({
+    isa: "x86_64",
+    bytes: [...x64Call(0, slotOffset(6)), 0x75, 0xf9, 0xc3],
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(postCallJnz.ok, false);
+  if (!postCallJnz.ok) assert.equal(postCallJnz.code, "core-clobbered-reg-read");
+});
+
 test("read-only Phase 2 audit covers all 26 existing Linux x86-64 examples with zero early decode stops", () => {
   const summary = auditLinuxExamples(join(ROOT, "examples"));
   assert.equal(summary.examplesAudited, 26);

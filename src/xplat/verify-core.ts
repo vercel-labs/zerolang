@@ -16,7 +16,7 @@
  *
  * Strictly isolated under `src/xplat/` and statically typed for `scriptc --strict`.
  */
-import type { DecodedInsn } from "../arch/insn.ts";
+import type { DecodedInsn, SubRegKind } from "../arch/insn.ts";
 import { decodeArm64Leaf } from "../verify/decode-arm64.ts";
 import { decodeLeaf } from "../verify/decode-x64.ts";
 
@@ -62,7 +62,13 @@ const ARM64_ARG_REGS: readonly string[] = ["x0", "x1", "x2", "x3", "x4", "x5", "
 const X64_CALLEE_SAVED: readonly string[] = ["rbx", "rbp", "r12", "r13", "r14", "r15"];
 const ARM64_CALLEE_SAVED: readonly string[] = [
   "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30",
+  "v8_lo", "v9_lo", "v10_lo", "v11_lo", "v12_lo", "v13_lo", "v14_lo", "v15_lo",
 ];
+
+/** Instructions whose architectural condition flags are genuinely undefined after execution. */
+const UNDEFINED_FLAGS_OPS: ReadonlySet<string> = new Set([
+  "mul", "imul", "div", "idiv", "bsf", "bsr",
+]);
 
 const X64_CALLER_SAVED_GPRS: readonly string[] = [
   "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11",
@@ -136,6 +142,97 @@ function arm64VecIndex(reg: string): number {
   const n = Number.parseInt(reg.slice(1), 10);
   if (!Number.isInteger(n) || n < 0 || n > 31) return -1;
   return n;
+}
+
+/** Maps an AArch64 register name to its callee-saved tracking key (`x19`..`x30`, `v8_lo`..`v15_lo`), or `""`. */
+function arm64CalleeSavedKey(raw: string): string {
+  const norm = normalizeArm64Reg(raw);
+  if (isArm64CalleeSaved(norm)) return norm;
+  const vi = arm64VecIndex(norm);
+  if (vi >= 8 && vi <= 15) return "v" + String(vi) + "_lo";
+  return "";
+}
+
+/** Adds all 3 byte-lane keys (`b0`=bits 0..7, `b1`=bits 8..15, `hi`=bits 16..63) for an x86-64 GPR. */
+function addX64GprFull(defined: Set<string>, gpr: string): void {
+  defined.add(gpr + ":b0");
+  defined.add(gpr + ":b1");
+  defined.add(gpr + ":hi");
+}
+
+function deleteX64GprFull(defined: Set<string>, gpr: string): void {
+  defined.delete(gpr + ":b0");
+  defined.delete(gpr + ":b1");
+  defined.delete(gpr + ":hi");
+}
+
+function addX64GprSubWrite(defined: Set<string>, gpr: string, subReg: SubRegKind | null, opWidth: number): void {
+  if (subReg === "low8") {
+    defined.add(gpr + ":b0");
+    return;
+  }
+  if (subReg === "high8") {
+    defined.add(gpr + ":b1");
+    return;
+  }
+  if (subReg === "low16") {
+    defined.add(gpr + ":b0");
+    defined.add(gpr + ":b1");
+    return;
+  }
+  if (subReg === null && opWidth === 8) {
+    defined.add(gpr + ":b0");
+    return;
+  }
+  if (subReg === null && opWidth === 16) {
+    defined.add(gpr + ":b0");
+    defined.add(gpr + ":b1");
+    return;
+  }
+  // 32-bit writes zero-extend to 64 bits on x86-64; 64-bit writes define all 64 bits.
+  addX64GprFull(defined, gpr);
+}
+
+function pushX64GprReadKeys(keys: string[], gpr: string, subReg: SubRegKind | null): void {
+  if (subReg === "low8") {
+    keys.push(gpr + ":b0");
+    return;
+  }
+  if (subReg === "high8") {
+    keys.push(gpr + ":b1");
+    return;
+  }
+  if (subReg === "low16") {
+    keys.push(gpr + ":b0", gpr + ":b1");
+    return;
+  }
+  keys.push(gpr + ":b0", gpr + ":b1", gpr + ":hi");
+}
+
+function x64SubRegForRawName(raw: string): SubRegKind | null {
+  if (raw === "ah" || raw === "bh" || raw === "ch" || raw === "dh") return "high8";
+  if (
+    raw === "al" || raw === "bl" || raw === "cl" || raw === "dl" ||
+    raw === "sil" || raw === "dil" || raw === "bpl" || raw === "spl" ||
+    (raw.startsWith("r") && raw.endsWith("b"))
+  ) {
+    return "low8";
+  }
+  if (
+    raw === "ax" || raw === "bx" || raw === "cx" || raw === "dx" ||
+    raw === "si" || raw === "di" || raw === "bp" || raw === "sp" ||
+    (raw.startsWith("r") && raw.endsWith("w"))
+  ) {
+    return "low16";
+  }
+  if (
+    raw === "eax" || raw === "ebx" || raw === "ecx" || raw === "edx" ||
+    raw === "esi" || raw === "edi" || raw === "ebp" || raw === "esp" ||
+    (raw.startsWith("r") && raw.endsWith("d"))
+  ) {
+    return "low32";
+  }
+  return null;
 }
 
 /** Computes the exact constant change to `stackDepth` (positive = allocates stack, negative = frees stack), or `null` if dynamic/illegal. */
@@ -251,7 +348,7 @@ function applyPostCallClobbers(isa: IsaId, defined: Set<string>, noreturn: boole
   defined.delete("flags");
   if (isa === "x86_64") {
     for (let i = 0; i < X64_CALLER_SAVED_GPRS.length; i++) {
-      defined.delete(X64_CALLER_SAVED_GPRS[i]!);
+      deleteX64GprFull(defined, X64_CALLER_SAVED_GPRS[i]!);
     }
     for (let i = 0; i < 32; i++) {
       const s = String(i);
@@ -263,7 +360,7 @@ function applyPostCallClobbers(isa: IsaId, defined: Set<string>, noreturn: boole
       defined.delete("k" + String(i));
     }
     if (!noreturn) {
-      defined.add("rax");
+      addX64GprFull(defined, "rax");
     }
     return;
   }
@@ -289,12 +386,12 @@ function applyPostCallClobbers(isa: IsaId, defined: Set<string>, noreturn: boole
 function initialDefinedRegs(isa: IsaId, isMain: boolean): Set<string> {
   const s = new Set<string>();
   if (isa === "x86_64") {
-    s.add("rsp");
-    s.add("rdi");
+    addX64GprFull(s, "rsp");
+    addX64GprFull(s, "rdi");
     if (!isMain) {
-      for (let i = 1; i < X64_ARG_REGS.length; i++) s.add(X64_ARG_REGS[i]!);
+      for (let i = 1; i < X64_ARG_REGS.length; i++) addX64GprFull(s, X64_ARG_REGS[i]!);
     }
-    for (let i = 0; i < X64_CALLEE_SAVED.length; i++) s.add(X64_CALLEE_SAVED[i]!);
+    for (let i = 0; i < X64_CALLEE_SAVED.length; i++) addX64GprFull(s, X64_CALLEE_SAVED[i]!);
   } else {
     s.add("sp");
     s.add("x0");
@@ -302,7 +399,6 @@ function initialDefinedRegs(isa: IsaId, isMain: boolean): Set<string> {
       for (let i = 1; i < ARM64_ARG_REGS.length; i++) s.add(ARM64_ARG_REGS[i]!);
     }
     for (let i = 0; i < ARM64_CALLEE_SAVED.length; i++) s.add(ARM64_CALLEE_SAVED[i]!);
-    for (let i = 8; i <= 15; i++) s.add("v" + String(i) + "_lo");
   }
   return s;
 }
@@ -350,6 +446,8 @@ function sameSlotMap(a: Map<number, string>, b: Map<number, string>): boolean {
 function requiredReadKeys(isa: IsaId, insn: DecodedInsn): string[] {
   if (isSelfZeroingIdiom(isa, insn)) return [];
   const keys: string[] = [];
+  const normSrc = insn.srcReg !== null ? normalizeX64Reg(insn.srcReg) : "";
+  const normDst = insn.dstReg !== null ? normalizeX64Reg(insn.dstReg) : "";
   for (let i = 0; i < insn.readsRegs.length; i++) {
     const raw = insn.readsRegs[i]!;
     if (isa === "x86_64") {
@@ -357,7 +455,19 @@ function requiredReadKeys(isa: IsaId, insn: DecodedInsn): string[] {
       if (raw.startsWith("xmm") || raw.startsWith("ymm") || raw.startsWith("zmm") || raw.startsWith("k")) {
         keys.push(raw);
       } else {
-        keys.push(normalizeX64Reg(raw));
+        const gpr = normalizeX64Reg(raw);
+        // Memory address base/index registers always read all 64 bits.
+        const usedAsMemAddr = insn.memAccess.some(
+          (m) => (m.base !== null && normalizeX64Reg(m.base) === gpr) || (m.index !== null && normalizeX64Reg(m.index) === gpr),
+        );
+        if (usedAsMemAddr) {
+          pushX64GprReadKeys(keys, gpr, "full64");
+        } else {
+          let sub: SubRegKind | null = x64SubRegForRawName(raw);
+          if (sub === null && gpr === normSrc && insn.srcSubReg !== null) sub = insn.srcSubReg;
+          else if (sub === null && gpr === normDst && insn.dstSubReg !== null) sub = insn.dstSubReg;
+          pushX64GprReadKeys(keys, gpr, sub);
+        }
       }
     } else {
       const norm = normalizeArm64Reg(raw);
@@ -599,7 +709,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       return fail("core-branch-mid-insn", entryOff, `function entry 0x${entryOff.toString(16)} is not an instruction boundary`);
     }
 
-    // 2a: Discover reachable intra-procedural instruction indices and enforce constant stack depth at every join/loop.
+    // 2a: Discover reachable intra-procedural instruction indices and enforce constant stack depth at every join/loop (iterative DFS).
     const depthAtEntry = new Map<number, number>();
     const activeStack = new Set<number>();
     const succMap = new Map<number, number[]>();
@@ -607,7 +717,14 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
     let localMaxStack = 0;
     let hasRet = false;
 
-    const dfsStack = (idx: number, curDepth: number): VerifyCoreFailure | null => {
+    type DfsFrame = {
+      readonly idx: number;
+      readonly nextDepth: number;
+      readonly succs: readonly number[];
+      succPos: number;
+    };
+
+    const enterNode = (idx: number, curDepth: number): DfsFrame | VerifyCoreFailure | null => {
       const existing = depthAtEntry.get(idx);
       if (existing !== undefined) {
         if (existing !== curDepth) {
@@ -703,17 +820,27 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       }
 
       succMap.set(idx, succs);
-      for (let si = 0; si < succs.length; si++) {
-        const err = dfsStack(succs[si]!, nextDepth);
-        if (err !== null) return err;
-      }
-
-      activeStack.delete(idx);
-      return null;
+      return { idx, nextDepth, succs, succPos: 0 };
     };
 
-    const stackErr = dfsStack(entryIdx, 0);
-    if (stackErr !== null) return stackErr;
+    const firstFrame = enterNode(entryIdx, 0);
+    if (firstFrame !== null && "ok" in firstFrame) return firstFrame;
+    const dfsFrames: DfsFrame[] = firstFrame !== null ? [firstFrame] : [];
+    while (dfsFrames.length > 0) {
+      const top = dfsFrames[dfsFrames.length - 1]!;
+      if (top.succPos >= top.succs.length) {
+        activeStack.delete(top.idx);
+        dfsFrames.pop();
+        continue;
+      }
+      const nextIdx = top.succs[top.succPos]!;
+      top.succPos += 1;
+      const entered = enterNode(nextIdx, top.nextDepth);
+      if (entered !== null && "ok" in entered) return entered;
+      if (entered !== null) {
+        dfsFrames.push(entered);
+      }
+    }
 
     // 2b: Forward dataflow over defined registers & callee-saved preservation.
     const inState = new Map<number, FlowState>();
@@ -752,7 +879,13 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         const argRegs = isa === "x86_64" ? X64_ARG_REGS : ARM64_ARG_REGS;
         for (let ai = 0; ai < spec.args.length; ai++) {
           const argReg = argRegs[ai]!;
-          if (!state.defined.has(argReg)) {
+          const argDefined =
+            isa === "x86_64"
+              ? state.defined.has(argReg + ":b0") &&
+                state.defined.has(argReg + ":b1") &&
+                state.defined.has(argReg + ":hi")
+              : state.defined.has(argReg);
+          if (!argDefined) {
             return fail(
               "core-clobbered-reg-read",
               insn.offset,
@@ -841,14 +974,14 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
             nextSlots.delete(slotOff);
           }
         }
-        if (insn.opWidth === 64 && insn.opName === "stp" && insn.readsRegs.length >= 2) {
-          const r0 = normalizeArm64Reg(insn.readsRegs[0]!);
-          const r1 = normalizeArm64Reg(insn.readsRegs[1]!);
-          if (isArm64CalleeSaved(r0) && state.preserved.has(r0)) nextSlots.set(off0, r0);
-          if (isArm64CalleeSaved(r1) && state.preserved.has(r1)) nextSlots.set(off0 - 8, r1);
-        } else if (insn.opWidth === 64 && insn.opName === "str" && insn.readsRegs.length >= 1) {
-          const r0 = normalizeArm64Reg(insn.readsRegs[0]!);
-          if (isArm64CalleeSaved(r0) && state.preserved.has(r0)) nextSlots.set(off0, r0);
+        if (insn.opWidth >= 64 && insn.opName === "stp" && insn.readsRegs.length >= 2) {
+          const r0 = arm64CalleeSavedKey(insn.readsRegs[0]!);
+          const r1 = arm64CalleeSavedKey(insn.readsRegs[1]!);
+          if (r0.length > 0 && state.preserved.has(r0)) nextSlots.set(off0, r0);
+          if (r1.length > 0 && state.preserved.has(r1)) nextSlots.set(off0 - ma.width, r1);
+        } else if (insn.opWidth >= 64 && insn.opName === "str" && insn.readsRegs.length >= 1) {
+          const r0 = arm64CalleeSavedKey(insn.readsRegs[0]!);
+          if (r0.length > 0 && state.preserved.has(r0)) nextSlots.set(off0, r0);
         }
       } else if (
         isa === "aarch64" &&
@@ -864,21 +997,27 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
             : insn.writeback === "post"
               ? curDepth
               : curDepth - ma.disp;
-        if (insn.opWidth === 64 && insn.opName === "ldp" && insn.writesRegs.length >= 2) {
-          const r0 = normalizeArm64Reg(insn.writesRegs[0]!);
-          const r1 = normalizeArm64Reg(insn.writesRegs[1]!);
-          if (state.savedSlots.get(off0) === r0) nextPreserved.add(r0);
-          else if (isArm64CalleeSaved(r0)) nextPreserved.delete(r0);
-          if (state.savedSlots.get(off0 - 8) === r1) nextPreserved.add(r1);
-          else if (isArm64CalleeSaved(r1)) nextPreserved.delete(r1);
-        } else if (insn.opWidth === 64 && insn.opName === "ldr" && insn.writesRegs.length >= 1) {
-          const r0 = normalizeArm64Reg(insn.writesRegs[0]!);
-          if (state.savedSlots.get(off0) === r0) nextPreserved.add(r0);
-          else if (isArm64CalleeSaved(r0)) nextPreserved.delete(r0);
+        if (insn.opWidth >= 64 && insn.opName === "ldp" && insn.writesRegs.length >= 2) {
+          const r0 = arm64CalleeSavedKey(insn.writesRegs[0]!);
+          const r1 = arm64CalleeSavedKey(insn.writesRegs[1]!);
+          if (r0.length > 0) {
+            if (state.savedSlots.get(off0) === r0) nextPreserved.add(r0);
+            else nextPreserved.delete(r0);
+          }
+          if (r1.length > 0) {
+            if (state.savedSlots.get(off0 - ma.width) === r1) nextPreserved.add(r1);
+            else nextPreserved.delete(r1);
+          }
+        } else if (insn.opWidth >= 64 && insn.opName === "ldr" && insn.writesRegs.length >= 1) {
+          const r0 = arm64CalleeSavedKey(insn.writesRegs[0]!);
+          if (r0.length > 0) {
+            if (state.savedSlots.get(off0) === r0) nextPreserved.add(r0);
+            else nextPreserved.delete(r0);
+          }
         } else {
           for (let wi = 0; wi < insn.writesRegs.length; wi++) {
-            const w = normalizeArm64Reg(insn.writesRegs[wi]!);
-            if (isArm64CalleeSaved(w)) nextPreserved.delete(w);
+            const w = arm64CalleeSavedKey(insn.writesRegs[wi]!);
+            if (w.length > 0) nextPreserved.delete(w);
           }
         }
       }
@@ -903,9 +1042,12 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
           }
         }
         for (let wi = 0; wi < insn.writesRegs.length; wi++) {
-          const w = isa === "x86_64" ? normalizeX64Reg(insn.writesRegs[wi]!) : normalizeArm64Reg(insn.writesRegs[wi]!);
-          if (isa === "x86_64" ? isX64CalleeSaved(w) : isArm64CalleeSaved(w)) {
-            nextPreserved.delete(w);
+          if (isa === "x86_64") {
+            const w = normalizeX64Reg(insn.writesRegs[wi]!);
+            if (isX64CalleeSaved(w)) nextPreserved.delete(w);
+          } else {
+            const w = arm64CalleeSavedKey(insn.writesRegs[wi]!);
+            if (w.length > 0) nextPreserved.delete(w);
           }
         }
       }
@@ -920,13 +1062,17 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       }
 
       // Apply defined-register writes.
+      const normDstX64 = insn.dstReg !== null ? normalizeX64Reg(insn.dstReg) : "";
       for (let wi = 0; wi < insn.writesRegs.length; wi++) {
         const raw = insn.writesRegs[wi]!;
         if (isa === "x86_64") {
           if (raw.startsWith("xmm") || raw.startsWith("ymm") || raw.startsWith("zmm") || raw.startsWith("k")) {
             addX64VectorWrite(nextDefined, raw, insn);
           } else {
-            nextDefined.add(normalizeX64Reg(raw));
+            const gpr = normalizeX64Reg(raw);
+            let sub: SubRegKind | null = x64SubRegForRawName(raw);
+            if (sub === null && gpr === normDstX64 && insn.dstSubReg !== null) sub = insn.dstSubReg;
+            addX64GprSubWrite(nextDefined, gpr, sub, insn.opWidth);
           }
         } else {
           const norm = normalizeArm64Reg(raw);
@@ -945,14 +1091,20 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       if (insn.flagEffect === "cmp" || insn.flagEffect === "test" || insn.flagEffect === "zero_only") {
         nextDefined.add("flags");
       } else if (insn.flagEffect === "clobber") {
-        nextDefined.delete("flags");
+        if (UNDEFINED_FLAGS_OPS.has(insn.opName)) {
+          nextDefined.delete("flags");
+        } else {
+          nextDefined.add("flags");
+        }
       }
 
       return { next: { defined: nextDefined, preserved: nextPreserved, savedSlots: nextSlots } };
     };
 
-    while (worklist.length > 0) {
-      const idx = worklist.shift()!;
+    let wlHead = 0;
+    while (wlHead < worklist.length) {
+      const idx = worklist[wlHead]!;
+      wlHead += 1;
       inQueue.delete(idx);
       const state = inState.get(idx)!;
       const stepRes = stepInsn(idx, state);
