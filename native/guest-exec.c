@@ -3698,7 +3698,17 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
         }
         if (st->cov_insns != NULL) {
           uint64_t cov_off = 0;
-          int cov_inside = program ? text_file_offset_of(wrip, &cov_off) : 0;
+          /* A worker in a leaf run executes the bundle's own bytes at the same base as the leader,
+           * so its offset is the distance from that base. The ELF form asks the image instead.
+           * Without this every thread instruction mapped to nothing and the worker neither showed
+           * up in coverage nor spent the coverage budget. */
+          int cov_inside = 0;
+          if (program) {
+            cov_inside = text_file_offset_of(wrip, &cov_off);
+          } else if (wrip >= g_share->code_base && wrip - g_share->code_base < g_share->code_len) {
+            cov_inside = 1;
+            cov_off = wrip - g_share->code_base;
+          }
           if (cov_inside) {
             if (st->cov_steps >= st->cov_max_steps) {
               st->cov_truncated = 1;
