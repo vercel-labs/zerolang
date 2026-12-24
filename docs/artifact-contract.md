@@ -1282,6 +1282,11 @@ refused as `cov-empty-target`.
   `BRDA` line; a `DA` count is the highest count of the counted instructions on its line, so a
   function that is hit always has at least one hit line), a Cobertura (`coverage-04.dtd`) XML
   file, or `zerolang-coverage-v1` JSON.
+- Leaf project test cases in `tests/public.json` accept decimal integer `stdout` strings
+  across the full 64-bit signed (`-9223372036854775808..9223372036854775807`) and 64-bit
+  unsigned (`0..18446744073709551615`) ranges, matched bit-for-bit against the 64-bit return
+  register (`rax` / `x0`). Values outside `[-2^63, 2^64 - 1]` or non-decimal strings fail
+  closed as `case-failed`.
 - `zero coverage --wasm <path> --cases <json> [--target wasm32-core|wasm64-core]` collects
   verified instruction, branch (`if`, `br_if`, `br_table` selector arms, `select`), and true
   call-entry coverage through the built-in `wasm32`/`wasm64` stepping interpreter (`onStep`,
