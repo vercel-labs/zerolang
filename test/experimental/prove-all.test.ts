@@ -194,6 +194,40 @@ test("loadProveAllManifest enforces strict path containment and refuses symlinks
         // Ignore
       }
     }
+
+    // 4. PR #888 review regression (PRRT_kwDOSejWrM7IsiFO):
+    // A manifest located inside a bundle's `src/x86_64/` subdirectory MUST NOT use an in-root
+    // `.hex` file to implicitly load `spec.json`, `contract.json`, or `proof/` from the parent bundle.
+    const bundleRoot = join(tmpOuter, "bundle");
+    const bundleSrcX64 = join(bundleRoot, "src", "x86_64");
+    const bundleProofX64 = join(bundleRoot, "proof", "x86_64");
+    mkdirSync(bundleSrcX64, { recursive: true });
+    mkdirSync(bundleProofX64, { recursive: true });
+    writeFileSync(join(bundleSrcX64, "foo.hex"), "48 89 f8 c3\n", "utf8");
+    writeFileSync(
+      join(bundleRoot, "spec.json"),
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "res", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "res" }, b: { op: "param", name: "x" } }],
+      }),
+      "utf8",
+    );
+    writeFileSync(join(bundleProofX64, "foo.proof.json"), "{}\n", "utf8");
+    const mInSrc = join(bundleSrcX64, "manifest.json");
+    writeFileSync(
+      mInSrc,
+      JSON.stringify({
+        schema: PROVE_ALL_MANIFEST_SCHEMA,
+        targets: [{ id: "escape_via_anatomy", hex: "foo.hex" }],
+      }),
+      "utf8",
+    );
+    const rInSrc = loadProveAllManifest(mInSrc);
+    assert.equal(rInSrc.ok, false, "manifest inside src/x86_64 must not load implicit parent spec/hints");
+    if (!rInSrc.ok) assert.equal(rInSrc.code, "prove-all-path-escape");
   } finally {
     rmSync(tmpOuter, { recursive: true, force: true });
   }

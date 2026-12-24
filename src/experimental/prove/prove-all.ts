@@ -431,13 +431,67 @@ export function loadProveAllManifest(
       };
     }
 
+    const targetVal = targetF.ok ? targetF.value : null;
+    const archVal = archF.ok ? archF.value : null;
+    const routineVal = routineF.ok ? routineF.value : null;
+
+    // Prevent implicit parent-directory anatomy discovery (`detectRootFromHex` walking up from
+    // `<bundle>/src/<arch>/<file>.hex`) from reading specs, contracts, manifests, or hints outside
+    // the manifest root.
+    if (absWasm === null) {
+      const disc = discoverAnatomyProofTarget({
+        dir: absDir,
+        hexPath: absHex,
+        specPath: absSpec,
+        contractPath: absContract,
+        hintsPath: absHints,
+        arch: archVal ?? targetVal,
+        routine: routineVal,
+      });
+      if (disc.ok) {
+        if (disc.anatomyRoot !== null && !isWithinRoot(disc.anatomyRoot, rootReal)) {
+          return {
+            ok: false,
+            code: "prove-all-path-escape",
+            message: `targets[${String(i)}] ('${id}') implicit anatomy root escapes manifest root`,
+          };
+        }
+        const discoveredPaths: { label: string; p: string | null }[] = [
+          { label: "hex", p: disc.hexPath },
+          { label: "spec", p: disc.specPath },
+          { label: "contract", p: disc.contractPath },
+          { label: "hints", p: disc.hintsPath },
+        ];
+        for (let k = 0; k < discoveredPaths.length; k++) {
+          const entry = discoveredPaths[k]!;
+          if (entry.p === null) continue;
+          try {
+            const real = realpathSync(entry.p);
+            if (!isWithinRoot(real, rootReal)) {
+              return {
+                ok: false,
+                code: "prove-all-path-escape",
+                message: `targets[${String(i)}] ('${id}') discovered ${entry.label} escapes manifest root`,
+              };
+            }
+          } catch {
+            return {
+              ok: false,
+              code: "prove-all-path-escape",
+              message: `targets[${String(i)}] ('${id}') discovered ${entry.label} cannot be resolved inside manifest root`,
+            };
+          }
+        }
+      }
+    }
+
     targets.push({
       id,
       dependsOn,
-      target: targetF.ok ? targetF.value : null,
+      target: targetVal,
       dir: absDir,
-      arch: archF.ok ? archF.value : null,
-      routine: routineF.ok ? routineF.value : null,
+      arch: archVal,
+      routine: routineVal,
       hex: absHex,
       wasm: absWasm,
       func: funcF.ok ? funcF.value : null,
