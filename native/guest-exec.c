@@ -197,7 +197,8 @@ static const char *signal_name(int sig) {
 }
 
 static const char *const OUTCOMES[] = {"returned", "exited", "trap",      "fault", "seccomp",
-                                       "timeout",  "cpu-limit", "step-limit", "rss-limit", "setup", "none"};
+                                       "timeout",  "cpu-limit", "step-limit", "rss-limit", "thread-limit",
+                                       "setup",    "none"};
 
 enum {
   MEM_ENFORCE_RLIMIT_AS = 0,
@@ -359,6 +360,40 @@ static const syscall_name SYSCALL_NAMES[] = {
 #ifdef SYS_ppoll
     {"ppoll", SYS_ppoll},
 #endif
+    {"clone", SYS_clone},
+#ifdef SYS_epoll_create1
+    {"epoll_create1", SYS_epoll_create1},
+#endif
+#ifdef SYS_epoll_ctl
+    {"epoll_ctl", SYS_epoll_ctl},
+#endif
+#ifdef SYS_epoll_pwait
+    {"epoll_pwait", SYS_epoll_pwait},
+#endif
+#ifdef SYS_pipe2
+    {"pipe2", SYS_pipe2},
+#endif
+#ifdef SYS_eventfd2
+    {"eventfd2", SYS_eventfd2},
+#endif
+#ifdef SYS_getrlimit
+    {"getrlimit", SYS_getrlimit},
+#endif
+#ifdef SYS_mlock
+    {"mlock", SYS_mlock},
+#endif
+#ifdef SYS_mincore
+    {"mincore", SYS_mincore},
+#endif
+#ifdef SYS_gettimeofday
+    {"gettimeofday", SYS_gettimeofday},
+#endif
+#ifdef SYS_restart_syscall
+    {"restart_syscall", SYS_restart_syscall},
+#endif
+#ifdef SYS_umask
+    {"umask", SYS_umask},
+#endif
     {"getpid", SYS_getpid},
     {"gettid", SYS_gettid},
     {"getuid", SYS_getuid},
@@ -491,17 +526,105 @@ static const char *const RUNTIME_LIBC_SYSCALLS[] = {
 #endif
     "exit", "exit_group",
 };
+/* Multi-threaded runtime profile for static Go binaries (extensible superset of runtime-libc
+ * with closed 64-bit thread-only `clone`, epoll, pipe2/eventfd2, and `SIGURG` delivery). */
+static const char *const RUNTIME_GO_SYSCALLS[] = {
+    "read", "write", "readv", "writev", "pread64", "pwrite64", "openat", "close", "lseek", "fstat",
+    "dup",
+#ifdef SYS_dup2
+    "dup2",
+#endif
+    "dup3", "fcntl", "newfstatat",
+#ifdef SYS_statx
+    "statx",
+#endif
+    "getdents64", "readlinkat", "faccessat",
+#ifdef SYS_faccessat2
+    "faccessat2",
+#endif
+    "getcwd", "mmap", "munmap", "mprotect", "mremap", "madvise",
+#ifdef SYS_fadvise64
+    "fadvise64",
+#endif
+    "brk",
+#ifdef SYS_arch_prctl
+    "arch_prctl",
+#endif
+    "set_tid_address", "set_robust_list",
+#ifdef SYS_rseq
+    "rseq",
+#endif
+    "prlimit64",
+#ifdef SYS_getrlimit
+    "getrlimit",
+#endif
+    "getrandom", "futex", "rt_sigreturn", "rt_sigaction", "rt_sigprocmask",
+    "sigaltstack", "clock_gettime",
+#ifdef SYS_clock_nanosleep
+    "clock_nanosleep",
+#endif
+    "nanosleep",
+#ifdef SYS_gettimeofday
+    "gettimeofday",
+#endif
+#ifdef SYS_restart_syscall
+    "restart_syscall",
+#endif
+#ifdef SYS_sched_getaffinity
+    "sched_getaffinity",
+#endif
+    "sched_yield", "getpid", "gettid", "getuid", "geteuid", "getgid", "getegid", "tgkill",
+    "clone",
+#ifdef SYS_epoll_create1
+    "epoll_create1",
+#endif
+#ifdef SYS_epoll_ctl
+    "epoll_ctl",
+#endif
+#ifdef SYS_epoll_pwait
+    "epoll_pwait",
+#endif
+#ifdef SYS_pipe2
+    "pipe2",
+#endif
+#ifdef SYS_eventfd2
+    "eventfd2",
+#endif
+#ifdef SYS_mlock
+    "mlock",
+#endif
+#ifdef SYS_mincore
+    "mincore",
+#endif
+#ifdef SYS_umask
+    "umask",
+#endif
+#ifdef SYS_poll
+    "poll",
+#endif
+#ifdef SYS_ppoll
+    "ppoll",
+#endif
+    "uname", "sysinfo", "ioctl",
+#ifdef SYS_prctl
+    "prctl",
+#endif
+    "exit", "exit_group",
+};
 #define LEAF_SYSCALL_COUNT ((sizeof LEAF_SYSCALLS) / sizeof LEAF_SYSCALLS[0])
 #define ELF_SYSCALL_COUNT ((sizeof ELF_SYSCALLS) / sizeof ELF_SYSCALLS[0])
 #define RUNTIME_LIBC_SYSCALL_COUNT ((sizeof RUNTIME_LIBC_SYSCALLS) / sizeof RUNTIME_LIBC_SYSCALLS[0])
+#define RUNTIME_GO_SYSCALL_COUNT ((sizeof RUNTIME_GO_SYSCALLS) / sizeof RUNTIME_GO_SYSCALLS[0])
 #define MAX_DECLARED 128
 
 /* Numbers the filter admits, in the order they were declared. */
 static int g_declared[MAX_DECLARED];
 static int g_declared_count;
-/* Non-zero when a runtime syscall profile (`runtime-libc`) is active, enabling non-fatal
- * runtime signal delivery (`SIGALRM`/`SIGPIPE`) and Landlock-only path-metadata `EACCES`. */
+/* 0 = strict/leaf, 1 = runtime-libc (SIGALRM/SIGPIPE), 2 = runtime-go (+SIGURG). */
 static int g_is_runtime_profile = 0;
+/* Non-zero when guarded thread-only `clone` is declared (`runtime-go` or custom list with `clone`). */
+static int g_allow_multithread = 0;
+#define MAX_GUEST_THREADS 16
 /* Built from the declared set; the child installs it unchanged (or tightens it when
  * Landlock is the only filesystem boundary). */
 #define MAX_FILTER_INSNS 512
@@ -590,6 +713,9 @@ static int is_fs_create_syscall(int nr) {
 }
 
 /* Allowed `prctl(option, ...)` option constants (applied to both named profiles and custom lists). */
+#ifndef PR_SET_VMA
+#define PR_SET_VMA 0x53564d41U
+#endif
 static const uint32_t ALLOWED_PRCTL_OPTIONS[] = {
     PR_GET_NAME,
     PR_SET_NAME,
@@ -598,6 +724,7 @@ static const uint32_t ALLOWED_PRCTL_OPTIONS[] = {
     PR_GET_TIMERSLACK,
     PR_CAPBSET_READ,
     PR_GET_SECCOMP,
+    PR_SET_VMA,
 };
 #define ALLOWED_PRCTL_COUNT ((sizeof ALLOWED_PRCTL_OPTIONS) / sizeof ALLOWED_PRCTL_OPTIONS[0])
 
@@ -618,6 +745,18 @@ static uint8_t bpf_jmp_off(size_t target, size_t cur) {
  *      - `openat` / `open`: reject `O_PATH` (Landlock-only) and `O_CREAT`/`__O_TMPFILE` (no tmpfs)
  *   6. Default -> SECCOMP_RET_TRAP.
  */
+#ifndef CLONE_NEWCGROUP
+#define CLONE_NEWCGROUP 0x02000000U
+#endif
+#ifndef CLONE_NEWTIME
+#define CLONE_NEWTIME 0x00000080U
+#endif
+#define CLONE_REQUIRED_FLAGS ((uint32_t)(CLONE_THREAD | CLONE_VM | CLONE_SIGHAND))
+#define CLONE_FORBIDDEN_FLAGS                                                         \
+  ((uint32_t)(CLONE_NEWNS | CLONE_NEWCGROUP | CLONE_NEWUTS | CLONE_NEWIPC |           \
+              CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWNET | CLONE_NEWTIME |           \
+              CLONE_VFORK | CLONE_PTRACE | CLONE_UNTRACED))
+
 static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pid) {
   int plain[MAX_DECLARED];
   int eacces_meta[MAX_DECLARED];
@@ -629,6 +768,7 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
   int guard_mprotect = 0;
   int guard_prctl = 0;
   int guard_tgkill = 0;
+  int guard_clone = 0;
   uint32_t open_reject_mask = 0;
   if (!allow_path_meta) open_reject_mask |= (uint32_t)O_PATH;
   if (!allow_create) {
@@ -643,6 +783,10 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
     /* Never allow clone3 to create untraced processes; always handled below as ENOSYS. */
     if (nr == SYS_clone3) continue;
 #endif
+    if (nr == SYS_clone) {
+      guard_clone = 1;
+      continue;
+    }
     if (!allow_path_meta && is_path_metadata_syscall(nr)) {
       if (g_is_runtime_profile) eacces_meta[me++] = nr;
       continue;
@@ -698,8 +842,12 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
   if (guard_mprotect) body += 3;
   /* prctl guard: JEQ nr (1) + LD hi (1) + JEQ 0 (1) + LD lo (1) + ALLOWED_PRCTL_COUNT JEQs + JA trap (1) */
   if (guard_prctl) body += 4 + ALLOWED_PRCTL_COUNT + 1;
-  /* tgkill guard: JEQ nr (1) + args[0] hi/lo (4) + args[1] hi/lo (4) = 9 insns */
-  if (guard_tgkill) body += 9;
+  /* clone guard: JEQ nr (1) + LD hi (1) + JEQ 0 (1) + LD lo (1) + AND req (1) + JEQ req (1) + LD lo (1) + JSET forbid (1) = 8 */
+  if (guard_clone) body += 8;
+  /* tgkill guard:
+   * - single-thread: JEQ nr (1) + args[0] hi/lo (4) + args[1] hi/lo (4) = 9 insns
+   * - multi-thread:  JEQ nr (1) + args[0] hi/lo (4) = 5 insns (kernel enforces tid in tgid) */
+  if (guard_tgkill) body += guard_clone ? 5 : 9;
 
   size_t idx_trap = body;
   size_t idx_allow = body + 1;
@@ -786,29 +934,58 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
     g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JA, ja_trap, 0, 0);
   }
 #endif
+  if (guard_clone) {
+    /* Closed 64-bit thread-only `clone(flags, ...)`: require high 32-bit word == 0,
+     * require CLONE_THREAD | CLONE_VM | CLONE_SIGHAND, and reject namespace/vfork/ptrace
+     * flags. Applied identically to `runtime-go` and custom `--allow-syscalls` lists. */
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_clone, 0, 7);
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4);
+    uint8_t jf_c0 = bpf_jmp_off(idx_trap, k);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, jf_c0);
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
+    g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_ALU | BPF_AND | BPF_K, CLONE_REQUIRED_FLAGS);
+    uint8_t jf_c1 = bpf_jmp_off(idx_trap, k);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, CLONE_REQUIRED_FLAGS, 0, jf_c1);
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
+    uint8_t jt_c2 = bpf_jmp_off(idx_trap, k);
+    uint8_t jf_c2 = bpf_jmp_off(idx_allow, k);
+    g_filter[k++] =
+        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, CLONE_FORBIDDEN_FLAGS, jt_c2, jf_c2);
+  }
 #ifdef SYS_tgkill
   if (guard_tgkill) {
-    /* Restrict tgkill(tgid, tid, sig) strictly to the guest's own single-thread PID/TID so
-     * an untrusted ELF under --allow-no-namespaces can never signal the supervisor or any
-     * other same-UID host process. Checks both 32-bit halves of args[0] and args[1]. */
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_tgkill, 0, 8);
+    /* Restrict tgkill(tgid, tid, sig) strictly to the guest's own thread group (`args[0] == self_pid`).
+     * In single-thread mode also pin `args[1] == self_pid`; in multi-thread mode the Linux kernel
+     * enforces that `tid` belongs to `tgid == self_pid`, allowing `SIGURG` preemption between the
+     * guest's own worker threads while still preventing signaling any other host process. */
+    uint8_t skip_tg = guard_clone ? 4 : 8;
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_tgkill, 0, skip_tg);
     g_filter[k++] =
         (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4);
     uint8_t jf_t0 = bpf_jmp_off(idx_trap, k);
     g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, jf_t0);
     g_filter[k++] =
         (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
-    uint8_t jf_t1 = bpf_jmp_off(idx_trap, k);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, self_pid, 0, jf_t1);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]) + 4);
-    uint8_t jf_t2 = bpf_jmp_off(idx_trap, k);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, jf_t2);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]));
-    uint8_t jt_ok = bpf_jmp_off(idx_allow, k);
-    uint8_t jf_t3 = bpf_jmp_off(idx_trap, k);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, self_pid, jt_ok, jf_t3);
+    if (guard_clone) {
+      uint8_t jt_ok = bpf_jmp_off(idx_allow, k);
+      uint8_t jf_t1 = bpf_jmp_off(idx_trap, k);
+      g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, self_pid, jt_ok, jf_t1);
+    } else {
+      uint8_t jf_t1 = bpf_jmp_off(idx_trap, k);
+      g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, self_pid, 0, jf_t1);
+      g_filter[k++] =
+          (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]) + 4);
+      uint8_t jf_t2 = bpf_jmp_off(idx_trap, k);
+      g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, jf_t2);
+      g_filter[k++] =
+          (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]));
+      uint8_t jt_ok = bpf_jmp_off(idx_allow, k);
+      uint8_t jf_t3 = bpf_jmp_off(idx_trap, k);
+      g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, self_pid, jt_ok, jf_t3);
+    }
   }
 #endif
   if (k != idx_trap) _exit(120);
@@ -843,6 +1020,7 @@ static int declare_leaf_case_syscalls(const char *spec, char *bad, size_t bad_si
 static int declare_syscalls(const char *spec, char *bad, size_t bad_size) {
   g_declared_count = 0;
   g_is_runtime_profile = 0;
+  g_allow_multithread = 0;
   if (spec == NULL) spec = "elf-static";
   if (strcmp(spec, "leaf") == 0 || strcmp(spec, "leaf-v1") == 0) {
     for (size_t i = 0; i < LEAF_SYSCALL_COUNT; i++)
@@ -863,6 +1041,14 @@ static int declare_syscalls(const char *spec, char *bad, size_t bad_size) {
     build_filter(1, 1, 0);
     return 0;
   }
+  if (strcmp(spec, "runtime-go") == 0) {
+    g_is_runtime_profile = 2;
+    g_allow_multithread = 1;
+    for (size_t i = 0; i < RUNTIME_GO_SYSCALL_COUNT; i++)
+      if (add_declared(RUNTIME_GO_SYSCALLS[i], bad, bad_size) != 0) return -1;
+    build_filter(1, 1, 0);
+    return 0;
+  }
   char copy[1024];
   if (strlen(spec) >= sizeof copy) {
     snprintf(bad, bad_size, "list is longer than %zu bytes", sizeof copy - 1);
@@ -872,6 +1058,7 @@ static int declare_syscalls(const char *spec, char *bad, size_t bad_size) {
   char *save = NULL;
   for (char *token = strtok_r(copy, ", \t", &save); token != NULL; token = strtok_r(NULL, ", \t", &save)) {
     if (add_declared(token, bad, bad_size) != 0) return -1;
+    if (strcmp(token, "clone") == 0) g_allow_multithread = 1;
   }
   if (g_declared_count == 0) {
     snprintf(bad, bad_size, "the declared list is empty");
@@ -1057,7 +1244,7 @@ typedef struct {
   volatile region_rec region[MAX_REGIONS];
 } shared_page;
 enum { OUT_RETURNED, OUT_EXITED, OUT_TRAP, OUT_FAULT, OUT_SECCOMP, OUT_TIMEOUT, OUT_CPU_LIMIT,
-       OUT_STEP_LIMIT, OUT_RSS_LIMIT, OUT_SETUP, OUT_NONE };
+       OUT_STEP_LIMIT, OUT_RSS_LIMIT, OUT_THREAD_LIMIT, OUT_SETUP, OUT_NONE };
 /* offset, rax, rdi, rsi, rcx, rdx, r8, r9, r10, r11, rflags */
 typedef struct { uint64_t v[GUEST_NSTEP_FIELDS]; } trace_step;
 
@@ -2945,27 +3132,102 @@ static int probe_landlock_abi(void) {
   return abi >= 1 ? 1 : 0;
 }
 
-static int wait_stop(int pid, int *status, uint64_t deadline, pipes *pl, int *timed_out, int spin,
-                     uint64_t advisory_rss_limit, int *rss_exceeded) {
+typedef struct {
+  pid_t tids[MAX_GUEST_THREADS];
+  int started[MAX_GUEST_THREADS];
+  int count;
+  pid_t leader;
+  int leader_exited;
+  int leader_status;
+  int any_nonzero_exit;
+  int last_nonzero_status;
+} thread_table;
+
+static void thread_table_init(thread_table *tt, pid_t leader) {
+  memset(tt, 0, sizeof *tt);
+  tt->leader = leader;
+  tt->tids[0] = leader;
+  tt->started[0] = 1;
+  tt->count = 1;
+}
+
+static int thread_table_find(const thread_table *tt, pid_t tid) {
+  for (int i = 0; i < tt->count; i++) {
+    if (tt->tids[i] == tid) return i;
+  }
+  return -1;
+}
+
+static int thread_table_add(thread_table *tt, pid_t tid, int mark_started) {
+  int idx = thread_table_find(tt, tid);
+  if (idx >= 0) {
+    if (mark_started) tt->started[idx] = 1;
+    return 0;
+  }
+  if (tt->count >= MAX_GUEST_THREADS) return -1;
+  tt->tids[tt->count] = tid;
+  tt->started[tt->count] = mark_started ? 1 : 0;
+  tt->count++;
+  return 0;
+}
+
+static void thread_table_remove(thread_table *tt, pid_t tid) {
+  int idx = thread_table_find(tt, tid);
+  if (idx < 0) return;
+  for (int i = idx; i + 1 < tt->count; i++) {
+    tt->tids[i] = tt->tids[i + 1];
+    tt->started[i] = tt->started[i + 1];
+  }
+  tt->count--;
+}
+
+static void kill_and_reap_threads(thread_table *tt, run_state *st) {
+  kill(tt->leader, SIGKILL);
+  kill(-tt->leader, SIGKILL);
+  for (int i = 0; i < tt->count; i++) {
+    if (tt->tids[i] > 1) kill(tt->tids[i], SIGKILL);
+  }
+  for (;;) {
+    int ws = 0;
+    pid_t got = waitpid(-1, &ws, __WALL);
+    if (got > 0) {
+      if (WIFEXITED(ws) || WIFSIGNALED(ws)) {
+        if (got == tt->leader && !tt->leader_exited) {
+          tt->leader_exited = 1;
+          tt->leader_status = ws;
+          st->status = ws;
+        }
+        thread_table_remove(tt, got);
+        continue;
+      }
+      kill(got, SIGKILL);
+      ptrace(PTRACE_CONT, got, NULL, NULL);
+      continue;
+    }
+    if (got < 0 && errno == EINTR) continue;
+    break;
+  }
+  st->reaped = 1;
+}
+
+static int wait_stop(int leader, int any_tid, pid_t *out_tid, int *status, uint64_t deadline, pipes *pl,
+                     int *timed_out, int spin, uint64_t advisory_rss_limit, int *rss_exceeded) {
   struct pollfd fds[3] = {{pl->out_fd, POLLIN, 0}, {pl->err_fd, POLLIN, 0}, {pl->pipe_fd, POLLIN, 0}};
-  /* A stop that arrives within a few hundred yields is the common case: the guest went
-   * straight from a resumed stop into the next trap. Yielding first keeps that round trip
-   * in the microsecond range instead of paying a poll timeout for it. A guest that runs
-   * for longer sleeps on the pipes and costs nothing. */
   uint64_t yields = spin ? 1u << 30 : 500;
   uint64_t poll_count = 0;
   for (;;) {
-    int r = waitpid(pid, status, WNOHANG);
-    if (r == pid) return 1;
+    pid_t r = waitpid(any_tid ? -1 : leader, status, WNOHANG | __WALL);
+    if (r > 0) {
+      if (out_tid != NULL) *out_tid = r;
+      return 1;
+    }
     if (r < 0 && errno != EINTR) return -1;
     drain(pl->out_fd, pl->out);
     drain(pl->err_fd, pl->err);
-    /* The pipe is drained while the guest runs, not after it: a routine that writes more than
-     * the capture holds would otherwise block on a full pipe and be killed at the deadline. */
     if (pl->pipe_fd >= 0) drain(pl->pipe_fd, pl->pipe);
     if (advisory_rss_limit > 0 && rss_exceeded != NULL && ((poll_count++ & 7u) == 0)) {
       uint64_t cur_rss = 0;
-      if (read_proc_rss_bytes((pid_t)pid, &cur_rss) == 0 && cur_rss > advisory_rss_limit) {
+      if (read_proc_rss_bytes((pid_t)leader, &cur_rss) == 0 && cur_rss > advisory_rss_limit) {
         *rss_exceeded = 1;
         return 0;
       }
@@ -3132,17 +3394,21 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
    * is over either way: kill whatever the child is doing and reap it here. Its status is
    * still the initial zero on this path, and a zero status reads as a clean exit, so the
    * check has to be on whether this code saw the child die, not on the status. */
-  int first = wait_stop(pid, &st->status, deadline, &pl, &st->timed_out, single_step,
+  thread_table threads;
+  thread_table_init(&threads, pid);
+  pid_t stopped_tid = pid;
+  int first = wait_stop(pid, 0, &stopped_tid, &st->status, deadline, &pl, &st->timed_out, single_step,
                         st->advisory_rss_limit, &st->rss_exceeded);
   if (first != 1 || !WIFSTOPPED(st->status)) {
     if (first == 1) {
       st->reaped = 1;
     } else {
-      kill_and_reap(pid, st);
+      kill_and_reap_threads(&threads, st);
     }
     return;
   }
-  ptrace(PTRACE_SETOPTIONS, pid, NULL, (void *)(uintptr_t)PTRACE_O_EXITKILL);
+  unsigned long ptrace_opts = PTRACE_O_EXITKILL | PTRACE_O_TRACECLONE | PTRACE_O_TRACEFORK | PTRACE_O_TRACEVFORK;
+  ptrace(PTRACE_SETOPTIONS, pid, NULL, (void *)(uintptr_t)ptrace_opts);
   /* Snapshot the setup metadata into supervisor-private memory and release the shared page
    * before resuming the child for its first instruction. */
   memcpy(&g_share_snap, (const void *)g_share, sizeof g_share_snap);
@@ -3168,16 +3434,50 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
   ptrace(PTRACE_CONT, pid, NULL, NULL);
 
   for (;;) {
-    if (wait_stop(pid, &st->status, deadline, &pl, &st->timed_out, single_step,
-                  st->advisory_rss_limit, &st->rss_exceeded) != 1)
+    int wstatus = 0;
+    pid_t tid = pid;
+    if (wait_stop(pid, 1, &tid, &wstatus, deadline, &pl, &st->timed_out, single_step,
+                  st->advisory_rss_limit, &st->rss_exceeded) != 1) {
+      kill_and_reap_threads(&threads, st);
       return;
-    if (WIFEXITED(st->status) || WIFSIGNALED(st->status)) {
+    }
+    if (WIFEXITED(wstatus) || WIFSIGNALED(wstatus)) {
+      thread_table_remove(&threads, tid);
+      if (tid == pid) {
+        threads.leader_exited = 1;
+        threads.leader_status = wstatus;
+      }
+      if (WIFEXITED(wstatus) && WEXITSTATUS(wstatus) != 0) {
+        threads.any_nonzero_exit = 1;
+        threads.last_nonzero_status = wstatus;
+      }
+      /* A worker thread killed by a fatal signal (other than SIGKILL from exit_group/OOM)
+       * terminates the entire thread group immediately with a fault/seccomp/cpu verdict. */
+      if (WIFSIGNALED(wstatus)) {
+        int died = WTERMSIG(wstatus);
+        if (died == SIGSYS) {
+          st->outcome = OUT_SECCOMP;
+          kill_and_reap_threads(&threads, st);
+          return;
+        }
+        if (died == SIGXCPU) {
+          st->outcome = OUT_CPU_LIMIT;
+          kill_and_reap_threads(&threads, st);
+          return;
+        }
+        if (died != SIGKILL) {
+          st->outcome = OUT_FAULT;
+          memset(&st->fault, 0, sizeof st->fault);
+          st->fault.signo = (uint32_t)died;
+          st->have_fault = 1;
+          kill_and_reap_threads(&threads, st);
+          return;
+        }
+      }
+      if (threads.count > 0) continue;
       st->reaped = 1;
-      /* Always tear down the guest's entire process group on exit so no background child
-       * process can ever outlive the supervisor. */
       kill(-pid, SIGKILL);
-      /* A death that never became a stop: the kernel killed the guest outright. Which
-       * signal did it names the outcome, and it is the kernel's word, not the guest's. */
+      st->status = threads.any_nonzero_exit ? threads.last_nonzero_status : threads.leader_status;
       if (WIFSIGNALED(st->status)) {
         int died = WTERMSIG(st->status);
         if (died == SIGSYS) {
@@ -3193,9 +3493,98 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       }
       return;
     }
-    int sig = WSTOPSIG(st->status);
+    int sig = WSTOPSIG(wstatus);
+    int ptrace_ev = (wstatus >> 16) & 0xffff;
+    /* Handle ptrace fork/vfork/clone events before normal signal/trap inspection. */
+    if (sig == SIGTRAP && (ptrace_ev == PTRACE_EVENT_FORK || ptrace_ev == PTRACE_EVENT_VFORK)) {
+      unsigned long new_pid = 0;
+      if (ptrace(PTRACE_GETEVENTMSG, tid, NULL, &new_pid) == 0 && new_pid > 1) {
+        kill((pid_t)new_pid, SIGKILL);
+        kill(-(pid_t)new_pid, SIGKILL);
+      }
+      st->outcome = OUT_SECCOMP;
+      kill_and_reap_threads(&threads, st);
+      return;
+    }
+    if (sig == SIGTRAP && ptrace_ev == PTRACE_EVENT_CLONE) {
+      unsigned long new_tid = 0;
+      if (ptrace(PTRACE_GETEVENTMSG, tid, NULL, &new_tid) != 0 || new_tid <= 1) {
+        st->outcome = OUT_SECCOMP;
+        kill_and_reap_threads(&threads, st);
+        return;
+      }
+      if (!g_allow_multithread) {
+        kill((pid_t)new_tid, SIGKILL);
+        st->outcome = OUT_SECCOMP;
+        kill_and_reap_threads(&threads, st);
+        return;
+      }
+      if (thread_table_add(&threads, (pid_t)new_tid, 0) != 0) {
+        kill((pid_t)new_tid, SIGKILL);
+        st->outcome = OUT_THREAD_LIMIT;
+        kill_and_reap_threads(&threads, st);
+        return;
+      }
+      ptrace(PTRACE_CONT, tid, NULL, NULL);
+      continue;
+    }
+    if (tid != pid && sig == SIGSTOP) {
+      int idx = thread_table_find(&threads, tid);
+      if (idx < 0 || !threads.started[idx]) {
+        if (!g_allow_multithread) {
+          kill(tid, SIGKILL);
+          st->outcome = OUT_SECCOMP;
+          kill_and_reap_threads(&threads, st);
+          return;
+        }
+        if (thread_table_add(&threads, tid, 1) != 0) {
+          kill(tid, SIGKILL);
+          st->outcome = OUT_THREAD_LIMIT;
+          kill_and_reap_threads(&threads, st);
+          return;
+        }
+        ptrace(PTRACE_CONT, tid, NULL, NULL);
+        continue;
+      }
+    }
+    /* Non-leader worker thread stops (only active under multi-thread ELF profiles). */
+    if (tid != pid) {
+      if (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE || sig == SIGABRT) {
+        fault_from_stop(tid, sig, &st->fault);
+        st->have_fault = 1;
+        st->offset_known = 1;
+        st->outcome = OUT_FAULT;
+        kill_and_reap_threads(&threads, st);
+        return;
+      }
+      if (sig == SIGSYS) {
+        st->outcome = OUT_SECCOMP;
+        kill_and_reap_threads(&threads, st);
+        return;
+      }
+      if (sig == SIGXCPU) {
+        st->outcome = OUT_CPU_LIMIT;
+        kill_and_reap_threads(&threads, st);
+        return;
+      }
+      if ((g_is_runtime_profile >= 1 && (sig == SIGALRM || sig == SIGPIPE)) ||
+          (g_is_runtime_profile >= 2 && sig == SIGURG)) {
+        ptrace(PTRACE_CONT, tid, NULL, (void *)(uintptr_t)sig);
+        continue;
+      }
+      fault_from_stop(tid, sig, &st->fault);
+      st->have_fault = 1;
+      st->offset_known = 1;
+      st->outcome = OUT_FAULT;
+      kill_and_reap_threads(&threads, st);
+      return;
+    }
+    st->status = wstatus;
     guest_regs_t regs;
-    if (guest_get_regs(pid, &regs) != 0) return;
+    if (guest_get_regs(pid, &regs) != 0) {
+      kill_and_reap_threads(&threads, st);
+      return;
+    }
     uint64_t base = g_share->code_base, code_len = g_share->code_len;
     uint64_t rip = guest_reg_pc(&regs);
     int inside = rip >= base && rip - base < code_len;
@@ -3338,19 +3727,20 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       st->have_fault = 1;
       st->offset_known = 1;
       st->outcome = OUT_FAULT;
-      kill_and_reap(pid, st);
+      kill_and_reap_threads(&threads, st);
       return;
     } else if (sig == SIGSYS) {
       st->outcome = OUT_SECCOMP;
-      kill_and_reap(pid, st);
+      kill_and_reap_threads(&threads, st);
       return;
     } else if (sig == SIGXCPU) {
       st->outcome = OUT_CPU_LIMIT;
-      kill_and_reap(pid, st);
+      kill_and_reap_threads(&threads, st);
       return;
-    } else if (g_is_runtime_profile && (sig == SIGALRM || sig == SIGPIPE)) {
-      /* Under runtime profiles (`runtime-libc`), deliver non-fatal runtime signals to the
-       * guest's own signal disposition while keeping fatal signals (`SIGSEGV`, `SIGBUS`,
+    } else if ((g_is_runtime_profile >= 1 && (sig == SIGALRM || sig == SIGPIPE)) ||
+               (g_is_runtime_profile >= 2 && sig == SIGURG)) {
+      /* Under runtime profiles (`runtime-libc` / `runtime-go`), deliver non-fatal runtime signals
+       * to the guest's own signal disposition while keeping fatal signals (`SIGSEGV`, `SIGBUS`,
        * `SIGILL`, `SIGFPE`, `SIGABRT`, `SIGSYS`, `SIGXCPU`) as immediate fault verdicts. */
       if (!single_step) ptrace(PTRACE_CONT, pid, NULL, (void *)(uintptr_t)sig);
       else ptrace(PTRACE_SINGLESTEP, pid, NULL, (void *)(uintptr_t)sig);
@@ -3361,7 +3751,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       st->have_fault = 1;
       st->offset_known = 1;
       st->outcome = OUT_FAULT;
-      kill_and_reap(pid, st);
+      kill_and_reap_threads(&threads, st);
       return;
     }
 

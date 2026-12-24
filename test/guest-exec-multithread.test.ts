@@ -1,0 +1,347 @@
+/**
+ * Toolchain-free and native-C tests for PR 10:
+ * - Closed 64-bit thread-only `clone` BPF filter (applied to BOTH `runtime-go` and custom
+ *   `--allow-syscalls` lists): traps fork, vfork, namespace creation, CLONE_UNTRACED, and
+ *   high-32-bit flag smuggling while admitting thread-only `clone`.
+ * - Multi-thread ptrace supervision (`MAX_GUEST_THREADS = 16`): worker lifecycle,
+ *   cross-thread `tgkill(self_tgid, worker_tid, SIGURG)` delivery under `runtime-go`,
+ *   aggregate termination, worker fault teardown, and `thread-limit` enforcement.
+ * - Cross-process `tgkill(otherPid)` refusal preserved in multi-thread mode.
+ * - Documented fail-closed `SIGSEGV` divergence (even with a guest SIGSEGV handler).
+ */
+import test from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const CLI = join(process.cwd(), "src", "cli.ts");
+const IS_X64_LINUX = process.platform === "linux" && process.arch === "x64";
+
+function runCli(args: string[]): { status: number; stdout: string; stderr: string } {
+  const res = spawnSync(process.execPath, [CLI, ...args], {
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  return {
+    status: res.status ?? -1,
+    stdout: res.stdout ?? "",
+    stderr: res.stderr ?? "",
+  };
+}
+
+function hasClang(): boolean {
+  const res = spawnSync("clang", ["--version"], { encoding: "utf8" });
+  return res.status === 0;
+}
+
+test(
+  "PR 10: multi-thread supervision, SIGURG delivery, aggregate exit, thread-limit, and closed 64-bit clone/tgkill guards",
+  { skip: !IS_X64_LINUX || !hasClang() },
+  () => {
+    const dir = mkdtempSync(join(tmpdir(), "zerolang-pr10-"));
+    try {
+      const srcPath = join(dir, "mt.c");
+      const binPath = join(dir, "mt.elf");
+      writeFileSync(
+        srcPath,
+        [
+          "#define _GNU_SOURCE",
+          "#include <errno.h>",
+          "#include <sched.h>",
+          "#include <signal.h>",
+          "#include <stdatomic.h>",
+          "#include <stdint.h>",
+          "#include <stdio.h>",
+          "#include <stdlib.h>",
+          "#include <string.h>",
+          "#include <sys/mman.h>",
+          "#include <sys/syscall.h>",
+          "#include <unistd.h>",
+          "",
+          "#ifndef CLONE_NEWCGROUP",
+          "#define CLONE_NEWCGROUP 0x02000000",
+          "#endif",
+          "",
+          "static atomic_int g_urg_hits = 0;",
+          "static atomic_int g_workers_ready = 0;",
+          "static atomic_int g_worker_tids[32];",
+          "static atomic_int g_release = 0;",
+          "static atomic_int g_workers_done = 0;",
+          "",
+          "static void on_sigurg(int sig) {",
+          "  (void)sig;",
+          "  atomic_fetch_add(&g_urg_hits, 1);",
+          "}",
+          "",
+          "static void on_sigsegv(int sig) {",
+          "  (void)sig;",
+          "  _exit(0);",
+          "}",
+          "",
+          "static long raw_clone_thread(void (*fn)(void *), void *arg, uint64_t flags, void *stack_top) {",
+          "  long ret;",
+          "  /* Push fn and arg onto the top of the child stack (16-byte aligned). */",
+          "  uint64_t *sp = (uint64_t *)((uintptr_t)stack_top & ~(uintptr_t)15);",
+          "  sp[-1] = (uint64_t)(uintptr_t)arg;",
+          "  sp[-2] = (uint64_t)(uintptr_t)fn;",
+          "  void *child_sp = &sp[-2];",
+          "  __asm__ volatile(",
+          '    "movq %1, %%rdi\\n\\t"',
+          '    "movq %2, %%rsi\\n\\t"',
+          '    "xorq %%rdx, %%rdx\\n\\t"',
+          '    "xorq %%r10, %%r10\\n\\t"',
+          '    "xorq %%r8, %%r8\\n\\t"',
+          '    "movq $56, %%rax\\n\\t"',
+          '    "syscall\\n\\t"',
+          '    "testq %%rax, %%rax\\n\\t"',
+          '    "jnz 1f\\n\\t"',
+          '    "popq %%rax\\n\\t"',
+          '    "popq %%rdi\\n\\t"',
+          '    "call *%%rax\\n\\t"',
+          '    "movq $60, %%rax\\n\\t"',
+          '    "xorq %%rdi, %%rdi\\n\\t"',
+          '    "syscall\\n\\t"',
+          '    "1:\\n\\t"',
+          '    : "=a"(ret)',
+          '    : "r"(flags), "r"(child_sp)',
+          '    : "rdi", "rsi", "rdx", "r10", "r8", "rcx", "r11", "memory"',
+          "  );",
+          "  return ret;",
+          "}",
+          "",
+          "static void worker_urg(void *arg) {",
+          "  int idx = (int)(uintptr_t)arg;",
+          "  int tid = (int)syscall(SYS_gettid);",
+          "  atomic_store(&g_worker_tids[idx], tid);",
+          "  atomic_fetch_add(&g_workers_ready, 1);",
+          "  while (atomic_load(&g_release) == 0) usleep(1000);",
+          "  atomic_fetch_add(&g_workers_done, 1);",
+          "  syscall(SYS_exit, 0);",
+          "}",
+          "",
+          "static void worker_nonzero(void *arg) {",
+          "  (void)arg;",
+          "  usleep(5000);",
+          "  syscall(SYS_exit, 7);",
+          "}",
+          "",
+          "static void worker_fault(void *arg) {",
+          "  (void)arg;",
+          "  usleep(5000);",
+          "  volatile int *p = (volatile int *)0;",
+          "  *p = 42;",
+          "  syscall(SYS_exit, 0);",
+          "}",
+          "",
+          "static void worker_hold(void *arg) {",
+          "  (void)arg;",
+          "  for (int i = 0; i < 200; i++) usleep(5000);",
+          "  syscall(SYS_exit, 0);",
+          "}",
+          "",
+          "static void *alloc_stack(void) {",
+          "  void *p = mmap(NULL, 65536, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);",
+          "  if (p == MAP_FAILED) _exit(90);",
+          "  return (uint8_t *)p + 65536;",
+          "}",
+          "",
+          "int main(int argc, char **argv) {",
+          '  const char *mode = argc > 1 ? argv[1] : "ok";',
+          "  uint64_t thread_flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM;",
+          '  if (strcmp(mode, "ok") == 0) {',
+          "    struct sigaction sa;",
+          "    memset(&sa, 0, sizeof sa);",
+          "    sa.sa_handler = on_sigurg;",
+          "    sigaction(SIGURG, &sa, NULL);",
+          "    for (int i = 0; i < 3; i++) {",
+          "      long tid = raw_clone_thread(worker_urg, (void *)(uintptr_t)i, thread_flags, alloc_stack());",
+          "      if (tid <= 0) return 20 + i;",
+          "    }",
+          "    while (atomic_load(&g_workers_ready) < 3) usleep(1000);",
+          "    pid_t self = getpid();",
+          "    for (int i = 0; i < 3; i++) {",
+          "      int wtid = atomic_load(&g_worker_tids[i]);",
+          "      if (syscall(SYS_tgkill, self, wtid, SIGURG) != 0) return 30 + i;",
+          "    }",
+          "    for (int tries = 0; tries < 200 && atomic_load(&g_urg_hits) < 3; tries++) usleep(1000);",
+          "    atomic_store(&g_release, 1);",
+          "    while (atomic_load(&g_workers_done) < 3) usleep(1000);",
+          '    printf("urg=%d\\n", atomic_load(&g_urg_hits));',
+          "    return atomic_load(&g_urg_hits) == 3 ? 0 : 40;",
+          "  }",
+          '  if (strcmp(mode, "worker-nonzero") == 0) {',
+          "    long tid = raw_clone_thread(worker_nonzero, NULL, thread_flags, alloc_stack());",
+          "    if (tid <= 0) return 21;",
+          "    /* Leader exits 0 via SYS_exit (single thread), leaving worker to exit 7. */",
+          "    syscall(SYS_exit, 0);",
+          "  }",
+          '  if (strcmp(mode, "worker-fault") == 0) {',
+          "    long tid = raw_clone_thread(worker_fault, NULL, thread_flags, alloc_stack());",
+          "    if (tid <= 0) return 22;",
+          "    usleep(500000);",
+          "    return 0;",
+          "  }",
+          '  if (strcmp(mode, "thread-limit") == 0) {',
+          "    for (int i = 0; i < 20; i++) {",
+          "      long tid = raw_clone_thread(worker_hold, NULL, thread_flags, alloc_stack());",
+          "      if (tid <= 0) return 23;",
+          "    }",
+          "    usleep(100000);",
+          "    return 0;",
+          "  }",
+          '  if (strcmp(mode, "clone-fork") == 0) {',
+          "    syscall(SYS_clone, (uint64_t)SIGCHLD, 0, 0, 0, 0);",
+          "    return 0;",
+          "  }",
+          '  if (strcmp(mode, "clone-vfork") == 0) {',
+          "    syscall(SYS_clone, (uint64_t)(CLONE_VM | CLONE_VFORK | SIGCHLD), 0, 0, 0, 0);",
+          "    return 0;",
+          "  }",
+          '  if (strcmp(mode, "clone-newuser") == 0) {',
+          "    syscall(SYS_clone, thread_flags | (uint64_t)CLONE_NEWUSER, 0, 0, 0, 0);",
+          "    return 0;",
+          "  }",
+          '  if (strcmp(mode, "clone-untraced") == 0) {',
+          "    syscall(SYS_clone, thread_flags | (uint64_t)CLONE_UNTRACED, 0, 0, 0, 0);",
+          "    return 0;",
+          "  }",
+          '  if (strcmp(mode, "clone-hi32") == 0) {',
+          "    uint64_t bad = (1ULL << 32) | thread_flags;",
+          "    syscall(SYS_clone, bad, 0, 0, 0, 0);",
+          "    return 0;",
+          "  }",
+          '  if (strcmp(mode, "tgkill-other") == 0) {',
+          "    int other = argc > 2 ? atoi(argv[2]) : 1;",
+          "    syscall(SYS_tgkill, other, other, 0);",
+          "    return 0;",
+          "  }",
+          '  if (strcmp(mode, "sigsegv-handler") == 0) {',
+          "    struct sigaction sa;",
+          "    memset(&sa, 0, sizeof sa);",
+          "    sa.sa_handler = on_sigsegv;",
+          "    sigaction(SIGSEGV, &sa, NULL);",
+          "    volatile int *p = (volatile int *)0;",
+          "    *p = 1;",
+          "    return 0;",
+          "  }",
+          '  if (strcmp(mode, "self-sigurg") == 0) {',
+          "    struct sigaction sa;",
+          "    memset(&sa, 0, sizeof sa);",
+          "    sa.sa_handler = on_sigurg;",
+          "    sigaction(SIGURG, &sa, NULL);",
+          "    raise(SIGURG);",
+          "    return 0;",
+          "  }",
+          "  return 1;",
+          "}",
+          "",
+        ].join("\n"),
+      );
+      const cc = spawnSync("clang", ["-O2", "-fPIE", "-static-pie", "-o", binPath, srcPath], {
+        encoding: "utf8",
+      });
+      assert.equal(cc.status, 0, cc.stderr);
+
+      const base = [
+        "run-elf",
+        "--allow-no-namespaces",
+        "--unverified",
+        "--elf",
+        binPath,
+        "--elf-mode",
+        "static-pie",
+        "--allow-syscalls",
+        "runtime-go",
+      ];
+
+      // 1. Multi-thread lifecycle + cross-thread `tgkill(..., SIGURG)` delivery -> exited 0 with `urg=3`!
+      const rOk = runCli([...base, "--argv", "ok"]);
+      assert.equal(rOk.status, 0, rOk.stderr || rOk.stdout);
+      const jOk = JSON.parse(rOk.stdout);
+      assert.equal(jOk.outcome, "exited");
+      assert.equal(jOk.exit, 0);
+      assert.equal(Buffer.from(jOk.stdout, "hex").toString("utf8").trim(), "urg=3");
+
+      // 2. Aggregate termination: worker exits 7 while leader exits 0 -> run reports exit 7!
+      const rNonZero = runCli([...base, "--argv", "worker-nonzero"]);
+      assert.equal(rNonZero.status, 0, rNonZero.stderr || rNonZero.stdout);
+      const jNonZero = JSON.parse(rNonZero.stdout);
+      assert.equal(jNonZero.outcome, "exited");
+      assert.equal(jNonZero.exit, 7);
+
+      // 3. Worker thread SIGSEGV kills entire thread group and reports `fault` (`SIGSEGV`)!
+      const rFault = runCli([...base, "--argv", "worker-fault"]);
+      assert.equal(rFault.status, 1);
+      const jFault = JSON.parse(rFault.stdout);
+      assert.equal(jFault.outcome, "fault");
+      assert.equal(jFault.signalName, "SIGSEGV");
+
+      // 4. Exceeding MAX_GUEST_THREADS (16) terminates thread group with `outcome: "thread-limit"`!
+      const rLimit = runCli([...base, "--argv", "thread-limit"]);
+      assert.equal(rLimit.status, 1);
+      const jLimit = JSON.parse(rLimit.stdout);
+      assert.equal(jLimit.outcome, "thread-limit");
+
+      // 5. Closed 64-bit `clone` BPF guard rejects fork, vfork, CLONE_NEWUSER, CLONE_UNTRACED,
+      //    and high-32-bit smuggling under BOTH `runtime-go` and custom `--allow-syscalls`!
+      for (const badMode of ["clone-fork", "clone-vfork", "clone-newuser", "clone-untraced", "clone-hi32"]) {
+        const rGo = runCli([...base, "--argv", badMode]);
+        assert.equal(rGo.status, 1, `${badMode} under runtime-go must fail`);
+        assert.equal(JSON.parse(rGo.stdout).outcome, "seccomp", `${badMode} under runtime-go must trap with seccomp`);
+      }
+      const customCloneSyscalls =
+        "read,write,openat,close,fstat,mmap,munmap,mprotect,brk,arch_prctl,set_tid_address,set_robust_list,rseq,prlimit64,getrandom,futex,rt_sigreturn,rt_sigaction,rt_sigprocmask,readlinkat,newfstatat,clone,exit,exit_group";
+      for (const badMode of ["clone-fork", "clone-newuser", "clone-hi32"]) {
+        const rCustom = runCli([
+          "run-elf",
+          "--allow-no-namespaces",
+          "--unverified",
+          "--elf",
+          binPath,
+          "--elf-mode",
+          "static-pie",
+          "--allow-syscalls",
+          customCloneSyscalls,
+          "--argv",
+          badMode,
+        ]);
+        assert.equal(rCustom.status, 1, `${badMode} under custom clone list must fail`);
+        assert.equal(JSON.parse(rCustom.stdout).outcome, "seccomp", `${badMode} under custom clone list must trap`);
+      }
+
+      // 6. Cross-process `tgkill(otherPid, otherPid, 0)` under `runtime-go` still traps with `seccomp`!
+      const rOther = runCli([...base, "--argv", "tgkill-other", "--argv", String(process.pid)]);
+      assert.equal(rOther.status, 1);
+      assert.equal(JSON.parse(rOther.stdout).outcome, "seccomp");
+
+      // 7. Documented nil-pointer `SIGSEGV` divergence: even with a guest SIGSEGV handler installed,
+      //    `SIGSEGV` ALWAYS terminates with `outcome: "fault"` under `runtime-go`!
+      const rNil = runCli([...base, "--argv", "sigsegv-handler"]);
+      assert.equal(rNil.status, 1);
+      const jNil = JSON.parse(rNil.stdout);
+      assert.equal(jNil.outcome, "fault");
+      assert.equal(jNil.signalName, "SIGSEGV");
+
+      // 8. `SIGURG` is NOT delivered under `runtime-libc` (single-thread profile treats it as fault)!
+      const rUrgLibc = runCli([
+        "run-elf",
+        "--allow-no-namespaces",
+        "--unverified",
+        "--elf",
+        binPath,
+        "--elf-mode",
+        "static-pie",
+        "--allow-syscalls",
+        "runtime-libc",
+        "--argv",
+        "self-sigurg",
+      ]);
+      assert.equal(rUrgLibc.status, 1);
+      assert.equal(JSON.parse(rUrgLibc.stdout).outcome, "fault");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);
