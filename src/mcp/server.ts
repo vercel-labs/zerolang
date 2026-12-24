@@ -159,6 +159,9 @@ export function buildChildEnv(
   }
   out["NoDefaultCurrentDirectoryInExePath"] = "1";
   out[MCP_WORKSPACE_DIR_ENV] = workspaceDir;
+  if (out["ZERO_OUTPUT"] === undefined || out["ZERO_OUTPUT"].trim().length === 0) {
+    out["ZERO_OUTPUT"] = "full";
+  }
   return out;
 }
 

@@ -178,6 +178,7 @@ const BOOLEAN_FLAGS: readonly string[] = [
   "--only-uncovered",
   "--allow-script-counters",
   "--compact",
+  "--no-compact",
 ];
 
 function isBooleanFlag(token: string): boolean {

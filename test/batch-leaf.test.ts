@@ -8,10 +8,11 @@ import { join } from "node:path";
 const ZERO_BIN = process.env["ZERO_BIN"] ?? "";
 
 function runCli(args: readonly string[]): { status: number; stdout: string; stderr: string } {
+  const env = { ...process.env, ZERO_OUTPUT: "full" };
   const res =
     ZERO_BIN !== ""
-      ? spawnSync(ZERO_BIN, args, { encoding: "utf8" })
-      : spawnSync(process.execPath, ["src/cli.ts", ...args], { encoding: "utf8" });
+      ? spawnSync(ZERO_BIN, args, { encoding: "utf8", env })
+      : spawnSync(process.execPath, ["src/cli.ts", ...args], { encoding: "utf8", env });
   return {
     status: res.status ?? -1,
     stdout: res.stdout ?? "",

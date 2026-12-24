@@ -12,6 +12,7 @@ import { defaultProfileForArch, profileByIdForArch } from "./arch/dispatch.ts";
 import { MAX_JSON_CHARS, asBool } from "./catalog/json.ts";
 import { auditProject } from "./audit/audit.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "./catalog/json.ts";
+import { resolveOutputMode } from "./cli/output-mode.ts";
 import { verifyProject } from "./verify/project-verify.ts";
 import { validateContract, type RoutineContract } from "./catalog/schema.ts";
 import { searchCatalog, showCatalogRoutine } from "./catalog/search.ts";
@@ -720,7 +721,11 @@ function verifyCommand(args: readonly string[]): number {
     jumpTableCtx,
     abiCtx,
   );
-  const compact = args.indexOf("--compact") >= 0;
+  const mode = resolveOutputMode(args);
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
   if (resolvedSymbol !== null) {
     const { provenance } = buildSymbolSubjectAndProvenance(resolvedSymbol, {
       profileId: profile.id,
@@ -1262,7 +1267,11 @@ function catalogCommand(args: readonly string[]): number {
       }
       limit = parsedLimit;
     }
-    const compact = rest.indexOf("--compact") >= 0;
+    const searchMode = resolveOutputMode(rest);
+    if (searchMode.ok === false) {
+      return usageError(searchMode.detail);
+    }
+    const compact = searchMode.compact;
     const report = searchCatalog({
       catalogDir: catalogDirArg,
       target: targetArg,
@@ -1298,7 +1307,11 @@ function catalogCommand(args: readonly string[]): number {
     const targetArg = flagValue(rest, "--target");
     const outArg = flagValue(rest, "--out");
     const includeHex = rest.indexOf("--hex") >= 0;
-    const compact = rest.indexOf("--compact") >= 0;
+    const showMode = resolveOutputMode(rest);
+    if (showMode.ok === false) {
+      return usageError(showMode.detail);
+    }
+    const compact = showMode.compact;
     const report = showCatalogRoutine(idArg, {
       catalogDir: catalogDirArg,
       target: targetArg,
@@ -2194,7 +2207,11 @@ function projectVerifyCommand(args: readonly string[]): number {
   const rangeArg = flagValue(args, "--range");
   const requireGuardGaps = args.indexOf("--require-guard-gaps") >= 0;
   const full = args.indexOf("--full") >= 0;
-  const compact = args.indexOf("--compact") >= 0;
+  const mode = resolveOutputMode(args);
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
   if (projectArg === null) {
     return usageError("verify needs --project <dir>");
   }

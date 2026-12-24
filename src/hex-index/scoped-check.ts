@@ -22,6 +22,7 @@ import { checkArm64Offsets, lintArm64Source } from "../arm64/hex-tools.ts";
 import { MAX_JSON_CHARS, asArr, asBool, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
 import { validateContract, type RoutineContract } from "../catalog/schema.ts";
 import { sourceForOffset } from "../host/source-json.ts";
+import { resolveOutputMode } from "../cli/output-mode.ts";
 import { lintSource } from "../lint/lint.ts";
 import { checkOffsets } from "../lint/offsets.ts";
 import {
@@ -275,7 +276,11 @@ function runScopedLint(args: readonly string[], scopeSpec: ScopeSpec): HexIndexC
     );
   }
 
-  if (hasFlagToken(args, "--compact")) {
+  const lintMode = resolveOutputMode(args);
+  if (lintMode.ok === false) {
+    return usageResult(lintMode.detail);
+  }
+  if (lintMode.compact) {
     const first = outcome.report.problems[0] ?? null;
     if (first === null) {
       return jsonResult(
@@ -382,7 +387,11 @@ function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): He
     : target === "linux-aarch64"
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
-  if (hasFlagToken(args, "--compact")) {
+  const offMode = resolveOutputMode(args);
+  if (offMode.ok === false) {
+    return usageResult(offMode.detail);
+  }
+  if (offMode.compact) {
     const first = report.problems[0] ?? null;
     if (first === null) {
       return jsonResult(
@@ -603,7 +612,11 @@ function runScopedVerifyLeaf(args: readonly string[], scopeSpec: ScopeSpec): Hex
     mapped !== null && mapped.ok === true && result.offset !== null
       ? sourceForOffset(mapped.map, result.offset)
       : null;
-  if (hasFlagToken(args, "--compact")) {
+  const vlMode = resolveOutputMode(args);
+  if (vlMode.ok === false) {
+    return usageResult(vlMode.detail);
+  }
+  if (vlMode.compact) {
     if (result.ok) {
       return jsonResult(
         EXIT_OK,

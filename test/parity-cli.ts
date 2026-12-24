@@ -205,6 +205,10 @@ const STEPS: Step[] = [
   { args: () => ["run-leaf", "--code-hex", "31c0c3", "--case", "-1=255", "--compact"] },
   { args: () => ["catalog", "search", "--q", "fnv", "--target", "linux-x86_64", "--compact"] },
   { args: () => ["catalog", "show", "--id", "core/fnv1a_64@0.0.0", "--compact"] },
+  { args: () => ["catalog", "search", "--q", "fnv", "--target", "linux-x86_64", "--no-compact"] },
+  { args: () => ["catalog", "show", "--id", "core/fnv1a_64@0.0.0", "--no-compact"] },
+  { args: () => ["verify-leaf", "--hex", LEAF, "--no-compact"] },
+  { args: () => ["verify-leaf", "--hex", LEAF, "--compact", "--no-compact"] },
 ];
 
 type Transcript = { status: number; stdout: string; stderr: string; dir: string };

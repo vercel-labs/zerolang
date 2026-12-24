@@ -84,6 +84,10 @@ export const ROOT: string = rootFromModuleUrl(import.meta.url);
 if (process.env.ZEROLANG_KEY_FILE === undefined) {
   process.env.ZEROLANG_KEY_FILE = join(mkdtempSync(join(tmpdir(), "zerolang-key-")), "key");
 }
+/** Default CLI contract tests to full JSON even when invoked from inside a coding-agent shell. */
+if (process.env.ZERO_OUTPUT === undefined) {
+  process.env.ZERO_OUTPUT = "full";
+}
 
 /** The key file the tests use, created by the first `zero create`. */
 export const KEY_FILE: string = process.env.ZEROLANG_KEY_FILE;
