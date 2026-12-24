@@ -808,7 +808,7 @@ test("security regression: proof-aware --min-covered gate refuses truncated, cra
           complete: overrides.complete,
           truncated: overrides.truncated,
           saturated: false,
-          tool_version: "0.17.0",
+          tool_version: "0.18.0",
           backend: "arm64-emu-fuzz",
         },
         entries: [{ range_id: routine.range_id, test_entries: 0, fuzz_entries: 5 }],
