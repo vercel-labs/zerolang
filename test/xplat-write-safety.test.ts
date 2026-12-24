@@ -25,6 +25,8 @@ import {
   verifyWriteSafety,
 } from "../src/xplat/index.ts";
 
+const CAN_RUN_LINUX_X64 = process.platform === "linux" && process.arch === "x64";
+
 function le32(n: number): number[] {
   return [n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, (n >>> 24) & 0xff];
 }
@@ -381,6 +383,26 @@ test("verifyWriteSafety closes sub-register/masked compares, 3-op AArch64 EOR, s
   });
   assert.equal(postIdxFreedSlot.ok, false);
   if (!postIdxFreedSlot.ok) assert.equal(postIdxFreedSlot.code, "core-unproved-store");
+
+  // 9. Oversized host_mem_free(ptr, 65536) on a 64-byte allocation must be refused fail-closed.
+  const oversizedFree = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0xbf, 0x40, 0x00, 0x00, 0x00,       // 00: mov edi, 64
+      ...x64Call(5, slotOffset(4)),       // 05: call host_mem_alloc
+      0x48, 0x85, 0xc0,                   // 0a: test rax, rax
+      0x78, 0x10,                         // 0d: js +16 -> 0x1f (.exit)
+      0x48, 0x89, 0xc7,                   // 0f: mov rdi, rax
+      0xbe, 0x00, 0x00, 0x01, 0x00,       // 12: mov esi, 65536 (oversized unmap!)
+      ...x64Call(0x17, slotOffset(5)),    // 17: call host_mem_free
+      0x90, 0x90, 0x90,                   // 1c: nop pad
+      0x31, 0xff,                         // 1f: xor edi, edi
+      ...x64Call(0x21, slotOffset(0)),    // 21: call host_exit
+    ],
+    allowedHostSlots: ["host_exit", "host_mem_alloc", "host_mem_free"],
+  });
+  assert.equal(oversizedFree.ok, false);
+  if (!oversizedFree.ok) assert.equal(oversizedFree.code, "core-unproved-host-buffer");
 });
 
 test("verifyWriteSafety accepts bounded stack/scratch loops, checked alloc/free lifecycle, and infinite server loops", () => {
@@ -473,6 +495,20 @@ test("Linux x86-64 audited host shim obeys hard byte ceilings (<=128 B/thunk, <=
     }
   }
   assert.equal(LINUX_X64_ENABLED_TRAMPOLINES_HEX.length, 33);
+
+  // Verify alloc_handle table-full jmp lands specifically on the SYS_close + -EMFILE (-24) handler (0x117b).
+  const allocChunk = LINUX_X64_SHIM_CHUNKS.find((c) => c.name === "alloc_handle")!;
+  const allocDec = decodeLeaf(parseShimChunkBytes(allocChunk));
+  assert.equal(allocDec.ok, true);
+  if (allocDec.ok) {
+    const fullJmp = allocDec.insns.find((ins) => ins.branchKind === "jmp");
+    assert.ok(fullJmp !== undefined && fullJmp.branchTarget !== null);
+    const targetInsn = allocDec.insns.find((ins) => ins.offset === fullJmp.branchTarget);
+    assert.ok(targetInsn !== undefined);
+    assert.equal(targetInsn.opName, "mov");
+    assert.equal(targetInsn.immediate, 3); // SYS_close
+    assert.equal(allocChunk.va + targetInsn.offset, 0x117b);
+  }
 });
 
 test("packLinuxPortableElf re-derivation fails closed on any 1-byte tamper, and hardware enforces RO HostContext and disabled slot traps", () => {
@@ -510,20 +546,22 @@ test("packLinuxPortableElf re-derivation fails closed on any 1-byte tamper, and 
     }
   }
 
-  // Hardware check 1: calling a disabled host slot (slot 6 not enabled) traps with SIGTRAP.
-  const trapImg = packed.image.slice();
-  // Stamp `call -0x70` (slot 6 = 0x3f90, disabled 0xCC) at core_va (0x4000) directly to verify hardware trap.
-  const callSlot6 = x64Call(0, slotOffset(6));
-  for (let i = 0; i < callSlot6.length; i++) trapImg[LINUX_X64_CORE_VA + i] = callSlot6[i]!;
-  const trapRun = runPackedNative(trapImg);
-  assert.equal(trapRun.signal, "SIGTRAP");
+  if (CAN_RUN_LINUX_X64) {
+    // Hardware check 1: calling a disabled host slot (slot 6 not enabled) traps with SIGTRAP.
+    const trapImg = packed.image.slice();
+    // Stamp `call -0x70` (slot 6 = 0x3f90, disabled 0xCC) at core_va (0x4000) directly to verify hardware trap.
+    const callSlot6 = x64Call(0, slotOffset(6));
+    for (let i = 0; i < callSlot6.length; i++) trapImg[LINUX_X64_CORE_VA + i] = callSlot6[i]!;
+    const trapRun = runPackedNative(trapImg);
+    assert.equal(trapRun.signal, "SIGTRAP");
 
-  // Hardware check 2: writing into HostContext (0x20000, flipped PROT_READ by _start) faults with SIGSEGV.
-  const roImg = packed.image.slice();
-  const writeCtx = [0xc7, 0x07, 0x09, 0x00, 0x00, 0x00, 0xc3]; // mov dword [rdi], 9; ret
-  for (let i = 0; i < writeCtx.length; i++) roImg[LINUX_X64_CORE_VA + i] = writeCtx[i]!;
-  const roRun = runPackedNative(roImg);
-  assert.equal(roRun.signal, "SIGSEGV");
+    // Hardware check 2: writing into HostContext (0x20000, flipped PROT_READ by _start) faults with SIGSEGV.
+    const roImg = packed.image.slice();
+    const writeCtx = [0xc7, 0x07, 0x09, 0x00, 0x00, 0x00, 0xc3]; // mov dword [rdi], 9; ret
+    for (let i = 0; i < writeCtx.length; i++) roImg[LINUX_X64_CORE_VA + i] = writeCtx[i]!;
+    const roRun = runPackedNative(roImg);
+    assert.equal(roRun.signal, "SIGSEGV");
+  }
 });
 
 test("OS-free portable pilots (cat, echo, wc) pass write safety, pack, re-derive, and match reference oracles natively", () => {
@@ -531,7 +569,7 @@ test("OS-free portable pilots (cat, echo, wc) pass write safety, pack, re-derive
   const catCore = parsePilotBytes(PORTABLE_CAT_X64);
   const catPack = packLinuxPortableElf({ coreBytes: catCore, allowedHostSlots: PORTABLE_CAT_X64.allowedHostSlots });
   assert.equal(catPack.ok, true);
-  if (catPack.ok) {
+  if (catPack.ok && CAN_RUN_LINUX_X64) {
     assert.equal(runPackedNative(catPack.image, [], { input: "" }).stdout, "");
     const bigInput = "zerolang-portable-line\n".repeat(400); // 9,200 B (> 2 x 4 KiB chunks)
     const rBig = runPackedNative(catPack.image, [], { input: bigInput });
@@ -543,7 +581,7 @@ test("OS-free portable pilots (cat, echo, wc) pass write safety, pack, re-derive
   const echoCore = parsePilotBytes(PORTABLE_ECHO_X64);
   const echoPack = packLinuxPortableElf({ coreBytes: echoCore, allowedHostSlots: PORTABLE_ECHO_X64.allowedHostSlots });
   assert.equal(echoPack.ok, true);
-  if (echoPack.ok) {
+  if (echoPack.ok && CAN_RUN_LINUX_X64) {
     assert.equal(runPackedNative(echoPack.image, []).stdout, "\n");
     assert.equal(runPackedNative(echoPack.image, ["solo"]).stdout, "solo\n");
     const rMulti = runPackedNative(echoPack.image, ["one", "two", "three"]);
@@ -555,7 +593,7 @@ test("OS-free portable pilots (cat, echo, wc) pass write safety, pack, re-derive
   const wcCore = parsePilotBytes(PORTABLE_WC_X64);
   const wcPack = packLinuxPortableElf({ coreBytes: wcCore, allowedHostSlots: PORTABLE_WC_X64.allowedHostSlots });
   assert.equal(wcPack.ok, true);
-  if (wcPack.ok) {
+  if (wcPack.ok && CAN_RUN_LINUX_X64) {
     assert.equal(runPackedNative(wcPack.image, [], { input: "" }).stdout, "0 0 0\n");
     const r1 = runPackedNative(wcPack.image, [], { input: "hello world\nsecond line\twith  tabs\n" });
     assert.equal(r1.status, 0);
@@ -632,7 +670,7 @@ test("Linux x86-64 host shim conformance: Core (clock/sleep/random/mem/sys_info/
     ],
   });
   assert.equal(corePack.ok, true, corePack.ok ? "" : corePack.message);
-  if (corePack.ok) {
+  if (corePack.ok && CAN_RUN_LINUX_X64) {
     const r = runPackedNative(corePack.image);
     assert.equal(r.status, 0);
     assert.equal(r.stdout, "linux x86_64:user\n");
@@ -708,7 +746,7 @@ test("Linux x86-64 host shim conformance: Core (clock/sleep/random/mem/sys_info/
     allowedHostSlots: ["host_exit", "host_read", "host_write", "host_close", "host_open", "host_fstat", "host_seek"],
   });
   assert.equal(fsPack.ok, true, fsPack.ok ? "" : fsPack.message);
-  if (fsPack.ok) {
+  if (fsPack.ok && CAN_RUN_LINUX_X64) {
     const workDir = mkdtempSync(join(tmpdir(), "zerolang-xplat-fs-"));
     try {
       const r = runPackedNative(fsPack.image, [], { cwd: workDir });
@@ -804,9 +842,54 @@ test("Linux x86-64 host shim conformance: Core (clock/sleep/random/mem/sys_info/
     ],
   });
   assert.equal(netPack.ok, true, netPack.ok ? "" : netPack.message);
-  if (netPack.ok) {
+  if (netPack.ok && CAN_RUN_LINUX_X64) {
     const r = runPackedNative(netPack.image);
     assert.equal(r.status, 0);
     assert.equal(r.stdout, "PING");
+  }
+
+  // Conformance Program 4: Exhaust all 1,021 non-stdio handle table slots (3..1023) via host_poll_create and assert 1,022nd returns -24 (-EMFILE), then close one and re-allocate.
+  const exhaustProg: number[] = [];
+  const pushE = (bs: readonly number[]): void => {
+    for (let i = 0; i < bs.length; i++) exhaustProg.push(bs[i]!);
+  };
+  pushE([0xbb, 0xfd, 0x03, 0x00, 0x00]); // 00: mov ebx, 1021 (slots 3..1023)
+  const loopPc = exhaustProg.length; // 05
+  pushE(x64Call(exhaustProg.length, slotOffset(30))); // 05: call host_poll_create
+  pushE([0x48, 0x85, 0xc0]); // 0a: test rax, rax
+  pushE([0x78, 0x26]); // 0d: js .fail (patched below)
+  const jsFail1Off = exhaustProg.length - 1;
+  pushE([0x49, 0x89, 0xc4]); // 0f: mov r12, rax (keep last valid handle)
+  pushE([0x48, 0xff, 0xcb]); // 12: dec rbx
+  pushE([0x75, (loopPc - (exhaustProg.length + 2)) & 0xff]); // 15: jnz loopPc
+  // 1,022nd call MUST return -24 (-EMFILE)
+  pushE(x64Call(exhaustProg.length, slotOffset(30))); // call host_poll_create
+  pushE([0x48, 0x83, 0xf8, 0xe8]); // cmp rax, -24
+  pushE([0x75, 0x00]); // jne .fail
+  const jneFail2Off = exhaustProg.length - 1;
+  // Close one handle (r12) -> freeing slot 1023 -> next host_poll_create MUST succeed (>= 0)!
+  pushE([0x44, 0x89, 0xe7]); // mov edi, r12d
+  pushE(x64Call(exhaustProg.length, slotOffset(3))); // call host_close
+  pushE(x64Call(exhaustProg.length, slotOffset(30))); // call host_poll_create
+  pushE([0x48, 0x85, 0xc0]); // test rax, rax
+  pushE([0x78, 0x00]); // js .fail
+  const jsFail3Off = exhaustProg.length - 1;
+  pushE([0x31, 0xff]); // xor edi, edi
+  pushE(x64Call(exhaustProg.length, slotOffset(0))); // call host_exit(0)
+  const exFailPc = exhaustProg.length;
+  exhaustProg[jsFail1Off] = (exFailPc - (jsFail1Off + 1)) & 0xff;
+  exhaustProg[jneFail2Off] = (exFailPc - (jneFail2Off + 1)) & 0xff;
+  exhaustProg[jsFail3Off] = (exFailPc - (jsFail3Off + 1)) & 0xff;
+  pushE([0xbf, 0x04, 0x00, 0x00, 0x00]); // mov edi, 4
+  pushE(x64Call(exhaustProg.length, slotOffset(0))); // call host_exit(4)
+
+  const exhaustPack = packLinuxPortableElf({
+    coreBytes: exhaustProg,
+    allowedHostSlots: ["host_exit", "host_close", "host_poll_create"],
+  });
+  assert.equal(exhaustPack.ok, true, exhaustPack.ok ? "" : exhaustPack.message);
+  if (exhaustPack.ok && CAN_RUN_LINUX_X64) {
+    const r = runPackedNative(exhaustPack.image);
+    assert.equal(r.status, 0);
   }
 });

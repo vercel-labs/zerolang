@@ -827,13 +827,27 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
             }
           } else if (spec.allocEffect === "free") {
             const ptrVal = getReg(state, isa, argRegs[0]!, curDepth);
-            if (ptrVal.kind === "ptr" && ptrVal.region === "alloc" && ptrVal.lo === 0 && ptrVal.hi === 0 && state.liveAllocs.has(ptrVal.allocId)) {
-              scrubFreedAlloc(next, ptrVal.allocId);
+            const freeLenVal = getReg(state, isa, argRegs[1]!, curDepth);
+            const freeLenBounds = valBounds(freeLenVal);
+            const allocSize =
+              ptrVal.kind === "ptr" && ptrVal.region === "alloc" && ptrVal.lo === 0 && ptrVal.hi === 0
+                ? state.liveAllocs.get(ptrVal.allocId)
+                : undefined;
+            const lenSafe =
+              allocSize !== undefined &&
+              freeLenBounds !== null &&
+              freeLenBounds.lo > 0 &&
+              Number.isFinite(freeLenBounds.hi) &&
+              freeLenBounds.hi <= allocSize;
+            if (allocSize !== undefined && lenSafe) {
+              scrubFreedAlloc(next, ptrVal.kind === "ptr" ? ptrVal.allocId : -1);
             } else if (enforceChecks) {
               return fail(
                 "core-unproved-host-buffer",
                 insn.offset,
-                `host_mem_free at 0x${insn.offset.toString(16)} requires a live base alloc pointer`,
+                allocSize === undefined
+                  ? `host_mem_free at 0x${insn.offset.toString(16)} requires a live base alloc pointer`
+                  : `host_mem_free at 0x${insn.offset.toString(16)} length is unproved or exceeds allocation size (${String(allocSize)} B)`,
               );
             }
           }

@@ -210,7 +210,7 @@ b9 03 00 00 00                 ; 1147: mov ecx, 3
 48 ff c1                       ; 1155: inc rcx
 48 81 f9 00 04 00 00           ; 1158: cmp rcx, 1024
 72 eb                          ; 115f: jb -21 -> 114c
-eb 15                          ; 1161: jmp +21 -> 1178 (table full)
+eb 18                          ; 1161: jmp +24 -> 117b (table full -> close fd & return -EMFILE)
 41 89 3c cb                    ; 1163: mov [r11 + rcx*8], edi    ; fd = edi
 66 41 c7 44 cb 06 01 00        ; 1167: mov word [r11 + rcx*8 + 6], 1 ; active = 1
 41 0f b7 44 cb 04              ; 116f: movzx eax, word [r11 + rcx*8 + 4] ; gen
