@@ -34,13 +34,14 @@
 .skip {
   position: absolute;
   top: 8px;
+  left: 16px;
+  z-index: 50;
   background: var(--ds-background-100);
   padding: 8px;
 }
 .skip:not(:focus) {
   transform: translateY(-200%);
 }
-.home nav,
 .home footer,
 .actions {
   display: flex;
@@ -50,33 +51,13 @@
     500 14px/20px var(--font-geist-sans),
     sans-serif;
 }
-.home nav,
 .home footer {
   height: 64px;
   gap: 24px;
 }
-.wordmark,
 .logo {
   display: block;
   background: currentColor;
-}
-.wordmark {
-  width: 84px;
-  aspect-ratio: 183/42;
-  mask: url("../og/labs-logo.svg") center / contain no-repeat;
-}
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.04em;
-  margin-right: auto;
-}
-.brand span[aria-hidden] {
-  color: var(--ds-gray-500);
-  font-weight: 400;
 }
 .home footer {
   border-top: 1px solid var(--ds-gray-400);
@@ -87,7 +68,7 @@
   aspect-ratio: 1155/1000;
   mask: url("./components/vercel-logo.svg") center / contain no-repeat;
 }
-.home a:not(.primary, .secondary, .brand):hover,
+.home a:not(.primary, .secondary):hover,
 .home summary:hover {
   text-decoration: underline;
   text-underline-offset: 4px;
@@ -831,22 +812,6 @@
   }
 }
 @media (max-width: 639px) {
-  .home nav {
-    gap: 16px;
-  }
-  .home nav .primary {
-    display: none;
-  }
-  .home nav a {
-    white-space: nowrap;
-  }
-  .brand {
-    gap: 8px;
-    font-size: 16px;
-  }
-  .wordmark {
-    width: 64px;
-  }
   .opening .wrap {
     padding-top: 48px;
     gap: 24px;
@@ -932,22 +897,12 @@
   }
 }
 @media (max-width: 365px) {
-  .home nav {
-    gap: 12px;
-    font-size: 13px;
-  }
   .filename {
     flex-wrap: wrap;
     gap: 4px;
   }
   .filename > svg {
     display: none;
-  }
-  .brand {
-    gap: 6px;
-  }
-  .wordmark {
-    width: 56px;
   }
   .reviewHead h2 br {
     display: none;
