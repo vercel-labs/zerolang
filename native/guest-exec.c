@@ -2379,11 +2379,13 @@ static void child_run(const guest_plan *plan) {
 
   long landlock_abi = 0;
   int fs_ok = install_landlock(read_fd, write_fd, &landlock_abi) == 0;
-  /* With a root to enter, the fixture directory is bind-mounted MS_RDONLY. Without a root,
-   * Landlock is the only boundary protecting the fixture, and Landlock ABI 1/2 lacks the
-   * TRUNCATE right (allowing O_RDONLY|O_TRUNC to truncate host fixture files), so refuse
-   * Landlock-only fixtures unless Landlock ABI >= 3 enforces TRUNCATE. */
-  int fixture_ok = fixture_mounted || (read_fd >= 0 && fs_ok && !root_ok && landlock_abi >= 3);
+  /* The fixture directory is bind-mounted MS_RDONLY when the root can be entered. Where that
+   * mount is refused, Landlock protects the fixture instead, and Landlock ABI 1/2 lacks the
+   * TRUNCATE right (allowing O_RDONLY|O_TRUNC to truncate host fixture files), so a fixture
+   * without the mount is refused unless Landlock ABI >= 3 enforces TRUNCATE. The rule is about
+   * the Landlock version, not about which of the two boundaries happened to hold: a host that
+   * enters a root but refuses the mount inside it needs the same guarantee. */
+  int fixture_ok = fixture_mounted || (read_fd >= 0 && fs_ok && landlock_abi >= 3);
   if (read_fd >= 0 && !fixture_ok) _exit(CHILD_NO_FIXTURE);
   if (read_fd >= 0) close(read_fd);
   int output_ok = output_mounted;
