@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -16,6 +16,7 @@ import {
   buildProveDag,
   executeProveAllDag,
   loadProveAllManifest,
+  PROOF_RECEIPT_SCHEMA,
   PROVE_ALL_MANIFEST_SCHEMA,
   PROVE_ALL_REPORT_SCHEMA,
   type ProveAllRunner,
@@ -228,6 +229,88 @@ test("loadProveAllManifest enforces strict path containment and refuses symlinks
     const rInSrc = loadProveAllManifest(mInSrc);
     assert.equal(rInSrc.ok, false, "manifest inside src/x86_64 must not load implicit parent spec/hints");
     if (!rInSrc.ok) assert.equal(rInSrc.code, "prove-all-path-escape");
+
+    // 4b. Adding an unused `wasm` path to a native manifest target MUST NOT bypass anatomy containment
+    writeFileSync(join(bundleSrcX64, "dummy.wasm"), "\x00asm\x01\x00\x00\x00", "binary");
+    const mUnusedWasm = join(bundleSrcX64, "manifest-unused-wasm.json");
+    writeFileSync(
+      mUnusedWasm,
+      JSON.stringify({
+        schema: PROVE_ALL_MANIFEST_SCHEMA,
+        targets: [{ id: "escape_via_unused_wasm", hex: "foo.hex", wasm: "dummy.wasm" }],
+      }),
+      "utf8",
+    );
+    const rUnusedWasm = loadProveAllManifest(mUnusedWasm);
+    assert.equal(rUnusedWasm.ok, false, "unused wasm path must never bypass anatomy containment");
+
+    // 5. PR #888 Security Review regression: reject dash-prefixed flag injection and unknown keys
+    const badManifestCases: { name: string; body: object }[] = [
+      {
+        name: "profile_clear_cache",
+        body: {
+          schema: PROVE_ALL_MANIFEST_SCHEMA,
+          targets: [{ id: "evil", hex: "id.hex", spec: "id.spec.json", profile: "--clear-cache" }],
+        },
+      },
+      {
+        name: "mode_clear_cache",
+        body: {
+          schema: PROVE_ALL_MANIFEST_SCHEMA,
+          targets: [{ id: "evil", hex: "id.hex", spec: "id.spec.json", mode: "--clear-cache" }],
+        },
+      },
+      {
+        name: "target_clear_cache",
+        body: {
+          schema: PROVE_ALL_MANIFEST_SCHEMA,
+          targets: [{ id: "evil", hex: "id.hex", spec: "id.spec.json", target: "--clear-cache" }],
+        },
+      },
+      {
+        name: "routine_flag",
+        body: {
+          schema: PROVE_ALL_MANIFEST_SCHEMA,
+          targets: [{ id: "evil", hex: "id.hex", spec: "id.spec.json", routine: "--no-cache" }],
+        },
+      },
+      {
+        name: "func_flag",
+        body: {
+          schema: PROVE_ALL_MANIFEST_SCHEMA,
+          targets: [{ id: "evil", hex: "id.hex", spec: "id.spec.json", func: "--clear-cache" }],
+        },
+      },
+      {
+        name: "offset_flag",
+        body: {
+          schema: PROVE_ALL_MANIFEST_SCHEMA,
+          targets: [{ id: "evil", hex: "id.hex", spec: "id.spec.json", offset: "--clear-cache" }],
+        },
+      },
+      {
+        name: "unknown_target_key",
+        body: {
+          schema: PROVE_ALL_MANIFEST_SCHEMA,
+          targets: [{ id: "evil", hex: "id.hex", spec: "id.spec.json", clear_cache: true }],
+        },
+      },
+      {
+        name: "unknown_root_key",
+        body: {
+          schema: PROVE_ALL_MANIFEST_SCHEMA,
+          extra_flags: ["--clear-cache"],
+          targets: [{ id: "evil", hex: "id.hex", spec: "id.spec.json" }],
+        },
+      },
+    ];
+    for (const c of badManifestCases) {
+      const mp = join(sub, `m-${c.name}.json`);
+      writeFileSync(mp, JSON.stringify(c.body), "utf8");
+      const res = loadProveAllManifest(mp);
+      assert.equal(res.ok, false, `${c.name} must be rejected by loadProveAllManifest`);
+      if (!res.ok) assert.equal(res.code, "prove-all-manifest-invalid");
+    }
   } finally {
     rmSync(tmpOuter, { recursive: true, force: true });
   }
@@ -245,12 +328,19 @@ test("executeProveAllDag enforces bottom-up order, fail-closed dependency skippi
   assert.equal(dag.ok, true);
   if (!dag.ok) return;
 
+  const extractId = (argv: readonly string[]): string => {
+    for (const a of argv) {
+      if (a.startsWith("--hex=")) return a.slice("--hex=".length).replace("/fake/", "").replace(".hex", "");
+    }
+    const hexIdx = argv.indexOf("--hex");
+    const hexPath = hexIdx >= 0 ? (argv[hexIdx + 1] as string) : "";
+    return hexPath.replace("/fake/", "").replace(".hex", "");
+  };
+
   // 1. Failing leaf_a skips caller_ab and top while independent leaf_b and caller_b still prove
   const executed: string[] = [];
   const runnerFailA: ProveAllRunner = async (argv) => {
-    const hexIdx = argv.indexOf("--hex");
-    const hexPath = hexIdx >= 0 ? (argv[hexIdx + 1] as string) : "";
-    const id = hexPath.replace("/fake/", "").replace(".hex", "");
+    const id = extractId(argv);
     executed.push(id);
     if (id === "leaf_a") {
       return {
@@ -265,11 +355,13 @@ test("executeProveAllDag enforces bottom-up order, fail-closed dependency skippi
       status: 0,
       report: null,
       json: JSON.stringify({
+        schema: PROOF_RECEIPT_SCHEMA,
         ok: true,
         verdict: "PROVED",
         code: "ok",
         vc_set_sha256: "sha256:" + "11".repeat(32),
         solved_query_set_sha256: "sha256:" + "22".repeat(32),
+        vcs: [{ name: "vc_0", kind: "proof", status: "unsat" }],
         cache: { enabled: false, hit: false, key: null },
       }),
       text: null,
@@ -308,6 +400,26 @@ test("executeProveAllDag enforces bottom-up order, fail-closed dependency skippi
   assert.equal(repEmitFail.proved, 0);
   assert.equal(repEmitFail.failed, 1);
 
+  // 2b. PR #888 Security Review regression: exit 0 non-proof receipts (e.g. clear-cache or missing verdict)
+  // MUST NEVER be counted as PROVED.
+  const nonProofPayloads = [
+    JSON.stringify({ ok: true, action: "clear-cache", removed_entries: 3, freed_bytes: 4096 }),
+    JSON.stringify({ ok: true }),
+    JSON.stringify({ ok: true, verdict: "PROVED" }),
+  ];
+  for (const payload of nonProofPayloads) {
+    const repNonProof = await executeProveAllDag(
+      [mkTarget("leaf_a", [])],
+      buildProveDag([mkTarget("leaf_a", [])]) as Extract<ReturnType<typeof buildProveDag>, { ok: true }>,
+      "manifest",
+      baseShared({ solver: "z3" }),
+      async () => ({ status: 0, report: null, json: payload, text: null, error: "" }),
+    );
+    assert.equal(repNonProof.ok, false, `non-proof exit-0 payload must fail closed: ${payload}`);
+    assert.equal(repNonProof.proved, 0);
+    assert.equal(repNonProof.failed, 1);
+  }
+
   // 3. --fail-fast stops wave 1 after wave 0 fails
   const executedFF: string[] = [];
   const repFF = await executeProveAllDag(
@@ -316,8 +428,7 @@ test("executeProveAllDag enforces bottom-up order, fail-closed dependency skippi
     "manifest",
     baseShared({ failFast: true, jobs: 1 }),
     async (argv) => {
-      const hexIdx = argv.indexOf("--hex");
-      const id = (argv[hexIdx + 1] as string).replace("/fake/", "").replace(".hex", "");
+      const id = extractId(argv);
       executedFF.push(id);
       return {
         status: 1,
@@ -437,6 +548,32 @@ test("live CLI prove-all: --manifest DAG, --no-cache cold mode, warm cache hits,
     assert.equal(jWarm2.ok, true);
     assert.equal(jWarm2.proved, 2);
     assert.equal(jWarm2.cache_hits, 2);
+
+    // 1c. PR #888 Security Review live regression: manifest trying to inject `--clear-cache` MUST fail
+    // closed and leave all entries in tmpCache completely untouched.
+    const cacheEntriesBefore = readdirSync(tmpCache).sort();
+    assert.equal(cacheEntriesBefore.length, 2);
+    const manifestEvilCache = join(tmpDir, "manifest-evil-cache.json");
+    writeFileSync(
+      manifestEvilCache,
+      JSON.stringify({
+        schema: PROVE_ALL_MANIFEST_SCHEMA,
+        targets: [{ id: "evil", hex: "id.hex", spec: "id.spec.json", profile: "--clear-cache" }],
+      }),
+      "utf8",
+    );
+    const rEvilCache = runZeroCli([
+      "--experimental=prove",
+      "prove-all",
+      "--manifest",
+      manifestEvilCache,
+      "--solver",
+      "z3",
+      "--cache-dir",
+      tmpCache,
+    ]);
+    assert.equal(rEvilCache.status, 1, "manifest attempting --clear-cache injection must fail closed");
+    assert.deepEqual(readdirSync(tmpCache).sort(), cacheEntriesBefore, "proof cache must not be modified by manifest injection");
 
     // 2. Broken callee manifest: leaf_bad REFUTED -> caller_of_bad SKIPPED_DEPENDENCY
     const manifestBad = join(tmpDir, "manifest-bad.json");

@@ -25,6 +25,7 @@ import { asArr, asBool, asObj, asString, objGet, parseJson, type JsonObject } fr
 import { isWithinRoot } from "../../coverage/safe-io.ts";
 import type { ExperimentalResult } from "../registry.ts";
 import { discoverAnatomyProofTarget } from "./anatomy.ts";
+import { PROOF_RECEIPT_SCHEMA } from "./types.ts";
 
 export const PROVE_ALL_MANIFEST_SCHEMA = "zerolang-prove-all-manifest-v1";
 export const PROVE_ALL_REPORT_SCHEMA = "zerolang-prove-all-v1";
@@ -216,6 +217,68 @@ function resolveContainedPath(
   }
 }
 
+const ALLOWED_MANIFEST_ROOT_KEYS = new Set<string>(["schema", "targets"]);
+const ALLOWED_MANIFEST_TARGET_KEYS = new Set<string>([
+  "id",
+  "depends_on",
+  "target",
+  "dir",
+  "arch",
+  "routine",
+  "hex",
+  "wasm",
+  "func",
+  "spec",
+  "contract",
+  "hints",
+  "profile",
+  "mode",
+  "offset",
+  "length",
+  "smt_only",
+]);
+const ALLOWED_PROVE_TARGETS = new Set<string>([
+  "linux-x86_64",
+  "linux-aarch64",
+  "wasm32",
+  "wasm64",
+  "wasm32-threads",
+  "wasm64-threads",
+]);
+const ALLOWED_PROVE_ARCHES = new Set<string>([
+  "x86_64",
+  "x64",
+  "linux-x86_64",
+  "aarch64",
+  "arm64",
+  "linux-aarch64",
+  "wasm32",
+  "wasm",
+  "wasm64",
+  "wasm32-threads",
+  "wasm64-threads",
+]);
+const ALLOWED_PROVE_MODES = new Set<string>(["full", "functional", "side-channel"]);
+
+function hasControlOrDashPrefix(s: string): boolean {
+  if (s.length === 0 || s.startsWith("-")) return true;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charCodeAt(i);
+    if (ch < 0x20 || ch === 0x7f) return true;
+  }
+  return false;
+}
+
+function checkAllowedKeys(obj: JsonObject, allowed: Set<string>, label: string): string | null {
+  for (let i = 0; i < obj.keys.length; i++) {
+    const k = obj.keys[i] as string;
+    if (!allowed.has(k)) {
+      return `${label} contains unknown key '${k}'`;
+    }
+  }
+  return null;
+}
+
 function optionalStringField(
   obj: JsonObject,
   key: string,
@@ -224,6 +287,9 @@ function optionalStringField(
   if (v === null || v.kind === "null") return { ok: true, value: null };
   const s = asString(v);
   if (s === null) return { ok: false, message: `field '${key}' must be a string` };
+  if (hasControlOrDashPrefix(s)) {
+    return { ok: false, message: `field '${key}' must not be empty, start with '-', or contain control characters` };
+  }
   return { ok: true, value: s };
 }
 
@@ -234,7 +300,12 @@ function optionalStringOrIntField(
   const v = objGet(obj, key);
   if (v === null || v.kind === "null") return { ok: true, value: null };
   const s = asString(v);
-  if (s !== null) return { ok: true, value: s };
+  if (s !== null) {
+    if (hasControlOrDashPrefix(s)) {
+      return { ok: false, message: `field '${key}' must not be empty, start with '-', or contain control characters` };
+    }
+    return { ok: true, value: s };
+  }
   if (v.kind === "num" && Number.isInteger(v.value) && v.value >= 0) return { ok: true, value: String(v.value) };
   return { ok: false, message: `field '${key}' must be a string or non-negative integer` };
 }
@@ -264,6 +335,10 @@ export function loadProveAllManifest(
   if (rootObj === null) {
     return { ok: false, code: "prove-all-manifest-invalid", message: "manifest root must be a JSON object" };
   }
+  const rootKeyErr = checkAllowedKeys(rootObj, ALLOWED_MANIFEST_ROOT_KEYS, "manifest");
+  if (rootKeyErr !== null) {
+    return { ok: false, code: "prove-all-manifest-invalid", message: rootKeyErr };
+  }
   const schemaVal = objGet(rootObj, "schema");
   const schemaStr = schemaVal !== null ? asString(schemaVal) : null;
   if (schemaStr !== PROVE_ALL_MANIFEST_SCHEMA) {
@@ -291,6 +366,10 @@ export function loadProveAllManifest(
     const item = asObj(targetsArr[i]!);
     if (item === null) {
       return { ok: false, code: "prove-all-manifest-invalid", message: `targets[${String(i)}] must be an object` };
+    }
+    const itemKeyErr = checkAllowedKeys(item, ALLOWED_MANIFEST_TARGET_KEYS, `targets[${String(i)}]`);
+    if (itemKeyErr !== null) {
+      return { ok: false, code: "prove-all-manifest-invalid", message: itemKeyErr };
     }
     const idVal = objGet(item, "id");
     const id = idVal !== null ? asString(idVal) : null;
@@ -434,11 +513,93 @@ export function loadProveAllManifest(
     const targetVal = targetF.ok ? targetF.value : null;
     const archVal = archF.ok ? archF.value : null;
     const routineVal = routineF.ok ? routineF.value : null;
+    const funcVal = funcF.ok ? funcF.value : null;
+    const profileVal = profileF.ok ? profileF.value : null;
+    const modeVal = modeF.ok ? modeF.value : null;
+    const offsetVal = offsetF.ok ? offsetF.value : null;
+    const lengthVal = lengthF.ok ? lengthF.value : null;
+
+    if (targetVal !== null && !ALLOWED_PROVE_TARGETS.has(targetVal)) {
+      return {
+        ok: false,
+        code: "prove-all-manifest-invalid",
+        message: `targets[${String(i)}].target has unsupported value '${targetVal}'`,
+      };
+    }
+    if (archVal !== null && !ALLOWED_PROVE_ARCHES.has(archVal)) {
+      return {
+        ok: false,
+        code: "prove-all-manifest-invalid",
+        message: `targets[${String(i)}].arch has unsupported value '${archVal}'`,
+      };
+    }
+    if (modeVal !== null && !ALLOWED_PROVE_MODES.has(modeVal)) {
+      return {
+        ok: false,
+        code: "prove-all-manifest-invalid",
+        message: `targets[${String(i)}].mode must be one of full, functional, side-channel`,
+      };
+    }
+    if (profileVal !== null && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(profileVal)) {
+      return {
+        ok: false,
+        code: "prove-all-manifest-invalid",
+        message: `targets[${String(i)}].profile has invalid characters`,
+      };
+    }
+    if (routineVal !== null && !/^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,127}$/.test(routineVal)) {
+      return {
+        ok: false,
+        code: "prove-all-manifest-invalid",
+        message: `targets[${String(i)}].routine has invalid characters`,
+      };
+    }
+    if (funcVal !== null && !/^[a-zA-Z0-9_$][a-zA-Z0-9_$.-]{0,127}$/.test(funcVal)) {
+      return {
+        ok: false,
+        code: "prove-all-manifest-invalid",
+        message: `targets[${String(i)}].func has invalid characters`,
+      };
+    }
+    if (offsetVal !== null && !/^(?:0x[0-9a-fA-F]+|[0-9]+)$/.test(offsetVal)) {
+      return {
+        ok: false,
+        code: "prove-all-manifest-invalid",
+        message: `targets[${String(i)}].offset must be a non-negative integer or 0x hex value`,
+      };
+    }
+    if (lengthVal !== null && !/^(?:0x[0-9a-fA-F]+|[0-9]+)$/.test(lengthVal)) {
+      return {
+        ok: false,
+        code: "prove-all-manifest-invalid",
+        message: `targets[${String(i)}].length must be a non-negative integer or 0x hex value`,
+      };
+    }
+    const isWasmTarget =
+      targetVal === "wasm32" ||
+      targetVal === "wasm64" ||
+      targetVal === "wasm32-threads" ||
+      targetVal === "wasm64-threads";
+
+    if (absWasm !== null && !isWasmTarget) {
+      return {
+        ok: false,
+        code: "prove-all-manifest-invalid",
+        message: `targets[${String(i)}] ('${id}') specifies 'wasm' without a wasm target`,
+      };
+    }
+    if (absWasm !== null && (absDir !== null || absHex !== null)) {
+      return {
+        ok: false,
+        code: "prove-all-manifest-invalid",
+        message: `targets[${String(i)}] ('${id}') cannot combine 'wasm' with 'hex' or 'dir'`,
+      };
+    }
 
     // Prevent implicit parent-directory anatomy discovery (`detectRootFromHex` walking up from
     // `<bundle>/src/<arch>/<file>.hex`) from reading specs, contracts, manifests, or hints outside
     // the manifest root.
-    if (absWasm === null) {
+    if (absDir !== null || absHex !== null) {
       const disc = discoverAnatomyProofTarget({
         dir: absDir,
         hexPath: absHex,
@@ -743,32 +904,43 @@ export function buildTargetProveArgs(
   perTargetJobs: number,
 ): string[] {
   const args: string[] = [];
-  if (spec.target !== null) args.push("--target", spec.target);
-  if (spec.dir !== null) args.push("--dir", spec.dir);
-  if (spec.arch !== null) args.push("--arch", spec.arch);
-  if (spec.routine !== null) args.push("--routine", spec.routine);
-  if (spec.hex !== null) args.push("--hex", spec.hex);
-  if (spec.wasm !== null) args.push("--wasm", spec.wasm);
-  if (spec.func !== null) args.push("--func", spec.func);
-  if (spec.spec !== null) args.push("--spec", spec.spec);
-  if (spec.contract !== null) args.push("--contract", spec.contract);
-  if (spec.hints !== null) args.push("--hints", spec.hints);
-  if (spec.profile !== null) args.push("--profile", spec.profile);
-  if (spec.mode !== null) args.push("--mode", spec.mode);
-  if (spec.offset !== null) args.push("--offset", spec.offset);
-  if (spec.length !== null) args.push("--length", spec.length);
+  const pushFlag = (flagName: string, value: string | null): void => {
+    if (value === null) return;
+    if (hasControlOrDashPrefix(value)) {
+      throw new Error(`refusing unsafe manifest argument for --${flagName}`);
+    }
+    args.push(`--${flagName}=${value}`);
+  };
+  pushFlag("target", spec.target);
+  pushFlag("dir", spec.dir);
+  pushFlag("arch", spec.arch);
+  pushFlag("routine", spec.routine);
+  pushFlag("hex", spec.hex);
+  pushFlag("wasm", spec.wasm);
+  pushFlag("func", spec.func);
+  pushFlag("spec", spec.spec);
+  pushFlag("contract", spec.contract);
+  pushFlag("hints", spec.hints);
+  pushFlag("profile", spec.profile);
+  pushFlag("mode", spec.mode);
+  pushFlag("offset", spec.offset);
+  pushFlag("length", spec.length);
   if (spec.smtOnly) args.push("--smt-only");
 
-  if (shared.solver !== null) args.push("--solver", shared.solver);
+  if (shared.solver !== null) args.push(`--solver=${shared.solver}`);
   if (shared.crosscheckSolver) args.push("--crosscheck-solver");
-  if (shared.timeoutMs !== null) args.push("--timeout-ms", shared.timeoutMs);
-  if (shared.rlimit !== null) args.push("--rlimit", shared.rlimit);
+  if (shared.timeoutMs !== null) args.push(`--timeout-ms=${shared.timeoutMs}`);
+  if (shared.rlimit !== null) args.push(`--rlimit=${shared.rlimit}`);
   if (shared.noCache) args.push("--no-cache");
-  if (shared.cacheDir !== null) args.push("--cache-dir", shared.cacheDir);
-  if (shared.cacheMaxMb !== null) args.push("--cache-max-mb", shared.cacheMaxMb);
+  if (shared.cacheDir !== null) args.push(`--cache-dir=${shared.cacheDir}`);
+  if (shared.cacheMaxMb !== null) args.push(`--cache-max-mb=${shared.cacheMaxMb}`);
   if (shared.noPersistentZ3) args.push("--no-persistent-z3");
-  args.push("--jobs", String(Math.max(1, perTargetJobs)));
+  args.push(`--jobs=${String(Math.max(1, perTargetJobs))}`);
   return args;
+}
+
+function isSha256DigestStr(s: string | null): boolean {
+  return s !== null && /^sha256:[0-9a-f]{64}$/.test(s);
 }
 
 function parseSingleProveOutcome(
@@ -812,10 +984,39 @@ function parseSingleProveOutcome(
     };
   }
 
+  // Reject any non-proof action receipt (e.g., `--clear-cache` returning `{ ok: true, action: "clear-cache" }`).
+  const actionVal = objGet(obj, "action");
+  if (actionVal !== null) {
+    return {
+      id: spec.id,
+      wave: waveIndex,
+      depends_on: spec.dependsOn,
+      ok: false,
+      verdict: "ERROR",
+      code: "prove-all-non-proof-receipt",
+      cache_hit: false,
+      ms: elapsedMs,
+      vc_set_sha256: null,
+      solved_query_set_sha256: null,
+      message: "prover returned a non-proof action receipt instead of a proof verdict",
+    };
+  }
+
   const okVal = objGet(obj, "ok");
   const okBool = okVal !== null ? asBool(okVal) === true : false;
   const verdictVal = objGet(obj, "verdict");
-  const verdict = (verdictVal !== null ? asString(verdictVal) : null) ?? (okBool ? "PROVED" : "ERROR");
+  const explicitVerdict = verdictVal !== null ? asString(verdictVal) : null;
+  // Never infer PROVED from exit status or `ok: true` when an explicit proof verdict is absent.
+  const verdict = explicitVerdict ?? "ERROR";
+  const schemaVal = objGet(obj, "schema");
+  const receiptSchema = schemaVal !== null ? asString(schemaVal) : null;
+  const proofModeVal = objGet(obj, "proof_mode");
+  const proofMode = proofModeVal !== null ? asString(proofModeVal) : null;
+  const vcsVal = objGet(obj, "vcs");
+  const vcsArr = vcsVal !== null ? asArr(vcsVal) : null;
+  const sideChannelVal = objGet(obj, "side_channel");
+  const sideChannelObj = sideChannelVal !== null ? asObj(sideChannelVal) : null;
+
   const codeVal = objGet(obj, "code");
   const code = (codeVal !== null ? asString(codeVal) : null) ?? (okBool ? "ok" : "prove-failed");
   const msgVal = objGet(obj, "message");
@@ -833,18 +1034,31 @@ function parseSingleProveOutcome(
     cacheHit = hitVal !== null && asBool(hitVal) === true;
   }
 
-  const isProvedVerdict =
-    verdict === "PROVED" || verdict === "FUNCTIONAL_PROVED" || verdict === "SIDE_CHANNEL_PROVED";
-  const isEmittedVerdict = verdict === "EMITTED";
-  const passed = res.status === 0 && okBool && (isProvedVerdict || (allowEmitted && isEmittedVerdict));
+  const isFunctionalProved =
+    (explicitVerdict === "PROVED" || explicitVerdict === "FUNCTIONAL_PROVED") &&
+    receiptSchema === PROOF_RECEIPT_SCHEMA &&
+    isSha256DigestStr(vcSetSha) &&
+    isSha256DigestStr(querySetSha) &&
+    vcsArr !== null &&
+    vcsArr.length > 0;
+  const isSideChannelProved =
+    explicitVerdict === "SIDE_CHANNEL_PROVED" &&
+    proofMode === "side-channel" &&
+    sideChannelObj !== null;
+  const isEmittedVerdict =
+    allowEmitted &&
+    explicitVerdict === "EMITTED" &&
+    isSha256DigestStr(vcSetSha) &&
+    vcsArr !== null;
+  const passed = res.status === 0 && okBool && (isFunctionalProved || isSideChannelProved || isEmittedVerdict);
 
   const out: ProveAllTargetOutcome = {
     id: spec.id,
     wave: waveIndex,
     depends_on: spec.dependsOn,
     ok: passed,
-    verdict,
-    code,
+    verdict: passed ? verdict : explicitVerdict !== null && !okBool ? verdict : "ERROR",
+    code: passed ? code : explicitVerdict === null ? "prove-all-missing-verdict" : code,
     cache_hit: cacheHit,
     ms: elapsedMs,
     vc_set_sha256: vcSetSha,
