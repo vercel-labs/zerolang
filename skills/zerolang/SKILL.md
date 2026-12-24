@@ -22,6 +22,7 @@ zero slice --file prog.hex (--routine <name> | --label <name> | --lines <a..b> |
 zero index --file prog.hex [--target <id>]
 zero verify-leaf [--target <id>] [--profile <id>] --file leaf.hex [--scope <spec>]
 zero fmt [--target <id>] --file leaf.hex --check
+zero fmt --target <wasm-id> --fix-sizes [--profile <id>] [--require-padded] --file mod.hex
 zero lint [--target <id>] --file leaf.hex [--scope <spec>]
 zero lint-offsets [--target <id>] --file prog.hex [--scope <spec>]
 zero write --project demo --range leaf_main \

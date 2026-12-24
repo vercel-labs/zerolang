@@ -64,6 +64,7 @@ import { HARD_MAX_THREADS, type SchedulePolicy, type ThreadPlanEntry } from "./w
 import { WASM_MAX_MODULE_BYTES, type WasmFuncType, type WasmProfile, type WasmValType } from "./wasm/types.ts";
 import {
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
+  buildWasmModuleVerifyOptions,
   parseWasmMemorySubRegionsJson,
   parseWasmMemorySubRegionsSpec,
   verifyWasmLeaf,
@@ -1720,14 +1721,6 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   const assumeLeafAbi = args.includes("--assume-leaf-abi");
   const workerOnly = args.includes("--worker-only");
   const ptrAlignArg = flagValue(args, "--ptr-align");
-  let ptrAlign: 1 | 2 | 4 | 8 = 1;
-  if (ptrAlignArg !== null) {
-    if (ptrAlignArg === "1") ptrAlign = 1;
-    else if (ptrAlignArg === "2") ptrAlign = 2;
-    else if (ptrAlignArg === "4") ptrAlign = 4;
-    else if (ptrAlignArg === "8") ptrAlign = 8;
-    else return usageError(`--ptr-align must be 1, 2, 4, or 8, got "${ptrAlignArg}"`);
-  }
 
   let sources = 0;
   if (hexArg !== null) sources += 1;
@@ -1757,6 +1750,16 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   if (subRegionsRes.ok === false) return subRegionsRes.status;
   const memorySubRegions = subRegionsRes.regions;
 
+  const builtModuleOpts = buildWasmModuleVerifyOptions({
+    profile,
+    funcSelector: funcArg,
+    memorySubRegions,
+    assumeLeafAbi,
+    ptrAlignArg,
+    workerOnly,
+  });
+  if (builtModuleOpts.ok === false) return usageError(builtModuleOpts.message);
+
   if (wasmArg !== null) {
     const read = readWasmFileBounded(wasmArg, profile.maxModuleBytes);
     if (read.ok === false) {
@@ -1780,14 +1783,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     }
     const bytes: number[] = [];
     for (let i = 0; i < read.bytes.length; i++) bytes.push(read.bytes[i] as number);
-    const result = verifyWasmModuleLeaf(bytes, {
-      profile,
-      funcSelector: funcArg,
-      memorySubRegions,
-      assumeLeafAbi,
-      ptrAlign,
-      workerOnly,
-    });
+    const result = verifyWasmModuleLeaf(bytes, builtModuleOpts.options);
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     return result.ok ? EXIT_OK : EXIT_REJECTED;
   }

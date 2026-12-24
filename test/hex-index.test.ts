@@ -1190,3 +1190,95 @@ test("review regression 3: verify-leaf --scope aligns nonzero byte rulers with z
   assert.equal(failOutObj.scope.failureInScope, false);
   assert.equal(failOutObj.scope.brokenElsewhere, true);
 });
+
+test("scoped verify-elf enforces project ISA profile allowlist identically to unscoped verify-elf", () => {
+  const dir = makeTempDir("zero-scope-elf-profile-");
+  const proj = join(dir, "proj");
+  const created = runCli(["new", proj, "--template", "elf64-pie"]);
+  assert.equal(created.status, 0, created.stdout + created.stderr);
+
+  // Patch leaf_main directly in proj/app with an instruction disallowed under zerolang-leaf-v1:
+  // `66 0f ef c0 c3` (`pxor xmm0, xmm0; ret`, SSE2 not permitted in scalar leaf profile).
+  const projJsonPath = join(proj, "project.json");
+  const projJson = JSON.parse(readFileSync(projJsonPath, "utf8")) as {
+    ranges: Array<{ range_id: string; file_offset: number; capacity: number; used_length: number }>;
+  };
+  const range = projJson.ranges.find((r) => r.range_id === "leaf_main");
+  assert.ok(range !== undefined, "elf64-pie template has leaf_main range");
+  const appPath = join(proj, "app");
+  const appBytes = Buffer.from(readFileSync(appPath));
+  const disallowed = [0x66, 0x0f, 0xef, 0xc0, 0xc3];
+  for (let i = 0; i < range.capacity; i++) {
+    appBytes[range.file_offset + i] = i < disallowed.length ? disallowed[i]! : 0xcc;
+  }
+  writeFileSync(appPath, appBytes);
+  range.used_length = disallowed.length;
+  writeFileSync(projJsonPath, JSON.stringify(projJson, null, 2));
+
+  const unscoped = runCli(["verify-elf", "--elf", appPath, "--project", proj]);
+  assert.equal(unscoped.status, 1, unscoped.stdout + unscoped.stderr);
+  const unscopedBody = JSON.parse(unscoped.stdout) as { ok: boolean; code: string };
+  assert.equal(unscopedBody.ok, false);
+
+  const scoped = runCli(["verify-elf", "--elf", appPath, "--project", proj, "--scope", "leaf_main"]);
+  assert.equal(scoped.status, 1, scoped.stdout + scoped.stderr);
+  const scopedBody = JSON.parse(scoped.stdout) as {
+    ok: boolean;
+    code: string;
+    scope: { fullCheckRan: boolean };
+  };
+  assert.equal(scopedBody.ok, false);
+  assert.equal(scopedBody.code, unscopedBody.code);
+  assert.equal(scopedBody.scope.fullCheckRan, true);
+});
+
+test("scoped verify-wasm-leaf refuses unchecked parameter dereference identically to unscoped CLI", () => {
+  const dir = makeTempDir("zero-scope-wasm-abi-");
+  // Exported read_byte(ptr: i32, len: i32) -> i32:
+  //   local.get 1; if (result i32) local.get 0; i32.load8_u 0 0; else i32.const 0; end; end
+  // Without explicit --assume-leaf-abi, ptr is unchecked and must be refused both unscoped and scoped.
+  const hexSrc = [
+    "0000: 00 61 73 6d 01 00 00 00",
+    "0008: 01 07 01 60 02 7f 7f 01 7f",
+    "0011: 03 02 01 00",
+    "0015: 05 04 01 01 01 01",
+    "001b: 07 0d 01 09 72 65 61 64 5f 62 79 74 65 00 00",
+    "002a: 0a 11 01 0f 00 20 01 04 7f 20 00 2d 00 00 05 41 00 0b 0b",
+    "",
+  ].join("\n");
+  const hexPath = join(dir, "unchecked.hex");
+  const wasmPath = join(dir, "unchecked.wasm");
+  writeFileSync(hexPath, hexSrc);
+  const packed = runCli(["pack", "--file", hexPath, "--out", wasmPath]);
+  assert.equal(packed.status, 0, packed.stdout + packed.stderr);
+  assert.equal(
+    runCli(["validate-wasm", "--target", "wasm32-core", "--wasm", wasmPath]).status,
+    0,
+    "fixture must be a valid wasm32-core module",
+  );
+
+  const unscoped = runCli(["verify-wasm-leaf", "--wasm", wasmPath, "--target", "wasm32-core"]);
+  assert.equal(unscoped.status, 1, unscoped.stdout + unscoped.stderr);
+  const unscopedBody = JSON.parse(unscoped.stdout) as { ok: boolean; code: string; violatedInvariant?: string | null };
+  assert.equal(unscopedBody.ok, false);
+  assert.equal(unscopedBody.code, "memory-out-of-bounds");
+
+  const scoped = runCli([
+    "verify-wasm-leaf",
+    "--wasm",
+    wasmPath,
+    "--target",
+    "wasm32-core",
+    "--scope",
+    "read_byte",
+  ]);
+  assert.equal(scoped.status, 1, scoped.stdout + scoped.stderr);
+  const scopedBody = JSON.parse(scoped.stdout) as {
+    ok: boolean;
+    code: string;
+    scope: { fullCheckRan: boolean };
+  };
+  assert.equal(scopedBody.ok, false);
+  assert.equal(scopedBody.code, unscopedBody.code);
+  assert.equal(scopedBody.scope.fullCheckRan, true);
+});

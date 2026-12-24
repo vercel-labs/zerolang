@@ -155,6 +155,13 @@ export function verifyElfAgainstProject(
 
   const arch = archById(loaded.project.file.target) ?? DEFAULT_ARCH;
   const elfProfile = profileForAbi(loaded.project.file.abi, arch);
+  if (elfProfile === null) {
+    return {
+      status: "project",
+      code: "project-invalid",
+      message: `no ISA verifier profile for target ${loaded.project.file.target} and abi ${loaded.project.file.abi}`,
+    };
+  }
   /* Resolving a bundle validates it and statically verifies its routines, and the verifier
    * refuses a range table past `MAX_ELF_RANGES` before it reads a single placement. So the
    * same bound is applied here, in front of the pre-pass: a project that declares more

@@ -5792,28 +5792,74 @@ export function verifyWasmLeaf(
   };
 }
 
+export type WasmModuleVerifyOptions = {
+  profile?: WasmProfile;
+  funcSelector?: string | number | null;
+  memorySubRegions?: readonly WasmMemorySubRegion[];
+  skipOracle?: boolean;
+  waiverChecker?: WasmWaiverChecker | null;
+  /** Opt-in leaf `(ptr, len)` ABI precondition for threads profiles (defaults to false under `profile.threads`). Explicitly passing `false` disables implied leaf ABI bounds on all profiles. */
+  assumeLeafAbi?: boolean;
+  /** Explicit contract-derived entry ABI precondition (overrides implied leaf ABI bounds; `{ kind: "none" }` grants zero entry bounds on all profiles). */
+  entryAbiPrecondition?: WasmEntryAbiPrecondition | null;
+  /** Exported function name eligible to receive `entryAbiPrecondition` when `{ kind: "ptr_len" }` is supplied. */
+  entryExportName?: string | null;
+  /** Assumed alignment of entry parameter 0 (`ptr`) when `assumeLeafAbi` is true (`1 | 2 | 4 | 8`, default `1`). */
+  ptrAlign?: 1 | 2 | 4 | 8;
+  /** Declares that a `wasm*-browser-threads` module runs exclusively inside a Worker (`[[CanBlock]] = true`). */
+  workerOnly?: boolean;
+};
+
+export type WasmModuleVerifyCliFlags = {
+  profile: WasmProfile;
+  funcSelector: string | null;
+  memorySubRegions: readonly WasmMemorySubRegion[] | undefined;
+  assumeLeafAbi: boolean;
+  ptrAlignArg: string | null;
+  workerOnly: boolean;
+};
+
+export type WasmModuleVerifyOptionsBuildResult =
+  | { ok: true; options: WasmModuleVerifyOptions }
+  | { ok: false; message: string };
+
+/**
+ * Shared CLI option builder for `zero verify-wasm-leaf --wasm` (both unscoped and `--scope`).
+ * Always sets explicit `assumeLeafAbi`, `ptrAlign`, and `workerOnly` so scoped and unscoped
+ * module verification evaluate the exact same entry-ABI and worker policy.
+ */
+export function buildWasmModuleVerifyOptions(
+  flags: WasmModuleVerifyCliFlags,
+): WasmModuleVerifyOptionsBuildResult {
+  let ptrAlign: 1 | 2 | 4 | 8 = 1;
+  if (flags.ptrAlignArg !== null) {
+    if (flags.ptrAlignArg === "1") ptrAlign = 1;
+    else if (flags.ptrAlignArg === "2") ptrAlign = 2;
+    else if (flags.ptrAlignArg === "4") ptrAlign = 4;
+    else if (flags.ptrAlignArg === "8") ptrAlign = 8;
+    else {
+      return { ok: false, message: `--ptr-align must be 1, 2, 4, or 8, got "${flags.ptrAlignArg}"` };
+    }
+  }
+  return {
+    ok: true,
+    options: {
+      profile: flags.profile,
+      funcSelector: flags.funcSelector,
+      memorySubRegions: flags.memorySubRegions,
+      assumeLeafAbi: flags.assumeLeafAbi,
+      ptrAlign,
+      workerOnly: flags.workerOnly,
+    },
+  };
+}
+
 /**
  * Verifies one or all defined functions inside a `.wasm` binary module under a wasm32 or wasm64 profile.
  */
 export function verifyWasmModuleLeaf(
   moduleBytes: readonly number[],
-  options: {
-    profile?: WasmProfile;
-    funcSelector?: string | number | null;
-    memorySubRegions?: readonly WasmMemorySubRegion[];
-    skipOracle?: boolean;
-    waiverChecker?: WasmWaiverChecker | null;
-    /** Opt-in leaf `(ptr, len)` ABI precondition for threads profiles (defaults to false under `profile.threads`). Explicitly passing `false` disables implied leaf ABI bounds on all profiles. */
-    assumeLeafAbi?: boolean;
-    /** Explicit contract-derived entry ABI precondition (overrides implied leaf ABI bounds; `{ kind: "none" }` grants zero entry bounds on all profiles). */
-    entryAbiPrecondition?: WasmEntryAbiPrecondition | null;
-    /** Exported function name eligible to receive `entryAbiPrecondition` when `{ kind: "ptr_len" }` is supplied. */
-    entryExportName?: string | null;
-    /** Assumed alignment of entry parameter 0 (`ptr`) when `assumeLeafAbi` is true (`1 | 2 | 4 | 8`, default `1`). */
-    ptrAlign?: 1 | 2 | 4 | 8;
-    /** Declares that a `wasm*-browser-threads` module runs exclusively inside a Worker (`[[CanBlock]] = true`). */
-    workerOnly?: boolean;
-  } = {},
+  options: WasmModuleVerifyOptions = {},
 ): WasmLeafVerifyResult {
   const profile = options.profile ?? WASM32_LEAF_PROFILE;
   const isMemory64 = profile.memory.addressType === "i64";

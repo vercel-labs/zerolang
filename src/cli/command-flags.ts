@@ -35,7 +35,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["receipt", ["project"]],
   ["rollback", ["project", "to"]],
   ["lint-offsets", ["file", "base", "target", "scope"]],
-  ["fmt", ["file", "check", "target"]],
+  ["fmt", ["file", "check", "target", "fix-sizes", "profile", "require-padded"]],
   ["lint", ["file", "base", "target", "scope"]],
   ["index", ["file", "target", "base", "compact"]],
   ["search", ["file", "target", "base", "query", "text", "label", "mnemonic", "op", "bytes", "reg", "register", "syscall", "calls", "called-by", "comment", "reads-mem", "writes-mem", "limit", "context", "compact"]],

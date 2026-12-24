@@ -70,6 +70,7 @@ export {
   MAX_U32,
   decodePaddedU32Leb,
   decodeU32Leb,
+  encodeMinimalU32Leb,
   encodePaddedU32Leb,
   validateWasmSlotHeader,
   wasmSlotSlackProblem,
@@ -123,6 +124,7 @@ export {
 export {
   decodeWasmInstructions,
   decodeWasmModule,
+  scanWasmModuleSizes,
   type WasmBlockType,
   type WasmCustomSection,
   type WasmDecodeFailure,
@@ -139,6 +141,9 @@ export {
   type WasmInsnDecodeResult,
   type WasmModuleDecodeOptions,
   type WasmModuleDecodeResult,
+  type WasmScannedBodySize,
+  type WasmScannedSectionSize,
+  type WasmSizeScanResult,
 } from "./decode.ts";
 
 export {
@@ -219,6 +224,7 @@ export {
 export {
   MAX_WASM_SUB_REGIONS,
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
+  buildWasmModuleVerifyOptions,
   checkWasmCallGraphAcyclic,
   parseWasmMemorySubRegionsJson,
   parseWasmMemorySubRegionsSpec,
@@ -232,6 +238,9 @@ export {
   type WasmLeafVerifyOptions,
   type WasmLeafVerifyResult,
   type WasmMemoryAccessKind,
+  type WasmModuleVerifyCliFlags,
+  type WasmModuleVerifyOptions,
+  type WasmModuleVerifyOptionsBuildResult,
   type WasmMemorySubRegion,
   type WasmMemorySubRegionAccess,
   type WasmTableBound,
@@ -291,6 +300,13 @@ export {
   proposeWasmOffsets,
   type WasmOffsetProposal,
 } from "./hex-tools.ts";
+
+export {
+  fixWasmSourceSizes,
+  type FixWasmSizesOptions,
+  type FixWasmSizesReport,
+  type FixWasmSizesResult,
+} from "./fix-sizes.ts";
 
 export {
   parseThreadCountsList,
