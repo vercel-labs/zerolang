@@ -529,6 +529,7 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "utf8/validate", code: "capacity-overflow" },
   { id: "utf8/decode_one", code: "capacity-overflow" },
   { id: "utf8/encode_one", code: "capacity-overflow" },
+  { id: "codec/csv_next_field_len", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
