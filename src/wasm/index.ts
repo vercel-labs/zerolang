@@ -110,6 +110,7 @@ export {
   isWasmTarget,
   isWasmThreadsProfile,
   isWasmThreadsTarget,
+  resolveEffectiveAllowMemoryGrow,
   validateWasmImportForProfile,
   validateWasmMemoryLimits,
   validateWasmTargetAndAbi,

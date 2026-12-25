@@ -527,3 +527,55 @@ test("frozen JSON Schema and validateProveReportV2 accept all live CLI report va
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("JSON Schema and validateProveReportV2 accept full-mode v2 CT model receipts and reject unknown models", () => {
+  const schema = JSON.parse(readFileSync(SCHEMA_PATH, "utf8")) as JsonSchemaNode;
+  const cases: readonly { label: string; target: string; ctModel: string; hex: string; contract: string; hints: string }[] = [
+    {
+      label: "x86_64-doitm-v2",
+      target: "linux-x86_64",
+      ctModel: "x86_64-doitm-v2",
+      hex: join(FIXTURES, "ct_memeq.hex"),
+      contract: join(FIXTURES, "ct_memeq.contract.json"),
+      hints: join(FIXTURES, "ct_memeq.x86_64.proof.json"),
+    },
+    {
+      label: "aarch64-dit-v2",
+      target: "linux-aarch64",
+      ctModel: "aarch64-dit-v2",
+      hex: join(FIXTURES, "ct_memeq-arm64.hex"),
+      contract: join(FIXTURES, "ct_memeq-arm64.contract.json"),
+      hints: join(FIXTURES, "ct_memeq-arm64.proof.json"),
+    },
+  ];
+  for (const c of cases) {
+    const r = runCli([
+      "--experimental=prove",
+      "prove",
+      "--target", c.target,
+      "--hex", c.hex,
+      "--contract", c.contract,
+      "--spec", join(FIXTURES, "ct_memeq.spec.json"),
+      "--hints", c.hints,
+      "--mode", "full",
+      "--ct-model", c.ctModel,
+      "--solver", "none",
+      "--no-cache",
+    ]);
+    assert.equal(r.status, 0, `${c.label}: ${r.stdout}\n${r.stderr}`);
+    const parsed = JSON.parse(r.stdout) as Record<string, unknown>;
+    assert.equal((parsed["side_channel"] as Record<string, unknown>)?.["model"], c.ctModel);
+    const schemaErr = validateAgainstSchema(schema, schema, parsed, c.label);
+    assert.equal(schemaErr, null, `${c.label} JSON Schema rejected valid v2 CT receipt: ${String(schemaErr)}`);
+    const v2Res = validateProveReportV2(r.stdout);
+    assert.equal(v2Res.ok, true, `${c.label} validateProveReportV2 rejected valid v2 CT receipt: ${v2Res.ok ? "" : v2Res.message}`);
+
+    // Negative: unknown CT model fails both validators.
+    const badObj = {
+      ...parsed,
+      side_channel: { ...(parsed["side_channel"] as Record<string, unknown>), model: "x86_64-doitm-v99" },
+    };
+    assert.notEqual(validateAgainstSchema(schema, schema, badObj, `${c.label}_bad`), null);
+    assert.equal(validateProveReportV2(JSON.stringify(badObj)).ok, false);
+  }
+});

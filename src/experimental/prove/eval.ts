@@ -352,6 +352,25 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
       if (!x.ok) return x;
       return okBv(expr.target, { lo: x.val.u.lo >>> 0, hi: x.val.u.hi >>> 0, bit64: x.val.u.bit64 });
     }
+    case "sext": {
+      const x = evalExpr(expr.x, env);
+      if (!x.ok) return x;
+      const u = x.val.u;
+      let ext: U65;
+      if (x.val.sort === "u8") {
+        const neg = (u.lo & 0x80) !== 0;
+        ext = neg ? { lo: (u.lo | 0xffffff00) >>> 0, hi: 0xffffffff, bit64: 1 } : { lo: u.lo & 0xff, hi: 0, bit64: 0 };
+      } else if (x.val.sort === "u32") {
+        const neg = (u.lo & 0x80000000) !== 0;
+        ext = neg ? { lo: u.lo >>> 0, hi: 0xffffffff, bit64: 1 } : { lo: u.lo >>> 0, hi: 0, bit64: 0 };
+      } else if (x.val.sort === "u64") {
+        const neg = (u.hi & 0x80000000) !== 0;
+        ext = { lo: u.lo >>> 0, hi: u.hi >>> 0, bit64: neg ? 1 : 0 };
+      } else {
+        ext = { lo: u.lo >>> 0, hi: u.hi >>> 0, bit64: u.bit64 };
+      }
+      return okBv(expr.target, maskToSort(ext, expr.target));
+    }
     case "trunc": {
       const x = evalExpr(expr.x, env);
       if (!x.ok) return x;
