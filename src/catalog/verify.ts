@@ -5171,6 +5171,20 @@ function stepCatalogInsn(
   }
 
   if (
+    arch.id === "linux-aarch64" &&
+    op === "csel" &&
+    insn.dstReg !== null &&
+    insn.srcReg !== null &&
+    insn.srcReg2 !== null
+  ) {
+    const a = readGprSub(arch, state, insn.srcReg, insn.srcSubReg);
+    const b = readGprSub(arch, state, insn.srcReg2, insn.dstSubReg);
+    writeGpr(arch, next, insn.dstReg, insn.dstSubReg, joinRegVal(a, b, false));
+    finishFlags();
+    return { ok: true, state: next };
+  }
+
+  if (
     arch.id === "linux-x86_64" &&
     (op === "xor" || op === "sub") &&
     insn.dstReg !== null &&
