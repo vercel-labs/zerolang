@@ -205,6 +205,9 @@ test("wasm32-core project verifies active and passive data ranges", () => {
     assert.equal(rep.ranges[1]!.code, "verified");
     assert.equal(rep.ranges[2]!.kind, "data");
     assert.equal(rep.ranges[2]!.code, "verified");
+    // Data ranges must NOT inflate audit.total_code_bytes
+    assert.ok(rep.audit !== null);
+    assert.equal(rep.audit!.total_code_bytes, code0.bodySize);
   });
 });
 
