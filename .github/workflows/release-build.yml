@@ -190,7 +190,7 @@ jobs:
           cat_out="$(cd "$pkg/work" && "$pkg/bin/zero" catalog search --q find_byte --json)"
           printf '%s\n' "$cat_out"
           case "$cat_out" in
-            *'"ok": true'*'"core/find_byte"'*) ;;
+            *'"ok":true'*'"core/find_byte'*|*'"ok": true'*'"core/find_byte'*) ;;
             *)
               echo "::error::packaged ${bin} catalog search did not find core/find_byte"
               exit 1
@@ -284,7 +284,8 @@ jobs:
           tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
             -czf dist/catalog.tar.gz catalog
           test -s dist/catalog.tar.gz
-          tar -tzf dist/catalog.tar.gz | grep -qx 'catalog/core/find_byte@0.0.0/manifest.json'
+          catalog_listing="$(tar -tzf dist/catalog.tar.gz)"
+          grep -Fqx 'catalog/core/find_byte@0.0.0/manifest.json' <<< "$catalog_listing"
           ls -lh dist/catalog.tar.gz
 
       - uses: actions/upload-artifact@v4
