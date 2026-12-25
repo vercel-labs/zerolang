@@ -1,0 +1,361 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { ROOT, runCli } from "./harness.ts";
+import {
+  PORTABLE_CAT_ARM64,
+  PORTABLE_CAT_X64,
+  PORTABLE_ECHO_ARM64,
+  PORTABLE_ECHO_X64,
+  QUALIFY_CATALOG_SCHEMA,
+  qualifyCatalog,
+  qualifyCatalogBundle,
+} from "../src/xplat/index.ts";
+
+test("qualifyCatalog qualifies native self_verified catalog bundles in-place with zero @0.0.1 duplication and fails closed on digest tamper", () => {
+  const report = qualifyCatalog(join(ROOT, "catalog"));
+  assert.equal(report.schema, QUALIFY_CATALOG_SCHEMA);
+  assert.equal(report.ok, true);
+  assert.ok(report.total >= 180);
+  assert.ok(report.qualified >= 125);
+  assert.equal(report.by_isa.aarch64.unqualified, 0);
+  assert.ok(report.by_isa.aarch64.qualified >= 13);
+  assert.ok(report.by_isa.x86_64.qualified >= 110);
+  assert.equal(report.qualified + report.unqualified, report.eligible);
+  assert.equal(report.eligible + report.ineligible, report.total);
+
+  // Every qualified entry binds verified_subject_digest and portable targets with zero @0.0.1 duplication.
+  for (const e of report.entries) {
+    assert.notEqual(e.version, "0.0.1", `unexpected @0.0.1 duplication for ${e.id}`);
+    if (e.status === "qualified") {
+      assert.match(e.verified_subject_digest ?? "", /^sha256:[0-9a-f]{64}$/);
+      assert.match(e.code_sha256 ?? "", /^sha256:[0-9a-f]{64}$/);
+      assert.ok(e.code_bytes > 0);
+      assert.ok(e.portable_targets.length >= 2);
+    } else {
+      assert.equal(e.verified_subject_digest, null);
+      assert.ok(e.reason_code !== null && e.reason_code.length > 0);
+    }
+  }
+
+  // Negative fixture: 1-byte tamper in a qualified bundle's code.hex MUST fail closed with catalog-code-digest-mismatch.
+  const tmp = mkdtempSync(join(tmpdir(), "zl-qual-tamper-"));
+  try {
+    const copyDir = join(tmp, "adler32@0.0.0");
+    cpSync(join(ROOT, "catalog", "core", "adler32@0.0.0"), copyDir, { recursive: true });
+    const hexPath = join(copyDir, "x86_64", "code.hex");
+    const orig = readFileSync(hexPath, "utf8");
+    writeFileSync(hexPath, orig + "\n90 ; extra nop tamper\n", "utf8");
+    const tampered = qualifyCatalogBundle(copyDir, tmp);
+    assert.equal(tampered.status, "unqualified");
+    assert.equal(tampered.reason_code, "catalog-code-digest-mismatch");
+    assert.equal(tampered.verified_subject_digest, null);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("--experimental=xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xplat-verify-image, xplat-run, xplat-test, and xplat-qualify with --compact and R2 refusal", () => {
+  // 1. Default --help stays untouched when --experimental=xplat is NOT passed.
+  const defaultHelp = runCli(["--help"]);
+  assert.equal(defaultHelp.status, 0);
+  assert.equal(defaultHelp.stdout.includes("xplat-pack"), false);
+
+  const expHelp = runCli(["--experimental=xplat", "--help"]);
+  assert.equal(expHelp.status, 0);
+  assert.ok(expHelp.stdout.includes("xplat-abi"));
+  assert.ok(expHelp.stdout.includes("xplat-pack"));
+  assert.ok(expHelp.stdout.includes("xplat-qualify"));
+
+  // 2. xplat-abi (full, --compact, and --slot query + unknown slot refusal)
+  const abiCompact = runCli(["--experimental=xplat", "xplat-abi", "--compact"]);
+  assert.equal(abiCompact.status, 0, abiCompact.stderr);
+  const abiJson = JSON.parse(abiCompact.stdout) as { ok: boolean; active_slots: number; slots: string[] };
+  assert.equal(abiJson.ok, true);
+  assert.equal(abiJson.active_slots, 33);
+  assert.equal(abiJson.slots[0], "0:host_exit@-0x10");
+
+  const abiSlot = runCli(["--experimental=xplat", "xplat-abi", "--slot", "host_open"]);
+  assert.equal(abiSlot.status, 0);
+  const abiSlotJson = JSON.parse(abiSlot.stdout) as { ok: boolean; slot: { index: number; offset_hex: string } };
+  assert.equal(abiSlotJson.ok, true);
+  assert.equal(abiSlotJson.slot.index, 12);
+  assert.equal(abiSlotJson.slot.offset_hex, "-0xd0");
+
+  const abiUnknown = runCli(["--experimental=xplat", "xplat-abi", "--slot", "host_nope"]);
+  assert.equal(abiUnknown.status, 1);
+  assert.equal((JSON.parse(abiUnknown.stdout) as { code: string }).code, "host-slot-unknown");
+
+  const workDir = mkdtempSync(join(tmpdir(), "zl-xplat-cli-"));
+  try {
+    const echoX64Hex = join(workDir, "echo-x64.hex");
+    const catX64Hex = join(workDir, "cat-x64.hex");
+    const echoArm64Hex = join(workDir, "echo-arm64.hex");
+    const catArm64Hex = join(workDir, "cat-arm64.hex");
+    const badStoreHex = join(workDir, "bad-store.hex");
+    writeFileSync(echoX64Hex, PORTABLE_ECHO_X64.hex, "utf8");
+    writeFileSync(catX64Hex, PORTABLE_CAT_X64.hex, "utf8");
+    writeFileSync(echoArm64Hex, PORTABLE_ECHO_ARM64.hex, "utf8");
+    writeFileSync(catArm64Hex, PORTABLE_CAT_ARM64.hex, "utf8");
+    // Adversarial store directly to HostContext ([rdi+0] = 0): must fail write safety.
+    writeFileSync(badStoreHex, "c7 07 00 00 00 00\n31 ff\ne8 e5 ff ff ff\n", "utf8");
+
+    // 3. xplat-verify positive + negative (write-safety refusal)
+    const vOk = runCli([
+      "--experimental=xplat",
+      "xplat-verify",
+      "--isa",
+      "x86_64",
+      "--file",
+      echoX64Hex,
+      "--slots",
+      PORTABLE_ECHO_X64.allowedHostSlots.join(","),
+      "--compact",
+    ]);
+    assert.equal(vOk.status, 0, vOk.stdout + vOk.stderr);
+    const vOkJson = JSON.parse(vOk.stdout) as { ok: boolean; write_safety: string; core_sha256: string };
+    assert.equal(vOkJson.ok, true);
+    assert.equal(vOkJson.write_safety, "proved-in-bounds");
+
+    const vBad = runCli([
+      "--experimental=xplat",
+      "xplat-verify",
+      "--isa",
+      "x86_64",
+      "--file",
+      badStoreHex,
+      "--slots",
+      "host_exit",
+    ]);
+    assert.equal(vBad.status, 1);
+    assert.equal((JSON.parse(vBad.stdout) as { ok: boolean }).ok, false);
+
+    // 4. xplat-pack produces identical core_sha256 across Linux & Windows (x64) and macOS & Windows (arm64)
+    const linOut = join(workDir, "echo-lin");
+    const winX64Out = join(workDir, "echo-win64.exe");
+    const macOut = join(workDir, "echo-mac");
+    const winArmOut = join(workDir, "echo-winarm.exe");
+    const receiptOut = join(workDir, "echo-mac.receipt.json");
+
+    const pLin = runCli([
+      "--experimental=xplat",
+      "xplat-pack",
+      "--target",
+      "linux-x86_64",
+      "--file",
+      echoX64Hex,
+      "--slots",
+      PORTABLE_ECHO_X64.allowedHostSlots.join(","),
+      "--out",
+      linOut,
+      "--compact",
+    ]);
+    const pWin64 = runCli([
+      "--experimental=xplat",
+      "xplat-pack",
+      "--target",
+      "win32-x86_64",
+      "--file",
+      echoX64Hex,
+      "--slots",
+      PORTABLE_ECHO_X64.allowedHostSlots.join(","),
+      "--out",
+      winX64Out,
+      "--compact",
+    ]);
+    assert.equal(pLin.status, 0, pLin.stdout + pLin.stderr);
+    assert.equal(pWin64.status, 0, pWin64.stdout + pWin64.stderr);
+    const linJson = JSON.parse(pLin.stdout) as { core_sha256: string; bytes: number };
+    const win64Json = JSON.parse(pWin64.stdout) as { core_sha256: string; bytes: number };
+    assert.equal(linJson.core_sha256, win64Json.core_sha256);
+
+    const pMac = runCli([
+      "--experimental=xplat",
+      "xplat-pack",
+      "--target",
+      "darwin-aarch64",
+      "--file",
+      echoArm64Hex,
+      "--slots",
+      PORTABLE_ECHO_ARM64.allowedHostSlots.join(","),
+      "--out",
+      macOut,
+      "--receipt",
+      receiptOut,
+      "--compact",
+    ]);
+    const pWinArm = runCli([
+      "--experimental=xplat",
+      "xplat-pack",
+      "--target",
+      "win32-aarch64",
+      "--file",
+      echoArm64Hex,
+      "--slots",
+      PORTABLE_ECHO_ARM64.allowedHostSlots.join(","),
+      "--out",
+      winArmOut,
+      "--compact",
+    ]);
+    assert.equal(pMac.status, 0, pMac.stdout + pMac.stderr);
+    assert.equal(pWinArm.status, 0, pWinArm.stdout + pWinArm.stderr);
+    assert.equal(existsSync(receiptOut), true);
+    const macJson = JSON.parse(pMac.stdout) as { core_sha256: string };
+    const winArmJson = JSON.parse(pWinArm.stdout) as { core_sha256: string };
+    assert.equal(macJson.core_sha256, winArmJson.core_sha256);
+
+    // 5. xplat-verify-image passes intact images and catches 1-byte tamper fail-closed
+    const viOk = runCli([
+      "--experimental=xplat",
+      "xplat-verify-image",
+      "--target",
+      "win32-x86_64",
+      "--file",
+      echoX64Hex,
+      "--slots",
+      PORTABLE_ECHO_X64.allowedHostSlots.join(","),
+      "--image",
+      winX64Out,
+    ]);
+    assert.equal(viOk.status, 0, viOk.stdout + viOk.stderr);
+
+    const tamperedBytes = new Uint8Array(readFileSync(winX64Out));
+    tamperedBytes[0x4000] = (tamperedBytes[0x4000]! ^ 0x01) & 0xff;
+    const tamperedPath = join(workDir, "echo-win64-tampered.exe");
+    writeFileSync(tamperedPath, tamperedBytes);
+    const viBad = runCli([
+      "--experimental=xplat",
+      "xplat-verify-image",
+      "--target",
+      "win32-x86_64",
+      "--file",
+      echoX64Hex,
+      "--slots",
+      PORTABLE_ECHO_X64.allowedHostSlots.join(","),
+      "--image",
+      tamperedPath,
+    ]);
+    assert.equal(viBad.status, 1);
+    assert.equal((JSON.parse(viBad.stdout) as { ok: boolean }).ok, false);
+
+    // 6. R2 boundary: --unverified MUST refuse native macOS/Windows targets!
+    for (const badTarget of ["darwin-aarch64", "win32-x86_64", "win32-aarch64"]) {
+      const hexFile = badTarget === "win32-x86_64" ? echoX64Hex : echoArm64Hex;
+      const r2 = runCli([
+        "--experimental=xplat",
+        "xplat-run",
+        "--target",
+        badTarget,
+        "--mode",
+        "native",
+        "--file",
+        hexFile,
+        "--slots",
+        "host_exit,host_write",
+        "--unverified",
+      ]);
+      assert.equal(r2.status, 1);
+      assert.equal((JSON.parse(r2.stdout) as { code: string }).code, "unverified-native-forbidden");
+    }
+
+    // 7. xplat-run + xplat-test on AArch64 virtual host AND native Linux x64 (when host is linux/x64)
+    const emuRun = runCli([
+      "--experimental=xplat",
+      "xplat-run",
+      "--target",
+      "darwin-aarch64",
+      "--mode",
+      "emu",
+      "--file",
+      catArm64Hex,
+      "--slots",
+      PORTABLE_CAT_ARM64.allowedHostSlots.join(","),
+      "--stdin",
+      "portable-arm64\n",
+    ]);
+    assert.equal(emuRun.status, 0, emuRun.stdout + emuRun.stderr);
+    const emuJson = JSON.parse(emuRun.stdout) as { ok: boolean; mode: string; exit: number; stdout: string };
+    assert.equal(emuJson.ok, true);
+    assert.equal(emuJson.mode, "emu");
+    assert.equal(emuJson.exit, 0);
+    assert.equal(emuJson.stdout, "portable-arm64\n");
+
+    const casesPath = join(workDir, "cases.json");
+    writeFileSync(
+      casesPath,
+      JSON.stringify({
+        cases: [
+          { name: "basic", stdin: "hello xplat\n", stdout: "hello xplat\n", exit: 0 },
+          { name: "empty", stdin: "", stdout: "", exit: 0 },
+        ],
+      }),
+      "utf8",
+    );
+    const testEmu = runCli([
+      "--experimental=xplat",
+      "xplat-test",
+      "--target",
+      "darwin-aarch64",
+      "--mode",
+      "emu",
+      "--file",
+      catArm64Hex,
+      "--slots",
+      PORTABLE_CAT_ARM64.allowedHostSlots.join(","),
+      "--cases",
+      casesPath,
+      "--compact",
+    ]);
+    assert.equal(testEmu.status, 0, testEmu.stdout + testEmu.stderr);
+    const testEmuJson = JSON.parse(testEmu.stdout) as { ok: boolean; passed: number; failed: number };
+    assert.equal(testEmuJson.ok, true);
+    assert.equal(testEmuJson.passed, 2);
+    assert.equal(testEmuJson.failed, 0);
+
+    if (process.platform === "linux" && process.arch === "x64") {
+      const testLin = runCli([
+        "--experimental=xplat",
+        "xplat-test",
+        "--target",
+        "linux-x86_64",
+        "--mode",
+        "native",
+        "--file",
+        catX64Hex,
+        "--slots",
+        PORTABLE_CAT_X64.allowedHostSlots.join(","),
+        "--cases",
+        casesPath,
+        "--compact",
+      ]);
+      assert.equal(testLin.status, 0, testLin.stdout + testLin.stderr);
+      const testLinJson = JSON.parse(testLin.stdout) as { ok: boolean; passed: number };
+      assert.equal(testLinJson.ok, true);
+      assert.equal(testLinJson.passed, 2);
+    }
+
+    // 8. xplat-qualify CLI (--compact and --id)
+    const qCompact = runCli(["--experimental=xplat", "xplat-qualify", "--compact"]);
+    assert.equal(qCompact.status, 0, qCompact.stdout + qCompact.stderr);
+    const qJson = JSON.parse(qCompact.stdout) as { ok: boolean; qualified: number; total: number };
+    assert.equal(qJson.ok, true);
+    assert.ok(qJson.qualified >= 125);
+
+    const qOne = runCli(["--experimental=xplat", "xplat-qualify", "--id", "core/adler32"]);
+    assert.equal(qOne.status, 0, qOne.stdout + qOne.stderr);
+    assert.equal((JSON.parse(qOne.stdout) as { entry: { status: string } }).entry.status, "qualified");
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
+  }
+});
+
+test("skills/zerolang-xplat/ is discoverable via zero skills while skills/zerolang/SKILL.md stays intact", () => {
+  const getXplat = runCli(["skills", "get", "zerolang-xplat"]);
+  assert.equal(getXplat.status, 0, getXplat.stderr);
+  assert.match(getXplat.stdout, /^---\nname: zerolang-xplat\n/);
+  assert.ok(getXplat.stdout.includes("xplat-pack"));
+  assert.ok(existsSync(join(ROOT, "skills", "zerolang-xplat", "references", "host-abi.md")));
+});

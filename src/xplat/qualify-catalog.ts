@@ -1,0 +1,429 @@
+/**
+ * Phase 13 portable catalog qualification (`verify-core` + `verified_subject_digest`).
+ *
+ * Qualifies eligible existing native `self_verified` catalog bundles in-place under
+ * `verifyCore({ entryMode: "leaf", allowedHostSlots: [] })` and binds each qualified
+ * bundle to its portable `verified_subject_digest` with zero `@0.0.1` bundle duplication.
+ *
+ * Non-native bundles (`wasm*`), syscall primitives (`audited_syscall_primitive`), and
+ * bundles that fail `verify-core` fail closed with explicit classification codes.
+ */
+import { createHash } from "node:crypto";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { join, relative, sep } from "node:path";
+
+import { parseHexInput } from "../verify/parse-hex.ts";
+
+import { computeHostAbiSummaryDigest } from "./host-abi.ts";
+import {
+  computeVerifiedSubjectDigest,
+  type VerifiedSubjectInput,
+} from "./receipt.ts";
+import {
+  MAX_PORTABLE_STACK_BYTES,
+  type IsaId,
+  type NativeXplatTargetId,
+} from "./targets.ts";
+import { verifyCore } from "./verify-core.ts";
+
+export const QUALIFY_CATALOG_SCHEMA = "zerolang-xplat-catalog-qualification-v1";
+export const QUALIFY_CATALOG_VERIFIER_VERSION = "verify-core-v1";
+export const QUALIFY_CATALOG_RELATIVE_LAYOUT_ID = "portable-leaf-v1";
+
+export type CatalogQualificationStatus = "qualified" | "unqualified" | "ineligible";
+
+export type CatalogBundleQualification = {
+  readonly id: string;
+  readonly version: string;
+  readonly bundle_dir: string;
+  readonly legacy_target: string;
+  readonly verification_mode: string;
+  readonly status: CatalogQualificationStatus;
+  readonly isa: IsaId | null;
+  readonly portable_targets: readonly NativeXplatTargetId[];
+  readonly code_bytes: number;
+  readonly code_sha256: string | null;
+  readonly verified_subject_digest: string | null;
+  readonly max_stack_bytes: number | null;
+  readonly reason_code: string | null;
+  readonly reason_message: string | null;
+};
+
+export type CatalogQualificationReport = {
+  readonly schema: typeof QUALIFY_CATALOG_SCHEMA;
+  readonly ok: boolean;
+  readonly catalog_dir: string;
+  readonly total: number;
+  readonly eligible: number;
+  readonly qualified: number;
+  readonly unqualified: number;
+  readonly ineligible: number;
+  readonly by_isa: {
+    readonly x86_64: { readonly eligible: number; readonly qualified: number; readonly unqualified: number };
+    readonly aarch64: { readonly eligible: number; readonly qualified: number; readonly unqualified: number };
+  };
+  readonly entries: readonly CatalogBundleQualification[];
+};
+
+const PORTABLE_TARGETS_X64: readonly NativeXplatTargetId[] = ["linux-x86_64", "win32-x86_64"];
+const PORTABLE_TARGETS_ARM64: readonly NativeXplatTargetId[] = [
+  "linux-aarch64",
+  "darwin-aarch64",
+  "win32-aarch64",
+];
+
+function sha256Prefixed(bytes: Uint8Array): string {
+  return "sha256:" + createHash("sha256").update(bytes).digest("hex");
+}
+
+const EMPTY_RODATA_SHA256: string = sha256Prefixed(new Uint8Array(0));
+
+type ParsedContract = {
+  readonly id: string;
+  readonly version: string;
+  readonly target: string;
+  readonly verification_mode: string;
+  readonly code_sha256: string;
+};
+
+type RawContractJson = {
+  readonly id?: string;
+  readonly version?: string;
+  readonly target?: string;
+  readonly verification_mode?: string;
+  readonly code_sha256?: string;
+};
+
+type RawManifestJson = {
+  readonly files?: Record<string, string>;
+};
+
+function readContract(path: string): ParsedContract | null {
+  try {
+    const raw = JSON.parse(readFileSync(path, "utf8")) as RawContractJson;
+    const id = typeof raw.id === "string" ? raw.id : "";
+    const version = typeof raw.version === "string" ? raw.version : "";
+    const target = typeof raw.target === "string" ? raw.target : "";
+    const verification_mode =
+      typeof raw.verification_mode === "string" ? raw.verification_mode : "";
+    const code_sha256 = typeof raw.code_sha256 === "string" ? raw.code_sha256 : "";
+    if (id.length === 0 || target.length === 0) return null;
+    return { id, version, target, verification_mode, code_sha256 };
+  } catch {
+    return null;
+  }
+}
+
+function findHexRelativePath(bundleDir: string, isa: IsaId): string | null {
+  const manifestPath = join(bundleDir, "manifest.json");
+  if (existsSync(manifestPath)) {
+    try {
+      const m = JSON.parse(readFileSync(manifestPath, "utf8")) as RawManifestJson;
+      const files = m.files;
+      if (files !== undefined && files !== null && typeof files === "object" && !Array.isArray(files)) {
+        const keys = Object.keys(files).sort();
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i]!;
+          if (k.endsWith(".hex") && existsSync(join(bundleDir, k))) {
+            return k;
+          }
+        }
+      }
+    } catch {
+      // Fall through to well-known layout fallback.
+    }
+  }
+  const archHex = join(isa, "code.hex");
+  if (existsSync(join(bundleDir, archHex))) return archHex;
+  if (existsSync(join(bundleDir, "code.hex"))) return "code.hex";
+  return null;
+}
+
+function parseBundleHexBytes(raw: string, isa: IsaId): { ok: true; bytes: number[] } | { ok: false; message: string } {
+  const parsed = parseHexInput(raw);
+  if (!parsed.ok) {
+    return { ok: false, message: parsed.error.message };
+  }
+  const bytes = parsed.bytes;
+  if (isa === "aarch64" && /;\s*word-order:\s*le32\b/i.test(raw)) {
+    if (bytes.length % 4 !== 0) {
+      return { ok: false, message: `le32 AArch64 hex length ${String(bytes.length)} is not a multiple of 4` };
+    }
+    const swapped: number[] = [];
+    for (let i = 0; i < bytes.length; i += 4) {
+      swapped.push(bytes[i + 3]!, bytes[i + 2]!, bytes[i + 1]!, bytes[i]!);
+    }
+    return { ok: true, bytes: swapped };
+  }
+  return { ok: true, bytes: bytes.slice() };
+}
+
+function collectBundleDirs(dir: string, out: string[]): void {
+  if (!existsSync(dir)) return;
+  const entries = readdirSync(dir).sort();
+  for (let i = 0; i < entries.length; i++) {
+    const name = entries[i]!;
+    const full = join(dir, name);
+    let isDir = false;
+    try {
+      isDir = statSync(full).isDirectory();
+    } catch {
+      continue;
+    }
+    if (!isDir) continue;
+    if (existsSync(join(full, "contract.json"))) {
+      out.push(full);
+    } else {
+      collectBundleDirs(full, out);
+    }
+  }
+}
+
+/** Qualifies one catalog bundle directory under `verify-core` (`entryMode: "leaf"`). */
+export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): CatalogBundleQualification {
+  const relDir =
+    catalogRoot !== undefined ? relative(catalogRoot, bundleDir).split(sep).join("/") : bundleDir;
+  const contract = readContract(join(bundleDir, "contract.json"));
+  if (contract === null) {
+    return {
+      id: relDir,
+      version: "",
+      bundle_dir: relDir,
+      legacy_target: "",
+      verification_mode: "",
+      status: "unqualified",
+      isa: null,
+      portable_targets: [],
+      code_bytes: 0,
+      code_sha256: null,
+      verified_subject_digest: null,
+      max_stack_bytes: null,
+      reason_code: "catalog-invalid-contract",
+      reason_message: "missing or malformed contract.json",
+    };
+  }
+
+  if (contract.verification_mode !== "self_verified") {
+    return {
+      id: contract.id,
+      version: contract.version,
+      bundle_dir: relDir,
+      legacy_target: contract.target,
+      verification_mode: contract.verification_mode,
+      status: "ineligible",
+      isa: null,
+      portable_targets: [],
+      code_bytes: 0,
+      code_sha256: contract.code_sha256.length > 0 ? contract.code_sha256 : null,
+      verified_subject_digest: null,
+      max_stack_bytes: null,
+      reason_code: "catalog-syscall-primitive",
+      reason_message: `verification_mode '${contract.verification_mode}' is OS-bound and excluded from portable qualification`,
+    };
+  }
+
+  let isa: IsaId | null = null;
+  if (contract.target === "linux-x86_64") isa = "x86_64";
+  else if (contract.target === "linux-aarch64") isa = "aarch64";
+
+  if (isa === null) {
+    return {
+      id: contract.id,
+      version: contract.version,
+      bundle_dir: relDir,
+      legacy_target: contract.target,
+      verification_mode: contract.verification_mode,
+      status: "ineligible",
+      isa: null,
+      portable_targets: [],
+      code_bytes: 0,
+      code_sha256: contract.code_sha256.length > 0 ? contract.code_sha256 : null,
+      verified_subject_digest: null,
+      max_stack_bytes: null,
+      reason_code: "catalog-non-native-target",
+      reason_message: `target '${contract.target}' is non-native and outside native verify-core qualification`,
+    };
+  }
+
+  const hexRel = findHexRelativePath(bundleDir, isa);
+  if (hexRel === null) {
+    return {
+      id: contract.id,
+      version: contract.version,
+      bundle_dir: relDir,
+      legacy_target: contract.target,
+      verification_mode: contract.verification_mode,
+      status: "unqualified",
+      isa,
+      portable_targets: [],
+      code_bytes: 0,
+      code_sha256: null,
+      verified_subject_digest: null,
+      max_stack_bytes: null,
+      reason_code: "catalog-missing-hex",
+      reason_message: "bundle does not contain a readable .hex code file",
+    };
+  }
+
+  const rawHex = readFileSync(join(bundleDir, hexRel), "utf8");
+  const parsed = parseBundleHexBytes(rawHex, isa);
+  if (!parsed.ok) {
+    return {
+      id: contract.id,
+      version: contract.version,
+      bundle_dir: relDir,
+      legacy_target: contract.target,
+      verification_mode: contract.verification_mode,
+      status: "unqualified",
+      isa,
+      portable_targets: [],
+      code_bytes: 0,
+      code_sha256: null,
+      verified_subject_digest: null,
+      max_stack_bytes: null,
+      reason_code: "catalog-invalid-hex",
+      reason_message: parsed.message,
+    };
+  }
+
+  const bytes = parsed.bytes;
+  const actualSha = sha256Prefixed(Uint8Array.from(bytes));
+  if (contract.code_sha256.length > 0 && actualSha !== contract.code_sha256) {
+    return {
+      id: contract.id,
+      version: contract.version,
+      bundle_dir: relDir,
+      legacy_target: contract.target,
+      verification_mode: contract.verification_mode,
+      status: "unqualified",
+      isa,
+      portable_targets: [],
+      code_bytes: bytes.length,
+      code_sha256: actualSha,
+      verified_subject_digest: null,
+      max_stack_bytes: null,
+      reason_code: "catalog-code-digest-mismatch",
+      reason_message: `code sha256 ${actualSha} does not match contract.json ${contract.code_sha256}`,
+    };
+  }
+
+  const coreRes = verifyCore({
+    isa,
+    bytes,
+    allowedHostSlots: [],
+    entryMode: "leaf",
+  });
+  if (!coreRes.ok) {
+    return {
+      id: contract.id,
+      version: contract.version,
+      bundle_dir: relDir,
+      legacy_target: contract.target,
+      verification_mode: contract.verification_mode,
+      status: "unqualified",
+      isa,
+      portable_targets: [],
+      code_bytes: bytes.length,
+      code_sha256: actualSha,
+      verified_subject_digest: null,
+      max_stack_bytes: null,
+      reason_code: coreRes.code,
+      reason_message: coreRes.message,
+    };
+  }
+
+  const subjectInput: VerifiedSubjectInput = {
+    isa,
+    cpu_level: isa === "x86_64" ? "x86-64-v1" : "armv8.0-a",
+    entry_mode: "leaf",
+    core_sha256: actualSha,
+    rodata_sha256: EMPTY_RODATA_SHA256,
+    relative_layout_id: QUALIFY_CATALOG_RELATIVE_LAYOUT_ID,
+    allowed_host_slots: [],
+    max_stack_bytes: MAX_PORTABLE_STACK_BYTES,
+    host_abi_summary_digest: computeHostAbiSummaryDigest(),
+    verifier_version: QUALIFY_CATALOG_VERIFIER_VERSION,
+  };
+  const digest = computeVerifiedSubjectDigest(subjectInput);
+
+  return {
+    id: contract.id,
+    version: contract.version,
+    bundle_dir: relDir,
+    legacy_target: contract.target,
+    verification_mode: contract.verification_mode,
+    status: "qualified",
+    isa,
+    portable_targets: isa === "x86_64" ? PORTABLE_TARGETS_X64 : PORTABLE_TARGETS_ARM64,
+    code_bytes: bytes.length,
+    code_sha256: actualSha,
+    verified_subject_digest: digest,
+    max_stack_bytes: coreRes.maxStackBytes,
+    reason_code: null,
+    reason_message: null,
+  };
+}
+
+/** Qualifies every bundle under `catalogDir` deterministically. */
+export function qualifyCatalog(catalogDir: string): CatalogQualificationReport {
+  const dirs: string[] = [];
+  collectBundleDirs(catalogDir, dirs);
+  dirs.sort();
+
+  const entries: CatalogBundleQualification[] = [];
+  let eligible = 0;
+  let qualified = 0;
+  let unqualified = 0;
+  let ineligible = 0;
+  let x64Eligible = 0;
+  let x64Qualified = 0;
+  let x64Unqualified = 0;
+  let arm64Eligible = 0;
+  let arm64Qualified = 0;
+  let arm64Unqualified = 0;
+
+  for (let i = 0; i < dirs.length; i++) {
+    const entry = qualifyCatalogBundle(dirs[i]!, catalogDir);
+    entries.push(entry);
+    if (entry.status === "ineligible") {
+      ineligible += 1;
+      continue;
+    }
+    eligible += 1;
+    if (entry.status === "qualified") {
+      qualified += 1;
+      if (entry.isa === "x86_64") {
+        x64Eligible += 1;
+        x64Qualified += 1;
+      } else if (entry.isa === "aarch64") {
+        arm64Eligible += 1;
+        arm64Qualified += 1;
+      }
+    } else {
+      unqualified += 1;
+      if (entry.isa === "x86_64") {
+        x64Eligible += 1;
+        x64Unqualified += 1;
+      } else if (entry.isa === "aarch64") {
+        arm64Eligible += 1;
+        arm64Unqualified += 1;
+      }
+    }
+  }
+
+  return {
+    schema: QUALIFY_CATALOG_SCHEMA,
+    ok: entries.length > 0,
+    catalog_dir: catalogDir,
+    total: entries.length,
+    eligible,
+    qualified,
+    unqualified,
+    ineligible,
+    by_isa: {
+      x86_64: { eligible: x64Eligible, qualified: x64Qualified, unqualified: x64Unqualified },
+      aarch64: { eligible: arm64Eligible, qualified: arm64Qualified, unqualified: arm64Unqualified },
+    },
+    entries,
+  };
+}
