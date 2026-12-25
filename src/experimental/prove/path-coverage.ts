@@ -23,6 +23,7 @@ import {
   startSmt2Async,
   type ActiveSolver,
   type AsyncQueryStarter,
+  type BatchVcOutcome,
   type QueryRunner,
   type SmtCheckResult,
 } from "./solver.ts";
@@ -90,10 +91,7 @@ export type EntryWitnessEligibilityInput = {
   ok: boolean;
   verdict: string;
   smtOnlyGate: boolean;
-  vcResults: readonly {
-    kind: string;
-    result: { status: string };
-  }[];
+  vcResults: BatchVcOutcome["vcResults"];
 };
 
 /**
