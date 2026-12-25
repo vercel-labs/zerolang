@@ -1,0 +1,13 @@
+0000: 00 61 73 6d                             ; magic \0asm
+0004: 01 00 00 00                             ; version 1
+0008: 01 05                                   ; type section, 5 bytes
+000a: 01 60 00 01 7f                          ; 1 type: () -> (i32)
+000f: 03 02                                   ; function section, 2 bytes
+0011: 01 00                                   ; 1 function, type 0
+0013: 05 04                                   ; memory section, 4 bytes
+0015: 01 03 01 01                             ; 1 shared memory32 (0x03), min 1, max 1
+0019: 07 07                                   ; export section, 7 bytes
+001b: 01 03 69 6e 63 00 00                    ; 1 export: "inc" -> func 0
+0022: 0a 0f                                   ; code section, 15 bytes
+0024: 01 0d                                   ; 1 body, 13 bytes
+0026: 00 41 00 41 01 fe 1e 02 00 fe 03 00 0b  ; i32.const 0, i32.const 1, i32.atomic.rmw.add, atomic.fence, end

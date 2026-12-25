@@ -316,17 +316,25 @@ test("the example in the CLI reference produces the report it prints", () => {
   const next = lines.findIndex((line, index) => index > start && line.startsWith("## "));
   const section = lines.slice(start, next === -1 ? undefined : next).join("\n");
 
-  const texts = fences(section, "text");
+  const commands = fences(section, "sh");
   const json = fences(section, "json");
-  assert.equal(texts.length, 2, "the section shows the hex source and the recording");
+  assert.equal(commands.length, 1, "the section shows the command");
   assert.equal(json.length, 1, "the section shows the report");
 
-  const paths = source(texts[0] as string, texts[1] as string);
-  const { status, report } = profile(["--file", paths.hex, "--perf-input", paths.perf, "--load-va", BASE, "--top", "3"]);
+  // Check the documented invocation, but never pass Markdown to a shell.
+  const perf = "ip-period-event.perf-script.txt";
+  const options = ["--load-va", BASE, "--top", "3"];
+  assert.equal(
+    commands[0]?.trim().replace(/\\\n\s*/g, ""),
+    `cd test/fixtures/perf\nzero profile --file drop.hex --perf-input ${perf} ${options.join(" ")}`,
+  );
+  const { status, report } = profile(["--file", HEX, "--perf-input", join(FIXTURES, perf), ...options]);
   const documented = JSON.parse(json[0] as string) as ProfileReport;
 
   assert.equal(status, 0);
-  assert.equal(report.file, paths.hex);
+  assert.equal(documented.file, "drop.hex");
+  assert.equal(report.file, HEX);
+  assert.equal(report.loadVa, documented.loadVa);
   assert.equal(report.samples, documented.samples);
   assert.equal(report.period, documented.period);
   assert.equal(report.mappedSamples, documented.mappedSamples);
@@ -335,7 +343,7 @@ test("the example in the CLI reference produces the report it prints", () => {
   assert.equal(report.unmappedPeriod, documented.unmappedPeriod);
   assert.deepEqual(report.unmappedIps, documented.unmappedIps);
   const withoutFile = (line: HotLine) => ({ ...line, file: "" });
-  assert.equal(report.hotLines[0]?.file, paths.hex, "the report names the file it was given");
+  assert.equal(report.hotLines[0]?.file, HEX, "the report names the file it was given");
   assert.deepEqual(
     report.hotLines.slice(0, documented.hotLines.length).map(withoutFile),
     documented.hotLines.map(withoutFile),

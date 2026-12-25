@@ -96,8 +96,8 @@ zero --experimental=prove prove      --target wasm32|wasm64|wasm32-threads|wasm6
 - `spec-check`: parses `spec.json` with the closed RFC 8259 JSON parser (refusing
   unknown keys, duplicate keys, and inputs over 1 MiB), runs static sort checking, and
   optionally imports parameter/result sorts and bounds from `contract.json`.
-- `spec-fmt`: prints a deterministic read-only infix rendering of `spec.json` for human
-  review and downward intent audit.
+- `spec-fmt`: prints a deterministic read-only infix rendering of `spec.json` for
+  comparison with `intent.md`.
 - `spec-eval`: evaluates `requires`, `lets`, guarded `folds`, `ensures`, bounded
   `forall_u64`/`exists_u64`, pre/post `load_u8`/`load_u64`, and frame predicates against
   a JSON file of concrete known-answer cases.

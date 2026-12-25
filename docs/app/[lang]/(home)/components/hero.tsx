@@ -9,37 +9,44 @@ const languages = [
   [
     "en",
     "English",
-    "Simulate the open ocean. Make the waves loop every 10 seconds with no visible jump.",
+    "Open ocean",
+    "The waves repeat every 10 seconds without a visible jump.",
   ],
   [
     "es",
     "Español",
-    "Simula el mar abierto. Haz que las olas se repitan cada 10 segundos sin saltos visibles.",
+    "Mar abierto",
+    "Las olas se repiten cada 10 segundos sin saltos visibles.",
   ],
   [
     "ja",
     "日本語",
-    "外洋の波をシミュレートしてください。つなぎ目が見えないように、10秒ごとに繰り返します。",
+    "外洋の波",
+    "波は10秒ごとにつなぎ目が見えないように繰り返します。",
   ],
   [
     "de",
     "Deutsch",
-    "Simuliere das offene Meer. Die Wellen sollen sich alle 10 Sekunden ohne sichtbaren Sprung wiederholen.",
+    "Offenes Meer",
+    "Die Wellen wiederholen sich alle 10 Sekunden ohne sichtbaren Sprung.",
   ],
   [
     "fr",
     "Français",
-    "Simule la haute mer. Fais en sorte que les vagues se répètent toutes les 10 secondes sans coupure visible.",
+    "Haute mer",
+    "Les vagues se répètent toutes les 10 secondes sans coupure visible.",
   ],
   [
     "hi",
     "हिन्दी",
-    "खुले समुद्र का दृश्य बनाओ। लहरें हर 10 सेकंड में इस तरह दोहराएँ कि कोई झटका न दिखे।",
+    "खुला समुद्र",
+    "लहरें हर 10 सेकंड में दोहराती हैं। बीच में कोई झटका नहीं दिखता।",
   ],
   [
     "zh",
     "中文",
-    "模拟开阔的海面。让海浪每 10 秒循环一次，画面衔接自然，看不出跳动。",
+    "开阔的海面",
+    "海浪每 10 秒循环一次，画面衔接自然，看不出跳动。",
   ],
 ];
 
@@ -103,7 +110,7 @@ export function InstallCommand() {
 
 export function Hero() {
   const [index, setIndex] = useState(0);
-  const [lang, name, intent] = languages[index];
+  const [lang, name, title, intent] = languages[index];
   const next = (index + 1) % languages.length;
 
   return (
@@ -140,9 +147,10 @@ export function Hero() {
         </div>
         <div className={s.example}>
           <IntentFile annotated />
-          <blockquote lang={lang} aria-live="polite">
-            {intent}
-          </blockquote>
+          <div className={s.intent} lang={lang} aria-live="polite">
+            <h2>{title}</h2>
+            <p>{intent}</p>
+          </div>
         </div>
       </div>
       <Ocean />

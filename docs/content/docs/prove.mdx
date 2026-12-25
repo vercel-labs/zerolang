@@ -30,7 +30,7 @@ Enable the feature by passing `--experimental=prove` before or after the subcomm
 | Command | Purpose |
 | --- | --- |
 | `zero --experimental=prove spec-check` | Parses and statically sort-checks a `zerolang-spec-v1` file, optionally importing parameter and return shapes from `contract.json` |
-| `zero --experimental=prove spec-fmt` | Prints a deterministic read-only infix rendering of `spec.json` for human review |
+| `zero --experimental=prove spec-fmt` | Prints a deterministic read-only infix rendering of `spec.json` for review |
 | `zero --experimental=prove spec-eval` | Evaluates `requires`, `lets`, `folds`, `ensures`, quantifiers, memory loads, and frame predicates against concrete cases |
 | `zero --experimental=prove prove` | Emits SMT-LIB2 verification conditions (VCs) for a routine and discharges them with an external SMT solver |
 
@@ -121,8 +121,7 @@ concrete machine locations and supplies loop cutpoints:
 ## Workflow: intent to spec to proof
 
 1. **Author `intent.md`.** Write plain-language behavior, resource limits, and edge-case rulings in
-   `intent.md`. `zero` never parses `intent.md`. It is the human reference that reviewers compare
-   the spec against.
+   `intent.md`. `zero` never parses `intent.md`. Compare the spec with this description.
 2. **Write and audit `spec.json`.** Formalize one routine's inputs, outputs, preconditions, and
    postconditions in `zerolang-spec-v1`. Run `spec-check` to validate syntax and static sorts, run
    `spec-fmt` to read the infix rendering against `intent.md`, and run `spec-eval` against a JSON
@@ -150,139 +149,27 @@ concrete machine locations and supplies loop cutpoints:
      `assumed_cpu_feature`, `doitm_list_revision` under `x86_64-doitm-v1`,
      `cpu_timing_mode_attested: false`, `latency_table_sha256`, and `transfer_tables_sha256`).
 
-## Worked example: `check_timeout` in `examples/pingpong`
+## Check an exit status
 
-`examples/pingpong` is a 6,349-byte standalone Linux x86-64 HTTP/1.1 server containing 6 Z3-proved
-pure leaves across 40 VCs (`http_eoh_scan`, `classify_read`, `classify_write`, `calc_deadline_ms`,
-`check_timeout`, and `release_tracked_count`).
+The [routine's intent.md](https://github.com/vercel-labs/zerolang/blob/main/catalog/cli/exit_status_from_err@0.0.0/intent.md)
+maps a library result to a process exit status. For example, a missing file returns `2` and
+permission denied returns `126`. Read the complete mapping before checking its formal spec.
 
-In `examples/pingpong/intent.md`, each tracked client gets a 3,000 ms deadline, inactive slots store
-deadline `0`, and active slots close only when `now_ms >= deadline_ms` (never early). The routine
-`check_timeout` implements that check in 14 bytes (6 instructions) at file offset `0x18ae..0x18bb`
-of `examples/pingpong/src/x86_64/pingpong.hex`:
-
-```text title="examples/pingpong/src/x86_64/pingpong.hex (0x18ae..0x18bb, 14 bytes)"
-18ae: 31 c0          # xor eax, eax
-18b0: 48 85 f6       # test rsi, rsi
-18b3: 74 06          # jz 18bb
-18b5: 48 39 f7       # cmp rdi, rsi
-18b8: 0f 93 c0       # setae al
-18bb: c3             # ret
-```
-
-Its portable spec in `examples/pingpong/specs/check_timeout.spec.json` declares two `u64` inputs,
-one `u64` return value, unchanged memory, a `<= 1` bound, and the exact expiry predicate:
-
-```json title="examples/pingpong/specs/check_timeout.spec.json"
-{
-  "schema": "zerolang-spec-v1",
-  "params": [
-    { "name": "now_ms", "kind": "int", "sort": "u64" },
-    { "name": "deadline_ms", "kind": "int", "sort": "u64" }
-  ],
-  "returns": [
-    { "name": "expired", "sort": "u64" }
-  ],
-  "requires": [],
-  "ensures": [
-    { "op": "mem_unchanged_all" },
-    {
-      "op": "ule",
-      "a": { "op": "result", "name": "expired" },
-      "b": { "op": "lit", "sort": "u64", "v": 1 }
-    },
-    {
-      "op": "eq",
-      "a": { "op": "result", "name": "expired" },
-      "b": {
-        "op": "ite",
-        "cond": {
-          "op": "and",
-          "args": [
-            {
-              "op": "ne",
-              "a": { "op": "param", "name": "deadline_ms" },
-              "b": { "op": "lit", "sort": "u64", "v": 0 }
-            },
-            {
-              "op": "uge",
-              "a": { "op": "param", "name": "now_ms" },
-              "b": { "op": "param", "name": "deadline_ms" }
-            }
-          ]
-        },
-        "then": { "op": "lit", "sort": "u64", "v": 1 },
-        "else": { "op": "lit", "sort": "u64", "v": 0 }
-      }
-    }
-  ]
-}
-```
-
-The x86-64 hints file binds `now_ms` to `rdi`, `deadline_ms` to `rsi`, and `expired` to `rax`:
-
-```json title="examples/pingpong/proof/x86_64/check_timeout.proof.json"
-{
-  "schema": "zerolang-proof-hints-v1",
-  "target": "linux-x86_64",
-  "reg_bindings": {
-    "now_ms": "rdi",
-    "deadline_ms": "rsi"
-  },
-  "ret_bindings": {
-    "expired": "rax"
-  },
-  "invariants": []
-}
-```
-
-Check the spec and print its infix rendering for audit:
+From the repository root with Z3 on `PATH`:
 
 ```sh
-zero --experimental=prove spec-check \
-  --spec examples/pingpong/specs/check_timeout.spec.json
-
-zero --experimental=prove spec-fmt \
-  --spec examples/pingpong/specs/check_timeout.spec.json
+routine=catalog/cli/exit_status_from_err@0.0.0
+zero --experimental=prove spec-fmt --spec "$routine/spec.json" --contract "$routine/contract.json"
+zero --experimental=prove prove --dir "$routine" --solver z3
 ```
 
-`spec-fmt` prints:
-
-```text
-spec (zerolang-spec-v1)
-  params:  now_ms: u64, deadline_ms: u64
-  returns: expired: u64
-  frame:   priv_stack = [rsp0 - 0, rsp0)
-  ensures[0]:  mem_unchanged_all(outside priv_stack)
-  ensures[1]:  (result.expired <= 1)
-  ensures[2]:  (result.expired == (if ((deadline_ms != 0) && (now_ms >= deadline_ms)) then 1 else 0))
+```json title="Selected receipt fields"
+{"ok":true,"verdict":"PROVED","target":"linux-x86_64","code":"ok","code_bytes":59,"insn_count":22}
 ```
 
-Discharge the proof over the 14-byte slice inside `pingpong.hex`:
-
-```sh
-zero --experimental=prove prove \
-  --hex examples/pingpong/src/x86_64/pingpong.hex \
-  --offset 0x18ae \
-  --length 14 \
-  --spec examples/pingpong/specs/check_timeout.spec.json \
-  --hints examples/pingpong/proof/x86_64/check_timeout.proof.json \
-  --solver auto
-```
-
-With `z3` (or `bitwuzla`) on `PATH`, `zero` emits and solves 3 VCs (`vc_non_vacuity`,
-`vc_entry_0_ret`, and `vc_entry_1_ret`), prints a `zerolang-proof-receipt-v2` JSON document with
-`"ok": true` and `"verdict": "PROVED"`, and exits `0`. Passing `--solver none` emits the same 3 VCs
-with `"verdict": "EMITTED"` and requires no solver binary.
-
-For routines with concrete test fixtures, `spec-eval` checks known-answer cases before proving. For
-example, `examples/pingpong` includes 7 concrete cases for its 85-byte `http_eoh_scan` DFA leaf:
-
-```sh
-zero --experimental=prove spec-eval \
-  --spec examples/pingpong/specs/http_eoh_scan.spec.json \
-  --cases examples/pingpong/tests/http_eoh_scan.cases.json
-```
+The verdict applies to those 59 bytes and the conditions in `spec.json`. Check the formatted
+conditions against the mapping in `intent.md`. Swapping the two error codes in both the routine
+and the spec could still produce a proof of the wrong behavior.
 
 ## Proving outside static leaf profiles with `--smt-only`
 
@@ -424,8 +311,8 @@ malformed:
 | `linux-aarch64` | `arm64-v1` | Contract `isa_profile` or `zerolang-leaf-arm64-v1` | ARMv8.0-A NEON integer forms (`zerolang-neon-arm64-v1`, 128-bit lanes), no floating point | Supported | Supported (requires `--contract`, `secrets`, and `--ct-model aarch64-dit-v1`) |
 | `wasm32` | `wasm32-v1` | Module decode (`decodeWasmModule`) | Fixed SIMD128 `i8x16`/`v128` subset, no floating point | Not supported (`prove-unsupported-target`) | Supported (requires `secrets`, `--ct-model wasm32-ct-v1` or `wasm32-ct-strict-v1`, no `--contract`) |
 | `wasm64` | `wasm64-v1` | Module decode (`decodeWasmModule`, Memory64) | Fixed SIMD128 `i8x16`/`v128` subset, no floating point | Not supported (`prove-unsupported-target`) | Supported (requires `secrets`, `--ct-model wasm64-ct-v1` or `wasm64-ct-strict-v1`, no `--contract`) |
-| `wasm32-threads` | `wasm32-threads-v1` | Module decode (`threads: true`) | All 67 `0xfe` atomic opcodes + `wasm32` subset; default `single-thread-atomics` covers unshared memory only (shared refused `prove-shared-memory-unsupported`); opt-in `--concurrency-model interference-havoc` proves shared trap-safety only | Not supported (`prove-unsupported-target`) | Unshared only (`--ct-model wasm32-threads-ct-v1`, all 67 `0xfe` ops `"variable"`; shared memory unconditionally refused `ct-shared-memory-unsupported`) |
-| `wasm64-threads` | `wasm64-threads-v1` | Module decode (`memory64 + threads`) | All 67 `0xfe` atomic opcodes + `wasm64` subset; default `single-thread-atomics` covers unshared memory only (shared refused `prove-shared-memory-unsupported`); opt-in `--concurrency-model interference-havoc` proves shared trap-safety only | Not supported (`prove-unsupported-target`) | Unshared only (`--ct-model wasm64-threads-ct-v1`, all 67 `0xfe` ops `"variable"`; shared memory unconditionally refused `ct-shared-memory-unsupported`) |
+| `wasm32-threads` | `wasm32-threads-v1` | Module decode (`threads: true`) | All 67 `0xfe` atomic opcodes + `wasm32` subset, default `single-thread-atomics` covers unshared memory only (shared refused `prove-shared-memory-unsupported`). Opt-in `--concurrency-model interference-havoc` proves shared trap-safety only | Not supported (`prove-unsupported-target`) | Unshared only (`--ct-model wasm32-threads-ct-v1`, all 67 `0xfe` ops `"variable"`. Shared memory unconditionally refused `ct-shared-memory-unsupported`) |
+| `wasm64-threads` | `wasm64-threads-v1` | Module decode (`memory64 + threads`) | All 67 `0xfe` atomic opcodes + `wasm64` subset, default `single-thread-atomics` covers unshared memory only (shared refused `prove-shared-memory-unsupported`). Opt-in `--concurrency-model interference-havoc` proves shared trap-safety only | Not supported (`prove-unsupported-target`) | Unshared only (`--ct-model wasm64-threads-ct-v1`, all 67 `0xfe` ops `"variable"`. Shared memory unconditionally refused `ct-shared-memory-unsupported`) |
 
 - **`linux-x86_64`:** verifies with `verifyLeafWithStates` (unless `--smt-only` is passed), decodes
   with `decodeLeaf`, and lowers through `zerolang-ir-x64-v1` with decoder semantic-field
@@ -460,8 +347,8 @@ malformed:
 - **`wasm32-threads` and `wasm64-threads`:** lower all 67 `0xfe` atomic opcodes with 34/66-bit
   bounds checks, natural alignment checks, and exact narrow `cmpxchg` truncation.
   - Default **`--concurrency-model single-thread-atomics`** covers **unshared** linear memory only
-    (`notify -> 0`, immediate symbolic trap termination for reachable unshared `wait32`/`wait64`;
-    shared-memory modules are strictly refused with `prove-shared-memory-unsupported`).
+    (`notify -> 0`, immediate symbolic trap termination for reachable unshared `wait32`/`wait64`).
+    Shared-memory modules are strictly refused with `prove-shared-memory-unsupported`.
   - Opt-in **`--concurrency-model interference-havoc`** proves **shared-memory trap-safety only**
     under full-observation havoc (fresh unconstrained memory array before every dynamic read,
     recursive rejection of memory reads across `requires`, `ensures`, `lets`, `folds`, loop

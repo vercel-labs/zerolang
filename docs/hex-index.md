@@ -37,7 +37,7 @@ zero index --file <path> [--target <id>] [--base <offset>] [--raw [--limit <n>]]
 
 Parses and decodes all code spans in `<path>` and emits one entry per routine.
 
-Pass `--raw` for a concise plain-text routine map (`# <file> (<target>, <n> routines, <lines> lines, <bytes> bytes)` followed by `<startLine>-<endLine> <bytes> <name>` per routine, capped at 200 routines by default; pass `--limit <n>` between `1` and `2000` with `--raw`). Passing `--limit` without `--raw` exits 2.
+Pass `--raw` for a concise plain-text routine map (`# <file> (<target>, <n> routines, <lines> lines, <bytes> bytes)` followed by `<startLine>-<endLine> <bytes> <name>` per routine, capped at 200 routines by default. Pass `--limit <n>` between `1` and `2000` with `--raw`). Passing `--limit` without `--raw` exits 2.
 
 Each routine entry reports:
 

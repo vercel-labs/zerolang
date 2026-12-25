@@ -145,10 +145,13 @@ export default async function HomePage({ params }: PageProps<"/[lang]">) {
         </ol>
         <div className={s.sample}>
           <IntentFile />
-          <blockquote>
-            Print the numbers from 1 to 5 on one line, with a comma and a space
-            between them.
-          </blockquote>
+          <div className={s.intent}>
+            <h3>Number sequence</h3>
+            <p>
+              Print <code>1</code> through <code>5</code> on one line. Separate
+              the numbers with a comma and a space.
+            </p>
+          </div>
           <div className={s.result}>
             <p>
               Output from{" "}

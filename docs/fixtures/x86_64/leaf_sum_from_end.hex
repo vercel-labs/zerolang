@@ -1,0 +1,9 @@
+0000: 31 c0          ; xor eax, eax
+0002: 48 85 f6       ; test rsi, rsi
+0005: 74 10          ; jz 0017 (done)
+0007: 48 89 f1       ; mov rcx, rsi
+000a: 0f b6 54 0f ff ; movzx edx, byte [rdi+rcx-1] (loop)
+000f: 48 01 d0       ; add rax, rdx
+0012: 48 ff c9       ; dec rcx
+0015: 75 f3          ; jnz 000a (loop)
+0017: c3             ; ret

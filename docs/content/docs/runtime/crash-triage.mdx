@@ -41,8 +41,10 @@ A hardware breakpoint or watchpoint hit resolves through the same lookup, so a s
 did not fault reports that line in `hwHits[].source`. A breakpoint reports the instruction it
 stands before. A watchpoint reports the instruction after the access that tripped it.
 
-<SpecCard title="Captured OOB fault example (oob.hex)" badge="exit 1 · SIGSEGV" badgeVariant="red">
-  <Kv label="Command">`zero run-leaf --unverified --code-hex 31c04885f674040fb60437c3 --stdin-hex 616263 --source oob.hex`</Kv>
+A routine should stop at the end of the input. If it reads the next byte, the input guard
+catches the access. Compare the reported offset with the [source map](/docs/program-format/byte-view).
+
+<SpecCard title="Read past the input" badge="exit 1 · SIGSEGV" badgeVariant="red">
   <Kv label="faultClass">`input-oob-past-end` in region `input-guard` (`0x20002000`, `perms: "none"`)</Kv>
   <Kv label="fault.rip / offset">`0x10001007` (leaf offset `7`)</Kv>
   <Kv label="source">`oob.hex` line `4`, label `"scan"`, `authorComment: "movzx eax, byte [rdi+rsi]"`</Kv>

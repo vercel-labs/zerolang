@@ -1,4 +1,5 @@
-import { FileIcon, Note } from "./annotations";
+import { CodeBlock } from "@vercel/geistdocs/components/code-block";
+import { Note } from "./annotations";
 import s from "../home.module.css";
 
 // A plain-English comparison, not a historical patch. The added rule is
@@ -10,6 +11,10 @@ const lines = [
   [null, 28, "+", "A connection expires 3 seconds after it opens."],
   [null, 29, "+", "Incoming data never resets the deadline."],
 ] as const;
+
+const patch = lines
+  .map(([, , sign, text]) => (sign === "−" ? "-" : sign || " ") + text)
+  .join("\n");
 
 const questions = [
   {
@@ -43,33 +48,26 @@ export function Review() {
         </p>
       </div>
       <figure className={s.patch}>
-        <figcaption className={s.filename}>
-          <FileIcon />
-          <code>
-            pingpong/<b>intent.md</b>
-          </code>
-          <span>Example</span>
-          <span className={s.added}>+2</span>
-          <span className={s.removed}>−1</span>
-        </figcaption>
-        <div className={s.hunk} aria-hidden="true">
-          @@ -26,3 +26,4 @@
+        <CodeBlock className="source-header" title="pingpong/intent.md">
+          {patch}
+        </CodeBlock>
+        <div className={s.patchBody}>
+          {lines.map(([before, after, sign, text]) => (
+            <div key={`${before}:${after}`} className={s.line} data-change={sign}>
+              <span aria-hidden="true">{before}</span>
+              <span aria-hidden="true">{after}</span>
+              <b aria-hidden="true">{sign}</b>
+              <code>
+                {sign && (
+                  <span className="sr-only">
+                    {sign === "+" ? "Added: " : "Removed: "}
+                  </span>
+                )}
+                {text}
+              </code>
+            </div>
+          ))}
         </div>
-        {lines.map(([before, after, sign, text]) => (
-          <div key={`${before}:${after}`} className={s.line} data-change={sign}>
-            <span aria-hidden="true">{before}</span>
-            <span aria-hidden="true">{after}</span>
-            <b aria-hidden="true">{sign}</b>
-            <code>
-              {sign && (
-                <span className="sr-only">
-                  {sign === "+" ? "Added: " : "Removed: "}
-                </span>
-              )}
-              {text}
-            </code>
-          </div>
-        ))}
       </figure>
       <div className={s.discussion}>
         {questions.map(({ line, question, reviewer, answer }) => (

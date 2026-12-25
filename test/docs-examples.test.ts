@@ -22,7 +22,7 @@ import { ROOT, BIN, runCli } from "./harness.ts";
  * Every hex program in the README and the docs must be one the verifier accepts.
  * A reader who copies an example and runs it gets a verified leaf, not a rejection.
  *
- * Two things are collected: instruction-framed blocks (lines like `0000: 31 c0 ; note`)
+ * We collect framed x86-64 fixtures, inline blocks (lines like `0000: 31 c0 ; note`),
  * and the `expected_hex` and `new_hex` fields of edit requests. A value that is cut
  * short with an ellipsis is an illustration, not a program, and is skipped.
  */
@@ -34,7 +34,7 @@ const EDIT_FIELD = /"(?:expected_hex|new_hex)"\s*:\s*"([^"]*)"/;
 const FENCE_OPEN = /^```(.*)$/;
 const NON_LEAF_FENCE = /\b(?:non-leaf|elf)\b/;
 
-function markdownFiles(): string[] {
+function exampleFiles(): string[] {
   const files: string[] = [join(ROOT, "README.md")];
   const walk = (dir: string): void => {
     for (const entry of readdirSync(dir)) {
@@ -47,7 +47,8 @@ function markdownFiles(): string[] {
         walk(path);
         continue;
       }
-      if (entry.endsWith(".md") || entry.endsWith(".mdx")) {
+      if (entry.endsWith(".md") || entry.endsWith(".mdx") ||
+          (dir === join(ROOT, "docs", "fixtures", "x86_64") && entry.endsWith(".hex"))) {
         files.push(path);
       }
     }
@@ -144,7 +145,7 @@ function examplesIn(path: string): Example[] {
 }
 
 const examples: Example[] = [];
-for (const file of markdownFiles()) {
+for (const file of exampleFiles()) {
   for (const example of examplesIn(file)) {
     examples.push(example);
   }
@@ -173,16 +174,22 @@ for (const example of examples) {
 /**
  * The quick-start proof example on the WebAssembly page: `add.spec.json` proves `add.wasm`, and
  * the documented `i32.or` edit to the same module refutes that spec. The module, the spec, and the
- * edited line are read from the page, so an example that stops matching what `zero` prints fails
+ * edited line are read from the page and its linked fixtures, so an example that stops matching what `zero` prints fails
  * here. The proof needs `z3` or `bitwuzla` on `PATH`.
  */
 
 const WASM_PAGE = join(ROOT, "docs/content/docs/wasm/index.mdx");
 const FENCE_TITLE = /^```[^\n]*\btitle="([^"]+)"/;
 
-/** Lines of the fenced block on the WebAssembly page whose opening fence names `title`. */
-function fencedBlock(title: string): string[] | null {
-  const lines = readFileSync(WASM_PAGE, "utf8").split("\n");
+/** Read the linked WebAssembly module or a named inline block. */
+function wasmExample(title: string): string[] | null {
+  const page = readFileSync(WASM_PAGE, "utf8");
+  if (title.endsWith(".hex")) {
+    const path = "docs/fixtures/wasm/" + title;
+    assert.ok(page.includes("/blob/main/" + path + ")"), "missing fixture link: " + path);
+    return readFileSync(join(ROOT, path), "utf8").trimEnd().split("\n");
+  }
+  const lines = page.split("\n");
   const collected: string[] = [];
   let collecting = false;
   for (const raw of lines) {
@@ -227,9 +234,9 @@ test(
   { skip: !REQUIRE_Z3 && !Z3_SOLVER.ok ? "z3 is not on PATH" : false },
   () => {
     assert.equal(Z3_SOLVER.ok, true, "ZERO_REQUIRE_Z3=1 is set but z3 is not on PATH");
-    const addLines = fencedBlock("add.hex");
-    const specLines = fencedBlock("add.spec.json");
-    const orLines = fencedBlock("or.hex, last line");
+    const addLines = wasmExample("add.hex");
+    const specLines = wasmExample("add.spec.json");
+    const orLines = wasmExample("or.hex, last line");
     assert.notEqual(addLines, null, "the page has no add.hex block");
     assert.notEqual(specLines, null, "the page has no add.spec.json block");
     assert.notEqual(orLines, null, "the page has no or.hex last-line block");
@@ -319,8 +326,8 @@ test(
   { skip: !REQUIRE_Z3 && !Z3_SOLVER.ok ? "z3 is not on PATH" : false },
   () => {
     assert.equal(Z3_SOLVER.ok, true, "ZERO_REQUIRE_Z3=1 is set but z3 is not on PATH");
-    const add64Lines = fencedBlock("add64.hex");
-    const spec64Lines = fencedBlock("add64.spec.json");
+    const add64Lines = wasmExample("add64.hex");
+    const spec64Lines = wasmExample("add64.spec.json");
     assert.notEqual(add64Lines, null, "the page has no add64.hex block");
     assert.notEqual(spec64Lines, null, "the page has no add64.spec.json block");
 
@@ -377,7 +384,7 @@ test(
 );
 
 test("the documented WebAssembly Threads example validates, verifies, traces, formats, lints, and fails closed unprofiled", () => {
-  const thrLines = fencedBlock("atomic_inc.hex");
+  const thrLines = wasmExample("atomic_inc.hex");
   assert.notEqual(thrLines, null, "the page has no atomic_inc.hex block");
 
   const thrFrames = framedLines(thrLines as string[]);

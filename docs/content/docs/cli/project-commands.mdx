@@ -42,13 +42,13 @@ template chosen for you: the first project needs no flag beyond its directory.
 | `--tests-file <path>` | no | Copied into `tests/public.json` instead of the template's, and run before publication |
 
 ```sh
-$ zero new count-lines
+$ zero new starter
 ```
 
 ```json
 {
   "ok": true,
-  "project": "count-lines",
+  "project": "starter",
   "revision": "sha256:…",
   "ranges": 1,
   "bytes": 8192,
@@ -58,7 +58,7 @@ $ zero new count-lines
   "range_capacity": 128,
   "used_length": 4,
   "starter_hex": "48 89 f0 c3",
-  "next": "zero write --project count-lines --range leaf_main --leaf-file leaf.hex --intent-file intent.md --tests-file tests.json",
+  "next": "zero write --project starter --range leaf_main --leaf-file leaf.hex --intent-file intent.md --tests-file tests.json",
   "cases": []
 }
 ```
@@ -85,21 +85,20 @@ half-made project.
 | `--tests-file <path>` | no | Copied into `tests/public.json` and run before publication. Without it, `{"cases": []}` |
 | `--json` | no | Accepted. The command always prints JSON. |
 
+For example, start with this rule for `intent.md`: the first routine returns the largest
+unsigned input byte, or zero for empty input. Reserve a second slot for a separate routine.
+From the repository root, pass the authored file as the value of `--leaf`:
+
 ```sh
-$ zero create sum-bytes --range leaf_sum:4096:64 --leaf "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3"
+zero create pair --range leaf_a:0:64 --range leaf_b:64:64 \
+  --leaf "$(cat docs/fixtures/x86_64/leaf_max.hex)" --compact
 ```
 
-```json
-{
-  "ok": true,
-  "project": "sum-bytes",
-  "revision": "sha256:b06e90eee408718f5ffb31b1cb7c4eefd21357157c1a6f7f5f95b9580b47a81a",
-  "ranges": 1,
-  "bytes": 4160
-}
+```json title="Selected fields"
+{"ok":true,"dir":"pair","ranges":2,"range_id":"leaf_a","used_length":27,"cases":0}
 ```
 
-`bytes` is the image length, which runs to the end of the last range, not to the end of the leaf.
+The full report's `bytes` field is the image length, which runs to the end of the last range.
 A directory that already holds a `project.json` is refused as `exists`. A leaf larger than its
 range is refused as `capacity-overflow`, and a leaf the verifier rejects is printed with the
 verifier's own report. Ranges that overlap, or two ranges with the same name, are refused as
@@ -108,10 +107,6 @@ verifier's own report. Ranges that overlap, or two ranges with the same name, ar
 `--range` may be repeated, and the ranges are disjoint slots in the one image. Every range after the
 first starts empty: its bytes are `0xCC` across its whole capacity, and `used_length` is 0 until a
 `zero write` gives it bytes. The image runs to the end of the furthest range.
-
-```sh
-$ zero create pair --range leaf_a:0:64 --range leaf_b:64:64 --leaf "31 c0 c3"
-```
 
 With `--template`, the project starts from a hand-authored static PIE ELF64 image with a pinned
 startup envelope: the template copies its container and envelope bytes to `app`, places `leaf_main`
@@ -209,25 +204,14 @@ or one whose range digests do not match the image, is refused as `receipt-untrus
 | `--flow` | no | Adds the verifier's state before every instruction |
 
 ```sh
-$ zero observe --project sum-bytes --range leaf_sum
+zero observe --project pair --range leaf_a --compact
 ```
 
-```json
-{
-  "ok": true,
-  "revision": "sha256:b06e90eee408718f5ffb31b1cb7c4eefd21357157c1a6f7f5f95b9580b47a81a",
-  "range_id": "leaf_sum",
-  "file_offset": 4096,
-  "image_relative_va": 4096,
-  "capacity": 64,
-  "used_length": 25,
-  "bytes_hex": "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3",
-  "allowed_edges": [],
-  "digest": "sha256:f10bcb728200d0de0143eaf05f8a8f2b78542049d78784bcbb949ef61a292ee7",
-  "receipt_digest": "sha256:03af410dbea41188fc4733df048eef628d301249b4b8c12e25d283886584b842"
-}
+```json title="Selected fields"
+{"ok":true,"range_id":"leaf_a","file_offset":0,"capacity":64,"used_length":27,"instructions":11}
 ```
 
+The full report also includes digests and the instruction list.
 `digest` covers the used bytes of the range. `receipt_digest` covers the sealed receipt of the
 current revision, which includes the intent, the tests, and the range table. A project with no
 published revision reports `ranges` 0, and an unknown range name is refused as `range-unknown`.
@@ -376,19 +360,15 @@ stays inside the length a range already declares, while a write declares a new l
 | `--intent-file <path>` | no | Replaces `intent.md` in the same revision |
 | `--tests-file <path>` | no | Replaces `tests/public.json` in the same revision, and every case in it must pass |
 
+The second routine sums the bytes in reverse order. Write it into the empty slot:
+
 ```sh
-$ zero write --project pair --range leaf_b --leaf-hex "31 c0 c3"
+zero write --project pair --range leaf_b \
+  --leaf-file docs/fixtures/x86_64/leaf_sum_from_end.hex --compact
 ```
 
-```json
-{
-  "ok": true,
-  "revision": "sha256:3640b36d5fac07c6d51450af49f22115aad8176cda7ad22283c6f9815fbb918a",
-  "range": "leaf_b",
-  "used_length": 3,
-  "capacity": 64,
-  "cases": []
-}
+```json title="Selected fields"
+{"ok":true,"range":"leaf_b","used_length":24,"capacity":64,"cases":0}
 ```
 
 A write makes one range move and nothing else:
@@ -453,24 +433,14 @@ key is reachable without OS filesystem isolation (unset `ZEROLANG_KEY_FILE` and 
 evaluator account, or enable filesystem sandboxing).
 
 ```sh
-$ zero test --project sum-bytes
+zero test --project pair --compact
 ```
 
 ```json
-{
-  "ok": true,
-  "code": "verified",
-  "ranges": 1,
-  "range_table": [
-    { "range_id": "leaf_sum", "file_offset": 4096, "capacity": 64, "used_length": 25 }
-  ],
-  "recorded_cases": 0,
-  "executed": false,
-  "cases": [],
-  "message": "every range verifies; the project has no public cases to run"
-}
+{"ok":true,"code":"verified","ranges":2,"executed":false,"cases":0}
 ```
 
+Both ranges verified, but this project has no public cases. Use `--no-compact` for the full report.
 `range_table` lists every range the project declares, with its fixed offset and capacity and the
 length it uses after the last accepted revision. `recorded_cases` is the number of cases the receipt
 recorded. `executed` says whether cases ran in this call. Each entry in `cases` is

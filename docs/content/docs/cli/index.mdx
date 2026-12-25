@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Every zero command, alias, flag, exit code, and JSON report
-summary: One binary, zero, runs the verifier, the catalog validator, the isolated guest runner, the profiler, and the project store.
+summary: Use zero to write, check, test, and inspect machine code.
 related:
   - /docs/cli/verifier-and-catalog
   - /docs/cli/host-execution
@@ -9,9 +9,12 @@ related:
   - /docs/reference/failure-codes
 ---
 
-One binary, `zero`, runs the static verifier, the catalog validator, the isolated Linux guest
-runner, the built-in AArch64 emulator, the built-in WebAssembly interpreter, the profiler, and the
-project revision store. The same source (`src/cli.ts`) runs under Node 24 as `node src/cli.ts` and
+Use `zero` to write and check machine code. Start with `intent.md` and public cases. For a
+native project, `zero new` creates a starter and `zero write` checks the agent's bytes and tests
+before accepting a revision. Use `zero test` to rerun the cases. For WebAssembly, use `zero pack`,
+`zero verify-wasm-leaf`, and `zero trace`.
+
+The same source (`src/cli.ts`) runs under Node 24 as `node src/cli.ts` and
 as the `scriptc --strict` binary `dist/zero` built by `pnpm run build`. The binary looks for
 `dist/guest-exec` beside itself for native Linux execution. Linux AArch64 leaves and static ELF64
 images run on the built-in AArch64 emulator when `guest-exec` is absent, and WebAssembly modules run
@@ -29,6 +32,8 @@ on the built-in interpreter.
 | `zero infer-contract` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Infers and verifies a `zerolang-contract-v1` signature from machine-code bytes |
 | `zero verify-elf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a whole static ELF64 image against its project's ranges |
 | `zero host-features` | | this page | Prints the host platform, the CPU features it probed, and each ISA profile's verify and run support |
+| `zero catalog search` | | [Routine catalog](/docs/catalog) | Lists matching routines and the total count |
+| `zero catalog show` | | [Routine catalog](/docs/catalog) | Shows one versioned routine and its contract |
 | `zero catalog validate` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Validates a catalog bundle (`--dir`) or one `contract.json` (`--contract`) |
 | `zero catalog verify` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a bundle against its contract and runs the public cases the leaf ABI can decide |
 | `zero catalog place` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Pins a bundle's bytes into a project range and publishes a revision that records it |
@@ -114,7 +119,7 @@ JSON with the same exit codes and verification semantics.
 
 Precedence, from highest to lowest:
 
-1. `--compact` forces compact summary JSON; `--no-compact` forces full JSON. Passing both exits 2
+1. `--compact` forces compact summary JSON. `--no-compact` forces full JSON. Passing both exits 2
    before running or modifying any files.
 2. `ZERO_OUTPUT=compact` or `ZERO_OUTPUT=full` (case-insensitive). Any other non-empty value exits 2
    before running or modifying any files.

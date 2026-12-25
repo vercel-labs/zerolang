@@ -1,8 +1,8 @@
 ---
 title: Overview
-description: Write plain-language intent in intent.md, let agents write x86-64, AArch64, and WebAssembly machine code, and check the binary with zerolang
+description: Machine code tools and conventions
 type: overview
-summary: Plain-language intent in intent.md is the input and the running program is the output. Agents write machine code directly, zerolang checks it before it runs, and people review the intent diff, tests, and proofs.
+summary: Describe a program in intent.md, have an agent write the machine code, and check the result.
 related:
   - /docs/install
   - /docs/getting-started
@@ -11,96 +11,29 @@ related:
   - /docs/prove
 ---
 
-In zerolang, plain-language intent is the input and the running program is the output. There is no
-programming language to learn, no compiler, and no build step. You describe what the program does in
-`intent.md`, an agent writes the x86-64, AArch64, or WebAssembly machine code directly as hex bytes,
-and `zero` checks those exact bytes before anything runs.
+zerolang is a set of tools and conventions for writing machine code. It is not a programming
+language. You decide what the program does. An agent writes x86-64, AArch64, or WebAssembly
+bytes directly. `zero` checks the bytes and runs the program.
 
-People are responsible for taste on both ends of the loop. Going in, you shape the design and decide
-what belongs in `intent.md`, including behavior, limits, and edge cases. Coming out, you run the
-program, judge the result, and review changes through `intent.md`, the diff, tests, and proofs
-instead of reading raw machine code.
+## Describe the behavior
 
-## How `intent.md` works
+Start with `intent.md`. Write down the inputs, outputs, limits, and what happens at the boundaries.
+For a tool that prints line numbers, decide whether blank lines get a number. Give the agent one
+input with a blank line and the output you expect. That decision belongs in the intent and in a test.
 
-`intent.md` describes what the program is right now in present tense, never a plan. Plans,
-roadmaps, and task checklists belong in separate documents. Any commit that changes behavior updates
-`intent.md` in the same commit so the file matches the binary at every revision.
+[Install zero](/docs/install), [run a first project](/docs/getting-started), or
+[write a program and review the diff](/docs/writing-a-program).
 
-`zero` never parses `intent.md`. People own the file even when an agent drafts the first version.
-When an edge case comes up during testing or review, record the ruling in `intent.md` and add a
-literal case to `tests/public.json`.
+## Check the result
 
-The intent stays readable in plain language at any scale:
-
-- In `examples/ocean-wasm/intent.md`, the opening goal asks for an open-ocean simulation whose waves
-  loop every 10 seconds with no visible jump. You judge the output by watching the loop and telling
-  your agent where the motion breaks.
-- In `examples/seq/intent.md`, the file specifies printing numbers on one line with a separator,
-  producing `1, 2, 3, 4, 5` for `seq -s ', ' 1 5`.
-
-## Reviewing an intent diff
-
-Code review starts with what changed in `intent.md`, not the machine code. Read the intent diff to
-check whether you want the new behavior, ask your agent how the code and proofs match the change,
-and bring in a second agent to look for risks and untested paths.
-
-For example, consider changing a server timeout rule in `examples/pingpong/intent.md`:
-
-```diff title="examples/pingpong/intent.md (example diff)"
-@@ -26,3 +26,4 @@
- ## Timeout semantics
-
--A connection expires after 3 seconds without data.
-+A connection expires 3 seconds after it opens.
-+Incoming data never resets the deadline.
-```
-
-Under that rule, a slow client opens a connection at 0 s, sends 1 byte at 1 s, and sends 1 byte at
-2 s. Neither byte changes the 3-second deadline, so the server closes the connection at 3 s.
-
-A review of that change checks both what matches and what remains outside the proof:
-
-- **How does the code match the intent?** Your agent explains that the server sets a fixed 3,000 ms
-  deadline (`accept_ms + 3000`) when a connection opens. The 14-byte `check_timeout` routine
-  (`0x18ae..0x18bb` in `examples/pingpong/src/x86_64/pingpong.hex`) has a proof showing it leaves
-  inactive slots (`deadline_ms == 0`) untouched and marks active slots expired only when
-  `now_ms >= deadline_ms`, never early.
-- **What could still go wrong?** A second agent checks what the proof does not cover. In
-  `examples/pingpong`, six pure leaves (243 bytes, 40 verification conditions) carry proofs, and
-  `zero verify-elf` statically checks all 26 inline `syscall` sites against the 15 allowed Linux
-  syscalls in `project.json`. The proof does not cover the server's main `epoll` loop, timestamp
-  division (`tv_nsec / 1_000_000`), or `EMFILE` eviction. Those paths are tested in
-  `examples/pingpong/tests/pingpong.test.ts` by sending trickle bytes and checking when the server
-  closes the connection.
-
-To audit a formal routine contract beside `intent.md`, run
-`zero --experimental=prove spec-fmt --spec <path>`. It prints the routine's `spec.json` in
-deterministic infix notation so reviewers can separate what is proved, what is statically checked,
-and what is tested.
-
-## What a proof checks
-
-A test checks an example input. A proof shows that a rule holds for every input a routine allows.
-
-In UTF-8, the character "é" in "café" takes two bytes. Cutting the text between those two bytes
-breaks the character. For a cut inside a string, a boundary routine inspects the next byte. A proof
-checks all 256 possible byte values at once: it shows the machine code rejects the cut for all 64
-UTF-8 continuation bytes (high bits `10`) and allows it for the other 192 byte values.
-
-The same applies to `check_timeout` in `examples/pingpong`. Instead of testing a few timestamps, the
-proof checks all 64-bit `now_ms` and `deadline_ms` inputs and verifies that the routine leaves memory
-outside its stack frame unchanged and never closes an active connection before its deadline.
-
-Opt-in `zero --experimental=prove` lowers authored machine code for `linux-x86_64`, `linux-aarch64`,
-ELF64 function symbols, `wasm32`, `wasm64`, and WebAssembly Threads into SMT-LIB2 verification
-conditions and checks them with an SMT solver (`z3`, `bitwuzla`, or both with
-`--crosscheck-solver`), writing a `zerolang-proof-receipt-v2` report.
-
-Proofs are experimental and apply to pure routines with an explicit `spec.json` and architecture
-hints. A proof checks only what its spec states. The UTF-8 boundary proof checks where a character
-can start, not whether the whole string is valid UTF-8, and the `check_timeout` proof does not cover
-the surrounding event loop. See [Proving routines (experimental)](/docs/prove).
+- `zero verify` checks a project's machine code against the target's rules. It cannot decide
+  whether the program does what you asked.
+- `zero test` reports how many public cases actually ran and passed. Run the program yourself
+  on inputs that matter to you.
+- For a change, read `git diff -- intent.md tests/public.json` and compare the output before and
+  after. Ask another agent to check the implementation against the diff.
+- An optional [proof](/docs/prove) checks a formal spec. Compare the spec with `intent.md`.
+  `zero` never interprets the prose.
 
 ## Four layers of checking and execution
 
@@ -156,11 +89,6 @@ files, run `zero trace-leaf --predict` to find the first divergent instruction o
 - **CLI and agent tools:** stable `zero` CLI commands including `index`, `search`, `slice`,
   `--scope`, `--compact`, `zero mcp` (stdio MCP server), and `zero lsp`, plus experimental
   `coverage` and `--experimental=prove`.
-- **Examples in the repository:** `examples/yes` (352 B, checked), `examples/seq` (970 B, checked),
-  and other standalone Linux CLI tools, `examples/pingpong` (6,349 B HTTP/1.1 server with 15
-  allowed syscalls checked and 6 pure leaves proved across 40 verification conditions),
-  `examples/ocean` (16,384 B static x86-64 ocean simulator, checked), and `examples/ocean-wasm`
-  (5,970 B `wasm32-browser` SIMD ocean simulator with 14 functions and 23 loops checked).
 - **Prebuilt releases:** seven platforms (Linux x64 and arm64 glibc and musl, macOS arm64 and x64,
   Windows x64) with `CHECKSUMS.txt`.
 
@@ -180,12 +108,12 @@ files, run `zero trace-leaf --predict` to find the first divergent instruction o
 ## Documentation map
 
 - [Install](/docs/install): install a checksum-verified release binary or build `dist/zero` and `dist/guest-exec` from source.
-- [Getting started](/docs/getting-started): verify, run, trace, create, edit, test, and roll back a project.
-- [Write a program](/docs/writing-a-program): start from a verified skeleton, author a range in hex, and publish a revision.
+- [Getting started](/docs/getting-started): create, check, and run an AArch64 project.
+- [Write a program](/docs/writing-a-program): write a line-feed counter, test it, and review the diff.
 - [Program format](/docs/program-format): project layout, ELF64 requirements, leaf ABIs, and edit invariants.
 - [Verifier](/docs/verifier): dual decoders, ISA profiles, CFG, loop, and memory checks, and call contracts.
 - [Proving routines (experimental)](/docs/prove): opt-in `zerolang-spec-v1` specs, concrete evaluation, SMT functional-correctness proofs, and constant-time and secret-erasure proofs behind `--experimental=prove`.
 - [Runtime](/docs/runtime): `guest-exec` isolation, built-in AArch64 emulator, tracing, whole-program execution, and crash triage.
 - [WebAssembly](/docs/wasm): `wasm32` and `wasm64` (Memory64) targets, validation, verification, tracing, fuzzing, and profiling.
 - [CLI reference](/docs/cli): every `zero` command, flag, exit code, and JSON report.
-- [Examples](/docs/examples): checked leaves and executable examples with test cases.
+- [Examples](/docs/examples): pack and run standalone Linux tools.

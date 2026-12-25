@@ -1,0 +1,13 @@
+0000: 00 61 73 6d           ; magic \0asm
+0004: 01 00 00 00           ; version 1
+0008: 01 07                 ; type section, 7 bytes
+000a: 01 60 02 7e 7e 01 7e  ; 1 type: (i64, i64) -> (i64)
+0011: 03 02                 ; function section, 2 bytes
+0013: 01 00                 ; 1 function, type 0
+0015: 05 04                 ; memory section, 4 bytes
+0017: 01 05 01 01           ; 1 memory64, min 1 page, max 1 page
+001b: 07 07                 ; export section, 7 bytes
+001d: 01 03 61 64 64 00 00  ; 1 export: "add" -> func 0
+0024: 0a 09                 ; code section, 9 bytes
+0026: 01 07                 ; 1 body, 7 bytes
+0028: 00 20 00 20 01 7c 0b  ; 0 locals, local.get 0, local.get 1, i64.add, end

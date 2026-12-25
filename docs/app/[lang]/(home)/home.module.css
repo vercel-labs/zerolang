@@ -137,8 +137,7 @@
   text-wrap: pretty;
 }
 .home h1,
-.grid h2,
-.home blockquote {
+.grid h2 {
   font:
     400 64px/1 var(--font-geist-serif),
     serif;
@@ -148,11 +147,18 @@
 .grid h2 {
   font-size: 56px;
 }
-.home blockquote {
-  font-size: 24px;
-  line-height: 32px;
-  letter-spacing: -0.03em;
+.intent {
   margin-top: 16px;
+}
+.intent :is(h2, h3) {
+  font: 550 20px/26px var(--font-geist-sans), sans-serif;
+  letter-spacing: -0.025em;
+  margin-bottom: 6px;
+}
+.intent code {
+  background: var(--ds-gray-100);
+  border-radius: 4px;
+  padding: 1px 4px;
 }
 .process h2,
 .home h3 {
@@ -214,8 +220,7 @@
   border-top: var(--rule);
   padding-top: 24px;
 }
-.file,
-.filename {
+.file {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -318,56 +323,20 @@
 .patch,
 .discussion {
   grid-column: 6/-1;
-  border: var(--rule);
 }
 .patch {
   grid-row: 1;
-  border-radius: 8px 8px 0 0;
-  padding-bottom: 12px;
   --number: 40px;
   --sign: 28px;
 }
+.patchBody {
+  padding-block: 12px;
+  border-inline: var(--rule);
+}
 .discussion {
   grid-row: 2;
-  border-top: 0;
+  border: var(--rule);
   border-radius: 0 0 8px 8px;
-}
-.filename {
-  padding: 16px 20px;
-  background: var(--ds-background-200);
-  border-bottom: var(--rule);
-  border-radius: 8px 8px 0 0;
-}
-.filename code {
-  color: var(--secondary);
-  margin-right: auto;
-}
-.filename b {
-  font-weight: 500;
-  color: var(--ds-gray-1000);
-}
-.filename span {
-  font: 500 13px/20px var(--mono);
-}
-.filename span:first-of-type {
-  color: var(--secondary);
-  font:
-    400 14px/20px var(--font-geist-sans),
-    sans-serif;
-  margin-right: 8px;
-}
-.added {
-  color: var(--ds-green-900);
-}
-.removed {
-  color: var(--ds-red-900);
-}
-.hunk {
-  font: 400 13px/20px var(--mono);
-  background: var(--ds-blue-100);
-  color: var(--secondary);
-  padding: 8px 0 8px calc(2 * var(--number) + var(--sign));
-  margin-bottom: 8px;
 }
 .line {
   display: grid;
@@ -389,14 +358,16 @@
   padding: 4px 12px 4px 0;
 }
 .line[data-change="−"] {
-  background: var(--ds-red-200);
+  color: var(--ds-red-900);
+  background: var(--ds-red-100);
 }
 .line[data-change="−"] > span {
   background: var(--ds-red-400);
   color: var(--ds-red-1000);
 }
 .line[data-change="+"] {
-  background: var(--ds-green-200);
+  color: var(--ds-green-900);
+  background: var(--ds-green-100);
 }
 .line[data-change="+"] > span {
   background: var(--ds-green-400);
@@ -751,8 +722,8 @@
   .thread small {
     font-size: 12px;
   }
-  .patch {
-    padding-bottom: 8px;
+  .patchBody {
+    padding-block: 8px;
   }
   .proofs {
     gap: 40px;
@@ -797,7 +768,7 @@
     padding-top: 24px;
     border-top: var(--rule);
   }
-  .sample blockquote {
+  .sample .intent {
     margin-top: 12px;
   }
   .result {
@@ -834,10 +805,6 @@
   .file .note {
     width: 120px;
   }
-  .home blockquote {
-    font-size: 20px;
-    line-height: 26px;
-  }
   .output figcaption {
     bottom: 16px;
     right: 16px;
@@ -858,25 +825,12 @@
   .actions {
     gap: 8px;
   }
-  .filename {
-    padding: 12px;
-  }
-  .filename code {
-    font-size: 13px;
-  }
-  .filename span:first-of-type {
-    font-size: 12px;
-    margin-right: 0;
-  }
   .thread small {
     display: none;
   }
   .patch {
     --number: 24px;
     --sign: 20px;
-  }
-  .hunk {
-    font-size: 12px;
   }
   .line > span {
     font-size: 12px;
@@ -897,13 +851,6 @@
   }
 }
 @media (max-width: 365px) {
-  .filename {
-    flex-wrap: wrap;
-    gap: 4px;
-  }
-  .filename > svg {
-    display: none;
-  }
   .reviewHead h2 br {
     display: none;
   }
