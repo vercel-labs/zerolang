@@ -512,3 +512,192 @@ test("zero lint --target linux-aarch64 emits unaligned-128bit-offset advisory fo
   assert.equal(advisories[0]!.code, "unaligned-128bit-offset");
   assert.equal(advisories[1]!.code, "unaligned-128bit-offset");
 });
+
+/* ---- 5. Scalar/vector frecpe/frecps/frsqrte/frsqrts Newton-step aliasing lint ---- */
+
+test("zero lint --target linux-aarch64 flags destructive frecpe/frecps and frsqrte/frsqrts aliasing while allowing valid steps", () => {
+  const dir = makeScratch("zl-arm64-newton-lint-");
+
+  // Positive 1: valid 3-reg scalar Newton step.
+  const validScalar = writeTemp(
+    dir,
+    "valid-scalar.hex",
+    [
+      "0000: 01 d8 a1 5e ; frecpe s1, s0",
+      "0004: 02 fc 21 5e ; frecps s2, s0, s1",
+      "0008: 21 08 22 1e ; fmul s1, s1, s2",
+      "000c: 02 fc 21 5e ; frecps s2, s0, s1",
+      "0010: 20 08 22 1e ; fmul s0, s1, s2",
+      "0014: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const validScalarRes = runCli(["lint", "--target", "linux-aarch64", "--file", validScalar]);
+  assert.equal(validScalarRes.status, 0, validScalarRes.stdout + validScalarRes.stderr);
+  assert.equal(parseJsonOut(validScalarRes.stdout).code, "lint-clean");
+
+  // Positive 2: valid 2-reg final Newton step (overwrites dead input s1, NOT estimate s0).
+  const validTwoReg = writeTemp(
+    dir,
+    "valid-two-reg.hex",
+    [
+      "0000: 20 d8 a1 5e ; frecpe s0, s1",
+      "0004: 21 fc 20 5e ; frecps s1, s1, s0",
+      "0008: 00 08 21 1e ; fmul s0, s0, s1",
+      "000c: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const validTwoRegRes = runCli(["lint", "--target", "linux-aarch64", "--file", validTwoReg]);
+  assert.equal(validTwoRegRes.status, 0, validTwoRegRes.stdout + validTwoRegRes.stderr);
+  assert.equal(parseJsonOut(validTwoRegRes.stdout).code, "lint-clean");
+
+  // Positive 3: valid copy before in-place frecpe, standalone frecpe without frecps, and valid frsqrte/frsqrts.
+  const validRsqrt = writeTemp(
+    dir,
+    "valid-rsqrt.hex",
+    [
+      "0000: 01 40 20 1e ; fmov s1, s0",
+      "0004: 00 d8 a1 5e ; frecpe s0, s0",
+      "0008: 22 fc 20 5e ; frecps s2, s1, s0",
+      "000c: 00 08 22 1e ; fmul s0, s0, s2",
+      "0010: 01 d8 a1 7e ; frsqrte s1, s0",
+      "0014: 22 08 21 1e ; fmul s2, s1, s1",
+      "0018: 02 fc a2 5e ; frsqrts s2, s0, s2",
+      "001c: 20 08 22 1e ; fmul s0, s1, s2",
+      "0020: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const validRsqrtRes = runCli(["lint", "--target", "linux-aarch64", "--file", validRsqrt]);
+  assert.equal(validRsqrtRes.status, 0, validRsqrtRes.stdout + validRsqrtRes.stderr);
+  assert.equal(parseJsonOut(validRsqrtRes.stdout).code, "lint-clean");
+
+  // Negative 1: scalar frecpe s0, s0 (sd == sn) followed by frecps s2, s0, s0.
+  const scalarAlias = writeTemp(
+    dir,
+    "scalar-alias.hex",
+    [
+      "0000: 00 d8 a1 5e ; frecpe s0, s0",
+      "0004: 02 fc 20 5e ; frecps s2, s0, s0",
+      "0008: 00 08 22 1e ; fmul s0, s0, s2",
+      "000c: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const scalarAliasRes = runCli(["lint", "--target", "linux-aarch64", "--file", scalarAlias]);
+  assert.equal(scalarAliasRes.status, 1, scalarAliasRes.stdout + scalarAliasRes.stderr);
+  assert.equal(parseJsonOut(scalarAliasRes.stdout).code, "newton-reg-alias");
+
+  // Negative 2: vector frecps overwriting live estimate register (vd == vm).
+  const vecEstAlias = writeTemp(
+    dir,
+    "vec-est-alias.hex",
+    [
+      "0000: 01 d8 a1 4e ; frecpe v1.4s, v0.4s",
+      "0004: 01 fc 21 4e ; frecps v1.4s, v0.4s, v1.4s",
+      "0008: 21 dc 21 6e ; fmul v1.4s, v1.4s, v1.4s",
+      "000c: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const vecEstAliasRes = runCli(["lint", "--target", "linux-aarch64", "--file", vecEstAlias]);
+  assert.equal(vecEstAliasRes.status, 1, vecEstAliasRes.stdout + vecEstAliasRes.stderr);
+  assert.equal(parseJsonOut(vecEstAliasRes.stdout).code, "newton-reg-alias");
+
+  // Negative 3: second Newton iteration reads input register clobbered by first frecps.
+  const secondStepBad = writeTemp(
+    dir,
+    "second-step-bad.hex",
+    [
+      "0000: 20 d8 a1 5e ; frecpe s0, s1",
+      "0004: 21 fc 20 5e ; frecps s1, s1, s0",
+      "0008: 00 08 21 1e ; fmul s0, s0, s1",
+      "000c: 22 fc 20 5e ; frecps s2, s1, s0",
+      "0010: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const secondStepBadRes = runCli(["lint", "--target", "linux-aarch64", "--file", secondStepBad]);
+  assert.equal(secondStepBadRes.status, 1, secondStepBadRes.stdout + secondStepBadRes.stderr);
+  assert.equal(parseJsonOut(secondStepBadRes.stdout).code, "newton-reg-alias");
+
+  // Negative 4: frsqrte s0, s0 aliased input used in frsqrts.
+  const rsqrtAlias = writeTemp(
+    dir,
+    "rsqrt-alias.hex",
+    [
+      "0000: 00 d8 a1 7e ; frsqrte s0, s0",
+      "0004: 02 08 20 1e ; fmul s2, s0, s0",
+      "0008: 02 fc a2 5e ; frsqrts s2, s0, s2",
+      "000c: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const rsqrtAliasRes = runCli(["lint", "--target", "linux-aarch64", "--file", rsqrtAlias]);
+  assert.equal(rsqrtAliasRes.status, 1, rsqrtAliasRes.stdout + rsqrtAliasRes.stderr);
+  assert.equal(parseJsonOut(rsqrtAliasRes.stdout).code, "newton-reg-alias");
+
+  // Positive 4: overwriting an intermediate copy register preserves equivalence between surviving copies.
+  // fmov s1, s0 (0x1e204001); fmov s2, s1 (0x1e204022); fadd s1, s1, s3 (0x1e232821);
+  // frecpe s0, s0 (0x5ea1d800); frecps s3, s2, s0 (0x5e20fc43); fmul s0, s0, s3 (0x1e230800); ret
+  const chainedCopy = writeTemp(
+    dir,
+    "chained-copy.hex",
+    [
+      "0000: 01 40 20 1e ; fmov s1, s0",
+      "0004: 22 40 20 1e ; fmov s2, s1",
+      "0008: 21 28 23 1e ; fadd s1, s1, s3",
+      "000c: 00 d8 a1 5e ; frecpe s0, s0",
+      "0010: 43 fc 20 5e ; frecps s3, s2, s0",
+      "0014: 00 08 23 1e ; fmul s0, s0, s3",
+      "0018: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const chainedCopyRes = runCli(["lint", "--target", "linux-aarch64", "--file", chainedCopy]);
+  assert.equal(chainedCopyRes.status, 0, chainedCopyRes.stdout + chainedCopyRes.stderr);
+  assert.equal(parseJsonOut(chainedCopyRes.stdout).code, "lint-clean");
+
+  // Positive 5: valid sqrt(x) refinements reusing dead estimate register s1 in frsqrts (both non-operand and operand reuse).
+  // frsqrte s1, s0 (0x7ea1d801); fmul s3, s0, s1 (0x1e210803); fmul s2, s1, s1 (0x1e210822);
+  // frsqrts s1, s0, s2 (0x5ea2fc01); fmul s0, s3, s1 (0x1e210860);
+  // frsqrte s1, s0 (0x7ea1d801); fmul s2, s0, s1 (0x1e210802); frsqrts s1, s2, s1 (0x5ea1fc41); fmul s0, s2, s1 (0x1e210840); ret
+  const validSqrtReuse = writeTemp(
+    dir,
+    "valid-sqrt-reuse.hex",
+    [
+      "0000: 01 d8 a1 7e ; frsqrte s1, s0",
+      "0004: 03 08 21 1e ; fmul s3, s0, s1",
+      "0008: 22 08 21 1e ; fmul s2, s1, s1",
+      "000c: 01 fc a2 5e ; frsqrts s1, s0, s2",
+      "0010: 60 08 21 1e ; fmul s0, s3, s1",
+      "0014: 01 d8 a1 7e ; frsqrte s1, s0",
+      "0018: 02 08 21 1e ; fmul s2, s0, s1",
+      "001c: 41 fc a1 5e ; frsqrts s1, s2, s1",
+      "0020: 40 08 21 1e ; fmul s0, s2, s1",
+      "0024: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const validSqrtReuseRes = runCli(["lint", "--target", "linux-aarch64", "--file", validSqrtReuse]);
+  assert.equal(validSqrtReuseRes.status, 0, validSqrtReuseRes.stdout + validSqrtReuseRes.stderr);
+  assert.equal(parseJsonOut(validSqrtReuseRes.stdout).code, "lint-clean");
+
+  // Negative 5: frsqrts clobbering estimate s1 right before fmul s1, s1, s1 is still caught.
+  const badRsqrtReuse = writeTemp(
+    dir,
+    "bad-rsqrt-reuse.hex",
+    [
+      "0000: 01 d8 a1 7e ; frsqrte s1, s0",
+      "0004: 22 08 21 1e ; fmul s2, s1, s1",
+      "0008: 01 fc a2 5e ; frsqrts s1, s0, s2",
+      "000c: 21 08 21 1e ; fmul s1, s1, s1",
+      "0010: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const badRsqrtReuseRes = runCli(["lint", "--target", "linux-aarch64", "--file", badRsqrtReuse]);
+  assert.equal(badRsqrtReuseRes.status, 1, badRsqrtReuseRes.stdout + badRsqrtReuseRes.stderr);
+  assert.equal(parseJsonOut(badRsqrtReuseRes.stdout).code, "newton-reg-alias");
+});
