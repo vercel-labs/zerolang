@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -238,6 +238,29 @@ test("standalone verify-elf fails closed on undeclared syscalls, forbidden sysca
     assert.equal(runCli(["verify-elf"]).status, 2);
     assert.equal(runCli(["verify-elf", "--elf", x64Elf, "--file", x64Elf]).status, 2);
     assert.equal(runCli(["verify-elf", "--elf", x64Elf, "--layout", "envelope"]).status, 2);
+
+    // 7. Security hardening: grant-gated syscalls (`socket`, `clone`) exceeding elf-static ceiling -> exit 2
+    assert.equal(runCli(["verify-elf", "--elf", x64Elf, "--allow-syscalls", "socket"]).status, 2);
+    assert.equal(runCli(["verify-elf", "--elf", x64Elf, "--allow-syscalls", "clone"]).status, 2);
+
+    // 8. Security hardening: oversized --allow-syscalls list (> 128 entries) -> exit 2
+    const hugeList = new Array<string>(130).fill("exit_group").join(",");
+    assert.equal(runCli(["verify-elf", "--elf", x64Elf, "--allow-syscalls", hugeList]).status, 2);
+
+    // 9. Security hardening: symlink passed to --file is refused via O_NOFOLLOW -> exit 2
+    const hexReal = join(dir, "real.hex");
+    const hexLink = join(dir, "link.hex");
+    writeFileSync(hexReal, bytesToHexFile(buildStandaloneElf64({ machine: 62, code: x64Code })), "utf8");
+    symlinkSync(hexReal, hexLink);
+    assert.equal(runCli(["verify-elf", "--file", hexLink, "--allow-syscalls", "exit_group"]).status, 2);
+
+    // 10. Security hardening: default ISA profile is enforced when --profile is omitted (AVX2 instruction refused under default leaf profile)
+    // `vpaddd ymm0, ymm1, ymm2` (c5 f5 fe c2) + exit_group
+    const avx2Code = [0xc5, 0xf5, 0xfe, 0xc2, 0xb8, 0xe7, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05];
+    const avx2Elf = join(dir, "avx2.elf");
+    writeFileSync(avx2Elf, Buffer.from(buildStandaloneElf64({ machine: 62, code: avx2Code })));
+    const avx2Res = runCli(["verify-elf", "--elf", avx2Elf, "--allow-syscalls", "exit_group"]);
+    assert.equal(avx2Res.status, 1, "default leaf ISA profile must refuse AVX2 when --profile is omitted");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

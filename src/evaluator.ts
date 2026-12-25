@@ -1064,16 +1064,17 @@ function readElfFileBounded(path: string): ElfFileRead {
   }
 }
 
-const MAX_ELF_HEX_SOURCE_BYTES = 16 * 1024 * 1024;
+const MAX_ELF_HEX_SOURCE_BYTES = 4 * MAX_IMAGE_BYTES;
+const ELF_HEX_OPEN_FLAGS: number = ELF_OPEN_FLAGS | (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0);
 
 function readHexFileBoundedForElf(
   path: string,
 ): { ok: true; text: string } | { ok: false; detail: string } {
   let fd = -1;
   try {
-    fd = openSync(path, ELF_OPEN_FLAGS);
+    fd = openSync(path, ELF_HEX_OPEN_FLAGS);
   } catch {
-    return { ok: false, detail: `cannot read ${path}` };
+    return { ok: false, detail: `cannot read ${path} (missing, unreadable, or symlink)` };
   }
   try {
     const stat = fstatSync(fd);
@@ -1083,14 +1084,22 @@ function readHexFileBoundedForElf(
     if (stat.size > MAX_ELF_HEX_SOURCE_BYTES) {
       return { ok: false, detail: `${path} (${String(stat.size)} bytes) exceeds ${String(MAX_ELF_HEX_SOURCE_BYTES)}-byte bound` };
     }
-    const buf = Buffer.allocUnsafe(stat.size);
-    let off = 0;
-    while (off < stat.size) {
-      const n = readSync(fd, buf, off, stat.size - off, off);
+    const limit = MAX_ELF_HEX_SOURCE_BYTES + 1;
+    const chunk = Buffer.alloc(65536);
+    const parts: Buffer[] = [];
+    let total = 0;
+    while (total < limit) {
+      const remaining = limit - total;
+      const want = remaining < chunk.length ? remaining : chunk.length;
+      const n = readSync(fd, chunk, 0, want, null);
       if (n <= 0) break;
-      off += n;
+      parts.push(Buffer.from(chunk.subarray(0, n)));
+      total += n;
     }
-    return { ok: true, text: buf.subarray(0, off).toString("utf8") };
+    if (total > MAX_ELF_HEX_SOURCE_BYTES) {
+      return { ok: false, detail: `${path} exceeds ${String(MAX_ELF_HEX_SOURCE_BYTES)}-byte bound` };
+    }
+    return { ok: true, text: Buffer.concat(parts, total).toString("utf8") };
   } catch {
     return { ok: false, detail: `cannot read ${path}` };
   } finally {

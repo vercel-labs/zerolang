@@ -13,7 +13,7 @@
 import { readFileSync } from "node:fs";
 
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
-import { decodeForArch } from "../arch/dispatch.ts";
+import { decodeForArch, defaultProfileForArch } from "../arch/dispatch.ts";
 import type { LeafProfile } from "./isa-profile.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
 import {
@@ -39,6 +39,7 @@ import {
   isPermanentlyForbiddenSyscall,
   lookupSyscallCatalog,
 } from "./syscall-catalog.ts";
+import { MAX_ALLOWED_SYSCALLS, validateAllowedSyscalls } from "./syscalls.ts";
 
 /**
  * The verdict on one image and one project. `ok` carries the verifier's report. `refused`
@@ -364,6 +365,7 @@ export function deriveStandaloneElfRanges(
   const headerEnd = phEnd > 64 ? phEnd : 64;
 
   const ranges: AuthoredRange[] = [];
+  let entryAssigned = false;
   for (let i = 0; i < phNum; i++) {
     const p = phOff + i * phEntSize;
     const pType = readU32Le(image, p);
@@ -373,15 +375,17 @@ export function deriveStandaloneElfRanges(
     const pVaddr = readU64LeSafe(image, p + 16);
     const pFilesz = readU64LeSafe(image, p + 32);
     if (pOffset === null || pVaddr === null || pFilesz === null || pFilesz === 0) continue;
+    if (!Number.isSafeInteger(pVaddr + pFilesz)) continue;
     const segEnd = pOffset + pFilesz;
     if (segEnd > image.length) continue;
     const segStart = pOffset < headerEnd ? headerEnd : pOffset;
     if (segStart >= segEnd) continue;
 
-    // Check whether `e_entry` falls inside this executable segment.
-    const entryInSeg = entryVa >= pVaddr && entryVa < pVaddr + pFilesz;
+    // Check whether `e_entry` falls inside this executable segment (at most once).
+    const entryInSeg = !entryAssigned && entryVa >= pVaddr && entryVa < pVaddr + pFilesz;
     const entryFileOff = entryInSeg ? pOffset + (entryVa - pVaddr) : -1;
     if (entryInSeg && entryFileOff > segStart && entryFileOff < segEnd) {
+      entryAssigned = true;
       const preLen = entryFileOff - segStart;
       ranges.push({
         range_id: "code_pre_" + String(i),
@@ -399,6 +403,7 @@ export function deriveStandaloneElfRanges(
         allowed_edges: [],
       });
     } else {
+      if (entryInSeg) entryAssigned = true;
       const len = segEnd - segStart;
       ranges.push({
         range_id: entryInSeg ? "entry" : "code_" + String(i),
@@ -410,12 +415,26 @@ export function deriveStandaloneElfRanges(
     }
     if (ranges.length >= MAX_ELF_RANGES) break;
   }
+  // Fail closed if crafted executable segments overlap in file offsets.
+  for (let i = 0; i < ranges.length; i++) {
+    const a = ranges[i]!;
+    const aEnd = a.file_offset + a.capacity;
+    for (let j = i + 1; j < ranges.length; j++) {
+      const b = ranges[j]!;
+      const bEnd = b.file_offset + b.capacity;
+      if (a.file_offset < bEnd && b.file_offset < aEnd) {
+        return [];
+      }
+    }
+  }
   return ranges;
 }
 
 /**
- * Parses `--allow-syscalls <list|elf-static>` for standalone `verify-elf`, rejecting unknown
- * or permanently forbidden syscalls fail-closed.
+ * Parses `--allow-syscalls <list|elf-static>` for standalone `verify-elf`, enforcing
+ * `MAX_ALLOWED_SYSCALLS`, `validateAllowedSyscalls`, permanent deny-list checks, and the
+ * canonical `elf-static` baseline ceiling (`RUN_ELF_DEFAULT_CEILING_*`) so higher-tier
+ * grant-gated syscalls (network, threads, IPC, fs-rw) fail closed.
  */
 export function parseStandaloneAllowSyscalls(
   spec: string | null | undefined,
@@ -428,13 +447,22 @@ export function parseStandaloneAllowSyscalls(
   if (trimmed.length === 0) {
     return { ok: false, message: "--allow-syscalls requires a comma-separated syscall list or \"elf-static\"" };
   }
+  const arch = archById(archId) ?? DEFAULT_ARCH;
+  const ceiling = arch.id === "linux-aarch64" ? RUN_ELF_DEFAULT_CEILING_ARM64 : RUN_ELF_DEFAULT_CEILING_X64;
   if (trimmed === "elf-static") {
-    const base = archId === "linux-aarch64" ? RUN_ELF_DEFAULT_CEILING_ARM64 : RUN_ELF_DEFAULT_CEILING_X64;
     const out: string[] = [];
-    for (let i = 0; i < base.length; i++) out.push(base[i] as string);
+    for (let i = 0; i < ceiling.length; i++) out.push(ceiling[i] as string);
     return { ok: true, syscalls: out };
   }
   const parts = trimmed.split(",");
+  if (parts.length > MAX_ALLOWED_SYSCALLS) {
+    return {
+      ok: false,
+      message: `--allow-syscalls lists ${String(parts.length)} entries, past the ${String(MAX_ALLOWED_SYSCALLS)}-entry bound`,
+    };
+  }
+  const ceilingSet = new Set<string>();
+  for (let i = 0; i < ceiling.length; i++) ceilingSet.add(ceiling[i] as string);
   const out: string[] = [];
   for (let i = 0; i < parts.length; i++) {
     const name = (parts[i] as string).trim();
@@ -448,19 +476,30 @@ export function parseStandaloneAllowSyscalls(
     if (entry === null) {
       return { ok: false, message: `unknown syscall "${name}" in --allow-syscalls` };
     }
-    const nr = archId === "linux-aarch64" ? entry.arm64Nr : entry.x64Nr;
+    const nr = arch.id === "linux-aarch64" ? entry.arm64Nr : entry.x64Nr;
     if (nr === null) {
-      return { ok: false, message: `syscall "${name}" does not exist on ${archId}` };
+      return { ok: false, message: `syscall "${name}" does not exist on ${arch.id}` };
+    }
+    if (!ceilingSet.has(name)) {
+      return {
+        ok: false,
+        message: `syscall "${name}" exceeds the standalone elf-static ceiling (requires a project policy)`,
+      };
     }
     if (out.indexOf(name) < 0) out.push(name);
   }
-  return { ok: true, syscalls: out };
+  const checked = validateAllowedSyscalls(out, arch);
+  if (checked.ok === false) {
+    return { ok: false, message: checked.message };
+  }
+  return { ok: true, syscalls: checked.syscalls };
 }
 
 /**
  * Verifies a standalone whole-image ELF64 binary (or packed `.hex` image) without requiring a
  * project directory. Derives executable ranges from `PT_LOAD` (`PF_X`) segments and enforces
- * the full ELF layout, W^X, hardening, ISA profile, and fail-closed syscall policies.
+ * the full ELF layout, W^X, hardening, ISA profile (defaulting to the target's fail-closed
+ * default profile), and bounded syscall policies.
  */
 export function verifyStandaloneElf(
   image: readonly number[],
@@ -482,7 +521,7 @@ export function verifyStandaloneElf(
     }
   }
 
-  let elfProfile: LeafProfile | null = null;
+  let elfProfile: LeafProfile = defaultProfileForArch(arch);
   if (options.profile !== undefined && options.profile !== null) {
     const resolved = profileForAbi(options.profile, arch);
     if (resolved === null) {
@@ -502,7 +541,7 @@ export function verifyStandaloneElf(
     catalog: [],
     layout: "standalone",
     arch,
-    profile: elfProfile ?? undefined,
+    profile: elfProfile,
     maxBssBytes: options.maxBssBytes,
     requireGuardGaps: options.requireGuardGaps,
     cet: options.cet,
