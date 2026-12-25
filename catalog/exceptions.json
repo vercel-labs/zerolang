@@ -1,6 +1,6 @@
 {
   "schema": "zerolang-exceptions-v1",
-  "max_exceptions": 3,
+  "max_exceptions": 2,
   "exceptions": [
     {
       "id": "catalog-core-fmt-u64-hex-l2",
@@ -13,18 +13,6 @@
       "mitigation": "Waiting on prover (proofs L2); fails closed without this exception and verified by native hex formatter oracle",
       "reviewed_by": "catalog-audit",
       "reviewed_revision": "e845b3f1"
-    },
-    {
-      "id": "catalog-geom-bvh-build-sah-l2",
-      "range_id": "geom/bvh_build_sah@0.0.0",
-      "offset": 105,
-      "length": 11,
-      "bytes_sha256": "sha256:94cdf5f91e8216f806c3a0b863992852e597959927eb8bb852af3c473402ce56",
-      "kind": "mem-bounds",
-      "invariant": "DFS worklist pops (nodeIdx, depth) from scratch[0..1023] bounded by depth < 62 and binary-tree split potential nodeCount + 2*sum(count-1) <= 2*n - 1",
-      "mitigation": "Waiting on prover (proofs L2); fails closed without this exception and verified by native BVH SAH build oracle",
-      "reviewed_by": "catalog-audit",
-      "reviewed_revision": "32aab6e7"
     },
     {
       "id": "catalog-rast-clip-tri-frustum-l2",
