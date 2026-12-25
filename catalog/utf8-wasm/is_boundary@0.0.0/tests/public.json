@@ -1,0 +1,166 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty_at_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "empty_oob",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0",
+            "i32:1"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "ascii_start",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "616263"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ascii_mid",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "616263"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "ascii_end",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "616263"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3",
+            "i32:3"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "two_byte_cont",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "c3a9"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:2",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "four_byte_lead_and_cont",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "f09f988061"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5",
+            "i32:3"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "four_byte_next_lead",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "f09f988061"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5",
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "oob_past_end",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "c3a9"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:2",
+            "i32:3"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

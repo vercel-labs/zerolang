@@ -1,0 +1,58 @@
+0000: 00 61 73 6d                                                                                           ; magic \0asm
+0004: 01 00 00 00                                                                                           ; version 1
+0008: 01 07                                                                                                 ; type section
+000a: 01 60 02 7f 7f 01 7f                                                                                  ; (i32, i32) -> i32
+0011: 03 02                                                                                                 ; func section
+0013: 01 00                                                                                                 ; func 0 -> type 0
+0015: 05 04                                                                                                 ; memory section
+0017: 01 01 01 01                                                                                           ; 1 memory, min=1 max=1
+001b: 07 17                                                                                                 ; export section
+001d: 02                                                                                                    ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                            ; export "memory"
+0027: 0a 64 65 63 6f 64 65 5f 6f 6e 65 00 00                                                                ; export "decode_one"
+0034: 0a 94 03                                                                                              ; code section
+0037: 01                                                                                                    ; 1 body
+0038: 91 03                                                                                                 ; body size
+003a: 01 05 7f                                                                                              ; 5 extra locals: b0(2), b1(3), b2(4), b3(5), cp(6)
+003d: 20 01 45                                                                                              ; len == 0
+0040: 04 40 41 7f 0f 0b                                                                                     ; guard empty yield -1
+0046: 20 00 2d 00 00 22 02                                                                                  ; b0 = buf[0]
+004d: 41 ff 00 4d                                                                                           ; b0 <=u 0x7f
+0051: 04 40 20 02 41 03 74 41 01 72 0f 0b                                                                   ; guard 1-byte yield (b0 << 3) | 1
+005d: 20 02 41 c2 01 49                                                                                     ; b0 <u 0xc2
+0063: 04 40 41 7f 0f 0b                                                                                     ; guard invalid lead yield -1
+0069: 20 02 41 df 01 4d                                                                                     ; b0 <=u 0xdf
+006f: 04 40                                                                                                 ; guard 2-byte
+0071: 20 01 41 02 49 04 40 41 7f 0f 0b                                                                      ; len < 2 yield -1
+007c: 20 00 41 01 6a 2d 00 00 22 03                                                                         ; b1 = buf[1]
+0086: 41 c0 01 71 41 80 01 47 04 40 41 7f 0f 0b                                                             ; bad cont yield -1
+0094: 20 02 41 1f 71 41 06 74 20 03 41 3f 71 72                                                             ; cp = ((b0&0x1f)<<6)|(b1&0x3f)
+00a2: 41 03 74 41 02 72 0f                                                                                  ; yield (cp << 3) | 2
+00a9: 0b                                                                                                    ; end guard
+00aa: 20 02 41 ef 01 4d                                                                                     ; b0 <=u 0xef
+00b0: 04 40                                                                                                 ; guard 3-byte
+00b2: 20 01 41 03 49 04 40 41 7f 0f 0b                                                                      ; len < 3 yield -1
+00bd: 20 00 41 01 6a 2d 00 00 22 03                                                                         ; b1 = buf[1]
+00c7: 41 c0 01 71 41 80 01 47 04 40 41 7f 0f 0b                                                             ; bad cont1
+00d5: 20 00 41 02 6a 2d 00 00 22 04                                                                         ; b2 = buf[2]
+00df: 41 c0 01 71 41 80 01 47 04 40 41 7f 0f 0b                                                             ; bad cont2
+00ed: 20 02 41 0f 71 41 0c 74 20 03 41 3f 71 41 06 74 72 20 04 41 3f 71 72 22 06                            ; cp
+0106: 41 80 10 49 04 40 41 7f 0f 0b                                                                         ; cp <u 0x800 overlong yield -1
+0110: 20 06 41 0b 76 41 1b 46 04 40 41 7f 0f 0b                                                             ; surrogate yield -1
+011e: 20 06 41 03 74 41 03 72 0f                                                                            ; yield (cp << 3) | 3
+0127: 0b                                                                                                    ; end guard
+0128: 20 02 41 f4 01 4b                                                                                     ; b0 >u 0xf4
+012e: 04 40 41 7f 0f 0b                                                                                     ; guard > 0xf4 yield -1
+0134: 20 01 41 04 49                                                                                        ; len <u 4
+0139: 04 40 41 7f 0f 0b                                                                                     ; guard len < 4 yield -1
+013f: 20 00 41 01 6a 2d 00 00 22 03                                                                         ; b1 = buf[1]
+0149: 41 c0 01 71 41 80 01 47 04 40 41 7f 0f 0b                                                             ; bad cont1
+0157: 20 00 41 02 6a 2d 00 00 22 04                                                                         ; b2 = buf[2]
+0161: 41 c0 01 71 41 80 01 47 04 40 41 7f 0f 0b                                                             ; bad cont2
+016f: 20 00 41 03 6a 2d 00 00 22 05                                                                         ; b3 = buf[3]
+0179: 41 c0 01 71 41 80 01 47 04 40 41 7f 0f 0b                                                             ; bad cont3
+0187: 20 02 41 07 71 41 12 74 20 03 41 3f 71 41 0c 74 72 20 04 41 3f 71 41 06 74 72 20 05 41 3f 71 72 22 06 ; cp
+01a9: 41 80 80 04 49 04 40 41 7f 0f 0b                                                                      ; cp <u 0x10000 overlong yield -1
+01b4: 20 06 41 ff ff c3 00 4b 04 40 41 7f 0f 0b                                                             ; cp >u 0x10ffff yield -1
+01c2: 20 06 41 03 74 41 04 72                                                                               ; yield (cp << 3) | 4
+01ca: 0b                                                                                                    ; end
