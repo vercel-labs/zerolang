@@ -290,6 +290,30 @@ test("a syscall a thread is refused is named in the reply", () => {
   assert.equal(reply.run.seccomp?.syscallNr, 39, "and the reply names it: " + String(reply.run.seccomp?.syscallNr));
 });
 
+test("a thread's instructions reach the coverage counters", () => {
+  /* The thread runs the case's own bytes, so a leaf run has to map its instruction back to an
+   * offset in the bundle. When it did not, every thread instruction counted for nothing: coverage
+   * showed a run that never left the caller, and the coverage budget went unspent. */
+  const reply = runOrSkip(
+    leaf(cloneAndThread([0xeb, 0xfe], WAIT_FOREVER), {
+      leafSyscalls: ["clone", "futex", "exit"],
+      collectCoverage: true,
+      maxCoverageSteps: 20,
+      limits: { ...DEFAULT_LIMITS, timeoutMs: 800 },
+    }),
+  );
+  if (reply === null) return;
+  const cov = reply.run.coverage;
+  assert.notEqual(cov, null, "the run reports coverage");
+  assert.ok((cov?.steps ?? 0) >= 20, "the thread spent the coverage budget: " + String(cov?.steps));
+  assert.equal(cov?.truncated, true, "which is reported rather than hidden");
+  /* One entry per instruction offset the run touched, as [offset, count]: the thread's own loop
+   * has to appear, at the offset the bundle's image gives it. */
+  const pairs = cov?.insns ?? [];
+  assert.ok(pairs.length > 1, "instructions are recorded: " + String(pairs.length));
+  assert.equal(pairs.every(([offset, count]) => offset >= 0 && count > 0), true, "each with an offset and a count");
+});
+
 test("a thread's instructions count against the step budget", () => {
   /* jmp $ in the thread: an endless loop of one instruction. With a trace and a budget of 50,
    * the run must stop at the budget rather than run the caller's deadline out. */

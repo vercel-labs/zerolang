@@ -693,9 +693,47 @@ export type SealedRoutineResolution =
       contractRelPath: string;
       codeHexRelPath: string;
       codeHexData: Buffer;
+      intentSummary: string;
       sealedFiles: ReadonlySet<string>;
     }
   | { ok: false; code: string; message: string };
+
+/**
+ * Extracts a single-line summary (first non-heading line, capped at 180 chars)
+ * from already-verified `intent.md` bytes.
+ */
+export function extractIntentSummaryText(data: Buffer): string {
+  const lines = data.toString("utf8").split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = (lines[i] as string).trim();
+    if (line.length === 0 || line.startsWith("#")) continue;
+    return line.length > 180 ? line.slice(0, 177) + "..." : line;
+  }
+  return "";
+}
+
+/**
+ * Reads `intent.md` strictly as a contained regular file inside `rootReal` and verifies
+ * its SHA-256 digest against the sealed manifest entry before extracting a summary.
+ */
+export function readSealedIntentSummary(
+  dirPath: string,
+  rootReal: string,
+  expectedSha256: string,
+): { ok: true; summary: string } | { ok: false; code: string; message: string } {
+  const loaded = readContainedRegularFile(rootReal, join(dirPath, "intent.md"));
+  if (loaded.ok === false) {
+    return { ok: false, code: "contract-violation", message: loaded.message };
+  }
+  if (sha256Buffer(loaded.data) !== expectedSha256) {
+    return {
+      ok: false,
+      code: "catalog-digest-mismatch",
+      message: "intent.md digest disagrees with manifest.files",
+    };
+  }
+  return { ok: true, summary: extractIntentSummaryText(loaded.data) };
+}
 
 /**
  * Resolves the sealed contract and `.hex` source for a single-routine bundle directory
@@ -801,6 +839,25 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
     };
   }
 
+  let intentSummary = "";
+  const intentIdx = filesVal.keys.indexOf("intent.md");
+  if (intentIdx >= 0) {
+    const intentVal = filesVal.values[intentIdx];
+    const expectedIntentSha = intentVal !== undefined && intentVal.kind === "str" ? intentVal.value : null;
+    if (expectedIntentSha === null) {
+      return {
+        ok: false,
+        code: "catalog-digest-mismatch",
+        message: "intent.md digest entry in manifest.files is invalid",
+      };
+    }
+    const summaryRes = readSealedIntentSummary(dirPath, rootReal, expectedIntentSha);
+    if (summaryRes.ok === false) {
+      return summaryRes;
+    }
+    intentSummary = summaryRes.summary;
+  }
+
   return {
     ok: true,
     rootReal,
@@ -808,6 +865,7 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
     contractRelPath,
     codeHexRelPath,
     codeHexData: hLoaded.data,
+    intentSummary,
     sealedFiles: new Set<string>(sealedPaths),
   };
 }

@@ -40,6 +40,7 @@ export type CatalogBundle = {
   id: string;
   version: string;
   bundle_digest: string;
+  summary: string;
   contract: RoutineContract;
   bytes: number[];
 };
@@ -104,6 +105,7 @@ function readBundleDir(dir: string, runCases: boolean): CatalogBundle | Placemen
     id: contract.id,
     version: contract.version,
     bundle_digest: validated.bundleDigest,
+    summary: resolved.intentSummary,
     contract,
     bytes,
   };

@@ -15,8 +15,8 @@ zero --version --json && zero --help
 zero new demo [--template elf64-pie|elf64-pie-arm64|...]
 zero create multi --range caller:4096:128 --range callee:4224:128 --leaf "31 c0 c3"
 zero catalog search [--q <q>] [--target <id>] [--limit N]
-zero catalog show --id <domain/name[@ver]> [--target <id>] [--hex]
-zero catalog place --project multi --bundle <dir> --range callee
+zero catalog show --id <domain/name[@ver]> [--target <id>] [--hex|--out <file>]
+zero catalog place --project multi (--bundle <dir> | --id <id>) --range callee
 zero slice --file prog.hex (--routine <n> | --label <n> | --lines <a..b> | --range <a..b>) [--raw]
 zero search --file prog.hex (--label <n> | --query <t> | --mnemonic <op> | --bytes <hex> | --reg <r> | --syscall <n>) [--context N] [--raw]
 zero index --file prog.hex [--target <id>] [--limit <n>] [--raw]
@@ -34,7 +34,7 @@ zero pack --file prog.hex --out prog [--executable]
 
 - **Leaf ABIs:** `linux-x86_64` (`zerolang-leaf-v1`) `(rdi=buf, rsi=len 0..4096) -> rax`; `linux-aarch64` (`zerolang-leaf-arm64-v1`) `(x0=buf, x1=len 0..4096) -> x0` (`; word-order: le32` on line 1 or memory-order; `run-leaf --code-hex` is space-free memory-order).
 - **Projects:** `tests/public.json` = `{"cases":[{"name":"t","stdin_hex":"616263","stdout":"294\n","exit":0}]}`. On `zero new --template`, criteria freeze after the first authored `write` (omit `--intent-file`/`--tests-file` later). On `zero create`, criteria freeze at creation time and `--tests-file` runs immediately against `--leaf` — for multi-range composition with placeholder `--leaf "31 c0 c3"`, omit `--tests-file`, call `catalog place`, then `write` the caller. Batch `write && verify && test && receipt` in one shell call.
-- **Placed x86-64 calls:** `call rel32` (`e8 <le32>`), `rel32 = callee_offset - (caller_offset + call_insn_offset + 5)`.
+- **Placed x86-64 calls:** `catalog place` prints `offset`, `summary`, `params`, `returns`, `clobbers` (skip extra `contract.json` reads); `call rel32` = `e8 <le32>`, `rel32 = callee_offset - (caller_offset + call_insn_offset + 5)`.
 - **Compact & batched:** coding-agent environments default to compact single-line JSON automatically (override with `ZERO_OUTPUT=compact|full` or `--compact`/`--no-compact`; no need to pass `--compact` on every command). Chain checks in one shell call (`verify-leaf && lint && run-leaf --file leaf.hex --case ...`).
 - **Reading `.hex` (50+ lines):** never read a whole `.hex` file. Known routine → `zero slice --file f.hex --routine <n> --raw` or `zero index --file f.hex --raw` (`start-end bytes name`) for the table; unknown → `zero search --file f.hex <filter> --raw`, then `zero slice --lines a..b --raw` or bounded `read_file(start_line, line_count)`. Use `--scope <routine|lines:a..b|0x..0x>` on check commands (the full check still runs); read small leaves directly.
 

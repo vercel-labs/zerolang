@@ -125,6 +125,7 @@ import {
 import {
   catalogRangesFor,
   envelopeEntryPlacementProblem,
+  catalogRoot,
   leafAbiProblem,
   placeInto,
   placementTargets,
@@ -132,6 +133,7 @@ import {
   resolveBundle,
   type PlacementProblem,
 } from "../catalog/place.ts";
+import { showCatalogRoutine } from "../catalog/search.ts";
 import { runGuest, type RunReply } from "../host/guest-exec.ts";
 import {
   formatLeafCaseDetail,
@@ -293,8 +295,8 @@ export const USAGE = [
   "                                          search verified catalog bundles without dumping the full index",
   "  zero catalog show     --id <domain/name[@ver]> [--target <id>] [--hex] [--out <file>] [--json]",
   "                                          inspect one catalog routine's ABI, summary, and optional verbatim hex copy",
-  "  zero catalog place --project <dir> --bundle <dir> --range <id>",
-  "                                          pin a bundle's bytes into a project range",
+  "  zero catalog place --project <dir> (--bundle <dir> | --id <domain/name[@ver]>) --range <id>",
+  "                                          pin a bundle's bytes into a project range and return its offset and ABI",
   "  zero run-leaf    --code FILE [--json]   run a leaf in the isolated guest",
   "  zero trace-leaf  --code FILE [--json]   run a leaf and record its instruction trace",
   "  zero run-elf     --elf FILE [--project DIR] [--json]",
@@ -3255,9 +3257,14 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   }
   const projectArg = flagValue(parsed, "project");
   const bundleArg = flagValue(parsed, "bundle");
+  const idArg = flagValue(parsed, "id");
+  const catalogDirArg = flagValue(parsed, "catalog-dir");
   const rangeId = flagValue(parsed, "range");
-  if (projectArg === null || bundleArg === null || rangeId === null) {
-    return usageError("catalog place needs --project <dir> --bundle <dir> --range <id>");
+  if (projectArg === null || rangeId === null || (bundleArg === null && idArg === null)) {
+    return usageError("catalog place needs --project <dir> (--bundle <dir> | --id <domain/name[@ver]>) --range <id>");
+  }
+  if (bundleArg !== null && idArg !== null) {
+    return usageError("catalog place takes either --bundle <dir> or --id <domain/name[@ver]>, not both");
   }
   const loaded = loadProject(projectArg);
   if (loaded.ok === false) {
@@ -3271,7 +3278,19 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   if (range === null) {
     return refuse("range-unknown", "no range named " + rangeId);
   }
-  const bundle = readBundle(bundleArg);
+  let resolvedBundleDir: string = bundleArg !== null ? bundleArg : "";
+  if (idArg !== null) {
+    const shown = showCatalogRoutine(idArg, {
+      catalogDir: catalogDirArg,
+      target: project.file.target,
+    });
+    if (shown.ok === false) {
+      return refuse(shown.code, shown.message);
+    }
+    const catBase = catalogDirArg !== null && catalogDirArg.length > 0 ? resolve(catalogDirArg) : catalogRoot();
+    resolvedBundleDir = join(catBase, shown.bundle_dir);
+  }
+  const bundle = readBundle(resolvedBundleDir);
   if (bundle.ok === false) {
     return refuse(bundle.code, bundle.message);
   }
@@ -3351,14 +3370,27 @@ export function catalogPlaceCommand(args: readonly string[]): number {
     restoreProjectText(project.dir, previousText);
     return refuse(published.code, published.message);
   }
+  const abiParams: string[] = [];
+  for (const p of bundle.contract.abi.params) {
+    abiParams.push(`${p.reg}:${p.name}(${p.kind})`);
+  }
+  const abiReturns: string[] = [];
+  for (const r of bundle.contract.abi.returns) {
+    abiReturns.push(`${r.reg}:${r.name}(${r.kind})`);
+  }
   if (placeMode.compact) {
     emit(JSON.stringify({
       ok: true,
       revision: published.digest,
       range: range.range_id,
+      offset: range.file_offset,
       bundle: bundle.id + "@" + bundle.version,
       used_length: bundle.bytes.length,
       capacity: range.capacity,
+      summary: bundle.summary,
+      params: abiParams,
+      returns: abiReturns,
+      clobbers: bundle.contract.abi.clobbers,
     }));
     return EXIT_OK;
   }
@@ -3366,9 +3398,14 @@ export function catalogPlaceCommand(args: readonly string[]): number {
     ok: true,
     revision: published.digest,
     range: range.range_id,
+    offset: range.file_offset,
     bundle: { id: bundle.id, version: bundle.version, digest: bundle.bundle_digest },
     used_length: bundle.bytes.length,
     capacity: range.capacity,
+    summary: bundle.summary,
+    params: abiParams,
+    returns: abiReturns,
+    clobbers: bundle.contract.abi.clobbers,
   }, null, 2));
   return EXIT_OK;
 }

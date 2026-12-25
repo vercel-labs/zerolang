@@ -273,7 +273,7 @@ test("shadow mode: 0 diffs between old and IR verifiers across all 95 catalog bu
   }
 
   assert.equal(diffs.length, 0, `Shadow diffs detected:\n${formatShadowDiffs(diffs)}`);
-  assert.equal(catalogAccepted, 132);
+  assert.equal(catalogAccepted, 137);
   assert.equal(catalogPinnedRefusals, 4);
   assert.ok(havocBundles > 0, "expected SSE/AVX/NEON bundles exercising havoc tier in verifier");
   assert.ok(totalExact > 1000 && totalHavoc > 1000);

@@ -64,9 +64,9 @@ function decodeHexBytes(hex: string): DecodedInsn[] {
   return dec.insns;
 }
 
-test("step2 catalog corpus: all 93 x86-64 catalog bundles lift and match decodeLeaf semantic fields", () => {
+test("step2 catalog corpus: all 122 x86-64 catalog bundles lift and match decodeLeaf semantic fields", () => {
   const files = walkX64Hex(join(ROOT, "catalog")).sort();
-  assert.equal(files.length, 117, `expected 117 x86-64 catalog hex files, got ${String(files.length)}`);
+  assert.equal(files.length, 122, `expected 122 x86-64 catalog hex files, got ${String(files.length)}`);
 
   let totalInsns = 0;
   let exactInsns = 0;
@@ -109,8 +109,8 @@ test("step2 catalog corpus: all 93 x86-64 catalog bundles lift and match decodeL
     }
   }
 
-  assert.equal(totalInsns, 5280);
-  assert.equal(exactInsns, 3037);
+  assert.equal(totalInsns, 5567);
+  assert.equal(exactInsns, 3324);
   assert.equal(havocInsns, 2243);
   assert.equal(havocBundles.size, 56);
   assert.equal(havocOps.size, 35);
