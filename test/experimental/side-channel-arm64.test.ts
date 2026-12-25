@@ -26,6 +26,13 @@ import {
   transferTablesArm64Sha256,
   verifySideChannelArm64,
 } from "../../src/experimental/prove/index.ts";
+import {
+  ARM64_DIT_V2_LIST_REVISION,
+  assumedCpuFeatureForArm64Model,
+  ditListRevisionForArm64Model,
+  lookupArm64Latency,
+  type Arm64CtModelId,
+} from "../../src/experimental/prove/side-channel/tables-arm64.ts";
 import { decodeArm64Leaf } from "../../src/verify/decode-arm64.ts";
 import { verifyLeafWithStates } from "../../src/verify/index.ts";
 import { LEAF_ARM64_PROFILE, NEON_ARM64_PROFILE } from "../../src/verify/isa-arm64.ts";
@@ -680,4 +687,56 @@ test("AArch64 return-register exemption covers only declared return width and re
     { params: u8Param, returns: retU8, clobbers: ["x0", "x1", "flags"] },
   );
   assert.equal(rNarrow8.ok, true, rNarrow8.ok ? "" : rNarrow8.message);
+});
+
+test("aarch64-dit-v2 covers DDI 0601 FEAT_DIT extensions while dit-v1 stays frozen and unknown models fail closed", () => {
+  // Frozen v1 excludes v2 carry/crypto/CRC extensions and reports null revision.
+  assert.equal(ditListRevisionForArm64Model("aarch64-dit-v1"), null);
+  assert.equal(ditListRevisionForArm64Model("aarch64-dit-v2"), ARM64_DIT_V2_LIST_REVISION);
+  assert.notEqual(latencyTableArm64Sha256("aarch64-dit-v1"), latencyTableArm64Sha256("aarch64-dit-v2"));
+
+  for (const op of ["adc", "adcs", "sbc", "sbcs", "aese", "aesd", "aesmc", "aesimc", "pmul", "pmull", "pmull2", "sha256h", "sha512h", "crc32b", "crc32cx"]) {
+    assert.equal(lookupArm64Latency(op, "aarch64-dit-v1"), null, `${op} must remain absent from frozen aarch64-dit-v1`);
+    assert.equal(lookupArm64Latency(op, "aarch64-dit-v2"), "fixed_all", `${op} must be fixed_all under aarch64-dit-v2`);
+  }
+  for (const varOp of ["udiv", "sdiv", "fadd", "fmul", "fdiv", "fsqrt"]) {
+    assert.equal(lookupArm64Latency(varOp, "aarch64-dit-v2"), "variable", `${varOp} must remain variable under aarch64-dit-v2`);
+  }
+
+  // Unknown model fails closed (no silent fallback).
+  const bogus = "x86_64-doitm-v1" as unknown as Arm64CtModelId;
+  assert.throws(() => lookupArm64Latency("add", bogus));
+  assert.throws(() => assumedCpuFeatureForArm64Model(bogus));
+  assert.throws(() => ditListRevisionForArm64Model(bogus));
+  assert.throws(() => latencyTableArm64Sha256(bogus));
+
+  // CLI accepts --target linux-aarch64 --ct-model aarch64-dit-v2 on ct_memeq-arm64 and rejects it on x86-64.
+  const okCli = runZero([
+    "--experimental=prove",
+    "prove",
+    "--target", "linux-aarch64",
+    "--hex", join(FIXTURES, "ct_memeq-arm64.hex"),
+    "--contract", join(FIXTURES, "ct_memeq-arm64.contract.json"),
+    "--spec", join(FIXTURES, "ct_memeq.spec.json"),
+    "--hints", join(FIXTURES, "ct_memeq-arm64.proof.json"),
+    "--mode", "side-channel",
+    "--ct-model", "aarch64-dit-v2",
+  ]);
+  assert.equal(okCli.status, 0, okCli.stdout + okCli.stderr);
+  const body = JSON.parse(okCli.stdout) as { ok: boolean; side_channel?: { model?: string; latency_table_sha256?: string } };
+  assert.equal(body.ok, true);
+  assert.equal(body.side_channel?.model, "aarch64-dit-v2");
+  assert.equal(body.side_channel?.latency_table_sha256, latencyTableArm64Sha256("aarch64-dit-v2"));
+
+  const wrongTarget = runZero([
+    "--experimental=prove",
+    "prove",
+    "--target", "linux-x86_64",
+    "--hex", join(FIXTURES, "ct_memeq.hex"),
+    "--contract", join(FIXTURES, "ct_memeq.contract.json"),
+    "--spec", join(FIXTURES, "ct_memeq.spec.json"),
+    "--mode", "side-channel",
+    "--ct-model", "aarch64-dit-v2",
+  ]);
+  assert.equal(wrongTarget.status, 2);
 });

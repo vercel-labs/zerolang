@@ -13,7 +13,8 @@
  *      and the failure code is overridable.
  *   5. Optional read-only source lint (`lintSource`) when `--source <hex>` is supplied.
  */
-import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
+import { decodeForArch } from "../arch/dispatch.ts";
 import {
   auditProject,
   coveringExceptionForFailure,
@@ -69,6 +70,26 @@ import {
   type WasmMemorySubRegion,
   verifyWasmModuleLeaf,
 } from "../wasm/verify-leaf.ts";
+
+/**
+ * True when a range contains instructions whose verification depends on external read-only
+ * segment contents or final virtual addresses (constant jump tables, AArch64 `adr`/`ldr_lit`,
+ * or RIP-relative loads/LEAs). Such ranges cannot reuse a range-local code-only cache entry.
+ */
+function rangeDependsOnExternalRoData(arch: ArchDescriptor, bytes: readonly number[]): boolean {
+  const decoded = decodeForArch(arch, bytes);
+  if (decoded.ok === false) return true;
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const insn = decoded.insns[i]!;
+    if (insn.opClass === "jmp_indirect" || insn.opClass === "adr" || insn.opClass === "ldr_lit") {
+      return true;
+    }
+    for (let j = 0; j < insn.memAccess.length; j++) {
+      if (insn.memAccess[j]!.ripRelative) return true;
+    }
+  }
+  return false;
+}
 
 export type ProjectVerifyOptions = {
   projectDir: string;
@@ -718,7 +739,8 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         cachedRec.capacity === range.capacity &&
         cachedRec.used_length === range.used_length &&
         sameEdges(cachedRec.allowed_edges, range.allowed_edges) &&
-        digestBytes(bytes) === cachedRec.digest;
+        digestBytes(bytes) === cachedRec.digest &&
+        !rangeDependsOnExternalRoData(arch, bytes);
 
       if (canUseCache) {
         cachedCount += 1;
@@ -825,7 +847,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         instructionOffset: 0,
       });
     } else {
-      const linted = lintSource(parsed.map, null, arch);
+      const linted = lintSource(parsed.map, null, arch, { suppressVerifierDupes: true });
       if (linted.ok === false) {
         lintSummary.ok = false;
         lintSummary.problems.push({

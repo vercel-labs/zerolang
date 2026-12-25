@@ -32,6 +32,7 @@ import {
   findRegionState,
   frameAccessRange,
   frameSlotDepth,
+  intVal,
   isInt,
   isLength,
   isPtr,
@@ -40,6 +41,7 @@ import {
   ptrAbsAlign,
   ptrBases,
   ptrOffAlign,
+  ptrVal,
   regionLength,
   regionWritable,
   regIndex,
@@ -58,6 +60,7 @@ import { certifyLoops } from "./loops.ts";
 import { recursiveCycleParticipants, verifyBoundedRecursion } from "./recursion.ts";
 import {
   discoverJumpTables,
+  findArm64RoDataTarget,
   verifyJumpTablesPostFlow,
   type CertifiedJumpTable,
   type JumpTableContext,
@@ -1042,7 +1045,101 @@ export function structureStates(
   }
   const cfg = built.cfg;
 
-  const flow = solveFlow(insns, cfg, profile, callTargets, entry, null, tailSet, contract, stepInsn, allowedSyscalls);
+  // On AArch64, certify any standalone `adr` or `adrp [+ add #imm12]` that is not already a
+  // jump-table base strictly against verified read-only regions (`jumpTableCtx.roRegions`)
+  // with single-entry dominance, and bind its result as a read-only `ptrVal`.
+  const arm64RoDataDefs = new Map<number, { regionId: string; offset: number; align: number }>();
+  if (arch.id === "linux-aarch64") {
+    const usedRoIndices = new Set<number>();
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i] as DecodedInsn;
+      if (insn.opClass !== "adr" || certifiedLeaOffsets.has(insn.offset)) continue;
+      const roTarget = findArm64RoDataTarget(insns, cfg, i, jumpTableCtx, arch);
+      if (roTarget.ok === false) {
+        return violation(
+          roTarget.reason === "mid-pair-branch" ? "illegal-memory-access" : "opcode-not-allowed",
+          insn,
+          "PC-relative address formation",
+          roTarget.message,
+        );
+      }
+      certifiedLeaOffsets.add(insn.offset);
+      usedRoIndices.add(roTarget.regionIndex);
+      const region = jumpTableCtx!.roRegions[roTarget.regionIndex]!;
+      const regionId = "rodata#seg" + String(roTarget.regionIndex);
+      const align = gcdAlign(clampAlign(gcdAlign(4096, region.va)), roTarget.offset);
+      arm64RoDataDefs.set(roTarget.defOffset, { regionId, offset: roTarget.offset, align });
+    }
+    if (arm64RoDataDefs.size > 0 && jumpTableCtx !== null) {
+      let activeEntry: FlowState;
+      if (entry === null) {
+        const defaultRegs: RegVal[] = new Array<RegVal>(arch.gprCount);
+        for (let r = 0; r < arch.gprCount; r++) defaultRegs[r] = topVal();
+        for (const name of profile.calleeSaved) {
+          const idx = archGprIndex(arch, name);
+          if (idx >= 0) defaultRegs[idx] = { tag: "saved", origReg: idx };
+        }
+        defaultRegs[archGprIndex(arch, profile.inputPointerReg)] = ptrVal(0, 0, null);
+        defaultRegs[archGprIndex(arch, profile.inputLengthReg)] = intVal(0, profile.maxInputBytes, 0, 0);
+        activeEntry = {
+          regs: defaultRegs,
+          lenLo: 0,
+          lenHi: profile.maxInputBytes,
+          lengthRegion: "buf",
+          regions: [
+            {
+              id: "buf",
+              lenLo: 0,
+              lenHi: profile.maxInputBytes,
+              writable: false,
+              related: true,
+              drivers: [],
+              baseAlign: 1,
+            },
+          ],
+          frame: emptyFrame(defaultEntryStackResidue(arch.callReturnPushBytes)),
+          flags: null,
+          written: noWritten(arch.gprCount),
+        };
+        entry = activeEntry;
+      } else {
+        activeEntry = entry;
+      }
+      for (const rIdx of usedRoIndices) {
+        const region = jumpTableCtx.roRegions[rIdx]!;
+        const regionId = "rodata#seg" + String(rIdx);
+        if (findRegionState(activeEntry, regionId) === null) {
+          activeEntry.regions.push({
+            id: regionId,
+            lenLo: region.bytes.length,
+            lenHi: region.bytes.length,
+            writable: false,
+            related: false,
+            drivers: [],
+            baseAlign: clampAlign(gcdAlign(4096, region.va)),
+          });
+        }
+      }
+    }
+  }
+
+  const effectiveStep: StepInsnFn =
+    arm64RoDataDefs.size === 0
+      ? stepInsn
+      : (state, insn, prof, ct, cc, wh, as) => {
+          const res = stepInsn(state, insn, prof, ct, cc, wh, as);
+          if (res.ok === false) return res;
+          const def = arm64RoDataDefs.get(insn.offset);
+          if (def !== undefined && insn.dstReg !== null) {
+            const idx = archGprIndex(arch, insn.dstReg);
+            if (idx >= 0) {
+              res.state.regs[idx] = ptrVal(def.offset, def.offset, null, def.regionId, false, undefined, def.align);
+            }
+          }
+          return res;
+        };
+
+  const flow = solveFlow(insns, cfg, profile, callTargets, entry, null, tailSet, contract, effectiveStep, allowedSyscalls);
   if (flow.ok === false) {
     return flow.violation;
   }
@@ -1197,6 +1294,169 @@ function checkArm64PacPairing(
     }
   }
   return null;
+}
+
+export type SelfContainedJumpTableCert =
+  | { ok: true; jumpTables: number; jumpTableTargets: number[] }
+  | Violation;
+
+/**
+ * Self-contained post-flow jump-table certification for whole-image ELF verification.
+ *
+ * Unlike `verifyStructure(..., contract = null)` — which initializes the leaf ABI's input
+ * length register (`rsi` on x86-64, `x1` on AArch64) to `[0, profile.maxInputBytes]` —
+ * this check starts with EVERY general-purpose register completely unconstrained (`top`),
+ * assuming nothing about what any direct ELF caller may pass. A jump table is certified
+ * only when the dispatching routine itself establishes a dominating unsigned bound at a
+ * width matching the full 64-bit index register (e.g., 64-bit `cmp`/`and`, or an in-routine
+ * 32-bit zero-extending definition followed by a 32-bit unsigned guard).
+ */
+export function certifyJumpTablesSelfContained(
+  insns: readonly DecodedInsn[],
+  byteLength: number,
+  profile: LeafProfile,
+  jumpTableCtx: JumpTableContext | null,
+): SelfContainedJumpTableCert {
+  const indexOf = new Map<number, number>();
+  for (let i = 0; i < insns.length; i++) {
+    indexOf.set((insns[i] as DecodedInsn).offset, i);
+  }
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+
+  const discoveredJt = discoverJumpTables(insns, indexOf, byteLength, jumpTableCtx, arch);
+  if (discoveredJt.ok === false) {
+    return discoveredJt.violation;
+  }
+  const jtMap = discoveredJt.targetsByJmpIndex.size > 0 ? discoveredJt.targetsByJmpIndex : null;
+  const certifiedLeaOffsets = new Set<number>();
+  for (let t = 0; t < discoveredJt.tables.length; t++) {
+    const tbl = discoveredJt.tables[t] as CertifiedJumpTable;
+    certifiedLeaOffsets.add((insns[tbl.leaIndex] as DecodedInsn).offset);
+  }
+
+  const built = buildCfg(insns, indexOf, byteLength, null, jtMap, null);
+  if (built.ok === false) {
+    return built.violation;
+  }
+  const cfg = built.cfg;
+
+  // On AArch64, every `adr`/`adrp` not paired with a certified constant jump table must
+  // resolve strictly inside a verified read-only region with single-entry `adrp+add` dominance.
+  if (arch.id === "linux-aarch64") {
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i] as DecodedInsn;
+      if (insn.opClass === "adr" && !certifiedLeaOffsets.has(insn.offset)) {
+        const roTarget = findArm64RoDataTarget(insns, cfg, i, jumpTableCtx, arch);
+        if (roTarget.ok === false) {
+          return {
+            ok: false,
+            code: roTarget.reason === "mid-pair-branch" ? "illegal-memory-access" : "opcode-not-allowed",
+            offset: insn.offset,
+            bytesHex: insn.bytesHex,
+            violatedInvariant: "PC-relative address formation",
+            message: roTarget.message,
+          };
+        }
+      }
+    }
+  }
+
+  // Unconstrained caller entry state: every argument/scratch GPR starts at `top` (arbitrary
+  // 64-bit value, zero leaf-ABI assumptions on `rdi`/`rsi` or `x0`/`x1`); callee-saved
+  // registers keep their entry `saved` marker so `solveFlow`'s return check succeeds.
+  const regs: RegVal[] = new Array<RegVal>(arch.gprCount);
+  for (let r = 0; r < arch.gprCount; r++) {
+    regs[r] = topVal();
+  }
+  for (const name of profile.calleeSaved) {
+    const idx = archGprIndex(arch, name);
+    if (idx >= 0) {
+      regs[idx] = { tag: "saved", origReg: idx };
+    }
+  }
+  const unconstrainedEntry: FlowState = {
+    regs,
+    lenLo: 0,
+    lenHi: profile.maxInputBytes,
+    lengthRegion: "buf",
+    regions: [],
+    frame: emptyFrame(defaultEntryStackResidue(arch.callReturnPushBytes)),
+    flags: null,
+    written: noWritten(arch.gprCount),
+  };
+
+  // Wrap `applyInsn` so any memory write that could alias the stack (non-frame store,
+  // indexed stack store, RIP-relative store, or string op) invalidates all tracked frame
+  // spill slots. Because ELF jump-table certification runs without `checkMemory` / region
+  // disjointness proofs (and an unverified ELF caller can alias argument registers to `rsp`),
+  // no spill value may survive a potentially aliasing store.
+  const stepJumpTableInsn: StepInsnFn = (
+    state,
+    insn,
+    prof,
+    callTargets,
+    callerContract,
+    walkHints,
+    allowedSyscalls,
+  ) => {
+    const res = applyInsn(
+      state,
+      insn,
+      prof,
+      callTargets,
+      callerContract,
+      walkHints,
+      allowedSyscalls,
+    );
+    if (res.ok === false) return res;
+    let mayAliasSpill = insn.opClass === "string";
+    if (!mayAliasSpill) {
+      for (let m = 0; m < insn.memAccess.length; m++) {
+        const access = insn.memAccess[m]!;
+        if (access.kind === "read") continue;
+        const isDirectStackSlot =
+          !access.ripRelative &&
+          access.base !== null &&
+          access.index === null &&
+          archNormalizeReg(arch, access.base) === prof.stackReg;
+        if (!isDirectStackSlot) {
+          mayAliasSpill = true;
+          break;
+        }
+      }
+    }
+    if (mayAliasSpill && res.state.frame.slots.size > 0) {
+      for (const [depth, slot] of Array.from(res.state.frame.slots.entries())) {
+        if (slot.kind === "spill") {
+          res.state.frame.slots.delete(depth);
+        }
+      }
+    }
+    return res;
+  };
+
+  const flow = solveFlow(insns, cfg, profile, null, unconstrainedEntry, null, null, null, stepJumpTableInsn);
+  if (flow.ok === false) {
+    return flow.violation;
+  }
+
+  if (discoveredJt.tables.length > 0) {
+    const jtProblem = verifyJumpTablesPostFlow(discoveredJt.tables, insns, cfg, flow.states, arch);
+    if (jtProblem !== null) {
+      return jtProblem;
+    }
+  }
+
+  const allTargets: number[] = [];
+  for (let t = 0; t < discoveredJt.tables.length; t++) {
+    const tbl = discoveredJt.tables[t] as CertifiedJumpTable;
+    for (let j = 0; j < tbl.targetOffsets.length; j++) {
+      const off = tbl.targetOffsets[j] as number;
+      if (allTargets.indexOf(off) < 0) allTargets.push(off);
+    }
+  }
+  allTargets.sort((a, b) => a - b);
+  return { ok: true, jumpTables: discoveredJt.tables.length, jumpTableTargets: allTargets };
 }
 
 export function verifyStructure(

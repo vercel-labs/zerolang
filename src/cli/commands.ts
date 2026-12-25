@@ -145,8 +145,14 @@ import {
   type TestCase,
 } from "../host/runner.ts";
 import { runFmt } from "../fmt/cli.ts";
-import { runLint } from "../lint/lint.ts";
+import { lintDecodedBytes, reportJson as lintReportJson, runLint } from "../lint/lint.ts";
 import { checkOffsets } from "../lint/offsets.ts";
+import {
+  MAX_FOREIGN_ELF_BYTES,
+  parseForeignElf,
+  readForeignElfFileBounded,
+  resolveElfSymbol,
+} from "../foreign/elf-symbols.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import type { CallDiagnostic } from "../verify/cfg.ts";
 import { leafFlow, type FlowSummary } from "../verify/flow.ts";
@@ -1177,7 +1183,7 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
         return { ok: false, status: EXIT_REJECTED };
       }
       if (target === TARGET) {
-        usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1");
+        usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-func-v3, zerolang-simd-v1, zerolang-module-v1");
       } else {
         usageError(bounds.message);
       }
@@ -1852,6 +1858,98 @@ function offsetNumber(text: string): number | null {
 }
 
 /** `zero lsp`: the stdio server runs until its client sends `exit` or closes the input. */
+function lintElfSymbolCommand(args: Args): number {
+  const mode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
+  if (hasFlag(args, "file")) {
+    return usageError("lint: pass either --file or --elf, not both");
+  }
+  const elfPath = flagValue(args, "elf");
+  if (elfPath === null || elfPath.length === 0) {
+    return usageError("lint --elf requires an ELF file path");
+  }
+  const symbolArg = flagValue(args, "symbol");
+  if (symbolArg === null || symbolArg.length === 0) {
+    return usageError("lint --elf requires --symbol <name>");
+  }
+  let symbolVa: number | null = null;
+  const vaRaw = flagValue(args, "symbol-va");
+  if (vaRaw !== null) {
+    const parsedVa = /^0x[0-9a-fA-F]+$/.test(vaRaw)
+      ? parseInt(vaRaw.slice(2), 16)
+      : /^[0-9]+$/.test(vaRaw)
+        ? parseInt(vaRaw, 10)
+        : NaN;
+    if (!Number.isSafeInteger(parsedVa) || parsedVa < 0) {
+      return usageError(`invalid --symbol-va value: ${vaRaw}`);
+    }
+    symbolVa = parsedVa;
+  }
+  const read = readForeignElfFileBounded(elfPath, MAX_FOREIGN_ELF_BYTES);
+  if (read.ok === false) {
+    if (read.kind === "too-large") {
+      const obj = {
+        ok: false,
+        code: "elf-too-large",
+        message: `${elfPath} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
+      };
+      emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+      return EXIT_REJECTED;
+    }
+    return usageError(read.detail);
+  }
+  const parsedElf = parseForeignElf(read.bytes);
+  if (parsedElf.ok === false) {
+    const obj = { ok: false, code: parsedElf.code, message: parsedElf.message };
+    emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+    return EXIT_REJECTED;
+  }
+  const targetArg = flagValue(args, "target");
+  if (targetArg !== null && targetArg !== parsedElf.elf.target) {
+    return usageError(`--target "${targetArg}" conflicts with ELF e_machine target "${parsedElf.elf.target}"`);
+  }
+  const resolved = resolveElfSymbol(read.bytes, parsedElf.elf, symbolArg, symbolVa);
+  if (resolved.ok === false) {
+    emit(compact ? JSON.stringify(resolved) : JSON.stringify(resolved, null, 2));
+    return EXIT_REJECTED;
+  }
+  const sym = resolved.resolved;
+  const arch = archById(sym.target) ?? DEFAULT_ARCH;
+  const outcome = lintDecodedBytes(sym.codeBytes, arch, sym.vaddr, `${elfPath}#${sym.symbol}`, sym.symbol);
+  if (outcome.ok === false) {
+    const errObj = { ok: false, code: outcome.code, message: outcome.message, line: outcome.line, file: `${elfPath}#${sym.symbol}` };
+    emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
+    return EXIT_REJECTED;
+  }
+  if (compact) {
+    const first = outcome.report.problems[0] ?? null;
+    if (first === null) {
+      emit(JSON.stringify({
+        ok: true,
+        code: "lint-clean",
+        file: outcome.report.file,
+        problems: [],
+        advisories: outcome.report.advisories.length,
+      }));
+      return EXIT_OK;
+    }
+    emit(JSON.stringify({
+      ok: false,
+      code: first.code,
+      message: first.message,
+      file: outcome.report.file,
+      problem_count: outcome.report.problems.length,
+      problems: outcome.report.problems.slice(0, 10),
+    }));
+    return EXIT_REJECTED;
+  }
+  emit(JSON.stringify(lintReportJson(outcome.report), null, 2));
+  return outcome.report.problems.length === 0 ? EXIT_OK : EXIT_REJECTED;
+}
+
 function lspCommand(args: Args): number {
   const target = flagValue(args, "target");
   let arch: ArchDescriptor = DEFAULT_ARCH;
@@ -4104,7 +4202,12 @@ export function runCli(argv: readonly string[]): number {
   if (command === "observe" || command === "read") return observeCommand(parsed);
   if (command === "lint-offsets") return lintOffsetsCommand(parsed);
   if (command === "fmt") return runFmt(args.slice(1));
-  if (command === "lint") return runLint(args.slice(1));
+  if (command === "lint") {
+    if (hasFlag(parsed, "elf") || hasFlag(parsed, "symbol") || hasFlag(parsed, "symbol-va")) {
+      return lintElfSymbolCommand(parsed);
+    }
+    return runLint(args.slice(1));
+  }
   if (command === "lsp") return lspCommand(parsed);
   if (command === "edit") return editCommand(parsed);
   if (command === "write") return writeCommand(parsed);

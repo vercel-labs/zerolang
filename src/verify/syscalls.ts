@@ -1154,6 +1154,7 @@ function analyzeAuthoredSyscalls(
   arch: ArchDescriptor,
   entryVaddr: number | undefined,
   proveConstants: boolean,
+  certifiedIndirectJumpOffsets?: ReadonlySet<number>,
 ): AuthoredSyscallAnalysis {
   const provedBySpan = new Map<string, Map<number, number | null>>();
   const startsBySpan = new Map<string, Set<number>>();
@@ -1209,8 +1210,15 @@ function analyzeAuthoredSyscalls(
          * at run time: a jump, call, or return can land on an audited catalog primitive's or
          * the envelope's syscall instruction with whatever registers the caller set, which is
          * the entry the audit never sanctioned. Trusted bytes are audited for the entry only,
-         * and their own interior is reachable only through themselves, so they keep theirs. */
-        if (hasTrustedSpan && isTrustedSpan(span) === false) {
+         * and their own interior is reachable only through themselves, so they keep theirs.
+         * A constant jump table certified post-flow by `verifyStructure` is proved to target
+         * only instruction boundaries strictly within its own span, so it cannot enter any
+         * catalog or envelope syscall site. */
+        const isCertifiedIntraSpanJump =
+          insn.opClass === "jmp_indirect" &&
+          certifiedIndirectJumpOffsets !== undefined &&
+          certifiedIndirectJumpOffsets.has(span.file_offset + insn.offset);
+        if (hasTrustedSpan && isTrustedSpan(span) === false && !isCertifiedIntraSpanJump) {
           return {
             provedBySpan,
             globalBlockReason:
@@ -1555,6 +1563,7 @@ export function syscallPolicy(
   arch: ArchDescriptor = DEFAULT_ARCH,
   allowedSyscalls?: readonly string[],
   entryVaddr?: number,
+  certifiedIndirectJumpOffsets?: ReadonlySet<number>,
 ): SyscallPolicyResult {
   const sites: SyscallSite[] = [];
   let refusal: SyscallPolicyRefusal | null = null;
@@ -1591,7 +1600,7 @@ export function syscallPolicy(
    * any authored syscall. The constant-number proof only matters when authored syscalls are
    * allowed. */
   const analysis: AuthoredSyscallAnalysis =
-    analyzeAuthoredSyscalls(ordered, arch, entryVaddr, allowedSet.size > 0);
+    analyzeAuthoredSyscalls(ordered, arch, entryVaddr, allowedSet.size > 0, certifiedIndirectJumpOffsets);
   if (analysis.globalBlockReason !== null) {
     return {
       ok: false,

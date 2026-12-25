@@ -150,6 +150,7 @@ export function collectHostFeatures(): HostFeaturesReport {
   const specs: readonly { profile: string; target: string; required: CpuLevel }[] = [
     { profile: "zerolang-leaf-v1", target: "linux-x86_64", required: "x86-64-v1" },
     { profile: "zerolang-func-v2", target: "linux-x86_64", required: "x86-64-v1" },
+    { profile: "zerolang-func-v3", target: "linux-x86_64", required: "x86-64-v1" },
     { profile: "zerolang-simd-v1", target: "linux-x86_64", required: "x86-64-v1" },
     { profile: "zerolang-module-v1", target: "linux-x86_64", required: "x86-64-v1" },
     { profile: "zerolang-avx2-v1", target: "linux-x86_64", required: "x86-64-v3" },

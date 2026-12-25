@@ -135,11 +135,18 @@ test("exhaustiveness: every admitted x86-64 form in x64DecodedForms() has latenc
     const pol = lookupX64FormPolicy(sample);
     if (pol === null || pol.verifyProfileMin === null) continue;
 
-    if (lookupX64Latency(sample, "x86_64-doitm-v1") === null) {
-      missingLatency.push(`${f.opClass}:${f.opName}:${f.countForm}`);
+    // Frozen v1 models must cover every form admitted by v1/v2 profiles (`zerolang-avx512-v1`).
+    if (pol.verifyProfileMin !== "zerolang-func-v3") {
+      if (lookupX64Latency(sample, "x86_64-doitm-v1") === null) {
+        missingLatency.push(`${f.opClass}:${f.opName}:${f.countForm}`);
+      }
+      if (lookupX64Latency(sample, "x86_64-no-mul-v1") === null) {
+        missingLatency.push(`no-mul:${f.opClass}:${f.opName}:${f.countForm}`);
+      }
     }
-    if (lookupX64Latency(sample, "x86_64-no-mul-v1") === null) {
-      missingLatency.push(`no-mul:${f.opClass}:${f.opName}:${f.countForm}`);
+    // `x86_64-doitm-v2` must cover every admitted x86-64 form including `zerolang-func-v3`.
+    if (lookupX64Latency(sample, "x86_64-doitm-v2") === null) {
+      missingLatency.push(`doitm-v2:${f.opClass}:${f.opName}:${f.countForm}`);
     }
     if (lookupX64FlagSpec(sample) === null) {
       missingFlags.push(`${f.opClass}:${f.opName}:${f.countForm}`);

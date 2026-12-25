@@ -21,6 +21,7 @@ import {
   clobberBelowRsp,
   effectiveNonZeroWidth,
   normalizeState,
+  normalizeStateInPlace,
   MAX_TRACKED,
   WIDEN_CAP,
   addWalk,
@@ -1869,6 +1870,23 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return null;
   }
 
+  if (op === "bswap" && insn.dstReg !== null) {
+    if (insn.opWidth === 32) {
+      const dst = readSub(state, insn.dstReg, insn.dstSubReg);
+      let value: RegVal = intVal(0, 0xffffffff, null, null);
+      if (isInt(dst) && dst.lo === dst.hi && dst.lo >= 0 && dst.lo <= 0xffffffff) {
+        const v = dst.lo >>> 0;
+        const swapped =
+          (((v & 0xff) << 24) | ((v & 0xff00) << 8) | ((v >>> 8) & 0xff00) | ((v >>> 24) & 0xff)) >>> 0;
+        value = intVal(swapped, swapped, null, null);
+      }
+      writeReg(state, insn.dstReg, insn.dstSubReg, value);
+    } else {
+      writeReg(state, insn.dstReg, insn.dstSubReg, topVal());
+    }
+    return null;
+  }
+
   if (op === "not" || op === "neg") {
     if (insn.dstReg !== null) {
       const dst = readSub(state, insn.dstReg, insn.dstSubReg);
@@ -2910,7 +2928,7 @@ export function applyInsn(
   }
   syncWalks(state, next, insn, writtenMask, arch);
   establishWalks(next, profile, arch, walkHints);
-  return { ok: true, state: normalizeState(next) };
+  return { ok: true, state: normalizeStateInPlace(next) };
 }
 
 function widthMax(width: number): number {
@@ -3163,6 +3181,26 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
   const lhs = operandBounds(next, flags.lhs, flags.width);
   const rhs = operandBounds(next, flags.rhs, flags.width);
   if (lhs === null || rhs === null) {
+    // A 64-bit unsigned `<` or `<=` against a proven non-negative upper bound proves
+    // `0 <= reg <= rhs.hi - 1` (or `rhs.hi`) for ANY arbitrary 64-bit register value,
+    // without relying on caller-provided entry bounds. Narrower widths (`flags.width < 64`)
+    // and signed comparisons never enter here, so a 32-bit `cmp esi, K` cannot narrow an
+    // unconstrained 64-bit register.
+    if (
+      flags.width === 64 &&
+      flags.lhs.kind === "reg" &&
+      lhs === null &&
+      getRegIdx(next, flags.lhs.reg).tag === "top" &&
+      rhs !== null &&
+      (condition === "b" || condition === "be")
+    ) {
+      const upper = condition === "b" ? rhs.hi - 1 : rhs.hi;
+      if (upper < 0) {
+        return pruneDead ? null : next;
+      }
+      setRegIdx(next, flags.lhs.reg, intVal(0, upper, null, null));
+      return next.lenLo > next.lenHi ? null : next;
+    }
     return next;
   }
 
