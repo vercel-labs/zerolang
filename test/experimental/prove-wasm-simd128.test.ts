@@ -208,11 +208,12 @@ test("P4.2 SIMD128 negative controls: OOB v128.load8_lane fails trap-freedom VC 
   const vcRes = emitWasm32ProofVcs(Array.from(oobBytes), "f", spec.spec, null);
   assert.equal(vcRes.ok, true);
   if (vcRes.ok) {
+    const proofVc = vcRes.vcs.find((v) => v.kind === "proof");
+    assert.ok(proofVc !== undefined, "expected proof VC carrying trap-freedom obligations for v128.load8_lane");
+    assert.ok(proofVc.smt2.includes("bvule"), "proof VC must embed linear-memory bounds check for v128.load8_lane");
     const avail = resolveSolver("auto");
     if (avail.ok) {
-      const trapVc = vcRes.vcs.find((v) => v.name.includes("trap"));
-      assert.ok(trapVc !== undefined, "expected trap/mem_safety VC for v128.load8_lane");
-      const r = runSmt2(avail.solver, trapVc.smt2, 5000);
+      const r = runSmt2(avail.solver, proofVc.smt2, 5000);
       assert.equal(r.status, "sat", "OOB v128.load8_lane must be refuted (sat)");
     }
   }
