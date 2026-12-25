@@ -47,6 +47,14 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
       process.stderr.write(run.stderr);
       return run.status;
     }
+  }
+  const cmdHelp = maybeRunCommandHelp(argv);
+  if (cmdHelp !== null) {
+    process.stdout.write(cmdHelp.stdout);
+    process.stderr.write(cmdHelp.stderr);
+    return cmdHelp.status;
+  }
+  if (features.length > 0) {
     if (command === "coverage" && hasProofCoverageFlags(argv.slice(3))) {
       let hasProve = false;
       for (let i = 0; i < features.length; i++) {
@@ -74,12 +82,6 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
         return runExperimentalProveLsp(argv.slice(3), VERSION);
       }
     }
-  }
-  const cmdHelp = maybeRunCommandHelp(argv);
-  if (cmdHelp !== null) {
-    process.stdout.write(cmdHelp.stdout);
-    process.stderr.write(cmdHelp.stderr);
-    return cmdHelp.status;
   }
   if (command === "mcp") {
     if (argv.length !== 3) {

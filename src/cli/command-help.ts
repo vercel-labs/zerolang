@@ -69,8 +69,11 @@ const SELF_CHECKED_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<strin
   [
     "trace",
     [
-      "wasm", "hex", "file", "invoke", "arg", "stdin", "stdin-hex", "max-steps",
-      "fuel", "timeout-ms", "max-memory", "max-depth", "target", "profile",
+      "wasm", "hex", "invoke", "arg", "source", "stdin", "stdin-hex", "mem-write",
+      "mem-dump", "max-steps", "fuel", "timeout-ms", "max-memory", "max-depth",
+      "stack-top", "no-memory-events", "break-offset", "break-pc", "watch", "workers",
+      "thread-plan", "schedule", "schedule-seed", "quantum", "ns-per-step",
+      "detect-races", "abort-on-trap", "main-thread-no-wait",
     ],
   ],
   [
@@ -208,6 +211,12 @@ function flagsForKey(key: string): string[] {
 
 function formatCommandHelp(displayKey: string, lookupKey: string, wantsJson: boolean): CommandHelpReply {
   let blocks = extractUsageBlocks(lookupKey);
+  if (blocks.length === 0) {
+    const space = lookupKey.indexOf(" ");
+    if (space > 0) {
+      blocks = extractUsageBlocks(lookupKey.slice(0, space));
+    }
+  }
   if (blocks.length === 0) {
     const fallback = FALLBACK_USAGE.get(lookupKey);
     if (fallback !== undefined) {

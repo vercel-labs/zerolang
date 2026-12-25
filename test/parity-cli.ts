@@ -218,6 +218,9 @@ const STEPS: Step[] = [
   { args: () => ["catalog", "place", "--help"] },
   { args: () => ["help", "run-leaf"] },
   { args: () => ["help", "frobnicate"] },
+  { args: () => ["skills", "list", "--help"] },
+  { args: () => ["coverage", "report", "--help"] },
+  { args: () => ["trace", "--help", "--json"] },
 ];
 
 type Transcript = { status: number; stdout: string; stderr: string; dir: string };

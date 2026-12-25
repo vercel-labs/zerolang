@@ -20,6 +20,13 @@ test("every stable command answers --help, -h, and zero help <cmd> with concise 
     ["catalog", "show"],
     ["catalog", "place"],
     ["offset", "propose"],
+    ["skills", "list"],
+    ["skills", "get"],
+    ["skills", "path"],
+    ["coverage", "report"],
+    ["coverage", "show"],
+    ["coverage", "export"],
+    ["coverage", "merge"],
   ];
   for (const cmd of ALL_COMMANDS) {
     if (cmd.startsWith("--")) continue;
@@ -99,6 +106,39 @@ test("subcommand --help --json returns structured single-line JSON with usage an
   assert.equal(oObj.command, "offset propose");
   assert.ok(oObj.flags.includes("--at"));
   assert.ok(oObj.flags.includes("--expected"));
+
+  const trace = runCli(["trace", "--help", "--json"]);
+  assert.equal(trace.status, 0, trace.stderr);
+  const tObj = JSON.parse(trace.stdout) as { ok: boolean; command: string; flags: string[] };
+  assert.equal(tObj.command, "trace");
+  assert.ok(tObj.flags.includes("--break-pc"));
+  assert.ok(tObj.flags.includes("--watch"));
+  assert.ok(tObj.flags.includes("--workers"));
+  assert.ok(tObj.flags.includes("--detect-races"));
+  assert.equal(tObj.flags.includes("--file"), false);
+  assert.equal(tObj.flags.includes("--target"), false);
+  assert.equal(tObj.flags.includes("--profile"), false);
+
+  const skillsList = runCli(["skills", "list", "--help", "--json"]);
+  assert.equal(skillsList.status, 0, skillsList.stderr);
+  const slObj = JSON.parse(skillsList.stdout) as { ok: boolean; command: string; usage: string[] };
+  assert.equal(slObj.command, "skills list");
+  assert.ok(slObj.usage.length >= 1 && slObj.usage[0]!.includes("zero skills"));
+
+  const covRep = runCli(["coverage", "report", "--help", "--json"]);
+  assert.equal(covRep.status, 0, covRep.stderr);
+  const crObj = JSON.parse(covRep.stdout) as { ok: boolean; command: string; usage: string[] };
+  assert.equal(crObj.command, "coverage report");
+  assert.ok(crObj.usage.length >= 1 && crObj.usage[0]!.includes("zero coverage"));
+
+  // With --experimental=prove enabled, lsp and coverage --help must still return exit 0 help.
+  const expLsp = runCli(["--experimental=prove", "lsp", "--help"]);
+  assert.equal(expLsp.status, 0, expLsp.stderr);
+  assert.ok(expLsp.stdout.includes("zero lsp"));
+
+  const expCov = runCli(["--experimental=prove", "coverage", "--proof-coverage", "--help"]);
+  assert.equal(expCov.status, 0, expCov.stderr);
+  assert.ok(expCov.stdout.includes("zero coverage"));
 });
 
 test("subcommand --help never mutates disk, unknown commands stay exit 2, and text-value flags do not trigger help", () => {
