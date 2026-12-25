@@ -4415,10 +4415,11 @@ function stepCatalogInsn(
           changed = true;
           let step: number | null = null;
           if (insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === walk.reg && (insn.dstSubReg === null || insn.dstSubReg === "full64" || insn.dstSubReg === "low32")) {
+            const sameSrc = insn.srcReg === null || (archNormalizeReg(arch, insn.srcReg) === walk.reg && insn.srcReg2 === null);
             if (insn.opName === "inc") step = 1;
             else if (insn.opName === "dec") step = -1;
-            else if (insn.opName === "add" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) step = insn.immediate;
-            else if (insn.opName === "sub" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) step = -insn.immediate;
+            else if ((insn.opName === "add" || insn.opName === "adds") && sameSrc && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) step = insn.immediate;
+            else if ((insn.opName === "sub" || insn.opName === "subs") && sameSrc && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) step = -insn.immediate;
           }
           if (step !== null) {
             const wIdx = gprIdx(arch, walk.reg);
@@ -5158,7 +5159,11 @@ function stepCatalogInsn(
       if (op === "sub" || op === "subs" || op === "eor" || op === "bic" || op === "bics") {
         res = mkInt(0, 0, null, null, MAX_ALIGN);
       } else if (op === "and" || op === "ands" || op === "orr") {
-        res = left;
+        if (width === 64) {
+          res = left;
+        } else if (left.tag !== "ptr") {
+          res = left;
+        }
       } else if ((op === "eon" || op === "orn") && width === 32) {
         res = mkInt(0xffffffff, 0xffffffff);
       }
@@ -5330,7 +5335,7 @@ function stepCatalogInsn(
     if (left.tag === "int" && right.tag === "int" && left.lo >= 0 && right.lo >= 0) {
       const lo = left.lo * right.lo;
       const hi = hiMul(left.hi, right.hi);
-      const wLimit = insn.opWidth === 64 ? UNBOUNDED_HI : widthMax(insn.opWidth);
+      const wLimit = Math.min(MAX_TRACKED, widthMax(insn.opWidth));
       if (Number.isSafeInteger(lo) && isFiniteHi(hi) && hi <= wLimit) {
         const align = Math.min(MAX_ALIGN, left.align * right.align);
         const symExact = left.symExact !== null && right.symExact !== null ? polyMul(left.symExact, right.symExact) : null;
@@ -5917,7 +5922,9 @@ function stepCatalogInsn(
     let res: CatRegVal = { tag: "other" };
     if (dv.tag === "int" && dv.lo >= 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate < insn.opWidth) {
       const f = Math.pow(2, insn.immediate);
-      const wLimit = insn.opWidth === 64 ? UNBOUNDED_HI : widthMax(insn.opWidth);
+      const wLimit = arch.id === "linux-aarch64"
+        ? Math.min(MAX_TRACKED, widthMax(insn.opWidth))
+        : (insn.opWidth === 64 ? UNBOUNDED_HI : widthMax(insn.opWidth));
       const shiftedHi = hiMul(dv.hi, f);
       if (isFiniteHi(shiftedHi) && shiftedHi <= wLimit) {
         const align = Math.min(MAX_ALIGN, dv.align * f);

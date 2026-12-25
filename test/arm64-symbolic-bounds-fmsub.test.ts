@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { runArm64LeafEmu } from "../src/arm64/emu/index.ts";
+import { arm64AluBound } from "../src/catalog/alu.ts";
 import type { RoutineContract } from "../src/catalog/schema.ts";
 import { sha256Buffer } from "../src/catalog/validate.ts";
 import { verifyContractBytes } from "../src/catalog/verify.ts";
@@ -304,6 +305,143 @@ test("negative: truncating uxtb extend drops symbolic bound and fails closed", (
     0018: c0 03 5f d6 ; ret
     001c: 20 00 80 d2 ; movz x0, #1
     0020: c0 03 5f d6 ; ret
+  `);
+  const res = verifyContractBytes(contract, bytes);
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "illegal-memory-access");
+});
+
+test("positive: AArch64 3-address sub x9, x9, #4 keeps walking pointer invariant across loop", () => {
+  const { contract, bytes } = makeContract(`
+    0000: ed 03 00 aa ; mov  x13, x0
+    0004: e9 03 03 aa ; mov  x9, x3
+    0008: 3f 11 00 f1 ; cmp  x9, #4
+    000c: e3 00 00 54 ; b.lo #28
+    0010: a0 01 c0 3d ; ldr  q0, [x13]
+    0014: a0 05 c0 3d ; ldr  q0, [x13, #16]
+    0018: a0 09 c0 3d ; ldr  q0, [x13, #32]
+    001c: ad c1 00 91 ; add  x13, x13, #48
+    0020: 29 11 00 d1 ; sub  x9, x9, #4
+    0024: f9 ff ff 17 ; b #-28
+    0028: 00 00 80 d2 ; movz x0, #0
+    002c: c0 03 5f d6 ; ret
+  `);
+  const looped = {
+    ...contract,
+    termination: { kind: "bounded_loop" as const, max_iterations: { op: "param" as const, reg: "x3" } },
+  };
+  const res = verifyContractBytes(looped, bytes);
+  assert.equal(res.ok, true, res.ok ? "" : `${res.code}: ${res.message} at ${res.offset}`);
+});
+
+test("negative: AArch64 walking pointer with mismatched stride (add #52 vs sub #4) fails closed", () => {
+  const { contract, bytes } = makeContract(`
+    0000: ed 03 00 aa ; mov  x13, x0
+    0004: e9 03 03 aa ; mov  x9, x3
+    0008: 3f 11 00 f1 ; cmp  x9, #4
+    000c: e3 00 00 54 ; b.lo #28
+    0010: a0 01 c0 3d ; ldr  q0, [x13]
+    0014: a0 05 c0 3d ; ldr  q0, [x13, #16]
+    0018: a0 09 c0 3d ; ldr  q0, [x13, #32]
+    001c: ad d1 00 91 ; add  x13, x13, #52
+    0020: 29 11 00 d1 ; sub  x9, x9, #4
+    0024: f9 ff ff 17 ; b #-28
+    0028: 00 00 80 d2 ; movz x0, #0
+    002c: c0 03 5f d6 ; ret
+  `);
+  const looped = {
+    ...contract,
+    termination: { kind: "bounded_loop" as const, max_iterations: { op: "param" as const, reg: "x3" } },
+  };
+  const res = verifyContractBytes(looped, bytes);
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "illegal-memory-access");
+});
+
+test("negative: 64-bit arm64AluBound refuses logical ops on values wider than MAX_TRACKED", () => {
+  const wide = 0x100000000;
+  const zero = 0;
+  for (const op of ["and", "ands", "orr", "eor", "bic", "bics", "orn", "eon"]) {
+    assert.equal(arm64AluBound(op, { lo: wide, hi: wide, align: 1 }, { lo: zero, hi: zero, align: 1 }, 64, false), null, op);
+    assert.equal(arm64AluBound(op, { lo: wide, hi: wide, align: 1 }, { lo: wide, hi: wide, align: 1 }, 64, false), null, op);
+  }
+  assert.deepEqual(arm64AluBound("orr", { lo: 0x10000, hi: 0x10000, align: 1 }, { lo: 0x20, hi: 0x20, align: 1 }, 64, false), {
+    lo: 0x10020,
+    hi: 0x10020,
+    align: 1,
+  });
+});
+
+test("negative: wide lsl offset (>= 2^32) through 64-bit orr into pointer add fails closed", () => {
+  const { contract, bytes } = makeContract(`
+    0000: 29 00 80 d2 ; movz x9, #1
+    0004: 29 7d 60 d3 ; lsl  x9, x9, #32
+    0008: 05 00 80 d2 ; movz x5, #0
+    000c: 29 01 05 aa ; orr  x9, x9, x5
+    0010: 4d 00 09 8b ; add  x13, x2, x9
+    0014: a0 01 40 bd ; ldr  s0, [x13]
+    0018: 00 00 80 d2 ; movz x0, #0
+    001c: c0 03 5f d6 ; ret
+  `);
+  const res = verifyContractBytes(contract, bytes);
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "illegal-memory-access");
+});
+
+test("negative: wide lsl offset (>= 2^32) through 64-bit eor into pointer add fails closed", () => {
+  const { contract, bytes } = makeContract(`
+    0000: 29 00 80 d2 ; movz x9, #1
+    0004: 29 7d 60 d3 ; lsl  x9, x9, #32
+    0008: 05 00 80 d2 ; movz x5, #0
+    000c: 29 01 05 ca ; eor  x9, x9, x5
+    0010: 4d 00 09 8b ; add  x13, x2, x9
+    0014: a0 01 40 bd ; ldr  s0, [x13]
+    0018: 00 00 80 d2 ; movz x0, #0
+    001c: c0 03 5f d6 ; ret
+  `);
+  const res = verifyContractBytes(contract, bytes);
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "illegal-memory-access");
+});
+
+test("negative: wide mul offset (>= 2^32) through 64-bit and into pointer add fails closed", () => {
+  const { contract, bytes } = makeContract(`
+    0000: 25 00 a0 d2 ; movz x5, #1, lsl #16
+    0004: a9 7c 05 9b ; mul  x9, x5, x5
+    0008: 26 01 00 91 ; add  x6, x9, #0
+    000c: 29 01 06 8a ; and  x9, x9, x6
+    0010: 4d 00 09 8b ; add  x13, x2, x9
+    0014: a0 01 40 bd ; ldr  s0, [x13]
+    0018: 00 00 80 d2 ; movz x0, #0
+    001c: c0 03 5f d6 ; ret
+  `);
+  const res = verifyContractBytes(contract, bytes);
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "illegal-memory-access");
+});
+
+test("negative: wide lsl offset (>= 2^32) through 64-bit bic into pointer add fails closed", () => {
+  const { contract, bytes } = makeContract(`
+    0000: 29 00 80 d2 ; movz x9, #1
+    0004: 29 7d 60 d3 ; lsl  x9, x9, #32
+    0008: 05 00 80 d2 ; movz x5, #0
+    000c: 29 01 25 8a ; bic  x9, x9, x5
+    0010: 4d 00 09 8b ; add  x13, x2, x9
+    0014: a0 01 40 bd ; ldr  s0, [x13]
+    0018: 00 00 80 d2 ; movz x0, #0
+    001c: c0 03 5f d6 ; ret
+  `);
+  const res = verifyContractBytes(contract, bytes);
+  assert.equal(res.ok, false);
+  assert.equal(res.code, "illegal-memory-access");
+});
+
+test("negative: 32-bit self-orr on a 64-bit pointer drops provenance and fails closed", () => {
+  const { contract, bytes } = makeContract(`
+    0000: 4d 00 02 2a ; orr  w13, w2, w2
+    0004: a0 01 40 bd ; ldr  s0, [x13]
+    0008: 00 00 80 d2 ; movz x0, #0
+    000c: c0 03 5f d6 ; ret
   `);
   const res = verifyContractBytes(contract, bytes);
   assert.equal(res.ok, false);
