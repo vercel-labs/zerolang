@@ -417,6 +417,33 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
       const binLinJson = JSON.parse(binLin.stdout) as { ok: boolean; stdout_hex: string };
       assert.equal(binLinJson.ok, true);
       assert.equal(binLinJson.stdout_hex, "fffe0080");
+
+      // Native Linux xplat-run MUST NOT inherit host environment variables (`HostContext.envc === 0`).
+      const envProbeHex = join(workDir, "env-probe-x64.hex");
+      // mov rdi, [rdi + 0x18] (HostContext.envc); call -0x10 (host_exit)
+      writeFileSync(envProbeHex, "48 8b 7f 18\ne8 e7 ff ff ff\n", "utf8");
+      const prevSecret = process.env["ZERO_XPLAT_SECRET"];
+      process.env["ZERO_XPLAT_SECRET"] = "do-not-leak";
+      try {
+        const envRun = runCli([
+          "xplat-run",
+          "--target",
+          "linux-x86_64",
+          "--mode",
+          "native",
+          "--file",
+          envProbeHex,
+          "--slots",
+          "host_exit",
+        ]);
+        assert.equal(envRun.status, 0, envRun.stdout + envRun.stderr);
+        const envJson = JSON.parse(envRun.stdout) as { ok: boolean; exit: number };
+        assert.equal(envJson.ok, true);
+        assert.equal(envJson.exit, 0);
+      } finally {
+        if (prevSecret === undefined) delete process.env["ZERO_XPLAT_SECRET"];
+        else process.env["ZERO_XPLAT_SECRET"] = prevSecret;
+      }
     }
 
     // Binary --stdin-hex also survives virtual host emulation byte-for-byte.

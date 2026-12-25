@@ -1077,6 +1077,7 @@ function executePortableCoreOnce(opts: {
       const child = spawnSync(binPath, opts.argv.slice(), {
         encoding: "latin1",
         input: Buffer.from(opts.stdin).toString("latin1"),
+        env: {},
         timeout: opts.timeoutMs,
       });
       const outBuf = typeof child.stdout === "string" ? Buffer.from(child.stdout, "latin1") : Buffer.alloc(0);
