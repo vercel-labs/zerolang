@@ -185,6 +185,25 @@ test("OS-free portable arch-aarch64 pilots (cat, echo) pass write safety, match 
   assert.equal(badTruncRes.ok, true);
   if (badTruncRes.ok) assert.equal(badTruncRes.outcome, "replay-mismatch");
 
+  // Truncating a recording, relabeling outcome as `transcript-cap`, and re-digesting MUST still fail closed
+  // with `replay-mismatch` when configured budgets allow more calls.
+  const forgedCapBase = {
+    ...catRun.transcript,
+    outcome: "transcript-cap" as const,
+    exitCode: null,
+    entries: catRun.transcript.entries.slice(0, 2),
+  };
+  const forgedCapTranscript: HostCallTranscript = {
+    ...forgedCapBase,
+    transcript_sha256: computeTranscriptDigest(forgedCapBase),
+  };
+  const badForgedCapRes = replayArm64Transcript(
+    { coreBytes: catBytes, allowedHostSlots: PORTABLE_CAT_ARM64.allowedHostSlots },
+    forgedCapTranscript,
+  );
+  assert.equal(badForgedCapRes.ok, true);
+  if (badForgedCapRes.ok) assert.equal(badForgedCapRes.outcome, "replay-mismatch");
+
   const wrongCoreRes = replayArm64Transcript(
     { coreBytes: echoBytes, allowedHostSlots: PORTABLE_ECHO_ARM64.allowedHostSlots },
     catRun.transcript,

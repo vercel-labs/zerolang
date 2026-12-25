@@ -909,13 +909,11 @@ function executeVirtualHostCore(
       }
 
       // Replay mode: verify slot, arguments, AND all pointed-to `ptr_r` input bytes against recording.
+      // Note: if replay independently hit `maxTranscriptEntries` or `maxTranscriptBytes` above, it has
+      // already returned `transcript-cap`; reaching `replayCursor >= entries.length` here means the
+      // configured budgets still allow more calls, so any truncated transcript MUST fail closed.
       if (replaySource !== null) {
         if (replayCursor >= replaySource.entries.length) {
-          if (replaySource.outcome === "transcript-cap") {
-            outcome = "transcript-cap";
-            detail = "reproduced recorded transcript-cap termination";
-            return finalizeRun();
-          }
           outcome = "replay-mismatch";
           detail = `extra host call '${spec.name}' at seq ${String(replayCursor)} past recorded transcript`;
           return finalizeRun();
