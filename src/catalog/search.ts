@@ -141,12 +141,14 @@ const STOPWORDS: ReadonlySet<string> = new Set<string>([
  * Each key is a normalized alias token; values are canonical routine IDs.
  */
 const ROSETTA_ALIASES: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
-  ["from_utf8", ["utf8/validate"]],
-  ["fromutf8", ["utf8/validate"]],
-  ["validutf8", ["utf8/validate"]],
-  ["runecount", ["utf8/count_codepoints"]],
-  ["runecountinstring", ["utf8/count_codepoints"]],
-  ["decoderune", ["utf8/decode_one"]],
+  ["from_utf8", ["utf8/validate", "utf8-arm64/validate", "utf8-wasm/validate"]],
+  ["fromutf8", ["utf8/validate", "utf8-arm64/validate", "utf8-wasm/validate"]],
+  ["validutf8", ["utf8/validate", "utf8-arm64/validate", "utf8-wasm/validate"]],
+  ["runecount", ["utf8/count_codepoints", "utf8-arm64/count_codepoints", "utf8-wasm/count_codepoints"]],
+  ["runecountinstring", ["utf8/count_codepoints", "utf8-arm64/count_codepoints", "utf8-wasm/count_codepoints"]],
+  ["decoderune", ["utf8/decode_one", "utf8-arm64/decode_one", "utf8-wasm/decode_one"]],
+  ["encoderune", ["utf8/encode_one", "utf8-arm64/encode_one", "utf8-wasm/encode_one"]],
+  ["is_char_boundary", ["utf8/is_boundary", "utf8-arm64/is_boundary", "utf8-wasm/is_boundary"]],
   ["strchr", ["core/find_byte", "core/memchr"]],
   ["memchr", ["core/memchr", "core/find_byte"]],
   ["indexbyte", ["core/find_byte", "core/memchr"]],
