@@ -738,7 +738,7 @@ fd 03 00 91                    ; 1954: mov x29, sp
 4a fe ff 97                    ; 1968: bl -0x6d8                      -> 0x1290 (call_close_handle)
 0b 00 00 14                    ; 196c: b +0x2c                        -> 0x1998 (.chk)
 ; .chk_sock (1970):
-3f 10 00 71                    ; 1970: cmp w1, #4
+3f 18 00 71                    ; 1970: cmp w1, #6                     ; socket (kind=6, distinct from dir_eof=4)
 61 00 00 54                    ; 1974: b.ne +0x0c                     -> 0x1980 (.chk_poll)
 96 03 00 94                    ; 1978: bl +0xe58                      -> 0x27d0 (wsa_closesocket)
 0a 00 00 14                    ; 197c: b +0x28                        -> 0x19a4 (.done)
@@ -1377,7 +1377,7 @@ e2 0f 02 a9                    ; 2178: stp x2, x3, [sp, #0x20]
 1f 04 00 f1                    ; 217c: cmp x0, #1
 80 01 00 54                    ; 2180: b.eq +0x30                     -> 0x21b0 (.emit)
 e0 03 01 aa                    ; 2184: mov x0, x1
-42 08 40 92                    ; 2188: and x2, x2, #7
+42 04 40 92                    ; 2188: and x2, x2, #3
 41 01 00 90                    ; 218c: adrp x1, +0x28000              -> 0x2A000
 21 28 02 8b                    ; 2190: add x1, x1, x2, lsl #10
 d0 00 00 d0                    ; 2194: adrp x16, +0x1a000             -> 0x1C000
@@ -1737,7 +1737,7 @@ e6 01 00 94                    ; 25d8: bl +0x798                      -> 0x2d70 
 c1 01 00 94                    ; 25dc: bl +0x704                      -> 0x2ce0 (dir_slot_alloc)
 40 03 00 b7                    ; 25e0: tbnz x0, #63, +0x68            -> 0x2648 (.done)
 e0 13 00 b9                    ; 25e4: str w0, [sp, #0x10]
-02 08 40 92                    ; 25e8: and x2, x0, #7
+02 04 40 92                    ; 25e8: and x2, x0, #3
 41 01 00 90                    ; 25ec: adrp x1, +0x28000              -> 0x2A000
 21 28 02 8b                    ; 25f0: add x1, x1, x2, lsl #10
 00 01 00 f0                    ; 25f4: adrp x0, +0x23000              -> 0x25000
@@ -2101,12 +2101,12 @@ c0 03 5f d6                    ; 2cbc: ret
 41 01 00 90                    ; 2ce0: adrp x1, +0x28000              -> 0x2A000
 00 00 80 d2                    ; 2ce4: mov x0, #0
 ; .scan (2ce8):
-02 08 40 92                    ; 2ce8: and x2, x0, #7
+02 04 40 92                    ; 2ce8: and x2, x0, #3
 23 28 02 8b                    ; 2cec: add x3, x1, x2, lsl #10
 64 60 49 39                    ; 2cf0: ldrb w4, [x3, #600]
 c4 00 00 34                    ; 2cf4: cbz w4, +0x18                  -> 0x2d0c (.found)
 00 04 00 91                    ; 2cf8: add x0, x0, #1
-1f 20 00 f1                    ; 2cfc: cmp x0, #8
+1f 10 00 f1                    ; 2cfc: cmp x0, #4                     ; 4 concurrent dir slots at 0x2A000..0x2AFFF
 43 ff ff 54                    ; 2d00: b.lo -0x18                     -> 0x2ce8
 e0 02 80 92                    ; 2d04: mov x0, #-24
 c0 03 5f d6                    ; 2d08: ret
@@ -2125,7 +2125,7 @@ c0 03 5f d6                    ; 2d14: ret
     unwind: "leaf",
     kind: "self_verified",
     hex: `
-43 08 40 92                    ; 2d40: and x3, x2, #7
+43 04 40 92                    ; 2d40: and x3, x2, #3
 44 01 00 90                    ; 2d44: adrp x4, +0x28000              -> 0x2A000
 84 28 03 8b                    ; 2d48: add x4, x4, x3, lsl #10
 9f 60 09 39                    ; 2d4c: strb wzr, [x4, #600]
@@ -2223,7 +2223,7 @@ c0 03 5f d6                    ; 2e50: ret
     unwind: "leaf",
     kind: "self_verified",
     hex: `
-01 08 40 92                    ; 2e60: and x1, x0, #7
+01 04 40 92                    ; 2e60: and x1, x0, #3
 42 01 00 90                    ; 2e64: adrp x2, +0x28000              -> 0x2A000
 42 28 01 8b                    ; 2e68: add x2, x2, x1, lsl #10
 42 b0 00 91                    ; 2e6c: add x2, x2, #44
@@ -2988,30 +2988,31 @@ c0 03 5f d6                    ; 3350: ret
     hex: `
 fd 7b bf a9                    ; 3360: stp x29, x30, [sp, #-0x10]!
 fd 03 00 91                    ; 3364: mov x29, sp
-60 01 00 34                    ; 3368: cbz w0, +0x2c                  -> 0x3394 (.empty)
+80 01 00 34                    ; 3368: cbz w0, +0x30                  -> 0x3398 (.empty)
 e2 03 01 2a                    ; 336c: mov w2, w1                     ; timeout_ms
 e1 03 00 2a                    ; 3370: mov w1, w0                     ; nfds
-40 01 00 90                    ; 3374: adrp x0, +0x28000              -> 0x2B000 (wsaPollFds)
-d0 00 00 b0                    ; 3378: adrp x16, +0x19000             -> 0x1C000
-10 fe 40 f9                    ; 337c: ldr x16, [x16, #0x1f8]         ; WSAPoll
-00 02 3f d6                    ; 3380: blr x16
-00 7c 40 93                    ; 3384: sxtw x0, w0
-40 01 f8 b6                    ; 3388: tbz x0, #63, +0x28             -> 0x33b0 (.done)
-05 fd ff 97                    ; 338c: bl -0xbec                      -> 0x27a0 (wsa_err_ret)
-08 00 00 14                    ; 3390: b +0x20                        -> 0x33b0 (.done)
-; .empty (3394):
-3f 00 00 71                    ; 3394: cmp w1, #0
-ad 00 00 54                    ; 3398: b.le +0x14                     -> 0x33ac (.zero)
-e0 03 01 2a                    ; 339c: mov w0, w1
-d0 00 00 b0                    ; 33a0: adrp x16, +0x19000             -> 0x1C000
-10 4a 40 f9                    ; 33a4: ldr x16, [x16, #0x90]          ; Sleep
-00 02 3f d6                    ; 33a8: blr x16
-; .zero (33ac):
-00 00 80 d2                    ; 33ac: mov x0, #0
-; .done (33b0):
-bf 03 00 91                    ; 33b0: mov sp, x29
-fd 7b c1 a8                    ; 33b4: ldp x29, x30, [sp], #0x10
-c0 03 5f d6                    ; 33b8: ret
+40 01 00 90                    ; 3374: adrp x0, +0x28000              -> 0x2B000
+00 00 20 91                    ; 3378: add x0, x0, #0x800             -> 0x2B800 (wsaPollFds)
+d0 00 00 b0                    ; 337c: adrp x16, +0x19000             -> 0x1C000
+10 fe 40 f9                    ; 3380: ldr x16, [x16, #0x1f8]         ; WSAPoll
+00 02 3f d6                    ; 3384: blr x16
+00 7c 40 93                    ; 3388: sxtw x0, w0
+40 01 f8 b6                    ; 338c: tbz x0, #63, +0x28             -> 0x33b4 (.done)
+04 fd ff 97                    ; 3390: bl -0xbf0                      -> 0x27a0 (wsa_err_ret)
+08 00 00 14                    ; 3394: b +0x20                        -> 0x33b4 (.done)
+; .empty (3398):
+3f 00 00 71                    ; 3398: cmp w1, #0
+ad 00 00 54                    ; 339c: b.le +0x14                     -> 0x33b0 (.zero)
+e0 03 01 2a                    ; 33a0: mov w0, w1
+d0 00 00 b0                    ; 33a4: adrp x16, +0x19000             -> 0x1C000
+10 4a 40 f9                    ; 33a8: ldr x16, [x16, #0x90]          ; Sleep
+00 02 3f d6                    ; 33ac: blr x16
+; .zero (33b0):
+00 00 80 d2                    ; 33b0: mov x0, #0
+; .done (33b4):
+bf 03 00 91                    ; 33b4: mov sp, x29
+fd 7b c1 a8                    ; 33b8: ldp x29, x30, [sp], #0x10
+c0 03 5f d6                    ; 33bc: ret
 `,
   },
 
@@ -3191,9 +3192,9 @@ c0 03 5f d6                    ; 3594: ret
     hex: `
 fd 7b bc a9                    ; 35a0: stp x29, x30, [sp, #-0x40]!
 fd 03 00 91                    ; 35a4: mov x29, sp
-5f 00 01 71                    ; 35a8: cmp w2, #64
+5f c0 00 71                    ; 35a8: cmp w2, #48
 49 00 00 54                    ; 35ac: b.ls +0x08                     -> 0x35b4
-02 08 80 52                    ; 35b0: mov w2, #64                    ; clamp max to 64
+02 06 80 52                    ; 35b0: mov w2, #48                    ; clamp max to 48 (768 B in 0x2BD00..0x2BFFF)
 e1 0b 00 f9                    ; 35b4: str x1, [sp, #0x10]            ; out
 e2 0f 03 29                    ; 35b8: stp w2, w3, [sp, #0x18]        ; max, timeout_ms
 a6 00 80 52                    ; 35bc: mov w6, #5                     ; mode = 5 (poll)
@@ -3244,14 +3245,14 @@ c0 03 5f d6                    ; 3654: ret
 ; .use (3658):
 22 00 80 52                    ; 3658: mov w2, #1
 22 78 20 b8                    ; 365c: str w2, [x1, x0, lsl #2]
-23 01 00 f0                    ; 3660: adrp x3, +0x27000              -> 0x2A000 (pollSets)
-63 2c 00 8b                    ; 3664: add x3, x3, x0, lsl #11        ; + i * 2048
+43 01 00 90                    ; 3660: adrp x3, +0x28000              -> 0x2B000 (pollSets)
+63 28 00 8b                    ; 3664: add x3, x3, x0, lsl #10        ; + i * 1024 (64 entries x 16 B)
 04 00 80 d2                    ; 3668: mov x4, #0
 ; .zloop (366c):
 7f 0c 00 b9                    ; 366c: str wzr, [x3, #12]             ; active = 0
 63 40 00 91                    ; 3670: add x3, x3, #16
 84 04 00 91                    ; 3674: add x4, x4, #1
-9f 00 02 f1                    ; 3678: cmp x4, #128
+9f 00 01 f1                    ; 3678: cmp x4, #64
 83 ff ff 54                    ; 367c: b.lo -0x10                     -> 0x366c (.zloop)
 c0 03 5f d6                    ; 3680: ret
 `,
@@ -3262,9 +3263,9 @@ c0 03 5f d6                    ; 3680: ret
   {
     name: "poll_ctl_exec", rva: 0x3690, slotIndex: -1, requiredAnySlot: [31], unwind: "leaf", kind: "self_verified",
     hex: `
-25 01 00 f0                    ; 3690: adrp x5, +0x27000              -> 0x2A000 (pollSets)
+45 01 00 90                    ; 3690: adrp x5, +0x28000              -> 0x2B000 (pollSets)
 00 00 00 12                    ; 3694: and w0, w0, #1
-a5 2c 00 8b                    ; 3698: add x5, x5, x0, lsl #11        ; x5 = &pollSets[pollIdx][0]
+a5 28 00 8b                    ; 3698: add x5, x5, x0, lsl #10        ; x5 = &pollSets[pollIdx][0]
 06 00 80 92                    ; 369c: mov x6, #-1                    ; free_off = -1
 07 00 80 92                    ; 36a0: mov x7, #-1                    ; found_off = -1
 08 00 80 d2                    ; 36a4: mov x8, #0                     ; off = 0
@@ -3284,7 +3285,7 @@ e7 03 08 aa                    ; 36d0: mov x7, x8                     ; found_of
 1f 20 03 d5                    ; 36d4: nop
 ; .next (36d8):
 08 41 00 91                    ; 36d8: add x8, x8, #16
-1f 01 20 f1                    ; 36dc: cmp x8, #2048
+1f 01 10 f1                    ; 36dc: cmp x8, #1024
 43 fe ff 54                    ; 36e0: b.lo -0x38                     -> 0x36a8 (.scan)
 ; Dispatch on w1 (op): 1=ADD, 2=DEL, 3=MOD
 3f 04 00 71                    ; 36e4: cmp w1, #1
@@ -3304,7 +3305,7 @@ df 04 00 b1                    ; 3714: cmn x6, #1
 61 00 00 54                    ; 3718: b.ne +0x0c                     -> 0x3724
 60 01 80 92                    ; 371c: mov x0, #-12                   ; -ENOMEM
 c0 03 5f d6                    ; 3720: ret
-c6 18 7c 92                    ; 3724: and x6, x6, #0x7f0             ; proved small bounded
+c6 14 7c 92                    ; 3724: and x6, x6, #0x3f0             ; proved small bounded
 a9 00 06 8b                    ; 3728: add x9, x5, x6
 22 0d 00 29                    ; 372c: stp w2, w3, [x9, #0]           ; target_h, events
 2a 00 80 52                    ; 3730: mov w10, #1
@@ -3316,7 +3317,7 @@ ff 04 00 b1                    ; 3740: cmn x7, #1
 61 00 00 54                    ; 3744: b.ne +0x0c                     -> 0x3750
 20 00 80 92                    ; 3748: mov x0, #-2                    ; -ENOENT
 c0 03 5f d6                    ; 374c: ret
-e7 18 7c 92                    ; 3750: and x7, x7, #0x7f0             ; proved small bounded
+e7 14 7c 92                    ; 3750: and x7, x7, #0x3f0             ; proved small bounded
 a9 00 07 8b                    ; 3754: add x9, x5, x7
 3f 0d 00 b9                    ; 3758: str wzr, [x9, #12]             ; active = 0
 00 00 80 d2                    ; 375c: mov x0, #0
@@ -3326,7 +3327,7 @@ ff 04 00 b1                    ; 3764: cmn x7, #1
 61 00 00 54                    ; 3768: b.ne +0x0c                     -> 0x3774
 20 00 80 92                    ; 376c: mov x0, #-2                    ; -ENOENT
 c0 03 5f d6                    ; 3770: ret
-e7 18 7c 92                    ; 3774: and x7, x7, #0x7f0             ; proved small bounded
+e7 14 7c 92                    ; 3774: and x7, x7, #0x3f0             ; proved small bounded
 a9 00 07 8b                    ; 3778: add x9, x5, x7
 23 05 00 b9                    ; 377c: str w3, [x9, #4]               ; events
 24 09 00 b9                    ; 3780: str w4, [x9, #8]               ; tag
@@ -3341,12 +3342,12 @@ c0 03 5f d6                    ; 3788: ret
   {
     name: "poll_wait_prep", rva: 0x3790, slotIndex: -1, requiredAnySlot: [32], unwind: "leaf", kind: "self_verified",
     hex: `
-21 01 00 f0                    ; 3790: adrp x1, +0x27000              -> 0x2A000 (pollSets)
+41 01 00 90                    ; 3790: adrp x1, +0x28000              -> 0x2B000 (pollSets)
 00 00 00 12                    ; 3794: and w0, w0, #1
-21 2c 00 8b                    ; 3798: add x1, x1, x0, lsl #11
-42 01 00 90                    ; 379c: adrp x2, +0x28000              -> 0x2B000 (wsaPollFds)
-43 01 00 90                    ; 37a0: adrp x3, +0x28000              -> 0x2B000
-63 00 20 91                    ; 37a4: add x3, x3, #0x800             -> 0x2B800 (wsaPollTags)
+21 28 00 8b                    ; 3798: add x1, x1, x0, lsl #10
+42 01 00 90                    ; 379c: adrp x2, +0x28000              -> 0x2B000
+42 00 20 91                    ; 37a0: add x2, x2, #0x800             -> 0x2B800 (wsaPollFds)
+43 00 10 91                    ; 37a4: add x3, x2, #0x400             -> 0x2BC00 (wsaPollTags)
 04 01 00 f0                    ; 37a8: adrp x4, +0x23000              -> 0x26000 (handleTable)
 00 00 80 d2                    ; 37ac: mov x0, #0                     ; nfds = 0
 05 00 80 d2                    ; 37b0: mov x5, #0                     ; off = 0
@@ -3367,11 +3368,11 @@ ea 7c 10 53                    ; 37e0: lsr w10, w7, #16               ; gen
 7f 01 0a 6b                    ; 37e8: cmp w11, w10
 61 02 00 54                    ; 37ec: b.ne +0x4c                     -> 0x3838 (.next)
 2b 29 40 39                    ; 37f0: ldrb w11, [x9, #10]            ; kind
-7f 11 00 71                    ; 37f4: cmp w11, #4                    ; socket?
+7f 19 00 71                    ; 37f4: cmp w11, #6                    ; socket (kind=6)?
 01 02 00 54                    ; 37f8: b.ne +0x40                     -> 0x3838 (.next)
-; Valid socket: write WSAPOLLFD at [x2 + (x0&0x7f)*16] and tag at [x3 + (x0&0x7f)*4]
+; Valid socket: write WSAPOLLFD at [x2 + (x0&0x3f)*16] and tag at [x3 + (x0&0x3f)*4]
 2a 01 40 f9                    ; 37fc: ldr x10, [x9, #0]              ; SOCKET
-0c 18 40 92                    ; 3800: and x12, x0, #0x7f             ; proved small bounded
+0c 14 40 92                    ; 3800: and x12, x0, #0x3f             ; proved small bounded
 4b 10 0c 8b                    ; 3804: add x11, x2, x12, lsl #4
 6a 01 00 f9                    ; 3808: str x10, [x11, #0]             ; fd = SOCKET
 c7 04 40 b9                    ; 380c: ldr w7, [x6, #4]               ; host events
@@ -3387,7 +3388,7 @@ c7 08 40 b9                    ; 3828: ldr w7, [x6, #8]               ; tag
 00 04 00 91                    ; 3834: add x0, x0, #1                 ; nfds++
 ; .next (3838):
 a5 40 00 91                    ; 3838: add x5, x5, #16
-bf 00 20 f1                    ; 383c: cmp x5, #2048
+bf 00 10 f1                    ; 383c: cmp x5, #1024
 a3 fb ff 54                    ; 3840: b.lo -0x8c                     -> 0x37b4 (.loop)
 c0 03 5f d6                    ; 3844: ret
 `,
@@ -3399,11 +3400,11 @@ c0 03 5f d6                    ; 3844: ret
   {
     name: "poll_wait_unpack", rva: 0x3850, slotIndex: -1, requiredAnySlot: [32], unwind: "leaf", kind: "self_verified",
     hex: `
-42 01 00 90                    ; 3850: adrp x2, +0x28000              -> 0x2B000 (wsaPollFds)
-43 01 00 90                    ; 3854: adrp x3, +0x28000              -> 0x2B000
-63 00 20 91                    ; 3858: add x3, x3, #0x800             -> 0x2B800 (wsaPollTags)
-44 01 00 90                    ; 385c: adrp x4, +0x28000              -> 0x2B000
-84 00 28 91                    ; 3860: add x4, x4, #0xa00             -> 0x2BA00 (stageOut)
+42 01 00 90                    ; 3850: adrp x2, +0x28000              -> 0x2B000
+42 00 20 91                    ; 3854: add x2, x2, #0x800             -> 0x2B800 (wsaPollFds)
+43 00 10 91                    ; 3858: add x3, x2, #0x400             -> 0x2BC00 (wsaPollTags)
+64 00 04 91                    ; 385c: add x4, x3, #0x100             -> 0x2BD00 (stageOut)
+1f 20 03 d5                    ; 3860: nop                            ; preserves branch offsets
 e5 03 00 2a                    ; 3864: mov w5, w0                     ; nfds
 00 00 80 d2                    ; 3868: mov x0, #0                     ; outCount = 0
 06 00 80 d2                    ; 386c: mov x6, #0                     ; i = 0
@@ -3505,16 +3506,16 @@ c7 00 00 36                    ; 39a8: tbz w7, #0, +0x18              -> 0x39c0 
 88 7c 01 a9                    ; 39bc: stp x8, xzr, [x4, #16]
 ; .ok_ret (39c0):
 c0 03 5f d6                    ; 39c0: ret
-; .maybe_sock_rw (39c4): allow kind==4 in modes 0 and 1 ONLY
+; .maybe_sock_rw (39c4): allow kind==6 in modes 0 and 1 ONLY
 df 08 00 71                    ; 39c4: cmp w6, #2
 e2 fb ff 54                    ; 39c8: b.hs -0x84                     -> 0x3944 (.bad)
-1f 11 00 71                    ; 39cc: cmp w8, #4
+1f 19 00 71                    ; 39cc: cmp w8, #6
 a1 fb ff 54                    ; 39d0: b.ne -0x8c                     -> 0x3944 (.bad)
 07 10 80 52                    ; 39d4: mov w7, #0x80                  ; bit7 = is_socket
 80 00 40 f9                    ; 39d8: ldr x0, [x4, #0]
 c0 03 5f d6                    ; 39dc: ret
 ; .sock_only (39e0):
-1f 11 00 71                    ; 39e0: cmp w8, #4
+1f 19 00 71                    ; 39e0: cmp w8, #6
 01 fb ff 54                    ; 39e4: b.ne -0xa0                     -> 0x3944 (.bad)
 80 00 40 f9                    ; 39e8: ldr x0, [x4, #0]
 c0 03 5f d6                    ; 39ec: ret
@@ -3593,7 +3594,7 @@ c0 03 5f d6                    ; 3ad4: ret
 fd 7b be a9                    ; 3b00: stp x29, x30, [sp, #-0x20]!
 fd 03 00 91                    ; 3b04: mov x29, sp
 e0 0b 00 f9                    ; 3b08: str x0, [sp, #0x10]
-81 00 80 52                    ; 3b0c: mov w1, #4                     ; kind = 4 (socket)
+c1 00 80 52                    ; 3b0c: mov w1, #6                     ; kind = 6 (socket, distinct from dir_eof=4)
 02 00 80 52                    ; 3b10: mov w2, #0
 a7 fb ff 97                    ; 3b14: bl -0x1164                     -> 0x29b0 (handle_alloc)
 80 00 f8 b6                    ; 3b18: tbz x0, #63, +0x10             -> 0x3b28 (.done)
@@ -3628,7 +3629,7 @@ e5 0f 40 f9                    ; 3b6c: ldr x5, [sp, #0x18]            ; outCount
 e1 0b 40 f9                    ; 3b78: ldr x1, [sp, #0x10]            ; guest out
 21 10 04 8b                    ; 3b7c: add x1, x1, x4, lsl #4         ; out + i*16
 43 01 00 90                    ; 3b80: adrp x3, +0x28000              -> 0x2B000
-63 00 28 91                    ; 3b84: add x3, x3, #0xa00             -> 0x2BA00 (stageOut)
+63 00 34 91                    ; 3b84: add x3, x3, #0xd00             -> 0x2BD00 (stageOut)
 63 10 04 8b                    ; 3b88: add x3, x3, x4, lsl #4         ; stageOut + i*16
 0d 00 00 94                    ; 3b8c: bl +0x34                       -> 0x3bc0 (copy_poll_event_out)
 c0 00 00 b5                    ; 3b90: cbnz x0, +0x18                 -> 0x3ba8 (.done: error)

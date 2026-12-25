@@ -856,6 +856,70 @@ test(
       assert.equal(unwindRun.unwindFrames[1]?.hasPdata, true);
       assert.equal(unwindRun.unwindFrames[2]?.rva, "0x1113");      // _start return site
       assert.equal(unwindRun.unwindFrames[2]?.hasPdata, true);
+
+      // (e) Simultaneous dirFindData (0x2A000..0x2AFFF) + pollSets (0x2B000+) disjointness and
+      // 10-iteration exhausted-dir close (kind=4 distinct from socket kind=6) slot-exhaustion regression
+      const dpBytes: number[] = [];
+      const dpEmit = (...bs: number[]): void => { for (const b of bs) dpBytes.push(b & 0xff); };
+      const dpCall = (s: number): void => {
+        const rel = (slotOffset(s) - (dpBytes.length + 5)) | 0;
+        dpEmit(0xe8, rel & 0xff, (rel >> 8) & 0xff, (rel >> 16) & 0xff, (rel >> 24) & 0xff);
+      };
+      const dpFail = (step: number): void => { dpEmit(0xbf, step & 0xff, (step >> 8) & 0xff, 0, 0); dpCall(0); };
+      const dpEq = (v: number, step: number): void => {
+        dpEmit(0x48, 0x3d, v & 0xff, (v >> 8) & 0xff, (v >> 16) & 0xff, (v >> 24) & 0xff, 0x74, 10);
+        dpFail(step);
+      };
+      const dpGt0 = (step: number): void => { dpEmit(0x48, 0x85, 0xc0, 0x7f, 10); dpFail(step); };
+      const dpLea = (reg: "rdi" | "rsi", off: number): void => {
+        const disp = (0x14000 + off - (dpBytes.length + 7)) | 0;
+        dpEmit(0x48, 0x8d, reg === "rdi" ? 0x3d : 0x35, disp & 0xff, (disp >> 8) & 0xff, (disp >> 16) & 0xff, (disp >> 24) & 0xff);
+      };
+      dpEmit(0x53, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, 0x48, 0x83, 0xec, 0x08);
+      dpEmit(0x48, 0x8b, 0x5f, 0x28, 0xc7, 0x03, 0x7f, 0x00, 0x00, 0x01);
+      dpLea("rdi", 0); dpEmit(0xbe, 2, 0, 0, 0, 0xba, 0xed, 0x01, 0, 0); dpCall(18);
+      dpLea("rdi", 0); dpEmit(0xbe, 4, 0, 0, 0, 0xba, 0x12, 0, 0, 0, 0xb9, 0xa4, 0x01, 0, 0); dpCall(12); dpGt0(9);
+      dpEmit(0x48, 0x89, 0xc7); dpCall(3); dpEq(0, 91);
+      dpEmit(0x48, 0x89, 0xdf, 0xbe, 39456 & 0xff, (39456 >> 8) & 0xff, 0, 0, 0xba, 8, 0, 0, 0); dpCall(26); dpGt0(1);
+      dpEmit(0x49, 0x89, 0xc4);
+      dpCall(30); dpGt0(2); dpEmit(0x49, 0x89, 0xc5);
+      dpEmit(0x4c, 0x89, 0xef, 0xbe, 1, 0, 0, 0, 0x4c, 0x89, 0xe2, 0xb9, 1, 0, 0, 0, 0x41, 0xb8, 333 & 0xff, (333 >> 8) & 0xff, 0, 0); dpCall(31); dpEq(0, 3);
+      dpEmit(0x48, 0x89, 0xdf, 0xbe, 39456 & 0xff, (39456 >> 8) & 0xff, 0, 0); dpCall(28); dpGt0(4); dpEmit(0x49, 0x89, 0xc6);
+      dpEmit(0x41, 0xbf, 0, 0, 0, 0);
+      const dpLoopStart = dpBytes.length;
+      dpLea("rdi", 0); dpEmit(0xbe, 2, 0, 0, 0); dpCall(15); dpGt0(10);
+      dpEmit(0x48, 0x89, 0x83, 0x00, 0x02, 0x00, 0x00);
+      const dpDrainStart = dpBytes.length;
+      dpEmit(0x48, 0x8b, 0xbb, 0x00, 0x02, 0x00, 0x00, 0x48, 0x8d, 0xb3, 0x00, 0x01, 0x00, 0x00, 0xba, 64, 0, 0, 0); dpCall(16);
+      dpEmit(0x48, 0x85, 0xc0, 0x7f, (dpDrainStart - (dpBytes.length + 5)) & 0xff);
+      dpEq(0, 11);
+      dpEmit(0x48, 0x8b, 0xbb, 0x00, 0x02, 0x00, 0x00, 0x48, 0x8d, 0xb3, 0x00, 0x01, 0x00, 0x00, 0xba, 8, 0, 0, 0); dpCall(1); dpEq(-9, 12);
+      dpEmit(0x48, 0x8b, 0xbb, 0x00, 0x02, 0x00, 0x00); dpCall(3); dpEq(0, 13);
+      dpEmit(0x41, 0xff, 0xc7, 0x41, 0x83, 0xff, 10);
+      const dpRelLoop = (dpLoopStart - (dpBytes.length + 6)) | 0;
+      dpEmit(0x0f, 0x8c, dpRelLoop & 0xff, (dpRelLoop >> 8) & 0xff, (dpRelLoop >> 16) & 0xff, (dpRelLoop >> 24) & 0xff);
+      dpEmit(0x4c, 0x89, 0xef, 0x48, 0x8d, 0x73, 0x40, 0xba, 8, 0, 0, 0, 0xb9, 0xd0, 0x07, 0, 0); dpCall(32); dpGt0(20);
+      dpEmit(0x8b, 0x43, 0x40); dpEq(333, 21);
+      dpEmit(0x4c, 0x89, 0xf7); dpCall(3); dpEq(0, 22);
+      dpEmit(0x4c, 0x89, 0xe7); dpCall(3); dpEq(0, 23);
+      dpEmit(0x4c, 0x89, 0xef); dpCall(3); dpEq(0, 24);
+      dpEmit(0xbf, 1, 0, 0, 0); dpLea("rsi", 4); dpEmit(0xba, 6, 0, 0, 0); dpCall(2);
+      dpEmit(0x31, 0xff); dpCall(0);
+      dpEmit(0x48, 0x83, 0xc4, 0x08, 0x41, 0x5f, 0x41, 0x5e, 0x41, 0x5d, 0x41, 0x5c, 0x5b, 0xc3);
+      const dpRes = runWin32PortableNative({
+        coreBytes: dpBytes,
+        rodataBytes: Buffer.from("d2/aDP_OK\n", "utf8"),
+        allowedHostSlots: [
+          "host_exit", "host_read", "host_write", "host_close",
+          "host_open", "host_mkdir", "host_dir_open", "host_dir_read",
+          "host_tcp_listen", "host_tcp_connect", "host_poll_create", "host_poll_ctl", "host_poll_wait",
+        ],
+        helperPath: helper,
+      });
+      assert.equal(dpRes.ok, true, dpRes.error);
+      assert.equal(dpRes.outcome, "exited");
+      assert.equal(dpRes.exit, 0);
+      assert.equal(dpRes.stdout, "DP_OK\n");
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

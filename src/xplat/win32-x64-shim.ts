@@ -603,7 +603,7 @@ e8 8f 11 00 00                 ; 183c: call +0x118f                    -> 0x29d0
 e8 1c 18 00 00                 ; 184f: call +0x181c                    -> 0x3070 (call_close_handle)
 eb 2f                          ; 1854: jmp +47                         -> 0x1885 (.ret)
 ; .chk_sock (0x1856):
-41 83 fa 04                    ; 1856: cmp r10d, 4
+41 83 fa 06                    ; 1856: cmp r10d, 6                     ; socket (kind=6, distinct from dir_eof=4)
 75 07                          ; 185a: jne +7                          -> 0x1863 (.chk_poll)
 e8 9f 19 00 00                 ; 185c: call +0x199f                    -> 0x3200 (wsa_closesocket)
 eb 22                          ; 1861: jmp +34                         -> 0x1885 (.ret)
@@ -1974,7 +1974,7 @@ c1 e1 0a                       ; 2bab: shl ecx, 10
 41 80 bc 08 58 02 00 00 00     ; 2bae: cmp byte [r8 + rcx + 600], 0
 74 0f                          ; 2bb7: je +15                          -> 0x2bc8 (.found)
 ff c0                          ; 2bb9: inc eax
-83 f8 08                       ; 2bbb: cmp eax, 8
+83 f8 04                       ; 2bbb: cmp eax, 4                      ; 4 concurrent dir slots at 0x2A000..0x2AFFF
 72 e9                          ; 2bbe: jb -23                          -> 0x2ba9 (.scan)
 48 c7 c0 e8 ff ff ff c3        ; 2bc0: mov rax, -24; ret               ; -EMFILE
 ; .found (0x2bc8):
@@ -2225,7 +2225,7 @@ c3                             ; 2e30: ret
     unwind: "leaf",
     kind: "self_verified",
     hex: `
-83 e7 07                       ; 2e50: and edi, 7
+83 e7 03                       ; 2e50: and edi, 3
 c1 e7 0a                       ; 2e53: shl edi, 10
 4c 8d 05 a3 71 02 00           ; 2e56: lea r8, [rip + 0x271a3]         -> 0x2A000 (dirFindData)
 41 c6 84 38 58 02 00 00 00     ; 2e5d: mov byte [r8 + rdi + 600], 0
@@ -2733,7 +2733,7 @@ c3                             ; 3276: ret
 48 83 ec 20                    ; 3288: sub rsp, 0x20
 85 d2                          ; 328c: test edx, edx
 74 20                          ; 328e: jz +32                          -> 0x32b0 (.empty)
-48 8d 0d 69 7d 02 00           ; 3290: lea rcx, [rip + 0x27d69]        -> 0x2B000 (wsaPollFds)
+48 8d 0d 69 85 02 00           ; 3290: lea rcx, [rip + 0x28569]        -> 0x2B800 (wsaPollFds)
 ff 15 5b 8f 01 00              ; 3297: call [rip + 0x18f5b]            -> WS2_32[13] WSAPoll (0x1C1F8)
 48 63 c0                       ; 329d: movsxd rax, eax
 48 85 c0                       ; 32a0: test rax, rax
@@ -3105,7 +3105,7 @@ c3                             ; 357e: ret
 48 83 e4 f0                    ; 35a4: and rsp, -16
 48 83 ec 20                    ; 35a8: sub rsp, 0x20
 48 89 7d f8                    ; 35ac: mov [rbp - 8], rdi              ; sock
-be 04 00 00 00                 ; 35b0: mov esi, 4                      ; kind = 4 (socket)
+be 06 00 00 00                 ; 35b0: mov esi, 6                      ; kind = 6 (socket, distinct from dir_eof=4)
 31 d2                          ; 35b5: xor edx, edx
 e8 a4 f3 ff ff                 ; 35b7: call -0xc5c                     -> 0x2960 (handle_alloc)
 48 85 c0                       ; 35bc: test rax, rax
@@ -3211,15 +3211,15 @@ b8 01 00 00 00                 ; 36ee: mov eax, 1
 c3                             ; 3700: ret
 ; .use (0x3701):
 c7 04 81 01 00 00 00           ; 3701: mov dword [rcx + rax*4], 1
-48 8d 15 f1 68 02 00           ; 3708: lea rdx, [rip + 0x268f1]        -> 0x2A000 (pollSets)
+48 8d 15 f1 78 02 00           ; 3708: lea rdx, [rip + 0x278f1]        -> 0x2B000 (pollSets, disjoint from dirFindData)
 89 c1                          ; 370f: mov ecx, eax
-c1 e1 0b                       ; 3711: shl ecx, 11                     ; * 2048
+c1 e1 0a                       ; 3711: shl ecx, 10                     ; * 1024 (64 entries x 16 B)
 48 01 ca                       ; 3714: add rdx, rcx
 31 c9                          ; 3717: xor ecx, ecx
 ; .zloop (0x3719):
 c7 44 0a 0c 00 00 00 00        ; 3719: mov dword [rdx + rcx + 12], 0   ; active = 0
 48 83 c1 10                    ; 3721: add rcx, 16
-48 81 f9 00 08 00 00           ; 3725: cmp rcx, 2048
+48 81 f9 00 04 00 00           ; 3725: cmp rcx, 1024
 72 eb                          ; 372c: jb -21                          -> 0x3719 (.zloop)
 c3                             ; 372e: ret
 `,
@@ -3254,8 +3254,8 @@ c3                             ; 3745: ret
     unwind: "leaf",
     kind: "self_verified",
     hex: `
-4c 8d 0d a9 68 02 00           ; 3750: lea r9, [rip + 0x268a9]         -> 0x2A000 (pollSets)
-c1 e7 0b                       ; 3757: shl edi, 11                     ; pollIdx * 2048
+4c 8d 0d a9 78 02 00           ; 3750: lea r9, [rip + 0x278a9]         -> 0x2B000 (pollSets)
+c1 e7 0a                       ; 3757: shl edi, 10                     ; pollIdx * 1024
 49 01 f9                       ; 375a: add r9, rdi                     ; r9 = &pollSets[pollIdx][0]
 48 c7 c0 ff ff ff ff           ; 375d: mov rax, -1                     ; free_off = -1
 49 c7 c2 ff ff ff ff           ; 3764: mov r10, -1                     ; found_off = -1
@@ -3274,7 +3274,7 @@ eb 0a                          ; 377f: jmp +10                         -> 0x378b
 90                             ; 378a: nop
 ; .next (0x378b):
 49 83 c3 10                    ; 378b: add r11, 16
-49 81 fb 00 08 00 00           ; 378f: cmp r11, 2048
+49 81 fb 00 04 00 00           ; 378f: cmp r11, 1024
 72 d6                          ; 3796: jb -42                          -> 0x376e (.scan)
 ; Dispatch on op (esi): 1=ADD, 2=DEL, 3=MOD
 83 fe 01                       ; 3798: cmp esi, 1
@@ -3330,11 +3330,11 @@ c3                             ; 3819: ret
     unwind: "leaf",
     kind: "self_verified",
     hex: `
-4c 8d 0d d9 67 02 00           ; 3820: lea r9, [rip + 0x267d9]         -> 0x2A000 (pollSets)
-c1 e7 0b                       ; 3827: shl edi, 11
+4c 8d 0d d9 77 02 00           ; 3820: lea r9, [rip + 0x277d9]         -> 0x2B000 (pollSets)
+c1 e7 0a                       ; 3827: shl edi, 10
 49 01 f9                       ; 382a: add r9, rdi                     ; r9 = &pollSets[pollIdx][0]
-4c 8d 15 cc 77 02 00           ; 382d: lea r10, [rip + 0x277cc]        -> 0x2B000 (wsaPollFds)
-4c 8d 1d c5 7f 02 00           ; 3834: lea r11, [rip + 0x27fc5]        -> 0x2B800 (wsaPollTags)
+4c 8d 15 cc 7f 02 00           ; 382d: lea r10, [rip + 0x27fcc]        -> 0x2B800 (wsaPollFds)
+4c 8d 1d c5 83 02 00           ; 3834: lea r11, [rip + 0x283c5]        -> 0x2BC00 (wsaPollTags)
 48 8d 35 be 27 02 00           ; 383b: lea rsi, [rip + 0x227be]        -> 0x26000 (handleTable)
 31 c0                          ; 3842: xor eax, eax                    ; nfds = 0
 31 c9                          ; 3844: xor ecx, ecx                    ; off = 0
@@ -3351,7 +3351,7 @@ c1 e7 04                       ; 3862: shl edi, 4
 c1 ea 10                       ; 3865: shr edx, 16                     ; gen
 66 39 54 3e 08                 ; 3868: cmp word [rsi + rdi + 8], dx
 75 50                          ; 386d: jne +80                         -> 0x38bf (.next)
-80 7c 3e 0a 04                 ; 386f: cmp byte [rsi + rdi + 10], 4    ; kind == 4 (socket)?
+80 7c 3e 0a 06                 ; 386f: cmp byte [rsi + rdi + 10], 6    ; kind == 6 (socket)?
 75 49                          ; 3874: jne +73                         -> 0x38bf (.next)
 ; Valid socket: write WSAPOLLFD at [r10 + rax*16] and tag at [r11 + rax*4]
 48 8b 14 3e                    ; 3876: mov rdx, [rsi + rdi]            ; SOCKET
@@ -3374,7 +3374,7 @@ f6 c2 04                       ; 3899: test dl, 4                      ; HOST_PO
 90 90 90                       ; 38bc: nop pad
 ; .next (0x38bf):
 48 83 c1 10                    ; 38bf: add rcx, 16
-48 81 f9 00 08 00 00           ; 38c3: cmp rcx, 2048
+48 81 f9 00 04 00 00           ; 38c3: cmp rcx, 1024
 0f 82 76 ff ff ff              ; 38ca: jb -0x8a                        -> 0x3846 (.loop)
 c3                             ; 38d0: ret
 `,
@@ -3391,8 +3391,8 @@ c3                             ; 38d0: ret
     unwind: "leaf",
     kind: "self_verified",
     hex: `
-4c 8d 15 19 77 02 00           ; 38e0: lea r10, [rip + 0x27719]        -> 0x2B000 (wsaPollFds)
-4c 8d 1d 12 7f 02 00           ; 38e7: lea r11, [rip + 0x27f12]        -> 0x2B800 (wsaPollTags)
+4c 8d 15 19 7f 02 00           ; 38e0: lea r10, [rip + 0x27f19]        -> 0x2B800 (wsaPollFds)
+4c 8d 1d 12 83 02 00           ; 38e7: lea r11, [rip + 0x28312]        -> 0x2BC00 (wsaPollTags)
 31 c0                          ; 38ee: xor eax, eax                    ; outCount = 0
 31 c9                          ; 38f0: xor ecx, ecx                    ; i = 0
 ; .loop (0x38f2):
@@ -3554,10 +3554,10 @@ c1 e8 10                       ; 3a8b: shr eax, 16
 45 0f b6 58 0b                 ; 3ab1: movzx r11d, byte [r8 + 11]
 49 8b 08                       ; 3ab6: mov rcx, [r8]
 c3                             ; 3ab9: ret
-; .maybe_sock_rw (0x3aba): allow kind==4 in modes 0 and 1 ONLY
+; .maybe_sock_rw (0x3aba): allow kind==6 in modes 0 and 1 ONLY
 41 83 fa 02                    ; 3aba: cmp r10d, 2
 73 9f                          ; 3abe: jae -97                         -> 0x3a5f (.bad)
-83 f8 04                       ; 3ac0: cmp eax, 4
+83 f8 06                       ; 3ac0: cmp eax, 6
 75 9a                          ; 3ac3: jne -102                        -> 0x3a5f (.bad)
 41 bb 80 00 00 00              ; 3ac5: mov r11d, 0x80                  ; bit7 = is_socket
 49 8b 08                       ; 3acb: mov rcx, [r8]
@@ -3571,8 +3571,8 @@ c3                             ; 3ace: ret
 49 8b 08                       ; 3add: mov rcx, [r8]
 c3                             ; 3ae0: ret
 90 90 90 90 90 90              ; 3ae1: nop pad
-; .sock_only (0x3ae7): kind == 4
-83 f8 04                       ; 3ae7: cmp eax, 4
+; .sock_only (0x3ae7): kind == 6
+83 f8 06                       ; 3ae7: cmp eax, 6
 75 13                          ; 3aea: jne +19                         -> 0x3aff (.bad2)
 49 8b 08                       ; 3aec: mov rcx, [r8]
 c3                             ; 3aef: ret
