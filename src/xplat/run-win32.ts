@@ -61,7 +61,7 @@ export type RunWin32PortableOptions = {
   readonly rodataBytes?: readonly number[] | Uint8Array;
   readonly allowedHostSlots: readonly string[];
   readonly args?: readonly string[];
-  readonly stdin?: string;
+  readonly stdin?: string | Uint8Array;
   readonly timeoutMs?: number;
   readonly memoryMb?: number;
   readonly maxOutputBytes?: number;
@@ -339,19 +339,27 @@ export function runWin32PortableNative(opts: RunWin32PortableOptions): Win32Gues
     }
 
     const maxBuffer = Math.max(4 * 1024 * 1024, maxOutput * 12 + 65536);
+    const stdinLatin1 =
+      opts.stdin === undefined
+        ? ""
+        : typeof opts.stdin === "string"
+          ? Buffer.from(opts.stdin, "utf8").toString("latin1")
+          : Buffer.from(opts.stdin).toString("latin1");
     const res = spawnSync(helper, args, {
-      encoding: "utf8",
-      input: opts.stdin ?? "",
+      encoding: "latin1",
+      input: stdinLatin1,
       timeout: (opts.timeoutMs ?? 5000) + 5000,
       maxBuffer,
     });
-    if (res.error !== undefined || typeof res.stdout !== "string") {
+    const stdoutText = typeof res.stdout === "string" ? Buffer.from(res.stdout, "latin1").toString("utf8") : "";
+    const stderrText = typeof res.stderr === "string" ? Buffer.from(res.stderr, "latin1").toString("utf8") : "";
+    if (res.error !== undefined || stdoutText.length === 0) {
       return {
         ok: false,
         outcome: "exec_error",
         exit: -1,
         stdout: "",
-        stderr: typeof res.stderr === "string" ? res.stderr : "",
+        stderr: stderrText,
         stdoutTruncated: false,
         stderrTruncated: false,
         error:
@@ -361,7 +369,7 @@ export function runWin32PortableNative(opts: RunWin32PortableOptions): Win32Gues
       };
     }
 
-    const parsed = parseWin32GuestExecJson(res.stdout);
+    const parsed = parseWin32GuestExecJson(stdoutText);
     const receipt: PortableReceipt = {
       ...packed.receipt,
       launcher_policy: "win32-job-acg",
@@ -487,19 +495,27 @@ export function runWin32Arm64PortableNative(opts: RunWin32PortableOptions): Win3
     }
 
     const maxBuffer = Math.max(4 * 1024 * 1024, maxOutput * 12 + 65536);
+    const stdinLatin1 =
+      opts.stdin === undefined
+        ? ""
+        : typeof opts.stdin === "string"
+          ? Buffer.from(opts.stdin, "utf8").toString("latin1")
+          : Buffer.from(opts.stdin).toString("latin1");
     const res = spawnSync(helper, args, {
-      encoding: "utf8",
-      input: opts.stdin ?? "",
+      encoding: "latin1",
+      input: stdinLatin1,
       timeout: (opts.timeoutMs ?? 5000) + 5000,
       maxBuffer,
     });
-    if (res.error !== undefined || typeof res.stdout !== "string") {
+    const stdoutText = typeof res.stdout === "string" ? Buffer.from(res.stdout, "latin1").toString("utf8") : "";
+    const stderrText = typeof res.stderr === "string" ? Buffer.from(res.stderr, "latin1").toString("utf8") : "";
+    if (res.error !== undefined || stdoutText.length === 0) {
       return {
         ok: false,
         outcome: "exec_error",
         exit: -1,
         stdout: "",
-        stderr: typeof res.stderr === "string" ? res.stderr : "",
+        stderr: stderrText,
         stdoutTruncated: false,
         stderrTruncated: false,
         error:
@@ -509,7 +525,7 @@ export function runWin32Arm64PortableNative(opts: RunWin32PortableOptions): Win3
       };
     }
 
-    const parsed = parseWin32GuestExecJson(res.stdout);
+    const parsed = parseWin32GuestExecJson(stdoutText);
     const receipt: PortableReceipt = {
       ...packed.receipt,
       launcher_policy: "win32-job-acg",

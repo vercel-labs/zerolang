@@ -106,11 +106,13 @@ test("replayCandidateCrossOs enforces zero OS bytes, identical core/rodata diges
   ];
 
   // Positive x86_64: packs unchanged for linux-x86_64 + win32-x86_64 with identical core_sha256.
+  // Functional cases run on linux/x64 hosts; non-linux-x64 hosts run static pack-only check (PR #953 review r5056514948).
+  const canRunX64Native = process.platform === "linux" && process.arch === "x64";
   const x64 = replayCandidateCrossOs({
     isa: "x86_64",
     coreHex: PORTABLE_CAT_X64.hex,
     allowedHostSlots: PORTABLE_CAT_X64.allowedHostSlots,
-    cases,
+    cases: canRunX64Native ? cases : [],
   });
   assert.equal(x64.ok, true, x64.ok ? "" : x64.message);
   if (x64.ok) {
@@ -118,6 +120,7 @@ test("replayCandidateCrossOs enforces zero OS bytes, identical core/rodata diges
     assert.equal(x64.cross_os_core_identical, true);
     assert.equal(x64.cross_os_rodata_identical, true);
     assert.equal(x64.zero_os_bytes, true);
+    if (canRunX64Native) assert.equal(x64.local_cases_passed, 2);
   }
 
   // Positive aarch64: packs unchanged for darwin-aarch64 + win32-aarch64 + runs cases in virtual host.
@@ -260,4 +263,12 @@ test("scoreFreshAgentGate passes valid L0/L1/M/W control dataset and fails close
   const r12 = scoreFreshAgentGate(missingTask);
   assert.equal(r12.ok, false);
   assert.ok(r12.failures.some((f) => f.code === "fa-insufficient-trials" && f.task_id === "XB-PINGPONG-ARM64"));
+
+  // 13. PR #953 review r5056514944: pooling two models (3 + 2 reps = 5 total) MUST fail closed per-model.
+  const pooledModels = base.map((r) =>
+    r.arm !== "L0" && r.rep >= 4 ? { ...r, model: "openai/gpt-6.3-astra" } : r,
+  );
+  const r13 = scoreFreshAgentGate(pooledModels);
+  assert.equal(r13.ok, false);
+  assert.ok(r13.failures.some((f) => f.code === "fa-insufficient-trials"));
 });

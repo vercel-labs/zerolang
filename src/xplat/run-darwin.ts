@@ -329,7 +329,7 @@ export type RunDarwinPortableOptions = {
   readonly rodataBytes?: readonly number[];
   readonly allowedHostSlots: readonly string[];
   readonly argv?: readonly string[];
-  readonly stdin?: string;
+  readonly stdin?: string | Uint8Array;
   readonly cwd?: string;
   readonly timeoutMs?: number;
   readonly cpuSec?: number;
@@ -593,14 +593,20 @@ export function runDarwinPortableNative(opts: RunDarwinPortableOptions): DarwinR
     }
 
     const maxOut = opts.maxOutputBytes ?? 65536;
+    const stdinLatin1 =
+      opts.stdin === undefined
+        ? ""
+        : typeof opts.stdin === "string"
+          ? Buffer.from(opts.stdin, "utf8").toString("latin1")
+          : Buffer.from(opts.stdin).toString("latin1");
     const res = spawnSync(helper, args, {
-      encoding: "utf8",
-      input: opts.stdin ?? "",
+      encoding: "latin1",
+      input: stdinLatin1,
       timeout: (opts.timeoutMs ?? 5000) + 5000,
       // stdout + stderr can each reach maxOutputBytes and expand up to 6x under \u00XX escapes.
       maxBuffer: Math.max(16 * 1024 * 1024, maxOut * 14 + 65536),
     });
-    const stdoutText = typeof res.stdout === "string" ? res.stdout : "";
+    const stdoutText = typeof res.stdout === "string" ? Buffer.from(res.stdout, "latin1").toString("utf8") : "";
     const stderrText = typeof res.stderr === "string" ? res.stderr : "";
     if (res.error !== undefined || stdoutText.trim().length === 0) {
       const errDetail =
