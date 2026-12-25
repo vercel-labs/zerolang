@@ -28,7 +28,12 @@ import type { DecodedInsn, MemAccess } from "../arch/insn.ts";
 import { toHex } from "./bytes.ts";
 import { arm64NormalizeReg } from "./isa-arm64.ts";
 import { normalizeReg } from "./isa-profile.ts";
-import { isPermanentlyForbiddenSyscall } from "./syscall-catalog.ts";
+import {
+  grantRequiredForTier,
+  isPermanentlyForbiddenSyscall,
+  lookupSyscallCatalog,
+  type OperatorGrantId,
+} from "./syscall-catalog.ts";
 
 function archNormalizeReg(arch: ArchDescriptor, name: string): string {
   return arch.id === "linux-aarch64" ? arm64NormalizeReg(name) : normalizeReg(name);
@@ -1154,7 +1159,6 @@ function analyzeAuthoredSyscalls(
   arch: ArchDescriptor,
   entryVaddr: number | undefined,
   proveConstants: boolean,
-  certifiedIndirectJumpOffsets?: ReadonlySet<number>,
 ): AuthoredSyscallAnalysis {
   const provedBySpan = new Map<string, Map<number, number | null>>();
   const startsBySpan = new Map<string, Set<number>>();
@@ -1210,15 +1214,8 @@ function analyzeAuthoredSyscalls(
          * at run time: a jump, call, or return can land on an audited catalog primitive's or
          * the envelope's syscall instruction with whatever registers the caller set, which is
          * the entry the audit never sanctioned. Trusted bytes are audited for the entry only,
-         * and their own interior is reachable only through themselves, so they keep theirs.
-         * A constant jump table certified post-flow by `verifyStructure` is proved to target
-         * only instruction boundaries strictly within its own span, so it cannot enter any
-         * catalog or envelope syscall site. */
-        const isCertifiedIntraSpanJump =
-          insn.opClass === "jmp_indirect" &&
-          certifiedIndirectJumpOffsets !== undefined &&
-          certifiedIndirectJumpOffsets.has(span.file_offset + insn.offset);
-        if (hasTrustedSpan && isTrustedSpan(span) === false && !isCertifiedIntraSpanJump) {
+         * and their own interior is reachable only through themselves, so they keep theirs. */
+        if (hasTrustedSpan && isTrustedSpan(span) === false) {
           return {
             provedBySpan,
             globalBlockReason:
@@ -1553,6 +1550,125 @@ function analyzeAuthoredSyscalls(
 }
 
 /**
+ * Proves exact constant syscall numbers for every decoded `syscall` / `svc #0` site inside
+ * trusted spans (the pinned startup envelope and audited `catalog/sys/*` primitives) along
+ * intra-span basic blocks. Because external code may enter a trusted span only at offset 0
+ * (enforced by `analyzeAuthoredSyscalls`), every site's reaching `rax` / `x8` value is
+ * determined strictly by intra-span basic-block leaders.
+ */
+function proveTrustedSpanSyscalls(
+  ordered: readonly SyscallSpan[],
+  arch: ArchDescriptor,
+): Map<string, Map<number, number | null>> {
+  const provedTrusted = new Map<string, Map<number, number | null>>();
+  const syscallReg = arch.id === "linux-aarch64" ? "x8" : "rax";
+  for (let s = 0; s < ordered.length; s++) {
+    const span = ordered[s]!;
+    if (allowsRawSyscall(span) === false) continue;
+    const dec = decodeForArch(arch, span.bytes);
+    if (dec.ok === false) continue;
+    const insns = dec.insns;
+    const leaders = new Set<number>();
+    leaders.add(0);
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i] as DecodedInsn;
+      if (insn.branchTarget !== null) {
+        if (insn.branchTarget >= 0 && insn.branchTarget < span.bytes.length) {
+          leaders.add(insn.branchTarget);
+        }
+      }
+      if (
+        (insn.branchKind === "jmp" ||
+          isReturnInsn(insn) ||
+          insn.branchKind === "call" ||
+          insn.opClass === "syscall" ||
+          insn.terminates) &&
+        i + 1 < insns.length
+      ) {
+        leaders.add((insns[i + 1] as DecodedInsn).offset);
+      }
+    }
+    const proved = new Map<number, number | null>();
+    let trackedConst: number | null = null;
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i] as DecodedInsn;
+      if (leaders.has(insn.offset)) {
+        trackedConst = null;
+      }
+      if (insn.opClass === "syscall") {
+        proved.set(insn.offset, trackedConst);
+        trackedConst = null;
+        continue;
+      }
+      trackedConst = nextSyscallConst(arch, syscallReg, insn, trackedConst);
+    }
+    provedTrusted.set(span.span_id, proved);
+  }
+  return provedTrusted;
+}
+
+export type CatalogProvedSite = {
+  readonly offset: number;
+  readonly syscall_number: number;
+  readonly syscall_name: string;
+};
+
+export type CatalogBundleSyscallProof =
+  | { readonly ok: true; readonly sites: CatalogProvedSite[]; readonly summary: ProvedSyscallSummary }
+  | { readonly ok: false; readonly message: string };
+
+/**
+ * Proves exact constant syscall numbers for a single catalog bundle's machine-code bytes
+ * (reusing the same intra-span basic-block constant tracker as `syscallPolicy`).
+ */
+export function proveCatalogBundleSyscalls(
+  bytes: readonly number[],
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): CatalogBundleSyscallProof {
+  const span: SyscallSpan = {
+    span_id: "catalog-bundle",
+    kind: "catalog",
+    file_offset: 0,
+    vaddr: 0,
+    bytes,
+    audited: true,
+    pinned: true,
+    side_effect_class: "syscall:audit",
+  };
+  const map = proveTrustedSpanSyscalls([span], arch).get("catalog-bundle");
+  if (map === undefined) {
+    return { ok: false, message: "failed to decode catalog bundle for " + arch.id };
+  }
+  const sites: CatalogProvedSite[] = [];
+  const syntheticSites: SyscallSite[] = [];
+  for (const [offset, num] of map.entries()) {
+    if (num === null) {
+      return { ok: false, message: "unproved syscall number at offset " + String(offset) };
+    }
+    const name = linuxSyscallNameForNumber(arch, num);
+    if (name === null) {
+      return { ok: false, message: "unknown syscall number " + String(num) + " at offset " + String(offset) };
+    }
+    if (isPermanentlyForbiddenSyscall(name)) {
+      return { ok: false, message: 'permanently forbidden syscall "' + name + '" at offset ' + String(offset) };
+    }
+    sites.push({ offset, syscall_number: num, syscall_name: name });
+    syntheticSites.push({
+      span_id: "catalog-bundle",
+      span_kind: "catalog",
+      file_offset: offset,
+      bytes_hex: "",
+      encoding: arch.id === "linux-aarch64" ? "svc" : "syscall",
+      allowed: true,
+      side_effect_class: "syscall:" + name,
+      syscall_number: num,
+      syscall_name: name,
+    });
+  }
+  return { ok: true, sites, summary: deriveProvedSyscallSummary(syntheticSites) };
+}
+
+/**
  * Applies the syscall policy across the executable spans of one image, in file order.
  * Adjacent spans are scanned as concatenated runs so a two-byte `0f 05` or `0f 34`
  * split across a range boundary cannot escape detection.
@@ -1563,7 +1679,6 @@ export function syscallPolicy(
   arch: ArchDescriptor = DEFAULT_ARCH,
   allowedSyscalls?: readonly string[],
   entryVaddr?: number,
-  certifiedIndirectJumpOffsets?: ReadonlySet<number>,
 ): SyscallPolicyResult {
   const sites: SyscallSite[] = [];
   let refusal: SyscallPolicyRefusal | null = null;
@@ -1600,7 +1715,7 @@ export function syscallPolicy(
    * any authored syscall. The constant-number proof only matters when authored syscalls are
    * allowed. */
   const analysis: AuthoredSyscallAnalysis =
-    analyzeAuthoredSyscalls(ordered, arch, entryVaddr, allowedSet.size > 0, certifiedIndirectJumpOffsets);
+    analyzeAuthoredSyscalls(ordered, arch, entryVaddr, allowedSet.size > 0);
   if (analysis.globalBlockReason !== null) {
     return {
       ok: false,
@@ -1613,6 +1728,7 @@ export function syscallPolicy(
     };
   }
   const syscallRegName = arch.id === "linux-aarch64" ? "x8" : "rax";
+  const provedTrustedBySpan = proveTrustedSpanSyscalls(ordered, arch);
 
   // Partition sorted spans into maximal runs that are contiguous in the file and in
   // memory, and scan each run's concatenated bytes while tracking which span owns each
@@ -1670,6 +1786,38 @@ export function syscallPolicy(
         let provedNum: number | null | undefined = undefined;
         let provedName: string | null | undefined = undefined;
         let denyReason: string | null = null;
+
+        if (allowed === true) {
+          const localOff = fileOffset - firstOwner.file_offset;
+          const trustedMap = provedTrustedBySpan.get(firstOwner.span_id);
+          if (trustedMap !== undefined && trustedMap.has(localOff)) {
+            const num = trustedMap.get(localOff) ?? null;
+            provedNum = num;
+            provedName = num !== null ? linuxSyscallNameForNumber(arch, num) : null;
+            if (provedName !== null && isPermanentlyForbiddenSyscall(provedName)) {
+              allowed = false;
+              denyReason =
+                'audited span ' + describeSpan(firstOwner) + ' at image offset ' + String(fileOffset) +
+                ' issues permanently forbidden syscall "' + provedName + '"';
+            } else if (
+              firstOwner.kind === "catalog" &&
+              firstOwner.pinned === true &&
+              (num === null || provedName === null)
+            ) {
+              allowed = false;
+              denyReason =
+                "pinned catalog span " + describeSpan(firstOwner) + " at image offset " + String(fileOffset) +
+                " has unproved syscall number (must be a statically proved constant in " + syscallRegName + ")";
+            }
+          } else if (firstOwner.kind === "catalog" && firstOwner.pinned === true) {
+            provedNum = null;
+            provedName = null;
+            allowed = false;
+            denyReason =
+              "pinned catalog span " + describeSpan(firstOwner) + " at image offset " + String(fileOffset) +
+              " has svc bytes that do not start a decoded svc instruction";
+          }
+        }
 
         if (
           allowed === false &&
@@ -1773,6 +1921,38 @@ export function syscallPolicy(
         let provedNum: number | null | undefined = undefined;
         let provedName: string | null | undefined = undefined;
         let denyReason: string | null = null;
+
+        if (allowed === true) {
+          const localOff = fileOffset - firstOwner.file_offset;
+          const trustedMap = provedTrustedBySpan.get(firstOwner.span_id);
+          if (trustedMap !== undefined && trustedMap.has(localOff)) {
+            const num = trustedMap.get(localOff) ?? null;
+            provedNum = num;
+            provedName = num !== null ? linuxSyscallNameForNumber(arch, num) : null;
+            if (provedName !== null && isPermanentlyForbiddenSyscall(provedName)) {
+              allowed = false;
+              denyReason =
+                'audited span ' + describeSpan(firstOwner) + ' at image offset ' + String(fileOffset) +
+                ' issues permanently forbidden syscall "' + provedName + '"';
+            } else if (
+              firstOwner.kind === "catalog" &&
+              firstOwner.pinned === true &&
+              (num === null || provedName === null)
+            ) {
+              allowed = false;
+              denyReason =
+                "pinned catalog span " + describeSpan(firstOwner) + " at image offset " + String(fileOffset) +
+                " has unproved syscall number (must be a statically proved constant in " + syscallRegName + ")";
+            }
+          } else if (firstOwner.kind === "catalog" && firstOwner.pinned === true) {
+            provedNum = null;
+            provedName = null;
+            allowed = false;
+            denyReason =
+              "pinned catalog span " + describeSpan(firstOwner) + " at image offset " + String(fileOffset) +
+              " has raw syscall bytes that do not start a decoded syscall instruction";
+          }
+        }
 
         if (
           allowed === false &&
@@ -1975,6 +2155,88 @@ export function deriveAllowedSyscalls(sites: readonly SyscallSite[]): string[] {
     }
   }
   return out;
+}
+
+export type SyscallMemoryProofKind = SyscallMemoryEffect["kind"];
+
+/**
+ * Additive exact-proved syscall summary emitted alongside the frozen legacy `derived_syscalls`
+ * array. Derived strictly from statically proved constant syscall numbers across all allowed
+ * sites (authored, pinned `catalog/sys/*`, and pinned startup envelope), never from coarse
+ * `side_effect_class` expansion.
+ */
+export type ProvedSyscallSummary = {
+  /** Sorted, deduplicated canonical Linux syscall names statically proved in the image. */
+  readonly proved_syscalls: string[];
+  /** Sorted, deduplicated operator grants required to run `proved_syscalls` on Linux (`core-ext`, `fs-ro`, `fs-rw`, `ipc`, `threads`, `net`). */
+  readonly required_grants: OperatorGrantId[];
+  /** Per-syscall static memory-effect classification for every name in `proved_syscalls`. */
+  readonly memory_proof: Record<string, SyscallMemoryProofKind>;
+  /** Sorted proved syscalls whose tier is unavailable on the Linux runner (`guest-exec`). */
+  readonly unavailable_syscalls: string[];
+};
+
+/**
+ * Computes exact `proved_syscalls`, `required_grants`, `memory_proof`, and `unavailable_syscalls`
+ * from verified `SyscallSite` records without widening coarse `side_effect_class` aliases.
+ */
+export function deriveProvedSyscallSummary(sites: readonly SyscallSite[]): ProvedSyscallSummary {
+  const proved: string[] = [];
+  const pushProved = (name: string): void => {
+    if (name.length > 0 && proved.indexOf(name) < 0) proved.push(name);
+  };
+  let hasEnvelopeSite = false;
+  let hasProvedEnvelopeSite = false;
+  for (let i = 0; i < sites.length; i++) {
+    const site = sites[i]!;
+    if (!site.allowed) continue;
+    if (site.span_kind === "envelope") {
+      hasEnvelopeSite = true;
+      if (typeof site.syscall_name === "string" && site.syscall_name.length > 0) {
+        hasProvedEnvelopeSite = true;
+        pushProved(site.syscall_name);
+      }
+      continue;
+    }
+    if (typeof site.syscall_name === "string" && site.syscall_name.length > 0) {
+      pushProved(site.syscall_name);
+    }
+  }
+  if (hasEnvelopeSite && !hasProvedEnvelopeSite) {
+    for (let j = 0; j < ENVELOPE_PROVED_SYSCALLS.length; j++) {
+      pushProved(ENVELOPE_PROVED_SYSCALLS[j] as string);
+    }
+  }
+  proved.sort();
+
+  const requiredGrants: OperatorGrantId[] = [];
+  const unavailable: string[] = [];
+  const memoryProof: Record<string, SyscallMemoryProofKind> = {};
+  for (let i = 0; i < proved.length; i++) {
+    const name = proved[i] as string;
+    const rec = lookupSyscallCatalog(name);
+    if (rec !== null) {
+      const grant = grantRequiredForTier(rec.tier);
+      if (grant !== null && requiredGrants.indexOf(grant) < 0) {
+        requiredGrants.push(grant);
+      }
+      if (rec.guestExec !== "supported" && unavailable.indexOf(name) < 0) {
+        unavailable.push(name);
+      }
+    } else if (unavailable.indexOf(name) < 0) {
+      unavailable.push(name);
+    }
+    memoryProof[name] = classifySyscallMemoryEffect(name).kind;
+  }
+  requiredGrants.sort();
+  unavailable.sort();
+
+  return {
+    proved_syscalls: proved,
+    required_grants: requiredGrants,
+    memory_proof: memoryProof,
+    unavailable_syscalls: unavailable,
+  };
 }
 
 export type SyscallOffsetRange = {

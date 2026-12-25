@@ -13,8 +13,7 @@
  *      and the failure code is overridable.
  *   5. Optional read-only source lint (`lintSource`) when `--source <hex>` is supplied.
  */
-import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
-import { decodeForArch } from "../arch/dispatch.ts";
+import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import {
   auditProject,
   coveringExceptionForFailure,
@@ -61,35 +60,19 @@ import { parseHexWithMap } from "./source-map.ts";
 import {
   allowedSyscallOffsetsByRange,
   deriveAllowedSyscalls,
+  deriveProvedSyscallSummary,
   type AllowedRangeSyscalls,
+  type ProvedSyscallSummary,
+  type SyscallMemoryProofKind,
   type SyscallOffsetRange,
 } from "./syscalls.ts";
+import type { OperatorGrantId } from "./syscall-catalog.ts";
 import { isWasm64Target, isWasmTarget, isWasmThreadsTarget, validateWasmTargetAndAbi } from "../wasm/targets.ts";
 import {
   type WasmLeafVerifyResult,
   type WasmMemorySubRegion,
   verifyWasmModuleLeaf,
 } from "../wasm/verify-leaf.ts";
-
-/**
- * True when a range contains instructions whose verification depends on external read-only
- * segment contents or final virtual addresses (constant jump tables, AArch64 `adr`/`ldr_lit`,
- * or RIP-relative loads/LEAs). Such ranges cannot reuse a range-local code-only cache entry.
- */
-function rangeDependsOnExternalRoData(arch: ArchDescriptor, bytes: readonly number[]): boolean {
-  const decoded = decodeForArch(arch, bytes);
-  if (decoded.ok === false) return true;
-  for (let i = 0; i < decoded.insns.length; i++) {
-    const insn = decoded.insns[i]!;
-    if (insn.opClass === "jmp_indirect" || insn.opClass === "adr" || insn.opClass === "ldr_lit") {
-      return true;
-    }
-    for (let j = 0; j < insn.memAccess.length; j++) {
-      if (insn.memAccess[j]!.ripRelative) return true;
-    }
-  }
-  return false;
-}
 
 export type ProjectVerifyOptions = {
   projectDir: string;
@@ -138,6 +121,9 @@ export type ProjectVerifyReport = {
   abi: string;
   elf: ElfVerifyResult | null;
   derived_syscalls: string[];
+  proved_syscalls?: string[];
+  required_grants?: OperatorGrantId[];
+  memory_proof?: Record<string, SyscallMemoryProofKind>;
   ranges: RangeVerifySummary[];
   cached_ranges: number;
   verified_ranges: number;
@@ -383,6 +369,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
 
   let elfResult: ElfVerifyResult | null = null;
   let derivedSyscalls: string[] = [];
+  let provedSummary: ProvedSyscallSummary | null = null;
   if (!isWasmTarget(project.file.target) && hasElfMagic(project.app)) {
     const authored: AuthoredRange[] = [];
     for (let i = 0; i < project.file.ranges.length; i++) {
@@ -438,6 +425,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     });
     if (elfResult.ok) {
       derivedSyscalls = deriveAllowedSyscalls(elfResult.syscalls);
+      provedSummary = deriveProvedSyscallSummary(elfResult.syscalls);
     }
   }
 
@@ -739,8 +727,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         cachedRec.capacity === range.capacity &&
         cachedRec.used_length === range.used_length &&
         sameEdges(cachedRec.allowed_edges, range.allowed_edges) &&
-        digestBytes(bytes) === cachedRec.digest &&
-        !rangeDependsOnExternalRoData(arch, bytes);
+        digestBytes(bytes) === cachedRec.digest;
 
       if (canUseCache) {
         cachedCount += 1;
@@ -847,7 +834,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         instructionOffset: 0,
       });
     } else {
-      const linted = lintSource(parsed.map, null, arch, { suppressVerifierDupes: true });
+      const linted = lintSource(parsed.map, null, arch);
       if (linted.ok === false) {
         lintSummary.ok = false;
         lintSummary.problems.push({
@@ -904,8 +891,16 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       lint: lintSummary,
     };
   }
+  const withProvedFields = (report: ProjectVerifyReport): ProjectVerifyReport => {
+    if (provedSummary !== null) {
+      report.proved_syscalls = provedSummary.proved_syscalls;
+      report.required_grants = provedSummary.required_grants;
+      report.memory_proof = provedSummary.memory_proof;
+    }
+    return report;
+  };
   if (audit.ok === false) {
-    return {
+    return withProvedFields({
       ok: false,
       code: audit.code,
       message: audit.message,
@@ -919,7 +914,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       verified_ranges: verifiedCount,
       audit,
       lint: lintSummary,
-    };
+    });
   }
   let firstFailed: RangeVerifySummary | null = null;
   for (let i = 0; i < rangeSummaries.length; i++) {
@@ -935,7 +930,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     }
   }
   if (firstFailed !== null) {
-    return {
+    return withProvedFields({
       ok: false,
       code: firstFailed.code,
       message: "range " + firstFailed.range_id + ": " + firstFailed.message,
@@ -949,11 +944,11 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       verified_ranges: verifiedCount,
       audit,
       lint: lintSummary,
-    };
+    });
   }
   if (lintSummary.ok === false) {
     const first = lintSummary.problems[0];
-    return {
+    return withProvedFields({
       ok: false,
       code: first === undefined ? "lint-failed" : first.code,
       message: first === undefined ? "source lint failed" : first.message,
@@ -967,10 +962,10 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       verified_ranges: verifiedCount,
       audit,
       lint: lintSummary,
-    };
+    });
   }
 
-  return {
+  return withProvedFields({
     ok: true,
     code: "verified",
     message:
@@ -986,5 +981,5 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     verified_ranges: verifiedCount,
     audit,
     lint: lintSummary,
-  };
+  });
 }

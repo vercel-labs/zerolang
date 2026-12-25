@@ -76,13 +76,22 @@ There is no parallel source tree, no per-module hex directory, and no build step
   outside a trusted span must land on that span's first byte, because any later entry runs its
   audited path with registers the audit did not describe. Any unproved,
   partial-register, branch-bypassed, return-hijackable, clobbered, hidden-immediate, or
-  undeclared site fails closed with `elf-syscall`. Allowed authored sites report
-  `syscall_number` and `syscall_name` and feed `deriveAllowedSyscalls`. Independently of
-  `allowed_syscalls`, while the image holds a span whose bytes are trusted (the envelope, an
-  audited catalog syscall primitive, or a catalog placement whose bytes match the bundle it
-  names), a span whose bytes the project wrote may contain no indirect jump or indirect call,
-  and no return it cannot vouch for: an unresolved target is chosen at run time and could be a
-  trusted `syscall` instruction. A return is accepted in such a span only when the span is
+  undeclared site fails closed with `elf-syscall`. Allowed authored, pinned `catalog/sys/*`, and
+  startup-envelope sites report exact statically proved `syscall_number` and `syscall_name`
+  fields (pinned `catalog/sys/*` sites without a proved constant or resolving to a permanently
+  forbidden syscall fail closed with `elf-syscall`). Whole-project verification (`zero verify
+  --project`) and project fuzzing (`zero fuzz --project`) keep the legacy `derived_syscalls`
+  array frozen while emitting additive `proved_syscalls` (exact sorted proved syscall names
+  without coarse `side_effect_class` expansion), `required_grants` (required operator grants
+  from the canonical Linux syscall catalog), and `memory_proof` (per-syscall static memory-effect
+  classification). `zero fuzz --project` resolves its default and `tests/fuzz.json` seccomp
+  allowlist through `resolveExecutionPolicy` against `proved_syscalls` and the `fuzz` ceiling,
+  and refuses permanently forbidden syscalls even when supplied via `--allow-syscalls`.
+  Independently of `allowed_syscalls`, while the image holds a span whose bytes are trusted (the
+  envelope, an audited catalog syscall primitive, or a catalog placement whose bytes match the
+  bundle it names), a span whose bytes the project wrote may contain no indirect jump or indirect
+  call, and no return it cannot vouch for: an unresolved target is chosen at run time and could be
+  a trusted `syscall` instruction. A return is accepted in such a span only when the span is
   entered solely via direct `call`/`bl` at offset 0, or is the entry the loader starts with its
   own stack, and its body is held to the rule above: no `syscall`, no call, no memory write, no
   stack-pointer or `x30` write, and only a plain `ret`. The body rule cannot be relaxed to
