@@ -8,7 +8,9 @@
  * bundle's contract is trusted: the contract comes from the catalog entry the digest names.
  */
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { parseHexInput } from "../verify/parse-hex.ts";
 
@@ -49,7 +51,31 @@ export type CatalogBundle = {
  * directory. A checkout's catalog sits beside `src`, three levels above this module. */
 const MODULE_URL: string = import.meta.url;
 
-const MAX_CATALOG_WALK_UP = 16;
+/**
+ * The repository root that holds the module at `url`, three directories down.
+ * `fileURLToPath` decodes `%20` and normalizes Windows drive prefixes.
+ */
+export function catalogModuleRoot(url: string): string {
+  return dirname(dirname(dirname(fileURLToPath(url))));
+}
+
+function catalogBuildRoot(url: string): string | null {
+  try {
+    return catalogModuleRoot(url);
+  } catch {
+    /* A cross-built binary embeds the build host's URL, which another OS cannot turn into
+     * a path. Treat that candidate as absent rather than fatal. */
+    return null;
+  }
+}
+
+function realDirOf(execPath: string): string | null {
+  try {
+    return dirname(realpathSync(execPath));
+  } catch {
+    return null;
+  }
+}
 
 function isExistingDir(dir: string): boolean {
   try {
@@ -63,9 +89,13 @@ function isExistingDir(dir: string): boolean {
  * Returns true when `dir` looks like a zerolang catalog root: either it contains
  * `exceptions.json`, or it contains at least one `<domain>/<name>@<ver>/manifest.json` bundle.
  */
-function isCatalogRootDir(dir: string): boolean {
+export function isCatalogRootDir(dir: string): boolean {
   if (!isExistingDir(dir)) return false;
-  if (existsSync(join(dir, "exceptions.json"))) return true;
+  try {
+    if (lstatSync(join(dir, "exceptions.json")).isFile()) return true;
+  } catch {
+    /* fall through to bundle check */
+  }
   let domains: string[];
   try {
     domains = readdirSync(dir);
@@ -73,8 +103,14 @@ function isCatalogRootDir(dir: string): boolean {
     return false;
   }
   for (let i = 0; i < domains.length; i++) {
-    const domPath = join(dir, domains[i] as string);
-    if (!isExistingDir(domPath)) continue;
+    const dom = domains[i] as string;
+    if (dom.startsWith(".")) continue;
+    const domPath = join(dir, dom);
+    try {
+      if (!lstatSync(domPath).isDirectory()) continue;
+    } catch {
+      continue;
+    }
     let entries: string[];
     try {
       entries = readdirSync(domPath);
@@ -83,8 +119,14 @@ function isCatalogRootDir(dir: string): boolean {
     }
     for (let j = 0; j < entries.length; j++) {
       const name = entries[j] as string;
-      if (name.indexOf("@") > 0 && existsSync(join(domPath, name, "manifest.json"))) {
-        return true;
+      if (name.indexOf("@") > 0) {
+        try {
+          if (lstatSync(join(domPath, name, "manifest.json")).isFile()) {
+            return true;
+          }
+        } catch {
+          continue;
+        }
       }
     }
   }
@@ -92,70 +134,93 @@ function isCatalogRootDir(dir: string): boolean {
 }
 
 export type ResolveCatalogRootOptions = {
-  readonly cwd?: string;
   readonly execPath?: string;
   readonly moduleUrl?: string;
   readonly envDir?: string | null;
 };
 
 /**
- * Locates the routine catalog root directory when `--catalog-dir` is not explicitly given:
- *   1. `ZERO_CATALOG_DIR` environment variable (when set and an existing directory)
- *   2. Source-checkout path derived from `import.meta.url`
- *   3. Nearest ancestor of `process.cwd()` containing a valid `catalog/` root (up to 16 levels)
- *   4. Sibling/share locations relative to `process.execPath` (`<binDir>/catalog`,
- *      `<binDir>/../catalog`, `<binDir>/../share/zerolang/catalog`)
- *   5. Fallback to the module-relative `catalog/` path so missing-catalog behavior stays deterministic.
+ * Anchored catalog root candidates, nearest first (never searches `process.cwd()`, because
+ * a project under evaluation is untrusted input):
+ *   1. `ZERO_CATALOG_DIR` environment variable (replaces the list and fails closed if empty)
+ *   2. Executable-anchored locations (`<binDir>/catalog`, `<binDir>/../catalog`,
+ *      `<binDir>/../share/zerolang/catalog`), plus realpath equivalents when invoked via symlink
+ *   3. Source-checkout path derived from `import.meta.url`
+ *   4. Default install prefix (`~/.zerolang/catalog`)
+ */
+export function catalogDirCandidates(opts?: ResolveCatalogRootOptions): string[] {
+  const envDir =
+    opts !== undefined && opts.envDir !== undefined
+      ? opts.envDir
+      : (process.env["ZERO_CATALOG_DIR"] ?? null);
+  if (envDir !== null && envDir.trim().length > 0) {
+    return [resolve(envDir.trim())];
+  }
+
+  const candidates: string[] = [];
+  const execPath = opts !== undefined && opts.execPath !== undefined ? opts.execPath : process.execPath;
+  if (execPath.length > 0) {
+    const binDir = dirname(execPath);
+    const parentDir = dirname(binDir);
+    candidates.push(join(binDir, "catalog"));
+    candidates.push(join(parentDir, "catalog"));
+    candidates.push(join(parentDir, "share", "zerolang", "catalog"));
+    const realBin = realDirOf(execPath);
+    if (realBin !== null && realBin !== binDir) {
+      const realParent = dirname(realBin);
+      candidates.push(join(realBin, "catalog"));
+      candidates.push(join(realParent, "catalog"));
+      candidates.push(join(realParent, "share", "zerolang", "catalog"));
+    }
+  }
+
+  const modUrl = opts !== undefined && opts.moduleUrl !== undefined ? opts.moduleUrl : MODULE_URL;
+  const root = catalogBuildRoot(modUrl);
+  if (root !== null) {
+    candidates.push(join(root, "catalog"));
+  }
+
+  candidates.push(join(homedir(), ".zerolang", "catalog"));
+
+  const unique: string[] = [];
+  for (let i = 0; i < candidates.length; i++) {
+    const p = resolve(candidates[i] as string);
+    if (unique.indexOf(p) < 0) unique.push(p);
+  }
+  return unique;
+}
+
+/**
+ * Locates the routine catalog root directory when `--catalog-dir` is not explicitly given.
+ * Honors `ZERO_CATALOG_DIR` exclusively (fail-closed) when set; otherwise picks the first
+ * anchored candidate holding catalog bundles without ever consulting `process.cwd()`.
  */
 export function resolveCatalogRoot(opts?: ResolveCatalogRootOptions): string {
   const envDir =
     opts !== undefined && opts.envDir !== undefined
       ? opts.envDir
       : (process.env["ZERO_CATALOG_DIR"] ?? null);
-  if (envDir !== null && envDir.trim().length > 0 && isExistingDir(envDir.trim())) {
-    return envDir.trim();
+  if (envDir !== null && envDir.trim().length > 0) {
+    return resolve(envDir.trim());
   }
 
-  const modUrl = opts !== undefined && opts.moduleUrl !== undefined ? opts.moduleUrl : MODULE_URL;
-  const modPath: string = modUrl.startsWith("file://") ? modUrl.slice("file://".length) : modUrl;
-  const baked = join(dirname(dirname(dirname(modPath))), "catalog");
-  if (isCatalogRootDir(baked)) {
-    return baked;
-  }
-
-  const startCwd = opts !== undefined && opts.cwd !== undefined ? opts.cwd : process.cwd();
-  let cur = startCwd;
-  for (let depth = 0; depth < MAX_CATALOG_WALK_UP; depth++) {
-    const candidate = join(cur, "catalog");
+  const candidates = catalogDirCandidates(opts);
+  for (let i = 0; i < candidates.length; i++) {
+    const candidate = candidates[i] as string;
     if (isCatalogRootDir(candidate)) {
       return candidate;
     }
-    const parent = dirname(cur);
-    if (parent === cur) break;
-    cur = parent;
   }
 
-  const execPath = opts !== undefined && opts.execPath !== undefined ? opts.execPath : process.execPath;
-  if (execPath.length > 0) {
-    const binDir = dirname(execPath);
-    const parentDir = dirname(binDir);
-    const execCandidates: readonly string[] = [
-      join(binDir, "catalog"),
-      join(parentDir, "catalog"),
-      join(parentDir, "share", "zerolang", "catalog"),
-    ];
-    for (let i = 0; i < execCandidates.length; i++) {
-      const candidate = execCandidates[i] as string;
-      if (isCatalogRootDir(candidate)) {
-        return candidate;
-      }
-    }
+  const modUrl = opts !== undefined && opts.moduleUrl !== undefined ? opts.moduleUrl : MODULE_URL;
+  const root = catalogBuildRoot(modUrl);
+  if (root !== null) {
+    return resolve(join(root, "catalog"));
   }
-
-  return baked;
+  return candidates[0] as string;
 }
 
-/** The catalog root for this process (`ZERO_CATALOG_DIR`, checkout root, ancestor `catalog/`, or beside the binary). */
+/** The catalog root for this process (`ZERO_CATALOG_DIR`, beside binary, checkout root, or `~/.zerolang/catalog`). */
 export function catalogRoot(): string {
   return resolveCatalogRoot();
 }
@@ -228,6 +293,7 @@ export type AuditedSyscallEntry = {
 };
 
 let cachedAuditedPrimitives: Map<string, AuditedSyscallEntry> | null = null;
+let cachedAuditedPrimitivesRoot: string | null = null;
 
 function collectBundleDirs(root: string, out: string[]): void {
   if (existsSync(join(root, "manifest.json"))) {
@@ -258,12 +324,13 @@ function collectBundleDirs(root: string, out: string[]): void {
  * syscall exceptions are tied strictly to verified catalog digests.
  */
 export function auditedSyscallPrimitives(): Map<string, AuditedSyscallEntry> {
-  if (cachedAuditedPrimitives !== null) {
+  const root = catalogRoot();
+  if (cachedAuditedPrimitives !== null && cachedAuditedPrimitivesRoot === root) {
     return cachedAuditedPrimitives;
   }
   const map = new Map<string, AuditedSyscallEntry>();
   const dirs: string[] = [];
-  collectBundleDirs(catalogRoot(), dirs);
+  collectBundleDirs(root, dirs);
   for (const dir of dirs) {
     let contractText: string;
     try {
@@ -295,6 +362,7 @@ export function auditedSyscallPrimitives(): Map<string, AuditedSyscallEntry> {
     });
   }
   cachedAuditedPrimitives = map;
+  cachedAuditedPrimitivesRoot = root;
   return map;
 }
 

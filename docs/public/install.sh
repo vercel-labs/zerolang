@@ -8,10 +8,11 @@
 # ZEROLANG_REF      build from source at this git ref instead of downloading a release
 # ZEROLANG_PREFIX   install directory (default: $HOME/.zerolang)
 #
-# The command lands in $ZEROLANG_PREFIX/bin as `zero`. On Linux the static `guest-exec`
-# helper from the same release is installed next to it, because the commands that run a
-# leaf need it. A release install needs curl plus sha256sum or shasum. Building from
-# source needs git, Node.js 24 or newer, pnpm, clang, and lld.
+# The command lands in $ZEROLANG_PREFIX/bin as `zero`, and the verified routine catalog
+# lands in $ZEROLANG_PREFIX/catalog. On Linux the static `guest-exec` helper from the same
+# release is installed next to `zero`, because the commands that run a leaf need it. A
+# release install needs curl, tar, plus sha256sum or shasum. Building from source needs
+# git, Node.js 24 or newer, pnpm, clang, and lld.
 set -eu
 
 repo="${ZEROLANG_REPO:-vercel-labs/zerolang}"
@@ -95,6 +96,12 @@ build_from_source() {
 
   mkdir -p "$bin"
   install -m 755 "$built" "$bin/zero" || fail "could not write $bin/zero"
+  if [ -d catalog ]; then
+    rm -rf "$prefix/catalog.new"
+    cp -R catalog "$prefix/catalog.new" || fail "could not copy catalog into $prefix"
+    rm -rf "$prefix/catalog"
+    mv "$prefix/catalog.new" "$prefix/catalog" || fail "could not install $prefix/catalog"
+  fi
   finish zero
 }
 
@@ -153,7 +160,7 @@ fetch() {
 }
 
 verify() { # directory, name, checksums
-  expected="$(grep -E "[[:space:]]$2\$" "$3" | awk '{print $1}' | head -n 1)"
+  expected="$(awk -v name="$2" '$2 == name { print $1; exit }' "$3")"
   if [ -z "$expected" ]; then
     fail "CHECKSUMS.txt has no entry for $2"
   fi
@@ -196,6 +203,31 @@ install_release() {
       verify "$tmp" "$helper" "$tmp/CHECKSUMS.txt"
       install -m 755 "$tmp/$helper" "$bin/guest-exec" || fail "could not write $bin/guest-exec"
     fi
+  fi
+
+  # Install the verified routine catalog into $prefix/catalog when the release ships
+  # catalog.tar.gz. Reject path traversal or symlinks before moving it into place.
+  if awk '$2 == "catalog.tar.gz" { found = 1 } END { exit !found }' "$tmp/CHECKSUMS.txt"; then
+    need_cmd tar
+    fetch "$baseurl/catalog.tar.gz" "$tmp/catalog.tar.gz"
+    verify "$tmp" "catalog.tar.gz" "$tmp/CHECKSUMS.txt"
+    if tar -tzf "$tmp/catalog.tar.gz" | grep -Eq '(^/|^\.\./|/\.\./|/\.\.$)'; then
+      fail 'catalog.tar.gz contains an unsafe path'
+    fi
+    mkdir -p "$tmp/catalog-stage"
+    if ! tar -xzf "$tmp/catalog.tar.gz" -C "$tmp/catalog-stage"; then
+      fail 'could not extract catalog.tar.gz'
+    fi
+    if [ ! -d "$tmp/catalog-stage/catalog" ]; then
+      fail 'catalog.tar.gz did not contain a top-level catalog/ directory'
+    fi
+    if [ -n "$(find "$tmp/catalog-stage/catalog" -type l 2>/dev/null)" ]; then
+      fail 'catalog.tar.gz must not contain symlinks'
+    fi
+    rm -rf "$prefix/catalog.new"
+    mv "$tmp/catalog-stage/catalog" "$prefix/catalog.new" || fail "could not stage $prefix/catalog"
+    rm -rf "$prefix/catalog"
+    mv "$prefix/catalog.new" "$prefix/catalog" || fail "could not install $prefix/catalog"
   fi
 
   finish zero

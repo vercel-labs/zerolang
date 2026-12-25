@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { resolveCatalogRoot } from "../src/catalog/place.ts";
 
@@ -23,59 +23,53 @@ function runCli(
   return { status: res.status ?? 1, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
 }
 
-test("resolveCatalogRoot discovers catalog from checkout root, nested cwd, ZERO_CATALOG_DIR, and beside binary even when baked moduleUrl is absent", () => {
+test("resolveCatalogRoot discovers catalog via ZERO_CATALOG_DIR and executable-anchored dirs without trusting cwd", () => {
   const fakeModuleUrl = "file:///nonexistent-ci-runner/work/zerolang/src/catalog/place.ts";
 
-  // 1. From checkout root -> finds ROOT/catalog
-  assert.equal(
-    resolveCatalogRoot({ moduleUrl: fakeModuleUrl, cwd: ROOT, execPath: "/nonexistent/bin/zero", envDir: null }),
-    join(ROOT, "catalog"),
-  );
-
-  // 2. From nested subdirectory inside checkout -> walks up and finds ROOT/catalog
-  assert.equal(
-    resolveCatalogRoot({
-      moduleUrl: fakeModuleUrl,
-      cwd: join(ROOT, "src", "catalog"),
-      execPath: "/nonexistent/bin/zero",
-      envDir: null,
-    }),
-    join(ROOT, "catalog"),
-  );
-
-  // 3. ZERO_CATALOG_DIR env override takes precedence
   const envDir = mkdtempSync(join(tmpdir(), "zerolang-cat-env-"));
   const emptyDir = mkdtempSync(join(tmpdir(), "zerolang-cat-empty-"));
   const binRoot = mkdtempSync(join(tmpdir(), "zerolang-cat-bin-"));
   try {
+    // 1. ZERO_CATALOG_DIR env override takes precedence (fail-closed even if empty)
     assert.equal(
-      resolveCatalogRoot({ moduleUrl: fakeModuleUrl, cwd: emptyDir, execPath: "/nonexistent/bin/zero", envDir }),
-      envDir,
+      resolveCatalogRoot({ moduleUrl: fakeModuleUrl, execPath: "/nonexistent/bin/zero", envDir }),
+      resolve(envDir),
     );
 
-    // 4. Beside execPath (`<prefix>/bin/zero` with `<prefix>/share/zerolang/catalog`)
+    // 2. Beside execPath (`<prefix>/bin/zero` with `<prefix>/share/zerolang/catalog`)
     const shareCat = join(binRoot, "share", "zerolang", "catalog");
     mkdirSync(shareCat, { recursive: true });
     writeFileSync(join(shareCat, "exceptions.json"), "{}", "utf8");
     assert.equal(
       resolveCatalogRoot({
         moduleUrl: fakeModuleUrl,
-        cwd: emptyDir,
         execPath: join(binRoot, "bin", "zero"),
         envDir: null,
       }),
-      shareCat,
+      resolve(shareCat),
     );
 
-    // 5. Negative control: an unrelated empty `./catalog` dir is NOT mistaken for a zerolang catalog root
+    // 3. `<prefix>/catalog` beside `<prefix>/bin/zero` takes precedence over `share/zerolang/catalog`
+    const prefixCat = join(binRoot, "catalog");
+    mkdirSync(join(prefixCat, "core", "find_byte@0.0.0"), { recursive: true });
+    writeFileSync(join(prefixCat, "core", "find_byte@0.0.0", "manifest.json"), "{}", "utf8");
+    assert.equal(
+      resolveCatalogRoot({
+        moduleUrl: fakeModuleUrl,
+        execPath: join(binRoot, "bin", "zero"),
+        envDir: null,
+      }),
+      resolve(prefixCat),
+    );
+
+    // 4. Negative control: an unrelated empty `./catalog` dir is NOT mistaken for a zerolang catalog root
     mkdirSync(join(emptyDir, "catalog"), { recursive: true });
     const fallback = resolveCatalogRoot({
       moduleUrl: fakeModuleUrl,
-      cwd: emptyDir,
-      execPath: "/nonexistent/bin/zero",
+      execPath: join(emptyDir, "zero"),
       envDir: null,
     });
-    assert.notEqual(fallback, join(emptyDir, "catalog"));
+    assert.notEqual(fallback, resolve(join(emptyDir, "catalog")));
   } finally {
     rmSync(envDir, { recursive: true, force: true });
     rmSync(emptyDir, { recursive: true, force: true });

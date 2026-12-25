@@ -180,6 +180,23 @@ jobs:
               exit 1
               ;;
           esac
+          # Smoke packaged install layout outside the checkout: bin/zero + ../catalog
+          pkg="$RUNNER_TEMP/smoke-pkg-$ASSET"
+          rm -rf "$pkg"
+          mkdir -p "$pkg/bin" "$pkg/work"
+          cp "$bin" "$pkg/bin/zero"
+          chmod 755 "$pkg/bin/zero"
+          cp -R catalog "$pkg/catalog"
+          cat_out="$(cd "$pkg/work" && "$pkg/bin/zero" catalog search --q find_byte --json)"
+          printf '%s\n' "$cat_out"
+          case "$cat_out" in
+            *'"ok": true'*'"core/find_byte"'*) ;;
+            *)
+              echo "::error::packaged ${bin} catalog search did not find core/find_byte"
+              exit 1
+              ;;
+          esac
+          rm -rf "$pkg"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -241,6 +258,39 @@ jobs:
         with:
           name: guest-exec-linux-x64
           path: dist/guest-exec-linux-x64
+          retention-days: ${{ inputs.retention_days }}
+          if-no-files-found: error
+
+  catalog:
+    name: Package catalog tarball
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Build deterministic catalog.tar.gz
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "$(find catalog -type l)" ]; then
+            echo "::error::catalog/ contains symlinks"
+            exit 1
+          fi
+          mkdir -p dist
+          tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
+            -czf dist/catalog.tar.gz catalog
+          test -s dist/catalog.tar.gz
+          tar -tzf dist/catalog.tar.gz | grep -qx 'catalog/core/find_byte@0.0.0/manifest.json'
+          ls -lh dist/catalog.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalog-tarball
+          path: dist/catalog.tar.gz
           retention-days: ${{ inputs.retention_days }}
           if-no-files-found: error
 

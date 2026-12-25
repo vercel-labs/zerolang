@@ -1207,7 +1207,7 @@ function printCatalogHelp(sub: string): number {
     lines.push("  --profile <id>         filter by ISA profile");
     lines.push("  --domain <domain>      filter by catalog domain");
     lines.push("  --limit <1..20>        maximum matches to return (default 5)");
-    lines.push("  --catalog-dir <dir>    path to catalog root (defaults to ZERO_CATALOG_DIR, ./catalog, ancestor catalog/, or beside binary)");
+    lines.push("  --catalog-dir <dir>    path to catalog root (defaults to ZERO_CATALOG_DIR, beside binary, checkout catalog/, or ~/.zerolang/catalog)");
     lines.push("  --compact | --no-compact | --json");
   } else if (sub === "show") {
     lines.push("Usage: zero catalog show --id <domain/name[@version]> [options]");
@@ -1215,7 +1215,7 @@ function printCatalogHelp(sub: string): number {
     lines.push("  --target <id>          disambiguate multi-target bundles");
     lines.push("  --hex                  include verbatim sealed hex source");
     lines.push("  --out <file>           write sealed hex source to a file");
-    lines.push("  --catalog-dir <dir>    path to catalog root (defaults to ZERO_CATALOG_DIR, ./catalog, ancestor catalog/, or beside binary)");
+    lines.push("  --catalog-dir <dir>    path to catalog root (defaults to ZERO_CATALOG_DIR, beside binary, checkout catalog/, or ~/.zerolang/catalog)");
     lines.push("  --compact | --no-compact | --json");
   } else if (sub === "validate") {
     lines.push("Usage: zero catalog validate (--dir <bundle-dir> | --contract <contract.json>) [--json]");
@@ -1229,7 +1229,7 @@ function printCatalogHelp(sub: string): number {
     lines.push("  validate (--dir <bundle-dir> | --contract <contract.json>)");
     lines.push("  verify   (--dir <bundle-dir> | --contract <contract.json> --hex <hex>)");
     lines.push("");
-    lines.push("Catalog discovery order (when --catalog-dir is omitted): ZERO_CATALOG_DIR, checkout catalog/, ancestor ./catalog, or beside binary.");
+    lines.push("Catalog discovery order (when --catalog-dir is omitted): ZERO_CATALOG_DIR, beside binary, checkout catalog/, or ~/.zerolang/catalog.");
   }
   process.stdout.write(lines.join("\n") + "\n");
   return EXIT_OK;
