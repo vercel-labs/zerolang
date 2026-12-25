@@ -1,0 +1,208 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const ROOT = join(import.meta.dirname, "..");
+const CLI = join(ROOT, "src", "cli.ts");
+
+function runCli(args: readonly string[]): { status: number; stdout: string; stderr: string } {
+  const res = spawnSync(process.execPath, [CLI, ...args], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
+  return { status: res.status ?? 1, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
+}
+
+function u16le(n: number): number[] {
+  return [n & 0xff, (n >>> 8) & 0xff];
+}
+
+function u32le(n: number): number[] {
+  return [n & 0xff, (n >>> 8) & 0xff, (n >>> 16) & 0xff, (n >>> 24) & 0xff];
+}
+
+function u64le(lo: number, hi: number = 0): number[] {
+  return [...u32le(lo), ...u32le(hi)];
+}
+
+function buildStandaloneElf64(opts: {
+  machine: number;
+  code: number[];
+  entryOffsetInCode?: number;
+  codeFlags?: number;
+  flatExecutableHeader?: boolean;
+}): number[] {
+  const vaddrBase = 0x400000;
+  if (opts.flatExecutableHeader === true) {
+    const headerSize = 64 + 56 * 2;
+    const totalSize = headerSize + opts.code.length;
+    const entryOff = headerSize + (opts.entryOffsetInCode ?? 0);
+    return [
+      0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0, 0, 0, 0, 0, 0, 0, 0,
+      ...u16le(2), ...u16le(opts.machine), ...u32le(1),
+      ...u64le(vaddrBase + entryOff), ...u64le(64), ...u64le(0), ...u32le(0),
+      ...u16le(64), ...u16le(56), ...u16le(2), ...u16le(0), ...u16le(0), ...u16le(0),
+      // Single flat PF_R|PF_X segment covering EHDR (violates executable coverage!)
+      ...u32le(1), ...u32le(opts.codeFlags ?? 5), ...u64le(0), ...u64le(vaddrBase), ...u64le(vaddrBase),
+      ...u64le(totalSize), ...u64le(totalSize), ...u64le(0x1000),
+      ...u32le(0x6474e551), ...u32le(6), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(16),
+      ...opts.code,
+    ];
+  }
+
+  // Proper standalone ELF64: PT_LOAD 0 (PF_R header at 0x0), PT_LOAD 1 (PF_R|PF_X code at 0x1000), PT_GNU_STACK (NX).
+  const codeOff = 0x1000;
+  const codeVaddr = vaddrBase + codeOff;
+  const entryOff = codeOff + (opts.entryOffsetInCode ?? 0);
+  const headerBytes = 64 + 56 * 3;
+  const ehdr: number[] = [
+    0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0, 0, 0, 0, 0, 0, 0, 0,
+    ...u16le(2),                    // ET_EXEC
+    ...u16le(opts.machine),         // 62 = x86_64, 183 = AArch64
+    ...u32le(1),                    // EV_CURRENT
+    ...u64le(vaddrBase + entryOff), // e_entry
+    ...u64le(64),                   // e_phoff
+    ...u64le(0),                    // e_shoff
+    ...u32le(0),                    // e_flags
+    ...u16le(64),                   // e_ehsize
+    ...u16le(56),                   // e_phentsize
+    ...u16le(3),                    // e_phnum = 3 (RO header + RX code + PT_GNU_STACK)
+    ...u16le(0),
+    ...u16le(0),
+    ...u16le(0),
+  ];
+  const ptRo: number[] = [
+    ...u32le(1),           // PT_LOAD
+    ...u32le(4),           // PF_R (non-executable ELF header!)
+    ...u64le(0),           // p_offset
+    ...u64le(vaddrBase),   // p_vaddr
+    ...u64le(vaddrBase),   // p_paddr
+    ...u64le(headerBytes), // p_filesz
+    ...u64le(headerBytes), // p_memsz
+    ...u64le(0x1000),      // p_align
+  ];
+  const ptCode: number[] = [
+    ...u32le(1),                      // PT_LOAD
+    ...u32le(opts.codeFlags ?? 5),    // PF_R | PF_X
+    ...u64le(codeOff),                // p_offset
+    ...u64le(codeVaddr),              // p_vaddr
+    ...u64le(codeVaddr),              // p_paddr
+    ...u64le(opts.code.length),       // p_filesz
+    ...u64le(opts.code.length),       // p_memsz
+    ...u64le(0x1000),                 // p_align
+  ];
+  const ptGnuStack: number[] = [
+    ...u32le(0x6474e551),  // PT_GNU_STACK
+    ...u32le(6),           // PF_R | PF_W (NX stack)
+    ...u64le(0),
+    ...u64le(0),
+    ...u64le(0),
+    ...u64le(0),
+    ...u64le(0),
+    ...u64le(16),
+  ];
+  const pad = new Array<number>(codeOff - headerBytes).fill(0);
+  return [...ehdr, ...ptRo, ...ptCode, ...ptGnuStack, ...pad, ...opts.code];
+}
+
+function bytesToHexFile(bytes: number[]): string {
+  const lines: string[] = [];
+  for (let off = 0; off < bytes.length; off += 16) {
+    const chunk = bytes.slice(off, Math.min(off + 16, bytes.length));
+    lines.push(`${off.toString(16).padStart(4, "0")}: ${chunk.map((b) => b.toString(16).padStart(2, "0")).join(" ")}`);
+  }
+  return lines.join("\n") + "\n";
+}
+
+test("verify-elf verifies standalone x86-64 and AArch64 whole-image ELFs and .hex files without --project", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-verify-elf-standalone-"));
+  try {
+    // x86-64: `_start` (`mov eax, 231; xor edi, edi; syscall` -> exit_group(0))
+    const x64Code = [
+      0xb8, 0xe7, 0x00, 0x00, 0x00,       // mov eax, 231 (exit_group)
+      0x31, 0xff,                         // xor edi, edi
+      0x0f, 0x05,                         // syscall
+    ];
+    const x64Bytes = buildStandaloneElf64({ machine: 62, code: x64Code });
+    const x64ElfPath = join(dir, "x64.elf");
+    const x64HexPath = join(dir, "x64.hex");
+    writeFileSync(x64ElfPath, Buffer.from(x64Bytes));
+    writeFileSync(x64HexPath, bytesToHexFile(x64Bytes), "utf8");
+
+    // Binary `--elf` with explicit `--allow-syscalls exit_group` passes
+    const resBin = runCli(["verify-elf", "--elf", x64ElfPath, "--allow-syscalls", "exit_group"]);
+    assert.equal(resBin.status, 0, resBin.stdout + resBin.stderr);
+    assert.equal((JSON.parse(resBin.stdout) as { ok: boolean }).ok, true);
+
+    // Whole-image `.hex` `--file` with `--allow-syscalls elf-static` passes
+    const resHex = runCli(["verify-elf", "--file", x64HexPath, "--allow-syscalls", "elf-static"]);
+    assert.equal(resHex.status, 0, resHex.stdout + resHex.stderr);
+    assert.equal((JSON.parse(resHex.stdout) as { ok: boolean }).ok, true);
+
+    // AArch64: `mov x8, #94 (exit_group); mov x0, #0; svc #0` (auto-detects EM_AARCH64!)
+    const armCode = [
+      0xc8, 0x0b, 0x80, 0xd2, // mov x8, #94
+      0x00, 0x00, 0x80, 0xd2, // mov x0, #0
+      0x01, 0x00, 0x00, 0xd4, // svc #0
+    ];
+    const armBytes = buildStandaloneElf64({ machine: 183, code: armCode });
+    const armHexPath = join(dir, "arm64.hex");
+    writeFileSync(armHexPath, bytesToHexFile(armBytes), "utf8");
+
+    const resArm = runCli(["verify-elf", "--file", armHexPath, "--allow-syscalls", "exit_group"]);
+    assert.equal(resArm.status, 0, resArm.stdout + resArm.stderr);
+    assert.equal((JSON.parse(resArm.stdout) as { ok: boolean }).ok, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("standalone verify-elf fails closed on undeclared syscalls, forbidden syscalls, W^X, target mismatch, and bad CLI flags", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-verify-elf-neg-"));
+  try {
+    const x64Code = [0xb8, 0xe7, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05];
+    const x64Elf = join(dir, "x64.elf");
+    const wxElf = join(dir, "wx.elf");
+    const flatExecHdrElf = join(dir, "flat-exec-hdr.elf");
+    writeFileSync(x64Elf, Buffer.from(buildStandaloneElf64({ machine: 62, code: x64Code })));
+    writeFileSync(wxElf, Buffer.from(buildStandaloneElf64({ machine: 62, code: x64Code, codeFlags: 7 }))); // PF_R|PF_W|PF_X!
+    writeFileSync(flatExecHdrElf, Buffer.from(buildStandaloneElf64({ machine: 62, code: x64Code, flatExecutableHeader: true })));
+
+    // 1. Omitting --allow-syscalls on a binary that issues syscall -> refused (exit 1)
+    const noSys = runCli(["verify-elf", "--elf", x64Elf]);
+    assert.equal(noSys.status, 1, noSys.stdout + noSys.stderr);
+    assert.equal((JSON.parse(noSys.stdout) as { ok: boolean }).ok, false);
+
+    // 2. Permanently forbidden syscall -> usage refusal (exit 2)
+    const forb = runCli(["verify-elf", "--elf", x64Elf, "--allow-syscalls", "execve"]);
+    assert.equal(forb.status, 2);
+
+    // 3. Unknown syscall -> usage refusal (exit 2)
+    const unk = runCli(["verify-elf", "--elf", x64Elf, "--allow-syscalls", "not_a_real_syscall"]);
+    assert.equal(unk.status, 2);
+
+    // 4. W^X segment -> refused (exit 1)
+    const wx = runCli(["verify-elf", "--elf", wxElf, "--allow-syscalls", "exit_group"]);
+    assert.equal(wx.status, 1, wx.stdout + wx.stderr);
+    assert.equal((JSON.parse(wx.stdout) as { ok: boolean }).ok, false);
+
+    // 4b. Executable ELF header (flat PF_R|PF_X starting at offset 0) -> refused with elf-coverage (exit 1)
+    const flatRes = runCli(["verify-elf", "--elf", flatExecHdrElf, "--allow-syscalls", "exit_group"]);
+    assert.equal(flatRes.status, 1, flatRes.stdout + flatRes.stderr);
+    assert.equal((JSON.parse(flatRes.stdout) as { code: string }).code, "elf-coverage");
+
+    // 5. Target mismatch (--target linux-aarch64 on x86-64 ELF) -> refused (exit 1)
+    const mm = runCli(["verify-elf", "--elf", x64Elf, "--target", "linux-aarch64", "--allow-syscalls", "exit_group"]);
+    assert.equal(mm.status, 1);
+
+    // 6. Both --elf and --file or neither -> exit 2
+    assert.equal(runCli(["verify-elf"]).status, 2);
+    assert.equal(runCli(["verify-elf", "--elf", x64Elf, "--file", x64Elf]).status, 2);
+    assert.equal(runCli(["verify-elf", "--elf", x64Elf, "--layout", "envelope"]).status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -12,7 +12,7 @@
  */
 import { readFileSync } from "node:fs";
 
-import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
+import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
 import {
   envelopeEntryPlacementProblem,
@@ -31,6 +31,12 @@ import {
   type ElfLayout,
   type ElfVerifyResult,
 } from "./elf.ts";
+import {
+  RUN_ELF_DEFAULT_CEILING_ARM64,
+  RUN_ELF_DEFAULT_CEILING_X64,
+  isPermanentlyForbiddenSyscall,
+  lookupSyscallCatalog,
+} from "./syscall-catalog.ts";
 
 /**
  * The verdict on one image and one project. `ok` carries the verifier's report. `refused`
@@ -244,4 +250,215 @@ export function verifyElfAgainstProject(
     }
   }
   return { status: "ok", report };
+}
+
+export type StandaloneElfVerifyOptions = {
+  target?: string | null;
+  profile?: string | null;
+  allowSyscalls?: string | null;
+  maxBssBytes?: number;
+  cet?: ElfCetPolicy;
+  btiPac?: ElfCetPolicy;
+  requireGuardGaps?: boolean;
+  indirectTargets?: readonly number[];
+};
+
+function readU16Le(buf: readonly number[], off: number): number {
+  return (buf[off] as number) | ((buf[off + 1] as number) << 8);
+}
+
+function readU32Le(buf: readonly number[], off: number): number {
+  return (
+    ((buf[off] as number) |
+      ((buf[off + 1] as number) << 8) |
+      ((buf[off + 2] as number) << 16) |
+      ((buf[off + 3] as number) << 24)) >>>
+    0
+  );
+}
+
+function readU64LeSafe(buf: readonly number[], off: number): number | null {
+  const lo = readU32Le(buf, off);
+  const hi = readU32Le(buf, off + 4);
+  if (hi > 0x001fffff) return null;
+  return hi * 4294967296 + lo;
+}
+
+/**
+ * Derives disjoint executable `AuthoredRange` entries directly from a standalone ELF64 LE
+ * image's `PT_LOAD` (`PF_X`) segments, skipping any leading ELF header + program-header
+ * table and splitting at `e_entry` when code precedes `_start` so `e_entry` lands at
+ * offset 0 of a declared range.
+ */
+export function deriveStandaloneElfRanges(image: readonly number[]): AuthoredRange[] {
+  if (
+    image.length < 64 ||
+    image[0] !== 0x7f ||
+    image[1] !== 0x45 ||
+    image[2] !== 0x4c ||
+    image[3] !== 0x46 ||
+    image[4] !== 2 ||
+    image[5] !== 1
+  ) {
+    return [];
+  }
+  const entryVa = readU64LeSafe(image, 24);
+  const phOff = readU64LeSafe(image, 32);
+  const phEntSize = readU16Le(image, 54);
+  const phNum = readU16Le(image, 56);
+  if (entryVa === null || phOff === null || phEntSize !== 56 || phNum < 1 || phNum > 64) {
+    return [];
+  }
+  const phEnd = phOff + phEntSize * phNum;
+  if (phEnd > image.length) return [];
+  const headerEnd = phEnd > 64 ? phEnd : 64;
+
+  const ranges: AuthoredRange[] = [];
+  for (let i = 0; i < phNum; i++) {
+    const p = phOff + i * phEntSize;
+    const pType = readU32Le(image, p);
+    const pFlags = readU32Le(image, p + 4);
+    if (pType !== 1 || (pFlags & 1) === 0) continue; // PT_LOAD && PF_X
+    const pOffset = readU64LeSafe(image, p + 8);
+    const pVaddr = readU64LeSafe(image, p + 16);
+    const pFilesz = readU64LeSafe(image, p + 32);
+    if (pOffset === null || pVaddr === null || pFilesz === null || pFilesz === 0) continue;
+    const segEnd = pOffset + pFilesz;
+    if (segEnd > image.length) continue;
+    const segStart = pOffset < headerEnd ? headerEnd : pOffset;
+    if (segStart >= segEnd) continue;
+
+    // Check whether `e_entry` falls inside this executable segment.
+    const entryInSeg = entryVa >= pVaddr && entryVa < pVaddr + pFilesz;
+    const entryFileOff = entryInSeg ? pOffset + (entryVa - pVaddr) : -1;
+    if (entryInSeg && entryFileOff > segStart && entryFileOff < segEnd) {
+      const preLen = entryFileOff - segStart;
+      ranges.push({
+        range_id: "code_pre_" + String(i),
+        file_offset: segStart,
+        capacity: preLen,
+        used_length: preLen,
+        allowed_edges: [],
+      });
+      const entLen = segEnd - entryFileOff;
+      ranges.push({
+        range_id: "entry",
+        file_offset: entryFileOff,
+        capacity: entLen,
+        used_length: entLen,
+        allowed_edges: [],
+      });
+    } else {
+      const len = segEnd - segStart;
+      ranges.push({
+        range_id: entryInSeg ? "entry" : "code_" + String(i),
+        file_offset: segStart,
+        capacity: len,
+        used_length: len,
+        allowed_edges: [],
+      });
+    }
+    if (ranges.length >= MAX_ELF_RANGES) break;
+  }
+  return ranges;
+}
+
+/**
+ * Parses `--allow-syscalls <list|elf-static>` for standalone `verify-elf`, rejecting unknown
+ * or permanently forbidden syscalls fail-closed.
+ */
+export function parseStandaloneAllowSyscalls(
+  spec: string | null | undefined,
+  archId: string,
+): { ok: true; syscalls: string[] } | { ok: false; message: string } {
+  if (spec === null || spec === undefined) {
+    return { ok: true, syscalls: [] };
+  }
+  const trimmed = spec.trim();
+  if (trimmed.length === 0) {
+    return { ok: false, message: "--allow-syscalls requires a comma-separated syscall list or \"elf-static\"" };
+  }
+  if (trimmed === "elf-static") {
+    const base = archId === "linux-aarch64" ? RUN_ELF_DEFAULT_CEILING_ARM64 : RUN_ELF_DEFAULT_CEILING_X64;
+    const out: string[] = [];
+    for (let i = 0; i < base.length; i++) out.push(base[i] as string);
+    return { ok: true, syscalls: out };
+  }
+  const parts = trimmed.split(",");
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    const name = (parts[i] as string).trim();
+    if (name.length === 0) {
+      return { ok: false, message: "empty syscall name in --allow-syscalls" };
+    }
+    if (isPermanentlyForbiddenSyscall(name)) {
+      return { ok: false, message: `syscall "${name}" is permanently forbidden` };
+    }
+    const entry = lookupSyscallCatalog(name);
+    if (entry === null) {
+      return { ok: false, message: `unknown syscall "${name}" in --allow-syscalls` };
+    }
+    const nr = archId === "linux-aarch64" ? entry.arm64Nr : entry.x64Nr;
+    if (nr === null) {
+      return { ok: false, message: `syscall "${name}" does not exist on ${archId}` };
+    }
+    if (out.indexOf(name) < 0) out.push(name);
+  }
+  return { ok: true, syscalls: out };
+}
+
+/**
+ * Verifies a standalone whole-image ELF64 binary (or packed `.hex` image) without requiring a
+ * project directory. Derives executable ranges from `PT_LOAD` (`PF_X`) segments and enforces
+ * the full ELF layout, W^X, hardening, ISA profile, and fail-closed syscall policies.
+ */
+export function verifyStandaloneElf(
+  image: readonly number[],
+  options: StandaloneElfVerifyOptions = {},
+): ElfProjectVerdict {
+  let arch: ArchDescriptor = DEFAULT_ARCH;
+  if (options.target !== undefined && options.target !== null) {
+    const resolved = archById(options.target);
+    if (resolved === null) {
+      return { status: "usage", message: `unknown target "${options.target}" for verify-elf` };
+    }
+    arch = resolved;
+  } else if (image.length >= 20 && image[0] === 0x7f && image[1] === 0x45 && image[2] === 0x4c && image[3] === 0x46) {
+    const machine = readU16Le(image, 18);
+    if (machine === 183) {
+      arch = archById("linux-aarch64") ?? DEFAULT_ARCH;
+    } else if (machine === 62) {
+      arch = archById("linux-x86_64") ?? DEFAULT_ARCH;
+    }
+  }
+
+  let profile = undefined;
+  if (options.profile !== undefined && options.profile !== null) {
+    const resolved = profileForAbi(options.profile, arch);
+    if (resolved === null) {
+      return { status: "usage", message: `unknown profile "${options.profile}" for target ${arch.id}` };
+    }
+    profile = resolved;
+  }
+
+  const parsedSyscalls = parseStandaloneAllowSyscalls(options.allowSyscalls, arch.id);
+  if (parsedSyscalls.ok === false) {
+    return { status: "usage", message: parsedSyscalls.message };
+  }
+
+  const ranges = deriveStandaloneElfRanges(image);
+  const report = verifyElf(image, {
+    ranges,
+    catalog: [],
+    layout: "standalone",
+    arch,
+    profile,
+    maxBssBytes: options.maxBssBytes,
+    requireGuardGaps: options.requireGuardGaps,
+    cet: options.cet,
+    btiPac: options.btiPac,
+    indirectTargets: options.indirectTargets,
+    allowedSyscalls: parsedSyscalls.syscalls,
+  });
+  return report.ok ? { status: "ok", report } : { status: "refused", report };
 }
