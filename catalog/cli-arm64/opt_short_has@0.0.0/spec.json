@@ -1,0 +1,111 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "present"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "and",
+          "args": [
+            {
+              "op": "uge",
+              "a": {
+                "op": "param",
+                "name": "len"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 2
+              }
+            },
+            {
+              "op": "eq",
+              "a": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "arg",
+                "off": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 0
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 45
+              }
+            },
+            {
+              "op": "ne",
+              "a": {
+                "op": "load_u8",
+                "mem": "pre",
+                "ptr": "arg",
+                "off": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u8",
+                "v": 45
+              }
+            },
+            {
+              "op": "exists_u64",
+              "var": "j",
+              "lo": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              },
+              "hi": {
+                "op": "param",
+                "name": "len"
+              },
+              "body": {
+                "op": "eq",
+                "a": {
+                  "op": "load_u8",
+                  "mem": "pre",
+                  "ptr": "arg",
+                  "off": {
+                    "op": "var",
+                    "name": "j"
+                  }
+                },
+                "b": {
+                  "op": "param",
+                  "name": "flag"
+                }
+              }
+            }
+          ]
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      }
+    }
+  ]
+}

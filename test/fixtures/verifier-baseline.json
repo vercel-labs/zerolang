@@ -1,8 +1,8 @@
 {
   "schema": "zerolang-verifier-baseline-v1",
   "summary": {
-    "bundles_total": 160,
-    "bundles_catalog_verify_ok": 156,
+    "bundles_total": 172,
+    "bundles_catalog_verify_ok": 168,
     "bundles_catalog_verify_refused": 4,
     "examples_total": 27
   },
@@ -160,6 +160,136 @@
           "ok": false,
           "code": "illegal-memory-access",
           "offset": 9
+        }
+      }
+    },
+    {
+      "path": "catalog/cli-arm64/env_split_eq@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-leaf-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        }
+      }
+    },
+    {
+      "path": "catalog/cli-arm64/exit_status_from_err@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-leaf-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        }
+      }
+    },
+    {
+      "path": "catalog/cli-arm64/opt_classify@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-leaf-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        }
+      }
+    },
+    {
+      "path": "catalog/cli-arm64/opt_short_has@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-leaf-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        }
+      }
+    },
+    {
+      "path": "catalog/cli-arm64/opt_split_eq@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-leaf-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
         }
       }
     },
@@ -2400,6 +2530,110 @@
       }
     },
     {
+      "path": "catalog/path-arm64/basename_off@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-leaf-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        }
+      }
+    },
+    {
+      "path": "catalog/path-arm64/dirname_len@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-leaf-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        }
+      }
+    },
+    {
+      "path": "catalog/path-arm64/ext_off@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-leaf-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        }
+      }
+    },
+    {
+      "path": "catalog/path-arm64/has_dotdot@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-leaf-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        }
+      }
+    },
+    {
       "path": "catalog/path/basename_off@0.0.0",
       "target": "linux-x86_64",
       "isa_profile": "zerolang-leaf-v1",
@@ -2938,6 +3172,84 @@
         },
         "verify_leaf": {
           "profile": "zerolang-leaf-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        }
+      }
+    },
+    {
+      "path": "catalog/str-arm64/ascii_is_ident@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-leaf-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        }
+      }
+    },
+    {
+      "path": "catalog/str-arm64/ascii_trim_left@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-leaf-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        }
+      }
+    },
+    {
+      "path": "catalog/str-arm64/ascii_trim_right@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-leaf-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
           "status": 0,
           "ok": true,
           "code": "verified",

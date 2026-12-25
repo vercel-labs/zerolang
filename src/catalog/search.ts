@@ -164,7 +164,12 @@ const ROSETTA_ALIASES: ReadonlyMap<string, readonly string[]> = new Map<string, 
   ["fnv1a", ["core/fnv1a_64"]],
   ["crc32", ["core/crc32"]],
   ["adler32", ["core/adler32"]],
-  ["getopt", ["cli/opt_classify", "cli/opt_short_has", "cli/opt_split_eq", "wasm/opt_split_eq"]],
+  ["getopt", ["cli/opt_classify", "cli/opt_short_has", "cli/opt_split_eq", "cli-arm64/opt_classify", "cli-arm64/opt_short_has", "cli-arm64/opt_split_eq", "wasm/opt_split_eq"]],
+  ["getenv", ["cli/env_split_eq", "cli-arm64/env_split_eq"]],
+  ["errno", ["cli/exit_status_from_err", "cli-arm64/exit_status_from_err"]],
+  ["strip", ["str/ascii_trim_left", "str/ascii_trim_right", "str-arm64/ascii_trim_left", "str-arm64/ascii_trim_right"]],
+  ["ident", ["str/ascii_is_ident", "str-arm64/ascii_is_ident"]],
+  ["dotdot", ["path/has_dotdot", "path-arm64/has_dotdot"]],
   ["json", ["json/skip_ws", "json/classify_token", "json/is_literal", "json/string_end", "json/number_end", "wasm/json_skip_ws", "wasm/json_skip_ws64"]],
   ["json_ws", ["json/skip_ws", "wasm/json_skip_ws", "wasm/json_skip_ws64"]],
   ["jsonws", ["json/skip_ws", "wasm/json_skip_ws", "wasm/json_skip_ws64"]],
@@ -179,10 +184,10 @@ const ROSETTA_ALIASES: ReadonlyMap<string, readonly string[]> = new Map<string, 
   ["base64", ["codec/b64_is_valid"]],
   ["csv", ["codec/csv_next_field_len"]],
   ["urlencode", ["codec/url_percent_valid"]],
-  ["basename", ["path/basename_off"]],
-  ["dirname", ["path/dirname_len"]],
-  ["extname", ["path/ext_off"]],
-  ["trim", ["str/ascii_trim_left", "str/ascii_trim_right"]],
+  ["basename", ["path/basename_off", "path-arm64/basename_off"]],
+  ["dirname", ["path/dirname_len", "path-arm64/dirname_len"]],
+  ["extname", ["path/ext_off", "path-arm64/ext_off"]],
+  ["trim", ["str/ascii_trim_left", "str/ascii_trim_right", "str-arm64/ascii_trim_left", "str-arm64/ascii_trim_right"]],
   ["bsearch", ["sort/bsearch_u8"]],
   ["popcount", ["buf/bitset_popcount"]],
   ["memrchr", ["mem/memrchr"]],
@@ -884,25 +889,43 @@ export function showCatalogRoutine(
   const targetFilter = options?.target !== undefined && options?.target !== null && options.target.length > 0 ? options.target : null;
 
   const all = scanCatalogBundles(dir, false);
+  const candidateIds: string[] = [wantId];
+  if (targetFilter !== null) {
+    const slash = wantId.indexOf("/");
+    if (slash > 0) {
+      const dom = wantId.slice(0, slash);
+      const name = wantId.slice(slash + 1);
+      if (targetFilter === "linux-aarch64" && !dom.endsWith("-arm64")) {
+        candidateIds.push(`${dom}-arm64/${name}`);
+      } else if (targetFilter.startsWith("wasm") && !dom.endsWith("-wasm") && dom !== "wasm") {
+        candidateIds.push(`${dom}-wasm/${name}`);
+        candidateIds.push(`wasm/${name}`);
+        candidateIds.push(`wasm/${dom}_${name}`);
+      }
+    }
+  }
   let found: IndexedBundle | null = null;
   let firstInvalid: { code: string; message: string } | null = null;
-  for (let i = 0; i < all.length; i++) {
-    const b = all[i] as IndexedBundle;
-    if (b.id !== wantId) continue;
-    if (wantVersion !== null && b.version !== wantVersion) continue;
-    if (targetFilter !== null && b.target !== targetFilter) continue;
-    const recheck = validateBundleDir(join(dir, b.bundleDir));
-    if (recheck.ok === false) {
-      if (wantVersion !== null) {
-        return { ok: false, code: recheck.code, message: recheck.message };
+  for (let ci = 0; ci < candidateIds.length && found === null; ci++) {
+    const matchId = candidateIds[ci] as string;
+    for (let i = 0; i < all.length; i++) {
+      const b = all[i] as IndexedBundle;
+      if (b.id !== matchId) continue;
+      if (wantVersion !== null && b.version !== wantVersion) continue;
+      if (targetFilter !== null && b.target !== targetFilter) continue;
+      const recheck = validateBundleDir(join(dir, b.bundleDir));
+      if (recheck.ok === false) {
+        if (wantVersion !== null) {
+          return { ok: false, code: recheck.code, message: recheck.message };
+        }
+        if (firstInvalid === null) {
+          firstInvalid = { code: recheck.code, message: recheck.message };
+        }
+        continue;
       }
-      if (firstInvalid === null) {
-        firstInvalid = { code: recheck.code, message: recheck.message };
-      }
-      continue;
+      found = b;
+      break;
     }
-    found = b;
-    break;
   }
 
   if (found === null) {
