@@ -6,7 +6,7 @@
  * This module maps the exact `xplat-112k-v1` layout into `EmuMemory`, intercepts direct
  * `bl` calls into the 64-slot trampoline region (`CORE_VA - 0x400 .. CORE_VA - 1`),
  * poisons all AArch64 caller-saved registers/SIMD upper halves/NZCV on every host return,
- * records a deterministic `HostCallTranscript`, and supports strict fail-closed replay.
+ * records a bounded deterministic `HostCallTranscript`, and supports strict fail-closed replay.
  */
 import { createHash } from "node:crypto";
 
@@ -83,6 +83,13 @@ const MAX_IO_BYTES = 4 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 const MAX_POLL_EVENTS = 1024;
 const MAX_SLEEP_NS = 3600 * 1_000_000_000;
+const MAX_VFS_CHUNK_SIZE = 4096;
+const DEFAULT_MAX_VFS_BYTES = 8 * 1024 * 1024;
+const MAX_VFS_FILE_LOGICAL_SIZE = 64 * 1024 * 1024;
+const MAX_VFS_INODES = 4096;
+const MAX_TCP_RX_BYTES = 256 * 1024;
+const DEFAULT_MAX_TRANSCRIPT_ENTRIES = 16_384;
+const DEFAULT_MAX_TRANSCRIPT_BYTES = 2 * 1024 * 1024;
 const SIGSYS_NUM = 31;
 
 export type VirtualFsInitialFile = {
@@ -97,11 +104,21 @@ export type HostCallTranscriptEntry = {
   readonly slotName: string;
   readonly args: readonly number[];
   readonly result: number;
-  /** Hex-encoded bytes copied from guest memory (for `host_write` / path arguments). */
+  /** Hex-encoded bytes copied from guest memory (for `host_write` and all `ptr_r` arguments). */
   readonly inHex: string;
   /** Hex-encoded bytes written into guest memory (for `ptr_w` output buffers). */
   readonly outHex: string;
 };
+
+export type VirtualHostOutcome =
+  | "exited"
+  | "returned"
+  | "fault"
+  | "trap"
+  | "syscall-trapped"
+  | "timeout"
+  | "transcript-cap"
+  | "replay-mismatch";
 
 export type HostCallTranscript = {
   readonly schema: typeof HOST_TRANSCRIPT_SCHEMA;
@@ -109,7 +126,7 @@ export type HostCallTranscript = {
   readonly core_sha256: string;
   readonly rodata_sha256: string;
   readonly allowed_host_slots: readonly string[];
-  readonly outcome: "exited" | "returned" | "fault" | "trap" | "syscall-trapped" | "timeout" | "replay-mismatch";
+  readonly outcome: VirtualHostOutcome;
   readonly exitCode: number | null;
   readonly signal: number | null;
   readonly steps: number;
@@ -128,6 +145,12 @@ export type VirtualHostRunOptions = {
   readonly stdin?: Uint8Array;
   readonly initialFiles?: readonly VirtualFsInitialFile[];
   readonly maxSteps?: number;
+  /** Hard ceiling on allocated VFS backing bytes (default 8 MiB). */
+  readonly maxVfsBytes?: number;
+  /** Hard ceiling on transcript entry count (default 16,384). */
+  readonly maxTranscriptEntries?: number;
+  /** Hard ceiling on total transcript payload bytes (default 2 MiB). */
+  readonly maxTranscriptBytes?: number;
   /** Defaults to `false`: verifies `verifyCore` + `verifyWriteSafety` before running. */
   readonly allowUnverified?: boolean;
   /** Deterministic PRNG seed (`host_get_random`). */
@@ -145,7 +168,7 @@ export type VirtualHostRunOptions = {
 export type VirtualHostRunResult =
   | {
       readonly ok: true;
-      readonly outcome: "exited" | "returned" | "fault" | "trap" | "syscall-trapped" | "timeout" | "replay-mismatch";
+      readonly outcome: VirtualHostOutcome;
       readonly exitCode: number | null;
       readonly signal: number | null;
       readonly faultAddr: number | null;
@@ -175,12 +198,17 @@ function hexToBytes(hex: string): Uint8Array {
   return new Uint8Array(Buffer.from(hex, "hex"));
 }
 
+/**
+ * Exact signed two's-complement conversion from `(lo, hi)` 32-bit words without losing
+ * precision on negative values in `[-2^53, -1]` (avoids double rounding around `2^64`).
+ */
 function u64ToSigned(lo: number, hi: number): number {
-  const unsigned = (hi >>> 0) * 0x1_0000_0000 + (lo >>> 0);
-  if ((hi & 0x80000000) !== 0) {
-    return unsigned - 0x1_0000_0000_0000_0000;
+  const uLo = lo >>> 0;
+  const uHi = hi >>> 0;
+  if ((uHi & 0x80000000) === 0) {
+    return uHi * 0x1_0000_0000 + uLo;
   }
-  return unsigned;
+  return (uHi | 0) * 0x1_0000_0000 + uLo;
 }
 
 function setRegSigned64(cpu: Arm64Cpu, reg: number, value: number): void {
@@ -189,7 +217,6 @@ function setRegSigned64(cpu: Arm64Cpu, reg: number, value: number): void {
     cpu.setReg(reg, ARITH_OUT[0] as number, ARITH_OUT[1] as number, true, false);
     return;
   }
-  // Negative small integer (e.g. errno in [-4095, -1]) encoded in two's complement 64-bit.
   const mag = Math.trunc(-value);
   const lo = (~mag + 1) >>> 0;
   const hi = lo === 0 ? ((~Math.floor(mag / 0x1_0000_0000) + 1) >>> 0) : (~Math.floor(mag / 0x1_0000_0000) >>> 0);
@@ -207,7 +234,6 @@ function poisonArm64CallerSaved(cpu: Arm64Cpu): void {
   for (let v = 0; v < 32; v++) {
     const base = v * 4;
     if (v >= 8 && v <= 15) {
-      // Preserve lower 64 bits (words 0..1 = d8..d15), poison upper 64 bits (words 2..3).
       cpu.v[base + 2] = 0xdeadbeef;
       cpu.v[base + 3] = 0xcafebabe;
     } else {
@@ -220,12 +246,24 @@ function poisonArm64CallerSaved(cpu: Arm64Cpu): void {
   cpu.nzcv = 0xf0000000;
 }
 
-type VfsNode = {
-  kind: "file" | "dir";
-  data: Uint8Array;
+/**
+ * Sparse inode-backed virtual filesystem node.
+ *
+ * File bytes are stored lazily in 4 KiB chunks (`chunks: Map<chunkIdx, Uint8Array>`),
+ * so sparse seeks never allocate hole pages and hard links share the same inode (`nlink`)
+ * without copying file data. Open handles hold a direct `inode` reference (`openRefs`),
+ * preserving POSIX open-after-rename and open-after-unlink semantics.
+ */
+type VfsInode = {
+  readonly id: number;
+  readonly kind: "file" | "dir";
+  readonly chunks: Map<number, Uint8Array>;
+  size: number;
   mode: number;
   atimeSec: number;
   mtimeSec: number;
+  nlink: number;
+  openRefs: number;
 };
 
 type HandleKind = "stdio" | "file" | "dir" | "tcp_listen" | "tcp_conn" | "poll";
@@ -234,7 +272,7 @@ type VirtualHandleSlot = {
   active: boolean;
   gen: number;
   kind: HandleKind;
-  path: string;
+  inode: VfsInode | null;
   offset: number;
   readable: boolean;
   writable: boolean;
@@ -298,12 +336,16 @@ export function computeTranscriptDigest(
 function readGuestLen(cpu: Arm64Cpu, reg: number): number | null {
   const lo = cpu.getRegLo(reg, false);
   const hi = cpu.getRegHi(reg, false);
-  if (hi !== 0 && (hi & 0x80000000) !== 0) return null; // negative signed 64-bit
-  if (hi > 0x001fffff) return null; // exceeds JS safe integer / any sane length
+  if (hi !== 0 && (hi & 0x80000000) !== 0) return null;
+  if (hi > 0x001fffff) return null;
   return hi * 0x1_0000_0000 + lo;
 }
 
-function readGuestPath(mem: EmuMemory, ptr: number, plen: number | null): { readonly ok: true; readonly path: string } | { readonly ok: false; readonly errno: number } {
+function readGuestPath(
+  mem: EmuMemory,
+  ptr: number,
+  plen: number | null,
+): { readonly ok: true; readonly path: string } | { readonly ok: false; readonly errno: number } {
   if (plen === null || plen <= 0) return { ok: false, errno: HOST_ERRNO.EINVAL };
   if (plen > HOST_MAX_PATH_BYTES) return { ok: false, errno: HOST_ERRNO.ENAMETOOLONG };
   const bytes = mem.readGuestBytes(ptr, plen, HOST_MAX_PATH_BYTES);
@@ -314,10 +356,56 @@ function readGuestPath(mem: EmuMemory, ptr: number, plen: number | null): { read
   return { ok: true, path: Buffer.from(bytes).toString("utf8") };
 }
 
-function packHostStatBytes(node: VfsNode): Uint8Array {
+/**
+ * Captures all pointed-to `ptr_r` input slices for a host call in a canonical hex encoding
+ * used identically by live recording and strict replay verification.
+ */
+function captureHostInputHex(
+  spec: HostSlotSpec,
+  cpu: Arm64Cpu,
+  mem: EmuMemory,
+): string {
+  const chunks: Uint8Array[] = [];
+  for (let ai = 0; ai < spec.args.length; ai++) {
+    const arg = spec.args[ai]!;
+    if (arg.kind !== "ptr_r") continue;
+    const addr = cpu.getRegAddr(ai, false);
+    let byteLen = arg.fixedBytes;
+    if (arg.lenArgIndex >= 0) {
+      const lenVal = readGuestLen(cpu, arg.lenArgIndex);
+      if (lenVal === null) continue;
+      byteLen = Math.min(lenVal, MAX_IO_BYTES);
+    }
+    if (byteLen <= 0) continue;
+    const slice = mem.readGuestBytes(addr, byteLen, MAX_IO_BYTES);
+    if (slice === null) continue;
+    if (spec.index === 2 && spec.args.length === 3) {
+      // Single buffer `host_write`: record raw bytes directly.
+      return bytesToHex(slice);
+    }
+    const header = new Uint8Array(8);
+    const dv = new DataView(header.buffer);
+    dv.setUint32(0, ai, true);
+    dv.setUint32(4, slice.length, true);
+    chunks.push(header);
+    chunks.push(slice);
+  }
+  if (chunks.length === 0) return "";
+  let total = 0;
+  for (let i = 0; i < chunks.length; i++) total += chunks[i]!.length;
+  const combined = new Uint8Array(total);
+  let pos = 0;
+  for (let i = 0; i < chunks.length; i++) {
+    combined.set(chunks[i]!, pos);
+    pos += chunks[i]!.length;
+  }
+  return bytesToHex(combined);
+}
+
+function packHostStatBytes(node: VfsInode): Uint8Array {
   const out = new Uint8Array(HOST_STAT_LAYOUT.sizeBytes);
   const view = new DataView(out.buffer);
-  view.setBigInt64(HOST_STAT_LAYOUT.sizeOffset, BigInt(node.data.length), true);
+  view.setBigInt64(HOST_STAT_LAYOUT.sizeOffset, BigInt(node.size), true);
   view.setUint32(HOST_STAT_LAYOUT.modeOffset, node.mode & 0xfff, true);
   view.setUint32(HOST_STAT_LAYOUT.fileTypeOffset, node.kind === "dir" ? 4 : 8, true);
   view.setBigInt64(HOST_STAT_LAYOUT.mtimeSecOffset, BigInt(node.mtimeSec), true);
@@ -334,12 +422,39 @@ function writeU64LE(buf: Uint8Array, off: number, val: number): void {
 
 /**
  * Sets up the `xplat-112k-v1` memory layout and `HostContext` (flipped read-only) in
- * `EmuMemory`, returning initialized `(cpu, mem)`.
+ * `EmuMemory`, dynamically sizing the pointer arrays so they never collide with strings,
+ * and failing closed with `context-overflow` if `argv`/`env` exceed the 16 KiB region.
  */
-function setupVirtualMachine(opts: VirtualHostRunOptions): {
-  readonly cpu: Arm64Cpu;
-  readonly mem: EmuMemory;
-} {
+function setupVirtualMachine(opts: VirtualHostRunOptions):
+  | { readonly ok: true; readonly cpu: Arm64Cpu; readonly mem: EmuMemory }
+  | { readonly ok: false; readonly code: string; readonly message: string } {
+  const argv = opts.argv ?? ["app"];
+  const env = opts.env ?? [];
+
+  const ptrSectionBytes = (argv.length + 1 + env.length + 1) * 8;
+  const strStart = ((64 + ptrSectionBytes + 15) & ~15) >>> 0;
+
+  const encodedArgv: Buffer[] = [];
+  let totalStrBytes = 0;
+  for (let i = 0; i < argv.length; i++) {
+    const b = Buffer.from(argv[i]!, "utf8");
+    encodedArgv.push(b);
+    totalStrBytes += b.length + 1;
+  }
+  const encodedEnv: Buffer[] = [];
+  for (let i = 0; i < env.length; i++) {
+    const b = Buffer.from(env[i]!, "utf8");
+    encodedEnv.push(b);
+    totalStrBytes += b.length + 1;
+  }
+  if (strStart + totalStrBytes > VIRTUAL_HOST_LAYOUT.contextBytes) {
+    return {
+      ok: false,
+      code: "context-overflow",
+      message: `argv/env (${String(strStart + totalStrBytes)} B) exceeds ${String(VIRTUAL_HOST_LAYOUT.contextBytes)} B HostContext region`,
+    };
+  }
+
   const mem = new EmuMemory(128 * 1024 * 1024);
   const cpu = new Arm64Cpu();
 
@@ -356,31 +471,27 @@ function setupVirtualMachine(opts: VirtualHostRunOptions): {
   }
   mem.protectPages(VIRTUAL_HOST_LAYOUT.rodataVa, VIRTUAL_HOST_LAYOUT.rodataBytes, PERM_R);
 
-  // Map HostContext (0x60020000..0x60023FFF): populate argv/envp strings + pointer arrays, then flip to PERM_R!
+  // Map HostContext (0x60020000..0x60023FFF): write pointer tables in [64..strStart) and strings in [strStart..), then flip PERM_R!
   mem.mapPages(VIRTUAL_HOST_LAYOUT.contextVa, VIRTUAL_HOST_LAYOUT.contextBytes, PERM_R | PERM_W, true);
   const ctxBuf = new Uint8Array(VIRTUAL_HOST_LAYOUT.contextBytes);
   const ctxView = new DataView(ctxBuf.buffer);
-  const argv = opts.argv ?? ["app"];
-  const env = opts.env ?? [];
 
-  let strCursor = 1024;
+  let strCursor = strStart;
   const argvPtrs: number[] = [];
-  for (let i = 0; i < argv.length; i++) {
-    const encoded = Buffer.from(argv[i]!, "utf8");
-    if (strCursor + encoded.length + 1 >= VIRTUAL_HOST_LAYOUT.contextBytes) break;
-    ctxBuf.set(encoded, strCursor);
-    ctxBuf[strCursor + encoded.length] = 0;
+  for (let i = 0; i < encodedArgv.length; i++) {
+    const b = encodedArgv[i]!;
+    ctxBuf.set(b, strCursor);
+    ctxBuf[strCursor + b.length] = 0;
     argvPtrs.push(VIRTUAL_HOST_LAYOUT.contextVa + strCursor);
-    strCursor += encoded.length + 1;
+    strCursor += b.length + 1;
   }
   const envPtrs: number[] = [];
-  for (let i = 0; i < env.length; i++) {
-    const encoded = Buffer.from(env[i]!, "utf8");
-    if (strCursor + encoded.length + 1 >= VIRTUAL_HOST_LAYOUT.contextBytes) break;
-    ctxBuf.set(encoded, strCursor);
-    ctxBuf[strCursor + encoded.length] = 0;
+  for (let i = 0; i < encodedEnv.length; i++) {
+    const b = encodedEnv[i]!;
+    ctxBuf.set(b, strCursor);
+    ctxBuf[strCursor + b.length] = 0;
     envPtrs.push(VIRTUAL_HOST_LAYOUT.contextVa + strCursor);
-    strCursor += encoded.length + 1;
+    strCursor += b.length + 1;
   }
 
   let ptrCursor = 64;
@@ -421,12 +532,12 @@ function setupVirtualMachine(opts: VirtualHostRunOptions): {
   mem.mapPages(VIRTUAL_HOST_LAYOUT.stackBaseVa, VIRTUAL_HOST_LAYOUT.stackBytes, PERM_R | PERM_W, true);
 
   const stackTop = VIRTUAL_HOST_LAYOUT.stackBaseVa + VIRTUAL_HOST_LAYOUT.stackBytes;
-  cpu.setRegAddr(0, VIRTUAL_HOST_LAYOUT.contextVa, false); // x0 = HostContext*
-  cpu.setRegAddr(30, VIRTUAL_HOST_LAYOUT.returnSentinel, false); // x30 = return sentinel
-  cpu.setRegAddr(31, stackTop, true); // sp = 16 B aligned top
+  cpu.setRegAddr(0, VIRTUAL_HOST_LAYOUT.contextVa, false);
+  cpu.setRegAddr(30, VIRTUAL_HOST_LAYOUT.returnSentinel, false);
+  cpu.setRegAddr(31, stackTop, true);
   cpu.setPc(VIRTUAL_HOST_LAYOUT.coreVa);
 
-  return { cpu, mem };
+  return { ok: true, cpu, mem };
 }
 
 function executeVirtualHostCore(
@@ -464,10 +575,24 @@ function executeVirtualHostCore(
     }
   }
 
-  const { cpu, mem } = setupVirtualMachine(opts);
-  const maxSteps = opts.maxSteps ?? DEFAULT_MAX_STEPS;
+  const setup = setupVirtualMachine(opts);
+  if (!setup.ok) {
+    return { ok: false, code: setup.code, offset: 0, message: setup.message };
+  }
+  const { cpu, mem } = setup;
 
-  // Virtual host state: stdio, 1024-entry tagged handle table, allocations, clocks, PRNG, VFS, loopback net.
+  const maxSteps = opts.maxSteps ?? DEFAULT_MAX_STEPS;
+  const maxVfsBytes = Math.min(opts.maxVfsBytes ?? DEFAULT_MAX_VFS_BYTES, DEFAULT_MAX_VFS_BYTES * 8);
+  const maxTranscriptEntries = Math.min(
+    opts.maxTranscriptEntries ?? DEFAULT_MAX_TRANSCRIPT_ENTRIES,
+    DEFAULT_MAX_TRANSCRIPT_ENTRIES,
+  );
+  const maxTranscriptBytes = Math.min(
+    opts.maxTranscriptBytes ?? DEFAULT_MAX_TRANSCRIPT_BYTES,
+    DEFAULT_MAX_TRANSCRIPT_BYTES,
+  );
+
+  // Virtual host state: stdio, 1024-entry tagged handle table, allocations, clocks, PRNG, sparse inode VFS, loopback net.
   const stdinBytes = opts.stdin ?? new Uint8Array(0);
   let stdinPos = 0;
   const stdoutChunks: number[] = [];
@@ -485,20 +610,112 @@ function executeVirtualHostCore(
   const userNameBytes = Buffer.from(opts.userName ?? "user", "utf8");
   const liveAllocs = new Map<number, number>(); // baseAddr -> mappedBytes
 
-  const vfs = new Map<string, VfsNode>();
-  vfs.set("/", { kind: "dir", data: new Uint8Array(0), mode: 0o755, atimeSec: 0, mtimeSec: 0 });
+  // Sparse inode-backed VFS with total allocated backing-byte accounting.
+  let nextInodeId = 1;
+  let vfsAllocatedBytes = 0;
+  let vfsLiveInodes = 0;
+  const vfs = new Map<string, VfsInode>();
+
+  const createInode = (kind: "file" | "dir", mode: number): VfsInode | null => {
+    if (vfsLiveInodes >= MAX_VFS_INODES) return null;
+    vfsLiveInodes += 1;
+    const nowSec = Math.floor(wallNs / 1e9);
+    const id = nextInodeId;
+    nextInodeId += 1;
+    return {
+      id,
+      kind,
+      chunks: new Map<number, Uint8Array>(),
+      size: 0,
+      mode,
+      atimeSec: nowSec,
+      mtimeSec: nowSec,
+      nlink: 1,
+      openRefs: 0,
+    };
+  };
+
+  const reclaimInodeIfUnreferenced = (inode: VfsInode): void => {
+    if (inode.nlink > 0 || inode.openRefs > 0) return;
+    vfsAllocatedBytes -= inode.chunks.size * MAX_VFS_CHUNK_SIZE;
+    if (vfsAllocatedBytes < 0) vfsAllocatedBytes = 0;
+    inode.chunks.clear();
+    inode.size = 0;
+    vfsLiveInodes -= 1;
+  };
+
+  const truncateInode = (inode: VfsInode): void => {
+    vfsAllocatedBytes -= inode.chunks.size * MAX_VFS_CHUNK_SIZE;
+    if (vfsAllocatedBytes < 0) vfsAllocatedBytes = 0;
+    inode.chunks.clear();
+    inode.size = 0;
+  };
+
+  const writeInodeSparse = (inode: VfsInode, startPos: number, data: Uint8Array): number => {
+    const endPos = startPos + data.length;
+    if (startPos < 0 || endPos > MAX_VFS_FILE_LOGICAL_SIZE) return HOST_ERRNO.ENOMEM;
+    // Pre-check how many brand-new 4 KiB sparse chunks are needed before mutating.
+    let newChunksNeeded = 0;
+    const firstChunk = Math.floor(startPos / MAX_VFS_CHUNK_SIZE);
+    const lastChunk = data.length === 0 ? firstChunk - 1 : Math.floor((endPos - 1) / MAX_VFS_CHUNK_SIZE);
+    for (let c = firstChunk; c <= lastChunk; c++) {
+      if (!inode.chunks.has(c)) newChunksNeeded += 1;
+    }
+    if (vfsAllocatedBytes + newChunksNeeded * MAX_VFS_CHUNK_SIZE > maxVfsBytes) {
+      return HOST_ERRNO.ENOMEM;
+    }
+    let srcPos = 0;
+    let cur = startPos;
+    while (srcPos < data.length) {
+      const cIdx = Math.floor(cur / MAX_VFS_CHUNK_SIZE);
+      const cOff = cur - cIdx * MAX_VFS_CHUNK_SIZE;
+      const take = Math.min(data.length - srcPos, MAX_VFS_CHUNK_SIZE - cOff);
+      let page = inode.chunks.get(cIdx);
+      if (page === undefined) {
+        page = new Uint8Array(MAX_VFS_CHUNK_SIZE);
+        inode.chunks.set(cIdx, page);
+        vfsAllocatedBytes += MAX_VFS_CHUNK_SIZE;
+      }
+      page.set(data.subarray(srcPos, srcPos + take), cOff);
+      srcPos += take;
+      cur += take;
+    }
+    if (endPos > inode.size) inode.size = endPos;
+    return data.length;
+  };
+
+  const readInodeSparse = (inode: VfsInode, startPos: number, len: number): Uint8Array => {
+    const avail = Math.max(0, Math.min(len, inode.size - startPos));
+    const out = new Uint8Array(avail);
+    let dstPos = 0;
+    let cur = startPos;
+    while (dstPos < avail) {
+      const cIdx = Math.floor(cur / MAX_VFS_CHUNK_SIZE);
+      const cOff = cur - cIdx * MAX_VFS_CHUNK_SIZE;
+      const take = Math.min(avail - dstPos, MAX_VFS_CHUNK_SIZE - cOff);
+      const page = inode.chunks.get(cIdx);
+      if (page !== undefined) {
+        out.set(page.subarray(cOff, cOff + take), dstPos);
+      }
+      // Sparse hole stays zero-filled in `out`.
+      dstPos += take;
+      cur += take;
+    }
+    return out;
+  };
+
+  const rootInode = createInode("dir", 0o755)!;
+  vfs.set("/", rootInode);
   const initialFiles = opts.initialFiles ?? [];
   for (let i = 0; i < initialFiles.length; i++) {
     const f = initialFiles[i]!;
     const norm = normalizeVirtualPath("/", f.path);
     if (norm !== null && norm !== "/") {
-      vfs.set(norm, {
-        kind: "file",
-        data: new Uint8Array(f.content),
-        mode: f.mode ?? 0o644,
-        atimeSec: Math.floor(wallNs / 1e9),
-        mtimeSec: Math.floor(wallNs / 1e9),
-      });
+      const node = createInode("file", f.mode ?? 0o644);
+      if (node !== null) {
+        writeInodeSparse(node, 0, f.content);
+        vfs.set(norm, node);
+      }
     }
   }
   const cwd = "/";
@@ -509,7 +726,7 @@ function executeVirtualHostCore(
       active: i <= 2,
       gen: i <= 2 ? 0 : 1,
       kind: "stdio",
-      path: "",
+      inode: null,
       offset: 0,
       readable: i === 0,
       writable: i === 1 || i === 2,
@@ -524,8 +741,8 @@ function executeVirtualHostCore(
     });
   }
 
-  const listenerByPort = new Map<number, number>(); // port -> handle idx
-  const pendingAcceptsByPort = new Map<number, number[]>(); // port -> server conn handle indices
+  const listenerByPort = new Map<number, number>();
+  const pendingAcceptsByPort = new Map<number, number[]>();
 
   const resolveHandle = (rawHandle: number): VirtualHandleSlot | null => {
     const unpacked = unpackTaggedHandle(rawHandle >>> 0);
@@ -541,7 +758,7 @@ function executeVirtualHostCore(
       if (!slot.active) {
         slot.active = true;
         slot.kind = kind;
-        slot.path = "";
+        slot.inode = null;
         slot.offset = 0;
         slot.readable = false;
         slot.writable = false;
@@ -568,17 +785,24 @@ function executeVirtualHostCore(
       listenerByPort.delete(slot.port);
       pendingAcceptsByPort.delete(slot.port);
     }
+    if (slot.inode !== null) {
+      slot.inode.openRefs -= 1;
+      reclaimInodeIfUnreferenced(slot.inode);
+      slot.inode = null;
+    }
     slot.active = false;
     slot.gen = (slot.gen + 1) & 0xffff;
     if (slot.gen === 0) slot.gen = 1;
+    slot.rxQueue = [];
     slot.pollTargets.clear();
     return 0;
   };
 
   const entries: HostCallTranscriptEntry[] = [];
+  let transcriptBytes = 0;
   let replayCursor = 0;
   let steps = 0;
-  let outcome: HostCallTranscript["outcome"] = "timeout";
+  let outcome: VirtualHostOutcome = "timeout";
   let exitCode: number | null = null;
   let signal: number | null = null;
   let faultAddr: number | null = null;
@@ -621,6 +845,18 @@ function executeVirtualHostCore(
     };
   };
 
+  const appendTranscriptEntry = (entry: HostCallTranscriptEntry): boolean => {
+    const addedBytes = Math.ceil((entry.inHex.length + entry.outHex.length) / 2) + 64;
+    if (entries.length + 1 > maxTranscriptEntries || transcriptBytes + addedBytes > maxTranscriptBytes) {
+      outcome = "transcript-cap";
+      detail = `exceeded transcript cap (entries=${String(entries.length + 1)}/${String(maxTranscriptEntries)}, bytes=${String(transcriptBytes + addedBytes)}/${String(maxTranscriptBytes)})`;
+      return false;
+    }
+    entries.push(entry);
+    transcriptBytes += addedBytes;
+    return true;
+  };
+
   while (steps < maxSteps) {
     const pc = cpu.getPc();
 
@@ -634,6 +870,9 @@ function executeVirtualHostCore(
 
     // Intercept direct calls into the 64-slot host trampoline region (0x60003C00..0x60003FFF).
     if (pc >= VIRTUAL_HOST_LAYOUT.trampolineBase && pc < VIRTUAL_HOST_LAYOUT.coreVa) {
+      // Every host dispatch counts against `maxSteps` so self-returning x30 loops always terminate cleanly.
+      steps += 1;
+
       const slotIdx = slotIndexFromOffset(pc - VIRTUAL_HOST_LAYOUT.coreVa);
       const spec = slotIdx >= 0 && slotIdx < HOST_ACTIVE_SLOT_COUNT ? enabledSlots.get(slotIdx) : undefined;
       if (spec === undefined) {
@@ -648,8 +887,9 @@ function executeVirtualHostCore(
       for (let ai = 0; ai < spec.args.length; ai++) {
         rawArgs.push(u64ToSigned(cpu.getRegLo(ai, false), cpu.getRegHi(ai, false)));
       }
+      const capturedInHex = captureHostInputHex(spec, cpu, mem);
 
-      // Replay mode: verify slot/args/input against recorded transcript and inject recorded result/output!
+      // Replay mode: verify slot, arguments, AND all pointed-to `ptr_r` input bytes against recording.
       if (replaySource !== null) {
         if (replayCursor >= replaySource.entries.length) {
           outcome = "replay-mismatch";
@@ -659,21 +899,13 @@ function executeVirtualHostCore(
         const rec = replaySource.entries[replayCursor]!;
         replayCursor += 1;
 
-        let curInHex = "";
-        if (slotIdx === 2) {
-          const bufAddr = cpu.getRegAddr(1, false);
-          const len = readGuestLen(cpu, 2);
-          if (len !== null && len <= MAX_IO_BYTES) {
-            const raw = mem.readGuestBytes(bufAddr, len, MAX_IO_BYTES);
-            if (raw !== null) {
-              curInHex = bytesToHex(raw);
-              const h = cpu.getRegLo(0, false);
-              if (h === 1) {
-                for (let i = 0; i < raw.length && stdoutChunks.length < MAX_OUTPUT_BYTES; i++) stdoutChunks.push(raw[i]!);
-              } else if (h === 2) {
-                for (let i = 0; i < raw.length && stderrChunks.length < MAX_OUTPUT_BYTES; i++) stderrChunks.push(raw[i]!);
-              }
-            }
+        if (slotIdx === 2 && capturedInHex.length > 0) {
+          const raw = hexToBytes(capturedInHex);
+          const h = cpu.getRegLo(0, false);
+          if (h === 1) {
+            for (let i = 0; i < raw.length && stdoutChunks.length < MAX_OUTPUT_BYTES; i++) stdoutChunks.push(raw[i]!);
+          } else if (h === 2) {
+            for (let i = 0; i < raw.length && stderrChunks.length < MAX_OUTPUT_BYTES; i++) stderrChunks.push(raw[i]!);
           }
         }
 
@@ -681,15 +913,14 @@ function executeVirtualHostCore(
           rec.slotIndex === slotIdx &&
           rec.args.length === rawArgs.length &&
           rec.args.every((v, idx) => v === rawArgs[idx]) &&
-          (slotIdx !== 2 || rec.inHex === curInHex);
+          rec.inHex === capturedInHex;
 
         if (!argsMatch) {
           outcome = "replay-mismatch";
-          detail = `replay mismatch at seq ${String(rec.seq)}: expected ${rec.slotName}(${rec.args.join(",")}), got ${spec.name}(${rawArgs.join(",")})`;
+          detail = `replay mismatch at seq ${String(rec.seq)}: expected ${rec.slotName}(${rec.args.join(",")}) in=${rec.inHex.slice(0, 32)}, got ${spec.name}(${rawArgs.join(",")}) in=${capturedInHex.slice(0, 32)}`;
           return finalizeRun();
         }
 
-        // Write recorded outHex into guest ptr_w buffer if applicable.
         if (rec.outHex.length > 0) {
           const outBytes = hexToBytes(rec.outHex);
           for (let ai = 0; ai < spec.args.length; ai++) {
@@ -706,7 +937,6 @@ function executeVirtualHostCore(
             }
           }
         }
-        // Mirror virtual allocations in replay mode so guest memory remains mapped at recorded addresses.
         if (slotIdx === 4 && rec.result > 0) {
           const reqLen = readGuestLen(cpu, 0);
           if (reqLen === null || reqLen <= 0 || reqLen > MAX_ALLOC_CAP) {
@@ -730,7 +960,7 @@ function executeVirtualHostCore(
           }
         }
 
-        entries.push(rec);
+        if (!appendTranscriptEntry(rec)) return finalizeRun();
         if (slotIdx === 0) {
           outcome = "exited";
           exitCode = rawArgs[0]! & 0xff;
@@ -745,13 +975,23 @@ function executeVirtualHostCore(
 
       // Live virtual host dispatch for slots 0..32:
       let result: number = HOST_ERRNO.ENOSYS;
-      let inHex = "";
       let outHex = "";
 
       if (slotIdx === 0) {
-        // host_exit(code)
         const code = cpu.getRegLo(0, false) & 0xff;
-        entries.push({ seq: entries.length, slotIndex: 0, slotName: spec.name, args: rawArgs, result: 0, inHex: "", outHex: "" });
+        if (
+          !appendTranscriptEntry({
+            seq: entries.length,
+            slotIndex: 0,
+            slotName: spec.name,
+            args: rawArgs,
+            result: 0,
+            inHex: capturedInHex,
+            outHex: "",
+          })
+        ) {
+          return finalizeRun();
+        }
         outcome = "exited";
         exitCode = code;
         detail = `exited via host_exit(${String(code)})`;
@@ -777,16 +1017,15 @@ function executeVirtualHostCore(
           outHex = bytesToHex(slice);
           result = avail;
         } else if (slot.kind === "file") {
-          const node = vfs.get(slot.path);
-          if (node === undefined || node.kind !== "file") {
+          const node = slot.inode;
+          if (node === null || node.kind !== "file") {
             result = HOST_ERRNO.EBADF;
           } else {
-            const avail = Math.max(0, Math.min(len, node.data.length - slot.offset));
-            const slice = node.data.subarray(slot.offset, slot.offset + avail);
-            mem.writeGuestBytes(bufAddr, slice, avail);
-            slot.offset += avail;
+            const slice = readInodeSparse(node, slot.offset, len);
+            mem.writeGuestBytes(bufAddr, slice, slice.length);
+            slot.offset += slice.length;
             outHex = bytesToHex(slice);
-            result = avail;
+            result = slice.length;
           }
         } else if (slot.kind === "tcp_conn") {
           if (slot.rxQueue.length === 0) {
@@ -817,50 +1056,42 @@ function executeVirtualHostCore(
           const data = mem.readGuestBytes(bufAddr, len, MAX_IO_BYTES);
           if (data === null) {
             result = HOST_ERRNO.EFAULT;
-          } else {
-            inHex = bytesToHex(data);
-            if (slot.kind === "stdio") {
-              const target = h === 1 ? stdoutChunks : stderrChunks;
-              for (let i = 0; i < data.length && target.length < MAX_OUTPUT_BYTES; i++) target.push(data[i]!);
-              result = data.length;
-            } else if (slot.kind === "file") {
-              const node = vfs.get(slot.path);
-              if (node === undefined || node.kind !== "file") {
-                result = HOST_ERRNO.EBADF;
-              } else {
-                const startPos = slot.append ? node.data.length : slot.offset;
-                const endPos = startPos + data.length;
-                if (endPos > MAX_ALLOC_CAP) {
-                  result = HOST_ERRNO.ENOMEM;
-                } else {
-                  if (endPos > node.data.length) {
-                    const grown = new Uint8Array(endPos);
-                    grown.set(node.data, 0);
-                    node.data = grown;
-                  }
-                  node.data.set(data, startPos);
-                  slot.offset = endPos;
-                  result = data.length;
-                }
-              }
-            } else if (slot.kind === "tcp_conn") {
-              const peer = slot.peerSlotIdx >= 0 ? handles[slot.peerSlotIdx] : undefined;
-              if (peer === undefined || !peer.active) {
-                result = HOST_ERRNO.EPIPE;
-              } else {
-                for (let i = 0; i < data.length; i++) peer.rxQueue.push(data[i]!);
-                result = data.length;
-              }
-            } else {
+          } else if (slot.kind === "stdio") {
+            const target = h === 1 ? stdoutChunks : stderrChunks;
+            for (let i = 0; i < data.length && target.length < MAX_OUTPUT_BYTES; i++) target.push(data[i]!);
+            result = data.length;
+          } else if (slot.kind === "file") {
+            const node = slot.inode;
+            if (node === null || node.kind !== "file") {
               result = HOST_ERRNO.EBADF;
+            } else {
+              const startPos = slot.append ? node.size : slot.offset;
+              const written = writeInodeSparse(node, startPos, data);
+              if (written < 0) {
+                result = written;
+              } else {
+                slot.offset = startPos + written;
+                result = written;
+              }
             }
+          } else if (slot.kind === "tcp_conn") {
+            const peer = slot.peerSlotIdx >= 0 ? handles[slot.peerSlotIdx] : undefined;
+            if (peer === undefined || !peer.active) {
+              result = HOST_ERRNO.EPIPE;
+            } else if (peer.rxQueue.length + data.length > MAX_TCP_RX_BYTES) {
+              result = HOST_ERRNO.EAGAIN;
+            } else {
+              for (let i = 0; i < data.length; i++) peer.rxQueue.push(data[i]!);
+              result = data.length;
+            }
+          } else {
+            result = HOST_ERRNO.EBADF;
           }
         }
       } else if (slotIdx === 3 || slotIdx === 17) {
-        // host_close / host_dir_close
         result = closeHandleSlot(cpu.getRegLo(0, false));
       } else if (slotIdx === 4) {
-        // host_mem_alloc(len)
+        // host_mem_alloc(len): `allocAnonymous` returns `-1` (<= 0) on budget exhaustion -> canonical `-ENOMEM`.
         const reqLen = readGuestLen(cpu, 0);
         if (reqLen === null || reqLen <= 0) {
           result = HOST_ERRNO.EINVAL;
@@ -869,7 +1100,7 @@ function executeVirtualHostCore(
         } else {
           const aligned = Math.ceil(reqLen / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
           const addr = mem.allocAnonymous(aligned, PERM_R | PERM_W);
-          if (addr === 0) {
+          if (addr <= 0) {
             result = HOST_ERRNO.ENOMEM;
           } else {
             liveAllocs.set(addr, aligned);
@@ -890,14 +1121,11 @@ function executeVirtualHostCore(
           result = 0;
         }
       } else if (slotIdx === 6) {
-        // host_clock_mono_ns()
         result = monoNs;
         monoNs += 1000;
       } else if (slotIdx === 7) {
-        // host_clock_wall_ns()
         result = wallNs;
       } else if (slotIdx === 8) {
-        // host_sleep_ns(ns)
         const ns = readGuestLen(cpu, 0);
         if (ns === null || ns > MAX_SLEEP_NS) {
           result = HOST_ERRNO.EINVAL;
@@ -907,7 +1135,6 @@ function executeVirtualHostCore(
           result = 0;
         }
       } else if (slotIdx === 9) {
-        // host_get_random(buf, len)
         const bufAddr = cpu.getRegAddr(0, false);
         const len = readGuestLen(cpu, 1);
         if (len === null || len > MAX_IO_BYTES) {
@@ -922,7 +1149,6 @@ function executeVirtualHostCore(
           result = len;
         }
       } else if (slotIdx === 10) {
-        // host_sys_info(out, len)
         const outAddr = cpu.getRegAddr(0, false);
         const len = readGuestLen(cpu, 1);
         if (len === null || len < sysInfoBytes.length) {
@@ -935,7 +1161,6 @@ function executeVirtualHostCore(
           result = sysInfoBytes.length;
         }
       } else if (slotIdx === 11) {
-        // host_user_name(out, len)
         const outAddr = cpu.getRegAddr(0, false);
         const len = readGuestLen(cpu, 1);
         if (len === null || len < userNameBytes.length) {
@@ -974,23 +1199,38 @@ function executeVirtualHostCore(
             } else if (node === undefined && !vfs.has(parentPath(norm))) {
               result = HOST_ERRNO.ENOENT;
             } else {
+              let created = false;
               if (node === undefined) {
-                node = { kind: "file", data: new Uint8Array(0), mode, atimeSec: Math.floor(wallNs / 1e9), mtimeSec: Math.floor(wallNs / 1e9) };
-                vfs.set(norm, node);
+                const fresh = createInode("file", mode);
+                if (fresh === null) {
+                  result = HOST_ERRNO.ENOMEM;
+                } else {
+                  node = fresh;
+                  vfs.set(norm, node);
+                  created = true;
+                }
               } else if (trunc) {
-                node.data = new Uint8Array(0);
+                truncateInode(node);
               }
-              const alloc = allocHandleSlot("file");
-              if (alloc === null) {
-                result = HOST_ERRNO.EMFILE;
-              } else {
-                const access = flags & HOST_OPEN_FLAGS.ACCESS_MASK;
-                alloc.slot.path = norm;
-                alloc.slot.offset = 0;
-                alloc.slot.readable = access === HOST_OPEN_FLAGS.RDONLY || access === HOST_OPEN_FLAGS.RDWR;
-                alloc.slot.writable = access === HOST_OPEN_FLAGS.WRONLY || access === HOST_OPEN_FLAGS.RDWR;
-                alloc.slot.append = (flags & HOST_OPEN_FLAGS.APPEND) !== 0;
-                result = alloc.handle;
+              if (node !== undefined) {
+                const alloc = allocHandleSlot("file");
+                if (alloc === null) {
+                  if (created) {
+                    vfs.delete(norm);
+                    node.nlink = 0;
+                    reclaimInodeIfUnreferenced(node);
+                  }
+                  result = HOST_ERRNO.EMFILE;
+                } else {
+                  const access = flags & HOST_OPEN_FLAGS.ACCESS_MASK;
+                  alloc.slot.inode = node;
+                  node.openRefs += 1;
+                  alloc.slot.offset = 0;
+                  alloc.slot.readable = access === HOST_OPEN_FLAGS.RDONLY || access === HOST_OPEN_FLAGS.RDWR;
+                  alloc.slot.writable = access === HOST_OPEN_FLAGS.WRONLY || access === HOST_OPEN_FLAGS.RDWR;
+                  alloc.slot.append = (flags & HOST_OPEN_FLAGS.APPEND) !== 0;
+                  result = alloc.handle;
+                }
               }
             }
           }
@@ -1016,11 +1256,11 @@ function executeVirtualHostCore(
           }
         }
       } else if (slotIdx === 14) {
-        // host_fstat(h, out)
+        // host_fstat(h, out) — reads directly from handle's inode (works even after rename/unlink!)
         const slot = resolveHandle(cpu.getRegLo(0, false));
         const outAddr = cpu.getRegAddr(1, false);
-        const node = slot !== null && slot.kind === "file" ? vfs.get(slot.path) : undefined;
-        if (node === undefined) {
+        const node = slot !== null && slot.kind === "file" ? slot.inode : null;
+        if (node === null) {
           result = HOST_ERRNO.EBADF;
         } else if (!mem.canWriteRange(outAddr, HOST_STAT_LAYOUT.sizeBytes)) {
           result = HOST_ERRNO.EFAULT;
@@ -1038,7 +1278,7 @@ function executeVirtualHostCore(
         } else {
           const norm = normalizeVirtualPath(cwd, pRes.path);
           const node = norm !== null ? vfs.get(norm) : undefined;
-          if (node === undefined) {
+          if (node === undefined || norm === null) {
             result = HOST_ERRNO.ENOENT;
           } else if (node.kind !== "dir") {
             result = HOST_ERRNO.ENOTDIR;
@@ -1054,7 +1294,8 @@ function executeVirtualHostCore(
                 }
               }
               childNames.sort();
-              alloc.slot.path = norm!;
+              alloc.slot.inode = node;
+              node.openRefs += 1;
               alloc.slot.dirEntries = childNames;
               alloc.slot.dirCursor = 0;
               result = alloc.handle;
@@ -1062,7 +1303,6 @@ function executeVirtualHostCore(
           }
         }
       } else if (slotIdx === 16) {
-        // host_dir_read(dh, out, len)
         const slot = resolveHandle(cpu.getRegLo(0, false));
         const outAddr = cpu.getRegAddr(1, false);
         const len = readGuestLen(cpu, 2);
@@ -1086,7 +1326,6 @@ function executeVirtualHostCore(
           }
         }
       } else if (slotIdx === 18) {
-        // host_mkdir(path, plen, mode)
         const pRes = readGuestPath(mem, cpu.getRegAddr(0, false), readGuestLen(cpu, 1));
         const mode = cpu.getRegLo(2, false) & 0xfff;
         if (!pRes.ok) {
@@ -1097,8 +1336,13 @@ function executeVirtualHostCore(
           else if (vfs.has(norm)) result = HOST_ERRNO.EEXIST;
           else if (!vfs.has(parentPath(norm))) result = HOST_ERRNO.ENOENT;
           else {
-            vfs.set(norm, { kind: "dir", data: new Uint8Array(0), mode, atimeSec: Math.floor(wallNs / 1e9), mtimeSec: Math.floor(wallNs / 1e9) });
-            result = 0;
+            const dirNode = createInode("dir", mode);
+            if (dirNode === null) {
+              result = HOST_ERRNO.ENOMEM;
+            } else {
+              vfs.set(norm, dirNode);
+              result = 0;
+            }
           }
         }
       } else if (slotIdx === 19) {
@@ -1126,6 +1370,8 @@ function executeVirtualHostCore(
               if (hasChild) result = HOST_ERRNO.EEXIST;
               else {
                 vfs.delete(norm);
+                node.nlink -= 1;
+                reclaimInodeIfUnreferenced(node);
                 result = 0;
               }
             }
@@ -1133,12 +1379,14 @@ function executeVirtualHostCore(
             if (node.kind === "dir") result = HOST_ERRNO.EISDIR;
             else {
               vfs.delete(norm);
+              node.nlink -= 1;
+              reclaimInodeIfUnreferenced(node);
               result = 0;
             }
           }
         }
       } else if (slotIdx === 20) {
-        // host_rename(old, ol, nw, nl)
+        // host_rename(old, ol, nw, nl) — preserves inode identity for open handles!
         const pOld = readGuestPath(mem, cpu.getRegAddr(0, false), readGuestLen(cpu, 1));
         const pNew = readGuestPath(mem, cpu.getRegAddr(2, false), readGuestLen(cpu, 3));
         if (!pOld.ok) result = pOld.errno;
@@ -1150,13 +1398,18 @@ function executeVirtualHostCore(
           if (nOld === null || nNew === null || nOld === "/" || nNew === "/") result = HOST_ERRNO.EINVAL;
           else if (node === undefined || !vfs.has(parentPath(nNew))) result = HOST_ERRNO.ENOENT;
           else {
+            const displaced = vfs.get(nNew);
+            if (displaced !== undefined && displaced !== node) {
+              displaced.nlink -= 1;
+              reclaimInodeIfUnreferenced(displaced);
+            }
             vfs.delete(nOld);
             vfs.set(nNew, node);
             result = 0;
           }
         }
       } else if (slotIdx === 21) {
-        // host_link(old, ol, nw, nl, sym)
+        // host_link(old, ol, nw, nl, sym) — hard-links share the same VfsInode (zero byte copy!).
         const pOld = readGuestPath(mem, cpu.getRegAddr(0, false), readGuestLen(cpu, 1));
         const pNew = readGuestPath(mem, cpu.getRegAddr(2, false), readGuestLen(cpu, 3));
         if (!pOld.ok) result = pOld.errno;
@@ -1165,15 +1418,16 @@ function executeVirtualHostCore(
           const nOld = normalizeVirtualPath(cwd, pOld.path);
           const nNew = normalizeVirtualPath(cwd, pNew.path);
           const node = nOld !== null ? vfs.get(nOld) : undefined;
-          if (nOld === null || nNew === null || node === undefined) result = HOST_ERRNO.ENOENT;
+          if (nOld === null || nNew === null || node === undefined || !vfs.has(parentPath(nNew))) result = HOST_ERRNO.ENOENT;
           else if (vfs.has(nNew)) result = HOST_ERRNO.EEXIST;
+          else if (node.kind === "dir") result = HOST_ERRNO.EISDIR;
           else {
-            vfs.set(nNew, { ...node, data: new Uint8Array(node.data) });
+            node.nlink += 1;
+            vfs.set(nNew, node);
             result = 0;
           }
         }
       } else if (slotIdx === 22) {
-        // host_utimes(path, plen, atime, mtime)
         const pRes = readGuestPath(mem, cpu.getRegAddr(0, false), readGuestLen(cpu, 1));
         if (!pRes.ok) result = pRes.errno;
         else {
@@ -1187,7 +1441,6 @@ function executeVirtualHostCore(
           }
         }
       } else if (slotIdx === 23) {
-        // host_getcwd(out, len)
         const outAddr = cpu.getRegAddr(0, false);
         const len = readGuestLen(cpu, 1);
         const cwdBytes = Buffer.from(cwd, "utf8");
@@ -1199,7 +1452,6 @@ function executeVirtualHostCore(
           result = cwdBytes.length;
         }
       } else if (slotIdx === 24) {
-        // host_chmod(path, plen, mode)
         const pRes = readGuestPath(mem, cpu.getRegAddr(0, false), readGuestLen(cpu, 1));
         if (!pRes.ok) result = pRes.errno;
         else {
@@ -1212,25 +1464,24 @@ function executeVirtualHostCore(
           }
         }
       } else if (slotIdx === 25) {
-        // host_seek(h, off, whence)
+        // host_seek(h, off, whence) — uses exact signed 64-bit `off` and handle's inode!
         const slot = resolveHandle(cpu.getRegLo(0, false));
         const off = rawArgs[1]!;
         const whence = cpu.getRegLo(2, false);
-        const node = slot !== null && slot.kind === "file" ? vfs.get(slot.path) : undefined;
-        if (slot === null || node === undefined) result = HOST_ERRNO.EBADF;
+        const node = slot !== null && slot.kind === "file" ? slot.inode : null;
+        if (slot === null || node === null) result = HOST_ERRNO.EBADF;
         else {
           let target = -1;
           if (whence === HOST_SEEK_WHENCE.SET) target = off;
           else if (whence === HOST_SEEK_WHENCE.CUR) target = slot.offset + off;
-          else if (whence === HOST_SEEK_WHENCE.END) target = node.data.length + off;
-          if (target < 0) result = HOST_ERRNO.EINVAL;
+          else if (whence === HOST_SEEK_WHENCE.END) target = node.size + off;
+          if (target < 0 || target > MAX_VFS_FILE_LOGICAL_SIZE) result = HOST_ERRNO.EINVAL;
           else {
             slot.offset = target;
             result = target;
           }
         }
       } else if (slotIdx === 26) {
-        // host_tcp_listen(addr, port, backlog)
         const port = cpu.getRegLo(1, false) & 0xffff;
         if (listenerByPort.has(port)) {
           result = HOST_ERRNO.EADDRINUSE;
@@ -1245,7 +1496,6 @@ function executeVirtualHostCore(
           }
         }
       } else if (slotIdx === 27) {
-        // host_tcp_accept(listen_h)
         const slot = resolveHandle(cpu.getRegLo(0, false));
         if (slot === null || slot.kind !== "tcp_listen") result = HOST_ERRNO.EBADF;
         else {
@@ -1258,7 +1508,6 @@ function executeVirtualHostCore(
           }
         }
       } else if (slotIdx === 28) {
-        // host_tcp_connect(addr, port)
         const port = cpu.getRegLo(1, false) & 0xffff;
         if (!listenerByPort.has(port)) {
           result = HOST_ERRNO.ECONNREFUSED;
@@ -1276,7 +1525,6 @@ function executeVirtualHostCore(
           }
         }
       } else if (slotIdx === 29) {
-        // host_tcp_shutdown(sock_h, how)
         const slot = resolveHandle(cpu.getRegLo(0, false));
         const how = cpu.getRegLo(1, false);
         if (slot === null || slot.kind !== "tcp_conn") result = HOST_ERRNO.EBADF;
@@ -1287,11 +1535,9 @@ function executeVirtualHostCore(
           result = 0;
         }
       } else if (slotIdx === 30) {
-        // host_poll_create()
         const alloc = allocHandleSlot("poll");
         result = alloc === null ? HOST_ERRNO.EMFILE : alloc.handle;
       } else if (slotIdx === 31) {
-        // host_poll_ctl(ph, op, h, events, tag)
         const pSlot = resolveHandle(cpu.getRegLo(0, false));
         const op = cpu.getRegLo(1, false);
         const targetH = cpu.getRegLo(2, false);
@@ -1309,7 +1555,6 @@ function executeVirtualHostCore(
           result = HOST_ERRNO.EINVAL;
         }
       } else if (slotIdx === 32) {
-        // host_poll_wait(ph, out, max, timeout_ms)
         const pSlot = resolveHandle(cpu.getRegLo(0, false));
         const outAddr = cpu.getRegAddr(1, false);
         const maxEvents = readGuestLen(cpu, 2);
@@ -1348,15 +1593,19 @@ function executeVirtualHostCore(
         }
       }
 
-      entries.push({
-        seq: entries.length,
-        slotIndex: slotIdx,
-        slotName: spec.name,
-        args: rawArgs,
-        result,
-        inHex,
-        outHex,
-      });
+      if (
+        !appendTranscriptEntry({
+          seq: entries.length,
+          slotIndex: slotIdx,
+          slotName: spec.name,
+          args: rawArgs,
+          result,
+          inHex: capturedInHex,
+          outHex,
+        })
+      ) {
+        return finalizeRun();
+      }
 
       poisonArm64CallerSaved(cpu);
       setRegSigned64(cpu, 0, result);
@@ -1411,8 +1660,8 @@ export function runArm64PortableEmulated(opts: VirtualHostRunOptions): VirtualHo
 
 /**
  * Re-executes an `arch-aarch64` core strictly against a recorded `HostCallTranscript`,
- * failing closed with `outcome: "replay-mismatch"` on any call-order, slot, argument, or
- * payload divergence.
+ * failing closed with `outcome: "replay-mismatch"` on any call-order, slot, argument,
+ * pointed-to input payload, entry-count, or final execution-state divergence.
  */
 export function replayArm64Transcript(
   opts: VirtualHostRunOptions,
@@ -1455,11 +1704,19 @@ export function replayArm64Transcript(
   }
   const res = executeVirtualHostCore(opts, recorded);
   if (!res.ok) return res;
-  if (res.outcome !== "replay-mismatch" && res.transcript.entries.length !== recorded.entries.length) {
+  if (
+    res.outcome !== "replay-mismatch" &&
+    (res.transcript.entries.length !== recorded.entries.length ||
+      res.outcome !== recorded.outcome ||
+      res.exitCode !== recorded.exitCode ||
+      res.signal !== recorded.signal ||
+      res.transcript.stdoutHex !== recorded.stdoutHex ||
+      res.transcript.stderrHex !== recorded.stderrHex)
+  ) {
     return {
       ...res,
       outcome: "replay-mismatch",
-      detail: `replay terminated after ${String(res.transcript.entries.length)} host calls, expected ${String(recorded.entries.length)}`,
+      detail: `replay final state mismatch (got outcome=${res.outcome}, exit=${String(res.exitCode)}, signal=${String(res.signal)}, calls=${String(res.transcript.entries.length)}; expected outcome=${recorded.outcome}, exit=${String(recorded.exitCode)}, signal=${String(recorded.signal)}, calls=${String(recorded.entries.length)})`,
     };
   }
   return res;

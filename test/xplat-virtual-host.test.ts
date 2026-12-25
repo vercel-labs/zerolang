@@ -696,3 +696,274 @@ test("Virtual host enforces verify-by-default, RO HostContext, PERM_NONE shim gu
     assert.equal(timeoutRes.steps, 100);
   }
 });
+
+test("PR #907 hardening: step-counted host dispatch, sparse/shared-inode VFS cap, transcript cap, -ENOMEM alloc, >=120 argv, rename/unlink open handles, exact negative seek, and full replay checks", () => {
+  // Security #1: self-returning x30 into a no-arg host trampoline must count against maxSteps and time out cleanly.
+  const trampAddr = VIRTUAL_HOST_LAYOUT.coreVa + slotOffset(6); // host_clock_mono_ns
+  const selfRetHostLoop = [
+    ...armMovZ(30, trampAddr & 0xffff, 0),
+    ...armMovK(30, (trampAddr >>> 16) & 0xffff, 16),
+    ...le32((0x14000000 | (((slotOffset(6) - 8) >> 2) & 0x03ffffff)) >>> 0), // b host_clock_mono_ns
+  ];
+  const hostLoopRes = runArm64PortableEmulated({
+    coreBytes: selfRetHostLoop,
+    allowedHostSlots: ["host_clock_mono_ns"],
+    allowUnverified: true,
+    maxSteps: 50,
+  });
+  assert.equal(hostLoopRes.ok, true);
+  if (hostLoopRes.ok) {
+    assert.equal(hostLoopRes.outcome, "timeout");
+    assert.equal(hostLoopRes.steps, 50);
+  }
+
+  // Security #2: sparse 16 MiB file + repeated hard links share one inode without copying, and exceeding maxVfsBytes returns -ENOMEM.
+  const sparseCode: number[] = [];
+  const sparseFails: number[] = [];
+  sparseCode.push(...armLdrU64(19, 0, 40));
+  emitAsciiStore(sparseCode, 19, 0, "/sp");
+  emitAsciiStore(sparseCode, 19, 16, "/l1");
+  emitAsciiStore(sparseCode, 19, 32, "/l2");
+  emitAsciiStore(sparseCode, 19, 48, "X");
+  // open("/sp", RDWR|CREAT|TRUNC) -> x20
+  sparseCode.push(
+    ...armMovReg(0, 19),
+    ...armMovZ(1, 3),
+    ...armMovZ(2, HOST_OPEN_FLAGS.RDWR | HOST_OPEN_FLAGS.CREAT | HOST_OPEN_FLAGS.TRUNC),
+    ...armMovZ(3, 0o644),
+  );
+  sparseCode.push(...armBl(sparseCode.length, slotOffset(12)));
+  sparseCode.push(...armMovReg(20, 0));
+  // seek(x20, 16 MiB = 0x01000000, SET)
+  sparseCode.push(...armMovReg(0, 20), ...armMovZ(1, 0x0100, 16), ...armMovZ(2, HOST_SEEK_WHENCE.SET));
+  sparseCode.push(...armBl(sparseCode.length, slotOffset(25)));
+  // write(x20, "X", 1) == 1 (allocates only 1 x 4 KiB sparse chunk!)
+  sparseCode.push(...armMovReg(0, 20), ...armAddImm(1, 19, 48), ...armMovZ(2, 1));
+  sparseCode.push(...armBl(sparseCode.length, slotOffset(2)));
+  sparseCode.push(...armCmpImm(0, 1));
+  sparseFails.push(sparseCode.length);
+  sparseCode.push(...armBcond(COND_NE, 0));
+  // link("/sp", "/l1") == 0; link("/sp", "/l2") == 0 (shared inode, zero byte copy!)
+  sparseCode.push(...armMovReg(0, 19), ...armMovZ(1, 3), ...armAddImm(2, 19, 16), ...armMovZ(3, 3), ...armMovZ(4, 0));
+  sparseCode.push(...armBl(sparseCode.length, slotOffset(21)));
+  sparseCode.push(...armCmpImm(0, 0));
+  sparseFails.push(sparseCode.length);
+  sparseCode.push(...armBcond(COND_NE, 0));
+  sparseCode.push(...armMovReg(0, 19), ...armMovZ(1, 3), ...armAddImm(2, 19, 32), ...armMovZ(3, 3), ...armMovZ(4, 0));
+  sparseCode.push(...armBl(sparseCode.length, slotOffset(21)));
+  sparseCode.push(...armCmpImm(0, 0));
+  sparseFails.push(sparseCode.length);
+  sparseCode.push(...armBcond(COND_NE, 0));
+  // Now try writing a 12 KiB chunk at offset 0 under maxVfsBytes = 8192 -> MUST return -ENOMEM (-12)!
+  sparseCode.push(...armMovReg(0, 20), ...armMovZ(1, 0), ...armMovZ(2, HOST_SEEK_WHENCE.SET));
+  sparseCode.push(...armBl(sparseCode.length, slotOffset(25)));
+  sparseCode.push(...armMovReg(0, 20), ...armMovReg(1, 19), ...armMovZ(2, 12288));
+  sparseCode.push(...armBl(sparseCode.length, slotOffset(2)));
+  sparseCode.push(...armAddImm(0, 0, -HOST_ERRNO.ENOMEM)); // x0 + 12 == 0
+  sparseCode.push(...armCmpImm(0, 0));
+  sparseFails.push(sparseCode.length);
+  sparseCode.push(...armBcond(COND_NE, 0));
+  sparseCode.push(...armMovZ(0, 0));
+  sparseCode.push(...armBl(sparseCode.length, slotOffset(0)));
+  const sparseFailOff = sparseCode.length;
+  sparseCode.push(...armMovZ(0, 66));
+  sparseCode.push(...armBl(sparseCode.length, slotOffset(0)));
+  for (const p of sparseFails) {
+    const cond = sparseCode[p]! & 0xf;
+    const patched = armBcond(cond, sparseFailOff - p);
+    for (let k = 0; k < 4; k++) sparseCode[p + k] = patched[k]!;
+  }
+  const sparseRes = runArm64PortableEmulated({
+    coreBytes: sparseCode,
+    allowedHostSlots: ["host_exit", "host_open", "host_write", "host_seek", "host_link"],
+    maxVfsBytes: 8192,
+  });
+  assert.equal(sparseRes.ok, true, sparseRes.ok ? "" : sparseRes.message);
+  if (sparseRes.ok) {
+    assert.equal(sparseRes.outcome, "exited");
+    assert.equal(sparseRes.exitCode, 0);
+  }
+
+  // Security #3: repeated host_write into bounded transcript fails closed with `transcript-cap`.
+  const spamCode: number[] = [];
+  spamCode.push(...armLdrU64(19, 0, 40));
+  const loopOff = spamCode.length;
+  spamCode.push(...armMovZ(0, 1), ...armMovReg(1, 19), ...armMovZ(2, 1024));
+  spamCode.push(...armBl(spamCode.length, slotOffset(2)));
+  spamCode.push(...le32((0x14000000 | (((loopOff - spamCode.length) >> 2) & 0x03ffffff)) >>> 0));
+  const capBytesRes = runArm64PortableEmulated({
+    coreBytes: spamCode,
+    allowedHostSlots: ["host_write"],
+    maxTranscriptBytes: 4096,
+  });
+  assert.equal(capBytesRes.ok, true);
+  if (capBytesRes.ok) assert.equal(capBytesRes.outcome, "transcript-cap");
+
+  const capEntriesRes = runArm64PortableEmulated({
+    coreBytes: spamCode,
+    allowedHostSlots: ["host_write"],
+    maxTranscriptEntries: 3,
+  });
+  assert.equal(capEntriesRes.ok, true);
+  if (capEntriesRes.ok) assert.equal(capEntriesRes.outcome, "transcript-cap");
+
+  // Agent Review #1 (PRRT_kwDOSejWrM7IzKf8): host_mem_alloc exhaustion returns canonical -ENOMEM (-12), not -1.
+  const oomCode: number[] = [];
+  oomCode.push(...armMovZ(0, 0x0300, 16)); // 48 MiB
+  oomCode.push(...armBl(oomCode.length, slotOffset(4)));
+  oomCode.push(...armMovZ(0, 0x0300, 16)); // 48 MiB (total 96 MiB)
+  oomCode.push(...armBl(oomCode.length, slotOffset(4)));
+  oomCode.push(...armMovZ(0, 0x0300, 16)); // 48 MiB -> exceeds 128 MiB -> must return -ENOMEM (-12)
+  oomCode.push(...armBl(oomCode.length, slotOffset(4)));
+  oomCode.push(...armAddImm(0, 0, -HOST_ERRNO.ENOMEM)); // 0 iff x0 == -12
+  oomCode.push(...armBl(oomCode.length, slotOffset(0)));
+  const oomRes = runArm64PortableEmulated({
+    coreBytes: oomCode,
+    allowedHostSlots: ["host_exit", "host_mem_alloc"],
+  });
+  assert.equal(oomRes.ok, true);
+  if (oomRes.ok) {
+    assert.equal(oomRes.outcome, "exited");
+    assert.equal(oomRes.exitCode, 0);
+  }
+
+  // Agent Review #2 (PRRT_kwDOSejWrM7IzKf_): >=120 argv entries do not corrupt strings, and >16 KiB fails closed.
+  const manyArgv: string[] = ["echo"];
+  for (let i = 1; i <= 150; i++) manyArgv.push(`a${String(i)}`);
+  const echoBytes = parseArm64PilotBytes(PORTABLE_ECHO_ARM64);
+  const manyRun = runArm64PortableEmulated({
+    coreBytes: echoBytes,
+    allowedHostSlots: PORTABLE_ECHO_ARM64.allowedHostSlots,
+    argv: manyArgv,
+  });
+  assert.equal(manyRun.ok, true, manyRun.ok ? "" : manyRun.message);
+  if (manyRun.ok) {
+    assert.equal(manyRun.outcome, "exited");
+    assert.equal(Buffer.from(manyRun.stdout).toString("utf8"), manyArgv.slice(1).join(" ") + "\n");
+  }
+  const hugeArgv = ["echo", "x".repeat(20000)];
+  const overflowRun = runArm64PortableEmulated({
+    coreBytes: echoBytes,
+    allowedHostSlots: PORTABLE_ECHO_ARM64.allowedHostSlots,
+    argv: hugeArgv,
+  });
+  assert.equal(overflowRun.ok, false);
+  if (!overflowRun.ok) assert.equal(overflowRun.code, "context-overflow");
+
+  // Agent Review #3 (PRRT_kwDOSejWrM7IzKgF) & #6 (PRRT_kwDOSejWrM7IzKgS):
+  // Open file handle survives rename + unlink, AND host_seek(h, -1, END) seeks to size - 1 (exact negative signed offset!).
+  const openInodeCode: number[] = [];
+  const openFails: number[] = [];
+  openInodeCode.push(...armLdrU64(19, 0, 40));
+  emitAsciiStore(openInodeCode, 19, 0, "/old");
+  emitAsciiStore(openInodeCode, 19, 16, "/new");
+  emitAsciiStore(openInodeCode, 19, 32, "HELLO");
+  // open("/old", RDWR|CREAT|TRUNC) -> x20
+  openInodeCode.push(
+    ...armMovReg(0, 19),
+    ...armMovZ(1, 4),
+    ...armMovZ(2, HOST_OPEN_FLAGS.RDWR | HOST_OPEN_FLAGS.CREAT | HOST_OPEN_FLAGS.TRUNC),
+    ...armMovZ(3, 0o644),
+  );
+  openInodeCode.push(...armBl(openInodeCode.length, slotOffset(12)));
+  openInodeCode.push(...armMovReg(20, 0));
+  // write(x20, "HELLO", 5) == 5
+  openInodeCode.push(...armMovReg(0, 20), ...armAddImm(1, 19, 32), ...armMovZ(2, 5));
+  openInodeCode.push(...armBl(openInodeCode.length, slotOffset(2)));
+  // rename("/old", "/new") == 0; unlink("/new", 0) == 0
+  openInodeCode.push(...armMovReg(0, 19), ...armMovZ(1, 4), ...armAddImm(2, 19, 16), ...armMovZ(3, 4));
+  openInodeCode.push(...armBl(openInodeCode.length, slotOffset(20)));
+  openInodeCode.push(...armAddImm(0, 19, 16), ...armMovZ(1, 4), ...armMovZ(2, 0));
+  openInodeCode.push(...armBl(openInodeCode.length, slotOffset(19)));
+  // fstat(x20, scratch+128) == 0 && size == 5 (still valid after rename + unlink!)
+  openInodeCode.push(...armMovReg(0, 20), ...armAddImm(1, 19, 128));
+  openInodeCode.push(...armBl(openInodeCode.length, slotOffset(14)));
+  openInodeCode.push(...armCmpImm(0, 0));
+  openFails.push(openInodeCode.length);
+  openInodeCode.push(...armBcond(COND_NE, 0));
+  openInodeCode.push(...armLdrU64(1, 19, 128));
+  openInodeCode.push(...armCmpImm(1, 5));
+  openFails.push(openInodeCode.length);
+  openInodeCode.push(...armBcond(COND_NE, 0));
+  // seek(x20, -1, END) -> MUST return 4 (not 5!) and read 'O'!
+  // movn x1, #0 -> 0x92800001 (sets x1 = 0xffffffffffffffff = -1)
+  openInodeCode.push(...armMovReg(0, 20), ...le32(0x92800001), ...armMovZ(2, HOST_SEEK_WHENCE.END));
+  openInodeCode.push(...armBl(openInodeCode.length, slotOffset(25)));
+  openInodeCode.push(...armCmpImm(0, 4));
+  openFails.push(openInodeCode.length);
+  openInodeCode.push(...armBcond(COND_NE, 0));
+  openInodeCode.push(...armMovReg(0, 20), ...armAddImm(1, 19, 64), ...armMovZ(2, 1));
+  openInodeCode.push(...armBl(openInodeCode.length, slotOffset(1)));
+  openInodeCode.push(...armCmpImm(0, 1));
+  openFails.push(openInodeCode.length);
+  openInodeCode.push(...armBcond(COND_NE, 0));
+  openInodeCode.push(...armMovZ(0, 1), ...armAddImm(1, 19, 64), ...armMovZ(2, 1));
+  openInodeCode.push(...armBl(openInodeCode.length, slotOffset(2)));
+  openInodeCode.push(...armMovReg(0, 20));
+  openInodeCode.push(...armBl(openInodeCode.length, slotOffset(3)));
+  openInodeCode.push(...armMovZ(0, 0));
+  openInodeCode.push(...armBl(openInodeCode.length, slotOffset(0)));
+  const openFailOff = openInodeCode.length;
+  openInodeCode.push(...armMovZ(0, 55));
+  openInodeCode.push(...armBl(openInodeCode.length, slotOffset(0)));
+  for (const p of openFails) {
+    const cond = openInodeCode[p]! & 0xf;
+    const patched = armBcond(cond, openFailOff - p);
+    for (let k = 0; k < 4; k++) openInodeCode[p + k] = patched[k]!;
+  }
+  const openInodeRes = runArm64PortableEmulated({
+    coreBytes: openInodeCode,
+    allowedHostSlots: ["host_exit", "host_read", "host_write", "host_close", "host_open", "host_fstat", "host_unlink", "host_rename", "host_seek"],
+  });
+  assert.equal(openInodeRes.ok, true, openInodeRes.ok ? "" : openInodeRes.message);
+  if (openInodeRes.ok) {
+    assert.equal(openInodeRes.outcome, "exited");
+    assert.equal(openInodeRes.exitCode, 0);
+    assert.equal(Buffer.from(openInodeRes.stdout).toString("utf8"), "O");
+  }
+
+  // Agent Review #4 (PRRT_kwDOSejWrM7IzKgJ): replay rejects mismatched terminal exitCode even with 0 host calls.
+  const retZero = [...armMovZ(0, 0), 0xc0, 0x03, 0x5f, 0xd6]; // mov x0, #0; ret
+  const retRun = runArm64PortableEmulated({ coreBytes: retZero, allowedHostSlots: [] });
+  assert.equal(retRun.ok, true);
+  if (retRun.ok) {
+    const forgedBase = { ...retRun.transcript, exitCode: 1 };
+    const forged: HostCallTranscript = { ...forgedBase, transcript_sha256: computeTranscriptDigest(forgedBase) };
+    const badExitReplay = replayArm64Transcript({ coreBytes: retZero, allowedHostSlots: [] }, forged);
+    assert.equal(badExitReplay.ok, true);
+    if (badExitReplay.ok) assert.equal(badExitReplay.outcome, "replay-mismatch");
+  }
+
+  // Agent Review #5 (PRRT_kwDOSejWrM7IzKgM): replay compares pointed-to filesystem path bytes (`inHex`) at the same guest address.
+  const openPathCode: number[] = [];
+  openPathCode.push(...armLdrU64(19, 0, 40));
+  emitAsciiStore(openPathCode, 19, 0, "/a");
+  openPathCode.push(...armMovReg(0, 19), ...armMovZ(1, 2), ...armMovZ(2, HOST_OPEN_FLAGS.RDONLY), ...armMovZ(3, 0));
+  openPathCode.push(...armBl(openPathCode.length, slotOffset(12)));
+  openPathCode.push(...armMovZ(0, 0));
+  openPathCode.push(...armBl(openPathCode.length, slotOffset(0)));
+  const openPathRun = runArm64PortableEmulated({
+    coreBytes: openPathCode,
+    allowedHostSlots: ["host_exit", "host_open"],
+  });
+  assert.equal(openPathRun.ok, true);
+  if (openPathRun.ok) {
+    // Mutate only the recorded `inHex` path byte ("/a" -> "/b") while keeping exact same guest pointer & length!
+    const origEntry = openPathRun.transcript.entries[0]!;
+    assert.ok(origEntry.inHex.length > 0, "expected host_open path bytes captured in inHex");
+    const mutatedInHex = origEntry.inHex.replace(/2f61$/, "2f62");
+    assert.notEqual(mutatedInHex, origEntry.inHex);
+    const mutatedEntries = [{ ...origEntry, inHex: mutatedInHex }, ...openPathRun.transcript.entries.slice(1)];
+    const forgedPathBase = { ...openPathRun.transcript, entries: mutatedEntries };
+    const forgedPath: HostCallTranscript = {
+      ...forgedPathBase,
+      transcript_sha256: computeTranscriptDigest(forgedPathBase),
+    };
+    const badPathReplay = replayArm64Transcript(
+      { coreBytes: openPathCode, allowedHostSlots: ["host_exit", "host_open"] },
+      forgedPath,
+    );
+    assert.equal(badPathReplay.ok, true);
+    if (badPathReplay.ok) assert.equal(badPathReplay.outcome, "replay-mismatch");
+  }
+});

@@ -193,6 +193,7 @@ export {
   type HostCallTranscript,
   type HostCallTranscriptEntry,
   type VirtualFsInitialFile,
+  type VirtualHostOutcome,
   type VirtualHostRunOptions,
   type VirtualHostRunResult,
 } from "./virtual-host.ts";
