@@ -1959,3 +1959,237 @@ export function deriveAllowedSyscalls(sites: readonly SyscallSite[]): string[] {
   }
   return out;
 }
+
+export type SyscallOffsetRange = {
+  readonly range_id: string;
+  readonly file_offset: number;
+  readonly used_length: number;
+};
+
+/**
+ * Memory-effect classification for a canonical Linux syscall during standalone leaf
+ * verification. Any syscall outside the explicit table classifies as `"unknown"` and
+ * is refused fail-closed.
+ */
+export type SyscallMemoryEffect =
+  | { readonly kind: "no_mem_write" }
+  | { readonly kind: "write_buf_len"; readonly bufArg: number; readonly lenArg: number }
+  | { readonly kind: "write_memory_havoc" }
+  | { readonly kind: "unknown" };
+
+/**
+ * Classifies the guest-memory write effects of a proved canonical Linux syscall name.
+ *
+ * - `"no_mem_write"`: never writes guest userspace memory (e.g. `write`, `exit_group`, `close`).
+ * - `"write_buf_len"`: writes only into `[arg[bufArg], arg[bufArg] + arg[lenArg])`; frame facts
+ *   survive only when that buffer is proven inside a writable non-stack data region, otherwise
+ *   all frame/memory facts are havoc'd.
+ * - `"write_memory_havoc"`: writes guest memory via struct/out-param pointers (e.g. `gettimeofday`,
+ *   `recvfrom`, `stat`, `readv`); unconditionally havocs all frame/memory facts.
+ * - `"unknown"`: address-space, signal, polymorphic, or unmodeled syscalls (`mmap`, `mprotect`,
+ *   `ioctl`, `prctl`, `clone`, `execve`, etc.); refused fail-closed.
+ */
+export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
+  switch (name) {
+    case "exit":
+    case "exit_group":
+    case "write":
+    case "pwrite64":
+    case "writev":
+    case "sendto":
+    case "sendmsg":
+    case "close":
+    case "lseek":
+    case "fsync":
+    case "fdatasync":
+    case "dup":
+    case "dup2":
+    case "dup3":
+    case "shutdown":
+    case "open":
+    case "openat":
+    case "creat":
+    case "access":
+    case "faccessat":
+    case "chdir":
+    case "mkdir":
+    case "mkdirat":
+    case "rmdir":
+    case "unlink":
+    case "unlinkat":
+    case "rename":
+    case "renameat":
+    case "renameat2":
+    case "link":
+    case "linkat":
+    case "symlink":
+    case "symlinkat":
+    case "chmod":
+    case "fchmod":
+    case "fchmodat":
+    case "truncate":
+    case "ftruncate":
+    case "utimensat":
+    case "getpid":
+    case "getppid":
+    case "getuid":
+    case "geteuid":
+    case "getgid":
+    case "getegid":
+    case "gettid":
+    case "umask":
+    case "sched_yield":
+    case "socket":
+    case "bind":
+    case "listen":
+    case "connect":
+    case "setsockopt":
+    case "epoll_create":
+    case "epoll_create1":
+    case "epoll_ctl":
+    case "eventfd":
+    case "eventfd2":
+    case "timerfd_create":
+    case "signalfd":
+    case "signalfd4":
+    case "kill":
+    case "tkill":
+    case "tgkill":
+      return { kind: "no_mem_write" };
+
+    case "read":
+    case "pread64":
+    case "getdents":
+    case "getdents64":
+    case "readlink":
+      return { kind: "write_buf_len", bufArg: 1, lenArg: 2 };
+
+    case "getrandom":
+    case "getcwd":
+      return { kind: "write_buf_len", bufArg: 0, lenArg: 1 };
+
+    case "readlinkat":
+      return { kind: "write_buf_len", bufArg: 2, lenArg: 3 };
+
+    case "gettimeofday":
+    case "clock_gettime":
+    case "clock_getres":
+    case "nanosleep":
+    case "clock_nanosleep":
+    case "sendmmsg": // writes `msg_len` back into each `struct mmsghdr` element
+    case "recvfrom":
+    case "recvmsg":
+    case "recvmmsg":
+    case "readv":
+    case "stat":
+    case "fstat":
+    case "lstat":
+    case "newfstatat":
+    case "statx":
+    case "statfs":
+    case "fstatfs":
+    case "uname":
+    case "pipe":
+    case "pipe2":
+    case "socketpair":
+    case "accept":
+    case "accept4":
+    case "getsockname":
+    case "getpeername":
+    case "getsockopt":
+    case "poll":
+    case "ppoll":
+    case "select":
+    case "pselect6":
+    case "epoll_wait":
+    case "epoll_pwait":
+    case "epoll_pwait2":
+    case "wait4":
+    case "waitid":
+    case "getrlimit":
+    case "setrlimit":
+    case "prlimit64":
+    case "timerfd_settime":
+    case "timerfd_gettime":
+    case "sendfile":
+    case "splice":
+    case "copy_file_range":
+    case "futex":
+      return { kind: "write_memory_havoc" };
+
+    default:
+      return { kind: "unknown" };
+  }
+}
+
+/**
+ * Per-range syscall offsets already proved allowed by `verifyElf` (`syscallPolicy`)
+ * against `project.json` `allowed_syscalls` in standalone layout.
+ */
+export type AllowedRangeSyscalls = {
+  /** Range-relative offsets of `syscall` / `svc #0` instructions proved in `allowed_syscalls`. */
+  readonly offsets: ReadonlySet<number>;
+  /** Subset of `offsets` proved to be process-terminating (`exit` or `exit_group`). */
+  readonly terminatingOffsets: ReadonlySet<number>;
+  /** Proved canonical Linux syscall name at each admitted range-relative offset. */
+  readonly namesByOffset: ReadonlyMap<number, string>;
+};
+
+/**
+ * Maps each authored range ID to the range-relative byte offsets whose `syscall` /
+ * `svc #0` instructions were proved allowed by `syscallPolicy`. Used by whole-project
+ * verification and `zero test` in standalone layout so per-range leaf checks honor the
+ * ELF-proved `allowed_syscalls` allowlist while still refusing every undeclared site.
+ */
+export function allowedSyscallOffsetsByRange(
+  ranges: readonly SyscallOffsetRange[],
+  sites: readonly SyscallSite[],
+): Map<string, AllowedRangeSyscalls> {
+  const byRange = new Map<
+    string,
+    { offsets: Set<number>; terminatingOffsets: Set<number>; namesByOffset: Map<number, string> }
+  >();
+  const rangeById = new Map<string, SyscallOffsetRange>();
+  for (let i = 0; i < ranges.length; i++) {
+    const r = ranges[i] as SyscallOffsetRange;
+    rangeById.set(r.range_id, r);
+  }
+  for (let i = 0; i < sites.length; i++) {
+    const site = sites[i] as SyscallSite;
+    if (
+      site.span_kind !== "authored" ||
+      site.allowed !== true ||
+      site.syscall_name === undefined ||
+      site.syscall_name === null
+    ) {
+      continue;
+    }
+    const range = rangeById.get(site.span_id);
+    if (range === undefined) {
+      continue;
+    }
+    const localOff = site.file_offset - range.file_offset;
+    if (localOff < 0 || localOff >= range.used_length) {
+      continue;
+    }
+    let entry = byRange.get(site.span_id);
+    if (entry === undefined) {
+      entry = {
+        offsets: new Set<number>(),
+        terminatingOffsets: new Set<number>(),
+        namesByOffset: new Map<number, string>(),
+      };
+      byRange.set(site.span_id, entry);
+    }
+    entry.offsets.add(localOff);
+    entry.namesByOffset.set(localOff, site.syscall_name);
+    if (site.syscall_name === "exit" || site.syscall_name === "exit_group") {
+      entry.terminatingOffsets.add(localOff);
+    }
+  }
+  const out = new Map<string, AllowedRangeSyscalls>();
+  for (const [id, entry] of byRange) {
+    out.set(id, entry);
+  }
+  return out;
+}

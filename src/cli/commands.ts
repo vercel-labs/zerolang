@@ -153,11 +153,18 @@ import { leafFlow, type FlowSummary } from "../verify/flow.ts";
 import { parseHexInput, type HexLine, type WordOrder } from "../verify/parse-hex.ts";
 import { packHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import {
+  hasElfMagic,
   inspectImageEnvelope,
   MAX_BSS_BYTES_USAGE,
   parseMaxBssBytes,
   type CatalogRange,
 } from "../verify/elf.ts";
+import { verifyElfAgainstProject } from "../verify/elf-project.ts";
+import {
+  allowedSyscallOffsetsByRange,
+  type AllowedRangeSyscalls,
+  type SyscallOffsetRange,
+} from "../verify/syscalls.ts";
 import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
@@ -814,6 +821,7 @@ export function verifyRangesScoped(
   scopeRangeId: string | null = null,
   profile: LeafProfile = LEAF_PROFILE,
   target: string = TARGET,
+  allowedSyscallsByRange: ReadonlyMap<string, AllowedRangeSyscalls> | null = null,
 ): RangeVerifyOutcome {
   const verifiedRanges: string[] = [];
   if (isWasmTarget(target)) {
@@ -914,11 +922,22 @@ export function verifyRangesScoped(
       continue;
     }
     const used = usedBytes(app, range);
-    const result = verifyLeaf(used, profile, {
-      callerRangeId: range.range_id,
-      callerVa: range.file_offset,
-      targets: placed.targets,
-    });
+    const result = verifyLeaf(
+      used,
+      profile,
+      {
+        callerRangeId: range.range_id,
+        callerVa: range.file_offset,
+        targets: placed.targets,
+      },
+      null,
+      null,
+      "bytes",
+      null,
+      null,
+      null,
+      allowedSyscallsByRange !== null ? (allowedSyscallsByRange.get(range.range_id) ?? null) : null,
+    );
     if (result.ok === false) {
       const refusal: RangeRefusal = {
         code: result.code,
@@ -945,8 +964,9 @@ function verifyRanges(
   placementsTrusted: boolean,
   profile: LeafProfile = LEAF_PROFILE,
   target: string = TARGET,
+  allowedSyscallsByRange: ReadonlyMap<string, AllowedRangeSyscalls> | null = null,
 ): RangeRefusal | null {
-  return verifyRangesScoped(app, ranges, placementsTrusted, null, profile, target).refusal;
+  return verifyRangesScoped(app, ranges, placementsTrusted, null, profile, target, allowedSyscallsByRange).refusal;
 }
 
 /**
@@ -2852,7 +2872,81 @@ function testCommand(args: Args): number {
     recorded = revision.sealed.receipt.results.public.length;
   }
   const profile = projectProfile(project);
-  const refusal = verifyRanges(project.app, project.file.ranges, current !== null, profile, project.file.target);
+  const isStandaloneElf =
+    !isWasmTarget(project.file.target) &&
+    hasElfMagic(project.app) &&
+    inspectImageEnvelope(project.app).kind !== "pinned";
+  let allowedSyscallsByRange: Map<string, AllowedRangeSyscalls> | null = null;
+  if (
+    isStandaloneElf &&
+    project.file.allowed_syscalls !== undefined &&
+    project.file.allowed_syscalls.length > 0
+  ) {
+    if (current === null) {
+      for (const range of project.file.ranges) {
+        if (range.catalog !== undefined) {
+          emit(
+            JSON.stringify(
+              {
+                ok: false,
+                code: "placement-untrusted",
+                message:
+                  "range " + range.range_id + " places " + range.catalog.id + "@" + range.catalog.version +
+                  "; a placement is accepted only from a revision this evaluator published",
+                offset: null,
+              },
+              null,
+              2,
+            ),
+          );
+          return EXIT_REJECTED;
+        }
+      }
+    }
+    const elfVerdict = verifyElfAgainstProject(project.app, project.dir, {
+      layout: "standalone",
+      maxBssBytes,
+    });
+    if (elfVerdict.status === "usage") {
+      return usageError(elfVerdict.message);
+    }
+    if (elfVerdict.status === "project") {
+      return refuse(elfVerdict.code, elfVerdict.message);
+    }
+    if (elfVerdict.status === "refused") {
+      emit(
+        JSON.stringify(
+          {
+            ok: false,
+            code: elfVerdict.report.code,
+            message: elfVerdict.report.message,
+            offset: elfVerdict.report.offset,
+          },
+          null,
+          2,
+        ),
+      );
+      return EXIT_REJECTED;
+    }
+    const syscallRanges: SyscallOffsetRange[] = [];
+    for (let i = 0; i < project.file.ranges.length; i++) {
+      const r = project.file.ranges[i]!;
+      syscallRanges.push({
+        range_id: r.range_id,
+        file_offset: r.file_offset,
+        used_length: r.used_length,
+      });
+    }
+    allowedSyscallsByRange = allowedSyscallOffsetsByRange(syscallRanges, elfVerdict.report.syscalls);
+  }
+  const refusal = verifyRanges(
+    project.app,
+    project.file.ranges,
+    current !== null,
+    profile,
+    project.file.target,
+    allowedSyscallsByRange,
+  );
   if (refusal !== null) {
     emit(JSON.stringify({ ok: false, code: refusal.code, message: refusal.message, offset: refusal.offset }, null, 2));
     return EXIT_REJECTED;
@@ -2925,7 +3019,10 @@ function testCommand(args: Args): number {
     return EXIT_OK;
   }
   if (wantCoverage) {
-    const mapRes = buildProjectCoverageMap(project, { maxBssBytes });
+    const mapRes = buildProjectCoverageMap(project, {
+      layout: isStandaloneElf ? "standalone" : "envelope",
+      maxBssBytes,
+    });
     if (mapRes.ok === false) {
       return refuse(mapRes.code, mapRes.message);
     }

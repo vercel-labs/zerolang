@@ -57,7 +57,12 @@ import {
 } from "./elf.ts";
 import { codeVaForRange, extractElfRoRegions, type JumpTableContext, type RoDataRegion } from "./jump-tables.ts";
 import { parseHexWithMap } from "./source-map.ts";
-import { deriveAllowedSyscalls } from "./syscalls.ts";
+import {
+  allowedSyscallOffsetsByRange,
+  deriveAllowedSyscalls,
+  type AllowedRangeSyscalls,
+  type SyscallOffsetRange,
+} from "./syscalls.ts";
 import { isWasm64Target, isWasmTarget, isWasmThreadsTarget, validateWasmTargetAndAbi } from "../wasm/targets.ts";
 import {
   type WasmLeafVerifyResult,
@@ -395,11 +400,12 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     for (const range of verifiedCatalogRanges) {
       pinnedCatalog.push(range.range_id);
     }
+    const effectiveLayout: ElfLayout = options.layout ?? "envelope";
     elfResult = verifyElf(project.app, {
       ranges: authored,
       catalog: verifiedCatalogRanges,
       pinnedCatalog,
-      layout: options.layout ?? "envelope",
+      layout: effectiveLayout,
       arch,
       profile: elfProfile ?? undefined,
       maxBssBytes: options.maxBssBytes,
@@ -412,6 +418,27 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     if (elfResult.ok) {
       derivedSyscalls = deriveAllowedSyscalls(elfResult.syscalls);
     }
+  }
+
+  const effectiveLayout: ElfLayout = options.layout ?? "envelope";
+  let allowedSyscallsByRange: Map<string, AllowedRangeSyscalls> | null = null;
+  if (
+    effectiveLayout === "standalone" &&
+    elfResult !== null &&
+    elfResult.ok === true &&
+    project.file.allowed_syscalls !== undefined &&
+    project.file.allowed_syscalls.length > 0
+  ) {
+    const syscallRanges: SyscallOffsetRange[] = [];
+    for (let i = 0; i < project.file.ranges.length; i++) {
+      const r = project.file.ranges[i]!;
+      syscallRanges.push({
+        range_id: r.range_id,
+        file_offset: r.file_offset,
+        used_length: r.used_length,
+      });
+    }
+    allowedSyscallsByRange = allowedSyscallOffsetsByRange(syscallRanges, elfResult.syscalls);
   }
 
   const rangeSummaries: RangeVerifySummary[] = [];
@@ -743,6 +770,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         callCtx,
         waiverWindows.get(range.range_id) ?? null,
         jumpTableCtx,
+        allowedSyscallsByRange !== null ? (allowedSyscallsByRange.get(range.range_id) ?? null) : null,
       );
       const waivers: string[] = [];
       for (let w = 0; w < scan.waived.length; w++) {

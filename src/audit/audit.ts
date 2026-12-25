@@ -22,6 +22,7 @@ import {
   type RangeSpec,
 } from "../project/project.ts";
 import { digestBytes } from "../receipt/receipt.ts";
+import type { AllowedRangeSyscalls } from "../verify/syscalls.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import type { JumpTableContext } from "../verify/jump-tables.ts";
 import type { CallContext } from "../verify/calls.ts";
@@ -150,8 +151,9 @@ export function verifyRangeWithWaivers(
   callCtx: CallContext | null,
   windows: readonly WaiverWindow[] | null,
   jumpTableCtx: JumpTableContext | null = null,
+  allowedSyscalls: AllowedRangeSyscalls | null = null,
 ): RangeWaiverScan {
-  const res = verifyLeaf(bytes, profile, callCtx, null, null, "bytes", windows, jumpTableCtx);
+  const res = verifyLeaf(bytes, profile, callCtx, null, null, "bytes", windows, jumpTableCtx, null, allowedSyscalls);
   const waived: WaivedViolation[] = [];
   for (let i = 0; i < res.waived.length; i++) {
     const site = res.waived[i] as WaivedSite;

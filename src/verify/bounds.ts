@@ -63,6 +63,7 @@ import {
   type JumpTableContext,
 } from "./jump-tables.ts";
 import { applyInsn, isReturnInsn, solveFlow, type StepInsnFn } from "./transfer.ts";
+import type { AllowedRangeSyscalls } from "./syscalls.ts";
 import { liftAndCheckArm64 } from "./lift-arm64.ts";
 import { liftAndCheckX64 } from "./lift-x64.ts";
 import { makeIrStepInsnArm64, makeIrStepInsnX64 } from "./transfer-ir.ts";
@@ -917,6 +918,7 @@ export function structureStates(
   jumpTableCtx: JumpTableContext | null = null,
   stepInsn: StepInsnFn = applyInsn,
   abiCtx: ForeignAbiVerifyContext | null = null,
+  allowedSyscalls: AllowedRangeSyscalls | null = null,
 ): StructureFlow | Violation {
   if (insns.length === 0) {
     return violation("undecodable", null, "no instructions", "the leaf contains no instructions");
@@ -1027,13 +1029,20 @@ export function structureStates(
   }
 
   const tailSet = tailCallOffsets.size > 0 ? tailCallOffsets : null;
-  const built = buildCfg(insns, indexOf, byteLength, tailSet, jtMap);
+  const built = buildCfg(
+    insns,
+    indexOf,
+    byteLength,
+    tailSet,
+    jtMap,
+    allowedSyscalls !== null ? allowedSyscalls.terminatingOffsets : null,
+  );
   if (built.ok === false) {
     return built.violation;
   }
   const cfg = built.cfg;
 
-  const flow = solveFlow(insns, cfg, profile, callTargets, entry, null, tailSet, contract, stepInsn);
+  const flow = solveFlow(insns, cfg, profile, callTargets, entry, null, tailSet, contract, stepInsn, allowedSyscalls);
   if (flow.ok === false) {
     return flow.violation;
   }
@@ -1202,6 +1211,7 @@ export function verifyStructure(
   jumpTableCtx: JumpTableContext | null = null,
   stepInsn: StepInsnFn = applyInsn,
   abiCtx: ForeignAbiVerifyContext | null = null,
+  allowedSyscalls: AllowedRangeSyscalls | null = null,
 ): StructureResult {
   const res = verifyStructureCore(
     insns,
@@ -1214,6 +1224,7 @@ export function verifyStructure(
     jumpTableCtx,
     stepInsn,
     abiCtx,
+    allowedSyscalls,
   );
   if (stepInsn === applyInsn && process.env.ZERO_IR_SHADOW === "1") {
     const archS = archById(profile.target) ?? DEFAULT_ARCH;
@@ -1237,6 +1248,8 @@ export function verifyStructure(
       null,
       jumpTableCtx,
       irStep,
+      abiCtx,
+      allowedSyscalls,
     );
     const oldCode = res.ok ? "verified" : res.code;
     const irCode = irRes.ok ? "verified" : irRes.code;
@@ -1261,8 +1274,19 @@ function verifyStructureCore(
   jumpTableCtx: JumpTableContext | null = null,
   stepInsn: StepInsnFn = applyInsn,
   abiCtx: ForeignAbiVerifyContext | null = null,
+  allowedSyscalls: AllowedRangeSyscalls | null = null,
 ): StructureResult {
-  const solved = structureStates(insns, byteLength, profile, callCtx, contract, jumpTableCtx, stepInsn, abiCtx);
+  const solved = structureStates(
+    insns,
+    byteLength,
+    profile,
+    callCtx,
+    contract,
+    jumpTableCtx,
+    stepInsn,
+    abiCtx,
+    allowedSyscalls,
+  );
   if (solved.ok === false) {
     return solved;
   }
