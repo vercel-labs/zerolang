@@ -37,6 +37,7 @@ import {
   SIGSYS,
   SYS_RESULT_EXIT,
   SYS_RESULT_SECCOMP,
+  SYS_RESULT_SIGNAL,
   SYS_RESULT_TIMEOUT,
   parseDeclaredArm64Syscalls,
 } from "./syscall.ts";
@@ -235,6 +236,7 @@ function signalName(sig: number): string {
   if (sig === SIGKILL) return "SIGKILL";
   if (sig === SIGSEGV) return "SIGSEGV";
   if (sig === 13) return "SIGPIPE";
+  if (sig === 15) return "SIGTERM";
   if (sig === 24) return "SIGXCPU";
   if (sig === SIGSYS) return "SIGSYS";
   return "SIG" + String(sig);
@@ -1257,6 +1259,17 @@ export function runArm64ElfEmu(opts: EmuElfOptions): EmuReply {
           outcome = "exited";
           ok = true;
           exit = sysEnv.exitCode;
+          break;
+        }
+        if (sysRes === SYS_RESULT_SIGNAL) {
+          const kSig: number = sysEnv.killedSignal ?? SIGKILL;
+          outcome = "fault";
+          ok = false;
+          sig = kSig;
+          sigName = signalName(kSig);
+          exit = 128 + kSig;
+          cpu.setPc(pc);
+          fault = makeFault(cpu, mem, kSig, 0, pc, elfOffsetOf(mem.regions, pc));
           break;
         }
         if (sysRes === SYS_RESULT_SECCOMP) {

@@ -73,7 +73,7 @@ function runZero(args: readonly string[], env: Record<string, string> = {}): Out
 const PROGRAM: readonly string[] = ["node", "src/cli.ts"];
 
 test("the registry lists the shipped experiments", () => {
-  assert.deepEqual(names(EXPERIMENTAL_FEATURES), ["prove"]);
+  assert.deepEqual(names(EXPERIMENTAL_FEATURES), ["prove", "xplat"]);
   assert.equal(EXPERIMENTAL_ENV, "ZERO_EXPERIMENTAL");
 });
 

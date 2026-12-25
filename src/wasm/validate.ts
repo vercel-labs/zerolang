@@ -26,7 +26,11 @@ import {
 } from "./decode.ts";
 import { WASM_ORACLE_NAME } from "./oracle.ts";
 import { wasmSlotSlackProblem } from "./slot.ts";
-import { validateWasmImportForProfile, validateWasmMemoryLimits } from "./targets.ts";
+import {
+  resolveEffectiveAllowMemoryGrow,
+  validateWasmImportForProfile,
+  validateWasmMemoryLimits,
+} from "./targets.ts";
 import {
   WASM64_SPEC_MAX_PAGES_HI,
   WASM64_SPEC_MAX_PAGES_LO,
@@ -106,6 +110,8 @@ export type WasmValidateOptions = {
   memory64?: boolean;
   /** Allow WebAssembly threads & atomics (`0x03`/`0x07` shared memory and `0xfe` opcodes). Defaults to profile.threads === true (false when unprofiled). */
   threads?: boolean;
+  /** Opt in to statically bounded `memory.grow` on non-leaf, non-shared module profiles (refused on leaf & shared profiles). */
+  allowBoundedMemoryGrow?: boolean;
   /** Require 5-byte padded LEB128 section and code-body size headers plus 0x00 slot slack. */
   requirePadded?: boolean;
   /** Maximum module byte size. Defaults to profile.maxModuleBytes or WASM_MAX_MODULE_BYTES. */
@@ -170,6 +176,9 @@ type ValidatorCtx = {
   tables: TableSig[];
   memCount: number;
   mem0Is64: boolean;
+  mem0IsShared: boolean;
+  mem0HasExplicitMax: boolean;
+  hasProfile: boolean;
   dataCount: number;
   hasDataCount: boolean;
   elemCount: number;
@@ -1420,12 +1429,16 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
       pushVal(ctx.mem0Is64 ? VAL_I64 : VAL_I32, insn);
     } else if (op === 0x40) {
       ctx.usesMemoryGrow = true;
-      if (!ctx.allowMemoryGrow) {
+      if (!ctx.allowMemoryGrow || ctx.mem0IsShared) {
         fail("memory-grow-disallowed", "memory.grow is disallowed by profile", insn);
         break;
       }
       if (ctx.memCount === 0) {
         fail("wasm-unknown-memory", "unknown memory 0", insn);
+        break;
+      }
+      if (ctx.hasProfile && !ctx.mem0HasExplicitMax) {
+        fail("memory-grow-unbounded", "memory.grow requires an explicit memory maximum limit", insn);
         break;
       }
       const memAddrType = ctx.mem0Is64 ? VAL_I64 : VAL_I32;
@@ -1880,7 +1893,10 @@ export function validateDecodedWasmModule(
     };
   }
   const allowThreads = threadsRes.allowThreads;
-  const allowMemoryGrow = profile !== null ? profile.memory.allowMemoryGrow : true;
+  const allowMemoryGrow =
+    profile !== null
+      ? resolveEffectiveAllowMemoryGrow(profile, options.allowBoundedMemoryGrow)
+      : true;
   const requirePadded = options.requirePadded ?? false;
   const maxModuleBytes =
     options.maxModuleBytes ?? (profile !== null ? profile.maxModuleBytes : WASM_MAX_MODULE_BYTES);
@@ -2007,6 +2023,8 @@ export function validateDecodedWasmModule(
   const tables: TableSig[] = [];
   let memCount = 0;
   let mem0Is64 = false;
+  let mem0IsShared = false;
+  let mem0HasExplicitMax = false;
 
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i]!;
@@ -2064,7 +2082,11 @@ export function validateDecodedWasmModule(
         }
       }
       if (lim.shared === true) usesSharedMemory = true;
-      if (memCount === 0) mem0Is64 = lim.memory64 === true;
+      if (memCount === 0) {
+        mem0Is64 = lim.memory64 === true;
+        mem0IsShared = lim.shared === true;
+        mem0HasExplicitMax = lim.max !== null;
+      }
       memCount += 1;
     } else if (imp.desc.kind === "table") {
       const lim = imp.desc.tableType.limits;
@@ -2196,7 +2218,11 @@ export function validateDecodedWasmModule(
       }
     }
     if (lim.shared === true) usesSharedMemory = true;
-    if (memCount === 0) mem0Is64 = lim.memory64 === true;
+    if (memCount === 0) {
+      mem0Is64 = lim.memory64 === true;
+      mem0IsShared = lim.shared === true;
+      mem0HasExplicitMax = lim.max !== null;
+    }
     memCount += 1;
   }
 
@@ -2510,6 +2536,9 @@ export function validateDecodedWasmModule(
     tables,
     memCount,
     mem0Is64,
+    mem0IsShared,
+    mem0HasExplicitMax,
+    hasProfile: profile !== null,
     dataCount: mod.dataCount !== null ? mod.dataCount : mod.data.length,
     hasDataCount: mod.dataCount !== null,
     elemCount: mod.elements.length,
