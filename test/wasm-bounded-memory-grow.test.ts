@@ -384,6 +384,29 @@ test("cross-callee, call_indirect, loop-wrapped callee, and start+entry cumulati
     assert.equal(badExpStart.ok, false);
     assert.equal(badExpStart.code, "memory-grow-unbounded");
   }
+
+  // 8. Negative exported funcref table entry: start grows 2 pages and a non-exported function placed
+  //    in an exported funcref table grows 2 pages (2 + 2 = 4 > 3 on 1..4) -> host can invoke the
+  //    table function after start, so full-module verification must fail closed with memory-grow-unbounded.
+  {
+    const typeSec = section(1, vec([encodeFuncType([], []), encodeFuncType([], [I32])]));
+    const funcSec = section(3, [...uleb(2), 0, 1]);
+    const tableSec = section(4, vec([[0x70, 0x01, 0x01, 0x01]]));
+    const memSec = section(5, vec([[0x01, ...uleb(1), ...uleb(4)]]));
+    const expSec = section(7, vec([encodeExport("tbl", 0x01, 0)])); // export table 0 (kind 0x01), no exported funcs
+    const startSec = section(8, [...uleb(0)]);
+    const elemSec = section(9, vec([[0x00, 0x41, 0x00, 0x0b, ...uleb(1), 0x01]])); // table[0] = func 1
+    const startBody = [0x00, 0x41, 0x02, 0x40, 0x00, 0x1a, 0x0b]; // func 0 (start, grows 2)
+    const tblFnBody = [0x00, 0x41, 0x02, 0x40, 0x00, 0x0b];       // func 1 (in exported table, grows 2)
+    const codeSec = section(10, vec([encodeBody(startBody), encodeBody(tblFnBody)]));
+    const expTblMod = buildModule([typeSec, funcSec, tableSec, memSec, expSec, startSec, elemSec, codeSec]);
+    const badExpTbl = verifyWasmModuleLeaf(expTblMod, {
+      profile: WASM32_BROWSER_PROFILE,
+      allowBoundedMemoryGrow: true,
+    });
+    assert.equal(badExpTbl.ok, false);
+    assert.equal(badExpTbl.code, "memory-grow-unbounded");
+  }
 });
 
 test("CLI validate-wasm and verify-wasm-leaf enforce --allow-bounded-memory-grow opt-in", () => {

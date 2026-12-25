@@ -7237,6 +7237,14 @@ export function verifyWasmModuleLeaf(
     memoryBytes: memories.length > 0 ? memories[0]!.minBytes : 0,
     maxGrowPages: 0,
   };
+  let hasHostAccessibleFuncrefTable = false;
+  for (let ti = 0; ti < allTables.length; ti++) {
+    const tbl = allTables[ti]!;
+    if (tbl.elemType === "funcref" && (!tbl.isLocal || exportedTables.has(ti))) {
+      hasHostAccessibleFuncrefTable = true;
+      break;
+    }
+  }
   let startGrowPages = 0;
   let maxEntryGrowPages = 0;
   let maxAnyGrowPages = 0;
@@ -7388,8 +7396,13 @@ export function verifyWasmModuleLeaf(
     if (mod.start !== null && fnIdx === mod.start) {
       startGrowPages = fnGrow;
     }
+    const isHostTableEntry =
+      hasHostAccessibleFuncrefTable &&
+      (tableReferencedFuncs.has(fnIdx) || declaredFuncs.has(fnIdx));
     const isEntryFunc =
-      selectedFuncIndex !== null ? fnIdx === selectedFuncIndex : exportedFuncIndices.has(fnIdx);
+      selectedFuncIndex !== null
+        ? fnIdx === selectedFuncIndex
+        : exportedFuncIndices.has(fnIdx) || isHostTableEntry;
     if (isEntryFunc && fnGrow > maxEntryGrowPages) {
       maxEntryGrowPages = fnGrow;
     }
@@ -7409,7 +7422,11 @@ export function verifyWasmModuleLeaf(
     if (res.facts.writesMemory) combined.writesMemory = true;
   }
 
-  const hasEntryOrStart = selectedFuncIndex !== null || exportedFuncIndices.size > 0 || mod.start !== null;
+  const hasEntryOrStart =
+    selectedFuncIndex !== null ||
+    exportedFuncIndices.size > 0 ||
+    hasHostAccessibleFuncrefTable ||
+    mod.start !== null;
   const totalModuleGrowPages = hasEntryOrStart ? startGrowPages + maxEntryGrowPages : maxAnyGrowPages;
   if (
     startGrowPages > 0 &&
