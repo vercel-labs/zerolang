@@ -929,7 +929,11 @@ export function packWin32X64PortablePe(opts: PackWin32X64Options): PackWin32X64R
     const bytes = parseWin32ShimChunkBytes(chunk);
     shimHasher.update(chunk.name + "\0");
     shimHasher.update(Uint8Array.from(bytes));
-    if (chunk.slotIndex >= 0 && !enabledIndices.has(chunk.slotIndex)) {
+    const slotEnabled =
+      chunk.slotIndex < 0 ||
+      enabledIndices.has(chunk.slotIndex) ||
+      (chunk.slotIndex === 3 && enabledIndices.has(17));
+    if (!slotEnabled) {
       continue;
     }
     image.set(bytes, chunk.rva);

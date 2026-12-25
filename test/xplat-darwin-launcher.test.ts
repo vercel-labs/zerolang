@@ -486,7 +486,7 @@ test("live darwin-aarch64 guest-exec-macos conformance, Seatbelt, timeout, SIGTR
       fEmit((0x91000260 | ((s.at & 0xfff) << 10) | (rP & 31)) >>> 0);
       fMov(rL, s.len);
     };
-    fEmit(0xf9400c13, 0xf9401415); // x19 = rodata_ptr, x21 = scratch_ptr
+    fEmit(0x900000b3, 0xf9401415); // adrp x19, +0x14000 (0x18000 .rodata), ldr x21, [x0,#40] (scratch_ptr)
     fEmit(0xaa1503e0); fMov(1, 128); fCall(23); fPos(1); // getcwd
     fStr(0, 1, sD); fMov(2, 0o755); fCall(18); fZero(2); // mkdir
     fStr(0, 1, sF1); fMov(2, 0x32); fMov(3, 0o644); fCall(12); fPos(3); fEmit(0xaa0003f4); // open

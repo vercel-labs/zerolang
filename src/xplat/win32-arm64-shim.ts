@@ -1112,7 +1112,7 @@ e3 03 01 2a                    ; 1dfc: mov w3, w1
 e5 13 40 b9                    ; 1e08: ldr w5, [sp, #0x10]
 45 00 00 34                    ; 1e0c: cbz w5, +0x08                  -> 0x1e14
 84 00 08 91                    ; 1e10: add x4, x4, #0x200
-40 bd 9f 52                    ; 1e14: mov w0, #65001
+20 bd 9f 52                    ; 1e14: mov w0, #65001                 ; CP_UTF8 (0xfde9)
 01 01 80 52                    ; 1e18: mov w1, #8
 45 1f 80 52                    ; 1e1c: mov w5, #250
 d0 00 00 f0                    ; 1e20: adrp x16, +0x1b000             -> 0x1C000
@@ -1190,7 +1190,7 @@ c0 03 5f d6                    ; 1f0c: ret
 `,
   },
 
-  // === 26. emit_utf16_out at 0x1F20 (112 B <= 128 B) ===
+  // === 26. emit_utf16_out at 0x1F20 (116 B <= 128 B) ===
   {
     name: "emit_utf16_out",
     rva: 0x1f20,
@@ -1203,30 +1203,32 @@ fd 03 00 91                    ; 1f24: mov x29, sp
 e0 0f 01 a9                    ; 1f28: stp x0, x3, [sp, #0x10]        ; srcW, cch
 e4 23 00 b9                    ; 1f2c: str w4, [sp, #0x20]            ; isDirRead
 04 fe ff 97                    ; 1f30: bl -0x7f0                      -> 0x1740 (check_out_buf)
-80 02 00 b5                    ; 1f34: cbnz x0, +0x50                 -> 0x1f84 (.done)
-e3 7b 00 32                    ; 1f38: mov w3, #0x7fffffff
-5f 00 03 eb                    ; 1f3c: cmp x2, x3
-62 80 82 9a                    ; 1f40: csel x2, x3, x2, hi
-e4 03 01 aa                    ; 1f44: mov x4, x1
-e5 03 02 aa                    ; 1f48: mov x5, x2
-e2 0f 41 a9                    ; 1f4c: ldp x2, x3, [sp, #0x10]
-40 bd 9f 52                    ; 1f50: mov w0, #65001
-01 00 80 52                    ; 1f54: mov w1, #0
-06 00 80 d2                    ; 1f58: mov x6, #0
-07 00 80 d2                    ; 1f5c: mov x7, #0
-d0 00 00 f0                    ; 1f60: adrp x16, +0x1b000             -> 0x1C000
-10 2a 40 f9                    ; 1f64: ldr x16, [x16, #0x50]          ; WideCharToMultiByte
-00 02 3f d6                    ; 1f68: blr x16
-1f 00 00 71                    ; 1f6c: cmp w0, #0
-ac 00 00 54                    ; 1f70: b.gt +0x14                     -> 0x1f84 (.done)
-e4 23 40 b9                    ; 1f74: ldr w4, [sp, #0x20]
-20 04 80 92                    ; 1f78: mov x0, #-34
-44 00 00 34                    ; 1f7c: cbz w4, +0x08                  -> 0x1f84 (.done)
-a0 02 80 92                    ; 1f80: mov x0, #-22
-; .done (1f84):
-bf 03 00 91                    ; 1f84: mov sp, x29
-fd 7b c4 a8                    ; 1f88: ldp x29, x30, [sp], #0x40
-c0 03 5f d6                    ; 1f8c: ret
+a0 02 00 b5                    ; 1f34: cbnz x0, +0x54                 -> 0x1f88 (.done)
+02 02 00 b4                    ; 1f38: cbz x2, +0x40                  -> 0x1f78 (.overflow: outLen==0!)
+e3 7b 00 32                    ; 1f3c: mov w3, #0x7fffffff
+5f 00 03 eb                    ; 1f40: cmp x2, x3
+62 80 82 9a                    ; 1f44: csel x2, x3, x2, hi
+e4 03 01 aa                    ; 1f48: mov x4, x1
+e5 03 02 aa                    ; 1f4c: mov x5, x2
+e2 0f 41 a9                    ; 1f50: ldp x2, x3, [sp, #0x10]
+20 bd 9f 52                    ; 1f54: mov w0, #65001                 ; CP_UTF8 (0xfde9)
+01 00 80 52                    ; 1f58: mov w1, #0
+06 00 80 d2                    ; 1f5c: mov x6, #0
+07 00 80 d2                    ; 1f60: mov x7, #0
+d0 00 00 f0                    ; 1f64: adrp x16, +0x1b000             -> 0x1C000
+10 2a 40 f9                    ; 1f68: ldr x16, [x16, #0x50]          ; WideCharToMultiByte
+00 02 3f d6                    ; 1f6c: blr x16
+1f 00 00 71                    ; 1f70: cmp w0, #0
+ac 00 00 54                    ; 1f74: b.gt +0x14                     -> 0x1f88 (.done)
+; .overflow (1f78):
+e4 23 40 b9                    ; 1f78: ldr w4, [sp, #0x20]
+20 04 80 92                    ; 1f7c: mov x0, #-34                   ; -ERANGE (getcwd)
+44 00 00 34                    ; 1f80: cbz w4, +0x08                  -> 0x1f88 (.done)
+a0 02 80 92                    ; 1f84: mov x0, #-22                   ; -EINVAL (dir_read)
+; .done (1f88):
+bf 03 00 91                    ; 1f88: mov sp, x29
+fd 7b c4 a8                    ; 1f8c: ldp x29, x30, [sp], #0x40
+c0 03 5f d6                    ; 1f90: ret
 `,
   },
 

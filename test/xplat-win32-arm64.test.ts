@@ -553,6 +553,129 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
   });
   assert.equal(r27.ok, false);
   if (!r27.ok) assert.equal(r27.code, "win32-arm64-self-verified-iat-call");
+
+  // 28. Security hardening: check_out_buf on x1, copy x1 -> x4, overwrite x1 with sp, then ReadFile -> MUST FAIL CLOSED
+  const checkOutStub: Win32Arm64ShimChunk = {
+    name: "check_out_buf",
+    rva: 0x1740,
+    slotIndex: -1,
+    unwind: "leaf",
+    kind: "self_verified",
+    hex: "00 00 80 d2  c0 03 5f d6",
+  };
+  const badReadOverwrite: Win32Arm64ShimChunk[] = [
+    checkOutStub,
+    {
+      name: "bad_read_overwrite",
+      rva: 0x1480,
+      slotIndex: 1,
+      unwind: "frame-fp-32-ehandler",
+      hex: `
+        fd 7b be a9 ; 1480: stp x29, x30, [sp, #-0x20]!
+        fd 03 00 91 ; 1484: mov x29, sp
+        af 00 00 94 ; 1488: bl +0x2bc -> 0x1740? exact: 0x1740-0x1488=0x2b8 -> ae 00 00 94
+        00 00 00 00
+      `,
+    },
+  ];
+  // Compute exact bl offset cleanly:
+  badReadOverwrite[1] = {
+    name: "bad_read_overwrite",
+    rva: 0x1480,
+    slotIndex: 1,
+    unwind: "frame-fp-32-ehandler",
+    hex: `
+      fd 7b be a9 ; 1480: stp x29, x30, [sp, #-0x20]!
+      fd 03 00 91 ; 1484: mov x29, sp
+      ae 00 00 94 ; 1488: bl +0x2b8 -> 0x1740 (check_out_buf)
+      60 01 00 b5 ; 148c: cbnz x0, +0x2c -> 0x14b8 (.done)
+      e4 03 01 aa ; 1490: mov x4, x1 (transfers checkedOutPtrReg to x4)
+      e1 03 00 91 ; 1494: mov x1, sp (overwrites x1 with stack pointer!)
+      e3 43 00 91 ; 1498: add x3, sp, #0x10 (stack-local-safe)
+      04 00 80 d2 ; 149c: mov x4, #0 (NULL lpOverlapped)
+      d0 00 00 f0 ; 14a0: adrp x16, +0x1b000 -> 0x1C000
+      10 0e 40 f9 ; 14a4: ldr x16, [x16, #0x18] (ReadFile)
+      00 02 3f d6 ; 14a8: blr x16
+      1f 20 03 d5 ; 14ac: nop
+      1f 20 03 d5 ; 14b0: nop
+      1f 20 03 d5 ; 14b4: nop
+      bf 03 00 91 ; 14b8: mov sp, x29
+      fd 7b c2 a8 ; 14bc: ldp x29, x30, [sp], #0x20
+      c0 03 5f d6 ; 14c0: ret
+    `,
+  };
+  const r28 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_read"],
+    chunks: badReadOverwrite,
+  });
+  assert.equal(r28.ok, false);
+  if (!r28.ok) assert.equal(r28.code, "win32-arm64-call-may-clobber-frame");
+
+  // 29. Security hardening: check_out_buf on x1, copy x1 -> x4, overwrite x1 with sp, then BCryptGenRandom -> MUST FAIL CLOSED
+  const badRngOverwrite: Win32Arm64ShimChunk[] = [
+    checkOutStub,
+    {
+      name: "bad_rng_overwrite",
+      rva: 0x1c40,
+      slotIndex: 9,
+      unwind: "frame-fp-32-ehandler",
+      hex: `
+        fd 7b be a9 ; 1c40: stp x29, x30, [sp, #-0x20]!
+        fd 03 00 91 ; 1c44: mov x29, sp
+        be fe ff 97 ; 1c48: bl -0x508 -> 0x1740 (check_out_buf)
+        40 01 00 b5 ; 1c4c: cbnz x0, +0x28 -> 0x1c74 (.done)
+        e4 03 01 aa ; 1c50: mov x4, x1
+        e1 03 00 91 ; 1c54: mov x1, sp (overwrites x1 with stack pointer!)
+        00 00 80 d2 ; 1c58: mov x0, #0 (NULL hAlgorithm)
+        43 00 80 52 ; 1c5c: mov w3, #2
+        d0 00 00 f0 ; 1c60: adrp x16, +0x1b000 -> 0x1C000
+        10 c2 40 f9 ; 1c64: ldr x16, [x16, #0x180] (BCryptGenRandom)
+        00 02 3f d6 ; 1c68: blr x16
+        1f 20 03 d5 ; 1c6c: nop
+        1f 20 03 d5 ; 1c70: nop
+        bf 03 00 91 ; 1c74: mov sp, x29
+        fd 7b c2 a8 ; 1c78: ldp x29, x30, [sp], #0x20
+        c0 03 5f d6 ; 1c7c: ret
+      `,
+    },
+  ];
+  const r29 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_get_random"],
+    chunks: badRngOverwrite,
+  });
+  assert.equal(r29.ok, false);
+  if (!r29.ok) assert.equal(r29.code, "win32-arm64-call-may-clobber-frame");
+
+  // 30. Security hardening: check_out_buf(x1, 48), copy x1 -> x4, overwrite x1 with sp, then stp [x1, #0] -> MUST FAIL CLOSED
+  const badStoreOverwrite: Win32Arm64ShimChunk[] = [
+    checkOutStub,
+    {
+      name: "bad_store_overwrite",
+      rva: 0x3100,
+      slotIndex: -1,
+      unwind: "frame-fp-16-ehandler",
+      kind: "self_verified",
+      hex: `
+        fd 7b bf a9 ; 3100: stp x29, x30, [sp, #-0x10]!
+        fd 03 00 91 ; 3104: mov x29, sp
+        02 06 80 d2 ; 3108: mov x2, #48
+        8d f9 ff 97 ; 310c: bl -0x19cc -> 0x1740 (check_out_buf)
+        80 00 00 b5 ; 3110: cbnz x0, +0x10 -> 0x3120 (.done)
+        e4 03 01 aa ; 3114: mov x4, x1
+        e1 03 00 91 ; 3118: mov x1, sp (overwrites x1 with stack pointer!)
+        24 14 00 a9 ; 311c: stp x4, x5, [x1, #0] (clobbers saved FP/LR!)
+        bf 03 00 91 ; 3120: mov sp, x29
+        fd 7b c1 a8 ; 3124: ldp x29, x30, [sp], #0x10
+        c0 03 5f d6 ; 3128: ret
+      `,
+    },
+  ];
+  const r30 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit"],
+    chunks: badStoreOverwrite,
+  });
+  assert.equal(r30.ok, false);
+  if (!r30.ok) assert.equal(r30.code, "win32-arm64-unproved-frame-store");
 });
 
 test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64PeRederivation enforce PE32+ ARM64 invariants", () => {
@@ -918,6 +1041,7 @@ test("packed relocated win32-aarch64 PE32+ echo and cat execute end-to-end in Ar
         } else if (apiName === "GetCommandLineW") {
           setReg(0, WIDE_ADDR);
         } else if (apiName === "WideCharToMultiByte") {
+          assert.equal(cpu.xLo[0], 65001, `WideCharToMultiByte must pass CP_UTF8 (65001), got ${String(cpu.xLo[0])}`);
           const src = getReg(2);
           const cch = cpu.xLo[3]!;
           const dst = getReg(4);
@@ -929,9 +1053,18 @@ test("packed relocated win32-aarch64 PE32+ echo and cat execute end-to-end in Ar
             for (let k = 0; k < cch; k++) str += String.fromCharCode(mem.readU16(src + k * 2));
           }
           const utf8 = Buffer.from(str, "utf8");
-          if (utf8.length > dstLen) { lastErr = 122; setReg(0, 0); }
-          else { mem.writeGuestBytes(dst, utf8, utf8.length); setReg(0, utf8.length); }
+          if (dstLen === 0) {
+            // Real Windows WideCharToMultiByte returns required byte count when cbMultiByte == 0!
+            setReg(0, utf8.length);
+          } else if (utf8.length > dstLen) {
+            lastErr = 122;
+            setReg(0, 0);
+          } else {
+            mem.writeGuestBytes(dst, utf8, utf8.length);
+            setReg(0, utf8.length);
+          }
         } else if (apiName === "MultiByteToWideChar") {
+          assert.equal(cpu.xLo[0], 65001, `MultiByteToWideChar must pass CP_UTF8 (65001), got ${String(cpu.xLo[0])}`);
           const src = getReg(2);
           const cb = cpu.xLo[3]!;
           const dst = getReg(4);
@@ -1172,6 +1305,30 @@ test("packed relocated win32-aarch64 PE32+ echo and cat execute end-to-end in Ar
     assert.equal(rFs.ctxProtected, true);
     assert.equal(rFs.stdout, "FS_OK");
   }
+
+  // Enabling `host_dir_close` (17) without `host_close` (3) must emit `slot_3_close` body
+  // while leaving slot 3's trampoline trap-stamped (`brk #0xF000`) and run `host_dir_close` cleanly.
+  const dirOnlyInsns = [
+    0xd2800000, // mov x0, #0 (invalid dir handle -> -9 -EBADF via slot_3_close)
+    (0x94000000 | (((slotOffset(17) - 4) >> 2) & 0x03ffffff)) >>> 0, // bl host_dir_close
+    0xb100241f, // cmn x0, #9 (x0 == -9?)
+    0x1a9f07e0, // cset w0, ne (0 if -EBADF, 1 otherwise)
+    (0x94000000 | (((slotOffset(0) - 16) >> 2) & 0x03ffffff)) >>> 0, // bl host_exit
+  ];
+  const dirOnlyCore: number[] = [];
+  for (const w of dirOnlyInsns) dirOnlyCore.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+  const dirOnlyPack = packWin32Arm64PortablePe({
+    coreBytes: dirOnlyCore,
+    allowedHostSlots: ["host_exit", "host_dir_open", "host_dir_close"],
+  });
+  assert.equal(dirOnlyPack.ok, true);
+  if (dirOnlyPack.ok) {
+    const v = new DataView(dirOnlyPack.image.buffer, dirOnlyPack.image.byteOffset, dirOnlyPack.image.byteLength);
+    assert.notEqual(v.getUint32(0x1950, true), WIN32_ARM64_BRK_WORD); // slot_3_close body emitted
+    assert.equal(v.getUint32(0x3fc0, true), WIN32_ARM64_BRK_WORD);    // slot 3 trampoline stays brk #0xF000
+    const rDirOnly = runPeInArm64Emu(dirOnlyPack.image, "dironly.exe", new Uint8Array(0));
+    assert.equal(rDirOnly.exitCode, 0);
+  }
 });
 
 const FS_12_TO_25_SLOTS: readonly string[] = [
@@ -1224,6 +1381,8 @@ function buildArm64Fs12To25Program(baseDir: string): { coreBytes: number[]; roda
     movImm(regLen, s.len);
   };
   emit(0xf9400c13, 0xf9401415); // x19 = rodata_ptr, x21 = scratch_ptr
+  // Zero-length host_getcwd(buf, 0) must return -34 (-ERANGE), never positive required length
+  emit(0xaa1503e0); movImm(1, 0); callSlot(23); emit(0xb100881f, 0x54000060); fail(31); // cmn x0, #34; b.eq +12
   emit(0xaa1503e0); movImm(1, 128); callSlot(23); checkPos(1);
   loadStr(0, 1, sD); movImm(2, 0o755); callSlot(18); checkZero(2);
   loadStr(0, 1, sF1); movImm(2, 0x32); movImm(3, 0o644); callSlot(12); checkPos(3); emit(0xaa0003f4);
@@ -1243,11 +1402,16 @@ function buildArm64Fs12To25Program(baseDir: string): { coreBytes: number[]; roda
   loadStr(0, 1, sF1); emit(0xaa1503e2); movImm(3, 1); callSlot(13); checkZero(17);
   emit(0xf94002a0); checkEq(0, 10, 18);
   loadStr(0, 1, sF1); movImm(2, 0o444); callSlot(24); checkZero(19);
+  // Verify stat on read-only file returns mode 0o444 (0x124)
+  loadStr(0, 1, sF1); emit(0xaa1503e2); movImm(3, 1); callSlot(13); checkZero(32);
+  emit(0xb9400aa0); checkEq(0, 0o444, 33); // ldr w0, [x21, #8] == 0o444
   loadStr(0, 1, sF1); movImm(2, 0o644); callSlot(24); checkZero(20);
   loadStr(0, 1, sF1); loadStr(2, 3, sF2); callSlot(20); checkZero(21);
   loadStr(0, 1, sF2); loadStr(2, 3, sF3); movImm(4, 0); callSlot(21); checkZero(22);
   loadStr(0, 1, sF2); callSlot(15); checkNeg(23);
   loadStr(0, 1, sD); callSlot(15); checkPos(24); emit(0xaa0003f4);
+  // Zero-length host_dir_read(dh, buf, 0) must return -22 (-EINVAL)
+  emit(0xaa1403e0, 0xaa1503e1); movImm(2, 0); callSlot(16); emit(0xb100581f, 0x54000060); fail(34);
   emit(0xaa1403e0, 0xaa1503e1); movImm(2, 64); callSlot(16); checkPos(25);
   emit(0xaa1403e0); callSlot(17); checkZero(26);
   loadStr(0, 1, sF2); movImm(2, 0); callSlot(19); checkZero(27);

@@ -344,6 +344,18 @@ test("packWin32X64PortablePe refuses unsafe stores and unrepresentable frames, e
     assert.equal(bRes.ok, false);
     if (!bRes.ok) assert.equal(bRes.code, "pe-disallowed-import");
   }
+
+  // 6. Enabling `host_dir_close` (17) without `host_close` (3) must still emit `slot_3_close` body
+  //    while keeping slot 3's trampoline trap-stamped (`0xCC`).
+  const dirOnlyX64 = packWin32X64PortablePe({
+    coreBytes: [0x31, 0xff, 0xe8, 0xe9, 0xff, 0xff, 0xff], // xor edi, edi; call host_exit
+    allowedHostSlots: ["host_exit", "host_dir_open", "host_dir_close"],
+  });
+  assert.equal(dirOnlyX64.ok, true);
+  if (dirOnlyX64.ok) {
+    assert.notEqual(dirOnlyX64.image[0x1830], 0xcc); // slot_3_close body emitted for slot_17_dir_close tail jump
+    assert.equal(dirOnlyX64.image[0x3fc0], 0xcc);    // slot 3 trampoline stays trap-stamped
+  }
 });
 
 test("runWin32PortableNative refuses unverified execution natively (R2) and parseWin32GuestExecJson normalizes results", () => {
@@ -541,8 +553,8 @@ test(
       const sHi = putS(384, "hello");
       const sWo = putS(400, "world");
       const sOk = putS(416, "FS_OK");
-      // r12 = rodata_ptr ([rdi+24]), r13 = scratch_ptr ([rdi+40]), r14 = handle
-      fsX64.push(0x4c, 0x8b, 0x67, 0x18, 0x4c, 0x8b, 0x6f, 0x28);
+      // r12 = rodata_ptr ([rdi+56]), r13 = scratch_ptr ([rdi+40]), r14 = handle
+      fsX64.push(0x4c, 0x8b, 0x67, 0x38, 0x4c, 0x8b, 0x6f, 0x28);
       const leaRo = (reg: "rdi" | "rsi" | "rdx", at: number): void => {
         const modrm = reg === "rdi" ? 0xbc : reg === "rsi" ? 0xb4 : 0x94;
         fsX64.push(0x49, 0x8d, modrm, 0x24, ...le32(at));
@@ -574,6 +586,9 @@ test(
       leaRo("rdi", sF1.at); fsX64.push(0xbe, ...le32(sF1.len), 0x4c, 0x89, 0xea, 0xb9, ...le32(1)); fCall(13); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
       fsX64.push(0x49, 0x83, 0x7d, 0, 10); fJcc(0x85);
       leaRo("rdi", sF1.at); fsX64.push(0xbe, ...le32(sF1.len), 0xba, ...le32(0o444)); fCall(24); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
+      // Verify stat on read-only file returns mode 0o444 (0x124), not 0o044
+      leaRo("rdi", sF1.at); fsX64.push(0xbe, ...le32(sF1.len), 0x4c, 0x89, 0xea, 0xb9, ...le32(1)); fCall(13); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
+      fsX64.push(0x41, 0x81, 0x7d, 8, ...le32(0o444)); fJcc(0x85);
       leaRo("rdi", sF1.at); fsX64.push(0xbe, ...le32(sF1.len), 0xba, ...le32(0o644)); fCall(24); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
       leaRo("rdi", sF1.at); fsX64.push(0xbe, ...le32(sF1.len)); leaRo("rdx", sF2.at); fsX64.push(0xb9, ...le32(sF2.len)); fCall(20); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
       leaRo("rdi", sF2.at); fsX64.push(0xbe, ...le32(sF2.len)); leaRo("rdx", sF3.at); fsX64.push(0xb9, ...le32(sF3.len), 0x45, 0x31, 0xc0); fCall(21); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);

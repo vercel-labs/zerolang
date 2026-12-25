@@ -1924,10 +1924,10 @@ f7 c1 00 04 00 00              ; 2afd: test ecx, 0x400
 74 05                          ; 2b03: jz +5
 b8 0a 00 00 00                 ; 2b05: mov eax, 10
 f6 c1 01                       ; 2b0a: test cl, 1
-74 03                          ; 2b0d: jz +3
-83 e2 6d                       ; 2b0f: and edx, ~0x92
-89 56 08                       ; 2b12: mov [rsi + 8], edx
-89 46 0c                       ; 2b15: mov [rsi + 12], eax
+74 06                          ; 2b0d: jz +6                           -> 0x2b15
+81 e2 6d ff ff ff              ; 2b0f: and edx, ~0x92                  ; clear write bits (0222), keep owner read (0400)
+89 56 08                       ; 2b15: mov [rsi + 8], edx
+89 46 0c                       ; 2b18: mov [rsi + 12], eax
 49 b8 00 80 3e d5 de b1 9d 01  ; 2b18: mov r8, 116444736000000000
 41 b9 80 96 98 00              ; 2b22: mov r9d, 10000000
 48 8b 47 14                    ; 2b28: mov rax, [rdi + 20]             ; ftLastWriteTime
