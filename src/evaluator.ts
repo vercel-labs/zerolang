@@ -1065,11 +1065,24 @@ function readElfFileBounded(path: string): ElfFileRead {
 }
 
 const MAX_ELF_HEX_SOURCE_BYTES = 4 * MAX_IMAGE_BYTES;
+const MAX_INDIRECT_TARGETS = 1024;
 const ELF_HEX_OPEN_FLAGS: number = ELF_OPEN_FLAGS | (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0);
 
 function readHexFileBoundedForElf(
   path: string,
 ): { ok: true; text: string } | { ok: false; detail: string } {
+  if (path.length === 0 || path.indexOf("\0") >= 0) {
+    return { ok: false, detail: `invalid path "${path}"` };
+  }
+  if (process.platform === "win32") {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return { ok: false, detail: `cannot read ${path}: symbolic link refused` };
+      }
+    } catch {
+      return { ok: false, detail: `cannot read ${path}` };
+    }
+  }
   let fd = -1;
   try {
     fd = openSync(path, ELF_HEX_OPEN_FLAGS);
@@ -1178,6 +1191,11 @@ function verifyElfCommand(args: readonly string[]): number {
   const indirectTargets: number[] = [];
   if (indirectArg !== null && indirectArg.trim().length > 0) {
     const parts = indirectArg.split(",");
+    if (parts.length > MAX_INDIRECT_TARGETS) {
+      return usageError(
+        `--indirect-targets lists ${String(parts.length)} entries, past the ${String(MAX_INDIRECT_TARGETS)}-entry bound`,
+      );
+    }
     for (let i = 0; i < parts.length; i++) {
       const token = (parts[i] as string).trim();
       const parsedVa = parseNonNegInt(token);

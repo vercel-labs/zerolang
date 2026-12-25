@@ -261,6 +261,42 @@ test("standalone verify-elf fails closed on undeclared syscalls, forbidden sysca
     writeFileSync(avx2Elf, Buffer.from(buildStandaloneElf64({ machine: 62, code: avx2Code })));
     const avx2Res = runCli(["verify-elf", "--elf", avx2Elf, "--allow-syscalls", "exit_group"]);
     assert.equal(avx2Res.status, 1, "default leaf ISA profile must refuse AVX2 when --profile is omitted");
+
+    // 11. Scoped verify-elf security parity (`--scope`):
+    //     a) Positive control: valid standalone ELF under `--scope entry` succeeds.
+    const scopedOk = runCli(["verify-elf", "--elf", x64Elf, "--allow-syscalls", "exit_group", "--scope", "entry"]);
+    assert.equal(scopedOk.status, 0, scopedOk.stdout + scopedOk.stderr);
+
+    //     b) `--scope` enforces the same 4 MiB hex-source cap (5 MiB hex file refused with exit 2).
+    const bigHex = join(dir, "big.hex");
+    writeFileSync(bigHex, "; " + "a".repeat(5 * 1024 * 1024) + "\n", "utf8");
+    assert.equal(
+      runCli(["verify-elf", "--file", bigHex, "--allow-syscalls", "exit_group", "--scope", "entry"]).status,
+      2,
+    );
+
+    //     c) `--scope` refuses symlinks on both `--file` and `--elf`.
+    assert.equal(
+      runCli(["verify-elf", "--file", hexLink, "--allow-syscalls", "exit_group", "--scope", "entry"]).status,
+      2,
+    );
+    const elfLink = join(dir, "link.elf");
+    symlinkSync(x64Elf, elfLink);
+    assert.equal(
+      runCli(["verify-elf", "--elf", elfLink, "--allow-syscalls", "exit_group", "--scope", "entry"]).status,
+      2,
+    );
+
+    //     d) `--scope` refuses oversized `--indirect-targets` (> 1024 entries) and grant-gated syscalls.
+    const hugeIndirect = new Array<string>(1025).fill("0x401000").join(",");
+    assert.equal(
+      runCli(["verify-elf", "--elf", x64Elf, "--indirect-targets", hugeIndirect, "--scope", "entry"]).status,
+      2,
+    );
+    assert.equal(
+      runCli(["verify-elf", "--elf", x64Elf, "--allow-syscalls", "socket", "--scope", "entry"]).status,
+      2,
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
