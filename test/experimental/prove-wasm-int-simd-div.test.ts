@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +9,8 @@ import { runCli } from "../harness.ts";
 import { evaluateCasesJson } from "../../src/experimental/prove/eval.ts";
 import { parseAndValidateSpec } from "../../src/experimental/prove/schema.ts";
 import { formatCompactExpr, parseCompactExpr } from "../../src/experimental/prove/compact-expr.ts";
+
+const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 function u32Leb(v: number): number[] {
   const out: number[] = [];
@@ -112,7 +115,7 @@ test("spec sext parses, round-trips compact-expr, evaluates signed widths, and r
   assert.equal(bad.ok, false);
 });
 
-test("guarded i64.div_u proves tile_partition boundary theorem while unguarded i32.div_u is REFUTED", () => {
+test("guarded i64.div_u proves tile_partition boundary theorem while unguarded i32.div_u is REFUTED", { skip: !HAS_Z3 }, () => {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-wasm-div-"));
   try {
     // tile_bound(i: i32, n: i32, nth: i32) -> i32:
@@ -198,7 +201,7 @@ test("guarded i64.div_u proves tile_partition boundary theorem while unguarded i
   }
 });
 
-test("integer SIMD128 lowering proves bit-exact Q4_0 x Q8_0 dot product via i32x4.dot_i16x8_s + sext and refutes 1-bit mutation", () => {
+test("integer SIMD128 lowering proves bit-exact Q4_0 x Q8_0 dot product via i32x4.dot_i16x8_s + sext and refutes 1-bit mutation", { skip: !HAS_Z3 }, () => {
   // Computes 8-element Q4_0 nibble x Q8_0 signed i8 dot product:
   //   qs at src+0..3 (4 bytes -> 4 low nibbles, 4 high nibbles, bias -8 -> 8 weights in [-8..7])
   //   xs at src+4..11 (8 signed i8 activations)
@@ -291,7 +294,7 @@ test("integer SIMD128 lowering proves bit-exact Q4_0 x Q8_0 dot product via i32x
   }
 });
 
-test("i8x16.swizzle models exact lookup and out-of-range zeroing (>= 16 -> 0)", () => {
+test("i8x16.swizzle models exact lookup and out-of-range zeroing (>= 16 -> 0)", { skip: !HAS_Z3 }, () => {
   // kernel(idx: i32) -> i32: swizzle([10,20,30,...,160], splat(idx)), extract_lane_u 0
   const body = [
     0x00,
