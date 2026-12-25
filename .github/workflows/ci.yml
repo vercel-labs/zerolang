@@ -468,7 +468,6 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           BASE_DIR="/tmp/zerolang-base-tree"
@@ -479,12 +478,14 @@ jobs:
           git worktree add --detach "$BASE_DIR" "$BASE_SHA"
 
           # Snapshot base and candidate with the exact same expanded surface schema.
+          # Checked-in Tier-2 verdicts bind to base_sha, base_surface_sha256, and
+          # head_surface_sha256 rather than the post-verdict PR head SHA (committing
+          # the verdict changes git HEAD without changing any surface byte).
           node bench/gate-eval/ax-gate.ts --mode surface-snapshot --root "$BASE_DIR" --out /tmp/base-surface.json >/dev/null
           node bench/gate-eval/ax-gate.ts --mode surface-check \
             --baseline /tmp/base-surface.json \
             --verdict-dir bench/gate-eval/verdicts \
-            --base-sha "$BASE_SHA" \
-            --head-sha "$HEAD_SHA"
+            --base-sha "$BASE_SHA"
 
           # Same-job base vs head hex latency gate with base A/A sanity check.
           node "$BASE_DIR/bench/hex-regression-check.ts" --runtime node --iterations 15 --warmup 3 --write-baseline /tmp/base-hex.json >/dev/null

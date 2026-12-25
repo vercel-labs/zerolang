@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -504,6 +504,29 @@ test("Tier-2 CI verdict verification accepts valid passing verdicts and fails cl
     const out = JSON.parse(passRes.stdout) as { ok: boolean; code: string };
     assert.equal(out.ok, true);
     assert.equal(out.code, "tier2-verdict-verified");
+
+    // Checked-in PR verdict workflow: binding via --base-sha + base/head surface digests
+    // succeeds even after committing the verdict file advances git HEAD past verdict.head_sha.
+    const checkedInDir = join(dir, "checked-in-verdicts");
+    mkdirSync(checkedInDir, { recursive: true });
+    writeFileSync(join(checkedInDir, "pr-verdict.json"), JSON.stringify(validVerdict), "utf8");
+    const checkedInPass = spawnSync(
+      process.execPath,
+      [AX_GATE_CLI, "--mode", "surface-check", "--root", ROOT, "--baseline", basePath, "--verdict-dir", checkedInDir, "--base-sha", "662970a2"],
+      { cwd: ROOT, encoding: "utf8", timeout: 30_000 },
+    );
+    assert.equal(checkedInPass.status, 0, checkedInPass.stdout + checkedInPass.stderr);
+    const checkedInOut = JSON.parse(checkedInPass.stdout) as { ok: boolean; code: string };
+    assert.equal(checkedInOut.ok, true);
+    assert.equal(checkedInOut.code, "tier2-verdict-verified");
+
+    // If the PR base advances or surface drifts, --verdict-dir with --base-sha still fails closed.
+    const wrongBase = spawnSync(
+      process.execPath,
+      [AX_GATE_CLI, "--mode", "surface-check", "--root", ROOT, "--baseline", basePath, "--verdict-dir", checkedInDir, "--base-sha", "deadbeef"],
+      { cwd: ROOT, encoding: "utf8", timeout: 30_000 },
+    );
+    assert.equal(wrongBase.status, 1, wrongBase.stdout + wrongBase.stderr);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
