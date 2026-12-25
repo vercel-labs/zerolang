@@ -472,7 +472,48 @@ test("lint-offsets and lint refuse code that follows an odd-length data span", (
   assert.equal(parseJsonOut(ok.stdout).code, "offsets-match");
 });
 
-/* ---- 4. Comment immediate and memory-offset disagreement checks ---- */
+/* ---- 4. Advisory for non-16-byte-aligned 128-bit Q load/store offsets ---- */
+
+test("zero lint --target linux-aarch64 emits unaligned-128bit-offset advisory for misaligned Q offsets", () => {
+  const dir = makeScratch("zl-arm64-q-align-");
+
+  // Positive: 16-byte aligned Q offsets produce no alignment advisory.
+  const alignedPath = writeTemp(
+    dir,
+    "aligned-q.hex",
+    [
+      "0000: 00 04 c0 3d ; ldr q0, [x0, #16]",
+      "0004: 00 00 c1 3c ; ldur q0, [x0, #16]",
+      "0008: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const alignedRes = runCli(["lint", "--target", "linux-aarch64", "--file", alignedPath, "--no-compact"]);
+  assert.equal(alignedRes.status, 0, alignedRes.stdout + alignedRes.stderr);
+  const alignedBody = parseJsonOut(alignedRes.stdout);
+  assert.equal((alignedBody.advisories as unknown[]).length, 0);
+
+  // Advisory: ldur q0, [x0, #8] and stur q0, [sp, #8] emit unaligned-128bit-offset advisories and exit 0.
+  const unalignedPath = writeTemp(
+    dir,
+    "unaligned-q.hex",
+    [
+      "0000: 00 80 c0 3c ; ldur q0, [x0, #8]",
+      "0004: e0 83 80 3c ; stur q0, [sp, #8]",
+      "0008: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const unalignedRes = runCli(["lint", "--target", "linux-aarch64", "--file", unalignedPath, "--no-compact"]);
+  assert.equal(unalignedRes.status, 0, unalignedRes.stdout + unalignedRes.stderr);
+  const unalignedBody = parseJsonOut(unalignedRes.stdout);
+  const advisories = unalignedBody.advisories as { code: string; message: string }[];
+  assert.equal(advisories.length, 2);
+  assert.equal(advisories[0]!.code, "unaligned-128bit-offset");
+  assert.equal(advisories[1]!.code, "unaligned-128bit-offset");
+});
+
+/* ---- 5. Comment immediate and memory-offset disagreement checks ---- */
 
 test("zero lint --target linux-aarch64 catches truncated add immediates and ldr q offset mismatches", () => {
   const dir = makeScratch("zl-arm64-imm-lint-");

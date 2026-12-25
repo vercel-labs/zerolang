@@ -217,3 +217,12 @@ export function stackAccessAlign(
   if (mod8 % 2 === 0) return 2;
   return 1;
 }
+
+/**
+ * Default entry stack residue for a 16-byte-aligned ABI: `"mod16_0"` on link-register
+ * targets (`callReturnPushBytes === 0`, AAPCS64) and `"mod16_8"` on stack-return targets
+ * (`callReturnPushBytes === 8`, System V x86-64).
+ */
+export function defaultEntryStackResidue(callReturnPushBytes: number): EntryStackResidue {
+  return callReturnPushBytes === 0 ? "mod16_0" : "mod16_8";
+}

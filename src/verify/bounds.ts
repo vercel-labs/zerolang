@@ -24,6 +24,7 @@ import {
   isValidRequiredAlign,
   MAX_ALIGN,
   stackAccessAlign,
+  defaultEntryStackResidue,
 } from "./align.ts";
 import {
   emptyFrame,
@@ -501,7 +502,7 @@ function checkAccessAlignment(
       return `aligned ${String(req)}-byte absolute access has no proven alignment`;
     }
     if (access.base === profile.stackReg) {
-      const residue = state.frame.entryStackResidue ?? "mod16_8";
+      const residue = state.frame.entryStackResidue ?? defaultEntryStackResidue(arch.callReturnPushBytes);
       let eff = stackAccessAlign(residue, state.frame.rspOffset, access.disp);
       if (access.index !== null) {
         const idxReg = archGprIndex(arch, access.index);

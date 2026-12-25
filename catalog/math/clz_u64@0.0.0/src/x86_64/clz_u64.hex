@@ -1,0 +1,40 @@
+0000: 48 85 ff              ; test rdi, rdi
+0003: 75 06                 ; jne nonzero
+0005: b8 40 00 00 00        ; mov eax, 64
+000a: c3                    ; ret
+000b: 31 c0                 ; nonzero: xor eax, eax
+000d: 48 89 f9              ; mov rcx, rdi
+0010: 48 89 ca              ; mov rdx, rcx
+0013: 48 c1 ea 20           ; shr rdx, 32
+0017: 48 85 d2              ; test rdx, rdx
+001a: 75 07                 ; jne s16
+001c: 83 c0 20              ; add eax, 32
+001f: 48 c1 e1 20           ; shl rcx, 32
+0023: 48 89 ca              ; s16: mov rdx, rcx
+0026: 48 c1 ea 30           ; shr rdx, 48
+002a: 48 85 d2              ; test rdx, rdx
+002d: 75 07                 ; jne s8
+002f: 83 c0 10              ; add eax, 16
+0032: 48 c1 e1 10           ; shl rcx, 16
+0036: 48 89 ca              ; s8: mov rdx, rcx
+0039: 48 c1 ea 38           ; shr rdx, 56
+003d: 48 85 d2              ; test rdx, rdx
+0040: 75 07                 ; jne s4
+0042: 83 c0 08              ; add eax, 8
+0045: 48 c1 e1 08           ; shl rcx, 8
+0049: 48 89 ca              ; s4: mov rdx, rcx
+004c: 48 c1 ea 3c           ; shr rdx, 60
+0050: 48 85 d2              ; test rdx, rdx
+0053: 75 07                 ; jne s2
+0055: 83 c0 04              ; add eax, 4
+0058: 48 c1 e1 04           ; shl rcx, 4
+005c: 48 89 ca              ; s2: mov rdx, rcx
+005f: 48 c1 ea 3e           ; shr rdx, 62
+0063: 48 85 d2              ; test rdx, rdx
+0066: 75 07                 ; jne s1
+0068: 83 c0 02              ; add eax, 2
+006b: 48 c1 e1 02           ; shl rcx, 2
+006f: 48 85 c9              ; s1: test rcx, rcx
+0072: 78 02                 ; js done
+0074: ff c0                 ; inc eax
+0076: c3                    ; done: ret
