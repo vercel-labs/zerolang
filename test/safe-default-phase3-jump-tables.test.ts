@@ -1839,4 +1839,149 @@ test("arm64 standalone .rodata adr and adrp+add: read-only loads verify in leaf,
   const zeroStoreRes = verifyLeaf(callerStoreCode, NEON_ARM64_PROFILE, zeroArgTargets, makeCallerContract(callerStoreCode));
   assert.equal(zeroStoreRes.ok, false, "store through 0-arg static rodata helper must fail closed");
   assert.equal(zeroStoreRes.code, "illegal-memory-access");
+
+  // 12. Security regression (disjointness / unknown interior offset):
+  //     When `helper(scratch)` may return an interior pointer anywhere inside the 64-byte
+  //     `scratch` buffer (with 16-byte span -> offset in `[0, 48]`), passing `(returned_x0, scratch + 16)`
+  //     to a callee requiring `disjoint_pairs: [["x0", "x1"]]` MUST fail closed (`aliasing-unproven`)
+  //     because the synthetic `rodata#ret` candidate must not clamp `offHi` down to `0`.
+  const disjointConsumer: RoutineContract = {
+    schema: "zerolang-contract-v2",
+    id: "test/disjoint_reader",
+    version: "1.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-leaf-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: digestBytes(retRoPtr),
+    code_bytes: retRoPtr.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [
+        {
+          reg: "x0",
+          name: "a",
+          kind: "ptr",
+          regions: ["rodata", "scratch"],
+          access: "read",
+          span_bytes: { op: "const", value: 16 },
+          align: 1,
+          nullable: false,
+        },
+        {
+          reg: "x1",
+          name: "b",
+          kind: "ptr",
+          regions: ["scratch"],
+          access: "read",
+          span_bytes: { op: "const", value: 16 },
+          align: 1,
+          nullable: false,
+        },
+      ],
+      returns: [
+        { reg: "x0", name: "val", kind: "int", width: 32, signed: false, min: 0, max: 0xffffffff },
+      ],
+      clobbers: ["x0"],
+      preserves: [
+        "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+        "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19",
+        "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28",
+        "x29", "x30", "sp", "flags",
+      ],
+      stack_bytes: 0,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [["x0", "x1"]], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  };
+  // Caller:
+  //   00: stp x29, x30, [sp, #-32]!   (a9be7bfd)
+  //   04: str x19, [sp, #16]          (f9000bf3)
+  //   08: mov x19, x0                 (aa0003f3)  // save scratch base
+  //   0c: bl +0xf8 (-> 0x401104)      (9400003e)  // x0 = helper(scratch)
+  //   10: add x1, x19, #16            (91004261)  // x1 = scratch + 16
+  //   14: bl +0x1f0 (-> 0x401204)     (9400007c)  // disjoint_reader(x0, scratch + 16) -> MUST FAIL!
+  //   18: ldr x19, [sp, #16]          (f9400bf3)
+  //   1c: ldp x29, x30, [sp], #32     (a8c27bfd)
+  //   20: ret                         (d65f03c0)
+  const overlapCallerCode = arm64Words([
+    0xa9be7bfd, 0xf9000bf3, 0xaa0003f3, 0x9400003e, 0x91004261, 0x9400007c, 0xf9400bf3, 0xa8c27bfd, 0xd65f03c0,
+  ]);
+  const overlapContract = makeCallerContract(overlapCallerCode);
+  overlapContract.abi.stack_bytes = 32;
+  const overlapCtx: CallContext = {
+    callerRangeId: "test/rodata_caller",
+    callerVa: 0x401000,
+    targets: [
+      { rangeId: helperWithScratchParam.id, entryVa: 0x401104, allowedOffsets: [0], contract: helperWithScratchParam, callees: [] },
+      { rangeId: disjointConsumer.id, entryVa: 0x401204, allowedOffsets: [0], contract: disjointConsumer, callees: [] },
+    ],
+  };
+  const overlapRes = verifyLeaf(overlapCallerCode, NEON_ARM64_PROFILE, overlapCtx, overlapContract);
+  assert.equal(overlapRes.ok, false, "overlapping interior scratch return passed to disjoint_pairs must fail closed");
+  assert.equal(overlapRes.code, "aliasing-unproven");
+  const overlapIrRes = verifyLeafIr(overlapCallerCode, NEON_ARM64_PROFILE, overlapCtx, overlapContract);
+  assert.equal(overlapIrRes.ok, false, "shadow IR must also reject overlapping interior scratch return");
+  assert.equal(overlapIrRes.code, "aliasing-unproven");
+
+  // 13. Review regression (multi-return `rodata` spans):
+  //     A callee returning TWO `rodata` pointers (`x0`: 16 bytes, `x1`: 32 bytes) must give each
+  //     return register its own region ID so `x0`'s shorter span never shrinks `x1`'s 32-byte span.
+  const multiRoHelper: RoutineContract = {
+    schema: "zerolang-contract-v2",
+    id: "test/multi_rodata_helper",
+    version: "1.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-leaf-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: digestBytes(retRoPtr),
+    code_bytes: retRoPtr.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [],
+      returns: [
+        { reg: "x0", name: "short_tbl", kind: "ptr", region: "rodata", span_bytes: { op: "const", value: 16 }, nullable: false },
+        { reg: "x1", name: "long_tbl", kind: "ptr", region: "rodata", span_bytes: { op: "const", value: 32 }, nullable: false },
+      ],
+      clobbers: ["x0", "x1"],
+      preserves: [
+        "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+        "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19",
+        "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28",
+        "x29", "x30", "sp", "flags",
+      ],
+      stack_bytes: 0,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  };
+  const multiRoCtx = makeCallCtx(multiRoHelper);
+  // Positive: reads `ldr w0, [x0, #12]` (within 16 B) and `ldr w1, [x1, #28]` (within 32 B) -> PASSES!
+  const multiReadOk = arm64Words([
+    0xa9bf7bfd, // stp x29, x30, [sp, #-16]!
+    0x94000040, // bl +0x100 (-> 0x401104)
+    0xb9400c00, // ldr w0, [x0, #12]
+    0xb9401c21, // ldr w1, [x1, #28]
+    0x0b010000, // add w0, w0, w1
+    0xa8c17bfd, // ldp x29, x30, [sp], #16
+    0xd65f03c0, // ret
+  ]);
+  const multiOkRes = verifyLeaf(multiReadOk, NEON_ARM64_PROFILE, multiRoCtx, makeCallerContract(multiReadOk));
+  assert.equal(multiOkRes.ok, true, `distinct multi-return rodata spans must preserve longer 32B span: ${multiOkRes.code}: ${multiOkRes.message}`);
+
+  // Negative: OOB read past `x0`'s 16-byte span (`ldr w0, [x0, #16]`) still fails closed.
+  const multiShortOob = arm64Words([0xa9bf7bfd, 0x94000040, 0xb9401000, 0xa8c17bfd, 0xd65f03c0]);
+  const multiShortRes = verifyLeaf(multiShortOob, NEON_ARM64_PROFILE, multiRoCtx, makeCallerContract(multiShortOob));
+  assert.equal(multiShortRes.ok, false, "OOB read past shorter 16B rodata return must still fail closed");
+  assert.equal(multiShortRes.code, "illegal-memory-access");
+
+  // Negative: store through longer `x1` return (`str wzr, [x1]`) still fails closed as read-only.
+  const multiLongStore = arm64Words([0xa9bf7bfd, 0x94000040, 0xb900003f, 0x52800000, 0xa8c17bfd, 0xd65f03c0]);
+  const multiStoreRes = verifyLeaf(multiLongStore, NEON_ARM64_PROFILE, multiRoCtx, makeCallerContract(multiLongStore));
+  assert.equal(multiStoreRes.ok, false, "store through second rodata return must fail closed");
+  assert.equal(multiStoreRes.code, "illegal-memory-access");
+  assert.match(multiStoreRes.message, /read-only/);
 });
