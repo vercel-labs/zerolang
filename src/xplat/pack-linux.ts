@@ -42,7 +42,7 @@ import { MAX_PORTABLE_STACK_BYTES, PORTABLE_LAYOUT_112K_V1 } from "./targets.ts"
 import { verifyCore } from "./verify-core.ts";
 import { verifyWriteSafety } from "./write-safety.ts";
 
-export const XPLAT_VERIFIER_VERSION = "0.18.0-xplat-p3";
+export const XPLAT_VERIFIER_VERSION = "0.18.1-xplat-p3";
 
 export type PackLinuxPortableOptions = {
   readonly coreBytes: readonly number[];

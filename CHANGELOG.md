@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.18.1
+
+<!-- release:start -->
+
+### Features
+
+- Cross-platform portable execution adds the `host-abi-v1` slot table, portable core verifier, whole-program write-safety verifier, Linux x86-64 host shim and portable packer, weakest-common host summaries with a Linux ABI-seam verifier, and an isolated virtual host table with replayable transcripts and OS-free AArch64 pilot cores ([#890](https://github.com/vercel-labs/zerolang/pull/890), [#895](https://github.com/vercel-labs/zerolang/pull/895), [#897](https://github.com/vercel-labs/zerolang/pull/897), [#907](https://github.com/vercel-labs/zerolang/pull/907))
+- `zero catalog` adds five JSON routines in `catalog/json/` (`classify_token`, `is_literal`, `number_end`, `skip_ws`, `string_end` at `@0.0.0`), and `zero catalog place` returns the placed callee ABI summary ([#894](https://github.com/vercel-labs/zerolang/pull/894))
+- `zero catalog` adds six routines across `catalog/http/` (`chunk_size_parse`, `eoh_scan`, `req_line_method`), `catalog/net/` (`ipv4_parse`), and `catalog/time/` (`is_leap_year`, `rfc3339_date_valid`) at `@0.0.0` ([#898](https://github.com/vercel-labs/zerolang/pull/898))
+- `zero catalog` adds six WebAssembly routines in `catalog/wasm/` (`ct_memeq`, `hex_is_valid`, `is_leap_year`, `json_skip_ws`, `json_skip_ws64`, `opt_split_eq` at `@0.0.0`) for `wasm32` and `wasm64`, and `zero mcp` exposes read-only `catalog-search` and `catalog-show` tools ([#899](https://github.com/vercel-labs/zerolang/pull/899))
+- `zero catalog` adds seven integer arithmetic and bit-operation routines in `catalog/math/` (`clz_u64`, `ctz_u64`, `isqrt_u32`, `rotl_u64`, `rotr_u64`, `sat_add_u64`, `sat_sub_u64` at `@0.0.0`) ([#901](https://github.com/vercel-labs/zerolang/pull/901))
+- `zero catalog` adds six framing and RFC 1951 stored-block routines in `catalog/compress/` (`deflate_stored_decode`, `deflate_stored_encode`, `deflate_stored_hdr_check`, `gzip_hdr_len`, `lz77_match_len`, `zlib_hdr_valid` at `@0.0.0`) ([#908](https://github.com/vercel-labs/zerolang/pull/908))
+- The AArch64 decoder supports scalar reciprocal estimate instructions (`frecpe`, `frecps`, `frsqrte`, `frsqrts`), `zero index` reports routine clobber sets, and `zero lint` checks AArch64 Newton-step register aliasing, clobbered registers across calls, commented immediates, memory offsets, writeback markers, and unaligned Q-register stack offsets ([#903](https://github.com/vercel-labs/zerolang/pull/903), [#904](https://github.com/vercel-labs/zerolang/pull/904), [#905](https://github.com/vercel-labs/zerolang/pull/905), [#906](https://github.com/vercel-labs/zerolang/pull/906))
+- `zero run-elf`, `zero test`, `zero fuzz`, and `zero coverage` accept `--max-bss-bytes` from 1 MiB to 256 MiB, keeping the 1 MiB default ([#911](https://github.com/vercel-labs/zerolang/pull/911))
+- `guest-exec` allows leaves that declare `clone` to create worker threads, supports sealed code regions for function-pointer case arguments, reports refused syscall numbers, and counts worker thread instructions against the step and coverage budgets ([#893](https://github.com/vercel-labs/zerolang/pull/893))
+- The README, homepage, and documentation are rewritten to lead with intent, commands, and results, and `skills/zerolang/SKILL.md` trims the startup probe ([#909](https://github.com/vercel-labs/zerolang/pull/909), [#898](https://github.com/vercel-labs/zerolang/pull/898))
+
+### Fixes
+
+- The x86-64 verifier puts `cmp r/m, r` operands in architectural order and preserves the entry seed when widening back edges into offset 0 ([#900](https://github.com/vercel-labs/zerolang/pull/900))
+- The portable write-safety and Linux ABI-seam verifiers separate memory `push` and `pop` from register spills, compute `pop [rsp + disp]` addresses from post-increment `rsp`, refuse register-indexed memory `bts`, `btr`, and `btc`, avoid 64-bit zero-extension assumptions on 16-bit `movzx`, and apply AArch64 pre-index writeback displacement once ([#902](https://github.com/vercel-labs/zerolang/pull/902))
+- The AArch64 verifier uses 16-byte entry stack alignment ([#906](https://github.com/vercel-labs/zerolang/pull/906))
+- `guest-exec` treats a guest that already answered the requested call as returned during teardown ([#892](https://github.com/vercel-labs/zerolang/pull/892))
+
+### Experimental
+
+- `zero prove` emits `entry-witness` path coverage in sealed receipts for complete non-vacuous functional proofs so `zero coverage report` credits proved bytes and branch arms from live receipts ([#910](https://github.com/vercel-labs/zerolang/pull/910), Fixes [#863](https://github.com/vercel-labs/zerolang/issues/863))
+
+### Contributors
+
+- @ctate
+- @kvnloo
+- @monstercameron
+
+<!-- release:end -->
+
 ## 0.18.0
 
 <!-- release:start -->
