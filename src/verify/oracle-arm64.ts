@@ -223,6 +223,8 @@ type PatternKind =
   | "neon_modimm"
   | "neon_shimm"
   | "neon_scalar_addp"
+  | "neon_scalar_frecpe"
+  | "neon_scalar_frecps"
   | "neon_ldst_multi"
   | "neon_ld1r"
   | "br";
@@ -315,6 +317,8 @@ const PATTERNS: readonly PatternEntry[] = [
   { mask: 0x9ff80c00, match: 0x0f000400, kind: "neon_modimm" },
   { mask: 0x9f800400, match: 0x0f000400, kind: "neon_shimm" },
   { mask: 0xfffffc00, match: 0x5ef1b800, kind: "neon_scalar_addp" },
+  { mask: 0xdfbffc00, match: 0x5ea1d800, kind: "neon_scalar_frecpe" },
+  { mask: 0xff20fc00, match: 0x5e20fc00, kind: "neon_scalar_frecps" },
 ];
 
 type SingleMemInfo = { mnem: string; rt: string; scale: number; isLoad: boolean };
@@ -1230,6 +1234,19 @@ function renderSimdKind(kind: PatternKind, word: number, offset: number, bytes: 
 
   if (kind === "neon_scalar_addp") {
     return okInsn(bytes, offset, "addp", fpReg(rd, "d") + ", " + vecArr(rn, "2d"));
+  }
+
+  if (kind === "neon_scalar_frecpe") {
+    const tag = ((word >>> 22) & 1) === 0 ? "s" : "d";
+    const mnem = u === 0 ? "frecpe" : "frsqrte";
+    return okInsn(bytes, offset, mnem, fpReg(rd, tag) + ", " + fpReg(rn, tag));
+  }
+
+  if (kind === "neon_scalar_frecps") {
+    const hi = (word >>> 23) & 1;
+    const tag = ((word >>> 22) & 1) === 0 ? "s" : "d";
+    const mnem = hi === 0 ? "frecps" : "frsqrts";
+    return okInsn(bytes, offset, mnem, fpReg(rd, tag) + ", " + fpReg(rn, tag) + ", " + fpReg(rm, tag));
   }
 
   if (kind === "neon_shimm") {

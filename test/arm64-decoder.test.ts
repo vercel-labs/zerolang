@@ -318,6 +318,15 @@ const POSITIVE_FIXTURES: readonly PositiveFixture[] = [
   { group: "neon:pairwise", label: "uadalp v0.4s, v1.8h", word: 0x6e606820, opClass: "neon_pairwise", opName: "uadalp" },
   { group: "neon:pairwise", label: "uadalp v0.1d, v1.2s", word: 0x2ea06820, opClass: "neon_pairwise", opName: "uadalp" },
   { group: "neon:pairwise", label: "uadalp v0.2d, v1.4s", word: 0x6ea06820, opClass: "neon_pairwise", opName: "uadalp" },
+  // Advanced SIMD scalar reciprocal estimate and step (FRECPE/FRSQRTE/FRECPS/FRSQRTS)
+  { group: "neon:scalar", label: "frecpe s0, s1", word: 0x5ea1d820, opClass: "neon_fp_arith", opName: "frecpe" },
+  { group: "neon:scalar", label: "frecpe d0, d1", word: 0x5ee1d820, opClass: "neon_fp_arith", opName: "frecpe" },
+  { group: "neon:scalar", label: "frsqrte s0, s1", word: 0x7ea1d820, opClass: "neon_fp_arith", opName: "frsqrte" },
+  { group: "neon:scalar", label: "frsqrte d0, d1", word: 0x7ee1d820, opClass: "neon_fp_arith", opName: "frsqrte" },
+  { group: "neon:scalar", label: "frecps s2, s0, s1", word: 0x5e21fc02, opClass: "neon_fp_arith", opName: "frecps" },
+  { group: "neon:scalar", label: "frecps d2, d0, d1", word: 0x5e61fc02, opClass: "neon_fp_arith", opName: "frecps" },
+  { group: "neon:scalar", label: "frsqrts s2, s0, s1", word: 0x5ea1fc02, opClass: "neon_fp_arith", opName: "frsqrts" },
+  { group: "neon:scalar", label: "frsqrts d2, d0, d1", word: 0x5ee1fc02, opClass: "neon_fp_arith", opName: "frsqrts" },
   // Exclusives, load-acquire / store-release, and LSE atomics (decode-only; refused by leaf/NEON profiles)
   { group: "ldst:atomic", label: "ldxr x0, [x1]", word: 0xc85f7c20, opClass: "atomic", opName: "ldxr" },
   { group: "ldst:atomic", label: "ldaxr x0, [x1]", word: 0xc85ffc20, opClass: "atomic", opName: "ldaxr" },
@@ -445,6 +454,8 @@ const NEGATIVE_FIXTURES: readonly NegativeFixture[] = [
   { group: "neon:modimm", label: "fmov 64-bit modimm Q=0", word: 0x2f00f400, code: "undecodable" },
   { group: "neon:shimm", label: "64-bit shl 1d (immh=8, Q=0)", word: 0x0f475420, code: "undecodable" },
   { group: "neon:shimm", label: "shimm unallocated opcode=15", word: 0x4f0b7c20, code: "undecodable" },
+  { group: "neon:scalar", label: "scalar frecps with U=1 (unallocated)", word: 0x7e21fc02, code: "undecodable" },
+  { group: "neon:scalar", label: "scalar frecpe with hiSize=0 (unallocated)", word: 0x5e21d820, code: "undecodable" },
 ];
 
 test("zerolang-leaf-arm64-v1 and zerolang-neon-arm64-v1 ABI constants match specification", () => {
