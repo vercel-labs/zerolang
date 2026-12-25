@@ -631,4 +631,94 @@ test("zero lint --target linux-aarch64 flags callers relying on registers clobbe
   assert.equal(loopArgRes.status, 1, loopArgRes.stdout + loopArgRes.stderr);
   assert.equal(parseJsonOut(loopArgRes.stdout).code, "call-clobbered-reg");
   assert.match(String(parseJsonOut(loopArgRes.stdout).message), /loop-carried x1/);
+
+  // Negative 5: labeled internal block after early ret still belongs to caller, so live x9 use is caught.
+  const earlyRetInternalBlock = writeTemp(
+    dir,
+    "early-ret-internal.hex",
+    [
+      "; caller:",
+      "0000: fd 7b bf a9 ; stp x29, x30, [sp, #-16]!",
+      "0004: 89 00 80 d2 ; movz x9, #4",
+      "0008: 07 00 00 94 ; bl helper",
+      "000c: 60 00 00 b4 ; cbz x0, slow_path",
+      "0010: fd 7b c1 a8 ; ldp x29, x30, [sp], #16",
+      "0014: c0 03 5f d6 ; ret",
+      "; slow_path:",
+      "0018: 00 00 09 8b ; add x0, x0, x9",
+      "001c: fd 7b c1 a8 ; ldp x29, x30, [sp], #16",
+      "0020: c0 03 5f d6 ; ret",
+      "; helper:",
+      "0024: e9 03 80 d2 ; movz x9, #31",
+      "0028: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const earlyRetRes = runCli(["lint", "--target", "linux-aarch64", "--file", earlyRetInternalBlock]);
+  assert.equal(earlyRetRes.status, 1, earlyRetRes.stdout + earlyRetRes.stderr);
+  assert.equal(parseJsonOut(earlyRetRes.stdout).code, "call-clobbered-reg");
+  assert.match(String(parseJsonOut(earlyRetRes.stdout).message), /bl helper clobbers caller-saved x9/);
+
+  // Negative 6: saving and reloading only 32-bit w19 does not preserve 64-bit x19.
+  const narrowW19Save = writeTemp(
+    dir,
+    "narrow-w19-save.hex",
+    [
+      "; caller:",
+      "0000: f3 7b bf a9 ; stp x19, x30, [sp, #-16]!",
+      "0004: 93 00 80 d2 ; movz x19, #4",
+      "; loop:",
+      "0008: 05 00 00 94 ; bl helper",
+      "000c: 73 06 00 f1 ; subs x19, x19, #1",
+      "0010: c1 ff ff 54 ; b.ne loop",
+      "0014: f3 7b c1 a8 ; ldp x19, x30, [sp], #16",
+      "0018: c0 03 5f d6 ; ret",
+      "; helper:",
+      "001c: ff 43 00 d1 ; sub sp, sp, #16",
+      "0020: f3 03 00 b9 ; str w19, [sp]",
+      "0024: 33 01 80 d2 ; movz x19, #9",
+      "0028: f3 03 40 b9 ; ldr w19, [sp]",
+      "002c: ff 43 00 91 ; add sp, sp, #16",
+      "0030: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const narrowRes = runCli(["lint", "--target", "linux-aarch64", "--file", narrowW19Save]);
+  assert.equal(narrowRes.status, 1, narrowRes.stdout + narrowRes.stderr);
+  assert.equal(parseJsonOut(narrowRes.stdout).code, "call-clobbered-reg");
+  assert.match(String(parseJsonOut(narrowRes.stdout).message), /callee-saved x19/);
+
+  // Negative 7: routine with both restoring ret and tail call to distinct clobbering leaf propagates tail clobber.
+  const tailPathClobber = writeTemp(
+    dir,
+    "tail-path-clobber.hex",
+    [
+      "; caller:",
+      "0000: f3 7b bf a9 ; stp x19, x30, [sp, #-16]!",
+      "0004: 93 00 80 d2 ; movz x19, #4",
+      "; loop:",
+      "0008: 07 00 00 94 ; bl mid",
+      "000c: 73 06 00 f1 ; subs x19, x19, #1",
+      "0010: c1 ff ff 54 ; b.ne loop",
+      "0014: f3 7b c1 a8 ; ldp x19, x30, [sp], #16",
+      "0018: c0 03 5f d6 ; ret",
+      "; leaf:",
+      "001c: 33 01 80 d2 ; movz x19, #9",
+      "0020: c0 03 5f d6 ; ret",
+      "; mid:",
+      "0024: f3 7b bf a9 ; stp x19, x30, [sp, #-16]!",
+      "0028: 80 00 00 b4 ; cbz x0, fast_tail",
+      "002c: 33 01 80 d2 ; movz x19, #9",
+      "0030: f3 7b c1 a8 ; ldp x19, x30, [sp], #16",
+      "0034: c0 03 5f d6 ; ret",
+      "; fast_tail:",
+      "0038: f3 7b c1 a8 ; ldp x19, x30, [sp], #16",
+      "003c: f8 ff ff 17 ; b leaf",
+      "",
+    ].join("\n"),
+  );
+  const tailPathRes = runCli(["lint", "--target", "linux-aarch64", "--file", tailPathClobber]);
+  assert.equal(tailPathRes.status, 1, tailPathRes.stdout + tailPathRes.stderr);
+  assert.equal(parseJsonOut(tailPathRes.stdout).code, "call-clobbered-reg");
+  assert.match(String(parseJsonOut(tailPathRes.stdout).message), /bl mid clobbers callee-saved x19/);
 });

@@ -1358,4 +1358,45 @@ test("zero index reports direct and transitive routine clobber sets excluding sa
   assert.deepEqual(mid.registers.clobbers, ["x10"]);
   // caller saves/restores x29 and x30, and writes/inherits x10.
   assert.deepEqual(caller.registers.clobbers, ["x10"]);
+
+  // Narrow 32-bit w19 save/reload does not preserve 64-bit x19, and tail-call callee clobbers escape
+  // even when a routine restores x19 along its own ret path.
+  const edgePath = join(dir, "clobbers-edge-arm64.hex");
+  writeFileSync(
+    edgePath,
+    [
+      "; narrow_helper:",
+      "0000: ff 43 00 d1 ; sub sp, sp, #16",
+      "0004: f3 03 00 b9 ; str w19, [sp]",
+      "0008: 33 01 80 d2 ; movz x19, #9",
+      "000c: f3 03 40 b9 ; ldr w19, [sp]",
+      "0010: ff 43 00 91 ; add sp, sp, #16",
+      "0014: c0 03 5f d6 ; ret",
+      "; tail_leaf:",
+      "0018: 33 01 80 d2 ; movz x19, #9",
+      "001c: c0 03 5f d6 ; ret",
+      "; mid_tail:",
+      "0020: f3 7b bf a9 ; stp x19, x30, [sp, #-16]!",
+      "0024: 80 00 00 b4 ; cbz x0, fast_tail",
+      "0028: 33 01 80 d2 ; movz x19, #9",
+      "002c: f3 7b c1 a8 ; ldp x19, x30, [sp], #16",
+      "0030: c0 03 5f d6 ; ret",
+      "; fast_tail:",
+      "0034: f3 7b c1 a8 ; ldp x19, x30, [sp], #16",
+      "0038: f8 ff ff 17 ; b tail_leaf",
+      "",
+    ].join("\n"),
+  );
+  const edgeRes = runCli(["index", "--file", edgePath, "--target", "linux-aarch64"]);
+  assert.equal(edgeRes.status, 0, edgeRes.stdout + edgeRes.stderr);
+  const edgeBody = JSON.parse(edgeRes.stdout) as {
+    ok: boolean;
+    routines: Array<{ name: string; callees: string[]; registers: { clobbers: string[] } }>;
+  };
+  const narrowHelper = edgeBody.routines.find((r) => r.name === "narrow_helper");
+  const midTail = edgeBody.routines.find((r) => r.name === "mid_tail");
+  assert.ok(narrowHelper && midTail);
+  assert.ok(midTail.callees.includes("tail_leaf"), "mid_tail must record tail_leaf as a separate callee");
+  assert.ok(narrowHelper.registers.clobbers.includes("x19"), "32-bit w19 save/load must not preserve x19");
+  assert.ok(midTail.registers.clobbers.includes("x19"), "tail callee x19 clobber must propagate through mid_tail");
 });

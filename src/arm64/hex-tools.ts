@@ -1089,6 +1089,20 @@ type Arm64FlatInsn = {
   authorComment: string;
 };
 
+function isFullWidthArm64PreservedReg(regName: string, memWidth: number): boolean {
+  if (regName.startsWith("x")) {
+    return memWidth === 8;
+  }
+  if (regName.startsWith("q")) {
+    return memWidth === 16;
+  }
+  if (regName.startsWith("d") && memWidth === 8) {
+    const idx = parseInt(regName.slice(1), 10);
+    return idx >= 8 && idx <= 15;
+  }
+  return false;
+}
+
 function arm64StackSaveRegs(insn: DecodedInsn): string[] {
   const out: string[] = [];
   if (
@@ -1096,8 +1110,15 @@ function arm64StackSaveRegs(insn: DecodedInsn): string[] {
     insn.memAccess[0]!.kind === "write" &&
     (insn.memAccess[0]!.base === "sp" || insn.memAccess[0]!.base === "x29")
   ) {
-    if (insn.srcReg !== null) out.push(arm64NormalizeReg(insn.srcReg));
-    if (insn.srcReg2 !== null && insn.opName === "stp") {
+    const width = insn.memAccess[0]!.width;
+    if (insn.srcReg !== null && isFullWidthArm64PreservedReg(insn.srcReg, width)) {
+      out.push(arm64NormalizeReg(insn.srcReg));
+    }
+    if (
+      insn.srcReg2 !== null &&
+      insn.opName === "stp" &&
+      isFullWidthArm64PreservedReg(insn.srcReg2, width)
+    ) {
       out.push(arm64NormalizeReg(insn.srcReg2));
     }
   }
@@ -1111,8 +1132,15 @@ function arm64StackRestoreRegs(insn: DecodedInsn): string[] {
     insn.memAccess[0]!.kind === "read" &&
     (insn.memAccess[0]!.base === "sp" || insn.memAccess[0]!.base === "x29")
   ) {
-    if (insn.dstReg !== null) out.push(arm64NormalizeReg(insn.dstReg));
-    if (insn.srcReg2 !== null && insn.opName === "ldp") {
+    const width = insn.memAccess[0]!.width;
+    if (insn.dstReg !== null && isFullWidthArm64PreservedReg(insn.dstReg, width)) {
+      out.push(arm64NormalizeReg(insn.dstReg));
+    }
+    if (
+      insn.srcReg2 !== null &&
+      insn.opName === "ldp" &&
+      isFullWidthArm64PreservedReg(insn.srcReg2, width)
+    ) {
       out.push(arm64NormalizeReg(insn.srcReg2));
     }
   }
@@ -1215,19 +1243,45 @@ function checkArm64CallClobbers(
     return;
   }
 
-  // Discover routine entry indices: span starts, in-file `bl` targets, and labeled instructions after terminators.
+  // Discover routine entry indices: span starts, in-file `bl` targets, and labeled instructions
+  // after terminators that are not inside the forward-branch span of the current routine.
   const entryIdxSet = new Set<number>();
   entryIdxSet.add(0);
+  let maxForwardTarget = -1;
+  const updateForwardTarget = (rec: Arm64FlatInsn): void => {
+    if (
+      (rec.insn.branchKind === "jmp" || rec.insn.branchKind === "jcc") &&
+      rec.absBranchTarget !== null &&
+      rec.absBranchTarget > rec.absolute &&
+      !blTargets.has(rec.absBranchTarget)
+    ) {
+      const tgtIdx = offsetToFlatIdx.get(rec.absBranchTarget);
+      if (tgtIdx !== undefined && (flat[tgtIdx] as Arm64FlatInsn).spanIdx === rec.spanIdx) {
+        if (rec.absBranchTarget > maxForwardTarget) {
+          maxForwardTarget = rec.absBranchTarget;
+        }
+      }
+    }
+  };
+  updateForwardTarget(flat[0] as Arm64FlatInsn);
   for (let i = 1; i < flat.length; i++) {
     const cur = flat[i] as Arm64FlatInsn;
     const prev = flat[i - 1] as Arm64FlatInsn;
     if (cur.spanIdx !== prev.spanIdx) {
       entryIdxSet.add(i);
+      maxForwardTarget = -1;
     } else if (blTargets.has(cur.absolute)) {
       entryIdxSet.add(i);
-    } else if (prev.insn.terminates && labelsByOffset.has(cur.absolute)) {
+      maxForwardTarget = -1;
+    } else if (
+      prev.insn.terminates &&
+      labelsByOffset.has(cur.absolute) &&
+      cur.absolute > maxForwardTarget
+    ) {
       entryIdxSet.add(i);
+      maxForwardTarget = -1;
     }
+    updateForwardTarget(cur);
   }
   const entryIdxs = Array.from(entryIdxSet).sort((a, b) => a - b);
 
@@ -1237,7 +1291,8 @@ function checkArm64CallClobbers(
     name: string;
     preserved: Set<string>;
     clobbers: Set<string>;
-    calleeRoutines: Set<number>;
+    callCalleeRoutines: Set<number>;
+    tailCalleeRoutines: Set<number>;
   };
 
   const entryOffsetToRoutine = new Map<number, number>();
@@ -1254,7 +1309,8 @@ function checkArm64CallClobbers(
       name,
       preserved: new Set<string>(),
       clobbers: new Set<string>(),
-      calleeRoutines: new Set<number>(),
+      callCalleeRoutines: new Set<number>(),
+      tailCalleeRoutines: new Set<number>(),
     });
   }
 
@@ -1303,7 +1359,12 @@ function checkArm64CallClobbers(
     if (savedOnEntry.size > 0) {
       for (let i = routine.start; i < routine.end; i++) {
         const rec = flat[i] as Arm64FlatInsn;
-        if (rec.insn.opClass !== "ret") {
+        const isTailExit =
+          (rec.insn.branchKind === "jmp" || rec.insn.branchKind === "jcc") &&
+          rec.absBranchTarget !== null &&
+          entryOffsetToRoutine.get(rec.absBranchTarget) !== undefined &&
+          entryOffsetToRoutine.get(rec.absBranchTarget) !== r;
+        if (rec.insn.opClass !== "ret" && !isTailExit) {
           continue;
         }
         const restoredHere = new Set<string>();
@@ -1360,27 +1421,37 @@ function checkArm64CallClobbers(
       }
       if (rec.absBranchTarget !== null) {
         const targetR = entryOffsetToRoutine.get(rec.absBranchTarget);
-        if (
-          targetR !== undefined &&
-          (rec.insn.branchKind === "call" ||
-            ((rec.insn.branchKind === "jmp" || rec.insn.branchKind === "jcc") && targetR !== r))
-        ) {
-          routine.calleeRoutines.add(targetR);
+        if (targetR !== undefined) {
+          if (rec.insn.branchKind === "call") {
+            routine.callCalleeRoutines.add(targetR);
+          } else if ((rec.insn.branchKind === "jmp" || rec.insn.branchKind === "jcc") && targetR !== r) {
+            routine.tailCalleeRoutines.add(targetR);
+          }
         }
       }
     }
   }
 
-  // Transitive clobber closure across in-file callees.
+  // Transitive clobber closure across in-file calls and tail calls.
   let changed = true;
   while (changed) {
     changed = false;
     for (let r = 0; r < routines.length; r++) {
       const routine = routines[r] as RoutineInfo;
-      for (const calleeR of routine.calleeRoutines) {
+      for (const calleeR of routine.callCalleeRoutines) {
         const calleeClobbers = (routines[calleeR] as RoutineInfo).clobbers;
         for (const reg of calleeClobbers) {
           if (routine.preserved.has(reg) || routine.clobbers.has(reg)) {
+            continue;
+          }
+          routine.clobbers.add(reg);
+          changed = true;
+        }
+      }
+      for (const calleeR of routine.tailCalleeRoutines) {
+        const calleeClobbers = (routines[calleeR] as RoutineInfo).clobbers;
+        for (const reg of calleeClobbers) {
+          if (routine.clobbers.has(reg)) {
             continue;
           }
           routine.clobbers.add(reg);

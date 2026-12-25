@@ -422,11 +422,13 @@ function analyzeNativeHex(
   const frameBaseRegs: readonly string[] =
     arch.id === "linux-aarch64" ? ["sp", "x29"] : ["rsp", "rbp"];
   const syscallReg = arch.id === "linux-aarch64" ? "x8" : "rax";
-  const calleeIdxSets: Set<number>[] = [];
+  const callCalleeIdxSets: Set<number>[] = [];
+  const tailCalleeIdxSets: Set<number>[] = [];
   const preservedSets: Set<string>[] = [];
   const clobberSets: Set<string>[] = [];
   for (let r = 0; r < routineRanges.length; r++) {
-    calleeIdxSets.push(new Set<number>());
+    callCalleeIdxSets.push(new Set<number>());
+    tailCalleeIdxSets.push(new Set<number>());
     preservedSets.push(new Set<string>());
     clobberSets.push(new Set<string>());
   }
@@ -593,7 +595,7 @@ function analyzeNativeHex(
             const targetName = routineNames[targetRoutineIdx] as string;
             (calleesSets[r] as Set<string>).add(targetName);
             (callersSets[targetRoutineIdx] as Set<string>).add(name);
-            (calleeIdxSets[r] as Set<number>).add(targetRoutineIdx);
+            (callCalleeIdxSets[r] as Set<number>).add(targetRoutineIdx);
           } else {
             (calleesSets[r] as Set<string>).add(
               "offset:0x" + formatOffsetHex(origin + rec.absBranchTarget),
@@ -610,7 +612,7 @@ function analyzeNativeHex(
           const targetName = routineNames[targetRoutineIdx] as string;
           (calleesSets[r] as Set<string>).add(targetName);
           (callersSets[targetRoutineIdx] as Set<string>).add(name);
-          (calleeIdxSets[r] as Set<number>).add(targetRoutineIdx);
+          (tailCalleeIdxSets[r] as Set<number>).add(targetRoutineIdx);
         }
       }
 
@@ -663,7 +665,15 @@ function analyzeNativeHex(
 
     const sortedRead = sortedUnique(regsRead);
     const sortedWritten = sortedUnique(regsWritten);
-    const preserved = computePreservedStackRegs(arch, allRecords, range.startRec, range.endRec, bbLeaders);
+    const preserved = computePreservedStackRegs(
+      arch,
+      allRecords,
+      range.startRec,
+      range.endRec,
+      bbLeaders,
+      entryOffsetToRoutineIdx,
+      r,
+    );
     preservedSets[r] = preserved;
     const directClobbers = clobberSets[r] as Set<string>;
     for (let wi = 0; wi < sortedWritten.length; wi++) {
@@ -719,17 +729,31 @@ function analyzeNativeHex(
   }
 
   // Propagate callee clobbers transitively across in-file calls and tail calls.
+  // Normal calls return to the caller's epilogue (so `callerPreserved` masks them);
+  // tail calls jump out to the callee and return directly to the caller's caller,
+  // so tail-callee clobbers escape unfiltered by `callerPreserved`.
   let clobberChanged = true;
   while (clobberChanged) {
     clobberChanged = false;
     for (let r = 0; r < routines.length; r++) {
       const callerClobbers = clobberSets[r] as Set<string>;
       const callerPreserved = preservedSets[r] as Set<string>;
-      const calleeIdxs = calleeIdxSets[r] as Set<number>;
-      for (const calleeIdx of calleeIdxs) {
+      const callCalleeIdxs = callCalleeIdxSets[r] as Set<number>;
+      for (const calleeIdx of callCalleeIdxs) {
         const calleeClobbers = clobberSets[calleeIdx] as Set<string>;
         for (const reg of calleeClobbers) {
           if (callerPreserved.has(reg) || callerClobbers.has(reg)) {
+            continue;
+          }
+          callerClobbers.add(reg);
+          clobberChanged = true;
+        }
+      }
+      const tailCalleeIdxs = tailCalleeIdxSets[r] as Set<number>;
+      for (const calleeIdx of tailCalleeIdxs) {
+        const calleeClobbers = clobberSets[calleeIdx] as Set<string>;
+        for (const reg of calleeClobbers) {
+          if (callerClobbers.has(reg)) {
             continue;
           }
           callerClobbers.add(reg);
@@ -780,6 +804,20 @@ function analyzeNativeHex(
   };
 }
 
+function isFullWidthArm64PreservedReg(regName: string, memWidth: number): boolean {
+  if (regName.startsWith("x")) {
+    return memWidth === 8;
+  }
+  if (regName.startsWith("q")) {
+    return memWidth === 16;
+  }
+  if (regName.startsWith("d") && memWidth === 8) {
+    const idx = parseInt(regName.slice(1), 10);
+    return idx >= 8 && idx <= 15;
+  }
+  return false;
+}
+
 function stackSaveRegsOf(arch: ArchDescriptor, insn: DecodedInsn): string[] {
   const out: string[] = [];
   if (arch.id === "linux-aarch64") {
@@ -788,22 +826,30 @@ function stackSaveRegsOf(arch: ArchDescriptor, insn: DecodedInsn): string[] {
       insn.memAccess[0]!.kind === "write" &&
       (insn.memAccess[0]!.base === "sp" || insn.memAccess[0]!.base === "x29")
     ) {
-      if (insn.srcReg !== null) out.push(archNormalizeReg(arch, insn.srcReg));
-      if (insn.srcReg2 !== null && insn.opName === "stp") {
+      const width = insn.memAccess[0]!.width;
+      if (insn.srcReg !== null && isFullWidthArm64PreservedReg(insn.srcReg, width)) {
+        out.push(archNormalizeReg(arch, insn.srcReg));
+      }
+      if (
+        insn.srcReg2 !== null &&
+        insn.opName === "stp" &&
+        isFullWidthArm64PreservedReg(insn.srcReg2, width)
+      ) {
         out.push(archNormalizeReg(arch, insn.srcReg2));
       }
     }
     return out;
   }
   if (arch.id === "linux-x86_64") {
-    if (insn.opName === "push" && insn.srcReg !== null) {
+    if (insn.opName === "push" && insn.srcReg !== null && insn.opWidth === 64) {
       out.push(archNormalizeReg(arch, insn.srcReg));
     } else if (
       insn.opName === "mov" &&
       insn.memAccess.length > 0 &&
       insn.memAccess[0]!.kind === "write" &&
       (insn.memAccess[0]!.base === "rsp" || insn.memAccess[0]!.base === "rbp") &&
-      insn.srcReg !== null
+      insn.srcReg !== null &&
+      insn.memAccess[0]!.width === 8
     ) {
       out.push(archNormalizeReg(arch, insn.srcReg));
     }
@@ -819,22 +865,30 @@ function stackRestoreRegsOf(arch: ArchDescriptor, insn: DecodedInsn): string[] {
       insn.memAccess[0]!.kind === "read" &&
       (insn.memAccess[0]!.base === "sp" || insn.memAccess[0]!.base === "x29")
     ) {
-      if (insn.dstReg !== null) out.push(archNormalizeReg(arch, insn.dstReg));
-      if (insn.srcReg2 !== null && insn.opName === "ldp") {
+      const width = insn.memAccess[0]!.width;
+      if (insn.dstReg !== null && isFullWidthArm64PreservedReg(insn.dstReg, width)) {
+        out.push(archNormalizeReg(arch, insn.dstReg));
+      }
+      if (
+        insn.srcReg2 !== null &&
+        insn.opName === "ldp" &&
+        isFullWidthArm64PreservedReg(insn.srcReg2, width)
+      ) {
         out.push(archNormalizeReg(arch, insn.srcReg2));
       }
     }
     return out;
   }
   if (arch.id === "linux-x86_64") {
-    if (insn.opName === "pop" && insn.dstReg !== null) {
+    if (insn.opName === "pop" && insn.dstReg !== null && insn.opWidth === 64) {
       out.push(archNormalizeReg(arch, insn.dstReg));
     } else if (
       insn.opName === "mov" &&
       insn.memAccess.length > 0 &&
       insn.memAccess[0]!.kind === "read" &&
       (insn.memAccess[0]!.base === "rsp" || insn.memAccess[0]!.base === "rbp") &&
-      insn.dstReg !== null
+      insn.dstReg !== null &&
+      insn.memAccess[0]!.width === 8
     ) {
       out.push(archNormalizeReg(arch, insn.dstReg));
     }
@@ -843,8 +897,8 @@ function stackRestoreRegsOf(arch: ArchDescriptor, insn: DecodedInsn): string[] {
 }
 
 /**
- * Computes registers saved on entry to the stack before their first write and restored from
- * the stack before every `ret` instruction in the routine.
+ * Computes registers saved at full width on entry to the stack before their first write and
+ * restored from the stack before every `ret` and tail-call exit in the routine.
  */
 function computePreservedStackRegs(
   arch: ArchDescriptor,
@@ -852,6 +906,8 @@ function computePreservedStackRegs(
   startRec: number,
   endRec: number,
   bbLeaders: ReadonlySet<number>,
+  entryOffsetToRoutineIdx: ReadonlyMap<number, number>,
+  routineIdx: number,
 ): Set<string> {
   const savedOnEntry = new Set<string>();
   const writtenBeforeSave = new Set<string>();
@@ -885,7 +941,12 @@ function computePreservedStackRegs(
   let preserved: Set<string> | null = null;
   for (let i = startRec; i < endRec; i++) {
     const rec = records[i] as NativeInsnRecord;
-    if (rec.insn.opClass !== "ret") {
+    const isTailExit =
+      (rec.insn.branchKind === "jmp" || rec.insn.branchKind === "jcc") &&
+      rec.absBranchTarget !== null &&
+      entryOffsetToRoutineIdx.get(rec.absBranchTarget) !== undefined &&
+      entryOffsetToRoutineIdx.get(rec.absBranchTarget) !== routineIdx;
+    if (rec.insn.opClass !== "ret" && !isTailExit) {
       continue;
     }
     const restoredHere = new Set<string>();
