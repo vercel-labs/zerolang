@@ -166,6 +166,7 @@ export type ArmScoreSummary = {
 
 export type TreatmentComparison = {
   readonly arm: "M" | "W";
+  readonly model: string;
   readonly tokens_ratio_point: number;
   readonly tokens_ratio_ci95_hi: number;
   readonly cost_ratio_point: number;
@@ -692,10 +693,13 @@ export function scoreFreshAgentGate(
     W: [],
   };
   const cellRecords = new Map<string, FreshAgentTrialRecord[]>();
+  const gatingModels = new Set<string>();
 
   for (let i = 0; i < records.length; i++) {
     const r = records[i]!;
     if (
+      typeof r.model !== "string" ||
+      r.model.trim().length === 0 ||
       !isPositiveInt(r.rep) ||
       !isPositiveInt(r.attempts_used) ||
       !isFiniteNonNeg(r.hidden_wrong_answers) ||
@@ -737,6 +741,9 @@ export function scoreFreshAgentGate(
     byArm[r.arm].push(r);
 
     if (r.arm !== "L0") {
+      if (typeof r.model === "string" && r.model.trim().length > 0) {
+        gatingModels.add(r.model);
+      }
       const taskSpec = manifestTaskById.get(r.task_id);
       if (taskSpec === undefined || taskSpec.isa !== r.isa) {
         failures.push({
@@ -746,7 +753,7 @@ export function scoreFreshAgentGate(
           message: `record references unknown task or mismatched ISA (${r.task_id}/${r.isa})`,
         });
       }
-      const cellKey = `${r.arm}|${r.task_id}|${r.isa}`;
+      const cellKey = `${r.arm}|${r.model}|${r.task_id}|${r.isa}`;
       const list = cellRecords.get(cellKey);
       if (list === undefined) cellRecords.set(cellKey, [r]);
       else list.push(r);
@@ -794,39 +801,52 @@ export function scoreFreshAgentGate(
   }
 
   const gatingArms: readonly ("L1" | "M" | "W")[] = ["L1", "M", "W"];
-  for (const arm of gatingArms) {
-    if (byArm[arm].length < minTrials) {
-      failures.push({
-        code: "fa-insufficient-trials",
-        arm,
-        task_id: null,
-        message: `arm ${arm} has ${String(byArm[arm].length)} trial(s), below minimum ${String(minTrials)}`,
-      });
-    }
-    for (let ti = 0; ti < manifest.tasks.length; ti++) {
-      const t = manifest.tasks[ti]!;
-      const cellKey = `${arm}|${t.id}|${t.isa}`;
-      const recs = cellRecords.get(cellKey) ?? [];
-      if (recs.length < minTrials) {
+  const modelsList = Array.from(gatingModels).sort();
+  if (modelsList.length === 0) {
+    failures.push({
+      code: "fa-insufficient-trials",
+      arm: null,
+      task_id: null,
+      message: "no gating model records found across L1/M/W",
+    });
+  }
+  for (let mi = 0; mi < modelsList.length; mi++) {
+    const model = modelsList[mi]!;
+    for (const arm of gatingArms) {
+      const modelArmRecs = byArm[arm].filter((r) => r.model === model);
+      if (modelArmRecs.length < minTrials) {
         failures.push({
           code: "fa-insufficient-trials",
           arm,
-          task_id: t.id,
-          message: `preregistered cell ${arm}/${t.id}/${t.isa} has ${String(recs.length)} trial(s), below minimum ${String(minTrials)}`,
+          task_id: null,
+          message: `arm ${arm} model '${model}' has ${String(modelArmRecs.length)} trial(s), below minimum ${String(minTrials)}`,
         });
-      } else {
-        let cellPass3 = 0;
-        for (let k = 0; k < recs.length; k++) {
-          if (passedWithinThreeAttempts(recs[k]!)) cellPass3 += 1;
-        }
-        const cellPassAt3 = cellPass3 / recs.length;
-        if (cellPassAt3 < passFloor) {
+      }
+      for (let ti = 0; ti < manifest.tasks.length; ti++) {
+        const t = manifest.tasks[ti]!;
+        const cellKey = `${arm}|${model}|${t.id}|${t.isa}`;
+        const recs = cellRecords.get(cellKey) ?? [];
+        if (recs.length < minTrials) {
           failures.push({
-            code: "fa-pass-floor",
+            code: "fa-insufficient-trials",
             arm,
             task_id: t.id,
-            message: `cell ${arm}/${t.id} Pass@3=${cellPassAt3.toFixed(3)} (within <=3 attempts) is below ${passFloor.toFixed(2)} floor`,
+            message: `preregistered cell ${arm}/${model}/${t.id}/${t.isa} has ${String(recs.length)} trial(s), below minimum ${String(minTrials)}`,
           });
+        } else {
+          let cellPass3 = 0;
+          for (let k = 0; k < recs.length; k++) {
+            if (passedWithinThreeAttempts(recs[k]!)) cellPass3 += 1;
+          }
+          const cellPassAt3 = cellPass3 / recs.length;
+          if (cellPassAt3 < passFloor) {
+            failures.push({
+              code: "fa-pass-floor",
+              arm,
+              task_id: t.id,
+              message: `cell ${arm}/${model}/${t.id} Pass@3=${cellPassAt3.toFixed(3)} (within <=3 attempts) is below ${passFloor.toFixed(2)} floor`,
+            });
+          }
         }
       }
     }
@@ -855,69 +875,75 @@ export function scoreFreshAgentGate(
     }
   }
 
-  const l1Tokens = byArm.L1.map((r) => r.total_tokens);
-  const l1Cost = byArm.L1.map((r) => r.cost_usd);
-  const l1Wall = byArm.L1.map((r) => r.wall_ms);
-
   const comparisons: TreatmentComparison[] = [];
   const treatments: readonly ("M" | "W")[] = ["M", "W"];
-  for (let ti = 0; ti < treatments.length; ti++) {
-    const arm = treatments[ti]!;
-    const recs = byArm[arm];
-    const sum = summaries[arm];
-    const tokRes = bootstrapRatioCi95Hi(l1Tokens, recs.map((r) => r.total_tokens), resamples, seed + ti * 31);
-    const costRes = bootstrapRatioCi95Hi(l1Cost, recs.map((r) => r.cost_usd), resamples, seed + ti * 31 + 7);
-    const passDelta = sum.pass_rate - l1Summary.pass_rate;
+  for (let mi = 0; mi < modelsList.length; mi++) {
+    const model = modelsList[mi]!;
+    const l1ModelRecs = byArm.L1.filter((r) => r.model === model);
+    const l1ModelSum = summarizeArm("L1", l1ModelRecs);
+    const l1Tokens = l1ModelRecs.map((r) => r.total_tokens);
+    const l1Cost = l1ModelRecs.map((r) => r.cost_usd);
+    const l1Wall = l1ModelRecs.map((r) => r.wall_ms);
 
-    const allSameHw = recs.length > 0 && recs.every((r) => r.same_hardware_as_control === true);
-    let wallNote = "not compared (different hardware)";
-    if (allSameHw) {
-      const wallRes = bootstrapRatioCi95Hi(l1Wall, recs.map((r) => r.wall_ms), resamples, seed + ti * 31 + 13);
-      wallNote = formatRelativeSpeed(l1Summary.mean_wall_ms, sum.mean_wall_ms);
-      if (!Number.isFinite(wallRes.ci95Hi) || wallRes.ci95Hi > margin) {
+    for (let ti = 0; ti < treatments.length; ti++) {
+      const arm = treatments[ti]!;
+      const recs = byArm[arm].filter((r) => r.model === model);
+      const sum = summarizeArm(arm, recs);
+      const tokRes = bootstrapRatioCi95Hi(l1Tokens, recs.map((r) => r.total_tokens), resamples, seed + mi * 101 + ti * 31);
+      const costRes = bootstrapRatioCi95Hi(l1Cost, recs.map((r) => r.cost_usd), resamples, seed + mi * 101 + ti * 31 + 7);
+      const passDelta = sum.pass_rate - l1ModelSum.pass_rate;
+
+      const allSameHw = recs.length > 0 && l1ModelRecs.length > 0 && recs.every((r) => r.same_hardware_as_control === true);
+      let wallNote = "not compared (different hardware)";
+      if (allSameHw) {
+        const wallRes = bootstrapRatioCi95Hi(l1Wall, recs.map((r) => r.wall_ms), resamples, seed + mi * 101 + ti * 31 + 13);
+        wallNote = formatRelativeSpeed(l1ModelSum.mean_wall_ms, sum.mean_wall_ms);
+        if (!Number.isFinite(wallRes.ci95Hi) || wallRes.ci95Hi > margin) {
+          failures.push({
+            code: "fa-regression-wall",
+            arm,
+            task_id: null,
+            message: `arm ${arm} model '${model}' same-hardware wall time CI95 hi ${String(wallRes.ci95Hi)} exceeds margin ${margin.toFixed(2)}`,
+          });
+        }
+      }
+
+      if (sum.trials > 0 && l1ModelSum.trials > 0 && sum.pass_rate < l1ModelSum.pass_rate) {
         failures.push({
-          code: "fa-regression-wall",
+          code: "fa-regression-pass-rate",
           arm,
           task_id: null,
-          message: `arm ${arm} same-hardware wall time CI95 hi ${wallRes.ci95Hi.toFixed(3)} exceeds margin ${margin.toFixed(2)}`,
+          message: `arm ${arm} model '${model}' pass_rate ${sum.pass_rate.toFixed(3)} < L1 control ${l1ModelSum.pass_rate.toFixed(3)}`,
         });
       }
-    }
+      if (!Number.isFinite(tokRes.ci95Hi) || tokRes.ci95Hi > margin) {
+        failures.push({
+          code: "fa-regression-tokens",
+          arm,
+          task_id: null,
+          message: `arm ${arm} model '${model}' token ratio CI95 hi ${String(tokRes.ci95Hi)} exceeds ${margin.toFixed(2)} non-inferiority margin`,
+        });
+      }
+      if (!Number.isFinite(costRes.ci95Hi) || costRes.ci95Hi > margin) {
+        failures.push({
+          code: "fa-regression-cost",
+          arm,
+          task_id: null,
+          message: `arm ${arm} model '${model}' USD cost ratio CI95 hi ${String(costRes.ci95Hi)} exceeds ${margin.toFixed(2)} non-inferiority margin`,
+        });
+      }
 
-    if (sum.trials > 0 && l1Summary.trials > 0 && sum.pass_rate < l1Summary.pass_rate) {
-      failures.push({
-        code: "fa-regression-pass-rate",
+      comparisons.push({
         arm,
-        task_id: null,
-        message: `arm ${arm} pass_rate ${sum.pass_rate.toFixed(3)} < L1 control ${l1Summary.pass_rate.toFixed(3)}`,
+        model,
+        tokens_ratio_point: tokRes.point,
+        tokens_ratio_ci95_hi: tokRes.ci95Hi,
+        cost_ratio_point: costRes.point,
+        cost_ratio_ci95_hi: costRes.ci95Hi,
+        pass_rate_delta: passDelta,
+        wall_speed_note: wallNote,
       });
     }
-    if (!Number.isFinite(tokRes.ci95Hi) || tokRes.ci95Hi > margin) {
-      failures.push({
-        code: "fa-regression-tokens",
-        arm,
-        task_id: null,
-        message: `arm ${arm} token ratio CI95 hi ${String(tokRes.ci95Hi)} exceeds ${margin.toFixed(2)} non-inferiority margin`,
-      });
-    }
-    if (!Number.isFinite(costRes.ci95Hi) || costRes.ci95Hi > margin) {
-      failures.push({
-        code: "fa-regression-cost",
-        arm,
-        task_id: null,
-        message: `arm ${arm} USD cost ratio CI95 hi ${String(costRes.ci95Hi)} exceeds ${margin.toFixed(2)} non-inferiority margin`,
-      });
-    }
-
-    comparisons.push({
-      arm,
-      tokens_ratio_point: tokRes.point,
-      tokens_ratio_ci95_hi: tokRes.ci95Hi,
-      cost_ratio_point: costRes.point,
-      cost_ratio_ci95_hi: costRes.ci95Hi,
-      pass_rate_delta: passDelta,
-      wall_speed_note: wallNote,
-    });
   }
 
   return {
