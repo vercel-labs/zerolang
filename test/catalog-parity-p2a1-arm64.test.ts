@@ -49,7 +49,13 @@ test("Parity Wave P2a-1: all 16 arm64 mem/buf/sort/core bundles validate, verify
     assert.equal((JSON.parse(lint.stdout) as { ok: boolean }).ok, true);
 
     const intentText = readFileSync(join(ROOT, b.dir, "intent.md"), "utf8");
-    assert.doesNotMatch(intentText, /\b(rdi|rsi|rdx|rcx|rax|edi|esi|edx|ecx|eax)\b/, `${b.id} intent.md has x86-64 reg`);
+    assert.doesNotMatch(intentText, /\b(rdi|rsi|rdx|rcx|rax|edi|esi|edx|ecx|eax|sil|dil|dl)\b/, `${b.id} intent.md has x86-64 reg`);
+    assert.doesNotMatch(intentText, /Preserves all GPRs except|Input parameter registers .* are preserved/i, `${b.id} intent.md contradicts contract clobbers`);
+    const sizeMatch = /Code size:\s*(\d+)\s*bytes/.exec(intentText);
+    if (sizeMatch) {
+      const cBytes = (JSON.parse(readFileSync(join(ROOT, b.dir, "contract.json"), "utf8")) as { code_bytes: number }).code_bytes;
+      assert.equal(Number(sizeMatch[1]), cBytes, `${b.id} intent.md code size mismatch`);
+    }
   }
 
   // Tamper refusal

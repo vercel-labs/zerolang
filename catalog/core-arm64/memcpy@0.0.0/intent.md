@@ -2,26 +2,17 @@
 
 ## Behavior
 
-Copies `len` bytes from `src[0 .. len-1]` into `dst[0 .. len-1]` and returns `dst` in `x0`.
-Bulk copies run 8 bytes per iteration using unaligned 64-bit loads and stores, followed by a
-1-byte tail loop for `len % 8` remaining bytes.
+Copies `len` (`x2`) bytes from `src[0 .. len-1]` (`x1`) into `dst[0 .. len-1]` (`x0`) using a verified byte copy loop, returning `dst` in `x0`.
 
 ## Edge-case rulings
 
-- `len == 0`: performs zero memory reads or writes and returns `dst`.
-- Unaligned `dst` and/or `src`: supported at any byte alignment (`align: 1`).
-- Disjoint spans only: `dst` and `src` must not overlap (`disjoint_pairs: [["x0", "x1"]]`);
-  callers with potentially overlapping buffers must use `core/memmove`.
+- `dst` and `src` must be disjoint per `contract.json` (`memory.disjoint_pairs`); use `core-arm64/memmove` for overlapping spans.
+- `len == 0`: performs zero memory accesses and returns `dst`.
 - Bytes outside `dst[0 .. len-1]` are never modified.
-- Input parameter registers (`x0`, `x1`, `x2`) are preserved on return.
-
-## Non-goals
-
-- Overlapping copies (handled by `core/memmove`).
-- SIMD or `rep movsb` encodings (excluded from `zerolang-leaf-v1`).
+- ABI (`zerolang-leaf-arm64-v1`): `x0 = dst`, `x1 = src`, `x2 = len` -> `x0 = dst`. Clobbers `x0..x7` and `flags`, preserves `x8..x30` and `sp` per `contract.json`.
 
 ## Resource limits
 
-- Code size: 54 bytes (<= 128-byte v1 range limit).
+- Code size: 32 bytes (<= 256-byte `zerolang-leaf-arm64-v1` limit).
 - Stack depth: 0 bytes.
 - Copy length: `0 <= len <= profile.max_copy_bytes` (4096 in v1).
