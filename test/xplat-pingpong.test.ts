@@ -116,6 +116,42 @@ test("HOST_SLOT_SUMMARIES cover all 33 active slots, derive minimal Linux syscal
   ]);
   assert.equal(badTailCallee.ok, false);
   if (!badTailCallee.ok) assert.equal(badTailCallee.code, "abi-seam-callee-saved-clobbered");
+
+  // 4. Fallthrough past end of a shim chunk (`nop` without ret/jmp/exit_group) must fail closed.
+  const badFallthrough = verifyLinuxAbiSeam([
+    { name: "fallthrough_chunk", va: 0x1280, slotIndex: -1, hex: "90" },
+  ]);
+  assert.equal(badFallthrough.ok, false);
+  if (!badFallthrough.ok) assert.equal(badFallthrough.code, "abi-seam-chunk-fallthrough");
+
+  // 5. Control-flow join merging `topPushAt`: pushing a constant on one path and an unknown register on a
+  // second path into a shared `pop rax; syscall` must merge `topPushAt` to unknown and fail closed.
+  const badJoinTopPush = verifyLinuxAbiSeam([
+    { name: "join_toppush", va: 0x1280, slotIndex: -1, hex: "6a 03 58 0f 05 85 ff 74 03 57 eb f6 c3" },
+  ]);
+  assert.equal(badJoinTopPush.ok, false);
+  if (!badJoinTopPush.ok) assert.equal(badJoinTopPush.code, "abi-seam-unproved-syscall");
+
+  // 6. Partial accumulator writes (`mov al, 3`, `mov ax, 3`, `xor al, al`) must invalidate syscall constant tracking.
+  for (const hex of ["b0 03 0f 05 c3", "66 b8 03 00 0f 05 c3", "b8 03 00 00 00 b0 01 0f 05 c3", "30 c0 0f 05 c3"]) {
+    const badPartialAcc = verifyLinuxAbiSeam([{ name: "partial_acc", va: 0x1280, slotIndex: -1, hex }]);
+    assert.equal(badPartialAcc.ok, false, `expected partial accumulator '${hex}' to fail`);
+    if (!badPartialAcc.ok) assert.equal(badPartialAcc.code, "abi-seam-unproved-syscall");
+  }
+
+  // 7. RSP-relative memory POP (`pop qword [rsp]`) invalidates the post-increment saved-register slot.
+  const badPopMemRsp = verifyLinuxAbiSeam([
+    { name: "pop_mem_rsp", va: 0x1280, slotIndex: -1, hex: "53 31 db 31 c0 50 8f 04 24 5b c3" },
+  ]);
+  assert.equal(badPopMemRsp.ok, false);
+  if (!badPopMemRsp.ok) assert.equal(badPopMemRsp.code, "abi-seam-callee-saved-clobbered");
+
+  // 8. Memory PUSH [rbx] (`ff 33`) pushes loaded memory, NOT rbx itself.
+  const badPushMemRbx = verifyLinuxAbiSeam([
+    { name: "push_mem_rbx", va: 0x1280, slotIndex: -1, hex: "ff 33 31 db 5b c3" },
+  ]);
+  assert.equal(badPushMemRbx.ok, false);
+  if (!badPushMemRbx.ok) assert.equal(badPushMemRbx.code, "abi-seam-callee-saved-clobbered");
 });
 
 test("R1 early feasibility gate: OS-free portable pingpong core passes verifyWriteSafety, packs into 112 KiB ELF64 PIE, and passes byte-for-byte re-derivation", () => {

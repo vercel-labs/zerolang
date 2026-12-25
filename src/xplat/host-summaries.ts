@@ -395,16 +395,27 @@ export function verifyLinuxAbiSeam(
       let nextEax = new Set<number | null>(curEax);
       let nextTopPush: number | null = null;
 
-      if (insn.opClass === "push") {
-        if (insn.readsRegs.length === 1) {
-          const r = normalizeX64Gpr(insn.readsRegs[0]!);
-          if (isCalleeSavedGpr(r) && curPres.has(r)) nextSaved.set(nextDepth, r);
-          else nextSaved.delete(nextDepth);
-        } else if (insn.immediate !== null) {
+      const isRegPush =
+        insn.opClass === "push" &&
+        insn.readsRegs.length === 1 &&
+        insn.immediate === null &&
+        !insn.memAccess.some((m) => m.kind === "read" || m.kind === "readwrite");
+      const isRegPop =
+        insn.opClass === "pop" &&
+        insn.writesRegs.length === 1 &&
+        !insn.memAccess.some((m) => m.kind === "write" || m.kind === "readwrite");
+
+      if (isRegPush) {
+        const r = normalizeX64Gpr(insn.readsRegs[0]!);
+        if (isCalleeSavedGpr(r) && curPres.has(r)) nextSaved.set(nextDepth, r);
+        else nextSaved.delete(nextDepth);
+      } else if (insn.opClass === "push") {
+        // Immediate `push imm` sets `nextTopPush`; memory `push [reg]` NEVER saves `reg` itself.
+        if (insn.immediate !== null && !insn.memAccess.some((m) => m.kind === "read" || m.kind === "readwrite")) {
           nextTopPush = insn.immediate;
-          nextSaved.delete(nextDepth);
         }
-      } else if (insn.opClass === "pop" && insn.writesRegs.length === 1) {
+        nextSaved.delete(nextDepth);
+      } else if (isRegPop) {
         const r = normalizeX64Gpr(insn.writesRegs[0]!);
         const saved = curSaved.get(curDepth);
         nextSaved.delete(curDepth);
@@ -416,19 +427,23 @@ export function verifyLinuxAbiSeam(
         }
       } else {
         // Invalidate saved-register stack slots overwritten by direct [rsp+disp] or SP-derived stores.
+        // Memory `pop [rsp + disp]` computes its effective address using POST-increment RSP (`nextDepth`);
+        // register-indexed memory `bts/btr/btc` adds an unbounded signed bit-offset displacement.
+        const isUnboundedBitTest = insn.opClass === "bittest" && insn.srcReg !== null;
+        const baseDepthForWrite = insn.opClass === "pop" ? nextDepth : curDepth;
         for (let m = 0; m < insn.memAccess.length; m++) {
           const ma = insn.memAccess[m]!;
           if (ma.kind === "write" || ma.kind === "readwrite") {
             const normBase = ma.base !== null ? normalizeX64Gpr(ma.base) : "";
-            if (normBase === "rsp" && ma.index === null) {
-              const storeHi = curDepth - ma.disp;
+            if (!isUnboundedBitTest && normBase === "rsp" && ma.index === null) {
+              const storeHi = baseDepthForWrite - ma.disp;
               const storeLo = storeHi - ma.width;
               for (const slotOff of Array.from(nextSaved.keys())) {
                 if (slotOff - 8 < storeHi && storeLo < slotOff) {
                   nextSaved.delete(slotOff);
                 }
               }
-            } else if (normBase.length === 0 || curSpDerived.has(normBase)) {
+            } else if (normBase.length === 0 || curSpDerived.has(normBase) || isUnboundedBitTest) {
               nextSaved.clear();
             }
           }
@@ -447,9 +462,12 @@ export function verifyLinuxAbiSeam(
             else nextSpDerived.delete(w);
           }
           if (w === "rax") {
-            if (insn.opName === "xor" && insn.srcReg !== null && normalizeX64Gpr(insn.srcReg) === "rax") {
+            // Only 32-bit/64-bit writes define the full 64-bit accumulator; 8/16-bit writes (`al`/`ah`/`ax`)
+            // leave upper bits intact and MUST invalidate any constant syscall-number fact.
+            const fullOrZeroExtWrite = insn.opWidth >= 32 && (insn.dstSubReg === "low32" || insn.dstSubReg === "full64" || insn.dstSubReg === null);
+            if (fullOrZeroExtWrite && insn.opName === "xor" && insn.srcReg !== null && normalizeX64Gpr(insn.srcReg) === "rax") {
               nextEax = new Set<number | null>([0]);
-            } else if (insn.opName === "mov" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null) {
+            } else if (fullOrZeroExtWrite && insn.opName === "mov" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null) {
               nextEax = new Set<number | null>([insn.immediate]);
             } else {
               nextEax = new Set<number | null>([null]);
@@ -464,9 +482,15 @@ export function verifyLinuxAbiSeam(
         }
       }
 
-      // Compute successor instructions.
+      // Compute successor instructions. Fallthrough past the end of a chunk is forbidden unless
+      // the instruction is a proved `exit_group` (231) syscall or explicit trap (`ud2`/`int3`).
+      const isExitGroupSyscall =
+        (insn.opClass === "syscall" || insn.opName === "syscall") &&
+        curEax.size > 0 &&
+        Array.from(curEax).every((nr) => nr === 231);
+      const isExplicitTrap = insn.opName === "ud2" || insn.opName === "int3";
       const succs: number[] = [];
-      if (isRet) {
+      if (isRet || isExitGroupSyscall || isExplicitTrap) {
         // terminal
       } else if (insn.branchKind === "call") {
         const absT = chunk.va + (insn.branchTarget as number);
@@ -486,7 +510,16 @@ export function verifyLinuxAbiSeam(
         for (const r of ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"]) {
           nextSpDerived.delete(r);
         }
-        if (idx + 1 < insns.length) succs.push(idx + 1);
+        if (idx + 1 >= insns.length) {
+          return {
+            ok: false,
+            code: "abi-seam-chunk-fallthrough",
+            chunk: chunk.name,
+            offset: insn.offset,
+            message: `call at 0x${(chunk.va + insn.offset).toString(16)} falls through past the end of chunk '${chunk.name}'`,
+          };
+        }
+        succs.push(idx + 1);
       } else if (insn.branchKind === "jmp") {
         const relT = insn.branchTarget as number;
         const absT = chunk.va + relT;
@@ -526,9 +559,27 @@ export function verifyLinuxAbiSeam(
         if (tIdx === undefined) {
           return { ok: false, code: "abi-seam-bad-jump", chunk: chunk.name, offset: insn.offset, message: "jcc target not on instruction boundary" };
         }
-        if (idx + 1 < insns.length) succs.push(idx + 1);
+        if (idx + 1 >= insns.length) {
+          return {
+            ok: false,
+            code: "abi-seam-chunk-fallthrough",
+            chunk: chunk.name,
+            offset: insn.offset,
+            message: `jcc at 0x${(chunk.va + insn.offset).toString(16)} falls through past the end of chunk '${chunk.name}'`,
+          };
+        }
+        succs.push(idx + 1);
         if (tIdx !== idx + 1) succs.push(tIdx);
-      } else if (idx + 1 < insns.length) {
+      } else {
+        if (idx + 1 >= insns.length) {
+          return {
+            ok: false,
+            code: "abi-seam-chunk-fallthrough",
+            chunk: chunk.name,
+            offset: insn.offset,
+            message: `instruction '${insn.opName}' at 0x${(chunk.va + insn.offset).toString(16)} falls through past the end of chunk '${chunk.name}'`,
+          };
+        }
         succs.push(idx + 1);
       }
 
@@ -560,6 +611,11 @@ export function verifyLinuxAbiSeam(
               prevEax.add(v);
               changed = true;
             }
+          }
+          const prevTop = topPushAt.get(sIdx) ?? null;
+          if (prevTop !== nextTopPush && prevTop !== null) {
+            topPushAt.set(sIdx, null);
+            changed = true;
           }
           const prevPres = preservedAt.get(sIdx)!;
           for (const r of Array.from(prevPres)) {

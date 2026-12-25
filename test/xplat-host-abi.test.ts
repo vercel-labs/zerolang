@@ -347,6 +347,55 @@ test("verifyCore enforces balanced stack, callee-saved preservation, recursion b
   assert.equal(freedSlot.ok, false);
   if (!freedSlot.ok) assert.equal(freedSlot.code, "core-callee-saved-clobbered");
 
+  // RSP-relative memory POP (`pop qword [rsp]`) computes its store address using POST-increment RSP,
+  // overwriting saved rbx (`push rbx; xor ebx, ebx; xor eax, eax; push rax; pop qword [rsp]; pop rbx; ret`).
+  const popMemRsp = verifyCore({
+    isa: "x86_64",
+    bytes: [0x53, 0x31, 0xdb, 0x31, 0xc0, 0x50, 0x8f, 0x04, 0x24, 0x5b, 0xc3],
+    allowedHostSlots: [],
+  });
+  assert.equal(popMemRsp.ok, false);
+  if (!popMemRsp.ok) assert.equal(popMemRsp.code, "core-callee-saved-clobbered");
+
+  // Memory PUSH [rbx] (`ff 33`) pushes the loaded memory qword, NOT rbx itself.
+  const pushMemRbx = verifyCore({
+    isa: "x86_64",
+    bytes: [0xff, 0x33, 0x31, 0xdb, 0x5b, 0xc3],
+    allowedHostSlots: [],
+  });
+  assert.equal(pushMemRbx.ok, false);
+  if (!pushMemRbx.ok) assert.equal(pushMemRbx.code, "core-callee-saved-clobbered");
+
+  // Host call with `ptr_w` output buffer (`host_read`) may overwrite saved return-address (`x30`) provenance on the stack.
+  const hostWriteClobbersX30 = verifyCore({
+    isa: "aarch64",
+    bytes: [
+      0xfd, 0x7b, 0xbf, 0xa9, // stp x29, x30, [sp, #-16]!
+      0x00, 0x00, 0x80, 0xd2, // mov x0, #0
+      0xe1, 0x03, 0x00, 0x91, // mov x1, sp
+      0x02, 0x02, 0x80, 0xd2, // mov x2, #16
+      ...arm64Bl(0x10, slotOffset(1)), // bl host_read
+      0xfd, 0x7b, 0xc1, 0xa8, // ldp x29, x30, [sp], #16
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+    ],
+    allowedHostSlots: ["host_read"],
+  });
+  assert.equal(hostWriteClobbersX30.ok, false);
+  if (!hostWriteClobbersX30.ok) assert.equal(hostWriteClobbersX30.code, "core-callee-saved-clobbered");
+
+  // Positive counterpart: read-only host call (`host_clock_mono_ns`, no `ptr_w`) preserves saved `x30`.
+  const hostNoWritePreservesX30 = verifyCore({
+    isa: "aarch64",
+    bytes: [
+      0xfd, 0x7b, 0xbf, 0xa9, // stp x29, x30, [sp, #-16]!
+      ...arm64Bl(0x04, slotOffset(6)), // bl host_clock_mono_ns
+      0xfd, 0x7b, 0xc1, 0xa8, // ldp x29, x30, [sp], #16
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+    ],
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(hostNoWritePreservesX30.ok, true);
+
   // Partial-width store overlapping saved rbx slot ([rsp + 4]) invalidates saved rbx:
   // push rbx; mov rbx, rdi; mov dword [rsp + 4], edi; pop rbx; ret
   const partialOverlap = verifyCore({
