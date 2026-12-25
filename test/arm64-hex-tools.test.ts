@@ -12,7 +12,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-import { formatArm64Source, lintArm64Source } from "../src/arm64/hex-tools.ts";
+import {
+  formatArm64Source,
+  lintArm64Source,
+  MAX_CALL_CLOBBER_FINDINGS_PER_ROUTINE,
+  MAX_CALL_CLOBBER_LABEL_CHARS,
+} from "../src/arm64/hex-tools.ts";
 import { parseHexWithMap } from "../src/verify/source-map.ts";
 import { runCli } from "./harness.ts";
 
@@ -775,8 +780,10 @@ test("zero lint --target linux-aarch64 handles large many-call inputs in linear 
     return `${b0} ${b1} ${b2} ${b3}`;
   };
 
-  // Build a routine with 1,500 `bl helper` calls inside a loop (would be quadratic under per-call BFS).
+  // Build a routine with 1,500 `bl <huge_label>` calls inside a loop to verify both linear time
+  // and bounded diagnostic output size (label truncation + per-routine finding cap + summary count).
   const numCalls = 1500;
+  const hugeLabel = "helper_" + "x".repeat(4096);
   const helperOffset = (2 + numCalls + 4) * 4;
   const lines: string[] = [
     "; caller:",
@@ -788,7 +795,7 @@ test("zero lint --target linux-aarch64 handles large many-call inputs in linear 
     const pc = (2 + i) * 4;
     const relWords = (helperOffset - pc) >> 2;
     const blWord = (0x94000000 | (relWords & 0x03ffffff)) >>> 0;
-    lines.push(`${pc.toString(16).padStart(4, "0")}: ${leWord(blWord)} ; bl helper`);
+    lines.push(`${pc.toString(16).padStart(4, "0")}: ${leWord(blWord)} ; bl ${hugeLabel}`);
   }
   const subsPc = (2 + numCalls) * 4;
   const bnePc = subsPc + 4;
@@ -798,7 +805,7 @@ test("zero lint --target linux-aarch64 handles large many-call inputs in linear 
   lines.push(`${bnePc.toString(16).padStart(4, "0")}: ${leWord(bneWord)} ; b.ne loop`);
   lines.push(`${(bnePc + 4).toString(16).padStart(4, "0")}: fd 7b c1 a8 ; ldp x29, x30, [sp], #16`);
   lines.push(`${(bnePc + 8).toString(16).padStart(4, "0")}: c0 03 5f d6 ; ret`);
-  lines.push("; helper:");
+  lines.push(`; ${hugeLabel}:`);
   lines.push(`${helperOffset.toString(16).padStart(4, "0")}: e9 03 80 d2 ; movz x9, #31`);
   lines.push(`${(helperOffset + 4).toString(16).padStart(4, "0")}: c0 03 5f d6 ; ret`);
   lines.push("");
@@ -809,15 +816,25 @@ test("zero lint --target linux-aarch64 handles large many-call inputs in linear 
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
 
-  // Under default budget: linear-time worklist + single Tarjan SCC finishes quickly and catches clobbers.
+  // Under default budget: linear-time worklist + single Tarjan SCC finishes quickly, truncates labels,
+  // caps per-routine diagnostics with an omitted-count summary, and keeps serialized output small.
   const t0 = Date.now();
   const res = lintArm64Source(parsed.map, null);
   const elapsedMs = Date.now() - t0;
   assert.equal(res.ok, true);
   if (!res.ok) return;
   assert.ok(elapsedMs < 3000, `many-call lint took ${String(elapsedMs)}ms; expected linear-time completion`);
-  assert.equal(res.report.problems.length, numCalls);
+  assert.equal(res.report.problems.length, MAX_CALL_CLOBBER_FINDINGS_PER_ROUTINE);
   assert.equal(res.report.problems[0]!.code, "call-clobbered-reg");
+  assert.equal(res.report.problems[0]!.message.includes(hugeLabel), false);
+  assert.ok(
+    res.report.problems[0]!.message.includes(hugeLabel.slice(0, MAX_CALL_CLOBBER_LABEL_CHARS - 3) + "..."),
+  );
+  const capSummary = res.report.advisories.find((a) => a.code === "call-clobber-findings-capped");
+  assert.ok(capSummary !== undefined, "expected call-clobber-findings-capped summary advisory");
+  assert.match(capSummary.message, new RegExp(`omitted ${String(numCalls - MAX_CALL_CLOBBER_FINDINGS_PER_ROUTINE)} additional`));
+  const serializedBytes = JSON.stringify(res.report).length;
+  assert.ok(serializedBytes < 32_768, `serialized report grew to ${String(serializedBytes)} bytes`);
   assert.equal(
     res.report.advisories.some((a) => a.code === "analysis-budget-exceeded"),
     false,

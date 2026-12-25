@@ -1067,6 +1067,21 @@ function byPlace(left: LintFinding, right: LintFinding): number {
 
 /** Maximum worklist/graph steps allowed in AArch64 call-clobber lint before stopping with a warning. */
 export const MAX_ARM64_CALL_CLOBBER_WORK = 100_000;
+/** Maximum characters of a routine/callee label included in a call-clobber diagnostic. */
+export const MAX_CALL_CLOBBER_LABEL_CHARS = 64;
+/** Maximum characters of a line comment included in a call-clobber diagnostic. */
+export const MAX_CALL_CLOBBER_COMMENT_CHARS = 128;
+/** Maximum individual `call-clobbered-reg` findings emitted per routine before summarizing. */
+export const MAX_CALL_CLOBBER_FINDINGS_PER_ROUTINE = 32;
+/** Maximum individual `call-clobbered-reg` findings emitted across one file before summarizing. */
+export const MAX_CALL_CLOBBER_FINDINGS_TOTAL = 256;
+
+function truncateDiagText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) {
+    return text;
+  }
+  return text.slice(0, maxChars - 3) + "...";
+}
 
 // 64-bit register masks: bits 0..30 in `lo` = x0..x30; bits 0..31 in `hi` = v0..v31.
 const ARM64_SCRATCH_LO = 0x0003fe00; // x9..x17
@@ -1674,6 +1689,7 @@ function checkArm64CallClobbers(
   }
 
   // Check each routine's `bl` sites for live registers clobbered by the callee.
+  let totalClobberFindings = 0;
   for (let r = 0; r < numRoutines; r++) {
     const routine = routines[r] as RoutineInfo;
     const len = routine.end - routine.start;
@@ -1873,6 +1889,8 @@ function checkArm64CallClobbers(
     }
 
     const calleeClobberTextCache = new Map<number, string>();
+    let routineFindings = 0;
+    let routineOmitted = 0;
     for (let i = 0; i < len; i++) {
       const rec = flat[routine.start + i] as Arm64FlatInsn;
       if (rec.insn.branchKind !== "call" || rec.absBranchTarget === null) {
@@ -1910,6 +1928,7 @@ function checkArm64CallClobbers(
       }
 
       const callee = routines[calleeR] as RoutineInfo;
+      const calleeLabel = truncateDiagText(callee.name, MAX_CALL_CLOBBER_LABEL_CHARS);
       let clobberList = calleeClobberTextCache.get(calleeR);
       if (clobberList === undefined) {
         clobberList = arm64MaskToSortedNames(cLo, cHi).join(", ");
@@ -1918,6 +1937,13 @@ function checkArm64CallClobbers(
 
       const badRegs = arm64MaskToSortedNames(anyBadLo, anyBadHi);
       for (let bi = 0; bi < badRegs.length; bi++) {
+        if (
+          routineFindings >= MAX_CALL_CLOBBER_FINDINGS_PER_ROUTINE ||
+          totalClobberFindings >= MAX_CALL_CLOBBER_FINDINGS_TOTAL
+        ) {
+          routineOmitted += 1;
+          continue;
+        }
         const reg = badRegs[bi] as string;
         const b = arm64RegBit(reg);
         let kind = "caller-saved";
@@ -1930,20 +1956,40 @@ function checkArm64CallClobbers(
           const bitMask = (1 << (b - 32)) >>> 0;
           kind = (badScratchHi & bitMask) !== 0 ? "caller-saved" : "callee-saved";
         }
+        routineFindings += 1;
+        totalClobberFindings += 1;
         problems.push({
           severity: "problem",
           code: "call-clobbered-reg",
           message:
-            "line " + String(rec.line) + ": bl " + callee.name + " clobbers " + kind + " " +
-            reg + ", which remains live after the call (" + callee.name + " clobbers: " +
+            "line " + String(rec.line) + ": bl " + calleeLabel + " clobbers " + kind + " " +
+            reg + ", which remains live after the call (clobbers: " +
             clobberList + ")",
           line: rec.line,
           offset: origin + rec.absolute,
-          authorComment: rec.authorComment,
+          authorComment: truncateDiagText(rec.authorComment, MAX_CALL_CLOBBER_COMMENT_CHARS),
           decodedMnemonic: rec.insn.opName,
           instructionOffset: origin + rec.absolute,
         });
       }
+    }
+    if (routineOmitted > 0) {
+      const firstRec = flat[routine.start] as Arm64FlatInsn;
+      const routineLabel = truncateDiagText(routine.name, MAX_CALL_CLOBBER_LABEL_CHARS);
+      advisories.push({
+        severity: "advisory",
+        code: "call-clobber-findings-capped",
+        message:
+          "routine " + routineLabel + ": omitted " + String(routineOmitted) +
+          " additional call-clobbered-reg finding(s) (cap: " +
+          String(MAX_CALL_CLOBBER_FINDINGS_PER_ROUTINE) + " per routine, " +
+          String(MAX_CALL_CLOBBER_FINDINGS_TOTAL) + " total)",
+        line: firstRec.line,
+        offset: origin + firstRec.absolute,
+        authorComment: "",
+        decodedMnemonic: null,
+        instructionOffset: origin + firstRec.absolute,
+      });
     }
   }
 }
