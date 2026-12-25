@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "wasm/rmsnorm_f32",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:0c5c9ef71b25815376f62f9e08e59edda58a4dd84021badad30db778b876f64d",
+    "intent.md": "sha256:d7a107ee93bcc584e3ef040f9e078fd5295afc454681be5bace9eb91d75843da",
+    "src/wasm32/rmsnorm_f32.hex": "sha256:15414f5a60d799f9aa6c33c0d1901b25bb87cfdbc2b70c9093fa0d0ec28cbcfc",
+    "tests/public.json": "sha256:22b78f7f338d694bdd037969ea42cdc5c2c5816717f261e3afbd1e429705b99d",
+    "wasm32/convention.md": "sha256:336236051a8fcb4b7a97a055067c3caeb09a60e8d895b1c62aa7e949b632b361",
+    "wasm32/proof-card.md": "sha256:61944caee29962c1b545a0d65f0e4271bf9ad8739d91956330e3e4ead6e8e4cf"
+  },
+  "bundle_digest": "sha256:b6de697b6301f631a2b252062bf686ad53a951f8c159975966c17060f20b2a64",
+  "tests_digest": "sha256:bf61c75502288bffc935a856d0ef63bfa2358a7d1c57f77c9809de551e903b17"
+}

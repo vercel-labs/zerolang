@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_len_is_noop",
+      "steps": [
+        { "args": ["i32:0", "i32:0", "i32:0"], "expected": "i32:0" }
+      ]
+    },
+    {
+      "name": "silu_zero_exact_zero_out_of_place_and_in_place",
+      "mem_writes": [
+        { "offset": 0, "hex": "0000000000000000000000000000000000000000" }
+      ],
+      "steps": [
+        { "args": ["i32:0", "i32:64", "i32:5"], "expected": "i32:0" },
+        { "args": ["i32:0", "i32:0", "i32:5"], "expected": "i32:0" }
+      ],
+      "mem_checks": [
+        { "offset": 64, "hex": "0000000000000000000000000000000000000000" }
+      ]
+    },
+    {
+      "name": "rejects_partial_overlap_and_oob_without_writing",
+      "mem_writes": [
+        { "offset": 4, "hex": "deadbeef" }
+      ],
+      "steps": [
+        { "args": ["i32:0", "i32:4", "i32:4"], "expected": "i32:1" },
+        { "args": ["i32:0", "i32:64", "i32:8193"], "expected": "i32:1" },
+        { "args": ["i32:65532", "i32:64", "i32:2"], "expected": "i32:1" }
+      ],
+      "mem_checks": [
+        { "offset": 4, "hex": "deadbeef" }
+      ]
+    }
+  ]
+}

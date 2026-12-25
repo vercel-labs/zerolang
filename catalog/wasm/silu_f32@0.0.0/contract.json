@@ -1,0 +1,48 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "wasm/silu_f32",
+  "version": "0.0.0",
+  "target": "wasm32-browser",
+  "isa_profile": "zerolang-wasm32-browser-v1",
+  "verification_mode": "self_verified",
+  "worker_only": false,
+  "code_sha256": "sha256:d1040129be4d8fcdfe059a534fd4bb3af49c55ad6d6aa3e3d6aa7d9190adbd1e",
+  "code_bytes": 621,
+  "export": "silu_f32",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "src",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "dst",
+        "type": "i32"
+      },
+      {
+        "index": 2,
+        "name": "n",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "status",
+        "type": "i32"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "mem_write"
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": 8192
+  }
+}

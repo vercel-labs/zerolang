@@ -1,0 +1,72 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 08                                                                ; type section, 8 bytes
+000a: 01 60 03 7f 7f 7f 01 7f                                              ; 1 type: (i32, i32, i32) -> (i32)
+0012: 03 02                                                                ; function section, 2 bytes
+0014: 01 00                                                                ; 1 function, type 0
+0016: 05 04                                                                ; memory section, 4 bytes
+0018: 01 01 01 01                                                          ; 1 memory, min 1, max 1
+001c: 07 15                                                                ; export section, 21 bytes
+001e: 02 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" -> mem 0
+0028: 08 73 69 6c 75 5f 66 33 32 00 00                                     ; export "silu_f32" -> func 0
+0033: 0a b7 04                                                             ; code section, 567 bytes
+0036: 01 b4 04                                                             ; 1 body, 564 bytes
+0039: 03 06 7f 03 7d 0c 7b                                                 ; locals: 3..8 i32 (i,n4,sp,dp,se,de), 9..11 f32, 12..23 v128
+0040: 20 02 45 04 40 41 00 0f 0b                                           ; if n == 0 return 0
+0049: 20 02 41 80 40 4b 04 40 41 01 0f 0b                                  ; if n >u 8192 return 1
+0055: 20 00 41 80 80 04 20 02 41 02 74 6b 4b 04 40 41 01 0f 0b             ; if src >u 65536 - n*4 return 1
+0068: 20 01 41 80 80 04 20 02 41 02 74 6b 4b 04 40 41 01 0f 0b             ; if dst >u 65536 - n*4 return 1
+007b: 20 00 20 02 41 02 74 6a 21 07                                        ; se = src + n*4
+0085: 20 01 20 02 41 02 74 6a 21 08                                        ; de = dst + n*4
+008f: 20 00 20 01 47 20 01 20 07 49 71 20 00 20 08 49 71 04 40 41 01 0f 0b ; reject partial overlap (allow exact dst == src)
+00a6: 20 02 41 7c 71 21 04                                                 ; n4 = n & ~3
+00ad: 20 00 21 05 20 01 21 06                                              ; sp = src, dp = dst
+00b5: 43 3b aa b8 bf fd 13 21 0c                                           ; v12 = splat(-log2e)
+00be: 43 00 00 fc c2 fd 13 21 0d                                           ; v13 = splat(-126.0)
+00c7: 43 00 00 b0 42 fd 13 21 0e                                           ; v14 = splat(88.0)
+00d0: 43 98 fb 5b 3c fd 13 21 0f                                           ; v15 = splat(c4)
+00d9: 43 34 fc 55 3d fd 13 21 10                                           ; v16 = splat(c3)
+00e2: 43 28 12 77 3e fd 13 21 11                                           ; v17 = splat(c2)
+00eb: 43 63 6b 31 3f fd 13 21 12                                           ; v18 = splat(c1)
+00f4: 43 00 00 80 3f fd 13 21 13                                           ; v19 = splat(1.0)
+00fd: 41 ff 00 fd 11 21 14                                                 ; v20 = i32x4.splat(127)
+0104: 20 04 04 40                                                          ; if n4 != 0
+0108: 03 40                                                                ; loop (4-wide SIMD)
+010a: 20 05 41 f0 ff 03 4b 04 40 41 01 0f 0b                               ; if sp >u 65520 return 1
+0117: 20 06 41 f0 ff 03 4b 04 40 41 01 0f 0b                               ; if dp >u 65520 return 1
+0124: 20 05 fd 00 00 00 22 15                                              ; v21 = x = v128.load(sp)
+012c: 20 0c fd e6 01 20 0d fd e9 01 20 0e fd e8 01 22 16                   ; v22 = t = min(max(x * -log2e, -126), 88)
+013d: fd 68 21 17                                                          ; v23 = k = f32x4.floor(t)
+0141: 20 16 20 17 fd e5 01 21 16                                           ; v22 = f = t - k
+014a: 20 17 fd f8 01 20 14 fd ae 01 41 17 fd ab 01 21 17                   ; v23 = pow2k = (trunc_sat_s(k) + 127) << 23
+015b: 20 0f 20 16 fd e6 01 20 10 fd e4 01                                  ; p = c4*f + c3
+0167: 20 16 fd e6 01 20 11 fd e4 01                                        ; p = p*f + c2
+0171: 20 16 fd e6 01 20 12 fd e4 01                                        ; p = p*f + c1
+017b: 20 16 fd e6 01 20 13 fd e4 01                                        ; p = p*f + 1.0
+0185: 20 17 fd e6 01 20 13 fd e4 01                                        ; denom = p * pow2k + 1.0
+018f: 21 16                                                                ; v22 = denom
+0191: 20 06 20 15 20 16 fd e7 01 fd 0b 00 00                               ; v128.store(dp, x / denom)
+019e: 20 05 41 10 6a 21 05                                                 ; sp += 16
+01a5: 20 06 41 10 6a 21 06                                                 ; dp += 16
+01ac: 20 03 41 04 6a 22 03 20 04 49 0d 00 0b                               ; i += 4; br_if loop (i <u n4); end
+01b9: 0b                                                                   ; end if
+01ba: 20 03 20 02 49 04 40                                                 ; if i <u n (scalar tail)
+01c1: 03 40                                                                ; loop (scalar tail)
+01c3: 20 05 41 fc ff 03 4b 04 40 41 01 0f 0b                               ; if sp >u 65532 return 1
+01d0: 20 06 41 fc ff 03 4b 04 40 41 01 0f 0b                               ; if dp >u 65532 return 1
+01dd: 20 05 2a 02 00 22 09                                                 ; f9 = x = f32.load(sp)
+01e4: 43 3b aa b8 bf 94 43 00 00 fc c2 97 43 00 00 b0 42 96 22 0a          ; f10 = t = min(max(x * -log2e, -126), 88)
+01f8: 8e 21 0b                                                             ; f11 = k = f32.floor(t)
+01fb: 20 0a 20 0b 93 21 0a                                                 ; f10 = f = t - k
+0202: 20 0b fc 00 41 ff 00 6a 41 17 74 be 21 0b                            ; f11 = pow2k = reinterp_f32((trunc_sat_s(k)+127)<<23)
+0210: 43 98 fb 5b 3c 20 0a 94 43 34 fc 55 3d 92                            ; p = c4*f + c3
+021e: 20 0a 94 43 28 12 77 3e 92                                           ; p = p*f + c2
+0227: 20 0a 94 43 63 6b 31 3f 92                                           ; p = p*f + c1
+0230: 20 0a 94 43 00 00 80 3f 92                                           ; p = p*f + 1.0
+0239: 20 0b 94 43 00 00 80 3f 92 21 0a                                     ; denom = p * pow2k + 1.0
+0244: 20 06 20 09 20 0a 95 38 02 00                                        ; f32.store(dp, x / denom)
+024e: 20 05 41 04 6a 21 05                                                 ; sp += 4
+0255: 20 06 41 04 6a 21 06                                                 ; dp += 4
+025c: 20 03 41 01 6a 22 03 20 02 49 0d 00 0b                               ; i += 1; br_if loop (i <u n); end
+0269: 0b                                                                   ; end if
+026a: 41 00 0b                                                             ; return 0, end
