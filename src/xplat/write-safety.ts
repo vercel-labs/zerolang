@@ -137,6 +137,27 @@ function normReg(isa: IsaId, reg: string): string {
   return isa === "x86_64" ? normalizeX64Reg(reg) : normalizeArm64Reg(reg);
 }
 
+function isVecOrFpReg(reg: string): boolean {
+  const r = reg.toLowerCase();
+  if (r.startsWith("xmm") || r.startsWith("ymm") || r.startsWith("zmm") || r.startsWith("mm")) return true;
+  if (/^[vqdsbh](?:[0-9]|[12][0-9]|3[01])$/.test(r)) return true;
+  return false;
+}
+
+function invalidateOverlappingSavedSlots(
+  savedSlots: Map<number, string>,
+  writeLo: number,
+  writeHi: number,
+): void {
+  for (const slotOff of Array.from(savedSlots.keys())) {
+    const slotLo = -slotOff;
+    const slotHi = -slotOff + 8;
+    if (writeLo < slotHi && slotLo < writeHi) {
+      savedSlots.delete(slotOff);
+    }
+  }
+}
+
 function isCalleeSaved(isa: IsaId, reg: string): boolean {
   const list = isa === "x86_64" ? X64_CALLEE_SAVED : ARM64_CALLEE_SAVED;
   for (let i = 0; i < list.length; i++) {
@@ -802,11 +823,13 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
               }
             }
 
-            // Every tracked stack slot overlapping this host output buffer becomes Top/untrusted.
+            // Every tracked stack slot AND saved return/callee-saved slot overlapping this host output buffer becomes untrusted.
             if (ptrVal.kind === "ptr" && ptrVal.region === "stack") {
               invalidateOverlappingStackVals(next.stackVals, ptrVal.lo, ptrVal.hi + maxWriteBytes);
+              invalidateOverlappingSavedSlots(next.savedSlots, ptrVal.lo, ptrVal.hi + maxWriteBytes);
             } else if (ptrVal.kind !== "ptr") {
               next.stackVals.clear();
+              next.savedSlots.clear();
             }
           }
 
@@ -893,13 +916,22 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
       // Track saved callee-saved stack slots (matching Phase 2 exact prologue/epilogue tracking).
       const isX64Push = isa === "x86_64" && insn.opClass === "push";
       const isX64Pop = isa === "x86_64" && insn.opClass === "pop";
+      const isRegPush =
+        isX64Push &&
+        insn.readsRegs.length === 1 &&
+        insn.immediate === null &&
+        !insn.memAccess.some((m) => m.kind === "read" || m.kind === "readwrite");
+      const isRegPop =
+        isX64Pop &&
+        insn.writesRegs.length === 1 &&
+        !insn.memAccess.some((m) => m.kind === "write" || m.kind === "readwrite");
       const isArm64SpStpStr =
         isa === "aarch64" &&
         (insn.opName === "stp" || insn.opName === "str") &&
         insn.memAccess.length >= 1 &&
         insn.memAccess.every((m) => m.base === "sp" && m.index === null);
 
-      if (isX64Push && insn.readsRegs.length === 1 && insn.memAccess.every((m) => m.base === "rsp")) {
+      if (isRegPush) {
         invalidateOverlappingStackVals(next.stackVals, -nextDepth, -nextDepth + 8);
         const pushed = normalizeX64Reg(insn.readsRegs[0]!);
         if (isCalleeSaved("x86_64", pushed)) {
@@ -909,7 +941,17 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
         }
         return finalizeStep(next);
       }
-      if (isX64Pop && insn.writesRegs.length === 1 && insn.memAccess.every((m) => m.base === "rsp")) {
+      if (isX64Push) {
+        // Memory `push [reg]` / `push [rsp]` or immediate `push imm`: pushes a loaded/immediate value,
+        // NEVER saves a callee-saved register or copies `reg`'s pointer provenance.
+        invalidateOverlappingStackVals(next.stackVals, -nextDepth, -nextDepth + 8);
+        invalidateOverlappingSavedSlots(next.savedSlots, -nextDepth, -nextDepth + 8);
+        if (insn.immediate !== null && !insn.memAccess.some((m) => m.kind === "read" || m.kind === "readwrite")) {
+          next.stackVals.set(nextDepth, { kind: "const", value: insn.immediate });
+        }
+        return finalizeStep(next);
+      }
+      if (isRegPop) {
         const popped = normalizeX64Reg(insn.writesRegs[0]!);
         next.savedSlots.delete(curDepth);
         const reloaded = state.stackVals.get(curDepth);
@@ -920,12 +962,10 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
       }
       if (isArm64SpStpStr && insn.opWidth >= 64) {
         const ma = insn.memAccess[0]!;
-        const off0 =
-          insn.writeback === "pre"
-            ? nextDepth
-            : insn.writeback === "post"
-              ? curDepth
-              : curDepth - ma.disp;
+        // `decodeArm64Leaf` expresses `ma.disp` relative to OLD SP (`curDepth`) for all three
+        // addressing modes: pre-index folds the writeback offset into `ma.disp`, post-index sets
+        // `ma.disp = 0`, and non-writeback sets `ma.disp = imm`.
+        const off0 = curDepth - ma.disp;
         const storeBytes = insn.opName === "stp" ? ma.width * 2 : ma.width;
         const activeDepth = insn.writeback === "pre" ? nextDepth : curDepth;
         // Only treat as an in-frame callee-saved spill if strictly within allocated frame [-activeDepth, 0).
@@ -949,12 +989,43 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
         }
       }
 
+      // Register-indexed memory BTS/BTR/BTC adds signed `floor(bit_offset / opWidth) * (opWidth / 8)`
+      // to the base address, which can land arbitrarily far outside the base region; fail closed.
+      if (
+        isa === "x86_64" &&
+        insn.opClass === "bittest" &&
+        insn.srcReg !== null &&
+        insn.memAccess.some((m) => m.kind === "write" || m.kind === "readwrite")
+      ) {
+        if (enforceChecks) {
+          totalStoresChecked += 1;
+          return fail(
+            "core-unproved-store",
+            insn.offset,
+            `register-indexed memory bit-test '${insn.opName}' at 0x${insn.offset.toString(16)} applies a signed bit-offset address displacement not proved in bounds`,
+          );
+        }
+        next.stackVals.clear();
+        next.savedSlots.clear();
+        next.cmpFact = null;
+        return finalizeStep(next);
+      }
+
       // Check EVERY memory store instruction against the closed writable region set.
       for (let m = 0; m < insn.memAccess.length; m++) {
         const ma = insn.memAccess[m]!;
         if (ma.kind === "write" || ma.kind === "readwrite") {
-          const storeCheckDepth = isa === "aarch64" && insn.writeback === "pre" && ma.base === "sp" ? nextDepth : curDepth;
-          const addr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth);
+          // Separate EA base depth from active stack-frame depth:
+          // - x86-64 `pop [rsp + disp]` increments RSP BEFORE computing EA (`addrBaseDepth = nextDepth`, frame = `[-nextDepth, 0)`).
+          // - AArch64 pre-index `str/stp [sp, #imm]!` already folds `#imm` into `ma.disp` relative to OLD SP (`addrBaseDepth = curDepth`),
+          //   while the pre-indexed frame at the moment of the store is `[-nextDepth, 0)` (`storeCheckDepth = nextDepth`).
+          // - AArch64 post-index `str/stp [sp], #imm` emits `ma.disp = 0` relative to OLD SP (`addrBaseDepth = curDepth`, frame = `[-curDepth, 0)`).
+          const addrBaseDepth = isX64Pop ? nextDepth : curDepth;
+          const storeCheckDepth =
+            isX64Pop || (isa === "aarch64" && insn.writeback === "pre" && ma.base === "sp")
+              ? nextDepth
+              : curDepth;
+          const addr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, addrBaseDepth);
           if (enforceChecks) {
             totalStoresChecked += 1;
             const chk = checkWritableRange(addr, ma.width, storeCheckDepth, state.savedSlots, state.liveAllocs);
@@ -966,9 +1037,10 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
               );
             }
           }
-          // Unconditionally clear EVERY tracked stack slot overlapping this store before recording any exact slot.
+          // Unconditionally clear EVERY tracked stack slot and saved slot overlapping this store before recording any exact slot.
           if (addr.kind === "ptr" && addr.region === "stack") {
             invalidateOverlappingStackVals(next.stackVals, addr.lo, addr.hi + ma.width);
+            invalidateOverlappingSavedSlots(next.savedSlots, addr.lo, addr.hi + ma.width);
             if (
               addr.lo === addr.hi &&
               ma.width === 8 &&
@@ -979,6 +1051,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
             }
           } else if (addr.kind !== "ptr") {
             next.stackVals.clear();
+            next.savedSlots.clear();
           }
         }
       }
@@ -1056,12 +1129,20 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
             }
           } else if (!isNarrowX64 && !isNarrowArm64 && addr.kind === "ptr" && addr.region === "stack" && addr.lo === addr.hi && ma.width === 8) {
             next.regs.set(dst, state.stackVals.get(-addr.lo) ?? VAL_TOP);
-          } else if (ma.width === 1 && op === "movzx") {
+          } else if (ma.width === 1 && op === "movzx" && (!isNarrowX64 || is32BitZeroExtX64)) {
+            // Only 32-bit/64-bit `movzx` (and AArch64 `ldrb`) zero-extend the full 64-bit register;
+            // 16-bit x86-64 `movzx r16, m8` (`66 0f b6`) leaves upper 48 bits untouched.
             next.regs.set(dst, { kind: "interval", lo: 0, hi: 255 });
-          } else if (ma.width === 2 && op === "movzx") {
+          } else if (ma.width === 2 && op === "movzx" && (!isNarrowX64 || is32BitZeroExtX64)) {
             next.regs.set(dst, { kind: "interval", lo: 0, hi: 65535 });
           }
-        } else if ((op === "mov" || op === "movz") && insn.memAccess.length === 0) {
+        } else if (
+          (op === "mov" || op === "movz") &&
+          insn.opClass === "mov" &&
+          insn.memAccess.length === 0 &&
+          !isVecOrFpReg(dst) &&
+          (insn.srcReg === null || !isVecOrFpReg(normReg(isa, insn.srcReg)))
+        ) {
           if (isNarrowX64 || isNarrowArm64) {
             if ((is32BitZeroExtX64 || isNarrowArm64) && insn.srcReg === null && insn.immediate !== null) {
               next.regs.set(dst, { kind: "const", value: insn.immediate >>> 0 });

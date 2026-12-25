@@ -1,0 +1,10 @@
+0000: 48 89 f8              ; mov rax, rdi
+0003: 89 f1                 ; mov ecx, esi
+0005: 83 e1 3f              ; and ecx, 63
+0008: 74 0e                 ; jz done
+000a: 48 d3 e0              ; shl rax, cl
+000d: 48 89 fa              ; mov rdx, rdi
+0010: f7 d9                 ; neg ecx
+0012: 48 d3 ea              ; shr rdx, cl
+0015: 48 09 d0              ; or rax, rdx
+0018: c3                    ; done: ret

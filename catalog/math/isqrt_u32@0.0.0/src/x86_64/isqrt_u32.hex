@@ -1,0 +1,15 @@
+0000: 89 f9                 ; mov ecx, edi
+0002: 31 c0                 ; xor eax, eax
+0004: 41 b8 00 80 00 00     ; mov r8d, 0x8000
+000a: 41 b9 10 00 00 00     ; mov r9d, 16
+0010: 89 c2                 ; loop: mov edx, eax
+0012: 44 09 c2              ; or edx, r8d
+0015: 48 0f af d2           ; imul rdx, rdx
+0019: 48 39 ca              ; cmp rdx, rcx
+001c: 77 03                 ; ja skip
+001e: 44 09 c0              ; or eax, r8d
+0021: 41 d1 e8              ; skip: shr r8d, 1
+0024: 41 ff c9              ; dec r9d
+0027: 75 e7                 ; jne loop
+0029: 25 ff ff 00 00        ; and eax, 0xffff
+002e: c3                    ; ret

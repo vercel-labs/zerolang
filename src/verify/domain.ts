@@ -1833,7 +1833,9 @@ export function frameLeq(a: FrameState, b: FrameState): boolean {
   if (a.rspOffset !== b.rspOffset || a.frameAlloc !== b.frameAlloc || a.pushes !== b.pushes) {
     return false;
   }
-  if ((b.entryStackResidue ?? "mod16_8") === "mod16_8" && (a.entryStackResidue ?? "mod16_8") !== "mod16_8") {
+  const resA = a.entryStackResidue ?? "mod16_8";
+  const resB = b.entryStackResidue ?? "mod16_8";
+  if (resB !== "mod8_any" && resA !== resB) {
     return false;
   }
   for (const [depth, x] of a.slots.entries()) {

@@ -11,7 +11,7 @@ import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescri
 import type { Arm64OperandModifier, DecodedInsn, MemAccess, OperandWidth } from "../arch/insn.ts";
 import { applyCallContract, type CallTarget } from "./calls.ts";
 import { dominates, type Cfg, type Violation } from "./cfg.ts";
-import { andMaskRounding } from "./align.ts";
+import { andMaskRounding, defaultEntryStackResidue } from "./align.ts";
 import { negateCondition, normalizeCond, signedCondAsUnsigned, unsignedCond } from "./cond.ts";
 import {
   MAX_ALIGN,
@@ -3188,7 +3188,7 @@ export function solveFlow(
           lenHi: profile.maxInputBytes,
           lengthRegion: "buf",
           regions: [],
-          frame: emptyFrame(),
+          frame: emptyFrame(defaultEntryStackResidue(arch.callReturnPushBytes)),
           flags: null,
           written: noWritten(arch.gprCount),
         }
@@ -3316,8 +3316,14 @@ export function solveFlow(
           "the back edge reaches the header with a different frame, or contradicts a proven loop bound",
         );
       }
-      if (!equalState(existing, widened)) {
-        states[to] = widened;
+      /* The entry is a header of every loop that starts at it, and its seeded state is the only
+       * place the caller's own facts come from: the untrusted pointer and the length it points
+       * with. Widening a back edge into it would replace that seed with the loop's own
+       * self-description, so a routine whose entry is a loop header would forget the provenance it
+       * was handed and could be walked into a write the seed had ruled out. Joining keeps both. */
+      const merged = to === 0 ? (joinState(widened, initial) ?? widened) : widened;
+      if (!equalState(existing, merged)) {
+        states[to] = merged;
         pushWork(to);
       }
       return null;

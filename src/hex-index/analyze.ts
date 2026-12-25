@@ -237,10 +237,13 @@ function insnMnemonicForArch(arch: ArchDescriptor, insn: DecodedInsn): string {
   return insn.opName;
 }
 
+export const MAX_CLOBBER_PROPAGATION_STEPS = 200_000;
+
 function analyzeNativeHex(
   map: ByteSourceMap,
   arch: ArchDescriptor,
   base: number | null,
+  maxClobberSteps: number = MAX_CLOBBER_PROPAGATION_STEPS,
 ): AnalyzeResult {
   const origin = resolveOrigin(map, base);
   const lineIndex = buildByteLineIndex(map);
@@ -733,7 +736,6 @@ function analyzeNativeHex(
   // Normal calls return to the caller's epilogue (so `callerPreserved` masks them);
   // tail calls jump out to the callee and return directly to the caller's caller,
   // so tail-callee clobbers escape unfiltered by `callerPreserved`.
-  const MAX_CLOBBER_PROPAGATION_STEPS = 200_000;
   const regToBit = new Map<string, number>();
   const bitToReg: string[] = [];
   const internReg = (reg: string): number => {
@@ -795,7 +797,12 @@ function analyzeNativeHex(
 
   let qHead = 0;
   let propSteps = 0;
-  while (qHead < queue.length && propSteps < MAX_CLOBBER_PROPAGATION_STEPS) {
+  let budgetExceeded = false;
+  while (qHead < queue.length) {
+    if (propSteps >= maxClobberSteps) {
+      budgetExceeded = true;
+      break;
+    }
     const calleeIdx = queue[qHead] as number;
     qHead += 1;
     inQueue[calleeIdx] = 0;
@@ -804,7 +811,10 @@ function analyzeNativeHex(
     const callCallers = callCallersOf[calleeIdx] as number[];
     for (let ci = 0; ci < callCallers.length; ci++) {
       propSteps += 1;
-      if (propSteps > MAX_CLOBBER_PROPAGATION_STEPS) break;
+      if (propSteps > maxClobberSteps) {
+        budgetExceeded = true;
+        break;
+      }
       const callerIdx = callCallers[ci] as number;
       const callerBase = callerIdx * words;
       let updated = false;
@@ -822,11 +832,15 @@ function analyzeNativeHex(
         inQueue[callerIdx] = 1;
       }
     }
+    if (budgetExceeded) break;
 
     const tailCallers = tailCallersOf[calleeIdx] as number[];
     for (let ci = 0; ci < tailCallers.length; ci++) {
       propSteps += 1;
-      if (propSteps > MAX_CLOBBER_PROPAGATION_STEPS) break;
+      if (propSteps > maxClobberSteps) {
+        budgetExceeded = true;
+        break;
+      }
       const callerIdx = tailCallers[ci] as number;
       const callerBase = callerIdx * words;
       let updated = false;
@@ -843,6 +857,20 @@ function analyzeNativeHex(
         inQueue[callerIdx] = 1;
       }
     }
+    if (budgetExceeded) break;
+  }
+
+  if (budgetExceeded) {
+    return {
+      ok: false,
+      code: "analysis-budget-exceeded",
+      message:
+        "clobber propagation analysis budget exceeded (" +
+        String(maxClobberSteps) +
+        " steps)",
+      line: null,
+      offset: null,
+    };
   }
 
   for (let r = 0; r < numRoutines; r++) {
@@ -1812,6 +1840,7 @@ export function analyzeHexText(
   file: string,
   target: HexIndexArchId,
   base: number | null = null,
+  maxClobberSteps: number = MAX_CLOBBER_PROPAGATION_STEPS,
 ): AnalyzeResult {
   const parsed = parseHexSource(text, file);
   if (parsed.ok === false) {
@@ -1841,7 +1870,7 @@ export function analyzeHexText(
       offset: null,
     };
   }
-  return analyzeNativeHex(parsed.map, arch, base);
+  return analyzeNativeHex(parsed.map, arch, base, maxClobberSteps);
 }
 
 /** Helper to find the enclosing routine name for a given 1-based line number (binary search). */

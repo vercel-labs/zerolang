@@ -1,0 +1,18 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "math/rotl_u64",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:2328101c1327379193306f5d7e39f00332521b6b4d79b56154106eb01ff4825f",
+    "intent.md": "sha256:cc80412dc12c45e8118289235616614bee0775977a72e2483293165a6e4d013e",
+    "proof/x86_64/proof.json": "sha256:05c4baf7e2b7513d921f97d4ce168534779a8d4c6d3ce9f31ad58a6e9f6a59ca",
+    "spec.json": "sha256:822fc3b732ea63c8ce9e31e415da2086b2683656bb521e32969cc9ee46fae99a",
+    "src/x86_64/rotl_u64.hex": "sha256:1df2f5ff3034e54c433c8c3790ffb114df1ad3f65474297771287e45efe8c3bc",
+    "tests/public.json": "sha256:0b8d697fe82523195a8f73b4316fa9f5478ad554ce2355d8decdca8fceb155a5",
+    "x86_64/convention.md": "sha256:2dea710312fdedc80cf2df7a5d4be9360021c751bf33e4d0c827f86c96f025b9",
+    "x86_64/proof-card.md": "sha256:3afc5d02caa6ea54a4eea7f87271f9ca792b7e1f874601c8b73d2f9f6a253b69"
+  },
+  "bundle_digest": "sha256:9e68e44802180b26e46c6c4e6299db45b93553b0a9fb6b085d80e58e84522578",
+  "tests_digest": "sha256:93c202e6d8d74ddc4e968ada6ecd2bc62644cf1db051579b9c029291a6df95ce"
+}

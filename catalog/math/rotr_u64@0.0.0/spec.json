@@ -1,0 +1,92 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "rotated"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": {
+            "op": "bitand",
+            "a": {
+              "op": "param",
+              "name": "k"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 63
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u64",
+            "v": 0
+          }
+        },
+        "then": {
+          "op": "param",
+          "name": "x"
+        },
+        "else": {
+          "op": "bitor",
+          "a": {
+            "op": "lshr",
+            "a": {
+              "op": "param",
+              "name": "x"
+            },
+            "b": {
+              "op": "bitand",
+              "a": {
+                "op": "param",
+                "name": "k"
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 63
+              }
+            }
+          },
+          "b": {
+            "op": "shl",
+            "a": {
+              "op": "param",
+              "name": "x"
+            },
+            "b": {
+              "op": "sub",
+              "a": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 64
+              },
+              "b": {
+                "op": "bitand",
+                "a": {
+                  "op": "param",
+                  "name": "k"
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 63
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

@@ -20,7 +20,7 @@ import type {
   RoutineContract,
   SpanExpr,
 } from "../catalog/schema.ts";
-import { clampAlign, MAX_ALIGN } from "./align.ts";
+import { clampAlign, defaultEntryStackResidue, MAX_ALIGN } from "./align.ts";
 import { profileAllowsVector } from "./isa-policy.ts";
 import type { CallTarget } from "./calls.ts";
 import type { Violation } from "./cfg.ts";
@@ -530,7 +530,9 @@ export function contractEntryState(contract: RoutineContract, profile: LeafProfi
       lenHi: stateHi,
       lengthRegion: lengthRegion,
       regions: regions,
-      frame: emptyFrame(contract.abi.stack_align === 16 ? "mod16_8" : "mod8_any"),
+      frame: emptyFrame(
+        contract.abi.stack_align === 16 ? defaultEntryStackResidue(arch.callReturnPushBytes) : "mod8_any",
+      ),
       flags: null,
       written: noWritten(arch.gprCount),
     },

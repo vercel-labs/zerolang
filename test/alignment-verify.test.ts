@@ -20,6 +20,8 @@ import {
   AVX512_PROFILE,
   SIMD_PROFILE,
 } from "../src/verify/isa-profile.ts";
+import { NEON_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
+import { emptyFrame, frameLeq } from "../src/verify/domain.ts";
 import { verifyLeafShadow } from "../src/verify/shadow-ir.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { inferContract } from "../src/verify/infer-contract.ts";
@@ -442,4 +444,31 @@ test("catalog verify refuses constant-offset misaligned aligned-vector accesses 
       rmSync(dir, { recursive: true, force: true });
     }
   }
+});
+
+test("AArch64 defaults to AAPCS64 mod16_0 entry stack residue for 16-byte-aligned stack SIMD accesses", () => {
+  // Positive: sub sp, sp, #16; ld1 {v0.16b}, [sp]; add sp, sp, #16; ret
+  const alignedLd1 = hexBytes("ff 43 00 d1 e0 73 40 4c ff 43 00 91 c0 03 5f d6");
+  const ver = verifyLeaf(alignedLd1, NEON_ARM64_PROFILE);
+  assert.equal(ver.ok, true, `${ver.code}: ${ver.message}`);
+
+  // Contract inference on the same leaf infers stack_align: 16 and verifies under mod16_0.
+  const inf = inferContract(alignedLd1, { id: "test/arm64_ld1_sp", profile: NEON_ARM64_PROFILE });
+  assert.equal(inf.ok, true, inf.ok ? "" : `${inf.code}: ${inf.message}`);
+  if (inf.ok) {
+    assert.equal(inf.contract.abi.stack_align, 16);
+  }
+
+  // Negative 1: unaligned SP adjustment before ld1 [sp] is refused.
+  const unalignedSp = hexBytes("ff 23 00 d1 e0 73 40 4c ff 23 00 91 c0 03 5f d6");
+  const badVer = verifyLeaf(unalignedSp, NEON_ARM64_PROFILE);
+  assert.equal(badVer.ok, false);
+  assert.equal(badVer.code, "stack-imbalance");
+
+  // Negative 2: frameLeq respects the mod16_0 / mod16_8 / mod8_any lattice symmetrically.
+  assert.equal(frameLeq(emptyFrame("mod16_0"), emptyFrame("mod16_0")), true);
+  assert.equal(frameLeq(emptyFrame("mod16_0"), emptyFrame("mod8_any")), true);
+  assert.equal(frameLeq(emptyFrame("mod8_any"), emptyFrame("mod16_0")), false);
+  assert.equal(frameLeq(emptyFrame("mod16_8"), emptyFrame("mod16_0")), false);
+  assert.equal(frameLeq(emptyFrame("mod16_0"), emptyFrame("mod16_8")), false);
 });

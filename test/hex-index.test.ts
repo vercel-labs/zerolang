@@ -1424,4 +1424,13 @@ test("zero index reports direct and transitive routine clobber sets excluding sa
   assert.ok(x64Routine);
   assert.ok(x64Routine.registers.written.includes("rbx"));
   assert.deepEqual(x64Routine.registers.clobbers, ["rax"]);
+
+  // Exhausting the clobber-propagation work budget fails closed instead of returning partial clobbers.
+  const armText = readFileSync(armPath, "utf8");
+  const budgetFail = analyzeHexText(armText, armPath, "linux-aarch64", null, 1);
+  assert.equal(budgetFail.ok, false);
+  if (budgetFail.ok === false) {
+    assert.equal(budgetFail.code, "analysis-budget-exceeded");
+    assert.match(budgetFail.message, /analysis budget exceeded/);
+  }
 });
