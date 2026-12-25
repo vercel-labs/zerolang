@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { crossCheck } from "../src/verify/cross-check.ts";
-import { decodeLeaf } from "../src/verify/decode-x64.ts";
+import { X86_64_ARCH } from "../src/arch/descriptor.ts";
+import { crossCheck, crossCheckOneX64 } from "../src/verify/cross-check.ts";
+import { decodeLeaf, decodeOneX64 } from "../src/verify/decode-x64.ts";
 import {
   avx2ProfileVerdict,
   avx512ProfileVerdict,
@@ -11,6 +12,7 @@ import {
   moduleProfileVerdict,
   simdProfileVerdict,
 } from "../src/verify/isa-profile.ts";
+import { syscallPolicy } from "../src/verify/syscalls.ts";
 
 function hexBytes(hex: string): number[] {
   const clean = hex.replace(/\s+/g, "");
@@ -82,6 +84,13 @@ test("0grep Phase 6 x86-64 decoder parity: all 12 closed instruction families de
     { label: "scasb", hex: "ae", opName: "scasb", opClass: "string" },
     { label: "cmpsb", hex: "a6", opName: "cmpsb", opClass: "string" },
     { label: "rep stosw", hex: "f3 66 ab", opName: "stosw", opClass: "string" },
+    { label: "adc rax, rcx", hex: "48 11 c8", opName: "adc", opClass: "adc" },
+    { label: "adc al, al", hex: "10 c0", opName: "adc", opClass: "adc" },
+    { label: "adc al, 0x05", hex: "14 05", opName: "adc", opClass: "adc" },
+    { label: "adc eax, 0x12345678", hex: "15 78 56 34 12", opName: "adc", opClass: "adc" },
+    { label: "adc r11, 0", hex: "49 83 d3 00", opName: "adc", opClass: "adc" },
+    { label: "adc [rdi+8], rax", hex: "48 11 47 08", opName: "adc", opClass: "adc" },
+    { label: "adc rax, [rdi+8]", hex: "48 13 47 08", opName: "adc", opClass: "adc" },
     { label: "sbb rsi, rsi", hex: "48 19 f6", opName: "sbb", opClass: "sbb" },
     { label: "sbb al, al", hex: "18 c0", opName: "sbb", opClass: "sbb" },
     { label: "sbb r11, 0", hex: "49 83 db 00", opName: "sbb", opClass: "sbb" },
@@ -137,6 +146,10 @@ test("0grep Phase 6 x86-64 decoder parity: policy profiles stay fail-closed and 
     "8f 42 08",                // pop [rdx+0x8]
     "ac",                      // lodsb
     "f3 66 ab",                // rep stosw
+    "48 11 c8",                // adc rax, rcx
+    "14 05",                   // adc al, 5
+    "49 83 d3 00",             // adc r11, 0
+    "48 11 47 08",             // adc [rdi+8], rax
     "48 19 f6",                // sbb rsi, rsi
     "49 83 db 00",             // sbb r11, 0
     "9c",                      // pushfq
@@ -182,5 +195,75 @@ test("0grep Phase 6 x86-64 decoder parity: policy profiles stay fail-closed and 
   for (const hex of mustFailDecode) {
     const dec = decodeLeaf(hexBytes(hex));
     assert.equal(dec.ok, false, `expected decode refusal for ${hex}`);
+  }
+});
+
+test("decodeOneX64 and crossCheckOneX64 decode and cross-check single instructions at arbitrary offsets without slicing", () => {
+  // Multi-instruction buffer: `xor eax, eax` (0..2), `adc rax, rcx` (2..5), `ret` (5..6)
+  const buf = hexBytes("31 c0 48 11 c8 c3");
+  const one = decodeOneX64(buf, 2);
+  assert.equal(one.ok, true);
+  if (one.ok) {
+    assert.equal(one.insn.offset, 2);
+    assert.equal(one.insn.length, 3);
+    assert.equal(one.insn.opName, "adc");
+    assert.equal(one.insn.opClass, "adc");
+    const cc = crossCheckOneX64(buf, 2, one.insn);
+    assert.equal(cc.ok, true, cc.ok ? "" : cc.message);
+    if (cc.ok) {
+      assert.equal(cc.checked, 1);
+    }
+
+    // Negative: mismatched primary instruction fails closed with decoder-disagreement.
+    const badInsn = { ...one.insn, opClass: "sbb" };
+    const badCc = crossCheckOneX64(buf, 2, badInsn);
+    assert.equal(badCc.ok, false);
+    if (!badCc.ok) {
+      assert.equal(badCc.code, "decoder-disagreement");
+    }
+  }
+
+  // Negative: out-of-range offset fails closed.
+  const oob = decodeOneX64(buf, buf.length);
+  assert.equal(oob.ok, false);
+  const neg = decodeOneX64(buf, -1);
+  assert.equal(neg.ok, false);
+
+  // Negative: disallowed LOCK prefix on adc fails closed in decodeOneX64.
+  const lockedAdc = decodeOneX64(hexBytes("f0 48 11 07"), 0);
+  assert.equal(lockedAdc.ok, false);
+  const lockedGroup1Adc = decodeOneX64(hexBytes("f0 83 17 01"), 0);
+  assert.equal(lockedGroup1Adc.ok, false);
+});
+
+test("negative: mov eax, N; adc eax, ecx; syscall refuses the constant-syscall proof", () => {
+  // `mov eax, 60; adc eax, ecx; syscall; ret` -> adc modifies rax using CF + ecx, so rax is NOT constant 60.
+  const seqs: readonly { label: string; hex: string }[] = [
+    { label: "adc eax, ecx (11 c8)", hex: "b8 3c 00 00 00 11 c8 0f 05 c3" },
+    { label: "adc eax, ecx (13 c1)", hex: "b8 3c 00 00 00 13 c1 0f 05 c3" },
+    { label: "adc eax, 0 (83 d0 00)", hex: "b8 3c 00 00 00 83 d0 00 0f 05 c3" },
+  ];
+  for (const seq of seqs) {
+    const bytes = hexBytes(seq.hex);
+    const dec = decodeLeaf(bytes);
+    assert.equal(dec.ok, true, `${seq.label}: expected decodeLeaf ok`);
+    const policy = syscallPolicy(
+      [
+        {
+          span_id: "authored_adc_syscall",
+          kind: "authored",
+          file_offset: 0x1000,
+          vaddr: 0x1000,
+          bytes,
+          audited: false,
+          side_effect_class: null,
+        },
+      ],
+      X86_64_ARCH,
+      ["exit"],
+      0x1000,
+    );
+    assert.equal(policy.ok, false, `${seq.label}: syscallPolicy must refuse non-constant syscall after adc`);
+    assert.equal(policy.code, "elf-syscall");
   }
 });

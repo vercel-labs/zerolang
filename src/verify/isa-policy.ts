@@ -833,7 +833,7 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
   };
   addForms(m, "base", ["syscall", "cpuid", "xgetbv", "pause", "cld", "std", "cmc", "pushf", "popf"], ["none"], alwaysRefusedV1);
   addForms(m, "base", ["movsb", "movsq", "stosb", "stosq", "cmpsb", "lodsb", "scasb"], ["none"], alwaysRefusedV1);
-  addForms(m, "base", ["sbb", "bt", "bts", "btr", "btc", "xadd", "cmpxchg"], ["reg", "mem"], alwaysRefusedV1);
+  addForms(m, "base", ["adc", "sbb", "bt", "bts", "btr", "btc", "xadd", "cmpxchg"], ["reg", "mem"], alwaysRefusedV1);
   addForms(m, "base", ["bswap"], ["mem"], alwaysRefusedV1);
   addForms(m, "base", ["bswap"], ["reg"], {
     verifyProfileMin: "zerolang-func-v3",

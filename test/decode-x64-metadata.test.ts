@@ -120,6 +120,8 @@ test("x64DecodedForms exports unique tuples covering scalar, rotate, xchg, SSE, 
 
   const samples: readonly number[][] = [
     [0x31, 0xc0],                                     // xor eax, eax
+    [0x48, 0x11, 0xc8],                               // adc rax, rcx
+    [0x49, 0x83, 0xd3, 0x00],                         // adc r11, 0
     [0x87, 0xc8],                                     // xchg eax, ecx
     [0x87, 0x07],                                     // xchg [rdi], eax
     [0xd1, 0xc1],                                     // rol ecx, 1

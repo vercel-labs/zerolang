@@ -476,7 +476,7 @@ function decodeAlu(
     const imm = readImm(cur, immWidth, true);
     if (typeof imm !== "number") return imm;
     const writes = name === "cmp" ? [] : [normalizeReg(accName)];
-    const aluClass = name === "cmp" ? "cmp" : name === "sbb" ? "sbb" : "alu";
+    const aluClass = name === "cmp" ? "cmp" : name === "sbb" ? "sbb" : name === "adc" ? "adc" : "alu";
     return readableInsn(offset, cur, aluClass, {
       opName: name,
       dstReg: accName,
@@ -525,7 +525,7 @@ function decodeAlu(
     }
   }
 
-  const aluClass = name === "cmp" ? "cmp" : name === "sbb" ? "sbb" : "alu";
+  const aluClass = name === "cmp" ? "cmp" : name === "sbb" ? "sbb" : name === "adc" ? "adc" : "alu";
   return readableInsn(offset, cur, aluClass, {
     opName: name,
     dstReg: rmIsDest ? rmOperand : regOperand,
@@ -2948,6 +2948,7 @@ function decodeGroup1(
   let name = "";
   if (group === 0) name = "add";
   else if (group === 1) name = "or";
+  else if (group === 2) name = "adc";
   else if (group === 3) name = "sbb";
   else if (group === 4) name = "and";
   else if (group === 5) name = "sub";
@@ -2958,7 +2959,7 @@ function decodeGroup1(
       "opcode-not-allowed",
       offset,
       cur.bytes,
-      `group-1 /${group} (adc) is not part of the v1 leaf allowlist`,
+      `group-1 /${group} is not part of the v1 leaf allowlist`,
     );
   }
   if (name === "cmp" && op0.mem !== null) {
@@ -2976,7 +2977,11 @@ function decodeGroup1(
     reads.push(dest);
     if (name !== "cmp") writes.push(dest);
   }
-  return readableInsn(offset, cur, name === "cmp" ? "cmp" : name === "sbb" ? "sbb" : "alu", {
+  return readableInsn(
+    offset,
+    cur,
+    name === "cmp" ? "cmp" : name === "sbb" ? "sbb" : name === "adc" ? "adc" : "alu",
+    {
     opName: name,
     dstReg: op0.mod === 3 ? regName(op0.rm, width, pfx.rexPresent) : null,
     srcReg: null,
@@ -3426,19 +3431,12 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
   if (form <= 5) {
     if (family === 0x00) return decodeAlu(cur, offset, pfx, op, "add");
     if (family === 0x08) return decodeAlu(cur, offset, pfx, op, "or");
+    if (family === 0x10) return decodeAlu(cur, offset, pfx, op, "adc");
     if (family === 0x18) return decodeAlu(cur, offset, pfx, op, "sbb");
     if (family === 0x20) return decodeAlu(cur, offset, pfx, op, "and");
     if (family === 0x28) return decodeAlu(cur, offset, pfx, op, "sub");
     if (family === 0x30) return decodeAlu(cur, offset, pfx, op, "xor");
     if (family === 0x38) return decodeAlu(cur, offset, pfx, op, "cmp");
-    if (family === 0x10) {
-      return failure(
-        "opcode-not-allowed",
-        offset,
-        bytes,
-        "adc is not part of the v1 leaf allowlist",
-      );
-    }
   }
 
   if (op === 0x68 || op === 0x6a) {
@@ -4195,37 +4193,54 @@ function rexPrefixProblem(bytes: readonly number[], offset: number): string {
   return "";
 }
 
+export type DecodeOneX64Result = { ok: true; insn: DecodedInsn } | DecodeFailure;
+
+/**
+ * Decodes a single x86-64 instruction starting at `offset` inside `bytes`, applying the same
+ * length, `0x66` prefix, and REX prefix validation as `decodeLeaf`.
+ */
+export function decodeOneX64(bytes: readonly number[], offset: number = 0): DecodeOneX64Result {
+  if (!Number.isInteger(offset) || offset < 0 || offset >= bytes.length) {
+    return { ok: false, code: "undecodable", offset, bytesHex: "", message: "offset out of range" };
+  }
+  const result = decodeOne(bytes, offset);
+  if ("ok" in result && result.ok === false) {
+    return result;
+  }
+  const insn = result as DecodedInsn;
+  if (insn.length <= 0) {
+    return failure("undecodable", offset, bytes, "zero-length instruction");
+  }
+  if ((bytes[offset] as number) === 0x66) {
+    // The 66 prefix matters only where the operand size follows it, or where it is a
+    // mandatory SSE2 opcode selector.
+    const shapeHere = shapeOf(bytes, opcodePosition(bytes, offset), offset);
+    if (!shapeHere.widen && !shapeHere.mandatory66) {
+      return failure(
+        "opcode-not-allowed",
+        offset,
+        bytes,
+        "a 66 prefix is not allowed on this instruction",
+      );
+    }
+  }
+  const rexProblem = rexPrefixProblem(bytes, offset);
+  if (rexProblem !== "") {
+    return failure("opcode-not-allowed", offset, bytes, rexProblem);
+  }
+  return { ok: true, insn };
+}
+
 export function decodeLeaf(bytes: readonly number[]): DecodeResult {
   const insns: DecodedInsn[] = [];
   let offset = 0;
   while (offset < bytes.length) {
-    const result = decodeOne(bytes, offset);
-    if ("ok" in result && result.ok === false) {
-      return result;
+    const one = decodeOneX64(bytes, offset);
+    if (one.ok === false) {
+      return one;
     }
-    const insn = result as DecodedInsn;
-    if (insn.length <= 0) {
-      return failure("undecodable", offset, bytes, "zero-length instruction");
-    }
-    if ((bytes[offset] as number) === 0x66) {
-      // The 66 prefix matters only where the operand size follows it, or where it is a
-      // mandatory SSE2 opcode selector.
-      const shapeHere = shapeOf(bytes, opcodePosition(bytes, offset), offset);
-      if (!shapeHere.widen && !shapeHere.mandatory66) {
-        return failure(
-          "opcode-not-allowed",
-          offset,
-          bytes,
-          "a 66 prefix is not allowed on this instruction",
-        );
-      }
-    }
-    const rexProblem = rexPrefixProblem(bytes, offset);
-    if (rexProblem !== "") {
-      return failure("opcode-not-allowed", offset, bytes, rexProblem);
-    }
-    insns.push(insn);
-    offset += insn.length;
+    insns.push(one.insn);
+    offset += one.insn.length;
   }
   return { ok: true, insns };
 }
@@ -4253,6 +4268,7 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "alu", opName: "and", countForm: "any" },
   { opClass: "alu", opName: "or", countForm: "any" },
   { opClass: "alu", opName: "xor", countForm: "any" },
+  { opClass: "adc", opName: "adc", countForm: "any" },
   { opClass: "sbb", opName: "sbb", countForm: "any" },
   { opClass: "incdec", opName: "inc", countForm: "any" },
   { opClass: "incdec", opName: "dec", countForm: "any" },
