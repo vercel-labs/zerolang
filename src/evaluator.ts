@@ -1852,6 +1852,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   const assumeLeafAbi = args.includes("--assume-leaf-abi");
   const workerOnly = args.includes("--worker-only");
   const ptrAlignArg = flagValue(args, "--ptr-align");
+  const recursionArg = flagValue(args, "--recursion");
 
   let sources = 0;
   if (hexArg !== null) sources += 1;
@@ -1888,6 +1889,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     assumeLeafAbi,
     ptrAlignArg,
     workerOnly,
+    recursionArg,
   });
   if (builtModuleOpts.ok === false) return usageError(builtModuleOpts.message);
 

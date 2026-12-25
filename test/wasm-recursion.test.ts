@@ -1,0 +1,479 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { DEFAULT_LIMITS, decodeWasmModule, i32Val, instantiateModule, prepareCall, run } from "../src/wasm/interp/index.ts";
+import { WASM32_LEAF_PROFILE, WASM64_LEAF_PROFILE } from "../src/wasm/targets.ts";
+import { verifyWasmModuleLeaf, type WasmRecursionSpec } from "../src/wasm/verify-leaf.ts";
+
+const ROOT = join(import.meta.dirname, "..");
+const CLI = join(ROOT, "src", "cli.ts");
+
+function runCli(args: readonly string[]): { status: number; stdout: string; stderr: string } {
+  const res = spawnSync(process.execPath, [CLI, ...args], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
+  return { status: res.status ?? 1, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
+}
+
+function uleb(v: number): number[] {
+  const out: number[] = [];
+  let n = v >>> 0;
+  do {
+    let b = n & 0x7f;
+    n >>>= 7;
+    if (n !== 0) b |= 0x80;
+    out.push(b);
+  } while (n !== 0);
+  return out;
+}
+
+function sleb(v: number): number[] {
+  const out: number[] = [];
+  let n = v | 0;
+  while (true) {
+    const b = n & 0x7f;
+    n >>= 7;
+    const sign = (b & 0x40) !== 0;
+    if ((n === 0 && !sign) || (n === -1 && sign)) {
+      out.push(b);
+      break;
+    }
+    out.push(b | 0x80);
+  }
+  return out;
+}
+
+function section(id: number, payload: number[]): number[] {
+  return [id, ...uleb(payload.length), ...payload];
+}
+
+function strBytes(s: string): number[] {
+  const b = Array.from(Buffer.from(s, "utf8"));
+  return [...uleb(b.length), ...b];
+}
+
+type FnDef = {
+  typeIdx: number;
+  exportName?: string;
+  body: number[];
+};
+
+function buildWasm(opts: {
+  memory64?: boolean;
+  types: { params: number[]; results: number[] }[];
+  funcs: FnDef[];
+  tableFuncs?: number[];
+}): number[] {
+  const typePayload: number[] = [...uleb(opts.types.length)];
+  for (const t of opts.types) {
+    typePayload.push(0x60, ...uleb(t.params.length), ...t.params, ...uleb(t.results.length), ...t.results);
+  }
+  const funcPayload: number[] = [...uleb(opts.funcs.length)];
+  for (const f of opts.funcs) funcPayload.push(...uleb(f.typeIdx));
+
+  const tableSec =
+    opts.tableFuncs !== undefined
+      ? section(4, [0x01, 0x70, 0x01, ...uleb(opts.tableFuncs.length), ...uleb(opts.tableFuncs.length)])
+      : [];
+  const memFlags = opts.memory64 ? 0x05 : 0x01;
+  const memSec = section(5, [0x01, memFlags, 0x01, 0x01]);
+
+  const exports: { name: string; kind: number; idx: number }[] = [{ name: "memory", kind: 0x02, idx: 0 }];
+  for (let i = 0; i < opts.funcs.length; i++) {
+    const f = opts.funcs[i]!;
+    if (f.exportName !== undefined) exports.push({ name: f.exportName, kind: 0x00, idx: i });
+  }
+  const expPayload: number[] = [...uleb(exports.length)];
+  for (const e of exports) expPayload.push(...strBytes(e.name), e.kind, ...uleb(e.idx));
+
+  const elemSec =
+    opts.tableFuncs !== undefined
+      ? section(9, [0x01, 0x00, 0x41, 0x00, 0x0b, ...uleb(opts.tableFuncs.length), ...opts.tableFuncs.flatMap((x) => uleb(x))])
+      : [];
+
+  const codePayload: number[] = [...uleb(opts.funcs.length)];
+  for (const f of opts.funcs) {
+    const full = [0x00, ...f.body, 0x0b]; // 0 local decls + body + end
+    codePayload.push(...uleb(full.length), ...full);
+  }
+
+  return [
+    0x00, 0x61, 0x73, 0x6d,
+    0x01, 0x00, 0x00, 0x00,
+    ...section(1, typePayload),
+    ...section(3, funcPayload),
+    ...tableSec,
+    ...memSec,
+    ...section(7, expPayload),
+    ...elemSec,
+    ...section(10, codePayload),
+  ];
+}
+
+const I32 = 0x7f;
+const I64 = 0x7e;
+const F32 = 0x7d;
+
+/**
+ * Direct recursive `sum(n: i32) -> i32`:
+ *   if (n > 10) return 0;
+ *   if (n == 0) return 0;
+ *   return n + sum(n - 1);
+ */
+function buildSumDirect(maxBound: number): number[] {
+  return buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "sum",
+        body: [
+          // if (n >u maxBound) return 0;
+          0x20, 0x00, 0x41, ...sleb(maxBound), 0x4b, // local.get 0; i32.const maxBound; i32.gt_u
+          0x04, 0x40,                                // if (void)
+            0x41, 0x00, 0x0f,                        // i32.const 0; return
+          0x0b,
+          // if (n == 0) return 0;
+          0x20, 0x00, 0x45,                          // local.get 0; i32.eqz
+          0x04, 0x40,
+            0x41, 0x00, 0x0f,
+          0x0b,
+          // return n + sum(n - 1)
+          0x20, 0x00,
+          0x20, 0x00, 0x41, 0x01, 0x6b,              // local.get 0; i32.const 1; i32.sub
+          0x10, 0x00,                                // call 0
+          0x6a,                                      // i32.add
+        ],
+      },
+    ],
+  });
+}
+
+test("direct wasm32 recursion fails closed by default, passes with opt-in recursion + CLI, and agrees with interpreter", () => {
+  const bytes = buildSumDirect(10);
+
+  // Default (no recursion option): MUST fail closed with call-cycle!
+  const defRes = verifyWasmModuleLeaf(bytes, { profile: WASM32_LEAF_PROFILE });
+  assert.equal(defRes.ok, false);
+  assert.equal(defRes.code, "call-cycle");
+
+  // Opt-in recursion: passes cleanly!
+  const recRes = verifyWasmModuleLeaf(bytes, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 10 },
+  });
+  assert.equal(recRes.ok, true, `${recRes.code}: ${recRes.message}`);
+
+  // CLI `--recursion 0:10` passes & invalid `--recursion bad` exits 2!
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-wasm-rec-"));
+  try {
+    const p = join(dir, "sum.wasm");
+    writeFileSync(p, Buffer.from(bytes));
+    const cliNoRec = runCli(["verify-wasm-leaf", "--wasm", p, "--target", "wasm32-core"]);
+    assert.equal(cliNoRec.status, 1);
+    assert.equal((JSON.parse(cliNoRec.stdout) as { code: string }).code, "call-cycle");
+
+    const cliOk = runCli(["verify-wasm-leaf", "--wasm", p, "--target", "wasm32-core", "--recursion", "0:10"]);
+    assert.equal(cliOk.status, 0, cliOk.stdout + cliOk.stderr);
+    assert.equal((JSON.parse(cliOk.stdout) as { ok: boolean }).ok, true);
+
+    const cliBad = runCli(["verify-wasm-leaf", "--wasm", p, "--target", "wasm32-core", "--recursion", "bad"]);
+    assert.equal(cliBad.status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Runtime interpreter parity: sum(10) === 55
+  const dec = decodeWasmModule(Uint8Array.from(bytes));
+  assert.equal(dec.ok, true);
+  if (!dec.ok) return;
+  const inst = instantiateModule(dec.module, { limits: DEFAULT_LIMITS, imports: [], hooks: null });
+  assert.equal(inst.ok, true);
+  if (!inst.ok) return;
+  const prep = prepareCall(inst.instance, "sum", [i32Val(10)]);
+  assert.equal(prep.ok, true);
+  if (!prep.ok) return;
+  const executed = run(inst.instance);
+  assert.equal(executed.status, "returned");
+  if (executed.status === "returned") {
+    assert.equal(executed.values[0]?.a, 55);
+  }
+});
+
+test("mutual recursion (2-node SCC), call_indirect self-recursion, wasm64 i64 recursion, and wrapper composed depth pass cleanly", () => {
+  // 1. Mutual recursion: is_even(n) <-> is_odd(n)
+  const mutual = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "is_even",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n > 8) return 0
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x01, 0x0f, 0x0b,             // if (n == 0) return 1
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x01,                         // return is_odd(n - 1)
+        ],
+      },
+      {
+        typeIdx: 0,
+        exportName: "is_odd",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n > 8) return 0
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,             // if (n == 0) return 0
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,                         // return is_even(n - 1)
+        ],
+      },
+    ],
+  });
+  assert.equal(verifyWasmModuleLeaf(mutual, { profile: WASM32_LEAF_PROFILE }).code, "call-cycle");
+  const mOk = verifyWasmModuleLeaf(mutual, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(mOk.ok, true, `${mOk.code}: ${mOk.message}`);
+
+  // 2. call_indirect self-recursion through immutable table
+  const indirectRec = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    tableFuncs: [0],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "ind_sum",
+        body: [
+          0x20, 0x00, 0x41, 0x06, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n > 6) return 0
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,             // if (n == 0) return 0
+          0x20, 0x00,
+          0x20, 0x00, 0x41, 0x01, 0x6b,
+          0x41, 0x00,                                                       // table slot 0
+          0x11, 0x00, 0x00,                                                 // call_indirect type 0 table 0
+          0x6a,
+        ],
+      },
+    ],
+  });
+  assert.equal(verifyWasmModuleLeaf(indirectRec, { profile: WASM32_LEAF_PROFILE }).code, "call-cycle");
+  const indOk = verifyWasmModuleLeaf(indirectRec, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 6 },
+  });
+  assert.equal(indOk.ok, true, `${indOk.code}: ${indOk.message}`);
+
+  // 3. wasm64 i64 recursion
+  const wasm64Rec = buildWasm({
+    memory64: true,
+    types: [{ params: [I64], results: [I64] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "sum64",
+        body: [
+          0x20, 0x00, 0x42, 0x08, 0x56, 0x04, 0x40, 0x42, 0x00, 0x0f, 0x0b, // if (n >u 8) return 0
+          0x20, 0x00, 0x50, 0x04, 0x40, 0x42, 0x00, 0x0f, 0x0b,             // if (n == 0) return 0
+          0x20, 0x00,
+          0x20, 0x00, 0x42, 0x01, 0x7d,                                     // n - 1
+          0x10, 0x00,
+          0x7c,                                                             // i64.add
+        ],
+      },
+    ],
+  });
+  const w64Ok = verifyWasmModuleLeaf(wasm64Rec, {
+    profile: WASM64_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(w64Ok.ok, true, `${w64Ok.code}: ${w64Ok.message}`);
+
+  // 4. Non-exported recursive helper called by exported wrapper with constant 8 (`1 + 8 = 9 <= 16`)
+  const wrapped = buildWasm({
+    types: [
+      { params: [], results: [I32] },
+      { params: [I32], results: [I32] },
+    ],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "entry",
+        body: [0x41, 0x08, 0x10, 0x01], // call helper(8)
+      },
+      {
+        typeIdx: 1,
+        body: [
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n == 0) return 0
+          0x20, 0x00, 0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x01, 0x6a,
+        ],
+      },
+    ],
+  });
+  const recMap = new Map<number, WasmRecursionSpec>([[1, { measureParam: 0, maxDepth: 8 }]]);
+  const wOk = verifyWasmModuleLeaf(wrapped, { profile: WASM32_LEAF_PROFILE, recursionByFunc: recMap });
+  assert.equal(wOk.ok, true, `${wOk.code}: ${wOk.message}`);
+});
+
+test("bounded recursion fails closed on branching multiplicity, loop recursion, non-decreasing measure, missing underflow guard, unbounded entry, and composed depth overflow", () => {
+  // 1. Branching recursion: fib(n-1) + fib(n-2) -> recursive-branching-multiplicity
+  const fib = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "fib",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n > 8) return 0
+          0x20, 0x00, 0x41, 0x01, 0x4d, 0x04, 0x40, 0x20, 0x00, 0x0f, 0x0b, // if (n <= 1) return n
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,                         // fib(n - 1)
+          0x20, 0x00, 0x41, 0x02, 0x6b, 0x10, 0x00,                         // fib(n - 2)
+          0x6a,
+        ],
+      },
+    ],
+  });
+  const rFib = verifyWasmModuleLeaf(fib, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rFib.ok, false);
+  assert.equal(rFib.code, "recursive-branching-multiplicity");
+
+  // 2. Recursive call inside a loop -> recursive-branching-multiplicity
+  const loopRec = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "loop_rec",
+        body: [
+          0x20, 0x00, 0x41, 0x04, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x03, 0x40, // loop
+            0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00, 0x1a,
+          0x0b,
+          0x41, 0x00,
+        ],
+      },
+    ],
+  });
+  const rLoop = verifyWasmModuleLeaf(loopRec, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 4 },
+  });
+  assert.equal(rLoop.ok, false);
+  assert.equal(rLoop.code, "recursive-branching-multiplicity");
+
+  // 3. Non-decreasing measure `call self(n)` -> recursion-measure-not-decreasing
+  const nonDec = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "bad",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x10, 0x00, // calls self(n) with delta 0!
+        ],
+      },
+    ],
+  });
+  const rNonDec = verifyWasmModuleLeaf(nonDec, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rNonDec.ok, false);
+  assert.equal(rNonDec.code, "recursion-measure-not-decreasing");
+
+  // 4. Missing base-case guard (`n - 1` can underflow when n == 0!) -> recursion-measure-not-decreasing
+  const noBase = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "underflow",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00, // NO n == 0 guard!
+        ],
+      },
+    ],
+  });
+  const rNoBase = verifyWasmModuleLeaf(noBase, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rNoBase.ok, false);
+  assert.equal(rNoBase.code, "recursion-measure-not-decreasing");
+
+  // 5. Exported recursive function missing `n <= maxDepth` entry guard -> recursion-entry-unbounded
+  const noCap = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "unbounded",
+        body: [
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // only n == 0 guard, NO n <= 8!
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+        ],
+      },
+    ],
+  });
+  const rNoCap = verifyWasmModuleLeaf(noCap, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rNoCap.ok, false);
+  assert.equal(rNoCap.code, "recursion-entry-unbounded");
+
+  // 6. Composed depth overflow: wrapper -> scc1(maxDepth 10) -> scc2(maxDepth 10) = 1 + 10 + 1 + 10 = 22 > 16!
+  const composedOv = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "top",
+        body: [
+          0x20, 0x00, 0x41, 0x0a, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x05, 0x10, 0x01, 0x0f, 0x0b, // base calls scc2(5)
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+        ],
+      },
+      {
+        typeIdx: 0,
+        body: [
+          0x20, 0x00, 0x41, 0x0a, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x01,
+        ],
+      },
+    ],
+  });
+  const rComp = verifyWasmModuleLeaf(composedOv, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 10 },
+  });
+  assert.equal(rComp.ok, false);
+  assert.equal(rComp.code, "call-depth-exceeded");
+
+  // 7. Non-integer measure parameter (f32) -> invalid-recursion-spec
+  const floatRec = buildWasm({
+    types: [{ params: [F32], results: [F32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "f",
+        body: [0x20, 0x00, 0x10, 0x00],
+      },
+    ],
+  });
+  const rFloat = verifyWasmModuleLeaf(floatRec, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 4 },
+  });
+  assert.equal(rFloat.ok, false);
+  assert.equal(rFloat.code, "invalid-recursion-spec");
+});

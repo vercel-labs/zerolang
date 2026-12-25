@@ -31,8 +31,16 @@ import {
   type WasmInsn,
 } from "./decode.ts";
 import { WASM_ORACLE_NAME } from "./oracle.ts";
+import {
+  certifyWasmCallGraph,
+  parseWasmRecursionFlag,
+  type WasmRecursionSpec,
+} from "./recursion.ts";
 import { decodeU32Leb } from "./slot.ts";
 import { WASM32_LEAF_PROFILE, validateWasmImportForProfile, validateWasmMemoryLimits } from "./targets.ts";
+
+export type { WasmRecursionSpec };
+export { parseWasmRecursionFlag };
 import { WASI_PREVIEW1_MODULE, findWasiImport, type WasiAllowedFunction } from "./wasi.ts";
 import {
   WASM_END_BYTE,
@@ -86,6 +94,8 @@ export type WasmCalleeSpec = {
 export type WasmCallContext = {
   selfIndex: number;
   callees: readonly WasmCalleeSpec[];
+  /** Certified cyclic SCC members when bounded linear recursion is explicitly enabled. */
+  certifiedCyclicScc?: ReadonlySet<number>;
 };
 
 export type WasmMemorySubRegionAccess = "read" | "read_write" | "atomic_only";
@@ -4193,7 +4203,11 @@ const MAX_LOOP_BACK_EDGES = 256;
               break;
             }
           }
-          if (callCtx !== null && targetFn === callCtx.selfIndex) {
+          if (
+            callCtx !== null &&
+            targetFn === callCtx.selfIndex &&
+            !(callCtx.certifiedCyclicScc !== undefined && callCtx.certifiedCyclicScc.has(targetFn))
+          ) {
             fail(
               "call-cycle",
               `call_indirect through table ${String(tableIdx)} can invoke self (function ${String(targetFn)})`,
@@ -4276,7 +4290,11 @@ const MAX_LOOP_BACK_EDGES = 256;
                 );
                 break;
               }
-              if (callCtx !== null && targetFn === callCtx.selfIndex) {
+              if (
+                callCtx !== null &&
+                targetFn === callCtx.selfIndex &&
+                !(callCtx.certifiedCyclicScc !== undefined && callCtx.certifiedCyclicScc.has(targetFn))
+              ) {
                 fail(
                   "call-cycle",
                   `call_indirect through table ${String(tableIdx)} can invoke self (function ${String(targetFn)})`,
@@ -5808,6 +5826,10 @@ export type WasmModuleVerifyOptions = {
   ptrAlign?: 1 | 2 | 4 | 8;
   /** Declares that a `wasm*-browser-threads` module runs exclusively inside a Worker (`[[CanBlock]] = true`). */
   workerOnly?: boolean;
+  /** Opt-in bounded linear recursion specification applied to cyclic SCC members. */
+  recursion?: WasmRecursionSpec | null;
+  /** Opt-in per-function bounded linear recursion specifications keyed by function index. */
+  recursionByFunc?: Map<number, WasmRecursionSpec> | null;
 };
 
 export type WasmModuleVerifyCliFlags = {
@@ -5817,6 +5839,7 @@ export type WasmModuleVerifyCliFlags = {
   assumeLeafAbi: boolean;
   ptrAlignArg: string | null;
   workerOnly: boolean;
+  recursionArg?: string | null;
 };
 
 export type WasmModuleVerifyOptionsBuildResult =
@@ -5841,6 +5864,17 @@ export function buildWasmModuleVerifyOptions(
       return { ok: false, message: `--ptr-align must be 1, 2, 4, or 8, got "${flags.ptrAlignArg}"` };
     }
   }
+  let recursion: WasmRecursionSpec | null = null;
+  if (flags.recursionArg !== undefined && flags.recursionArg !== null) {
+    const parsedRec = parseWasmRecursionFlag(flags.recursionArg);
+    if (parsedRec === null) {
+      return {
+        ok: false,
+        message: `--recursion requires <paramIdx>:<maxDepth> (e.g. 0:16), got "${flags.recursionArg}"`,
+      };
+    }
+    recursion = parsedRec;
+  }
   return {
     ok: true,
     options: {
@@ -5850,6 +5884,7 @@ export function buildWasmModuleVerifyOptions(
       assumeLeafAbi: flags.assumeLeafAbi,
       ptrAlign,
       workerOnly: flags.workerOnly,
+      recursion,
     },
   };
 }
@@ -6932,116 +6967,46 @@ export function verifyWasmModuleLeaf(
 
   // Single memoized O(V + E) iterative DFS across all roots: verifies body-size capacity on
   // reachable helpers, checks acyclicity and maxCallDepth once per node via shared `depthMemo`,
-  // charges every node and edge to `workBudget`, and produces callee-first post-order.
-  const orderedCodeIndices: number[] = [];
-  const visitState = new Map<number, number>(); // 0 = unvisited, 1 = on stack, 2 = done
-  const depthMemo = new Map<number, number>();
+  const orderedRoots: number[] = [];
   for (let ri = 0; ri < rootCodeIndices.length; ri++) {
-    const startFn = importedFuncs + (rootCodeIndices[ri] as number);
-    const startState = visitState.get(startFn) ?? 0;
-    if (startState === 2) continue;
-    const dfs: { fn: number; edgeIdx: number; maxChild: number }[] = [
-      { fn: startFn, edgeIdx: 0, maxChild: 0 },
-    ];
-    visitState.set(startFn, 1);
-    while (dfs.length > 0) {
-      workBudget.remaining -= 1;
-      if (workBudget.remaining < 0) {
-        return {
-          ...base,
-          leaf: { ...base.leaf, funcIndex: startFn },
-          code: "wasm-verify-budget",
-          message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded during call-graph check`,
-          violatedInvariant: "capacity",
-          oracle: oracleInfo,
-        };
-      }
-      const top = dfs[dfs.length - 1]!;
-      const currentDepth = dfs.length - 1;
-      if (currentDepth > profile.maxCallDepth) {
-        return {
-          ...base,
-          leaf: { ...base.leaf, funcIndex: startFn },
-          code: "call-depth-exceeded",
-          message: `static call depth (${String(currentDepth)}) exceeds profile cap of ${String(profile.maxCallDepth)}`,
-          violatedInvariant: "acyclic-calls",
-          oracle: oracleInfo,
-        };
-      }
-      const edges = callAdj.get(top.fn);
-      if (edges === undefined || top.edgeIdx >= edges.length) {
-        visitState.set(top.fn, 2);
-        depthMemo.set(top.fn, top.maxChild);
-        const finishedDepth = top.maxChild;
-        if (top.fn >= importedFuncs && top.fn < importedFuncs + mod.codes.length) {
-          orderedCodeIndices.push(top.fn - importedFuncs);
-        }
-        dfs.pop();
-        if (dfs.length > 0) {
-          const parent = dfs[dfs.length - 1]!;
-          const cand = 1 + finishedDepth;
-          if (cand > parent.maxChild) parent.maxChild = cand;
-          if (parent.maxChild > profile.maxCallDepth) {
-            return {
-              ...base,
-              leaf: { ...base.leaf, funcIndex: startFn },
-              code: "call-depth-exceeded",
-              message: `static call depth (${String(parent.maxChild)}) exceeds profile cap of ${String(profile.maxCallDepth)}`,
-              violatedInvariant: "acyclic-calls",
-              oracle: oracleInfo,
-            };
-          }
-        }
-        continue;
-      }
-      const nextFn = edges[top.edgeIdx] as number;
-      top.edgeIdx += 1;
-      const st = visitState.get(nextFn) ?? 0;
-      if (st === 1) {
-        return {
-          ...base,
-          leaf: { ...base.leaf, funcIndex: startFn },
-          code: "call-cycle",
-          message: `call graph contains a cycle involving function ${String(nextFn)}`,
-          violatedInvariant: "acyclic-calls",
-          oracle: oracleInfo,
-        };
-      }
-      if (st === 2) {
-        const childDepth = depthMemo.get(nextFn) ?? 0;
-        const totalDepth = currentDepth + 1 + childDepth;
-        if (totalDepth > profile.maxCallDepth) {
-          return {
-            ...base,
-            leaf: { ...base.leaf, funcIndex: startFn },
-            code: "call-depth-exceeded",
-            message: `static call depth (${String(totalDepth)}) exceeds profile cap of ${String(profile.maxCallDepth)}`,
-            violatedInvariant: "acyclic-calls",
-            oracle: oracleInfo,
-          };
-        }
-        const cand = 1 + childDepth;
-        if (cand > top.maxChild) top.maxChild = cand;
-        continue;
-      }
-      if (nextFn >= importedFuncs && nextFn < importedFuncs + mod.codes.length) {
-        const nextBody = mod.codes[nextFn - importedFuncs]!;
-        if (nextBody.bodySize > profile.maxSlotBytes) {
-          return {
-            ...base,
-            leaf: { ...base.leaf, funcIndex: nextFn },
-            code: "capacity-overflow",
-            message: `function ${String(nextFn)} body is ${String(nextBody.bodySize)} bytes, exceeding profile ${profile.id} cap of ${String(profile.maxSlotBytes)} bytes`,
-            offset: nextBody.bodyOffset,
-            violatedInvariant: "capacity",
-            oracle: oracleInfo,
-          };
-        }
-      }
-      visitState.set(nextFn, 1);
-      dfs.push({ fn: nextFn, edgeIdx: 0, maxChild: 0 });
-    }
+    orderedRoots.push(importedFuncs + (rootCodeIndices[ri] as number));
   }
+  const resolveIndirectTargets = (typeIndex: number, tableIndex: number): number[] => {
+    const immTable = immutableTables.get(tableIndex);
+    if (immTable === undefined || moduleTypeSigIds === null) return [];
+    const wantSigId = moduleTypeSigIds[typeIndex];
+    if (wantSigId === undefined) return [];
+    const list = immTable.targetsBySigId.get(wantSigId);
+    return list !== undefined ? list.slice() : [];
+  };
+  const cgRes = certifyWasmCallGraph({
+    roots: orderedRoots,
+    adjacency: callAdj,
+    maxCallDepth: profile.maxCallDepth,
+    importedFuncs,
+    mod,
+    allFuncTypes,
+    exportedFuncs: exportedFuncIndices,
+    startFunc: mod.start,
+    resolveIndirectTargets,
+    recursion: options.recursion ?? null,
+    recursionByFunc: options.recursionByFunc ?? null,
+    workBudget,
+  });
+  if (cgRes.ok === false) {
+    return {
+      ...base,
+      leaf: { ...base.leaf, funcIndex: cgRes.failure.funcIndex },
+      code: cgRes.failure.code,
+      message: cgRes.failure.message,
+      offset: cgRes.failure.offset,
+      bytesHex: cgRes.failure.bytesHex,
+      violatedInvariant: cgRes.failure.invariant,
+      oracle: oracleInfo,
+    };
+  }
+  const orderedCodeIndices = cgRes.graph.orderedCodeIndices;
+  const cyclicSccByFunc = cgRes.graph.cyclicSccByFunc;
 
   // Seed verified callee map with imported functions ONLY; defined helpers are added ONLY
   // after their own body verifies cleanly (callee-first post-order).
@@ -7193,6 +7158,19 @@ export function verifyWasmModuleLeaf(
                 ? fnIdx === selectedFuncIndex
                 : exportedFuncIndices.size === 1 && exportedFuncIndices.has(fnIdx))
             : !internallyCalled.has(fnIdx);
+    const sccMembers = cyclicSccByFunc.get(fnIdx);
+    let certifiedCyclicScc: Set<number> | undefined;
+    if (sccMembers !== undefined) {
+      certifiedCyclicScc = new Set<number>();
+      for (let sm = 0; sm < sccMembers.length; sm++) {
+        const mFn = sccMembers[sm] as number;
+        certifiedCyclicScc.add(mFn);
+        if (!verifiedCalleeMap.has(mFn)) {
+          const spec = calleesByIndex.get(mFn);
+          if (spec !== undefined) verifiedCalleeMap.set(mFn, spec);
+        }
+      }
+    }
     const res = verifyFunctionBody(
       body.insns,
       body.bodySize,
@@ -7200,7 +7178,9 @@ export function verifyWasmModuleLeaf(
       ft,
       profile,
       memories,
-      { selfIndex: fnIdx, callees: [] },
+      certifiedCyclicScc !== undefined
+        ? { selfIndex: fnIdx, callees: [], certifiedCyclicScc }
+        : { selfIndex: fnIdx, callees: [] },
       mod.types,
       allGlobals,
       false,

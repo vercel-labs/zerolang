@@ -944,6 +944,7 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     assumeLeafAbi,
     ptrAlignArg,
     workerOnly,
+    recursionArg: findFlagValue(args, "--recursion"),
   });
   if (builtModuleOpts.ok === false) return usageResult(builtModuleOpts.message);
 
