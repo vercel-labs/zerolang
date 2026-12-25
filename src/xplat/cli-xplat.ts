@@ -13,21 +13,25 @@
  *
  * Strictly isolated under `src/xplat/` (zero imports from `src/experimental/`).
  */
-import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   renameSync,
-  rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
+import {
+  DEFAULT_LIMITS,
+  ELF_DEFAULT_MAX_CODE,
+  ELF_DEFAULT_MAX_INPUT,
+  ELF_DEFAULT_STACK,
+  runElf,
+  type GuestLimits,
+} from "../host/guest-exec.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 
 import {
@@ -49,6 +53,7 @@ import {
   hostSlotByName,
   slotOffset,
 } from "./host-abi.ts";
+import { deriveLinuxPortableSyscallAllowlist } from "./host-summaries.ts";
 import {
   packDarwinArm64PortableMachO,
   verifyDarwinArm64MachORederivation,
@@ -1070,64 +1075,145 @@ function executePortableCoreOnce(opts: {
         message: packed.message,
       };
     }
-    const dir = mkdtempSync(join(tmpdir(), "zl-xplat-run-"));
-    try {
-      const binPath = join(dir, "prog");
-      writeAtomicFile(binPath, packed.image, true);
-      const child = spawnSync(binPath, opts.argv.slice(), {
-        encoding: "latin1",
-        input: Buffer.from(opts.stdin).toString("latin1"),
-        timeout: opts.timeoutMs,
-      });
-      const outBuf = typeof child.stdout === "string" ? Buffer.from(child.stdout, "latin1") : Buffer.alloc(0);
-      const errBuf = typeof child.stderr === "string" ? Buffer.from(child.stderr, "latin1") : Buffer.alloc(0);
-      if (child.error !== undefined) {
-        const isTimeout = child.error.message.includes("ETIMEDOUT");
-        return {
-          ok: false,
-          target: opts.target,
-          mode: "native",
-          outcome: isTimeout ? "timeout" : "error",
-          exit: null,
-          stdout: outBuf.toString("utf8"),
-          stdout_hex: outBuf.toString("hex"),
-          stderr: errBuf.toString("utf8"),
-          core_sha256: coreSha,
-          verified_subject_digest: packed.receipt.verified_subject_digest,
-          code: isTimeout ? "timeout" : "exec-error",
-          message: child.error.message,
-        };
-      }
-      if (child.signal !== null) {
-        return {
-          ok: true,
-          target: opts.target,
-          mode: "native",
-          outcome: "trapped",
-          exit: null,
-          stdout: outBuf.toString("utf8"),
-          stdout_hex: outBuf.toString("hex"),
-          stderr: errBuf.toString("utf8"),
-          core_sha256: coreSha,
-          verified_subject_digest: packed.receipt.verified_subject_digest,
-          code: child.signal,
-        };
-      }
+    const derivedSyscalls = deriveLinuxPortableSyscallAllowlist(opts.slots);
+    if (!derivedSyscalls.ok) {
+      return {
+        ok: false,
+        target: opts.target,
+        mode: "native",
+        outcome: "refused",
+        exit: null,
+        stdout: "",
+        stderr: "",
+        core_sha256: coreSha,
+        verified_subject_digest: packed.receipt.verified_subject_digest,
+        code: derivedSyscalls.code,
+        message: derivedSyscalls.message,
+      };
+    }
+    const allowNames: string[] = derivedSyscalls.names.slice();
+    if (allowNames.indexOf("rt_sigreturn") < 0) {
+      allowNames.push("rt_sigreturn");
+    }
+    const limits: GuestLimits = {
+      timeoutMs: opts.timeoutMs,
+      cpuMs: Math.max(DEFAULT_LIMITS.cpuMs, opts.timeoutMs),
+      rssBytes: DEFAULT_LIMITS.rssBytes,
+      stdoutCap: DEFAULT_LIMITS.stdoutCap,
+      stderrCap: DEFAULT_LIMITS.stderrCap,
+    };
+    const reply = runElf({
+      elf: packed.image,
+      argv: opts.argv.slice(),
+      stdin: opts.stdin,
+      fixtureDir: null,
+      outputDir: null,
+      unverified: opts.unverified,
+      allowSyscalls: allowNames.join(","),
+      limits,
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: Math.max(ELF_DEFAULT_MAX_INPUT, opts.stdin.length),
+      stackBytes: ELF_DEFAULT_STACK,
+      requireNamespaces: true,
+      breakOffsets: [],
+      watchpoints: [],
+    });
+    if (reply.error !== "") {
+      return {
+        ok: false,
+        target: opts.target,
+        mode: "native",
+        outcome: "refused",
+        exit: null,
+        stdout: "",
+        stderr: "",
+        core_sha256: coreSha,
+        verified_subject_digest: packed.receipt.verified_subject_digest,
+        code: reply.error,
+        message: reply.detail,
+      };
+    }
+    const run = reply.run;
+    const outBuf = Buffer.from(run.stdout, "hex");
+    const errBuf = Buffer.from(run.stderr, "hex");
+    if (run.outcome === "exited" || run.outcome === "returned") {
       return {
         ok: true,
         target: opts.target,
         mode: "native",
-        outcome: "exited",
-        exit: child.status ?? 0,
+        outcome: run.outcome,
+        exit: run.exit,
         stdout: outBuf.toString("utf8"),
-        stdout_hex: outBuf.toString("hex"),
+        stdout_hex: run.stdout,
         stderr: errBuf.toString("utf8"),
         core_sha256: coreSha,
         verified_subject_digest: packed.receipt.verified_subject_digest,
       };
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
     }
+    if (run.outcome === "timeout" || run.outcome === "cpu-limit") {
+      return {
+        ok: false,
+        target: opts.target,
+        mode: "native",
+        outcome: "timeout",
+        exit: null,
+        stdout: outBuf.toString("utf8"),
+        stdout_hex: run.stdout,
+        stderr: errBuf.toString("utf8"),
+        core_sha256: coreSha,
+        verified_subject_digest: packed.receipt.verified_subject_digest,
+        code: run.outcome,
+        message: run.outcome === "timeout" ? "guest timed out" : "guest exceeded CPU limit",
+      };
+    }
+    if (run.outcome === "seccomp") {
+      return {
+        ok: false,
+        target: opts.target,
+        mode: "native",
+        outcome: "seccomp",
+        exit: null,
+        stdout: outBuf.toString("utf8"),
+        stdout_hex: run.stdout,
+        stderr: errBuf.toString("utf8"),
+        core_sha256: coreSha,
+        verified_subject_digest: packed.receipt.verified_subject_digest,
+        code: "seccomp",
+        message:
+          run.seccomp !== undefined
+            ? `blocked by seccomp (syscall ${String(run.seccomp.syscallNr)})`
+            : "blocked by seccomp",
+      };
+    }
+    if (run.outcome === "trap" || run.outcome === "fault") {
+      return {
+        ok: true,
+        target: opts.target,
+        mode: "native",
+        outcome: "trapped",
+        exit: null,
+        stdout: outBuf.toString("utf8"),
+        stdout_hex: run.stdout,
+        stderr: errBuf.toString("utf8"),
+        core_sha256: coreSha,
+        verified_subject_digest: packed.receipt.verified_subject_digest,
+        code: run.signalName ?? run.outcome,
+      };
+    }
+    return {
+      ok: false,
+      target: opts.target,
+      mode: "native",
+      outcome: run.outcome,
+      exit: null,
+      stdout: outBuf.toString("utf8"),
+      stdout_hex: run.stdout,
+      stderr: errBuf.toString("utf8"),
+      core_sha256: coreSha,
+      verified_subject_digest: packed.receipt.verified_subject_digest,
+      code: run.outcome,
+      message: `guest ended with ${run.outcome}`,
+    };
   }
 
   return {

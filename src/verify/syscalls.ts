@@ -1146,6 +1146,59 @@ function isTrustedSpan(span: SyscallSpan): boolean {
 }
 
 /**
+ * Returns true if entering a span at interior instruction offset `startRel > 0` lands on or
+ * before any certified indirect jump offset in `certifiedRels`, or can reach any offset in
+ * `certifiedRels` via intra-span control flow (including backward branches).
+ */
+function interiorReachesCertifiedJump(
+  insns: readonly DecodedInsn[],
+  startRel: number,
+  certifiedRels: ReadonlySet<number>,
+): boolean {
+  let maxCertifiedRel = -1;
+  for (const r of certifiedRels) {
+    if (r > maxCertifiedRel) maxCertifiedRel = r;
+  }
+  if (startRel <= maxCertifiedRel) {
+    return true;
+  }
+  const indexOf = new Map<number, number>();
+  for (let i = 0; i < insns.length; i++) {
+    indexOf.set((insns[i] as DecodedInsn).offset, i);
+  }
+  const startIdx = indexOf.get(startRel);
+  if (startIdx === undefined) {
+    return true;
+  }
+  const visited = new Set<number>([startIdx]);
+  const queue: number[] = [startIdx];
+  for (let q = 0; q < queue.length; q++) {
+    const idx = queue[q]!;
+    const insn = insns[idx] as DecodedInsn;
+    if (certifiedRels.has(insn.offset)) {
+      return true;
+    }
+    if (insn.branchTarget !== null) {
+      const tIdx = indexOf.get(insn.branchTarget);
+      if (tIdx !== undefined && visited.has(tIdx) === false) {
+        visited.add(tIdx);
+        queue.push(tIdx);
+      }
+    }
+    const stops =
+      insn.terminates ||
+      insn.branchKind === "jmp" ||
+      insn.opClass === "jmp_indirect" ||
+      isReturnInsn(insn);
+    if (stops === false && idx + 1 < insns.length && visited.has(idx + 1) === false) {
+      visited.add(idx + 1);
+      queue.push(idx + 1);
+    }
+  }
+  return false;
+}
+
+/**
  * Decodes every authored span and proves constant syscall numbers along straight-line basic
  * blocks. Fails closed on decode errors, indirect control flow, or interior branch targets.
  */
@@ -1162,6 +1215,8 @@ function analyzeAuthoredSyscalls(
   const decodedAuthored: { span: SyscallSpan; insns: readonly DecodedInsn[]; starts: Set<number> }[] = [];
   const decodedExternal: { span: SyscallSpan; insns: readonly DecodedInsn[]; starts: Set<number> }[] = [];
   const allDecoded: { span: SyscallSpan; insns: readonly DecodedInsn[]; firstRetOffset: number | null }[] = [];
+  const untrustedIndirectSites: { span: SyscallSpan; insn: DecodedInsn }[] = [];
+  const certifiedRelsBySpan = new Map<string, Set<number>>();
   /* A trusted span holds an audited syscall site, so an unresolved transfer is worth refusing
    * even when no authored syscall is allowed: the transfer can land on that site with the
    * registers the audit never described. An image with no trusted span has no such site. */
@@ -1211,21 +1266,24 @@ function analyzeAuthoredSyscalls(
          * the envelope's syscall instruction with whatever registers the caller set, which is
          * the entry the audit never sanctioned. Trusted bytes are audited for the entry only,
          * and their own interior is reachable only through themselves, so they keep theirs.
-         * A constant jump table certified post-flow by `verifyStructure` is proved to target
-         * only instruction boundaries strictly within its own span, so it cannot enter any
-         * catalog or envelope syscall site. */
-        const isCertifiedIntraSpanJump =
+         * A constant jump table certified post-flow by `certifyJumpTablesSelfContained` is proved
+         * only for entry at offset 0 of its span, so we record the site here and validate below
+         * that no cross-span branch, entry point, or allowed edge enters the span interior on,
+         * before, or reaching any certified indirect jump before granting the exemption. */
+        if (
           insn.opClass === "jmp_indirect" &&
           certifiedIndirectJumpOffsets !== undefined &&
-          certifiedIndirectJumpOffsets.has(span.file_offset + insn.offset);
-        if (hasTrustedSpan && isTrustedSpan(span) === false && !isCertifiedIntraSpanJump) {
-          return {
-            provedBySpan,
-            globalBlockReason:
-              "indirect control flow at offset " + String(span.file_offset + insn.offset) +
-              " in " + span.kind + " " + span.span_id +
-              " could enter a catalog or envelope syscall site at an interior offset",
-          };
+          certifiedIndirectJumpOffsets.has(span.file_offset + insn.offset)
+        ) {
+          let rels = certifiedRelsBySpan.get(span.span_id);
+          if (rels === undefined) {
+            rels = new Set<number>();
+            certifiedRelsBySpan.set(span.span_id, rels);
+          }
+          rels.add(insn.offset);
+        }
+        if (hasTrustedSpan && isTrustedSpan(span) === false) {
+          untrustedIndirectSites.push({ span, insn });
         }
       }
       if (firstRetOffset === null && isReturnInsn(insn)) {
@@ -1238,6 +1296,110 @@ function analyzeAuthoredSyscalls(
       decodedAuthored.push({ span, insns: decoded.insns, starts });
     } else {
       decodedExternal.push({ span, insns: decoded.insns, starts });
+    }
+  }
+
+  /* Jump-table certification assumes entry at offset 0 of the span. Any interior entry (`rel > 0`)
+   * from another span, the ELF entry point, or `allowed_edges` that lands on, before, or can
+   * reach a certified indirect jump bypasses the proved bounds/base setup (and could preload
+   * the branch register with a trusted syscall site). Revoke the syscall exemption and refuse
+   * such interior entries fail-closed. */
+  const effectiveCertified = new Set<number>(certifiedIndirectJumpOffsets ?? []);
+  if (certifiedRelsBySpan.size > 0) {
+    const revokeSpanCert = (dstSpan: SyscallSpan, certRels: ReadonlySet<number>): void => {
+      for (const r of certRels) {
+        effectiveCertified.delete(dstSpan.file_offset + r);
+      }
+    };
+    for (let d = 0; d < allDecoded.length; d++) {
+      const dst = allDecoded[d]!;
+      const certRels = certifiedRelsBySpan.get(dst.span.span_id);
+      if (certRels === undefined) continue;
+      if (
+        entryVaddr !== undefined &&
+        entryVaddr > dst.span.vaddr &&
+        entryVaddr < dst.span.vaddr + dst.span.bytes.length
+      ) {
+        const rel = entryVaddr - dst.span.vaddr;
+        if (interiorReachesCertifiedJump(dst.insns, rel, certRels)) {
+          revokeSpanCert(dst.span, certRels);
+          return {
+            provedBySpan,
+            globalBlockReason:
+              "entry point enters " + dst.span.kind + " " + dst.span.span_id +
+              " at interior offset +" + String(rel) + " reaching a certified indirect jump",
+          };
+        }
+      }
+      const edges = dst.span.allowed_edges;
+      if (edges !== undefined) {
+        for (let e = 0; e < edges.length; e++) {
+          const edge = edges[e] as number;
+          if (edge > 0 && interiorReachesCertifiedJump(dst.insns, edge, certRels)) {
+            revokeSpanCert(dst.span, certRels);
+            return {
+              provedBySpan,
+              globalBlockReason:
+                "allowed edge +" + String(edge) + " in " + dst.span.kind + " " + dst.span.span_id +
+                " enters interior offset reaching a certified indirect jump",
+            };
+          }
+        }
+      }
+    }
+    for (let s = 0; s < allDecoded.length; s++) {
+      const src = allDecoded[s]!;
+      for (let i = 0; i < src.insns.length; i++) {
+        const insn = src.insns[i] as DecodedInsn;
+        if (insn.branchTarget === null) continue;
+        const targetVa = src.span.vaddr + insn.branchTarget;
+        for (let d = 0; d < allDecoded.length; d++) {
+          const dst = allDecoded[d]!;
+          if (src.span.span_id === dst.span.span_id) continue;
+          if (targetVa < dst.span.vaddr || targetVa >= dst.span.vaddr + dst.span.bytes.length) {
+            continue;
+          }
+          const certRels = certifiedRelsBySpan.get(dst.span.span_id);
+          if (certRels === undefined) continue;
+          const rel = targetVa - dst.span.vaddr;
+          if (rel === 0) continue;
+          const starts = startsBySpan.get(dst.span.span_id) as Set<number>;
+          if (starts.has(rel) === false) {
+            revokeSpanCert(dst.span, certRels);
+            return {
+              provedBySpan,
+              globalBlockReason:
+                "branch at offset " + String(src.span.file_offset + insn.offset) +
+                " targets interior offset +" + String(rel) + " of " + dst.span.kind + " " + dst.span.span_id,
+            };
+          }
+          if (interiorReachesCertifiedJump(dst.insns, rel, certRels)) {
+            revokeSpanCert(dst.span, certRels);
+            return {
+              provedBySpan,
+              globalBlockReason:
+                "branch at offset " + String(src.span.file_offset + insn.offset) +
+                " enters " + dst.span.kind + " " + dst.span.span_id +
+                " at interior offset +" + String(rel) + " reaching a certified indirect jump",
+            };
+          }
+        }
+      }
+    }
+  }
+  for (let i = 0; i < untrustedIndirectSites.length; i++) {
+    const site = untrustedIndirectSites[i]!;
+    const isCertifiedIntraSpanJump =
+      site.insn.opClass === "jmp_indirect" &&
+      effectiveCertified.has(site.span.file_offset + site.insn.offset);
+    if (!isCertifiedIntraSpanJump) {
+      return {
+        provedBySpan,
+        globalBlockReason:
+          "indirect control flow at offset " + String(site.span.file_offset + site.insn.offset) +
+          " in " + site.span.kind + " " + site.span.span_id +
+          " could enter a catalog or envelope syscall site at an interior offset",
+      };
     }
   }
 

@@ -458,20 +458,58 @@ function snapshotOpenDirFd(
 }
 
 /**
- * Opens `fixtureDir` once as a directory descriptor (refusing a symlink root via `O_NOFOLLOW`)
- * and snapshots its contents strictly through descriptor-relative Linux `/proc/self/fd/<fd>`
- * opens. Fails closed on platforms or environments where `/proc/self/fd` descriptor-relative
- * confinement is unavailable.
+ * Normalizes a Linux fixture root path by stripping trailing slashes and `/.` segments so
+ * `lstat` and `O_NOFOLLOW` apply to the actual final component rather than following a
+ * symlinked directory root first. Preserves `"/"` and `"."`.
+ */
+function normalizeFixtureRootPath(fixtureDir: string): string | null {
+  if (fixtureDir.length === 0 || fixtureDir.indexOf("\0") >= 0) {
+    return null;
+  }
+  let p = fixtureDir;
+  while (p.length > 1) {
+    if (p.endsWith("/")) {
+      p = p.slice(0, p.length - 1);
+      continue;
+    }
+    if (p.endsWith("/.")) {
+      p = p.slice(0, p.length - 2);
+      if (p.length === 0) {
+        p = "/";
+        break;
+      }
+      continue;
+    }
+    break;
+  }
+  return p.length > 0 ? p : null;
+}
+
+/**
+ * Opens `fixtureDir` once as a directory descriptor (refusing a symlink root via normalized
+ * `lstat` + `O_NOFOLLOW`) and snapshots its contents strictly through descriptor-relative
+ * Linux `/proc/self/fd/<fd>` opens. Fails closed on platforms or environments where
+ * `/proc/self/fd` descriptor-relative confinement is unavailable.
  */
 export function snapshotFixtureRoot(fixtureDir: string): SnapshotDirNode | null {
   if (process.platform !== "linux") {
     return null;
   }
+  const normalized = normalizeFixtureRootPath(fixtureDir);
+  if (normalized === null) {
+    return null;
+  }
   let rootFd = -1;
   try {
-    rootFd = openSync(fixtureDir, HOST_O_RDONLY | HOST_O_DIRECTORY | HOST_O_NOFOLLOW | HOST_O_NONBLOCK);
+    const preStat = lstatSync(normalized);
+    if (preStat.isSymbolicLink() || !preStat.isDirectory()) {
+      return null;
+    }
+    rootFd = openSync(normalized, HOST_O_RDONLY | HOST_O_DIRECTORY | HOST_O_NOFOLLOW | HOST_O_NONBLOCK);
     const fdStat = fstatSync(rootFd);
-    if (!fdStat.isDirectory()) return null;
+    if (!fdStat.isDirectory() || fdStat.dev !== preStat.dev || fdStat.ino !== preStat.ino) {
+      return null;
+    }
     // Verify procfs magic-link resolution points to the exact opened descriptor inode.
     const procStat = statSync("/proc/self/fd/" + String(rootFd));
     if (procStat.dev !== fdStat.dev || procStat.ino !== fdStat.ino) {
