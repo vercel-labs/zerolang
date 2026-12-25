@@ -1133,8 +1133,27 @@ function applyContractCall(
             ),
           };
         }
+        // For a multi-base pointer (`bases.length > 1`), `val.offHi` is bounded using the
+        // smallest candidate allocation (`minLenHi - span.lo`), which under-approximates
+        // possible interior offsets inside any larger candidate allocation `baseA`/`baseB`.
+        // Bound each multi-base pointer by that candidate allocation's own full span so an
+        // interior pointer into a larger allocation can never wrongly pass `disjoint_pairs`.
+        let effOffLoA = valA.offLo;
+        let effOffHiA = valA.offHi;
+        if (basesA.length > 1) {
+          const regA = regionLength(state, baseA, arch);
+          effOffLoA = 0;
+          effOffHiA = regA === null ? Infinity : Math.max(valA.offHi, regA.lenHi);
+        }
+        let effOffLoB = valB.offLo;
+        let effOffHiB = valB.offHi;
+        if (basesB.length > 1) {
+          const regB = regionLength(state, baseB, arch);
+          effOffLoB = 0;
+          effOffHiB = regB === null ? Infinity : Math.max(valB.offHi, regB.lenHi);
+        }
         const disjoint =
-          valA.offHi + spanA.hi <= valB.offLo || valB.offHi + spanB.hi <= valA.offLo;
+          effOffHiA + spanA.hi <= effOffLoB || effOffHiB + spanB.hi <= effOffLoA;
         if (!disjoint) {
           return {
             ok: false,
@@ -1142,10 +1161,10 @@ function applyContractCall(
               "aliasing-unproven",
               insn,
               "pointer disjointness",
-              `${label} to ${contract.id}@${contract.version}: ${regA} [${String(valA.offLo)}, ${String(valA.offHi + spanA.hi)}) may overlap ${regB} [${String(valB.offLo)}, ${String(valB.offHi + spanB.hi)})`,
+              `${label} to ${contract.id}@${contract.version}: ${regA} [${String(effOffLoA)}, ${String(effOffHiA + spanA.hi)}) may overlap ${regB} [${String(effOffLoB)}, ${String(effOffHiB + spanB.hi)})`,
               target,
               `non-overlapping spans for (${regA}, ${regB})`,
-              `${regA}=[${String(valA.offLo)}, ${String(valA.offHi + spanA.hi)}), ${regB}=[${String(valB.offLo)}, ${String(valB.offHi + spanB.hi)})`,
+              `${regA}=[${String(effOffLoA)}, ${String(effOffHiA + spanA.hi)}), ${regB}=[${String(effOffLoB)}, ${String(effOffHiB + spanB.hi)})`,
               `separate the offsets of ${regA} and ${regB} so their spans do not overlap, use distinct regions, or call an overlap-safe routine such as memmove`,
             ),
           };

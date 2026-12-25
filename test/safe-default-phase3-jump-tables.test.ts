@@ -1984,4 +1984,154 @@ test("arm64 standalone .rodata adr and adrp+add: read-only loads verify in leaf,
   assert.equal(multiStoreRes.ok, false, "store through second rodata return must fail closed");
   assert.equal(multiStoreRes.code, "illegal-memory-access");
   assert.match(multiStoreRes.message, /read-only/);
+
+  // 14. Security regression (mixed-size two-source pointer return):
+  //     When a callee accepts a small 16-byte input buffer (`x0`: `rodata`) AND a larger 64-byte
+  //     writable `scratch` allocation (`x1`: `["rodata", "scratch"]`) and returns a 16-byte
+  //     `rodata` pointer, `minLenHi - span.lo` is `0`, but an interior pointer returned from the
+  //     64-byte `scratch` allocation can lie anywhere in `[0, 48]`. Passing `(returned_x0, scratch + 16)`
+  //     to `disjoint_reader` (`disjoint_pairs: [["x0", "x1"]]`) MUST fail closed (`aliasing-unproven`),
+  //     while genuinely disjoint single-base slices `(scratch + 0, scratch + 16)` still pass.
+  const mixedTwoSourceHelper: RoutineContract = {
+    schema: "zerolang-contract-v2",
+    id: "test/mixed_two_source_helper",
+    version: "1.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-leaf-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: digestBytes(retRoPtr),
+    code_bytes: retRoPtr.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [
+        {
+          reg: "x0",
+          name: "small_in",
+          kind: "ptr",
+          regions: ["rodata"],
+          access: "read",
+          span_bytes: { op: "const", value: 16 },
+          align: 1,
+          nullable: false,
+        },
+        {
+          reg: "x1",
+          name: "big_hint",
+          kind: "ptr",
+          regions: ["rodata", "scratch"],
+          access: "read",
+          span_bytes: { op: "const", value: 16 },
+          align: 1,
+          nullable: false,
+        },
+      ],
+      returns: [
+        { reg: "x0", name: "out", kind: "ptr", region: "rodata", span_bytes: { op: "const", value: 16 }, nullable: false },
+      ],
+      clobbers: ["x0"],
+      preserves: [
+        "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+        "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19",
+        "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28",
+        "x29", "x30", "sp", "flags",
+      ],
+      stack_bytes: 0,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  };
+  const makeTwoBufCallerContract = (codeBytes: number[]): RoutineContract => ({
+    schema: "zerolang-contract-v2",
+    id: "test/mixed_two_source_caller",
+    version: "1.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-neon-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: digestBytes(codeBytes),
+    code_bytes: codeBytes.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [
+        {
+          reg: "x0",
+          name: "small_ro",
+          kind: "ptr",
+          regions: ["rodata"],
+          access: "read",
+          span_bytes: { op: "const", value: 16 },
+          align: 4,
+          nullable: false,
+        },
+        {
+          reg: "x1",
+          name: "big_scratch",
+          kind: "ptr",
+          regions: ["scratch"],
+          access: "readwrite",
+          span_bytes: { op: "const", value: 64 },
+          align: 4,
+          nullable: false,
+        },
+      ],
+      returns: [
+        { reg: "x0", name: "val", kind: "int", width: 32, signed: false, min: 0, max: 0xffffffff },
+      ],
+      clobbers: ["x0", "x1"],
+      preserves: [
+        "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+        "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19",
+        "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28",
+        "x29", "x30", "sp", "flags",
+      ],
+      stack_bytes: 32,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "mem_write", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  });
+  // Caller:
+  //   00: stp x29, x30, [sp, #-32]!   (a9be7bfd)
+  //   04: str x19, [sp, #16]          (f9000bf3)
+  //   08: mov x19, x1                 (aa0103f3)  // save 64B scratch base
+  //   0c: bl +0xf8 (-> 0x401104)      (9400003e)  // x0 = mixedTwoSourceHelper(small_ro(16B), big_scratch(64B))
+  //   10: add x1, x19, #16            (91004261)  // x1 = big_scratch + 16
+  //   14: bl +0x1f0 (-> 0x401204)     (9400007c)  // disjoint_reader(x0, big_scratch + 16) -> MUST FAIL!
+  //   18: ldr x19, [sp, #16]          (f9400bf3)
+  //   1c: ldp x29, x30, [sp], #32     (a8c27bfd)
+  //   20: ret                         (d65f03c0)
+  const mixedOverlapCode = arm64Words([
+    0xa9be7bfd, 0xf9000bf3, 0xaa0103f3, 0x9400003e, 0x91004261, 0x9400007c, 0xf9400bf3, 0xa8c27bfd, 0xd65f03c0,
+  ]);
+  const mixedCtx: CallContext = {
+    callerRangeId: "test/mixed_two_source_caller",
+    callerVa: 0x401000,
+    targets: [
+      { rangeId: mixedTwoSourceHelper.id, entryVa: 0x401104, allowedOffsets: [0], contract: mixedTwoSourceHelper, callees: [] },
+      { rangeId: disjointConsumer.id, entryVa: 0x401204, allowedOffsets: [0], contract: disjointConsumer, callees: [] },
+    ],
+  };
+  const mixedRes = verifyLeaf(mixedOverlapCode, NEON_ARM64_PROFILE, mixedCtx, makeTwoBufCallerContract(mixedOverlapCode));
+  assert.equal(mixedRes.ok, false, "mixed-size two-source return passed with scratch+16 to disjoint_pairs must fail closed");
+  assert.equal(mixedRes.code, "aliasing-unproven");
+  const mixedIrRes = verifyLeafIr(mixedOverlapCode, NEON_ARM64_PROFILE, mixedCtx, makeTwoBufCallerContract(mixedOverlapCode));
+  assert.equal(mixedIrRes.ok, false, "shadow IR must also reject mixed-size two-source overlap");
+  assert.equal(mixedIrRes.code, "aliasing-unproven");
+
+  // Positive control: genuinely disjoint single-base slices `(big_scratch + 0, big_scratch + 16)` still pass!
+  //   00: stp x29, x30, [sp, #-32]!   (a9be7bfd)
+  //   04: mov x0, x1                  (aa0103e0)  // x0 = big_scratch + 0
+  //   08: add x1, x1, #16             (91004021)  // x1 = big_scratch + 16
+  //   0c: bl +0x1f8 (-> 0x401204)     (9400007e)  // disjoint_reader(big_scratch + 0, big_scratch + 16) -> PASSES!
+  //   10: ldp x29, x30, [sp], #32     (a8c27bfd)
+  //   14: ret                         (d65f03c0)
+  const disjointSingleCode = arm64Words([0xa9be7bfd, 0xaa0103e0, 0x91004021, 0x9400007e, 0xa8c27bfd, 0xd65f03c0]);
+  const disjointSingleRes = verifyLeaf(disjointSingleCode, NEON_ARM64_PROFILE, mixedCtx, makeTwoBufCallerContract(disjointSingleCode));
+  assert.equal(
+    disjointSingleRes.ok,
+    true,
+    `disjoint single-base slices must still pass: ${disjointSingleRes.code}: ${disjointSingleRes.message}`,
+  );
 });
