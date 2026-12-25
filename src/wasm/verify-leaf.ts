@@ -2997,6 +2997,7 @@ function verifyFunctionBody(
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
   const allowSimd = profile.simd;
   const allowThreads = profile.threads === true;
+  const isStrictKernel = profile.strictKernel === true;
   const allowMemoryGrow = profile.memory.allowMemoryGrow;
   const isMemory64 = profile.memory.addressType === "i64";
   const memAddrType = isMemory64 ? VAL_I64 : VAL_I32;
@@ -3626,6 +3627,15 @@ const MAX_LOOP_BACK_EDGES = 256;
       const op = insn.opcode;
 
       if (op === 0x00) {
+        if (isStrictKernel && !topCtrl().unreachable) {
+          fail(
+            "trapping-op-disallowed",
+            `reachable unreachable is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         setUnreachable();
       } else if (op === 0x01) {
         // nop
@@ -4824,6 +4834,15 @@ const MAX_LOOP_BACK_EDGES = 256;
         popExpect(VAL_I32, insn);
         if (failure === null) push(VAL_I32, makeInt(0, 32), insn);
       } else if (op >= 0x6a && op <= 0x78) {
+        if (isStrictKernel && (op === 0x6d || op === 0x6e || op === 0x6f || op === 0x70)) {
+          fail(
+            "trapping-op-disallowed",
+            `trapping scalar instruction ${insn.mnemonic} is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         const rhs = popExpect(VAL_I32, insn);
         const lhs = popExpect(VAL_I32, insn);
         if (failure !== null) break;
@@ -4839,6 +4858,15 @@ const MAX_LOOP_BACK_EDGES = 256;
         popExpect(VAL_I64, insn);
         if (failure === null) push(VAL_I64, makeInt64(0, 64), insn);
       } else if (op >= 0x7c && op <= 0x8a) {
+        if (isStrictKernel && (op === 0x7f || op === 0x80 || op === 0x81 || op === 0x82)) {
+          fail(
+            "trapping-op-disallowed",
+            `trapping scalar instruction ${insn.mnemonic} is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         const rhs = popExpect(VAL_I64, insn);
         const lhs = popExpect(VAL_I64, insn);
         if (failure !== null) break;
@@ -4869,9 +4897,27 @@ const MAX_LOOP_BACK_EDGES = 256;
         const v = popExpect(VAL_I64, insn);
         if (failure === null) push(VAL_I32, makeTop(32, v.alignMod), insn);
       } else if (op === 0xa8 || op === 0xa9 || op === 0xbc) {
+        if (isStrictKernel && (op === 0xa8 || op === 0xa9)) {
+          fail(
+            "trapping-op-disallowed",
+            `trapping float conversion ${insn.mnemonic} is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         popExpect(VAL_F32, insn);
         if (failure === null) push(VAL_I32, makeTop(), insn);
       } else if (op === 0xaa || op === 0xab) {
+        if (isStrictKernel) {
+          fail(
+            "trapping-op-disallowed",
+            `trapping float conversion ${insn.mnemonic} is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         popExpect(VAL_F64, insn);
         if (failure === null) push(VAL_I32, makeTop(), insn);
       } else if (op === 0xac) {
@@ -4887,9 +4933,27 @@ const MAX_LOOP_BACK_EDGES = 256;
           push(VAL_I64, out, insn);
         }
       } else if (op === 0xae || op === 0xaf) {
+        if (isStrictKernel) {
+          fail(
+            "trapping-op-disallowed",
+            `trapping float conversion ${insn.mnemonic} is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         popExpect(VAL_F32, insn);
         if (failure === null) push(VAL_I64, makeTop(), insn);
       } else if (op === 0xb0 || op === 0xb1 || op === 0xbd) {
+        if (isStrictKernel && (op === 0xb0 || op === 0xb1)) {
+          fail(
+            "trapping-op-disallowed",
+            `trapping float conversion ${insn.mnemonic} is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         popExpect(VAL_F64, insn);
         if (failure === null) push(VAL_I64, makeTop(), insn);
       } else if (op === 0xb2 || op === 0xb3 || op === 0xbe) {
@@ -5627,6 +5691,15 @@ export function verifyWasmLeaf(
       violatedInvariant: "allowlist",
     };
   }
+  if (profile.strictKernel === true) {
+    return {
+      ...base,
+      code: "target-not-implemented",
+      message: `strict kernel profile ${profile.id} requires module verification (--wasm)`,
+      offset: 0,
+      violatedInvariant: "allowlist",
+    };
+  }
 
   if (bytes.length > profile.maxSlotBytes) {
     return {
@@ -5864,6 +5937,7 @@ export function verifyWasmModuleLeaf(
   const profile = options.profile ?? WASM32_LEAF_PROFILE;
   const isMemory64 = profile.memory.addressType === "i64";
   const isThreads = profile.threads === true;
+  const isStrictKernel = profile.strictKernel === true;
   const skipOracle = options.skipOracle ?? false;
   const waiverChecker = options.waiverChecker ?? null;
   const assumeLeafAbiOpt = options.assumeLeafAbi;
@@ -6134,6 +6208,15 @@ export function verifyWasmModuleLeaf(
 
   for (let i = 0; i < mod.globals.length; i++) {
     const g = mod.globals[i]!;
+    if (isStrictKernel && g.globalType.mutable) {
+      return {
+        ...base,
+        code: "wasm-mutable-global-disallowed",
+        message: `global ${String(i)}: mutable globals are disallowed by strict kernel profile ${profile.id}`,
+        violatedInvariant: "module-policy",
+        oracle: oracleInfo,
+      };
+    }
     if (g.globalType.valType === "v128" && !profile.simd) {
       return {
         ...base,
@@ -6430,6 +6513,17 @@ export function verifyWasmModuleLeaf(
       };
     }
     const mem0 = memories[seg.memoryIndex]!;
+    if (isStrictKernel) {
+      return {
+        ...base,
+        code: "wasm-active-data-disallowed",
+        message: `data ${String(i)}: active data segments are disallowed by strict kernel profile ${profile.id}`,
+        offset: seg.offsetExpr[0]?.offset ?? null,
+        bytesHex: seg.offsetExpr[0]?.bytesHex ?? null,
+        violatedInvariant: "module-policy",
+        oracle: oracleInfo,
+      };
+    }
     if (mem0.isImported === true && mem0.isShared === true) {
       return {
         ...base,
@@ -6483,6 +6577,15 @@ export function verifyWasmModuleLeaf(
     }
   }
   if (mod.start !== null) {
+    if (isStrictKernel) {
+      return {
+        ...base,
+        code: "wasm-start-disallowed",
+        message: `start function ${String(mod.start)} is disallowed by strict kernel profile ${profile.id}`,
+        violatedInvariant: "module-policy",
+        oracle: oracleInfo,
+      };
+    }
     const startFt = allFuncTypes[mod.start];
     if (startFt === undefined) {
       return {
@@ -7177,7 +7280,7 @@ export function verifyWasmModuleLeaf(
     const grantEntryAbi =
       fnEntryPrecondition !== null
         ? fnEntryPrecondition.kind === "ptr_len"
-        : isThreads
+        : isThreads || isStrictKernel
           ? assumeLeafAbi &&
             !internallyCalled.has(fnIdx) &&
             !tableReferencedFuncs.has(fnIdx) &&
