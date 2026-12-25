@@ -32,7 +32,12 @@ import {
 } from "./decode.ts";
 import { WASM_ORACLE_NAME } from "./oracle.ts";
 import { decodeU32Leb } from "./slot.ts";
-import { WASM32_LEAF_PROFILE, validateWasmImportForProfile, validateWasmMemoryLimits } from "./targets.ts";
+import {
+  WASM32_LEAF_PROFILE,
+  resolveEffectiveAllowMemoryGrow,
+  validateWasmImportForProfile,
+  validateWasmMemoryLimits,
+} from "./targets.ts";
 import { WASI_PREVIEW1_MODULE, findWasiImport, type WasiAllowedFunction } from "./wasi.ts";
 import {
   WASM_END_BYTE,
@@ -81,6 +86,8 @@ export type WasmCalleeSpec = {
   isImport?: boolean;
   /** Allowlisted WASI preview1 function name when this callee is a `wasi_snapshot_preview1` import. */
   wasiImport?: WasiAllowedFunction;
+  /** Statically proved worst-case cumulative `memory.grow` pages across this callee and its callees. */
+  maxGrowPages?: number;
 };
 
 export type WasmCallContext = {
@@ -143,6 +150,8 @@ export type WasmLeafVerifyOptions = {
   callContext?: WasmCallContext | null;
   tables?: readonly WasmTableBound[];
   declaredFuncs?: readonly number[];
+  /** Opt in to statically bounded `memory.grow` on non-leaf, non-shared module profiles (refused on leaf & shared profiles). */
+  allowBoundedMemoryGrow?: boolean;
   /** Skip the second oracle decoder cross-check (defaults to false). */
   skipOracle?: boolean;
 };
@@ -160,6 +169,8 @@ export type WasmLeafFacts = {
   usesSimd: boolean;
   writesMemory: boolean;
   memoryBytes: number;
+  /** Statically proved upper bound on cumulative `memory.grow` pages performed by this function/module. */
+  maxGrowPages?: number;
 };
 
 export type WasmWaivedSite = {
@@ -2994,10 +3005,11 @@ function verifyFunctionBody(
   ptrAlign: AlignMod = 1,
   workerOnly: boolean = false,
   entryPrecondition: WasmEntryAbiPrecondition | null = null,
+  allowBoundedMemoryGrow: boolean = false,
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
   const allowSimd = profile.simd;
   const allowThreads = profile.threads === true;
-  const allowMemoryGrow = profile.memory.allowMemoryGrow;
+  const allowMemoryGrow = resolveEffectiveAllowMemoryGrow(profile, allowBoundedMemoryGrow);
   const isMemory64 = profile.memory.addressType === "i64";
   const memAddrType = isMemory64 ? VAL_I64 : VAL_I32;
   const memAddrWidth: 32 | 64 = isMemory64 ? 64 : 32;
@@ -4102,6 +4114,58 @@ const MAX_LOOP_BACK_EDGES = 256;
             break;
           }
         }
+        const calleeGrow = callee.maxGrowPages ?? 0;
+        if (calleeGrow > 0) {
+          writesMemory = true;
+          if (pass === 1) {
+            const mem0 = memories[0];
+            if (!allowMemoryGrow || mem0 === undefined || mem0.isShared === true) {
+              fail(
+                "memory-grow-disallowed",
+                `callee ${String(calleeIdx)} grows linear memory, which is disallowed by profile ${profile.id}`,
+                insn,
+                "allowlist",
+              );
+              break;
+            }
+            if (!mem0.hasExplicitMax || mem0.maxPages > profile.memory.maxPages) {
+              fail(
+                "memory-grow-unbounded",
+                `callee ${String(calleeIdx)} grows linear memory without an explicit maximum <= ${String(profile.memory.maxPages)} pages`,
+                insn,
+                "memory-bounds",
+              );
+              break;
+            }
+            let inLoop = false;
+            for (let ci = 0; ci < ctrlStack.length; ci++) {
+              if (ctrlStack[ci]!.opcode === 0x03) {
+                inLoop = true;
+                break;
+              }
+            }
+            if (inLoop) {
+              fail(
+                "memory-grow-unbounded",
+                `calling memory-growing callee ${String(calleeIdx)} inside a loop is disallowed`,
+                insn,
+                "memory-bounds",
+              );
+              break;
+            }
+            const growRoom = mem0.maxPages - Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
+            totalGrownPages += calleeGrow;
+            if (totalGrownPages > growRoom) {
+              fail(
+                "memory-grow-unbounded",
+                `cumulative memory.grow across callees (${String(totalGrownPages)} pages) exceeds remaining capacity (${String(growRoom)} pages)`,
+                insn,
+                "memory-bounds",
+              );
+              break;
+            }
+          }
+        }
         pushValsTop(cResults, insn);
         callCount += 1;
         if (directCalls.indexOf(calleeIdx) < 0) directCalls.push(calleeIdx);
@@ -4139,6 +4203,7 @@ const MAX_LOOP_BACK_EDGES = 256;
         // an already-verified callee in `calleeMap`, acyclic, and side-effect compatible!
         const wantSigId = moduleTypeSigIds !== null ? moduleTypeSigIds[typeIdx] : undefined;
         let matchedTargets = 0;
+        let maxIndirectGrow = 0;
         const isConstSlot = idxVal.kind === "int" && idxVal.lo === idxVal.hi;
         if (isConstSlot) {
           const s = idxVal.lo;
@@ -4238,6 +4303,8 @@ const MAX_LOOP_BACK_EDGES = 256;
               break;
             }
           }
+          const cgConst = callee.maxGrowPages ?? 0;
+          if (cgConst > maxIndirectGrow) maxIndirectGrow = cgConst;
           matchedTargets = 1;
           if (directCalls.indexOf(targetFn) < 0) directCalls.push(targetFn);
         } else {
@@ -4321,6 +4388,8 @@ const MAX_LOOP_BACK_EDGES = 256;
                   break;
                 }
               }
+              const cgDyn = callee.maxGrowPages ?? 0;
+              if (cgDyn > maxIndirectGrow) maxIndirectGrow = cgDyn;
               matchedTargets += 1;
               if (directCalls.indexOf(targetFn) < 0) directCalls.push(targetFn);
             }
@@ -4335,6 +4404,57 @@ const MAX_LOOP_BACK_EDGES = 256;
             "acyclic-calls",
           );
           break;
+        }
+        if (maxIndirectGrow > 0) {
+          writesMemory = true;
+          if (pass === 1) {
+            const mem0 = memories[0];
+            if (!allowMemoryGrow || mem0 === undefined || mem0.isShared === true) {
+              fail(
+                "memory-grow-disallowed",
+                `call_indirect target grows linear memory, which is disallowed by profile ${profile.id}`,
+                insn,
+                "allowlist",
+              );
+              break;
+            }
+            if (!mem0.hasExplicitMax || mem0.maxPages > profile.memory.maxPages) {
+              fail(
+                "memory-grow-unbounded",
+                `call_indirect target grows linear memory without an explicit maximum <= ${String(profile.memory.maxPages)} pages`,
+                insn,
+                "memory-bounds",
+              );
+              break;
+            }
+            let inLoop = false;
+            for (let ci = 0; ci < ctrlStack.length; ci++) {
+              if (ctrlStack[ci]!.opcode === 0x03) {
+                inLoop = true;
+                break;
+              }
+            }
+            if (inLoop) {
+              fail(
+                "memory-grow-unbounded",
+                "call_indirect to a memory-growing callee inside a loop is disallowed",
+                insn,
+                "memory-bounds",
+              );
+              break;
+            }
+            const growRoom = mem0.maxPages - Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
+            totalGrownPages += maxIndirectGrow;
+            if (totalGrownPages > growRoom) {
+              fail(
+                "memory-grow-unbounded",
+                `cumulative memory.grow across indirect callees (${String(totalGrownPages)} pages) exceeds remaining capacity (${String(growRoom)} pages)`,
+                insn,
+                "memory-bounds",
+              );
+              break;
+            }
+          }
         }
         pushValsTop(cResults, insn);
         callCount += 1;
@@ -4570,19 +4690,21 @@ const MAX_LOOP_BACK_EDGES = 256;
           push(memAddrType, isMemory64 ? makeConst64(minPages) : makeConst(minPages), insn);
         }
       } else if (op === 0x40) {
-        if (!allowMemoryGrow) {
+        const memIdx = insn.imm.kind === "u32" ? insn.imm.value : 0;
+        const mem = memories[memIdx];
+        if (!allowMemoryGrow || (mem !== undefined && mem.isShared === true)) {
           fail("memory-grow-disallowed", `profile ${profile.id} forbids memory.grow`, insn, "allowlist");
           break;
         }
-        const mem0 = memories[0];
-        if (mem0 === undefined) {
-          fail("wasm-unknown-memory", "memory index 0 is not declared", insn, "memory-bounds");
+        if (mem === undefined) {
+          fail("wasm-unknown-memory", `memory index ${String(memIdx)} is not declared`, insn, "memory-bounds");
           break;
         }
+        writesMemory = true;
         const deltaVal = popExpect(memAddrType, insn);
         if (failure !== null) break;
         if (pass === 1) {
-          if (!mem0.hasExplicitMax || mem0.maxPages > profile.memory.maxPages) {
+          if (!mem.hasExplicitMax || mem.maxPages > profile.memory.maxPages) {
             fail(
               "memory-grow-unbounded",
               `memory.grow requires an explicit maximum <= ${String(profile.memory.maxPages)} pages`,
@@ -4607,8 +4729,8 @@ const MAX_LOOP_BACK_EDGES = 256;
             );
             break;
           }
-          const minPages = Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
-          const growRoom = mem0.maxPages - minPages;
+          const minPages = Math.floor(mem.minBytes / WASM_PAGE_BYTES);
+          const growRoom = mem.maxPages - minPages;
           if ((deltaVal.kind !== "int" && deltaVal.kind !== "len") || deltaVal.hi < 0 || deltaVal.hi > growRoom) {
             fail(
               "memory-grow-unbounded",
@@ -4629,6 +4751,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             break;
           }
         }
+        // Width-exact result: i32 (-1 = 0xffffffff) for memory32, i64 (-1 = 0xffffffffffffffff) for memory64.
         if (failure === null) push(memAddrType, makeTop(memAddrWidth), insn);
       } else if (op === 0x41) {
         const c = insn.imm.kind === "i32" ? (insn.imm.value >>> 0) : 0;
@@ -5571,6 +5694,7 @@ const MAX_LOOP_BACK_EDGES = 256;
         usesSimd,
         writesMemory,
         memoryBytes: memories.length > 0 ? memories[0]!.minBytes : 0,
+        maxGrowPages: totalGrownPages,
       };
     }
   }
@@ -5729,7 +5853,8 @@ export function verifyWasmLeaf(
       oracle: oracleInfo,
     };
   }
-  const hasExplicitMax = options.memoryMaxPages !== undefined ? true : !profile.memory.allowMemoryGrow;
+  const effectiveAllowMemoryGrow = resolveEffectiveAllowMemoryGrow(profile, options.allowBoundedMemoryGrow);
+  const hasExplicitMax = options.memoryMaxPages !== undefined ? true : !effectiveAllowMemoryGrow;
   const maxPages = options.memoryMaxPages ?? profile.memory.maxPages;
   const leafTables = options.tables ?? [];
   const leafDeclared = new Set<number>();
@@ -5769,6 +5894,12 @@ export function verifyWasmLeaf(
     leafTables,
     leafTotalFuncs,
     leafDeclared,
+    null,
+    null,
+    1,
+    false,
+    null,
+    options.allowBoundedMemoryGrow === true,
   );
   if (verified.ok === false) {
     return {
@@ -5808,6 +5939,8 @@ export type WasmModuleVerifyOptions = {
   ptrAlign?: 1 | 2 | 4 | 8;
   /** Declares that a `wasm*-browser-threads` module runs exclusively inside a Worker (`[[CanBlock]] = true`). */
   workerOnly?: boolean;
+  /** Opt in to statically bounded `memory.grow` on non-leaf, non-shared module profiles (refused on leaf & shared profiles). */
+  allowBoundedMemoryGrow?: boolean;
 };
 
 export type WasmModuleVerifyCliFlags = {
@@ -5817,6 +5950,7 @@ export type WasmModuleVerifyCliFlags = {
   assumeLeafAbi: boolean;
   ptrAlignArg: string | null;
   workerOnly: boolean;
+  allowBoundedMemoryGrow?: boolean;
 };
 
 export type WasmModuleVerifyOptionsBuildResult =
@@ -5850,6 +5984,7 @@ export function buildWasmModuleVerifyOptions(
       assumeLeafAbi: flags.assumeLeafAbi,
       ptrAlign,
       workerOnly: flags.workerOnly,
+      allowBoundedMemoryGrow: flags.allowBoundedMemoryGrow === true,
     },
   };
 }
@@ -7100,7 +7235,10 @@ export function verifyWasmModuleLeaf(
     usesSimd: false,
     writesMemory: false,
     memoryBytes: memories.length > 0 ? memories[0]!.minBytes : 0,
+    maxGrowPages: 0,
   };
+  let startGrowPages = 0;
+  let maxNonStartGrowPages = 0;
 
   let explicitEntryFuncIndex: number | null = null;
   if (entryAbiPrecondition !== null && entryAbiPrecondition.kind === "ptr_len") {
@@ -7218,6 +7356,7 @@ export function verifyWasmModuleLeaf(
       grantEntryAbi ? ptrAlign : 1,
       workerOnly,
       fnEntryPrecondition,
+      options.allowBoundedMemoryGrow === true,
     );
     if (res.ok === false) {
       return {
@@ -7232,8 +7371,24 @@ export function verifyWasmModuleLeaf(
         waived: waivedSites.length > 0 ? waivedSites : undefined,
       };
     }
-    // Helper verified cleanly: its summary can now be trusted by callers.
-    verifiedCalleeMap.set(fnIdx, calleesByIndex.get(fnIdx)!);
+    // Helper verified cleanly: propagate its proved worst-case growth summary to callers.
+    const fnGrow = res.facts.maxGrowPages ?? 0;
+    const baseSpec = calleesByIndex.get(fnIdx)!;
+    verifiedCalleeMap.set(fnIdx, {
+      index: baseSpec.index,
+      params: baseSpec.params,
+      results: baseSpec.results,
+      calls: baseSpec.calls,
+      pure: baseSpec.pure,
+      isImport: baseSpec.isImport,
+      wasiImport: baseSpec.wasiImport,
+      maxGrowPages: fnGrow,
+    });
+    if (mod.start !== null && fnIdx === mod.start) {
+      startGrowPages = fnGrow;
+    } else if (fnGrow > maxNonStartGrowPages) {
+      maxNonStartGrowPages = fnGrow;
+    }
     combined.bytes += res.facts.bytes;
     combined.instructions += res.facts.instructions;
     if (res.facts.locals > combined.locals) combined.locals = res.facts.locals;
@@ -7246,6 +7401,27 @@ export function verifyWasmModuleLeaf(
     if (res.facts.usesSimd) combined.usesSimd = true;
     if (res.facts.writesMemory) combined.writesMemory = true;
   }
+
+  const totalModuleGrowPages = startGrowPages + maxNonStartGrowPages;
+  if (
+    startGrowPages > 0 &&
+    maxNonStartGrowPages > 0 &&
+    memories.length > 0
+  ) {
+    const mem0 = memories[0]!;
+    const growRoom = mem0.maxPages - Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
+    if (totalModuleGrowPages > growRoom) {
+      return {
+        ...base,
+        leaf: { ...base.leaf, funcIndex: mod.start },
+        code: "memory-grow-unbounded",
+        message: `combined start (${String(startGrowPages)} pages) + entry (${String(maxNonStartGrowPages)} pages) memory.grow exceeds remaining capacity (${String(growRoom)} pages)`,
+        violatedInvariant: "memory-bounds",
+        oracle: oracleInfo,
+      };
+    }
+  }
+  combined.maxGrowPages = totalModuleGrowPages;
 
   return {
     ...base,

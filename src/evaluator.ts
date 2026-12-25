@@ -1851,6 +1851,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   const memPagesArg = flagValue(args, "--memory-pages");
   const assumeLeafAbi = args.includes("--assume-leaf-abi");
   const workerOnly = args.includes("--worker-only");
+  const allowBoundedMemoryGrow = args.includes("--allow-bounded-memory-grow");
   const ptrAlignArg = flagValue(args, "--ptr-align");
 
   let sources = 0;
@@ -1888,6 +1889,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     assumeLeafAbi,
     ptrAlignArg,
     workerOnly,
+    allowBoundedMemoryGrow,
   });
   if (builtModuleOpts.ok === false) return usageError(builtModuleOpts.message);
 
@@ -1978,6 +1980,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     memoryPages,
     memorySubRegions,
     callContext,
+    allowBoundedMemoryGrow,
   });
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   return result.ok ? EXIT_OK : EXIT_REJECTED;
@@ -1991,6 +1994,7 @@ function validateWasmCommand(args: readonly string[]): number {
   const profileArg = flagValue(args, "--profile");
   const requirePadded = args.includes("--require-padded");
   const noSimd = args.includes("--no-simd");
+  const allowBoundedMemoryGrow = args.includes("--allow-bounded-memory-grow");
 
   let sources = 0;
   if (wasmArg !== null) sources += 1;
@@ -2085,6 +2089,7 @@ function validateWasmCommand(args: readonly string[]): number {
     simd,
     requirePadded,
     maxModuleBytes,
+    allowBoundedMemoryGrow,
   });
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   return result.ok ? EXIT_OK : EXIT_REJECTED;
