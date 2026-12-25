@@ -6,15 +6,13 @@
   <a href="https://github.com/vercel-labs/zerolang/blob/main/LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/github/license/vercel-labs/zerolang.svg?style=for-the-badge&amp;labelColor=000000" height="28"></a>
 </p>
 
-**Machine code tools and conventions**
+**The toolchain for agent-written machine code**
 
-In zerolang, plain-language intent is the input and the running program is the output. There is no
-programming language to learn, no compiler, and no build step. Agents write x86-64, AArch64, or
-WebAssembly machine code directly as hex bytes, and `zero` checks those exact bytes before anything
-runs. People own the design going in, judge the running program coming out, and review `intent.md`,
-its diff, tests, and proofs.
+zerolang is a set of tools and conventions for writing machine code, not a programming language.
+You describe what the program does in `intent.md`. An agent writes x86-64, AArch64, or WebAssembly
+bytes directly. `zero` checks those bytes without compiling or assembling them.
 
-Documentation lives at [zerolang.ai](https://zerolang.ai).
+[Documentation](https://zerolang.ai/docs) · [Write a program](https://zerolang.ai/docs/writing-a-program)
 
 ## Install
 
@@ -31,121 +29,47 @@ built-in interpreter on every platform.
 
 To build from source and run the test suites, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Quick start
+## Run a program
 
-1. Install `zero` with the release script above.
-2. Describe what you want in plain English. Your agent records it in `intent.md` and writes the
-   machine code. For example, asking to print the numbers from 1 to 5 on one line with a comma and a
-   space between them corresponds to `examples/seq` (`seq -s ', ' 1 5` prints `1, 2, 3, 4, 5`).
-3. Let `zero` check and run the binary, then compare the result with `intent.md`.
+The rule in [examples/dirname/intent.md](examples/dirname/intent.md) for a path like `a/b/c`
+is to print the directory part, `a/b`. The agent-authored file contains the entire executable,
+including its Linux header.
 
-To run the project workflow directly from the CLI on Linux `x86_64`, start from a static PIE ELF64
-template, inspect the range, replace bytes, verify the project, and check the receipt:
+From a trusted checkout on Linux x86-64, pack the file and run it directly on the host:
 
 ```sh
-zero new demo
-zero observe --project demo --range leaf_main
-zero write --project demo --range leaf_main --leaf-hex "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3"
-zero verify --project demo
-zero test --project demo
-zero receipt --project demo
+out=$(mktemp -d)
+zero pack --file examples/dirname/src/x86_64/dirname.hex --out "$out/dirname" --executable
+"$out/dirname" a/b/c
 ```
 
-For Linux AArch64 (`linux-aarch64`), pass `--target linux-aarch64` or start from the
-`elf64-pie-arm64` template. Leaves and static AArch64 ELF64 images verify, run, trace, and fuzz on
-any host through the built-in AArch64 emulator:
-
-```sh
-zero verify-leaf --target linux-aarch64 --hex "e0 03 01 aa c0 03 5f d6"
-zero run-leaf --target linux-aarch64 --code-hex "e00301aac0035fd6" --stdin-hex "616263"
-zero new demo-arm64 --template elf64-pie-arm64
-zero verify --project demo-arm64
-zero run-elf --elf demo-arm64/app --project demo-arm64 --stdin-hex "616263"
-zero fuzz --project demo-arm64 --iterations 20 --seed 1
+```text
+a/b
 ```
 
-For WebAssembly (`wasm32-*` and `wasm64-*`), author a `.wasm` module as hex, pack it with
-`zero pack`, check it with `zero validate-wasm` and `zero verify-wasm-leaf`, and run, fuzz, or
-profile it on the built-in interpreter with `zero trace`, `zero fuzz --wasm`, and
-`zero profile --wasm`. Project commands (`new`, `create`, `edit`, `write`, `test`) do not take a
-`wasm32-*` or `wasm64-*` target yet. See [WebAssembly modules](https://zerolang.ai/docs/wasm).
+`pack` copies 586 bytes. It does not verify or sandbox the program. For a project that checks each
+revision and runs tests before accepting it, follow [Write a program](https://zerolang.ai/docs/writing-a-program).
 
-## How it works
+## Review a change
 
-In a zerolang project, plain-language files (`intent.md`, optional schemas, `tests/public.json`, and
-optional `spec.json`) are the input, and the binary image (`app`) is the output. People are
-responsible for taste on both ends: deciding what belongs in `intent.md` going in and judging the
-running program coming out. Coding agents author x86-64, AArch64, or WebAssembly machine code
-directly as hex bytes, and `zero` checks the binary with two independent in-process decoders and a
-fail-closed static verifier before anything runs.
-
-- **`intent.md` describes what the program is, never a plan.** Plans live in separate documents. Any
-  pull request that changes behavior updates `intent.md` in the same commit so the intent matches
-  the binary at every revision.
-- **`zero` never parses `intent.md`.** Developers review `intent.md` even when an agent drafts it,
-  check how the implementation and proofs compare to it, and record edge-case rulings in `intent.md`
-  and `tests/public.json`.
-- **No generated code.** No tool in this repository compiles, assembles, synthesizes, relocates, or
-  rewrites instructions. The [artifact contract](docs/artifact-contract.md) and
-  [WebAssembly contract](docs/wasm-contract.md) specify how `zero` checks an image before accepting
-  a revision.
-- **Standalone outputs.** `examples/yes` is a 352-byte static PIE `W^X` Linux executable.
-  `examples/seq` is a 970-byte static PIE `W^X` Linux executable. `examples/ocean-wasm` is a
-  5,970-byte WebAssembly SIMD ocean simulation paired with a WebGPU draw pass (14 functions and 23
-  loops checked) whose `intent.md` specifies a 10-second loop with no visible jump.
-  `examples/pingpong` is a 6,349-byte HTTP/1.1 server with 26 syscall sites checked against 15
-  allowed Linux syscalls and 6 pure leaves (243 bytes, 40 verification conditions) proved with
-  experimental `zero --experimental=prove`.
-
-## Reviewing changes
-
-Review starts with what changed in `intent.md`, not the machine code. Ask your agent how the code
-and proofs match the diff, then bring in a second agent to look for risks and untested paths.
+For example, a request to change how a path without a slash works would change the intent like this:
 
 ```diff
-@@ -26,3 +26,4 @@
- ## Timeout semantics
-
--A connection expires after 3 seconds without data.
-+A connection expires 3 seconds after it opens.
-+Incoming data never resets the deadline.
+--- a/intent.md
++++ b/intent.md
+@@ -1,2 +1,2 @@
+ Print the directory part of the path.
+-For a path without a slash, print a period.
++For a path without a slash, print an empty line.
 ```
 
-Under this rule in `examples/pingpong`, a slow client opens a connection at 0 s, sends 1 byte at
-1 s, and sends 1 byte at 2 s. Neither byte resets the 3-second deadline, so the server closes the
-connection at 3 s.
+Run `"$out/dirname" notes` before and after the proposed change. The checked-in program prints
+`.`. The proposed test should fail on that version and pass only when the output is a single newline.
+Check that `a/b/c` still prints `a/b`.
 
-- **How does the code match the intent?** Your agent explains that the server sets the 3,000 ms
-  deadline when the connection opens, and the proof on the 14-byte `check_timeout` routine shows
-  that it never flags an active connection early.
-- **What could still go wrong?** A second agent checks the boundary of the proof. The proof does not
-  cover the server's main `epoll` loop, so tests send a byte every second and verify when the server
-  closes the connection.
-
-Run `zero --experimental=prove spec-fmt --spec <path>` to print a routine's formal `spec.json` in
-infix notation next to `intent.md`.
-
-## Proofs
-
-A test checks an example. A proof shows that a rule holds for every input a routine allows.
-
-In UTF-8, the "é" in "café" takes two bytes. Cutting the text between those two bytes breaks the
-letter. For a cut inside text, a boundary routine inspects the next byte. A proof covers all 256
-possible byte values at once: it shows the machine code rejects the cut for all 64 continuation
-bytes (high bits `10`) and allows it for the other 192.
-
-In `examples/pingpong`, the proof on `check_timeout` checks all 64-bit `now_ms` and `deadline_ms`
-values rather than sample timestamps, confirming unchanged memory outside the stack frame and exact
-expiry behavior.
-
-Proofs are experimental and opt in behind `--experimental=prove` (or `ZERO_EXPERIMENTAL=prove`).
-`zero --experimental=prove` provides `spec-check`, `spec-fmt`, `spec-eval`, and SMT-LIB2 `prove`
-for `linux-x86_64`, `linux-aarch64`, ELF64 symbols (`--elf` and `--symbol`), `wasm32`, `wasm64`, and
-WebAssembly Threads (`single-thread-atomics` by default, or opt-in `interference-havoc` for
-shared-memory trap safety), along with constant-time and secret-erasure checks. Proofs check only
-what their spec states: the UTF-8 boundary proof checks where a character can start, not whether the
-whole string is valid UTF-8. See [Proving routines](https://zerolang.ai/docs/prove) and
-`docs/experimental/prove.md`.
+`zero` never reads the prose as a specification. Review the test changes against the intent diff.
+An optional [proof](https://zerolang.ai/docs/prove) checks a routine against a formal spec, so
+compare that spec with the same diff before relying on the verdict.
 
 ## Static verification
 

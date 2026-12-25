@@ -1,0 +1,11 @@
+0000: 31 c0          ; xor eax, eax
+0002: 48 85 f6       ; test rsi, rsi
+0005: 74 13          ; jz 001a (done)
+0007: 31 d2          ; xor edx, edx
+0009: 0f b6 0c 17    ; movzx ecx, byte [rdi+rdx]
+000d: 39 c1          ; cmp ecx, eax
+000f: 0f 47 c1       ; cmova eax, ecx
+0012: 48 ff c2       ; inc rdx
+0015: 48 39 f2       ; cmp rdx, rsi
+0018: 72 ef          ; jb 0009 (loop)
+001a: c3             ; ret

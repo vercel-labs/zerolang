@@ -23,12 +23,12 @@ Five `wasm32` targets (six profiles) and four `wasm64` targets (five profiles) a
 | `wasm32-wasi` | `zerolang-wasm32-wasi-v1` | 8192 | yes (`0xfd`) | no | `wasi_snapshot_preview1` (18-function allowlist) | 256 pages (16 MiB), explicit `max` | read-only `/fixture` at fd 3 |
 | `wasm32-browser` | `zerolang-wasm32-browser-v1` | 8192 | yes (`0xfd`) | no | none (all WASI imports refused) | 256 pages (16 MiB), explicit `max`, no `memory.grow` | none |
 | `wasm32-core-threads` | `zerolang-wasm32-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x03`) | 16 pages (1 MiB), explicit `max`, shared or unshared, no `memory.grow` | none |
-| `wasm32-browser-threads` | `zerolang-wasm32-browser-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x03`); all WASI refused | 256 pages (16 MiB), explicit `max`, shared (`0x03`) required, no `memory.grow` | none |
+| `wasm32-browser-threads` | `zerolang-wasm32-browser-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x03`), all WASI refused | 256 pages (16 MiB), explicit `max`, shared (`0x03`) required, no `memory.grow` | none |
 | `wasm64-core` | `zerolang-wasm64-leaf-v1` | 256 | no | no | none | 1 page (64 KiB), `memory64` explicit `max`, no `memory.grow` | none |
 | `wasm64-core` | `zerolang-wasm64-simd-v1` | 8192 | yes (`0xfd`) | no | none | 16 pages (1 MiB), `memory64` explicit `max`, no `memory.grow` | none |
 | `wasm64-browser` | `zerolang-wasm64-browser-v1` | 8192 | yes (`0xfd`) | no | none (all WASI imports refused) | 65,536 pages (4 GiB), `memory64` explicit `max`, no `memory.grow` | none |
 | `wasm64-core-threads` | `zerolang-wasm64-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x07`) | 16 pages (1 MiB), `memory64` explicit `max`, shared or unshared, no `memory.grow` | none |
-| `wasm64-browser-threads` | `zerolang-wasm64-browser-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x07`); all WASI refused | 65,536 pages (4 GiB), `memory64` explicit `max`, shared (`0x07`) required, no `memory.grow` | none |
+| `wasm64-browser-threads` | `zerolang-wasm64-browser-threads-v1` | 8192 | yes (`0xfd`) | yes (`0xfe`) | optional shared `env.memory` (`0x07`), all WASI refused | 65,536 pages (4 GiB), `memory64` explicit `max`, shared (`0x07`) required, no `memory.grow` | none |
 
 ### `wasm32-core`
 
@@ -153,7 +153,7 @@ This build implements:
   facts (including `usesSharedMemory` and `usesAtomics`) and the first refusal, including
   `--require-padded` and a target or profile (Memory64 and Threads each require an explicit target
   or profile). `zero coverage` currently refuses threads targets fail-closed
-  (`cov-target-unsupported`); raw standalone `verify-wasm-leaf` (`--hex` / `--file` without a
+  (`cov-target-unsupported`). Raw standalone `verify-wasm-leaf` (`--hex` / `--file` without a
   module header and `hex-index --scope verify-wasm-leaf`) also refuses threads profiles because
   raw bodies carry no memory/sharedness/import context.
 - The static verifier for `wasm32-*`, `wasm64-*`, and module-only WebAssembly Threads
@@ -164,7 +164,7 @@ This build implements:
   alignment (`1 | 2 | 4 | 8`) + dominating alignment guards, unshared/browser/timeout `wait`
   refusals (`--worker-only`), unconditional imported-shared active-data and non-atomic `start`
   refusals, and entry-only leaf ABI preconditions (defaulting to `grantEntryAbi = false` under
-  threads unless `--assume-leaf-abi` and optional `--ptr-align 1|2|4|8` are passed; threads
+  threads unless `--assume-leaf-abi` and optional `--ptr-align 1|2|4|8` are passed. Threads
   results report `assumptions` and `race_freedom: "not-checked"`). Hand-authored padded-slot
   templates ship for `wasm32-core`, `wasm32-core-simd`, `wasm32-wasi`, `wasm32-browser`,
   `wasm64-core`, `wasm64-core-simd`, `wasm64-browser`, `wasm32-core-threads`,

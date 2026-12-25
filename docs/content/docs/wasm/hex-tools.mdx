@@ -20,10 +20,10 @@ commands work on that source instead of on the packed module.
 (`--target wasm32-threads`, `--target wasm64-threads`, `--target wasm32-core-threads`,
 `--target wasm32-browser-threads`, `--target wasm64-core-threads`, `--target wasm64-browser-threads`)
 and the same commands check the source as WebAssembly instructions (`wasm64-*` decodes 64-bit
-Memory64 limits and `memarg` offsets; `wasm*-threads` additionally decodes `0x03`/`0x07` shared
+Memory64 limits and `memarg` offsets). `wasm*-threads` additionally decodes `0x03`/`0x07` shared
 limits and all 67 `0xfe` atomic opcodes, checking exact natural alignment with
 `wasm-atomic-alignment-mismatch` and non-minimal `0xfe` LEB128 advisories, while legacy targets
-refuse them):
+refuse them. Run these checks from `docs/fixtures/wasm` in a checkout:
 
 ```sh
 zero fmt --target wasm32-core --file add.hex --check

@@ -1,8 +1,19 @@
 # Contributing to zerolang
 
-## Build from source
+## Change a program
 
-Requirements: Node.js, `pnpm`, `clang`, and `lld` (Debian/Ubuntu: `apt-get install clang lld`).
+Start with `intent.md`. Describe the behavior and edge cases in the present tense. Ask the agent
+to write the machine code directly or use a verified catalog routine unchanged. Do not generate
+instructions with a compiler, assembler, macro, or script.
+
+Get approval for the `intent.md` diff in a separate commit before changing tests or bytes.
+Include the test diff and the results in the pull request for a behavior change. If a routine has a proof, include the spec diff and the new verdict.
+
+## Build the tools
+
+These commands build `zero` and its Linux helper, not the programs they check.
+
+Requirements: Node.js 24, `pnpm`, `clang`, and `lld` (Debian/Ubuntu: `apt-get install clang lld`).
 
 ```sh
 git clone https://github.com/vercel-labs/zerolang

@@ -8,16 +8,17 @@ related:
   - /docs/cli
 ---
 
-Hex is the default human and agent view of a zerolang program. It is instruction-framed: one
+The byte view shows the machine code an agent writes. It shows one
 instruction per line, prefixed with its hex byte offset, with optional read-only annotations after
 `;` or `#`.
 
-```text title="10-byte leaf returning the first input byte or 0"
-0000: 31 c0          ; xor eax, eax
-0002: 48 85 f6       ; test rsi, rsi
-0005: 74 02          ; jz 0009
-0007: 8a 07          ; mov al, byte [rdi]
-0009: c3             ; ret
+For a routine that always returns zero, the first instruction clears the return register and
+the second returns. The second line starts at offset two because the first instruction uses
+two bytes.
+
+```text title="Return zero"
+0000: 31 c0 ; xor eax, eax
+0002: c3    ; ret
 ```
 
 ## Strict parse rule
@@ -123,9 +124,7 @@ Because `ByteSourceMap` does not decode instructions, the annotation is always l
 maps each one back to the line of the hex source it landed on. It reads the bytes through
 `ByteSourceMap` and never decodes them, and it writes no file.
 
-```sh
-$ zero profile --file loop.hex --perf-input samples.txt --load-va 0x555555554000
-```
+See [the profile command](/docs/cli/host-execution#zero-profile) for a recording and its mapped output.
 
 The recording is `perf script` output, read by `parsePerfScript` (`src/profile/perf-script.ts`).
 `perf` prints its fields in a fixed order whatever order `-F` names them in, so the period comes

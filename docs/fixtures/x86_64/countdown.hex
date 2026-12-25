@@ -1,0 +1,4 @@
+0000: b9 08 00 00 00 ; mov ecx, 8
+0005: 48 ff c9       ; loop: dec rcx
+0008: 75 fb          ; jnz 0005
+000a: c3             ; ret

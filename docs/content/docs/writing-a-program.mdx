@@ -1,7 +1,7 @@
 ---
 title: Write a program
-description: Start from a verified skeleton, author the range in hex, and publish a revision
-summary: Start from a verified skeleton, author the range in hex, check the bytes, and publish a revision.
+description: Write a line-feed counter, check two cases, and review the behavior change
+summary: Write a line-feed counter, check two cases, and review the behavior change
 related:
   - /docs/getting-started
   - /docs/program-format
@@ -9,100 +9,82 @@ related:
   - /docs/catalog
 ---
 
-A program is one range of authored bytes in a fixed slot of the `app` image. Everything you write
-lives in the range named `leaf_main`.
+## Describe the program
 
-## The loop
+Save this file as `intent.md` in a new working directory:
+
+```text title="intent.md"
+Read up to 4096 bytes from standard input.
+Count line feeds. A final fragment without a line feed does not count.
+Print the count in decimal followed by a newline. Empty input prints 0.
+```
+
+Ask the agent to write `count.hex` directly for the AArch64 `leaf_main` range. The starter
+handles input and printing. The routine receives the input address in `x0` and the byte count
+in `x1`. It returns the count in `x0`. See the [leaf ABI](/docs/program-format) for register rules.
+
+To follow along without an agent, save the [authored routine](https://github.com/vercel-labs/zerolang/blob/main/test/fixtures/arm64/count-newlines.hex)
+as `count.hex`. No compiler or assembler runs.
+
+## Choose the cases
+
+Save the following as `cases.json`. The second input is `a`, a line feed, then `b`.
+The final `b` makes the difference between counting lines of text and counting line feeds.
+
+```json title="cases.json"
+{"cases":[
+  {"name":"empty","stdin_hex":"","stdout":"0\n","exit":0},
+  {"name":"partial","stdin_hex":"610a62","stdout":"1\n","exit":0}
+]}
+```
+
+## Write the revision
 
 ```sh
-zero new count-lines
-zero write --project count-lines --range leaf_main \
-  --leaf-file leaf.hex --intent-file intent.md --tests-file tests.json
-zero test --project count-lines
+zero new counter --template elf64-pie-arm64
+zero write --project counter --range leaf_main --leaf-file count.hex \
+  --intent-file intent.md --tests-file cases.json
+zero test --project counter --compact
 ```
 
-`zero new` writes a project whose starter leaf returns the input length, so it verifies before you
-change anything. Its report names the template, the range offset and capacity, the starter bytes,
-and the `write` command to run next.
-
-`zero write` verifies the new bytes, runs every case, and publishes one revision that holds the
-bytes, the intent, and the cases together. Its report lists each case result. Nothing is published
-when a byte is refused or a case fails.
-
-The range stays at file offset 4352 (`0x1100`, right after the pinned startup envelope at `0x1000`)
-with a capacity of 128 bytes. Pass `--template elf64-pie-arm64` to `zero new` for a Linux AArch64
-project, or `--template elf64-pie-cet` for a CET-hardened x86-64 project. The bytes may be shorter
-or longer than the starter's, up to the capacity.
-
-The first write also replaces the skeleton's intent and cases, because they describe the starter.
-After that revision the criteria are frozen: a later change is `zero edit`, which replaces a span of
-equal length and keeps both. `zero rollback --project count-lines --to <digest>` points the project
-at an earlier revision and restores the criteria stored with it.
-
-## The leaf ABI
-
-| Register (x86-64) | Register (AArch64) | On entry | On return |
-| --- | --- | --- | --- |
-| `rdi` | `x0` | input pointer, read-only | unchanged on x86-64 |
-| `rsi` | `x1` | input length, 0 to 4096 | unchanged |
-| `rax` | `x0` | undefined | the integer the program returns |
-
-Read only `buf[0 .. len-1]`, through a register that still holds the input pointer. Return with
-`ret` on every path. The leaf is at most 128 bytes, and the verifier proves the subset, the control
-flow, the bounds, and the loops before anything runs.
-
-This leaf sums the input bytes and passes the verifier:
-
-```text title="leaf_sum.hex"
-0000: 31 c0            ; xor eax, eax
-0002: 48 85 f6         ; test rsi, rsi
-0005: 74 11            ; jz 0018
-0007: 31 d2            ; xor edx, edx
-0009: 0f b6 0c 17      ; movzx ecx, byte [rdi+rdx]
-000d: 48 01 c8         ; add rax, rcx
-0010: 48 ff c2         ; inc rdx
-0013: 48 39 f2         ; cmp rdx, rsi
-0016: 72 f1            ; jb 0009
-0018: c3               ; ret
+```json title="zero test"
+{"ok":true,"code":"verified","range":"leaf_main","executed":true,"cases":2,"passed":2}
 ```
 
-Each line is one instruction: its offset in the range, its bytes, and an optional comment after
-`;`. The verifier parses only the bytes.
+`zero write` checks the 40 bytes against the range's 128-byte capacity and runs both cases before
+accepting the revision. A failed case leaves the previous revision active. Inspect the accepted
+revision with `zero receipt --project counter`.
 
-## Check bytes before you publish
+## Review a change
+
+Suppose a final fragment should now count. Save the original intent as `before.md`, edit the
+second line of `intent.md`, and run `diff -u before.md intent.md`. The timestamps are omitted here.
+
+```diff
+--- before.md
++++ intent.md
+@@ -1,3 +1,3 @@
+ Read up to 4096 bytes from standard input.
+-Count line feeds. A final fragment without a line feed does not count.
++Count line feeds. Also count a nonempty final fragment without a line feed.
+ Print the count in decimal followed by a newline. Empty input prints 0.
+```
+
+Change `partial` to expect `2\n`. Keep `empty` unchanged. The first authored revision freezes
+its intent and tests. Keep `counter` for comparison and try the new criteria in a fresh project:
 
 ```sh
-zero verify-leaf --file leaf_sum.hex
-zero run-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --stdin-hex 616263
+zero new lines --template elf64-pie-arm64
+zero write --project lines --range leaf_main --leaf-file count.hex \
+  --intent-file intent.md --tests-file cases.json
 ```
 
-`verify-leaf` decodes the file twice and proves the subset, the control flow, the bounds, and the
-loops. `run-leaf` verifies the same bytes and runs them in the isolated guest. For the input `abc`,
-the report holds `"resultDec": "294"`. For Linux AArch64, pass `--target linux-aarch64` to both
-commands.
-
-## Start from a catalog routine
-
-`catalog/core/` holds routines with the contract each was verified against: `contract.json` names
-the ABI, the memory regions, the side-effect class, and the termination bound, and `manifest.json`
-seals every file in the bundle by digest. A bundle validates on its own:
-
-```sh
-zero catalog validate --dir catalog/core/find_byte@0.0.0
+```json title="Old routine with the new cases"
+{"ok":false,"code":"case-failed","message":"partial: expected 2, got returned 1"}
 ```
 
-`find_byte` returns the index of the first byte equal to one constant, which its convention card
-names in `rdx`. The loop guard is the length, the read stays inside the buffer, and every offset in
-the routine stays where it is when the constant changes.
+Ask the agent to update `count.hex`. Repeat the write in `lines` and run `zero test --project lines`.
+Check an input ending in a line feed too. It should not gain an extra line.
 
-```text title="find_byte.hex"
-0000: 31 c0             ; xor eax, eax
-0002: 48 85 f6          ; test rsi, rsi
-0005: 74 0d             ; jz 0x14
-0007: 38 14 07          ; cmp byte [rdi + rax], dl
-000a: 74 08             ; je 0x14
-000c: 48 ff c0          ; inc rax
-000f: 48 39 f0          ; cmp rax, rsi
-0012: 72 f3             ; jb 0x07
-0014: c3                ; ret
-```
+See [project commands](/docs/cli/project-commands) for receipts and rollback, or
+[the catalog](/docs/catalog) to reuse a routine unchanged.

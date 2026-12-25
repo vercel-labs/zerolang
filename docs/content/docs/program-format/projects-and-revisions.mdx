@@ -43,7 +43,7 @@ program/
 `zerolang-receipt-v1`. `project.json` records each fixed range (`range_id`, `file_offset`,
 `capacity`, `used_length`, `allowed_edges`), the bundle each placed range pins
 (`catalog_ranges`), and the target and `abi` the verifier applies. A native ELF target may also
-declare `allowed_syscalls`, a list of up to 128 unique canonical Linux syscall names; a
+declare `allowed_syscalls`, a list of up to 128 unique canonical Linux syscall names. A
 `wasm32-*` or `wasm64-*` target that names that list is refused as `project-invalid`, as is an unknown or
 duplicate name. A `wasm32` or `wasm64` project may declare `memory_subregions`. `zero write`,
 `zero rollback`, and `zero catalog place` keep these fields, and `zero project-abi` rewrites
