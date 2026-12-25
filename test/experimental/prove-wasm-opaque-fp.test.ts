@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 import { runCli } from "../harness.ts";
+
+const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 function u32Leb(v: number): number[] {
   const out: number[] = [];
@@ -57,33 +60,32 @@ function runProve(args: readonly string[]): { status: number; json: Record<strin
   return { status: res.status, json: JSON.parse(raw) as Record<string, unknown> };
 }
 
-test("opaque-bv proves trap-freedom and frame_outside on mixed f32/f32x4 SIMD kernel, while default refuses", () => {
-  // kernel(src: i32, dst: i32, len: i32) -> i32
-  // Transforms 16 bytes via f32x4 SIMD + 4 bytes via scalar f32.load/f32.add/f32.store
-  // strictly inside [dst, dst + 20) when src <= 65516, dst <= 65516, len >= 20.
+test("opaque-bv rejects non-Wasm targets with exit 2", () => {
+  const nativeRes = runProve(["--target", "linux-x86_64", "--fp-model", "opaque-bv"]);
+  assert.equal(nativeRes.status, 2);
+});
+
+test("opaque-bv proves trap-freedom and frame_outside on mixed f32/f32x4 SIMD kernel, while default refuses", { skip: !HAS_Z3 }, () => {
   const body = [
     0x02, 0x01, 0x7d, 0x01, 0x7b, // locals: l3: f32, l4: v128
-    // if len < 20 || src > 65516 || dst > 65516 return 1
     0x20, 0x02, 0x41, 0x14, 0x49, 0x04, 0x40, 0x41, 0x01, 0x0f, 0x0b,
     0x20, 0x00, 0x41, 0xec, 0xff, 0x03, 0x4b, 0x04, 0x40, 0x41, 0x01, 0x0f, 0x0b,
     0x20, 0x01, 0x41, 0xec, 0xff, 0x03, 0x4b, 0x04, 0x40, 0x41, 0x01, 0x0f, 0x0b,
-    // SIMD f32x4 load -> mul -> floor -> trunc_sat -> convert -> store at dst+0 (16 bytes)
-    0x20, 0x01, // dst
-    0x20, 0x00, 0xfd, 0x00, 0x00, 0x00, // v128.load(src)
-    0x43, 0x00, 0x00, 0x80, 0x3f, 0xfd, 0x13, // f32x4.splat(1.0)
+    0x20, 0x01,
+    0x20, 0x00, 0xfd, 0x00, 0x00, 0x00,
+    0x43, 0x00, 0x00, 0x80, 0x3f, 0xfd, 0x13,
     0xfd, 0xe6, 0x01, // f32x4.mul
     0xfd, 0x68, // f32x4.floor
     0xfd, 0xf8, 0x01, // i32x4.trunc_sat_f32x4_s
     0xfd, 0xfa, 0x01, // f32x4.convert_i32x4_s
-    0x22, 0x04, // local.tee l4
-    0xfd, 0x0b, 0x00, 0x00, // v128.store(dst+0)
-    // Scalar f32 load at src+16, f32.add, f32.store at dst+16 (4 bytes -> total 20 bytes)
-    0x20, 0x00, 0x2a, 0x02, 0x10, // f32.load(src+16)
-    0x20, 0x04, 0xfd, 0x1f, 0x00, // f32x4.extract_lane 0
+    0x22, 0x04,
+    0xfd, 0x0b, 0x00, 0x00,
+    0x20, 0x00, 0x2a, 0x02, 0x10,
+    0x20, 0x04, 0xfd, 0x1f, 0x00,
     0x92, // f32.add
-    0x21, 0x03, // local.set l3
-    0x20, 0x01, 0x20, 0x03, 0x38, 0x02, 0x10, // f32.store(dst+16, l3)
-    0x41, 0x00, 0x0f, // return 0
+    0x21, 0x03,
+    0x20, 0x01, 0x20, 0x03, 0x38, 0x02, 0x10,
+    0x41, 0x00, 0x0f,
   ];
   const wasm = buildWasmMod([0x7f, 0x7f, 0x7f], [0x7f], body, 1);
 
@@ -121,13 +123,11 @@ test("opaque-bv proves trap-freedom and frame_outside on mixed f32/f32x4 SIMD ke
     writeFileSync(wasmPath, wasm);
     writeFileSync(specPath, JSON.stringify(spec, null, 2));
 
-    // Default (--fp-model refuse) MUST fail closed with UNMODELED.
     const defRes = runProve(["--target", "wasm32", "--wasm", wasmPath, "--func", "kernel", "--spec", specPath, "--solver", "z3"]);
     assert.equal(defRes.status, 1, JSON.stringify(defRes.json));
     assert.equal(defRes.json.verdict, "UNMODELED", JSON.stringify(defRes.json));
     assert.equal(defRes.json.code, "prove-unmodeled-insn");
 
-    // Opt-in --fp-model opaque-bv MUST prove trap-freedom + frame_outside with Z3!
     const okRes = runProve([
       "--target", "wasm32",
       "--wasm", wasmPath,
@@ -139,7 +139,6 @@ test("opaque-bv proves trap-freedom and frame_outside on mixed f32/f32x4 SIMD ke
     assert.equal(okRes.status, 0, JSON.stringify(okRes.json));
     assert.equal(okRes.json.verdict, "PROVED");
 
-    // Negative: spec asserting a concrete float bit pattern after f32.add MUST be REFUTED!
     const badValSpec = {
       ...spec,
       requires: [
@@ -171,14 +170,106 @@ test("opaque-bv proves trap-freedom and frame_outside on mixed f32/f32x4 SIMD ke
   }
 });
 
-test("opaque-bv refutes out-of-frame float writes and refuses trapping scalar i32.trunc_f32_s", () => {
+test("opaque-bv handles loop-invariant opaque FP v128 locals across cutpoints without undeclared symbols", { skip: !HAS_Z3 }, () => {
+  // Computes an opaque FP v128 vector in local 2 before a counted loop (and never mutates local 2
+  // inside the loop), then writes it inside [dst, dst + count * 16).
+  // Regression test: resolveClosedV128 must not copy path-local `we_fp_*` symbols into cutpoint VCs.
+  const body = [
+    0x02, 0x01, 0x7f, 0x01, 0x7b, // local 2: i32 (i), local 3: v128 (opaque FP constant)
+    // local 3 = f32x4.mul(f32x4.splat(1.0), f32x4.splat(2.0)) -> creates we_fp_0!
+    0x43, 0x00, 0x00, 0x80, 0x3f, 0xfd, 0x13,
+    0x43, 0x00, 0x00, 0x00, 0x40, 0xfd, 0x13,
+    0xfd, 0xe6, 0x01,
+    0x21, 0x03,
+    // i = 0; loop: if i >= count return 0; v128.store(dst + i*16, local 3); i += 1; br loop
+    0x41, 0x00, 0x21, 0x02,
+    0x03, 0x40, // insn idx 9: loop header
+    0x20, 0x02, 0x20, 0x01, 0x4f, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if i >=u count ret 0
+    0x20, 0x00, 0x20, 0x02, 0x41, 0x04, 0x74, 0x6a, // dst + (i << 4)
+    0x20, 0x03, // loop-invariant opaque FP vector
+    0xfd, 0x0b, 0x00, 0x00, // v128.store
+    0x20, 0x02, 0x41, 0x01, 0x6a, 0x21, 0x02, // i += 1
+    0x0c, 0x00, // br 0
+    0x0b, // end loop
+    0x41, 0x00, 0x0f,
+  ];
+  const wasm = buildWasmMod([0x7f, 0x7f], [0x7f], body, 1);
+  const spec = {
+    schema: "zerolang-spec-v1",
+    params: [
+      { name: "dst", kind: "ptr", elem: "u8", access: "readwrite" },
+      { name: "count", kind: "int", sort: "u32" },
+    ],
+    returns: [{ name: "rc", sort: "u32" }],
+    requires: [
+      { op: "ule", a: { op: "param", name: "count" }, b: { op: "lit", sort: "u32", v: 64 } },
+      { op: "ule", a: { op: "param", name: "dst" }, b: { op: "lit", sort: "u64", v: 60000 } },
+    ],
+    ensures: [
+      {
+        op: "frame_outside",
+        ptr: "dst",
+        off: { op: "lit", sort: "u64", v: 0 },
+        len: { op: "mul", a: { op: "zext", target: "u64", x: { op: "param", name: "count" } }, b: { op: "lit", sort: "u64", v: 16 } },
+      },
+    ],
+  };
+  const hints = {
+    schema: "zerolang-proof-hints-v1",
+    target: "wasm32",
+    invariants: [
+      {
+        offset: 9,
+        expr: {
+          op: "and",
+          args: [
+            { op: "eq", a: { op: "zext", target: "u64", x: { op: "reg", name: "local0", sort: "u32" } }, b: { op: "param", name: "dst" } },
+            { op: "eq", a: { op: "reg", name: "local1", sort: "u32" }, b: { op: "param", name: "count" } },
+            { op: "ule", a: { op: "reg", name: "local2", sort: "u32" }, b: { op: "param", name: "count" } },
+            {
+              op: "frame_outside",
+              ptr: "dst",
+              off: { op: "lit", sort: "u64", v: 0 },
+              len: { op: "mul", a: { op: "zext", target: "u64", x: { op: "reg", name: "local2", sort: "u32" } }, b: { op: "lit", sort: "u64", v: 16 } },
+            },
+          ],
+        },
+        ranking: { op: "zext", target: "u64", x: { op: "sub", a: { op: "param", name: "count" }, b: { op: "reg", name: "local2", sort: "u32" } } },
+      },
+    ],
+  };
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-opaque-fp-loop-"));
+  try {
+    const wasmPath = join(dir, "loop.wasm");
+    const specPath = join(dir, "loop.spec.json");
+    const hintsPath = join(dir, "loop.proof.json");
+    writeFileSync(wasmPath, wasm);
+    writeFileSync(specPath, JSON.stringify(spec, null, 2));
+    writeFileSync(hintsPath, JSON.stringify(hints, null, 2));
+
+    const res = runProve([
+      "--target", "wasm32",
+      "--wasm", wasmPath,
+      "--func", "kernel",
+      "--spec", specPath,
+      "--hints", hintsPath,
+      "--fp-model", "opaque-bv",
+      "--solver", "z3",
+    ]);
+    assert.equal(res.status, 0, JSON.stringify(res.json));
+    assert.equal(res.json.verdict, "PROVED");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("opaque-bv refutes out-of-frame float writes and refuses trapping scalar i32.trunc_f32_s", { skip: !HAS_Z3 }, () => {
   const dir = mkdtempSync(join(tmpdir(), "zerolang-opaque-fp-neg-"));
   try {
-    // Out-of-frame write: writes f32 at dst+4 when frame_outside only permits [dst, dst+4).
     const oobBody = [
       0x00,
-      0x20, 0x00, 0x41, 0xf8, 0xff, 0x03, 0x4b, 0x04, 0x40, 0x41, 0x01, 0x0f, 0x0b, // if dst > 65528 ret 1
-      0x20, 0x00, 0x43, 0x00, 0x00, 0x80, 0x3f, 0x38, 0x02, 0x04, // f32.store(dst+4, 1.0)
+      0x20, 0x00, 0x41, 0xf8, 0xff, 0x03, 0x4b, 0x04, 0x40, 0x41, 0x01, 0x0f, 0x0b,
+      0x20, 0x00, 0x43, 0x00, 0x00, 0x80, 0x3f, 0x38, 0x02, 0x04,
       0x41, 0x00, 0x0f,
     ];
     const oobWasm = buildWasmMod([0x7f], [0x7f], oobBody, 1);
@@ -207,7 +298,6 @@ test("opaque-bv refutes out-of-frame float writes and refuses trapping scalar i3
     assert.equal(oobRes.status, 1, JSON.stringify(oobRes.json));
     assert.equal(oobRes.json.verdict, "REFUTED", JSON.stringify(oobRes.json));
 
-    // Trapping scalar i32.trunc_f32_s (0xa8) MUST stay refused (UNMODELED) even under opaque-bv!
     const trapBody = [0x00, 0x43, 0x00, 0x00, 0x80, 0x3f, 0xa8, 0x0f];
     const trapWasm = buildWasmMod([], [0x7f], trapBody, 1);
     const trapSpec = {
@@ -233,10 +323,6 @@ test("opaque-bv refutes out-of-frame float writes and refuses trapping scalar i3
     assert.equal(trapRes.status, 1, JSON.stringify(trapRes.json));
     assert.equal(trapRes.json.verdict, "UNMODELED", JSON.stringify(trapRes.json));
     assert.equal(trapRes.json.code, "prove-unmodeled-insn");
-
-    // Usage error on non-Wasm target
-    const nativeRes = runProve(["--target", "linux-x86_64", "--fp-model", "opaque-bv"]);
-    assert.equal(nativeRes.status, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

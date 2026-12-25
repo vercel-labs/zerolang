@@ -3406,7 +3406,7 @@ function emitWasmProofVcsImpl(
         }
         cur = out;
       }
-      if (cur.indexOf("we_t") >= 0 || cur.indexOf("wl_") >= 0) return null;
+      if (cur.indexOf("we_") >= 0 || cur.indexOf("wl_") >= 0) return null;
       if (cur.length > 512) return null;
       return cur;
     };
