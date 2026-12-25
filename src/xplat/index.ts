@@ -205,6 +205,7 @@ export {
   inspectMachoSignatureFlags,
   isSafeSeatbeltPath,
   parseDarwinGuestExecJson,
+  resolveDarwinGuestExecHelper,
   runDarwinPortableNative,
   type BuildSeatbeltResult,
   type DarwinRunOutcome,
@@ -286,6 +287,7 @@ export {
 export {
   ensureWin32GuestExecHelper,
   parseWin32GuestExecJson,
+  resolveWin32GuestExecHelper,
   runWin32Arm64PortableNative,
   runWin32PortableNative,
   type RunWin32PortableOptions,

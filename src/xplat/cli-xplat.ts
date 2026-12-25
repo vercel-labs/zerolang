@@ -1381,7 +1381,8 @@ export function runXplatTestCommand(args: readonly string[]): XplatCliOutcome {
       seatbelt: p.parsed.booleans.has("--seatbelt"),
     });
     const expExit = tc.exit ?? 0;
-    const exitOk = runRes.ok && runRes.outcome === "exited" && runRes.exit === expExit;
+    const normalOutcome = runRes.outcome === "exited" || runRes.outcome === "returned";
+    const exitOk = runRes.ok && normalOutcome && runRes.exit === expExit;
     const stdoutOk = tc.stdout === undefined || runRes.stdout === tc.stdout;
     const caseOk = exitOk && stdoutOk;
     if (caseOk) passed += 1;

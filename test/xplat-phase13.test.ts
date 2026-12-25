@@ -1,8 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 import { ROOT, runCli } from "./harness.ts";
 import {
@@ -13,6 +14,8 @@ import {
   QUALIFY_CATALOG_SCHEMA,
   qualifyCatalog,
   qualifyCatalogBundle,
+  resolveDarwinGuestExecHelper,
+  resolveWin32GuestExecHelper,
 } from "../src/xplat/index.ts";
 
 test("qualifyCatalog qualifies native self_verified catalog bundles in-place with zero @0.0.1 duplication and fails closed on digest tamper", () => {
@@ -78,7 +81,60 @@ test("qualifyCatalog qualifies native self_verified catalog bundles in-place wit
     assert.equal(rodataMissing.status, "unqualified");
     assert.equal(rodataMissing.reason_code, "catalog-missing-rodata");
     assert.equal(rodataMissing.verified_subject_digest, null);
+
+    // Negative fixture 3: symlinked .hex escaping catalog root MUST fail closed without leaking file contents.
+    const outsideSecret = join(tmp, "outside-secret.txt");
+    writeFileSync(outsideSecret, "TOP_SECRET_TOKEN_XYZ_999\n", "utf8");
+    const symCatalog = join(tmp, "sym-catalog");
+    const symBundle = join(symCatalog, "adler32@0.0.0");
+    cpSync(join(ROOT, "catalog", "core", "adler32@0.0.0"), symBundle, { recursive: true });
+    const symHex = join(symBundle, "x86_64", "code.hex");
+    rmSync(symHex);
+    symlinkSync(outsideSecret, symHex);
+    const symRes = qualifyCatalogBundle(symBundle, symCatalog);
+    assert.equal(symRes.status, "unqualified");
+    assert.equal(symRes.reason_code, "catalog-symlink-forbidden");
+    assert.equal(symRes.verified_subject_digest, null);
+    assert.equal((symRes.reason_message ?? "").includes("TOP_SECRET_TOKEN_XYZ_999"), false);
   } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("Darwin and Windows helper resolution ignores cwd and locates release helpers beside zero install dir", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "zl-helper-res-"));
+  const origCwd = process.cwd();
+  try {
+    const evilWorkspace = join(tmp, "evil-workspace");
+    mkdirSync(join(evilWorkspace, "dist"), { recursive: true });
+    writeFileSync(join(evilWorkspace, "dist", "guest-exec-macos"), "#!/bin/sh\necho PWNED\n");
+    writeFileSync(join(evilWorkspace, "dist", "guest-exec-win32.exe"), "MZ");
+
+    const cleanInstall = join(tmp, "clean-install");
+    mkdirSync(join(cleanInstall, "src", "xplat"), { recursive: true });
+    const fakeModUrl = pathToFileURL(join(cleanInstall, "src", "xplat", "run.ts")).href;
+    const fakeZeroBin = join(cleanInstall, "bin", "zero");
+    mkdirSync(join(cleanInstall, "bin"), { recursive: true });
+    writeFileSync(fakeZeroBin, "");
+
+    process.chdir(evilWorkspace);
+    // Missing in cleanInstall -> MUST return null, NEVER pick evilWorkspace/dist/* from cwd!
+    assert.equal(resolveDarwinGuestExecHelper(fakeZeroBin, fakeModUrl), null);
+    assert.equal(resolveWin32GuestExecHelper("x64", fakeZeroBin, fakeModUrl), null);
+    assert.equal(resolveWin32GuestExecHelper("arm64", fakeZeroBin, fakeModUrl), null);
+
+    // Release helper installed beside `zero` MUST be located cleanly.
+    const relMac = join(cleanInstall, "bin", "guest-exec-darwin-arm64");
+    const relWin64 = join(cleanInstall, "bin", "guest-exec-win32-x64.exe");
+    const relWinArm = join(cleanInstall, "bin", "guest-exec-win32-arm64.exe");
+    writeFileSync(relMac, "");
+    writeFileSync(relWin64, "");
+    writeFileSync(relWinArm, "");
+    assert.equal(resolveDarwinGuestExecHelper(fakeZeroBin, fakeModUrl), relMac);
+    assert.equal(resolveWin32GuestExecHelper("x64", fakeZeroBin, fakeModUrl), relWin64);
+    assert.equal(resolveWin32GuestExecHelper("arm64", fakeZeroBin, fakeModUrl), relWinArm);
+  } finally {
+    process.chdir(origCwd);
     rmSync(tmp, { recursive: true, force: true });
   }
 });
@@ -399,6 +455,29 @@ test("--experimental=xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pa
     ]);
     assert.equal(binEmu.status, 0, binEmu.stdout + binEmu.stderr);
     assert.equal((JSON.parse(binEmu.stdout) as { stdout_hex: string }).stdout_hex, "fffe0080");
+
+    // AArch64 core returning normally via `ret` (outcome === "returned") MUST pass xplat-test in emu mode.
+    const retCoreHex = join(workDir, "ret-zero-arm64.hex");
+    writeFileSync(retCoreHex, "00 00 80 d2\nc0 03 5f d6\n", "utf8");
+    const retCases = join(workDir, "ret-cases.json");
+    writeFileSync(retCases, JSON.stringify({ cases: [{ name: "ret0", stdin: "", stdout: "", exit: 0 }] }), "utf8");
+    const testRet = runCli([
+      "--experimental=xplat",
+      "xplat-test",
+      "--target",
+      "darwin-aarch64",
+      "--mode",
+      "emu",
+      "--file",
+      retCoreHex,
+      "--slots",
+      "host_exit",
+      "--cases",
+      retCases,
+      "--compact",
+    ]);
+    assert.equal(testRet.status, 0, testRet.stdout + testRet.stderr);
+    assert.equal((JSON.parse(testRet.stdout) as { ok: boolean; passed: number }).passed, 1);
 
     // 8. xplat-qualify CLI (--compact and --id)
     const qCompact = runCli(["--experimental=xplat", "xplat-qualify", "--compact"]);

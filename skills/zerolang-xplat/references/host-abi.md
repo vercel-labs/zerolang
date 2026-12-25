@@ -68,6 +68,6 @@ Arguments use `rdi, rsi, rdx, rcx, r8` (`x86_64`) or `x0, x1, x2, x3, x4` (`aarc
 
 - **Stdio handles:** `0=stdin`, `1=stdout`, `2=stderr`.
 - **`host_open` flags:** `0x0001 RDONLY`, `0x0002 WRONLY`, `0x0003 RDWR`, `0x0010 CREAT`, `0x0020 TRUNC`, `0x0040 APPEND`, `0x0080 EXCL`, `0x0100 NOFOLLOW`.
-- **`HostStat` (40 B):** `+0 size:u64`, `+8 mode:u32`, `+12 kind:u32` (`1=file, 2=dir, 3=symlink`), `+16 mtime_ns:i64`, `+24 atime_ns:i64`, `+32 nlink:u64`.
+- **`HostStat` (48 B):** `+0 size:u64`, `+8 mode:u32`, `+12 file_type:u32` (`1=file, 2=dir, 3=symlink`), `+16 mtime_sec:i64`, `+24 mtime_nsec:i64`, `+32 atime_sec:i64`, `+40 atime_nsec:i64`.
 - **`HostPollEvent` (16 B):** `+0 tag:u32`, `+4 events:u32` (`1=IN, 4=OUT, 8=ERR, 16=HUP`), `+8 reserved:u64`.
 - **Canonical negated errno:** `-2 ENOENT`, `-4 EINTR`, `-9 EBADF`, `-11 EAGAIN`, `-12 ENOMEM`, `-13 EACCES`, `-17 EEXIST`, `-20 ENOTDIR`, `-21 EISDIR`, `-22 EINVAL`, `-24 EMFILE`, `-32 EPIPE`, `-34 ERANGE`, `-36 ENAMETOOLONG`, `-38 ENOSYS`, `-39 ENOTEMPTY`, `-98 EADDRINUSE`, `-104 ECONNRESET`, `-110 ETIMEDOUT`, `-111 ECONNREFUSED`.
