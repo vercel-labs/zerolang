@@ -28,6 +28,11 @@ import {
 } from "./types.ts";
 
 export const X64_DOITM_LIST_REVISION: string = "2024-03";
+export const X64_DOITM_V2_LIST_REVISION: string = "2026-02-23";
+export const X64_DOITM_V2_SOURCE: string =
+  "Intel Data Operand Independent Timing Instruction Set Architecture (Document ID 768547, rev 2026-02-23)";
+
+export type X64CtModelId = "x86_64-doitm-v1" | "x86_64-doitm-v2" | "x86_64-no-mul-v1";
 
 export type LatencyRow = {
   opClass: string;
@@ -35,6 +40,13 @@ export type LatencyRow = {
   countForm: "any" | "imm" | "reg" | "mem";
   doitm: LatencyVerdict;
   noMul: LatencyVerdict;
+};
+
+export type X64V2LatencyRow = {
+  opClass: string;
+  opName: string;
+  countForm: "any" | "imm" | "reg" | "mem";
+  doitmV2: LatencyVerdict;
 };
 
 /**
@@ -466,6 +478,83 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "kmask", opName: "kortestq", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
 ];
 
+/**
+ * Additional x86-64 latency entries active only under `x86_64-doitm-v2` (Intel DOIT
+ * Document ID 768547, rev 2026-02-23). `x86_64-doitm-v1` and `x86_64-no-mul-v1` remain
+ * frozen on `X64_LATENCY_TABLE` alone.
+ *
+ * Non-DOIT BMI2 ops (`pdep`, `pext`, `sarx`) and memory bit-test forms (`bt* [mem]`)
+ * stay `variable` (fail closed when any operand is `Secret`).
+ */
+export const X64_DOITM_V2_EXTENSIONS: readonly X64V2LatencyRow[] = [
+  // Byte swap (Intel ID 768547: BSWAP 0xc8..0xcf)
+  { opClass: "bswap", opName: "bswap", countForm: "any", doitmV2: "fixed_all" },
+
+  // Carry-chain integer arithmetic (Intel ID 768547: ADC 0x10..15/0x80..83, SBB 0x18..1d/0x80..83)
+  { opClass: "alu", opName: "adc", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "alu", opName: "sbb", countForm: "any", doitmV2: "fixed_all" },
+
+  // ADX multi-precision carry arithmetic (Intel ID 768547: ADCX 0xf6, ADOX 0xf6)
+  { opClass: "adx", opName: "adcx", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "adx", opName: "adox", countForm: "any", doitmV2: "fixed_all" },
+
+  // BMI2: MULX/RORX/SHRX are in Intel ID 768547; SARX/PDEP/PEXT are NOT in Intel ID 768547.
+  { opClass: "bmi", opName: "mulx", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "bmi", opName: "rorx", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "bmi", opName: "shrx", countForm: "any", doitmV2: "fixed_public_ctrl" },
+  { opClass: "bmi", opName: "sarx", countForm: "any", doitmV2: "variable" },
+  { opClass: "bmi", opName: "pdep", countForm: "any", doitmV2: "variable" },
+  { opClass: "bmi", opName: "pext", countForm: "any", doitmV2: "variable" },
+
+  // Bit test/modify (Intel ID 768547: BT/BTS/BTR/BTC register/imm forms; memory forms stay variable)
+  { opClass: "bitops", opName: "bt", countForm: "imm", doitmV2: "fixed_all" },
+  { opClass: "bitops", opName: "bt", countForm: "reg", doitmV2: "fixed_all" },
+  { opClass: "bitops", opName: "bt", countForm: "mem", doitmV2: "variable" },
+  { opClass: "bitops", opName: "bts", countForm: "imm", doitmV2: "fixed_all" },
+  { opClass: "bitops", opName: "bts", countForm: "reg", doitmV2: "fixed_all" },
+  { opClass: "bitops", opName: "bts", countForm: "mem", doitmV2: "variable" },
+  { opClass: "bitops", opName: "btr", countForm: "imm", doitmV2: "fixed_all" },
+  { opClass: "bitops", opName: "btr", countForm: "reg", doitmV2: "fixed_all" },
+  { opClass: "bitops", opName: "btr", countForm: "mem", doitmV2: "variable" },
+  { opClass: "bitops", opName: "btc", countForm: "imm", doitmV2: "fixed_all" },
+  { opClass: "bitops", opName: "btc", countForm: "reg", doitmV2: "fixed_all" },
+  { opClass: "bitops", opName: "btc", countForm: "mem", doitmV2: "variable" },
+
+  // AES-NI, VAES, PCLMULQDQ, VPCLMULQDQ, SHA-NI (all listed in Intel ID 768547 rev 2026-02-23)
+  { opClass: "crypto", opName: "aesenc", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "aesenclast", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "aesdec", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "aesdeclast", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "aesimc", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "aeskeygenassist", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "vaesenc", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "vaesenclast", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "vaesdec", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "vaesdeclast", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "vaesimc", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "vaeskeygenassist", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "pclmulqdq", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "vpclmulqdq", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "sha1rnds4", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "sha1nexte", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "sha1msg1", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "sha1msg2", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "sha256rnds2", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "sha256msg1", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "crypto", opName: "sha256msg2", countForm: "any", doitmV2: "fixed_all" },
+];
+
+function assertX64CtModel(model: CtModelId): X64CtModelId {
+  switch (model) {
+    case "x86_64-doitm-v1":
+    case "x86_64-doitm-v2":
+    case "x86_64-no-mul-v1":
+      return model;
+    default:
+      throw new Error("unsupported x86-64 CT model: " + String(model));
+  }
+}
+
 export function insnCountForm(insn: DecodedInsn): "imm" | "reg" | "mem" {
   if (insn.opClass === "shift" || insn.opClass === "rotate") {
     if (insn.shiftCountKind === "one" || insn.shiftCountKind === "imm") return "imm";
@@ -479,12 +568,29 @@ export function insnCountForm(insn: DecodedInsn): "imm" | "reg" | "mem" {
 }
 
 export function lookupX64Latency(insn: DecodedInsn, model: CtModelId): LatencyVerdict | null {
+  const x64Model = assertX64CtModel(model);
   const form = insnCountForm(insn);
   for (let i = 0; i < X64_LATENCY_TABLE.length; i++) {
     const row = X64_LATENCY_TABLE[i] as LatencyRow;
     if (row.opClass === insn.opClass && row.opName === insn.opName) {
       if (row.countForm === "any" || row.countForm === form) {
-        return model === "x86_64-doitm-v1" ? row.doitm : row.noMul;
+        switch (x64Model) {
+          case "x86_64-doitm-v1":
+          case "x86_64-doitm-v2":
+            return row.doitm;
+          case "x86_64-no-mul-v1":
+            return row.noMul;
+        }
+      }
+    }
+  }
+  if (x64Model === "x86_64-doitm-v2") {
+    for (let i = 0; i < X64_DOITM_V2_EXTENSIONS.length; i++) {
+      const row = X64_DOITM_V2_EXTENSIONS[i] as X64V2LatencyRow;
+      if (row.opClass === insn.opClass && row.opName === insn.opName) {
+        if (row.countForm === "any" || row.countForm === form) {
+          return row.doitmV2;
+        }
       }
     }
   }
@@ -492,11 +598,24 @@ export function lookupX64Latency(insn: DecodedInsn, model: CtModelId): LatencyVe
 }
 
 export function assumedCpuFeatureForModel(model: CtModelId): string {
-  return model === "x86_64-doitm-v1" ? "IA32_UARCH_MISC_CTL.DOITM" : "none_fixed_scalar_no_mul";
+  switch (assertX64CtModel(model)) {
+    case "x86_64-doitm-v1":
+    case "x86_64-doitm-v2":
+      return "IA32_UARCH_MISC_CTL.DOITM";
+    case "x86_64-no-mul-v1":
+      return "none_fixed_scalar_no_mul";
+  }
 }
 
 export function doitmListRevisionForModel(model: CtModelId): string | null {
-  return model === "x86_64-doitm-v1" ? X64_DOITM_LIST_REVISION : null;
+  switch (assertX64CtModel(model)) {
+    case "x86_64-doitm-v1":
+      return X64_DOITM_LIST_REVISION;
+    case "x86_64-doitm-v2":
+      return X64_DOITM_V2_LIST_REVISION;
+    case "x86_64-no-mul-v1":
+      return null;
+  }
 }
 
 /** Exact x86-64 status flags read by a decoded condition mnemonic, or FLAG_BIT_ALL when condition is null. */
@@ -646,6 +765,7 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
     cls === "mov" || cls === "movzx" || cls === "movsx" || cls === "lea" ||
     cls === "push" || cls === "pop" || cls === "nop" || cls === "cet_endbr" ||
     cls === "xchg" || cls === "cdq" || cls === "jmp" || cls === "ret" ||
+    cls === "bswap" || cls === "crypto" ||
     cls === "sse_mov" || cls === "sse_bitwise" || cls === "sse_arith" ||
     cls === "sse_cvt" || cls === "sse_shift" || cls === "sse_shuffle" ||
     cls === "sse_pack" || cls === "sse_bitmask" ||
@@ -731,7 +851,41 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
       preservedMask: 0,
     };
   }
-  if (op === "shlx") return FLAGS_NONE;
+  if (op === "adc" || op === "sbb") {
+    return {
+      readMask: FLAG_BIT_CF,
+      definedMask: FLAG_BIT_ALL,
+      undefinedMask: 0,
+      preservedMask: 0,
+    };
+  }
+  if (op === "adcx") {
+    return {
+      readMask: FLAG_BIT_CF,
+      definedMask: FLAG_BIT_CF,
+      undefinedMask: 0,
+      preservedMask: FLAG_BIT_ALL & ~FLAG_BIT_CF,
+    };
+  }
+  if (op === "adox") {
+    return {
+      readMask: FLAG_BIT_OF,
+      definedMask: FLAG_BIT_OF,
+      undefinedMask: 0,
+      preservedMask: FLAG_BIT_ALL & ~FLAG_BIT_OF,
+    };
+  }
+  if (op === "bt" || op === "bts" || op === "btr" || op === "btc") {
+    return {
+      readMask: 0,
+      definedMask: FLAG_BIT_CF,
+      undefinedMask: FLAG_BIT_OF | FLAG_BIT_SF | FLAG_BIT_AF | FLAG_BIT_PF,
+      preservedMask: FLAG_BIT_ZF,
+    };
+  }
+  if (op === "shlx" || op === "shrx" || op === "sarx" || op === "rorx" || op === "mulx" || op === "pdep" || op === "pext") {
+    return FLAGS_NONE;
+  }
   if (op === "blsr" || op === "blsmsk" || op === "blsi" || op === "andn") {
     return {
       readMask: 0,
@@ -915,13 +1069,20 @@ function sha256Text(s: string): string {
 }
 
 export function latencyTableSha256(model: CtModelId): string {
-  const lines: string[] = ["model:" + model];
-  const rev = doitmListRevisionForModel(model);
+  const x64Model = assertX64CtModel(model);
+  const lines: string[] = ["model:" + x64Model];
+  const rev = doitmListRevisionForModel(x64Model);
   if (rev !== null) lines.push("doitm_list_revision:" + rev);
   for (let i = 0; i < X64_LATENCY_TABLE.length; i++) {
     const r = X64_LATENCY_TABLE[i] as LatencyRow;
-    const v = model === "x86_64-doitm-v1" ? r.doitm : r.noMul;
+    const v = x64Model === "x86_64-no-mul-v1" ? r.noMul : r.doitm;
     lines.push(r.opClass + ":" + r.opName + ":" + r.countForm + ":" + v);
+  }
+  if (x64Model === "x86_64-doitm-v2") {
+    for (let i = 0; i < X64_DOITM_V2_EXTENSIONS.length; i++) {
+      const r = X64_DOITM_V2_EXTENSIONS[i] as X64V2LatencyRow;
+      lines.push(r.opClass + ":" + r.opName + ":" + r.countForm + ":" + r.doitmV2);
+    }
   }
   return sha256Text(lines.join("\n"));
 }

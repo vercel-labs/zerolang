@@ -1,0 +1,14 @@
+0000: 5f 00 01 eb  ; cmp x2, x1
+0004: 28 01 00 54  ; b.hi ret_neg1
+0008: 42 01 00 b4  ; cbz x2, ret_one
+000c: 20 01 00 54  ; b.eq ret_one
+0010: 03 68 62 38  ; ldrb w3, [x0, x2]
+0014: 63 04 1a 12  ; and w3, w3, #0xc0
+0018: 7f 00 02 71  ; cmp w3, #0x80
+001c: a1 00 00 54  ; b.ne ret_one
+0020: 00 00 80 d2  ; movz x0, #0
+0024: c0 03 5f d6  ; ret
+0028: 00 00 80 92  ; ret_neg1: movn x0, #0
+002c: c0 03 5f d6  ; ret
+0030: 20 00 80 d2  ; ret_one: movz x0, #1
+0034: c0 03 5f d6  ; ret

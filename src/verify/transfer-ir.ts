@@ -333,6 +333,16 @@ function evalX64IrExpr(
         const xv = evalX64IrExpr(state, tmps, tmpSrc, expr.x, profile, arch);
         return negSignedVal(xv, expr.width === 32 ? 32 : 64);
       }
+      if (expr.op === "bswap" && expr.width === 32) {
+        const xv = evalX64IrExpr(state, tmps, tmpSrc, expr.x, profile, arch);
+        if (isInt(xv) && xv.lo === xv.hi && xv.lo >= 0 && xv.lo <= 0xffffffff) {
+          const v = xv.lo >>> 0;
+          const swapped =
+            (((v & 0xff) << 24) | ((v & 0xff00) << 8) | ((v >>> 8) & 0xff00) | ((v >>> 24) & 0xff)) >>> 0;
+          return intVal(swapped, swapped, null, null);
+        }
+        return intVal(0, 0xffffffff, null, null);
+      }
       return topVal();
     }
     case "binop": {

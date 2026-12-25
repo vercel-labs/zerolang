@@ -69,6 +69,7 @@ zero --experimental=prove prove      --hex <path> [--offset <n|0xhex> --length <
 | `--ct-model <id>` | target default | Constant-time latency model: `x86_64-doitm-v1` and `x86_64-no-mul-v1` on `linux-x86_64`, `aarch64-dit-v1` on `linux-aarch64`, `wasm32-ct-v1` or `wasm32-ct-strict-v1` on `wasm32`, `wasm64-ct-v1` or `wasm64-ct-strict-v1` on `wasm64`, `wasm32-threads-ct-v1` on `wasm32-threads`, and `wasm64-threads-ct-v1` on `wasm64-threads` |
 | `--blocking-context <main\|worker>` | `main` | Threads lowering receipt and cache-key context (`main` or `worker`) |
 | `--concurrency-model <mode>` | `single-thread-atomics` | Threads lowering model: `single-thread-atomics` (unshared memory only) or `interference-havoc` (opt-in shared-memory trap-safety only) |
+| `--fp-model <refuse\|opaque-bv>` | `refuse` | WebAssembly floating-point lowering: `refuse` (fail closed on FP types/ops) or `opaque-bv` (opt-in sound bit-vector over-approximation of non-trapping FP ops with exact `f32`/`f64` memory bounds for trap-freedom and `frame_outside` span proofs; disables entry-witness path coverage (`mode: "routine-only"`) and keeps trapping scalar `trunc_f*` refused) |
 | `--solver <choice>` | `auto` | Solver plan: `auto`, `none`, `z3`, `bitwuzla`, or `portfolio` |
 | `--crosscheck-solver` | off | Run both `z3` and `bitwuzla` on every bitwuzla-eligible query and fail closed on disagreement |
 | `--timeout-ms <n>` | <Num>15000</Num> | Cumulative per-VC wall timeout in milliseconds (`100` to `60000`) |

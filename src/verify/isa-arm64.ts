@@ -7,7 +7,12 @@
  * instruction, including enforcing that the platform register `x18` is never used.
  */
 import { ARM64_DESC_CALLEE_SAVED_SIMD, type ArchId } from "../arch/descriptor.ts";
-import { lookupArm64FormPolicy, profileAdmits } from "./isa-policy.ts";
+import {
+  formAdmittedByProfile,
+  lookupArm64FormPolicy,
+  parseProfileSpec,
+  requiredProfileSpecForForm,
+} from "./isa-policy.ts";
 import type { LeafProfile, OperandWidth, PolicyInsn, PolicyVerdict } from "./isa-profile.ts";
 
 export const ARM64_REG64: readonly string[] = [
@@ -316,7 +321,21 @@ function touchesForbiddenReg(insn: PolicyInsn, forbidden: readonly string[]): st
   return null;
 }
 
+function baseArm64ProfileById(baseId: string): Arm64LeafProfile | null {
+  if (baseId === LEAF_ARM64_PROFILE.id) return LEAF_ARM64_PROFILE;
+  if (baseId === NEON_ARM64_PROFILE.id) return NEON_ARM64_PROFILE;
+  return null;
+}
+
 function arm64FormTableVerdict(profileId: string, insn: PolicyInsn): PolicyVerdict {
+  const parsed = parseProfileSpec(profileId);
+  if (parsed === null || parsed.arch !== "linux-aarch64" || baseArm64ProfileById(parsed.base) === null) {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: `unknown AArch64 ISA profile "${profileId}"`,
+    };
+  }
   const forbidden = touchesForbiddenReg(insn, ARM64_FORBIDDEN_REGS);
   if (forbidden !== null) {
     return {
@@ -358,12 +377,13 @@ function arm64FormTableVerdict(profileId: string, insn: PolicyInsn): PolicyVerdi
       requiredProfile: null,
     };
   }
-  if (!profileAdmits(profileId, entry.verifyProfileMin)) {
+  if (!formAdmittedByProfile(profileId, entry)) {
+    const reqSpec = requiredProfileSpecForForm(entry);
     return {
       ok: false,
       code: REFUSAL_CODE,
-      message: `${insn.opName} is not part of the ${profileId} allowlist (requires ${entry.verifyProfileMin})`,
-      requiredProfile: entry.verifyProfileMin,
+      message: `${insn.opName} is not part of the ${profileId} allowlist (requires ${reqSpec ?? entry.verifyProfileMin})`,
+      requiredProfile: reqSpec,
     };
   }
   return { ok: true };
@@ -385,17 +405,26 @@ export function arm64NeonProfileVerdict(insn: PolicyInsn): PolicyVerdict {
 }
 
 export function arm64ProfileById(profileId: string): Arm64LeafProfile | null {
-  if (profileId === LEAF_ARM64_PROFILE.id) return LEAF_ARM64_PROFILE;
-  if (profileId === NEON_ARM64_PROFILE.id) return NEON_ARM64_PROFILE;
-  return null;
+  const parsed = parseProfileSpec(profileId);
+  if (parsed === null || parsed.arch !== "linux-aarch64") return null;
+  const base = baseArm64ProfileById(parsed.base);
+  if (base === null) return null;
+  if (parsed.features.length === 0) return base;
+  return {
+    ...base,
+    id: parsed.canonicalId,
+    abi: parsed.canonicalId,
+  };
 }
 
 export function arm64ProfileVerdictFor(profileId: string, insn: PolicyInsn): PolicyVerdict {
-  if (profileId === LEAF_ARM64_PROFILE.id) return arm64LeafProfileVerdict(insn);
-  if (profileId === NEON_ARM64_PROFILE.id) return arm64NeonProfileVerdict(insn);
-  return {
-    ok: false,
-    code: REFUSAL_CODE,
-    message: `unknown AArch64 ISA profile "${profileId}"`,
-  };
+  const parsed = parseProfileSpec(profileId);
+  if (parsed === null || parsed.arch !== "linux-aarch64" || baseArm64ProfileById(parsed.base) === null) {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: `unknown AArch64 ISA profile "${profileId}"`,
+    };
+  }
+  return arm64FormTableVerdict(parsed.features.length === 0 ? profileId : parsed.canonicalId, insn);
 }

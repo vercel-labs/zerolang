@@ -90,6 +90,12 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "array span `n * 8` with unbounded `n <= profile.max_tracked` overflows tracked span domain",
   },
   {
+    id: "geom/bvh_build_sah",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "SAH BVH builder uses stack-slot fuel counter and converging two-pointer partition loop",
+  },
+  {
     id: "geom/bvh_traverse",
     irCode: "unreachable-instruction",
     catalogOnlyFeature: "dead-runtime-guard-and-struct-ptr",
@@ -106,6 +112,12 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     irCode: "contract-unsupported",
     catalogOnlyFeature: "nonlinear-product-span",
     reason: "4-factor supersampled buffer span `(w * ss) * (h * ss) * 16`",
+  },
+  {
+    id: "img/denoise_atrous",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "2D pixel loop bounds x/y against struct-loaded w/h stored on stack with w * h <= n_pixels",
   },
   {
     id: "img/fmt_ppm_header",

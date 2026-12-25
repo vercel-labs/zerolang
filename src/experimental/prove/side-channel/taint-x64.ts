@@ -1609,14 +1609,20 @@ function stepTaintInsn(
       // Read explicit register operands at their exact subregister width
       const hasExplicitRegSpec = insn.dstReg !== null || insn.srcReg !== null || insn.srcReg2 !== null;
       const is2OpRmRead =
-        insn.opName === "add" || insn.opName === "sub" || insn.opName === "and" ||
+        insn.opName === "add" || insn.opName === "sub" || insn.opName === "adc" ||
+        insn.opName === "sbb" || insn.opName === "adcx" || insn.opName === "adox" ||
+        insn.opName === "and" ||
         insn.opName === "or" || insn.opName === "xor" || insn.opName === "cmp" ||
         insn.opName === "test" || insn.opName === "inc" || insn.opName === "dec" ||
-        insn.opName === "neg" || insn.opName === "not" || insn.opName === "shl" ||
+        insn.opName === "neg" || insn.opName === "not" || insn.opName === "bswap" ||
+        insn.opName === "bt" || insn.opName === "bts" || insn.opName === "btr" ||
+        insn.opName === "btc" || insn.opName === "shl" ||
         insn.opName === "shr" || insn.opName === "sar" || insn.opName === "rol" ||
         insn.opName === "ror" || insn.opName === "bsf" || insn.opName === "bsr" ||
         (insn.opName === "imul" && insn.immediate === null) ||
-        (insn.opClass.startsWith("sse_") && insn.dstReg !== null && insn.readsRegs.indexOf(insn.dstReg) >= 0);
+        ((insn.opClass.startsWith("sse_") || insn.opClass === "crypto") &&
+          insn.dstReg !== null &&
+          insn.readsRegs.indexOf(insn.dstReg) >= 0);
 
       if (hasExplicitRegSpec) {
         if (insn.srcReg !== null) tIn |= readAnyRegTaint(pre, insn.srcReg);

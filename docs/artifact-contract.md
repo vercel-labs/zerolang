@@ -1371,4 +1371,19 @@ refused as `cov-empty-target`.
   `cov-target-unsupported`, `cov-backend-unavailable`, `cov-raw-invalid`,
   `cov-raw-unreadable`, `cov-merge-empty`, `cov-merge-incompatible`, `cov-merge-conflict`,
   `cov-stale-tests`, `cov-untrusted-evidence`, `cov-write-failed`.
+- Opt-in portable cross-OS CLI (`--experimental=xplat` / `ZERO_EXPERIMENTAL=xplat`, skill
+  `skills/zerolang-xplat/SKILL.md` with `skills/zerolang/SKILL.md` unchanged):
+  - `xplat-abi`, `xplat-verify`, `xplat-pack`, `xplat-verify-image`, `xplat-run`, `xplat-test`,
+    and `xplat-qualify` share one uniform command, exit-code (`0` pass, `1` refusal, `2` usage),
+    and JSON/`--compact` surface across Linux, macOS, and Windows.
+  - `xplat-pack` enforces `verifyCore` + `verifyWriteSafety` (`proved-in-bounds`), writes packed
+    containers atomically (temp file + rename), and binds receipts to `verified_subject_digest`.
+  - `xplat-run --unverified` refuses native execution (`unverified-native-forbidden`) on macOS
+    and Windows targets and directs callers to `--mode emu` (virtual host emulator).
+  - `xplat-qualify` (`schema: "zerolang-xplat-catalog-qualification-v1"`) qualifies existing
+    native `self_verified` catalog bundles in-place under `verifyCore({ entryMode: "leaf" })`
+    and binds each qualified bundle to its `verified_subject_digest` with zero `@0.0.1`
+    duplication; `contract.code_sha256` mismatches (`catalog-code-digest-mismatch`) and
+    `verify-core` failures fail closed.
+
 
