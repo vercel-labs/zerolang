@@ -11,6 +11,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
+import { parseJson } from "../src/catalog/json.ts";
+import { validateContract } from "../src/catalog/schema.ts";
+import { verifyLeaf, FUNC_V2_PROFILE } from "../src/verify/index.ts";
 import { runCli } from "./harness.ts";
 
 const scratchDirs: string[] = [];
@@ -182,6 +185,8 @@ function writeStandaloneProject(
 
 test("linux-aarch64 standalone verify and test honor project.json allowed_syscalls and fail closed on undeclared or unproved svc #0", () => {
   // Hand-authored AArch64 standalone sequence under zerolang-neon-arm64-v1:
+  //   e2 03 01 aa   mov  x2, x1       ; count = input len (proved <= buf.len)
+  //   e1 03 00 aa   mov  x1, x0       ; buf = input ptr (proved readable region "buf")
   //   20 00 80 d2   movz x0, #1       ; fd = stdout
   //   08 08 80 d2   movz x8, #64      ; SYS_write (64)
   //   01 00 00 d4   svc  #0
@@ -189,6 +194,8 @@ test("linux-aarch64 standalone verify and test honor project.json allowed_syscal
   //   c8 0b 80 d2   movz x8, #94      ; SYS_exit_group (94)
   //   01 00 00 d4   svc  #0
   const okCodeHex =
+    "e20301aa" +
+    "e10300aa" +
     "200080d2" +
     "080880d2" +
     "010000d4" +
@@ -282,8 +289,11 @@ test("linux-aarch64 standalone verify and test honor project.json allowed_syscal
   // Negative 4 (soundness): `svc #0` overwrites x0 with the syscall return value, so
   // dereferencing x0 after `svc #0` must fail closed as an unproven pointer.
   const clobberPtrHex =
+    "e20301aa" + // mov x2, x1 (count = len)
+    "e10300aa" + // mov x1, x0 (buf = proved input pointer)
+    "200080d2" + // movz x0, #1
     "080880d2" + // movz x8, #64 (write)
-    "010000d4" + // svc #0 (overwrites x0!)
+    "010000d4" + // svc #0 (buffer proved, but overwrites x0!)
     "010040f9" + // ldr x1, [x0] (unsound dereference of syscall return value)
     "c80b80d2" + // movz x8, #94 (exit_group)
     "010000d4";  // svc #0
@@ -318,6 +328,8 @@ test("linux-aarch64 standalone verify and test honor project.json allowed_syscal
 
 test("linux-x86_64 standalone verify and test honor project.json allowed_syscalls and fail closed on undeclared or envelope syscalls", () => {
   // Hand-authored x86-64 standalone sequence:
+  //   48 89 f2         mov rdx, rsi     ; count = input len (proved <= buf.len)
+  //   48 89 fe         mov rsi, rdi     ; buf = input ptr (proved readable region "buf")
   //   b8 01 00 00 00   mov eax, 1       ; SYS_write (1)
   //   bf 01 00 00 00   mov edi, 1       ; fd = stdout
   //   0f 05            syscall
@@ -325,6 +337,8 @@ test("linux-x86_64 standalone verify and test honor project.json allowed_syscall
   //   31 ff            xor edi, edi     ; status = 0
   //   0f 05            syscall
   const okCodeHex =
+    "4889f2" +
+    "4889fe" +
     "b801000000" +
     "bf01000000" +
     "0f05" +
@@ -510,9 +524,24 @@ test("linux-aarch64 read() into a pointer spill slot invalidates frame facts so 
   assert.equal(vLoadOnly.status, 1, vLoadOnly.stdout + vLoadOnly.stderr);
   assert.equal(parseJsonOut(vLoadOnly.stdout).code, "illegal-memory-access");
 
-  // Control: replacing SYS_read (63) with SYS_write (64, no_mem_write) preserves the
+  // Control: calling SYS_write (64) with a proved readable buffer [x0, x0+8) preserves the
   // spilled pointer across the syscall so the bounded 8-byte load verifies cleanly.
-  const writeSpillControlHex = readSpillLoadOnlyHex.replace("e80780d2", "080880d2");
+  const writeSpillControlHex =
+    "ff4300d1" + // sub  sp, sp, #16
+    "e00300f9" + // str  x0, [sp]
+    "3f2000f1" + // cmp  x1, #8
+    "03010054" + // b.lo +0x20 (-> +0x2c)
+    "e10300aa" + // mov  x1, x0 (proved readable buf with >= 8 bytes!)
+    "200080d2" + // movz x0, #1 (stdout)
+    "020180d2" + // movz x2, #8
+    "080880d2" + // movz x8, #64 (SYS_write)
+    "010000d4" + // svc  #0
+    "e30340f9" + // ldr  x3, [sp]
+    "640040f9" + // ldr  x4, [x3]
+    "ff430091" + // add  sp, sp, #16
+    "000080d2" + // movz x0, #0
+    "c80b80d2" + // movz x8, #94 (SYS_exit_group)
+    "010000d4";  // svc  #0
   const controlApp = buildStandaloneElf({ machine: 183, elfType: 3, codeHex: writeSpillControlHex });
   writeStandaloneProject(dir, {
     target: "linux-aarch64",
@@ -525,8 +554,8 @@ test("linux-aarch64 read() into a pointer spill slot invalidates frame facts so 
   assert.equal(vControl.status, 0, vControl.stdout + vControl.stderr);
   assert.equal(parseJsonOut(vControl.stdout).ok, true);
 
-  // `sendmmsg` (nr 269) writes `msg_len` back into each `mmsghdr`, so it must havoc
-  // tracked frame spill slots too (refusing reload + load through the spilled pointer).
+  // `sendmmsg` (nr 269) touches guest memory through struct/iovec pointers that cannot be
+  // proved in a declared region, so standalone verify refuses it fail-closed.
   const sendmmsgSpillHex = readSpillLoadOnlyHex.replace("e80780d2", "a82180d2");
   const sendmmsgApp = buildStandaloneElf({ machine: 183, elfType: 3, codeHex: sendmmsgSpillHex });
   writeStandaloneProject(dir, {
@@ -566,7 +595,7 @@ test("linux-aarch64 read() into a pointer spill slot invalidates frame facts so 
   //   +00: e2 03 00 aa   mov  x2, x0        ; save verified buf pointer
   //   +04: 20 00 80 d2   movz x0, #1
   //   +08: 1f 00 01 eb   cmp  x0, x1        ; flag fact comparing old x0 against len (x1)
-  //   +0c: 08 08 80 d2   movz x8, #64       ; SYS_write (64)
+  //   +0c: 88 15 80 d2   movz x8, #172      ; SYS_getpid (172, scalar no_mem)
   //   +10: 01 00 00 d4   svc  #0            ; overwrites x0 and must clear flag facts
   //   +14: 42 00 00 54   b.hs +8 (-> +0x1c) ; would falsely refine new x0 < x1 if flags survived
   //   +18: 44 68 60 38   ldrb w4, [x2, x0]  ; indexed load using syscall return x0 -> MUST REFUSE
@@ -577,7 +606,7 @@ test("linux-aarch64 read() into a pointer spill slot invalidates frame facts so 
     "e20300aa" +
     "200080d2" +
     "1f0001eb" +
-    "080880d2" +
+    "881580d2" +
     "010000d4" +
     "42000054" +
     "44686038" +
@@ -590,7 +619,7 @@ test("linux-aarch64 read() into a pointer spill slot invalidates frame facts so 
     abi: "zerolang-neon-arm64-v1",
     app: staleFlagApp,
     usedLength: staleFlagHex.length / 2,
-    allowedSyscalls: ["write", "exit_group"],
+    allowedSyscalls: ["getpid", "exit_group"],
   });
   const vStaleFlag = runCli(["verify", "--project", dir, "--layout", "standalone", "--no-compact", "--json"]);
   assert.equal(vStaleFlag.status, 1, vStaleFlag.stdout + vStaleFlag.stderr);
@@ -707,3 +736,228 @@ test("linux-x86_64 read() into a pointer spill slot invalidates frame facts and 
   assert.equal(tIoctl.status, 1, tIoctl.stdout + tIoctl.stderr);
   assert.equal(parseJsonOut(tIoctl.stdout).code, "opcode-not-allowed");
 });
+
+test("standalone verify refuses memory-touching syscalls whose buffer cannot be proved in region with required permissions", () => {
+  const dir = makeScratch("zerolang-syscall-buf-bounds-");
+
+  // 1. AArch64 `write` with unproven buffer pointer (x1 is len integer, x2 is top) MUST be refused.
+  const armUnprovenWriteHex =
+    "200080d2" + // movz x0, #1
+    "080880d2" + // movz x8, #64 (write)
+    "010000d4" + // svc #0
+    "000080d2" + // movz x0, #0
+    "c80b80d2" + // movz x8, #94 (exit_group)
+    "010000d4";  // svc #0
+  writeStandaloneProject(dir, {
+    target: "linux-aarch64",
+    abi: "zerolang-neon-arm64-v1",
+    app: buildStandaloneElf({ machine: 183, elfType: 3, codeHex: armUnprovenWriteHex }),
+    usedLength: armUnprovenWriteHex.length / 2,
+    allowedSyscalls: ["write", "exit_group"],
+  });
+  const armUnprovenWrite = runCli(["verify", "--project", dir, "--layout", "standalone", "--no-compact", "--json"]);
+  assert.equal(armUnprovenWrite.status, 1, armUnprovenWrite.stdout + armUnprovenWrite.stderr);
+  assert.equal(parseJsonOut(armUnprovenWrite.stdout).code, "illegal-memory-access");
+
+  // 2. AArch64 `write` with out-of-bounds length (`len + 1`) MUST be refused.
+  const armOobWriteHex =
+    "22040091" + // add x2, x1, #1 (exceeds region length!)
+    "e10300aa" + // mov x1, x0
+    "200080d2" + // movz x0, #1
+    "080880d2" + // movz x8, #64 (write)
+    "010000d4" + // svc #0
+    "000080d2" + // movz x0, #0
+    "c80b80d2" + // movz x8, #94 (exit_group)
+    "010000d4";  // svc #0
+  writeStandaloneProject(dir, {
+    target: "linux-aarch64",
+    abi: "zerolang-neon-arm64-v1",
+    app: buildStandaloneElf({ machine: 183, elfType: 3, codeHex: armOobWriteHex }),
+    usedLength: armOobWriteHex.length / 2,
+    allowedSyscalls: ["write", "exit_group"],
+  });
+  const armOobWrite = runCli(["verify", "--project", dir, "--layout", "standalone", "--no-compact", "--json"]);
+  assert.equal(armOobWrite.status, 1, armOobWrite.stdout + armOobWrite.stderr);
+  assert.equal(parseJsonOut(armOobWrite.stdout).code, "illegal-memory-access");
+
+  // 3. AArch64 `read` into read-only input region `"buf"` MUST be refused (not writable).
+  const armReadRoHex =
+    "e20301aa" + // mov x2, x1
+    "e10300aa" + // mov x1, x0 (read-only buf!)
+    "000080d2" + // movz x0, #0 (stdin)
+    "e80780d2" + // movz x8, #63 (read)
+    "010000d4" + // svc #0
+    "000080d2" + // movz x0, #0
+    "c80b80d2" + // movz x8, #94 (exit_group)
+    "010000d4";  // svc #0
+  writeStandaloneProject(dir, {
+    target: "linux-aarch64",
+    abi: "zerolang-neon-arm64-v1",
+    app: buildStandaloneElf({ machine: 183, elfType: 3, codeHex: armReadRoHex }),
+    usedLength: armReadRoHex.length / 2,
+    allowedSyscalls: ["read", "exit_group"],
+  });
+  const armReadRo = runCli(["verify", "--project", dir, "--layout", "standalone", "--no-compact", "--json"]);
+  assert.equal(armReadRo.status, 1, armReadRo.stdout + armReadRo.stderr);
+  assert.equal(parseJsonOut(armReadRo.stdout).code, "illegal-memory-access");
+
+  // 4. AArch64 `read` into unproven buffer with NO subsequent reload MUST still be refused (not merely havoc frame).
+  const armReadUnprovenHex =
+    "ff4300d1" + // sub sp, sp, #16
+    "000080d2" + // movz x0, #0
+    "e1030091" + // add x1, sp, #0 (untracked pointer)
+    "020180d2" + // movz x2, #8
+    "e80780d2" + // movz x8, #63 (read)
+    "010000d4" + // svc #0
+    "ff430091" + // add sp, sp, #16
+    "000080d2" + // movz x0, #0
+    "c80b80d2" + // movz x8, #94 (exit_group)
+    "010000d4";  // svc #0
+  writeStandaloneProject(dir, {
+    target: "linux-aarch64",
+    abi: "zerolang-neon-arm64-v1",
+    app: buildStandaloneElf({ machine: 183, elfType: 3, codeHex: armReadUnprovenHex }),
+    usedLength: armReadUnprovenHex.length / 2,
+    allowedSyscalls: ["read", "exit_group"],
+  });
+  const armReadUnproven = runCli(["verify", "--project", dir, "--layout", "standalone", "--no-compact", "--json"]);
+  assert.equal(armReadUnproven.status, 1, armReadUnproven.stdout + armReadUnproven.stderr);
+  assert.equal(parseJsonOut(armReadUnproven.stdout).code, "illegal-memory-access");
+
+  // 5. x86-64 `write` with unproven buffer and `read` into read-only `"buf"` MUST be refused.
+  const x64UnprovenWriteHex =
+    "b801000000" + // mov eax, 1 (write)
+    "bf01000000" + // mov edi, 1
+    "0f05" +       // syscall (rsi=len int, rdx=top)
+    "b8e7000000" + // mov eax, 231 (exit_group)
+    "31ff" +       // xor edi, edi
+    "0f05";        // syscall
+  writeStandaloneProject(dir, {
+    target: "linux-x86_64",
+    abi: "zerolang-leaf-v1",
+    app: buildStandaloneElf({ machine: 62, elfType: 2, codeHex: x64UnprovenWriteHex, codeSize: 0x80 }),
+    capacity: 0x80,
+    usedLength: x64UnprovenWriteHex.length / 2,
+    allowedSyscalls: ["write", "exit_group"],
+  });
+  const x64UnprovenWrite = runCli(["verify", "--project", dir, "--layout", "standalone", "--no-compact", "--json"]);
+  assert.equal(x64UnprovenWrite.status, 1, x64UnprovenWrite.stdout + x64UnprovenWrite.stderr);
+  assert.equal(parseJsonOut(x64UnprovenWrite.stdout).code, "illegal-memory-access");
+
+  const x64ReadRoHex =
+    "4889f2" +     // mov rdx, rsi
+    "4889fe" +     // mov rsi, rdi (read-only buf!)
+    "31ff" +       // xor edi, edi
+    "31c0" +       // xor eax, eax (read)
+    "0f05" +       // syscall
+    "b8e7000000" + // mov eax, 231 (exit_group)
+    "31ff" +       // xor edi, edi
+    "0f05";        // syscall
+  writeStandaloneProject(dir, {
+    target: "linux-x86_64",
+    abi: "zerolang-leaf-v1",
+    app: buildStandaloneElf({ machine: 62, elfType: 2, codeHex: x64ReadRoHex, codeSize: 0x80 }),
+    capacity: 0x80,
+    usedLength: x64ReadRoHex.length / 2,
+    allowedSyscalls: ["read", "exit_group"],
+  });
+  const x64ReadRo = runCli(["verify", "--project", dir, "--layout", "standalone", "--no-compact", "--json"]);
+  assert.equal(x64ReadRo.status, 1, x64ReadRo.stdout + x64ReadRo.stderr);
+  assert.equal(parseJsonOut(x64ReadRo.stdout).code, "illegal-memory-access");
+
+  // 6. Memory-touching struct syscall (`gettimeofday`) with unprovable out-param pointer MUST be refused.
+  const x64GettimeofdayHex =
+    "b860000000" + // mov eax, 96 (gettimeofday)
+    "0f05" +       // syscall
+    "b8e7000000" + // mov eax, 231 (exit_group)
+    "31ff" +       // xor edi, edi
+    "0f05";        // syscall
+  writeStandaloneProject(dir, {
+    target: "linux-x86_64",
+    abi: "zerolang-leaf-v1",
+    app: buildStandaloneElf({ machine: 62, elfType: 2, codeHex: x64GettimeofdayHex, codeSize: 0x80 }),
+    capacity: 0x80,
+    usedLength: x64GettimeofdayHex.length / 2,
+    allowedSyscalls: ["gettimeofday", "exit_group"],
+  });
+  const x64Gtod = runCli(["verify", "--project", dir, "--layout", "standalone", "--no-compact", "--json"]);
+  assert.equal(x64Gtod.status, 1, x64Gtod.stdout + x64Gtod.stderr);
+  assert.equal(parseJsonOut(x64Gtod.stdout).code, "illegal-memory-access");
+
+  // 7. Positive + negative writable-region `read(0, out, len)` check via verifyLeaf with contract.
+  //   48 89 f2         mov rdx, rsi     ; count = len
+  //   48 89 fe         mov rsi, rdi     ; buf = writable scratch region
+  //   31 ff            xor edi, edi     ; fd = 0
+  //   31 c0            xor eax, eax     ; SYS_read (0)
+  //   0f 05            syscall          ; offset 10
+  //   c3               ret
+  const readWritableBytes = parseHexBytes("4889f24889fe31ff31c00f05c3");
+  const rawContract = {
+    schema: "zerolang-contract-v1",
+    id: "test/read_writable",
+    version: "0.0.0",
+    target: "linux-x86_64",
+    isa_profile: "zerolang-func-v2",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + "0".repeat(64),
+    code_bytes: readWritableBytes.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [
+        {
+          reg: "rdi",
+          name: "out",
+          kind: "ptr",
+          access: "write",
+          regions: ["scratch"],
+          span_bytes: { op: "param", reg: "rsi" },
+          align: 1,
+          nullable: false,
+        },
+        {
+          reg: "rsi",
+          name: "len",
+          kind: "int",
+          width: 64,
+          signed: false,
+          min: 0,
+          max: 4096,
+        },
+      ],
+      returns: [{ reg: "rax", name: "n", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+      clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11", "flags"],
+      preserves: ["rbx", "rbp", "rsp", "r12", "r13", "r14", "r15"],
+      stack_bytes: 0,
+      stack_align: 8,
+    },
+    memory: { side_effect_class: "mem_write", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  };
+  const parsedC = parseJson(JSON.stringify(rawContract));
+  assert.equal(parsedC.ok, true);
+  if (!parsedC.ok) return;
+  const checkedC = validateContract(parsedC.value);
+  assert.equal(checkedC.ok, true, checkedC.ok ? "" : JSON.stringify(checkedC.errors));
+  if (!checkedC.ok) return;
+
+  const allowedRead = {
+    offsets: new Set<number>([10]),
+    terminatingOffsets: new Set<number>(),
+    namesByOffset: new Map<number, string>([[10, "read"]]),
+  };
+  const okRead = verifyLeaf(readWritableBytes, FUNC_V2_PROFILE, null, checkedC.value, null, undefined, null, null, null, allowedRead);
+  assert.equal(okRead.ok, true, okRead.ok ? "" : okRead.message);
+
+  // Negative: `lea rdx, [rsi + 1]` overflows the declared writable region by 1 byte -> MUST REFUSE.
+  const readOobBytes = parseHexBytes("488d56014889fe31ff31c00f05c3");
+  const allowedReadOob = {
+    offsets: new Set<number>([11]),
+    terminatingOffsets: new Set<number>(),
+    namesByOffset: new Map<number, string>([[11, "read"]]),
+  };
+  const oobRead = verifyLeaf(readOobBytes, FUNC_V2_PROFILE, null, checkedC.value, null, undefined, null, null, null, allowedReadOob);
+  assert.equal(oobRead.ok, false);
+  assert.equal(oobRead.code, "illegal-memory-access");
+});
+

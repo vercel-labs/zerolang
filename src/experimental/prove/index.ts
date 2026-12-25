@@ -87,6 +87,22 @@ export {
 } from "./counterexample.ts";
 export { PROVE_FEATURE } from "./cli.ts";
 export {
+  emptyCompactScope,
+  formatCompactExpr,
+  formatCompactExprInScope,
+  formatCompactSpecJson,
+  MAX_COMPACT_DEPTH,
+  MAX_COMPACT_EXPR_CHARS,
+  MAX_COMPACT_TOKENS,
+  parseCompactExpr,
+  parseCompactSpecJson,
+  scopeFromSpec,
+  specExprToCanonicalJson,
+  type CompactExprParseResult,
+  type CompactExprScope,
+  type CompactSpecRoundtripResult,
+} from "./compact-expr.ts";
+export {
   buildProofScaffold,
   PROVE_SCAFFOLD_SCHEMA,
   type BuildScaffoldOptions,

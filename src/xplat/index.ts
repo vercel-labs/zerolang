@@ -248,3 +248,44 @@ export {
   type VirtualHostRunOptions,
   type VirtualHostRunResult,
 } from "./virtual-host.ts";
+export {
+  WIN32_X64_KERNEL32_IMPORTS,
+  WIN32_X64_LAYOUT,
+  WIN32_X64_MAX_AUDITED_THUNK_BYTES,
+  WIN32_X64_MAX_TOTAL_AUDITED_SHIM_BYTES,
+  WIN32_X64_SHIM_CHUNKS,
+  buildWin32X64Trampolines,
+  parseWin32ShimChunkBytes,
+  type Win32ShimUnwindKind,
+  type Win32X64ShimChunk,
+} from "./win32-x64-shim.ts";
+export {
+  WIN32_X64_IMPLEMENTED_SLOTS,
+  extractWin32X64CoreUnwindEntries,
+  inspectWin32X64PeHeaders,
+  packWin32X64PortablePe,
+  verifyWin32X64PeRederivation,
+  type ExtractCoreUnwindResult,
+  type InspectWin32PeResult,
+  type PackWin32X64Options,
+  type PackWin32X64Result,
+  type VerifyWin32RederivationResult,
+  type Win32UnwindFunctionEntry,
+} from "./pack-win32.ts";
+export {
+  FIXED_WIN32_X64_STARTUP_IMPORTS,
+  WIN32_X64_SLOT_IMPORTS,
+  deriveWin32X64ImportAllowlist,
+  verifyWin32X64AbiSeam,
+  type DeriveWin32ImportsResult,
+  type VerifyWin32AbiSeamResult,
+  type Win32AbiSeamChunkReport,
+} from "./win32-x64-abi-seam.ts";
+export {
+  ensureWin32GuestExecHelper,
+  parseWin32GuestExecJson,
+  runWin32PortableNative,
+  type RunWin32PortableOptions,
+  type Win32GuestExecResult,
+  type Win32UnwindFrame,
+} from "./run-win32.ts";

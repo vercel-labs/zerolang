@@ -1046,3 +1046,100 @@ test("PR #907 hardening: step-counted host dispatch, sparse/shared-inode VFS cap
     if (badPathReplay.ok) assert.equal(badPathReplay.outcome, "replay-mismatch");
   }
 });
+
+test("replay refuses host_mem_alloc results that overlap existing mappings or fall outside fresh unmapped range", () => {
+  // Verified AArch64 core:
+  //   x0 = host_mem_alloc(8192)
+  //   if (x0 <= 0) host_exit(1)
+  //   *(u64 *)x0 = 0
+  //   host_exit(0)
+  const allocWriteCode: number[] = [];
+  allocWriteCode.push(...armMovZ(0, 8192));
+  allocWriteCode.push(...armBl(allocWriteCode.length, slotOffset(4))); // host_mem_alloc(8192)
+  allocWriteCode.push(...armCmpImm(0, 0));
+  const failBrOff = allocWriteCode.length;
+  allocWriteCode.push(...armBcond(0xd, 0)); // b.le fail (patched below)
+  allocWriteCode.push(...armStrU64(31, 0, 0)); // str xzr, [x0]
+  allocWriteCode.push(...armMovZ(0, 0));
+  allocWriteCode.push(...armBl(allocWriteCode.length, slotOffset(0))); // host_exit(0)
+  const failOff = allocWriteCode.length;
+  allocWriteCode.push(...armMovZ(0, 1));
+  allocWriteCode.push(...armBl(allocWriteCode.length, slotOffset(0))); // host_exit(1)
+  const patchedBr = armBcond(0xd, failOff - failBrOff);
+  for (let k = 0; k < 4; k++) allocWriteCode[failBrOff + k] = patchedBr[k]!;
+
+  const slots = ["host_exit", "host_mem_alloc"];
+  const liveRun = runArm64PortableEmulated({ coreBytes: allocWriteCode, allowedHostSlots: slots });
+  assert.equal(liveRun.ok, true, liveRun.ok ? "" : liveRun.message);
+  if (!liveRun.ok) return;
+  assert.equal(liveRun.outcome, "exited");
+  assert.equal(liveRun.exitCode, 0);
+
+  // Positive control: legitimate transcript replays cleanly.
+  const okReplay = replayArm64Transcript({ coreBytes: allocWriteCode, allowedHostSlots: slots }, liveRun.transcript);
+  assert.equal(okReplay.ok, true, okReplay.ok ? "" : okReplay.message);
+  if (okReplay.ok) {
+    assert.equal(okReplay.outcome, "exited");
+    assert.equal(okReplay.exitCode, 0);
+  }
+
+  const forgeAllocResult = (resultVa: number): HostCallTranscript => {
+    const entries = liveRun.transcript.entries.map((e, idx) => (idx === 0 ? { ...e, result: resultVa } : e));
+    const base = { ...liveRun.transcript, entries };
+    return { ...base, transcript_sha256: computeTranscriptDigest(base) };
+  };
+
+  // Every overlapping, unaligned, or out-of-range recorded allocation MUST fail closed with replay-mismatch.
+  const badVas: readonly { label: string; va: number }[] = [
+    { label: "read-only HostContext", va: VIRTUAL_HOST_LAYOUT.contextVa },
+    { label: "PERM_NONE shim guard", va: VIRTUAL_HOST_LAYOUT.shimGuardVa },
+    { label: "PERM_NONE stack guard", va: VIRTUAL_HOST_LAYOUT.stackGuardVa },
+    { label: "RX core image", va: VIRTUAL_HOST_LAYOUT.coreVa },
+    { label: "read-only rodata", va: VIRTUAL_HOST_LAYOUT.rodataVa },
+    { label: "partial overlap into HostContext", va: VIRTUAL_HOST_LAYOUT.contextVa - 0x1000 },
+    { label: "unaligned address", va: 0x40000100 },
+    { label: "null page / zero", va: 0 },
+    { label: "below anonymous range", va: 0x1000 },
+    { label: "at anonymous upper bound", va: 0x70000000 },
+    { label: "crosses anonymous upper bound", va: 0x6ffff000 },
+  ];
+  for (const tc of badVas) {
+    const res = replayArm64Transcript({ coreBytes: allocWriteCode, allowedHostSlots: slots }, forgeAllocResult(tc.va));
+    assert.equal(res.ok, true, `${tc.label}: unexpected verifier failure`);
+    if (res.ok) {
+      assert.equal(
+        res.outcome,
+        "replay-mismatch",
+        `expected replay-mismatch for ${tc.label} (0x${tc.va.toString(16)}), got ${res.outcome}: ${res.detail}`,
+      );
+    }
+  }
+
+  // Overlapping a previously allocated live region in the same replay must also be refused.
+  const doubleAllocCode: number[] = [];
+  doubleAllocCode.push(...armMovZ(0, 4096));
+  doubleAllocCode.push(...armBl(doubleAllocCode.length, slotOffset(4)));
+  doubleAllocCode.push(...armMovZ(0, 4096));
+  doubleAllocCode.push(...armBl(doubleAllocCode.length, slotOffset(4)));
+  doubleAllocCode.push(...armMovZ(0, 0));
+  doubleAllocCode.push(...armBl(doubleAllocCode.length, slotOffset(0)));
+
+  const dblRun = runArm64PortableEmulated({ coreBytes: doubleAllocCode, allowedHostSlots: slots });
+  assert.equal(dblRun.ok, true, dblRun.ok ? "" : dblRun.message);
+  if (!dblRun.ok) return;
+  assert.equal(dblRun.outcome, "exited");
+  const firstVa = dblRun.transcript.entries[0]!.result;
+  assert.ok(firstVa > 0);
+  const overlapEntries = dblRun.transcript.entries.map((e, idx) => (idx === 1 ? { ...e, result: firstVa } : e));
+  const overlapBase = { ...dblRun.transcript, entries: overlapEntries };
+  const overlapTranscript: HostCallTranscript = {
+    ...overlapBase,
+    transcript_sha256: computeTranscriptDigest(overlapBase),
+  };
+  const overlapReplay = replayArm64Transcript({ coreBytes: doubleAllocCode, allowedHostSlots: slots }, overlapTranscript);
+  assert.equal(overlapReplay.ok, true);
+  if (overlapReplay.ok) {
+    assert.equal(overlapReplay.outcome, "replay-mismatch");
+  }
+});
+
