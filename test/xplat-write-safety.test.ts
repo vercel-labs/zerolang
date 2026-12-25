@@ -405,6 +405,159 @@ test("verifyWriteSafety closes sub-register/masked compares, 3-op AArch64 EOR, s
   if (!oversizedFree.ok) assert.equal(oversizedFree.code, "core-unproved-host-buffer");
 });
 
+test("verifyWriteSafety refuses non-zero sign-flag refinement, memory-operand cmp/test guards, and entry back-edge untrusted-pointer overwrite", () => {
+  // 1a. `cmp rax, -64; js .done` sets SF from `rax - (-64)`, not `rax`; on the fallthrough (`jns`)
+  // rax can still be -16, so `[scratch + rax]` writes before the scratch buffer.
+  const cmpNegJns = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x8b, 0x77, 0x28,       // 00: mov rsi, [rdi + 40] (scratch)
+      0x0f, 0xb6, 0x07,             // 04: movzx eax, byte [rdi] ([0, 255])
+      0x83, 0xe0, 0x10,             // 07: and eax, 16 ([0, 16])
+      0x48, 0x83, 0xe8, 0x10,       // 0a: sub rax, 16 ([-16, 0])
+      0x48, 0x83, 0xf8, 0xc0,       // 0e: cmp rax, -64
+      0x78, 0x04,                   // 12: js +4 -> 0x18 (.done)
+      0xc6, 0x04, 0x06, 0x01,       // 14: mov byte [rsi + rax], 1 (OOB at -16!)
+      0xc3,                         // 18: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(cmpNegJns.ok, false);
+  if (!cmpNegJns.ok) assert.equal(cmpNegJns.code, "core-unproved-store");
+
+  // 1b. `cmp rax, 200000; jns .done` sets SF from `rax - 200000`; on the fallthrough (`js`)
+  // rax can still be 131069 (positive), so `add rax, 1; mov [scratch + rax], 1` overflows scratch.
+  const cmpPosJs = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x8b, 0x77, 0x28,             // 00: mov rsi, [rdi + 40] (scratch)
+      0x0f, 0xb7, 0x07,                   // 04: movzx eax, word [rdi] ([0, 65535])
+      0x48, 0x01, 0xc0,                   // 07: add rax, rax ([0, 131070])
+      0x48, 0x83, 0xe8, 0x01,             // 0a: sub rax, 1 ([-1, 131069])
+      0x48, 0x3d, 0x40, 0x0d, 0x03, 0x00, // 0e: cmp rax, 200000
+      0x79, 0x08,                         // 14: jns +8 -> 0x1e (.done)
+      0x48, 0x83, 0xc0, 0x01,             // 16: add rax, 1
+      0xc6, 0x04, 0x06, 0x01,             // 1a: mov byte [rsi + rax], 1 (OOB at +131070!)
+      0xc3,                               // 1e: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(cmpPosJs.ok, false);
+  if (!cmpPosJs.ok) assert.equal(cmpPosJs.code, "core-unproved-store");
+
+  // 1c. Unbounded decrementing loop widens rax to [-INF, 10]; after signed wraparound past -2^63
+  // to +2^63-1, `test rax, rax; jns` holds while rax > 10, so keeping the finite upper bound is unsound.
+  const testWrapJns = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x8b, 0x77, 0x28,       // 00: mov rsi, [rdi + 40] (scratch)
+      0xb8, 0x0a, 0x00, 0x00, 0x00, // 04: mov eax, 10
+      0x48, 0xff, 0xc8,             // 09: dec rax (widens to [-INF, 10])
+      0x80, 0x3f, 0x00,             // 0c: cmp byte [rdi], 0
+      0x75, 0xf8,                   // 0f: jne -8 -> 0x09
+      0x48, 0x85, 0xc0,             // 11: test rax, rax
+      0x78, 0x04,                   // 14: js +4 -> 0x1a (.done)
+      0xc6, 0x04, 0x06, 0x01,       // 16: mov byte [rsi + rax], 1 (OOB after wraparound!)
+      0xc3,                         // 1a: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(testWrapJns.ok, false);
+  if (!testWrapJns.ok) assert.equal(testWrapJns.code, "core-unproved-store");
+
+  // 1d. Positive check: `cmp rax, 0; js .done` on a finite interval [-16, 0] validly narrows to [0, 0].
+  const cmpZeroJnsOk = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x8b, 0x77, 0x28,       // 00: mov rsi, [rdi + 40] (scratch)
+      0x0f, 0xb6, 0x07,             // 04: movzx eax, byte [rdi] ([0, 255])
+      0x83, 0xe0, 0x10,             // 07: and eax, 16 ([0, 16])
+      0x48, 0x83, 0xe8, 0x10,       // 0a: sub rax, 16 ([-16, 0])
+      0x48, 0x83, 0xf8, 0x00,       // 0e: cmp rax, 0
+      0x78, 0x04,                   // 12: js +4 -> 0x18 (.done)
+      0xc6, 0x04, 0x06, 0x01,       // 14: mov byte [rsi + rax], 1 (proved [0, 0])
+      0xc3,                         // 18: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(cmpZeroJnsOk.ok, true, cmpZeroJnsOk.ok ? "" : cmpZeroJnsOk.message);
+
+  // 2a. Memory-operand `cmp qword [rcx], 64` compares `*rcx`, not `rcx`, so it must not bound `rcx`.
+  const cmpMemImm = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x83, 0xec, 0x40,       // 00: sub rsp, 64
+      0x31, 0xc9,                   // 04: xor ecx, ecx
+      0x48, 0x83, 0x39, 0x40,       // 06: cmp qword [rcx], 64
+      0x73, 0x0a,                   // 0a: jae +10 -> 0x16 (.done)
+      0xc6, 0x04, 0x0c, 0x00,       // 0c: mov byte [rsp + rcx], 0
+      0x48, 0xff, 0xc1,             // 10: inc rcx
+      0xeb, 0xf1,                   // 13: jmp -15 -> 0x06
+      0x90,                         // 15: nop
+      0x48, 0x83, 0xc4, 0x40,       // 16: add rsp, 64
+      0xc3,                         // 1a: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(cmpMemImm.ok, false);
+  if (!cmpMemImm.ok) assert.equal(cmpMemImm.code, "core-unproved-store");
+
+  // 2b. Memory-operand `cmp rcx, qword [rax]` compares `rcx` against `*rax`, not `rax` (64).
+  const cmpRegMem = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x83, 0xec, 0x40,       // 00: sub rsp, 64
+      0xb8, 0x40, 0x00, 0x00, 0x00, // 04: mov eax, 64
+      0x31, 0xc9,                   // 09: xor ecx, ecx
+      0x48, 0x3b, 0x08,             // 0b: cmp rcx, qword [rax]
+      0x73, 0x0a,                   // 0e: jae +10 -> 0x1a (.done)
+      0xc6, 0x04, 0x0c, 0x00,       // 10: mov byte [rsp + rcx], 0
+      0x48, 0xff, 0xc1,             // 14: inc rcx
+      0xeb, 0xf2,                   // 17: jmp -14 -> 0x0b
+      0x90,                         // 19: nop
+      0x48, 0x83, 0xc4, 0x40,       // 1a: add rsp, 64
+      0xc3,                         // 1e: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(cmpRegMem.ok, false);
+  if (!cmpRegMem.ok) assert.equal(cmpRegMem.code, "core-unproved-store");
+
+  // 2c. Memory-operand `test qword [rax], rax` must not refine an unchecked `host_mem_alloc` result.
+  const testMemReg = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0xbf, 0x40, 0x00, 0x00, 0x00,       // 00: mov edi, 64
+      ...x64Call(5, slotOffset(4)),       // 05: call host_mem_alloc
+      0x48, 0x85, 0x00,                   // 0a: test qword [rax], rax
+      0x78, 0x03,                         // 0d: js +3 -> 0x12 (.exit)
+      0xc6, 0x00, 0x01,                   // 0f: mov byte [rax], 1
+      0x31, 0xff,                         // 12: xor edi, edi
+      ...x64Call(0x14, slotOffset(0)),    // 14: call host_exit
+    ],
+    allowedHostSlots: ["host_exit", "host_mem_alloc"],
+  });
+  assert.equal(testMemReg.ok, false);
+  if (!testMemReg.ok) assert.equal(testMemReg.code, "core-unproved-store");
+
+  // 3. Back edge jumping to function entry (1 CFG predecessor) must join with entry's initial
+  // state rather than overwriting it, keeping caller-supplied `r12` untrusted (`Top`).
+  const entryBackEdgeOverwrite = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x41, 0xc6, 0x04, 0x24, 0x01,       // 00: mov byte [r12], 1 (r12 is Top on entry!)
+      0x4c, 0x8b, 0x67, 0x28,             // 05: mov r12, [rdi + 40] (scratch)
+      0x80, 0x3f, 0x00,                   // 09: cmp byte [rdi], 0
+      0x75, 0xf2,                         // 0c: jne -14 -> 0x00 (single CFG pred of entry)
+      0x31, 0xff,                         // 0e: xor edi, edi
+      ...x64Call(0x10, slotOffset(0)),    // 10: call host_exit
+    ],
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(entryBackEdgeOverwrite.ok, false);
+  if (!entryBackEdgeOverwrite.ok) assert.equal(entryBackEdgeOverwrite.code, "core-unproved-store");
+});
+
 test("verifyWriteSafety accepts bounded stack/scratch loops, checked alloc/free lifecycle, and infinite server loops", () => {
   // Guarded bounded stack loop: sub rsp, 64; xor ecx, ecx; .L: cmp rcx, 64; jae .done; mov byte [rsp + rcx], 0; inc rcx; jmp .L; .done: add rsp, 64; ret
   const boundedLoop = verifyWriteSafety({

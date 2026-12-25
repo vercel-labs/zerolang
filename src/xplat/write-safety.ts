@@ -532,19 +532,19 @@ function refineOnBranch(state: WsState, cond: string | null, taken: boolean): Ws
   const b = valBounds(cur);
   if (b === null) return state;
 
-  let lo = b.lo;
-  let hi = b.hi;
+  // Unbounded intervals may have wrapped across the 64-bit signed boundary, so an infinite
+  // upper bound cannot keep a lower bound under signed/sign-flag checks (and vice versa).
+  let lo = Number.isFinite(b.hi) ? b.lo : NEG_INF;
+  let hi = Number.isFinite(b.lo) ? b.hi : INF;
   if (eff === "b" || eff === "lo" || eff === "c" || eff === "nae") {
     // Unsigned < k (for non-negative k >= 0): [0, k - 1]
-    if (k >= 0) {
-      lo = Math.max(lo, 0);
-      hi = Math.min(hi, k - 1);
-    }
+    if (k < 0) return state;
+    lo = Math.max(lo, 0);
+    hi = Math.min(hi, k - 1);
   } else if (eff === "be" || eff === "ls" || eff === "na") {
-    if (k >= 0) {
-      lo = Math.max(lo, 0);
-      hi = Math.min(hi, k);
-    }
+    if (k < 0) return state;
+    lo = Math.max(lo, 0);
+    hi = Math.min(hi, k);
   } else if (eff === "l" || eff === "lt" || eff === "nge") {
     hi = Math.min(hi, k - 1);
   } else if (eff === "le" || eff === "ng") {
@@ -557,8 +557,12 @@ function refineOnBranch(state: WsState, cond: string | null, taken: boolean): Ws
     lo = Math.max(lo, k);
     hi = Math.min(hi, k);
   } else if (eff === "ns" || eff === "pl") {
+    // SF/N reflects the sign bit of `reg` itself only for `test reg, reg` or `cmp reg, 0`;
+    // for `cmp reg, k` with k != 0 it tracks `reg - k` without OF and does not bound `reg`.
+    if (!fact.isTestSelf && k !== 0) return state;
     lo = Math.max(lo, 0);
   } else if (eff === "s" || eff === "mi") {
+    if (!fact.isTestSelf && k !== 0) return state;
     hi = Math.min(hi, -1);
   } else {
     return state;
@@ -719,6 +723,9 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
     const inStates = new Map<number, WsState>();
     const visitCounts = new Map<number, number>();
     const predCount = new Map<number, number>();
+    // Count the implicit function-entry edge so a back edge to `entryIdx` is treated as a
+    // merge/header node rather than single-predecessor.
+    predCount.set(entryIdx, 1);
     for (const [, succs] of succMap) {
       for (let si = 0; si < succs.length; si++) {
         const sIdx = succs[si]!;
@@ -988,9 +995,10 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
       const dst = insn.dstReg !== null ? normReg(isa, insn.dstReg) : null;
 
       if (op === "cmp" || op === "test" || op === "subs" || op === "tst") {
-        // Record branch-guard comparison fact ONLY on full 64-bit unmasked, unmodified comparisons.
+        // Record branch-guard comparison fact ONLY on full 64-bit register-only, unmasked, unmodified comparisons.
         if (
           op === "test" &&
+          insn.memAccess.length === 0 &&
           insn.opWidth === 64 &&
           insn.immediate === null &&
           insn.readsRegs.length === 2 &&
@@ -999,6 +1007,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
           next.cmpFact = { reg: normReg(isa, insn.readsRegs[0]!), rhsConst: 0, isTestSelf: true };
         } else if (
           (op === "cmp" || op === "subs") &&
+          insn.memAccess.length === 0 &&
           insn.opWidth === 64 &&
           insn.srcWidth === 64 &&
           !insn.operandModifier &&
@@ -1007,7 +1016,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
           const r0 = normReg(isa, insn.readsRegs[0]!);
           if (insn.immediate !== null && insn.readsRegs.length === 1) {
             next.cmpFact = { reg: r0, rhsConst: insn.immediate, isTestSelf: false };
-          } else if (insn.readsRegs.length >= 2) {
+          } else if (insn.immediate === null && insn.readsRegs.length === 2) {
             const r1Val = getReg(state, isa, insn.readsRegs[1]!, curDepth);
             next.cmpFact = r1Val.kind === "const" ? { reg: r0, rhsConst: r1Val.value, isTestSelf: false } : null;
           } else {
@@ -1192,17 +1201,11 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
             worklist.push(sIdx);
             inQueue.add(sIdx);
           }
-        } else if ((predCount.get(sIdx) ?? 0) <= 1) {
-          // Single-predecessor node (e.g. immediately after a branch guard): preserve exact narrowed state without widening.
-          if (!stateEquals(edgeState, prevIn)) {
-            inStates.set(sIdx, cloneState(edgeState));
-            if (!inQueue.has(sIdx)) {
-              worklist.push(sIdx);
-              inQueue.add(sIdx);
-            }
-          }
         } else {
-          const useWiden = (visitCounts.get(sIdx) ?? 0) >= WIDEN_THRESHOLD;
+          // Join monotonically on every revisit so prior untrusted state is never overwritten;
+          // widen only at multi-predecessor merge/header nodes so post-guard blocks keep exact bounds.
+          const isMergeOrHeader = (predCount.get(sIdx) ?? 0) > 1;
+          const useWiden = isMergeOrHeader && (visitCounts.get(sIdx) ?? 0) >= WIDEN_THRESHOLD;
           const merged = joinStates(prevIn, edgeState, useWiden);
           if (!stateEquals(merged, prevIn)) {
             inStates.set(sIdx, merged);
