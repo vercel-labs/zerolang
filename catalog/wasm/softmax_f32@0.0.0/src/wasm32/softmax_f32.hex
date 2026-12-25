@@ -9,102 +9,102 @@
 001c: 07 18                                                                      ; export section, 24 bytes
 001e: 02 06 6d 65 6d 6f 72 79 02 00                                              ; export "memory" -> mem 0
 0028: 0b 73 6f 66 74 6d 61 78 5f 66 33 32 00 00                                  ; export "softmax_f32" -> func 0
-0036: 0a f3 06                                                                   ; code section, 883 bytes
-0039: 01 f0 06                                                                   ; 1 body, 880 bytes
+0036: 0a f4 06                                                                   ; code section, 884 bytes
+0039: 01 f1 06                                                                   ; 1 body, 881 bytes
 003c: 03 06 7f 04 7d 0e 7b                                                       ; locals: 3..8 i32 (i,n4,sp,dp,se,de), 9..12 f32 (m,sum,t,k), 13..26 v128
 0043: 20 02 45 04 40 41 00 0f 0b                                                 ; if n == 0 return 0
-004c: 20 02 41 80 40 4b 04 40 41 01 0f 0b                                        ; if n >u 8192 return 1
-0058: 20 00 41 80 80 04 20 02 41 02 74 6b 4b 04 40 41 01 0f 0b                   ; if src >u 65536 - n*4 return 1
-006b: 20 01 41 80 80 04 20 02 41 02 74 6b 4b 04 40 41 01 0f 0b                   ; if dst >u 65536 - n*4 return 1
-007e: 20 00 20 02 41 02 74 6a 21 07                                              ; se = src + n*4
-0088: 20 01 20 02 41 02 74 6a 21 08                                              ; de = dst + n*4
-0092: 20 00 20 01 47 20 01 20 07 49 71 20 00 20 08 49 71 04 40 41 01 0f 0b       ; reject partial overlap (allow exact dst == src)
-00a9: 20 02 41 7c 71 21 04                                                       ; n4 = n & ~3
-00b0: 43 00 00 80 ff 21 09                                                       ; f9 = m = -Inf
-00b7: 20 00 21 05                                                                ; sp = src
-00bb: 03 40                                                                      ; Pass 1: scalar row max
-00bd: 20 05 41 fc ff 03 4b 04 40 41 01 0f 0b                                     ; if sp >u 65532 return 1
-00ca: 20 09 20 05 2a 02 00 97 21 09                                              ; m = f32.max(m, f32.load(sp))
-00d4: 20 05 41 04 6a 21 05                                                       ; sp += 4
-00db: 20 03 41 01 6a 22 03 20 02 49 0d 00 0b                                     ; i += 1; br_if loop (i <u n); end
-00e8: 20 09 bc 41 80 80 80 fc 7f 46 04 40                                        ; if m == -Inf (all-masked row -> deterministic 0.0, zero NaN)
-00f4: 41 00 21 03 20 01 21 06                                                    ; i = 0, dp = dst
-00fc: 03 40                                                                      ; loop zero-fill
-00fe: 20 06 41 fc ff 03 4b 04 40 41 01 0f 0b                                     ; if dp >u 65532 return 1
-010b: 20 06 43 00 00 00 00 38 02 00                                              ; f32.store(dp, 0.0)
-0115: 20 06 41 04 6a 21 06                                                       ; dp += 4
-011c: 20 03 41 01 6a 22 03 20 02 49 0d 00 0b                                     ; i += 1; br_if loop (i <u n); end
-0129: 41 00 0f 0b                                                                ; return 0, end if
-012d: 20 09 fd 13 21 0d                                                          ; v13 = splat(m)
-0133: 43 3b aa b8 3f fd 13 21 0e                                                 ; v14 = splat(+log2e)
-013c: 43 00 00 fc c2 fd 13 21 0f                                                 ; v15 = splat(-126.0)
-0145: 43 98 fb 5b 3c fd 13 21 10                                                 ; v16 = splat(c4)
-014e: 43 34 fc 55 3d fd 13 21 11                                                 ; v17 = splat(c3)
-0157: 43 28 12 77 3e fd 13 21 12                                                 ; v18 = splat(c2)
-0160: 43 63 6b 31 3f fd 13 21 13                                                 ; v19 = splat(c1)
-0169: 43 00 00 80 3f fd 13 21 14                                                 ; v20 = splat(1.0)
-0172: 41 ff 00 fd 11 21 15                                                       ; v21 = i32x4.splat(127)
-0179: 41 00 21 03 20 00 21 05 20 01 21 06                                        ; i = 0, sp = src, dp = dst
-0185: 20 04 04 40                                                                ; if n4 != 0 (Pass 2 SIMD exp)
-0189: 03 40                                                                      ; loop
-018b: 20 05 41 f0 ff 03 4b 04 40 41 01 0f 0b                                     ; if sp >u 65520 return 1
-0198: 20 06 41 f0 ff 03 4b 04 40 41 01 0f 0b                                     ; if dp >u 65520 return 1
-01a5: 20 05 fd 00 00 00 20 0d fd e5 01 20 0e fd e6 01 22 17                      ; v23 = raw_t = (x - m) * log2e
-01b7: 20 0f fd 44 21 19                                                          ; v25 = mask = f32x4.gt(raw_t, -126.0)
-01bd: 20 17 20 0f fd e9 01 22 17                                                 ; v23 = t = max(raw_t, -126.0)
-01c6: fd 68 21 18                                                                ; v24 = k = floor(t)
-01ca: 20 17 20 18 fd e5 01 21 17                                                 ; v23 = f = t - k
-01d3: 20 18 fd f8 01 20 15 fd ae 01 41 17 fd ab 01 21 18                         ; v24 = pow2k
-01e4: 20 10 20 17 fd e6 01 20 11 fd e4 01                                        ; p = c4*f + c3
-01f0: 20 17 fd e6 01 20 12 fd e4 01                                              ; p = p*f + c2
-01fa: 20 17 fd e6 01 20 13 fd e4 01                                              ; p = p*f + c1
-0204: 20 17 fd e6 01 20 14 fd e4 01                                              ; p = p*f + 1.0
-020e: 20 18 fd e6 01 20 19 fd 4e 22 17                                           ; v23 = e = (p * pow2k) & mask (zeroes <= -126)
-0219: 20 16 fd e4 01 21 16                                                       ; v22 += e
-0220: 20 06 20 17 fd 0b 00 00                                                    ; v128.store(dp, e)
-0228: 20 05 41 10 6a 21 05                                                       ; sp += 16
-022f: 20 06 41 10 6a 21 06                                                       ; dp += 16
-0236: 20 03 41 04 6a 22 03 20 04 49 0d 00 0b                                     ; i += 4; br_if loop (i <u n4); end
-0243: 0b                                                                         ; end if
-0244: 20 16 fd 1f 00 20 16 fd 1f 01 92 20 16 fd 1f 02 92 20 16 fd 1f 03 92 21 0a ; f10 = sum = hsum(v22)
-025d: 20 03 20 02 49 04 40                                                       ; if i <u n (Pass 2 scalar tail)
-0264: 03 40                                                                      ; loop
-0266: 20 05 41 fc ff 03 4b 04 40 41 01 0f 0b                                     ; if sp >u 65532 return 1
-0273: 20 06 41 fc ff 03 4b 04 40 41 01 0f 0b                                     ; if dp >u 65532 return 1
-0280: 20 05 2a 02 00 20 09 93 43 3b aa b8 3f 94 22 0b                            ; f11 = t = (x - m) * log2e
-0290: 43 00 00 fc c2 5f 04 40                                                    ; if t <= -126.0
-0298: 20 06 43 00 00 00 00 38 02 00                                              ; f32.store(dp, 0.0)
-02a2: 05                                                                         ; else
-02a3: 20 0b 8e 21 0c                                                             ; f12 = k = floor(t)
-02a8: 20 0b 20 0c 93 21 0b                                                       ; f11 = f = t - k
-02af: 20 0c fc 00 41 ff 00 6a 41 17 74 be 21 0c                                  ; f12 = pow2k
-02bd: 43 98 fb 5b 3c 20 0b 94 43 34 fc 55 3d 92                                  ; p = c4*f + c3
-02cb: 20 0b 94 43 28 12 77 3e 92                                                 ; p = p*f + c2
-02d4: 20 0b 94 43 63 6b 31 3f 92                                                 ; p = p*f + c1
-02dd: 20 0b 94 43 00 00 80 3f 92                                                 ; p = p*f + 1.0
-02e6: 20 0c 94 22 0b                                                             ; f11 = e = p * pow2k
-02eb: 20 0a 92 21 0a                                                             ; sum += e
-02f0: 20 06 20 0b 38 02 00                                                       ; f32.store(dp, e)
-02f7: 0b                                                                         ; end if
-02f8: 20 05 41 04 6a 21 05                                                       ; sp += 4
-02ff: 20 06 41 04 6a 21 06                                                       ; dp += 4
-0306: 20 03 41 01 6a 22 03 20 02 49 0d 00 0b                                     ; i += 1; br_if loop (i <u n); end
-0313: 0b                                                                         ; end if
-0314: 20 0a 43 00 00 00 00 5b 04 40 41 00 0f 0b                                  ; if sum == 0.0 return 0
-0322: 43 00 00 80 3f 20 0a 95 22 0b fd 13 21 1a                                  ; f11 = inv_sum = 1.0 / sum, v26 = splat(inv_sum)
-0330: 41 00 21 03 20 01 21 06                                                    ; i = 0, dp = dst
-0338: 20 04 04 40                                                                ; if n4 != 0 (Pass 3 SIMD normalize)
-033c: 03 40                                                                      ; loop
-033e: 20 06 41 f0 ff 03 4b 04 40 41 01 0f 0b                                     ; if dp >u 65520 return 1
-034b: 20 06 20 06 fd 00 00 00 20 1a fd e6 01 fd 0b 00 00                         ; v128.store(dp, v128.load(dp) * inv_sum)
-035c: 20 06 41 10 6a 21 06                                                       ; dp += 16
-0363: 20 03 41 04 6a 22 03 20 04 49 0d 00 0b                                     ; i += 4; br_if loop (i <u n4); end
-0370: 0b                                                                         ; end if
-0371: 20 03 20 02 49 04 40                                                       ; if i <u n (Pass 3 scalar tail)
-0378: 03 40                                                                      ; loop
-037a: 20 06 41 fc ff 03 4b 04 40 41 01 0f 0b                                     ; if dp >u 65532 return 1
-0387: 20 06 20 06 2a 02 00 20 0b 94 38 02 00                                     ; f32.store(dp, f32.load(dp) * inv_sum)
-0394: 20 06 41 04 6a 21 06                                                       ; dp += 4
-039b: 20 03 41 01 6a 22 03 20 02 49 0d 00 0b                                     ; i += 1; br_if loop (i <u n); end
-03a8: 0b                                                                         ; end if
-03a9: 41 00 0b                                                                   ; return 0, end
+004c: 20 02 41 80 c0 00 4b 04 40 41 01 0f 0b                                     ; if n >u 8192 return 1
+0059: 20 00 41 80 80 04 20 02 41 02 74 6b 4b 04 40 41 01 0f 0b                   ; if src >u 65536 - n*4 return 1
+006c: 20 01 41 80 80 04 20 02 41 02 74 6b 4b 04 40 41 01 0f 0b                   ; if dst >u 65536 - n*4 return 1
+007f: 20 00 20 02 41 02 74 6a 21 07                                              ; se = src + n*4
+0089: 20 01 20 02 41 02 74 6a 21 08                                              ; de = dst + n*4
+0093: 20 00 20 01 47 20 01 20 07 49 71 20 00 20 08 49 71 04 40 41 01 0f 0b       ; reject partial overlap (allow exact dst == src)
+00aa: 20 02 41 7c 71 21 04                                                       ; n4 = n & ~3
+00b1: 43 00 00 80 ff 21 09                                                       ; f9 = m = -Inf
+00b8: 20 00 21 05                                                                ; sp = src
+00bc: 03 40                                                                      ; Pass 1: scalar row max
+00be: 20 05 41 fc ff 03 4b 04 40 41 01 0f 0b                                     ; if sp >u 65532 return 1
+00cb: 20 09 20 05 2a 02 00 97 21 09                                              ; m = f32.max(m, f32.load(sp))
+00d5: 20 05 41 04 6a 21 05                                                       ; sp += 4
+00dc: 20 03 41 01 6a 22 03 20 02 49 0d 00 0b                                     ; i += 1; br_if loop (i <u n); end
+00e9: 20 09 bc 41 80 80 80 fc 7f 46 04 40                                        ; if m == -Inf (all-masked row -> deterministic 0.0, zero NaN)
+00f5: 41 00 21 03 20 01 21 06                                                    ; i = 0, dp = dst
+00fd: 03 40                                                                      ; loop zero-fill
+00ff: 20 06 41 fc ff 03 4b 04 40 41 01 0f 0b                                     ; if dp >u 65532 return 1
+010c: 20 06 43 00 00 00 00 38 02 00                                              ; f32.store(dp, 0.0)
+0116: 20 06 41 04 6a 21 06                                                       ; dp += 4
+011d: 20 03 41 01 6a 22 03 20 02 49 0d 00 0b                                     ; i += 1; br_if loop (i <u n); end
+012a: 41 00 0f 0b                                                                ; return 0, end if
+012e: 20 09 fd 13 21 0d                                                          ; v13 = splat(m)
+0134: 43 3b aa b8 3f fd 13 21 0e                                                 ; v14 = splat(+log2e)
+013d: 43 00 00 fc c2 fd 13 21 0f                                                 ; v15 = splat(-126.0)
+0146: 43 98 fb 5b 3c fd 13 21 10                                                 ; v16 = splat(c4)
+014f: 43 34 fc 55 3d fd 13 21 11                                                 ; v17 = splat(c3)
+0158: 43 28 12 77 3e fd 13 21 12                                                 ; v18 = splat(c2)
+0161: 43 63 6b 31 3f fd 13 21 13                                                 ; v19 = splat(c1)
+016a: 43 00 00 80 3f fd 13 21 14                                                 ; v20 = splat(1.0)
+0173: 41 ff 00 fd 11 21 15                                                       ; v21 = i32x4.splat(127)
+017a: 41 00 21 03 20 00 21 05 20 01 21 06                                        ; i = 0, sp = src, dp = dst
+0186: 20 04 04 40                                                                ; if n4 != 0 (Pass 2 SIMD exp)
+018a: 03 40                                                                      ; loop
+018c: 20 05 41 f0 ff 03 4b 04 40 41 01 0f 0b                                     ; if sp >u 65520 return 1
+0199: 20 06 41 f0 ff 03 4b 04 40 41 01 0f 0b                                     ; if dp >u 65520 return 1
+01a6: 20 05 fd 00 00 00 20 0d fd e5 01 20 0e fd e6 01 22 17                      ; v23 = raw_t = (x - m) * log2e
+01b8: 20 0f fd 44 21 19                                                          ; v25 = mask = f32x4.gt(raw_t, -126.0)
+01be: 20 17 20 0f fd e9 01 22 17                                                 ; v23 = t = max(raw_t, -126.0)
+01c7: fd 68 21 18                                                                ; v24 = k = floor(t)
+01cb: 20 17 20 18 fd e5 01 21 17                                                 ; v23 = f = t - k
+01d4: 20 18 fd f8 01 20 15 fd ae 01 41 17 fd ab 01 21 18                         ; v24 = pow2k
+01e5: 20 10 20 17 fd e6 01 20 11 fd e4 01                                        ; p = c4*f + c3
+01f1: 20 17 fd e6 01 20 12 fd e4 01                                              ; p = p*f + c2
+01fb: 20 17 fd e6 01 20 13 fd e4 01                                              ; p = p*f + c1
+0205: 20 17 fd e6 01 20 14 fd e4 01                                              ; p = p*f + 1.0
+020f: 20 18 fd e6 01 20 19 fd 4e 22 17                                           ; v23 = e = (p * pow2k) & mask (zeroes <= -126)
+021a: 20 16 fd e4 01 21 16                                                       ; v22 += e
+0221: 20 06 20 17 fd 0b 00 00                                                    ; v128.store(dp, e)
+0229: 20 05 41 10 6a 21 05                                                       ; sp += 16
+0230: 20 06 41 10 6a 21 06                                                       ; dp += 16
+0237: 20 03 41 04 6a 22 03 20 04 49 0d 00 0b                                     ; i += 4; br_if loop (i <u n4); end
+0244: 0b                                                                         ; end if
+0245: 20 16 fd 1f 00 20 16 fd 1f 01 92 20 16 fd 1f 02 92 20 16 fd 1f 03 92 21 0a ; f10 = sum = hsum(v22)
+025e: 20 03 20 02 49 04 40                                                       ; if i <u n (Pass 2 scalar tail)
+0265: 03 40                                                                      ; loop
+0267: 20 05 41 fc ff 03 4b 04 40 41 01 0f 0b                                     ; if sp >u 65532 return 1
+0274: 20 06 41 fc ff 03 4b 04 40 41 01 0f 0b                                     ; if dp >u 65532 return 1
+0281: 20 05 2a 02 00 20 09 93 43 3b aa b8 3f 94 22 0b                            ; f11 = t = (x - m) * log2e
+0291: 43 00 00 fc c2 5f 04 40                                                    ; if t <= -126.0
+0299: 20 06 43 00 00 00 00 38 02 00                                              ; f32.store(dp, 0.0)
+02a3: 05                                                                         ; else
+02a4: 20 0b 8e 21 0c                                                             ; f12 = k = floor(t)
+02a9: 20 0b 20 0c 93 21 0b                                                       ; f11 = f = t - k
+02b0: 20 0c fc 00 41 ff 00 6a 41 17 74 be 21 0c                                  ; f12 = pow2k
+02be: 43 98 fb 5b 3c 20 0b 94 43 34 fc 55 3d 92                                  ; p = c4*f + c3
+02cc: 20 0b 94 43 28 12 77 3e 92                                                 ; p = p*f + c2
+02d5: 20 0b 94 43 63 6b 31 3f 92                                                 ; p = p*f + c1
+02de: 20 0b 94 43 00 00 80 3f 92                                                 ; p = p*f + 1.0
+02e7: 20 0c 94 22 0b                                                             ; f11 = e = p * pow2k
+02ec: 20 0a 92 21 0a                                                             ; sum += e
+02f1: 20 06 20 0b 38 02 00                                                       ; f32.store(dp, e)
+02f8: 0b                                                                         ; end if
+02f9: 20 05 41 04 6a 21 05                                                       ; sp += 4
+0300: 20 06 41 04 6a 21 06                                                       ; dp += 4
+0307: 20 03 41 01 6a 22 03 20 02 49 0d 00 0b                                     ; i += 1; br_if loop (i <u n); end
+0314: 0b                                                                         ; end if
+0315: 20 0a 43 00 00 00 00 5b 04 40 41 00 0f 0b                                  ; if sum == 0.0 return 0
+0323: 43 00 00 80 3f 20 0a 95 22 0b fd 13 21 1a                                  ; f11 = inv_sum = 1.0 / sum, v26 = splat(inv_sum)
+0331: 41 00 21 03 20 01 21 06                                                    ; i = 0, dp = dst
+0339: 20 04 04 40                                                                ; if n4 != 0 (Pass 3 SIMD normalize)
+033d: 03 40                                                                      ; loop
+033f: 20 06 41 f0 ff 03 4b 04 40 41 01 0f 0b                                     ; if dp >u 65520 return 1
+034c: 20 06 20 06 fd 00 00 00 20 1a fd e6 01 fd 0b 00 00                         ; v128.store(dp, v128.load(dp) * inv_sum)
+035d: 20 06 41 10 6a 21 06                                                       ; dp += 16
+0364: 20 03 41 04 6a 22 03 20 04 49 0d 00 0b                                     ; i += 4; br_if loop (i <u n4); end
+0371: 0b                                                                         ; end if
+0372: 20 03 20 02 49 04 40                                                       ; if i <u n (Pass 3 scalar tail)
+0379: 03 40                                                                      ; loop
+037b: 20 06 41 fc ff 03 4b 04 40 41 01 0f 0b                                     ; if dp >u 65532 return 1
+0388: 20 06 20 06 2a 02 00 20 0b 94 38 02 00                                     ; f32.store(dp, f32.load(dp) * inv_sum)
+0395: 20 06 41 04 6a 21 06                                                       ; dp += 4
+039c: 20 03 41 01 6a 22 03 20 02 49 0d 00 0b                                     ; i += 1; br_if loop (i <u n); end
+03a9: 0b                                                                         ; end if
+03aa: 41 00 0b                                                                   ; return 0, end

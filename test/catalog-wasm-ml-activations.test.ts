@@ -63,9 +63,9 @@ function resealTempBundle(dir: string): void {
 
 test("silu_f32, rmsnorm_f32, and softmax_f32 validate, verify, pass fmt/lint, and fail closed on tamper", () => {
   const bundles = [
-    { dir: SILU_DIR, hex: join(SILU_DIR, "src/wasm32/silu_f32.hex"), bytes: 668, loops: 2, cases: 4 },
-    { dir: RMS_DIR, hex: join(RMS_DIR, "src/wasm32/rmsnorm_f32.hex"), bytes: 663, loops: 4, cases: 3 },
-    { dir: SOFTMAX_DIR, hex: join(SOFTMAX_DIR, "src/wasm32/softmax_f32.hex"), bytes: 940, loops: 6, cases: 4 },
+    { dir: SILU_DIR, hex: join(SILU_DIR, "src/wasm32/silu_f32.hex"), bytes: 669, loops: 2, cases: 4 },
+    { dir: RMS_DIR, hex: join(RMS_DIR, "src/wasm32/rmsnorm_f32.hex"), bytes: 664, loops: 4, cases: 3 },
+    { dir: SOFTMAX_DIR, hex: join(SOFTMAX_DIR, "src/wasm32/softmax_f32.hex"), bytes: 941, loops: 6, cases: 4 },
   ];
   for (const b of bundles) {
     const val = runCli(["catalog", "validate", "--dir", b.dir, "--json"]);
@@ -309,4 +309,65 @@ test("softmax_f32 matches f64 oracle within 1e-5, handles mixed -Inf and all-mas
   for (let i = 0; i < n; i++) {
     assert.equal(v8View.getUint32(dstPtr + i * 4, true), 0);
   }
+});
+
+test("security regression: oversized and wrapping n returns 1 with all 64 KiB memory untouched across silu_f32, rmsnorm_f32, and softmax_f32", () => {
+  const oversizedNs = [8193, 16384, 0x40000001, 0x7fffffff, 0xffffe001, 0xffffffff];
+  const epsBits = f32Bits(1e-5);
+
+  const checkKernel = (
+    hexPath: string,
+    exportName: string,
+    callV8: (fn: (...args: number[]) => number, n: number) => number,
+    interpArgs: (n: number) => ReturnType<typeof i32Val>[],
+  ): void => {
+    const bytes = loadBytes(hexPath);
+    const v8Inst = new WASM_API.Instance(new WASM_API.Module(bytes));
+    const v8Mem = new Uint8Array((v8Inst.exports.memory as { buffer: ArrayBuffer }).buffer);
+    const v8Fn = v8Inst.exports[exportName] as (...args: number[]) => number;
+
+    const dec = decodeWasmModule(bytes);
+    assert.equal(dec.ok, true);
+    if (!dec.ok) return;
+    const zInstRes = instantiateModule(dec.module);
+    assert.equal(zInstRes.ok, true);
+    if (!zInstRes.ok) return;
+    const zInst = zInstRes.instance;
+    const zMem = zInst.memories[0]!.bytes;
+
+    // Fill entire 64 KiB linear memory with a deterministic non-zero canary pattern
+    const snapshot = new Uint8Array(65536);
+    for (let i = 0; i < 65536; i++) snapshot[i] = ((i * 73 + 0x5a) & 0xff);
+    v8Mem.set(snapshot);
+    zMem.set(snapshot);
+
+    for (const n of oversizedNs) {
+      assert.equal(callV8(v8Fn, n), 1, `${exportName} V8 must reject n=${n}`);
+      assert.equal(Buffer.compare(v8Mem, snapshot), 0, `${exportName} V8 mutated memory on n=${n}`);
+
+      const zr = callExport(zInst, exportName, interpArgs(n));
+      assert.equal(zr.status, "returned", JSON.stringify(zr));
+      assert.equal((zr.values[0] as { a: number }).a, 1, `${exportName} interp must reject n=${n}`);
+      assert.equal(Buffer.compare(zMem, snapshot), 0, `${exportName} interp mutated memory on n=${n}`);
+    }
+  };
+
+  checkKernel(
+    join(SILU_DIR, "src/wasm32/silu_f32.hex"),
+    "silu_f32",
+    (fn, n) => fn(0, 64, n),
+    (n) => [i32Val(0), i32Val(64), i32Val(n)],
+  );
+  checkKernel(
+    join(RMS_DIR, "src/wasm32/rmsnorm_f32.hex"),
+    "rmsnorm_f32",
+    (fn, n) => fn(0, 64, 128, n, epsBits),
+    (n) => [i32Val(0), i32Val(64), i32Val(128), i32Val(n), i32Val(epsBits)],
+  );
+  checkKernel(
+    join(SOFTMAX_DIR, "src/wasm32/softmax_f32.hex"),
+    "softmax_f32",
+    (fn, n) => fn(0, 64, n),
+    (n) => [i32Val(0), i32Val(64), i32Val(n)],
+  );
 });

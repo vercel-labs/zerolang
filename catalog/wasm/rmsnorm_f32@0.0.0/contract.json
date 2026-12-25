@@ -6,8 +6,8 @@
   "isa_profile": "zerolang-wasm32-browser-v1",
   "verification_mode": "self_verified",
   "worker_only": false,
-  "code_sha256": "sha256:d1fadc41192edcfb6b3ad13634a7553ff66d134b53842d9993eb9e3403dcf5f9",
-  "code_bytes": 663,
+  "code_sha256": "sha256:d9bab550503c0f3221d3ea9face3290fd9bb0d1040fb8ce161e2379a2cf73004",
+  "code_bytes": 664,
   "export": "rmsnorm_f32",
   "abi": {
     "params": [
