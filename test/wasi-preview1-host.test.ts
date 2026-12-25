@@ -475,6 +475,17 @@ test("security regression: symlink fixtureDir root is refused fail-closed, and r
   const manyRep = traceWasmModule(makeWasiHelloModule(0), { fixtureDir: manyDir });
   assert.equal(manyRep.ok, false);
   assert.equal(manyRep.code, "fixture-unavailable");
+
+  // 4. Directory with > MAX_FIXTURE_ENTRIES unsafe/backslash-named entries counts every seen entry
+  //    against MAX_FIXTURE_ENTRIES and fails closed instead of enumerating without bound.
+  const backslashDir = join(scratch, "backslash-entries");
+  mkdirSync(backslashDir, { recursive: true });
+  for (let i = 0; i < MAX_FIXTURE_ENTRIES + 16; i++) {
+    writeFileSync(join(backslashDir, "bad\\" + String(i).padStart(4, "0") + ".txt"), "x");
+  }
+  const bsRep = traceWasmModule(makeWasiHelloModule(0), { fixtureDir: backslashDir });
+  assert.equal(bsRep.ok, false);
+  assert.equal(bsRep.code, "fixture-unavailable");
 });
 
 test("proc_exit called from a module start section exits cleanly (ok on 0, non-zero exitCode on non-zero)", () => {

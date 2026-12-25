@@ -384,14 +384,14 @@ function snapshotOpenDirFd(
     for (;;) {
       const dirent: Dirent | null = dirHandle.readSync();
       if (dirent === null) break;
-      const name = dirent.name;
-      if (!isSingleSafeEntryName(name)) continue;
-      // Charge every visited entry against the budget up front, whether accepted or rejected,
-      // and fail closed immediately once the entry cap is exceeded.
+      // Charge every directory entry seen (including unsafe or rejected names) against
+      // MAX_FIXTURE_ENTRIES before filtering, and fail closed immediately when exceeded.
       budget.entries += 1;
       if (budget.entries > MAX_FIXTURE_ENTRIES) {
         return null;
       }
+      const name = dirent.name;
+      if (!isSingleSafeEntryName(name)) continue;
 
       const childRel = fdRelativePath(dirFd, name);
       let st: Stats;
