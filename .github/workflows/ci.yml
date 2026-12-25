@@ -333,3 +333,39 @@ jobs:
         env:
           ZERO_REQUIRE_DARWIN_ARM64: "1"
         run: node --test test/xplat-darwin-arm64.test.ts test/xplat-darwin-launcher.test.ts
+
+  xplat-win32-x64:
+    name: Verify (Windows x86-64 non-admin launcher)
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build non-admin guest-exec-win32 helper
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = if (Test-Path $vswhere) { & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath } else { "" }
+          if ($vsPath -and (Test-Path "$vsPath\VC\Auxiliary\Build\vcvars64.bat")) {
+            cmd /c "`"$vsPath\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /O2 /W4 /WX native\guest-exec-win32.c /Fe:dist\guest-exec-win32.exe kernel32.lib"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gcc -O2 -Wall -Wextra -Werror native/guest-exec-win32.c -o dist/guest-exec-win32.exe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Run win32-x86_64 native conformance, virtual-unwind, and fault/trap tests
+        env:
+          ZERO_REQUIRE_WIN32_X64: "1"
+        run: node --test test/xplat-win32-x64.test.ts

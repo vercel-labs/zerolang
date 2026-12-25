@@ -1,0 +1,608 @@
+/**
+ * Static Windows x86-64 (`win32-x86_64`) `--abi-seam` verifier and minimal `KERNEL32.dll`
+ * import allowlist derivation for the audited Win64 pass-through host shim.
+ *
+ * Proves statically over `WIN32_X64_SHIM_CHUNKS`:
+ *  1. Hard byte ceilings (`<= 128 B`/slot thunk, `<= 3,072 B` total audited bytes).
+ *  2. Every instruction decodes cleanly (`decodeLeaf` + pinned `ff 15 disp32` IAT call + `ud2`),
+ *     with zero raw `syscall`/`int`/`sysenter` instructions.
+ *  3. Every `ff 15 disp32` indirect call targets one of the 12 pinned `KERNEL32.dll` IAT slots.
+ *  4. Every internal branch/call target lands on an exact instruction boundary inside the chunk
+ *     or a known shim chunk / `core_main` (`0x4000`).
+ *  5. Every host slot thunk obeys the exact Win64 self-aligning RBP frame prolog
+ *     (`push rbp; mov rbp, rsp; and rsp, -16; sub rsp, N`), preserves all 6 portable callee-saved
+ *     registers (`rbx, rbp, r12, r13, r14, r15`), and restores exact caller `rsp` + `rbp` on return.
+ */
+import { decodeLeaf, type DecodedInsn } from "../verify/decode-x64.ts";
+import { resolveAllowedHostSlots } from "./host-abi.ts";
+import {
+  WIN32_X64_KERNEL32_IMPORTS,
+  WIN32_X64_LAYOUT,
+  WIN32_X64_MAX_AUDITED_THUNK_BYTES,
+  WIN32_X64_MAX_TOTAL_AUDITED_SHIM_BYTES,
+  WIN32_X64_SHIM_CHUNKS,
+  parseWin32ShimChunkBytes,
+  type Win32X64ShimChunk,
+} from "./win32-x64-shim.ts";
+
+const PORTABLE_X64_CALLEE_SAVED: ReadonlySet<string> = new Set([
+  "rbx",
+  "rbp",
+  "r12",
+  "r13",
+  "r14",
+  "r15",
+]);
+
+const PORTABLE_X64_NON_RBP_CALLEE_SAVED: ReadonlySet<string> = new Set([
+  "rbx",
+  "r12",
+  "r13",
+  "r14",
+  "r15",
+]);
+
+/** Fixed `KERNEL32.dll` imports required by `_start`, `parse_cmdline_utf8`, `veh_handler`, and `thunk_unwind_handler`. */
+export const FIXED_WIN32_X64_STARTUP_IMPORTS: readonly string[] = [
+  "AddVectoredExceptionHandler",
+  "ExitProcess",
+  "GetCommandLineW",
+  "GetStdHandle",
+  "IsDebuggerPresent",
+  "SetErrorMode",
+  "TerminateProcess",
+  "VirtualProtect",
+  "WideCharToMultiByte",
+];
+
+/** Per-slot additional `KERNEL32.dll` imports for the Phase 8 3-slot Win32 x64 slice. */
+export const WIN32_X64_SLOT_IMPORTS: Readonly<Record<number, readonly string[]>> = {
+  0: ["ExitProcess"],
+  1: ["GetLastError", "ReadFile"],
+  2: ["GetLastError", "WriteFile"],
+};
+
+export type Win32AbiSeamChunkReport = {
+  readonly name: string;
+  readonly rva: number;
+  readonly slotIndex: number;
+  readonly bytes: number;
+  readonly iatCalls: readonly string[];
+};
+
+export type VerifyWin32AbiSeamResult =
+  | {
+      readonly ok: true;
+      readonly totalAuditedBytes: number;
+      readonly maxThunkBytes: number;
+      readonly chunkCount: number;
+      readonly importsObserved: readonly string[];
+      readonly chunks: readonly Win32AbiSeamChunkReport[];
+    }
+  | {
+      readonly ok: false;
+      readonly code: string;
+      readonly chunk: string;
+      readonly offset: number;
+      readonly message: string;
+    };
+
+export type DeriveWin32ImportsResult =
+  | { readonly ok: true; readonly imports: readonly string[] }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+type DecodedWin32ShimItem =
+  | { readonly kind: "leaf"; readonly off: number; readonly len: number; readonly insn: DecodedInsn }
+  | { readonly kind: "iat_call"; readonly off: number; readonly len: number; readonly targetRva: number; readonly apiName: string }
+  | { readonly kind: "ud2"; readonly off: number; readonly len: number };
+
+function normX64Reg(reg: string): string {
+  switch (reg) {
+    case "eax": case "ax": case "al": case "ah": return "rax";
+    case "ebx": case "bx": case "bl": case "bh": return "rbx";
+    case "ecx": case "cx": case "cl": case "ch": return "rcx";
+    case "edx": case "dx": case "dl": case "dh": return "rdx";
+    case "esi": case "si": case "sil": return "rsi";
+    case "edi": case "di": case "dil": return "rdi";
+    case "ebp": case "bp": case "bpl": return "rbp";
+    case "esp": case "sp": case "spl": return "rsp";
+    case "r8d": case "r8w": case "r8b": return "r8";
+    case "r9d": case "r9w": case "r9b": return "r9";
+    case "r10d": case "r10w": case "r10b": return "r10";
+    case "r11d": case "r11w": case "r11b": return "r11";
+    case "r12d": case "r12w": case "r12b": return "r12";
+    case "r13d": case "r13w": case "r13b": return "r13";
+    case "r14d": case "r14w": case "r14b": return "r14";
+    case "r15d": case "r15w": case "r15b": return "r15";
+    default: return reg;
+  }
+}
+
+/**
+ * Derives the minimal sorted `KERNEL32.dll` import set required for a portable `win32-x86_64`
+ * core given its declared `allowedHostSlots`.
+ */
+export function deriveWin32X64ImportAllowlist(
+  allowedHostSlots: readonly string[],
+): DeriveWin32ImportsResult {
+  const resolved = resolveAllowedHostSlots(allowedHostSlots);
+  if (!resolved.ok) {
+    return { ok: false, code: resolved.code, message: resolved.message };
+  }
+  const set = new Set<string>(FIXED_WIN32_X64_STARTUP_IMPORTS);
+  for (let i = 0; i < resolved.slots.length; i++) {
+    const slot = resolved.slots[i]!;
+    const apis = WIN32_X64_SLOT_IMPORTS[slot.index];
+    if (apis === undefined) {
+      return {
+        ok: false,
+        code: "win32-slot-not-implemented",
+        message: `Slot '${slot.name}' (${String(slot.index)}) is not implemented in win32-x86_64 Phase 8`,
+      };
+    }
+    for (let j = 0; j < apis.length; j++) set.add(apis[j]!);
+  }
+  return { ok: true, imports: Array.from(set).sort() };
+}
+
+/**
+ * Verifies every audited Win64 x86-64 shim chunk statically for hard byte ceilings,
+ * pinned `KERNEL32.dll` IAT call targets, exact Win64 RBP frame prolog/epilog discipline,
+ * and preservation of all 6 portable callee-saved registers (`rbx, rbp, r12, r13, r14, r15`).
+ */
+export function verifyWin32X64AbiSeam(
+  chunks: readonly Win32X64ShimChunk[] = WIN32_X64_SHIM_CHUNKS,
+): VerifyWin32AbiSeamResult {
+  const iatMap = new Map<number, string>();
+  for (let i = 0; i < WIN32_X64_KERNEL32_IMPORTS.length; i++) {
+    iatMap.set(WIN32_X64_LAYOUT.iatRva + i * 8, WIN32_X64_KERNEL32_IMPORTS[i]!);
+  }
+
+  const chunkEntryRvas = new Set<number>();
+  chunkEntryRvas.add(WIN32_X64_LAYOUT.coreRva); // _start -> core_main (0x4000)
+  for (let i = 0; i < chunks.length; i++) {
+    chunkEntryRvas.add(chunks[i]!.rva);
+  }
+
+  let totalAuditedBytes = 0;
+  let maxThunkBytes = 0;
+  const allImports = new Set<string>();
+  const reports: Win32AbiSeamChunkReport[] = [];
+
+  for (let ci = 0; ci < chunks.length; ci++) {
+    const ch = chunks[ci]!;
+    const bytes = parseWin32ShimChunkBytes(ch);
+    totalAuditedBytes += bytes.length;
+    if (ch.slotIndex >= 0) {
+      if (bytes.length > maxThunkBytes) maxThunkBytes = bytes.length;
+      if (bytes.length > WIN32_X64_MAX_AUDITED_THUNK_BYTES) {
+        return {
+          ok: false,
+          code: "win32-abi-seam-thunk-size",
+          chunk: ch.name,
+          offset: 0,
+          message: `Slot thunk '${ch.name}' is ${String(bytes.length)} B (ceiling ${String(WIN32_X64_MAX_AUDITED_THUNK_BYTES)} B)`,
+        };
+      }
+    }
+
+    // Decode chunk: allow `decodeLeaf` + pinned `ff 15 disp32` IAT call + `0f 0b` (`ud2`).
+    const items: DecodedWin32ShimItem[] = [];
+    let pos = 0;
+    while (pos < bytes.length) {
+      if (pos + 6 <= bytes.length && bytes[pos] === 0xff && bytes[pos + 1] === 0x15) {
+        const dv = new DataView(Uint8Array.from(bytes.slice(pos + 2, pos + 6)).buffer);
+        const disp = dv.getInt32(0, true);
+        const targetRva = ch.rva + pos + 6 + disp;
+        const apiName = iatMap.get(targetRva);
+        if (apiName === undefined) {
+          return {
+            ok: false,
+            code: "win32-abi-seam-unknown-iat",
+            chunk: ch.name,
+            offset: pos,
+            message: `Indirect IAT call at 0x${(ch.rva + pos).toString(16)} targets unpinned RVA 0x${targetRva.toString(16)}`,
+          };
+        }
+        items.push({ kind: "iat_call", off: pos, len: 6, targetRva, apiName });
+        pos += 6;
+        continue;
+      }
+      if (pos + 2 <= bytes.length && bytes[pos] === 0x0f && bytes[pos + 1] === 0x0b) {
+        items.push({ kind: "ud2", off: pos, len: 2 });
+        pos += 2;
+        continue;
+      }
+      // Find next `ff 15` or `0f 0b` only by letting `decodeLeaf` advance cleanly up to the first disallowed op!
+      const sub = bytes.slice(pos);
+      const dec = decodeLeaf(sub);
+      if (dec.ok) {
+        for (let k = 0; k < dec.insns.length; k++) {
+          const ins = dec.insns[k]!;
+          items.push({ kind: "leaf", off: pos + ins.offset, len: ins.length, insn: ins });
+        }
+        pos = bytes.length;
+      } else {
+        if (dec.offset === 0) {
+          return {
+            ok: false,
+            code: "win32-abi-seam-decode-error",
+            chunk: ch.name,
+            offset: pos,
+            message: `Disallowed/undecodable opcode in '${ch.name}' at +0x${pos.toString(16)}: ${dec.message}`,
+          };
+        }
+        const seg = decodeLeaf(sub.slice(0, dec.offset));
+        if (!seg.ok) {
+          return {
+            ok: false,
+            code: "win32-abi-seam-decode-error",
+            chunk: ch.name,
+            offset: pos + seg.offset,
+            message: `Segment decode error in '${ch.name}': ${seg.message}`,
+          };
+        }
+        for (let k = 0; k < seg.insns.length; k++) {
+          const ins = seg.insns[k]!;
+          items.push({ kind: "leaf", off: pos + ins.offset, len: ins.length, insn: ins });
+        }
+        pos += dec.offset;
+      }
+    }
+
+    const insnOffsets = new Set<number>();
+    const rvaToIdx = new Map<number, number>();
+    for (let i = 0; i < items.length; i++) {
+      const rva = ch.rva + items[i]!.off;
+      insnOffsets.add(rva);
+      rvaToIdx.set(rva, i);
+    }
+
+    // Check branch/call targets, ban indirect jumps/calls (only pinned `iat_call` allowed), raw syscall ban, and IAT collection.
+    const chunkIats = new Set<string>();
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i]!;
+      if (it.kind === "iat_call") {
+        chunkIats.add(it.apiName);
+        allImports.add(it.apiName);
+        continue;
+      }
+      if (it.kind === "ud2") continue;
+
+      const ins = it.insn;
+      if (ins.opName === "syscall" || ins.opName === "int" || ins.opName === "sysenter") {
+        return {
+          ok: false,
+          code: "win32-abi-seam-raw-syscall",
+          chunk: ch.name,
+          offset: it.off,
+          message: `Raw syscall/interrupt '${ins.opName}' is forbidden in Win32 shim`,
+        };
+      }
+      const isControlTransfer =
+        ins.opName === "jmp" ||
+        ins.opName === "call" ||
+        (ins.opName.length >= 2 && ins.opName[0] === "j");
+      if (isControlTransfer && ins.branchTarget === null) {
+        return {
+          ok: false,
+          code: "win32-abi-seam-indirect-control-flow",
+          chunk: ch.name,
+          offset: it.off,
+          message: `Indirect control transfer '${ins.opName}' without pinned target is forbidden in '${ch.name}'`,
+        };
+      }
+      if (ins.branchTarget !== null) {
+        const relDelta = ins.branchTarget - (ins.offset + ins.length);
+        const absTarget = ch.rva + it.off + it.len + relDelta;
+        if (ins.opName === "call") {
+          if (!chunkEntryRvas.has(absTarget)) {
+            return {
+              ok: false,
+              code: "win32-abi-seam-unknown-call",
+              chunk: ch.name,
+              offset: it.off,
+              message: `Direct call in '${ch.name}' targets unknown RVA 0x${absTarget.toString(16)}`,
+            };
+          }
+        } else if (!insnOffsets.has(absTarget)) {
+          return {
+            ok: false,
+            code: "win32-abi-seam-bad-branch",
+            chunk: ch.name,
+            offset: it.off,
+            message: `Branch '${ins.opName}' in '${ch.name}' targets non-instruction RVA 0x${absTarget.toString(16)}`,
+          };
+        }
+      }
+    }
+
+    // Check Win64 RBP frame prolog + CFG frame-restoration along EVERY control-flow path on non-leaf chunks.
+    if (ch.unwind !== "leaf") {
+      // Exact 12-byte self-aligning Win64 prolog: `55 48 89 e5 48 83 e4 f0 48 83 ec <imm8>` (4 instructions: items[0..3])
+      const prologOk =
+        bytes.length >= 12 &&
+        items.length >= 5 &&
+        bytes[0] === 0x55 &&
+        bytes[1] === 0x48 &&
+        bytes[2] === 0x89 &&
+        bytes[3] === 0xe5 &&
+        bytes[4] === 0x48 &&
+        bytes[5] === 0x83 &&
+        bytes[6] === 0xe4 &&
+        bytes[7] === 0xf0 &&
+        bytes[8] === 0x48 &&
+        bytes[9] === 0x83 &&
+        bytes[10] === 0xec &&
+        bytes[11]! >= 0x20 &&
+        bytes[11]! % 16 === 0;
+      if (!prologOk) {
+        return {
+          ok: false,
+          code: "win32-abi-seam-bad-prolog",
+          chunk: ch.name,
+          offset: 0,
+          message: `Chunk '${ch.name}' does not start with the required 12-byte self-aligning Win64 RBP prolog`,
+        };
+      }
+
+      // CFG abstract frame states (integer codes for scriptc --strict):
+      //   1 = FRAME_ACTIVE  (prolog completed; rbp holds saved rbp & caller rsp-8)
+      //   2 = RSP_RESTORED  (`mov rsp, rbp` just executed from FRAME_ACTIVE)
+      //   3 = READY_RET     (`pop rbp` just executed from RSP_RESTORED)
+      const FRAME_ACTIVE = 1;
+      const RSP_RESTORED = 2;
+      const READY_RET = 3;
+
+      const stateAt = new Map<number, number>();
+      const worklist: number[] = [4];
+      stateAt.set(4, FRAME_ACTIVE);
+      let hasReturnOrTrap = false;
+
+      const pushEdge = (targetIdx: number, nextState: number, fromOff: number): VerifyWin32AbiSeamResult | null => {
+        if (targetIdx < 4 || targetIdx >= items.length) {
+          return {
+            ok: false,
+            code: "win32-abi-seam-bad-epilog",
+            chunk: ch.name,
+            offset: fromOff,
+            message: `Control flow in '${ch.name}' targets prolog or falls off chunk end (idx=${String(targetIdx)})`,
+          };
+        }
+        const prev = stateAt.get(targetIdx);
+        if (prev === undefined) {
+          stateAt.set(targetIdx, nextState);
+          worklist.push(targetIdx);
+          return null;
+        }
+        if (prev !== nextState) {
+          return {
+            ok: false,
+            code: "win32-abi-seam-bad-epilog",
+            chunk: ch.name,
+            offset: fromOff,
+            message: `Inconsistent frame restoration state at join in '${ch.name}' (prev=${String(prev)}, next=${String(nextState)})`,
+          };
+        }
+        return null;
+      };
+
+      while (worklist.length > 0) {
+        const idx = worklist.pop()!;
+        const st = stateAt.get(idx)!;
+        const it = items[idx]!;
+
+        if (it.kind === "ud2") {
+          hasReturnOrTrap = true;
+          continue;
+        }
+        if (it.kind === "iat_call") {
+          if (st !== FRAME_ACTIVE) {
+            return {
+              ok: false,
+              code: "win32-abi-seam-bad-epilog",
+              chunk: ch.name,
+              offset: it.off,
+              message: `IAT call in '${ch.name}' occurs outside FRAME_ACTIVE state`,
+            };
+          }
+          const e = pushEdge(idx + 1, FRAME_ACTIVE, it.off);
+          if (e !== null) return e;
+          continue;
+        }
+
+        const ins = it.insn;
+        const isMovRspRbp =
+          ins.opName === "mov" &&
+          ins.writesRegs.length === 1 &&
+          ins.writesRegs[0] === "rsp" &&
+          ins.readsRegs.length === 1 &&
+          ins.readsRegs[0] === "rbp";
+        const isPopRbp =
+          ins.opName === "pop" &&
+          ins.writesRegs.includes("rbp");
+
+        if (ins.opName === "ret") {
+          if (st !== READY_RET) {
+            return {
+              ok: false,
+              code: "win32-abi-seam-bad-epilog",
+              chunk: ch.name,
+              offset: it.off,
+              message: `Return in '${ch.name}' at +0x${it.off.toString(16)} reached without full 'mov rsp, rbp; pop rbp' epilog (state=${String(st)})`,
+            };
+          }
+          hasReturnOrTrap = true;
+          continue;
+        }
+
+        if (isMovRspRbp) {
+          if (st !== FRAME_ACTIVE) {
+            return {
+              ok: false,
+              code: "win32-abi-seam-bad-epilog",
+              chunk: ch.name,
+              offset: it.off,
+              message: `'mov rsp, rbp' in '${ch.name}' at +0x${it.off.toString(16)} requires FRAME_ACTIVE state`,
+            };
+          }
+          const e = pushEdge(idx + 1, RSP_RESTORED, it.off);
+          if (e !== null) return e;
+          continue;
+        }
+
+        if (isPopRbp) {
+          if (st !== RSP_RESTORED) {
+            return {
+              ok: false,
+              code: "win32-abi-seam-bad-epilog",
+              chunk: ch.name,
+              offset: it.off,
+              message: `'pop rbp' in '${ch.name}' at +0x${it.off.toString(16)} reached without preceding 'mov rsp, rbp' (state=${String(st)})`,
+            };
+          }
+          const e = pushEdge(idx + 1, READY_RET, it.off);
+          if (e !== null) return e;
+          continue;
+        }
+
+        // Any other instruction must execute strictly in FRAME_ACTIVE (never between mov rsp,rbp / pop rbp / ret).
+        if (st !== FRAME_ACTIVE) {
+          return {
+            ok: false,
+            code: "win32-abi-seam-bad-epilog",
+            chunk: ch.name,
+            offset: it.off,
+            message: `Unexpected instruction '${ins.opName}' inside epilog sequence of '${ch.name}'`,
+          };
+        }
+
+        if (ch.name !== "_start") {
+          for (let wi = 0; wi < ins.writesRegs.length; wi++) {
+            const nr = normX64Reg(ins.writesRegs[wi]!);
+            if (PORTABLE_X64_NON_RBP_CALLEE_SAVED.has(nr)) {
+              return {
+                ok: false,
+                code: "win32-abi-seam-callee-clobber",
+                chunk: ch.name,
+                offset: it.off,
+                message: `Chunk '${ch.name}' clobbers portable callee-saved register '${nr}'`,
+              };
+            }
+            if (nr === "rbp") {
+              return {
+                ok: false,
+                code: "win32-abi-seam-callee-clobber",
+                chunk: ch.name,
+                offset: it.off,
+                message: `Chunk '${ch.name}' modifies frame pointer 'rbp' outside prolog/epilog`,
+              };
+            }
+          }
+        }
+
+        if (ins.opName === "jmp" && ins.branchTarget !== null) {
+          const relDelta = ins.branchTarget - (ins.offset + ins.length);
+          const absTarget = ch.rva + it.off + it.len + relDelta;
+          const tIdx = rvaToIdx.get(absTarget);
+          if (tIdx === undefined) {
+            return {
+              ok: false,
+              code: "win32-abi-seam-bad-branch",
+              chunk: ch.name,
+              offset: it.off,
+              message: `Jump target 0x${absTarget.toString(16)} not found in '${ch.name}'`,
+            };
+          }
+          const e = pushEdge(tIdx, FRAME_ACTIVE, it.off);
+          if (e !== null) return e;
+        } else if (ins.branchTarget !== null && ins.opName !== "call") {
+          const relDelta = ins.branchTarget - (ins.offset + ins.length);
+          const absTarget = ch.rva + it.off + it.len + relDelta;
+          const tIdx = rvaToIdx.get(absTarget);
+          if (tIdx === undefined) {
+            return {
+              ok: false,
+              code: "win32-abi-seam-bad-branch",
+              chunk: ch.name,
+              offset: it.off,
+              message: `Branch target 0x${absTarget.toString(16)} not found in '${ch.name}'`,
+            };
+          }
+          const e1 = pushEdge(tIdx, FRAME_ACTIVE, it.off);
+          if (e1 !== null) return e1;
+          const e2 = pushEdge(idx + 1, FRAME_ACTIVE, it.off);
+          if (e2 !== null) return e2;
+        } else {
+          const e = pushEdge(idx + 1, FRAME_ACTIVE, it.off);
+          if (e !== null) return e;
+        }
+      }
+
+      if (!hasReturnOrTrap) {
+        return {
+          ok: false,
+          code: "win32-abi-seam-no-exit",
+          chunk: ch.name,
+          offset: 0,
+          message: `Chunk '${ch.name}' has no reachable ret or ud2 terminator`,
+        };
+      }
+    } else {
+      // Leaf helpers (`check_out_buf`, `xlate_win32_err`): must never touch `rsp` or ANY portable callee-saved register!
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i]!;
+        if (it.kind !== "leaf") {
+          return {
+            ok: false,
+            code: "win32-abi-seam-leaf-call",
+            chunk: ch.name,
+            offset: it.off,
+            message: `Leaf helper '${ch.name}' must not perform IAT calls or traps`,
+          };
+        }
+        const ins = it.insn;
+        if (ins.opName === "ret") continue;
+        for (let wi = 0; wi < ins.writesRegs.length; wi++) {
+          const nr = normX64Reg(ins.writesRegs[wi]!);
+          if (nr === "rsp" || PORTABLE_X64_CALLEE_SAVED.has(nr)) {
+            return {
+              ok: false,
+              code: "win32-abi-seam-leaf-clobber",
+              chunk: ch.name,
+              offset: it.off,
+              message: `Leaf helper '${ch.name}' clobbers '${nr}'`,
+            };
+          }
+        }
+      }
+    }
+
+    reports.push({
+      name: ch.name,
+      rva: ch.rva,
+      slotIndex: ch.slotIndex,
+      bytes: bytes.length,
+      iatCalls: Array.from(chunkIats).sort(),
+    });
+  }
+
+  if (totalAuditedBytes > WIN32_X64_MAX_TOTAL_AUDITED_SHIM_BYTES) {
+    return {
+      ok: false,
+      code: "win32-abi-seam-total-size",
+      chunk: "*",
+      offset: 0,
+      message: `Total audited Win64 shim size ${String(totalAuditedBytes)} B exceeds ceiling ${String(WIN32_X64_MAX_TOTAL_AUDITED_SHIM_BYTES)} B`,
+    };
+  }
+
+  return {
+    ok: true,
+    totalAuditedBytes,
+    maxThunkBytes,
+    chunkCount: chunks.length,
+    importsObserved: Array.from(allImports).sort(),
+    chunks: reports,
+  };
+}
