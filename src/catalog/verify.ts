@@ -220,8 +220,6 @@ type IntRegVal = {
   rem10Of: number | null;
   /** Proven upper bound on base-10 digits (0..20) when `val` is a wide u64/i64 or narrow int. */
   maxDigits10: number | null;
-  /** True when a negative interval (`lo < 0`) was produced by a 32-bit write (zero-extended in 64-bit). */
-  signed32?: boolean;
   /** Stack offset this value was loaded from (for guarded conditional stack slot facts). */
   fromStackDisp: number | null;
 };
@@ -810,7 +808,6 @@ function copyRegVal(v: CatRegVal): CatRegVal {
       rem10Of: v.rem10Of,
       maxDigits10: v.maxDigits10,
       fromStackDisp: v.fromStackDisp,
-      signed32: v.signed32,
     };
   }
   if (v.tag === "saved") {
@@ -1078,8 +1075,7 @@ function regValEqual(a: CatRegVal, b: CatRegVal): boolean {
       a.mul10Of === b.mul10Of &&
       a.rem10Of === b.rem10Of &&
       a.maxDigits10 === b.maxDigits10 &&
-      a.fromStackDisp === b.fromStackDisp &&
-      a.signed32 === b.signed32
+      a.fromStackDisp === b.fromStackDisp
     );
   }
   if (a.tag === "ptr" && b.tag === "ptr") {
@@ -1349,9 +1345,6 @@ function joinRegVal(
       out.maxDigits10 = null;
     }
     out.fromStackDisp = a.fromStackDisp === b.fromStackDisp ? a.fromStackDisp : null;
-    if (lo < 0 && (a.signed32 === true || b.signed32 === true)) {
-      out.signed32 = true;
-    }
     return out;
   }
   return { tag: "other" };
@@ -1425,7 +1418,6 @@ function normalizeCatState(
         rebuilt.maxDigits10 = val.maxDigits10;
       }
       rebuilt.fromStackDisp = val.fromStackDisp;
-      rebuilt.signed32 = lo < 0 ? val.signed32 : undefined;
       next.regs[i] = rebuilt;
     }
   }
@@ -2909,21 +2901,14 @@ function writeGpr(arch: ArchDescriptor, state: CatState, reg: string, sub: strin
   }
   if (sub === "low32") {
     if (val.tag === "int" && val.lo >= 0 && val.hi <= 0xffffffff) {
-      if (val.pow2MaskOf !== null || val.notPow2MaskOf !== null || val.signed32 === true) {
+      if (val.pow2MaskOf !== null || val.notPow2MaskOf !== null) {
         const copy = copyRegVal(val) as IntRegVal;
         copy.pow2MaskOf = null;
         copy.notPow2MaskOf = null;
-        copy.signed32 = undefined;
         state.regs[idx] = copy;
       } else {
         state.regs[idx] = val;
       }
-    } else if (val.tag === "int" && val.lo < 0 && val.lo >= -0x80000000 && val.hi <= 0x7fffffff) {
-      const copy = copyRegVal(val) as IntRegVal;
-      copy.pow2MaskOf = null;
-      copy.notPow2MaskOf = null;
-      copy.signed32 = true;
-      state.regs[idx] = copy;
     } else {
       state.regs[idx] = mkInt(0, 0xffffffff);
     }
@@ -2959,12 +2944,7 @@ function readGprSub(arch: ArchDescriptor, state: CatState, reg: string, sub: str
     return val.tag === "int" && val.lo >= 0 && val.hi <= 65535 ? val : mkInt(0, 65535);
   }
   if (sub === "low32") {
-    if (val.tag === "int" && val.lo >= 0 && val.hi <= 0xffffffff) return val;
-    if (val.tag === "int" && val.lo < 0 && val.lo >= -0x80000000 && val.hi <= 0x7fffffff) return val;
-    return mkInt(0, 0xffffffff);
-  }
-  if (val.tag === "int" && val.lo < 0 && val.signed32 === true) {
-    return { tag: "other" };
+    return val.tag === "int" && val.lo >= 0 && val.hi <= 0xffffffff ? val : mkInt(0, 0xffffffff);
   }
   return val;
 }
@@ -3275,7 +3255,6 @@ function refineCatalogBranch(
           const copy = copyRegVal(held) as IntRegVal;
           copy.lo = nLo;
           copy.hi = nHi;
-          if (nLo >= 0) copy.signed32 = undefined;
           next.regs[idx] = copy;
         }
         return next;
@@ -3533,7 +3512,6 @@ function refineCatalogBranch(
     rebuilt.mul10Of = lRaw.mul10Of;
     rebuilt.rem10Of = lRaw.rem10Of;
     rebuilt.fromStackDisp = lRaw.fromStackDisp;
-    rebuilt.signed32 = nLo < 0 ? lRaw.signed32 : undefined;
     next.regs[lIdx] = rebuilt;
     if (lRaw.fromStackDisp !== null) {
       const sl = next.stackSlots.get(lRaw.fromStackDisp);
@@ -3541,7 +3519,6 @@ function refineCatalogBranch(
         const sCopy = copyRegVal(sl.val) as IntRegVal;
         if (nLo > sCopy.lo) sCopy.lo = isFiniteHi(sCopy.hi) ? nLo : Math.min(nLo, MAX_FINITE_LO);
         if (nHi < sCopy.hi) sCopy.hi = nHi;
-        if (sCopy.lo >= 0) sCopy.signed32 = undefined;
         if (!isFiniteHi(sCopy.hi) || sCopy.lo <= sCopy.hi) {
           next.stackSlots.set(lRaw.fromStackDisp, { width: sl.width, val: sCopy });
         }
@@ -3593,7 +3570,6 @@ function refineCatalogBranch(
       }
       const rCopy = copyRegVal(rRaw) as IntRegVal;
       rCopy.lo = nrLo;
-      if (nrLo >= 0) rCopy.signed32 = undefined;
       next.regs[rIdx] = rCopy;
       if (rRaw.relReg === flags.rhsReg && rRaw.relMaxOff === 0 && nrLo > (next.paramMin[rIdx] as number)) {
         next.paramMin[rIdx] = nrLo;
@@ -3627,7 +3603,6 @@ function refineCatalogBranch(
       }
       const rCopy = copyRegVal(rRaw) as IntRegVal;
       rCopy.lo = nrLo;
-      if (nrLo >= 0) rCopy.signed32 = undefined;
       next.regs[rIdx] = rCopy;
       if (rRaw.relReg === flags.rhsReg && rRaw.relMaxOff === 0 && nrLo > (next.paramMin[rIdx] as number)) {
         next.paramMin[rIdx] = nrLo;

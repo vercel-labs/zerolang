@@ -228,3 +228,53 @@ test("catalog verifier preserves signed32 across signed comparison refinement so
   assert.equal(rep.ok, false, "signed32 must survive signed comparison refinement and fail closed on 64-bit read");
   assert.equal(rep.code, "illegal-memory-access");
 });
+
+test("catalog verifier never prunes live 64-bit cmp/test branches on negative or signed32 intervals, and 32-bit addSignedVals rejects ptr+sint64", () => {
+  // 1. 32-bit width must never produce a PtrVal from ptr + sint(64)
+  const p = ptrVal(16, 16, null, "buf", false);
+  const s64 = sintVal(64, -8, -8);
+  assert.equal(addSignedVals(p, s64, false, 32).tag, "top");
+  assert.equal(addSignedVals(p, s64, false, 64).tag, "ptr");
+
+  const raw = parseJson(readFileSync(join(ROOT, "catalog", "core", "crc32@0.0.0", "contract.json"), "utf8"));
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const validated = validateContract(raw.value);
+  assert.equal(validated.ok, true);
+  if (!validated.ok) return;
+
+  const mkContract = (code: number[]) => ({
+    ...validated.value,
+    abi: {
+      ...validated.value.abi,
+      clobbers: [...validated.value.abi.clobbers, "rax", "rdx", "flags"],
+    },
+    code_bytes: code.length,
+    code_sha256: "sha256:" + createHash("sha256").update(Buffer.from(code)).digest("hex"),
+  });
+
+  // 2. `mov eax, -2` zero-extends into rax = 0x00000000fffffffe (> 0 as 64-bit signed!).
+  //    `cmp rax, 0; jl done` MUST NOT prune the live fallthrough (where `movzx eax, byte [rdi + 0x10000]` is OOB!).
+  const cmp64OnSigned32 = [
+    0xb8, 0xfe, 0xff, 0xff, 0xff, // 00: mov eax, -2
+    0x48, 0x83, 0xf8, 0x00,       // 05: cmp rax, 0
+    0x7c, 0x07,                   // 09: jl +7 (-> 12)
+    0x0f, 0xb6, 0x87, 0x00, 0x00, 0x01, 0x00, // 0b: movzx eax, byte [rdi + 0x10000] (OOB!)
+    0xc3,                         // 12: ret
+  ];
+  const rCmp = verifyContractBytes(mkContract(cmp64OnSigned32), cmp64OnSigned32);
+  assert.equal(rCmp.ok, false, "64-bit cmp on signed32 register must not treat zero-extended u32 as negative and prune live OOB path");
+  assert.equal(rCmp.code, "illegal-memory-access");
+
+  // 3. `mov rax, -2; test rax, rax; je done; <OOB>` — negative 64-bit interval on `ne` fallthrough MUST NOT be pruned!
+  const test64NeNegative = [
+    0x48, 0xc7, 0xc0, 0xfe, 0xff, 0xff, 0xff, // 00: mov rax, -2
+    0x48, 0x85, 0xc0,                         // 07: test rax, rax
+    0x74, 0x07,                               // 0a: je +7 (-> 13)
+    0x0f, 0xb6, 0x87, 0x00, 0x00, 0x01, 0x00, // 0c: movzx eax, byte [rdi + 0x10000] (OOB!)
+    0xc3,                                     // 13: ret
+  ];
+  const rTest = verifyContractBytes(mkContract(test64NeNegative), test64NeNegative);
+  assert.equal(rTest.ok, false, "64-bit test ne on negative interval must not clamp lo=1 and prune live OOB path");
+  assert.equal(rTest.code, "illegal-memory-access");
+});

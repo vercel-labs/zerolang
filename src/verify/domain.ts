@@ -841,9 +841,9 @@ export function addSignedVals(
   subtract: boolean,
   width: SIntWidth,
 ): RegVal {
-  // Pointer + signed offset: ONLY 64-bit signed offset with proven non-negative result.
+  // Pointer + signed offset: ONLY 64-bit operation with 64-bit signed offset and proven non-negative result.
   if (a.tag === "ptr" && b.tag === "sint") {
-    if (a.nullable || b.width !== 64) {
+    if (width !== 64 || a.nullable || b.width !== 64) {
       return topVal();
     }
     const offLo = subtract ? a.offLo - b.hi : a.offLo + b.lo;

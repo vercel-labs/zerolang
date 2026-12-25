@@ -281,15 +281,16 @@ function evalX64IrExpr(
       if (a.ripRelative) return topVal();
       if (a.base !== null && a.index === null) {
         const bv = readX64SubVal(state, a.base, "full64", arch);
+        if (isPtr(bv) && expr.width !== 64) return topVal();
         return shiftRegVal(bv, a.disp);
       }
       if (a.base !== null && a.index !== null) {
         const bv = readX64SubVal(state, a.base, "full64", arch);
         const iv = readX64SubVal(state, a.index, "full64", arch);
-        if (isPtr(bv) && !bv.nullable && isInt(iv) && a.scale === 1 && bv.offLo === 0 && bv.offHi === 0) {
+        if (expr.width === 64 && isPtr(bv) && !bv.nullable && isInt(iv) && a.scale === 1 && bv.offLo === 0 && bv.offHi === 0) {
           const offLo = iv.lo + a.disp;
           const offHi = iv.hi + a.disp;
-          if (offLo >= -MAX_TRACKED && offHi <= MAX_TRACKED) {
+          if (Number.isSafeInteger(offLo) && Number.isSafeInteger(offHi) && offLo >= -MAX_TRACKED && offHi <= MAX_TRACKED) {
             return ptrVal(
               offLo,
               offHi,
@@ -303,10 +304,10 @@ function evalX64IrExpr(
             );
           }
         }
-        if (isPtr(bv) && !bv.nullable && isSInt(iv) && iv.width === 64 && a.scale === 1) {
+        if (expr.width === 64 && isPtr(bv) && !bv.nullable && isSInt(iv) && iv.width === 64 && a.scale === 1) {
           const offLo = bv.offLo + iv.lo + a.disp;
           const offHi = bv.offHi + iv.hi + a.disp;
-          if (offLo >= 0 && offHi <= MAX_TRACKED) {
+          if (Number.isSafeInteger(offLo) && Number.isSafeInteger(offHi) && offLo >= 0 && offHi <= MAX_TRACKED) {
             return ptrVal(
               offLo,
               offHi,
@@ -360,8 +361,8 @@ function evalX64IrExpr(
       const bw: SIntWidth = expr.width === 32 ? 32 : 64;
       switch (expr.op) {
         case "add":
-          if (isPtr(av) && isInt(bv) && bv.lo === bv.hi) return shiftRegVal(av, bv.lo);
-          if (isPtr(av) && !av.nullable && isInt(bv) && av.offLo === 0 && av.offHi === 0) {
+          if (expr.width === 64 && isPtr(av) && isInt(bv) && bv.lo === bv.hi) return shiftRegVal(av, bv.lo);
+          if (expr.width === 64 && isPtr(av) && !av.nullable && isInt(bv) && av.offLo === 0 && av.offHi === 0) {
             return ptrVal(
               bv.lo,
               bv.hi,
@@ -376,7 +377,7 @@ function evalX64IrExpr(
           }
           return addIntVals(av, bv, false, bw);
         case "sub":
-          if (isPtr(av) && isInt(bv) && bv.lo === bv.hi) return shiftRegVal(av, -bv.lo);
+          if (expr.width === 64 && isPtr(av) && isInt(bv) && bv.lo === bv.hi) return shiftRegVal(av, -bv.lo);
           if (isInt(av) && isInt(bv) && av.lo === av.hi && bv.lo === bv.hi && av.lo === bv.lo) {
             return intVal(0, 0, null, null, MAX_ALIGN);
           }

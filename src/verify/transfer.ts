@@ -3119,10 +3119,14 @@ function signedOperandBounds(
   const sMin = sintMin(width);
   const sMax = sintMax(width);
   if (operand.kind === "imm") {
-    if (operand.val < sMin || operand.val > sMax) return null;
-    return { lo: operand.val, hi: operand.val, isSigned: operand.val < 0 };
+    const v = operand.signedVal !== undefined ? operand.signedVal : operand.val;
+    if (v < sMin || v > sMax) return null;
+    return { lo: v, hi: v, isSigned: v < 0 };
   }
   if (operand.sub === "high8" || operand.sub === "low8" || operand.sub === "low16") {
+    return null;
+  }
+  if (width === 64 && operand.sub !== "full64") {
     return null;
   }
   const value = getRegIdx(state, operand.reg);
