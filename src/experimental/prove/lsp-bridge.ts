@@ -14,7 +14,7 @@
  *    exact `.hex` lines.
  */
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readSync, statSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -47,7 +47,7 @@ type DiscoveredProofBundle = {
 };
 
 type SavedProofEntry = {
-  codeSha256: string;
+  bundleKey: string;
   status: LspProofStatus;
   verdict: string;
   code: string;
@@ -65,6 +65,50 @@ type CutpointInfo = {
 };
 
 const PROOF_SOURCE = "zero-prove";
+export const MAX_LSP_COMPANION_BYTES = 1_048_576;
+export const MAX_LSP_HEX_EXPANDED_BYTES = 65_536;
+
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const REGULAR_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
+
+/**
+ * Reads a regular non-symlink UTF-8 file strictly bounded by `maxBytes`, checking `fstatSync`
+ * before allocating so huge companion files cannot exhaust memory.
+ */
+function readBoundedCompanionUtf8(path: string, maxBytes: number = MAX_LSP_COMPANION_BYTES): string | null {
+  let fd = -1;
+  try {
+    const lst = lstatSync(path);
+    if (lst.isSymbolicLink() || !lst.isFile() || lst.size < 0 || lst.size > maxBytes) {
+      return null;
+    }
+    fd = openSync(path, REGULAR_READ_FLAGS);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size < 0 || st.size > maxBytes) {
+      return null;
+    }
+    if (st.size === 0) return "";
+    const buf = Buffer.allocUnsafe(st.size);
+    let offset = 0;
+    while (offset < st.size) {
+      const n = readSync(fd, buf, offset, st.size - offset, null);
+      if (n <= 0) break;
+      offset += n;
+    }
+    return buf.subarray(0, offset).toString("utf8");
+  } catch {
+    return null;
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Ignore close failure
+      }
+    }
+  }
+}
 
 function uriToSafeFilePath(uri: string): string | null {
   if (!uri.startsWith("file://")) return null;
@@ -180,13 +224,49 @@ function buildProveCliArgs(
 }
 
 function sha256OfHexText(text: string, file: string): string | null {
-  const parsed = parseHexWithGaps(text, file);
+  if (text.length > MAX_LSP_COMPANION_BYTES) return null;
+  const parsed = parseHexWithGaps(text, file, MAX_LSP_HEX_EXPANDED_BYTES);
   if (!parsed.ok) return null;
   const buf = Buffer.allocUnsafe(parsed.map.bytes.length);
   for (let i = 0; i < parsed.map.bytes.length; i++) {
     buf[i] = (parsed.map.bytes[i] as number) & 0xff;
   }
   return "sha256:" + createHash("sha256").update(buf).digest("hex");
+}
+
+type CompanionTexts = {
+  specText: string;
+  contractText: string | null;
+  hintsText: string | null;
+};
+
+function loadBoundedCompanions(bundle: DiscoveredProofBundle): CompanionTexts | null {
+  const specText = readBoundedCompanionUtf8(bundle.specPath, MAX_LSP_COMPANION_BYTES);
+  if (specText === null) return null;
+  let contractText: string | null = null;
+  if (bundle.contractPath !== null) {
+    contractText = readBoundedCompanionUtf8(bundle.contractPath, MAX_LSP_COMPANION_BYTES);
+    if (contractText === null) return null;
+  }
+  let hintsText: string | null = null;
+  if (bundle.hintsPath !== null) {
+    hintsText = readBoundedCompanionUtf8(bundle.hintsPath, MAX_LSP_COMPANION_BYTES);
+    if (hintsText === null) return null;
+  }
+  return { specText, contractText, hintsText };
+}
+
+function computeBundleKey(hexSha: string, companions: CompanionTexts): string {
+  const h = createHash("sha256");
+  h.update("hex:");
+  h.update(hexSha);
+  h.update("\0spec:");
+  h.update(companions.specText);
+  h.update("\0contract:");
+  h.update(companions.contractText ?? "");
+  h.update("\0hints:");
+  h.update(companions.hintsText ?? "");
+  return "sha256:" + h.digest("hex");
 }
 
 function lineRangeForLineIndex(text: string, zeroBasedLine: number): Range {
@@ -229,15 +309,12 @@ function offsetAtPosition(map: ByteSourceMap | null, position: Position): number
   return null;
 }
 
-function loadCutpointsForBundle(bundle: DiscoveredProofBundle): CutpointInfo[] {
-  if (bundle.hintsPath === null) return [];
+function loadCutpointsFromCompanions(companions: CompanionTexts): CutpointInfo[] {
+  if (companions.hintsText === null) return [];
   try {
-    const specText = readFileSync(bundle.specPath, "utf8");
-    const contractText = bundle.contractPath !== null ? readFileSync(bundle.contractPath, "utf8") : null;
-    const specRes = parseAndValidateSpec(specText, contractText);
+    const specRes = parseAndValidateSpec(companions.specText, companions.contractText);
     if (!specRes.ok) return [];
-    const hintsText = readFileSync(bundle.hintsPath, "utf8");
-    const hintsRes = parseProofHints(hintsText, specRes.spec);
+    const hintsRes = parseProofHints(companions.hintsText, specRes.spec);
     if (!hintsRes.ok) return [];
     const out: CutpointInfo[] = [];
     for (let i = 0; i < hintsRes.hints.invariants.length; i++) {
@@ -255,7 +332,8 @@ function findMissingLoopHeaders(
   text: string,
   cutpoints: readonly CutpointInfo[],
 ): number[] {
-  const parsed = parseHexWithGaps(text, bundle.hexPath);
+  if (text.length > MAX_LSP_COMPANION_BYTES) return [];
+  const parsed = parseHexWithGaps(text, bundle.hexPath, MAX_LSP_HEX_EXPANDED_BYTES);
   if (!parsed.ok) return [];
   const sc = buildProofScaffold({
     target: bundle.target,
@@ -376,7 +454,7 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
   const cacheDir = opts?.cacheDir ?? defaultProveCacheDir();
   const timeoutMs = opts?.timeoutMs ?? 5_000;
 
-  const lastProvedShaByUri = new Map<string, string>();
+  const lastProvedKeyByUri = new Map<string, string>();
   const savedVerdictByUri = new Map<string, SavedProofEntry>();
   const viewCacheByUri = new Map<string, { sig: string; view: CachedViewResult }>();
 
@@ -390,30 +468,51 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
     const bundle = discoverBundleForHex(hexPath, arch);
     if (bundle === null) return null;
 
-    const currentSha = sha256OfHexText(text, hexPath);
+    const companions = loadBoundedCompanions(bundle);
+    if (companions === null) {
+      return {
+        bundle,
+        status: "UNPROVED",
+        message: `Companion spec/contract/hints file exceeds ${String(MAX_LSP_COMPANION_BYTES)} byte limit or is unreadable`,
+        failingOffset: null,
+        solver: null,
+        profile: null,
+        vcSetSha256: null,
+        cached: false,
+        cutpoints: [],
+      };
+    }
+
+    const currentHexSha = sha256OfHexText(text, hexPath);
+    if (currentHexSha === null) {
+      return {
+        bundle,
+        status: lastProvedKeyByUri.has(uri) ? "STALE" : "UNPROVED",
+        message: `Hex document is invalid or exceeds ${String(MAX_LSP_HEX_EXPANDED_BYTES)} byte expanded limit`,
+        failingOffset: null,
+        solver: null,
+        profile: null,
+        vcSetSha256: null,
+        cached: false,
+        cutpoints: loadCutpointsFromCompanions(companions),
+      };
+    }
+
+    const currentBundleKey = computeBundleKey(currentHexSha, companions);
     const saved = savedVerdictByUri.get(uri);
-    const savedSig = saved !== undefined ? saved.codeSha256 + ":" + saved.status : "";
-    const sig =
-      (currentSha ?? "invalid") +
-      "|" +
-      String(safeMtimeMs(bundle.specPath)) +
-      "|" +
-      String(safeMtimeMs(bundle.hintsPath)) +
-      "|" +
-      String(safeMtimeMs(cacheDir)) +
-      "|" +
-      savedSig;
+    const savedSig = saved !== undefined ? saved.bundleKey + ":" + saved.status : "";
+    const sig = currentBundleKey + "|" + String(safeMtimeMs(cacheDir)) + "|" + savedSig;
 
     const memo = viewCacheByUri.get(uri);
     if (memo !== undefined && memo.sig === sig) {
       return memo.view;
     }
 
-    const cutpoints = loadCutpointsForBundle(bundle);
+    const cutpoints = loadCutpointsFromCompanions(companions);
     const args = buildProveCliArgs(bundle, cacheDir, timeoutMs, false);
 
-    // 1. Check in-memory didSave verdict for exact current bytes
-    if (saved !== undefined && currentSha !== null && saved.codeSha256 === currentSha) {
+    // 1. Check in-memory didSave verdict keyed on composite (hex + spec + contract + hints)
+    if (saved !== undefined && saved.bundleKey === currentBundleKey) {
       const view: CachedViewResult = {
         bundle,
         status: saved.status,
@@ -433,7 +532,7 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
     const probe = checkProveCacheReadOnly(args, text);
     if (probe.kind === "hit") {
       const meta = extractReceiptMeta(probe.json);
-      if (currentSha !== null) lastProvedShaByUri.set(uri, currentSha);
+      lastProvedKeyByUri.set(uri, currentBundleKey);
       const view: CachedViewResult = {
         bundle,
         status: "PROVED",
@@ -449,9 +548,10 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
       return view;
     }
 
-    // 3. Determine STALE vs UNPROVED: if previously proved in this session OR on-disk bytes have a cached proof
-    const prevProvedSha = lastProvedShaByUri.get(uri);
-    if (prevProvedSha !== undefined && currentSha !== prevProvedSha) {
+    // 3. Determine STALE vs UNPROVED: previously proved bundle key changed (hex, spec, contract, or hints)
+    //    OR on-disk hex matches a cached PROVED receipt.
+    const prevProvedKey = lastProvedKeyByUri.get(uri);
+    if (prevProvedKey !== undefined && currentBundleKey !== prevProvedKey) {
       const view: CachedViewResult = {
         bundle,
         status: "STALE",
@@ -467,13 +567,13 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
       return view;
     }
 
-    try {
-      const diskText = readFileSync(hexPath, "utf8");
+    const diskText = readBoundedCompanionUtf8(hexPath, MAX_LSP_COMPANION_BYTES);
+    if (diskText !== null) {
       const diskSha = sha256OfHexText(diskText, hexPath);
-      if (diskSha !== null && currentSha !== null && diskSha !== currentSha) {
+      if (diskSha !== null && diskSha !== currentHexSha) {
         const diskProbe = checkProveCacheReadOnly(args, diskText);
         if (diskProbe.kind === "hit") {
-          lastProvedShaByUri.set(uri, diskSha);
+          lastProvedKeyByUri.set(uri, computeBundleKey(diskSha, companions));
           const view: CachedViewResult = {
             bundle,
             status: "STALE",
@@ -489,8 +589,6 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
           return view;
         }
       }
-    } catch {
-      // Ignore unreadable on-disk copy
     }
 
     const view: CachedViewResult = {
@@ -601,7 +699,38 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
       const bundle = discoverBundleForHex(hexPath, arch);
       if (bundle === null) return [];
 
-      const currentSha = sha256OfHexText(text, hexPath);
+      const companions = loadBoundedCompanions(bundle);
+      if (companions === null) {
+        return buildDiagnosticsFromView(text, map, {
+          bundle,
+          status: "UNPROVED",
+          message: `Companion spec/contract/hints file exceeds ${String(MAX_LSP_COMPANION_BYTES)} byte limit or is unreadable`,
+          failingOffset: null,
+          solver: null,
+          profile: null,
+          vcSetSha256: null,
+          cached: false,
+          cutpoints: [],
+        });
+      }
+
+      const currentHexSha = sha256OfHexText(text, hexPath);
+      const cutpoints = loadCutpointsFromCompanions(companions);
+      if (currentHexSha === null) {
+        return buildDiagnosticsFromView(text, map, {
+          bundle,
+          status: "UNPROVED",
+          message: `Hex document is invalid or exceeds ${String(MAX_LSP_HEX_EXPANDED_BYTES)} byte expanded limit`,
+          failingOffset: null,
+          solver: null,
+          profile: null,
+          vcSetSha256: null,
+          cached: false,
+          cutpoints,
+        });
+      }
+
+      const currentBundleKey = computeBundleKey(currentHexSha, companions);
       const args = buildProveCliArgs(bundle, cacheDir, timeoutMs, true);
       const res = runProveReadOnly(args, text);
       const rawJson = res.json ?? "";
@@ -614,23 +743,20 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
             ? "REFUTED"
             : "UNPROVED";
       viewCacheByUri.delete(uri);
-      if (currentSha !== null) {
-        if (status === "PROVED") lastProvedShaByUri.set(uri, currentSha);
-        savedVerdictByUri.set(uri, {
-          codeSha256: currentSha,
-          status,
-          verdict: meta.verdict,
-          code: meta.code,
-          message: meta.message,
-          failingOffset: meta.failingOffset,
-          solver: meta.solver,
-          profile: meta.profile,
-          vcSetSha256: meta.vcSetSha256,
-          receiptJson: rawJson,
-        });
-      }
+      if (status === "PROVED") lastProvedKeyByUri.set(uri, currentBundleKey);
+      savedVerdictByUri.set(uri, {
+        bundleKey: currentBundleKey,
+        status,
+        verdict: meta.verdict,
+        code: meta.code,
+        message: meta.message,
+        failingOffset: meta.failingOffset,
+        solver: meta.solver,
+        profile: meta.profile,
+        vcSetSha256: meta.vcSetSha256,
+        receiptJson: rawJson,
+      });
 
-      const cutpoints = loadCutpointsForBundle(bundle);
       return buildDiagnosticsFromView(text, map, {
         bundle,
         status,
@@ -645,7 +771,7 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
     },
 
     onDidClose(uri) {
-      lastProvedShaByUri.delete(uri);
+      lastProvedKeyByUri.delete(uri);
       savedVerdictByUri.delete(uri);
       viewCacheByUri.delete(uri);
     },
@@ -680,7 +806,37 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
         };
       }
 
-      const effectiveText = text !== null ? text : readFileSync(hexPath, "utf8");
+      const companions = loadBoundedCompanions(bundle);
+      if (companions === null) {
+        return {
+          ok: false,
+          command: PROVE_RANGE_COMMAND,
+          reads_only: true,
+          uri,
+          line,
+          status: "UNPROVED",
+          verdict: "ERROR",
+          code: "prove-lsp-companion-too-large",
+          message: `companion spec/contract/hints file exceeds ${String(MAX_LSP_COMPANION_BYTES)} byte limit or is unreadable`,
+          receipt: null,
+        };
+      }
+
+      const effectiveText = text !== null ? text : readBoundedCompanionUtf8(hexPath, MAX_LSP_COMPANION_BYTES);
+      if (effectiveText === null || sha256OfHexText(effectiveText, hexPath) === null) {
+        return {
+          ok: false,
+          command: PROVE_RANGE_COMMAND,
+          reads_only: true,
+          uri,
+          line,
+          status: "UNPROVED",
+          verdict: "ERROR",
+          code: "prove-lsp-hex-invalid-or-too-large",
+          message: `hex document is invalid or exceeds ${String(MAX_LSP_HEX_EXPANDED_BYTES)} byte expanded limit`,
+          receipt: null,
+        };
+      }
       const args = buildProveCliArgs(bundle, cacheDir, timeoutMs, true);
       const res = runProveReadOnly(args, effectiveText);
       const rawJson = res.json ?? "";

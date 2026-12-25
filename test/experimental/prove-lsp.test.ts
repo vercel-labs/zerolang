@@ -377,3 +377,213 @@ test(
     }
   },
 );
+
+test(
+  "LSP proof security regressions: bounded gap expansion, oversized companion stat cap, and spec/hints mutation marks PROVED as STALE",
+  { skip: !HAS_Z3 && !REQUIRE_Z3 },
+  () => {
+    if (!HAS_Z3) assert.fail("ZERO_REQUIRE_Z3=1 is set but z3 is missing");
+
+    const tmpDir = mkdtempSync(join(tmpdir(), "zl-lsp-sec-"));
+    const tmpCache = mkdtempSync(join(tmpdir(), "zl-lsp-sec-cache-"));
+    try {
+      const hook = createExperimentalLspProofHook({ cacheDir: tmpCache, timeoutMs: 5_000 });
+      const state: ServerState = {
+        documents: new Map(),
+        shutdownRequested: false,
+        arch: DEFAULT_ARCH,
+        proofHook: hook,
+      };
+      const out: JsonObject[] = [];
+      const write = (payload: string) => {
+        out.push(JSON.parse(payload) as JsonObject);
+      };
+
+      // 1. Tiny hex document with 2 MiB ruler gap must be rejected fast without expanding gap bytes
+      const gapHexPath = join(tmpDir, "gap.hex");
+      const gapSpecPath = join(tmpDir, "gap.spec.json");
+      const gapText = "000000: 90\n200000: c3\n";
+      writeFileSync(gapHexPath, gapText, "utf8");
+      writeFileSync(
+        gapSpecPath,
+        JSON.stringify({
+          schema: "zerolang-spec-v1",
+          params: [{ name: "x", kind: "int", sort: "u64" }],
+          returns: [{ name: "res", sort: "u64" }],
+          requires: [],
+          ensures: [{ op: "eq", a: { op: "result", name: "res" }, b: { op: "param", name: "x" } }],
+        }),
+        "utf8",
+      );
+      const gapUri = pathToFileURL(gapHexPath).href;
+      const tGap0 = performance.now();
+      handleMessage(
+        state,
+        {
+          jsonrpc: "2.0",
+          method: "textDocument/didOpen",
+          params: { textDocument: { uri: gapUri, languageId: "zero-hex", version: 1, text: gapText } },
+        },
+        "0.18.0",
+        write,
+      );
+      handleMessage(
+        state,
+        {
+          jsonrpc: "2.0",
+          id: 10,
+          method: "textDocument/hover",
+          params: { textDocument: { uri: gapUri }, position: { line: 0, character: 8 } },
+        },
+        "0.18.0",
+        write,
+      );
+      handleMessage(
+        state,
+        {
+          jsonrpc: "2.0",
+          id: 11,
+          method: "workspace/executeCommand",
+          params: { command: PROVE_RANGE_COMMAND, arguments: [{ uri: gapUri, line: 0 }] },
+        },
+        "0.18.0",
+        write,
+      );
+      const gapMs = performance.now() - tGap0;
+      assert.ok(gapMs < 1_000, `gap-bomb LSP handling took too long: ${gapMs.toFixed(1)} ms`);
+      const gapRangeResp = out[out.length - 1] as { result: { ok: boolean; code: string } };
+      assert.equal(gapRangeResp.result.ok, false);
+      assert.equal(gapRangeResp.result.code, "prove-lsp-hex-invalid-or-too-large");
+
+      // 2. Huge (> 1 MiB) sibling spec.json must be refused via fstatSync before reading whole file
+      const bigHexPath = join(tmpDir, "big.hex");
+      const bigSpecPath = join(tmpDir, "big.spec.json");
+      writeFileSync(bigHexPath, "0000: 48 89 f8 c3\n", "utf8");
+      writeFileSync(bigSpecPath, " ".repeat(1_200_000), "utf8");
+      const bigUri = pathToFileURL(bigHexPath).href;
+      const tBig0 = performance.now();
+      handleMessage(
+        state,
+        {
+          jsonrpc: "2.0",
+          id: 12,
+          method: "workspace/executeCommand",
+          params: { command: PROVE_RANGE_COMMAND, arguments: [{ uri: bigUri, line: 0 }] },
+        },
+        "0.18.0",
+        write,
+      );
+      assert.ok(performance.now() - tBig0 < 1_000);
+      const bigRangeResp = out[out.length - 1] as { result: { ok: boolean; code: string } };
+      assert.equal(bigRangeResp.result.ok, false);
+      assert.equal(bigRangeResp.result.code, "prove-lsp-companion-too-large");
+
+      // 3. Changing sibling spec.json (with identical .hex bytes) must invalidate PROVED -> STALE
+      const mutHexPath = join(tmpDir, "mut.hex");
+      const mutSpecPath = join(tmpDir, "mut.spec.json");
+      const mutHex = "0000: 48 89 f8 c3\n";
+      writeFileSync(mutHexPath, mutHex, "utf8");
+      writeFileSync(
+        mutSpecPath,
+        JSON.stringify({
+          schema: "zerolang-spec-v1",
+          params: [{ name: "x", kind: "int", sort: "u64" }],
+          returns: [{ name: "res", sort: "u64" }],
+          requires: [],
+          ensures: [{ op: "eq", a: { op: "result", name: "res" }, b: { op: "param", name: "x" } }],
+        }),
+        "utf8",
+      );
+      const mutUri = pathToFileURL(mutHexPath).href;
+      handleMessage(
+        state,
+        {
+          jsonrpc: "2.0",
+          method: "textDocument/didOpen",
+          params: { textDocument: { uri: mutUri, languageId: "zero-hex", version: 1, text: mutHex } },
+        },
+        "0.18.0",
+        write,
+      );
+      handleMessage(
+        state,
+        {
+          jsonrpc: "2.0",
+          method: "textDocument/didSave",
+          params: { textDocument: { uri: mutUri }, text: mutHex },
+        },
+        "0.18.0",
+        write,
+      );
+      const provedHoverIdx = out.length;
+      handleMessage(
+        state,
+        {
+          jsonrpc: "2.0",
+          id: 13,
+          method: "textDocument/hover",
+          params: { textDocument: { uri: mutUri }, position: { line: 0, character: 6 } },
+        },
+        "0.18.0",
+        write,
+      );
+      const hProved = out[provedHoverIdx] as { result: { contents: { value: string } } };
+      assert.ok(hProved.result.contents.value.includes("PROVED"), hProved.result.contents.value);
+
+      // Mutate ONLY mut.spec.json (require res == x + 1, keeping mut.hex completely identical)
+      writeFileSync(
+        mutSpecPath,
+        JSON.stringify({
+          schema: "zerolang-spec-v1",
+          params: [{ name: "x", kind: "int", sort: "u64" }],
+          returns: [{ name: "res", sort: "u64" }],
+          requires: [],
+          ensures: [
+            {
+              op: "eq",
+              a: { op: "result", name: "res" },
+              b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 1 } },
+            },
+          ],
+        }),
+        "utf8",
+      );
+
+      // Hover must immediately show STALE (never cached PROVED)
+      const staleHoverIdx = out.length;
+      handleMessage(
+        state,
+        {
+          jsonrpc: "2.0",
+          id: 14,
+          method: "textDocument/hover",
+          params: { textDocument: { uri: mutUri }, position: { line: 0, character: 6 } },
+        },
+        "0.18.0",
+        write,
+      );
+      const hStale = out[staleHoverIdx] as { result: { contents: { value: string } } };
+      assert.ok(hStale.result.contents.value.includes("STALE"), hStale.result.contents.value);
+      assert.equal(hStale.result.contents.value.includes("PROVED"), false);
+
+      // Saving re-proves against the updated spec and publishes REFUTED
+      handleMessage(
+        state,
+        {
+          jsonrpc: "2.0",
+          method: "textDocument/didSave",
+          params: { textDocument: { uri: mutUri }, text: mutHex },
+        },
+        "0.18.0",
+        write,
+      );
+      const refDiag = out[out.length - 1] as {
+        params: { diagnostics: Array<{ source: string; code: string }> };
+      };
+      assert.equal(refDiag.params.diagnostics.some((d) => d.code === "prove-refuted"), true);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+      rmSync(tmpCache, { recursive: true, force: true });
+    }
+  },
+);
