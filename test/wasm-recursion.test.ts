@@ -477,3 +477,198 @@ test("bounded recursion fails closed on branching multiplicity, loop recursion, 
   assert.equal(rFloat.ok, false);
   assert.equal(rFloat.code, "invalid-recursion-spec");
 });
+
+test("security review regressions: cross-SCC entry bounds, caller loads, signed comparisons, br label targets, and value-producing if/else joining", () => {
+  // 1. Cross-SCC call from bounded cyclic SCC A into unguarded cyclic SCC B with unbounded argument -> MUST refuse!
+  const crossSccUnbounded = buildWasm({
+    types: [
+      { params: [I32, I32], results: [I32] },
+      { params: [I32], results: [I32] },
+    ],
+    funcs: [
+      {
+        // SCC A: outer(n, m) guards n <= 4, recurses on n - 1, calls unguarded inner(m) in base case!
+        typeIdx: 0,
+        exportName: "outer",
+        body: [
+          0x20, 0x00, 0x41, 0x04, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n >u 4) return 0
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x20, 0x01, 0x10, 0x01, 0x0f, 0x0b, // if (n == 0) return inner(m)
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x20, 0x01, 0x10, 0x00,             // outer(n - 1, m)
+        ],
+      },
+      {
+        // SCC B: internal unguarded inner(k) with NO k <= maxDepth guard!
+        typeIdx: 1,
+        body: [
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (k == 0) return 0
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x01,             // inner(k - 1)
+        ],
+      },
+    ],
+  });
+  const rCross = verifyWasmModuleLeaf(crossSccUnbounded, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 4 },
+  });
+  assert.equal(rCross.ok, false);
+  assert.equal(rCross.code, "recursion-entry-unbounded");
+
+  // 2. External caller loads measure from memory (previously left stale `i32.const 0` address on abstract stack!) -> MUST refuse!
+  const loadedMeasureCaller = buildWasm({
+    types: [
+      { params: [], results: [I32] },
+      { params: [I32], results: [I32] },
+    ],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "caller",
+        body: [
+          0x41, 0x00,             // i32.const 0 (address)
+          0x28, 0x02, 0x00,       // i32.load align=4 offset=0 -> arbitrary runtime i32!
+          0x10, 0x01,             // call inner(loaded)
+        ],
+      },
+      {
+        typeIdx: 1,
+        body: [
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x01,
+        ],
+      },
+    ],
+  });
+  const rLoad = verifyWasmModuleLeaf(loadedMeasureCaller, {
+    profile: WASM32_LEAF_PROFILE,
+    recursionByFunc: new Map<number, WasmRecursionSpec>([[1, { measureParam: 0, maxDepth: 8 }]]),
+  });
+  assert.equal(rLoad.ok, false);
+  assert.equal(rLoad.code, "recursion-entry-unbounded");
+
+  // 3. Signed comparison (`i32.gt_s` without non-negative guard) allows negative n = -1 to bypass cap -> MUST refuse!
+  const signedNegativeBypass = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "signed_bad",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4a, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n >s 8) return 0  <-- -1 passes!
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,             // if (n == 0) return 0  <-- -1 passes!
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,                         // call self(n - 1) -> -2, -3, ...
+        ],
+      },
+    ],
+  });
+  const rSignedBad = verifyWasmModuleLeaf(signedNegativeBypass, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rSignedBad.ok, false);
+  assert.equal(rSignedBad.code, "recursion-entry-unbounded");
+
+  // Positive control for #3: explicit signed non-negative guard `n <s 0` followed by `n >s 8` IS sound!
+  const signedGuardedOk = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "signed_ok",
+        body: [
+          0x20, 0x00, 0x41, 0x00, 0x48, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n <s 0) return 0  -> proves n >=s 0!
+          0x20, 0x00, 0x41, 0x08, 0x4a, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n >s 8) return 0  -> proves 0 <= n <= 8!
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,             // if (n == 0) return 0
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+        ],
+      },
+    ],
+  });
+  const rSignedOk = verifyWasmModuleLeaf(signedGuardedOk, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rSignedOk.ok, true, `${rSignedOk.code}: ${rSignedOk.message}`);
+
+  // 4. `br` to enclosing `block` label carrying unbounded `n > 8` (previously treated as function return!) -> MUST refuse!
+  const brLabelBypass = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "br_bypass",
+        body: [
+          0x02, 0x40,                                                 // block $b
+            0x20, 0x00, 0x41, 0x08, 0x4b,                             // n >u 8
+            0x04, 0x40,                                               // if (n >u 8)
+              0x0c, 0x01,                                             //   br $b  <-- escapes block with n > 8!
+            0x0b,
+            0x41, 0x00, 0x0f,                                         // return 0 (for n <= 8)
+          0x0b,                                                       // end $b (ONLY reachable with n > 8!)
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+        ],
+      },
+    ],
+  });
+  const rBrBypass = verifyWasmModuleLeaf(brLabelBypass, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rBrBypass.ok, false);
+  assert.equal(rBrBypass.code, "recursion-entry-unbounded");
+
+  // 4b. `br` after a recursive call to enclosing `block` followed by a 2nd recursive call -> MUST refuse multiplicity!
+  const brMultiCall = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "br_multi",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x02, 0x40,                                                 // block $b
+            0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00, 0x1a,           // 1st recursive call
+            0x0c, 0x00,                                               // br $b (exits block with 1 call!)
+          0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,                   // 2nd recursive call!
+        ],
+      },
+    ],
+  });
+  const rBrMulti = verifyWasmModuleLeaf(brMultiCall, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rBrMulti.ok, false);
+  assert.equal(rBrMulti.code, "recursive-branching-multiplicity");
+
+  // 5. Value-producing `if/else` where `then` returns non-decreasing `n` and `else` returns `n - 1` -> MUST refuse!
+  const ifElseArmBypass = buildWasm({
+    types: [{ params: [I32, I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "if_arm_bypass",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n >u 8) return 0
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,             // if (n == 0) return 0
+          0x20, 0x01,                                                       // cond
+          0x04, 0x7f,                                                       // if (result i32)
+            0x20, 0x00,                                                     //   then: n (NOT decreasing!)
+          0x05,                                                             // else
+            0x20, 0x00, 0x41, 0x01, 0x6b,                                   //   else: n - 1
+          0x0b,
+          0x20, 0x01,                                                       // pass cond
+          0x10, 0x00,                                                       // call self(if_result, cond)
+        ],
+      },
+    ],
+  });
+  const rIfArm = verifyWasmModuleLeaf(ifElseArmBypass, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rIfArm.ok, false);
+  assert.equal(rIfArm.code, "recursion-measure-not-decreasing");
+});

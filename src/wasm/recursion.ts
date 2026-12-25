@@ -21,11 +21,12 @@
  *      edge targeting an SCC member must pass a proven non-negative measure strictly smaller
  *      than the entry measure (`0 <= arg <= M_0 - 1`), failing closed with
  *      `recursion-measure-not-decreasing`.
- *   6. Bounded entry: every exported SCC entry must guard `M_0 <= maxDepth` before recursing,
- *      and every internal non-SCC caller entering a cyclic SCC must pass a constant
- *      `0 <= arg <= maxDepth`, failing closed with `recursion-entry-unbounded`.
+ *   6. Bounded entry: every exported SCC entry must guard `0 <= M_0 <= maxDepth` before
+ *      recursing, and EVERY cross-SCC caller (acyclic OR from a different cyclic SCC)
+ *      entering an unguarded cyclic SCC must pass a proven constant `0 <= arg <= maxDepth`,
+ *      failing closed with `recursion-entry-unbounded`.
  */
-import type { WasmDecodedCodeBody, WasmDecodedModule, WasmInsn } from "./decode.ts";
+import type { WasmBlockType, WasmDecodedCodeBody, WasmDecodedModule, WasmInsn } from "./decode.ts";
 import type { WasmFuncType } from "./types.ts";
 
 export type WasmRecursionSpec = {
@@ -134,7 +135,22 @@ function constOfInsn(insn: WasmInsn): number | null {
   return null;
 }
 
-function isTargetInList(targets: readonly number[], sccSet: ReadonlySet<number>): boolean {
+function blockResultCount(bt: WasmBlockType, modTypes: WasmFuncType[]): number {
+  if (bt.kind === "empty") return 0;
+  if (bt.kind === "valtype") return 1;
+  const ft = modTypes[bt.typeIndex];
+  return ft !== undefined ? ft.results.length : 0;
+}
+
+function blockParamCount(bt: WasmBlockType, modTypes: WasmFuncType[]): number {
+  if (bt.kind === "typeidx") {
+    const ft = modTypes[bt.typeIndex];
+    return ft !== undefined ? ft.params.length : 0;
+  }
+  return 0;
+}
+
+function isTargetInList(targets: number[], sccSet: Set<number>): boolean {
   for (let i = 0; i < targets.length; i++) {
     if (sccSet.has(targets[i] as number)) return true;
   }
@@ -143,9 +159,9 @@ function isTargetInList(targets: readonly number[], sccSet: ReadonlySet<number>)
 
 /**
  * Statically computes the maximum number of recursive calls targeting `sccSet` along any
- * dynamic execution path through `insns`. Any recursive call inside a `loop` returns `2`
- * (unbounded/multiple per invocation), and sequential calls sum; `if ... else ... end`
- * takes `max(then, else)`. Fails closed on > 1 recursive call per path.
+ * dynamic execution path through `insns`. Properly models `br`, `br_if`, and `br_table`
+ * jumps to enclosing `block`/`if` labels (never dropping live branch-out call counts),
+ * rejects any recursive call inside a `loop`, and fails closed on > 1 recursive call per path.
  */
 function checkLinearMultiplicity(
   fnIdx: number,
@@ -157,13 +173,29 @@ function checkLinearMultiplicity(
     kind: "func" | "block" | "loop" | "if";
     curCalls: number;
     thenCalls: number;
+    thenUnreachable: boolean;
     hasElse: boolean;
+    entryUnreachable: boolean;
     unreachable: boolean;
+    exitCalls: number;
+    hasExitJump: boolean;
     loopDepth: number;
     firstRecInsn: WasmInsn | null;
   };
   const stack: Frame[] = [
-    { kind: "func", curCalls: 0, thenCalls: 0, hasElse: false, unreachable: false, loopDepth: 0, firstRecInsn: null },
+    {
+      kind: "func",
+      curCalls: 0,
+      thenCalls: 0,
+      thenUnreachable: false,
+      hasElse: false,
+      entryUnreachable: false,
+      unreachable: false,
+      exitCalls: 0,
+      hasExitJump: false,
+      loopDepth: 0,
+      firstRecInsn: null,
+    },
   ];
 
   const recordRecCall = (insn: WasmInsn): WasmCallGraphCheckResult | null => {
@@ -189,7 +221,38 @@ function checkLinearMultiplicity(
         "linear-recursion",
       );
     }
+    let total = 0;
+    for (let si = 0; si < stack.length; si++) {
+      total += stack[si]!.curCalls;
+    }
+    if (total > 1) {
+      return failRec(
+        "recursive-branching-multiplicity",
+        `function ${String(fnIdx)} can execute ${String(total)} recursive calls on one dynamic path; bounded linear recursion permits at most 1`,
+        fnIdx,
+        insn,
+        "linear-recursion",
+      );
+    }
     return null;
+  };
+
+  const recordJumpToLabel = (depth: number, insn: WasmInsn): void => {
+    const targetIdx = stack.length - 1 - depth;
+    if (targetIdx <= 0 || targetIdx >= stack.length) return;
+    const target = stack[targetIdx]!;
+    if (target.kind === "loop") return;
+    let callsInside = 0;
+    for (let si = targetIdx; si < stack.length; si++) {
+      callsInside += stack[si]!.curCalls;
+    }
+    if (!target.hasExitJump || callsInside > target.exitCalls) {
+      target.exitCalls = callsInside;
+      target.hasExitJump = true;
+    }
+    if (callsInside > 0 && target.firstRecInsn === null) {
+      target.firstRecInsn = insn;
+    }
   };
 
   for (let i = 0; i < insns.length; i++) {
@@ -203,41 +266,76 @@ function checkLinearMultiplicity(
         kind,
         curCalls: 0,
         thenCalls: 0,
+        thenUnreachable: false,
         hasElse: false,
+        entryUnreachable: top.unreachable,
         unreachable: top.unreachable,
+        exitCalls: 0,
+        hasExitJump: false,
         loopDepth: top.loopDepth + (kind === "loop" ? 1 : 0),
         firstRecInsn: null,
       });
       continue;
     }
     if (op === 0x05) {
-      // `else`: save `then` calls and reset `curCalls` for `else` branch.
       if (top.kind === "if") {
         top.thenCalls = top.curCalls;
+        top.thenUnreachable = top.unreachable;
         top.curCalls = 0;
         top.hasElse = true;
-        top.unreachable = stack.length >= 2 ? stack[stack.length - 2]!.unreachable : false;
+        top.unreachable = top.entryUnreachable;
       }
       continue;
     }
     if (op === 0x0b) {
       if (stack.length <= 1) break;
-      const finished = stack.pop()!;
+      const fin = stack.pop()!;
       const parent = stack[stack.length - 1]!;
-      const branchMax =
-        finished.kind === "if"
-          ? finished.hasElse
-            ? Math.max(finished.thenCalls, finished.curCalls)
-            : finished.curCalls
-          : finished.curCalls;
-      if (!parent.unreachable && branchMax > 0) {
-        parent.curCalls += branchMax;
-        if (parent.curCalls > 1) {
+      let anyLive = false;
+      let maxOut = 0;
+      if (fin.kind === "if") {
+        if (fin.hasElse) {
+          if (!fin.thenUnreachable) {
+            anyLive = true;
+            if (fin.thenCalls > maxOut) maxOut = fin.thenCalls;
+          }
+          if (!fin.unreachable) {
+            anyLive = true;
+            if (fin.curCalls > maxOut) maxOut = fin.curCalls;
+          }
+        } else {
+          if (!fin.entryUnreachable) {
+            anyLive = true;
+          }
+          if (!fin.unreachable) {
+            anyLive = true;
+            if (fin.curCalls > maxOut) maxOut = fin.curCalls;
+          }
+        }
+      } else {
+        if (!fin.unreachable) {
+          anyLive = true;
+          if (fin.curCalls > maxOut) maxOut = fin.curCalls;
+        }
+      }
+      if (fin.hasExitJump) {
+        anyLive = true;
+        if (fin.exitCalls > maxOut) maxOut = fin.exitCalls;
+      }
+
+      if (!anyLive) {
+        parent.unreachable = true;
+      } else if (!parent.unreachable && maxOut > 0) {
+        parent.curCalls += maxOut;
+        if (parent.firstRecInsn === null) parent.firstRecInsn = fin.firstRecInsn ?? insn;
+        let total = 0;
+        for (let si = 0; si < stack.length; si++) total += stack[si]!.curCalls;
+        if (total > 1) {
           return failRec(
             "recursive-branching-multiplicity",
-            `function ${String(fnIdx)} can execute ${String(parent.curCalls)} recursive calls on one dynamic path; bounded linear recursion permits at most 1`,
+            `function ${String(fnIdx)} can execute ${String(total)} recursive calls on one dynamic path; bounded linear recursion permits at most 1`,
             fnIdx,
-            finished.firstRecInsn ?? insn,
+            fin.firstRecInsn ?? insn,
             "linear-recursion",
           );
         }
@@ -246,8 +344,24 @@ function checkLinearMultiplicity(
     }
     if (top.unreachable) continue;
 
-    if (op === 0x00 || op === 0x0c || op === 0x0e || op === 0x0f) {
-      // unreachable, br, br_table, return: subsequent instructions in this block are dead.
+    if (op === 0x00 || op === 0x0f) {
+      top.unreachable = true;
+      continue;
+    }
+    if (op === 0x0c && insn.imm.kind === "u32") {
+      recordJumpToLabel(insn.imm.value, insn);
+      top.unreachable = true;
+      continue;
+    }
+    if (op === 0x0d && insn.imm.kind === "u32") {
+      recordJumpToLabel(insn.imm.value, insn);
+      continue;
+    }
+    if (op === 0x0e && insn.imm.kind === "br_table") {
+      for (let ti = 0; ti < insn.imm.targets.length; ti++) {
+        recordJumpToLabel(insn.imm.targets[ti] as number, insn);
+      }
+      recordJumpToLabel(insn.imm.defaultTarget, insn);
       top.unreachable = true;
       continue;
     }
@@ -275,12 +389,14 @@ type MeasVal =
   | { readonly kind: "const"; readonly value: number }
   | { readonly kind: "measure"; readonly delta: number; readonly nonNeg: boolean }
   | {
-      /** Comparison predicate on entry measure `M_0`: `true` implies lower/upper bound on `M_0`. */
+      /** Comparison predicate on entry measure `M_0`: models unsigned AND signed ordering distinctly. */
       readonly kind: "cmp";
       readonly onTrueMin: number | null;
       readonly onTrueMax: number | null;
+      readonly onTrueSignedNonNeg: boolean;
       readonly onFalseMin: number | null;
       readonly onFalseMax: number | null;
+      readonly onFalseSignedNonNeg: boolean;
     };
 
 const TOP_MEAS: MeasVal = { kind: "top" };
@@ -297,72 +413,226 @@ function joinMeas(a: MeasVal, b: MeasVal): MeasVal {
   return TOP_MEAS;
 }
 
+function joinMeasArrays(a: MeasVal[], b: MeasVal[]): MeasVal[] {
+  const len = a.length < b.length ? a.length : b.length;
+  const out: MeasVal[] = [];
+  for (let i = 0; i < len; i++) {
+    out.push(joinMeas(a[i] ?? TOP_MEAS, b[i] ?? TOP_MEAS));
+  }
+  return out;
+}
+
+function sliceStackResults(vstack: MeasVal[], baseHeight: number, resultCount: number): MeasVal[] {
+  const out: MeasVal[] = [];
+  for (let i = 0; i < resultCount; i++) {
+    const idx = vstack.length - resultCount + i;
+    if (idx >= baseHeight && idx >= 0 && idx < vstack.length) {
+      out.push(vstack[idx]!);
+    } else {
+      out.push(TOP_MEAS);
+    }
+  }
+  return out;
+}
+
+/**
+ * Soundly models unsigned AND signed comparisons against entry measure `M_0`.
+ *
+ * Signed comparisons (`lt_s`, `le_s`, `gt_s`, `ge_s`) NEVER invent a non-negative upper bound
+ * unless `curSignedNonNeg` is already proven on the current path (e.g., via an explicit
+ * `M_0 >=s 0` guard or an unsigned upper bound `< 2^(w-1)`). Negative signed inputs can never
+ * slip past a signed upper-bound check.
+ */
 function cmpPredicate(
   op: number,
   lhs: MeasVal,
   rhs: MeasVal,
+  curSignedNonNeg: boolean,
 ): MeasVal {
-  // eqz (unary): i32.eqz (0x45), i64.eqz (0x50)
+  // Unary eqz: i32.eqz (0x45), i64.eqz (0x50)
   if (op === 0x45 || op === 0x50) {
     if (lhs.kind === "measure" && lhs.delta === 0) {
-      return { kind: "cmp", onTrueMin: 0, onTrueMax: 0, onFalseMin: 1, onFalseMax: null };
+      return {
+        kind: "cmp",
+        onTrueMin: 0,
+        onTrueMax: 0,
+        onTrueSignedNonNeg: true,
+        onFalseMin: 1,
+        onFalseMax: null,
+        onFalseSignedNonNeg: curSignedNonNeg,
+      };
     }
     return TOP_MEAS;
   }
-  // Binary comparisons between `M_0` (delta === 0) and a non-negative constant `c`
+
   let swapped = false;
-  let cVal: number | null = null;
+  let cVal = -1;
+  let hasC = false;
   if (lhs.kind === "measure" && lhs.delta === 0 && rhs.kind === "const" && rhs.value >= 0) {
     cVal = rhs.value;
+    hasC = true;
   } else if (rhs.kind === "measure" && rhs.delta === 0 && lhs.kind === "const" && lhs.value >= 0) {
     cVal = lhs.value;
+    hasC = true;
     swapped = true;
-  } else {
-    return TOP_MEAS;
   }
+  if (!hasC) return TOP_MEAS;
   const c = cVal;
-  // Normalize opcode to canonical relation `M_0 REL c`
-  let rel: "eq" | "ne" | "lt" | "le" | "gt" | "ge" | null = null;
-  if (op === 0x46 || op === 0x51) rel = "eq";
-  else if (op === 0x47 || op === 0x52) rel = "ne";
-  else if (op === 0x48 || op === 0x49 || op === 0x53 || op === 0x54) rel = swapped ? "gt" : "lt";
-  else if (op === 0x4a || op === 0x4b || op === 0x55 || op === 0x56) rel = swapped ? "lt" : "gt";
-  else if (op === 0x4c || op === 0x4d || op === 0x57 || op === 0x58) rel = swapped ? "ge" : "le";
-  else if (op === 0x4e || op === 0x4f || op === 0x59 || op === 0x5a) rel = swapped ? "le" : "ge";
-  if (rel === null) return TOP_MEAS;
 
-  if (rel === "eq") {
-    return { kind: "cmp", onTrueMin: c, onTrueMax: c, onFalseMin: c === 0 ? 1 : null, onFalseMax: null };
+  if (op === 0x46 || op === 0x51) {
+    return {
+      kind: "cmp",
+      onTrueMin: c,
+      onTrueMax: c,
+      onTrueSignedNonNeg: c < 0x80000000,
+      onFalseMin: c === 0 ? 1 : null,
+      onFalseMax: null,
+      onFalseSignedNonNeg: curSignedNonNeg,
+    };
   }
-  if (rel === "ne") {
-    return { kind: "cmp", onTrueMin: c === 0 ? 1 : null, onTrueMax: null, onFalseMin: c, onFalseMax: c };
+  if (op === 0x47 || op === 0x52) {
+    return {
+      kind: "cmp",
+      onTrueMin: c === 0 ? 1 : null,
+      onTrueMax: null,
+      onTrueSignedNonNeg: curSignedNonNeg,
+      onFalseMin: c,
+      onFalseMax: c,
+      onFalseSignedNonNeg: c < 0x80000000,
+    };
   }
-  if (rel === "lt") {
-    return { kind: "cmp", onTrueMin: null, onTrueMax: c > 0 ? c - 1 : -1, onFalseMin: c, onFalseMax: null };
+
+  // Unsigned comparisons: directly constrain unsigned `M_0` in `[0, 2^w - 1]`
+  let uRel: "lt" | "le" | "gt" | "ge" | null = null;
+  if (op === 0x49 || op === 0x54) uRel = swapped ? "gt" : "lt";
+  else if (op === 0x4b || op === 0x56) uRel = swapped ? "lt" : "gt";
+  else if (op === 0x4d || op === 0x58) uRel = swapped ? "ge" : "le";
+  else if (op === 0x4f || op === 0x5a) uRel = swapped ? "le" : "ge";
+
+  if (uRel !== null) {
+    if (uRel === "lt") {
+      const tMax = c > 0 ? c - 1 : -1;
+      return {
+        kind: "cmp",
+        onTrueMin: null,
+        onTrueMax: tMax,
+        onTrueSignedNonNeg: tMax >= 0 && tMax < 0x80000000,
+        onFalseMin: c,
+        onFalseMax: null,
+        onFalseSignedNonNeg: curSignedNonNeg,
+      };
+    }
+    if (uRel === "le") {
+      return {
+        kind: "cmp",
+        onTrueMin: null,
+        onTrueMax: c,
+        onTrueSignedNonNeg: c < 0x80000000,
+        onFalseMin: c + 1,
+        onFalseMax: null,
+        onFalseSignedNonNeg: curSignedNonNeg,
+      };
+    }
+    if (uRel === "gt") {
+      return {
+        kind: "cmp",
+        onTrueMin: c + 1,
+        onTrueMax: null,
+        onTrueSignedNonNeg: curSignedNonNeg,
+        onFalseMin: null,
+        onFalseMax: c,
+        onFalseSignedNonNeg: c < 0x80000000,
+      };
+    }
+    const fMax = c > 0 ? c - 1 : -1;
+    return {
+      kind: "cmp",
+      onTrueMin: c,
+      onTrueMax: null,
+      onTrueSignedNonNeg: curSignedNonNeg,
+      onFalseMin: null,
+      onFalseMax: fMax,
+      onFalseSignedNonNeg: fMax >= 0 && fMax < 0x80000000,
+    };
   }
-  if (rel === "le") {
-    return { kind: "cmp", onTrueMin: null, onTrueMax: c, onFalseMin: c + 1, onFalseMax: null };
+
+  // Signed comparisons (`lt_s`, `gt_s`, `le_s`, `ge_s`): ONLY when `0 <= c < 2^31`!
+  if (c >= 0x80000000) return TOP_MEAS;
+  let sRel: "lt" | "le" | "gt" | "ge" | null = null;
+  if (op === 0x48 || op === 0x53) sRel = swapped ? "gt" : "lt";
+  else if (op === 0x4a || op === 0x55) sRel = swapped ? "lt" : "gt";
+  else if (op === 0x4c || op === 0x57) sRel = swapped ? "ge" : "le";
+  else if (op === 0x4e || op === 0x59) sRel = swapped ? "le" : "ge";
+  if (sRel === null) return TOP_MEAS;
+
+  if (sRel === "lt") {
+    return {
+      kind: "cmp",
+      onTrueMin: null,
+      onTrueMax: curSignedNonNeg ? (c > 0 ? c - 1 : -1) : null,
+      onTrueSignedNonNeg: curSignedNonNeg,
+      onFalseMin: c,
+      onFalseMax: null,
+      onFalseSignedNonNeg: true,
+    };
   }
-  if (rel === "gt") {
-    return { kind: "cmp", onTrueMin: c + 1, onTrueMax: null, onFalseMin: null, onFalseMax: c };
+  if (sRel === "le") {
+    return {
+      kind: "cmp",
+      onTrueMin: null,
+      onTrueMax: curSignedNonNeg ? c : null,
+      onTrueSignedNonNeg: curSignedNonNeg,
+      onFalseMin: c + 1,
+      onFalseMax: null,
+      onFalseSignedNonNeg: true,
+    };
   }
-  // ge
-  return { kind: "cmp", onTrueMin: c, onTrueMax: null, onFalseMin: null, onFalseMax: c > 0 ? c - 1 : -1 };
+  if (sRel === "gt") {
+    return {
+      kind: "cmp",
+      onTrueMin: c + 1,
+      onTrueMax: null,
+      onTrueSignedNonNeg: true,
+      onFalseMin: null,
+      onFalseMax: curSignedNonNeg ? c : null,
+      onFalseSignedNonNeg: curSignedNonNeg,
+    };
+  }
+  return {
+    kind: "cmp",
+    onTrueMin: c,
+    onTrueMax: null,
+    onTrueSignedNonNeg: true,
+    onFalseMin: null,
+    onFalseMax: curSignedNonNeg ? (c > 0 ? c - 1 : -1) : null,
+    onFalseSignedNonNeg: curSignedNonNeg,
+  };
 }
 
 function popStack(st: MeasVal[]): MeasVal {
   return st.length > 0 ? st.pop()! : TOP_MEAS;
 }
 
+function refineMin(a: number, b: number | null): number {
+  return b !== null && b > a ? b : a;
+}
+
+function refineMax(a: number | null, b: number | null): number | null {
+  if (a === null) return b;
+  if (b === null) return a;
+  return b < a ? b : a;
+}
+
 /**
  * Abstractly verifies strict measure decrease (`0 <= arg <= M_0 - 1`) at every recursive
  * `call` / `call_indirect` site inside `fnIdx`, and (when `requireEntryUpperBound` is true)
- * verifies that `M_0 <= maxDepth` is guarded along every path reaching a recursive call.
+ * verifies that `0 <= M_0 <= maxDepth` is guarded along every path reaching a recursive call.
  */
 function verifySccMemberMeasure(
   fnIdx: number,
   body: WasmDecodedCodeBody,
   ft: WasmFuncType,
+  modTypes: WasmFuncType[],
   spec: WasmRecursionSpec,
   sccSet: Set<number>,
   allFuncTypes: WasmFuncType[],
@@ -376,23 +646,38 @@ function verifySccMemberMeasure(
     totalLocals += body.locals[i]!.count;
   }
 
+  let measureParamMutated = false;
+  for (let i = 0; i < body.insns.length; i++) {
+    const ins = body.insns[i]!;
+    if ((ins.opcode === 0x21 || ins.opcode === 0x22) && ins.imm.kind === "u32" && ins.imm.value === spec.measureParam) {
+      measureParamMutated = true;
+      break;
+    }
+  }
+
   type CtrlFrame = {
     kind: "func" | "block" | "loop" | "if";
     baseHeight: number;
+    resultCount: number;
+    entryDead: boolean;
     savedLocals: MeasVal[];
-    savedMin: number;
-    savedMax: number | null;
     elseMin: number;
     elseMax: number | null;
+    elseSignedNonNeg: boolean;
     hasElse: boolean;
     thenLocals: MeasVal[] | null;
+    thenResults: MeasVal[] | null;
     thenDead: boolean;
-    dead: boolean;
     thenMin: number;
     thenMax: number | null;
+    thenSignedNonNeg: boolean;
+    dead: boolean;
+    hasPost: boolean;
     postMin: number;
     postMax: number | null;
-    hasPost: boolean;
+    postSignedNonNeg: boolean;
+    postLocals: MeasVal[] | null;
+    postResults: MeasVal[] | null;
   };
 
   const locals: MeasVal[] = [];
@@ -406,39 +691,91 @@ function verifySccMemberMeasure(
     }
   }
   const vstack: MeasVal[] = [];
-  let curMin = 0; // proven lower bound on entry measure `M_0`
-  let curMax: number | null = null; // proven upper bound on entry measure `M_0`
+  let curMin = 0;
+  let hasCurMax = false;
+  let curMaxVal = 0;
+  let curSignedNonNeg = false;
+
+  const getCurMax = (): number | null => (hasCurMax ? curMaxVal : null);
+  const setCurMax = (m: number | null): void => {
+    if (m === null) {
+      hasCurMax = false;
+      curMaxVal = 0;
+    } else {
+      hasCurMax = true;
+      curMaxVal = m;
+    }
+  };
+
   const ctrl: CtrlFrame[] = [
     {
       kind: "func",
       baseHeight: 0,
+      resultCount: ft.results.length,
+      entryDead: false,
       savedLocals: locals.slice(),
-      savedMin: 0,
-      savedMax: null,
       elseMin: 0,
       elseMax: null,
+      elseSignedNonNeg: false,
       hasElse: false,
       thenLocals: null,
+      thenResults: null,
       thenDead: false,
-      dead: false,
       thenMin: 0,
       thenMax: null,
+      thenSignedNonNeg: false,
+      dead: false,
+      hasPost: false,
       postMin: 0,
       postMax: null,
-      hasPost: false,
+      postSignedNonNeg: false,
+      postLocals: null,
+      postResults: null,
     },
   ];
 
-  const refineMin = (a: number, b: number | null): number => (b !== null && b > a ? b : a);
-  const refineMax = (a: number | null, b: number | null): number | null => {
-    if (a === null) return b;
-    if (b === null) return a;
-    return b < a ? b : a;
+  const mergeJumpIntoLabel = (
+    depth: number,
+    jMin: number,
+    jMax: number | null,
+    jSignedNonNeg: boolean,
+    jLocals: MeasVal[],
+    jResults: MeasVal[],
+  ): void => {
+    const targetIdx = ctrl.length - 1 - depth;
+    if (targetIdx <= 0 || targetIdx >= ctrl.length) return;
+    const tf = ctrl[targetIdx]!;
+    if (tf.kind === "loop") {
+      curMin = 0;
+      setCurMax(null);
+      curSignedNonNeg = false;
+      for (let li = 0; li < locals.length; li++) {
+        if (li !== spec.measureParam || measureParamMutated) locals[li] = TOP_MEAS;
+      }
+      return;
+    }
+    if (!tf.hasPost) {
+      tf.hasPost = true;
+      tf.postMin = jMin;
+      tf.postMax = jMax;
+      tf.postSignedNonNeg = jSignedNonNeg;
+      tf.postLocals = jLocals.slice();
+      tf.postResults = jResults.slice();
+    } else {
+      tf.postMin = jMin < tf.postMin ? jMin : tf.postMin;
+      tf.postMax =
+        tf.postMax !== null && jMax !== null ? (jMax > tf.postMax ? jMax : tf.postMax) : null;
+      tf.postSignedNonNeg = tf.postSignedNonNeg && jSignedNonNeg;
+      tf.postLocals =
+        tf.postLocals !== null ? joinMeasArrays(tf.postLocals, jLocals) : jLocals.slice();
+      tf.postResults =
+        tf.postResults !== null ? joinMeasArrays(tf.postResults, jResults) : jResults.slice();
+    }
   };
 
   const checkRecursiveCallArgs = (
     targetFn: number,
-    args: readonly MeasVal[],
+    args: MeasVal[],
     insn: WasmInsn,
   ): WasmCallGraphCheckResult | null => {
     const targetSpec = specByFunc.get(targetFn);
@@ -451,10 +788,10 @@ function verifySccMemberMeasure(
         "acyclic-calls",
       );
     }
-    if (requireEntryUpperBound && (curMax === null || curMax > spec.maxDepth)) {
+    if (requireEntryUpperBound && (!hasCurMax || curMaxVal < 0 || curMaxVal > spec.maxDepth)) {
       return failRec(
         "recursion-entry-unbounded",
-        `exported recursive function ${String(fnIdx)} must guard measure parameter ${String(spec.measureParam)} <= ${String(spec.maxDepth)} before recursing`,
+        `exported recursive function ${String(fnIdx)} must guard 0 <= measure parameter ${String(spec.measureParam)} <= ${String(spec.maxDepth)} before recursing`,
         fnIdx,
         insn,
         "bounded-recursion",
@@ -480,62 +817,85 @@ function verifySccMemberMeasure(
     const top = ctrl[ctrl.length - 1]!;
 
     if (op === 0x02 || op === 0x03 || op === 0x04) {
+      const bt: WasmBlockType = insn.imm.kind === "blocktype" ? insn.imm.blockType : { kind: "empty" };
+      const resCount = blockResultCount(bt, modTypes);
+      const paramCount = blockParamCount(bt, modTypes);
       let cond: MeasVal = TOP_MEAS;
       if (op === 0x04) {
         cond = top.dead ? TOP_MEAS : popStack(vstack);
       }
+      const baseHeight = vstack.length >= paramCount ? vstack.length - paramCount : 0;
+      const curMax = getCurMax();
       const nextMin: number =
         op === 0x04 && cond.kind === "cmp" ? refineMin(curMin, cond.onTrueMin) : curMin;
       const nextMax: number | null =
         op === 0x04 && cond.kind === "cmp" ? refineMax(curMax, cond.onTrueMax) : curMax;
+      const nextSignedNonNeg: boolean =
+        op === 0x04 && cond.kind === "cmp"
+          ? curSignedNonNeg || cond.onTrueSignedNonNeg
+          : curSignedNonNeg;
       const elseMin: number =
         op === 0x04 && cond.kind === "cmp" ? refineMin(curMin, cond.onFalseMin) : curMin;
       const elseMax: number | null =
         op === 0x04 && cond.kind === "cmp" ? refineMax(curMax, cond.onFalseMax) : curMax;
+      const elseSignedNonNeg: boolean =
+        op === 0x04 && cond.kind === "cmp"
+          ? curSignedNonNeg || cond.onFalseSignedNonNeg
+          : curSignedNonNeg;
+
       if (op === 0x03) {
-        // Loop header: conservatively widen locals mutated inside loop body.
         for (let li = 0; li < locals.length; li++) {
-          if (li !== spec.measureParam) locals[li] = TOP_MEAS;
+          if (li !== spec.measureParam || measureParamMutated) locals[li] = TOP_MEAS;
         }
       }
+
       ctrl.push({
         kind: op === 0x02 ? "block" : op === 0x03 ? "loop" : "if",
-        baseHeight: vstack.length,
+        baseHeight,
+        resultCount: resCount,
+        entryDead: top.dead,
         savedLocals: locals.slice(),
-        savedMin: curMin,
-        savedMax: curMax,
         elseMin,
         elseMax,
+        elseSignedNonNeg,
         hasElse: false,
         thenLocals: null,
+        thenResults: null,
         thenDead: false,
-        dead: top.dead,
         thenMin: nextMin,
         thenMax: nextMax,
-        postMin: curMin,
-        postMax: curMax,
+        thenSignedNonNeg: nextSignedNonNeg,
+        dead: top.dead,
         hasPost: false,
+        postMin: 0,
+        postMax: null,
+        postSignedNonNeg: false,
+        postLocals: null,
+        postResults: null,
       });
       curMin = nextMin;
-      curMax = nextMax;
+      setCurMax(nextMax);
+      curSignedNonNeg = nextSignedNonNeg;
       continue;
     }
 
     if (op === 0x05) {
-      // `else`
       if (top.kind === "if") {
         top.thenLocals = locals.slice();
+        top.thenResults = !top.dead ? sliceStackResults(vstack, top.baseHeight, top.resultCount) : null;
         top.thenDead = top.dead;
         top.thenMin = curMin;
-        top.thenMax = curMax;
+        top.thenMax = getCurMax();
+        top.thenSignedNonNeg = curSignedNonNeg;
         top.hasElse = true;
-        top.dead = ctrl.length >= 2 ? ctrl[ctrl.length - 2]!.dead : false;
+        top.dead = top.entryDead;
         vstack.length = top.baseHeight;
         for (let li = 0; li < locals.length; li++) {
           locals[li] = top.savedLocals[li] ?? TOP_MEAS;
         }
         curMin = top.elseMin;
-        curMax = top.elseMax;
+        setCurMax(top.elseMax);
+        curSignedNonNeg = top.elseSignedNonNeg;
       }
       continue;
     }
@@ -544,102 +904,177 @@ function verifySccMemberMeasure(
       if (ctrl.length <= 1) break;
       const fin = ctrl.pop()!;
       const parent = ctrl[ctrl.length - 1]!;
+
+      let haveArm = false;
+      let joinedMin = 0;
+      let joinedMax: number | null = null;
+      let joinedSignedNonNeg = true;
+      let joinedLocals: MeasVal[] = [];
+      let joinedResults: MeasVal[] = [];
+
+      const addArm = (
+        aMin: number,
+        aMax: number | null,
+        aSignedNonNeg: boolean,
+        aLocals: MeasVal[],
+        aResults: MeasVal[],
+      ): void => {
+        if (!haveArm) {
+          haveArm = true;
+          joinedMin = aMin;
+          joinedMax = aMax;
+          joinedSignedNonNeg = aSignedNonNeg;
+          joinedLocals = aLocals.slice();
+          joinedResults = aResults.slice();
+        } else {
+          if (aMin < joinedMin) joinedMin = aMin;
+          joinedMax =
+            joinedMax !== null && aMax !== null ? (aMax > joinedMax ? aMax : joinedMax) : null;
+          joinedSignedNonNeg = joinedSignedNonNeg && aSignedNonNeg;
+          joinedLocals = joinMeasArrays(joinedLocals, aLocals);
+          joinedResults = joinMeasArrays(joinedResults, aResults);
+        }
+      };
+
+      const curMax = getCurMax();
       if (fin.kind === "if") {
-        if (!fin.hasElse) {
-          // Implicit `else`: if `then` terminated (returned/branched), continuation has the `else` bounds!
-          if (fin.dead) {
-            for (let li = 0; li < locals.length; li++) {
-              locals[li] = fin.savedLocals[li] ?? TOP_MEAS;
-            }
-            curMin = fin.elseMin;
-            curMax = fin.elseMax;
-          } else {
-            for (let li = 0; li < locals.length; li++) {
-              locals[li] = joinMeas(locals[li] ?? TOP_MEAS, fin.savedLocals[li] ?? TOP_MEAS);
-            }
-            curMin = Math.min(curMin, fin.elseMin);
-            curMax =
-              curMax !== null && fin.elseMax !== null ? Math.max(curMax, fin.elseMax) : null;
+        if (fin.hasElse) {
+          if (!fin.thenDead && fin.thenLocals !== null) {
+            addArm(
+              fin.thenMin,
+              fin.thenMax,
+              fin.thenSignedNonNeg,
+              fin.thenLocals,
+              fin.thenResults ?? [],
+            );
+          }
+          if (!fin.dead) {
+            addArm(
+              curMin,
+              curMax,
+              curSignedNonNeg,
+              locals,
+              sliceStackResults(vstack, fin.baseHeight, fin.resultCount),
+            );
           }
         } else {
-          const thenDead = fin.thenDead;
-          const elseDead = fin.dead;
-          if (thenDead && elseDead) {
-            parent.dead = true;
-          } else if (thenDead) {
-            // Keep else locals, curMin, curMax as-is.
-          } else if (elseDead) {
-            for (let li = 0; li < locals.length; li++) {
-              locals[li] = (fin.thenLocals !== null ? fin.thenLocals[li] : TOP_MEAS) ?? TOP_MEAS;
-            }
-            curMin = fin.thenMin;
-            curMax = fin.thenMax;
-          } else {
-            for (let li = 0; li < locals.length; li++) {
-              locals[li] = joinMeas(
-                (fin.thenLocals !== null ? fin.thenLocals[li] : TOP_MEAS) ?? TOP_MEAS,
-                locals[li] ?? TOP_MEAS,
-              );
-            }
-            curMin = Math.min(fin.thenMin, curMin);
-            curMax =
-              fin.thenMax !== null && curMax !== null ? Math.max(fin.thenMax, curMax) : null;
+          if (!fin.dead) {
+            addArm(
+              curMin,
+              curMax,
+              curSignedNonNeg,
+              locals,
+              sliceStackResults(vstack, fin.baseHeight, fin.resultCount),
+            );
+          }
+          if (!fin.entryDead) {
+            addArm(fin.elseMin, fin.elseMax, fin.elseSignedNonNeg, fin.savedLocals, []);
           }
         }
-      } else if (fin.hasPost) {
-        if (fin.dead) {
-          curMin = fin.postMin;
-          curMax = fin.postMax;
-        } else {
-          curMin = Math.min(curMin, fin.postMin);
-          curMax = curMax !== null && fin.postMax !== null ? Math.max(curMax, fin.postMax) : null;
+      } else {
+        if (!fin.dead) {
+          addArm(
+            curMin,
+            curMax,
+            curSignedNonNeg,
+            locals,
+            sliceStackResults(vstack, fin.baseHeight, fin.resultCount),
+          );
         }
       }
-      // Restore stack height for block result (pushed conservatively as TOP_MEAS if block produces a value).
-      let hasResult = false;
-      if (fin.kind !== "func") {
-        // Check if value remained on stack above baseHeight.
-        hasResult = vstack.length > fin.baseHeight;
+
+      if (fin.hasPost && fin.postLocals !== null) {
+        addArm(
+          fin.postMin,
+          fin.postMax,
+          fin.postSignedNonNeg,
+          fin.postLocals,
+          fin.postResults ?? [],
+        );
       }
-      const resVal = hasResult ? vstack[vstack.length - 1]! : null;
+
       vstack.length = fin.baseHeight;
-      if (hasResult) vstack.push(resVal ?? TOP_MEAS);
+      if (!haveArm) {
+        parent.dead = true;
+      } else {
+        curMin = joinedMin;
+        setCurMax(joinedMax);
+        curSignedNonNeg = joinedSignedNonNeg;
+        if (joinedLocals.length > 0) {
+          for (let li = 0; li < locals.length; li++) {
+            locals[li] = joinedLocals[li] ?? TOP_MEAS;
+          }
+        }
+        for (let ri = 0; ri < fin.resultCount; ri++) {
+          vstack.push(ri < joinedResults.length ? joinedResults[ri]! : TOP_MEAS);
+        }
+      }
       continue;
     }
 
     if (top.dead) continue;
 
-    if (op === 0x00 || op === 0x0c || op === 0x0e || op === 0x0f) {
+    if (op === 0x00 || op === 0x0f) {
+      top.dead = true;
+      continue;
+    }
+    if (op === 0x0c && insn.imm.kind === "u32") {
+      const depth = insn.imm.value;
+      const targetIdx = ctrl.length - 1 - depth;
+      const resCount =
+        targetIdx > 0 && targetIdx < ctrl.length && ctrl[targetIdx]!.kind !== "loop"
+          ? ctrl[targetIdx]!.resultCount
+          : 0;
+      const brVals = sliceStackResults(vstack, 0, resCount);
+      mergeJumpIntoLabel(depth, curMin, getCurMax(), curSignedNonNeg, locals, brVals);
+      top.dead = true;
+      continue;
+    }
+    if (op === 0x0e && insn.imm.kind === "br_table") {
+      popStack(vstack);
+      for (let ti = 0; ti < insn.imm.targets.length; ti++) {
+        const d = insn.imm.targets[ti] as number;
+        const targetIdx = ctrl.length - 1 - d;
+        const resCount =
+          targetIdx > 0 && targetIdx < ctrl.length && ctrl[targetIdx]!.kind !== "loop"
+            ? ctrl[targetIdx]!.resultCount
+            : 0;
+        mergeJumpIntoLabel(d, curMin, getCurMax(), curSignedNonNeg, locals, sliceStackResults(vstack, 0, resCount));
+      }
+      const defD = insn.imm.defaultTarget;
+      const defIdx = ctrl.length - 1 - defD;
+      const defRes =
+        defIdx > 0 && defIdx < ctrl.length && ctrl[defIdx]!.kind !== "loop"
+          ? ctrl[defIdx]!.resultCount
+          : 0;
+      mergeJumpIntoLabel(defD, curMin, getCurMax(), curSignedNonNeg, locals, sliceStackResults(vstack, 0, defRes));
       top.dead = true;
       continue;
     }
     if (op === 0x0d && insn.imm.kind === "u32") {
-      // `br_if depth`: pop condition; on fallthrough (false), apply `onFalse` refinement!
       const cond = popStack(vstack);
+      const depth = insn.imm.value;
+      const curMax = getCurMax();
+      const tMin = cond.kind === "cmp" ? refineMin(curMin, cond.onTrueMin) : curMin;
+      const tMax = cond.kind === "cmp" ? refineMax(curMax, cond.onTrueMax) : curMax;
+      const tSignedNonNeg =
+        cond.kind === "cmp" ? curSignedNonNeg || cond.onTrueSignedNonNeg : curSignedNonNeg;
+      const targetIdx = ctrl.length - 1 - depth;
+      const resCount =
+        targetIdx > 0 && targetIdx < ctrl.length && ctrl[targetIdx]!.kind !== "loop"
+          ? ctrl[targetIdx]!.resultCount
+          : 0;
+      mergeJumpIntoLabel(depth, tMin, tMax, tSignedNonNeg, locals, sliceStackResults(vstack, 0, resCount));
       if (cond.kind === "cmp") {
-        const targetIdx = ctrl.length - 1 - insn.imm.value;
-        if (targetIdx >= 0 && targetIdx < ctrl.length) {
-          const tf = ctrl[targetIdx]!;
-          const tMin = refineMin(curMin, cond.onTrueMin);
-          const tMax = refineMax(curMax, cond.onTrueMax);
-          if (!tf.hasPost) {
-            tf.postMin = tMin;
-            tf.postMax = tMax;
-            tf.hasPost = true;
-          } else {
-            tf.postMin = Math.min(tf.postMin, tMin);
-            tf.postMax = tf.postMax !== null && tMax !== null ? Math.max(tf.postMax, tMax) : null;
-          }
-        }
         curMin = refineMin(curMin, cond.onFalseMin);
-        curMax = refineMax(curMax, cond.onFalseMax);
+        setCurMax(refineMax(curMax, cond.onFalseMax));
+        curSignedNonNeg = curSignedNonNeg || cond.onFalseSignedNonNeg;
       }
       continue;
     }
-    if (op === 0x01) continue; // nop
-    if (op === 0x1a) { popStack(vstack); continue; } // drop
+    if (op === 0x01) continue;
+    if (op === 0x1a) { popStack(vstack); continue; }
     if (op === 0x1b || op === 0x1c) {
-      // select
       popStack(vstack);
       const b = popStack(vstack);
       const a = popStack(vstack);
@@ -647,7 +1082,6 @@ function verifySccMemberMeasure(
       continue;
     }
 
-    // Constants
     if (op === 0x41 || op === 0x42) {
       const c = constOfInsn(insn);
       vstack.push(c !== null ? { kind: "const", value: c } : TOP_MEAS);
@@ -658,7 +1092,6 @@ function verifySccMemberMeasure(
       continue;
     }
 
-    // Locals
     if (op === 0x20 && insn.imm.kind === "u32") {
       vstack.push(locals[insn.imm.value] ?? TOP_MEAS);
       continue;
@@ -674,7 +1107,6 @@ function verifySccMemberMeasure(
       continue;
     }
 
-    // Globals & memory ops (pop/push conservative TOP_MEAS)
     if (op === 0x23) { vstack.push(TOP_MEAS); continue; }
     if (op === 0x24) { popStack(vstack); continue; }
     if (op >= 0x28 && op <= 0x35) { popStack(vstack); vstack.push(TOP_MEAS); continue; }
@@ -682,16 +1114,15 @@ function verifySccMemberMeasure(
     if (op === 0x3f) { vstack.push(TOP_MEAS); continue; }
     if (op === 0x40) { popStack(vstack); vstack.push(TOP_MEAS); continue; }
 
-    // Comparisons (unary eqz & binary)
     if (op === 0x45 || op === 0x50) {
       const a = popStack(vstack);
-      vstack.push(cmpPredicate(op, a, TOP_MEAS));
+      vstack.push(cmpPredicate(op, a, TOP_MEAS, curSignedNonNeg));
       continue;
     }
     if ((op >= 0x46 && op <= 0x4f) || (op >= 0x51 && op <= 0x5a)) {
       const b = popStack(vstack);
       const a = popStack(vstack);
-      vstack.push(cmpPredicate(op, a, b));
+      vstack.push(cmpPredicate(op, a, b, curSignedNonNeg));
       continue;
     }
     if (op >= 0x5b && op <= 0x66) {
@@ -701,13 +1132,11 @@ function verifySccMemberMeasure(
       continue;
     }
 
-    // Arithmetic on measure: sub (`0x6b` i32.sub, `0x7d` i64.sub), add (`0x6a`, `0x7c`), shr_u (`0x76`, `0x88`)
     if (op === 0x6b || op === 0x7d) {
       const b = popStack(vstack);
       const a = popStack(vstack);
       if (a.kind === "measure" && b.kind === "const" && b.value >= 1) {
         const nextDelta = a.delta - b.value;
-        // Proven non-negative iff `curMin + nextDelta >= 0` (eliminating unsigned wraparound!).
         const nonNeg = curMin + nextDelta >= 0;
         vstack.push({ kind: "measure", delta: nextDelta, nonNeg });
       } else if (a.kind === "const" && b.kind === "const") {
@@ -720,7 +1149,7 @@ function verifySccMemberMeasure(
     if (op === 0x6a || op === 0x7c) {
       const b = popStack(vstack);
       const a = popStack(vstack);
-      if (a.kind === "measure" && b.kind === "const" && b.value < 0) {
+      if (a.kind === "measure" && b.kind === "const" && b.value < 0 && b.value > -0x80000000) {
         const nextDelta = a.delta + b.value;
         const nonNeg = curMin + nextDelta >= 0;
         vstack.push({ kind: "measure", delta: nextDelta, nonNeg });
@@ -732,7 +1161,6 @@ function verifySccMemberMeasure(
       continue;
     }
     if (op === 0x76 || op === 0x88) {
-      // `i32.shr_u` / `i64.shr_u`: for `M_0 >= 1` and effective shift `k >= 1`, `0 <= (M_0 >> k) <= M_0 - 1`!
       const b = popStack(vstack);
       const a = popStack(vstack);
       const eff = b.kind === "const" ? (op === 0x76 ? b.value & 31 : b.value & 63) : 0;
@@ -744,7 +1172,6 @@ function verifySccMemberMeasure(
       continue;
     }
 
-    // Calls: direct `call` (0x10) and `call_indirect` (0x11)
     if (op === 0x10 && insn.imm.kind === "u32") {
       const targetFn = insn.imm.value;
       const calleeFt = allFuncTypes[targetFn];
@@ -761,7 +1188,7 @@ function verifySccMemberMeasure(
       continue;
     }
     if (op === 0x11 && insn.imm.kind === "call_indirect") {
-      popStack(vstack); // table index
+      popStack(vstack);
       const targets = resolveIndirectTargets(insn.imm.typeIndex, insn.imm.tableIndex);
       const firstFt = targets.length > 0 ? allFuncTypes[targets[0]!] : undefined;
       const nArgs = firstFt !== undefined ? firstFt.params.length : 0;
@@ -780,7 +1207,6 @@ function verifySccMemberMeasure(
       continue;
     }
 
-    // Other unary / binary numeric ops: conservatively preserve stack depth.
     if (
       (op >= 0x67 && op <= 0x69) ||
       (op >= 0x79 && op <= 0x7b) ||
@@ -803,31 +1229,250 @@ function verifySccMemberMeasure(
       vstack.push(TOP_MEAS);
       continue;
     }
+
+    // Fail-closed on ANY unmodeled/prefixed opcode: wipe abstract value stack.
+    vstack.length = top.baseHeight;
   }
   return null;
 }
 
 /**
- * Verifies that every non-SCC caller invoking a function in `cyclicSccByFunc` passes a
- * proven constant `0 <= arg <= targetSpec.maxDepth` (unless the callee itself guards `M_0 <= maxDepth`).
+ * Verifies that EVERY cross-SCC caller (acyclic OR from a different cyclic SCC) invoking an
+ * unguarded cyclic SCC member passes a proven constant `0 <= arg <= targetSpec.maxDepth`.
  */
-function verifyExternalCallerBounds(
+function verifyCrossSccCallerBounds(
   callerFn: number,
+  callerSccId: number,
   body: WasmDecodedCodeBody,
+  modTypes: WasmFuncType[],
   allFuncTypes: WasmFuncType[],
+  sccIdOf: Map<number, number>,
   specByFunc: Map<number, WasmRecursionSpec>,
   cyclicFuncs: Set<number>,
   calleeHasEntryGuard: Set<number>,
   resolveIndirectTargets: (typeIndex: number, tableIndex: number) => number[],
 ): WasmCallGraphCheckResult | null {
+  type ExtCtrlFrame = {
+    kind: "func" | "block" | "loop" | "if";
+    baseHeight: number;
+    resultCount: number;
+    entryDead: boolean;
+    hasElse: boolean;
+    thenDead: boolean;
+    thenResults: MeasVal[] | null;
+    dead: boolean;
+    hasPost: boolean;
+    postResults: MeasVal[] | null;
+  };
+
   const vstack: MeasVal[] = [];
+  const callerFt = allFuncTypes[callerFn];
+  const ctrl: ExtCtrlFrame[] = [
+    {
+      kind: "func",
+      baseHeight: 0,
+      resultCount: callerFt !== undefined ? callerFt.results.length : 0,
+      entryDead: false,
+      hasElse: false,
+      thenDead: false,
+      thenResults: null,
+      dead: false,
+      hasPost: false,
+      postResults: null,
+    },
+  ];
+
+  const mergePostResults = (depth: number): void => {
+    const targetIdx = ctrl.length - 1 - depth;
+    if (targetIdx <= 0 || targetIdx >= ctrl.length) return;
+    const tf = ctrl[targetIdx]!;
+    if (tf.kind === "loop") return;
+    const vals = sliceStackResults(vstack, 0, tf.resultCount);
+    if (!tf.hasPost) {
+      tf.hasPost = true;
+      tf.postResults = vals;
+    } else {
+      tf.postResults = tf.postResults !== null ? joinMeasArrays(tf.postResults, vals) : vals;
+    }
+  };
+
+  const checkTarget = (
+    targetFn: number,
+    args: MeasVal[],
+    insn: WasmInsn,
+    indirect: boolean,
+  ): WasmCallGraphCheckResult | null => {
+    if (!cyclicFuncs.has(targetFn)) return null;
+    const targetSccId = sccIdOf.get(targetFn);
+    if (targetSccId === callerSccId) return null;
+    if (calleeHasEntryGuard.has(targetFn)) return null;
+    const spec = specByFunc.get(targetFn)!;
+    const arg = args[spec.measureParam] ?? TOP_MEAS;
+    if (arg.kind !== "const" || arg.value < 0 || arg.value > spec.maxDepth) {
+      return failRec(
+        "recursion-entry-unbounded",
+        `caller function ${String(callerFn)} ${indirect ? "indirectly " : ""}invokes recursive function ${String(targetFn)} without proving 0 <= measure <= ${String(spec.maxDepth)}`,
+        callerFn,
+        insn,
+        "bounded-recursion",
+      );
+    }
+    return null;
+  };
+
   const insns = body.insns;
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i]!;
     const op = insn.opcode;
+    const top = ctrl[ctrl.length - 1]!;
+
+    if (op === 0x02 || op === 0x03 || op === 0x04) {
+      const bt: WasmBlockType = insn.imm.kind === "blocktype" ? insn.imm.blockType : { kind: "empty" };
+      const resCount = blockResultCount(bt, modTypes);
+      const paramCount = blockParamCount(bt, modTypes);
+      if (op === 0x04 && !top.dead) popStack(vstack);
+      const baseHeight = vstack.length >= paramCount ? vstack.length - paramCount : 0;
+      ctrl.push({
+        kind: op === 0x02 ? "block" : op === 0x03 ? "loop" : "if",
+        baseHeight,
+        resultCount: resCount,
+        entryDead: top.dead,
+        hasElse: false,
+        thenDead: false,
+        thenResults: null,
+        dead: top.dead,
+        hasPost: false,
+        postResults: null,
+      });
+      continue;
+    }
+
+    if (op === 0x05) {
+      if (top.kind === "if") {
+        top.thenDead = top.dead;
+        top.thenResults = !top.dead ? sliceStackResults(vstack, top.baseHeight, top.resultCount) : null;
+        top.hasElse = true;
+        top.dead = top.entryDead;
+        vstack.length = top.baseHeight;
+      }
+      continue;
+    }
+
+    if (op === 0x0b) {
+      if (ctrl.length <= 1) break;
+      const fin = ctrl.pop()!;
+      const parent = ctrl[ctrl.length - 1]!;
+      let haveArm = false;
+      let joined: MeasVal[] = [];
+      const addRes = (vals: MeasVal[]): void => {
+        if (!haveArm) {
+          haveArm = true;
+          joined = vals.slice();
+        } else {
+          joined = joinMeasArrays(joined, vals);
+        }
+      };
+      if (fin.kind === "if" && fin.hasElse) {
+        if (!fin.thenDead) addRes(fin.thenResults ?? []);
+        if (!fin.dead) addRes(sliceStackResults(vstack, fin.baseHeight, fin.resultCount));
+      } else {
+        if (!fin.dead) addRes(sliceStackResults(vstack, fin.baseHeight, fin.resultCount));
+        if (fin.kind === "if" && !fin.entryDead) addRes([]);
+      }
+      if (fin.hasPost) addRes(fin.postResults ?? []);
+
+      vstack.length = fin.baseHeight;
+      if (!haveArm) {
+        parent.dead = true;
+      } else {
+        for (let ri = 0; ri < fin.resultCount; ri++) {
+          vstack.push(ri < joined.length ? joined[ri]! : TOP_MEAS);
+        }
+      }
+      continue;
+    }
+
+    if (top.dead) continue;
+
+    if (op === 0x00 || op === 0x0f) {
+      top.dead = true;
+      continue;
+    }
+    if (op === 0x0c && insn.imm.kind === "u32") {
+      mergePostResults(insn.imm.value);
+      top.dead = true;
+      continue;
+    }
+    if (op === 0x0d && insn.imm.kind === "u32") {
+      popStack(vstack);
+      mergePostResults(insn.imm.value);
+      continue;
+    }
+    if (op === 0x0e && insn.imm.kind === "br_table") {
+      popStack(vstack);
+      for (let ti = 0; ti < insn.imm.targets.length; ti++) {
+        mergePostResults(insn.imm.targets[ti] as number);
+      }
+      mergePostResults(insn.imm.defaultTarget);
+      top.dead = true;
+      continue;
+    }
+    if (op === 0x01) continue;
+    if (op === 0x1a) { popStack(vstack); continue; }
+    if (op === 0x1b || op === 0x1c) {
+      popStack(vstack);
+      const b = popStack(vstack);
+      const a = popStack(vstack);
+      vstack.push(joinMeas(a, b));
+      continue;
+    }
     if (op === 0x41 || op === 0x42) {
       const c = constOfInsn(insn);
       vstack.push(c !== null ? { kind: "const", value: c } : TOP_MEAS);
+      continue;
+    }
+    if (op === 0x43 || op === 0x44) { vstack.push(TOP_MEAS); continue; }
+    if (op === 0x20 || op === 0x23 || op === 0x3f) { vstack.push(TOP_MEAS); continue; }
+    if (op === 0x21 || op === 0x24) { popStack(vstack); continue; }
+    if (op === 0x22) {
+      const v = popStack(vstack);
+      vstack.push(v);
+      continue;
+    }
+    if ((op >= 0x28 && op <= 0x35) || op === 0x40) {
+      popStack(vstack);
+      vstack.push(TOP_MEAS);
+      continue;
+    }
+    if (op >= 0x36 && op <= 0x3e) {
+      popStack(vstack);
+      popStack(vstack);
+      continue;
+    }
+    if (
+      op === 0x45 ||
+      op === 0x50 ||
+      (op >= 0x67 && op <= 0x69) ||
+      (op >= 0x79 && op <= 0x7b) ||
+      (op >= 0x8b && op <= 0x91) ||
+      (op >= 0x99 && op <= 0x9f) ||
+      (op >= 0xa7 && op <= 0xc4)
+    ) {
+      popStack(vstack);
+      vstack.push(TOP_MEAS);
+      continue;
+    }
+    if (
+      (op >= 0x46 && op <= 0x4f) ||
+      (op >= 0x51 && op <= 0x66) ||
+      (op >= 0x6a && op <= 0x78) ||
+      (op >= 0x7c && op <= 0x8a) ||
+      (op >= 0x92 && op <= 0x98) ||
+      (op >= 0xa0 && op <= 0xa6)
+    ) {
+      popStack(vstack);
+      popStack(vstack);
+      vstack.push(TOP_MEAS);
       continue;
     }
     if (op === 0x10 && insn.imm.kind === "u32") {
@@ -837,19 +1482,8 @@ function verifyExternalCallerBounds(
       const args: MeasVal[] = [];
       for (let a = 0; a < nArgs; a++) args.push(TOP_MEAS);
       for (let a = nArgs - 1; a >= 0; a--) args[a] = popStack(vstack);
-      if (cyclicFuncs.has(targetFn) && !calleeHasEntryGuard.has(targetFn)) {
-        const spec = specByFunc.get(targetFn)!;
-        const arg = args[spec.measureParam] ?? TOP_MEAS;
-        if (arg.kind !== "const" || arg.value < 0 || arg.value > spec.maxDepth) {
-          return failRec(
-            "recursion-entry-unbounded",
-            `caller function ${String(callerFn)} invokes recursive function ${String(targetFn)} without proving 0 <= measure <= ${String(spec.maxDepth)}`,
-            callerFn,
-            insn,
-            "bounded-recursion",
-          );
-        }
-      }
+      const err = checkTarget(targetFn, args, insn, false);
+      if (err !== null) return err;
       const nRes = ft !== undefined ? ft.results.length : 0;
       for (let r = 0; r < nRes; r++) vstack.push(TOP_MEAS);
       continue;
@@ -863,51 +1497,16 @@ function verifyExternalCallerBounds(
       for (let a = 0; a < nArgs; a++) args.push(TOP_MEAS);
       for (let a = nArgs - 1; a >= 0; a--) args[a] = popStack(vstack);
       for (let ti = 0; ti < targets.length; ti++) {
-        const targetFn = targets[ti] as number;
-        if (cyclicFuncs.has(targetFn) && !calleeHasEntryGuard.has(targetFn)) {
-          const spec = specByFunc.get(targetFn)!;
-          const arg = args[spec.measureParam] ?? TOP_MEAS;
-          if (arg.kind !== "const" || arg.value < 0 || arg.value > spec.maxDepth) {
-            return failRec(
-              "recursion-entry-unbounded",
-              `caller function ${String(callerFn)} indirectly invokes recursive function ${String(targetFn)} without proving 0 <= measure <= ${String(spec.maxDepth)}`,
-              callerFn,
-              insn,
-              "bounded-recursion",
-            );
-          }
-        }
+        const err = checkTarget(targets[ti] as number, args, insn, true);
+        if (err !== null) return err;
       }
       const nRes = firstFt !== undefined ? firstFt.results.length : 0;
       for (let r = 0; r < nRes; r++) vstack.push(TOP_MEAS);
       continue;
     }
-    if (op === 0x20 || op === 0x23 || op === 0x3f || op === 0x43 || op === 0x44) {
-      vstack.push(TOP_MEAS);
-    } else if (op === 0x1a || op === 0x21 || op === 0x24 || op === 0x04 || op === 0x0d) {
-      popStack(vstack);
-    } else if (op >= 0x36 && op <= 0x3e) {
-      popStack(vstack);
-      popStack(vstack);
-    } else if (
-      (op >= 0x46 && op <= 0x4f) ||
-      (op >= 0x51 && op <= 0x66) ||
-      (op >= 0x6a && op <= 0x78) ||
-      (op >= 0x7c && op <= 0x8a) ||
-      (op >= 0x92 && op <= 0x98) ||
-      (op >= 0xa0 && op <= 0xa6)
-    ) {
-      popStack(vstack);
-      popStack(vstack);
-      vstack.push(TOP_MEAS);
-    } else if (op === 0x1b || op === 0x1c) {
-      popStack(vstack);
-      popStack(vstack);
-      popStack(vstack);
-      vstack.push(TOP_MEAS);
-    } else if (op === 0x05 || op === 0x0b) {
-      vstack.length = 0;
-    }
+
+    // Fail closed on ANY unmodeled/prefixed opcode: wipe abstract stack!
+    vstack.length = top.baseHeight;
   }
   return null;
 }
@@ -933,7 +1532,6 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
   const codes = mod.codes;
 
   // 1. Iterative Tarjan SCC decomposition over all nodes reachable from `roots`.
-  // Produces SCCs in reverse topological order (callees before callers!).
   let nextIndex = 0;
   const indexOf = new Map<number, number>();
   const lowlinkOf = new Map<number, number>();
@@ -1125,7 +1723,7 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
     sccOwnDepth[si] = commonMaxDepth;
   }
 
-  // 3. Composed call-depth DP across the SCC DAG (sccs are ALREADY in callee-first order!).
+  // 3. Composed call-depth DP across the SCC DAG (callee-first).
   let composedMaxDepth = 0;
   for (let si = 0; si < sccs.length; si++) {
     const scc = sccs[si]!;
@@ -1174,11 +1772,11 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
       if (multErr !== null) return multErr;
 
       const isPublicEntry = exportedFuncs.has(fn) || startFunc === fn;
-      // Check first whether `fn` itself guards `M_0 <= maxDepth` before recursing.
       const withGuardErr = verifySccMemberMeasure(
         fn,
         body,
         ft,
+        mod.types,
         spec,
         sccSet,
         allFuncTypes,
@@ -1191,12 +1789,11 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
       } else if (isPublicEntry) {
         return withGuardErr;
       } else {
-        // Non-exported internal helper: still must prove strict decrease & non-underflow,
-        // and external callers will be checked for constant `0 <= arg <= maxDepth`.
         const withoutGuardErr = verifySccMemberMeasure(
           fn,
           body,
           ft,
+          mod.types,
           spec,
           sccSet,
           allFuncTypes,
@@ -1209,29 +1806,33 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
     }
   }
 
-  // 5. Verify external (non-SCC) callers entering any cyclic SCC member without its own entry guard.
+  // 5. Verify EVERY cross-SCC caller (acyclic OR from a different cyclic SCC) entering an
+  // unguarded cyclic SCC member.
   if (cyclicSccCount > 0) {
     for (let si = 0; si < sccs.length; si++) {
       const scc = sccs[si]!;
       for (let mi = 0; mi < scc.length; mi++) {
         const fn = scc[mi]!;
-        if (cyclicFuncs.has(fn)) continue;
         const codeIdx = fn - importedFuncs;
         if (codeIdx < 0 || codeIdx >= codes.length) continue;
         const edges = adjacency.get(fn);
         if (edges === undefined) continue;
-        let callsCyclic = false;
+        let callsOtherCyclicScc = false;
         for (let ei = 0; ei < edges.length; ei++) {
-          if (cyclicFuncs.has(edges[ei] as number)) {
-            callsCyclic = true;
+          const targetFn = edges[ei] as number;
+          if (cyclicFuncs.has(targetFn) && sccIdOf.get(targetFn) !== si) {
+            callsOtherCyclicScc = true;
             break;
           }
         }
-        if (!callsCyclic) continue;
-        const callerErr = verifyExternalCallerBounds(
+        if (!callsOtherCyclicScc) continue;
+        const callerErr = verifyCrossSccCallerBounds(
           fn,
+          si,
           codes[codeIdx]!,
+          mod.types,
           allFuncTypes,
+          sccIdOf,
           specByFunc,
           cyclicFuncs,
           calleeHasEntryGuard,
