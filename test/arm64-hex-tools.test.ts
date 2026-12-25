@@ -618,9 +618,10 @@ test("zero lint --target linux-aarch64 flags destructive frecpe/frecps and frsqr
   assert.equal(chainedCopyRes.status, 0, chainedCopyRes.stdout + chainedCopyRes.stderr);
   assert.equal(parseJsonOut(chainedCopyRes.stdout).code, "lint-clean");
 
-  // Positive 5: valid sqrt(x) refinement reusing dead estimate register s1 in frsqrts after computing x*est in s3.
+  // Positive 5: valid sqrt(x) refinements reusing dead estimate register s1 in frsqrts (both non-operand and operand reuse).
   // frsqrte s1, s0 (0x7ea1d801); fmul s3, s0, s1 (0x1e210803); fmul s2, s1, s1 (0x1e210822);
-  // frsqrts s1, s0, s2 (0x5ea2fc01); fmul s0, s3, s1 (0x1e210860); ret
+  // frsqrts s1, s0, s2 (0x5ea2fc01); fmul s0, s3, s1 (0x1e210860);
+  // frsqrte s1, s0 (0x7ea1d801); fmul s2, s0, s1 (0x1e210802); frsqrts s1, s2, s1 (0x5ea1fc41); fmul s0, s2, s1 (0x1e210840); ret
   const validSqrtReuse = writeTemp(
     dir,
     "valid-sqrt-reuse.hex",
@@ -630,7 +631,11 @@ test("zero lint --target linux-aarch64 flags destructive frecpe/frecps and frsqr
       "0008: 22 08 21 1e ; fmul s2, s1, s1",
       "000c: 01 fc a2 5e ; frsqrts s1, s0, s2",
       "0010: 60 08 21 1e ; fmul s0, s3, s1",
-      "0014: c0 03 5f d6 ; ret",
+      "0014: 01 d8 a1 7e ; frsqrte s1, s0",
+      "0018: 02 08 21 1e ; fmul s2, s0, s1",
+      "001c: 41 fc a1 5e ; frsqrts s1, s2, s1",
+      "0020: 40 08 21 1e ; fmul s0, s2, s1",
+      "0024: c0 03 5f d6 ; ret",
       "",
     ].join("\n"),
   );

@@ -1268,7 +1268,7 @@ function checkArm64NewtonAliasing(
           ...place,
         });
       } else if (
-        (estReg !== null && d === estReg && !hasLiveCopyOf(copyGroup, estReg, d)) ||
+        (kind === "recip" && estReg !== null && d === estReg && !hasLiveCopyOf(copyGroup, estReg, d)) ||
         (kind === "rsqrt" &&
           estimates.get(d)?.kind === "rsqrt" &&
           !hasLiveCopyOf(copyGroup, d, d) &&
