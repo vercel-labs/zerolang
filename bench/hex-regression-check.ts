@@ -9,8 +9,8 @@
  *   - `default`: cold startup, leaf verification, and `elf64-pie` project verification (3 workloads,
  *     used by PR CI latency gating).
  *   - `full`: all `default` workloads plus a passing 12-range `elf64-pie-simd` ELF project,
- *     `examples/ocean-wasm`, `0grep-wasm`, and all 188 passing `catalog/` bundles (skipping only
- *     the 3 named audited L2 exceptions).
+ *     `examples/ocean-wasm`, `0grep-wasm`, and all passing `catalog/` bundles (189 currently,
+ *     skipping only the 2 named audited L2 exceptions).
  *
  * Usage:
  *   node bench/hex-regression-check.ts [--suite default|full] [--runtime node|strict|both]
@@ -58,7 +58,6 @@ const SUM_LEAF_BYTES: Buffer = Buffer.from(SUM_LEAF_X64.replace(/\s+/g, ""), "he
 const AUDITED_CATALOG_EXCEPTIONS: ReadonlySet<string> = new Set([
   "core/fmt_u64_hex@0.0.0",
   "geom/bvh_build_sah@0.0.0",
-  "rast/clip_tri_frustum@0.0.0",
 ]);
 
 const MULTI_RANGE_CATALOG_BUNDLES: readonly string[] = [
