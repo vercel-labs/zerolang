@@ -442,8 +442,8 @@ test("security regression: symlink fixtureDir root is refused fail-closed, and r
   assert.equal(symRep.ok, false);
   assert.equal(symRep.code, "fixture-unavailable");
 
-  // 2. Directory full of oversized sparse files (> MAX_FIXTURE_ENTRIES) exhausts entry budget
-  //    and stops before visiting trailing files instead of doing unbounded work.
+  // 2. Directory exceeding MAX_FIXTURE_ENTRIES (including rejected oversized sparse files)
+  //    streams entries, stops as soon as the cap is exceeded, and fails closed.
   const sparseDir = join(scratch, "sparse-budget");
   mkdirSync(sparseDir, { recursive: true });
   const oversizedCount = MAX_FIXTURE_ENTRIES + 64;
@@ -455,22 +455,26 @@ test("security regression: symlink fixtureDir root is refused fail-closed, and r
   }
   writeFileSync(join(sparseDir, "zzz_tail.txt"), "should-not-be-visited");
 
+  const overRep = traceWasmModule(makeWasiHelloModule(0), { fixtureDir: sparseDir });
+  assert.equal(overRep.ok, false);
+  assert.equal(overRep.code, "fixture-unavailable");
+
   const host = new WasiPreview1Host({ fixtureDir: sparseDir });
   try {
-    const mem = new Uint8Array(4096);
-    const tail = Buffer.from("zzz_tail.txt", "utf8");
-    mem.set(tail, 0);
-    const res = host.makeHostFunc("path_open")!.call(
-      [i32Val(3), i32Val(0), i32Val(0), i32Val(tail.length), i32Val(0), i64Val(2, 0), i64Val(0, 0), i32Val(0), i32Val(64)],
-      mem,
-    );
-    assert.equal(res.ok, true);
-    if (res.ok) {
-      assert.equal(res.values[0]!.a >>> 0, 44, "zzz_tail.txt past MAX_FIXTURE_ENTRIES rejected entries must not be visited (ENOENT)");
-    }
+    assert.equal(host.summary().fixtureGranted, false, "over-limit fixture directory must fail closed");
   } finally {
     host.closeAll();
   }
+
+  // 3. Regular over-limit directory (small files > MAX_FIXTURE_ENTRIES) also stops early and fails closed.
+  const manyDir = join(scratch, "many-entries");
+  mkdirSync(manyDir, { recursive: true });
+  for (let i = 0; i < MAX_FIXTURE_ENTRIES + 16; i++) {
+    writeFileSync(join(manyDir, "f_" + String(i).padStart(4, "0") + ".txt"), "x");
+  }
+  const manyRep = traceWasmModule(makeWasiHelloModule(0), { fixtureDir: manyDir });
+  assert.equal(manyRep.ok, false);
+  assert.equal(manyRep.code, "fixture-unavailable");
 });
 
 test("proc_exit called from a module start section exits cleanly (ok on 0, non-zero exitCode on non-zero)", () => {

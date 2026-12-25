@@ -24,9 +24,11 @@ import {
   fstatSync,
   lstatSync,
   openSync,
+  opendirSync,
   readSync,
-  readdirSync,
   statSync,
+  type Dir,
+  type Dirent,
   type Stats,
 } from "node:fs";
 
@@ -346,15 +348,17 @@ function readRegularFileFromDirFd(
 /**
  * Walks an already-open directory descriptor via `/proc/self/fd/<dirFd>/<entry>` so
  * ancestor renames or directory swaps cannot redirect any child open outside the opened
- * directory handle. Keeps `dirFd` open for the entire copy of its subtree and counts
- * EVERY visited directory entry (accepted or rejected) against `MAX_FIXTURE_ENTRIES`.
+ * directory handle. Streams directory entries one at a time via `opendirSync` +
+ * `dir.readSync()`, keeps `dirFd` open for the entire copy of its subtree, counts EVERY
+ * visited entry (accepted or rejected) against `MAX_FIXTURE_ENTRIES`, fails closed as
+ * soon as the entry cap is exceeded, and sorts only the bounded kept names.
  */
 function snapshotOpenDirFd(
   dirFd: number,
   depth: number,
   budget: SnapshotBudget,
 ): SnapshotDirNode | null {
-  if (depth > MAX_FIXTURE_DEPTH || budget.entries >= MAX_FIXTURE_ENTRIES) {
+  if (depth > MAX_FIXTURE_DEPTH || budget.entries > MAX_FIXTURE_ENTRIES) {
     return null;
   }
   let dirStat: Stats;
@@ -366,9 +370,9 @@ function snapshotOpenDirFd(
   if (!dirStat.isDirectory()) {
     return null;
   }
-  let rawNames: string[];
+  let dirHandle: Dir;
   try {
-    rawNames = readdirSync("/proc/self/fd/" + String(dirFd)).sort();
+    dirHandle = opendirSync("/proc/self/fd/" + String(dirFd));
   } catch {
     return null;
   }
@@ -376,53 +380,72 @@ function snapshotOpenDirFd(
   const entries = new Map<string, SnapshotNode>();
   const sortedNames: string[] = [];
 
-  for (let i = 0; i < rawNames.length; i++) {
-    if (budget.entries >= MAX_FIXTURE_ENTRIES) break;
-    const name = rawNames[i]!;
-    if (!isSingleSafeEntryName(name)) continue;
-    // Charge every visited entry against the budget up front, whether accepted or rejected.
-    budget.entries += 1;
+  try {
+    for (;;) {
+      const dirent: Dirent | null = dirHandle.readSync();
+      if (dirent === null) break;
+      const name = dirent.name;
+      if (!isSingleSafeEntryName(name)) continue;
+      // Charge every visited entry against the budget up front, whether accepted or rejected,
+      // and fail closed immediately once the entry cap is exceeded.
+      budget.entries += 1;
+      if (budget.entries > MAX_FIXTURE_ENTRIES) {
+        return null;
+      }
 
-    const childRel = fdRelativePath(dirFd, name);
-    let st: Stats;
-    try {
-      st = lstatSync(childRel);
-    } catch {
-      continue;
-    }
-    if (st.isSymbolicLink()) {
-      entries.set(name, { kind: "symlink", ino: budget.nextIno++ });
-      sortedNames.push(name);
-    } else if (st.isDirectory()) {
-      if (depth + 1 > MAX_FIXTURE_DEPTH) continue;
-      let childFd = -1;
+      const childRel = fdRelativePath(dirFd, name);
+      let st: Stats;
       try {
-        childFd = openSync(childRel, HOST_O_RDONLY | HOST_O_DIRECTORY | HOST_O_NOFOLLOW | HOST_O_NONBLOCK);
-        const childDir = snapshotOpenDirFd(childFd, depth + 1, budget);
-        if (childDir !== null) {
-          entries.set(name, childDir);
-          sortedNames.push(name);
-        }
+        st = lstatSync(childRel);
       } catch {
-        // Entry disappeared, was swapped for a symlink, or could not be opened as a directory.
-      } finally {
-        if (childFd >= 0) {
-          try {
-            closeSync(childFd);
-          } catch {
-            // ignore close errors
+        continue;
+      }
+      if (st.isSymbolicLink()) {
+        entries.set(name, { kind: "symlink", ino: budget.nextIno++ });
+        sortedNames.push(name);
+      } else if (st.isDirectory()) {
+        if (depth + 1 > MAX_FIXTURE_DEPTH) return null;
+        let childFd = -1;
+        let childDir: SnapshotDirNode | null = null;
+        try {
+          childFd = openSync(childRel, HOST_O_RDONLY | HOST_O_DIRECTORY | HOST_O_NOFOLLOW | HOST_O_NONBLOCK);
+          childDir = snapshotOpenDirFd(childFd, depth + 1, budget);
+        } catch {
+          // Entry disappeared, was swapped for a symlink, or could not be opened as a directory.
+          continue;
+        } finally {
+          if (childFd >= 0) {
+            try {
+              closeSync(childFd);
+            } catch {
+              // ignore close errors
+            }
           }
         }
-      }
-    } else if (st.isFile()) {
-      const childFile = readRegularFileFromDirFd(dirFd, name, budget);
-      if (childFile !== null) {
-        entries.set(name, childFile);
+        if (childDir === null) {
+          return null;
+        }
+        entries.set(name, childDir);
         sortedNames.push(name);
+      } else if (st.isFile()) {
+        const childFile = readRegularFileFromDirFd(dirFd, name, budget);
+        if (childFile !== null) {
+          entries.set(name, childFile);
+          sortedNames.push(name);
+        }
       }
+    }
+  } catch {
+    return null;
+  } finally {
+    try {
+      dirHandle.closeSync();
+    } catch {
+      // ignore close errors
     }
   }
 
+  sortedNames.sort();
   return {
     kind: "dir",
     ino: dirIno,
