@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "buf-wasm/u64_max",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:db439b634f386e78d8846111ab11dd322d071aac682c63c0d71f06cef7a2b76c",
+    "intent.md": "sha256:9c415a6a6e9d0982fd6bc39b76dc5ea0bd43030b684113ecc08c9db44cb022bd",
+    "src/wasm32/u64_max.hex": "sha256:74f3fa15e0b3267acb3d8560896f98ef7c9649fcb25eb869804e7c71a325c828",
+    "tests/public.json": "sha256:eed2b9180668df9bdd0e77d12ea115ce62f048656afce1d1add5cd7967fc7ea1",
+    "wasm32/convention.md": "sha256:8723a88416401391313479dfb0a529ed20458fdb14db805ef949facbef93af83",
+    "wasm32/proof-card.md": "sha256:eaa45a77b7acac13b11283b0521bb30683c9a8a40c11ed6a3355fdeaca20e58d"
+  },
+  "bundle_digest": "sha256:849556d523f3b833b1ec672faac88136ead0f539c3b5f3a2883c1e4fd677b5bc",
+  "tests_digest": "sha256:1bb7029b4d818973840e9600d93fa88d04de31266e1ac4f111aab6108deb9946"
+}

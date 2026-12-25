@@ -1,0 +1,29 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 08                                           ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                         ; (i32, i32, i32) -> i32
+0012: 03 02                                           ; function section
+0014: 01 00                                           ; 1 func: type 0
+0016: 05 04                                           ; memory section
+0018: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001c: 07 13                                           ; export section
+001e: 02                                              ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
+0028: 06 6d 65 6d 63 70 79 00 00                      ; export "memcpy" func 0
+0031: 0a 55                                           ; code section
+0033: 01                                              ; 1 body
+0034: 53                                              ; body size
+0035: 01 01 7f                                        ; 1 i32 local: 3=i
+0038: 20 02 41 80 20 4b 04 40 20 00 0f 0b             ; guard len >u 4096 yield dst
+0044: 20 00 41 80 e0 03 4b 04 40 20 00 0f 0b          ; guard dst >u 61440 yield dst
+0051: 20 01 41 80 e0 03 4b 04 40 20 00 0f 0b          ; guard src >u 61440 yield dst
+005e: 02 40                                           ; block $done
+0060: 03 40                                           ; loop $copy
+0062: 20 03 20 02 4f 0d 01                            ; i >=u len break $done
+0069: 20 00 20 03 6a 20 01 20 03 6a 2d 00 00 3a 00 00 ; dst[i] = src[i]
+0079: 20 03 41 01 6a 21 03                            ; i += 1
+0080: 0c 00                                           ; br $copy
+0082: 0b                                              ; end loop
+0083: 0b                                              ; end block
+0084: 20 00 0f                                        ; return dst
+0087: 0b                                              ; end

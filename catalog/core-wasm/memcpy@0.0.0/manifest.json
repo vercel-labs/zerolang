@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "core-wasm/memcpy",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:533571e216736c31b34f3aba3f77ad78a4b65aa2bb119ef4ed96d953e72c2eed",
+    "intent.md": "sha256:77c348fc37215fb2c74fc319138d3ac28bdef38a8c248753d975f6e666eb733a",
+    "src/wasm32/memcpy.hex": "sha256:9e94b4a2ca281f16f3326314bad404ab66f4a083d2c5b1d400c227cd40bf6ae1",
+    "tests/public.json": "sha256:2fe92d9cdb7b5453e08f7a0b3d853bbeb60e3768e7ee0ef226bc59d2cd9e59cb",
+    "wasm32/convention.md": "sha256:02a774ecbce81af85dc6c9e3297dc4098bb26335d27d80560982c88e8e257297",
+    "wasm32/proof-card.md": "sha256:dce3eba3b1cefef62f1ba1f68d7231ff21cd541b077a4b0fe7791ec8bc8ae44e"
+  },
+  "bundle_digest": "sha256:7e57d09ea2b6de35cfe01ee6150c559c3812193ccabf2228fb6f21e98f05b0b7",
+  "tests_digest": "sha256:6212acba35f4277f21a5fcee4cdcefeb3d0e748ae4d3e3b598624a788e243be9"
+}

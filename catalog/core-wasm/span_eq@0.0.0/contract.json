@@ -1,0 +1,52 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "core-wasm/span_eq",
+  "version": "0.0.0",
+  "target": "wasm32-browser",
+  "isa_profile": "zerolang-wasm32-browser-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:6ccbb9ddb60e0297ab608c2fe4d8f58752bd5a3c772349a8d64b7bf62ae16dd5",
+  "code_bytes": 156,
+  "export": "span_eq",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "a_ptr",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "a_len",
+        "type": "i32"
+      },
+      {
+        "index": 2,
+        "name": "b_ptr",
+        "type": "i32"
+      },
+      {
+        "index": 3,
+        "name": "b_len",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "equal",
+        "type": "i32"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": 4096
+  }
+}

@@ -1,0 +1,30 @@
+0000: 00 61 73 6d                            ; magic \0asm
+0004: 01 00 00 00                            ; version 1
+0008: 01 07                                  ; type section
+000a: 01 60 02 7f 7f 01 7e                   ; (i32, i32) -> i64
+0011: 03 02                                  ; function section
+0013: 01 00                                  ; 1 func: type 0
+0015: 05 04                                  ; memory section
+0017: 01 01 01 01                            ; 1 mem: min=1 max=1
+001b: 07 14                                  ; export section
+001d: 02                                     ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00             ; export "memory" mem 0
+0027: 07 75 36 34 5f 6d 61 78 00 00          ; export "u64_max" func 0
+0031: 0a 51                                  ; code section
+0033: 01                                     ; 1 body
+0034: 4f                                     ; body size
+0035: 02 01 7f 02 7e                         ; locals: 2=i(i32), 3=best(i64), 4=cur(i64)
+003a: 20 01 41 80 20 4b 04 40 42 00 0f 0b    ; guard count >u 4096 yield 0
+0046: 20 00 41 80 80 02 4b 04 40 42 00 0f 0b ; guard arr >u 32768 yield 0
+0053: 02 40                                  ; block $done
+0055: 03 40                                  ; loop $scan
+0057: 20 02 20 01 4f 0d 01                   ; i >=u count break $done
+005e: 20 00 20 02 41 03 74 6a 29 00 00 22 04 ; cur = arr[i]
+006b: 20 03 56                               ; cur >u best
+006e: 04 40 20 04 21 03 0b                   ; best = cur
+0075: 20 02 41 01 6a 21 02                   ; i += 1
+007c: 0c 00                                  ; br $scan
+007e: 0b                                     ; end loop
+007f: 0b                                     ; end block
+0080: 20 03 0f                               ; return best
+0083: 0b                                     ; end

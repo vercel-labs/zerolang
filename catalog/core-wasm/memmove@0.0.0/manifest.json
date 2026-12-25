@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "core-wasm/memmove",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:59416bdda9d24f767f7d649ae5e0ede996a597379a2d9eca726d643b6591d865",
+    "intent.md": "sha256:b1c4a4e36a4489588ff314037459feaad04feaa652a21b8f082d3678dcb630df",
+    "src/wasm32/memmove.hex": "sha256:938e0d50cf05b5bed44db616791b2c491c576289d3ce3749d347a0bc171e4e20",
+    "tests/public.json": "sha256:3bac5adb89a21dcef3c440d8d2132b281a8701b2a9df7c90092e7cbac9316278",
+    "wasm32/convention.md": "sha256:b50428a365af88c82e795fdb0666f07419ecb6324b59bab09ea301c08667b428",
+    "wasm32/proof-card.md": "sha256:943d1261619d34f40850674a99827686d7111558c01d82341a0b8a7106a08d82"
+  },
+  "bundle_digest": "sha256:d92b8d03b094a8be958394d006b14adff7955add320dbb668c17a1effb0d8442",
+  "tests_digest": "sha256:bb1e470ce5f8e245979edef4d097f2a76fea64f25fefa7cf6d259ae8fafa9c04"
+}
