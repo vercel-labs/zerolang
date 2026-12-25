@@ -76,6 +76,8 @@ export class EmuMemory {
   public timedOut: boolean = false;
   /** Page indices originally mapped as executable image code (`fileOffset !== null`). */
   public readonly verifiedExecPages: Set<number> = new Set<number>();
+  /** Page indices originally mapped as immutable guard pages (`PERM_NONE`). */
+  public readonly guardPages: Set<number> = new Set<number>();
   /** Executable pages whose protections or mappings were modified at runtime (mprotect/munmap/mmap). */
   public readonly taintedExecPages: Set<number> = new Set<number>();
   /** Set to true when any executable image page is re-protected writable/unmapped/remapped or a writable page becomes executable. */
@@ -105,7 +107,44 @@ export class EmuMemory {
       for (let i = 0; i < numPages; i++) {
         this.verifiedExecPages.add(startPage + i);
       }
+    } else if (perms === PERM_NONE && size > 0) {
+      const startPage: number = Math.floor(base / EMU_PAGE_SIZE);
+      const numPages: number = Math.ceil(size / EMU_PAGE_SIZE);
+      for (let i = 0; i < numPages; i++) {
+        this.guardPages.add(startPage + i);
+      }
     }
+  }
+
+  /**
+   * Returns true when `[base, base + size)` overlaps any originally mapped executable image page
+   * or immutable guard page. Iterates the smaller set so huge ranges complete in bounded time.
+   */
+  public overlapsProtectedPage(base: number, size: number): boolean {
+    if (base < 0 || size <= 0 || !Number.isSafeInteger(base) || !Number.isSafeInteger(size)) {
+      return false;
+    }
+    const startPage: number = Math.floor(base / EMU_PAGE_SIZE);
+    const numPages: number = Math.ceil(size / EMU_PAGE_SIZE);
+    if (numPages <= 0) return false;
+    const endPage: number = startPage + numPages;
+    const protectedCount: number = this.verifiedExecPages.size + this.guardPages.size;
+    if (numPages <= protectedCount) {
+      for (let i = 0; i < numPages; i++) {
+        const idx: number = startPage + i;
+        if (this.verifiedExecPages.has(idx) || this.guardPages.has(idx)) {
+          return true;
+        }
+      }
+      return false;
+    }
+    for (const idx of this.verifiedExecPages) {
+      if (idx >= startPage && idx < endPage) return true;
+    }
+    for (const idx of this.guardPages) {
+      if (idx >= startPage && idx < endPage) return true;
+    }
+    return false;
   }
 
   /** Returns true when `addr` lies on an untainted executable page and no runtime code tampering occurred. */
