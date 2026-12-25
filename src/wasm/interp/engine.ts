@@ -1734,6 +1734,7 @@ export function step(inst: WasmInstance): StepResult {
       case 0x10: // call
       case 0x11: {
         // call_indirect
+        const savedSp = inst.sp;
         let calleeIdx = insn.immA;
         if (op === 0x11) {
           const wantType = inst.moduleTypes[insn.immA] as NumericFuncType;
@@ -1817,6 +1818,7 @@ export function step(inst: WasmInstance): StepResult {
           const hostRes: HostFuncResult = hostFn.call(hostArgs, mem0, chargeHostFuel);
           if (!hostRes.ok) {
             if (hostRes.stop !== undefined) {
+              inst.sp = savedSp;
               return makeStop(inst, frame, insn, hostRes.stop, hostRes.detail, null, null);
             }
             return makeTrap(inst, frame, insn, hostRes.trap, hostRes.detail);
