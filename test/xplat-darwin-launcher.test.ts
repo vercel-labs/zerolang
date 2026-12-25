@@ -139,6 +139,63 @@ test("verifyDarwinAbiSeam fails closed on all 7 adversarial AArch64 ABI-seam vio
   const r10 = verifyDarwinAbiSeam(badCondTailSyscall);
   assert.equal(r10.ok, false);
   if (!r10.ok) assert.equal(r10.code, "abi-seam-unknown-syscall");
+
+  // 11. Syscall-state join: SYS_exit (1) on path A joined with SYS_write (4) on path B must NOT treat svc as terminal!
+  //     `movz x16, #1; cbz x0, +8 (join); movz x16, #4; svc #0x80; movz x19, #7; ret`
+  const exitWriteJoin: DarwinShimChunk[] = [
+    {
+      name: "bad_exit_write_join",
+      va: 0x1000,
+      slotIndex: -1,
+      hex: "30 00 80 d2  40 00 00 b4  90 00 80 d2  01 10 00 d4  f3 00 80 d2  c0 03 5f d6",
+    },
+  ];
+  const r11 = verifyDarwinAbiSeam(exitWriteJoin);
+  assert.equal(r11.ok, false);
+  if (!r11.ok) assert.equal(r11.code, "abi-seam-callee-clobber");
+
+  // 12. 128-bit NEON stack store (`str q0, [sp]`) overlaps neighboring saved x19 at `[sp+8]` and must invalidate it!
+  //     `sub sp, sp, #32; str x19, [sp, #8]; movz x19, #1; str q0, [sp]; ldr x19, [sp, #8]; add sp, sp, #32; ret`
+  const neonOverwrite1: DarwinShimChunk[] = [
+    {
+      name: "bad_neon_str_q",
+      va: 0x1000,
+      slotIndex: -1,
+      hex: "ff 83 00 d1  f3 07 00 f9  33 00 80 d2  e0 03 80 3d  f3 07 40 f9  ff 83 00 91  c0 03 5f d6",
+    },
+  ];
+  const r12 = verifyDarwinAbiSeam(neonOverwrite1);
+  assert.equal(r12.ok, false);
+  if (!r12.ok) assert.equal(r12.code, "abi-seam-callee-clobber");
+
+  // 12b. 256-bit NEON pair store (`stp q0, q1, [sp]`) overlaps saved x19 at `[sp+24]` and must invalidate it!
+  //      `sub sp, sp, #32; str x19, [sp, #24]; movz x19, #1; stp q0, q1, [sp]; ldr x19, [sp, #24]; add sp, sp, #32; ret`
+  const neonOverwrite2: DarwinShimChunk[] = [
+    {
+      name: "bad_neon_stp_q",
+      va: 0x1000,
+      slotIndex: -1,
+      hex: "ff 83 00 d1  f3 0f 00 f9  33 00 80 d2  e0 07 00 ad  f3 0f 40 f9  ff 83 00 91  c0 03 5f d6",
+    },
+  ];
+  const r12b = verifyDarwinAbiSeam(neonOverwrite2);
+  assert.equal(r12b.ok, false);
+  if (!r12b.ok) assert.equal(r12b.code, "abi-seam-callee-clobber");
+
+  // 13. Non-x30 `ret x0` (`0xd65f0000`) and `ret` with modified `x30` (`mov x30, x0; ret`) must both fail closed!
+  const retX0: DarwinShimChunk[] = [
+    { name: "bad_ret_x0", va: 0x1000, slotIndex: -1, hex: "00 00 5f d6" },
+  ];
+  const r13a = verifyDarwinAbiSeam(retX0);
+  assert.equal(r13a.ok, false);
+  if (!r13a.ok) assert.equal(r13a.code, "abi-seam-unknown-call");
+
+  const retClobX30: DarwinShimChunk[] = [
+    { name: "bad_ret_x30", va: 0x1000, slotIndex: -1, hex: "fe 03 00 aa  c0 03 5f d6" },
+  ];
+  const r13b = verifyDarwinAbiSeam(retClobX30);
+  assert.equal(r13b.ok, false);
+  if (!r13b.ok) assert.equal(r13b.code, "abi-seam-callee-clobber");
 });
 
 test("inspectMachoSignatureFlags enforces CS_ADHOC|CS_RUNTIME and rejects lab-trace / entitlements in normal mode", () => {

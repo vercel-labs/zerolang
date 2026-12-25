@@ -351,14 +351,15 @@ export function verifyDarwinAbiSeam(
 
     // Abstract state per instruction offset:
     // - depthAt: bytes pushed below entry SP (`sp = entry_sp - depth`, so `stp pre -32` adds 32).
-    // - x16At: proved constant syscall number in x16, `-1` (inherited from caller), or `-2` (unknown).
+    // - x16SetAt: sound finite set of possible Darwin syscall numbers in x16 reaching this offset
+    //   (`-1` = inherited from caller, `-2` = unknown). A join unions both sets, never dropping a path.
     // - preservedAt: callee-saved registers guaranteed equal to entry values.
     // - savedAt: map from `stackDepth` (bytes below entry SP) -> saved callee-saved reg name.
     // - spDerivedAt: non-SP registers holding a pointer into the current stack frame (conservative).
     const X16_UNKNOWN = -2;
     const X16_INHERITED = -1;
     const depthAt = new Map<number, number>();
-    const x16At = new Map<number, number>();
+    const x16SetAt = new Map<number, Set<number>>();
     const preservedAt = new Map<number, Set<string>>();
     const savedAt = new Map<number, Map<number, string>>();
     const spDerivedAt = new Map<number, Set<string>>();
@@ -371,7 +372,7 @@ export function verifyDarwinAbiSeam(
       chunk.name === "fd_syscall" ||
       chunk.name === "path1_mode_sys" ||
       chunk.name === "path2_sys";
-    x16At.set(0, inheritsX16 ? X16_INHERITED : X16_UNKNOWN);
+    x16SetAt.set(0, new Set<number>([inheritsX16 ? X16_INHERITED : X16_UNKNOWN]));
     preservedAt.set(0, initPres);
     savedAt.set(0, new Map<number, string>());
     spDerivedAt.set(0, new Set<string>());
@@ -386,14 +387,14 @@ export function verifyDarwinAbiSeam(
       if (insn === undefined) continue;
 
       const curDepth = depthAt.get(off)!;
-      const curX16 = x16At.get(off)!;
+      const curX16Set = x16SetAt.get(off)!;
       const curPres = preservedAt.get(off)!;
       const curSaved = savedAt.get(off)!;
       const curSpDerived = spDerivedAt.get(off)!;
 
-      // 1. Check `svc #0x80` syscall constant proof.
+      // 1. Check `svc #0x80` syscall constant proof across ALL paths reaching this offset.
       if (insn.opClass === "syscall" || insn.opName === "svc") {
-        if (curX16 === X16_UNKNOWN) {
+        if (curX16Set.size === 0 || curX16Set.has(X16_UNKNOWN)) {
           return {
             ok: false,
             code: "abi-seam-unknown-syscall",
@@ -402,47 +403,62 @@ export function verifyDarwinAbiSeam(
             message: `svc in '${chunk.name}' at +0x${off.toString(16)} lacks a statically constant Darwin BSD syscall number in x16`,
           };
         }
-        if (curX16 >= 0) {
-          if (!DARWIN_BSD_SYSCALL_NAMES.has(curX16)) {
-            return {
-              ok: false,
-              code: "abi-seam-unknown-syscall",
-              chunkName: chunk.name,
-              offset: off,
-              message: `svc in '${chunk.name}' at +0x${off.toString(16)} uses unallowlisted Darwin syscall #${String(curX16)}`,
-            };
+        for (const num of curX16Set) {
+          if (num >= 0) {
+            if (!DARWIN_BSD_SYSCALL_NAMES.has(num)) {
+              return {
+                ok: false,
+                code: "abi-seam-unknown-syscall",
+                chunkName: chunk.name,
+                offset: off,
+                message: `svc in '${chunk.name}' at +0x${off.toString(16)} uses unallowlisted Darwin syscall #${String(num)}`,
+              };
+            }
+            chunkSyscalls.add(num);
+            allSyscalls.add(num);
           }
-          chunkSyscalls.add(curX16);
-          allSyscalls.add(curX16);
         }
       }
 
-      // 2. Check `ret` invariants (balanced stack + all callee-saved registers restored).
+      // 2. Check `ret` invariants:
+      //    - ONLY plain `ret` targeting `x30` is permitted (`ret xN` for N != 30 is rejected).
+      //    - Entry `x30` and all callee-saved registers must be preserved with balanced SP (`curDepth === 0`).
       const isRet = insn.branchKind === "ret" || insn.opName === "ret";
-      if (isRet && !isEntryStart) {
-        if (curDepth !== 0) {
+      if (isRet) {
+        if (insn.readsRegs.length !== 1 || insn.readsRegs[0] !== "x30") {
           return {
             ok: false,
-            code: "abi-seam-unbalanced-stack",
+            code: "abi-seam-unknown-call",
             chunkName: chunk.name,
             offset: off,
-            message: `ret in '${chunk.name}' at +0x${off.toString(16)} has unbalanced SP delta ${String(curDepth)}`,
+            message: `ret in '${chunk.name}' at +0x${off.toString(16)} targets non-x30 register (${insn.readsRegs.join(",")})`,
           };
         }
-        if (!isAllCalleeSavedPreserved(curPres)) {
-          return {
-            ok: false,
-            code: "abi-seam-callee-clobber",
-            chunkName: chunk.name,
-            offset: off,
-            message: `ret in '${chunk.name}' at +0x${off.toString(16)} clobbers callee-saved register(s)`,
-          };
+        if (!isEntryStart) {
+          if (curDepth !== 0) {
+            return {
+              ok: false,
+              code: "abi-seam-unbalanced-stack",
+              chunkName: chunk.name,
+              offset: off,
+              message: `ret in '${chunk.name}' at +0x${off.toString(16)} has unbalanced SP delta ${String(curDepth)}`,
+            };
+          }
+          if (!curPres.has("x30") || !isAllCalleeSavedPreserved(curPres)) {
+            return {
+              ok: false,
+              code: "abi-seam-callee-clobber",
+              chunkName: chunk.name,
+              offset: off,
+              message: `ret in '${chunk.name}' at +0x${off.toString(16)} clobbers callee-saved register(s) or return address x30`,
+            };
+          }
         }
       }
 
       // 3. Compute next abstract state.
       let nextDepth = curDepth;
-      let nextX16: number = curX16;
+      let nextX16Set = new Set<number>(curX16Set);
       const nextPres = new Set<string>(curPres);
       const nextSaved = new Map<number, string>(curSaved);
       const nextSpDerived = new Set<string>(curSpDerived);
@@ -488,19 +504,37 @@ export function verifyDarwinAbiSeam(
         }
       }
 
-      // Track stores to stack: either exact callee-saved spill OR invalidation of overwritten slots.
+      // FIRST invalidate EVERY saved 8-byte stack slot overlapped by ANY memory write (including 128-bit
+      // NEON `str q` / `stp q, q`, partial stores, indexed SP stores, and SP-derived pointer stores).
+      for (let mi = 0; mi < insn.memAccess.length; mi++) {
+        const ma = insn.memAccess[mi]!;
+        if (ma.kind !== "write") continue;
+        if (ma.base === "sp") {
+          if (ma.index !== null) {
+            nextSaved.clear();
+          } else {
+            const wWidth = ma.width > 0 ? ma.width : 16;
+            const hi = curDepth - ma.disp;
+            const lo = curDepth - ma.disp - (wWidth - 1);
+            for (const [slotDepth] of nextSaved) {
+              // Saved 8-byte GPR slot occupies `[slotDepth - 7, slotDepth]` in depth coordinates.
+              if (slotDepth >= lo && slotDepth - 7 <= hi) {
+                nextSaved.delete(slotDepth);
+              }
+            }
+          }
+        } else if (ma.base !== null && nextSpDerived.has(normArm64Gpr(ma.base))) {
+          nextSaved.clear();
+        }
+      }
+
+      // THEN record exact 64-bit GPR callee-saved spills (strictly `opWidth === 64`, never 128-bit NEON).
       const isSpStore =
         insn.memAccess.length > 0 &&
-        insn.memAccess[0]!.kind === "write" &&
-        insn.memAccess[0]!.base === "sp";
-      let handledCalleeSpill = false;
-
-      if (isSpStore && insn.opWidth >= 64 && (insn.opName === "str" || insn.opName === "stp")) {
-        // Note: `decodeArm64Leaf` folds pre-index writeback into `ma.disp` relative to old SP (`curDepth`),
-        // and emits `ma.disp = 0` for post-index relative to old SP (`curDepth`).
+        insn.memAccess.every((m) => m.kind === "write" && m.base === "sp" && m.index === null);
+      if (isSpStore && insn.opWidth === 64 && (insn.opName === "str" || insn.opName === "stp")) {
         const ma = insn.memAccess[0]!;
         const slotDepth0 = curDepth - ma.disp;
-        // Identify stored register operands (all readsRegs except base "sp").
         const storedRegs: string[] = [];
         for (let ri = 0; ri < insn.readsRegs.length; ri++) {
           const r = insn.readsRegs[ri]!;
@@ -509,42 +543,16 @@ export function verifyDarwinAbiSeam(
         if (insn.opName === "stp" && storedRegs.length === 2) {
           const r0 = normArm64Gpr(storedRegs[0]!);
           const r1 = normArm64Gpr(storedRegs[1]!);
-          nextSaved.delete(slotDepth0);
-          nextSaved.delete(slotDepth0 - 8);
           if (isFull64BitArm64Reg(storedRegs[0]!) && isArm64CalleeSaved(r0) && curPres.has(r0)) {
             nextSaved.set(slotDepth0, r0);
           }
           if (isFull64BitArm64Reg(storedRegs[1]!) && isArm64CalleeSaved(r1) && curPres.has(r1)) {
             nextSaved.set(slotDepth0 - 8, r1);
           }
-          handledCalleeSpill = true;
         } else if (insn.opName === "str" && storedRegs.length === 1) {
           const r0 = normArm64Gpr(storedRegs[0]!);
-          nextSaved.delete(slotDepth0);
           if (isFull64BitArm64Reg(storedRegs[0]!) && isArm64CalleeSaved(r0) && curPres.has(r0)) {
             nextSaved.set(slotDepth0, r0);
-          }
-          handledCalleeSpill = true;
-        }
-      }
-
-      // Any OTHER memory write via SP or an SP-derived pointer invalidates overlapping saved slots.
-      if (!handledCalleeSpill) {
-        for (let mi = 0; mi < insn.memAccess.length; mi++) {
-          const ma = insn.memAccess[mi]!;
-          if (ma.kind !== "write") continue;
-          if (ma.base === "sp") {
-            const wWidth = ma.width > 0 ? ma.width : 8;
-            const lo = curDepth - ma.disp - (wWidth - 1);
-            const hi = curDepth - ma.disp;
-            for (const [slotDepth] of nextSaved) {
-              // Saved 8-byte slot occupies `[slotDepth - 7, slotDepth]` in depth coordinates.
-              if (slotDepth >= lo && slotDepth - 7 <= hi) {
-                nextSaved.delete(slotDepth);
-              }
-            }
-          } else if (ma.base !== null && nextSpDerived.has(normArm64Gpr(ma.base))) {
-            nextSaved.clear();
           }
         }
       }
@@ -596,19 +604,19 @@ export function verifyDarwinAbiSeam(
         }
       }
 
-      // Track x16 constant Darwin syscall number (`movz x16, #imm` sets constant; any other write invalidates!).
+      // Track x16 constant Darwin syscall number (`movz x16, #imm` sets singleton constant; any other write -> unknown).
       const writesX16 = insn.writesRegs.some((r) => normArm64Gpr(r) === "x16");
       if (writesX16) {
         if (insn.opName === "movz" && insn.immediate !== null && insn.writesRegs.includes("x16")) {
-          nextX16 = insn.immediate;
+          nextX16Set = new Set<number>([insn.immediate]);
         } else {
-          nextX16 = X16_UNKNOWN;
+          nextX16Set = new Set<number>([X16_UNKNOWN]);
         }
       }
 
       const checkX16InheritingTransfer = (
         absTarget: number,
-        x16Val: number,
+        x16Vals: ReadonlySet<number>,
         kindLabel: string,
       ): VerifyDarwinAbiSeamFailure | null => {
         const targetChunk = chunkRanges.find((r) => r.start === absTarget);
@@ -618,7 +626,7 @@ export function verifyDarwinAbiSeam(
             targetChunk.name === "path1_mode_sys" ||
             targetChunk.name === "path2_sys")
         ) {
-          if (x16Val < 0 || !DARWIN_BSD_SYSCALL_NAMES.has(x16Val)) {
+          if (x16Vals.size === 0 || x16Vals.has(X16_UNKNOWN)) {
             return {
               ok: false,
               code: "abi-seam-unknown-syscall",
@@ -627,8 +635,19 @@ export function verifyDarwinAbiSeam(
               message: `${kindLabel} to '${targetChunk.name}' in '${chunk.name}' at +0x${off.toString(16)} lacks valid constant Darwin syscall in x16`,
             };
           }
-          chunkSyscalls.add(x16Val);
-          allSyscalls.add(x16Val);
+          for (const num of x16Vals) {
+            if (num < 0 || !DARWIN_BSD_SYSCALL_NAMES.has(num)) {
+              return {
+                ok: false,
+                code: "abi-seam-unknown-syscall",
+                chunkName: chunk.name,
+                offset: off,
+                message: `${kindLabel} to '${targetChunk.name}' in '${chunk.name}' at +0x${off.toString(16)} lacks valid constant Darwin syscall in x16`,
+              };
+            }
+            chunkSyscalls.add(num);
+            allSyscalls.add(num);
+          }
         }
         return null;
       };
@@ -655,13 +674,13 @@ export function verifyDarwinAbiSeam(
             message: `direct call in '${chunk.name}' at +0x${off.toString(16)} targets unrecognized VA 0x${absTarget.toString(16)}`,
           };
         }
-        const x16Err = checkX16InheritingTransfer(absTarget, nextX16, "direct call");
+        const x16Err = checkX16InheritingTransfer(absTarget, nextX16Set, "direct call");
         if (x16Err !== null) return x16Err;
         // `bl` writes return address into `x30` (clobbering entry `x30`).
         // Preserve `x16` ONLY if the callee chunk (and all its transitive callees) statically never writes `x16`.
         nextPres.delete("x30");
         if (transitiveWritesX16.has(absTarget)) {
-          nextX16 = X16_UNKNOWN;
+          nextX16Set = new Set<number>([X16_UNKNOWN]);
         }
         for (const r of Array.from(nextSpDerived)) {
           if (!isArm64CalleeSaved(r)) nextSpDerived.delete(r);
@@ -672,8 +691,11 @@ export function verifyDarwinAbiSeam(
       const nextOff = off + insn.length;
       const isUncondJmp = insn.branchKind === "jmp";
       const isCondJmp = insn.branchKind === "jcc";
+      // `svc #0x80` is terminal ONLY when EVERY path reaching it provably executes SYS_exit (1).
       const isExitSyscall =
-        (insn.opClass === "syscall" || insn.opName === "svc") && curX16 === 1;
+        (insn.opClass === "syscall" || insn.opName === "svc") &&
+        curX16Set.size === 1 &&
+        curX16Set.has(1);
 
       const succs: number[] = [];
       if (isRet || isExitSyscall) {
@@ -723,7 +745,7 @@ export function verifyDarwinAbiSeam(
               };
             }
           }
-          const x16Err = checkX16InheritingTransfer(absTarget, nextX16, "tail jump");
+          const x16Err = checkX16InheritingTransfer(absTarget, nextX16Set, "tail jump");
           if (x16Err !== null) return x16Err;
         }
       } else if (isCondJmp) {
@@ -773,7 +795,7 @@ export function verifyDarwinAbiSeam(
                 };
               }
             }
-            const x16Err = checkX16InheritingTransfer(absTarget, nextX16, "conditional tail branch");
+            const x16Err = checkX16InheritingTransfer(absTarget, nextX16Set, "conditional tail branch");
             if (x16Err !== null) return x16Err;
           }
         }
@@ -790,12 +812,12 @@ export function verifyDarwinAbiSeam(
         succs.push(nextOff);
       }
 
-      // Propagate abstract state to intra-chunk successors with fail-closed joins.
+      // Propagate abstract state to intra-chunk successors with sound set-union join for x16.
       for (let si = 0; si < succs.length; si++) {
         const s = succs[si]!;
         if (!depthAt.has(s)) {
           depthAt.set(s, nextDepth);
-          x16At.set(s, nextX16);
+          x16SetAt.set(s, new Set<number>(nextX16Set));
           preservedAt.set(s, new Set<string>(nextPres));
           savedAt.set(s, new Map<number, string>(nextSaved));
           spDerivedAt.set(s, new Set<string>(nextSpDerived));
@@ -811,24 +833,11 @@ export function verifyDarwinAbiSeam(
             };
           }
           let changed = false;
-          const prevX16 = x16At.get(s)!;
-          // Join x16: note `host_stat`/`host_unlink`/`host_link` set x16 conditionally between two known valid syscalls
-          // (`338`/`340`, `10`/`137`, `9`/`57`); represent that safely by recording both valid syscalls if both are
-          // allowlisted constants, OR dropping to null if either path is unknown!
-          if (prevX16 !== nextX16) {
-            if (prevX16 >= 0 && nextX16 >= 0) {
-              if (!DARWIN_BSD_SYSCALL_NAMES.has(nextX16)) {
-                x16At.set(s, X16_UNKNOWN);
-                changed = true;
-              } else {
-                chunkSyscalls.add(nextX16);
-                allSyscalls.add(nextX16);
-              }
-            } else {
-              if (prevX16 !== X16_UNKNOWN) {
-                x16At.set(s, X16_UNKNOWN);
-                changed = true;
-              }
+          const prevX16Set = x16SetAt.get(s)!;
+          for (const num of nextX16Set) {
+            if (!prevX16Set.has(num)) {
+              prevX16Set.add(num);
+              changed = true;
             }
           }
           const prevPres = preservedAt.get(s)!;

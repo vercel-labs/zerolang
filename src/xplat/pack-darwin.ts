@@ -338,9 +338,66 @@ function buildMachOHeaderAndLoadCommands(): Uint8Array {
         ),
       ],
     ),
-    encodeSegment64("__DATA_CTX", base + DARWIN_ARM64_LAYOUT.contextVa, DARWIN_ARM64_LAYOUT.contextBytes, 0, 0, 3, 3),
-    encodeSegment64("__DATA_SHIM", base + DARWIN_ARM64_LAYOUT.shimDataVa, DARWIN_ARM64_LAYOUT.shimDataBytes, 0, 0, 3, 3),
-    encodeSegment64("__DATA_SCRATCH", base + DARWIN_ARM64_LAYOUT.scratchVa, DARWIN_ARM64_LAYOUT.scratchBytes, 0, 0, 3, 3),
+    encodeSegment64(
+      "__DATA_CTX",
+      base + DARWIN_ARM64_LAYOUT.contextVa,
+      DARWIN_ARM64_LAYOUT.contextBytes,
+      0,
+      0,
+      3,
+      3,
+      [
+        encodeSection64(
+          "__bss",
+          "__DATA_CTX",
+          base + DARWIN_ARM64_LAYOUT.contextVa,
+          DARWIN_ARM64_LAYOUT.contextBytes,
+          0,
+          14,
+          1, // S_ZEROFILL
+        ),
+      ],
+    ),
+    encodeSegment64(
+      "__DATA_SHIM",
+      base + DARWIN_ARM64_LAYOUT.shimDataVa,
+      DARWIN_ARM64_LAYOUT.shimDataBytes,
+      0,
+      0,
+      3,
+      3,
+      [
+        encodeSection64(
+          "__bss",
+          "__DATA_SHIM",
+          base + DARWIN_ARM64_LAYOUT.shimDataVa,
+          DARWIN_ARM64_LAYOUT.shimDataBytes,
+          0,
+          14,
+          1, // S_ZEROFILL
+        ),
+      ],
+    ),
+    encodeSegment64(
+      "__DATA_SCRATCH",
+      base + DARWIN_ARM64_LAYOUT.scratchVa,
+      DARWIN_ARM64_LAYOUT.scratchBytes,
+      0,
+      0,
+      3,
+      3,
+      [
+        encodeSection64(
+          "__bss",
+          "__DATA_SCRATCH",
+          base + DARWIN_ARM64_LAYOUT.scratchVa,
+          DARWIN_ARM64_LAYOUT.scratchBytes,
+          0,
+          14,
+          1, // S_ZEROFILL
+        ),
+      ],
+    ),
     encodeSegment64(
       "__LINKEDIT",
       base + DARWIN_ARM64_LAYOUT.linkeditVa,
