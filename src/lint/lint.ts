@@ -62,7 +62,7 @@ import {
   type SourceLine,
 } from "../verify/source-map.ts";
 import { resolveOutputModeFromFlags } from "../cli/output-mode.ts";
-import { lintArm64Source } from "../arm64/hex-tools.ts";
+import { lintArm64DecodedBytes, lintArm64Source } from "../arm64/hex-tools.ts";
 import { checkOffsets, type OffsetProblem } from "./offsets.ts";
 import { lintWasmSource } from "../wasm/hex-tools.ts";
 import { isWasm64Target, isWasmTarget, isWasmThreadsTarget } from "../wasm/targets.ts";
@@ -280,6 +280,207 @@ function fromOffsetProblem(problem: OffsetProblem): LintFinding {
   };
 }
 
+const MAX_LINT_ADVISORIES = 64;
+
+export type LintOptions = {
+  suppressVerifierDupes?: boolean;
+};
+
+const X64_IMM_CHECK_CLASSES: ReadonlySet<string> = new Set<string>([
+  "alu", "cmp", "test", "shift", "mov", "imul",
+]);
+
+function parsePureIntLiteral(raw: string): number | null {
+  const s = raw.trim();
+  if (/^-?0x[0-9a-fA-F]+$/.test(s)) {
+    const neg = s.startsWith("-");
+    const digits = neg ? s.slice(3) : s.slice(2);
+    if (digits.length > 13) return null;
+    const val = parseInt(digits, 16);
+    if (!Number.isSafeInteger(val)) return null;
+    return neg ? -val : val;
+  }
+  if (/^-?[0-9]+$/.test(s)) {
+    const val = Number(s);
+    return Number.isSafeInteger(val) ? val : null;
+  }
+  return null;
+}
+
+function x64ImmMatches(stated: number, actual: number, opWidth: number): boolean {
+  if (stated === actual) return true;
+  if (opWidth === 8) return ((stated & 0xff) === (actual & 0xff));
+  if (opWidth === 16) return ((stated & 0xffff) === (actual & 0xffff));
+  if (opWidth === 32 || opWidth === 64) {
+    if ((stated >>> 0) === (actual >>> 0)) return true;
+    const s32 = stated | 0;
+    const a32 = actual | 0;
+    if (s32 === a32 && Math.abs(stated) <= 0xffffffff && Math.abs(actual) <= 0xffffffff) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function x64PrimaryCommentOperandText(comment: string, named: string): string {
+  const semi = comment.indexOf(";");
+  const primary = (semi >= 0 ? comment.slice(0, semi) : comment).trim();
+  const idx = primary.toLowerCase().indexOf(named.toLowerCase());
+  if (idx < 0) return "";
+  return primary.slice(idx + named.length).trim();
+}
+
+type X64ImmCheckResult =
+  | { kind: "problem"; code: string; message: string }
+  | { kind: "advisory"; code: string; message: string };
+
+function checkX64ImmDisagreement(
+  comment: string,
+  named: string,
+  insn: DecodedInsn,
+  line: number,
+  origin: number,
+  absolute: number,
+): X64ImmCheckResult | null {
+  const operandText = x64PrimaryCommentOperandText(comment, named);
+  if (operandText.length === 0) return null;
+
+  // 1. Check explicit numeric displacement inside `[...]` for non-RIP memory operands.
+  if (insn.memAccess.length === 1 && !insn.memAccess[0]!.ripRelative) {
+    const open = operandText.indexOf("[");
+    const close = open >= 0 ? operandText.indexOf("]", open + 1) : -1;
+    if (open >= 0 && close > open) {
+      const inside = operandText.slice(open + 1, close).trim();
+      const dispMatch = inside.match(/([+-])\s*(0x[0-9a-fA-F]+|[0-9]+)\s*$/);
+      if (dispMatch !== null) {
+        const before = inside.slice(0, dispMatch.index).trim();
+        // Skip compound expressions with multiple +/- terms or non-register symbols.
+        if (before.indexOf("+") < 0 && before.indexOf("-") < 0) {
+          const parsed = parsePureIntLiteral(dispMatch[2] as string);
+          if (parsed !== null) {
+            const statedDisp = dispMatch[1] === "-" ? -parsed : parsed;
+            const actualDisp = insn.memAccess[0]!.disp;
+            if (statedDisp !== actualDisp) {
+              return {
+                kind: "problem",
+                code: "comment-disagreement",
+                message:
+                  "line " + String(line) + ": the comment names memory displacement " + String(statedDisp) +
+                  ", but the " + insn.opName + " at " + at(origin + absolute) +
+                  " encodes " + String(actualDisp),
+              };
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 2. Check trailing standalone immediate literal against `insn.immediate`.
+  if (insn.immediate !== null && insn.branchTarget === null && X64_IMM_CHECK_CLASSES.has(insn.opClass)) {
+    const comma = operandText.lastIndexOf(",");
+    if (comma >= 0) {
+      const tail = operandText.slice(comma + 1).trim();
+      if (tail.indexOf("]") < 0 && tail.indexOf("[") < 0) {
+        const stated = parsePureIntLiteral(tail);
+        if (stated !== null && !x64ImmMatches(stated, insn.immediate, insn.opWidth)) {
+          if (
+            insn.opWidth >= 16 &&
+            insn.immediate >= -128 &&
+            insn.immediate <= -1 &&
+            stated >= 128 &&
+            stated <= 255 &&
+            (stated & 0xff) === (insn.immediate & 0xff)
+          ) {
+            return {
+              kind: "advisory",
+              code: "imm8-sign-extended",
+              message:
+                "line " + String(line) + ": the comment writes " + tail +
+                ", but the " + insn.opName + " at " + at(origin + absolute) +
+                " sign-extends imm8 to " + String(insn.immediate),
+            };
+          }
+          return {
+            kind: "problem",
+            code: "comment-disagreement",
+            message:
+              "line " + String(line) + ": the comment names immediate " + tail +
+              ", but the " + insn.opName + " at " + at(origin + absolute) +
+              " encodes " + String(insn.immediate),
+          };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function x64Mod16(n: number): number {
+  const m = n % 16;
+  return m < 0 ? m + 16 : m;
+}
+
+function checkX64RspCallAlignment(
+  insns: readonly DecodedInsn[],
+  origin: number,
+  spanStart: number,
+  lineForOffset: (off: number) => { line: number; comment: string; byteOffset: number },
+  advisories: LintFinding[],
+  entryMod16: number,
+): void {
+  const joinTargets = new Set<number>();
+  for (let i = 0; i < insns.length; i++) {
+    const bt = insns[i]!.branchTarget;
+    if (bt !== null) joinTargets.add(bt);
+  }
+  let rspMod16: number | null = entryMod16;
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i]!;
+    if (joinTargets.has(insn.offset)) {
+      rspMod16 = null;
+    }
+    const absolute = spanStart + insn.offset;
+    if (insn.branchKind === "call" && rspMod16 !== null && rspMod16 !== 0) {
+      const loc = lineForOffset(insn.offset);
+      advisories.push({
+        severity: "advisory",
+        code: "rsp-unaligned-call",
+        message:
+          "line " + String(loc.line) + ": call at " + at(origin + absolute) +
+          " runs with rsp misaligned by " + String(rspMod16) + " bytes (SysV ABI expects 16-byte alignment before call)",
+        line: loc.line,
+        offset: origin + loc.byteOffset,
+        authorComment: loc.comment,
+        decodedMnemonic: insn.opName,
+        instructionOffset: origin + absolute,
+      });
+    }
+    if (insn.opName === "push") {
+      if (rspMod16 !== null) rspMod16 = x64Mod16(rspMod16 - 8);
+    } else if (insn.opName === "pop") {
+      if (rspMod16 !== null) rspMod16 = x64Mod16(rspMod16 + 8);
+    } else if (
+      insn.dstReg === "rsp" &&
+      insn.memAccess.length === 0 &&
+      insn.immediate !== null &&
+      (insn.opName === "sub" || insn.opName === "add")
+    ) {
+      if (rspMod16 !== null) {
+        const delta = insn.opName === "add" ? insn.immediate : -insn.immediate;
+        rspMod16 = x64Mod16(rspMod16 + delta);
+      }
+    } else if (insn.writesRegs.indexOf("rsp") >= 0) {
+      rspMod16 = null;
+    }
+    if (insn.branchKind !== null && insn.branchKind !== "call") {
+      rspMod16 = null;
+    } else if (insn.opClass === "ret") {
+      rspMod16 = null;
+    }
+  }
+}
+
 /**
  * Checks a mapped source. The ruler and branch checks come from `checkOffsets`; the
  * decode checks come from one decode per code span, refused wholesale when the decoder
@@ -289,7 +490,11 @@ export function lintSource(
   map: ByteSourceMap,
   base: number | null = null,
   arch: ArchDescriptor = DEFAULT_ARCH,
+  options?: LintOptions,
 ): LintOutcome {
+  if (arch.id === "linux-aarch64") {
+    return lintArm64Source(map, base, undefined, options?.suppressVerifierDupes === true);
+  }
   const offsets = checkOffsets(map, base, arch);
   const origin = originOf(map, base);
   const problems: LintFinding[] = [];
@@ -306,6 +511,8 @@ export function lintSource(
       return { ok: false, code: decoded.code, message: decoded.message, line: null };
     }
     instructions += decoded.insns.length;
+    const firstRecord = lineOf(map, span.startByte);
+    const isStartSpan = firstRecord !== null && firstRecord.label === "_start";
     for (const insn of decoded.insns) {
       const absolute = span.startByte + insn.offset;
       const record = lineOf(map, absolute);
@@ -361,6 +568,32 @@ export function lintSource(
               insn.opName + " at " + at(origin + absolute) + " names " + namesText(actual),
             ...place,
           });
+        } else if (highByte === null && arch.id === "linux-x86_64") {
+          const immCheck = checkX64ImmDisagreement(
+            record.comment,
+            named,
+            insn,
+            record.line,
+            origin,
+            absolute,
+          );
+          if (immCheck !== null) {
+            if (immCheck.kind === "problem") {
+              problems.push({
+                severity: "problem",
+                code: immCheck.code,
+                message: immCheck.message,
+                ...place,
+              });
+            } else {
+              advisories.push({
+                severity: "advisory",
+                code: immCheck.code,
+                message: immCheck.message,
+                ...place,
+              });
+            }
+          }
         }
       }
 
@@ -399,10 +632,27 @@ export function lintSource(
         });
       }
     }
+    if (arch.id === "linux-x86_64" && options?.suppressVerifierDupes !== true) {
+      checkX64RspCallAlignment(
+        decoded.insns,
+        origin,
+        span.startByte,
+        (off) => {
+          const rec = lineOf(map, span.startByte + off);
+          return rec !== null
+            ? { line: rec.line, comment: rec.comment, byteOffset: rec.startByte }
+            : { line: 1, comment: "", byteOffset: span.startByte + off };
+        },
+        advisories,
+        isStartSpan ? 0 : 8,
+      );
+    }
   }
 
   problems.sort(byPlace);
   advisories.sort(byPlace);
+  const cappedAdvisories =
+    advisories.length > MAX_LINT_ADVISORIES ? advisories.slice(0, MAX_LINT_ADVISORIES) : advisories;
   const codes: string[] = [];
   for (const problem of problems) {
     if (codes.indexOf(problem.code) < 0) {
@@ -425,8 +675,86 @@ export function lintSource(
       targets_checked: offsets.targets_checked,
       instructions,
       problems,
-      advisories,
+      advisories: cappedAdvisories,
       codes,
+    },
+  };
+}
+
+/** Comment-free lint for raw decoded symbol bytes (such as foreign ELF64 symbols). */
+export function lintDecodedBytes(
+  bytes: readonly number[],
+  arch: ArchDescriptor,
+  base: number,
+  label: string,
+  symbolName?: string,
+): LintOutcome {
+  if (arch.id === "linux-aarch64") {
+    return lintArm64DecodedBytes(bytes, base, label);
+  }
+  const decoded = decodeForArch(arch, bytes);
+  if (decoded.ok === false) {
+    return { ok: false, code: decoded.code, message: decoded.message, line: null };
+  }
+  const advisories: LintFinding[] = [];
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const insn = decoded.insns[i]!;
+    const place = {
+      line: 1,
+      offset: base + insn.offset,
+      authorComment: "",
+      decodedMnemonic: insn.opName,
+      instructionOffset: base + insn.offset,
+    };
+    const shorter = shorterEncodingForArch(arch, insn);
+    if (shorter !== null) {
+      advisories.push({
+        severity: "advisory",
+        code: "long-encoding",
+        message: shorter,
+        ...place,
+      });
+    }
+    const align = arch.loopAlignBytes;
+    if (insn.branchTarget !== null && insn.branchTarget <= insn.offset && (base + insn.branchTarget) % align !== 0) {
+      advisories.push({
+        severity: "advisory",
+        code: "loop-alignment",
+        message:
+          "the back edge to " + at(base + insn.branchTarget) +
+          " lands " + String((base + insn.branchTarget) % align) + " bytes into a " + String(align) + "-byte block",
+        ...place,
+      });
+    }
+  }
+  checkX64RspCallAlignment(
+    decoded.insns,
+    base,
+    0,
+    (off) => ({ line: 1, comment: "", byteOffset: off }),
+    advisories,
+    symbolName === "_start" ? 0 : 8,
+  );
+  advisories.sort(byPlace);
+  const cappedAdvisories =
+    advisories.length > MAX_LINT_ADVISORIES ? advisories.slice(0, MAX_LINT_ADVISORIES) : advisories;
+  return {
+    ok: true,
+    report: {
+      file: label,
+      base,
+      base_pinned: true,
+      lines: 0,
+      rulers: 0,
+      code_lines: 0,
+      data_lines: 0,
+      labels: 0,
+      branches: 0,
+      targets_checked: 0,
+      instructions: decoded.insns.length,
+      problems: [],
+      advisories: cappedAdvisories,
+      codes: [],
     },
   };
 }
