@@ -52,18 +52,26 @@ export {
 export {
   WASI_FIXTURE_FD,
   WASI_FIXTURE_PATH,
+  WASI_OPTIN_ALLOWLIST,
+  WASI_OUTPUT_FD,
+  WASI_OUTPUT_PATH,
   WASI_PREVIEW1_ALLOWED_NAMES,
   WASI_PREVIEW1_ALLOWLIST,
   WASI_PREVIEW1_MODULE,
   WASI_UNSTABLE_MODULE,
   checkWasiImport,
   findWasiImport,
+  findWasiOptInImport,
+  isWasiCapabilityGrant,
   isWasiModuleName,
   wasiImportMatchesSignature,
   type WasiAllowedFunction,
+  type WasiCapabilityGrant,
   type WasiCategory,
   type WasiImportCheck,
   type WasiImportSpec,
+  type WasiOptInFunction,
+  type WasiOptInImportSpec,
 } from "./wasi.ts";
 
 export {
