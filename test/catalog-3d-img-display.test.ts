@@ -22,7 +22,7 @@ const PR10_ROUTINES: readonly ImgSpec[] = [
   { id: "img/tonemap_agx", dir: "catalog/img/tonemap_agx@0.0.0", expectedBytes: 468, expectedStack: 0, hasRodata: true },
   { id: "img/linear_to_srgb", dir: "catalog/img/linear_to_srgb@0.0.0", expectedBytes: 261, expectedStack: 0, hasRodata: true },
   { id: "img/aa_resolve", dir: "catalog/img/aa_resolve@0.0.0", expectedBytes: 203, expectedStack: 48, hasRodata: false },
-  { id: "img/denoise_atrous", dir: "catalog/img/denoise_atrous@0.0.0", expectedBytes: 711, expectedStack: 96, hasRodata: false },
+  { id: "img/denoise_atrous", dir: "catalog/img/denoise_atrous@0.0.0", expectedBytes: 709, expectedStack: 96, hasRodata: false },
 ];
 
 test("PR 10: all 5 new img/ bundles pass catalog validate and catalog verify", () => {
@@ -36,16 +36,10 @@ test("PR 10: all 5 new img/ bundles pass catalog validate and catalog verify", (
     assert.equal(vRep.checkedFiles, spec.hasRodata ? 7 : 6, spec.id);
 
     const verRep = verifyCatalogBundle(abs);
-    if (spec.id === "img/denoise_atrous") {
-      // Waiting on prover (proofs L2) with audited entry in catalog/exceptions.json.
-      assert.equal(verRep.ok, false, `${spec.id} must fail closed without exception`);
-      assert.equal(verRep.code, "non-monotone-back-edge", spec.id);
-    } else {
-      assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);
-      assert.equal(verRep.code, "verified", spec.id);
-      assert.equal(verRep.facts?.isaProfile, "zerolang-simd-v1", spec.id);
-      assert.equal(verRep.facts?.stackBytes, spec.expectedStack, spec.id);
-    }
+    assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);
+    assert.equal(verRep.code, "verified", spec.id);
+    assert.equal(verRep.facts?.isaProfile, "zerolang-simd-v1", spec.id);
+    assert.equal(verRep.facts?.stackBytes, spec.expectedStack, spec.id);
   }
 
   const aaContract = JSON.parse(

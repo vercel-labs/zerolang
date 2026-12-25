@@ -128,9 +128,10 @@ offset C-1      : closing 0x0b (end) opcode
 
 ### Read-only `/fixture` enforcement
 
-- File descriptors `0`, `1`, and `2` map to `stdin`, `stdout`, and `stderr`. File descriptor `3` is the single preopened directory `/fixture` with read-only rights.
-- `fd_write` is permitted only on fd `1` and fd `2`. Writing to fd `3` or any descriptor opened beneath `/fixture` fails with `EBADF` or `EACCES`.
-- `path_open` refuses `O_CREAT`, `O_TRUNC`, any write right in `fs_rights_base` or `fs_rights_inheriting`, absolute paths, `..` traversal outside `/fixture`, and symbolic links whose target leaves `/fixture`.
+- File descriptors `0`, `1`, and `2` map to `stdin`, `stdout`, and `stderr`. File descriptor `3` is the single preopened directory `/fixture` with read-only rights when `--fixture-dir` is granted.
+- `fd_write` is permitted only on fd `1` and fd `2`. Writing to fd `3` or any descriptor opened beneath `/fixture` fails with `EBADF` or `EROFS`.
+- `path_open` refuses `O_CREAT`, `O_TRUNC`, any write right in `fs_rights_base` or `fs_rights_inheriting`, absolute paths, `..` traversal outside `/fixture`, and symbolic links in any component beneath `/fixture`.
+- In `zero trace --wasm`, modules importing from `wasi_snapshot_preview1` are bound only to the exact allowlisted functions they declare; `proc_exit(code)` ends execution cleanly with `status: "exited"` and an additive `wasi` summary object (`exited`, `exitCode`, `stdoutHex`, `stderrHex`, `stdoutTruncated`, `stderrTruncated`, `fixtureGranted`, `importedFunctions`). `random_get` uses host CSPRNG unless `--wasi-test-seed` is explicitly passed for deterministic tests.
 - All mutating filesystem calls (`path_create_directory`, `path_unlink_file`, `path_remove_directory`, `path_rename`, `path_symlink`, `path_link`, `fd_pwrite`, `fd_allocate`, `fd_sync`, `fd_datasync`, `fd_filestat_set_size`, `fd_filestat_set_times`, `fd_fdstat_set_flags`, `fd_fdstat_set_rights`, `fd_renumber`), socket calls (`sock_*`), and signal or scheduler calls (`proc_raise`, `poll_oneoff`, `sched_yield`) are excluded from the allowlist and refused at import validation.
 
 ## 5. Memory, safety, and resource bounds
