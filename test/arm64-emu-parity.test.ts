@@ -8,21 +8,23 @@
  *     and self-only `tgkill` (cross-PID traps with `SIGSYS`).
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 import { EmuMemory, PERM_R, PERM_W } from "../src/arm64/emu/memory.ts";
+import { runArm64ElfEmu } from "../src/arm64/emu/runner.ts";
 import { Arm64Cpu } from "../src/arm64/emu/state.ts";
 import {
   Arm64SyscallEnv,
   SYS_RESULT_CONTINUE,
-  SYS_RESULT_EXIT,
   SYS_RESULT_SECCOMP,
+  SYS_RESULT_SIGNAL,
   SYS_RESULT_TIMEOUT,
   parseDeclaredArm64Syscalls,
 } from "../src/arm64/emu/syscall.ts";
+import { arm64Elf } from "./emu/arm64-fixture.ts";
 
 function setU64(cpu: Arm64Cpu, reg: number, val: bigint): void {
   const lo = Number(val & 0xffffffffn) >>> 0;
@@ -74,7 +76,7 @@ test("parseDeclaredArm64Syscalls fails closed with syscall-unavailable on unimpl
 
 test("arm64-emu Stage-1 syscalls: pipe2, dup/dup3 refcounting, fcntl allowlist, and tgkill self-only guard", () => {
   const parsed = parseDeclaredArm64Syscalls(
-    "pipe2,read,write,close,dup,dup3,fcntl,tgkill,getppid,clock_gettime,clock_getres,nanosleep,clock_nanosleep,exit_group",
+    "pipe2,read,readv,write,writev,close,dup,dup3,fcntl,tgkill,getppid,clock_gettime,clock_getres,nanosleep,clock_nanosleep,exit_group",
   );
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
@@ -129,6 +131,38 @@ test("arm64-emu Stage-1 syscalls: pipe2, dup/dup3 refcounting, fcntl allowlist, 
     assert.equal(invoke(env, cpu, mem, 63, [BigInt(rfd), BigInt(base + 0x100), 16n]).ret, 0n);
     assert.equal(invoke(env, cpu, mem, 57, [BigInt(rfd)]).ret, 0n);
 
+    // 2b. Partial readv/writev on pipe returns accumulated total (>0) instead of -EAGAIN
+    assert.equal(invoke(env, cpu, mem, 59, [BigInt(base), 0n]).ret, 0n);
+    const p2Bytes = mem.readGuestBytes(base, 8, 8)!;
+    const p2r = p2Bytes[0]! | (p2Bytes[1]! << 8) | (p2Bytes[2]! << 16) | (p2Bytes[3]! << 24);
+    const p2w = p2Bytes[4]! | (p2Bytes[5]! << 8) | (p2Bytes[6]! << 16) | (p2Bytes[7]! << 24);
+    assert.equal(invoke(env, cpu, mem, 64, [BigInt(p2w), BigInt(base + 0x80), 3n]).ret, 3n);
+    // Two readv iovecs: vec0 asks 3 bytes (consumes all 3), vec1 asks 3 bytes (hits empty pipe EAGAIN)
+    const iov = new Uint8Array(32);
+    const iovView = new DataView(iov.buffer);
+    iovView.setUint32(0, base + 0x300, true);
+    iovView.setUint32(8, 3, true);
+    iovView.setUint32(16, base + 0x310, true);
+    iovView.setUint32(24, 3, true);
+    assert.equal(mem.writeGuestBytes(base + 0x280, iov, 32), true);
+    const rvRes = invoke(env, cpu, mem, 65, [BigInt(p2r), BigInt(base + 0x280), 2n]);
+    assert.equal(rvRes.ret, 3n, "readv must return partial byte count instead of -EAGAIN");
+
+    // Partial writev: fill 64 KiB pipe in vec0 + 4 bytes in vec1 (hits full pipe EAGAIN)
+    const bigBase = 0x30000;
+    assert.equal(mem.mapPages(bigBase, 0x11000, PERM_R | PERM_W, true), true);
+    const wIov = new Uint8Array(32);
+    const wIovView = new DataView(wIov.buffer);
+    wIovView.setUint32(0, bigBase, true);
+    wIovView.setUint32(8, 65536, true);
+    wIovView.setUint32(16, bigBase, true);
+    wIovView.setUint32(24, 4, true);
+    assert.equal(mem.writeGuestBytes(base + 0x2a0, wIov, 32), true);
+    const wvRes = invoke(env, cpu, mem, 66, [BigInt(p2w), BigInt(base + 0x2a0), 2n]);
+    assert.equal(wvRes.ret, 65536n, "writev must return partial byte count instead of -EAGAIN");
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(p2r)]).ret, 0n);
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(p2w)]).ret, 0n);
+
     // 3. clock_getres (114), monotonic clock_gettime (113), nanosleep (101) + clock_nanosleep (115)
     assert.equal(invoke(env, cpu, mem, 114, [1n, BigInt(base + 0x200)]).ret, 0n);
     assert.equal(invoke(env, cpu, mem, 113, [1n, BigInt(base + 0x210)]).ret, 0n);
@@ -147,16 +181,41 @@ test("arm64-emu Stage-1 syscalls: pipe2, dup/dup3 refcounting, fcntl allowlist, 
     assert.equal(mem.writeGuestBytes(base + 0x240, longTs, 16), true);
     assert.equal(invoke(env, cpu, mem, 101, [BigInt(base + 0x240), 0n]).status, SYS_RESULT_TIMEOUT);
 
-    // 4. tgkill (131): self sig=0 succeeds; cross-PID traps with SIGSYS; self fatal exits cleanly
+    // 4. tgkill (131): self sig=0 succeeds; cross-PID traps with SIGSYS; self fatal reports SYS_RESULT_SIGNAL
     assert.equal(invoke(env, cpu, mem, 131, [1000n, 1000n, 0n]).ret, 0n);
     assert.equal(invoke(env, cpu, mem, 131, [1n, 1n, 9n]).status, SYS_RESULT_SECCOMP);
     assert.equal(invoke(env, cpu, mem, 131, [1000n, 1001n, 0n]).status, SYS_RESULT_SECCOMP);
-    const selfKill = invoke(env, cpu, mem, 131, [1000n, 1000n, 9n]);
-    assert.equal(selfKill.status, SYS_RESULT_EXIT);
-    assert.equal(env.exitCode, 137);
+    const selfKill = invoke(env, cpu, mem, 131, [1000n, 1000n, 6n]);
+    assert.equal(selfKill.status, SYS_RESULT_SIGNAL);
+    assert.equal(env.killedSignal, 6);
+    assert.equal(env.exitCode, 134);
   } finally {
     env.closeAll();
   }
+
+  // 4b. End-to-end runArm64ElfEmu: self-directed fatal tgkill(1000, 1000, SIGABRT=6) reports fault/signal, not ok=true
+  // movz x0, #1000 (00 7d 80 d2); movz x1, #1000 (01 7d 80 d2); movz x2, #6 (c2 00 80 d2);
+  // movz x8, #131  (68 10 80 d2); svc #0 (01 00 00 d4)
+  const tgkillElf = arm64Elf({ codeHex: "00 7d 80 d2  01 7d 80 d2  c2 00 80 d2  68 10 80 d2  01 00 00 d4" });
+  const elfRes = runArm64ElfEmu({
+    elf: tgkillElf,
+    argv: [],
+    stdin: new Uint8Array(0),
+    fixtureDir: null,
+    allowSyscalls: "tgkill,exit_group",
+    limits: { timeoutMs: 2000, cpuMs: 1000, rssBytes: 16 * 1024 * 1024, stdoutCap: 4096, stderrCap: 4096 },
+    maxCode: 65536,
+    maxInput: 65536,
+    stackBytes: 65536,
+    requireNamespaces: false,
+  });
+  assert.equal(elfRes.error, "");
+  assert.equal(elfRes.run.ok, false);
+  assert.equal(elfRes.run.outcome, "fault");
+  assert.equal(elfRes.run.signal, 6);
+  assert.equal(elfRes.run.signalName, "SIGABRT");
+  assert.equal(elfRes.run.exit, 134);
+  assert.notEqual(elfRes.run.fault, null);
 });
 
 test("arm64-emu Stage-1 filesystem syscalls: faccessat/faccessat2, statx, pwrite64, ftruncate, fsync/fdatasync", () => {
@@ -168,7 +227,7 @@ test("arm64-emu Stage-1 filesystem syscalls: faccessat/faccessat2, statx, pwrite
   writeFileSync(join(fixtureDir, "ro.txt"), "hello-ro");
 
   const parsed = parseDeclaredArm64Syscalls(
-    "openat,read,write,pwrite64,ftruncate,fsync,fdatasync,faccessat,faccessat2,statx,dup,close,exit_group",
+    "openat,getdents64,read,write,pwrite64,ftruncate,fsync,fdatasync,faccessat,faccessat2,statx,dup,close,exit_group",
   );
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
@@ -217,6 +276,36 @@ test("arm64-emu Stage-1 filesystem syscalls: faccessat/faccessat2, statx, pwrite
     const written = readFileSync(join(outputDir, "out.bin"));
     assert.equal(written.length, 6);
     assert.equal(written.subarray(4, 6).toString("utf8"), "AB");
+
+    // 4. Security regression: pwrite64 at offset 0 on an O_APPEND fd at the 64 MiB per-file cap
+    //    must compute effective write position from EOF and fail closed with -EFBIG (-27).
+    const fullPath = join(outputDir, "at-cap.bin");
+    const preFd = openSync(fullPath, "w");
+    ftruncateSync(preFd, 64 * 1024 * 1024);
+    closeSync(preFd);
+    writeCStr(mem, base + 0xc0, "/output/at-cap.bin");
+    const afd = Number(
+      invoke(env, cpu, mem, 56, [BigInt.asUintN(64, -100n), BigInt(base + 0xc0), BigInt(0x400 | 1), 0o644n]).ret,
+    );
+    assert.ok(afd >= 3);
+    assert.equal(invoke(env, cpu, mem, 68, [BigInt(afd), BigInt(base + 0x80), 1n, 0n]).ret, -27n);
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(afd)]).ret, 0n);
+    assert.equal(statSync(fullPath).size, 64 * 1024 * 1024);
+
+    // 5. Duplicating a directory fd shares its getdents64 cursor (no repeated entries on dup)
+    writeCStr(mem, base + 0xe0, "/fixture");
+    const dfd = Number(
+      invoke(env, cpu, mem, 56, [BigInt.asUintN(64, -100n), BigInt(base + 0xe0), 0x4000n, 0n]).ret,
+    );
+    assert.ok(dfd >= 3);
+    const ddup = Number(invoke(env, cpu, mem, 23, [BigInt(dfd)]).ret);
+    assert.ok(ddup >= 3 && ddup !== dfd);
+    const firstRead = invoke(env, cpu, mem, 61, [BigInt(dfd), BigInt(base + 0x1000), 4096n]);
+    assert.ok(firstRead.ret > 0n, "initial getdents64 must consume directory entries");
+    const secondRead = invoke(env, cpu, mem, 61, [BigInt(ddup), BigInt(base + 0x1000), 4096n]);
+    assert.equal(secondRead.ret, 0n, "duplicated directory fd must share cursor and return 0 after EOF");
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(dfd)]).ret, 0n);
+    assert.equal(invoke(env, cpu, mem, 57, [BigInt(ddup)]).ret, 0n);
   } finally {
     env.closeAll();
     rmSync(scratch, { recursive: true, force: true });

@@ -30,6 +30,7 @@ export const SYS_RESULT_CONTINUE: number = 0;
 export const SYS_RESULT_EXIT: number = 1;
 export const SYS_RESULT_SECCOMP: number = 2;
 export const SYS_RESULT_TIMEOUT: number = 3;
+export const SYS_RESULT_SIGNAL: number = 4;
 
 export const SIGSYS: number = 31;
 
@@ -286,12 +287,18 @@ type SharedPipeState = {
   nonBlock: boolean;
 };
 
+type SharedDirState = {
+  hostPath: string;
+  entries: string[];
+  cursor: number;
+};
+
 type GuestFd =
   | { kind: "stdin"; cloexec: boolean }
   | { kind: "stdout"; cloexec: boolean }
   | { kind: "stderr"; cloexec: boolean }
   | { kind: "file"; file: SharedFileState; cloexec: boolean }
-  | { kind: "dir"; hostPath: string; entries: string[]; cursor: number; cloexec: boolean }
+  | { kind: "dir"; dir: SharedDirState; cloexec: boolean }
   | { kind: "pipe-read"; pipe: SharedPipeState; cloexec: boolean }
   | { kind: "pipe-write"; pipe: SharedPipeState; cloexec: boolean };
 
@@ -312,6 +319,7 @@ export class Arm64SyscallEnv {
   private createdOutputFiles: number = 0;
   private lastMonotonicMs: number = 0;
   public exitCode: number = 0;
+  public killedSignal: number | null = null;
   public wallDeadlineMs: number = 0;
   public blockedMs: number = 0;
 
@@ -415,9 +423,7 @@ export class Arm64SyscallEnv {
     } else if (entry.kind === "dir") {
       this.fds.set(newFd, {
         kind: "dir",
-        hostPath: entry.hostPath,
-        entries: entry.entries,
-        cursor: entry.cursor,
+        dir: entry.dir,
         cloexec,
       });
     } else if (entry.kind === "stdin") {
@@ -471,17 +477,18 @@ export class Arm64SyscallEnv {
           return { ok: false, errno: EBADF };
         }
         // Derive virtual prefix from hostPath with explicit separator boundary.
+        const dirPath: string = base.dir.hostPath;
         if (
           this.fixtureRoot !== null &&
-          (base.hostPath === this.fixtureRoot || base.hostPath.startsWith(this.fixtureRoot + sep))
+          (dirPath === this.fixtureRoot || dirPath.startsWith(this.fixtureRoot + sep))
         ) {
-          const rel: string = base.hostPath.slice(this.fixtureRoot.length);
+          const rel: string = dirPath.slice(this.fixtureRoot.length);
           virtualPath = "/fixture" + rel + "/" + virtualPath;
         } else if (
           this.outputRoot !== null &&
-          (base.hostPath === this.outputRoot || base.hostPath.startsWith(this.outputRoot + sep))
+          (dirPath === this.outputRoot || dirPath.startsWith(this.outputRoot + sep))
         ) {
-          const rel: string = base.hostPath.slice(this.outputRoot.length);
+          const rel: string = dirPath.slice(this.outputRoot.length);
           virtualPath = "/output" + rel + "/" + virtualPath;
         } else {
           return { ok: false, errno: ENOENT };
@@ -618,7 +625,10 @@ export class Arm64SyscallEnv {
       } catch {
         return -EBADF;
       }
-      const writePos: number = explicitOffset !== null ? explicitOffset : f.append ? curSize : f.pos;
+      if (explicitOffset !== null && explicitOffset < 0) return -EINVAL;
+      // On Linux, O_APPEND always appends at EOF even for pwrite64(2), so compute effective
+      // writePos from curSize before enforcing the per-file and per-run byte ceilings.
+      const writePos: number = f.append ? curSize : explicitOffset !== null ? explicitOffset : f.pos;
       if (writePos < 0) return -EINVAL;
       if (writePos + data.length > OUTPUT_FSIZE_LIMIT) return -EFBIG;
       const targetSize: number = writePos + data.length > curSize ? writePos + data.length : curSize;
@@ -626,10 +636,9 @@ export class Arm64SyscallEnv {
       const charge: number = growth > data.length ? growth : data.length;
       if (this.totalOutputBytes + charge > OUTPUT_TOTAL_LIMIT) return -EFBIG;
       try {
-        const written: number =
-          explicitOffset === null && f.append
-            ? writeSync(f.hostFd, data, 0, data.length)
-            : writeSync(f.hostFd, data, 0, data.length, writePos);
+        const written: number = f.append
+          ? writeSync(f.hostFd, data, 0, data.length)
+          : writeSync(f.hostFd, data, 0, data.length, writePos);
         const afterSize: number = writePos + written > curSize ? writePos + written : curSize;
         const actualGrowth: number = afterSize > curSize ? afterSize - curSize : 0;
         const actualCharge: number = actualGrowth > written ? actualGrowth : written;
@@ -773,8 +782,13 @@ export class Arm64SyscallEnv {
         const chunk = mem.readGuestBytes(base, want, MAX_SYSCALL_IO_BYTES);
         if (chunk === null) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
         const w: number = this.writeFromFd(a0Signed, chunk);
-        if (w < 0) { this.setRet(cpu, w); return SYS_RESULT_CONTINUE; }
+        if (w < 0) {
+          if (total > 0) break;
+          this.setRet(cpu, w);
+          return SYS_RESULT_CONTINUE;
+        }
         total += w;
+        if (w < chunk.length) break;
       }
       this.setRet(cpu, total);
       return SYS_RESULT_CONTINUE;
@@ -796,7 +810,11 @@ export class Arm64SyscallEnv {
         const want: number = len > remaining ? remaining : len;
         if (!mem.canWriteRange(base, want)) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
         const r: FdReadResult = this.readFromFd(a0Signed, want, null);
-        if (r.ok === false) { this.setRet(cpu, -r.errno); return SYS_RESULT_CONTINUE; }
+        if (r.ok === false) {
+          if (total > 0) break;
+          this.setRet(cpu, -r.errno);
+          return SYS_RESULT_CONTINUE;
+        }
         if (r.data.length > 0 && !mem.writeGuestBytes(base, r.data, r.data.length)) {
           this.setRet(cpu, -EFAULT);
           return SYS_RESULT_CONTINUE;
@@ -850,9 +868,7 @@ export class Arm64SyscallEnv {
           if (fd < 0) { this.setRet(cpu, fd); return SYS_RESULT_CONTINUE; }
           this.fds.set(fd, {
             kind: "dir",
-            hostPath: resolved.hostPath,
-            entries,
-            cursor: 0,
+            dir: { hostPath: resolved.hostPath, entries, cursor: 0 },
             cloexec: (flags & O_CLOEXEC_LINUX) !== 0,
           });
           this.setRet(cpu, fd);
@@ -1124,7 +1140,7 @@ export class Arm64SyscallEnv {
         }
         if (entry.kind === "dir") {
           try {
-            const st = lstatSync(entry.hostPath);
+            const st = lstatSync(entry.dir.hostPath);
             this.setRet(cpu, this.writeStatxStruct(mem, statxBufAddr, st) ? 0 : -EFAULT);
           } catch {
             this.setRet(cpu, -EBADF);
@@ -1192,7 +1208,7 @@ export class Arm64SyscallEnv {
       }
       if (entry.kind === "dir") {
         try {
-          const st = lstatSync(entry.hostPath);
+          const st = lstatSync(entry.dir.hostPath);
           this.setRet(cpu, this.writeStatStruct(mem, a1, st) ? 0 : -EFAULT);
         } catch {
           this.setRet(cpu, -EBADF);
@@ -1229,12 +1245,13 @@ export class Arm64SyscallEnv {
         this.setRet(cpu, -EBADF);
         return SYS_RESULT_CONTINUE;
       }
+      const d = entry.dir;
       const cap: number = a2 > MAX_GETDENTS_BYTES ? MAX_GETDENTS_BYTES : a2;
       if (cap <= 0) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
       const out: number[] = [];
       const enc = new TextEncoder();
-      while (entry.cursor < entry.entries.length) {
-        const name: string = entry.entries[entry.cursor] as string;
+      while (d.cursor < d.entries.length) {
+        const name: string = d.entries[d.cursor] as string;
         const nameBytes: Uint8Array = enc.encode(name);
         const recLen: number = Math.ceil((19 + nameBytes.length + 1) / 8) * 8;
         if (out.length + recLen > cap) {
@@ -1246,19 +1263,19 @@ export class Arm64SyscallEnv {
           dType = 4; // DT_DIR
         } else {
           try {
-            const st = lstatSync(join(entry.hostPath, name));
+            const st = lstatSync(join(d.hostPath, name));
             if (st.isSymbolicLink()) dType = 10; // DT_LNK
             else if (st.isDirectory()) dType = 4;
           } catch { /* default DT_REG */ }
         }
         const rec = new Uint8Array(recLen);
-        putU32Le(rec, 0, entry.cursor + 1); // d_ino
-        putU32Le(rec, 8, entry.cursor + 1); // d_off
+        putU32Le(rec, 0, d.cursor + 1); // d_ino
+        putU32Le(rec, 8, d.cursor + 1); // d_off
         putU16Le(rec, 16, recLen); // d_reclen
         rec[18] = dType;
         for (let b = 0; b < nameBytes.length; b++) rec[19 + b] = nameBytes[b] as number;
         for (let b = 0; b < recLen; b++) out.push(rec[b] as number);
-        entry.cursor++;
+        d.cursor++;
       }
       if (out.length > 0 && !mem.writeGuestBytes(a1, Uint8Array.from(out), out.length)) {
         this.setRet(cpu, -EFAULT);
@@ -1405,8 +1422,9 @@ export class Arm64SyscallEnv {
         this.setRet(cpu, 0);
         return SYS_RESULT_CONTINUE;
       }
+      this.killedSignal = sigLo;
       this.exitCode = (128 + sigLo) & 0xff;
-      return SYS_RESULT_EXIT;
+      return SYS_RESULT_SIGNAL;
     }
 
     // getuid/geteuid/getgid/getegid (174..177)
