@@ -209,6 +209,33 @@ test("review regressions: push rsp, cmp [rdi]/vpxor mem, AArch64 post-index/ubfx
       .filter((d): d is string => d !== null);
     assert.equal(wDec[0], "f32.const 1.5");
     assert.equal(wDec[2], "f64.const 1");
+
+    // 4. WASM SIMD: v128.const, i8x16.shuffle, i32x4.extract_lane, v128.load32_lane
+    const simdPath = join(dir, "wasm-simd.hex");
+    writeFileSync(
+      simdPath,
+      [
+        "; simd_ops:",
+        "0000: fd 0c 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f 10 ; v128.const",
+        "0012: fd 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ; v128.const",
+        "0024: fd 0d 00 01 02 03 04 05 06 07 08 09 0a 0b 0c 0d 0e 0f ; i8x16.shuffle",
+        "0036: fd 1b 02 ; i32x4.extract_lane 2",
+        "0039: 1a ; drop",
+        "003a: fd 56 02 04 01 ; v128.load32_lane offset=4 align=2 lane=1",
+        "003f: 0b ; end",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const sRes = runCli(["slice", "--target", "wasm32", "--file", simdPath, "--routine", "simd_ops", "--with-disasm"]);
+    assert.equal(sRes.status, 0, sRes.stdout + sRes.stderr);
+    const sDec = (JSON.parse(sRes.stdout) as { lines: Array<{ decoded: string | null }> }).lines
+      .map((l) => l.decoded)
+      .filter((d): d is string => d !== null);
+    assert.equal(sDec[0], "v128.const 0x0102030405060708090a0b0c0d0e0f10");
+    assert.equal(sDec[2], "i8x16.shuffle 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15");
+    assert.equal(sDec[3], "i32x4.extract_lane 2");
+    assert.equal(sDec[5], "v128.load32_lane offset=4 align=2 lane=1");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

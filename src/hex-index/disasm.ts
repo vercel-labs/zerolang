@@ -435,45 +435,76 @@ function formatF64Bits(lo: number, hi: number): string {
   return String(val);
 }
 
+function formatMemArgOffset(offset: number, offsetHi: number): string {
+  if (offsetHi === 0) {
+    return offset !== 0 ? " offset=" + String(offset) : "";
+  }
+  return " offset=0x" + (offsetHi >>> 0).toString(16) + (offset >>> 0).toString(16).padStart(8, "0");
+}
+
 /**
- * Formats a decoded WebAssembly instruction with its immediate operand(s) when present.
+ * Formats a decoded WebAssembly instruction with its immediate operand(s) exhaustively across
+ * every `WasmImmediate` variant (scalar, float, memory, bulk, reference, SIMD v128/shuffle/lane).
  */
 export function formatWasmDisasm(insn: WasmInsn): string {
   const imm = insn.imm;
-  if (imm.kind === "none") return insn.mnemonic;
-  if (imm.kind === "u32") return insn.mnemonic + " " + String(imm.value);
-  if (imm.kind === "i32") return insn.mnemonic + " " + String(imm.value);
-  if (imm.kind === "i64") {
-    const hi = imm.hi;
-    const lo = imm.lo >>> 0;
-    if (hi === 0) return insn.mnemonic + " " + String(lo);
-    if (hi === -1 && lo >= 0x80000000) return insn.mnemonic + " " + String(lo - 4294967296);
-    return insn.mnemonic + " 0x" + (hi >>> 0).toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
+  switch (imm.kind) {
+    case "none":
+    case "mem_zero":
+    case "mem_copy":
+      return insn.mnemonic;
+    case "u32":
+      return insn.mnemonic + " " + String(imm.value);
+    case "i32":
+      return insn.mnemonic + " " + String(imm.value);
+    case "i64": {
+      const hi = imm.hi;
+      const lo = imm.lo >>> 0;
+      if (hi === 0) return insn.mnemonic + " " + String(lo);
+      if (hi === -1 && lo >= 0x80000000) return insn.mnemonic + " " + String(lo - 4294967296);
+      return insn.mnemonic + " 0x" + (hi >>> 0).toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
+    }
+    case "f32":
+      return insn.mnemonic + " " + formatF32Bits(imm.bits);
+    case "f64":
+      return insn.mnemonic + " " + formatF64Bits(imm.lo, imm.hi);
+    case "memarg":
+      return insn.mnemonic + formatMemArgOffset(imm.offset, imm.offsetHi) + " align=" + String(imm.align);
+    case "memarg_lane":
+      return (
+        insn.mnemonic +
+        formatMemArgOffset(imm.offset, imm.offsetHi) +
+        " align=" +
+        String(imm.align) +
+        " lane=" +
+        String(imm.lane)
+      );
+    case "mem_init":
+      return insn.mnemonic + " " + String(imm.dataIndex);
+    case "u32_pair":
+      return insn.mnemonic + " " + String(imm.first) + " " + String(imm.second);
+    case "call_indirect":
+      return insn.mnemonic + " type=" + String(imm.typeIndex) + " table=" + String(imm.tableIndex);
+    case "br_table":
+      return insn.mnemonic + " [" + imm.targets.join(",") + "] default=" + String(imm.defaultTarget);
+    case "select_typed":
+      return imm.valTypes.length > 0 ? insn.mnemonic + " " + imm.valTypes.join(" ") : insn.mnemonic;
+    case "reftype":
+      return insn.mnemonic + " " + imm.refType;
+    case "blocktype":
+      if (imm.blockType.kind === "valtype") return insn.mnemonic + " (result " + imm.blockType.valType + ")";
+      if (imm.blockType.kind === "typeidx") return insn.mnemonic + " (type " + String(imm.blockType.typeIndex) + ")";
+      return insn.mnemonic;
+    case "v128": {
+      let hex = "0x";
+      for (let i = 0; i < imm.bytes.length; i++) {
+        hex += (imm.bytes[i] as number).toString(16).padStart(2, "0");
+      }
+      return insn.mnemonic + " " + hex;
+    }
+    case "shuffle":
+      return insn.mnemonic + " " + imm.lanes.join(" ");
+    case "lane":
+      return insn.mnemonic + " " + String(imm.lane);
   }
-  if (imm.kind === "f32") {
-    return insn.mnemonic + " " + formatF32Bits(imm.bits);
-  }
-  if (imm.kind === "f64") {
-    return insn.mnemonic + " " + formatF64Bits(imm.lo, imm.hi);
-  }
-  if (imm.kind === "memarg") {
-    return (
-      insn.mnemonic +
-      (imm.offset !== 0 ? " offset=" + String(imm.offset) : "") +
-      " align=" +
-      String(imm.align)
-    );
-  }
-  if (imm.kind === "call_indirect") {
-    return insn.mnemonic + " type=" + String(imm.typeIndex) + " table=" + String(imm.tableIndex);
-  }
-  if (imm.kind === "br_table") {
-    return insn.mnemonic + " [" + imm.targets.join(",") + "] default=" + String(imm.defaultTarget);
-  }
-  if (imm.kind === "blocktype") {
-    if (imm.blockType.kind === "valtype") return insn.mnemonic + " (result " + imm.blockType.valType + ")";
-    if (imm.blockType.kind === "typeidx") return insn.mnemonic + " (type " + String(imm.blockType.typeIndex) + ")";
-    return insn.mnemonic;
-  }
-  return insn.mnemonic;
 }
