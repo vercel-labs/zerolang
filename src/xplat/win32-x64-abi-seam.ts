@@ -251,9 +251,14 @@ export function verifyWin32X64AbiSeam(
     }
 
     const insnOffsets = new Set<number>();
-    for (let i = 0; i < items.length; i++) insnOffsets.add(ch.rva + items[i]!.off);
+    const rvaToIdx = new Map<number, number>();
+    for (let i = 0; i < items.length; i++) {
+      const rva = ch.rva + items[i]!.off;
+      insnOffsets.add(rva);
+      rvaToIdx.set(rva, i);
+    }
 
-    // Check branch/call targets, raw syscall ban, and IAT collection.
+    // Check branch/call targets, ban indirect jumps/calls (only pinned `iat_call` allowed), raw syscall ban, and IAT collection.
     const chunkIats = new Set<string>();
     for (let i = 0; i < items.length; i++) {
       const it = items[i]!;
@@ -272,6 +277,19 @@ export function verifyWin32X64AbiSeam(
           chunk: ch.name,
           offset: it.off,
           message: `Raw syscall/interrupt '${ins.opName}' is forbidden in Win32 shim`,
+        };
+      }
+      const isControlTransfer =
+        ins.opName === "jmp" ||
+        ins.opName === "call" ||
+        (ins.opName.length >= 2 && ins.opName[0] === "j");
+      if (isControlTransfer && ins.branchTarget === null) {
+        return {
+          ok: false,
+          code: "win32-abi-seam-indirect-control-flow",
+          chunk: ch.name,
+          offset: it.off,
+          message: `Indirect control transfer '${ins.opName}' without pinned target is forbidden in '${ch.name}'`,
         };
       }
       if (ins.branchTarget !== null) {
@@ -299,11 +317,12 @@ export function verifyWin32X64AbiSeam(
       }
     }
 
-    // Check Win64 RBP frame prolog + callee-saved preservation on all non-leaf chunks (`unwind !== "leaf"`).
+    // Check Win64 RBP frame prolog + CFG frame-restoration along EVERY control-flow path on non-leaf chunks.
     if (ch.unwind !== "leaf") {
-      // Exact 12-byte self-aligning Win64 prolog: `55 48 89 e5 48 83 e4 f0 48 83 ec <imm8>`
+      // Exact 12-byte self-aligning Win64 prolog: `55 48 89 e5 48 83 e4 f0 48 83 ec <imm8>` (4 instructions: items[0..3])
       const prologOk =
         bytes.length >= 12 &&
+        items.length >= 5 &&
         bytes[0] === 0x55 &&
         bytes[1] === 0x48 &&
         bytes[2] === 0x89 &&
@@ -327,19 +346,137 @@ export function verifyWin32X64AbiSeam(
         };
       }
 
-      // Every returning non-leaf chunk (and every host slot thunk) must:
-      //  - never clobber `rbx, r12, r13, r14, r15` (except `_start`, which initializes `r12`/`r13` and never returns)
-      //  - precede every `ret` with exact `mov rsp, rbp; pop rbp` (`48 89 ec 5d`)
-      //  - never write `rbp` outside prolog/epilog
+      // CFG abstract frame states (integer codes for scriptc --strict):
+      //   1 = FRAME_ACTIVE  (prolog completed; rbp holds saved rbp & caller rsp-8)
+      //   2 = RSP_RESTORED  (`mov rsp, rbp` just executed from FRAME_ACTIVE)
+      //   3 = READY_RET     (`pop rbp` just executed from RSP_RESTORED)
+      const FRAME_ACTIVE = 1;
+      const RSP_RESTORED = 2;
+      const READY_RET = 3;
+
+      const stateAt = new Map<number, number>();
+      const worklist: number[] = [4];
+      stateAt.set(4, FRAME_ACTIVE);
       let hasReturnOrTrap = false;
-      for (let i = 0; i < items.length; i++) {
-        const it = items[i]!;
+
+      const pushEdge = (targetIdx: number, nextState: number, fromOff: number): VerifyWin32AbiSeamResult | null => {
+        if (targetIdx < 4 || targetIdx >= items.length) {
+          return {
+            ok: false,
+            code: "win32-abi-seam-bad-epilog",
+            chunk: ch.name,
+            offset: fromOff,
+            message: `Control flow in '${ch.name}' targets prolog or falls off chunk end (idx=${String(targetIdx)})`,
+          };
+        }
+        const prev = stateAt.get(targetIdx);
+        if (prev === undefined) {
+          stateAt.set(targetIdx, nextState);
+          worklist.push(targetIdx);
+          return null;
+        }
+        if (prev !== nextState) {
+          return {
+            ok: false,
+            code: "win32-abi-seam-bad-epilog",
+            chunk: ch.name,
+            offset: fromOff,
+            message: `Inconsistent frame restoration state at join in '${ch.name}' (prev=${String(prev)}, next=${String(nextState)})`,
+          };
+        }
+        return null;
+      };
+
+      while (worklist.length > 0) {
+        const idx = worklist.pop()!;
+        const st = stateAt.get(idx)!;
+        const it = items[idx]!;
+
         if (it.kind === "ud2") {
           hasReturnOrTrap = true;
           continue;
         }
-        if (it.kind !== "leaf") continue;
+        if (it.kind === "iat_call") {
+          if (st !== FRAME_ACTIVE) {
+            return {
+              ok: false,
+              code: "win32-abi-seam-bad-epilog",
+              chunk: ch.name,
+              offset: it.off,
+              message: `IAT call in '${ch.name}' occurs outside FRAME_ACTIVE state`,
+            };
+          }
+          const e = pushEdge(idx + 1, FRAME_ACTIVE, it.off);
+          if (e !== null) return e;
+          continue;
+        }
+
         const ins = it.insn;
+        const isMovRspRbp =
+          ins.opName === "mov" &&
+          ins.writesRegs.length === 1 &&
+          ins.writesRegs[0] === "rsp" &&
+          ins.readsRegs.length === 1 &&
+          ins.readsRegs[0] === "rbp";
+        const isPopRbp =
+          ins.opName === "pop" &&
+          ins.writesRegs.includes("rbp");
+
+        if (ins.opName === "ret") {
+          if (st !== READY_RET) {
+            return {
+              ok: false,
+              code: "win32-abi-seam-bad-epilog",
+              chunk: ch.name,
+              offset: it.off,
+              message: `Return in '${ch.name}' at +0x${it.off.toString(16)} reached without full 'mov rsp, rbp; pop rbp' epilog (state=${String(st)})`,
+            };
+          }
+          hasReturnOrTrap = true;
+          continue;
+        }
+
+        if (isMovRspRbp) {
+          if (st !== FRAME_ACTIVE) {
+            return {
+              ok: false,
+              code: "win32-abi-seam-bad-epilog",
+              chunk: ch.name,
+              offset: it.off,
+              message: `'mov rsp, rbp' in '${ch.name}' at +0x${it.off.toString(16)} requires FRAME_ACTIVE state`,
+            };
+          }
+          const e = pushEdge(idx + 1, RSP_RESTORED, it.off);
+          if (e !== null) return e;
+          continue;
+        }
+
+        if (isPopRbp) {
+          if (st !== RSP_RESTORED) {
+            return {
+              ok: false,
+              code: "win32-abi-seam-bad-epilog",
+              chunk: ch.name,
+              offset: it.off,
+              message: `'pop rbp' in '${ch.name}' at +0x${it.off.toString(16)} reached without preceding 'mov rsp, rbp' (state=${String(st)})`,
+            };
+          }
+          const e = pushEdge(idx + 1, READY_RET, it.off);
+          if (e !== null) return e;
+          continue;
+        }
+
+        // Any other instruction must execute strictly in FRAME_ACTIVE (never between mov rsp,rbp / pop rbp / ret).
+        if (st !== FRAME_ACTIVE) {
+          return {
+            ok: false,
+            code: "win32-abi-seam-bad-epilog",
+            chunk: ch.name,
+            offset: it.off,
+            message: `Unexpected instruction '${ins.opName}' inside epilog sequence of '${ch.name}'`,
+          };
+        }
+
         if (ch.name !== "_start") {
           for (let wi = 0; wi < ins.writesRegs.length; wi++) {
             const nr = normX64Reg(ins.writesRegs[wi]!);
@@ -352,58 +489,63 @@ export function verifyWin32X64AbiSeam(
                 message: `Chunk '${ch.name}' clobbers portable callee-saved register '${nr}'`,
               };
             }
-            if (nr === "rbp" && it.off >= 12) {
-              // Only `pop rbp` immediately preceding `ret` is allowed to write `rbp` after the prolog!
-              const nextIt = i + 1 < items.length ? items[i + 1] : undefined;
-              const isEpilogPopRbp =
-                ins.opName === "pop" &&
-                nextIt !== undefined &&
-                nextIt.kind === "leaf" &&
-                nextIt.insn.opName === "ret";
-              if (!isEpilogPopRbp) {
-                return {
-                  ok: false,
-                  code: "win32-abi-seam-callee-clobber",
-                  chunk: ch.name,
-                  offset: it.off,
-                  message: `Chunk '${ch.name}' modifies frame pointer 'rbp' outside prolog/epilog`,
-                };
-              }
+            if (nr === "rbp") {
+              return {
+                ok: false,
+                code: "win32-abi-seam-callee-clobber",
+                chunk: ch.name,
+                offset: it.off,
+                message: `Chunk '${ch.name}' modifies frame pointer 'rbp' outside prolog/epilog`,
+              };
             }
           }
         }
-        if (ins.opName === "ret") {
-          hasReturnOrTrap = true;
-          const prevPop = i >= 1 ? items[i - 1] : undefined;
-          const prevMov = i >= 2 ? items[i - 2] : undefined;
-          const epilogOk =
-            prevPop !== undefined &&
-            prevPop.kind === "leaf" &&
-            prevPop.insn.opName === "pop" &&
-            prevPop.insn.writesRegs.includes("rbp") &&
-            prevMov !== undefined &&
-            prevMov.kind === "leaf" &&
-            prevMov.insn.opName === "mov" &&
-            prevMov.insn.writesRegs.includes("rsp") &&
-            prevMov.insn.readsRegs.includes("rbp");
-          if (!epilogOk) {
+
+        if (ins.opName === "jmp" && ins.branchTarget !== null) {
+          const relDelta = ins.branchTarget - (ins.offset + ins.length);
+          const absTarget = ch.rva + it.off + it.len + relDelta;
+          const tIdx = rvaToIdx.get(absTarget);
+          if (tIdx === undefined) {
             return {
               ok: false,
-              code: "win32-abi-seam-bad-epilog",
+              code: "win32-abi-seam-bad-branch",
               chunk: ch.name,
               offset: it.off,
-              message: `Return in '${ch.name}' at +0x${it.off.toString(16)} is not preceded by 'mov rsp, rbp; pop rbp'`,
+              message: `Jump target 0x${absTarget.toString(16)} not found in '${ch.name}'`,
             };
           }
+          const e = pushEdge(tIdx, FRAME_ACTIVE, it.off);
+          if (e !== null) return e;
+        } else if (ins.branchTarget !== null && ins.opName !== "call") {
+          const relDelta = ins.branchTarget - (ins.offset + ins.length);
+          const absTarget = ch.rva + it.off + it.len + relDelta;
+          const tIdx = rvaToIdx.get(absTarget);
+          if (tIdx === undefined) {
+            return {
+              ok: false,
+              code: "win32-abi-seam-bad-branch",
+              chunk: ch.name,
+              offset: it.off,
+              message: `Branch target 0x${absTarget.toString(16)} not found in '${ch.name}'`,
+            };
+          }
+          const e1 = pushEdge(tIdx, FRAME_ACTIVE, it.off);
+          if (e1 !== null) return e1;
+          const e2 = pushEdge(idx + 1, FRAME_ACTIVE, it.off);
+          if (e2 !== null) return e2;
+        } else {
+          const e = pushEdge(idx + 1, FRAME_ACTIVE, it.off);
+          if (e !== null) return e;
         }
       }
+
       if (!hasReturnOrTrap) {
         return {
           ok: false,
           code: "win32-abi-seam-no-exit",
           chunk: ch.name,
           offset: 0,
-          message: `Chunk '${ch.name}' has no ret or ud2 terminator`,
+          message: `Chunk '${ch.name}' has no reachable ret or ud2 terminator`,
         };
       }
     } else {

@@ -141,7 +141,7 @@ ff 15 90 af 01 00              ; 107a: call [rip + 0x1af90]            -> IAT[2]
 49 c7 45 40 00 40 00 00        ; 10c9: mov qword [r13 + 0x40], 0x4000  ; rodata_len
 49 8d 84 24 f0 3f 00 00        ; 10d1: lea rax, [r12 + 0x3ff0]         ; host_table_ptr
 49 89 45 50                    ; 10d9: mov [r13 + 0x50], rax
-e8 9e 00 00 00                 ; 10dd: call +0x9e                      -> 0x1180 (parse_cmdline_utf8)
+e8 1e 05 00 00                 ; 10dd: call +0x51e                     -> 0x1600 (parse_cmdline_utf8)
 4c 89 e9                       ; 10e2: mov rcx, r13                    ; lpAddress = 0x20000
 ba 00 40 00 00                 ; 10e5: mov edx, 0x4000                 ; dwSize = 16 KiB
 41 b8 02 00 00 00              ; 10ea: mov r8d, 2                      ; PAGE_READONLY
@@ -162,101 +162,129 @@ ff 15 df ae 01 00              ; 111b: call [rip + 0x1aedf]            -> IAT[0]
 `,
   },
 
-  // === 2. parse_cmdline_utf8 at 0x1180 ===
-  // Converts GetCommandLineW() into UTF-8 at [r13 + 0x880], tokenizes into argv[0..254] at [r13 + 0x80],
-  // stores argc at [r13 + 8]. Expects r13 = 0x20000 (HostContext).
+  // === 2. parse_cmdline_utf8 at 0x1600 ===
+  // Converts GetCommandLineW() into UTF-8 at [r13 + 0x880], tokenizes into argv[0..254] at [r13 + 0x80]
+  // using exact Win32 CRT backslash-run + quote rules (matching CommandLineToArgvW / append_quoted_arg),
+  // and stores argc at [r13 + 8]. Expects r13 = 0x20000 (HostContext).
   {
     name: "parse_cmdline_utf8",
-    rva: 0x1180,
+    rva: 0x1600,
     slotIndex: -1,
     unwind: "frame-rbp",
     hex: `
-55                             ; 1180: push rbp
-48 89 e5                       ; 1181: mov rbp, rsp
-48 83 e4 f0                    ; 1184: and rsp, -16
-48 83 ec 40                    ; 1188: sub rsp, 0x40
-ff 15 b6 ae 01 00              ; 118c: call [rip + 0x1aeb6]            -> IAT[9] GetCommandLineW (0x1C048)
-48 85 c0                       ; 1192: test rax, rax
-74 7c                          ; 1195: jz +0x7c                        -> 0x1213 (.zero_argc)
-b9 e9 fd 00 00                 ; 1197: mov ecx, 65001                  ; CP_UTF8
-31 d2                          ; 119c: xor edx, edx                    ; dwFlags = 0
-49 89 c0                       ; 119e: mov r8, rax                     ; lpWideCharStr
-41 b9 ff ff ff ff              ; 11a1: mov r9d, -1                     ; cchWideChar = -1
-49 8d 85 80 08 00 00           ; 11a7: lea rax, [r13 + 0x880]          ; dst UTF-8 pool
-48 89 44 24 20                 ; 11ae: mov [rsp + 0x20], rax           ; lpMultiByteStr
-48 c7 44 24 28 00 37 00 00     ; 11b3: mov qword [rsp + 0x28], 0x3700  ; cbMultiByte
-31 c0                          ; 11bc: xor eax, eax
-48 89 44 24 30                 ; 11be: mov [rsp + 0x30], rax           ; lpDefaultChar = NULL
-48 89 44 24 38                 ; 11c3: mov [rsp + 0x38], rax           ; lpUsedDefaultChar = NULL
-ff 15 82 ae 01 00              ; 11c8: call [rip + 0x1ae82]            -> IAT[10] WideCharToMultiByte (0x1C050)
-85 c0                          ; 11ce: test eax, eax
-7e 41                          ; 11d0: jle +0x41                       -> 0x1213 (.zero_argc)
-4d 8d 85 80 08 00 00           ; 11d2: lea r8, [r13 + 0x880]           ; src
-4d 89 c1                       ; 11d9: mov r9, r8                      ; dst
-45 31 d2                       ; 11dc: xor r10d, r10d                  ; argc = 0
-4d 8d 9d 80 00 00 00           ; 11df: lea r11, [r13 + 0x80]           ; &argv[0]
-; .skip_ws (0x11e6):
-41 0f b6 00                    ; 11e6: movzx eax, byte [r8]
-3c 20                          ; 11ea: cmp al, 0x20 (' ')
-74 04                          ; 11ec: je +4                           -> 0x11f2
-3c 09                          ; 11ee: cmp al, 0x09 ('\\t')
-75 05                          ; 11f0: jne +5                          -> 0x11f7
-49 ff c0                       ; 11f2: inc r8
-eb ef                          ; 11f5: jmp -17                         -> 0x11e6 (.skip_ws)
-; .check_end (0x11f7):
-84 c0                          ; 11f7: test al, al
-74 1c                          ; 11f9: jz +28                          -> 0x1217 (.store_argc)
-41 81 fa ff 00 00 00           ; 11fb: cmp r10d, 255
-73 13                          ; 1202: jae +19                         -> 0x1217 (.store_argc)
-4f 89 0c d3                    ; 1204: mov [r11 + r10*8], r9           ; argv[argc] = dst
-49 ff c2                       ; 1208: inc r10
-31 d2                          ; 120b: xor edx, edx                    ; in_quote = 0
-eb 12                          ; 120d: jmp +18                         -> 0x1221 (.char_loop)
-90 90 90 90                    ; 120f: nop pad
-; .zero_argc (0x1213):
-45 31 d2                       ; 1213: xor r10d, r10d
-90                             ; 1216: nop
-; .store_argc (0x1217):
-4d 89 55 08                    ; 1217: mov [r13 + 8], r10              ; ctx.argc = argc
-48 89 ec                       ; 121b: mov rsp, rbp
-5d                             ; 121e: pop rbp
-c3                             ; 121f: ret
-90                             ; 1220: nop
-; .char_loop (0x1221):
-41 0f b6 00                    ; 1221: movzx eax, byte [r8]
-84 c0                          ; 1225: test al, al
-74 38                          ; 1227: jz +56                          -> 0x1261 (.end_arg)
-85 d2                          ; 1229: test edx, edx
-75 0a                          ; 122b: jnz +10                         -> 0x1237 (.check_quote)
-3c 20                          ; 122d: cmp al, 0x20 (' ')
-74 2d                          ; 122f: je +45                          -> 0x125e (.end_arg_adv)
-3c 09                          ; 1231: cmp al, 0x09 ('\\t')
-74 29                          ; 1233: je +41                          -> 0x125e (.end_arg_adv)
-90 90                          ; 1235: nop pad
-; .check_quote (0x1237):
-3c 22                          ; 1237: cmp al, 0x22 ('"')
-75 08                          ; 1239: jne +8                          -> 0x1243 (.check_bs)
-83 f2 01                       ; 123b: xor edx, 1
-49 ff c0                       ; 123e: inc r8
-eb de                          ; 1241: jmp -34                         -> 0x1221 (.char_loop)
-; .check_bs (0x1243):
-3c 5c                          ; 1243: cmp al, 0x5c ('\\\\')
-75 0c                          ; 1245: jne +12                         -> 0x1253 (.emit_char)
-41 80 78 01 22                 ; 1247: cmp byte [r8 + 1], 0x22 ('"')
-75 05                          ; 124c: jne +5                          -> 0x1253 (.emit_char)
-49 ff c0                       ; 124e: inc r8
-b0 22                          ; 1251: mov al, 0x22 ('"')
-; .emit_char (0x1253):
-41 88 01                       ; 1253: mov [r9], al
-49 ff c1                       ; 1256: inc r9
-49 ff c0                       ; 1259: inc r8
-eb c3                          ; 125c: jmp -61                         -> 0x1221 (.char_loop)
-; .end_arg_adv (0x125e):
-49 ff c0                       ; 125e: inc r8
-; .end_arg (0x1261):
-41 c6 01 00                    ; 1261: mov byte [r9], 0
-49 ff c1                       ; 1265: inc r9
-e9 79 ff ff ff                 ; 1268: jmp -135                        -> 0x11e6 (.skip_ws)
+55                             ; 1600: push rbp
+48 89 e5                       ; 1601: mov rbp, rsp
+48 83 e4 f0                    ; 1604: and rsp, -16
+48 83 ec 40                    ; 1608: sub rsp, 0x40
+ff 15 36 aa 01 00              ; 160c: call [rip + 0x1aa36]            -> IAT[9] GetCommandLineW (0x1C048)
+48 85 c0                       ; 1612: test rax, rax
+74 7c                          ; 1615: jz +0x7c                        -> 0x1693 (.zero_argc)
+b9 e9 fd 00 00                 ; 1617: mov ecx, 65001                  ; CP_UTF8
+31 d2                          ; 161c: xor edx, edx                    ; dwFlags = 0
+49 89 c0                       ; 161e: mov r8, rax                     ; lpWideCharStr
+41 b9 ff ff ff ff              ; 1621: mov r9d, -1                     ; cchWideChar = -1
+49 8d 85 80 08 00 00           ; 1627: lea rax, [r13 + 0x880]          ; dst UTF-8 pool
+48 89 44 24 20                 ; 162e: mov [rsp + 0x20], rax           ; lpMultiByteStr
+48 c7 44 24 28 00 37 00 00     ; 1633: mov qword [rsp + 0x28], 0x3700  ; cbMultiByte
+31 c0                          ; 163c: xor eax, eax
+48 89 44 24 30                 ; 163e: mov [rsp + 0x30], rax           ; lpDefaultChar = NULL
+48 89 44 24 38                 ; 1643: mov [rsp + 0x38], rax           ; lpUsedDefaultChar = NULL
+ff 15 02 aa 01 00              ; 1648: call [rip + 0x1aa02]            -> IAT[10] WideCharToMultiByte (0x1C050)
+85 c0                          ; 164e: test eax, eax
+7e 41                          ; 1650: jle +0x41                       -> 0x1693 (.zero_argc)
+4d 8d 85 80 08 00 00           ; 1652: lea r8, [r13 + 0x880]           ; src
+4d 89 c1                       ; 1659: mov r9, r8                      ; dst
+45 31 d2                       ; 165c: xor r10d, r10d                  ; argc = 0
+4d 8d 9d 80 00 00 00           ; 165f: lea r11, [r13 + 0x80]           ; &argv[0]
+; .skip_ws (0x1666):
+41 0f b6 00                    ; 1666: movzx eax, byte [r8]
+3c 20                          ; 166a: cmp al, 0x20 (' ')
+74 04                          ; 166c: je +4                           -> 0x1672
+3c 09                          ; 166e: cmp al, 0x09 ('\\t')
+75 05                          ; 1670: jne +5                          -> 0x1677
+49 ff c0                       ; 1672: inc r8
+eb ef                          ; 1675: jmp -17                         -> 0x1666 (.skip_ws)
+; .check_end (0x1677):
+84 c0                          ; 1677: test al, al
+74 1c                          ; 1679: jz +28                          -> 0x1697 (.store_argc)
+41 81 fa ff 00 00 00           ; 167b: cmp r10d, 255
+73 13                          ; 1682: jae +19                         -> 0x1697 (.store_argc)
+4f 89 0c d3                    ; 1684: mov [r11 + r10*8], r9           ; argv[argc] = dst
+49 ff c2                       ; 1688: inc r10
+31 d2                          ; 168b: xor edx, edx                    ; in_quote = 0
+eb 12                          ; 168d: jmp +18                         -> 0x16a1 (.char_loop)
+90 90 90 90                    ; 168f: nop pad
+; .zero_argc (0x1693):
+45 31 d2                       ; 1693: xor r10d, r10d
+90                             ; 1696: nop
+; .store_argc (0x1697):
+4d 89 55 08                    ; 1697: mov [r13 + 8], r10              ; ctx.argc = argc
+48 89 ec                       ; 169b: mov rsp, rbp
+5d                             ; 169e: pop rbp
+c3                             ; 169f: ret
+90                             ; 16a0: nop
+; .char_loop (0x16a1):
+41 0f b6 00                    ; 16a1: movzx eax, byte [r8]
+84 c0                          ; 16a5: test al, al
+74 66                          ; 16a7: jz +102                         -> 0x170f (.end_arg)
+85 d2                          ; 16a9: test edx, edx
+75 08                          ; 16ab: jnz +8                          -> 0x16b5 (.check_quote)
+3c 20                          ; 16ad: cmp al, 0x20 (' ')
+74 5b                          ; 16af: je +91                          -> 0x170c (.end_arg_adv)
+3c 09                          ; 16b1: cmp al, 0x09 ('\\t')
+74 57                          ; 16b3: je +87                          -> 0x170c (.end_arg_adv)
+; .check_quote (0x16b5):
+3c 22                          ; 16b5: cmp al, 0x22 ('"')
+75 08                          ; 16b7: jne +8                          -> 0x16c1 (.check_bs)
+; .toggle_quote (0x16b9):
+83 f2 01                       ; 16b9: xor edx, 1
+49 ff c0                       ; 16bc: inc r8
+eb e0                          ; 16bf: jmp -32                         -> 0x16a1 (.char_loop)
+; .check_bs (0x16c1): exact Win32 CRT backslash-run rule
+3c 5c                          ; 16c1: cmp al, 0x5c ('\\\\')
+75 3c                          ; 16c3: jne +60                         -> 0x1701 (.emit_char)
+31 c9                          ; 16c5: xor ecx, ecx                    ; bs_count = 0
+; .count_bs (0x16c7):
+41 80 38 5c                    ; 16c7: cmp byte [r8], 0x5c ('\\\\')
+75 07                          ; 16cb: jne +7                          -> 0x16d4 (.after_bs)
+ff c1                          ; 16cd: inc ecx
+49 ff c0                       ; 16cf: inc r8
+eb f3                          ; 16d2: jmp -13                         -> 0x16c7 (.count_bs)
+; .after_bs (0x16d4):
+41 80 38 22                    ; 16d4: cmp byte [r8], 0x22 ('"')
+74 0e                          ; 16d8: je +14                          -> 0x16e8 (.bs_before_quote)
+; .emit_all_bs (0x16da):
+41 c6 01 5c                    ; 16da: mov byte [r9], 0x5c ('\\\\')
+49 ff c1                       ; 16de: inc r9
+ff c9                          ; 16e1: dec ecx
+75 f5                          ; 16e3: jnz -11                         -> 0x16da (.emit_all_bs)
+eb ba                          ; 16e5: jmp -70                         -> 0x16a1 (.char_loop)
+90                             ; 16e7: nop
+; .bs_before_quote (0x16e8):
+89 c8                          ; 16e8: mov eax, ecx                    ; save bs_count
+d1 e9                          ; 16ea: shr ecx, 1                      ; emit bs_count / 2 backslashes
+85 c9                          ; 16ec: test ecx, ecx
+74 0b                          ; 16ee: jz +11                          -> 0x16fb (.bs_quote_parity)
+; .emit_half_bs (0x16f0):
+41 c6 01 5c                    ; 16f0: mov byte [r9], 0x5c ('\\\\')
+49 ff c1                       ; 16f4: inc r9
+ff c9                          ; 16f7: dec ecx
+75 f5                          ; 16f9: jnz -11                         -> 0x16f0 (.emit_half_bs)
+; .bs_quote_parity (0x16fb):
+a8 01                          ; 16fb: test al, 1                      ; odd bs -> literal '"', even -> toggle quote
+74 ba                          ; 16fd: jz -70                          -> 0x16b9 (.toggle_quote)
+b0 22                          ; 16ff: mov al, 0x22 ('"')
+; .emit_char (0x1701):
+41 88 01                       ; 1701: mov [r9], al
+49 ff c1                       ; 1704: inc r9
+49 ff c0                       ; 1707: inc r8
+eb 95                          ; 170a: jmp -107                        -> 0x16a1 (.char_loop)
+; .end_arg_adv (0x170c):
+49 ff c0                       ; 170c: inc r8
+; .end_arg (0x170f):
+41 c6 01 00                    ; 170f: mov byte [r9], 0
+49 ff c1                       ; 1713: inc r9
+e9 4b ff ff ff                 ; 1716: jmp -181                        -> 0x1666 (.skip_ws)
 `,
   },
 

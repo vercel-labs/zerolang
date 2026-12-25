@@ -162,6 +162,62 @@ test("verifyWin32X64AbiSeam fails closed on adversarial shim violations", () => 
   const r7 = verifyWin32X64AbiSeam(tooBig);
   assert.equal(r7.ok, false);
   if (!r7.ok) assert.equal(r7.code, "win32-abi-seam-thunk-size");
+
+  // 8a. Branch jumping straight to `pop rbp` (skipping `mov rsp, rbp`) must fail CFG frame check!
+  //     prolog (12 B: 0x00..0x0b) | 0x0c: 74 03 (je +3 -> 0x11 `pop rbp`) | 0x0e: 48 89 ec | 0x11: 5d | 0x12: c3
+  const skipMovRsp: Win32X64ShimChunk[] = [
+    {
+      name: "skip_mov_rsp",
+      rva: 0x1420,
+      slotIndex: 0,
+      unwind: "frame-rbp-ehandler",
+      hex: "55 48 89 e5 48 83 e4 f0 48 83 ec 20  74 03  48 89 ec  5d  c3",
+    },
+  ];
+  const r8a = verifyWin32X64AbiSeam(skipMovRsp);
+  assert.equal(r8a.ok, false);
+  if (!r8a.ok) assert.equal(r8a.code, "win32-abi-seam-bad-epilog");
+
+  // 8b. Branch jumping straight to `ret` (skipping both `mov rsp, rbp` and `pop rbp`) must fail CFG frame check!
+  //     prolog (12 B: 0x00..0x0b) | 0x0c: 74 04 (je +4 -> 0x12 `ret`) | 0x0e: 48 89 ec | 0x11: 5d | 0x12: c3
+  const skipEpilog: Win32X64ShimChunk[] = [
+    {
+      name: "skip_epilog",
+      rva: 0x1420,
+      slotIndex: 0,
+      unwind: "frame-rbp-ehandler",
+      hex: "55 48 89 e5 48 83 e4 f0 48 83 ec 20  74 04  48 89 ec  5d  c3",
+    },
+  ];
+  const r8b = verifyWin32X64AbiSeam(skipEpilog);
+  assert.equal(r8b.ok, false);
+  if (!r8b.ok) assert.equal(r8b.code, "win32-abi-seam-bad-epilog");
+
+  // 9a. Indirect jump `jmp rax` (`ff e0`) must fail closed!
+  const indJmp: Win32X64ShimChunk[] = [
+    {
+      name: "ind_jmp",
+      rva: 0x1420,
+      slotIndex: 0,
+      unwind: "frame-rbp-ehandler",
+      hex: "55 48 89 e5 48 83 e4 f0 48 83 ec 20  ff e0",
+    },
+  ];
+  const r9a = verifyWin32X64AbiSeam(indJmp);
+  assert.equal(r9a.ok, false);
+
+  // 9b. Indirect call `call rax` (`ff d0`) must fail closed!
+  const indCall: Win32X64ShimChunk[] = [
+    {
+      name: "ind_call",
+      rva: 0x1420,
+      slotIndex: 0,
+      unwind: "frame-rbp-ehandler",
+      hex: "55 48 89 e5 48 83 e4 f0 48 83 ec 20  ff d0  48 89 ec 5d c3",
+    },
+  ];
+  const r9b = verifyWin32X64AbiSeam(indCall);
+  assert.equal(r9b.ok, false);
 });
 
 test("packWin32X64PortablePe refuses unsafe stores and unrepresentable frames, emits valid PE32+ (.reloc/.pdata/Commit==Reserve), and catches any 1-byte tamper", () => {
@@ -310,18 +366,18 @@ test(
       ? resolve("dist", "guest-exec-win32.exe")
       : ensureWin32GuestExecHelper();
 
-    // 1. Identical OS-free `echo` core with UTF-8 + quoted spaces under Job + ACG + Debug
+    // 1. Identical OS-free `echo` core with UTF-8, quoted spaces, and Win32 CRT backslash-quote edge cases
     const echoRes = runWin32PortableNative({
       coreBytes: parsePilotBytes(PORTABLE_ECHO_X64),
       allowedHostSlots: PORTABLE_ECHO_X64.allowedHostSlots,
-      args: ["hello", "win 2025", "café", "東京"],
+      args: ["hello", "win 2025", "café", "東京", "C:\\foo bar\\", 'a"b', 'a\\"b', 'a\\\\"b'],
       debugEvents: true,
       helperPath: helper,
     });
     assert.equal(echoRes.ok, true, echoRes.error);
     assert.equal(echoRes.outcome, "exited");
     assert.equal(echoRes.exit, 0);
-    assert.equal(echoRes.stdout, "hello win 2025 café 東京\n");
+    assert.equal(echoRes.stdout, 'hello win 2025 café 東京 C:\\foo bar\\ a"b a\\"b a\\\\"b\n');
     assert.equal(echoRes.relocated, true);
     assert.equal(echoRes.sawStartupBreakpoint, true);
     assert.equal(echoRes.acgApplied, true);
@@ -340,17 +396,19 @@ test(
     assert.equal(catRes.exit, 0);
     assert.equal(catRes.stdout, "zero-win32-café-東京\nsecond line\n");
 
-    // 3. Identical OS-free `wc` core (framed `sub rsp, 40` core)
+    // 3. Identical OS-free `wc` core with 10,000 B stdin and tiny maxOutputBytes=64 (stdin must NOT be truncated by maxOutputBytes!)
+    const bigStdin = "a".repeat(9999) + "\n";
     const wcRes = runWin32PortableNative({
       coreBytes: parsePilotBytes(PORTABLE_WC_X64),
       allowedHostSlots: PORTABLE_WC_X64.allowedHostSlots,
-      stdin: "one two\nthree\n",
+      stdin: bigStdin,
+      maxOutputBytes: 64,
       helperPath: helper,
     });
     assert.equal(wcRes.ok, true, wcRes.error);
     assert.equal(wcRes.outcome, "exited");
     assert.equal(wcRes.exit, 0);
-    assert.equal(wcRes.stdout, "2 3 14\n");
+    assert.equal(wcRes.stdout, "1 1 10000\n");
 
     // 4. Framed core returning via `ret` to `_start` -> `ExitProcess(0)`
     const framedRes = runWin32PortableNative({

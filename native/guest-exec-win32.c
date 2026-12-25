@@ -54,10 +54,9 @@ typedef struct {
 } PipeReader;
 
 typedef struct {
-  HANDLE pipe;
-  uint8_t *data;
-  size_t len;
-} PipeWriter;
+  HANDLE src;
+  HANDLE dst;
+} PipeStream;
 
 typedef struct {
   uint32_t rva;
@@ -90,16 +89,28 @@ static DWORD WINAPI pipe_reader_thread(LPVOID param) {
   return 0;
 }
 
-static DWORD WINAPI pipe_writer_thread(LPVOID param) {
-  PipeWriter *pw = (PipeWriter *)param;
-  size_t off = 0;
-  while (off < pw->len) {
-    DWORD chunk = (DWORD)((pw->len - off) > 65536 ? 65536 : (pw->len - off));
-    DWORD wrote = 0;
-    if (!WriteFile(pw->pipe, pw->data + off, chunk, &wrote, NULL) || wrote == 0) break;
-    off += (size_t)wrote;
+static DWORD WINAPI pipe_stream_thread(LPVOID param) {
+  PipeStream *ps = (PipeStream *)param;
+  if (ps->src != NULL && ps->src != INVALID_HANDLE_VALUE) {
+    DWORD ftype = GetFileType(ps->src);
+    if (ftype == FILE_TYPE_PIPE || ftype == FILE_TYPE_DISK) {
+      uint8_t tmp[65536];
+      for (;;) {
+        DWORD got = 0;
+        if (!ReadFile(ps->src, tmp, (DWORD)sizeof(tmp), &got, NULL) || got == 0) break;
+        DWORD off = 0;
+        while (off < got) {
+          DWORD wrote = 0;
+          if (!WriteFile(ps->dst, tmp + off, got - off, &wrote, NULL) || wrote == 0) {
+            CloseHandle(ps->dst);
+            return 0;
+          }
+          off += wrote;
+        }
+      }
+    }
   }
-  CloseHandle(pw->pipe);
+  CloseHandle(ps->dst);
   return 0;
 }
 
@@ -171,36 +182,6 @@ static void print_json_cstr(const char *s) {
     return;
   }
   print_json_string((const uint8_t *)s, strlen(s));
-}
-
-static uint8_t *read_all_stdin(size_t max_bytes, size_t *out_len) {
-  *out_len = 0;
-  HANDLE hIn = GetStdHandle(STD_INPUT_HANDLE);
-  if (hIn == NULL || hIn == INVALID_HANDLE_VALUE) return NULL;
-  DWORD file_type = GetFileType(hIn);
-  if (file_type == FILE_TYPE_CHAR || file_type == FILE_TYPE_UNKNOWN) return NULL;
-
-  size_t cap = 4096;
-  uint8_t *buf = (uint8_t *)malloc(cap);
-  if (!buf) return NULL;
-  size_t len = 0;
-  for (;;) {
-    if (len >= max_bytes) break;
-    if (len + 4096 > cap) {
-      size_t ncap = cap * 2;
-      if (ncap > max_bytes) ncap = max_bytes;
-      uint8_t *nbuf = (uint8_t *)realloc(buf, ncap);
-      if (!nbuf) break;
-      buf = nbuf;
-      cap = ncap;
-    }
-    DWORD want = (DWORD)((cap - len) > 4096 ? 4096 : (cap - len));
-    DWORD got = 0;
-    if (!ReadFile(hIn, buf + len, want, &got, NULL) || got == 0) break;
-    len += (size_t)got;
-  }
-  *out_len = len;
-  return buf;
 }
 
 static bool is_fatal_exception(DWORD code) {
@@ -574,10 +555,6 @@ int main(int argc, char **argv) {
     append_quoted_arg(&cmd_line, &cmd_len, &cmd_cap, wargv[i]);
   }
 
-  /* Read bounded stdin from parent before spawning child. */
-  size_t stdin_len = 0;
-  uint8_t *stdin_data = read_all_stdin(max_output, &stdin_len);
-
   SECURITY_ATTRIBUTES sa;
   memset(&sa, 0, sizeof(sa));
   sa.nLength = sizeof(sa);
@@ -592,16 +569,26 @@ int main(int argc, char **argv) {
     fputs("{\"ok\":false,\"outcome\":\"exec_error\",\"error\":\"CreatePipe failed\"}\n", stdout);
     free(exe_path);
     free(cmd_line);
-    free(stdin_data);
     return 1;
   }
   SetHandleInformation(hInWrite, HANDLE_FLAG_INHERIT, 0);
   SetHandleInformation(hOutRead, HANDLE_FLAG_INHERIT, 0);
   SetHandleInformation(hErrRead, HANDLE_FLAG_INHERIT, 0);
 
-  /* Create non-admin Job Object with strict resource + process-spawn limits. */
+  /* Create and configure non-admin Job Object (fail closed if any control cannot be applied). */
   HANDLE hJob = CreateJobObjectW(NULL, NULL);
-  if (hJob != NULL) {
+  if (hJob == NULL) {
+    DWORD je = GetLastError();
+    CloseHandle(hInRead); CloseHandle(hInWrite);
+    CloseHandle(hOutRead); CloseHandle(hOutWrite);
+    CloseHandle(hErrRead); CloseHandle(hErrWrite);
+    printf("{\"ok\":false,\"outcome\":\"exec_error\",\"error\":\"CreateJobObjectW failed\",\"win32_error\":%lu}\n",
+           (unsigned long)je);
+    free(exe_path);
+    free(cmd_line);
+    return 1;
+  }
+  {
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jeli;
     memset(&jeli, 0, sizeof(jeli));
     jeli.BasicLimitInformation.LimitFlags =
@@ -612,16 +599,26 @@ int main(int argc, char **argv) {
     jeli.BasicLimitInformation.ActiveProcessLimit = 1;
     jeli.BasicLimitInformation.PerJobUserTimeLimit.QuadPart = (LONGLONG)timeout_ms * 10000LL;
     jeli.ProcessMemoryLimit = memory_mb * 1024ULL * 1024ULL;
-    SetInformationJobObject(hJob, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli));
-
     JOBOBJECT_BASIC_UI_RESTRICTIONS jui;
     memset(&jui, 0, sizeof(jui));
     jui.UIRestrictionsClass = 0x000000FF;
-    SetInformationJobObject(hJob, JobObjectBasicUIRestrictions, &jui, sizeof(jui));
+    if (!SetInformationJobObject(hJob, JobObjectExtendedLimitInformation, &jeli, sizeof(jeli)) ||
+        !SetInformationJobObject(hJob, JobObjectBasicUIRestrictions, &jui, sizeof(jui))) {
+      DWORD je = GetLastError();
+      CloseHandle(hJob);
+      CloseHandle(hInRead); CloseHandle(hInWrite);
+      CloseHandle(hOutRead); CloseHandle(hOutWrite);
+      CloseHandle(hErrRead); CloseHandle(hErrWrite);
+      printf("{\"ok\":false,\"outcome\":\"exec_error\",\"error\":\"SetInformationJobObject failed\",\"win32_error\":%lu}\n",
+             (unsigned long)je);
+      free(exe_path);
+      free(cmd_line);
+      return 1;
+    }
   }
 
-  /* Prepare StartupInfoEx with ACG + DEP + FORCE_RELOCATE_IMAGES mitigation policy. */
-  DWORD create_flags = CREATE_SUSPENDED | CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT;
+  /* Prepare StartupInfoEx with required ACG + DEP + FORCE_RELOCATE_IMAGES unless caller passed --no-acg. */
+  DWORD create_flags = CREATE_SUSPENDED | CREATE_NO_WINDOW;
   if (debug_events) create_flags |= DEBUG_ONLY_THIS_PROCESS;
 
   PROCESS_INFORMATION pi;
@@ -629,72 +626,75 @@ int main(int argc, char **argv) {
   bool acg_applied = false;
   bool force_reloc_applied = false;
   BOOL created = FALSE;
-
-  uint64_t policies[3];
-  int npol = 0;
-  if (use_acg) {
-    policies[npol++] = PROCESS_CREATION_MITIGATION_POLICY_DEP_ENABLE |
-                       PROCESS_CREATION_MITIGATION_POLICY_DEP_ATL_THUNK_ENABLE |
-                       PROCESS_CREATION_MITIGATION_POLICY_PROHIBIT_DYNAMIC_CODE_ALWAYS_ON |
-                       PROCESS_CREATION_MITIGATION_POLICY_FORCE_RELOCATE_IMAGES_ALWAYS_ON;
-    policies[npol++] = PROCESS_CREATION_MITIGATION_POLICY_DEP_ENABLE |
-                       PROCESS_CREATION_MITIGATION_POLICY_DEP_ATL_THUNK_ENABLE |
-                       PROCESS_CREATION_MITIGATION_POLICY_PROHIBIT_DYNAMIC_CODE_ALWAYS_ON;
-  }
-  policies[npol++] = 0;
-
   DWORD last_err = 0;
-  for (int attempt = 0; attempt < npol && !created; attempt++) {
-    STARTUPINFOEXW siex;
-    memset(&siex, 0, sizeof(siex));
-    siex.StartupInfo.cb = sizeof(siex);
-    siex.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
-    siex.StartupInfo.hStdInput = hInRead;
-    siex.StartupInfo.hStdOutput = hOutWrite;
-    siex.StartupInfo.hStdError = hErrWrite;
 
-    LPPROC_THREAD_ATTRIBUTE_LIST attr_list = NULL;
-    uint64_t mit_val = policies[attempt];
-    if (mit_val != 0) {
-      SIZE_T attr_sz = 0;
-      InitializeProcThreadAttributeList(NULL, 1, 0, &attr_sz);
-      attr_list = (LPPROC_THREAD_ATTRIBUTE_LIST)malloc(attr_sz);
-      if (attr_list && InitializeProcThreadAttributeList(attr_list, 1, 0, &attr_sz)) {
-        if (UpdateProcThreadAttribute(
-                attr_list,
-                0,
-                PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
-                &mit_val,
-                sizeof(mit_val),
-                NULL,
-                NULL)) {
-          siex.lpAttributeList = attr_list;
-        }
+  STARTUPINFOEXW siex;
+  memset(&siex, 0, sizeof(siex));
+  siex.StartupInfo.cb = sizeof(siex);
+  siex.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  siex.StartupInfo.hStdInput = hInRead;
+  siex.StartupInfo.hStdOutput = hOutWrite;
+  siex.StartupInfo.hStdError = hErrWrite;
+
+  LPPROC_THREAD_ATTRIBUTE_LIST attr_list = NULL;
+  uint64_t mit_val = 0;
+  if (use_acg) {
+    mit_val = PROCESS_CREATION_MITIGATION_POLICY_DEP_ENABLE |
+              PROCESS_CREATION_MITIGATION_POLICY_DEP_ATL_THUNK_ENABLE |
+              PROCESS_CREATION_MITIGATION_POLICY_PROHIBIT_DYNAMIC_CODE_ALWAYS_ON |
+              PROCESS_CREATION_MITIGATION_POLICY_FORCE_RELOCATE_IMAGES_ALWAYS_ON;
+    SIZE_T attr_sz = 0;
+    InitializeProcThreadAttributeList(NULL, 1, 0, &attr_sz);
+    attr_list = (LPPROC_THREAD_ATTRIBUTE_LIST)malloc(attr_sz);
+    if (!attr_list ||
+        !InitializeProcThreadAttributeList(attr_list, 1, 0, &attr_sz) ||
+        !UpdateProcThreadAttribute(
+            attr_list,
+            0,
+            PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY,
+            &mit_val,
+            sizeof(mit_val),
+            NULL,
+            NULL)) {
+      DWORD me = GetLastError();
+      if (attr_list) {
+        DeleteProcThreadAttributeList(attr_list);
+        free(attr_list);
       }
+      CloseHandle(hJob);
+      CloseHandle(hInRead); CloseHandle(hInWrite);
+      CloseHandle(hOutRead); CloseHandle(hOutWrite);
+      CloseHandle(hErrRead); CloseHandle(hErrWrite);
+      printf("{\"ok\":false,\"outcome\":\"exec_error\",\"error\":\"ACG/FORCE_RELOCATE mitigation setup failed\",\"win32_error\":%lu}\n",
+             (unsigned long)me);
+      free(exe_path);
+      free(cmd_line);
+      return 1;
     }
+    siex.lpAttributeList = attr_list;
+    create_flags |= EXTENDED_STARTUPINFO_PRESENT;
+  }
 
-    DWORD flags = siex.lpAttributeList ? create_flags : (create_flags & ~EXTENDED_STARTUPINFO_PRESENT);
-    created = CreateProcessW(
-        exe_path,
-        cmd_line,
-        NULL,
-        NULL,
-        TRUE,
-        flags,
-        NULL,
-        NULL,
-        &siex.StartupInfo,
-        &pi);
-    last_err = GetLastError();
+  created = CreateProcessW(
+      exe_path,
+      cmd_line,
+      NULL,
+      NULL,
+      TRUE,
+      create_flags,
+      NULL,
+      NULL,
+      &siex.StartupInfo,
+      &pi);
+  last_err = GetLastError();
 
-    if (attr_list) {
-      DeleteProcThreadAttributeList(attr_list);
-      free(attr_list);
-    }
-    if (created && mit_val != 0) {
-      acg_applied = ((mit_val & PROCESS_CREATION_MITIGATION_POLICY_PROHIBIT_DYNAMIC_CODE_ALWAYS_ON) != 0);
-      force_reloc_applied = ((mit_val & PROCESS_CREATION_MITIGATION_POLICY_FORCE_RELOCATE_IMAGES_ALWAYS_ON) != 0);
-    }
+  if (attr_list) {
+    DeleteProcThreadAttributeList(attr_list);
+    free(attr_list);
+  }
+  if (created && use_acg) {
+    acg_applied = true;
+    force_reloc_applied = true;
   }
 
   CloseHandle(hInRead);
@@ -705,24 +705,39 @@ int main(int argc, char **argv) {
     CloseHandle(hInWrite);
     CloseHandle(hOutRead);
     CloseHandle(hErrRead);
-    if (hJob) CloseHandle(hJob);
-    printf("{\"ok\":false,\"outcome\":\"exec_error\",\"error\":\"CreateProcessW failed\",\"win32_error\":%lu}\n",
+    CloseHandle(hJob);
+    printf("{\"ok\":false,\"outcome\":\"exec_error\",\"error\":\"%s\",\"win32_error\":%lu}\n",
+           use_acg ? "CreateProcessW failed with ACG/FORCE_RELOCATE policy" : "CreateProcessW failed",
            (unsigned long)last_err);
     free(exe_path);
     free(cmd_line);
-    free(stdin_data);
     return 1;
   }
 
-  if (hJob) AssignProcessToJobObject(hJob, pi.hProcess);
+  if (!AssignProcessToJobObject(hJob, pi.hProcess)) {
+    DWORD ae = GetLastError();
+    TerminateProcess(pi.hProcess, 1);
+    WaitForSingleObject(pi.hProcess, 1000);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    CloseHandle(hJob);
+    CloseHandle(hInWrite);
+    CloseHandle(hOutRead);
+    CloseHandle(hErrRead);
+    printf("{\"ok\":false,\"outcome\":\"exec_error\",\"error\":\"AssignProcessToJobObject failed\",\"win32_error\":%lu}\n",
+           (unsigned long)ae);
+    free(exe_path);
+    free(cmd_line);
+    return 1;
+  }
 
   PipeReader out_pr = { hOutRead, (uint8_t *)malloc(max_output > 0 ? max_output : 1), 0, max_output, false };
   PipeReader err_pr = { hErrRead, (uint8_t *)malloc(max_output > 0 ? max_output : 1), 0, max_output, false };
-  PipeWriter in_pw = { hInWrite, stdin_data, stdin_len };
+  PipeStream in_ps = { GetStdHandle(STD_INPUT_HANDLE), hInWrite };
 
   HANDLE t_out = CreateThread(NULL, 0, pipe_reader_thread, &out_pr, 0, NULL);
   HANDLE t_err = CreateThread(NULL, 0, pipe_reader_thread, &err_pr, 0, NULL);
-  HANDLE t_in = CreateThread(NULL, 0, pipe_writer_thread, &in_pw, 0, NULL);
+  HANDLE t_in = CreateThread(NULL, 0, pipe_stream_thread, &in_ps, 0, NULL);
 
   ULONGLONG start_tick = GetTickCount64();
   ResumeThread(pi.hThread);
@@ -905,7 +920,6 @@ int main(int argc, char **argv) {
 
   free(out_pr.data);
   free(err_pr.data);
-  free(stdin_data);
   free(exe_path);
   free(cmd_line);
   return 0;
