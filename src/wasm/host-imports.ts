@@ -434,6 +434,12 @@ export function wrapBoundedBrowserHostCallback(
       if (args.length !== spec.params.length) {
         return { ok: false, trap: "host-trap", detail: `host import ${spec.module}.${spec.name}: arity mismatch` };
       }
+      const authorized: {
+        readonly access: HostSpanAccess;
+        readonly ptr: number;
+        readonly len: number;
+        readonly buf: Uint8Array;
+      }[] = [];
       const views: BoundedHostSpanView[] = [];
       if (spec.memoryEffect !== "none") {
         if (mem0 === null) {
@@ -450,14 +456,16 @@ export function wrapBoundedBrowserHostCallback(
               detail: `host import ${spec.module}.${spec.name}: declared memory span [${String(ptr)}, +${String(len)}) out of bounds (${String(mem0.length)} bytes)`,
             };
           }
-          // Isolated copy: host callback never holds a reference to raw `mem0`.
+          // Isolated copy: host callback never holds a reference to raw `mem0`, and authorized
+          // writeback metadata lives in adapter-private state unreachable from the callback.
           const copy = new Uint8Array(len);
           copy.set(mem0.subarray(ptr, ptr + len), 0);
-          views.push({ access: sp.access, ptr, len, bytes: copy });
+          authorized.push({ access: sp.access, ptr, len, buf: copy });
+          views.push(Object.freeze({ access: sp.access, ptr, len, bytes: copy }));
         }
       }
 
-      const res = callback(args, views);
+      const res = callback(args, Object.freeze(views));
       if (!res.ok) return res;
       if (res.values.length !== results.length) {
         return {
@@ -476,20 +484,20 @@ export function wrapBoundedBrowserHostCallback(
         }
       }
 
-      // Copy back ONLY write-declared spans strictly clamped to their declared length!
+      // Copy back ONLY originally authorized write spans using adapter-private metadata
+      // (never consulting any object or array handed to the callback).
       if (spec.memoryEffect === "write_declared" && mem0 !== null) {
-        for (let si = 0; si < views.length; si++) {
-          const vw = views[si]!;
-          if (vw.access !== "write") continue;
-          if (vw.ptr + vw.len > mem0.length) {
+        for (let si = 0; si < authorized.length; si++) {
+          const auth = authorized[si]!;
+          if (auth.access !== "write") continue;
+          if (auth.buf.length !== auth.len || auth.ptr + auth.len > mem0.length) {
             return {
               ok: false,
               trap: "host-trap",
-              detail: `host import ${spec.module}.${spec.name}: linear memory shrank below declared write span`,
+              detail: `host import ${spec.module}.${spec.name}: write span no longer matches linear memory bounds`,
             };
           }
-          const copyLen = vw.bytes.length < vw.len ? vw.bytes.length : vw.len;
-          mem0.set(vw.bytes.subarray(0, copyLen), vw.ptr);
+          mem0.set(auth.buf, auth.ptr);
         }
       }
 

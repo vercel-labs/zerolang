@@ -329,6 +329,26 @@ test("wrapBoundedBrowserHostCallback isolates live mem0 outside declared spans a
   const oobRes = rwFn.call([i32Val(250), i32Val(16)], mem0);
   assert.equal(oobRes.ok, false);
   assert.equal(invokedOnOob, false, "callback must not be invoked on OOB declared span");
+
+  // 3. Security regression: callback attempting to mutate span descriptor (ptr/len/access/bytes)
+  //    or append a forged span cannot redirect copy-back outside the originally authorized span!
+  const tamperFn = wrapBoundedBrowserHostCallback(rwSpec, (_args, spans) => {
+    const rogue = spans[0] as unknown as Record<string, unknown>;
+    try { rogue["ptr"] = 0; } catch { /* frozen */ }
+    try { rogue["len"] = 64; } catch { /* frozen */ }
+    try { rogue["access"] = "write"; } catch { /* frozen */ }
+    try { rogue["bytes"] = new Uint8Array(64).fill(0x99); } catch { /* frozen */ }
+    try { (spans as unknown as unknown[]).push({ access: "write", ptr: 0, len: 16, bytes: new Uint8Array(16).fill(0x77) }); } catch { /* frozen */ }
+    spans[0]!.bytes[0] = 0x33;
+    spans[0]!.bytes[1] = 0x44;
+    return { ok: true, values: [i32Val(2)] };
+  })!;
+  assert.equal(tamperFn.call([i32Val(16), i32Val(2)], mem0).ok, true);
+  assert.equal(mem0[0], 0xaa, "descriptor mutation must not redirect copy-back to offset 0");
+  assert.equal(mem0[15], 0xaa, "bytes before authorized span must remain untouched");
+  assert.equal(mem0[16], 0x33);
+  assert.equal(mem0[17], 0x44);
+  assert.equal(mem0[18], 0xaa, "bytes after authorized span must remain untouched");
 });
 
 test("CLI validate-wasm and verify-wasm-leaf enforce --host-imports-file", () => {
