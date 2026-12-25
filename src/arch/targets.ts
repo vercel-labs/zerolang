@@ -91,6 +91,16 @@ function buildCliTargetValues(): readonly CliTargetValue[] {
 
 export const CLI_TARGET_VALUES: readonly CliTargetValue[] = buildCliTargetValues();
 
+/**
+ * Concrete `--target` values sealed in catalog bundle contracts (`catalog search` and `catalog show`).
+ * Excludes umbrella architecture aliases (`wasm32`, `wasm64`, `wasm32-threads`, `wasm64-threads`).
+ */
+export type CatalogTargetValue = ArchId | WasmTargetId;
+export const CATALOG_TARGET_VALUES: readonly CatalogTargetValue[] = [
+  ...SUPPORTED_ARCHS,
+  ...WASM_TARGETS,
+];
+
 /** Type guard for `PROOF_TARGETS`. */
 export function isProofTarget(value: string): value is ProofTarget {
   for (let i = 0; i < PROOF_TARGETS.length; i += 1) {

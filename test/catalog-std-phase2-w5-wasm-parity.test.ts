@@ -129,6 +129,18 @@ test("Phase 2 W5: catalog search, catalog show, and MCP zero_catalog_search/show
   assert.equal(show64Rep.target, "wasm64-core");
   assert.deepEqual(show64Rep.params, ["0:buf(i64)", "1:len(i64)"]);
 
+  // Positive: limit=20 (CLI max) succeeds against live CLI; limit=21 is rejected by MCP schema.
+  const lim20 = runCli(toolArgv(searchSpec!, { domain: "wasm", limit: 20 }));
+  assert.equal(lim20.status, 0, lim20.stdout + lim20.stderr);
+  assert.equal((JSON.parse(lim20.stdout) as { ok: boolean }).ok, true);
+  assert.throws(() => toolArgv(searchSpec!, { domain: "wasm", limit: 21 }), /limit must be <= 20/);
+
+  // Negative: umbrella WebAssembly aliases are rejected so catalog filters only pass concrete target IDs.
+  for (const alias of ["wasm32", "wasm64", "wasm32-threads", "wasm64-threads"]) {
+    assert.throws(() => toolArgv(searchSpec!, { q: "json_ws", target: alias }), /target must be one of/);
+    assert.throws(() => toolArgv(showSpec!, { id: "wasm/json_skip_ws", target: alias }), /target must be one of/);
+  }
+
   // Negative: unknown flag `out` rejected by MCP schema (strictly read-only)
   assert.throws(() => toolArgv(showSpec!, { id: "wasm/json_skip_ws", out: "/tmp/nope.hex" }), /unknown argument/);
 });

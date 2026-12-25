@@ -20,6 +20,7 @@
  */
 import {
   ANATOMY_ARCHS,
+  CATALOG_TARGET_VALUES,
   CLI_TARGET_VALUES,
   CT_MODEL_IDS,
   PROOF_TARGETS,
@@ -854,8 +855,8 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
         flag: "target",
         prop: "target",
         kind: "string",
-        enumValues: FULL_TARGET_VALUES,
-        description: "Restrict matches to routines targeting this architecture (supports x86-64, AArch64, wasm32, wasm64)",
+        enumValues: CATALOG_TARGET_VALUES,
+        description: "Restrict matches to routines targeting this concrete catalog target (e.g. linux-x86_64, linux-aarch64, wasm32-core, wasm64-core)",
       },
       {
         flag: "profile",
@@ -874,8 +875,8 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
         prop: "limit",
         kind: "integer",
         minimum: 1,
-        maximum: 50,
-        description: "Maximum matches to return (1..50, default 5)",
+        maximum: 20,
+        description: "Maximum matches to return (1..20, default 5)",
       },
       {
         flag: "catalog-dir",
@@ -904,8 +905,8 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
         flag: "target",
         prop: "target",
         kind: "string",
-        enumValues: FULL_TARGET_VALUES,
-        description: "Optional target architecture disambiguator",
+        enumValues: CATALOG_TARGET_VALUES,
+        description: "Optional concrete target architecture disambiguator (e.g. linux-x86_64, wasm32-core, wasm64-core)",
       },
       {
         flag: "hex",
