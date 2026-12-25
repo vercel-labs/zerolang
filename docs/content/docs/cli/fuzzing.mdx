@@ -57,6 +57,7 @@ bytes, the guest executes the image as written, and the line map only reads the 
 | `--cpu-ms <n>` | <Num>500</Num> | CPU-time limit for one case |
 | `--rss-bytes <n>` | <Num>16777216</Num> | Memory limit for one case |
 | `--stdout-cap <n>` | <Num>65536</Num> | Captured `stdout` before truncation, for one case |
+| `--max-bss-bytes <n>` | <Num>1048576</Num> | Opt-in upper bound on non-executable zero-filled `.bss` `PT_LOAD` size during project ELF verification (`1048576` to `268435456`) |
 | `--max-code <n>` | <Num>16777216</Num> | The largest image the helper reads |
 | `--stack-bytes <n>` | <Num>65536</Num> | The guest stack |
 | `--fuel <n>` | <Num>10000000</Num> | For `--wasm`: interpreter fuel limit per case |

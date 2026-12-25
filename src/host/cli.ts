@@ -87,6 +87,7 @@ import {
   type ByteSourceMap,
 } from "../verify/source-map.ts";
 import { toHex } from "../verify/bytes.ts";
+import { MAX_BSS_BYTES_USAGE, parseMaxBssBytes } from "../verify/elf.ts";
 import { verifyElfAgainstProject, type ElfProjectVerdict } from "../verify/elf-project.ts";
 import { imageOffsetOf, triageRun, type FaultClass, type GuestRegion } from "./fault-class.ts";
 import {
@@ -1241,7 +1242,7 @@ type ElfOutput = {
 const ELF_USAGE: readonly string[] = [
   "  run-elf --elf FILE [--project DIR] [--argv VALUE]... [--stdin FILE | --stdin-hex HEX]",
   "          [--fixture-dir DIR] [--output-dir DIR] [--allow-syscalls LIST|elf-static] [--source FILE]",
-  "          [--max-code N] [--max-input N] [--stack-bytes N]",
+  "          [--max-bss-bytes N] [--max-code N] [--max-input N] [--stack-bytes N]",
   "          [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--stdout-cap N] [--timings] [--json]",
   "          [--break-offset OFF] [--watch-addr ADDR:LEN:RW], up to four slots",
   "  The image is a static ELF64 executable, and every PT_LOAD segment is mapped at the",
@@ -1281,6 +1282,8 @@ export type ElfOptions = {
   watchpoints: Watchpoint[];
   /** Opt-in ELF admission mode (`strict` default, or `static-pie`). */
   elfMode: ElfMode;
+  /** Opt-in upper bound on non-executable zero-filled BSS segment size (`--max-bss-bytes`). */
+  maxBssBytes?: number;
   /** Opt-in virtual address space ceiling decoupled from `--rss-bytes` via cgroup v2. */
   maxVirtualBytes: number;
   /** Opt-in weaker advisory RSS polling fallback when delegated cgroup v2 is unavailable. */
@@ -1391,6 +1394,12 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     } else if (flag === "--source") {
       if (readText(value) === null) return { options: null, error: "source-unreadable", detail: value };
       options.sourcePath = value;
+    } else if (flag === "--max-bss-bytes") {
+      const parsedBss = parseMaxBssBytes(value);
+      if (parsedBss === null) {
+        return { options: null, error: "usage", detail: MAX_BSS_BYTES_USAGE };
+      }
+      options.maxBssBytes = parsedBss;
     } else if (flag === "--max-code") {
       options.maxCode = Number(value);
     } else if (flag === "--max-input") {
@@ -1511,7 +1520,9 @@ function runElfCommand(args: readonly string[]): number {
      * project is named by the caller and never read from beside the image: an image must
      * not supply the ranges that decide whether it passes. */
     const image: number[] = Array.from(options.elf as Uint8Array);
-    const verdict: ElfProjectVerdict = verifyElfAgainstProject(image, projectDir);
+    const verdict: ElfProjectVerdict = verifyElfAgainstProject(image, projectDir, {
+      maxBssBytes: options.maxBssBytes,
+    });
     if (verdict.status === "usage") {
       process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: verdict.message, usage: ELF_USAGE }) + "\n");
       return EXIT_USAGE;
@@ -1537,7 +1548,9 @@ function runElfCommand(args: readonly string[]): number {
   if (scriptCovDir.length > 0 && projectDir !== null) {
     const loadedProj = loadProject(projectDir);
     if (loadedProj.ok && isElfCoverageBackendAvailable(loadedProj.project.file.target)) {
-      const builtMap = buildProjectCoverageMap(loadedProj.project);
+      const builtMap = buildProjectCoverageMap(loadedProj.project, {
+        maxBssBytes: options.maxBssBytes,
+      });
       const executedElfDigest = digestBytes(Array.from(options.elf as Uint8Array));
       if (builtMap.ok && executedElfDigest === builtMap.map.image_sha256) {
         scriptCovAcc = new CoverageAccumulator(builtMap.map);
@@ -1934,6 +1947,7 @@ function projectFuzzCommand(args: readonly string[]): number {
   let exportName: string | null = null;
   let wantCoverage = false;
   let coverageDir: string | null = null;
+  let maxBssBytes: number | undefined = undefined;
 
   for (let i = 1; i < args.length; i++) {
     const flag = args[i] as string;
@@ -2002,6 +2016,13 @@ function projectFuzzCommand(args: readonly string[]): number {
     } else if (flag === "--coverage-dir") {
       coverageDir = value;
       wantCoverage = true;
+    } else if (flag === "--max-bss-bytes") {
+      const parsedBss = parseMaxBssBytes(value);
+      if (parsedBss === null) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: MAX_BSS_BYTES_USAGE, usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      maxBssBytes = parsedBss;
     } else {
       process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: flag, usage: FUZZ_USAGE }) + "\n");
       return EXIT_USAGE;
@@ -2025,6 +2046,7 @@ function projectFuzzCommand(args: readonly string[]): number {
     exportName,
     coverage: wantCoverage,
     coverageDir,
+    maxBssBytes,
   });
   if (result.kind === "refusal") {
     if (result.status === EXIT_USAGE) {
@@ -2071,7 +2093,7 @@ const FUZZ_USAGE: readonly string[] = [
   "       [--iterations N] [--seed N] [--max-input N] [--show N] [--no-shrink]",
   "       [--allow-syscalls LIST|elf-static] [--fixture-dir DIR]",
   "       [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--stdout-cap N]",
-  "       [--max-code N] [--stack-bytes N] [--allow-no-namespaces] [--json]",
+  "       [--max-bss-bytes N] [--max-code N] [--stack-bytes N] [--allow-no-namespaces] [--json]",
   "  The image runs once per case, each time with different bytes on stdin, and the case",
   "  loop is reproducible from --seed. A run that faults is a crash: its faulting",
   "  instruction is mapped to the image offset and then to the line of --source, and the",
@@ -2248,6 +2270,10 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
         return fuzzUsage("--max-input must be a non-negative integer");
       }
       options.maxInput = count;
+    } else if (flag === "--max-bss-bytes") {
+      if (parseMaxBssBytes(value) === null) {
+        return fuzzUsage(MAX_BSS_BYTES_USAGE);
+      }
     } else if (flag === "--max-code") {
       const count: number | null = readCount(value);
       if (count === null) {

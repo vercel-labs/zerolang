@@ -124,6 +124,7 @@ export type ProjectFuzzOptions = {
   exportName?: string | null;
   coverage?: boolean;
   coverageDir?: string | null;
+  maxBssBytes?: number;
 };
 
 function defaultConfig(): ProjectFuzzConfig {
@@ -594,6 +595,7 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
     catalog: catList.list,
     layout: "envelope",
     arch,
+    maxBssBytes: options.maxBssBytes,
     allowedSyscalls: project.file.allowed_syscalls,
   });
   const derivedSyscalls = elfCheck.ok ? deriveAllowedSyscalls(elfCheck.syscalls) : [];
@@ -667,7 +669,9 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
   let covExclusionsDigest: string | null = null;
   let covTruncated = false;
   if (wantCoverage) {
-    const mapRes = buildProjectCoverageMap(project);
+    const mapRes = buildProjectCoverageMap(project, {
+      maxBssBytes: options.maxBssBytes,
+    });
     if (mapRes.ok === false) {
       return { kind: "refusal", code: mapRes.code, detail: mapRes.message, status: 1 };
     }

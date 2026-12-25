@@ -38,6 +38,7 @@ zero profile --wasm add.wasm --invoke add --arg i32:2 --arg i32:40
 ```
 
 - Hardware breakpoints/watchpoints (up to 4): `--break-offset <off>`, `--watch-addr <addr:len:r|w|rw>`.
+- Large zero-filled `.bss` segments (> 1 MiB): pass opt-in `--max-bss-bytes <n>` (`1048576`..`268435456`, matching `verify`/`verify-elf`) to `run-elf`, `test`, or `fuzz`.
 - On `linux-aarch64`, `run-leaf`, `trace-leaf`, `run-elf` (`ET_EXEC` and static PIE `ET_DYN`), and `fuzz` run on the built-in emulator when `guest-exec` is absent.
 - Shared-memory wasm `zero trace` flags: `--workers <n>`, `--thread-plan <path>`, `--schedule round-robin|random`, `--schedule-seed <n>`, `--quantum <n>`, `--ns-per-step <n>`, `--detect-races`, `--abort-on-trap`, `--main-thread-no-wait`.
 

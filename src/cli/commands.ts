@@ -152,7 +152,12 @@ import type { CallDiagnostic } from "../verify/cfg.ts";
 import { leafFlow, type FlowSummary } from "../verify/flow.ts";
 import { parseHexInput, type HexLine, type WordOrder } from "../verify/parse-hex.ts";
 import { packHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
-import { inspectImageEnvelope, type CatalogRange } from "../verify/elf.ts";
+import {
+  inspectImageEnvelope,
+  MAX_BSS_BYTES_USAGE,
+  parseMaxBssBytes,
+  type CatalogRange,
+} from "../verify/elf.ts";
 import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
@@ -2749,6 +2754,18 @@ function testCommand(args: Args): number {
   if (testMode.ok === false) {
     return usageError(testMode.detail);
   }
+  let maxBssBytes: number | undefined = undefined;
+  if (hasFlag(args, "max-bss-bytes")) {
+    const maxBssArg = flagValue(args, "max-bss-bytes");
+    if (maxBssArg === null) {
+      return usageError("--max-bss-bytes needs a value");
+    }
+    const parsedBss = parseMaxBssBytes(maxBssArg);
+    if (parsedBss === null) {
+      return usageError(MAX_BSS_BYTES_USAGE);
+    }
+    maxBssBytes = parsedBss;
+  }
   const wantThreads = hasFlag(args, "threads");
   const wantScripts = hasFlag(args, "scripts");
   const wantCovFlag = hasFlag(args, "coverage") || flagValue(args, "coverage-dir") !== null;
@@ -2908,7 +2925,7 @@ function testCommand(args: Args): number {
     return EXIT_OK;
   }
   if (wantCoverage) {
-    const mapRes = buildProjectCoverageMap(project);
+    const mapRes = buildProjectCoverageMap(project, { maxBssBytes });
     if (mapRes.ok === false) {
       return refuse(mapRes.code, mapRes.message);
     }
