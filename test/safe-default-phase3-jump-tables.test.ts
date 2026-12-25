@@ -1230,3 +1230,133 @@ test("verifyElf rejects narrow/signed jump-table guards when a direct caller pas
   });
   assert.equal(envGoodRes.ok, true, `self-contained zero-extended switch must verify: ${envGoodRes.code}: ${envGoodRes.message}`);
 });
+
+test("verifyElf invalidates frame spill slots across stack-aliasing stores in non-returning jump-table spans", () => {
+  const tableVa = 0x400400;
+  const spanOff = 0x1100;
+  const spanVa = 0x400000 + spanOff;
+
+  // Non-returning x86-64 span that spills bounded 0 into [rsp], overwrites [rsp] through a
+  // stack alias (`lea rdx, [rsp]; mov [rdx], rax` with rax = 0x1_0000_0000), reloads rsi
+  // from [rsp], applies a narrow 32-bit `cmp esi, 4; jae`, and dispatches via 64-bit rsi.
+  const buildAliasSpillSwitch = (codeVa: number, indexedAlias: boolean): { code: number[]; roBytes: number[] } => {
+    const aliasSetup: number[] = indexedAlias
+      ? [
+          0x31, 0xd2,                                             // xor edx, edx
+          0x48, 0xb8, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // movabs rax, 0x1_0000_0000
+          0x48, 0x89, 0x04, 0x14,                                 // mov qword ptr [rsp + rdx], rax
+        ]
+      : [
+          0x48, 0x8d, 0x14, 0x24,                                 // lea rdx, [rsp]
+          0x48, 0xb8, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // movabs rax, 0x1_0000_0000
+          0x48, 0x89, 0x02,                                       // mov qword ptr [rdx], rax
+        ];
+    const prefix: number[] = [
+      0x48, 0x83, 0xec, 0x10,                                     // sub rsp, 16
+      0x48, 0xc7, 0x04, 0x24, 0x00, 0x00, 0x00, 0x00,             // mov qword ptr [rsp], 0
+      ...aliasSetup,
+      0x48, 0x8b, 0x34, 0x24,                                     // mov rsi, qword ptr [rsp]
+      0x83, 0xfe, 0x04,                                           // cmp esi, 4 (32-bit!)
+      0x73, 0x10,                                                 // jae +16 (default)
+    ];
+    const leaEndVa = codeVa + prefix.length + 7;
+    const disp = tableVa - leaEndVa;
+    const dispatch: number[] = [
+      0x48, 0x8d, 0x0d, ...le32(disp),                            // lea rcx, [rip + disp]
+      0x48, 0x63, 0x04, 0xb1,                                     // movsxd rax, dword ptr [rcx + rsi*4]
+      0x48, 0x01, 0xc8,                                           // add rax, rcx
+      0xff, 0xe0,                                                 // jmp rax
+    ];
+    const defaultOff = prefix.length + dispatch.length;
+    const cases: number[] = [
+      0xeb, 0xfe, // default: jmp self (non-returning)
+      0xeb, 0xfe, // case 0
+      0xeb, 0xfe, // case 1
+      0xeb, 0xfe, // case 2
+      0xeb, 0xfe, // case 3
+    ];
+    const code = [...prefix, ...dispatch, ...cases];
+    const roBytes: number[] = [];
+    for (let c = 0; c < 4; c++) {
+      const targetOff = defaultOff + 2 + c * 2;
+      roBytes.push(...le32((codeVa + targetOff) - tableVa));
+    }
+    return { code, roBytes };
+  };
+
+  // 1. Pinned-envelope ELF64 negative (`lea rdx, [rsp]; mov [rdx], rax`): must fail closed with `elf-syscall`.
+  const aliasEnv = buildAliasSpillSwitch(spanVa, false);
+  const envElf = buildStandaloneJumpTableElf({
+    arch: "x86_64",
+    code: ENVELOPE_BYTES,
+    roBytes: aliasEnv.roBytes,
+  });
+  for (let i = 0; i < aliasEnv.code.length; i++) envElf.image[spanOff + i] = aliasEnv.code[i]!;
+  const envRes = verifyElf(envElf.image, {
+    layout: "envelope",
+    ranges: [
+      { range_id: "alias_switch", file_offset: spanOff, capacity: 0x80, used_length: aliasEnv.code.length, allowed_edges: [] },
+    ],
+    profile: FUNC_V2_PROFILE,
+  });
+  assert.equal(envRes.ok, false, "stack-alias spill overwrite must fail closed in envelope ELF");
+  assert.equal(envRes.code, "elf-syscall");
+  assert.match(envRes.message, /alias_switch/);
+
+  // 2. Standalone x86-64 negative (`lea rdx, [rsp]` AND indexed `[rsp + rdx]`): must fail closed with `jump-table-unbounded`.
+  for (const indexed of [false, true]) {
+    const standalone = buildAliasSpillSwitch(0x401000, indexed);
+    const sElf = buildStandaloneJumpTableElf({
+      arch: "x86_64",
+      code: standalone.code,
+      roBytes: standalone.roBytes,
+    });
+    const sRes = verifyElf(sElf.image, {
+      layout: "standalone",
+      ranges: sElf.ranges,
+      profile: FUNC_V2_PROFILE,
+    });
+    assert.equal(sRes.ok, false, `stack-alias spill overwrite (indexed=${String(indexed)}) must fail closed`);
+    assert.equal(sRes.code, "jump-table-unbounded");
+  }
+
+  // 3. Standalone AArch64 negative: `sub sp, sp, #16; str xzr, [sp]; add x2, sp, #0; movz x5, #1, lsl #32; str x5, [x2]; ldr x1, [sp]; cmp w1, #4; b.hs default; ...`
+  const armCodeVa = 0x401000;
+  const adrOff = 0x20;
+  const armAliasCode = arm64Words([
+    0xd10043ff,                              // 00: sub sp, sp, #16
+    0xf90003ff,                              // 04: str xzr, [sp]
+    0x910003e2,                              // 08: mov x2, sp (add x2, sp, #0)
+    0xd2c00025,                              // 0c: movz x5, #1, lsl #32
+    0xf9000045,                              // 10: str x5, [x2] (overwrites [sp] via alias!)
+    0xf94003e1,                              // 14: ldr x1, [sp]
+    0x7100103f,                              // 18: cmp w1, #4 (32-bit!)
+    0x540000a2,                              // 1c: b.hs +20 (0x30: default)
+    arm64AdrWord(3, tableVa - (armCodeVa + adrOff)), // 20: adr x3, tableVa
+    0xb8a17864,                              // 24: ldrsw x4, [x3, x1, lsl #2]
+    0x8b040064,                              // 28: add x4, x3, x4
+    0xd61f0080,                              // 2c: br x4
+    0x14000000,                              // 30: default: b . (non-returning)
+    0x14000000,                              // 34: case 0
+    0x14000000,                              // 38: case 1
+    0x14000000,                              // 3c: case 2
+    0x14000000,                              // 40: case 3
+  ]);
+  const armAliasRo: number[] = [];
+  for (const off of [0x34, 0x38, 0x3c, 0x40]) {
+    armAliasRo.push(...le32((armCodeVa + off) - tableVa));
+  }
+  const armAliasElf = buildStandaloneJumpTableElf({
+    arch: "aarch64",
+    code: armAliasCode,
+    roBytes: armAliasRo,
+  });
+  const armAliasRes = verifyElf(armAliasElf.image, {
+    layout: "standalone",
+    arch: AARCH64_ARCH,
+    ranges: armAliasElf.ranges,
+    profile: LEAF_ARM64_PROFILE,
+  });
+  assert.equal(armAliasRes.ok, false, "AArch64 stack-alias spill overwrite must fail closed");
+  assert.equal(armAliasRes.code, "jump-table-unbounded");
+});

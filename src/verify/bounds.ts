@@ -1284,7 +1284,57 @@ export function certifyJumpTablesSelfContained(
     written: noWritten(arch.gprCount),
   };
 
-  const flow = solveFlow(insns, cfg, profile, null, unconstrainedEntry);
+  // Wrap `applyInsn` so any memory write that could alias the stack (non-frame store,
+  // indexed stack store, RIP-relative store, or string op) invalidates all tracked frame
+  // spill slots. Because ELF jump-table certification runs without `checkMemory` / region
+  // disjointness proofs (and an unverified ELF caller can alias argument registers to `rsp`),
+  // no spill value may survive a potentially aliasing store.
+  const stepJumpTableInsn: StepInsnFn = (
+    state,
+    insn,
+    prof,
+    callTargets,
+    callerContract,
+    walkHints,
+    allowedSyscalls,
+  ) => {
+    const res = applyInsn(
+      state,
+      insn,
+      prof,
+      callTargets,
+      callerContract,
+      walkHints,
+      allowedSyscalls,
+    );
+    if (res.ok === false) return res;
+    let mayAliasSpill = insn.opClass === "string";
+    if (!mayAliasSpill) {
+      for (let m = 0; m < insn.memAccess.length; m++) {
+        const access = insn.memAccess[m]!;
+        if (access.kind === "read") continue;
+        const isDirectStackSlot =
+          !access.ripRelative &&
+          access.base !== null &&
+          access.index === null &&
+          archNormalizeReg(arch, access.base) === prof.stackReg;
+        if (!isDirectStackSlot) {
+          mayAliasSpill = true;
+          break;
+        }
+      }
+    }
+    if (mayAliasSpill && res.state.frame.slots.size > 0) {
+      for (const [depth, slot] of Array.from(res.state.frame.slots.entries())) {
+        if (slot.kind === "spill") {
+          res.state.frame.slots.delete(depth);
+        }
+      }
+    }
+    return res;
+  };
+
+  const flow = solveFlow(insns, cfg, profile, null, unconstrainedEntry, null, null, null, stepJumpTableInsn);
   if (flow.ok === false) {
     return flow.violation;
   }
