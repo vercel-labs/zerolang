@@ -1,0 +1,34 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 08                                              ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                            ; (i32, i32, i32) -> i32
+0012: 03 02                                              ; function section
+0014: 01 00                                              ; 1 func: type 0
+0016: 05 04                                              ; memory section
+0018: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001c: 07 14                                              ; export section
+001e: 02                                                 ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0028: 07 61 64 6c 65 72 33 32 00 00                      ; export "adler32" func 0
+0032: 0a 97 01                                           ; code section
+0035: 01                                                 ; 1 body
+0036: 94 01                                              ; body size
+0038: 01 03 7f                                           ; 3 i32 locals: 3=i, 4=s1, 5=s2
+003b: 20 01 45 04 40 20 02 0f 0b                         ; if len == 0 return seed
+0044: 20 02 41 ff ff 03 71 22 04                         ; s1 = seed & 0xffff
+004d: 41 f1 ff 03 4f 04 40 20 04 41 f1 ff 03 6b 21 04 0b ; if s1 >=u 65521 s1 -= 65521
+005e: 20 02 41 10 76 22 05                               ; s2 = seed >>u 16
+0065: 41 f1 ff 03 4f 04 40 20 05 41 f1 ff 03 6b 21 05 0b ; if s2 >=u 65521 s2 -= 65521
+0076: 02 40                                              ; block $done
+0078: 03 40                                              ; loop $scan
+007a: 20 03 20 01 4f 0d 01                               ; i >=u len break $done
+0081: 20 04 20 00 20 03 6a 2d 00 00 6a 22 04             ; s1 += buf[i]
+008e: 41 f1 ff 03 4f 04 40 20 04 41 f1 ff 03 6b 21 04 0b ; if s1 >=u 65521 s1 -= 65521
+009f: 20 05 20 04 6a 22 05                               ; s2 += s1
+00a6: 41 f1 ff 03 4f 04 40 20 05 41 f1 ff 03 6b 21 05 0b ; if s2 >=u 65521 s2 -= 65521
+00b7: 20 03 41 01 6a 21 03                               ; i += 1
+00be: 0c 00                                              ; br $scan
+00c0: 0b                                                 ; end loop
+00c1: 0b                                                 ; end block
+00c2: 20 05 41 10 74 20 04 72 0f                         ; return (s2 << 16) | s1
+00cb: 0b                                                 ; end

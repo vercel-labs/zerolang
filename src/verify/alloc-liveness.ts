@@ -7,17 +7,22 @@
  *   never infers RW from `prot <= 3` (`PROT_NONE` and `PROT_READ`-only writes fail closed).
  * - Private anonymous mappings only (`addr == 0`, `flags == MAP_PRIVATE | MAP_ANONYMOUS`,
  *   `fd == -1`, `offset == 0`, exact page-aligned positive constant `length`).
- * - Flag-provenance return check: `AllocResult` refines to a live `AllocPtr` only along a
- *   dominating branch whose condition flags come directly from testing/comparing the return
- *   register (`cmp reg, -4095` / `test reg, reg` / `cmp reg, 0` / AArch64 `tbz`/`tbnz`/`cmn`).
- * - Both reads and writes checked against `[0, exactLen)` with exact permissions and
- *   unambiguous base identity.
+ * - 64-bit flag-provenance return check: `AllocResult` refines to a live `AllocPtr` only
+ *   along a dominating branch whose condition flags come directly from a 64-bit test/compare
+ *   on the same untouched return register (unsigned `jae`/`jb` for `cmp -4095`, `js`/`jns` for
+ *   64-bit `test reg, reg`, or AArch64 `tbz`/`tbnz #63` / 64-bit `cmn #4095`).
+ * - Both reads and writes (and both `base` and `index` memory operands) checked against
+ *   `[0, exactLen)` with exact permissions and unambiguous base identity.
+ * - Sound union-join tainting: a tracked allocation pointer or unchecked return can never be
+ *   erased to `Top` by a CFG join or unmodeled arithmetic; tainted pointers fail closed.
+ * - Loop re-allocation isolation: re-executing an `mmap` site invalidates all prior aliases of
+ *   that `siteId` before issuing the new `AllocResult`.
  * - Derived transitive `no_munmap`: never trusts contract annotations; proves `no_munmap`
  *   across the closed direct call graph and invalidates all live allocations across any
  *   callee not statically proved `no_munmap`.
- * - Conservative CFG joins (`liveA ∩ liveB`), stack-spill invalidation on possibly-aliasing
- *   stores, escape refusal, and global refusal of raw unverified memory syscalls, signals,
- *   threads, and indirect control flow.
+ * - Byte-range overlapping stack-spill invalidation, callee-argument escape refusal, and
+ *   global refusal of cross-span jumps, raw authored syscalls, unsafe transition syscalls,
+ *   and indirect control flow.
  *
  * Plain erasable TypeScript for `scriptc --strict`.
  */
@@ -51,6 +56,7 @@ export type AllocLivenessSpan = {
 
 export type AllocLivenessErrorCode =
   | "alloc-decode-failed"
+  | "alloc-no-sites-resolved"
   | "alloc-indirect-control-flow"
   | "alloc-unsafe-syscall"
   | "alloc-addr-nonzero"
@@ -104,6 +110,12 @@ type AbsRegVal =
       readonly ambiguous: boolean;
     };
 
+type SpillEntry = {
+  readonly frameReg: string;
+  readonly disp: number;
+  readonly val: AbsRegVal;
+};
+
 type FlagProducer = {
   readonly kind: "cmp_err" | "test_self";
   readonly reg: string;
@@ -111,7 +123,7 @@ type FlagProducer = {
 
 type BlockState = {
   readonly regs: Map<string, AbsRegVal>;
-  readonly spills: Map<string, AbsRegVal>;
+  readonly spills: Map<string, SpillEntry>;
   readonly live: Set<string>;
   flagProd: FlagProducer | null;
 };
@@ -147,19 +159,227 @@ function isFrameReg(arch: ArchDescriptor, r: string): boolean {
   return r === "rsp" || r === "rbp";
 }
 
-function inferRole(span: AllocLivenessSpan): AllocSpanRole {
-  if (span.role !== undefined) return span.role;
-  if (span.kind !== "catalog") return "none";
-  const id = span.span_id.toLowerCase();
-  if (id.indexOf("munmap") >= 0) return "munmap";
-  if (id.indexOf("mmap") >= 0) return "mmap";
-  return "none";
+/**
+ * Identifies a catalog span's allocation role strictly from its decoded machine-code
+ * syscall numbers (`mmap` = 9 x64 / 222 arm64; `munmap` = 11 x64 / 215 arm64), NEVER from
+ * the untrusted placement `span_id` string. Fails closed on unproved or unsafe syscalls.
+ */
+function inferRoleFromCode(
+  span: AllocLivenessSpan,
+  insns: readonly DecodedInsn[],
+  arch: ArchDescriptor,
+): { ok: true; role: AllocSpanRole } | { ok: false; message: string; offset: number; bytesHex: string } {
+  if (span.kind !== "catalog") {
+    return { ok: true, role: "none" };
+  }
+  const syscallReg = arch.id === "linux-aarch64" ? "x8" : "rax";
+  const mmapNr = arch.id === "linux-aarch64" ? 222 : 9;
+  const munmapNr = arch.id === "linux-aarch64" ? 215 : 11;
+  const unsafeNrs: readonly number[] =
+    arch.id === "linux-aarch64"
+      ? [134, 139, 220, 226, 216, 214, 233] // rt_sigaction, rt_sigreturn, clone, mprotect, mremap, brk, madvise
+      : [13, 15, 56, 10, 25, 12, 28];
+
+  const leaders = new Set<number>();
+  leaders.add(0);
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i]!;
+    if (insn.branchTarget !== null && insn.branchTarget >= 0 && insn.branchTarget < span.bytes.length) {
+      leaders.add(insn.branchTarget);
+    }
+    if ((insn.branchKind === "jmp" || insn.branchKind === "ret" || insn.branchKind === "call" || insn.opClass === "syscall" || insn.terminates) && i + 1 < insns.length) {
+      leaders.add(insns[i + 1]!.offset);
+    }
+  }
+
+  let trackedConst: number | null = null;
+  let sawMmap = false;
+  let sawMunmap = false;
+  let sawOther = false;
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i]!;
+    if (leaders.has(insn.offset)) trackedConst = null;
+    if (insn.opClass === "syscall") {
+      if (trackedConst === null) {
+        return {
+          ok: false,
+          message: "catalog span " + span.span_id + " contains an unproved syscall number",
+          offset: span.file_offset + insn.offset,
+          bytesHex: insn.bytesHex,
+        };
+      }
+      if (unsafeNrs.indexOf(trackedConst) >= 0) {
+        return {
+          ok: false,
+          message: "catalog span " + span.span_id + " issues disallowed memory/signal/thread syscall nr " + String(trackedConst),
+          offset: span.file_offset + insn.offset,
+          bytesHex: insn.bytesHex,
+        };
+      }
+      if (trackedConst === mmapNr) sawMmap = true;
+      else if (trackedConst === munmapNr) sawMunmap = true;
+      else sawOther = true;
+      trackedConst = null;
+      continue;
+    }
+    const dst = insn.dstReg !== null ? normReg(arch, insn.dstReg) : null;
+    if (
+      (insn.opName === "xor" || insn.opName === "sub") &&
+      dst === syscallReg &&
+      insn.srcReg !== null &&
+      normReg(arch, insn.srcReg) === syscallReg &&
+      insn.memAccess.length === 0
+    ) {
+      trackedConst = 0;
+    } else if (
+      (insn.opName === "mov" || insn.opName === "movz") &&
+      dst === syscallReg &&
+      insn.srcReg === null &&
+      insn.memAccess.length === 0 &&
+      (insn.immediate !== null || insn.immediateU32 !== null)
+    ) {
+      trackedConst = insn.immediate !== null ? insn.immediate : (insn.immediateU32 as number);
+    } else if (dst === syscallReg) {
+      trackedConst = null;
+    } else {
+      for (let w = 0; w < insn.writesRegs.length; w++) {
+        if (normReg(arch, insn.writesRegs[w] as string) === syscallReg) {
+          trackedConst = null;
+          break;
+        }
+      }
+    }
+  }
+  if (sawMmap && !sawMunmap && !sawOther) return { ok: true, role: "mmap" };
+  if (sawMunmap && !sawMmap && !sawOther) return { ok: true, role: "munmap" };
+  if (sawMmap || sawMunmap) {
+    return {
+      ok: false,
+      message: "catalog span " + span.span_id + " mixes mmap/munmap with other syscalls",
+      offset: span.file_offset,
+      bytesHex: insns.length > 0 ? insns[0]!.bytesHex : "",
+    };
+  }
+  return { ok: true, role: "none" };
+}
+
+/**
+ * Computes for each span VA the set of registers that may be modified directly or
+ * transitively by that span (including through calls and cross-span jumps). Any register
+ * NOT in `mayWriteByVaddr.get(targetVa)` is statically proved untouched across calls to `targetVa`.
+ */
+function deriveTransitiveWrittenRegs(
+  decodedSpans: readonly DecodedSpanItem[],
+  arch: ArchDescriptor,
+): Map<number, Set<string>> {
+  const byVaddr = new Map<number, DecodedSpanItem>();
+  const written = new Map<number, Set<string>>();
+  const adj = new Map<number, number[]>();
+  const allRegs =
+    arch.id === "linux-aarch64"
+      ? ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30"]
+      : ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
+
+  for (let i = 0; i < decodedSpans.length; i++) {
+    byVaddr.set(decodedSpans[i]!.span.vaddr, decodedSpans[i]!);
+  }
+  for (let i = 0; i < decodedSpans.length; i++) {
+    const item = decodedSpans[i]!;
+    const va = item.span.vaddr;
+    const wset = new Set<string>();
+    const edges: number[] = [];
+    for (let k = 0; k < item.insns.length; k++) {
+      const insn = item.insns[k]!;
+      if (insn.dstReg !== null && insn.opName !== "cmp" && insn.opName !== "test" && insn.opName !== "cmn") {
+        wset.add(normReg(arch, insn.dstReg));
+      }
+      for (let w = 0; w < insn.writesRegs.length; w++) {
+        wset.add(normReg(arch, insn.writesRegs[w] as string));
+      }
+      if (isIndirectTransfer(insn)) {
+        for (let r = 0; r < allRegs.length; r++) wset.add(allRegs[r]!);
+      }
+      if (insn.branchKind === "call" && insn.branchTarget !== null) {
+        const tgt = va + insn.branchTarget;
+        if (!byVaddr.has(tgt)) {
+          for (let r = 0; r < allRegs.length; r++) wset.add(allRegs[r]!);
+        } else if (edges.indexOf(tgt) < 0) {
+          edges.push(tgt);
+        }
+      }
+      if ((insn.branchKind === "jmp" || insn.branchKind === "jcc") && insn.branchTarget !== null) {
+        if (insn.branchTarget < 0 || insn.branchTarget >= item.span.bytes.length) {
+          const tgt = va + insn.branchTarget;
+          if (!byVaddr.has(tgt)) {
+            for (let r = 0; r < allRegs.length; r++) wset.add(allRegs[r]!);
+          } else if (edges.indexOf(tgt) < 0) {
+            edges.push(tgt);
+          }
+        }
+      }
+    }
+    written.set(va, wset);
+    adj.set(va, edges);
+  }
+
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const [va, edges] of adj.entries()) {
+      const wset = written.get(va)!;
+      for (let j = 0; j < edges.length; j++) {
+        const child = written.get(edges[j] as number);
+        if (child === undefined) continue;
+        for (const r of child) {
+          if (!wset.has(r)) {
+            wset.add(r);
+            changed = true;
+          }
+        }
+      }
+    }
+  }
+  return written;
+}
+
+function makeAmbiguousFrom(v: AbsRegVal): AbsRegVal {
+  if (v.kind === "alloc_ptr") {
+    return {
+      kind: "alloc_ptr",
+      siteId: v.siteId,
+      offLo: v.offLo,
+      offHi: v.offHi,
+      exactLen: v.exactLen,
+      perms: { canRead: false, canWrite: false },
+      ambiguous: true,
+    };
+  }
+  if (v.kind === "alloc_result") {
+    return {
+      kind: "alloc_ptr",
+      siteId: v.siteId,
+      offLo: 0,
+      offHi: 0,
+      exactLen: v.exactLen,
+      perms: { canRead: false, canWrite: false },
+      ambiguous: true,
+    };
+  }
+  return {
+    kind: "alloc_ptr",
+    siteId: "<tainted>",
+    offLo: 0,
+    offHi: 0,
+    exactLen: 0,
+    perms: { canRead: false, canWrite: false },
+    ambiguous: true,
+  };
 }
 
 function cloneState(s: BlockState): BlockState {
   const regs = new Map<string, AbsRegVal>();
   for (const [k, v] of s.regs.entries()) regs.set(k, v);
-  const spills = new Map<string, AbsRegVal>();
+  const spills = new Map<string, SpillEntry>();
   for (const [k, v] of s.spills.entries()) spills.set(k, v);
   const live = new Set<string>();
   for (const id of s.live) live.add(id);
@@ -171,8 +391,21 @@ function cloneState(s: BlockState): BlockState {
   };
 }
 
+/**
+ * Sound join for abstract values: NEVER erases an `alloc_ptr` or `alloc_result` to `Top`.
+ * Mixing an allocation pointer with any non-matching value produces an `ambiguous: true`
+ * pointer so any subsequent dereference or `munmap` fails closed.
+ */
 function joinVal(a: AbsRegVal | undefined, b: AbsRegVal | undefined): AbsRegVal | undefined {
-  if (a === undefined || b === undefined) return undefined;
+  if (a === undefined && b === undefined) return undefined;
+  if (a === undefined) {
+    if (b!.kind === "alloc_ptr" || b!.kind === "alloc_result") return makeAmbiguousFrom(b!);
+    return undefined;
+  }
+  if (b === undefined) {
+    if (a.kind === "alloc_ptr" || a.kind === "alloc_result") return makeAmbiguousFrom(a);
+    return undefined;
+  }
   if (a.kind === "const" && b.kind === "const") {
     return a.value === b.value ? a : undefined;
   }
@@ -185,7 +418,7 @@ function joinVal(a: AbsRegVal | undefined, b: AbsRegVal | undefined): AbsRegVal 
     ) {
       return a;
     }
-    return undefined;
+    return makeAmbiguousFrom(a);
   }
   if (a.kind === "alloc_ptr" && b.kind === "alloc_ptr") {
     const sameSite =
@@ -208,6 +441,8 @@ function joinVal(a: AbsRegVal | undefined, b: AbsRegVal | undefined): AbsRegVal 
       ambiguous: !sameSite || a.ambiguous || b.ambiguous,
     };
   }
+  if (a.kind === "alloc_ptr" || a.kind === "alloc_result") return makeAmbiguousFrom(a);
+  if (b.kind === "alloc_ptr" || b.kind === "alloc_result") return makeAmbiguousFrom(b);
   return undefined;
 }
 
@@ -238,7 +473,10 @@ function sameVal(a: AbsRegVal | undefined, b: AbsRegVal | undefined): boolean {
   return false;
 }
 
-/** Conservative CFG join: intersects `live` sets, joins registers/spills, clears `flagProd`. */
+/**
+ * Conservative CFG join over the UNION of register and spill keys:
+ * intersects `live` sets, preserves allocation taint across mixed paths, and clears `flagProd`.
+ */
 function joinStates(prev: BlockState, incoming: BlockState): { next: BlockState; changed: boolean } {
   let changed = false;
 
@@ -251,26 +489,31 @@ function joinStates(prev: BlockState, incoming: BlockState): { next: BlockState;
     }
   }
 
+  const allRegKeys = new Set<string>();
+  for (const k of prev.regs.keys()) allRegKeys.add(k);
+  for (const k of incoming.regs.keys()) allRegKeys.add(k);
   const regs = new Map<string, AbsRegVal>();
-  for (const [k, pv] of prev.regs.entries()) {
-    const jv = joinVal(pv, incoming.regs.get(k));
-    if (jv !== undefined) {
-      regs.set(k, jv);
-      if (!sameVal(pv, jv)) changed = true;
-    } else {
-      changed = true;
-    }
+  for (const k of allRegKeys) {
+    const pv = prev.regs.get(k);
+    const iv = incoming.regs.get(k);
+    const jv = joinVal(pv, iv);
+    if (jv !== undefined) regs.set(k, jv);
+    if (!sameVal(pv, jv)) changed = true;
   }
 
-  const spills = new Map<string, AbsRegVal>();
-  for (const [k, pv] of prev.spills.entries()) {
-    const jv = joinVal(pv, incoming.spills.get(k));
-    if (jv !== undefined) {
-      spills.set(k, jv);
-      if (!sameVal(pv, jv)) changed = true;
-    } else {
-      changed = true;
+  const allSpillKeys = new Set<string>();
+  for (const k of prev.spills.keys()) allSpillKeys.add(k);
+  for (const k of incoming.spills.keys()) allSpillKeys.add(k);
+  const spills = new Map<string, SpillEntry>();
+  for (const k of allSpillKeys) {
+    const ps = prev.spills.get(k);
+    const is = incoming.spills.get(k);
+    const jv = joinVal(ps !== undefined ? ps.val : undefined, is !== undefined ? is.val : undefined);
+    const meta = ps ?? is;
+    if (jv !== undefined && meta !== undefined) {
+      spills.set(k, { frameReg: meta.frameReg, disp: meta.disp, val: jv });
     }
+    if (!sameVal(ps !== undefined ? ps.val : undefined, jv)) changed = true;
   }
 
   const fp =
@@ -335,6 +578,17 @@ export function deriveTransitiveNoMunmap(
           }
         }
       }
+      // Cross-span jump from a callee can tail-call an arbitrary span.
+      if ((insn.branchKind === "jmp" || insn.branchKind === "jcc") && insn.branchTarget !== null) {
+        if (insn.branchTarget < 0 || insn.branchTarget >= item.span.bytes.length) {
+          const targetVa = va + insn.branchTarget;
+          if (!byVaddr.has(targetVa)) {
+            directUnsafe.add(va);
+          } else if (calls.indexOf(targetVa) < 0) {
+            calls.push(targetVa);
+          }
+        }
+      }
     }
     adj.set(va, calls);
   }
@@ -391,21 +645,139 @@ function refineAllocReturnOnEdge(
   state.live.add(val.siteId);
 }
 
-function clobberCallerSaved(arch: ArchDescriptor, state: BlockState): void {
-  const clobbers =
+/**
+ * Invalidates all existing aliases of `siteId` across registers and spills when `mmap@siteId`
+ * re-executes (e.g., in a loop), preventing a prior iteration's dangling pointer from being
+ * resurrected as live when the same `siteId` is re-added to `live`.
+ */
+function invalidatePriorSiteAliases(state: BlockState, siteId: string): void {
+  state.live.delete(siteId);
+  for (const [k, v] of state.regs.entries()) {
+    if ((v.kind === "alloc_ptr" || v.kind === "alloc_result") && v.siteId === siteId) {
+      state.regs.set(k, makeAmbiguousFrom(v));
+    }
+  }
+  for (const [k, sp] of state.spills.entries()) {
+    if ((sp.val.kind === "alloc_ptr" || sp.val.kind === "alloc_result") && sp.val.siteId === siteId) {
+      state.spills.set(k, { frameReg: sp.frameReg, disp: sp.disp, val: makeAmbiguousFrom(sp.val) });
+    }
+  }
+}
+
+/**
+ * Invalidates every tracked stack spill overlapping `[disp, disp + width)` on `frameReg`,
+ * or ALL spills when `frameReg` differs from any tracked spill's base (e.g., `rsp` vs `rbp`).
+ */
+function invalidateOverlappingSpills(
+  spills: Map<string, SpillEntry>,
+  frameReg: string,
+  disp: number,
+  width: number,
+): void {
+  const writeEnd = disp + width;
+  const toDelete: string[] = [];
+  for (const [k, sp] of spills.entries()) {
+    if (sp.frameReg !== frameReg) {
+      // Different frame pointer (`rsp` vs `rbp`) can alias the same stack frame.
+      spills.clear();
+      return;
+    }
+    const slotStart = sp.disp;
+    const slotEnd = sp.disp + 8;
+    if (disp < slotEnd && writeEnd > slotStart) {
+      toDelete.push(k);
+    }
+  }
+  for (let i = 0; i < toDelete.length; i++) {
+    spills.delete(toDelete[i]!);
+  }
+}
+
+function insnReadsTrackedAlloc(arch: ArchDescriptor, insn: DecodedInsn, state: BlockState): AbsRegVal | null {
+  for (let i = 0; i < insn.readsRegs.length; i++) {
+    const v = state.regs.get(normReg(arch, insn.readsRegs[i] as string));
+    if (v !== undefined && (v.kind === "alloc_ptr" || v.kind === "alloc_result")) return v;
+  }
+  if (insn.srcReg !== null) {
+    const v = state.regs.get(normReg(arch, insn.srcReg));
+    if (v !== undefined && (v.kind === "alloc_ptr" || v.kind === "alloc_result")) return v;
+  }
+  if (insn.srcReg2 !== null) {
+    const v = state.regs.get(normReg(arch, insn.srcReg2));
+    if (v !== undefined && (v.kind === "alloc_ptr" || v.kind === "alloc_result")) return v;
+  }
+  // Two-operand RMW ops (sub, or, and, shl, shr, inc, dec, neg, not, etc.) also read dstReg!
+  if (
+    insn.dstReg !== null &&
+    insn.opName !== "mov" &&
+    insn.opName !== "movz" &&
+    insn.opName !== "movn" &&
+    insn.opName !== "lea"
+  ) {
+    const v = state.regs.get(normReg(arch, insn.dstReg));
+    if (v !== undefined && (v.kind === "alloc_ptr" || v.kind === "alloc_result")) return v;
+  }
+  return null;
+}
+
+/**
+ * Clobbers caller-saved registers AND any callee-saved register that `targetVa` is not
+ * statically proved to leave untouched across its transitive call graph. Any modified
+ * callee-saved register holding an allocation pointer is tainted (`ambiguous: true`) so
+ * a helper modifying `rbx` / `r12..r15` can never forge or corrupt a live pointer proof.
+ */
+function applyCallClobbers(
+  arch: ArchDescriptor,
+  state: BlockState,
+  targetVa: number,
+  writtenByVaddr: ReadonlyMap<number, ReadonlySet<string>>,
+): void {
+  const callerSaved =
     arch.id === "linux-aarch64"
       ? ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x30"]
       : ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"];
-  for (let i = 0; i < clobbers.length; i++) {
-    state.regs.delete(clobbers[i] as string);
+  const callerSet = new Set<string>(callerSaved);
+  for (let i = 0; i < callerSaved.length; i++) {
+    state.regs.delete(callerSaved[i] as string);
+  }
+  const calleeWritten = writtenByVaddr.get(targetVa);
+  const existingKeys: string[] = [];
+  for (const k of state.regs.keys()) existingKeys.push(k);
+  for (let i = 0; i < existingKeys.length; i++) {
+    const reg = existingKeys[i]!;
+    if (callerSet.has(reg)) continue;
+    const touched = calleeWritten === undefined || calleeWritten.has(reg);
+    if (touched) {
+      const prev = state.regs.get(reg);
+      if (prev !== undefined && (prev.kind === "alloc_ptr" || prev.kind === "alloc_result")) {
+        state.regs.set(reg, makeAmbiguousFrom(prev));
+      } else {
+        state.regs.delete(reg);
+      }
+    }
   }
   state.flagProd = null;
 }
 
+function clearFlagProdIfRegWritten(arch: ArchDescriptor, insn: DecodedInsn, state: BlockState): void {
+  if (state.flagProd === null) return;
+  const target = state.flagProd.reg;
+  if (insn.dstReg !== null && normReg(arch, insn.dstReg) === target) {
+    state.flagProd = null;
+    return;
+  }
+  for (let w = 0; w < insn.writesRegs.length; w++) {
+    if (normReg(arch, insn.writesRegs[w] as string) === target) {
+      state.flagProd = null;
+      return;
+    }
+  }
+}
+
 /**
- * Verifies scoped `mmap`/`munmap` liveness, exact permissions, flag-provenance return
- * refinement, bounds, unambiguous base, and derived transitive `no_munmap` across all
- * authored executable spans of a single-threaded ELF64 image.
+ * Verifies scoped `mmap`/`munmap` liveness, exact permissions, 64-bit flag-provenance return
+ * refinement, bounds, unambiguous base, sound joins, and derived transitive `no_munmap`
+ * across all authored executable spans of a single-threaded ELF64 image.
  */
 export function verifyAllocLiveness(
   spans: readonly AllocLivenessSpan[],
@@ -430,7 +802,17 @@ export function verifyAllocLiveness(
         bytesHex: null,
       };
     }
-    const role = inferRole(span);
+    const roleRes = inferRoleFromCode(span, dec.insns, arch);
+    if (roleRes.ok === false) {
+      return {
+        ok: false,
+        code: "alloc-unsafe-syscall",
+        message: roleRes.message,
+        offset: roleRes.offset,
+        bytesHex: roleRes.bytesHex,
+      };
+    }
+    const role = roleRes.role;
     if (role === "mmap" || role === "munmap") hasCatalogAllocSpan = true;
     const item: DecodedSpanItem = { span, role, insns: dec.insns };
     decodedSpans.push(item);
@@ -438,14 +820,17 @@ export function verifyAllocLiveness(
     spanByVaddr.set(span.vaddr, item);
   }
 
-  // Check if any authored span calls an audited mmap/munmap catalog span.
+  // Check if any authored span calls or jumps to an audited mmap/munmap catalog span.
   let anyAllocCall = false;
   for (let i = 0; i < decodedSpans.length; i++) {
     const item = decodedSpans[i]!;
     if (item.span.kind !== "authored") continue;
     for (let k = 0; k < item.insns.length; k++) {
       const insn = item.insns[k]!;
-      if (insn.branchKind === "call" && insn.branchTarget !== null) {
+      if (
+        (insn.branchKind === "call" || insn.branchKind === "jmp" || insn.branchKind === "jcc") &&
+        insn.branchTarget !== null
+      ) {
         const targetRole = roleByVaddr.get(item.span.vaddr + insn.branchTarget);
         if (targetRole === "mmap" || targetRole === "munmap") {
           anyAllocCall = true;
@@ -456,19 +841,18 @@ export function verifyAllocLiveness(
     if (anyAllocCall) break;
   }
 
-  // If the image has no audited mmap/munmap spans or calls, check whether any raw syscall
-  // violates transition rules only when catalog alloc spans are present.
-  if (!hasCatalogAllocSpan && !anyAllocCall) {
+  if (!hasCatalogAllocSpan || !anyAllocCall) {
     return {
-      ok: true,
-      trackedSites: 0,
-      checkedAccesses: 0,
-      provedNoMunmapCallees: [],
+      ok: false,
+      code: "alloc-no-sites-resolved",
+      message: "alloc-liveness enabled but no audited mmap/munmap catalog site could be resolved",
+      offset: null,
+      bytesHex: null,
     };
   }
 
   // Global fail-closed checks: refuse threads, async signals, mprotect/mremap/brk/madvise,
-  // and raw unverified mmap/munmap syscalls when allocation liveness is active.
+  // and raw authored syscalls while tracking allocations.
   if (syscallSites !== undefined) {
     for (let i = 0; i < syscallSites.length; i++) {
       const site = syscallSites[i]!;
@@ -497,10 +881,11 @@ export function verifyAllocLiveness(
     }
   }
 
-  // Global check: no indirect jumps or calls in any authored span.
+  // Global check across ALL authored and non-envelope catalog spans: refuse indirect control
+  // flow everywhere and refuse any raw syscall instruction inside an authored span.
   for (let i = 0; i < decodedSpans.length; i++) {
     const item = decodedSpans[i]!;
-    if (item.span.kind !== "authored") continue;
+    if (item.span.kind === "envelope") continue;
     for (let k = 0; k < item.insns.length; k++) {
       const insn = item.insns[k]!;
       if (isIndirectTransfer(insn)) {
@@ -512,10 +897,20 @@ export function verifyAllocLiveness(
           bytesHex: insn.bytesHex,
         };
       }
+      if (item.span.kind === "authored" && insn.opClass === "syscall") {
+        return {
+          ok: false,
+          code: "alloc-unsafe-syscall",
+          message: "alloc-liveness refuses raw syscall instruction in authored span " + item.span.span_id,
+          offset: item.span.file_offset + insn.offset,
+          bytesHex: insn.bytesHex,
+        };
+      }
     }
   }
 
   const noMunmapSet = deriveTransitiveNoMunmap(decodedSpans);
+  const writtenByVaddr = deriveTransitiveWrittenRegs(decodedSpans, arch);
   const provedNoMunmapNames: string[] = [];
   for (const va of noMunmapSet) {
     const it = spanByVaddr.get(va);
@@ -549,7 +944,17 @@ export function verifyAllocLiveness(
       const insn = item.insns[i]!;
       if ((insn.branchKind === "jmp" || insn.branchKind === "jcc") && insn.branchTarget !== null) {
         const tgtIdx = offsetToIdx.get(insn.branchTarget);
-        if (tgtIdx !== undefined) leaders.add(tgtIdx);
+        if (tgtIdx === undefined) {
+          // Cross-span jump / tail-call (e.g., `jmp munmap`) cannot bypass call checks.
+          return {
+            ok: false,
+            code: "alloc-indirect-control-flow",
+            message: "alloc-liveness refuses cross-span branch in " + item.span.span_id,
+            offset: item.span.file_offset + insn.offset,
+            bytesHex: insn.bytesHex,
+          };
+        }
+        leaders.add(tgtIdx);
         if (i + 1 < item.insns.length) leaders.add(i + 1);
       } else if (insn.branchKind === "ret" || insn.terminates) {
         if (i + 1 < item.insns.length) leaders.add(i + 1);
@@ -559,7 +964,7 @@ export function verifyAllocLiveness(
     const blockIn = new Map<number, BlockState>();
     const entryState: BlockState = {
       regs: new Map<string, AbsRegVal>(),
-      spills: new Map<string, AbsRegVal>(),
+      spills: new Map<string, SpillEntry>(),
       live: new Set<string>(),
       flagProd: null,
     };
@@ -686,11 +1091,13 @@ export function verifyAllocLiveness(
               seenSites.add(siteId);
               trackedSites += 1;
             }
+            // Invalidate any prior iteration's aliases of this same siteId before re-allocating!
+            invalidatePriorSiteAliases(state, siteId);
             const perms: AllocPerm = {
               canRead: (protVal.value & 1) !== 0,
               canWrite: (protVal.value & 2) !== 0,
             };
-            clobberCallerSaved(arch, state);
+            applyCallClobbers(arch, state, targetVa, writtenByVaddr);
             state.regs.set(retReg, {
               kind: "alloc_result",
               siteId,
@@ -750,32 +1157,67 @@ export function verifyAllocLiveness(
               };
             }
             state.live.delete(addrVal.siteId);
-            clobberCallerSaved(arch, state);
+            applyCallClobbers(arch, state, targetVa, writtenByVaddr);
             continue;
           }
 
-          // General direct callee: only preserve live allocations when `no_munmap` is statically derived!
+          // General direct callee: refuse escaping a tracked allocation in argument registers,
+          // clear spills conservatively, preserve `live` ONLY when `no_munmap` is derived,
+          // and taint any callee-saved register not statically proved untouched by the callee!
+          for (let ai = 0; ai < argRegs.length; ai++) {
+            const av = state.regs.get(argRegs[ai]!);
+            if (av !== undefined && (av.kind === "alloc_ptr" || av.kind === "alloc_result")) {
+              return {
+                ok: false,
+                code: "alloc-pointer-escape",
+                message: "passing tracked allocation pointer to unverified callee escapes liveness/bounds tracking",
+                offset: absOff,
+                bytesHex: insn.bytesHex,
+              };
+            }
+          }
           if (!noMunmapSet.has(targetVa)) {
             state.live.clear();
           }
-          clobberCallerSaved(arch, state);
+          state.spills.clear();
+          applyCallClobbers(arch, state, targetVa, writtenByVaddr);
           continue;
         }
 
-        // 2. Memory accesses: check reads & writes on AllocResult/AllocPtr, handle stack spills,
-        //    invalidate spills on possibly-aliasing writes, and reject pointer escapes!
+        // 2. Memory accesses: check BOTH base and index for AllocResult/AllocPtr, handle stack spills
+        //    with exact byte-range overlap invalidation, and reject pointer escapes!
         let loadedSpillVal: AbsRegVal | undefined = undefined;
         let isLoadFromSpill = false;
         for (let m = 0; m < insn.memAccess.length; m++) {
           const acc = insn.memAccess[m]!;
           const baseNorm = acc.base !== null ? normReg(arch, acc.base) : null;
+          const indexNorm = acc.index !== null ? normReg(arch, acc.index) : null;
           const baseVal = baseNorm !== null ? state.regs.get(baseNorm) : undefined;
+          const indexVal = indexNorm !== null ? state.regs.get(indexNorm) : undefined;
 
           if (baseVal !== undefined && baseVal.kind === "alloc_result") {
             return {
               ok: false,
               code: "alloc-unchecked-return",
               message: "memory access through unchecked mmap return register " + (baseNorm ?? ""),
+              offset: absOff,
+              bytesHex: insn.bytesHex,
+            };
+          }
+          if (indexVal !== undefined && indexVal.kind === "alloc_result") {
+            return {
+              ok: false,
+              code: "alloc-unchecked-return",
+              message: "memory access indexing through unchecked mmap return register " + (indexNorm ?? ""),
+              offset: absOff,
+              bytesHex: insn.bytesHex,
+            };
+          }
+          if (indexVal !== undefined && indexVal.kind === "alloc_ptr") {
+            return {
+              ok: false,
+              code: "alloc-ambiguous-base",
+              message: "using tracked allocation pointer as scaled index operand in " + (indexNorm ?? ""),
               offset: absOff,
               bytesHex: insn.bytesHex,
             };
@@ -829,7 +1271,12 @@ export function verifyAllocLiveness(
             }
             const accessLo = baseVal.offLo + acc.disp;
             const accessHi = baseVal.offHi + acc.disp + acc.width;
-            if (accessLo < 0 || accessHi > baseVal.exactLen) {
+            if (
+              !Number.isSafeInteger(accessLo) ||
+              !Number.isSafeInteger(accessHi) ||
+              accessLo < 0 ||
+              accessHi > baseVal.exactLen
+            ) {
               return {
                 ok: false,
                 code: "alloc-out-of-bounds",
@@ -850,13 +1297,16 @@ export function verifyAllocLiveness(
             !acc.ripRelative;
           const slotKey = isKnownStackSlot ? baseNorm + ":" + String(acc.disp) : null;
 
-          if (acc.kind === "read" && slotKey !== null && insn.opName === "mov" || (acc.kind === "read" && slotKey !== null && insn.opName === "ldr")) {
-            if (insn.opWidth === 64) {
-              const sv = state.spills.get(slotKey);
-              if (sv !== undefined) {
-                loadedSpillVal = sv;
-                isLoadFromSpill = true;
-              }
+          if (
+            acc.kind === "read" &&
+            slotKey !== null &&
+            (insn.opName === "mov" || insn.opName === "ldr") &&
+            insn.opWidth === 64
+          ) {
+            const sv = state.spills.get(slotKey);
+            if (sv !== undefined) {
+              loadedSpillVal = sv.val;
+              isLoadFromSpill = true;
             }
           }
 
@@ -866,11 +1316,10 @@ export function verifyAllocLiveness(
             const storesAlloc =
               srcVal !== undefined && (srcVal.kind === "alloc_ptr" || srcVal.kind === "alloc_result");
 
-            if (slotKey !== null) {
-              if (storesAlloc && insn.opWidth === 64 && (insn.opName === "mov" || insn.opName === "str")) {
-                state.spills.set(slotKey, srcVal);
-              } else {
-                state.spills.delete(slotKey);
+            if (isKnownStackSlot && baseNorm !== null && slotKey !== null) {
+              invalidateOverlappingSpills(state.spills, baseNorm, acc.disp, acc.width);
+              if (storesAlloc && insn.opWidth === 64 && acc.width === 8 && (insn.opName === "mov" || insn.opName === "str")) {
+                state.spills.set(slotKey, { frameReg: baseNorm, disp: acc.disp, val: srcVal });
               }
             } else {
               if (storesAlloc) {
@@ -888,14 +1337,14 @@ export function verifyAllocLiveness(
           }
         }
 
-        // 3. Conditional & unconditional branches (with flag-provenance return refinement)
+        // 3. Conditional & unconditional branches (with 64-bit flag-provenance return refinement)
         if (insn.branchKind === "jmp" && insn.branchTarget !== null) {
-          const tgtIdx = offsetToIdx.get(insn.branchTarget);
-          if (tgtIdx !== undefined) propagateTo(tgtIdx, state);
+          const tgtIdx = offsetToIdx.get(insn.branchTarget)!;
+          propagateTo(tgtIdx, state);
           break;
         }
         if (insn.branchKind === "jcc" && insn.branchTarget !== null) {
-          const tgtIdx = offsetToIdx.get(insn.branchTarget);
+          const tgtIdx = offsetToIdx.get(insn.branchTarget)!;
           const takenState = cloneState(state);
           const fallState = cloneState(state);
           const cond = insn.condition ?? "";
@@ -913,12 +1362,14 @@ export function verifyAllocLiveness(
           } else if (state.flagProd !== null) {
             const fp = state.flagProd;
             if (fp.kind === "cmp_err") {
+              // Unsigned comparisons ONLY against -4095 (0xfffffffffffff001): `jae` = error, `jb` = ok.
               if (cond === "ae" || cond === "nb" || cond === "nc" || cond === "hs" || cond === "cs" || cond === "hi") {
                 refineAllocReturnOnEdge(fallState, fp.reg);
               } else if (cond === "b" || cond === "nae" || cond === "c" || cond === "lo" || cond === "cc" || cond === "ls") {
                 refineAllocReturnOnEdge(takenState, fp.reg);
               }
             } else if (fp.kind === "test_self") {
+              // 64-bit sign check (`test r64, r64` or `cmp r64, 0`): bit 63 set = error (`js`/`jl`).
               if (cond === "s" || cond === "l" || cond === "lt") {
                 refineAllocReturnOnEdge(fallState, fp.reg);
               } else if (cond === "ns" || cond === "ge") {
@@ -927,19 +1378,37 @@ export function verifyAllocLiveness(
             }
           }
 
-          if (tgtIdx !== undefined) propagateTo(tgtIdx, takenState);
+          propagateTo(tgtIdx, takenState);
           if (i + 1 < item.insns.length) propagateTo(i + 1, fallState);
           break;
         }
         if (insn.branchKind === "ret" || insn.terminates) {
+          // Refuse returning a live or unchecked allocation pointer directly to an unverified caller.
+          if (insn.branchKind === "ret") {
+            const rv = state.regs.get(retReg);
+            if (rv !== undefined && (rv.kind === "alloc_ptr" || rv.kind === "alloc_result")) {
+              return {
+                ok: false,
+                code: "alloc-pointer-escape",
+                message: "returning tracked allocation pointer from span escapes liveness tracking",
+                offset: absOff,
+                bytesHex: insn.bytesHex,
+              };
+            }
+          }
           break;
         }
 
-        // 4. Flag producer tracking (for cmp / test / cmn)
+        // 4. 64-bit-only flag producer tracking (for cmp / test / cmn)
         if (insn.opName === "cmp" || insn.opName === "cmn") {
-          const lhsReg = insn.dstReg !== null ? normReg(arch, insn.dstReg) : (insn.srcReg !== null ? normReg(arch, insn.srcReg) : null);
+          const lhsReg =
+            insn.dstReg !== null
+              ? normReg(arch, insn.dstReg)
+              : insn.srcReg !== null
+                ? normReg(arch, insn.srcReg)
+                : null;
           const imm = insn.immediate !== null ? insn.immediate : insn.immediateU32;
-          if (lhsReg !== null && imm !== null) {
+          if (insn.opWidth === 64 && lhsReg !== null && imm !== null) {
             if (insn.opName === "cmn" && (imm === 4095 || imm === 4096)) {
               state.flagProd = { kind: "cmp_err", reg: lhsReg };
             } else if (insn.opName === "cmp" && isCmpErrImm(imm)) {
@@ -957,7 +1426,7 @@ export function verifyAllocLiveness(
         if (insn.opName === "test") {
           const r1 = insn.dstReg !== null ? normReg(arch, insn.dstReg) : null;
           const r2 = insn.srcReg !== null ? normReg(arch, insn.srcReg) : null;
-          if (r1 !== null && r2 !== null && r1 === r2) {
+          if (insn.opWidth === 64 && r1 !== null && r2 !== null && r1 === r2) {
             state.flagProd = { kind: "test_self", reg: r1 };
           } else {
             state.flagProd = null;
@@ -965,15 +1434,19 @@ export function verifyAllocLiveness(
           continue;
         }
 
-        // Any other flag-modifying instruction invalidates `flagProd` immediately!
+        // Any other flag-modifying instruction OR write to `flagProd.reg` invalidates `flagProd`!
         if (insn.flagEffect !== "none") {
           state.flagProd = null;
         }
+        clearFlagProdIfRegWritten(arch, insn, state);
 
         // 5. Register transfer semantics (const loads, moves, spill reloads, pointer arithmetic)
         const dstNorm = insn.dstReg !== null ? normReg(arch, insn.dstReg) : null;
-        if (dstNorm !== null && isFrameReg(arch, dstNorm) && insn.writesRegs.length > 0) {
-          // Stack pointer or frame pointer change invalidates frame-relative spills.
+        if (
+          insn.stackDelta !== 0 ||
+          (dstNorm !== null && isFrameReg(arch, dstNorm) && insn.writesRegs.length > 0)
+        ) {
+          // Any stack pointer or frame pointer change invalidates frame-relative spills.
           state.spills.clear();
         }
 
@@ -1031,7 +1504,7 @@ export function verifyAllocLiveness(
           continue;
         }
 
-        // Pointer + immediate offset: add dst, base, imm / add dst, imm / lea dst, [base + disp]
+        // Pointer + immediate offset: add dst, base, imm / add dst, imm
         if (
           insn.opName === "add" &&
           dstNorm !== null &&
@@ -1043,19 +1516,27 @@ export function verifyAllocLiveness(
           const bv = state.regs.get(baseName);
           const delta = insn.immediate !== null ? insn.immediate : (insn.immediateU32 as number);
           if (bv !== undefined && bv.kind === "alloc_ptr") {
+            const nextLo = bv.offLo + delta;
+            const nextHi = bv.offHi + delta;
+            const overflow = !Number.isSafeInteger(nextLo) || !Number.isSafeInteger(nextHi);
             state.regs.set(dstNorm, {
               kind: "alloc_ptr",
               siteId: bv.siteId,
-              offLo: bv.offLo + delta,
-              offHi: bv.offHi + delta,
+              offLo: overflow ? 0 : nextLo,
+              offHi: overflow ? 0 : nextHi,
               exactLen: bv.exactLen,
               perms: bv.perms,
-              ambiguous: bv.ambiguous,
+              ambiguous: bv.ambiguous || overflow,
             });
             continue;
           }
           if (bv !== undefined && bv.kind === "const") {
-            state.regs.set(dstNorm, { kind: "const", value: bv.value + delta });
+            const nextVal = bv.value + delta;
+            if (Number.isSafeInteger(nextVal)) {
+              state.regs.set(dstNorm, { kind: "const", value: nextVal });
+            } else {
+              state.regs.delete(dstNorm);
+            }
             continue;
           }
         }
@@ -1065,24 +1546,37 @@ export function verifyAllocLiveness(
           if (ma.base !== null && ma.index === null && !ma.ripRelative) {
             const bv = state.regs.get(normReg(arch, ma.base));
             if (bv !== undefined && bv.kind === "alloc_ptr") {
+              const nextLo = bv.offLo + ma.disp;
+              const nextHi = bv.offHi + ma.disp;
+              const overflow = !Number.isSafeInteger(nextLo) || !Number.isSafeInteger(nextHi);
               state.regs.set(dstNorm, {
                 kind: "alloc_ptr",
                 siteId: bv.siteId,
-                offLo: bv.offLo + ma.disp,
-                offHi: bv.offHi + ma.disp,
+                offLo: overflow ? 0 : nextLo,
+                offHi: overflow ? 0 : nextHi,
                 exactLen: bv.exactLen,
                 perms: bv.perms,
-                ambiguous: bv.ambiguous,
+                ambiguous: bv.ambiguous || overflow,
               });
               continue;
             }
           }
         }
 
-        // Default conservative clobber for all written registers
-        if (dstNorm !== null) state.regs.delete(dstNorm);
-        for (let w = 0; w < insn.writesRegs.length; w++) {
-          state.regs.delete(normReg(arch, insn.writesRegs[w] as string));
+        // Taint-preserving conservative clobber: any unmodeled operation reading a tracked
+        // allocation marks its written destination(s) ambiguous rather than erasing to Top!
+        const taintedSrc = insnReadsTrackedAlloc(arch, insn, state);
+        if (taintedSrc !== null) {
+          const amb = makeAmbiguousFrom(taintedSrc);
+          if (dstNorm !== null) state.regs.set(dstNorm, amb);
+          for (let w = 0; w < insn.writesRegs.length; w++) {
+            state.regs.set(normReg(arch, insn.writesRegs[w] as string), amb);
+          }
+        } else {
+          if (dstNorm !== null) state.regs.delete(dstNorm);
+          for (let w = 0; w < insn.writesRegs.length; w++) {
+            state.regs.delete(normReg(arch, insn.writesRegs[w] as string));
+          }
         }
       }
     }

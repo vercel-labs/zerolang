@@ -308,8 +308,7 @@ test("negative: transitive munmap callee invalidates live allocations; CFG join 
     unmapHelperCode.push(...hex("4885c0"));
     const hJsIdx = unmapHelperCode.length;
     unmapHelperCode.push(0x78, 0x00);
-    unmapHelperCode.push(...hex("4889c3"));
-    unmapHelperCode.push(...emitMunmapCall(UNMAP_HELPER_VA + unmapHelperCode.length, "rbx", 4096));
+    unmapHelperCode.push(...emitMunmapCall(UNMAP_HELPER_VA + unmapHelperCode.length, "rax", 4096));
     unmapHelperCode[hJsIdx + 1] = unmapHelperCode.length - (hJsIdx + 2);
     unmapHelperCode.push(0xc3);
 
@@ -458,5 +457,184 @@ test("negative: transitive munmap callee invalidates live allocations; CFG join 
     );
     assert.equal(res.ok, false);
     if (!res.ok) assert.equal(res.code, "alloc-indirect-control-flow");
+  }
+});
+
+test("security regressions (findings 1-6): partial spill overlap, callee-saved clobber, RMW taint, tail-jump munmap, renamed catalog spans, and flag-preserving overwrite", () => {
+  // Finding 1: Partially overlapping 4-byte store to [rbp - 4] invalidates 8-byte spill at [rbp - 8]
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));
+    const jsIdx = code.length;
+    code.push(0x78, 0x00);
+    // mov [rbp - 8], rax (48 89 45 f8)
+    code.push(...hex("488945f8"));
+    // mov dword [rbp - 4], 0 (c7 45 fc 00 00 00 00) -> overlaps upper 4 bytes of [rbp - 8, rbp)!
+    code.push(...hex("c745fc 00000000"));
+    // mov rbx, [rbp - 8] (48 8b 5d f8) -> must NOT reload valid AllocPtr!
+    code.push(...hex("488b5df8"));
+    code.push(...emitMunmapCall(MAIN_VA + code.length, "rbx", 4096));
+    code[jsIdx + 1] = code.length - (jsIdx + 2);
+    code.push(0xc3);
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.code, "alloc-unmap-invalid");
+  }
+
+  // Finding 2: Helper that mutates callee-saved rbx (`add rbx, 8192; ret`) taints rbx across the call!
+  {
+    const clobberVa = 0x402400;
+    // add rbx, 0x2000 (48 81 c3 00 20 00 00); ret (c3)
+    const clobberCode = hex("4881c3 00200000 c3");
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));
+    const jsIdx = code.length;
+    code.push(0x78, 0x00);
+    code.push(...hex("4889c3")); // rbx = alloc
+    code.push(0xe8, ...rel32(MAIN_VA + code.length, 5, clobberVa));
+    code.push(...hex("8b03")); // mov eax, [rbx] -> rbx was clobbered by helper!
+    code[jsIdx + 1] = code.length - (jsIdx + 2);
+    code.push(0xc3);
+    const res = verifyAllocLiveness(
+      [
+        ...baseCatalogSpans(),
+        { span_id: "clobber_rbx", kind: "authored", vaddr: clobberVa, file_offset: 0x2400, bytes: clobberCode },
+        { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code },
+      ],
+      X64,
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.code, "alloc-ambiguous-base");
+  }
+
+  // Finding 3: Unsupported arithmetic (`sub rbx, 8` = 48 83 eb 08) keeps rbx tainted instead of untagging to Top!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));
+    const jsIdx = code.length;
+    code.push(0x78, 0x00);
+    code.push(...hex("4889c3"));       // mov rbx, rax
+    code.push(...hex("4883eb 08"));    // sub rbx, 8 (OOB pointer arithmetic!)
+    code.push(...hex("8b03"));         // mov eax, [rbx] -> MUST fail closed, never untag!
+    code[jsIdx + 1] = code.length - (jsIdx + 2);
+    code.push(0xc3);
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.code, "alloc-ambiguous-base");
+  }
+
+  // Finding 4: Helper that tail-jumps to munmap (`jmp MUNMAP_VA`) is NOT derived no_munmap and fails closed!
+  {
+    const tailVa = 0x402500;
+    const tailCode = [0xe9, ...rel32(tailVa, 5, MUNMAP_VA)];
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));
+    const jsIdx = code.length;
+    code.push(0x78, 0x00);
+    code.push(...hex("4889c3"));
+    code.push(0xe8, ...rel32(MAIN_VA + code.length, 5, tailVa));
+    code.push(...hex("8b03"));
+    code[jsIdx + 1] = code.length - (jsIdx + 2);
+    code.push(0xc3);
+    const res = verifyAllocLiveness(
+      [
+        ...baseCatalogSpans(),
+        { span_id: "tail_unmap", kind: "authored", vaddr: tailVa, file_offset: 0x2500, bytes: tailCode },
+        { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code },
+      ],
+      X64,
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) {
+      assert.ok(
+        res.code === "alloc-indirect-control-flow" || res.code === "alloc-use-after-free",
+        `expected refusal on tail-jump munmap, got ${res.code}`,
+      );
+    }
+  }
+
+  // Finding 5a: Renaming catalog/sys/mmap to an arbitrary span_id ("buf_alloc") without `role`
+  //             is STILL identified by exact syscall number (nr 9) and catches unchecked deref!
+  {
+    const renamedSpans: AllocLivenessSpan[] = [
+      {
+        span_id: "buf_alloc",
+        kind: "catalog",
+        vaddr: MMAP_VA,
+        file_offset: 0x2000,
+        bytes: loadCatalogHex("catalog/sys/mmap@0.0.0/x86_64/code.hex"),
+      },
+      {
+        span_id: "main",
+        kind: "authored",
+        vaddr: MAIN_VA,
+        file_offset: 0x1000,
+        bytes: [...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }), ...hex("8b00 c3")],
+      },
+    ];
+    const res = verifyAllocLiveness(renamedSpans, X64);
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.code, "alloc-unchecked-return");
+  }
+
+  // Finding 5b: Opt-in verifyAllocLiveness with zero resolvable allocation sites fails closed!
+  {
+    const emptyRes = verifyAllocLiveness(
+      [{ span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: hex("31c0 c3") }],
+      X64,
+    );
+    assert.equal(emptyRes.ok, false);
+    if (!emptyRes.ok) assert.equal(emptyRes.code, "alloc-no-sites-resolved");
+  }
+
+  // Finding 6: Flag-preserving overwrite (`mov r12, rax`) kills `flagProd` on `r12` so stale
+  //            non-negative flags from `test r12, r12` CANNOT refine the unchecked mmap return!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    // xor r12d, r12d (45 31 e4); test r12, r12 (4d 85 e4); mov r12, rax (49 89 c4); js +3 (78 03); mov eax, [r12] (41 8b 04 24); ret (c3)
+    code.push(...hex("4531e4 4d85e4 4989c4 78 04 418b0424 c3"));
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.code, "alloc-unchecked-return");
+  }
+
+  // Extra: 32-bit `test eax, eax; js err` does NOT prove 64-bit non-error -> fails closed!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("85c0 78 02 8b00 c3")); // 32-bit test eax, eax; js +2; mov eax, [rax]; ret
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.code, "alloc-unchecked-return");
+  }
+
+  // Extra: Using tracked AllocPtr as scaled index operand (`mov eax, [r12 + rbx]`) fails closed!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0 78 07 4889c3 418b041c c3")); // mov rbx, rax; mov eax, [r12 + rbx]; ret
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false);
+    if (!res.ok) assert.equal(res.code, "alloc-ambiguous-base");
   }
 });
