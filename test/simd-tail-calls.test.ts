@@ -452,7 +452,6 @@ test("SIMD catalog routines pass verifyLeaf under SIMD_PROFILE and all self_veri
     ["core/fmt_u64_hex", "illegal-memory-access"],
     ["geom/bvh_build_sah", "analysis-limit"],
     ["img/denoise_atrous", "non-monotone-back-edge"],
-    ["rast/clip_tri_frustum", "illegal-memory-access"],
   ]);
   const catalogRoot = join(ROOT, "catalog");
   let selfVerifiedCount = 0;
