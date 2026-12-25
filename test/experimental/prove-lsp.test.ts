@@ -581,6 +581,79 @@ test(
         params: { diagnostics: Array<{ source: string; code: string }> };
       };
       assert.equal(refDiag.params.diagnostics.some((d) => d.code === "prove-refuted"), true);
+
+      // 4. Editing ONLY the `; target:` header (same bytes and spec) must invalidate PROVED -> STALE
+      const tgtHexPath = join(tmpDir, "tgt.hex");
+      const tgtSpecPath = join(tmpDir, "tgt.spec.json");
+      const tgtHexX64 = "; target: linux-x86_64\n0000: 48 89 f8 c3\n";
+      const tgtHexArm = "; target: linux-aarch64\n0000: 48 89 f8 c3\n";
+      writeFileSync(tgtHexPath, tgtHexX64, "utf8");
+      writeFileSync(
+        tgtSpecPath,
+        JSON.stringify({
+          schema: "zerolang-spec-v1",
+          params: [{ name: "x", kind: "int", sort: "u64" }],
+          returns: [{ name: "res", sort: "u64" }],
+          requires: [],
+          ensures: [{ op: "eq", a: { op: "result", name: "res" }, b: { op: "param", name: "x" } }],
+        }),
+        "utf8",
+      );
+      const tgtUri = pathToFileURL(tgtHexPath).href;
+      handleMessage(
+        state,
+        {
+          jsonrpc: "2.0",
+          method: "textDocument/didOpen",
+          params: { textDocument: { uri: tgtUri, languageId: "zero-hex", version: 1, text: tgtHexX64 } },
+        },
+        "0.18.0",
+        write,
+      );
+      handleMessage(
+        state,
+        {
+          jsonrpc: "2.0",
+          method: "textDocument/didSave",
+          params: { textDocument: { uri: tgtUri }, text: tgtHexX64 },
+        },
+        "0.18.0",
+        write,
+      );
+      // Switch ONLY the target header to linux-aarch64 without changing the bytes or spec
+      handleMessage(
+        state,
+        {
+          jsonrpc: "2.0",
+          method: "textDocument/didChange",
+          params: { textDocument: { uri: tgtUri, version: 2 }, contentChanges: [{ text: tgtHexArm }] },
+        },
+        "0.18.0",
+        write,
+      );
+      const tgtDiag = out[out.length - 1] as {
+        params: { diagnostics: Array<{ source: string; code: string }> };
+      };
+      assert.equal(
+        tgtDiag.params.diagnostics.some((d) => d.source === "zero-prove" && d.code === "prove-stale"),
+        true,
+        "switching target header must mark prior ISA PROVED verdict STALE",
+      );
+      const tgtHoverIdx = out.length;
+      handleMessage(
+        state,
+        {
+          jsonrpc: "2.0",
+          id: 15,
+          method: "textDocument/hover",
+          params: { textDocument: { uri: tgtUri }, position: { line: 1, character: 6 } },
+        },
+        "0.18.0",
+        write,
+      );
+      const hTgt = out[tgtHoverIdx] as { result: { contents: { value: string } } };
+      assert.ok(hTgt.result.contents.value.includes("STALE"), hTgt.result.contents.value);
+      assert.equal(hTgt.result.contents.value.includes("PROVED"), false);
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
       rmSync(tmpCache, { recursive: true, force: true });

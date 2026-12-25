@@ -256,9 +256,15 @@ function loadBoundedCompanions(bundle: DiscoveredProofBundle): CompanionTexts | 
   return { specText, contractText, hintsText };
 }
 
-function computeBundleKey(hexSha: string, companions: CompanionTexts): string {
+function computeBundleKey(
+  target: "linux-x86_64" | "linux-aarch64",
+  hexSha: string,
+  companions: CompanionTexts,
+): string {
   const h = createHash("sha256");
-  h.update("hex:");
+  h.update("target:");
+  h.update(target);
+  h.update("\0hex:");
   h.update(hexSha);
   h.update("\0spec:");
   h.update(companions.specText);
@@ -498,10 +504,10 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
       };
     }
 
-    const currentBundleKey = computeBundleKey(currentHexSha, companions);
+    const currentBundleKey = computeBundleKey(bundle.target, currentHexSha, companions);
     const saved = savedVerdictByUri.get(uri);
     const savedSig = saved !== undefined ? saved.bundleKey + ":" + saved.status : "";
-    const sig = currentBundleKey + "|" + String(safeMtimeMs(cacheDir)) + "|" + savedSig;
+    const sig = bundle.target + "|" + currentBundleKey + "|" + String(safeMtimeMs(cacheDir)) + "|" + savedSig;
 
     const memo = viewCacheByUri.get(uri);
     if (memo !== undefined && memo.sig === sig) {
@@ -573,7 +579,7 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
       if (diskSha !== null && diskSha !== currentHexSha) {
         const diskProbe = checkProveCacheReadOnly(args, diskText);
         if (diskProbe.kind === "hit") {
-          lastProvedKeyByUri.set(uri, computeBundleKey(diskSha, companions));
+          lastProvedKeyByUri.set(uri, computeBundleKey(bundle.target, diskSha, companions));
           const view: CachedViewResult = {
             bundle,
             status: "STALE",
@@ -730,7 +736,7 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
         });
       }
 
-      const currentBundleKey = computeBundleKey(currentHexSha, companions);
+      const currentBundleKey = computeBundleKey(bundle.target, currentHexSha, companions);
       const args = buildProveCliArgs(bundle, cacheDir, timeoutMs, true);
       const res = runProveReadOnly(args, text);
       const rawJson = res.json ?? "";
