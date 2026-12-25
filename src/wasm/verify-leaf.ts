@@ -7237,12 +7237,47 @@ export function verifyWasmModuleLeaf(
     memoryBytes: memories.length > 0 ? memories[0]!.minBytes : 0,
     maxGrowPages: 0,
   };
-  let hasHostAccessibleFuncrefTable = false;
+  let hasHostFuncrefEscape = false;
   for (let ti = 0; ti < allTables.length; ti++) {
     const tbl = allTables[ti]!;
     if (tbl.elemType === "funcref" && (!tbl.isLocal || exportedTables.has(ti))) {
-      hasHostAccessibleFuncrefTable = true;
+      hasHostFuncrefEscape = true;
       break;
+    }
+  }
+  if (!hasHostFuncrefEscape) {
+    for (let gi = 0; gi < importedGlobals.length; gi++) {
+      if (importedGlobals[gi]!.valType === "funcref") {
+        hasHostFuncrefEscape = true;
+        break;
+      }
+    }
+  }
+  if (!hasHostFuncrefEscape) {
+    for (let ei = 0; ei < mod.exports.length; ei++) {
+      const exp = mod.exports[ei]!;
+      if (exp.kind === "global") {
+        const g = allGlobals[exp.index];
+        if (g !== undefined && g.valType === "funcref") {
+          hasHostFuncrefEscape = true;
+          break;
+        }
+      } else if (exp.kind === "func") {
+        const ft = allFuncTypes[exp.index];
+        if (ft !== undefined && ft.results.indexOf("funcref") >= 0) {
+          hasHostFuncrefEscape = true;
+          break;
+        }
+      }
+    }
+  }
+  if (!hasHostFuncrefEscape) {
+    for (let fi = 0; fi < importedFuncs; fi++) {
+      const ft = allFuncTypes[fi];
+      if (ft !== undefined && ft.params.indexOf("funcref") >= 0) {
+        hasHostFuncrefEscape = true;
+        break;
+      }
     }
   }
   let startGrowPages = 0;
@@ -7396,13 +7431,13 @@ export function verifyWasmModuleLeaf(
     if (mod.start !== null && fnIdx === mod.start) {
       startGrowPages = fnGrow;
     }
-    const isHostTableEntry =
-      hasHostAccessibleFuncrefTable &&
+    const isHostFuncrefEntry =
+      hasHostFuncrefEscape &&
       (tableReferencedFuncs.has(fnIdx) || declaredFuncs.has(fnIdx));
     const isEntryFunc =
       selectedFuncIndex !== null
         ? fnIdx === selectedFuncIndex
-        : exportedFuncIndices.has(fnIdx) || isHostTableEntry;
+        : exportedFuncIndices.has(fnIdx) || isHostFuncrefEntry;
     if (isEntryFunc && fnGrow > maxEntryGrowPages) {
       maxEntryGrowPages = fnGrow;
     }
@@ -7425,7 +7460,7 @@ export function verifyWasmModuleLeaf(
   const hasEntryOrStart =
     selectedFuncIndex !== null ||
     exportedFuncIndices.size > 0 ||
-    hasHostAccessibleFuncrefTable ||
+    hasHostFuncrefEscape ||
     mod.start !== null;
   const totalModuleGrowPages = hasEntryOrStart ? startGrowPages + maxEntryGrowPages : maxAnyGrowPages;
   if (

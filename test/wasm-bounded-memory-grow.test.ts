@@ -407,6 +407,49 @@ test("cross-callee, call_indirect, loop-wrapped callee, and start+entry cumulati
     assert.equal(badExpTbl.ok, false);
     assert.equal(badExpTbl.code, "memory-grow-unbounded");
   }
+
+  // 9. Negative exported funcref global: start grows 2 pages and an exported funcref global holds
+  //    ref.func 1 (growing 2 pages, no table at all) -> 2 + 2 = 4 > 3 must fail closed!
+  {
+    const typeSec = section(1, vec([encodeFuncType([], []), encodeFuncType([], [I32])]));
+    const funcSec = section(3, [...uleb(2), 0, 1]);
+    const memSec = section(5, vec([[0x01, ...uleb(1), ...uleb(4)]]));
+    const globalSec = section(6, vec([[0x70, 0x00, 0xd2, 0x01, 0x0b]])); // immutable funcref global = ref.func 1
+    const expSec = section(7, vec([encodeExport("cb", 0x03, 0)]));       // export global 0 (kind 0x03)
+    const startSec = section(8, [...uleb(0)]);
+    const startBody = [0x00, 0x41, 0x02, 0x40, 0x00, 0x1a, 0x0b];
+    const cbBody = [0x00, 0x41, 0x02, 0x40, 0x00, 0x0b];
+    const codeSec = section(10, vec([encodeBody(startBody), encodeBody(cbBody)]));
+    const expGlobMod = buildModule([typeSec, funcSec, memSec, globalSec, expSec, startSec, codeSec]);
+    const badExpGlob = verifyWasmModuleLeaf(expGlobMod, {
+      profile: WASM32_BROWSER_PROFILE,
+      allowBoundedMemoryGrow: true,
+    });
+    assert.equal(badExpGlob.ok, false);
+    assert.equal(badExpGlob.code, "memory-grow-unbounded");
+  }
+
+  // 10. Negative exported function returning funcref: start grows 2 pages, exported getter returns
+  //     ref.func 1 (declared via declarative elem segment, grows 2 pages) -> 2 + 2 = 4 > 3 must fail closed!
+  {
+    const typeSec = section(1, vec([encodeFuncType([], []), encodeFuncType([], [I32]), encodeFuncType([], [0x70])]));
+    const funcSec = section(3, [...uleb(3), 0, 1, 2]);
+    const memSec = section(5, vec([[0x01, ...uleb(1), ...uleb(4)]]));
+    const expSec = section(7, vec([encodeExport("get_cb", 0x00, 2)]));
+    const startSec = section(8, [...uleb(0)]);
+    const elemSec = section(9, vec([[0x03, 0x00, ...uleb(1), 0x01]])); // declarative elem declaring func 1
+    const startBody = [0x00, 0x41, 0x02, 0x40, 0x00, 0x1a, 0x0b];
+    const cbBody = [0x00, 0x41, 0x02, 0x40, 0x00, 0x0b];
+    const getterBody = [0x00, 0xd2, 0x01, 0x0b]; // ref.func 1
+    const codeSec = section(10, vec([encodeBody(startBody), encodeBody(cbBody), encodeBody(getterBody)]));
+    const expRetMod = buildModule([typeSec, funcSec, memSec, expSec, startSec, elemSec, codeSec]);
+    const badExpRet = verifyWasmModuleLeaf(expRetMod, {
+      profile: WASM32_BROWSER_PROFILE,
+      allowBoundedMemoryGrow: true,
+    });
+    assert.equal(badExpRet.ok, false);
+    assert.equal(badExpRet.code, "memory-grow-unbounded");
+  }
 });
 
 test("CLI validate-wasm and verify-wasm-leaf enforce --allow-bounded-memory-grow opt-in", () => {
