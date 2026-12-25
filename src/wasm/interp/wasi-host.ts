@@ -6,8 +6,11 @@
  * exit boundary of the Linux guest runner:
  * - Binds ONLY the exact `wasi_snapshot_preview1` functions a module imports, failing closed
  *   on any unlisted function or signature mismatch via `checkWasiImport`.
- * - Confines all path operations strictly to `--fixture-dir` (`/fixture`, preopen fd 3) in
- *   read-only mode, rejecting absolute paths, `..` traversal, and symlinks in any component.
+ * - Snapshots `--fixture-dir` (`/fixture`, preopen fd 3) into a bounded, immutable in-memory
+ *   tree before guest execution starts and holds no live host pathnames or host descriptors
+ *   after construction, closing mid-run rename/symlink TOCTOU races completely.
+ * - Rejects `O_CREAT`, `O_TRUNC`, write rights in `fs_rights_base` or `fs_rights_inheriting`,
+ *   absolute paths, `..` traversal, and symlinks in any path component.
  * - Validates every linear-memory span and nested `iovec` array before reading or writing.
  * - Keeps production CSPRNG (`crypto.randomBytes`) distinct from explicit `--wasi-test-seed`
  *   deterministic test randomness.
@@ -26,7 +29,7 @@ import {
   realpathSync,
   type Stats,
 } from "node:fs";
-import { join, normalize, resolve, sep } from "node:path";
+import { join } from "node:path";
 
 import type { WasmFuncType } from "../types.ts";
 import { WASI_FIXTURE_FD, WASI_FIXTURE_PATH, WASI_PREVIEW1_MODULE, checkWasiImport } from "../wasi.ts";
@@ -115,12 +118,18 @@ const WRITE_RIGHTS_MASK_LO: number =
 
 const RO_DIR_RIGHTS_LO: number =
   (RIGHT_PATH_OPEN | RIGHT_FD_READDIR | RIGHT_PATH_FILESTAT_GET | RIGHT_FD_FILESTAT_GET | RIGHT_PATH_READLINK) >>> 0;
-const RO_FILE_RIGHTS_LO: number = (RIGHT_FD_READ | RIGHT_FD_SEEK | RIGHT_FD_TELL | RIGHT_FD_ADVISE | RIGHT_FD_FILESTAT_GET) >>> 0;
+const RO_FILE_RIGHTS_LO: number =
+  (RIGHT_FD_READ | RIGHT_FD_SEEK | RIGHT_FD_TELL | RIGHT_FD_ADVISE | RIGHT_FD_FILESTAT_GET) >>> 0;
 
 const MAX_IOVECS: number = 1024;
 const MAX_IO_BYTES: number = 4 * 1024 * 1024;
 const MAX_OPEN_FDS: number = 64;
 const DEFAULT_STDIO_CAP: number = 65536;
+
+// Bounded fixture snapshot caps (enforced before guest execution begins)
+const MAX_FIXTURE_DEPTH: number = 32;
+const MAX_FIXTURE_ENTRIES: number = 1024;
+const MAX_FIXTURE_TOTAL_BYTES: number = 64 * 1024 * 1024;
 
 const HOST_O_RDONLY: number = constants.O_RDONLY;
 const HOST_O_NOFOLLOW: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
@@ -154,13 +163,45 @@ export type WasiRunSummary = {
   readonly importedFunctions: readonly string[];
 };
 
+type SnapshotFileNode = {
+  readonly kind: "file";
+  readonly ino: number;
+  readonly bytes: Uint8Array;
+  readonly atimeNs: bigint;
+  readonly mtimeNs: bigint;
+  readonly ctimeNs: bigint;
+};
+
+type SnapshotDirNode = {
+  readonly kind: "dir";
+  readonly ino: number;
+  readonly entries: ReadonlyMap<string, SnapshotNode>;
+  readonly sortedNames: readonly string[];
+  readonly atimeNs: bigint;
+  readonly mtimeNs: bigint;
+  readonly ctimeNs: bigint;
+};
+
+type SnapshotSymlinkNode = {
+  readonly kind: "symlink";
+  readonly ino: number;
+};
+
+type SnapshotNode = SnapshotFileNode | SnapshotDirNode | SnapshotSymlinkNode;
+
+type SnapshotBudget = {
+  nextIno: number;
+  entries: number;
+  totalBytes: number;
+};
+
 type WasiFd =
   | { readonly kind: "stdin" }
   | { readonly kind: "stdout" }
   | { readonly kind: "stderr" }
-  | { readonly kind: "preopen_dir"; readonly hostPath: string }
-  | { readonly kind: "dir"; readonly hostPath: string }
-  | { readonly kind: "file"; readonly hostFd: number; readonly hostPath: string; pos: number };
+  | { readonly kind: "preopen_dir"; readonly node: SnapshotDirNode }
+  | { readonly kind: "dir"; readonly node: SnapshotDirNode }
+  | { readonly kind: "file"; readonly node: SnapshotFileNode; pos: number };
 
 function checkRange(mem: Uint8Array, ptr: number, len: number): boolean {
   const p = ptr >>> 0;
@@ -177,12 +218,6 @@ function readU32(mem: Uint8Array, ptr: number): number {
       ((mem[p + 3] as number) << 24)) >>>
     0
   );
-}
-
-function writeU16(mem: Uint8Array, ptr: number, val: number): void {
-  const p = ptr >>> 0;
-  mem[p] = val & 0xff;
-  mem[p + 1] = (val >>> 8) & 0xff;
 }
 
 function writeU32(mem: Uint8Array, ptr: number, val: number): void {
@@ -225,6 +260,153 @@ function okErrno(errno: number): HostFuncResult {
   return { ok: true, values: [i32Val(errno >>> 0)] };
 }
 
+function statTimeNs(ms: number): bigint {
+  if (!Number.isFinite(ms) || ms < 0) return 0n;
+  return BigInt(Math.floor(ms)) * 1_000_000n;
+}
+
+function readRegularFileBoundedForSnapshot(hostPath: string, budget: SnapshotBudget): SnapshotFileNode | null {
+  let fd = -1;
+  try {
+    fd = openSync(hostPath, HOST_O_RDONLY | HOST_O_NOFOLLOW | HOST_O_NONBLOCK);
+  } catch {
+    return null;
+  }
+  try {
+    const st: Stats = fstatSync(fd);
+    if (!st.isFile()) return null;
+    const remaining = MAX_FIXTURE_TOTAL_BYTES - budget.totalBytes;
+    if (!Number.isFinite(st.size) || st.size < 0 || st.size > remaining) {
+      return null;
+    }
+    const maxRead = remaining;
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    const chunkBuf = new Uint8Array(65536);
+    while (total <= maxRead) {
+      const want = maxRead - total < chunkBuf.length ? maxRead - total : chunkBuf.length;
+      if (want === 0) {
+        const probe = new Uint8Array(1);
+        const extra = readSync(fd, probe, 0, 1, null);
+        if (extra > 0) return null;
+        break;
+      }
+      const n = readSync(fd, chunkBuf, 0, want, null);
+      if (n <= 0) break;
+      const copy = new Uint8Array(n);
+      copy.set(chunkBuf.subarray(0, n), 0);
+      chunks.push(copy);
+      total += n;
+    }
+    const merged = new Uint8Array(total);
+    let off = 0;
+    for (let i = 0; i < chunks.length; i++) {
+      const c = chunks[i]!;
+      merged.set(c, off);
+      off += c.length;
+    }
+    budget.totalBytes += total;
+    const ino = budget.nextIno++;
+    return {
+      kind: "file",
+      ino,
+      bytes: merged,
+      atimeNs: statTimeNs(st.atimeMs),
+      mtimeNs: statTimeNs(st.mtimeMs),
+      ctimeNs: statTimeNs(st.ctimeMs),
+    };
+  } catch {
+    return null;
+  } finally {
+    try {
+      closeSync(fd);
+    } catch {
+      // ignore close errors
+    }
+  }
+}
+
+function snapshotDirRecursive(
+  hostPath: string,
+  depth: number,
+  budget: SnapshotBudget,
+): SnapshotDirNode | null {
+  if (depth > MAX_FIXTURE_DEPTH || budget.entries >= MAX_FIXTURE_ENTRIES) {
+    return null;
+  }
+  let dirStat: Stats;
+  try {
+    dirStat = lstatSync(hostPath);
+  } catch {
+    return null;
+  }
+  if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) {
+    return null;
+  }
+  let rawNames: string[];
+  try {
+    rawNames = readdirSync(hostPath).sort();
+  } catch {
+    return null;
+  }
+  budget.entries += 1;
+  const dirIno = budget.nextIno++;
+  const entries = new Map<string, SnapshotNode>();
+  const sortedNames: string[] = [];
+
+  for (let i = 0; i < rawNames.length; i++) {
+    if (budget.entries >= MAX_FIXTURE_ENTRIES) break;
+    const name = rawNames[i]!;
+    if (name === "." || name === ".." || name.length === 0) continue;
+    const childPath = join(hostPath, name);
+    let st: Stats;
+    try {
+      st = lstatSync(childPath);
+    } catch {
+      continue;
+    }
+    if (st.isSymbolicLink()) {
+      budget.entries += 1;
+      entries.set(name, { kind: "symlink", ino: budget.nextIno++ });
+      sortedNames.push(name);
+    } else if (st.isDirectory()) {
+      const childDir = snapshotDirRecursive(childPath, depth + 1, budget);
+      if (childDir !== null) {
+        entries.set(name, childDir);
+        sortedNames.push(name);
+      }
+    } else if (st.isFile()) {
+      const childFile = readRegularFileBoundedForSnapshot(childPath, budget);
+      if (childFile !== null) {
+        budget.entries += 1;
+        entries.set(name, childFile);
+        sortedNames.push(name);
+      }
+    }
+  }
+
+  return {
+    kind: "dir",
+    ino: dirIno,
+    entries,
+    sortedNames,
+    atimeNs: statTimeNs(dirStat.atimeMs),
+    mtimeNs: statTimeNs(dirStat.mtimeMs),
+    ctimeNs: statTimeNs(dirStat.ctimeMs),
+  };
+}
+
+function snapshotFixtureRoot(fixtureDir: string): SnapshotDirNode | null {
+  let real: string;
+  try {
+    real = realpathSync(fixtureDir);
+  } catch {
+    return null;
+  }
+  const budget: SnapshotBudget = { nextIno: 1, entries: 0, totalBytes: 0 };
+  return snapshotDirRecursive(real, 0, budget);
+}
+
 export class WasiPreview1Host {
   private readonly argvBytes: Uint8Array[];
   private readonly stdin: Uint8Array;
@@ -235,7 +417,7 @@ export class WasiPreview1Host {
   public stderrTruncated: boolean = false;
   private readonly stdoutCap: number;
   private readonly stderrCap: number;
-  private readonly fixtureRoot: string | null;
+  private readonly fixtureSnapshot: SnapshotDirNode | null;
   private readonly fds: Map<number, WasiFd> = new Map<number, WasiFd>();
   private nextFd: number = 4;
   private testRngState: number | null;
@@ -266,32 +448,17 @@ export class WasiPreview1Host {
     this.fds.set(1, { kind: "stdout" });
     this.fds.set(2, { kind: "stderr" });
 
-    let resolvedFixture: string | null = null;
+    let snap: SnapshotDirNode | null = null;
     if (opts.fixtureDir !== undefined && opts.fixtureDir !== null && opts.fixtureDir.length > 0) {
-      try {
-        const real = realpathSync(opts.fixtureDir);
-        const st = lstatSync(real);
-        if (st.isDirectory()) {
-          resolvedFixture = real;
-          this.fds.set(WASI_FIXTURE_FD, { kind: "preopen_dir", hostPath: real });
-        }
-      } catch {
-        resolvedFixture = null;
+      snap = snapshotFixtureRoot(opts.fixtureDir);
+      if (snap !== null) {
+        this.fds.set(WASI_FIXTURE_FD, { kind: "preopen_dir", node: snap });
       }
     }
-    this.fixtureRoot = resolvedFixture;
+    this.fixtureSnapshot = snap;
   }
 
   public closeAll(): void {
-    for (const fd of this.fds.values()) {
-      if (fd.kind === "file") {
-        try {
-          closeSync(fd.hostFd);
-        } catch {
-          // ignore close errors during teardown
-        }
-      }
-    }
     this.fds.clear();
   }
 
@@ -303,7 +470,7 @@ export class WasiPreview1Host {
       stderrHex: bytesToHex(this.stderrBuf),
       stdoutTruncated: this.stdoutTruncated,
       stderrTruncated: this.stderrTruncated,
-      fixtureGranted: this.fixtureRoot !== null,
+      fixtureGranted: this.fixtureSnapshot !== null,
       importedFunctions: this.importedFunctions.slice(),
     };
   }
@@ -321,14 +488,14 @@ export class WasiPreview1Host {
   }
 
   /**
-   * Resolves a relative WASI path strictly beneath `fixtureRoot`, rejecting absolute paths,
-   * NUL bytes, `..` traversal, and symlinks in any path component.
+   * Resolves a relative WASI path strictly inside the immutable in-memory fixture snapshot.
+   * Never touches the live host filesystem after construction.
    */
-  private resolveFixturePath(
+  private resolveSnapshotNode(
     dirfd: number,
     rawRel: string,
-  ): { ok: true; hostPath: string } | { ok: false; errno: number } {
-    if (this.fixtureRoot === null) return { ok: false, errno: WASI_EBADF };
+  ): { ok: true; node: SnapshotFileNode | SnapshotDirNode } | { ok: false; errno: number } {
+    if (this.fixtureSnapshot === null) return { ok: false, errno: WASI_EBADF };
     const baseFd = this.fds.get(dirfd);
     if (baseFd === undefined || (baseFd.kind !== "preopen_dir" && baseFd.kind !== "dir")) {
       return { ok: false, errno: WASI_EBADF };
@@ -337,54 +504,34 @@ export class WasiPreview1Host {
     if (rawRel.startsWith("/") || rawRel.startsWith("\\")) {
       return { ok: false, errno: WASI_ENOTCAPABLE };
     }
-    const baseHost = baseFd.hostPath;
-    if (baseHost !== this.fixtureRoot && !baseHost.startsWith(this.fixtureRoot + sep)) {
-      return { ok: false, errno: WASI_ENOTCAPABLE };
+    const parts = rawRel.replace(/\\/g, "/").split("/");
+    let cur: SnapshotFileNode | SnapshotDirNode = baseFd.node;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i]!;
+      if (part === "" || part === ".") continue;
+      if (part === "..") return { ok: false, errno: WASI_ENOTCAPABLE };
+      if (cur.kind !== "dir") return { ok: false, errno: WASI_ENOTDIR };
+      const next = cur.entries.get(part);
+      if (next === undefined) return { ok: false, errno: WASI_ENOENT };
+      if (next.kind === "symlink") return { ok: false, errno: WASI_EACCES };
+      cur = next;
     }
-    const normRel = normalize(rawRel).replace(/\\/g, "/");
-    if (normRel === ".." || normRel.startsWith("../") || normRel.startsWith("/")) {
-      return { ok: false, errno: WASI_ENOTCAPABLE };
-    }
-    const candidate = normRel === "." || normRel === "" ? baseHost : resolve(baseHost, normRel);
-    if (candidate !== this.fixtureRoot && !candidate.startsWith(this.fixtureRoot + sep)) {
-      return { ok: false, errno: WASI_ENOTCAPABLE };
-    }
-    const relFromRoot = candidate === this.fixtureRoot ? "" : candidate.slice(this.fixtureRoot.length + 1);
-    if (relFromRoot !== "") {
-      const parts = relFromRoot.split(sep);
-      let cur = this.fixtureRoot;
-      for (let i = 0; i < parts.length; i++) {
-        const part = parts[i]!;
-        if (part === "" || part === ".") continue;
-        if (part === "..") return { ok: false, errno: WASI_ENOTCAPABLE };
-        cur = join(cur, part);
-        try {
-          const st = lstatSync(cur);
-          if (st.isSymbolicLink()) return { ok: false, errno: WASI_EACCES };
-          if (i < parts.length - 1 && !st.isDirectory()) return { ok: false, errno: WASI_ENOTDIR };
-        } catch {
-          return { ok: false, errno: WASI_ENOENT };
-        }
-      }
-      return { ok: true, hostPath: cur };
-    }
-    return { ok: true, hostPath: this.fixtureRoot };
+    return { ok: true, node: cur };
   }
 
-  private writeFilestat(mem: Uint8Array, ptr: number, st: Stats): void {
+  private writeSnapshotFilestat(mem: Uint8Array, ptr: number, node: SnapshotFileNode | SnapshotDirNode): void {
     for (let i = 0; i < 64; i++) mem[(ptr >>> 0) + i] = 0;
-    writeU64Number(mem, ptr + 0, st.dev);
-    writeU64Number(mem, ptr + 8, st.ino);
-    mem[(ptr >>> 0) + 16] = st.isDirectory() ? FILETYPE_DIRECTORY : FILETYPE_REGULAR_FILE;
-    writeU64Number(mem, ptr + 24, st.nlink);
-    writeU64Number(mem, ptr + 32, st.size);
-    writeU64Number(mem, ptr + 40, Math.floor(st.atimeMs) * 1_000_000);
-    writeU64Number(mem, ptr + 48, Math.floor(st.mtimeMs) * 1_000_000);
-    writeU64Number(mem, ptr + 56, Math.floor(st.ctimeMs) * 1_000_000);
+    writeU64Number(mem, ptr + 0, 1);
+    writeU64Number(mem, ptr + 8, node.ino);
+    mem[(ptr >>> 0) + 16] = node.kind === "dir" ? FILETYPE_DIRECTORY : FILETYPE_REGULAR_FILE;
+    writeU64Number(mem, ptr + 24, 1);
+    writeU64Number(mem, ptr + 32, node.kind === "file" ? node.bytes.length : 0);
+    writeU64BigInt(mem, ptr + 40, node.atimeNs);
+    writeU64BigInt(mem, ptr + 48, node.mtimeNs);
+    writeU64BigInt(mem, ptr + 56, node.ctimeNs);
   }
 
   private nextTestRandomByte(): number {
-    // xorshift32 strictly for explicit `--wasi-test-seed` test determinism.
     let s = (this.testRngState ?? 0x9e3779b9) >>> 0;
     s = (s ^ (s << 13)) >>> 0;
     s = (s ^ (s >>> 17)) >>> 0;
@@ -533,13 +680,6 @@ export class WasiPreview1Host {
           const fd = args[0]!.a | 0;
           const entry = this.fds.get(fd);
           if (entry === undefined) return okErrno(WASI_EBADF);
-          if (entry.kind === "file") {
-            try {
-              closeSync(entry.hostFd);
-            } catch {
-              // ignore
-            }
-          }
           this.fds.delete(fd);
           return okErrno(WASI_ESUCCESS);
         },
@@ -593,13 +733,8 @@ export class WasiPreview1Host {
             mem0[outPtr + 16] = FILETYPE_CHARACTER_DEVICE;
             return okErrno(WASI_ESUCCESS);
           }
-          try {
-            const st = entry.kind === "file" ? fstatSync(entry.hostFd) : lstatSync(entry.hostPath);
-            this.writeFilestat(mem0, outPtr, st);
-            return okErrno(WASI_ESUCCESS);
-          } catch {
-            return okErrno(WASI_EBADF);
-          }
+          this.writeSnapshotFilestat(mem0, outPtr, entry.node);
+          return okErrno(WASI_ESUCCESS);
         },
       };
     }
@@ -661,7 +796,6 @@ export class WasiPreview1Host {
           if (entry.kind !== "stdout" && entry.kind !== "stderr") {
             return okErrno(entry.kind === "stdin" ? WASI_EBADF : WASI_EROFS);
           }
-          // Pre-validate every nested iovec buffer span before emitting any byte.
           const spans: { ptr: number; len: number }[] = [];
           let totalWant = 0;
           for (let i = 0; i < iovsLen; i++) {
@@ -708,7 +842,6 @@ export class WasiPreview1Host {
           if (entry === undefined || (entry.kind !== "stdin" && entry.kind !== "file")) {
             return okErrno(WASI_EBADF);
           }
-          // Pre-validate every nested iovec span before modifying linear memory.
           const spans: { ptr: number; len: number }[] = [];
           let totalWant = 0;
           for (let i = 0; i < iovsLen; i++) {
@@ -733,16 +866,15 @@ export class WasiPreview1Host {
               totalRead += take;
               if (take < sp.len) break;
             } else {
-              const tmp = new Uint8Array(sp.len);
-              try {
-                const got = readSync(entry.hostFd, tmp, 0, sp.len, entry.pos);
-                for (let b = 0; b < got; b++) mem0[sp.ptr + b] = tmp[b] as number;
-                entry.pos += got;
-                totalRead += got;
-                if (got < sp.len) break;
-              } catch {
-                return okErrno(WASI_EBADF);
+              const src = entry.node.bytes;
+              const avail = entry.pos < src.length ? src.length - entry.pos : 0;
+              const take = sp.len < avail ? sp.len : avail;
+              for (let b = 0; b < take; b++) {
+                mem0[sp.ptr + b] = src[entry.pos + b] as number;
               }
+              entry.pos += take;
+              totalRead += take;
+              if (take < sp.len) break;
             }
           }
           writeU32(mem0, nreadPtr, totalRead);
@@ -771,14 +903,10 @@ export class WasiPreview1Host {
           if (entry.kind !== "file") return okErrno(WASI_EBADF);
           const offSigned = BigInt.asIntN(64, (BigInt(offHi) << 32n) | BigInt(offLo));
           let base: bigint;
-          try {
-            if (whence === 0) base = 0n;
-            else if (whence === 1) base = BigInt(entry.pos);
-            else if (whence === 2) base = BigInt(fstatSync(entry.hostFd).size);
-            else return okErrno(WASI_EINVAL);
-          } catch {
-            return okErrno(WASI_EBADF);
-          }
+          if (whence === 0) base = 0n;
+          else if (whence === 1) base = BigInt(entry.pos);
+          else if (whence === 2) base = BigInt(entry.node.bytes.length);
+          else return okErrno(WASI_EINVAL);
           const next = base + offSigned;
           if (next < 0n || next > BigInt(Number.MAX_SAFE_INTEGER)) return okErrno(WASI_EINVAL);
           entry.pos = Number(next);
@@ -805,31 +933,20 @@ export class WasiPreview1Host {
           if (entry === undefined || (entry.kind !== "preopen_dir" && entry.kind !== "dir")) {
             return okErrno(WASI_EBADF);
           }
-          let names: string[];
-          try {
-            names = readdirSync(entry.hostPath).sort();
-          } catch {
-            return okErrno(WASI_EACCES);
-          }
+          const names = entry.node.sortedNames;
           const startIdx = cookieHi !== 0 ? names.length : cookieLo;
           const enc = new TextEncoder();
           let written = 0;
           for (let i = startIdx; i < names.length; i++) {
             const nm = names[i]!;
+            const child = entry.node.entries.get(nm);
             const nmBytes = enc.encode(nm);
             const recSize = 24 + nmBytes.length;
             const rec = new Uint8Array(recSize);
             writeU64Number(rec, 0, i + 1); // d_next
-            writeU64Number(rec, 8, i + 1); // d_ino
+            writeU64Number(rec, 8, child !== undefined ? child.ino : i + 1); // d_ino
             writeU32(rec, 16, nmBytes.length); // d_namlen
-            let dType = FILETYPE_REGULAR_FILE;
-            try {
-              const st = lstatSync(join(entry.hostPath, nm));
-              if (st.isDirectory()) dType = FILETYPE_DIRECTORY;
-            } catch {
-              // default regular file
-            }
-            rec[20] = dType;
+            rec[20] = child !== undefined && child.kind === "dir" ? FILETYPE_DIRECTORY : FILETYPE_REGULAR_FILE;
             rec.set(nmBytes, 24);
             const room = bufLen - written;
             if (room <= 0) break;
@@ -859,16 +976,10 @@ export class WasiPreview1Host {
             return okErrno(WASI_EFAULT);
           }
           const rel = new TextDecoder().decode(mem0.subarray(pathPtr, pathPtr + pathLen));
-          const resolved = this.resolveFixturePath(dirfd, rel);
+          const resolved = this.resolveSnapshotNode(dirfd, rel);
           if (!resolved.ok) return okErrno(resolved.errno);
-          try {
-            const st = lstatSync(resolved.hostPath);
-            if (st.isSymbolicLink()) return okErrno(WASI_EACCES);
-            this.writeFilestat(mem0, outPtr, st);
-            return okErrno(WASI_ESUCCESS);
-          } catch {
-            return okErrno(WASI_ENOENT);
-          }
+          this.writeSnapshotFilestat(mem0, outPtr, resolved.node);
+          return okErrno(WASI_ESUCCESS);
         },
       };
     }
@@ -892,7 +1003,6 @@ export class WasiPreview1Host {
           if (!checkRange(mem0, pathPtr, pathLen) || !checkRange(mem0, fdOutPtr, 4)) {
             return okErrno(WASI_EFAULT);
           }
-          // Strictly read-only: refuse any creating, truncating, or mutating open flags/rights.
           if ((oflags & (OFLAG_CREAT | OFLAG_EXCL | OFLAG_TRUNC)) !== 0) {
             return okErrno(WASI_EROFS);
           }
@@ -906,44 +1016,19 @@ export class WasiPreview1Host {
           }
           if (this.fds.size >= MAX_OPEN_FDS) return okErrno(WASI_EMFILE);
           const rel = new TextDecoder().decode(mem0.subarray(pathPtr, pathPtr + pathLen));
-          const resolved = this.resolveFixturePath(dirfd, rel);
+          const resolved = this.resolveSnapshotNode(dirfd, rel);
           if (!resolved.ok) return okErrno(resolved.errno);
-          let st: Stats;
-          try {
-            st = lstatSync(resolved.hostPath);
-          } catch {
-            return okErrno(WASI_ENOENT);
-          }
-          if (st.isSymbolicLink()) return okErrno(WASI_EACCES);
-          if (st.isDirectory()) {
+          if (resolved.node.kind === "dir") {
             const fd = this.nextFd++;
-            this.fds.set(fd, { kind: "dir", hostPath: resolved.hostPath });
+            this.fds.set(fd, { kind: "dir", node: resolved.node });
             writeU32(mem0, fdOutPtr, fd);
             return okErrno(WASI_ESUCCESS);
           }
           if ((oflags & OFLAG_DIRECTORY) !== 0) return okErrno(WASI_ENOTDIR);
-          let hostFd = -1;
-          try {
-            hostFd = openSync(resolved.hostPath, HOST_O_RDONLY | HOST_O_NOFOLLOW | HOST_O_NONBLOCK);
-            const fst = fstatSync(hostFd);
-            if (!fst.isFile()) {
-              closeSync(hostFd);
-              return okErrno(WASI_EACCES);
-            }
-            const fd = this.nextFd++;
-            this.fds.set(fd, { kind: "file", hostFd, hostPath: resolved.hostPath, pos: 0 });
-            writeU32(mem0, fdOutPtr, fd);
-            return okErrno(WASI_ESUCCESS);
-          } catch {
-            if (hostFd >= 0) {
-              try {
-                closeSync(hostFd);
-              } catch {
-                // ignore
-              }
-            }
-            return okErrno(WASI_ENOENT);
-          }
+          const fd = this.nextFd++;
+          this.fds.set(fd, { kind: "file", node: resolved.node, pos: 0 });
+          writeU32(mem0, fdOutPtr, fd);
+          return okErrno(WASI_ESUCCESS);
         },
       };
     }

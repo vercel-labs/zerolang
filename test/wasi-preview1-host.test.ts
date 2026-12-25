@@ -357,3 +357,69 @@ test("all 18 WASI preview1 functions enforce RO /fixture confinement, nested iov
     }
   }
 });
+
+test("security regression: replacing fixtureDir with a symlink to outside mid-run still serves only the immutable snapshot", () => {
+  const parentDir = join(scratch, "swap-parent");
+  const fixDir = join(parentDir, "fixture");
+  const outsideDir = join(scratch, "swap-outside");
+  mkdirSync(fixDir, { recursive: true });
+  mkdirSync(outsideDir, { recursive: true });
+  writeFileSync(join(fixDir, "hello.txt"), "from-snapshot");
+  writeFileSync(join(outsideDir, "hello.txt"), "OUTSIDE-SECRET");
+  writeFileSync(join(outsideDir, "secret.txt"), "OUTSIDE-ONLY");
+
+  const host = new WasiPreview1Host({ fixtureDir: fixDir });
+  try {
+    // Swap the entire fixture directory on disk with a symlink pointing outside the grant.
+    rmSync(fixDir, { recursive: true, force: true });
+    symlinkSync(outsideDir, fixDir);
+
+    const mem = new Uint8Array(65536);
+    const dv = new DataView(mem.buffer);
+    const call = (name: string, args: ReturnType<typeof i32Val | typeof i64Val>[]) => {
+      const fn = host.makeHostFunc(name)!;
+      const res = fn.call(args, mem);
+      assert.equal(res.ok, true, `${name} unexpectedly trapped`);
+      return res.ok ? (res.values[0]!.a >>> 0) : -1;
+    };
+    const putStr = (off: number, s: string): number => {
+      const b = Buffer.from(s, "utf8");
+      mem.set(b, off);
+      return b.length;
+    };
+
+    // Reading hello.txt after the swap must still serve "from-snapshot", never "OUTSIDE-SECRET".
+    const helloLen = putStr(100, "hello.txt");
+    assert.equal(
+      call("path_open", [i32Val(3), i32Val(0), i32Val(100), i32Val(helloLen), i32Val(0), i64Val(2, 0), i64Val(0, 0), i32Val(0), i32Val(140)]),
+      0,
+    );
+    const fd = dv.getUint32(140, true);
+    dv.setUint32(200, 220, true);
+    dv.setUint32(204, 32, true);
+    assert.equal(call("fd_read", [i32Val(fd), i32Val(200), i32Val(1), i32Val(212)]), 0);
+    const nread = dv.getUint32(212, true);
+    assert.equal(Buffer.from(mem.subarray(220, 220 + nread)).toString("utf8"), "from-snapshot");
+    assert.equal(call("fd_close", [i32Val(fd)]), 0);
+
+    // path_filestat_get must report the snapshot's 13-byte size, not the outside file's 14-byte size.
+    assert.equal(call("path_filestat_get", [i32Val(3), i32Val(0), i32Val(100), i32Val(helloLen), i32Val(300)]), 0);
+    assert.equal(dv.getBigUint64(300 + 32, true), 13n);
+
+    // secret.txt exists only in the replacement target and must remain invisible (ENOENT = 44).
+    const secretLen = putStr(100, "secret.txt");
+    assert.equal(
+      call("path_open", [i32Val(3), i32Val(0), i32Val(100), i32Val(secretLen), i32Val(0), i64Val(2, 0), i64Val(0, 0), i32Val(0), i32Val(140)]),
+      44,
+    );
+
+    // fd_readdir on fd 3 must list only "hello.txt", never "secret.txt".
+    assert.equal(call("fd_readdir", [i32Val(3), i32Val(500), i32Val(256), i64Val(0, 0), i32Val(492)]), 0);
+    const used = dv.getUint32(492, true);
+    const listing = Buffer.from(mem.subarray(500, 500 + used)).toString("utf8");
+    assert.ok(listing.includes("hello.txt"));
+    assert.equal(listing.includes("secret.txt"), false);
+  } finally {
+    host.closeAll();
+  }
+});
