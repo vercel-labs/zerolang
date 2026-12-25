@@ -797,7 +797,20 @@ test("PR #907 hardening: step-counted host dispatch, sparse/shared-inode VFS cap
     maxTranscriptBytes: 4096,
   });
   assert.equal(capBytesRes.ok, true);
-  if (capBytesRes.ok) assert.equal(capBytesRes.outcome, "transcript-cap");
+  if (capBytesRes.ok) {
+    assert.equal(capBytesRes.outcome, "transcript-cap");
+    // Unrecorded triggering host_write must NOT have emitted stdout, and replaying the capped transcript reproduces `transcript-cap`!
+    assert.equal(capBytesRes.stdout.length, capBytesRes.transcript.entries.length * 1024);
+    const capReplay = replayArm64Transcript(
+      { coreBytes: spamCode, allowedHostSlots: ["host_write"], maxTranscriptBytes: 4096 },
+      capBytesRes.transcript,
+    );
+    assert.equal(capReplay.ok, true);
+    if (capReplay.ok) {
+      assert.equal(capReplay.outcome, "transcript-cap");
+      assert.equal(capReplay.transcript.transcript_sha256, capBytesRes.transcript.transcript_sha256);
+    }
+  }
 
   const capEntriesRes = runArm64PortableEmulated({
     coreBytes: spamCode,
@@ -805,7 +818,26 @@ test("PR #907 hardening: step-counted host dispatch, sparse/shared-inode VFS cap
     maxTranscriptEntries: 3,
   });
   assert.equal(capEntriesRes.ok, true);
-  if (capEntriesRes.ok) assert.equal(capEntriesRes.outcome, "transcript-cap");
+  if (capEntriesRes.ok) {
+    assert.equal(capEntriesRes.outcome, "transcript-cap");
+    assert.equal(capEntriesRes.stdout.length, 3 * 1024);
+    const capEntriesReplay = replayArm64Transcript(
+      { coreBytes: spamCode, allowedHostSlots: ["host_write"], maxTranscriptEntries: 3 },
+      capEntriesRes.transcript,
+    );
+    assert.equal(capEntriesReplay.ok, true);
+    if (capEntriesReplay.ok) assert.equal(capEntriesReplay.outcome, "transcript-cap");
+  }
+
+  // initialFiles exceeding maxVfsBytes must fail closed with `vfs-init-overflow` (never expose an empty file).
+  const initOverflow = runArm64PortableEmulated({
+    coreBytes: parseArm64PilotBytes(PORTABLE_CAT_ARM64),
+    allowedHostSlots: PORTABLE_CAT_ARM64.allowedHostSlots,
+    maxVfsBytes: 4096,
+    initialFiles: [{ path: "/too-big.bin", content: new Uint8Array(8192) }],
+  });
+  assert.equal(initOverflow.ok, false);
+  if (!initOverflow.ok) assert.equal(initOverflow.code, "vfs-init-overflow");
 
   // Agent Review #1 (PRRT_kwDOSejWrM7IzKf8): host_mem_alloc exhaustion returns canonical -ENOMEM (-12), not -1.
   const oomCode: number[] = [];

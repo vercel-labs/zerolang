@@ -710,13 +710,23 @@ function executeVirtualHostCore(
   for (let i = 0; i < initialFiles.length; i++) {
     const f = initialFiles[i]!;
     const norm = normalizeVirtualPath("/", f.path);
-    if (norm !== null && norm !== "/") {
-      const node = createInode("file", f.mode ?? 0o644);
-      if (node !== null) {
-        writeInodeSparse(node, 0, f.content);
-        vfs.set(norm, node);
-      }
+    if (norm === null || norm === "/") {
+      return { ok: false, code: "vfs-init-invalid-path", offset: 0, message: `invalid initialFiles path '${f.path}'` };
     }
+    const node = createInode("file", f.mode ?? 0o644);
+    if (node === null) {
+      return { ok: false, code: "vfs-init-overflow", offset: 0, message: `initialFiles exceeded max VFS inode limit (${String(MAX_VFS_INODES)})` };
+    }
+    const written = writeInodeSparse(node, 0, f.content);
+    if (written < 0) {
+      return {
+        ok: false,
+        code: "vfs-init-overflow",
+        offset: 0,
+        message: `initialFiles '${f.path}' (${String(f.content.length)} B) exceeded VFS backing-byte budget (${String(maxVfsBytes)} B)`,
+      };
+    }
+    vfs.set(norm, node);
   }
   const cwd = "/";
 
@@ -889,9 +899,23 @@ function executeVirtualHostCore(
       }
       const capturedInHex = captureHostInputHex(spec, cpu, mem);
 
+      // Check transcript entry & input-byte caps BEFORE executing any host side effects (or stdout emission),
+      // so capped runs never emit unrecorded output and replay cleanly to the exact same `transcript-cap` state.
+      const preDispatchAddedBytes = Math.ceil(capturedInHex.length / 2) + 64;
+      if (entries.length + 1 > maxTranscriptEntries || transcriptBytes + preDispatchAddedBytes > maxTranscriptBytes) {
+        outcome = "transcript-cap";
+        detail = `exceeded transcript cap (entries=${String(entries.length + 1)}/${String(maxTranscriptEntries)}, bytes=${String(transcriptBytes + preDispatchAddedBytes)}/${String(maxTranscriptBytes)})`;
+        return finalizeRun();
+      }
+
       // Replay mode: verify slot, arguments, AND all pointed-to `ptr_r` input bytes against recording.
       if (replaySource !== null) {
         if (replayCursor >= replaySource.entries.length) {
+          if (replaySource.outcome === "transcript-cap") {
+            outcome = "transcript-cap";
+            detail = "reproduced recorded transcript-cap termination";
+            return finalizeRun();
+          }
           outcome = "replay-mismatch";
           detail = `extra host call '${spec.name}' at seq ${String(replayCursor)} past recorded transcript`;
           return finalizeRun();
