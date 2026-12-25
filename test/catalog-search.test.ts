@@ -119,7 +119,7 @@ test("CLI zero catalog search and show fail closed on negative inputs (bad limit
   assert.equal(parsed.ok, false);
   assert.equal(parsed.code, "not-found");
 
-  const wrongTarget = showCatalogRoutine("utf8/validate", { target: "linux-aarch64" });
+  const wrongTarget = showCatalogRoutine("shade/sky_nishita", { target: "linux-aarch64" });
   assert.equal(wrongTarget.ok, false);
   if (!wrongTarget.ok) {
     assert.equal(wrongTarget.code, "not-found");
