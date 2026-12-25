@@ -130,7 +130,7 @@ export type PolicyCheckVerdict =
 // Profile capability lattice: (baseProfile, featureSet) and scope helpers
 // ---------------------------------------------------------------------------
 
-/** Returns the rank of an x86-64 base profile in the base capability hierarchy, or -1 if unknown. */
+/** Returns the rank of an x86-64 base profile in the linear v1/v2 chain, or -1 if unknown/branched. */
 function x64ProfileRank(profileId: string): number {
   if (profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1") return 1;
   if (profileId === "zerolang-func-v2") return 2;
@@ -139,6 +139,30 @@ function x64ProfileRank(profileId: string): number {
   if (profileId === "zerolang-avx2-v1") return 5;
   if (profileId === "zerolang-avx512-v1") return 6;
   return -1;
+}
+
+function isKnownX64Base(profileId: string): boolean {
+  return profileId === "zerolang-func-v3" || x64ProfileRank(profileId) > 0;
+}
+
+/**
+ * Base-profile lattice order on x86-64. `zerolang-func-v3` branches above `zerolang-func-v2`
+ * (adding `bswap`) without altering any frozen v1/v2 profile (`simd-v1`, `sse4-v1`, `avx2-v1`,
+ * `avx512-v1` do NOT admit `zerolang-func-v3`, and `zerolang-func-v3` does NOT admit vector profiles).
+ */
+function x64BaseDominates(callerBase: string, calleeBase: string): boolean {
+  if (callerBase === "zerolang-func-v3") {
+    return (
+      calleeBase === "zerolang-func-v3" ||
+      calleeBase === "zerolang-func-v2" ||
+      calleeBase === "zerolang-leaf-v1" ||
+      calleeBase === "zerolang-catalog-v1"
+    );
+  }
+  if (calleeBase === "zerolang-func-v3") {
+    return false;
+  }
+  return x64ProfileRank(callerBase) >= x64ProfileRank(calleeBase);
 }
 
 /** Returns the rank of an AArch64 base profile in the base capability hierarchy, or -1 if unknown. */
@@ -168,7 +192,7 @@ export function parseProfileSpec(profileId: string): ParsedProfile | null {
   const base = parts[0] as string;
   if (base.length === 0) return null;
 
-  const isX64 = x64ProfileRank(base) > 0;
+  const isX64 = isKnownX64Base(base);
   const isArm64 = !isX64 && arm64ProfileRank(base) > 0;
   if (!isX64 && !isArm64) return null;
 
@@ -212,7 +236,7 @@ export function profileAdmits(callerProfileId: string, calleeProfileId: string):
 
   const baseOk =
     caller.arch === "linux-x86_64"
-      ? x64ProfileRank(caller.base) >= x64ProfileRank(callee.base)
+      ? x64BaseDominates(caller.base, callee.base)
       : arm64ProfileRank(caller.base) >= arm64ProfileRank(callee.base);
   if (!baseOk) return false;
 
@@ -809,7 +833,14 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
   };
   addForms(m, "base", ["syscall", "cpuid", "xgetbv", "pause", "cld", "std", "cmc", "pushf", "popf"], ["none"], alwaysRefusedV1);
   addForms(m, "base", ["movsb", "movsq", "stosb", "stosq", "cmpsb", "lodsb", "scasb"], ["none"], alwaysRefusedV1);
-  addForms(m, "base", ["sbb", "bt", "bts", "btr", "btc", "bswap", "xadd", "cmpxchg"], ["reg", "mem"], alwaysRefusedV1);
+  addForms(m, "base", ["sbb", "bt", "bts", "btr", "btc", "xadd", "cmpxchg"], ["reg", "mem"], alwaysRefusedV1);
+  addForms(m, "base", ["bswap"], ["mem"], alwaysRefusedV1);
+  addForms(m, "base", ["bswap"], ["reg"], {
+    verifyProfileMin: "zerolang-func-v3",
+    requiredCpuLevel: "x86-64-v1",
+    proveExact: true,
+    ctEligible: true,
+  });
   addForms(m, "base", ["push", "pop"], ["imm", "mem"], alwaysRefusedV1);
   // Locked RMW forms live in the closed policy table rather than a hardcoded profile branch.
   // They remain refused (`verifyProfileMin: null`) until atomic memory/alignment rules ship.

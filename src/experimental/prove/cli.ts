@@ -14,7 +14,7 @@ import { availableParallelism } from "node:os";
 import { join } from "node:path";
 
 import {
-  CT_MODEL_IDS,
+  PROVE_CT_MODEL_IDS,
   isCtModelId,
   isProofTarget,
   type ProofTarget,
@@ -2086,7 +2086,7 @@ function prepareProve(
               : "x86_64-doitm-v1";
   const ctModelRaw = flagValue(flags, "ct-model") ?? defaultCtModel;
   if (!isCtModelId(ctModelRaw)) {
-    return donePrep(usageError("--ct-model must be one of " + CT_MODEL_IDS.join(", ")));
+    return donePrep(usageError("--ct-model must be one of " + PROVE_CT_MODEL_IDS.join(", ")));
   }
   const ctModel: CtModelId = ctModelRaw;
   const isWasm32Model = ctModel === "wasm32-ct-v1" || ctModel === "wasm32-ct-strict-v1";
@@ -2117,11 +2117,12 @@ function prepareProve(
   if (target !== "wasm64-threads" && isWasm64ThreadsModel) {
     return donePrep(usageError(`--ct-model '${ctModel}' is only valid for --target wasm64-threads`));
   }
-  if (target === "linux-aarch64" && ctModel !== "aarch64-dit-v1") {
-    return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target linux-aarch64 (use aarch64-dit-v1)`));
+  const isArm64Model = ctModel === "aarch64-dit-v1" || ctModel === "aarch64-dit-v2";
+  if (target === "linux-aarch64" && !isArm64Model) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target linux-aarch64 (use aarch64-dit-v1 or aarch64-dit-v2)`));
   }
-  if (target !== "linux-aarch64" && ctModel === "aarch64-dit-v1") {
-    return donePrep(usageError("--ct-model 'aarch64-dit-v1' is only valid for --target linux-aarch64"));
+  if (target !== "linux-aarch64" && isArm64Model) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is only valid for --target linux-aarch64`));
   }
 
   const contractSha256 = contractText !== null ? sha256Utf8(contractText) : null;
