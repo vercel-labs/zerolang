@@ -13,6 +13,7 @@ import {
   guestArguments,
   guestBinaryPath,
   runGuest,
+  shouldUseArm64LeafEmu,
   type GuestRequest,
 } from "../src/host/guest-exec.ts";
 
@@ -166,6 +167,15 @@ test("the built-in AArch64 emulator honors entry regs and rwInput/dumpInput and 
     leafSyscalls: ["close"],
   });
   assert.equal(withSyscall.error, "case-mode-unsupported");
+
+  // Routing check: on native Linux arm64 with guest-exec installed, v2 case options still
+  // route to the built-in AArch64 emulator because the native arm64 C helper refuses --regs.
+  assert.equal(shouldUseArm64LeafEmu("linux-aarch64", true, true, { regs: { x0: "1" } }), true);
+  assert.equal(shouldUseArm64LeafEmu("linux-aarch64", true, true, { rwInput: true }), true);
+  assert.equal(shouldUseArm64LeafEmu("linux-aarch64", true, true, { dumpInput: true }), true);
+  assert.equal(shouldUseArm64LeafEmu("linux-aarch64", true, true, {}), false);
+  assert.equal(shouldUseArm64LeafEmu("linux-aarch64", false, true, {}), true);
+  assert.equal(shouldUseArm64LeafEmu("linux-x86_64", true, true, { regs: { rdi: "1" } }), false);
 });
 
 test("the default input stays read-only, so a store faults without the flag", () => {

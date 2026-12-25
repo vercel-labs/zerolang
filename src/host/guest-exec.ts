@@ -705,6 +705,19 @@ function isArm64Elf(elf: Uint8Array): boolean {
 
 const MAX_GUEST_LEAF_CODE_BYTES = 65536;
 
+export function shouldUseArm64LeafEmu(
+  archId: string,
+  nativeArm64Linux: boolean,
+  hasBinary: boolean,
+  req: Pick<GuestRequest, "regs" | "rwInput" | "dumpInput">,
+): boolean {
+  if (archId !== AARCH64_ARCH.id) return false;
+  if (!nativeArm64Linux || !hasBinary) return true;
+  // The native Linux arm64 C helper explicitly refuses `--regs`; route single-call v2 case
+  // requests to the built-in AArch64 emulator even when native `guest-exec` is installed.
+  return req.regs !== undefined || req.rwInput === true || req.dumpInput === true;
+}
+
 export function runGuest(req: GuestRequest): RunReply {
   const refusal: Failure = debugRefusal(req.breakOffsets, req.watchpoints);
   if (refusal.error !== "") {
@@ -835,7 +848,7 @@ export function runGuest(req: GuestRequest): RunReply {
     };
   }
   const binary: string = guestBinaryPath();
-  if (archId === AARCH64_ARCH.id && (!isNativeArm64Linux() || binary === "")) {
+  if (shouldUseArm64LeafEmu(archId, isNativeArm64Linux(), binary !== "", req)) {
     /* The emulator runs single-call leaves with optional entry registers and writable/dumped
      * input buffers, while multi-call, syscall, pipe, vector, and fixed-address modes stay
      * refused fail-closed instead of being silently dropped. */

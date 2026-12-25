@@ -50,6 +50,13 @@ test("Parity Wave P1a: all 12 AArch64 cli/str/path bundles validate, verify, exe
     const parsed = parseHexInput(readFileSync(join(ROOT, hexRel), "utf8"));
     assert.equal(parsed.ok, true);
     if (parsed.ok) assert.equal(parsed.bytes.length, b.bytes);
+
+    const intentText = readFileSync(join(ROOT, b.dir, "intent.md"), "utf8");
+    assert.doesNotMatch(
+      intentText,
+      /\b(rdi|rsi|rdx|rcx|rax|edi|esi)\b/,
+      `${b.id} intent.md must document AArch64 registers, not x86-64 registers`,
+    );
   }
 
   // Tamper check
