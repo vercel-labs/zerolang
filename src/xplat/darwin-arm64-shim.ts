@@ -266,7 +266,7 @@ export const DARWIN_ARM64_SHIM_CHUNKS: readonly DarwinShimChunk[] = [
   ` },
   { name: "host_dir_open", va: 0x1950, slotIndex: 15, hex: `
     fd 7b bf a9  47 fe ff 97  1f 00 00 f1  cb 00 00 54
-    01 00 80 d2  02 00 80 d2  b0 00 80 d2  01 10 00 d4
+    01 02 a0 d2  02 00 80 d2  b0 00 80 d2  01 10 00 d4
     28 fe ff 97  fd 7b c1 a8  c0 03 5f d6
   ` },
   { name: "host_dir_read", va: 0x1980, slotIndex: 16, hex: `
