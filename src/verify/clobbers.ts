@@ -40,35 +40,58 @@ export type ClobberReport = {
 const MAX_CLOBBER_INSNS = 10_000;
 const MAX_LIVENESS_ITERS = 200_000;
 
-const X64_SYSV_CALLER_SAVED: ReadonlySet<string> = new Set([
-  "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11",
+const ALL_X64_REGS: readonly string[] = [
+  "rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp",
+  "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
   "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
   "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
-]);
+];
+
+const ALL_ARM64_REGS: readonly string[] = [
+  "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9",
+  "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19",
+  "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30",
+  "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
+  "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15",
+  "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23",
+  "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31",
+];
+
+function complementRegs(all: readonly string[], preserved: ReadonlySet<string>): ReadonlySet<string> {
+  const out = new Set<string>();
+  for (let i = 0; i < all.length; i++) {
+    const r = all[i] as string;
+    if (!preserved.has(r)) out.add(r);
+  }
+  return out;
+}
 
 const X64_SYSV_CALLEE_SAVED: ReadonlySet<string> = new Set([
   "rbx", "rbp", "r12", "r13", "r14", "r15",
 ]);
+const X64_SYSV_CALLER_SAVED: ReadonlySet<string> = complementRegs(ALL_X64_REGS, X64_SYSV_CALLEE_SAVED);
 
-const ARM64_AAPCS64_CALLER_SAVED: ReadonlySet<string> = new Set([
-  "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8",
-  "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18",
-  "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
-  "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23",
-  "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31",
-]);
+const X64_GO_INTERNAL_CALLEE_SAVED: ReadonlySet<string> = new Set(["rbp", "r14", "xmm15"]);
+const X64_GO_INTERNAL_CALLER_SAVED: ReadonlySet<string> = complementRegs(ALL_X64_REGS, X64_GO_INTERNAL_CALLEE_SAVED);
+
+const X64_GO_ABI0_CALLEE_SAVED: ReadonlySet<string> = new Set(["rbp"]);
+const X64_GO_ABI0_CALLER_SAVED: ReadonlySet<string> = complementRegs(ALL_X64_REGS, X64_GO_ABI0_CALLEE_SAVED);
 
 const ARM64_AAPCS64_CALLEE_SAVED: ReadonlySet<string> = new Set([
   "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30",
   "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15",
 ]);
+const ARM64_AAPCS64_CALLER_SAVED: ReadonlySet<string> = complementRegs(ALL_ARM64_REGS, ARM64_AAPCS64_CALLEE_SAVED);
+
+const ARM64_GO_INTERNAL_CALLEE_SAVED: ReadonlySet<string> = new Set(["x18", "x28", "x29", "x30"]);
+const ARM64_GO_INTERNAL_CALLER_SAVED: ReadonlySet<string> = complementRegs(ALL_ARM64_REGS, ARM64_GO_INTERNAL_CALLEE_SAVED);
+
+const ARM64_GO_ABI0_CALLEE_SAVED: ReadonlySet<string> = new Set(["x18", "x29", "x30"]);
+const ARM64_GO_ABI0_CALLER_SAVED: ReadonlySet<string> = complementRegs(ALL_ARM64_REGS, ARM64_GO_ABI0_CALLEE_SAVED);
 
 const ARM64_CALLEE_SAVED_SIMD: ReadonlySet<string> = new Set([
   "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15",
 ]);
-
-const X64_GO_CALLEE_SAVED: ReadonlySet<string> = new Set(["rbp", "r14"]);
-const ARM64_GO_CALLEE_SAVED: ReadonlySet<string> = new Set(["x28", "x29", "x30"]);
 
 export function defaultAbiForArchId(archId: string): ClobberAbiId {
   return archId === "linux-aarch64" ? "aapcs64" : "sysv";
@@ -79,13 +102,19 @@ function abiPartitions(
   abi: ClobberAbiId,
 ): { readonly callerSaved: ReadonlySet<string>; readonly calleeSaved: ReadonlySet<string> } {
   if (arch.id === "linux-aarch64") {
-    if (abi === "go-internal" || abi === "go-abi0") {
-      return { callerSaved: ARM64_AAPCS64_CALLER_SAVED, calleeSaved: ARM64_GO_CALLEE_SAVED };
+    if (abi === "go-internal") {
+      return { callerSaved: ARM64_GO_INTERNAL_CALLER_SAVED, calleeSaved: ARM64_GO_INTERNAL_CALLEE_SAVED };
+    }
+    if (abi === "go-abi0") {
+      return { callerSaved: ARM64_GO_ABI0_CALLER_SAVED, calleeSaved: ARM64_GO_ABI0_CALLEE_SAVED };
     }
     return { callerSaved: ARM64_AAPCS64_CALLER_SAVED, calleeSaved: ARM64_AAPCS64_CALLEE_SAVED };
   }
-  if (abi === "go-internal" || abi === "go-abi0") {
-    return { callerSaved: X64_SYSV_CALLER_SAVED, calleeSaved: X64_GO_CALLEE_SAVED };
+  if (abi === "go-internal") {
+    return { callerSaved: X64_GO_INTERNAL_CALLER_SAVED, calleeSaved: X64_GO_INTERNAL_CALLEE_SAVED };
+  }
+  if (abi === "go-abi0") {
+    return { callerSaved: X64_GO_ABI0_CALLER_SAVED, calleeSaved: X64_GO_ABI0_CALLEE_SAVED };
   }
   return { callerSaved: X64_SYSV_CALLER_SAVED, calleeSaved: X64_SYSV_CALLEE_SAVED };
 }
@@ -226,7 +255,7 @@ export function analyzeClobbers(
 
     // SIMD upper-state tracking
     if (arch.id === "linux-aarch64") {
-      if (insn.opWidth === 128) {
+      if (abi === "aapcs64" && insn.opWidth === 128) {
         for (let j = 0; j < ws.length; j++) {
           const w = ws[j]!;
           if (ARM64_CALLEE_SAVED_SIMD.has(w)) {
@@ -406,7 +435,16 @@ export function analyzeClobbers(
         if (insn.opName === "push") {
           curSpDelta -= 8;
           if (-curSpDelta > maxStackDepth) maxStackDepth = -curSpDelta;
-          const pushed = insn.srcReg ?? insn.readsRegs.find((r) => archNormalizeReg(arch, r) !== "rsp") ?? null;
+          let pushed: string | null = insn.srcReg;
+          if (pushed === null) {
+            for (let k = 0; k < insn.readsRegs.length; k++) {
+              const cand = insn.readsRegs[k] as string;
+              if (archNormalizeReg(arch, cand) !== "rsp") {
+                pushed = cand;
+                break;
+              }
+            }
+          }
           if (pushed !== null) {
             const rn = archNormalizeReg(arch, pushed);
             if (calleeSaved.has(rn) && !modifiedBeforeSave.has(rn) && !savedAtSlot.has(curSpDelta)) {
@@ -416,7 +454,16 @@ export function analyzeClobbers(
           continue;
         }
         if (insn.opName === "pop") {
-          const popped = insn.dstReg ?? insn.writesRegs.find((r) => archNormalizeReg(arch, r) !== "rsp") ?? null;
+          let popped: string | null = insn.dstReg;
+          if (popped === null) {
+            for (let k = 0; k < insn.writesRegs.length; k++) {
+              const cand = insn.writesRegs[k] as string;
+              if (archNormalizeReg(arch, cand) !== "rsp") {
+                popped = cand;
+                break;
+              }
+            }
+          }
           if (popped !== null) {
             const rn = archNormalizeReg(arch, popped);
             const slot = savedAtSlot.get(curSpDelta);
@@ -439,8 +486,8 @@ export function analyzeClobbers(
           continue;
         }
       } else {
-        const dstN = insn.dstReg !== null ? archNormalizeReg(arch, insn.dstReg) : null;
-        const srcN = insn.srcReg !== null ? archNormalizeReg(arch, insn.srcReg) : null;
+        const dstN = insn.dstReg !== null ? archNormalizeReg(arch, insn.dstReg) : "";
+        const srcN = insn.srcReg !== null ? archNormalizeReg(arch, insn.srcReg) : "";
         if (
           (insn.opName === "sub" || insn.opName === "add") &&
           dstN === "sp" &&
@@ -464,24 +511,28 @@ export function analyzeClobbers(
             if (-curSpDelta > maxStackDepth) maxStackDepth = -curSpDelta;
           }
           if (insn.opName === "stp" || insn.opName === "str") {
-            const storeRegs = insn.readsRegs
-              .map((r) => archNormalizeReg(arch, r))
-              .filter((r) => r !== "sp" && r !== "xzr");
+            const storeRegs: string[] = [];
+            for (let k = 0; k < insn.readsRegs.length; k++) {
+              const norm = archNormalizeReg(arch, insn.readsRegs[k] as string);
+              if (norm !== "sp" && norm !== "xzr") storeRegs.push(norm);
+            }
             const wBytes = insn.opWidth >= 128 ? 16 : insn.opWidth >= 64 ? 8 : 4;
             for (let s = 0; s < storeRegs.length; s++) {
-              const rn = storeRegs[s]!;
+              const rn = storeRegs[s] as string;
               const slotOff = curSpDelta + s * wBytes;
               if (calleeSaved.has(rn) && !modifiedBeforeSave.has(rn) && !savedAtSlot.has(slotOff)) {
                 savedAtSlot.set(slotOff, { reg: rn, width: wBytes * 8 });
               }
             }
           } else if (insn.opName === "ldp" || insn.opName === "ldr") {
-            const loadRegs = insn.writesRegs
-              .map((r) => archNormalizeReg(arch, r))
-              .filter((r) => r !== "sp" && r !== "xzr");
+            const loadRegs: string[] = [];
+            for (let k = 0; k < insn.writesRegs.length; k++) {
+              const norm = archNormalizeReg(arch, insn.writesRegs[k] as string);
+              if (norm !== "sp" && norm !== "xzr") loadRegs.push(norm);
+            }
             const wBytes = insn.opWidth >= 128 ? 16 : insn.opWidth >= 64 ? 8 : 4;
             for (let s = 0; s < loadRegs.length; s++) {
-              const rn = loadRegs[s]!;
+              const rn = loadRegs[s] as string;
               const slotOff = curSpDelta + s * wBytes;
               const slot = savedAtSlot.get(slotOff);
               if (slot !== undefined && slot.reg === rn && slot.width >= 64 && wBytes * 8 >= 64) {
@@ -537,10 +588,27 @@ export function analyzeClobbers(
   }
 
   const complete = incompleteReasons.length === 0;
-  const writesSorted = Array.from(allWrites).filter((r) => !isSpName(arch, r)).sort();
-  const liveInSorted = (liveIn.length > 0 ? Array.from(liveIn[0]!) : []).filter((r) => !isSpName(arch, r)).sort();
-  const clobbersCaller = writesSorted.filter((r) => callerSaved.has(r));
-  const calleeTouched = writesSorted.filter((r) => calleeSaved.has(r));
+  const writesSorted: string[] = [];
+  for (const r of allWrites) {
+    if (!isSpName(arch, r)) writesSorted.push(r);
+  }
+  writesSorted.sort();
+
+  const liveInSorted: string[] = [];
+  if (liveIn.length > 0) {
+    for (const r of liveIn[0]!) {
+      if (!isSpName(arch, r)) liveInSorted.push(r);
+    }
+  }
+  liveInSorted.sort();
+
+  const clobbersCaller: string[] = [];
+  const calleeTouched: string[] = [];
+  for (let i = 0; i < writesSorted.length; i++) {
+    const r = writesSorted[i] as string;
+    if (callerSaved.has(r)) clobbersCaller.push(r);
+    if (calleeSaved.has(r)) calleeTouched.push(r);
+  }
 
   let calleeRestoredOut: readonly string[] | "unknown";
   let calleeClobberedOut: string[];
@@ -551,7 +619,7 @@ export function analyzeClobbers(
     const restored: string[] = [];
     const clobbered: string[] = [];
     for (let i = 0; i < calleeTouched.length; i++) {
-      const r = calleeTouched[i]!;
+      const r = calleeTouched[i] as string;
       if (restoredRegs.has(r) && !dirtyAfterRestore.has(r) && curSpDelta === 0) {
         restored.push(r);
       } else {
@@ -561,6 +629,14 @@ export function analyzeClobbers(
     calleeRestoredOut = restored;
     calleeClobberedOut = clobbered;
   }
+
+  const simdUpperSorted: string[] = [];
+  for (const s of simdUpperClobbers) simdUpperSorted.push(s);
+  simdUpperSorted.sort();
+
+  const callsOutSorted: number[] = [];
+  for (const c of callsOutSet) callsOutSorted.push(c);
+  callsOutSorted.sort((a, b) => a - b);
 
   const memoryEffects: MemoryEffectKind = hasAtomic
     ? "atomic"
@@ -586,10 +662,10 @@ export function analyzeClobbers(
     callee_saved_touched: calleeTouched,
     callee_saved_restored: calleeRestoredOut,
     callee_saved_clobbered: calleeClobberedOut,
-    simd_upper_clobbers: Array.from(simdUpperClobbers).sort(),
+    simd_upper_clobbers: simdUpperSorted,
     flags_modified: flagsModified,
     memory_effects: memoryEffects,
     stack_bytes: stackBytes,
-    calls_out: Array.from(callsOutSet).sort((a, b) => a - b),
+    calls_out: callsOutSorted,
   };
 }

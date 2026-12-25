@@ -3,8 +3,6 @@
  * clobber-set, and ABI summary command for `.hex` sources, raw `--hex` bytes, and
  * foreign ELF64 symbols (`--elf <path> --symbol <name>`).
  */
-import { readFileSync } from "node:fs";
-
 import { DEFAULT_ARCH, archById } from "../../arch/descriptor.ts";
 import { decodeForArch } from "../../arch/dispatch.ts";
 import { resolveOutputModeFromFlags } from "../../cli/output-mode.ts";
@@ -21,6 +19,7 @@ import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
 const EXIT_OK = 0;
 const EXIT_REFUSED = 1;
 const EXIT_USAGE = 2;
+const MAX_CLOBBERS_HEX_BYTES = 2 * 1024 * 1024;
 
 const KNOWN_FLAGS: ReadonlySet<string> = new Set([
   "file", "hex", "elf", "symbol", "symbol-va", "target", "abi", "compact", "no-compact", "json",
@@ -82,11 +81,11 @@ function usageErr(message: string): ExperimentalResult {
   };
 }
 
-function jsonReply(status: number, obj: unknown): ExperimentalResult {
+function jsonReply(status: number, json: string): ExperimentalResult {
   return {
     status,
     report: null,
-    json: JSON.stringify(obj),
+    json,
     text: null,
     error: "",
   };
@@ -94,6 +93,12 @@ function jsonReply(status: number, obj: unknown): ExperimentalResult {
 
 function isClobberAbi(v: string): v is ClobberAbiId {
   return v === "sysv" || v === "aapcs64" || v === "go-internal" || v === "go-abi0";
+}
+
+function isAbiCompatibleWithTarget(abi: ClobberAbiId, targetId: string): boolean {
+  if (abi === "sysv") return targetId === "linux-x86_64";
+  if (abi === "aapcs64") return targetId === "linux-aarch64";
+  return true;
 }
 
 function runClobbers(args: readonly string[]): ExperimentalResult {
@@ -139,24 +144,27 @@ function runClobbers(args: readonly string[]): ExperimentalResult {
     const read = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);
     if (read.ok === false) {
       if (read.kind === "too-large") {
-        return jsonReply(EXIT_REFUSED, {
-          ok: false,
-          code: "elf-too-large",
-          message: `${elfArg} exceeds ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
-        });
+        return jsonReply(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            code: "elf-too-large",
+            message: `${elfArg} exceeds ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
+          }),
+        );
       }
       return usageErr(read.detail);
     }
     const elf = parseForeignElf(read.bytes);
     if (elf.ok === false) {
-      return jsonReply(EXIT_REFUSED, { ok: false, code: elf.code, message: elf.message });
+      return jsonReply(EXIT_REFUSED, JSON.stringify({ ok: false, code: elf.code, message: elf.message }));
     }
     if (targetArg !== null && targetArg !== elf.elf.target) {
       return usageErr(`--target "${targetArg}" conflicts with ELF e_machine target "${elf.elf.target}"`);
     }
     const resolved = resolveElfSymbol(read.bytes, elf.elf, symArg, symbolVa);
     if (resolved.ok === false) {
-      return jsonReply(EXIT_REFUSED, resolved);
+      return jsonReply(EXIT_REFUSED, JSON.stringify(resolved));
     }
     bytes = resolved.resolved.codeBytes;
     targetId = resolved.resolved.target;
@@ -164,11 +172,21 @@ function runClobbers(args: readonly string[]): ExperimentalResult {
   } else {
     let hexText: string;
     if (fileArg !== null) {
-      try {
-        hexText = readFileSync(fileArg, "utf8");
-      } catch (e) {
-        return usageErr(`cannot read ${fileArg}: ${(e as Error).message}`);
+      const readHex = readForeignElfFileBounded(fileArg, MAX_CLOBBERS_HEX_BYTES);
+      if (readHex.ok === false) {
+        if (readHex.kind === "too-large") {
+          return jsonReply(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              code: "file-too-large",
+              message: `${fileArg} exceeds ${String(MAX_CLOBBERS_HEX_BYTES)}-byte limit`,
+            }),
+          );
+        }
+        return usageErr(readHex.detail);
       }
+      hexText = Buffer.from(readHex.bytes.buffer, readHex.bytes.byteOffset, readHex.bytes.byteLength).toString("utf8");
       subject = fileArg;
     } else {
       hexText = hexArg as string;
@@ -176,12 +194,15 @@ function runClobbers(args: readonly string[]): ExperimentalResult {
     }
     const hexParsed = parseHexInput(hexText);
     if (hexParsed.ok === false) {
-      return jsonReply(EXIT_REFUSED, {
-        ok: false,
-        code: hexParsed.error.code,
-        message: hexParsed.error.message,
-        line: hexParsed.error.line,
-      });
+      return jsonReply(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          code: hexParsed.error.code,
+          message: hexParsed.error.message,
+          line: hexParsed.error.line,
+        }),
+      );
     }
     bytes = hexParsed.bytes;
   }
@@ -194,19 +215,42 @@ function runClobbers(args: readonly string[]): ExperimentalResult {
   if (abiArg !== null && !isClobberAbi(abiArg)) {
     return usageErr(`unknown --abi "${abiArg}"; expected sysv, aapcs64, go-internal, or go-abi0`);
   }
+  if (!isAbiCompatibleWithTarget(abi, arch.id)) {
+    return usageErr(`--abi "${abi}" is incompatible with target "${arch.id}"`);
+  }
 
   const decoded = decodeForArch(arch, bytes);
   if (decoded.ok === false) {
-    return jsonReply(EXIT_REFUSED, { ok: false, code: decoded.code, message: decoded.message });
+    return jsonReply(EXIT_REFUSED, JSON.stringify({ ok: false, code: decoded.code, message: decoded.message }));
   }
 
   const report = analyzeClobbers(decoded.insns, arch, abi);
-  return jsonReply(EXIT_OK, {
-    ok: true,
-    code: report.complete ? "clobbers-complete" : "clobbers-partial",
-    subject,
-    ...report,
-  });
+  return jsonReply(
+    EXIT_OK,
+    JSON.stringify({
+      ok: true,
+      code: report.complete ? "clobbers-complete" : "clobbers-partial",
+      subject,
+      target: report.target,
+      abi: report.abi,
+      instructions: report.instructions,
+      bytes: report.bytes,
+      complete: report.complete,
+      unknown_clobbers: report.unknown_clobbers,
+      incomplete_reasons: report.incomplete_reasons,
+      live_in: report.live_in,
+      writes: report.writes,
+      clobbers_caller_saved: report.clobbers_caller_saved,
+      callee_saved_touched: report.callee_saved_touched,
+      callee_saved_restored: report.callee_saved_restored,
+      callee_saved_clobbered: report.callee_saved_clobbered,
+      simd_upper_clobbers: report.simd_upper_clobbers,
+      flags_modified: report.flags_modified,
+      memory_effects: report.memory_effects,
+      stack_bytes: report.stack_bytes,
+      calls_out: report.calls_out,
+    }),
+  );
 }
 
 export const CLOBBERS_FEATURE: ExperimentalFeature = {

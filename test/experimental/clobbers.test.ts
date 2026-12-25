@@ -218,6 +218,60 @@ test("clobbers analyzes foreign x86-64 and AArch64 ELF symbols and rejects inval
     // Negative controls
     assert.equal(runCli(["--experimental=clobbers", "clobbers", "--elf", x64Elf]).status, 2);
     assert.equal(runCli(["--experimental=clobbers", "clobbers", "--hex", "c3", "--bogus"]).status, 2);
+    assert.equal(
+      runCli(["--experimental=clobbers", "clobbers", "--target", "linux-x86_64", "--abi", "aapcs64", "--hex", "c3"]).status,
+      2,
+    );
     assert.equal(runCli(["--experimental=clobbers", "clobbers", "--elf", x64Elf, "--symbol", "missing"]).status, 1);
   });
+});
+
+test("clobbers distinguishes go-internal and go-abi0 register partitions on x86-64 and AArch64", () => {
+  // x86-64: mov ebx, 1; mov r14d, 2; ret
+  const x64Hex = "bb 01 00 00 00 41 be 02 00 00 00 c3";
+  const x64GoInt = runCli([
+    "--experimental=clobbers", "clobbers", "--target", "linux-x86_64", "--abi", "go-internal", "--hex", x64Hex,
+  ]);
+  assert.equal(x64GoInt.status, 0, x64GoInt.stdout + x64GoInt.stderr);
+  const gInt = JSON.parse(x64GoInt.stdout) as {
+    clobbers_caller_saved: string[];
+    callee_saved_clobbered: string[];
+  };
+  assert.deepEqual(gInt.clobbers_caller_saved, ["rbx"]);
+  assert.deepEqual(gInt.callee_saved_clobbered, ["r14"]);
+
+  const x64GoAbi0 = runCli([
+    "--experimental=clobbers", "clobbers", "--target", "linux-x86_64", "--abi", "go-abi0", "--hex", x64Hex,
+  ]);
+  assert.equal(x64GoAbi0.status, 0, x64GoAbi0.stdout + x64GoAbi0.stderr);
+  const gAbi0 = JSON.parse(x64GoAbi0.stdout) as {
+    clobbers_caller_saved: string[];
+    callee_saved_clobbered: string[];
+  };
+  assert.deepEqual(gAbi0.clobbers_caller_saved, ["r14", "rbx"]);
+  assert.deepEqual(gAbi0.callee_saved_clobbered, []);
+
+  // AArch64: mov x19, #1 (33 00 80 d2); mov x28, #2 (5c 00 80 d2); ret (c0 03 5f d6)
+  const armHex = "33 00 80 d2 5c 00 80 d2 c0 03 5f d6";
+  const armGoInt = runCli([
+    "--experimental=clobbers", "clobbers", "--target", "linux-aarch64", "--abi", "go-internal", "--hex", armHex,
+  ]);
+  assert.equal(armGoInt.status, 0, armGoInt.stdout + armGoInt.stderr);
+  const aInt = JSON.parse(armGoInt.stdout) as {
+    clobbers_caller_saved: string[];
+    callee_saved_clobbered: string[];
+  };
+  assert.deepEqual(aInt.clobbers_caller_saved, ["x19"]);
+  assert.deepEqual(aInt.callee_saved_clobbered, ["x28"]);
+
+  const armGoAbi0 = runCli([
+    "--experimental=clobbers", "clobbers", "--target", "linux-aarch64", "--abi", "go-abi0", "--hex", armHex,
+  ]);
+  assert.equal(armGoAbi0.status, 0, armGoAbi0.stdout + armGoAbi0.stderr);
+  const aAbi0 = JSON.parse(armGoAbi0.stdout) as {
+    clobbers_caller_saved: string[];
+    callee_saved_clobbered: string[];
+  };
+  assert.deepEqual(aAbi0.clobbers_caller_saved, ["x19", "x28"]);
+  assert.deepEqual(aAbi0.callee_saved_clobbered, []);
 });
