@@ -443,10 +443,10 @@ export function analyzeClobbers(
 
   // Conservative stack-frame & exact callee-saved save/restore verification (straight-line /
   // non-aliasing slot tracking when CFG is complete).
-  let stackBytes: number | null = 0;
   let maxStackDepth = 0;
   const spName = arch.id === "linux-aarch64" ? "sp" : "rsp";
-  let curSpDelta: number | null = 0;
+  let spKnown = true;
+  let curSpDelta = 0;
   const savedAtSlot = new Map<number, { reg: string; width: number }>();
   const modifiedBeforeSave = new Set<string>();
   const restoredRegs = new Set<string>();
@@ -464,7 +464,7 @@ export function analyzeClobbers(
       }
     }
 
-    if (curSpDelta !== null) {
+    if (spKnown) {
       if (arch.id === "linux-x86_64") {
         if (insn.opName === "push") {
           curSpDelta -= 8;
@@ -600,8 +600,7 @@ export function analyzeClobbers(
     for (let w = 0; w < writes.length; w++) {
       const wn = writes[w]!;
       if (wn === spName) {
-        curSpDelta = null;
-        stackBytes = null;
+        spKnown = false;
         addReason("non-constant-stack-pointer");
       } else if (calleeSaved.has(wn)) {
         modifiedBeforeSave.add(wn);
@@ -610,9 +609,7 @@ export function analyzeClobbers(
     }
   }
 
-  if (stackBytes !== null) {
-    stackBytes = maxStackDepth;
-  }
+  const stackBytes: number | null = spKnown ? maxStackDepth : null;
   if (hasIndirectStoreOrAlias) {
     addReason("stack-slot-aliasing-possible");
   }
@@ -660,7 +657,7 @@ export function analyzeClobbers(
     const clobbered: string[] = [];
     for (let i = 0; i < calleeTouched.length; i++) {
       const r = calleeTouched[i] as string;
-      if (restoredRegs.has(r) && !dirtyAfterRestore.has(r) && curSpDelta === 0) {
+      if (restoredRegs.has(r) && !dirtyAfterRestore.has(r) && spKnown && curSpDelta === 0) {
         restored.push(r);
       } else {
         clobbered.push(r);
