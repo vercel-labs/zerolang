@@ -40,6 +40,7 @@ import {
   profileForAbi,
   usedBytes,
   type Project,
+  type RangeSpec,
 } from "../project/project.ts";
 import { readEvaluatorKey } from "../receipt/key.ts";
 import { checkReceipt, digestBytes, type RangeRecord } from "../receipt/receipt.ts";
@@ -63,6 +64,7 @@ import {
   type AllowedRangeSyscalls,
   type SyscallOffsetRange,
 } from "./syscalls.ts";
+import { decodeWasmModule, type WasmDecodedModule, type WasmInsn } from "../wasm/decode.ts";
 import { isWasm64Target, isWasmTarget, isWasmThreadsTarget, validateWasmTargetAndAbi } from "../wasm/targets.ts";
 import {
   type WasmLeafVerifyResult,
@@ -90,7 +92,7 @@ export type ProjectVerifyOptions = {
 
 export type RangeVerifySummary = {
   range_id: string;
-  kind: "authored" | "catalog";
+  kind: "authored" | "catalog" | "data";
   ok: boolean;
   code: string;
   message: string;
@@ -201,6 +203,133 @@ function authenticatedRangeRecords(
     cached.set(rr.range_id, rr);
   }
   return cached;
+}
+
+type WasmDataRangeCheckResult =
+  | { ok: true }
+  | { ok: false; code: string; message: string; offset: number | null };
+
+function extractActiveDataOffset(
+  offsetExpr: readonly WasmInsn[] | null,
+  isMemory64: boolean,
+): number | null {
+  if (offsetExpr === null || offsetExpr.length === 0 || offsetExpr.length > 2) return null;
+  if (offsetExpr.length === 2 && offsetExpr[1]!.opcode !== 0x0b) return null;
+  const first = offsetExpr[0]!;
+  if (isMemory64) {
+    if (first.opcode !== 0x42 || first.imm.kind !== "i64") return null;
+    const hi = first.imm.hi >>> 0;
+    const lo = first.imm.lo >>> 0;
+    if (hi > 0x1fffff) return null;
+    return hi * 4294967296 + lo;
+  }
+  if (first.opcode !== 0x41 || first.imm.kind !== "i32") return null;
+  return first.imm.value >>> 0;
+}
+
+function verifyWasmDataRange(
+  range: RangeSpec,
+  mod: WasmDecodedModule,
+  isMemory64: boolean,
+  subRegions: readonly WasmMemorySubRegion[] | undefined,
+): WasmDataRangeCheckResult {
+  const segIndex = range.wasm_data_segment ?? -1;
+  if (segIndex < 0 || segIndex >= mod.data.length) {
+    return {
+      ok: false,
+      code: "wasm-data-segment-missing",
+      message: `range ${range.range_id}: data segment ${String(segIndex)} does not exist (module has ${String(mod.data.length)} data segment(s))`,
+      offset: range.file_offset,
+    };
+  }
+  const seg = mod.data[segIndex]!;
+  if (seg.mode !== range.segment_mode) {
+    return {
+      ok: false,
+      code: "wasm-data-segment-mode-mismatch",
+      message: `range ${range.range_id}: declared segment_mode "${String(range.segment_mode)}" does not match decoded data segment ${String(segIndex)} mode "${seg.mode}"`,
+      offset: range.file_offset,
+    };
+  }
+  const rangeStart = range.file_offset;
+  const rangeEnd = range.file_offset + range.capacity;
+  for (let ci = 0; ci < mod.codes.length; ci++) {
+    const code = mod.codes[ci]!;
+    const codeStart = code.sizeOffset;
+    const codeEnd = code.bodyOffset + code.bodySize;
+    if (rangeStart < codeEnd && codeStart < rangeEnd) {
+      return {
+        ok: false,
+        code: "data-range-covers-code",
+        message: `range ${range.range_id}: capacity [${String(rangeStart)}, ${String(rangeEnd)}) overlaps code body ${String(code.funcIndex)} [${String(codeStart)}, ${String(codeEnd)})`,
+        offset: rangeStart,
+      };
+    }
+  }
+  const segStart = seg.dataOffset;
+  const segEnd = seg.dataOffset + seg.dataLength;
+  if (rangeStart < segStart || rangeEnd > segEnd) {
+    return {
+      ok: false,
+      code: "wasm-data-range-out-of-segment",
+      message: `range ${range.range_id}: full capacity [${String(rangeStart)}, ${String(rangeEnd)}) lies outside data segment ${String(segIndex)} payload [${String(segStart)}, ${String(segEnd)})`,
+      offset: rangeStart,
+    };
+  }
+  if (range.segment_mode === "active") {
+    const declaredMemIdx = range.memory_index ?? 0;
+    const decodedMemIdx = seg.memoryIndex ?? 0;
+    if (declaredMemIdx !== decodedMemIdx) {
+      return {
+        ok: false,
+        code: "wasm-data-memory-index-mismatch",
+        message: `range ${range.range_id}: declared memory_index ${String(declaredMemIdx)} does not match data segment ${String(segIndex)} memory index ${String(decodedMemIdx)}`,
+        offset: rangeStart,
+      };
+    }
+    const segMemBase = extractActiveDataOffset(seg.offsetExpr, isMemory64);
+    if (segMemBase === null) {
+      return {
+        ok: false,
+        code: "wasm-data-memory-offset-mismatch",
+        message: `range ${range.range_id}: data segment ${String(segIndex)} does not have a constant ${isMemory64 ? "i64" : "i32"} offset expression`,
+        offset: rangeStart,
+      };
+    }
+    const expectedMemOffset = segMemBase + (rangeStart - segStart);
+    if (range.memory_offset !== expectedMemOffset) {
+      return {
+        ok: false,
+        code: "wasm-data-memory-offset-mismatch",
+        message: `range ${range.range_id}: declared memory_offset ${String(range.memory_offset)} does not match decoded linear-memory offset ${String(expectedMemOffset)}`,
+        offset: rangeStart,
+      };
+    }
+    if (subRegions !== undefined && subRegions.length > 0) {
+      const memStart = expectedMemOffset;
+      const memEnd = expectedMemOffset + range.capacity;
+      const needWrite = range.access === "read_write";
+      let matched = false;
+      for (let si = 0; si < subRegions.length; si++) {
+        const sr = subRegions[si]!;
+        if (memStart >= sr.base && memEnd <= sr.base + sr.size) {
+          if (!needWrite || sr.access === "read_write") {
+            matched = true;
+            break;
+          }
+        }
+      }
+      if (!matched) {
+        return {
+          ok: false,
+          code: "wasm-data-subregion-mismatch",
+          message: `range ${range.range_id}: linear-memory span [${String(memStart)}, ${String(memEnd)}) (${range.access ?? "read"}) is not covered by a compatible memory_subregions entry`,
+          offset: rangeStart,
+        };
+      }
+    }
+  }
+  return { ok: true };
 }
 
 export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyReport {
@@ -470,23 +599,6 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         lint: { checked: false, ok: true, problems: [] },
       };
     }
-    if (isWasm64Target(project.file.target)) {
-      return {
-        ok: false,
-        code: "target-not-implemented",
-        message: `wasm64 project verification is not yet implemented for target ${project.file.target}`,
-        project: project.dir,
-        target: project.file.target,
-        abi: project.file.abi,
-        elf: null,
-        derived_syscalls: [],
-        ranges: [],
-        cached_ranges: 0,
-        verified_ranges: 0,
-        audit: null,
-        lint: { checked: false, ok: true, problems: [] },
-      };
-    }
     const checked = validateWasmTargetAndAbi(project.file.target, project.file.abi);
     if (checked.ok === false) {
       return {
@@ -505,6 +617,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         lint: { checked: false, ok: true, problems: [] },
       };
     }
+    const isMemory64 = isWasm64Target(project.file.target);
     const projectSubs = project.file.memory_subregions;
     const cliSubs = options.memorySubRegions;
     if (
@@ -579,10 +692,65 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     if (wasmRes.ok === false) {
       wasmFailure = wasmRes;
     }
+    let hasDataRanges = false;
+    for (let i = 0; i < project.file.ranges.length; i++) {
+      if (project.file.ranges[i]!.kind === "data") {
+        hasDataRanges = true;
+        break;
+      }
+    }
+    const decodedWasm = hasDataRanges
+      ? decodeWasmModule(project.app, {
+          simd: checked.profile.simd,
+          memory64: isMemory64,
+          skipBytesHex: true,
+        })
+      : null;
     verifiedCount = project.file.ranges.length;
     for (let i = 0; i < project.file.ranges.length; i++) {
       const r = project.file.ranges[i]!;
       const rangeWaivers = wasmWaiversByRange.get(r.range_id) ?? [];
+      if (r.kind === "data") {
+        let dataOk = wasmRes.ok;
+        let dataCode = wasmRes.ok ? "verified" : wasmRes.code;
+        let dataMsg = wasmRes.message;
+        let dataOffset: number | null = wasmRes.offset;
+        if (decodedWasm === null || decodedWasm.ok === false) {
+          dataOk = false;
+          dataCode = decodedWasm !== null ? decodedWasm.code : "wasm-decode-failed";
+          dataMsg = decodedWasm !== null ? decodedWasm.message : "failed to decode WebAssembly module";
+          dataOffset = decodedWasm !== null ? decodedWasm.offset : r.file_offset;
+        } else {
+          const dCheck = verifyWasmDataRange(r, decodedWasm.module, isMemory64, effectiveSubRegions);
+          if (dCheck.ok === false) {
+            dataOk = false;
+            dataCode = dCheck.code;
+            dataMsg = dCheck.message;
+            dataOffset = dCheck.offset;
+          }
+        }
+        failureFacts.push({
+          range_id: r.range_id,
+          ok: dataOk,
+          code: dataCode,
+          offset: dataOffset,
+          message: dataMsg,
+          bytesHex: wasmRes.bytesHex,
+        });
+        rangeSummaries.push({
+          range_id: r.range_id,
+          kind: "data",
+          ok: dataOk,
+          code: dataOk ? (rangeWaivers.length === 0 ? "verified" : "waived") : dataCode,
+          message: dataMsg,
+          cached: false,
+          waived_by: !dataOk || rangeWaivers.length === 0 ? null : (rangeWaivers[0] as string),
+          waivers: rangeWaivers.length === 0 ? undefined : rangeWaivers,
+          bytes: r.used_length,
+          offset: dataOffset,
+        });
+        continue;
+      }
       const failureInRange =
         wasmRes.ok === false &&
         wasmRes.offset !== null &&
@@ -618,7 +786,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       return {
         ok: false,
         code: "invalid-memory-region",
-        message: "memory_subregions is only supported on wasm32 targets",
+        message: "memory_subregions is only supported on WebAssembly targets",
         project: project.dir,
         target: project.file.target,
         abi: project.file.abi,
