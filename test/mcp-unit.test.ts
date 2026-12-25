@@ -191,7 +191,7 @@ test("resultEnvelope and errorEnvelope match scriptc MCP response shapes", () =>
 // Tool registry invariants and safety exclusions
 // ---------------------------------------------------------------------------
 
-test("MCP_TOOLS defines the nine expected read-only tools with unique portable names", () => {
+test("MCP_TOOLS defines the eleven expected read-only tools with unique portable names", () => {
   const names = MCP_TOOLS.map(toolName);
   assert.deepEqual(names, [
     "zero_verify",
@@ -203,6 +203,8 @@ test("MCP_TOOLS defines the nine expected read-only tools with unique portable n
     "zero_hex_index_slice",
     "zero_coverage_report",
     "zero_coverage_show",
+    "zero_catalog_search",
+    "zero_catalog_show",
   ]);
   assert.equal(new Set(names).size, names.length);
   for (const name of names) {
@@ -210,9 +212,13 @@ test("MCP_TOOLS defines the nine expected read-only tools with unique portable n
     assert.notEqual(findTool(name), null);
   }
   assert.equal(findTool("zero_nonexistent"), null);
-  // Option A: side-effecting coverage subcommands are intentionally not registered.
+  // Side-effecting coverage and catalog placement subcommands are intentionally not registered.
   assert.equal(findTool("zero_coverage_merge"), null);
   assert.equal(findTool("zero_coverage_export"), null);
+  assert.equal(findTool("zero_catalog_place"), null);
+  const showSpec = findTool("zero_catalog_show");
+  assert.notEqual(showSpec, null);
+  assert.equal(showSpec!.options.some((o) => o.flag === "out"), false);
 });
 
 test("every tool definition has closed inputSchema, shared outputSchema, and readOnly annotations", () => {

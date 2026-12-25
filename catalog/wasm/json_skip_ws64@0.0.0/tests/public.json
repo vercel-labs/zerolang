@@ -1,0 +1,90 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "no_ws",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "7b2261223a317d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i64:16",
+            "i64:7"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "all_four_ws",
+      "mem_writes": [
+        {
+          "offset": 32,
+          "hex": "20090a0d74727565"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i64:32",
+            "i64:8"
+          ],
+          "expected": "i64:4"
+        }
+      ]
+    },
+    {
+      "name": "all_ws",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "2020090d0a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i64:64",
+            "i64:5"
+          ],
+          "expected": "i64:5"
+        }
+      ]
+    },
+    {
+      "name": "vtab_not_ws",
+      "mem_writes": [
+        {
+          "offset": 80,
+          "hex": "0b20"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i64:80",
+            "i64:2"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

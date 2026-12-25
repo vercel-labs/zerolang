@@ -39,7 +39,7 @@ zero pack --file prog.hex --out prog [--executable]
 
 ## MCP server
 
-If connected to `zero mcp`, prefer its 7 read-only tools (`zero_verify`, `zero_prove`, `zero_test`, `zero_lint`, `zero_offset_propose`, `zero_hex_index_search`, `zero_hex_index_slice`). See [references/mcp.md](references/mcp.md).
+If connected to `zero mcp`, prefer its read-only tools (`zero_verify`, `zero_prove`, `zero_test`, `zero_lint`, `zero_offset_propose`, `zero_hex_index_search`, `zero_hex_index_slice`, `zero_catalog_search`, `zero_catalog_show`). See [references/mcp.md](references/mcp.md).
 
 ## Reference files
 

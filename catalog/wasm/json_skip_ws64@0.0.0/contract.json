@@ -1,0 +1,49 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "wasm/json_skip_ws64",
+  "version": "0.0.0",
+  "target": "wasm64-core",
+  "isa_profile": "zerolang-wasm64-leaf-v1",
+  "verification_mode": "self_verified",
+  "worker_only": false,
+  "code_sha256": "sha256:b1fe9dd75d7734393e91eb347e668a60cf1a2f29ff5eee5899ee1eb5f32536e2",
+  "code_bytes": 129,
+  "export": "json_skip_ws64",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "buf",
+        "type": "i64"
+      },
+      {
+        "index": 1,
+        "name": "len",
+        "type": "i64"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "offset",
+        "type": "i64"
+      }
+    ],
+    "entry_preconditions": {
+      "ptr_param": 0,
+      "len_param": 1,
+      "max_len": 4096,
+      "ptr_align": 1
+    }
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": "len"
+  }
+}
