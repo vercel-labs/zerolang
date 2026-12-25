@@ -108,6 +108,12 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "DDA traversal loop uses catalog-only event-counter postpass",
   },
   {
+    id: "geom/mesh_smooth_normals",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "multi-step triangle index walk (`stride 12`, `step 3`) and dynamic `12 * idx` gather/scatter",
+  },
+  {
     id: "img/aa_resolve",
     irCode: "contract-unsupported",
     catalogOnlyFeature: "nonlinear-product-span",
