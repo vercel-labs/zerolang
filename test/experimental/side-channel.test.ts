@@ -18,12 +18,19 @@ import { parseJson } from "../../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../../src/catalog/schema.ts";
 import {
   FUNC_V2_PROFILE,
+  FUNC_V3_PROFILE,
   LEAF_PROFILE,
   SIMD_PROFILE,
   profileById,
   verifyLeafWithStates,
   type LeafProfile,
 } from "../../src/verify/index.ts";
+import {
+  X64_DOITM_V2_LIST_REVISION,
+  assumedCpuFeatureForModel,
+  doitmListRevisionForModel,
+  lookupX64Latency,
+} from "../../src/experimental/prove/side-channel/tables-x64.ts";
 import {
   evaluateCasesJson,
   formatSpecInfix,
@@ -1402,4 +1409,88 @@ test("security regression: AVX-512 masked memory access with secret opmask k1 is
     avx512Profile,
   );
   assert.equal(rPublic.ok, true, rPublic.ok ? "" : `public opmask should prove: ${rPublic.code}: ${rPublic.message}`);
+});
+
+test("x86_64-doitm-v2 proves bswap constant-time while doitm-v1 stays frozen and unknown models fail closed", () => {
+  // Secret 64-bit value in rdi -> `mov rax, rdi; bswap rax; xor edi, edi; ret`
+  const bytes = [0x48, 0x89, 0xf8, 0x48, 0x0f, 0xc8, 0x31, 0xff, 0xc3];
+  const contractJson = makeContract({
+    bytes,
+    profile: "zerolang-func-v3",
+    sideEffect: "pure",
+    params: [{ reg: "rdi", name: "x", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+    returns: [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+    clobbers: ["rax", "rdi", "flags"],
+    preserves: ["rbx", "rbp", "r12", "r13", "r14", "r15"],
+  });
+  const cParsed = parseJson(contractJson);
+  assert.equal(cParsed.ok, true);
+  if (!cParsed.ok) return;
+  const cVal = validateContract(cParsed.value);
+  assert.equal(cVal.ok, true, cVal.ok ? "" : JSON.stringify(cVal.errors));
+  if (!cVal.ok) return;
+
+  const verified = verifyLeafWithStates(bytes, FUNC_V3_PROFILE, null, cVal.value);
+  assert.equal(verified.ok, true, verified.result.message);
+  if (!verified.ok) return;
+
+  const specRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: {
+        params: [{ name: "x", scope: "value" }],
+        returns: [{ name: "out", classification: "declassified", reason: "byte-swapped ciphertext output" }],
+        erase: { memory: [] },
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    contractJson,
+  );
+  assert.equal(specRes.ok, true, specRes.ok ? "" : specRes.message);
+  if (!specRes.ok) return;
+
+  // Frozen v1 models refuse `bswap` (absent from doitm-v1 / no-mul-v1).
+  const v1Res = verifySideChannelX64(verified.insns, verified.states, specRes.spec, cVal.value, null, FUNC_V3_PROFILE, "x86_64-doitm-v1");
+  assert.equal(v1Res.ok, false);
+  if (!v1Res.ok) assert.equal(v1Res.code, "ct-unclassified-insn");
+
+  // `x86_64-doitm-v2` (Intel ID 768547, rev 2026-02-23) proves secret `bswap` constant-time.
+  const v2Res = verifySideChannelX64(verified.insns, verified.states, specRes.spec, cVal.value, null, FUNC_V3_PROFILE, "x86_64-doitm-v2");
+  assert.equal(v2Res.ok, true, v2Res.ok ? "" : `${v2Res.code}: ${v2Res.message}`);
+  if (v2Res.ok) {
+    assert.equal(v2Res.model, "x86_64-doitm-v2");
+    assert.equal(v2Res.doitmListRevision, X64_DOITM_V2_LIST_REVISION);
+    assert.notEqual(v2Res.latencyTableSha256, latencyTableSha256("x86_64-doitm-v1"));
+  }
+
+  // Spot-check Intel ID 768547 classifications: DOIT ops are fixed_all/fixed_public_ctrl; non-DOIT ops stay variable.
+  const mk = (opClass: string, opName: string, isMem: boolean = false) =>
+    ({
+      ...verified.insns![1]!,
+      opClass,
+      opName,
+      memAccess: isMem ? [{ kind: "read" as const, base: "rdi", index: null, scale: 1, disp: 0, width: 8, ripRelative: false }] : [],
+    });
+  assert.equal(lookupX64Latency(mk("alu", "adc"), "x86_64-doitm-v2"), "fixed_all");
+  assert.equal(lookupX64Latency(mk("alu", "adc"), "x86_64-doitm-v1"), null);
+  assert.equal(lookupX64Latency(mk("adx", "adcx"), "x86_64-doitm-v2"), "fixed_all");
+  assert.equal(lookupX64Latency(mk("bmi", "mulx"), "x86_64-doitm-v2"), "fixed_all");
+  assert.equal(lookupX64Latency(mk("bmi", "rorx"), "x86_64-doitm-v2"), "fixed_all");
+  assert.equal(lookupX64Latency(mk("bmi", "shrx"), "x86_64-doitm-v2"), "fixed_public_ctrl");
+  assert.equal(lookupX64Latency(mk("bmi", "sarx"), "x86_64-doitm-v2"), "variable");
+  assert.equal(lookupX64Latency(mk("bmi", "pdep"), "x86_64-doitm-v2"), "variable");
+  assert.equal(lookupX64Latency(mk("bmi", "pext"), "x86_64-doitm-v2"), "variable");
+  assert.equal(lookupX64Latency(mk("bitops", "bt", false), "x86_64-doitm-v2"), "fixed_all");
+  assert.equal(lookupX64Latency(mk("bitops", "bt", true), "x86_64-doitm-v2"), "variable");
+  assert.equal(lookupX64Latency(mk("crypto", "aesenc"), "x86_64-doitm-v2"), "fixed_all");
+  assert.equal(lookupX64Latency(mk("crypto", "pclmulqdq"), "x86_64-doitm-v2"), "fixed_all");
+  assert.equal(lookupX64Latency(mk("crypto", "sha256rnds2"), "x86_64-doitm-v2"), "fixed_all");
+
+  // Exhaustive dispatch fails closed on wrong-arch or unknown models (no silent fallback to no-mul).
+  const badModel = "aarch64-dit-v1" as CtModelId;
+  assert.throws(() => lookupX64Latency(verified.insns![1]!, badModel));
+  assert.throws(() => assumedCpuFeatureForModel(badModel));
+  assert.throws(() => doitmListRevisionForModel(badModel));
+  assert.throws(() => latencyTableSha256(badModel));
 });

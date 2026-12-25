@@ -1869,6 +1869,23 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return null;
   }
 
+  if (op === "bswap" && insn.dstReg !== null) {
+    if (insn.opWidth === 32) {
+      const dst = readSub(state, insn.dstReg, insn.dstSubReg);
+      let value: RegVal = intVal(0, 0xffffffff, null, null);
+      if (isInt(dst) && dst.lo === dst.hi && dst.lo >= 0 && dst.lo <= 0xffffffff) {
+        const v = dst.lo >>> 0;
+        const swapped =
+          (((v & 0xff) << 24) | ((v & 0xff00) << 8) | ((v >>> 8) & 0xff00) | ((v >>> 24) & 0xff)) >>> 0;
+        value = intVal(swapped, swapped, null, null);
+      }
+      writeReg(state, insn.dstReg, insn.dstSubReg, value);
+    } else {
+      writeReg(state, insn.dstReg, insn.dstSubReg, topVal());
+    }
+    return null;
+  }
+
   if (op === "not" || op === "neg") {
     if (insn.dstReg !== null) {
       const dst = readSub(state, insn.dstReg, insn.dstSubReg);

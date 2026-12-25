@@ -1183,7 +1183,7 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
         return { ok: false, status: EXIT_REJECTED };
       }
       if (target === TARGET) {
-        usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1");
+        usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-func-v3, zerolang-simd-v1, zerolang-module-v1");
       } else {
         usageError(bounds.message);
       }

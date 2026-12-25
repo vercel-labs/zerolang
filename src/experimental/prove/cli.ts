@@ -2109,11 +2109,12 @@ function prepareProve(
   if (target !== "wasm64-threads" && isWasm64ThreadsModel) {
     return donePrep(usageError(`--ct-model '${ctModel}' is only valid for --target wasm64-threads`));
   }
-  if (target === "linux-aarch64" && ctModel !== "aarch64-dit-v1") {
-    return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target linux-aarch64 (use aarch64-dit-v1)`));
+  const isArm64Model = ctModel === "aarch64-dit-v1" || ctModel === "aarch64-dit-v2";
+  if (target === "linux-aarch64" && !isArm64Model) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is not valid for --target linux-aarch64 (use aarch64-dit-v1 or aarch64-dit-v2)`));
   }
-  if (target !== "linux-aarch64" && ctModel === "aarch64-dit-v1") {
-    return donePrep(usageError("--ct-model 'aarch64-dit-v1' is only valid for --target linux-aarch64"));
+  if (target !== "linux-aarch64" && isArm64Model) {
+    return donePrep(usageError(`--ct-model '${ctModel}' is only valid for --target linux-aarch64`));
   }
 
   const contractSha256 = contractText !== null ? sha256Utf8(contractText) : null;
