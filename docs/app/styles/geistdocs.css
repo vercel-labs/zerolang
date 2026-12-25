@@ -83,3 +83,49 @@
   content: counter(step) ". ";
   counter-increment: step;
 }
+
+/* Keep the full patch readable on narrow screens without changing copied text. */
+.geistdocs-code-block code:has([data-diff]) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
+}
+.geistdocs-code-block code:has([data-diff]) .line {
+  width: auto;
+  height: auto;
+  min-height: 1lh;
+}
+.geistdocs-code-block [data-diff] span {
+  color: inherit !important;
+}
+.geistdocs-code-block.shiki .line[data-diff="removed"] {
+  color: var(--ds-red-900);
+  background: var(--ds-red-100);
+}
+.geistdocs-code-block.shiki .line[data-diff="added"] {
+  color: var(--ds-green-900);
+  background: var(--ds-green-100);
+}
+/* Geistdocs derives the header's copy text from the code body. Keep that
+   source in the shared block, but show the rendered document in its place. */
+.source-header[data-geist-code-block] {
+  margin-block: 0;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.source-header > [data-section="content"] {
+  display: none;
+}
+.intent-body {
+  border: 1px solid var(--ds-gray-400);
+  border-top: 0;
+  border-radius: 0 0 8px 8px;
+  padding: 20px;
+  font-family: var(--font-geist-sans), sans-serif;
+}
+.intent-body > :first-child {
+  margin-top: 0;
+}
+.intent-body > :last-child {
+  margin-bottom: 0;
+}

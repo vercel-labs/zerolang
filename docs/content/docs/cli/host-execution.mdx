@@ -12,7 +12,7 @@ related:
 The host commands run machine code inside `guest-exec` (`native/guest-exec.c`), which the binary
 looks for next to itself, or on the built-in AArch64 emulator for `linux-aarch64` leaves and
 `EM_AARCH64` static ELF64 images when running on a non-arm64/non-Linux host or when `guest-exec` is
-absent. The leaf commands verify the bytes first, so a leaf the verifier rejects never runs. Each
+absent. By default, the leaf commands reject unverified machine code before execution. Each
 command prints one JSON verdict on `stdout` and exits 0 when the guest `returned` or `exited` with
 the prediction, if any, matching, 1 when the verifier refused the bytes, the run ended any other
 way, or a prediction diverged, and 2 when the command itself could not run.
@@ -67,12 +67,18 @@ to the ceiling. The ceilings are 60000 ms of wall clock, 60000 ms of CPU, 256 Mi
 
 ### The verdict
 
+The `find_byte` routine returns the first matching index, or the input length if there is no
+match. With empty input, the result must be zero. From the repository root on Linux x86-64
+with `guest-exec` installed:
+
 ```sh
-$ zero run-leaf --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 --stdin-hex 616263
-{"ok":true,"outcome":"returned","result":"0x126","resultDec":"294","exit":0,"stdout":"","stderr":"","stdoutTruncated":false,"stderrTruncated":false,"signal":null,"signalName":null,"fault":null,"isolation":{"seccomp":true,"namespaces":true,"required":true,"root":true,"fs":false},"addresses":{"code":"0x10001000","input":"0x20001ffd","stackTop":"0x30011000"},"limits":{"timeoutMs":2000,"cpuMs":1000,"rssBytes":16777216,"stdoutCap":65536,"stderrCap":65536,"maxCodeBytes":65536,"maxInputBytes":4096,"stackBytes":65536},"steps":0,"trace":[],"diff":null,"mode":"leaf","entry":"0x0","argv":[],"syscalls":{"declared":["read","write","exit_group","rt_sigreturn"]},"regions":[{"name":"code","base":"0x10001000","size":4096,"perms":"rx","fileOffset":0},{"name":"input","base":"0x20001000","size":4096,"perms":"r","fileOffset":null},{"name":"input-guard","base":"0x20002000","size":4096,"perms":"none","fileOffset":null},{"name":"stack","base":"0x30001000","size":65536,"perms":"rw","fileOffset":null},{"name":"stack-guard","base":"0x30000000","size":4096,"perms":"none","fileOffset":null}],"faultClass":null,"faultRegion":null,"source":null,"hwBreakpoints":0,"hwSlots":[],"hwHits":[],"hwHitsTruncated":false,"verified":true,"wallUs":0}
+zero pack --file docs/fixtures/x86_64/find_byte.hex --out find_byte.bin
+zero run-leaf --code find_byte.bin --stdin-hex "" --no-compact
 ```
 
-The input `616263` is `abc`, and the leaf returned 97 + 98 + 99 = 294.
+```json title="Selected fields"
+{"ok":true,"outcome":"returned","result":"0x0","resultDec":"0","verified":true}
+```
 
 | Field | Meaning |
 | --- | --- |
@@ -92,10 +98,8 @@ The input `616263` is `abc`, and the leaf returned 97 + 98 + 99 = 294.
 
 A leaf the verifier rejects is refused with status 1 before any guest starts:
 
-```sh
-$ zero run-leaf --code-hex 31c048ffc0ebfb
-{"ok":false,"error":"unverified","code":"non-monotone-back-edge","message":"the counter has no bounded value at its update, so a wrap cannot be ruled out"}
-```
+For example, `non-monotone-back-edge` means the verifier could not establish a bounded
+loop counter. See [verification refusals](/docs/cli/verifier-and-catalog#refusals).
 
 With `--unverified`, the same bytes run and the report carries `"verified": false`.
 
@@ -202,6 +206,7 @@ nothing runs. `--project` and `--unverified` together are a usage error.
 | `--allow-advisory-rss` | off | Opt-in weaker fallback that polls `/proc/<pid>/statm` when `--max-virtual-bytes` is requested on a host without delegated cgroup v2, reporting `memoryEnforcement: "advisory-poll"` |
 | `--cgroup-root <dir>` | auto | Verified delegated cgroup v2 parent directory under `/sys/fs/cgroup` for transient guest memory cgroups |
 | `--allow-syscalls <list>` | `elf-static` | A profile (`elf-static`, `runtime-libc`, `runtime-go`, `leaf`) or a list of syscall names. Both named profiles and custom lists enforce mandatory BPF guards banning `PROT_EXEC` on `mmap`/`mprotect`, restricting `prctl` to read-only/name/VMA-name options, restricting `clone` to thread-only 64-bit flags, restricting `tgkill` to the guest's own thread group, and returning `ENOSYS` for `clone3`. Under `runtime-libc`, `SIGALRM` and `SIGPIPE` are delivered to the guest, and under `runtime-go`, `SIGURG` is also delivered with up to 16 supervised threads (`thread-limit` on overflow). Fatal signals (`SIGSEGV`, `SIGBUS`, `SIGILL`, `SIGFPE`, `SIGABRT`, `SIGSYS`, `SIGXCPU`) are never forwarded to guest handlers, so Go nil-pointer dereferences always terminate with `outcome: "fault"` rather than entering `recover()` |
+| `--max-bss-bytes <n>` | <Num>1048576</Num> | Opt-in upper bound on non-executable zero-filled `.bss` `PT_LOAD` size during project verification (`1048576` to `268435456`) |
 | `--max-code <n>` | <Num>16777216</Num> | The largest image the helper reads |
 | `--max-input <n>` | <Num>1048576</Num> | The largest input the helper reads |
 | `--stack-bytes <n>` | <Num>65536</Num> | The stack, with a guard page below it |
@@ -277,36 +282,13 @@ past the end rather than refused.
 
 ### Output
 
+The recording includes samples both inside and outside the program. Map addresses to the labels
+in `drop.hex` and report the three hottest lines. From the repository root:
+
 ```sh
-$ zero profile --file drop.hex --perf-input samples.txt --load-va 0x555555554000 --top 3
-```
-
-`drop.hex` labels its ranges and comments each line:
-
-```text non-leaf title="drop.hex"
-0000: 31 c0              ; entry: xor eax, eax
-0002: 48 85 f6           ; test rsi, rsi
-0005: 74 0c              ; jz done
-0007: 8a 07              ; copy: mov al, byte [rdi]
-0009: 88 47 01           ; mov byte [rdi+1], al
-000c: 48 ff c0           ; inc rax
-000f: 0f b6 0c 17        ; movzx ecx, byte [rdi+rdx]
-0013: 48 ff c2           ; inc rdx
-0016: c3                 ; done: ret
-```
-
-`samples.txt` is the output of `perf script -F ip,period,event`. `perf` prints the period, the
-event, and then the address, whatever order the flag names them in:
-
-```text title="samples.txt"
-    250000 cycles:      555555554000
-     50000 cycles:      555555554002
-     25000 cycles:      555555554002
-     12500 cycles:      555555554007
-     12500 cycles:      555555554009
-      6250 cycles:      555555554013
-    100000 cycles:      555555554100
-     50000 cycles:      555555553000
+cd test/fixtures/perf
+zero profile --file drop.hex --perf-input ip-period-event.perf-script.txt \
+  --load-va 0x555555554000 --top 3
 ```
 
 The report keeps the hottest lines and ranges. The hot-line list is cut to two entries here.

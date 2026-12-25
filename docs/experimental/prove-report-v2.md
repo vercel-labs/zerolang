@@ -7,7 +7,7 @@ Its machine-readable schema lives at [`docs/schemas/zerolang-prove-report-v2.sch
 
 - Every SMT proof receipt carries `"schema": "zerolang-proof-receipt-v2"`.
 - Top-level and nested object shapes are frozen under `v2`: consumers may rely on the documented field names, value types, digest formats, and exit codes.
-- Additive optional fields may be introduced without changing `schema`; removing, renaming, or repurposing any frozen field requires a new schema version (`zerolang-proof-receipt-v3`).
+- Additive optional fields may be introduced without changing `schema`. Removing, renaming, or repurposing any frozen field requires a new schema version (`zerolang-proof-receipt-v3`).
 - `parseAndValidateProofReceipt` accepts `zerolang-proof-receipt-v2` (and marks pre-v2 receipts as `legacy: true`) while failing closed on unknown schema identifiers. `validateProveReportV2` enforces the complete closed `v2` receipt contract.
 
 ## Exit codes
@@ -55,8 +55,8 @@ Its machine-readable schema lives at [`docs/schemas/zerolang-prove-report-v2.sch
 | `solved_queries` | array | Every dispatched solver query (`vc_name`, `role`, `part_index`, `query_sha256`, `solver`, `status`, `ms`, optional `steps`, `reduction_checked`, `callee_target`, optional `detail`) |
 | `side_channel` | object | Constant-time and secret-erasure attestation (`{ checked: false }` or full CT model/table hashes) |
 | `experimental` | `"prove"` | Experimental feature marker appended by the CLI registry |
-| `concurrency_model` | `"single-thread-atomics"` \| `"interference-havoc"` (`wasm*-threads-v1` only) | Required on `wasm32-threads-v1` / `wasm64-threads-v1` lowerings; forbidden on legacy lowerings |
-| `shared_memory` | boolean (`wasm*-threads-v1` only) | Must be `false` under `single-thread-atomics`; `true` or `false` under `interference-havoc` |
+| `concurrency_model` | `"single-thread-atomics"` \| `"interference-havoc"` (`wasm*-threads-v1` only) | Required on `wasm32-threads-v1` / `wasm64-threads-v1` lowerings, forbidden on legacy lowerings |
+| `shared_memory` | boolean (`wasm*-threads-v1` only) | Must be `false` under `single-thread-atomics`. `true` or `false` under `interference-havoc` |
 | `atomics_count` | integer >= 0 (`wasm*-threads-v1` only) | Count of `0xfe` instructions in the proved function body |
 | `proof_scope` | `"post-instantiation-invocation"` (`wasm*-threads-v1` only) | Explicit invocation scope of the proof certificate |
 | `blocking_context` | `"main" \| "worker"` (`wasm*-threads-v1` only) | Declared embedding context (`--blocking-context`), bound into proof cache keys |

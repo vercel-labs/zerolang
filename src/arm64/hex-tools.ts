@@ -1045,6 +1045,392 @@ function detectSpXzrTrap(
   return null;
 }
 
+const MAX_ARM64_IMM_COMMENT_CHARS = 512;
+
+function isAsciiSpace(ch: number): boolean {
+  return ch === 32 || ch === 9 || ch === 10 || ch === 13;
+}
+
+function isAsciiDigit(ch: number): boolean {
+  return ch >= 48 && ch <= 57;
+}
+
+function isAsciiHexDigit(ch: number): boolean {
+  return (ch >= 48 && ch <= 57) || (ch >= 65 && ch <= 70) || (ch >= 97 && ch <= 102);
+}
+
+function isImmImmediateExprOrIdentChar(ch: number): boolean {
+  if ((ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || ch === 95) {
+    return true;
+  }
+  return (
+    ch === 43 || // +
+    ch === 45 || // -
+    ch === 42 || // *
+    ch === 47 || // /
+    ch === 37 || // %
+    ch === 38 || // &
+    ch === 124 || // |
+    ch === 94 || // ^
+    ch === 46 || // .
+    ch === 60 || // <
+    ch === 62 // >
+  );
+}
+
+function startsWithBinaryExprOp(text: string, pos: number): boolean {
+  if (pos >= text.length) return false;
+  const ch = text.charCodeAt(pos);
+  if (
+    ch === 43 || // +
+    ch === 45 || // -
+    ch === 42 || // *
+    ch === 37 || // %
+    ch === 38 || // &
+    ch === 124 || // |
+    ch === 94 // ^
+  ) {
+    return true;
+  }
+  if (ch === 47) {
+    // `/` is division unless `//` line comment
+    return pos + 1 >= text.length || text.charCodeAt(pos + 1) !== 47;
+  }
+  if (ch === 60 && pos + 1 < text.length && text.charCodeAt(pos + 1) === 60) {
+    return true; // <<
+  }
+  if (ch === 62 && pos + 1 < text.length && text.charCodeAt(pos + 1) === 62) {
+    return true; // >>
+  }
+  return false;
+}
+
+/** Linear hand scanner for `#<int>` (decimal or `0x` hex); returns null on expressions, floats, or oversized text. */
+function extractLeadingHashInt(text: string): { value: number; rest: string } | null {
+  if (text.length > MAX_ARM64_IMM_COMMENT_CHARS) {
+    return null;
+  }
+  const len = text.length;
+  let pos = 0;
+  while (pos < len && isAsciiSpace(text.charCodeAt(pos))) {
+    pos += 1;
+  }
+  if (pos >= len || text.charCodeAt(pos) !== 35) {
+    return null; // '#'
+  }
+  pos += 1;
+  while (pos < len && isAsciiSpace(text.charCodeAt(pos))) {
+    pos += 1;
+  }
+  if (pos >= len) {
+    return null;
+  }
+  let sign = 1;
+  const signCh = text.charCodeAt(pos);
+  if (signCh === 45) {
+    sign = -1;
+    pos += 1;
+  } else if (signCh === 43) {
+    pos += 1;
+  }
+  if (pos >= len) {
+    return null;
+  }
+  let mag = 0;
+  if (
+    text.charCodeAt(pos) === 48 &&
+    pos + 1 < len &&
+    (text.charCodeAt(pos + 1) === 120 || text.charCodeAt(pos + 1) === 88)
+  ) {
+    pos += 2;
+    const hexStart = pos;
+    while (pos < len && isAsciiHexDigit(text.charCodeAt(pos))) {
+      pos += 1;
+    }
+    if (pos === hexStart) {
+      return null;
+    }
+    mag = parseInt(text.slice(hexStart, pos), 16);
+  } else {
+    const decStart = pos;
+    while (pos < len && isAsciiDigit(text.charCodeAt(pos))) {
+      pos += 1;
+    }
+    if (pos === decStart) {
+      return null;
+    }
+    mag = parseInt(text.slice(decStart, pos), 10);
+  }
+  if (Number.isSafeInteger(mag) === false) {
+    return null;
+  }
+  // Do not misparse compound expressions (`#8+8`, `#8 + 8`, `#1 << 4`), floats (`#1.5`), or suffixed tokens.
+  if (pos < len && isImmImmediateExprOrIdentChar(text.charCodeAt(pos))) {
+    return null;
+  }
+  let restPos = pos;
+  while (restPos < len && isAsciiSpace(text.charCodeAt(restPos))) {
+    restPos += 1;
+  }
+  if (startsWithBinaryExprOp(text, restPos)) {
+    return null;
+  }
+  const value = sign * mag;
+  return {
+    value: value === 0 ? 0 : value,
+    rest: text.slice(restPos).trimEnd(),
+  };
+}
+
+type OptionalLslShift =
+  | { kind: "none" }
+  | { kind: "shift"; value: number }
+  | { kind: "unparsed" };
+
+/** Linear hand scanner for optional `, lsl #<int>` shift suffix. */
+function extractOptionalLslShift(rest: string): OptionalLslShift {
+  if (rest.length > MAX_ARM64_IMM_COMMENT_CHARS) {
+    return { kind: "unparsed" };
+  }
+  const len = rest.length;
+  let pos = 0;
+  while (pos < len && isAsciiSpace(rest.charCodeAt(pos))) {
+    pos += 1;
+  }
+  if (pos >= len || rest.charCodeAt(pos) !== 44) {
+    return { kind: "none" }; // ','
+  }
+  pos += 1;
+  while (pos < len && isAsciiSpace(rest.charCodeAt(pos))) {
+    pos += 1;
+  }
+  if (pos + 3 > len) {
+    return { kind: "none" };
+  }
+  const c0 = rest.charCodeAt(pos) | 32;
+  const c1 = rest.charCodeAt(pos + 1) | 32;
+  const c2 = rest.charCodeAt(pos + 2) | 32;
+  if (c0 !== 108 || c1 !== 115 || c2 !== 108) {
+    return { kind: "none" }; // 'l', 's', 'l'
+  }
+  pos += 3;
+  if (pos < len && !isAsciiSpace(rest.charCodeAt(pos)) && rest.charCodeAt(pos) !== 35) {
+    return { kind: "none" };
+  }
+  while (pos < len && isAsciiSpace(rest.charCodeAt(pos))) {
+    pos += 1;
+  }
+  if (pos >= len || rest.charCodeAt(pos) !== 35) {
+    return { kind: "none" };
+  }
+  const parsed = extractLeadingHashInt(rest.slice(pos));
+  if (parsed === null) {
+    return { kind: "unparsed" };
+  }
+  return { kind: "shift", value: parsed.value };
+}
+
+function checkArm64ImmDisagreement(
+  operandText: string,
+  insn: DecodedInsn,
+  line: number,
+  origin: number,
+  absolute: number,
+): string | null {
+  if (operandText.length > MAX_ARM64_IMM_COMMENT_CHARS) {
+    return null;
+  }
+  // 1. Immediate memory offsets (`[base, #imm]`, `[base, #imm]!`, `[base], #imm`, `[base]`).
+  if (
+    insn.memAccess.length > 0 &&
+    insn.opName !== "ld1" &&
+    insn.opName !== "st1" &&
+    insn.opName !== "ld1r"
+  ) {
+    const access = insn.memAccess[0];
+    if (access === undefined || access.ripRelative || access.index !== null) {
+      return null;
+    }
+    const open = operandText.indexOf("[");
+    const close = open >= 0 ? operandText.indexOf("]", open + 1) : -1;
+    if (open < 0 || close < 0) {
+      return null;
+    }
+    const inside = operandText.slice(open + 1, close).trim();
+    const after = operandText.slice(close + 1).trim();
+    const parts = inside.split(",");
+    if (parts.length >= 2) {
+      const parsed = extractLeadingHashInt(parts[1] as string);
+      if (parsed === null) {
+        return null;
+      }
+      if (insn.writeback === "post") {
+        return (
+          "line " + String(line) + ": the comment names in-bracket offset #" + String(parsed.value) +
+          ", but the " + insn.opName + " at " + at(origin + absolute) +
+          " is post-indexed (offset #" + String(insn.immediate ?? 0) + ")"
+        );
+      }
+      const commentPre = after.startsWith("!");
+      if (commentPre && insn.writeback !== "pre") {
+        return (
+          "line " + String(line) + ": the comment writes pre-index writeback (!), but the " +
+          insn.opName + " at " + at(origin + absolute) + " is not pre-indexed"
+        );
+      }
+      if (!commentPre && insn.writeback === "pre") {
+        return (
+          "line " + String(line) + ": the comment omits pre-index writeback (!), but the " +
+          insn.opName + " at " + at(origin + absolute) + " is pre-indexed"
+        );
+      }
+      const actualDisp =
+        insn.writeback === "pre" && insn.immediate !== null ? insn.immediate : access.disp;
+      if (parsed.value !== actualDisp) {
+        return (
+          "line " + String(line) + ": the comment names memory offset #" + String(parsed.value) +
+          ", but the " + insn.opName + " at " + at(origin + absolute) +
+          " encodes #" + String(actualDisp)
+        );
+      }
+      return null;
+    }
+    if (parts.length === 1 && inside.length > 0) {
+      if (after.startsWith(",")) {
+        const afterComma = after.slice(1).trim();
+        if (afterComma.startsWith("#")) {
+          const post = extractLeadingHashInt(afterComma);
+          if (post === null) {
+            // Unsupported immediate expression in post-index offset (e.g. `#8+8`): skip rather than treating as `#0`.
+            return null;
+          }
+          if (insn.writeback !== "post") {
+            return (
+              "line " + String(line) + ": the comment names post-index offset #" + String(post.value) +
+              ", but the " + insn.opName + " at " + at(origin + absolute) +
+              " is not post-indexed (offset #" + String(access.disp) + ")"
+            );
+          }
+          if (insn.immediate !== null && post.value !== insn.immediate) {
+            return (
+              "line " + String(line) + ": the comment names post-index offset #" + String(post.value) +
+              ", but the " + insn.opName + " at " + at(origin + absolute) +
+              " encodes #" + String(insn.immediate)
+            );
+          }
+          return null;
+        }
+      }
+      if (after.startsWith("!") && insn.writeback !== "pre") {
+        return (
+          "line " + String(line) + ": the comment writes pre-index writeback (!), but the " +
+          insn.opName + " at " + at(origin + absolute) + " is not pre-indexed"
+        );
+      }
+      if (!after.startsWith("!") && insn.writeback === "pre") {
+        return (
+          "line " + String(line) + ": the comment omits pre-index writeback (!), but the " +
+          insn.opName + " at " + at(origin + absolute) + " is pre-indexed"
+        );
+      }
+      const actualDisp =
+        insn.writeback !== "none" && insn.immediate !== null ? insn.immediate : access.disp;
+      if (actualDisp !== 0) {
+        return (
+          "line " + String(line) + ": the comment names memory offset #0, but the " +
+          insn.opName + " at " + at(origin + absolute) + " encodes #" + String(actualDisp)
+        );
+      }
+    }
+    return null;
+  }
+
+  // 2. Add/Sub/Cmp/Cmn immediate (`#imm12{, lsl #12}`).
+  if (
+    (insn.opName === "add" ||
+      insn.opName === "adds" ||
+      insn.opName === "sub" ||
+      insn.opName === "subs" ||
+      insn.opName === "cmp" ||
+      insn.opName === "cmn") &&
+    insn.srcReg2 === null &&
+    insn.immediate !== null
+  ) {
+    const hash = operandText.indexOf("#");
+    if (hash < 0) {
+      return null;
+    }
+    const parsed = extractLeadingHashInt(operandText.slice(hash));
+    if (parsed === null) {
+      return null;
+    }
+    const shift = extractOptionalLslShift(parsed.rest);
+    if (shift.kind === "unparsed") {
+      return null;
+    }
+    let stated = parsed.value;
+    if (shift.kind === "shift") {
+      if (shift.value === 12) {
+        stated = parsed.value * 4096;
+      } else if (shift.value !== 0) {
+        return null;
+      }
+    }
+    if (stated !== insn.immediate) {
+      return (
+        "line " + String(line) + ": the comment names immediate #" + String(stated) +
+        ", but the " + insn.opName + " at " + at(origin + absolute) +
+        " encodes #" + String(insn.immediate)
+      );
+    }
+    return null;
+  }
+
+  // 3. Move-wide (`movz`, `movk`) immediate (`#imm16{, lsl #shift}`).
+  if ((insn.opName === "movz" || insn.opName === "movk") && insn.immediate !== null) {
+    const hash = operandText.indexOf("#");
+    if (hash < 0) {
+      return null;
+    }
+    const parsed = extractLeadingHashInt(operandText.slice(hash));
+    if (parsed === null || parsed.value < 0) {
+      return null;
+    }
+    const shift = extractOptionalLslShift(parsed.rest);
+    if (shift.kind === "unparsed") {
+      return null;
+    }
+    const shiftVal = shift.kind === "shift" ? shift.value : null;
+    if (insn.opName === "movz") {
+      if (shiftVal !== null && shiftVal !== 0 && shiftVal !== 16 && shiftVal !== 32) {
+        return null;
+      }
+      const mult = shiftVal === 32 ? 4294967296 : shiftVal === 16 ? 65536 : 1;
+      const stated = parsed.value * mult;
+      if (stated !== insn.immediate) {
+        return (
+          "line " + String(line) + ": the comment names immediate #" + String(stated) +
+          ", but the " + insn.opName + " at " + at(origin + absolute) +
+          " encodes #" + String(insn.immediate)
+        );
+      }
+      return null;
+    }
+    const actualShift = insn.bitfieldLsb ?? 0;
+    const statedShift = shiftVal ?? 0;
+    if (parsed.value !== insn.immediate || statedShift !== actualShift) {
+      return (
+        "line " + String(line) + ": the comment names immediate #" + String(parsed.value) +
+        (statedShift !== 0 ? ", lsl #" + String(statedShift) : "") +
+        ", but the " + insn.opName + " at " + at(origin + absolute) +
+        " encodes #" + String(insn.immediate) +
+        (actualShift !== 0 ? ", lsl #" + String(actualShift) : "")
+      );
+    }
+  }
+  return null;
+}
+
 function fromOffsetProblem(problem: OffsetProblem): LintFinding {
   return {
     severity: "problem",
@@ -2370,6 +2756,22 @@ export function lintArm64Source(
               insn.opName + " at " + at(origin + absolute) + " names " + namesText(actualCanon),
             ...place,
           });
+        } else {
+          const immProblem = checkArm64ImmDisagreement(
+            operandText,
+            insn,
+            record.line,
+            origin,
+            absolute,
+          );
+          if (immProblem !== null) {
+            problems.push({
+              severity: "problem",
+              code: "comment-disagreement",
+              message: immProblem,
+              ...place,
+            });
+          }
         }
       }
 

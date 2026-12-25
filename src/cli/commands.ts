@@ -152,7 +152,13 @@ import type { CallDiagnostic } from "../verify/cfg.ts";
 import { leafFlow, type FlowSummary } from "../verify/flow.ts";
 import { parseHexInput, type HexLine, type WordOrder } from "../verify/parse-hex.ts";
 import { packHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
-import { hasElfMagic, inspectImageEnvelope, type CatalogRange } from "../verify/elf.ts";
+import {
+  hasElfMagic,
+  inspectImageEnvelope,
+  MAX_BSS_BYTES_USAGE,
+  parseMaxBssBytes,
+  type CatalogRange,
+} from "../verify/elf.ts";
 import { verifyElfAgainstProject } from "../verify/elf-project.ts";
 import {
   allowedSyscallOffsetsByRange,
@@ -2768,6 +2774,18 @@ function testCommand(args: Args): number {
   if (testMode.ok === false) {
     return usageError(testMode.detail);
   }
+  let maxBssBytes: number | undefined = undefined;
+  if (hasFlag(args, "max-bss-bytes")) {
+    const maxBssArg = flagValue(args, "max-bss-bytes");
+    if (maxBssArg === null) {
+      return usageError("--max-bss-bytes needs a value");
+    }
+    const parsedBss = parseMaxBssBytes(maxBssArg);
+    if (parsedBss === null) {
+      return usageError(MAX_BSS_BYTES_USAGE);
+    }
+    maxBssBytes = parsedBss;
+  }
   const wantThreads = hasFlag(args, "threads");
   const wantScripts = hasFlag(args, "scripts");
   const wantCovFlag = hasFlag(args, "coverage") || flagValue(args, "coverage-dir") !== null;
@@ -2885,7 +2903,10 @@ function testCommand(args: Args): number {
         }
       }
     }
-    const elfVerdict = verifyElfAgainstProject(project.app, project.dir, { layout: "standalone" });
+    const elfVerdict = verifyElfAgainstProject(project.app, project.dir, {
+      layout: "standalone",
+      maxBssBytes,
+    });
     if (elfVerdict.status === "usage") {
       return usageError(elfVerdict.message);
     }
@@ -3000,6 +3021,7 @@ function testCommand(args: Args): number {
   if (wantCoverage) {
     const mapRes = buildProjectCoverageMap(project, {
       layout: isStandaloneElf ? "standalone" : "envelope",
+      maxBssBytes,
     });
     if (mapRes.ok === false) {
       return refuse(mapRes.code, mapRes.message);

@@ -525,6 +525,21 @@ test("linux-aarch64 read() into a pointer spill slot invalidates frame facts so 
   assert.equal(vControl.status, 0, vControl.stdout + vControl.stderr);
   assert.equal(parseJsonOut(vControl.stdout).ok, true);
 
+  // `sendmmsg` (nr 269) writes `msg_len` back into each `mmsghdr`, so it must havoc
+  // tracked frame spill slots too (refusing reload + load through the spilled pointer).
+  const sendmmsgSpillHex = readSpillLoadOnlyHex.replace("e80780d2", "a82180d2");
+  const sendmmsgApp = buildStandaloneElf({ machine: 183, elfType: 3, codeHex: sendmmsgSpillHex });
+  writeStandaloneProject(dir, {
+    target: "linux-aarch64",
+    abi: "zerolang-neon-arm64-v1",
+    app: sendmmsgApp,
+    usedLength: sendmmsgSpillHex.length / 2,
+    allowedSyscalls: ["sendmmsg", "exit_group"],
+  });
+  const vSendmmsg = runCli(["verify", "--project", dir, "--layout", "standalone", "--no-compact", "--json"]);
+  assert.equal(vSendmmsg.status, 1, vSendmmsg.stdout + vSendmmsg.stderr);
+  assert.equal(parseJsonOut(vSendmmsg.stdout).code, "illegal-memory-access");
+
   // Unknown-effect syscall (`ioctl`, nr 29) stays refused fail-closed even if declared in allowed_syscalls.
   const ioctlHex =
     "a80380d2" + // movz x8, #29 (ioctl)
@@ -635,6 +650,37 @@ test("linux-x86_64 read() into a pointer spill slot invalidates frame facts and 
   const tExploit = runCli(["test", "--project", dir, "--no-compact", "--json"]);
   assert.equal(tExploit.status, 1, tExploit.stdout + tExploit.stderr);
   assert.equal(parseJsonOut(tExploit.stdout).code, "illegal-memory-access");
+
+  // `sendmmsg` (nr 307 = 0x133) writes `msg_len` back into `mmsghdr`, so it must havoc
+  // tracked frame spill slots on x86-64 too.
+  const sendmmsgX64Hex =
+    "4883ec10" +
+    "48893c24" +
+    "4883fe08" +
+    "7218" +
+    "31ff" +
+    "4889e6" +
+    "ba08000000" +
+    "b833010000" + // mov eax, 307 (sendmmsg)
+    "0f05" +
+    "4c8b0424" +
+    "4d8b08" +
+    "4883c410" +
+    "b8e7000000" +
+    "31ff" +
+    "0f05";
+  const sendmmsgX64App = buildStandaloneElf({ machine: 62, elfType: 2, codeHex: sendmmsgX64Hex, codeSize: 0x100 });
+  writeStandaloneProject(dir, {
+    target: "linux-x86_64",
+    abi: "zerolang-func-v2",
+    app: sendmmsgX64App,
+    capacity: 0x100,
+    usedLength: sendmmsgX64Hex.length / 2,
+    allowedSyscalls: ["sendmmsg", "exit_group"],
+  });
+  const vSendmmsgX64 = runCli(["verify", "--project", dir, "--layout", "standalone", "--no-compact", "--json"]);
+  assert.equal(vSendmmsgX64.status, 1, vSendmmsgX64.stdout + vSendmmsgX64.stderr);
+  assert.equal(parseJsonOut(vSendmmsgX64.stdout).code, "illegal-memory-access");
 
   // Unknown-effect syscall (`ioctl`, nr 16) stays refused fail-closed even if declared in allowed_syscalls.
   const ioctlHex =

@@ -15,48 +15,16 @@ command, so a `.wasm` file needs no Wasmtime, V8, or `wasm-tools` to run. Those 
 oracles in continuous integration, not runtime dependencies.
 
 The `wasm32-*` and `wasm64-*` targets, profiles, slot layout, and import policy are normative in
-`docs/wasm-contract.md`. This page covers installing `zero`, building `wasm32` and `wasm64` modules
+`docs/wasm-contract.md`. This page covers packing and checking `wasm32` and `wasm64` modules
 end to end, and the commands that work on a module.
 
-## Install
+## Add two integers
 
-```sh
-curl -fsSL https://zerolang.ai/install.sh | sh
-```
+Start with `intent.md`: the exported function `add` returns the low 32 bits of the sum of two
+32-bit integers. It does not read or write memory.
 
-`zero` is one binary and the wasm commands need nothing beside it. The Linux x86-64 guest helper
-(`guest-exec`) is used by `run-leaf`, `trace-leaf`, `run-elf`, and `fuzz` on native images, not by
-any wasm command.
-
-Building from source needs Node.js, `pnpm`, `clang`, and `lld`:
-
-```sh
-pnpm install
-pnpm run build
-install -m 0755 dist/zero ~/.local/bin/zero
-```
-
-## Quick start
-
-`add.hex` holds one exported function, `add(a: i32, b: i32) -> i32`, and one memory bounded at one
-page. Every line starts with the byte offset it belongs to, and the comment after `;` says what the
-bytes are:
-
-```text non-leaf title="add.hex"
-0000: 00 61 73 6d           ; magic \0asm
-0004: 01 00 00 00           ; version 1
-0008: 01 07                 ; type section, 7 bytes
-000a: 01 60 02 7f 7f 01 7f  ; 1 type: (i32, i32) -> (i32)
-0011: 03 02                 ; function section, 2 bytes
-0013: 01 00                 ; 1 function, type 0
-0015: 05 04                 ; memory section, 4 bytes
-0017: 01 01 01 01           ; 1 memory, min 1 page, max 1 page
-001b: 07 07                 ; export section, 7 bytes
-001d: 01 03 61 64 64 00 00  ; 1 export: "add" -> func 0
-0024: 0a 09                 ; code section, 9 bytes
-0026: 01 07                 ; 1 body, 7 bytes
-0028: 00 20 00 20 01 6a 0b  ; 0 locals, local.get 0, local.get 1, i32.add, end
-```
+[Install zero](/docs/install). Save the agent-authored [add.hex](https://github.com/vercel-labs/zerolang/blob/main/docs/fixtures/wasm/add.hex)
+in a working directory. The file contains the entire module, including one page of memory.
 
 `--target wasm32-core` is what makes `fmt`, `lint`, and `lint-offsets` read these bytes as
 WebAssembly instructions instead of x86-64 ones:
@@ -64,11 +32,11 @@ WebAssembly instructions instead of x86-64 ones:
 ```sh
 zero fmt --target wasm32-core --file add.hex --check
 zero lint --target wasm32-core --file add.hex
-zero pack --file add.hex --out add.wasm
+zero pack --file add.hex --out add.wasm --no-compact
 ```
 
 `zero pack` writes the bytes exactly as framed, gaps and all, and prints the byte count and SHA-256
-of what it wrote. With the section lengths above there are no gaps:
+of what it wrote. This module has no gaps:
 
 ```json
 {
@@ -93,7 +61,7 @@ zero trace --wasm add.wasm --invoke add --arg i32:2 --arg i32:40
 
 `validate-wasm` decodes and type-checks the module. `verify-wasm-leaf` proves the static properties
 the profile requires of every function. `trace` runs the module on the interpreter and prints every
-step it took:
+step it took. These are the result fields:
 
 ```json
 {
@@ -159,6 +127,8 @@ emits two verification conditions, `vc_non_vacuity` and `vc_entry_0_ret`, and di
 so no pair of inputs breaks it. The receipt has `"schema": "zerolang-proof-receipt-v2"`,
 `"ok": true`, `"verdict": "PROVED"`, `"code": "ok"`, and `"solver": "z3"`, and the command exits 0.
 
+### Change one instruction byte
+
 To see the same spec reject a module, copy `add.hex` to `or.hex` and change `i32.add` (`6a`) to
 `i32.or` (`72`) on the last line:
 
@@ -185,25 +155,9 @@ postcondition rules out, and exits 1.
 
 ## Memory64 (`wasm64-core`) example
 
-`wasm64-core` and `wasm64-browser` use 64-bit (`i64`) linear memory addressing (memory limits flags
-`0x05` with an explicit `max`, `i64` memory addresses and offsets). Changing `add.hex` to `i64`
-types (`0x7e`), Memory64 limits (`0x05`), and `i64.add` (`0x7c`) produces a 47-byte Memory64 module:
-
-```text non-leaf title="add64.hex"
-0000: 00 61 73 6d           ; magic \0asm
-0004: 01 00 00 00           ; version 1
-0008: 01 07                 ; type section, 7 bytes
-000a: 01 60 02 7e 7e 01 7e  ; 1 type: (i64, i64) -> (i64)
-0011: 03 02                 ; function section, 2 bytes
-0013: 01 00                 ; 1 function, type 0
-0015: 05 04                 ; memory section, 4 bytes
-0017: 01 05 01 01           ; 1 memory64, min 1 page, max 1 page
-001b: 07 07                 ; export section, 7 bytes
-001d: 01 03 61 64 64 00 00  ; 1 export: "add" -> func 0
-0024: 0a 09                 ; code section, 9 bytes
-0026: 01 07                 ; 1 body, 7 bytes
-0028: 00 20 00 20 01 7c 0b  ; 0 locals, local.get 0, local.get 1, i64.add, end
-```
+For the 64-bit variant, `intent.md` specifies a sum that wraps at 64 bits. Save
+[add64.hex](https://github.com/vercel-labs/zerolang/blob/main/docs/fixtures/wasm/add64.hex)
+and the spec below. `wasm64-core` and `wasm64-browser` use 64-bit linear memory addressing.
 
 ```json title="add64.spec.json"
 {
@@ -253,23 +207,9 @@ the `0x05` Memory64 limits flag fail-closed with `"code": "wasm-invalid-limits"`
 The four opt-in WebAssembly Threads targets (`wasm32-core-threads`, `wasm32-browser-threads`,
 `wasm64-core-threads`, `wasm64-browser-threads`) add shared linear memory (`0x03` / `0x07`,
 explicit `max` required) and all 67 `0xfe` atomic instructions with exact natural alignment.
-`atomic_inc.hex` is a 51-byte shared-memory module that atomically increments `i32` at address `0`:
-
-```text non-leaf title="atomic_inc.hex"
-0000: 00 61 73 6d                             ; magic \0asm
-0004: 01 00 00 00                             ; version 1
-0008: 01 05                                   ; type section, 5 bytes
-000a: 01 60 00 01 7f                          ; 1 type: () -> (i32)
-000f: 03 02                                   ; function section, 2 bytes
-0011: 01 00                                   ; 1 function, type 0
-0013: 05 04                                   ; memory section, 4 bytes
-0015: 01 03 01 01                             ; 1 shared memory32 (0x03), min 1, max 1
-0019: 07 07                                   ; export section, 7 bytes
-001b: 01 03 69 6e 63 00 00                    ; 1 export: "inc" -> func 0
-0022: 0a 0f                                   ; code section, 15 bytes
-0024: 01 0d                                   ; 1 body, 13 bytes
-0026: 00 41 00 41 01 fe 1e 02 00 fe 03 00 0b  ; i32.const 0, i32.const 1, i32.atomic.rmw.add, atomic.fence, end
-```
+The rule in `intent.md` for this module is to increment the 32-bit integer at address zero
+atomically and return its previous value. Save the [atomic_inc.hex module](https://github.com/vercel-labs/zerolang/blob/main/docs/fixtures/wasm/atomic_inc.hex)
+in the working directory.
 
 ```sh
 zero fmt --target wasm32-core-threads --file atomic_inc.hex --check
@@ -358,7 +298,7 @@ as `wasm-decode-limit`. [Commands](/docs/wasm/commands) lists each limit.
   Runtime memory defaults to 64 MiB and enforces a 4 GiB hard ceiling on `--max-memory`.
 - `verify-wasm-leaf` takes a `.wasm` file, or one function body as hex (`--hex`) or as a framed hex
   source (`--file`) on non-threads targets. On threads targets, `verify-wasm-leaf` is **module-only**
-  (`--wasm`; raw `--hex`/`--file` bodies are refused as `target-not-implemented`), defaults to
+  (`--wasm`, since raw `--hex`/`--file` bodies are refused as `target-not-implemented`), defaults to
   `grantEntryAbi = false` (pass `--assume-leaf-abi`, optional `--ptr-align 1|2|4|8`, and
   `--worker-only` for `wasm*-browser-threads` `wait`), enforces `atomic_only` sub-region access
   discipline, 2-pass `alignMod` alignment, and imported-shared active-data/`start` checks, and

@@ -138,6 +138,9 @@ test("fmt is idempotent and byte-preserving on every documented example", () => 
         walk(path);
         continue;
       }
+      if (dir === join(ROOT, "docs", "fixtures", "x86_64") && entry.endsWith(".hex")) {
+        blocks.push({ name: relative(ROOT, path), text: readFileSync(path, "utf8") });
+      }
       if (entry.endsWith(".md") || entry.endsWith(".mdx")) {
         for (const block of framedBlocks(readFileSync(path, "utf8"))) {
           blocks.push({ name: relative(ROOT, path) + " block", text: block });

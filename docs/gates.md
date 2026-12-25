@@ -16,7 +16,7 @@ reported separately.
 | Axis | Definition |
 | --- | --- |
 | Pass@1, Pass@3 | Accepted within one attempt, and within three attempts (initial plus at most two repairs) |
-| Hidden wrong answers | Candidates accepted but wrong on the evaluator's hidden vectors; must be `0` for any pass |
+| Hidden wrong answers | Candidates accepted but wrong on the evaluator's hidden vectors, must be `0` for any pass |
 | Input / output tokens | Summed over every attempt, including failures and retries |
 | USD cost | Model calls, context, retries, packing, verification, and failed attempts |
 | Wall time | End-to-end per task, including verification and guest execution |
@@ -52,9 +52,9 @@ access.
 
 **Progression rule:** every model in the matrix is scored and published side by side.
 At least one model must clear a gate's thresholds to unlock the work that depends on
-it; per-model gaps are reported rather than averaged away.
+it. Per-model gaps are reported rather than averaged away.
 
-## Gate 1: can a model write the bytes?
+## Gate 1: leaf authoring
 
 Runs before any envelope packaging or write surface exists. It measures only leaf
 authoring.
@@ -70,10 +70,10 @@ authoring.
   tokens and Pass@3 without changing the default.
 - **Pass:** at least 81 of 90 accepted within three attempts, at least 24 of 30 in
   each of the three categories, and zero accepted candidates wrong on hidden vectors.
-- **Kill:** if no model passes, stop before building an envelope. Byte authoring is the
-  premise; nothing above it is worth tooling if the premise fails.
+- **Kill:** if no model passes, stop before building an envelope. The next gate requires a
+  model that can write a working leaf.
 
-## Gate 2: can an existing executable survive sequential change?
+## Gate 2: sequential edits
 
 - **Tasks:** 10 independently frozen programs, each receiving 10 sequential edits (100
   valid transactions), split evenly across literal, predicate, loop-state,
@@ -82,14 +82,14 @@ authoring.
   simulated interrupted publication.
 - **Rules:** no whole-image regeneration. If an edit fails and blocks the rest of its
   chain, every blocked descendant counts as a failure.
-- **Pass:** at least 95 of 100 valid edits accepted within budget; 20 of 20 invalid
-  transactions rejected with the prior revision still runnable; zero changed bytes
-  outside declared spans; 100% of accepted revisions pass hidden regressions and
+- **Pass:** at least 95 of 100 valid edits accepted within budget, 20 of 20 invalid
+  transactions rejected with the prior revision still runnable, zero changed bytes
+  outside declared spans, 100% of accepted revisions pass hidden regressions and
   rollback exactly.
 - **Kill:** if sequential edits decay, or any invalid transaction corrupts state, halt
   and fix the contract before measuring anything else.
 
-## Gate 3: does it win outside the demo?
+## Gate 3: paired maintenance
 
 - **Tasks:** 30 new paired maintenance requests across record filters, counters, and
   validators.
@@ -124,14 +124,14 @@ authoring.
   paired order.
 - **Pass:**
   - correctness: at least 30 of 36 runs accepted, at least 10 of 12 distinct programs
-    passing in at least 2 of 3 sessions, and zero accepted wrong answers;
+    passing in at least 2 of 3 sessions, and zero accepted wrong answers.
   - attempts: median accepted program needs at most 2 repair turns per range, with the
-    hard cap of 3 attempts per range and no fallback to generated C or assembly;
+    hard cap of 3 attempts per range and no fallback to generated C or assembly.
   - size: median executable at least 3× smaller than the `clang -O3 -static` build
     (paired 95% bootstrap lower bound at least 2× smaller), inside the 1 to 4 KB
-    envelope;
+    envelope.
   - tokens: median total tokens, including retries and failures, at most 5× the C
-    baseline;
+    baseline.
   - runtime: cold startup and steady-state throughput within 1.1× of the baseline or
     better.
 - **Kill:** below 30 of 36 accepted, any accepted binary failing a hidden test, or
@@ -150,10 +150,10 @@ Measured on the same isolated hardware, in randomized paired order, at least 5
 independent runs, cold and warm separated, reporting medians and 95% bootstrap
 confidence intervals:
 
-1. correctness: 100% agreement with the baseline on hidden differential vectors;
-2. artifact size and compressed update delta;
-3. cold startup latency, process spawn to exit on minimal input;
-4. steady-state throughput on large stress inputs;
+1. correctness: 100% agreement with the baseline on hidden differential vectors.
+2. artifact size and compressed update delta.
+3. cold startup latency, process spawn to exit on minimal input.
+4. steady-state throughput on large stress inputs.
 5. peak RSS, and end-to-end accepted-edit turnaround.
 
 A win is claimed only on axes whose 95% bootstrap lower bound clears parity. Matching

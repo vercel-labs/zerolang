@@ -25,6 +25,7 @@ import { removeDirRecursiveWithRetry } from "../fs-cleanup.ts";
 import { runProjectFuzz } from "../fuzz/project-fuzz.ts";
 import { findRange, loadProject, testsDigest, type RangeSpec } from "../project/project.ts";
 import { readEvaluatorKey } from "../receipt/key.ts";
+import { MAX_BSS_BYTES_USAGE, parseMaxBssBytes } from "../verify/elf.ts";
 import { parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { runProjectLeafCasesWithCoverage, writeCovRawToDir } from "./collect.ts";
 import { emitCoberturaXml, type CoberturaEmitResult } from "./cobertura.ts";
@@ -166,6 +167,7 @@ function runMergeSubcommand(args: readonly string[]): number {
   const counterInputs: string[] = [];
   let outputPath: string | null = null;
   let projectDir: string | null = null;
+  let maxBssBytes: number | undefined = undefined;
   let requireSealed = false;
   let allowScriptCounters = false;
 
@@ -204,6 +206,16 @@ function runMergeSubcommand(args: readonly string[]): number {
       requireSealed = true;
     } else if (tok === "--allow-script-counters") {
       allowScriptCounters = true;
+    } else if (tok === "--max-bss-bytes") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const parsedBss = val !== null ? parseMaxBssBytes(val) : null;
+      if (parsedBss === null) return usageErr(MAX_BSS_BYTES_USAGE);
+      maxBssBytes = parsedBss;
+      i += 1;
+    } else if (tok.startsWith("--max-bss-bytes=")) {
+      const parsedBss = parseMaxBssBytes(tok.slice("--max-bss-bytes=".length));
+      if (parsedBss === null) return usageErr(MAX_BSS_BYTES_USAGE);
+      maxBssBytes = parsedBss;
     } else if (tok === "--json") {
       // JSON is the default output format.
     } else {
@@ -225,7 +237,7 @@ function runMergeSubcommand(args: readonly string[]): number {
     if (loaded.ok === false) {
       return refuse(loaded.code, loaded.message);
     }
-    const built = buildProjectCoverageMap(loaded.project);
+    const built = buildProjectCoverageMap(loaded.project, { maxBssBytes });
     if (built.ok === false) {
       return refuse(built.code, built.message);
     }
@@ -304,6 +316,7 @@ function runMergeSubcommand(args: readonly string[]): number {
 
 function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean): number {
   let projectDir: string | null = null;
+  let maxBssBytes: number | undefined = undefined;
   let rangeFilter: string | null = null;
   let sourcePath: string | null = null;
   let exclusionsPath: string | null = null;
@@ -472,6 +485,16 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
       if (n === null) return usageErr("--seed must be a non-negative integer");
       fuzzSeed = n;
       i += 1;
+    } else if (tok === "--max-bss-bytes") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const parsedBss = val !== null ? parseMaxBssBytes(val) : null;
+      if (parsedBss === null) return usageErr(MAX_BSS_BYTES_USAGE);
+      maxBssBytes = parsedBss;
+      i += 1;
+    } else if (tok.startsWith("--max-bss-bytes=")) {
+      const parsedBss = parseMaxBssBytes(tok.slice("--max-bss-bytes=".length));
+      if (parsedBss === null) return usageErr(MAX_BSS_BYTES_USAGE);
+      maxBssBytes = parsedBss;
     } else if (tok === "--unverified") {
       return usageErr("--unverified is not supported on zero coverage");
     } else if (tok === "--json") {
@@ -506,7 +529,7 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
 
   // Always validate and merge counters against the full unfiltered verified project map
   // so display options (--source, --range) never alter counter validation or map_digest.
-  const baseBuilt = buildProjectCoverageMap(project);
+  const baseBuilt = buildProjectCoverageMap(project, { maxBssBytes });
   if (baseBuilt.ok === false) {
     return refuse(baseBuilt.code, baseBuilt.message);
   }
@@ -517,7 +540,7 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
     if (rangeFilter !== null && findRange(project, rangeFilter) === null) {
       return refuse("range-unknown", "no range named " + rangeFilter);
     }
-    const dispBuilt = buildProjectCoverageMap(project, { sourceMap, rangeFilter });
+    const dispBuilt = buildProjectCoverageMap(project, { sourceMap, rangeFilter, maxBssBytes });
     if (dispBuilt.ok === false) {
       return refuse(dispBuilt.code, dispBuilt.message);
     }
@@ -575,6 +598,7 @@ function runReportOrOneStep(args: readonly string[], isExplicitReport: boolean):
           seed: fuzzSeed,
           coverage: true,
           coverageDir: scratchDir,
+          maxBssBytes,
         });
         if (fuzzRes.kind === "refusal") {
           if (fuzzRes.status === EXIT_USAGE) return backendErr(fuzzRes.code, fuzzRes.detail);
@@ -713,6 +737,7 @@ function loadProjectCountersContext(input: {
   requirePassingTestsOnly: boolean;
   requireSealed: boolean;
   allowScriptCounters: boolean;
+  maxBssBytes?: number;
 }): LoadedReportContext {
   const loaded = loadProject(input.projectDir);
   if (loaded.ok === false) {
@@ -727,7 +752,7 @@ function loadProjectCountersContext(input: {
     sourceMap = srcRes.map;
   }
 
-  const baseBuilt = buildProjectCoverageMap(project);
+  const baseBuilt = buildProjectCoverageMap(project, { maxBssBytes: input.maxBssBytes });
   if (baseBuilt.ok === false) {
     return { ok: false, status: EXIT_REJECTED, code: baseBuilt.code, message: baseBuilt.message };
   }
@@ -738,7 +763,11 @@ function loadProjectCountersContext(input: {
     if (input.rangeFilter !== null && findRange(project, input.rangeFilter) === null) {
       return { ok: false, status: EXIT_REJECTED, code: "range-unknown", message: "no range named " + input.rangeFilter };
     }
-    const dispBuilt = buildProjectCoverageMap(project, { sourceMap, rangeFilter: input.rangeFilter });
+    const dispBuilt = buildProjectCoverageMap(project, {
+      sourceMap,
+      rangeFilter: input.rangeFilter,
+      maxBssBytes: input.maxBssBytes,
+    });
     if (dispBuilt.ok === false) {
       return { ok: false, status: EXIT_REJECTED, code: dispBuilt.code, message: dispBuilt.message };
     }
@@ -862,6 +891,7 @@ function loadProjectCountersContext(input: {
 
 function runShowSubcommand(args: readonly string[]): number {
   let projectDir: string | null = null;
+  let maxBssBytes: number | undefined = undefined;
   let rangeFilter: string | null = null;
   let sourcePath: string | null = null;
   let exclusionsPath: string | null = null;
@@ -947,6 +977,16 @@ function runShowSubcommand(args: readonly string[]): number {
       requireSealed = true;
     } else if (tok === "--allow-script-counters") {
       allowScriptCounters = true;
+    } else if (tok === "--max-bss-bytes") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const parsedBss = val !== null ? parseMaxBssBytes(val) : null;
+      if (parsedBss === null) return usageErr(MAX_BSS_BYTES_USAGE);
+      maxBssBytes = parsedBss;
+      i += 1;
+    } else if (tok.startsWith("--max-bss-bytes=")) {
+      const parsedBss = parseMaxBssBytes(tok.slice("--max-bss-bytes=".length));
+      if (parsedBss === null) return usageErr(MAX_BSS_BYTES_USAGE);
+      maxBssBytes = parsedBss;
     } else if (tok === "--unverified") {
       return usageErr("--unverified is not supported on zero coverage");
     } else {
@@ -968,6 +1008,7 @@ function runShowSubcommand(args: readonly string[]): number {
     requirePassingTestsOnly,
     requireSealed,
     allowScriptCounters,
+    maxBssBytes,
   });
   if (ctx.ok === false) return refuse(ctx.code, ctx.message);
 
@@ -985,6 +1026,7 @@ function runShowSubcommand(args: readonly string[]): number {
 
 function runExportSubcommand(args: readonly string[]): number {
   let projectDir: string | null = null;
+  let maxBssBytes: number | undefined = undefined;
   let rangeFilter: string | null = null;
   let sourcePath: string | null = null;
   let exclusionsPath: string | null = null;
@@ -1092,6 +1134,16 @@ function runExportSubcommand(args: readonly string[]): number {
       requireSealed = true;
     } else if (tok === "--allow-script-counters") {
       allowScriptCounters = true;
+    } else if (tok === "--max-bss-bytes") {
+      const val = i < args.length ? (args[i] as string) : null;
+      const parsedBss = val !== null ? parseMaxBssBytes(val) : null;
+      if (parsedBss === null) return usageErr(MAX_BSS_BYTES_USAGE);
+      maxBssBytes = parsedBss;
+      i += 1;
+    } else if (tok.startsWith("--max-bss-bytes=")) {
+      const parsedBss = parseMaxBssBytes(tok.slice("--max-bss-bytes=".length));
+      if (parsedBss === null) return usageErr(MAX_BSS_BYTES_USAGE);
+      maxBssBytes = parsedBss;
     } else if (tok === "--unverified") {
       return usageErr("--unverified is not supported on zero coverage");
     } else {
@@ -1114,6 +1166,7 @@ function runExportSubcommand(args: readonly string[]): number {
     requirePassingTestsOnly,
     requireSealed,
     allowScriptCounters,
+    maxBssBytes,
   });
   if (ctx.ok === false) return refuse(ctx.code, ctx.message);
 

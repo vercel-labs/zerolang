@@ -1998,7 +1998,6 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
     case "writev":
     case "sendto":
     case "sendmsg":
-    case "sendmmsg":
     case "close":
     case "lseek":
     case "fsync":
@@ -2077,6 +2076,7 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
     case "clock_getres":
     case "nanosleep":
     case "clock_nanosleep":
+    case "sendmmsg": // writes `msg_len` back into each `struct mmsghdr` element
     case "recvfrom":
     case "recvmsg":
     case "recvmmsg":

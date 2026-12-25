@@ -20,7 +20,7 @@
  * harness could not run.
  */
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 
 import { decodeLeaf } from "../../src/verify/decode-x64.ts";
 import { verifyLeaf } from "../../src/verify/index.ts";
@@ -159,7 +159,8 @@ export function collectLeaves(): Leaf[] {
   const leaves: Leaf[] = [];
   leaves.push(...markdownLeaves(join(ROOT, "README.md")));
   walk(join(ROOT, "docs"), (path) => {
-    if (path.endsWith(".md") || path.endsWith(".mdx")) {
+    if (path.endsWith(".md") || path.endsWith(".mdx") ||
+        (path.startsWith(join(ROOT, "docs", "fixtures", "x86_64") + sep) && path.endsWith(".hex"))) {
       leaves.push(...markdownLeaves(path));
     }
   });
