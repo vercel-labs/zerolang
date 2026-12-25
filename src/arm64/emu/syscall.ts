@@ -892,20 +892,23 @@ export class Arm64SyscallEnv {
       const length: number = a1;
       const prot: number = cpu.getRegLo(2, false);
       const flags: number = cpu.getRegLo(3, false);
+      // Enforce mandatory no-PROT_EXEC parity with native/guest-exec.c: any executable
+      // mmap traps immediately with seccomp / SIGSYS before kernel argument validation.
+      if ((prot & PROT_EXEC) !== 0) {
+        return SYS_RESULT_SECCOMP;
+      }
       if (length <= 0) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
       if (length > mem.maxBytes) { this.setRet(cpu, -ENOMEM); return SYS_RESULT_CONTINUE; }
-      // Enforce W^X: reject PROT_WRITE | PROT_EXEC.
-      if ((prot & PROT_WRITE) !== 0 && (prot & PROT_EXEC) !== 0) {
-        this.setRet(cpu, -EPERM);
-        return SYS_RESULT_CONTINUE;
-      }
       let perms: number = PERM_NONE;
       if ((prot & PROT_READ) !== 0) perms |= PERM_R;
       if ((prot & PROT_WRITE) !== 0) perms |= PERM_W;
-      if ((prot & PROT_EXEC) !== 0) perms |= PERM_X;
       if ((flags & MAP_ANONYMOUS) !== 0) {
         if ((flags & MAP_FIXED) !== 0 && a0 > 0) {
           if ((a0 & (EMU_PAGE_SIZE - 1)) !== 0) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
+          if (mem.overlapsProtectedPage(a0, length)) {
+            this.setRet(cpu, -EPERM);
+            return SYS_RESULT_CONTINUE;
+          }
           if (!mem.mapPages(a0, length, perms, true)) { this.setRet(cpu, -ENOMEM); return SYS_RESULT_CONTINUE; }
           this.setRet(cpu, a0);
         } else {
@@ -932,14 +935,14 @@ export class Arm64SyscallEnv {
     // mprotect (226)
     if (nr === 226) {
       const prot: number = cpu.getRegLo(2, false);
-      if ((prot & PROT_WRITE) !== 0 && (prot & PROT_EXEC) !== 0) {
-        this.setRet(cpu, -EPERM);
-        return SYS_RESULT_CONTINUE;
+      // Enforce mandatory no-PROT_EXEC parity with native/guest-exec.c: any executable
+      // mprotect traps immediately with seccomp / SIGSYS.
+      if ((prot & PROT_EXEC) !== 0) {
+        return SYS_RESULT_SECCOMP;
       }
       let perms: number = PERM_NONE;
       if ((prot & PROT_READ) !== 0) perms |= PERM_R;
       if ((prot & PROT_WRITE) !== 0) perms |= PERM_W;
-      if ((prot & PROT_EXEC) !== 0) perms |= PERM_X;
       this.setRet(cpu, mem.protectPages(a0, a1, perms) ? 0 : -ENOMEM);
       return SYS_RESULT_CONTINUE;
     }
