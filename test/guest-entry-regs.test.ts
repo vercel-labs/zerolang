@@ -164,6 +164,7 @@ test("the built-in AArch64 emulator honors entry regs and rwInput/dumpInput and 
     ...leaf(armRet),
     targetArch: "linux-aarch64",
     unverified: true,
+    regs: { x0: "1" },
     leafSyscalls: ["close"],
   });
   assert.equal(withSyscall.error, "case-mode-unsupported");
