@@ -6,6 +6,8 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { runCli } from "../harness.ts";
+import { emitWasm32ProofVcs } from "../../src/experimental/prove/smt-wasm32.ts";
+import { parseAndValidateSpec } from "../../src/experimental/prove/schema.ts";
 
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
@@ -323,6 +325,72 @@ test("opaque-bv refutes out-of-frame float writes and refuses trapping scalar i3
     assert.equal(trapRes.status, 1, JSON.stringify(trapRes.json));
     assert.equal(trapRes.json.verdict, "UNMODELED", JSON.stringify(trapRes.json));
     assert.equal(trapRes.json.code, "prove-unmodeled-insn");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("security regression: opaque-bv disables entry-witness coverage so impossible FP-guarded branches earn 0 covered bytes", () => {
+  // Dead impossible branch: `if (f32.lt(1.0, 0.0)) { nop; nop; return 99; } return 0;`
+  // Under opaque-bv, `f32.lt` is an unconstrained fresh Bool; existential entry-witness
+  // coverage MUST NOT run or credit any instruction/arm in this unreachable branch.
+  const deadBranchBody = [
+    0x00, // 0 locals
+    0x43, 0x00, 0x00, 0x80, 0x3f, // f32.const 1.0
+    0x43, 0x00, 0x00, 0x00, 0x00, // f32.const 0.0
+    0x5d, // f32.lt (always false in IEEE-754)
+    0x04, 0x40, // if
+    0x01, 0x01, 0x01, // dead nops inside impossible branch
+    0x41, 0xe3, 0x00, 0x0f, // return 99
+    0x0b, // end if
+    0x41, 0x00, 0x0f, // return 0
+  ];
+  const wasm = buildWasmMod([], [0x7f], deadBranchBody, 1);
+  const specObj = {
+    schema: "zerolang-spec-v1",
+    params: [],
+    returns: [{ name: "rc", sort: "u32" }],
+    requires: [],
+    ensures: [{ op: "mem_unchanged_all" }],
+  };
+
+  // Direct API check (runs unconditionally, even without Z3): pathCoveragePlan MUST be null!
+  const parsedSpec = parseAndValidateSpec(JSON.stringify(specObj), null);
+  assert.equal(parsedSpec.ok, true);
+  if (parsedSpec.ok) {
+    const emitted = emitWasm32ProofVcs(Array.from(wasm), "kernel", parsedSpec.spec, null, false, { fpModel: "opaque-bv" });
+    assert.equal(emitted.ok, true, emitted.ok ? "" : emitted.message);
+    if (emitted.ok) {
+      assert.equal(emitted.pathCoveragePlan ?? null, null, "opaque-bv must disable entry-witness pathCoveragePlan");
+    }
+  }
+
+  if (!HAS_Z3) return;
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-opaque-fp-cov-"));
+  try {
+    const wasmPath = join(dir, "dead_fp.wasm");
+    const specPath = join(dir, "dead_fp.spec.json");
+    writeFileSync(wasmPath, wasm);
+    writeFileSync(specPath, JSON.stringify(specObj, null, 2));
+
+    const res = runProve([
+      "--target", "wasm32",
+      "--wasm", wasmPath,
+      "--func", "kernel",
+      "--spec", specPath,
+      "--fp-model", "opaque-bv",
+      "--solver", "z3",
+    ]);
+    assert.equal(res.status, 0, JSON.stringify(res.json));
+    assert.equal(res.json.verdict, "PROVED");
+    const cov = res.json.path_coverage as {
+      mode: string;
+      feasible_insns: unknown[];
+      feasible_arms: unknown[];
+    };
+    assert.equal(cov.mode, "routine-only");
+    assert.equal(cov.feasible_insns.length, 0);
+    assert.equal(cov.feasible_arms.length, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

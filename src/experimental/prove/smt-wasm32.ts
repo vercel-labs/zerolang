@@ -3721,9 +3721,11 @@ function emitWasmProofVcsImpl(
     }
   }
 
-  // Build sound entry-witness path coverage plan (disabled under interference-havoc over-approximation).
+  // Build sound entry-witness path coverage plan (disabled under over-approximating modes:
+  // `interference-havoc` and `--fp-model opaque-bv`, where fresh unconstrained symbols are sound
+  // for universal `unsat` obligations but cannot witness existential `sat` reachability).
   let pathCoveragePlan: EntryWitnessPlan | null = null;
-  if (!interferenceHavoc) {
+  if (!interferenceHavoc && fpModel !== "opaque-bv") {
     const allBranchArms: ProofPathArm[] = [];
     for (let i = 0; i < body.insns.length; i++) {
       const pi = body.insns[i] as WasmInsn;
