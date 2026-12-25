@@ -10,6 +10,7 @@ import {
   WASM32_KERNEL_PROFILE,
   WASM32_KERNEL_THREADS_PROFILE,
   encodePaddedU32Leb,
+  resolveEffectiveAllowMemoryGrow,
   runWasmFuzz,
   validateWasmImportForProfile,
   validateWasmModuleBytes,
@@ -194,6 +195,27 @@ test("kernel profiles accept large unshared/shared env.memory imports and preser
   assert.equal(valSh.ok, true, valSh.message);
   const verSh = verifyWasmModuleLeaf(Array.from(shared), { profile: WASM32_KERNEL_THREADS_PROFILE });
   assert.equal(verSh.ok, true, verSh.message);
+
+  // Strict kernel profiles ALWAYS forbid memory.grow even when allowBoundedMemoryGrow is opted in.
+  assert.equal(resolveEffectiveAllowMemoryGrow(WASM32_KERNEL_PROFILE, true), false);
+  assert.equal(resolveEffectiveAllowMemoryGrow(WASM32_KERNEL_THREADS_PROFILE, true), false);
+  const growMod = buildKernelModule({
+    shared: false,
+    minPages: 1,
+    maxPages: 2,
+    body: [0x00, 0x41, 0x01, 0x40, 0x00, 0x1a, 0x41, 0x00, 0x0b], // memory.grow(1); drop; return 0
+  });
+  const growVal = validateWasmModuleBytes(Array.from(growMod), {
+    profile: WASM32_KERNEL_PROFILE,
+    allowBoundedMemoryGrow: true,
+    requirePadded: true,
+  });
+  assert.equal(growVal.ok, false);
+  const growVer = verifyWasmModuleLeaf(Array.from(growMod), {
+    profile: WASM32_KERNEL_PROFILE,
+    allowBoundedMemoryGrow: true,
+  });
+  assert.equal(growVer.ok, false);
 
   // Existing wasm32-browser still refuses env.memory imports unchanged.
   const valLegacy = validateWasmModuleBytes(Array.from(unshared), { profile: WASM32_BROWSER_PROFILE });

@@ -1022,6 +1022,7 @@ export function validateWasmImportForProfile(
  * Resolves whether bounded `memory.grow` is permitted for a WebAssembly profile.
  *
  * - Shared / threads profiles (`profile.threads === true`) ALWAYS forbid `memory.grow`.
+ * - Strict kernel profiles (`profile.strictKernel === true`, importing host-provided memory) ALWAYS forbid `memory.grow`.
  * - Minimal leaf profiles (`zerolang-wasm32-leaf-v1`, `zerolang-wasm64-leaf-v1`) ALWAYS forbid `memory.grow`.
  * - Profiles with `profile.memory.allowMemoryGrow === true` (e.g., `wasm32-wasi`) allow bounded `memory.grow` by default.
  * - Other non-leaf, non-shared module profiles (`wasm32-simd`, `wasm32-browser`, `wasm64-simd`, `wasm64-browser`)
@@ -1032,6 +1033,7 @@ export function resolveEffectiveAllowMemoryGrow(
   allowBoundedMemoryGrow?: boolean,
 ): boolean {
   if (profile.threads === true) return false;
+  if (profile.strictKernel === true) return false;
   if (profile.id === WASM32_LEAF_PROFILE.id || profile.id === WASM64_LEAF_PROFILE.id) return false;
   if (profile.memory.allowMemoryGrow) return true;
   return allowBoundedMemoryGrow === true;
