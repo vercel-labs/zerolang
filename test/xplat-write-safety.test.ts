@@ -18,9 +18,11 @@ import {
   PORTABLE_WC_X64,
   measureLinuxX64ShimStats,
   packLinuxPortableElf,
+  packWin32X64PortablePe,
   parsePilotBytes,
   parseShimChunkBytes,
   slotOffset,
+  verifyCore,
   verifyLinuxPortableElf,
   verifyWriteSafety,
 } from "../src/xplat/index.ts";
@@ -1032,4 +1034,100 @@ test("Linux x86-64 host shim conformance: Core (clock/sleep/random/mem/sys_info/
     const r = runPackedNative(exhaustPack.image);
     assert.equal(r.status, 0);
   }
+});
+
+test("adc and sbb between a compare and a guarded indexed stack store kill compare facts in both verifyWriteSafety and native packers", () => {
+  // sub rsp, 16               ; 48 83 ec 10
+  // movzx eax, byte [rdi]     ; 0f b6 07                  (rax in [0, 255]; 16 reaches saved return address)
+  // mov rdx, -1               ; 48 c7 c2 ff ff ff ff      (rdx = 0xffffffffffffffff)
+  // cmp rax, 8                ; 48 83 f8 08               (records cmpFact on rax and defines CF)
+  // adc rdx, 1                ; 48 83 d2 01               (reads CF, clobbers all flags, sets CF=1)
+  // jb do_store (+5 -> 29)    ; 72 05
+  // add rsp, 16               ; 48 83 c4 10
+  // ret                       ; c3
+  // do_store:
+  // mov qword [rsp + rax], 0  ; 48 c7 04 04 00 00 00 00   (out-of-frame store when rax >= 16)
+  // add rsp, 16               ; 48 83 c4 10
+  // ret                       ; c3
+  const adcBetweenCmpAndStore: readonly number[] = [
+    0x48, 0x83, 0xec, 0x10,
+    0x0f, 0xb6, 0x07,
+    0x48, 0xc7, 0xc2, 0xff, 0xff, 0xff, 0xff,
+    0x48, 0x83, 0xf8, 0x08,
+    0x48, 0x83, 0xd2, 0x01,
+    0x72, 0x05,
+    0x48, 0x83, 0xc4, 0x10,
+    0xc3,
+    0x48, 0xc7, 0x04, 0x04, 0x00, 0x00, 0x00, 0x00,
+    0x48, 0x83, 0xc4, 0x10,
+    0xc3,
+  ];
+
+  const wsAdc = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: adcBetweenCmpAndStore,
+    allowedHostSlots: [],
+  });
+  assert.equal(wsAdc.ok, false);
+  if (!wsAdc.ok) assert.equal(wsAdc.code, "core-unproved-store");
+
+  const linuxPackAdc = packLinuxPortableElf({
+    coreBytes: adcBetweenCmpAndStore,
+    allowedHostSlots: [],
+  });
+  assert.equal(linuxPackAdc.ok, false);
+  if (!linuxPackAdc.ok) assert.equal(linuxPackAdc.code, "core-unproved-store");
+
+  const winPackAdc = packWin32X64PortablePe({
+    coreBytes: adcBetweenCmpAndStore,
+    allowedHostSlots: [],
+  });
+  assert.equal(winPackAdc.ok, false);
+  if (!winPackAdc.ok) assert.equal(winPackAdc.code, "core-unproved-store");
+
+  // Same check with `sbb rdx, 1` (`48 83 da 01`) and `rdx = 0` (`31 d2`), which also clobbers flags.
+  const sbbBetweenCmpAndStore: readonly number[] = [
+    0x48, 0x83, 0xec, 0x10,
+    0x0f, 0xb6, 0x07,
+    0x31, 0xd2,
+    0x48, 0x83, 0xf8, 0x08,
+    0x48, 0x83, 0xda, 0x01,
+    0x72, 0x05,
+    0x48, 0x83, 0xc4, 0x10,
+    0xc3,
+    0x48, 0xc7, 0x04, 0x04, 0x00, 0x00, 0x00, 0x00,
+    0x48, 0x83, 0xc4, 0x10,
+    0xc3,
+  ];
+
+  const wsSbb = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: sbbBetweenCmpAndStore,
+    allowedHostSlots: [],
+  });
+  assert.equal(wsSbb.ok, false);
+  if (!wsSbb.ok) assert.equal(wsSbb.code, "core-unproved-store");
+
+  const linuxPackSbb = packLinuxPortableElf({
+    coreBytes: sbbBetweenCmpAndStore,
+    allowedHostSlots: [],
+  });
+  assert.equal(linuxPackSbb.ok, false);
+  if (!linuxPackSbb.ok) assert.equal(linuxPackSbb.code, "core-unproved-store");
+
+  // Reading CF via `adc` before any instruction defines CF must be rejected by verifyCore.
+  const adcUndefCf = verifyCore({
+    isa: "x86_64",
+    bytes: [0x31, 0xc0, 0x48, 0x83, 0xd0, 0x01, 0xc3], // xor eax, eax defines CF; omit xor to leave CF undefined
+    allowedHostSlots: [],
+  });
+  assert.equal(adcUndefCf.ok, true);
+
+  const adcWithoutPriorFlagDef = verifyCore({
+    isa: "x86_64",
+    bytes: [0xb8, 0x01, 0x00, 0x00, 0x00, 0x48, 0x83, 0xd0, 0x01, 0xc3], // mov eax, 1; adc rax, 1; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(adcWithoutPriorFlagDef.ok, false);
+  if (!adcWithoutPriorFlagDef.ok) assert.equal(adcWithoutPriorFlagDef.code, "core-clobbered-reg-read");
 });

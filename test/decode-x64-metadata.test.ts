@@ -9,6 +9,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import { decodeLeaf, x64DecodedForms } from "../src/verify/decode-x64.ts";
+import {
+  conditionFlagsMask,
+  lookupX64FlagSpec,
+} from "../src/experimental/prove/side-channel/tables-x64.ts";
 
 const EXPECTED_CONDITIONS: readonly string[] = [
   "o", "no", "b", "ae", "e", "ne", "be", "a",
@@ -153,5 +157,98 @@ test("x64DecodedForms exports unique tuples covering scalar, rotate, xchg, SSE, 
           : "any";
     const matched = seen.has(`${ins.opClass}:${ins.opName}:${form}`) || seen.has(`${ins.opClass}:${ins.opName}:any`);
     assert.equal(matched, true, `missing form for ${ins.opClass}:${ins.opName}:${form}`);
+  }
+});
+
+test("adc, sbb, and all flag-writing x86-64 forms report non-none flagEffect and full carry flag semantics", () => {
+  const carryForms: readonly { label: string; bytes: number[]; opName: "adc" | "sbb" }[] = [
+    { label: "adc rax, rcx", bytes: [0x48, 0x11, 0xc8], opName: "adc" },
+    { label: "adc al, 5", bytes: [0x14, 0x05], opName: "adc" },
+    { label: "adc rax, 1", bytes: [0x48, 0x15, 0x01, 0x00, 0x00, 0x00], opName: "adc" },
+    { label: "adc rdx, 1", bytes: [0x48, 0x83, 0xd2, 0x01], opName: "adc" },
+    { label: "adc rdx, imm32", bytes: [0x48, 0x81, 0xd2, 0x01, 0x00, 0x00, 0x00], opName: "adc" },
+    { label: "adc dl, 1", bytes: [0x80, 0xd2, 0x01], opName: "adc" },
+    { label: "adc [rdi+8], rax", bytes: [0x48, 0x11, 0x47, 0x08], opName: "adc" },
+    { label: "adc rax, [rdi+8]", bytes: [0x48, 0x13, 0x47, 0x08], opName: "adc" },
+    { label: "sbb rax, rcx", bytes: [0x48, 0x19, 0xc8], opName: "sbb" },
+    { label: "sbb al, 5", bytes: [0x1c, 0x05], opName: "sbb" },
+    { label: "sbb rdx, 1", bytes: [0x48, 0x83, 0xda, 0x01], opName: "sbb" },
+  ];
+
+  for (const c of carryForms) {
+    const dec = decodeLeaf(c.bytes);
+    assert.equal(dec.ok, true, c.label);
+    if (!dec.ok) continue;
+    const ins = dec.insns[0]!;
+    assert.equal(ins.opName, c.opName, c.label);
+    assert.equal(ins.flagEffect, "clobber", `${c.label}: flagEffect`);
+    const spec = lookupX64FlagSpec(ins);
+    assert.notEqual(spec, null, `${c.label}: flag spec`);
+    if (spec !== null) {
+      assert.equal(spec.readMask, conditionFlagsMask("b"), `${c.label}: reads CF`);
+      assert.equal(spec.definedMask, conditionFlagsMask(null), `${c.label}: writes CF/OF/SF/ZF/AF/PF`);
+      assert.equal(spec.undefinedMask, 0, `${c.label}: undefinedMask`);
+      assert.equal(spec.preservedMask, 0, `${c.label}: preservedMask`);
+    }
+  }
+
+  const flagWriters: readonly { label: string; bytes: number[] }[] = [
+    { label: "add", bytes: [0x48, 0x01, 0xc8] },
+    { label: "sub", bytes: [0x48, 0x29, 0xc8] },
+    { label: "and", bytes: [0x48, 0x21, 0xc8] },
+    { label: "or", bytes: [0x48, 0x09, 0xc8] },
+    { label: "xor", bytes: [0x48, 0x31, 0xc8] },
+    { label: "cmp", bytes: [0x48, 0x39, 0xc8] },
+    { label: "test", bytes: [0x48, 0x85, 0xc8] },
+    { label: "inc", bytes: [0x48, 0xff, 0xc0] },
+    { label: "dec", bytes: [0x48, 0xff, 0xc8] },
+    { label: "neg", bytes: [0x48, 0xf7, 0xd8] },
+    { label: "mul", bytes: [0x48, 0xf7, 0xe1] },
+    { label: "imul", bytes: [0x48, 0x0f, 0xaf, 0xc1] },
+    { label: "div", bytes: [0x48, 0xf7, 0xf1] },
+    { label: "idiv", bytes: [0x48, 0xf7, 0xf9] },
+    { label: "shl", bytes: [0x48, 0xd1, 0xe0] },
+    { label: "shr", bytes: [0x48, 0xd1, 0xe8] },
+    { label: "sar", bytes: [0x48, 0xd1, 0xf8] },
+    { label: "rol", bytes: [0x48, 0xd1, 0xc0] },
+    { label: "ror", bytes: [0x48, 0xd1, 0xc8] },
+    { label: "bsf", bytes: [0x48, 0x0f, 0xbc, 0xc1] },
+    { label: "bsr", bytes: [0x48, 0x0f, 0xbd, 0xc1] },
+    { label: "popcnt", bytes: [0xf3, 0x48, 0x0f, 0xb8, 0xc1] },
+    { label: "tzcnt", bytes: [0xf3, 0x48, 0x0f, 0xbc, 0xc1] },
+    { label: "lzcnt", bytes: [0xf3, 0x48, 0x0f, 0xbd, 0xc1] },
+    { label: "bt", bytes: [0x48, 0x0f, 0xa3, 0xc8] },
+    { label: "bts", bytes: [0x48, 0x0f, 0xab, 0xc8] },
+    { label: "btr", bytes: [0x48, 0x0f, 0xb3, 0xc8] },
+    { label: "btc", bytes: [0x48, 0x0f, 0xbb, 0xc8] },
+    { label: "clc", bytes: [0xf8] },
+    { label: "stc", bytes: [0xf9] },
+    { label: "cmc", bytes: [0xf5] },
+    { label: "popfq", bytes: [0x9d] },
+    { label: "xadd", bytes: [0x48, 0x0f, 0xc1, 0x07] },
+    { label: "cmpxchg", bytes: [0x48, 0x0f, 0xb1, 0x0f] },
+    { label: "comiss", bytes: [0x0f, 0x2f, 0xc1] },
+    { label: "ucomiss", bytes: [0x0f, 0x2e, 0xc1] },
+    { label: "comisd", bytes: [0x66, 0x0f, 0x2f, 0xc1] },
+    { label: "ucomisd", bytes: [0x66, 0x0f, 0x2e, 0xc1] },
+    { label: "vptest", bytes: [0xc4, 0xe2, 0x7d, 0x17, 0xc1] },
+    { label: "andn", bytes: [0xc4, 0xe2, 0xf0, 0xf2, 0xc2] },
+    { label: "blsr", bytes: [0xc4, 0xe2, 0xf8, 0xf3, 0xc9] },
+    { label: "blsmsk", bytes: [0xc4, 0xe2, 0xf8, 0xf3, 0xd1] },
+    { label: "blsi", bytes: [0xc4, 0xe2, 0xf8, 0xf3, 0xd9] },
+    { label: "bzhi", bytes: [0xc4, 0xe2, 0xe8, 0xf5, 0xc1] },
+    { label: "bextr", bytes: [0xc4, 0xe2, 0xe8, 0xf7, 0xc1] },
+    { label: "kortestw", bytes: [0xc5, 0xf8, 0x98, 0xca] },
+    { label: "scasb", bytes: [0xae] },
+    { label: "cmpsb", bytes: [0xa6] },
+    { label: "syscall", bytes: [0x0f, 0x05] },
+    { label: "call", bytes: [0xe8, 0x00, 0x00, 0x00, 0x00] },
+  ];
+
+  for (const w of flagWriters) {
+    const dec = decodeLeaf(w.bytes);
+    assert.equal(dec.ok, true, w.label);
+    if (!dec.ok) continue;
+    assert.notEqual(dec.insns[0]?.flagEffect, "none", `${w.label} must not report flagEffect=none`);
   }
 });
