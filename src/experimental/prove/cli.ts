@@ -3159,6 +3159,7 @@ function formatProveBatch(
   batch: BatchVcOutcome,
   solvedQueries: readonly SolvedQueryRecord[],
   resolvedPathCoverage: ProofPathCoverage,
+  skipSeal = false,
 ): ExperimentalResult {
   const vcReports: CachedVcReport[] = [];
   for (let i = 0; i < batch.vcResults.length; i++) {
@@ -3236,7 +3237,7 @@ function formatProveBatch(
     key: prep.cacheEnabled ? prep.cacheKey : null,
   };
   const sideChannelReceipt = prep.buildSideChannelReceipt(erasureStatus);
-  const freshSeal = batch.ok
+  const freshSeal = !skipSeal && batch.ok
     ? trySealProofReceipt({
         schema: PROOF_RECEIPT_SCHEMA,
         lowering: prep.lowering,
@@ -3367,7 +3368,7 @@ export function runProveReadOnly(
     calleeTarget: null,
     evidenceSink: solvedQueries,
   });
-  return formatProveBatch(prep, batch, solvedQueries, prep.pathCoverage);
+  return formatProveBatch(prep, batch, solvedQueries, prep.pathCoverage, true);
 }
 
 function runProve(args: readonly string[]): ExperimentalResult {

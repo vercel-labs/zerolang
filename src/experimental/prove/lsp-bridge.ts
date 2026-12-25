@@ -311,7 +311,7 @@ function extractReceiptMeta(jsonText: string): {
     };
   }
   const ok = asBool(objGet(obj, "ok")) === true;
-  const verdict = asString(objGet(obj, "verdict")) ?? (ok ? "PROVED" : "REFUTED");
+  const verdict = asString(objGet(obj, "verdict")) ?? (ok ? "PROVED" : "ERROR");
   const code = asString(objGet(obj, "code")) ?? (ok ? "ok" : "prove-failed");
   let message = asString(objGet(obj, "message")) ?? "";
   const solver = asString(objGet(obj, "solver"));
@@ -607,7 +607,12 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
       const rawJson = res.json ?? "";
       const meta = extractReceiptMeta(rawJson);
 
-      const status: LspProofStatus = res.status === 0 && meta.ok && meta.verdict === "PROVED" ? "PROVED" : "REFUTED";
+      const status: LspProofStatus =
+        res.status === 0 && meta.ok && meta.verdict === "PROVED"
+          ? "PROVED"
+          : meta.verdict === "REFUTED"
+            ? "REFUTED"
+            : "UNPROVED";
       viewCacheByUri.delete(uri);
       if (currentSha !== null) {
         if (status === "PROVED") lastProvedShaByUri.set(uri, currentSha);
@@ -675,7 +680,7 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
         };
       }
 
-      const effectiveText = text.length > 0 ? text : readFileSync(hexPath, "utf8");
+      const effectiveText = text !== null ? text : readFileSync(hexPath, "utf8");
       const args = buildProveCliArgs(bundle, cacheDir, timeoutMs, true);
       const res = runProveReadOnly(args, effectiveText);
       const rawJson = res.json ?? "";
@@ -691,13 +696,14 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
       }
 
       const ok = res.status === 0 && meta.ok && meta.verdict === "PROVED";
+      const status: LspProofStatus = ok ? "PROVED" : meta.verdict === "REFUTED" ? "REFUTED" : "UNPROVED";
       const out: JsonObject = {
         ok,
         command: PROVE_RANGE_COMMAND,
         reads_only: true,
         uri,
         line,
-        status: ok ? "PROVED" : "REFUTED",
+        status,
         verdict: meta.verdict,
         code: meta.code,
         message: meta.message,

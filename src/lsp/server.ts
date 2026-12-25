@@ -89,7 +89,7 @@ export type LspProofHook = {
   onDidClose(uri: string): void;
   proveRange(
     uri: string,
-    text: string,
+    text: string | null,
     line: number | null,
     arch: ArchDescriptor,
   ): JsonObject;
@@ -478,7 +478,7 @@ export function handleMessage(
         }
         const line = integerField(first, "line");
         const document = state.documents.get(reqUri);
-        const docText = document !== undefined ? document.text : "";
+        const docText = document !== undefined ? document.text : null;
         const docArch = document !== undefined ? archForDocument(document.text, serverArch(state)) : serverArch(state);
         const payload = state.proofHook.proveRange(reqUri, docText, line, docArch);
         write(JSON.stringify(resultResponse(id, payload)));

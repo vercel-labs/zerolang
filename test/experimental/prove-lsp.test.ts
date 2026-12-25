@@ -234,7 +234,58 @@ test(
       assert.ok(missingInv !== undefined, "expected prove-missing-invariant diagnostic on loop header");
       assert.equal(missingInv.range.start.line, 2);
 
-      // 6. Verify ZERO bytes written to disk (neither project dir nor cache dir modified/touched)
+      // 6. Regressions for PRRT_kwDOSejWrM7I4aPX (non-REFUTED error/empty save must NOT emit REFUTED)
+      //    and PRRT_kwDOSejWrM7I4aPZ (zero.proveRange on an open empty buffer must prove "" instead of disk).
+      handleMessage(
+        state,
+        {
+          jsonrpc: "2.0",
+          method: "textDocument/didChange",
+          params: { textDocument: { uri: idUri, version: 3 }, contentChanges: [{ text: "" }] },
+        },
+        "0.18.0",
+        write,
+      );
+      handleMessage(
+        state,
+        {
+          jsonrpc: "2.0",
+          method: "textDocument/didSave",
+          params: { textDocument: { uri: idUri }, text: "" },
+        },
+        "0.18.0",
+        write,
+      );
+      const emptySaveDiag = out[out.length - 1] as {
+        params: { diagnostics: Array<{ source: string; code: string }> };
+      };
+      assert.equal(
+        emptySaveDiag.params.diagnostics.some((d) => d.code === "prove-refuted"),
+        false,
+        "non-counterexample failure must never publish prove-refuted",
+      );
+      assert.equal(
+        emptySaveDiag.params.diagnostics.some((d) => d.code === "prove-unproved"),
+        true,
+        "non-counterexample failure should remain prove-unproved",
+      );
+
+      handleMessage(
+        state,
+        {
+          jsonrpc: "2.0",
+          id: 99,
+          method: "workspace/executeCommand",
+          params: { command: PROVE_RANGE_COMMAND, arguments: [{ uri: idUri, line: 0 }] },
+        },
+        "0.18.0",
+        write,
+      );
+      const emptyRangeResp = out[out.length - 1] as { result: { ok: boolean; status: string } };
+      assert.equal(emptyRangeResp.result.ok, false, "empty open buffer must not fall back to valid file on disk");
+      assert.equal(emptyRangeResp.result.status, "UNPROVED");
+
+      // 7. Verify ZERO bytes written to disk (neither project dir nor cache dir modified/touched)
       assert.equal(snapshotDir(tmpDir), dirSnapBefore, "LSP must write 0 bytes to project directory");
       assert.equal(snapshotDir(tmpCache), cacheSnapBefore, "LSP must write 0 bytes (and not touch mtime) in cache directory");
     } finally {
@@ -307,7 +358,7 @@ test(
       assert.ok(initResp.result.capabilities.executeCommandProvider.commands.includes(PROVE_RANGE_COMMAND));
 
       const rangeResp = responses.find((m) => m["id"] === 2) as
-        | { result: { ok: boolean; reads_only: boolean; status: string; verdict: string; receipt: { verdict: string } } }
+        | { result: { ok: boolean; reads_only: boolean; status: string; verdict: string; receipt: { verdict: string; seal?: unknown } } }
         | undefined;
       assert.ok(rangeResp !== undefined);
       assert.equal(rangeResp.result.ok, true);
@@ -315,6 +366,8 @@ test(
       assert.equal(rangeResp.result.status, "PROVED");
       assert.equal(rangeResp.result.verdict, "PROVED");
       assert.equal(rangeResp.result.receipt.verdict, "PROVED");
+      // Regression for PRRT_kwDOSejWrM7I4aPb: read-only LSP must skip receipt sealing so no evaluator key is created
+      assert.equal(rangeResp.result.receipt.seal, null);
 
       assert.equal(snapshotDir(tmpDir), dirSnapBefore, "stdio LSP wrote to project dir");
       assert.equal(snapshotDir(tmpCache), cacheSnapBefore, "stdio LSP wrote to cache dir");
