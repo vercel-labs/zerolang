@@ -16,6 +16,7 @@
  * - Native `linux-x86_64` ELF routine (branch-free and branching with non-zero `slice_offset`)
  */
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -33,10 +34,13 @@ import {
 import {
   evaluateEntryWitnessPlanAsync,
   evaluateEntryWitnessPlanSync,
+  isEligibleForEntryWitness,
   type EntryWitnessPlan,
 } from "../../src/experimental/prove/path-coverage.ts";
 import { validateProveReportV2 } from "../../src/experimental/prove/schema.ts";
-import type { SmtCheckResult } from "../../src/experimental/prove/solver.ts";
+import { emitX64ProofVcs } from "../../src/experimental/prove/smt-x64.ts";
+import { solveVcBatchWithEvidence, type SmtCheckResult, type SolvedQueryRecord } from "../../src/experimental/prove/solver.ts";
+import type { RoutineSpec } from "../../src/experimental/prove/types.ts";
 import { loadProject } from "../../src/project/project.ts";
 import { KEY_PATH_ENV, openEvaluatorKey } from "../../src/receipt/key.ts";
 import { runCli } from "../harness.ts";
@@ -819,6 +823,196 @@ test("native linux-aarch64 ELF routine: live zero prove earns entry-witness cove
     // Reachable: cbz(4) + movz #1(4) + ret(4) = 12 bytes; dead zero_path: movz #0(4) + ret(4) = 8 bytes
     assert.equal(rj.proved.bytes.covered, 12);
     assert.equal(rj.proved.bytes.total, 20);
+    assert.equal(rj.proved.branches.covered, 1);
+    assert.equal(rj.proved.branches.infeasible_under_spec, 1);
+    assert.equal(rj.proved.branches.total, 2);
+  });
+});
+
+test("negative: x86-64 disjoint_pairs with equal non-empty pointers stays VACUOUS with 0 coverage bytes", { skip: noZ3 }, () => {
+  withPinnedZ3Env((work) => {
+    // 1. Direct x86-64 emitter + solver check: RoutineSpec with disjointPairs: [["dst", "src"]]
+    //    and requires forcing dst == src on non-empty 4-byte spans MUST be classified VACUOUS
+    //    and rejected by isEligibleForEntryWitness (never crediting entry-witness bytes).
+    const equalPtrSpec: RoutineSpec = {
+      schema: "zerolang-spec-v1",
+      contractId: "core/disjoint_equal_ptr",
+      params: [
+        { name: "dst", kind: "ptr", elem: "u8", access: "write", spanExpr: null, spanParam: null, fixedSpan: 4, nullable: false, abiReg: "rdi" },
+        { name: "src", kind: "ptr", elem: "u8", access: "read", spanExpr: null, spanParam: null, fixedSpan: 4, nullable: false, abiReg: "rsi" },
+      ],
+      returns: [{ name: "r", sort: "u64", abiReg: "rax" }],
+      lets: [],
+      folds: [],
+      requires: [
+        { op: "cmp", cmpOp: "eq", a: { op: "param", name: "dst" }, b: { op: "param", name: "src" } },
+      ],
+      ensures: [
+        { op: "cmp", cmpOp: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", raw: "0", value: { lo: 0, hi: 0, bit64: 0 }, boolValue: false } },
+      ],
+      stackBytes: 0,
+      redZoneBytes: 0,
+      disjointPairs: [["dst", "src"]],
+    };
+    const emitted = emitX64ProofVcs([0x31, 0xc0, 0xc3], equalPtrSpec, null);
+    assert.equal(emitted.ok, true, emitted.ok ? "" : emitted.message);
+    if (!emitted.ok) throw new Error("unreachable");
+    const evidence: SolvedQueryRecord[] = [];
+    const batch = solveVcBatchWithEvidence({
+      solver: "z3",
+      vcs: emitted.vcs,
+      timeoutMs: 10_000,
+      evidenceSink: evidence,
+    });
+    assert.equal(batch.ok, false);
+    assert.equal(batch.verdict, "VACUOUS");
+    assert.equal(
+      isEligibleForEntryWitness({ ok: batch.ok, verdict: batch.verdict, smtOnlyGate: false, vcResults: batch.vcResults }),
+      false,
+    );
+
+    // 2. Live CLI end-to-end: contracted x86-64 branching routine where `disjoint_pairs: [["rdi", "rsi"]]`
+    //    makes the `cmp rdi, rsi; je equal_path` arm infeasible (whereas without `disjoint_pairs`
+    //    `r == 1` would be REFUTED and `equal_path` would be feasible).
+    const projDir = join(work, "x64-disjoint-contract");
+    // cmp rdi, rsi (3B); je +6 (2B); mov eax, 1 (5B); ret (1B); xor eax, eax (2B); ret (1B) => 14B
+    const branchBytes = [0x48, 0x39, 0xf7, 0x74, 0x06, 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3, 0x31, 0xc0, 0xc3];
+    const hex = branchBytes.map((b) => b.toString(16).padStart(2, "0")).join(" ");
+    const created = runCli(["new", projDir, "--template", "elf64-pie", "--leaf", hex]);
+    assert.equal(created.status, 0, created.stderr || created.stdout);
+
+    const loaded = loadProject(projDir);
+    assert.equal(loaded.ok, true);
+    if (!loaded.ok) throw new Error("unreachable");
+    const built = buildProjectCoverageMap(loaded.project);
+    assert.equal(built.ok, true);
+    if (!built.ok) throw new Error("unreachable");
+    const routine = built.map.routines[0]!;
+    const codeSha = "sha256:" + createHash("sha256").update(Uint8Array.from(branchBytes)).digest("hex");
+
+    const contractPath = join(work, "contract.json");
+    writeFileSync(
+      contractPath,
+      JSON.stringify({
+        schema: "zerolang-contract-v1",
+        id: "core/disjoint_branch",
+        version: "0.0.0",
+        target: "linux-x86_64",
+        isa_profile: "zerolang-leaf-v1",
+        verification_mode: "self_verified",
+        code_sha256: codeSha,
+        code_bytes: branchBytes.length,
+        rodata: null,
+        allowed_entry_offsets: [0],
+        abi: {
+          params: [
+            {
+              reg: "rdi",
+              name: "dst",
+              kind: "ptr",
+              access: "write",
+              regions: ["scratch", "arena", "stack"],
+              span_bytes: { op: "const", value: 4 },
+              align: 1,
+              nullable: false,
+            },
+            {
+              reg: "rsi",
+              name: "src",
+              kind: "ptr",
+              access: "read",
+              regions: ["buf", "scratch", "arena", "stack"],
+              span_bytes: { op: "const", value: 4 },
+              align: 1,
+              nullable: false,
+            },
+          ],
+          returns: [
+            { reg: "rax", name: "r", kind: "int", width: 64, signed: false, min: 0, max: 1 },
+          ],
+          clobbers: ["rax", "flags"],
+          preserves: ["rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"],
+          stack_bytes: 0,
+          stack_align: 8,
+        },
+        memory: {
+          side_effect_class: "mem_write",
+          disjoint_pairs: [["rdi", "rsi"]],
+          writes_only_declared_params: true,
+        },
+        termination: { kind: "straight_line", max_iterations: null },
+      }),
+      "utf8",
+    );
+
+    const specPath = join(work, "spec.json");
+    writeFileSync(
+      specPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        requires: [],
+        ensures: [
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 1 } },
+        ],
+      }),
+      "utf8",
+    );
+
+    const appHexPath = join(work, "app.hex");
+    const appHex = Array.from(loaded.project.app)
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join(" ");
+    writeFileSync(appHexPath, appHex + "\n", "utf8");
+
+    const proved = runCli([
+      "--experimental=prove",
+      "prove",
+      "--hex",
+      appHexPath,
+      "--offset",
+      String(routine.file_offset),
+      "--length",
+      String(routine.used_length),
+      "--contract",
+      contractPath,
+      "--spec",
+      specPath,
+      "--solver",
+      "z3",
+      "--no-cache",
+    ]);
+    assert.equal(proved.status, 0, proved.stderr || proved.stdout);
+    const receipt = JSON.parse(proved.stdout) as LiveProveReceipt;
+    assert.equal(receipt.ok, true, proved.stdout);
+    assert.equal(receipt.verdict, "PROVED", proved.stdout);
+    assert.equal(receipt.path_coverage.mode, "entry-witness");
+    const jeImageOffset = routine.file_offset + 3;
+    assert.deepEqual(receipt.path_coverage.feasible_arms, [{ image_offset: jeImageOffset, arm: 0 }]);
+    assert.deepEqual(receipt.path_coverage.infeasible_arms, [{ image_offset: jeImageOffset, arm: 1 }]);
+
+    const proofPath = join(work, "disjoint-branch-receipt.json");
+    writeFileSync(proofPath, proved.stdout, "utf8");
+    const rep = runCli([
+      "--experimental=prove",
+      "coverage",
+      "report",
+      "--project",
+      projDir,
+      "--proof",
+      proofPath,
+      "--spec",
+      specPath,
+      "--contract",
+      contractPath,
+      "--min-proved",
+      "75",
+    ]);
+    assert.equal(rep.status, 0, rep.stderr || rep.stdout);
+    const rj = JSON.parse(rep.stdout) as CoverageReportJson;
+    assert.deepEqual(rj.audits.map((a) => [a.status, a.reason]), [["proved", "ok"]]);
+    // Equal-pointer arm (xor eax, eax; ret = 3B) is infeasible under disjoint_pairs and earns 0 bytes.
+    assert.equal(rj.proved.bytes.covered, 11);
+    assert.equal(rj.proved.bytes.total, 14);
     assert.equal(rj.proved.branches.covered, 1);
     assert.equal(rj.proved.branches.infeasible_under_spec, 1);
     assert.equal(rj.proved.branches.total, 2);

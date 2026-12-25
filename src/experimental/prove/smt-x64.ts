@@ -45,7 +45,7 @@ import {
 } from "./hints.ts";
 import type { ProofPathArm } from "./attestation.ts";
 import type { EntryWitnessArmQuery, EntryWitnessPathRecord, EntryWitnessPlan } from "./path-coverage.ts";
-import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, U65 } from "./types.ts";
+import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
 export type SmtVcKind = "non_vacuity" | "proof";
 
@@ -7271,7 +7271,10 @@ function buildSingleScalarQuantQfParts(
       if (usesSk) lines.push("(declare-const " + sk + " (_ BitVec 64))");
       const hasStackFrameInInv = effectivePreInvQf !== null && effectivePreInvQf.indexOf("_rsp") >= 0;
       const targetNeedsRsp =
-        hasStackFrameInInv || targetGoal.indexOf("rsp") >= 0 || activeDefs.some((d) => d.indexOf("rsp") >= 0);
+        hasStackFrameInInv ||
+        targetGoal.indexOf("rsp") >= 0 ||
+        activeDefs.some((d) => d.indexOf("rsp") >= 0) ||
+        hypForalls.some((hf) => hf.body.indexOf("rsp") >= 0);
       const targetNeedsVec =
         target.laneIdx !== undefined ||
         targetGoal.indexOf("xmm") >= 0 ||
@@ -8960,7 +8963,36 @@ export function emitX64ProofVcs(
     }
     return raw;
   };
+  const lowerSpanExpr64 = (span: SpecSpanExpr): { term: string; noOverflow: string[] } | null => {
+    if (span.op === "const") {
+      if (!Number.isSafeInteger(span.value) || span.value < 0) return null;
+      return { term: bv64Int(span.value), noOverflow: [] };
+    }
+    if (span.op === "param") {
+      const t = readSpan64(span.name);
+      if (t === null) return null;
+      return { term: t, noOverflow: [] };
+    }
+    const a = lowerSpanExpr64(span.a);
+    const b = lowerSpanExpr64(span.b);
+    if (a === null || b === null) return null;
+    const noOverflow = [...a.noOverflow, ...b.noOverflow];
+    if (span.op === "add") {
+      const term = "(bvadd " + a.term + " " + b.term + ")";
+      noOverflow.push("(bvuge " + term + " " + a.term + ")");
+      return { term, noOverflow };
+    }
+    if (span.op === "sub") {
+      const term = "(bvsub " + a.term + " " + b.term + ")";
+      noOverflow.push("(bvuge " + a.term + " " + b.term + ")");
+      return { term, noOverflow };
+    }
+    const term = "(bvmul " + a.term + " " + b.term + ")";
+    noOverflow.push("(= ((_ extract 127 64) (bvmul ((_ zero_extend 64) " + a.term + ") ((_ zero_extend 64) " + b.term + "))) #x0000000000000000)");
+    return { term, noOverflow };
+  };
   const ptrBases: string[] = [];
+  const ptrSpanTerms = new Map<string, { base: string; span: string }>();
 
   // Contract bounds + pointer non-wrap + disjoint_pairs
   for (let i = 0; i < spec.params.length; i++) {
@@ -8975,14 +9007,34 @@ export function emitX64ProofVcs(
     } else {
       ptrBases.push(pTerm);
       if (!p.nullable) preAsserts.push("(not (= " + pTerm + " " + bv64Int(0) + "))");
-      if (p.spanParam !== null) {
-        const spTerm = readSpan64(p.spanParam);
-        if (spTerm !== null) {
-          preAsserts.push("(bvuge (bvadd " + pTerm + " " + spTerm + ") " + pTerm + ")");
+      let spTerm: string | null = null;
+      if (p.spanExpr !== null) {
+        const spRes = lowerSpanExpr64(p.spanExpr);
+        if (spRes !== null) {
+          for (let k = 0; k < spRes.noOverflow.length; k++) preAsserts.push(spRes.noOverflow[k] as string);
+          spTerm = spRes.term;
         }
+      } else if (p.spanParam !== null) {
+        spTerm = readSpan64(p.spanParam);
       } else if (p.fixedSpan !== null) {
-        preAsserts.push("(bvuge (bvadd " + pTerm + " " + bv64Int(p.fixedSpan) + ") " + pTerm + ")");
+        spTerm = bv64Int(p.fixedSpan);
       }
+      if (spTerm !== null) {
+        preAsserts.push("(bvuge (bvadd " + pTerm + " " + spTerm + ") " + pTerm + ")");
+        ptrSpanTerms.set(p.name, { base: pTerm, span: spTerm });
+      }
+    }
+  }
+  for (let i = 0; i < spec.disjointPairs.length; i++) {
+    const pair = spec.disjointPairs[i] as [string, string];
+    const a = ptrSpanTerms.get(pair[0]);
+    const b = ptrSpanTerms.get(pair[1]);
+    if (a !== undefined && b !== undefined) {
+      preAsserts.push(
+        "(or (= " + a.span + " " + bv64Int(0) + ") (= " + b.span + " " + bv64Int(0) + ")" +
+        " (bvule (bvadd " + a.base + " " + a.span + ") " + b.base + ")" +
+        " (bvule (bvadd " + b.base + " " + b.span + ") " + a.base + "))",
+      );
     }
   }
   const privBytes = spec.stackBytes + spec.redZoneBytes;
@@ -9010,12 +9062,8 @@ export function emitX64ProofVcs(
       if (p.kind !== "ptr") continue;
       const pTerm = paramTerm(p.name);
       if (pTerm === null) continue;
-      let spanTerm: string | null = null;
-      if (p.spanParam !== null) {
-        spanTerm = readSpan64(p.spanParam);
-      } else if (p.fixedSpan !== null) {
-        spanTerm = bv64Int(p.fixedSpan);
-      }
+      const spanInfo = ptrSpanTerms.get(p.name);
+      const spanTerm = spanInfo !== undefined ? spanInfo.span : null;
       if (spanTerm !== null) {
         // A pointer that touches nothing (`span == 0`) may sit anywhere, including inside the
         // private stack or return-address slot: excluding it would omit valid empty inputs.
@@ -9045,12 +9093,8 @@ export function emitX64ProofVcs(
     if (p.kind !== "ptr") continue;
     const pTerm = paramTerm(p.name);
     if (pTerm === null) continue;
-    let spanTerm: string | null = null;
-    if (p.spanParam !== null) {
-      spanTerm = readSpan64(p.spanParam);
-    } else if (p.fixedSpan !== null) {
-      spanTerm = bv64Int(p.fixedSpan);
-    }
+    const spanInfo = ptrSpanTerms.get(p.name);
+    const spanTerm = spanInfo !== undefined ? spanInfo.span : null;
     if (spanTerm === null) continue;
     const hi = "(bvadd " + pTerm + " " + spanTerm + ")";
     if (p.access === "read" || p.access === "readwrite") {
