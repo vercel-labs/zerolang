@@ -962,12 +962,10 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
       }
       if (isArm64SpStpStr && insn.opWidth >= 64) {
         const ma = insn.memAccess[0]!;
-        const off0 =
-          insn.writeback === "pre"
-            ? nextDepth
-            : insn.writeback === "post"
-              ? curDepth
-              : curDepth - ma.disp;
+        // `decodeArm64Leaf` expresses `ma.disp` relative to OLD SP (`curDepth`) for all three
+        // addressing modes: pre-index folds the writeback offset into `ma.disp`, post-index sets
+        // `ma.disp = 0`, and non-writeback sets `ma.disp = imm`.
+        const off0 = curDepth - ma.disp;
         const storeBytes = insn.opName === "stp" ? ma.width * 2 : ma.width;
         const activeDepth = insn.writeback === "pre" ? nextDepth : curDepth;
         // Only treat as an in-frame callee-saved spill if strictly within allocated frame [-activeDepth, 0).
@@ -1017,11 +1015,17 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
       for (let m = 0; m < insn.memAccess.length; m++) {
         const ma = insn.memAccess[m]!;
         if (ma.kind === "write" || ma.kind === "readwrite") {
-          // Architectural x86-64 `pop [rsp + disp]` computes the destination effective address using
-          // POST-increment RSP (`nextDepth`); AArch64 pre-index `str/stp` also uses `nextDepth`.
-          const usePostSp = isX64Pop || (isa === "aarch64" && insn.writeback === "pre" && ma.base === "sp");
-          const storeCheckDepth = usePostSp ? nextDepth : curDepth;
-          const addr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, storeCheckDepth);
+          // Separate EA base depth from active stack-frame depth:
+          // - x86-64 `pop [rsp + disp]` increments RSP BEFORE computing EA (`addrBaseDepth = nextDepth`, frame = `[-nextDepth, 0)`).
+          // - AArch64 pre-index `str/stp [sp, #imm]!` already folds `#imm` into `ma.disp` relative to OLD SP (`addrBaseDepth = curDepth`),
+          //   while the pre-indexed frame at the moment of the store is `[-nextDepth, 0)` (`storeCheckDepth = nextDepth`).
+          // - AArch64 post-index `str/stp [sp], #imm` emits `ma.disp = 0` relative to OLD SP (`addrBaseDepth = curDepth`, frame = `[-curDepth, 0)`).
+          const addrBaseDepth = isX64Pop ? nextDepth : curDepth;
+          const storeCheckDepth =
+            isX64Pop || (isa === "aarch64" && insn.writeback === "pre" && ma.base === "sp")
+              ? nextDepth
+              : curDepth;
+          const addr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, addrBaseDepth);
           if (enforceChecks) {
             totalStoresChecked += 1;
             const chk = checkWritableRange(addr, ma.width, storeCheckDepth, state.savedSlots, state.liveAllocs);

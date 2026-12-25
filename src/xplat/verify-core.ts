@@ -1216,12 +1216,8 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       ) {
         handledCalleeSlot = true;
         const ma = insn.memAccess[0]!;
-        const off0 =
-          insn.writeback === "pre"
-            ? nextDepth
-            : insn.writeback === "post"
-              ? curDepth
-              : curDepth - ma.disp;
+        // `decodeArm64Leaf` expresses `ma.disp` relative to OLD SP (`curDepth`) for pre-, post-, and non-writeback forms.
+        const off0 = curDepth - ma.disp;
         // Invalidate any previously saved 8-byte slot overlapping this store range first.
         const storeWidth = insn.opName === "stp" ? ma.width * 2 : ma.width;
         const storeHi = off0;
@@ -1248,12 +1244,8 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       ) {
         handledCalleeSlot = true;
         const ma = insn.memAccess[0]!;
-        const off0 =
-          insn.writeback === "pre"
-            ? nextDepth
-            : insn.writeback === "post"
-              ? curDepth
-              : curDepth - ma.disp;
+        // `decodeArm64Leaf` expresses `ma.disp` relative to OLD SP (`curDepth`) for pre-, post-, and non-writeback forms.
+        const off0 = curDepth - ma.disp;
         if (insn.opWidth >= 64 && insn.opName === "ldp" && insn.writesRegs.length >= 2) {
           const r0 = arm64CalleeSavedKey(insn.writesRegs[0]!);
           const r1 = arm64CalleeSavedKey(insn.writesRegs[1]!);
