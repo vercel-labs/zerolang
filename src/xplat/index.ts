@@ -106,3 +106,54 @@ export {
   type ExampleAuditEntry,
   type ExamplesAuditSummary,
 } from "./audit-examples.ts";
+
+export {
+  verifyWriteSafety,
+  type AbsVal,
+  type MemoryRegion,
+  type WriteSafetyFailure,
+  type WriteSafetyResult,
+  type WriteSafetySuccess,
+} from "./write-safety.ts";
+
+export {
+  LINUX_X64_CORE_MAX_BYTES,
+  LINUX_X64_CORE_VA,
+  LINUX_X64_DISABLED_TRAMPOLINE_HEX,
+  LINUX_X64_ELF_HEADER_HEX,
+  LINUX_X64_ENABLED_TRAMPOLINES_HEX,
+  LINUX_X64_FILE_BYTES,
+  LINUX_X64_RODATA_MAX_BYTES,
+  LINUX_X64_RODATA_VA,
+  LINUX_X64_SHIM_CHUNKS,
+  LINUX_X64_THUNK_BASE,
+  LINUX_X64_THUNK_STRIDE,
+  LINUX_X64_TRAMPOLINE_BASE,
+  MAX_AUDITED_THUNK_BYTES,
+  MAX_TOTAL_AUDITED_SHIM_BYTES,
+  measureLinuxX64ShimStats,
+  parseShimChunkBytes,
+  type AuditedShimStats,
+  type ShimChunk,
+} from "./linux-x64-shim.ts";
+
+export {
+  XPLAT_VERIFIER_VERSION,
+  computeLinuxX64ShimBundleDigest,
+  computeLinuxX64TemplateDigest,
+  packLinuxPortableElf,
+  verifyLinuxPortableElf,
+  type PackLinuxPortableFailure,
+  type PackLinuxPortableOptions,
+  type PackLinuxPortableResult,
+  type PackLinuxPortableSuccess,
+  type VerifyLinuxPortableResult,
+} from "./pack-linux.ts";
+
+export {
+  PORTABLE_CAT_X64,
+  PORTABLE_ECHO_X64,
+  PORTABLE_WC_X64,
+  parsePilotBytes,
+  type PortablePilotSpec,
+} from "./portable-pilots.ts";

@@ -14,6 +14,7 @@
  * failure, never a skip that reads as success.
  */
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -322,6 +323,16 @@ function writeFixtureDir(files: Record<string, string>): string {
     writeFileSync(join(dir, name), bytes, { mode: 0o444 });
   }
   return dir;
+}
+
+/** Write a case's own code to a file the helper maps read-execute, and say where it is. */
+function writeExtraCode(hex: string): string {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-extra-code-"));
+  const file = join(dir, "code.bin");
+  const bytes = Buffer.alloc(hex.length / 2);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  writeFileSync(file, bytes, { mode: 0o444 });
+  return file;
 }
 
 /** True when the run could not give the guest a root, which a case with files needs. */
@@ -777,7 +788,9 @@ function runV2Cases(
         }
       }
       const last = plans[plans.length - 1] as CasePlan;
+
       const fixtureDir = one.files === undefined ? undefined : writeFixtureDir(one.files);
+      const extraCodePath = last.extraCode === undefined ? undefined : writeExtraCode(last.extraCode);
       const reply = runGuest({
         fixtureDir,
         code: Uint8Array.from(bytes),
@@ -797,8 +810,11 @@ function runV2Cases(
         pipeOutCap: last.pipeOutSink === true ? 1 : pipeOutCap(last),
         rwInput: true,
         dumpInput: last.post.length > 0,
+        extraCodePath,
       });
       if (fixtureDir !== undefined) rmSync(fixtureDir, { recursive: true, force: true });
+      if (extraCodePath !== undefined) rmSync(dirname(extraCodePath), { recursive: true, force: true });
+      if (extraCodePath !== undefined) rmSync(dirname(extraCodePath), { recursive: true, force: true });
       if (reply.error === "" && needsRootAndHasNone(one, reply)) {
         report.skipped += 1;
         report.cases.push({
@@ -896,8 +912,10 @@ function runV2Cases(
        * profile. Running unverified here is the same trust boundary a placed range has, and
        * the reply records it. */
       const fixtureDir = one.files === undefined ? undefined : writeFixtureDir(one.files);
+      const extraCodePath = plan.extraCode === undefined ? undefined : writeExtraCode(plan.extraCode);
       const reply = runGuest({
         fixtureDir,
+        extraCodePath,
         code: Uint8Array.from(bytes),
         stdin: image === null ? Uint8Array.from(plan.image) : Uint8Array.from(image),
         limits: DEFAULT_LIMITS,
@@ -919,6 +937,7 @@ function runV2Cases(
         dumpInput: plan.post.length > 0 || many,
       });
       if (fixtureDir !== undefined) rmSync(fixtureDir, { recursive: true, force: true });
+      if (extraCodePath !== undefined) rmSync(dirname(extraCodePath), { recursive: true, force: true });
       if (reply.error === "" && needsRootAndHasNone(one, reply)) {
         report.skipped += 1;
         report.cases.push({

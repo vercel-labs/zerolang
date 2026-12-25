@@ -1431,7 +1431,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
   if (op === "lea") {
     if (insn.dstReg !== null) {
       let value: RegVal = topVal();
-      if (insn.memAccess.length > 0) {
+      if (insn.memAccess.length > 0 && insn.addr32 !== true) {
         const access = insn.memAccess[0]!;
         if (access.ripRelative) {
           value = topVal();
@@ -1865,7 +1865,7 @@ export function exactStepOf(insn: DecodedInsn, regIdx: number, arch: ArchDescrip
     return -1;
   }
   if (insn.memAccess.length > 0) {
-    if (insn.opName !== "lea") {
+    if (insn.opName !== "lea" || insn.addr32 === true) {
       return null;
     }
     const access = insn.memAccess[0]!;
@@ -3316,8 +3316,14 @@ export function solveFlow(
           "the back edge reaches the header with a different frame, or contradicts a proven loop bound",
         );
       }
-      if (!equalState(existing, widened)) {
-        states[to] = widened;
+      /* The entry is a header of every loop that starts at it, and its seeded state is the only
+       * place the caller's own facts come from: the untrusted pointer and the length it points
+       * with. Widening a back edge into it would replace that seed with the loop's own
+       * self-description, so a routine whose entry is a loop header would forget the provenance it
+       * was handed and could be walked into a write the seed had ruled out. Joining keeps both. */
+      const merged = to === 0 ? (joinState(widened, initial) ?? widened) : widened;
+      if (!equalState(existing, merged)) {
+        states[to] = merged;
         pushWork(to);
       }
       return null;

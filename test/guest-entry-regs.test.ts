@@ -329,6 +329,46 @@ test("a thread's instructions count against the step budget", () => {
   assert.equal((reply.run.trace ?? []).length, 50, "and the trace holds the steps it took");
 });
 
+/* mov eax, EXTRA_CODE ; call rax ; xor eax, eax ; ret -- the guest calls into the code the case
+ * supplied, which holds a single int3. The helper sets no trap there, so a trap it stops on came
+ * from the guest's own bytes: under a trace it must be the run's verdict, not a step to walk past.
+ * Walking past it lands on the zero bytes after the int3 and reports a fault the guest never
+ * caused, which is what this test exists to prevent. */
+const CALL_EXTRA_CODE = [0xb8, 0x00, 0x10, 0x00, 0x11, 0xff, 0xd0, 0x31, 0xc0, 0xc3];
+
+test("an ordinary instruction in the code a case supplied still steps normally", () => {
+  /* The trace single-steps every instruction, including the ones in the case's own code. A stop
+   * that follows an ordinary instruction there is a step, not the guest's trap: classifying it by
+   * address alone would fail every call into a callback before the callback ran. */
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-extra-"));
+  const extra = join(dir, "code.bin");
+  try {
+    writeFileSync(extra, Uint8Array.from([0xc3]), { mode: 0o444 });
+    const reply = runOrSkip(leaf(CALL_EXTRA_CODE, { extraCodePath: extra, trace: true, maxSteps: 200 }));
+    if (reply === null) return;
+    assert.equal(reply.run.outcome, "returned", "the callback runs and returns: " + String(reply.run.outcome));
+    assert.equal(reply.run.result, "0x0", "with the value the guest's own code produced");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a trap inside the code a case supplied is the run's verdict, not a step", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-extra-"));
+  const extra = join(dir, "code.bin");
+  try {
+    writeFileSync(extra, Uint8Array.from([0xcc]), { mode: 0o444 });
+    const reply = runOrSkip(
+      leaf(CALL_EXTRA_CODE, { extraCodePath: extra, trace: true, maxSteps: 200 }),
+    );
+    if (reply === null) return;
+    assert.equal(reply.run.outcome, "trap", "the run stops on the guest's own int3: " + String(reply.run.outcome));
+    assert.equal(reply.run.signalName, "SIGTRAP", "and says which signal it was");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("a leaf that declares clone gets a thread, run after run", () => {
   const first = runOrSkip(leaf(CLONE_A_THREAD, { leafSyscalls: ["clone", "exit"] }));
   if (first === null) return;

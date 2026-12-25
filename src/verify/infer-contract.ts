@@ -349,7 +349,7 @@ function analyzePtrUsage(
       const d = archGprIndex(arch, archNormalizeReg(arch, insn.dstReg));
       const s = archGprIndex(arch, archNormalizeReg(arch, insn.srcReg));
       if (d >= 0) out[d] = s >= 0 ? (cur[s] as number) : -1;
-    } else if (insn.opName === "lea" && insn.dstReg !== null && insn.memAccess.length === 1) {
+    } else if (insn.opName === "lea" && insn.addr32 !== true && insn.dstReg !== null && insn.memAccess.length === 1) {
       const m = insn.memAccess[0]!;
       const d = archGprIndex(arch, archNormalizeReg(arch, insn.dstReg));
       if (d >= 0) {

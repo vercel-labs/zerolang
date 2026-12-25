@@ -116,6 +116,10 @@
 #define CODE_BASE ((uint64_t)0x10000000)
 #define INPUT_BASE ((uint64_t)0x20000000)
 #define STACK_BASE ((uint64_t)0x30000000)
+/* A second read-execute region for code a case supplies: the function a routine is meant to call,
+ * not part of the bundle under test. Fixed here so both sides agree, one page plus its guard. */
+#define EXTRA_CODE_BASE ((uint64_t)0x11000000)
+#define MAX_EXTRA_CODE ((uint64_t)65536)
 #define SHARE_BASE ((uint64_t)0x50000000)
 #define PIE_LOAD_BASE ((uint64_t)0x60000000)
 #define STACK_SIZE ((uint64_t)64 * 1024)
@@ -628,6 +632,14 @@ static int g_declared_count;
 static int g_is_runtime_profile = 0;
 /* Non-zero when guarded thread-only `clone` is declared (`runtime-go` or custom list with `clone`). */
 static int g_allow_multithread = 0;
+static const char *g_extra_code_path = NULL;
+/* How many bytes of case-supplied code the run maps, so a trap inside it can be told apart from a
+ * trap the helper itself arranged. */
+static uint64_t g_extra_code_len = 0;
+/* The bytes themselves, and where the guest sees them, so a stop in that code is classified the
+ * way the bundle's own image is: a trap only when the instruction the guest stopped on really is
+ * one, never merely because the address is in range. */
+static uint8_t *g_extra_code_bytes = NULL;
 #define MAX_GUEST_THREADS 16
 /* Built from the declared set; the child installs it unchanged (or tightens it when
  * Landlock is the only filesystem boundary). */
@@ -2281,6 +2293,34 @@ static void child_run(const guest_plan *plan) {
   if (plan->output_dir != NULL && write_fd < 0) _exit(CHILD_NO_OUTPUT);
   /* The read-only fixture directory and optional writable output directory are bind-mounted
    * inside the empty root before chroot. */
+  /* Code the case supplies for the routine to call: mapped read-execute at a fixed base before
+   * the guest root is entered, so the host path is still reachable, and sealed like the bundle's
+   * own code before the first instruction runs. */
+  if (g_extra_code_path != NULL) {
+    int efd = open(g_extra_code_path, O_RDONLY | O_CLOEXEC);
+    if (efd < 0) _exit(CHILD_ELF_LAYOUT);
+    uint8_t extra[4096];
+    ssize_t extra_len = 0;
+    for (;;) {
+      ssize_t got = read(efd, extra + extra_len, sizeof extra - (size_t)extra_len);
+      if (got < 0) _exit(CHILD_ELF_LAYOUT);
+      if (got == 0) break;
+      extra_len += got;
+      if ((size_t)extra_len >= sizeof extra) _exit(CHILD_ELF_LAYOUT);
+    }
+    close(efd);
+    if (extra_len > 0) {
+      uint64_t extra_pages = 0;
+      if (round_up_page((uint64_t)extra_len, &extra_pages) != 0 || extra_pages > MAX_EXTRA_CODE) _exit(CHILD_ELF_LAYOUT);
+      uint64_t extra_total = 0;
+      uint8_t *extra_map = map_guarded(EXTRA_CODE_BASE, (uint64_t)extra_len, &extra_total);
+      if (extra_map == NULL || mprotect(extra_map, extra_pages, PROT_READ | PROT_WRITE) != 0) _exit(121);
+      memcpy(extra_map, extra, (size_t)extra_len);
+      __builtin___clear_cache((char *)extra_map, (char *)extra_map + extra_len);
+      if (mprotect(extra_map, extra_pages, PROT_READ | PROT_EXEC) != 0) _exit(121);
+      add_region(REG_CODE, PERM_RX, (uint64_t)(uintptr_t)extra_map, extra_pages, 0);
+    }
+  }
   int fixture_mounted = 0;
   if (read_fd >= 0 && plan->root != NULL) {
     char target[4096];
@@ -3415,6 +3455,14 @@ static void record_hit(run_state *st, int slot, int kind, uint64_t dr6, uint64_t
   }
 }
 
+/* True when the guest stopped on a trap instruction that lives in the code it was given. The
+ * address alone is not enough: a trace single-steps every instruction there, and each of those
+ * stops is an ordinary step. Only a stop that follows a trap opcode is the guest's own verdict. */
+static int extra_code_trap_at(uint64_t prev_pc, uint64_t pc) {
+  if (g_extra_code_len == 0 || g_extra_code_bytes == NULL) return 0;
+  return guest_trap_at(g_extra_code_bytes, g_extra_code_len, (uint64_t)EXTRA_CODE_BASE + PAGE, prev_pc, pc);
+}
+
 /* Check whether `rip` holds a guest trap instruction in either leaf mode (single code range)
  * or ELF mode (mapped segments backed by the ELF file buffer `code[0..file_len)`). */
 static int guest_image_trap_at(const uint8_t *code, uint64_t file_len, uint64_t base, uint64_t code_len,
@@ -3676,7 +3724,7 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
         uint64_t wprev = widx >= 0 ? threads.prev_rip[widx] : 0;
         /* Fail closed: only a genuine kernel `TRAP_TRACE` stop that is neither a software
          * breakpoint (`int3`/`brk`) nor a guest image trap instruction may continue stepping. */
-        if (!is_single_step_trap(tid) || guest_is_brkpt_stop(tid) ||
+        if (!is_single_step_trap(tid) || guest_is_brkpt_stop(tid) || extra_code_trap_at(wprev, wrip) ||
             guest_image_trap_at(code, code_file_len, g_share->code_base, g_share->code_len, wprev, wrip, program)) {
           fault_from_stop(tid, SIGTRAP, &st->fault);
           guest_adjust_trap_pc(code, g_share->code_len, g_share->code_base, wrip, &st->fault.rip, &st->offset_known);
@@ -3909,7 +3957,8 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           else ptrace(PTRACE_SINGLESTEP, pid, NULL, NULL);
           continue;
         }
-        if (!single_step || guest_image_trap_at(code, code_file_len, base, code_len, prev_rip, rip, program)) {
+        if (!single_step || extra_code_trap_at(prev_rip, rip) ||
+            guest_image_trap_at(code, code_file_len, base, code_len, prev_rip, rip, program)) {
           fault_from_stop(pid, SIGTRAP, &st->fault);
           guest_adjust_trap_pc(code, code_len, base, rip, &st->fault.rip, &st->offset_known);
           st->have_fault = 1;
@@ -5273,6 +5322,23 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--safe-flush-dest-id") == 0) safe_flush_dest_id = v;
     else if (strcmp(a, "--safe-write-root") == 0) safe_write_root = v;
     else if (strcmp(a, "--require-isa") == 0) require_isa_arg = v;
+    else if (strcmp(a, "--extra-code") == 0) {
+      g_extra_code_path = v;
+      struct stat extra_st;
+      if (stat(v, &extra_st) != 0 || !S_ISREG(extra_st.st_mode) || extra_st.st_size < 0 ||
+          (uint64_t)extra_st.st_size > MAX_EXTRA_CODE) {
+        return fail(2, "extra-code", "the code a case supplied is not a readable regular file");
+      }
+      g_extra_code_len = (uint64_t)extra_st.st_size;
+      free(g_extra_code_bytes);
+      g_extra_code_bytes = malloc((size_t)g_extra_code_len);
+      if (g_extra_code_bytes == NULL) return fail(2, "extra-code", "cannot hold the code a case supplied");
+      int extra_fd = open(v, O_RDONLY | O_CLOEXEC);
+      if (extra_fd < 0) return fail(2, "extra-code", "the code a case supplied cannot be opened");
+      ssize_t extra_got = read(extra_fd, g_extra_code_bytes, (size_t)g_extra_code_len);
+      close(extra_fd);
+      if (extra_got != (ssize_t)g_extra_code_len) return fail(2, "extra-code", "the code a case supplied changed while it was read");
+    }
     else if (strcmp(a, "--fixture-dir") == 0) fixture_path = v;
     else if (strcmp(a, "--output-dir") == 0) output_path = v;
     else if (strcmp(a, "--allow-syscalls") == 0) syscall_spec = v;

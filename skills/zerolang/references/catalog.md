@@ -6,15 +6,15 @@ Catalog bundles live under `catalog/<domain>/<name>@<version>/` with `<arch>/cod
 
 ```sh
 zero catalog search [--q <query>] [--target <id>] [--profile <id>] [--domain <d>] [--limit N]
-zero catalog show --id <domain/name[@ver]> [--target <id>] [--hex]
+zero catalog show --id <domain/name[@ver]> [--target <id>] [--hex|--out <file>]
 zero catalog validate --dir catalog/core/find_byte@0.0.0
 zero catalog verify --dir catalog/core/find_byte@0.0.0
 zero create app --range caller:4096:64 --range find_byte:4160:64 --leaf "31 c0 c3"
-zero catalog place --project app --bundle catalog/core/find_byte@0.0.0 --range find_byte
+zero catalog place --project app (--bundle catalog/core/find_byte@0.0.0 | --id core/find_byte) --range find_byte
 ```
 
-- Use `zero catalog search` and `zero catalog show` instead of dumping the full catalog tree.
-- `catalog place` requires an empty target range (`range-occupied` otherwise), copies bytes verbatim, pads slack, and pins the bundle digest in `project.json` and the receipt. Never edit bytes inside a placed range.
+- Use `zero catalog search` and `zero catalog show` (`--out <file>` writes verbatim `.hex` without printing bytes into context) instead of dumping the full catalog tree.
+- `catalog place` requires an empty target range (`range-occupied` otherwise), copies bytes verbatim, pads slack, pins the bundle digest in `project.json` and the receipt, and prints `offset`, `summary`, `params`, `returns`, and `clobbers` directly so callers need no separate `contract.json` read. Never edit bytes inside a placed range.
 - `zero verify` re-verifies placed bundles and checks caller preconditions against `contract.json`. `catalog verify` checks memory alignment, span-bounded AArch64 NEON loops, and AAPCS64 callee-saved SIMD registers (`v8`..`v15`).
 - `verify-elf` enforces ISA profiles, `GNU_PROPERTY` notes, pinned CPUID/XGETBV gates, and optional `allowed_syscalls` (up to 128 Linux names in `project.json`). Use `zero project-abi` to change a raw-range project's profile.
 

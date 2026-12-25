@@ -15,7 +15,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["validate-wasm", ["wasm", "hex", "file", "target", "profile", "require-padded", "no-simd", "scope"]],
   ["catalog validate", ["dir", "contract"]],
   ["catalog verify", ["dir", "contract", "hex"]],
-  ["catalog place", ["project", "bundle", "range", "compact", "no-compact"]],
+  ["catalog place", ["project", "bundle", "id", "catalog-dir", "range", "compact", "no-compact"]],
   ["catalog search", ["catalog-dir", "target", "profile", "domain", "q", "limit", "compact", "no-compact"]],
   ["catalog show", ["catalog-dir", "id", "target", "hex", "out", "compact", "no-compact"]],
   ["create", ["template", "target", "abi", "range", "leaf", "intent-file", "tests-file", "compact", "no-compact"]],

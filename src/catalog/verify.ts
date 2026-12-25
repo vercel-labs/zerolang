@@ -4894,7 +4894,7 @@ function stepCatalogInsn(
   if (op === "lea" && insn.dstReg !== null && insn.memAccess.length === 1) {
     const access = insn.memAccess[0]!;
     let val: CatRegVal = { tag: "other" };
-    if (access.base !== null) {
+    if (insn.addr32 !== true && access.base !== null) {
       const bIdx = gprIdx(arch, access.base);
       const baseVal = bIdx >= 0 ? (state.regs[bIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
       if (baseVal.tag === "ptr") {

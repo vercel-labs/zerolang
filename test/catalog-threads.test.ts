@@ -82,7 +82,11 @@ const THREAD_ROUTINES: readonly BundleSpec[] = [
     dir: "catalog/sys/spawn_worker@0.0.0",
     codeBytes: 247,
     instructions: 60,
-    publicCases: 5,
+    /* One case: the routine is given a worker the case supplies as code, and returns the id of the
+     * thread it started. The other v1 cases watched the worker run, which the routine gives no way
+     * to observe: it returns before its worker executes and offers no join, so a case that checked
+     * the worker's write or exit code would race the caller's return. */
+    publicCases: 1,
     stackBytes: 32,
     sideEffect: "syscall:clone",
   },

@@ -305,7 +305,7 @@ function stepDelta(
     const m = insn.memAccess[0]!;
     const dIdx = archGprIndex(arch, archNormalizeReg(arch, insn.dstReg));
     if (dIdx >= 0) {
-      if (!m.ripRelative && m.base !== null && m.index === null) {
+      if (!m.ripRelative && insn.addr32 !== true && m.base !== null && m.index === null) {
         const bIdx = archGprIndex(arch, archNormalizeReg(arch, m.base));
         const bd = bIdx >= 0 ? (s.regs[bIdx] ?? null) : null;
         const bv: RegVal = bIdx >= 0 ? (flowState.regs[bIdx] as RegVal) : { tag: "top" };

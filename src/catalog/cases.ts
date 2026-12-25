@@ -23,7 +23,25 @@ export type CaseVec4F = { kind: "vec4f"; hex: string; tolerance?: number };
 /** A pointer parameter given as a literal address, for a case that passes null or a bad base. */
 export type CaseAddress = { kind: "address"; dec: string };
 
-export type CaseParamArg = CaseScalar | CaseSpan | CaseF32 | CaseF64 | CaseVec4F | CaseAddress;
+/**
+ * A parameter naming the code the case supplies, by offset into it, and one naming a buffer's
+ * address: a routine given a function pointer, and a worker told where to write, need both.
+ */
+export type CaseCodeRef = { kind: "code"; dec: string };
+export type CaseBufferAddr = { kind: "buffer_addr"; buffer: string; offset: number };
+
+/** The most code a case may supply: one page of it, which is what the helper maps. */
+export const MAX_EXTRA_CODE = 2048;
+
+export type CaseParamArg =
+  | CaseScalar
+  | CaseSpan
+  | CaseF32
+  | CaseF64
+  | CaseVec4F
+  | CaseAddress
+  | CaseCodeRef
+  | CaseBufferAddr;
 
 export type CaseReturnExpectation =
   | CaseScalar
@@ -61,6 +79,12 @@ export type CatalogCase = {
    * guest to have a root; a host that cannot give one reports the case instead of failing it.
    */
   files?: Record<string, string>;
+  /**
+   * Code the case supplies for the routine to call, as plain hex. It is mapped read-execute at a
+   * fixed base outside the bundle's own image, and a parameter given as `{"code": <offset>}`
+   * names it, which is how a routine whose contract takes a function pointer is given one.
+   */
+  extraCode?: string;
   params: Record<string, CaseParamArg>;
   returns: Record<string, CaseReturnExpectation>;
   post: Record<string, BufferSpec>;
@@ -321,6 +345,17 @@ function parseWords(raw: JsonValue): BufferSpec | null {
   return { size, words };
 }
 
+/** `{"code": <offset>}`: an address inside the code the case supplies, or null. */
+function codeOffset(raw: JsonValue): bigint | null {
+  const obj = asObj(raw);
+  if (obj === null) return null;
+  const keys = sortedKeys(obj);
+  if (keys.length !== 1 || keys[0] !== "code") return null;
+  const offset = asSafeInt(objGet(obj, "code"));
+  if (offset === null || offset < 0) return null;
+  return BigInt(offset);
+}
+
 function parseParamArg(
   raw: JsonValue,
   param: ContractParam,
@@ -329,6 +364,20 @@ function parseParamArg(
   hexCache: Map<string, number[]>,
 ): CaseParamArg | null {
   if (param.kind === "int") {
+    const codeRef = codeOffset(raw);
+    if (codeRef !== null) return { kind: "code", dec: codeRef.toString(10) };
+    const asObjRaw = asObj(raw);
+    if (asObjRaw !== null) {
+      const keys = sortedKeys(asObjRaw);
+      if (keys.length === 2 && keys[0] === "buffer" && keys[1] === "offset") {
+        const buffer = asString(objGet(asObjRaw, "buffer"));
+        const offset = asSafeInt(objGet(asObjRaw, "offset"));
+        if (buffer === null || offset === null || offset < 0) return null;
+        const size = bufferSizes.get(buffer);
+        if (size === undefined || offset > size) return null;
+        return { kind: "buffer_addr", buffer, offset };
+      }
+    }
     const dec = scalarDec(raw);
     return dec === null ? null : { kind: "u64", dec };
   }
@@ -379,6 +428,13 @@ function parseReturnExpectation(
   hexCache: Map<string, number[]>,
 ): CaseReturnExpectation | null {
   if (ret.kind === "int") {
+    const asObjRaw = asObj(raw);
+    if (asObjRaw !== null) {
+      const keys = sortedKeys(asObjRaw);
+      if (keys.length === 1 && keys[0] === "unchecked" && asBool(objGet(asObjRaw, "unchecked")) === true) {
+        return { kind: "unchecked" };
+      }
+    }
     if (raw.kind === "num" && raw.value < 0) {
       if (!ret.signed) return null;
       const dec = u64FromSigned(raw.value);
@@ -446,6 +502,7 @@ function parseStep(
   contract: RoutineContract,
   bufferSizes: ReadonlyMap<string, number>,
   writableSpan: boolean,
+  caseWritesInput: boolean,
   coverage: boolean,
   budget: DecodeBudget,
   hexCache: Map<string, number[]>,
@@ -517,7 +574,9 @@ function parseStep(
       if (declaredSize !== specBytes) {
         return bad("case-post-length", at + " post image for " + key + " must keep the buffer length");
       }
-      if (!writableSpan) return bad("case-post-readonly", at + " has a post image but no parameter is writable");
+      if (!writableSpan && !caseWritesInput) {
+        return bad("case-post-readonly", at + " has a post image but no parameter is writable");
+      }
       post[key] = spec;
     }
   }
@@ -601,6 +660,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
         key !== "same_process" &&
         key !== "syscalls" &&
         key !== "files" &&
+        key !== "extra_code" &&
         key !== "pipe_in" &&
         key !== "pipe_out" &&
         key !== "pipe_out_sink" &&
@@ -675,6 +735,18 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
       }
       files = out;
     }
+    const extraCodeRaw = asString(objGet(item, "extra_code"));
+    let extraCode: string | undefined = undefined;
+    if (extraCodeRaw !== null) {
+      const decoded = decodeHex(extraCodeRaw, decodeBudget, MAX_BUFFER_BYTES, hexCache);
+      if (decoded.ok === false || decoded.bytes.length === 0) {
+        return refuse("case-extra-code", at + " extra_code must be hex bytes");
+      }
+      if (decoded.bytes.length > MAX_EXTRA_CODE) {
+        return refuse("case-extra-code", at + " extra_code holds more than " + String(MAX_EXTRA_CODE) + " bytes");
+      }
+      extraCode = plainHex(decoded.bytes);
+    }
     const pipeInRaw = asString(objGet(item, "pipe_in"));
     let pipeIn: string | undefined = undefined;
     if (pipeInRaw !== null) {
@@ -722,6 +794,9 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
       }
       syscalls = names;
     }
+    /* A routine that writes through the function the caller handed it does not declare that in
+     * its parameters. A case that states its own input is writable may state a post image for it. */
+    const caseWritesInput = asBool(objGet(item, "rw_input")) === true;
     const caseBufBytes = bufferBytes(bufferSizes);
     const stepsRaw = objGet(item, "steps");
     if (stepsRaw !== null) {
@@ -749,7 +824,7 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
             return refuse("case-step-unknown-key", at + " step " + String(j) + " has unknown key " + key);
           }
         }
-        const parsedStep = parseStep(stepObj, at + " step " + String(j), contract, bufferSizes, writableSpan, coverage, decodeBudget, hexCache);
+        const parsedStep = parseStep(stepObj, at + " step " + String(j), contract, bufferSizes, writableSpan, caseWritesInput, coverage, decodeBudget, hexCache);
         if (!parsedStep.ok) return refuse(parsedStep.code, parsedStep.message);
         steps.push(parsedStep.step);
       }
@@ -763,17 +838,17 @@ export function parseCases(raw: JsonValue, contract: RoutineContract): CasesResu
           }
         }
       }
-      out.push({ name, buffers, params: {}, returns: {}, post: {}, coverage, steps, syscalls, sameProcess, pipeIn, pipeOut, pipeOutSink, rwInput, files });
+      out.push({ name, buffers, params: {}, returns: {}, post: {}, coverage, steps, syscalls, sameProcess, pipeIn, pipeOut, pipeOutSink, rwInput, files, extraCode });
       continue;
     }
     plannedBytes += caseBufBytes;
     if (plannedBytes > MAX_PLANNED_BYTES) {
       return refuse("cases-planned-bytes", "the cases ask for more than " + String(MAX_PLANNED_BYTES) + " planned bytes");
     }
-    const single = parseStep(item, at, contract, bufferSizes, writableSpan, coverage, decodeBudget, hexCache);
+    const single = parseStep(item, at, contract, bufferSizes, writableSpan, caseWritesInput, coverage, decodeBudget, hexCache);
     if (!single.ok) return refuse(single.code, single.message);
     if (sameProcess) return refuse("case-same-process-steps", at + " asks for one process but names no steps");
-    out.push({ name, buffers, ...single.step, coverage, syscalls, pipeIn, pipeOut, pipeOutSink, rwInput, files });
+    out.push({ name, buffers, ...single.step, coverage, syscalls, pipeIn, pipeOut, pipeOutSink, rwInput, files, extraCode });
   }
   return { ok: true, value: { cases: out } };
 }
