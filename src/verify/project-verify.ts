@@ -14,7 +14,6 @@
  *   5. Optional read-only source lint (`lintSource`) when `--source <hex>` is supplied.
  */
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
-import { decodeForArch } from "../arch/dispatch.ts";
 import {
   auditProject,
   coveringExceptionForFailure,
@@ -22,6 +21,7 @@ import {
   verifyRangeWithWaivers,
   waiverWindowsByRange,
   type AuditReport,
+  type ExceptionsSnapshot,
   type RangeFailureFact,
   type WaivedViolation,
 } from "../audit/audit.ts";
@@ -58,6 +58,7 @@ import {
 } from "./elf.ts";
 import { codeVaForRange, extractElfRoRegions, type JumpTableContext, type RoDataRegion } from "./jump-tables.ts";
 import { parseHexWithMap } from "./source-map.ts";
+import { createSpanDecodeMemo, decodeSpanMemoized, type SpanDecodeMemo } from "./span-decode-memo.ts";
 import {
   allowedSyscallOffsetsByRange,
   deriveAllowedSyscalls,
@@ -76,8 +77,13 @@ import {
  * segment contents or final virtual addresses (constant jump tables, AArch64 `adr`/`ldr_lit`,
  * or RIP-relative loads/LEAs). Such ranges cannot reuse a range-local code-only cache entry.
  */
-function rangeDependsOnExternalRoData(arch: ArchDescriptor, bytes: readonly number[]): boolean {
-  const decoded = decodeForArch(arch, bytes);
+function rangeDependsOnExternalRoData(
+  arch: ArchDescriptor,
+  spanOffset: number,
+  bytes: readonly number[],
+  decodeMemo: SpanDecodeMemo,
+): boolean {
+  const decoded = decodeSpanMemoized(decodeMemo, arch, spanOffset, bytes);
   if (decoded.ok === false) return true;
   for (let i = 0; i < decoded.insns.length; i++) {
     const insn = decoded.insns[i]!;
@@ -107,6 +113,8 @@ export type ProjectVerifyOptions = {
   sourceText?: string | null;
   sourceName?: string | null;
   sourceRangeId?: string | null;
+  /** Optional lazy, digest-verified per-span decode memo shared across `verifyElf` and per-range checks. */
+  decodeMemo?: SpanDecodeMemo;
 };
 
 export type RangeVerifySummary = {
@@ -267,6 +275,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
   }
   let ledger: ExceptionsLedger | null = null;
   let exceptionsText: string | null = null;
+  let exceptionsSnapshot: ExceptionsSnapshot = { kind: "absent" };
   if (exFile.kind === "present") {
     exceptionsText = exFile.text;
     const parsed = parseExceptionsJson(exFile.text);
@@ -288,7 +297,10 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       };
     }
     ledger = parsed.ledger;
+    exceptionsSnapshot = { kind: "present", text: exFile.text, sha256: exFile.sha256, ledger };
   }
+
+  const decodeMemo = options.decodeMemo ?? createSpanDecodeMemo();
 
   const rangesWithExceptions = new Set<string>();
   if (ledger !== null) {
@@ -435,6 +447,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       btiPac: options.btiPac ?? "optional",
       indirectTargets: options.indirectTargets,
       allowedSyscalls: project.file.allowed_syscalls,
+      decodeMemo,
     });
     if (elfResult.ok) {
       derivedSyscalls = deriveAllowedSyscalls(elfResult.syscalls);
@@ -740,7 +753,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         cachedRec.used_length === range.used_length &&
         sameEdges(cachedRec.allowed_edges, range.allowed_edges) &&
         digestBytes(bytes) === cachedRec.digest &&
-        !rangeDependsOnExternalRoData(arch, bytes);
+        !rangeDependsOnExternalRoData(arch, range.file_offset, bytes, decodeMemo);
 
       if (canUseCache) {
         cachedCount += 1;
@@ -793,6 +806,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         waiverWindows.get(range.range_id) ?? null,
         jumpTableCtx,
         allowedSyscallsByRange !== null ? (allowedSyscallsByRange.get(range.range_id) ?? null) : null,
+        { decodeMemo, spanOffset: range.file_offset },
       );
       const waivers: string[] = [];
       for (let w = 0; w < scan.waived.length; w++) {
@@ -823,6 +837,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     sourceRangeId: options.sourceRangeId,
     rangeVerdicts: failureFacts,
     waivedSites: waivedFacts,
+    exceptionsSnapshot,
   });
 
   const lintSummary: ProjectLintSummary = { checked: false, ok: true, problems: [] };

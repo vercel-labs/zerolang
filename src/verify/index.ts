@@ -13,7 +13,8 @@
 import { createHash } from "node:crypto";
 
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
-import { crossCheckForArch, decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
+import { crossCheckForArch, profileVerdictForArch } from "../arch/dispatch.ts";
+import { decodeSpanMemoized, type SpanDecodeOptions } from "./span-decode-memo.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import { toHex } from "./bytes.ts";
@@ -135,6 +136,7 @@ export function verifyLeafWithStates(
    * in standalone layout. Any syscall outside this set (or when null) is refused fail-closed.
    */
   allowedSyscalls: AllowedRangeSyscalls | null = null,
+  decodeOptions: SpanDecodeOptions | null = null,
 ): VerifyLeafWithStatesResult {
   // The profile's size limit is checked before anything else: an oversized buffer is
   // refused without hashing it, decoding it, or walking it against the allowlist.
@@ -200,7 +202,13 @@ export function verifyLeafWithStates(
 
   const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
 
-  const decoded = decodeForArch(arch, bytes);
+  const decoded = decodeSpanMemoized(
+    decodeOptions?.decodeMemo,
+    arch,
+    decodeOptions?.spanOffset ?? null,
+    bytes,
+    base.leaf.sha256,
+  );
   if (decoded.ok === false) {
     if (arch.id === "linux-aarch64") {
       const reversed = byteReversedWord(bytes, decoded.offset);
@@ -414,6 +422,7 @@ export function verifyLeaf(
   jumpTableCtx: JumpTableContext | null = null,
   abiCtx: ForeignAbiVerifyContext | null = null,
   allowedSyscalls: AllowedRangeSyscalls | null = null,
+  decodeOptions: SpanDecodeOptions | null = null,
 ): VerifyResult {
   return verifyLeafWithStates(
     bytes,
@@ -426,6 +435,7 @@ export function verifyLeaf(
     jumpTableCtx,
     abiCtx,
     allowedSyscalls,
+    decodeOptions,
   ).result;
 }
 
