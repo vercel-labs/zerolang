@@ -21,6 +21,8 @@ function makePassingDataset(): FreshAgentTrialRecord[] {
   const tasks: readonly { id: string; isa: "x86_64" | "aarch64"; cells: number }[] = [
     { id: "XA-CAT-X64", isa: "x86_64", cells: 2 },
     { id: "XA-CAT-ARM64", isa: "aarch64", cells: 3 },
+    { id: "XB-PINGPONG-X64", isa: "x86_64", cells: 2 },
+    { id: "XB-PINGPONG-ARM64", isa: "aarch64", cells: 3 },
   ];
   const arms: readonly ("L0" | "L1" | "M" | "W")[] = ["L0", "L1", "M", "W"];
   for (const arm of arms) {
@@ -152,6 +154,17 @@ test("replayCandidateCrossOs enforces zero OS bytes, identical core/rodata diges
   });
   assert.equal(badSyscall.ok, false);
   if (!badSyscall.ok) assert.equal(badSyscall.code, "core-raw-syscall-forbidden");
+
+  // Negative 3 (PR #953 review r5056462323): x86_64 functional cases on non-linux-x64 host MUST fail closed (never silently skip).
+  const badHost = replayCandidateCrossOs({
+    isa: "x86_64",
+    coreHex: PORTABLE_CAT_X64.hex,
+    allowedHostSlots: PORTABLE_CAT_X64.allowedHostSlots,
+    cases,
+    hostOverride: { platform: "darwin", arch: "arm64" },
+  });
+  assert.equal(badHost.ok, false);
+  if (!badHost.ok) assert.equal(badHost.code, "replay-host-cannot-execute-cases");
 });
 
 test("scoreFreshAgentGate passes valid L0/L1/M/W control dataset and fails closed on all 9 synthetic regressions", () => {
@@ -215,9 +228,36 @@ test("scoreFreshAgentGate passes valid L0/L1/M/W control dataset and fails close
   assert.equal(r8.ok, false);
   assert.ok(r8.failures.some((f) => f.code === "fa-cross-os-mismatch"));
 
-  // 9. Native cell failure
-  const nativeFail = base.map((r) => (r.arm === "W" && r.rep === 2 ? { ...r, native_cells_passed: 1 } : r));
+  // 9. Native cell failure (including spoofed native_cells_required=1 on a 3-cell ARM64 task: PR #953 review r5056462320)
+  const nativeFail = base.map((r) =>
+    r.arm === "W" && r.task_id === "XA-CAT-ARM64" && r.rep === 2
+      ? { ...r, native_cells_passed: 1, native_cells_required: 1 }
+      : r,
+  );
   const r9 = scoreFreshAgentGate(nativeFail);
   assert.equal(r9.ok, false);
   assert.ok(r9.failures.some((f) => f.code === "fa-native-cell-failure"));
+
+  // 10. PR #953 review r5056462314: NaN / non-numeric tokens or cost MUST fail closed (never bypass bootstrap CI).
+  const nanTokens = base.map((r) =>
+    r.arm === "M" && r.rep === 1 && r.task_id === "XA-CAT-X64" ? { ...r, total_tokens: Number.NaN } : r,
+  );
+  const r10 = scoreFreshAgentGate(nanTokens);
+  assert.equal(r10.ok, false);
+  assert.ok(r10.failures.some((f) => f.code === "fa-invalid-metrics"));
+  assert.ok(r10.failures.some((f) => f.code === "fa-regression-tokens"));
+
+  // 11. PR #953 review r5056462317: passing only on attempt 4 (> 3) MUST fail the Pass@3 >= 0.80 floor.
+  const slowAttempts = base.map((r) =>
+    r.arm === "M" && r.task_id === "XA-CAT-X64" && r.rep <= 2 ? { ...r, passed: true, attempts_used: 4 } : r,
+  );
+  const r11 = scoreFreshAgentGate(slowAttempts);
+  assert.equal(r11.ok, false);
+  assert.ok(r11.failures.some((f) => f.code === "fa-pass-floor"));
+
+  // 12. PR #953 review r5056462320: omitting any preregistered task (XB-PINGPONG-ARM64) MUST fail closed.
+  const missingTask = base.filter((r) => r.task_id !== "XB-PINGPONG-ARM64");
+  const r12 = scoreFreshAgentGate(missingTask);
+  assert.equal(r12.ok, false);
+  assert.ok(r12.failures.some((f) => f.code === "fa-insufficient-trials" && f.task_id === "XB-PINGPONG-ARM64"));
 });

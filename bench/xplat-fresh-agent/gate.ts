@@ -128,6 +128,7 @@ export type FreshAgentTrialRecord = {
 
 export type FreshAgentFailureCode =
   | "fa-invalid-manifest"
+  | "fa-invalid-metrics"
   | "fa-empty-run"
   | "fa-mock-record"
   | "fa-duplicate-trial"
@@ -339,6 +340,8 @@ export function replayCandidateCrossOs(opts: {
   readonly rodataBytes?: readonly number[];
   readonly allowedHostSlots: readonly string[];
   readonly cases: readonly CrossOsReplayCase[];
+  /** Optional host override for testing fail-closed behavior on non-linux-x64 hosts. */
+  readonly hostOverride?: { readonly platform: string; readonly arch: string };
 }): CrossOsReplayResult {
   const parsed = parseHexInput(opts.coreHex);
   if (!parsed.ok) {
@@ -422,7 +425,17 @@ export function replayCandidateCrossOs(opts: {
     seenCoreShas.add(win.receipt.core_sha256);
     seenRodataShas.add(win.receipt.rodata_sha256);
 
-    if (process.platform === "linux" && process.arch === "x64") {
+    const hostPlatform = opts.hostOverride?.platform ?? process.platform;
+    const hostArch = opts.hostOverride?.arch ?? process.arch;
+    if (opts.cases.length > 0 && !(hostPlatform === "linux" && hostArch === "x64")) {
+      return {
+        ok: false,
+        code: "replay-host-cannot-execute-cases",
+        message: `cannot execute ${String(opts.cases.length)} x86_64 functional case(s) on host ${hostPlatform}/${hostArch}; refusing silent skip`,
+      };
+    }
+
+    if (opts.cases.length > 0 && hostPlatform === "linux" && hostArch === "x64") {
       const tmp = mkdtempSync(join(tmpdir(), "zl-fa-replay-x64-"));
       try {
         const bin = join(tmp, "prog");
@@ -525,15 +538,21 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-function computePassAt3(n: number, c: number): number {
-  if (n <= 0 || c <= 0) return 0;
-  if (n - c < 3) return 1;
-  const k = Math.min(3, n);
-  let probFailAll = 1;
-  for (let i = 0; i < k; i++) {
-    probFailAll *= (n - c - i) / (n - i);
-  }
-  return 1 - probFailAll;
+function isFiniteNonNeg(v: unknown): v is number {
+  return typeof v === "number" && Number.isFinite(v) && v >= 0;
+}
+
+function isPositiveInt(v: unknown): v is number {
+  return typeof v === "number" && Number.isInteger(v) && v >= 1;
+}
+
+function passedWithinThreeAttempts(r: FreshAgentTrialRecord): boolean {
+  return r.passed === true && isPositiveInt(r.attempts_used) && r.attempts_used <= 3;
+}
+
+function loadDefaultManifest(): FreshAgentManifest {
+  const manifestPath = resolve(dirname(fileURLToPath(import.meta.url)), "manifest.json");
+  return JSON.parse(readFileSync(manifestPath, "utf8")) as FreshAgentManifest;
 }
 
 function bootstrapRatioCi95Hi(
@@ -543,17 +562,21 @@ function bootstrapRatioCi95Hi(
   seed: number,
 ): { point: number; ci95Hi: number } {
   const mean = (arr: readonly number[]): number => {
-    if (arr.length === 0) return 0;
+    if (arr.length === 0) return Number.NaN;
     let sum = 0;
-    for (let i = 0; i < arr.length; i++) sum += arr[i]!;
+    for (let i = 0; i < arr.length; i++) {
+      const x = arr[i]!;
+      if (!Number.isFinite(x)) return Number.NaN;
+      sum += x;
+    }
     return sum / arr.length;
   };
   const cMean = mean(control);
   const tMean = mean(treatment);
-  const point = cMean > 0 ? tMean / cMean : Number.POSITIVE_INFINITY;
-  if (control.length === 0 || treatment.length === 0 || cMean <= 0) {
-    return { point, ci95Hi: Number.POSITIVE_INFINITY };
+  if (!Number.isFinite(cMean) || !Number.isFinite(tMean) || cMean <= 0) {
+    return { point: Number.POSITIVE_INFINITY, ci95Hi: Number.POSITIVE_INFINITY };
   }
+  const point = tMean / cMean;
   const rng = mulberry32(seed);
   const ratios: number[] = [];
   for (let r = 0; r < resamples; r++) {
@@ -565,16 +588,20 @@ function bootstrapRatioCi95Hi(
     for (let i = 0; i < treatment.length; i++) {
       ts += treatment[Math.floor(rng() * treatment.length)]!;
     }
-    ratios.push(cs > 0 ? (ts / treatment.length) / (cs / control.length) : Number.POSITIVE_INFINITY);
+    const cm = cs / control.length;
+    const tm = ts / treatment.length;
+    ratios.push(Number.isFinite(cm) && cm > 0 && Number.isFinite(tm) ? tm / cm : Number.POSITIVE_INFINITY);
   }
   ratios.sort((a, b) => a - b);
   const hiIdx = Math.min(ratios.length - 1, Math.floor(0.95 * ratios.length));
-  return { point, ci95Hi: ratios[hiIdx]! };
+  const hi = ratios[hiIdx]!;
+  return { point, ci95Hi: Number.isFinite(hi) ? hi : Number.POSITIVE_INFINITY };
 }
 
 function summarizeArm(arm: FreshAgentArmId, recs: readonly FreshAgentTrialRecord[]): ArmScoreSummary {
   const trials = recs.length;
   let passed = 0;
+  let passedWithin3 = 0;
   let hiddenWrong = 0;
   let tokens = 0;
   let cost = 0;
@@ -584,12 +611,13 @@ function summarizeArm(arm: FreshAgentArmId, recs: readonly FreshAgentTrialRecord
   for (let i = 0; i < recs.length; i++) {
     const r = recs[i]!;
     if (r.passed) passed += 1;
-    hiddenWrong += r.hidden_wrong_answers;
-    tokens += r.total_tokens;
-    cost += r.cost_usd;
-    wall += r.wall_ms;
-    authored += r.model_authored_bytes;
-    catalog += r.catalog_bytes;
+    if (passedWithinThreeAttempts(r)) passedWithin3 += 1;
+    hiddenWrong += isFiniteNonNeg(r.hidden_wrong_answers) ? r.hidden_wrong_answers : 0;
+    tokens += isFiniteNonNeg(r.total_tokens) ? r.total_tokens : 0;
+    cost += isFiniteNonNeg(r.cost_usd) ? r.cost_usd : 0;
+    wall += isFiniteNonNeg(r.wall_ms) ? r.wall_ms : 0;
+    authored += isFiniteNonNeg(r.model_authored_bytes) ? r.model_authored_bytes : 0;
+    catalog += isFiniteNonNeg(r.catalog_bytes) ? r.catalog_bytes : 0;
   }
   const denom = trials > 0 ? trials : 1;
   return {
@@ -597,7 +625,7 @@ function summarizeArm(arm: FreshAgentArmId, recs: readonly FreshAgentTrialRecord
     trials,
     passed,
     pass_rate: trials > 0 ? passed / trials : 0,
-    pass_at_3: computePassAt3(trials, passed),
+    pass_at_3: trials > 0 ? passedWithin3 / trials : 0,
     hidden_wrong_answers: hiddenWrong,
     mean_tokens: tokens / denom,
     mean_cost_usd: cost / denom,
@@ -619,6 +647,7 @@ function formatRelativeSpeed(controlMs: number, treatMs: number): string {
 export function scoreFreshAgentGate(
   records: readonly FreshAgentTrialRecord[],
   opts?: {
+    readonly manifest?: FreshAgentManifest;
     readonly minTrialsPerCell?: number;
     readonly passAt3Floor?: number;
     readonly nonInferiorityMargin?: number;
@@ -627,16 +656,32 @@ export function scoreFreshAgentGate(
     readonly allowMock?: boolean;
   },
 ): FreshAgentScoreReport {
-  const minTrials = opts?.minTrialsPerCell ?? 5;
-  const passFloor = opts?.passAt3Floor ?? 0.8;
-  const margin = opts?.nonInferiorityMargin ?? 1.1;
-  const resamples = opts?.bootstrapResamples ?? 2000;
-  const seed = opts?.bootstrapSeed ?? 20261225;
+  const manifest = opts?.manifest ?? loadDefaultManifest();
+  const manifestCheck = validateFreshAgentManifest(manifest);
+  const minTrials = opts?.minTrialsPerCell ?? manifest.preregistered_rules.min_independent_trials_per_cell;
+  const passFloor = opts?.passAt3Floor ?? manifest.preregistered_rules.pass_at_3_floor;
+  const margin = opts?.nonInferiorityMargin ?? manifest.preregistered_rules.non_inferiority_margin;
+  const resamples = opts?.bootstrapResamples ?? manifest.preregistered_rules.bootstrap_resamples;
+  const seed = opts?.bootstrapSeed ?? manifest.preregistered_rules.bootstrap_seed;
   const allowMock = opts?.allowMock ?? false;
 
   const failures: FreshAgentFailure[] = [];
+  if (!manifestCheck.ok) {
+    failures.push({
+      code: "fa-invalid-manifest",
+      arm: null,
+      task_id: null,
+      message: manifestCheck.errors.join("; "),
+    });
+  }
   if (records.length === 0) {
     failures.push({ code: "fa-empty-run", arm: null, task_id: null, message: "no trial records provided" });
+  }
+
+  const manifestTaskById = new Map<string, FreshAgentTaskSpec>();
+  for (let i = 0; i < manifest.tasks.length; i++) {
+    const t = manifest.tasks[i]!;
+    manifestTaskById.set(t.id, t);
   }
 
   const seenKeys = new Set<string>();
@@ -646,10 +691,30 @@ export function scoreFreshAgentGate(
     M: [],
     W: [],
   };
-  const cellCounts = new Map<string, number>();
+  const cellRecords = new Map<string, FreshAgentTrialRecord[]>();
 
   for (let i = 0; i < records.length; i++) {
     const r = records[i]!;
+    if (
+      !isPositiveInt(r.rep) ||
+      !isPositiveInt(r.attempts_used) ||
+      !isFiniteNonNeg(r.hidden_wrong_answers) ||
+      !isFiniteNonNeg(r.total_tokens) ||
+      !isFiniteNonNeg(r.cost_usd) ||
+      !isFiniteNonNeg(r.wall_ms) ||
+      !isFiniteNonNeg(r.native_cells_passed) ||
+      !isFiniteNonNeg(r.native_cells_required) ||
+      !isFiniteNonNeg(r.model_authored_bytes) ||
+      !isFiniteNonNeg(r.catalog_bytes) ||
+      typeof r.passed !== "boolean"
+    ) {
+      failures.push({
+        code: "fa-invalid-metrics",
+        arm: r.arm ?? null,
+        task_id: r.task_id ?? null,
+        message: `record ${String(i)} has missing, non-finite, or negative numeric metrics`,
+      });
+    }
     if (r.is_mock === true && !allowMock) {
       failures.push({
         code: "fa-mock-record",
@@ -672,10 +737,21 @@ export function scoreFreshAgentGate(
     byArm[r.arm].push(r);
 
     if (r.arm !== "L0") {
+      const taskSpec = manifestTaskById.get(r.task_id);
+      if (taskSpec === undefined || taskSpec.isa !== r.isa) {
+        failures.push({
+          code: "fa-invalid-manifest",
+          arm: r.arm,
+          task_id: r.task_id,
+          message: `record references unknown task or mismatched ISA (${r.task_id}/${r.isa})`,
+        });
+      }
       const cellKey = `${r.arm}|${r.task_id}|${r.isa}`;
-      cellCounts.set(cellKey, (cellCounts.get(cellKey) ?? 0) + 1);
+      const list = cellRecords.get(cellKey);
+      if (list === undefined) cellRecords.set(cellKey, [r]);
+      else list.push(r);
 
-      if (r.hidden_wrong_answers > 0) {
+      if (isFiniteNonNeg(r.hidden_wrong_answers) && r.hidden_wrong_answers > 0) {
         failures.push({
           code: "fa-hidden-wrong-answer",
           arm: r.arm,
@@ -700,12 +776,17 @@ export function scoreFreshAgentGate(
             message: `passing candidate on ${r.arm}/${r.task_id} did not preserve identical core/rodata digests across OSes`,
           });
         }
-        if (r.native_cells_passed < r.native_cells_required) {
+        const manifestRequiredCells = taskSpec !== undefined ? taskSpec.required_native_cells.length : r.native_cells_required;
+        const effectiveRequired = Math.max(
+          manifestRequiredCells,
+          isFiniteNonNeg(r.native_cells_required) ? r.native_cells_required : 0,
+        );
+        if (!isFiniteNonNeg(r.native_cells_passed) || r.native_cells_passed < effectiveRequired) {
           failures.push({
             code: "fa-native-cell-failure",
             arm: r.arm,
             task_id: r.task_id,
-            message: `passing candidate on ${r.arm}/${r.task_id} passed ${String(r.native_cells_passed)}/${String(r.native_cells_required)} native cells`,
+            message: `passing candidate on ${r.arm}/${r.task_id} passed ${String(r.native_cells_passed)}/${String(effectiveRequired)} required native cells`,
           });
         }
       }
@@ -713,10 +794,6 @@ export function scoreFreshAgentGate(
   }
 
   const gatingArms: readonly ("L1" | "M" | "W")[] = ["L1", "M", "W"];
-  const taskIds = new Set<string>();
-  for (let i = 0; i < records.length; i++) {
-    if (records[i]!.arm !== "L0") taskIds.add(`${records[i]!.task_id}|${records[i]!.isa}`);
-  }
   for (const arm of gatingArms) {
     if (byArm[arm].length < minTrials) {
       failures.push({
@@ -726,15 +803,31 @@ export function scoreFreshAgentGate(
         message: `arm ${arm} has ${String(byArm[arm].length)} trial(s), below minimum ${String(minTrials)}`,
       });
     }
-    for (const tid of taskIds) {
-      const count = cellCounts.get(`${arm}|${tid}`) ?? 0;
-      if (count < minTrials) {
+    for (let ti = 0; ti < manifest.tasks.length; ti++) {
+      const t = manifest.tasks[ti]!;
+      const cellKey = `${arm}|${t.id}|${t.isa}`;
+      const recs = cellRecords.get(cellKey) ?? [];
+      if (recs.length < minTrials) {
         failures.push({
           code: "fa-insufficient-trials",
           arm,
-          task_id: tid.split("|")[0] ?? null,
-          message: `cell ${arm}/${tid} has ${String(count)} trial(s), below minimum ${String(minTrials)}`,
+          task_id: t.id,
+          message: `preregistered cell ${arm}/${t.id}/${t.isa} has ${String(recs.length)} trial(s), below minimum ${String(minTrials)}`,
         });
+      } else {
+        let cellPass3 = 0;
+        for (let k = 0; k < recs.length; k++) {
+          if (passedWithinThreeAttempts(recs[k]!)) cellPass3 += 1;
+        }
+        const cellPassAt3 = cellPass3 / recs.length;
+        if (cellPassAt3 < passFloor) {
+          failures.push({
+            code: "fa-pass-floor",
+            arm,
+            task_id: t.id,
+            message: `cell ${arm}/${t.id} Pass@3=${cellPassAt3.toFixed(3)} (within <=3 attempts) is below ${passFloor.toFixed(2)} floor`,
+          });
+        }
       }
     }
   }
@@ -781,7 +874,7 @@ export function scoreFreshAgentGate(
     if (allSameHw) {
       const wallRes = bootstrapRatioCi95Hi(l1Wall, recs.map((r) => r.wall_ms), resamples, seed + ti * 31 + 13);
       wallNote = formatRelativeSpeed(l1Summary.mean_wall_ms, sum.mean_wall_ms);
-      if (wallRes.ci95Hi > margin) {
+      if (!Number.isFinite(wallRes.ci95Hi) || wallRes.ci95Hi > margin) {
         failures.push({
           code: "fa-regression-wall",
           arm,
@@ -799,20 +892,20 @@ export function scoreFreshAgentGate(
         message: `arm ${arm} pass_rate ${sum.pass_rate.toFixed(3)} < L1 control ${l1Summary.pass_rate.toFixed(3)}`,
       });
     }
-    if (tokRes.ci95Hi > margin) {
+    if (!Number.isFinite(tokRes.ci95Hi) || tokRes.ci95Hi > margin) {
       failures.push({
         code: "fa-regression-tokens",
         arm,
         task_id: null,
-        message: `arm ${arm} token ratio CI95 hi ${tokRes.ci95Hi.toFixed(3)} exceeds ${margin.toFixed(2)} non-inferiority margin`,
+        message: `arm ${arm} token ratio CI95 hi ${String(tokRes.ci95Hi)} exceeds ${margin.toFixed(2)} non-inferiority margin`,
       });
     }
-    if (costRes.ci95Hi > margin) {
+    if (!Number.isFinite(costRes.ci95Hi) || costRes.ci95Hi > margin) {
       failures.push({
         code: "fa-regression-cost",
         arm,
         task_id: null,
-        message: `arm ${arm} USD cost ratio CI95 hi ${costRes.ci95Hi.toFixed(3)} exceeds ${margin.toFixed(2)} non-inferiority margin`,
+        message: `arm ${arm} USD cost ratio CI95 hi ${String(costRes.ci95Hi)} exceeds ${margin.toFixed(2)} non-inferiority margin`,
       });
     }
 
