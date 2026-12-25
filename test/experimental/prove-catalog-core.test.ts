@@ -115,6 +115,26 @@ test(
       evidenceSink: [],
     });
     assert.equal(rDiff.ok, true);
+
+    // 3. Non-zero-lo byte extract ((_ extract 15 8) x) and constant (bvlshr x #x...8) lower identically
+    const extractShiftUnsat = [
+      "(set-logic QF_BV)",
+      "(set-option :produce-models false)",
+      "(declare-const x (_ BitVec 64))",
+      "(assert (not (= ((_ extract 15 8) x) ((_ extract 7 0) (bvlshr x #x0000000000000008)))))",
+      "(check-sat)",
+    ].join("\n");
+    const extractShiftLia = tryCheckedLowerQfBvToQfAuflia(extractShiftUnsat);
+    assert.ok(extractShiftLia !== null, "expected extract(15,8) and bvlshr 8 to lower to QF_AUFLIA");
+    assert.equal(checkBvToAufliaTranslation(extractShiftUnsat, extractShiftLia).ok, true);
+    const rExSh = await solveVcBatchWithEvidenceAsync({
+      solver: "z3",
+      solverMode: "single",
+      vcs: [{ name: "vc_extract_shift", kind: "proof", smt2: extractShiftUnsat, qfParts: [extractShiftUnsat], sha256: "sha256:" + "0".repeat(64) }],
+      timeoutMs: 5_000,
+      evidenceSink: [],
+    });
+    assert.equal(rExSh.ok, true);
   },
 );
 

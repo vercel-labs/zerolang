@@ -4737,21 +4737,40 @@ function translateBvExprToLiaForCheck(
     if (isAtom(head.items[1], "extract") && head.items.length === 4 && items.length === 2) {
       const hiAtom = head.items[2] as SExpr;
       const loAtom = head.items[3] as SExpr;
-      if (hiAtom.kind !== "atom" || loAtom.kind !== "atom" || !/^[0-9]+$/.test(hiAtom.text) || loAtom.text !== "0") {
-        return { ok: false, code: "translation-unsupported-op", message: "only low-bit ((_ extract hi 0) x) is supported" };
+      if (
+        hiAtom.kind !== "atom" ||
+        loAtom.kind !== "atom" ||
+        !/^[0-9]+$/.test(hiAtom.text) ||
+        !/^[0-9]+$/.test(loAtom.text)
+      ) {
+        return { ok: false, code: "translation-unsupported-op", message: "extract indices must be non-negative integers" };
       }
       const hi = Number(hiAtom.text);
-      const outW = hi + 1;
+      const lo = Number(loAtom.text);
+      if (lo > hi) {
+        return { ok: false, code: "translation-unsupported-op", message: "extract lo > hi" };
+      }
+      const outW = hi - lo + 1;
       const arg = translateBvExprToLiaForCheck(items[1] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
       if (!arg.ok) return arg;
       const inW = parseBvWidth(arg.bvSort);
       if (inW === null || !isSupportedLiaBvWidth(inW) || !isSupportedLiaBvWidth(outW) || hi >= inW) {
-        return { ok: false, code: "translation-unsupported-width", message: `unsupported extract(${String(hi)}, 0) from bv${String(inW)}` };
+        return { ok: false, code: "translation-unsupported-width", message: `unsupported extract(${String(hi)}, ${String(lo)}) from bv${String(inW)}` };
       }
-      if (outW === inW) return recordTerm(`(_ BitVec ${String(outW)})`, arg.liaExpr);
+      if (lo === 0) {
+        if (outW === inW) return recordTerm(`(_ BitVec ${String(outW)})`, arg.liaExpr);
+        return recordTerm(`(_ BitVec ${String(outW)})`, {
+          kind: "list",
+          items: [{ kind: "atom", text: "mod" }, arg.liaExpr, { kind: "atom", text: chkPow2Dec(outW) }],
+        });
+      }
       return recordTerm(`(_ BitVec ${String(outW)})`, {
         kind: "list",
-        items: [{ kind: "atom", text: "mod" }, arg.liaExpr, { kind: "atom", text: chkPow2Dec(outW) }],
+        items: [
+          { kind: "atom", text: "mod" },
+          { kind: "list", items: [{ kind: "atom", text: "div" }, arg.liaExpr, { kind: "atom", text: chkPow2Dec(lo) }] },
+          { kind: "atom", text: chkPow2Dec(outW) },
+        ],
       });
     }
     return { ok: false, code: "translation-unsupported-op", message: `unsupported indexed operator '${sexprKey(head)}'` };
@@ -4953,6 +4972,22 @@ function translateBvExprToLiaForCheck(
       });
     }
     return { ok: false, code: "translation-unsupported-op", message: "bvshl requires constant shift amount" };
+  }
+  if (op === "bvlshr" && items.length === 3 && items[2]?.kind === "atom") {
+    const l2 = chkParseBvLit(items[2].text);
+    if (l2 !== null && isSupportedLiaBvWidth(l2.width)) {
+      const a = translateBvExprToLiaForCheck(items[1] as SExpr, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+      if (!a.ok) return a;
+      if (a.bvSort !== `(_ BitVec ${String(l2.width)})`) return { ok: false, code: "translation-sort-mismatch", message: "bvlshr sort mismatch" };
+      const sh = chkSmallUnsigned(l2.bits, l2.width);
+      if (sh === null || sh >= l2.width) return recordTerm(a.bvSort, { kind: "atom", text: "0" });
+      if (sh === 0) return a;
+      return recordTerm(a.bvSort, {
+        kind: "list",
+        items: [{ kind: "atom", text: "div" }, a.liaExpr, { kind: "atom", text: chkPow2Dec(sh) }],
+      });
+    }
+    return { ok: false, code: "translation-unsupported-op", message: "bvlshr requires constant shift amount" };
   }
   if (op === "bvmul" && items.length === 3) {
     const n1 = items[1] as SExpr;

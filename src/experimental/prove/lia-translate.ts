@@ -785,17 +785,25 @@ export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
         items.length === 2 &&
         head.items[2]?.kind === "atom" &&
         head.items[3]?.kind === "atom" &&
-        head.items[3].text === "0" &&
-        /^[0-9]+$/.test(head.items[2].text)
+        /^[0-9]+$/.test(head.items[2].text) &&
+        /^[0-9]+$/.test(head.items[3].text)
       ) {
         const hi = Number(head.items[2].text);
-        const outW = hi + 1;
+        const lo = Number(head.items[3].text);
+        if (lo > hi) return null;
+        const outW = hi - lo + 1;
         const a = translateExpr(items[1] as SExpr, locals);
         if (a === null) return null;
         const inW = parseBvWidthKey(a.sort);
         if (inW === null || !isStdWidth(inW) || !isStdWidth(outW) || hi >= inW) return null;
-        if (outW === inW) return { sort: `(_ BitVec ${String(outW)})`, text: a.text };
-        return { sort: `(_ BitVec ${String(outW)})`, text: `(mod ${a.text} ${pow2Decimal(outW)})` };
+        if (lo === 0) {
+          if (outW === inW) return { sort: `(_ BitVec ${String(outW)})`, text: a.text };
+          return { sort: `(_ BitVec ${String(outW)})`, text: `(mod ${a.text} ${pow2Decimal(outW)})` };
+        }
+        return {
+          sort: `(_ BitVec ${String(outW)})`,
+          text: `(mod (div ${a.text} ${pow2Decimal(lo)}) ${pow2Decimal(outW)})`,
+        };
       }
       return null;
     }
@@ -953,6 +961,18 @@ export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
       if (sh === 0) return a;
       needWidth(l2.width);
       return { sort: a.sort, text: `(mod (* ${pow2Decimal(sh)} ${a.text}) M${String(l2.width)})` };
+    }
+    if (op === "bvlshr" && items.length === 3 && items[2]?.kind === "atom") {
+      const l2 = parseBvLiteralBits(items[2].text);
+      if (l2 === null || !isStdWidth(l2.width)) return null;
+      const a = translateExpr(items[1] as SExpr, locals);
+      if (a === null || a.sort !== `(_ BitVec ${String(l2.width)})`) return null;
+      const sh = parseSmallUnsignedBits(l2.bits, l2.width);
+      if (sh === null || sh >= l2.width) {
+        return { sort: a.sort, text: "0" };
+      }
+      if (sh === 0) return a;
+      return { sort: a.sort, text: `(div ${a.text} ${pow2Decimal(sh)})` };
     }
     if (op === "bvmul" && items.length === 3) {
       const n1 = items[1] as SExpr;
