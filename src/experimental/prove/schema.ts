@@ -19,7 +19,6 @@ import {
   type JsonValue,
 } from "../../catalog/json.ts";
 import { validateContract, type ContractParam, type ContractReturn, type RoutineContract, type SpanExpr } from "../../catalog/schema.ts";
-import { parseProfileSpec } from "../../verify/isa-policy.ts";
 import { LEAF_PROFILE } from "../../verify/isa-profile.ts";
 import {
   MAX_SPEC_DEPTH,
@@ -298,11 +297,7 @@ function importContractSignature(
     disjointPairs.push([a, b]);
   }
 
-  const parsedProfile = parseProfileSpec(contract.isa_profile);
-  const redZoneBytes =
-    parsedProfile !== null && parsedProfile.base === LEAF_PROFILE.id && contract.abi.stack_bytes === 0
-      ? LEAF_PROFILE.redZoneBytes
-      : 0;
+  const redZoneBytes = contract.isa_profile === "zerolang-leaf-v1" && contract.abi.stack_bytes === 0 ? 128 : 0;
   return {
     ok: true,
     params,
@@ -753,21 +748,21 @@ function parseAndCheckExpr(val: JsonValue, env: TypeEnv, depth: number): ExprChe
     return { ok: true, expr: { op: "bitnot", x: x.expr }, sort: x.sort };
   }
 
-  if (op === "zext") {
-    const bad = checkAllowedKeys(obj, ["op", "target", "x"], "zext");
+  if (op === "zext" || op === "sext") {
+    const bad = checkAllowedKeys(obj, ["op", "target", "x"], op);
     if (bad !== null) return { ok: false, code: "spec-invalid", message: bad };
     const target = asString(objGet(obj, "target"));
     if (target !== "u32" && target !== "u64" && target !== "u65") {
-      return { ok: false, code: "spec-type-error", message: "zext.target must be u32, u64, or u65" };
+      return { ok: false, code: "spec-type-error", message: `${op}.target must be u32, u64, or u65` };
     }
     const xVal = objGet(obj, "x");
-    if (xVal === null) return { ok: false, code: "spec-invalid", message: "zext requires 'x'" };
+    if (xVal === null) return { ok: false, code: "spec-invalid", message: `${op} requires 'x'` };
     const x = parseAndCheckExpr(xVal, env, depth + 1);
     if (!x.ok) return x;
     if (!isBvSort(x.sort) || sortBits(x.sort) >= sortBits(target)) {
-      return { ok: false, code: "spec-type-error", message: `zext cannot widen ${x.sort} to ${target}` };
+      return { ok: false, code: "spec-type-error", message: `${op} cannot widen ${x.sort} to ${target}` };
     }
-    return { ok: true, expr: { op: "zext", target, x: x.expr }, sort: target };
+    return { ok: true, expr: op === "zext" ? { op: "zext", target, x: x.expr } : { op: "sext", target, x: x.expr }, sort: target };
   }
 
   if (op === "trunc") {

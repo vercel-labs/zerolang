@@ -245,6 +245,7 @@ function isPureElemStepExpr(e: SpecExpr): boolean {
     case "bitnot":
     case "not":
     case "zext":
+    case "sext":
     case "trunc":
       return isPureElemStepExpr(e.x);
     case "bin":
@@ -393,6 +394,11 @@ function substCalleeParamsForCaller(
       const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars);
       if (!x.ok) return x;
       return { ok: true, expr: { op: "zext", target: expr.target, x: x.expr } };
+    }
+    case "sext": {
+      const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "sext", target: expr.target, x: x.expr } };
     }
     case "trunc": {
       const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars);

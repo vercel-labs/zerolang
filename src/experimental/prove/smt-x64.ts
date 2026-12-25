@@ -3012,7 +3012,8 @@ function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
     case "lit": return expr.sort;
     case "bin": return exprSort(expr.a, ctx);
     case "bitnot": return exprSort(expr.x, ctx);
-    case "zext": return expr.target;
+    case "zext":
+    case "sext": return expr.target;
     case "trunc": return expr.target;
     case "cmp":
     case "and":
@@ -3079,6 +3080,8 @@ function substVar(expr: SpecExpr, name: string, replacement: SpecExpr): SpecExpr
       return { op: "bitnot", x: substVar(expr.x, name, replacement) };
     case "zext":
       return { op: "zext", target: expr.target, x: substVar(expr.x, name, replacement) };
+    case "sext":
+      return { op: "sext", target: expr.target, x: substVar(expr.x, name, replacement) };
     case "trunc":
       return { op: "trunc", target: expr.target, x: substVar(expr.x, name, replacement) };
     case "cmp":
@@ -3242,6 +3245,7 @@ function countPtrOccurrences(expr: SpecExpr, ptrName: string): number {
       return countPtrOccurrences(expr.a, ptrName) + countPtrOccurrences(expr.b, ptrName);
     case "bitnot":
     case "zext":
+    case "sext":
     case "trunc":
       return countPtrOccurrences(expr.x, ptrName);
     case "load":
@@ -3369,6 +3373,16 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       const toW = sortWidth(expr.target);
       return {
         term: fromW === toW ? x.term : "((_ zero_extend " + String(toW - fromW) + ") " + x.term + ")",
+        safe: x.safe,
+      };
+    }
+    case "sext": {
+      const x = lowerExprChecked(expr.x, ctx);
+      if (x === null) return null;
+      const fromW = sortWidth(exprSort(expr.x, ctx));
+      const toW = sortWidth(expr.target);
+      return {
+        term: fromW === toW ? x.term : "((_ sign_extend " + String(toW - fromW) + ") " + x.term + ")",
         safe: x.safe,
       };
     }
@@ -8737,7 +8751,7 @@ export function emitX64ProofVcs(
       const b = hintUsesVec(expr.b);
       return { vec: a.vec || b.vec, ymm: a.ymm || b.ymm };
     }
-    if (expr.op === "bitnot" || expr.op === "zext" || expr.op === "trunc" || expr.op === "not") {
+    if (expr.op === "bitnot" || expr.op === "zext" || expr.op === "sext" || expr.op === "trunc" || expr.op === "not") {
       return hintUsesVec(expr.x);
     }
     if (expr.op === "and" || expr.op === "or") {

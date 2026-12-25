@@ -43,6 +43,8 @@ type StackVal = {
   type: WasmSymType;
   expr: string;
   lanes?: string[];
+  lanes16?: string[];
+  lanes32?: string[];
   /** Exact per-lane predicate when every lane is strictly #xff (true) or #x00 (false). */
   boolLanes?: string[];
 };
@@ -142,6 +144,30 @@ function internStackVal(st: WasmSymState, v: StackVal, prefix: string): StackVal
     }
     newLanes = out;
   }
+  let newLanes16 = v.lanes16;
+  if (v.lanes16 !== undefined) {
+    const out: string[] = [];
+    for (let i = 0; i < v.lanes16.length; i++) {
+      const l = v.lanes16[i] as string;
+      const sh = shareBySort(st, "(_ BitVec 16)", l, prefix);
+      if (sh === null) return null;
+      if (sh !== l) changed = true;
+      out.push(sh);
+    }
+    newLanes16 = out;
+  }
+  let newLanes32 = v.lanes32;
+  if (v.lanes32 !== undefined) {
+    const out: string[] = [];
+    for (let i = 0; i < v.lanes32.length; i++) {
+      const l = v.lanes32[i] as string;
+      const sh = shareBySort(st, "(_ BitVec 32)", l, prefix);
+      if (sh === null) return null;
+      if (sh !== l) changed = true;
+      out.push(sh);
+    }
+    newLanes32 = out;
+  }
   let newBoolLanes = v.boolLanes;
   if (v.boolLanes !== undefined) {
     const out: string[] = [];
@@ -160,6 +186,8 @@ function internStackVal(st: WasmSymState, v: StackVal, prefix: string): StackVal
   if (!changed) return v;
   const res: StackVal = { type: "v128", expr: shExpr };
   if (newLanes !== undefined) res.lanes = newLanes;
+  if (newLanes16 !== undefined) res.lanes16 = newLanes16;
+  if (newLanes32 !== undefined) res.lanes32 = newLanes32;
   if (newBoolLanes !== undefined) res.boolLanes = newBoolLanes;
   return res;
 }
@@ -485,11 +513,61 @@ type WasmStepResult =
 
 function lanesOf(v: StackVal): string[] {
   if (v.lanes !== undefined && v.lanes.length === 16) return v.lanes;
+  if (v.lanes16 !== undefined && v.lanes16.length === 8) {
+    const out: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      const w = v.lanes16[i] as string;
+      out.push("((_ extract 7 0) " + w + ")", "((_ extract 15 8) " + w + ")");
+    }
+    return out;
+  }
+  if (v.lanes32 !== undefined && v.lanes32.length === 4) {
+    const out: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const w = v.lanes32[i] as string;
+      out.push(
+        "((_ extract 7 0) " + w + ")",
+        "((_ extract 15 8) " + w + ")",
+        "((_ extract 23 16) " + w + ")",
+        "((_ extract 31 24) " + w + ")",
+      );
+    }
+    return out;
+  }
   const out: string[] = [];
   for (let i = 0; i < 16; i++) {
     out.push("((_ extract " + String(8 * i + 7) + " " + String(8 * i) + ") " + v.expr + ")");
   }
   return out;
+}
+
+function lanes16Of(v: StackVal): string[] {
+  if (v.lanes16 !== undefined && v.lanes16.length === 8) return v.lanes16;
+  const la = lanesOf(v);
+  const out: string[] = [];
+  for (let i = 0; i < 8; i++) {
+    out.push("(concat " + (la[2 * i + 1] as string) + " " + (la[2 * i] as string) + ")");
+  }
+  return out;
+}
+
+function lanes32Of(v: StackVal): string[] {
+  if (v.lanes32 !== undefined && v.lanes32.length === 4) return v.lanes32;
+  const la = lanesOf(v);
+  const out: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const k = i * 4;
+    out.push("(concat " + (la[k + 3] as string) + " (concat " + (la[k + 2] as string) + " (concat " + (la[k + 1] as string) + " " + (la[k] as string) + ")))");
+  }
+  return out;
+}
+
+function makeV128FromLanes16(lanes16: string[]): StackVal {
+  return { type: "v128", expr: "", lanes16 };
+}
+
+function makeV128FromLanes32(lanes32: string[]): StackVal {
+  return { type: "v128", expr: "", lanes32 };
 }
 
 function packLanes(lanes: readonly string[]): string {
@@ -601,6 +679,7 @@ function exprReadsMemory(expr: SpecExpr): boolean {
       return exprReadsMemory(expr.a) || exprReadsMemory(expr.b);
     case "bitnot":
     case "zext":
+    case "sext":
     case "trunc":
     case "not":
       return exprReadsMemory(expr.x);
@@ -1244,6 +1323,18 @@ function stepWasmInsn(
     return { ok: true, next: [s] };
   }
 
+  // Guarded i32 unsigned division / remainder (exact trap check b != 0)
+  if (m === "i32.div_u" || m === "i32.rem_u") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    s.trapChecks.push("(not (= " + b.expr + " #x00000000))");
+    const smtOp = m === "i32.div_u" ? "bvudiv" : "bvurem";
+    const shared = shareWasmExpr(s, "i32", "(" + smtOp + " " + a.expr + " " + b.expr + ")", prefix);
+    if (shared === null) return { ok: false, code: "prove-term-budget", message: "wasm32 symbolic term size budget exceeded" };
+    s.stack.push({ type: "i32", expr: shared });
+    return { ok: true, next: [s] };
+  }
+
   // i32 comparisons
   if (
     m === "i32.eq" || m === "i32.ne" || m === "i32.lt_u" || m === "i32.lt_s" || m === "i32.le_u" || m === "i32.le_s" ||
@@ -1282,6 +1373,18 @@ function stepWasmInsn(
       "i64.shl": "bvshl", "i64.shr_u": "bvlshr", "i64.shr_s": "bvashr",
     };
     const shared = shareWasmExpr(s, "i64", "(" + (opMap[m] as string) + " " + a.expr + " " + rhs + ")", prefix);
+    if (shared === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded" };
+    s.stack.push({ type: "i64", expr: shared });
+    return { ok: true, next: [s] };
+  }
+
+  // Guarded i64 unsigned division / remainder (exact trap check b != 0)
+  if (m === "i64.div_u" || m === "i64.rem_u") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    s.trapChecks.push("(not (= " + b.expr + " #x0000000000000000))");
+    const smtOp = m === "i64.div_u" ? "bvudiv" : "bvurem";
+    const shared = shareWasmExpr(s, "i64", "(" + smtOp + " " + a.expr + " " + b.expr + ")", prefix);
     if (shared === null) return { ok: false, code: "prove-term-budget", message: "wasm symbolic term size budget exceeded" };
     s.stack.push({ type: "i64", expr: shared });
     return { ok: true, next: [s] };
@@ -1341,9 +1444,21 @@ function stepWasmInsn(
   if (m === "v128.and" || m === "v128.or" || m === "v128.xor") {
     const b = s.stack.pop(); const a = s.stack.pop();
     if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const bvOp = m === "v128.and" ? "bvand" : m === "v128.or" ? "bvor" : "bvxor";
+    if (a.lanes16 !== undefined && b.lanes16 !== undefined) {
+      const out16: string[] = [];
+      for (let i = 0; i < 8; i++) out16.push("(" + bvOp + " " + (a.lanes16[i] as string) + " " + (b.lanes16[i] as string) + ")");
+      s.stack.push(makeV128FromLanes16(out16));
+      return { ok: true, next: [s] };
+    }
+    if (a.lanes32 !== undefined && b.lanes32 !== undefined) {
+      const out32: string[] = [];
+      for (let i = 0; i < 4; i++) out32.push("(" + bvOp + " " + (a.lanes32[i] as string) + " " + (b.lanes32[i] as string) + ")");
+      s.stack.push(makeV128FromLanes32(out32));
+      return { ok: true, next: [s] };
+    }
     const la = lanesOf(a);
     const lb = lanesOf(b);
-    const bvOp = m === "v128.and" ? "bvand" : m === "v128.or" ? "bvor" : "bvxor";
     const out: string[] = [];
     let bls: string[] | undefined = undefined;
     if (a.boolLanes !== undefined && b.boolLanes !== undefined && (m === "v128.or" || m === "v128.and")) {
@@ -1430,6 +1545,297 @@ function stepWasmInsn(
     let acc = "((_ extract 7 7) " + (la[15] as string) + ")";
     for (let i = 14; i >= 0; i--) acc = "(concat " + acc + " ((_ extract 7 7) " + (la[i] as string) + "))";
     s.stack.push({ type: "i32", expr: "((_ zero_extend 16) " + acc + ")" });
+    return { ok: true, next: [s] };
+  }
+
+  // Widening & splat SIMD128 loads
+  if ((m === "v128.load8x8_s" || m === "v128.load8x8_u" || m === "v128.load32_splat") && ins.imm.kind === "memarg") {
+    const base = s.stack.pop();
+    if (!base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const nb = m === "v128.load32_splat" ? 4 : 8;
+    if (isMemory64) {
+      s.trapChecks.push(boundsCheck66(base.expr, ins.imm.offset, ins.imm.offsetHi, nb, memBytes));
+    } else {
+      s.trapChecks.push(boundsCheck33(base.expr, ins.imm.offset, nb, memBytes));
+    }
+    const addr = isMemory64
+      ? (ins.imm.offset === 0 && ins.imm.offsetHi === 0 ? base.expr : "(bvadd " + base.expr + " " + bv64Hex(ins.imm.offset, ins.imm.offsetHi) + ")")
+      : (ins.imm.offset === 0 ? base.expr : "(bvadd " + base.expr + " " + bv32(ins.imm.offset) + ")");
+    if (interferenceHavoc) {
+      if (havocMem(s, prefix, isMemory64) === null) {
+        return { ok: false, code: "prove-term-budget", message: "wasm havoc term size budget exceeded" };
+      }
+    }
+    if (m === "v128.load32_splat") {
+      const w32 = loadMem(s.mem, addr, 4, isMemory64);
+      s.stack.push(makeV128FromLanes32([w32, w32, w32, w32]));
+    } else {
+      const ext = m === "v128.load8x8_s" ? "sign_extend" : "zero_extend";
+      const out16: string[] = [];
+      for (let i = 0; i < 8; i++) {
+        const ai = i === 0 ? addr : "(bvadd " + addr + " " + (isMemory64 ? bv64Int(i) : bv32(i)) + ")";
+        out16.push("((_ " + ext + " 8) (select " + s.mem + " " + ai + "))");
+      }
+      s.stack.push(makeV128FromLanes16(out16));
+    }
+    return { ok: true, next: [s] };
+  }
+
+  // Integer SIMD128 splats (i16x8, i32x4)
+  if (m === "i16x8.splat") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i16x8.splat underflow" };
+    const w16 = "((_ extract 15 0) " + a.expr + ")";
+    s.stack.push(makeV128FromLanes16([w16, w16, w16, w16, w16, w16, w16, w16]));
+    return { ok: true, next: [s] };
+  }
+  if (m === "i32x4.splat") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i32x4.splat underflow" };
+    s.stack.push(makeV128FromLanes32([a.expr, a.expr, a.expr, a.expr]));
+    return { ok: true, next: [s] };
+  }
+
+  // i8x16.shuffle / i8x16.swizzle
+  if (m === "i8x16.shuffle" && ins.imm.kind === "shuffle") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: "i8x16.shuffle underflow" };
+    // Preserve word-level 32-bit lanes on 4-byte-aligned shuffles (standard SIMD horizontal reductions).
+    if (a.lanes32 !== undefined || b.lanes32 !== undefined) {
+      let aligned32 = true;
+      for (let k = 0; k < 4; k++) {
+        const i0 = ins.imm.lanes[k * 4] as number;
+        if ((i0 & 3) !== 0 ||
+            ins.imm.lanes[k * 4 + 1] !== i0 + 1 ||
+            ins.imm.lanes[k * 4 + 2] !== i0 + 2 ||
+            ins.imm.lanes[k * 4 + 3] !== i0 + 3) {
+          aligned32 = false;
+          break;
+        }
+      }
+      if (aligned32) {
+        const la32 = lanes32Of(a); const lb32 = lanes32Of(b);
+        const out32: string[] = [];
+        for (let k = 0; k < 4; k++) {
+          const i0 = ins.imm.lanes[k * 4] as number;
+          out32.push(i0 < 16 ? (la32[i0 >>> 2] as string) : (lb32[(i0 - 16) >>> 2] as string));
+        }
+        s.stack.push(makeV128FromLanes32(out32));
+        return { ok: true, next: [s] };
+      }
+    }
+    const la = lanesOf(a); const lb = lanesOf(b);
+    const out: string[] = [];
+    for (let i = 0; i < 16; i++) {
+      const idx = ins.imm.lanes[i] as number;
+      out.push(idx < 16 ? (la[idx] as string) : (lb[idx - 16] as string));
+    }
+    s.stack.push(makeV128FromLanes(out));
+    return { ok: true, next: [s] };
+  }
+  if (m === "i8x16.swizzle") {
+    const idxVec = s.stack.pop(); const tblVec = s.stack.pop();
+    if (!tblVec || !idxVec) return { ok: false, code: "prove-decode-failed", message: "i8x16.swizzle underflow" };
+    const lt = lanesOf(tblVec); const li = lanesOf(idxVec);
+    const out: string[] = [];
+    for (let i = 0; i < 16; i++) {
+      const idx = li[i] as string;
+      let expr = "#x00";
+      for (let k = 15; k >= 0; k--) {
+        expr = "(ite (= " + idx + " " + bv8(k) + ") " + (lt[k] as string) + " " + expr + ")";
+      }
+      out.push(expr);
+    }
+    s.stack.push(makeV128FromLanes(out));
+    return { ok: true, next: [s] };
+  }
+
+  // Integer SIMD128 lane extract / replace
+  if ((m === "i8x16.extract_lane_s" || m === "i8x16.extract_lane_u") && ins.imm.kind === "lane") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const lane = lanesOf(a)[ins.imm.lane] as string;
+    const ext = m === "i8x16.extract_lane_s" ? "sign_extend" : "zero_extend";
+    s.stack.push({ type: "i32", expr: "((_ " + ext + " 24) " + lane + ")" });
+    return { ok: true, next: [s] };
+  }
+  if ((m === "i16x8.extract_lane_s" || m === "i16x8.extract_lane_u") && ins.imm.kind === "lane") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const w16 = lanes16Of(a)[ins.imm.lane] as string;
+    const ext = m === "i16x8.extract_lane_s" ? "sign_extend" : "zero_extend";
+    s.stack.push({ type: "i32", expr: "((_ " + ext + " 16) " + w16 + ")" });
+    return { ok: true, next: [s] };
+  }
+  if (m === "i32x4.extract_lane" && ins.imm.kind === "lane") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i32x4.extract_lane underflow" };
+    s.stack.push({ type: "i32", expr: lanes32Of(a)[ins.imm.lane] as string });
+    return { ok: true, next: [s] };
+  }
+  if ((m === "i8x16.replace_lane" || m === "i16x8.replace_lane" || m === "i32x4.replace_lane") && ins.imm.kind === "lane") {
+    const v = s.stack.pop(); const a = s.stack.pop();
+    if (!v || !a) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const la = lanesOf(a).slice();
+    const nb = m === "i8x16.replace_lane" ? 1 : m === "i16x8.replace_lane" ? 2 : 4;
+    const base = ins.imm.lane * nb;
+    for (let i = 0; i < nb; i++) {
+      la[base + i] = "((_ extract " + String(8 * i + 7) + " " + String(8 * i) + ") " + v.expr + ")";
+    }
+    s.stack.push(makeV128FromLanes(la));
+    return { ok: true, next: [s] };
+  }
+
+  // i8x16 arithmetic & shifts
+  if (m === "i8x16.add" || m === "i8x16.sub") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const la = lanesOf(a); const lb = lanesOf(b);
+    const op = m === "i8x16.add" ? "bvadd" : "bvsub";
+    const out: string[] = [];
+    for (let i = 0; i < 16; i++) out.push("(" + op + " " + (la[i] as string) + " " + (lb[i] as string) + ")");
+    s.stack.push(makeV128FromLanes(out));
+    return { ok: true, next: [s] };
+  }
+  if (m === "i8x16.shl" || m === "i8x16.shr_u" || m === "i8x16.shr_s") {
+    const sh = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !sh) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const amt = "(bvand ((_ extract 7 0) " + sh.expr + ") #x07)";
+    const la = lanesOf(a);
+    const op = m === "i8x16.shl" ? "bvshl" : m === "i8x16.shr_u" ? "bvlshr" : "bvashr";
+    const out: string[] = [];
+    for (let i = 0; i < 16; i++) out.push("(" + op + " " + (la[i] as string) + " " + amt + ")");
+    s.stack.push(makeV128FromLanes(out));
+    return { ok: true, next: [s] };
+  }
+
+  // i16x8 extend from i8x16 (low/high, s/u) and extadd_pairwise_i8x16
+  if (
+    m === "i16x8.extend_low_i8x16_s" || m === "i16x8.extend_high_i8x16_s" ||
+    m === "i16x8.extend_low_i8x16_u" || m === "i16x8.extend_high_i8x16_u"
+  ) {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const la = lanesOf(a);
+    const off = m.includes("high") ? 8 : 0;
+    const ext = m.endsWith("_s") ? "sign_extend" : "zero_extend";
+    const out16: string[] = [];
+    for (let i = 0; i < 8; i++) out16.push("((_ " + ext + " 8) " + (la[off + i] as string) + ")");
+    s.stack.push(makeV128FromLanes16(out16));
+    return { ok: true, next: [s] };
+  }
+  if (m === "i16x8.extadd_pairwise_i8x16_s" || m === "i16x8.extadd_pairwise_i8x16_u") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const la = lanesOf(a);
+    const ext = m.endsWith("_s") ? "sign_extend" : "zero_extend";
+    const out16: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      const x0 = "((_ " + ext + " 8) " + (la[2 * i] as string) + ")";
+      const x1 = "((_ " + ext + " 8) " + (la[2 * i + 1] as string) + ")";
+      out16.push("(bvadd " + x0 + " " + x1 + ")");
+    }
+    s.stack.push(makeV128FromLanes16(out16));
+    return { ok: true, next: [s] };
+  }
+
+  // i16x8 binary arithmetic, shifts, and extmul from i8x16
+  if (m === "i16x8.add" || m === "i16x8.sub" || m === "i16x8.mul") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const la = lanes16Of(a); const lb = lanes16Of(b);
+    const op = m === "i16x8.add" ? "bvadd" : m === "i16x8.sub" ? "bvsub" : "bvmul";
+    const out16: string[] = [];
+    for (let i = 0; i < 8; i++) out16.push("(" + op + " " + (la[i] as string) + " " + (lb[i] as string) + ")");
+    s.stack.push(makeV128FromLanes16(out16));
+    return { ok: true, next: [s] };
+  }
+  if (m === "i16x8.shl" || m === "i16x8.shr_u" || m === "i16x8.shr_s") {
+    const sh = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !sh) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const amt = "(bvand ((_ extract 15 0) " + sh.expr + ") #x000f)";
+    const la = lanes16Of(a);
+    const op = m === "i16x8.shl" ? "bvshl" : m === "i16x8.shr_u" ? "bvlshr" : "bvashr";
+    const out16: string[] = [];
+    for (let i = 0; i < 8; i++) out16.push("(" + op + " " + (la[i] as string) + " " + amt + ")");
+    s.stack.push(makeV128FromLanes16(out16));
+    return { ok: true, next: [s] };
+  }
+  if (
+    m === "i16x8.extmul_low_i8x16_s" || m === "i16x8.extmul_high_i8x16_s" ||
+    m === "i16x8.extmul_low_i8x16_u" || m === "i16x8.extmul_high_i8x16_u"
+  ) {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const la = lanesOf(a); const lb = lanesOf(b);
+    const off = m.includes("high") ? 8 : 0;
+    const ext = m.endsWith("_s") ? "sign_extend" : "zero_extend";
+    const out16: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      const x = "((_ " + ext + " 8) " + (la[off + i] as string) + ")";
+      const y = "((_ " + ext + " 8) " + (lb[off + i] as string) + ")";
+      out16.push("(bvmul " + x + " " + y + ")");
+    }
+    s.stack.push(makeV128FromLanes16(out16));
+    return { ok: true, next: [s] };
+  }
+
+  // i32x4.dot_i16x8_s (exact pairwise signed i16 x i16 -> i32 dot product)
+  if (m === "i32x4.dot_i16x8_s") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: "i32x4.dot_i16x8_s underflow" };
+    const la = lanes16Of(a); const lb = lanes16Of(b);
+    const out32: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const a0 = "((_ sign_extend 16) " + (la[2 * i] as string) + ")";
+      const b0 = "((_ sign_extend 16) " + (lb[2 * i] as string) + ")";
+      const a1 = "((_ sign_extend 16) " + (la[2 * i + 1] as string) + ")";
+      const b1 = "((_ sign_extend 16) " + (lb[2 * i + 1] as string) + ")";
+      out32.push("(bvadd (bvmul " + a0 + " " + b0 + ") (bvmul " + a1 + " " + b1 + "))");
+    }
+    s.stack.push(makeV128FromLanes32(out32));
+    return { ok: true, next: [s] };
+  }
+
+  // i32x4 extend / extadd_pairwise / binary arithmetic / shifts
+  if (
+    m === "i32x4.extend_low_i16x8_s" || m === "i32x4.extend_high_i16x8_s" ||
+    m === "i32x4.extend_low_i16x8_u" || m === "i32x4.extend_high_i16x8_u"
+  ) {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const la = lanes16Of(a);
+    const off = m.includes("high") ? 4 : 0;
+    const ext = m.endsWith("_s") ? "sign_extend" : "zero_extend";
+    const out32: string[] = [];
+    for (let i = 0; i < 4; i++) out32.push("((_ " + ext + " 16) " + (la[off + i] as string) + ")");
+    s.stack.push(makeV128FromLanes32(out32));
+    return { ok: true, next: [s] };
+  }
+  if (m === "i32x4.extadd_pairwise_i16x8_s" || m === "i32x4.extadd_pairwise_i16x8_u") {
+    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const la = lanes16Of(a);
+    const ext = m.endsWith("_s") ? "sign_extend" : "zero_extend";
+    const out32: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const x0 = "((_ " + ext + " 16) " + (la[2 * i] as string) + ")";
+      const x1 = "((_ " + ext + " 16) " + (la[2 * i + 1] as string) + ")";
+      out32.push("(bvadd " + x0 + " " + x1 + ")");
+    }
+    s.stack.push(makeV128FromLanes32(out32));
+    return { ok: true, next: [s] };
+  }
+  if (m === "i32x4.add" || m === "i32x4.sub" || m === "i32x4.mul") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const la = lanes32Of(a); const lb = lanes32Of(b);
+    const op = m === "i32x4.add" ? "bvadd" : m === "i32x4.sub" ? "bvsub" : "bvmul";
+    const out32: string[] = [];
+    for (let i = 0; i < 4; i++) out32.push("(" + op + " " + (la[i] as string) + " " + (lb[i] as string) + ")");
+    s.stack.push(makeV128FromLanes32(out32));
+    return { ok: true, next: [s] };
+  }
+  if (m === "i32x4.shl" || m === "i32x4.shr_u" || m === "i32x4.shr_s") {
+    const sh = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !sh) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const amt = "(bvand " + sh.expr + " #x0000001f)";
+    const la = lanes32Of(a);
+    const op = m === "i32x4.shl" ? "bvshl" : m === "i32x4.shr_u" ? "bvlshr" : "bvashr";
+    const out32: string[] = [];
+    for (let i = 0; i < 4; i++) out32.push("(" + op + " " + (la[i] as string) + " " + amt + ")");
+    s.stack.push(makeV128FromLanes32(out32));
     return { ok: true, next: [s] };
   }
 
@@ -1782,7 +2188,8 @@ function exprSort(expr: SpecExpr, spec: RoutineSpec): SpecSort {
     case "lit": return expr.sort;
     case "bin": return exprSort(expr.a, spec);
     case "bitnot": return exprSort(expr.x, spec);
-    case "zext": return expr.target;
+    case "zext":
+    case "sext": return expr.target;
     case "trunc": return expr.target;
     case "cmp":
     case "and":
@@ -1832,7 +2239,7 @@ function findSingleQuantLoadPtr(expr: SpecExpr, varName: string): string | null 
         walk(e.off);
         return;
       case "bin": walk(e.a); walk(e.b); return;
-      case "bitnot": case "zext": case "trunc": case "not": walk(e.x); return;
+      case "bitnot": case "zext": case "sext": case "trunc": case "not": walk(e.x); return;
       case "cmp": walk(e.a); walk(e.b); return;
       case "and": case "or": for (let i = 0; i < e.args.length; i++) walk(e.args[i] as SpecExpr); return;
       case "ite": walk(e.cond); walk(e.thenExpr); walk(e.elseExpr); return;
@@ -1932,6 +2339,13 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       const fromW = sortWidth(exprSort(expr.x, ctx.spec));
       const toW = sortWidth(expr.target);
       return coerceBv(x, fromW, toW);
+    }
+    case "sext": {
+      const x = lowerWasmExpr(expr.x, ctx);
+      if (x === null) return null;
+      const fromW = sortWidth(exprSort(expr.x, ctx.spec));
+      const toW = sortWidth(expr.target);
+      return fromW === toW ? x : "((_ sign_extend " + String(toW - fromW) + ") " + x + ")";
     }
     case "trunc": {
       const x = lowerWasmExpr(expr.x, ctx);
