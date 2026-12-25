@@ -19,6 +19,7 @@ import {
   type JsonValue,
 } from "../../catalog/json.ts";
 import { validateContract, type ContractParam, type ContractReturn, type RoutineContract, type SpanExpr } from "../../catalog/schema.ts";
+import { parseProfileSpec } from "../../verify/isa-policy.ts";
 import { LEAF_PROFILE } from "../../verify/isa-profile.ts";
 import {
   MAX_SPEC_DEPTH,
@@ -297,7 +298,11 @@ function importContractSignature(
     disjointPairs.push([a, b]);
   }
 
-  const redZoneBytes = contract.isa_profile === "zerolang-leaf-v1" && contract.abi.stack_bytes === 0 ? 128 : 0;
+  const parsedProfile = parseProfileSpec(contract.isa_profile);
+  const redZoneBytes =
+    parsedProfile !== null && parsedProfile.base === LEAF_PROFILE.id && contract.abi.stack_bytes === 0
+      ? LEAF_PROFILE.redZoneBytes
+      : 0;
   return {
     ok: true,
     params,

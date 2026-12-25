@@ -612,6 +612,34 @@ test("inter-routine calls enforce feature-set containment and CLI/contract valid
     assert.equal(res.ok, false);
   }
 
+  // Proof spec import preserves the 128-byte red zone for feature-bearing zerolang-leaf-v1 contracts.
+  const minimalSpecJson = JSON.stringify({
+    schema: "zerolang-spec-v1",
+    requires: [],
+    ensures: [{ op: "eq", a: { op: "result", name: "out" }, b: { op: "result", name: "out" } }],
+  });
+  const leafFeatureContract = JSON.stringify({ ...rawCallee, isa_profile: "zerolang-leaf-v1+atomic" });
+  const leafFeatureSpec = parseAndValidateSpec(minimalSpecJson, leafFeatureContract);
+  assert.equal(leafFeatureSpec.ok, true);
+  if (leafFeatureSpec.ok) {
+    assert.equal(leafFeatureSpec.spec.redZoneBytes, 128);
+  }
+  const funcFeatureSpec = parseAndValidateSpec(minimalSpecJson, JSON.stringify(rawCallee));
+  assert.equal(funcFeatureSpec.ok, true);
+  if (funcFeatureSpec.ok) {
+    assert.equal(funcFeatureSpec.spec.redZoneBytes, 0);
+  }
+  const leafWithStackContract = JSON.stringify({
+    ...rawCallee,
+    isa_profile: "zerolang-leaf-v1+atomic",
+    abi: { ...rawCallee.abi, stack_bytes: 16 },
+  });
+  const leafWithStackSpec = parseAndValidateSpec(minimalSpecJson, leafWithStackContract);
+  assert.equal(leafWithStackSpec.ok, true);
+  if (leafWithStackSpec.ok) {
+    assert.equal(leafWithStackSpec.spec.redZoneBytes, 0);
+  }
+
   // CLI verify-leaf refuses unknown +feature profile fail-closed (Node and strict binary).
   const dir = mkdtempSync(join(tmpdir(), "zl-lattice-cli-"));
   try {
