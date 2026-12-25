@@ -54,10 +54,9 @@ revision and runs tests before accepting it, follow [Write a program](https://ze
 
 For example, a request to change how a path without a slash works would change the intent like this:
 
+**`intent.md`**
+
 ```diff
---- a/intent.md
-+++ b/intent.md
-@@ -1,2 +1,2 @@
  Print the directory part of the path.
 -For a path without a slash, print a period.
 +For a path without a slash, print an empty line.

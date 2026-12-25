@@ -63,12 +63,9 @@ revision with `zero receipt --project counter`.
 
 Suppose the program should count a final line even if it has no line feed. Save the original
 as `before.md`, edit the second bullet in `intent.md`, and run `diff -U1 before.md intent.md`.
-The timestamps are omitted here.
+Here are the changed lines and their surrounding context.
 
-```diff
---- before.md
-+++ intent.md
-@@ -5,3 +5,3 @@
+```diff title="intent.md"
  * Count each line feed (`\n`) once.
 -* Ignore a final line without a line feed.
 +* Count a nonempty final line without a line feed.

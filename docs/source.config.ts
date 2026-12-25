@@ -38,9 +38,7 @@ const baseConfig = defineGeistdocsSourceConfig({
           line(node, number) {
             if (this.options.lang !== "diff") return;
             const line = this.source.split("\n")[number - 1];
-            if (/^(---|\+\+\+)\s/.test(line)) node.properties["data-diff"] = "file";
-            else if (line.startsWith("@@")) node.properties["data-diff"] = "hunk";
-            else if (line.startsWith("-")) node.properties["data-diff"] = "removed";
+            if (line.startsWith("-")) node.properties["data-diff"] = "removed";
             else if (line.startsWith("+")) node.properties["data-diff"] = "added";
           },
         },
