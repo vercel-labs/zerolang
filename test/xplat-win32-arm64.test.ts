@@ -96,6 +96,16 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
     assert.ok(okAll.observedImports.includes("send"));
   }
 
+  // Every individual slot paired only with host_exit must pass the ABI-seam verifier
+  // (regression for PR #946 review r5056321469: host_tcp_connect alone needs ioctlsocket,
+  // and host_dir_read alone needs GetLastError).
+  for (const slot of HOST_ABI_SLOTS) {
+    const single = verifyWin32Arm64AbiSeam({
+      allowedHostSlots: slot.name === "host_exit" ? ["host_exit"] : ["host_exit", slot.name],
+    });
+    assert.equal(single.ok, true, `slot ${String(slot.index)} (${slot.name}) failed: ${single.ok ? "" : single.message}`);
+  }
+
   const okExitOnly = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"] });
   assert.equal(okExitOnly.ok, true);
   if (okExitOnly.ok) {
