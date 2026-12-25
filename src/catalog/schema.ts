@@ -17,6 +17,7 @@ import {
   type ArchId,
 } from "../arch/descriptor.ts";
 import {
+  parseProfileSpec,
   profileAllowsKmask,
   profileAllowsVector,
   profileTracksVectorPartition,
@@ -520,6 +521,14 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
   const isaProfile = asString(objGet(root, "isa_profile"));
   if (isaProfile === null || isaProfile.length === 0) {
     errors.push({ path: "isa_profile", message: "isa_profile must be a non-empty string" });
+  } else if (isaProfile.indexOf("+") >= 0) {
+    const parsedProfile = parseProfileSpec(isaProfile);
+    if (parsedProfile === null || (resolvedArch !== null && parsedProfile.arch !== resolvedArch.id)) {
+      errors.push({
+        path: "isa_profile",
+        message: `isa_profile "${isaProfile}" has an unknown base profile or unsupported feature for ${arch.id}`,
+      });
+    }
   }
   const mode = asString(objGet(root, "verification_mode"));
   if (mode !== "self_verified" && mode !== "audited_syscall_primitive") {

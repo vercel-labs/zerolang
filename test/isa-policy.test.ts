@@ -18,18 +18,36 @@ import {
   AVX512_PROFILE,
   LEAF_PROFILE,
   SIMD_PROFILE,
+  profileById,
+  profileVerdictFor,
 } from "../src/verify/isa-profile.ts";
-import { LEAF_ARM64_PROFILE, NEON_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
+import {
+  LEAF_ARM64_PROFILE,
+  NEON_ARM64_PROFILE,
+  arm64ProfileById,
+  arm64ProfileVerdictFor,
+} from "../src/verify/isa-arm64.ts";
+import { AARCH64_ARCH, X86_64_ARCH } from "../src/arch/descriptor.ts";
+import { profileForAbiForArch } from "../src/arch/dispatch.ts";
 import {
   deriveX64FormKeyFromDecoded,
   deriveX64FormKeyFromOracle,
+  formAdmittedByProfile,
   isProjectSupportedProfile,
   isProveFunctionalSupportedProfile,
   isX64FormCtEligible,
   lookupArm64FormPolicy,
   lookupX64FormPolicy,
+  minCpuLevelForProfile,
+  parseProfileSpec,
   profileAdmits,
+  profileAllowsKmask,
+  profileAllowsVector,
   profileScope,
+  profileTracksVectorPartition,
+  requiredCpuFeaturesForInsns,
+  requiredProfileSpecForForm,
+  type FormPolicyEntry,
 } from "../src/verify/isa-policy.ts";
 import { loadProject, rangeBoundsFor } from "../src/project/project.ts";
 import {
@@ -368,5 +386,242 @@ test("formKey normalizes AArch64 bti variants, NEON lane operands, and x86-64 pu
     assert.equal(dec.insns[0]!.formKey, expectedKey, name);
     const cc = crossCheck(bytes, dec.insns);
     assert.equal(cc.ok, true, cc.ok ? "" : `${name}: ${cc.message}`);
+  }
+});
+
+test("capability lattice parses, canonicalizes, and refuses unknown, duplicate, or cross-arch features", () => {
+  const plain = parseProfileSpec("zerolang-avx2-v1");
+  assert.deepEqual(plain, {
+    arch: "linux-x86_64",
+    base: "zerolang-avx2-v1",
+    features: [],
+    canonicalId: "zerolang-avx2-v1",
+  });
+
+  const multi = parseProfileSpec("zerolang-avx2-v1+aes+atomic+adx");
+  assert.deepEqual(multi, {
+    arch: "linux-x86_64",
+    base: "zerolang-avx2-v1",
+    features: ["adx", "aes", "atomic"],
+    canonicalId: "zerolang-avx2-v1+adx+aes+atomic",
+  });
+
+  const armMulti = parseProfileSpec("zerolang-neon-arm64-v1+lse+aes");
+  assert.deepEqual(armMulti, {
+    arch: "linux-aarch64",
+    base: "zerolang-neon-arm64-v1",
+    features: ["aes", "lse"],
+    canonicalId: "zerolang-neon-arm64-v1+aes+lse",
+  });
+
+  // Fail closed on unknown bases, unknown features, duplicates, empty segments, and cross-arch features.
+  for (const bad of [
+    "",
+    "zerolang-unknown-v1",
+    "zerolang-leaf-v1+",
+    "+atomic",
+    "zerolang-avx2-v1++atomic",
+    "zerolang-avx2-v1+bogus",
+    "zerolang-avx2-v1+atomic+atomic",
+    "zerolang-avx2-v1+lse",
+    "zerolang-avx2-v1+sve",
+    "zerolang-neon-arm64-v1+adx",
+    "zerolang-neon-arm64-v1+vnni",
+    "zerolang-neon-arm64-v1+atomic+atomic",
+  ]) {
+    assert.equal(parseProfileSpec(bad), null, `expected parseProfileSpec(${bad}) to be null`);
+    assert.equal(profileById(bad), null, `expected profileById(${bad}) to be null`);
+    assert.equal(arm64ProfileById(bad), null, `expected arm64ProfileById(${bad}) to be null`);
+    assert.equal(profileAdmits(bad, "zerolang-leaf-v1"), false, `unknown caller ${bad} must not admit`);
+    assert.equal(profileAdmits("zerolang-avx512-v1", bad), false, `unknown callee ${bad} must not be admitted`);
+  }
+
+  // Orthogonal features are non-comparable; higher base rank never implies an orthogonal feature.
+  assert.equal(profileAdmits("zerolang-avx2-v1+atomic+aes", "zerolang-simd-v1+atomic"), true);
+  assert.equal(profileAdmits("zerolang-avx2-v1+aes+atomic", "zerolang-avx2-v1+atomic+aes"), true);
+  assert.equal(profileAdmits("zerolang-avx2-v1+atomic", "zerolang-avx2-v1+aes"), false);
+  assert.equal(profileAdmits("zerolang-avx512-v1", "zerolang-func-v2+atomic"), false);
+  assert.equal(profileAdmits("zerolang-avx2-v1+atomic+aes", "zerolang-avx2-v1+atomic+sha"), false);
+  assert.equal(profileAdmits("zerolang-neon-arm64-v1+lse+aes", "zerolang-leaf-arm64-v1+lse"), true);
+  assert.equal(profileAdmits("zerolang-neon-arm64-v1", "zerolang-leaf-arm64-v1+lse"), false);
+  assert.equal(profileAdmits("zerolang-avx2-v1+atomic", "zerolang-neon-arm64-v1+atomic"), false);
+
+  // Derived profile objects preserve exact base singletons when no features are attached.
+  assert.equal(profileById("zerolang-avx2-v1"), AVX2_PROFILE);
+  assert.equal(profileById("zerolang-sse4-v1"), null);
+  assert.equal(arm64ProfileById("zerolang-neon-arm64-v1"), NEON_ARM64_PROFILE);
+  const derivedX64 = profileById("zerolang-avx2-v1+aes+atomic");
+  assert.notEqual(derivedX64, null);
+  assert.equal(derivedX64?.id, "zerolang-avx2-v1+aes+atomic");
+  assert.equal(derivedX64?.maxLeafBytes, AVX2_PROFILE.maxLeafBytes);
+  assert.equal(profileForAbiForArch(X86_64_ARCH, "zerolang-avx2-v1+aes+atomic")?.id, "zerolang-avx2-v1+aes+atomic");
+  assert.equal(profileForAbiForArch(X86_64_ARCH, "zerolang-catalog-v1"), null);
+  assert.equal(profileForAbiForArch(AARCH64_ARCH, "zerolang-neon-arm64-v1+lse")?.id, "zerolang-neon-arm64-v1+lse");
+  assert.equal(profileForAbiForArch(AARCH64_ARCH, "zerolang-avx2-v1+atomic"), null);
+
+  // Vector, kmask, and CPU-level helpers respect the base profile on feature-bearing specs.
+  assert.equal(profileAllowsVector("zerolang-avx2-v1+atomic+aes"), true);
+  assert.equal(profileAllowsVector("zerolang-func-v2+atomic"), false);
+  assert.equal(profileAllowsVector("zerolang-avx2-v1+bogus"), false);
+  assert.equal(profileTracksVectorPartition("zerolang-simd-v1+atomic"), true);
+  assert.equal(profileTracksVectorPartition("zerolang-avx512-v1+vnni"), false);
+  assert.equal(profileAllowsKmask("zerolang-avx512-v1+vnni"), true);
+  assert.equal(profileAllowsKmask("zerolang-avx2-v1+vnni"), false);
+  assert.equal(minCpuLevelForProfile("zerolang-avx2-v1+aes"), "x86-64-v3");
+  assert.equal(minCpuLevelForProfile("zerolang-avx512-v1+bitalg"), "x86-64-v4");
+  assert.equal(minCpuLevelForProfile("zerolang-neon-arm64-v1+lse"), "armv8-a");
+
+  // Per-form requiredProfileFeatures containment helper (independent of base rank).
+  const vnniEntry: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-avx512-v1",
+    requiredCpuLevel: "x86-64-v4",
+    requiredProfileFeatures: ["vnni"],
+    requiredCpuFeatures: ["avx512_vnni"],
+    proveExact: true,
+    ctEligible: false,
+  };
+  assert.equal(requiredProfileSpecForForm(vnniEntry), "zerolang-avx512-v1+vnni");
+  assert.equal(formAdmittedByProfile("zerolang-avx512-v1", vnniEntry), false);
+  assert.equal(formAdmittedByProfile("zerolang-avx512-v1+bitalg", vnniEntry), false);
+  assert.equal(formAdmittedByProfile("zerolang-avx512-v1+vnni", vnniEntry), true);
+  assert.equal(formAdmittedByProfile("zerolang-avx2-v1+vnni", vnniEntry), false);
+});
+
+test("LOCK-prefixed x86-64 forms resolve through isa-policy and stay refused until atomic rules ship", () => {
+  // lock add dword ptr [rdi], eax; ret (f0 01 07 c3)
+  // lock xadd qword ptr [rdi], rax; ret (f0 48 0f c1 07 c3)
+  // lock cmpxchg qword ptr [rdi], rsi; ret (f0 48 0f b1 37 c3)
+  for (const [name, hex, expectedKey] of [
+    ["lock add", "f0 01 07 c3", "base:add:mem:lock"],
+    ["lock xadd", "f0 48 0f c1 07 c3", "base:xadd:mem:lock"],
+    ["lock cmpxchg", "f0 48 0f b1 37 c3", "base:cmpxchg:mem:lock"],
+  ] as const) {
+    const dec = decodeLeaf(hexBytes(hex));
+    assert.equal(dec.ok, true, name);
+    if (!dec.ok) continue;
+    const insn = dec.insns[0]!;
+    assert.equal(insn.formKey, expectedKey, `${name}: formKey`);
+    const entry = lookupX64FormPolicy(insn);
+    assert.notEqual(entry, null, `${name}: policy entry present`);
+    assert.equal(entry?.verifyProfileMin, null, `${name}: refused until atomic verification lands`);
+    assert.deepEqual(entry?.requiredProfileFeatures, ["atomic"], `${name}: tagged with atomic feature`);
+    assert.equal(entry?.ctEligible, false, `${name}: ctEligible false`);
+
+    const vLeaf = profileVerdictFor("zerolang-leaf-v1", insn);
+    assert.equal(vLeaf.ok, false);
+    if (!vLeaf.ok) {
+      assert.equal(vLeaf.code, "opcode-not-allowed");
+      assert.match(vLeaf.message, /lock prefix/);
+    }
+    const vAtomic = profileVerdictFor("zerolang-func-v2+atomic", insn);
+    assert.equal(vAtomic.ok, false);
+    if (!vAtomic.ok) {
+      assert.equal(vAtomic.code, "opcode-not-allowed");
+      assert.match(vAtomic.message, /lock prefix/);
+    }
+    assert.deepEqual(requiredCpuFeaturesForInsns(dec.insns, "linux-x86_64"), []);
+  }
+
+  // Unknown profile feature fails closed in profileVerdictFor on both architectures.
+  const xorDec = decodeLeaf(hexBytes("31 c0 c3"));
+  assert.equal(xorDec.ok, true);
+  if (xorDec.ok) {
+    const badX64 = profileVerdictFor("zerolang-leaf-v1+unknown", xorDec.insns[0]!);
+    assert.equal(badX64.ok, false);
+    if (!badX64.ok) assert.match(badX64.message, /unknown ISA profile/);
+  }
+  const armDec = decodeArm64Leaf(hexBytes("00 00 80 d2 c0 03 5f d6"));
+  assert.equal(armDec.ok, true);
+  if (armDec.ok) {
+    const badArm = arm64ProfileVerdictFor("zerolang-leaf-arm64-v1+unknown", armDec.insns[0]!);
+    assert.equal(badArm.ok, false);
+    if (!badArm.ok) assert.match(badArm.message, /unknown AArch64 ISA profile/);
+  }
+});
+
+test("inter-routine calls enforce feature-set containment and CLI/contract validation refuse unknown features", () => {
+  // Caller: call rel32 (+0x10 from 0 -> target 0x15); ret -> e8 10 00 00 00 c3
+  const callerBytes = hexBytes("e8 10 00 00 00 c3");
+  const rawCallee = {
+    schema: "zerolang-contract-v1",
+    id: "test/atomic_callee",
+    version: "0.0.0",
+    target: "linux-x86_64",
+    isa_profile: "zerolang-func-v2+atomic",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + "0".repeat(64),
+    code_bytes: 3,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [],
+      returns: [{ name: "out", reg: "rax", kind: "int", width: 64, signed: false, min: 0, max: 1 }],
+      clobbers: ["rax", "flags"],
+      preserves: ["rsp", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"],
+      stack_bytes: 0,
+      stack_align: 8,
+    },
+    memory: {
+      side_effect_class: "pure",
+      disjoint_pairs: [],
+      writes_only_declared_params: true,
+    },
+    termination: {
+      kind: "straight_line",
+      max_iterations: { op: "const", value: 0 },
+    },
+  };
+  const parsedCallee = parseJson(JSON.stringify(rawCallee));
+  assert.equal(parsedCallee.ok, true);
+  if (!parsedCallee.ok) return;
+  const validCallee = validateContract(parsedCallee.value);
+  assert.equal(validCallee.ok, true);
+  if (!validCallee.ok) return;
+
+  const callCtx = {
+    callerRangeId: "caller",
+    callerVa: 0,
+    targets: [
+      {
+        rangeId: "callee",
+        entryVa: 0x15,
+        allowedOffsets: [0],
+        contract: validCallee.value,
+        callees: [],
+      },
+    ],
+  };
+
+  // Higher base rank without +atomic MUST be refused with capability-denied.
+  const denied = verifyLeaf(callerBytes, AVX512_PROFILE, callCtx);
+  assert.equal(denied.ok, false);
+  assert.equal(denied.code, "capability-denied");
+
+  // Caller with superset features (+atomic+aes) MUST succeed.
+  const supersetProfile = profileById("zerolang-avx2-v1+atomic+aes");
+  assert.notEqual(supersetProfile, null);
+  const allowed = verifyLeaf(callerBytes, supersetProfile!, callCtx);
+  assert.equal(allowed.ok, true, `${allowed.code}: ${allowed.message}`);
+
+  // Contract schema rejects unknown and cross-arch +features.
+  const badContract = { ...rawCallee, isa_profile: "zerolang-avx2-v1+lse" };
+  const badParsed = parseJson(JSON.stringify(badContract));
+  assert.equal(badParsed.ok, true);
+  if (badParsed.ok) {
+    const res = validateContract(badParsed.value);
+    assert.equal(res.ok, false);
+  }
+
+  // CLI verify-leaf refuses unknown +feature profile fail-closed (Node and strict binary).
+  const dir = mkdtempSync(join(tmpdir(), "zl-lattice-cli-"));
+  try {
+    const hexPath = join(dir, "leaf.hex");
+    writeFileSync(hexPath, "31 c0 c3\n", "utf8");
+    const badCli = runCli(["verify-leaf", "--profile", "zerolang-leaf-v1+bogus", "--file", hexPath]);
+    assert.notEqual(badCli.status, 0);
+    const okCli = runCli(["verify-leaf", "--profile", "zerolang-func-v2+atomic", "--file", hexPath]);
+    assert.equal(okCli.status, 0, okCli.stdout + okCli.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
