@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { ROOT, runCli } from "./harness.ts";
 
 const P2A2_ARM64 = [
-  { id: "core-arm64/adler32", dir: "catalog/core-arm64/adler32@0.0.0", hex: "src/aarch64/adler32.hex", minCases: 8 },
+  { id: "core-arm64/adler32", dir: "catalog/core-arm64/adler32@0.0.0", hex: "src/aarch64/adler32.hex", minCases: 10 },
   { id: "core-arm64/crc32", dir: "catalog/core-arm64/crc32@0.0.0", hex: "src/aarch64/crc32.hex", minCases: 8 },
   { id: "core-arm64/fnv1a_64", dir: "catalog/core-arm64/fnv1a_64@0.0.0", hex: "src/aarch64/fnv1a_64.hex", minCases: 10 },
   { id: "core-arm64/hash64_fast", dir: "catalog/core-arm64/hash64_fast@0.0.0", hex: "src/aarch64/hash64_fast.hex", minCases: 10 },

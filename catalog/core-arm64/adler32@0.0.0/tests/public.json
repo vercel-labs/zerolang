@@ -144,6 +144,42 @@
       "returns": {
         "adler": 238420748
       }
+    },
+    {
+      "name": "unreduced_seed_0xfffffff0",
+      "buffers": {
+        "buf": "0000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "seed": 4294967280
+      },
+      "returns": {
+        "adler": 851952
+      }
+    },
+    {
+      "name": "unreduced_seed_0xffffffff",
+      "buffers": {
+        "buf": "0000"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "seed": 4294967295
+      },
+      "returns": {
+        "adler": 2752526
+      }
     }
   ]
 }
