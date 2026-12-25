@@ -1,5 +1,31 @@
 # Changelog
 
+## 0.18.1
+
+<!-- release:start -->
+
+### Fixes
+
+- The x86-64 verifier puts `cmp r/m, r` operands in architectural order and preserves the entry seed when widening back edges into offset 0 ([#900](https://github.com/vercel-labs/zerolang/pull/900))
+- `zero verify --layout standalone` and `zero test` honor `allowed_syscalls` in `project.json`, prove guest-memory bounds and read/write permissions for syscall buffer arguments, refuse undeclared, unmodeled, or unproved memory-touching syscalls, and clear flags and clobber the AArch64 `svc` return value ([#912](https://github.com/vercel-labs/zerolang/pull/912), [#916](https://github.com/vercel-labs/zerolang/pull/916))
+- Core and read-only data bytes are validated before verification and packing, stack-frame and ABI checks separate memory `push` and `pop` from register spills, compute `pop [rsp + disp]` addresses from post-increment `rsp`, refuse register-indexed memory `bts`, `btr`, and `btc`, avoid 64-bit zero-extension assumptions on 16-bit `movzx`, apply AArch64 pre-index writeback displacement once, and guard AArch64 emulator page allocation against overwriting mapped or guard pages ([#902](https://github.com/vercel-labs/zerolang/pull/902), [#916](https://github.com/vercel-labs/zerolang/pull/916))
+- The AArch64 verifier uses 16-byte entry stack alignment, the AArch64 decoder supports scalar reciprocal estimate instructions (`frecpe`, `frecps`, `frsqrte`, `frsqrts`), `zero index` reports routine clobber sets, and `zero lint` checks unaligned Q-register stack offsets, Newton-step register aliasing, clobbered registers across calls, commented immediates, memory offsets, and writeback markers ([#903](https://github.com/vercel-labs/zerolang/pull/903), [#904](https://github.com/vercel-labs/zerolang/pull/904), [#905](https://github.com/vercel-labs/zerolang/pull/905), [#906](https://github.com/vercel-labs/zerolang/pull/906))
+- `guest-exec` treats a guest that already answered the requested call as returned during teardown, enables worker threads for leaves that declare `clone`, supports sealed read-execute code regions for function-pointer case arguments, reports refused syscall numbers, and counts worker thread instructions against the step and coverage budgets ([#892](https://github.com/vercel-labs/zerolang/pull/892), [#893](https://github.com/vercel-labs/zerolang/pull/893), [#896](https://github.com/vercel-labs/zerolang/pull/896))
+- `zero run-elf`, `zero test`, `zero fuzz`, and `zero coverage` accept `--max-bss-bytes` from 1 MiB to 256 MiB while keeping the 1 MiB default ([#911](https://github.com/vercel-labs/zerolang/pull/911))
+
+### Experimental
+
+- `zero prove` emits `entry-witness` path coverage in sealed receipts for complete non-vacuous functional proofs so `zero coverage report` credits proved bytes and branch arms from live receipts, and enforces the total SMT output size budget (`prove-term-budget`) on entry-witness coverage queries across x86-64, AArch64, and WebAssembly ([#910](https://github.com/vercel-labs/zerolang/pull/910), [#916](https://github.com/vercel-labs/zerolang/pull/916), Fixes [#863](https://github.com/vercel-labs/zerolang/issues/863))
+
+### Contributors
+
+- @ctate
+- @kaushal07wick
+- @kvnloo
+- @monstercameron
+
+<!-- release:end -->
+
 ## 0.18.0
 
 <!-- release:start -->
