@@ -121,7 +121,7 @@ export type ProofOverlayOptions = {
   imageByteLength?: number | null;
 };
 
-function parseSideChannelFromReceipt(v: JsonValue | null): SideChannelReceipt | null {
+export function parseSideChannelFromReceipt(v: JsonValue | null): SideChannelReceipt | null {
   const obj = asObj(v);
   if (obj === null) return null;
   const checked = asBool(objGet(obj, "checked"));
@@ -264,7 +264,7 @@ function parseSideChannelFromReceipt(v: JsonValue | null): SideChannelReceipt | 
   };
 }
 
-function parseThreadsSealFromReceipt(root: JsonObject): ProofThreadsSealFields | null {
+export function parseThreadsSealFromReceipt(root: JsonObject): ProofThreadsSealFields | null {
   const cm = asString(objGet(root, "concurrency_model"));
   if (cm === null) return null;
   const sm = asBool(objGet(root, "shared_memory"));
@@ -337,7 +337,7 @@ function targetMatchesReceipt(mapTarget: string, receiptTarget: string): boolean
   return false;
 }
 
-function extractProofSubject(root: JsonObject): ProofSubject | null {
+export function extractProofSubject(root: JsonObject): ProofSubject | null {
   const so = asObj(objGet(root, "subject"));
   if (so === null) return null;
   const img = asString(objGet(so, "image_sha256"));
@@ -362,7 +362,7 @@ function extractProofSubject(root: JsonObject): ProofSubject | null {
   };
 }
 
-function extractPathCoverage(root: JsonObject): ProofPathCoverage | null {
+export function extractPathCoverage(root: JsonObject): ProofPathCoverage | null {
   const po = asObj(objGet(root, "path_coverage"));
   if (po === null) return null;
   const mode = asString(objGet(po, "mode"));
@@ -398,7 +398,7 @@ function extractPathCoverage(root: JsonObject): ProofPathCoverage | null {
   return { mode, feasible_insns, feasible_arms, infeasible_arms, unknown_arms };
 }
 
-function checkCompleteVcs(root: JsonObject): { ok: true } | { ok: false; reason: string } {
+export function checkCompleteVcs(root: JsonObject): { ok: true } | { ok: false; reason: string } {
   const vcs = asArr(objGet(root, "vcs"));
   if (vcs === null || vcs.length === 0) return { ok: false, reason: "missing-vcs" };
   let proofCount = 0;
