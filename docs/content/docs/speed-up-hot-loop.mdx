@@ -1,0 +1,144 @@
+---
+title: Speed up your project's hot loop with zerolang
+description: Profile a host program, replace one hot function with a verified zerolang routine, diff outputs, and measure the speedup
+summary: Profile a host program, replace one hot function with a verified zerolang routine, diff outputs, and measure the speedup
+related:
+  - /docs/writing-a-program
+  - /docs/examples
+  - /docs/verifier
+  - /docs/runtime/leaves-and-tracing
+---
+
+You do not need to rewrite a project to use zerolang. Keep your application in its existing language and replace one pure hot function with a statically verified machine-code routine called over the C ABI.
+
+A runnable example with C and Rust hosts calling the same verified 474-byte AVX2 Adler-32 routine lives in `examples/hot-loop` inside the zerolang repository.
+
+## Prerequisites
+
+1. Install `zero` and put it on `PATH`:
+
+```sh
+curl -fsSL https://zerolang.ai/install.sh | sh
+export PATH="$HOME/.zerolang/bin:$PATH"
+```
+
+If you are running directly from a source checkout without installing `zero`, run `pnpm install` and `pnpm run build:guest`, then substitute `node src/cli.ts` for `zero` in the commands below.
+
+2. Check that your machine supports the target ISA profile:
+
+```sh
+zero host-features
+```
+
+For the AVX2 example below, look for `zerolang-avx2-v1 (linux-x86_64, full): verify=true run=true`. On CPUs without AVX2, use `zerolang-simd-v1` (SSE2) or `zerolang-leaf-v1` (scalar). On Linux AArch64, use `zerolang-neon-arm64-v1` or `zerolang-leaf-arm64-v1`.
+
+3. Have your host toolchain ready. For `examples/hot-loop`, you need `clang` or `gcc`, `python3`, and optionally `rustc` (1.82 or newer). For profiling your own project in step 1, use a host profiler such as `perf` or `samply`.
+
+To run the full checked-in example end to end right away:
+
+```sh
+bash examples/hot-loop/run.sh
+```
+
+## 1. Profile to find the hot function
+
+Measure on a realistic input before writing any machine code. Run your host profiler (for example `perf record -g -- <cmd>` followed by `perf report`, `samply`, or your toolchain profiler) to locate the single function taking most of the runtime.
+
+Good candidates for a zerolang leaf (a standalone routine that makes no calls and returns directly) share four traits:
+
+- Pure compute over a flat byte buffer, such as `(const uint8_t *ptr, size_t len) -> uint64_t`
+- No heap allocation, no system calls, and no callbacks back into the host
+- A tight inner loop where the host compiler emitted scalar code instead of wide SIMD instructions
+- An existing reference implementation you can diff against on many inputs
+
+Keep the original host function intact. You will use it as both a test oracle and a runtime fallback on CPUs that lack the SIMD profile.
+
+## 2. Ask your agent to write a verified routine
+
+Write a short `intent.md` that states the exact specification, ABI, register contract, and known test vectors. See `examples/hot-loop/intent.md` for a complete reference.
+
+On Linux x86-64, the default leaf ABI matches System V AMD64 for `(ptr, len) -> u64`: `rdi` holds the input pointer, `rsi` holds the byte length, `rax` holds the return value, and callee-saved registers (`rbx`, `rbp`, `r12` through `r15`, and `rsp`) must be preserved. A 32-bit return value (`uint32_t` in C, `u32` in Rust) works with the same ABI because writing `eax` zero-extends `rax`. For routines with extra scalar arguments or an output buffer, define a `zerolang-contract-v2` file and pass `--contract <path>` (see [Calls and contracts](/docs/verifier/calls-and-contracts)).
+
+Give your coding agent the built-in zerolang skill (`zero skills get zerolang`) and a prompt like this:
+
+```text
+Read `zero skills get zerolang` and `examples/hot-loop/intent.md`.
+Author an x86-64 AVX2 routine directly as hex bytes in `examples/hot-loop/src/x86_64/adler32_avx2.hex`
+with no compiler, no assembler, and no code-generating script.
+Pass `zero verify-leaf --profile zerolang-avx2-v1`, `zero lint`, and `zero run-leaf`
+on all test vectors in `intent.md`.
+End the routine with `vzeroupper` (to avoid AVX-to-SSE transition stalls on return) and `ret`.
+```
+
+To follow along without an agent, use the checked-in 474-byte routine at `examples/hot-loop/src/x86_64/adler32_avx2.hex`.
+
+## 3. Verify and diff output against the original
+
+Static verification runs first and fails closed on undecodable bytes, disallowed encodings, unproved memory bounds, or unproved loop termination. Next, `zero run-leaf` runs test cases inside `guest-exec` (zerolang's isolated Linux sandbox). Each `--case` flag takes `<stdin_hex>=<expected_decimal>`, where the left side is raw input bytes in hex and the right side is the expected unsigned return value in decimal (for example `"Wikipedia"` is `57696b697065646961` and `0x11e60398` is `300286872`):
+
+```sh
+zero verify-leaf --profile zerolang-avx2-v1 --file examples/hot-loop/src/x86_64/adler32_avx2.hex --compact
+zero lint --file examples/hot-loop/src/x86_64/adler32_avx2.hex --compact
+zero run-leaf --profile zerolang-avx2-v1 --file examples/hot-loop/src/x86_64/adler32_avx2.hex \
+  --case "=1" \
+  --case "61=6422626" \
+  --case "616263=38600999" \
+  --case "57696b697065646961=300286872" \
+  --compact
+```
+
+```json title="Verification and guest run output"
+{"ok":true,"code":"verified","bytes":474,"profile":"zerolang-avx2-v1","instructions":108}
+{"ok":true,"code":"lint-clean","file":"examples/hot-loop/src/x86_64/adler32_avx2.hex","problems":[],"advisories":2}
+{"ok":true,"verified":true,"cases":4,"passed":4}
+```
+
+In `zero lint`, `problems: []` means the file is clean. `advisories` counts non-blocking performance hints such as loop alignment (drop `--compact` to read them).
+
+Next, pack the verified hex into raw bytes (no assembly or linking happens), compile the host, and diff the zerolang routine against the original host function:
+
+```sh
+out=$(mktemp -d)
+zero pack --file examples/hot-loop/src/x86_64/adler32_avx2.hex --out "$out/adler32_avx2.bin" --compact
+clang -O3 -std=c11 examples/hot-loop/hosts/c/adler32.c -o "$out/adler32_c"
+"$out/adler32_c" diff "$out/adler32_avx2.bin"
+```
+
+```text title="Output diff"
+ok 18
+```
+
+Inside the host, allocate a read-write page with `mmap(PROT_READ | PROT_WRITE)`, copy the packed bytes, switch permissions to read-execute with `mprotect(PROT_READ | PROT_EXEC)`, check AVX2 support at startup, and cast the pointer to your C ABI function pointer. See `examples/hot-loop/hosts/c/adler32.c` and `examples/hot-loop/hosts/rust/adler32.rs` for complete `W^X` loaders with CPU feature checks and scalar fallbacks.
+
+Diff across empty input, 1 byte, vector-width boundaries (31, 32, 33, 63, 64, 65 bytes), algorithm-specific chunk boundaries (for Adler-32: 4095, 4096, 4097, 5552, and 5553 bytes), and multi-megabyte buffers.
+
+## 4. Measure with a paired benchmark
+
+Benchmark the optimized release build of your host (`-O3` in C, `-O` in Rust) against the same binary calling the verified zerolang routine:
+
+- Warm up before starting the timer and keep results live (`volatile` sink in C, `std::hint::black_box` in Rust)
+- Verify output equality against the reference checksum on every measured run
+- Run an A/A control (host vs host) to confirm measurement noise is centered near `1.00×`
+- Run randomized interleaved pairs (host vs host + zerolang, fresh process per sample) and report geometric-mean speedup as `N× faster` with a 95% confidence interval
+
+Running `bash examples/hot-loop/run.sh` verifies and packs the leaf in a temporary directory, builds both hosts, runs the 18-case diff, checks 10 A/A control pairs, and measures 30 randomized interleaved pairs over 4 MiB × 64 iterations (256 MiB per run). On a Linux x86-64 Xeon host with `clang 21.1.8 -O3` and `rustc 1.93.1 -O`, the summary lines for the same 474-byte verified routine were:
+
+```text title="Summary lines from bash examples/hot-loop/run.sh"
+[C] diff: ok 18 cases match, 4 MiB checksum 0xd13a43da matches zlib.adler32
+[C] A/A control (n=10): 1.00× (95% CI 1.00×..1.01×)
+[C] C-only median 82.57 ms (3.03 GiB/s), C + zerolang median 10.58 ms (23.64 GiB/s)
+[C] result (n=30): 8.13× faster (95% CI 7.68×..8.60×)
+[Rust] diff: ok 18 cases match, 4 MiB checksum 0xd13a43da matches zlib.adler32
+[Rust] A/A control (n=10): 1.01× (95% CI 0.98×..1.04×)
+[Rust] Rust-only median 81.09 ms (3.08 GiB/s), Rust + zerolang median 10.45 ms (23.93 GiB/s)
+[Rust] result (n=30): 7.47× faster (95% CI 7.17×..7.78×)
+```
+
+Pass `--quick` (`bash examples/hot-loop/run.sh --quick`) when iterating and run the default 30-pair benchmark before recording numbers.
+
+## Production notes
+
+- Check CPU features at startup (`__builtin_cpu_supports("avx2")` in C, `std::arch::is_x86_feature_detected!("avx2")` in Rust) and fall back to the host function when the required ISA profile is absent.
+- Never map a page writable and executable at the same time. On Linux, copy bytes into `PROT_READ | PROT_WRITE`, then call `mprotect(..., PROT_READ | PROT_EXEC)` before calling the function pointer. On macOS or Windows, use the platform `W^X` APIs (`MAP_JIT` with `pthread_jit_write_protect_np`, or `VirtualAlloc` followed by `VirtualProtect`).
+- Commit only `.hex` source and `intent.md`, never packed `.bin` files or compiled host binaries. In production builds, run `zero verify-leaf` and `zero pack` from your `Makefile`, `CMakeLists.txt`, or `build.rs`, then embed the packed bytes (for example with `include_bytes!` in Rust or a generated byte array in C) and copy them into a `W^X` page at startup.
+- To profile a deployed routine by source line, log the `mmap` base address once at startup, capture samples with `perf record` and `perf script > samples.txt`, and map instruction pointers back to `.hex` lines with `zero profile --file <routine.hex> --perf-input samples.txt --load-va <base-hex>`.
