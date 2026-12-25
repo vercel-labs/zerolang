@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-import { formatArm64Source } from "../src/arm64/hex-tools.ts";
+import { formatArm64Source, lintArm64Source } from "../src/arm64/hex-tools.ts";
 import { parseHexWithMap } from "../src/verify/source-map.ts";
 import { runCli } from "./harness.ts";
 
@@ -653,4 +653,21 @@ test("zero lint --target linux-aarch64 catches truncated add immediates and ldr 
   const preIdxBody = parseJsonOut(preIdxRes.stdout);
   assert.equal(preIdxBody.code, "comment-disagreement");
   assert.equal((preIdxBody.problems as unknown[]).length, 2);
+
+  // DoS regression: ~100 KB malformed immediate/shift comment finishes in linear time without backtracking.
+  const hugeCommentText = [
+    `0000: 00 40 00 91 ; add x0, x0, #${"0".repeat(100_000)} + 1, lsl #${" ".repeat(10_000)}12`,
+    `0004: 00 04 c0 3d ; ldr q0, [x0, #${"9".repeat(100_000)}!]`,
+    "0008: c0 03 5f d6 ; ret",
+    "",
+  ].join("\n");
+  const hugePath = writeTemp(dir, "huge-malformed-imm.hex", hugeCommentText);
+  const hugeParsed = parseHexWithMap(hugeCommentText, hugePath);
+  assert.equal(hugeParsed.ok, true);
+  if (!hugeParsed.ok) return;
+  const t0 = Date.now();
+  const hugeRes = lintArm64Source(hugeParsed.map, null);
+  const elapsedMs = Date.now() - t0;
+  assert.equal(hugeRes.ok, true);
+  assert.ok(elapsedMs < 1000, `100 KB malformed immediate comment took ${String(elapsedMs)}ms; expected fast linear completion`);
 });

@@ -1045,49 +1045,141 @@ function detectSpXzrTrap(
   return null;
 }
 
-function parseArm64IntLiteral(raw: string): number | null {
-  const text = raw.trim();
-  const match = /^([+-]?)(0[xX][0-9a-fA-F]+|[0-9]+)$/.exec(text);
-  if (match === null) {
+const MAX_ARM64_IMM_COMMENT_CHARS = 512;
+
+function isAsciiSpace(ch: number): boolean {
+  return ch === 32 || ch === 9 || ch === 10 || ch === 13;
+}
+
+function isAsciiDigit(ch: number): boolean {
+  return ch >= 48 && ch <= 57;
+}
+
+function isAsciiHexDigit(ch: number): boolean {
+  return (ch >= 48 && ch <= 57) || (ch >= 65 && ch <= 70) || (ch >= 97 && ch <= 102);
+}
+
+function isImmImmediateExprOrIdentChar(ch: number): boolean {
+  if ((ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || ch === 95) {
+    return true;
+  }
+  return (
+    ch === 43 || // +
+    ch === 45 || // -
+    ch === 42 || // *
+    ch === 47 || // /
+    ch === 37 || // %
+    ch === 38 || // &
+    ch === 124 || // |
+    ch === 94 || // ^
+    ch === 46 || // .
+    ch === 60 || // <
+    ch === 62 // >
+  );
+}
+
+function startsWithBinaryExprOp(text: string, pos: number): boolean {
+  if (pos >= text.length) return false;
+  const ch = text.charCodeAt(pos);
+  if (
+    ch === 43 || // +
+    ch === 45 || // -
+    ch === 42 || // *
+    ch === 37 || // %
+    ch === 38 || // &
+    ch === 124 || // |
+    ch === 94 // ^
+  ) {
+    return true;
+  }
+  if (ch === 47) {
+    // `/` is division unless `//` line comment
+    return pos + 1 >= text.length || text.charCodeAt(pos + 1) !== 47;
+  }
+  if (ch === 60 && pos + 1 < text.length && text.charCodeAt(pos + 1) === 60) {
+    return true; // <<
+  }
+  if (ch === 62 && pos + 1 < text.length && text.charCodeAt(pos + 1) === 62) {
+    return true; // >>
+  }
+  return false;
+}
+
+/** Linear hand scanner for `#<int>` (decimal or `0x` hex); returns null on expressions, floats, or oversized text. */
+function extractLeadingHashInt(text: string): { value: number; rest: string } | null {
+  if (text.length > MAX_ARM64_IMM_COMMENT_CHARS) {
     return null;
   }
-  const sign = match[1] === "-" ? -1 : 1;
-  const body = match[2] as string;
-  const mag =
-    body.startsWith("0x") || body.startsWith("0X")
-      ? parseInt(body.slice(2), 16)
-      : parseInt(body, 10);
+  const len = text.length;
+  let pos = 0;
+  while (pos < len && isAsciiSpace(text.charCodeAt(pos))) {
+    pos += 1;
+  }
+  if (pos >= len || text.charCodeAt(pos) !== 35) {
+    return null; // '#'
+  }
+  pos += 1;
+  while (pos < len && isAsciiSpace(text.charCodeAt(pos))) {
+    pos += 1;
+  }
+  if (pos >= len) {
+    return null;
+  }
+  let sign = 1;
+  const signCh = text.charCodeAt(pos);
+  if (signCh === 45) {
+    sign = -1;
+    pos += 1;
+  } else if (signCh === 43) {
+    pos += 1;
+  }
+  if (pos >= len) {
+    return null;
+  }
+  let mag = 0;
+  if (
+    text.charCodeAt(pos) === 48 &&
+    pos + 1 < len &&
+    (text.charCodeAt(pos + 1) === 120 || text.charCodeAt(pos + 1) === 88)
+  ) {
+    pos += 2;
+    const hexStart = pos;
+    while (pos < len && isAsciiHexDigit(text.charCodeAt(pos))) {
+      pos += 1;
+    }
+    if (pos === hexStart) {
+      return null;
+    }
+    mag = parseInt(text.slice(hexStart, pos), 16);
+  } else {
+    const decStart = pos;
+    while (pos < len && isAsciiDigit(text.charCodeAt(pos))) {
+      pos += 1;
+    }
+    if (pos === decStart) {
+      return null;
+    }
+    mag = parseInt(text.slice(decStart, pos), 10);
+  }
   if (Number.isSafeInteger(mag) === false) {
     return null;
   }
-  const val = sign * mag;
-  return val === 0 ? 0 : val;
-}
-
-function extractLeadingHashInt(text: string): { value: number; rest: string } | null {
-  const trimmed = text.trim();
-  if (trimmed.startsWith("#") === false) {
-    return null;
-  }
-  const afterHash = trimmed.slice(1).trimStart();
-  const match = /^([+-]?(?:0[xX][0-9a-fA-F]+|[0-9]+))(.*)$/.exec(afterHash);
-  if (match === null) {
-    return null;
-  }
-  const rawRest = match[2] as string;
   // Do not misparse compound expressions (`#8+8`, `#8 + 8`, `#1 << 4`), floats (`#1.5`), or suffixed tokens.
-  if (/^[+\-*/%&|^.<>A-Za-z_]/.test(rawRest)) {
+  if (pos < len && isImmImmediateExprOrIdentChar(text.charCodeAt(pos))) {
     return null;
   }
-  const rest = rawRest.trim();
-  if (/^(?:[+\-*%&|^]|<<|>>|\/(?!\/))/.test(rest)) {
+  let restPos = pos;
+  while (restPos < len && isAsciiSpace(text.charCodeAt(restPos))) {
+    restPos += 1;
+  }
+  if (startsWithBinaryExprOp(text, restPos)) {
     return null;
   }
-  const value = parseArm64IntLiteral(match[1] as string);
-  if (value === null) {
-    return null;
-  }
-  return { value, rest };
+  const value = sign * mag;
+  return {
+    value: value === 0 ? 0 : value,
+    rest: text.slice(restPos).trimEnd(),
+  };
 }
 
 type OptionalLslShift =
@@ -1095,12 +1187,43 @@ type OptionalLslShift =
   | { kind: "shift"; value: number }
   | { kind: "unparsed" };
 
+/** Linear hand scanner for optional `, lsl #<int>` shift suffix. */
 function extractOptionalLslShift(rest: string): OptionalLslShift {
-  const match = /^,\s*lsl\s*(#.*)$/i.exec(rest);
-  if (match === null) {
+  if (rest.length > MAX_ARM64_IMM_COMMENT_CHARS) {
+    return { kind: "unparsed" };
+  }
+  const len = rest.length;
+  let pos = 0;
+  while (pos < len && isAsciiSpace(rest.charCodeAt(pos))) {
+    pos += 1;
+  }
+  if (pos >= len || rest.charCodeAt(pos) !== 44) {
+    return { kind: "none" }; // ','
+  }
+  pos += 1;
+  while (pos < len && isAsciiSpace(rest.charCodeAt(pos))) {
+    pos += 1;
+  }
+  if (pos + 3 > len) {
     return { kind: "none" };
   }
-  const parsed = extractLeadingHashInt(match[1] as string);
+  const c0 = rest.charCodeAt(pos) | 32;
+  const c1 = rest.charCodeAt(pos + 1) | 32;
+  const c2 = rest.charCodeAt(pos + 2) | 32;
+  if (c0 !== 108 || c1 !== 115 || c2 !== 108) {
+    return { kind: "none" }; // 'l', 's', 'l'
+  }
+  pos += 3;
+  if (pos < len && !isAsciiSpace(rest.charCodeAt(pos)) && rest.charCodeAt(pos) !== 35) {
+    return { kind: "none" };
+  }
+  while (pos < len && isAsciiSpace(rest.charCodeAt(pos))) {
+    pos += 1;
+  }
+  if (pos >= len || rest.charCodeAt(pos) !== 35) {
+    return { kind: "none" };
+  }
+  const parsed = extractLeadingHashInt(rest.slice(pos));
   if (parsed === null) {
     return { kind: "unparsed" };
   }
@@ -1114,6 +1237,9 @@ function checkArm64ImmDisagreement(
   origin: number,
   absolute: number,
 ): string | null {
+  if (operandText.length > MAX_ARM64_IMM_COMMENT_CHARS) {
+    return null;
+  }
   // 1. Immediate memory offsets (`[base, #imm]`, `[base, #imm]!`, `[base], #imm`, `[base]`).
   if (
     insn.memAccess.length > 0 &&
