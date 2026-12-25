@@ -1723,6 +1723,14 @@ function prepareProve(
   if (concurrencyModel === "interference-havoc" && !isWasmThreadsTarget) {
     return donePrep(usageError("--concurrency-model interference-havoc requires --target wasm32-threads or wasm64-threads"));
   }
+  const fpModelRaw = flagValue(flags, "fp-model") ?? "refuse";
+  if (fpModelRaw !== "refuse" && fpModelRaw !== "opaque-bv") {
+    return donePrep(usageError("--fp-model must be 'refuse' or 'opaque-bv'"));
+  }
+  const fpModel: "refuse" | "opaque-bv" = fpModelRaw;
+  if (fpModel === "opaque-bv" && !isWasmTarget) {
+    return donePrep(usageError("--fp-model opaque-bv requires a WebAssembly target (--target wasm32|wasm64|wasm32-threads|wasm64-threads)"));
+  }
   const wasmPath = flagValue(flags, "wasm");
   const funcSelector = flagValue(flags, "func");
   if (isWasmTarget && (funcSelector === null || funcSelector.length === 0)) {
@@ -2811,16 +2819,22 @@ function prepareProve(
       ? emitWasm64ThreadsProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel", {
           blockingContext,
           concurrencyModel,
+          fpModel,
         })
       : target === "wasm32-threads"
         ? emitWasm32ThreadsProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel", {
             blockingContext,
             concurrencyModel,
+            fpModel,
           })
         : target === "wasm64"
-          ? emitWasm64ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
+          ? emitWasm64ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel", {
+              fpModel,
+            })
           : target === "wasm32"
-            ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel")
+            ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel", {
+                fpModel,
+              })
             : target === "linux-aarch64"
           ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow)
           : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow);
@@ -3020,6 +3034,7 @@ function prepareProve(
     crosscheckEnabled: crosscheckSolver,
     timeoutMs,
     rlimit,
+    fpModel: isWasmTarget ? fpModel : null,
     concurrencyModel: threadsReceipt !== null ? threadsReceipt.concurrency_model : null,
     sharedMemory: threadsReceipt !== null ? threadsReceipt.shared_memory : null,
     atomicsCount: threadsReceipt !== null ? threadsReceipt.atomics_count : null,

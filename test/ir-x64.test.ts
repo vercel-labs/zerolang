@@ -109,8 +109,8 @@ test("step2 catalog corpus: all 142 x86-64 catalog bundles lift and match decode
     }
   }
 
-  assert.equal(totalInsns, 6180);
-  assert.equal(exactInsns, 3902);
+  assert.equal(totalInsns, 6214);
+  assert.equal(exactInsns, 3936);
   assert.equal(havocInsns, 2278);
   assert.equal(havocBundles.size, 57);
   assert.equal(havocOps.size, 35);

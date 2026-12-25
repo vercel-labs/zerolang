@@ -303,7 +303,7 @@ test("check-xplat-isolation passes on repository and refuses disallowed imports 
   const realReport = checkXplatIsolation(ROOT);
   assert.equal(realReport.ok, true);
   assert.ok(realReport.xplatFiles >= 3);
-  assert.equal(realReport.xplatImporters.length, 0);
+  assert.deepEqual(realReport.xplatImporters, ["src/experimental/xplat/index.ts"]);
   assert.equal(realReport.violations.length, 0);
 
   const cliOk = spawnSync(process.execPath, [join(ROOT, "scripts", "check-xplat-isolation.ts")], {

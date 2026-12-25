@@ -10,6 +10,7 @@ import { EmuMemory, PERM_R, PERM_W, PERM_X } from "../src/arm64/emu/memory.ts";
 import { Arm64Cpu, STEP_OK } from "../src/arm64/emu/state.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import {
+  HOST_ABI_SLOTS,
   IMAGE_FILE_MACHINE_ARM64,
   PORTABLE_CAT_ARM64,
   PORTABLE_ECHO_ARM64,
@@ -20,6 +21,8 @@ import {
   WIN32_ARM64_MAX_AUDITED_THUNK_BYTES,
   WIN32_ARM64_MAX_TOTAL_AUDITED_SHIM_BYTES,
   WIN32_ARM64_SHIM_CHUNKS,
+  WIN32_ARM64_WS2_32_IAT_RVA,
+  WIN32_ARM64_WS2_32_IMPORTS,
   ensureWin32GuestExecHelper,
   extractWin32Arm64CoreUnwindEntries,
   inspectWin32Arm64PeHeaders,
@@ -70,14 +73,7 @@ const INFINITE_LOOP_CORE_ARM64: number[] = mustHex(`
 
 test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed on all negative fixtures", () => {
   const okAll = verifyWin32Arm64AbiSeam({
-    allowedHostSlots: [
-      "host_exit", "host_read", "host_write", "host_close",
-      "host_mem_alloc", "host_mem_free",
-      "host_clock_mono_ns", "host_clock_wall_ns", "host_sleep_ns",
-      "host_get_random", "host_sys_info", "host_user_name",
-      "host_open", "host_stat", "host_fstat", "host_dir_open", "host_dir_read", "host_dir_close",
-      "host_mkdir", "host_unlink", "host_rename", "host_link", "host_utimes", "host_getcwd", "host_chmod", "host_seek",
-    ],
+    allowedHostSlots: HOST_ABI_SLOTS.map((s) => s.name),
   });
   assert.equal(okAll.ok, true);
   if (okAll.ok) {
@@ -94,6 +90,20 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
     assert.ok(okAll.observedImports.includes("CreateFileW"));
     assert.ok(okAll.observedImports.includes("FindFirstFileW"));
     assert.ok(okAll.observedImports.includes("SetFilePointerEx"));
+    assert.ok(okAll.observedImports.includes("WSAStartup"));
+    assert.ok(okAll.observedImports.includes("WSAPoll"));
+    assert.ok(okAll.observedImports.includes("recv"));
+    assert.ok(okAll.observedImports.includes("send"));
+  }
+
+  // Every individual slot paired only with host_exit must pass the ABI-seam verifier
+  // (regression for PR #946 review r5056321469: host_tcp_connect alone needs ioctlsocket,
+  // and host_dir_read alone needs GetLastError).
+  for (const slot of HOST_ABI_SLOTS) {
+    const single = verifyWin32Arm64AbiSeam({
+      allowedHostSlots: slot.name === "host_exit" ? ["host_exit"] : ["host_exit", slot.name],
+    });
+    assert.equal(single.ok, true, `slot ${String(slot.index)} (${slot.name}) failed: ${single.ok ? "" : single.message}`);
   }
 
   const okExitOnly = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"] });
@@ -676,6 +686,96 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
   });
   assert.equal(r30.ok, false);
   if (!r30.ok) assert.equal(r30.code, "win32-arm64-unproved-frame-store");
+
+  // 31. Phase 12 Winsock2 security: check_out_buf(x1, x2), copy x1 -> x4, overwrite x1 with sp, then recv(x0, x1, x2, 0) -> MUST FAIL CLOSED
+  const badRecvOverwrite: Win32Arm64ShimChunk[] = [
+    checkOutStub,
+    {
+      name: "bad_recv_overwrite",
+      rva: 0x1580,
+      slotIndex: 1,
+      unwind: "frame-fp-32-ehandler",
+      hex: `
+        fd 7b be a9 ; 1580: stp x29, x30, [sp, #-0x20]!
+        fd 03 00 91 ; 1584: mov x29, sp
+        6e 00 00 94 ; 1588: bl +0x1b8 -> 0x1740 (check_out_buf)
+        00 01 00 b5 ; 158c: cbnz x0, +0x20 -> 0x15ac (.done)
+        e4 03 01 aa ; 1590: mov x4, x1
+        e1 03 00 91 ; 1594: mov x1, sp (overwrites x1 with stack pointer!)
+        03 00 80 52 ; 1598: mov w3, #0
+        d0 00 00 f0 ; 159c: adrp x16, +0x1b000 -> 0x1C000
+        10 f6 40 f9 ; 15a0: ldr x16, [x16, #0x1e8] (recv)
+        00 02 3f d6 ; 15a4: blr x16
+        1f 20 03 d5 ; 15a8: nop
+        bf 03 00 91 ; 15ac: mov sp, x29
+        fd 7b c2 a8 ; 15b0: ldp x29, x30, [sp], #0x20
+        c0 03 5f d6 ; 15b4: ret
+      `,
+    },
+  ];
+  const r31 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_read"],
+    chunks: badRecvOverwrite,
+  });
+  assert.equal(r31.ok, false);
+  if (!r31.ok) assert.equal(r31.code, "win32-arm64-call-may-clobber-frame");
+
+  // 32. Phase 12 Winsock2 security: WSAPoll(sp, 1, 0) with stack pointer x0 -> MUST FAIL CLOSED
+  const badWsaPollStack: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_wsapoll_stack",
+      rva: 0x3360,
+      slotIndex: 32,
+      unwind: "frame-fp-16-ehandler",
+      hex: `
+        fd 7b bf a9 ; 3360: stp x29, x30, [sp, #-0x10]!
+        fd 03 00 91 ; 3364: mov x29, sp
+        e0 03 00 91 ; 3368: mov x0, sp (stack pointer!)
+        21 00 80 52 ; 336c: mov w1, #1
+        02 00 80 52 ; 3370: mov w2, #0
+        d0 00 00 b0 ; 3374: adrp x16, +0x19000 -> 0x1C000
+        10 fe 40 f9 ; 3378: ldr x16, [x16, #0x1f8] (WSAPoll)
+        00 02 3f d6 ; 337c: blr x16
+        bf 03 00 91 ; 3380: mov sp, x29
+        fd 7b c1 a8 ; 3384: ldp x29, x30, [sp], #0x10
+        c0 03 5f d6 ; 3388: ret
+      `,
+    },
+  ];
+  const r32 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_poll_wait"],
+    chunks: badWsaPollStack,
+  });
+  assert.equal(r32.ok, false);
+  if (!r32.ok) assert.equal(r32.code, "win32-arm64-call-may-clobber-frame");
+
+  // 33. Phase 12 Winsock2 security: WSAStartup(0x0202, sp) with stack pointer x1 -> MUST FAIL CLOSED
+  const badWsaStartupStack: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_wsastartup_stack",
+      rva: 0x31e0,
+      slotIndex: 26,
+      unwind: "frame-fp-16-ehandler",
+      hex: `
+        fd 7b bf a9 ; 31e0: stp x29, x30, [sp, #-0x10]!
+        fd 03 00 91 ; 31e4: mov x29, sp
+        40 40 80 52 ; 31e8: mov w0, #0x0202
+        e1 03 00 91 ; 31ec: mov x1, sp (stack pointer!)
+        d0 00 00 b0 ; 31f0: adrp x16, +0x19000 -> 0x1C000
+        10 ca 40 f9 ; 31f4: ldr x16, [x16, #0x190] (WSAStartup)
+        00 02 3f d6 ; 31f8: blr x16
+        bf 03 00 91 ; 31fc: mov sp, x29
+        fd 7b c1 a8 ; 3200: ldp x29, x30, [sp], #0x10
+        c0 03 5f d6 ; 3204: ret
+      `,
+    },
+  ];
+  const r33 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_tcp_listen"],
+    chunks: badWsaStartupStack,
+  });
+  assert.equal(r33.ok, false);
+  if (!r33.ok) assert.equal(r33.code, "win32-arm64-call-may-clobber-frame");
 });
 
 test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64PeRederivation enforce PE32+ ARM64 invariants", () => {
@@ -710,7 +810,7 @@ test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64
       assert.equal(hdr.stackCommit, hdr.stackReserve);
       assert.equal(hdr.sectionCount, 6);
       assert.equal(hdr.relocEntryCount, 1);
-      assert.deepEqual(hdr.importedDlls, ["KERNEL32.dll", "bcrypt.dll"]);
+      assert.deepEqual(hdr.importedDlls, ["KERNEL32.dll", "bcrypt.dll", "WS2_32.dll"]);
       assert.ok(hdr.thunkEhandlerCount >= spec.allowedHostSlots.length);
       assert.equal(hdr.entryPointRva, 0x1000);
     }
@@ -781,6 +881,15 @@ test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64
     const bcRes = inspectWin32Arm64PeHeaders(badBcrypt);
     assert.equal(bcRes.ok, false);
     if (!bcRes.ok) assert.equal(bcRes.code, "pe-disallowed-import");
+
+    // Disallowed WS2_32.dll function import must be rejected fail-closed
+    const badWs2 = Uint8Array.from(framed.image);
+    const wsIltRva = new DataView(badWs2.buffer).getUint32(WIN32_ARM64_LAYOUT.importDirRva + 40, true);
+    const wsHintRva = new DataView(badWs2.buffer).getUint32(wsIltRva, true);
+    badWs2.set(Buffer.from("WSASocketW\0", "ascii"), wsHintRva + 2);
+    const wsRes = inspectWin32Arm64PeHeaders(badWs2);
+    assert.equal(wsRes.ok, false);
+    if (!wsRes.ok) assert.equal(wsRes.code, "pe-disallowed-import");
   }
 
   // 3b. Multi-function framed ARM64 core with internal `bl` must extract both function unwind entries and pack cleanly
@@ -862,13 +971,13 @@ test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64
   });
   assert.equal(wsRefused.ok, false);
 
-  // 5. Unimplemented Phase 12+ slot refusal (`host_tcp_listen`)
+  // 5. Unknown slot refusal (`host_nonexistent`)
   const slotRefused = packWin32Arm64PortablePe({
     coreBytes: parseArm64PilotBytes(PORTABLE_ECHO_ARM64),
-    allowedHostSlots: ["host_exit", "host_write", "host_tcp_listen"],
+    allowedHostSlots: ["host_exit", "host_write", "host_nonexistent"],
   });
   assert.equal(slotRefused.ok, false);
-  if (!slotRefused.ok) assert.equal(slotRefused.code, "win32-arm64-slot-not-implemented");
+  if (!slotRefused.ok) assert.equal(slotRefused.code, "host-slot-unknown");
 
   // 6. R2 unverified native refusal
   const unv = runWin32Arm64PortableNative({
@@ -909,6 +1018,10 @@ test("packed relocated win32-aarch64 PE32+ echo and cat execute end-to-end in Ar
     }
     const BCRYPT_STUB_IDX = 48;
     mem.writeU64(BASE + WIN32_ARM64_BCRYPT_IAT_RVA, (STUB_BASE + BCRYPT_STUB_IDX * 16) >>> 0, 0);
+    const WS2_STUB_BASE_IDX = 64;
+    for (let i = 0; i < WIN32_ARM64_WS2_32_IMPORTS.length; i++) {
+      mem.writeU64(BASE + WIN32_ARM64_WS2_32_IAT_RVA + i * 8, (STUB_BASE + (WS2_STUB_BASE_IDX + i) * 16) >>> 0, 0);
+    }
     mem.protectPages(BASE + 0x1c000, 0x4000, PERM_R);
     mem.mapPages(BASE + 0x20000, 0x4000, PERM_R | PERM_W);
     mem.mapPages(BASE + 0x24000, 0x8000, PERM_R | PERM_W);
@@ -963,12 +1076,31 @@ test("packed relocated win32-aarch64 PE32+ echo and cat execute end-to-end in Ar
     const openFinds = new Map<number, { entries: string[]; idx: number }>();
     let nextFileH = 0x1000;
     let lastErr = 0;
+    let wsaLastErr = 0;
+    let nextSockId = 0x5000;
+    type MockSock = {
+      id: number;
+      nonblock: boolean;
+      boundPort: number;
+      listening: boolean;
+      pendingAccepts: number[];
+      peerId: number;
+      rx: number[];
+      peerShutdownWr: boolean;
+    };
+    const socks = new Map<number, MockSock>();
+    const listenByPort = new Map<number, number>();
 
-    for (let step = 0; step < 250000; step++) {
+    for (let step = 0; step < 300000; step++) {
       const pc = getPc();
-      if (pc >= STUB_BASE && pc < STUB_BASE + 64 * 16) {
+      if (pc >= STUB_BASE && pc < STUB_BASE + 128 * 16) {
         const idx = (pc - STUB_BASE) / 16;
-        const apiName = idx === BCRYPT_STUB_IDX ? "BCryptGenRandom" : WIN32_ARM64_KERNEL32_IMPORTS[idx];
+        const apiName =
+          idx === BCRYPT_STUB_IDX
+            ? "BCryptGenRandom"
+            : idx >= WS2_STUB_BASE_IDX && idx < WS2_STUB_BASE_IDX + WIN32_ARM64_WS2_32_IMPORTS.length
+              ? WIN32_ARM64_WS2_32_IMPORTS[idx - WS2_STUB_BASE_IDX]
+              : WIN32_ARM64_KERNEL32_IMPORTS[idx];
         if (apiName === "ExitProcess") {
           exitCode = cpu.xLo[0]!;
           break;
@@ -1228,6 +1360,114 @@ test("packed relocated win32-aarch64 PE32+ echo and cat execute end-to-end in Ar
           for (let k = 0; k < len; k++) rnd[k] = (k * 37 + 11) & 0xff;
           mem.writeGuestBytes(buf, rnd, len);
           setReg(0, 0);
+        } else if (apiName === "WSAStartup") {
+          setReg(0, 0);
+        } else if (apiName === "WSAGetLastError") {
+          setReg(0, wsaLastErr);
+        } else if (apiName === "socket") {
+          const id = nextSockId++;
+          socks.set(id, { id, nonblock: false, boundPort: 0, listening: false, pendingAccepts: [], peerId: 0, rx: [], peerShutdownWr: false });
+          setReg(0, id);
+        } else if (apiName === "ioctlsocket") {
+          const s = socks.get(getReg(0));
+          const argp = getReg(2);
+          if (!s) { wsaLastErr = 10038; setReg(0, 0xffffffff); }
+          else { s.nonblock = mem.readU32(argp) !== 0; setReg(0, 0); }
+        } else if (apiName === "bind") {
+          const s = socks.get(getReg(0));
+          const sa = getReg(1);
+          const portBe = mem.readU16(sa + 2);
+          const port = ((portBe & 0xff) << 8) | (portBe >>> 8);
+          if (!s) { wsaLastErr = 10038; setReg(0, 0xffffffff); }
+          else if (listenByPort.has(port)) { wsaLastErr = 10048; setReg(0, 0xffffffff); }
+          else { s.boundPort = port; setReg(0, 0); }
+        } else if (apiName === "listen") {
+          const s = socks.get(getReg(0));
+          if (!s || s.boundPort === 0) { wsaLastErr = 10022; setReg(0, 0xffffffff); }
+          else { s.listening = true; listenByPort.set(s.boundPort, s.id); setReg(0, 0); }
+        } else if (apiName === "accept") {
+          const s = socks.get(getReg(0));
+          if (!s || !s.listening) { wsaLastErr = 10022; cpu.xLo[0] = 0xffffffff; cpu.xHi[0] = 0xffffffff; }
+          else if (s.pendingAccepts.length === 0) { wsaLastErr = 10035; cpu.xLo[0] = 0xffffffff; cpu.xHi[0] = 0xffffffff; }
+          else { setReg(0, s.pendingAccepts.shift()!); }
+        } else if (apiName === "connect") {
+          const cli = socks.get(getReg(0));
+          const sa = getReg(1);
+          const portBe = mem.readU16(sa + 2);
+          const port = ((portBe & 0xff) << 8) | (portBe >>> 8);
+          const lid = listenByPort.get(port);
+          const lSock = lid !== undefined ? socks.get(lid) : undefined;
+          if (!cli || !lSock) { wsaLastErr = 10061; setReg(0, 0xffffffff); }
+          else {
+            const srvId = nextSockId++;
+            socks.set(srvId, { id: srvId, nonblock: false, boundPort: 0, listening: false, pendingAccepts: [], peerId: cli.id, rx: [], peerShutdownWr: false });
+            cli.peerId = srvId;
+            lSock.pendingAccepts.push(srvId);
+            setReg(0, 0);
+          }
+        } else if (apiName === "shutdown") {
+          const s = socks.get(getReg(0));
+          const how = cpu.xLo[1]!;
+          if (!s || s.peerId === 0) { wsaLastErr = 10057; setReg(0, 0xffffffff); }
+          else {
+            const peer = socks.get(s.peerId);
+            if (peer && (how === 1 || how === 2)) peer.peerShutdownWr = true;
+            setReg(0, 0);
+          }
+        } else if (apiName === "closesocket") {
+          const id = getReg(0);
+          const s = socks.get(id);
+          if (!s) { wsaLastErr = 10038; setReg(0, 0xffffffff); }
+          else {
+            if (s.listening && listenByPort.get(s.boundPort) === id) listenByPort.delete(s.boundPort);
+            socks.delete(id);
+            setReg(0, 0);
+          }
+        } else if (apiName === "send") {
+          const s = socks.get(getReg(0));
+          const buf = getReg(1);
+          const len = cpu.xLo[2]!;
+          const peer = s ? socks.get(s.peerId) : undefined;
+          if (!s || !peer) { wsaLastErr = 10057; setReg(0, 0xffffffff); }
+          else {
+            for (let k = 0; k < len; k++) peer.rx.push(mem.readU8(buf + k));
+            setReg(0, len);
+          }
+        } else if (apiName === "recv") {
+          const s = socks.get(getReg(0));
+          const buf = getReg(1);
+          const len = cpu.xLo[2]!;
+          if (!s) { wsaLastErr = 10038; setReg(0, 0xffffffff); }
+          else if (s.rx.length > 0) {
+            const take = Math.min(len, s.rx.length);
+            const bytes = new Uint8Array(s.rx.splice(0, take));
+            mem.writeGuestBytes(buf, bytes, take);
+            setReg(0, take);
+          } else if (s.peerShutdownWr) {
+            setReg(0, 0);
+          } else {
+            wsaLastErr = 10035;
+            setReg(0, 0xffffffff);
+          }
+        } else if (apiName === "WSAPoll") {
+          const arr = getReg(0);
+          const nfds = cpu.xLo[1]!;
+          let ready = 0;
+          for (let k = 0; k < nfds; k++) {
+            const entAddr = arr + k * 16;
+            const sid = mem.readU32(entAddr) + mem.readU32(entAddr + 4) * 0x100000000;
+            const ev = mem.readU16(entAddr + 8);
+            const s = socks.get(sid);
+            let rev = 0;
+            if (s) {
+              if ((ev & 0x0100) !== 0 && ((s.listening && s.pendingAccepts.length > 0) || s.rx.length > 0)) rev |= 0x0100;
+              if ((ev & 0x0010) !== 0 && !s.listening) rev |= 0x0010;
+              if (s.peerShutdownWr && s.rx.length === 0) rev |= 0x0002;
+            }
+            mem.writeU16(entAddr + 10, rev);
+            if (rev !== 0) ready++;
+          }
+          setReg(0, ready);
         } else {
           setReg(0, 0);
         }
@@ -1306,6 +1546,43 @@ test("packed relocated win32-aarch64 PE32+ echo and cat execute end-to-end in Ar
     assert.equal(rFs.stdout, "FS_OK");
   }
 
+  // Full Phase 12 Net & poll 26..32 conformance program emulated end-to-end on relocated PE32+
+  const netProg = buildArm64Net26To32Program(39443);
+  const net26To32Pack = packWin32Arm64PortablePe({
+    coreBytes: netProg.coreBytes,
+    rodataBytes: netProg.rodataBytes,
+    allowedHostSlots: NET_26_TO_32_SLOTS,
+  });
+  assert.equal(net26To32Pack.ok, true);
+  if (net26To32Pack.ok) {
+    const rNet = runPeInArm64Emu(net26To32Pack.image, "net.exe", new Uint8Array(0));
+    assert.equal(rNet.exitCode, 0);
+    assert.equal(rNet.ctxProtected, true);
+    assert.equal(rNet.stdout, "NET_OK\n");
+  }
+
+  // PR #946 security regression:
+  // (a) Simultaneous poll set (0x2B000+) and directory iteration (0x2A000..0x2AFFF) do not corrupt each other.
+  // (b) Closing exhausted directories (kind=4) 10 consecutive times (> 4 dir slots) via host_close frees dir slots
+  //     instead of colliding with socket handles (now kind=6), and host_read on an exhausted dir returns -EBADF.
+  const dpProg = buildArm64DirPollDisjointProgram(39445);
+  const dpPack = packWin32Arm64PortablePe({
+    coreBytes: dpProg.coreBytes,
+    rodataBytes: dpProg.rodataBytes,
+    allowedHostSlots: [
+      "host_exit", "host_read", "host_write", "host_close",
+      "host_open", "host_mkdir", "host_dir_open", "host_dir_read",
+      "host_tcp_listen", "host_tcp_connect", "host_poll_create", "host_poll_ctl", "host_poll_wait",
+    ],
+  });
+  assert.equal(dpPack.ok, true);
+  if (dpPack.ok) {
+    const rDp = runPeInArm64Emu(dpPack.image, "dirpoll.exe", new Uint8Array(0));
+    assert.equal(rDp.exitCode, 0);
+    assert.equal(rDp.ctxProtected, true);
+    assert.equal(rDp.stdout, "DP_OK\n");
+  }
+
   // Enabling `host_dir_close` (17) without `host_close` (3) must emit `slot_3_close` body
   // while leaving slot 3's trampoline trap-stamped (`brk #0xF000`) and run `host_dir_close` cleanly.
   const dirOnlyInsns = [
@@ -1336,6 +1613,158 @@ const FS_12_TO_25_SLOTS: readonly string[] = [
   "host_open", "host_stat", "host_fstat", "host_dir_open", "host_dir_read", "host_dir_close",
   "host_mkdir", "host_unlink", "host_rename", "host_link", "host_utimes", "host_getcwd", "host_chmod", "host_seek",
 ];
+
+const NET_26_TO_32_SLOTS: readonly string[] = [
+  "host_exit", "host_read", "host_write", "host_close",
+  "host_tcp_listen", "host_tcp_accept", "host_tcp_connect", "host_tcp_shutdown",
+  "host_poll_create", "host_poll_ctl", "host_poll_wait",
+];
+
+function buildArm64Net26To32Program(port: number): { coreBytes: number[]; rodataBytes: Uint8Array } {
+  const words: number[] = [];
+  const emit = (...ws: number[]): void => {
+    for (const w of ws) words.push(w >>> 0);
+  };
+  const callSlot = (slot: number): void => {
+    const pc = words.length * 4;
+    const rel = (slotOffset(slot) - pc) >> 2;
+    emit((0x94000000 | (rel & 0x03ffffff)) >>> 0);
+  };
+  const fail = (step: number): void => {
+    emit((0xd2800000 | ((step & 0xffff) << 5)) >>> 0);
+    callSlot(0);
+  };
+  const checkEq = (imm: number, step: number): void => {
+    emit((0xf100001f | ((imm & 0xfff) << 10)) >>> 0, 0x54000060);
+    fail(step);
+  };
+  const checkNeg = (immPos: number, step: number): void => {
+    emit((0xb100001f | ((immPos & 0xfff) << 10)) >>> 0, 0x54000060);
+    fail(step);
+  };
+  const checkGt0 = (step: number): void => {
+    emit(0xf100001f, 0x5400006c);
+    fail(step);
+  };
+  emit(0xa9bb7bfd, 0x910003fd, 0xa90153f3, 0xa9025bf5, 0xa90363f7, 0xf90023f9);
+  emit(0xf9401415, 0x900000b3); // x21 = scratch_ptr, x19 = rodata (0x18000)
+  emit(0x52800fe9, 0x72a02009, 0xb90002a9); // 127.0.0.1
+  emit(0xaa1503e0, (0xd2800001 | ((port & 0xffff) << 5)) >>> 0, 0xd2800202); callSlot(26); checkGt0(1); emit(0xaa0003f6);
+  emit(0xaa1503e0, (0xd2800001 | ((port & 0xffff) << 5)) >>> 0, 0xd2800202); callSlot(26); checkNeg(98, 2);
+  emit(0xaa1603e0); callSlot(27); checkNeg(11, 3);
+  callSlot(30); checkGt0(4); emit(0xaa0003f7);
+  emit(0xaa1703e0, 0xd2800021, 0xaa1603e2, 0xd2800023, 0xd2800c84); callSlot(31); checkEq(0, 5);
+  emit(0xaa1703e0, 0x910102a1, 0xd2800102, 0xd28000a3); callSlot(32); checkEq(0, 6);
+  emit(0xaa1503e0, (0xd2800001 | ((port & 0xffff) << 5)) >>> 0); callSlot(28); checkGt0(7); emit(0xaa0003f8);
+  emit(0xaa1703e0, 0x910102a1, 0xd2800102, 0xd2807d03); callSlot(32); checkGt0(8);
+  emit(0xb94042a0); checkEq(100, 81); emit(0xb94046a0, 0x92400000); checkEq(1, 82);
+  emit(0xaa1603e0); callSlot(27); checkGt0(9); emit(0xaa0003f9);
+  emit(0xaa1703e0, 0xd2800021, 0xaa1903e2, 0xd2800023, 0xd2801904); callSlot(31); checkEq(0, 10);
+  emit(0xaa1803e0, 0xaa1303e1, 0xd2800082); callSlot(2); checkEq(4, 11);
+  emit(0xaa1703e0, 0x910102a1, 0xd2800102, 0xd2807d03); callSlot(32); checkGt0(12);
+  emit(0xb94042a0); checkEq(200, 121); emit(0xb94046a0, 0x92400000); checkEq(1, 122);
+  emit(0xaa1903e0, 0x910402a1, 0xd2800202); callSlot(1); checkEq(4, 13);
+  emit(0xb94102a0, 0xb9400269, 0xeb09001f, 0x54000060); fail(131);
+  emit(0xaa1703e0, 0xd2800061, 0xaa1903e2, 0xd2800083, 0xd2801924); callSlot(31); checkEq(0, 14);
+  emit(0xaa1703e0, 0x910102a1, 0xd2800102, 0xd2807d03); callSlot(32); checkGt0(15);
+  emit(0xb94042a0); checkEq(201, 151); emit(0xb94046a0, 0x927e0000); checkEq(4, 152);
+  emit(0xaa1903e0, 0x91001261, 0xd2800082); callSlot(2); checkEq(4, 16);
+  emit(0xaa1903e0, 0xd2800021); callSlot(29); checkEq(0, 17);
+  emit(0xaa1803e0, 0x910402a1, 0xd2800202); callSlot(1); checkEq(4, 18);
+  emit(0xb94102a0, 0xb9400669, 0xeb09001f, 0x54000060); fail(181);
+  emit(0xaa1803e0, 0x910402a1, 0xd2800202); callSlot(1); checkEq(0, 19);
+  emit(0xaa1703e0, 0xd2800041, 0xaa1903e2, 0xd2800003, 0xd2800004); callSlot(31); checkEq(0, 20);
+  emit(0xaa1703e0, 0xd2800041, 0xaa1603e2, 0xd2800003, 0xd2800004); callSlot(31); checkEq(0, 21);
+  emit(0xaa1903e0); callSlot(3); checkEq(0, 22);
+  emit(0xaa1803e0); callSlot(3); checkEq(0, 221);
+  emit(0xaa1603e0); callSlot(3); checkEq(0, 222);
+  emit(0xaa1703e0); callSlot(3); checkEq(0, 223);
+  emit(0xaa1503e0, (0xd2800001 | ((port & 0xffff) << 5)) >>> 0); callSlot(28); checkNeg(111, 23);
+  emit(0xd284e1e0); callSlot(27); checkNeg(9, 24);
+  emit(0xd284e1e0, 0xd2800021); callSlot(29); checkNeg(9, 241);
+  emit(0xd2800020, 0x91002261, 0xd28000e2); callSlot(2);
+  emit(0xd2800000); callSlot(0);
+  emit(0xf94023f9, 0xa94363f7, 0xa9425bf5, 0xa94153f3, 0xa8c57bfd, 0xd65f03c0);
+  const coreBytes: number[] = [];
+  for (const w of words) coreBytes.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+  return { coreBytes, rodataBytes: Buffer.from("PINGPONGNET_OK\n", "utf8") };
+}
+
+function buildArm64DirPollDisjointProgram(port: number): { coreBytes: number[]; rodataBytes: Uint8Array } {
+  const words: number[] = [];
+  const emit = (...ws: number[]): void => {
+    for (const w of ws) words.push(w >>> 0);
+  };
+  const callSlot = (slot: number): void => {
+    const pc = words.length * 4;
+    const rel = (slotOffset(slot) - pc) >> 2;
+    emit((0x94000000 | (rel & 0x03ffffff)) >>> 0);
+  };
+  const fail = (step: number): void => {
+    emit((0xd2800000 | ((step & 0xffff) << 5)) >>> 0);
+    callSlot(0);
+  };
+  const checkEq = (imm: number, step: number): void => {
+    emit((0xf100001f | ((imm & 0xfff) << 10)) >>> 0, 0x54000060);
+    fail(step);
+  };
+  const checkNeg = (immPos: number, step: number): void => {
+    emit((0xb100001f | ((immPos & 0xfff) << 10)) >>> 0, 0x54000060);
+    fail(step);
+  };
+  const checkGt0 = (step: number): void => {
+    emit(0xf100001f, 0x5400006c);
+    fail(step);
+  };
+  // rodata at 0x18000: "d2/a" (0..3, prefix "d2" is 0..1), "DP_OK\n" (4..9)
+  emit(0xa9bb7bfd, 0x910003fd, 0xa90153f3, 0xa9025bf5, 0xa90363f7, 0xf90023f9);
+  emit(0xf9401415, 0x900000b3); // x21 = scratch, x19 = rodata (0x18000)
+  emit(0x52800fe9, 0x72a02009, 0xb90002a9); // 127.0.0.1
+  // 1. mkdir("d2", 0755) + open("d2/a", CREAT|WRONLY=0x12, 0644) + close
+  emit(0xaa1303e0, 0xd2800041, 0xd2803da2); callSlot(18);
+  emit(0xaa1303e0, 0xd2800081, 0xd2800242, 0xd2803483); callSlot(12); checkGt0(9); callSlot(3); checkEq(0, 91);
+  // 2. listen + poll_create + poll_ctl(ADD listen_h, IN, tag=333)
+  emit(0xaa1503e0, (0xd2800001 | ((port & 0xffff) << 5)) >>> 0, 0xd2800102); callSlot(26); checkGt0(1); emit(0xaa0003f6);
+  callSlot(30); checkGt0(2); emit(0xaa0003f7);
+  emit(0xaa1703e0, 0xd2800021, 0xaa1603e2, 0xd2800023, 0xd28029a4); callSlot(31); checkEq(0, 3);
+  // 3. Connect client so listen_h becomes readable in poll set
+  emit(0xaa1503e0, (0xd2800001 | ((port & 0xffff) << 5)) >>> 0); callSlot(28); checkGt0(4); emit(0xaa0003f8);
+  // 4. Loop 10 times: dir_open("d2") -> drain dir_read until 0 (EOF, kind=4) -> verify host_read(dir_h)==-9 -> host_close(dir_h)==0
+  emit(0xd2800019); // x25 = 0 (loop counter)
+  const loopStart = words.length * 4;
+  emit(0xaa1303e0, 0xd2800041); callSlot(15); checkGt0(10); emit(0xaa0003f4); // x20 = dir_h
+  const drainStart = words.length * 4;
+  emit(0xaa1403e0, 0x910402a1, 0xd2800802); callSlot(16); // dir_read(dir_h, scratch+0x100, 64)
+  emit(0xf100001f); // cmp x0, #0
+  const backDrain = (drainStart - words.length * 4) >> 2;
+  emit((0x5400000c | ((backDrain & 0x7ffff) << 5)) >>> 0); // b.gt drainStart
+  checkEq(0, 11);
+  // Repeated host_dir_read on exhausted dir_h (kind=4) MUST return 0 (EOF), never -EBADF.
+  emit(0xaa1403e0, 0x910402a1, 0xd2800802); callSlot(16); checkEq(0, 14);
+  // Exhausted dir_h (kind=4) MUST return -EBADF (-9) from host_read (not treated as socket!)
+  emit(0xaa1403e0, 0x910402a1, 0xd2800102); callSlot(1); checkNeg(9, 12);
+  // host_close(dir_h) MUST free dir slot and return 0
+  emit(0xaa1403e0); callSlot(3); checkEq(0, 13);
+  emit(0x91000739, 0xf1002b3f); // add x25, x25, #1; cmp x25, #10
+  const backLoop = (loopStart - words.length * 4) >> 2;
+  emit((0x5400000b | ((backLoop & 0x7ffff) << 5)) >>> 0); // b.lt loopStart
+  // Passing poll_h (kind=5) or listen_h (kind=6) to host_dir_read MUST return -EBADF (-9) without corrupting handle kind!
+  emit(0xaa1703e0, 0x910402a1, 0xd2800802); callSlot(16); checkNeg(9, 15);
+  emit(0xaa1603e0, 0x910402a1, 0xd2800802); callSlot(16); checkNeg(9, 16);
+  // 5. Poll set (0x2B000+) MUST still be intact and report listen_h readable with tag=333!
+  emit(0xaa1703e0, 0x910102a1, 0xd2800102, 0xd2807d03); callSlot(32); checkGt0(20);
+  emit(0xb94042a0); checkEq(333, 21);
+  // 6. Close handles + print "DP_OK\n"
+  emit(0xaa1803e0); callSlot(3); checkEq(0, 22);
+  emit(0xaa1603e0); callSlot(3); checkEq(0, 23);
+  emit(0xaa1703e0); callSlot(3); checkEq(0, 24);
+  emit(0xd2800020, 0x91001261, 0xd28000c2); callSlot(2);
+  emit(0xd2800000); callSlot(0);
+  emit(0xf94023f9, 0xa94363f7, 0xa9425bf5, 0xa94153f3, 0xa8c57bfd, 0xd65f03c0);
+  const coreBytes: number[] = [];
+  for (const w of words) coreBytes.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+  return { coreBytes, rodataBytes: Buffer.from("d2/aDP_OK\n", "utf8") };
+}
 
 function buildArm64Fs12To25Program(baseDir: string): { coreBytes: number[]; rodataBytes: Uint8Array } {
   const insns: number[] = [];
@@ -1550,6 +1979,19 @@ test(
     assert.equal(core0To11Run.outcome, "exited");
     assert.equal(core0To11Run.exit, 0);
     assert.equal(core0To11Run.stdout, "win32 aarch64:user\n");
+
+    // 3d. Phase 12 full Net & poll 26..32 loopback native conformance on win32-aarch64
+    const netProgNative = buildArm64Net26To32Program(39443);
+    const net26To32Run = runWin32Arm64PortableNative({
+      coreBytes: netProgNative.coreBytes,
+      rodataBytes: netProgNative.rodataBytes,
+      allowedHostSlots: NET_26_TO_32_SLOTS,
+      helperPath: helper,
+    });
+    assert.equal(net26To32Run.ok, true, net26To32Run.error);
+    assert.equal(net26To32Run.outcome, "exited");
+    assert.equal(net26To32Run.exit, 0);
+    assert.equal(net26To32Run.stdout, "NET_OK\n");
 
     // 3c. Phase 11 full FS 12..25 native conformance on win32-aarch64
     const fsNativeDir = mkdtempSync(join(tmpdir(), "zl-winarm64-fs-"));
