@@ -274,4 +274,21 @@ test("clobbers distinguishes go-internal and go-abi0 register partitions on x86-
   };
   assert.deepEqual(aAbi0.clobbers_caller_saved, ["x19", "x28"]);
   assert.deepEqual(aAbi0.callee_saved_clobbered, []);
+
+  // AVX2 / AVX-512 YMM/ZMM/extended XMM/opmask writes must appear in clobbers_caller_saved
+  // vpxor ymm0, ymm0, ymm0 (c5 fd ef c0); vzeroupper (c5 f8 77); ret (c3)
+  const avxRes = runCli([
+    "--experimental=clobbers", "clobbers", "--target", "linux-x86_64", "--hex", "c5 fd ef c0 c5 f8 77 c3",
+  ]);
+  assert.equal(avxRes.status, 0, avxRes.stdout + avxRes.stderr);
+  const avxRep = JSON.parse(avxRes.stdout) as {
+    complete: boolean;
+    writes: string[];
+    clobbers_caller_saved: string[];
+    simd_upper_clobbers: string[];
+  };
+  assert.equal(avxRep.complete, true);
+  assert.ok(avxRep.writes.includes("ymm0") || avxRep.writes.includes("xmm0"));
+  assert.deepEqual(avxRep.clobbers_caller_saved, avxRep.writes);
+  assert.deepEqual(avxRep.simd_upper_clobbers, []);
 });

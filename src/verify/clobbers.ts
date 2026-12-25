@@ -45,6 +45,17 @@ const ALL_X64_REGS: readonly string[] = [
   "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
   "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
   "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
+  "xmm16", "xmm17", "xmm18", "xmm19", "xmm20", "xmm21", "xmm22", "xmm23",
+  "xmm24", "xmm25", "xmm26", "xmm27", "xmm28", "xmm29", "xmm30", "xmm31",
+  "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7",
+  "ymm8", "ymm9", "ymm10", "ymm11", "ymm12", "ymm13", "ymm14", "ymm15",
+  "ymm16", "ymm17", "ymm18", "ymm19", "ymm20", "ymm21", "ymm22", "ymm23",
+  "ymm24", "ymm25", "ymm26", "ymm27", "ymm28", "ymm29", "ymm30", "ymm31",
+  "zmm0", "zmm1", "zmm2", "zmm3", "zmm4", "zmm5", "zmm6", "zmm7",
+  "zmm8", "zmm9", "zmm10", "zmm11", "zmm12", "zmm13", "zmm14", "zmm15",
+  "zmm16", "zmm17", "zmm18", "zmm19", "zmm20", "zmm21", "zmm22", "zmm23",
+  "zmm24", "zmm25", "zmm26", "zmm27", "zmm28", "zmm29", "zmm30", "zmm31",
+  "k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7",
 ];
 
 const ALL_ARM64_REGS: readonly string[] = [
@@ -71,7 +82,7 @@ const X64_SYSV_CALLEE_SAVED: ReadonlySet<string> = new Set([
 ]);
 const X64_SYSV_CALLER_SAVED: ReadonlySet<string> = complementRegs(ALL_X64_REGS, X64_SYSV_CALLEE_SAVED);
 
-const X64_GO_INTERNAL_CALLEE_SAVED: ReadonlySet<string> = new Set(["rbp", "r14", "xmm15"]);
+const X64_GO_INTERNAL_CALLEE_SAVED: ReadonlySet<string> = new Set(["rbp", "r14", "xmm15", "ymm15", "zmm15"]);
 const X64_GO_INTERNAL_CALLER_SAVED: ReadonlySet<string> = complementRegs(ALL_X64_REGS, X64_GO_INTERNAL_CALLEE_SAVED);
 
 const X64_GO_ABI0_CALLEE_SAVED: ReadonlySet<string> = new Set(["rbp"]);
@@ -179,8 +190,27 @@ function isFullWidthWrite(arch: ArchDescriptor, insn: DecodedInsn, norm: string)
     if (norm.startsWith("v")) return insn.opWidth >= 64;
     return false;
   }
+  if (norm.startsWith("zmm")) return true;
+  if (norm.startsWith("ymm")) return true;
   if (norm.startsWith("xmm")) return insn.opWidth >= 128;
+  if (norm.length === 2 && norm.startsWith("k")) return true;
   return insn.opWidth === 32 || insn.opWidth === 64;
+}
+
+function addUniqueStr(arr: string[], val: string): void {
+  if (arr.indexOf(val) < 0) arr.push(val);
+}
+
+function addUniqueNum(arr: number[], val: number): void {
+  if (arr.indexOf(val) < 0) arr.push(val);
+}
+
+function strSetsDiffer(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return true;
+  for (let i = 0; i < a.length; i++) {
+    if (b.indexOf(a[i] as string) < 0) return true;
+  }
+  return false;
 }
 
 /**
@@ -221,9 +251,9 @@ export function analyzeClobbers(
     preds.push([]);
   }
 
-  const callsOutSet = new Set<number>();
-  const allWrites = new Set<string>();
-  const simdUpperClobbers = new Set<string>();
+  const callsOutList: number[] = [];
+  const allWritesList: string[] = [];
+  const simdUpperList: string[] = [];
   let flagsModified = false;
   let hasRead = false;
   let hasWrite = false;
@@ -239,7 +269,7 @@ export function analyzeClobbers(
   for (let i = 0; i < limit; i++) {
     const insn = insns[i]!;
     const ws = collectInsnWrites(arch, insn);
-    for (let j = 0; j < ws.length; j++) allWrites.add(ws[j]!);
+    for (let j = 0; j < ws.length; j++) addUniqueStr(allWritesList, ws[j]!);
 
     if (insn.flagEffect !== "none") flagsModified = true;
     if (insn.opClass === "atomic") hasAtomic = true;
@@ -259,7 +289,7 @@ export function analyzeClobbers(
         for (let j = 0; j < ws.length; j++) {
           const w = ws[j]!;
           if (ARM64_CALLEE_SAVED_SIMD.has(w)) {
-            simdUpperClobbers.add(`${w}[127:64]`);
+            addUniqueStr(simdUpperList, `${w}[127:64]`);
           }
         }
       }
@@ -297,7 +327,7 @@ export function analyzeClobbers(
     }
     if (insn.branchKind === "call") {
       const target = insn.branchTarget;
-      if (target !== null) callsOutSet.add(target);
+      if (target !== null) addUniqueNum(callsOutList, target);
       addReason(`unmodeled-call-at-0x${insn.offset.toString(16)}`);
       if (fallthrough >= 0) {
         succs[i]!.push(fallthrough);
@@ -311,7 +341,7 @@ export function analyzeClobbers(
         succs[i]!.push(tIdx);
         preds[tIdx]!.push(i);
       } else {
-        if (insn.branchTarget !== null) callsOutSet.add(insn.branchTarget);
+        if (insn.branchTarget !== null) addUniqueNum(callsOutList, insn.branchTarget);
         addReason(`external-tail-branch-at-0x${insn.offset.toString(16)}`);
       }
       continue;
@@ -342,17 +372,15 @@ export function analyzeClobbers(
     addReason("no-return-instruction");
   }
   if (wroteYmmOrZmm && !sawVzeroUpperAfterWide) {
-    simdUpperClobbers.add("ymm/zmm[upper]");
+    addUniqueStr(simdUpperList, "ymm/zmm[upper]");
   }
 
   // Backward liveness for exact live_in at entry (index 0).
-  const liveIn: Set<string>[] = [];
-  const liveOut: Set<string>[] = [];
+  const liveIn: string[][] = [];
   const insnReads: string[][] = [];
   const insnKills: string[][] = [];
   for (let i = 0; i < limit; i++) {
-    liveIn.push(new Set<string>());
-    liveOut.push(new Set<string>());
+    liveIn.push([]);
     const insn = insns[i]!;
     insnReads.push(collectInsnReads(arch, insn));
     const kills: string[] = [];
@@ -380,22 +408,28 @@ export function analyzeClobbers(
     }
     const idx = queue[qHead++]!;
     inQueue[idx] = 0;
-    const outSet = liveOut[idx]!;
-    outSet.clear();
+    const outList: string[] = [];
     const sc = succs[idx]!;
     for (let s = 0; s < sc.length; s++) {
-      for (const r of liveIn[sc[s]!]!) outSet.add(r);
+      const sIn = liveIn[sc[s]!]!;
+      for (let m = 0; m < sIn.length; m++) {
+        addUniqueStr(outList, sIn[m] as string);
+      }
     }
-    const nextIn = new Set<string>(outSet);
     const kills = insnKills[idx]!;
-    for (let k = 0; k < kills.length; k++) nextIn.delete(kills[k]!);
+    const nextIn: string[] = [];
+    for (let m = 0; m < outList.length; m++) {
+      const reg = outList[m] as string;
+      if (kills.indexOf(reg) < 0) nextIn.push(reg);
+    }
     const reads = insnReads[idx]!;
-    for (let r = 0; r < reads.length; r++) nextIn.add(reads[r]!);
+    for (let r = 0; r < reads.length; r++) {
+      addUniqueStr(nextIn, reads[r] as string);
+    }
 
     const curIn = liveIn[idx]!;
-    if (nextIn.size !== curIn.size || Array.from(nextIn).some((v) => !curIn.has(v))) {
-      curIn.clear();
-      for (const v of nextIn) curIn.add(v);
+    if (strSetsDiffer(nextIn, curIn)) {
+      liveIn[idx] = nextIn;
       const pr = preds[idx]!;
       for (let p = 0; p < pr.length; p++) {
         const pi = pr[p]!;
@@ -589,14 +623,17 @@ export function analyzeClobbers(
 
   const complete = incompleteReasons.length === 0;
   const writesSorted: string[] = [];
-  for (const r of allWrites) {
+  for (let i = 0; i < allWritesList.length; i++) {
+    const r = allWritesList[i] as string;
     if (!isSpName(arch, r)) writesSorted.push(r);
   }
   writesSorted.sort();
 
   const liveInSorted: string[] = [];
   if (liveIn.length > 0) {
-    for (const r of liveIn[0]!) {
+    const entryIn = liveIn[0]!;
+    for (let i = 0; i < entryIn.length; i++) {
+      const r = entryIn[i] as string;
       if (!isSpName(arch, r)) liveInSorted.push(r);
     }
   }
@@ -606,8 +643,11 @@ export function analyzeClobbers(
   const calleeTouched: string[] = [];
   for (let i = 0; i < writesSorted.length; i++) {
     const r = writesSorted[i] as string;
-    if (callerSaved.has(r)) clobbersCaller.push(r);
-    if (calleeSaved.has(r)) calleeTouched.push(r);
+    if (calleeSaved.has(r)) {
+      calleeTouched.push(r);
+    } else if (callerSaved.has(r) || !isSpName(arch, r)) {
+      clobbersCaller.push(r);
+    }
   }
 
   let calleeRestoredOut: readonly string[] | "unknown";
@@ -630,13 +670,8 @@ export function analyzeClobbers(
     calleeClobberedOut = clobbered;
   }
 
-  const simdUpperSorted: string[] = [];
-  for (const s of simdUpperClobbers) simdUpperSorted.push(s);
-  simdUpperSorted.sort();
-
-  const callsOutSorted: number[] = [];
-  for (const c of callsOutSet) callsOutSorted.push(c);
-  callsOutSorted.sort((a, b) => a - b);
+  const simdUpperSorted = simdUpperList.slice().sort();
+  const callsOutSorted = callsOutList.slice().sort((a, b) => a - b);
 
   const memoryEffects: MemoryEffectKind = hasAtomic
     ? "atomic"
