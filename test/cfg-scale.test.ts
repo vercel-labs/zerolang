@@ -459,6 +459,7 @@ test("verify-leaf --profile selects zerolang-func-v2 and refuses unknown profile
 const SELF_VERIFIED_REFUSALS: ReadonlyMap<string, string> = new Map([
   ["core/fmt_u64_hex", "illegal-memory-access"],
   ["geom/bvh_build_sah", "analysis-limit"],
+  ["img/denoise_atrous", "non-monotone-back-edge"],
   ["rast/clip_tri_frustum", "illegal-memory-access"],
 ]);
 

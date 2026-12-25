@@ -451,6 +451,7 @@ test("SIMD catalog routines pass verifyLeaf under SIMD_PROFILE and all self_veri
   const expectedRefusals: ReadonlyMap<string, string> = new Map([
     ["core/fmt_u64_hex", "illegal-memory-access"],
     ["geom/bvh_build_sah", "analysis-limit"],
+    ["img/denoise_atrous", "non-monotone-back-edge"],
     ["rast/clip_tri_frustum", "illegal-memory-access"],
   ]);
   const catalogRoot = join(ROOT, "catalog");

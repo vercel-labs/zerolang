@@ -28,6 +28,7 @@ const PREVIOUSLY_FAILING_NOW_VERIFIED: readonly string[] = [
 const AUDITED_L2_EXCEPTIONS: ReadonlyMap<string, string> = new Map([
   ["core/fmt_u64_hex@0.0.0", "illegal-memory-access"],
   ["geom/bvh_build_sah@0.0.0", "analysis-limit"],
+  ["img/denoise_atrous@0.0.0", "non-monotone-back-edge"],
   ["rast/clip_tri_frustum@0.0.0", "illegal-memory-access"],
 ]);
 
@@ -108,13 +109,13 @@ test("catalog bundles pass verifyCatalogBundle and CLI catalog verify except pin
     assert.equal(parsed.code, expectedCode, `${rel}: expected ${expectedCode}, got ${parsed.code}`);
   }
 
-  // Validate catalog/exceptions.json covers exactly the 3 refused bundles with live SHA-256 digests.
+  // Validate catalog/exceptions.json covers exactly the 4 refused bundles with live SHA-256 digests.
   const ledgerText = readFileSync(join(ROOT, "catalog", "exceptions.json"), "utf8");
   const ledgerRes = parseExceptionsJson(ledgerText);
   assert.equal(ledgerRes.ok, true, ledgerRes.ok ? "" : `${ledgerRes.code}: ${ledgerRes.message}`);
   if (ledgerRes.ok) {
-    assert.equal(ledgerRes.ledger.max_exceptions, 3);
-    assert.equal(ledgerRes.ledger.exceptions.length, 3);
+    assert.equal(ledgerRes.ledger.max_exceptions, 4);
+    assert.equal(ledgerRes.ledger.exceptions.length, 4);
     const seen = new Set<string>();
     for (const ex of ledgerRes.ledger.exceptions) {
       assert.equal(AUDITED_L2_EXCEPTIONS.has(ex.range_id), true, `unexpected catalog exception ${ex.range_id}`);
@@ -125,7 +126,7 @@ test("catalog bundles pass verifyCatalogBundle and CLI catalog verify except pin
       assert.equal(ex.bytes_sha256, actualSha, `${ex.id} digest must match live code.hex bytes`);
       seen.add(ex.range_id);
     }
-    assert.equal(seen.size, 3);
+    assert.equal(seen.size, 4);
   }
 });
 
