@@ -43,6 +43,8 @@ import {
   type HintInvariant,
   type ProofHints,
 } from "./hints.ts";
+import type { ProofPathArm } from "./attestation.ts";
+import type { EntryWitnessArmQuery, EntryWitnessPathRecord, EntryWitnessPlan } from "./path-coverage.ts";
 import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
 export type SmtVcKind = "non_vacuity" | "proof";
@@ -77,6 +79,7 @@ export type VcEmitResult =
       atomicsCount?: number;
       sharedMemory?: boolean;
       concurrencyModel?: "single-thread-atomics" | "interference-havoc";
+      pathCoveragePlan?: EntryWitnessPlan | null;
     }
   | {
       ok: false;
@@ -243,6 +246,20 @@ function bvZeroN(bits: number): string {
   return "#b" + "0".repeat(bits);
 }
 
+type RecordedArmPrefix = {
+  image_offset: number;
+  arm: number;
+  declCount: number;
+  defCount: number;
+  pathSnapshot: string[];
+};
+
+type ExactPrefixSnapshot = {
+  declCount: number;
+  defCount: number;
+  pathLen: number;
+};
+
 type SymState = {
   regs: Map<string, string>;
   /** Lazy vector register file (`null` on pure scalar routines for zero scalar receipt churn). */
@@ -262,6 +279,12 @@ type SymState = {
   defs: string[];
   memAccesses: RecordedMemAccess[];
   safetyObligations: string[];
+  exactInsns: number[];
+  exactArms: ProofPathArm[];
+  exactArmPrefixes: RecordedArmPrefix[];
+  approxArms: ProofPathArm[];
+  overApproximated: boolean;
+  exactSnapshot: ExactPrefixSnapshot | null;
   nextSym: { n: number };
   termBudget: { remaining: number };
 };
@@ -361,6 +384,12 @@ function cloneState(st: SymState): SymState {
     defs: st.defs.slice(),
     memAccesses: st.memAccesses.slice(),
     safetyObligations: st.safetyObligations.slice(),
+    exactInsns: st.exactInsns.slice(),
+    exactArms: st.exactArms.slice(),
+    exactArmPrefixes: st.exactArmPrefixes.slice(),
+    approxArms: st.approxArms.slice(),
+    overApproximated: st.overApproximated,
+    exactSnapshot: st.exactSnapshot,
     nextSym: st.nextSym,
     termBudget: st.termBudget,
   };
@@ -414,7 +443,31 @@ function freshState(
   decls.push("(declare-const " + sf + " Bool)");
   decls.push("(declare-const " + of + " Bool)");
   return {
-    st: { regs, vecs, vecBits, kregs, mem, cf, zf, sf, of, loc: { kind: "at", offset: pc }, path: [], decls: [], defs: [], memAccesses: [], safetyObligations: [], nextSym, termBudget },
+    st: {
+      regs,
+      vecs,
+      vecBits,
+      kregs,
+      mem,
+      cf,
+      zf,
+      sf,
+      of,
+      loc: { kind: "at", offset: pc },
+      path: [],
+      decls: [],
+      defs: [],
+      memAccesses: [],
+      safetyObligations: [],
+      exactInsns: [],
+      exactArms: [],
+      exactArmPrefixes: [],
+      approxArms: [],
+      overApproximated: false,
+      exactSnapshot: null,
+      nextSym,
+      termBudget,
+    },
     decls,
   };
 }
@@ -2015,6 +2068,14 @@ function applyCalleeSummary(
   siteOffset: number,
   preCallSink: PreCallObligation[] | null,
 ): { ok: true } | { ok: false; code: string; message: string } {
+  if (!st.overApproximated) {
+    st.exactSnapshot = {
+      declCount: st.decls.length,
+      defCount: st.defs.length,
+      pathLen: st.path.length,
+    };
+    st.overApproximated = true;
+  }
   const curRsp = st.regs.get("rsp") as string;
   const callerPrivBytes = baseCtx.spec.stackBytes + baseCtx.spec.redZoneBytes;
   const callerPrivLo = callerPrivBytes > 0 ? "(bvsub s0_rsp " + bv64Int(callerPrivBytes) + ")" : null;
@@ -2519,8 +2580,21 @@ function stepIrInsn(
         if (c === null) {
           return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled jcc condition '${stmt.cc}'` };
         }
+        const takenArm = stmt.target === stmt.fallthrough ? 0 : 1;
         const t = cloneState(s);
         t.path.push(c);
+        if (!t.overApproximated) {
+          t.exactArms.push({ image_offset: lifted.offset, arm: takenArm });
+          t.exactArmPrefixes.push({
+            image_offset: lifted.offset,
+            arm: takenArm,
+            declCount: t.decls.length,
+            defCount: t.defs.length,
+            pathSnapshot: t.path.slice(),
+          });
+        } else {
+          t.approxArms.push({ image_offset: lifted.offset, arm: takenArm });
+        }
         if (targetIsTail && tailSum !== undefined && calleeCtx !== null) {
           const app = applyCalleeSummary(t, tailSum, calleeCtx.baseCtx, false, lifted.offset, calleeCtx.preCallSink);
           if (!app.ok) return app;
@@ -2530,6 +2604,18 @@ function stepIrInsn(
         }
         const f = cloneState(s);
         f.path.push("(not " + c + ")");
+        if (!f.overApproximated) {
+          f.exactArms.push({ image_offset: lifted.offset, arm: 0 });
+          f.exactArmPrefixes.push({
+            image_offset: lifted.offset,
+            arm: 0,
+            declCount: f.decls.length,
+            defCount: f.defs.length,
+            pathSnapshot: f.path.slice(),
+          });
+        } else {
+          f.approxArms.push({ image_offset: lifted.offset, arm: 0 });
+        }
         f.loc = { kind: "at", offset: stmt.fallthrough };
         return { ok: true, next: [t, f] };
       }
@@ -3914,8 +4000,11 @@ function runAcyclic(
   reqAlignByOffset: ReadonlyMap<number, number> | null = null,
   fragmentExitSet: ReadonlySet<number> | null = null,
   calleeCtx: CalleeExecCtx | null = null,
-): { ok: true; exits: SymState[]; preCalls: PreCallObligation[] } | { ok: false; code: string; message: string } {
+):
+  | { ok: true; exits: SymState[]; preCalls: PreCallObligation[]; unconditionalInsns: number[] }
+  | { ok: false; code: string; message: string } {
   const preCalls: PreCallObligation[] = [];
+  const unconditionalInsns: number[] = [];
   const activeCalleeCtx: CalleeExecCtx | null = calleeCtx !== null ? { ...calleeCtx, preCallSink: preCalls } : null;
   const work: { st: SymState; steps: number; seen: Set<number> }[] = [{ st: start, steps: 0, seen: new Set<number>() }];
   const exits: SymState[] = [];
@@ -3941,6 +4030,10 @@ function runAcyclic(
       };
     }
     if (item.steps > 0 && stopOffsets.has(off)) {
+      if (!st.overApproximated) {
+        st.exactInsns.push(off);
+        if (st.path.length === 0) unconditionalInsns.push(off);
+      }
       exits.push(st);
       continue;
     }
@@ -3966,6 +4059,10 @@ function runAcyclic(
         message: `branch target 0x${off.toString(16)} does not land on a decoded instruction`,
       };
     }
+    if (!st.overApproximated) {
+      st.exactInsns.push(off);
+      if (st.path.length === 0) unconditionalInsns.push(off);
+    }
     const nextSeen = new Set<number>(item.seen);
     nextSeen.add(off);
     const stepped = stepIrInsn(st, lifted, codeLen, reqAlignByOffset, fragmentExitSet, activeCalleeCtx);
@@ -3988,7 +4085,7 @@ function runAcyclic(
       }
     }
   }
-  return { ok: true, exits, preCalls };
+  return { ok: true, exits, preCalls, unconditionalInsns };
 }
 
 function makeVc(name: string, kind: SmtVcKind, lines: string[], qfPartsLines?: string[][]): SmtVc | null {
@@ -10082,6 +10179,7 @@ export function emitX64ProofVcs(
 
   // Cutpoint / loop VCs: first symbolically execute all cutpoints to build the cutpoint CFG,
   // compute SCCs, and require strict ranking decrease on EVERY cyclic edge (including multi-cutpoint cycles).
+  const cutpointArms: ProofPathArm[] = [];
   if (hints !== null && hints.invariants.length > 0) {
     type CutRun = {
       inv: HintInvariant;
@@ -10119,6 +10217,8 @@ export function emitX64ProofVcs(
       for (let i = 0; i < lpRun.exits.length; i++) {
         const ex = lpRun.exits[i] as SymState;
         if (ex.loc.kind === "at") targets.add(ex.loc.offset);
+        for (let ai = 0; ai < ex.exactArms.length; ai++) cutpointArms.push(ex.exactArms[ai]!);
+        for (let ai = 0; ai < ex.approxArms.length; ai++) cutpointArms.push(ex.approxArms[ai]!);
       }
       cutNodes.push(inv.offset);
       adj.set(inv.offset, targets);
@@ -10224,6 +10324,90 @@ export function emitX64ProofVcs(
     }
   }
 
+  // Build sound entry-witness path coverage plan from exact entry symbolic paths.
+  const allBranchArms: ProofPathArm[] = [];
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const ins = decoded.insns[i] as DecodedInsn;
+    if (ins.branchKind === "jcc") {
+      const fall = ins.offset + ins.length;
+      if (ins.branchTarget !== null && ins.branchTarget === fall) {
+        allBranchArms.push({ image_offset: ins.offset, arm: 0 });
+      } else {
+        allBranchArms.push({ image_offset: ins.offset, arm: 0 });
+        allBranchArms.push({ image_offset: ins.offset, arm: 1 });
+      }
+    }
+  }
+  const buildX64EntryWitnessQuery = (
+    decls: readonly string[],
+    defs: readonly string[],
+    path: readonly string[],
+  ): string | null => {
+    if (path.length === 0) return null;
+    const lines: string[] = [...baseHeader, ...decls];
+    for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
+    for (let k = 0; k < foldNonVacuityAxioms.length; k++) {
+      lines.push("(assert " + (foldNonVacuityAxioms[k] as string) + ")");
+    }
+    for (let k = 0; k < defs.length; k++) lines.push("(assert " + (defs[k] as string) + ")");
+    for (let k = 0; k < path.length; k++) lines.push("(assert " + (path[k] as string) + ")");
+    lines.push("(check-sat)");
+    const smt2 = lines.join("\n") + "\n";
+    return smt2.length <= MAX_VC_CHARS ? smt2 : null;
+  };
+  const entryPaths: EntryWitnessPathRecord[] = [];
+  const armPrefixQueries: EntryWitnessArmQuery[] = [];
+  const seenPrefixKeys = new Set<string>();
+  const mayReachViaCutpointOrApprox: ProofPathArm[] = cutpointArms.slice();
+  for (let i = 0; i < entryRun.exits.length; i++) {
+    const ex = entryRun.exits[i] as SymState;
+    for (let ai = 0; ai < ex.approxArms.length; ai++) {
+      mayReachViaCutpointOrApprox.push(ex.approxArms[ai]!);
+    }
+    const snap = ex.exactSnapshot;
+    const eDecls = snap !== null ? ex.decls.slice(0, snap.declCount) : ex.decls;
+    const eDefs = snap !== null ? ex.defs.slice(0, snap.defCount) : ex.defs;
+    const ePath = snap !== null ? ex.path.slice(0, snap.pathLen) : ex.path;
+    const smt2 = buildX64EntryWitnessQuery(eDecls, eDefs, ePath);
+    if (ePath.length > 0 && smt2 === null) {
+      // Oversized path query: fail closed on this path (mark its arms unknown, never credit it).
+      for (let ai = 0; ai < ex.exactArms.length; ai++) {
+        mayReachViaCutpointOrApprox.push(ex.exactArms[ai]!);
+      }
+      continue;
+    }
+    entryPaths.push({
+      insns: ex.exactInsns,
+      arms: ex.exactArms,
+      smt2,
+      truncatedByApprox: snap !== null,
+    });
+    for (let pi = 0; pi < ex.exactArmPrefixes.length; pi++) {
+      const ap = ex.exactArmPrefixes[pi]!;
+      const pSmt2 = buildX64EntryWitnessQuery(
+        ex.decls.slice(0, ap.declCount),
+        ex.defs.slice(0, ap.defCount),
+        ap.pathSnapshot,
+      );
+      if (pSmt2 !== null) {
+        const pk = String(ap.image_offset) + ":" + String(ap.arm) + ":" + pSmt2;
+        if (!seenPrefixKeys.has(pk)) {
+          seenPrefixKeys.add(pk);
+          armPrefixQueries.push({ image_offset: ap.image_offset, arm: ap.arm, smt2: pSmt2 });
+        }
+      }
+    }
+  }
+  const pathCoveragePlan: EntryWitnessPlan = {
+    offsetsAreAbsolute: false,
+    unconditionalInsns: entryRun.unconditionalInsns,
+    entryPaths,
+    selectArmQueries: [],
+    armPrefixQueries,
+    allBranchArms,
+    mayReachViaCutpointOrApprox,
+  };
+
   // Deterministic vc_set_sha256 binding every VC name and exact SMT-LIB2 body
   const setHash = createHash("sha256");
   for (let i = 0; i < vcs.length; i++) {
@@ -10239,6 +10423,7 @@ export function emitX64ProofVcs(
     insnCount: decoded.insns.length,
     lowering: "x64-ir-v1",
     irSchema: IR_X64_SCHEMA,
+    pathCoveragePlan,
   };
 }
 

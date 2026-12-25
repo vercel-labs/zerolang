@@ -38,6 +38,18 @@ export {
   type TrustedSolverPin,
 } from "./attestation.ts";
 export {
+  evaluateEntryWitnessPlanAsync,
+  evaluateEntryWitnessPlanSync,
+  isEligibleForEntryWitness,
+  resolveRoutineOnlyFallback,
+  type EntryWitnessArmQuery,
+  type EntryWitnessEligibilityInput,
+  type EntryWitnessPathRecord,
+  type EntryWitnessPlan,
+  type EvaluateEntryWitnessOptions,
+  type PathCoverageSolveStatus,
+} from "./path-coverage.ts";
+export {
   clearProofCache,
   computeProofCacheKey,
   defaultProveCacheDir,

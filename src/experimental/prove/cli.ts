@@ -130,6 +130,12 @@ import {
   type ProofPathCoverage,
   type ProofSubject,
 } from "./attestation.ts";
+import {
+  evaluateEntryWitnessPlanAsync,
+  evaluateEntryWitnessPlanSync,
+  isEligibleForEntryWitness,
+  type EntryWitnessPlan,
+} from "./path-coverage.ts";
 import { IR_X64_SCHEMA } from "../../verify/ir-x64.ts";
 import {
   MAX_FOREIGN_ELF_BYTES,
@@ -1482,6 +1488,7 @@ type PreparedProve =
       usePersistentZ3: boolean;
       subject: ProofSubject;
       pathCoverage: ProofPathCoverage;
+      pathCoveragePlan: EntryWitnessPlan | null;
       solverBinarySha256: string | null;
       solverTrusted: boolean;
       buildSideChannelReceipt: (erasureStatus: SecretErasureStatus) => SideChannelReceipt;
@@ -3029,6 +3036,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
     usePersistentZ3,
     subject: proofSubject,
     pathCoverage,
+    pathCoveragePlan: emitted.pathCoveragePlan ?? null,
     solverBinarySha256: solverAttest.sha256,
     solverTrusted: solverAttest.trusted,
     buildSideChannelReceipt,
@@ -3036,10 +3044,24 @@ function prepareProve(args: readonly string[]): PreparedProve {
   };
 }
 
+function computeFinalVerdict(
+  prep: Extract<PreparedProve, { kind: "solve" }>,
+  batch: BatchVcOutcome,
+): string {
+  return batch.ok
+    ? prep.proofMode === "side-channel"
+      ? "SIDE_CHANNEL_PROVED"
+      : prep.proofMode === "functional" && prep.hasSecrets
+        ? "FUNCTIONAL_PROVED"
+        : "PROVED"
+    : batch.verdict;
+}
+
 function formatProveBatch(
   prep: Extract<PreparedProve, { kind: "solve" }>,
   batch: BatchVcOutcome,
   solvedQueries: readonly SolvedQueryRecord[],
+  resolvedPathCoverage: ProofPathCoverage,
 ): ExperimentalResult {
   const vcReports: CachedVcReport[] = [];
   for (let i = 0; i < batch.vcResults.length; i++) {
@@ -3059,13 +3081,7 @@ function formatProveBatch(
     });
   }
 
-  let verdict = batch.ok
-    ? prep.proofMode === "side-channel"
-      ? "SIDE_CHANNEL_PROVED"
-      : prep.proofMode === "functional" && prep.hasSecrets
-        ? "FUNCTIONAL_PROVED"
-        : "PROVED"
-    : batch.verdict;
+  let verdict = computeFinalVerdict(prep, batch);
   let resultCode = batch.code;
   let emittedCounterexample = verdict === "REFUTED" ? (batch.counterexample ?? null) : null;
   if (
@@ -3148,7 +3164,7 @@ function formatProveBatch(
         rlimit: prep.rlimit,
         side_channel: sideChannelReceipt,
         subject: prep.subject,
-        path_coverage: prep.pathCoverage,
+        path_coverage: resolvedPathCoverage,
         threads: prep.threadsReceipt,
       })
     : null;
@@ -3193,7 +3209,7 @@ function formatProveBatch(
       solved_queries: solvedQueries,
       side_channel: sideChannelReceipt,
       subject: prep.subject,
-      path_coverage: prep.pathCoverage,
+      path_coverage: resolvedPathCoverage,
       seal: freshSeal,
       ...(prep.threadsReceipt !== null ? prep.threadsReceipt : {}),
       ...(prep.elfSymbol !== null ? { elf_symbol: prep.elfSymbol } : {}),
@@ -3214,7 +3230,27 @@ function runProve(args: readonly string[]): ExperimentalResult {
     calleeTarget: null,
     evidenceSink: solvedQueries,
   });
-  return formatProveBatch(prep, batch, solvedQueries);
+  const finalVerdict = computeFinalVerdict(prep, batch);
+  const resolvedPathCoverage =
+    prep.pathCoveragePlan !== null &&
+    isEligibleForEntryWitness({
+      ok: batch.ok,
+      verdict: finalVerdict,
+      smtOnlyGate: prep.smtOnlyGate,
+      vcResults: batch.vcResults,
+    })
+      ? evaluateEntryWitnessPlanSync({
+          plan: prep.pathCoveragePlan,
+          sliceOffset: prep.subject.slice_offset,
+          solver: prep.plan.primary,
+          solverMode: prep.plan.mode,
+          secondarySolver: prep.plan.secondary,
+          crosscheckSolver: prep.crosscheckSolver,
+          timeoutMs: prep.timeoutMs,
+          rlimit: prep.rlimit,
+        })
+      : prep.pathCoverage;
+  return formatProveBatch(prep, batch, solvedQueries, resolvedPathCoverage);
 }
 
 async function runProveAsync(args: readonly string[]): Promise<ExperimentalResult> {
@@ -3235,7 +3271,28 @@ async function runProveAsync(args: readonly string[]): Promise<ExperimentalResul
     calleeTarget: null,
     evidenceSink: solvedQueries,
   });
-  return formatProveBatch(prep, batch, solvedQueries);
+  const finalVerdict = computeFinalVerdict(prep, batch);
+  const resolvedPathCoverage =
+    prep.pathCoveragePlan !== null &&
+    isEligibleForEntryWitness({
+      ok: batch.ok,
+      verdict: finalVerdict,
+      smtOnlyGate: prep.smtOnlyGate,
+      vcResults: batch.vcResults,
+    })
+      ? await evaluateEntryWitnessPlanAsync({
+          plan: prep.pathCoveragePlan,
+          sliceOffset: prep.subject.slice_offset,
+          solver: prep.plan.primary,
+          solverMode: prep.plan.mode,
+          secondarySolver: prep.plan.secondary,
+          crosscheckSolver: prep.crosscheckSolver,
+          timeoutMs: prep.timeoutMs,
+          rlimit: prep.rlimit,
+          usePersistentZ3: prep.usePersistentZ3,
+        })
+      : prep.pathCoverage;
+  return formatProveBatch(prep, batch, solvedQueries, resolvedPathCoverage);
 }
 
 function prepareProveAll(
