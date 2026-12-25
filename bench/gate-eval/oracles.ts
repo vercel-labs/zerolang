@@ -32,7 +32,7 @@ export type GateTask = {
   readonly name: string;
   readonly gate: 1 | 2 | 3 | 4;
   readonly kind: "author" | "edit" | "build";
-  readonly target: "linux-x86_64" | "linux-aarch64" | "wasm32-core" | "wasm32-core-simd" | "wasm64-core";
+  readonly target: "linux-x86_64" | "linux-aarch64" | "wasm32-core" | "wasm64-core";
   readonly profile: string;
   readonly deliverable: string;
   readonly fixture: string | null;

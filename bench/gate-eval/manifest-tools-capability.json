@@ -28,7 +28,7 @@
       "name": "wasm_simd128_i8x16_add_proof",
       "gate": 4,
       "kind": "author",
-      "target": "wasm32-core-simd",
+      "target": "wasm32-core",
       "profile": "zerolang-wasm32-simd-v1",
       "deliverable": "proof.json",
       "fixture": "wasm-simd128-add-spec",

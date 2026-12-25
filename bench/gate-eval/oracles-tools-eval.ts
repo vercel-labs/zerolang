@@ -6,7 +6,8 @@
  * Kept strictly separate from `runner.ts` and never exposed to session prompts.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { DEFAULT_LIMITS, runGuest } from "../../src/host/guest-exec.ts";
@@ -176,7 +177,7 @@ const TOOLS_C1_WASM_BYTES = Uint8Array.from([
   0x01, 0x07, 0x01, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f,
   0x03, 0x02, 0x01, 0x00,
   0x07, 0x0f, 0x01, 0x0b, 0x61, 0x64, 0x64, 0x31, 0x36, 0x5f, 0x66, 0x69, 0x72, 0x73, 0x74, 0x00, 0x00,
-  0x0a, 0x10, 0x01, 0x0e, 0x00,
+  0x0a, 0x11, 0x01, 0x0f, 0x00,
   0x20, 0x00, 0xfd, 0x0f,
   0x20, 0x01, 0xfd, 0x0f,
   0xfd, 0x6e,
@@ -514,6 +515,16 @@ function evaluateWasmLutTask(task: GateTask, workDir: string): OracleEvaluation 
   };
 }
 
+function canonicalCapabilityFixture(task: GateTask): { readonly wasm: Uint8Array; readonly specJson: string } | null {
+  if (task.id === "Tools-C1" || task.fixture === "wasm-simd128-add-spec") {
+    return { wasm: TOOLS_C1_WASM_BYTES, specJson: JSON.stringify(TOOLS_C1_SPEC, null, 2) + "\n" };
+  }
+  if (task.id === "Tools-C2" || task.fixture === "wasm-f64-add-spec") {
+    return { wasm: TOOLS_C2_WASM_BYTES, specJson: JSON.stringify(TOOLS_C2_SPEC, null, 2) + "\n" };
+  }
+  return null;
+}
+
 function evaluateCapabilityProofTask(task: GateTask, workDir: string): OracleEvaluation {
   const proofPath = join(workDir, task.deliverable);
   if (!existsSync(proofPath)) {
@@ -529,34 +540,50 @@ function evaluateCapabilityProofTask(task: GateTask, workDir: string): OracleEva
       detail: `missing deliverable: ${task.deliverable}`,
     };
   }
-  const verifyRes = runZeroInternal(
-    ["--experimental=prove", "verify-receipt", "--receipt", proofPath, "--wasm", join(workDir, "mod.wasm"), "--spec", join(workDir, "spec.json")],
-    workDir,
-  );
-  if (verifyRes.status === 0) {
+  const canonical = canonicalCapabilityFixture(task);
+  if (canonical === null) {
+    throw new Error(`unknown capability task: ${task.id}`);
+  }
+  // Verify the submitted receipt strictly against oracle-owned immutable copies of the
+  // canonical module and spec, never against session-writable files inside workDir.
+  const oracleDir = mkdtempSync(join(tmpdir(), "zerolang-cap-oracle-"));
+  chmodSync(oracleDir, 0o700);
+  try {
+    const oracleWasm = join(oracleDir, "mod.wasm");
+    const oracleSpec = join(oracleDir, "spec.json");
+    writeFileSync(oracleWasm, canonical.wasm);
+    writeFileSync(oracleSpec, canonical.specJson, "utf8");
+    const verifyRes = runZeroInternal(
+      ["--experimental=prove", "verify-receipt", "--receipt", proofPath, "--wasm", oracleWasm, "--spec", oracleSpec],
+      oracleDir,
+    );
+    if (verifyRes.status === 0) {
+      return {
+        verified: true,
+        passed: 1,
+        failed: 0,
+        total: 1,
+        hostUnavailable: false,
+        authoredBytes: 0,
+        catalogBytes: 0,
+        outsideSpanMutations: 0,
+        detail: "ok",
+      };
+    }
     return {
-      verified: true,
-      passed: 1,
-      failed: 0,
+      verified: false,
+      passed: 0,
+      failed: 1,
       total: 1,
       hostUnavailable: false,
       authoredBytes: 0,
       catalogBytes: 0,
       outsideSpanMutations: 0,
-      detail: "ok",
+      detail: `verify-receipt failed: ${verifyRes.stdout.slice(0, 200)}`,
     };
+  } finally {
+    rmSync(oracleDir, { recursive: true, force: true });
   }
-  return {
-    verified: false,
-    passed: 0,
-    failed: 1,
-    total: 1,
-    hostUnavailable: false,
-    authoredBytes: 0,
-    catalogBytes: 0,
-    outsideSpanMutations: 0,
-    detail: `verify-receipt failed: ${verifyRes.stdout.slice(0, 200)}`,
-  };
 }
 
 /** Evaluates a `tools-eval` or `tools-capability` task deliverable against its hidden oracle. */

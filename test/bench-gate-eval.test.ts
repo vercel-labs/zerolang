@@ -492,13 +492,38 @@ test("tools-eval and tools-capability fixtures prepare cleanly and hidden oracle
       assert.equal(okEval.passed, okEval.total);
     }
 
-    // Capability tasks fail closed when proof.json is absent
+    // Capability tasks: supplied modules must validate & verify under their declared targets,
+    // fail closed when proof.json is absent, and ignore session tampering of mod.wasm/spec.json.
     const capManifest = loadSuiteManifest("tools-capability");
-    const capDir = join(workBase, "Tools-C1");
-    prepareToolsTaskWorkspace(capManifest.tasks[0]!, capDir);
-    const capMissing = evaluateToolsTaskDeliverable(capManifest.tasks[0]!, capDir);
-    assert.equal(capMissing.verified, false);
-    assert.equal(capMissing.failed, 1);
+    const cliPath = join(ROOT, "src", "cli.ts");
+    for (const capTask of capManifest.tasks) {
+      const capDir = join(workBase, capTask.id);
+      prepareToolsTaskWorkspace(capTask, capDir);
+      const valCap = spawnSync(
+        process.execPath,
+        [cliPath, "validate-wasm", "--target", capTask.target, "--profile", capTask.profile, "--wasm", join(capDir, "mod.wasm")],
+        { cwd: ROOT, encoding: "utf8", timeout: 15_000 },
+      );
+      assert.equal(valCap.status, 0, `${capTask.id} mod.wasm invalid: ${valCap.stdout}${valCap.stderr}`);
+      const verCap = spawnSync(
+        process.execPath,
+        [cliPath, "verify-wasm-leaf", "--target", capTask.target, "--profile", capTask.profile, "--wasm", join(capDir, "mod.wasm")],
+        { cwd: ROOT, encoding: "utf8", timeout: 15_000 },
+      );
+      assert.equal(verCap.status, 0, `${capTask.id} mod.wasm failed verify-wasm-leaf: ${verCap.stdout}${verCap.stderr}`);
+
+      const capMissing = evaluateToolsTaskDeliverable(capTask, capDir);
+      assert.equal(capMissing.verified, false);
+      assert.equal(capMissing.failed, 1);
+
+      // Tampering with session-writable mod.wasm and spec.json must never bypass oracle verification.
+      writeFileSync(join(capDir, "mod.wasm"), Uint8Array.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
+      writeFileSync(join(capDir, "spec.json"), JSON.stringify({ schema: "zerolang-spec-v1" }), "utf8");
+      writeFileSync(join(capDir, "proof.json"), JSON.stringify({ schema: "zerolang-proof-receipt-v2", ok: true }), "utf8");
+      const capTampered = evaluateToolsTaskDeliverable(capTask, capDir);
+      assert.equal(capTampered.verified, false);
+      assert.equal(capTampered.failed, 1);
+    }
   } finally {
     rmSync(workBase, { recursive: true, force: true });
   }
