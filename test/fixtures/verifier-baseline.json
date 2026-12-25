@@ -2,8 +2,8 @@
   "schema": "zerolang-verifier-baseline-v1",
   "summary": {
     "bundles_total": 172,
-    "bundles_catalog_verify_ok": 168,
-    "bundles_catalog_verify_refused": 4,
+    "bundles_catalog_verify_ok": 169,
+    "bundles_catalog_verify_refused": 3,
     "examples_total": 27
   },
   "bundles": [
@@ -1657,17 +1657,17 @@
           "code": "valid"
         },
         "catalog_verify": {
-          "status": 1,
-          "ok": false,
-          "code": "non-monotone-back-edge",
-          "offset": 644
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
         },
         "verify_leaf": {
           "profile": "zerolang-simd-v1",
           "status": 1,
           "ok": false,
           "code": "non-monotone-back-edge",
-          "offset": 641
+          "offset": 675
         }
       }
     },
