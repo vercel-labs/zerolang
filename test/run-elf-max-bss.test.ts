@@ -256,3 +256,85 @@ test("fuzz caps .bss at 1 MiB by default and honors bounded opt-in --max-bss-byt
     assert.match(eRes.stderr, /--max-bss-bytes must be an integer between/);
   }
 });
+
+test("coverage report, merge, show, export, and one-step honor bounded opt-in --max-bss-bytes", () => {
+  const dir = makeLargeBssArm64Project(2 * 1024 * 1024);
+  const scratch = makeScratch("zerolang-cov-subcmd-bss-");
+  const covDir = join(scratch, "cov");
+  const mergedOut = join(scratch, "merged.covraw.json");
+  const exportOut = join(scratch, "exported.json");
+
+  // Collect sealed coverage counters using `test --coverage --max-bss-bytes`.
+  const collectRes = runCli([
+    "test", "--project", dir,
+    "--coverage", "--coverage-dir", covDir,
+    "--max-bss-bytes", String(4 * 1024 * 1024),
+  ]);
+  assert.equal(collectRes.status, 0, collectRes.stdout + collectRes.stderr);
+
+  // Negative 1: default 1 MiB cap refuses coverage report/merge/show/export on the 2 MiB BSS project.
+  const defReport = runCli(["coverage", "report", "--project", dir, "--counters", covDir]);
+  assert.equal(defReport.status, 1, defReport.stdout + defReport.stderr);
+  assert.equal(parseJsonOut(defReport.stdout).code, "elf-layout");
+
+  const defMerge = runCli(["coverage", "merge", "--project", dir, "--counters", covDir, "-o", mergedOut]);
+  assert.equal(defMerge.status, 1, defMerge.stdout + defMerge.stderr);
+  assert.equal(parseJsonOut(defMerge.stdout).code, "elf-layout");
+
+  const defShow = runCli(["coverage", "show", "--project", dir, "--counters", covDir]);
+  assert.equal(defShow.status, 1, defShow.stdout + defShow.stderr);
+  assert.equal(parseJsonOut(defShow.stdout).code, "elf-layout");
+
+  const defExport = runCli([
+    "coverage", "export", "--project", dir, "--counters", covDir, "--format", "json", "-o", exportOut,
+  ]);
+  assert.equal(defExport.status, 1, defExport.stdout + defExport.stderr);
+  assert.equal(parseJsonOut(defExport.stdout).code, "elf-layout");
+
+  // Positive: --max-bss-bytes (both space-separated and `=`) allows consuming the collected counters.
+  const okReport = runCli([
+    "coverage", "report", "--project", dir, "--counters", covDir,
+    "--max-bss-bytes", String(4 * 1024 * 1024),
+  ]);
+  assert.equal(okReport.status, 0, okReport.stdout + okReport.stderr);
+  assert.equal(parseJsonOut(okReport.stdout).ok, true);
+
+  const okMerge = runCli([
+    "coverage", "merge", "--project", dir, "--counters", covDir, "-o", mergedOut,
+    "--max-bss-bytes=0x400000",
+  ]);
+  assert.equal(okMerge.status, 0, okMerge.stdout + okMerge.stderr);
+  assert.equal(parseJsonOut(okMerge.stdout).ok, true);
+
+  const okShow = runCli([
+    "coverage", "show", "--project", dir, "--counters", covDir,
+    "--max-bss-bytes", String(4 * 1024 * 1024),
+  ]);
+  assert.equal(okShow.status, 0, okShow.stdout + okShow.stderr);
+  assert.ok(okShow.stdout.length > 0);
+
+  const okExport = runCli([
+    "coverage", "export", "--project", dir, "--counters", covDir, "--format", "json", "-o", exportOut,
+    "--max-bss-bytes=4194304",
+  ]);
+  assert.equal(okExport.status, 0, okExport.stdout + okExport.stderr);
+  assert.equal(parseJsonOut(okExport.stdout).ok, true);
+
+  const okOneStep = runCli([
+    "coverage", "--project", dir, "--max-bss-bytes", String(4 * 1024 * 1024),
+  ]);
+  assert.equal(okOneStep.status, 0, okOneStep.stdout + okOneStep.stderr);
+  assert.equal(parseJsonOut(okOneStep.stdout).ok, true);
+
+  // Negative 2: out-of-range and malformed --max-bss-bytes fail with exit 2 across coverage subcommands.
+  for (const subcmd of ["report", "merge", "show", "export"]) {
+    const extra = subcmd === "merge" || subcmd === "export" ? ["-o", mergedOut] : [];
+    for (const bad of [String(MAX_IMAGE_BYTES - 1), String(MAX_BSS_BYTES + 1), "nope"]) {
+      const res = runCli([
+        "coverage", subcmd, "--project", dir, "--counters", covDir, ...extra, "--max-bss-bytes", bad,
+      ]);
+      assert.equal(res.status, 2, `expected exit 2 for coverage ${subcmd} --max-bss-bytes ${bad}: ${res.stderr}`);
+      assert.match(res.stderr, /--max-bss-bytes must be an integer between/);
+    }
+  }
+});
