@@ -671,4 +671,29 @@ test("security review regressions: cross-SCC entry bounds, caller loads, signed 
   });
   assert.equal(rIfArm.ok, false);
   assert.equal(rIfArm.code, "recursion-measure-not-decreasing");
+
+  // 6. Overflowing constant add/sub in guard expression -> MUST fail closed!
+  const overflowConstGuard = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "ov_guard",
+        body: [
+          // i32.sub(2147483647, -1) wraps to 0x80000000; unwrapped constant folding must never certify a small bound!
+          0x20, 0x00,
+          0x41, ...sleb(0x7fffffff), 0x41, ...sleb(-1), 0x6b,
+          0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+        ],
+      },
+    ],
+  });
+  const rOvConst = verifyWasmModuleLeaf(overflowConstGuard, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rOvConst.ok, false);
+  assert.equal(rOvConst.code, "recursion-entry-unbounded");
 });

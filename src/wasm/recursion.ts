@@ -1135,13 +1135,18 @@ function verifySccMemberMeasure(
     if (op === 0x6b || op === 0x7d) {
       const b = popStack(vstack);
       const a = popStack(vstack);
-      if (a.kind === "measure" && b.kind === "const" && b.value >= 1) {
+      if (
+        a.kind === "measure" &&
+        b.kind === "const" &&
+        b.value >= 1 &&
+        b.value <= 0x7fffffff &&
+        a.delta - b.value >= -0x7fffffff
+      ) {
         const nextDelta = a.delta - b.value;
         const nonNeg = curMin + nextDelta >= 0;
         vstack.push({ kind: "measure", delta: nextDelta, nonNeg });
-      } else if (a.kind === "const" && b.kind === "const") {
-        vstack.push({ kind: "const", value: a.value - b.value });
       } else {
+        // Fail closed on constant-constant arithmetic so integer wraparound can never forge a bound.
         vstack.push(TOP_MEAS);
       }
       continue;
@@ -1149,13 +1154,18 @@ function verifySccMemberMeasure(
     if (op === 0x6a || op === 0x7c) {
       const b = popStack(vstack);
       const a = popStack(vstack);
-      if (a.kind === "measure" && b.kind === "const" && b.value < 0 && b.value > -0x80000000) {
+      if (
+        a.kind === "measure" &&
+        b.kind === "const" &&
+        b.value <= -1 &&
+        b.value >= -0x7fffffff &&
+        a.delta + b.value >= -0x7fffffff
+      ) {
         const nextDelta = a.delta + b.value;
         const nonNeg = curMin + nextDelta >= 0;
         vstack.push({ kind: "measure", delta: nextDelta, nonNeg });
-      } else if (a.kind === "const" && b.kind === "const") {
-        vstack.push({ kind: "const", value: a.value + b.value });
       } else {
+        // Fail closed on constant-constant arithmetic so integer wraparound can never forge a bound.
         vstack.push(TOP_MEAS);
       }
       continue;
