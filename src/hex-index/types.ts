@@ -43,6 +43,7 @@ export type SyscallTouch = {
 export type RegisterEffect = {
   read: string[];
   written: string[];
+  clobbers: string[];
 };
 
 export type RoutineEntry = {

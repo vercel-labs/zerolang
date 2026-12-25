@@ -1314,3 +1314,123 @@ test("scoped verify-wasm-leaf refuses unchecked parameter dereference identicall
   assert.equal(scopedBody.code, unscopedBody.code);
   assert.equal(scopedBody.scope.fullCheckRan, true);
 });
+
+test("zero index reports direct and transitive routine clobber sets excluding saved-and-restored registers", () => {
+  const dir = makeTempDir("zl-index-clobbers-");
+  const armPath = join(dir, "clobbers-arm64.hex");
+  writeFileSync(
+    armPath,
+    [
+      "; caller:",
+      "0000: fd 7b bf a9 ; stp x29, x30, [sp, #-16]!",
+      "0004: 8a 00 80 d2 ; movz x10, #4",
+      "0008: 03 00 00 94 ; bl mid",
+      "000c: fd 7b c1 a8 ; ldp x29, x30, [sp], #16",
+      "0010: c0 03 5f d6 ; ret",
+      "; mid:",
+      "0014: f3 7b bf a9 ; stp x19, x30, [sp, #-16]!",
+      "0018: 03 00 00 94 ; bl leaf",
+      "001c: f3 7b c1 a8 ; ldp x19, x30, [sp], #16",
+      "0020: c0 03 5f d6 ; ret",
+      "; leaf:",
+      "0024: ea 00 80 d2 ; movz x10, #7",
+      "0028: 33 01 80 d2 ; movz x19, #9",
+      "002c: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+
+  const res = runCli(["index", "--file", armPath, "--target", "linux-aarch64"]);
+  assert.equal(res.status, 0, res.stdout + res.stderr);
+  const body = JSON.parse(res.stdout) as {
+    ok: boolean;
+    routines: Array<{ name: string; registers: { read: string[]; written: string[]; clobbers: string[] } }>;
+  };
+  assert.equal(body.ok, true);
+  const caller = body.routines.find((r) => r.name === "caller");
+  const mid = body.routines.find((r) => r.name === "mid");
+  const leaf = body.routines.find((r) => r.name === "leaf");
+  assert.ok(caller && mid && leaf);
+
+  // leaf writes x10 and x19 without saving either.
+  assert.deepEqual(leaf.registers.clobbers, ["x10", "x19"]);
+  // mid saves/restores x19 and x30, so only leaf's x10 propagates out of mid.
+  assert.deepEqual(mid.registers.clobbers, ["x10"]);
+  // caller saves/restores x29 and x30, and writes/inherits x10.
+  assert.deepEqual(caller.registers.clobbers, ["x10"]);
+
+  // Narrow 32-bit w19 save/reload does not preserve 64-bit x19, and tail-call callee clobbers escape
+  // even when a routine restores x19 along its own ret path.
+  const edgePath = join(dir, "clobbers-edge-arm64.hex");
+  writeFileSync(
+    edgePath,
+    [
+      "; narrow_helper:",
+      "0000: ff 43 00 d1 ; sub sp, sp, #16",
+      "0004: f3 03 00 b9 ; str w19, [sp]",
+      "0008: 33 01 80 d2 ; movz x19, #9",
+      "000c: f3 03 40 b9 ; ldr w19, [sp]",
+      "0010: ff 43 00 91 ; add sp, sp, #16",
+      "0014: c0 03 5f d6 ; ret",
+      "; tail_leaf:",
+      "0018: 33 01 80 d2 ; movz x19, #9",
+      "001c: c0 03 5f d6 ; ret",
+      "; mid_tail:",
+      "0020: f3 7b bf a9 ; stp x19, x30, [sp, #-16]!",
+      "0024: 80 00 00 b4 ; cbz x0, fast_tail",
+      "0028: 33 01 80 d2 ; movz x19, #9",
+      "002c: f3 7b c1 a8 ; ldp x19, x30, [sp], #16",
+      "0030: c0 03 5f d6 ; ret",
+      "; fast_tail:",
+      "0034: f3 7b c1 a8 ; ldp x19, x30, [sp], #16",
+      "0038: f8 ff ff 17 ; b tail_leaf",
+      "",
+    ].join("\n"),
+  );
+  const edgeRes = runCli(["index", "--file", edgePath, "--target", "linux-aarch64"]);
+  assert.equal(edgeRes.status, 0, edgeRes.stdout + edgeRes.stderr);
+  const edgeBody = JSON.parse(edgeRes.stdout) as {
+    ok: boolean;
+    routines: Array<{ name: string; callees: string[]; registers: { clobbers: string[] } }>;
+  };
+  const narrowHelper = edgeBody.routines.find((r) => r.name === "narrow_helper");
+  const midTail = edgeBody.routines.find((r) => r.name === "mid_tail");
+  assert.ok(narrowHelper && midTail);
+  assert.ok(midTail.callees.includes("tail_leaf"), "mid_tail must record tail_leaf as a separate callee");
+  assert.ok(narrowHelper.registers.clobbers.includes("x19"), "32-bit w19 save/load must not preserve x19");
+  assert.ok(midTail.registers.clobbers.includes("x19"), "tail callee x19 clobber must propagate through mid_tail");
+
+  // x86-64 push/pop preservation excludes saved-and-restored rbx from clobbers while keeping rax.
+  const x64Path = join(dir, "clobbers-x64.hex");
+  writeFileSync(
+    x64Path,
+    [
+      "; preserve_rbx:",
+      "0000: 53          ; push rbx",
+      "0001: bb 07 00 00 00 ; mov ebx, 7",
+      "0006: b8 01 00 00 00 ; mov eax, 1",
+      "000b: 5b          ; pop rbx",
+      "000c: c3          ; ret",
+      "",
+    ].join("\n"),
+  );
+  const x64Res = runCli(["index", "--file", x64Path, "--target", "linux-x86_64"]);
+  assert.equal(x64Res.status, 0, x64Res.stdout + x64Res.stderr);
+  const x64Body = JSON.parse(x64Res.stdout) as {
+    ok: boolean;
+    routines: Array<{ name: string; registers: { written: string[]; clobbers: string[] } }>;
+  };
+  const x64Routine = x64Body.routines.find((r) => r.name === "preserve_rbx");
+  assert.ok(x64Routine);
+  assert.ok(x64Routine.registers.written.includes("rbx"));
+  assert.deepEqual(x64Routine.registers.clobbers, ["rax"]);
+
+  // Exhausting the clobber-propagation work budget fails closed instead of returning partial clobbers.
+  const armText = readFileSync(armPath, "utf8");
+  const budgetFail = analyzeHexText(armText, armPath, "linux-aarch64", null, 1);
+  assert.equal(budgetFail.ok, false);
+  if (budgetFail.ok === false) {
+    assert.equal(budgetFail.code, "analysis-budget-exceeded");
+    assert.match(budgetFail.message, /analysis budget exceeded/);
+  }
+});
