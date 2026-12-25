@@ -137,8 +137,7 @@
   text-wrap: pretty;
 }
 .home h1,
-.grid h2,
-.home blockquote {
+.grid h2 {
   font:
     400 64px/1 var(--font-geist-serif),
     serif;
@@ -148,11 +147,18 @@
 .grid h2 {
   font-size: 56px;
 }
-.home blockquote {
-  font-size: 24px;
-  line-height: 32px;
-  letter-spacing: -0.03em;
+.intent {
   margin-top: 16px;
+}
+.intent :is(h2, h3) {
+  font: 550 20px/26px var(--font-geist-sans), sans-serif;
+  letter-spacing: -0.025em;
+  margin-bottom: 6px;
+}
+.intent code {
+  background: var(--ds-gray-100);
+  border-radius: 4px;
+  padding: 1px 4px;
 }
 .process h2,
 .home h3 {
@@ -389,14 +395,16 @@
   padding: 4px 12px 4px 0;
 }
 .line[data-change="−"] {
-  background: var(--ds-red-200);
+  color: var(--ds-red-900);
+  background: var(--ds-red-100);
 }
 .line[data-change="−"] > span {
   background: var(--ds-red-400);
   color: var(--ds-red-1000);
 }
 .line[data-change="+"] {
-  background: var(--ds-green-200);
+  color: var(--ds-green-900);
+  background: var(--ds-green-100);
 }
 .line[data-change="+"] > span {
   background: var(--ds-green-400);
@@ -797,7 +805,7 @@
     padding-top: 24px;
     border-top: var(--rule);
   }
-  .sample blockquote {
+  .sample .intent {
     margin-top: 12px;
   }
   .result {
@@ -833,10 +841,6 @@
   }
   .file .note {
     width: 120px;
-  }
-  .home blockquote {
-    font-size: 20px;
-    line-height: 26px;
   }
   .output figcaption {
     bottom: 16px;

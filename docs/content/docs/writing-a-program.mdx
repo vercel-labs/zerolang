@@ -13,10 +13,14 @@ related:
 
 Save this file as `intent.md` in a new working directory:
 
-```text title="intent.md"
-Read up to 4096 bytes from standard input.
-Count line feeds. A final fragment without a line feed does not count.
-Print the count in decimal followed by a newline. Empty input prints 0.
+```markdown title="intent.md"
+# Count line feeds
+
+Read up to `4096` bytes from standard input. Print the count in decimal followed by a newline.
+
+* Count each line feed (`\n`) once.
+* Ignore a final line without a line feed.
+* Print `0` for empty input.
 ```
 
 Ask the agent to write `count.hex` directly for the AArch64 `leaf_main` range. The starter
@@ -57,17 +61,18 @@ revision with `zero receipt --project counter`.
 
 ## Review a change
 
-Suppose a final fragment should now count. Save the original intent as `before.md`, edit the
-second line of `intent.md`, and run `diff -u before.md intent.md`. The timestamps are omitted here.
+Suppose the program should count a final line even if it has no line feed. Save the original
+as `before.md`, edit the second bullet in `intent.md`, and run `diff -U1 before.md intent.md`.
+The timestamps are omitted here.
 
 ```diff
 --- before.md
 +++ intent.md
-@@ -1,3 +1,3 @@
- Read up to 4096 bytes from standard input.
--Count line feeds. A final fragment without a line feed does not count.
-+Count line feeds. Also count a nonempty final fragment without a line feed.
- Print the count in decimal followed by a newline. Empty input prints 0.
+@@ -5,3 +5,3 @@
+ * Count each line feed (`\n`) once.
+-* Ignore a final line without a line feed.
++* Count a nonempty final line without a line feed.
+ * Print `0` for empty input.
 ```
 
 Change `partial` to expect `2\n`. Keep `empty` unchanged. The first authored revision freezes
