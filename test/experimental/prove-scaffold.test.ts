@@ -298,6 +298,71 @@ test("buildProofScaffold infers ABI bindings, loop cutpoints, counters, and rank
     );
     assert.equal(qLaneHints.ok, true, qLaneHints.ok ? "" : qLaneHints.message);
   }
+
+  // 4. Regression for AArch64 boolean results: must bind NZCV flags (`c`, `z`) instead of GPRs (`x0`)
+  const armBoolSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [
+        { name: "ok", sort: "bool" },
+        { name: "zero", sort: "bool" },
+      ],
+      requires: [],
+      ensures: [
+        { op: "eq", a: { op: "result", name: "ok" }, b: { op: "lit", sort: "bool", v: true } },
+        { op: "eq", a: { op: "result", name: "zero" }, b: { op: "lit", sort: "bool", v: false } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(armBoolSpecRes.ok, true);
+  if (armBoolSpecRes.ok) {
+    // AArch64 `ret` = c0 03 5f d6
+    const scArmBool = buildProofScaffold({
+      target: "linux-aarch64",
+      bytes: [0xc0, 0x03, 0x5f, 0xd6],
+      spec: armBoolSpecRes.spec,
+      contract: null,
+    });
+    assert.equal(scArmBool.ok, true, scArmBool.ok ? "" : scArmBool.message);
+    if (scArmBool.ok) {
+      assert.equal(scArmBool.report.hints.ret_bindings["ok"], "c");
+      assert.equal(scArmBool.report.hints.ret_bindings["zero"], "z");
+      const parsedArmBool = parseProofHints(JSON.stringify(scArmBool.report.hints), armBoolSpecRes.spec);
+      assert.equal(parsedArmBool.ok, true, parsedArmBool.ok ? "" : parsedArmBool.message);
+    }
+  }
+
+  // 5. Security regression: oversized routine bytes must be rejected with `capacity-overflow`
+  //    without falling back to decoding, and small `.hex` files whose ruler gaps expand past
+  //    the profile limit must be rejected quickly before gap allocation/decoding.
+  const oversized = new Array<number>(20_000).fill(0x90);
+  const scBig = buildProofScaffold({
+    target: "linux-x86_64",
+    bytes: oversized,
+    spec: null,
+    contract: null,
+  });
+  assert.equal(scBig.ok, false);
+  if (!scBig.ok) assert.equal(scBig.code, "capacity-overflow");
+
+  const gapTmp = mkdtempSync(join(tmpdir(), "zl-scaffold-gap-"));
+  try {
+    const gapHexPath = join(gapTmp, "gap-bomb.hex");
+    // 23-byte file whose ruler jumps to 0x200000 (2 MiB of zero bytes if unbounded)
+    writeFileSync(gapHexPath, "000000: 90\n200000: c3\n", "utf8");
+    const t0 = Date.now();
+    const rGap = runZeroCli(["--experimental=prove", "scaffold", "--hex", gapHexPath]);
+    const elapsedMs = Date.now() - t0;
+    assert.equal(rGap.status, 1, rGap.stdout + rGap.stderr);
+    const jGap = JSON.parse(rGap.stdout) as { ok: boolean; code: string };
+    assert.equal(jGap.ok, false);
+    assert.ok(jGap.code === "hex-invalid" || jGap.code === "capacity-overflow", `unexpected code: ${jGap.code}`);
+    assert.ok(elapsedMs < 5_000, `gap-bomb rejection took too long: ${String(elapsedMs)} ms`);
+  } finally {
+    rmSync(gapTmp, { recursive: true, force: true });
+  }
 });
 
 test("live CLI scaffold + hint-local lets: scaffold feeds zero prove directly and hint-local lets prove count_lf_scalar", { skip: !HAS_Z3 && !REQUIRE_Z3 }, () => {

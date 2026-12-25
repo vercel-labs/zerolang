@@ -3474,11 +3474,14 @@ function runScaffold(args: readonly string[]): ExperimentalResult {
     return usageError("scaffold requires --hex <path> (or --dir <path>)");
   }
 
-  const hexFile = readBoundedUtf8(hexPath, "hex");
-  if (!hexFile.ok) return hexFile.result;
-  const parsedHex = parseHexWithGaps(hexFile.text, hexPath);
-  if (!parsedHex.ok) {
-    return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: parsedHex.error.message }));
+  const profileRaw = flagValue(flags, "profile");
+  let profile: LeafProfile = target === "linux-aarch64" ? LEAF_ARM64_PROFILE : FUNC_V2_PROFILE;
+  if (profileRaw !== null && profileRaw.length > 0) {
+    const found = target === "linux-aarch64" ? arm64ProfileById(profileRaw) : profileById(profileRaw);
+    if (found === null) {
+      return usageError(`unknown ${target} profile '${profileRaw}'`);
+    }
+    profile = found;
   }
 
   const offRes = parseNonNegIntFlag(flagValue(flags, "offset"), "offset");
@@ -3486,8 +3489,41 @@ function runScaffold(args: readonly string[]): ExperimentalResult {
   const lenRes = parseNonNegIntFlag(flagValue(flags, "length"), "length");
   if (!lenRes.ok) return lenRes.result;
 
-  const hexBytes = parsedHex.map.bytes;
   const start = offRes.value ?? 0;
+  if (lenRes.value !== null && lenRes.value > profile.maxLeafBytes) {
+    return jsonOut(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: "capacity-overflow",
+        message: `requested length ${String(lenRes.value)} exceeds profile ${profile.id} maximum of ${String(profile.maxLeafBytes)} bytes`,
+      }),
+    );
+  }
+  const maxSliceFileBytes = Math.max(profile.maxLeafBytes, 65_536);
+  if (start > maxSliceFileBytes) {
+    return jsonOut(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: "capacity-overflow",
+        message: `requested offset ${String(start)} exceeds scaffold maximum hex image bound of ${String(maxSliceFileBytes)} bytes`,
+      }),
+    );
+  }
+  const maxGapExpandBytes =
+    offRes.value === null && lenRes.value === null
+      ? profile.maxLeafBytes
+      : Math.min(maxSliceFileBytes, start + (lenRes.value ?? profile.maxLeafBytes));
+
+  const hexFile = readBoundedUtf8(hexPath, "hex");
+  if (!hexFile.ok) return hexFile.result;
+  const parsedHex = parseHexWithGaps(hexFile.text, hexPath, maxGapExpandBytes);
+  if (!parsedHex.ok) {
+    return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: parsedHex.error.message }));
+  }
+
+  const hexBytes = parsedHex.map.bytes;
   const end = lenRes.value !== null ? start + lenRes.value : hexBytes.length;
   if (start > hexBytes.length || end > hexBytes.length || end <= start) {
     return jsonOut(
@@ -3496,6 +3532,16 @@ function runScaffold(args: readonly string[]): ExperimentalResult {
         ok: false,
         code: "slice-out-of-range",
         message: `slice [${String(start)}, ${String(end)}) is outside hex length ${String(hexBytes.length)}`,
+      }),
+    );
+  }
+  if (end - start > profile.maxLeafBytes) {
+    return jsonOut(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: "capacity-overflow",
+        message: `routine is ${String(end - start)} bytes; profile ${profile.id} maximum is ${String(profile.maxLeafBytes)}`,
       }),
     );
   }
@@ -3528,16 +3574,6 @@ function runScaffold(args: readonly string[]): ExperimentalResult {
       return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: sv.code, message: sv.message }));
     }
     parsedSpec = sv.spec;
-  }
-
-  const profileRaw = flagValue(flags, "profile");
-  let profile: LeafProfile = target === "linux-aarch64" ? LEAF_ARM64_PROFILE : FUNC_V2_PROFILE;
-  if (profileRaw !== null && profileRaw.length > 0) {
-    const found = target === "linux-aarch64" ? arm64ProfileById(profileRaw) : profileById(profileRaw);
-    if (found === null) {
-      return usageError(`unknown ${target} profile '${profileRaw}'`);
-    }
-    profile = found;
   }
 
   const built = buildProofScaffold({

@@ -269,6 +269,14 @@ export function buildProofScaffold(opts: BuildScaffoldOptions): BuildScaffoldRes
   }
   const profile: LeafProfile =
     opts.profile ?? (opts.target === "linux-aarch64" ? LEAF_ARM64_PROFILE : FUNC_V2_PROFILE);
+  const maxInsns = opts.target === "linux-aarch64" ? Math.floor(profile.maxLeafBytes / 4) : profile.maxLeafBytes;
+  if (opts.bytes.length > profile.maxLeafBytes) {
+    return {
+      ok: false,
+      code: "capacity-overflow",
+      message: `routine is ${String(opts.bytes.length)} bytes; profile ${profile.id} maximum is ${String(profile.maxLeafBytes)}`,
+    };
+  }
 
   const ver = verifyLeafWithStates(opts.bytes, profile, null, opts.contract);
   let insns: DecodedInsn[];
@@ -279,12 +287,22 @@ export function buildProofScaffold(opts: BuildScaffoldOptions): BuildScaffoldRes
   if (ver.ok) {
     insns = ver.insns;
   } else {
+    if (ver.result.code === "capacity-overflow") {
+      return { ok: false, code: ver.result.code, message: ver.result.message };
+    }
     const dec = opts.target === "linux-aarch64" ? decodeArm64Leaf(opts.bytes) : decodeLeaf(opts.bytes);
     if (!dec.ok) {
       return {
         ok: false,
         code: "scaffold-decode-failed",
         message: `unable to decode ${opts.target} routine at offset 0x${dec.offset.toString(16)}: ${dec.message}`,
+      };
+    }
+    if (dec.insns.length > maxInsns) {
+      return {
+        ok: false,
+        code: "capacity-overflow",
+        message: `decoded ${String(dec.insns.length)} instructions; profile ${profile.id} maximum is ${String(maxInsns)}`,
       };
     }
     insns = dec.insns;
@@ -358,15 +376,16 @@ export function buildProofScaffold(opts: BuildScaffoldOptions): BuildScaffoldRes
         boundRegsByParam.set(p.name, { reg, base: chosenBase, sort });
       }
     }
-    const retRegsOrder =
+    const retRegsOrder: readonly string[] =
       opts.target === "linux-x86_64"
-        ? (["rax", "rdx", "rcx", "r8", "r9", "r10", "r11"] as const)
-        : (["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"] as const);
-    const boolRetFlags = ["cf", "zf", "sf", "of"] as const;
+        ? ["rax", "rdx", "rcx", "r8", "r9", "r10", "r11"]
+        : ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"];
+    const boolRetFlags: readonly string[] =
+      opts.target === "linux-aarch64" ? ["c", "z", "n", "v"] : ["cf", "zf", "sf", "of"];
     const usedRetLocs = new Set<string>();
     for (let i = 0; i < opts.spec.returns.length; i++) {
       const r = opts.spec.returns[i] as RoutineSpec["returns"][number];
-      if (r.sort === "bool" && r.abiReg === undefined && opts.target === "linux-x86_64") {
+      if (r.sort === "bool" && r.abiReg === undefined) {
         let chosenFlag: string | null = null;
         for (let fi = 0; fi < boolRetFlags.length; fi++) {
           const fl = boolRetFlags[fi] as string;
