@@ -26,7 +26,9 @@ import {
 } from "./decode.ts";
 import { WASM_ORACLE_NAME } from "./oracle.ts";
 import { wasmSlotSlackProblem } from "./slot.ts";
+import type { BrowserHostImportSpec } from "./host-imports.ts";
 import {
+  isBrowserHostImportsProfile,
   resolveEffectiveAllowMemoryGrow,
   validateWasmImportForProfile,
   validateWasmMemoryLimits,
@@ -112,6 +114,8 @@ export type WasmValidateOptions = {
   threads?: boolean;
   /** Opt in to statically bounded `memory.grow` on non-leaf, non-shared module profiles (refused on leaf & shared profiles). */
   allowBoundedMemoryGrow?: boolean;
+  /** Optional operator-attested browser host imports (`wasm32-browser` / `wasm64-browser` only). */
+  hostImports?: readonly BrowserHostImportSpec[];
   /** Require 5-byte padded LEB128 section and code-body size headers plus 0x00 slot slack. */
   requirePadded?: boolean;
   /** Maximum module byte size. Defaults to profile.maxModuleBytes or WASM_MAX_MODULE_BYTES. */
@@ -1893,6 +1897,24 @@ export function validateDecodedWasmModule(
     };
   }
   const allowThreads = threadsRes.allowThreads;
+  const hostImports = options.hostImports;
+  if (hostImports !== undefined && hostImports.length > 0 && (profile === null || !isBrowserHostImportsProfile(profile))) {
+    return {
+      ok: false,
+      code: "host-imports-disallowed",
+      message:
+        profile === null
+          ? "browser --host-imports-file requires a wasm32-browser or wasm64-browser profile"
+          : `profile ${profile.id} does not support browser --host-imports-file`,
+      section: "import",
+      funcIndex: null,
+      offset: null,
+      bytesHex: null,
+      facts: null,
+      oracle: { used: false, name: null, checked: 0 },
+      disagreements: [],
+    };
+  }
   const allowMemoryGrow =
     profile !== null
       ? resolveEffectiveAllowMemoryGrow(profile, options.allowBoundedMemoryGrow)
@@ -2030,7 +2052,7 @@ export function validateDecodedWasmModule(
     const imp = mod.imports[i]!;
     if (profile !== null) {
       const impFuncType = imp.desc.kind === "func" ? (mod.types[imp.desc.typeIndex] ?? null) : null;
-      const impCheck = validateWasmImportForProfile(imp, impFuncType, profile);
+      const impCheck = validateWasmImportForProfile(imp, impFuncType, profile, hostImports);
       if (impCheck.ok === false) {
         return failRes({
           code: impCheck.code,

@@ -11,6 +11,11 @@
  * TypeScript interpreter, while Wasmtime, V8, and `wasm-tools` serve as CI references only.
  */
 import {
+  browserHostImportMatchesSignature,
+  findBrowserHostImport,
+  type BrowserHostImportSpec,
+} from "./host-imports.ts";
+import {
   WASM64_BROWSER_MAX_MEMORY_PAGES,
   WASM_CORE_LEAF_MAX_BYTES,
   WASM_CORE_SIMD_MAX_BYTES,
@@ -875,10 +880,16 @@ export function validateWasmMemoryLimits(limits: WasmLimits, profile: WasmProfil
  * - `wasm32-wasi` permits only function imports in the 18-function `wasi_snapshot_preview1`
  *   allowlist whose declared type matches the exact WASI preview1 signature.
  */
+/** True when `profile` is a non-threads browser profile eligible for opt-in `--host-imports-file`. */
+export function isBrowserHostImportsProfile(profile: WasmProfile): boolean {
+  return profile.id === WASM32_BROWSER_PROFILE.id || profile.id === WASM64_BROWSER_PROFILE.id;
+}
+
 export function validateWasmImportForProfile(
   imp: WasmImport,
   funcType: WasmFuncType | null,
   profile: WasmProfile,
+  hostImports?: readonly BrowserHostImportSpec[],
 ): WasmPolicyCheck {
   if (profile.imports.allowWasi === false && isWasiModuleName(imp.module)) {
     return {
@@ -901,6 +912,45 @@ export function validateWasmImportForProfile(
       };
     }
     return validateWasmMemoryLimits(imp.desc.memoryType.limits, profile);
+  }
+  if (profile.imports.kind === "browser-none" && hostImports !== undefined && hostImports.length > 0) {
+    if (!isBrowserHostImportsProfile(profile)) {
+      return {
+        ok: false,
+        code: "host-imports-disallowed",
+        message: `profile ${profile.id} does not support browser --host-imports-file`,
+      };
+    }
+    if (imp.desc.kind !== "func") {
+      return {
+        ok: false,
+        code: "import-not-allowed",
+        message: `profile ${profile.id} browser host-imports allows only function imports, got ${imp.desc.kind} ${imp.module}.${imp.name}`,
+      };
+    }
+    if (funcType === null) {
+      return {
+        ok: false,
+        code: "import-signature-mismatch",
+        message: `import ${imp.module}.${imp.name} has no resolved function type`,
+      };
+    }
+    const spec = findBrowserHostImport(hostImports, imp.module, imp.name);
+    if (spec === null) {
+      return {
+        ok: false,
+        code: "import-not-allowed",
+        message: `import ${imp.module}.${imp.name} is not declared in --host-imports-file`,
+      };
+    }
+    if (!browserHostImportMatchesSignature(spec, funcType)) {
+      return {
+        ok: false,
+        code: "import-signature-mismatch",
+        message: `import ${imp.module}.${imp.name} signature does not match --host-imports-file declaration`,
+      };
+    }
+    return { ok: true };
   }
   if (profile.imports.kind === "none" || profile.imports.kind === "browser-none") {
     return {

@@ -33,7 +33,14 @@ import {
 import { WASM_ORACLE_NAME } from "./oracle.ts";
 import { decodeU32Leb } from "./slot.ts";
 import {
+  buildHostImportAssumptions,
+  findBrowserHostImport,
+  type BrowserHostImportAssumption,
+  type BrowserHostImportSpec,
+} from "./host-imports.ts";
+import {
   WASM32_LEAF_PROFILE,
+  isBrowserHostImportsProfile,
   resolveEffectiveAllowMemoryGrow,
   validateWasmImportForProfile,
   validateWasmMemoryLimits,
@@ -86,6 +93,8 @@ export type WasmCalleeSpec = {
   isImport?: boolean;
   /** Allowlisted WASI preview1 function name when this callee is a `wasi_snapshot_preview1` import. */
   wasiImport?: WasiAllowedFunction;
+  /** Operator-attested browser host import specification when `--host-imports-file` is active. */
+  browserHostImport?: BrowserHostImportSpec;
   /** Statically proved worst-case cumulative `memory.grow` pages across this callee and its callees. */
   maxGrowPages?: number;
 };
@@ -213,6 +222,7 @@ export type WasmLeafVerifyResult = {
   disagreements: WasmDisagreement[];
   waived?: WasmWaivedSite[];
   assumptions?: WasmLeafAssumptions;
+  hostImportAssumptions?: readonly BrowserHostImportAssumption[];
   race_freedom?: "not-checked";
 };
 
@@ -1712,6 +1722,43 @@ function checkWasiMemoryAccess(
   }
 }
 
+function checkBrowserHostImportMemory(
+  spec: BrowserHostImportSpec,
+  args: readonly AbsVal[],
+  mem0: WasmMemoryBound | undefined,
+  maxInputBytes: number,
+  insn: WasmInsn,
+  subRegions: readonly WasmMemorySubRegion[],
+): Failure | null {
+  if (spec.memoryEffect === "none") return null;
+  if (mem0 === undefined) {
+    return {
+      code: "wasm-unknown-memory",
+      message: `host import ${spec.module}.${spec.name} declares memory spans but linear memory 0 is absent`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
+  const memBytes = mem0.minBytes;
+  for (let i = 0; i < spec.declaredSpans.length; i++) {
+    const sp = spec.declaredSpans[i]!;
+    const ptr = args[sp.ptrParam] ?? makeTop();
+    const len = args[sp.lenParam] ?? makeTop();
+    const err = checkBulkMemoryRange(
+      ptr,
+      len,
+      memBytes,
+      maxInputBytes,
+      insn,
+      sp.access === "write" ? "write" : "read",
+      subRegions,
+    );
+    if (err !== null) return err;
+  }
+  return null;
+}
+
 function checkImportedCalleeMemory(
   callee: WasmCalleeSpec,
   args: readonly AbsVal[],
@@ -1721,7 +1768,18 @@ function checkImportedCalleeMemory(
   insn: WasmInsn,
   subRegions: readonly WasmMemorySubRegion[],
 ): Failure | null {
-  if (subRegions.length === 0 || callee.isImport !== true) return null;
+  if (callee.isImport !== true) return null;
+  if (callee.browserHostImport !== undefined) {
+    return checkBrowserHostImportMemory(
+      callee.browserHostImport,
+      args,
+      mem0,
+      maxInputBytes,
+      insn,
+      subRegions,
+    );
+  }
+  if (subRegions.length === 0) return null;
   if (callee.wasiImport === undefined) {
     return {
       code: "memory-region-violation",
@@ -4081,7 +4139,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           );
           break;
         }
-        if (callee.isImport === true && !allowWasiCalls) {
+        if (callee.isImport === true && !allowWasiCalls && callee.browserHostImport === undefined) {
           fail(
             "side-effect-disallowed",
             `profile ${profile.id} forbids calling host/WASI import function ${String(calleeIdx)}`,
@@ -4096,10 +4154,16 @@ const MAX_LOOP_BACK_EDGES = 256;
         for (let i = 0; i < callee.results.length; i++) cResults.push(valTypeCode(callee.results[i]!));
         const argVals = popValsWithAbs(cParams, insn);
         if (failure !== null) break;
-        if (callee.isImport === true && callee.wasiImport !== "proc_exit" && callee.wasiImport !== "fd_close") {
+        if (
+          callee.isImport === true &&
+          ((callee.browserHostImport !== undefined && callee.browserHostImport.memoryEffect === "write_declared") ||
+            (callee.browserHostImport === undefined &&
+              callee.wasiImport !== "proc_exit" &&
+              callee.wasiImport !== "fd_close"))
+        ) {
           writesMemory = true;
         }
-        if (pass === 1 && subRegions.length > 0 && callee.isImport === true) {
+        if (pass === 1 && callee.isImport === true && (subRegions.length > 0 || callee.browserHostImport !== undefined)) {
           const impErr = checkImportedCalleeMemory(
             callee,
             argVals,
@@ -4276,7 +4340,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             );
             break;
           }
-          if (callee.isImport === true && !allowWasiCalls) {
+          if (callee.isImport === true && !allowWasiCalls && callee.browserHostImport === undefined) {
             fail(
               "side-effect-disallowed",
               `profile ${profile.id} forbids call_indirect to host/WASI import function ${String(targetFn)}`,
@@ -4285,10 +4349,16 @@ const MAX_LOOP_BACK_EDGES = 256;
             );
             break;
           }
-          if (callee.isImport === true && callee.wasiImport !== "proc_exit" && callee.wasiImport !== "fd_close") {
+          if (
+            callee.isImport === true &&
+            ((callee.browserHostImport !== undefined && callee.browserHostImport.memoryEffect === "write_declared") ||
+              (callee.browserHostImport === undefined &&
+                callee.wasiImport !== "proc_exit" &&
+                callee.wasiImport !== "fd_close"))
+          ) {
             writesMemory = true;
           }
-          if (pass === 1 && subRegions.length > 0 && callee.isImport === true) {
+          if (pass === 1 && callee.isImport === true && (subRegions.length > 0 || callee.browserHostImport !== undefined)) {
             const impErr = checkImportedCalleeMemory(
               callee,
               argVals,
@@ -4361,7 +4431,7 @@ const MAX_LOOP_BACK_EDGES = 256;
                 );
                 break;
               }
-              if (callee.isImport === true && !allowWasiCalls) {
+              if (callee.isImport === true && !allowWasiCalls && callee.browserHostImport === undefined) {
                 fail(
                   "side-effect-disallowed",
                   `profile ${profile.id} forbids call_indirect to host/WASI import function ${String(targetFn)}`,
@@ -4370,10 +4440,16 @@ const MAX_LOOP_BACK_EDGES = 256;
                 );
                 break;
               }
-              if (callee.isImport === true && callee.wasiImport !== "proc_exit" && callee.wasiImport !== "fd_close") {
+              if (
+                callee.isImport === true &&
+                ((callee.browserHostImport !== undefined && callee.browserHostImport.memoryEffect === "write_declared") ||
+                  (callee.browserHostImport === undefined &&
+                    callee.wasiImport !== "proc_exit" &&
+                    callee.wasiImport !== "fd_close"))
+              ) {
                 writesMemory = true;
               }
-              if (pass === 1 && subRegions.length > 0 && callee.isImport === true) {
+              if (pass === 1 && callee.isImport === true && (subRegions.length > 0 || callee.browserHostImport !== undefined)) {
                 const impErr = checkImportedCalleeMemory(
                   callee,
                   argVals,
@@ -5941,6 +6017,8 @@ export type WasmModuleVerifyOptions = {
   workerOnly?: boolean;
   /** Opt in to statically bounded `memory.grow` on non-leaf, non-shared module profiles (refused on leaf & shared profiles). */
   allowBoundedMemoryGrow?: boolean;
+  /** Optional operator-attested browser host imports (`wasm32-browser` / `wasm64-browser` only). */
+  hostImports?: readonly BrowserHostImportSpec[];
 };
 
 export type WasmModuleVerifyCliFlags = {
@@ -5951,6 +6029,7 @@ export type WasmModuleVerifyCliFlags = {
   ptrAlignArg: string | null;
   workerOnly: boolean;
   allowBoundedMemoryGrow?: boolean;
+  hostImports?: readonly BrowserHostImportSpec[];
 };
 
 export type WasmModuleVerifyOptionsBuildResult =
@@ -5985,6 +6064,7 @@ export function buildWasmModuleVerifyOptions(
       ptrAlign,
       workerOnly: flags.workerOnly,
       allowBoundedMemoryGrow: flags.allowBoundedMemoryGrow === true,
+      hostImports: flags.hostImports,
     },
   };
 }
@@ -6112,9 +6192,22 @@ export function verifyWasmModuleLeaf(
   let importedFuncs = 0;
   const memories: WasmMemoryBound[] = [];
   const allTables: WasmTableBound[] = [];
+  const hostImports = options.hostImports;
+  if (hostImports !== undefined && hostImports.length > 0 && !isBrowserHostImportsProfile(profile)) {
+    return {
+      ...base,
+      code: "host-imports-disallowed",
+      message: `profile ${profile.id} does not support browser --host-imports-file`,
+      violatedInvariant: "import-policy",
+      oracle: oracleInfo,
+    };
+  }
   const allFuncTypes: WasmFuncType[] = [];
   const allFuncTypeIndices: number[] = [];
   const importedWasiNames: (WasiAllowedFunction | undefined)[] = [];
+  const importedBrowserHosts: (BrowserHostImportSpec | undefined)[] = [];
+  const usedBrowserHosts: BrowserHostImportSpec[] = [];
+  let hasHostTableWriter = false;
   const importedGlobals: { valType: WasmValType; mutable: boolean }[] = [];
   const allGlobals: { valType: WasmValType; mutable: boolean }[] = [];
   const declaredFuncs = new Set<number>();
@@ -6122,7 +6215,7 @@ export function verifyWasmModuleLeaf(
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i]!;
     const impFt = imp.desc.kind === "func" ? (mod.types[imp.desc.typeIndex] ?? null) : null;
-    const impCheck = validateWasmImportForProfile(imp, impFt, profile);
+    const impCheck = validateWasmImportForProfile(imp, impFt, profile, hostImports);
     if (impCheck.ok === false) {
       return {
         ...base,
@@ -6142,10 +6235,27 @@ export function verifyWasmModuleLeaf(
           oracle: oracleInfo,
         };
       }
+      const hostSpec = findBrowserHostImport(hostImports, imp.module, imp.name);
+      if (hostSpec !== null) {
+        if (hostSpec.reentry === "may_reenter") {
+          return {
+            ...base,
+            code: "host-import-reentry-disallowed",
+            message: `browser host import ${hostSpec.module}.${hostSpec.name} declares reentry: "may_reenter", which violates acyclic verification`,
+            violatedInvariant: "acyclic-calls",
+            oracle: oracleInfo,
+          };
+        }
+        if (hostSpec.tableEffect === "write") {
+          hasHostTableWriter = true;
+        }
+        usedBrowserHosts.push(hostSpec);
+      }
       allFuncTypes.push(impFt);
       allFuncTypeIndices.push(imp.desc.typeIndex);
       const wasiSpec = imp.module === WASI_PREVIEW1_MODULE ? findWasiImport(imp.name) : null;
       importedWasiNames.push(wasiSpec !== null ? wasiSpec.name : undefined);
+      importedBrowserHosts.push(hostSpec !== null ? hostSpec : undefined);
       importedFuncs += 1;
     } else if (imp.desc.kind === "table") {
       const lim = imp.desc.tableType.limits;
@@ -6727,6 +6837,18 @@ export function verifyWasmModuleLeaf(
   // Only build immutable-table metadata and intern type signatures when the module actually
   // contains `call_indirect`. All work is charged to `workBudget`, table/slot counts are capped,
   // and active element segments are processed in a single pass.
+  if (hasHostTableWriter) {
+    mutatedTables.add(-1);
+    if (referencedIndirectTables.size > 0) {
+      return {
+        ...base,
+        code: "host-import-table-mutation-disallowed",
+        message: "browser host import declares table_effect: \"write\", which is incompatible with immutable-table call_indirect certification",
+        violatedInvariant: "acyclic-calls",
+        oracle: oracleInfo,
+      };
+    }
+  }
   const immutableTables = new Map<number, WasmImmutableTable>();
   let moduleTypeSigIds: number[] | null = null;
   const MAX_IMMUTABLE_TABLES = 64;
@@ -6939,14 +7061,22 @@ export function verifyWasmModuleLeaf(
   for (let i = 0; i < importedFuncs; i++) {
     const ft = allFuncTypes[i]!;
     const wasiName = importedWasiNames[i];
+    const browserHost = importedBrowserHosts[i];
+    const isHostPure =
+      browserHost !== undefined &&
+      browserHost.memoryEffect === "none" &&
+      browserHost.globalEffect !== "write" &&
+      browserHost.tableEffect !== "write" &&
+      browserHost.reentry === "none";
     calleesByIndex.set(i, {
       index: i,
       params: ft.params,
       results: ft.results,
       calls: [],
-      pure: false,
+      pure: isHostPure,
       isImport: true,
       wasiImport: wasiName,
+      browserHostImport: browserHost,
     });
     callAdj.set(i, []);
   }
@@ -7520,5 +7650,6 @@ export function verifyWasmModuleLeaf(
     facts: combined,
     oracle: oracleInfo,
     waived: waivedSites.length > 0 ? waivedSites : undefined,
+    hostImportAssumptions: usedBrowserHosts.length > 0 ? buildHostImportAssumptions(usedBrowserHosts) : undefined,
   };
 }
