@@ -1,0 +1,18 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "compress/deflate_stored_encode",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:213e50cc22a5990a944674320cd35663c9b1655d4737727a15f6ae130c1746e4",
+    "intent.md": "sha256:f8ccea37c409a05ea75ccddded6bebfcc73469b75dff65f6e0705b053b9442ea",
+    "proof/x86_64/proof.json": "sha256:4973e78a45817d9e358c7475cefb4847bca4e897cdfaa62abda2fbce2018cb23",
+    "spec.json": "sha256:87aadbb2c2e84a5ac29e9b33159354347849536b6515f96c75a60c847b6b162c",
+    "src/x86_64/deflate_stored_encode.hex": "sha256:d69d747e49b9a7834fdc31df182d6328f4c8541f5cd7f604675d70f194f02f17",
+    "tests/public.json": "sha256:250f710a1c99fde8671843458413a480d3024a214a1872bc68fba088bf1ad2d3",
+    "x86_64/convention.md": "sha256:246f1e68924ab08a5f7677636910b18f7d5b554035c25f984f1f41ea7770faf0",
+    "x86_64/proof-card.md": "sha256:a6214b39b213cdd691ffe0766cef5df3073972b5d3230aff8027ae1ef314b2de"
+  },
+  "bundle_digest": "sha256:f81be4090482f2eefd732f0d42a5cffe06aa542d7fb95d52a00fe2006c8407fc",
+  "tests_digest": "sha256:f6db9d4854c7db45eceef62649e892183701b2151a485fa83f26b19f20dad6bf"
+}

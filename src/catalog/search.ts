@@ -217,6 +217,12 @@ const ROSETTA_ALIASES: ReadonlyMap<string, readonly string[]> = new Map<string, 
   ["trailing_zeros", ["math/ctz_u64"]],
   ["ctz", ["math/ctz_u64"]],
   ["isqrt", ["math/isqrt_u32"]],
+  ["zlib", ["compress/zlib_hdr_valid", "core/adler32"]],
+  ["gzip", ["compress/gzip_hdr_len", "core/crc32"]],
+  ["deflate", ["compress/deflate_stored_encode", "compress/deflate_stored_decode", "compress/deflate_stored_hdr_check"]],
+  ["inflate", ["compress/deflate_stored_decode"]],
+  ["lz77", ["compress/lz77_match_len"]],
+  ["compress", ["compress/deflate_stored_encode", "compress/deflate_stored_decode", "compress/lz77_match_len"]],
 ]);
 
 /** Splits camelCase, snake_case, `::`, `/`, `-`, and punctuation into lowercase tokens. */

@@ -1,0 +1,16 @@
+0000: 48 c7 c0 ff ff ff ff  ; mov rax, -1
+0007: 48 83 fe 05           ; cmp rsi, 5
+000b: 72 28                 ; jb done
+000d: 0f b6 0f              ; movzx ecx, byte [rdi]
+0010: f7 c1 fe 00 00 00     ; test ecx, 0xfe
+0016: 75 1d                 ; jne done
+0018: 0f b7 4f 01           ; movzx ecx, word [rdi+1]
+001c: 0f b7 57 03           ; movzx edx, word [rdi+3]
+0020: 31 ca                 ; xor edx, ecx
+0022: 81 fa ff ff 00 00     ; cmp edx, 0xffff
+0028: 75 0b                 ; jne done
+002a: 48 8d 51 05           ; lea rdx, [rcx+5]
+002e: 48 39 f2              ; cmp rdx, rsi
+0031: 77 02                 ; ja done
+0033: 89 c8                 ; mov eax, ecx
+0035: c3                    ; done: ret
