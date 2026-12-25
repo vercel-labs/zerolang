@@ -20,6 +20,7 @@ import {
   hasProofCoverageFlags,
   runExperimentalProofCoverage,
 } from "./experimental/prove/coverage-bridge.ts";
+import { runExperimentalProveLsp } from "./experimental/prove/lsp-bridge.ts";
 import {
   EXPERIMENTAL_ENV,
   EXPERIMENTAL_FEATURES,
@@ -58,6 +59,18 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
         process.stdout.write(pRes.stdout);
         process.stderr.write(pRes.stderr);
         return pRes.status;
+      }
+    }
+    if (command === "lsp") {
+      let hasProve = false;
+      for (let i = 0; i < features.length; i++) {
+        if (features[i]!.name === "prove") {
+          hasProve = true;
+          break;
+        }
+      }
+      if (hasProve) {
+        return runExperimentalProveLsp(argv.slice(3), VERSION);
       }
     }
   }

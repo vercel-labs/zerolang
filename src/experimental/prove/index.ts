@@ -85,7 +85,13 @@ export {
   type ProofCounterexampleSource,
   type ProofCounterexampleValue,
 } from "./counterexample.ts";
-export { PROVE_FEATURE } from "./cli.ts";
+export { PROVE_FEATURE, checkProveCacheReadOnly, runProveReadOnly, type ProveCacheProbeResult } from "./cli.ts";
+export {
+  createExperimentalLspProofHook,
+  runExperimentalProveLsp,
+  type LspProofHookOptions,
+  type LspProofStatus,
+} from "./lsp-bridge.ts";
 export {
   emptyCompactScope,
   formatCompactExpr,

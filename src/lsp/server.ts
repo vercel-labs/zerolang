@@ -60,10 +60,46 @@ import {
   type JsonValue,
 } from "./protocol.ts";
 
+export const PROVE_RANGE_COMMAND = "zero.proveRange";
+
+/**
+ * Optional read-only proof integration hook injected exclusively by `src/cli.ts` when
+ * `--experimental=prove` is opted in. `src/lsp/` never imports `src/experimental/`.
+ */
+export type LspProofHook = {
+  diagnosticsForDocument(
+    uri: string,
+    text: string,
+    map: ByteSourceMap | null,
+    arch: ArchDescriptor,
+  ): Diagnostic[];
+  hoverSummaryForPosition(
+    uri: string,
+    text: string,
+    map: ByteSourceMap | null,
+    position: Position,
+    arch: ArchDescriptor,
+  ): string | null;
+  onDidSave(
+    uri: string,
+    text: string,
+    map: ByteSourceMap | null,
+    arch: ArchDescriptor,
+  ): Diagnostic[];
+  onDidClose(uri: string): void;
+  proveRange(
+    uri: string,
+    text: string | null,
+    line: number | null,
+    arch: ArchDescriptor,
+  ): JsonObject;
+};
+
 export type ServerState = {
   documents: Map<string, Document>;
   shutdownRequested: boolean;
   arch?: ArchDescriptor;
+  proofHook?: LspProofHook;
 };
 
 function serverArch(state: ServerState): ArchDescriptor {
@@ -246,7 +282,7 @@ function documentMap(document: Document): ByteSourceMap | null {
 }
 
 /** Sends the diagnostics for one open document, if the document is open. */
-function publishFor(state: ServerState, uri: string, write: Writer): void {
+function publishFor(state: ServerState, uri: string, write: Writer, saved = false): void {
   const document = state.documents.get(uri);
   if (document === undefined) {
     write(JSON.stringify(notification("textDocument/publishDiagnostics", {
@@ -259,7 +295,16 @@ function publishFor(state: ServerState, uri: string, write: Writer): void {
   const docArch = archForDocument(document.text, serverArch(state));
   const analysis = analyze(document.text, uri, docArch);
   document.map = analysis.map;
-  const diagnostics = diagnosticsFromAnalysis(document.text, analysis, docArch).map(diagnosticJson);
+  const allDiags = diagnosticsFromAnalysis(document.text, analysis, docArch);
+  if (state.proofHook !== undefined) {
+    const proofDiags = saved
+      ? state.proofHook.onDidSave(uri, document.text, analysis.map, docArch)
+      : state.proofHook.diagnosticsForDocument(uri, document.text, analysis.map, docArch);
+    for (let i = 0; i < proofDiags.length; i++) {
+      allDiags.push(proofDiags[i] as Diagnostic);
+    }
+  }
+  const diagnostics = allDiags.map(diagnosticJson);
   write(JSON.stringify(notification("textDocument/publishDiagnostics", {
     uri,
     version: document.version,
@@ -267,7 +312,24 @@ function publishFor(state: ServerState, uri: string, write: Writer): void {
   })));
 }
 
-function initializeResult(version: string): JsonObject {
+function initializeResult(version: string, hasProofHook = false): JsonObject {
+  if (hasProofHook) {
+    return {
+      capabilities: {
+        textDocumentSync: {
+          openClose: true,
+          change: 2,
+          save: { includeText: true },
+        },
+        hoverProvider: true,
+        definitionProvider: true,
+        referencesProvider: true,
+        codeActionProvider: true,
+        executeCommandProvider: { commands: [PREVIEW_COMMAND, PROVE_RANGE_COMMAND] },
+      },
+      serverInfo: { name: SERVER_NAME, version },
+    };
+  }
   return {
     capabilities: {
       textDocumentSync: 2,
@@ -319,7 +381,7 @@ export function handleMessage(
         }
         state.arch = resolved;
       }
-      write(JSON.stringify(resultResponse(id, initializeResult(version))));
+      write(JSON.stringify(resultResponse(id, initializeResult(version, state.proofHook !== undefined))));
       return null;
     }
     if (method === "shutdown") {
@@ -334,9 +396,28 @@ export function handleMessage(
         return fail(INVALID_PARAMS, "hover needs a textDocument uri and a position");
       }
       const document = state.documents.get(uri);
-      const hover = document === undefined
-        ? null
-        : hoverAtMap(documentMap(document), position, archForDocument(document.text, serverArch(state)));
+      let hover: Hover | null = null;
+      if (document !== undefined) {
+        const docArch = archForDocument(document.text, serverArch(state));
+        const map = documentMap(document);
+        hover = hoverAtMap(map, position, docArch);
+        if (state.proofHook !== undefined) {
+          const proofSummary = state.proofHook.hoverSummaryForPosition(uri, document.text, map, position, docArch);
+          if (proofSummary !== null && proofSummary.length > 0) {
+            if (hover !== null) {
+              hover = {
+                contents: { kind: "markdown", value: hover.contents.value + "\n\n---\n\n" + proofSummary },
+                range: hover.range,
+              };
+            } else {
+              hover = {
+                contents: { kind: "markdown", value: proofSummary },
+                range: { start: { line: position.line, character: 0 }, end: { line: position.line, character: 1 } },
+              };
+            }
+          }
+        }
+      }
       write(JSON.stringify(resultResponse(id, hover === null ? null : hoverJson(hover))));
       return null;
     }
@@ -388,6 +469,21 @@ export function handleMessage(
     }
     if (method === "workspace/executeCommand") {
       const command = stringField(params, "command");
+      if (command === PROVE_RANGE_COMMAND && state.proofHook !== undefined) {
+        const list = field(params, "arguments");
+        const first = Array.isArray(list) && list.length > 0 ? (list[0] as JsonValue) : undefined;
+        const reqUri = stringField(first, "uri");
+        if (reqUri === null || reqUri.length === 0) {
+          return fail(INVALID_PARAMS, "proveRange takes {uri, line?}");
+        }
+        const line = integerField(first, "line");
+        const document = state.documents.get(reqUri);
+        const docText = document !== undefined ? document.text : null;
+        const docArch = document !== undefined ? archForDocument(document.text, serverArch(state)) : serverArch(state);
+        const payload = state.proofHook.proveRange(reqUri, docText, line, docArch);
+        write(JSON.stringify(resultResponse(id, payload)));
+        return null;
+      }
       if (command !== PREVIEW_COMMAND) {
         return fail(INVALID_PARAMS, "unknown command: " + (command === null ? "(none)" : command));
       }
@@ -413,7 +509,7 @@ export function handleMessage(
       return null;
     }
     if (method === "textDocument/didOpen" || method === "textDocument/didChange" ||
-      method === "textDocument/didClose") {
+      method === "textDocument/didSave" || method === "textDocument/didClose") {
       return fail(INVALID_REQUEST, method + " is a notification");
     }
     if (method === "exit" || method === "initialized") {
@@ -466,12 +562,33 @@ export function handleMessage(
     publishFor(state, uri, write);
     return null;
   }
+  if (method === "textDocument/didSave") {
+    const uri = readUri(params);
+    if (uri === null) {
+      return null;
+    }
+    const current = state.documents.get(uri);
+    const savedText = stringField(params, "text");
+    if (current !== undefined) {
+      if (savedText !== null && savedText !== current.text) {
+        state.documents.set(uri, { uri, text: savedText, version: current.version });
+      }
+      publishFor(state, uri, write, true);
+    } else if (savedText !== null) {
+      state.documents.set(uri, { uri, text: savedText, version: 0 });
+      publishFor(state, uri, write, true);
+    }
+    return null;
+  }
   if (method === "textDocument/didClose") {
     const uri = readUri(params);
     if (uri === null) {
       return null;
     }
     state.documents.delete(uri);
+    if (state.proofHook !== undefined) {
+      state.proofHook.onDidClose(uri);
+    }
     publishFor(state, uri, write);
     return null;
   }
@@ -493,8 +610,17 @@ function parseBody(body: string): JsonObject | null {
  * Serves the process's stdin and stdout until an `exit` notification or the end of input.
  * One process-wide server, started once by the `lsp` command.
  */
-export function runLspServer(version: string, arch: ArchDescriptor = DEFAULT_ARCH): number {
-  const state: ServerState = { documents: new Map<string, Document>(), shutdownRequested: false, arch };
+export function runLspServer(
+  version: string,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+  proofHook?: LspProofHook,
+): number {
+  const state: ServerState = {
+    documents: new Map<string, Document>(),
+    shutdownRequested: false,
+    arch,
+    ...(proofHook !== undefined ? { proofHook } : {}),
+  };
   let buffer: Buffer = Buffer.alloc(0);
 
   const write: Writer = (payload: string) => {
