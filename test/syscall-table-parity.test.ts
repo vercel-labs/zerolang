@@ -348,6 +348,54 @@ test("resolveExecutionPolicy enforces separate ceilings, pre-grant ISA exclusion
   assert.equal(omitReq.ok, false);
   if (!omitReq.ok) assert.equal(omitReq.code, "syscall-missing-required");
 
+  // 7. Regression: t0-safe syscall outside run-elf default ceiling (`clock_gettime`) is unlocked by `core-ext`.
+  const noClockGrant = resolveExecutionPolicy({
+    command: "run-elf",
+    runner: "guest-exec",
+    arch: "linux-x86_64",
+    provedSyscalls: ["clock_gettime", "exit_group"],
+    operatorGrants: [],
+  });
+  assert.equal(noClockGrant.ok, false);
+  if (!noClockGrant.ok) {
+    assert.equal(noClockGrant.code, "capability-grant-required");
+    assert.deepEqual(noClockGrant.missingGrants, ["core-ext"]);
+  }
+
+  const withClockGrant = resolveExecutionPolicy({
+    command: "run-elf",
+    runner: "guest-exec",
+    arch: "linux-x86_64",
+    provedSyscalls: ["clock_gettime", "exit_group"],
+    operatorGrants: ["core-ext"],
+  });
+  assert.equal(withClockGrant.ok, true);
+  if (withClockGrant.ok) {
+    assert.deepEqual(withClockGrant.effectiveSyscalls, ["clock_gettime", "exit_group", "rt_sigreturn"]);
+  }
+
+  // 8. Regression: empty provedSyscalls with explicitAllowSyscalls still rejects unproved syscalls.
+  const emptyProvedWiden = resolveExecutionPolicy({
+    command: "run-elf",
+    runner: "guest-exec",
+    arch: "linux-x86_64",
+    provedSyscalls: [],
+    operatorGrants: [],
+    explicitAllowSyscalls: ["openat"],
+  });
+  assert.equal(emptyProvedWiden.ok, false);
+  if (!emptyProvedWiden.ok) assert.equal(emptyProvedWiden.code, "syscall-exceeds-verified");
+
+  const emptyProvedNecessities = resolveExecutionPolicy({
+    command: "run-leaf",
+    runner: "guest-exec",
+    arch: "linux-x86_64",
+    provedSyscalls: [],
+    operatorGrants: [],
+    explicitAllowSyscalls: ["exit_group", "rt_sigreturn"],
+  });
+  assert.equal(emptyProvedNecessities.ok, true);
+
   const forb = resolveExecutionPolicy({
     command: "run-elf",
     runner: "guest-exec",

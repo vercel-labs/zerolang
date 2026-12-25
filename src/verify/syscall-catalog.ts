@@ -520,6 +520,8 @@ export function closedAllowlistForGrant(grant: OperatorGrantId): string[] {
     const e = LINUX_SYSCALL_CATALOG[i]!;
     if (e.tier === wantTier) {
       out.push(e.name);
+    } else if (grant === "core-ext" && e.tier === "t0-safe") {
+      out.push(e.name);
     } else if (grant === "fs-rw" && e.argGuard === "open-ro-or-rw") {
       out.push(e.name);
     }
@@ -770,7 +772,7 @@ export function resolveExecutionPolicy(req: ExecutionPolicyRequest): ExecutionPo
           missingGrants: [g],
         };
       }
-      if (provedSet.size > 0 && !provedSet.has(name) && !isTrustedNecessity) {
+      if (!provedSet.has(name) && !isTrustedNecessity) {
         return {
           ok: false,
           code: "syscall-exceeds-verified",
