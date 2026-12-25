@@ -296,12 +296,19 @@ export function buildDarwinFsConformanceCore(): { readonly bytes: number[]; read
   code.push(...armMovReg(0, 21));
   code.push(...armBl(code.length, slotOffset(17)));
 
-  // rename("sub/a.txt", "sub/b.txt") -> unlink("sub/b.txt") -> rmdir("sub")
+  // rename("sub/a.txt", "sub/b.txt") -> verify rmdir("sub") while nonempty returns canonical HOST_ERRNO.ENOTEMPTY (-39)!
   code.push(...armAddImm(0, 19, 16), ...armMovZ(1, 9), ...armAddImm(2, 19, 32), ...armMovZ(3, 9));
   code.push(...armBl(code.length, slotOffset(20)));
   code.push(...armCmpImm(0, 0));
   fails.push(code.length);
   code.push(...armBcond(COND_NE, 0));
+  code.push(...armMovReg(0, 19), ...armMovZ(1, 3), ...armMovZ(2, HOST_UNLINK_FLAGS.RMDIR));
+  code.push(...armBl(code.length, slotOffset(19)));
+  code.push(...armAddImm(0, 0, -HOST_ERRNO.ENOTEMPTY)); // x0 + 39 == 0 iff canonical -ENOTEMPTY (-39), not Darwin -66!
+  code.push(...armCmpImm(0, 0));
+  fails.push(code.length);
+  code.push(...armBcond(COND_NE, 0));
+  // Now unlink("sub/b.txt") -> rmdir("sub") succeeds (0)
   code.push(...armAddImm(0, 19, 32), ...armMovZ(1, 9), ...armMovZ(2, 0));
   code.push(...armBl(code.length, slotOffset(19)));
   code.push(...armCmpImm(0, 0));
@@ -399,6 +406,38 @@ export function buildDarwinNetConformanceCore(port: number): { readonly bytes: n
   code.push(...armBcond(COND_LT, 0));
   code.push(...armMovReg(23, 0));
 
+  // Verify HOST_POLL_EVENTS.OUT (4) registration & write-readiness notification on connected cli_h (tag=888):
+  // Delete listen_h first so only cli_h OUT event fires!
+  code.push(
+    ...armMovReg(0, 22),
+    ...armMovZ(1, HOST_POLL_OP.DEL),
+    ...armMovReg(2, 20),
+    ...armMovZ(3, HOST_POLL_EVENTS.IN),
+    ...armMovZ(4, 777),
+  );
+  code.push(...armBl(code.length, slotOffset(31)));
+  code.push(
+    ...armMovReg(0, 22),
+    ...armMovZ(1, HOST_POLL_OP.ADD),
+    ...armMovReg(2, 21),
+    ...armMovZ(3, HOST_POLL_EVENTS.OUT),
+    ...armMovZ(4, 888),
+  );
+  code.push(...armBl(code.length, slotOffset(31)));
+  code.push(...armMovReg(0, 22), ...armAddImm(1, 19, 128), ...armMovZ(2, 4), ...armMovZ(3, 1000));
+  code.push(...armBl(code.length, slotOffset(32)));
+  code.push(...armCmpImm(0, 1));
+  fails.push(code.length);
+  code.push(...armBcond(COND_NE, 0));
+  code.push(...armLdrU32(1, 19, 128)); // tag == 888
+  code.push(...armCmpImm(1, 888));
+  fails.push(code.length);
+  code.push(...armBcond(COND_NE, 0));
+  code.push(...armLdrU32(1, 19, 132)); // events == HOST_POLL_EVENTS.OUT (4), NOT 2!
+  code.push(...armCmpImm(1, HOST_POLL_EVENTS.OUT));
+  fails.push(code.length);
+  code.push(...armBcond(COND_NE, 0));
+
   // write(cli_h, "PING", 4) -> read(srv_h, scratch+32, 4) -> stdout
   code.push(...armMovReg(0, 21), ...armMovReg(1, 19), ...armMovZ(2, 4));
   code.push(...armBl(code.length, slotOffset(2)));
@@ -466,12 +505,45 @@ test("Darwin AArch64 audited host shim obeys hard byte ceilings (<=128 B/thunk, 
 
   // Static check: host_dir_read guards len==0 (`cbz x2`) before any subtraction/underflow.
   const dirReadChunk = DARWIN_ARM64_SHIM_CHUNKS.find((c) => c.name === "host_dir_read")!;
+  const copyCstrChunk = DARWIN_ARM64_SHIM_CHUNKS.find((c) => c.name === "copy_cstr_out")!;
+  const erangeVa = copyCstrChunk.va + parseDarwinShimChunkBytes(copyCstrChunk).length - 8;
   const dirReadDec = decodeArm64Leaf(parseDarwinShimChunkBytes(dirReadChunk));
   assert.equal(dirReadDec.ok, true);
   if (dirReadDec.ok) {
     assert.equal(dirReadDec.insns[0]!.opName, "cbz");
     assert.ok(dirReadDec.insns[0]!.readsRegs.includes("x2"));
-    assert.equal(dirReadChunk.va + (dirReadDec.insns[0]!.branchTarget as number), 0x1420); // copy_cstr_out erange (-34)
+    assert.equal(dirReadChunk.va + (dirReadDec.insns[0]!.branchTarget as number), erangeVa);
+  }
+
+  // Static check (PRRT_kwDOSejWrM7I0m11): check_bsd_err + check_bsd_err2 map all 8 differing Darwin errnos
+  // (35->-11, 48->-98, 54->-104, 60->-110, 61->-111, 63->-36, 66->-39, 78->-38).
+  const errChunks = DARWIN_ARM64_SHIM_CHUNKS.filter((c) => c.name === "check_bsd_err" || c.name === "check_bsd_err2");
+  const checkedErrnos = new Set<number>();
+  for (const ec of errChunks) {
+    const dec = decodeArm64Leaf(parseDarwinShimChunkBytes(ec));
+    assert.equal(dec.ok, true);
+    if (dec.ok) {
+      for (const cur of dec.insns) {
+        if (cur.opName === "cmp" && cur.immediate !== null) checkedErrnos.add(cur.immediate);
+      }
+    }
+  }
+  for (const darwinErrno of [35, 48, 54, 60, 61, 63, 66, 78]) {
+    assert.ok(checkedErrnos.has(darwinErrno), `missing Darwin errno translation for ${String(darwinErrno)}`);
+  }
+
+  // Static check (PRRT_kwDOSejWrM7I0m16): fill_kevent tests HOST_POLL_EVENTS.OUT (4) and unpack_kevents emits 4.
+  const fillKev = DARWIN_ARM64_SHIM_CHUNKS.find((c) => c.name === "fill_kevent")!;
+  const unpackKev = DARWIN_ARM64_SHIM_CHUNKS.find((c) => c.name === "unpack_kevents")!;
+  const fillDec = decodeArm64Leaf(parseDarwinShimChunkBytes(fillKev));
+  const unpackDec = decodeArm64Leaf(parseDarwinShimChunkBytes(unpackKev));
+  assert.equal(fillDec.ok, true);
+  assert.equal(unpackDec.ok, true);
+  if (fillDec.ok) {
+    assert.ok(fillDec.insns.some((cur) => cur.opName === "tst" && cur.immediate === HOST_POLL_EVENTS.OUT));
+  }
+  if (unpackDec.ok) {
+    assert.ok(unpackDec.insns.some((cur) => cur.opName === "movz" && cur.immediate === HOST_POLL_EVENTS.OUT));
   }
 });
 
