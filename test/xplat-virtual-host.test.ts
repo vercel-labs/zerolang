@@ -848,6 +848,34 @@ test("PR #907 hardening: step-counted host dispatch, sparse/shared-inode VFS cap
     if (capEntriesReplay.ok) assert.equal(capEntriesReplay.outcome, "transcript-cap");
   }
 
+  // outHex-capped recording (`host_get_random` returning 2048 B per call under maxTranscriptBytes = 4096)
+  // must replay cleanly to `transcript-cap` with matching digest without trusting `recorded.outcome`.
+  const randSpamCode: number[] = [];
+  randSpamCode.push(...armLdrU64(19, 0, 40));
+  const randLoopOff = randSpamCode.length;
+  randSpamCode.push(...armMovReg(0, 19), ...armMovZ(1, 2048));
+  randSpamCode.push(...armBl(randSpamCode.length, slotOffset(9)));
+  randSpamCode.push(...le32((0x14000000 | (((randLoopOff - randSpamCode.length) >> 2) & 0x03ffffff)) >>> 0));
+  const randCapRes = runArm64PortableEmulated({
+    coreBytes: randSpamCode,
+    allowedHostSlots: ["host_get_random"],
+    maxTranscriptBytes: 4096,
+  });
+  assert.equal(randCapRes.ok, true);
+  if (randCapRes.ok) {
+    assert.equal(randCapRes.outcome, "transcript-cap");
+    assert.equal(randCapRes.transcript.entries.length, 1);
+    const randCapReplay = replayArm64Transcript(
+      { coreBytes: randSpamCode, allowedHostSlots: ["host_get_random"], maxTranscriptBytes: 4096 },
+      randCapRes.transcript,
+    );
+    assert.equal(randCapReplay.ok, true);
+    if (randCapReplay.ok) {
+      assert.equal(randCapReplay.outcome, "transcript-cap");
+      assert.equal(randCapReplay.transcript.transcript_sha256, randCapRes.transcript.transcript_sha256);
+    }
+  }
+
   // initialFiles exceeding maxVfsBytes must fail closed with `vfs-init-overflow` (never expose an empty file).
   const initOverflow = runArm64PortableEmulated({
     coreBytes: parseArm64PilotBytes(PORTABLE_CAT_ARM64),

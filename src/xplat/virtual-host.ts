@@ -402,6 +402,31 @@ function captureHostInputHex(
   return bytesToHex(combined);
 }
 
+/**
+ * Deterministic upper bound on the `outHex` payload bytes a host call can record, computed
+ * strictly from `(spec, cpu)` before dispatch so live execution and replay enforce the exact
+ * same pre-dispatch `maxTranscriptBytes` boundary (zero trust in `recorded.outcome`).
+ */
+function estimateMaxOutputBytes(spec: HostSlotSpec, cpu: Arm64Cpu): number {
+  let total = 0;
+  for (let ai = 0; ai < spec.args.length; ai++) {
+    const arg = spec.args[ai]!;
+    if (arg.kind !== "ptr_w") continue;
+    if (arg.lenArgIndex >= 0) {
+      const lenVal = readGuestLen(cpu, arg.lenArgIndex);
+      if (lenVal === null || lenVal <= 0) continue;
+      if (arg.fixedBytes > 0) {
+        total += Math.min(lenVal, MAX_POLL_EVENTS) * arg.fixedBytes;
+      } else {
+        total += Math.min(lenVal, MAX_IO_BYTES);
+      }
+    } else if (arg.fixedBytes > 0) {
+      total += arg.fixedBytes;
+    }
+  }
+  return total;
+}
+
 function packHostStatBytes(node: VfsInode): Uint8Array {
   const out = new Uint8Array(HOST_STAT_LAYOUT.sizeBytes);
   const view = new DataView(out.buffer);
@@ -899,9 +924,10 @@ function executeVirtualHostCore(
       }
       const capturedInHex = captureHostInputHex(spec, cpu, mem);
 
-      // Check transcript entry & input-byte caps BEFORE executing any host side effects (or stdout emission),
-      // so capped runs never emit unrecorded output and replay cleanly to the exact same `transcript-cap` state.
-      const preDispatchAddedBytes = Math.ceil(capturedInHex.length / 2) + 64;
+      // Check transcript entry & total byte caps (input + worst-case `ptr_w` output) BEFORE executing
+      // any host side effects or dispatch, so live runs and replay independently hit `transcript-cap`
+      // at the exact same call for both `inHex`- and `outHex`-bounded recordings.
+      const preDispatchAddedBytes = Math.ceil(capturedInHex.length / 2) + estimateMaxOutputBytes(spec, cpu) + 64;
       if (entries.length + 1 > maxTranscriptEntries || transcriptBytes + preDispatchAddedBytes > maxTranscriptBytes) {
         outcome = "transcript-cap";
         detail = `exceeded transcript cap (entries=${String(entries.length + 1)}/${String(maxTranscriptEntries)}, bytes=${String(transcriptBytes + preDispatchAddedBytes)}/${String(maxTranscriptBytes)})`;
