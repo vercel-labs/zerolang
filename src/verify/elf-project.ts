@@ -13,6 +13,7 @@
 import { readFileSync } from "node:fs";
 
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
+import { decodeForArch } from "../arch/dispatch.ts";
 import type { LeafProfile } from "./isa-profile.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
 import {
@@ -307,20 +308,25 @@ function trimTrailingTrapPadding(
   const pat = arch.trapPattern;
   const step = pat.length;
   if (step === 0 || cap < step) return cap;
-  let used = cap;
-  while (used >= step) {
-    if ((used - step) % step !== 0) break;
-    let match = true;
-    for (let k = 0; k < step; k++) {
-      if ((image[start + used - step + k] as number) !== (pat[k] as number)) {
-        match = false;
-        break;
-      }
-    }
-    if (!match) break;
-    used -= step;
+  const slice = image.slice(start, start + cap);
+  const decoded = decodeForArch(arch, slice);
+  if (decoded.ok) {
+    // Entire span decoded cleanly as instructions (including any instruction whose last operand
+    // byte happens to be 0xCC on x86-64): no trailing trap padding to trim.
+    return cap;
   }
-  return used;
+  const tailStart = decoded.offset;
+  if (tailStart < 0 || tailStart >= cap || (cap - tailStart) % step !== 0) {
+    return cap;
+  }
+  // Trim `[tailStart, cap)` ONLY if every remaining byte from the first refused trap instruction
+  // to the end of the segment matches the architecture's trap-padding pattern verbatim.
+  for (let rel = tailStart; rel < cap; rel++) {
+    if ((slice[rel] as number) !== (pat[(rel - tailStart) % step] as number)) {
+      return cap;
+    }
+  }
+  return tailStart;
 }
 
 /**

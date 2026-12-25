@@ -170,6 +170,27 @@ test("verify-elf verifies standalone x86-64 and AArch64 whole-image ELFs and .he
     const resArmPad = runCli(["verify-elf", "--elf", armPadPath, "--allow-syscalls", "exit_group"]);
     assert.equal(resArmPad.status, 0, resArmPad.stdout + resArmPad.stderr);
     assert.equal((JSON.parse(resArmPad.stdout) as { ok: boolean }).ok, true);
+
+    // Final x86-64 instruction whose operand ends in `0xCC` (`mov edi, 0xcc000000`):
+    // instruction-boundary trimming must NOT slice into the operand!
+    const x64EndsCc = [
+      0xb8, 0xe7, 0x00, 0x00, 0x00, // 00: mov eax, 231 (exit_group)
+      0x31, 0xff,                   // 05: xor edi, edi
+      0x0f, 0x05,                   // 07: syscall (terminates)
+      0xbf, 0x00, 0x00, 0x00, 0xcc, // 09: mov edi, 0xcc000000 (last byte is 0xCC!)
+    ];
+    const x64EndsCcPath = join(dir, "x64-ends-cc.elf");
+    writeFileSync(x64EndsCcPath, Buffer.from(buildStandaloneElf64({ machine: 62, code: x64EndsCc })));
+    const resEndsCc = runCli(["verify-elf", "--elf", x64EndsCcPath, "--allow-syscalls", "exit_group"]);
+    assert.equal(resEndsCc.status, 0, resEndsCc.stdout + resEndsCc.stderr);
+    assert.equal((JSON.parse(resEndsCc.stdout) as { ok: boolean }).ok, true);
+
+    // Same instruction ending in 0xCC PLUS trailing 0xCC trap padding -> trims ONLY the padding!
+    const x64EndsCcPadPath = join(dir, "x64-ends-cc-pad.elf");
+    writeFileSync(x64EndsCcPadPath, Buffer.from(buildStandaloneElf64({ machine: 62, code: [...x64EndsCc, 0xcc, 0xcc] })));
+    const resEndsCcPad = runCli(["verify-elf", "--elf", x64EndsCcPadPath, "--allow-syscalls", "exit_group"]);
+    assert.equal(resEndsCcPad.status, 0, resEndsCcPad.stdout + resEndsCcPad.stderr);
+    assert.equal((JSON.parse(resEndsCcPad.stdout) as { ok: boolean }).ok, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
