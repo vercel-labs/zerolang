@@ -253,6 +253,49 @@ export function buildDarwinFsConformanceCore(): { readonly bytes: number[]; read
   fails.push(code.length);
   code.push(...armBcond(COND_LT, 0));
 
+  // host_dir_read zero-length / undersized buffer safety:
+  // open dir "sub", plant 8-byte canary 0x0000cafe0000babe at scratch+320, call host_dir_read(dh, scratch+320, 0)
+  // AND host_dir_read(dh, scratch+320, 1) -> BOTH must return -ERANGE (-34) and leave canary 100% untouched!
+  code.push(...armMovReg(0, 19), ...armMovZ(1, 3));
+  code.push(...armBl(code.length, slotOffset(15))); // host_dir_open("sub") -> x21
+  code.push(...armCmpImm(0, 0));
+  fails.push(code.length);
+  code.push(...armBcond(COND_LT, 0));
+  code.push(...armMovReg(21, 0));
+  code.push(...armMovZ(9, 0xbabe, 0));
+  code.push(...le32((0xf2a00000 | (0xcafe << 5) | 9) >>> 0)); // movk x9, #0xcafe, lsl #16
+  code.push(...armStrU64(9, 19, 320));
+  // Call host_dir_read(x21, scratch+320, 0) -> must return -ERANGE (-34) and write 0 bytes!
+  code.push(...armMovReg(0, 21), ...armAddImm(1, 19, 320), ...armMovZ(2, 0));
+  code.push(...armBl(code.length, slotOffset(16)));
+  code.push(...armAddImm(0, 0, -HOST_ERRNO.ERANGE));
+  code.push(...armCmpImm(0, 0));
+  fails.push(code.length);
+  code.push(...armBcond(COND_NE, 0));
+  // Verify canary untouched after len=0
+  code.push(...armLdrU64(10, 19, 320));
+  code.push(...armMovZ(9, 0xbabe, 0));
+  code.push(...le32((0xf2a00000 | (0xcafe << 5) | 9) >>> 0));
+  code.push(...le32((0xeb09015f) >>> 0)); // cmp x10, x9
+  fails.push(code.length);
+  code.push(...armBcond(COND_NE, 0));
+  // Call host_dir_read(x21, scratch+320, 1) -> must also return -ERANGE (-34) and leave canary untouched!
+  code.push(...armMovReg(0, 21), ...armAddImm(1, 19, 320), ...armMovZ(2, 1));
+  code.push(...armBl(code.length, slotOffset(16)));
+  code.push(...armAddImm(0, 0, -HOST_ERRNO.ERANGE));
+  code.push(...armCmpImm(0, 0));
+  fails.push(code.length);
+  code.push(...armBcond(COND_NE, 0));
+  code.push(...armLdrU64(10, 19, 320));
+  code.push(...armMovZ(9, 0xbabe, 0));
+  code.push(...le32((0xf2a00000 | (0xcafe << 5) | 9) >>> 0));
+  code.push(...le32((0xeb09015f) >>> 0)); // cmp x10, x9
+  fails.push(code.length);
+  code.push(...armBcond(COND_NE, 0));
+  // Close directory handle cleanly
+  code.push(...armMovReg(0, 21));
+  code.push(...armBl(code.length, slotOffset(17)));
+
   // rename("sub/a.txt", "sub/b.txt") -> unlink("sub/b.txt") -> rmdir("sub")
   code.push(...armAddImm(0, 19, 16), ...armMovZ(1, 9), ...armAddImm(2, 19, 32), ...armMovZ(3, 9));
   code.push(...armBl(code.length, slotOffset(20)));
@@ -289,6 +332,9 @@ export function buildDarwinFsConformanceCore(): { readonly bytes: number[]; read
       "host_close",
       "host_open",
       "host_fstat",
+      "host_dir_open",
+      "host_dir_read",
+      "host_dir_close",
       "host_mkdir",
       "host_unlink",
       "host_rename",
@@ -417,6 +463,16 @@ test("Darwin AArch64 audited host shim obeys hard byte ceilings (<=128 B/thunk, 
     }
   }
   assert.equal(coveredSlots.size, HOST_ACTIVE_SLOT_COUNT);
+
+  // Static check: host_dir_read guards len==0 (`cbz x2`) before any subtraction/underflow.
+  const dirReadChunk = DARWIN_ARM64_SHIM_CHUNKS.find((c) => c.name === "host_dir_read")!;
+  const dirReadDec = decodeArm64Leaf(parseDarwinShimChunkBytes(dirReadChunk));
+  assert.equal(dirReadDec.ok, true);
+  if (dirReadDec.ok) {
+    assert.equal(dirReadDec.insns[0]!.opName, "cbz");
+    assert.ok(dirReadDec.insns[0]!.readsRegs.includes("x2"));
+    assert.equal(dirReadChunk.va + (dirReadDec.insns[0]!.branchTarget as number), 0x1420); // copy_cstr_out erange (-34)
+  }
 });
 
 test("packDarwinArm64PortableMachO refuses unsafe stores, emits valid receipt + ad-hoc LC_CODE_SIGNATURE, and re-derivation catches any 1-byte tamper", () => {

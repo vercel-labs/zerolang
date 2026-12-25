@@ -5,7 +5,7 @@
  * Every shim instruction is stored verbatim in `DARWIN_ARM64_SHIM_CHUNKS` with ZERO runtime
  * code generation. Hard audit ceilings:
  * - Every individual thunk/helper: `<= 128 B`
- * - Total audited shim bytes: `3068 B <= 3,072 B`
+ * - Total audited shim bytes: `3072 B <= 3,072 B`
  * - All chunks reside inside the single 4 KiB page `0x1000..0x1FFF`.
  */
 import { parseHexInput } from "../verify/parse-hex.ts";
@@ -264,14 +264,14 @@ export const DARWIN_ARM64_SHIM_CHUNKS: readonly DarwinShimChunk[] = [
     28 fe ff 97  fd 7b c1 a8  c0 03 5f d6
   ` },
   { name: "host_dir_read", va: 0x1940, slotIndex: 16, hex: `
-    fd 7b bd a9  f3 53 01 a9  ff 13 00 f9  f3 03 01 aa
-    f4 03 02 aa  ef fd ff 97  1f 00 00 f1  8b 02 00 54
-    21 01 00 b0  21 00 20 91  02 00 81 d2  e3 83 00 91
-    10 2b 80 d2  01 10 00 d4  c2 fd ff 97  1f 00 00 f1
-    6d 01 00 54  20 01 00 b0  00 54 20 91  e1 03 13 aa
-    82 06 00 d1  93 fe ff 97  1f 00 00 f1  8b 00 00 54
-    49 01 80 52  69 6a 20 38  00 04 00 91  f3 53 41 a9
-    fd 7b c3 a8  c0 03 5f d6
+    02 d7 ff b4  fd 7b bd a9  f3 53 01 a9  ff 13 00 f9
+    f3 03 01 aa  f4 03 02 aa  ee fd ff 97  1f 00 00 f1
+    8b 02 00 54  21 01 00 b0  21 00 20 91  02 00 81 d2
+    e3 83 00 91  10 2b 80 d2  01 10 00 d4  c1 fd ff 97
+    1f 00 00 f1  6d 01 00 54  20 01 00 b0  00 54 20 91
+    e1 03 13 aa  82 06 00 d1  92 fe ff 97  1f 00 00 f1
+    8b 00 00 54  49 01 80 52  69 6a 20 38  00 04 00 91
+    f3 53 41 a9  fd 7b c3 a8  c0 03 5f d6
   ` },
   { name: "host_dir_close", va: 0x19c0, slotIndex: 17, hex: `
     f8 fe ff 17
