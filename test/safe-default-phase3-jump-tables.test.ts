@@ -16,8 +16,9 @@ import {
 import { verifyLeaf } from "../src/verify/index.ts";
 import { verifyProject } from "../src/verify/project-verify.ts";
 import { verifyLeafIr } from "../src/verify/shadow-ir.ts";
-import { LEAF_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
+import { LEAF_ARM64_PROFILE, NEON_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE } from "../src/verify/isa-profile.ts";
+import type { CallContext } from "../src/verify/calls.ts";
 import { extractElfRoRegions, type JumpTableContext } from "../src/verify/jump-tables.ts";
 import { crossCheckArm64 } from "../src/verify/cross-check-arm64.ts";
 import { crossCheck } from "../src/verify/cross-check.ts";
@@ -1689,4 +1690,153 @@ test("arm64 standalone .rodata adr and adrp+add: read-only loads verify in leaf,
   const overRet = verifyLeaf(retRoPtr, LEAF_ARM64_PROFILE, null, makeRoReturnContract(32), null, "bytes", null, ctx);
   assert.equal(overRet.ok, false, "over-claimed rodata return span must fail closed");
   assert.equal(overRet.code, "return-range-violation");
+
+  // 11. Security regression: a helper returning static `.rodata` under `region: "rodata"` whose
+  //     read parameter accepts `["rodata", "scratch"]` MUST NOT inherit writable provenance from
+  //     a caller passing writable `"scratch"` — a subsequent store to the returned pointer must
+  //     fail closed (both via direct `str` and via passing to a writable callee param), while a
+  //     bounded read verifies cleanly.
+  const helperWithScratchParam: RoutineContract = {
+    schema: "zerolang-contract-v2",
+    id: "test/rodata_or_scratch_helper",
+    version: "1.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-leaf-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: digestBytes(retRoPtr),
+    code_bytes: retRoPtr.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [
+        {
+          reg: "x0",
+          name: "hint",
+          kind: "ptr",
+          regions: ["rodata", "scratch"],
+          access: "read",
+          span_bytes: { op: "const", value: 16 },
+          align: 1,
+          nullable: false,
+        },
+      ],
+      returns: [
+        {
+          reg: "x0",
+          name: "tbl",
+          kind: "ptr",
+          region: "rodata",
+          span_bytes: { op: "const", value: 16 },
+          nullable: false,
+        },
+      ],
+      clobbers: ["x0"],
+      preserves: [
+        "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+        "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19",
+        "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28",
+        "x29", "x30", "sp", "flags",
+      ],
+      stack_bytes: 0,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  };
+  // First confirm the helper itself verifies under its contract.
+  const helperSelf = verifyLeaf(retRoPtr, LEAF_ARM64_PROFILE, null, helperWithScratchParam, null, "bytes", null, ctx);
+  assert.equal(helperSelf.ok, true, `helper must self-verify: ${helperSelf.code}: ${helperSelf.message}`);
+
+  const makeCallerContract = (codeBytes: number[]): RoutineContract => ({
+    schema: "zerolang-contract-v2",
+    id: "test/rodata_caller",
+    version: "1.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-neon-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: digestBytes(codeBytes),
+    code_bytes: codeBytes.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [
+        {
+          reg: "x0",
+          name: "scratch_buf",
+          kind: "ptr",
+          regions: ["scratch"],
+          access: "readwrite",
+          span_bytes: { op: "const", value: 64 },
+          align: 4,
+          nullable: false,
+        },
+      ],
+      returns: [
+        { reg: "x0", name: "val", kind: "int", width: 32, signed: false, min: 0, max: 0xffffffff },
+      ],
+      clobbers: ["x0", "x1"],
+      preserves: [
+        "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+        "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19",
+        "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28",
+        "x29", "x30", "sp", "flags",
+      ],
+      stack_bytes: 16,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "mem_write", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  });
+
+  const makeCallCtx = (callee: RoutineContract): CallContext => ({
+    callerRangeId: "test/rodata_caller",
+    callerVa: 0x401000,
+    targets: [
+      {
+        rangeId: callee.id,
+        entryVa: 0x401104,
+        allowedOffsets: [0],
+        contract: callee,
+        callees: [],
+      },
+    ],
+  });
+
+  // Negative caller: passes writable `scratch` (`x0`) to helper, then stores `str wzr, [x0]`!
+  //   00: stp x29, x30, [sp, #-16]!   (a9bf7bfd)
+  //   04: bl +0x100                   (94000040 -> target 0x401104)
+  //   08: str wzr, [x0]               (b900001f -> MUST FAIL: static rodata is read-only!)
+  //   0c: mov w0, #0                  (52800000)
+  //   10: ldp x29, x30, [sp], #16     (a8c17bfd)
+  //   14: ret                         (d65f03c0)
+  const callerStoreCode = arm64Words([0xa9bf7bfd, 0x94000040, 0xb900001f, 0x52800000, 0xa8c17bfd, 0xd65f03c0]);
+  const callTargets = makeCallCtx(helperWithScratchParam);
+  const storeRes = verifyLeaf(callerStoreCode, NEON_ARM64_PROFILE, callTargets, makeCallerContract(callerStoreCode));
+  assert.equal(storeRes.ok, false, "store through static rodata returned by helper(scratch) must be rejected");
+  assert.equal(storeRes.code, "illegal-memory-access");
+  assert.match(storeRes.message, /read-only/);
+  const storeIrRes = verifyLeafIr(callerStoreCode, NEON_ARM64_PROFILE, callTargets, makeCallerContract(callerStoreCode));
+  assert.equal(storeIrRes.ok, false, "shadow IR must also reject store through static rodata return");
+  assert.equal(storeIrRes.code, "illegal-memory-access");
+
+  // Positive caller: passes writable `scratch` (`x0`) to helper, then reads `ldr w0, [x0]` -> PASSES!
+  const callerReadCode = arm64Words([0xa9bf7bfd, 0x94000040, 0xb9400000, 0xa8c17bfd, 0xd65f03c0]);
+  const readRes = verifyLeaf(callerReadCode, NEON_ARM64_PROFILE, callTargets, makeCallerContract(callerReadCode));
+  assert.equal(readRes.ok, true, `bounded read through rodata return must pass: ${readRes.code}: ${readRes.message}`);
+  const readIrRes = verifyLeafIr(callerReadCode, NEON_ARM64_PROFILE, callTargets, makeCallerContract(callerReadCode));
+  assert.equal(readIrRes.ok, true, `shadow IR must agree on bounded read: ${readIrRes.code}: ${readIrRes.message}`);
+
+  // Negative caller (OOB read past 16-byte rodata span, even though scratch was 64 bytes!):
+  const callerOobCode = arm64Words([0xa9bf7bfd, 0x94000040, 0xb9401000, 0xa8c17bfd, 0xd65f03c0]); // ldr w0, [x0, #16]
+  const oobCallRes = verifyLeaf(callerOobCode, NEON_ARM64_PROFILE, callTargets, makeCallerContract(callerOobCode));
+  assert.equal(oobCallRes.ok, false, "OOB read past helper's 16-byte rodata span must fail closed");
+  assert.equal(oobCallRes.code, "illegal-memory-access");
+
+  // Also test 0-arg static rodata helper (`params: []`): read passes, store fails closed!
+  const zeroArgTargets = makeCallCtx(makeRoReturnContract(16));
+  const zeroReadRes = verifyLeaf(callerReadCode, NEON_ARM64_PROFILE, zeroArgTargets, makeCallerContract(callerReadCode));
+  assert.equal(zeroReadRes.ok, true, `0-arg rodata helper read must pass: ${zeroReadRes.code}: ${zeroReadRes.message}`);
+  const zeroStoreRes = verifyLeaf(callerStoreCode, NEON_ARM64_PROFILE, zeroArgTargets, makeCallerContract(callerStoreCode));
+  assert.equal(zeroStoreRes.ok, false, "store through 0-arg static rodata helper must fail closed");
+  assert.equal(zeroStoreRes.code, "illegal-memory-access");
 });

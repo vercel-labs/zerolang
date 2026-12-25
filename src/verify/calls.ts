@@ -1220,6 +1220,12 @@ function applyContractCall(
       // accesses, call preconditions, disjointness checks, and return postconditions check
       // every candidate allocation's own permissions and bounds instead of collapsing them
       // onto one base.
+      //
+      // A `region: "rodata"` return may point into a static read-only segment (for example
+      // an AArch64 `adr`/`adrp+add` constant), even when a read parameter admits both
+      // `"rodata"` and a writable caller region such as `"scratch"`. Always include a
+      // dedicated read-only static region for `"rodata"` returns so argument provenance
+      // can never make a returned read-only constant appear writable.
       const sources = pointerReturnSources(state, contract, ret.region, arch);
       let retBase: string | null = null;
       let retBases: string[] | undefined = undefined;
@@ -1229,7 +1235,51 @@ function applyContractCall(
       let lenHi = Infinity;
       let maxLenHi = 0;
       let minBaseAlign = Infinity;
-      if (sources.length === 0) {
+      const isStaticRoReturn = ret.region === "rodata";
+      const candidateBases: string[] = [];
+      let allRelated = true;
+      let allUnitScale = true;
+      if (isStaticRoReturn && span !== null && span.lo >= 0) {
+        const staticRoId = "rodata#ret@" + String(insn.offset);
+        let staticLen = span.lo;
+        let existingIdx = -1;
+        for (let ri = 0; ri < next.regions.length; ri++) {
+          if (next.regions[ri]!.id === staticRoId) {
+            existingIdx = ri;
+            break;
+          }
+        }
+        if (existingIdx >= 0) {
+          const prev = next.regions[existingIdx]!;
+          staticLen = prev.lenLo < staticLen ? prev.lenLo : staticLen;
+          next.regions[existingIdx] = {
+            id: staticRoId,
+            lenLo: staticLen,
+            lenHi: staticLen,
+            writable: false,
+            related: false,
+            drivers: [],
+            baseAlign: 1,
+          };
+        } else {
+          next.regions.push({
+            id: staticRoId,
+            lenLo: staticLen,
+            lenHi: staticLen,
+            writable: false,
+            related: false,
+            drivers: [],
+            baseAlign: 1,
+          });
+        }
+        candidateBases.push(staticRoId);
+        lenHi = staticLen;
+        maxLenHi = staticLen;
+        minBaseAlign = 1;
+        allRelated = false;
+        allUnitScale = false;
+      }
+      if (sources.length === 0 && candidateBases.length === 0) {
         const own = regionLength(state, ret.region, arch);
         if (own !== null) {
           retBase = ret.region;
@@ -1240,10 +1290,7 @@ function applyContractCall(
           maxLenHi = own.lenHi;
           minBaseAlign = regionBaseAlign(state, ret.region);
         }
-      } else {
-        const candidateBases: string[] = [];
-        let allRelated = true;
-        let allUnitScale = true;
+      } else if (sources.length > 0 || candidateBases.length > 0) {
         for (const source of sources) {
           if (source.lenLo > source.lenHi) {
             validBounds = false;
@@ -1263,7 +1310,9 @@ function applyContractCall(
           if (source.scale !== 1 || source.bias !== 0) {
             allUnitScale = false;
           }
-          candidateBases.push(source.base);
+          if (candidateBases.indexOf(source.base) < 0) {
+            candidateBases.push(source.base);
+          }
         }
         retBase = candidateBases[0] as string;
         retBases = candidateBases.length > 1 ? candidateBases : undefined;
