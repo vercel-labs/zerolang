@@ -30,10 +30,12 @@ import {
   type ExceptionsLedger,
 } from "../audit/exceptions.ts";
 import {
+  createCatalogSnapshotRegistry,
   envelopeEntryPlacementProblem,
   placedRangeProblem,
   resolveBundle,
   type CatalogBundle,
+  type CatalogSnapshotRegistry,
 } from "../catalog/place.ts";
 import { lintSource, type LintFinding } from "../lint/lint.ts";
 import {
@@ -113,6 +115,8 @@ export type ProjectVerifyOptions = {
   sourceText?: string | null;
   sourceName?: string | null;
   sourceRangeId?: string | null;
+  /** Optional per-invocation catalog snapshot registry. */
+  catalogRegistry?: CatalogSnapshotRegistry;
   /** Optional lazy, digest-verified per-span decode memo shared across `verifyElf` and per-range checks. */
   decodeMemo?: SpanDecodeMemo;
 };
@@ -322,6 +326,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
   type CatalogRangeOutcome =
     | { ok: true; bundle: CatalogBundle }
     | { ok: false; code: string; message: string; offset: number | null };
+  const catalogRegistry = options.catalogRegistry ?? createCatalogSnapshotRegistry();
   const catalogOutcomes = new Map<string, CatalogRangeOutcome>();
   const verifiedCatalogRanges: CatalogRange[] = [];
   const verifiedTargets: CallTarget[] = [];
@@ -338,7 +343,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       if (range.catalog === undefined) {
         continue;
       }
-      const resolved = resolveBundle(range.catalog);
+      const resolved = resolveBundle(range.catalog, catalogRegistry);
       if (resolved.ok === false) {
         const outcome: CatalogRangeOutcome = {
           ok: false,
@@ -447,6 +452,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       btiPac: options.btiPac ?? "optional",
       indirectTargets: options.indirectTargets,
       allowedSyscalls: project.file.allowed_syscalls,
+      catalogRegistry,
       decodeMemo,
     });
     if (elfResult.ok) {

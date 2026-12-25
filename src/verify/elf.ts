@@ -42,7 +42,11 @@ import {
 } from "./isa-policy.ts";
 import type { LeafProfile } from "./isa-profile.ts";
 import { extractElfRoRegions, type JumpTableContext, type RoDataRegion } from "./jump-tables.ts";
-import { auditedSyscallPrimitives, type AuditedSyscallEntry } from "../catalog/place.ts";
+import {
+  auditedSyscallPrimitives,
+  type AuditedSyscallEntry,
+  type CatalogSnapshotRegistry,
+} from "../catalog/place.ts";
 import {
   ENVELOPE_PROVED_SYSCALLS,
   syscallPolicy,
@@ -542,6 +546,8 @@ export type ElfVerifyOptions = {
    * a decoded syscall instruction with a statically proved constant syscall number in this list.
    */
   allowedSyscalls?: readonly string[];
+  /** Optional per-invocation immutable catalog snapshot registry. */
+  catalogRegistry?: CatalogSnapshotRegistry;
   /** Optional lazy, digest-verified per-span decode memo shared with `verifyProject`. */
   decodeMemo?: SpanDecodeMemo;
 };
@@ -2250,7 +2256,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   // Only hash catalog spans AFTER all spans are proven disjoint, bounding total hashed bytes
   // to the executable image size and avoiding hashing non-audited catalog placements.
   if (pendingAuditedCatalog.length > 0) {
-    const auditedPrimitives = auditedSyscallPrimitives();
+    const auditedPrimitives = auditedSyscallPrimitives(options.catalogRegistry);
     for (let i = 0; i < pendingAuditedCatalog.length; i++) {
       const item = pendingAuditedCatalog[i]!;
       const range = item.range;
