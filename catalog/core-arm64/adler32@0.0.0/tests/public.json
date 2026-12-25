@@ -1,0 +1,149 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_default_seed",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "seed": 1
+      },
+      "returns": {
+        "adler": 1
+      }
+    },
+    {
+      "name": "empty_zero_seed",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "seed": 0
+      },
+      "returns": {
+        "adler": 0
+      }
+    },
+    {
+      "name": "single_zero",
+      "buffers": {
+        "buf": "00"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1,
+        "seed": 1
+      },
+      "returns": {
+        "adler": 65537
+      }
+    },
+    {
+      "name": "single_ff",
+      "buffers": {
+        "buf": "ff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 1
+        },
+        "len": 1,
+        "seed": 1
+      },
+      "returns": {
+        "adler": 16777472
+      }
+    },
+    {
+      "name": "wikipedia_vector",
+      "buffers": {
+        "buf": "57696b697065646961"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9,
+        "seed": 1
+      },
+      "returns": {
+        "adler": 300286872
+      }
+    },
+    {
+      "name": "digits_123456789",
+      "buffers": {
+        "buf": "313233343536373839"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 9
+        },
+        "len": 9,
+        "seed": 1
+      },
+      "returns": {
+        "adler": 152961502
+      }
+    },
+    {
+      "name": "streaming_continue",
+      "buffers": {
+        "buf": "7065646961"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5,
+        "seed": 64618901
+      },
+      "returns": {
+        "adler": 300286872
+      }
+    },
+    {
+      "name": "mod_65521_boundary",
+      "buffers": {
+        "buf": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 260
+        },
+        "len": 260,
+        "seed": 1
+      },
+      "returns": {
+        "adler": 238420748
+      }
+    }
+  ]
+}
