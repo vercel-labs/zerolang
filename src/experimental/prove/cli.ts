@@ -84,6 +84,7 @@ import {
 } from "./prove-all.ts";
 import { canonicalX64RegBase, parseProofHints, subRegForSort, type CalleeImplicitParam, type CalleeSummaryHint, type ProofHints } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
+import { buildProofScaffold } from "./scaffold.ts";
 import {
   verifySideChannelArm64,
   verifySideChannelWasm32,
@@ -3520,6 +3521,154 @@ async function runProveAllAsync(args: readonly string[]): Promise<ExperimentalRe
   return jsonOut(report.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(report));
 }
 
+function runScaffold(args: readonly string[]): ExperimentalResult {
+  const flags = parseFlags(args);
+  const targetRaw = flagValue(flags, "target") ?? "linux-x86_64";
+  if (targetRaw !== "linux-x86_64" && targetRaw !== "linux-aarch64") {
+    return usageError("scaffold --target must be 'linux-x86_64' or 'linux-aarch64'");
+  }
+  const target: "linux-x86_64" | "linux-aarch64" = targetRaw;
+
+  const dirPath = flagValue(flags, "dir");
+  let hexPath = flagValue(flags, "hex");
+  let specPath = flagValue(flags, "spec");
+  let contractPath = flagValue(flags, "contract");
+
+  if (dirPath !== null && dirPath.length > 0) {
+    const disc = discoverAnatomyProofTarget({
+      dir: dirPath,
+      hexPath,
+      specPath,
+      contractPath,
+      hintsPath: null,
+      arch: flagValue(flags, "arch") ?? (target === "linux-aarch64" ? "aarch64" : "x86_64"),
+      routine: flagValue(flags, "routine"),
+    });
+    if (!disc.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: disc.code, message: disc.message }));
+    }
+    hexPath = disc.hexPath;
+    specPath = disc.specPath;
+    contractPath = disc.contractPath;
+  }
+
+  if (hexPath === null || hexPath.length === 0) {
+    return usageError("scaffold requires --hex <path> (or --dir <path>)");
+  }
+
+  const profileRaw = flagValue(flags, "profile");
+  let profile: LeafProfile = target === "linux-aarch64" ? LEAF_ARM64_PROFILE : FUNC_V2_PROFILE;
+  if (profileRaw !== null && profileRaw.length > 0) {
+    const found = target === "linux-aarch64" ? arm64ProfileById(profileRaw) : profileById(profileRaw);
+    if (found === null) {
+      return usageError(`unknown ${target} profile '${profileRaw}'`);
+    }
+    profile = found;
+  }
+
+  const offRes = parseNonNegIntFlag(flagValue(flags, "offset"), "offset");
+  if (!offRes.ok) return offRes.result;
+  const lenRes = parseNonNegIntFlag(flagValue(flags, "length"), "length");
+  if (!lenRes.ok) return lenRes.result;
+
+  const start = offRes.value ?? 0;
+  if (lenRes.value !== null && lenRes.value > profile.maxLeafBytes) {
+    return jsonOut(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: "capacity-overflow",
+        message: `requested length ${String(lenRes.value)} exceeds profile ${profile.id} maximum of ${String(profile.maxLeafBytes)} bytes`,
+      }),
+    );
+  }
+  const maxSliceFileBytes = Math.max(profile.maxLeafBytes, 65_536);
+  if (start > maxSliceFileBytes) {
+    return jsonOut(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: "capacity-overflow",
+        message: `requested offset ${String(start)} exceeds scaffold maximum hex image bound of ${String(maxSliceFileBytes)} bytes`,
+      }),
+    );
+  }
+  const maxGapExpandBytes =
+    offRes.value === null && lenRes.value === null ? profile.maxLeafBytes : maxSliceFileBytes;
+
+  const hexFile = readBoundedUtf8(hexPath, "hex");
+  if (!hexFile.ok) return hexFile.result;
+  const parsedHex = parseHexWithGaps(hexFile.text, hexPath, maxGapExpandBytes);
+  if (!parsedHex.ok) {
+    return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: parsedHex.error.message }));
+  }
+
+  const hexBytes = parsedHex.map.bytes;
+  const end = lenRes.value !== null ? start + lenRes.value : hexBytes.length;
+  if (start > hexBytes.length || end > hexBytes.length || end <= start) {
+    return jsonOut(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: "slice-out-of-range",
+        message: `slice [${String(start)}, ${String(end)}) is outside hex length ${String(hexBytes.length)}`,
+      }),
+    );
+  }
+  if (end - start > profile.maxLeafBytes) {
+    return jsonOut(
+      EXIT_REFUSED,
+      JSON.stringify({
+        ok: false,
+        code: "capacity-overflow",
+        message: `routine is ${String(end - start)} bytes; profile ${profile.id} maximum is ${String(profile.maxLeafBytes)}`,
+      }),
+    );
+  }
+  const routineBytes = hexBytes.slice(start, end);
+
+  let contractText: string | null = null;
+  let parsedContract: RoutineContract | null = null;
+  if (contractPath !== null && contractPath.length > 0) {
+    const cf = readBoundedUtf8(contractPath, "contract");
+    if (!cf.ok) return cf.result;
+    contractText = cf.text;
+    const cj = parseJson(cf.text);
+    if (!cj.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "contract-json-invalid", message: cj.message }));
+    }
+    const cv = validateContract(cj.value);
+    if (!cv.ok) {
+      const msg = cv.errors.length > 0 ? `${cv.errors[0]!.path}: ${cv.errors[0]!.message}` : "invalid contract";
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "contract-invalid", message: msg }));
+    }
+    parsedContract = cv.value;
+  }
+
+  let parsedSpec: RoutineSpec | null = null;
+  if (specPath !== null && specPath.length > 0) {
+    const sf = readBoundedUtf8(specPath, "spec");
+    if (!sf.ok) return sf.result;
+    const sv = parseAndValidateSpec(sf.text, contractText);
+    if (!sv.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: sv.code, message: sv.message }));
+    }
+    parsedSpec = sv.spec;
+  }
+
+  const built = buildProofScaffold({
+    target,
+    bytes: routineBytes,
+    spec: parsedSpec,
+    contract: parsedContract,
+    profile,
+  });
+  if (!built.ok) {
+    return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: built.code, message: built.message }));
+  }
+  return jsonOut(EXIT_OK, JSON.stringify(built.report));
+}
+
 export const PROVE_FEATURE: ExperimentalFeature = {
   name: "prove",
   summary: "Check, evaluate, and SMT-prove zerolang-spec-v1 routine specifications",
@@ -3555,6 +3704,11 @@ export const PROVE_FEATURE: ExperimentalFeature = {
       summary: "prove a call-graph DAG of routines bottom-up in one process (--manifest or --dir)",
       run: runProveAll,
       runAsync: runProveAllAsync,
+    },
+    {
+      name: "scaffold",
+      summary: "emit a read-only zerolang-proof-hints-v1 template with ABI bindings, loop cutpoints, and ranking seeds",
+      run: runScaffold,
     },
   ],
 };

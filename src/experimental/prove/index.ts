@@ -103,6 +103,18 @@ export {
   type CompactSpecRoundtripResult,
 } from "./compact-expr.ts";
 export {
+  buildProofScaffold,
+  PROVE_SCAFFOLD_SCHEMA,
+  type BuildScaffoldOptions,
+  type BuildScaffoldResult,
+  type ProofScaffoldReport,
+  type ScaffoldAnalysis,
+  type ScaffoldExprJson,
+  type ScaffoldHintsJson,
+  type ScaffoldInvariantJson,
+  type ScaffoldLoopSummary,
+} from "./scaffold.ts";
+export {
   buildProveDag,
   buildTargetProveArgs,
   defaultProveAllJobs,

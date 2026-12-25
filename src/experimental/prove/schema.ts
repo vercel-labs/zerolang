@@ -1535,15 +1535,17 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
   };
 }
 
-export function parseExprForHints(
+export function parseExprForHintsAnySort(
   val: JsonValue,
   spec: RoutineSpec,
-  expectedSort: SpecSort,
-): { ok: true; expr: SpecExpr } | { ok: false; code: string; message: string } {
+  extraLets?: readonly SpecLet[],
+): { ok: true; expr: SpecExpr; sort: SpecSort } | { ok: false; code: string; message: string } {
+  const combinedLets: SpecLet[] =
+    extraLets !== undefined && extraLets.length > 0 ? [...spec.lets, ...extraLets] : spec.lets;
   const env: TypeEnv = {
     params: spec.params,
     returns: spec.returns,
-    lets: spec.lets,
+    lets: combinedLets,
     folds: spec.folds,
     vars: [],
     allowResult: false,
@@ -1552,7 +1554,16 @@ export function parseExprForHints(
     accSort: null,
     elemSort: null,
   };
-  const checked = parseAndCheckExpr(val, env, 0);
+  return parseAndCheckExpr(val, env, 0);
+}
+
+export function parseExprForHints(
+  val: JsonValue,
+  spec: RoutineSpec,
+  expectedSort: SpecSort,
+  extraLets?: readonly SpecLet[],
+): { ok: true; expr: SpecExpr } | { ok: false; code: string; message: string } {
+  const checked = parseExprForHintsAnySort(val, spec, extraLets);
   if (!checked.ok) return checked;
   if (checked.sort !== expectedSort) {
     return { ok: false, code: "hints-type-error", message: `hint expression has sort '${checked.sort}', expected '${expectedSort}'` };
