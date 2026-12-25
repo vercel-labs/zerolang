@@ -36,21 +36,29 @@ const MH_EXECUTE = 2;
 /** MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE | MH_NO_HEAP_EXECUTION */
 const MH_FLAGS_PORTABLE = 0x01200085;
 
-const LC_SEGMENT_64 = 0x19;
+const LC_SYMTAB = 0x02;
+const LC_DYSYMTAB = 0x0b;
 const LC_LOAD_DYLIB = 0x0c;
 const LC_LOAD_DYLINKER = 0x0e;
+const LC_SEGMENT_64 = 0x19;
+const LC_UUID = 0x1b;
 const LC_CODE_SIGNATURE = 0x1d;
 const LC_BUILD_VERSION = 0x32;
 const LC_MAIN = 0x80000028;
 
 const CSMAGIC_EMBEDDED_SIGNATURE = 0xfade0cc0;
 const CSMAGIC_CODEDIRECTORY = 0xfade0c02;
-const CS_CODEDIRECTORY_VERSION = 0x20400;
+/** CS_SUPPORTSRUNTIME (0x20500): required by macOS 15+ AMFI whenever CS_RUNTIME is set. */
+const CS_CODEDIRECTORY_VERSION = 0x20500;
 /** CS_ADHOC (0x2) | CS_RUNTIME (0x10000) */
 const CS_FLAGS_ADHOC_RUNTIME = 0x00010002;
 const CS_HASHTYPE_SHA256 = 2;
-const CS_PAGE_SIZE_SHIFT = 12; // 4096 B code-signature pages
+/** Apple silicon native 16 KiB code-signature pages (`1 << 14 = 16384`). */
+const CS_PAGE_SIZE_SHIFT = 14;
+const CS_PAGE_SIZE_BYTES = 1 << CS_PAGE_SIZE_SHIFT;
 const CS_EXECSEG_MAIN_BINARY = 1;
+/** Hardened runtime version `14.0.0` (matches LC_BUILD_VERSION minos/sdk). */
+const CS_RUNTIME_VERSION_14_0 = 0x000e0000;
 
 export type PackDarwinArm64Options = {
   readonly coreBytes: readonly number[];
@@ -213,6 +221,37 @@ function encodeLcMain(entryoff: number): Uint8Array {
   return buf;
 }
 
+function encodeLcSymtab(): Uint8Array {
+  const buf = new Uint8Array(24);
+  const view = new DataView(buf.buffer);
+  view.setUint32(0, LC_SYMTAB, true);
+  view.setUint32(4, 24, true);
+  // symoff = 0, nsyms = 0, stroff = 0, strsize = 0 (required by macOS 15 dyld)
+  return buf;
+}
+
+function encodeLcDysymtab(): Uint8Array {
+  const buf = new Uint8Array(80);
+  const view = new DataView(buf.buffer);
+  view.setUint32(0, LC_DYSYMTAB, true);
+  view.setUint32(4, 80, true);
+  // All 18 uint32 fields remain 0 (empty dynamic symbol table; required by macOS 15 dyld)
+  return buf;
+}
+
+function encodeLcUuid(): Uint8Array {
+  const buf = new Uint8Array(24);
+  const view = new DataView(buf.buffer);
+  view.setUint32(0, LC_UUID, true);
+  view.setUint32(4, 24, true);
+  const digest = createHash("sha256").update("zerolang/darwin-aarch64/" + PORTABLE_LAYOUT_112K_V1).digest();
+  for (let i = 0; i < 16; i++) buf[8 + i] = digest[i]!;
+  // RFC 4122 version 5 + variant 1
+  buf[8 + 6] = (buf[8 + 6]! & 0x0f) | 0x50;
+  buf[8 + 8] = (buf[8 + 8]! & 0x3f) | 0x80;
+  return buf;
+}
+
 function encodeLcCodeSignature(dataoff: number, datasize: number): Uint8Array {
   const buf = new Uint8Array(16);
   const view = new DataView(buf.buffer);
@@ -225,7 +264,8 @@ function encodeLcCodeSignature(dataoff: number, datasize: number): Uint8Array {
 
 /**
  * Pure-TypeScript Mach-O `LC_CODE_SIGNATURE` SuperBlob builder (`CS_ADHOC | CS_RUNTIME`,
- * SHA-256 4 KiB page hashes, `version = 0x20400`, zero external `codesign` tool).
+ * SHA-256 16 KiB Apple Silicon page hashes, `version = 0x20500` with `runtime = 14.0.0`,
+ * zero external `codesign` tool).
  *
  * Output is padded to exact `DARWIN_ARM64_LAYOUT.codeSigBytes` (`1,024 B`).
  */
@@ -234,8 +274,9 @@ export function buildDarwinCodeSignature(
   identifier: string = "zero",
 ): Uint8Array {
   const identBytes = Buffer.from(identifier + "\0", "utf8");
-  const nCodeSlots = Math.ceil(imageBeforeSig.length / 4096);
-  const cdHeaderSize = 88;
+  const nCodeSlots = Math.ceil(imageBeforeSig.length / CS_PAGE_SIZE_BYTES);
+  // CodeDirectory v0x20500 (`CS_SUPPORTSRUNTIME`) header is 96 B (includes `runtime` + `preEncryptOffset`).
+  const cdHeaderSize = 96;
   const identOffset = cdHeaderSize;
   const hashOffset = identOffset + identBytes.length;
   const cdLength = hashOffset + nCodeSlots * 32;
@@ -256,7 +297,7 @@ export function buildDarwinCodeSignature(
   view.setUint32(12, 0, false); // CSSLOT_CODEDIRECTORY
   view.setUint32(16, 20, false); // offset of CodeDirectory
 
-  // CodeDirectory v0x20400 (88 B big-endian header) at byte 20
+  // CodeDirectory v0x20500 (96 B big-endian header) at byte 20
   const cdBase = 20;
   view.setUint32(cdBase + 0, CSMAGIC_CODEDIRECTORY, false);
   view.setUint32(cdBase + 4, cdLength, false);
@@ -279,13 +320,15 @@ export function buildDarwinCodeSignature(
   writeU64BE(view, cdBase + 64, 0); // execSegBase
   writeU64BE(view, cdBase + 72, DARWIN_ARM64_LAYOUT.textSize); // execSegLimit
   writeU64BE(view, cdBase + 80, CS_EXECSEG_MAIN_BINARY); // execSegFlags
+  view.setUint32(cdBase + 88, CS_RUNTIME_VERSION_14_0, false); // runtime (14.0.0)
+  view.setUint32(cdBase + 92, 0, false); // preEncryptOffset
 
   out.set(identBytes, cdBase + identOffset);
 
   let hashPos = cdBase + hashOffset;
   for (let p = 0; p < nCodeSlots; p++) {
-    const start = p * 4096;
-    const end = Math.min(start + 4096, imageBeforeSig.length);
+    const start = p * CS_PAGE_SIZE_BYTES;
+    const end = Math.min(start + CS_PAGE_SIZE_BYTES, imageBeforeSig.length);
     const digest = createHash("sha256").update(imageBeforeSig.subarray(start, end)).digest();
     out.set(digest, hashPos);
     hashPos += 32;
@@ -329,9 +372,66 @@ function buildMachOHeaderAndLoadCommands(): Uint8Array {
         ),
       ],
     ),
-    encodeSegment64("__DATA_CTX", base + DARWIN_ARM64_LAYOUT.contextVa, DARWIN_ARM64_LAYOUT.contextBytes, 0, 0, 3, 3),
-    encodeSegment64("__DATA_SHIM", base + DARWIN_ARM64_LAYOUT.shimDataVa, DARWIN_ARM64_LAYOUT.shimDataBytes, 0, 0, 3, 3),
-    encodeSegment64("__DATA_SCRATCH", base + DARWIN_ARM64_LAYOUT.scratchVa, DARWIN_ARM64_LAYOUT.scratchBytes, 0, 0, 3, 3),
+    encodeSegment64(
+      "__DATA_CTX",
+      base + DARWIN_ARM64_LAYOUT.contextVa,
+      DARWIN_ARM64_LAYOUT.contextBytes,
+      0,
+      0,
+      3,
+      3,
+      [
+        encodeSection64(
+          "__bss",
+          "__DATA_CTX",
+          base + DARWIN_ARM64_LAYOUT.contextVa,
+          DARWIN_ARM64_LAYOUT.contextBytes,
+          0,
+          14,
+          1, // S_ZEROFILL
+        ),
+      ],
+    ),
+    encodeSegment64(
+      "__DATA_SHIM",
+      base + DARWIN_ARM64_LAYOUT.shimDataVa,
+      DARWIN_ARM64_LAYOUT.shimDataBytes,
+      0,
+      0,
+      3,
+      3,
+      [
+        encodeSection64(
+          "__bss",
+          "__DATA_SHIM",
+          base + DARWIN_ARM64_LAYOUT.shimDataVa,
+          DARWIN_ARM64_LAYOUT.shimDataBytes,
+          0,
+          14,
+          1, // S_ZEROFILL
+        ),
+      ],
+    ),
+    encodeSegment64(
+      "__DATA_SCRATCH",
+      base + DARWIN_ARM64_LAYOUT.scratchVa,
+      DARWIN_ARM64_LAYOUT.scratchBytes,
+      0,
+      0,
+      3,
+      3,
+      [
+        encodeSection64(
+          "__bss",
+          "__DATA_SCRATCH",
+          base + DARWIN_ARM64_LAYOUT.scratchVa,
+          DARWIN_ARM64_LAYOUT.scratchBytes,
+          0,
+          14,
+          1, // S_ZEROFILL
+        ),
+      ],
+    ),
     encodeSegment64(
       "__LINKEDIT",
       base + DARWIN_ARM64_LAYOUT.linkeditVa,
@@ -341,10 +441,13 @@ function buildMachOHeaderAndLoadCommands(): Uint8Array {
       1,
       1,
     ),
+    encodeLcSymtab(),
+    encodeLcDysymtab(),
     encodeDylinker("/usr/lib/dyld"),
-    encodeDylib("/usr/lib/libSystem.B.dylib"),
+    encodeLcUuid(),
     encodeBuildVersion(),
     encodeLcMain(DARWIN_ARM64_LAYOUT.shimBaseVa),
+    encodeDylib("/usr/lib/libSystem.B.dylib"),
     encodeLcCodeSignature(DARWIN_ARM64_LAYOUT.codeLimit, DARWIN_ARM64_LAYOUT.codeSigBytes),
   ];
 

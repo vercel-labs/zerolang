@@ -626,27 +626,27 @@ test("packDarwinArm64PortableMachO refuses unsafe stores, emits valid receipt + 
       writeFileSync(fsBin, fsPack.image, { mode: 0o755 });
       writeFileSync(netBin, netPack.image, { mode: 0o755 });
 
-      const cs = spawnSync("codesign", ["-vv", catBin, echoBin, coreBin, fsBin, netBin], { encoding: "utf8" });
+      const cs = spawnSync("codesign", ["--verify", "--strict", "-vv", catBin, echoBin, coreBin, fsBin, netBin], { encoding: "utf8" });
       assert.equal(cs.status, 0, cs.stderr);
 
       const catRun = spawnSync(catBin, [], { input: "darwin-cat-ok\n", encoding: "utf8" });
-      assert.equal(catRun.status, 0);
+      assert.equal(catRun.status, 0, `cat status=${String(catRun.status)} signal=${String(catRun.signal)} stderr=${catRun.stderr}`);
       assert.equal(catRun.stdout, "darwin-cat-ok\n");
 
       const echoRun = spawnSync(echoBin, ["apple", "silicon", "hex"], { encoding: "utf8" });
-      assert.equal(echoRun.status, 0);
+      assert.equal(echoRun.status, 0, `echo status=${String(echoRun.status)} signal=${String(echoRun.signal)} stderr=${echoRun.stderr}`);
       assert.equal(echoRun.stdout, "apple silicon hex\n");
 
       const coreRun = spawnSync(coreBin, [], { encoding: "utf8" });
-      assert.equal(coreRun.status, 0, `core exit=${String(coreRun.status)}`);
+      assert.equal(coreRun.status, 0, `core exit=${String(coreRun.status)} signal=${String(coreRun.signal)} stderr=${coreRun.stderr}`);
       assert.equal(coreRun.stdout, "darwin aarch64");
 
       const fsRun = spawnSync(fsBin, [], { cwd: workDir, encoding: "utf8" });
-      assert.equal(fsRun.status, 0, `fs exit=${String(fsRun.status)}`);
+      assert.equal(fsRun.status, 0, `fs exit=${String(fsRun.status)} signal=${String(fsRun.signal)} stderr=${fsRun.stderr}`);
       assert.equal(fsRun.stdout, "HELLO");
 
       const netRun = spawnSync(netBin, [], { encoding: "utf8" });
-      assert.equal(netRun.status, 0, `net exit=${String(netRun.status)}`);
+      assert.equal(netRun.status, 0, `net exit=${String(netRun.status)} signal=${String(netRun.signal)} stderr=${netRun.stderr}`);
       assert.equal(netRun.stdout, "PING");
     } finally {
       rmSync(workDir, { recursive: true, force: true });
