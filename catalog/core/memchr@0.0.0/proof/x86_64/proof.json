@@ -1,0 +1,45 @@
+{
+  "schema": "zerolang-proof-hints-v1",
+  "target": "linux-x86_64",
+  "reg_bindings": {
+    "buf": "rdi",
+    "len": "rsi",
+    "byte": "dl"
+  },
+  "ret_bindings": {
+    "found": "rax"
+  },
+  "invariants": [
+    {
+      "label": "scan_loop",
+      "offset": "0x09",
+      "expr": {
+        "op": "and",
+        "args": [
+          { "op": "mem_unchanged_all" },
+          { "op": "eq", "a": { "op": "reg", "name": "rax", "sort": "u64" }, "b": { "op": "lit", "sort": "u64", "v": 0 } },
+          { "op": "eq", "a": { "op": "reg", "name": "rdi", "sort": "u64" }, "b": { "op": "param", "name": "buf" } },
+          { "op": "eq", "a": { "op": "reg", "name": "rsi", "sort": "u64" }, "b": { "op": "param", "name": "len" } },
+          { "op": "eq", "a": { "op": "reg", "name": "dl", "sort": "u8" }, "b": { "op": "param", "name": "byte" } },
+          { "op": "ult", "a": { "op": "reg", "name": "rcx", "sort": "u64" }, "b": { "op": "param", "name": "len" } },
+          {
+            "op": "forall_u64",
+            "var": "j",
+            "lo": { "op": "lit", "sort": "u64", "v": 0 },
+            "hi": { "op": "reg", "name": "rcx", "sort": "u64" },
+            "body": {
+              "op": "ne",
+              "a": { "op": "load_u8", "mem": "pre", "ptr": "buf", "off": { "op": "var", "name": "j" } },
+              "b": { "op": "param", "name": "byte" }
+            }
+          }
+        ]
+      },
+      "ranking": {
+        "op": "sub",
+        "a": { "op": "param", "name": "len" },
+        "b": { "op": "reg", "name": "rcx", "sort": "u64" }
+      }
+    }
+  ]
+}

@@ -4204,6 +4204,23 @@ function chkFormatBvBits(bits: string): string {
   return "#b" + bits;
 }
 
+function chkMatchPow2AlignMask(bits: string): number | null {
+  let seenZero = false;
+  let zeros = 0;
+  for (let i = 0; i < bits.length; i++) {
+    const ch = bits.charCodeAt(i);
+    if (ch === 0x31) {
+      if (seenZero) return null;
+    } else if (ch === 0x30) {
+      seenZero = true;
+      zeros += 1;
+    } else {
+      return null;
+    }
+  }
+  return zeros > 0 && zeros < bits.length ? zeros : null;
+}
+
 function chkMatchPow2Mask(bits: string): number | null {
   let firstOne = -1;
   for (let i = 0; i < bits.length; i++) {
@@ -4252,7 +4269,22 @@ function chkHasAnyBoundSymbol(node: SExpr, bound: Set<string>): boolean {
   return false;
 }
 
-function chkNormalizeExpr(node: SExpr, concatMap: Map<string, SExpr[]>, bound: Set<string>): SExpr {
+function chkIsAllZeroBv(node: SExpr | undefined, expectedWidth: number): boolean {
+  if (node === undefined || node.kind !== "atom") return false;
+  const lit = chkParseBvLit(node.text);
+  if (lit === null || lit.width !== expectedWidth) return false;
+  for (let i = 0; i < lit.bits.length; i++) {
+    if (lit.bits.charCodeAt(i) !== 0x30) return false;
+  }
+  return true;
+}
+
+function chkNormalizeExpr(
+  node: SExpr,
+  concatMap: Map<string, SExpr[]>,
+  bound: Set<string>,
+  concatSubMap?: Map<string, { lhs: SExpr[]; rhs: SExpr[]; width: number }>,
+): SExpr {
   if (node.kind === "atom") return node;
   const items = node.items;
   if (items.length === 0) return node;
@@ -4264,13 +4296,13 @@ function chkNormalizeExpr(node: SExpr, concatMap: Map<string, SExpr[]>, bound: S
     for (let i = 0; i < items[1].items.length; i++) {
       const b = items[1].items[i] as SExpr;
       if (isList(b) && b.items.length === 2 && b.items[0]?.kind === "atom") {
-        bs.push({ kind: "list", items: [b.items[0], chkNormalizeExpr(b.items[1] as SExpr, concatMap, bound)] });
+        bs.push({ kind: "list", items: [b.items[0], chkNormalizeExpr(b.items[1] as SExpr, concatMap, bound, concatSubMap)] });
         nextBound.add(b.items[0].text);
       } else {
         bs.push(b);
       }
     }
-    return { kind: "list", items: [head, { kind: "list", items: bs }, chkNormalizeExpr(items[2] as SExpr, concatMap, nextBound)] };
+    return { kind: "list", items: [head, { kind: "list", items: bs }, chkNormalizeExpr(items[2] as SExpr, concatMap, nextBound, concatSubMap)] };
   }
   if ((isAtom(head, "forall") || isAtom(head, "exists")) && items.length === 3 && isList(items[1])) {
     const nextBound = new Set<string>(bound);
@@ -4278,7 +4310,7 @@ function chkNormalizeExpr(node: SExpr, concatMap: Map<string, SExpr[]>, bound: S
       const v = items[1].items[i] as SExpr;
       if (isList(v) && v.items.length === 2 && v.items[0]?.kind === "atom") nextBound.add(v.items[0].text);
     }
-    return { kind: "list", items: [head, items[1], chkNormalizeExpr(items[2] as SExpr, concatMap, nextBound)] };
+    return { kind: "list", items: [head, items[1], chkNormalizeExpr(items[2] as SExpr, concatMap, nextBound, concatSubMap)] };
   }
   if (
     items.length === 2 &&
@@ -4300,8 +4332,66 @@ function chkNormalizeExpr(node: SExpr, concatMap: Map<string, SExpr[]>, bound: S
         if (idx >= 0 && idx < bytes.length) {
           const byteExpr = bytes[idx] as SExpr;
           if (!chkHasAnyBoundSymbol(byteExpr, bound)) {
-            return chkNormalizeExpr(byteExpr, concatMap, bound);
+            return chkNormalizeExpr(byteExpr, concatMap, bound, concatSubMap);
           }
+        }
+      }
+    }
+  }
+  if (
+    isAtom(head, "=") &&
+    items.length === 3 &&
+    items[1]?.kind === "atom" &&
+    items[2]?.kind === "atom"
+  ) {
+    if (concatSubMap !== undefined) {
+      let pair: { lhs: SExpr[]; rhs: SExpr[]; width: number } | undefined = undefined;
+      if (!bound.has(items[1].text)) {
+        const p1 = concatSubMap.get(items[1].text);
+        if (p1 !== undefined && chkIsAllZeroBv(items[2], p1.width)) pair = p1;
+      }
+      if (pair === undefined && !bound.has(items[2].text)) {
+        const p2 = concatSubMap.get(items[2].text);
+        if (p2 !== undefined && chkIsAllZeroBv(items[1], p2.width)) pair = p2;
+      }
+      if (pair !== undefined) {
+        let safe = true;
+        for (let i = 0; i < pair.lhs.length; i++) {
+          if (chkHasAnyBoundSymbol(pair.lhs[i] as SExpr, bound) || chkHasAnyBoundSymbol(pair.rhs[i] as SExpr, bound)) {
+            safe = false;
+            break;
+          }
+        }
+        if (safe) {
+          const conjItems: SExpr[] = [{ kind: "atom", text: "and" }];
+          for (let i = 0; i < pair.lhs.length; i++) {
+            const lhsB = chkNormalizeExpr(pair.lhs[i] as SExpr, concatMap, bound, concatSubMap);
+            const rhsB = chkNormalizeExpr(pair.rhs[i] as SExpr, concatMap, bound, concatSubMap);
+            conjItems.push({ kind: "list", items: [{ kind: "atom", text: "=" }, lhsB, rhsB] });
+          }
+          return { kind: "list", items: conjItems };
+        }
+      }
+    }
+    if (!bound.has(items[1].text) && !bound.has(items[2].text)) {
+      const b1 = concatMap.get(items[1].text);
+      const b2 = concatMap.get(items[2].text);
+      if (b1 !== undefined && b2 !== undefined && b1.length === b2.length && b1.length >= 2) {
+        let safe = true;
+        for (let i = 0; i < b1.length; i++) {
+          if (chkHasAnyBoundSymbol(b1[i] as SExpr, bound) || chkHasAnyBoundSymbol(b2[i] as SExpr, bound)) {
+            safe = false;
+            break;
+          }
+        }
+        if (safe) {
+          const conjItems: SExpr[] = [{ kind: "atom", text: "and" }];
+          for (let i = 0; i < b1.length; i++) {
+            const lhsB = chkNormalizeExpr(b1[i] as SExpr, concatMap, bound, concatSubMap);
+            const rhsB = chkNormalizeExpr(b2[i] as SExpr, concatMap, bound, concatSubMap);
+            conjItems.push({ kind: "list", items: [{ kind: "atom", text: "=" }, lhsB, rhsB] });
+          }
+          return { kind: "list", items: conjItems };
         }
       }
     }
@@ -4318,7 +4408,7 @@ function chkNormalizeExpr(node: SExpr, concatMap: Map<string, SExpr[]>, bound: S
     }
   }
   const outItems: SExpr[] = [];
-  for (let i = 0; i < items.length; i++) outItems.push(chkNormalizeExpr(items[i] as SExpr, concatMap, bound));
+  for (let i = 0; i < items.length; i++) outItems.push(chkNormalizeExpr(items[i] as SExpr, concatMap, bound, concatSubMap));
   return { kind: "list", items: outItems };
 }
 
@@ -4379,6 +4469,15 @@ export function checkConcatExtractSimplification(origBvSmt2: string, simpBvSmt2:
   // Collect verified byte-concat definitions from original assertions
   const emptyLocals = new Map<string, string>();
   const concatMap = new Map<string, SExpr[]>();
+  const concatSubMap = new Map<string, { lhs: SExpr[]; rhs: SExpr[]; width: number }>();
+  const chkResolveConcat = (expr: SExpr, expectedWidth: number): SExpr[] | null => {
+    if (expr.kind === "atom") {
+      const b = concatMap.get(expr.text);
+      return b !== undefined && b.length * 8 === expectedWidth ? b : null;
+    }
+    const flat = chkFlattenByteConcat(expr, origSortEnv, emptyLocals);
+    return flat !== null && flat.length >= 2 && flat.length * 8 === expectedWidth ? flat : null;
+  };
   for (let i = 0; i < origAsserts.length; i++) {
     const a = origAsserts[i] as SExpr;
     if (isList(a) && a.items.length === 3 && isAtom(a.items[0], "=") && a.items[1]?.kind === "atom") {
@@ -4396,6 +4495,25 @@ export function checkConcatExtractSimplification(origBvSmt2: string, simpBvSmt2:
             }
           }
           if (!cyclic) concatMap.set(nm, bytes);
+        } else if (
+          w !== null &&
+          !concatSubMap.has(nm) &&
+          isList(a.items[2]) &&
+          a.items[2].items.length === 3 &&
+          isAtom(a.items[2].items[0], "bvsub")
+        ) {
+          const bLhs = chkResolveConcat(a.items[2].items[1] as SExpr, w);
+          const bRhs = chkResolveConcat(a.items[2].items[2] as SExpr, w);
+          if (bLhs !== null && bRhs !== null && bLhs.length === bRhs.length) {
+            let cyclic = false;
+            for (let b = 0; b < bLhs.length; b++) {
+              if (chkHasSymbol(bLhs[b] as SExpr, nm) || chkHasSymbol(bRhs[b] as SExpr, nm)) {
+                cyclic = true;
+                break;
+              }
+            }
+            if (!cyclic) concatSubMap.set(nm, { lhs: bLhs, rhs: bRhs, width: w });
+          }
         }
       }
     }
@@ -4409,7 +4527,7 @@ export function checkConcatExtractSimplification(origBvSmt2: string, simpBvSmt2:
     const a = origAsserts[i] as SExpr;
     const rawKey = sexprKey(a);
     allowedAssertKeys.add(rawKey);
-    const normKey = sexprKey(chkNormalizeExpr(a, concatMap, emptyBound));
+    const normKey = sexprKey(chkNormalizeExpr(a, concatMap, emptyBound, concatSubMap));
     allowedAssertKeys.add(normKey);
     if (normKey !== rawKey) normalizedChanged.add(normKey);
   }
@@ -4747,6 +4865,21 @@ function translateBvExprToLiaForCheck(
         if (a.bvSort !== `(_ BitVec ${String(l2.width)})`) return { ok: false, code: "translation-sort-mismatch", message: "bvand sort mismatch" };
         return recordTerm(a.bvSort, { kind: "list", items: [{ kind: "atom", text: "mod" }, a.liaExpr, { kind: "atom", text: chkPow2Dec(k) }] });
       }
+      const ak = chkMatchPow2AlignMask(l2.bits);
+      if (ak !== null) {
+        const a = translateBvExprToLiaForCheck(n1, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+        if (!a.ok) return a;
+        if (a.bvSort !== `(_ BitVec ${String(l2.width)})`) return { ok: false, code: "translation-sort-mismatch", message: "bvand sort mismatch" };
+        const pAtom: SExpr = { kind: "atom", text: chkPow2Dec(ak) };
+        return recordTerm(a.bvSort, {
+          kind: "list",
+          items: [
+            { kind: "atom", text: "*" },
+            pAtom,
+            { kind: "list", items: [{ kind: "atom", text: "div" }, a.liaExpr, pAtom] },
+          ],
+        });
+      }
     }
     if (l1 !== null && isSupportedLiaBvWidth(l1.width)) {
       const k = chkMatchPow2Mask(l1.bits);
@@ -4756,8 +4889,23 @@ function translateBvExprToLiaForCheck(
         if (a.bvSort !== `(_ BitVec ${String(l1.width)})`) return { ok: false, code: "translation-sort-mismatch", message: "bvand sort mismatch" };
         return recordTerm(a.bvSort, { kind: "list", items: [{ kind: "atom", text: "mod" }, a.liaExpr, { kind: "atom", text: chkPow2Dec(k) }] });
       }
+      const ak = chkMatchPow2AlignMask(l1.bits);
+      if (ak !== null) {
+        const a = translateBvExprToLiaForCheck(n2, bvSortEnv, localSorts, definedHelpers, validBvTermsByLiaKey);
+        if (!a.ok) return a;
+        if (a.bvSort !== `(_ BitVec ${String(l1.width)})`) return { ok: false, code: "translation-sort-mismatch", message: "bvand sort mismatch" };
+        const pAtom: SExpr = { kind: "atom", text: chkPow2Dec(ak) };
+        return recordTerm(a.bvSort, {
+          kind: "list",
+          items: [
+            { kind: "atom", text: "*" },
+            pAtom,
+            { kind: "list", items: [{ kind: "atom", text: "div" }, a.liaExpr, pAtom] },
+          ],
+        });
+      }
     }
-    return { ok: false, code: "translation-unsupported-op", message: "bvand only supported for constant power-of-2 masks (2^k - 1)" };
+    return { ok: false, code: "translation-unsupported-op", message: "bvand only supported for constant power-of-2 masks (2^k - 1) or alignment masks (~(2^k - 1))" };
   }
   if (op === "bvor" && items.length === 3) {
     const n1 = items[1] as SExpr;

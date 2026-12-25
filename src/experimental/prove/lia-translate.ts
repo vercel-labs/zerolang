@@ -176,6 +176,28 @@ export function matchPow2MaskWidth(bits: string): number | null {
   return k;
 }
 
+/**
+ * If `bits` is an exact power-of-2 alignment mask `~(2^k - 1)` (`1^(width-k) 0^k`, `1 <= k < width`),
+ * returns `k`; otherwise `null`. For unsigned `x in [0, 2^width)`, `bvand(x, ~(2^k - 1)) = 2^k * div(x, 2^k)`.
+ */
+function matchPow2AlignMaskWidth(bits: string): number | null {
+  let seenZero = false;
+  let zeros = 0;
+  for (let i = 0; i < bits.length; i++) {
+    const ch = bits.charCodeAt(i);
+    if (ch === 0x31) {
+      if (seenZero) return null;
+    } else if (ch === 0x30) {
+      seenZero = true;
+      zeros += 1;
+    } else {
+      return null;
+    }
+  }
+  if (zeros <= 0 || zeros >= bits.length) return null;
+  return zeros;
+}
+
 /** Returns exact unsigned small integer if `bits` represents an integer in `[0, maxVal]`, else `null`. */
 export function parseSmallUnsignedBits(bits: string, maxVal: number): number | null {
   let acc = 0;
@@ -249,10 +271,21 @@ function exprHasAnyBoundSymbol(node: SExpr, bound: Set<string>): boolean {
   return false;
 }
 
+function isAllZeroBvAtom(node: SExpr | undefined, expectedWidth: number): boolean {
+  if (node === undefined || node.kind !== "atom") return false;
+  const lit = parseBvLiteralBits(node.text);
+  if (lit === null || lit.width !== expectedWidth) return false;
+  for (let i = 0; i < lit.bits.length; i++) {
+    if (lit.bits.charCodeAt(i) !== 0x30) return false;
+  }
+  return true;
+}
+
 function rewriteExprConcatAndFold(
   node: SExpr,
   concatBytesByVar: Map<string, SExpr[]>,
   bound: Set<string>,
+  concatSubPairsByVar?: Map<string, { lhs: SExpr[]; rhs: SExpr[]; width: number }>,
 ): SExpr {
   if (node.kind === "atom") return node;
   const items = node.items;
@@ -265,14 +298,14 @@ function rewriteExprConcatAndFold(
     for (let i = 0; i < items[1].items.length; i++) {
       const b = items[1].items[i] as SExpr;
       if (b.kind === "list" && b.items.length === 2 && b.items[0]?.kind === "atom") {
-        const rwVal = rewriteExprConcatAndFold(b.items[1] as SExpr, concatBytesByVar, bound);
+        const rwVal = rewriteExprConcatAndFold(b.items[1] as SExpr, concatBytesByVar, bound, concatSubPairsByVar);
         outBindings.push({ kind: "list", items: [b.items[0], rwVal] });
         nextBound.add(b.items[0].text);
       } else {
         outBindings.push(b);
       }
     }
-    const rwBody = rewriteExprConcatAndFold(items[2] as SExpr, concatBytesByVar, nextBound);
+    const rwBody = rewriteExprConcatAndFold(items[2] as SExpr, concatBytesByVar, nextBound, concatSubPairsByVar);
     return { kind: "list", items: [head, { kind: "list", items: outBindings }, rwBody] };
   }
   if (
@@ -288,7 +321,7 @@ function rewriteExprConcatAndFold(
         nextBound.add(v.items[0].text);
       }
     }
-    const rwBody = rewriteExprConcatAndFold(items[2] as SExpr, concatBytesByVar, nextBound);
+    const rwBody = rewriteExprConcatAndFold(items[2] as SExpr, concatBytesByVar, nextBound, concatSubPairsByVar);
     return { kind: "list", items: [head, items[1], rwBody] };
   }
 
@@ -314,8 +347,70 @@ function rewriteExprConcatAndFold(
         if (idx >= 0 && idx < bytes.length) {
           const byteExpr = bytes[idx] as SExpr;
           if (!exprHasAnyBoundSymbol(byteExpr, bound)) {
-            return rewriteExprConcatAndFold(byteExpr, concatBytesByVar, bound);
+            return rewriteExprConcatAndFold(byteExpr, concatBytesByVar, bound, concatSubPairsByVar);
           }
+        }
+      }
+    }
+  }
+
+  if (
+    head.kind === "atom" &&
+    head.text === "=" &&
+    items.length === 3 &&
+    items[1]?.kind === "atom" &&
+    items[2]?.kind === "atom"
+  ) {
+    // 1. (= t_sub #x0...0) where (= t_sub (bvsub concatA concatB)) -> (and (= a_i b_i) ...)
+    if (concatSubPairsByVar !== undefined) {
+      let pair: { lhs: SExpr[]; rhs: SExpr[]; width: number } | undefined = undefined;
+      if (!bound.has(items[1].text)) {
+        const p1 = concatSubPairsByVar.get(items[1].text);
+        if (p1 !== undefined && isAllZeroBvAtom(items[2], p1.width)) pair = p1;
+      }
+      if (pair === undefined && !bound.has(items[2].text)) {
+        const p2 = concatSubPairsByVar.get(items[2].text);
+        if (p2 !== undefined && isAllZeroBvAtom(items[1], p2.width)) pair = p2;
+      }
+      if (pair !== undefined) {
+        let safe = true;
+        for (let i = 0; i < pair.lhs.length; i++) {
+          if (exprHasAnyBoundSymbol(pair.lhs[i] as SExpr, bound) || exprHasAnyBoundSymbol(pair.rhs[i] as SExpr, bound)) {
+            safe = false;
+            break;
+          }
+        }
+        if (safe) {
+          const conjItems: SExpr[] = [{ kind: "atom", text: "and" }];
+          for (let i = 0; i < pair.lhs.length; i++) {
+            const lhsB = rewriteExprConcatAndFold(pair.lhs[i] as SExpr, concatBytesByVar, bound, concatSubPairsByVar);
+            const rhsB = rewriteExprConcatAndFold(pair.rhs[i] as SExpr, concatBytesByVar, bound, concatSubPairsByVar);
+            conjItems.push({ kind: "list", items: [{ kind: "atom", text: "=" }, lhsB, rhsB] });
+          }
+          return { kind: "list", items: conjItems };
+        }
+      }
+    }
+    // 2. (= v1 v2) where both v1 and v2 are equal-width byte-concats -> (and (= b1_i b2_i) ...)
+    if (!bound.has(items[1].text) && !bound.has(items[2].text)) {
+      const b1 = concatBytesByVar.get(items[1].text);
+      const b2 = concatBytesByVar.get(items[2].text);
+      if (b1 !== undefined && b2 !== undefined && b1.length === b2.length && b1.length >= 2) {
+        let safe = true;
+        for (let i = 0; i < b1.length; i++) {
+          if (exprHasAnyBoundSymbol(b1[i] as SExpr, bound) || exprHasAnyBoundSymbol(b2[i] as SExpr, bound)) {
+            safe = false;
+            break;
+          }
+        }
+        if (safe) {
+          const conjItems: SExpr[] = [{ kind: "atom", text: "and" }];
+          for (let i = 0; i < b1.length; i++) {
+            const lhsB = rewriteExprConcatAndFold(b1[i] as SExpr, concatBytesByVar, bound, concatSubPairsByVar);
+            const rhsB = rewriteExprConcatAndFold(b2[i] as SExpr, concatBytesByVar, bound, concatSubPairsByVar);
+            conjItems.push({ kind: "list", items: [{ kind: "atom", text: "=" }, lhsB, rhsB] });
+          }
+          return { kind: "list", items: conjItems };
         }
       }
     }
@@ -341,7 +436,7 @@ function rewriteExprConcatAndFold(
 
   const outItems: SExpr[] = [];
   for (let i = 0; i < items.length; i++) {
-    outItems.push(rewriteExprConcatAndFold(items[i] as SExpr, concatBytesByVar, bound));
+    outItems.push(rewriteExprConcatAndFold(items[i] as SExpr, concatBytesByVar, bound, concatSubPairsByVar));
   }
   return { kind: "list", items: outItems };
 }
@@ -369,8 +464,18 @@ export function simplifyBvConcatExtracts(bvSmt2: string): string {
   const byteMems = new Set<string>();
   const bvConstWidths = new Map<string, number>();
   const concatBytesByVar = new Map<string, SExpr[]>();
+  const concatSubPairsByVar = new Map<string, { lhs: SExpr[]; rhs: SExpr[]; width: number }>();
   const defAssertIdxByVar = new Map<string, number>();
   const defAssertIndices = new Set<number>();
+
+  const resolveConcatBytes = (expr: SExpr, expectedWidth: number): SExpr[] | null => {
+    if (expr.kind === "atom") {
+      const b = concatBytesByVar.get(expr.text);
+      return b !== undefined && b.length * 8 === expectedWidth ? b : null;
+    }
+    const flat = flattenByteConcat(expr, byteVars, byteMems);
+    return flat !== null && flat.length >= 2 && flat.length * 8 === expectedWidth ? flat : null;
+  };
 
   for (let i = 0; i < parsed.forms.length; i++) {
     const f = parsed.forms[i] as SExpr;
@@ -415,6 +520,29 @@ export function simplifyBvConcatExtracts(bvSmt2: string): string {
               defAssertIdxByVar.set(lhsName, i);
               defAssertIndices.add(i);
             }
+          } else if (
+            !concatSubPairsByVar.has(lhsName) &&
+            body.items[2]?.kind === "list" &&
+            body.items[2].items.length === 3 &&
+            body.items[2].items[0]?.kind === "atom" &&
+            body.items[2].items[0].text === "bvsub"
+          ) {
+            const bLhs = resolveConcatBytes(body.items[2].items[1] as SExpr, w);
+            const bRhs = resolveConcatBytes(body.items[2].items[2] as SExpr, w);
+            if (bLhs !== null && bRhs !== null && bLhs.length === bRhs.length) {
+              let selfRef = false;
+              for (let b = 0; b < bLhs.length; b++) {
+                if (exprReferencesSymbol(bLhs[b] as SExpr, lhsName) || exprReferencesSymbol(bRhs[b] as SExpr, lhsName)) {
+                  selfRef = true;
+                  break;
+                }
+              }
+              if (!selfRef) {
+                concatSubPairsByVar.set(lhsName, { lhs: bLhs, rhs: bRhs, width: w });
+                defAssertIdxByVar.set(lhsName, i);
+                defAssertIndices.add(i);
+              }
+            }
           }
         }
       }
@@ -430,7 +558,7 @@ export function simplifyBvConcatExtracts(bvSmt2: string): string {
       if (defAssertIndices.has(i)) {
         rewritten.push(f);
       } else {
-        const rwBody = rewriteExprConcatAndFold(f.items[1] as SExpr, concatBytesByVar, emptyBound);
+        const rwBody = rewriteExprConcatAndFold(f.items[1] as SExpr, concatBytesByVar, emptyBound, concatSubPairsByVar);
         const nf: SExpr = { kind: "list", items: [f.items[0], rwBody] };
         if (sexprKey(nf) !== sexprKey(f)) changed = true;
         rewritten.push(nf);
@@ -764,6 +892,14 @@ export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
             return { sort: a.sort, text: `(mod ${a.text} ${pow2Decimal(k)})` };
           }
         }
+        const ak = matchPow2AlignMaskWidth(l2.bits);
+        if (ak !== null) {
+          const a = translateExpr(n1, locals);
+          if (a !== null && a.sort === `(_ BitVec ${String(l2.width)})`) {
+            const p = pow2Decimal(ak);
+            return { sort: a.sort, text: `(* ${p} (div ${a.text} ${p}))` };
+          }
+        }
       }
       if (l1 !== null && isStdWidth(l1.width)) {
         const k = matchPow2MaskWidth(l1.bits);
@@ -771,6 +907,14 @@ export function tryLowerQfBvToQfAuflia(bvSmt2: string): string | null {
           const a = translateExpr(n2, locals);
           if (a !== null && a.sort === `(_ BitVec ${String(l1.width)})`) {
             return { sort: a.sort, text: `(mod ${a.text} ${pow2Decimal(k)})` };
+          }
+        }
+        const ak = matchPow2AlignMaskWidth(l1.bits);
+        if (ak !== null) {
+          const a = translateExpr(n2, locals);
+          if (a !== null && a.sort === `(_ BitVec ${String(l1.width)})`) {
+            const p = pow2Decimal(ak);
+            return { sort: a.sort, text: `(* ${p} (div ${a.text} ${p}))` };
           }
         }
       }

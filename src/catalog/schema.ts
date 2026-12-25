@@ -306,7 +306,15 @@ export function requiredBundleFilesFor(arch: ArchDescriptor = DEFAULT_ARCH): rea
 }
 
 export function optionalBundleFilesFor(arch: ArchDescriptor = DEFAULT_ARCH): readonly string[] {
-  return [arch.rodataHex, arch.codeBinFile, arch.rodataBin];
+  const slash = arch.codeHexFile.indexOf("/");
+  const archDir = slash > 0 ? arch.codeHexFile.slice(0, slash) : "x86_64";
+  return [
+    arch.rodataHex,
+    arch.codeBinFile,
+    arch.rodataBin,
+    "spec.json",
+    "proof/" + archDir + "/proof.json",
+  ];
 }
 
 /**
