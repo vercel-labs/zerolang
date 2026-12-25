@@ -471,3 +471,164 @@ test("lint-offsets and lint refuse code that follows an odd-length data span", (
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   assert.equal(parseJsonOut(ok.stdout).code, "offsets-match");
 });
+
+/* ---- 4. Cross-bl live-register clobber lint ---- */
+
+test("zero lint --target linux-aarch64 flags callers relying on registers clobbered across bl", () => {
+  const dir = makeScratch("zl-arm64-bl-clobber-");
+
+  // Positive 1: loop counter in callee-saved x19, helper saves and restores x19; return value in x0.
+  const cleanCalleeSaved = writeTemp(
+    dir,
+    "clean-callee-saved.hex",
+    [
+      "; caller:",
+      "0000: f3 7b bf a9 ; stp x19, x30, [sp, #-16]!",
+      "0004: 93 00 80 d2 ; movz x19, #4",
+      "; loop:",
+      "0008: 06 00 00 94 ; bl helper",
+      "000c: 00 04 00 91 ; add x0, x0, #1",
+      "0010: 73 06 00 f1 ; subs x19, x19, #1",
+      "0014: a1 ff ff 54 ; b.ne loop",
+      "0018: f3 7b c1 a8 ; ldp x19, x30, [sp], #16",
+      "001c: c0 03 5f d6 ; ret",
+      "; helper:",
+      "0020: f3 7b bf a9 ; stp x19, x30, [sp, #-16]!",
+      "0024: 33 01 80 d2 ; movz x19, #9",
+      "0028: 20 00 80 d2 ; movz x0, #1",
+      "002c: f3 7b c1 a8 ; ldp x19, x30, [sp], #16",
+      "0030: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const cleanRes = runCli(["lint", "--target", "linux-aarch64", "--file", cleanCalleeSaved]);
+  assert.equal(cleanRes.status, 0, cleanRes.stdout + cleanRes.stderr);
+  assert.equal(parseJsonOut(cleanRes.stdout).code, "lint-clean");
+
+  // Positive 2: caller writes x9 before bl, overwrites x9 after bl before reading it.
+  const deadBeforeRead = writeTemp(
+    dir,
+    "dead-before-read.hex",
+    [
+      "; caller:",
+      "0000: fd 7b bf a9 ; stp x29, x30, [sp, #-16]!",
+      "0004: 89 00 80 d2 ; movz x9, #4",
+      "0008: 04 00 00 94 ; bl helper",
+      "000c: 89 00 80 d2 ; movz x9, #4",
+      "0010: fd 7b c1 a8 ; ldp x29, x30, [sp], #16",
+      "0014: c0 03 5f d6 ; ret",
+      "; helper:",
+      "0018: e9 03 80 d2 ; movz x9, #31",
+      "001c: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const deadRes = runCli(["lint", "--target", "linux-aarch64", "--file", deadBeforeRead]);
+  assert.equal(deadRes.status, 0, deadRes.stdout + deadRes.stderr);
+  assert.equal(parseJsonOut(deadRes.stdout).code, "lint-clean");
+
+  // Negative 1: loop counter in caller-saved x9 clobbered by direct callee.
+  const directClobber = writeTemp(
+    dir,
+    "direct-clobber.hex",
+    [
+      "; caller:",
+      "0000: fd 7b bf a9 ; stp x29, x30, [sp, #-16]!",
+      "0004: 89 00 80 d2 ; movz x9, #4",
+      "; loop:",
+      "0008: 05 00 00 94 ; bl helper",
+      "000c: 29 05 00 f1 ; subs x9, x9, #1",
+      "0010: c1 ff ff 54 ; b.ne loop",
+      "0014: fd 7b c1 a8 ; ldp x29, x30, [sp], #16",
+      "0018: c0 03 5f d6 ; ret",
+      "; helper:",
+      "001c: e9 03 80 d2 ; movz x9, #31",
+      "0020: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const directRes = runCli(["lint", "--target", "linux-aarch64", "--file", directClobber]);
+  assert.equal(directRes.status, 1, directRes.stdout + directRes.stderr);
+  const directBody = parseJsonOut(directRes.stdout);
+  assert.equal(directBody.code, "call-clobbered-reg");
+  assert.match(String(directBody.message), /bl helper clobbers caller-saved x9/);
+
+  // Negative 2: transitive clobber (caller holds x10 across bl mid -> bl leaf clobbering x10).
+  const transitiveClobber = writeTemp(
+    dir,
+    "transitive-clobber.hex",
+    [
+      "; caller:",
+      "0000: fd 7b bf a9 ; stp x29, x30, [sp, #-16]!",
+      "0004: 8a 00 80 d2 ; movz x10, #4",
+      "; loop:",
+      "0008: 05 00 00 94 ; bl mid",
+      "000c: 4a 05 00 f1 ; subs x10, x10, #1",
+      "0010: c1 ff ff 54 ; b.ne loop",
+      "0014: fd 7b c1 a8 ; ldp x29, x30, [sp], #16",
+      "0018: c0 03 5f d6 ; ret",
+      "; mid:",
+      "001c: fd 7b bf a9 ; stp x29, x30, [sp, #-16]!",
+      "0020: 03 00 00 94 ; bl leaf",
+      "0024: fd 7b c1 a8 ; ldp x29, x30, [sp], #16",
+      "0028: c0 03 5f d6 ; ret",
+      "; leaf:",
+      "002c: ea 00 80 d2 ; movz x10, #7",
+      "0030: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const transRes = runCli(["lint", "--target", "linux-aarch64", "--file", transitiveClobber]);
+  assert.equal(transRes.status, 1, transRes.stdout + transRes.stderr);
+  assert.equal(parseJsonOut(transRes.stdout).code, "call-clobbered-reg");
+  assert.match(String(parseJsonOut(transRes.stdout).message), /bl mid clobbers caller-saved x10/);
+
+  // Negative 3: callee clobbers callee-saved x19 without saving/restoring.
+  const unsavedCalleeSaved = writeTemp(
+    dir,
+    "unsaved-x19.hex",
+    [
+      "; caller:",
+      "0000: f3 7b bf a9 ; stp x19, x30, [sp, #-16]!",
+      "0004: 93 00 80 d2 ; movz x19, #4",
+      "; loop:",
+      "0008: 05 00 00 94 ; bl helper",
+      "000c: 73 06 00 f1 ; subs x19, x19, #1",
+      "0010: c1 ff ff 54 ; b.ne loop",
+      "0014: f3 7b c1 a8 ; ldp x19, x30, [sp], #16",
+      "0018: c0 03 5f d6 ; ret",
+      "; helper:",
+      "001c: 33 01 80 d2 ; movz x19, #9",
+      "0020: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const unsavedRes = runCli(["lint", "--target", "linux-aarch64", "--file", unsavedCalleeSaved]);
+  assert.equal(unsavedRes.status, 1, unsavedRes.stdout + unsavedRes.stderr);
+  assert.equal(parseJsonOut(unsavedRes.stdout).code, "call-clobbered-reg");
+  assert.match(String(parseJsonOut(unsavedRes.stdout).message), /callee-saved x19/);
+
+  // Negative 4: loop-carried argument register x1 clobbered by callee.
+  const loopArgClobber = writeTemp(
+    dir,
+    "loop-arg-x1.hex",
+    [
+      "; caller:",
+      "0000: fd 7b bf a9 ; stp x29, x30, [sp, #-16]!",
+      "; loop:",
+      "0004: 05 00 00 94 ; bl helper",
+      "0008: 21 04 00 f1 ; subs x1, x1, #1",
+      "000c: c1 ff ff 54 ; b.ne loop",
+      "0010: fd 7b c1 a8 ; ldp x29, x30, [sp], #16",
+      "0014: c0 03 5f d6 ; ret",
+      "; helper:",
+      "0018: e1 00 80 d2 ; movz x1, #7",
+      "001c: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const loopArgRes = runCli(["lint", "--target", "linux-aarch64", "--file", loopArgClobber]);
+  assert.equal(loopArgRes.status, 1, loopArgRes.stdout + loopArgRes.stderr);
+  assert.equal(parseJsonOut(loopArgRes.stdout).code, "call-clobbered-reg");
+  assert.match(String(parseJsonOut(loopArgRes.stdout).message), /loop-carried x1/);
+});
