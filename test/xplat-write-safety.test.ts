@@ -384,6 +384,146 @@ test("verifyWriteSafety closes sub-register/masked compares, 3-op AArch64 EOR, s
   assert.equal(postIdxFreedSlot.ok, false);
   if (!postIdxFreedSlot.ok) assert.equal(postIdxFreedSlot.code, "core-unproved-store");
 
+  // 9. Register-indexed memory BTS/BTR/BTC adds signed `(bit_offset / opWidth) * (opWidth / 8)` to base: fail closed.
+  for (const [label, opByte] of [
+    ["bts", 0xab],
+    ["btr", 0xb3],
+    ["btc", 0xbb],
+  ] as const) {
+    const bitRes = verifyWriteSafety({
+      isa: "x86_64",
+      bytes: [
+        0x48, 0x8b, 0x7f, 0x28,                   // mov rdi, [rdi + 40] (scratch_ptr)
+        0x48, 0xc7, 0xc0, 0x00, 0x00, 0xff, 0xff, // mov rax, -65536
+        0x48, 0x0f, opByte, 0x07,                 // bts/btr/btc [rdi], rax
+        0xc3,                                     // ret
+      ],
+      allowedHostSlots: [],
+    });
+    assert.equal(bitRes.ok, false, `expected ${label} [rdi], rax to fail`);
+    if (!bitRes.ok) assert.equal(bitRes.code, "core-unproved-store");
+  }
+
+  // 10. 16-bit MOVZX load (`66 0f b6 07` = movzx ax, byte [rdi]) leaves upper 48 bits untouched: fail closed.
+  const movzx16Res = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x8b, 0x7f, 0x28,             // mov rdi, [rdi + 40] (scratch_ptr)
+      0xb8, 0x00, 0x00, 0x10, 0x00,       // mov eax, 0x100000
+      0x66, 0x0f, 0xb6, 0x07,             // movzx ax, byte [rdi] (only overwrites low 16 bits!)
+      0xc6, 0x04, 0x07, 0x00,             // mov byte [rdi + rax], 0
+      0xc3,                               // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(movzx16Res.ok, false);
+  if (!movzx16Res.ok) assert.equal(movzx16Res.code, "core-unproved-store");
+
+  // Positive counterpart: 32-bit `movzx eax, byte [rdi]` zero-extends full 64-bit rax to [0, 255].
+  const movzx32Ok = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x8b, 0x7f, 0x28,             // mov rdi, [rdi + 40] (scratch_ptr)
+      0x0f, 0xb6, 0x07,                   // movzx eax, byte [rdi]
+      0xc6, 0x04, 0x07, 0x00,             // mov byte [rdi + rax], 0
+      0xc3,                               // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(movzx32Ok.ok, true);
+
+  // 11. AArch64 vector lane moves (`ins`/`umov`) must drop writable-pointer provenance.
+  const armLaneRes = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: [
+      0x02, 0x14, 0x40, 0xf9, // ldr x2, [x0, #40] (scratch_ptr)
+      0xe0, 0x0f, 0x08, 0x4e, // dup v0.2d, xzr
+      0x40, 0x1c, 0x18, 0x4e, // ins v0.d[1], x2
+      0x01, 0x3c, 0x08, 0x4e, // umov x1, v0.d[0] (actually 0, NOT scratch_ptr!)
+      0x3f, 0x00, 0x00, 0xf9, // str xzr, [x1]
+      0xc0, 0x03, 0x5f, 0xd6, // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(armLaneRes.ok, false);
+  if (!armLaneRes.ok) assert.equal(armLaneRes.code, "core-unproved-store");
+
+  // 12. RSP-relative memory POP (`pop qword [rsp]`) computes destination using POST-increment RSP (writes return slot!).
+  const popMemRspWs = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [0x31, 0xc0, 0x50, 0x8f, 0x04, 0x24, 0xc3], // xor eax, eax; push rax; pop qword [rsp]; ret
+    allowedHostSlots: [],
+  });
+  assert.equal(popMemRspWs.ok, false);
+  if (!popMemRspWs.ok) assert.equal(popMemRspWs.code, "core-unproved-store");
+
+  // 13. Memory PUSH [reg] (`push qword [rdi]`) pushes loaded value, NOT `rdi`'s pointer provenance.
+  const pushMemWs = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x8b, 0x7f, 0x28, // mov rdi, [rdi + 40] (scratch_ptr)
+      0xff, 0x37,             // push qword [rdi] (loads untrusted qword, NOT rdi!)
+      0x58,                   // pop rax
+      0xc6, 0x00, 0x00,       // mov byte [rax], 0
+      0xc3,                   // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(pushMemWs.ok, false);
+  if (!pushMemWs.ok) assert.equal(pushMemWs.code, "core-unproved-store");
+
+  // 14. AArch64 pre-index store address must not double-apply writeback displacement:
+  // `str x2, [sp, #16]!` from curDepth=48 writes to `-48 + 16 = -32` (overwriting spilled scratch_ptr at depth 32).
+  const preIdxOverwrite = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: [
+      0xff, 0xc3, 0x00, 0xd1, // 00: sub sp, sp, #48
+      0x01, 0x14, 0x40, 0xf9, // 04: ldr x1, [x0, #40] (scratch_ptr)
+      0xe1, 0x0b, 0x00, 0xf9, // 08: str x1, [sp, #16] (depth 32)
+      0x02, 0x00, 0x80, 0xd2, // 0c: mov x2, #0
+      0xe2, 0x0f, 0x01, 0xf8, // 10: str x2, [sp, #16]! (pre-index +16 -> writes 0 at depth 32, new SP = -32)
+      0xe3, 0x03, 0x40, 0xf9, // 14: ldr x3, [sp, #0]  (loads overwritten depth 32 -> 0, NOT scratch_ptr!)
+      0x7f, 0x00, 0x00, 0xf9, // 18: str xzr, [x3]
+      0xff, 0x83, 0x00, 0x91, // 1c: add sp, sp, #32
+      0xc0, 0x03, 0x5f, 0xd6, // 20: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(preIdxOverwrite.ok, false);
+  if (!preIdxOverwrite.ok) assert.equal(preIdxOverwrite.code, "core-unproved-store");
+
+  // Positive counterpart: AArch64 pre-index spill (`str x1, [sp, #-16]!`) and post-index reload (`ldr x2, [sp], #16`)
+  // preserves scratch_ptr provenance cleanly without double-applying the writeback offset.
+  const prePostSpillReloadOk = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: [
+      0x01, 0x14, 0x40, 0xf9, // 00: ldr x1, [x0, #40] (scratch_ptr)
+      0xe1, 0x0f, 0x1f, 0xf8, // 04: str x1, [sp, #-16]! (spills at depth 16, new SP = -16)
+      0xe2, 0x07, 0x41, 0xf8, // 08: ldr x2, [sp], #16   (reloads from depth 16, new SP = 0)
+      0x5f, 0x00, 0x00, 0xf9, // 0c: str xzr, [x2]       (valid write to scratch[0..8))
+      0xc0, 0x03, 0x5f, 0xd6, // 10: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(prePostSpillReloadOk.ok, true);
+
+  // Positive counterpart: post-index store at old SP does not clobber a separate higher slot.
+  const postIdxSeparateSlotOk = verifyWriteSafety({
+    isa: "aarch64",
+    bytes: [
+      0xff, 0x83, 0x00, 0xd1, // 00: sub sp, sp, #32
+      0x01, 0x14, 0x40, 0xf9, // 04: ldr x1, [x0, #40] (scratch_ptr)
+      0xe1, 0x0b, 0x00, 0xf9, // 08: str x1, [sp, #16] (spills at depth 16)
+      0xff, 0x07, 0x01, 0xf8, // 0c: str xzr, [sp], #16 (writes at old SP depth 32, pops to depth 16)
+      0xe2, 0x03, 0x40, 0xf9, // 10: ldr x2, [sp, #0]   (reloads intact scratch_ptr from depth 16)
+      0x5f, 0x00, 0x00, 0xf9, // 14: str xzr, [x2]
+      0xff, 0x43, 0x00, 0x91, // 18: add sp, sp, #16
+      0xc0, 0x03, 0x5f, 0xd6, // 1c: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(postIdxSeparateSlotOk.ok, true);
+
   // 9. Oversized host_mem_free(ptr, 65536) on a 64-byte allocation must be refused fail-closed.
   const oversizedFree = verifyWriteSafety({
     isa: "x86_64",

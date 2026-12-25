@@ -1144,21 +1144,47 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       if (insn.branchKind === "call") {
         const target = insn.branchTarget as number;
         let isNoReturn = false;
+        let mayWriteCallerMemory = false;
         if (target < 0) {
           const spec = allowedSlotByIndex.get(slotIndexFromOffset(target));
-          if (spec !== undefined && spec.noreturn) isNoReturn = true;
+          if (spec !== undefined) {
+            if (spec.noreturn) isNoReturn = true;
+            for (let ai = 0; ai < spec.args.length; ai++) {
+              if (spec.args[ai]!.kind === "ptr_w") {
+                mayWriteCallerMemory = true;
+                break;
+              }
+            }
+          }
         }
         applyPostCallClobbers(isa, nextDefined, isNoReturn);
         if (isa === "aarch64") {
           nextPreserved.delete("x30");
+        }
+        // Any host call that writes through a caller-supplied `ptr_w` buffer may overwrite
+        // saved callee-saved / return-address stack slots; invalidate saved-slot provenance.
+        if (mayWriteCallerMemory) {
+          nextSlots.clear();
         }
         return { next: { defined: nextDefined, preserved: nextPreserved, savedSlots: nextSlots } };
       }
 
       // Track stack-slot saves and restores of entry callee-saved registers.
       // Any load/store that does not match an exact SP-based fast path MUST run the generic fallback.
+      const isX64RegPush =
+        isa === "x86_64" &&
+        insn.opClass === "push" &&
+        insn.readsRegs.length === 1 &&
+        insn.immediate === null &&
+        !insn.memAccess.some((m) => m.kind === "read" || m.kind === "readwrite");
+      const isX64RegPop =
+        isa === "x86_64" &&
+        insn.opClass === "pop" &&
+        insn.writesRegs.length === 1 &&
+        !insn.memAccess.some((m) => m.kind === "write" || m.kind === "readwrite");
+
       let handledCalleeSlot = false;
-      if (isa === "x86_64" && insn.opClass === "push" && insn.readsRegs.length === 1) {
+      if (isX64RegPush) {
         handledCalleeSlot = true;
         const pushed = normalizeX64Reg(insn.readsRegs[0]!);
         const slotOff = nextDepth; // distance below function-entry SP
@@ -1167,7 +1193,11 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         } else {
           nextSlots.delete(slotOff);
         }
-      } else if (isa === "x86_64" && insn.opClass === "pop" && insn.writesRegs.length === 1) {
+      } else if (isa === "x86_64" && insn.opClass === "push") {
+        // Memory `push [reg]` / `push [rsp]` or immediate `push imm`: never saves `reg` itself.
+        handledCalleeSlot = true;
+        nextSlots.delete(nextDepth);
+      } else if (isX64RegPop) {
         handledCalleeSlot = true;
         const popped = normalizeX64Reg(insn.writesRegs[0]!);
         const slotOff = curDepth;
@@ -1186,12 +1216,8 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       ) {
         handledCalleeSlot = true;
         const ma = insn.memAccess[0]!;
-        const off0 =
-          insn.writeback === "pre"
-            ? nextDepth
-            : insn.writeback === "post"
-              ? curDepth
-              : curDepth - ma.disp;
+        // `decodeArm64Leaf` expresses `ma.disp` relative to OLD SP (`curDepth`) for pre-, post-, and non-writeback forms.
+        const off0 = curDepth - ma.disp;
         // Invalidate any previously saved 8-byte slot overlapping this store range first.
         const storeWidth = insn.opName === "stp" ? ma.width * 2 : ma.width;
         const storeHi = off0;
@@ -1218,12 +1244,8 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       ) {
         handledCalleeSlot = true;
         const ma = insn.memAccess[0]!;
-        const off0 =
-          insn.writeback === "pre"
-            ? nextDepth
-            : insn.writeback === "post"
-              ? curDepth
-              : curDepth - ma.disp;
+        // `decodeArm64Leaf` expresses `ma.disp` relative to OLD SP (`curDepth`) for pre-, post-, and non-writeback forms.
+        const off0 = curDepth - ma.disp;
         if (insn.opWidth >= 64 && insn.opName === "ldp" && insn.writesRegs.length >= 2) {
           const r0 = arm64CalleeSavedKey(insn.writesRegs[0]!);
           const r1 = arm64CalleeSavedKey(insn.writesRegs[1]!);
@@ -1251,11 +1273,15 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
 
       if (!handledCalleeSlot) {
         // Any general store to stack invalidates overlapping 8-byte saved slots; unknown-base stores clear all saved slots.
+        // Note: `pop [rsp + disp]` computes its effective address using POST-increment RSP (`nextDepth`);
+        // register-indexed memory `bts/btr/btc` adds an unbounded signed bit-offset displacement to the base.
+        const isUnboundedBitTest = isa === "x86_64" && insn.opClass === "bittest" && insn.srcReg !== null;
+        const baseDepthForWrite = isa === "x86_64" && insn.opClass === "pop" ? nextDepth : curDepth;
         for (let m = 0; m < insn.memAccess.length; m++) {
           const ma = insn.memAccess[m]!;
           if (ma.kind === "write" || ma.kind === "readwrite") {
-            if (ma.base === (isa === "x86_64" ? "rsp" : "sp") && ma.index === null) {
-              const storeHi = curDepth - ma.disp;
+            if (!isUnboundedBitTest && ma.base === (isa === "x86_64" ? "rsp" : "sp") && ma.index === null) {
+              const storeHi = baseDepthForWrite - ma.disp;
               const storeLo = storeHi - ma.width;
               for (const slotOff of Array.from(nextSlots.keys())) {
                 if (slotOff - 8 < storeHi && storeLo < slotOff) {

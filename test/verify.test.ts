@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { runCli } from "./harness.ts";
 import { compareWithOracle, crossCheck } from "../src/verify/cross-check.ts";
 import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
-import { verifyLeaf } from "../src/verify/index.ts";
+import { verifyLeaf, verifyLeafWithStates } from "../src/verify/index.ts";
 import { AVX2_PROFILE, AVX512_PROFILE } from "../src/verify/isa-profile.ts";
 import { decodeWithOracle } from "../src/verify/oracle-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
@@ -56,6 +56,18 @@ const BYTE_SUM =
 const CALLEE_SAVED = "53 48 89 d8 5b c3";
 
 const MOVABS = "48 b8 2a 00 00 00 00 00 00 00 c3";
+
+// cmp rdx, rsi (48 39 f2): the r/m operand is the destination, so it is also the first operand
+// the instruction computes with, and anything reading readsRegs in architectural order must see
+// rdx before rsi. The encoding lists the ModRM reg field first, which is the source here.
+test("cmp r/m, r lists its operands in architectural order", () => {
+  const decoded = decodeLeaf([0x48, 0x39, 0xf2]) as { ok: true; insns: DecodedInsn[] };
+  const cmp = decoded.insns[0] as DecodedInsn;
+  assert.equal(cmp.opName, "cmp");
+  assert.equal(cmp.dstReg, "rdx", "the r/m side is the destination");
+  assert.equal(cmp.srcReg, "rsi", "the ModRM reg field is the source");
+  assert.deepEqual(cmp.readsRegs, ["rdx", "rsi"], "and the architectural order is that subtraction's");
+});
 
 test("a scalar leaf verifies and both decoders agree", () => {
   const { status, report } = verify(ARITHMETIC);
