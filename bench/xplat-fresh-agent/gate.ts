@@ -444,7 +444,12 @@ export function replayCandidateCrossOs(opts: {
         chmodSync(bin, 0o755);
         for (let i = 0; i < opts.cases.length; i++) {
           const tc = opts.cases[i]!;
-          const run = spawnSync(bin, [], { input: tc.stdin, encoding: "utf8", timeout: 5000 });
+          const run = spawnSync(bin, [], {
+            input: tc.stdin,
+            encoding: "utf8",
+            timeout: 5000,
+            env: {},
+          });
           if (run.status !== tc.expected_exit || run.stdout !== tc.expected_stdout) {
             return {
               ok: false,
