@@ -750,6 +750,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       const cachedRec = cachedRecords.get(range.range_id);
       const canUseCache =
         cachedRec !== undefined &&
+        cachedRec.kind !== "data" &&
         !rangesWithExceptions.has(range.range_id) &&
         cachedRec.file_offset === range.file_offset &&
         cachedRec.capacity === range.capacity &&

@@ -157,6 +157,83 @@ test("negative controls: project-range and project-syscalls fail closed on overl
     const clr = runCli(["project-syscalls", "--project", projDir, "--allow-syscalls", "none"]);
     assert.equal(clr.status, 0, clr.stdout + clr.stderr);
     assert.deepEqual((JSON.parse(clr.stdout) as { allowed_syscalls: string[] }).allowed_syscalls, []);
+
+    // 5. Oversized --allow-syscalls list (> 128 entries) fails closed with exit 2
+    const huge = new Array<string>(130).fill("exit_group").join(",");
+    assert.equal(runCli(["project-syscalls", "--project", projDir, "--allow-syscalls", huge]).status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("project-range publishes revisions for subsequent writes and receipts bind range kind against cache bypass", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-proj-rev-"));
+  try {
+    const proj = join(dir, "p");
+    const created = runCli([
+      "create",
+      proj,
+      "--target",
+      "linux-x86_64",
+      "--abi",
+      "zerolang-leaf-v1",
+      "--range",
+      "main:0:64",
+      "--leaf",
+      "b8 01 00 00 00 c3",
+      "--no-compact",
+    ]);
+    assert.equal(created.status, 0, created.stdout + created.stderr);
+
+    // 1. Add a data range extending `app` beyond 64 B -> must publish a revision
+    const addData = runCli([
+      "project-range",
+      "--project",
+      proj,
+      "--add",
+      "blob",
+      "--offset",
+      "64",
+      "--capacity",
+      "32",
+      "--kind",
+      "data",
+      "--no-compact",
+    ]);
+    assert.equal(addData.status, 0, addData.stdout + addData.stderr);
+    const addDataJson = JSON.parse(addData.stdout) as { revision: string | null };
+    assert.ok(typeof addDataJson.revision === "string" && addDataJson.revision.length > 0);
+
+    // 2. Subsequent `zero write` to `main` succeeds without `stale-base`
+    const wr = runCli([
+      "write",
+      "--project",
+      proj,
+      "--range",
+      "main",
+      "--leaf",
+      "b8 2a 00 00 00 c3",
+      "--no-compact",
+    ]);
+    assert.equal(wr.status, 0, wr.stdout + wr.stderr);
+
+    // 3. Flip recorded `blob` data range to code in project.json keeping identical offset/capacity/used_length/bytes:
+    //    `verify` MUST NOT reuse the authenticated receipt cache (`cached: false`) and MUST fail on zero bytes.
+    const pf = JSON.parse(readFileSync(join(proj, "project.json"), "utf8")) as {
+      ranges: { range_id: string; kind?: string }[];
+    };
+    for (const r of pf.ranges) {
+      if (r.range_id === "blob") delete r.kind;
+    }
+    writeFileSync(join(proj, "project.json"), JSON.stringify(pf, null, 2) + "\n", "utf8");
+
+    const ver = runCli(["verify", "--project", proj, "--no-compact"]);
+    assert.equal(ver.status, 1, "flipping recorded data range to code must fail verification");
+    const rep = JSON.parse(ver.stdout) as { ranges: { range_id: string; ok: boolean; cached: boolean }[] };
+    const blob = rep.ranges.find((r) => r.range_id === "blob");
+    assert.ok(blob !== undefined);
+    assert.equal(blob.cached, false, "recorded data range must never be served from verification cache as code");
+    assert.equal(blob.ok, false, "unverified zero bytes flipped from data to code must fail verification");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

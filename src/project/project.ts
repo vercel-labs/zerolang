@@ -398,6 +398,13 @@ export function resolveProjectAllowedSyscallsArg(
   } else {
     names = [];
     const parts = trimmed.split(",");
+    if (parts.length > MAX_ALLOWED_SYSCALLS) {
+      return {
+        ok: false,
+        code: "usage",
+        message: `--allow-syscalls lists ${String(parts.length)} entries, past the ${String(MAX_ALLOWED_SYSCALLS)}-entry bound`,
+      };
+    }
     for (let i = 0; i < parts.length; i++) {
       const s = (parts[i] as string).trim();
       if (s.length === 0) {

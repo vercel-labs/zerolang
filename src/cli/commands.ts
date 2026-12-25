@@ -593,6 +593,9 @@ function rangeRecords(project: Project): RangeRecord[] {
       digest: digestBytes(used),
       allowed_edges: range.allowed_edges,
     };
+    if (range.kind === "data") {
+      record.kind = "data";
+    }
     if (range.catalog !== undefined) {
       record.bundle = {
         id: range.catalog.id,
@@ -1664,6 +1667,9 @@ function observeCommand(args: Args): number {
       used_length: record.used_length,
       allowed_edges: record.allowed_edges.slice(),
     };
+    if (record.kind === "data") {
+      range.kind = "data";
+    }
     if (record.bundle !== undefined) {
       spec.catalog = {
         id: record.bundle.id,
@@ -2652,6 +2658,11 @@ function rangesMismatch(project: readonly RangeSpec[], receipt: readonly RangeRe
     if (left.used_length !== right.used_length) {
       return name + " has used length " + String(left.used_length) + ", the authenticated revision has " + String(right.used_length);
     }
+    const leftKind = left.kind === "data" ? "data" : "code";
+    const rightKind = right.kind === "data" ? "data" : "code";
+    if (leftKind !== rightKind) {
+      return name + " has kind " + leftKind + ", the authenticated revision has " + rightKind;
+    }
     const leftEdges = edgeListRefusal(name + " in the project", left.allowed_edges, left.capacity);
     if (leftEdges !== null) {
       return leftEdges;
@@ -3374,6 +3385,9 @@ function rangesFromRecords(records: readonly RangeRecord[]): RangeSpec[] {
       used_length: record.used_length,
       allowed_edges: record.allowed_edges,
     };
+    if (record.kind === "data") {
+      range.kind = "data";
+    }
     if (record.bundle !== undefined) {
       range.catalog = {
         id: record.bundle.id,
@@ -4232,21 +4246,24 @@ function projectRangeCommand(parsed: Args): number {
   const overlap = rangeOverlap(nextRanges);
   if (overlap !== null) return refuse(overlap.code, overlap.message);
 
-  // Extend app.bin if the new range reaches past its current length.
+  const unsafeImg = workingImageProblem(dir);
+  if (unsafeImg !== null) return refuse(unsafeImg.code, unsafeImg.message);
+
+  // Build the updated app image: extend if needed, and zero-initialize new data ranges so
+  // non-executable data slots never start with trap-instruction padding (`0xCC`).
   const needed = fileOffset + capacity;
+  const nextApp: number[] = project.app.slice();
   if (needed > project.app.length) {
-    const nextApp: number[] = project.app.slice();
     const arch = archById(project.file.target);
     const trapByte = trapByteForTarget(project.file.target);
     for (let i = project.app.length; i < needed; i++) {
       const inData = kindRaw === "data" && i >= fileOffset;
       nextApp.push(inData ? 0 : arch !== null ? trapByteAt(arch, i) : trapByte);
     }
-    try {
-      writeFileSync(join(dir, "app"), Buffer.from(nextApp));
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      return refuse("store-unavailable", "cannot extend app image: " + msg);
+  }
+  if (kindRaw === "data") {
+    for (let i = fileOffset; i < needed; i++) {
+      nextApp[i] = 0;
     }
   }
 
@@ -4259,6 +4276,38 @@ function projectRangeCommand(parsed: Args): number {
   if (project.file.catalog_ranges !== undefined) updated.catalog_ranges = project.file.catalog_ranges;
   if (project.file.memory_subregions !== undefined) updated.memory_subregions = project.file.memory_subregions;
   if (project.file.allowed_syscalls !== undefined) updated.allowed_syscalls = project.file.allowed_syscalls;
+
+  // When the project has an authenticated revision store, publish a new revision so the
+  // receipt's range table and image digest stay synchronized and subsequent `write` calls
+  // do not fail with `stale-base`.
+  const current = currentDigest(dir);
+  let revisionDigest: string | null = null;
+  if (current !== null) {
+    const evaluatorKey = openEvaluatorKey();
+    if (evaluatorKey.ok === false) return refuse(evaluatorKey.code, evaluatorKey.message);
+    let firstCodeRangeId: string | null = null;
+    for (let i = 0; i < nextRanges.length; i++) {
+      const r = nextRanges[i]!;
+      if (r.kind !== "data") {
+        firstCodeRangeId = r.range_id;
+        break;
+      }
+    }
+    const updatedProject: Project = {
+      dir,
+      file: updated,
+      intent: project.intent,
+      tests: project.tests,
+      app: nextApp,
+    };
+    const published = publish(updatedProject, evaluatorKey.key, nextApp, firstCodeRangeId, current);
+    if (published.ok === false) return refuse(published.code, published.message);
+    revisionDigest = published.digest;
+  } else if (needed > project.app.length) {
+    const appWritten = writeWorkingImage(dir, nextApp);
+    if (appWritten !== null) return refuse(appWritten.code, appWritten.message);
+  }
+
   const written = writeProjectFile(dir, updated);
   if (written !== null) return refuse(written.code, written.message);
 
@@ -4268,6 +4317,7 @@ function projectRangeCommand(parsed: Args): number {
     project: dir,
     range: nextRange,
     ranges: nextRanges.length,
+    revision: revisionDigest,
   };
   emit(mode.compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2));
   return EXIT_OK;
