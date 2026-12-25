@@ -356,21 +356,23 @@ function touchesX18(ins: DecodedInsn): boolean {
 
 function isStoreInsn(ins: DecodedInsn): boolean {
   for (let i = 0; i < ins.memAccess.length; i++) {
-    if (ins.memAccess[i]!.kind === "write") return true;
+    // Fail closed: any memory access not strictly labeled "read" ("write", "readwrite", or unknown)
+    // is treated as a memory-mutating store.
+    if (ins.memAccess[i]!.kind !== "read") return true;
   }
+  if (ins.opClass === "atomic") return true;
   return (
-    ins.opName === "str" ||
-    ins.opName === "strb" ||
-    ins.opName === "strh" ||
-    ins.opName === "stp" ||
-    ins.opName === "stur" ||
-    ins.opName === "sturb" ||
-    ins.opName === "sturh" ||
-    ins.opName === "stlr" ||
-    ins.opName === "stlrb" ||
-    ins.opName === "stlrh" ||
-    ins.opName === "stxr" ||
-    ins.opName === "stlxr"
+    ins.opName.startsWith("st") ||
+    ins.opName.startsWith("swp") ||
+    ins.opName.startsWith("cas") ||
+    ins.opName.startsWith("ldadd") ||
+    ins.opName.startsWith("ldclr") ||
+    ins.opName.startsWith("ldeor") ||
+    ins.opName.startsWith("ldset") ||
+    ins.opName.startsWith("ldsmax") ||
+    ins.opName.startsWith("ldsmin") ||
+    ins.opName.startsWith("ldumax") ||
+    ins.opName.startsWith("ldumin")
   );
 }
 
@@ -900,19 +902,23 @@ export function verifyWin32Arm64AbiSeam(
         continue;
       }
 
-      // Check memory stores for saved-slot integrity BEFORE advancing state.
+      // Check memory stores (writes, read-modify-write atomics, exclusives, pair stores, or unknown
+      // non-read memory effects) for saved-slot integrity BEFORE advancing state.
       if (isStoreInsn(ins)) {
-        if (ins.memAccess.length === 0) {
-          return {
-            ok: false,
-            code: "win32-arm64-unproved-frame-store",
-            chunk: ch.name,
-            offset: item.off,
-            message: `Store '${ins.opName}' without decoded address in '${ch.name}' at +0x${item.off.toString(16)}`,
-          };
-        }
+        let checkedMutatingAccess = false;
         for (let mi = 0; mi < ins.memAccess.length; mi++) {
           const m = ins.memAccess[mi]!;
+          if (m.kind === "read") continue;
+          checkedMutatingAccess = true;
+          if (m.kind !== "write" && m.kind !== "readwrite") {
+            return {
+              ok: false,
+              code: "win32-arm64-unproved-frame-store",
+              chunk: ch.name,
+              offset: item.off,
+              message: `Unknown memory effect '${String(m.kind)}' on '${ins.opName}' in '${ch.name}' at +0x${item.off.toString(16)}`,
+            };
+          }
           const base = normalizeGpr(m.base);
           if (isFramed) {
             if (curNode.frame !== 0) {
@@ -936,7 +942,7 @@ export function verifyWin32Arm64AbiSeam(
                   code: "win32-arm64-saved-slot-corrupted",
                   chunk: ch.name,
                   offset: item.off,
-                  message: `Stack store '${ins.opName}' at [${String(base)}+${String(m.disp)}..+${String(m.disp + storeWidth)}] overlaps saved frame slots [0..${String(savedEnd)}) in '${ch.name}' at +0x${item.off.toString(16)}`,
+                  message: `Stack store '${ins.opName}' (${m.kind}) at [${String(base)}+${String(m.disp)}..+${String(m.disp + storeWidth)}] overlaps saved frame slots [0..${String(savedEnd)}) in '${ch.name}' at +0x${item.off.toString(16)}`,
                 };
               }
             } else {
@@ -947,7 +953,7 @@ export function verifyWin32Arm64AbiSeam(
                   code: "win32-arm64-unproved-frame-store",
                   chunk: ch.name,
                   offset: item.off,
-                  message: `Store '${ins.opName}' through '${String(base)}' (origin=${origin}, index=${String(m.index)}) in '${ch.name}' at +0x${item.off.toString(16)} is not proved disjoint from saved frame slots`,
+                  message: `Store '${ins.opName}' (${m.kind}) through '${String(base)}' (origin=${origin}, index=${String(m.index)}) in '${ch.name}' at +0x${item.off.toString(16)} is not proved disjoint from saved frame slots`,
                 };
               }
             }
@@ -960,10 +966,19 @@ export function verifyWin32Arm64AbiSeam(
                 code: "win32-arm64-unproved-frame-store",
                 chunk: ch.name,
                 offset: item.off,
-                message: `Leaf chunk '${ch.name}' store '${ins.opName}' through '${String(base)}' (origin=${origin}) at +0x${item.off.toString(16)} is not proved non-stack`,
+                message: `Leaf chunk '${ch.name}' store '${ins.opName}' (${m.kind}) through '${String(base)}' (origin=${origin}) at +0x${item.off.toString(16)} is not proved non-stack`,
               };
             }
           }
+        }
+        if (!checkedMutatingAccess) {
+          return {
+            ok: false,
+            code: "win32-arm64-unproved-frame-store",
+            chunk: ch.name,
+            offset: item.off,
+            message: `Store/atomic '${ins.opName}' without decoded write/readwrite address in '${ch.name}' at +0x${item.off.toString(16)}`,
+          };
         }
       }
 

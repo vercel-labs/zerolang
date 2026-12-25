@@ -348,6 +348,62 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
   });
   assert.equal(r18.ok, false);
   if (!r18.ok) assert.equal(r18.code, "win32-arm64-call-may-clobber-frame");
+
+  // 19. Atomic `swp x0, x1, [sp]` overwriting saved FP slot `[sp, #0]` must be rejected
+  const badSwpSlot: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_swp",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9 fd 03 00 91 e1 83 20 f8 bf 03 00 91 fd 7b c1 a8 c0 03 5f d6",
+    },
+  ];
+  const r19 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badSwpSlot });
+  assert.equal(r19.ok, false);
+  if (!r19.ok) assert.equal(r19.code, "win32-arm64-saved-slot-corrupted");
+
+  // 20. RMW atomic `ldadd x0, x1, [sp]` overwriting saved FP slot `[sp, #0]` must be rejected
+  const badLdaddSlot: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_ldadd",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9 fd 03 00 91 e1 03 20 f8 bf 03 00 91 fd 7b c1 a8 c0 03 5f d6",
+    },
+  ];
+  const r20 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badLdaddSlot });
+  assert.equal(r20.ok, false);
+  if (!r20.ok) assert.equal(r20.code, "win32-arm64-saved-slot-corrupted");
+
+  // 21. RMW atomic `cas x0, x1, [sp]` overwriting saved FP slot `[sp, #0]` must be rejected
+  const badCasSlot: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_cas",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9 fd 03 00 91 e1 7f a0 c8 bf 03 00 91 fd 7b c1 a8 c0 03 5f d6",
+    },
+  ];
+  const r21 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badCasSlot });
+  assert.equal(r21.ok, false);
+  if (!r21.ok) assert.equal(r21.code, "win32-arm64-saved-slot-corrupted");
+
+  // 22. Atomic `swp x0, x1, [x0]` through unproved/aliased pointer must be rejected
+  const badAliasSwp: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_alias_swp",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9 fd 03 00 91 01 80 20 f8 bf 03 00 91 fd 7b c1 a8 c0 03 5f d6",
+    },
+  ];
+  const r22 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badAliasSwp });
+  assert.equal(r22.ok, false);
+  if (!r22.ok) assert.equal(r22.code, "win32-arm64-unproved-frame-store");
 });
 
 test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64PeRederivation enforce PE32+ ARM64 invariants", () => {
