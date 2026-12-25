@@ -23,6 +23,7 @@ import type { ProofPathArm } from "./attestation.ts";
 import { MAX_CUTPOINTS, type HintInvariant, type ProofHints } from "./hints.ts";
 import type { EntryWitnessArmQuery, EntryWitnessPathRecord, EntryWitnessPlan } from "./path-coverage.ts";
 import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
+import { stepWasmSimd128IntegerInsn } from "./smt-wasm32-simd.ts";
 import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
 const MAX_ACYCLIC_STEPS = 512;
@@ -505,12 +506,13 @@ function packLanes(lanes: readonly string[]): string {
   return acc;
 }
 
-function loadLanes16(
+function loadLanesN(
   mem: string,
   base: string,
   immOffLo: number,
-  immOffHi: number = 0,
-  isMemory64: boolean = false,
+  immOffHi: number,
+  count: number,
+  isMemory64: boolean,
 ): string[] {
   const out: string[] = [];
   if (!isMemory64) {
@@ -518,7 +520,7 @@ function loadLanes16(
     // matches spec `(bvadd base qv_j)` directly in Z3 E-matching.
     const pageBase = (immOffLo & ~0x3f) >>> 0;
     const subOff = immOffLo & 0x3f;
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < count; i++) {
       const delta = (subOff + i) >>> 0;
       const idx = delta === 0 ? base : "(bvadd " + base + " " + bv32(delta) + ")";
       const a = pageBase === 0 ? idx : "(bvadd " + bv32(pageBase) + " " + idx + ")";
@@ -529,7 +531,7 @@ function loadLanes16(
   if ((immOffHi >>> 0) === 0) {
     const pageBase = (immOffLo & ~0x3f) >>> 0;
     const subOff = immOffLo & 0x3f;
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < count; i++) {
       const delta = (subOff + i) >>> 0;
       const idx = delta === 0 ? base : "(bvadd " + base + " " + bv64Int(delta) + ")";
       const a = pageBase === 0 ? idx : "(bvadd " + bv64Int(pageBase) + " " + idx + ")";
@@ -538,11 +540,40 @@ function loadLanes16(
     return out;
   }
   const baseWithOff = "(bvadd " + base + " " + bv64Hex(immOffLo, immOffHi) + ")";
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < count; i++) {
     const a = i === 0 ? baseWithOff : "(bvadd " + baseWithOff + " " + bv64Int(i) + ")";
     out.push("(select " + mem + " " + a + ")");
   }
   return out;
+}
+
+function storeLanesN(
+  mem: string,
+  base: string,
+  immOffLo: number,
+  immOffHi: number,
+  byteExprs: readonly string[],
+  isMemory64: boolean,
+): string {
+  const addr = isMemory64
+    ? (immOffLo === 0 && immOffHi === 0 ? base : "(bvadd " + base + " " + bv64Hex(immOffLo, immOffHi) + ")")
+    : (immOffLo === 0 ? base : "(bvadd " + base + " " + bv32(immOffLo) + ")");
+  let cur = mem;
+  for (let i = 0; i < byteExprs.length; i++) {
+    const a = i === 0 ? addr : "(bvadd " + addr + " " + (isMemory64 ? bv64Int(i) : bv32(i)) + ")";
+    cur = "(store " + cur + " " + a + " " + (byteExprs[i] as string) + ")";
+  }
+  return cur;
+}
+
+function loadLanes16(
+  mem: string,
+  base: string,
+  immOffLo: number,
+  immOffHi: number = 0,
+  isMemory64: boolean = false,
+): string[] {
+  return loadLanesN(mem, base, immOffLo, immOffHi, 16, isMemory64);
 }
 
 function makeV128FromLanes(lanes: string[], boolLanes?: string[]): StackVal {
@@ -1334,131 +1365,37 @@ function stepWasmInsn(
     return { ok: true, next: [s] };
   }
 
-  // SIMD128 (0xfd) core byte-scan primitives (exact 16x8-bit lane representation, zero 128-bit concat/extract!)
-  if (m === "i8x16.splat") {
-    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i8x16.splat underflow" };
-    const b = a.expr === "#x00000000" ? "#x00" : "((_ extract 7 0) " + a.expr + ")";
-    const lanes: string[] = [];
-    for (let i = 0; i < 16; i++) lanes.push(b);
-    s.stack.push(makeV128FromLanes(lanes));
-    return { ok: true, next: [s] };
-  }
-  if (m === "i8x16.eq" || m === "i8x16.ne" || m === "i8x16.lt_u" || m === "i8x16.le_u" || m === "i8x16.gt_u" || m === "i8x16.ge_u") {
-    const b = s.stack.pop(); const a = s.stack.pop();
-    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
-    const la = lanesOf(a);
-    const lb = lanesOf(b);
-    const out: string[] = [];
-    const bls: string[] = [];
-    for (let i = 0; i < 16; i++) {
-      const xa = la[i] as string;
-      const xb = lb[i] as string;
-      const cond =
-        m === "i8x16.eq" ? "(= " + xa + " " + xb + ")" :
-        m === "i8x16.ne" ? "(not (= " + xa + " " + xb + "))" :
-        m === "i8x16.lt_u" ? "(bvult " + xa + " " + xb + ")" :
-        m === "i8x16.le_u" ? "(bvule " + xa + " " + xb + ")" :
-        m === "i8x16.gt_u" ? "(bvugt " + xa + " " + xb + ")" :
-        "(bvuge " + xa + " " + xb + ")";
-      bls.push(cond);
-      out.push("(ite " + cond + " #xff #x00)");
-    }
-    s.stack.push(makeV128FromLanes(out, bls));
-    return { ok: true, next: [s] };
-  }
-  if (m === "v128.and" || m === "v128.or" || m === "v128.xor") {
-    const b = s.stack.pop(); const a = s.stack.pop();
-    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
-    const la = lanesOf(a);
-    const lb = lanesOf(b);
-    const bvOp = m === "v128.and" ? "bvand" : m === "v128.or" ? "bvor" : "bvxor";
-    const out: string[] = [];
-    let bls: string[] | undefined = undefined;
-    if (a.boolLanes !== undefined && b.boolLanes !== undefined && (m === "v128.or" || m === "v128.and")) {
-      bls = [];
-      const bop = m === "v128.or" ? "or" : "and";
-      for (let i = 0; i < 16; i++) {
-        const c = "(" + bop + " " + (a.boolLanes[i] as string) + " " + (b.boolLanes[i] as string) + ")";
-        bls.push(c);
-        out.push("(ite " + c + " #xff #x00)");
-      }
-    } else {
-      for (let i = 0; i < 16; i++) out.push("(" + bvOp + " " + (la[i] as string) + " " + (lb[i] as string) + ")");
-    }
-    s.stack.push(makeV128FromLanes(out, bls));
-    return { ok: true, next: [s] };
-  }
-  if (m === "v128.andnot") {
-    const b = s.stack.pop(); const a = s.stack.pop();
-    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: "v128.andnot underflow" };
-    const la = lanesOf(a);
-    const lb = lanesOf(b);
-    const out: string[] = [];
-    let bls: string[] | undefined = undefined;
-    if (a.boolLanes !== undefined && b.boolLanes !== undefined) {
-      bls = [];
-      for (let i = 0; i < 16; i++) {
-        const c = "(and " + (a.boolLanes[i] as string) + " (not " + (b.boolLanes[i] as string) + "))";
-        bls.push(c);
-        out.push("(ite " + c + " #xff #x00)");
-      }
-    } else {
-      for (let i = 0; i < 16; i++) out.push("(bvand " + (la[i] as string) + " (bvnot " + (lb[i] as string) + "))");
-    }
-    s.stack.push(makeV128FromLanes(out, bls));
-    return { ok: true, next: [s] };
-  }
-  if (m === "v128.not") {
-    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "v128.not underflow" };
-    const la = lanesOf(a);
-    const out: string[] = [];
-    const bls = a.boolLanes !== undefined ? a.boolLanes.map((c) => "(not " + c + ")") : undefined;
-    for (let i = 0; i < 16; i++) out.push("(bvnot " + (la[i] as string) + ")");
-    s.stack.push(makeV128FromLanes(out, bls));
-    return { ok: true, next: [s] };
-  }
-  if (m === "v128.bitselect") {
-    const c = s.stack.pop(); const b = s.stack.pop(); const a = s.stack.pop();
-    if (!a || !b || !c) return { ok: false, code: "prove-decode-failed", message: "v128.bitselect underflow" };
-    const la = lanesOf(a); const lb = lanesOf(b); const lc = lanesOf(c);
-    const out: string[] = [];
-    for (let i = 0; i < 16; i++) {
-      out.push("(bvor (bvand " + (la[i] as string) + " " + (lc[i] as string) + ") (bvand " + (lb[i] as string) + " (bvnot " + (lc[i] as string) + ")))");
-    }
-    s.stack.push(makeV128FromLanes(out));
-    return { ok: true, next: [s] };
-  }
-  if (m === "v128.any_true") {
-    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "v128.any_true underflow" };
-    if (a.boolLanes !== undefined) {
-      s.stack.push({ type: "i32", expr: "(ite (or " + a.boolLanes.join(" ") + ") #x00000001 #x00000000)" });
+  // Complete Fixed-Width SIMD128 (0xfd) integer, bitwise, lane, shuffle/swizzle, and memory engine (178/236 ops)
+  if (ins.opcode === 0xfd) {
+    const simdRes = stepWasmSimd128IntegerInsn(ins, {
+      stack: s.stack,
+      mem: s.mem,
+      setMem(nextMem: string): void {
+        s.mem = nextMem;
+      },
+      pushTrapCheck(cond: string): void {
+        s.trapChecks.push(cond);
+      },
+      interferenceHavoc,
+      havocMem(): boolean {
+        return havocMem(s, prefix, isMemory64) !== null;
+      },
+      boundsCheck(baseExpr: string, offset: number, offsetHi: number, width: number): string {
+        return isMemory64
+          ? boundsCheck66(baseExpr, offset, offsetHi, width, memBytes)
+          : boundsCheck33(baseExpr, offset, width, memBytes);
+      },
+      loadBytes(baseExpr: string, offset: number, offsetHi: number, count: number): string[] {
+        return loadLanesN(s.mem, baseExpr, offset, offsetHi, count, isMemory64);
+      },
+      storeBytes(baseExpr: string, offset: number, offsetHi: number, byteExprs: readonly string[]): string {
+        return storeLanesN(s.mem, baseExpr, offset, offsetHi, byteExprs, isMemory64);
+      },
+    });
+    if (simdRes.handled) {
+      if (simdRes.ok === false) return { ok: false, code: simdRes.code, message: simdRes.message };
       return { ok: true, next: [s] };
     }
-    const la = lanesOf(a);
-    const laneDisj: string[] = [];
-    for (let i = 0; i < 16; i++) laneDisj.push("(not (= " + (la[i] as string) + " #x00))");
-    s.stack.push({ type: "i32", expr: "(ite (or " + laneDisj.join(" ") + ") #x00000001 #x00000000)" });
-    return { ok: true, next: [s] };
-  }
-  if (m === "i8x16.all_true") {
-    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i8x16.all_true underflow" };
-    if (a.boolLanes !== undefined) {
-      s.stack.push({ type: "i32", expr: "(ite (and " + a.boolLanes.join(" ") + ") #x00000001 #x00000000)" });
-      return { ok: true, next: [s] };
-    }
-    const la = lanesOf(a);
-    const parts: string[] = [];
-    for (let i = 0; i < 16; i++) parts.push("(not (= " + (la[i] as string) + " #x00))");
-    s.stack.push({ type: "i32", expr: "(ite (and " + parts.join(" ") + ") #x00000001 #x00000000)" });
-    return { ok: true, next: [s] };
-  }
-  if (m === "i8x16.bitmask") {
-    const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "i8x16.bitmask underflow" };
-    const la = lanesOf(a);
-    let acc = "((_ extract 7 7) " + (la[15] as string) + ")";
-    for (let i = 14; i >= 0; i--) acc = "(concat " + acc + " ((_ extract 7 7) " + (la[i] as string) + "))";
-    s.stack.push({ type: "i32", expr: "((_ zero_extend 16) " + acc + ")" });
-    return { ok: true, next: [s] };
   }
 
   // Opt-in opaque-FP bit-vector mode (`--fp-model opaque-bv`):
