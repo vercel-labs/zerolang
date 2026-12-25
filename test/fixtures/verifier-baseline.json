@@ -825,10 +825,9 @@
           "code": "valid"
         },
         "catalog_verify": {
-          "status": 1,
-          "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 60
+          "status": 0,
+          "ok": true,
+          "code": "verified"
         },
         "verify_leaf": {
           "profile": "zerolang-leaf-v1",

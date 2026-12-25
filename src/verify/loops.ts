@@ -12,13 +12,19 @@ import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescri
 import type { DecodedInsn } from "../arch/insn.ts";
 import { callWritesRegs, type CallTarget } from "./calls.ts";
 import { dominates, type Cfg, type NaturalLoop, type Violation } from "./cfg.ts";
-import { MAX_TRACKED, isInt, type FlowState, type RegVal } from "./domain.ts";
+import { MAX_TRACKED, effectiveNonZeroWidth, isInt, type FlowState, type RegVal } from "./domain.ts";
 import { applyArm64Modifier, applyInsn, refineOnInsnBranch } from "./transfer.ts";
 import type { LeafProfile } from "./isa-profile.ts";
 
 export type LoopVerdict = { ok: true; loops: number } | { ok: false; violation: Violation };
 
-type Step = { sign: 1 | -1; delta: number | null; checkedBounds: boolean; bitmaskDrain?: boolean };
+type Step = {
+  sign: 1 | -1;
+  delta: number | null;
+  checkedBounds: boolean;
+  bitmaskDrain?: boolean;
+  shiftDrainWidth?: 32 | 64;
+};
 
 type Refusal = { code: string; offset: number; bytesHex: string; message: string };
 
@@ -51,6 +57,25 @@ function arm64DirectStep(
     return null;
   }
   const value = state.regs[regIdx] as RegVal;
+  // Full-u64 / u32 constant logical right-shift drain (`lsr xD, xD, #k`, effective k > 0) on
+  // any non-zero value strictly drains `maxBitWidth` by `eff >= 1` per iteration without wrap.
+  if (
+    expectedDstIdx === regIdx &&
+    insn.opName === "lsr" &&
+    (insn.opWidth === 32 || insn.opWidth === 64) &&
+    insn.srcReg !== null &&
+    archGprIndex(arch, insn.srcReg) === regIdx &&
+    insn.srcReg2 === null &&
+    !insn.operandModifier &&
+    insn.immediate !== null
+  ) {
+    const w: 32 | 64 = insn.opWidth === 32 ? 32 : 64;
+    const eff = w === 32 ? insn.immediate & 31 : insn.immediate & 63;
+    const nz = effectiveNonZeroWidth(value);
+    if (eff > 0 && ((isInt(value) && value.lo >= 1) || (nz !== undefined && nz <= w))) {
+      return { sign: -1, delta: null, checkedBounds: true, bitmaskDrain: true, shiftDrainWidth: w };
+    }
+  }
   if (!isInt(value)) {
     return null;
   }
@@ -262,6 +287,23 @@ function stepOf(
       }
     }
   }
+  // Full-u64 / u32 constant logical right-shift drain (`shr reg, imm`, effective imm > 0):
+  // strictly reduces active bit width by `eff >= 1` per iteration on any proven non-zero value.
+  if (
+    insn.opName === "shr" &&
+    (insn.opWidth === 32 || insn.opWidth === 64) &&
+    insn.memAccess.length === 0 &&
+    insn.srcReg === null &&
+    insn.immediate !== null
+  ) {
+    const w: 32 | 64 = insn.opWidth === 32 ? 32 : 64;
+    const reqSub = w === 32 ? "low32" : "full64";
+    const eff = w === 32 ? insn.immediate & 31 : insn.immediate & 63;
+    const nz = effectiveNonZeroWidth(value);
+    if (insn.dstSubReg === reqSub && eff > 0 && ((isInt(value) && value.lo >= 1) || (nz !== undefined && nz <= w))) {
+      return { sign: -1, delta: null, checkedBounds: true, bitmaskDrain: true, shiftDrainWidth: w };
+    }
+  }
   const isWide = insn.opWidth === 64 || (insn.opWidth === 32 && isInt(value) && value.hi <= 0x7fffffff);
   if (!isWide) {
     return null;
@@ -318,6 +360,8 @@ function certifyHeaderWith(
 ): Refusal | null {
   let commonSign = 0;
   let allBitmaskDrain = true;
+  let shiftDrainWidth: 32 | 64 | null = null;
+  let allShiftDrain = true;
   const regIdx = archGprIndex(arch, reg);
 
   // Every write to `reg` anywhere in the union body must be a constant step in the same
@@ -353,6 +397,13 @@ function certifyHeaderWith(
     if (step.bitmaskDrain !== true) {
       allBitmaskDrain = false;
     }
+    if (step.shiftDrainWidth === undefined) {
+      allShiftDrain = false;
+    } else if (shiftDrainWidth === null) {
+      shiftDrainWidth = step.shiftDrainWidth;
+    } else if (shiftDrainWidth !== step.shiftDrainWidth) {
+      allShiftDrain = false;
+    }
     const sign = step.sign;
     if (commonSign === 0) {
       commonSign = sign;
@@ -361,6 +412,13 @@ function certifyHeaderWith(
     }
     const before = states[index] as FlowState;
     const beforeValue = before.regs[regIdx] as RegVal;
+    if (step.shiftDrainWidth !== undefined) {
+      const nz = effectiveNonZeroWidth(beforeValue);
+      if (!(isInt(beforeValue) && beforeValue.lo >= 1) && !(nz !== undefined && nz <= step.shiftDrainWidth)) {
+        return refuse(insn, "the shift-drain counter is not proven nonzero at its update");
+      }
+      continue;
+    }
     if (!isInt(beforeValue)) {
       return refuse(insn, "the counter has no bounded value at its update, so a wrap cannot be ruled out");
     }
@@ -414,6 +472,16 @@ function certifyHeaderWith(
       backState = refineOnInsnBranch(applied.state, backInsn, isTakenBack, arch);
     }
     const backValue = backState === null ? null : (backState.regs[regIdx] as RegVal);
+    if (allShiftDrain && shiftDrainWidth !== null && backValue !== null) {
+      const nz = effectiveNonZeroWidth(backValue);
+      if ((isInt(backValue) && backValue.lo >= 1) || (nz !== undefined && nz <= shiftDrainWidth)) {
+        continue;
+      }
+      return refuse(
+        backInsn,
+        "the shift-drain counter is not proven nonzero on the back edge, so termination cannot be established",
+      );
+    }
     if (backValue === null || !isInt(backValue)) {
       return refuse(
         backInsn,
