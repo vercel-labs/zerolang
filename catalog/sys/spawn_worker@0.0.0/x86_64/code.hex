@@ -36,7 +36,7 @@
 009e: 31 d2                      ; xor edx, edx
 00a0: 48 89 51 10                ; mov [rcx+16], rdx
 00a4: 48 89 ce                   ; mov rsi, rcx
-00a7: bf 00 0f 05 00             ; mov edi, 330496
+00a7: bf 00 0f 05 00             ; mov edi, 331520
 00ac: 31 d2                      ; xor edx, edx
 00ae: 45 31 d2                   ; xor r10d, r10d
 00b1: 45 31 c0                   ; xor r8d, r8d

@@ -3,13 +3,13 @@
   "id": "rast/clip_tri_frustum",
   "version": "0.0.0",
   "files": {
-    "contract.json": "sha256:49b9fc664225ab1943ee09afb3291cd36ed1e844ccc7a1799c5ecb4d7198fd41",
+    "contract.json": "sha256:53991f1b2863cea26495f2f8c13598a304dd4a2b1a3ab4a632ed2445fbed75a1",
     "intent.md": "sha256:816ad229c853397cbba72e5590e2fe5aea7c3284435a1e453a3e40c7d6f4a700",
     "tests/public.json": "sha256:64b654f25a2125f27668e6b0af772262272a69cc9a6652795b17dd7ed59ae7db",
-    "x86_64/code.hex": "sha256:ffa27891e160040a65072a22c051e356f8e5230728177521570c2fc3d3de60d5",
-    "x86_64/convention.md": "sha256:2f092983834df5157d12a6a61c8ddce21467d039c25cd50e7c05f667e2b81caa",
-    "x86_64/proof-card.md": "sha256:0791d5ac960a45611072d44a6b81302c937dc8b13d0c17cc64806de7a8940e29"
+    "x86_64/code.hex": "sha256:7a610713c9d2efed70b86c388f3be5dedb59c7cfc347bc2aa84fd4e69bf475e9",
+    "x86_64/convention.md": "sha256:74ea501d01fc133fe1357b2c7360d8b40f30f36d544bf784d9b45203e36dd003",
+    "x86_64/proof-card.md": "sha256:844a3dc3cc33c0928863d339b0fa5a301c0326e6a42c4aa65b6b61866a88d993"
   },
-  "bundle_digest": "sha256:01cdd13047cc3fceda13b5e4104232a4f530f6eccae25174de93cc7855b1a1de",
+  "bundle_digest": "sha256:378b66af558ffcf2cf2d9d5ac12ab12d53d78643f472a604a39daa527c5d91bd",
   "tests_digest": "sha256:2c481513d7f87dc85496a11e948c45db8c6c137714c81aa868db8b423a617868"
 }

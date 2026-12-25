@@ -5,8 +5,8 @@
   "target": "linux-x86_64",
   "isa_profile": "zerolang-simd-v1",
   "verification_mode": "self_verified",
-  "code_sha256": "sha256:0d78becb83701e52113b0b710e936faa166f98a026e387ed6e6a8dd17c38dccd",
-  "code_bytes": 711,
+  "code_sha256": "sha256:8eb74278016ae27ebfbd65738f6d30139f26b750f3c099f390705c20a1ccd413",
+  "code_bytes": 709,
   "rodata": null,
   "allowed_entry_offsets": [
     0

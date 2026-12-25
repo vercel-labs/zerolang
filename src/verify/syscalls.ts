@@ -28,6 +28,7 @@ import type { DecodedInsn, MemAccess } from "../arch/insn.ts";
 import { toHex } from "./bytes.ts";
 import { arm64NormalizeReg } from "./isa-arm64.ts";
 import { normalizeReg } from "./isa-profile.ts";
+import { isPermanentlyForbiddenSyscall } from "./syscall-catalog.ts";
 
 function archNormalizeReg(arch: ArchDescriptor, name: string): string {
   return arch.id === "linux-aarch64" ? arm64NormalizeReg(name) : normalizeReg(name);
@@ -665,7 +666,8 @@ export type AllowedSyscallsValidation =
 
 /**
  * Validates a project's declared `allowed_syscalls` list against the target architecture's
- * canonical Linux syscall table. Fails closed on unknown names, duplicates, or oversized lists.
+ * canonical Linux syscall table. Fails closed on permanently forbidden syscalls, unknown
+ * names, duplicates, or oversized lists.
  */
 export function validateAllowedSyscalls(
   names: readonly string[],
@@ -683,6 +685,12 @@ export function validateAllowedSyscalls(
   const out: string[] = [];
   for (let i = 0; i < names.length; i++) {
     const name = names[i] as string;
+    if (isPermanentlyForbiddenSyscall(name)) {
+      return {
+        ok: false,
+        message: 'syscall "' + name + '" is permanently forbidden in allowed_syscalls',
+      };
+    }
     if (name.length === 0 || linuxSyscallNumberForName(arch, name) === null) {
       return {
         ok: false,
@@ -1146,6 +1154,7 @@ function analyzeAuthoredSyscalls(
   arch: ArchDescriptor,
   entryVaddr: number | undefined,
   proveConstants: boolean,
+  certifiedIndirectJumpOffsets?: ReadonlySet<number>,
 ): AuthoredSyscallAnalysis {
   const provedBySpan = new Map<string, Map<number, number | null>>();
   const startsBySpan = new Map<string, Set<number>>();
@@ -1201,8 +1210,15 @@ function analyzeAuthoredSyscalls(
          * at run time: a jump, call, or return can land on an audited catalog primitive's or
          * the envelope's syscall instruction with whatever registers the caller set, which is
          * the entry the audit never sanctioned. Trusted bytes are audited for the entry only,
-         * and their own interior is reachable only through themselves, so they keep theirs. */
-        if (hasTrustedSpan && isTrustedSpan(span) === false) {
+         * and their own interior is reachable only through themselves, so they keep theirs.
+         * A constant jump table certified post-flow by `verifyStructure` is proved to target
+         * only instruction boundaries strictly within its own span, so it cannot enter any
+         * catalog or envelope syscall site. */
+        const isCertifiedIntraSpanJump =
+          insn.opClass === "jmp_indirect" &&
+          certifiedIndirectJumpOffsets !== undefined &&
+          certifiedIndirectJumpOffsets.has(span.file_offset + insn.offset);
+        if (hasTrustedSpan && isTrustedSpan(span) === false && !isCertifiedIntraSpanJump) {
           return {
             provedBySpan,
             globalBlockReason:
@@ -1547,6 +1563,7 @@ export function syscallPolicy(
   arch: ArchDescriptor = DEFAULT_ARCH,
   allowedSyscalls?: readonly string[],
   entryVaddr?: number,
+  certifiedIndirectJumpOffsets?: ReadonlySet<number>,
 ): SyscallPolicyResult {
   const sites: SyscallSite[] = [];
   let refusal: SyscallPolicyRefusal | null = null;
@@ -1583,7 +1600,7 @@ export function syscallPolicy(
    * any authored syscall. The constant-number proof only matters when authored syscalls are
    * allowed. */
   const analysis: AuthoredSyscallAnalysis =
-    analyzeAuthoredSyscalls(ordered, arch, entryVaddr, allowedSet.size > 0);
+    analyzeAuthoredSyscalls(ordered, arch, entryVaddr, allowedSet.size > 0, certifiedIndirectJumpOffsets);
   if (analysis.globalBlockReason !== null) {
     return {
       ok: false,
@@ -2022,8 +2039,6 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
     case "eventfd":
     case "eventfd2":
     case "timerfd_create":
-    case "kill":
-    case "tkill":
     case "tgkill":
       return { kind: "no_mem" };
 
@@ -2107,8 +2122,6 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
     case "epoll_wait":
     case "epoll_pwait":
     case "epoll_pwait2":
-    case "wait4":
-    case "waitid":
     case "getrlimit":
     case "setrlimit":
     case "prlimit64":
