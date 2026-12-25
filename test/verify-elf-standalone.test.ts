@@ -155,6 +155,21 @@ test("verify-elf verifies standalone x86-64 and AArch64 whole-image ELFs and .he
     const resArm = runCli(["verify-elf", "--file", armHexPath, "--allow-syscalls", "exit_group"]);
     assert.equal(resArm.status, 0, resArm.stdout + resArm.stderr);
     assert.equal((JSON.parse(resArm.stdout) as { ok: boolean }).ok, true);
+
+    // Trailing trap padding (`0xcc` on x86-64, `00 00 20 d4` on AArch64) is trimmed from `used_length` (not rejected as elf-inline-data)
+    const x64Padded = buildStandaloneElf64({ machine: 62, code: [...x64Code, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc, 0xcc] });
+    const x64PadPath = join(dir, "x64-padded.elf");
+    writeFileSync(x64PadPath, Buffer.from(x64Padded));
+    const resX64Pad = runCli(["verify-elf", "--elf", x64PadPath, "--allow-syscalls", "exit_group"]);
+    assert.equal(resX64Pad.status, 0, resX64Pad.stdout + resX64Pad.stderr);
+    assert.equal((JSON.parse(resX64Pad.stdout) as { ok: boolean }).ok, true);
+
+    const armPadded = buildStandaloneElf64({ machine: 183, code: [...armCode, 0x00, 0x00, 0x20, 0xd4, 0x00, 0x00, 0x20, 0xd4] });
+    const armPadPath = join(dir, "arm64-padded.elf");
+    writeFileSync(armPadPath, Buffer.from(armPadded));
+    const resArmPad = runCli(["verify-elf", "--elf", armPadPath, "--allow-syscalls", "exit_group"]);
+    assert.equal(resArmPad.status, 0, resArmPad.stdout + resArmPad.stderr);
+    assert.equal((JSON.parse(resArmPad.stdout) as { ok: boolean }).ok, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

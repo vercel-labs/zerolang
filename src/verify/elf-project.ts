@@ -13,6 +13,7 @@
 import { readFileSync } from "node:fs";
 
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
+import type { LeafProfile } from "./isa-profile.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
 import {
   envelopeEntryPlacementProblem,
@@ -284,13 +285,55 @@ function readU64LeSafe(buf: readonly number[], off: number): number | null {
   return hi * 4294967296 + lo;
 }
 
+function detectStandaloneArch(image: readonly number[]): ArchDescriptor {
+  if (image.length >= 20 && image[0] === 0x7f && image[1] === 0x45 && image[2] === 0x4c && image[3] === 0x46) {
+    const machine = readU16Le(image, 18);
+    if (machine === 183) {
+      return archById("linux-aarch64") ?? DEFAULT_ARCH;
+    }
+    if (machine === 62) {
+      return archById("linux-x86_64") ?? DEFAULT_ARCH;
+    }
+  }
+  return DEFAULT_ARCH;
+}
+
+function trimTrailingTrapPadding(
+  image: readonly number[],
+  start: number,
+  cap: number,
+  arch: ArchDescriptor,
+): number {
+  const pat = arch.trapPattern;
+  const step = pat.length;
+  if (step === 0 || cap < step) return cap;
+  let used = cap;
+  while (used >= step) {
+    if ((used - step) % step !== 0) break;
+    let match = true;
+    for (let k = 0; k < step; k++) {
+      if ((image[start + used - step + k] as number) !== (pat[k] as number)) {
+        match = false;
+        break;
+      }
+    }
+    if (!match) break;
+    used -= step;
+  }
+  return used;
+}
+
 /**
  * Derives disjoint executable `AuthoredRange` entries directly from a standalone ELF64 LE
  * image's `PT_LOAD` (`PF_X`) segments, skipping any leading ELF header + program-header
- * table and splitting at `e_entry` when code precedes `_start` so `e_entry` lands at
- * offset 0 of a declared range.
+ * table, trimming trailing architecture trap padding from `used_length` (while preserving
+ * full `capacity`), and splitting at `e_entry` when code precedes `_start` so `e_entry`
+ * lands at offset 0 of a declared range.
  */
-export function deriveStandaloneElfRanges(image: readonly number[]): AuthoredRange[] {
+export function deriveStandaloneElfRanges(
+  image: readonly number[],
+  archOverride?: ArchDescriptor,
+): AuthoredRange[] {
   if (
     image.length < 64 ||
     image[0] !== 0x7f ||
@@ -302,6 +345,7 @@ export function deriveStandaloneElfRanges(image: readonly number[]): AuthoredRan
   ) {
     return [];
   }
+  const arch = archOverride ?? detectStandaloneArch(image);
   const entryVa = readU64LeSafe(image, 24);
   const phOff = readU64LeSafe(image, 32);
   const phEntSize = readU16Le(image, 54);
@@ -337,7 +381,7 @@ export function deriveStandaloneElfRanges(image: readonly number[]): AuthoredRan
         range_id: "code_pre_" + String(i),
         file_offset: segStart,
         capacity: preLen,
-        used_length: preLen,
+        used_length: trimTrailingTrapPadding(image, segStart, preLen, arch),
         allowed_edges: [],
       });
       const entLen = segEnd - entryFileOff;
@@ -345,7 +389,7 @@ export function deriveStandaloneElfRanges(image: readonly number[]): AuthoredRan
         range_id: "entry",
         file_offset: entryFileOff,
         capacity: entLen,
-        used_length: entLen,
+        used_length: trimTrailingTrapPadding(image, entryFileOff, entLen, arch),
         allowed_edges: [],
       });
     } else {
@@ -354,7 +398,7 @@ export function deriveStandaloneElfRanges(image: readonly number[]): AuthoredRan
         range_id: entryInSeg ? "entry" : "code_" + String(i),
         file_offset: segStart,
         capacity: len,
-        used_length: len,
+        used_length: trimTrailingTrapPadding(image, segStart, len, arch),
         allowed_edges: [],
       });
     }
@@ -432,13 +476,13 @@ export function verifyStandaloneElf(
     }
   }
 
-  let profile = undefined;
+  let elfProfile: LeafProfile | null = null;
   if (options.profile !== undefined && options.profile !== null) {
     const resolved = profileForAbi(options.profile, arch);
     if (resolved === null) {
       return { status: "usage", message: `unknown profile "${options.profile}" for target ${arch.id}` };
     }
-    profile = resolved;
+    elfProfile = resolved;
   }
 
   const parsedSyscalls = parseStandaloneAllowSyscalls(options.allowSyscalls, arch.id);
@@ -446,13 +490,13 @@ export function verifyStandaloneElf(
     return { status: "usage", message: parsedSyscalls.message };
   }
 
-  const ranges = deriveStandaloneElfRanges(image);
+  const ranges = deriveStandaloneElfRanges(image, arch);
   const report = verifyElf(image, {
     ranges,
     catalog: [],
     layout: "standalone",
     arch,
-    profile,
+    profile: elfProfile ?? undefined,
     maxBssBytes: options.maxBssBytes,
     requireGuardGaps: options.requireGuardGaps,
     cet: options.cet,
