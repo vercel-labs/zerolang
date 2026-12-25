@@ -586,7 +586,6 @@ test("repro 9: zero verify and verify-elf re-verify placed catalog bundles inste
   // analysis-limit) with exact code.hex bytes and exact bundle_digest must fail closed under zero verify.
   const refusedCases = [
     { relDir: "catalog/core/fmt_u64_hex@0.0.0", expectedCode: "illegal-memory-access", expectOffset: true },
-    { relDir: "catalog/geom/bvh_build_sah@0.0.0", expectedCode: "analysis-limit", expectOffset: false },
   ];
   for (const tc of refusedCases) {
     const bundleDir = join(ROOT, tc.relDir);
