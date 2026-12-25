@@ -1090,13 +1090,21 @@ function extractLeadingHashInt(text: string): { value: number; rest: string } | 
   return { value, rest };
 }
 
-function extractOptionalLslShift(rest: string): number | null {
+type OptionalLslShift =
+  | { kind: "none" }
+  | { kind: "shift"; value: number }
+  | { kind: "unparsed" };
+
+function extractOptionalLslShift(rest: string): OptionalLslShift {
   const match = /^,\s*lsl\s*(#.*)$/i.exec(rest);
   if (match === null) {
-    return null;
+    return { kind: "none" };
   }
   const parsed = extractLeadingHashInt(match[1] as string);
-  return parsed === null ? null : parsed.value;
+  if (parsed === null) {
+    return { kind: "unparsed" };
+  }
+  return { kind: "shift", value: parsed.value };
 }
 
 function checkArm64ImmDisagreement(
@@ -1137,6 +1145,19 @@ function checkArm64ImmDisagreement(
           " is post-indexed (offset #" + String(insn.immediate ?? 0) + ")"
         );
       }
+      const commentPre = after.startsWith("!");
+      if (commentPre && insn.writeback !== "pre") {
+        return (
+          "line " + String(line) + ": the comment writes pre-index writeback (!), but the " +
+          insn.opName + " at " + at(origin + absolute) + " is not pre-indexed"
+        );
+      }
+      if (!commentPre && insn.writeback === "pre") {
+        return (
+          "line " + String(line) + ": the comment omits pre-index writeback (!), but the " +
+          insn.opName + " at " + at(origin + absolute) + " is pre-indexed"
+        );
+      }
       const actualDisp =
         insn.writeback === "pre" && insn.immediate !== null ? insn.immediate : access.disp;
       if (parsed.value !== actualDisp) {
@@ -1150,8 +1171,13 @@ function checkArm64ImmDisagreement(
     }
     if (parts.length === 1 && inside.length > 0) {
       if (after.startsWith(",")) {
-        const post = extractLeadingHashInt(after.slice(1));
-        if (post !== null) {
+        const afterComma = after.slice(1).trim();
+        if (afterComma.startsWith("#")) {
+          const post = extractLeadingHashInt(afterComma);
+          if (post === null) {
+            // Unsupported immediate expression in post-index offset (e.g. `#8+8`): skip rather than treating as `#0`.
+            return null;
+          }
           if (insn.writeback !== "post") {
             return (
               "line " + String(line) + ": the comment names post-index offset #" + String(post.value) +
@@ -1168,6 +1194,18 @@ function checkArm64ImmDisagreement(
           }
           return null;
         }
+      }
+      if (after.startsWith("!") && insn.writeback !== "pre") {
+        return (
+          "line " + String(line) + ": the comment writes pre-index writeback (!), but the " +
+          insn.opName + " at " + at(origin + absolute) + " is not pre-indexed"
+        );
+      }
+      if (!after.startsWith("!") && insn.writeback === "pre") {
+        return (
+          "line " + String(line) + ": the comment omits pre-index writeback (!), but the " +
+          insn.opName + " at " + at(origin + absolute) + " is pre-indexed"
+        );
       }
       const actualDisp =
         insn.writeback !== "none" && insn.immediate !== null ? insn.immediate : access.disp;
@@ -1201,11 +1239,14 @@ function checkArm64ImmDisagreement(
       return null;
     }
     const shift = extractOptionalLslShift(parsed.rest);
+    if (shift.kind === "unparsed") {
+      return null;
+    }
     let stated = parsed.value;
-    if (shift !== null) {
-      if (shift === 12) {
+    if (shift.kind === "shift") {
+      if (shift.value === 12) {
         stated = parsed.value * 4096;
-      } else if (shift !== 0) {
+      } else if (shift.value !== 0) {
         return null;
       }
     }
@@ -1230,11 +1271,15 @@ function checkArm64ImmDisagreement(
       return null;
     }
     const shift = extractOptionalLslShift(parsed.rest);
+    if (shift.kind === "unparsed") {
+      return null;
+    }
+    const shiftVal = shift.kind === "shift" ? shift.value : null;
     if (insn.opName === "movz") {
-      if (shift !== null && shift !== 0 && shift !== 16 && shift !== 32) {
+      if (shiftVal !== null && shiftVal !== 0 && shiftVal !== 16 && shiftVal !== 32) {
         return null;
       }
-      const mult = shift === 32 ? 4294967296 : shift === 16 ? 65536 : 1;
+      const mult = shiftVal === 32 ? 4294967296 : shiftVal === 16 ? 65536 : 1;
       const stated = parsed.value * mult;
       if (stated !== insn.immediate) {
         return (
@@ -1246,7 +1291,7 @@ function checkArm64ImmDisagreement(
       return null;
     }
     const actualShift = insn.bitfieldLsb ?? 0;
-    const statedShift = shift ?? 0;
+    const statedShift = shiftVal ?? 0;
     if (parsed.value !== insn.immediate || statedShift !== actualShift) {
       return (
         "line " + String(line) + ": the comment names immediate #" + String(parsed.value) +

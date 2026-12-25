@@ -579,18 +579,37 @@ test("zero lint --target linux-aarch64 catches truncated add immediates and ldr 
   assert.equal(parseJsonOut(postIdxRes.stdout).code, "comment-disagreement");
   assert.match(String(parseJsonOut(postIdxRes.stdout).message), /post-indexed/);
 
-  // Positive: immediate expressions like #8+8 or #8 + 8 do not trigger false comment-disagreement.
+  // Positive: immediate expressions in immediates, shifts, and post-index offsets do not trigger false comment-disagreement.
   const exprComment = writeTemp(
     dir,
     "expr-comment.hex",
     [
       "0000: 00 40 00 91 ; add x0, x0, #8+8",
       "0004: 00 04 c0 3d ; ldr q0, [x0, #8 + 8]",
-      "0008: c0 03 5f d6 ; ret",
+      "0008: 00 04 40 91 ; add x0, x0, #1, lsl #6+6",
+      "000c: fd 7b c1 a8 ; ldp x29, x30, [sp], #8+8",
+      "0010: c0 03 5f d6 ; ret",
       "",
     ].join("\n"),
   );
   const exprRes = runCli(["lint", "--target", "linux-aarch64", "--file", exprComment]);
   assert.equal(exprRes.status, 0, exprRes.stdout + exprRes.stderr);
   assert.equal(parseJsonOut(exprRes.stdout).code, "lint-clean");
+
+  // Negative 6: missing or spurious pre-index writeback marker (!) is flagged.
+  const preIdxMismatch = writeTemp(
+    dir,
+    "pre-idx-mismatch.hex",
+    [
+      "0000: fd 7b bf a9 ; stp x29, x30, [sp, #-16]",
+      "0004: 00 04 c0 3d ; ldr q0, [x0, #16]!",
+      "0008: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const preIdxRes = runCli(["lint", "--target", "linux-aarch64", "--file", preIdxMismatch]);
+  assert.equal(preIdxRes.status, 1, preIdxRes.stdout + preIdxRes.stderr);
+  const preIdxBody = parseJsonOut(preIdxRes.stdout);
+  assert.equal(preIdxBody.code, "comment-disagreement");
+  assert.equal((preIdxBody.problems as unknown[]).length, 2);
 });
