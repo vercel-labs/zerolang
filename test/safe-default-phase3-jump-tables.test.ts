@@ -1070,3 +1070,163 @@ test("verifyProject bypasses range cache for jump-table ranges so .rodata mutati
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("verifyElf rejects narrow/signed jump-table guards when a direct caller passes an out-of-range 64-bit index", () => {
+  const tableVa = 0x400400;
+  const callerOff = 0x1100;
+  const calleeOff = 0x1200;
+  const calleeVa = 0x400000 + calleeOff;
+
+  // Build a narrow 32-bit `cmp esi, 4` (`83 fe 04`, NOT 64-bit `48 83 fe 04`) followed by
+  // a 64-bit index load `movsxd rax, dword ptr [rcx + rsi*4]`. Under leaf-entry assumptions
+  // (`rsi in [0, maxInputBytes]`), `esi` looked safe; a direct caller passing `rsi = 0x1_0000_0000`
+  // bypasses `cmp esi, 4` (low 32 bits == 0 < 4) and indexes out of bounds.
+  const buildNarrow32Switch = (codeVa: number): { code: number[]; roBytes: number[] } => {
+    const leaEndVa = codeVa + 0x0c; // 3B cmp + 2B jae + 7B lea = 12B (0x0c)
+    const disp = tableVa - leaEndVa;
+    const code = [
+      0x83, 0xfe, 0x04,                       // 00: cmp esi, 4  (32-bit!)
+      0x73, 0x10,                             // 03: jae 0x15 (default)
+      0x48, 0x8d, 0x0d, ...le32(disp),        // 05: lea rcx, [rip + disp]
+      0x48, 0x63, 0x04, 0xb1,                 // 0c: movsxd rax, dword ptr [rcx + rsi*4] (64-bit rsi!)
+      0x48, 0x01, 0xc8,                       // 10: add rax, rcx
+      0xff, 0xe0,                             // 13: jmp rax
+      0xb8, 0xff, 0x00, 0x00, 0x00, 0xc3,     // 15: default
+      0xb8, 0x0a, 0x00, 0x00, 0x00, 0xc3,     // 1b: case 0
+      0xb8, 0x14, 0x00, 0x00, 0x00, 0xc3,     // 21: case 1
+      0xb8, 0x1e, 0x00, 0x00, 0x00, 0xc3,     // 27: case 2
+      0xb8, 0x28, 0x00, 0x00, 0x00, 0xc3,     // 2d: case 3
+    ];
+    const caseOffsets = [0x1b, 0x21, 0x27, 0x2d];
+    const roBytes: number[] = [];
+    for (const off of caseOffsets) {
+      roBytes.push(...le32((codeVa + off) - tableVa));
+    }
+    return { code, roBytes };
+  };
+
+  // Direct caller at 0x1100: `movabs rsi, 0x0000000100000000; call calleeOff; jmp self`
+  // (ends without `ret` so `caller` itself is clean under syscall return-control checks
+  // and the A/B test isolates `bad_switch` vs `safe_switch`.)
+  const callRel = calleeOff - (callerOff + 10 + 5);
+  const directCaller = [
+    0x48, 0xbe, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // movabs rsi, 0x1_0000_0000
+    0xe8, ...le32(callRel),                                      // call calleeOff
+    0xeb, 0xfe,                                                  // jmp self
+  ];
+
+  // 1. Pinned-envelope ELF64 negative: direct caller passes rsi = 0x1_0000_0000 into narrow-guard callee.
+  // Must NOT receive jump-table syscall exemption and must fail closed with `elf-syscall`.
+  const narrow = buildNarrow32Switch(calleeVa);
+  const envBad = buildStandaloneJumpTableElf({
+    arch: "x86_64",
+    code: ENVELOPE_BYTES,
+    roBytes: narrow.roBytes,
+  });
+  for (let i = 0; i < directCaller.length; i++) envBad.image[callerOff + i] = directCaller[i]!;
+  for (let i = 0; i < narrow.code.length; i++) envBad.image[calleeOff + i] = narrow.code[i]!;
+  const envBadRanges: AuthoredRange[] = [
+    { range_id: "caller", file_offset: callerOff, capacity: 0x80, used_length: directCaller.length, allowed_edges: [] },
+    { range_id: "bad_switch", file_offset: calleeOff, capacity: 0x80, used_length: narrow.code.length, allowed_edges: [] },
+  ];
+  const envBadRes = verifyElf(envBad.image, {
+    layout: "envelope",
+    ranges: envBadRanges,
+    profile: FUNC_V2_PROFILE,
+  });
+  assert.equal(envBadRes.ok, false, "narrow 32-bit guard with 64-bit index must fail closed in envelope ELF");
+  assert.equal(envBadRes.code, "elf-syscall");
+  assert.match(envBadRes.message, /bad_switch/);
+
+  // 2. Standalone x86-64 negative: narrow 32-bit guard fails closed with `jump-table-unbounded`.
+  const standaloneNarrow = buildNarrow32Switch(0x401000);
+  const x64NarrowElf = buildStandaloneJumpTableElf({
+    arch: "x86_64",
+    code: standaloneNarrow.code,
+    roBytes: standaloneNarrow.roBytes,
+  });
+  const x64NarrowRes = verifyElf(x64NarrowElf.image, {
+    layout: "standalone",
+    ranges: x64NarrowElf.ranges,
+    profile: FUNC_V2_PROFILE,
+  });
+  assert.equal(x64NarrowRes.ok, false);
+  assert.equal(x64NarrowRes.code, "jump-table-unbounded");
+
+  // 3. Standalone x86-64 negative: signed `cmp rsi, 4; jge default` (`7d 10`) fails closed on unconstrained entry.
+  const x64SignedBase = buildRel32Switch(0x401000, tableVa);
+  const x64SignedCode = x64SignedBase.code.slice();
+  x64SignedCode[4] = 0x7d; // jge instead of jae (0x73)
+  const x64SignedElf = buildStandaloneJumpTableElf({
+    arch: "x86_64",
+    code: x64SignedCode,
+    roBytes: x64SignedBase.roBytes,
+  });
+  const x64SignedRes = verifyElf(x64SignedElf.image, {
+    layout: "standalone",
+    ranges: x64SignedElf.ranges,
+    profile: FUNC_V2_PROFILE,
+  });
+  assert.equal(x64SignedRes.ok, false);
+  assert.equal(x64SignedRes.code, "jump-table-unbounded");
+
+  // 4. Standalone AArch64 negative: narrow 32-bit `cmp w1, #4` (`7100103f`) with 64-bit `x1` index fails closed.
+  const armBase = buildArm64Rel32Switch(0x401000, tableVa);
+  const armNarrowCode = armBase.code.slice();
+  const cmpW1 = le32(0x7100103f); // cmp w1, #4 (32-bit!)
+  for (let i = 0; i < 4; i++) armNarrowCode[i] = cmpW1[i]!;
+  const armNarrowElf = buildStandaloneJumpTableElf({
+    arch: "aarch64",
+    code: armNarrowCode,
+    roBytes: armBase.roBytes,
+  });
+  const armNarrowRes = verifyElf(armNarrowElf.image, {
+    layout: "standalone",
+    arch: AARCH64_ARCH,
+    ranges: armNarrowElf.ranges,
+    profile: LEAF_ARM64_PROFILE,
+  });
+  assert.equal(armNarrowRes.ok, false);
+  assert.equal(armNarrowRes.code, "jump-table-unbounded");
+
+  // 5. Positive counterpart: direct caller passing rsi = 0x1_0000_0000 into a callee with
+  //    in-routine 32-bit zero-extension (`mov eax, esi`) followed by 32-bit `cmp eax, 4; jae default`
+  //    and 64-bit `[rcx + rax*4]` is sound for every 64-bit caller argument and verifies.
+  const leaEndZeroExt = calleeVa + 0x0e; // 2B mov + 3B cmp + 2B jae + 7B lea = 14B (0x0e)
+  const dispZeroExt = tableVa - leaEndZeroExt;
+  const zeroExtCode = [
+    0x89, 0xf0,                               // 00: mov eax, esi (zero-extends low 32 bits into rax)
+    0x83, 0xf8, 0x04,                         // 02: cmp eax, 4   (32-bit guard on zero-extended rax)
+    0x73, 0x10,                               // 05: jae 0x17 (default)
+    0x48, 0x8d, 0x0d, ...le32(dispZeroExt),   // 07: lea rcx, [rip + disp]
+    0x48, 0x63, 0x04, 0x81,                   // 0e: movsxd rax, dword ptr [rcx + rax*4]
+    0x48, 0x01, 0xc8,                         // 12: add rax, rcx
+    0xff, 0xe0,                               // 15: jmp rax
+    0xb8, 0xff, 0x00, 0x00, 0x00, 0xc3,       // 17: default
+    0xb8, 0x0a, 0x00, 0x00, 0x00, 0xc3,       // 1d: case 0
+    0xb8, 0x14, 0x00, 0x00, 0x00, 0xc3,       // 23: case 1
+    0xb8, 0x1e, 0x00, 0x00, 0x00, 0xc3,       // 29: case 2
+    0xb8, 0x28, 0x00, 0x00, 0x00, 0xc3,       // 2f: case 3
+  ];
+  const zeroExtRo: number[] = [];
+  for (const off of [0x1d, 0x23, 0x29, 0x2f]) {
+    zeroExtRo.push(...le32((calleeVa + off) - tableVa));
+  }
+  const envGood = buildStandaloneJumpTableElf({
+    arch: "x86_64",
+    code: ENVELOPE_BYTES,
+    roBytes: zeroExtRo,
+  });
+  for (let i = 0; i < directCaller.length; i++) envGood.image[callerOff + i] = directCaller[i]!;
+  for (let i = 0; i < zeroExtCode.length; i++) envGood.image[calleeOff + i] = zeroExtCode[i]!;
+  const envGoodRanges: AuthoredRange[] = [
+    { range_id: "caller", file_offset: callerOff, capacity: 0x80, used_length: directCaller.length, allowed_edges: [] },
+    { range_id: "safe_switch", file_offset: calleeOff, capacity: 0x80, used_length: zeroExtCode.length, allowed_edges: [] },
+  ];
+  const envGoodRes = verifyElf(envGood.image, {
+    layout: "envelope",
+    ranges: envGoodRanges,
+    profile: FUNC_V2_PROFILE,
+  });
+  assert.equal(envGoodRes.ok, true, `self-contained zero-extended switch must verify: ${envGoodRes.code}: ${envGoodRes.message}`);
+});

@@ -31,7 +31,7 @@ import {
   type ArchDescriptor,
 } from "../arch/descriptor.ts";
 import { decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
-import { verifyStructure } from "./bounds.ts";
+import { certifyJumpTablesSelfContained } from "./bounds.ts";
 import { toHex } from "./bytes.ts";
 import {
   isProjectSupportedProfile,
@@ -2742,17 +2742,13 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         roRegions: elfRoRegions,
         isPie: type === ET_DYN,
       };
-      const cert = verifyStructure(
+      const cert = certifyJumpTablesSelfContained(
         dec.insns,
         spanBytes.length,
         activeProfile,
-        null,
-        null,
-        null,
-        undefined,
         jtCtx,
       );
-      if (cert.ok && cert.facts.jumpTables !== undefined && cert.facts.jumpTables > 0) {
+      if (cert.ok && cert.jumpTables > 0) {
         certifiedJumpTableSpans.add(span.id);
         for (let k = 0; k < indirectOffsets.length; k++) {
           certifiedIndirectJumpOffsets.add(indirectOffsets[k] as number);
@@ -2905,14 +2901,10 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         elfRoRegions.length > 0
           ? { codeVa: span.vaddr, roRegions: elfRoRegions, isPie: type === ET_DYN }
           : null;
-      const cert = verifyStructure(
+      const cert = certifyJumpTablesSelfContained(
         decoded.insns,
         bytes.length,
         activeProfile,
-        null,
-        null,
-        null,
-        undefined,
         jtCtx,
       );
       if (cert.ok === false) {

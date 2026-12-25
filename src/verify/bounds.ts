@@ -1199,6 +1199,115 @@ function checkArm64PacPairing(
   return null;
 }
 
+export type SelfContainedJumpTableCert =
+  | { ok: true; jumpTables: number; jumpTableTargets: number[] }
+  | Violation;
+
+/**
+ * Self-contained post-flow jump-table certification for whole-image ELF verification.
+ *
+ * Unlike `verifyStructure(..., contract = null)` — which initializes the leaf ABI's input
+ * length register (`rsi` on x86-64, `x1` on AArch64) to `[0, profile.maxInputBytes]` —
+ * this check starts with EVERY general-purpose register completely unconstrained (`top`),
+ * assuming nothing about what any direct ELF caller may pass. A jump table is certified
+ * only when the dispatching routine itself establishes a dominating unsigned bound at a
+ * width matching the full 64-bit index register (e.g., 64-bit `cmp`/`and`, or an in-routine
+ * 32-bit zero-extending definition followed by a 32-bit unsigned guard).
+ */
+export function certifyJumpTablesSelfContained(
+  insns: readonly DecodedInsn[],
+  byteLength: number,
+  profile: LeafProfile,
+  jumpTableCtx: JumpTableContext | null,
+): SelfContainedJumpTableCert {
+  const indexOf = new Map<number, number>();
+  for (let i = 0; i < insns.length; i++) {
+    indexOf.set((insns[i] as DecodedInsn).offset, i);
+  }
+  const arch = archById(profile.target) ?? DEFAULT_ARCH;
+
+  const discoveredJt = discoverJumpTables(insns, indexOf, byteLength, jumpTableCtx, arch);
+  if (discoveredJt.ok === false) {
+    return discoveredJt.violation;
+  }
+  const jtMap = discoveredJt.targetsByJmpIndex.size > 0 ? discoveredJt.targetsByJmpIndex : null;
+  const certifiedLeaOffsets = new Set<number>();
+  for (let t = 0; t < discoveredJt.tables.length; t++) {
+    const tbl = discoveredJt.tables[t] as CertifiedJumpTable;
+    certifiedLeaOffsets.add((insns[tbl.leaIndex] as DecodedInsn).offset);
+  }
+
+  // On AArch64, refuse any `adr` not paired with a certified constant jump table.
+  if (arch.id === "linux-aarch64") {
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i] as DecodedInsn;
+      if (insn.opClass === "adr" && !certifiedLeaOffsets.has(insn.offset)) {
+        return {
+          ok: false,
+          code: "opcode-not-allowed",
+          offset: insn.offset,
+          bytesHex: insn.bytesHex,
+          violatedInvariant: "ISA profile",
+          message: "adr is only allowed as the table base of a certified constant jump table",
+        };
+      }
+    }
+  }
+
+  const built = buildCfg(insns, indexOf, byteLength, null, jtMap, null);
+  if (built.ok === false) {
+    return built.violation;
+  }
+  const cfg = built.cfg;
+
+  // Unconstrained caller entry state: every argument/scratch GPR starts at `top` (arbitrary
+  // 64-bit value, zero leaf-ABI assumptions on `rdi`/`rsi` or `x0`/`x1`); callee-saved
+  // registers keep their entry `saved` marker so `solveFlow`'s return check succeeds.
+  const regs: RegVal[] = new Array<RegVal>(arch.gprCount);
+  for (let r = 0; r < arch.gprCount; r++) {
+    regs[r] = topVal();
+  }
+  for (const name of profile.calleeSaved) {
+    const idx = archGprIndex(arch, name);
+    if (idx >= 0) {
+      regs[idx] = { tag: "saved", origReg: idx };
+    }
+  }
+  const unconstrainedEntry: FlowState = {
+    regs,
+    lenLo: 0,
+    lenHi: profile.maxInputBytes,
+    lengthRegion: "buf",
+    regions: [],
+    frame: emptyFrame(defaultEntryStackResidue(arch.callReturnPushBytes)),
+    flags: null,
+    written: noWritten(arch.gprCount),
+  };
+
+  const flow = solveFlow(insns, cfg, profile, null, unconstrainedEntry);
+  if (flow.ok === false) {
+    return flow.violation;
+  }
+
+  if (discoveredJt.tables.length > 0) {
+    const jtProblem = verifyJumpTablesPostFlow(discoveredJt.tables, insns, cfg, flow.states, arch);
+    if (jtProblem !== null) {
+      return jtProblem;
+    }
+  }
+
+  const allTargets: number[] = [];
+  for (let t = 0; t < discoveredJt.tables.length; t++) {
+    const tbl = discoveredJt.tables[t] as CertifiedJumpTable;
+    for (let j = 0; j < tbl.targetOffsets.length; j++) {
+      const off = tbl.targetOffsets[j] as number;
+      if (allTargets.indexOf(off) < 0) allTargets.push(off);
+    }
+  }
+  allTargets.sort((a, b) => a - b);
+  return { ok: true, jumpTables: discoveredJt.tables.length, jumpTableTargets: allTargets };
+}
+
 export function verifyStructure(
   insns: readonly DecodedInsn[],
   byteLength: number,

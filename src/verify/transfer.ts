@@ -3163,6 +3163,26 @@ export function refineOnBranch(state: FlowState, cc: string, pruneDead: boolean 
   const lhs = operandBounds(next, flags.lhs, flags.width);
   const rhs = operandBounds(next, flags.rhs, flags.width);
   if (lhs === null || rhs === null) {
+    // A 64-bit unsigned `<` or `<=` against a proven non-negative upper bound proves
+    // `0 <= reg <= rhs.hi - 1` (or `rhs.hi`) for ANY arbitrary 64-bit register value,
+    // without relying on caller-provided entry bounds. Narrower widths (`flags.width < 64`)
+    // and signed comparisons never enter here, so a 32-bit `cmp esi, K` cannot narrow an
+    // unconstrained 64-bit register.
+    if (
+      flags.width === 64 &&
+      flags.lhs.kind === "reg" &&
+      lhs === null &&
+      getRegIdx(next, flags.lhs.reg).tag === "top" &&
+      rhs !== null &&
+      (condition === "b" || condition === "be")
+    ) {
+      const upper = condition === "b" ? rhs.hi - 1 : rhs.hi;
+      if (upper < 0) {
+        return pruneDead ? null : next;
+      }
+      setRegIdx(next, flags.lhs.reg, intVal(0, upper, null, null));
+      return next.lenLo > next.lenHi ? null : next;
+    }
     return next;
   }
 
