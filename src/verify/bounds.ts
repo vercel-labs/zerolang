@@ -1066,7 +1066,7 @@ export function structureStates(
       certifiedLeaOffsets.add(insn.offset);
       usedRoIndices.add(roTarget.regionIndex);
       const region = jumpTableCtx!.roRegions[roTarget.regionIndex]!;
-      const regionId = "rodata_" + String(roTarget.regionIndex);
+      const regionId = "rodata#seg" + String(roTarget.regionIndex);
       const align = gcdAlign(clampAlign(gcdAlign(4096, region.va)), roTarget.offset);
       arm64RoDataDefs.set(roTarget.defOffset, { regionId, offset: roTarget.offset, align });
     }
@@ -1107,7 +1107,7 @@ export function structureStates(
       }
       for (const rIdx of usedRoIndices) {
         const region = jumpTableCtx.roRegions[rIdx]!;
-        const regionId = "rodata_" + String(rIdx);
+        const regionId = "rodata#seg" + String(rIdx);
         if (findRegionState(activeEntry, regionId) === null) {
           activeEntry.regions.push({
             id: regionId,

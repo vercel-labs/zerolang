@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { AARCH64_ARCH } from "../src/arch/descriptor.ts";
+import type { RoutineContract } from "../src/catalog/schema.ts";
 import { PROJECT_SCHEMA } from "../src/project/project.ts";
 import {
   ENVELOPE_BYTES,
@@ -1607,4 +1608,85 @@ test("arm64 standalone .rodata adr and adrp+add: read-only loads verify in leaf,
   const x18Res = verifyLeaf(adrpX18, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
   assert.equal(x18Res.ok, false);
   assert.equal(x18Res.code, "opcode-not-allowed");
+
+  // 9. Positive (review regression): standalone `adrp + add` load inside a `btiPac: "required"`
+  //    hardened ELF (valid `paciasp ... retaa`, no indirect `br` dispatch) verifies cleanly.
+  const hardRoLoad = arm64Words([
+    0xd503233f,                    // 00: paciasp
+    arm64AdrpWord(3, -1),          // 04: adrp x3, #-4096 (-> 0x400000)
+    arm64AddImmWord(3, 3, 0x400),  // 08: add x3, x3, #0x400 (-> 0x400400)
+    0xb9400060,                    // 0c: ldr w0, [x3]
+    0xd65f0bff,                    // 10: retaa
+  ]);
+  const hardRoElf = buildStandaloneJumpTableElf({
+    arch: "aarch64",
+    code: hardRoLoad,
+    roBytes: roData,
+    withHardeningNote: true,
+  });
+  const hardRoRes = verifyElf(hardRoElf.image, {
+    layout: "standalone",
+    arch: AARCH64_ARCH,
+    ranges: hardRoElf.ranges,
+    profile: LEAF_ARM64_PROFILE,
+    btiPac: "required",
+  });
+  assert.equal(
+    hardRoRes.ok,
+    true,
+    `hardened btiPac:required standalone adrp+add load must verify: ${hardRoRes.code}: ${hardRoRes.message}`,
+  );
+
+  // 10. Positive + negative (review regression): `adrp + add` pointer satisfies a return contract
+  //     declaring logical region `"rodata"` via `regionLogicalId("rodata#seg0") === "rodata"`,
+  //     and still enforces exact remaining span bounds.
+  const retRoPtr = arm64Words([
+    arm64AdrpWord(0, -1),          // 00: adrp x0, #-4096
+    arm64AddImmWord(0, 0, 0x400),  // 04: add x0, x0, #0x400
+    0xd65f03c0,                    // 08: ret
+  ]);
+  const makeRoReturnContract = (spanLen: number): RoutineContract => ({
+    schema: "zerolang-contract-v2",
+    id: "test/rodata_ptr",
+    version: "1.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-leaf-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: digestBytes(retRoPtr),
+    code_bytes: retRoPtr.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [],
+      returns: [
+        {
+          reg: "x0",
+          name: "tbl",
+          kind: "ptr",
+          region: "rodata",
+          span_bytes: { op: "const", value: spanLen },
+          nullable: false,
+        },
+      ],
+      clobbers: ["x0"],
+      preserves: [
+        "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+        "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19",
+        "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28",
+        "x29", "x30", "sp", "flags",
+      ],
+      stack_bytes: 0,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  });
+  const okRet = verifyLeaf(retRoPtr, LEAF_ARM64_PROFILE, null, makeRoReturnContract(16), null, "bytes", null, ctx);
+  assert.equal(okRet.ok, true, `return contract declaring region 'rodata' must verify: ${okRet.code}: ${okRet.message}`);
+  const okRetIr = verifyLeafIr(retRoPtr, LEAF_ARM64_PROFILE, null, makeRoReturnContract(16), ctx);
+  assert.equal(okRetIr.ok, true, `shadow IR must agree on region 'rodata' return: ${okRetIr.code}: ${okRetIr.message}`);
+
+  const overRet = verifyLeaf(retRoPtr, LEAF_ARM64_PROFILE, null, makeRoReturnContract(32), null, "bytes", null, ctx);
+  assert.equal(overRet.ok, false, "over-claimed rodata return span must fail closed");
+  assert.equal(overRet.code, "return-range-violation");
 });

@@ -2816,12 +2816,21 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       if (activeProfile !== null && insn.opClass !== "syscall") {
         const verdict = profileVerdictForArch(arch, activeProfile.id, insn);
         if (verdict.ok === false) {
-          const deferArm64JumpTable =
+          // Standalone read-only `adr`/`adrp` does not perform indirect control transfer,
+          // so it is deferred even under required BTI/PAC hardening; `br` jump-table
+          // dispatch stays refused under required hardening until landing-pad ordering lands.
+          const deferArm64RoAdr =
+            arch.id === AARCH64_ARCH.id &&
+            insn.opClass === "adr" &&
+            (insn.opName === "adr" || insn.opName === "adrp") &&
+            insn.dstReg !== "x18";
+          const deferArm64JumpTableBr =
             arch.id === AARCH64_ARCH.id &&
             !requireLandingPads &&
-            ((insn.opClass === "adr" && (insn.opName === "adr" || insn.opName === "adrp") && insn.dstReg !== "x18") ||
-              (insn.opClass === "jmp_indirect" && insn.opName === "br" && insn.srcReg !== "x18"));
-          if (deferArm64JumpTable) {
+            insn.opClass === "jmp_indirect" &&
+            insn.opName === "br" &&
+            insn.srcReg !== "x18";
+          if (deferArm64RoAdr || deferArm64JumpTableBr) {
             spanNeedsJumpTableCert = true;
           } else {
             return refuse(
