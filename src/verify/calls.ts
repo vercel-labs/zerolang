@@ -17,7 +17,7 @@ import {
   objGet,
   type JsonValue,
 } from "../catalog/json.ts";
-import { clampAlign, MAX_ALIGN } from "./align.ts";
+import { clampAlign, defaultEntryStackResidue, MAX_ALIGN } from "./align.ts";
 import { profileAdmits, profileAllowsVector } from "./isa-policy.ts";
 import {
   validateContract,
@@ -774,7 +774,8 @@ function applyContractCall(
         ),
       };
     }
-    if (contract.abi.stack_align === 16 && (state.frame.entryStackResidue ?? "mod16_8") !== "mod16_8") {
+    const expectedResidue = defaultEntryStackResidue(arch.callReturnPushBytes);
+    if (contract.abi.stack_align === 16 && (state.frame.entryStackResidue ?? expectedResidue) !== expectedResidue) {
       return {
         ok: false,
         violation: badCall(
@@ -783,7 +784,7 @@ function applyContractCall(
           "stack alignment",
           `tail call to ${contract.id}@${contract.version} requires 16-byte entry stack alignment, which this caller's entry residue does not supply`,
           target,
-          `entry stack residue mod16_8 for 16-byte callee alignment`,
+          `entry stack residue ${expectedResidue} for 16-byte callee alignment`,
           `entryStackResidue=${state.frame.entryStackResidue ?? "unknown"}`,
           `invoke ${contract.id}@${contract.version} via a normal call from a 16-byte-aligned stack frame instead of a tail jump`,
         ),
@@ -807,8 +808,9 @@ function applyContractCall(
         ),
       };
     }
+    const expectedResidue = defaultEntryStackResidue(arch.callReturnPushBytes);
     const preCallResidue = (state.frame.rspOffset + arch.callReturnPushBytes) % 16;
-    if (contract.abi.stack_align === 16 && (state.frame.entryStackResidue ?? "mod16_8") !== "mod16_8") {
+    if (contract.abi.stack_align === 16 && (state.frame.entryStackResidue ?? expectedResidue) !== expectedResidue) {
       return {
         ok: false,
         violation: badCall(

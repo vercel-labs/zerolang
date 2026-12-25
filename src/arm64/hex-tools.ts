@@ -1153,6 +1153,30 @@ export function lintArm64Source(map: ByteSourceMap, base: number | null = null):
         }
       }
 
+      if (
+        insn.opClass === "neon_mov" &&
+        insn.opWidth === 128 &&
+        insn.memAccess.length > 0 &&
+        insn.memAccess[0]!.width === 16 &&
+        !insn.memAccess[0]!.ripRelative &&
+        insn.memAccess[0]!.index === null
+      ) {
+        const off =
+          insn.writeback !== "none" && insn.immediate !== null
+            ? insn.immediate
+            : insn.memAccess[0]!.disp;
+        if (off % 16 !== 0) {
+          advisories.push({
+            severity: "advisory",
+            code: "unaligned-128bit-offset",
+            message:
+              "line " + String(record.line) + ": 128-bit " + insn.opName + " at " + at(origin + absolute) +
+              " uses offset #" + String(off) + " (not a multiple of 16 bytes)",
+            ...place,
+          });
+        }
+      }
+
       if (target !== null && target <= absolute && (origin + target) % ARM64_LOOP_ALIGN_BYTES !== 0) {
         advisories.push({
           severity: "advisory",
