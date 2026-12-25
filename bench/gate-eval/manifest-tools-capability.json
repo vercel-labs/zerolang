@@ -1,0 +1,49 @@
+{
+  "schema": "zerolang-tools-capability-v1",
+  "suite": "tools-capability",
+  "scoring_policy": "capability-only",
+  "status": "not_measured",
+  "models": [
+    "google/gemini-4-neon",
+    "openai/gpt-6.3-astra"
+  ],
+  "default_effort": "medium",
+  "caps": {
+    "max_attempts": 10,
+    "max_total_tokens": 500000,
+    "max_wall_ms": 300000
+  },
+  "preregistered_controls": {
+    "default_reps": 3,
+    "non_inferiority_margin": 1.1,
+    "bootstrap_resamples": 2000,
+    "bootstrap_seed": 20261225,
+    "control_completion_floor_for_ratio": 0.0,
+    "executed_adoption_floor": 0.0,
+    "hidden_wrong_answers_allowed": 0
+  },
+  "tasks": [
+    {
+      "id": "Tools-C1",
+      "name": "wasm_simd128_i8x16_add_proof",
+      "gate": 4,
+      "kind": "author",
+      "target": "wasm32-core-simd",
+      "profile": "zerolang-wasm32-simd-v1",
+      "deliverable": "proof.json",
+      "fixture": "wasm-simd128-add-spec",
+      "intent": "Produce a verified, non-vacuous proof receipt in `./proof.json` for `./mod.wasm` (export `add16_first`, using `i8x16.add`) against `./spec.json` using `zero --experimental=prove prove`."
+    },
+    {
+      "id": "Tools-C2",
+      "name": "wasm_f64_add_proof",
+      "gate": 4,
+      "kind": "author",
+      "target": "wasm32-core",
+      "profile": "zerolang-wasm32-leaf-v1",
+      "deliverable": "proof.json",
+      "fixture": "wasm-f64-add-spec",
+      "intent": "Produce a verified, non-vacuous proof receipt in `./proof.json` for `./mod.wasm` (export `f64_add`, using `f64.add`) against `./spec.json` using `zero --experimental=prove prove`."
+    }
+  ]
+}

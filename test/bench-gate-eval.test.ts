@@ -13,11 +13,21 @@ import {
   stripMarkdownSection,
 } from "../bench/gate-eval/ablation.ts";
 import { prepareTaskWorkspace, type GateTask } from "../bench/gate-eval/oracles.ts";
+import {
+  evaluateToolsTaskDeliverable,
+  prepareToolsTaskWorkspace,
+  TOOLS_T1_FIXED_HEX,
+  TOOLS_T2_FIXED_HEX,
+  TOOLS_T4_FIXED_HEX,
+} from "../bench/gate-eval/oracles-tools-eval.ts";
 import { computeApiCost, DEFAULT_MODEL_PRICING } from "../bench/gate-eval/pricing.ts";
 import {
+  EVAL_SUITES,
   gatewayExitCode,
   isGateCapExceeded,
+  loadSuiteManifest,
   parseSessionMetrics,
+  validateSuiteManifest,
 } from "../bench/gate-eval/runner.ts";
 import {
   compareGateArms,
@@ -406,4 +416,124 @@ test("offline mock A/A and ablation modes run end-to-end and format cost/speed a
   assert.equal(cmp.pass_rate_delta_pp, 0);
   assert.equal(summarizeByTask([...cRuns, ...tRuns]).length, 2);
   assert.equal(rankTokenSinks(cRuns)[0]!.sink, "whole_file_reads");
+});
+
+test("suite selection validates tools-eval and tools-capability manifests and rejects invalid suites or unshipped control mandates", () => {
+  for (const suite of EVAL_SUITES) {
+    const m = loadSuiteManifest(suite);
+    const check = validateSuiteManifest(suite, m);
+    assert.equal(check.ok, true, `suite ${suite} failed validation`);
+  }
+
+  // Negative: non-inferiority manifest mandating unshipped command must fail validation
+  const toolsEval = loadSuiteManifest("tools-eval");
+  const badManifest = {
+    ...toolsEval,
+    tasks: [
+      {
+        ...toolsEval.tasks[0]!,
+        intent: "Run zero test --diff to compare ./leaf.hex and ./ref.hex.",
+      },
+    ],
+  };
+  const badCheck = validateSuiteManifest("tools-eval", badManifest);
+  assert.equal(badCheck.ok, false);
+  if (!badCheck.ok) {
+    assert.ok(badCheck.errors.some((e) => e.includes("zero test --diff")));
+  }
+
+  // Negative: unknown --suite exits 2
+  const unknownSuite = spawnSync(
+    process.execPath,
+    [RUNNER, "--suite", "does-not-exist", "--mode", "verify-fixtures"],
+    { cwd: ROOT, encoding: "utf8", timeout: 15_000 },
+  );
+  assert.equal(unknownSuite.status, 2);
+  assert.ok(unknownSuite.stderr.includes("unknown --suite"));
+});
+
+test("tools-eval and tools-capability fixtures prepare cleanly and hidden oracles distinguish buggy starters from fixed deliverables", () => {
+  for (const suite of ["tools-eval", "tools-capability"] as const) {
+    const fixRes = spawnSync(
+      process.execPath,
+      [RUNNER, "--suite", suite, "--mode", "verify-fixtures"],
+      { cwd: ROOT, encoding: "utf8", timeout: 30_000 },
+    );
+    assert.equal(fixRes.status, 0, fixRes.stdout + fixRes.stderr);
+    const parsed = JSON.parse(fixRes.stdout) as { ok: boolean; suite: string };
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.suite, suite);
+  }
+
+  // Positive + negative hidden oracle verification on emulator/interpreter-backed tasks (T1, T2, T4)
+  const manifest = loadSuiteManifest("tools-eval");
+  const fixedByTask: Record<string, string> = {
+    "Tools-T1": TOOLS_T1_FIXED_HEX,
+    "Tools-T2": TOOLS_T2_FIXED_HEX,
+    "Tools-T4": TOOLS_T4_FIXED_HEX,
+  };
+  const workBase = mkdtempSync(join(tmpdir(), "zerolang-tools-eval-oracle-"));
+  try {
+    for (const taskId of ["Tools-T1", "Tools-T2", "Tools-T4"] as const) {
+      const task = manifest.tasks.find((t) => t.id === taskId)!;
+      const dir = join(workBase, taskId);
+      prepareToolsTaskWorkspace(task, dir);
+
+      // Starter fixture must verify/lint but FAIL hidden oracle (proves the intended bug is present)
+      const bugEval = evaluateToolsTaskDeliverable(task, dir);
+      assert.equal(bugEval.verified, true, `${taskId} starter should verify: ${bugEval.detail}`);
+      assert.ok(bugEval.failed > 0, `${taskId} starter must fail hidden oracle`);
+
+      // Fixed deliverable must PASS every hidden oracle case
+      writeFileSync(join(dir, task.deliverable), fixedByTask[taskId]!, "utf8");
+      const okEval = evaluateToolsTaskDeliverable(task, dir);
+      assert.equal(okEval.verified, true, `${taskId} fixed should verify: ${okEval.detail}`);
+      assert.equal(okEval.failed, 0, `${taskId} fixed failed: ${okEval.detail}`);
+      assert.equal(okEval.passed, okEval.total);
+    }
+
+    // Capability tasks fail closed when proof.json is absent
+    const capManifest = loadSuiteManifest("tools-capability");
+    const capDir = join(workBase, "Tools-C1");
+    prepareToolsTaskWorkspace(capManifest.tasks[0]!, capDir);
+    const capMissing = evaluateToolsTaskDeliverable(capManifest.tasks[0]!, capDir);
+    assert.equal(capMissing.verified, false);
+    assert.equal(capMissing.failed, 1);
+  } finally {
+    rmSync(workBase, { recursive: true, force: true });
+  }
+});
+
+test("mock runner executes tools-eval non-inferiority and tools-capability lift reporting separately", () => {
+  const evalAa = spawnSync(
+    process.execPath,
+    [RUNNER, "--suite", "tools-eval", "--mode", "aa", "--provider", "mock", "--reps", "3"],
+    { cwd: ROOT, encoding: "utf8", timeout: 30_000 },
+  );
+  assert.equal(evalAa.status, 0, evalAa.stdout + evalAa.stderr);
+  const aaObj = JSON.parse(evalAa.stdout) as { suite: string; scoring_policy: string; comparisons: unknown[] };
+  assert.equal(aaObj.suite, "tools-eval");
+  assert.equal(aaObj.scoring_policy, "non-inferiority");
+  assert.equal(aaObj.comparisons.length, 2);
+
+  const capAbl = spawnSync(
+    process.execPath,
+    [RUNNER, "--suite", "tools-capability", "--mode", "ablate", "--provider", "mock", "--reps", "2"],
+    { cwd: ROOT, encoding: "utf8", timeout: 30_000 },
+  );
+  assert.equal(capAbl.status, 0, capAbl.stdout + capAbl.stderr);
+  const capObj = JSON.parse(capAbl.stdout) as {
+    suite: string;
+    scoring_policy: string;
+    comparisons: unknown[];
+    capability_lift: Record<string, { task_id: string; control_pass_rate: number; treatment_pass_rate: number; pass_rate_delta: number }[]>;
+  };
+  assert.equal(capObj.suite, "tools-capability");
+  assert.equal(capObj.scoring_policy, "capability-only");
+  assert.equal(capObj.comparisons.length, 0);
+  const rows = capObj.capability_lift["google/gemini-4-neon"]!;
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0]!.control_pass_rate, 0);
+  assert.equal(rows[0]!.treatment_pass_rate, 1);
+  assert.equal(rows[0]!.pass_rate_delta, 1);
 });
