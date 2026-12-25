@@ -31,6 +31,10 @@ import {
   type WasmInsn,
 } from "./decode.ts";
 import { WASM_ORACLE_NAME } from "./oracle.ts";
+import {
+  verifyWasmThreadsOwnership,
+  type WasmOwnershipSpec,
+} from "./ownership.ts";
 import { decodeU32Leb } from "./slot.ts";
 import { WASM32_LEAF_PROFILE, validateWasmImportForProfile, validateWasmMemoryLimits } from "./targets.ts";
 import { WASI_PREVIEW1_MODULE, findWasiImport, type WasiAllowedFunction } from "./wasi.ts";
@@ -202,7 +206,9 @@ export type WasmLeafVerifyResult = {
   disagreements: WasmDisagreement[];
   waived?: WasmWaivedSite[];
   assumptions?: WasmLeafAssumptions;
-  race_freedom?: "not-checked";
+  race_freedom?: "not-checked" | "verified-static-conditional";
+  ownership_partition?: WasmOwnershipSpec;
+  race_freedom_assumptions?: readonly string[];
 };
 
 type Failure = {
@@ -5808,6 +5814,10 @@ export type WasmModuleVerifyOptions = {
   ptrAlign?: 1 | 2 | 4 | 8;
   /** Declares that a `wasm*-browser-threads` module runs exclusively inside a Worker (`[[CanBlock]] = true`). */
   workerOnly?: boolean;
+  /** Opt-in module-wide static data-race freedom verification (`--check-race-freedom`). */
+  checkRaceFreedom?: boolean;
+  /** Declared disjoint linear-memory ownership partition (`--ownership <file.json>`). */
+  ownership?: WasmOwnershipSpec | null;
 };
 
 export type WasmModuleVerifyCliFlags = {
@@ -5817,6 +5827,8 @@ export type WasmModuleVerifyCliFlags = {
   assumeLeafAbi: boolean;
   ptrAlignArg: string | null;
   workerOnly: boolean;
+  checkRaceFreedom?: boolean;
+  ownership?: WasmOwnershipSpec | null;
 };
 
 export type WasmModuleVerifyOptionsBuildResult =
@@ -5850,6 +5862,8 @@ export function buildWasmModuleVerifyOptions(
       assumeLeafAbi: flags.assumeLeafAbi,
       ptrAlign,
       workerOnly: flags.workerOnly,
+      checkRaceFreedom: flags.checkRaceFreedom === true,
+      ownership: flags.ownership ?? null,
     },
   };
 }
@@ -7247,6 +7261,37 @@ export function verifyWasmModuleLeaf(
     if (res.facts.writesMemory) combined.writesMemory = true;
   }
 
+  let raceFreedomField: "not-checked" | "verified-static-conditional" | undefined = base.race_freedom;
+  let ownershipPartitionField: WasmOwnershipSpec | undefined = undefined;
+  let raceFreedomAssumptionsField: readonly string[] | undefined = undefined;
+  if (options.checkRaceFreedom === true || (options.ownership !== undefined && options.ownership !== null)) {
+    if (options.ownership === undefined || options.ownership === null) {
+      return {
+        ...base,
+        code: "invalid-ownership-spec",
+        message: "--check-race-freedom requires --ownership <path.json>",
+        violatedInvariant: "race-freedom",
+        oracle: oracleInfo,
+      };
+    }
+    const ownRes = verifyWasmThreadsOwnership(mod, options.ownership, profile);
+    if (ownRes.ok === false) {
+      return {
+        ...base,
+        leaf: { ...base.leaf, funcIndex: ownRes.funcIndex },
+        code: ownRes.code,
+        message: ownRes.message,
+        offset: ownRes.offset,
+        violatedInvariant: "race-freedom",
+        oracle: oracleInfo,
+        waived: waivedSites.length > 0 ? waivedSites : undefined,
+      };
+    }
+    raceFreedomField = ownRes.race_freedom;
+    ownershipPartitionField = ownRes.ownership_partition;
+    raceFreedomAssumptionsField = ownRes.assumptions;
+  }
+
   return {
     ...base,
     ok: true,
@@ -7259,5 +7304,8 @@ export function verifyWasmModuleLeaf(
     facts: combined,
     oracle: oracleInfo,
     waived: waivedSites.length > 0 ? waivedSites : undefined,
+    race_freedom: raceFreedomField,
+    ownership_partition: ownershipPartitionField,
+    race_freedom_assumptions: raceFreedomAssumptionsField,
   };
 }

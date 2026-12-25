@@ -64,6 +64,10 @@ import {
 import { HARD_MAX_THREADS, type SchedulePolicy, type ThreadPlanEntry } from "./wasm/interp/index.ts";
 import { WASM_MAX_MODULE_BYTES, type WasmFuncType, type WasmProfile, type WasmValType } from "./wasm/types.ts";
 import {
+  parseWasmOwnershipJson,
+  type WasmOwnershipSpec,
+} from "./wasm/ownership.ts";
+import {
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
   buildWasmModuleVerifyOptions,
   parseWasmMemorySubRegionsJson,
@@ -1821,6 +1825,60 @@ function parseWasmCallContextFile(path: string): WasmCallContext | number {
   return { selfIndex: selfIdx, callees };
 }
 
+function readOwnershipFileBounded(
+  path: string,
+  maxBytes: number,
+): { ok: true; text: string } | { ok: false; detail: string } {
+  if (process.platform === "win32") {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return { ok: false, detail: `cannot read ${path}: symbolic link refused` };
+      }
+    } catch {
+      return { ok: false, detail: `cannot read ${path}` };
+    }
+  }
+  const openFlags =
+    constants.O_RDONLY |
+    (typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0) |
+    (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0);
+  let fd = -1;
+  try {
+    fd = openSync(path, openFlags);
+  } catch {
+    return { ok: false, detail: `cannot read ${path} (missing, unreadable, or symlink)` };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (stat.isFile() === false) {
+      return { ok: false, detail: `${path} is not a regular file` };
+    }
+    if (stat.size > maxBytes) {
+      return { ok: false, detail: `${path} (${String(stat.size)} bytes) exceeds ${String(maxBytes)}-byte bound` };
+    }
+    const limit = maxBytes + 1;
+    const chunk = Buffer.alloc(16384);
+    const parts: Buffer[] = [];
+    let total = 0;
+    while (total < limit) {
+      const rem = limit - total;
+      const want = rem < chunk.length ? rem : chunk.length;
+      const n = readSync(fd, chunk, 0, want, null);
+      if (n <= 0) break;
+      parts.push(Buffer.from(chunk.subarray(0, n)));
+      total += n;
+    }
+    if (total > maxBytes) {
+      return { ok: false, detail: `${path} exceeds ${String(maxBytes)}-byte bound` };
+    }
+    return { ok: true, text: Buffer.concat(parts, total).toString("utf8") };
+  } catch {
+    return { ok: false, detail: `cannot read ${path}` };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function parseWasmSubRegionsFlags(
   args: readonly string[],
   allow64: boolean = false,
@@ -1901,6 +1959,26 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   if (subRegionsRes.ok === false) return subRegionsRes.status;
   const memorySubRegions = subRegionsRes.regions;
 
+  const checkRaceFreedom = args.includes("--check-race-freedom");
+  const ownershipArg = flagValue(args, "--ownership");
+  let ownershipSpec: WasmOwnershipSpec | null = null;
+  if (ownershipArg !== null) {
+    if (ownershipArg.length === 0 || ownershipArg.indexOf("\0") >= 0) {
+      return usageError("verify-wasm-leaf: invalid --ownership path");
+    }
+    const readOwn = readOwnershipFileBounded(ownershipArg, MAX_WASM_SUB_REGIONS_FILE_BYTES);
+    if (readOwn.ok === false) {
+      return usageError(readOwn.detail);
+    }
+    const parsedOwn = parseWasmOwnershipJson(readOwn.text);
+    if (parsedOwn.ok === false) {
+      return usageError(parsedOwn.message);
+    }
+    ownershipSpec = parsedOwn.spec;
+  } else if (checkRaceFreedom) {
+    return usageError("verify-wasm-leaf --check-race-freedom requires --ownership <path.json>");
+  }
+
   const builtModuleOpts = buildWasmModuleVerifyOptions({
     profile,
     funcSelector: funcArg,
@@ -1908,6 +1986,8 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     assumeLeafAbi,
     ptrAlignArg,
     workerOnly,
+    checkRaceFreedom,
+    ownership: ownershipSpec,
   });
   if (builtModuleOpts.ok === false) return usageError(builtModuleOpts.message);
 
