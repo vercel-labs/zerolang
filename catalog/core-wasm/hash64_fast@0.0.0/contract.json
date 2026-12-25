@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "core-wasm/hash64_fast",
+  "version": "0.0.0",
+  "target": "wasm32-browser",
+  "isa_profile": "zerolang-wasm32-browser-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:62ae38b111c1dbeaaadebe256b964c2330f49fc7d4b7576554d26c39d244f962",
+  "code_bytes": 259,
+  "export": "hash64_fast",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "buf",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "len",
+        "type": "i32"
+      },
+      {
+        "index": 2,
+        "name": "seed",
+        "type": "i64"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "hash",
+        "type": "i64"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": 4096
+  }
+}
