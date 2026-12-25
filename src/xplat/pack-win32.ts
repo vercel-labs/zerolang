@@ -25,6 +25,8 @@ import {
 import { MAX_PORTABLE_STACK_BYTES, PORTABLE_LAYOUT_112K_V1 } from "./targets.ts";
 import { verifyCore } from "./verify-core.ts";
 import {
+  WIN32_X64_BCRYPT_IAT_RVA,
+  WIN32_X64_BCRYPT_IMPORTS,
   WIN32_X64_KERNEL32_IMPORTS,
   WIN32_X64_LAYOUT,
   WIN32_X64_SHIM_CHUNKS,
@@ -81,8 +83,8 @@ const X64_UNWIND_REG_NUM: Readonly<Record<string, number>> = {
   r15: 15,
 };
 
-/** Phase 8 implemented Win32 x86-64 host slots (`0: exit`, `1: read`, `2: write`). */
-export const WIN32_X64_IMPLEMENTED_SLOTS: ReadonlySet<number> = new Set([0, 1, 2]);
+/** Phase 10 implemented Win32 x86-64 Core slots (`0..11`). */
+export const WIN32_X64_IMPLEMENTED_SLOTS: ReadonlySet<number> = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
 
 export type Win32UnwindFunctionEntry = {
   readonly beginRva: number;
@@ -579,24 +581,34 @@ function populateRdataSection(
   readonly relocSize: number;
 } {
   const view = new DataView(image.buffer, image.byteOffset, image.byteLength);
-  const importCount = WIN32_X64_KERNEL32_IMPORTS.length;
+  const k32Count = WIN32_X64_KERNEL32_IMPORTS.length;
+  const bcCount = WIN32_X64_BCRYPT_IMPORTS.length;
   const iatRva = WIN32_X64_LAYOUT.iatRva;
-  const iatSize = (importCount + 1) * 8;
+  const k32IatBytes = (k32Count + 1) * 8;
+  const bcIatRva = WIN32_X64_BCRYPT_IAT_RVA;
+  const bcIatBytes = (bcCount + 1) * 8;
+  const iatSize = (bcIatRva + bcIatBytes) - iatRva;
 
-  // Import Directory Table: 1 entry (KERNEL32.dll) + 1 NULL terminator = 40 B at 0x1C100.
+  // Import Directory Table: 2 entries (KERNEL32.dll, bcrypt.dll) + 1 NULL terminator = 60 B at 0x1C100.
   const idtRva = WIN32_X64_LAYOUT.importDirRva;
-  const importDirSize = 40;
-  const iltRva = idtRva + 0x40; // 0x1C140
-  const dllNameRva = iltRva + iatSize; // 0x1C1A8
-  const dllName = "KERNEL32.dll";
-  for (let i = 0; i < dllName.length; i++) image[dllNameRva + i] = dllName.charCodeAt(i);
-  image[dllNameRva + dllName.length] = 0;
+  const importDirSize = 60;
+  const k32IltRva = idtRva + 0x40; // 0x1C140
+  const bcIltRva = k32IltRva + k32IatBytes; // 0x1C1E0
+  const k32NameRva = bcIltRva + bcIatBytes; // 0x1C1F0
+  const k32Name = "KERNEL32.dll";
+  for (let i = 0; i < k32Name.length; i++) image[k32NameRva + i] = k32Name.charCodeAt(i);
+  image[k32NameRva + k32Name.length] = 0;
 
-  let hintNamePos = alignUp(dllNameRva + dllName.length + 1, 2);
-  for (let i = 0; i < importCount; i++) {
+  const bcNameRva = alignUp(k32NameRva + k32Name.length + 1, 2);
+  const bcName = "bcrypt.dll";
+  for (let i = 0; i < bcName.length; i++) image[bcNameRva + i] = bcName.charCodeAt(i);
+  image[bcNameRva + bcName.length] = 0;
+
+  let hintNamePos = alignUp(bcNameRva + bcName.length + 1, 2);
+  for (let i = 0; i < k32Count; i++) {
     const fnName = WIN32_X64_KERNEL32_IMPORTS[i]!;
     const entryRva = hintNamePos;
-    view.setUint16(hintNamePos, 0, true); // Hint = 0
+    view.setUint16(hintNamePos, 0, true);
     hintNamePos += 2;
     for (let c = 0; c < fnName.length; c++) {
       image[hintNamePos + c] = fnName.charCodeAt(c);
@@ -604,18 +616,42 @@ function populateRdataSection(
     image[hintNamePos + fnName.length] = 0;
     hintNamePos = alignUp(hintNamePos + fnName.length + 1, 2);
 
-    writeU64LE(view, iltRva + i * 8, entryRva);
+    writeU64LE(view, k32IltRva + i * 8, entryRva);
     writeU64LE(view, iatRva + i * 8, entryRva);
   }
-  writeU64LE(view, iltRva + importCount * 8, 0);
-  writeU64LE(view, iatRva + importCount * 8, 0);
+  writeU64LE(view, k32IltRva + k32Count * 8, 0);
+  writeU64LE(view, iatRva + k32Count * 8, 0);
 
-  // IMAGE_IMPORT_DESCRIPTOR[0] at idtRva
-  view.setUint32(idtRva + 0, iltRva, true);      // OriginalFirstThunk (ILT)
-  view.setUint32(idtRva + 4, 0, true);           // TimeDateStamp
-  view.setUint32(idtRva + 8, 0, true);           // ForwarderChain
-  view.setUint32(idtRva + 12, dllNameRva, true); // Name
-  view.setUint32(idtRva + 16, iatRva, true);     // FirstThunk (IAT)
+  for (let i = 0; i < bcCount; i++) {
+    const fnName = WIN32_X64_BCRYPT_IMPORTS[i]!;
+    const entryRva = hintNamePos;
+    view.setUint16(hintNamePos, 0, true);
+    hintNamePos += 2;
+    for (let c = 0; c < fnName.length; c++) {
+      image[hintNamePos + c] = fnName.charCodeAt(c);
+    }
+    image[hintNamePos + fnName.length] = 0;
+    hintNamePos = alignUp(hintNamePos + fnName.length + 1, 2);
+
+    writeU64LE(view, bcIltRva + i * 8, entryRva);
+    writeU64LE(view, bcIatRva + i * 8, entryRva);
+  }
+  writeU64LE(view, bcIltRva + bcCount * 8, 0);
+  writeU64LE(view, bcIatRva + bcCount * 8, 0);
+
+  // IMAGE_IMPORT_DESCRIPTOR[0]: KERNEL32.dll
+  view.setUint32(idtRva + 0, k32IltRva, true);
+  view.setUint32(idtRva + 4, 0, true);
+  view.setUint32(idtRva + 8, 0, true);
+  view.setUint32(idtRva + 12, k32NameRva, true);
+  view.setUint32(idtRva + 16, iatRva, true);
+
+  // IMAGE_IMPORT_DESCRIPTOR[1]: bcrypt.dll
+  view.setUint32(idtRva + 20, bcIltRva, true);
+  view.setUint32(idtRva + 24, 0, true);
+  view.setUint32(idtRva + 28, 0, true);
+  view.setUint32(idtRva + 32, bcNameRva, true);
+  view.setUint32(idtRva + 36, bcIatRva, true);
 
   // `.pdata` (0x1C800) + `.xdata` (0x1D800)
   const sorted = [...unwindEntries].sort((a, b) => a.beginRva - b.beginRva);
@@ -926,6 +962,18 @@ export function packWin32X64PortablePe(opts: PackWin32X64Options): PackWin32X64R
       message: `PE32+ .pdata overflow (${String(allUnwindEntries.length)} entries)`,
     };
   }
+  let totalXdataBytes = 0;
+  for (let i = 0; i < allUnwindEntries.length; i++) {
+    totalXdataBytes += alignUp(allUnwindEntries[i]!.unwindInfoBytes.length, 4);
+  }
+  if (totalXdataBytes > WIN32_X64_LAYOUT.xdataMaxBytes) {
+    return {
+      ok: false,
+      code: "win32-xdata-overflow",
+      offset: 0,
+      message: `PE32+ .xdata overflow (${String(totalXdataBytes)} B exceeds ${String(WIN32_X64_LAYOUT.xdataMaxBytes)} B region)`,
+    };
+  }
 
   // Stamp 64-slot trampoline table (`0x3C00..0x3FFF`), verified core (`0x4000..0x17FFF`), rodata (`0x18000..0x1BFFF`).
   const tramps = buildWin32X64Trampolines(enabledIndices);
@@ -1181,11 +1229,12 @@ export function inspectWin32X64PeHeaders(imageBytes: Uint8Array): InspectWin32Pe
     prevEnd = end;
   }
 
-  // Validate Import Directory (`KERNEL32.dll`-only allowlist)
+  // Validate Import Directory (`KERNEL32.dll` + `bcrypt.dll` allowlists only)
   if (importRva === 0 || importSize < 20 || importRva + importSize > imageBytes.length) {
     return { ok: false, code: "pe-missing-imports", message: "Missing Import Directory" };
   }
-  const allowedImports = new Set<string>(WIN32_X64_KERNEL32_IMPORTS);
+  const allowedK32Imports = new Set<string>(WIN32_X64_KERNEL32_IMPORTS);
+  const allowedBcryptImports = new Set<string>(WIN32_X64_BCRYPT_IMPORTS);
   const importedDlls: string[] = [];
   const importedFunctions: string[] = [];
   for (let dpos = importRva; dpos + 20 <= importRva + importSize; dpos += 20) {
@@ -1194,7 +1243,14 @@ export function inspectWin32X64PeHeaders(imageBytes: Uint8Array): InspectWin32Pe
     const iat = view.getUint32(dpos + 16, true);
     if (ilt === 0 && nameRva === 0 && iat === 0) break;
     const dll = readCString(imageBytes, nameRva, 128);
-    if (dll === null || dll.toUpperCase() !== "KERNEL32.DLL") {
+    const dllUpper = dll !== null ? dll.toUpperCase() : "";
+    const dllAllow =
+      dllUpper === "KERNEL32.DLL"
+        ? allowedK32Imports
+        : dllUpper === "BCRYPT.DLL"
+          ? allowedBcryptImports
+          : null;
+    if (dll === null || dllAllow === null) {
       return { ok: false, code: "pe-disallowed-dll", message: `Disallowed DLL import '${String(dll)}'` };
     }
     importedDlls.push(dll);
@@ -1203,8 +1259,8 @@ export function inspectWin32X64PeHeaders(imageBytes: Uint8Array): InspectWin32Pe
       const val = readU64LE(view, t);
       if (val === 0) break;
       const fnName = readCString(imageBytes, val + 2, 128);
-      if (fnName === null || !allowedImports.has(fnName)) {
-        return { ok: false, code: "pe-disallowed-import", message: `Disallowed KERNEL32 import '${String(fnName)}'` };
+      if (fnName === null || !dllAllow.has(fnName)) {
+        return { ok: false, code: "pe-disallowed-import", message: `Disallowed ${dll} import '${String(fnName)}'` };
       }
       importedFunctions.push(fnName);
     }

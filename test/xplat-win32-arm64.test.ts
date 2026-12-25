@@ -24,6 +24,7 @@ import {
   parseArm64PilotBytes,
   parseWin32GuestExecJson,
   runWin32Arm64PortableNative,
+  slotOffset,
   verifyWin32Arm64AbiSeam,
   verifyWin32Arm64PeRederivation,
   type Win32Arm64ShimChunk,
@@ -64,9 +65,14 @@ const INFINITE_LOOP_CORE_ARM64: number[] = mustHex(`
 00 00 00 14                    ; 00: b 0 (infinite loop)
 `);
 
-test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed on all 12 negative fixtures", () => {
+test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed on all negative fixtures", () => {
   const okAll = verifyWin32Arm64AbiSeam({
-    allowedHostSlots: ["host_exit", "host_read", "host_write"],
+    allowedHostSlots: [
+      "host_exit", "host_read", "host_write", "host_close",
+      "host_mem_alloc", "host_mem_free",
+      "host_clock_mono_ns", "host_clock_wall_ns", "host_sleep_ns",
+      "host_get_random", "host_sys_info", "host_user_name",
+    ],
   });
   assert.equal(okAll.ok, true);
   if (okAll.ok) {
@@ -77,6 +83,9 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
     assert.ok(okAll.observedImports.includes("ReadFile"));
     assert.ok(okAll.observedImports.includes("WriteFile"));
     assert.ok(okAll.observedImports.includes("ExitProcess"));
+    assert.ok(okAll.observedImports.includes("BCryptGenRandom"));
+    assert.ok(okAll.observedImports.includes("VirtualAlloc"));
+    assert.ok(okAll.observedImports.includes("QueryPerformanceCounter"));
   }
 
   const okExitOnly = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"] });
@@ -428,6 +437,87 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
   const r23 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badCaspProvenance });
   assert.equal(r23.ok, false);
   if (!r23.ok) assert.equal(r23.code, "win32-arm64-unproved-frame-store");
+
+  // 24. Unchecked `BCryptGenRandom` without `check_out_buf` proof must be rejected
+  const badRng: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_rng",
+      rva: 0x1c40,
+      slotIndex: 9,
+      unwind: "frame-fp-32-ehandler",
+      hex: `
+        fd 7b be a9 ; stp x29, x30, [sp, #-0x20]!
+        fd 03 00 91 ; mov x29, sp
+        00 00 80 d2 ; mov x0, #0
+        43 00 80 52 ; mov w3, #2
+        d0 00 00 f0 ; adrp x16, 0x1C000
+        10 52 40 f9 ; ldr x16, [x16, #0xa0] (BCryptGenRandom)
+        00 02 3f d6 ; blr x16
+        bf 03 00 91 ; mov sp, x29
+        fd 7b c2 a8 ; ldp x29, x30, [sp], #0x20
+        c0 03 5f d6 ; ret
+      `,
+    },
+  ];
+  const r24 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_get_random"],
+    chunks: badRng,
+  });
+  assert.equal(r24.ok, false);
+  if (!r24.ok) assert.equal(r24.code, "win32-arm64-call-may-clobber-frame");
+
+  // 25. `QueryPerformanceCounter` with `x0 = sp` (overlapping saved FP/LR!) must be rejected
+  const badQpc: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_qpc",
+      rva: 0x1b00,
+      slotIndex: 6,
+      unwind: "frame-fp-32-ehandler",
+      hex: `
+        fd 7b be a9 ; stp x29, x30, [sp, #-0x20]!
+        fd 03 00 91 ; mov x29, sp
+        e0 03 00 91 ; mov x0, sp (overlaps saved FP/LR!)
+        d0 00 00 f0 ; adrp x16, 0x1C000
+        10 3e 40 f9 ; ldr x16, [x16, #0x78] (QueryPerformanceCounter)
+        00 02 3f d6 ; blr x16
+        bf 03 00 91 ; mov sp, x29
+        fd 7b c2 a8 ; ldp x29, x30, [sp], #0x20
+        c0 03 5f d6 ; ret
+      `,
+    },
+  ];
+  const r25 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_clock_mono_ns"],
+    chunks: badQpc,
+  });
+  assert.equal(r25.ok, false);
+  if (!r25.ok) assert.equal(r25.code, "win32-arm64-call-may-clobber-frame");
+
+  // 26. Unbounded register added to `non-stack` base without mask must clear provenance
+  const badUnboundedAdd: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_unbounded_add",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: `
+        fd 7b bf a9 ; stp x29, x30, [sp, #-0x10]!
+        fd 03 00 91 ; mov x29, sp
+        02 01 00 f0 ; adrp x2, 0x24000 (non-stack)
+        42 00 00 8b ; add x2, x2, x0 (x0 is NOT small-bounded!)
+        5f 00 00 f9 ; str xzr, [x2, #0]
+        bf 03 00 91 ; mov sp, x29
+        fd 7b c1 a8 ; ldp x29, x30, [sp], #0x10
+        c0 03 5f d6 ; ret
+      `,
+    },
+  ];
+  const r26 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit"],
+    chunks: badUnboundedAdd,
+  });
+  assert.equal(r26.ok, false);
+  if (!r26.ok) assert.equal(r26.code, "win32-arm64-unproved-frame-store");
 });
 
 test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64PeRederivation enforce PE32+ ARM64 invariants", () => {
@@ -462,7 +552,7 @@ test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64
       assert.equal(hdr.stackCommit, hdr.stackReserve);
       assert.equal(hdr.sectionCount, 6);
       assert.equal(hdr.relocEntryCount, 1);
-      assert.deepEqual(hdr.importedDlls, ["KERNEL32.dll"]);
+      assert.deepEqual(hdr.importedDlls, ["KERNEL32.dll", "bcrypt.dll"]);
       assert.equal(hdr.thunkEhandlerCount, spec.allowedHostSlots.length);
       assert.equal(hdr.entryPointRva, 0x1000);
     }
@@ -524,6 +614,15 @@ test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64
     const fnRes = inspectWin32Arm64PeHeaders(badFn);
     assert.equal(fnRes.ok, false);
     if (!fnRes.ok) assert.equal(fnRes.code, "pe-disallowed-import");
+
+    // Disallowed bcrypt.dll function import must be rejected fail-closed
+    const badBcrypt = Uint8Array.from(framed.image);
+    const bcIltRva = new DataView(badBcrypt.buffer).getUint32(0x1c100 + 20, true);
+    const bcHintRva = new DataView(badBcrypt.buffer).getUint32(bcIltRva, true);
+    badBcrypt.set(Buffer.from("BCryptEvil\0", "ascii"), bcHintRva + 2);
+    const bcRes = inspectWin32Arm64PeHeaders(badBcrypt);
+    assert.equal(bcRes.ok, false);
+    if (!bcRes.ok) assert.equal(bcRes.code, "pe-disallowed-import");
   }
 
   // 3b. Multi-function framed ARM64 core with internal `bl` must extract both function unwind entries and pack cleanly
@@ -646,9 +745,10 @@ test("packed relocated win32-aarch64 PE32+ echo and cat execute end-to-end in Ar
     mem.loadBytes(BASE + 0x18000, image.subarray(0x18000, 0x1c000));
     mem.mapPages(BASE + 0x1c000, 0x4000, PERM_R | PERM_W);
     mem.loadBytes(BASE + 0x1c000, image.subarray(0x1c000, 0x20000));
-    for (let i = 0; i < 12; i++) {
+    for (let i = 0; i < 19; i++) {
       mem.writeU64(BASE + 0x1c000 + i * 8, (STUB_BASE + i * 16) >>> 0, 0);
     }
+    mem.writeU64(BASE + 0x1c0a0, (STUB_BASE + 20 * 16) >>> 0, 0);
     mem.protectPages(BASE + 0x1c000, 0x4000, PERM_R);
     mem.mapPages(BASE + 0x20000, 0x4000, PERM_R | PERM_W);
     mem.mapPages(BASE + 0x24000, 0x8000, PERM_R | PERM_W);
@@ -678,13 +778,15 @@ test("packed relocated win32-aarch64 PE32+ echo and cat execute end-to-end in Ar
 
     const stdoutChunks: Uint8Array[] = [];
     let stdinOff = 0;
+    let nextHeap = 0x40000000;
+    let qpcTick = 100000;
     let exitCode: number | null = null;
     let vehRva = 0;
     let ctxProtected = false;
 
     for (let step = 0; step < 200000; step++) {
       const pc = getPc();
-      if (pc >= STUB_BASE && pc < STUB_BASE + 12 * 16) {
+      if (pc >= STUB_BASE && pc < STUB_BASE + 24 * 16) {
         const idx = (pc - STUB_BASE) / 16;
         if (idx === 0) {
           exitCode = cpu.xLo[0]!;
@@ -728,6 +830,33 @@ test("packed relocated win32-aarch64 PE32+ echo and cat execute end-to-end in Ar
           const utf8 = Buffer.from(cmdlineUtf8 + "\0", "utf8");
           mem.writeGuestBytes(dst, utf8, utf8.length);
           setReg(0, utf8.length);
+        } else if (idx === 13) {
+          const sz = getReg(1);
+          const addr = nextHeap;
+          nextHeap += sz + 0x10000;
+          mem.mapPages(addr, sz, PERM_R | PERM_W);
+          setReg(0, addr);
+        } else if (idx === 14) {
+          setReg(0, 1);
+        } else if (idx === 15) {
+          qpcTick += 5000;
+          mem.writeU64(getReg(0), qpcTick >>> 0, 0);
+          setReg(0, 1);
+        } else if (idx === 16) {
+          mem.writeU64(getReg(0), 10000000, 0);
+          setReg(0, 1);
+        } else if (idx === 17) {
+          mem.writeU64(getReg(0), 0, 0x01dd0000);
+          setReg(0, 1);
+        } else if (idx === 18) {
+          setReg(0, 0);
+        } else if (idx === 20) {
+          const buf = getReg(1);
+          const len = cpu.xLo[2]!;
+          const rnd = new Uint8Array(len);
+          for (let k = 0; k < len; k++) rnd[k] = (k * 37 + 11) & 0xff;
+          mem.writeGuestBytes(buf, rnd, len);
+          setReg(0, 0);
         } else {
           setReg(0, 0);
         }
@@ -777,7 +906,75 @@ test("packed relocated win32-aarch64 PE32+ echo and cat execute end-to-end in Ar
     assert.equal(rCat.ctxProtected, true);
     assert.equal(rCat.stdout, msg);
   }
+
+  // Full Phase 10 Core 0..11 conformance program emulated end-to-end on relocated PE32+
+  const core0To11Pack = packWin32Arm64PortablePe({
+    coreBytes: buildArm64Core0To11Program(),
+    allowedHostSlots: CORE_0_TO_11_SLOTS,
+  });
+  assert.equal(core0To11Pack.ok, true);
+  if (core0To11Pack.ok) {
+    const rCore = runPeInArm64Emu(core0To11Pack.image, "core.exe", new Uint8Array(0));
+    assert.equal(rCore.exitCode, 0);
+    assert.equal(rCore.ctxProtected, true);
+    assert.equal(rCore.stdout, "win32 aarch64:user\n");
+  }
 });
+
+const CORE_0_TO_11_SLOTS: readonly string[] = [
+  "host_exit", "host_write", "host_close", "host_mem_alloc", "host_mem_free",
+  "host_clock_mono_ns", "host_clock_wall_ns", "host_sleep_ns",
+  "host_get_random", "host_sys_info", "host_user_name",
+];
+
+function buildArm64Core0To11Program(): number[] {
+  const insns: number[] = [];
+  const emit = (w: number): void => {
+    insns.push(w >>> 0);
+  };
+  const blSlot = (slotIdx: number): void => {
+    const curOff = insns.length * 4;
+    const imm26 = ((slotOffset(slotIdx) - curOff) >> 2) & 0x03ffffff;
+    emit((0x94000000 | imm26) >>> 0);
+  };
+  const failFixups: Array<{ idx: number; cond: number }> = [];
+  const bCondFail = (cond: number): void => {
+    failFixups.push({ idx: insns.length, cond });
+    emit(0x54000000 | cond);
+  };
+  emit(0xf9401413); // ldr x19, [x0, #40] (scratch_ptr)
+  emit(0xaa1303e0); emit(0xd2800401); blSlot(10); // host_sys_info(x19, 32)
+  emit(0xf100041f); bCondFail(0xb);
+  emit(0xf100801f); bCondFail(0x8);
+  emit(0xaa0003f4); // x20 = sys_info len
+  emit(0x52800741); emit(0x39008261); // scratch[32] = ':'
+  emit(0x52800141); emit(0x39009661); // scratch[37] = '\n'
+  emit(0x91008660); emit(0xd2800081); blSlot(11); // host_user_name(x19+33, 4)
+  emit(0xf100101f); bCondFail(0x1);
+  blSlot(6); emit(0xf100001f); bCondFail(0x0); emit(0xaa0003f5); // clock_mono_ns -> x21
+  blSlot(7); emit(0xf100001f); bCondFail(0x0); // clock_wall_ns > 0
+  emit(0xd2909000); emit(0xf2a003c0); blSlot(8); emit(0xf100001f); bCondFail(0x1); // sleep_ns(2ms)
+  blSlot(6); emit(0xeb15001f); bCondFail(0x3); // monotonic >= x21
+  emit(0x91010260); emit(0xd2800401); blSlot(9); emit(0xf100801f); bCondFail(0x1); // get_random(32)
+  emit(0xd2820000); blSlot(4); emit(0xf100001f); bCondFail(0xd); emit(0xaa0003f6); // mem_alloc(4096) -> x22
+  emit(0xaa1603e0); emit(0xd2800201); blSlot(9); emit(0xf100401f); bCondFail(0x1); // get_random into heap
+  emit(0xd2800541); emit(0xf90002c1); emit(0xf94002c2); emit(0xf100a85f); bCondFail(0x1); // heap rw
+  emit(0xaa1603e0); emit(0xd2820001); blSlot(5); emit(0xf100001f); bCondFail(0x1); // mem_free
+  emit(0xd2800000); blSlot(3); emit(0xb100241f); bCondFail(0x1); // close(0) == -9
+  emit(0xd2800060); emit(0xf2a00020); blSlot(3); emit(0xb100241f); bCondFail(0x1); // close(0x10003) == -9
+  emit(0xd2800020); emit(0xaa1303e1); emit(0xaa1403e2); blSlot(2);
+  emit(0xd2800020); emit(0x91008261); emit(0xd28000c2); blSlot(2);
+  emit(0xd2800000); blSlot(0);
+  const failIdx = insns.length;
+  emit(0xd2800020); blSlot(0);
+  for (const f of failFixups) {
+    const imm19 = (failIdx - f.idx) & 0x7ffff;
+    insns[f.idx] = (0x54000000 | (imm19 << 5) | f.cond) >>> 0;
+  }
+  const out: number[] = [];
+  for (const w of insns) out.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+  return out;
+}
 
 test(
   "win32-aarch64 native non-admin execution, ACG+ASLR, CRT quoting, timeout, faults, and RtlVirtualUnwind",
@@ -831,6 +1028,17 @@ test(
     assert.equal(framedRun.outcome, "exited");
     assert.equal(framedRun.exit, 0);
     assert.equal(framedRun.stdout, "A");
+
+    // 3b. Phase 10 full Core 0..11 native conformance on win32-aarch64
+    const core0To11Run = runWin32Arm64PortableNative({
+      coreBytes: buildArm64Core0To11Program(),
+      allowedHostSlots: CORE_0_TO_11_SLOTS,
+      helperPath: helper,
+    });
+    assert.equal(core0To11Run.ok, true, core0To11Run.error);
+    assert.equal(core0To11Run.outcome, "exited");
+    assert.equal(core0To11Run.exit, 0);
+    assert.equal(core0To11Run.stdout, "win32 aarch64:user\n");
 
     // 4. Job Object wall-clock timeout enforcement
     const timeoutRun = runWin32Arm64PortableNative({

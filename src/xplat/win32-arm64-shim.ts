@@ -78,19 +78,32 @@ export const WIN32_ARM64_LAYOUT = {
 
 /** Fixed `KERNEL32.dll` IAT imports at `0x1C000 + index * 8`. */
 export const WIN32_ARM64_KERNEL32_IMPORTS: readonly string[] = [
-  "ExitProcess",                 // 0:  0x1C000
-  "TerminateProcess",            // 1:  0x1C008
-  "GetStdHandle",                // 2:  0x1C010
-  "ReadFile",                    // 3:  0x1C018
-  "WriteFile",                   // 4:  0x1C020
-  "GetLastError",                // 5:  0x1C028
-  "VirtualProtect",              // 6:  0x1C030
-  "SetErrorMode",                // 7:  0x1C038
-  "AddVectoredExceptionHandler", // 8:  0x1C040
-  "GetCommandLineW",             // 9:  0x1C048
-  "WideCharToMultiByte",         // 10: 0x1C050
-  "IsDebuggerPresent",           // 11: 0x1C058
+  "ExitProcess",                    // 0:  0x1C000
+  "TerminateProcess",               // 1:  0x1C008
+  "GetStdHandle",                   // 2:  0x1C010
+  "ReadFile",                       // 3:  0x1C018
+  "WriteFile",                      // 4:  0x1C020
+  "GetLastError",                   // 5:  0x1C028
+  "VirtualProtect",                 // 6:  0x1C030
+  "SetErrorMode",                   // 7:  0x1C038
+  "AddVectoredExceptionHandler",    // 8:  0x1C040
+  "GetCommandLineW",                // 9:  0x1C048
+  "WideCharToMultiByte",            // 10: 0x1C050
+  "IsDebuggerPresent",              // 11: 0x1C058
+  "CloseHandle",                    // 12: 0x1C060
+  "VirtualAlloc",                   // 13: 0x1C068
+  "VirtualFree",                    // 14: 0x1C070
+  "QueryPerformanceCounter",        // 15: 0x1C078
+  "QueryPerformanceFrequency",      // 16: 0x1C080
+  "GetSystemTimePreciseAsFileTime", // 17: 0x1C088
+  "Sleep",                          // 18: 0x1C090
 ];
+
+/** Fixed `bcrypt.dll` IAT import at `0x1C0A0` (after KERNEL32 NULL terminator at `0x1C098`). */
+export const WIN32_ARM64_BCRYPT_IMPORTS: readonly string[] = [
+  "BCryptGenRandom", // 0: 0x1C0A0
+];
+export const WIN32_ARM64_BCRYPT_IAT_RVA = 0x1c0a0;
 
 export type Win32Arm64ShimUnwindKind =
   | "frame-fp-x19x20-32"
@@ -269,91 +282,124 @@ c0 03 5f d6                    ; 1284: ret
 `,
   },
 
-  // === 4. check_out_buf at 0x12A0 (84 B) ===
-  // Leaf bounds validator (S1): checks [x1, x1 + x2) lies inside .scratch OR live stack.
-  // Preserves x1, x2, x7; returns x0 = 0 (ok) or -14 (-HOST_EFAULT).
+  // === 4. check_out_buf at 0x1740 (136 B, leaf) ===
+  // Leaf bounds validator (S1): checks [x1, x1 + x2) lies inside .scratch, caller live stack
+  // [sp + 0x20, stackHigh] (excluding the calling thunk's 32 B frame), OR an active allocTable
+  // entry at 0x25100 (128 * 16 B). Preserves x1, x2, x7; returns x0 = 0 (ok) or -14 (-HOST_EFAULT).
   {
     name: "check_out_buf",
-    rva: 0x12a0,
+    rva: 0x1740,
     slotIndex: -1,
     unwind: "leaf",
     hex: `
-62 02 00 b4                    ; 12a0: cbz x2, +0x4c                  -> 0x12ec (.ok)
-23 00 02 ab                    ; 12a4: adds x3, x1, x2                ; end = buf + len
-e2 01 00 54                    ; 12a8: b.cs +0x3c                     -> 0x12e4 (.efault)
-06 01 00 f0                    ; 12ac: adrp x6, +0x23000              -> 0x24000 (.shim)
-c4 10 40 f9                    ; 12b0: ldr x4, [x6, #0x20]            ; imageBase
+02 04 00 b4                    ; 1740: cbz x2, +0x80                  -> 0x17c0 (.ok)
+23 00 02 ab                    ; 1744: adds x3, x1, x2                ; end = buf + len
+82 03 00 54                    ; 1748: b.cs +0x70                     -> 0x17b8 (.efault)
+06 01 00 f0                    ; 174c: adrp x6, +0x23000              -> 0x24000 (.shim)
+c4 10 40 f9                    ; 1750: ldr x4, [x6, #0x20]            ; imageBase
 ; Check .scratch [imageBase + 0x2C000, imageBase + 0x3C000]
-85 b0 40 91                    ; 12b4: add x5, x4, #0x2c, lsl #12
-84 f0 40 91                    ; 12b8: add x4, x4, #0x3c, lsl #12
-3f 00 05 eb                    ; 12bc: cmp x1, x5
-63 00 00 54                    ; 12c0: b.lo +0x0c                     -> 0x12cc (.chk_stk)
-7f 00 04 eb                    ; 12c4: cmp x3, x4
-29 01 00 54                    ; 12c8: b.ls +0x24                     -> 0x12ec (.ok)
-; .chk_stk (12cc): Check caller live stack [sp + 0x20, stackHigh] (excludes thunk frame [sp, sp + 0x20))
-e5 83 00 91                    ; 12cc: add x5, sp, #0x20              ; callerSp (excludes slot_1_read frame)
-c4 18 40 f9                    ; 12d0: ldr x4, [x6, #0x30]            ; stackHigh
-3f 00 05 eb                    ; 12d4: cmp x1, x5
-63 00 00 54                    ; 12d8: b.lo +0x0c                     -> 0x12e4 (.efault)
-7f 00 04 eb                    ; 12dc: cmp x3, x4
-69 00 00 54                    ; 12e0: b.ls +0x0c                     -> 0x12ec (.ok)
-; .efault (12e4):
-a0 01 80 92                    ; 12e4: mov x0, #-14                   ; -HOST_EFAULT
-c0 03 5f d6                    ; 12e8: ret
-; .ok (12ec):
-00 00 80 d2                    ; 12ec: mov x0, #0
-c0 03 5f d6                    ; 12f0: ret
+85 b0 40 91                    ; 1754: add x5, x4, #0x2c, lsl #12
+84 f0 40 91                    ; 1758: add x4, x4, #0x3c, lsl #12
+3f 00 05 eb                    ; 175c: cmp x1, x5
+63 00 00 54                    ; 1760: b.lo +0x0c                     -> 0x176c (.chk_stk)
+7f 00 04 eb                    ; 1764: cmp x3, x4
+c9 02 00 54                    ; 1768: b.ls +0x58                     -> 0x17c0 (.ok)
+; .chk_stk (176c): Check caller live stack [sp + 0x20, stackHigh]
+e5 83 00 91                    ; 176c: add x5, sp, #0x20              ; callerSp (excludes thunk frame)
+c4 18 40 f9                    ; 1770: ldr x4, [x6, #0x30]            ; stackHigh
+3f 00 05 eb                    ; 1774: cmp x1, x5
+63 00 00 54                    ; 1778: b.lo +0x0c                     -> 0x1784 (.chk_alloc)
+7f 00 04 eb                    ; 177c: cmp x3, x4
+09 02 00 54                    ; 1780: b.ls +0x40                     -> 0x17c0 (.ok)
+; .chk_alloc (1784): Scan allocTable at 0x25100 (128 * 16 B = 2048 B)
+26 01 00 90                    ; 1784: adrp x6, +0x24000              -> 0x25000
+c6 00 04 91                    ; 1788: add x6, x6, #0x100             -> 0x25100 (allocTable)
+09 00 81 d2                    ; 178c: mov x9, #2048
+c9 00 09 8b                    ; 1790: add x9, x6, x9                 ; table end
+; .aloop (1794):
+c5 10 c1 a8                    ; 1794: ldp x5, x4, [x6], #16          ; x5=ptr, x4=len
+c5 00 00 b4                    ; 1798: cbz x5, +0x18                  -> 0x17b0 (.anext)
+3f 00 05 eb                    ; 179c: cmp x1, x5
+83 00 00 54                    ; 17a0: b.lo +0x10                     -> 0x17b0 (.anext)
+a4 00 04 8b                    ; 17a4: add x4, x5, x4                 ; ptr + len
+7f 00 04 eb                    ; 17a8: cmp x3, x4
+a9 00 00 54                    ; 17ac: b.ls +0x14                     -> 0x17c0 (.ok)
+; .anext (17b0):
+df 00 09 eb                    ; 17b0: cmp x6, x9
+03 ff ff 54                    ; 17b4: b.lo -0x20                     -> 0x1794 (.aloop)
+; .efault (17b8):
+a0 01 80 92                    ; 17b8: mov x0, #-14                   ; -HOST_EFAULT
+c0 03 5f d6                    ; 17bc: ret
+; .ok (17c0):
+00 00 80 d2                    ; 17c0: mov x0, #0
+c0 03 5f d6                    ; 17c4: ret
 `,
   },
 
-  // === 5. check_in_buf at 0x1300 (132 B) ===
+  // === 5. check_in_buf at 0x17D0 (184 B, leaf) ===
   // Leaf input validator for host_write: checks [x1, x1 + x2) lies inside .scratch, .rodata,
-  // .ctx, or live stack. Preserves x1, x2, x7; returns x0 = 0 (ok) or -14 (-HOST_EFAULT).
+  // .ctx, live stack, OR an active allocTable entry. Preserves x1, x2, x7; returns x0 = 0 or -14.
   {
     name: "check_in_buf",
-    rva: 0x1300,
+    rva: 0x17d0,
     slotIndex: -1,
     unwind: "leaf",
     hex: `
-e2 03 00 b4                    ; 1300: cbz x2, +0x7c                  -> 0x137c (.ok)
-23 00 02 ab                    ; 1304: adds x3, x1, x2                ; end = buf + len
-62 03 00 54                    ; 1308: b.cs +0x6c                     -> 0x1374 (.efault)
-06 01 00 f0                    ; 130c: adrp x6, +0x23000              -> 0x24000 (.shim)
-c8 10 40 f9                    ; 1310: ldr x8, [x6, #0x20]            ; imageBase
+82 05 00 b4                    ; 17d0: cbz x2, +0xb0                  -> 0x1880 (.ok)
+23 00 02 ab                    ; 17d4: adds x3, x1, x2                ; end = buf + len
+02 05 00 54                    ; 17d8: b.cs +0xa0                     -> 0x1878 (.efault)
+06 01 00 f0                    ; 17dc: adrp x6, +0x23000              -> 0x24000 (.shim)
+c8 10 40 f9                    ; 17e0: ldr x8, [x6, #0x20]            ; imageBase
 ; Check .scratch [0x2C000, 0x3C000]
-05 b1 40 91                    ; 1314: add x5, x8, #0x2c, lsl #12
-04 f1 40 91                    ; 1318: add x4, x8, #0x3c, lsl #12
-3f 00 05 eb                    ; 131c: cmp x1, x5
-63 00 00 54                    ; 1320: b.lo +0x0c                     -> 0x132c (.chk_ro)
-7f 00 04 eb                    ; 1324: cmp x3, x4
-a9 02 00 54                    ; 1328: b.ls +0x54                     -> 0x137c (.ok)
-; .chk_ro (132c): Check .rodata [0x18000, 0x1C000]
-05 61 40 91                    ; 132c: add x5, x8, #0x18, lsl #12
-04 71 40 91                    ; 1330: add x4, x8, #0x1c, lsl #12
-3f 00 05 eb                    ; 1334: cmp x1, x5
-63 00 00 54                    ; 1338: b.lo +0x0c                     -> 0x1344 (.chk_ctx)
-7f 00 04 eb                    ; 133c: cmp x3, x4
-e9 01 00 54                    ; 1340: b.ls +0x3c                     -> 0x137c (.ok)
-; .chk_ctx (1344): Check .ctx [0x20000, 0x24000]
-05 81 40 91                    ; 1344: add x5, x8, #0x20, lsl #12
-04 91 40 91                    ; 1348: add x4, x8, #0x24, lsl #12
-3f 00 05 eb                    ; 134c: cmp x1, x5
-63 00 00 54                    ; 1350: b.lo +0x0c                     -> 0x135c (.chk_stk)
-7f 00 04 eb                    ; 1354: cmp x3, x4
-29 01 00 54                    ; 1358: b.ls +0x24                     -> 0x137c (.ok)
-; .chk_stk (135c): Check live stack [stackLow, stackHigh]
-c5 14 40 f9                    ; 135c: ldr x5, [x6, #0x28]            ; stackLow
-c4 18 40 f9                    ; 1360: ldr x4, [x6, #0x30]            ; stackHigh
-3f 00 05 eb                    ; 1364: cmp x1, x5
-63 00 00 54                    ; 1368: b.lo +0x0c                     -> 0x1374 (.efault)
-7f 00 04 eb                    ; 136c: cmp x3, x4
-69 00 00 54                    ; 1370: b.ls +0x0c                     -> 0x137c (.ok)
-; .efault (1374):
-a0 01 80 92                    ; 1374: mov x0, #-14                   ; -HOST_EFAULT
-c0 03 5f d6                    ; 1378: ret
-; .ok (137c):
-00 00 80 d2                    ; 137c: mov x0, #0
-c0 03 5f d6                    ; 1380: ret
+05 b1 40 91                    ; 17e4: add x5, x8, #0x2c, lsl #12
+04 f1 40 91                    ; 17e8: add x4, x8, #0x3c, lsl #12
+3f 00 05 eb                    ; 17ec: cmp x1, x5
+63 00 00 54                    ; 17f0: b.lo +0x0c                     -> 0x17fc (.chk_ro)
+7f 00 04 eb                    ; 17f4: cmp x3, x4
+49 04 00 54                    ; 17f8: b.ls +0x88                     -> 0x1880 (.ok)
+; .chk_ro (17fc): Check .rodata [0x18000, 0x1C000]
+05 61 40 91                    ; 17fc: add x5, x8, #0x18, lsl #12
+04 71 40 91                    ; 1800: add x4, x8, #0x1c, lsl #12
+3f 00 05 eb                    ; 1804: cmp x1, x5
+63 00 00 54                    ; 1808: b.lo +0x0c                     -> 0x1814 (.chk_ctx)
+7f 00 04 eb                    ; 180c: cmp x3, x4
+89 03 00 54                    ; 1810: b.ls +0x70                     -> 0x1880 (.ok)
+; .chk_ctx (1814): Check .ctx [0x20000, 0x24000]
+05 81 40 91                    ; 1814: add x5, x8, #0x20, lsl #12
+04 91 40 91                    ; 1818: add x4, x8, #0x24, lsl #12
+3f 00 05 eb                    ; 181c: cmp x1, x5
+63 00 00 54                    ; 1820: b.lo +0x0c                     -> 0x182c (.chk_stk)
+7f 00 04 eb                    ; 1824: cmp x3, x4
+c9 02 00 54                    ; 1828: b.ls +0x58                     -> 0x1880 (.ok)
+; .chk_stk (182c): Check live stack [stackLow, stackHigh]
+c5 14 40 f9                    ; 182c: ldr x5, [x6, #0x28]
+c4 18 40 f9                    ; 1830: ldr x4, [x6, #0x30]
+3f 00 05 eb                    ; 1834: cmp x1, x5
+63 00 00 54                    ; 1838: b.lo +0x0c                     -> 0x1844 (.chk_alloc)
+7f 00 04 eb                    ; 183c: cmp x3, x4
+09 02 00 54                    ; 1840: b.ls +0x40                     -> 0x1880 (.ok)
+; .chk_alloc (1844): Scan allocTable at 0x25100 (128 * 16 B)
+26 01 00 90                    ; 1844: adrp x6, +0x24000              -> 0x25000
+c6 00 04 91                    ; 1848: add x6, x6, #0x100             -> 0x25100
+09 00 81 d2                    ; 184c: mov x9, #2048
+c9 00 09 8b                    ; 1850: add x9, x6, x9
+; .aloop (1854):
+c5 10 c1 a8                    ; 1854: ldp x5, x4, [x6], #16
+c5 00 00 b4                    ; 1858: cbz x5, +0x18                  -> 0x1870 (.anext)
+3f 00 05 eb                    ; 185c: cmp x1, x5
+83 00 00 54                    ; 1860: b.lo +0x10                     -> 0x1870 (.anext)
+a4 00 04 8b                    ; 1864: add x4, x5, x4
+7f 00 04 eb                    ; 1868: cmp x3, x4
+a9 00 00 54                    ; 186c: b.ls +0x14                     -> 0x1880 (.ok)
+; .anext (1870):
+df 00 09 eb                    ; 1870: cmp x6, x9
+03 ff ff 54                    ; 1874: b.lo -0x20                     -> 0x1854 (.aloop)
+; .efault (1878):
+a0 01 80 92                    ; 1878: mov x0, #-14
+c0 03 5f d6                    ; 187c: ret
+; .ok (1880):
+00 00 80 d2                    ; 1880: mov x0, #0
+c0 03 5f d6                    ; 1884: ret
 `,
   },
 
@@ -422,7 +468,7 @@ c0 03 5f d6                    ; 141c: ret
 fd 7b be a9                    ; 1480: stp x29, x30, [sp, #-0x20]!
 fd 03 00 91                    ; 1484: mov x29, sp
 e0 02 00 b5                    ; 1488: cbnz x0, +0x5c                 -> 0x14e4 (.ebadf)
-85 ff ff 97                    ; 148c: bl -0x1ec                      -> 0x12a0 (check_out_buf)
+ad 00 00 94                    ; 148c: bl +0x2b4                      -> 0x1740 (check_out_buf)
 c0 02 00 b5                    ; 1490: cbnz x0, +0x58                 -> 0x14e8 (.done)
 e3 7b 00 32                    ; 1494: mov w3, #0x7fffffff            ; clamp len to INT32_MAX
 5f 00 03 eb                    ; 1498: cmp x2, x3
@@ -468,7 +514,7 @@ fd 03 00 91                    ; 1504: mov x29, sp
 7f 04 00 f1                    ; 150c: cmp x3, #1
 08 03 00 54                    ; 1510: b.hi +0x60                     -> 0x1570 (.ebadf)
 e7 03 00 aa                    ; 1514: mov x7, x0                     ; save handle in x7 (preserved by check_in_buf)
-7a ff ff 97                    ; 1518: bl -0x218                      -> 0x1300 (check_in_buf)
+ae 00 00 94                    ; 1518: bl +0x2b8                      -> 0x17d0 (check_in_buf)
 c0 02 00 b5                    ; 151c: cbnz x0, +0x58                 -> 0x1574 (.done)
 e3 7b 00 32                    ; 1520: mov w3, #0x7fffffff            ; clamp len to INT32_MAX
 5f 00 03 eb                    ; 1524: cmp x2, x3
@@ -603,6 +649,440 @@ c0 ff ff 17                    ; 1720: b -0x100                       -> 0x1620 
 ; .finish (1724):
 5f 78 20 f8                    ; 1724: str xzr, [x2, x0, lsl #3]      ; argv[argc] = NULL
 c0 03 5f d6                    ; 1728: ret
+`,
+  },
+
+  // === 11. alloc_slot_find at 0x1890 (96 B, leaf) ===
+  // Input: x0 = requested len. Checks 0 < x0 <= 64 MiB, page-aligns x0 -> x1, verifies
+  // allocTotalBytes (0x24048) + x1 <= 64 MiB, scans allocTable (0x25100, 128 * 16 B)
+  // for a free slot. Output: x0 = byte offset (0..2032) or -22/-12, x1 = aligned len.
+  {
+    name: "alloc_slot_find",
+    rva: 0x1890,
+    slotIndex: -1,
+    unwind: "leaf",
+    hex: `
+80 02 00 b4                    ; 1890: cbz x0, +0x50                  -> 0x18e0 (.einval)
+04 80 a0 d2                    ; 1894: movz x4, #0x400, lsl #16       ; 0x4000000 (64 MiB)
+1f 00 04 eb                    ; 1898: cmp x0, x4
+68 02 00 54                    ; 189c: b.hi +0x4c                     -> 0x18e8 (.enomem)
+01 fc 3f 91                    ; 18a0: add x1, x0, #0xfff
+21 cc 74 92                    ; 18a4: and x1, x1, #~0xfff            ; page-aligned
+02 01 00 f0                    ; 18a8: adrp x2, +0x23000              -> 0x24000 (.shim)
+43 24 40 f9                    ; 18ac: ldr x3, [x2, #0x48]            ; allocTotalBytes
+63 00 01 8b                    ; 18b0: add x3, x3, x1
+7f 00 04 eb                    ; 18b4: cmp x3, x4
+88 01 00 54                    ; 18b8: b.hi +0x30                     -> 0x18e8 (.enomem)
+22 01 00 90                    ; 18bc: adrp x2, +0x24000              -> 0x25000
+42 00 04 91                    ; 18c0: add x2, x2, #0x100             -> 0x25100 (allocTable)
+00 00 80 d2                    ; 18c4: mov x0, #0                     ; offset = 0
+; .scan (18c8):
+45 68 60 f8                    ; 18c8: ldr x5, [x2, x0]               ; entry.ptr
+05 01 00 b4                    ; 18cc: cbz x5, +0x20                  -> 0x18ec (.ret)
+00 40 00 91                    ; 18d0: add x0, x0, #16
+1f 00 20 f1                    ; 18d4: cmp x0, #2048
+83 ff ff 54                    ; 18d8: b.lo -0x10                     -> 0x18c8 (.scan)
+03 00 00 14                    ; 18dc: b +0x0c                        -> 0x18e8 (.enomem)
+; .einval (18e0):
+a0 02 80 92                    ; 18e0: mov x0, #-22                   ; -EINVAL
+c0 03 5f d6                    ; 18e4: ret
+; .enomem (18e8):
+60 01 80 92                    ; 18e8: mov x0, #-12                   ; -ENOMEM
+; .ret (18ec):
+c0 03 5f d6                    ; 18ec: ret
+`,
+  },
+
+  // === 12. handle_detach at 0x18F0 (96 B, leaf) ===
+  // Input: x0 = tagged handle. Validates idx in 3..1023, active==1, gen match; clears active,
+  // bumps gen (skipping 0 -> 1), returns x0 = raw HANDLE (or 0 on -EBADF).
+  {
+    name: "handle_detach",
+    rva: 0x18f0,
+    slotIndex: -1,
+    unwind: "leaf",
+    hex: `
+01 3c 00 12                    ; 18f0: and w1, w0, #0xffff            ; idx
+3f 0c 00 71                    ; 18f4: cmp w1, #3
+83 02 00 54                    ; 18f8: b.lo +0x50                     -> 0x1948 (.bad)
+3f 00 10 71                    ; 18fc: cmp w1, #1024
+42 02 00 54                    ; 1900: b.hs +0x48                     -> 0x1948 (.bad)
+21 24 40 92                    ; 1904: and x1, x1, #0x3ff             ; bounded 0..1023
+22 01 00 b0                    ; 1908: adrp x2, +0x25000              -> 0x26000 (handleTable)
+42 10 01 8b                    ; 190c: add x2, x2, x1, lsl #4         ; &handleTable[idx]
+43 28 40 39                    ; 1910: ldrb w3, [x2, #10]             ; active
+a3 01 00 34                    ; 1914: cbz w3, +0x34                  -> 0x1948 (.bad)
+04 7c 10 53                    ; 1918: lsr w4, w0, #16                ; gen
+45 10 40 79                    ; 191c: ldrh w5, [x2, #8]
+bf 00 04 6b                    ; 1920: cmp w5, w4
+21 01 00 54                    ; 1924: b.ne +0x24                     -> 0x1948 (.bad)
+40 00 40 f9                    ; 1928: ldr x0, [x2, #0]               ; HANDLE
+5f 28 00 39                    ; 192c: strb wzr, [x2, #10]            ; active = 0
+84 04 00 11                    ; 1930: add w4, w4, #1
+84 3c 00 12                    ; 1934: and w4, w4, #0xffff
+44 00 00 35                    ; 1938: cbnz w4, +0x08                 -> 0x1940
+24 00 80 52                    ; 193c: mov w4, #1                     ; skip gen 0
+44 10 00 79                    ; 1940: strh w4, [x2, #8]
+c0 03 5f d6                    ; 1944: ret
+; .bad (1948):
+00 00 80 d2                    ; 1948: mov x0, #0
+c0 03 5f d6                    ; 194c: ret
+`,
+  },
+
+  // === 13. slot_3_close at 0x1950 (80 B <= 128 B) ===
+  // host_close(x0=handle) -> 0 or -HOST_ERRNO
+  {
+    name: "slot_3_close",
+    rva: 0x1950,
+    slotIndex: 3,
+    unwind: "frame-fp-32-ehandler",
+    hex: `
+fd 7b be a9                    ; 1950: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 1954: mov x29, sp
+e6 ff ff 97                    ; 1958: bl -0x68                       -> 0x18f0 (handle_detach)
+a0 01 00 b4                    ; 195c: cbz x0, +0x34                  -> 0x1990 (.ebadf)
+d0 00 00 f0                    ; 1960: adrp x16, +0x1b000             -> 0x1C000
+10 32 40 f9                    ; 1964: ldr x16, [x16, #0x60]          ; CloseHandle
+00 02 3f d6                    ; 1968: blr x16
+60 00 00 34                    ; 196c: cbz w0, +0x0c                  -> 0x1978 (.err)
+00 00 80 d2                    ; 1970: mov x0, #0
+08 00 00 14                    ; 1974: b +0x20                        -> 0x1994 (.done)
+; .err (1978):
+d0 00 00 f0                    ; 1978: adrp x16, +0x1b000             -> 0x1C000
+10 16 40 f9                    ; 197c: ldr x16, [x16, #0x28]          ; GetLastError
+00 02 3f d6                    ; 1980: blr x16
+01 00 80 52                    ; 1984: mov w1, #0
+86 fe ff 97                    ; 1988: bl -0x5e8                      -> 0x13a0 (map_win32_err)
+02 00 00 14                    ; 198c: b +0x08                        -> 0x1994 (.done)
+; .ebadf (1990):
+00 01 80 92                    ; 1990: mov x0, #-9                    ; -EBADF
+; .done (1994):
+bf 03 00 91                    ; 1994: mov sp, x29
+fd 7b c2 a8                    ; 1998: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 199c: ret
+`,
+  },
+
+  // === 14. slot_4_mem_alloc at 0x19B0 (112 B <= 128 B) ===
+  // host_mem_alloc(x0=len) -> ptr or -HOST_ERRNO (4 KiB page-aligned RW, 64 MiB cap)
+  {
+    name: "slot_4_mem_alloc",
+    rva: 0x19b0,
+    slotIndex: 4,
+    unwind: "frame-fp-32-ehandler",
+    hex: `
+fd 7b be a9                    ; 19b0: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 19b4: mov x29, sp
+b6 ff ff 97                    ; 19b8: bl -0x128                      -> 0x1890 (alloc_slot_find)
+c0 02 00 b7                    ; 19bc: tbnz x0, #63, +0x58            -> 0x1a14 (.done)
+e0 07 01 a9                    ; 19c0: stp x0, x1, [sp, #0x10]        ; save slotOff, alignedLen
+00 00 80 d2                    ; 19c4: mov x0, #0                     ; lpAddress = NULL
+02 00 86 52                    ; 19c8: mov w2, #0x3000                ; MEM_COMMIT|MEM_RESERVE
+83 00 80 52                    ; 19cc: mov w3, #4                     ; PAGE_READWRITE
+d0 00 00 f0                    ; 19d0: adrp x16, +0x1b000             -> 0x1C000
+10 36 40 f9                    ; 19d4: ldr x16, [x16, #0x68]          ; VirtualAlloc
+00 02 3f d6                    ; 19d8: blr x16
+a0 01 00 b4                    ; 19dc: cbz x0, +0x34                  -> 0x1a10 (.enomem)
+e3 07 41 a9                    ; 19e0: ldp x3, x1, [sp, #0x10]        ; slotOff, alignedLen
+63 18 7c 92                    ; 19e4: and x3, x3, #0x7f0             ; bounded 0..2032
+22 01 00 90                    ; 19e8: adrp x2, +0x24000              -> 0x25000
+42 00 04 91                    ; 19ec: add x2, x2, #0x100             -> 0x25100 (allocTable)
+42 00 03 8b                    ; 19f0: add x2, x2, x3                 ; &allocTable[slot]
+40 04 00 a9                    ; 19f4: stp x0, x1, [x2, #0]           ; entry.ptr, entry.len
+02 01 00 f0                    ; 19f8: adrp x2, +0x23000              -> 0x24000 (.shim)
+44 24 40 f9                    ; 19fc: ldr x4, [x2, #0x48]            ; allocTotalBytes
+84 00 01 8b                    ; 1a00: add x4, x4, x1
+44 24 00 f9                    ; 1a04: str x4, [x2, #0x48]
+03 00 00 14                    ; 1a08: b +0x0c                        -> 0x1a14 (.done)
+1f 20 03 d5                    ; 1a0c: nop
+; .enomem (1a10):
+60 01 80 92                    ; 1a10: mov x0, #-12                   ; -ENOMEM
+; .done (1a14):
+bf 03 00 91                    ; 1a14: mov sp, x29
+fd 7b c2 a8                    ; 1a18: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 1a1c: ret
+`,
+  },
+
+  // === 15. alloc_slot_remove at 0x1A40 (104 B, leaf) ===
+  // Input: x0 = ptr, x1 = len. Aligns len, removes matching entry from allocTable (0x25100),
+  // updates allocTotalBytes (0x24048). Returns x0 = ptr on match, or 0 on mismatch.
+  {
+    name: "alloc_slot_remove",
+    rva: 0x1a40,
+    slotIndex: -1,
+    unwind: "leaf",
+    hex: `
+00 02 00 b4                    ; 1a40: cbz x0, +0x40                  -> 0x1a80 (.fail)
+e1 01 00 b4                    ; 1a44: cbz x1, +0x3c                  -> 0x1a80 (.fail)
+21 fc 3f 91                    ; 1a48: add x1, x1, #0xfff
+21 cc 74 92                    ; 1a4c: and x1, x1, #~0xfff            ; aligned len
+22 01 00 90                    ; 1a50: adrp x2, +0x24000              -> 0x25000
+42 00 04 91                    ; 1a54: add x2, x2, #0x100             -> 0x25100 (allocTable)
+03 00 80 d2                    ; 1a58: mov x3, #0
+; .scan (1a5c):
+44 00 03 8b                    ; 1a5c: add x4, x2, x3
+85 18 40 a9                    ; 1a60: ldp x5, x6, [x4, #0]
+bf 00 00 eb                    ; 1a64: cmp x5, x0
+61 00 00 54                    ; 1a68: b.ne +0x0c                     -> 0x1a74 (.next)
+df 00 01 eb                    ; 1a6c: cmp x6, x1
+c0 00 00 54                    ; 1a70: b.eq +0x18                     -> 0x1a88 (.found)
+; .next (1a74):
+63 40 00 91                    ; 1a74: add x3, x3, #16
+7f 00 20 f1                    ; 1a78: cmp x3, #2048
+03 ff ff 54                    ; 1a7c: b.lo -0x20                     -> 0x1a5c (.scan)
+; .fail (1a80):
+00 00 80 d2                    ; 1a80: mov x0, #0
+c0 03 5f d6                    ; 1a84: ret
+; .found (1a88):
+63 18 7c 92                    ; 1a88: and x3, x3, #0x7f0             ; bounded 0..2032
+44 00 03 8b                    ; 1a8c: add x4, x2, x3
+9f 7c 00 a9                    ; 1a90: stp xzr, xzr, [x4, #0]
+02 01 00 f0                    ; 1a94: adrp x2, +0x23000              -> 0x24000 (.shim)
+45 24 40 f9                    ; 1a98: ldr x5, [x2, #0x48]
+a5 00 01 cb                    ; 1a9c: sub x5, x5, x1
+45 24 00 f9                    ; 1aa0: str x5, [x2, #0x48]
+c0 03 5f d6                    ; 1aa4: ret
+`,
+  },
+
+  // === 16. slot_5_mem_free at 0x1AB0 (64 B <= 128 B) ===
+  // host_mem_free(x0=ptr, x1=len) -> 0 or -EINVAL (-22)
+  {
+    name: "slot_5_mem_free",
+    rva: 0x1ab0,
+    slotIndex: 5,
+    unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9                    ; 1ab0: stp x29, x30, [sp, #-0x10]!
+fd 03 00 91                    ; 1ab4: mov x29, sp
+e2 ff ff 97                    ; 1ab8: bl -0x78                       -> 0x1a40 (alloc_slot_remove)
+20 01 00 b4                    ; 1abc: cbz x0, +0x24                  -> 0x1ae0 (.einval)
+01 00 80 d2                    ; 1ac0: mov x1, #0                     ; dwSize = 0
+02 00 90 52                    ; 1ac4: mov w2, #0x8000                ; MEM_RELEASE
+d0 00 00 f0                    ; 1ac8: adrp x16, +0x1b000             -> 0x1C000
+10 3a 40 f9                    ; 1acc: ldr x16, [x16, #0x70]          ; VirtualFree
+00 02 3f d6                    ; 1ad0: blr x16
+60 00 00 34                    ; 1ad4: cbz w0, +0x0c                  -> 0x1ae0 (.einval)
+00 00 80 d2                    ; 1ad8: mov x0, #0
+02 00 00 14                    ; 1adc: b +0x08                        -> 0x1ae4 (.done)
+; .einval (1ae0):
+a0 02 80 92                    ; 1ae0: mov x0, #-22                   ; -EINVAL
+; .done (1ae4):
+bf 03 00 91                    ; 1ae4: mov sp, x29
+fd 7b c1 a8                    ; 1ae8: ldp x29, x30, [sp], #0x10
+c0 03 5f d6                    ; 1aec: ret
+`,
+  },
+
+  // === 15. slot_6_clock_mono_ns at 0x1B00 (104 B <= 128 B) ===
+  // host_clock_mono_ns() -> u64 monotonic nanoseconds (overflow-free QPC)
+  {
+    name: "slot_6_clock_mono_ns",
+    rva: 0x1b00,
+    slotIndex: 6,
+    unwind: "frame-fp-32-ehandler",
+    hex: `
+fd 7b be a9                    ; 1b00: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 1b04: mov x29, sp
+e0 63 00 91                    ; 1b08: add x0, sp, #0x18              ; &freq
+d0 00 00 f0                    ; 1b0c: adrp x16, +0x1b000             -> 0x1C000
+10 42 40 f9                    ; 1b10: ldr x16, [x16, #0x80]          ; QueryPerformanceFrequency
+00 02 3f d6                    ; 1b14: blr x16
+e0 43 00 91                    ; 1b18: add x0, sp, #0x10              ; &counter
+d0 00 00 f0                    ; 1b1c: adrp x16, +0x1b000             -> 0x1C000
+10 3e 40 f9                    ; 1b20: ldr x16, [x16, #0x78]          ; QueryPerformanceCounter
+00 02 3f d6                    ; 1b24: blr x16
+e0 0b 40 f9                    ; 1b28: ldr x0, [sp, #0x10]            ; counter
+e1 0f 40 f9                    ; 1b2c: ldr x1, [sp, #0x18]            ; freq
+41 01 00 b4                    ; 1b30: cbz x1, +0x28                  -> 0x1b58 (.zero)
+02 08 c1 9a                    ; 1b34: udiv x2, x0, x1                ; sec
+43 80 01 9b                    ; 1b38: msub x3, x2, x1, x0            ; rem
+04 40 99 d2                    ; 1b3c: movz x4, #0xca00
+44 73 a7 f2                    ; 1b40: movk x4, #0x3b9a, lsl #16      ; 1,000,000,000
+40 7c 04 9b                    ; 1b44: mul x0, x2, x4                 ; sec * 1e9
+63 7c 04 9b                    ; 1b48: mul x3, x3, x4                 ; rem * 1e9
+63 08 c1 9a                    ; 1b4c: udiv x3, x3, x1                ; (rem * 1e9) / freq
+00 00 03 8b                    ; 1b50: add x0, x0, x3
+02 00 00 14                    ; 1b54: b +0x08                        -> 0x1b5c (.done)
+; .zero (1b58):
+00 00 80 d2                    ; 1b58: mov x0, #0
+; .done (1b5c):
+bf 03 00 91                    ; 1b5c: mov sp, x29
+fd 7b c2 a8                    ; 1b60: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 1b64: ret
+`,
+  },
+
+  // === 16. slot_7_clock_wall_ns at 0x1B80 (80 B <= 128 B) ===
+  // host_clock_wall_ns() -> u64 Unix epoch nanoseconds
+  {
+    name: "slot_7_clock_wall_ns",
+    rva: 0x1b80,
+    slotIndex: 7,
+    unwind: "frame-fp-32-ehandler",
+    hex: `
+fd 7b be a9                    ; 1b80: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 1b84: mov x29, sp
+e0 43 00 91                    ; 1b88: add x0, sp, #0x10              ; &FILETIME
+d0 00 00 f0                    ; 1b8c: adrp x16, +0x1b000             -> 0x1C000
+10 46 40 f9                    ; 1b90: ldr x16, [x16, #0x88]          ; GetSystemTimePreciseAsFileTime
+00 02 3f d6                    ; 1b94: blr x16
+e0 0b 40 f9                    ; 1b98: ldr x0, [sp, #0x10]
+01 00 90 d2                    ; 1b9c: movz x1, #0x8000
+c1 a7 ba f2                    ; 1ba0: movk x1, #0xd53e, lsl #16
+c1 3b d6 f2                    ; 1ba4: movk x1, #0xb1de, lsl #32
+a1 33 e0 f2                    ; 1ba8: movk x1, #0x019d, lsl #48      ; 0x019db1ded53e8000
+00 00 01 eb                    ; 1bac: subs x0, x0, x1
+83 00 00 54                    ; 1bb0: b.lo +0x10                     -> 0x1bc0 (.zero)
+82 0c 80 d2                    ; 1bb4: mov x2, #100
+00 7c 02 9b                    ; 1bb8: mul x0, x0, x2
+02 00 00 14                    ; 1bbc: b +0x08                        -> 0x1bc4 (.done)
+; .zero (1bc0):
+00 00 80 d2                    ; 1bc0: mov x0, #0
+; .done (1bc4):
+bf 03 00 91                    ; 1bc4: mov sp, x29
+fd 7b c2 a8                    ; 1bc8: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 1bcc: ret
+`,
+  },
+
+  // === 17. slot_8_sleep_ns at 0x1BE0 (80 B <= 128 B) ===
+  // host_sleep_ns(x0=ns) -> 0
+  {
+    name: "slot_8_sleep_ns",
+    rva: 0x1be0,
+    slotIndex: 8,
+    unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9                    ; 1be0: stp x29, x30, [sp, #-0x10]!
+fd 03 00 91                    ; 1be4: mov x29, sp
+e0 01 00 b4                    ; 1be8: cbz x0, +0x3c                  -> 0x1c24 (.done)
+01 48 88 d2                    ; 1bec: movz x1, #0x4240
+e1 01 a0 f2                    ; 1bf0: movk x1, #0x000f, lsl #16      ; 1,000,000
+02 08 c1 9a                    ; 1bf4: udiv x2, x0, x1                ; ms
+43 80 01 9b                    ; 1bf8: msub x3, x2, x1, x0            ; rem_ns
+7f 00 00 f1                    ; 1bfc: cmp x3, #0
+e3 07 9f 9a                    ; 1c00: cset x3, ne
+40 00 03 8b                    ; 1c04: add x0, x2, x3                 ; round up >= 1 ms
+e1 7b 00 32                    ; 1c08: mov w1, #0x7fffffff
+1f 00 01 eb                    ; 1c0c: cmp x0, x1
+20 80 80 9a                    ; 1c10: csel x0, x1, x0, hi
+d0 00 00 f0                    ; 1c14: adrp x16, +0x1b000             -> 0x1C000
+10 4a 40 f9                    ; 1c18: ldr x16, [x16, #0x90]          ; Sleep
+00 02 3f d6                    ; 1c1c: blr x16
+; .done (1c20):
+00 00 80 d2                    ; 1c20: mov x0, #0
+bf 03 00 91                    ; 1c24: mov sp, x29
+fd 7b c1 a8                    ; 1c28: ldp x29, x30, [sp], #0x10
+c0 03 5f d6                    ; 1c2c: ret
+`,
+  },
+
+  // === 18. slot_9_get_random at 0x1C40 (100 B <= 128 B) ===
+  // host_get_random(x0=buf, x1=len) -> bytes_filled or -HOST_ERRNO
+  {
+    name: "slot_9_get_random",
+    rva: 0x1c40,
+    slotIndex: 9,
+    unwind: "frame-fp-32-ehandler",
+    hex: `
+fd 7b be a9                    ; 1c40: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 1c44: mov x29, sp
+21 02 00 b4                    ; 1c48: cbz x1, +0x44                  -> 0x1c8c (.zero)
+e2 03 01 aa                    ; 1c4c: mov x2, x1                     ; len
+e1 03 00 aa                    ; 1c50: mov x1, x0                     ; buf
+bb fe ff 97                    ; 1c54: bl -0x514                      -> 0x1740 (check_out_buf)
+00 02 00 b5                    ; 1c58: cbnz x0, +0x40                 -> 0x1c98 (.done)
+e3 7b 00 32                    ; 1c5c: mov w3, #0x7fffffff
+5f 00 03 eb                    ; 1c60: cmp x2, x3
+62 80 82 9a                    ; 1c64: csel x2, x3, x2, hi            ; cbBuffer
+e2 0b 00 f9                    ; 1c68: str x2, [sp, #0x10]            ; save len
+00 00 80 d2                    ; 1c6c: mov x0, #0                     ; hAlgorithm = NULL
+43 00 80 52                    ; 1c70: mov w3, #2                     ; BCRYPT_USE_SYSTEM_PREFERRED_RNG
+d0 00 00 f0                    ; 1c74: adrp x16, +0x1b000             -> 0x1C000
+10 52 40 f9                    ; 1c78: ldr x16, [x16, #0xa0]          ; BCryptGenRandom
+00 02 3f d6                    ; 1c7c: blr x16
+a0 00 00 35                    ; 1c80: cbnz w0, +0x14                 -> 0x1c94 (.eio)
+e0 0b 40 f9                    ; 1c84: ldr x0, [sp, #0x10]
+04 00 00 14                    ; 1c88: b +0x10                        -> 0x1c98 (.done)
+; .zero (1c8c):
+00 00 80 d2                    ; 1c8c: mov x0, #0
+02 00 00 14                    ; 1c90: b +0x08                        -> 0x1c98 (.done)
+; .eio (1c94):
+80 00 80 92                    ; 1c94: mov x0, #-5                    ; -EIO
+; .done (1c98):
+bf 03 00 91                    ; 1c98: mov sp, x29
+fd 7b c2 a8                    ; 1c9c: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 1ca0: ret
+`,
+  },
+
+  // === 19. slot_10_sys_info at 0x1CB0 (96 B <= 128 B) ===
+  // host_sys_info(x0=out, x1=len) -> 13 ("win32 aarch64") or -ERANGE/-EFAULT
+  {
+    name: "slot_10_sys_info",
+    rva: 0x1cb0,
+    slotIndex: 10,
+    unwind: "frame-fp-32-ehandler",
+    hex: `
+fd 7b be a9                    ; 1cb0: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 1cb4: mov x29, sp
+3f 34 00 f1                    ; 1cb8: cmp x1, #13
+23 02 00 54                    ; 1cbc: b.lo +0x44                     -> 0x1d00 (.erange)
+e1 03 00 aa                    ; 1cc0: mov x1, x0                     ; out
+a2 01 80 d2                    ; 1cc4: mov x2, #13                    ; len = 13
+9e fe ff 97                    ; 1cc8: bl -0x588                      -> 0x1740 (check_out_buf)
+c0 01 00 b5                    ; 1ccc: cbnz x0, +0x38                 -> 0x1d04 (.done)
+e3 2e 8d d2                    ; 1cd0: movz x3, #0x6977               ; "wi"
+c3 6d a6 f2                    ; 1cd4: movk x3, #0x336e, lsl #16      ; "n3"
+43 06 c4 f2                    ; 1cd8: movk x3, #0x2032, lsl #32      ; "2 "
+23 2c ec f2                    ; 1cdc: movk x3, #0x6161, lsl #48      ; "aa"
+23 00 00 f9                    ; 1ce0: str x3, [x1, #0]
+43 6e 8c 52                    ; 1ce4: movz w3, #0x6372               ; "rc"
+03 cd a6 72                    ; 1ce8: movk w3, #0x3668, lsl #16      ; "h6"
+23 08 00 b9                    ; 1cec: str w3, [x1, #8]
+83 06 80 52                    ; 1cf0: movz w3, #0x34                 ; "4"
+23 30 00 39                    ; 1cf4: strb w3, [x1, #12]
+a0 01 80 d2                    ; 1cf8: mov x0, #13
+02 00 00 14                    ; 1cfc: b +0x08                        -> 0x1d04 (.done)
+; .erange (1d00):
+20 04 80 92                    ; 1d00: mov x0, #-34                   ; -ERANGE
+; .done (1d04):
+bf 03 00 91                    ; 1d04: mov sp, x29
+fd 7b c2 a8                    ; 1d08: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 1d0c: ret
+`,
+  },
+
+  // === 20. slot_11_user_name at 0x1D20 (68 B <= 128 B) ===
+  // host_user_name(x0=out, x1=len) -> 4 ("user") or -ERANGE/-EFAULT
+  {
+    name: "slot_11_user_name",
+    rva: 0x1d20,
+    slotIndex: 11,
+    unwind: "frame-fp-32-ehandler",
+    hex: `
+fd 7b be a9                    ; 1d20: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 1d24: mov x29, sp
+3f 10 00 f1                    ; 1d28: cmp x1, #4
+43 01 00 54                    ; 1d2c: b.lo +0x28                     -> 0x1d54 (.erange)
+e1 03 00 aa                    ; 1d30: mov x1, x0                     ; out
+82 00 80 d2                    ; 1d34: mov x2, #4                     ; len = 4
+82 fe ff 97                    ; 1d38: bl -0x5f8                      -> 0x1740 (check_out_buf)
+e0 00 00 b5                    ; 1d3c: cbnz x0, +0x1c                 -> 0x1d58 (.done)
+a3 6e 8e 52                    ; 1d40: movz w3, #0x7375               ; "us"
+a3 4c ae 72                    ; 1d44: movk w3, #0x7265, lsl #16      ; "er"
+23 00 00 b9                    ; 1d48: str w3, [x1, #0]
+80 00 80 d2                    ; 1d4c: mov x0, #4
+02 00 00 14                    ; 1d50: b +0x08                        -> 0x1d58 (.done)
+; .erange (1d54):
+20 04 80 92                    ; 1d54: mov x0, #-34                   ; -ERANGE
+; .done (1d58):
+bf 03 00 91                    ; 1d58: mov sp, x29
+fd 7b c2 a8                    ; 1d5c: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 1d60: ret
 `,
   },
 ];

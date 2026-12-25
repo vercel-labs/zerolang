@@ -30,6 +30,8 @@ import type { DecodedInsn } from "../verify/decode-x64.ts";
 import { decodeArm64Leaf } from "../verify/decode-arm64.ts";
 import { HOST_ABI_VERSION, resolveAllowedHostSlots } from "./host-abi.ts";
 import {
+  WIN32_ARM64_BCRYPT_IAT_RVA,
+  WIN32_ARM64_BCRYPT_IMPORTS,
   WIN32_ARM64_KERNEL32_IMPORTS,
   WIN32_ARM64_LAYOUT,
   WIN32_ARM64_MAX_AUDITED_THUNK_BYTES,
@@ -53,12 +55,35 @@ export const FIXED_WIN32_ARM64_STARTUP_IMPORTS: readonly string[] = [
   "WideCharToMultiByte",
 ];
 
-/** Minimal `KERNEL32.dll` imports executed by each implemented Phase 9 slot (`0..2`). */
+/** Minimal `KERNEL32.dll` / `bcrypt.dll` imports executed by each implemented Phase 10 Core slot (`0..11`). */
 export const WIN32_ARM64_SLOT_IMPORTS: ReadonlyMap<number, readonly string[]> = new Map<number, readonly string[]>([
   [0, ["ExitProcess"]],
   [1, ["ReadFile", "GetLastError"]],
   [2, ["WriteFile", "GetLastError"]],
+  [3, ["CloseHandle", "GetLastError"]],
+  [4, ["VirtualAlloc"]],
+  [5, ["VirtualFree"]],
+  [6, ["QueryPerformanceCounter", "QueryPerformanceFrequency"]],
+  [7, ["GetSystemTimePreciseAsFileTime"]],
+  [8, ["Sleep"]],
+  [9, ["BCryptGenRandom"]],
+  [10, []],
+  [11, []],
 ]);
+
+/** Maps IAT byte offset relative to `0x1C000` -> canonical imported Win32 API name. */
+function buildArm64IatOffsetMap(): ReadonlyMap<number, string> {
+  const map = new Map<number, string>();
+  for (let i = 0; i < WIN32_ARM64_KERNEL32_IMPORTS.length; i++) {
+    map.set(i * 8, WIN32_ARM64_KERNEL32_IMPORTS[i]!);
+  }
+  const bcBaseOff = WIN32_ARM64_BCRYPT_IAT_RVA - WIN32_ARM64_LAYOUT.iatRva;
+  for (let i = 0; i < WIN32_ARM64_BCRYPT_IMPORTS.length; i++) {
+    map.set(bcBaseOff + i * 8, WIN32_ARM64_BCRYPT_IMPORTS[i]!);
+  }
+  return map;
+}
+const ARM64_IAT_NAME_BY_OFF: ReadonlyMap<number, string> = buildArm64IatOffsetMap();
 
 export type DerivedWin32Arm64ImportAllowlist = {
   readonly ok: true;
@@ -173,12 +198,12 @@ type DecodedShimItem =
 type FrameState = 0 | 1 | 2 | 3;
 
 // Abstract x16 IAT provenance:
-// -2 = unknown/unpinned, -1 = holds IAT page (0x1C000), 0..N-1 = holds pinned IAT[index] pointer
+// -2 = unknown/unpinned, -1 = holds IAT page (0x1C000), >= 0 = holds pinned IAT slot byte offset from 0x1C000
 type X16IatState = number;
 
 // Static pointer provenance for saved-slot integrity verification:
-//   "non-stack": derived solely from `adrp`/`adr` + constant arithmetic (points inside PE sections, disjoint from stack)
-//   "stack-local-safe": points strictly to `[sp + off]` where `savedEnd <= off && off + 4 <= expectedFrameBytes`
+//   "non-stack": derived solely from `adrp`/`adr` + constant/masked-small arithmetic (points inside PE sections, disjoint from stack)
+//   "stack-local-safe": points strictly to `[sp + off]` where `savedEnd <= off && off + 8 <= expectedFrameBytes`
 //   "null": statically proved constant 0 (NULL pointer)
 //   "unknown": may alias saved stack slots (fail closed on stores & call output pointers)
 type RegOrigin = "non-stack" | "stack-local-safe" | "null" | "unknown";
@@ -187,20 +212,32 @@ type RegOrigin = "non-stack" | "stack-local-safe" | "null" | "unknown";
 type CfgState = {
   x16: X16IatState;
   outBufChecked: boolean;
+  /** Proved constant minimum byte length checked on `x1` by `check_out_buf` (0 if dynamic). */
+  outBufCheckedMinLen: number;
+  /** Constant small immediate currently held in `x2` (0 if unknown), captured on `bl check_out_buf`. */
+  x2ConstLen: number;
+  /** Pending checked length from `bl check_out_buf` before `cbz`/`cbnz x0`. */
+  pendingOutBufLen: number;
   /** True immediately after `bl check_out_buf` before `cbz`/`cbnz x0` branches on its return value. */
   pendingOutBufCheck: boolean;
   /** True when `x3` holds constant `0x7fffffff` for clamping `x2` downward via `csel`. */
   x3IsMaxInt32: boolean;
   regOrigins: Map<string, RegOrigin>;
+  /** GPRs statically proved to hold an unsigned value `<= 0xfff` (e.g. via `and Rd, Rn, #0x3ff`/`#0x7f0`). */
+  smallBoundedRegs: Set<string>;
 };
 
 function cloneCfgState(s: CfgState): CfgState {
   return {
     x16: s.x16,
     outBufChecked: s.outBufChecked,
+    outBufCheckedMinLen: s.outBufCheckedMinLen,
+    x2ConstLen: s.x2ConstLen,
+    pendingOutBufLen: s.pendingOutBufLen,
     pendingOutBufCheck: s.pendingOutBufCheck,
     x3IsMaxInt32: s.x3IsMaxInt32,
     regOrigins: new Map<string, RegOrigin>(s.regOrigins),
+    smallBoundedRegs: new Set<string>(s.smallBoundedRegs),
   };
 }
 
@@ -222,9 +259,24 @@ function mergeCfgState(target: CfgState, incoming: CfgState): boolean {
     target.outBufChecked = nextOut;
     changed = true;
   }
+  const nextMinLen = nextOut ? Math.min(target.outBufCheckedMinLen, incoming.outBufCheckedMinLen) : 0;
+  if (nextMinLen !== target.outBufCheckedMinLen) {
+    target.outBufCheckedMinLen = nextMinLen;
+    changed = true;
+  }
+  const nextX2Const = target.x2ConstLen === incoming.x2ConstLen ? target.x2ConstLen : 0;
+  if (nextX2Const !== target.x2ConstLen) {
+    target.x2ConstLen = nextX2Const;
+    changed = true;
+  }
   const nextPend = target.pendingOutBufCheck && incoming.pendingOutBufCheck;
   if (nextPend !== target.pendingOutBufCheck) {
     target.pendingOutBufCheck = nextPend;
+    changed = true;
+  }
+  const nextPendLen = nextPend ? Math.min(target.pendingOutBufLen, incoming.pendingOutBufLen) : 0;
+  if (nextPendLen !== target.pendingOutBufLen) {
+    target.pendingOutBufLen = nextPendLen;
     changed = true;
   }
   const nextMax = target.x3IsMaxInt32 && incoming.x3IsMaxInt32;
@@ -241,6 +293,12 @@ function mergeCfgState(target: CfgState, incoming: CfgState): boolean {
     if (joined !== prev) {
       if (joined === "unknown") target.regOrigins.delete(k);
       else target.regOrigins.set(k, joined);
+      changed = true;
+    }
+  }
+  for (const r of Array.from(target.smallBoundedRegs)) {
+    if (!incoming.smallBoundedRegs.has(r)) {
+      target.smallBoundedRegs.delete(r);
       changed = true;
     }
   }
@@ -452,8 +510,39 @@ function checkIatCallFrameSafety(
     }
     return { ok: true };
   }
+  if (
+    impName === "QueryPerformanceCounter" ||
+    impName === "QueryPerformanceFrequency" ||
+    impName === "GetSystemTimePreciseAsFileTime"
+  ) {
+    const x0 = originOf("x0");
+    if (x0 !== "stack-local-safe" && x0 !== "non-stack") {
+      return {
+        ok: false,
+        message: `${impName} out pointer (x0) origin is '${x0}' and may overlap saved frame slots`,
+      };
+    }
+    return { ok: true };
+  }
+  if (impName === "BCryptGenRandom") {
+    const x0 = originOf("x0");
+    if (x0 !== "null") {
+      return {
+        ok: false,
+        message: `BCryptGenRandom hAlgorithm (x0) origin is '${x0}', expected 'null'`,
+      };
+    }
+    if (!state.outBufChecked) {
+      return {
+        ok: false,
+        message: `BCryptGenRandom pbBuffer (x1) was not proved checked by check_out_buf along all paths`,
+      };
+    }
+    return { ok: true };
+  }
   // ExitProcess, TerminateProcess, GetStdHandle, GetLastError, SetErrorMode,
-  // AddVectoredExceptionHandler, GetCommandLineW, IsDebuggerPresent take no caller-writable buffer.
+  // AddVectoredExceptionHandler, GetCommandLineW, IsDebuggerPresent, CloseHandle,
+  // VirtualAlloc, VirtualFree, Sleep take no caller-writable stack buffer.
   return { ok: true };
 }
 
@@ -681,9 +770,13 @@ export function verifyWin32Arm64AbiSeam(
     const initState: CfgState = {
       x16: -2,
       outBufChecked: false,
+      outBufCheckedMinLen: 0,
+      x2ConstLen: 0,
+      pendingOutBufLen: 0,
       pendingOutBufCheck: false,
       x3IsMaxInt32: false,
       regOrigins: new Map<string, RegOrigin>(),
+      smallBoundedRegs: new Set<string>(),
     };
     propagate(bodyStartIdx, 0, initState);
 
@@ -724,23 +817,23 @@ export function verifyWin32Arm64AbiSeam(
             message: `Call 'blr x16' inside torn-down epilog of '${ch.name}' at +0x${item.off.toString(16)}`,
           };
         }
-        if (curState.x16 < 0 || curState.x16 >= WIN32_ARM64_KERNEL32_IMPORTS.length) {
+        const impName = curState.x16 >= 0 ? ARM64_IAT_NAME_BY_OFF.get(curState.x16) : undefined;
+        if (impName === undefined) {
           return {
             ok: false,
             code: "win32-arm64-unpinned-indirect-call",
             chunk: ch.name,
             offset: item.off,
-            message: `Unpinned 'blr x16' in '${ch.name}' at +0x${item.off.toString(16)} (x16 does not hold a proved KERNEL32 IAT slot)`,
+            message: `Unpinned 'blr x16' in '${ch.name}' at +0x${item.off.toString(16)} (x16 does not hold a proved KERNEL32/bcrypt IAT slot)`,
           };
         }
-        const impName = WIN32_ARM64_KERNEL32_IMPORTS[curState.x16]!;
         if (!allowedImportSet.has(impName)) {
           return {
             ok: false,
             code: "win32-arm64-import-not-allowed",
             chunk: ch.name,
             offset: item.off,
-            message: `Chunk '${ch.name}' calls KERNEL32 import '${impName}' not allowed for current host slots`,
+            message: `Chunk '${ch.name}' calls Win32 import '${impName}' not allowed for current host slots`,
           };
         }
         const safeRes = checkIatCallFrameSafety(impName, curState);
@@ -758,10 +851,14 @@ export function verifyWin32Arm64AbiSeam(
         const next = cloneCfgState(curState);
         next.x16 = -2;
         next.outBufChecked = false;
+        next.outBufCheckedMinLen = 0;
+        next.x2ConstLen = 0;
+        next.pendingOutBufLen = 0;
         next.pendingOutBufCheck = false;
         next.x3IsMaxInt32 = false;
         for (let r = 0; r < CALLER_SAVED_GPRS.length; r++) {
           next.regOrigins.delete(CALLER_SAVED_GPRS[r]!);
+          next.smallBoundedRegs.delete(CALLER_SAVED_GPRS[r]!);
         }
         propagate(curNode.idx + 1, curNode.frame, next);
         continue;
@@ -838,6 +935,9 @@ export function verifyWin32Arm64AbiSeam(
           "check_in_buf",
           "map_win32_err",
           "parse_cmdline_utf8",
+          "alloc_slot_find",
+          "handle_detach",
+          "alloc_slot_remove",
           "core_main",
         ]);
         if (!safeCallees.has(calleeName)) {
@@ -852,10 +952,14 @@ export function verifyWin32Arm64AbiSeam(
         const next = cloneCfgState(curState);
         next.x16 = -2;
         next.outBufChecked = false;
+        next.outBufCheckedMinLen = 0;
         next.pendingOutBufCheck = calleeName === "check_out_buf";
+        next.pendingOutBufLen = calleeName === "check_out_buf" ? curState.x2ConstLen : 0;
+        next.x2ConstLen = 0;
         next.x3IsMaxInt32 = false;
         for (let r = 0; r < CALLER_SAVED_GPRS.length; r++) {
           next.regOrigins.delete(CALLER_SAVED_GPRS[r]!);
+          next.smallBoundedRegs.delete(CALLER_SAVED_GPRS[r]!);
         }
         propagate(curNode.idx + 1, curNode.frame, next);
         continue;
@@ -887,13 +991,17 @@ export function verifyWin32Arm64AbiSeam(
         const fallState = cloneCfgState(curState);
         takenState.pendingOutBufCheck = false;
         fallState.pendingOutBufCheck = false;
+        takenState.pendingOutBufLen = 0;
+        fallState.pendingOutBufLen = 0;
         // `cbnz x0, .done` right after `bl check_out_buf`: fallthrough proves `x0 === 0` (`buf` is in bounds!).
         if (curState.pendingOutBufCheck && ins.opName === "cbnz" && normalizeGpr(ins.srcReg) === "x0") {
           fallState.outBufChecked = true;
+          fallState.outBufCheckedMinLen = curState.pendingOutBufLen;
         }
         // `cbz x0, .ok` right after `bl check_out_buf`: taken branch proves `x0 === 0`.
         if (curState.pendingOutBufCheck && ins.opName === "cbz" && normalizeGpr(ins.srcReg) === "x0") {
           takenState.outBufChecked = true;
+          takenState.outBufCheckedMinLen = curState.pendingOutBufLen;
         }
         propagate(targetIdx, curNode.frame, takenState);
         if (isConditionalBranch(ins.opName)) {
@@ -947,7 +1055,14 @@ export function verifyWin32Arm64AbiSeam(
               }
             } else {
               const origin = base !== null ? (curState.regOrigins.get(base) ?? "unknown") : "unknown";
-              if (origin !== "non-stack" || m.index !== null) {
+              const storeWidth = m.width > 0 ? m.width : 8;
+              const isCheckedOutBufStore =
+                base === "x1" &&
+                curState.outBufChecked &&
+                m.index === null &&
+                m.disp >= 0 &&
+                m.disp + storeWidth <= curState.outBufCheckedMinLen;
+              if (!isCheckedOutBufStore && (origin !== "non-stack" || m.index !== null)) {
                 return {
                   ok: false,
                   code: "win32-arm64-unproved-frame-store",
@@ -1045,9 +1160,10 @@ export function verifyWin32Arm64AbiSeam(
         }
       }
 
-      // Advance abstract state (x16 IAT provenance, pointer origins, and outBufChecked).
+      // Advance abstract state (x16 IAT provenance, pointer origins, smallBoundedRegs, and outBufChecked).
       const next = cloneCfgState(curState);
       next.pendingOutBufCheck = false;
+      next.pendingOutBufLen = 0;
 
       // Update `x16` IAT provenance (`adrp x16, 0x1C000` -> `ldr x16, [x16, #slotOff]`).
       if (ins.writesRegs.includes("x16")) {
@@ -1065,11 +1181,9 @@ export function verifyWin32Arm64AbiSeam(
           ins.memAccess.length === 1 &&
           ins.memAccess[0]!.base === "x16" &&
           ins.memAccess[0]!.index === null &&
-          ins.memAccess[0]!.disp >= 0 &&
-          ins.memAccess[0]!.disp % 8 === 0 &&
-          ins.memAccess[0]!.disp / 8 < WIN32_ARM64_KERNEL32_IMPORTS.length
+          ARM64_IAT_NAME_BY_OFF.has(ins.memAccess[0]!.disp)
         ) {
-          next.x16 = ins.memAccess[0]!.disp / 8;
+          next.x16 = ins.memAccess[0]!.disp;
         } else {
           next.x16 = -2;
         }
@@ -1078,6 +1192,7 @@ export function verifyWin32Arm64AbiSeam(
       // Update `outBufChecked`: clear if x1 or x2 is modified, EXCEPT clamping x2 downward to 0x7fffffff.
       if (ins.writesRegs.includes("x1")) {
         next.outBufChecked = false;
+        next.outBufCheckedMinLen = 0;
       }
       if (ins.writesRegs.includes("x2")) {
         const isDownwardClamp =
@@ -1088,6 +1203,19 @@ export function verifyWin32Arm64AbiSeam(
           ins.readsRegs.includes("x2");
         if (!isDownwardClamp) {
           next.outBufChecked = false;
+          next.outBufCheckedMinLen = 0;
+        }
+        if (
+          (ins.opName === "movz" || ins.opName === "mov") &&
+          ins.dstReg === "x2" &&
+          ins.srcReg === null &&
+          ins.immediate !== null &&
+          ins.immediate > 0 &&
+          ins.immediate <= 0xffff
+        ) {
+          next.x2ConstLen = ins.immediate;
+        } else {
+          next.x2ConstLen = 0;
         }
       }
       if (ins.writesRegs.includes("x3")) {
@@ -1097,11 +1225,33 @@ export function verifyWin32Arm64AbiSeam(
           ins.immediate === 0x7fffffff;
       }
 
-      // Update pointer provenance for written GPRs.
+      // Update pointer provenance and small-bounded integer mask tracking for written GPRs.
       const dstNorm = normalizeGpr(ins.dstReg);
       for (let wi = 0; wi < ins.writesRegs.length; wi++) {
         const w = normalizeGpr(ins.writesRegs[wi]!);
         if (w === null || w === "sp" || w === "xzr" || w === "wzr") continue;
+        // Track unsigned small-bounded values (`0 <= val <= 0xfff`) proved by bitmask `and` or small `movz`.
+        if (
+          w === dstNorm &&
+          ins.opName === "and" &&
+          ins.immediate !== null &&
+          ins.immediate >= 0 &&
+          ins.immediate <= 0xfff
+        ) {
+          next.smallBoundedRegs.add(w);
+        } else if (
+          w === dstNorm &&
+          (ins.opName === "movz" || ins.opName === "mov") &&
+          ins.srcReg === null &&
+          ins.immediate !== null &&
+          ins.immediate >= 0 &&
+          ins.immediate <= 0xfff
+        ) {
+          next.smallBoundedRegs.add(w);
+        } else {
+          next.smallBoundedRegs.delete(w);
+        }
+
         if (w === dstNorm) {
           if (ins.opName === "adrp" || ins.opName === "adr") {
             next.regOrigins.set(w, "non-stack");
@@ -1117,7 +1267,7 @@ export function verifyWin32Arm64AbiSeam(
             ins.immediate !== null &&
             isFramed &&
             ins.immediate >= savedEnd &&
-            ins.immediate + 4 <= expectedFrameBytes
+            ins.immediate + 8 <= expectedFrameBytes
           ) {
             next.regOrigins.set(w, "stack-local-safe");
           } else if (
@@ -1129,6 +1279,27 @@ export function verifyWin32Arm64AbiSeam(
             const srcOrig = srcNorm !== null ? (curState.regOrigins.get(srcNorm) ?? "unknown") : "unknown";
             if (srcOrig === "non-stack") next.regOrigins.set(w, "non-stack");
             else next.regOrigins.delete(w);
+          } else if (
+            ins.opName === "add" &&
+            ins.srcReg !== null &&
+            ins.immediate === null &&
+            ins.readsRegs.length === 2
+          ) {
+            // `add Rd, Rn, Rm[, lsl #k]` preserves `non-stack` ONLY when `Rn` is `non-stack`
+            // and `Rm` is statically proved `<= 0xfff` (cannot wrap onto stack).
+            const r0 = normalizeGpr(ins.srcReg);
+            const r1 = normalizeGpr(ins.srcReg2);
+            const o0 = r0 !== null ? (curState.regOrigins.get(r0) ?? "unknown") : "unknown";
+            const mod = ins.src2Modifier;
+            const modSafe =
+              mod === null ||
+              mod === undefined ||
+              (mod.kind === "shift" && mod.shift === "lsl" && mod.amount >= 0 && mod.amount <= 4);
+            if (o0 === "non-stack" && r1 !== null && curState.smallBoundedRegs.has(r1) && modSafe) {
+              next.regOrigins.set(w, "non-stack");
+            } else {
+              next.regOrigins.delete(w);
+            }
           } else if (ins.opName === "mov" && ins.srcReg !== null && ins.immediate === null) {
             const srcNorm = normalizeGpr(ins.srcReg);
             const srcOrig = srcNorm !== null ? (curState.regOrigins.get(srcNorm) ?? "unknown") : "unknown";
