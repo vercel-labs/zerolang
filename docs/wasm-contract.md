@@ -52,13 +52,13 @@ Five `wasm32` targets (six profiles) and four `wasm64` targets (five profiles) a
 
 - Every WASI import (`wasi_snapshot_preview1`, `wasi_unstable`, or any `wasi:*` module) is refused with `wasi-import-disallowed`.
 - All other imports are refused with `import-not-allowed`. Modules communicate through exported functions and linear memory only.
-- Linear memory must declare an explicit `max` limit (`limits.flags = 0x01`) with `0 <= min <= max <= 256` pages (16 MiB), and `memory.grow` is refused.
+- Linear memory must declare an explicit `max` limit (`limits.flags = 0x01`) with `0 <= min <= max <= 256` pages (16 MiB). `memory.grow` is refused by default, and may be enabled with `--allow-bounded-memory-grow` when every growth delta and cumulative growth across callees and `start` is statically proved within `max - min` (never inside loops).
 
 ### `wasm64-core` and `wasm64-browser`
 
 `wasm64-core` and `wasm64-browser` mirror `wasm32-core` and `wasm32-browser` with 64-bit WebAssembly Memory64 linear memory (`limits.flags = 0x05`, unsigned 64-bit LEB128 limits and `memarg` offsets, `i64` addresses on scalar/SIMD loads and stores, `memory.size`, `memory.grow`, active data segment offsets, and bulk memory operations `memory.fill` `[i64, i32, i64]`, `memory.copy` `[i64, i64, i64]`, and `memory.init` `[i64, i32, i32]`).
 
-- `wasm64-browser` caps linear memory at 65,536 pages (4 GiB) and refuses all host and WASI imports and `memory.grow`.
+- `wasm64-browser` caps linear memory at 65,536 pages (4 GiB) and refuses all host and WASI imports; `memory.grow` is refused by default and opt-in bounded via `--allow-bounded-memory-grow` (always refused on leaf profiles and all shared/threads profiles).
 - `wasm64-wasi` is not defined because WASI preview1 is a 32-bit pointer ABI.
 - Tables remain 32-bit (`table64` flags `0x04`/`0x05` on tables are refused).
 

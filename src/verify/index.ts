@@ -24,7 +24,7 @@ import type { FlowState, ForeignAbiVerifyContext } from "./domain.ts";
 import type { CallContext, CallTarget } from "./calls.ts";
 import type { Disagreement } from "./cross-check.ts";
 import type { JumpTableContext } from "./jump-tables.ts";
-import { FUNC_V2_PROFILE, LEAF_PROFILE, SIMD_PROFILE, profileById, type LeafProfile } from "./isa-profile.ts";
+import { FUNC_V2_PROFILE, FUNC_V3_PROFILE, LEAF_PROFILE, SIMD_PROFILE, profileById, type LeafProfile } from "./isa-profile.ts";
 import { profileScope, type ProfileScope } from "./isa-policy.ts";
 import type { HexLine, WordOrder } from "./parse-hex.ts";
 import { byteReversedWord, wordOrderMessage } from "./decode-arm64.ts";
@@ -240,13 +240,14 @@ export function verifyLeafWithStates(
   for (const insn of decoded.insns) {
     const verdict = profileVerdictForArch(arch, profile.id, insn);
     if (verdict.ok === false) {
-      // AArch64 `adr` and `br` are admitted ONLY when a JumpTableContext is present and
-      // `verifyStructure` certifies every `br` (and its backing `adr`) as a read-only
-      // constant jump table; `x18` references are still refused immediately.
+      // AArch64 `adr`/`adrp` and `br` are admitted ONLY when a JumpTableContext is present and
+      // `verifyStructure` certifies every `br` (and its backing `adr`/`adrp+add`) as a read-only
+      // constant jump table or every standalone `adr`/`adrp+add` into a verified read-only region;
+      // `x18` references are still refused immediately.
       const deferArm64JumpTable =
         arch.id === "linux-aarch64" &&
         jumpTableCtx !== null &&
-        ((insn.opClass === "adr" && insn.opName === "adr" && insn.dstReg !== "x18") ||
+        ((insn.opClass === "adr" && (insn.opName === "adr" || insn.opName === "adrp") && insn.dstReg !== "x18") ||
           (insn.opClass === "jmp_indirect" && insn.opName === "br" && insn.srcReg !== "x18"));
       if (deferArm64JumpTable) {
         continue;
@@ -429,6 +430,6 @@ export function verifyLeaf(
   ).result;
 }
 
-export { LEAF_PROFILE, FUNC_V2_PROFILE, SIMD_PROFILE, profileById };
+export { LEAF_PROFILE, FUNC_V2_PROFILE, FUNC_V3_PROFILE, SIMD_PROFILE, profileById };
 export { contractEntryState, spanInterval, limitValue, MAX_LENGTH_VARS } from "./contract-check.ts";
 export type { LeafProfile, LeafFacts, DecodedInsn, Disagreement, CallContext, CallTarget, HexLine, SourceTargets };

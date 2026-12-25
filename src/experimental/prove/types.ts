@@ -87,6 +87,7 @@ export type SpecExpr =
   | { op: "bin"; binOp: SpecBinaryOp; a: SpecExpr; b: SpecExpr }
   | { op: "bitnot"; x: SpecExpr }
   | { op: "zext"; target: "u32" | "u64" | "u65"; x: SpecExpr }
+  | { op: "sext"; target: "u32" | "u64" | "u65"; x: SpecExpr }
   | { op: "trunc"; target: "u8" | "u32" | "u64"; x: SpecExpr }
   | { op: "cmp"; cmpOp: SpecCmpOp; a: SpecExpr; b: SpecExpr }
   | { op: "and"; args: SpecExpr[] }
