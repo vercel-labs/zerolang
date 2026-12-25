@@ -1,0 +1,55 @@
+{
+  "schema": "zerolang-spec-v1",
+  "folds": [
+    {
+      "name": "max_u64",
+      "elem": "u64le",
+      "ptr": "arr",
+      "count": "count",
+      "init": {
+        "op": "lit",
+        "sort": "u64",
+        "v": 0
+      },
+      "step": {
+        "op": "ite",
+        "cond": {
+          "op": "ult",
+          "a": {
+            "op": "acc"
+          },
+          "b": {
+            "op": "elem"
+          }
+        },
+        "then": {
+          "op": "elem"
+        },
+        "else": {
+          "op": "acc"
+        }
+      }
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "max_val"
+      },
+      "b": {
+        "op": "fold_at",
+        "name": "max_u64",
+        "index": {
+          "op": "param",
+          "name": "count"
+        }
+      }
+    }
+  ]
+}

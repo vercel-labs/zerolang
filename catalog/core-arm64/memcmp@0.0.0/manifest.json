@@ -1,0 +1,18 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "core-arm64/memcmp",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:f99168ab296ce173ebccebfdf90030abc87289f351f9d36c8819d0817352ac7e",
+    "aarch64/proof-card.md": "sha256:e5999a851567b0df55c03f1b2aa96a1f633317f9b8aab54bb4541d20c9fb6eec",
+    "contract.json": "sha256:3ab8b218f2b4e8815ab1fd3448f07e4355b80c9be859dd2e4b26f79f380c9de1",
+    "intent.md": "sha256:5c4342e15a011631e6d34943033249256bf2ddf7067e6174f62c2a30c93ffbcd",
+    "proof/aarch64/proof.json": "sha256:a7c070962da9b10457866416ce9228778f9ebe9b9e044d0b5ebb6c34ee189bd3",
+    "spec.json": "sha256:4153a421612a50aefe6967838ec6800ac0713bd4768fd31b91c963f2b78ee8bd",
+    "src/aarch64/memcmp.hex": "sha256:4d344fdd2b71b5e1fd3589af2c1a66572d4057eb5565ffce5944fcff409d280b",
+    "tests/public.json": "sha256:5ad97e064f7630b9b5439263ae131d40d03c75424b87084cf45b10da4911bfb8"
+  },
+  "bundle_digest": "sha256:de4e343beae112fd30af784adec696260def64fe1ff87fb4d886d639f88c52e7",
+  "tests_digest": "sha256:c7767dbee9c9712161c17e89f675a1a9595b68fe28999ff89c09a5336a4596f0"
+}

@@ -5138,17 +5138,78 @@ function stepCatalogInsn(
     } else if (
       (op === "and" || op === "ands") &&
       insn.srcReg2 === null &&
-      insn.immediate !== null &&
-      left.tag === "int" &&
-      left.lo >= 0
+      insn.immediate !== null
     ) {
-      res = andMaskCatalogInt(left, insn.immediate);
+      if (left.tag === "int" && left.lo >= 0) {
+        res = andMaskCatalogInt(left, insn.immediate);
+      } else if (insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) {
+        res = mkInt(0, insn.immediate);
+      }
     } else if (left.tag === "ptr" || right.tag === "ptr") {
       if (op === "add" || op === "adds") {
         if (left.tag === "ptr" && rightExact !== null) {
           res = shiftCatalogPtr(left, rightExact);
         } else if (right.tag === "ptr" && left.tag === "int" && left.lo === left.hi) {
           res = shiftCatalogPtr(right, left.lo);
+        } else {
+          const ptrSide: PtrRegVal | null =
+            left.tag === "ptr" && !left.nullable && right.tag === "int"
+              ? left
+              : right.tag === "ptr" && !right.nullable && left.tag === "int"
+                ? right
+                : null;
+          const intSide: IntRegVal | null =
+            ptrSide === left && right.tag === "int"
+              ? right
+              : ptrSide === right && left.tag === "int"
+                ? left
+                : null;
+          if (
+            ptrSide !== null &&
+            intSide !== null &&
+            ptrSide.offLo !== null &&
+            ptrSide.offHi !== null &&
+            intSide.lo >= 0 &&
+            isFiniteHi(hiAdd(ptrSide.offHi, intSide.hi)) &&
+            hiAdd(ptrSide.offHi, intSide.hi) <= MAX_TRACKED
+          ) {
+            const maxOffMinusSpan =
+              ptrSide.offLo === 0 &&
+              ptrSide.offHi === 0 &&
+              ptrSide.spanParamReg !== null &&
+              ptrSide.spanScale === 1 &&
+              intSide.relReg === ptrSide.spanParamReg
+                ? intSide.relMaxOff
+                : null;
+            res = {
+              tag: "ptr",
+              paramReg: ptrSide.paramReg,
+              regions: ptrSide.regions,
+              access: ptrSide.access,
+              fixedSpan: ptrSide.fixedSpan,
+              spanParamReg: ptrSide.spanParamReg,
+              spanScale: ptrSide.spanScale,
+              spanMin: ptrSide.spanMin,
+              offLo: ptrSide.offLo + intSide.lo,
+              offHi: ptrSide.offHi + intSide.hi,
+              maxOffMinusSpan,
+              nullable: false,
+              walks: [],
+              structType: null,
+              spanPoly: ptrSide.spanPoly,
+              offPoly: null,
+              offMaxPoly: null,
+              symWalks: [],
+              symWalks2D: [],
+              arenaStructParam: null,
+              arenaCursorId: null,
+              arenaAlignMask: null,
+              arenaAlignOverflowOk: false,
+              baseAlign: ptrSide.baseAlign,
+              offAlign: gcdAlign(ptrSide.offAlign, intSide.align),
+              absAlign: gcdAlign(ptrSide.absAlign, intSide.align),
+            };
+          }
         }
       } else if ((op === "sub" || op === "subs") && left.tag === "ptr" && rightExact !== null) {
         res = shiftCatalogPtr(left, -rightExact);

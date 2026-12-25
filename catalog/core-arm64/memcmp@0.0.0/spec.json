@@ -1,0 +1,64 @@
+{
+  "schema": "zerolang-spec-v1",
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ite",
+      "cond": {
+        "op": "forall_u64",
+        "var": "j",
+        "lo": { "op": "lit", "sort": "u64", "v": 0 },
+        "hi": { "op": "param", "name": "len" },
+        "body": {
+          "op": "eq",
+          "a": { "op": "load_u8", "mem": "pre", "ptr": "a", "off": { "op": "var", "name": "j" } },
+          "b": { "op": "load_u8", "mem": "pre", "ptr": "b", "off": { "op": "var", "name": "j" } }
+        }
+      },
+      "then": {
+        "op": "eq",
+        "a": { "op": "result", "name": "diff" },
+        "b": { "op": "lit", "sort": "u64", "v": 0 }
+      },
+      "else": {
+        "op": "exists_u64",
+        "var": "k",
+        "lo": { "op": "lit", "sort": "u64", "v": 0 },
+        "hi": { "op": "param", "name": "len" },
+        "body": {
+          "op": "and",
+          "args": [
+            {
+              "op": "forall_u64",
+              "var": "j",
+              "lo": { "op": "lit", "sort": "u64", "v": 0 },
+              "hi": { "op": "var", "name": "k" },
+              "body": {
+                "op": "eq",
+                "a": { "op": "load_u8", "mem": "pre", "ptr": "a", "off": { "op": "var", "name": "j" } },
+                "b": { "op": "load_u8", "mem": "pre", "ptr": "b", "off": { "op": "var", "name": "j" } }
+              }
+            },
+            {
+              "op": "ne",
+              "a": { "op": "load_u8", "mem": "pre", "ptr": "a", "off": { "op": "var", "name": "k" } },
+              "b": { "op": "load_u8", "mem": "pre", "ptr": "b", "off": { "op": "var", "name": "k" } }
+            },
+            {
+              "op": "eq",
+              "a": { "op": "result", "name": "diff" },
+              "b": {
+                "op": "sub",
+                "a": { "op": "zext", "target": "u64", "x": { "op": "load_u8", "mem": "pre", "ptr": "a", "off": { "op": "var", "name": "k" } } },
+                "b": { "op": "zext", "target": "u64", "x": { "op": "load_u8", "mem": "pre", "ptr": "b", "off": { "op": "var", "name": "k" } } }
+              }
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
