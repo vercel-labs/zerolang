@@ -1410,6 +1410,9 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
           srcWidth: opWidth,
         });
       }
+      if (rs !== 31 && (rs === rt || rs === rn)) {
+        return fail("undecodable", offset, bytes, "constrained unpredictable exclusive store (Rs overlaps Rt or Rn)");
+      }
       const wsName = arm64GprName(rs, false, false);
       const opName = (o0 === 1 ? "stlxr" : "stxr") + sizeSuffix;
       return makeInsn(offset, bytes, "atomic", opName, {
@@ -1472,6 +1475,14 @@ function decodeLoadStore(word: number, offset: number, bytes: readonly number[])
           opWidth,
           srcWidth: opWidth,
         });
+      }
+      if (rs !== 31 && (rs === rt || rs === rt2 || rs === rn)) {
+        return fail(
+          "undecodable",
+          offset,
+          bytes,
+          "constrained unpredictable pair exclusive store (Rs overlaps Rt, Rt2, or Rn)",
+        );
       }
       const wsName = arm64GprName(rs, false, false);
       return makeInsn(offset, bytes, "atomic", o0 === 1 ? "stlxp" : "stxp", {
