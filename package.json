@@ -29,6 +29,7 @@
     "test:foreign:node": "node --test test/foreign/*.test.ts",
     "test:foreign:strict": "ZERO_BIN=dist/zero node --test test/foreign/*.test.ts",
     "test:foreign": "pnpm run check:foreign && pnpm run test:foreign:node && pnpm run test:foreign:strict",
+    "test:ax-gate": "node --test test/bench-ax-gate.test.ts",
     "bench:hex": "node bench/hex-regression-check.ts",
     "test:prove:node": "ZERO_REQUIRE_Z3=1 ZERO_REQUIRE_BITWUZLA=1 node scripts/prove-shard.ts",
     "test:prove:strict": "ZERO_REQUIRE_Z3=1 ZERO_REQUIRE_BITWUZLA=1 ZERO_BIN=dist/zero node scripts/prove-shard.ts",

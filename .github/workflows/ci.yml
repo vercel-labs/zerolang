@@ -55,6 +55,9 @@ jobs:
       - name: Check foreign isolation
         run: pnpm run check:foreign
 
+      - name: Check cross-platform isolation
+        run: pnpm run check:xplat
+
       - name: Build zero with scriptc --strict
         run: pnpm run build
 
@@ -420,3 +423,71 @@ jobs:
         env:
           ZERO_REQUIRE_WIN32_ARM64: "1"
         run: node --test test/xplat-win32-arm64.test.ts
+
+  ax-and-bench-gate:
+    name: Verify (AX surface and hex latency gate)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Enable Node compile cache for this job
+        run: echo "NODE_COMPILE_CACHE=${RUNNER_TEMP}/node-compile-cache" >> "$GITHUB_ENV"
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Check cross-platform isolation
+        run: pnpm run check:xplat
+
+      - name: Run AX gate unit tests
+        run: pnpm run test:ax-gate
+
+      - name: Smoke-check surface snapshot and hex bench A/A on push
+        if: github.event_name != 'pull_request'
+        run: |
+          set -euo pipefail
+          node bench/gate-eval/ax-gate.ts --mode surface-snapshot --out /tmp/push-surface.json >/dev/null
+          node bench/gate-eval/ax-gate.ts --mode surface-check --baseline /tmp/push-surface.json
+          node bench/hex-regression-check.ts --runtime node --iterations 9 --warmup 2 --write-baseline /tmp/push-hex.json >/dev/null
+          node bench/hex-regression-check.ts --runtime node --iterations 9 --warmup 2 --baseline /tmp/push-hex.json --max-slowdown 1.05
+
+      - name: Check Tier-1 surface and same-job hex latency against PR base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          BASE_DIR="/tmp/zerolang-base-tree"
+          cleanup() {
+            git worktree remove --force "$BASE_DIR" 2>/dev/null || rm -rf "$BASE_DIR"
+          }
+          trap cleanup EXIT
+          git worktree add --detach "$BASE_DIR" "$BASE_SHA"
+
+          # Snapshot base and candidate with the exact same expanded surface schema.
+          # Checked-in Tier-2 verdicts bind to base_sha, base_surface_sha256, and
+          # head_surface_sha256 rather than the post-verdict PR head SHA (committing
+          # the verdict changes git HEAD without changing any surface byte).
+          node bench/gate-eval/ax-gate.ts --mode surface-snapshot --root "$BASE_DIR" --out /tmp/base-surface.json >/dev/null
+          node bench/gate-eval/ax-gate.ts --mode surface-check \
+            --baseline /tmp/base-surface.json \
+            --verdict-dir bench/gate-eval/verdicts \
+            --base-sha "$BASE_SHA"
+
+          # Same-job base vs head hex latency gate with base A/A sanity check.
+          node "$BASE_DIR/bench/hex-regression-check.ts" --runtime node --iterations 15 --warmup 3 --write-baseline /tmp/base-hex.json >/dev/null
+          node "$BASE_DIR/bench/hex-regression-check.ts" --runtime node --iterations 15 --warmup 3 --baseline /tmp/base-hex.json --max-slowdown 1.05
+          node bench/hex-regression-check.ts --runtime node --iterations 15 --warmup 3 --baseline /tmp/base-hex.json --max-slowdown 1.05
