@@ -5,7 +5,7 @@
  * Uses `src/catalog/json.ts` exclusively so duplicate keys, unknown fields, and
  * oversized inputs fail closed and compile statically under `scriptc --strict`.
  */
-import { CT_MODEL_IDS, isProofTarget } from "../../arch/targets.ts";
+import { PROVE_CT_MODEL_IDS, isProofTarget } from "../../arch/targets.ts";
 import {
   MAX_JSON_CHARS,
   asArr,
@@ -1800,7 +1800,7 @@ const VALID_QUERY_ROLES = new Set<string>([
   "callee_entailment",
 ]);
 
-const VALID_CT_MODELS = new Set<string>(CT_MODEL_IDS);
+const VALID_CT_MODELS = new Set<string>(PROVE_CT_MODEL_IDS);
 
 /**
  * Validates a frozen `zerolang-proof-receipt-v2` JSON report strictly against the v2
