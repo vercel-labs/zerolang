@@ -20,6 +20,7 @@ import {
   resolveAllowedHostSlots,
 } from "./host-abi.ts";
 import {
+  LINUX_X64_CORE_VA,
   LINUX_X64_SHIM_CHUNKS,
   parseShimChunkBytes,
   type ShimChunk,
@@ -277,18 +278,20 @@ export type VerifyLinuxAbiSeamResult =
  *   slot's exact declared `HOST_SLOT_SUMMARIES[i].linuxX64Syscalls` (and `_start`'s
  *   `FIXED_LINUX_X64_STARTUP_SYSCALLS`).
  */
-export function verifyLinuxAbiSeam(): VerifyLinuxAbiSeamResult {
+export function verifyLinuxAbiSeam(
+  chunks: readonly ShimChunk[] = LINUX_X64_SHIM_CHUNKS,
+): VerifyLinuxAbiSeamResult {
   const chunkByVa = new Map<number, ShimChunk>();
-  for (let i = 0; i < LINUX_X64_SHIM_CHUNKS.length; i++) {
-    chunkByVa.set(LINUX_X64_SHIM_CHUNKS[i]!.va, LINUX_X64_SHIM_CHUNKS[i]!);
+  for (let i = 0; i < chunks.length; i++) {
+    chunkByVa.set(chunks[i]!.va, chunks[i]!);
   }
 
   const directSyscallsByVa = new Map<number, number[]>();
   const calleesByVa = new Map<number, number[]>();
   const checkedMeta = new Map<number, { readonly calleeSaved: boolean; readonly stackBalanced: boolean }>();
 
-  for (let ci = 0; ci < LINUX_X64_SHIM_CHUNKS.length; ci++) {
-    const chunk = LINUX_X64_SHIM_CHUNKS[ci]!;
+  for (let ci = 0; ci < chunks.length; ci++) {
+    const chunk = chunks[ci]!;
     const bytes = parseShimChunkBytes(chunk);
     const dec = decodeLeaf(bytes);
     if (!dec.ok) {
@@ -308,6 +311,7 @@ export function verifyLinuxAbiSeam(): VerifyLinuxAbiSeamResult {
     const preservedAt = new Map<number, Set<string>>();
     const eaxAt = new Map<number, Set<number | null>>();
     const topPushAt = new Map<number, number | null>();
+    const spDerivedAt = new Map<number, Set<string>>();
 
     const initPreserved = new Set<string>(X64_CALLEE_SAVED_LIST);
     depthAt.set(0, 0);
@@ -315,6 +319,7 @@ export function verifyLinuxAbiSeam(): VerifyLinuxAbiSeamResult {
     preservedAt.set(0, initPreserved);
     eaxAt.set(0, new Set<number | null>([null]));
     topPushAt.set(0, null);
+    spDerivedAt.set(0, new Set<string>(["rsp"]));
 
     const queue: number[] = [0];
     let qHead = 0;
@@ -328,6 +333,7 @@ export function verifyLinuxAbiSeam(): VerifyLinuxAbiSeamResult {
       const curPres = preservedAt.get(idx)!;
       const curEax = eaxAt.get(idx)!;
       const curTopPush = topPushAt.get(idx) ?? null;
+      const curSpDerived = spDerivedAt.get(idx)!;
 
       if (insn.opName === "std") {
         return { ok: false, code: "abi-seam-df-forbidden", chunk: chunk.name, offset: insn.offset, message: "std forbidden in shim" };
@@ -385,6 +391,7 @@ export function verifyLinuxAbiSeam(): VerifyLinuxAbiSeamResult {
       // Compute next abstract state for successors.
       const nextSaved = new Map<number, string>(curSaved);
       const nextPres = new Set<string>(curPres);
+      const nextSpDerived = new Set<string>(curSpDerived);
       let nextEax = new Set<number | null>(curEax);
       let nextTopPush: number | null = null;
 
@@ -403,13 +410,42 @@ export function verifyLinuxAbiSeam(): VerifyLinuxAbiSeamResult {
         nextSaved.delete(curDepth);
         if (saved === r) nextPres.add(r);
         else if (isCalleeSavedGpr(r)) nextPres.delete(r);
+        nextSpDerived.delete(r);
         if (r === "rax") {
           nextEax = new Set<number | null>([curTopPush]);
         }
       } else {
+        // Invalidate saved-register stack slots overwritten by direct [rsp+disp] or SP-derived stores.
+        for (let m = 0; m < insn.memAccess.length; m++) {
+          const ma = insn.memAccess[m]!;
+          if (ma.kind === "write" || ma.kind === "readwrite") {
+            const normBase = ma.base !== null ? normalizeX64Gpr(ma.base) : "";
+            if (normBase === "rsp" && ma.index === null) {
+              const storeHi = curDepth - ma.disp;
+              const storeLo = storeHi - ma.width;
+              for (const slotOff of Array.from(nextSaved.keys())) {
+                if (slotOff - 8 < storeHi && storeLo < slotOff) {
+                  nextSaved.delete(slotOff);
+                }
+              }
+            } else if (normBase.length === 0 || curSpDerived.has(normBase)) {
+              nextSaved.clear();
+            }
+          }
+        }
+        // Track SP-derived pointers (e.g., `mov rax, rsp` or `lea rdx, [rsp + 16]`).
+        const dstNorm = insn.dstReg !== null ? normalizeX64Gpr(insn.dstReg) : "";
         for (let wi = 0; wi < insn.writesRegs.length; wi++) {
           const w = normalizeX64Gpr(insn.writesRegs[wi]!);
           if (isCalleeSavedGpr(w)) nextPres.delete(w);
+          if (w !== "rsp") {
+            const producesSpDerived =
+              w === dstNorm &&
+              ((insn.opName === "mov" && insn.memAccess.length === 0 && insn.srcReg !== null && curSpDerived.has(normalizeX64Gpr(insn.srcReg))) ||
+                (insn.opName === "lea" && insn.memAccess.length === 1 && insn.memAccess[0]!.base !== null && curSpDerived.has(normalizeX64Gpr(insn.memAccess[0]!.base))));
+            if (producesSpDerived) nextSpDerived.add(w);
+            else nextSpDerived.delete(w);
+          }
           if (w === "rax") {
             if (insn.opName === "xor" && insn.srcReg !== null && normalizeX64Gpr(insn.srcReg) === "rax") {
               nextEax = new Set<number | null>([0]);
@@ -434,8 +470,22 @@ export function verifyLinuxAbiSeam(): VerifyLinuxAbiSeamResult {
         // terminal
       } else if (insn.branchKind === "call") {
         const absT = chunk.va + (insn.branchTarget as number);
-        if (chunkByVa.has(absT)) callees.add(absT);
+        if (chunkByVa.has(absT)) {
+          callees.add(absT);
+        } else if (!(isStart && absT === LINUX_X64_CORE_VA)) {
+          return {
+            ok: false,
+            code: "abi-seam-unknown-call",
+            chunk: chunk.name,
+            offset: insn.offset,
+            message: `call at 0x${(chunk.va + insn.offset).toString(16)} targets unrecognized VA 0x${absT.toString(16)}`,
+          };
+        }
+        // Any helper call may write through SP-derived argument buffers; clobber caller-saved SP-derived regs and eax.
         nextEax = new Set<number | null>([null]);
+        for (const r of ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"]) {
+          nextSpDerived.delete(r);
+        }
         if (idx + 1 < insns.length) succs.push(idx + 1);
       } else if (insn.branchKind === "jmp") {
         const relT = insn.branchTarget as number;
@@ -443,7 +493,30 @@ export function verifyLinuxAbiSeam(): VerifyLinuxAbiSeamResult {
         if (relT >= 0 && relT < bytes.length && idxByOff.has(relT)) {
           succs.push(idxByOff.get(relT)!);
         } else if (chunkByVa.has(absT)) {
-          // Tail jump to another shim chunk (e.g. host_dir_close -> host_close, host_tcp_listen -> tcp_listen_finish).
+          // Tail jump to another shim chunk must obey the exact same stack-balance and callee-saved contract as `ret`.
+          if (!isStart) {
+            if (nextDepth !== 0) {
+              return {
+                ok: false,
+                code: "abi-seam-unbalanced-tail-jmp",
+                chunk: chunk.name,
+                offset: insn.offset,
+                message: `tail jmp at 0x${(chunk.va + insn.offset).toString(16)} exits with stack depth ${String(nextDepth)}`,
+              };
+            }
+            for (let k = 0; k < X64_CALLEE_SAVED_LIST.length; k++) {
+              const reg = X64_CALLEE_SAVED_LIST[k]!;
+              if (!curPres.has(reg)) {
+                return {
+                  ok: false,
+                  code: "abi-seam-callee-saved-clobbered",
+                  chunk: chunk.name,
+                  offset: insn.offset,
+                  message: `tail jmp at 0x${(chunk.va + insn.offset).toString(16)} fails to preserve '${reg}'`,
+                };
+              }
+            }
+          }
           callees.add(absT);
         } else {
           return { ok: false, code: "abi-seam-bad-jump", chunk: chunk.name, offset: insn.offset, message: `jump to unknown VA 0x${absT.toString(16)}` };
@@ -468,6 +541,7 @@ export function verifyLinuxAbiSeam(): VerifyLinuxAbiSeamResult {
           preservedAt.set(sIdx, new Set<string>(nextPres));
           eaxAt.set(sIdx, new Set<number | null>(nextEax));
           topPushAt.set(sIdx, nextTopPush);
+          spDerivedAt.set(sIdx, new Set<string>(nextSpDerived));
           queue.push(sIdx);
         } else {
           if (prevD !== nextDepth && !isStart) {
@@ -501,6 +575,13 @@ export function verifyLinuxAbiSeam(): VerifyLinuxAbiSeamResult {
               changed = true;
             }
           }
+          const prevSp = spDerivedAt.get(sIdx)!;
+          for (const r of nextSpDerived) {
+            if (!prevSp.has(r)) {
+              prevSp.add(r);
+              changed = true;
+            }
+          }
           if (changed) queue.push(sIdx);
         }
       }
@@ -513,8 +594,8 @@ export function verifyLinuxAbiSeam(): VerifyLinuxAbiSeamResult {
 
   // Compute transitive syscalls per chunk and verify every slot thunk matches HOST_SLOT_SUMMARIES exactly.
   const reports: AbiSeamChunkReport[] = [];
-  for (let ci = 0; ci < LINUX_X64_SHIM_CHUNKS.length; ci++) {
-    const chunk = LINUX_X64_SHIM_CHUNKS[ci]!;
+  for (let ci = 0; ci < chunks.length; ci++) {
+    const chunk = chunks[ci]!;
     const visited = new Set<number>([chunk.va]);
     const stack: number[] = [chunk.va];
     const trans = new Set<number>();

@@ -78,6 +78,44 @@ test("HOST_SLOT_SUMMARIES cover all 33 active slots, derive minimal Linux syscal
       assert.equal(seam.reports[i]!.stackBalanced, true);
     }
   }
+
+  // Negative ABI-seam regression tests (PRRT_kwDOSejWrM7IwyPo, PRRT_kwDOSejWrM7IwyPp, PRRT_kwDOSejWrM7IwyPr):
+  // 1. Overwriting a saved callee-saved stack slot (`push rbx; mov rbx, rdi; mov qword [rsp], 0; pop rbx; ret`) must fail closed.
+  const badSavedStore = verifyLinuxAbiSeam([
+    { name: "corrupt_saved", va: 0x1280, slotIndex: 10, hex: "53 48 89 fb 48 c7 04 24 00 00 00 00 5b c3" },
+  ]);
+  assert.equal(badSavedStore.ok, false);
+  if (!badSavedStore.ok) assert.equal(badSavedStore.code, "abi-seam-callee-saved-clobbered");
+
+  // 1b. Overwriting saved slot via SP-derived pointer (`push rbx; mov rbx, rdi; mov rax, rsp; mov qword [rax], 0; pop rbx; ret`) must fail closed.
+  const badSpDerivedStore = verifyLinuxAbiSeam([
+    { name: "corrupt_sp_derived", va: 0x1280, slotIndex: 10, hex: "53 48 89 fb 48 89 e0 48 c7 00 00 00 00 00 5b c3" },
+  ]);
+  assert.equal(badSpDerivedStore.ok, false);
+  if (!badSpDerivedStore.ok) assert.equal(badSpDerivedStore.code, "abi-seam-callee-saved-clobbered");
+
+  // 2. Direct call to an unrecognized VA must fail closed (`abi-seam-unknown-call`).
+  const badUnknownCall = verifyLinuxAbiSeam([
+    { name: "unknown_call", va: 0x1280, slotIndex: 10, hex: "e8 7b 1d 00 00 c3" }, // call 0x3000 (not in chunks)
+  ]);
+  assert.equal(badUnknownCall.ok, false);
+  if (!badUnknownCall.ok) assert.equal(badUnknownCall.code, "abi-seam-unknown-call");
+
+  // 3a. Tail jump to another chunk with unbalanced stack (`push rbx; jmp 0x1400`) must fail closed.
+  const badTailUnbal = verifyLinuxAbiSeam([
+    { name: "target_ok", va: 0x1400, slotIndex: -1, hex: "c3" },
+    { name: "bad_tail_sp", va: 0x1b00, slotIndex: 10, hex: "53 e9 fa f8 ff ff" }, // push rbx; jmp 0x1400
+  ]);
+  assert.equal(badTailUnbal.ok, false);
+  if (!badTailUnbal.ok) assert.equal(badTailUnbal.code, "abi-seam-unbalanced-tail-jmp");
+
+  // 3b. Tail jump to another chunk with clobbered callee-saved reg (`mov rbx, rdi; jmp 0x1400`) must fail closed.
+  const badTailCallee = verifyLinuxAbiSeam([
+    { name: "target_ok", va: 0x1400, slotIndex: -1, hex: "c3" },
+    { name: "bad_tail_reg", va: 0x1b00, slotIndex: 10, hex: "48 89 fb e9 f8 f8 ff ff" }, // mov rbx, rdi; jmp 0x1400
+  ]);
+  assert.equal(badTailCallee.ok, false);
+  if (!badTailCallee.ok) assert.equal(badTailCallee.code, "abi-seam-callee-saved-clobbered");
 });
 
 test("R1 early feasibility gate: OS-free portable pingpong core passes verifyWriteSafety, packs into 112 KiB ELF64 PIE, and passes byte-for-byte re-derivation", () => {
