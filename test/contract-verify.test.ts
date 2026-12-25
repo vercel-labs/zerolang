@@ -441,6 +441,7 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "geom/bvh_traverse", code: "capacity-overflow" },
   { id: "geom/grid_traverse", code: "capacity-overflow" },
   { id: "geom/mesh_aabb", code: "capacity-overflow" },
+  { id: "geom/mesh_smooth_normals", code: "capacity-overflow" },
   { id: "geom/ray_aabb", code: "capacity-overflow" },
   { id: "geom/ray_tri", code: "capacity-overflow" },
   { id: "geom/sdf_round_box", code: "opcode-not-allowed" },
