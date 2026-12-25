@@ -24,12 +24,12 @@ const PREVIOUSLY_FAILING_NOW_VERIFIED: readonly string[] = [
   "img/denoise_atrous@0.0.0",
   "img/fmt_ppm_header@0.0.0",
   "img/write_png_stored@0.0.0",
+  "rast/clip_tri_frustum@0.0.0",
   "rast/tri_raster_z@0.0.0",
 ];
 
 const AUDITED_L2_EXCEPTIONS: ReadonlyMap<string, string> = new Map([
   ["core/fmt_u64_hex@0.0.0", "illegal-memory-access"],
-  ["rast/clip_tri_frustum@0.0.0", "illegal-memory-access"],
 ]);
 
 function loadBundle(rel: string): { contract: RoutineContract; code: number[] } {
@@ -109,13 +109,13 @@ test("catalog bundles pass verifyCatalogBundle and CLI catalog verify except pin
     assert.equal(parsed.code, expectedCode, `${rel}: expected ${expectedCode}, got ${parsed.code}`);
   }
 
-  // Validate catalog/exceptions.json covers exactly the 2 refused bundles with live SHA-256 digests.
+  // Validate catalog/exceptions.json covers exactly the 1 refused bundle with live SHA-256 digest.
   const ledgerText = readFileSync(join(ROOT, "catalog", "exceptions.json"), "utf8");
   const ledgerRes = parseExceptionsJson(ledgerText);
   assert.equal(ledgerRes.ok, true, ledgerRes.ok ? "" : `${ledgerRes.code}: ${ledgerRes.message}`);
   if (ledgerRes.ok) {
-    assert.equal(ledgerRes.ledger.max_exceptions, 2);
-    assert.equal(ledgerRes.ledger.exceptions.length, 2);
+    assert.equal(ledgerRes.ledger.max_exceptions, 1);
+    assert.equal(ledgerRes.ledger.exceptions.length, 1);
     const seen = new Set<string>();
     for (const ex of ledgerRes.ledger.exceptions) {
       assert.equal(AUDITED_L2_EXCEPTIONS.has(ex.range_id), true, `unexpected catalog exception ${ex.range_id}`);
@@ -126,7 +126,7 @@ test("catalog bundles pass verifyCatalogBundle and CLI catalog verify except pin
       assert.equal(ex.bytes_sha256, actualSha, `${ex.id} digest must match live code.hex bytes`);
       seen.add(ex.range_id);
     }
-    assert.equal(seen.size, 2);
+    assert.equal(seen.size, 1);
   }
 });
 
@@ -190,11 +190,23 @@ test("negative: img/denoise_atrous fails closed when dst span shrinks or inner l
   assert.equal(stepRes.code, "non-monotone-back-edge");
 });
 
-test("negative: rast/clip_tri_frustum fails closed without audited exception", () => {
+test("negative: rast/clip_tri_frustum fails closed when output span shrinks or write guard is removed", () => {
   const { contract, code } = loadBundle("rast/clip_tri_frustum@0.0.0");
-  const res = verifyContractBytes(contract, code);
-  assert.equal(res.ok, false, "clip_tri_frustum must fail closed without exception");
-  assert.equal(res.code, "illegal-memory-access");
+  assert.equal(verifyContractBytes(contract, code).ok, true);
+  // Shrinking verts_out span from 64 bytes to 48 bytes must fail closed.
+  const shrunk: RoutineContract = structuredClone(contract);
+  const outParam = shrunk.abi.params.find((p) => p.name === "verts_out");
+  assert.ok(outParam !== undefined && outParam.kind === "ptr");
+  outParam.span_bytes = { op: "const", value: 48 };
+  const shrunkRes = verifyContractBytes(shrunk, code);
+  assert.equal(shrunkRes.ok, false, "clip_tri_frustum with 48-byte verts_out must fail closed");
+  assert.equal(shrunkRes.code, "illegal-memory-access");
+  // Removing the `cmp eax, 4; jae` guard at 0x51..0x56 must fail closed.
+  assert.deepEqual(code.slice(0x51, 0x56), [0x83, 0xf8, 0x04, 0x73, 0x0c]);
+  const noGuard = nopOut(code, 0x51, 5);
+  const guardRes = verifyContractBytes(withCodeDigest(contract, noGuard), noGuard);
+  assert.equal(guardRes.ok, false, "clip_tri_frustum without count guard must fail closed");
+  assert.equal(guardRes.code, "illegal-memory-access");
 });
 
 test("negative: bvh_traverse fails closed when DFS stack push limit exceeds scratch capacity", () => {
@@ -532,7 +544,7 @@ test("negative: loopMaxTrips refuses conditional inc that does not dominate loop
   assert.equal(resB.code, "illegal-memory-access");
 });
 
-test("negative: rast/clip_tri_frustum is refused without audited exception and tampered bvh_build_sah fails closed", () => {
+test("negative: tampered geom/bvh_build_sah and rast/clip_tri_frustum fail closed", () => {
   const bvh = loadBundle("geom/bvh_build_sah@0.0.0");
   assert.equal(verifyContractBytes(bvh.contract, bvh.code).ok, true);
   // Removing the outer fuel decrement (`dec r10d` at 0x7f..0x82) must fail closed.
@@ -541,17 +553,12 @@ test("negative: rast/clip_tri_frustum is refused without audited exception and t
   assert.equal(verifyContractBytes(withSha(bvh.contract, noFuel), noFuel).ok, false);
 
   const clip = loadBundle("rast/clip_tri_frustum@0.0.0");
-  const clipRes = verifyContractBytes(clip.contract, clip.code);
-  assert.equal(clipRes.ok, false, "rast/clip_tri_frustum must fail closed without audited exception");
-  assert.equal(clipRes.code, "illegal-memory-access");
-
-  // Tampered clip bytes (e.g. movlhps / pre-loop advance / overwritten setcc) also remain refused.
-  const preAdvance = [
-    ...clip.code.slice(0, 0x0a),
-    0x48, 0x83, 0xc2, 0x40,
-    ...clip.code.slice(0x0a),
-  ];
-  assert.equal(verifyContractBytes(withSha(clip.contract, preAdvance), preAdvance).ok, false);
+  assert.equal(verifyContractBytes(clip.contract, clip.code).ok, true);
+  // Raising the second `cmp eax, 4` guard at 0x7f to `cmp eax, 5` must fail closed.
+  assert.deepEqual(clip.code.slice(0x7f, 0x84), [0x83, 0xf8, 0x04, 0x73, 0x0c]);
+  const widened = clip.code.slice();
+  widened[0x81] = 0x05;
+  assert.equal(verifyContractBytes(withSha(clip.contract, widened), widened).ok, false);
 });
 
 test("negative: alternate entry offsets, 64-bit sentinel cmp, counter-copy join, and zero-disp jcc fail closed", () => {

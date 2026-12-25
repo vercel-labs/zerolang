@@ -458,7 +458,6 @@ test("verify-leaf --profile selects zerolang-func-v2 and refuses unknown profile
  */
 const SELF_VERIFIED_REFUSALS: ReadonlyMap<string, string> = new Map([
   ["core/fmt_u64_hex", "illegal-memory-access"],
-  ["rast/clip_tri_frustum", "illegal-memory-access"],
 ]);
 
 test("all self_verified catalog routines pass static verification or fail closed at the audited exception boundary", () => {
