@@ -13,9 +13,12 @@ import { decodeArm64WithOracle } from "../src/verify/oracle-arm64.ts";
 import { compareWithOracle, crossCheck } from "../src/verify/cross-check.ts";
 import { compareWithArm64Oracle, crossCheckArm64 } from "../src/verify/cross-check-arm64.ts";
 import { verifyLeaf, verifyLeafWithStates } from "../src/verify/index.ts";
+import { verifyLeafIr } from "../src/verify/shadow-ir.ts";
 import {
   AVX2_PROFILE,
   AVX512_PROFILE,
+  FUNC_V2_PROFILE,
+  FUNC_V3_PROFILE,
   LEAF_PROFILE,
   SIMD_PROFILE,
   profileById,
@@ -333,14 +336,24 @@ test("side-channel DOITM fix refuses secret popcnt/bextr/bzhi and allows public 
     assert.equal(publicDoitm.ok, true, `${op.name} on public under doitm must pass: ${publicDoitm.ok ? "" : publicDoitm.message}`);
   }
 
-  // Pre-lookup ctEligible gate rejects non-eligible forms (e.g. bswap)
+  // Pre-lookup ctEligible gate rejects non-eligible forms (e.g. xadd), while bswap is now
+  // admitted in zerolang-func-v3 and CT-eligible under x86_64-doitm-v2.
+  const xaddDec = decodeLeaf(hexBytes("48 0f c1 c0 c3"));
+  assert.equal(xaddDec.ok, true);
+  if (xaddDec.ok) {
+    const xaddForm = xaddDec.insns[0]!;
+    assert.equal(deriveX64FormKeyFromDecoded(xaddForm), "base:xadd:reg");
+    assert.equal(lookupX64FormPolicy(xaddForm)?.ctEligible, false);
+    assert.equal(isX64FormCtEligible(xaddForm), false);
+  }
   const bswapDec = decodeLeaf(hexBytes("48 0f c8 c3"));
   assert.equal(bswapDec.ok, true);
   if (bswapDec.ok) {
     const bswapForm = bswapDec.insns[0]!;
     assert.equal(deriveX64FormKeyFromDecoded(bswapForm), "base:bswap:reg");
-    assert.equal(lookupX64FormPolicy(bswapForm)?.ctEligible, false);
-    assert.equal(isX64FormCtEligible(bswapForm), false);
+    assert.equal(lookupX64FormPolicy(bswapForm)?.verifyProfileMin, "zerolang-func-v3");
+    assert.equal(lookupX64FormPolicy(bswapForm)?.ctEligible, true);
+    assert.equal(isX64FormCtEligible(bswapForm), true);
   }
 });
 
@@ -652,4 +665,52 @@ test("inter-routine calls enforce feature-set containment and CLI/contract valid
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("zerolang-func-v3 branches cleanly above func-v2 and admits 32/64-bit bswap without altering frozen v1/v2 profiles", () => {
+  // Non-linear lattice order: func-v3 dominates leaf-v1 and func-v2, is incomparable with simd-v1..avx512-v1.
+  assert.equal(profileAdmits("zerolang-func-v3", "zerolang-func-v3"), true);
+  assert.equal(profileAdmits("zerolang-func-v3", "zerolang-func-v2"), true);
+  assert.equal(profileAdmits("zerolang-func-v3", "zerolang-leaf-v1"), true);
+  assert.equal(profileAdmits("zerolang-func-v2", "zerolang-func-v3"), false);
+  assert.equal(profileAdmits("zerolang-simd-v1", "zerolang-func-v3"), false);
+  assert.equal(profileAdmits("zerolang-avx2-v1", "zerolang-func-v3"), false);
+  assert.equal(profileAdmits("zerolang-avx512-v1", "zerolang-func-v3"), false);
+  assert.equal(profileAdmits("zerolang-func-v3", "zerolang-simd-v1"), false);
+  assert.equal(profileById("zerolang-func-v3")?.id, "zerolang-func-v3");
+  assert.equal(profileForAbiForArch(X86_64_ARCH, "zerolang-func-v3")?.id, "zerolang-func-v3");
+
+  // 32-bit `bswap eax; ret` (`0f c8 c3`) and 64-bit `bswap rax; ret` (`48 0f c8 c3`):
+  // refused by every frozen v1/v2 profile, accepted by FUNC_V3_PROFILE in both verifyLeaf and verifyLeafIr.
+  for (const hex of ["0f c8 c3", "48 0f c8 c3"]) {
+    const bytes = hexBytes(hex);
+    for (const frozen of [LEAF_PROFILE, FUNC_V2_PROFILE, SIMD_PROFILE, AVX2_PROFILE, AVX512_PROFILE]) {
+      const ref = verifyLeaf(bytes, frozen);
+      assert.equal(ref.ok, false, `${hex} must stay refused on frozen ${frozen.id}`);
+      assert.equal(ref.code, "opcode-not-allowed");
+    }
+    const okLeaf = verifyLeaf(bytes, FUNC_V3_PROFILE);
+    assert.equal(okLeaf.ok, true, `${hex} must verify on zerolang-func-v3: ${okLeaf.code}: ${okLeaf.message}`);
+    const okIr = verifyLeafIr(bytes, FUNC_V3_PROFILE);
+    assert.equal(okIr.ok, true, `${hex} must verify in shadow IR: ${okIr.code}: ${okIr.message}`);
+  }
+
+  // Constant 32-bit `mov eax, 0x12345678; bswap eax; ret` folds to exact 0x78563412 in both verifiers.
+  const constBswap = hexBytes("b8 78 56 34 12 0f c8 c3");
+  const cState = verifyLeafWithStates(constBswap, FUNC_V3_PROFILE);
+  assert.equal(cState.ok, true, cState.result.message);
+  if (!cState.ok) return;
+  const retState = cState.states[cState.states.length - 1]!;
+  assert.deepEqual(retState.regs[0]?.tag, "int");
+  if (retState.regs[0]?.tag === "int") {
+    assert.equal(retState.regs[0].lo, 0x78563412);
+    assert.equal(retState.regs[0].hi, 0x78563412);
+  }
+  const cIr = verifyLeafIr(constBswap, FUNC_V3_PROFILE);
+  assert.equal(cIr.ok, true, cIr.message);
+
+  // 16-bit `66 0f c8 c3` (`bswap ax`) stays refused even under zerolang-func-v3.
+  const bad16 = verifyLeaf(hexBytes("66 0f c8 c3"), FUNC_V3_PROFILE);
+  assert.equal(bad16.ok, false);
+  assert.equal(bad16.code, "opcode-not-allowed");
 });

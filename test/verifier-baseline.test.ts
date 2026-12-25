@@ -288,7 +288,7 @@ test("baseline pins all 112 native catalog bundles and verifies wasm catalog bun
     }
   }
 
-  assert.equal(nativeBundles.length, 188, "expected 188 native catalog bundles in tree");
+  assert.equal(nativeBundles.length, 189, "expected 189 native catalog bundles in tree");
   assert.equal(BASELINE.bundles.length, nativeBundles.length);
   assert.deepEqual(
     BASELINE.bundles.map((b) => b.path),
@@ -337,7 +337,7 @@ test("baseline pins all 112 native catalog bundles and verifies wasm catalog bun
 
   assert.equal(catalogOk, BASELINE.summary.bundles_catalog_verify_ok);
   assert.equal(catalogRefused, BASELINE.summary.bundles_catalog_verify_refused);
-  assert.equal(catalogOk, 187);
+  assert.equal(catalogOk, 188);
   assert.equal(catalogRefused, 1);
 });
 
