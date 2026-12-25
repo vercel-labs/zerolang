@@ -98,8 +98,8 @@ export const DARWIN_SLOT_SYSCALLS: readonly (readonly number[])[] = [
   [5, 6, 92], // 23 host_getcwd
   [15], // 24 host_chmod
   [199], // 25 host_seek
-  [6, 97, 104, 105, 106], // 26 host_tcp_listen
-  [6, 30, 105], // 27 host_tcp_accept
+  [6, 92, 97, 104, 105, 106], // 26 host_tcp_listen
+  [6, 30, 92, 105], // 27 host_tcp_accept
   [6, 97, 98, 105], // 28 host_tcp_connect
   [134], // 29 host_tcp_shutdown
   [6, 362], // 30 host_poll_create

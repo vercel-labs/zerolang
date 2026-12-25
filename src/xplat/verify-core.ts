@@ -616,6 +616,7 @@ function initialDefinedRegs(isa: IsaId, isMain: boolean): Set<string> {
     addX64GprFull(s, "rdi");
     if (!isMain) {
       for (let i = 1; i < X64_ARG_REGS.length; i++) addX64GprFull(s, X64_ARG_REGS[i]!);
+      for (let i = 0; i < 8; i++) s.add("xmm" + String(i));
     }
     for (let i = 0; i < X64_CALLEE_SAVED.length; i++) addX64GprFull(s, X64_CALLEE_SAVED[i]!);
   } else {
@@ -623,6 +624,10 @@ function initialDefinedRegs(isa: IsaId, isMain: boolean): Set<string> {
     s.add("x0");
     if (!isMain) {
       for (let i = 1; i < ARM64_ARG_REGS.length; i++) s.add(ARM64_ARG_REGS[i]!);
+      for (let i = 0; i < 8; i++) {
+        s.add("v" + String(i) + "_lo");
+        s.add("v" + String(i) + "_hi");
+      }
     }
     for (let i = 0; i < ARM64_CALLEE_SAVED.length; i++) s.add(ARM64_CALLEE_SAVED[i]!);
   }
@@ -1081,7 +1086,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
 
     // 2b: Forward dataflow over defined registers & callee-saved preservation.
     const inState = new Map<number, FlowState>();
-    const isMain = entryOff === 0;
+    const isMain = entryOff === 0 && opts.entryMode !== "leaf";
     inState.set(entryIdx, {
       defined: initialDefinedRegs(isa, isMain),
       preserved: initialPreservedCalleeSaved(isa),

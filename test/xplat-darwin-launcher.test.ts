@@ -557,6 +557,91 @@ test("live darwin-aarch64 guest-exec-macos conformance, Seatbelt, timeout, SIGTR
     rmSync(nonExecDir, { recursive: true, force: true });
   }
 
+  // 2a3. Phase 12 Net & poll 26..32 loopback conformance on darwin-aarch64
+  const netWords: number[] = [];
+  const nEmit = (...ws: number[]): void => {
+    for (const w of ws) netWords.push(w >>> 0);
+  };
+  const nCall = (slotIdx: number): void => {
+    const pc = netWords.length * 4;
+    const rel = (slotOffset(slotIdx) - pc) >> 2;
+    nEmit((0x94000000 | (rel & 0x03ffffff)) >>> 0);
+  };
+  const nFail = (step: number): void => {
+    nEmit((0xd2800000 | ((step & 0xffff) << 5)) >>> 0);
+    nCall(0);
+  };
+  const nCheckEq = (imm: number, step: number): void => {
+    nEmit((0xf100001f | ((imm & 0xfff) << 10)) >>> 0, 0x54000060);
+    nFail(step);
+  };
+  const nCheckNeg = (immPos: number, step: number): void => {
+    nEmit((0xb100001f | ((immPos & 0xfff) << 10)) >>> 0, 0x54000060);
+    nFail(step);
+  };
+  const nCheckGt0 = (step: number): void => {
+    nEmit(0xf100001f, 0x5400006c);
+    nFail(step);
+  };
+  const DARWIN_NET_PORT = 39441;
+  nEmit(0xa9bb7bfd, 0x910003fd, 0xa90153f3, 0xa9025bf5, 0xa90363f7, 0xf90023f9);
+  nEmit(0xf9401415, 0x900000b3); // x21 = scratch_ptr, x19 = rodata (0x18000)
+  nEmit(0x52800fe9, 0x72a02009, 0xb90002a9); // 127.0.0.1 at [x21+0]
+  // listen -> dup EADDRINUSE -> idle accept EAGAIN -> poll_create -> poll_ctl(ADD) -> idle wait -> connect -> wait(IN) -> accept
+  nEmit(0xaa1503e0, (0xd2800001 | (DARWIN_NET_PORT << 5)) >>> 0, 0xd2800202); nCall(26); nCheckGt0(1); nEmit(0xaa0003f6);
+  nEmit(0xaa1503e0, (0xd2800001 | (DARWIN_NET_PORT << 5)) >>> 0, 0xd2800202); nCall(26); nCheckNeg(98, 2);
+  nEmit(0xaa1603e0); nCall(27); nCheckNeg(11, 3);
+  nCall(30); nCheckGt0(4); nEmit(0xaa0003f7);
+  nEmit(0xaa1703e0, 0xd2800021, 0xaa1603e2, 0xd2800023, 0xd2800c84); nCall(31); nCheckEq(0, 5);
+  nEmit(0xaa1703e0, 0x910102a1, 0xd2800102, 0xd28000a3); nCall(32); nCheckEq(0, 6);
+  nEmit(0xaa1503e0, (0xd2800001 | (DARWIN_NET_PORT << 5)) >>> 0); nCall(28); nCheckGt0(7); nEmit(0xaa0003f8);
+  nEmit(0xaa1703e0, 0x910102a1, 0xd2800102, 0xd2807d03); nCall(32); nCheckGt0(8);
+  nEmit(0xb94042a0); nCheckEq(100, 81); nEmit(0xb94046a0, 0x92400000); nCheckEq(1, 82);
+  nEmit(0xaa1603e0); nCall(27); nCheckGt0(9); nEmit(0xaa0003f9);
+  // srv_h ADD(IN, 200) -> cli write PING -> wait(IN, 200) -> srv read PING -> MOD(OUT, 201) -> wait(OUT, 201) -> srv write PONG -> shutdown(WR) -> cli read PONG + EOF -> DEL -> close -> ECONNREFUSED -> EBADF
+  nEmit(0xaa1703e0, 0xd2800021, 0xaa1903e2, 0xd2800023, 0xd2801904); nCall(31); nCheckEq(0, 10);
+  nEmit(0xaa1803e0, 0xaa1303e1, 0xd2800082); nCall(2); nCheckEq(4, 11);
+  nEmit(0xaa1703e0, 0x910102a1, 0xd2800102, 0xd2807d03); nCall(32); nCheckGt0(12);
+  nEmit(0xb94042a0); nCheckEq(200, 121); nEmit(0xb94046a0, 0x92400000); nCheckEq(1, 122);
+  nEmit(0xaa1903e0, 0x910402a1, 0xd2800202); nCall(1); nCheckEq(4, 13);
+  nEmit(0xb94102a0, 0xb9400269, 0xeb09001f, 0x54000060); nFail(131);
+  nEmit(0xaa1703e0, 0xd2800061, 0xaa1903e2, 0xd2800083, 0xd2801924); nCall(31); nCheckEq(0, 14);
+  nEmit(0xaa1703e0, 0x910102a1, 0xd2800102, 0xd2807d03); nCall(32); nCheckGt0(15);
+  nEmit(0xb94042a0); nCheckEq(201, 151); nEmit(0xb94046a0, 0x927e0000); nCheckEq(4, 152);
+  nEmit(0xaa1903e0, 0x91001261, 0xd2800082); nCall(2); nCheckEq(4, 16);
+  nEmit(0xaa1903e0, 0xd2800021); nCall(29); nCheckEq(0, 17);
+  nEmit(0xaa1803e0, 0x910402a1, 0xd2800202); nCall(1); nCheckEq(4, 18);
+  nEmit(0xb94102a0, 0xb9400669, 0xeb09001f, 0x54000060); nFail(181);
+  nEmit(0xaa1803e0, 0x910402a1, 0xd2800202); nCall(1); nCheckEq(0, 19);
+  nEmit(0xaa1703e0, 0xd2800041, 0xaa1903e2, 0xd2800003, 0xd2800004); nCall(31); nCheckEq(0, 20);
+  nEmit(0xaa1703e0, 0xd2800041, 0xaa1603e2, 0xd2800003, 0xd2800004); nCall(31); nCheckEq(0, 21);
+  nEmit(0xaa1903e0); nCall(3); nCheckEq(0, 22);
+  nEmit(0xaa1803e0); nCall(3); nCheckEq(0, 221);
+  nEmit(0xaa1603e0); nCall(3); nCheckEq(0, 222);
+  nEmit(0xaa1703e0); nCall(3); nCheckEq(0, 223);
+  nEmit(0xaa1503e0, (0xd2800001 | (DARWIN_NET_PORT << 5)) >>> 0); nCall(28); nCheckNeg(111, 23);
+  nEmit(0xd284e1e0); nCall(27); nCheckNeg(9, 24);
+  nEmit(0xd284e1e0, 0xd2800021); nCall(29); nCheckNeg(9, 241);
+  nEmit(0xd2800020, 0x91002261, 0xd28000e2); nCall(2);
+  nEmit(0xd2800000); nCall(0);
+  nEmit(0xf94023f9, 0xa94363f7, 0xa9425bf5, 0xa94153f3, 0xa8c57bfd, 0xd65f03c0);
+  const netCoreBytes: number[] = [];
+  for (const w of netWords) netCoreBytes.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+  const netRes = runDarwinPortableNative({
+    coreBytes: netCoreBytes,
+    rodataBytes: Array.from(Buffer.from("PINGPONGNET_OK\n", "utf8")),
+    allowedHostSlots: [
+      "host_exit", "host_read", "host_write", "host_close",
+      "host_tcp_listen", "host_tcp_accept", "host_tcp_connect", "host_tcp_shutdown",
+      "host_poll_create", "host_poll_ctl", "host_poll_wait",
+    ],
+    guestExecPath: helper,
+  });
+  assert.equal(netRes.ok, true, netRes.error);
+  assert.equal(netRes.outcome, "exited");
+  assert.equal(netRes.exit, 0);
+  assert.equal(netRes.stdout, "NET_OK\n");
+
   // 3. Deterministic timeout via kqueue
   const toRes = runDarwinPortableNative({
     coreBytes: buildDarwinTimeoutLoopCore(),

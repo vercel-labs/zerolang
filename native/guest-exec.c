@@ -467,7 +467,11 @@ static int check_leaf_case_syscalls(const char *spec, char *bad, size_t bad_size
  * declared list and not a proof: nothing here says the image calls only these, and
  * deriving the set from the image belongs to a later phase. */
 static const char *const ELF_SYSCALLS[] = {
-    "read",   "write",   "writev",  "openat", "close",  "lseek",       "fstat",
+    "read",   "write",   "writev",
+#ifdef SYS_open
+    "open",
+#endif
+    "openat", "close",  "lseek",       "fstat",
     "dup",
 #ifdef SYS_dup2
     "dup2",
