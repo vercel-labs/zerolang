@@ -7,12 +7,13 @@
  * and fail-closed refusal of unlisted or mismatched WASI imports.
  */
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { closeSync, ftruncateSync, mkdirSync, mkdtempSync, openSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
 import { WasiPreview1Host, buildWasiPreview1Imports, i32Val, i64Val } from "../src/wasm/interp/index.ts";
+import { MAX_FIXTURE_ENTRIES } from "../src/wasm/interp/wasi-host.ts";
 import { decodeWasmModule } from "../src/wasm/interp/decode.ts";
 import { findWasmTemplate, materializeWasmTemplate } from "../src/wasm/templates.ts";
 import { traceWasmModule } from "../src/wasm/trace.ts";
@@ -247,7 +248,14 @@ test("all 18 WASI preview1 functions enforce RO /fixture confinement, nested iov
     assert.notEqual(Buffer.from(mem3.subarray(0, 32)).toString("hex"), "00".repeat(32));
     csprngHost.closeAll();
 
-    // 4. fd_prestat_get + fd_prestat_dir_name on fd 3 (/fixture)
+    const putStr = (off: number, s: string): number => {
+      const b = Buffer.from(s, "utf8");
+      mem.set(b, off);
+      return b.length;
+    };
+
+    // 4. fd_prestat_get + fd_prestat_dir_name on fd 3 (/fixture) and RO path_open confinement (Linux descriptor-relative snapshot)
+    if (process.platform === "linux") {
     assert.equal(call("fd_prestat_get", [i32Val(3), i32Val(128)]), 0);
     assert.equal(dv.getUint32(128, true), 0);
     assert.equal(dv.getUint32(132, true), 8); // "/fixture".length
@@ -256,11 +264,6 @@ test("all 18 WASI preview1 functions enforce RO /fixture confinement, nested iov
     assert.equal(call("fd_prestat_get", [i32Val(4), i32Val(128)]), 8); // EBADF
 
     // 5. path_open (RO), fd_read, fd_seek, fd_filestat_get, fd_fdstat_get, fd_readdir, path_filestat_get, fd_close
-    const putStr = (off: number, s: string): number => {
-      const b = Buffer.from(s, "utf8");
-      mem.set(b, off);
-      return b.length;
-    };
     const helloLen = putStr(200, "hello.txt");
     assert.equal(
       call("path_open", [i32Val(3), i32Val(0), i32Val(200), i32Val(helloLen), i32Val(0), i64Val(2, 0), i64Val(0, 0), i32Val(0), i32Val(240)]),
@@ -320,6 +323,9 @@ test("all 18 WASI preview1 functions enforce RO /fixture confinement, nested iov
       call("path_open", [i32Val(3), i32Val(0), i32Val(200), i32Val(symLen), i32Val(0), i64Val(2, 0), i64Val(0, 0), i32Val(0), i32Val(240)]),
       2, // EACCES on symlink
     );
+    } else {
+      assert.equal(host.summary().fixtureGranted, false);
+    }
 
     // 7. Nested iovec OOB returns EFAULT (21) cleanly
     dv.setUint32(300, 65530, true);
@@ -358,7 +364,7 @@ test("all 18 WASI preview1 functions enforce RO /fixture confinement, nested iov
   }
 });
 
-test("security regression: replacing fixtureDir with a symlink to outside mid-run still serves only the immutable snapshot", () => {
+test("security regression: replacing fixtureDir with a symlink to outside mid-run still serves only the immutable snapshot", { skip: process.platform !== "linux" }, () => {
   const parentDir = join(scratch, "swap-parent");
   const fixDir = join(parentDir, "fixture");
   const outsideDir = join(scratch, "swap-outside");
@@ -420,6 +426,102 @@ test("security regression: replacing fixtureDir with a symlink to outside mid-ru
     assert.ok(listing.includes("hello.txt"));
     assert.equal(listing.includes("secret.txt"), false);
   } finally {
+    host.closeAll();
+  }
+});
+
+test("security regression: symlink fixtureDir root is refused fail-closed, and rejected oversized sparse files count against MAX_FIXTURE_ENTRIES", { skip: process.platform !== "linux" }, () => {
+  // 1. Symlink fixture root must be refused fail-closed (no root symlink following).
+  const realTarget = join(scratch, "real-root");
+  const symRoot = join(scratch, "sym-root");
+  mkdirSync(realTarget, { recursive: true });
+  writeFileSync(join(realTarget, "a.txt"), "data");
+  symlinkSync(realTarget, symRoot);
+
+  const symRep = traceWasmModule(makeWasiHelloModule(0), { fixtureDir: symRoot });
+  assert.equal(symRep.ok, false);
+  assert.equal(symRep.code, "fixture-unavailable");
+
+  // 2. Directory full of oversized sparse files (> MAX_FIXTURE_ENTRIES) exhausts entry budget
+  //    and stops before visiting trailing files instead of doing unbounded work.
+  const sparseDir = join(scratch, "sparse-budget");
+  mkdirSync(sparseDir, { recursive: true });
+  const oversizedCount = MAX_FIXTURE_ENTRIES + 64;
+  for (let i = 0; i < oversizedCount; i++) {
+    const p = join(sparseDir, "a_" + String(i).padStart(4, "0") + ".bin");
+    const fd = openSync(p, "w");
+    ftruncateSync(fd, 80 * 1024 * 1024); // 80 MiB sparse (> 64 MiB fixture byte cap)
+    closeSync(fd);
+  }
+  writeFileSync(join(sparseDir, "zzz_tail.txt"), "should-not-be-visited");
+
+  const host = new WasiPreview1Host({ fixtureDir: sparseDir });
+  try {
+    const mem = new Uint8Array(4096);
+    const tail = Buffer.from("zzz_tail.txt", "utf8");
+    mem.set(tail, 0);
+    const res = host.makeHostFunc("path_open")!.call(
+      [i32Val(3), i32Val(0), i32Val(0), i32Val(tail.length), i32Val(0), i64Val(2, 0), i64Val(0, 0), i32Val(0), i32Val(64)],
+      mem,
+    );
+    assert.equal(res.ok, true);
+    if (res.ok) {
+      assert.equal(res.values[0]!.a >>> 0, 44, "zzz_tail.txt past MAX_FIXTURE_ENTRIES rejected entries must not be visited (ENOENT)");
+    }
+  } finally {
+    host.closeAll();
+  }
+});
+
+test("proc_exit called from a module start section exits cleanly (ok on 0, non-zero exitCode on non-zero)", () => {
+  const makeStartExitModule = (exitCode: number): Uint8Array => {
+    const code = [0x00, 0x41, exitCode & 0x7f, 0x10, 0x00, 0x0b];
+    return new Uint8Array([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...wasmSection(1, [0x02, 0x60, 0x01, 0x7f, 0x00, 0x60, 0x00, 0x00]),
+      ...wasmSection(2, [0x01, ...wasmStr("wasi_snapshot_preview1"), ...wasmStr("proc_exit"), 0x00, 0x00]),
+      ...wasmSection(3, [0x01, 0x01]),
+      ...wasmSection(7, [0x01, ...wasmStr("_start"), 0x00, 0x01]),
+      ...wasmSection(8, [0x01]), // Start section: func 1
+      ...wasmSection(10, [0x01, code.length, ...code]),
+    ]);
+  };
+
+  const okRep = traceWasmModule(makeStartExitModule(0));
+  assert.equal(okRep.ok, true);
+  assert.equal(okRep.status, "exited");
+  assert.equal(okRep.code, "exited");
+  assert.equal(okRep.wasi?.exited, true);
+  assert.equal(okRep.wasi?.exitCode, 0);
+
+  const errRep = traceWasmModule(makeStartExitModule(5));
+  assert.equal(errRep.ok, false);
+  assert.equal(errRep.status, "exited");
+  assert.equal(errRep.code, "wasi-exit");
+  assert.equal(errRep.wasi?.exited, true);
+  assert.equal(errRep.wasi?.exitCode, 5);
+});
+
+test("CLOCKID_MONOTONIC does not go backwards when wall clock Date.now jumps backwards", () => {
+  const host = new WasiPreview1Host();
+  const mem = new Uint8Array(64);
+  const dv = new DataView(mem.buffer);
+  const origNow = Date.now;
+  try {
+    const fn = host.makeHostFunc("clock_time_get")!;
+    const r1 = fn.call([i32Val(1), i64Val(0, 0), i32Val(0)], mem);
+    assert.equal(r1.ok, true);
+    const t1 = dv.getBigUint64(0, true);
+
+    // Simulate wall clock stepping backwards by 60 seconds
+    Date.now = () => origNow() - 60_000;
+    const r2 = fn.call([i32Val(1), i64Val(0, 0), i32Val(8)], mem);
+    assert.equal(r2.ok, true);
+    const t2 = dv.getBigUint64(8, true);
+
+    assert.ok(t2 >= t1, `monotonic clock went backwards: ${String(t2)} < ${String(t1)}`);
+  } finally {
+    Date.now = origNow;
     host.closeAll();
   }
 });

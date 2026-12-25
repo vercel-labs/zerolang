@@ -26,10 +26,9 @@ import {
   openSync,
   readSync,
   readdirSync,
-  realpathSync,
+  statSync,
   type Stats,
 } from "node:fs";
-import { join } from "node:path";
 
 import type { WasmFuncType } from "../types.ts";
 import { WASI_FIXTURE_FD, WASI_FIXTURE_PATH, WASI_PREVIEW1_MODULE, checkWasiImport } from "../wasi.ts";
@@ -128,10 +127,11 @@ const DEFAULT_STDIO_CAP: number = 65536;
 
 // Bounded fixture snapshot caps (enforced before guest execution begins)
 const MAX_FIXTURE_DEPTH: number = 32;
-const MAX_FIXTURE_ENTRIES: number = 1024;
+export const MAX_FIXTURE_ENTRIES: number = 1024;
 const MAX_FIXTURE_TOTAL_BYTES: number = 64 * 1024 * 1024;
 
 const HOST_O_RDONLY: number = constants.O_RDONLY;
+const HOST_O_DIRECTORY: number = process.platform === "win32" ? 0 : constants.O_DIRECTORY;
 const HOST_O_NOFOLLOW: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
 const HOST_O_NONBLOCK: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
 
@@ -265,10 +265,27 @@ function statTimeNs(ms: number): bigint {
   return BigInt(Math.floor(ms)) * 1_000_000n;
 }
 
-function readRegularFileBoundedForSnapshot(hostPath: string, budget: SnapshotBudget): SnapshotFileNode | null {
+function isSingleSafeEntryName(name: string): boolean {
+  if (name.length === 0 || name === "." || name === "..") return false;
+  for (let i = 0; i < name.length; i++) {
+    const ch = name.charCodeAt(i);
+    if (ch === 0 || ch === 47 || ch === 92) return false;
+  }
+  return true;
+}
+
+function fdRelativePath(dirFd: number, entryName: string): string {
+  return "/proc/self/fd/" + String(dirFd) + "/" + entryName;
+}
+
+function readRegularFileFromDirFd(
+  dirFd: number,
+  entryName: string,
+  budget: SnapshotBudget,
+): SnapshotFileNode | null {
   let fd = -1;
   try {
-    fd = openSync(hostPath, HOST_O_RDONLY | HOST_O_NOFOLLOW | HOST_O_NONBLOCK);
+    fd = openSync(fdRelativePath(dirFd, entryName), HOST_O_RDONLY | HOST_O_NOFOLLOW | HOST_O_NONBLOCK);
   } catch {
     return null;
   }
@@ -326,8 +343,14 @@ function readRegularFileBoundedForSnapshot(hostPath: string, budget: SnapshotBud
   }
 }
 
-function snapshotDirRecursive(
-  hostPath: string,
+/**
+ * Walks an already-open directory descriptor via `/proc/self/fd/<dirFd>/<entry>` so
+ * ancestor renames or directory swaps cannot redirect any child open outside the opened
+ * directory handle. Keeps `dirFd` open for the entire copy of its subtree and counts
+ * EVERY visited directory entry (accepted or rejected) against `MAX_FIXTURE_ENTRIES`.
+ */
+function snapshotOpenDirFd(
+  dirFd: number,
   depth: number,
   budget: SnapshotBudget,
 ): SnapshotDirNode | null {
@@ -336,20 +359,19 @@ function snapshotDirRecursive(
   }
   let dirStat: Stats;
   try {
-    dirStat = lstatSync(hostPath);
+    dirStat = fstatSync(dirFd);
   } catch {
     return null;
   }
-  if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) {
+  if (!dirStat.isDirectory()) {
     return null;
   }
   let rawNames: string[];
   try {
-    rawNames = readdirSync(hostPath).sort();
+    rawNames = readdirSync("/proc/self/fd/" + String(dirFd)).sort();
   } catch {
     return null;
   }
-  budget.entries += 1;
   const dirIno = budget.nextIno++;
   const entries = new Map<string, SnapshotNode>();
   const sortedNames: string[] = [];
@@ -357,28 +379,44 @@ function snapshotDirRecursive(
   for (let i = 0; i < rawNames.length; i++) {
     if (budget.entries >= MAX_FIXTURE_ENTRIES) break;
     const name = rawNames[i]!;
-    if (name === "." || name === ".." || name.length === 0) continue;
-    const childPath = join(hostPath, name);
+    if (!isSingleSafeEntryName(name)) continue;
+    // Charge every visited entry against the budget up front, whether accepted or rejected.
+    budget.entries += 1;
+
+    const childRel = fdRelativePath(dirFd, name);
     let st: Stats;
     try {
-      st = lstatSync(childPath);
+      st = lstatSync(childRel);
     } catch {
       continue;
     }
     if (st.isSymbolicLink()) {
-      budget.entries += 1;
       entries.set(name, { kind: "symlink", ino: budget.nextIno++ });
       sortedNames.push(name);
     } else if (st.isDirectory()) {
-      const childDir = snapshotDirRecursive(childPath, depth + 1, budget);
-      if (childDir !== null) {
-        entries.set(name, childDir);
-        sortedNames.push(name);
+      if (depth + 1 > MAX_FIXTURE_DEPTH) continue;
+      let childFd = -1;
+      try {
+        childFd = openSync(childRel, HOST_O_RDONLY | HOST_O_DIRECTORY | HOST_O_NOFOLLOW | HOST_O_NONBLOCK);
+        const childDir = snapshotOpenDirFd(childFd, depth + 1, budget);
+        if (childDir !== null) {
+          entries.set(name, childDir);
+          sortedNames.push(name);
+        }
+      } catch {
+        // Entry disappeared, was swapped for a symlink, or could not be opened as a directory.
+      } finally {
+        if (childFd >= 0) {
+          try {
+            closeSync(childFd);
+          } catch {
+            // ignore close errors
+          }
+        }
       }
     } else if (st.isFile()) {
-      const childFile = readRegularFileBoundedForSnapshot(childPath, budget);
+      const childFile = readRegularFileFromDirFd(dirFd, name, budget);
       if (childFile !== null) {
-        budget.entries += 1;
         entries.set(name, childFile);
         sortedNames.push(name);
       }
@@ -396,15 +434,39 @@ function snapshotDirRecursive(
   };
 }
 
-function snapshotFixtureRoot(fixtureDir: string): SnapshotDirNode | null {
-  let real: string;
-  try {
-    real = realpathSync(fixtureDir);
-  } catch {
+/**
+ * Opens `fixtureDir` once as a directory descriptor (refusing a symlink root via `O_NOFOLLOW`)
+ * and snapshots its contents strictly through descriptor-relative Linux `/proc/self/fd/<fd>`
+ * opens. Fails closed on platforms or environments where `/proc/self/fd` descriptor-relative
+ * confinement is unavailable.
+ */
+export function snapshotFixtureRoot(fixtureDir: string): SnapshotDirNode | null {
+  if (process.platform !== "linux") {
     return null;
   }
-  const budget: SnapshotBudget = { nextIno: 1, entries: 0, totalBytes: 0 };
-  return snapshotDirRecursive(real, 0, budget);
+  let rootFd = -1;
+  try {
+    rootFd = openSync(fixtureDir, HOST_O_RDONLY | HOST_O_DIRECTORY | HOST_O_NOFOLLOW | HOST_O_NONBLOCK);
+    const fdStat = fstatSync(rootFd);
+    if (!fdStat.isDirectory()) return null;
+    // Verify procfs magic-link resolution points to the exact opened descriptor inode.
+    const procStat = statSync("/proc/self/fd/" + String(rootFd));
+    if (procStat.dev !== fdStat.dev || procStat.ino !== fdStat.ino) {
+      return null;
+    }
+    const budget: SnapshotBudget = { nextIno: 1, entries: 1, totalBytes: 0 };
+    return snapshotOpenDirFd(rootFd, 0, budget);
+  } catch {
+    return null;
+  } finally {
+    if (rootFd >= 0) {
+      try {
+        closeSync(rootFd);
+      } catch {
+        // ignore close errors
+      }
+    }
+  }
 }
 
 export class WasiPreview1Host {
@@ -423,6 +485,7 @@ export class WasiPreview1Host {
   private testRngState: number | null;
   private readonly clockStartNs: bigint | null;
   private clockTicks: bigint = 0n;
+  private lastMonotonicNs: bigint = 0n;
   public exited: boolean = false;
   public exitCode: number | null = null;
   public readonly importedFunctions: string[] = [];
@@ -625,8 +688,12 @@ export class WasiPreview1Host {
           if (this.clockStartNs !== null) {
             this.clockTicks += 1000n;
             ns = this.clockStartNs + this.clockTicks;
-          } else {
+          } else if (clockId === 0) {
             ns = BigInt(Date.now()) * 1_000_000n;
+          } else {
+            const mono = BigInt(Math.floor(performance.now() * 1_000_000));
+            ns = mono < this.lastMonotonicNs ? this.lastMonotonicNs : mono;
+            this.lastMonotonicNs = ns;
           }
           writeU64BigInt(mem0, outPtr, ns);
           return okErrno(WASI_ESUCCESS);
@@ -1063,6 +1130,14 @@ export function buildWasiPreview1Imports(
   }
 
   const host = new WasiPreview1Host(opts);
+  if (opts.fixtureDir !== undefined && opts.fixtureDir !== null && opts.fixtureDir.length > 0 && !host.summary().fixtureGranted) {
+    host.closeAll();
+    return {
+      ok: false,
+      code: "fixture-unavailable",
+      detail: "cannot establish confined descriptor-relative snapshot for --fixture-dir",
+    };
+  }
   const imports: ImportEntry[] = [];
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i]!;

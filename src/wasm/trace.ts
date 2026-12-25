@@ -687,6 +687,39 @@ export function traceWasmModule(
   if (!instRes.ok) {
     const faultSource =
       sourceMap !== null && lastExecByteOffset >= 0 ? sourceForOffset(sourceMap, lastExecByteOffset) : null;
+    if (wasiHost !== null && wasiHost.exited) {
+      const wasiSummary = wasiHost.summary();
+      const exitOk = wasiSummary.exitCode === 0;
+      return {
+        ok: exitOk,
+        code: exitOk ? "exited" : "wasi-exit",
+        status: "exited",
+        exportName: options.exportName ?? null,
+        values: [],
+        trap: null,
+        reason: null,
+        detail: exitOk ? null : `proc_exit(${String(wasiSummary.exitCode)})`,
+        funcIndex: lastExecFuncIndex >= 0 ? lastExecFuncIndex : null,
+        pc: lastExecPc >= 0 ? lastExecPc : null,
+        byteOffset: lastExecByteOffset >= 0 ? lastExecByteOffset : null,
+        source: faultSource,
+        steps: hookSteps,
+        fuelConsumed: hookFuelConsumed,
+        limits: limitEcho,
+        traceCount: trace.length,
+        traceTruncated,
+        instructionBytes,
+        trace,
+        calls,
+        returns,
+        memoryAccesses,
+        breakpointHit: null,
+        watchpointHit: null,
+        memDumpHex: null,
+        state: null,
+        wasi: wasiSummary,
+      };
+    }
     return failReport(
       instRes.trap !== null ? "trapped" : "instantiate-error",
       instRes.trap !== null ? "trapped" : "instantiate-error",
