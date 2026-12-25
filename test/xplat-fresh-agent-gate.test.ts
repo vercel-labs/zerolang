@@ -1,0 +1,223 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+
+import { ROOT } from "./harness.ts";
+import {
+  FRESH_AGENT_MANIFEST_SCHEMA,
+  FRESH_AGENT_SCORE_SCHEMA,
+  prepareIsolatedTrialWorkspace,
+  replayCandidateCrossOs,
+  scoreFreshAgentGate,
+  validateFreshAgentManifest,
+  type FreshAgentManifest,
+  type FreshAgentTrialRecord,
+} from "../bench/xplat-fresh-agent/gate.ts";
+import { PORTABLE_CAT_ARM64, PORTABLE_CAT_X64 } from "../src/xplat/index.ts";
+
+function makePassingDataset(): FreshAgentTrialRecord[] {
+  const out: FreshAgentTrialRecord[] = [];
+  const tasks: readonly { id: string; isa: "x86_64" | "aarch64"; cells: number }[] = [
+    { id: "XA-CAT-X64", isa: "x86_64", cells: 2 },
+    { id: "XA-CAT-ARM64", isa: "aarch64", cells: 3 },
+  ];
+  const arms: readonly ("L0" | "L1" | "M" | "W")[] = ["L0", "L1", "M", "W"];
+  for (const arm of arms) {
+    for (const t of tasks) {
+      for (let rep = 1; rep <= 5; rep++) {
+        out.push({
+          arm,
+          task_id: t.id,
+          isa: t.isa,
+          model: "google/gemini-4-neon",
+          rep,
+          passed: true,
+          attempts_used: 1,
+          hidden_wrong_answers: 0,
+          total_tokens: arm === "L0" ? 18000 : arm === "L1" ? 12000 : 12200,
+          cost_usd: arm === "L0" ? 0.12 : arm === "L1" ? 0.08 : 0.082,
+          wall_ms: 4500,
+          zero_os_bytes: arm !== "L0",
+          cross_os_core_identical: arm !== "L0",
+          cross_os_rodata_identical: arm !== "L0",
+          native_cells_passed: t.cells,
+          native_cells_required: t.cells,
+          model_authored_bytes: 96,
+          catalog_bytes: 0,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+test("preregistered Fresh-Agent Gate manifest validates all §9.2 arms, tasks, isolation, and numeric rules", () => {
+  const manifestPath = join(ROOT, "bench", "xplat-fresh-agent", "manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as FreshAgentManifest;
+  assert.equal(manifest.schema, FRESH_AGENT_MANIFEST_SCHEMA);
+  assert.equal(manifest.status, "not_measured");
+  const v = validateFreshAgentManifest(manifest);
+  assert.equal(v.ok, true);
+  assert.equal(manifest.preregistered_rules.min_independent_trials_per_cell, 5);
+  assert.equal(manifest.preregistered_rules.pass_at_3_floor, 0.8);
+  assert.equal(manifest.preregistered_rules.non_inferiority_margin, 1.1);
+  assert.equal(manifest.preregistered_rules.hidden_wrong_answers_allowed, 0);
+
+  // Negative fixture: invalid manifest with < 5 trials or non-zero hidden wrong answers must fail closed.
+  const badManifest: FreshAgentManifest = {
+    ...manifest,
+    preregistered_rules: {
+      ...manifest.preregistered_rules,
+      min_independent_trials_per_cell: 3,
+      hidden_wrong_answers_allowed: 1,
+    },
+  };
+  const vBad = validateFreshAgentManifest(badManifest);
+  assert.equal(vBad.ok, false);
+});
+
+test("prepareIsolatedTrialWorkspace creates a disposable workspace with zero repo source or reference pilots", () => {
+  const manifest = JSON.parse(
+    readFileSync(join(ROOT, "bench", "xplat-fresh-agent", "manifest.json"), "utf8"),
+  ) as FreshAgentManifest;
+  const ws = prepareIsolatedTrialWorkspace({
+    skillDir: join(ROOT, "skills", "zerolang-xplat"),
+    task: manifest.tasks[0]!,
+    publicCasesJson: JSON.stringify({ cases: [{ name: "basic", stdin: "hi\n", stdout: "hi\n", exit: 0 }] }),
+  });
+  try {
+    assert.ok(ws.files.includes("task.md"));
+    assert.ok(ws.files.includes("tests/public.json"));
+    assert.equal(existsSync(join(ws.dir, "src")), false);
+    assert.equal(existsSync(join(ws.dir, "catalog")), false);
+    assert.equal(ws.files.some((f) => f.includes("portable-pilots")), false);
+  } finally {
+    rmSync(ws.dir, { recursive: true, force: true });
+  }
+});
+
+test("replayCandidateCrossOs enforces zero OS bytes, identical core/rodata digests across OSes, and local replay", () => {
+  const cases = [
+    { name: "hello", stdin: "hello cross-os\n", expected_stdout: "hello cross-os\n", expected_exit: 0 },
+    { name: "empty", stdin: "", expected_stdout: "", expected_exit: 0 },
+  ];
+
+  // Positive x86_64: packs unchanged for linux-x86_64 + win32-x86_64 with identical core_sha256.
+  const x64 = replayCandidateCrossOs({
+    isa: "x86_64",
+    coreHex: PORTABLE_CAT_X64.hex,
+    allowedHostSlots: PORTABLE_CAT_X64.allowedHostSlots,
+    cases,
+  });
+  assert.equal(x64.ok, true, x64.ok ? "" : x64.message);
+  if (x64.ok) {
+    assert.deepEqual(x64.packed_targets, ["linux-x86_64", "win32-x86_64"]);
+    assert.equal(x64.cross_os_core_identical, true);
+    assert.equal(x64.cross_os_rodata_identical, true);
+    assert.equal(x64.zero_os_bytes, true);
+  }
+
+  // Positive aarch64: packs unchanged for darwin-aarch64 + win32-aarch64 + runs cases in virtual host.
+  const arm64 = replayCandidateCrossOs({
+    isa: "aarch64",
+    coreHex: PORTABLE_CAT_ARM64.hex,
+    allowedHostSlots: PORTABLE_CAT_ARM64.allowedHostSlots,
+    cases,
+  });
+  assert.equal(arm64.ok, true, arm64.ok ? "" : arm64.message);
+  if (arm64.ok) {
+    assert.deepEqual(arm64.packed_targets, ["darwin-aarch64", "win32-aarch64"]);
+    assert.equal(arm64.cross_os_core_identical, true);
+    assert.equal(arm64.cross_os_rodata_identical, true);
+    assert.equal(arm64.local_cases_passed, 2);
+  }
+
+  // Negative 1: raw ELF container bytes must be refused fail-closed.
+  const badElf = replayCandidateCrossOs({
+    isa: "x86_64",
+    coreHex: "7f 45 4c 46 02 01 01 00",
+    allowedHostSlots: ["host_exit"],
+    cases: [],
+  });
+  assert.equal(badElf.ok, false);
+  if (!badElf.ok) assert.equal(badElf.code, "os-container-bytes-forbidden");
+
+  // Negative 2: raw Linux syscall instruction must be refused fail-closed.
+  const badSyscall = replayCandidateCrossOs({
+    isa: "x86_64",
+    coreHex: "b8 3c 00 00 00 31 ff 0f 05",
+    allowedHostSlots: ["host_exit"],
+    cases: [],
+  });
+  assert.equal(badSyscall.ok, false);
+  if (!badSyscall.ok) assert.equal(badSyscall.code, "core-raw-syscall-forbidden");
+});
+
+test("scoreFreshAgentGate passes valid L0/L1/M/W control dataset and fails closed on all 9 synthetic regressions", () => {
+  const base = makePassingDataset();
+  const okRes = scoreFreshAgentGate(base);
+  assert.equal(okRes.schema, FRESH_AGENT_SCORE_SCHEMA);
+  assert.equal(okRes.ok, true, JSON.stringify(okRes.failures));
+  assert.ok(okRes.l0_non_gating !== null);
+  assert.equal(okRes.arms.L1.pass_at_3, 1);
+  assert.equal(okRes.arms.M.pass_at_3, 1);
+  assert.equal(okRes.arms.W.pass_at_3, 1);
+  assert.equal(okRes.arms.M.mean_model_authored_bytes, 96);
+  assert.equal(okRes.arms.M.mean_catalog_bytes, 0);
+
+  // 1. Insufficient trials (< 5 per cell)
+  const few = base.filter((r) => !(r.arm === "M" && r.rep === 5));
+  const r1 = scoreFreshAgentGate(few);
+  assert.equal(r1.ok, false);
+  assert.ok(r1.failures.some((f) => f.code === "fa-insufficient-trials"));
+
+  // 2. Mock record rejected fail-closed
+  const mock = base.map((r, i) => (i === 0 ? { ...r, is_mock: true } : r));
+  const r2 = scoreFreshAgentGate(mock);
+  assert.equal(r2.ok, false);
+  assert.ok(r2.failures.some((f) => f.code === "fa-mock-record"));
+
+  // 3. Duplicate trial key
+  const dup = [...base, base[0]!];
+  const r3 = scoreFreshAgentGate(dup);
+  assert.equal(r3.ok, false);
+  assert.ok(r3.failures.some((f) => f.code === "fa-duplicate-trial"));
+
+  // 4. Hidden wrong answer (> 0)
+  const hwa = base.map((r) => (r.arm === "W" && r.rep === 1 && r.isa === "x86_64" ? { ...r, hidden_wrong_answers: 1 } : r));
+  const r4 = scoreFreshAgentGate(hwa);
+  assert.equal(r4.ok, false);
+  assert.ok(r4.failures.some((f) => f.code === "fa-hidden-wrong-answer"));
+
+  // 5. Token non-inferiority regression (> 1.1x vs L1)
+  const tokReg = base.map((r) => (r.arm === "M" ? { ...r, total_tokens: 18000 } : r));
+  const r5 = scoreFreshAgentGate(tokReg);
+  assert.equal(r5.ok, false);
+  assert.ok(r5.failures.some((f) => f.code === "fa-regression-tokens"));
+
+  // 6. USD cost non-inferiority regression (> 1.1x vs L1)
+  const costReg = base.map((r) => (r.arm === "W" ? { ...r, cost_usd: 0.14 } : r));
+  const r6 = scoreFreshAgentGate(costReg);
+  assert.equal(r6.ok, false);
+  assert.ok(r6.failures.some((f) => f.code === "fa-regression-cost"));
+
+  // 7. Pass rate drop vs L1 + Pass@3 floor violation
+  const passDrop = base.map((r) => (r.arm === "M" && r.rep <= 4 ? { ...r, passed: false } : r));
+  const r7 = scoreFreshAgentGate(passDrop);
+  assert.equal(r7.ok, false);
+  assert.ok(r7.failures.some((f) => f.code === "fa-regression-pass-rate"));
+  assert.ok(r7.failures.some((f) => f.code === "fa-pass-floor"));
+
+  // 8. Cross-OS core digest mismatch
+  const xos = base.map((r) => (r.arm === "M" && r.rep === 1 ? { ...r, cross_os_core_identical: false } : r));
+  const r8 = scoreFreshAgentGate(xos);
+  assert.equal(r8.ok, false);
+  assert.ok(r8.failures.some((f) => f.code === "fa-cross-os-mismatch"));
+
+  // 9. Native cell failure
+  const nativeFail = base.map((r) => (r.arm === "W" && r.rep === 2 ? { ...r, native_cells_passed: 1 } : r));
+  const r9 = scoreFreshAgentGate(nativeFail);
+  assert.equal(r9.ok, false);
+  assert.ok(r9.failures.some((f) => f.code === "fa-native-cell-failure"));
+});

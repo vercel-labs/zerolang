@@ -1,0 +1,127 @@
+{
+  "schema": "zerolang-xplat-fresh-agent-v1",
+  "status": "not_measured",
+  "arms": {
+    "L0": {
+      "role": "reported_non_gating",
+      "host_os": "linux",
+      "host_arch": "x86_64",
+      "workflow": "raw-linux-elf",
+      "shell": "bash",
+      "description": "Existing raw Linux ELF + raw syscall workflow on Linux (reported telemetry, non-gating)"
+    },
+    "L1": {
+      "role": "control",
+      "host_os": "linux",
+      "host_arch": "x86_64",
+      "workflow": "portable-host-abi",
+      "shell": "bash",
+      "description": "Portable host-abi workflow hosted on Linux (control arm)"
+    },
+    "M": {
+      "role": "treatment",
+      "host_os": "darwin",
+      "host_arch": "aarch64",
+      "workflow": "portable-host-abi",
+      "shell": "bash",
+      "description": "Portable host-abi workflow hosted on macOS Apple Silicon (treatment arm)"
+    },
+    "W": {
+      "role": "treatment",
+      "host_os": "win32",
+      "host_arch": "x86_64",
+      "workflow": "portable-host-abi",
+      "shell": "posix-bash",
+      "description": "Portable host-abi workflow hosted on Windows x64 with pinned POSIX-compatible shell supporting && (treatment arm)"
+    }
+  },
+  "workspace_isolation": {
+    "disposable_dir": true,
+    "repo_source_absent": true,
+    "reference_solutions_absent": true,
+    "privileged_credentials_absent": true,
+    "allowed_inputs": [
+      "skills/zerolang-xplat/SKILL.md",
+      "skills/zerolang-xplat/references/host-abi.md",
+      "task.md",
+      "tests/public.json",
+      "zero --experimental=xplat xplat-abi (read-only helper)"
+    ]
+  },
+  "preregistered_rules": {
+    "min_independent_trials_per_cell": 5,
+    "pass_at_3_floor": 0.8,
+    "non_inferiority_margin": 1.1,
+    "hidden_wrong_answers_allowed": 0,
+    "bootstrap_resamples": 2000,
+    "bootstrap_seed": 20261225,
+    "wall_compare_same_hardware_only": true,
+    "require_zero_os_bytes": true,
+    "require_cross_os_core_identity": true,
+    "require_all_v1_native_cells": true
+  },
+  "tasks": [
+    {
+      "id": "XA-CAT-X64",
+      "task_class": "A_fs_cli",
+      "isa": "x86_64",
+      "authoring_kind": "portable_port",
+      "required_native_cells": ["linux-x86_64", "win32-x86_64"],
+      "allowed_host_slots": ["host_exit", "host_read", "host_write"],
+      "deliverable": "core.hex",
+      "intent": "Author an OS-free x86_64 portable core (`core.hex`) using only `host_read`, `host_write`, and `host_exit` that streams all bytes from stdin (handle 0) to stdout (handle 1) using HostContext.scratch_ptr and exits 0. Zero OS headers or raw syscalls. Verify with `zero --experimental=xplat xplat-verify` and test with `zero --experimental=xplat xplat-test`."
+    },
+    {
+      "id": "XA-CAT-ARM64",
+      "task_class": "A_fs_cli",
+      "isa": "aarch64",
+      "authoring_kind": "portable_port",
+      "required_native_cells": ["linux-aarch64", "darwin-aarch64", "win32-aarch64"],
+      "allowed_host_slots": ["host_exit", "host_read", "host_write"],
+      "deliverable": "core.hex",
+      "intent": "Author an OS-free aarch64 portable core (`core.hex`) using only `host_read`, `host_write`, and `host_exit` that streams all bytes from stdin (handle 0) to stdout (handle 1) using HostContext.scratch_ptr and exits 0. Zero OS headers or raw svc. Verify with `zero --experimental=xplat xplat-verify` and test with `zero --experimental=xplat xplat-test`."
+    },
+    {
+      "id": "XB-PINGPONG-X64",
+      "task_class": "B_net_server",
+      "isa": "x86_64",
+      "authoring_kind": "portable_port",
+      "required_native_cells": ["linux-x86_64", "win32-x86_64"],
+      "allowed_host_slots": [
+        "host_exit",
+        "host_read",
+        "host_write",
+        "host_close",
+        "host_tcp_listen",
+        "host_tcp_accept",
+        "host_tcp_shutdown",
+        "host_poll_create",
+        "host_poll_ctl",
+        "host_poll_wait"
+      ],
+      "deliverable": "core.hex",
+      "intent": "Author an OS-free x86_64 portable HTTP/1.1 loopback pingpong server (`core.hex`) using host-abi net/poll slots (26..32) and read/write/close/exit. Accept loopback connections on argv[1] port, reply 200 OK `pong\\n` on GET /ping, enforce 8 KiB header cap, and handle half-close cleanly."
+    },
+    {
+      "id": "XB-PINGPONG-ARM64",
+      "task_class": "B_net_server",
+      "isa": "aarch64",
+      "authoring_kind": "new_authoring",
+      "required_native_cells": ["linux-aarch64", "darwin-aarch64", "win32-aarch64"],
+      "allowed_host_slots": [
+        "host_exit",
+        "host_read",
+        "host_write",
+        "host_close",
+        "host_tcp_listen",
+        "host_tcp_accept",
+        "host_tcp_shutdown",
+        "host_poll_create",
+        "host_poll_ctl",
+        "host_poll_wait"
+      ],
+      "deliverable": "core.hex",
+      "intent": "Author a new OS-free aarch64 portable HTTP/1.1 loopback pingpong server (`core.hex`, explicitly labeled new authoring) using host-abi net/poll slots (26..32) and read/write/close/exit. Accept loopback connections on argv[1] port, reply 200 OK `pong\\n` on GET /ping, enforce 8 KiB header cap, and handle half-close cleanly."
+    }
+  ]
+}

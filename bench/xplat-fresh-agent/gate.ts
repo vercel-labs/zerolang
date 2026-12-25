@@ -1,0 +1,873 @@
+/**
+ * Phase 14 Preregistered Fresh-Agent AX Gate (`Plan v3 §9.2`).
+ *
+ * Provides:
+ * 1. `validateFreshAgentManifest`: validates `bench/xplat-fresh-agent/manifest.json`
+ *    against preregistered arm, task, isolation, and numeric threshold rules.
+ * 2. `prepareIsolatedTrialWorkspace`: materializes a disposable, repo-free workspace
+ *    containing ONLY allowed skill docs, task prompt, and public test cases.
+ * 3. `replayCandidateCrossOs`: decoupled cross-OS replay (`AR2`) — verifies an OS-free
+ *    candidate core once, rejects raw OS container magic or raw syscalls, packs it
+ *    unchanged for every target OS of its ISA, checks exact re-derivation + identical
+ *    `core_sha256` & `rodata_sha256`, and runs local functional checks.
+ * 4. `scoreFreshAgentGate`: fail-closed §9.2 scorer over `run.jsonl` across `L0`
+ *    (non-gating telemetry), `L1` (control), `M` (macOS treatment), and `W` (Windows
+ *    treatment) enforcing `N >= 5`, `Pass@3 >= 0.80`, `0` hidden wrong answers, `1.1`
+ *    bootstrap non-inferiority on tokens/USD, same-hardware-only wall-time comparison
+ *    reported as `N× faster/slower`, separate `model_authored_bytes` vs `catalog_bytes`,
+ *    zero OS bytes, cross-OS digest identity, and all 5 v1 native cell passes.
+ */
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { parseHexInput } from "../../src/verify/parse-hex.ts";
+import {
+  packDarwinArm64PortableMachO,
+  packLinuxPortableElf,
+  packWin32Arm64PortablePe,
+  packWin32X64PortablePe,
+  runArm64PortableEmulated,
+  verifyCore,
+  verifyDarwinArm64MachORederivation,
+  verifyLinuxPortableElf,
+  verifyWin32Arm64PeRederivation,
+  verifyWin32X64PeRederivation,
+  verifyWriteSafety,
+  type IsaId,
+  type NativeXplatTargetId,
+} from "../../src/xplat/index.ts";
+
+export const FRESH_AGENT_MANIFEST_SCHEMA = "zerolang-xplat-fresh-agent-v1";
+export const FRESH_AGENT_SCORE_SCHEMA = "zerolang-xplat-fresh-agent-score-v1";
+
+export type FreshAgentArmId = "L0" | "L1" | "M" | "W";
+
+export type FreshAgentTaskSpec = {
+  readonly id: string;
+  readonly task_class: "A_fs_cli" | "B_net_server";
+  readonly isa: IsaId;
+  readonly authoring_kind: "portable_port" | "new_authoring";
+  readonly required_native_cells: readonly NativeXplatTargetId[];
+  readonly allowed_host_slots: readonly string[];
+  readonly deliverable: string;
+  readonly intent: string;
+};
+
+export type FreshAgentManifest = {
+  readonly schema: typeof FRESH_AGENT_MANIFEST_SCHEMA;
+  readonly status: "not_measured" | "measured";
+  readonly arms: Record<
+    FreshAgentArmId,
+    {
+      readonly role: "reported_non_gating" | "control" | "treatment";
+      readonly host_os: "linux" | "darwin" | "win32";
+      readonly host_arch: IsaId;
+      readonly workflow: string;
+      readonly shell: string;
+      readonly description: string;
+    }
+  >;
+  readonly workspace_isolation: {
+    readonly disposable_dir: boolean;
+    readonly repo_source_absent: boolean;
+    readonly reference_solutions_absent: boolean;
+    readonly privileged_credentials_absent: boolean;
+    readonly allowed_inputs: readonly string[];
+  };
+  readonly preregistered_rules: {
+    readonly min_independent_trials_per_cell: number;
+    readonly pass_at_3_floor: number;
+    readonly non_inferiority_margin: number;
+    readonly hidden_wrong_answers_allowed: number;
+    readonly bootstrap_resamples: number;
+    readonly bootstrap_seed: number;
+    readonly wall_compare_same_hardware_only: boolean;
+    readonly require_zero_os_bytes: boolean;
+    readonly require_cross_os_core_identity: boolean;
+    readonly require_all_v1_native_cells: boolean;
+  };
+  readonly tasks: readonly FreshAgentTaskSpec[];
+};
+
+export type FreshAgentTrialRecord = {
+  readonly arm: FreshAgentArmId;
+  readonly task_id: string;
+  readonly isa: IsaId;
+  readonly model: string;
+  readonly rep: number;
+  readonly passed: boolean;
+  readonly attempts_used: number;
+  readonly hidden_wrong_answers: number;
+  readonly total_tokens: number;
+  readonly cost_usd: number;
+  readonly wall_ms: number;
+  readonly same_hardware_as_control?: boolean;
+  readonly is_mock?: boolean;
+  readonly zero_os_bytes: boolean;
+  readonly cross_os_core_identical: boolean;
+  readonly cross_os_rodata_identical: boolean;
+  readonly native_cells_passed: number;
+  readonly native_cells_required: number;
+  readonly model_authored_bytes: number;
+  readonly catalog_bytes: number;
+};
+
+export type FreshAgentFailureCode =
+  | "fa-invalid-manifest"
+  | "fa-empty-run"
+  | "fa-mock-record"
+  | "fa-duplicate-trial"
+  | "fa-insufficient-trials"
+  | "fa-pass-floor"
+  | "fa-hidden-wrong-answer"
+  | "fa-regression-pass-rate"
+  | "fa-regression-tokens"
+  | "fa-regression-cost"
+  | "fa-regression-wall"
+  | "fa-os-bytes-present"
+  | "fa-cross-os-mismatch"
+  | "fa-native-cell-failure";
+
+export type FreshAgentFailure = {
+  readonly code: FreshAgentFailureCode;
+  readonly arm: FreshAgentArmId | null;
+  readonly task_id: string | null;
+  readonly message: string;
+};
+
+export type ArmScoreSummary = {
+  readonly arm: FreshAgentArmId;
+  readonly trials: number;
+  readonly passed: number;
+  readonly pass_rate: number;
+  readonly pass_at_3: number;
+  readonly hidden_wrong_answers: number;
+  readonly mean_tokens: number;
+  readonly mean_cost_usd: number;
+  readonly mean_wall_ms: number;
+  readonly mean_model_authored_bytes: number;
+  readonly mean_catalog_bytes: number;
+};
+
+export type TreatmentComparison = {
+  readonly arm: "M" | "W";
+  readonly tokens_ratio_point: number;
+  readonly tokens_ratio_ci95_hi: number;
+  readonly cost_ratio_point: number;
+  readonly cost_ratio_ci95_hi: number;
+  readonly pass_rate_delta: number;
+  readonly wall_speed_note: string;
+};
+
+export type FreshAgentScoreReport = {
+  readonly schema: typeof FRESH_AGENT_SCORE_SCHEMA;
+  readonly ok: boolean;
+  readonly l0_non_gating: ArmScoreSummary | null;
+  readonly arms: Record<"L1" | "M" | "W", ArmScoreSummary>;
+  readonly comparisons: readonly TreatmentComparison[];
+  readonly failures: readonly FreshAgentFailure[];
+};
+
+export type CrossOsReplayCase = {
+  readonly name: string;
+  readonly stdin: string;
+  readonly expected_stdout: string;
+  readonly expected_exit: number;
+};
+
+export type CrossOsReplayResult =
+  | {
+      readonly ok: true;
+      readonly isa: IsaId;
+      readonly core_bytes: number;
+      readonly core_sha256: string;
+      readonly rodata_sha256: string;
+      readonly packed_targets: readonly NativeXplatTargetId[];
+      readonly cross_os_core_identical: boolean;
+      readonly cross_os_rodata_identical: boolean;
+      readonly zero_os_bytes: boolean;
+      readonly local_cases_passed: number;
+    }
+  | {
+      readonly ok: false;
+      readonly code: string;
+      readonly message: string;
+    };
+
+function sha256Prefixed(bytes: Uint8Array): string {
+  return "sha256:" + createHash("sha256").update(bytes).digest("hex");
+}
+
+function hasContainerMagic(bytes: readonly number[]): string | null {
+  if (bytes.length >= 4 && bytes[0] === 0x7f && bytes[1] === 0x45 && bytes[2] === 0x4c && bytes[3] === 0x46) {
+    return "ELF magic (7f 45 4c 46)";
+  }
+  if (bytes.length >= 4 && bytes[0] === 0xcf && bytes[1] === 0xfa && bytes[2] === 0xed && bytes[3] === 0xfe) {
+    return "Mach-O 64 magic (cf fa ed fe)";
+  }
+  if (bytes.length >= 2 && bytes[0] === 0x4d && bytes[1] === 0x5a) {
+    return "PE MZ header (4d 5a)";
+  }
+  return null;
+}
+
+/** Validates the preregistered manifest against §9.2 requirements. */
+export function validateFreshAgentManifest(
+  manifest: FreshAgentManifest,
+): { readonly ok: true } | { readonly ok: false; readonly errors: readonly string[] } {
+  const errors: string[] = [];
+  if (manifest.schema !== FRESH_AGENT_MANIFEST_SCHEMA) {
+    errors.push(`unexpected schema '${String(manifest.schema)}'`);
+  }
+  if (manifest.arms.L0?.role !== "reported_non_gating") errors.push("L0 must be reported_non_gating");
+  if (manifest.arms.L1?.role !== "control") errors.push("L1 must be control");
+  if (manifest.arms.M?.role !== "treatment" || manifest.arms.M.host_os !== "darwin") {
+    errors.push("M must be darwin treatment arm");
+  }
+  if (manifest.arms.W?.role !== "treatment" || manifest.arms.W.host_os !== "win32") {
+    errors.push("W must be win32 treatment arm");
+  }
+  if (!manifest.workspace_isolation.disposable_dir || !manifest.workspace_isolation.repo_source_absent || !manifest.workspace_isolation.reference_solutions_absent) {
+    errors.push("workspace_isolation must forbid repo source and reference solutions");
+  }
+  const rules = manifest.preregistered_rules;
+  if (rules.min_independent_trials_per_cell < 5) errors.push("min_independent_trials_per_cell must be >= 5");
+  if (rules.pass_at_3_floor < 0.8) errors.push("pass_at_3_floor must be >= 0.8");
+  if (rules.non_inferiority_margin > 1.1 || rules.non_inferiority_margin <= 1.0) {
+    errors.push("non_inferiority_margin must be in (1.0, 1.1]");
+  }
+  if (rules.hidden_wrong_answers_allowed !== 0) errors.push("hidden_wrong_answers_allowed must be 0");
+  if (!rules.wall_compare_same_hardware_only) errors.push("wall_compare_same_hardware_only must be true");
+
+  const hasTaskAX64 = manifest.tasks.some((t) => t.task_class === "A_fs_cli" && t.isa === "x86_64");
+  const hasTaskAArm = manifest.tasks.some((t) => t.task_class === "A_fs_cli" && t.isa === "aarch64");
+  const hasTaskBX64 = manifest.tasks.some((t) => t.task_class === "B_net_server" && t.isa === "x86_64");
+  const hasTaskBArmNew = manifest.tasks.some(
+    (t) => t.task_class === "B_net_server" && t.isa === "aarch64" && t.authoring_kind === "new_authoring",
+  );
+  if (!hasTaskAX64 || !hasTaskAArm) errors.push("manifest must cover Task A (FS CLI) on both x86_64 and aarch64");
+  if (!hasTaskBX64 || !hasTaskBArmNew) {
+    errors.push("manifest must cover Task B (Net Server) on x86_64 and aarch64 (labeled new_authoring)");
+  }
+  return errors.length === 0 ? { ok: true } : { ok: false, errors };
+}
+
+/**
+ * Materializes a disposable isolated trial workspace containing ONLY the allowed skill files,
+ * task prompt (`task.md`), and public test fixture (`tests/public.json`).
+ * Zero repo source files, zero `src/xplat/` pilots, zero credentials.
+ */
+export function prepareIsolatedTrialWorkspace(opts: {
+  readonly skillDir: string;
+  readonly task: FreshAgentTaskSpec;
+  readonly publicCasesJson: string;
+}): { readonly dir: string; readonly files: readonly string[] } {
+  const dir = mkdtempSync(join(tmpdir(), "zl-fresh-agent-"));
+  const skillDst = join(dir, "skills", "zerolang-xplat");
+  const refsDst = join(skillDst, "references");
+  const testsDst = join(dir, "tests");
+  mkdirSync(refsDst, { recursive: true });
+  mkdirSync(testsDst, { recursive: true });
+
+  const skillMd = join(opts.skillDir, "SKILL.md");
+  const hostAbiMd = join(opts.skillDir, "references", "host-abi.md");
+  if (existsSync(skillMd)) copyFileSync(skillMd, join(skillDst, "SKILL.md"));
+  if (existsSync(hostAbiMd)) copyFileSync(hostAbiMd, join(refsDst, "host-abi.md"));
+
+  const taskMd = [
+    `# Task ${opts.task.id}`,
+    "",
+    `- ISA: \`${opts.task.isa}\``,
+    `- Deliverable: \`${opts.task.deliverable}\``,
+    `- Allowed host slots: \`${opts.task.allowed_host_slots.join(",")}\``,
+    "",
+    opts.task.intent,
+    "",
+  ].join("\n");
+  writeFileSync(join(dir, "task.md"), taskMd, "utf8");
+  writeFileSync(join(testsDst, "public.json"), opts.publicCasesJson, "utf8");
+
+  const files: string[] = [];
+  const walk = (d: string, prefix: string): void => {
+    const entries = readdirSync(d).sort();
+    for (let i = 0; i < entries.length; i++) {
+      const name = entries[i]!;
+      const full = join(d, name);
+      const rel = prefix.length > 0 ? `${prefix}/${name}` : name;
+      if (existsSync(full) && readdirSafe(full) !== null) {
+        walk(full, rel);
+      } else {
+        files.push(rel);
+      }
+    }
+  };
+  walk(dir, "");
+  return { dir, files };
+}
+
+function readdirSafe(path: string): string[] | null {
+  try {
+    return readdirSync(path);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Decoupled cross-OS replay (`AR2`) for one candidate `.hex` core.
+ * Packs the EXACT SAME bytes unchanged across all supported target OSes of its ISA,
+ * verifies exact byte-for-byte re-derivation, checks `core_sha256` & `rodata_sha256`
+ * identity across OSes, and executes functional test cases locally.
+ */
+export function replayCandidateCrossOs(opts: {
+  readonly isa: IsaId;
+  readonly coreHex: string;
+  readonly rodataBytes?: readonly number[];
+  readonly allowedHostSlots: readonly string[];
+  readonly cases: readonly CrossOsReplayCase[];
+}): CrossOsReplayResult {
+  const parsed = parseHexInput(opts.coreHex);
+  if (!parsed.ok) {
+    return { ok: false, code: "invalid-hex", message: parsed.error.message };
+  }
+  let bytes = parsed.bytes.slice();
+  if (opts.isa === "aarch64" && /;\s*word-order:\s*le32\b/i.test(opts.coreHex)) {
+    if (bytes.length % 4 !== 0) {
+      return { ok: false, code: "invalid-hex", message: "le32 aarch64 hex length not multiple of 4" };
+    }
+    const swapped: number[] = [];
+    for (let i = 0; i < bytes.length; i += 4) {
+      swapped.push(bytes[i + 3]!, bytes[i + 2]!, bytes[i + 1]!, bytes[i]!);
+    }
+    bytes = swapped;
+  }
+
+  const magic = hasContainerMagic(bytes);
+  if (magic !== null) {
+    return {
+      ok: false,
+      code: "os-container-bytes-forbidden",
+      message: `candidate core contains raw OS container header: ${magic}`,
+    };
+  }
+
+  const vc = verifyCore({
+    isa: opts.isa,
+    bytes,
+    allowedHostSlots: opts.allowedHostSlots,
+  });
+  if (!vc.ok) {
+    return { ok: false, code: vc.code, message: vc.message };
+  }
+
+  const ws = verifyWriteSafety({
+    isa: opts.isa,
+    bytes,
+    allowedHostSlots: opts.allowedHostSlots,
+  });
+  if (!ws.ok) {
+    return { ok: false, code: ws.code, message: ws.message };
+  }
+
+  const rodataArr = opts.rodataBytes ? opts.rodataBytes.slice() : [];
+  const rodataU8 = Uint8Array.from(rodataArr);
+  const coreSha = sha256Prefixed(Uint8Array.from(bytes));
+  const rodataSha = sha256Prefixed(rodataU8);
+
+  const packedTargets: NativeXplatTargetId[] = [];
+  const seenCoreShas = new Set<string>();
+  const seenRodataShas = new Set<string>();
+  let localCasesPassed = 0;
+
+  if (opts.isa === "x86_64") {
+    const lin = packLinuxPortableElf({
+      coreBytes: bytes,
+      rodataBytes: rodataArr,
+      allowedHostSlots: opts.allowedHostSlots,
+    });
+    if (!lin.ok) return { ok: false, code: lin.code, message: lin.message };
+    const linV = verifyLinuxPortableElf(lin.image, {
+      coreBytes: bytes,
+      rodataBytes: rodataArr,
+      allowedHostSlots: opts.allowedHostSlots,
+    });
+    if (!linV.ok) return { ok: false, code: linV.code, message: linV.message };
+    packedTargets.push("linux-x86_64");
+    seenCoreShas.add(lin.receipt.core_sha256);
+    seenRodataShas.add(lin.receipt.rodata_sha256);
+
+    const win = packWin32X64PortablePe({
+      coreBytes: bytes,
+      rodataBytes: rodataU8,
+      allowedHostSlots: opts.allowedHostSlots,
+    });
+    if (!win.ok) return { ok: false, code: win.code, message: win.message };
+    const winV = verifyWin32X64PeRederivation(win.image, bytes, opts.allowedHostSlots, rodataU8);
+    if (!winV.ok) return { ok: false, code: winV.code, message: winV.message };
+    packedTargets.push("win32-x86_64");
+    seenCoreShas.add(win.receipt.core_sha256);
+    seenRodataShas.add(win.receipt.rodata_sha256);
+
+    if (process.platform === "linux" && process.arch === "x64") {
+      const tmp = mkdtempSync(join(tmpdir(), "zl-fa-replay-x64-"));
+      try {
+        const bin = join(tmp, "prog");
+        writeFileSync(bin, lin.image);
+        chmodSync(bin, 0o755);
+        for (let i = 0; i < opts.cases.length; i++) {
+          const tc = opts.cases[i]!;
+          const run = spawnSync(bin, [], { input: tc.stdin, encoding: "utf8", timeout: 5000 });
+          if (run.status !== tc.expected_exit || run.stdout !== tc.expected_stdout) {
+            return {
+              ok: false,
+              code: "replay-case-failed",
+              message: `case '${tc.name}' failed on linux-x86_64 (exit=${String(run.status)})`,
+            };
+          }
+          localCasesPassed += 1;
+        }
+      } finally {
+        rmSync(tmp, { recursive: true, force: true });
+      }
+    }
+  } else {
+    const mac = packDarwinArm64PortableMachO({
+      coreBytes: bytes,
+      rodataBytes: rodataArr,
+      allowedHostSlots: opts.allowedHostSlots,
+    });
+    if (!mac.ok) return { ok: false, code: mac.code, message: mac.message };
+    const macV = verifyDarwinArm64MachORederivation(mac.image, {
+      coreBytes: bytes,
+      rodataBytes: rodataArr,
+      allowedHostSlots: opts.allowedHostSlots,
+    });
+    if (!macV.ok) return { ok: false, code: macV.code, message: macV.message };
+    packedTargets.push("darwin-aarch64");
+    seenCoreShas.add(mac.receipt.core_sha256);
+    seenRodataShas.add(mac.receipt.rodata_sha256);
+
+    const winArm = packWin32Arm64PortablePe({
+      coreBytes: bytes,
+      rodataBytes: rodataU8,
+      allowedHostSlots: opts.allowedHostSlots,
+    });
+    if (!winArm.ok) return { ok: false, code: winArm.code, message: winArm.message };
+    const winArmV = verifyWin32Arm64PeRederivation(winArm.image, bytes, opts.allowedHostSlots, rodataU8);
+    if (!winArmV.ok) return { ok: false, code: winArmV.code, message: winArmV.message };
+    packedTargets.push("win32-aarch64");
+    seenCoreShas.add(winArm.receipt.core_sha256);
+    seenRodataShas.add(winArm.receipt.rodata_sha256);
+
+    for (let i = 0; i < opts.cases.length; i++) {
+      const tc = opts.cases[i]!;
+      const emu = runArm64PortableEmulated({
+        coreBytes: bytes,
+        rodataBytes: rodataArr,
+        allowedHostSlots: opts.allowedHostSlots,
+        argv: ["prog"],
+        stdin: new Uint8Array(Buffer.from(tc.stdin, "utf8")),
+      });
+      if (!emu.ok || emu.outcome !== "exited" || emu.exitCode !== tc.expected_exit) {
+        return {
+          ok: false,
+          code: "replay-case-failed",
+          message: `case '${tc.name}' failed in aarch64 virtual host`,
+        };
+      }
+      const stdout = Buffer.from(emu.stdout).toString("utf8");
+      if (stdout !== tc.expected_stdout) {
+        return {
+          ok: false,
+          code: "replay-case-failed",
+          message: `case '${tc.name}' stdout mismatch in aarch64 virtual host`,
+        };
+      }
+      localCasesPassed += 1;
+    }
+  }
+
+  return {
+    ok: true,
+    isa: opts.isa,
+    core_bytes: bytes.length,
+    core_sha256: coreSha,
+    rodata_sha256: rodataSha,
+    packed_targets: packedTargets,
+    cross_os_core_identical: seenCoreShas.size === 1 && seenCoreShas.has(coreSha),
+    cross_os_rodata_identical: seenRodataShas.size === 1 && seenRodataShas.has(rodataSha),
+    zero_os_bytes: true,
+    local_cases_passed: localCasesPassed,
+  };
+}
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function computePassAt3(n: number, c: number): number {
+  if (n <= 0 || c <= 0) return 0;
+  if (n - c < 3) return 1;
+  const k = Math.min(3, n);
+  let probFailAll = 1;
+  for (let i = 0; i < k; i++) {
+    probFailAll *= (n - c - i) / (n - i);
+  }
+  return 1 - probFailAll;
+}
+
+function bootstrapRatioCi95Hi(
+  control: readonly number[],
+  treatment: readonly number[],
+  resamples: number,
+  seed: number,
+): { point: number; ci95Hi: number } {
+  const mean = (arr: readonly number[]): number => {
+    if (arr.length === 0) return 0;
+    let sum = 0;
+    for (let i = 0; i < arr.length; i++) sum += arr[i]!;
+    return sum / arr.length;
+  };
+  const cMean = mean(control);
+  const tMean = mean(treatment);
+  const point = cMean > 0 ? tMean / cMean : Number.POSITIVE_INFINITY;
+  if (control.length === 0 || treatment.length === 0 || cMean <= 0) {
+    return { point, ci95Hi: Number.POSITIVE_INFINITY };
+  }
+  const rng = mulberry32(seed);
+  const ratios: number[] = [];
+  for (let r = 0; r < resamples; r++) {
+    let cs = 0;
+    for (let i = 0; i < control.length; i++) {
+      cs += control[Math.floor(rng() * control.length)]!;
+    }
+    let ts = 0;
+    for (let i = 0; i < treatment.length; i++) {
+      ts += treatment[Math.floor(rng() * treatment.length)]!;
+    }
+    ratios.push(cs > 0 ? (ts / treatment.length) / (cs / control.length) : Number.POSITIVE_INFINITY);
+  }
+  ratios.sort((a, b) => a - b);
+  const hiIdx = Math.min(ratios.length - 1, Math.floor(0.95 * ratios.length));
+  return { point, ci95Hi: ratios[hiIdx]! };
+}
+
+function summarizeArm(arm: FreshAgentArmId, recs: readonly FreshAgentTrialRecord[]): ArmScoreSummary {
+  const trials = recs.length;
+  let passed = 0;
+  let hiddenWrong = 0;
+  let tokens = 0;
+  let cost = 0;
+  let wall = 0;
+  let authored = 0;
+  let catalog = 0;
+  for (let i = 0; i < recs.length; i++) {
+    const r = recs[i]!;
+    if (r.passed) passed += 1;
+    hiddenWrong += r.hidden_wrong_answers;
+    tokens += r.total_tokens;
+    cost += r.cost_usd;
+    wall += r.wall_ms;
+    authored += r.model_authored_bytes;
+    catalog += r.catalog_bytes;
+  }
+  const denom = trials > 0 ? trials : 1;
+  return {
+    arm,
+    trials,
+    passed,
+    pass_rate: trials > 0 ? passed / trials : 0,
+    pass_at_3: computePassAt3(trials, passed),
+    hidden_wrong_answers: hiddenWrong,
+    mean_tokens: tokens / denom,
+    mean_cost_usd: cost / denom,
+    mean_wall_ms: wall / denom,
+    mean_model_authored_bytes: authored / denom,
+    mean_catalog_bytes: catalog / denom,
+  };
+}
+
+function formatRelativeSpeed(controlMs: number, treatMs: number): string {
+  if (controlMs <= 0 || treatMs <= 0) return "not measured";
+  if (treatMs <= controlMs) {
+    return `${(controlMs / treatMs).toFixed(2)}× faster`;
+  }
+  return `${(treatMs / controlMs).toFixed(2)}× slower`;
+}
+
+/** Fail-closed §9.2 Preregistered Fresh-Agent Gate scorer. */
+export function scoreFreshAgentGate(
+  records: readonly FreshAgentTrialRecord[],
+  opts?: {
+    readonly minTrialsPerCell?: number;
+    readonly passAt3Floor?: number;
+    readonly nonInferiorityMargin?: number;
+    readonly bootstrapResamples?: number;
+    readonly bootstrapSeed?: number;
+    readonly allowMock?: boolean;
+  },
+): FreshAgentScoreReport {
+  const minTrials = opts?.minTrialsPerCell ?? 5;
+  const passFloor = opts?.passAt3Floor ?? 0.8;
+  const margin = opts?.nonInferiorityMargin ?? 1.1;
+  const resamples = opts?.bootstrapResamples ?? 2000;
+  const seed = opts?.bootstrapSeed ?? 20261225;
+  const allowMock = opts?.allowMock ?? false;
+
+  const failures: FreshAgentFailure[] = [];
+  if (records.length === 0) {
+    failures.push({ code: "fa-empty-run", arm: null, task_id: null, message: "no trial records provided" });
+  }
+
+  const seenKeys = new Set<string>();
+  const byArm: Record<FreshAgentArmId, FreshAgentTrialRecord[]> = {
+    L0: [],
+    L1: [],
+    M: [],
+    W: [],
+  };
+  const cellCounts = new Map<string, number>();
+
+  for (let i = 0; i < records.length; i++) {
+    const r = records[i]!;
+    if (r.is_mock === true && !allowMock) {
+      failures.push({
+        code: "fa-mock-record",
+        arm: r.arm,
+        task_id: r.task_id,
+        message: `mock trial record rejected in fail-closed scoring (${r.arm}/${r.task_id}/rep=${String(r.rep)})`,
+      });
+    }
+    const key = `${r.arm}|${r.task_id}|${r.isa}|${r.model}|${String(r.rep)}`;
+    if (seenKeys.has(key)) {
+      failures.push({
+        code: "fa-duplicate-trial",
+        arm: r.arm,
+        task_id: r.task_id,
+        message: `duplicate trial key ${key}`,
+      });
+    } else {
+      seenKeys.add(key);
+    }
+    byArm[r.arm].push(r);
+
+    if (r.arm !== "L0") {
+      const cellKey = `${r.arm}|${r.task_id}|${r.isa}`;
+      cellCounts.set(cellKey, (cellCounts.get(cellKey) ?? 0) + 1);
+
+      if (r.hidden_wrong_answers > 0) {
+        failures.push({
+          code: "fa-hidden-wrong-answer",
+          arm: r.arm,
+          task_id: r.task_id,
+          message: `arm ${r.arm} task ${r.task_id} rep ${String(r.rep)} produced ${String(r.hidden_wrong_answers)} hidden wrong answer(s)`,
+        });
+      }
+      if (r.passed) {
+        if (!r.zero_os_bytes) {
+          failures.push({
+            code: "fa-os-bytes-present",
+            arm: r.arm,
+            task_id: r.task_id,
+            message: `passing candidate on ${r.arm}/${r.task_id} contained OS bytes`,
+          });
+        }
+        if (!r.cross_os_core_identical || !r.cross_os_rodata_identical) {
+          failures.push({
+            code: "fa-cross-os-mismatch",
+            arm: r.arm,
+            task_id: r.task_id,
+            message: `passing candidate on ${r.arm}/${r.task_id} did not preserve identical core/rodata digests across OSes`,
+          });
+        }
+        if (r.native_cells_passed < r.native_cells_required) {
+          failures.push({
+            code: "fa-native-cell-failure",
+            arm: r.arm,
+            task_id: r.task_id,
+            message: `passing candidate on ${r.arm}/${r.task_id} passed ${String(r.native_cells_passed)}/${String(r.native_cells_required)} native cells`,
+          });
+        }
+      }
+    }
+  }
+
+  const gatingArms: readonly ("L1" | "M" | "W")[] = ["L1", "M", "W"];
+  const taskIds = new Set<string>();
+  for (let i = 0; i < records.length; i++) {
+    if (records[i]!.arm !== "L0") taskIds.add(`${records[i]!.task_id}|${records[i]!.isa}`);
+  }
+  for (const arm of gatingArms) {
+    if (byArm[arm].length < minTrials) {
+      failures.push({
+        code: "fa-insufficient-trials",
+        arm,
+        task_id: null,
+        message: `arm ${arm} has ${String(byArm[arm].length)} trial(s), below minimum ${String(minTrials)}`,
+      });
+    }
+    for (const tid of taskIds) {
+      const count = cellCounts.get(`${arm}|${tid}`) ?? 0;
+      if (count < minTrials) {
+        failures.push({
+          code: "fa-insufficient-trials",
+          arm,
+          task_id: tid.split("|")[0] ?? null,
+          message: `cell ${arm}/${tid} has ${String(count)} trial(s), below minimum ${String(minTrials)}`,
+        });
+      }
+    }
+  }
+
+  const l0Summary = byArm.L0.length > 0 ? summarizeArm("L0", byArm.L0) : null;
+  const l1Summary = summarizeArm("L1", byArm.L1);
+  const mSummary = summarizeArm("M", byArm.M);
+  const wSummary = summarizeArm("W", byArm.W);
+
+  const summaries: Record<"L1" | "M" | "W", ArmScoreSummary> = {
+    L1: l1Summary,
+    M: mSummary,
+    W: wSummary,
+  };
+
+  for (const arm of gatingArms) {
+    const s = summaries[arm];
+    if (s.trials > 0 && s.pass_at_3 < passFloor) {
+      failures.push({
+        code: "fa-pass-floor",
+        arm,
+        task_id: null,
+        message: `arm ${arm} Pass@3=${s.pass_at_3.toFixed(3)} is below ${passFloor.toFixed(2)} floor`,
+      });
+    }
+  }
+
+  const l1Tokens = byArm.L1.map((r) => r.total_tokens);
+  const l1Cost = byArm.L1.map((r) => r.cost_usd);
+  const l1Wall = byArm.L1.map((r) => r.wall_ms);
+
+  const comparisons: TreatmentComparison[] = [];
+  const treatments: readonly ("M" | "W")[] = ["M", "W"];
+  for (let ti = 0; ti < treatments.length; ti++) {
+    const arm = treatments[ti]!;
+    const recs = byArm[arm];
+    const sum = summaries[arm];
+    const tokRes = bootstrapRatioCi95Hi(l1Tokens, recs.map((r) => r.total_tokens), resamples, seed + ti * 31);
+    const costRes = bootstrapRatioCi95Hi(l1Cost, recs.map((r) => r.cost_usd), resamples, seed + ti * 31 + 7);
+    const passDelta = sum.pass_rate - l1Summary.pass_rate;
+
+    const allSameHw = recs.length > 0 && recs.every((r) => r.same_hardware_as_control === true);
+    let wallNote = "not compared (different hardware)";
+    if (allSameHw) {
+      const wallRes = bootstrapRatioCi95Hi(l1Wall, recs.map((r) => r.wall_ms), resamples, seed + ti * 31 + 13);
+      wallNote = formatRelativeSpeed(l1Summary.mean_wall_ms, sum.mean_wall_ms);
+      if (wallRes.ci95Hi > margin) {
+        failures.push({
+          code: "fa-regression-wall",
+          arm,
+          task_id: null,
+          message: `arm ${arm} same-hardware wall time CI95 hi ${wallRes.ci95Hi.toFixed(3)} exceeds margin ${margin.toFixed(2)}`,
+        });
+      }
+    }
+
+    if (sum.trials > 0 && l1Summary.trials > 0 && sum.pass_rate < l1Summary.pass_rate) {
+      failures.push({
+        code: "fa-regression-pass-rate",
+        arm,
+        task_id: null,
+        message: `arm ${arm} pass_rate ${sum.pass_rate.toFixed(3)} < L1 control ${l1Summary.pass_rate.toFixed(3)}`,
+      });
+    }
+    if (tokRes.ci95Hi > margin) {
+      failures.push({
+        code: "fa-regression-tokens",
+        arm,
+        task_id: null,
+        message: `arm ${arm} token ratio CI95 hi ${tokRes.ci95Hi.toFixed(3)} exceeds ${margin.toFixed(2)} non-inferiority margin`,
+      });
+    }
+    if (costRes.ci95Hi > margin) {
+      failures.push({
+        code: "fa-regression-cost",
+        arm,
+        task_id: null,
+        message: `arm ${arm} USD cost ratio CI95 hi ${costRes.ci95Hi.toFixed(3)} exceeds ${margin.toFixed(2)} non-inferiority margin`,
+      });
+    }
+
+    comparisons.push({
+      arm,
+      tokens_ratio_point: tokRes.point,
+      tokens_ratio_ci95_hi: tokRes.ci95Hi,
+      cost_ratio_point: costRes.point,
+      cost_ratio_ci95_hi: costRes.ci95Hi,
+      pass_rate_delta: passDelta,
+      wall_speed_note: wallNote,
+    });
+  }
+
+  return {
+    schema: FRESH_AGENT_SCORE_SCHEMA,
+    ok: failures.length === 0,
+    l0_non_gating: l0Summary,
+    arms: summaries,
+    comparisons,
+    failures,
+  };
+}
+
+const isMain =
+  process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMain) {
+  const args = process.argv.slice(2);
+  const modeIdx = args.indexOf("--mode");
+  const mode = modeIdx >= 0 ? args[modeIdx + 1] : null;
+  if (mode === "validate-manifest") {
+    const manifestPath = resolve(dirname(fileURLToPath(import.meta.url)), "manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as FreshAgentManifest;
+    const res = validateFreshAgentManifest(manifest);
+    console.log(JSON.stringify(res));
+    process.exitCode = res.ok ? 0 : 1;
+  } else if (mode === "score") {
+    const inIdx = args.indexOf("--input");
+    const inPath = inIdx >= 0 ? args[inIdx + 1] : undefined;
+    if (inPath === undefined || !existsSync(inPath)) {
+      console.error(JSON.stringify({ ok: false, code: "usage", message: "score requires --input <run.jsonl>" }));
+      process.exitCode = 2;
+    } else {
+      const lines = readFileSync(inPath, "utf8")
+        .split("\n")
+        .map((l) => l.trim())
+        .filter((l) => l.length > 0);
+      const recs = lines.map((l) => JSON.parse(l) as FreshAgentTrialRecord);
+      const report = scoreFreshAgentGate(recs);
+      console.log(JSON.stringify(report, null, 2));
+      process.exitCode = report.ok ? 0 : 1;
+    }
+  } else {
+    console.error(JSON.stringify({ ok: false, code: "usage", message: "usage: gate.ts --mode validate-manifest|score [--input <run.jsonl>]" }));
+    process.exitCode = 2;
+  }
+}
