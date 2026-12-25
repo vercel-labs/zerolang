@@ -1,0 +1,15 @@
+0000: c6 07 01              ; mov byte [rdi], 1
+0003: 66 89 57 01           ; mov word [rdi+1], dx
+0007: 41 89 d0              ; mov r8d, edx
+000a: 41 f7 d0              ; not r8d
+000d: 66 44 89 47 03        ; mov word [rdi+3], r8w
+0012: 31 c0                 ; xor eax, eax
+0014: 48 39 d0              ; loop: cmp rax, rdx
+0017: 73 12                 ; jae ret_len
+0019: 44 0f b6 04 06        ; movzx r8d, byte [rsi+rax]
+001e: 4c 8d 48 05           ; lea r9, [rax+5]
+0022: 46 88 04 0f           ; mov byte [rdi+r9], r8b
+0026: 48 ff c0              ; inc rax
+0029: eb e9                 ; jmp loop
+002b: 48 8d 42 05           ; ret_len: lea rax, [rdx+5]
+002f: c3                    ; ret
