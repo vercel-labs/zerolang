@@ -1,0 +1,737 @@
+/**
+ * Static Windows ARM64 (`win32-aarch64`) `--abi-seam` verifier and minimal `KERNEL32.dll`
+ * import allowlist derivation for Phase 9 (`PR 9/15`).
+ *
+ * Fail-closed static invariants enforced over every audited Win64 ARM64 shim chunk:
+ *  - Every chunk lies inside `0x1000..0x1FFF`, is 4-byte aligned, stays within
+ *    `<= 128 B/thunk` and `<= 3,072 B` total, and decodes cleanly via `decodeArm64Leaf`
+ *    (plus pinned IAT `blr x16` = `0xD63F0200` ONLY).
+ *  - `x18` (Windows ARM64 TEB) is NEVER read or written anywhere in the shim.
+ *  - Indirect jump/call fail-closed: ALL `br` (`jmp_indirect`) are rejected, and `blr x16`
+ *    is accepted ONLY when CFG dataflow proves `x16` holds a pinned `KERNEL32.dll` IAT entry
+ *    loaded via `adrp x16, 0x1C000; ldr x16, [x16, #slotOff]` without intervening clobber.
+ *  - CFG worklist frame-restoration check: every path to every `ret` in a framed chunk must
+ *    traverse the exact canonical epilog matching its `.xdata` unwind kind (`FRAME_ACTIVE ->
+ *    SP_RESTORED -> [REGS_RESTORED ->] READY_RET`), rejecting any branch into mid-epilog or
+ *    directly to `ret`, any unsaved callee-saved clobber (`x19..x28`), or SP/FP corruption.
+ *  - Leaf chunks never modify `sp`, `x19..x28`, `x29`, or `x30` and never issue `bl`/`blr`.
+ *  - No fallthrough past chunk end; every direct branch lands on a valid instruction offset
+ *    within the chunk, and every `bl` lands on an allowed shim helper or `core_main`.
+ */
+import { createHash } from "node:crypto";
+
+import type { DecodedInsn } from "../verify/decode-x64.ts";
+import { decodeArm64Leaf } from "../verify/decode-arm64.ts";
+import { HOST_ABI_VERSION, resolveAllowedHostSlots } from "./host-abi.ts";
+import {
+  WIN32_ARM64_KERNEL32_IMPORTS,
+  WIN32_ARM64_LAYOUT,
+  WIN32_ARM64_MAX_AUDITED_THUNK_BYTES,
+  WIN32_ARM64_MAX_TOTAL_AUDITED_SHIM_BYTES,
+  WIN32_ARM64_SHIM_CHUNKS,
+  parseWin32Arm64ShimChunkBytes,
+  type Win32Arm64ShimChunk,
+  type Win32Arm64ShimUnwindKind,
+} from "./win32-arm64-shim.ts";
+
+/** Fixed startup/teardown `KERNEL32.dll` imports required by `_start` and `veh_handler`. */
+export const FIXED_WIN32_ARM64_STARTUP_IMPORTS: readonly string[] = [
+  "AddVectoredExceptionHandler",
+  "ExitProcess",
+  "GetCommandLineW",
+  "GetStdHandle",
+  "IsDebuggerPresent",
+  "SetErrorMode",
+  "TerminateProcess",
+  "VirtualProtect",
+  "WideCharToMultiByte",
+];
+
+/** Minimal `KERNEL32.dll` imports executed by each implemented Phase 9 slot (`0..2`). */
+export const WIN32_ARM64_SLOT_IMPORTS: ReadonlyMap<number, readonly string[]> = new Map<number, readonly string[]>([
+  [0, ["ExitProcess"]],
+  [1, ["ReadFile", "GetLastError"]],
+  [2, ["WriteFile", "GetLastError"]],
+]);
+
+export type DerivedWin32Arm64ImportAllowlist = {
+  readonly ok: true;
+  readonly hostAbiVersion: string;
+  readonly allowedSlotIndices: readonly number[];
+  readonly importNames: readonly string[];
+  readonly digestHex: string;
+};
+
+export type DeriveWin32Arm64ImportError = {
+  readonly ok: false;
+  readonly code: "invalid-host-slots";
+  readonly message: string;
+};
+
+export function deriveWin32Arm64ImportAllowlist(
+  allowedHostSlots: readonly string[],
+): DerivedWin32Arm64ImportAllowlist | DeriveWin32Arm64ImportError {
+  const resolved = resolveAllowedHostSlots(allowedHostSlots);
+  if (!resolved.ok) {
+    return { ok: false, code: "invalid-host-slots", message: resolved.message };
+  }
+  const names = new Set<string>();
+  for (let i = 0; i < FIXED_WIN32_ARM64_STARTUP_IMPORTS.length; i++) {
+    names.add(FIXED_WIN32_ARM64_STARTUP_IMPORTS[i]!);
+  }
+  const slotIndices: number[] = [];
+  for (let i = 0; i < resolved.slots.length; i++) {
+    const idx = resolved.slots[i]!.index;
+    slotIndices.push(idx);
+    const list = WIN32_ARM64_SLOT_IMPORTS.get(idx);
+    if (list) {
+      for (let j = 0; j < list.length; j++) {
+        names.add(list[j]!);
+      }
+    }
+  }
+  const sortedNames = Array.from(names).sort();
+  const digestHex = createHash("sha256")
+    .update(`win32-aarch64:${HOST_ABI_VERSION}:` + sortedNames.join(","))
+    .digest("hex");
+  return {
+    ok: true,
+    hostAbiVersion: HOST_ABI_VERSION,
+    allowedSlotIndices: slotIndices,
+    importNames: sortedNames,
+    digestHex,
+  };
+}
+
+export type VerifyWin32Arm64AbiSeamOptions = {
+  readonly allowedHostSlots: readonly string[];
+  readonly chunks?: readonly Win32Arm64ShimChunk[];
+};
+
+export type Win32Arm64ChunkAudit = {
+  readonly name: string;
+  readonly rva: number;
+  readonly slotIndex: number;
+  readonly byteLength: number;
+  readonly unwind: Win32Arm64ShimUnwindKind;
+  readonly importsCalled: readonly string[];
+};
+
+export type VerifyWin32Arm64AbiSeamResult =
+  | {
+      readonly ok: true;
+      readonly target: "win32-aarch64";
+      readonly totalAuditedBytes: number;
+      readonly maxThunkBytes: number;
+      readonly activeChunks: readonly Win32Arm64ChunkAudit[];
+      readonly observedImports: readonly string[];
+      readonly allowedImports: readonly string[];
+      readonly importAllowlistDigest: string;
+    }
+  | {
+      readonly ok: false;
+      readonly code: string;
+      readonly chunk: string;
+      readonly offset: number;
+      readonly message: string;
+    };
+
+const BLR_X16_WORD = 0xd63f0200;
+
+const CALLEE_SAVED_REGS: ReadonlySet<string> = new Set([
+  "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28",
+]);
+
+type DecodedShimItem =
+  | { readonly kind: "insn"; readonly off: number; readonly rva: number; readonly ins: DecodedInsn }
+  | { readonly kind: "blr_x16"; readonly off: number; readonly rva: number };
+
+// Abstract frame state for CFG worklist verification of framed chunks.
+// 0 = FRAME_ACTIVE, 1 = SP_RESTORED (`mov sp, x29`), 2 = REGS_RESTORED (`ldp x19, x20`), 3 = READY_RET (`ldp x29, x30`)
+type FrameState = 0 | 1 | 2 | 3;
+
+// Abstract x16 IAT provenance:
+// -2 = unknown/unpinned, -1 = holds IAT page (0x1C000), 0..N-1 = holds pinned IAT[index] pointer
+type X16IatState = number;
+
+function isConditionalBranch(opName: string): boolean {
+  return (
+    opName.startsWith("b.") ||
+    opName === "cbz" ||
+    opName === "cbnz" ||
+    opName === "tbz" ||
+    opName === "tbnz"
+  );
+}
+
+function isUnconditionalDirectBranch(opName: string): boolean {
+  return opName === "b";
+}
+
+function isMovSpFromFp(ins: DecodedInsn): boolean {
+  return (
+    (ins.opName === "mov" || ins.opName === "add") &&
+    ins.dstReg === "sp" &&
+    ins.srcReg === "x29" &&
+    (ins.immediate === null || ins.immediate === 0)
+  );
+}
+
+function isMovFpFromSp(ins: DecodedInsn): boolean {
+  return (
+    (ins.opName === "mov" || ins.opName === "add") &&
+    ins.dstReg === "x29" &&
+    ins.srcReg === "sp" &&
+    (ins.immediate === null || ins.immediate === 0)
+  );
+}
+
+function isStpFpLrPre(ins: DecodedInsn, frameBytes: number): boolean {
+  return (
+    ins.opName === "stp" &&
+    ins.readsRegs.includes("x29") &&
+    ins.readsRegs.includes("x30") &&
+    ins.writesRegs.includes("sp") &&
+    ins.memAccess.length > 0 &&
+    ins.memAccess[0]!.base === "sp" &&
+    ins.memAccess[0]!.index === null &&
+    ins.memAccess[0]!.disp === -frameBytes
+  );
+}
+
+function isLdpFpLrPost(ins: DecodedInsn, frameBytes: number): boolean {
+  return (
+    ins.opName === "ldp" &&
+    ins.writesRegs.includes("x29") &&
+    ins.writesRegs.includes("x30") &&
+    ins.writesRegs.includes("sp") &&
+    ins.memAccess.length > 0 &&
+    ins.memAccess[0]!.base === "sp" &&
+    ins.memAccess[0]!.index === null &&
+    ins.immediate === frameBytes
+  );
+}
+
+function isStpX19X20At16(ins: DecodedInsn): boolean {
+  return (
+    ins.opName === "stp" &&
+    ins.readsRegs.includes("x19") &&
+    ins.readsRegs.includes("x20") &&
+    !ins.writesRegs.includes("sp") &&
+    ins.memAccess.length > 0 &&
+    ins.memAccess[0]!.base === "sp" &&
+    ins.memAccess[0]!.index === null &&
+    ins.memAccess[0]!.disp === 16
+  );
+}
+
+function isLdpX19X20At16(ins: DecodedInsn): boolean {
+  return (
+    ins.opName === "ldp" &&
+    ins.writesRegs.includes("x19") &&
+    ins.writesRegs.includes("x20") &&
+    !ins.writesRegs.includes("sp") &&
+    ins.memAccess.length > 0 &&
+    ins.memAccess[0]!.base === "sp" &&
+    ins.memAccess[0]!.index === null &&
+    ins.memAccess[0]!.disp === 16
+  );
+}
+
+function touchesX18(ins: DecodedInsn): boolean {
+  if (ins.dstReg === "x18" || ins.dstReg === "w18" || ins.srcReg === "x18" || ins.srcReg === "w18") {
+    return true;
+  }
+  for (let i = 0; i < ins.readsRegs.length; i++) {
+    if (ins.readsRegs[i] === "x18" || ins.readsRegs[i] === "w18") return true;
+  }
+  for (let i = 0; i < ins.writesRegs.length; i++) {
+    if (ins.writesRegs[i] === "x18" || ins.writesRegs[i] === "w18") return true;
+  }
+  return false;
+}
+
+/**
+ * Statically verifies the Windows ARM64 (`win32-aarch64`) audited host shim under `--abi-seam`.
+ */
+export function verifyWin32Arm64AbiSeam(
+  opts: VerifyWin32Arm64AbiSeamOptions,
+): VerifyWin32Arm64AbiSeamResult {
+  const allowRes = deriveWin32Arm64ImportAllowlist(opts.allowedHostSlots);
+  if (!allowRes.ok) {
+    return { ok: false, code: allowRes.code, chunk: "", offset: 0, message: allowRes.message };
+  }
+  const enabledSlots = new Set<number>(allowRes.allowedSlotIndices);
+  const allowedImportSet = new Set<string>(allowRes.importNames);
+  const chunks = opts.chunks ?? WIN32_ARM64_SHIM_CHUNKS;
+
+  // Build map of valid internal helper call targets (`bl` targets).
+  const allowedCallRvas = new Set<number>([WIN32_ARM64_LAYOUT.coreRva]);
+  for (let i = 0; i < chunks.length; i++) {
+    const ch = chunks[i]!;
+    if (ch.slotIndex < 0 || enabledSlots.has(ch.slotIndex)) {
+      allowedCallRvas.add(ch.rva);
+    }
+  }
+
+  let totalAuditedBytes = 0;
+  let maxThunkBytes = 0;
+  const activeChunks: Win32Arm64ChunkAudit[] = [];
+  const observedImports = new Set<string>();
+
+  for (let ci = 0; ci < chunks.length; ci++) {
+    const ch = chunks[ci]!;
+    if (ch.slotIndex >= 0 && !enabledSlots.has(ch.slotIndex)) {
+      continue;
+    }
+
+    let bytes: number[];
+    try {
+      bytes = parseWin32Arm64ShimChunkBytes(ch);
+    } catch (err) {
+      return {
+        ok: false,
+        code: "win32-arm64-shim-hex-error",
+        chunk: ch.name,
+        offset: 0,
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+
+    if (bytes.length === 0 || bytes.length % 4 !== 0) {
+      return {
+        ok: false,
+        code: "win32-arm64-shim-unaligned",
+        chunk: ch.name,
+        offset: 0,
+        message: `Shim chunk '${ch.name}' length (${String(bytes.length)} B) must be a non-empty multiple of 4`,
+      };
+    }
+
+    if (
+      ch.rva < WIN32_ARM64_LAYOUT.shimBaseRva ||
+      ch.rva % 4 !== 0 ||
+      ch.rva + bytes.length > WIN32_ARM64_LAYOUT.shimBaseRva + WIN32_ARM64_LAYOUT.shimRegionBytes
+    ) {
+      return {
+        ok: false,
+        code: "win32-arm64-shim-oob",
+        chunk: ch.name,
+        offset: 0,
+        message: `Shim chunk '${ch.name}' RVA 0x${ch.rva.toString(16)}..0x${(ch.rva + bytes.length).toString(16)} outside 0x1000..0x1FFF`,
+      };
+    }
+
+    if (ch.slotIndex >= 0) {
+      if (bytes.length > maxThunkBytes) maxThunkBytes = bytes.length;
+      if (bytes.length > WIN32_ARM64_MAX_AUDITED_THUNK_BYTES) {
+        return {
+          ok: false,
+          code: "win32-arm64-thunk-too-large",
+          chunk: ch.name,
+          offset: 0,
+          message: `Host thunk '${ch.name}' (${String(bytes.length)} B) exceeds ${String(WIN32_ARM64_MAX_AUDITED_THUNK_BYTES)} B ceiling`,
+        };
+      }
+    }
+    totalAuditedBytes += bytes.length;
+    if (totalAuditedBytes > WIN32_ARM64_MAX_TOTAL_AUDITED_SHIM_BYTES) {
+      return {
+        ok: false,
+        code: "win32-arm64-shim-too-large",
+        chunk: ch.name,
+        offset: 0,
+        message: `Total audited Win32 ARM64 shim bytes (${String(totalAuditedBytes)} B) exceeds ${String(WIN32_ARM64_MAX_TOTAL_AUDITED_SHIM_BYTES)} B ceiling`,
+      };
+    }
+
+    // Decode all 4-byte instructions in the chunk.
+    const items: DecodedShimItem[] = [];
+    const rvaToIdx = new Map<number, number>();
+    for (let off = 0; off < bytes.length; off += 4) {
+      const rva = ch.rva + off;
+      const word =
+        ((bytes[off]! | (bytes[off + 1]! << 8) | (bytes[off + 2]! << 16) | (bytes[off + 3]! << 24)) >>> 0);
+      rvaToIdx.set(rva, items.length);
+      if (word === BLR_X16_WORD) {
+        items.push({ kind: "blr_x16", off, rva });
+        continue;
+      }
+      const dec = decodeArm64Leaf(bytes.slice(off, off + 4));
+      if (!dec.ok || dec.insns.length !== 1) {
+        return {
+          ok: false,
+          code: "win32-arm64-shim-decode-failed",
+          chunk: ch.name,
+          offset: off,
+          message: `Decode failed in '${ch.name}' at +0x${off.toString(16)}: ${dec.ok ? "unexpected count" : dec.message}`,
+        };
+      }
+      const ins = dec.insns[0]!;
+      // Fail closed on `x18` TEB register access.
+      if (touchesX18(ins)) {
+        return {
+          ok: false,
+          code: "win32-arm64-x18-forbidden",
+          chunk: ch.name,
+          offset: off,
+          message: `Chunk '${ch.name}' touches reserved Windows ARM64 TEB register x18 at +0x${off.toString(16)}`,
+        };
+      }
+      // Fail closed on ALL indirect register jumps (`br xN`) or non-x16 indirect calls.
+      if (ins.opClass === "jmp_indirect" || ins.opName === "br") {
+        return {
+          ok: false,
+          code: "win32-arm64-indirect-branch-forbidden",
+          chunk: ch.name,
+          offset: off,
+          message: `Indirect branch '${ins.opName}' is forbidden in '${ch.name}' at +0x${off.toString(16)}`,
+        };
+      }
+      // Fail closed on `svc` syscalls (Windows shims call KERNEL32 IAT only, never raw NT syscalls).
+      if (ins.opClass === "syscall" || ins.opName === "svc") {
+        return {
+          ok: false,
+          code: "win32-arm64-raw-svc-forbidden",
+          chunk: ch.name,
+          offset: off,
+          message: `Raw 'svc' syscall is forbidden in Windows shim '${ch.name}' at +0x${off.toString(16)}`,
+        };
+      }
+      items.push({ kind: "insn", off, rva, ins });
+    }
+
+    // Verify canonical prolog for framed chunks and determine start index of CFG body.
+    let bodyStartIdx = 0;
+    let expectedFrameBytes = 0;
+    let savesX19X20 = false;
+    const isFramed = ch.unwind !== "leaf";
+
+    if (ch.unwind === "frame-fp-x19x20-32") {
+      expectedFrameBytes = 32;
+      savesX19X20 = true;
+      if (
+        items.length < 3 ||
+        items[0]!.kind !== "insn" ||
+        !isStpFpLrPre(items[0]!.ins, 32) ||
+        items[1]!.kind !== "insn" ||
+        !isStpX19X20At16(items[1]!.ins) ||
+        items[2]!.kind !== "insn" ||
+        !isMovFpFromSp(items[2]!.ins)
+      ) {
+        return {
+          ok: false,
+          code: "win32-arm64-bad-prolog",
+          chunk: ch.name,
+          offset: 0,
+          message: `Chunk '${ch.name}' must start with 'stp x29,x30,[sp,#-0x20]!; stp x19,x20,[sp,#0x10]; mov x29,sp'`,
+        };
+      }
+      bodyStartIdx = 3;
+    } else if (ch.unwind === "frame-fp-16-ehandler" || ch.unwind === "frame-fp-32-ehandler") {
+      expectedFrameBytes = ch.unwind === "frame-fp-16-ehandler" ? 16 : 32;
+      if (
+        items.length < 2 ||
+        items[0]!.kind !== "insn" ||
+        !isStpFpLrPre(items[0]!.ins, expectedFrameBytes) ||
+        items[1]!.kind !== "insn" ||
+        !isMovFpFromSp(items[1]!.ins)
+      ) {
+        return {
+          ok: false,
+          code: "win32-arm64-bad-prolog",
+          chunk: ch.name,
+          offset: 0,
+          message: `Chunk '${ch.name}' must start with 'stp x29,x30,[sp,#-0x${expectedFrameBytes.toString(16)}]!; mov x29,sp'`,
+        };
+      }
+      bodyStartIdx = 2;
+    }
+
+    // CFG worklist over (instruction index, frameState, x16IatState).
+    const chunkImports = new Set<string>();
+    const visited = new Set<string>();
+    const queue: Array<{ idx: number; frame: FrameState; x16: X16IatState }> = [
+      { idx: bodyStartIdx, frame: 0, x16: -2 },
+    ];
+
+    const enqueue = (idx: number, frame: FrameState, x16: X16IatState): void => {
+      const key = `${String(idx)}:${String(frame)}:${String(x16)}`;
+      if (!visited.has(key)) {
+        visited.add(key);
+        queue.push({ idx, frame, x16 });
+      }
+    };
+
+    visited.add(`${String(bodyStartIdx)}:0:-2`);
+
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      if (cur.idx < 0 || cur.idx >= items.length) {
+        return {
+          ok: false,
+          code: "win32-arm64-chunk-fallthrough",
+          chunk: ch.name,
+          offset: bytes.length,
+          message: `Control flow falls through past end of chunk '${ch.name}'`,
+        };
+      }
+      const item = items[cur.idx]!;
+
+      // Pinned IAT indirect call `blr x16`
+      if (item.kind === "blr_x16") {
+        if (!isFramed) {
+          return {
+            ok: false,
+            code: "win32-arm64-leaf-call-forbidden",
+            chunk: ch.name,
+            offset: item.off,
+            message: `Leaf chunk '${ch.name}' cannot issue 'blr x16' (clobbers x30)`,
+          };
+        }
+        if (cur.frame !== 0) {
+          return {
+            ok: false,
+            code: "win32-arm64-epilog-call-forbidden",
+            chunk: ch.name,
+            offset: item.off,
+            message: `Call 'blr x16' inside torn-down epilog of '${ch.name}' at +0x${item.off.toString(16)}`,
+          };
+        }
+        if (cur.x16 < 0 || cur.x16 >= WIN32_ARM64_KERNEL32_IMPORTS.length) {
+          return {
+            ok: false,
+            code: "win32-arm64-unpinned-indirect-call",
+            chunk: ch.name,
+            offset: item.off,
+            message: `Unpinned 'blr x16' in '${ch.name}' at +0x${item.off.toString(16)} (x16 does not hold a proved KERNEL32 IAT slot)`,
+          };
+        }
+        const impName = WIN32_ARM64_KERNEL32_IMPORTS[cur.x16]!;
+        if (!allowedImportSet.has(impName)) {
+          return {
+            ok: false,
+            code: "win32-arm64-import-not-allowed",
+            chunk: ch.name,
+            offset: item.off,
+            message: `Chunk '${ch.name}' calls KERNEL32 import '${impName}' not allowed for current host slots`,
+          };
+        }
+        chunkImports.add(impName);
+        observedImports.add(impName);
+        enqueue(cur.idx + 1, cur.frame, -2);
+        continue;
+      }
+
+      const ins = item.ins;
+
+      // Return instruction (`ret`)
+      if (ins.branchKind === "ret") {
+        if (ins.srcReg !== "x30") {
+          return {
+            ok: false,
+            code: "win32-arm64-non-lr-ret",
+            chunk: ch.name,
+            offset: item.off,
+            message: `Non-x30 'ret' forbidden in '${ch.name}' at +0x${item.off.toString(16)}`,
+          };
+        }
+        if (isFramed && cur.frame !== 3) {
+          return {
+            ok: false,
+            code: "win32-arm64-frame-not-restored",
+            chunk: ch.name,
+            offset: item.off,
+            message: `Path reaches 'ret' in '${ch.name}' at +0x${item.off.toString(16)} without completing canonical frame restoration (state=${String(cur.frame)})`,
+          };
+        }
+        continue;
+      }
+
+      // Direct call (`bl`)
+      if (ins.branchKind === "call") {
+        if (!isFramed) {
+          return {
+            ok: false,
+            code: "win32-arm64-leaf-call-forbidden",
+            chunk: ch.name,
+            offset: item.off,
+            message: `Leaf chunk '${ch.name}' cannot issue 'bl' at +0x${item.off.toString(16)}`,
+          };
+        }
+        if (cur.frame !== 0) {
+          return {
+            ok: false,
+            code: "win32-arm64-epilog-call-forbidden",
+            chunk: ch.name,
+            offset: item.off,
+            message: `Direct call 'bl' inside torn-down epilog of '${ch.name}' at +0x${item.off.toString(16)}`,
+          };
+        }
+        if (ins.branchTarget === null) {
+          return {
+            ok: false,
+            code: "win32-arm64-unpinned-indirect-call",
+            chunk: ch.name,
+            offset: item.off,
+            message: `Call with null branchTarget in '${ch.name}' at +0x${item.off.toString(16)}`,
+          };
+        }
+        const targetRva = item.rva + ins.branchTarget;
+        if (!allowedCallRvas.has(targetRva)) {
+          return {
+            ok: false,
+            code: "win32-arm64-call-target-forbidden",
+            chunk: ch.name,
+            offset: item.off,
+            message: `Call target 0x${targetRva.toString(16)} from '${ch.name}' at +0x${item.off.toString(16)} is not an allowed shim helper or core_main`,
+          };
+        }
+        enqueue(cur.idx + 1, cur.frame, -2);
+        continue;
+      }
+
+      // Direct unconditional or conditional branch (`b`, `b.cc`, `cbz`, `cbnz`, `tbz`, `tbnz`)
+      if (isUnconditionalDirectBranch(ins.opName) || isConditionalBranch(ins.opName)) {
+        if (ins.branchTarget === null) {
+          return {
+            ok: false,
+            code: "win32-arm64-indirect-branch-forbidden",
+            chunk: ch.name,
+            offset: item.off,
+            message: `Branch with null target in '${ch.name}' at +0x${item.off.toString(16)}`,
+          };
+        }
+        const targetRva = item.rva + ins.branchTarget;
+        const targetIdx = rvaToIdx.get(targetRva);
+        if (targetIdx === undefined || targetIdx < bodyStartIdx) {
+          return {
+            ok: false,
+            code: "win32-arm64-branch-oob",
+            chunk: ch.name,
+            offset: item.off,
+            message: `Branch target 0x${targetRva.toString(16)} from '${ch.name}' at +0x${item.off.toString(16)} lands outside chunk body`,
+          };
+        }
+        enqueue(targetIdx, cur.frame, cur.x16);
+        if (isConditionalBranch(ins.opName)) {
+          enqueue(cur.idx + 1, cur.frame, cur.x16);
+        }
+        continue;
+      }
+
+      // Track frame transitions and callee-saved register safety.
+      let nextFrame: FrameState = cur.frame;
+      if (isFramed) {
+        if (cur.frame === 0 && isMovSpFromFp(ins)) {
+          nextFrame = 1;
+        } else if (cur.frame === 1 && savesX19X20 && isLdpX19X20At16(ins)) {
+          nextFrame = 2;
+        } else if (
+          ((savesX19X20 && cur.frame === 2) || (!savesX19X20 && cur.frame === 1)) &&
+          isLdpFpLrPost(ins, expectedFrameBytes)
+        ) {
+          nextFrame = 3;
+        } else {
+          // Any other instruction must NOT modify sp, x29, x30, or unsaved callee-saved regs.
+          if (cur.frame !== 0) {
+            return {
+              ok: false,
+              code: "win32-arm64-epilog-invalid-insn",
+              chunk: ch.name,
+              offset: item.off,
+              message: `Unexpected instruction '${ins.opName}' during epilog state ${String(cur.frame)} in '${ch.name}' at +0x${item.off.toString(16)}`,
+            };
+          }
+          for (let wi = 0; wi < ins.writesRegs.length; wi++) {
+            const reg = ins.writesRegs[wi]!;
+            if (reg === "sp" || reg === "x29" || reg === "x30") {
+              return {
+                ok: false,
+                code: "win32-arm64-frame-reg-clobber",
+                chunk: ch.name,
+                offset: item.off,
+                message: `Framed chunk '${ch.name}' clobbers '${reg}' outside canonical epilog at +0x${item.off.toString(16)}`,
+              };
+            }
+            if (CALLEE_SAVED_REGS.has(reg)) {
+              const allowedSaved = savesX19X20 && (reg === "x19" || reg === "x20");
+              if (!allowedSaved) {
+                return {
+                  ok: false,
+                  code: "win32-arm64-callee-saved-clobber",
+                  chunk: ch.name,
+                  offset: item.off,
+                  message: `Framed chunk '${ch.name}' clobbers unsaved callee-saved register '${reg}' at +0x${item.off.toString(16)}`,
+                };
+              }
+            }
+          }
+        }
+      } else {
+        // Leaf chunk: must never write sp, x29, x30, or x19..x28.
+        for (let wi = 0; wi < ins.writesRegs.length; wi++) {
+          const reg = ins.writesRegs[wi]!;
+          if (reg === "sp" || reg === "x29" || reg === "x30" || CALLEE_SAVED_REGS.has(reg)) {
+            return {
+              ok: false,
+              code: "win32-arm64-leaf-callee-saved-clobber",
+              chunk: ch.name,
+              offset: item.off,
+              message: `Leaf chunk '${ch.name}' clobbers '${reg}' at +0x${item.off.toString(16)}`,
+            };
+          }
+        }
+      }
+
+      // Track x16 IAT provenance (`adrp x16, 0x1C000` -> `ldr x16, [x16, #slotOff]`).
+      let nextX16: X16IatState = cur.x16;
+      if (ins.writesRegs.includes("x16")) {
+        if (
+          ins.opName === "adrp" &&
+          ins.dstReg === "x16" &&
+          ins.immediate !== null &&
+          (((item.rva & ~0xfff) + ins.immediate) >>> 0) === WIN32_ARM64_LAYOUT.iatRva
+        ) {
+          nextX16 = -1;
+        } else if (
+          cur.x16 === -1 &&
+          ins.opName === "ldr" &&
+          ins.dstReg === "x16" &&
+          ins.memAccess.length === 1 &&
+          ins.memAccess[0]!.base === "x16" &&
+          ins.memAccess[0]!.index === null &&
+          ins.memAccess[0]!.disp >= 0 &&
+          ins.memAccess[0]!.disp % 8 === 0 &&
+          ins.memAccess[0]!.disp / 8 < WIN32_ARM64_KERNEL32_IMPORTS.length
+        ) {
+          nextX16 = ins.memAccess[0]!.disp / 8;
+        } else {
+          nextX16 = -2;
+        }
+      }
+
+      enqueue(cur.idx + 1, nextFrame, nextX16);
+    }
+
+    activeChunks.push({
+      name: ch.name,
+      rva: ch.rva,
+      slotIndex: ch.slotIndex,
+      byteLength: bytes.length,
+      unwind: ch.unwind,
+      importsCalled: Array.from(chunkImports).sort(),
+    });
+  }
+
+  return {
+    ok: true,
+    target: "win32-aarch64",
+    totalAuditedBytes,
+    maxThunkBytes,
+    activeChunks,
+    observedImports: Array.from(observedImports).sort(),
+    allowedImports: allowRes.importNames,
+    importAllowlistDigest: allowRes.digestHex,
+  };
+}

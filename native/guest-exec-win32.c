@@ -332,6 +332,10 @@ static void append_quoted_arg(wchar_t **buf, size_t *len, size_t *cap, const wch
   (*buf)[*len] = L'\0';
 }
 
+#ifndef UNW_FLAG_NHANDLER
+#define UNW_FLAG_NHANDLER 0x0
+#endif
+
 #if defined(_M_X64) || defined(__x86_64__)
 /*
  * Walks the live suspended guest thread's stack using Windows's own `RtlVirtualUnwind`
@@ -460,6 +464,156 @@ static size_t probe_native_virtual_unwind(
       cur_rip = ret_ip;
     }
     if (cur_rip == 0) break;
+  }
+
+  free(local_stack);
+  free(local_img);
+  return count;
+}
+#elif defined(_M_ARM64) || defined(__aarch64__)
+/*
+ * Walks the live suspended ARM64 guest thread's stack using Windows's own `RtlVirtualUnwind`
+ * over the guest image's real 8-byte ARM64 `.pdata` and `.xdata` tables (Plan v3 row 9/15 & AR4).
+ */
+static size_t probe_native_virtual_unwind(
+    HANDLE hProcess,
+    HANDLE hThread,
+    uint64_t image_base,
+    uint32_t image_size,
+    UnwindFrameInfo *frames,
+    size_t max_frames) {
+  if (image_base == 0 || image_size < 0x1000 || image_size > 0x100000) return 0;
+
+  CONTEXT ctx;
+  memset(&ctx, 0, sizeof(ctx));
+  ctx.ContextFlags = CONTEXT_FULL;
+  if (!GetThreadContext(hThread, &ctx)) return 0;
+
+  uint8_t *local_img = (uint8_t *)malloc(image_size);
+  if (!local_img) return 0;
+  SIZE_T got = 0;
+  if (!ReadProcessMemory(hProcess, (LPCVOID)(uintptr_t)image_base, local_img, image_size, &got) || got < 0x1000) {
+    free(local_img);
+    return 0;
+  }
+
+  /* Parse PE32+ Exception Directory (.pdata) from the live ARM64 guest image. */
+  uint32_t pe_off = 0;
+  memcpy(&pe_off, local_img + 0x3c, sizeof(pe_off));
+  if (pe_off + 4 + 20 + 240 > got) {
+    free(local_img);
+    return 0;
+  }
+  uint32_t pdata_rva = 0, pdata_size = 0;
+  uint32_t dd_off = pe_off + 4 + 20 + 112;
+  memcpy(&pdata_rva, local_img + dd_off + 3 * 8, 4);
+  memcpy(&pdata_size, local_img + dd_off + 3 * 8 + 4, 4);
+  if (pdata_rva == 0 || pdata_size == 0 || (pdata_size % 8) != 0 || pdata_rva + pdata_size > got) {
+    free(local_img);
+    return 0;
+  }
+
+  /* Copy a 64 KiB window of the live guest stack into local memory for RtlVirtualUnwind. */
+  const size_t stack_win = 65536;
+  uint8_t *local_stack = (uint8_t *)malloc(stack_win);
+  if (!local_stack) {
+    free(local_img);
+    return 0;
+  }
+  uint64_t guest_stack_base = (ctx.Sp & ~0xFFFULL);
+  if (guest_stack_base >= 0x1000) guest_stack_base -= 0x1000;
+  SIZE_T stack_got = 0;
+  memset(local_stack, 0, stack_win);
+  for (size_t off = 0; off < stack_win; off += 4096) {
+    SIZE_T pg = 0;
+    if (ReadProcessMemory(hProcess, (LPCVOID)(uintptr_t)(guest_stack_base + off), local_stack + off, 4096, &pg) && pg > 0) {
+      stack_got = off + pg;
+    }
+  }
+  if (stack_got == 0) {
+    free(local_stack);
+    free(local_img);
+    return 0;
+  }
+
+  uint64_t local_stack_lo = (uint64_t)(uintptr_t)local_stack;
+  uint64_t local_stack_hi = local_stack_lo + (uint64_t)stack_win;
+  int64_t stack_delta = (int64_t)local_stack_lo - (int64_t)guest_stack_base;
+  CONTEXT walk = ctx;
+  uint64_t cur_pc = walk.Pc;
+  walk.Sp = (DWORD64)((int64_t)walk.Sp + stack_delta);
+  if (walk.Fp >= guest_stack_base && walk.Fp < guest_stack_base + stack_win) {
+    walk.Fp = (DWORD64)((int64_t)walk.Fp + stack_delta);
+  }
+
+  size_t count = 0;
+  uint32_t n_rf = pdata_size / 8;
+  const RUNTIME_FUNCTION *rfs = (const RUNTIME_FUNCTION *)(local_img + pdata_rva);
+
+  while (count < max_frames && cur_pc >= image_base && cur_pc < image_base + image_size) {
+    uint32_t rva = (uint32_t)(cur_pc - image_base);
+    uint32_t lookup_rva = (count > 0 && rva >= 4) ? (rva - 4) : rva;
+    const RUNTIME_FUNCTION *found = NULL;
+    bool found_eh = false;
+    for (uint32_t i = 0; i < n_rf; i++) {
+      uint32_t begin = rfs[i].BeginAddress;
+      uint32_t udata = rfs[i].UnwindData;
+      uint32_t flag = udata & 3U;
+      uint32_t fn_len = 0;
+      bool eh = false;
+      if (flag == 0U) {
+        if ((size_t)udata + 4 > got) continue;
+        uint32_t xhdr = 0;
+        memcpy(&xhdr, local_img + udata, sizeof(xhdr));
+        fn_len = (xhdr & 0x3FFFFU) * 4U;
+        eh = ((xhdr & (1U << 20)) != 0U);
+      } else if (flag == 1U || flag == 2U) {
+        fn_len = ((udata >> 2) & 0x7FFU) * 4U;
+      } else {
+        continue;
+      }
+      if (fn_len > 0U && lookup_rva >= begin && lookup_rva < begin + fn_len) {
+        found = &rfs[i];
+        found_eh = eh;
+        break;
+      }
+    }
+
+    frames[count].rva = rva;
+    frames[count].has_pdata = (found != NULL);
+    frames[count].has_ehandler = found_eh;
+    count++;
+
+    if (found != NULL) {
+      RUNTIME_FUNCTION rf_copy = *found;
+      PVOID handler_data = NULL;
+      ULONG64 establisher_frame = 0;
+      walk.Pc = (DWORD64)((uintptr_t)local_img + lookup_rva);
+      RtlVirtualUnwind(
+          UNW_FLAG_NHANDLER,
+          (DWORD64)(uintptr_t)local_img,
+          walk.Pc,
+          &rf_copy,
+          &walk,
+          &handler_data,
+          &establisher_frame,
+          NULL);
+      cur_pc = walk.Pc;
+      if (!(walk.Fp >= local_stack_lo && walk.Fp < local_stack_hi) &&
+          walk.Fp >= guest_stack_base && walk.Fp < guest_stack_base + stack_win) {
+        walk.Fp = (DWORD64)((int64_t)walk.Fp + stack_delta);
+      }
+      if (!(walk.Sp >= local_stack_lo && walk.Sp < local_stack_hi) &&
+          walk.Sp >= guest_stack_base && walk.Sp < guest_stack_base + stack_win) {
+        walk.Sp = (DWORD64)((int64_t)walk.Sp + stack_delta);
+      }
+    } else {
+      /* ARM64 frameless leaf rule: return address lives in LR (`walk.Lr`). */
+      if (walk.Lr == 0 || walk.Lr == cur_pc) break;
+      cur_pc = walk.Lr;
+      walk.Pc = cur_pc;
+    }
+    if (cur_pc == 0) break;
   }
 
   free(local_stack);
@@ -794,7 +948,7 @@ int main(int argc, char **argv) {
             fault_code = code;
             fault_pc = pc;
             fault_in_image = in_img;
-#if defined(_M_X64) || defined(__x86_64__)
+#if defined(_M_X64) || defined(__x86_64__) || defined(_M_ARM64) || defined(__aarch64__)
             if (unwind_probe) {
               HANDLE hEvThread = OpenThread(THREAD_GET_CONTEXT | THREAD_SUSPEND_RESUME, FALSE, ev.dwThreadId);
               if (hEvThread) {
@@ -811,7 +965,7 @@ int main(int argc, char **argv) {
             fault_code = code;
             fault_pc = pc;
             fault_in_image = in_img;
-#if defined(_M_X64) || defined(__x86_64__)
+#if defined(_M_X64) || defined(__x86_64__) || defined(_M_ARM64) || defined(__aarch64__)
             if (unwind_probe) {
               HANDLE hEvThread = OpenThread(THREAD_GET_CONTEXT | THREAD_SUSPEND_RESUME, FALSE, ev.dwThreadId);
               if (hEvThread) {

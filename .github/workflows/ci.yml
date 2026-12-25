@@ -369,3 +369,54 @@ jobs:
         env:
           ZERO_REQUIRE_WIN32_X64: "1"
         run: node --test test/xplat-win32-x64.test.ts
+
+  xplat-win32-arm64:
+    name: Verify (Windows ARM64 non-admin launcher)
+    runs-on: windows-11-arm
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build native ARM64 non-admin guest-exec-win32 helper
+        shell: pwsh
+        run: |
+          if ($env:PROCESSOR_ARCHITECTURE -ne "ARM64") {
+            throw "Expected ARM64 runner, got $env:PROCESSOR_ARCHITECTURE"
+          }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $vswhereCandidates = @(
+            "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe",
+            "${env:ProgramFiles}\Microsoft Visual Studio\Installer\vswhere.exe"
+          )
+          $vswhere = $vswhereCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          $vsPath = if ($vswhere) { & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath } else { "" }
+          if (-not $vsPath) {
+            throw "Visual Studio with Microsoft.VisualStudio.Component.VC.Tools.ARM64 not found"
+          }
+          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvarsall.bat"
+          if (-not (Test-Path $vcvars)) {
+            throw "vcvarsall.bat not found at $vcvars"
+          }
+          cmd /c "`"$vcvars`" arm64 && cl /nologo /O2 /W4 /WX native\guest-exec-win32.c /Fe:dist\guest-exec-win32.exe kernel32.lib"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bytes = [System.IO.File]::ReadAllBytes("dist\guest-exec-win32.exe")
+          $peOff = [System.BitConverter]::ToUInt32($bytes, 0x3c)
+          $machine = [System.BitConverter]::ToUInt16($bytes, $peOff + 4)
+          if ($machine -ne 0xAA64) {
+            throw ("Expected native ARM64 helper (Machine 0xAA64), got 0x{0:X4}" -f $machine)
+          }
+
+      - name: Run win32-aarch64 native conformance, virtual-unwind, and fault/trap tests
+        env:
+          ZERO_REQUIRE_WIN32_ARM64: "1"
+        run: node --test test/xplat-win32-arm64.test.ts
