@@ -442,21 +442,69 @@ export function analyzeClobbers(
   }
 
   // Conservative stack-frame & exact callee-saved save/restore verification (straight-line /
-  // non-aliasing slot tracking when CFG is complete).
+  // true CFG execution order; fail closed on branching/looping stack paths).
   let maxStackDepth = 0;
   const spName = arch.id === "linux-aarch64" ? "sp" : "rsp";
   let spKnown = true;
   let curSpDelta = 0;
-  const savedAtSlot = new Map<number, { reg: string; width: number }>();
+  type SavedSlot = { start: number; end: number; reg: string; width: number };
+  const savedSlots: SavedSlot[] = [];
+  const invalidateOverlapping = (wStart: number, wEnd: number): void => {
+    let writeIdx = 0;
+    for (let s = 0; s < savedSlots.length; s++) {
+      const slot = savedSlots[s]!;
+      if (!(slot.start < wEnd && wStart < slot.end)) {
+        savedSlots[writeIdx++] = slot;
+      }
+    }
+    savedSlots.length = writeIdx;
+  };
+  const findExactSlot = (start: number, widthBytes: number, reg: string): number => {
+    const end = start + widthBytes;
+    for (let s = 0; s < savedSlots.length; s++) {
+      const slot = savedSlots[s]!;
+      if (slot.start === start && slot.end === end && slot.reg === reg && slot.width >= 64) {
+        return s;
+      }
+    }
+    return -1;
+  };
   const modifiedBeforeSave = new Set<string>();
   const restoredRegs = new Set<string>();
   const dirtyAfterRestore = new Set<string>();
 
+  let touchesStackOrCallee = false;
   for (let i = 0; i < limit; i++) {
-    const insn = insns[i]!;
-    // Detect sp escape (e.g. mov rdi, rsp / add x0, sp, #...) which could allow aliasing stack stores.
-    const reads = insnReads[i]!;
+    const ws = collectInsnWrites(arch, insns[i]!);
+    for (let w = 0; w < ws.length; w++) {
+      const wn = ws[w]!;
+      if (wn === spName || calleeSaved.has(wn)) {
+        touchesStackOrCallee = true;
+        break;
+      }
+    }
+    if (!touchesStackOrCallee && (insns[i]!.opName === "push" || insns[i]!.opName === "pop")) {
+      touchesStackOrCallee = true;
+    }
+    if (touchesStackOrCallee) break;
+  }
+
+  const execVisited = new Uint8Array(limit);
+  let curIdx = limit > 0 ? 0 : -1;
+  while (curIdx >= 0 && curIdx < limit) {
+    if (execVisited[curIdx] === 1) {
+      if (touchesStackOrCallee) {
+        spKnown = false;
+        addReason("non-straight-line-stack-restoration");
+      }
+      break;
+    }
+    execVisited[curIdx] = 1;
+    const insn = insns[curIdx]!;
+    const reads = insnReads[curIdx]!;
     const writes = collectInsnWrites(arch, insn);
+
+    // Detect sp escape (e.g. mov rdi, rsp / add x0, sp, #...) which could allow aliasing stack stores.
     for (let w = 0; w < writes.length; w++) {
       const wn = writes[w]!;
       if (wn !== spName && reads.indexOf(spName) >= 0 && insn.memAccess.length === 0) {
@@ -464,60 +512,75 @@ export function analyzeClobbers(
       }
     }
 
+    let handledSpInsn = false;
+    const restoredThisInsn: string[] = [];
+
     if (spKnown) {
       if (arch.id === "linux-x86_64") {
         if (insn.opName === "push") {
+          handledSpInsn = true;
           curSpDelta -= 8;
           if (-curSpDelta > maxStackDepth) maxStackDepth = -curSpDelta;
-          let pushed: string | null = insn.srcReg;
-          if (pushed === null) {
-            for (let k = 0; k < insn.readsRegs.length; k++) {
-              const cand = insn.readsRegs[k] as string;
-              if (archNormalizeReg(arch, cand) !== "rsp") {
-                pushed = cand;
-                break;
-              }
+          invalidateOverlapping(curSpDelta, curSpDelta + 8);
+          // Only a pure 64-bit register `push reg` saves a register; memory-source `push [reg]`
+          // reads memory at `[reg]` and NEVER saves the address register.
+          const isRegPush =
+            insn.opWidth === 64 &&
+            insn.immediate === null &&
+            insn.memAccess.length === 1 &&
+            insn.memAccess[0]!.kind === "write" &&
+            insn.memAccess[0]!.base === "rsp" &&
+            insn.readsRegs.length === 1;
+          if (isRegPush) {
+            const rn = archNormalizeReg(arch, insn.readsRegs[0] as string);
+            if (rn !== "rsp" && calleeSaved.has(rn) && !modifiedBeforeSave.has(rn)) {
+              savedSlots.push({ start: curSpDelta, end: curSpDelta + 8, reg: rn, width: 64 });
             }
           }
-          if (pushed !== null) {
-            const rn = archNormalizeReg(arch, pushed);
-            if (calleeSaved.has(rn) && !modifiedBeforeSave.has(rn) && !savedAtSlot.has(curSpDelta)) {
-              savedAtSlot.set(curSpDelta, { reg: rn, width: 64 });
-            }
-          }
-          continue;
-        }
-        if (insn.opName === "pop") {
-          let popped: string | null = insn.dstReg;
-          if (popped === null) {
-            for (let k = 0; k < insn.writesRegs.length; k++) {
-              const cand = insn.writesRegs[k] as string;
-              if (archNormalizeReg(arch, cand) !== "rsp") {
-                popped = cand;
-                break;
-              }
-            }
-          }
-          if (popped !== null) {
-            const rn = archNormalizeReg(arch, popped);
-            const slot = savedAtSlot.get(curSpDelta);
-            if (slot !== undefined && slot.reg === rn && slot.width >= 64) {
+        } else if (insn.opName === "pop") {
+          handledSpInsn = true;
+          const isRegPop =
+            insn.opWidth === 64 &&
+            insn.memAccess.length === 1 &&
+            insn.memAccess[0]!.kind === "read" &&
+            insn.memAccess[0]!.base === "rsp" &&
+            insn.dstReg !== null;
+          if (isRegPop) {
+            const rn = archNormalizeReg(arch, insn.dstReg as string);
+            const slotIdx = findExactSlot(curSpDelta, 8, rn);
+            if (slotIdx >= 0) {
               restoredRegs.add(rn);
               dirtyAfterRestore.delete(rn);
+              restoredThisInsn.push(rn);
+            }
+          } else {
+            for (let m = 0; m < insn.memAccess.length; m++) {
+              const acc = insn.memAccess[m]!;
+              if (
+                (acc.kind === "write" || acc.kind === "readwrite") &&
+                acc.base !== null &&
+                isSpName(arch, archNormalizeReg(arch, acc.base))
+              ) {
+                if (acc.index !== null || acc.width <= 0) {
+                  hasIndirectStoreOrAlias = true;
+                  savedSlots.length = 0;
+                } else {
+                  invalidateOverlapping(curSpDelta + acc.disp, curSpDelta + acc.disp + acc.width);
+                }
+              }
             }
           }
+          invalidateOverlapping(curSpDelta, curSpDelta + 8);
           curSpDelta += 8;
-          continue;
-        }
-        if (
+        } else if (
           (insn.opName === "sub" || insn.opName === "add") &&
           insn.dstReg === "rsp" &&
           insn.memAccess.length === 0 &&
           insn.immediate !== null
         ) {
+          handledSpInsn = true;
           curSpDelta += insn.opName === "add" ? insn.immediate : -insn.immediate;
           if (-curSpDelta > maxStackDepth) maxStackDepth = -curSpDelta;
-          continue;
         }
       } else {
         const dstN = insn.dstReg !== null ? archNormalizeReg(arch, insn.dstReg) : "";
@@ -529,84 +592,132 @@ export function analyzeClobbers(
           insn.srcReg2 === null &&
           insn.immediate !== null
         ) {
+          handledSpInsn = true;
           curSpDelta += insn.opName === "add" ? insn.immediate : -insn.immediate;
           if (-curSpDelta > maxStackDepth) maxStackDepth = -curSpDelta;
-          continue;
-        }
-        if (
+        } else if (
           insn.writeback !== "none" &&
           insn.immediate !== null &&
           insn.memAccess.length > 0 &&
           insn.memAccess[0]!.base === "sp"
         ) {
+          handledSpInsn = true;
           const isPre = insn.writeback === "pre";
           if (isPre) {
             curSpDelta += insn.immediate;
             if (-curSpDelta > maxStackDepth) maxStackDepth = -curSpDelta;
           }
+          const wBytes = insn.opWidth >= 128 ? 16 : insn.opWidth >= 64 ? 8 : 4;
           if (insn.opName === "stp" || insn.opName === "str") {
-            const storeRegs: string[] = [];
-            for (let k = 0; k < insn.readsRegs.length; k++) {
-              const norm = archNormalizeReg(arch, insn.readsRegs[k] as string);
-              if (norm !== "sp" && norm !== "xzr") storeRegs.push(norm);
-            }
-            const wBytes = insn.opWidth >= 128 ? 16 : insn.opWidth >= 64 ? 8 : 4;
-            for (let s = 0; s < storeRegs.length; s++) {
-              const rn = storeRegs[s] as string;
+            const pairSrcs: (string | null)[] =
+              insn.opName === "stp" ? [insn.srcReg, insn.srcReg2] : [insn.srcReg];
+            for (let s = 0; s < pairSrcs.length; s++) {
+              const raw = pairSrcs[s] ?? null;
               const slotOff = curSpDelta + s * wBytes;
-              if (calleeSaved.has(rn) && !modifiedBeforeSave.has(rn) && !savedAtSlot.has(slotOff)) {
-                savedAtSlot.set(slotOff, { reg: rn, width: wBytes * 8 });
+              invalidateOverlapping(slotOff, slotOff + wBytes);
+              if (raw !== null) {
+                const rn = archNormalizeReg(arch, raw);
+                if (rn !== "sp" && rn !== "xzr" && wBytes >= 8 && calleeSaved.has(rn) && !modifiedBeforeSave.has(rn)) {
+                  savedSlots.push({ start: slotOff, end: slotOff + wBytes, reg: rn, width: wBytes * 8 });
+                }
               }
             }
           } else if (insn.opName === "ldp" || insn.opName === "ldr") {
-            const loadRegs: string[] = [];
-            for (let k = 0; k < insn.writesRegs.length; k++) {
-              const norm = archNormalizeReg(arch, insn.writesRegs[k] as string);
-              if (norm !== "sp" && norm !== "xzr") loadRegs.push(norm);
-            }
-            const wBytes = insn.opWidth >= 128 ? 16 : insn.opWidth >= 64 ? 8 : 4;
-            for (let s = 0; s < loadRegs.length; s++) {
-              const rn = loadRegs[s] as string;
+            const pairDsts: (string | null)[] =
+              insn.opName === "ldp" ? [insn.dstReg, insn.srcReg2] : [insn.dstReg];
+            const restoredList: string[] = [];
+            const clobberedList: string[] = [];
+            for (let s = 0; s < pairDsts.length; s++) {
+              const raw = pairDsts[s] ?? null;
+              if (raw === null) continue;
+              const rn = archNormalizeReg(arch, raw);
+              if (rn === "sp" || rn === "xzr") continue;
               const slotOff = curSpDelta + s * wBytes;
-              const slot = savedAtSlot.get(slotOff);
-              if (slot !== undefined && slot.reg === rn && slot.width >= 64 && wBytes * 8 >= 64) {
-                restoredRegs.add(rn);
-                dirtyAfterRestore.delete(rn);
+              const slotIdx = wBytes >= 8 ? findExactSlot(slotOff, wBytes, rn) : -1;
+              if (slotIdx >= 0) {
+                addUniqueStr(restoredList, rn);
+                const ci = clobberedList.indexOf(rn);
+                if (ci >= 0) clobberedList.splice(ci, 1);
+              } else {
+                addUniqueStr(clobberedList, rn);
+                const ri = restoredList.indexOf(rn);
+                if (ri >= 0) restoredList.splice(ri, 1);
               }
+            }
+            for (let s = 0; s < restoredList.length; s++) {
+              const rn = restoredList[s] as string;
+              restoredRegs.add(rn);
+              dirtyAfterRestore.delete(rn);
+              restoredThisInsn.push(rn);
+            }
+            for (let s = 0; s < clobberedList.length; s++) {
+              const rn = clobberedList[s] as string;
+              modifiedBeforeSave.add(rn);
+              restoredRegs.delete(rn);
+              dirtyAfterRestore.add(rn);
             }
           }
           if (!isPre) {
             curSpDelta += insn.immediate;
             if (-curSpDelta > maxStackDepth) maxStackDepth = -curSpDelta;
           }
-          continue;
         }
       }
 
-      // Non-sp writes to stack slots overwrite saved slots.
-      for (let m = 0; m < insn.memAccess.length; m++) {
-        const acc = insn.memAccess[m]!;
-        if (acc.kind === "write" && acc.base !== null && isSpName(arch, archNormalizeReg(arch, acc.base))) {
-          const slotOff = curSpDelta + acc.disp;
-          if (acc.index !== null) {
-            hasIndirectStoreOrAlias = true;
-          } else if (savedAtSlot.has(slotOff)) {
-            savedAtSlot.delete(slotOff);
+      // Non-handled memory writes & read-modify-write accesses to stack slots invalidate ANY overlapping saved slot.
+      if (!handledSpInsn) {
+        for (let m = 0; m < insn.memAccess.length; m++) {
+          const acc = insn.memAccess[m]!;
+          if (
+            (acc.kind === "write" || acc.kind === "readwrite") &&
+            acc.base !== null &&
+            isSpName(arch, archNormalizeReg(arch, acc.base))
+          ) {
+            if (acc.index !== null || acc.width <= 0) {
+              hasIndirectStoreOrAlias = true;
+              savedSlots.length = 0;
+            } else {
+              const wStart = curSpDelta + acc.disp;
+              invalidateOverlapping(wStart, wStart + acc.width);
+            }
           }
         }
       }
     }
 
+    // Apply register-write invalidation for EVERY instruction (including `pop` / `ldp` / `ldr` loads
+    // that did NOT restore a verified saved slot).
     for (let w = 0; w < writes.length; w++) {
       const wn = writes[w]!;
       if (wn === spName) {
-        spKnown = false;
-        addReason("non-constant-stack-pointer");
-      } else if (calleeSaved.has(wn)) {
+        if (!handledSpInsn) {
+          spKnown = false;
+          addReason("non-constant-stack-pointer");
+        }
+      } else if (calleeSaved.has(wn) && restoredThisInsn.indexOf(wn) < 0) {
         modifiedBeforeSave.add(wn);
-        if (restoredRegs.has(wn)) dirtyAfterRestore.add(wn);
+        if (restoredRegs.has(wn)) {
+          restoredRegs.delete(wn);
+          dirtyAfterRestore.add(wn);
+        }
       }
     }
+
+    if (insn.branchKind === "ret" || insn.opClass === "ret") {
+      break;
+    }
+    const nextSuccs = succs[curIdx]!;
+    if (nextSuccs.length === 0) {
+      break;
+    }
+    if (nextSuccs.length > 1) {
+      if (touchesStackOrCallee) {
+        spKnown = false;
+        addReason("non-straight-line-stack-restoration");
+      }
+      break;
+    }
+    curIdx = nextSuccs[0]!;
   }
 
   const stackBytes: number | null = spKnown ? maxStackDepth : null;

@@ -292,3 +292,89 @@ test("clobbers distinguishes go-internal and go-abi0 register partitions on x86-
   assert.deepEqual(avxRep.clobbers_caller_saved, avxRep.writes);
   assert.deepEqual(avxRep.simd_upper_clobbers, []);
 });
+
+test("clobbers fails closed on all 4 stack-restoration soundness traps (CFG order, readwrite/overlap, unrelated pop/ldp, push [mem] & arm64 xzr/dup pair)", () => {
+  type Rep = {
+    complete: boolean;
+    unknown_clobbers: boolean;
+    incomplete_reasons: string[];
+    callee_saved_restored: string[] | "unknown";
+    callee_saved_clobbered: string[];
+  };
+
+  // (1a) Lower-address clobber executed AFTER higher-address restore via CFG jump:
+  // 00: push rbx (53); 01: jmp +6 -> 09 (eb 06);
+  // 03: mov ebx, 1 (bb 01 00 00 00); 08: ret (c3);
+  // 09: pop rbx (5b); 0a: jmp -9 -> 03 (eb f7)
+  const cfgOrder = runCli([
+    "--experimental=clobbers", "clobbers", "--hex", "53 eb 06 bb 01 00 00 00 c3 5b eb f7",
+  ]);
+  assert.equal(cfgOrder.status, 0, cfgOrder.stdout + cfgOrder.stderr);
+  const r1a = JSON.parse(cfgOrder.stdout) as Rep;
+  assert.deepEqual(r1a.callee_saved_restored, []);
+  assert.deepEqual(r1a.callee_saved_clobbered, ["rbx"]);
+
+  // (1b) Branching CFG touching callee-saved register fails closed (`complete: false`, `unknown`)
+  // 00: push rbx (53); 01: test edi, edi (85 ff); 03: je +5 (74 05 -> 0a); 05: mov ebx, 1 (bb 01 00 00 00); 0a: pop rbx (5b); 0b: ret (c3)
+  const branching = runCli([
+    "--experimental=clobbers", "clobbers", "--hex", "53 85 ff 74 05 bb 01 00 00 00 5b c3",
+  ]);
+  assert.equal(branching.status, 0, branching.stdout + branching.stderr);
+  const r1b = JSON.parse(branching.stdout) as Rep;
+  assert.equal(r1b.complete, false);
+  assert.equal(r1b.unknown_clobbers, true);
+  assert.equal(r1b.callee_saved_restored, "unknown");
+  assert.ok(r1b.incomplete_reasons.includes("non-straight-line-stack-restoration"));
+
+  // (2) Overlapping `readwrite` byte mutation (`add byte [rsp+4], 1`) invalidates saved slot [rsp+0..rsp+8)
+  // 00: push rbx (53); 01: add byte [rsp+4], 1 (80 44 24 04 01); 06: pop rbx (5b); 07: ret (c3)
+  const rwOverlap = runCli([
+    "--experimental=clobbers", "clobbers", "--hex", "53 80 44 24 04 01 5b c3",
+  ]);
+  assert.equal(rwOverlap.status, 0, rwOverlap.stdout + rwOverlap.stderr);
+  const r2 = JSON.parse(rwOverlap.stdout) as Rep;
+  assert.deepEqual(r2.callee_saved_restored, []);
+  assert.deepEqual(r2.callee_saved_clobbered, ["rbx"]);
+
+  // (3) Later `pop rbx` from an unrelated slot overwrites an earlier restored `rbx`
+  // push rax (50); push rbx (53); mov ebx, 1 (bb 01 00 00 00); pop rbx (5b -> restores); pop rbx (5b -> clobbers from rax slot!); ret (c3)
+  const popClobber = runCli([
+    "--experimental=clobbers", "clobbers", "--hex", "50 53 bb 01 00 00 00 5b 5b c3",
+  ]);
+  assert.equal(popClobber.status, 0, popClobber.stdout + popClobber.stderr);
+  const r3 = JSON.parse(popClobber.stdout) as Rep;
+  assert.deepEqual(r3.callee_saved_restored, []);
+  assert.deepEqual(r3.callee_saved_clobbered, ["rbx"]);
+
+  // (4a) Memory-source `push qword [rbx]` MUST NOT record `rbx` as saved
+  // push qword [rbx] (ff 33); mov ebx, 1 (bb 01 00 00 00); pop rbx (5b); ret (c3)
+  const pushMem = runCli([
+    "--experimental=clobbers", "clobbers", "--hex", "ff 33 bb 01 00 00 00 5b c3",
+  ]);
+  assert.equal(pushMem.status, 0, pushMem.stdout + pushMem.stderr);
+  const r4a = JSON.parse(pushMem.stdout) as Rep;
+  assert.deepEqual(r4a.callee_saved_restored, []);
+  assert.deepEqual(r4a.callee_saved_clobbered, ["rbx"]);
+
+  // (4b) AArch64 `stp xzr, x19, [sp, #-16]!` saves x19 at +8 (NOT +0); `ldp x19, xzr, [sp], #16` loads +0 (xzr!), NOT x19!
+  // stp xzr, x19, [sp, #-16]! (ff 4f bf a9); mov x19, #1 (33 00 80 d2); ldp x19, xzr, [sp], #16 (f3 7f c1 a8); ret (c0 03 5f d6)
+  const armPairMismatch = runCli([
+    "--experimental=clobbers", "clobbers", "--target", "linux-aarch64",
+    "--hex", "ff 4f bf a9 33 00 80 d2 f3 7f c1 a8 c0 03 5f d6",
+  ]);
+  assert.equal(armPairMismatch.status, 0, armPairMismatch.stdout + armPairMismatch.stderr);
+  const r4b = JSON.parse(armPairMismatch.stdout) as Rep;
+  assert.deepEqual(r4b.callee_saved_restored, []);
+  assert.deepEqual(r4b.callee_saved_clobbered, ["x19"]);
+
+  // Positive AArch64 control: `stp xzr, x19, [sp, #-16]!` paired with matching `ldp xzr, x19, [sp], #16` restores x19!
+  const armPairMatch = runCli([
+    "--experimental=clobbers", "clobbers", "--target", "linux-aarch64",
+    "--hex", "ff 4f bf a9 33 00 80 d2 ff 4f c1 a8 c0 03 5f d6",
+  ]);
+  assert.equal(armPairMatch.status, 0, armPairMatch.stdout + armPairMatch.stderr);
+  const r4bOk = JSON.parse(armPairMatch.stdout) as Rep;
+  assert.equal(r4bOk.complete, true);
+  assert.deepEqual(r4bOk.callee_saved_restored, ["x19"]);
+  assert.deepEqual(r4bOk.callee_saved_clobbered, []);
+});
