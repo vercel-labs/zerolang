@@ -182,6 +182,20 @@ test("verifyDarwinAbiSeam fails closed on all 7 adversarial AArch64 ABI-seam vio
   assert.equal(r12b.ok, false);
   if (!r12b.ok) assert.equal(r12b.code, "abi-seam-callee-clobber");
 
+  // 12c. Register copy of an SP-derived pointer (`add x9, sp, #0; mov x10, x9; str xzr, [x10, #16]`)
+  //      MUST still invalidate saved x19 at `[sp+16]`!
+  const spCopyOverwrite: DarwinShimChunk[] = [
+    {
+      name: "bad_sp_copy_overwrite",
+      va: 0x1000,
+      slotIndex: -1,
+      hex: "ff 83 00 d1  f3 0b 00 f9  33 00 80 d2  e9 03 00 91  ea 03 09 aa  5f 09 00 f9  f3 0b 40 f9  ff 83 00 91  c0 03 5f d6",
+    },
+  ];
+  const r12c = verifyDarwinAbiSeam(spCopyOverwrite);
+  assert.equal(r12c.ok, false);
+  if (!r12c.ok) assert.equal(r12c.code, "abi-seam-callee-clobber");
+
   // 13. Non-x30 `ret x0` (`0xd65f0000`) and `ret` with modified `x30` (`mov x30, x0; ret`) must both fail closed!
   const retX0: DarwinShimChunk[] = [
     { name: "bad_ret_x0", va: 0x1000, slotIndex: -1, hex: "00 00 5f d6" },
