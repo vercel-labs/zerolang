@@ -95,26 +95,69 @@ static const char *signal_name(int sig) {
 
 static void print_json_string(const uint8_t *data, size_t len) {
   putchar('"');
-  for (size_t i = 0; i < len; i++) {
+  for (size_t i = 0; i < len; ) {
     uint8_t c = data[i];
     if (c == '"') {
       fputs("\\\"", stdout);
+      i++;
     } else if (c == '\\') {
       fputs("\\\\", stdout);
+      i++;
     } else if (c == '\b') {
       fputs("\\b", stdout);
+      i++;
     } else if (c == '\f') {
       fputs("\\f", stdout);
+      i++;
     } else if (c == '\n') {
       fputs("\\n", stdout);
+      i++;
     } else if (c == '\r') {
       fputs("\\r", stdout);
+      i++;
     } else if (c == '\t') {
       fputs("\\t", stdout);
-    } else if (c < 0x20 || c >= 0x7f) {
+      i++;
+    } else if (c < 0x20 || c == 0x7f) {
       printf("\\u%04x", (unsigned)c);
-    } else {
+      i++;
+    } else if (c < 0x7f) {
       putchar((int)c);
+      i++;
+    } else if (c >= 0xc2 && c <= 0xdf && i + 1 < len && (data[i + 1] & 0xc0) == 0x80) {
+      /* Valid 2-byte UTF-8 sequence (U+0080..U+07FF): emit verbatim per RFC 8259. */
+      fwrite(data + i, 1, 2, stdout);
+      i += 2;
+    } else if (c >= 0xe0 && c <= 0xef && i + 2 < len &&
+               (data[i + 1] & 0xc0) == 0x80 && (data[i + 2] & 0xc0) == 0x80) {
+      uint8_t b1 = data[i + 1];
+      bool valid = true;
+      if (c == 0xe0 && b1 < 0xa0) valid = false;      /* overlong */
+      if (c == 0xed && b1 >= 0xa0) valid = false;     /* UTF-16 surrogate */
+      if (valid) {
+        fwrite(data + i, 1, 3, stdout);
+        i += 3;
+      } else {
+        printf("\\u%04x", (unsigned)c);
+        i++;
+      }
+    } else if (c >= 0xf0 && c <= 0xf4 && i + 3 < len &&
+               (data[i + 1] & 0xc0) == 0x80 && (data[i + 2] & 0xc0) == 0x80 &&
+               (data[i + 3] & 0xc0) == 0x80) {
+      uint8_t b1 = data[i + 1];
+      bool valid = true;
+      if (c == 0xf0 && b1 < 0x90) valid = false;      /* overlong */
+      if (c == 0xf4 && b1 >= 0x90) valid = false;     /* > U+10FFFF */
+      if (valid) {
+        fwrite(data + i, 1, 4, stdout);
+        i += 4;
+      } else {
+        printf("\\u%04x", (unsigned)c);
+        i++;
+      }
+    } else {
+      printf("\\u%04x", (unsigned)c);
+      i++;
     }
   }
   putchar('"');

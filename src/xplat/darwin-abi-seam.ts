@@ -448,18 +448,29 @@ export function verifyDarwinAbiSeam(
       const nextSpDerived = new Set<string>(curSpDerived);
 
       // Update SP depth from stack arithmetic or pre/post-indexed SP load/store.
-      if (insn.opName === "sub" && insn.writesRegs.includes("sp") && insn.immediate !== null) {
-        nextDepth = curDepth + insn.immediate;
-      } else if (insn.opName === "add" && insn.writesRegs.includes("sp") && insn.immediate !== null) {
-        nextDepth = curDepth - insn.immediate;
-      } else if (
-        (insn.writeback === "pre" || insn.writeback === "post") &&
-        insn.memAccess.length > 0 &&
-        insn.memAccess[0]!.base === "sp" &&
-        insn.immediate !== null
-      ) {
-        // decodeArm64Leaf sets `immediate` to signed SP writeback delta (e.g. -16 for pre, +16 for post).
-        nextDepth = curDepth - insn.immediate;
+      // Fail closed on ANY other instruction that writes `sp` (e.g. `mov sp, x0` / `add sp, sp, x0`).
+      if (insn.writesRegs.includes("sp")) {
+        if (insn.opName === "sub" && insn.readsRegs.includes("sp") && insn.immediate !== null) {
+          nextDepth = curDepth + insn.immediate;
+        } else if (insn.opName === "add" && insn.readsRegs.includes("sp") && insn.immediate !== null) {
+          nextDepth = curDepth - insn.immediate;
+        } else if (
+          (insn.writeback === "pre" || insn.writeback === "post") &&
+          insn.memAccess.length > 0 &&
+          insn.memAccess[0]!.base === "sp" &&
+          insn.immediate !== null
+        ) {
+          // decodeArm64Leaf sets `immediate` to signed SP writeback delta (e.g. -16 for pre, +16 for post).
+          nextDepth = curDepth - insn.immediate;
+        } else {
+          return {
+            ok: false,
+            code: "abi-seam-unbalanced-stack",
+            chunkName: chunk.name,
+            offset: off,
+            message: `untracked write to SP ('${insn.opName}') in '${chunk.name}' at +0x${off.toString(16)}`,
+          };
+        }
       }
 
       // If stack shrank, drop saved slots freed below SP.
@@ -595,6 +606,33 @@ export function verifyDarwinAbiSeam(
         }
       }
 
+      const checkX16InheritingTransfer = (
+        absTarget: number,
+        x16Val: number,
+        kindLabel: string,
+      ): VerifyDarwinAbiSeamFailure | null => {
+        const targetChunk = chunkRanges.find((r) => r.start === absTarget);
+        if (
+          targetChunk !== undefined &&
+          (targetChunk.name === "fd_syscall" ||
+            targetChunk.name === "path1_mode_sys" ||
+            targetChunk.name === "path2_sys")
+        ) {
+          if (x16Val < 0 || !DARWIN_BSD_SYSCALL_NAMES.has(x16Val)) {
+            return {
+              ok: false,
+              code: "abi-seam-unknown-syscall",
+              chunkName: chunk.name,
+              offset: off,
+              message: `${kindLabel} to '${targetChunk.name}' in '${chunk.name}' at +0x${off.toString(16)} lacks valid constant Darwin syscall in x16`,
+            };
+          }
+          chunkSyscalls.add(x16Val);
+          allSyscalls.add(x16Val);
+        }
+        return null;
+      };
+
       // Direct `bl` calls: target MUST be a known shim chunk VA (or `core_main` from `_start`).
       // Callee follows AAPCS64 (preserves x19..x29, clobbers x0..x18 and x30!).
       if (insn.branchKind === "call") {
@@ -617,6 +655,8 @@ export function verifyDarwinAbiSeam(
             message: `direct call in '${chunk.name}' at +0x${off.toString(16)} targets unrecognized VA 0x${absTarget.toString(16)}`,
           };
         }
+        const x16Err = checkX16InheritingTransfer(absTarget, nextX16, "direct call");
+        if (x16Err !== null) return x16Err;
         // `bl` writes return address into `x30` (clobbering entry `x30`).
         // Preserve `x16` ONLY if the callee chunk (and all its transitive callees) statically never writes `x16`.
         nextPres.delete("x30");
@@ -683,26 +723,8 @@ export function verifyDarwinAbiSeam(
               };
             }
           }
-          // If tail-jumping to an x16-inheriting helper, record the proved constant syscall from this caller!
-          const targetChunk = chunkRanges.find((r) => r.start === absTarget);
-          if (
-            targetChunk !== undefined &&
-            (targetChunk.name === "fd_syscall" ||
-              targetChunk.name === "path1_mode_sys" ||
-              targetChunk.name === "path2_sys")
-          ) {
-            if (nextX16 < 0 || !DARWIN_BSD_SYSCALL_NAMES.has(nextX16)) {
-              return {
-                ok: false,
-                code: "abi-seam-unknown-syscall",
-                chunkName: chunk.name,
-                offset: off,
-                message: `tail jump to '${targetChunk.name}' in '${chunk.name}' at +0x${off.toString(16)} lacks valid constant Darwin syscall in x16`,
-              };
-            }
-            chunkSyscalls.add(nextX16);
-            allSyscalls.add(nextX16);
-          }
+          const x16Err = checkX16InheritingTransfer(absTarget, nextX16, "tail jump");
+          if (x16Err !== null) return x16Err;
         }
       } else if (isCondJmp) {
         if (!insnByOff.has(nextOff)) {
@@ -751,6 +773,8 @@ export function verifyDarwinAbiSeam(
                 };
               }
             }
+            const x16Err = checkX16InheritingTransfer(absTarget, nextX16, "conditional tail branch");
+            if (x16Err !== null) return x16Err;
           }
         }
       } else {

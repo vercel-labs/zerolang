@@ -111,6 +111,34 @@ test("verifyDarwinAbiSeam fails closed on all 7 adversarial AArch64 ABI-seam vio
   const r7 = verifyDarwinAbiSeam(fallthrough);
   assert.equal(r7.ok, false);
   if (!r7.ok) assert.equal(r7.code, "abi-seam-fallthrough");
+
+  // 8. PRRT_kwDOSejWrM7I1V5q: Untracked write to SP (`mov sp, x0` = `add sp, x0, #0`; `ret`)
+  const badSpWrite: DarwinShimChunk[] = [
+    { name: "bad_sp_mov", va: 0x1000, slotIndex: -1, hex: "1f 00 00 91  c0 03 5f d6" },
+  ];
+  const r8 = verifyDarwinAbiSeam(badSpWrite);
+  assert.equal(r8.ok, false);
+  if (!r8.ok) assert.equal(r8.code, "abi-seam-unbalanced-stack");
+
+  // 9. PRRT_kwDOSejWrM7I1V5l: Direct `bl fd_syscall` with unproved x16 must fail closed!
+  //    `stp x29, x30, [sp, #-16]!; bl 0x1020; ldp x29, x30, [sp], #16; ret`
+  const badBlSyscall: DarwinShimChunk[] = [
+    { name: "bad_bl_sys", va: 0x1000, slotIndex: -1, hex: "fd 7b bf a9  07 00 00 94  fd 7b c1 a8  c0 03 5f d6" },
+    { name: "fd_syscall", va: 0x1020, slotIndex: -1, hex: "01 10 00 d4  c0 03 5f d6" },
+  ];
+  const r9 = verifyDarwinAbiSeam(badBlSyscall);
+  assert.equal(r9.ok, false);
+  if (!r9.ok) assert.equal(r9.code, "abi-seam-unknown-syscall");
+
+  // 10. PRRT_kwDOSejWrM7I1V5l: Conditional tail branch `b.eq fd_syscall` with unproved x16 must fail closed!
+  //     `b.eq +0x20 (0x1020); ret`
+  const badCondTailSyscall: DarwinShimChunk[] = [
+    { name: "bad_jcc_sys", va: 0x1000, slotIndex: -1, hex: "00 01 00 54  c0 03 5f d6" },
+    { name: "fd_syscall", va: 0x1020, slotIndex: -1, hex: "01 10 00 d4  c0 03 5f d6" },
+  ];
+  const r10 = verifyDarwinAbiSeam(badCondTailSyscall);
+  assert.equal(r10.ok, false);
+  if (!r10.ok) assert.equal(r10.code, "abi-seam-unknown-syscall");
 });
 
 test("inspectMachoSignatureFlags enforces CS_ADHOC|CS_RUNTIME and rejects lab-trace / entitlements in normal mode", () => {
@@ -260,24 +288,42 @@ test("live darwin-aarch64 guest-exec-macos conformance, Seatbelt, timeout, SIGTR
     guestExecPath: helper,
   });
   assert.equal(echoRes.ok, true, echoRes.error);
-  assert.equal(echoRes.outcome, "exited");
+  assert.equal(echoRes.outcome, "exited", `echo outcome=${echoRes.outcome} sig=${String(echoRes.signalName)} stderr=${echoRes.stderr}`);
   assert.equal(echoRes.exit, 0);
   assert.equal(echoRes.stdout, "macos ci ok\n");
   assert.ok(echoRes.peakRssBytes > 0);
 
-  // 2. cat under Seatbelt --sandbox
+  // 2. cat under Seatbelt --sandbox with UTF-8 multi-byte payload (PRRT_kwDOSejWrM7I1V5x: zero mojibake)
+  const utf8Sample = "seatbelt-ci-ok café 🚀\n";
   const catRes = runDarwinPortableNative({
     coreBytes: parseArm64PilotBytes(PORTABLE_CAT_ARM64),
     allowedHostSlots: PORTABLE_CAT_ARM64.allowedHostSlots,
-    stdin: "seatbelt-ci-ok\n",
+    stdin: utf8Sample,
     sandbox: true,
+    maxOutputBytes: 1_048_576,
     guestExecPath: helper,
   });
   assert.equal(catRes.ok, true, catRes.error);
-  assert.equal(catRes.outcome, "exited");
+  assert.equal(catRes.outcome, "exited", `cat outcome=${catRes.outcome} sig=${String(catRes.signalName)} stderr=${catRes.stderr}`);
   assert.equal(catRes.exit, 0);
-  assert.equal(catRes.stdout, "seatbelt-ci-ok\n");
+  assert.equal(catRes.stdout, utf8Sample);
   assert.equal(catRes.sandbox, "seatbelt");
+
+  // 2b. Non-executable helper returns exec_error cleanly without throwing (PRRT_kwDOSejWrM7I1V5t)
+  const nonExecDir = mkdtempSync(join(tmpdir(), "zl-darwin-noexec-"));
+  try {
+    const nonExecHelper = join(nonExecDir, "not-exec");
+    writeFileSync(nonExecHelper, "#!/bin/sh\n", { mode: 0o600 });
+    const neRes = runDarwinPortableNative({
+      coreBytes: parseArm64PilotBytes(PORTABLE_ECHO_ARM64),
+      allowedHostSlots: PORTABLE_ECHO_ARM64.allowedHostSlots,
+      guestExecPath: nonExecHelper,
+    });
+    assert.equal(neRes.ok, false);
+    assert.equal(neRes.outcome, "exec_error");
+  } finally {
+    rmSync(nonExecDir, { recursive: true, force: true });
+  }
 
   // 3. Deterministic timeout via kqueue
   const toRes = runDarwinPortableNative({
@@ -301,12 +347,18 @@ test("live darwin-aarch64 guest-exec-macos conformance, Seatbelt, timeout, SIGTR
 
     const trapImg = new Uint8Array(trapBase.image);
     const tv = new DataView(trapImg.buffer);
-    tv.setUint32(DARWIN_ARM64_LAYOUT.coreVa + slotOffset(12), 0xd4200000, true);
+    const trampOff = DARWIN_ARM64_LAYOUT.coreVa + slotOffset(12);
+    tv.setUint32(trampOff, 0xd4200000, true);
     const sigOff = DARWIN_ARM64_LAYOUT.codeLimit;
     const cdOff = sigOff + tv.getUint32(sigOff + 16, false);
     const hashOff = cdOff + tv.getUint32(cdOff + 16, false);
-    const page3Hash = createHash("sha256").update(trapImg.subarray(0x3000, 0x4000)).digest();
-    trapImg.set(page3Hash, hashOff + 3 * 32);
+    const pageSize = 1 << tv.getUint8(cdOff + 39);
+    const pageIdx = Math.floor(trampOff / pageSize);
+    const pageStart = pageIdx * pageSize;
+    const pageHash = createHash("sha256")
+      .update(trapImg.subarray(pageStart, Math.min(pageStart + pageSize, sigOff)))
+      .digest();
+    trapImg.set(pageHash, hashOff + pageIdx * 32);
     const trapPath = join(dir, "trap.macho");
     writeFileSync(trapPath, trapImg, { mode: 0o500 });
     const trapOut = spawnSync(helper, ["--macho", trapPath], { encoding: "utf8" });

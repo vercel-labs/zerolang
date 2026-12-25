@@ -592,12 +592,21 @@ export function runDarwinPortableNative(opts: RunDarwinPortableOptions): DarwinR
       for (let i = 0; i < opts.argv.length; i++) args.push(opts.argv[i]!);
     }
 
+    const maxOut = opts.maxOutputBytes ?? 65536;
     const res = spawnSync(helper, args, {
       encoding: "utf8",
       input: opts.stdin ?? "",
       timeout: (opts.timeoutMs ?? 5000) + 5000,
+      // stdout + stderr can each reach maxOutputBytes and expand up to 6x under \u00XX escapes.
+      maxBuffer: Math.max(16 * 1024 * 1024, maxOut * 14 + 65536),
     });
-    if (res.stdout.trim().length === 0) {
+    const stdoutText = typeof res.stdout === "string" ? res.stdout : "";
+    const stderrText = typeof res.stderr === "string" ? res.stderr : "";
+    if (res.error !== undefined || stdoutText.trim().length === 0) {
+      const errDetail =
+        res.error !== undefined
+          ? `spawn guest-exec-macos failed: ${res.error.message}`
+          : `guest-exec-macos produced no output (status=${String(res.status)})`;
       return {
         ok: false,
         outcome: "exec_error",
@@ -605,7 +614,7 @@ export function runDarwinPortableNative(opts: RunDarwinPortableOptions): DarwinR
         signal: null,
         signalName: null,
         stdout: "",
-        stderr: res.stderr ?? "",
+        stderr: stderrText,
         stdoutTruncated: false,
         stderrTruncated: false,
         elapsedMs: 0,
@@ -613,10 +622,10 @@ export function runDarwinPortableNative(opts: RunDarwinPortableOptions): DarwinR
         sandbox: sandboxMode,
         rejectedLabTrace: false,
         receipt: packed.receipt,
-        error: `guest-exec-macos produced no output (status=${String(res.status)})`,
+        error: errDetail,
       };
     }
-    const parsed = parseDarwinGuestExecJson(res.stdout);
+    const parsed = parseDarwinGuestExecJson(stdoutText);
     return { ...parsed, receipt: packed.receipt };
   } finally {
     rmSync(stageDir, { recursive: true, force: true });
