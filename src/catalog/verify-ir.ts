@@ -108,6 +108,12 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "4-factor supersampled buffer span `(w * ss) * (h * ss) * 16`",
   },
   {
+    id: "img/denoise_atrous",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "2D pixel loop bounds x/y against struct-loaded w/h stored on stack with w * h <= n_pixels",
+  },
+  {
     id: "img/fmt_ppm_header",
     irCode: "non-monotone-back-edge",
     catalogOnlyFeature: "doubling-loop-counter",
