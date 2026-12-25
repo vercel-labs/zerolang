@@ -1657,10 +1657,9 @@
           "code": "valid"
         },
         "catalog_verify": {
-          "status": 1,
-          "ok": false,
-          "code": "non-monotone-back-edge",
-          "offset": 644
+          "status": 0,
+          "ok": true,
+          "code": "verified"
         },
         "verify_leaf": {
           "profile": "zerolang-simd-v1",

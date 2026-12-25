@@ -14,7 +14,7 @@
 import type { RoutineContract } from "../catalog/schema.ts";
 import { verifyStructure } from "./bounds.ts";
 import type { CallContext } from "./calls.ts";
-import { ptrBases, type CmpOperand, type FlagFact, type FlowState, type FrameSlot, type PtrVal, type RegVal } from "./domain.ts";
+import { assertNever, ptrBases, type CmpOperand, type FlagFact, type FlowState, type FrameSlot, type PtrVal, type RegVal } from "./domain.ts";
 import { DEFAULT_ARCH, archById, archRegName64, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import { crossCheckForArch, decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
@@ -144,20 +144,27 @@ function slotText(slot: FrameSlot, arch: ArchDescriptor = DEFAULT_ARCH): string 
 
 /** A value the way a reader writes it: `0..15`, `ptr buf[0..0]`, `any`. */
 function valueText(value: RegVal): string {
-  if (value.tag === "int") {
-    return value.lo === value.hi ? String(value.lo) : String(value.lo) + ".." + String(value.hi);
-  }
-  if (value.tag === "ptr") {
-    let text = "ptr " + ptrBases(value).join("|") + "[" + String(value.offLo) + ".." + String(value.offHi) + "]";
-    if (value.nullable) {
-      text += " may be null";
+  switch (value.tag) {
+    case "int":
+      return value.lo === value.hi ? String(value.lo) : String(value.lo) + ".." + String(value.hi);
+    case "sint":
+      return value.lo === value.hi
+        ? `s${String(value.width)}(${String(value.lo)})`
+        : `s${String(value.width)}(${String(value.lo)}..${String(value.hi)})`;
+    case "ptr": {
+      let text = "ptr " + ptrBases(value).join("|") + "[" + String(value.offLo) + ".." + String(value.offHi) + "]";
+      if (value.nullable) {
+        text += " may be null";
+      }
+      return text;
     }
-    return text;
+    case "saved":
+      return "saved";
+    case "top":
+      return "any";
+    default:
+      return assertNever(value);
   }
-  if (value.tag === "saved") {
-    return "saved";
-  }
-  return "any";
 }
 
 /** What the verifier proved in one state, in the shape both readers print. */
@@ -166,42 +173,55 @@ export function summarizeState(state: FlowState, arch: ArchDescriptor = DEFAULT_
   const saved: string[] = [];
   for (let index = 0; index < state.regs.length; index++) {
     const value = state.regs[index];
-    if (value === undefined || value.tag === "top") {
-      continue;
-    }
-    if (value.tag === "saved") {
-      // The entry value of this register is still the caller's only while the value in it
-      // is the one it arrived with. A copy of another register's saved value is a value
-      // the summary does not name, and reporting it as unchanged would be wrong.
-      if (value.origReg === index) {
-        saved.push(archRegName64(arch, index));
+    if (value === undefined) continue;
+    switch (value.tag) {
+      case "top":
+        continue;
+      case "saved":
+        if (value.origReg === index) {
+          saved.push(archRegName64(arch, index));
+        }
+        continue;
+      case "int":
+        registers.push({
+          name: archRegName64(arch, index),
+          value: {
+            kind: "int",
+            lo: value.lo,
+            hi: value.hi,
+            max_minus_len: value.maxMinusLen,
+          },
+        });
+        continue;
+      case "sint":
+        registers.push({
+          name: archRegName64(arch, index),
+          value: {
+            kind: "int",
+            lo: value.lo,
+            hi: value.hi,
+            max_minus_len: null,
+          },
+        });
+        continue;
+      case "ptr": {
+        const ptr: PtrVal = value;
+        registers.push({
+          name: archRegName64(arch, index),
+          value: {
+            kind: "ptr",
+            region: ptrBases(ptr).join("|"),
+            off_lo: ptr.offLo,
+            off_hi: ptr.offHi,
+            nullable: ptr.nullable,
+            max_off_minus_len: ptr.maxOffMinusLen,
+          },
+        });
+        continue;
       }
-      continue;
+      default:
+        assertNever(value);
     }
-    if (value.tag === "int") {
-      registers.push({
-        name: archRegName64(arch, index),
-        value: {
-          kind: "int",
-          lo: value.lo,
-          hi: value.hi,
-          max_minus_len: value.maxMinusLen,
-        },
-      });
-      continue;
-    }
-    const ptr: PtrVal = value;
-    registers.push({
-      name: archRegName64(arch, index),
-      value: {
-        kind: "ptr",
-        region: ptrBases(ptr).join("|"),
-        off_lo: ptr.offLo,
-        off_hi: ptr.offHi,
-        nullable: ptr.nullable,
-        max_off_minus_len: ptr.maxOffMinusLen,
-      },
-    });
   }
   const slots: FlowSlot[] = [];
   for (let depth = 8; depth <= state.frame.frameAlloc; depth += 8) {

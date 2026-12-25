@@ -12,7 +12,7 @@ import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescri
 import type { DecodedInsn } from "../arch/insn.ts";
 import { callWritesRegs, type CallTarget } from "./calls.ts";
 import { dominates, type Cfg, type NaturalLoop, type Violation } from "./cfg.ts";
-import { MAX_TRACKED, isInt, type FlowState, type RegVal } from "./domain.ts";
+import { MAX_TRACKED, isInt, isSInt, sintMax, sintMin, type FlowState, type RegVal } from "./domain.ts";
 import { applyArm64Modifier, applyInsn, refineOnInsnBranch } from "./transfer.ts";
 import type { LeafProfile } from "./isa-profile.ts";
 
@@ -51,6 +51,21 @@ function arm64DirectStep(
     return null;
   }
   const value = state.regs[regIdx] as RegVal;
+  if (isSInt(value)) {
+    if (insn.opWidth !== value.width || insn.srcReg === null || archGprIndex(arch, insn.srcReg) !== regIdx) {
+      return null;
+    }
+    const imm = insn.immediate;
+    if (insn.srcReg2 === null && !insn.operandModifier && imm !== null && imm !== 0 && Math.abs(imm) <= 4096) {
+      const d = insn.opName === "add" || insn.opName === "adds" ? imm : insn.opName === "sub" || insn.opName === "subs" ? -imm : 0;
+      if (d !== 0) {
+        if (d > 0 && value.hi + d > sintMax(value.width)) return null;
+        if (d < 0 && value.lo + d < sintMin(value.width)) return null;
+        return { sign: d > 0 ? 1 : -1, delta: d, checkedBounds: true };
+      }
+    }
+    return null;
+  }
   if (!isInt(value)) {
     return null;
   }
@@ -262,7 +277,9 @@ function stepOf(
       }
     }
   }
-  const isWide = insn.opWidth === 64 || (insn.opWidth === 32 && isInt(value) && value.hi <= 0x7fffffff);
+  const isWide =
+    (isSInt(value) && insn.opWidth === value.width) ||
+    (!isSInt(value) && (insn.opWidth === 64 || (insn.opWidth === 32 && isInt(value) && value.hi <= 0x7fffffff)));
   if (!isWide) {
     return null;
   }
@@ -361,16 +378,26 @@ function certifyHeaderWith(
     }
     const before = states[index] as FlowState;
     const beforeValue = before.regs[regIdx] as RegVal;
-    if (!isInt(beforeValue)) {
+    if (isSInt(beforeValue)) {
+      if (!step.checkedBounds && step.delta !== null) {
+        if (step.delta > 0 && beforeValue.hi + step.delta > sintMax(beforeValue.width)) {
+          return refuse(insn, "the signed counter can overflow at its update");
+        }
+        if (step.delta < 0 && beforeValue.lo + step.delta < sintMin(beforeValue.width)) {
+          return refuse(insn, "the signed counter can underflow at its update");
+        }
+      }
+    } else if (isInt(beforeValue)) {
+      if (!step.checkedBounds && step.delta !== null) {
+        if (step.delta > 0 && beforeValue.hi + step.delta > MAX_TRACKED) {
+          return refuse(insn, "the counter can wrap at its update");
+        }
+        if (step.delta < 0 && beforeValue.lo + step.delta < 0) {
+          return refuse(insn, "the counter can underflow at its update");
+        }
+      }
+    } else {
       return refuse(insn, "the counter has no bounded value at its update, so a wrap cannot be ruled out");
-    }
-    if (!step.checkedBounds && step.delta !== null) {
-      if (step.delta > 0 && beforeValue.hi + step.delta > MAX_TRACKED) {
-        return refuse(insn, "the counter can wrap at its update");
-      }
-      if (step.delta < 0 && beforeValue.lo + step.delta < 0) {
-        return refuse(insn, "the counter can underflow at its update");
-      }
     }
   }
 
@@ -414,6 +441,12 @@ function certifyHeaderWith(
       backState = refineOnInsnBranch(applied.state, backInsn, isTakenBack, arch);
     }
     const backValue = backState === null ? null : (backState.regs[regIdx] as RegVal);
+    if (backValue !== null && isSInt(backValue)) {
+      if (backValue.lo < -profile.widenCap || backValue.hi > profile.widenCap) {
+        return refuse(backInsn, "the signed counter is not bounded by a guard on the path to the back edge, so the loop need not terminate");
+      }
+      continue;
+    }
     if (backValue === null || !isInt(backValue)) {
       return refuse(
         backInsn,
