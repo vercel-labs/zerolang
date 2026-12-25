@@ -11,6 +11,7 @@ import {
   closeSync,
   constants,
   fstatSync,
+  ftruncateSync,
   lstatSync,
   openSync,
   readSync,
@@ -50,8 +51,10 @@ const ENOTTY: number = 25;
 const EFBIG: number = 27;
 const ENOSPC: number = 28;
 const EROFS: number = 30;
+const EPIPE: number = 32;
 const ENOSYS: number = 38;
 const ETIMEDOUT: number = 110;
+const ESPIPE: number = 29;
 
 const O_ACCMODE: number = 3;
 const O_WRONLY: number = 1;
@@ -60,7 +63,17 @@ const O_CREAT: number = 0x40;
 const O_EXCL: number = 0x80;
 const O_TRUNC: number = 0x200;
 const O_APPEND: number = 0x400;
+const O_NONBLOCK_LINUX: number = 0x800;
 const O_DIRECTORY: number = 0x4000; // Linux arm64 O_DIRECTORY (040000 octal)
+const O_CLOEXEC_LINUX: number = 0x80000;
+const MAX_GUEST_FDS: number = 64;
+const MAX_PIPE_BYTES: number = 65536;
+const F_DUPFD: number = 0;
+const F_GETFD: number = 1;
+const F_SETFD: number = 2;
+const F_GETFL: number = 3;
+const F_DUPFD_CLOEXEC: number = 1030;
+const AT_EMPTY_PATH: number = 0x1000;
 
 const HOST_O_RDONLY: number = constants.O_RDONLY;
 const HOST_O_WRONLY: number = constants.O_WRONLY;
@@ -88,6 +101,7 @@ const ARM64_SYSCALL_TABLE: readonly SyscallEntry[] = [
   { name: "dup3", nr: 24 },
   { name: "fcntl", nr: 25 },
   { name: "ioctl", nr: 29 },
+  { name: "ftruncate", nr: 46 },
   { name: "faccessat", nr: 48 },
   { name: "openat", nr: 56 },
   { name: "close", nr: 57 },
@@ -99,9 +113,12 @@ const ARM64_SYSCALL_TABLE: readonly SyscallEntry[] = [
   { name: "readv", nr: 65 },
   { name: "writev", nr: 66 },
   { name: "pread64", nr: 67 },
+  { name: "pwrite64", nr: 68 },
   { name: "readlinkat", nr: 78 },
   { name: "newfstatat", nr: 79 },
   { name: "fstat", nr: 80 },
+  { name: "fsync", nr: 82 },
+  { name: "fdatasync", nr: 83 },
   { name: "exit", nr: 93 },
   { name: "exit_group", nr: 94 },
   { name: "set_tid_address", nr: 96 },
@@ -109,6 +126,8 @@ const ARM64_SYSCALL_TABLE: readonly SyscallEntry[] = [
   { name: "set_robust_list", nr: 99 },
   { name: "nanosleep", nr: 101 },
   { name: "clock_gettime", nr: 113 },
+  { name: "clock_getres", nr: 114 },
+  { name: "clock_nanosleep", nr: 115 },
   { name: "sched_yield", nr: 124 },
   { name: "tgkill", nr: 131 },
   { name: "sigaltstack", nr: 132 },
@@ -118,6 +137,7 @@ const ARM64_SYSCALL_TABLE: readonly SyscallEntry[] = [
   { name: "uname", nr: 160 },
   { name: "prctl", nr: 167 },
   { name: "getpid", nr: 172 },
+  { name: "getppid", nr: 173 },
   { name: "getuid", nr: 174 },
   { name: "geteuid", nr: 175 },
   { name: "getgid", nr: 176 },
@@ -139,6 +159,18 @@ const ARM64_SYSCALL_TABLE: readonly SyscallEntry[] = [
   { name: "rseq", nr: 293 },
   { name: "faccessat2", nr: 439 },
 ];
+
+/**
+ * Unimplemented syscalls explicitly rejected at `--allow-syscalls` parse time with
+ * `syscall-unavailable` rather than being admitted and silently returning `-ENOSYS`.
+ */
+const ARM64_UNAVAILABLE_SYSCALLS: ReadonlySet<string> = new Set<string>([
+  "sigaltstack",
+  "sysinfo",
+  "mremap",
+  "clone",
+  "seccomp",
+]);
 
 const LEAF_PROFILE_SYSCALLS: readonly string[] = [
   "read", "write", "exit_group", "rt_sigreturn",
@@ -190,6 +222,9 @@ export function parseDeclaredArm64Syscalls(spec: string): DeclaredSyscallsResult
   const tokens: string[] = trimmed.split(/[,\s]+/);
   for (const tok of tokens) {
     if (tok === "") continue;
+    if (ARM64_UNAVAILABLE_SYSCALLS.has(tok)) {
+      return { ok: false, error: "syscall-unavailable", detail: tok + " is unavailable on arm64-emu" };
+    }
     const bad = addName(tok);
     if (bad !== null) {
       return { ok: false, error: "unknown-syscall", detail: bad };
@@ -234,12 +269,31 @@ function putFixedString(buf: Uint8Array, off: number, text: string): void {
   }
 }
 
+type SharedFileState = {
+  hostFd: number;
+  hostPath: string;
+  writable: boolean;
+  append: boolean;
+  pos: number;
+  refCount: number;
+  closed: boolean;
+};
+
+type SharedPipeState = {
+  buf: number[];
+  readers: number;
+  writers: number;
+  nonBlock: boolean;
+};
+
 type GuestFd =
-  | { kind: "stdin" }
-  | { kind: "stdout" }
-  | { kind: "stderr" }
-  | { kind: "file"; hostFd: number; hostPath: string; writable: boolean; append: boolean; pos: number }
-  | { kind: "dir"; hostPath: string; entries: string[]; cursor: number };
+  | { kind: "stdin"; cloexec: boolean }
+  | { kind: "stdout"; cloexec: boolean }
+  | { kind: "stderr"; cloexec: boolean }
+  | { kind: "file"; file: SharedFileState; cloexec: boolean }
+  | { kind: "dir"; hostPath: string; entries: string[]; cursor: number; cloexec: boolean }
+  | { kind: "pipe-read"; pipe: SharedPipeState; cloexec: boolean }
+  | { kind: "pipe-write"; pipe: SharedPipeState; cloexec: boolean };
 
 export class Arm64SyscallEnv {
   private readonly allowed: Set<number>;
@@ -254,9 +308,9 @@ export class Arm64SyscallEnv {
   private readonly fixtureRoot: string | null;
   private readonly outputRoot: string | null;
   private readonly fds: Map<number, GuestFd> = new Map<number, GuestFd>();
-  private nextFd: number = 3;
   private totalOutputBytes: number = 0;
   private createdOutputFiles: number = 0;
+  private lastMonotonicMs: number = 0;
   public exitCode: number = 0;
   public wallDeadlineMs: number = 0;
   public blockedMs: number = 0;
@@ -275,9 +329,9 @@ export class Arm64SyscallEnv {
     this.stderrCap = stderrCap;
     this.fixtureRoot = fixtureDir !== null ? this.tryRealpath(fixtureDir) : null;
     this.outputRoot = outputDir !== null ? this.tryRealpath(outputDir) : null;
-    this.fds.set(0, { kind: "stdin" });
-    this.fds.set(1, { kind: "stdout" });
-    this.fds.set(2, { kind: "stderr" });
+    this.fds.set(0, { kind: "stdin", cloexec: false });
+    this.fds.set(1, { kind: "stdout", cloexec: false });
+    this.fds.set(2, { kind: "stderr", cloexec: false });
   }
 
   private tryRealpath(dir: string): string | null {
@@ -304,15 +358,83 @@ export class Arm64SyscallEnv {
     return out;
   }
 
-  public closeAll(): void {
-    for (const entry of this.fds.values()) {
-      if (entry.kind === "file") {
+  private allocLowestFd(minFd: number): number {
+    const start: number = minFd < 0 ? 0 : minFd;
+    for (let fd = start; fd < MAX_GUEST_FDS; fd++) {
+      if (!this.fds.has(fd)) return fd;
+    }
+    return -EMFILE;
+  }
+
+  private closeGuestFd(fd: number): boolean {
+    const entry = this.fds.get(fd);
+    if (entry === undefined) return false;
+    this.fds.delete(fd);
+    if (entry.kind === "file") {
+      entry.file.refCount -= 1;
+      if (entry.file.refCount <= 0 && !entry.file.closed) {
+        entry.file.closed = true;
         try {
-          closeSync(entry.hostFd);
+          closeSync(entry.file.hostFd);
         } catch {
-          // ignore close errors during teardown
+          // ignore close errors
         }
       }
+    } else if (entry.kind === "pipe-read") {
+      entry.pipe.readers -= 1;
+    } else if (entry.kind === "pipe-write") {
+      entry.pipe.writers -= 1;
+    }
+    return true;
+  }
+
+  private dupGuestFd(oldFd: number, targetFd: number, exactTarget: boolean, cloexec: boolean): number {
+    const entry = this.fds.get(oldFd);
+    if (entry === undefined) return -EBADF;
+    let newFd: number;
+    if (exactTarget) {
+      if (targetFd < 0 || targetFd >= MAX_GUEST_FDS) return -EBADF;
+      if (this.fds.has(targetFd)) {
+        this.closeGuestFd(targetFd);
+      }
+      newFd = targetFd;
+    } else {
+      if (targetFd < 0 || targetFd >= MAX_GUEST_FDS) return -EINVAL;
+      newFd = this.allocLowestFd(targetFd);
+      if (newFd < 0) return newFd;
+    }
+    if (entry.kind === "file") {
+      entry.file.refCount += 1;
+      this.fds.set(newFd, { kind: "file", file: entry.file, cloexec });
+    } else if (entry.kind === "pipe-read") {
+      entry.pipe.readers += 1;
+      this.fds.set(newFd, { kind: "pipe-read", pipe: entry.pipe, cloexec });
+    } else if (entry.kind === "pipe-write") {
+      entry.pipe.writers += 1;
+      this.fds.set(newFd, { kind: "pipe-write", pipe: entry.pipe, cloexec });
+    } else if (entry.kind === "dir") {
+      this.fds.set(newFd, {
+        kind: "dir",
+        hostPath: entry.hostPath,
+        entries: entry.entries,
+        cursor: entry.cursor,
+        cloexec,
+      });
+    } else if (entry.kind === "stdin") {
+      this.fds.set(newFd, { kind: "stdin", cloexec });
+    } else if (entry.kind === "stdout") {
+      this.fds.set(newFd, { kind: "stdout", cloexec });
+    } else {
+      this.fds.set(newFd, { kind: "stderr", cloexec });
+    }
+    return newFd;
+  }
+
+  public closeAll(): void {
+    const openFds: number[] = [];
+    for (const fd of this.fds.keys()) openFds.push(fd);
+    for (let i = 0; i < openFds.length; i++) {
+      this.closeGuestFd(openFds[i] as number);
     }
     this.fds.clear();
   }
@@ -439,40 +561,82 @@ export class Arm64SyscallEnv {
     return mem.writeGuestBytes(bufAddr, buf, 128);
   }
 
-  private writeFromFd(fd: number, data: Uint8Array): number {
+  private writeStatxStruct(mem: EmuMemory, bufAddr: number, st: Stats): boolean {
+    const buf = new Uint8Array(256);
+    // stx_mask: STATX_BASIC_STATS (0x07ff)
+    putU32Le(buf, 0, 0x07ff);
+    // stx_blksize
+    putU32Le(buf, 4, 4096);
+    // stx_nlink
+    putU32Le(buf, 16, st.nlink >>> 0);
+    // stx_uid, stx_gid
+    putU32Le(buf, 20, 1000);
+    putU32Le(buf, 24, 1000);
+    // stx_mode (u16 at offset 28)
+    putU16Le(buf, 28, st.mode & 0xffff);
+    // stx_ino (u64 at offset 32)
+    putU32Le(buf, 32, st.ino >>> 0);
+    putU32Le(buf, 36, Math.floor(st.ino / 4294967296) >>> 0);
+    // stx_size (u64 at offset 40)
+    putU32Le(buf, 40, st.size >>> 0);
+    putU32Le(buf, 44, Math.floor(st.size / 4294967296) >>> 0);
+    // stx_blocks (u64 at offset 48)
+    putU32Le(buf, 48, Math.ceil(st.size / 512) >>> 0);
+    return mem.writeGuestBytes(bufAddr, buf, 256);
+  }
+
+  private writeFromFd(fd: number, data: Uint8Array, explicitOffset: number | null = null): number {
     const entry = this.fds.get(fd);
     if (entry === undefined) return -EBADF;
     if (entry.kind === "stdout") {
+      if (explicitOffset !== null) return -ESPIPE;
       this.appendCapture(this.stdoutBuf, this.stdoutCap, data, false);
       return data.length;
     }
     if (entry.kind === "stderr") {
+      if (explicitOffset !== null) return -ESPIPE;
       this.appendCapture(this.stderrBuf, this.stderrCap, data, true);
       return data.length;
     }
+    if (entry.kind === "pipe-write") {
+      if (explicitOffset !== null) return -ESPIPE;
+      if (entry.pipe.readers <= 0) return -EPIPE;
+      const room: number = MAX_PIPE_BYTES - entry.pipe.buf.length;
+      if (room <= 0) return -EAGAIN;
+      const n: number = data.length < room ? data.length : room;
+      for (let i = 0; i < n; i++) {
+        entry.pipe.buf.push(data[i] as number);
+      }
+      return n;
+    }
     if (entry.kind === "file") {
-      if (!entry.writable) return -EBADF;
+      const f = entry.file;
+      if (!f.writable) return -EBADF;
       let curSize: number = 0;
       try {
-        curSize = fstatSync(entry.hostFd).size;
+        curSize = fstatSync(f.hostFd).size;
       } catch {
         return -EBADF;
       }
-      const writePos: number = entry.append ? curSize : entry.pos;
+      const writePos: number = explicitOffset !== null ? explicitOffset : f.append ? curSize : f.pos;
+      if (writePos < 0) return -EINVAL;
       if (writePos + data.length > OUTPUT_FSIZE_LIMIT) return -EFBIG;
       const targetSize: number = writePos + data.length > curSize ? writePos + data.length : curSize;
       const growth: number = targetSize > curSize ? targetSize - curSize : 0;
       const charge: number = growth > data.length ? growth : data.length;
       if (this.totalOutputBytes + charge > OUTPUT_TOTAL_LIMIT) return -EFBIG;
       try {
-        const written: number = entry.append
-          ? writeSync(entry.hostFd, data, 0, data.length)
-          : writeSync(entry.hostFd, data, 0, data.length, writePos);
+        const written: number =
+          explicitOffset === null && f.append
+            ? writeSync(f.hostFd, data, 0, data.length)
+            : writeSync(f.hostFd, data, 0, data.length, writePos);
         const afterSize: number = writePos + written > curSize ? writePos + written : curSize;
         const actualGrowth: number = afterSize > curSize ? afterSize - curSize : 0;
         const actualCharge: number = actualGrowth > written ? actualGrowth : written;
         this.totalOutputBytes += actualCharge;
-        entry.pos = writePos + written;
+        if (explicitOffset === null) {
+          f.pos = writePos + written;
+        }
         return written;
       } catch {
         return -EACCES;
@@ -485,19 +649,34 @@ export class Arm64SyscallEnv {
     const entry = this.fds.get(fd);
     if (entry === undefined) return { ok: false, errno: EBADF };
     if (entry.kind === "stdin") {
+      if (offset !== null) return { ok: false, errno: ESPIPE };
       const avail: number = this.stdin.length - this.stdinPos;
       const n: number = count < avail ? count : avail;
       const out: Uint8Array = this.stdin.slice(this.stdinPos, this.stdinPos + n);
       this.stdinPos += n;
       return { ok: true, data: out };
     }
+    if (entry.kind === "pipe-read") {
+      if (offset !== null) return { ok: false, errno: ESPIPE };
+      const avail: number = entry.pipe.buf.length;
+      if (avail === 0) {
+        if (entry.pipe.writers <= 0) return { ok: true, data: new Uint8Array(0) };
+        return { ok: false, errno: EAGAIN };
+      }
+      const n: number = count < avail ? count : avail;
+      const out = new Uint8Array(n);
+      for (let i = 0; i < n; i++) out[i] = entry.pipe.buf[i] as number;
+      entry.pipe.buf.splice(0, n);
+      return { ok: true, data: out };
+    }
     if (entry.kind === "file") {
+      const f = entry.file;
       const cap: number = count > 4 * 1024 * 1024 ? 4 * 1024 * 1024 : count;
       const buf = new Uint8Array(cap);
       try {
-        const pos: number = offset === null ? entry.pos : offset;
-        const n: number = readSync(entry.hostFd, buf, 0, cap, pos);
-        if (offset === null) entry.pos += n;
+        const pos: number = offset === null ? f.pos : offset;
+        const n: number = readSync(f.hostFd, buf, 0, cap, pos);
+        if (offset === null) f.pos += n;
         return { ok: true, data: buf.subarray(0, n) };
       } catch {
         return { ok: false, errno: EBADF };
@@ -562,6 +741,16 @@ export class Arm64SyscallEnv {
       const bytes = mem.readGuestBytes(a1, want, MAX_SYSCALL_IO_BYTES);
       if (bytes === null) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
       this.setRet(cpu, this.writeFromFd(a0Signed, bytes));
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // pwrite64 (68)
+    if (nr === 68) {
+      if (a2 < 0 || a3 < 0) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
+      const want: number = a2 > MAX_SYSCALL_IO_BYTES ? MAX_SYSCALL_IO_BYTES : a2;
+      const bytes = mem.readGuestBytes(a1, want, MAX_SYSCALL_IO_BYTES);
+      if (bytes === null) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
+      this.setRet(cpu, this.writeFromFd(a0Signed, bytes, a3));
       return SYS_RESULT_CONTINUE;
     }
 
@@ -657,8 +846,15 @@ export class Arm64SyscallEnv {
           const names: string[] = readdirSync(resolved.hostPath);
           const entries: string[] = [".", ".."];
           for (let i = 0; i < names.length; i++) entries.push(names[i] as string);
-          const fd: number = this.nextFd++;
-          this.fds.set(fd, { kind: "dir", hostPath: resolved.hostPath, entries, cursor: 0 });
+          const fd: number = this.allocLowestFd(3);
+          if (fd < 0) { this.setRet(cpu, fd); return SYS_RESULT_CONTINUE; }
+          this.fds.set(fd, {
+            kind: "dir",
+            hostPath: resolved.hostPath,
+            entries,
+            cursor: 0,
+            cloexec: (flags & O_CLOEXEC_LINUX) !== 0,
+          });
           this.setRet(cpu, fd);
         } catch {
           this.setRet(cpu, -EACCES);
@@ -701,14 +897,25 @@ export class Arm64SyscallEnv {
         }
         const isAppend: boolean = (flags & O_APPEND) !== 0;
         const startPos: number = isAppend ? st.size : 0;
-        const fd: number = this.nextFd++;
-        this.fds.set(fd, {
-          kind: "file",
+        const fd: number = this.allocLowestFd(3);
+        if (fd < 0) {
+          closeSync(hostFd);
+          this.setRet(cpu, fd);
+          return SYS_RESULT_CONTINUE;
+        }
+        const shared: SharedFileState = {
           hostFd,
           hostPath: resolved.hostPath,
           writable: resolved.writable && wantsWrite,
           append: isAppend,
           pos: startPos,
+          refCount: 1,
+          closed: false,
+        };
+        this.fds.set(fd, {
+          kind: "file",
+          file: shared,
+          cloexec: (flags & O_CLOEXEC_LINUX) !== 0,
         });
         this.setRet(cpu, fd);
       } catch {
@@ -722,13 +929,220 @@ export class Arm64SyscallEnv {
 
     // close (57)
     if (nr === 57) {
+      this.setRet(cpu, this.closeGuestFd(a0Signed) ? 0 : -EBADF);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // dup (23)
+    if (nr === 23) {
+      this.setRet(cpu, this.dupGuestFd(a0Signed, 0, false, false));
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // dup3 (24)
+    if (nr === 24) {
+      const newFd: number = cpu.getRegLo(1, false) | 0;
+      const flags: number = cpu.getRegLo(2, false);
+      if (a0Signed === newFd || (flags & ~O_CLOEXEC_LINUX) !== 0) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      this.setRet(cpu, this.dupGuestFd(a0Signed, newFd, true, (flags & O_CLOEXEC_LINUX) !== 0));
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // fcntl (25): closed safe allowlist (F_DUPFD, F_DUPFD_CLOEXEC, F_GETFD, F_SETFD, F_GETFL)
+    if (nr === 25) {
       const entry = this.fds.get(a0Signed);
       if (entry === undefined) { this.setRet(cpu, -EBADF); return SYS_RESULT_CONTINUE; }
-      if (entry.kind === "file") {
-        try { closeSync(entry.hostFd); } catch { /* ignore */ }
+      const cmd: number = cpu.getRegLo(1, false) | 0;
+      const arg: number = cpu.getRegLo(2, false) | 0;
+      if (cmd === F_DUPFD) {
+        this.setRet(cpu, this.dupGuestFd(a0Signed, arg, false, false));
+        return SYS_RESULT_CONTINUE;
       }
-      this.fds.delete(a0Signed);
+      if (cmd === F_DUPFD_CLOEXEC) {
+        this.setRet(cpu, this.dupGuestFd(a0Signed, arg, false, true));
+        return SYS_RESULT_CONTINUE;
+      }
+      if (cmd === F_GETFD) {
+        this.setRet(cpu, entry.cloexec ? 1 : 0);
+        return SYS_RESULT_CONTINUE;
+      }
+      if (cmd === F_SETFD) {
+        entry.cloexec = (arg & 1) !== 0;
+        this.setRet(cpu, 0);
+        return SYS_RESULT_CONTINUE;
+      }
+      if (cmd === F_GETFL) {
+        let fl: number = 0;
+        if (entry.kind === "file") {
+          fl = entry.file.writable ? O_RDWR : 0;
+          if (entry.file.append) fl |= O_APPEND;
+        } else if (entry.kind === "stdout" || entry.kind === "stderr") {
+          fl = O_WRONLY;
+        } else if (entry.kind === "pipe-read") {
+          fl = entry.pipe.nonBlock ? O_NONBLOCK_LINUX : 0;
+        } else if (entry.kind === "pipe-write") {
+          fl = O_WRONLY | (entry.pipe.nonBlock ? O_NONBLOCK_LINUX : 0);
+        }
+        this.setRet(cpu, fl);
+        return SYS_RESULT_CONTINUE;
+      }
+      this.setRet(cpu, -EINVAL);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // pipe2 (59): in-memory bounded 64 KiB pipe
+    if (nr === 59) {
+      const flags: number = cpu.getRegLo(1, false);
+      if ((flags & ~(O_CLOEXEC_LINUX | O_NONBLOCK_LINUX)) !== 0) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      const rfd: number = this.allocLowestFd(3);
+      if (rfd < 0) { this.setRet(cpu, rfd); return SYS_RESULT_CONTINUE; }
+      const pipe: SharedPipeState = {
+        buf: [],
+        readers: 1,
+        writers: 1,
+        nonBlock: (flags & O_NONBLOCK_LINUX) !== 0,
+      };
+      const cloexec: boolean = (flags & O_CLOEXEC_LINUX) !== 0;
+      this.fds.set(rfd, { kind: "pipe-read", pipe, cloexec });
+      const wfd: number = this.allocLowestFd(3);
+      if (wfd < 0) {
+        this.fds.delete(rfd);
+        this.setRet(cpu, wfd);
+        return SYS_RESULT_CONTINUE;
+      }
+      this.fds.set(wfd, { kind: "pipe-write", pipe, cloexec });
+      const pair = new Uint8Array(8);
+      putU32Le(pair, 0, rfd >>> 0);
+      putU32Le(pair, 4, wfd >>> 0);
+      if (!mem.writeGuestBytes(a0, pair, 8)) {
+        this.fds.delete(rfd);
+        this.fds.delete(wfd);
+        this.setRet(cpu, -EFAULT);
+        return SYS_RESULT_CONTINUE;
+      }
       this.setRet(cpu, 0);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // ftruncate (46)
+    if (nr === 46) {
+      const entry = this.fds.get(a0Signed);
+      if (entry === undefined || entry.kind !== "file") {
+        this.setRet(cpu, -EBADF);
+        return SYS_RESULT_CONTINUE;
+      }
+      if (!entry.file.writable) {
+        this.setRet(cpu, -EROFS);
+        return SYS_RESULT_CONTINUE;
+      }
+      if (a1 < 0) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      if (a1 > OUTPUT_FSIZE_LIMIT) {
+        this.setRet(cpu, -EFBIG);
+        return SYS_RESULT_CONTINUE;
+      }
+      try {
+        const curSize: number = fstatSync(entry.file.hostFd).size;
+        const growth: number = a1 > curSize ? a1 - curSize : 0;
+        if (this.totalOutputBytes + growth > OUTPUT_TOTAL_LIMIT) {
+          this.setRet(cpu, -EFBIG);
+          return SYS_RESULT_CONTINUE;
+        }
+        ftruncateSync(entry.file.hostFd, a1);
+        this.totalOutputBytes += growth;
+        this.setRet(cpu, 0);
+      } catch {
+        this.setRet(cpu, -EACCES);
+      }
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // fsync (82) / fdatasync (83)
+    if (nr === 82 || nr === 83) {
+      const entry = this.fds.get(a0Signed);
+      if (entry === undefined) { this.setRet(cpu, -EBADF); return SYS_RESULT_CONTINUE; }
+      if (entry.kind !== "file" && entry.kind !== "dir") {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      this.setRet(cpu, 0);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // faccessat (48) / faccessat2 (439)
+    if (nr === 48 || nr === 439) {
+      const rawPath = mem.readCString(a1);
+      if (rawPath === null) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
+      const mode: number = cpu.getRegLo(2, false);
+      if ((mode & ~7) !== 0) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
+      const resolved = this.resolveGuestPath(a0Signed, rawPath);
+      if (!resolved.ok) { this.setRet(cpu, -resolved.errno); return SYS_RESULT_CONTINUE; }
+      try {
+        const st = lstatSync(resolved.hostPath);
+        if (st.isSymbolicLink()) { this.setRet(cpu, -EACCES); return SYS_RESULT_CONTINUE; }
+      } catch {
+        this.setRet(cpu, -ENOENT);
+        return SYS_RESULT_CONTINUE;
+      }
+      if ((mode & 2) !== 0 && !resolved.writable) {
+        this.setRet(cpu, -EROFS);
+        return SYS_RESULT_CONTINUE;
+      }
+      if ((mode & 1) !== 0) {
+        this.setRet(cpu, -EACCES);
+        return SYS_RESULT_CONTINUE;
+      }
+      this.setRet(cpu, 0);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // statx (291)
+    if (nr === 291) {
+      const rawPath = mem.readCString(a1);
+      if (rawPath === null) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
+      const flags: number = cpu.getRegLo(2, false);
+      const statxBufAddr: number = u64ToAddr(cpu.getRegLo(4, false), cpu.getRegHi(4, false));
+      if (rawPath === "" && (flags & AT_EMPTY_PATH) !== 0) {
+        const entry = this.fds.get(a0Signed);
+        if (entry === undefined) { this.setRet(cpu, -EBADF); return SYS_RESULT_CONTINUE; }
+        if (entry.kind === "file") {
+          try {
+            const st = fstatSync(entry.file.hostFd);
+            this.setRet(cpu, this.writeStatxStruct(mem, statxBufAddr, st) ? 0 : -EFAULT);
+          } catch {
+            this.setRet(cpu, -EBADF);
+          }
+          return SYS_RESULT_CONTINUE;
+        }
+        if (entry.kind === "dir") {
+          try {
+            const st = lstatSync(entry.hostPath);
+            this.setRet(cpu, this.writeStatxStruct(mem, statxBufAddr, st) ? 0 : -EFAULT);
+          } catch {
+            this.setRet(cpu, -EBADF);
+          }
+          return SYS_RESULT_CONTINUE;
+        }
+        this.setRet(cpu, -EBADF);
+        return SYS_RESULT_CONTINUE;
+      }
+      const resolved = this.resolveGuestPath(a0Signed, rawPath);
+      if (!resolved.ok) { this.setRet(cpu, -resolved.errno); return SYS_RESULT_CONTINUE; }
+      try {
+        const st = lstatSync(resolved.hostPath);
+        if (st.isSymbolicLink()) { this.setRet(cpu, -EACCES); return SYS_RESULT_CONTINUE; }
+        this.setRet(cpu, this.writeStatxStruct(mem, statxBufAddr, st) ? 0 : -EFAULT);
+      } catch {
+        this.setRet(cpu, -ENOENT);
+      }
       return SYS_RESULT_CONTINUE;
     }
 
@@ -739,6 +1153,7 @@ export class Arm64SyscallEnv {
         this.setRet(cpu, -EBADF);
         return SYS_RESULT_CONTINUE;
       }
+      const f = entry.file;
       const offLo: number = cpu.getRegLo(1, false);
       const offHi: number = cpu.getRegHi(1, false);
       let off: number;
@@ -746,18 +1161,18 @@ export class Arm64SyscallEnv {
       else if (offHi === 0xffffffff && (offLo & 0x80000000) !== 0) off = offLo | 0;
       else { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
       const whence: number = cpu.getRegLo(2, false);
-      let next: number = entry.pos;
+      let next: number = f.pos;
       try {
         if (whence === 0) next = off;
-        else if (whence === 1) next = entry.pos + off;
-        else if (whence === 2) next = fstatSync(entry.hostFd).size + off;
+        else if (whence === 1) next = f.pos + off;
+        else if (whence === 2) next = fstatSync(f.hostFd).size + off;
         else { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
       } catch {
         this.setRet(cpu, -EBADF);
         return SYS_RESULT_CONTINUE;
       }
       if (next < 0) { this.setRet(cpu, -EINVAL); return SYS_RESULT_CONTINUE; }
-      entry.pos = next;
+      f.pos = next;
       this.setRet(cpu, next);
       return SYS_RESULT_CONTINUE;
     }
@@ -768,7 +1183,7 @@ export class Arm64SyscallEnv {
       if (entry === undefined) { this.setRet(cpu, -EBADF); return SYS_RESULT_CONTINUE; }
       if (entry.kind === "file") {
         try {
-          const st = fstatSync(entry.hostFd);
+          const st = fstatSync(entry.file.hostFd);
           this.setRet(cpu, this.writeStatStruct(mem, a1, st) ? 0 : -EFAULT);
         } catch {
           this.setRet(cpu, -EBADF);
@@ -965,6 +1380,35 @@ export class Arm64SyscallEnv {
       return SYS_RESULT_CONTINUE;
     }
 
+    // getppid (173)
+    if (nr === 173) {
+      this.setRet(cpu, 1);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // tgkill (131): self-signal only (tgid == 1000 && tid == 1000); cross-PID traps with SIGSYS
+    if (nr === 131) {
+      const tgidLo: number = cpu.getRegLo(0, false);
+      const tgidHi: number = cpu.getRegHi(0, false);
+      const tidLo: number = cpu.getRegLo(1, false);
+      const tidHi: number = cpu.getRegHi(1, false);
+      const sigLo: number = cpu.getRegLo(2, false);
+      const sigHi: number = cpu.getRegHi(2, false);
+      if (tgidHi !== 0 || tidHi !== 0 || tgidLo !== 1000 || tidLo !== 1000) {
+        return SYS_RESULT_SECCOMP;
+      }
+      if (sigHi !== 0 || sigLo > 64) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      if (sigLo === 0) {
+        this.setRet(cpu, 0);
+        return SYS_RESULT_CONTINUE;
+      }
+      this.exitCode = (128 + sigLo) & 0xff;
+      return SYS_RESULT_EXIT;
+    }
+
     // getuid/geteuid/getgid/getegid (174..177)
     if (nr >= 174 && nr <= 177) {
       this.setRet(cpu, 1000);
@@ -995,13 +1439,81 @@ export class Arm64SyscallEnv {
 
     // clock_gettime (113)
     if (nr === 113) {
-      const nowMs: number = Date.now() + this.blockedMs;
+      const clkId: number = cpu.getRegLo(0, false) | 0;
+      let nowMs: number;
+      if (clkId === 1 || clkId === 4 || clkId === 6) {
+        // CLOCK_MONOTONIC*: non-decreasing monotonic clock backed by performance.now()
+        const rawMono: number = performance.now() + this.blockedMs;
+        nowMs = rawMono > this.lastMonotonicMs ? rawMono : this.lastMonotonicMs;
+        this.lastMonotonicMs = nowMs;
+      } else if (clkId === 0 || clkId === 5 || clkId === 7) {
+        nowMs = Date.now() + this.blockedMs;
+      } else {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
       const sec: number = Math.floor(nowMs / 1000);
-      const nsec: number = (nowMs % 1000) * 1000000;
+      const nsec: number = Math.floor((nowMs - sec * 1000) * 1_000_000);
       const buf = new Uint8Array(16);
       putU32Le(buf, 0, sec >>> 0);
+      putU32Le(buf, 4, Math.floor(sec / 4294967296) >>> 0);
       putU32Le(buf, 8, nsec >>> 0);
       this.setRet(cpu, mem.writeGuestBytes(a1, buf, 16) ? 0 : -EFAULT);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // clock_getres (114)
+    if (nr === 114) {
+      const clkId: number = cpu.getRegLo(0, false) | 0;
+      if (clkId !== 0 && clkId !== 1 && clkId !== 4 && clkId !== 5 && clkId !== 6 && clkId !== 7) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      if (a1 !== 0) {
+        const buf = new Uint8Array(16);
+        putU32Le(buf, 8, 1_000_000); // 1 ms resolution
+        if (!mem.writeGuestBytes(a1, buf, 16)) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
+      }
+      this.setRet(cpu, 0);
+      return SYS_RESULT_CONTINUE;
+    }
+
+    // nanosleep (101) / clock_nanosleep (115)
+    if (nr === 101 || nr === 115) {
+      const reqAddr: number = nr === 101 ? a0 : a2;
+      const remAddr: number = nr === 101 ? a1 : a3;
+      if (nr === 115) {
+        const clkId: number = cpu.getRegLo(0, false) | 0;
+        const flags: number = cpu.getRegLo(1, false);
+        if ((clkId !== 0 && clkId !== 1) || flags !== 0) {
+          this.setRet(cpu, -EINVAL);
+          return SYS_RESULT_CONTINUE;
+        }
+      }
+      const tsRaw = mem.readGuestBytes(reqAddr, 16, 16);
+      if (tsRaw === null) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
+      const tvSecLo: number = getU32Le(tsRaw, 0);
+      const tvSecHi: number = getU32Le(tsRaw, 4);
+      const tvNsecLo: number = getU32Le(tsRaw, 8);
+      const tvNsecHi: number = getU32Le(tsRaw, 12);
+      if ((tvSecHi & 0x80000000) !== 0 || (tvNsecHi & 0x80000000) !== 0 || tvNsecHi !== 0 || tvNsecLo >= 1_000_000_000) {
+        this.setRet(cpu, -EINVAL);
+        return SYS_RESULT_CONTINUE;
+      }
+      const waitMs: number =
+        tvSecHi !== 0 || tvSecLo > 86_400_000
+          ? Number.MAX_SAFE_INTEGER
+          : tvSecLo * 1000 + Math.ceil(tvNsecLo / 1_000_000);
+      const effectiveNowMs: number = Date.now() + this.blockedMs;
+      if (waitMs > 0 && this.wallDeadlineMs > 0 && effectiveNowMs + waitMs >= this.wallDeadlineMs) {
+        return SYS_RESULT_TIMEOUT;
+      }
+      this.blockedMs += waitMs;
+      if (remAddr !== 0) {
+        const zeroTs = new Uint8Array(16);
+        if (!mem.writeGuestBytes(remAddr, zeroTs, 16)) { this.setRet(cpu, -EFAULT); return SYS_RESULT_CONTINUE; }
+      }
+      this.setRet(cpu, 0);
       return SYS_RESULT_CONTINUE;
     }
 
