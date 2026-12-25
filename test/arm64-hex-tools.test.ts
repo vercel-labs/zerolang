@@ -1037,3 +1037,162 @@ test("zero lint --target linux-aarch64 handles large many-call inputs in linear 
   assert.ok(budgetWarn !== undefined, "expected analysis-budget-exceeded advisory");
   assert.match(budgetWarn.message, /analysis budget exceeded/);
 });
+
+/* ---- 7. Comment immediate and memory-offset disagreement checks ---- */
+
+test("zero lint --target linux-aarch64 catches truncated add immediates and ldr q offset mismatches", () => {
+  const dir = makeScratch("zl-arm64-imm-lint-");
+
+  // Positive: matching immediates, lsl #12, scaled ldr q, unscaled ldur q, pre/post-index, movz/movk.
+  const validPath = writeTemp(
+    dir,
+    "valid-imm.hex",
+    [
+      "0000: 00 40 00 91 ; add x0, x0, #16",
+      "0004: 00 04 40 91 ; add x0, x0, #1, lsl #12",
+      "0008: 00 04 c0 3d ; ldr q0, [x0, #16]",
+      "000c: 00 80 c0 3c ; ldur q0, [x0, #8]",
+      "0010: fd 7b bf a9 ; stp x29, x30, [sp, #-16]!",
+      "0014: fd 7b c1 a8 ; ldp x29, x30, [sp], #16",
+      "0018: 21 00 a0 d2 ; movz x1, #1, lsl #16",
+      "001c: 41 00 a0 f2 ; movk x1, #2, lsl #16",
+      "0020: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const validRes = runCli(["lint", "--target", "linux-aarch64", "--file", validPath]);
+  assert.equal(validRes.status, 0, validRes.stdout + validRes.stderr);
+  assert.equal(parseJsonOut(validRes.stdout).code, "lint-clean");
+
+  // Negative 1: add immediate >4095 silently truncated to imm & 0xfff (#4112 -> #16).
+  const truncAddPath = writeTemp(
+    dir,
+    "trunc-add.hex",
+    [
+      "0000: 00 40 00 91 ; add x0, x0, #4112",
+      "0004: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const truncAddRes = runCli(["lint", "--target", "linux-aarch64", "--file", truncAddPath]);
+  assert.equal(truncAddRes.status, 1, truncAddRes.stdout + truncAddRes.stderr);
+  const truncAddBody = parseJsonOut(truncAddRes.stdout);
+  assert.equal(truncAddBody.code, "comment-disagreement");
+  assert.match(String(truncAddBody.message), /#4112.*#16/);
+
+  // Negative 2: add immediate #4096 overflowing into sh bit (encodes #0, lsl #12).
+  const shOverflowPath = writeTemp(
+    dir,
+    "sh-overflow.hex",
+    [
+      "0000: 00 00 40 91 ; add x0, x0, #4096",
+      "0004: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const shOverflowRes = runCli(["lint", "--target", "linux-aarch64", "--file", shOverflowPath]);
+  assert.equal(shOverflowRes.status, 1, shOverflowRes.stdout + shOverflowRes.stderr);
+  const shOverflowBody = parseJsonOut(shOverflowRes.stdout);
+  assert.equal(shOverflowBody.code, "comment-disagreement");
+  assert.match(String(shOverflowBody.message), /#4096.*#0/);
+
+  // Negative 3: ldr q non-multiple-of-16 offset truncated (8 >> 4 = 0) or unscaled (8 << 10 -> #128).
+  const ldrQTruncPath = writeTemp(
+    dir,
+    "ldr-q-trunc.hex",
+    [
+      "0000: 00 00 c0 3d ; ldr q0, [x0, #8]",
+      "0004: 00 20 c0 3d ; ldr q0, [x0, #8]",
+      "0008: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const ldrQTruncRes = runCli(["lint", "--target", "linux-aarch64", "--file", ldrQTruncPath]);
+  assert.equal(ldrQTruncRes.status, 1, ldrQTruncRes.stdout + ldrQTruncRes.stderr);
+  const ldrQBody = parseJsonOut(ldrQTruncRes.stdout);
+  assert.equal(ldrQBody.code, "comment-disagreement");
+  const problems = ldrQBody.problems as { message: string }[];
+  assert.equal(problems.length, 2);
+  assert.match(problems[0]!.message, /#8.*#0/);
+  assert.match(problems[1]!.message, /#8.*#128/);
+
+  // Negative 4: movk shift disagreement.
+  const movkBadPath = writeTemp(
+    dir,
+    "movk-bad.hex",
+    [
+      "0000: 41 00 a0 f2 ; movk x1, #2, lsl #32",
+      "0004: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const movkBadRes = runCli(["lint", "--target", "linux-aarch64", "--file", movkBadPath]);
+  assert.equal(movkBadRes.status, 1, movkBadRes.stdout + movkBadRes.stderr);
+  assert.equal(parseJsonOut(movkBadRes.stdout).code, "comment-disagreement");
+
+  // Negative 5: in-bracket offset #0 comment on post-indexed ldp [sp], #16 is flagged.
+  const postIdxMismatch = writeTemp(
+    dir,
+    "post-idx-mismatch.hex",
+    [
+      "0000: fd 7b c1 a8 ; ldp x29, x30, [sp, #0]",
+      "0004: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const postIdxRes = runCli(["lint", "--target", "linux-aarch64", "--file", postIdxMismatch]);
+  assert.equal(postIdxRes.status, 1, postIdxRes.stdout + postIdxRes.stderr);
+  assert.equal(parseJsonOut(postIdxRes.stdout).code, "comment-disagreement");
+  assert.match(String(parseJsonOut(postIdxRes.stdout).message), /post-indexed/);
+
+  // Positive: immediate expressions in immediates, shifts, and post-index offsets do not trigger false comment-disagreement.
+  const exprComment = writeTemp(
+    dir,
+    "expr-comment.hex",
+    [
+      "0000: 00 40 00 91 ; add x0, x0, #8+8",
+      "0004: 00 04 c0 3d ; ldr q0, [x0, #8 + 8]",
+      "0008: 00 04 40 91 ; add x0, x0, #1, lsl #6+6",
+      "000c: fd 7b c1 a8 ; ldp x29, x30, [sp], #8+8",
+      "0010: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const exprRes = runCli(["lint", "--target", "linux-aarch64", "--file", exprComment]);
+  assert.equal(exprRes.status, 0, exprRes.stdout + exprRes.stderr);
+  assert.equal(parseJsonOut(exprRes.stdout).code, "lint-clean");
+
+  // Negative 6: missing or spurious pre-index writeback marker (!) is flagged.
+  const preIdxMismatch = writeTemp(
+    dir,
+    "pre-idx-mismatch.hex",
+    [
+      "0000: fd 7b bf a9 ; stp x29, x30, [sp, #-16]",
+      "0004: 00 04 c0 3d ; ldr q0, [x0, #16]!",
+      "0008: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const preIdxRes = runCli(["lint", "--target", "linux-aarch64", "--file", preIdxMismatch]);
+  assert.equal(preIdxRes.status, 1, preIdxRes.stdout + preIdxRes.stderr);
+  const preIdxBody = parseJsonOut(preIdxRes.stdout);
+  assert.equal(preIdxBody.code, "comment-disagreement");
+  assert.equal((preIdxBody.problems as unknown[]).length, 2);
+
+  // DoS regression: ~100 KB malformed immediate/shift comment finishes in linear time without backtracking.
+  const hugeCommentText = [
+    `0000: 00 40 00 91 ; add x0, x0, #${"0".repeat(100_000)} + 1, lsl #${" ".repeat(10_000)}12`,
+    `0004: 00 04 c0 3d ; ldr q0, [x0, #${"9".repeat(100_000)}!]`,
+    "0008: c0 03 5f d6 ; ret",
+    "",
+  ].join("\n");
+  const hugePath = writeTemp(dir, "huge-malformed-imm.hex", hugeCommentText);
+  const hugeParsed = parseHexWithMap(hugeCommentText, hugePath);
+  assert.equal(hugeParsed.ok, true);
+  if (!hugeParsed.ok) return;
+  const t0 = Date.now();
+  const hugeRes = lintArm64Source(hugeParsed.map, null);
+  const elapsedMs = Date.now() - t0;
+  assert.equal(hugeRes.ok, true);
+  assert.ok(elapsedMs < 1000, `100 KB malformed immediate comment took ${String(elapsedMs)}ms; expected fast linear completion`);
+});
