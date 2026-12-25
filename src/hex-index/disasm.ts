@@ -125,8 +125,9 @@ function formatArm64Mem(mem: MemAccess, insn: DecodedInsn): string {
     const shiftStr = mem.scale > 1 ? ", lsl #" + String(Math.round(Math.log2(mem.scale))) : "";
     return "[" + base + ", " + idx + shiftStr + "]";
   }
-  if (insn.writeback === "post" && mem.disp !== 0) {
-    return "[" + base + "], #" + formatImmValue(mem.disp);
+  if (insn.writeback === "post") {
+    const upd = insn.immediate !== null ? insn.immediate : mem.disp;
+    return upd !== 0 ? "[" + base + "], #" + formatImmValue(upd) : "[" + base + "]";
   }
   if (mem.disp !== 0) {
     const body = "[" + base + ", #" + formatImmValue(mem.disp) + "]";
@@ -243,6 +244,9 @@ function formatX64Disasm(
       for (let i = 0; i < insn.readsRegs.length; i++) {
         if (insn.readsRegs[i] !== "rsp") return head + " " + formatX64Reg(insn.readsRegs[i]!, null, insn.opWidth);
       }
+      if (insn.immediate === null && insn.readsRegs.indexOf("rsp") >= 0) {
+        return head + " rsp";
+      }
     }
     if (insn.immediate !== null) return head + " " + formatImmValue(insn.immediate);
     return head;
@@ -279,11 +283,22 @@ function formatX64Disasm(
   // First source operand (or memory source)
   if (!memIsDst && explicitMem !== null) {
     const showSize = insn.dstReg === null || insn.opClass === "movzx" || insn.opClass === "movsx";
-    if (insn.srcReg !== null && insn.dstReg !== null && insn.srcReg !== insn.dstReg) {
-      // Three-operand VEX/EVEX form with reg + mem source (`vaddps xmm0, xmm1, [rdi]`)
-      ops.push(formatX64Reg(insn.srcReg, insn.srcSubReg, insn.srcWidth));
+    const isVexOrEvex =
+      insn.formKey !== undefined &&
+      (insn.formKey.startsWith("vex:") || insn.formKey.startsWith("evex:"));
+    if (insn.dstReg === null) {
+      // Memory-first form without a register destination (`cmp [rdi], eax`, `test [rdi], eax`)
+      ops.push(formatX64Mem(explicitMem, showSize, addr32));
+      if (insn.srcReg !== null) {
+        ops.push(formatX64Reg(insn.srcReg, insn.srcSubReg, insn.srcWidth));
+      }
+    } else {
+      if (insn.srcReg !== null && (isVexOrEvex || insn.srcReg !== insn.dstReg)) {
+        // Three-operand VEX/EVEX form with explicit first source + mem (`vpxor xmm0, xmm0, [rdi]`)
+        ops.push(formatX64Reg(insn.srcReg, insn.srcSubReg, insn.srcWidth));
+      }
+      ops.push(formatX64Mem(explicitMem, showSize, addr32));
     }
-    ops.push(formatX64Mem(explicitMem, showSize, addr32));
   } else if (insn.srcReg !== null) {
     ops.push(formatX64Reg(insn.srcReg, insn.srcSubReg, insn.srcWidth));
   }
@@ -376,10 +391,48 @@ function formatArm64Disasm(
   if (insn.immediate !== null) {
     ops.push("#" + formatImmValue(insn.immediate));
   }
+  if (insn.bitfieldLsb !== undefined && insn.bitfieldWidth !== undefined) {
+    if (insn.opName === "movk" || insn.opName === "movz" || insn.opName === "movn") {
+      if (insn.bitfieldLsb > 0) {
+        ops.push("lsl #" + String(insn.bitfieldLsb));
+      }
+    } else {
+      ops.push("#" + String(insn.bitfieldLsb));
+      ops.push("#" + String(insn.bitfieldWidth));
+    }
+  }
   if (insn.opName === "csel" || insn.opName === "csinc" || insn.opName === "csinv" || insn.opName === "csneg") {
     if (insn.condition !== null) ops.push(insn.condition);
   }
   return ops.length > 0 ? head + " " + ops.join(", ") : head;
+}
+
+const F32_BUF = new ArrayBuffer(4);
+const F32_VIEW = new DataView(F32_BUF);
+const F64_BUF = new ArrayBuffer(8);
+const F64_VIEW = new DataView(F64_BUF);
+
+function formatF32Bits(bits: number): string {
+  F32_VIEW.setUint32(0, bits >>> 0, true);
+  const val = F32_VIEW.getFloat32(0, true);
+  if (Number.isNaN(val)) return "nan:0x" + (bits >>> 0).toString(16).padStart(8, "0");
+  if (Object.is(val, -0)) return "-0";
+  return String(val);
+}
+
+function formatF64Bits(lo: number, hi: number): string {
+  F64_VIEW.setUint32(0, lo >>> 0, true);
+  F64_VIEW.setUint32(4, hi >>> 0, true);
+  const val = F64_VIEW.getFloat64(0, true);
+  if (Number.isNaN(val)) {
+    return (
+      "nan:0x" +
+      (hi >>> 0).toString(16).padStart(8, "0") +
+      (lo >>> 0).toString(16).padStart(8, "0")
+    );
+  }
+  if (Object.is(val, -0)) return "-0";
+  return String(val);
 }
 
 /**
@@ -396,6 +449,12 @@ export function formatWasmDisasm(insn: WasmInsn): string {
     if (hi === 0) return insn.mnemonic + " " + String(lo);
     if (hi === -1 && lo >= 0x80000000) return insn.mnemonic + " " + String(lo - 4294967296);
     return insn.mnemonic + " 0x" + (hi >>> 0).toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
+  }
+  if (imm.kind === "f32") {
+    return insn.mnemonic + " " + formatF32Bits(imm.bits);
+  }
+  if (imm.kind === "f64") {
+    return insn.mnemonic + " " + formatF64Bits(imm.lo, imm.hi);
   }
   if (imm.kind === "memarg") {
     return (

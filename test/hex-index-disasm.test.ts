@@ -139,3 +139,77 @@ test("slice --with-disasm formats AArch64 and WebAssembly operands accurately", 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("review regressions: push rsp, cmp [rdi]/vpxor mem, AArch64 post-index/ubfx/movk, and WASM f32.const/f64.const", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-disasm-rev-"));
+  try {
+    const x64Path = join(dir, "x64-edge.hex");
+    writeFileSync(
+      x64Path,
+      [
+        "; edge:",
+        "0000: 54 ; push rsp",
+        "0001: ff f4 ; push rsp",
+        "0003: 39 07 ; cmp dword ptr [rdi], eax",
+        "0005: c5 f9 ef 07 ; vpxor xmm0, xmm0, [rdi]",
+        "0009: c3 ; ret",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const xRes = runCli(["slice", "--file", x64Path, "--routine", "edge", "--with-disasm"]);
+    assert.equal(xRes.status, 0, xRes.stdout + xRes.stderr);
+    const xDec = (JSON.parse(xRes.stdout) as { lines: Array<{ decoded: string | null }> }).lines
+      .map((l) => l.decoded)
+      .filter((d): d is string => d !== null);
+    assert.equal(xDec[0], "push rsp");
+    assert.equal(xDec[1], "push rsp");
+    assert.equal(xDec[2], "cmp dword ptr [rdi], eax");
+    assert.equal(xDec[3], "vpxor xmm0, xmm0, [rdi]");
+
+    const armPath = join(dir, "arm-edge.hex");
+    writeFileSync(
+      armPath,
+      [
+        "; arm_edge:",
+        "0000: 20 84 40 f8 ; ldr x0, [x1], #8",
+        "0004: 20 2c 44 d3 ; ubfx x0, x1, #4, #8",
+        "0008: 80 46 a2 f2 ; movk x0, #0x1234, lsl #16",
+        "000c: c0 03 5f d6 ; ret",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const aRes = runCli(["slice", "--target", "linux-aarch64", "--file", armPath, "--routine", "arm_edge", "--with-disasm"]);
+    assert.equal(aRes.status, 0, aRes.stdout + aRes.stderr);
+    const aDec = (JSON.parse(aRes.stdout) as { lines: Array<{ decoded: string | null }> }).lines
+      .map((l) => l.decoded)
+      .filter((d): d is string => d !== null);
+    assert.equal(aDec[0], "ldr x0, [x1], #8");
+    assert.equal(aDec[1], "ubfx x0, x1, #4, #8");
+    assert.equal(aDec[2], "movk x0, #0x1234, lsl #16");
+
+    const wasmPath = join(dir, "wasm-edge.hex");
+    writeFileSync(
+      wasmPath,
+      [
+        "; flt:",
+        "0000: 43 00 00 c0 3f ; f32.const 1.5",
+        "0005: 1a ; drop",
+        "0006: 44 00 00 00 00 00 00 f0 3f ; f64.const 1",
+        "000f: 0b ; end",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const wRes = runCli(["slice", "--target", "wasm32", "--file", wasmPath, "--routine", "flt", "--with-disasm"]);
+    assert.equal(wRes.status, 0, wRes.stdout + wRes.stderr);
+    const wDec = (JSON.parse(wRes.stdout) as { lines: Array<{ decoded: string | null }> }).lines
+      .map((l) => l.decoded)
+      .filter((d): d is string => d !== null);
+    assert.equal(wDec[0], "f32.const 1.5");
+    assert.equal(wDec[2], "f64.const 1");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
