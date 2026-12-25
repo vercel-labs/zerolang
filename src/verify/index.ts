@@ -17,7 +17,7 @@ import { crossCheckForArch, decodeForArch, profileVerdictForArch } from "../arch
 import type { DecodedInsn } from "../arch/insn.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import { toHex } from "./bytes.ts";
-import type { AllowedRangeSyscalls } from "./syscalls.ts";
+import { classifySyscallMemoryEffect, type AllowedRangeSyscalls } from "./syscalls.ts";
 import { verifyStructure, type LeafFacts, type Violation, type WaivedSite, type WaiverWindow } from "./bounds.ts";
 import type { CallDiagnostic } from "./cfg.ts";
 import type { FlowState, ForeignAbiVerifyContext } from "./domain.ts";
@@ -253,15 +253,32 @@ export function verifyLeafWithStates(
       }
       // Standalone ELF ranges whose syscalls were already proved constant and declared in
       // `project.json` `allowed_syscalls` by `verifyElf` (`syscallPolicy`) pass exact
-      // verified offsets here; any undeclared or unproved site stays refused fail-closed.
-      const allowVerifiedSyscall =
+      // verified offsets here; any undeclared, unproved, or unmodeled site stays refused.
+      const provedSyscallName =
+        allowedSyscalls !== null ? (allowedSyscalls.namesByOffset.get(insn.offset) ?? null) : null;
+      const isAdmittedSyscallSite =
         allowedSyscalls !== null &&
+        provedSyscallName !== null &&
         insn.opClass === "syscall" &&
         ((arch.id === "linux-aarch64" && insn.opName === "svc" && insn.immediate === 0) ||
           (arch.id === "linux-x86_64" && insn.opName === "syscall")) &&
         allowedSyscalls.offsets.has(insn.offset);
-      if (allowVerifiedSyscall) {
-        continue;
+      if (isAdmittedSyscallSite) {
+        if (classifySyscallMemoryEffect(provedSyscallName).kind !== "unknown") {
+          continue;
+        }
+        return {
+          ok: false,
+          result: {
+            ...base,
+            code: verdict.code,
+            message: `syscall ${provedSyscallName}: memory effects are not modeled for standalone leaf verification`,
+            offset: insn.offset,
+            bytesHex: insn.bytesHex,
+            violatedInvariant: "syscall memory effect",
+            requiredProfile: verdict.requiredProfile,
+          },
+        };
       }
       return {
         ok: false,
@@ -292,7 +309,7 @@ export function verifyLeafWithStates(
     jumpTableCtx,
     undefined,
     abiCtx,
-    allowedSyscalls !== null ? allowedSyscalls.terminatingOffsets : null,
+    allowedSyscalls,
   );
   if (structure.ok === false) {
     const bad = structure as Violation;

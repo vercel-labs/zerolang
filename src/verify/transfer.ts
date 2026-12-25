@@ -44,10 +44,13 @@ import {
   withNonZeroWidth,
   type NonZeroWidth,
   ptrAbsAlign,
+  ptrBases,
   ptrOffAlign,
   ptrVal,
   ptrWalking,
   regIndex,
+  regionLength,
+  regionWritable,
   restoreEntry,
   shiftWalks,
   stateLeq,
@@ -59,6 +62,7 @@ import {
   type CmpOperand,
   type FlagFact,
   type FlowState,
+  type FrameState,
   type RegCap,
   type RegVal,
   type Walk,
@@ -66,6 +70,7 @@ import {
 } from "./domain.ts";
 import { ARM64_CALLEE_SAVED_SIMD } from "./isa-arm64.ts";
 import { type LeafProfile } from "./isa-profile.ts";
+import { classifySyscallMemoryEffect, type AllowedRangeSyscalls } from "./syscalls.ts";
 
 export type Transition = { ok: true; state: FlowState } | { ok: false; violation: Violation };
 
@@ -76,7 +81,100 @@ export type StepInsnFn = (
   callTargets?: ReadonlyMap<number, CallTarget> | null,
   callerContract?: RoutineContract | null,
   walkHints?: WalkHintTable | null,
+  allowedSyscalls?: AllowedRangeSyscalls | null,
 ) => Transition;
+
+const X64_SYSCALL_ARG_REGS: readonly string[] = ["rdi", "rsi", "rdx", "r10", "r8", "r9"];
+const ARM64_SYSCALL_ARG_REGS: readonly string[] = ["x0", "x1", "x2", "x3", "x4", "x5"];
+
+function havocAllFrameMemoryFacts(frame: FrameState): void {
+  frame.slots.clear();
+  if (frame.callerSlots !== undefined) {
+    for (const [off, slot] of Array.from(frame.callerSlots.entries())) {
+      frame.callerSlots.set(off, { initialized: slot.initialized, value: topVal() });
+    }
+  }
+}
+
+function syscallBufferDisjointFromFrame(
+  state: FlowState,
+  arch: ArchDescriptor,
+  bufArg: number,
+  lenArg: number,
+): boolean {
+  const argRegs = arch.id === "linux-aarch64" ? ARM64_SYSCALL_ARG_REGS : X64_SYSCALL_ARG_REGS;
+  const bufName = argRegs[bufArg];
+  const lenName = argRegs[lenArg];
+  if (bufName === undefined || lenName === undefined) return false;
+  const bufIdx = archGprIndex(arch, bufName);
+  const lenIdx = archGprIndex(arch, lenName);
+  if (bufIdx < 0 || lenIdx < 0) return false;
+  const bufVal = state.regs[bufIdx] as RegVal;
+  const lenVal = state.regs[lenIdx] as RegVal;
+  if (!isPtr(bufVal) || bufVal.nullable || bufVal.offLo < 0) return false;
+  if (!isInt(lenVal) || lenVal.lo < 0 || lenVal.hi > MAX_TRACKED) return false;
+  const endHi = bufVal.offHi + lenVal.hi;
+  if (!Number.isSafeInteger(endHi)) return false;
+  const bases = ptrBases(bufVal);
+  if (bases.length === 0) return false;
+  for (let i = 0; i < bases.length; i++) {
+    const base = bases[i] as string;
+    if (!regionWritable(state, base)) return false;
+    const len = regionLength(state, base);
+    if (len === null || endHi > len.lenLo) return false;
+  }
+  return true;
+}
+
+/**
+ * Models guest-memory write effects of an admitted standalone `syscall` / `svc #0`.
+ *
+ * - Unknown/unmodeled syscalls are refused fail-closed.
+ * - Syscalls that never write guest memory preserve frame facts.
+ * - Syscalls writing `[buf, buf + len)` preserve frame facts only when `(buf, len)` is
+ *   proven strictly inside a writable non-stack data region; otherwise every frame slot
+ *   (spills and saved-register records) and caller stack slot is havoc'd.
+ * - Other memory-writing syscalls unconditionally havoc all frame and caller stack facts.
+ */
+export function applySyscallMemoryEffect(
+  preState: FlowState,
+  nextState: FlowState,
+  insn: DecodedInsn,
+  arch: ArchDescriptor,
+  allowedSyscalls: AllowedRangeSyscalls | null,
+): Violation | null {
+  if (insn.opClass !== "syscall") return null;
+  const name = allowedSyscalls !== null ? (allowedSyscalls.namesByOffset.get(insn.offset) ?? null) : null;
+  if (name === null) {
+    return bad(
+      "opcode-not-allowed",
+      insn,
+      "syscall memory effect",
+      "unmodeled syscall: missing proved syscall identity",
+    );
+  }
+  const effect = classifySyscallMemoryEffect(name);
+  if (effect.kind === "unknown") {
+    return bad(
+      "opcode-not-allowed",
+      insn,
+      "syscall memory effect",
+      "syscall " + name + ": memory effects are not modeled for standalone leaf verification",
+    );
+  }
+  if (effect.kind === "no_mem_write") {
+    return null;
+  }
+  if (effect.kind === "write_buf_len") {
+    if (syscallBufferDisjointFromFrame(preState, arch, effect.bufArg, effect.lenArg)) {
+      return null;
+    }
+    havocAllFrameMemoryFacts(nextState.frame);
+    return null;
+  }
+  havocAllFrameMemoryFacts(nextState.frame);
+  return null;
+}
 
 function bad(code: string, insn: DecodedInsn | null, invariant: string, message: string): Violation {
   return {
@@ -2349,6 +2447,7 @@ export function applyInsn(
   callTargets: ReadonlyMap<number, CallTarget> | null = null,
   callerContract: RoutineContract | null = null,
   walkHints: WalkHintTable | null = null,
+  allowedSyscalls: AllowedRangeSyscalls | null = null,
 ): Transition {
   const arch = archById(profile.target) ?? DEFAULT_ARCH;
 
@@ -2450,6 +2549,12 @@ export function applyInsn(
   }
 
   const refusal = transferInsn(next, insn, profile, arch);
+  if (insn.opClass === "syscall") {
+    const sysViolation = applySyscallMemoryEffect(state, next, insn, arch, allowedSyscalls);
+    if (sysViolation !== null) {
+      return { ok: false, violation: sysViolation };
+    }
+  }
   if (refusal === "callee-saved-simd") {
     return {
       ok: false,
@@ -2573,7 +2678,7 @@ export function applyInsn(
 
   if (insn.opName === "blsr") {
     next.flags = flagFactFor(insn, arch);
-  } else if (insn.flagEffect === "clobber") {
+  } else if (insn.flagEffect === "clobber" || insn.opClass === "syscall") {
     next.flags = null;
   } else if (insn.flagEffect === "cmp" || insn.flagEffect === "test" || insn.flagEffect === "zero_only") {
     next.flags = flagFactFor(insn, arch);
@@ -3190,6 +3295,7 @@ export function solveFlow(
   tailCallOffsets: ReadonlySet<number> | null = null,
   callerContract: RoutineContract | null = null,
   stepInsn: StepInsnFn = applyInsn,
+  allowedSyscalls: AllowedRangeSyscalls | null = null,
 ): FlowOutcome {
   const states: (FlowState | null)[] = [];
   for (let i = 0; i < cfg.n; i++) {
@@ -3380,7 +3486,7 @@ export function solveFlow(
       continue;
     }
     const insn = insns[index] as DecodedInsn;
-    const applied = stepInsn(state, insn, profile, callTargets, callerContract, walkHints);
+    const applied = stepInsn(state, insn, profile, callTargets, callerContract, walkHints, allowedSyscalls);
     if (applied.ok === false) {
       return { ok: false, violation: applied.violation };
     }
@@ -3463,6 +3569,7 @@ export function solveFlow(
       callerContract,
       walkHints,
       stepInsn,
+      allowedSyscalls,
     );
     return { ok: true, states: narrowed };
   }
@@ -3538,6 +3645,7 @@ function narrowFlow(
   callerContract: RoutineContract | null,
   walkHints: WalkHintTable | null = null,
   stepInsn: StepInsnFn = applyInsn,
+  allowedSyscalls: AllowedRangeSyscalls | null = null,
 ): FlowState[] {
   const arch = archById(profile.target) ?? DEFAULT_ARCH;
   let current = widened;
@@ -3556,6 +3664,7 @@ function narrowFlow(
         callTargets,
         callerContract,
         walkHints,
+        allowedSyscalls,
       );
       if (applied.ok === false) {
         stepOk = false;
@@ -3608,7 +3717,7 @@ function narrowFlow(
       }
       const st = cand[idx] ?? (current[idx] as FlowState);
       cand[idx] = st;
-      const applied = stepInsn(st, insns[idx] as DecodedInsn, profile, callTargets, callerContract, walkHints);
+      const applied = stepInsn(st, insns[idx] as DecodedInsn, profile, callTargets, callerContract, walkHints, allowedSyscalls);
       if (applied.ok === false) {
         stepOk = false;
         break;
@@ -3652,6 +3761,7 @@ function narrowFlow(
         callTargets,
         callerContract,
         walkHints,
+        allowedSyscalls,
       );
       if (applied.ok === false) {
         sound = false;

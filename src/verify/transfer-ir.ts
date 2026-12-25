@@ -54,8 +54,10 @@ import type { Arm64Expr, Arm64FlagSpec, Arm64Stmt, LiftedArm64Insn } from "./ir-
 import type { IrAddr, IrExpr, IrFlagSpec, IrStmt, LiftedInsn, U64Word } from "./ir-x64.ts";
 import { ARM64_CALLEE_SAVED_SIMD } from "./isa-arm64.ts";
 import type { LeafProfile } from "./isa-profile.ts";
+import type { AllowedRangeSyscalls } from "./syscalls.ts";
 import {
   applyArm64Modifier,
+  applySyscallMemoryEffect,
   establishWalks,
   negateCondition,
   refineOnBranch,
@@ -599,6 +601,7 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
     callTargets: ReadonlyMap<number, CallTarget> | null = null,
     callerContract: RoutineContract | null = null,
     walkHints: WalkHintTable | null = null,
+    allowedSyscalls: AllowedRangeSyscalls | null = null,
   ): Transition {
     const arch = archById(profile.target) ?? DEFAULT_ARCH;
     const lifted = byOffset.get(insn.offset);
@@ -977,6 +980,11 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
       }
     }
 
+    if (insn.opClass === "syscall") {
+      const sysViolation = applySyscallMemoryEffect(state, next, insn, arch, allowedSyscalls);
+      if (sysViolation !== null) return { ok: false, violation: sysViolation };
+    }
+
     // Update flags: preserve existing FlagFact unless overwritten or clobbered by written regs.
     if (flagsUpdated) {
       next.flags = newFlags;
@@ -1281,6 +1289,7 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
     callTargets: ReadonlyMap<number, CallTarget> | null = null,
     callerContract: RoutineContract | null = null,
     walkHints: WalkHintTable | null = null,
+    allowedSyscalls: AllowedRangeSyscalls | null = null,
   ): Transition {
     const arch = archById(profile.target) ?? DEFAULT_ARCH;
     const lifted = byOffset.get(insn.offset);
@@ -1509,14 +1518,19 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
           break;
         }
         case "sideEffect": {
-          // Linux AArch64 `svc #0` overwrites `x0` with the syscall return value / -errno.
+          // Linux AArch64 `svc #0` overwrites `x0` with the syscall return value / -errno
+          // and invalidates pre-syscall flag facts.
           if (insn.opClass === "syscall") {
+            const sysViolation = applySyscallMemoryEffect(state, next, insn, arch, allowedSyscalls);
+            if (sysViolation !== null) return { ok: false, violation: sysViolation };
             const x0Idx = archGprIndex(arch, "x0");
             if (x0Idx >= 0) {
               next.regs[x0Idx] = topVal();
               markWritten(next, x0Idx);
               writtenRegs.push("x0");
             }
+            flagsUpdated = true;
+            newFlags = null;
           }
           break;
         }

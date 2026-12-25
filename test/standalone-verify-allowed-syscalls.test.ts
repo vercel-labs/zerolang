@@ -427,3 +427,237 @@ test("linux-x86_64 standalone verify and test honor project.json allowed_syscall
   assert.equal(tEnv.status, 1, tEnv.stdout + tEnv.stderr);
   assert.equal(parseJsonOut(tEnv.stdout).code, "opcode-not-allowed");
 });
+
+test("linux-aarch64 read() into a pointer spill slot invalidates frame facts so reload + load/store fails closed", () => {
+  // Hand-authored AArch64 standalone sequence (zerolang-neon-arm64-v1):
+  //   +00: ff 43 00 d1   sub  sp, sp, #16
+  //   +04: e0 03 00 f9   str  x0, [sp]          ; spill verified buf pointer into [sp]
+  //   +08: 3f 20 00 f1   cmp  x1, #8            ; prove buf has >= 8 bytes
+  //   +0c: 23 01 00 54   b.lo +0x24 (-> +0x30)  ; skip if len < 8
+  //   +10: 00 00 80 d2   movz x0, #0            ; fd = stdin
+  //   +14: e1 03 00 91   add  x1, sp, #0        ; buf = sp (overlaps spill slot!)
+  //   +18: 02 01 80 d2   movz x2, #8            ; len = 8
+  //   +1c: e8 07 80 d2   movz x8, #63           ; SYS_read (63)
+  //   +20: 01 00 00 d4   svc  #0                ; read(0, sp, 8) overwrites [sp]
+  //   +24: e3 03 40 f9   ldr  x3, [sp]          ; reload from [sp] (must be top, not PtrVal)
+  //   +28: 64 00 40 f9   ldr  x4, [x3]          ; load through reloaded pointer -> MUST REFUSE
+  //   +2c: 64 00 00 f9   str  x4, [x3]          ; store through reloaded pointer -> MUST REFUSE
+  //   +30: ff 43 00 91   add  sp, sp, #16
+  //   +34: 00 00 80 d2   movz x0, #0
+  //   +38: c8 0b 80 d2   movz x8, #94           ; SYS_exit_group (94)
+  //   +3c: 01 00 00 d4   svc  #0
+  const readSpillLoadStoreHex =
+    "ff4300d1" +
+    "e00300f9" +
+    "3f2000f1" +
+    "23010054" +
+    "000080d2" +
+    "e1030091" +
+    "020180d2" +
+    "e80780d2" +
+    "010000d4" +
+    "e30340f9" +
+    "640040f9" +
+    "640000f9" +
+    "ff430091" +
+    "000080d2" +
+    "c80b80d2" +
+    "010000d4";
+  const dir = makeScratch("zerolang-arm64-read-spill-");
+  const exploitApp = buildStandaloneElf({ machine: 183, elfType: 3, codeHex: readSpillLoadStoreHex });
+  writeStandaloneProject(dir, {
+    target: "linux-aarch64",
+    abi: "zerolang-neon-arm64-v1",
+    app: exploitApp,
+    usedLength: readSpillLoadStoreHex.length / 2,
+    allowedSyscalls: ["read", "exit_group"],
+  });
+
+  const vExploit = runCli(["verify", "--project", dir, "--layout", "standalone", "--no-compact", "--json"]);
+  assert.equal(vExploit.status, 1, vExploit.stdout + vExploit.stderr);
+  assert.equal(parseJsonOut(vExploit.stdout).code, "illegal-memory-access");
+
+  const tExploit = runCli(["test", "--project", dir, "--no-compact", "--json"]);
+  assert.equal(tExploit.status, 1, tExploit.stdout + tExploit.stderr);
+  assert.equal(parseJsonOut(tExploit.stdout).code, "illegal-memory-access");
+
+  // Load-only variant after read() into spill slot must also be refused.
+  const readSpillLoadOnlyHex =
+    "ff4300d1" +
+    "e00300f9" +
+    "3f2000f1" +
+    "03010054" + // b.lo +0x20 (-> +0x2c)
+    "000080d2" +
+    "e1030091" +
+    "020180d2" +
+    "e80780d2" + // SYS_read (63)
+    "010000d4" +
+    "e30340f9" + // ldr x3, [sp]
+    "640040f9" + // ldr x4, [x3] -> MUST REFUSE
+    "ff430091" +
+    "000080d2" +
+    "c80b80d2" +
+    "010000d4";
+  const loadOnlyApp = buildStandaloneElf({ machine: 183, elfType: 3, codeHex: readSpillLoadOnlyHex });
+  writeStandaloneProject(dir, {
+    target: "linux-aarch64",
+    abi: "zerolang-neon-arm64-v1",
+    app: loadOnlyApp,
+    usedLength: readSpillLoadOnlyHex.length / 2,
+    allowedSyscalls: ["read", "exit_group"],
+  });
+  const vLoadOnly = runCli(["verify", "--project", dir, "--layout", "standalone", "--no-compact", "--json"]);
+  assert.equal(vLoadOnly.status, 1, vLoadOnly.stdout + vLoadOnly.stderr);
+  assert.equal(parseJsonOut(vLoadOnly.stdout).code, "illegal-memory-access");
+
+  // Control: replacing SYS_read (63) with SYS_write (64, no_mem_write) preserves the
+  // spilled pointer across the syscall so the bounded 8-byte load verifies cleanly.
+  const writeSpillControlHex = readSpillLoadOnlyHex.replace("e80780d2", "080880d2");
+  const controlApp = buildStandaloneElf({ machine: 183, elfType: 3, codeHex: writeSpillControlHex });
+  writeStandaloneProject(dir, {
+    target: "linux-aarch64",
+    abi: "zerolang-neon-arm64-v1",
+    app: controlApp,
+    usedLength: writeSpillControlHex.length / 2,
+    allowedSyscalls: ["write", "exit_group"],
+  });
+  const vControl = runCli(["verify", "--project", dir, "--layout", "standalone", "--no-compact", "--json"]);
+  assert.equal(vControl.status, 0, vControl.stdout + vControl.stderr);
+  assert.equal(parseJsonOut(vControl.stdout).ok, true);
+
+  // Unknown-effect syscall (`ioctl`, nr 29) stays refused fail-closed even if declared in allowed_syscalls.
+  const ioctlHex =
+    "a80380d2" + // movz x8, #29 (ioctl)
+    "010000d4" + // svc #0
+    "c80b80d2" + // movz x8, #94 (exit_group)
+    "010000d4";  // svc #0
+  const ioctlApp = buildStandaloneElf({ machine: 183, elfType: 3, codeHex: ioctlHex });
+  writeStandaloneProject(dir, {
+    target: "linux-aarch64",
+    abi: "zerolang-neon-arm64-v1",
+    app: ioctlApp,
+    usedLength: ioctlHex.length / 2,
+    allowedSyscalls: ["ioctl", "exit_group"],
+  });
+  const vIoctl = runCli(["verify", "--project", dir, "--layout", "standalone", "--no-compact", "--json"]);
+  assert.equal(vIoctl.status, 1, vIoctl.stdout + vIoctl.stderr);
+  assert.equal(parseJsonOut(vIoctl.stdout).code, "opcode-not-allowed");
+
+  const tIoctl = runCli(["test", "--project", dir, "--no-compact", "--json"]);
+  assert.equal(tIoctl.status, 1, tIoctl.stdout + tIoctl.stderr);
+  assert.equal(parseJsonOut(tIoctl.stdout).code, "opcode-not-allowed");
+
+  // Stale flag fact across AArch64 `svc #0` must not refine the overwritten `x0` return value:
+  //   +00: e2 03 00 aa   mov  x2, x0        ; save verified buf pointer
+  //   +04: 20 00 80 d2   movz x0, #1
+  //   +08: 1f 00 01 eb   cmp  x0, x1        ; flag fact comparing old x0 against len (x1)
+  //   +0c: 08 08 80 d2   movz x8, #64       ; SYS_write (64)
+  //   +10: 01 00 00 d4   svc  #0            ; overwrites x0 and must clear flag facts
+  //   +14: 42 00 00 54   b.hs +8 (-> +0x1c) ; would falsely refine new x0 < x1 if flags survived
+  //   +18: 44 68 60 38   ldrb w4, [x2, x0]  ; indexed load using syscall return x0 -> MUST REFUSE
+  //   +1c: 00 00 80 d2   movz x0, #0
+  //   +20: c8 0b 80 d2   movz x8, #94       ; SYS_exit_group (94)
+  //   +24: 01 00 00 d4   svc  #0
+  const staleFlagHex =
+    "e20300aa" +
+    "200080d2" +
+    "1f0001eb" +
+    "080880d2" +
+    "010000d4" +
+    "42000054" +
+    "44686038" +
+    "000080d2" +
+    "c80b80d2" +
+    "010000d4";
+  const staleFlagApp = buildStandaloneElf({ machine: 183, elfType: 3, codeHex: staleFlagHex });
+  writeStandaloneProject(dir, {
+    target: "linux-aarch64",
+    abi: "zerolang-neon-arm64-v1",
+    app: staleFlagApp,
+    usedLength: staleFlagHex.length / 2,
+    allowedSyscalls: ["write", "exit_group"],
+  });
+  const vStaleFlag = runCli(["verify", "--project", dir, "--layout", "standalone", "--no-compact", "--json"]);
+  assert.equal(vStaleFlag.status, 1, vStaleFlag.stdout + vStaleFlag.stderr);
+  assert.equal(parseJsonOut(vStaleFlag.stdout).code, "illegal-memory-access");
+});
+
+test("linux-x86_64 read() into a pointer spill slot invalidates frame facts and unknown syscalls fail closed", () => {
+  // Hand-authored x86-64 standalone sequence (zerolang-func-v2):
+  //   48 83 ec 10         sub rsp, 16
+  //   48 89 3c 24         mov [rsp], rdi        ; spill verified buf pointer into [rsp]
+  //   48 83 fe 08         cmp rsi, 8            ; prove buf has >= 8 bytes
+  //   72 18               jb  +24               ; skip to add rsp, 16
+  //   31 ff               xor edi, edi          ; fd = stdin
+  //   48 89 e6            mov rsi, rsp          ; buf = rsp (overlaps spill slot!)
+  //   ba 08 00 00 00      mov edx, 8            ; len = 8
+  //   31 c0               xor eax, eax          ; SYS_read (0)
+  //   0f 05               syscall               ; read(0, rsp, 8) overwrites [rsp]
+  //   4c 8b 04 24         mov r8, [rsp]         ; reload from [rsp] (must be top)
+  //   4d 8b 08            mov r9, [r8]          ; load through reloaded pointer -> MUST REFUSE
+  //   4d 89 08            mov [r8], r9          ; store through reloaded pointer -> MUST REFUSE
+  //   48 83 c4 10         add rsp, 16
+  //   b8 e7 00 00 00      mov eax, 231          ; SYS_exit_group (231)
+  //   31 ff               xor edi, edi
+  //   0f 05               syscall
+  const readSpillHex =
+    "4883ec10" +
+    "48893c24" +
+    "4883fe08" +
+    "7218" +
+    "31ff" +
+    "4889e6" +
+    "ba08000000" +
+    "31c0" +
+    "0f05" +
+    "4c8b0424" +
+    "4d8b08" +
+    "4d8908" +
+    "4883c410" +
+    "b8e7000000" +
+    "31ff" +
+    "0f05";
+  const dir = makeScratch("zerolang-x64-read-spill-");
+  const exploitApp = buildStandaloneElf({ machine: 62, elfType: 2, codeHex: readSpillHex, codeSize: 0x100 });
+  writeStandaloneProject(dir, {
+    target: "linux-x86_64",
+    abi: "zerolang-func-v2",
+    app: exploitApp,
+    capacity: 0x100,
+    usedLength: readSpillHex.length / 2,
+    allowedSyscalls: ["read", "exit_group"],
+  });
+
+  const vExploit = runCli(["verify", "--project", dir, "--layout", "standalone", "--no-compact", "--json"]);
+  assert.equal(vExploit.status, 1, vExploit.stdout + vExploit.stderr);
+  assert.equal(parseJsonOut(vExploit.stdout).code, "illegal-memory-access");
+
+  const tExploit = runCli(["test", "--project", dir, "--no-compact", "--json"]);
+  assert.equal(tExploit.status, 1, tExploit.stdout + tExploit.stderr);
+  assert.equal(parseJsonOut(tExploit.stdout).code, "illegal-memory-access");
+
+  // Unknown-effect syscall (`ioctl`, nr 16) stays refused fail-closed even if declared in allowed_syscalls.
+  const ioctlHex =
+    "b810000000" + // mov eax, 16 (ioctl)
+    "0f05" +       // syscall
+    "b8e7000000" + // mov eax, 231 (exit_group)
+    "31ff" +       // xor edi, edi
+    "0f05";        // syscall
+  const ioctlApp = buildStandaloneElf({ machine: 62, elfType: 2, codeHex: ioctlHex, codeSize: 0x100 });
+  writeStandaloneProject(dir, {
+    target: "linux-x86_64",
+    abi: "zerolang-func-v2",
+    app: ioctlApp,
+    capacity: 0x100,
+    usedLength: ioctlHex.length / 2,
+    allowedSyscalls: ["ioctl", "exit_group"],
+  });
+
+  const vIoctl = runCli(["verify", "--project", dir, "--layout", "standalone", "--no-compact", "--json"]);
+  assert.equal(vIoctl.status, 1, vIoctl.stdout + vIoctl.stderr);
+  assert.equal(parseJsonOut(vIoctl.stdout).code, "opcode-not-allowed");
+
+  const tIoctl = runCli(["test", "--project", dir, "--no-compact", "--json"]);
+  assert.equal(tIoctl.status, 1, tIoctl.stdout + tIoctl.stderr);
+  assert.equal(parseJsonOut(tIoctl.stdout).code, "opcode-not-allowed");
+});
