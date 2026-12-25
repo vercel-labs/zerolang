@@ -264,6 +264,154 @@ function inferRoleFromCode(
 }
 
 /**
+ * Computes for each span VA:
+ *   - `reads`: the set of registers that may be read directly or transitively by that span
+ *     (including through calls and cross-span jumps), and
+ *   - `mayReadMem`: whether the span (or any transitive callee) executes any memory read
+ *     (excluding `lea`, which computes an address without dereferencing memory).
+ */
+type TransitiveReadInfo = {
+  readonly readsByVaddr: Map<number, Set<string>>;
+  readonly mayReadMemVaddrs: Set<number>;
+};
+
+function deriveTransitiveReadInfo(
+  decodedSpans: readonly DecodedSpanItem[],
+  arch: ArchDescriptor,
+): TransitiveReadInfo {
+  const byVaddr = new Map<number, DecodedSpanItem>();
+  const readsByVaddr = new Map<number, Set<string>>();
+  const mayReadMemVaddrs = new Set<number>();
+  const adj = new Map<number, number[]>();
+  const allRegs =
+    arch.id === "linux-aarch64"
+      ? [
+          "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14",
+          "x15", "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30",
+        ]
+      : ["rax", "rbx", "rcx", "rdx", "rsi", "rdi", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"];
+
+  for (let i = 0; i < decodedSpans.length; i++) {
+    const it = decodedSpans[i]!;
+    byVaddr.set(it.span.vaddr, it);
+  }
+
+  for (let i = 0; i < decodedSpans.length; i++) {
+    const item = decodedSpans[i]!;
+    const va = item.span.vaddr;
+    const rset = new Set<string>();
+    const edges: number[] = [];
+
+    const markAll = (): void => {
+      for (let r = 0; r < allRegs.length; r++) rset.add(allRegs[r]!);
+      mayReadMemVaddrs.add(va);
+    };
+
+    // Straight-line entry prefix tracking: a register unconditionally overwritten (32/64-bit
+    // full write) before its first read in the entry block cannot expose the caller's incoming value.
+    const killedBeforeRead = new Set<string>();
+    const branchTargets = new Set<number>();
+    for (let k = 0; k < item.insns.length; k++) {
+      const bt = item.insns[k]!.branchTarget;
+      if (bt !== null) branchTargets.add(bt);
+    }
+    let inEntryPrefix = true;
+    const recordRead = (reg: string): void => {
+      if (!killedBeforeRead.has(reg)) rset.add(reg);
+    };
+
+    for (let k = 0; k < item.insns.length; k++) {
+      const insn = item.insns[k]!;
+      if (k > 0 && branchTargets.has(insn.offset)) inEntryPrefix = false;
+      for (let r = 0; r < insn.readsRegs.length; r++) {
+        recordRead(normReg(arch, insn.readsRegs[r] as string));
+      }
+      if (insn.srcReg !== null) recordRead(normReg(arch, insn.srcReg));
+      if (insn.srcReg2 !== null) recordRead(normReg(arch, insn.srcReg2));
+      if (insn.opName !== "lea") {
+        for (let m = 0; m < insn.memAccess.length; m++) {
+          const acc = insn.memAccess[m]!;
+          if (acc.base !== null) recordRead(normReg(arch, acc.base));
+          if (acc.index !== null) recordRead(normReg(arch, acc.index));
+          if (acc.kind === "read" || acc.kind === "readwrite") {
+            mayReadMemVaddrs.add(va);
+          }
+        }
+      }
+      if (insn.opClass === "string" || insn.opClass === "syscall") {
+        mayReadMemVaddrs.add(va);
+      }
+      if (inEntryPrefix) {
+        const isFullOverwrite =
+          (insn.opName === "mov" || insn.opName === "movz" || insn.opName === "movn" || insn.opName === "lea" ||
+            ((insn.opName === "xor" || insn.opName === "sub") &&
+              insn.dstReg !== null &&
+              insn.srcReg !== null &&
+              normReg(arch, insn.dstReg) === normReg(arch, insn.srcReg))) &&
+          (insn.opWidth === 32 || insn.opWidth === 64) &&
+          insn.memAccess.length === 0;
+        if (isFullOverwrite && insn.dstReg !== null) {
+          killedBeforeRead.add(normReg(arch, insn.dstReg));
+        }
+        // A call to mmap/munmap writes the return register (`rax`/`x0`) before returning.
+        if (insn.branchKind === "call") {
+          const retR = arch.id === "linux-aarch64" ? "x0" : "rax";
+          killedBeforeRead.add(retR);
+        }
+      }
+      if (isIndirectTransfer(insn)) {
+        markAll();
+        inEntryPrefix = false;
+      } else if (insn.branchKind === "call") {
+        if (insn.branchTarget === null) {
+          markAll();
+        } else {
+          const targetVa = va + insn.branchTarget;
+          if (!byVaddr.has(targetVa)) markAll();
+          else if (edges.indexOf(targetVa) < 0) edges.push(targetVa);
+        }
+      } else if ((insn.branchKind === "jmp" || insn.branchKind === "jcc") && insn.branchTarget !== null) {
+        inEntryPrefix = false;
+        if (insn.branchTarget < 0 || insn.branchTarget >= item.span.bytes.length) {
+          const targetVa = va + insn.branchTarget;
+          if (!byVaddr.has(targetVa)) markAll();
+          else if (edges.indexOf(targetVa) < 0) edges.push(targetVa);
+        }
+      } else if (insn.branchKind === "ret" || insn.terminates) {
+        inEntryPrefix = false;
+      }
+    }
+    readsByVaddr.set(va, rset);
+    adj.set(va, edges);
+  }
+
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const [va, edges] of adj.entries()) {
+      const rset = readsByVaddr.get(va)!;
+      for (let e = 0; e < edges.length; e++) {
+        const tgt = edges[e] as number;
+        const tgtReads = readsByVaddr.get(tgt);
+        if (tgtReads !== undefined) {
+          for (const r of tgtReads) {
+            if (!rset.has(r)) {
+              rset.add(r);
+              grew = true;
+            }
+          }
+        }
+        if (mayReadMemVaddrs.has(tgt) && !mayReadMemVaddrs.has(va)) {
+          mayReadMemVaddrs.add(va);
+          grew = true;
+        }
+      }
+    }
+  }
+  return { readsByVaddr, mayReadMemVaddrs };
+}
+
+/**
  * Computes for each span VA the set of registers that may be modified directly or
  * transitively by that span (including through calls and cross-span jumps). Any register
  * NOT in `mayWriteByVaddr.get(targetVa)` is statically proved untouched across calls to `targetVa`.
@@ -665,10 +813,16 @@ function invalidatePriorSiteAliases(state: BlockState, siteId: string): void {
 }
 
 /**
- * Invalidates every tracked stack spill overlapping `[disp, disp + width)` on `frameReg`,
- * or ALL spills when `frameReg` differs from any tracked spill's base (e.g., `rsp` vs `rbp`).
+ * Updates tracked stack spills on a store to `[disp, disp + width)` on `frameReg`:
+ * - If `width > 0` and the store cleanly covers ALL 8 bytes `[sp.disp, sp.disp + 8)`,
+ *   the slot is completely overwritten and deleted.
+ * - If the store PARTIALLY overlaps `[sp.disp, sp.disp + 8)` (or `width <= 0`), the slot is
+ *   TAINTED (`ambiguous: true`) rather than deleted, so reloading it can NEVER untag a
+ *   partially corrupted allocation pointer to `Top`!
+ * - If `frameReg` differs from an existing spill's base (e.g. `rsp` vs `rbp`), all tracked
+ *   allocation spills are tainted conservatively.
  */
-function invalidateOverlappingSpills(
+function updateSpillsOnFrameStore(
   spills: Map<string, SpillEntry>,
   frameReg: string,
   disp: number,
@@ -676,21 +830,82 @@ function invalidateOverlappingSpills(
 ): void {
   const writeEnd = disp + width;
   const toDelete: string[] = [];
+  const toTaint: [string, SpillEntry][] = [];
   for (const [k, sp] of spills.entries()) {
-    if (sp.frameReg !== frameReg) {
-      // Different frame pointer (`rsp` vs `rbp`) can alias the same stack frame.
-      spills.clear();
-      return;
+    if (sp.frameReg !== frameReg || width <= 0) {
+      if (sp.val.kind === "alloc_ptr" || sp.val.kind === "alloc_result") {
+        toTaint.push([k, { frameReg: sp.frameReg, disp: sp.disp, val: makeAmbiguousFrom(sp.val) }]);
+      } else {
+        toDelete.push(k);
+      }
+      continue;
     }
     const slotStart = sp.disp;
     const slotEnd = sp.disp + 8;
     if (disp < slotEnd && writeEnd > slotStart) {
-      toDelete.push(k);
+      if (disp <= slotStart && writeEnd >= slotEnd) {
+        // Full 8-byte overwrite replaces every byte of the previous slot.
+        toDelete.push(k);
+      } else if (sp.val.kind === "alloc_ptr" || sp.val.kind === "alloc_result") {
+        // Partial byte-range overlap leaves corrupted pointer bits in the slot -> taint!
+        toTaint.push([k, { frameReg: sp.frameReg, disp: sp.disp, val: makeAmbiguousFrom(sp.val) }]);
+      } else {
+        toDelete.push(k);
+      }
     }
   }
   for (let i = 0; i < toDelete.length; i++) {
     spills.delete(toDelete[i]!);
   }
+  for (let i = 0; i < toTaint.length; i++) {
+    const pair = toTaint[i]!;
+    spills.set(pair[0], pair[1]);
+  }
+}
+
+/** Taints all tracked allocation spills conservatively (used on unknown-aliasing stores). */
+function taintAllAllocSpills(spills: Map<string, SpillEntry>): void {
+  const toDelete: string[] = [];
+  const toTaint: [string, SpillEntry][] = [];
+  for (const [k, sp] of spills.entries()) {
+    if (sp.val.kind === "alloc_ptr" || sp.val.kind === "alloc_result") {
+      toTaint.push([k, { frameReg: sp.frameReg, disp: sp.disp, val: makeAmbiguousFrom(sp.val) }]);
+    } else {
+      toDelete.push(k);
+    }
+  }
+  for (let i = 0; i < toDelete.length; i++) spills.delete(toDelete[i]!);
+  for (let i = 0; i < toTaint.length; i++) spills.set(toTaint[i]![0], toTaint[i]![1]);
+}
+
+/**
+ * Checks whether a frame load `[disp, disp + width)` on `frameReg` overlaps any tracked spill slot.
+ * Returns exact `sp.val` ONLY for an aligned 64-bit `mov`/`ldr` at exact `sp.disp`, and returns
+ * `makeAmbiguousFrom(sp.val)` for any partial or misaligned read overlapping a tracked allocation!
+ */
+function lookupSpillOverlapOnLoad(
+  spills: ReadonlyMap<string, SpillEntry>,
+  frameReg: string,
+  disp: number,
+  width: number,
+  isExact64Reload: boolean,
+): AbsRegVal | undefined {
+  const readEnd = disp + (width > 0 ? width : 8);
+  let taintedMatch: AbsRegVal | undefined = undefined;
+  for (const sp of spills.values()) {
+    if (sp.frameReg !== frameReg) continue;
+    const slotStart = sp.disp;
+    const slotEnd = sp.disp + 8;
+    if (disp < slotEnd && readEnd > slotStart) {
+      if (isExact64Reload && disp === slotStart && width === 8) {
+        return sp.val;
+      }
+      if (sp.val.kind === "alloc_ptr" || sp.val.kind === "alloc_result") {
+        taintedMatch = makeAmbiguousFrom(sp.val);
+      }
+    }
+  }
+  return taintedMatch;
 }
 
 function insnReadsTrackedAlloc(arch: ArchDescriptor, insn: DecodedInsn, state: BlockState): AbsRegVal | null {
@@ -706,18 +921,34 @@ function insnReadsTrackedAlloc(arch: ArchDescriptor, insn: DecodedInsn, state: B
     const v = state.regs.get(normReg(arch, insn.srcReg2));
     if (v !== undefined && (v.kind === "alloc_ptr" || v.kind === "alloc_result")) return v;
   }
-  // Two-operand RMW ops (sub, or, and, shl, shr, inc, dec, neg, not, etc.) also read dstReg!
-  if (
-    insn.dstReg !== null &&
-    insn.opName !== "mov" &&
-    insn.opName !== "movz" &&
-    insn.opName !== "movn" &&
-    insn.opName !== "lea"
-  ) {
+  // Any partial-width write (8-bit or 16-bit, even `mov bl, 0` / `lea ax, ...`) preserves the upper
+  // 48/56 bits of `dstReg` at runtime, AND two-operand RMW ops always read `dstReg`!
+  const isFullReplace =
+    (insn.opName === "mov" || insn.opName === "movz" || insn.opName === "movn" || insn.opName === "lea") &&
+    (insn.opWidth === 32 || insn.opWidth === 64);
+  if (insn.dstReg !== null && !isFullReplace) {
     const v = state.regs.get(normReg(arch, insn.dstReg));
     if (v !== undefined && (v.kind === "alloc_ptr" || v.kind === "alloc_result")) return v;
   }
   return null;
+}
+
+function isStringInstruction(insn: DecodedInsn): boolean {
+  if (insn.opClass === "string") return true;
+  const op = insn.opName;
+  return (
+    op.startsWith("movs") ||
+    op.startsWith("stos") ||
+    op.startsWith("lods") ||
+    op.startsWith("cmps") ||
+    op.startsWith("scas")
+  );
+}
+
+function isBitTestInstruction(insn: DecodedInsn): boolean {
+  if (insn.opClass === "bittest") return true;
+  const op = insn.opName;
+  return op === "bt" || op === "bts" || op === "btr" || op === "btc";
 }
 
 /**
@@ -911,6 +1142,7 @@ export function verifyAllocLiveness(
 
   const noMunmapSet = deriveTransitiveNoMunmap(decodedSpans);
   const writtenByVaddr = deriveTransitiveWrittenRegs(decodedSpans, arch);
+  const readInfo = deriveTransitiveReadInfo(decodedSpans, arch);
   const provedNoMunmapNames: string[] = [];
   for (const va of noMunmapSet) {
     const it = spanByVaddr.get(va);
@@ -1161,34 +1393,83 @@ export function verifyAllocLiveness(
             continue;
           }
 
-          // General direct callee: refuse escaping a tracked allocation in argument registers,
-          // clear spills conservatively, preserve `live` ONLY when `no_munmap` is derived,
-          // and taint any callee-saved register not statically proved untouched by the callee!
-          for (let ai = 0; ai < argRegs.length; ai++) {
-            const av = state.regs.get(argRegs[ai]!);
-            if (av !== undefined && (av.kind === "alloc_ptr" || av.kind === "alloc_result")) {
+          // General direct callee: refuse escaping ANY tracked allocation in argument registers,
+          // in ANY register read directly or transitively by the callee (including callee-saved
+          // registers like `rbx`), OR via a live stack spill when the callee may read memory!
+          const calleeReads = readInfo.readsByVaddr.get(targetVa);
+          for (const [reg, rv] of state.regs.entries()) {
+            if (rv.kind !== "alloc_ptr" && rv.kind !== "alloc_result") continue;
+            const isArg = argRegs.indexOf(reg) >= 0;
+            const calleeCanReadReg = calleeReads === undefined || calleeReads.has(reg);
+            if (isArg || calleeCanReadReg) {
               return {
                 ok: false,
                 code: "alloc-pointer-escape",
-                message: "passing tracked allocation pointer to unverified callee escapes liveness/bounds tracking",
+                message:
+                  "tracked allocation pointer in " + reg + " can be read by callee " + String(targetVa),
                 offset: absOff,
                 bytesHex: insn.bytesHex,
               };
             }
           }
+          if (readInfo.mayReadMemVaddrs.has(targetVa) || calleeReads === undefined) {
+            for (const sp of state.spills.values()) {
+              if (sp.val.kind === "alloc_ptr" || sp.val.kind === "alloc_result") {
+                return {
+                  ok: false,
+                  code: "alloc-pointer-escape",
+                  message: "spilled tracked allocation pointer on caller stack can be read by callee",
+                  offset: absOff,
+                  bytesHex: insn.bytesHex,
+                };
+              }
+            }
+          }
           if (!noMunmapSet.has(targetVa)) {
             state.live.clear();
           }
-          state.spills.clear();
+          taintAllAllocSpills(state.spills);
           applyCallClobbers(arch, state, targetVa, writtenByVaddr);
           continue;
         }
 
+        // 1b. Implicit-memory string instructions (`movs`/`stos`/`lods`/`cmps`/`scas`):
+        //     never allow touching a tracked allocation (and taint spills since writes may alias stack).
+        if (isStringInstruction(insn)) {
+          const strAlloc = insnReadsTrackedAlloc(arch, insn, state);
+          if (strAlloc !== null) {
+            return {
+              ok: false,
+              code: strAlloc.kind === "alloc_result" ? "alloc-unchecked-return" : "alloc-out-of-bounds",
+              message: "string instruction " + insn.opName + " on tracked allocation is not bounded",
+              offset: absOff,
+              bytesHex: insn.bytesHex,
+            };
+          }
+          taintAllAllocSpills(state.spills);
+        }
+
+        // 1c. `push` of a tracked allocation pointer escapes frame-relative spill tracking.
+        if (insn.opClass === "push" || insn.opName === "push") {
+          const pushed = insnReadsTrackedAlloc(arch, insn, state);
+          if (pushed !== null) {
+            return {
+              ok: false,
+              code: "alloc-pointer-escape",
+              message: "pushing tracked allocation pointer onto stack escapes frame-relative spill tracking",
+              offset: absOff,
+              bytesHex: insn.bytesHex,
+            };
+          }
+        }
+
         // 2. Memory accesses: check BOTH base and index for AllocResult/AllocPtr, handle stack spills
-        //    with exact byte-range overlap invalidation, and reject pointer escapes!
+        //    with exact byte-range overlap tainting, and reject pointer escapes!
+        //    (`lea` computes an address without dereferencing memory and is handled in step 5.)
         let loadedSpillVal: AbsRegVal | undefined = undefined;
         let isLoadFromSpill = false;
-        for (let m = 0; m < insn.memAccess.length; m++) {
+        const isLeaInsn = insn.opName === "lea";
+        for (let m = 0; !isLeaInsn && m < insn.memAccess.length; m++) {
           const acc = insn.memAccess[m]!;
           const baseNorm = acc.base !== null ? normReg(arch, acc.base) : null;
           const indexNorm = acc.index !== null ? normReg(arch, acc.index) : null;
@@ -1251,6 +1532,17 @@ export function verifyAllocLiveness(
                 bytesHex: insn.bytesHex,
               };
             }
+            if (isBitTestInstruction(insn) && insn.srcReg !== null) {
+              return {
+                ok: false,
+                code: "alloc-out-of-bounds",
+                message:
+                  "register-indexed bit-test instruction " + insn.opName +
+                  " on tracked allocation " + baseVal.siteId + " can access arbitrary offsets",
+                offset: absOff,
+                bytesHex: insn.bytesHex,
+              };
+            }
             if ((acc.kind === "read" || acc.kind === "readwrite") && !baseVal.perms.canRead) {
               return {
                 ok: false,
@@ -1297,15 +1589,20 @@ export function verifyAllocLiveness(
             !acc.ripRelative;
           const slotKey = isKnownStackSlot ? baseNorm + ":" + String(acc.disp) : null;
 
-          if (
-            acc.kind === "read" &&
-            slotKey !== null &&
-            (insn.opName === "mov" || insn.opName === "ldr") &&
-            insn.opWidth === 64
-          ) {
-            const sv = state.spills.get(slotKey);
+          if (acc.kind === "read" && isKnownStackSlot && baseNorm !== null) {
+            const isExact64Reload =
+              (insn.opName === "mov" || insn.opName === "ldr") &&
+              insn.opWidth === 64 &&
+              acc.width === 8;
+            const sv = lookupSpillOverlapOnLoad(
+              state.spills,
+              baseNorm,
+              acc.disp,
+              acc.width,
+              isExact64Reload,
+            );
             if (sv !== undefined) {
-              loadedSpillVal = sv.val;
+              loadedSpillVal = sv;
               isLoadFromSpill = true;
             }
           }
@@ -1313,16 +1610,44 @@ export function verifyAllocLiveness(
           if (acc.kind === "write" || acc.kind === "readwrite") {
             const srcNorm = insn.srcReg !== null ? normReg(arch, insn.srcReg) : null;
             const srcVal = srcNorm !== null ? state.regs.get(srcNorm) : undefined;
-            const storesAlloc =
-              srcVal !== undefined && (srcVal.kind === "alloc_ptr" || srcVal.kind === "alloc_result");
+            let storedValueAlloc: AbsRegVal | null =
+              srcVal !== undefined && (srcVal.kind === "alloc_ptr" || srcVal.kind === "alloc_result") ? srcVal : null;
+            if (storedValueAlloc === null) {
+              for (let ri = 0; ri < insn.readsRegs.length; ri++) {
+                const rr = normReg(arch, insn.readsRegs[ri] as string);
+                if (rr === baseNorm || rr === indexNorm) continue;
+                const rv = state.regs.get(rr);
+                if (rv !== undefined && (rv.kind === "alloc_ptr" || rv.kind === "alloc_result")) {
+                  storedValueAlloc = rv;
+                  break;
+                }
+              }
+            }
+            const isCleanSpillOp =
+              isKnownStackSlot &&
+              baseNorm !== null &&
+              slotKey !== null &&
+              srcVal !== undefined &&
+              (srcVal.kind === "alloc_ptr" || srcVal.kind === "alloc_result") &&
+              insn.opWidth === 64 &&
+              acc.width === 8 &&
+              (insn.opName === "mov" || insn.opName === "str");
 
             if (isKnownStackSlot && baseNorm !== null && slotKey !== null) {
-              invalidateOverlappingSpills(state.spills, baseNorm, acc.disp, acc.width);
-              if (storesAlloc && insn.opWidth === 64 && acc.width === 8 && (insn.opName === "mov" || insn.opName === "str")) {
+              updateSpillsOnFrameStore(state.spills, baseNorm, acc.disp, acc.width);
+              if (isCleanSpillOp) {
                 state.spills.set(slotKey, { frameReg: baseNorm, disp: acc.disp, val: srcVal });
+              } else if (storedValueAlloc !== null) {
+                return {
+                  ok: false,
+                  code: "alloc-pointer-escape",
+                  message: "unmodeled store of tracked allocation pointer to stack escapes spill tracking",
+                  offset: absOff,
+                  bytesHex: insn.bytesHex,
+                };
               }
             } else {
-              if (storesAlloc) {
+              if (storedValueAlloc !== null) {
                 return {
                   ok: false,
                   code: "alloc-pointer-escape",
@@ -1331,8 +1656,8 @@ export function verifyAllocLiveness(
                   bytesHex: insn.bytesHex,
                 };
               }
-              // Possibly-aliasing non-frame store conservatively invalidates all tracked stack spills.
-              state.spills.clear();
+              // Possibly-aliasing non-frame store conservatively taints all tracked stack spills.
+              taintAllAllocSpills(state.spills);
             }
           }
         }
@@ -1446,12 +1771,27 @@ export function verifyAllocLiveness(
           insn.stackDelta !== 0 ||
           (dstNorm !== null && isFrameReg(arch, dstNorm) && insn.writesRegs.length > 0)
         ) {
-          // Any stack pointer or frame pointer change invalidates frame-relative spills.
-          state.spills.clear();
+          // Any stack pointer or frame pointer change taints frame-relative spills conservatively.
+          taintAllAllocSpills(state.spills);
         }
 
         if (isLoadFromSpill && dstNorm !== null && loadedSpillVal !== undefined) {
           state.regs.set(dstNorm, loadedSpillVal);
+          continue;
+        }
+
+        // Full-width (32/64-bit) non-spill memory load (`mov eax, [rbx + off]` / `ldr x0, [x19]`):
+        // the address register is already checked in step 2 and non-stack memory cannot hold an
+        // escaped allocation pointer, so `dstNorm` receives a fresh non-alloc scalar (`Top`).
+        if (
+          !isLoadFromSpill &&
+          dstNorm !== null &&
+          insn.memAccess.length === 1 &&
+          insn.memAccess[0]!.kind === "read" &&
+          (insn.opName === "mov" || insn.opName === "movzx" || insn.opName === "movsx" || insn.opName === "ldr") &&
+          (insn.opWidth === 32 || insn.opWidth === 64)
+        ) {
+          state.regs.delete(dstNorm);
           continue;
         }
 
@@ -1541,7 +1881,7 @@ export function verifyAllocLiveness(
           }
         }
 
-        if (insn.opName === "lea" && dstNorm !== null && insn.memAccess.length === 1) {
+        if (insn.opName === "lea" && insn.opWidth === 64 && dstNorm !== null && insn.memAccess.length === 1) {
           const ma = insn.memAccess[0]!;
           if (ma.base !== null && ma.index === null && !ma.ripRelative) {
             const bv = state.regs.get(normReg(arch, ma.base));
