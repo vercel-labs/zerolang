@@ -154,7 +154,11 @@ import { parseHexInput, type HexLine, type WordOrder } from "../verify/parse-hex
 import { packHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { hasElfMagic, inspectImageEnvelope, type CatalogRange } from "../verify/elf.ts";
 import { verifyElfAgainstProject } from "../verify/elf-project.ts";
-import { allowedSyscallOffsetsByRange, type AllowedRangeSyscalls } from "../verify/syscalls.ts";
+import {
+  allowedSyscallOffsetsByRange,
+  type AllowedRangeSyscalls,
+  type SyscallOffsetRange,
+} from "../verify/syscalls.ts";
 import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
@@ -2903,7 +2907,16 @@ function testCommand(args: Args): number {
       );
       return EXIT_REJECTED;
     }
-    allowedSyscallsByRange = allowedSyscallOffsetsByRange(project.file.ranges, elfVerdict.report.syscalls);
+    const syscallRanges: SyscallOffsetRange[] = [];
+    for (let i = 0; i < project.file.ranges.length; i++) {
+      const r = project.file.ranges[i]!;
+      syscallRanges.push({
+        range_id: r.range_id,
+        file_offset: r.file_offset,
+        used_length: r.used_length,
+      });
+    }
+    allowedSyscallsByRange = allowedSyscallOffsetsByRange(syscallRanges, elfVerdict.report.syscalls);
   }
   const refusal = verifyRanges(
     project.app,

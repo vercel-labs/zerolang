@@ -57,7 +57,12 @@ import {
 } from "./elf.ts";
 import { codeVaForRange, extractElfRoRegions, type JumpTableContext, type RoDataRegion } from "./jump-tables.ts";
 import { parseHexWithMap } from "./source-map.ts";
-import { allowedSyscallOffsetsByRange, deriveAllowedSyscalls, type AllowedRangeSyscalls } from "./syscalls.ts";
+import {
+  allowedSyscallOffsetsByRange,
+  deriveAllowedSyscalls,
+  type AllowedRangeSyscalls,
+  type SyscallOffsetRange,
+} from "./syscalls.ts";
 import { isWasm64Target, isWasmTarget, isWasmThreadsTarget, validateWasmTargetAndAbi } from "../wasm/targets.ts";
 import {
   type WasmLeafVerifyResult,
@@ -416,14 +421,25 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
   }
 
   const effectiveLayout: ElfLayout = options.layout ?? "envelope";
-  const allowedSyscallsByRange: Map<string, AllowedRangeSyscalls> | null =
+  let allowedSyscallsByRange: Map<string, AllowedRangeSyscalls> | null = null;
+  if (
     effectiveLayout === "standalone" &&
     elfResult !== null &&
     elfResult.ok === true &&
     project.file.allowed_syscalls !== undefined &&
     project.file.allowed_syscalls.length > 0
-      ? allowedSyscallOffsetsByRange(project.file.ranges, elfResult.syscalls)
-      : null;
+  ) {
+    const syscallRanges: SyscallOffsetRange[] = [];
+    for (let i = 0; i < project.file.ranges.length; i++) {
+      const r = project.file.ranges[i]!;
+      syscallRanges.push({
+        range_id: r.range_id,
+        file_offset: r.file_offset,
+        used_length: r.used_length,
+      });
+    }
+    allowedSyscallsByRange = allowedSyscallOffsetsByRange(syscallRanges, elfResult.syscalls);
+  }
 
   const rangeSummaries: RangeVerifySummary[] = [];
   const failureFacts: RangeFailureFact[] = [];
