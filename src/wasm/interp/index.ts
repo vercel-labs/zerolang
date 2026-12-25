@@ -166,3 +166,11 @@ export {
   type WorkerState,
   type WorkerSummary,
 } from "./scheduler.ts";
+export {
+  WASI_PROC_EXIT_PREFIX,
+  WasiPreview1Host,
+  buildWasiPreview1Imports,
+  type BuildWasiImportsResult,
+  type WasiHostOptions,
+  type WasiRunSummary,
+} from "./wasi-host.ts";
