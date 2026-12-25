@@ -83,6 +83,7 @@ export type ProofCacheKeyInputs = {
   crosscheckEnabled: boolean;
   timeoutMs: number;
   rlimit?: number | null;
+  fpModel?: string | null;
   concurrencyModel?: string | null;
   sharedMemory?: boolean | null;
   atomicsCount?: number | null;
@@ -223,6 +224,9 @@ export function computeProofCacheKey(inputs: ProofCacheKeyInputs): string {
     vc_set_sha256: inputs.vcSetSha256,
     lowering: inputs.lowering,
     ir_schema: inputs.irSchema,
+    ...(inputs.fpModel !== undefined && inputs.fpModel !== null && inputs.fpModel !== "refuse"
+      ? { fp_model: inputs.fpModel }
+      : {}),
     ...(inputs.concurrencyModel !== undefined && inputs.concurrencyModel !== null
       ? {
           concurrency_model: inputs.concurrencyModel,

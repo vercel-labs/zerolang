@@ -337,8 +337,8 @@ test("baseline pins all 112 native catalog bundles and verifies wasm catalog bun
 
   assert.equal(catalogOk, BASELINE.summary.bundles_catalog_verify_ok);
   assert.equal(catalogRefused, BASELINE.summary.bundles_catalog_verify_refused);
-  assert.equal(catalogOk, 176);
-  assert.equal(catalogRefused, 2);
+  assert.equal(catalogOk, 177);
+  assert.equal(catalogRefused, 1);
 });
 
 test("baseline pins all 27 examples by target, profile, and command", () => {

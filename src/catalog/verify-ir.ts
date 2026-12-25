@@ -90,6 +90,12 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "array span `n * 8` with unbounded `n <= profile.max_tracked` overflows tracked span domain",
   },
   {
+    id: "geom/bvh_build_sah",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "SAH BVH builder uses stack-slot fuel counter and converging two-pointer partition loop",
+  },
+  {
     id: "geom/bvh_traverse",
     irCode: "unreachable-instruction",
     catalogOnlyFeature: "dead-runtime-guard-and-struct-ptr",
