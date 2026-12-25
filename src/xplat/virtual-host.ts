@@ -79,6 +79,8 @@ export const VIRTUAL_HOST_LAYOUT = {
 const ARM64_BRK0_BYTES: readonly number[] = [0x00, 0x00, 0x20, 0xd4];
 const DEFAULT_MAX_STEPS = 2_000_000;
 const MAX_ALLOC_CAP = 64 * 1024 * 1024;
+const REPLAY_ALLOC_MIN_VA = 0x40000000;
+const REPLAY_ALLOC_MAX_VA = 0x70000000;
 const MAX_IO_BYTES = 4 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = 1024 * 1024;
 const MAX_POLL_EVENTS = 1024;
@@ -985,7 +987,7 @@ function executeVirtualHostCore(
             }
           }
         }
-        if (slotIdx === 4 && rec.result > 0) {
+        if (slotIdx === 4 && rec.result >= 0) {
           const reqLen = readGuestLen(cpu, 0);
           if (reqLen === null || reqLen <= 0 || reqLen > MAX_ALLOC_CAP) {
             outcome = "replay-mismatch";
@@ -993,19 +995,31 @@ function executeVirtualHostCore(
             return finalizeRun();
           }
           const aligned = Math.ceil(reqLen / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
-          if (!mem.mapPages(rec.result, aligned, PERM_R | PERM_W, true)) {
+          if (
+            !Number.isSafeInteger(rec.result) ||
+            rec.result < REPLAY_ALLOC_MIN_VA ||
+            rec.result % EMU_PAGE_SIZE !== 0 ||
+            !Number.isSafeInteger(rec.result + aligned) ||
+            rec.result + aligned > REPLAY_ALLOC_MAX_VA ||
+            !mem.mapFreshPages(rec.result, aligned, PERM_R | PERM_W, true)
+          ) {
             outcome = "replay-mismatch";
-            detail = `replay host_mem_alloc failed to map 0x${rec.result.toString(16)}`;
+            detail = `replay host_mem_alloc refused invalid or overlapping range 0x${rec.result.toString(16)} (${String(aligned)} B)`;
             return finalizeRun();
           }
           liveAllocs.set(rec.result, aligned);
         } else if (slotIdx === 5 && rec.result === 0) {
           const ptr = cpu.getRegAddr(0, false);
+          const reqLen = readGuestLen(cpu, 1);
           const mapped = liveAllocs.get(ptr);
-          if (mapped !== undefined) {
-            mem.unmapPages(ptr, mapped);
-            liveAllocs.delete(ptr);
+          const aligned = reqLen !== null && reqLen > 0 ? Math.ceil(reqLen / EMU_PAGE_SIZE) * EMU_PAGE_SIZE : 0;
+          if (mapped === undefined || aligned <= 0 || aligned > mapped) {
+            outcome = "replay-mismatch";
+            detail = `replay host_mem_free invalid live allocation 0x${ptr.toString(16)}`;
+            return finalizeRun();
           }
+          mem.unmapPages(ptr, mapped);
+          liveAllocs.delete(ptr);
         }
 
         if (!appendTranscriptEntry(rec)) return finalizeRun();

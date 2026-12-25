@@ -1972,20 +1972,23 @@ export type SyscallOffsetRange = {
  * is refused fail-closed.
  */
 export type SyscallMemoryEffect =
-  | { readonly kind: "no_mem_write" }
+  | { readonly kind: "no_mem" }
+  | { readonly kind: "read_buf_len"; readonly bufArg: number; readonly lenArg: number }
   | { readonly kind: "write_buf_len"; readonly bufArg: number; readonly lenArg: number }
-  | { readonly kind: "write_memory_havoc" }
+  | { readonly kind: "unproven_mem" }
   | { readonly kind: "unknown" };
 
 /**
- * Classifies the guest-memory write effects of a proved canonical Linux syscall name.
+ * Classifies the guest-memory access effects of a proved canonical Linux syscall name.
  *
- * - `"no_mem_write"`: never writes guest userspace memory (e.g. `write`, `exit_group`, `close`).
- * - `"write_buf_len"`: writes only into `[arg[bufArg], arg[bufArg] + arg[lenArg])`; frame facts
- *   survive only when that buffer is proven inside a writable non-stack data region, otherwise
- *   all frame/memory facts are havoc'd.
- * - `"write_memory_havoc"`: writes guest memory via struct/out-param pointers (e.g. `gettimeofday`,
- *   `recvfrom`, `stat`, `readv`); unconditionally havocs all frame/memory facts.
+ * - `"no_mem"`: pure scalar syscall that never reads or writes guest userspace memory
+ *   (e.g. `exit_group`, `close`, `getpid`, `lseek`).
+ * - `"read_buf_len"`: reads only `[arg[bufArg], arg[bufArg] + arg[lenArg])`; standalone
+ *   verification requires proving that span in bounds inside a readable declared region.
+ * - `"write_buf_len"`: writes only `[arg[bufArg], arg[bufArg] + arg[lenArg])`; standalone
+ *   verification requires proving that span in bounds inside a writable declared region.
+ * - `"unproven_mem"`: touches guest memory via structs, paths, iovecs, or out-params whose
+ *   bounds cannot be proved in a declared region by standalone verification; refused fail-closed.
  * - `"unknown"`: address-space, signal, polymorphic, or unmodeled syscalls (`mmap`, `mprotect`,
  *   `ioctl`, `prctl`, `clone`, `execve`, etc.); refused fail-closed.
  */
@@ -1993,11 +1996,6 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
   switch (name) {
     case "exit":
     case "exit_group":
-    case "write":
-    case "pwrite64":
-    case "writev":
-    case "sendto":
-    case "sendmsg":
     case "close":
     case "lseek":
     case "fsync":
@@ -2006,6 +2004,46 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
     case "dup2":
     case "dup3":
     case "shutdown":
+    case "fchmod":
+    case "ftruncate":
+    case "getpid":
+    case "getppid":
+    case "getuid":
+    case "geteuid":
+    case "getgid":
+    case "getegid":
+    case "gettid":
+    case "umask":
+    case "sched_yield":
+    case "socket":
+    case "listen":
+    case "epoll_create":
+    case "epoll_create1":
+    case "eventfd":
+    case "eventfd2":
+    case "timerfd_create":
+    case "kill":
+    case "tkill":
+    case "tgkill":
+      return { kind: "no_mem" };
+
+    case "write":
+    case "pwrite64":
+      return { kind: "read_buf_len", bufArg: 1, lenArg: 2 };
+
+    case "read":
+    case "pread64":
+    case "getdents":
+    case "getdents64":
+      return { kind: "write_buf_len", bufArg: 1, lenArg: 2 };
+
+    case "getrandom":
+    case "getcwd":
+      return { kind: "write_buf_len", bufArg: 0, lenArg: 1 };
+
+    case "writev":
+    case "sendto":
+    case "sendmsg":
     case "open":
     case "openat":
     case "creat":
@@ -2025,58 +2063,23 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
     case "symlink":
     case "symlinkat":
     case "chmod":
-    case "fchmod":
     case "fchmodat":
     case "truncate":
-    case "ftruncate":
     case "utimensat":
-    case "getpid":
-    case "getppid":
-    case "getuid":
-    case "geteuid":
-    case "getgid":
-    case "getegid":
-    case "gettid":
-    case "umask":
-    case "sched_yield":
-    case "socket":
     case "bind":
-    case "listen":
     case "connect":
     case "setsockopt":
-    case "epoll_create":
-    case "epoll_create1":
     case "epoll_ctl":
-    case "eventfd":
-    case "eventfd2":
-    case "timerfd_create":
     case "signalfd":
     case "signalfd4":
-    case "kill":
-    case "tkill":
-    case "tgkill":
-      return { kind: "no_mem_write" };
-
-    case "read":
-    case "pread64":
-    case "getdents":
-    case "getdents64":
     case "readlink":
-      return { kind: "write_buf_len", bufArg: 1, lenArg: 2 };
-
-    case "getrandom":
-    case "getcwd":
-      return { kind: "write_buf_len", bufArg: 0, lenArg: 1 };
-
     case "readlinkat":
-      return { kind: "write_buf_len", bufArg: 2, lenArg: 3 };
-
     case "gettimeofday":
     case "clock_gettime":
     case "clock_getres":
     case "nanosleep":
     case "clock_nanosleep":
-    case "sendmmsg": // writes `msg_len` back into each `struct mmsghdr` element
+    case "sendmmsg":
     case "recvfrom":
     case "recvmsg":
     case "recvmmsg":
@@ -2115,7 +2118,7 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
     case "splice":
     case "copy_file_range":
     case "futex":
-      return { kind: "write_memory_havoc" };
+      return { kind: "unproven_mem" };
 
     default:
       return { kind: "unknown" };
