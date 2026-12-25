@@ -201,6 +201,85 @@ test("kernel profiles accept large unshared/shared env.memory imports and preser
   assert.equal(valLegacy.code, "import-not-allowed");
 });
 
+test("4 GiB kernel profiles accept exact 2^32 exclusive-end accesses and refuse 2^32 + 1 overruns", () => {
+  const s32Leb = (v: number): number[] => {
+    const out: number[] = [];
+    let n = v | 0;
+    while (true) {
+      const b = n & 0x7f;
+      n >>= 7;
+      if ((n === 0 && (b & 0x40) === 0) || (n === -1 && (b & 0x40) !== 0)) {
+        out.push(b);
+        break;
+      }
+      out.push(b | 0x80);
+    }
+    return out;
+  };
+  // v128.load at p <= 0xfffffff0 (exclusive end 2^32) on 65536-page (4 GiB) memory -> valid!
+  const end4gBody = [
+    0x00,
+    0x20, 0x00,
+    0x41, ...s32Leb(0xfffffff0 | 0), // -16 in signed i32 = 0xfffffff0u
+    0x4b, // i32.gt_u
+    0x04, 0x40,
+    0x41, 0x00,
+    0x0f,
+    0x0b,
+    0x20, 0x00,
+    0xfd, 0x00, 0x00, 0x00, // v128.load align=0 offset=0
+    0xfd, 0x1b, 0x00, // i32x4.extract_lane 0
+    0x0f,
+  ];
+  const valid4gUn = buildKernelModule({ shared: false, minPages: 65536, maxPages: 65536, body: end4gBody });
+  const valid4gSh = buildKernelModule({ shared: true, minPages: 65536, maxPages: 65536, body: end4gBody });
+  assert.equal(verifyWasmModuleLeaf(Array.from(valid4gUn), { profile: WASM32_KERNEL_PROFILE }).ok, true);
+  assert.equal(verifyWasmModuleLeaf(Array.from(valid4gSh), { profile: WASM32_KERNEL_THREADS_PROFILE }).ok, true);
+
+  // One byte past (p <= 0xfffffff1 -> exclusive end 2^32 + 1) -> refused fail-closed!
+  const overrun4gBody = [
+    0x00,
+    0x20, 0x00,
+    0x41, ...s32Leb(0xfffffff1 | 0), // -15 in signed i32 = 0xfffffff1u
+    0x4b,
+    0x04, 0x40,
+    0x41, 0x00,
+    0x0f,
+    0x0b,
+    0x20, 0x00,
+    0xfd, 0x00, 0x00, 0x00,
+    0xfd, 0x1b, 0x00,
+    0x0f,
+  ];
+  const bad4g = buildKernelModule({ shared: false, minPages: 65536, maxPages: 65536, body: overrun4gBody });
+  assert.equal(verifyWasmModuleLeaf(Array.from(bad4g), { profile: WASM32_KERNEL_PROFILE }).ok, false);
+
+  // Bulk memory.fill [0xfffffff0, 2^32) accepted; [0xfffffff1, 2^32 + 1) refused.
+  const fillOkBody = [
+    0x00,
+    0x41, ...s32Leb(0xfffffff0 | 0),
+    0x41, 0x00,
+    0x41, 0x10,
+    0xfc, 0x0b, 0x00, // memory.fill 0
+    0x41, 0x00,
+    0x0f,
+  ];
+  const fillOk = buildKernelModule({ shared: false, minPages: 65536, maxPages: 65536, body: fillOkBody });
+  assert.equal(verifyWasmModuleLeaf(Array.from(fillOk), { profile: WASM32_KERNEL_PROFILE }).ok, true);
+
+  const fillBadBody = [
+    0x00,
+    0x41, ...s32Leb(0xfffffff1 | 0),
+    0x41, 0x00,
+    0x41, 0x10,
+    0xfc, 0x0b, 0x00,
+    0x41, 0x00,
+    0x0f,
+  ];
+  const fillBad = buildKernelModule({ shared: false, minPages: 65536, maxPages: 65536, body: fillBadBody });
+  assert.equal(verifyWasmModuleLeaf(Array.from(fillBad), { profile: WASM32_KERNEL_PROFILE }).ok, false);
+});
+
 test("kernel profiles fail closed on wrong sharedness, extra imports, start, active data, mutable globals, and trapping ops", () => {
   const baseBody = [0x00, 0x20, 0x00, 0x0f];
 

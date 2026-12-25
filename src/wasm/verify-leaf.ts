@@ -1375,7 +1375,10 @@ function checkMemoryAccess(
     };
   }
   // Overflow-free subtraction check against `memBytes`.
-  if (!isMemory64 && memOffset + width > U32_MAX) {
+  // In 32-bit linear memory (up to 65,536 pages = 2^32 bytes), the exclusive end `ea + width`
+  // may equal `2^32` (`U32_MAX + 1`) while the final accessed byte remains `<= U32_MAX`.
+  const maxEnd32 = U32_MAX + 1;
+  if (!isMemory64 && memOffset + width > maxEnd32) {
     return {
       code: "memory-wrap-unsafe",
       message: `memory offset ${String(memOffset)} + width ${String(width)} exceeds linear memory (${String(memBytes)} bytes) or wraps 32 bits`,
@@ -1394,7 +1397,7 @@ function checkMemoryAccess(
     };
   }
   const addrRoom = memBytes - width - memOffset;
-  const maxAddrBound = isMemory64 ? SAFE_U64_MAX : U32_MAX;
+  const maxAddrBound = isMemory64 ? SAFE_U64_MAX : maxEnd32;
 
   if (addr.kind === "ptr") {
     const withinByRel = addr.maxMinusLen !== null && addr.maxMinusLen + memOffset + width <= 0;
@@ -1419,7 +1422,7 @@ function checkMemoryAccess(
   }
 
   if (addr.kind === "int" || addr.kind === "len") {
-    if (!isMemory64 && addr.hi + memOffset + width > U32_MAX) {
+    if (!isMemory64 && addr.hi + memOffset + width > maxEnd32) {
       return {
         code: "memory-wrap-unsafe",
         message: `address upper bound ${String(addr.hi)} + offset ${String(memOffset)} + width ${String(width)} can wrap 32 bits`,
@@ -1488,7 +1491,8 @@ function checkBulkMemoryRange(
       invariant: "memory-bounds",
     };
   }
-  const maxAddrBound = isMemory64 ? SAFE_U64_MAX : U32_MAX;
+  const maxEnd32 = U32_MAX + 1;
+  const maxAddrBound = isMemory64 ? SAFE_U64_MAX : maxEnd32;
   if (base.kind === "ptr") {
     if (base.lo === 0 && base.hi === 0 && count.maxMinusLen !== null && count.maxMinusLen <= 0 && maxInputBytes <= memBytes) {
       if (subRegions.length > 0) {
@@ -1525,7 +1529,7 @@ function checkBulkMemoryRange(
         invariant: "memory-bounds",
       };
     }
-    if (!isMemory64 && base.hi + count.hi > U32_MAX) {
+    if (!isMemory64 && base.hi + count.hi > maxEnd32) {
       return {
         code: "memory-wrap-unsafe",
         message: `${insn.mnemonic} range upper bound (${String(base.hi)} + ${String(count.hi)}) can wrap 32 bits`,
