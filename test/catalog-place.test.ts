@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { guestBinaryExists } from "../src/host/guest-exec.ts";
-import { computeBundleDigest, sha256Buffer } from "../src/catalog/validate.ts";
+import { computeBundleDigest, computeTestsDigest, sha256Buffer } from "../src/catalog/validate.ts";
 import { ROOT, readHexFile, runCli as runZero } from "./harness.ts";
 
 /** A starter leaf the verifier accepts: clear rax and return. */
@@ -334,8 +334,13 @@ function bundleWithWrongCase(source: string): string {
   const dir = join(fresh(), "bundle");
   cpSync(join(ROOT, source), dir, { recursive: true });
   const casesPath = join(dir, "tests", "public.json");
-  const cases = JSON.parse(readFileSync(casesPath, "utf8")) as { cases: { expected_rax: number }[] };
-  (cases.cases[0] as { expected_rax: number }).expected_rax = 4242;
+  const cases = JSON.parse(readFileSync(casesPath, "utf8")) as {
+    cases: { returns?: Record<string, number> }[];
+  };
+  const first = cases.cases[0] as { returns?: Record<string, number> };
+  const returns = first.returns as Record<string, number>;
+  const name = Object.keys(returns)[0] as string;
+  returns[name] = 4242;
   const text = JSON.stringify(cases, null, 2) + "\n";
   writeFileSync(casesPath, text);
 
@@ -350,6 +355,7 @@ function bundleWithWrongCase(source: string): string {
     entries.push({ path, sha256: manifest.files[path] as string });
   }
   manifest.bundle_digest = computeBundleDigest(entries);
+  (manifest as { tests_digest?: string | null }).tests_digest = computeTestsDigest(entries);
   writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + "\n");
   return dir;
 }
@@ -379,12 +385,15 @@ test("catalog verify runs the public cases in the guest and refuses a failing ve
   assert.match(String(failure.message), /zero_max_len/);
 });
 
-test("catalog verify reports the cases it cannot run instead of counting them as passes", () => {
+test("catalog verify runs writable-buffer cases through the case-mode guest", () => {
   const good = runZero(["catalog", "verify", "--dir", "catalog/core/memcpy@0.0.0"]);
   assert.equal(good.status, 0, good.stdout);
-  const cases = json(good).cases as { executed: number; skipped: number; failed: number; cases: { detail: string }[] };
-  assert.equal(cases.executed, 0, "a writable-buffer routine is not runnable under the leaf ABI");
-  assert.equal(cases.skipped, 10);
+  const cases = json(good).cases as { executed: number; skipped: number; failed: number; host: string; cases: { detail: string }[] };
+  if (cases.host !== "") {
+    assert.equal(cases.executed, 0, "the host gave the helper no guest");
+    return;
+  }
+  assert.equal(cases.executed, 10, "every memcpy case runs through the case-mode guest");
+  assert.equal(cases.skipped, 0);
   assert.equal(cases.failed, 0);
-  assert.match(cases.cases[0]?.detail ?? "", /no case adapter/);
 });

@@ -1,0 +1,31 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 08                                                 ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                               ; (i32, i32, i32) -> (i32)
+0012: 03 02                                                 ; function section
+0014: 01 00                                                 ; 1 func, type 0
+0016: 05 04                                                 ; memory section
+0018: 01 01 01 01                                           ; 1 memory, min 1, max 1
+001c: 07 15                                                 ; export section
+001e: 02 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" -> mem 0
+0028: 08 63 74 5f 6d 65 6d 65 71 00 00                      ; export "ct_memeq" -> func 0
+0033: 0a 5d                                                 ; code section
+0035: 01 5b                                                 ; 1 body
+0037: 01 02 7f                                              ; locals: i (3), diff (4) (i32)
+003a: 20 02 41 80 20 4b                                     ; len >u 4096
+0040: 04 40 41 00 0f 0b                                     ; if > 4096 return 0
+0046: 20 00 41 80 e0 03 4b                                  ; a >u 61440 (65536 - 4096)
+004d: 04 40 41 00 0f 0b                                     ; if oob return 0
+0053: 20 01 41 80 e0 03 4b                                  ; b >u 61440
+005a: 04 40 41 00 0f 0b                                     ; if oob return 0
+0060: 20 02 45                                              ; len == 0
+0063: 04 40 41 01 0f 0b                                     ; if empty return 1
+0069: 03 40                                                 ; loop
+006b: 20 04                                                 ; diff
+006d: 20 00 20 03 6a 2d 00 00                               ; load8_u [a + i]
+0075: 20 01 20 03 6a 2d 00 00                               ; load8_u [b + i]
+007d: 73 72 21 04                                           ; diff |= (ba ^ bb)
+0081: 20 03 41 01 6a 22 03                                  ; i = i + 1
+0088: 20 02 49 0d 00                                        ; if i <u len br_if loop
+008d: 0b                                                    ; end loop
+008e: 20 04 45 0b                                           ; return diff == 0, end

@@ -1,0 +1,28 @@
+0000: 48 85 f6       ; test rsi, rsi
+0003: 74 40          ; jz invalid
+0005: 0f b6 0f       ; movzx ecx, byte [rdi]
+0008: 83 f9 5f       ; cmp ecx, 0x5f
+000b: 74 0b          ; je first_ok
+000d: 83 c9 20       ; or ecx, 0x20
+0010: 83 e9 61       ; sub ecx, 0x61
+0013: 83 f9 19       ; cmp ecx, 25
+0016: 77 2d          ; ja invalid
+0018: ba 01 00 00 00 ; first_ok: mov edx, 1
+001d: 48 39 f2       ; loop: cmp rdx, rsi
+0020: 73 26          ; jae valid
+0022: 0f b6 0c 17    ; movzx ecx, byte [rdi + rdx]
+0026: 83 f9 5f       ; cmp ecx, 0x5f
+0029: 74 15          ; je next
+002b: 44 8d 41 d0    ; lea r8d, [rcx - 0x30]
+002f: 41 83 f8 09    ; cmp r8d, 9
+0033: 76 0b          ; jbe next
+0035: 83 c9 20       ; or ecx, 0x20
+0038: 83 e9 61       ; sub ecx, 0x61
+003b: 83 f9 19       ; cmp ecx, 25
+003e: 77 05          ; ja invalid
+0040: 48 ff c2       ; next: inc rdx
+0043: eb d8          ; jmp loop
+0045: 31 c0          ; invalid: xor eax, eax
+0047: c3             ; ret
+0048: b8 01 00 00 00 ; valid: mov eax, 1
+004d: c3             ; ret

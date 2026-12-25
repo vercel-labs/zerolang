@@ -61,10 +61,11 @@ import {
   type ByteSourceMap,
   type SourceLine,
 } from "../verify/source-map.ts";
+import { resolveOutputModeFromFlags } from "../cli/output-mode.ts";
 import { lintArm64Source } from "../arm64/hex-tools.ts";
 import { checkOffsets, type OffsetProblem } from "./offsets.ts";
 import { lintWasmSource } from "../wasm/hex-tools.ts";
-import { isWasm64Target, isWasmTarget } from "../wasm/targets.ts";
+import { isWasm64Target, isWasmTarget, isWasmThreadsTarget } from "../wasm/targets.ts";
 
 /** One finding. Problems exit 1; advisories are printed and exit 0. */
 export type LintFinding = {
@@ -501,6 +502,15 @@ function flagValue(flags: readonly Flag[], name: string): string | null {
   return null;
 }
 
+function hasFlag(flags: readonly Flag[], name: string): boolean {
+  for (const flag of flags) {
+    if (flag.name === name) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function emit(text: string): void {
   process.stdout.write(text + "\n");
 }
@@ -530,6 +540,11 @@ function offsetNumber(text: string): number | null {
  */
 export function runLint(argv: readonly string[]): number {
   const flags = parseFlags(argv);
+  const mode = resolveOutputModeFromFlags(hasFlag(flags, "compact"), hasFlag(flags, "no-compact"));
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
   const file = flagValue(flags, "file");
   if (file === null) {
     return usageError("lint needs --file <path>");
@@ -549,6 +564,8 @@ export function runLint(argv: readonly string[]): number {
     target !== "linux-aarch64" &&
     target !== "wasm32" &&
     target !== "wasm64" &&
+    target !== "wasm32-threads" &&
+    target !== "wasm64-threads" &&
     !isWasmTarget(target)
   ) {
     return usageError(`unknown target "${target}"`);
@@ -563,31 +580,58 @@ export function runLint(argv: readonly string[]): number {
 
   const parsed = parseHexWithMap(text, file);
   if (parsed.ok === false) {
-    emit(JSON.stringify({
+    const errObj = {
       ok: false,
       code: parsed.error.code,
       message: parsed.error.message,
       line: parsed.error.line,
       file,
-    }, null, 2));
+    };
+    emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
     return EXIT_REFUSED;
   }
 
-  const isWasm64 = target === "wasm64" || (target !== null && isWasm64Target(target));
-  const isWasm = target === "wasm32" || isWasm64 || (target !== null && isWasmTarget(target));
+  const isThreads =
+    target === "wasm32-threads" || target === "wasm64-threads" || (target !== null && isWasmThreadsTarget(target));
+  const isWasm64 = target === "wasm64" || target === "wasm64-threads" || (target !== null && isWasm64Target(target));
+  const isWasm = target === "wasm32" || target === "wasm32-threads" || isWasm64 || (target !== null && isWasmTarget(target));
   const outcome = isWasm
-    ? lintWasmSource(parsed.map, base, true, isWasm64)
+    ? lintWasmSource(parsed.map, base, true, isWasm64, isThreads)
     : target === "linux-aarch64"
       ? lintArm64Source(parsed.map, base)
       : lintSource(parsed.map, base);
   if (outcome.ok === false) {
-    emit(JSON.stringify({
+    const errObj = {
       ok: false,
       code: outcome.code,
       message: outcome.message,
       line: outcome.line,
       file,
-    }, null, 2));
+    };
+    emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
+    return EXIT_REFUSED;
+  }
+
+  if (compact) {
+    const first = outcome.report.problems[0] ?? null;
+    if (first === null) {
+      emit(JSON.stringify({
+        ok: true,
+        code: "lint-clean",
+        file: outcome.report.file,
+        problems: [],
+        advisories: outcome.report.advisories.length,
+      }));
+      return EXIT_OK;
+    }
+    emit(JSON.stringify({
+      ok: false,
+      code: first.code,
+      message: first.message,
+      file: outcome.report.file,
+      problem_count: outcome.report.problems.length,
+      problems: outcome.report.problems.slice(0, 10),
+    }));
     return EXIT_REFUSED;
   }
 

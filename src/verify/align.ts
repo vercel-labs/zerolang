@@ -172,7 +172,7 @@ export function effectiveMemAlign(
   return gcdAlign(withIndex, disp);
 }
 
-export type EntryStackResidue = "mod16_8" | "mod8_any";
+export type EntryStackResidue = "mod16_8" | "mod16_0" | "mod8_any";
 
 /**
  * Proven byte alignment of a stack access at `[rsp + disp]` given entry residue and
@@ -181,6 +181,8 @@ export type EntryStackResidue = "mod16_8" | "mod8_any";
  * - Under `"mod16_8"` (System V x86-64 call entry where `entry_rsp % 16 === 8`):
  *   runtime address is congruent to `(8 - rspOffset + disp) mod 16`, so it is 16-byte
  *   aligned iff `(8 - rspOffset + disp)` is divisible by 16 (and 8-byte aligned iff divisible by 8).
+ * - Under `"mod16_0"` (AAPCS64 / Go arm64 entry where `entry_sp % 16 === 0`):
+ *   runtime address is congruent to `(disp - rspOffset) mod 16`.
  * - Under `"mod8_any"` (`stack_align: 8` contracts): at most 8-byte aligned, never 16-byte aligned.
  * - Never proves 32-byte or 64-byte stack alignment (aligned YMM/ZMM spills remain refused).
  */
@@ -201,9 +203,26 @@ export function stackAccessAlign(
     if (mod16 % 2 === 0) return 2;
     return 1;
   }
+  if (entryResidue === "mod16_0") {
+    const mod16 = ((rel % 16) + 16) % 16;
+    if (mod16 === 0) return 16;
+    if (mod16 % 8 === 0) return 8;
+    if (mod16 % 4 === 0) return 4;
+    if (mod16 % 2 === 0) return 2;
+    return 1;
+  }
   const mod8 = ((rel % 8) + 8) % 8;
   if (mod8 === 0) return 8;
   if (mod8 % 4 === 0) return 4;
   if (mod8 % 2 === 0) return 2;
   return 1;
+}
+
+/**
+ * Default entry stack residue for a 16-byte-aligned ABI: `"mod16_0"` on link-register
+ * targets (`callReturnPushBytes === 0`, AAPCS64) and `"mod16_8"` on stack-return targets
+ * (`callReturnPushBytes === 8`, System V x86-64).
+ */
+export function defaultEntryStackResidue(callReturnPushBytes: number): EntryStackResidue {
+  return callReturnPushBytes === 0 ? "mod16_0" : "mod16_8";
 }

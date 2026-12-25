@@ -1,0 +1,32 @@
+0000: 31 d2             ; xor edx, edx
+0002: 45 31 c0          ; xor r8d, r8d
+0005: 48 39 f2          ; loop: cmp rdx, rsi
+0008: 73 4a             ; jae done
+000a: 41 83 f8 03       ; cmp r8d, 3
+000e: 74 3f             ; je next
+0010: 0f b6 0c 17       ; movzx ecx, byte [rdi + rdx]
+0014: 45 85 c0          ; test r8d, r8d
+0017: 75 0d             ; jnz need_hex
+0019: 83 f9 25          ; cmp ecx, 0x25
+001c: 75 31             ; jne next
+001e: 41 b8 01 00 00 00 ; mov r8d, 1
+0024: eb 29             ; jmp next
+0026: 44 8d 49 d0       ; need_hex: lea r9d, [rcx - 0x30]
+002a: 41 83 f9 09       ; cmp r9d, 9
+002e: 76 13             ; jbe hex_ok
+0030: 83 c9 20          ; or ecx, 0x20
+0033: 83 e9 61          ; sub ecx, 0x61
+0036: 83 f9 05          ; cmp ecx, 5
+0039: 76 08             ; jbe hex_ok
+003b: 41 b8 03 00 00 00 ; mov r8d, 3
+0041: eb 0c             ; jmp next
+0043: 41 ff c0          ; hex_ok: inc r8d
+0046: 41 83 f8 03       ; cmp r8d, 3
+004a: 75 03             ; jne next
+004c: 45 31 c0          ; xor r8d, r8d
+004f: 48 ff c2          ; next: inc rdx
+0052: eb b1             ; jmp loop
+0054: 31 c0             ; done: xor eax, eax
+0056: 45 85 c0          ; test r8d, r8d
+0059: 0f 94 c0          ; sete al
+005c: c3                ; ret

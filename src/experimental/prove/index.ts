@@ -1,7 +1,54 @@
 /**
  * Barrel exports for the experimental `prove` feature (Steps L1 & L2).
  */
+export {
+  buildProofCoverageOverlay,
+  emitLcovProved,
+  hasProofCoverageFlags,
+  renderProofHexView,
+  runExperimentalProofCoverage,
+  type ProofClaimStatus,
+  type ProofOverlayOptions,
+  type ProofOverlaySummary,
+  type ProofReceiptAudit,
+  type RoutineProofOverlay,
+} from "./coverage-bridge.ts";
 export { discoverAnatomyProofTarget, type AnatomyArch, type AnatomyDiscoveryInput, type AnatomyDiscoveryResult } from "./anatomy.ts";
+export {
+  SOLVER_CONFIG_ENV,
+  attestSolverBinary,
+  buildEntryWitnessPathCoverage,
+  buildProofSubject,
+  computeProofReceiptSeal,
+  hashBinaryFileSha256,
+  loadTrustedSolverConfig,
+  resolveAttestedSolverExecutable,
+  routineOnlyPathCoverage,
+  trySealProofReceipt,
+  verifyProofReceiptSeal,
+  type ProofPathArm,
+  type ProofPathCoverage,
+  type ProofPathCoverageMode,
+  type ProofSealPayload,
+  type ProofSubject,
+  type ProofThreadsSealFields,
+  type ResolvedSolverExec,
+  type SolverBinaryAttestation,
+  type TrustedSolverConfig,
+  type TrustedSolverPin,
+} from "./attestation.ts";
+export {
+  evaluateEntryWitnessPlanAsync,
+  evaluateEntryWitnessPlanSync,
+  isEligibleForEntryWitness,
+  resolveRoutineOnlyFallback,
+  type EntryWitnessArmQuery,
+  type EntryWitnessEligibilityInput,
+  type EntryWitnessPathRecord,
+  type EntryWitnessPlan,
+  type EvaluateEntryWitnessOptions,
+  type PathCoverageSolveStatus,
+} from "./path-coverage.ts";
 export {
   clearProofCache,
   computeProofCacheKey,
@@ -39,6 +86,27 @@ export {
   type ProofCounterexampleValue,
 } from "./counterexample.ts";
 export { PROVE_FEATURE } from "./cli.ts";
+export {
+  buildProveDag,
+  buildTargetProveArgs,
+  defaultProveAllJobs,
+  discoverProveAllTargetsInDir,
+  executeProveAllDag,
+  loadProveAllManifest,
+  MAX_PROVE_ALL_DEPS_PER_TARGET,
+  MAX_PROVE_ALL_MANIFEST_BYTES,
+  MAX_PROVE_ALL_SCAN_DEPTH,
+  MAX_PROVE_ALL_SCAN_DIRS,
+  MAX_PROVE_ALL_TARGETS,
+  PROVE_ALL_MANIFEST_SCHEMA,
+  PROVE_ALL_REPORT_SCHEMA,
+  type ProveAllDagResult,
+  type ProveAllReport,
+  type ProveAllRunner,
+  type ProveAllSharedOptions,
+  type ProveAllTargetOutcome,
+  type ProveAllTargetSpec,
+} from "./prove-all.ts";
 export {
   isPersistentZ3Safe,
   PersistentZ3Pool,
@@ -111,7 +179,15 @@ export {
   tryCheckedLowerQfBvToQfAuflia,
   tryLowerQfBvToQfAuflia,
 } from "./lia-translate.ts";
-export { emitWasm32ProofVcs } from "./smt-wasm32.ts";
+export {
+  emitWasm32ProofVcs,
+  emitWasm32ThreadsProofVcs,
+  emitWasm64ProofVcs,
+  emitWasm64ThreadsProofVcs,
+  type WasmThreadsBlockingContext,
+  type WasmThreadsConcurrencyModel,
+  type WasmThreadsProveOptions,
+} from "./smt-wasm32.ts";
 export { computeCutpointSccs, emitX64ProofVcs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 export {
   clampSolverRlimit,
@@ -128,9 +204,11 @@ export {
   raceSolversSideBySide,
   remainingBudgetMs,
   resolveSolver,
+  resolveSolverExecutable,
   resolveSolverPlan,
   runSmt2,
   sha256Smt,
+  solverSpawnEnv,
   solveVcBatchWithEvidence,
   solveVcBatchWithEvidenceAsync,
   solveVcWithEvidence,
@@ -162,6 +240,7 @@ export {
 export {
   ARM64_LATENCY_TABLE,
   WASM32_LATENCY_TABLE,
+  WASM_THREADS_ATOMIC_LATENCY_ROWS,
   X64_LATENCY_TABLE,
   arm64ConditionFlagsMask,
   assumedCpuFeatureForArm64Model,
@@ -181,6 +260,12 @@ export {
   transferTablesWasm32Sha256,
   verifySideChannelArm64,
   verifySideChannelWasm32,
+  verifySideChannelWasm32Threads,
+  verifySideChannelWasm64,
+  verifySideChannelWasm64Threads,
+  type Wasm64CtModelId,
+  type WasmCtModelId,
+  type WasmThreadsCtModelId,
   verifySideChannelX64,
   type Arm64CtModelId,
   type Arm64LatencyRow,

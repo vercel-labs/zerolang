@@ -11,17 +11,22 @@
  * a byte offset of the image through the region table the helper reports, and the offset is
  * turned into a line of the hex source by the byte map. Nothing here decodes an
  * instruction. A run that ends any other way (a clean exit, a refused syscall, a limit) is
- * counted in `outcomes` and is not a crash.
+ * counted in `outcomes` and is not a crash. Fuzzing still fails closed when no case or at
+ * most half of cases complete target execution cleanly (`exited` or `returned`), so a binary
+ * killed by seccomp or sandbox setup never reports `ok: true`.
  *
  * Crashes are deduplicated by the fault they reach: the signal, the class, and the image
  * offset. The first input that reaches a fault is shrunk towards the shortest input that
  * still reaches it, within a fixed case budget.
  */
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { runElf, type GuestLimits, type RunReply } from "../host/guest-exec.ts";
+import type { Arm64CoverageSink } from "../arm64/emu/index.ts";
+import { removeDirRecursiveWithRetry } from "../fs-cleanup.ts";
+import { runElf, type ElfMode, type GuestLimits, type RunReply } from "../host/guest-exec.ts";
+import type { GuestCoverage } from "../host/protocol.ts";
 import { imageOffsetOf, triageRun, type GuestRegion } from "../host/fault-class.ts";
 import type { GuestFixture, GuestRun } from "../host/protocol.ts";
 import { sourceForOffset, type SourceContext } from "../host/source-json.ts";
@@ -31,6 +36,14 @@ import { caseInput, createRng, shrinkInput, type Rng } from "./inputs.ts";
 export type FuzzOptions = {
   /** The whole program, as read from disk. */
   elf: Uint8Array;
+  /** Opt-in ELF admission mode (`"strict"` default, or `"static-pie"`). */
+  elfMode?: ElfMode;
+  /** Opt-in virtual address space ceiling decoupled from `--rss-bytes` via cgroup v2. */
+  maxVirtualBytes?: number;
+  /** Opt-in weaker advisory RSS polling fallback when delegated cgroup v2 is unavailable. */
+  allowAdvisoryRss?: boolean;
+  /** Optional delegated cgroup v2 parent directory override under `/sys/fs/cgroup`. */
+  cgroupRoot?: string;
   /** The path the image was read from, for the report. */
   elfPath: string;
   /** The hex source whose lines name the image's bytes, or null. */
@@ -63,6 +76,12 @@ export type FuzzOptions = {
    * bytes into a fresh read-only fixture file and substitutes `@FILE@` (or appends the path).
    */
   fuzzFile?: string | null;
+  /** Optional per-case coverage sink factory, invoked only on main iterations (never probes or shrinks). */
+  coverageFactory?: (() => Arm64CoverageSink | null) | null;
+  /** When true, pass `--coverage` to native `guest-exec --elf` on main iterations (never probes or shrinks). */
+  collectNativeCoverage?: boolean;
+  /** Optional callback after each main iteration finishes with its outcome string and optional native coverage. */
+  onCaseComplete?: ((outcome: string, nativeCoverage?: GuestCoverage) => void) | null;
 };
 
 /** One distinct fault the program reached, with the shortest input that reaches it. */
@@ -95,10 +114,19 @@ export type FuzzFault = {
 /** One outcome and how many cases ended in it. */
 export type FuzzOutcomeCount = { outcome: string; cases: number };
 
-/** The whole report. `ok` is true only when no case faulted. */
+/** Final verdict derived from the case-loop outcomes and deduplicated faults. */
+export type FuzzVerdict = {
+  ok: boolean;
+  code: string;
+  message: string | null;
+};
+
+/** The whole report. `ok` is true only when no case faulted and more than half of cases completed cleanly. */
 export type FuzzReport = {
   ok: boolean;
   code: string;
+  /** Diagnostic explaining why the run failed closed without crashing, when applicable. */
+  message?: string;
   mode: string;
   file: string;
   source: string | null;
@@ -236,6 +264,10 @@ function resolveCaseArgv(
 function guestFixturePath(options: FuzzOptions, dir: string, name: string): string {
   const probe: RunReply = runElf({
     elf: options.elf,
+    elfMode: options.elfMode,
+    maxVirtualBytes: options.maxVirtualBytes,
+    allowAdvisoryRss: options.allowAdvisoryRss,
+    cgroupRoot: options.cgroupRoot,
     argv: options.argv,
     stdin: new Uint8Array(0),
     fixtureDir: dir,
@@ -256,6 +288,8 @@ function runCase(
   input: readonly number[],
   tempFixtureDir: string | null,
   guestFilePath: string | null,
+  coverage: Arm64CoverageSink | null,
+  collectNativeCoverage: boolean = false,
 ): { reply: RunReply; argv: string[] } {
   let fixtureDir: string | null = options.fixtureDir;
   let stdinBytes: Uint8Array = Uint8Array.from(input);
@@ -267,6 +301,10 @@ function runCase(
   const argv = resolveCaseArgv(options, input, guestFilePath);
   const reply = runElf({
     elf: options.elf,
+    elfMode: options.elfMode,
+    maxVirtualBytes: options.maxVirtualBytes,
+    allowAdvisoryRss: options.allowAdvisoryRss,
+    cgroupRoot: options.cgroupRoot,
     argv,
     stdin: stdinBytes,
     fixtureDir,
@@ -276,8 +314,118 @@ function runCase(
     maxInput: options.maxInput,
     stackBytes: options.stackBytes,
     requireNamespaces: options.requireNamespaces,
+    coverage,
+    collectCoverage: collectNativeCoverage,
   });
   return { reply, argv };
+}
+
+/** Format sorted outcome counts as `name=count, ...` for diagnostics. */
+function formatOutcomeSummary(outcomes: readonly FuzzOutcomeCount[]): string {
+  let out = "";
+  for (let i = 0; i < outcomes.length; i++) {
+    const entry = outcomes[i] as FuzzOutcomeCount;
+    if (i > 0) out += ", ";
+    out += entry.outcome + "=" + String(entry.cases);
+  }
+  return out;
+}
+
+/**
+ * Decide the final fuzz verdict from the case-loop outcomes and deduplicated faults.
+ *
+ * Fuzz fails closed when any case faulted (`crash`), when zero cases completed target
+ * execution cleanly (`fuzz-no-execution`), or when at most half of cases completed target
+ * execution cleanly (`fuzz-insufficient-runs`).
+ */
+export function evaluateFuzzVerdict(
+  outcomes: readonly FuzzOutcomeCount[],
+  faultCount: number,
+): FuzzVerdict {
+  if (faultCount > 0) {
+    return { ok: false, code: "crash", message: null };
+  }
+  let total = 0;
+  let completed = 0;
+  let seccomp = 0;
+  let setup = 0;
+  for (let i = 0; i < outcomes.length; i++) {
+    const entry = outcomes[i] as FuzzOutcomeCount;
+    total += entry.cases;
+    if (entry.outcome === "exited" || entry.outcome === "returned") {
+      completed += entry.cases;
+    } else if (entry.outcome === "seccomp") {
+      seccomp += entry.cases;
+    } else if (entry.outcome === "setup") {
+      setup += entry.cases;
+    }
+  }
+  if (total === 0) {
+    return {
+      ok: false,
+      code: "fuzz-no-execution",
+      message: "no fuzz cases executed",
+    };
+  }
+  const summary = formatOutcomeSummary(outcomes);
+  if (completed === 0) {
+    const sandboxKills = seccomp + setup;
+    let message: string;
+    if (seccomp === total) {
+      message =
+        "all " +
+        String(total) +
+        " of " +
+        String(total) +
+        " cases were killed by seccomp before completing (" +
+        summary +
+        "). Pass --allow-syscalls to permit the binary's required syscalls";
+    } else if (sandboxKills === total) {
+      message =
+        "all " +
+        String(total) +
+        " of " +
+        String(total) +
+        " cases ended in seccomp or sandbox setup failure (" +
+        summary +
+        ")";
+    } else if (seccomp > 0) {
+      message =
+        "0 of " +
+        String(total) +
+        " cases completed target execution (" +
+        summary +
+        "). Pass --allow-syscalls if the binary requires additional syscalls";
+    } else {
+      message =
+        "0 of " +
+        String(total) +
+        " cases completed target execution (" +
+        summary +
+        ")";
+    }
+    return { ok: false, code: "fuzz-no-execution", message };
+  }
+  if (completed * 2 <= total) {
+    const hint =
+      seccomp > 0
+        ? ". Pass --allow-syscalls if the binary requires additional syscalls"
+        : "";
+    return {
+      ok: false,
+      code: "fuzz-insufficient-runs",
+      message:
+        "only " +
+        String(completed) +
+        " of " +
+        String(total) +
+        " cases completed target execution, requiring more than half (" +
+        summary +
+        ")" +
+        hint,
+    };
+  }
+  return { ok: true, code: "fuzzed", message: null };
 }
 
 export function runFuzz(options: FuzzOptions): FuzzResult {
@@ -304,7 +452,18 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
     /* The case loop. Each iteration advances the generator once, whatever the last case did. */
     for (let iteration = 1; iteration <= options.iterations; iteration++) {
       const input: number[] = caseInput(iteration - 1, options.seeds, rng, options.maxInput);
-      const ran = runCase(options, input, tempFixtureDir, guestFilePath);
+      const covSink =
+        options.coverageFactory !== undefined && options.coverageFactory !== null
+          ? options.coverageFactory()
+          : null;
+      const ran = runCase(
+        options,
+        input,
+        tempFixtureDir,
+        guestFilePath,
+        covSink,
+        options.collectNativeCoverage === true,
+      );
       const reply: RunReply = ran.reply;
       if (reply.error !== "") {
         return {
@@ -317,6 +476,9 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
       cases += 1;
       const found: Case = describe(reply, map);
       const outcome: string = found.run.outcome;
+      if (options.onCaseComplete !== undefined && options.onCaseComplete !== null) {
+        options.onCaseComplete(outcome, reply.run.coverage);
+      }
       const before: number = counts.get(outcome) ?? 0;
       counts.set(outcome, before + 1);
       if (outcome !== "fault") {
@@ -337,7 +499,7 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
       let chosenArgv: string[] = ran.argv;
       if (options.shrink && input.length > 0) {
         const result = shrinkInput(input, (candidate: readonly number[]): boolean => {
-          const attempt = runCase(options, candidate, tempFixtureDir, guestFilePath);
+          const attempt = runCase(options, candidate, tempFixtureDir, guestFilePath, null);
           shrinkCases += 1;
           if (attempt.reply.error !== "") {
             return false;
@@ -378,7 +540,7 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
     }
   } finally {
     if (tempFixtureDir !== null) {
-      rmSync(tempFixtureDir, { recursive: true, force: true });
+      removeDirRecursiveWithRetry(tempFixtureDir);
     }
   }
 
@@ -388,9 +550,10 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
   });
   outcomes.sort((a: FuzzOutcomeCount, b: FuzzOutcomeCount) => (a.outcome < b.outcome ? -1 : a.outcome > b.outcome ? 1 : 0));
 
+  const verdict: FuzzVerdict = evaluateFuzzVerdict(outcomes, faults.length);
   const report: FuzzReport = {
-    ok: faults.length === 0,
-    code: faults.length === 0 ? "fuzzed" : "crash",
+    ok: verdict.ok,
+    code: verdict.code,
     mode: "elf",
     file: options.elfPath,
     source: options.sourcePath,
@@ -405,5 +568,8 @@ export function runFuzz(options: FuzzOptions): FuzzResult {
     faults,
     verified: false,
   };
+  if (verdict.message !== null) {
+    report.message = verdict.message;
+  }
   return { kind: "report", report };
 }

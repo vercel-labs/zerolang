@@ -12,15 +12,21 @@
  * placed. When no candidate exists, the run fails closed.
  */
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 
 import { AARCH64_ARCH, DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import { defaultProfileForArch, profileByIdForArch } from "../arch/dispatch.ts";
-import { runArm64ElfEmu, runArm64LeafEmu } from "../arm64/emu/index.ts";
+import { runArm64ElfEmu, runArm64LeafEmu, type Arm64CoverageSink } from "../arm64/emu/index.ts";
+import { removeDirRecursiveWithRetry } from "../fs-cleanup.ts";
 import { verifyLeafWithStates, type VerifyResult } from "../verify/index.ts";
+import type { ForeignAbiVerifyContext } from "../verify/domain.ts";
+import type { JumpTableContext } from "../verify/jump-tables.ts";
 import { maxRequiredCpuLevel, type CpuLevel } from "../verify/isa-policy.ts";
+import { buildSymbolSubjectAndProvenance, type ResolvedElfSymbol } from "../foreign/elf-symbols.ts";
+import type { ForeignAbiId, ForeignSignatureId } from "../foreign/abi.ts";
+import type { ElfSymbolProvenance, ForeignSymbolSubject } from "../foreign/subject.ts";
 import { emptyRun, parseGuestError, parseGuestRun, type Failure, type GuestRun } from "./protocol.ts";
 import {
   guestCompiler,
@@ -196,6 +202,23 @@ export function debugRefusal(
   };
 }
 
+export type ForeignU64Arg = {
+  lo: number;
+  hi: number;
+  hex: string;
+};
+
+export type ForeignRunLeafContext = {
+  resolvedSymbol: ResolvedElfSymbol;
+  abiId: ForeignAbiId;
+  signatureId: ForeignSignatureId;
+  callerStackBytes: number;
+  u64Arg?: ForeignU64Arg;
+  abiCtx: ForeignAbiVerifyContext;
+  subject: ForeignSymbolSubject;
+  provenance: ElfSymbolProvenance;
+};
+
 export type GuestRequest = {
   code: Uint8Array;
   stdin: Uint8Array;
@@ -231,8 +254,76 @@ export type GuestRequest = {
   targetArch?: string;
   /** Optional ISA profile ID used to verify the leaf (defaults to the target's leaf profile). */
   profileId?: string;
+  /** Opt-in virtual address space ceiling decoupled from `--rss-bytes` via cgroup v2. */
+  maxVirtualBytes?: number;
+  /** Opt-in weaker advisory RSS polling fallback when delegated cgroup v2 is unavailable. */
+  allowAdvisoryRss?: boolean;
+  /** Optional delegated cgroup v2 parent directory override under `/sys/fs/cgroup`. */
+  cgroupRoot?: string;
+  /** Opt-in foreign-symbol execution context (undefined for default `.hex` leaves). */
+  foreign?: ForeignRunLeafContext;
+  /** Internal staged RODATA temp files for `guestArguments` (populated by `runGuest`). */
+  foreignRoFiles?: readonly { va: number; path: string }[];
   /** Optional required host CPU level passed through `--require-isa` to `guest-exec`. */
   requireIsa?: CpuLevel;
+  /** Optional input-size ceiling passed through `--max-input` to `guest-exec`. */
+  maxInput?: number;
+  /**
+   * Several calls into one process, each naming its own entry registers. Descriptor and futex
+   * state carries between them, which is what a case that closes or shares a descriptor needs.
+   */
+  calls?: readonly Readonly<Record<string, string>>[];
+  /** A directory the child mounts read-only at /fixture inside the guest's root. */
+  fixtureDir?: string;
+  /** Bytes the parent puts in the pipe the routine reads at fd 3, as hex. The pipe closes after
+   *  them, so the routine sees exactly these bytes and then end of file. An empty string is a
+   *  pipe that is empty and already closed. */
+  pipeIn?: string;
+  /** Keep the read end of the pipe the routine writes at fd 4, and report what it wrote. */
+  pipeOut?: boolean;
+  /** How much of it to keep: one byte past what the case expects, so a longer write is visible
+   *  without letting a case make the reply large. */
+  pipeOutCap?: number;
+  /**
+   * Syscalls a leaf case adds to the leaf's own set, passed through `--allow-syscalls`. The
+   * helper keeps read, write, exit_group and rt_sigreturn whatever is named here, and refuses
+   * a name outside the set a case may declare.
+   */
+  leafSyscalls?: readonly string[];
+  /**
+   * Pin where the input lands, for a case whose own bytes point into the image. The helper
+   * fails the run rather than moving the mapping, so the pointers cannot go stale.
+   */
+  inputAddr?: number;
+  /** Initial vector registers, by `xmm0`..`xmm15`, each 32 hex characters. */
+  vecs?: Record<string, string>;
+  /** True to report the vector registers the stub stored after the call. */
+  readVecs?: boolean;
+  /**
+   * Entry registers for a catalog case, in helper syntax: `rdi=0x2a,rsi=...`. The default
+   * run sets rdi to the input buffer and rsi to its length, so naming registers is how a
+   * routine whose contract is not the one-buffer leaf ABI is entered. `rsp` and `rip` are
+   * refused by the helper, and the flag is refused for an AArch64 target.
+   */
+  regs?: Readonly<Record<string, string>>;
+  /**
+   * Map the input region writable so a routine with a write parameter can store into it.
+   * The default read-only input is what every verifier receipt was written against, so
+   * this is explicit and never implied.
+   */
+  rwInput?: boolean;
+  /**
+   * Capture the input region after the run, which is how a case compares its post images.
+   * Only a leaf run may ask for it.
+   */
+  dumpInput?: boolean;
+
+  /** Optional out-of-band coverage sink (honored by the built-in AArch64 emulator). */
+  coverage?: Arm64CoverageSink | null;
+  /** When true, request compact leaf coverage counters from native `guest-exec --coverage`. */
+  collectCoverage?: boolean;
+  /** Deterministic per-run step budget for `guest-exec --max-coverage-steps`. */
+  maxCoverageSteps?: number;
 };
 
 /** A run reply always carries a run. When `error` is empty, that run is the verdict. */
@@ -244,6 +335,8 @@ export type RunReply = {
   verified: boolean;
   /** The verifier's report when it refused the bytes, otherwise null. */
   verification: VerifyResult | null;
+  /** The input region after the run when the request asked for it (`dumpInput`). */
+  inputAfter?: Uint8Array | null;
 };
 
 /* The module's own URL, fixed at build time. Reading it through a typed constant keeps
@@ -477,8 +570,126 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
     args.push("--max-steps");
     args.push(String(req.maxSteps));
   }
+  if (req.collectCoverage === true) {
+    args.push("--coverage");
+    if (req.maxCoverageSteps !== undefined && req.maxCoverageSteps > 0) {
+      args.push("--max-coverage-steps");
+      args.push(String(Math.trunc(req.maxCoverageSteps)));
+    }
+  }
+  if (req.vecs !== undefined) {
+    const named: string[] = [];
+    for (const [reg, value] of Object.entries(req.vecs)) named.push(reg + "=" + value);
+    if (named.length > 0) {
+      args.push("--vecs");
+      args.push(named.join(","));
+    }
+  }
+  if (req.readVecs === true) args.push("--read-vecs");
+  if (req.maxInput !== undefined) {
+    args.push("--max-input");
+    args.push(String(req.maxInput));
+  }
+  if (req.inputAddr !== undefined) {
+    args.push("--input-addr");
+    args.push("0x" + req.inputAddr.toString(16));
+  }
+  if (req.calls !== undefined && req.calls.length > 0) {
+    args.push("--calls");
+    args.push(String(req.calls.length));
+    for (const one of req.calls) {
+      const names = Object.keys(one);
+      /* A call with no registers is sent as the helper's empty row, `-`, which keeps the
+         defaults a first call gets. */
+      if (names.length === 0) {
+        args.push("--regs");
+        args.push("-");
+        continue;
+      }
+      const pairs: string[] = [];
+      for (const name of names) pairs.push(name + "=" + String(one[name]));
+      args.push("--regs");
+      args.push(pairs.join(","));
+    }
+  }
+  if (req.maxVirtualBytes !== undefined && req.maxVirtualBytes > 0) {
+    args.push("--max-virtual-bytes", String(Math.floor(req.maxVirtualBytes)));
+  }
+  if (req.allowAdvisoryRss === true) {
+    args.push("--allow-advisory-rss");
+  }
+  if (req.cgroupRoot !== undefined && req.cgroupRoot.length > 0) {
+    args.push("--cgroup-root", req.cgroupRoot);
+  }
+  if (req.foreign !== undefined) {
+    const f = req.foreign;
+    const nativeAbi =
+      f.abiId === "zerolang-leaf-v1"
+        ? (f.resolvedSymbol.target === "linux-aarch64" ? "aapcs64" : "sysv")
+        : f.abiId;
+    args.push("--foreign-abi", nativeAbi);
+    args.push("--foreign-sig", f.signatureId);
+    if (f.callerStackBytes > 0) {
+      args.push("--caller-stack-bytes", String(f.callerStackBytes));
+    }
+    if (f.u64Arg !== undefined) {
+      args.push("--u64-arg", f.u64Arg.hex);
+    }
+    args.push("--code-va", "0x" + f.resolvedSymbol.vaddr.toString(16));
+    if (req.foreignRoFiles !== undefined) {
+      for (let r = 0; r < req.foreignRoFiles.length; r++) {
+        const rf = req.foreignRoFiles[r] as { va: number; path: string };
+        args.push("--rodata", "0x" + rf.va.toString(16) + ":" + guestPath(rf.path));
+      }
+    }
+  }
+  if (req.fixtureDir !== undefined && req.fixtureDir.length > 0) {
+    args.push("--fixture-dir");
+    /* On a Windows host the guest is WSL2 and sees the same directory under /mnt/<drive>, so the
+     * name handed to the helper is the guest's, not the host's. */
+    args.push(guestPath(req.fixtureDir));
+  }
+  if (req.pipeIn !== undefined && req.pipeIn.length > 0) {
+    args.push("--pipe-in");
+    args.push(req.pipeIn);
+  } else if (req.pipeIn !== undefined) {
+    args.push("--pipe-in-none");
+  }
+  if (req.pipeOut === true) args.push("--pipe-out");
+  if (req.pipeOut === true && req.pipeOutCap !== undefined) {
+    args.push("--pipe-out-cap");
+    args.push(String(req.pipeOutCap));
+  }
+  if (req.leafSyscalls !== undefined && req.leafSyscalls.length > 0) {
+    args.push("--allow-syscalls");
+    args.push(req.leafSyscalls.join(","));
+  }
+  if (req.regs !== undefined) {
+    const pairs: string[] = [];
+    for (const name of Object.keys(req.regs)) pairs.push(name + "=" + String(req.regs[name]));
+    args.push("--regs");
+    args.push(pairs.join(","));
+  }
+  if (req.rwInput === true) args.push("--rw-input");
+  if (req.dumpInput === true) {
+    args.push("--dump-input");
+    args.push(guestPath(dumpInputPath(stdinPath)));
+  }
   for (const arg of debugArguments(req.breakOffsets, req.watchpoints)) args.push(arg);
   return args;
+}
+
+/**
+ * Where the helper writes the input region back when a request asks for a dump. The run
+ * directory is a host path, so a Windows caller's backslashes and a POSIX caller's slashes
+ * both have to be preserved: the helper is handed the guest form of this same path.
+ */
+export function dumpInputPath(stdinPath: string): string {
+  const slash = stdinPath.lastIndexOf("/");
+  const backslash = stdinPath.lastIndexOf("\\");
+  const cut = slash > backslash ? slash : backslash;
+  if (cut < 0) return "input-after.bin";
+  return stdinPath.slice(0, cut + 1) + "input-after.bin";
 }
 
 function isNativeArm64Linux(): boolean {
@@ -563,7 +774,46 @@ export function runGuest(req: GuestRequest): RunReply {
         },
       };
     }
-    const verifiedRun = verifyLeafWithStates(Array.from(req.code), profile);
+    let foreignJumpTableCtx: JumpTableContext | null = null;
+    let foreignAbiCtx: ForeignAbiVerifyContext | null = null;
+    if (req.foreign !== undefined) {
+      const f = req.foreign;
+      const recomputed = buildSymbolSubjectAndProvenance(f.resolvedSymbol, {
+        profileId: profile.id,
+        abiId: f.abiId,
+        signatureId: f.signatureId,
+        callerStackBytes: f.callerStackBytes,
+      });
+      if (recomputed.subject.verification_subject_digest !== f.subject.verification_subject_digest) {
+        return {
+          run: emptyRun(),
+          error: "subject-digest-mismatch",
+          detail: "ForeignSymbolSubject verification_subject_digest drifted before host execution",
+          verified: false,
+          verification: null,
+        };
+      }
+      foreignJumpTableCtx = {
+        codeVa: f.resolvedSymbol.vaddr,
+        roRegions: f.resolvedSymbol.roRegions,
+        // Both native guest-exec and the built-in AArch64 emulator relocate foreign leaf
+        // symbols to a fresh runtime base while preserving relative VAs, so absolute-VA
+        // jump tables (`abs64`) are invalid even when the source ELF is ET_EXEC.
+        isPie: true,
+      };
+      foreignAbiCtx = f.abiCtx;
+    }
+    const verifiedRun = verifyLeafWithStates(
+      Array.from(req.code),
+      profile,
+      null,
+      null,
+      null,
+      "bytes",
+      null,
+      foreignJumpTableCtx,
+      foreignAbiCtx,
+    );
     verification = verifiedRun.result;
     if (!verifiedRun.ok) {
       return {
@@ -586,6 +836,41 @@ export function runGuest(req: GuestRequest): RunReply {
   }
   const binary: string = guestBinaryPath();
   if (archId === AARCH64_ARCH.id && (!isNativeArm64Linux() || binary === "")) {
+    /* The emulator runs one buffer through the leaf ABI and has no entry-register table and
+     * no writable data mapping, so case options are refused instead of being dropped: a
+     * reply that looked successful while ignoring them would be a wrong answer. */
+    if (
+      req.regs !== undefined ||
+      req.rwInput === true ||
+      req.dumpInput === true ||
+      (req.calls !== undefined && req.calls.length > 0) ||
+      (req.leafSyscalls !== undefined && req.leafSyscalls.length > 0)
+    ) {
+      return {
+        run: emptyRun(),
+        error: "case-mode-unsupported",
+        detail: "the built-in AArch64 emulator has no entry-register, multi-call, syscall or case-data mode",
+        verified: false,
+        verification: null,
+      };
+    }
+    const emuForeign =
+      req.foreign !== undefined
+        ? {
+            abiId: (req.foreign.abiId === "zerolang-leaf-v1" ? "aapcs64" : req.foreign.abiId) as
+              | "aapcs64"
+              | "go-internal"
+              | "go-abi0",
+            signatureId: req.foreign.signatureId,
+            callerStackBytes: req.foreign.callerStackBytes,
+            u64Arg: req.foreign.u64Arg !== undefined ? { lo: req.foreign.u64Arg.lo, hi: req.foreign.u64Arg.hi } : undefined,
+            codeVa: req.foreign.resolvedSymbol.vaddr,
+            roRegions: req.foreign.resolvedSymbol.roRegions.map((reg) => ({
+              va: reg.va,
+              bytes: reg.bytes instanceof Uint8Array ? reg.bytes : Uint8Array.from(reg.bytes),
+            })),
+          }
+        : null;
     const emu = runArm64LeafEmu({
       code: req.code,
       stdin: req.stdin,
@@ -596,8 +881,29 @@ export function runGuest(req: GuestRequest): RunReply {
       breakOffsets: req.breakOffsets,
       watchpoints: req.watchpoints,
       verified: verification !== null,
+      coverage: req.coverage ?? null,
+      foreign: emuForeign,
     });
     return { run: emu.run, error: emu.error, detail: emu.detail, verified: emu.verified, verification: null };
+  }
+  const wantCov = (req.coverage !== undefined && req.coverage !== null) || req.collectCoverage === true;
+  if (wantCov) {
+    if (!isNativeGuestCoverageBackend(archId, process.platform, process.arch, binary !== "")) {
+      return {
+        run: emptyRun(),
+        error: "cov-backend-unavailable",
+        detail:
+          "native leaf coverage collection requires matching Linux x86_64 or aarch64 guest-exec (target " +
+          archId +
+          ", host " +
+          process.platform +
+          "/" +
+          process.arch +
+          ")",
+        verified: false,
+        verification: null,
+      };
+    }
   }
   if (!platformSupportsGuest() || binary === "") return missingHelperReply(helperCandidates());
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-guest-"));
@@ -605,14 +911,36 @@ export function runGuest(req: GuestRequest): RunReply {
   const stdinPath: string = join(dir, "stdin.bin");
   writeFileSync(codePath, req.code);
   writeFileSync(stdinPath, req.stdin);
+  const foreignRoFiles: { va: number; path: string }[] = [];
+  if (req.foreign !== undefined) {
+    const roRegions = req.foreign.resolvedSymbol.roRegions;
+    for (let r = 0; r < roRegions.length; r++) {
+      const reg = roRegions[r]!;
+      if (reg.bytes.length === 0) continue;
+      const roPath = join(dir, "rodata-" + String(r) + ".bin");
+      const buf = reg.bytes instanceof Uint8Array ? reg.bytes : Uint8Array.from(reg.bytes);
+      writeFileSync(roPath, buf);
+      foreignRoFiles.push({ va: reg.va, path: roPath });
+    }
+  }
 
-  const launchReq: GuestRequest =
-    computedRequireIsa !== undefined ? { ...req, requireIsa: computedRequireIsa } : req;
+  const launchReq: GuestRequest = {
+    ...req,
+    requireIsa: computedRequireIsa !== undefined ? computedRequireIsa : req.requireIsa,
+    collectCoverage: wantCov ? true : req.collectCoverage,
+    foreignRoFiles: foreignRoFiles.length > 0 ? foreignRoFiles : undefined,
+  };
   const args: string[] = guestArguments(launchReq, codePath, stdinPath);
-  const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs, limits.stdoutCap, limits.stderrCap);
-  rmSync(dir, { recursive: true, force: true });
+  const helperTimeoutMs = wantCov && limits.timeoutMs < 35_000 ? 35_000 : limits.timeoutMs;
+  const reply: RunReply = spawnHelper(binary, args, dir, helperTimeoutMs, limits.stdoutCap, limits.stderrCap);
+  let inputAfter: Uint8Array | null = null;
+  if (req.dumpInput === true && reply.error === "") {
+    const dumped: string = dumpInputPath(stdinPath);
+    if (existsSync(dumped)) inputAfter = new Uint8Array(readFileSync(dumped));
+  }
+  removeDirRecursiveWithRetry(dir);
   if (reply.error !== "") return reply;
-  return { run: reply.run, error: "", detail: "", verified: verification !== null, verification: null };
+  return { run: reply.run, error: "", detail: "", verified: verification !== null, verification: null, inputAfter };
 }
 
 /**
@@ -747,8 +1075,18 @@ function spawnHelper(
  * guarantee is the boundary: the segments are mapped where the image puts them, no byte
  * is translated or relocated, and every syscall has to be declared.
  */
+export type ElfMode = "strict" | "static-pie";
+
 export type ElfRequest = {
   elf: Uint8Array;
+  /** Opt-in ELF admission mode (`"strict"` default, or `"static-pie"`). */
+  elfMode?: ElfMode;
+  /** Opt-in virtual address space ceiling decoupled from `--rss-bytes` via cgroup v2. */
+  maxVirtualBytes?: number;
+  /** Opt-in weaker advisory RSS polling fallback when delegated cgroup v2 is unavailable. */
+  allowAdvisoryRss?: boolean;
+  /** Optional delegated cgroup v2 parent directory override under `/sys/fs/cgroup`. */
+  cgroupRoot?: string;
   /** Arguments after argv[0], which is always `image`. */
   argv: readonly string[];
   stdin: Uint8Array;
@@ -771,8 +1109,51 @@ export type ElfRequest = {
   requireIsa?: CpuLevel;
   /** True for unverified standalone ELF runs. */
   unverified?: boolean;
+  /** Optional out-of-band coverage sink (honored by the built-in AArch64 emulator). */
+  coverage?: Arm64CoverageSink | null;
+  /** When true, request compact whole-ELF coverage counters from native `guest-exec --elf --coverage`. */
+  collectCoverage?: boolean;
+  /** Deterministic per-run step budget for `guest-exec --max-coverage-steps`. */
+  maxCoverageSteps?: number;
 };
 
+/** Returns true when `targetArch` executes on the built-in AArch64 emulator on this host. */
+export function isArm64EmuBackend(targetArch: string): boolean {
+  return targetArch === AARCH64_ARCH.id && (!isNativeArm64Linux() || guestBinaryPath() === "");
+}
+
+/**
+ * Returns true when native Linux `guest-exec --coverage` can collect leaf coverage for
+ * `targetArch` on the specified host platform and CPU architecture.
+ */
+export function isNativeGuestCoverageBackend(
+  targetArch: string,
+  platform: string = process.platform,
+  hostArch: string = process.arch,
+  hasHelper: boolean = guestBinaryPath() !== "",
+  wslReady: boolean = platform === "win32" && wslGuestRefusal().error === "",
+): boolean {
+  /* The helper is a Linux program. On Windows it runs under WSL, where it is the same binary
+   * with the same coverage counters, so a working WSL helper is a supported backend and the
+   * request must reach the launcher rather than be refused here. Both the helper and the WSL
+   * probe have to be there: either one alone is a host that cannot run it. */
+  const linux = platform === "linux" ? hasHelper : platform === "win32" ? hasHelper && wslReady : false;
+  if (!linux) return false;
+  if (targetArch === DEFAULT_ARCH.id && hostArch === "x64") return true;
+  if (targetArch === AARCH64_ARCH.id && hostArch === "arm64") return true;
+  return false;
+}
+
+/** Returns true when leaf coverage collection is available for `targetArch` on this host. */
+export function isLeafCoverageBackendAvailable(targetArch: string): boolean {
+  if (isArm64EmuBackend(targetArch)) return true;
+  return isNativeGuestCoverageBackend(targetArch);
+}
+/** Returns true when whole-ELF coverage collection is available for `targetArch` on this host. */
+export function isElfCoverageBackendAvailable(targetArch: string): boolean {
+  if (isArm64EmuBackend(targetArch)) return true;
+  return isNativeGuestCoverageBackend(targetArch);
+}
 /** A whole program is larger than a leaf, so it starts with a larger ceiling. */
 export const ELF_DEFAULT_MAX_CODE: number = 16 * 1024 * 1024;
 export const ELF_DEFAULT_MAX_INPUT: number = 1024 * 1024;
@@ -810,11 +1191,29 @@ export function elfArguments(req: ElfRequest, elfPath: string, stdinPath: string
     req.allowSyscalls,
     req.requireNamespaces ? "--require-namespaces" : "--allow-no-namespaces",
   ];
+  if (req.elfMode === "static-pie") {
+    args.push("--elf-mode", "static-pie");
+  }
+  if (req.maxVirtualBytes !== undefined && req.maxVirtualBytes > 0) {
+    args.push("--max-virtual-bytes", String(Math.floor(req.maxVirtualBytes)));
+  }
+  if (req.allowAdvisoryRss === true) {
+    args.push("--allow-advisory-rss");
+  }
+  if (req.cgroupRoot !== undefined && req.cgroupRoot.length > 0) {
+    args.push("--cgroup-root", req.cgroupRoot);
+  }
   if (req.requireIsa !== undefined) {
     args.push("--require-isa", req.requireIsa);
   }
   if (req.unverified === true) {
     args.push("--unverified");
+  }
+  if (req.collectCoverage === true) {
+    args.push("--coverage");
+    if (req.maxCoverageSteps !== undefined) {
+      args.push("--max-coverage-steps", String(clamp(req.maxCoverageSteps, 1, 100_000_000)));
+    }
   }
   /* One argument per flag, in the order the caller gave them. */
   for (const value of req.argv) args.push("--argv", value);
@@ -921,7 +1320,11 @@ export function runElf(req: ElfRequest): RunReply {
     };
   }
   const clampedStack: number = clamp(req.stackBytes, 16 * 1024, ELF_CEILING_STACK);
-  const rssProblem: Failure | null = elfRssProblem(req.elf, clampedStack, limits.rssBytes);
+  const maxVirtualSpan: number =
+    req.maxVirtualBytes !== undefined && req.maxVirtualBytes > limits.rssBytes
+      ? clamp(req.maxVirtualBytes, limits.rssBytes, 16 * 1024 * 1024 * 1024)
+      : limits.rssBytes;
+  const rssProblem: Failure | null = elfRssProblem(req.elf, clampedStack, maxVirtualSpan);
   if (rssProblem !== null) {
     return { run: emptyRun(), error: rssProblem.error, detail: rssProblem.detail, verified: false, verification: null };
   }
@@ -942,8 +1345,22 @@ export function runElf(req: ElfRequest): RunReply {
       requireNamespaces: req.requireNamespaces,
       breakOffsets: req.breakOffsets,
       watchpoints: req.watchpoints,
+      coverage: req.coverage ?? null,
     });
     return { run: emu.run, error: emu.error, detail: emu.detail, verified: false, verification: null };
+  }
+  const wantCov = (req.coverage !== undefined && req.coverage !== null) || req.collectCoverage === true;
+  if (wantCov) {
+    const elfTarget = isArm64Elf(req.elf) ? AARCH64_ARCH.id : DEFAULT_ARCH.id;
+    if (!isNativeGuestCoverageBackend(elfTarget, process.platform, process.arch, binary !== "")) {
+      return {
+        run: emptyRun(),
+        error: "cov-backend-unavailable",
+        detail: "whole-ELF coverage collection requires matching Linux x86_64 or aarch64 guest-exec (target " + elfTarget + ")",
+        verified: false,
+        verification: null,
+      };
+    }
   }
   if (!platformSupportsGuest() || binary === "") return missingHelperReply(helperCandidates());
   const dir: string = mkdtempSync(join(tmpdir(), "zerolang-elf-"));
@@ -951,8 +1368,10 @@ export function runElf(req: ElfRequest): RunReply {
   const stdinPath: string = join(dir, "stdin.bin");
   writeFileSync(elfPath, req.elf);
   writeFileSync(stdinPath, req.stdin);
-  const args: string[] = elfArguments(req, elfPath, stdinPath);
-  const reply: RunReply = spawnHelper(binary, args, dir, limits.timeoutMs, limits.stdoutCap, limits.stderrCap);
-  rmSync(dir, { recursive: true, force: true });
+  const launchReq: ElfRequest = wantCov ? { ...req, collectCoverage: true } : req;
+  const args: string[] = elfArguments(launchReq, elfPath, stdinPath);
+  const helperTimeoutMs = wantCov && limits.timeoutMs < 35_000 ? 35_000 : limits.timeoutMs;
+  const reply: RunReply = spawnHelper(binary, args, dir, helperTimeoutMs, limits.stdoutCap, limits.stderrCap);
+  removeDirRecursiveWithRetry(dir);
   return reply;
 }

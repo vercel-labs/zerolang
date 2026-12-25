@@ -5,6 +5,7 @@
  * Uses `src/catalog/json.ts` exclusively so duplicate keys, unknown fields, and
  * oversized inputs fail closed and compile statically under `scriptc --strict`.
  */
+import { CT_MODEL_IDS, isProofTarget } from "../../arch/targets.ts";
 import {
   MAX_JSON_CHARS,
   asArr,
@@ -1625,11 +1626,18 @@ export function parseAndValidateProofReceipt(jsonText: string): ProofReceiptVali
   }
 
   const lowering = asString(objGet(root, "lowering"));
-  if (lowering !== "x64-ir-v1" && lowering !== "arm64-v1" && lowering !== "wasm32-v1") {
+  if (
+    lowering !== "x64-ir-v1" &&
+    lowering !== "arm64-v1" &&
+    lowering !== "wasm32-v1" &&
+    lowering !== "wasm64-v1" &&
+    lowering !== "wasm32-threads-v1" &&
+    lowering !== "wasm64-threads-v1"
+  ) {
     return {
       ok: false,
       code: "receipt-invalid",
-      message: `proof receipt v2 'lowering' must be 'x64-ir-v1', 'arm64-v1', or 'wasm32-v1'`,
+      message: `proof receipt v2 'lowering' must be 'x64-ir-v1', 'arm64-v1', 'wasm32-v1', 'wasm64-v1', 'wasm32-threads-v1', or 'wasm64-threads-v1'`,
     };
   }
   const rawIrSchema = objGet(root, "ir_schema");
@@ -1641,7 +1649,14 @@ export function parseAndValidateProofReceipt(jsonText: string): ProofReceiptVali
       message: `proof receipt v2 with lowering 'x64-ir-v1' requires ir_schema 'zerolang-ir-x64-v1'`,
     };
   }
-  if ((lowering === "arm64-v1" || lowering === "wasm32-v1") && irSchema !== null) {
+  if (
+    (lowering === "arm64-v1" ||
+      lowering === "wasm32-v1" ||
+      lowering === "wasm64-v1" ||
+      lowering === "wasm32-threads-v1" ||
+      lowering === "wasm64-threads-v1") &&
+    irSchema !== null
+  ) {
     return {
       ok: false,
       code: "receipt-invalid",
@@ -1690,6 +1705,8 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "solver",
   "solver_version",
   "solver_mode",
+  "solver_binary_sha256",
+  "solver_trusted",
   "secondary_solver",
   "secondary_solver_version",
   "crosscheck",
@@ -1699,7 +1716,29 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "vcs",
   "solved_queries",
   "side_channel",
+  "subject",
+  "path_coverage",
+  "seal",
   "experimental",
+  "concurrency_model",
+  "shared_memory",
+  "atomics_count",
+  "proof_scope",
+  "blocking_context",
+  "entry_abi_granted",
+  "ptr_align",
+  "host_memory_model_unverified",
+];
+
+const THREADS_ONLY_RECEIPT_KEYS: readonly string[] = [
+  "concurrency_model",
+  "shared_memory",
+  "atomics_count",
+  "proof_scope",
+  "blocking_context",
+  "entry_abi_granted",
+  "ptr_align",
+  "host_memory_model_unverified",
 ];
 
 function isSha256Digest(s: string | null): boolean {
@@ -1745,13 +1784,7 @@ const VALID_QUERY_ROLES = new Set<string>([
   "callee_entailment",
 ]);
 
-const VALID_CT_MODELS = new Set<string>([
-  "x86_64-doitm-v1",
-  "x86_64-no-mul-v1",
-  "aarch64-dit-v1",
-  "wasm32-ct-v1",
-  "wasm32-ct-strict-v1",
-]);
+const VALID_CT_MODELS = new Set<string>(CT_MODEL_IDS);
 
 /**
  * Validates a frozen `zerolang-proof-receipt-v2` JSON report strictly against the v2
@@ -1797,7 +1830,7 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
   if (okVal === null || verdict === null || code === null || code.length === 0 || profile === null || profile.length === 0) {
     return { ok: false, code: "receipt-invalid", message: "missing required boolean/string report fields" };
   }
-  if (target !== "linux-x86_64" && target !== "linux-aarch64" && target !== "wasm32") {
+  if (target === null || !isProofTarget(target)) {
     return { ok: false, code: "receipt-invalid", message: `invalid target '${String(target)}'` };
   }
   if (proofMode !== "full" && proofMode !== "functional" && proofMode !== "side-channel") {
@@ -2104,6 +2137,142 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
         asString(objGet(aObj, "value")) === null
       ) {
         return { ok: false, code: "receipt-invalid", message: `counterexample.assignments[${String(i)}] requires string name, sort, value` };
+      }
+    }
+  }
+
+  const solverBinSha = objGet(root, "solver_binary_sha256");
+  if (solverBinSha !== null && !isNullableSha256(solverBinSha)) {
+    return { ok: false, code: "receipt-invalid", message: "solver_binary_sha256 must be sha256:<64 hex> or null" };
+  }
+  const solverTrustedVal = objGet(root, "solver_trusted");
+  if (solverTrustedVal !== null && asBool(solverTrustedVal) === null) {
+    return { ok: false, code: "receipt-invalid", message: "solver_trusted must be a boolean" };
+  }
+  const sealVal = objGet(root, "seal");
+  if (sealVal !== null && sealVal.kind !== "null") {
+    if (sealVal.kind !== "str" || !/^hmac-sha256:[0-9a-f]{64}$/.test(sealVal.value)) {
+      return { ok: false, code: "receipt-invalid", message: "seal must be hmac-sha256:<64 hex> or null" };
+    }
+  }
+  const subjVal = objGet(root, "subject");
+  if (subjVal !== null) {
+    const subObj = asObj(subjVal);
+    if (subObj === null) return { ok: false, code: "receipt-invalid", message: "subject must be an object" };
+    const badSub = checkAllowedKeys(
+      subObj,
+      ["image_sha256", "slice_offset", "slice_length", "wasm_func_index", "fragment_exits"],
+      "subject",
+    );
+    if (badSub !== null) return { ok: false, code: "receipt-invalid", message: badSub };
+    const sImg = asString(objGet(subObj, "image_sha256"));
+    const sOff = objGet(subObj, "slice_offset");
+    const sLen = objGet(subObj, "slice_length");
+    const sWasm = objGet(subObj, "wasm_func_index");
+    const sExits = asArr(objGet(subObj, "fragment_exits"));
+    if (!isSha256Digest(sImg) || !isNonNegInt(sOff, 0) || !isNonNegInt(sLen, 1) || !isNullableNonNegInt(sWasm) || sExits === null) {
+      return { ok: false, code: "receipt-invalid", message: "subject has invalid or missing fields" };
+    }
+    for (let i = 0; i < sExits.length; i++) {
+      const ev = sExits[i] ?? null;
+      if (ev === null || ev.kind !== "num" || !Number.isSafeInteger(ev.value)) {
+        return { ok: false, code: "receipt-invalid", message: `subject.fragment_exits[${String(i)}] must be an integer` };
+      }
+    }
+  }
+  const pcVal = objGet(root, "path_coverage");
+  if (pcVal !== null) {
+    const pcObj = asObj(pcVal);
+    if (pcObj === null) return { ok: false, code: "receipt-invalid", message: "path_coverage must be an object" };
+    const badPc = checkAllowedKeys(
+      pcObj,
+      ["mode", "feasible_insns", "feasible_arms", "infeasible_arms", "unknown_arms"],
+      "path_coverage",
+    );
+    if (badPc !== null) return { ok: false, code: "receipt-invalid", message: badPc };
+    const pcMode = asString(objGet(pcObj, "mode"));
+    if (pcMode !== "routine-only" && pcMode !== "entry-witness") {
+      return { ok: false, code: "receipt-invalid", message: "path_coverage.mode must be 'routine-only' or 'entry-witness'" };
+    }
+    const fInsns = asArr(objGet(pcObj, "feasible_insns"));
+    const fArms = asArr(objGet(pcObj, "feasible_arms"));
+    const iArms = asArr(objGet(pcObj, "infeasible_arms"));
+    const uArms = asArr(objGet(pcObj, "unknown_arms"));
+    if (fInsns === null || fArms === null || iArms === null || uArms === null) {
+      return { ok: false, code: "receipt-invalid", message: "path_coverage requires array fields feasible_insns, feasible_arms, infeasible_arms, unknown_arms" };
+    }
+    for (let i = 0; i < fInsns.length; i++) {
+      if (!isNonNegInt(fInsns[i] ?? null, 0)) {
+        return { ok: false, code: "receipt-invalid", message: `path_coverage.feasible_insns[${String(i)}] must be a non-negative integer` };
+      }
+    }
+    const armLists: readonly { label: string; arr: readonly JsonValue[] }[] = [
+      { label: "feasible_arms", arr: fArms },
+      { label: "infeasible_arms", arr: iArms },
+      { label: "unknown_arms", arr: uArms },
+    ];
+    for (let li = 0; li < armLists.length; li++) {
+      const entry = armLists[li]!;
+      for (let i = 0; i < entry.arr.length; i++) {
+        const ao = asObj(entry.arr[i] ?? null);
+        if (ao === null) {
+          return { ok: false, code: "receipt-invalid", message: `path_coverage.${entry.label}[${String(i)}] must be an object` };
+        }
+        const badAo = checkAllowedKeys(ao, ["image_offset", "arm"], `path_coverage.${entry.label}[${String(i)}]`);
+        if (badAo !== null) return { ok: false, code: "receipt-invalid", message: badAo };
+        if (!isNonNegInt(objGet(ao, "image_offset"), 0) || !isNonNegInt(objGet(ao, "arm"), 0)) {
+          return { ok: false, code: "receipt-invalid", message: `path_coverage.${entry.label}[${String(i)}] requires non-negative integer image_offset and arm` };
+        }
+      }
+    }
+  }
+
+  const isThreadsLowering = base.lowering === "wasm32-threads-v1" || base.lowering === "wasm64-threads-v1";
+  if (isThreadsLowering) {
+    const cm = asString(objGet(root, "concurrency_model"));
+    const sm = asBool(objGet(root, "shared_memory"));
+    const ac = objGet(root, "atomics_count");
+    const ps = asString(objGet(root, "proof_scope"));
+    const bc = asString(objGet(root, "blocking_context"));
+    const ea = asBool(objGet(root, "entry_abi_granted"));
+    const pa = objGet(root, "ptr_align");
+    const hm = asBool(objGet(root, "host_memory_model_unverified"));
+    if (cm !== "single-thread-atomics" && cm !== "interference-havoc") {
+      return {
+        ok: false,
+        code: "receipt-invalid",
+        message: `threads lowering requires concurrency_model 'single-thread-atomics' or 'interference-havoc', got '${String(cm)}'`,
+      };
+    }
+    if (sm === null) {
+      return { ok: false, code: "receipt-invalid", message: "threads lowering requires boolean shared_memory" };
+    }
+    if (cm === "single-thread-atomics" && sm !== false) {
+      return { ok: false, code: "receipt-invalid", message: "single-thread-atomics lowering requires shared_memory: false" };
+    }
+    if (!isNonNegInt(ac, 0)) {
+      return { ok: false, code: "receipt-invalid", message: "atomics_count must be an integer >= 0" };
+    }
+    if (ps !== "post-instantiation-invocation") {
+      return { ok: false, code: "receipt-invalid", message: `threads lowering requires proof_scope 'post-instantiation-invocation', got '${String(ps)}'` };
+    }
+    if (bc !== "main" && bc !== "worker") {
+      return { ok: false, code: "receipt-invalid", message: `threads lowering requires blocking_context 'main' or 'worker', got '${String(bc)}'` };
+    }
+    if (ea === null) {
+      return { ok: false, code: "receipt-invalid", message: "threads lowering requires boolean entry_abi_granted" };
+    }
+    if (pa === null || pa.kind !== "num" || (pa.value !== 1 && pa.value !== 2 && pa.value !== 4 && pa.value !== 8)) {
+      return { ok: false, code: "receipt-invalid", message: "threads lowering requires ptr_align in {1, 2, 4, 8}" };
+    }
+    if (hm !== true) {
+      return { ok: false, code: "receipt-invalid", message: "threads lowering requires host_memory_model_unverified: true" };
+    }
+  } else {
+    for (let i = 0; i < THREADS_ONLY_RECEIPT_KEYS.length; i++) {
+      const k = THREADS_ONLY_RECEIPT_KEYS[i] as string;
+      if (objGet(root, k) !== null) {
+        return { ok: false, code: "receipt-invalid", message: `field '${k}' is only allowed on wasm*-threads-v1 lowerings` };
       }
     }
   }

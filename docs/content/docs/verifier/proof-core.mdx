@@ -117,16 +117,12 @@ domain keeps the joint relation `off + counter == len + sum` while both sides mo
 opposite amounts. `walkBounds` then bounds the pointer's offset by `len - counter` (plus `sum`), so a
 read at the walked offset is proved inside the buffer while the counter still covers the read width:
 
-```text title="Pointer-walk byte sum, 22 bytes (verified by zero verify-leaf)"
-0000: 31 c0          ; xor eax, eax
-0002: 48 85 f6       ; test rsi, rsi
-0005: 74 0e          ; jz 0015
-0007: 0f b6 0f       ; loop: movzx ecx, byte [rdi]
-000a: 48 01 c8       ; add rax, rcx
-000d: 48 ff c7       ; inc rdi
-0010: 48 ff ce       ; dec rsi
-0013: 75 f2          ; jnz 0007
-0015: c3             ; ret
+```sh
+zero verify-leaf --file docs/fixtures/x86_64/leaf_sum_walk.hex --compact
+```
+
+```json
+{"ok":true,"code":"verified","bytes":22,"profile":"zerolang-leaf-v1","instructions":9}
 ```
 
 ### Loops that count down to zero
@@ -141,12 +137,8 @@ before `0`, so the guarded bound survives the loop, and a counter that really do
 widens to `0` on the pass after that. A start above `WIDEN_CAP` is refused instead of assumed to
 terminate.
 
-```text title="Countdown loop, 11 bytes (mov ecx, 8 then a dec rcx loop that repeats on jnz)"
-0000: b9 08 00 00 00 ; mov ecx, 8
-0005: 48 ff c9       ; loop: dec rcx
-0008: 75 fb          ; jnz 0005
-000a: c3             ; ret
-```
+The [countdown routine](https://github.com/vercel-labs/zerolang/blob/main/docs/fixtures/x86_64/countdown.hex)
+starts at eight, subtracts one on each pass, and returns when the counter reaches zero.
 
 A countdown loop is refused with `non-monotone-back-edge` when the start is unknown or zero, when the
 body writes the counter twice, when the guard reads flags from another register, when the loop
@@ -181,8 +173,10 @@ Every memory operand is checked at its instruction's entry `FlowState` (`src/ver
 
 - **Constant jump tables (`src/verify/jump-tables.ts`):** when `--rodata-hex`, `--rodata-va`, and
   `--code-va` (or an ELF64 image with read-only segments) are supplied, the verifier checks bounded
-  indirect jumps through constant read-only tables, proving the index range and verifying that every
-  table entry resolves to a valid instruction boundary inside the range.
+  indirect jumps through constant read-only tables on both `linux-x86_64` and `linux-aarch64` (on
+  AArch64: `adr` base loading, `uxtb`, bitmask, or `cmp` with `b.hs`/`b.hi` bounds, `ldrsw`/`ldr`
+  relative table entries, and plain `add` dispatch), proving the index range and verifying that
+  every table entry resolves to a valid instruction boundary inside the range.
 - **Declared bounded recursion (`src/verify/recursion.ts`):** a routine contract may declare
   `recursion: { max_depth: N }` together with a strictly decreasing recursive argument and a bounded
   per-frame stack budget so total stack depth stays within the profile limit.

@@ -1,0 +1,36 @@
+0000: 89 f0             ; mov eax, esi
+0002: a8 03             ; test al, 3
+0004: 75 58             ; jnz invalid
+0006: 48 85 f6          ; test rsi, rsi
+0009: 74 4d             ; jz valid
+000b: 31 d2             ; xor edx, edx
+000d: 45 31 c0          ; xor r8d, r8d
+0010: 4c 8d 4e fe       ; lea r9, [rsi - 2]
+0014: 48 39 f2          ; loop: cmp rdx, rsi
+0017: 73 3f             ; jae valid
+0019: 0f b6 0c 17       ; movzx ecx, byte [rdi + rdx]
+001d: 83 f9 3d          ; cmp ecx, 0x3d
+0020: 75 0d             ; jne not_eq
+0022: 4c 39 ca          ; cmp rdx, r9
+0025: 72 37             ; jb invalid
+0027: 41 b8 01 00 00 00 ; mov r8d, 1
+002d: eb 24             ; jmp next
+002f: 45 85 c0          ; not_eq: test r8d, r8d
+0032: 75 2a             ; jnz invalid
+0034: 83 f9 2b          ; cmp ecx, 0x2b
+0037: 74 1a             ; je next
+0039: 83 f9 2f          ; cmp ecx, 0x2f
+003c: 74 15             ; je next
+003e: 44 8d 51 d0       ; lea r10d, [rcx - 0x30]
+0042: 41 83 fa 09       ; cmp r10d, 9
+0046: 76 0b             ; jbe next
+0048: 83 c9 20          ; or ecx, 0x20
+004b: 83 e9 61          ; sub ecx, 0x61
+004e: 83 f9 19          ; cmp ecx, 25
+0051: 77 0b             ; ja invalid
+0053: 48 ff c2          ; next: inc rdx
+0056: eb bc             ; jmp loop
+0058: b8 01 00 00 00    ; valid: mov eax, 1
+005d: c3                ; ret
+005e: 31 c0             ; invalid: xor eax, eax
+0060: c3                ; ret

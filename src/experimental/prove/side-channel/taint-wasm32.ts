@@ -23,6 +23,7 @@ import {
   buildWasmBindings,
   parseCanonicalWasmLocalIndex,
   parseWasmU32Hex,
+  parseWasmU64Hex,
   resolveWasmFuncBody,
   wasmTypeToSym,
   type WasmSymType,
@@ -41,6 +42,9 @@ import {
   lookupWasm32Latency,
   transferTablesWasm32Sha256,
   type Wasm32CtModelId,
+  type Wasm64CtModelId,
+  type WasmCtModelId,
+  type WasmThreadsCtModelId,
 } from "./tables-wasm32.ts";
 import type {
   DeclassifiedEntry,
@@ -53,6 +57,10 @@ const MAX_RPO_PASSES = 64;
 const MAX_WASM_STACK = 256;
 const MAX_WASM_LOCALS = 256;
 const MAX_WASM_GLOBALS = 256;
+/** Per-function body byte cap matching the leaf verifier (`WASM_MODULE_SLOT_MAX_BYTES = 8192`). */
+const MAX_WASM_CT_BODY_BYTES = 8192;
+/** Aggregate lazily-allocated taint-state slot budget `(locals + globals + stack) * states`. */
+const MAX_WASM_CT_STATE_SLOTS = 262_144;
 
 // Address provenance kinds for tracking linear-memory store targets
 const PROV_UNKNOWN = 0;
@@ -63,12 +71,14 @@ type WasmTaintState = {
   stack: Uint8Array;
   stackProvKind: Uint8Array;
   stackProvParam: Int16Array;
-  stackProvOff: Int32Array;
+  stackProvOffLo: Uint32Array;
+  stackProvOffHi: Uint32Array;
   stackLen: number;
   locals: Uint8Array;
   localProvKind: Uint8Array;
   localProvParam: Int16Array;
-  localProvOff: Int32Array;
+  localProvOffLo: Uint32Array;
+  localProvOffHi: Uint32Array;
   globals: Uint8Array;
   memTaint: number;
   wroteSecretMem: number;
@@ -84,12 +94,14 @@ function allocState(localCount: number, globalCount: number): WasmTaintState {
     stack: new Uint8Array(MAX_WASM_STACK),
     stackProvKind: new Uint8Array(MAX_WASM_STACK),
     stackProvParam,
-    stackProvOff: new Int32Array(MAX_WASM_STACK),
+    stackProvOffLo: new Uint32Array(MAX_WASM_STACK),
+    stackProvOffHi: new Uint32Array(MAX_WASM_STACK),
     stackLen: 0,
     locals: new Uint8Array(localCount),
     localProvKind: new Uint8Array(localCount),
     localProvParam,
-    localProvOff: new Int32Array(localCount),
+    localProvOffLo: new Uint32Array(localCount),
+    localProvOffHi: new Uint32Array(localCount),
     globals: new Uint8Array(globalCount),
     memTaint: 0,
     wroteSecretMem: 0,
@@ -109,8 +121,8 @@ function cloneI16(src: Int16Array): Int16Array {
   return out;
 }
 
-function cloneI32(src: Int32Array): Int32Array {
-  const out = new Int32Array(src.length);
+function cloneU32(src: Uint32Array): Uint32Array {
+  const out = new Uint32Array(src.length);
   for (let i = 0; i < src.length; i++) out[i] = src[i] as number;
   return out;
 }
@@ -120,12 +132,14 @@ function cloneState(src: WasmTaintState): WasmTaintState {
     stack: cloneU8(src.stack),
     stackProvKind: cloneU8(src.stackProvKind),
     stackProvParam: cloneI16(src.stackProvParam),
-    stackProvOff: cloneI32(src.stackProvOff),
+    stackProvOffLo: cloneU32(src.stackProvOffLo),
+    stackProvOffHi: cloneU32(src.stackProvOffHi),
     stackLen: src.stackLen,
     locals: cloneU8(src.locals),
     localProvKind: cloneU8(src.localProvKind),
     localProvParam: cloneI16(src.localProvParam),
-    localProvOff: cloneI32(src.localProvOff),
+    localProvOffLo: cloneU32(src.localProvOffLo),
+    localProvOffHi: cloneU32(src.localProvOffHi),
     globals: cloneU8(src.globals),
     memTaint: src.memTaint,
     wroteSecretMem: src.wroteSecretMem,
@@ -145,11 +159,13 @@ function joinStateInto(dst: WasmTaintState, src: WasmTaintState): { ok: true; ch
       if (
         dk !== sk ||
         (dst.stackProvParam[i] as number) !== (src.stackProvParam[i] as number) ||
-        (dst.stackProvOff[i] as number) !== (src.stackProvOff[i] as number)
+        (dst.stackProvOffLo[i] as number) !== (src.stackProvOffLo[i] as number) ||
+        (dst.stackProvOffHi[i] as number) !== (src.stackProvOffHi[i] as number)
       ) {
         dst.stackProvKind[i] = PROV_UNKNOWN;
         dst.stackProvParam[i] = -1;
-        dst.stackProvOff[i] = 0;
+        dst.stackProvOffLo[i] = 0;
+        dst.stackProvOffHi[i] = 0;
         changed = true;
       }
     }
@@ -163,11 +179,13 @@ function joinStateInto(dst: WasmTaintState, src: WasmTaintState): { ok: true; ch
       if (
         dk !== sk ||
         (dst.localProvParam[i] as number) !== (src.localProvParam[i] as number) ||
-        (dst.localProvOff[i] as number) !== (src.localProvOff[i] as number)
+        (dst.localProvOffLo[i] as number) !== (src.localProvOffLo[i] as number) ||
+        (dst.localProvOffHi[i] as number) !== (src.localProvOffHi[i] as number)
       ) {
         dst.localProvKind[i] = PROV_UNKNOWN;
         dst.localProvParam[i] = -1;
-        dst.localProvOff[i] = 0;
+        dst.localProvOffLo[i] = 0;
+        dst.localProvOffHi[i] = 0;
         changed = true;
       }
     }
@@ -241,6 +259,13 @@ type WasmCfg = {
 };
 
 function opStackArity(mnemonic: string): { pops: number; pushes: number } | null {
+  if (mnemonic === "atomic.fence") return { pops: 0, pushes: 0 };
+  if (mnemonic === "memory.atomic.notify") return { pops: 2, pushes: 1 };
+  if (mnemonic === "memory.atomic.wait32" || mnemonic === "memory.atomic.wait64") return { pops: 3, pushes: 1 };
+  if (mnemonic.indexOf(".atomic.load") >= 0) return { pops: 1, pushes: 1 };
+  if (mnemonic.indexOf(".atomic.store") >= 0) return { pops: 2, pushes: 0 };
+  if (mnemonic.indexOf(".cmpxchg") >= 0) return { pops: 3, pushes: 1 };
+  if (mnemonic.indexOf(".atomic.rmw") >= 0) return { pops: 2, pushes: 1 };
   switch (mnemonic) {
     case "nop":
     case "block":
@@ -485,10 +510,10 @@ function isStoreMnemonic(m: string): boolean {
 }
 
 function storeWidthBytes(m: string): number {
-  if (m === "i32.store8" || m === "i64.store8") return 1;
-  if (m === "i32.store16" || m === "i64.store16") return 2;
-  if (m === "i32.store" || m === "f32.store" || m === "i64.store32") return 4;
-  if (m === "i64.store" || m === "f64.store") return 8;
+  if (m === "i32.store8" || m === "i64.store8" || m === "i32.atomic.store8" || m === "i64.atomic.store8" || m.indexOf(".atomic.rmw8.") >= 0) return 1;
+  if (m === "i32.store16" || m === "i64.store16" || m === "i32.atomic.store16" || m === "i64.atomic.store16" || m.indexOf(".atomic.rmw16.") >= 0) return 2;
+  if (m === "i32.store" || m === "f32.store" || m === "i64.store32" || m === "i32.atomic.store" || m === "i64.atomic.store32" || m.indexOf(".atomic.rmw32.") >= 0 || m.startsWith("i32.atomic.rmw.")) return 4;
+  if (m === "i64.store" || m === "f64.store" || m === "i64.atomic.store" || m.startsWith("i64.atomic.rmw.")) return 8;
   if (m === "v128.store") return 16;
   return 0;
 }
@@ -622,19 +647,35 @@ function writableParamCovered(
   return false;
 }
 
+const SAFE_U64_MAX_HI32 = 0x001fffff;
+
 function isAuthorizedSecretStore(
   provKind: number,
   provParam: number,
-  provOff: number,
-  memOffset: number,
+  provOffLo: number,
+  provOffHi: number,
+  memOffsetLo: number,
+  memOffsetHi: number,
   width: number,
+  isMemory64: boolean,
   spec: RoutineSpec,
   secrets: SpecSecrets,
   fixedPtrBases: readonly number[],
 ): boolean {
-  if (width <= 0) return false;
-  const eff = (provOff >>> 0) + memOffset;
-  if (eff > 0xffffffff || eff + width > 0x1_0000_0000) return false;
+  if (width <= 0 || !Number.isSafeInteger(width)) return false;
+  const loSum = (provOffLo >>> 0) + (memOffsetLo >>> 0);
+  const carry = loSum >= 0x100000000 ? 1 : 0;
+  const effLo = loSum >>> 0;
+  const effHi = (provOffHi >>> 0) + (memOffsetHi >>> 0) + carry;
+  if (!isMemory64) {
+    if (effHi !== 0) return false;
+    if (effLo + width > 0x1_0000_0000) return false;
+  } else {
+    // Reject any 64-bit wraparound or offset outside exact safe integers (2^53 - 1).
+    if (effHi > SAFE_U64_MAX_HI32) return false;
+  }
+  const eff = effHi * 0x100000000 + effLo;
+  if (eff > Number.MAX_SAFE_INTEGER - width) return false;
 
   if (provKind === PROV_PARAM_PTR && provParam >= 0 && provParam < spec.params.length) {
     const p = spec.params[provParam] as SpecParam;
@@ -675,15 +716,23 @@ function lookupReturnClassification(
   return { classification: "public", reason: null };
 }
 
-type PoppedSlot = { taint: number; provKind: number; provParam: number; provOff: number };
+type PoppedSlot = { taint: number; provKind: number; provParam: number; provOffLo: number; provOffHi: number };
 
-function pushSlot(st: WasmTaintState, taint: number, provKind: number, provParam: number, provOff: number): boolean {
+function pushSlot(
+  st: WasmTaintState,
+  taint: number,
+  provKind: number,
+  provParam: number,
+  provOffLo: number,
+  provOffHi: number = 0,
+): boolean {
   if (st.stackLen >= MAX_WASM_STACK) return false;
   const i = st.stackLen;
   st.stack[i] = taint & 1;
   st.stackProvKind[i] = provKind;
   st.stackProvParam[i] = provParam;
-  st.stackProvOff[i] = provOff;
+  st.stackProvOffLo[i] = provOffLo >>> 0;
+  st.stackProvOffHi[i] = provOffHi >>> 0;
   st.stackLen = i + 1;
   return true;
 }
@@ -696,7 +745,8 @@ function popSlot(st: WasmTaintState): PoppedSlot | null {
     taint: st.stack[i] as number,
     provKind: st.stackProvKind[i] as number,
     provParam: st.stackProvParam[i] as number,
-    provOff: st.stackProvOff[i] as number,
+    provOffLo: st.stackProvOffLo[i] as number,
+    provOffHi: st.stackProvOffHi[i] as number,
   };
 }
 
@@ -708,7 +758,8 @@ function unwindStack(st: WasmTaintState, targetBase: number, arity: number): boo
       st.stack[targetBase + k] = st.stack[srcStart + k] as number;
       st.stackProvKind[targetBase + k] = st.stackProvKind[srcStart + k] as number;
       st.stackProvParam[targetBase + k] = st.stackProvParam[srcStart + k] as number;
-      st.stackProvOff[targetBase + k] = st.stackProvOff[srcStart + k] as number;
+      st.stackProvOffLo[targetBase + k] = st.stackProvOffLo[srcStart + k] as number;
+      st.stackProvOffHi[targetBase + k] = st.stackProvOffHi[srcStart + k] as number;
     }
   }
   st.stackLen = targetBase + arity;
@@ -726,8 +777,9 @@ function stepWasmInsn(
   spec: RoutineSpec,
   secrets: SpecSecrets,
   fixedPtrBases: readonly number[],
-  model: Wasm32CtModelId,
+  model: WasmCtModelId,
   enforceCt: boolean,
+  isMemory64: boolean,
 ): StepResult {
   const m = ins.mnemonic;
 
@@ -857,10 +909,21 @@ function stepWasmInsn(
     return { ok: true, outs, returned };
   }
 
-  // Constants with address provenance
+  // Constants with address provenance (fail closed on unexpected immediate kind)
   if (m === "i32.const") {
-    const c = ins.imm.kind === "i32" ? (ins.imm.value >>> 0) : 0;
-    if (!pushSlot(next, 0, PROV_CONST_ADDR, -1, c)) {
+    if (ins.imm.kind !== "i32") {
+      return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `i32.const missing i32 immediate at 0x${ins.offset.toString(16)}`);
+    }
+    if (!pushSlot(next, 0, PROV_CONST_ADDR, -1, ins.imm.value >>> 0, 0)) {
+      return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
+    }
+    return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
+  }
+  if (m === "i64.const") {
+    if (ins.imm.kind !== "i64") {
+      return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `i64.const missing i64 immediate at 0x${ins.offset.toString(16)}`);
+    }
+    if (!pushSlot(next, 0, PROV_CONST_ADDR, -1, ins.imm.lo >>> 0, ins.imm.hi >>> 0)) {
       return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
     }
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
@@ -878,7 +941,8 @@ function stepWasmInsn(
         next.locals[li] as number,
         next.localProvKind[li] as number,
         next.localProvParam[li] as number,
-        next.localProvOff[li] as number,
+        next.localProvOffLo[li] as number,
+        next.localProvOffHi[li] as number,
       )
     ) {
       return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
@@ -895,7 +959,8 @@ function stepWasmInsn(
     next.locals[li] = v.taint;
     next.localProvKind[li] = v.provKind;
     next.localProvParam[li] = v.provParam;
-    next.localProvOff[li] = v.provOff;
+    next.localProvOffLo[li] = v.provOffLo;
+    next.localProvOffHi[li] = v.provOffHi;
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
   }
   if (m === "local.tee") {
@@ -907,14 +972,15 @@ function stepWasmInsn(
     next.locals[li] = next.stack[top] as number;
     next.localProvKind[li] = next.stackProvKind[top] as number;
     next.localProvParam[li] = next.stackProvParam[top] as number;
-    next.localProvOff[li] = next.stackProvOff[top] as number;
+    next.localProvOffLo[li] = next.stackProvOffLo[top] as number;
+    next.localProvOffHi[li] = next.stackProvOffHi[top] as number;
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
   }
   if (m === "global.get") {
     if (ins.imm.kind !== "u32" || ins.imm.value >= next.globals.length) {
       return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `out-of-range global.get at 0x${ins.offset.toString(16)}`);
     }
-    if (!pushSlot(next, next.globals[ins.imm.value] as number, PROV_UNKNOWN, -1, 0)) {
+    if (!pushSlot(next, next.globals[ins.imm.value] as number, PROV_UNKNOWN, -1, 0, 0)) {
       return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
     }
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
@@ -929,7 +995,7 @@ function stepWasmInsn(
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
   }
 
-  // Pointer-offset addition provenance (`i32.add`)
+  // Pointer-offset addition provenance (`i32.add` / `i64.add`)
   if (m === "i32.add") {
     const b = popSlot(next);
     const a = popSlot(next);
@@ -937,23 +1003,145 @@ function stepWasmInsn(
     const tOut = a.taint | b.taint;
     let pKind = PROV_UNKNOWN;
     let pParam = -1;
-    let pOff = 0;
-    if (tOut === 0) {
+    let pOffLo = 0;
+    if (tOut === 0 && a.provOffHi === 0 && b.provOffHi === 0) {
       if (a.provKind === PROV_PARAM_PTR && b.provKind === PROV_CONST_ADDR) {
-        const sum = (a.provOff >>> 0) + (b.provOff >>> 0);
-        if (sum <= 0xffffffff) { pKind = PROV_PARAM_PTR; pParam = a.provParam; pOff = sum; }
+        const sum = (a.provOffLo >>> 0) + (b.provOffLo >>> 0);
+        if (sum <= 0xffffffff) { pKind = PROV_PARAM_PTR; pParam = a.provParam; pOffLo = sum >>> 0; }
       } else if (b.provKind === PROV_PARAM_PTR && a.provKind === PROV_CONST_ADDR) {
-        const sum = (b.provOff >>> 0) + (a.provOff >>> 0);
-        if (sum <= 0xffffffff) { pKind = PROV_PARAM_PTR; pParam = b.provParam; pOff = sum; }
+        const sum = (b.provOffLo >>> 0) + (a.provOffLo >>> 0);
+        if (sum <= 0xffffffff) { pKind = PROV_PARAM_PTR; pParam = b.provParam; pOffLo = sum >>> 0; }
       } else if (a.provKind === PROV_CONST_ADDR && b.provKind === PROV_CONST_ADDR) {
         pKind = PROV_CONST_ADDR;
-        pOff = ((a.provOff >>> 0) + (b.provOff >>> 0)) >>> 0;
+        pOffLo = ((a.provOffLo >>> 0) + (b.provOffLo >>> 0)) >>> 0;
       }
     }
-    if (!pushSlot(next, tOut, pKind, pParam, pOff)) {
+    if (!pushSlot(next, tOut, pKind, pParam, pOffLo, 0)) {
       return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
     }
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
+  }
+  if (m === "i64.add") {
+    const b = popSlot(next);
+    const a = popSlot(next);
+    if (a === null || b === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at i64.add`);
+    const tOut = a.taint | b.taint;
+    let pKind = PROV_UNKNOWN;
+    let pParam = -1;
+    let pOffLo = 0;
+    let pOffHi = 0;
+    if (tOut === 0) {
+      const loSum = (a.provOffLo >>> 0) + (b.provOffLo >>> 0);
+      const carry = loSum >= 0x100000000 ? 1 : 0;
+      const hiSum = (a.provOffHi >>> 0) + (b.provOffHi >>> 0) + carry;
+      if (a.provKind === PROV_PARAM_PTR && b.provKind === PROV_CONST_ADDR) {
+        if (hiSum < 0x100000000) { pKind = PROV_PARAM_PTR; pParam = a.provParam; pOffLo = loSum >>> 0; pOffHi = hiSum >>> 0; }
+      } else if (b.provKind === PROV_PARAM_PTR && a.provKind === PROV_CONST_ADDR) {
+        if (hiSum < 0x100000000) { pKind = PROV_PARAM_PTR; pParam = b.provParam; pOffLo = loSum >>> 0; pOffHi = hiSum >>> 0; }
+      } else if (a.provKind === PROV_CONST_ADDR && b.provKind === PROV_CONST_ADDR) {
+        pKind = PROV_CONST_ADDR;
+        pOffLo = loSum >>> 0;
+        pOffHi = hiSum >>> 0;
+      }
+    }
+    if (!pushSlot(next, tOut, pKind, pParam, pOffLo, pOffHi)) {
+      return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
+    }
+    return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
+  }
+
+  // WebAssembly Threads & Atomics (0xfe) on unshared memory
+  if (ins.opcode === 0xfe) {
+    const sub = ins.subOpcode;
+    if (sub === 0x03) {
+      // atomic.fence: stack-neutral barrier
+      return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
+    }
+    if (sub === 0x00) {
+      // memory.atomic.notify: [addr, count] -> [i32]
+      const cnt = popSlot(next);
+      const addr = popSlot(next);
+      if (cnt === null || addr === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at ${m}`);
+      if (enforceCt && addr.taint !== 0) {
+        return fail("ct-secret-mem-addr", ins, "constant-time", m, `atomic notify '${m}' address depends on secret data at offset 0x${ins.offset.toString(16)}`);
+      }
+      if (enforceCt && latency === "variable" && (cnt.taint !== 0 || next.memTaint !== 0)) {
+        return fail("ct-secret-var-latency", ins, "constant-time", m, `variable-latency '${m}' operates on secret count or secret memory at offset 0x${ins.offset.toString(16)}`);
+      }
+      if (!pushSlot(next, 0, PROV_UNKNOWN, -1, 0, 0)) {
+        return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
+      }
+      return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
+    }
+    if (sub === 0x01 || sub === 0x02) {
+      // memory.atomic.wait32 / wait64: [addr, expected, timeout] -> [i32]
+      const timeout = popSlot(next);
+      const exp = popSlot(next);
+      const addr = popSlot(next);
+      if (timeout === null || exp === null || addr === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at ${m}`);
+      if (enforceCt && addr.taint !== 0) {
+        return fail("ct-secret-mem-addr", ins, "constant-time", m, `atomic wait '${m}' address depends on secret data at offset 0x${ins.offset.toString(16)}`);
+      }
+      if (enforceCt && latency === "variable" && (timeout.taint !== 0 || exp.taint !== 0 || next.memTaint !== 0)) {
+        return fail("ct-secret-var-latency", ins, "constant-time", m, `variable-latency '${m}' depends on secret operand or secret memory at offset 0x${ins.offset.toString(16)}`);
+      }
+      if (!pushSlot(next, 0, PROV_UNKNOWN, -1, 0, 0)) {
+        return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
+      }
+      return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
+    }
+    if (sub !== null && sub >= 0x1e && sub <= 0x4e) {
+      // Atomic RMW (0x1e..0x47) and cmpxchg (0x48..0x4e)
+      const isCmpxchg = sub >= 0x48;
+      const val = popSlot(next);
+      const exp = isCmpxchg ? popSlot(next) : null;
+      const addr = popSlot(next);
+      if (val === null || addr === null || (isCmpxchg && exp === null)) {
+        return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at ${m}`);
+      }
+      if (enforceCt && addr.taint !== 0) {
+        return fail("ct-secret-mem-addr", ins, "constant-time", m, `atomic '${m}' address depends on secret data at offset 0x${ins.offset.toString(16)}`);
+      }
+      const expTaint = exp !== null ? exp.taint : 0;
+      const oldMemTaint = next.memTaint;
+      // Implicit old-memory taint (`oldMemTaint`) or any secret explicit operand fails variable-latency CT!
+      if (enforceCt && latency === "variable" && (val.taint !== 0 || expTaint !== 0 || oldMemTaint !== 0)) {
+        return fail("ct-secret-var-latency", ins, "constant-time", m, `variable-latency atomic '${m}' depends on secret operand or secret memory at offset 0x${ins.offset.toString(16)}`);
+      }
+      if (val.taint !== 0) {
+        next.memTaint = 1;
+        next.wroteSecretMem = 1;
+        if (ins.imm.kind !== "memarg") {
+          return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `atomic '${m}' missing memarg immediate at offset 0x${ins.offset.toString(16)}`);
+        }
+        if (!isMemory64 && ins.imm.offsetHi !== 0) {
+          return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `64-bit memarg offset is disallowed in wasm32 side-channel verifier at offset 0x${ins.offset.toString(16)}`);
+        }
+        const width = storeWidthBytes(m);
+        if (
+          !isAuthorizedSecretStore(
+            addr.provKind,
+            addr.provParam,
+            addr.provOffLo,
+            addr.provOffHi,
+            ins.imm.offset,
+            ins.imm.offsetHi,
+            width,
+            isMemory64,
+            spec,
+            secrets,
+            fixedPtrBases,
+          )
+        ) {
+          next.unauthorizedSecretWrite = 1;
+        }
+      }
+      if (!pushSlot(next, oldMemTaint, PROV_UNKNOWN, -1, 0, 0)) {
+        return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
+      }
+      return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
+    }
+    // Atomic loads (0x10..0x16) and stores (0x17..0x1d) fall through to isLoadMnemonic / isStoreMnemonic below.
   }
 
   // Memory loads and stores
@@ -961,12 +1149,12 @@ function stepWasmInsn(
     const addr = popSlot(next);
     if (addr === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at ${m}`);
     if (enforceCt && addr.taint !== 0) {
-      return fail("ct-secret-mem-addr", ins, "constant-time", m, `wasm32 load '${m}' address depends on secret data at offset 0x${ins.offset.toString(16)}`);
+      return fail("ct-secret-mem-addr", ins, "constant-time", m, `${isMemory64 ? "wasm64" : "wasm32"} load '${m}' address depends on secret data at offset 0x${ins.offset.toString(16)}`);
     }
     if (enforceCt && latency === "variable" && next.memTaint !== 0) {
       return fail("ct-secret-var-latency", ins, "constant-time", m, `variable-latency load '${m}' reads secret memory at offset 0x${ins.offset.toString(16)}`);
     }
-    if (!pushSlot(next, next.memTaint, PROV_UNKNOWN, -1, 0)) {
+    if (!pushSlot(next, next.memTaint, PROV_UNKNOWN, -1, 0, 0)) {
       return fail("ct-analysis-budget", ins, "taint-fixpoint", "stack-cap", `operand stack exceeded ${String(MAX_WASM_STACK)}`);
     }
     return { ok: true, outs: [{ pc: nextPc, state: next }], returned: null };
@@ -976,7 +1164,7 @@ function stepWasmInsn(
     const addr = popSlot(next);
     if (val === null || addr === null) return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `stack underflow at ${m}`);
     if (enforceCt && addr.taint !== 0) {
-      return fail("ct-secret-mem-addr", ins, "constant-time", m, `wasm32 store '${m}' address depends on secret data at offset 0x${ins.offset.toString(16)}`);
+      return fail("ct-secret-mem-addr", ins, "constant-time", m, `${isMemory64 ? "wasm64" : "wasm32"} store '${m}' address depends on secret data at offset 0x${ins.offset.toString(16)}`);
     }
     if (enforceCt && latency === "variable" && val.taint !== 0) {
       return fail("ct-secret-var-latency", ins, "constant-time", m, `variable-latency store '${m}' writes secret data at offset 0x${ins.offset.toString(16)}`);
@@ -987,12 +1175,25 @@ function stepWasmInsn(
       if (ins.imm.kind !== "memarg" && ins.imm.kind !== "memarg_lane") {
         return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `store '${m}' missing memarg immediate at offset 0x${ins.offset.toString(16)}`);
       }
-      if (ins.imm.offsetHi !== 0) {
-        return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `64-bit memarg offset is not yet supported in wasm32 side-channel verifier at offset 0x${ins.offset.toString(16)}`);
+      if (!isMemory64 && ins.imm.offsetHi !== 0) {
+        return fail("ct-unmodeled-insn", ins, "taint-transfer", m, `64-bit memarg offset is disallowed in wasm32 side-channel verifier at offset 0x${ins.offset.toString(16)}`);
       }
-      const memOffset = ins.imm.offset;
       const width = storeWidthBytes(m);
-      if (!isAuthorizedSecretStore(addr.provKind, addr.provParam, addr.provOff, memOffset, width, spec, secrets, fixedPtrBases)) {
+      if (
+        !isAuthorizedSecretStore(
+          addr.provKind,
+          addr.provParam,
+          addr.provOffLo,
+          addr.provOffHi,
+          ins.imm.offset,
+          ins.imm.offsetHi,
+          width,
+          isMemory64,
+          spec,
+          secrets,
+          fixedPtrBases,
+        )
+      ) {
         next.unauthorizedSecretWrite = 1;
       }
     }
@@ -1011,8 +1212,26 @@ function stepWasmInsn(
     }
     if (next.memTaint !== 0) {
       next.wroteSecretMem = 1;
-      const w = len.provKind === PROV_CONST_ADDR ? (len.provOff >>> 0) : 0;
-      if (w <= 0 || !isAuthorizedSecretStore(dst.provKind, dst.provParam, dst.provOff, 0, w, spec, secrets, fixedPtrBases)) {
+      const w =
+        len.provKind === PROV_CONST_ADDR && len.provOffHi <= SAFE_U64_MAX_HI32
+          ? len.provOffHi * 0x100000000 + (len.provOffLo >>> 0)
+          : 0;
+      if (
+        w <= 0 ||
+        !isAuthorizedSecretStore(
+          dst.provKind,
+          dst.provParam,
+          dst.provOffLo,
+          dst.provOffHi,
+          0,
+          0,
+          w,
+          isMemory64,
+          spec,
+          secrets,
+          fixedPtrBases,
+        )
+      ) {
         next.unauthorizedSecretWrite = 1;
       }
     }
@@ -1032,8 +1251,26 @@ function stepWasmInsn(
     if (val.taint !== 0) {
       next.memTaint = 1;
       next.wroteSecretMem = 1;
-      const w = len.provKind === PROV_CONST_ADDR ? (len.provOff >>> 0) : 0;
-      if (w <= 0 || !isAuthorizedSecretStore(dst.provKind, dst.provParam, dst.provOff, 0, w, spec, secrets, fixedPtrBases)) {
+      const w =
+        len.provKind === PROV_CONST_ADDR && len.provOffHi <= SAFE_U64_MAX_HI32
+          ? len.provOffHi * 0x100000000 + (len.provOffLo >>> 0)
+          : 0;
+      if (
+        w <= 0 ||
+        !isAuthorizedSecretStore(
+          dst.provKind,
+          dst.provParam,
+          dst.provOffLo,
+          dst.provOffHi,
+          0,
+          0,
+          w,
+          isMemory64,
+          spec,
+          secrets,
+          fixedPtrBases,
+        )
+      ) {
         next.unauthorizedSecretWrite = 1;
       }
     }
@@ -1112,28 +1349,101 @@ export function verifySideChannelWasm32(
   hints: ProofHints | null,
   model: Wasm32CtModelId = "wasm32-ct-v1",
 ): SideChannelResult {
+  return verifySideChannelWasmImpl(moduleBytes, funcSelector, spec, hints, model, false, false);
+}
+
+export function verifySideChannelWasm64(
+  moduleBytes: readonly number[],
+  funcSelector: string,
+  spec: RoutineSpec,
+  hints: ProofHints | null,
+  model: Wasm64CtModelId = "wasm64-ct-v1",
+): SideChannelResult {
+  return verifySideChannelWasmImpl(moduleBytes, funcSelector, spec, hints, model, true, false);
+}
+
+export function verifySideChannelWasm32Threads(
+  moduleBytes: readonly number[],
+  funcSelector: string,
+  spec: RoutineSpec,
+  hints: ProofHints | null,
+  model: WasmThreadsCtModelId = "wasm32-threads-ct-v1",
+): SideChannelResult {
+  return verifySideChannelWasmImpl(moduleBytes, funcSelector, spec, hints, model, false, true);
+}
+
+export function verifySideChannelWasm64Threads(
+  moduleBytes: readonly number[],
+  funcSelector: string,
+  spec: RoutineSpec,
+  hints: ProofHints | null,
+  model: WasmThreadsCtModelId = "wasm64-threads-ct-v1",
+): SideChannelResult {
+  return verifySideChannelWasmImpl(moduleBytes, funcSelector, spec, hints, model, true, true);
+}
+
+function verifySideChannelWasmImpl(
+  moduleBytes: readonly number[],
+  funcSelector: string,
+  spec: RoutineSpec,
+  hints: ProofHints | null,
+  model: WasmCtModelId,
+  isMemory64: boolean,
+  allowThreads: boolean,
+): SideChannelResult {
+  const targetName = allowThreads
+    ? (isMemory64 ? "wasm64-threads" : "wasm32-threads")
+    : (isMemory64 ? "wasm64" : "wasm32");
   const secrets = spec.secrets ?? null;
   if (secrets === null) {
     return fail("prove-no-secrets-declared", null, "spec", "secrets", "spec.json has no secrets block");
   }
-  if (hints !== null && hints.target !== "wasm32") {
-    return fail("ct-binding-mismatch", null, "entry-binding", hints.target, `wasm32 side-channel verifier requires hints.target 'wasm32', got '${hints.target}'`);
+  if (hints !== null && hints.target !== targetName) {
+    return fail("ct-binding-mismatch", null, "entry-binding", hints.target, `${targetName} side-channel verifier requires hints.target '${targetName}', got '${hints.target}'`);
   }
-  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: false });
+  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: allowThreads });
   if (!decoded.ok) {
     return fail("ct-unmodeled-insn", null, "decode", decoded.code, decoded.message);
   }
   const mod = decoded.module;
+  let hasMemory0 = false;
+  let mem0Is64 = false;
   for (let i = 0; i < mod.imports.length; i++) {
     const im = mod.imports[i] as (typeof mod.imports)[number];
-    if (im.desc.kind === "memory" && im.desc.memoryType.limits.memory64 === true) {
-      return fail("ct-unmodeled-insn", null, "decode", "memory64", "wasm64 (memory64) modules are not yet supported by the wasm32 side-channel verifier");
+    if (im.desc.kind === "memory") {
+      if (im.desc.memoryType.limits.shared === true) {
+        return fail(
+          "ct-shared-memory-unsupported",
+          null,
+          "constant-time",
+          "shared-memory",
+          "side-channel verification unconditionally refuses shared linear memory modules",
+        );
+      }
+      if (!hasMemory0) { hasMemory0 = true; mem0Is64 = im.desc.memoryType.limits.memory64 === true; }
+      if (!isMemory64 && im.desc.memoryType.limits.memory64 === true) {
+        return fail("ct-unmodeled-insn", null, "decode", "memory64", "wasm64 (memory64) modules are not supported by the wasm32 side-channel verifier");
+      }
     }
   }
   for (let i = 0; i < mod.memories.length; i++) {
-    if ((mod.memories[i] as (typeof mod.memories)[number]).limits.memory64 === true) {
-      return fail("ct-unmodeled-insn", null, "decode", "memory64", "wasm64 (memory64) modules are not yet supported by the wasm32 side-channel verifier");
+    const lim = (mod.memories[i] as (typeof mod.memories)[number]).limits;
+    if (lim.shared === true) {
+      return fail(
+        "ct-shared-memory-unsupported",
+        null,
+        "constant-time",
+        "shared-memory",
+        "side-channel verification unconditionally refuses shared linear memory modules",
+      );
     }
+    if (!hasMemory0) { hasMemory0 = true; mem0Is64 = lim.memory64 === true; }
+    if (!isMemory64 && lim.memory64 === true) {
+      return fail("ct-unmodeled-insn", null, "decode", "memory64", "wasm64 (memory64) modules are not supported by the wasm32 side-channel verifier");
+    }
+  }
+  if (isMemory64 && hasMemory0 && !mem0Is64) {
+    return fail("ct-unmodeled-insn", null, "decode", "memory32", "wasm64 side-channel verifier requires a memory64 module");
   }
   const resolved = resolveWasmFuncBody(mod, funcSelector);
   if (!resolved.ok) {
@@ -1144,6 +1454,15 @@ export function verifySideChannelWasm32(
   const insns = body.insns;
   if (insns.length === 0) {
     return fail("ct-unmodeled-insn", null, "decode", "empty", "empty wasm32 function body");
+  }
+  if (body.bodySize > MAX_WASM_CT_BODY_BYTES) {
+    return fail(
+      "ct-analysis-budget",
+      insns[0] as WasmInsn,
+      "entry-binding",
+      "body-size",
+      `${targetName} function body (${String(body.bodySize)} bytes) exceeds side-channel size cap (${String(MAX_WASM_CT_BODY_BYTES)} bytes)`,
+    );
   }
   if (funcType.results.length > 1) {
     return fail("ct-unmodeled-insn", insns[0] as WasmInsn, "entry-binding", "multi-value", "multi-value wasm32 returns are not supported");
@@ -1187,7 +1506,7 @@ export function verifySideChannelWasm32(
   }
 
   // Shared binding resolution identical to `smt-wasm32.ts`
-  const bindings = buildWasmBindings(spec, hints, funcType.params.length, resultTypes, localTypes);
+  const bindings = buildWasmBindings(spec, hints, funcType.params.length, resultTypes, localTypes, isMemory64);
   if (!bindings.ok) {
     return fail("ct-binding-mismatch", insns[0] as WasmInsn, "entry-binding", bindings.code, bindings.message);
   }
@@ -1226,7 +1545,7 @@ export function verifySideChannelWasm32(
     const p = spec.params[i] as SpecParam;
     const loc = paramBindings.get(p.name);
     if (loc === undefined) {
-      return fail("ct-binding-mismatch", insns[0] as WasmInsn, "entry-binding", p.name, `parameter '${p.name}' has no resolved wasm32 binding`);
+      return fail("ct-binding-mismatch", insns[0] as WasmInsn, "entry-binding", p.name, `parameter '${p.name}' has no resolved ${targetName} binding`);
     }
     const localIdx = parseCanonicalWasmLocalIndex(loc);
     if (localIdx !== null) {
@@ -1234,8 +1553,12 @@ export function verifySideChannelWasm32(
       if (p.kind === "ptr") {
         entry.localProvKind[localIdx] = PROV_PARAM_PTR;
         entry.localProvParam[localIdx] = i;
-        entry.localProvOff[localIdx] = 0;
+        entry.localProvOffLo[localIdx] = 0;
+        entry.localProvOffHi[localIdx] = 0;
       }
+    } else if (isMemory64) {
+      const h = parseWasmU64Hex(loc);
+      fixedPtrBases.push(h !== null && h.hi <= SAFE_U64_MAX_HI32 ? h.hi * 0x100000000 + h.lo : -1);
     } else {
       const hexBase = parseWasmU32Hex(loc);
       fixedPtrBases.push(hexBase !== null ? hexBase : -1);
@@ -1268,7 +1591,8 @@ export function verifySideChannelWasm32(
       entry.locals[localIdx] = 1;
       entry.localProvKind[localIdx] = PROV_UNKNOWN;
       entry.localProvParam[localIdx] = -1;
-      entry.localProvOff[localIdx] = 0;
+      entry.localProvOffLo[localIdx] = 0;
+      entry.localProvOffHi[localIdx] = 0;
     }
     if (sp.scope === "pointee" || sp.scope === "both") {
       entry.memTaint = 1;
@@ -1278,12 +1602,19 @@ export function verifySideChannelWasm32(
     }
   }
 
-  // Fixpoint over instruction indices 0..insns.length-1
-  const inStates: WasmTaintState[] = [];
-  const hasInState: boolean[] = [];
-  for (let i = 0; i < insns.length; i++) {
-    inStates.push(i === 0 ? entry : allocState(localCount, globalCount));
-    hasInState.push(i === 0);
+  // Fixpoint over instruction indices 0..insns.length-1 with bounded lazy state allocation.
+  const inStates: (WasmTaintState | null)[] = new Array<WasmTaintState | null>(insns.length).fill(null);
+  inStates[0] = entry;
+  const slotsPerState = localCount + globalCount + MAX_WASM_STACK;
+  let allocatedStateSlots = slotsPerState;
+  if (allocatedStateSlots > MAX_WASM_CT_STATE_SLOTS) {
+    return fail(
+      "ct-analysis-budget",
+      insns[0] as WasmInsn,
+      "taint-fixpoint",
+      "state-budget",
+      `${targetName} taint state allocation budget (${String(MAX_WASM_CT_STATE_SLOTS)} slots) exceeded`,
+    );
   }
 
   const maxSteps = Math.min(1_000_000, Math.max(4096, insns.length * MAX_RPO_PASSES));
@@ -1293,22 +1624,33 @@ export function verifySideChannelWasm32(
   for (let pass = 0; pass < MAX_RPO_PASSES; pass++) {
     let changed = false;
     for (let pc = 0; pc < insns.length; pc++) {
-      if (hasInState[pc] !== true) continue;
+      const st = inStates[pc];
+      if (st === null || st === undefined) continue;
       totalSteps += 1;
       if (totalSteps > maxSteps) {
         return fail("ct-analysis-budget", insns[pc] as WasmInsn, "taint-fixpoint", "steps:" + String(totalSteps), `wasm32 taint fixpoint exceeded step budget (${String(maxSteps)})`);
       }
-      const stepRes = stepWasmInsn(inStates[pc] as WasmTaintState, pc, insns[pc] as WasmInsn, cfg, spec, secrets, fixedPtrBases, model, false);
+      const stepRes = stepWasmInsn(st, pc, insns[pc] as WasmInsn, cfg, spec, secrets, fixedPtrBases, model, false, isMemory64);
       if (!stepRes.ok) return stepRes;
       for (let e = 0; e < stepRes.outs.length; e++) {
         const out = stepRes.outs[e] as OutEdge;
         if (out.pc < 0 || out.pc >= insns.length) continue;
-        if (hasInState[out.pc] !== true) {
+        const existing = inStates[out.pc];
+        if (existing === null || existing === undefined) {
+          allocatedStateSlots += slotsPerState;
+          if (allocatedStateSlots > MAX_WASM_CT_STATE_SLOTS) {
+            return fail(
+              "ct-analysis-budget",
+              insns[out.pc] as WasmInsn,
+              "taint-fixpoint",
+              "state-budget",
+              `${targetName} taint state allocation budget (${String(MAX_WASM_CT_STATE_SLOTS)} slots) exceeded`,
+            );
+          }
           inStates[out.pc] = cloneState(out.state);
-          hasInState[out.pc] = true;
           changed = true;
         } else {
-          const jr = joinStateInto(inStates[out.pc] as WasmTaintState, out.state);
+          const jr = joinStateInto(existing, out.state);
           if (!jr.ok) {
             return fail("ct-unmodeled-insn", insns[out.pc] as WasmInsn, "taint-fixpoint", "stack-mismatch", `inconsistent operand stack height at pc ${String(out.pc)}`);
           }
@@ -1347,9 +1689,10 @@ export function verifySideChannelWasm32(
 
   // Final deterministic pass: enforce constant-time checks and exit-site erasure.
   for (let pc = 0; pc < insns.length; pc++) {
-    if (hasInState[pc] !== true) continue;
+    const st = inStates[pc];
+    if (st === null || st === undefined) continue;
     const ins = insns[pc] as WasmInsn;
-    const checked = stepWasmInsn(inStates[pc] as WasmTaintState, pc, ins, cfg, spec, secrets, fixedPtrBases, model, true);
+    const checked = stepWasmInsn(st, pc, ins, cfg, spec, secrets, fixedPtrBases, model, true, isMemory64);
     if (!checked.ok) return checked;
 
     if (checked.returned !== null) {
@@ -1461,7 +1804,7 @@ export function verifySideChannelWasm32(
     cpuTimingModeAttested: false,
     hostJitErasureUnverified: true,
     latencyTableSha256: latencyTableWasm32Sha256(model),
-    transferTablesSha256: transferTablesWasm32Sha256(),
+    transferTablesSha256: transferTablesWasm32Sha256(model),
     declassified,
     erasedRegsChecked: localCount + globalCount,
     erasedStackBytes: 0,

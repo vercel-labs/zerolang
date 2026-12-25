@@ -3,12 +3,15 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { parseHexInput } from "../src/verify/parse-hex.ts";
+import { parseHexInput, parseHexSource } from "../src/verify/parse-hex.ts";
 import {
   labelOffset,
   lineAtOffset,
   MAX_GAP_FILL,
+  measureParsedHexWithGaps,
+  packHexWithGaps,
   parseHexWithGaps,
+  parseHexWithGapsFromSource,
   parseHexWithMap,
   type ByteSourceMap,
   type ParseMapResult,
@@ -390,5 +393,64 @@ test("parseHexWithGaps fills valid gaps and refuses cumulative gaps past the lim
   if (refused.ok === false) {
     assert.equal(refused.error.code, "ruler-gap");
     assert.equal(refused.error.line, 3);
+  }
+});
+
+test("packHexWithGaps matches parseHexWithGaps on contiguous, gapped, le32, and refused inputs", () => {
+  const cases: readonly { name: string; text: string; expectedGaps: number }[] = [
+    { name: "contiguous", text: "0000: 31 c0 ; xor\n0002: c3 ; ret\n", expectedGaps: 0 },
+    { name: "gapped", text: "0000: 7f 45\n0008: 90\n", expectedGaps: 6 },
+    { name: "trailing-empty-ruler", text: "0000: 7f 45\n0008: ; pad\n", expectedGaps: 6 },
+    { name: "le32-gapped", text: "# word-order: le32\n0000: aa0103e0\n0008: 31 c0\n", expectedGaps: 4 },
+  ];
+
+  for (const tc of cases) {
+    const packed = packHexWithGaps(tc.text);
+    const mapped = parseHexWithGaps(tc.text, tc.name + ".hex");
+    assert.equal(packed.ok, true, tc.name);
+    assert.equal(mapped.ok, true, tc.name);
+    if (packed.ok && mapped.ok) {
+      assert.equal(packed.gaps, tc.expectedGaps, tc.name);
+      assert.deepEqual(Array.from(packed.buffer), mapped.map.bytes, tc.name);
+    }
+
+    const src = parseHexSource(tc.text);
+    assert.equal(src.ok, true, tc.name);
+    if (src.ok && mapped.ok) {
+      const measured = measureParsedHexWithGaps(src.source, MAX_GAP_FILL);
+      assert.equal(measured.ok, true, tc.name);
+      if (measured.ok) {
+        assert.equal(measured.totalBytes, mapped.map.bytes.length, tc.name);
+      }
+      const fromSrc = parseHexWithGapsFromSource(src.source, tc.name + ".hex", MAX_GAP_FILL);
+      assert.deepEqual(fromSrc, mapped, tc.name);
+    }
+  }
+
+  const step = Math.floor(MAX_GAP_FILL * 0.6);
+  const refusals: readonly { text: string; code: string; line: number }[] = [
+    { text: "; empty\n", code: "empty-input", line: 0 },
+    { text: "0000: zz 90\n", code: "bad-hex", line: 1 },
+    { text: "xyz: 90\n", code: "bad-offset", line: 1 },
+    { text: "0004: 90 90\n0002: c3\n", code: "ruler-backwards", line: 2 },
+    {
+      text: [
+        "00000000: 7f",
+        step.toString(16).padStart(8, "0") + ": 00",
+        (step * 2).toString(16).padStart(8, "0") + ": 00",
+        "",
+      ].join("\n"),
+      code: "ruler-gap",
+      line: 3,
+    },
+  ];
+
+  for (const r of refusals) {
+    const packed = packHexWithGaps(r.text);
+    assert.equal(packed.ok, false, r.code);
+    if (packed.ok === false) {
+      assert.equal(packed.error.code, r.code);
+      assert.equal(packed.error.line, r.line);
+    }
   }
 });

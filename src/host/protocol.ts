@@ -27,7 +27,11 @@ export type GuestOutcome =
   | "timeout"
   | "cpu-limit"
   | "step-limit"
+  | "rss-limit"
+  | "thread-limit"
   | "setup";
+
+export type MemoryEnforcementMode = "rlimit-as" | "cgroup-v2" | "advisory-poll";
 
 export type GuestFault = {
   signal: number;
@@ -161,11 +165,32 @@ export type GuestIsolation = {
   fs: boolean;
 };
 
+export type GuestCoverage = {
+  steps: number;
+  truncated: boolean;
+  saturated: boolean;
+  /** Compact `[offset, hits]` pairs sorted ascending by offset. */
+  insns: [number, number][];
+  /** Compact `[from, to, hits]` transition pairs sorted ascending by `(from, to)`. */
+  edges: [number, number, number][];
+};
+
 export type GuestRun = {
   ok: boolean;
   outcome: GuestOutcome;
   /** rax on return, as a 64-bit hex string. */
   result: string;
+  /** The 16 vector registers as 32-hex strings when the caller asked for them, else null. */
+  vectors?: string[] | null;
+  /**
+   * One entry per call of a re-entrant run, in order, each the register the call returned in.
+   * Present only when the run asked for more than one call.
+   */
+  calls?: string[] | null;
+  /** What the routine wrote to the pipe it was given at fd 4, as hex, when asked for it. */
+  pipeOut?: string | null;
+  /** Set when the routine wrote more than a case can capture, so the kept bytes are a prefix. */
+  pipeOutTruncated?: boolean | null;
   /** The same value read as a signed 64-bit integer. */
   resultDec: string;
   /** Process exit status: the guest's own, or 128 plus the signal that killed it. */
@@ -185,6 +210,12 @@ export type GuestRun = {
   argv: string[];
   /** The declared syscall set, by the names the caller wrote. */
   syscalls: { declared: string[] };
+  /**
+   * Which call a seccomp refusal was about, when the supervisor could see it. A run that ends
+   * this way names the number so a reader knows what to declare, rather than only that the
+   * filter said no.
+   */
+  seccomp?: { syscallNr: number };
   fixture: GuestFixture | null;
   output: GuestFixture | null;
   regions: GuestRegion[];
@@ -203,6 +234,10 @@ export type GuestRun = {
   /** Number of traced instructions: 0 when the run was not traced. */
   steps: number;
   trace: TraceStep[];
+  /** Present when the helper ran with `--coverage` on a leaf (`--code`). */
+  coverage?: GuestCoverage;
+  /** Present when `--max-virtual-bytes` was explicitly requested. */
+  memoryEnforcement?: MemoryEnforcementMode;
   /** Microseconds of wall clock, measured by the helper. */
   wallUs: number;
 };
@@ -226,6 +261,8 @@ export const OUTCOMES: readonly GuestOutcome[] = [
   "timeout",
   "cpu-limit",
   "step-limit",
+  "rss-limit",
+  "thread-limit",
   "setup",
 ];
 
@@ -256,6 +293,7 @@ export function emptyRun(): GuestRun {
     entry: "0x0",
     argv: [],
     syscalls: { declared: [] },
+    seccomp: undefined,
     fixture: null,
     output: null,
     regions: [],
@@ -292,7 +330,32 @@ export function parseGuestRun(text: string): GuestRun | null {
   if (typeof raw.outcome !== "string" || !isOutcome(raw.outcome)) return null;
   if (typeof raw.ok !== "boolean" || typeof raw.result !== "string") return null;
   if (typeof raw.stdout !== "string" || typeof raw.exit !== "number") return null;
+  if (raw.calls !== undefined && raw.calls !== null) {
+    if (!Array.isArray(raw.calls) || raw.calls.some((item: unknown) => typeof item !== "string")) return null;
+  }
   if (raw.output === undefined) raw.output = null;
+  if (
+    raw.memoryEnforcement !== undefined &&
+    raw.memoryEnforcement !== "rlimit-as" &&
+    raw.memoryEnforcement !== "cgroup-v2" &&
+    raw.memoryEnforcement !== "advisory-poll"
+  ) {
+    return null;
+  }
+  if (raw.coverage !== undefined) {
+    const cov = raw.coverage;
+    if (
+      cov === null ||
+      typeof cov !== "object" ||
+      typeof cov.steps !== "number" ||
+      typeof cov.truncated !== "boolean" ||
+      typeof cov.saturated !== "boolean" ||
+      !Array.isArray(cov.insns) ||
+      !Array.isArray(cov.edges)
+    ) {
+      return null;
+    }
+  }
   return raw;
 }
 

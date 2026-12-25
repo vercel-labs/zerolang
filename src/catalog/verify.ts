@@ -40,6 +40,7 @@ import {
   gcdAlign,
   isValidRequiredAlign,
   MAX_ALIGN,
+  defaultEntryStackResidue,
   stackAccessAlign,
   type EntryStackResidue,
 } from "../verify/align.ts";
@@ -69,7 +70,23 @@ import {
   type PolyIneq,
   type RatioBound,
 } from "./sym.ts";
-import { readContainedRegularFile, resolveSealedRoutinePaths, sha256Buffer, validateBundleDir } from "./validate.ts";
+import {
+  readContainedRegularFile,
+  resolveSealedRoutinePaths,
+  resolveSealedWasmRoutinePaths,
+  sha256Buffer,
+  validateBundleDir,
+} from "./validate.ts";
+import {
+  checkWasmModuleMatchesContract,
+  deriveWasmEntryPrecondition,
+  intersectWasmProfileWithContract,
+} from "./wasm-contract.ts";
+import { runWasmPublicCases } from "./wasm-cases.ts";
+import { decodeWasmModule } from "../wasm/decode.ts";
+import { wasmProfileById } from "../wasm/targets.ts";
+import { validateWasmModuleBytes } from "../wasm/validate.ts";
+import { verifyWasmModuleLeaf } from "../wasm/verify-leaf.ts";
 
 export type CatalogVerifyFacts = {
   bytes: number;
@@ -2231,7 +2248,7 @@ function entryStateFor(contract: RoutineContract, arch: ArchDescriptor): CatStat
         // handled when tested with `test reg, reg; jns` / `neg reg`.
         regs[idx] = { tag: "other" };
       }
-    } else if (param.kind === "f32" || param.kind === "vec4f") {
+    } else if (param.kind === "f32" || param.kind === "f64" || param.kind === "vec4f") {
       const xIdx = xmmIdx(arch, param.reg);
       if (xIdx >= 0) xmmDefined[xIdx] = true;
     }
@@ -2292,7 +2309,8 @@ function entryStateFor(contract: RoutineContract, arch: ArchDescriptor): CatStat
     ineqs: [],
     affineCaps: [],
     arenaDescWritten: false,
-    entryStackResidue: contract.abi.stack_align === 16 ? "mod16_8" : "mod8_any",
+    entryStackResidue:
+      contract.abi.stack_align === 16 ? defaultEntryStackResidue(arch.callReturnPushBytes) : "mod8_any",
   };
 }
 
@@ -6786,25 +6804,166 @@ function publicCases(
       }],
     };
   }
-  return runPublicCases(contract.id, bytes, parsed.value, contract.target);
+  return runPublicCases(contract.id, bytes, parsed.value, contract.target, contract);
 }
 
-/** Runs full fail-closed static verification of a catalog bundle directory against its contract. */
-export function verifyCatalogBundle(dirPath: string, runCases: boolean = true): CatalogVerifyReport {
+export type VerifiedBundleSource = {
+  relPath: string;
+  text: string;
+};
+
+export type CatalogVerifyWithSourceResult = {
+  report: CatalogVerifyReport;
+  source: VerifiedBundleSource | null;
+};
+
+/**
+ * Runs full fail-closed static verification of a catalog bundle directory and, when
+ * verification succeeds, returns the exact in-memory source buffer that was verified
+ * so callers (such as `catalog show --out`) never re-read the source file from disk.
+ */
+export function verifyCatalogBundleWithSource(
+  dirPath: string,
+  runCases: boolean = true,
+): CatalogVerifyWithSourceResult {
   const validated = validateBundleDir(dirPath);
   if (validated.ok === false) {
-    return fail(validated.code, validated.message, validated.id, validated.version);
+    return { report: fail(validated.code, validated.message, validated.id, validated.version), source: null };
+  }
+
+  const wasmResolved = resolveSealedWasmRoutinePaths(dirPath);
+  if (wasmResolved.ok) {
+    const wc = wasmResolved.contract;
+    const wasmSourceText = wasmResolved.codeHexData.toString("utf8");
+    const parsedHex = parseHexInput(wasmSourceText);
+    if (parsedHex.ok === false) {
+      return {
+        report: fail("bad-hex", `${wasmResolved.codeHexRelPath} parse failed: ${parsedHex.error.message}`, wc.id, wc.version),
+        source: null,
+      };
+    }
+    const bytes: number[] = parsedHex.bytes;
+    if (bytes.length !== wc.code_bytes) {
+      return {
+        report: fail(
+          "catalog-digest-mismatch",
+          `code is ${String(bytes.length)} bytes, contract declares ${String(wc.code_bytes)}`,
+          wc.id,
+          wc.version,
+        ),
+        source: null,
+      };
+    }
+    const actualSha = sha256Buffer(Buffer.from(bytes));
+    if (actualSha !== wc.code_sha256) {
+      return {
+        report: fail(
+          "catalog-digest-mismatch",
+          `code digest (${actualSha}) disagrees with contract.code_sha256 (${wc.code_sha256})`,
+          wc.id,
+          wc.version,
+        ),
+        source: null,
+      };
+    }
+    const profile = wasmProfileById(wc.isa_profile);
+    if (profile === null) {
+      return { report: fail("contract-violation", `unknown wasm isa_profile: ${wc.isa_profile}`, wc.id, wc.version), source: null };
+    }
+    const effProfileRes = intersectWasmProfileWithContract(profile, wc);
+    if (effProfileRes.ok === false) {
+      return { report: fail("contract-violation", effProfileRes.message, wc.id, wc.version), source: null };
+    }
+    const effectiveProfile = effProfileRes.profile;
+    const modVal = validateWasmModuleBytes(bytes, { profile: effectiveProfile });
+    if (modVal.ok === false) {
+      return { report: fail(modVal.code, modVal.message, wc.id, wc.version), source: null };
+    }
+    const decodedMod = decodeWasmModule(bytes, {
+      simd: effectiveProfile.simd,
+      memory64: effectiveProfile.memory.addressType === "i64",
+      threads: effectiveProfile.threads === true,
+      skipBytesHex: true,
+    });
+    if (decodedMod.ok === false) {
+      return { report: fail(decodedMod.code, decodedMod.message, wc.id, wc.version), source: null };
+    }
+    const entryAbiPrecondition = deriveWasmEntryPrecondition(wc);
+    const leafVer = verifyWasmModuleLeaf(bytes, {
+      profile: effectiveProfile,
+      workerOnly: wc.worker_only,
+      entryAbiPrecondition,
+      entryExportName: wc.export,
+    });
+    if (leafVer.ok === false) {
+      return { report: fail(leafVer.code, leafVer.message, wc.id, wc.version), source: null };
+    }
+    const contractMatch = checkWasmModuleMatchesContract(decodedMod.module, wc, leafVer.facts);
+    if (contractMatch.ok === false) {
+      return { report: fail("contract-violation", contractMatch.message, wc.id, wc.version), source: null };
+    }
+    let wasmCases: CaseReport | undefined = undefined;
+    if (runCases) {
+      const caseRun = runWasmPublicCases(dirPath, wasmResolved.rootReal, wasmResolved.sealedFiles, wc, bytes);
+      if (caseRun.ok === false) {
+        return {
+          report: {
+            ok: false,
+            code: caseRun.code,
+            message: caseRun.message,
+            id: wc.id,
+            version: wc.version,
+            offset: null,
+            bytesHex: null,
+            facts: null,
+            cases: caseRun.report,
+          },
+          source: null,
+        };
+      }
+      wasmCases = caseRun.report;
+    }
+    const facts = leafVer.facts;
+    return {
+      report: {
+        ok: true,
+        code: "verified",
+        message: `catalog wasm bundle ${wc.id}@${wc.version} verified (${String(bytes.length)} B)`,
+        id: wc.id,
+        version: wc.version,
+        offset: null,
+        bytesHex: null,
+        facts: {
+          bytes: bytes.length,
+          instructions: facts !== null ? facts.instructions : 0,
+          loops: facts !== null ? facts.loops : 0,
+          stackBytes: 0,
+          isaProfile: wc.isa_profile,
+          verificationMode: wc.verification_mode,
+          oracleName: leafVer.oracle.name ?? "builtin-wasm32",
+        },
+        cases: wasmCases,
+      },
+      source: { relPath: wasmResolved.codeHexRelPath, text: wasmSourceText },
+    };
+  }
+  if (!wasmResolved.notWasm) {
+    return { report: fail(wasmResolved.code, wasmResolved.message, validated.id, validated.version), source: null };
   }
 
   const resolved = resolveSealedRoutinePaths(dirPath);
   if (resolved.ok === false) {
-    return fail(resolved.code, resolved.message, validated.id, validated.version);
+    return { report: fail(resolved.code, resolved.message, validated.id, validated.version), source: null };
   }
   const contract = resolved.contract;
   const arch = archById(contract.target) ?? DEFAULT_ARCH;
-  const parsedHex = parseHexInput(resolved.codeHexData.toString("utf8"));
+  const nativeSourceText = resolved.codeHexData.toString("utf8");
+  const parsedHex = parseHexInput(nativeSourceText);
   if (parsedHex.ok === false) {
-    return fail("bad-hex", `${resolved.codeHexRelPath} parse failed: ${parsedHex.error.message}`, contract.id, contract.version);
+    return {
+      report: fail("bad-hex", `${resolved.codeHexRelPath} parse failed: ${parsedHex.error.message}`, contract.id, contract.version),
+      source: null,
+    };
   }
   const bytes: number[] = parsedHex.bytes;
 
@@ -6813,20 +6972,35 @@ export function verifyCatalogBundle(dirPath: string, runCases: boolean = true): 
   if (resolved.sealedFiles.has(arch.codeBinFile)) {
     const binLoaded = readContainedRegularFile(resolved.rootReal, join(dirPath, arch.codeBinFile));
     if (binLoaded.ok === false) {
-      return fail("contract-violation", binLoaded.message, contract.id, contract.version);
+      return { report: fail("contract-violation", binLoaded.message, contract.id, contract.version), source: null };
     }
     const binBuf = binLoaded.data;
     if (binBuf.length !== bytes.length) {
-      return fail("catalog-digest-mismatch", `${arch.codeBinFile} length disagrees with ${resolved.codeHexRelPath}`, contract.id, contract.version);
+      return {
+        report: fail("catalog-digest-mismatch", `${arch.codeBinFile} length disagrees with ${resolved.codeHexRelPath}`, contract.id, contract.version),
+        source: null,
+      };
     }
     for (let i = 0; i < bytes.length; i++) {
       if ((binBuf[i] as number) !== bytes[i]) {
-        return fail("catalog-digest-mismatch", `${arch.codeBinFile} disagrees with ${resolved.codeHexRelPath} at byte ${String(i)}`, contract.id, contract.version);
+        return {
+          report: fail("catalog-digest-mismatch", `${arch.codeBinFile} disagrees with ${resolved.codeHexRelPath} at byte ${String(i)}`, contract.id, contract.version),
+          source: null,
+        };
       }
     }
   }
 
-  return verifyContractBytes(contract, bytes, runCases ? dirPath : null, resolved.sealedFiles, resolved.rootReal);
+  const report = verifyContractBytes(contract, bytes, runCases ? dirPath : null, resolved.sealedFiles, resolved.rootReal);
+  return {
+    report,
+    source: report.ok ? { relPath: resolved.codeHexRelPath, text: nativeSourceText } : null,
+  };
+}
+
+/** Runs full fail-closed static verification of a catalog bundle directory against its contract. */
+export function verifyCatalogBundle(dirPath: string, runCases: boolean = true): CatalogVerifyReport {
+  return verifyCatalogBundleWithSource(dirPath, runCases).report;
 }
 
 /**

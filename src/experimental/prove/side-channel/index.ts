@@ -39,15 +39,24 @@ export {
 } from "./tables-arm64.ts";
 export {
   WASM32_LATENCY_TABLE,
+  WASM_THREADS_ATOMIC_LATENCY_ROWS,
   assumedCpuFeatureForWasm32Model,
   latencyTableWasm32Sha256,
   lookupWasm32Latency,
   transferTablesWasm32Sha256,
   type Wasm32CtModelId,
+  type Wasm64CtModelId,
+  type WasmThreadsCtModelId,
+  type WasmCtModelId,
   type Wasm32LatencyRow,
 } from "./tables-wasm32.ts";
 export { verifySideChannelArm64 } from "./taint-arm64.ts";
-export { verifySideChannelWasm32 } from "./taint-wasm32.ts";
+export {
+  verifySideChannelWasm32,
+  verifySideChannelWasm32Threads,
+  verifySideChannelWasm64,
+  verifySideChannelWasm64Threads,
+} from "./taint-wasm32.ts";
 export { verifySideChannelX64 } from "./taint-x64.ts";
 export {
   FLAG_BIT_AF,

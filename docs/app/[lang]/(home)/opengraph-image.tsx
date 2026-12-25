@@ -10,7 +10,7 @@ export const size = {
 const OpenGraphImage = () =>
   createOpenGraphImage(
     "zerolang",
-    "The toolchain for agent-written machine code"
+    "Machine code tools and conventions"
   );
 
 export default OpenGraphImage;

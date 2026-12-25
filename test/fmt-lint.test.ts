@@ -11,7 +11,19 @@ import { lintSource, type LintReport } from "../src/lint/lint.ts";
 import { shellQuoteArg, shellQuoteArgOrNull } from "../src/project/project.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { parseHexWithMap, type ByteSourceMap } from "../src/verify/source-map.ts";
+import { formatWasmSource, lintWasmSource } from "../src/wasm/hex-tools.ts";
+import { isWasm64Target, isWasmThreadsTarget } from "../src/wasm/targets.ts";
 import { ROOT, runCli } from "./harness.ts";
+
+function catalogWasmTarget(hexPath: string): string | null {
+  const norm = hexPath.replaceAll("\\", "/");
+  if (!norm.includes("/wasm32/") && !norm.includes("/wasm64/")) return null;
+  const idx = norm.indexOf("/src/");
+  if (idx < 0) return null;
+  const contractPath = join(norm.slice(0, idx), "contract.json");
+  const parsed = JSON.parse(readFileSync(contractPath, "utf8")) as { target?: string };
+  return parsed.target ?? "wasm32-core";
+}
 
 function mapOf(text: string, file: string = "prog.hex"): ByteSourceMap {
   const parsed = parseHexWithMap(text, file);
@@ -103,7 +115,12 @@ test("fmt leaves every catalog bundle unchanged", () => {
     const name = relative(ROOT, path);
     const text = readFileSync(path, "utf8");
     const isArm64 = name.includes("/aarch64/") || name.includes("\\aarch64\\");
-    const result = isArm64 ? formatArm64Source(mapOf(text, name), text) : formatSource(mapOf(text, name), text);
+    const wasmTarget = catalogWasmTarget(path);
+    const result = wasmTarget !== null
+      ? formatWasmSource(mapOf(text, name), text, true, undefined, isWasm64Target(wasmTarget), isWasmThreadsTarget(wasmTarget))
+      : isArm64
+        ? formatArm64Source(mapOf(text, name), text)
+        : formatSource(mapOf(text, name), text);
     assert.equal(result.ok, true, name + ": " + (result.ok === false ? result.message : ""));
     assert.equal((result as { changed: boolean }).changed, false, name + " is already in canonical form");
   }
@@ -120,6 +137,9 @@ test("fmt is idempotent and byte-preserving on every documented example", () => 
       if (statSync(path).isDirectory()) {
         walk(path);
         continue;
+      }
+      if (dir === join(ROOT, "docs", "fixtures", "x86_64") && entry.endsWith(".hex")) {
+        blocks.push({ name: relative(ROOT, path), text: readFileSync(path, "utf8") });
       }
       if (entry.endsWith(".md") || entry.endsWith(".mdx")) {
         for (const block of framedBlocks(readFileSync(path, "utf8"))) {
@@ -266,8 +286,13 @@ test("lint finds no problem in every catalog bundle or in a canonical source", (
     const name = relative(ROOT, path);
     const text = readFileSync(path, "utf8");
     const isArm64 = name.includes("/aarch64/") || name.includes("\\aarch64\\");
+    const wasmTarget = catalogWasmTarget(path);
     let report: LintReport;
-    if (isArm64) {
+    if (wasmTarget !== null) {
+      const outcome = lintWasmSource(mapOf(text, name), null, true, isWasm64Target(wasmTarget), isWasmThreadsTarget(wasmTarget));
+      assert.equal(outcome.ok, true, outcome.ok === false ? outcome.message : "");
+      report = (outcome as { ok: true; report: LintReport }).report;
+    } else if (isArm64) {
       const outcome = lintArm64Source(mapOf(text, name), null);
       assert.equal(outcome.ok, true, outcome.ok === false ? outcome.message : "");
       report = (outcome as { ok: true; report: LintReport }).report;

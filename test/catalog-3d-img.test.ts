@@ -269,10 +269,47 @@ def load_routine(rel_dir, restype, argtypes):
     fn._page = page
     return fn
 
+def _flatten(c):
+    """A case in the shape the oracles below read, whichever schema its file uses."""
+    if not isinstance(c.get("params"), dict):
+        return c
+    if not any(isinstance(v, dict) for v in c["params"].values()):
+        return c
+    out = {"name": c["name"]}
+    for name, p in c["params"].items():
+        if isinstance(p, dict) and "buffer" in p:
+            bufs0 = c.get("buffers") or {}
+            out[name + "_hex"] = bufs0[p["buffer"]]
+        elif isinstance(p, dict) and "bytes" in p:
+            out[name] = bytes.fromhex(p["bytes"])
+        elif isinstance(p, int):
+            out[name] = p
+    int_returns = 0
+    for name, r in (c.get("returns") or {}).items():
+        if isinstance(r, int):
+            out[name] = r
+            out.setdefault("expected", r)
+            int_returns += 1
+    bufs = c.get("buffers") or {}
+    if "rgb8" in bufs:
+        out["rgb_hex"] = bufs["rgb8"]
+    posts = c.get("post") or {}
+    if "dst" in posts:
+        out["expected_hex"] = posts["dst"]
+    if "out" in posts:
+        out["expected_png_hex"] = posts["out"]
+    if "buf_hex" in out and "input_hex" not in out:
+        out["input_hex"] = out["buf_hex"]
+    if "written" in out:
+        out["expected_len"] = out["written"]
+    if "png_bytes" in out:
+        out["expected_len"] = out["png_bytes"]
+    return out
+
 def load_public(rel_dir):
     path = os.path.join(root, "catalog", rel_dir, "tests", "public.json")
     with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)["cases"]
+        return [_flatten(c) for c in json.load(f)["cases"]]
 
 def guarded_buf(data: bytes):
     arr = (ctypes.c_uint8 * (len(data) + 2 * GUARD))()

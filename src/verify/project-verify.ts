@@ -57,8 +57,13 @@ import {
 } from "./elf.ts";
 import { codeVaForRange, extractElfRoRegions, type JumpTableContext, type RoDataRegion } from "./jump-tables.ts";
 import { parseHexWithMap } from "./source-map.ts";
-import { deriveAllowedSyscalls } from "./syscalls.ts";
-import { isWasm64Target, isWasmTarget, validateWasmTargetAndAbi } from "../wasm/targets.ts";
+import {
+  allowedSyscallOffsetsByRange,
+  deriveAllowedSyscalls,
+  type AllowedRangeSyscalls,
+  type SyscallOffsetRange,
+} from "./syscalls.ts";
+import { isWasm64Target, isWasmTarget, isWasmThreadsTarget, validateWasmTargetAndAbi } from "../wasm/targets.ts";
 import {
   type WasmLeafVerifyResult,
   type WasmMemorySubRegion,
@@ -395,11 +400,12 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     for (const range of verifiedCatalogRanges) {
       pinnedCatalog.push(range.range_id);
     }
+    const effectiveLayout: ElfLayout = options.layout ?? "envelope";
     elfResult = verifyElf(project.app, {
       ranges: authored,
       catalog: verifiedCatalogRanges,
       pinnedCatalog,
-      layout: options.layout ?? "envelope",
+      layout: effectiveLayout,
       arch,
       profile: elfProfile ?? undefined,
       maxBssBytes: options.maxBssBytes,
@@ -414,6 +420,27 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     }
   }
 
+  const effectiveLayout: ElfLayout = options.layout ?? "envelope";
+  let allowedSyscallsByRange: Map<string, AllowedRangeSyscalls> | null = null;
+  if (
+    effectiveLayout === "standalone" &&
+    elfResult !== null &&
+    elfResult.ok === true &&
+    project.file.allowed_syscalls !== undefined &&
+    project.file.allowed_syscalls.length > 0
+  ) {
+    const syscallRanges: SyscallOffsetRange[] = [];
+    for (let i = 0; i < project.file.ranges.length; i++) {
+      const r = project.file.ranges[i]!;
+      syscallRanges.push({
+        range_id: r.range_id,
+        file_offset: r.file_offset,
+        used_length: r.used_length,
+      });
+    }
+    allowedSyscallsByRange = allowedSyscallOffsetsByRange(syscallRanges, elfResult.syscalls);
+  }
+
   const rangeSummaries: RangeVerifySummary[] = [];
   const failureFacts: RangeFailureFact[] = [];
   /** Violations an exception waived, so audit judges each exception against what it covered. */
@@ -426,6 +453,23 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
   let wasmFailure: WasmLeafVerifyResult | null = null;
 
   if (isWasmTarget(project.file.target)) {
+    if (isWasmThreadsTarget(project.file.target)) {
+      return {
+        ok: false,
+        code: "target-not-implemented",
+        message: `WebAssembly threads project verification is not yet implemented for target ${project.file.target}`,
+        project: project.dir,
+        target: project.file.target,
+        abi: project.file.abi,
+        elf: null,
+        derived_syscalls: [],
+        ranges: [],
+        cached_ranges: 0,
+        verified_ranges: 0,
+        audit: null,
+        lint: { checked: false, ok: true, problems: [] },
+      };
+    }
     if (isWasm64Target(project.file.target)) {
       return {
         ok: false,
@@ -726,6 +770,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         callCtx,
         waiverWindows.get(range.range_id) ?? null,
         jumpTableCtx,
+        allowedSyscallsByRange !== null ? (allowedSyscallsByRange.get(range.range_id) ?? null) : null,
       );
       const waivers: string[] = [];
       for (let w = 0; w < scan.waived.length; w++) {

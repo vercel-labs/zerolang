@@ -17,6 +17,9 @@
 
 import { createHash } from "node:crypto";
 import { decodeBitmasks } from "../../arm64/emu/arith.ts";
+import { buildUnrolledFoldChainParts, type UnrolledFoldInfo } from "./unrolled-fold-split.ts";
+import { parseExtendedParamLoc } from "./hints.ts";
+import type { ProveCallerStackWindow } from "./smt-x64.ts";
 import { decodeArm64Bitmask, decodeArm64Leaf, readArm64Word, type DecodedInsn } from "../../verify/decode-arm64.ts";
 import {
   ARM64_FORBIDDEN_REGS,
@@ -29,10 +32,13 @@ import {
   arm64SubRegForSort,
   canonicalArm64Flag,
   canonicalArm64RegBase,
+  findDeltaRegCycle,
   validateArm64LocForSort,
   type HintInvariant,
   type ProofHints,
 } from "./hints.ts";
+import type { ProofPathArm } from "./attestation.ts";
+import type { EntryWitnessArmQuery, EntryWitnessPathRecord, EntryWitnessPlan } from "./path-coverage.ts";
 import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
@@ -158,6 +164,39 @@ type PacState = {
   origSp: string;
 };
 
+type RecordedArm64MemAccess = {
+  addr: string;
+  width: number;
+  write: boolean;
+  requiredAlign: number;
+  declCount: number;
+  defCount: number;
+  pathSnapshot: string[];
+};
+
+type RecordedArm64SpAlign = {
+  sp: string;
+  declCount: number;
+  defCount: number;
+  pathSnapshot: string[];
+};
+
+type RecordedArm64RetCheck = {
+  x30: string;
+  sp: string;
+  declCount: number;
+  defCount: number;
+  pathSnapshot: string[];
+};
+
+type RecordedArm64ArmPrefix = {
+  image_offset: number;
+  arm: number;
+  declCount: number;
+  defCount: number;
+  pathSnapshot: string[];
+};
+
 type Arm64SymState = {
   regs: Map<string, string>;
   vecs: Map<string, string> | null;
@@ -171,6 +210,12 @@ type Arm64SymState = {
   path: string[];
   decls: string[];
   defs: string[];
+  memAccesses: RecordedArm64MemAccess[];
+  spAlignChecks: RecordedArm64SpAlign[];
+  retChecks: RecordedArm64RetCheck[];
+  visitedInsns: number[];
+  takenArms: ProofPathArm[];
+  armPrefixes: RecordedArm64ArmPrefix[];
   nextSym: { n: number };
   termBudget: { remaining: number };
   termCache: Map<string, string>;
@@ -271,6 +316,12 @@ function cloneState(st: Arm64SymState): Arm64SymState {
     path: st.path.slice(),
     decls: st.decls.slice(),
     defs: st.defs.slice(),
+    memAccesses: st.memAccesses.slice(),
+    spAlignChecks: st.spAlignChecks.slice(),
+    retChecks: st.retChecks.slice(),
+    visitedInsns: st.visitedInsns.slice(),
+    takenArms: st.takenArms.slice(),
+    armPrefixes: st.armPrefixes.slice(),
     nextSym: st.nextSym,
     termBudget: st.termBudget,
     termCache: new Map<string, string>(st.termCache),
@@ -327,6 +378,12 @@ function freshState(
       path: [],
       decls: [],
       defs: [],
+      memAccesses: [],
+      spAlignChecks: [],
+      retChecks: [],
+      visitedInsns: [],
+      takenArms: [],
+      armPrefixes: [],
       nextSym,
       termBudget,
       termCache: new Map<string, string>(),
@@ -356,11 +413,16 @@ function writeGprIdx(st: Arm64SymState, index: number, val: string, is64: boolea
   if (r === 31 && !useSp) return true;
   const base = ARM64_REG64[r] as string;
   if (!st.regs.has(base)) return false;
+  let written: string;
   if (is64) {
-    st.regs.set(base, bindBv(st, 64, val));
+    written = bindBv(st, 64, val);
   } else {
     const v32 = bindBv(st, 32, val);
-    st.regs.set(base, bindBv(st, 64, "(concat #x00000000 " + v32 + ")"));
+    written = bindBv(st, 64, "(concat #x00000000 " + v32 + ")");
+  }
+  st.regs.set(base, written);
+  if (r === 31 && useSp) {
+    recordArm64SpAlign(st, written);
   }
   return true;
 }
@@ -418,6 +480,43 @@ function writeVecNarrowIdx(st: Arm64SymState, index: number, val: string, width:
   return writeVecIdx(st, index, padded);
 }
 
+function recordArm64SpAlign(st: Arm64SymState, sp: string): void {
+  st.spAlignChecks.push({
+    sp,
+    declCount: st.decls.length,
+    defCount: st.defs.length,
+    pathSnapshot: st.path.slice(),
+  });
+}
+
+function recordArm64RetCheck(st: Arm64SymState): void {
+  st.retChecks.push({
+    x30: st.regs.get("x30") as string,
+    sp: st.regs.get("sp") as string,
+    declCount: st.decls.length,
+    defCount: st.defs.length,
+    pathSnapshot: st.path.slice(),
+  });
+}
+
+function recordArm64MemAccess(
+  st: Arm64SymState,
+  addr: string,
+  width: number,
+  write: boolean,
+  requiredAlign: number = 1,
+): void {
+  st.memAccesses.push({
+    addr,
+    width,
+    write,
+    requiredAlign,
+    declCount: st.decls.length,
+    defCount: st.defs.length,
+    pathSnapshot: st.path.slice(),
+  });
+}
+
 /** Little-endian memory read of `width` bytes (1, 2, 4, 8, 16). */
 function loadMem(mem: string, addr: string, width: number): string {
   if (width === 1) return "(select " + mem + " " + addr + ")";
@@ -429,9 +528,16 @@ function loadMem(mem: string, addr: string, width: number): string {
   return "(concat " + bytes.join(" ") + ")";
 }
 
+/** Tracked instruction memory read: records bounds obligation without introducing extra address indirection. */
+function loadMemTracked(st: Arm64SymState, mem: string, addr: string, width: number): string {
+  recordArm64MemAccess(st, addr, width, false, 1);
+  return loadMem(mem, addr, width);
+}
+
 /** Little-endian memory write of `width` bytes (1, 2, 4, 8, 16). */
 function storeMem(st: Arm64SymState, mem: string, addr: string, val: string, width: number): string {
   const aSym = bindBv(st, 64, addr);
+  recordArm64MemAccess(st, aSym, width, true, 1);
   const vSym = bindBv(st, width * 8, val);
   let cur = mem;
   for (let i = 0; i < width; i++) {
@@ -914,11 +1020,28 @@ function stepBranchSystem(st: Arm64SymState, ins: DecodedInsn, word: number): St
     const isZero = bindBool(st, "(= " + v + " " + bvZero(w) + ")");
     const takenCond = isNz ? "(not " + isZero + ")" : isZero;
     const fallCond = isNz ? isZero : "(not " + isZero + ")";
+    const takenArm = ins.branchTarget === nextOff ? 0 : 1;
     const stTaken = cloneState(st);
     stTaken.path.push(takenCond);
+    stTaken.takenArms.push({ image_offset: ins.offset, arm: takenArm });
+    stTaken.armPrefixes.push({
+      image_offset: ins.offset,
+      arm: takenArm,
+      declCount: stTaken.decls.length,
+      defCount: stTaken.defs.length,
+      pathSnapshot: stTaken.path.slice(),
+    });
     stTaken.loc = { kind: "at", offset: ins.branchTarget };
     const stFall = st;
     stFall.path.push(fallCond);
+    stFall.takenArms.push({ image_offset: ins.offset, arm: 0 });
+    stFall.armPrefixes.push({
+      image_offset: ins.offset,
+      arm: 0,
+      declCount: stFall.decls.length,
+      defCount: stFall.defs.length,
+      pathSnapshot: stFall.path.slice(),
+    });
     stFall.loc = { kind: "at", offset: nextOff };
     return { ok: true, next: [stFall, stTaken] };
   }
@@ -936,11 +1059,28 @@ function stepBranchSystem(st: Arm64SymState, ins: DecodedInsn, word: number): St
     const isZeroBit = bindBool(st, "(= ((_ extract " + String(bitNum) + " " + String(bitNum) + ") " + v64 + ") #b0)");
     const takenCond = isNz ? "(not " + isZeroBit + ")" : isZeroBit;
     const fallCond = isNz ? isZeroBit : "(not " + isZeroBit + ")";
+    const takenArm = ins.branchTarget === nextOff ? 0 : 1;
     const stTaken = cloneState(st);
     stTaken.path.push(takenCond);
+    stTaken.takenArms.push({ image_offset: ins.offset, arm: takenArm });
+    stTaken.armPrefixes.push({
+      image_offset: ins.offset,
+      arm: takenArm,
+      declCount: stTaken.decls.length,
+      defCount: stTaken.defs.length,
+      pathSnapshot: stTaken.path.slice(),
+    });
     stTaken.loc = { kind: "at", offset: ins.branchTarget };
     const stFall = st;
     stFall.path.push(fallCond);
+    stFall.takenArms.push({ image_offset: ins.offset, arm: 0 });
+    stFall.armPrefixes.push({
+      image_offset: ins.offset,
+      arm: 0,
+      declCount: stFall.decls.length,
+      defCount: stFall.defs.length,
+      pathSnapshot: stFall.path.slice(),
+    });
     stFall.loc = { kind: "at", offset: nextOff };
     return { ok: true, next: [stFall, stTaken] };
   }
@@ -949,16 +1089,34 @@ function stepBranchSystem(st: Arm64SymState, ins: DecodedInsn, word: number): St
   if (op0 === 2 && bits(word, 25, 24) === 0 && bit(word, 4) === 0) {
     const condIdx = bits(word, 3, 0);
     if (ins.branchTarget === null) return unmodeled(ins);
+    const takenArm = ins.branchTarget === nextOff ? 0 : 1;
     if ((condIdx & 0xe) === 0xe) {
+      st.takenArms.push({ image_offset: ins.offset, arm: takenArm });
       st.loc = { kind: "at", offset: ins.branchTarget };
       return { ok: true, next: [st] };
     }
     const cExpr = bindBool(st, evalArm64CondIdx(st, condIdx));
     const stTaken = cloneState(st);
     stTaken.path.push(cExpr);
+    stTaken.takenArms.push({ image_offset: ins.offset, arm: takenArm });
+    stTaken.armPrefixes.push({
+      image_offset: ins.offset,
+      arm: takenArm,
+      declCount: stTaken.decls.length,
+      defCount: stTaken.defs.length,
+      pathSnapshot: stTaken.path.slice(),
+    });
     stTaken.loc = { kind: "at", offset: ins.branchTarget };
     const stFall = st;
     stFall.path.push("(not " + cExpr + ")");
+    stFall.takenArms.push({ image_offset: ins.offset, arm: 0 });
+    stFall.armPrefixes.push({
+      image_offset: ins.offset,
+      arm: 0,
+      declCount: stFall.decls.length,
+      defCount: stFall.defs.length,
+      pathSnapshot: stFall.path.slice(),
+    });
     stFall.loc = { kind: "at", offset: nextOff };
     return { ok: true, next: [stFall, stTaken] };
   }
@@ -1034,6 +1192,7 @@ function stepBranchSystem(st: Arm64SymState, ins: DecodedInsn, word: number): St
         const authOk = "(and (= " + curLr + " " + st.pac.signedSym + ") (= " + curSp + " " + st.pac.origSp + "))";
         st.regs.set("x30", bindBv(st, 64, "(ite " + authOk + " " + st.pac.origX30 + " " + faultLr + ")"));
         st.pac = { key: "none", signedSym: "", origX30: "", origSp: "" };
+        recordArm64RetCheck(st);
         st.loc = { kind: "returned" };
         return { ok: true, next: [st] };
       }
@@ -1045,6 +1204,7 @@ function stepBranchSystem(st: Arm64SymState, ins: DecodedInsn, word: number): St
       const op4 = bits(word, 4, 0);
       if (opc === 2 && op2 === 31 && op3 === 0 && op4 === 0 && rn === 30) {
         if (st.pac.key !== "none") return unmodeled(ins, "ret executed while x30 is PAC-signed");
+        recordArm64RetCheck(st);
         st.loc = { kind: "returned" };
         return { ok: true, next: [st] };
       }
@@ -1073,13 +1233,14 @@ function stepLoadStore(st: Arm64SymState, ins: DecodedInsn, word: number, codeBy
     const rt = bits(word, 4, 0);
     const baseVal = readGprIdx(st, rn, true, true);
     if (baseVal === null) return unmodeled(ins, "forbidden register");
+    if (rn === 31) recordArm64SpAlign(st, baseVal);
     const bytesPerReg = qBit === 1 ? 16 : 8;
     const bitW = bytesPerReg * 8;
     for (let i = 0; i < nregs; i++) {
       const addr = i === 0 ? baseVal : bindBv(st, 64, "(bvadd " + baseVal + " " + bv64Int(i * bytesPerReg) + ")");
       const vIdx = (rt + i) & 31;
       if (isLoad) {
-        const loaded = bindBv(st, bitW, loadMem(st.mem, addr, bytesPerReg));
+        const loaded = bindBv(st, bitW, loadMemTracked(st, st.mem, addr, bytesPerReg));
         if (!writeVecNarrowIdx(st, vIdx, loaded, bitW)) return unmodeled(ins);
       } else {
         const rv = readVecIdx(st, vIdx);
@@ -1121,11 +1282,12 @@ function stepLoadStore(st: Arm64SymState, ins: DecodedInsn, word: number, codeBy
     const rt = bits(word, 4, 0);
     const baseVal = readGprIdx(st, rn, true, true);
     if (baseVal === null) return unmodeled(ins, "forbidden register");
+    if (rn === 31) recordArm64SpAlign(st, baseVal);
     const elemBytes = 1 << size;
     const elemBits = elemBytes * 8;
     const totalBits = qBit === 1 ? 128 : 64;
     const numLanes = totalBits / elemBits;
-    const lane = bindBv(st, elemBits, loadMem(st.mem, baseVal, elemBytes));
+    const lane = bindBv(st, elemBits, loadMemTracked(st, st.mem, baseVal, elemBytes));
     const lanes: string[] = [];
     for (let i = 0; i < numLanes; i++) lanes.push(lane);
     if (!writeVecIdx(st, rt, concatLanes(lanes, totalBits))) return unmodeled(ins);
@@ -1189,6 +1351,7 @@ function stepLoadStore(st: Arm64SymState, ins: DecodedInsn, word: number, codeBy
     const wback = mode === 1 || mode === 3;
     const baseVal = readGprIdx(st, rn, true, true);
     if (baseVal === null) return unmodeled(ins, "forbidden register");
+    if (rn === 31) recordArm64SpAlign(st, baseVal);
     const accessBytes = vBit === 0 ? (opc === 2 ? 8 : 4) : (opc === 0 ? 4 : opc === 1 ? 8 : 16);
     const immOffset = signExtend(imm7, 7) * accessBytes;
     const offBv = bv64Int(immOffset);
@@ -1199,16 +1362,16 @@ function stepLoadStore(st: Arm64SymState, ins: DecodedInsn, word: number, codeBy
     if (vBit === 0) {
       if (isLoad) {
         if (opc === 0) {
-          const v1 = bindBv(st, 32, loadMem(st.mem, addr1, 4));
-          const v2 = bindBv(st, 32, loadMem(st.mem, addr2, 4));
+          const v1 = bindBv(st, 32, loadMemTracked(st, st.mem, addr1, 4));
+          const v2 = bindBv(st, 32, loadMemTracked(st, st.mem, addr2, 4));
           if (!writeGprIdx(st, rt, v1, false, false) || !writeGprIdx(st, rt2, v2, false, false)) return unmodeled(ins);
         } else if (opc === 1) {
-          const v1 = bindBv(st, 64, "((_ sign_extend 32) " + loadMem(st.mem, addr1, 4) + ")");
-          const v2 = bindBv(st, 64, "((_ sign_extend 32) " + loadMem(st.mem, addr2, 4) + ")");
+          const v1 = bindBv(st, 64, "((_ sign_extend 32) " + loadMemTracked(st, st.mem, addr1, 4) + ")");
+          const v2 = bindBv(st, 64, "((_ sign_extend 32) " + loadMemTracked(st, st.mem, addr2, 4) + ")");
           if (!writeGprIdx(st, rt, v1, true, false) || !writeGprIdx(st, rt2, v2, true, false)) return unmodeled(ins);
         } else if (opc === 2) {
-          const v1 = bindBv(st, 64, loadMem(st.mem, addr1, 8));
-          const v2 = bindBv(st, 64, loadMem(st.mem, addr2, 8));
+          const v1 = bindBv(st, 64, loadMemTracked(st, st.mem, addr1, 8));
+          const v2 = bindBv(st, 64, loadMemTracked(st, st.mem, addr2, 8));
           if (!writeGprIdx(st, rt, v1, true, false) || !writeGprIdx(st, rt2, v2, true, false)) return unmodeled(ins);
         } else {
           return unmodeled(ins);
@@ -1225,8 +1388,8 @@ function stepLoadStore(st: Arm64SymState, ins: DecodedInsn, word: number, codeBy
     } else {
       const bitW = accessBytes * 8;
       if (isLoad) {
-        const v1 = bindBv(st, bitW, loadMem(st.mem, addr1, accessBytes));
-        const v2 = bindBv(st, bitW, loadMem(st.mem, addr2, accessBytes));
+        const v1 = bindBv(st, bitW, loadMemTracked(st, st.mem, addr1, accessBytes));
+        const v2 = bindBv(st, bitW, loadMemTracked(st, st.mem, addr2, accessBytes));
         if (!writeVecNarrowIdx(st, rt, v1, bitW) || !writeVecNarrowIdx(st, rt2, v2, bitW)) return unmodeled(ins);
       } else {
         const r1 = readVecIdx(st, rt);
@@ -1254,6 +1417,7 @@ function stepLoadStore(st: Arm64SymState, ins: DecodedInsn, word: number, codeBy
     const rt = bits(word, 4, 0);
     const baseVal = readGprIdx(st, rn, true, true);
     if (baseVal === null) return unmodeled(ins, "forbidden register");
+    if (rn === 31) recordArm64SpAlign(st, baseVal);
     const scaleLog = vBit === 1 && opc >= 2 ? 4 : size;
     if (vBit === 1 && opc >= 2 && size !== 0) return unmodeled(ins);
     const accessBytes = 1 << scaleLog;
@@ -1307,7 +1471,7 @@ function stepLoadStore(st: Arm64SymState, ins: DecodedInsn, word: number, codeBy
         st.mem = storeMem(st, st.mem, addr, storeVal, accessBytes);
       } else {
         // Load: opc=1 unsigned, opc=2 sign-extend to 64, opc=3 sign-extend to 32
-        const raw = loadMem(st.mem, addr, accessBytes);
+        const raw = loadMemTracked(st, st.mem, addr, accessBytes);
         const memBits = accessBytes * 8;
         if (opc === 1) {
           if (size === 3) {
@@ -1334,7 +1498,7 @@ function stepLoadStore(st: Arm64SymState, ins: DecodedInsn, word: number, codeBy
       const isLoad = (opc & 1) !== 0;
       const bitW = accessBytes * 8;
       if (isLoad) {
-        const raw = bindBv(st, bitW, loadMem(st.mem, addr, accessBytes));
+        const raw = bindBv(st, bitW, loadMemTracked(st, st.mem, addr, accessBytes));
         if (!writeVecNarrowIdx(st, rt, raw, bitW)) return unmodeled(ins);
       } else {
         const rv = readVecIdx(st, rt);
@@ -2112,6 +2276,20 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
           st.loc = { kind: "at", offset: nextOff };
           return { ok: true, next: [st] };
         }
+      } else if ((opcode === 2 || opcode === 6) && size <= 2) {
+        // SADDLP (uBit=0,op=2), UADDLP (uBit=1,op=2), SADALP (uBit=0,op=6), UADALP (uBit=1,op=6)
+        const dstBits = laneBits * 2;
+        const numDstLanes = totalBits / dstBits;
+        const extOp = uBit === 0 ? "sign_extend" : "zero_extend";
+        const vd = opcode === 6 ? readVecIdx(st, rd) : null;
+        if (opcode === 6 && vd === null) return unmodeled(ins);
+        for (let i = 0; i < numDstLanes; i++) {
+          const e0 = "((_ " + extOp + " " + String(laneBits) + ") " + extractLane(vn, i * 2, laneBits) + ")";
+          const e1 = "((_ " + extOp + " " + String(laneBits) + ") " + extractLane(vn, i * 2 + 1, laneBits) + ")";
+          const pairSum = "(bvadd " + e0 + " " + e1 + ")";
+          const laneExpr = vd !== null ? "(bvadd " + extractLane(vd, i, dstBits) + " " + pairSum + ")" : pairSum;
+          outLanes.push(bindBv(st, dstBits, laneExpr));
+        }
       } else if (uBit === 0 && opcode === 18 && size <= 2) {
         // XTN / XTN2
         const dstBits = 8 << size;
@@ -2358,12 +2536,23 @@ function stepArm64Insn(st: Arm64SymState, ins: DecodedInsn, word: number, codeBy
   return unmodeled(ins);
 }
 
+type Arm64ParamBinding = {
+  reg: string;
+  minusReg: string | null;
+};
+
+type Arm64RetBinding = {
+  loc: string;
+  minusParam: string | null;
+};
+
 type LowerCtx = {
   spec: RoutineSpec;
   entryState: Arm64SymState;
   curState: Arm64SymState;
-  paramBindings: Map<string, string>;
-  retBindings: Map<string, string>;
+  paramBindings: Map<string, Arm64ParamBinding>;
+  retBindings: Map<string, Arm64RetBinding>;
+  retExprs: Map<string, SpecExpr>;
   letTerms: Map<string, string>;
   vars: Map<string, string>;
   accTerm: string | null;
@@ -2374,6 +2563,7 @@ type LowerCtx = {
   foldFnNames: Map<string, string>;
   nextQuantId: { n: number };
   termBudget: { remaining: number };
+  callerStackWindow?: ProveCallerStackWindow | null;
 };
 
 function findParam(spec: RoutineSpec, name: string): SpecParam | null {
@@ -2409,8 +2599,7 @@ function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
   const spec = ctx.spec;
   switch (expr.op) {
     case "entry_reg":
-      // `entry_reg` is an x86-64 hints-only reference; AArch64 hints never carry one.
-      return "u64";
+      return expr.sort;
     case "param": {
       const p = findParam(spec, expr.name);
       return p !== null && p.kind === "int" ? p.sort : "u64";
@@ -2480,15 +2669,212 @@ function andSafe(parts: readonly string[]): string {
   return "(and " + nonTrivial.join(" ") + ")";
 }
 
-function readParamTerm(st: Arm64SymState, spec: RoutineSpec, paramBindings: Map<string, string>, name: string): string | null {
-  const p = findParam(spec, name);
-  const regName = paramBindings.get(name);
-  if (p === null || regName === undefined) return null;
-  const sort: SpecSort = p.kind === "int" ? p.sort : "u64";
-  return readRegForSort(st, regName, sort);
+function u64Lit(v: number): SpecExpr {
+  return { op: "lit", sort: "u64", raw: String(v), value: { lo: v, hi: 0, bit64: 0 }, boolValue: false };
 }
 
-function readParamAsU64(st: Arm64SymState, spec: RoutineSpec, paramBindings: Map<string, string>, name: string): string | null {
+function substVar(expr: SpecExpr, name: string, replacement: SpecExpr): SpecExpr {
+  switch (expr.op) {
+    case "var":
+      return expr.name === name ? replacement : expr;
+    case "param":
+    case "result":
+    case "let":
+    case "acc":
+    case "elem":
+    case "elem2":
+    case "lit":
+    case "mem_unchanged_all":
+    case "reg":
+    case "entry_reg":
+    case "flag":
+    case "vec_eq":
+    case "vec_lane":
+    case "vec_lane_sum":
+      return expr;
+    case "bin":
+      return { op: "bin", binOp: expr.binOp, a: substVar(expr.a, name, replacement), b: substVar(expr.b, name, replacement) };
+    case "bitnot":
+      return { op: "bitnot", x: substVar(expr.x, name, replacement) };
+    case "zext":
+      return { op: "zext", target: expr.target, x: substVar(expr.x, name, replacement) };
+    case "trunc":
+      return { op: "trunc", target: expr.target, x: substVar(expr.x, name, replacement) };
+    case "cmp":
+      return { op: "cmp", cmpOp: expr.cmpOp, a: substVar(expr.a, name, replacement), b: substVar(expr.b, name, replacement) };
+    case "and":
+      return { op: "and", args: expr.args.map((a) => substVar(a, name, replacement)) };
+    case "or":
+      return { op: "or", args: expr.args.map((a) => substVar(a, name, replacement)) };
+    case "not":
+      return { op: "not", x: substVar(expr.x, name, replacement) };
+    case "ite":
+      return {
+        op: "ite",
+        cond: substVar(expr.cond, name, replacement),
+        thenExpr: substVar(expr.thenExpr, name, replacement),
+        elseExpr: substVar(expr.elseExpr, name, replacement),
+      };
+    case "load":
+      return { op: "load", width: expr.width, mem: expr.mem, ptr: expr.ptr, off: substVar(expr.off, name, replacement) };
+    case "frame_outside":
+      return {
+        op: "frame_outside",
+        ptr: expr.ptr,
+        off: substVar(expr.off, name, replacement),
+        len: substVar(expr.len, name, replacement),
+      };
+    case "fold_at":
+      return { op: "fold_at", name: expr.name, index: substVar(expr.index, name, replacement) };
+    case "vec_broadcast_eq":
+      return { op: "vec_broadcast_eq", reg: expr.reg, value: substVar(expr.value, name, replacement) };
+    case "quant": {
+      if (expr.varName === name) return expr;
+      return {
+        op: "quant",
+        quant: expr.quant,
+        varName: expr.varName,
+        lo: substVar(expr.lo, name, replacement),
+        hi: substVar(expr.hi, name, replacement),
+        body: substVar(expr.body, name, replacement),
+      };
+    }
+  }
+}
+
+function unrollForallGoals(expr: SpecExpr, stride: number): SpecExpr {
+  switch (expr.op) {
+    case "quant": {
+      if (expr.quant !== "forall") {
+        return { op: "quant", quant: expr.quant, varName: expr.varName, lo: expr.lo, hi: expr.hi, body: expr.body };
+      }
+      const strideLit = u64Lit(stride);
+      const prefixHi: SpecExpr = {
+        op: "ite",
+        cond: { op: "cmp", cmpOp: "ule", a: strideLit, b: expr.hi },
+        thenExpr: { op: "bin", binOp: "sub", a: expr.hi, b: strideLit },
+        elseExpr: expr.lo,
+      };
+      const prefix: SpecExpr = {
+        op: "quant",
+        quant: "forall",
+        varName: expr.varName,
+        lo: expr.lo,
+        hi: prefixHi,
+        body: unrollForallGoals(expr.body, stride),
+      };
+      const parts: SpecExpr[] = [prefix];
+      for (let k = 0; k < stride; k++) {
+        const at: SpecExpr = {
+          op: "bin",
+          binOp: "sub",
+          a: { op: "bin", binOp: "add", a: expr.hi, b: u64Lit(k) },
+          b: u64Lit(stride),
+        };
+        const inRange: SpecExpr = {
+          op: "and",
+          args: [
+            { op: "cmp", cmpOp: "ule", a: expr.lo, b: at },
+            { op: "cmp", cmpOp: "ult", a: at, b: expr.hi },
+          ],
+        };
+        parts.push({ op: "or", args: [{ op: "not", x: inRange }, substVar(expr.body, expr.varName, at)] });
+      }
+      return { op: "and", args: parts };
+    }
+    case "and":
+      return { op: "and", args: expr.args.map((a) => unrollForallGoals(a, stride)) };
+    case "or":
+      return { op: "or", args: expr.args.map((a) => unrollForallGoals(a, stride)) };
+    case "not":
+      return { op: "not", x: unrollForallGoals(expr.x, stride) };
+    case "ite":
+      return {
+        op: "ite",
+        cond: unrollForallGoals(expr.cond, stride),
+        thenExpr: unrollForallGoals(expr.thenExpr, stride),
+        elseExpr: unrollForallGoals(expr.elseExpr, stride),
+      };
+    case "bin":
+      return { op: "bin", binOp: expr.binOp, a: unrollForallGoals(expr.a, stride), b: unrollForallGoals(expr.b, stride) };
+    case "cmp":
+      return { op: "cmp", cmpOp: expr.cmpOp, a: unrollForallGoals(expr.a, stride), b: unrollForallGoals(expr.b, stride) };
+    default:
+      return expr;
+  }
+}
+
+function countPtrOccurrences(expr: SpecExpr, ptrName: string): number {
+  switch (expr.op) {
+    case "param":
+      return expr.name === ptrName ? 1 : 0;
+    case "and":
+    case "or":
+      return expr.args.reduce((n, a) => n + countPtrOccurrences(a, ptrName), 0);
+    case "not":
+      return countPtrOccurrences(expr.x, ptrName);
+    case "ite":
+      return countPtrOccurrences(expr.cond, ptrName) + countPtrOccurrences(expr.thenExpr, ptrName) + countPtrOccurrences(expr.elseExpr, ptrName);
+    case "bin":
+    case "cmp":
+      return countPtrOccurrences(expr.a, ptrName) + countPtrOccurrences(expr.b, ptrName);
+    case "bitnot":
+    case "zext":
+    case "trunc":
+      return countPtrOccurrences(expr.x, ptrName);
+    case "load":
+      return countPtrOccurrences(expr.off, ptrName);
+    case "frame_outside":
+      return countPtrOccurrences(expr.off, ptrName) + countPtrOccurrences(expr.len, ptrName);
+    case "fold_at":
+      return countPtrOccurrences(expr.index, ptrName);
+    case "vec_broadcast_eq":
+      return countPtrOccurrences(expr.value, ptrName);
+    case "quant":
+      return countPtrOccurrences(expr.lo, ptrName) + countPtrOccurrences(expr.hi, ptrName) + countPtrOccurrences(expr.body, ptrName);
+    default:
+      return 0;
+  }
+}
+
+function linearAddress(ptrName: string, off: SpecExpr): SpecExpr | null {
+  if (off.op !== "bin" || off.binOp !== "sub") return null;
+  const rhs = off.b;
+  if (rhs.op !== "param" || rhs.name !== ptrName) return null;
+  if (countPtrOccurrences(off.a, ptrName) !== 0) return null;
+  return off.a;
+}
+
+function readStackU64Arm64(mem: string, spBase: string, disp: number): string {
+  const bytes8: string[] = [];
+  for (let b = 7; b >= 0; b--) {
+    const off = disp + b;
+    const addr = off === 0 ? spBase : "(bvadd " + spBase + " " + bv64Int(off) + ")";
+    bytes8.push("(select " + mem + " " + addr + ")");
+  }
+  return "(concat " + bytes8.join(" ") + ")";
+}
+
+function readParamTerm(st: Arm64SymState, spec: RoutineSpec, paramBindings: Map<string, Arm64ParamBinding>, name: string): string | null {
+  const p = findParam(spec, name);
+  const binding = paramBindings.get(name);
+  if (p === null || binding === undefined) return null;
+  const extLoc = parseExtendedParamLoc(binding.reg);
+  if (extLoc !== null && extLoc.kind === "stack_u64") {
+    return readStackU64Arm64(st.mem, "s0_sp", extLoc.disp);
+  }
+  const sort: SpecSort = p.kind === "int" ? p.sort : "u64";
+  const regTerm = readRegForSort(st, binding.reg, sort);
+  if (regTerm === null) return null;
+  if (binding.minusReg !== null) {
+    const minusTerm = readRegForSort(st, binding.minusReg, "u64");
+    if (minusTerm === null) return null;
+    return "(bvsub " + regTerm + " " + minusTerm + ")";
+  }
+  return regTerm;
+}
+
+function readParamAsU64(st: Arm64SymState, spec: RoutineSpec, paramBindings: Map<string, Arm64ParamBinding>, name: string): string | null {
   const p = findParam(spec, name);
   const t = readParamTerm(st, spec, paramBindings, name);
   if (p === null || t === null) return null;
@@ -2501,7 +2887,7 @@ function lowerSpanExprU64(
   span: SpecSpanExpr,
   entryState: Arm64SymState,
   spec: RoutineSpec,
-  paramBindings: Map<string, string>,
+  paramBindings: Map<string, Arm64ParamBinding>,
   termBudget: { remaining: number },
 ): { term: string; noOverflow: string[] } | null {
   if (span.op === "const") {
@@ -2545,23 +2931,39 @@ function lowerExprChecked(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
 
 function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
   switch (expr.op) {
-    case "entry_reg":
-      // Fail closed: only the x86-64 prover models entry-register references.
-      return null;
+    case "entry_reg": {
+      const t = readRegForSort(ctx.entryState, expr.name, expr.sort);
+      return t === null ? null : { term: t, safe: "true" };
+    }
     case "param": {
       const t = readParamTerm(ctx.entryState, ctx.spec, ctx.paramBindings, expr.name);
       return t === null ? null : { term: t, safe: "true" };
     }
     case "result": {
       const r = findResult(ctx.spec, expr.name);
-      const loc = ctx.retBindings.get(expr.name);
-      if (r === null || loc === undefined) return null;
+      if (r === null) return null;
+      const re = ctx.retExprs.get(expr.name);
+      if (re !== undefined) {
+        return lowerExprChecked(re, { ...ctx, vars: new Map<string, string>() });
+      }
+      const binding = ctx.retBindings.get(expr.name);
+      if (binding === undefined) return null;
       if (r.sort === "bool") {
-        const ft = readFlagByName(ctx.curState, loc);
+        const ft = readFlagByName(ctx.curState, binding.loc);
         return ft === null ? null : { term: ft, safe: "true" };
       }
-      const t = readRegForSort(ctx.curState, loc, r.sort);
-      return t === null ? null : { term: t, safe: "true" };
+      const retExt = parseExtendedParamLoc(binding.loc);
+      if (retExt !== null && retExt.kind === "stack_u64") {
+        return { term: readStackU64Arm64(ctx.curState.mem, "s0_sp", retExt.disp), safe: "true" };
+      }
+      const t = readRegForSort(ctx.curState, binding.loc, r.sort);
+      if (t === null) return null;
+      if (binding.minusParam !== null) {
+        const pTerm = readParamAsU64(ctx.entryState, ctx.spec, ctx.paramBindings, binding.minusParam);
+        if (pTerm === null) return null;
+        return { term: "(bvsub " + t + " " + pTerm + ")", safe: "true" };
+      }
+      return { term: t, safe: "true" };
     }
     case "var": {
       const t = ctx.vars.get(expr.name) ?? null;
@@ -2702,9 +3104,16 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
     }
     case "load": {
       const base = readParamTerm(ctx.entryState, ctx.spec, ctx.paramBindings, expr.ptr);
-      const off = lowerExprChecked(expr.off, ctx);
-      if (base === null || off === null) return null;
+      if (base === null) return null;
       const mem = expr.mem === "pre" ? ctx.entryState.mem : ctx.curState.mem;
+      const folded = linearAddress(expr.ptr, expr.off);
+      if (folded !== null) {
+        const addr = lowerExprChecked(folded, ctx);
+        if (addr === null) return null;
+        return { term: loadMem(mem, addr.term, expr.width), safe: addr.safe };
+      }
+      const off = lowerExprChecked(expr.off, ctx);
+      if (off === null) return null;
       return { term: loadMem(mem, "(bvadd " + base + " " + off.term + ")", expr.width), safe: off.safe };
     }
     case "quant": {
@@ -2738,15 +3147,27 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
     }
     case "mem_unchanged_all": {
       const privBytes = ctx.spec.stackBytes + ctx.spec.redZoneBytes;
-      if (privBytes === 0) {
+      const cw = ctx.callerStackWindow ?? null;
+      const hasWritableCaller = cw !== null && cw.writable && cw.windowBytes > 0;
+      if (privBytes === 0 && !hasWritableCaller) {
         return { term: "(= " + ctx.curState.mem + " " + ctx.entryState.mem + ")", safe: "true" };
       }
       const sp0 = ctx.entryState.regs.get("sp") as string;
-      const lo = "(bvsub " + sp0 + " " + bv64Int(privBytes) + ")";
       const fa = "fa_" + String(ctx.nextQuantId.n);
       ctx.nextQuantId.n += 1;
+      const outsideParts: string[] = [];
+      if (privBytes > 0) {
+        const lo = "(bvsub " + sp0 + " " + bv64Int(privBytes) + ")";
+        outsideParts.push("(or (bvult " + fa + " " + lo + ") (bvuge " + fa + " " + sp0 + "))");
+      }
+      if (hasWritableCaller && cw !== null) {
+        const cLo = cw.forbiddenPrefixBytes === 0 ? sp0 : "(bvadd " + sp0 + " " + bv64Int(cw.forbiddenPrefixBytes) + ")";
+        const cHi = "(bvadd " + sp0 + " " + bv64Int(cw.forbiddenPrefixBytes + cw.windowBytes) + ")";
+        outsideParts.push("(or (bvult " + fa + " " + cLo + ") (bvuge " + fa + " " + cHi + "))");
+      }
+      const guard = outsideParts.length === 1 ? (outsideParts[0] as string) : "(and " + outsideParts.join(" ") + ")";
       return {
-        term: "(forall ((" + fa + " (_ BitVec 64))) (=> (or (bvult " + fa + " " + lo + ") (bvuge " + fa + " " + sp0 + ")) (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))",
+        term: "(forall ((" + fa + " (_ BitVec 64))) (=> " + guard + " (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))",
         safe: "true",
       };
     }
@@ -2793,62 +3214,73 @@ function buildBindings(
   spec: RoutineSpec,
   hints: ProofHints | null,
 ):
-  | { ok: true; paramBindings: Map<string, string>; retBindings: Map<string, string> }
+  | {
+      ok: true;
+      paramBindings: Map<string, Arm64ParamBinding>;
+      retBindings: Map<string, Arm64RetBinding>;
+      retExprs: Map<string, SpecExpr>;
+    }
   | { ok: false; code: string; message: string } {
-  const hintParamMap = new Map<string, string>();
-  const hintRetMap = new Map<string, string>();
+  const hintParamMap = new Map<string, Arm64ParamBinding>();
+  const hintRetMap = new Map<string, Arm64RetBinding>();
+  const retExprs = new Map<string, SpecExpr>();
   if (hints !== null) {
     if (hints.target !== "linux-aarch64") {
       return { ok: false, code: "hints-unsupported-target", message: `AArch64 prover requires hints.target 'linux-aarch64', got '${hints.target}'` };
     }
     for (let i = 0; i < hints.regBindings.length; i++) {
       const b = hints.regBindings[i] as (typeof hints.regBindings)[number];
-      if (b.minusReg !== undefined && b.minusReg !== null) {
-        return {
-          ok: false,
-          code: "prove-invalid-bindings",
-          message: `param '${b.param}': 'minus_reg' delta bindings are only supported for linux-x86_64`,
-        };
-      }
-      hintParamMap.set(b.param, b.reg);
+      hintParamMap.set(b.param, { reg: b.reg, minusReg: b.minusReg ?? null });
     }
     for (let i = 0; i < hints.retBindings.length; i++) {
       const b = hints.retBindings[i] as (typeof hints.retBindings)[number];
-      if (b.minusParam !== undefined && b.minusParam !== null) {
-        return {
-          ok: false,
-          code: "prove-invalid-bindings",
-          message: `result '${b.result}': 'minus_param' delta bindings are only supported for linux-x86_64`,
-        };
+      hintRetMap.set(b.result, { loc: b.loc, minusParam: b.minusParam ?? null });
+    }
+    if (hints.retExprs !== undefined && hints.retExprs.length > 0) {
+      if (spec.contractId !== null) {
+        return { ok: false, code: "prove-contract-reg-conflict", message: "ret_exprs is forbidden on contract-backed routines" };
       }
-      hintRetMap.set(b.result, b.loc);
+      for (let i = 0; i < hints.retExprs.length; i++) {
+        const re = hints.retExprs[i] as (typeof hints.retExprs)[number];
+        retExprs.set(re.result, re.expr);
+      }
     }
   }
 
-  const paramBindings = new Map<string, string>();
+  const paramBindings = new Map<string, Arm64ParamBinding>();
   const usedParamBases = new Map<string, string>();
+  const deltaEdges = new Map<string, string>();
   for (let i = 0; i < spec.params.length; i++) {
     const p = spec.params[i] as SpecParam;
     const pSort: SpecSort = p.kind === "int" ? p.sort : "u64";
-    const hintReg = hintParamMap.get(p.name);
+    const hintBinding = hintParamMap.get(p.name);
     let chosenReg: string;
+    let minusReg: string | null = null;
 
     if (p.abiReg !== undefined) {
+      if (hintBinding !== undefined && hintBinding.minusReg !== null) {
+        return {
+          ok: false,
+          code: "prove-contract-reg-conflict",
+          message: `param '${p.name}': 'minus_reg' cannot be applied to a parameter the contract pins to '${p.abiReg}'`,
+        };
+      }
       const contractBase = canonicalArm64RegBase(p.abiReg);
       if (contractBase === null) {
         return { ok: false, code: "prove-invalid-bindings", message: `unsupported contract register '${p.abiReg}' for param '${p.name}'` };
       }
       const expectedReg = arm64SubRegForSort(contractBase, pSort);
-      if (hintReg !== undefined && hintReg !== expectedReg) {
+      if (hintBinding !== undefined && hintBinding.reg !== expectedReg) {
         return {
           ok: false,
           code: "prove-contract-reg-conflict",
-          message: `hint register '${hintReg}' conflicts with contract register '${expectedReg}' (from '${p.abiReg}') for param '${p.name}'`,
+          message: `hint register '${hintBinding.reg}' conflicts with contract register '${expectedReg}' (from '${p.abiReg}') for param '${p.name}'`,
         };
       }
       chosenReg = expectedReg;
-    } else if (hintReg !== undefined) {
-      chosenReg = hintReg;
+    } else if (hintBinding !== undefined) {
+      chosenReg = hintBinding.reg;
+      minusReg = hintBinding.minusReg;
     } else if (i < ABI_PARAM_REGS.length) {
       chosenReg = arm64SubRegForSort(ABI_PARAM_REGS[i] as string, pSort);
     } else {
@@ -2859,11 +3291,42 @@ function buildBindings(
       };
     }
 
+    const chosenArmExt = parseExtendedParamLoc(chosenReg);
+    if (chosenArmExt !== null && chosenArmExt.kind === "stack_u64") {
+      if (pSort !== "u64") {
+        return { ok: false, code: "prove-invalid-bindings", message: `param '${p.name}': '${chosenReg}' requires a u64 or ptr parameter` };
+      }
+      if (minusReg !== null) {
+        return { ok: false, code: "prove-invalid-bindings", message: `param '${p.name}': 'minus_reg' cannot be used with '${chosenReg}'` };
+      }
+      const prevParam = usedParamBases.get(chosenArmExt.key);
+      if (prevParam !== undefined) {
+        return { ok: false, code: "prove-duplicate-reg-binding", message: `location '${chosenArmExt.key}' is bound to multiple parameters ('${prevParam}' and '${p.name}')` };
+      }
+      usedParamBases.set(chosenArmExt.key, p.name);
+      paramBindings.set(p.name, { reg: chosenReg, minusReg: null });
+      continue;
+    }
+
     const sortCheck = validateArm64LocForSort(chosenReg, pSort, false);
     if (!sortCheck.ok) {
       return { ok: false, code: "prove-invalid-bindings", message: `param '${p.name}': ${sortCheck.message}` };
     }
     const base = canonicalArm64RegBase(chosenReg) as string;
+    if (minusReg !== null) {
+      if (p.kind !== "int" || p.sort !== "u64") {
+        return { ok: false, code: "prove-invalid-bindings", message: `param '${p.name}': a 'minus_reg' binding needs a u64 integer parameter` };
+      }
+      const minusCheck = validateArm64LocForSort(minusReg, "u64", false);
+      const minusBase = canonicalArm64RegBase(minusReg);
+      if (!minusCheck.ok || minusBase === null) {
+        return { ok: false, code: "prove-invalid-bindings", message: `param '${p.name}': invalid 'minus_reg' '${minusReg}'` };
+      }
+      if (minusBase === base) {
+        return { ok: false, code: "prove-invalid-bindings", message: `param '${p.name}': 'minus_reg' must differ from 'reg'` };
+      }
+      deltaEdges.set(base, minusBase);
+    }
     const prev = usedParamBases.get(base);
     if (prev !== undefined) {
       return {
@@ -2873,32 +3336,54 @@ function buildBindings(
       };
     }
     usedParamBases.set(base, p.name);
-    paramBindings.set(p.name, chosenReg);
+    paramBindings.set(p.name, { reg: chosenReg, minusReg });
+  }
+  const cycleReg = findDeltaRegCycle(deltaEdges);
+  if (cycleReg !== null) {
+    return { ok: false, code: "prove-invalid-bindings", message: `cyclic 'minus_reg' delta bindings involving register '${cycleReg}'` };
   }
 
-  const retBindings = new Map<string, string>();
+  const retBindings = new Map<string, Arm64RetBinding>();
   const usedRetLocs = new Map<string, string>();
   for (let i = 0; i < spec.returns.length; i++) {
     const r = spec.returns[i] as SpecResult;
-    const hintLoc = hintRetMap.get(r.name);
+    if (retExprs.has(r.name)) {
+      if (r.abiReg !== undefined) {
+        return { ok: false, code: "prove-contract-reg-conflict", message: `ret_exprs['${r.name}'] conflicts with contract register '${r.abiReg}'` };
+      }
+      if (hintRetMap.has(r.name)) {
+        return { ok: false, code: "prove-duplicate-reg-binding", message: `result '${r.name}' cannot appear in both ret_bindings and ret_exprs` };
+      }
+      continue;
+    }
+    const hintBinding = hintRetMap.get(r.name);
     let chosenLoc: string;
+    let minusParam: string | null = null;
 
     if (r.abiReg !== undefined) {
+      if (hintBinding !== undefined && hintBinding.minusParam !== null) {
+        return {
+          ok: false,
+          code: "prove-contract-reg-conflict",
+          message: `result '${r.name}': 'minus_param' cannot be applied to a result the contract pins to '${r.abiReg}'`,
+        };
+      }
       const contractBase = canonicalArm64RegBase(r.abiReg);
       if (contractBase === null) {
         return { ok: false, code: "prove-invalid-bindings", message: `unsupported contract return register '${r.abiReg}' for result '${r.name}'` };
       }
       const expectedLoc = arm64SubRegForSort(contractBase, r.sort);
-      if (hintLoc !== undefined && hintLoc !== expectedLoc) {
+      if (hintBinding !== undefined && hintBinding.loc !== expectedLoc) {
         return {
           ok: false,
           code: "prove-contract-reg-conflict",
-          message: `hint return location '${hintLoc}' conflicts with contract register '${expectedLoc}' (from '${r.abiReg}') for result '${r.name}'`,
+          message: `hint return location '${hintBinding.loc}' conflicts with contract register '${expectedLoc}' (from '${r.abiReg}') for result '${r.name}'`,
         };
       }
       chosenLoc = expectedLoc;
-    } else if (hintLoc !== undefined) {
-      chosenLoc = hintLoc;
+    } else if (hintBinding !== undefined) {
+      chosenLoc = hintBinding.loc;
+      minusParam = hintBinding.minusParam;
     } else if (r.sort === "bool") {
       return {
         ok: false,
@@ -2915,9 +3400,23 @@ function buildBindings(
       };
     }
 
-    const retCheck = validateArm64LocForSort(chosenLoc, r.sort, true);
+    const retArmExt = parseExtendedParamLoc(chosenLoc);
+    const retCheck =
+      retArmExt !== null && retArmExt.kind === "stack_u64"
+        ? r.sort === "u64"
+          ? { ok: true as const, key: retArmExt.key }
+          : { ok: false as const, message: `'${chosenLoc}' requires a u64 result` }
+        : validateArm64LocForSort(chosenLoc, r.sort, true);
     if (!retCheck.ok) {
       return { ok: false, code: "prove-invalid-bindings", message: `result '${r.name}': ${retCheck.message}` };
+    }
+    if (minusParam !== null) {
+      if (r.sort !== "u64" || canonicalArm64Flag(chosenLoc) !== null) {
+        return { ok: false, code: "prove-invalid-bindings", message: `result '${r.name}': a 'minus_param' binding needs a u64 register result` };
+      }
+      if (!paramBindings.has(minusParam)) {
+        return { ok: false, code: "prove-invalid-bindings", message: `result '${r.name}': 'minus_param' names undeclared param '${minusParam}'` };
+      }
     }
     const prevRet = usedRetLocs.get(retCheck.key);
     if (prevRet !== undefined) {
@@ -2928,10 +3427,10 @@ function buildBindings(
       };
     }
     usedRetLocs.set(retCheck.key, r.name);
-    retBindings.set(r.name, chosenLoc);
+    retBindings.set(r.name, { loc: chosenLoc, minusParam });
   }
 
-  return { ok: true, paramBindings, retBindings };
+  return { ok: true, paramBindings, retBindings, retExprs };
 }
 
 function runAcyclic(
@@ -2939,10 +3438,12 @@ function runAcyclic(
   codeBytes: readonly number[],
   start: Arm64SymState,
   stopOffsets: Set<number>,
-): { ok: true; exits: Arm64SymState[] } | { ok: false; code: string; message: string } {
+  fragmentExits: ReadonlySet<number> = new Set<number>(),
+): { ok: true; exits: Arm64SymState[]; unconditionalInsns: number[] } | { ok: false; code: string; message: string } {
   const codeLen = codeBytes.length;
   const work: { st: Arm64SymState; steps: number; seen: Set<number> }[] = [{ st: cloneState(start), steps: 0, seen: new Set<number>() }];
   const exits: Arm64SymState[] = [];
+  const unconditionalInsns: number[] = [];
   while (work.length > 0) {
     const item = work.pop() as { st: Arm64SymState; steps: number; seen: Set<number> };
     const st = item.st;
@@ -2951,6 +3452,11 @@ function runAcyclic(
       continue;
     }
     const off = st.loc.offset;
+    if (item.steps > 0 && fragmentExits.has(off)) {
+      st.loc = { kind: "returned" };
+      exits.push(st);
+      continue;
+    }
     if (off < 0 || off >= codeLen || (off & 3) !== 0) {
       return {
         ok: false,
@@ -2959,6 +3465,8 @@ function runAcyclic(
       };
     }
     if (item.steps > 0 && stopOffsets.has(off)) {
+      st.visitedInsns.push(off);
+      if (st.path.length === 0) unconditionalInsns.push(off);
       exits.push(st);
       continue;
     }
@@ -2984,6 +3492,8 @@ function runAcyclic(
         message: `branch target 0x${off.toString(16)} does not land on a decoded instruction`,
       };
     }
+    st.visitedInsns.push(off);
+    if (st.path.length === 0) unconditionalInsns.push(off);
     const nextSeen = new Set<number>(item.seen);
     nextSeen.add(off);
     const word = readArm64Word(codeBytes, off);
@@ -3007,23 +3517,45 @@ function runAcyclic(
       }
     }
   }
-  return { ok: true, exits };
+  return { ok: true, exits, unconditionalInsns };
 }
 
-function makeVc(name: string, kind: SmtVcKind, lines: string[], qfLines?: string[], refuteLines?: string[]): SmtVc | null {
+function makeVc(
+  name: string,
+  kind: SmtVcKind,
+  lines: string[],
+  qfPartsLines?: string[][],
+  refuteLines?: string[],
+): SmtVc | null {
   const smt2 = lines.join("\n") + "\n";
   if (smt2.length > MAX_VC_CHARS) return null;
   let qfSmt2: string | undefined = undefined;
-  if (qfLines !== undefined) {
-    const q = qfLines.join("\n") + "\n";
-    if (q.length <= MAX_VC_CHARS) qfSmt2 = q;
+  let qfParts: string[] | undefined = undefined;
+  if (qfPartsLines !== undefined && qfPartsLines.length > 0) {
+    const rendered: string[] = [];
+    let allFit = true;
+    for (let i = 0; i < qfPartsLines.length; i++) {
+      const q = (qfPartsLines[i] as string[]).join("\n") + "\n";
+      if (q.length > MAX_VC_CHARS) {
+        allFit = false;
+        break;
+      }
+      rendered.push(q);
+    }
+    if (allFit) {
+      if (rendered.length === 1) {
+        qfSmt2 = rendered[0];
+      } else {
+        qfParts = rendered;
+      }
+    }
   }
   let refuteSmt2: string | undefined = undefined;
   if (refuteLines !== undefined) {
     const r = refuteLines.join("\n") + "\n";
     if (r.length <= MAX_VC_CHARS) refuteSmt2 = r;
   }
-  return { name, kind, smt2, qfSmt2, refuteSmt2, sha256: sha256Text(smt2) };
+  return { name, kind, smt2, qfSmt2, qfParts, refuteSmt2, sha256: sha256Text(smt2) };
 }
 
 type FoldAxiomInfo = {
@@ -3178,6 +3710,9 @@ export function emitArm64ProofVcs(
   spec: RoutineSpec,
   hints: ProofHints | null,
   eraseOnly: boolean = false,
+  smtOnly: boolean = false,
+  fragmentExits: readonly number[] = [],
+  callerStackWindow: ProveCallerStackWindow | null = null,
 ): VcEmitResult {
   const seenParams = new Set<string>();
   for (let i = 0; i < spec.params.length; i++) {
@@ -3240,9 +3775,54 @@ export function emitArm64ProofVcs(
     }
   }
 
+  const fragmentExitSet = new Set<number>();
+  if (fragmentExits.length > 0) {
+    if (spec.contractId !== null) {
+      return {
+        ok: false,
+        code: "prove-invalid-exit-offset",
+        message: "contract-backed routines may not use fragment_exits and must return via ret",
+      };
+    }
+    const reachableExternalTargets = new Set<number>();
+    for (let i = 0; i < decoded.insns.length; i++) {
+      const di = decoded.insns[i] as (typeof decoded.insns)[number];
+      if (di.branchTarget !== null && (di.branchTarget < 0 || di.branchTarget >= bytes.length)) {
+        reachableExternalTargets.add(di.branchTarget);
+      }
+      if (
+        di.offset + di.length === bytes.length &&
+        di.opName !== "ret" &&
+        di.opName !== "retaa" &&
+        di.opName !== "retab" &&
+        di.opName !== "b"
+      ) {
+        reachableExternalTargets.add(bytes.length);
+      }
+    }
+    for (let i = 0; i < fragmentExits.length; i++) {
+      const eo = fragmentExits[i] as number;
+      if (eo >= 0 && eo < bytes.length) {
+        return {
+          ok: false,
+          code: "prove-invalid-exit-offset",
+          message: `fragment exit offset 0x${eo.toString(16)} is inside routine slice [0, 0x${bytes.length.toString(16)})`,
+        };
+      }
+      if (!reachableExternalTargets.has(eo)) {
+        return {
+          ok: false,
+          code: "prove-invalid-exit-offset",
+          message: `fragment exit offset ${String(eo)} is not a reachable external target of this slice`,
+        };
+      }
+      fragmentExitSet.add(eo);
+    }
+  }
+
   const bindings = buildBindings(spec, hints);
   if (!bindings.ok) return bindings;
-  const { paramBindings, retBindings } = bindings;
+  const { paramBindings, retBindings, retExprs } = bindings;
   const useNeon = routineUsesNeon(decoded.insns);
   const nextSym = { n: 0 };
   const termBudget = { remaining: MAX_TERM_CHARS };
@@ -3303,13 +3883,58 @@ export function emitArm64ProofVcs(
   // Stack window disjointness from all parameter pointer spans. A zero-length pointer span
   // touches no bytes and may sit at any address, including inside the private stack window.
   const privBytes = spec.stackBytes + spec.redZoneBytes;
-  if (privBytes > 0) {
+  const callerWindowTop =
+    callerStackWindow !== null && callerStackWindow.windowBytes > 0
+      ? callerStackWindow.forbiddenPrefixBytes + callerStackWindow.windowBytes
+      : 0;
+  if (privBytes > 0 || callerWindowTop > 0) {
     preAsserts.push("(bvuge s0_sp " + bv64Int(privBytes + 16) + ")");
-    const privLo = "(bvsub s0_sp " + bv64Int(privBytes) + ")";
+    preAsserts.push("(bvule s0_sp #xffffffffffff0000)");
+    const privLo = privBytes > 0 ? "(bvsub s0_sp " + bv64Int(privBytes) + ")" : "s0_sp";
+    const stackTop = callerWindowTop > 0 ? "(bvadd s0_sp " + bv64Int(callerWindowTop) + ")" : "s0_sp";
     for (const [, info] of ptrSpanTerms) {
       preAsserts.push(
-        "(or (= " + info.span + " " + bv64Int(0) + ") (bvule (bvadd " + info.base + " " + info.span + ") " + privLo + ") (bvuge " + info.base + " s0_sp))",
+        "(or (= " + info.span + " " + bv64Int(0) + ") (bvule (bvadd " + info.base + " " + info.span + ") " + privLo + ") (bvuge " + info.base + " " + stackTop + "))",
       );
+    }
+  }
+
+  // Allowed memory regions for `--smt-only` bounds checking.
+  type MemRegion = { lo: string; hi: string; nonEmpty: string };
+  const readRegions: MemRegion[] = [];
+  const writeRegions: MemRegion[] = [];
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i] as SpecParam;
+    if (p.kind !== "ptr") continue;
+    const info = ptrSpanTerms.get(p.name);
+    if (info === undefined) continue;
+    const reg: MemRegion = {
+      lo: info.base,
+      hi: "(bvadd " + info.base + " " + info.span + ")",
+      nonEmpty: "(not (= " + info.span + " " + bv64Int(0) + "))",
+    };
+    if (p.access === "read" || p.access === "readwrite") readRegions.push(reg);
+    if (p.access === "write" || p.access === "readwrite") writeRegions.push(reg);
+  }
+  if (privBytes > 0) {
+    const stackReg: MemRegion = {
+      lo: "(bvsub s0_sp " + bv64Int(privBytes) + ")",
+      hi: "s0_sp",
+      nonEmpty: "true",
+    };
+    readRegions.push(stackReg);
+    writeRegions.push(stackReg);
+  }
+  if (callerStackWindow !== null && callerStackWindow.windowBytes > 0) {
+    const cLo =
+      callerStackWindow.forbiddenPrefixBytes === 0
+        ? "s0_sp"
+        : "(bvadd s0_sp " + bv64Int(callerStackWindow.forbiddenPrefixBytes) + ")";
+    const cHi = "(bvadd s0_sp " + bv64Int(callerStackWindow.forbiddenPrefixBytes + callerStackWindow.windowBytes) + ")";
+    const callerReg: MemRegion = { lo: cLo, hi: cHi, nonEmpty: "true" };
+    readRegions.push(callerReg);
+    if (callerStackWindow.writable) {
+      writeRegions.push(callerReg);
     }
   }
 
@@ -3319,8 +3944,10 @@ export function emitArm64ProofVcs(
     spec,
     entryState: entry.st,
     curState: entry.st,
+    callerStackWindow,
     paramBindings,
     retBindings,
+    retExprs,
     letTerms: new Map<string, string>(),
     vars: new Map<string, string>(),
     accTerm: null,
@@ -3446,8 +4073,8 @@ export function emitArm64ProofVcs(
 
   const vcs: SmtVc[] = [];
   let totalSmtChars = 0;
-  function pushVc(name: string, kind: SmtVcKind, lines: string[], qfLines?: string[], refuteLines?: string[]): { ok: true } | { ok: false; code: string; message: string } {
-    const vc = makeVc(name, kind, lines, qfLines, refuteLines);
+  function pushVc(name: string, kind: SmtVcKind, lines: string[], qfParts?: string[][], refuteLines?: string[]): { ok: true } | { ok: false; code: string; message: string } {
+    const vc = makeVc(name, kind, lines, qfParts, refuteLines);
     if (vc === null || totalSmtChars + vc.smt2.length > MAX_TOTAL_SMT_CHARS) {
       return { ok: false, code: "prove-term-budget", message: `SMT-LIB2 output exceeded size budget on VC '${name}'` };
     }
@@ -3482,9 +4109,12 @@ export function emitArm64ProofVcs(
   function lowerPost(curState: Arm64SymState): string | null {
     const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
     const clauses: string[] = [];
+    const postStride = hints !== null && hints.forallStride !== undefined && hints.forallStride !== null ? hints.forallStride : null;
     if (!eraseOnly) {
       for (let i = 0; i < spec.ensures.length; i++) {
-        const c = lowerExprChecked(spec.ensures[i] as SpecExpr, ctx);
+        const rawEnsure = spec.ensures[i] as SpecExpr;
+        const ensure = postStride === null ? rawEnsure : unrollForallGoals(rawEnsure, postStride);
+        const c = lowerExprChecked(ensure, ctx);
         if (c === null) return null;
         if (c.safe !== "true") clauses.push(c.safe);
         clauses.push(c.term);
@@ -3520,9 +4150,374 @@ export function emitArm64ProofVcs(
     return clauses.length === 1 ? (clauses[0] as string) : "(and " + clauses.join(" ") + ")";
   }
 
-  function lowerInv(inv: HintInvariant, curState: Arm64SymState): LoweredExpr | null {
+  function memAccessInBoundsExpr(acc: RecordedArm64MemAccess): string {
+    const regions = acc.write ? writeRegions : readRegions;
+    if (regions.length === 0) return "false";
+    const endAddr = "(bvadd " + acc.addr + " " + bv64Int(acc.width) + ")";
+    const noWrap = "(bvuge " + endAddr + " " + acc.addr + ")";
+    const parts: string[] = [];
+    for (let i = 0; i < regions.length; i++) {
+      const reg = regions[i] as MemRegion;
+      parts.push("(and " + reg.nonEmpty + " (bvuge " + acc.addr + " " + reg.lo + ") (bvule " + endAddr + " " + reg.hi + "))");
+    }
+    const inAny = parts.length === 1 ? (parts[0] as string) : "(or " + parts.join(" ") + ")";
+    if (acc.requiredAlign > 1) {
+      const aligned = "(= (bvand " + acc.addr + " " + bv64Int(acc.requiredAlign - 1) + ") " + bv64Int(0) + ")";
+      return "(and " + noWrap + " " + aligned + " " + inAny + ")";
+    }
+    return "(and " + noWrap + " " + inAny + ")";
+  }
+
+  function emitMemBoundsVcsForExits(
+    tagPrefix: string,
+    extraDecls: readonly string[],
+    extraAsserts: readonly string[],
+    exits: readonly Arm64SymState[],
+  ): { ok: true } | { ok: false; code: string; message: string } {
+    if (!smtOnly) return { ok: true };
+    for (let i = 0; i < exits.length; i++) {
+      const ex = exits[i] as Arm64SymState;
+      for (let m = 0; m < ex.memAccesses.length; m++) {
+        const acc = ex.memAccesses[m] as RecordedArm64MemAccess;
+        const goal = memAccessInBoundsExpr(acc);
+        const lines: string[] = [...baseHeader, ...extraDecls];
+        for (let d = 0; d < acc.declCount; d++) lines.push(ex.decls[d] as string);
+        for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
+        for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");
+        for (let k = 0; k < extraAsserts.length; k++) lines.push("(assert " + (extraAsserts[k] as string) + ")");
+        for (let d = 0; d < acc.defCount; d++) lines.push("(assert " + (ex.defs[d] as string) + ")");
+        for (let k = 0; k < acc.pathSnapshot.length; k++) lines.push("(assert " + (acc.pathSnapshot[k] as string) + ")");
+        lines.push("(assert (not " + goal + "))");
+        lines.push("(check-sat)");
+        const pushed = pushVc("vc_mem_" + tagPrefix + "_" + String(i) + "_" + String(m), "proof", lines);
+        if (!pushed.ok) return pushed;
+      }
+      for (let a = 0; a < ex.spAlignChecks.length; a++) {
+        const sc = ex.spAlignChecks[a] as RecordedArm64SpAlign;
+        const goal = "(= ((_ extract 3 0) " + sc.sp + ") #x0)";
+        const lines: string[] = [...baseHeader, ...extraDecls];
+        for (let d = 0; d < sc.declCount; d++) lines.push(ex.decls[d] as string);
+        for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
+        for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");
+        for (let k = 0; k < extraAsserts.length; k++) lines.push("(assert " + (extraAsserts[k] as string) + ")");
+        for (let d = 0; d < sc.defCount; d++) lines.push("(assert " + (ex.defs[d] as string) + ")");
+        for (let k = 0; k < sc.pathSnapshot.length; k++) lines.push("(assert " + (sc.pathSnapshot[k] as string) + ")");
+        lines.push("(assert (not " + goal + "))");
+        lines.push("(check-sat)");
+        const pushed = pushVc("vc_sp_align_" + tagPrefix + "_" + String(i) + "_" + String(a), "proof", lines);
+        if (!pushed.ok) return pushed;
+      }
+      for (let r = 0; r < ex.retChecks.length; r++) {
+        const rc = ex.retChecks[r] as RecordedArm64RetCheck;
+        const goal = "(and (= " + rc.x30 + " s0_x30) (= " + rc.sp + " s0_sp))";
+        const lines: string[] = [...baseHeader, ...extraDecls];
+        for (let d = 0; d < rc.declCount; d++) lines.push(ex.decls[d] as string);
+        for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
+        for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");
+        for (let k = 0; k < extraAsserts.length; k++) lines.push("(assert " + (extraAsserts[k] as string) + ")");
+        for (let d = 0; d < rc.defCount; d++) lines.push("(assert " + (ex.defs[d] as string) + ")");
+        for (let k = 0; k < rc.pathSnapshot.length; k++) lines.push("(assert " + (rc.pathSnapshot[k] as string) + ")");
+        lines.push("(assert (not " + goal + "))");
+        lines.push("(check-sat)");
+        const pushed = pushVc("vc_ret_integrity_" + tagPrefix + "_" + String(i) + "_" + String(r), "proof", lines);
+        if (!pushed.ok) return pushed;
+      }
+    }
+    return { ok: true };
+  }
+
+  // Run entry paths first so auto_frame can inspect entry-to-cutpoint register values.
+  const entryRun = runAcyclic(insnMap, bytes, entry.st, stopOffsets, fragmentExitSet);
+  if (!entryRun.ok) return entryRun;
+
+  // Pre-run all cutpoints so auto_frame can inspect exact symbolic register preservation across loops.
+  type RawCutRun = {
+    inv: HintInvariant;
+    lp: { st: Arm64SymState; decls: string[] };
+    exits: Arm64SymState[];
+  };
+  const rawCutRuns: RawCutRun[] = [];
+  const cutNodes: number[] = [];
+  const adj = new Map<number, Set<number>>();
+  if (hints !== null && hints.invariants.length > 0) {
+    for (let h = 0; h < hints.invariants.length; h++) {
+      const inv = hints.invariants[h] as HintInvariant;
+      const lp = freshState("sl_" + inv.offset.toString(16), inv.offset, useNeon, nextSym, termBudget);
+      const lpRun = runAcyclic(insnMap, bytes, lp.st, stopOffsets, fragmentExitSet);
+      if (!lpRun.ok) return lpRun;
+      const targets = new Set<number>();
+      for (let i = 0; i < lpRun.exits.length; i++) {
+        const ex = lpRun.exits[i] as Arm64SymState;
+        if (ex.loc.kind === "at") targets.add(ex.loc.offset);
+      }
+      cutNodes.push(inv.offset);
+      adj.set(inv.offset, targets);
+      rawCutRuns.push({ inv, lp, exits: lpRun.exits });
+    }
+  }
+
+  // Sound opt-in loop auto-framing: frame GPRs/NEON registers unchanged across the loop,
+  // either equal to their entry `s0_<reg>` or to a single prologue-invariant closed `s0_*` term.
+  type CutAutoFrame = { gprs: Map<string, string>; vecs: Map<string, string> };
+  const autoFrameByCut = new Map<number, CutAutoFrame>();
+  if (hints !== null && hints.autoFrame && rawCutRuns.length > 0) {
+    function buildDefMap(defs: readonly string[]): Map<string, string> {
+      const m = new Map<string, string>();
+      for (let i = 0; i < defs.length; i++) {
+        const d = defs[i] as string;
+        if (!d.startsWith("(= ") || !d.endsWith(")")) continue;
+        const rest = d.slice(3, -1);
+        const spIdx = rest.indexOf(" ");
+        if (spIdx <= 0) continue;
+        m.set(rest.slice(0, spIdx), rest.slice(spIdx + 1));
+      }
+      return m;
+    }
+
+    function expandToEntryTerm(sym: string, defMap: Map<string, string>, maxLen: number): string | null {
+      const memo = new Map<string, string>();
+      const visiting = new Set<string>();
+      function expand(term: string, depth: number): string | null {
+        if (depth > 32 || term.length > maxLen) return null;
+        let out = "";
+        let i = 0;
+        while (i < term.length) {
+          const ch = term.charCodeAt(i);
+          const isIdentStart =
+            (ch >= 0x41 && ch <= 0x5a) || (ch >= 0x61 && ch <= 0x7a) || ch === 0x5f;
+          if (!isIdentStart) {
+            out += term[i] as string;
+            i += 1;
+            continue;
+          }
+          let j = i + 1;
+          while (j < term.length) {
+            const c2 = term.charCodeAt(j);
+            const isIdentCont =
+              (c2 >= 0x41 && c2 <= 0x5a) ||
+              (c2 >= 0x61 && c2 <= 0x7a) ||
+              (c2 >= 0x30 && c2 <= 0x39) ||
+              c2 === 0x5f;
+            if (!isIdentCont) break;
+            j += 1;
+          }
+          const tok = term.slice(i, j);
+          const rhs = defMap.get(tok);
+          if (rhs !== undefined) {
+            const cached = memo.get(tok);
+            if (cached !== undefined) {
+              out += cached;
+            } else {
+              if (visiting.has(tok)) return null;
+              visiting.add(tok);
+              const exp = expand(rhs, depth + 1);
+              visiting.delete(tok);
+              if (exp === null) return null;
+              memo.set(tok, exp);
+              out += exp;
+            }
+          } else {
+            if (tok.startsWith("v_") || tok.startsWith("m_") || tok.startsWith("sl_")) return null;
+            out += tok;
+          }
+          if (out.length > maxLen) return null;
+          i = j;
+        }
+        return out;
+      }
+      return expand(sym, 0);
+    }
+
+    const revAdj = new Map<number, Set<number>>();
+    for (let h = 0; h < rawCutRuns.length; h++) {
+      const src = (rawCutRuns[h] as RawCutRun).inv.offset;
+      const dsts = adj.get(src);
+      if (dsts === undefined) continue;
+      for (const dst of dsts) {
+        let s = revAdj.get(dst);
+        if (s === undefined) {
+          s = new Set<number>();
+          revAdj.set(dst, s);
+        }
+        s.add(src);
+      }
+    }
+
+    const rawByOffset = new Map<number, RawCutRun>();
+    for (let h = 0; h < rawCutRuns.length; h++) {
+      const rc = rawCutRuns[h] as RawCutRun;
+      rawByOffset.set(rc.inv.offset, rc);
+    }
+
+    const entryDefMaps = entryRun.exits.map((ex) => buildDefMap(ex.defs));
+
+    for (let h = 0; h < rawCutRuns.length; h++) {
+      const cutOff = (rawCutRuns[h] as RawCutRun).inv.offset;
+      // Cutpoints that can reach `cutOff` (including `cutOff` if it can reach itself).
+      const ancestors = new Set<number>();
+      const queue: number[] = [];
+      const preds0 = revAdj.get(cutOff);
+      if (preds0 !== undefined) {
+        for (const p of preds0) {
+          if (!ancestors.has(p)) {
+            ancestors.add(p);
+            queue.push(p);
+          }
+        }
+      }
+      while (queue.length > 0) {
+        const cur = queue.pop() as number;
+        const ps = revAdj.get(cur);
+        if (ps === undefined) continue;
+        for (const p of ps) {
+          if (!ancestors.has(p)) {
+            ancestors.add(p);
+            queue.push(p);
+          }
+        }
+      }
+      const relevant = new Set<number>(ancestors);
+      relevant.add(cutOff);
+
+      // Collect all entry exits landing on `relevant`.
+      const relevantEntryIdxs: number[] = [];
+      for (let ei = 0; ei < entryRun.exits.length; ei++) {
+        const ex = entryRun.exits[ei] as Arm64SymState;
+        if (ex.loc.kind === "at" && relevant.has(ex.loc.offset)) relevantEntryIdxs.push(ei);
+      }
+      if (relevantEntryIdxs.length === 0) continue;
+
+      const gprs = new Map<string, string>();
+      for (let ri = 0; ri < ARM64_REG64.length; ri++) {
+        const r = ARM64_REG64[ri] as string;
+        if (ARM64_FORBIDDEN_REGS.indexOf(r) >= 0) continue;
+        let preservedInLoops = true;
+        for (const anc of ancestors) {
+          const rc = rawByOffset.get(anc);
+          if (rc === undefined) continue;
+          const startSym = rc.lp.st.regs.get(r);
+          for (let ei = 0; ei < rc.exits.length; ei++) {
+            const ex = rc.exits[ei] as Arm64SymState;
+            if (ex.loc.kind === "at" && relevant.has(ex.loc.offset)) {
+              if (ex.regs.get(r) !== startSym) {
+                preservedInLoops = false;
+                break;
+              }
+            }
+          }
+          if (!preservedInLoops) break;
+        }
+        if (!preservedInLoops) continue;
+
+        let commonTerm: string | null = null;
+        let ok = true;
+        for (let k = 0; k < relevantEntryIdxs.length; k++) {
+          const ei = relevantEntryIdxs[k] as number;
+          const ex = entryRun.exits[ei] as Arm64SymState;
+          const sym = ex.regs.get(r);
+          if (sym === undefined) {
+            ok = false;
+            break;
+          }
+          const expanded =
+            sym === entry.st.regs.get(r)
+              ? sym
+              : expandToEntryTerm(sym, entryDefMaps[ei] as Map<string, string>, 2048);
+          if (expanded === null) {
+            ok = false;
+            break;
+          }
+          if (commonTerm === null) commonTerm = expanded;
+          else if (commonTerm !== expanded) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok && commonTerm !== null) gprs.set(r, commonTerm);
+      }
+
+      const vecs = new Map<string, string>();
+      if (useNeon && entry.st.vecs !== null) {
+        for (let vi = 0; vi < ARM64_REG_V.length; vi++) {
+          const vn = ARM64_REG_V[vi] as string;
+          let preservedInLoops = true;
+          for (const anc of ancestors) {
+            const rc = rawByOffset.get(anc);
+            if (rc === undefined || rc.lp.st.vecs === null) continue;
+            const startSym = rc.lp.st.vecs.get(vn);
+            for (let ei = 0; ei < rc.exits.length; ei++) {
+              const ex = rc.exits[ei] as Arm64SymState;
+              if (ex.loc.kind === "at" && relevant.has(ex.loc.offset)) {
+                if (ex.vecs === null || ex.vecs.get(vn) !== startSym) {
+                  preservedInLoops = false;
+                  break;
+                }
+              }
+            }
+            if (!preservedInLoops) break;
+          }
+          if (!preservedInLoops) continue;
+
+          let commonTerm: string | null = null;
+          let ok = true;
+          for (let k = 0; k < relevantEntryIdxs.length; k++) {
+            const ei = relevantEntryIdxs[k] as number;
+            const ex = entryRun.exits[ei] as Arm64SymState;
+            const sym = ex.vecs !== null ? ex.vecs.get(vn) : undefined;
+            if (sym === undefined) {
+              ok = false;
+              break;
+            }
+            const expanded =
+              sym === entry.st.vecs.get(vn)
+                ? sym
+                : expandToEntryTerm(sym, entryDefMaps[ei] as Map<string, string>, 2048);
+            if (expanded === null) {
+              ok = false;
+              break;
+            }
+            if (commonTerm === null) commonTerm = expanded;
+            else if (commonTerm !== expanded) {
+              ok = false;
+              break;
+            }
+          }
+          if (ok && commonTerm !== null) vecs.set(vn, commonTerm);
+        }
+      }
+
+      autoFrameByCut.set(cutOff, { gprs, vecs });
+    }
+  }
+
+  function lowerInv(inv: HintInvariant, curState: Arm64SymState, unrollGoals: boolean = false): LoweredExpr | null {
     const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
-    return lowerExprChecked(inv.expr, ctx);
+    const invStride =
+      inv.unroll !== undefined && inv.unroll !== null
+        ? inv.unroll
+        : hints !== null && hints.forallStride !== undefined && hints.forallStride !== null
+          ? hints.forallStride
+          : null;
+    const exprToLower = unrollGoals && invStride !== null ? unrollForallGoals(inv.expr, invStride) : inv.expr;
+    const lowered = lowerExprChecked(exprToLower, ctx);
+    if (lowered === null) return null;
+    const af = autoFrameByCut.get(inv.offset);
+    if (af === undefined || (af.gprs.size === 0 && af.vecs.size === 0)) return lowered;
+    const parts: string[] = [lowered.term];
+    for (const [r, entryTerm] of af.gprs) {
+      const curSym = curState.regs.get(r);
+      if (curSym !== undefined) parts.push("(= " + curSym + " " + entryTerm + ")");
+    }
+    if (curState.vecs !== null) {
+      for (const [vn, entryTerm] of af.vecs) {
+        const curSym = curState.vecs.get(vn);
+        if (curSym !== undefined) parts.push("(= " + curSym + " " + entryTerm + ")");
+      }
+    }
+    return {
+      term: parts.length === 1 ? (parts[0] as string) : "(and " + parts.join(" ") + ")",
+      safe: lowered.safe,
+    };
   }
 
   function lowerRank(inv: HintInvariant, curState: Arm64SymState): LoweredExpr | null {
@@ -3532,8 +4527,19 @@ export function emitArm64ProofVcs(
   }
 
   // Entry VCs: 0 -> {cutpoints, ret}
-  const entryRun = runAcyclic(insnMap, bytes, entry.st, stopOffsets);
-  if (!entryRun.ok) return entryRun;
+  const entryMemRes = emitMemBoundsVcsForExits("entry", [], [], entryRun.exits);
+  if (!entryMemRes.ok) return entryMemRes;
+  const unrolledFoldInfos: UnrolledFoldInfo[] = [];
+  for (let i = 0; i < foldInfos.length; i++) {
+    const fi = foldInfos[i] as FoldAxiomInfo;
+    unrolledFoldInfos.push({
+      fnName: fi.fnName,
+      stepIdx: fi.stepIdx,
+      baseAssert: fi.baseAssert,
+      stepBody: fi.stepBody,
+    });
+  }
+
   for (let i = 0; i < entryRun.exits.length; i++) {
     const ex = entryRun.exits[i] as Arm64SymState;
     let goal: string | null = null;
@@ -3544,7 +4550,7 @@ export function emitArm64ProofVcs(
       const dstOff = ex.loc.offset;
       const inv = invByOffset.get(dstOff);
       if (inv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at 0x${dstOff.toString(16)}` };
-      const invLowered = lowerInv(inv, ex);
+      const invLowered = lowerInv(inv, ex, true);
       goal = invLowered === null ? null : andSafe([invLowered.safe, invLowered.term]);
       tag = "inv_" + dstOff.toString(16);
     }
@@ -3560,14 +4566,26 @@ export function emitArm64ProofVcs(
     for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
     lines.push("(assert (not " + goal + "))");
     lines.push("(check-sat)");
-    const qfLines = buildFoldQfWeakeningLines([...baseHeader, ...ex.decls], preAsserts, foldInfos, null, ex.defs, ex.path, goal);
+    const entryHdr = [...baseHeader, ...ex.decls];
+    const qfUnrolled = buildUnrolledFoldChainParts({
+      headerDecls: entryHdr,
+      preAsserts,
+      foldInfos: unrolledFoldInfos,
+      preInv: null,
+      defs: ex.defs,
+      path: ex.path,
+      goal,
+      maxVcChars: MAX_VC_CHARS,
+    });
+    const qfLines = qfUnrolled === null ? buildFoldQfWeakeningLines(entryHdr, preAsserts, foldInfos, null, ex.defs, ex.path, goal) : null;
+    const qfParts = qfUnrolled !== null ? qfUnrolled : qfLines !== null ? [qfLines] : undefined;
     const refuteLines = buildFoldRefuteLines(lines, foldInfos);
-    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfLines ?? undefined, refuteLines);
+    const pushed = pushVc("vc_entry_" + String(i) + "_" + tag, "proof", lines, qfParts, refuteLines);
     if (!pushed.ok) return pushed;
   }
 
   // Cutpoint / loop VCs with Tarjan SCC ranking enforcement
-  if (hints !== null && hints.invariants.length > 0) {
+  if (rawCutRuns.length > 0) {
     type CutRun = {
       inv: HintInvariant;
       lpDecls: string[];
@@ -3576,34 +4594,23 @@ export function emitArm64ProofVcs(
       exits: Arm64SymState[];
     };
     const cutRuns: CutRun[] = [];
-    const cutNodes: number[] = [];
-    const adj = new Map<number, Set<number>>();
 
-    for (let h = 0; h < hints.invariants.length; h++) {
-      const inv = hints.invariants[h] as HintInvariant;
-      const lp = freshState("sl_" + inv.offset.toString(16), inv.offset, useNeon, nextSym, termBudget);
-      const preInvLowered = lowerInv(inv, lp.st);
+    for (let h = 0; h < rawCutRuns.length; h++) {
+      const rc = rawCutRuns[h] as RawCutRun;
+      const inv = rc.inv;
+      const preInvLowered = lowerInv(inv, rc.lp.st, false);
       if (preInvLowered === null) {
         return termBudget.remaining < 0
           ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on invariant 0x${inv.offset.toString(16)}` }
           : { ok: false, code: "prove-lower-error", message: `cannot lower invariant at 0x${inv.offset.toString(16)}` };
       }
-      const preRank = lowerRank(inv, lp.st);
+      const preRank = lowerRank(inv, rc.lp.st);
       if (inv.ranking !== null && preRank === null) {
         return termBudget.remaining < 0
           ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on ranking 0x${inv.offset.toString(16)}` }
           : { ok: false, code: "prove-lower-error", message: `cannot lower ranking at 0x${inv.offset.toString(16)}` };
       }
-      const lpRun = runAcyclic(insnMap, bytes, lp.st, stopOffsets);
-      if (!lpRun.ok) return lpRun;
-      const targets = new Set<number>();
-      for (let i = 0; i < lpRun.exits.length; i++) {
-        const ex = lpRun.exits[i] as Arm64SymState;
-        if (ex.loc.kind === "at") targets.add(ex.loc.offset);
-      }
-      cutNodes.push(inv.offset);
-      adj.set(inv.offset, targets);
-      cutRuns.push({ inv, lpDecls: lp.decls, preInv: preInvLowered.term, preRank, exits: lpRun.exits });
+      cutRuns.push({ inv, lpDecls: rc.lp.decls, preInv: preInvLowered.term, preRank, exits: rc.exits });
     }
 
     const sccOf = computeCutpointSccs(cutNodes, adj);
@@ -3612,6 +4619,8 @@ export function emitArm64ProofVcs(
       const cr = cutRuns[h] as CutRun;
       const inv = cr.inv;
       const srcScc = sccOf.get(inv.offset);
+      const loopMemRes = emitMemBoundsVcsForExits("loop_" + inv.offset.toString(16), cr.lpDecls, [cr.preInv], cr.exits);
+      if (!loopMemRes.ok) return loopMemRes;
       for (let i = 0; i < cr.exits.length; i++) {
         const ex = cr.exits[i] as Arm64SymState;
         let goal: string | null = null;
@@ -3622,7 +4631,7 @@ export function emitArm64ProofVcs(
           const dstOff = ex.loc.offset;
           const dstInv = invByOffset.get(dstOff);
           if (dstInv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at 0x${dstOff.toString(16)}` };
-          const postInvLowered = lowerInv(dstInv, ex);
+          const postInvLowered = lowerInv(dstInv, ex, true);
           if (postInvLowered === null) {
             return termBudget.remaining < 0
               ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on invariant 0x${dstOff.toString(16)}` }
@@ -3658,13 +4667,107 @@ export function emitArm64ProofVcs(
         for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
         lines.push("(assert (not " + goal + "))");
         lines.push("(check-sat)");
-        const qfLines = buildFoldQfWeakeningLines([...baseHeader, ...cr.lpDecls, ...ex.decls], preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal);
+        const loopHdr = [...baseHeader, ...cr.lpDecls, ...ex.decls];
+        const qfUnrolled = buildUnrolledFoldChainParts({
+          headerDecls: loopHdr,
+          preAsserts,
+          foldInfos: unrolledFoldInfos,
+          preInv: cr.preInv,
+          defs: ex.defs,
+          path: ex.path,
+          goal,
+          hintUnroll: inv.unroll ?? null,
+          maxVcChars: MAX_VC_CHARS,
+        });
+        const qfLines = qfUnrolled === null ? buildFoldQfWeakeningLines(loopHdr, preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal) : null;
+        const qfParts = qfUnrolled !== null ? qfUnrolled : qfLines !== null ? [qfLines] : undefined;
         const refuteLines = buildFoldRefuteLines(lines, foldInfos);
-        const pushed = pushVc("vc_loop_" + inv.offset.toString(16) + "_" + String(i) + "_" + tag, "proof", lines, qfLines ?? undefined, refuteLines);
+        const pushed = pushVc("vc_loop_" + inv.offset.toString(16) + "_" + String(i) + "_" + tag, "proof", lines, qfParts, refuteLines);
         if (!pushed.ok) return pushed;
       }
     }
   }
+
+  // Build sound entry-witness path coverage plan from exact entry symbolic paths.
+  const allBranchArms: ProofPathArm[] = [];
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const ins = decoded.insns[i] as DecodedInsn;
+    if (ins.branchKind === "jcc") {
+      const fall = ins.offset + ins.length;
+      if (ins.branchTarget !== null && ins.branchTarget === fall) {
+        allBranchArms.push({ image_offset: ins.offset, arm: 0 });
+      } else {
+        allBranchArms.push({ image_offset: ins.offset, arm: 0 });
+        allBranchArms.push({ image_offset: ins.offset, arm: 1 });
+      }
+    }
+  }
+  const buildArm64EntryWitnessQuery = (
+    decls: readonly string[],
+    defs: readonly string[],
+    path: readonly string[],
+  ): string | null => {
+    if (path.length === 0) return null;
+    const lines: string[] = [...baseHeader, ...decls];
+    for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
+    for (let k = 0; k < foldNonVacuityAxioms.length; k++) {
+      lines.push("(assert " + (foldNonVacuityAxioms[k] as string) + ")");
+    }
+    for (let k = 0; k < defs.length; k++) lines.push("(assert " + (defs[k] as string) + ")");
+    for (let k = 0; k < path.length; k++) lines.push("(assert " + (path[k] as string) + ")");
+    lines.push("(check-sat)");
+    const smt2 = lines.join("\n") + "\n";
+    return smt2.length <= MAX_VC_CHARS ? smt2 : null;
+  };
+  const mayReachViaCutpointOrApprox: ProofPathArm[] = [];
+  for (let h = 0; h < rawCutRuns.length; h++) {
+    const rc = rawCutRuns[h] as RawCutRun;
+    for (let ei = 0; ei < rc.exits.length; ei++) {
+      const ex = rc.exits[ei] as Arm64SymState;
+      for (let ai = 0; ai < ex.takenArms.length; ai++) mayReachViaCutpointOrApprox.push(ex.takenArms[ai]!);
+    }
+  }
+  const entryPaths: EntryWitnessPathRecord[] = [];
+  const armPrefixQueries: EntryWitnessArmQuery[] = [];
+  const seenPrefixKeys = new Set<string>();
+  for (let i = 0; i < entryRun.exits.length; i++) {
+    const ex = entryRun.exits[i] as Arm64SymState;
+    const smt2 = buildArm64EntryWitnessQuery(ex.decls, ex.defs, ex.path);
+    if (ex.path.length > 0 && smt2 === null) {
+      for (let ai = 0; ai < ex.takenArms.length; ai++) mayReachViaCutpointOrApprox.push(ex.takenArms[ai]!);
+      continue;
+    }
+    entryPaths.push({
+      insns: ex.visitedInsns,
+      arms: ex.takenArms,
+      smt2,
+      truncatedByApprox: false,
+    });
+    for (let pi = 0; pi < ex.armPrefixes.length; pi++) {
+      const ap = ex.armPrefixes[pi]!;
+      const pSmt2 = buildArm64EntryWitnessQuery(
+        ex.decls.slice(0, ap.declCount),
+        ex.defs.slice(0, ap.defCount),
+        ap.pathSnapshot,
+      );
+      if (pSmt2 !== null) {
+        const pk = String(ap.image_offset) + ":" + String(ap.arm) + ":" + pSmt2;
+        if (!seenPrefixKeys.has(pk)) {
+          seenPrefixKeys.add(pk);
+          armPrefixQueries.push({ image_offset: ap.image_offset, arm: ap.arm, smt2: pSmt2 });
+        }
+      }
+    }
+  }
+  const pathCoveragePlan: EntryWitnessPlan = {
+    offsetsAreAbsolute: false,
+    unconditionalInsns: entryRun.unconditionalInsns,
+    entryPaths,
+    selectArmQueries: [],
+    armPrefixQueries,
+    allBranchArms,
+    mayReachViaCutpointOrApprox,
+  };
 
   const setHash = createHash("sha256");
   for (let i = 0; i < vcs.length; i++) {
@@ -3678,6 +4781,7 @@ export function emitArm64ProofVcs(
     vcSetSha256: "sha256:" + setHash.digest("hex"),
     codeSha256: sha256Bytes(bytes),
     insnCount: decoded.insns.length,
+    pathCoveragePlan,
   };
 }
 

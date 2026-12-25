@@ -172,7 +172,7 @@ export type StructPtrParam = {
 export type FloatParam = {
   reg: string;
   name: string;
-  kind: "f32" | "vec4f";
+  kind: "f32" | "f64" | "vec4f";
   finite_only?: boolean;
 };
 
@@ -208,7 +208,7 @@ export type PtrAliasReturn = {
 export type FloatReturn = {
   reg: string;
   name: string;
-  kind: "f32" | "vec4f";
+  kind: "f32" | "f64" | "vec4f";
   finite_only?: boolean;
 };
 
@@ -263,6 +263,8 @@ export type BundleManifest = {
   version: string;
   files: ManifestFileEntry[];
   bundle_digest: string;
+  /** Digest of the bundle's test fixtures, which the artifact seal does not cover. */
+  tests_digest: string | null;
 };
 
 export type SchemaIssue = {
@@ -305,6 +307,38 @@ export function requiredBundleFilesFor(arch: ArchDescriptor = DEFAULT_ARCH): rea
 
 export function optionalBundleFilesFor(arch: ArchDescriptor = DEFAULT_ARCH): readonly string[] {
   return [arch.rodataHex, arch.codeBinFile, arch.rodataBin];
+}
+
+/**
+ * The architecture directory of a bundle's per-architecture files: the parent of the
+ * descriptor's `<dir>/code.hex`, which is also the directory a `zerolang-manifest-v2`
+ * bundle uses under `src/` and `proof/`.
+ */
+export function anatomyArchDir(arch: ArchDescriptor = DEFAULT_ARCH): string {
+  const slash = arch.codeHexFile.indexOf("/");
+  return slash > 0 ? arch.codeHexFile.slice(0, slash) : arch.codeHexFile;
+}
+
+/**
+ * The path a manifest seals a routine's code under: the legacy `<arch>/code.hex`, or, for a
+ * `zerolang-manifest-v2` bundle that keeps its bytes in the anatomy layout, the single
+ * `src/<arch>/<name>.hex` it lists. Returns `null` when the manifest seals neither.
+ */
+export function manifestCodeHexRelPath(
+  sealedPaths: readonly string[],
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): string | null {
+  if (sealedPaths.indexOf(arch.codeHexFile) >= 0) return arch.codeHexFile;
+  const srcPrefix = "src/" + anatomyArchDir(arch) + "/";
+  let found: string | null = null;
+  for (let i = 0; i < sealedPaths.length; i++) {
+    const path = sealedPaths[i] as string;
+    if (!path.startsWith(srcPrefix) || !path.endsWith(".hex")) continue;
+    if (path.endsWith(".rodata.hex")) continue;
+    if (found !== null) return null;
+    found = path;
+  }
+  return found;
 }
 
 export const REQUIRED_BUNDLE_FILES: readonly string[] = requiredBundleFilesFor(X86_64_ARCH);
@@ -615,7 +649,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         }
         const reg = asString(objGet(item, "reg"));
         const kind = asString(objGet(item, "kind"));
-        const isFloatKind = kind === "f32" || kind === "vec4f";
+        const isFloatKind = kind === "f32" || kind === "f64" || kind === "vec4f";
         if (isFloatKind) {
           if (!isV2) {
             errors.push({ path: pPath + ".kind", message: 'float parameters require "zerolang-contract-v2"' });
@@ -650,7 +684,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         }
         seenParamNames.push(name);
 
-        if (kind === "f32" || kind === "vec4f") {
+        if (kind === "f32" || kind === "f64" || kind === "vec4f") {
           checkAllowedKeys(item, ["reg", "name", "kind", "finite_only"], pPath, errors);
           const rawFinite = objGet(item, "finite_only");
           let finiteOnly: boolean | undefined = undefined;
@@ -813,7 +847,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         }
         const reg = asString(objGet(item, "reg"));
         const kind = asString(objGet(item, "kind"));
-        const isFloatKind = kind === "f32" || kind === "vec4f";
+        const isFloatKind = kind === "f32" || kind === "f64" || kind === "vec4f";
         if (isFloatKind) {
           if (!isV2) {
             errors.push({ path: rPath + ".kind", message: 'float returns require "zerolang-contract-v2"' });
@@ -848,7 +882,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
         }
         seenRetNames.push(name);
 
-        if (kind === "f32" || kind === "vec4f") {
+        if (kind === "f32" || kind === "f64" || kind === "vec4f") {
           checkAllowedKeys(item, ["reg", "name", "kind", "finite_only"], rPath, errors);
           const rawFinite = objGet(item, "finite_only");
           let finiteOnly: boolean | undefined = undefined;
@@ -1286,7 +1320,7 @@ export function validateContract(raw: JsonValue): ValidationResult<RoutineContra
   };
 }
 
-const ANATOMY_ARCH_DIRS: readonly string[] = ["x86_64", "aarch64", "wasm32"];
+const ANATOMY_ARCH_DIRS: readonly string[] = ["x86_64", "aarch64", "wasm32", "wasm64"];
 const ANATOMY_FILE_RE = /^[a-z0-9][a-z0-9._-]*$/;
 
 function isSafeAnatomySegment(seg: string): boolean {
@@ -1337,7 +1371,7 @@ export function isAllowedV2AnatomyRelPath(path: string, arch: ArchDescriptor): b
       return true;
     }
     if (dir === "data") return true;
-    if (ANATOMY_ARCH_DIRS.indexOf(dir) >= 0 && file === "proof.json") return true;
+    if (ANATOMY_ARCH_DIRS.indexOf(dir) >= 0 && (file === "proof.json" || file === "convention.md" || file === "proof-card.md")) return true;
     return false;
   }
   if (parts.length === 3) {
@@ -1382,7 +1416,9 @@ export function validateManifest(
   }
   checkAllowedKeys(
     root,
-    isV2 ? ["schema", "kind", "id", "version", "files", "bundle_digest"] : ["schema", "id", "version", "files", "bundle_digest"],
+    isV2
+      ? ["schema", "kind", "id", "version", "files", "bundle_digest", "tests_digest"]
+      : ["schema", "id", "version", "files", "bundle_digest", "tests_digest"],
     "",
     errors,
   );
@@ -1414,6 +1450,11 @@ export function validateManifest(
   const bundleDigest = asString(objGet(root, "bundle_digest"));
   if (bundleDigest === null || !SHA256_RE.test(bundleDigest)) {
     errors.push({ path: "bundle_digest", message: "bundle_digest must be sha256:<64 lowercase hex>" });
+  }
+  const testsDigestRaw = objGet(root, "tests_digest");
+  const testsDigest = testsDigestRaw === null ? null : asString(testsDigestRaw);
+  if (testsDigestRaw !== null && (testsDigest === null || !SHA256_RE.test(testsDigest))) {
+    errors.push({ path: "tests_digest", message: "tests_digest must be sha256:<64 lowercase hex>" });
   }
 
   const requiredFiles = requiredBundleFilesFor(arch);
@@ -1482,6 +1523,7 @@ export function validateManifest(
       version: version as string,
       files: entries,
       bundle_digest: bundleDigest as string,
+      tests_digest: testsDigest,
     },
   };
 }

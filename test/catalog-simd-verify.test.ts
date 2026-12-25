@@ -7,7 +7,7 @@ import { join } from "node:path";
 
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
-import { computeBundleDigest, sha256Buffer } from "../src/catalog/validate.ts";
+import { computeBundleDigest, sha256Buffer, computeTestsDigest } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle } from "../src/catalog/verify.ts";
 import { REG64, REG_XMM } from "../src/verify/isa-profile.ts";
 import { ROOT, runCli } from "./harness.ts";
@@ -147,6 +147,7 @@ function writeTempBundle(
     version: contractObj["version"],
     files: manifestFiles,
     bundle_digest: computeBundleDigest(entries),
+    tests_digest: computeTestsDigest(entries),
   };
   writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n", "utf8");
   if (opts.tamperBin) {
@@ -214,16 +215,18 @@ const CATALOG_VERIFY_REFUSALS: ReadonlyMap<string, string> = new Map([
   ["rast/clip_tri_frustum@0.0.0", "illegal-memory-access"],
 ]);
 
-test("zero catalog verify --dir verifies 86/88 catalog bundles and fails closed on the 2 audited exceptions", () => {
+test("zero catalog verify --dir verifies every catalog bundle and fails closed on the audited exceptions", () => {
   const root = join(ROOT, "catalog");
   let verified = 0;
   let refused = 0;
+  let total = 0;
   for (const dom of readdirSync(root).sort()) {
     const dp = join(root, dom);
     if (!statSync(dp).isDirectory()) continue;
     for (const dir of readdirSync(dp).sort()) {
       const key = `${dom}/${dir}`;
       const full = join(dp, dir);
+      total += 1;
       const report = verifyCatalogBundle(full);
       const expectedRefusal = CATALOG_VERIFY_REFUSALS.get(key);
       if (expectedRefusal !== undefined) {
@@ -236,8 +239,10 @@ test("zero catalog verify --dir verifies 86/88 catalog bundles and fails closed 
       }
     }
   }
-  assert.ok(verified >= 86, `expected at least 86 verified catalog bundles, got ${verified}`);
+  // Every bundle in the corpus is accounted for: verified plus the audited refusals.
+  assert.equal(verified + refused, total, `catalog bundles: ${String(verified)} verified + ${String(refused)} refused != ${String(total)}`);
   assert.equal(refused, CATALOG_VERIFY_REFUSALS.size);
+  assert.ok(total > CATALOG_VERIFY_REFUSALS.size, `catalog corpus is only ${String(total)} bundles`);
 
   // Also test CLI invocation on one self_verified and one audited_syscall_primitive bundle
   const cliSelf = runCli(["catalog", "verify", "--dir", join(ROOT, "catalog/core/memcpy@0.0.0"), "--json"]);

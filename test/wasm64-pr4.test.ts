@@ -478,7 +478,6 @@ test("wasm64 entry-only ABI precondition, active data bounds, 64-bit CLI sub-reg
   const wasmPath = join(dir, "good64.wasm");
   writeFileSync(wasmPath, goodData);
   const scopedBin = runCli([
-    "--experimental=hex-index",
     "verify-wasm-leaf",
     "--scope", "entry",
     "--target", "wasm64-core",
@@ -488,7 +487,6 @@ test("wasm64 entry-only ABI precondition, active data bounds, 64-bit CLI sub-reg
   assert.equal(json(scopedBin).ok, true);
 
   const scopedHex = runCli([
-    "--experimental=hex-index",
     "verify-wasm-leaf",
     "--scope", "0x0..0x4",
     "--target", "wasm64-core",

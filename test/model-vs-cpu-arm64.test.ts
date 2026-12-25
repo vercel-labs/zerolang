@@ -477,6 +477,10 @@ function buildNeonFormSpecs(): Arm64FormSpec[] {
     n("neon/add", 0x4ea28420),     // add v0.4s, v1.4s, v2.4s
     n("neon/sub", 0x6ea28420),     // sub v0.4s, v1.4s, v2.4s
     n("neon/addp", 0x4e22bc20),    // addp v0.16b, v1.16b, v2.16b
+    n("neon/saddlp", 0x4e202820),  // saddlp v0.8h, v1.16b
+    n("neon/uaddlp", 0x2e202820),  // uaddlp v0.4h, v1.8b
+    n("neon/sadalp", 0x0ea06820),  // sadalp v0.1d, v1.2s
+    n("neon/uadalp", 0x6e606820),  // uadalp v0.4s, v1.8h
     n("neon/mul", 0x4ea29c20),     // mul v0.4s, v1.4s, v2.4s
     n("neon/mla", 0x4ea29420),     // mla v0.4s, v1.4s, v2.4s
     n("neon/mls", 0x6ea29420),     // mls v0.4s, v1.4s, v2.4s

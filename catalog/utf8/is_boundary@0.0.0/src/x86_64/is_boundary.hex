@@ -1,0 +1,14 @@
+0000: b8 01 00 00 00          ; mov eax, 1
+0005: 48 39 f2                ; cmp rdx, rsi
+0008: 77 19                   ; ja out_of_range
+000a: 74 16                   ; je done
+000c: 48 85 d2                ; test rdx, rdx
+000f: 74 11                   ; jz done
+0011: 0f b6 0c 17             ; movzx ecx, byte [rdi+rdx]
+0015: 83 e1 c0                ; and ecx, 0xc0
+0018: 81 f9 80 00 00 00       ; cmp ecx, 0x80
+001e: 75 02                   ; jne done
+0020: 31 c0                   ; xor eax, eax
+0022: c3                      ; done: ret
+0023: 48 c7 c0 ff ff ff ff    ; out_of_range: mov rax, -1
+002a: c3                      ; ret

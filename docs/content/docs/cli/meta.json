@@ -3,9 +3,11 @@
   "pages": [
     "index",
     "lsp",
+    "mcp",
     "verifier-and-catalog",
     "host-execution",
     "fuzzing",
+    "coverage",
     "project-commands"
   ]
 }

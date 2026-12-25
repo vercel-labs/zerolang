@@ -487,6 +487,7 @@ function buildSseF3(): Map<number, SseEntry> {
   m.set(0x53, sseEntry("rcpss", "xmm,xm", 4));
   m.set(0x58, sseEntry("addss", "xmm,xm", 4));
   m.set(0x59, sseEntry("mulss", "xmm,xm", 4));
+  m.set(0x5a, sseEntry("cvtss2sd", "xmm,xm", 4));
   m.set(0x5b, sseEntry("cvttps2dq", "xmm,xm", 16));
   m.set(0x5c, sseEntry("subss", "xmm,xm", 4));
   m.set(0x5d, sseEntry("minss", "xmm,xm", 4));
@@ -500,8 +501,42 @@ function buildSseF3(): Map<number, SseEntry> {
   return m;
 }
 
+function buildSseF2(): Map<number, SseEntry> {
+  const m = new Map<number, SseEntry>();
+  m.set(0x10, sseEntry("movsd", "xmm,xm", 8));
+  m.set(0x11, sseEntry("movsd", "xm,xmm", 8));
+  m.set(0x2a, sseEntry("cvtsi2sd", "xmm,gp", 4));
+  m.set(0x2c, sseEntry("cvttsd2si", "g,xm", 8));
+  m.set(0x2d, sseEntry("cvtsd2si", "g,xm", 8));
+  m.set(0x51, sseEntry("sqrtsd", "xmm,xm", 8));
+  m.set(0x58, sseEntry("addsd", "xmm,xm", 8));
+  m.set(0x59, sseEntry("mulsd", "xmm,xm", 8));
+  m.set(0x5a, sseEntry("cvtsd2ss", "xmm,xm", 8));
+  m.set(0x5c, sseEntry("subsd", "xmm,xm", 8));
+  m.set(0x5d, sseEntry("minsd", "xmm,xm", 8));
+  m.set(0x5e, sseEntry("divsd", "xmm,xm", 8));
+  m.set(0x5f, sseEntry("maxsd", "xmm,xm", 8));
+  m.set(0x70, sseEntry("pshuflw", "xmm,xm,i", 16));
+  m.set(0xc2, sseEntry("cmpsd", "xmm,xm,i", 8));
+  return m;
+}
+
 function buildSse66(): Map<number, SseEntry> {
   const m = new Map<number, SseEntry>();
+  m.set(0x10, sseEntry("movupd", "xmm,xm", 16));
+  m.set(0x11, sseEntry("movupd", "xm,xmm", 16));
+  m.set(0x12, sseEntry("movlpd", "xmm,m64", 8));
+  m.set(0x13, sseEntry("movlpd", "m64,xmm", 8));
+  m.set(0x16, sseEntry("movhpd", "xmm,m64", 8));
+  m.set(0x17, sseEntry("movhpd", "m64,xmm", 8));
+  m.set(0x28, sseEntry("movapd", "xmm,xm", 16));
+  m.set(0x29, sseEntry("movapd", "xm,xmm", 16));
+  m.set(0x2e, sseEntry("ucomisd", "xmm,xm", 8));
+  m.set(0x2f, sseEntry("comisd", "xmm,xm", 8));
+  m.set(0x54, sseEntry("andpd", "xmm,xm", 16));
+  m.set(0x55, sseEntry("andnpd", "xmm,xm", 16));
+  m.set(0x56, sseEntry("orpd", "xmm,xm", 16));
+  m.set(0x57, sseEntry("xorpd", "xmm,xm", 16));
   m.set(0x5b, sseEntry("cvtps2dq", "xmm,xm", 16));
   m.set(0x60, sseEntry("punpcklbw", "xmm,xm", 16));
   m.set(0x61, sseEntry("punpcklwd", "xmm,xm", 16));
@@ -570,6 +605,7 @@ function buildSse66(): Map<number, SseEntry> {
 
 const SSE_NONE: Map<number, SseEntry> = buildSseNone();
 const SSE_F3: Map<number, SseEntry> = buildSseF3();
+const SSE_F2: Map<number, SseEntry> = buildSseF2();
 const SSE_66: Map<number, SseEntry> = buildSse66();
 
 function decodeSseOracle(
@@ -603,6 +639,16 @@ function decodeSseOracle(
     const isReg = (modrm >> 6) === 3;
     const name = op2 === 0x12 ? (isReg ? "movhlps" : "movlps") : (isReg ? "movlhps" : "movhps");
     return finish(cur, offset, name, reg + "," + eff.value.text);
+  }
+  if (layout === "xmm,m64") {
+    if (!need(cur, 1)) return fail(cur, cur.pos, "truncated ModRM byte");
+    if (((cur.bytes[cur.pos] as number) >> 6) === 3) {
+      return fail(cur, offset, entry.mnemonic + " load requires a memory operand");
+    }
+    const eff = effective(cur, rex, 8, false);
+    if (eff.ok === false) return eff;
+    const reg = RXMM[(((cur.bytes[at + 1] as number) >> 3) & 7) | (rex.r ? 8 : 0)] as string;
+    return finish(cur, offset, entry.mnemonic, reg + "," + eff.value.text);
   }
   if (layout === "m64,xmm") {
     if (!need(cur, 1)) return fail(cur, cur.pos, "truncated ModRM byte");
@@ -1466,8 +1512,9 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
   cur.pos += 1;
 
   if (rex.f2) {
-    if (op2 === 0x70) {
-      return decodeSseOracle(cur, offset, rex, at, op2, sseEntry("pshuflw", "xmm,xm,i", 16));
+    const sse = SSE_F2.get(op2);
+    if (sse !== undefined) {
+      return decodeSseOracle(cur, offset, rex, at, op2, sse);
     }
     return fail(cur, offset, "two-byte opcode f2 0f " + op2.toString(16) + " is not a form this decoder knows");
   }

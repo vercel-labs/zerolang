@@ -1,0 +1,10 @@
+0000: 31 c9       ; xor ecx, ecx
+0002: 48 39 f1    ; cmp rcx, rsi
+0005: 73 0c       ; jae 0x13
+0007: c6 04 0f 00 ; mov byte [rdi + rcx], 0
+000b: 48 ff c1    ; inc rcx
+000e: 48 39 f1    ; cmp rcx, rsi
+0011: 72 f4       ; jb 0x07
+0013: 48 89 f0    ; mov rax, rsi
+0016: 29 c9       ; sub ecx, ecx
+0018: c3          ; ret

@@ -1,0 +1,129 @@
+---
+title: MCP server
+description: The zero mcp stdio server, the seven read-only tools it exposes, their schemas, output limits, and safety boundaries
+summary: One newline-delimited JSON-RPC 2.0 server on stdio exposes verify, prove, test, lint, offset propose, and hex-index search and slice to AI agents.
+related:
+  - /docs/cli
+  - /docs/cli/lsp
+  - /docs/cli/verifier-and-catalog
+  - /docs/cli/project-commands
+  - /docs/prove
+---
+
+`zero mcp` serves seven read-only `zero` commands as tools over the Model Context Protocol (MCP) on
+stdin and stdout. Add it to an MCP client configuration:
+
+```json
+{
+  "mcpServers": {
+    "zero": {
+      "command": "zero",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+`zero mcp` takes no arguments. Passing extra tokens exits 2 with a JSON usage error on `stderr`.
+Each tool call spawns a child process of the same `zero` binary with validated arguments, so tool
+behavior matches the CLI on both Node 24 and the compiled `dist/zero` executable. Relative paths
+resolve against the working directory the server started in.
+
+## Protocol and framing
+
+Unlike `zero lsp` (which uses LSP `Content-Length` headers), `zero mcp` uses newline-delimited
+UTF-8 JSON-RPC 2.0 over stdin and stdout, one JSON object per line.
+
+Supported protocol versions are `2026-07-28`, `2025-11-25`, `2025-06-18`, `2025-03-26`, and
+`2024-11-05`. Every successful result wraps its payload with `resultType: "complete"` and
+`_meta["io.modelcontextprotocol/serverInfo"]`.
+
+| Method | Kind | Behavior |
+| --- | --- | --- |
+| `initialize` | request | Echoes `protocolVersion` when in the legacy list (else `2025-11-25`), returns `capabilities: { tools: {} }`, `serverInfo`, and `instructions` |
+| `server/discover` | request | Returns `supportedVersions`, `capabilities`, `instructions`, `ttlMs` (24 hours), and `cacheScope: "private"` |
+| `ping` | request | Returns an empty result object |
+| `tools/list` | request | Returns all seven tool definitions with `ttlMs` (24 hours) and `cacheScope: "public"` |
+| `tools/call` | request | Validates arguments and concurrency, spawns `zero`, and returns a `CallToolResult` |
+| `notifications/initialized` | notification | Ignored with no response |
+| `notifications/cancelled` | notification | Kills the running child process tree for `params.requestId` and suppresses its response |
+
+Protocol errors use standard JSON-RPC codes: `-32700` for malformed JSON, `-32600` for non-object
+messages, invalid ids, oversized lines, or duplicate in-flight request ids, `-32601` for unknown
+methods, `-32602` for invalid `tools/call` params or unknown tool names, `-32022` for an
+unsupported `_meta["io.modelcontextprotocol/protocolVersion"]`, and `-32603` for internal errors.
+Invalid tool arguments, concurrency refusals, and non-zero command exits return a normal `tools/call`
+result with `isError: true` so the agent can read the failure and adjust its call.
+
+## Exposed tools
+
+Every tool sets `additionalProperties: false`, converts CLI flag hyphens to underscores (for
+example `--max-bss-bytes` becomes `max_bss_bytes`), treats `null` property values as omitted, and
+joins every value-bearing flag as `--flag=value` so flag-shaped strings stay literal values. The
+server owns `--json` and omits it from every tool schema.
+
+| Tool | CLI command | Required arguments | Key optional arguments |
+| --- | --- | --- | --- |
+| `zero_verify` | `zero verify` | `project` | `source`, `range`, `layout`, `max_bss_bytes`, `cet`, `bti_pac`, `indirect_targets`, `require_guard_gaps`, `memory_subregions`, `memory_subregions_file`, `full` |
+| `zero_prove` | `zero --experimental=prove prove` | none (requires `hex` + `spec`, `wasm` + `func` + `spec`, or `dir`) | `target`, `hex`, `wasm`, `func`, `offset`, `length`, `spec`, `contract`, `hints`, `dir`, `arch`, `routine`, `profile`, `mode`, `ct_model`, `solver`, `crosscheck_solver`, `timeout_ms`, `rlimit`, `jobs`, `no_cache`, `cache_max_mb`, `no_persistent_z3`, `smt_only`, `fragment_exit` |
+| `zero_test` | `zero test` | `project` | `range` |
+| `zero_lint` | `zero lint` | `file` | `base`, `target`, `scope` |
+| `zero_offset_propose` | `zero offset propose --json` | `at`, `expected`, `new` (plus `project` + `range` or `file`) | `project`, `range`, `file`, `target` |
+| `zero_hex_index_search` | `zero search` | `file` (plus at least one filter) | `target`, `base`, `query`, `label`, `mnemonic`, `bytes`, `reg`, `syscall`, `calls`, `called_by`, `comment`, `limit`, `context` |
+| `zero_hex_index_slice` | `zero slice` | `file` (plus one selector) | `target`, `base`, `routine`, `label`, `lines`, `range`, `context`, `with_disasm`, `raw` |
+
+## Result shape
+
+Every tool returns `content: [{ type: "text", text }]` alongside `structuredContent` matching this
+shared output schema:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `exitCode` | integer or null | Command exit status: `0` pass, `1` refused or failed, `2` usage error, or `null` on pre-spawn error or signal |
+| `signal` | string | Signal that ended the process, when killed by a signal |
+| `timedOut` | boolean | `true` when the call hit the server wall-clock timeout and was stopped |
+| `report` | object | Parsed JSON report from `stdout` when `stdout` holds one untruncated JSON object |
+| `stdout` | string | Raw `stdout` when output is not a JSON object (such as `zero_hex_index_slice` with `raw: true`) or was truncated |
+| `stderr` | string | Raw `stderr` when non-empty (for example exit 2 usage JSON lines) |
+| `truncated` | boolean | `true` when `stdout` or `stderr` reached the per-stream output cap |
+
+`isError` is `true` whenever `exitCode !== 0`. An artifact refusal or failing proof (exit 1) still
+places the parsed refusal JSON under `structuredContent.report` so agents can inspect `code`,
+`offset`, `problems`, `cases`, or `counterexample`.
+
+## Limits and process lifecycle
+
+- **Incoming message cap:** lines exceeding 4 MiB are discarded without buffering, answered with
+  JSON-RPC `-32600`, and the server continues serving subsequent lines.
+- **Per-stream output cap:** each child's `stdout` and `stderr` are capped independently at 1 MiB.
+  Past the cap, output stops accumulating, `truncated: true` is set, and partial JSON is never
+  parsed.
+- **Concurrency:** at most 4 tool calls run at once. A 5th concurrent call returns a tool error
+  immediately without spawning.
+- **Timeouts and pipe drain:** each tool call has a 5-minute wall-clock timeout and a 2-second
+  post-exit pipe drain window so a lingering grandchild holding pipes open cannot hang a call.
+- **Process-tree cleanup:** cancellation (`notifications/cancelled`), timeout, `SIGTERM` (exit
+  143), `SIGINT` (exit 130), and a broken stdout pipe (exit 1) stop every active child process
+  tree (`SIGKILL` to the POSIX process group, or absolute `%SystemRoot%\System32\taskkill.exe` on
+  Windows). Closing stdin waits for running calls to drain and exits `0`.
+
+## Safety boundaries
+
+All seven exposed tools declare `readOnlyHint: true` and `openWorldHint: false`. They never write
+project bytes, pack executables, or synthesize instructions:
+
+- **Closed executable surface:** `zero mcp` runs with `shell: false` and spawns only the same
+  `zero` executable with strict argument validation (unknown keys, prototype keys, out-of-range
+  integers, unknown enum values, and NUL bytes are rejected before spawn).
+- **No author script execution:** `zero_test` excludes `--scripts`, `--dir`, and `--timeout-ms`.
+  It runs only receipt authentication, static range verification, and declarative
+  `tests/public.json` cases in the isolated guest runner or built-in emulator.
+- **No arbitrary proof writes:** `zero_prove` excludes `--emit-smt2`, `--clear-cache`, and
+  `--cache-dir`, and restricts `solver` to the fixed enum (`auto`, `none`, `z3`, `bitwuzla`,
+  `portfolio`).
+- **Workspace-safe solver lookup:** child `zero` processes receive a sanitized `PATH` (excluding
+  empty, relative, UNC, and workspace directories) plus `NoDefaultCurrentDirectoryInExePath=1`.
+  `prove` resolves `z3` and `bitwuzla` strictly to absolute paths outside the working directory and
+  refuses with `solver-not-found` rather than executing a solver binary planted in a checkout.
+- **No mutating commands:** `new`, `create`, `edit`, `write`, `rollback`, `pack`, `catalog place`,
+  `fmt`, and `run-elf --unverified` are not exposed by `zero mcp`.

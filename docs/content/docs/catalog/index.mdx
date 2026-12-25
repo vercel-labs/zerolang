@@ -1,7 +1,7 @@
 ---
 title: Routine catalog
-description: 95 immutable, SHA-256-sealed x86-64 and AArch64 byte bundles with machine-checked call contracts across 10 domains
-summary: Audited x86-64 and AArch64 routines stored as immutable byte bundles using code.hex as source, sealed by RoutineContract and BundleManifest digests.
+description: Find a routine, compare its contract with intent.md, and reuse its machine code unchanged
+summary: Catalog layout, validation, placement, and public test cases for native and WebAssembly routines.
 related:
   - /docs/catalog/contracts
   - /docs/catalog/core-and-arena
@@ -9,10 +9,26 @@ related:
   - /docs/program-format
 ---
 
-The routine catalog holds audited `linux-x86_64` and `linux-aarch64` machine-code routines as
-immutable byte bundles under `catalog/<domain>/<name>@<version>/`. A program pins catalog bytes
-verbatim into read-only `RX` ranges with `zero catalog place` instead of re-authoring common
-primitives. There is no source language, no compiled C stub, no linker, and no relocator.
+Read `intent.md` before choosing a routine. Compare the required behavior with the routine's
+inputs, return values, and side effects. If the contract fits, an agent can use those machine
+code bytes unchanged. `zero catalog place` pins a compatible routine to a project range.
+
+## Find a routine
+
+From the repository root, list the first match and the total number of available bundles:
+
+```sh
+zero catalog search --compact --limit 1
+```
+
+```json title="Selected fields in 0.18"
+{"ok":true,"matched":162}
+```
+
+The checkout has 135 Linux x86-64 bundles, 19 Linux AArch64 bundles, and 8 WebAssembly bundles.
+`matched` counts results before the limit. Use `zero catalog show --id <name>@<version>` to
+inspect a result. See [core and arena routines](/docs/catalog/core-and-arena) and
+[system calls](/docs/catalog/syscalls) for native call contracts.
 
 ## Bundle layout and SHA-256 sealing
 
@@ -35,8 +51,8 @@ catalog/<domain>/<name>@<version>/
 ```
 
 For `zerolang-manifest-v2` catalog items and whole programs (`kind`: `routine`, `set`, `data`, or
-`program`), the unified layout groups per-architecture sources under `src/<arch>/`, contracts under
-`contracts/`, portable specs under `spec.json` or `specs/`, proof hints under `proof/<arch>/`, and
+`program`), the unified layout groups per-architecture sources under `src/<arch>/`, contracts in
+`contract.json` or `contracts/`, portable specs under `spec.json` or `specs/`, proof hints under `proof/<arch>/`, and
 declarative or script tests under `tests/` (run with `zero test --scripts --dir <path>`):
 
 ```text
@@ -45,7 +61,7 @@ declarative or script tests under `tests/` (run with `zero test --scripts --dir 
   intent.md              freeform prose intent
   spec.json              optional portable functional spec (or specs/<name>.spec.json)
   contracts/<name>.json  verifier ABI and memory contracts
-  src/<arch>/<name>.hex  instruction-framed machine-code hex source (x86_64, aarch64, wasm32)
+  src/<arch>/<name>.hex  instruction-framed machine-code hex source (x86_64, aarch64, wasm32, wasm64)
   proof/<arch>/          optional per-architecture proof hints (*.proof.json)
   tests/                 public.json cases and/or *.test.ts, test_*.py scripts
 ```
@@ -99,35 +115,12 @@ same string.
   </svg>
 </Figure>
 
-## Shipped domains and verification baseline
+## Check a bundle
 
-The repository ships 95 bundles across 10 domains, totaling 16,272 bytes of machine code and 383
-public test cases (83 `linux-x86_64` bundles and 12 `linux-aarch64` bundles). Every bundle passes
-`zero catalog validate`, 91 of 95 verify statically under `zero catalog verify` without exception,
-and the remaining 4 are pinned by byte digest in `catalog/exceptions.json` (`core/fmt_u64_hex`,
-`geom/bvh_build_sah`, `img/denoise_atrous`, and `rast/clip_tri_frustum`).
-
-| Domain | Target | Bundles | Code bytes | Public cases | Verification mode |
-| --- | --- | ---: | ---: | ---: | --- |
-| [`catalog/arena/`](/docs/catalog/core-and-arena) | `linux-x86_64` | <Num>3</Num> | <Num>123</Num> | <Num>13</Num> | `self_verified` |
-| [`catalog/core/`](/docs/catalog/core-and-arena) | `linux-x86_64` | <Num>22</Num> | <Num>1,742</Num> | <Num>204</Num> | `self_verified` |
-| `catalog/geom/` | `linux-x86_64` | <Num>6</Num> | <Num>3,886</Num> | <Num>13</Num> | `self_verified` |
-| `catalog/img/` | `linux-x86_64`, `linux-aarch64` | <Num>8</Num> | <Num>2,470</Num> | <Num>27</Num> | `self_verified` |
-| `catalog/math/` | `linux-x86_64` | <Num>11</Num> | <Num>1,227</Num> | <Num>30</Num> | `self_verified` |
-| `catalog/rast/` | `linux-x86_64` | <Num>3</Num> | <Num>1,155</Num> | <Num>6</Num> | `self_verified` |
-| `catalog/rng/` | `linux-x86_64` | <Num>4</Num> | <Num>832</Num> | <Num>5</Num> | `self_verified` |
-| `catalog/shade/` | `linux-x86_64` | <Num>8</Num> | <Num>4,117</Num> | <Num>13</Num> | `self_verified` |
-| [`catalog/sys/`](/docs/catalog/syscalls) | `linux-x86_64` | <Num>19</Num> | <Num>588</Num> | <Num>59</Num> | `audited_syscall_primitive` |
-| [`catalog/sys-arm64/`](/docs/catalog/syscalls) | `linux-aarch64` | <Num>11</Num> | <Num>132</Num> | <Num>13</Num> | `audited_syscall_primitive` |
-| **Total** | 83 x86-64, 12 AArch64 | <Num>95</Num> | <Num>16,272</Num> | <Num>383</Num> | 65 self-verified, 30 audited |
-
-## Validating a bundle
-
-<SpecCard title="zero catalog validate" badge="exit 0 on valid bundle" badgeVariant="green">
-  <Kv label="Bundle check">`zero catalog validate --dir catalog/core/find_byte@0.0.0 --json`</Kv>
-  <Kv label="Contract only">`zero catalog validate --contract catalog/core/find_byte@0.0.0/contract.json --json`</Kv>
-  <Kv label="Checks performed">Closed schema check of `contract.json` and `manifest.json`, `code_sha256` and `code_bytes` equality with bytes decoded from `code.hex`, version match across directory and files, and recomputed per-file digests plus `bundle_digest`.</Kv>
-</SpecCard>
+[Validate the bundle](/docs/cli/verifier-and-catalog#zero-catalog-validate) to check its files,
+version, and digests. The manifest seals test files separately under `tests_digest`, so a test
+change does not change the code identity. Check `catalog/exceptions.json` for any exceptions
+pinned to a byte digest. Validation by itself does not run the routine.
 
 ## Current limits
 
@@ -135,7 +128,10 @@ and the remaining 4 are pinned by byte digest in `catalog/exceptions.json` (`cor
 - `zero catalog place` pins a bundle into a project range, and from then on `verify`, `create`,
   `edit`, `write`, and `test` re-verify the placement and resolve direct calls to that range against
   the bundle's contract. A placed range is never rewritten in place.
-- `zero catalog verify --dir` runs the public cases the leaf ABI can decide. A bundle that needs a
-  writable buffer, a second pointer, or a file descriptor reports those cases as skipped.
+- `zero catalog verify --dir` runs `zerolang-catalog-cases-v2` public cases directly against the
+  bundle's contract (supporting entry register overrides, `xmm` vector registers, writable input
+  buffers, post-image checks, multi-step stateful sequences, fixed self-referential input addresses,
+  and bounded per-case syscalls). Read `cases.executed` and `cases.skipped` separately.
+  A skipped case is not a pass.
 - Benchmarks charge embedded catalog bytes to executable size and report model-authored bytes
   separately from unchanged catalog bytes.

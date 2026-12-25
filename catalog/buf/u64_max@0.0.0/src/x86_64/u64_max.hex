@@ -1,0 +1,11 @@
+0000: 31 c0          ; xor eax, eax
+0002: 31 d2          ; xor edx, edx
+0004: 48 39 f2       ; loop: cmp rdx, rsi
+0007: 73 11          ; jae done
+0009: 48 8b 0c d7    ; mov rcx, [rdi + rdx*8]
+000d: 48 39 c1       ; cmp rcx, rax
+0010: 76 03          ; jbe next
+0012: 48 89 c8       ; mov rax, rcx
+0015: 48 ff c2       ; next: inc rdx
+0018: eb ea          ; jmp loop
+001a: c3             ; done: ret

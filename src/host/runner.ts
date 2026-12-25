@@ -19,6 +19,8 @@ export type TestCase = {
   stdin_hex: string;
   stdout: string;
   exit: number;
+  /** Optional target range_id for multi-range projects; defaults to the selected `--range`. */
+  range?: string;
   limits?: CaseLimits;
 };
 
@@ -109,6 +111,85 @@ export function utf8Bytes(text: string): Uint8Array {
     }
   }
   return new Uint8Array(out);
+}
+
+const MIN_I64: bigint = -(1n << 63n);
+const MAX_U64: bigint = (1n << 64n) - 1n;
+
+export type ExpectedLeafInt = {
+  /** Trimmed decimal string the case wrote. */
+  readonly text: string;
+  /** Exact 64-bit unsigned hex representation (`0x...`) matching `run.result`. */
+  readonly resultHex: string;
+  /** Exact 64-bit signed decimal representation matching `run.resultDec`. */
+  readonly resultDec: string;
+};
+
+/**
+ * Parses a leaf test case's expected `stdout` decimal integer across the full signed 64-bit
+ * (`-9223372036854775808..9223372036854775807`) and unsigned 64-bit
+ * (`0..18446744073709551615`) ranges. Refuses non-decimal strings and values outside
+ * `[-2^63, 2^64 - 1]`.
+ */
+export function parseExpectedLeafInt(stdout: string): ExpectedLeafInt | null {
+  const text = stdout.trim();
+  if (/^-?[0-9]+$/.test(text) === false) {
+    return null;
+  }
+  const value = BigInt(text);
+  if (value < MIN_I64 || value > MAX_U64) {
+    return null;
+  }
+  const u64 = BigInt.asUintN(64, value);
+  const i64 = BigInt.asIntN(64, value);
+  return {
+    text,
+    resultHex: "0x" + u64.toString(16),
+    resultDec: i64.toString(10),
+  };
+}
+
+export function leafResultMatchesExpected(
+  outcome: string,
+  result: string,
+  resultDec: string,
+  expected: ExpectedLeafInt | null,
+): boolean {
+  if (expected === null || outcome !== "returned") {
+    return false;
+  }
+  return resultDec === expected.resultDec && result === expected.resultHex;
+}
+
+export function formatLeafCaseDetail(
+  outcome: string,
+  result: string,
+  resultDec: string,
+  expected: ExpectedLeafInt | null,
+  ok: boolean,
+): string {
+  if (ok && expected !== null) {
+    return "returned " + (expected.text === expected.resultDec ? resultDec : expected.text);
+  }
+  if (expected === null) {
+    return "expected a decimal line, got " + outcome + " " + resultDec;
+  }
+  if (expected.text !== expected.resultDec) {
+    return (
+      "expected " +
+      expected.text +
+      " (" +
+      expected.resultHex +
+      "), got " +
+      outcome +
+      " " +
+      resultDec +
+      " (" +
+      result +
+      ")"
+    );
+  }
+  return "expected " + expected.text + ", got " + outcome + " " + resultDec;
 }
 
 /** Parse a suite, refusing anything the contract does not define. */

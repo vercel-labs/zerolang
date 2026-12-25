@@ -23,6 +23,48 @@
         { "type": "null" }
       ]
     },
+    "nullable_hmac_sha256": {
+      "oneOf": [
+        { "type": "string", "pattern": "^hmac-sha256:[0-9a-f]{64}$" },
+        { "type": "null" }
+      ]
+    },
+    "proof_subject": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image_sha256", "slice_offset", "slice_length", "wasm_func_index", "fragment_exits"],
+      "properties": {
+        "image_sha256": { "$ref": "#/$defs/sha256_digest" },
+        "slice_offset": { "type": "integer", "minimum": 0 },
+        "slice_length": { "type": "integer", "minimum": 1 },
+        "wasm_func_index": { "$ref": "#/$defs/nullable_int" },
+        "fragment_exits": {
+          "type": "array",
+          "items": { "type": "integer" }
+        }
+      }
+    },
+    "proof_path_arm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["image_offset", "arm"],
+      "properties": {
+        "image_offset": { "type": "integer", "minimum": 0 },
+        "arm": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "proof_path_coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "feasible_insns", "feasible_arms", "infeasible_arms", "unknown_arms"],
+      "properties": {
+        "mode": { "type": "string", "enum": ["routine-only", "entry-witness"] },
+        "feasible_insns": { "type": "array", "items": { "type": "integer", "minimum": 0 } },
+        "feasible_arms": { "type": "array", "items": { "$ref": "#/$defs/proof_path_arm" } },
+        "infeasible_arms": { "type": "array", "items": { "$ref": "#/$defs/proof_path_arm" } },
+        "unknown_arms": { "type": "array", "items": { "$ref": "#/$defs/proof_path_arm" } }
+      }
+    },
     "nullable_int": {
       "oneOf": [
         { "type": "integer", "minimum": 0 },
@@ -237,7 +279,11 @@
                 "x86_64-no-mul-v1",
                 "aarch64-dit-v1",
                 "wasm32-ct-v1",
-                "wasm32-ct-strict-v1"
+                "wasm32-ct-strict-v1",
+                "wasm64-ct-v1",
+                "wasm64-ct-strict-v1",
+                "wasm32-threads-ct-v1",
+                "wasm64-threads-ct-v1"
               ]
             },
             "assumed_cpu_feature": { "type": "string" },
@@ -304,7 +350,7 @@
         "schema": { "const": "zerolang-proof-receipt-v2" },
         "lowering": {
           "type": "string",
-          "enum": ["x64-ir-v1", "arm64-v1", "wasm32-v1"]
+          "enum": ["x64-ir-v1", "arm64-v1", "wasm32-v1", "wasm64-v1", "wasm32-threads-v1", "wasm64-threads-v1"]
         },
         "ir_schema": {
           "oneOf": [
@@ -328,7 +374,7 @@
         },
         "target": {
           "type": "string",
-          "enum": ["linux-x86_64", "linux-aarch64", "wasm32"]
+          "enum": ["linux-x86_64", "linux-aarch64", "wasm32", "wasm64", "wasm32-threads", "wasm64-threads"]
         },
         "code": { "type": "string", "minLength": 1 },
         "proof_mode": {
@@ -364,6 +410,8 @@
           "type": "string",
           "enum": ["none", "single", "portfolio"]
         },
+        "solver_binary_sha256": { "$ref": "#/$defs/nullable_sha256" },
+        "solver_trusted": { "type": "boolean" },
         "secondary_solver": {
           "oneOf": [
             { "$ref": "#/$defs/active_solver" },
@@ -399,7 +447,72 @@
           "items": { "$ref": "#/$defs/solved_query_record" }
         },
         "side_channel": { "$ref": "#/$defs/side_channel_receipt" },
-        "experimental": { "const": "prove" }
+        "subject": { "$ref": "#/$defs/proof_subject" },
+        "path_coverage": { "$ref": "#/$defs/proof_path_coverage" },
+        "seal": { "$ref": "#/$defs/nullable_hmac_sha256" },
+        "experimental": { "const": "prove" },
+        "concurrency_model": {
+          "type": "string",
+          "enum": ["single-thread-atomics", "interference-havoc"]
+        },
+        "shared_memory": { "type": "boolean" },
+        "atomics_count": { "type": "integer", "minimum": 0 },
+        "proof_scope": { "const": "post-instantiation-invocation" },
+        "blocking_context": {
+          "type": "string",
+          "enum": ["main", "worker"]
+        },
+        "entry_abi_granted": { "type": "boolean" },
+        "ptr_align": {
+          "type": "integer",
+          "enum": [1, 2, 4, 8]
+        },
+        "host_memory_model_unverified": { "const": true }
+      },
+      "if": {
+        "properties": {
+          "lowering": {
+            "enum": ["wasm32-threads-v1", "wasm64-threads-v1"]
+          }
+        },
+        "required": ["lowering"]
+      },
+      "then": {
+        "required": [
+          "concurrency_model",
+          "shared_memory",
+          "atomics_count",
+          "proof_scope",
+          "blocking_context",
+          "entry_abi_granted",
+          "ptr_align",
+          "host_memory_model_unverified"
+        ],
+        "if": {
+          "properties": {
+            "concurrency_model": { "const": "single-thread-atomics" }
+          },
+          "required": ["concurrency_model"]
+        },
+        "then": {
+          "properties": {
+            "shared_memory": { "const": false }
+          }
+        }
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            { "required": ["concurrency_model"] },
+            { "required": ["shared_memory"] },
+            { "required": ["atomics_count"] },
+            { "required": ["proof_scope"] },
+            { "required": ["blocking_context"] },
+            { "required": ["entry_abi_granted"] },
+            { "required": ["ptr_align"] },
+            { "required": ["host_memory_model_unverified"] }
+          ]
+        }
       }
     },
     "side_channel_only_receipt": {

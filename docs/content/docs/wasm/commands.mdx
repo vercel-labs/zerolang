@@ -27,8 +27,8 @@ zero validate-wasm (--wasm <path> | --hex "<bytes>" | --file <path>) [--target <
 | `--wasm <path>` | none | The module as a `.wasm` file |
 | `--hex <bytes>` | none | The whole module as hex bytes |
 | `--file <path>` | none | A framed hex source holding the module |
-| `--target <id>` | none | `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, or `wasm64-browser`, with its default profile |
-| `--profile <id>` | none | A profile by name, such as `zerolang-wasm32-simd-v1` or `zerolang-wasm64-leaf-v1` |
+| `--target <id>` | none | `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, `wasm64-browser`, `wasm32-core-threads`, `wasm32-browser-threads`, `wasm64-core-threads`, or `wasm64-browser-threads`, with its default profile |
+| `--profile <id>` | none | A profile by name, such as `zerolang-wasm32-simd-v1`, `zerolang-wasm64-leaf-v1`, or `zerolang-wasm32-threads-v1` |
 | `--require-padded` | off | Every section length and function `body_size` must be a 5-byte padded LEB128 |
 | `--no-simd` | off | Refuse `v128` instructions |
 
@@ -82,7 +82,7 @@ disagreement between them is a refusal with `oracle.used: true` and the disagree
 ## `zero trace`
 
 ```sh
-zero trace (--wasm <path> | --hex "<bytes>") [--invoke <export>] [--arg <type:value>]… [--stdin <path> | --stdin-hex <bytes>] [--mem-write <offset:hex>]… [--source <path>] [--max-steps <n>] [--fuel <n>] [--timeout-ms <n>] [--max-memory <n>] [--max-depth <n>] [--stack-top <n>] [--break-offset <n>]… [--break-pc <func:pc>]… [--watch <addr:len:r|w|rw>]… [--mem-dump <offset:len>] [--no-memory-events] [--json]
+zero trace (--wasm <path> | --hex "<bytes>") [--invoke <export>] [--arg <type:value>]… [--stdin <path> | --stdin-hex <bytes>] [--mem-write <offset:hex>]… [--source <path>] [--max-steps <n>] [--fuel <n>] [--timeout-ms <n>] [--max-memory <n>] [--max-depth <n>] [--stack-top <n>] [--break-offset <n>]… [--break-pc <func:pc>]… [--watch <addr:len:r|w|rw>]… [--mem-dump <offset:len>] [--no-memory-events] [--workers <n>] [--thread-plan <path>] [--schedule round-robin|random] [--schedule-seed <n>] [--quantum <n>] [--ns-per-step <n>] [--detect-races] [--abort-on-trap] [--main-thread-no-wait] [--json]
 ```
 
 `trace` decodes, validates, instantiates, and runs the module in one process on the interpreter. The
@@ -102,7 +102,7 @@ that export with the `--arg` values in order.
 | `--max-steps <n>` | <Num>1024</Num> | Recorded steps before `traceTruncated`, up to <Num>65536</Num> |
 | `--fuel <n>` | <Num>10000000</Num> | Instructions the run may execute before it stops |
 | `--timeout-ms <n>` | <Num>5000</Num> | Wall-clock limit |
-| `--max-memory <n>` | <Num>67108864</Num> | Linear memory ceiling in bytes |
+| `--max-memory <n>` | <Num>67108864</Num> | Linear memory ceiling in bytes (64 MiB default, hard cap <Num>4294967296</Num> bytes / 4 GiB) |
 | `--max-depth <n>` | <Num>1024</Num> | Call depth before `call-depth-exceeded` |
 | `--stack-top <n>` | <Num>16</Num> | Operand-stack entries reported per frame in `state` |
 | `--break-offset <n>` | none | Stop before the instruction at that module byte offset |
@@ -110,6 +110,15 @@ that export with the `--arg` values in order.
 | `--watch <addr:len:mode>` | none | Stop on a read, write, or both at that linear-memory range |
 | `--mem-dump <offset:len>` | none | Add those linear-memory bytes to the report as `memDumpHex` |
 | `--no-memory-events` | off | Leave `memoryAccesses` empty |
+| `--workers <n>` | none | Run `n` cooperative threads on a shared-memory module |
+| `--thread-plan <path>` | none | JSON file defining per-thread entry exports and arguments for multi-thread execution |
+| `--schedule <policy>` | `round-robin` | Cooperative scheduler policy: `round-robin` or `random` |
+| `--schedule-seed <n>` | none | Deterministic 32-bit PRNG seed for `--schedule random` |
+| `--quantum <n>` | default quantum | Steps each thread executes before yielding to the scheduler |
+| `--ns-per-step <n>` | default step clock | Virtual nanoseconds advanced per step for `memory.atomic.wait32`/`wait64` timeouts |
+| `--detect-races` | off | Enable sparse shared-memory conflict linting during multi-thread execution |
+| `--abort-on-trap` | off | Stop every worker as soon as one worker traps |
+| `--main-thread-no-wait` | off | Enforce `[[CanBlock]] = false` on worker 0 so blocking `wait` traps |
 
 `--max-steps` bounds the recorded trace, not the run: a longer run keeps executing and reports
 `traceTruncated: true` with `steps` past `traceCount`. `--fuel`, `--timeout-ms`, and `--max-depth`
@@ -143,25 +152,33 @@ may stop before the end of the module, and an offset past it has no line. `zero 
 ## `zero verify-wasm-leaf`
 
 ```sh
-zero verify-wasm-leaf (--wasm <path> | --file <path> | --hex "<bytes>") [--target <id>] [--profile <id>] [--func <selector>] [--params <types>] [--results <types>] [--memory-pages <n>] [--calls <path>]
+zero verify-wasm-leaf (--wasm <path> | --file <path> | --hex "<bytes>") [--target <id>] [--profile <id>] [--func <selector>] [--params <types>] [--results <types>] [--memory-pages <n>] [--memory-subregions <spec>] [--assume-leaf-abi] [--ptr-align <1|2|4|8>] [--worker-only] [--calls <path>]
 ```
 
 The command proves what a function may do before anything runs it: the instruction allowlist of the
-profile, bounded loops, direct and indirect calls against a call table, reference types, memory
-sub-regions, WASI memory effects, `memory.grow`, and 32-bit wrap-around in address arithmetic. It
-fails closed on a fact it cannot prove.
+profile, bounded `i32` and `i64` loops, direct and indirect calls against a call table, reference
+types, 32-bit and 64-bit memory sub-regions (`read`, `read_write`, and `atomic_only`), active data
+segments, WASI memory effects (`wasm32-wasi`), `memory.grow`, overflow-free address arithmetic,
+2-pass atomic alignment (`alignMod`), unshared/browser/timeout `wait` checks, and entry-only leaf
+ABI preconditions. On threads targets (`wasm*-threads`), only `--wasm` module mode is accepted
+(raw `--hex`/`--file` bodies are refused as `target-not-implemented`), `grantEntryAbi` defaults to
+`false` unless `--assume-leaf-abi` is supplied, and the report emits `assumptions` and
+`race_freedom: "not-checked"`. It fails closed on a fact it cannot prove.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `--wasm <path>` | none | A module, and every function in it unless `--func` names one |
-| `--file <path>` | none | One function body as a framed hex source, and no module around it |
-| `--hex <bytes>` | none | One function body as hex bytes, and no module around it |
-| `--target <id>` | `wasm32-core` | The target whose default profile applies |
-| `--profile <id>` | `zerolang-wasm32-leaf-v1` | The profile by name |
+| `--wasm <path>` | none | A module, and every function in it unless `--func` names one (required for threads targets) |
+| `--file <path>` | none | One function body as a framed hex source, and no module around it (non-threads only) |
+| `--hex <bytes>` | none | One function body as hex bytes, and no module around it (non-threads only) |
+| `--target <id>` | `wasm32-core` | `wasm32-core`, `wasm32-wasi`, `wasm32-browser`, `wasm64-core`, `wasm64-browser`, `wasm32-core-threads`, `wasm32-browser-threads`, `wasm64-core-threads`, or `wasm64-browser-threads` |
+| `--profile <id>` | `zerolang-wasm32-leaf-v1` | The profile by name (such as `zerolang-wasm64-leaf-v1`, `zerolang-wasm32-threads-v1`, or `zerolang-wasm64-browser-threads-v1`) |
 | `--func <selector>` | every function | The function to verify in a module, by index or by export name |
-| `--params <types>` | `i32,i32` | Body mode only: parameter types, comma-separated or `none` |
-| `--results <types>` | `i32` | Body mode only: result types |
-| `--memory-pages <n>` | profile ceiling | Body mode only: the memory the proof may assume |
+| `--assume-leaf-abi` | off | Threads module mode: opt in to `(ptr, len)` leaf ABI preconditions on the single entry export |
+| `--ptr-align <1\|2\|4\|8>` | `1` | Threads module mode (requires `--assume-leaf-abi` when `> 1`): assumed alignment of entry parameter 0 (`ptr`) |
+| `--worker-only` | off | `wasm*-browser-threads` module mode: declare the module worker-only (`[[CanBlock]] = true`) to allow bounded `memory.atomic.wait32`/`wait64` (blocking waits trap on the browser main thread) |
+| `--params <types>` | `i32,i32` (`i64,i64` on `wasm64-*`) | Body mode only: parameter types, comma-separated or `none` |
+| `--results <types>` | `i32` (`i64` on `wasm64-*`) | Body mode only: result types |
+| `--memory-pages <n>` | profile ceiling (`1` on `wasm64-*`) | Body mode only: the memory the proof may assume |
 | `--calls <path>` | none | Body mode only: a JSON call table of callee signatures |
 
 `--hex` and `--file` are a function body, not a module: the bytes start with the local declarations
@@ -234,3 +251,29 @@ Runs one export on the built-in interpreter and counts steps per function (`func
 (`opcodes`), and per module byte offset (`hotOffsets`, mapped to `--source` lines when provided),
 along with `memoryReads`, `memoryWrites`, and `peakMemoryBytes`. Exits `0` (`code: "profiled"`) when
 the export returns cleanly, `1` on a trap or source mismatch, and `2` on usage errors.
+
+## `zero test --threads`
+
+```sh
+zero test (--wasm <path> | --hex "<bytes>") --threads <n1,n2,...> [--invoke <export>] [--arg <type:value>]... [--mem-write <offset:hex>]... [--mem-dump <offset:len>] [--schedule round-robin|random] [--schedule-seed <n>] [--quantum <n>] [--ns-per-step <n>] [--fuel <n>] [--timeout-ms <n>] [--max-memory <n>] [--abort-on-trap] [--main-thread-no-wait] [--detect-races] [--json]
+```
+
+Runs the same shared-memory WebAssembly test at each thread count listed in `--threads` (for
+example `--threads 1,2,3,4`) on the cooperative multi-thread scheduler and compares the resulting
+output bytes against the first thread count. When `--mem-dump <offset:len>` is set, only that slice
+of shared linear memory is compared. Otherwise the full shared linear memory is compared.
+
+When `--arg` is omitted and the exported function takes one `i32` or `i64` parameter, each worker
+receives its 0-based `tid`. When the exported function takes two `i32` or `i64` parameters, each
+worker receives `(tid, thread_count)`. Explicit `--arg` values also accept `i32:tid`, `i64:tid`,
+`i32:threads`, and `i64:threads`.
+
+If any thread count produces different output bytes from the first count, `zero test` exits `1`
+with `code: "threads-output-mismatch"` and reports the first differing count (`differing_threads`),
+byte offset (`differing_offset` and `memory_offset`), and both bytes (`expected_byte`,
+`actual_byte`).
+
+This mode checks output determinism across the listed thread counts under the cooperative
+scheduler. It does not check or prove race freedom (`checks_race_freedom: false`). A racy module
+can still produce matching bytes under one schedule. Use `--detect-races` for conflict linting
+during a run and `zero verify-wasm-leaf` or `zero --experimental=prove` for static checks.

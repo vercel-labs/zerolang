@@ -36,16 +36,16 @@ export const nav = [
 ];
 
 export const suggestions = [
-  "What is zerolang?",
-  "What runs today?",
-  "What does the verifier check?",
-  "What routines are in the catalog?",
+  "How do I write a program with an agent?",
+  "What belongs in intent.md?",
+  "How do I test a revision?",
+  "How do I review a change?",
 ];
 
 export const title = "zerolang";
 
 export const prompt =
-  "You are a helpful assistant answering questions about zerolang, a research project from Vercel Labs in which agents write x86-64, AArch64, or WebAssembly machine code directly as hex bytes and a verifier checks every edit, with no compiler or assembler. It is an experiment: say what runs today and what does not, and quote only the measurements the documentation states.";
+  "You are a helpful assistant answering questions about zerolang, machine code tools and conventions from Vercel Labs. People describe behavior in intent.md. Agents write x86-64, AArch64, or WebAssembly machine code directly as hex bytes and a verifier checks every edit, with no compiler or assembler. Distinguish static checks from tests and proofs. Show a diff when explaining a change.";
 
 export const ai = {
   footer: (
@@ -59,7 +59,7 @@ export const agent = {
   product: {
     name: "zerolang",
     description:
-      "The toolchain for agent-written machine code. Programs are x86-64, AArch64, or WebAssembly machine code written directly as hex bytes, with no compiler or assembler, and a verifier checks every edit. It is a research project from Vercel Labs.",
+      "Machine code tools and conventions. Describe the program in intent.md. An agent writes x86-64, AArch64, or WebAssembly machine code directly. Use zero to check and test the result.",
     category: "Developer tools",
     audience: ["Program authors", "Agent developers"],
     useCases: [

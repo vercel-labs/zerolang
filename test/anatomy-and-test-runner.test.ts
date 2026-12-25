@@ -16,7 +16,7 @@ import {
   type ManifestFileEntry,
 } from "../src/catalog/schema.ts";
 import { readBundle } from "../src/catalog/place.ts";
-import { computeBundleDigest, sha256Buffer, validateBundleDir } from "../src/catalog/validate.ts";
+import { computeBundleDigest, computeTestsDigest, sha256Buffer, validateBundleDir } from "../src/catalog/validate.ts";
 import { verifyCatalogBundle, verifyContractBytes } from "../src/catalog/verify.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract } from "../src/catalog/schema.ts";
@@ -51,6 +51,7 @@ function makeManifestV2(
     entries.push({ path: rel, sha256: dig });
   }
   const bundleDigest = computeBundleDigest(entries, kind);
+  const testsDigest = computeTestsDigest(entries);
   writeFileSync(
     join(dir, "manifest.json"),
     JSON.stringify(
@@ -61,6 +62,7 @@ function makeManifestV2(
         version,
         files: filesMap,
         bundle_digest: bundleDigest,
+        ...(testsDigest !== null ? { tests_digest: testsDigest } : {}),
       },
       null,
       2,

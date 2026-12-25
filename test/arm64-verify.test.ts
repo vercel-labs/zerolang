@@ -15,8 +15,10 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 
 import type { RoutineContract } from "../src/catalog/schema.ts";
+import { decodeArm64Leaf } from "../src/verify/decode-arm64.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { LEAF_ARM64_PROFILE, NEON_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
+import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { ROOT, runCli } from "./harness.ts";
 import { COUNT_NEWLINES_LEAF, LENGTH_LEAF, SPIN_LEAF, SVC_LEAF, WRITE_HELLO_LEAF } from "./emu/arm64-fixture.ts";
 
@@ -901,6 +903,7 @@ const ARM64_SYSCALL_BUNDLES: readonly { id: string; dir: string; sideEffect: str
   { id: "sys-arm64/exit", dir: "catalog/sys-arm64/exit@0.0.0", sideEffect: "syscall:exit" },
   { id: "sys-arm64/read", dir: "catalog/sys-arm64/read@0.0.0", sideEffect: "syscall:read" },
   { id: "sys-arm64/write", dir: "catalog/sys-arm64/write@0.0.0", sideEffect: "syscall:write" },
+  { id: "sys-arm64/write_all", dir: "catalog/sys-arm64/write_all@0.0.0", sideEffect: "syscall:write" },
   { id: "sys-arm64/openat", dir: "catalog/sys-arm64/openat@0.0.0", sideEffect: "syscall:write" },
   { id: "sys-arm64/close", dir: "catalog/sys-arm64/close@0.0.0", sideEffect: "syscall:write" },
   { id: "sys-arm64/fstat", dir: "catalog/sys-arm64/fstat@0.0.0", sideEffect: "syscall:read" },
@@ -908,7 +911,13 @@ const ARM64_SYSCALL_BUNDLES: readonly { id: string; dir: string; sideEffect: str
   { id: "sys-arm64/getcwd", dir: "catalog/sys-arm64/getcwd@0.0.0", sideEffect: "syscall:read" },
   { id: "sys-arm64/getdents64", dir: "catalog/sys-arm64/getdents64@0.0.0", sideEffect: "syscall:read" },
   { id: "sys-arm64/mmap", dir: "catalog/sys-arm64/mmap@0.0.0", sideEffect: "syscall:mmap_rw" },
+  { id: "sys-arm64/mmap_guarded", dir: "catalog/sys-arm64/mmap_guarded@0.0.0", sideEffect: "syscall:mmap_rw" },
+  { id: "sys-arm64/mprotect_guarded", dir: "catalog/sys-arm64/mprotect_guarded@0.0.0", sideEffect: "syscall:mprotect" },
   { id: "sys-arm64/munmap", dir: "catalog/sys-arm64/munmap@0.0.0", sideEffect: "syscall:mmap_rw" },
+  { id: "sys-arm64/futex_wait", dir: "catalog/sys-arm64/futex_wait@0.0.0", sideEffect: "syscall:futex" },
+  { id: "sys-arm64/futex_wake", dir: "catalog/sys-arm64/futex_wake@0.0.0", sideEffect: "syscall:futex" },
+  { id: "sys-arm64/seccomp_install", dir: "catalog/sys-arm64/seccomp_install@0.0.0", sideEffect: "syscall:seccomp" },
+  { id: "sys-arm64/spawn_worker", dir: "catalog/sys-arm64/spawn_worker@0.0.0", sideEffect: "syscall:clone" },
 ];
 
 test("all linux-aarch64 audited syscall primitive catalog bundles validate, verify, and fail closed on tampering", () => {
@@ -1055,6 +1064,107 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
   assert.equal(wrongClassRes.status, 1);
   assert.equal(parseJsonOut(wrongClassRes.stdout).code, "elf-syscall");
 
+  // Negative 3b: placing audited `sys-arm64/spawn_worker@0.0.0` (which writes x30 and returns to a
+  // caller-supplied child entry) in an ELF with no `allowed_syscalls` must fail closed as an
+  // uncontrolled return, while a return-preserving audited primitive (`sys-arm64/write@0.0.0`) passes.
+  const spawnHexBytes = parseHexInput(
+    readFileSync(join(ROOT, "catalog/sys-arm64/spawn_worker@0.0.0/aarch64/code.hex"), "utf8"),
+  );
+  assert.equal(spawnHexBytes.ok, true);
+  if (spawnHexBytes.ok) {
+    const spawnHex = spawnHexBytes.bytes.map((b) => b.toString(16).padStart(2, "0")).join(" ");
+    // entry_main (12 B at 0x1000): bl +0x0c (0x100c: spawn_worker) ; movz x0, #0 ; b +0xd4 (exit)
+    const callSpawnEntry = "03000094 000080d2 36000014";
+    const spawnLen = spawnHexBytes.bytes.length;
+    const exitOff = 0x100c + spawnLen;
+    writeProject(
+      [
+        {
+          range_id: "catalog/sys-arm64/spawn_worker@0.0.0",
+          file_offset: 0x100c,
+          capacity: spawnLen,
+          used_length: spawnLen,
+          verification_mode: "audited_syscall_primitive",
+          side_effect_class: "syscall:clone",
+        },
+        {
+          range_id: "catalog/sys-arm64/exit@0.0.0",
+          file_offset: exitOff,
+          capacity: 12,
+          used_length: 12,
+          verification_mode: "audited_syscall_primitive",
+          side_effect_class: "syscall:exit",
+        },
+      ],
+      [{ range_id: "entry_main", file_offset: 0x1000, capacity: 12, used_length: 12, allowed_edges: [0] }],
+    );
+    const spawnElfPath = join(dir, "spawn-uncontrolled-ret.elf");
+    writeFileSync(spawnElfPath, buildStandaloneArm64Elf({ codeHex: callSpawnEntry + " " + spawnHex + " " + EXIT_HEX, elfType: 3 }));
+    const spawnRes = runCli(["verify-elf", "--elf", spawnElfPath, "--project", dir, "--layout", "standalone"]);
+    assert.equal(spawnRes.status, 1, `spawn_worker in ELF must fail closed: ${spawnRes.stdout}${spawnRes.stderr}`);
+    const spawnJson = parseJsonOut(spawnRes.stdout);
+    assert.equal(spawnJson.code, "elf-syscall");
+    assert.match(String(spawnJson.message), /uncontrolled return/);
+
+    // Verify spawn_worker's clone failure path branches to munmap (0xd7) before returning.
+    const decSpawn = decodeArm64Leaf(spawnHexBytes.bytes);
+    assert.equal(decSpawn.ok, true);
+    if (decSpawn.ok) {
+      const cloneSvcIdx = decSpawn.insns.findIndex(
+        (ins, idx) =>
+          ins.opClass === "syscall" &&
+          idx > 0 &&
+          decSpawn.insns[idx - 1]?.opName === "movz" &&
+          decSpawn.insns[idx - 1]?.immediate === 0xdc,
+      );
+      assert.ok(cloneSvcIdx > 0, "spawn_worker must contain clone (0xdc) svc");
+      const errBr = decSpawn.insns[cloneSvcIdx + 2];
+      assert.equal(errBr?.opName, "tbnz", "clone failure must branch on negative return");
+      assert.ok(errBr?.branchTarget !== null && errBr.branchTarget !== undefined);
+      const cleanupInsns = decSpawn.insns.filter((ins) => ins.offset >= (errBr.branchTarget as number));
+      assert.ok(
+        cleanupInsns.some((ins) => ins.opName === "movz" && ins.immediate === 0xd7),
+        "clone failure branch must invoke munmap (0xd7) to free the guarded stack",
+      );
+    }
+  }
+
+  // Positive control: return-preserving audited `sys-arm64/write@0.0.0` called via `bl` still verifies.
+  const writeHexBytes = parseHexInput(
+    readFileSync(join(ROOT, "catalog/sys-arm64/write@0.0.0/aarch64/code.hex"), "utf8"),
+  );
+  assert.equal(writeHexBytes.ok, true);
+  if (writeHexBytes.ok) {
+    const writeHex = writeHexBytes.bytes.map((b) => b.toString(16).padStart(2, "0")).join(" ");
+    const writeLen = writeHexBytes.bytes.length;
+    const callWriteEntry = "03000094 000080d2 04000014"; // 0x1000: bl +0xc (write); movz x0,#0; b +0x10 (exit)
+    writeProject(
+      [
+        {
+          range_id: "catalog/sys-arm64/write@0.0.0",
+          file_offset: 0x100c,
+          capacity: writeLen,
+          used_length: writeLen,
+          verification_mode: "audited_syscall_primitive",
+          side_effect_class: "syscall:write",
+        },
+        {
+          range_id: "catalog/sys-arm64/exit@0.0.0",
+          file_offset: 0x100c + writeLen,
+          capacity: 12,
+          used_length: 12,
+          verification_mode: "audited_syscall_primitive",
+          side_effect_class: "syscall:exit",
+        },
+      ],
+      [{ range_id: "entry_main", file_offset: 0x1000, capacity: 12, used_length: 12, allowed_edges: [0] }],
+    );
+    const writeElfPath = join(dir, "write-ok.elf");
+    writeFileSync(writeElfPath, buildStandaloneArm64Elf({ codeHex: callWriteEntry + " " + writeHex + " " + EXIT_HEX, elfType: 3 }));
+    const writeRes = runCli(["verify-elf", "--elf", writeElfPath, "--project", dir, "--layout", "standalone"]);
+    assert.equal(writeRes.status, 0, writeRes.stdout + writeRes.stderr);
+  }
+
   // Negative 4: verify-leaf (both leaf and NEON profiles) refuses decode-only arm64 instructions fail-closed.
   const decodeOnlyWords = [
     "bf3f03d5 c0035fd6", // dmb sy; ret
@@ -1081,6 +1191,11 @@ test("verify-elf --layout standalone accepts svc #0 only inside audited linux-aa
     "20840c0f c0035fd6", // shrn v0.8b, v1.8h, #4; ret
     "20bc224e c0035fd6", // addp v0.16b, v1.16b, v2.16b; ret
     "20b8f15e c0035fd6", // addp d0, v1.2d; ret
+    "2028200e c0035fd6", // saddlp v0.4h, v1.8b; ret
+    "2028a06e c0035fd6", // uaddlp v0.2d, v1.4s; ret
+    "2068600e c0035fd6", // sadalp v0.2s, v1.4h; ret
+    "2068a06e c0035fd6", // uadalp v0.2d, v1.4s; ret
+    "2228202e 4068602e 2068a00e c0035fd6", // uaddlp v2.4h, v1.8b; uadalp v0.2s, v2.4h; sadalp v0.1d, v1.2s; ret
   ];
   for (const hex of neonOnlyWords) {
     const leafRes = runCli(["verify-leaf", "--target", "linux-aarch64", "--profile", "zerolang-leaf-arm64-v1", "--hex", hex]);

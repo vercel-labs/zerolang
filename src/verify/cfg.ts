@@ -24,6 +24,18 @@
  */
 import type { DecodedInsn } from "../arch/insn.ts";
 
+export type CallDiagnostic = {
+  callee: {
+    id: string;
+    version: string;
+    range_id: string;
+    entry_va: number;
+  };
+  expected: string;
+  observed: string;
+  hint: string;
+};
+
 export type Violation = {
   ok: false;
   code: string;
@@ -31,6 +43,7 @@ export type Violation = {
   bytesHex: string;
   violatedInvariant: string;
   message: string;
+  callDiagnostic?: CallDiagnostic;
 };
 
 export const MAX_LOOP_BODY_ENTRIES = 262_144;
@@ -134,6 +147,7 @@ export function buildCfg(
   byteLength: number,
   tailCallOffsets: ReadonlySet<number> | null = null,
   jumpTargets: ReadonlyMap<number, readonly number[]> | null = null,
+  terminatingSyscallOffsets: ReadonlySet<number> | null = null,
 ): CfgResult {
   const n = insns.length;
   if (n === 0) {
@@ -221,7 +235,12 @@ export function buildCfg(
         addEdge(i, targets[t] as number);
       }
     }
-    if (!insn.terminates) {
+    const terminates =
+      insn.terminates ||
+      (terminatingSyscallOffsets !== null &&
+        insn.opClass === "syscall" &&
+        terminatingSyscallOffsets.has(insn.offset));
+    if (!terminates) {
       if (i + 1 >= n) {
         return {
           ok: false,
@@ -295,7 +314,12 @@ export function buildCfg(
         }
       }
     }
-    if ((branches || insn.terminates) && i + 1 < n) {
+    const terminates =
+      insn.terminates ||
+      (terminatingSyscallOffsets !== null &&
+        insn.opClass === "syscall" &&
+        terminatingSyscallOffsets.has(insn.offset));
+    if ((branches || terminates) && i + 1 < n) {
       leader[i + 1] = true;
     }
   }

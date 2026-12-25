@@ -62,6 +62,8 @@ export type Document = {
   uri: string;
   text: string;
   version: number;
+  /** Cached byte map for `text`: `undefined` until parsed, `null` when hex does not parse. */
+  map?: ByteSourceMap | null;
 };
 
 /** Everything this module says about one document. */
@@ -91,24 +93,30 @@ const PREVIEW_DELTAS_ARM64: readonly number[] = [-8, -4, 4, 8];
  * `# target: <id>` comment header, falling back to `fallback` when none is declared.
  */
 export function archForDocument(text: string, fallback: ArchDescriptor = DEFAULT_ARCH): ArchDescriptor {
-  for (const raw of text.split("\n")) {
-    const trimmed = raw.trim();
-    if (trimmed === "") {
-      continue;
-    }
-    if (trimmed.startsWith(";") || trimmed.startsWith("#")) {
-      const body = trimmed.slice(1).trim();
-      const lower = body.toLowerCase();
-      if (lower.startsWith("target:")) {
-        const value = body.slice("target:".length).trim();
-        const found = archById(value);
-        if (found !== null) {
-          return found;
+  let start = 0;
+  while (start <= text.length) {
+    const nl = text.indexOf("\n", start);
+    const end = nl < 0 ? text.length : nl;
+    const trimmed = text.slice(start, end).trim();
+    if (trimmed !== "") {
+      if (trimmed.startsWith(";") || trimmed.startsWith("#")) {
+        const body = trimmed.slice(1).trim();
+        const lower = body.toLowerCase();
+        if (lower.startsWith("target:")) {
+          const value = body.slice("target:".length).trim();
+          const found = archById(value);
+          if (found !== null) {
+            return found;
+          }
         }
+      } else {
+        break;
       }
-      continue;
     }
-    break;
+    if (nl < 0) {
+      break;
+    }
+    start = nl + 1;
   }
   return fallback;
 }
@@ -327,6 +335,12 @@ export function byteSpanOf(map: ByteSourceMap, range: Range): { from: number; to
   return { from, to };
 }
 
+/** Frames a document into its byte map without running offset checks, or null on parse error. */
+export function byteMapFor(text: string, uri: string): ByteSourceMap | null {
+  const framed = parseHexWithMap(text, uri);
+  return framed.ok ? framed.map : null;
+}
+
 /** Frames a document, and reads it the way the command line does. */
 export function analyze(
   text: string,
@@ -370,16 +384,14 @@ function codeSpans(map: ByteSourceMap): { startByte: number; endByte: number }[]
 }
 
 /**
- * Diagnostics for a document: a parse error first, then the ruler and branch problems,
- * then the verdict the verifier reaches on each code span. The verifier reads one span
- * at a time, so a document with `; data:` tables still gets its code checked.
+ * Diagnostics for a document, built from an existing `Analysis` so the server can keep the
+ * parsed byte map for subsequent lookups.
  */
-export function diagnosticsFor(
+export function diagnosticsFromAnalysis(
   text: string,
-  uri: string,
+  analysis: Analysis,
   arch: ArchDescriptor = DEFAULT_ARCH,
 ): Diagnostic[] {
-  const analysis = analyze(text, uri, arch);
   const out: Diagnostic[] = [];
 
   if (analysis.parseError !== null) {
@@ -429,6 +441,19 @@ export function diagnosticsFor(
   }
 
   return out;
+}
+
+/**
+ * Diagnostics for a document: a parse error first, then the ruler and branch problems,
+ * then the verdict the verifier reaches on each code span. The verifier reads one span
+ * at a time, so a document with `; data:` tables still gets its code checked.
+ */
+export function diagnosticsFor(
+  text: string,
+  uri: string,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): Diagnostic[] {
+  return diagnosticsFromAnalysis(text, analyze(text, uri, arch), arch);
 }
 
 /** The code span that holds a byte offset, or null when the offset is not in code. */
@@ -499,22 +524,13 @@ function instructionAt(
 }
 
 /**
- * The instruction a position sits in, decoded by the in-process decoder, together with
- * the offset it starts at, its length, and its line. Null when the position is not in a
- * code span, when no instruction reaches it, or when the decoder refuses the bytes at it.
- *
- * Only the code span under the position is decoded. A `; data:` table is not code, so its
- * bytes are never read as instructions, and bytes there the decoder cannot read cannot
- * take a hover away from the code above them.
+ * The instruction a position sits in, decoded from an existing byte map.
  */
-export function hoverAt(
-  text: string,
-  uri: string,
+export function hoverAtMap(
+  map: ByteSourceMap | null,
   position: Position,
   arch: ArchDescriptor = DEFAULT_ARCH,
 ): Hover | null {
-  const analysis = analyze(text, uri, arch);
-  const map = analysis.map;
   if (map === null) {
     return null;
   }
@@ -526,7 +542,8 @@ export function hoverAt(
   if (span === null) {
     return null;
   }
-  const insn = instructionAt(map.bytes.slice(span.startByte, span.endByte), span.startByte, offset, arch);
+  const spanBytes = map.bytes.slice(span.startByte, span.endByte);
+  const insn = instructionAt(spanBytes, span.startByte, offset, arch);
   if (insn === null) {
     return null;
   }
@@ -541,7 +558,6 @@ export function hoverAt(
   // instruction would cost the displacements around it. Both are read from the span's
   // bytes and neither writes anything: a hover is a lens on the proof the verifier ran.
   const sections: string[] = [summary];
-  const spanBytes = map.bytes.slice(span.startByte, span.endByte);
   const flow = leafFlow(spanBytes, defaultProfileForArch(arch));
   const state = flowStep(flow, insn.offset - span.startByte);
   if (state !== null) {
@@ -556,6 +572,24 @@ export function hoverAt(
     contents: { kind: "markdown", value: sections.join("\n\n") },
     range: rangeOfBytes(map, insn.offset, insn.length),
   };
+}
+
+/**
+ * The instruction a position sits in, decoded by the in-process decoder, together with
+ * the offset it starts at, its length, and its line. Null when the position is not in a
+ * code span, when no instruction reaches it, or when the decoder refuses the bytes at it.
+ *
+ * Only the code span under the position is decoded. A `; data:` table is not code, so its
+ * bytes are never read as instructions, and bytes there the decoder cannot read cannot
+ * take a hover away from the code above them.
+ */
+export function hoverAt(
+  text: string,
+  uri: string,
+  position: Position,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): Hover | null {
+  return hoverAtMap(byteMapFor(text, uri), position, arch);
 }
 
 /**
@@ -685,12 +719,15 @@ function mentions(record: SourceLine, name: string): boolean {
  * it. Otherwise the line is read as a statement about its labels: the branch comment on
  * the cursor's line often names one, and so does the definition line itself.
  */
-function labelAt(map: ByteSourceMap, position: Position): string | null {
+function labelAt(
+  map: ByteSourceMap,
+  position: Position,
+  labels: Map<string, SourceLine> = definedLabels(map),
+): string | null {
   const record = lineRecord(map, position.line);
   if (record === null) {
     return null;
   }
-  const labels = definedLabels(map);
   const word = wordAt(record.rawText, position.character);
   if (word !== null && labels.has(word)) {
     return word;
@@ -722,37 +759,44 @@ function rangeOfLabel(record: SourceLine, name: string): Range {
   };
 }
 
-/** Where a label is defined, for a `textDocument/definition` request. */
-export function definitionAt(
-  text: string,
+/** Where a label is defined, using an existing byte map. */
+export function definitionAtMap(
+  map: ByteSourceMap | null,
   uri: string,
   position: Position,
-  arch: ArchDescriptor = DEFAULT_ARCH,
 ): Location | null {
-  const map = analyze(text, uri, arch).map;
   if (map === null) {
     return null;
   }
-  const name = labelAt(map, position);
+  const labels = definedLabels(map);
+  const name = labelAt(map, position, labels);
   if (name === null) {
     return null;
   }
-  const record = definedLabels(map).get(name);
+  const record = labels.get(name);
   if (record === undefined) {
     return null;
   }
   return { uri, range: rangeOfLabel(record, name) };
 }
 
-/** Every line that defines or names a label, for a `textDocument/references` request. */
-export function referencesAt(
+/** Where a label is defined, for a `textDocument/definition` request. */
+export function definitionAt(
   text: string,
   uri: string,
   position: Position,
+  _arch: ArchDescriptor = DEFAULT_ARCH,
+): Location | null {
+  return definitionAtMap(byteMapFor(text, uri), uri, position);
+}
+
+/** Every line that defines or names a label, using an existing byte map. */
+export function referencesAtMap(
+  map: ByteSourceMap | null,
+  uri: string,
+  position: Position,
   includeDeclaration: boolean,
-  arch: ArchDescriptor = DEFAULT_ARCH,
 ): Location[] {
-  const map = analyze(text, uri, arch).map;
   if (map === null) {
     return [];
   }
@@ -785,6 +829,17 @@ export function referencesAt(
     });
   }
   return out;
+}
+
+/** Every line that defines or names a label, for a `textDocument/references` request. */
+export function referencesAt(
+  text: string,
+  uri: string,
+  position: Position,
+  includeDeclaration: boolean,
+  _arch: ArchDescriptor = DEFAULT_ARCH,
+): Location[] {
+  return referencesAtMap(byteMapFor(text, uri), uri, position, includeDeclaration);
 }
 
 /** The character index a position names in a whole document text. */
@@ -884,18 +939,13 @@ function windowAt(map: ByteSourceMap, at: number, length: number): { startByte: 
   return null;
 }
 
-/**
- * The previews a selection offers: one action per length change the preview set covers,
- * each running `zero.offsetPreview` when chosen. An action carries no `edit`, so no
- * document is ever changed: the answer is text an author reads and bytes an author writes.
- */
-export function codeActionsAt(
-  text: string,
+/** The previews a selection offers, using an existing byte map. */
+export function codeActionsAtMap(
+  map: ByteSourceMap | null,
   uri: string,
   range: Range,
   arch: ArchDescriptor = DEFAULT_ARCH,
 ): CodeAction[] {
-  const map = analyze(text, uri, arch).map;
   if (map === null) {
     return [];
   }
@@ -929,6 +979,20 @@ export function codeActionsAt(
   return out;
 }
 
+/**
+ * The previews a selection offers: one action per length change the preview set covers,
+ * each running `zero.offsetPreview` when chosen. An action carries no `edit`, so no
+ * document is ever changed: the answer is text an author reads and bytes an author writes.
+ */
+export function codeActionsAt(
+  text: string,
+  uri: string,
+  range: Range,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): CodeAction[] {
+  return codeActionsAtMap(byteMapFor(text, uri), uri, range, arch);
+}
+
 function previewRefusal(uri: string | null, code: string, message: string, offset: number | null): OffsetPreviewAnswer {
   return {
     report: {
@@ -959,24 +1023,13 @@ function previewCount(value: number | undefined): number | null {
   return value;
 }
 
-/**
- * One preview for an explicit request, from the document's bytes.
- *
- * The span must sit inside one code span, because a field table is computed over the
- * instructions of a code span and a replacement cannot cross a `; data:` section. A
- * request that names `new_hex` runs the same check `zero offset propose` runs and reports
- * the bytes the window would hold, still writing nothing.
- */
-export function offsetPreviewAt(
-  text: string | null,
+/** One preview for an explicit request, using an existing byte map. */
+export function offsetPreviewAtMap(
+  map: ByteSourceMap | null,
   request: OffsetPreviewRequest,
   arch: ArchDescriptor = DEFAULT_ARCH,
 ): OffsetPreviewAnswer {
   const uri = request.uri;
-  if (text === null) {
-    return previewRefusal(uri, "document-not-open", "no document is open for " + uri, null);
-  }
-  const map = analyze(text, uri, arch).map;
   if (map === null) {
     return previewRefusal(uri, "parse", "the document does not parse as hex", null);
   }
@@ -1101,6 +1154,26 @@ export function offsetPreviewAt(
     },
     text: previewBody(at, oldLength, oldLength + delta, relocated),
   };
+}
+
+/**
+ * One preview for an explicit request, from the document's bytes.
+ *
+ * The span must sit inside one code span, because a field table is computed over the
+ * instructions of a code span and a replacement cannot cross a `; data:` section. A
+ * request that names `new_hex` runs the same check `zero offset propose` runs and reports
+ * the bytes the window would hold, still writing nothing.
+ */
+export function offsetPreviewAt(
+  text: string | null,
+  request: OffsetPreviewRequest,
+  arch: ArchDescriptor = DEFAULT_ARCH,
+): OffsetPreviewAnswer {
+  const uri = request.uri;
+  if (text === null) {
+    return previewRefusal(uri, "document-not-open", "no document is open for " + uri, null);
+  }
+  return offsetPreviewAtMap(byteMapFor(text, uri), request, arch);
 }
 
 /** The heading and field lines a preview reads as, in document offsets. */

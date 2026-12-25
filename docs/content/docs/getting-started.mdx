@@ -1,7 +1,7 @@
 ---
 title: Getting started
-description: Verify a 25-byte leaf, run and trace it in guest-exec, manage authenticated project revisions, and validate a catalog bundle
-summary: Ten steps from verifying and tracing a 25-byte leaf to authenticated project edits, rollback, and catalog validation.
+description: Create an AArch64 project and check what it prints
+summary: Create an AArch64 project and check what it prints
 related:
   - /docs/install
   - /docs/program-format
@@ -9,308 +9,50 @@ related:
   - /docs/examples
 ---
 
-This walkthrough takes a 25-byte leaf (`leaf_sum`) under `zerolang-leaf-v1` that sums unsigned input
-bytes through verification, isolated execution, instruction tracing, project creation, in-place
-editing, receipt authentication, rollback, and catalog validation.
+Start with this behavior for `intent.md`:
 
-<Callout title="Platform requirements">
-  Static verification, `profile`, `catalog`, hex tools, WebAssembly execution (`trace`, `fuzz --wasm`,
-  `profile --wasm`), and Linux AArch64 execution (via the built-in emulator) run on every supported
-  platform. Steps that execute x86-64 bytes in `guest-exec` (`run-leaf`, `trace-leaf`, and x86-64
-  project commands with public cases) require Linux `x86_64` with `guest-exec` placed next to `zero`,
-  or Windows `x64` with WSL2 and a Linux `guest-exec` next to `zero.exe`.
-</Callout>
+```markdown title="intent.md"
+# Count input bytes
 
-<SpecCard title="CLI exit code contract" badge="JSON stdout" badgeVariant="gray">
-  <Kv label="Exit 0">Candidate verified, guest returned without fault, or project operation accepted.</Kv>
-  <Kv label="Exit 1">Verifier refusal, guest fault or limit violation, receipt check failure, or invalid bundle.</Kv>
-  <Kv label="Exit 2">Usage error (missing flag, unreadable file, or unknown command), written to <code>stderr</code>.</Kv>
-</SpecCard>
+Read up to `4096` bytes from standard input. Print the number of bytes read as a decimal integer followed by a newline.
 
-## Build or check `zero`
+- For `hello`, print `5`.
+- For empty input, print `0`.
+```
 
-If you installed a release binary, check `zero --version --json`. From a source checkout:
+The AArch64 starter already does this. Use it to check your [installation](/docs/install)
+before asking an agent to write a different program. The built-in emulator runs it on other
+architectures too.
+
+## Create the project
 
 ```sh
-git clone https://github.com/vercel-labs/zerolang
-cd zerolang
-pnpm install
-pnpm run build
-./dist/zero --version --json
+zero new size --template elf64-pie-arm64
+zero test --project size --compact
+```
+
+```json title="zero test"
+{"ok":true,"code":"verified","ranges":1,"executed":false,"cases":0}
+```
+
+`zero new` creates `size/app`, a project manifest, an intent template, and an empty test suite.
+The static check passed. `executed: false` means no test ran. The template still has a placeholder
+under Behavior. Use the wording above when you submit the intent with your first revision.
+
+## Run it
+
+Send the five bytes of `hello` to the program:
+
+```sh
+zero run-elf --elf size/app --project size --stdin-hex 68656c6c6f --compact
 ```
 
 ```json
-{"name":"zero","version":"0.15.0","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+{"ok":true,"outcome":"exited","exit":0,"stdout":"350a","stderr":"","stdoutTruncated":false,"stderrTruncated":false,"verified":true}
 ```
 
-## Verify a leaf and inspect a refusal
+`stdout` contains the output bytes in hex. `35` is the digit `5` and `0a` is a newline.
+Try `--stdin-hex ""` for empty input. The expected output is `300a`, or `0` and a newline.
 
-Save the 25-byte leaf as `leaf_sum.hex`. Each line starts with its hex byte offset, followed by the
-instruction bytes and an optional read-only comment after `;` or `#`.
-
-```text title="leaf_sum.hex"
-0000: 31 c0          ; xor eax, eax
-0002: 48 85 f6       ; test rsi, rsi
-0005: 74 11          ; jz 0018
-0007: 31 d2          ; xor edx, edx
-0009: 0f b6 0c 17    ; movzx ecx, byte [rdi+rdx]
-000d: 48 01 c8       ; add rax, rcx
-0010: 48 ff c2       ; inc rdx
-0013: 48 39 f2       ; cmp rdx, rsi
-0016: 72 f1          ; jb 0009
-0018: c3             ; ret
-```
-
-```sh
-./dist/zero verify-leaf --file leaf_sum.hex
-```
-
-```json title="Accepted verdict (instructions truncated)"
-{
-  "ok": true,
-  "code": "verified",
-  "message": "leaf verified",
-  "leaf": {
-    "bytes": 25,
-    "sha256": "sha256:f10bcb728200d0de0143eaf05f8a8f2b78542049d78784bcbb949ef61a292ee7",
-    "hex": "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3",
-    "profile": "zerolang-leaf-v1"
-  },
-  "facts": {
-    "bytes": 25,
-    "instructions": 10,
-    "loops": 1,
-    "stackBytes": 0,
-    "calleeSavedUsed": [],
-    "branches": 2,
-    "calls": 0
-  },
-  "oracle": { "used": true, "name": "builtin-x64", "checked": 10 },
-  "offset": null,
-  "bytesHex": null,
-  "violatedInvariant": null,
-  "disagreements": [],
-  "source": null
-}
-```
-
-Change `72 f1` (`jb 0009`) to `eb f1` (`jmp 0009`) to remove the loop exit condition and re-run
-`verify-leaf --file leaf_sum.hex`. The verifier exits `1` with `"code": "non-monotone-back-edge"`,
-reports `"offset": 16` (`48 ff c2`), and populates `"source"` with the file path, line `7`, and
-author comment `"inc rdx"`.
-
-## Run the leaf in the isolated guest
-
-`run-leaf` verifies the bytes first and executes them inside `guest-exec`. Input `616263` is `abc`
-(`97 + 98 + 99 = 294`).
-
-```sh
-./dist/zero run-leaf \
-  --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 \
-  --stdin-hex 616263
-```
-
-```json title="Key fields from the run-leaf report"
-{
-  "ok": true,
-  "outcome": "returned",
-  "result": "0x126",
-  "resultDec": "294",
-  "exit": 0,
-  "isolation": { "seccomp": true, "namespaces": true, "required": true, "root": true, "fs": false },
-  "faultClass": null,
-  "faultRegion": null,
-  "verified": true
-}
-```
-
-## Trace every instruction
-
-`trace-leaf` records the registers before each executed instruction. For `ab` (`6162`), the leaf
-takes 15 steps and returns `0xc3` (`195`):
-
-```sh
-./dist/zero trace-leaf \
-  --code-hex 31c04885f6741131d20fb60c174801c848ffc24839f272f1c3 \
-  --stdin-hex 6162
-```
-
-Pass `--predict <file.json>` to compare a predicted register trace against actual execution and
-report the first divergent step in `diff`. Both `run-leaf` and `trace-leaf` also accept
-`--break-offset` and `--watch-addr` (up to four hardware debug-register slots, reported in
-`hwHits`).
-
-## Create a project
-
-```sh
-./dist/zero create sum-bytes \
-  --range leaf_sum:4096:64 \
-  --leaf "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3"
-```
-
-```json
-{
-  "ok": true,
-  "project": "sum-bytes",
-  "revision": "sha256:b06e90eee408718f5ffb31b1cb7c4eefd21357157c1a6f7f5f95b9580b47a81a",
-  "ranges": 1,
-  "bytes": 4160
-}
-```
-
-`create` writes `project.json`, `intent.md`, `tests/public.json`, and `app` (padded with `0xCC` up
-to capacity), verifies the leaf, and seals the first revision under `revisions/` using the
-evaluator's external HMAC key (`~/.zerolang/key` or `ZEROLANG_KEY_FILE`). Optional `--intent-file`
-and `--tests-file` flags supply custom specifications before the first receipt is sealed.
-
-## Inspect a range with `observe`
-
-```sh
-./dist/zero observe --project sum-bytes --range leaf_sum
-```
-
-```json
-{
-  "ok": true,
-  "revision": "sha256:b06e90eee408718f5ffb31b1cb7c4eefd21357157c1a6f7f5f95b9580b47a81a",
-  "range_id": "leaf_sum",
-  "file_offset": 4096,
-  "image_relative_va": 4096,
-  "capacity": 64,
-  "used_length": 25,
-  "bytes_hex": "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3",
-  "allowed_edges": [],
-  "digest": "sha256:f10bcb728200d0de0143eaf05f8a8f2b78542049d78784bcbb949ef61a292ee7",
-  "receipt_digest": "sha256:03af410dbea41188fc4733df048eef628d301249b4b8c12e25d283886584b842"
-}
-```
-
-## Replace bytes in place with `edit`
-
-`edit` replaces equal-length bytes inside `used_length` after checking `--expected`, verifying every
-range and its `0xCC` slack, and running any public cases bound in `tests/public.json`. The edit
-below replaces `48 01 c8` (`add rax, rcx`) at offset `13` with `48 01 d0` (`add rax, rdx`), summing
-loop indices instead of input bytes:
-
-```sh
-./dist/zero edit \
-  --project sum-bytes \
-  --range leaf_sum \
-  --offset 13 \
-  --expected "48 01 c8" \
-  --new "48 01 d0"
-```
-
-```json
-{
-  "ok": true,
-  "revision": "sha256:2f0bba0e7f28b7b2cca3963bd097ed6e4c4327894495a5b21ca6e4ac42ddc0b0",
-  "range": "leaf_sum",
-  "offset": 13,
-  "length": 3
-}
-```
-
-If `--expected` does not match, the edit exceeds `used_length`, a range fails verification, or `app`
-is a symbolic link, `edit` exits `1` and leaves the project unchanged.
-
-## Run `test` against public cases
-
-Run `zero test` on `sum-bytes`:
-
-```sh
-./dist/zero test --project sum-bytes
-```
-
-```json
-{
-  "ok": true,
-  "code": "verified",
-  "ranges": 1,
-  "recorded_cases": 0,
-  "executed": false,
-  "cases": [],
-  "message": "every range verifies; the project has no public cases to run"
-}
-```
-
-To execute literal cases on `create`, `edit`, and `test`, pass `--tests-file <path>` to `zero
-create` so the initial receipt binds the suite digest. Modifying `tests/public.json` after sealing
-causes receipt verification to fail. For the original `leaf_sum` bytes, a two-case suite has this
-format:
-
-```json title="tests/public.json"
-{
-  "cases": [
-    { "name": "empty", "stdin_hex": "", "stdout": "0\n", "exit": 0 },
-    { "name": "abc", "stdin_hex": "616263", "stdout": "294\n", "exit": 0 }
-  ]
-}
-```
-
-When a sealed project includes cases, `zero test` runs each case in `guest-exec`, checks `stdout`
-and `exit` against the leaf return value, and verifies that `project.json` matches the authenticated
-receipt's range list.
-
-## Verify receipts and roll back
-
-Check the active receipt, list accepted revisions, and roll back to the revision published in
-[create a project](#create-a-project)
-(`sha256:b06e90eee408718f5ffb31b1cb7c4eefd21357157c1a6f7f5f95b9580b47a81a`):
-
-```sh
-./dist/zero receipt --project sum-bytes
-./dist/zero revisions --project sum-bytes
-./dist/zero rollback --project sum-bytes --to sha256:b06e90eee408718f5ffb31b1cb7c4eefd21357157c1a6f7f5f95b9580b47a81a
-```
-
-```json title="zero receipt output (before rollback)"
-{
-  "ok": true,
-  "code": "verified",
-  "revision": "sha256:2f0bba0e7f28b7b2cca3963bd097ed6e4c4327894495a5b21ca6e4ac42ddc0b0",
-  "receipt_digest": "sha256:0d22a7465629fa042e2ecca22fb7b1b63d282887a5a7f4e2b93a1ca32db55143",
-  "ranges": 1,
-  "cases": 0
-}
-```
-
-`rollback` restores `app` via atomic rename only for a revision on the project's authenticated
-history chain, and refuses any project directory or working image reached through a symbolic link.
-
-## Validate a catalog bundle
-
-Validate any of the 95 routine bundles shipped under `catalog/`:
-
-```sh
-./dist/zero catalog validate --dir catalog/core/find_byte@0.0.0 --json
-```
-
-```json
-{
-  "ok": true,
-  "code": "valid",
-  "message": "catalog bundle valid",
-  "id": "core/find_byte",
-  "version": "0.0.0",
-  "kind": "routine",
-  "bundleDigest": "sha256:d540e9602a450f7fac1abeee218bc6a41189a745cfbf96b4950cbb075a63bd4d",
-  "codeSha256": "sha256:f89bc455c3cc01ed81770bc68ce9cc1851af2512d440c753f79068a1b4c6ff92",
-  "codeBytes": 21,
-  "checkedFiles": 6,
-  "errors": []
-}
-```
-
-## Measured artifacts and limits
-
-| Artifact | Bytes | Count | Unit | Command |
-| --- | ---: | ---: | --- | --- |
-| `leaf_sum.hex` | <Num>25</Num> | <Num>10</Num> | instructions | `zero verify-leaf` |
-| `sum-bytes/app` | <Num>4,160</Num> | <Num>1</Num> | range (64 B capacity) | `zero create` / `zero edit` |
-| `catalog/core/find_byte@0.0.0` | <Num>21</Num> | <Num>6</Num> | manifest files | `zero catalog validate` |
-
-Commands not exercised in this walkthrough (`verify`, `audit`, `verify-elf`, `infer-contract`,
-`catalog place`, `run-elf`, `fuzz`, `profile`, and `verify-leaf --calls`) are specified in the
-[CLI reference](/docs/cli). To embed a catalog bundle into a project range and call it with
-`call rel32`, use `zero catalog place`.
+Next, [write a program](/docs/writing-a-program) that changes what the starter counts and
+adds public cases to the revision.

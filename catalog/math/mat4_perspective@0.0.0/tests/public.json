@@ -1,11 +1,36 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
       "name": "standard",
-      "tan_half_fov": 0.5,
-      "aspect": 1.5,
-      "znear": 0.1,
-      "zfar": 100.0
+      "buffers": {
+        "dst": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 64
+        },
+        "tan_half_fov": {
+          "bytes": "0000003f"
+        },
+        "aspect": {
+          "bytes": "0000c03f"
+        },
+        "znear": {
+          "bytes": "cdcccc3d"
+        },
+        "zfar": {
+          "bytes": "0000c842"
+        }
+      },
+      "returns": {
+        "dst_out": {
+          "param": "dst"
+        }
+      },
+      "coverage": true
     }
   ]
 }

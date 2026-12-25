@@ -43,6 +43,12 @@ export class Arm64Cpu {
   public faultSignal: number = 0;
   public faultCode: number = 0;
   public faultAddr: number = 0;
+  /** Last conditional branch decision (`-1` none, `0` fallthrough, `1` taken). */
+  public lastBranchDecision: number = -1;
+  /** Last call target address from `BL` or `BLR`, or `-1` when not a call. */
+  public lastCallTarget: number = -1;
+  /** True only when the immediately preceding instruction was `RET`, `RETAA`, or `RETAB`. */
+  public lastInsnWasRet: boolean = false;
 
   public getPc(): number {
     return u64ToAddr(this.pcLo, this.pcHi);

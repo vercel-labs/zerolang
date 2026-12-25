@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "math/isqrt_u32",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:b48f9eaba9ea84ccdb5ddc67f9268078e385f3ef42c1ef25f279b2e252acf817",
+    "intent.md": "sha256:a7b386cb0394e0a0f616e9777c2a714df14da76d79b25985d6a6e133dfc879f9",
+    "src/x86_64/isqrt_u32.hex": "sha256:7f31c238ef27f731acf8271761358cc27bb08e975b437daefc1857da77bb9351",
+    "tests/public.json": "sha256:82426185c39a9c3f589093bddac7c4e6d72b3884c695f0ac80c80b6f1d0791a0",
+    "x86_64/convention.md": "sha256:31af2b6a33b0972dba084cc862542e9bbaf205dfb85d510ca5a23c7d36dc9fe1",
+    "x86_64/proof-card.md": "sha256:a735ab85ce115efd5d2323b96468c5c47ba4283c14444e80b668ab2c0de7913d"
+  },
+  "bundle_digest": "sha256:02080b7ae0cb674e7c750574385d5ed57a91a7f5e7bdadaf8eb5746d2d8014cf",
+  "tests_digest": "sha256:bfc13f50367459959b89c68f8df21d82837e47d3d7728d491573d619b1c82a76"
+}

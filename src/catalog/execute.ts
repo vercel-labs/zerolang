@@ -13,7 +13,13 @@
  * with no adapter runs nothing, and a case that omits a field its adapter names is a
  * failure, never a skip that reads as success.
  */
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { DEFAULT_ARCH } from "../arch/descriptor.ts";
+import { CASES_SCHEMA_V2, parseCases, type CatalogCase, type CaseParamArg } from "./cases.ts";
+import { planCaseSteps as planCatalogSteps, type CasePlan, type PlannedExpectation } from "./case-runner.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "./json.ts";
 import type { RoutineContract } from "./schema.ts";
 import { DEFAULT_LIMITS, runGuest, type RunReply } from "../host/guest-exec.ts";
@@ -306,12 +312,37 @@ function registersNamed(expects: readonly { register: string; want: string }[]):
  * already digested and validated, and `bytes` is the same bundle code the static verifier
  * read, so the cases run exactly the bytes that were verified.
  */
+/** Write a case's files into a directory the guest can read at /fixture. A case that names files
+ *  needs a guest root, so a host that cannot give one reports the case rather than failing it. */
+function writeFixtureDir(files: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-fixture-"));
+  for (const [name, hex] of Object.entries(files)) {
+    const bytes = Buffer.alloc(hex.length / 2);
+    for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+    writeFileSync(join(dir, name), bytes, { mode: 0o444 });
+  }
+  return dir;
+}
+
+/** True when the run could not give the guest a root, which a case with files needs. */
+function needsRootAndHasNone(one: CatalogCase, reply: RunReply): boolean {
+  if (one.files === undefined) return false;
+  return reply.run.isolation === null || reply.run.isolation === undefined || reply.run.isolation.root !== true;
+}
+
 export function runPublicCases(
   id: string,
   bytes: readonly number[],
   raw: JsonValue,
   targetArch: string = DEFAULT_ARCH.id,
+  contract: RoutineContract | null = null,
 ): CaseReport {
+  if (contract !== null) {
+    const root = asObj(raw);
+    if (root !== null && asString(objGet(root, "schema")) === CASES_SCHEMA_V2) {
+      return runV2Cases(contract, bytes, raw, targetArch);
+    }
+  }
   const report = emptyReport();
   const adapter = adapterFor(id);
   const root = asObj(raw);
@@ -388,6 +419,560 @@ export function runPublicCases(
     } else {
       report.failed += 1;
       report.cases.push({ name: planned.name, executed: true, ok: false, detail: disagreement });
+    }
+  }
+  return report;
+}
+
+/* ---- the unified case schema ---------------------------------------- */
+
+function u64Hex(lo: number, hi: number): string {
+  const part = (value: number, width: number): string => {
+    let out = value.toString(16);
+    while (out.length < width) out = "0" + out;
+    return out;
+  };
+  return "0x" + part(hi >>> 0, 8) + part(lo >>> 0, 8);
+}
+
+function addressOf(text: string): number | null {
+  const clean = text.trim();
+  const hex = clean.startsWith("0x") || clean.startsWith("0X") ? clean.slice(2) : clean;
+  if (hex.length === 0 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+  const value = Number.parseInt(hex, 16);
+  return Number.isSafeInteger(value) ? value : null;
+}
+
+/** The value a run reports for one register, from `result` or the last traced step. */
+function registerValue(reply: RunReply, reg: string): string | null {
+  if (reg === "rax" || reg === "x0") return reply.run.result;
+  const steps = reply.run.trace;
+  if (steps.length === 0) return null;
+  const last = steps[steps.length - 1] as TraceStep;
+  const named: Record<string, string | undefined> = {
+    rdi: last.rdi,
+    rsi: last.rsi,
+    rcx: last.rcx,
+    rdx: last.rdx,
+    r8: last.r8,
+    r9: last.r9,
+    r10: last.r10,
+    r11: last.r11,
+    x1: last.x1,
+    x2: last.x2,
+  };
+  return named[reg] ?? null;
+}
+
+/** Two 64-bit values are equal when their canonical hex forms are: no arithmetic, so a
+ * value wider than a double keeps every bit. */
+/** True when two lanes agree within the named tolerance. Written so a NaN on either side is
+ * a mismatch, which `Math.abs(a - b) <= tolerance` would silently pass. */
+function withinTolerance(got: number, want: number, tolerance: number): boolean {
+  if (!Number.isFinite(got) || !Number.isFinite(want)) return got === want;
+  return Math.abs(got - want) <= tolerance;
+}
+
+/** One 32-bit float lane of a register's hex bytes, little-endian. */
+function f32At(hex: string, lane: number): number | null {
+  const clean = hex.startsWith("0x") ? hex.slice(2) : hex;
+  const slice = clean.slice(lane * 8, lane * 8 + 8);
+  if (slice.length !== 8) return null;
+  const bytes = new Uint8Array(4);
+  for (let i = 0; i < 4; i++) bytes[i] = Number.parseInt(slice.slice(i * 2, i * 2 + 2), 16);
+  return new DataView(bytes.buffer).getFloat32(0, true);
+}
+
+/** One 64-bit IEEE-754 float lane of a register's hex bytes, little-endian. */
+function f64At(hex: string, lane: number): number | null {
+  const clean = hex.startsWith("0x") ? hex.slice(2) : hex;
+  const slice = clean.slice(lane * 16, lane * 16 + 16);
+  if (slice.length !== 16) return null;
+  const bytes = new Uint8Array(8);
+  for (let i = 0; i < 8; i++) bytes[i] = Number.parseInt(slice.slice(i * 2, i * 2 + 2), 16);
+  return new DataView(bytes.buffer).getFloat64(0, true);
+}
+
+function bytesToHex(bytes: readonly number[]): string {
+  let hex = "";
+  for (const byte of bytes) hex += (byte < 16 ? "0" : "") + byte.toString(16);
+  return hex;
+}
+
+function sameValue(a: string | null, b: string): boolean {
+  if (a === null) return false;
+  const canonical = (text: string): string | null => {
+    const clean = text.trim();
+    const hex = clean.startsWith("0x") || clean.startsWith("0X") ? clean.slice(2) : clean;
+    if (hex.length === 0 || !/^[0-9a-fA-F]+$/.test(hex)) return null;
+    return hex.toLowerCase().replace(/^0+/, "") || "0";
+  };
+  const left = canonical(a);
+  const right = canonical(b);
+  return left !== null && right !== null && left === right;
+}
+
+/** One byte past the expectation, so a write that goes on past it is visible. */
+function pipeOutCap(plan: CasePlan): number {
+  const expected = plan.pipeOut === undefined ? 0 : plan.pipeOut.length / 2;
+  return expected + 1;
+}
+
+/** How much of a mismatch message is worth printing: enough to recognise the bytes, never the
+ *  whole image. A bundle of mismatches must not become a wall of hex in the report. */
+const PIPE_PREFIX_BYTES = 16;
+
+/** A short, bounded description of some pipe bytes: how many there were, and the first few. */
+function describePipeBytes(hex: string): string {
+  const bytes = hex.length / 2;
+  if (bytes === 0) return "nothing";
+  const prefix = hex.slice(0, PIPE_PREFIX_BYTES * 2);
+  const more = bytes > PIPE_PREFIX_BYTES ? ", and " + String(bytes) + " bytes" : "";
+  return String(bytes) + (bytes === 1 ? " byte (" : " bytes (") + prefix + more + ")";
+}
+
+/** What the routine wrote to its pipe, against what the case says it must write. */
+function checkPipeOut(plan: CasePlan, reply: RunReply): string {
+  if (plan.pipeOut === undefined) return "";  // a sink case gives the pipe and checks the return
+  if (reply.run.pipeOutTruncated === true) {
+    return "the routine wrote past the " + String(plan.pipeOut.length / 2) + " bytes the case expects";
+  }
+  const got = reply.run.pipeOut ?? "";
+  if (got === plan.pipeOut) return "";
+  /* The message names the sizes and the start of each side, so a case cannot make the report
+   * large however long its expectation is. */
+  return "the pipe holds " + describePipeBytes(got) + ", the case expects " + describePipeBytes(plan.pipeOut);
+}
+
+function comparePlan(plan: CasePlan, reply: RunReply): string {
+  if (reply.run.outcome !== "returned") {
+    const signal = reply.run.signalName === null ? "" : " (" + reply.run.signalName + ")";
+    return "the run ended in " + reply.run.outcome + signal + ", not a return";
+  }
+  const inputAddress = addressOf(reply.run.addresses.input);
+  if (inputAddress === null) return "the run did not report its input address";
+  const bufferOffset = (name: string): number | null => {
+    for (const b of plan.buffers) {
+      if (b.name === name) return b.offset;
+    }
+    return null;
+  };
+  for (const expected of plan.returns) {
+    if (expected.kind === "int") {
+      const reg = returnRegisterName(plan, expected.name);
+      if (reg === null) return "the plan names a return the contract does not";
+      const got = registerValue(reply, reg);
+      const want = u64Hex(expected.lo, expected.hi);
+      if (!sameValue(got, want)) {
+        return expected.name + " is " + String(got) + ", the case expects " + want;
+      }
+      continue;
+    }
+    if (expected.kind === "null") {
+      const reg = returnRegisterName(plan, expected.name);
+      if (reg === null) return "the plan names a return the contract does not";
+      const got = registerValue(reply, reg);
+      if (got === null || !sameValue(got, "0x0")) return expected.name + " is " + String(got) + ", the case expects null";
+      continue;
+    }
+    if (expected.kind === "ptr") {
+      const offset = bufferOffset(expected.buffer);
+      if (offset === null) return "the case points a return at a buffer the plan does not hold";
+      const reg = returnRegisterName(plan, expected.name);
+      if (reg === null) return "the plan names a return the contract does not";
+      const got = registerValue(reply, reg);
+      const want = "0x" + (inputAddress + offset + expected.offset).toString(16);
+      if (!sameValue(got, want)) return expected.name + " is " + String(got) + ", the case expects " + want;
+      continue;
+    }
+    if (expected.kind === "param") {
+      const reg = returnRegisterName(plan, expected.name);
+      if (reg === null) return "the plan names a return the contract does not";
+      let want: string | null = null;
+      for (const p of plan.params) {
+        if (p.name === expected.param && p.kind === "span") want = "0x" + (inputAddress + p.offset).toString(16);
+      }
+      if (want === null) return "the case aliases a return to a parameter that is not a span";
+      const got = registerValue(reply, reg);
+      if (!sameValue(got, want)) return expected.name + " is " + String(got) + ", the case expects " + want;
+      continue;
+    }
+    const reg = plan.returnRegs[expected.name];
+    if (reg === undefined || !reg.startsWith("xmm")) return expected.name + " is a vector return the contract does not place in a vector register";
+    const lane = Number.parseInt(reg.slice(3), 10);
+    const reported = reply.run.vectors?.[lane];
+    if (reported === undefined || reported === null) return expected.name + " has no reported vector register";
+    if (expected.tolerance !== undefined) {
+      const isDouble = expected.kind === "f64";
+      const laneCount = isDouble ? expected.bytes.length / 8 : expected.bytes.length / 4;
+      for (let lane = 0; lane < laneCount; lane++) {
+        const got = isDouble ? f64At(reported, lane) : f32At(reported, lane);
+        const want = isDouble ? f64At(bytesToHex(expected.bytes), lane) : f32At(bytesToHex(expected.bytes), lane);
+        if (got === null || want === null) return expected.name + " has an unreadable lane";
+        /* A tolerance widens the comparison, it never excuses a value the case did not ask
+         * for: a NaN lane makes |a-b| > tol false, so the test is written as "not within" and
+         * a non-finite lane against a finite expectation is a mismatch before any arithmetic. */
+        if (Number.isFinite(want) && !Number.isFinite(got)) {
+          return expected.name + " lane " + String(lane) + " is " + String(got) + ", the case expects " + String(want);
+        }
+        if (!withinTolerance(got, want, expected.tolerance)) {
+          return expected.name + " lane " + String(lane) + " is " + String(got) + ", the case expects " + String(want) + " within " + String(expected.tolerance);
+        }
+      }
+      continue;
+    }
+    for (let i = 0; i < expected.bytes.length; i++) {
+      const pair = reported.slice(i * 2, i * 2 + 2);
+      if (pair.length !== 2) return expected.name + " reports a short vector";
+      if (Number.parseInt(pair, 16) !== expected.bytes[i]) {
+        return expected.name + " lane byte " + String(i) + " is 0x" + pair + ", the case expects 0x" + expected.bytes[i]!.toString(16).padStart(2, "0");
+      }
+    }
+    continue;
+  }
+  if (plan.post.length > 0) {
+    const after = reply.inputAfter;
+    if (after === undefined || after === null) return "the run returned no post image";
+    for (const post of plan.post) {
+      const offset = bufferOffset(post.buffer);
+      if (offset === null) return "the case posts a buffer the plan does not hold";
+      if (plan.postTolerance !== undefined) {
+        /* One linear pass over the two images as typed arrays. Reading lanes through hex
+         * strings rebuilt the whole image per lane, which is quadratic work in the verifier
+         * process, outside anything the guest's limits bound. */
+        const length = post.bytes.length;
+        if (length % 4 !== 0) return post.buffer + " post image is not a whole number of 32-bit lanes";
+        const gotBytes = Uint8Array.from(after.slice(offset, offset + length));
+        if (gotBytes.length !== length) return post.buffer + " was not reported in full by the run";
+        const wantBytes = Uint8Array.from(post.bytes);
+        const gotLanes = new DataView(gotBytes.buffer, gotBytes.byteOffset, length);
+        const wantLanes = new DataView(wantBytes.buffer, wantBytes.byteOffset, length);
+        for (let at = 0; at < length; at += 4) {
+          const got = gotLanes.getFloat32(at, true);
+          const want = wantLanes.getFloat32(at, true);
+          if (Number.isFinite(want) && !Number.isFinite(got)) {
+            return post.buffer + " lane " + String(at / 4) + " is " + String(got) + ", the case expects " + String(want);
+          }
+          if (!withinTolerance(got, want, plan.postTolerance)) {
+            return (
+              post.buffer + " lane " + String(at / 4) + " is " + String(got) +
+              ", the case expects " + String(want) + " within " + String(plan.postTolerance)
+            );
+          }
+        }
+        continue;
+      }
+      for (let i = 0; i < post.bytes.length; i++) {
+        const got = after[offset + i];
+        if (got !== post.bytes[i]) {
+          return post.buffer + " at offset " + String(offset + i) + " is " + String(got) + ", the case expects " + String(post.bytes[i]);
+        }
+      }
+    }
+  }
+  return "";
+}
+
+function returnRegisterName(plan: CasePlan, name: string): string | null {
+  return plan.returnRegs[name] ?? null;
+}
+
+function runV2Cases(
+  contract: RoutineContract,
+  bytes: readonly number[],
+  raw: JsonValue,
+  targetArch: string,
+): CaseReport {
+  const report = emptyReport();
+  const parsed = parseCases(raw, contract);
+  if (!parsed.ok) {
+    report.failed += 1;
+    report.cases.push({ name: "tests/public.json", executed: false, ok: false, detail: parsed.code + ": " + parsed.message });
+    return report;
+  }
+  if (parsed.value.cases.length === 0) {
+    report.cases.push({ name: "tests/public.json", executed: false, ok: true, detail: "the bundle lists no cases" });
+    return report;
+  }
+  for (const one of parsed.value.cases as readonly CatalogCase[]) {
+    const planned = planCatalogSteps(one, contract);
+    if (!planned.ok) {
+      const unsupported = planned.code === "case-unsupported";
+      if (unsupported) report.skipped += 1;
+      else report.failed += 1;
+      report.cases.push({ name: one.name, executed: false, ok: unsupported, detail: planned.code + ": " + planned.message });
+      continue;
+    }
+    const many = planned.count > 1;
+    const firstPlan = planned.planAt(0);
+    if (!firstPlan.ok) {
+      const unsupported = firstPlan.code === "case-unsupported";
+      if (unsupported) report.skipped += 1;
+      else report.failed += 1;
+      report.cases.push({ name: one.name, executed: false, ok: unsupported, detail: firstPlan.code + ": " + firstPlan.message });
+      continue;
+    }
+    /* One process, several calls: the helper re-enters the leaf with each call's registers, so
+     * descriptor, pipe and futex state carries between the steps instead of being lost with a
+     * process. The reply reports what every call returned, in order. */
+    if ((firstPlan.plan as CasePlan).sameProcess === true) {
+      const calls: Record<string, string>[] = [];
+      const plans: CasePlan[] = [];
+      let broken = "";
+      for (let index = 0; index < planned.count; index++) {
+        const built = planned.planAt(index);
+        if (!built.ok) {
+          broken = "step " + String(index + 1) + ": " + built.code + ": " + built.message;
+          break;
+        }
+        const plan = built.plan as CasePlan;
+        /* A vector parameter or a vector return cannot be set or read per call: the stub loads
+         * the vector registers once, before the first call. A case that asks for one is refused
+         * rather than run with that input silently dropped. */
+        for (const p of plan.params) {
+          if (p.kind === "vec") {
+            broken = "step " + String(index + 1) + ": case-same-process-vectors: a vector parameter cannot be given per call";
+            break;
+          }
+        }
+        for (const e of plan.returns) {
+          if (broken !== "") break;
+          const reg = plan.returnRegs[e.name];
+          if (reg !== undefined && reg.startsWith("xmm")) {
+            broken = "step " + String(index + 1) + ": case-same-process-vectors: a vector return cannot be read per call";
+            break;
+          }
+        }
+        /* One trace covers the whole run, so only the last call's other registers are
+         * observable. A step before the last may expect the value register and nothing else. */
+        if (broken === "" && index + 1 < planned.count) {
+          for (const e of plan.returns) {
+            const reg = plan.returnRegs[e.name];
+            if (reg !== undefined && reg !== "rax" && reg !== "x0") {
+              broken = "step " + String(index + 1) + ": case-same-process-register: only the last call can expect " + reg;
+              break;
+            }
+          }
+        }
+        if (broken !== "") break;
+        plans.push(plan);
+        const regs: Record<string, string> = {};
+        for (const p of plan.params) {
+          if (p.kind === "int") regs[p.reg] = u64Hex(p.lo, p.hi);
+          else if (p.kind === "span") regs[p.reg] = "input+0x" + p.offset.toString(16);
+        }
+        calls.push(regs);
+      }
+      if (broken !== "") {
+        report.executed += 1;
+        report.failed += 1;
+        report.cases.push({ name: one.name, executed: true, ok: false, detail: broken });
+        continue;
+      }
+      let needsTrace = false;
+      for (const plan of plans) {
+        for (const e of plan.returns) {
+          const reg = plan.returnRegs[e.name];
+          if (reg !== undefined && !reg.startsWith("xmm") && reg !== "rax" && reg !== "x0") needsTrace = true;
+        }
+      }
+      const last = plans[plans.length - 1] as CasePlan;
+      const fixtureDir = one.files === undefined ? undefined : writeFixtureDir(one.files);
+      const reply = runGuest({
+        fixtureDir,
+        code: Uint8Array.from(bytes),
+        stdin: Uint8Array.from(last.image),
+        limits: DEFAULT_LIMITS,
+        maxInput: 1 << 20,
+        trace: needsTrace,
+        maxSteps: needsTrace ? 65536 : 0,
+        unverified: true,
+        requireNamespaces: true,
+        targetArch,
+        calls: calls.map((regs) => (Object.keys(regs).length === 0 ? {} : regs)),
+        inputAddr: last.inputAddr,
+        leafSyscalls: last.syscalls,
+        pipeIn: last.pipeIn,
+        pipeOut: last.pipeOut !== undefined || last.pipeOutSink === true,
+        pipeOutCap: last.pipeOutSink === true ? 1 : pipeOutCap(last),
+        rwInput: true,
+        dumpInput: last.post.length > 0,
+      });
+      if (fixtureDir !== undefined) rmSync(fixtureDir, { recursive: true, force: true });
+      if (reply.error === "" && needsRootAndHasNone(one, reply)) {
+        report.skipped += 1;
+        report.cases.push({
+          name: one.name,
+          executed: false,
+          ok: true,
+          detail: "this host cannot give the guest a root, and the case opens a path in /fixture",
+        });
+        continue;
+      }
+      if (reply.error !== "") {
+        if (hostProblem(reply.error)) {
+          report.host = reply.error;
+          report.skipped += 1;
+          report.cases.push({ name: one.name, executed: false, ok: true, detail: "the host ran no guest: " + reply.error });
+          continue;
+        }
+        report.executed += 1;
+        report.failed += 1;
+        report.cases.push({ name: one.name, executed: true, ok: false, detail: reply.error + ": " + reply.detail });
+        continue;
+      }
+      const pipeMismatch = checkPipeOut(last, reply);
+      if (pipeMismatch !== "") {
+        report.executed += 1;
+        report.failed += 1;
+        report.cases.push({ name: one.name, executed: true, ok: false, detail: pipeMismatch });
+        continue;
+      }
+      const results = reply.run.calls ?? (plans.length === 1 ? [reply.run.result] : []);
+      if (results.length !== plans.length) {
+        report.executed += 1;
+        report.failed += 1;
+        report.cases.push({
+          name: one.name,
+          executed: true,
+          ok: false,
+          detail: "the run reported " + String(results.length) + " calls, the case names " + String(plans.length),
+        });
+        continue;
+      }
+      let mismatch = "";
+      for (let index = 0; index < plans.length; index++) {
+        const plan = plans[index] as CasePlan;
+        /* Each call's own return is compared against the value the reply reports for it. */
+        const perCall: RunReply = { ...reply, run: { ...reply.run, result: results[index] as string } };
+        const found = comparePlan(plan, perCall);
+        if (found !== "") {
+          mismatch = "step " + String(index + 1) + ": " + found;
+          break;
+        }
+      }
+      report.executed += 1;
+      if (mismatch === "") report.cases.push({ name: one.name, executed: true, ok: true, detail: "matched" });
+      else {
+        report.failed += 1;
+        report.cases.push({ name: one.name, executed: true, ok: false, detail: mismatch });
+      }
+      continue;
+    }
+    /* A case with steps carries its state between calls: each call reads the image the one
+     * before it left behind, and every step is checked against its own expectations. */
+    let image: Uint8Array | null = null;
+    let failure = "";
+    let ran = 0;
+    for (let stepIndex = 0; stepIndex < planned.count; stepIndex++) {
+      const built = planned.planAt(stepIndex);
+      if (!built.ok) {
+        failure = many ? "step " + String(stepIndex + 1) + ": " + built.code + ": " + built.message : built.code + ": " + built.message;
+        break;
+      }
+      const plan = built.plan as CasePlan;
+      const prefix = many ? "step " + String(stepIndex + 1) + ": " : "";
+      const regs: Record<string, string> = {};
+      for (const p of plan.params) {
+        if (p.kind === "int") regs[p.reg] = u64Hex(p.lo, p.hi);
+        else if (p.kind === "span") regs[p.reg] = "input+0x" + p.offset.toString(16);
+      }
+      let needsTrace = false;
+      let needsVecs = false;
+      for (const e of plan.returns) {
+        const reg = plan.returnRegs[e.name];
+        if (reg === undefined) continue;
+        if (reg.startsWith("xmm")) needsVecs = true;
+        else if (reg !== "rax" && reg !== "x0") needsTrace = true;
+      }
+      const vecValues: Record<string, string> = {};
+      for (const [reg, bytes] of Object.entries(plan.vecs)) {
+        let hex = "";
+        for (const byte of bytes) hex += (byte < 16 ? "0" : "") + byte.toString(16);
+        vecValues[reg] = hex;
+      }
+      /* The caller is the catalog verifier: it has already verified these bytes against the
+       * bundle's contract, which is the check this run must not repeat with the narrower leaf
+       * profile. Running unverified here is the same trust boundary a placed range has, and
+       * the reply records it. */
+      const fixtureDir = one.files === undefined ? undefined : writeFixtureDir(one.files);
+      const reply = runGuest({
+        fixtureDir,
+        code: Uint8Array.from(bytes),
+        stdin: image === null ? Uint8Array.from(plan.image) : Uint8Array.from(image),
+        limits: DEFAULT_LIMITS,
+        maxInput: 1 << 20,
+        trace: needsTrace,
+        maxSteps: needsTrace ? 65536 : 0,
+        unverified: true,
+        requireNamespaces: true,
+        targetArch,
+        regs: Object.keys(regs).length === 0 ? undefined : regs,
+        vecs: Object.keys(vecValues).length === 0 ? undefined : vecValues,
+        readVecs: needsVecs,
+        rwInput: plan.buffers.some((b) => b.writable) || many || plan.rwInput === true,
+        inputAddr: plan.inputAddr,
+        leafSyscalls: plan.syscalls,
+        pipeIn: plan.pipeIn,
+        pipeOut: plan.pipeOut !== undefined || plan.pipeOutSink === true,
+        pipeOutCap: plan.pipeOutSink === true ? 1 : pipeOutCap(plan),
+        dumpInput: plan.post.length > 0 || many,
+      });
+      if (fixtureDir !== undefined) rmSync(fixtureDir, { recursive: true, force: true });
+      if (reply.error === "" && needsRootAndHasNone(one, reply)) {
+        report.skipped += 1;
+        report.cases.push({
+          name: one.name,
+          executed: false,
+          ok: true,
+          detail: "this host cannot give the guest a root, and the case opens a path in /fixture",
+        });
+        failure = "";
+        ran = -1;
+        break;
+      }
+      if (reply.error !== "") {
+        if (hostProblem(reply.error)) {
+          report.host = reply.error;
+          report.skipped += 1;
+          report.cases.push({ name: one.name, executed: false, ok: true, detail: "the host ran no guest: " + reply.error });
+          failure = "";
+          ran = -1;
+          break;
+        }
+        failure = prefix + reply.error + ": " + reply.detail;
+        break;
+      }
+      ran += 1;
+      const pipeMismatch = checkPipeOut(plan, reply);
+      if (pipeMismatch !== "") {
+        failure = prefix + pipeMismatch;
+        break;
+      }
+      const mismatch = comparePlan(plan, reply);
+      if (mismatch !== "") {
+        failure = prefix + mismatch;
+        break;
+      }
+      image = reply.inputAfter ?? null;
+      if (many && stepIndex + 1 < planned.count && image === null) {
+        failure = prefix + "the run did not report the image it left behind";
+        break;
+      }
+    }
+    if (ran === -1) continue;
+    if (ran === 0 && failure !== "") {
+      report.executed += 1;
+      report.failed += 1;
+      report.cases.push({ name: one.name, executed: true, ok: false, detail: failure });
+      continue;
+    }
+    report.executed += 1;
+    if (failure === "") {
+      report.cases.push({ name: one.name, executed: true, ok: true, detail: "matched" });
+    } else {
+      report.failed += 1;
+      report.cases.push({ name: one.name, executed: true, ok: false, detail: failure });
     }
   }
   return report;

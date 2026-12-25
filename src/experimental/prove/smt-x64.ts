@@ -13,7 +13,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { decodeLeaf } from "../../verify/decode-x64.ts";
+import { decodeLeaf, type DecodedInsn } from "../../verify/decode-x64.ts";
 import {
   IR_X64_SCHEMA,
   requireTierForConsumer,
@@ -30,6 +30,7 @@ import {
   type U64Word,
 } from "../../verify/ir-x64.ts";
 import { liftAndCheckX64 } from "../../verify/lift-x64.ts";
+import { buildUnrolledFoldChainParts } from "./unrolled-fold-split.ts";
 import {
   MAX_CUTPOINTS,
   canonicalX64RegBase,
@@ -37,11 +38,14 @@ import {
   parseExtendedParamLoc,
   subRegForSort,
   validateX64LocForSort,
+  type CalleeSummaryHint,
   type ExtendedParamLoc,
   type HintInvariant,
   type ProofHints,
 } from "./hints.ts";
-import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, U65 } from "./types.ts";
+import type { ProofPathArm } from "./attestation.ts";
+import type { EntryWitnessArmQuery, EntryWitnessPathRecord, EntryWitnessPlan } from "./path-coverage.ts";
+import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
 export type SmtVcKind = "non_vacuity" | "proof";
 
@@ -72,6 +76,10 @@ export type VcEmitResult =
       lowering?: string;
       irSchema?: string | null;
       wasmFuncIndex?: number;
+      atomicsCount?: number;
+      sharedMemory?: boolean;
+      concurrencyModel?: "single-thread-atomics" | "interference-havoc";
+      pathCoveragePlan?: EntryWitnessPlan | null;
     }
   | {
       ok: false;
@@ -194,7 +202,7 @@ function sha256Bytes(bytes: readonly number[]): string {
 
 type ExecLoc =
   | { kind: "at"; offset: number }
-  | { kind: "returned" };
+  | { kind: "returned"; exitedViaCall?: boolean };
 
 type RecordedMemAccess = {
   addr: string;
@@ -238,6 +246,20 @@ function bvZeroN(bits: number): string {
   return "#b" + "0".repeat(bits);
 }
 
+type RecordedArmPrefix = {
+  image_offset: number;
+  arm: number;
+  declCount: number;
+  defCount: number;
+  pathSnapshot: string[];
+};
+
+type ExactPrefixSnapshot = {
+  declCount: number;
+  defCount: number;
+  pathLen: number;
+};
+
 type SymState = {
   regs: Map<string, string>;
   /** Lazy vector register file (`null` on pure scalar routines for zero scalar receipt churn). */
@@ -256,6 +278,13 @@ type SymState = {
   decls: string[];
   defs: string[];
   memAccesses: RecordedMemAccess[];
+  safetyObligations: string[];
+  exactInsns: number[];
+  exactArms: ProofPathArm[];
+  exactArmPrefixes: RecordedArmPrefix[];
+  approxArms: ProofPathArm[];
+  overApproximated: boolean;
+  exactSnapshot: ExactPrefixSnapshot | null;
   nextSym: { n: number };
   termBudget: { remaining: number };
 };
@@ -354,6 +383,13 @@ function cloneState(st: SymState): SymState {
     decls: st.decls.slice(),
     defs: st.defs.slice(),
     memAccesses: st.memAccesses.slice(),
+    safetyObligations: st.safetyObligations.slice(),
+    exactInsns: st.exactInsns.slice(),
+    exactArms: st.exactArms.slice(),
+    exactArmPrefixes: st.exactArmPrefixes.slice(),
+    approxArms: st.approxArms.slice(),
+    overApproximated: st.overApproximated,
+    exactSnapshot: st.exactSnapshot,
     nextSym: st.nextSym,
     termBudget: st.termBudget,
   };
@@ -407,7 +443,31 @@ function freshState(
   decls.push("(declare-const " + sf + " Bool)");
   decls.push("(declare-const " + of + " Bool)");
   return {
-    st: { regs, vecs, vecBits, kregs, mem, cf, zf, sf, of, loc: { kind: "at", offset: pc }, path: [], decls: [], defs: [], memAccesses: [], nextSym, termBudget },
+    st: {
+      regs,
+      vecs,
+      vecBits,
+      kregs,
+      mem,
+      cf,
+      zf,
+      sf,
+      of,
+      loc: { kind: "at", offset: pc },
+      path: [],
+      decls: [],
+      defs: [],
+      memAccesses: [],
+      safetyObligations: [],
+      exactInsns: [],
+      exactArms: [],
+      exactArmPrefixes: [],
+      approxArms: [],
+      overApproximated: false,
+      exactSnapshot: null,
+      nextSym,
+      termBudget,
+    },
     decls,
   };
 }
@@ -415,14 +475,23 @@ function freshState(
 function readReg(st: SymState, name: string): string | null {
   const info = lookupSubReg(name);
   if (info === null) {
-    if (st.vecs !== null && name.startsWith("xmm")) {
-      const m = name.match(/^xmm(\d+)_b(\d+)$/);
-      if (m !== null) {
-        const vIdx = Number(m[1]);
-        const lane = Number(m[2]);
+    if (st.vecs !== null && (name.startsWith("xmm") || name.startsWith("ymm") || name.startsWith("zmm"))) {
+      const mb = name.match(/^(?:xmm|ymm|zmm)(\d+)_b(\d+)$/);
+      if (mb !== null) {
+        const vIdx = Number(mb[1]);
+        const lane = Number(mb[2]);
         const vSym = st.vecs.get("xmm" + String(vIdx));
         if (vSym !== undefined && lane >= 0 && (lane + 1) * 8 <= st.vecBits) {
           return "((_ extract " + String(lane * 8 + 7) + " " + String(lane * 8) + ") " + vSym + ")";
+        }
+      }
+      const mq = name.match(/^(?:xmm|ymm|zmm)(\d+)_q(\d+)$/);
+      if (mq !== null) {
+        const vIdx = Number(mq[1]);
+        const lane = Number(mq[2]);
+        const vSym = st.vecs.get("xmm" + String(vIdx));
+        if (vSym !== undefined && lane >= 0 && (lane + 1) * 64 <= st.vecBits) {
+          return "((_ extract " + String(lane * 64 + 63) + " " + String(lane * 64) + ") " + vSym + ")";
         }
       }
     }
@@ -548,7 +617,19 @@ function readIrPlace(st: SymState, place: IrRegPlace): string | null {
   if (place.sub === "full64") return full;
   if (place.sub === "low32") return "((_ extract 31 0) " + full + ")";
   if (place.sub === "low16") return "((_ extract 15 0) " + full + ")";
-  if (place.sub === "low8") return "((_ extract 7 0) " + full + ")";
+  if (place.sub === "low8") {
+    const pfx = "(= " + full + " (concat ((_ extract 63 8) ";
+    for (let i = st.defs.length - 1; i >= 0; i--) {
+      const df = st.defs[i] as string;
+      if (df.startsWith(pfx) && df.endsWith("))")) {
+        const closeOld = df.indexOf(") ", pfx.length);
+        if (closeOld > pfx.length) {
+          return df.slice(closeOld + 2, df.length - 2);
+        }
+      }
+    }
+    return "((_ extract 7 0) " + full + ")";
+  }
   return "((_ extract 15 8) " + full + ")";
 }
 
@@ -1948,12 +2029,350 @@ function applyIrFlagSpec(
 type StepResult = { ok: true; next: SymState[] } | { ok: false; code: string; message: string };
 
 /** Symbolically steps one lifted x86-64 IR instruction (`LiftedInsn`), refusing `havoc` tier fail-closed. */
+type PreCallObligation = {
+  siteOffset: number;
+  target: number;
+  isCall: boolean;
+  decls: string[];
+  defs: string[];
+  path: string[];
+  goals: string[];
+};
+
+type CalleeExecCtx = {
+  byTarget: Map<number, CalleeSummaryHint>;
+  baseCtx: LowerCtx;
+  preCallSink: PreCallObligation[];
+};
+
+function retSlotByteAddr(retSlotLo: string, byteIdx: number): string {
+  return byteIdx === 0 ? retSlotLo : "(bvadd " + retSlotLo + " " + bv64Int(byteIdx) + ")";
+}
+
+function retAddrByte(retAddrSym: string, byteIdx: number): string {
+  return "((_ extract " + String(byteIdx * 8 + 7) + " " + String(byteIdx * 8) + ") " + retAddrSym + ")";
+}
+
+function parseVecRegIndex(name: string): number {
+  const m = name.match(/^(?:xmm|ymm|zmm)(\d+)$/);
+  if (m === null) return -1;
+  const idx = Number(m[1]);
+  return Number.isInteger(idx) && idx >= 0 && idx < 32 ? idx : -1;
+}
+
+function applyCalleeSummary(
+  st: SymState,
+  summary: CalleeSummaryHint,
+  baseCtx: LowerCtx,
+  isCall: boolean,
+  siteOffset: number,
+  preCallSink: PreCallObligation[] | null,
+): { ok: true } | { ok: false; code: string; message: string } {
+  if (!st.overApproximated) {
+    st.exactSnapshot = {
+      declCount: st.decls.length,
+      defCount: st.defs.length,
+      pathLen: st.path.length,
+    };
+    st.overApproximated = true;
+  }
+  const curRsp = st.regs.get("rsp") as string;
+  const callerPrivBytes = baseCtx.spec.stackBytes + baseCtx.spec.redZoneBytes;
+  const callerPrivLo = callerPrivBytes > 0 ? "(bvsub s0_rsp " + bv64Int(callerPrivBytes) + ")" : null;
+  const retSlotLo = isCall ? "(bvsub " + curRsp + " " + bv64Int(8) + ")" : null;
+  const calleePrivBytes = summary.stackBytes ?? 0;
+  const calleeRsp = isCall ? (retSlotLo as string) : curRsp;
+  const calleePrivLo = calleePrivBytes > 0 ? "(bvsub " + calleeRsp + " " + bv64Int(calleePrivBytes) + ")" : null;
+  // For non-tail CALL, the callee enters with `rsp = curRsp - 8` (after CALL pushes the 8-byte return address).
+  let calleePreState: SymState = st;
+  if (isCall) {
+    const calleePreRegs = new Map(st.regs);
+    calleePreRegs.set("rsp", calleeRsp);
+    calleePreState = { ...st, regs: calleePreRegs };
+  }
+  const preCtx: LowerCtx = { ...baseCtx, curState: calleePreState, vars: new Map<string, string>() };
+  const preGoals: string[] = [];
+  for (let i = 0; i < summary.requires.length; i++) {
+    const req = lowerExprChecked(summary.requires[i] as SpecExpr, preCtx);
+    if (req === null) return { ok: false, code: "prove-lower-error", message: "cannot lower callee_summary.requires" };
+    preGoals.push(req.term);
+  }
+  const hasCalleePtrParam =
+    summary.implicitParams !== undefined && summary.implicitParams.some((ip) => ip.kind === "ptr");
+  if (!isCall) {
+    preGoals.push("(= " + curRsp + " s0_rsp)");
+    if (st.mem !== "s0_mem") {
+      for (let rb = 0; rb < 8; rb++) {
+        const ra = rb === 0 ? "s0_rsp" : "(bvadd s0_rsp " + bv64Int(rb) + ")";
+        preGoals.push("(= (select " + st.mem + " " + ra + ") (select s0_mem " + ra + "))");
+      }
+    }
+  } else {
+    preGoals.push("(bvuge " + curRsp + " " + bv64Int(8) + ")");
+    preGoals.push(
+      callerPrivLo !== null
+        ? "(and (bvuge " + (retSlotLo as string) + " " + callerPrivLo + ") (bvule " + curRsp + " s0_rsp))"
+        : "false",
+    );
+    st.memAccesses.push({
+      addr: retSlotLo as string,
+      width: 8,
+      requiredAlign: 1,
+      write: true,
+      declCount: st.decls.length,
+      defCount: st.defs.length,
+      pathSnapshot: st.path.slice(),
+    });
+  }
+  if (calleePrivBytes > 0 || hasCalleePtrParam) {
+    preGoals.push("(bvuge " + calleeRsp + " " + bv64Int(calleePrivBytes + 16) + ")");
+    preGoals.push("(bvule " + calleeRsp + " #xffffffffffff0000)");
+  }
+  if (calleePrivLo !== null) {
+    preGoals.push(
+      callerPrivLo !== null
+        ? "(and (bvuge " + calleePrivLo + " " + callerPrivLo + ") (bvule " + calleeRsp + " s0_rsp))"
+        : "false",
+    );
+    st.memAccesses.push({
+      addr: calleePrivLo,
+      width: calleePrivBytes,
+      requiredAlign: 1,
+      write: false,
+      declCount: st.decls.length,
+      defCount: st.defs.length,
+      pathSnapshot: st.path.slice(),
+    });
+    st.memAccesses.push({
+      addr: calleePrivLo,
+      width: calleePrivBytes,
+      requiredAlign: 1,
+      write: true,
+      declCount: st.decls.length,
+      defCount: st.defs.length,
+      pathSnapshot: st.path.slice(),
+    });
+  }
+  if (summary.implicitParams !== undefined) {
+    const readImplicitSpan64 = (
+      spanReg: string | null,
+      spanMinusReg: string | null | undefined,
+      spanSort: SpecSort | null,
+      fixedSpan: number | null,
+    ): string | null => {
+      if (spanReg !== null) {
+        const raw = readReg(calleePreState, spanReg);
+        if (raw === null) return null;
+        if (spanMinusReg !== undefined && spanMinusReg !== null) {
+          if (spanSort !== "u64") return null;
+          const minusRaw = readReg(calleePreState, spanMinusReg);
+          if (minusRaw === null) return null;
+          return "(bvsub " + raw + " " + minusRaw + ")";
+        }
+        if (spanSort === "u32") return "((_ zero_extend 32) " + raw + ")";
+        if (spanSort === "u8") return "((_ zero_extend 56) " + raw + ")";
+        return raw;
+      }
+      if (fixedSpan !== null) return bv64Int(fixedSpan);
+      return null;
+    };
+    const calleeStackLo = calleePrivLo ?? calleeRsp;
+    const calleeRetHi = isCall ? curRsp : "(bvadd " + curRsp + " " + bv64Int(8) + ")";
+    for (let i = 0; i < summary.implicitParams.length; i++) {
+      const ip = summary.implicitParams[i] as NonNullable<CalleeSummaryHint["implicitParams"]>[number];
+      const rawArgTerm = readReg(calleePreState, ip.reg);
+      if (rawArgTerm === null) {
+        return { ok: false, code: "prove-binding-error", message: `invalid callee implicit parameter register '${ip.reg}'` };
+      }
+      if (ip.kind === "int") {
+        let argTerm = rawArgTerm;
+        if (ip.minusReg !== undefined && ip.minusReg !== null) {
+          if (ip.sort !== "u64") {
+            return { ok: false, code: "prove-binding-error", message: `callee implicit parameter '${ip.reg}' minus_reg requires u64 sort` };
+          }
+          const minusTerm = readReg(calleePreState, ip.minusReg);
+          if (minusTerm === null) {
+            return { ok: false, code: "prove-binding-error", message: `invalid callee implicit parameter minus_reg '${ip.minusReg}'` };
+          }
+          argTerm = "(bvsub " + rawArgTerm + " " + minusTerm + ")";
+        }
+        if (ip.min !== null) preGoals.push("(bvuge " + argTerm + " " + u65ToSmt(ip.min, ip.sort) + ")");
+        if (ip.max !== null) preGoals.push("(bvule " + argTerm + " " + u65ToSmt(ip.max, ip.sort) + ")");
+      } else {
+        const argTerm = rawArgTerm;
+        const spanTerm = readImplicitSpan64(ip.spanReg, ip.spanMinusReg, ip.spanSort, ip.fixedSpan);
+        if (spanTerm === null) {
+          return { ok: false, code: "prove-callee-binding-mismatch", message: `callee pointer '${ip.reg}' has no bounded span` };
+        }
+        if (!ip.nullable) preGoals.push("(not (= " + argTerm + " " + bv64Int(0) + "))");
+        const endExpr = "(bvadd " + argTerm + " " + spanTerm + ")";
+        preGoals.push("(bvuge " + endExpr + " " + argTerm + ")");
+        // Match the isolated callee proof's `[privLo, s0_rsp + 8)` separation for every pointer
+        // parameter (read, write, and readwrite), covering both the callee's private stack and
+        // its 8-byte return-address slot.
+        preGoals.push(
+          "(or (bvule " + endExpr + " " + calleeStackLo + ") (bvuge " + argTerm + " " + calleeRetHi + ") (= " + spanTerm + " " + bv64Int(0) + "))",
+        );
+        if (ip.access === "read" || ip.access === "readwrite") {
+          st.memAccesses.push({
+            addr: argTerm,
+            width: 0,
+            widthExpr: spanTerm,
+            requiredAlign: 1,
+            write: false,
+            declCount: st.decls.length,
+            defCount: st.defs.length,
+            pathSnapshot: st.path.slice(),
+          });
+        }
+        if (ip.access === "write" || ip.access === "readwrite") {
+          st.memAccesses.push({
+            addr: argTerm,
+            width: 0,
+            widthExpr: spanTerm,
+            requiredAlign: 1,
+            write: true,
+            declCount: st.decls.length,
+            defCount: st.defs.length,
+            pathSnapshot: st.path.slice(),
+          });
+        }
+      }
+    }
+  }
+  if (preCallSink !== null) {
+    if (preGoals.length > 0) {
+      preCallSink.push({
+        siteOffset,
+        target: summary.target,
+        isCall,
+        decls: st.decls.slice(),
+        defs: st.defs.slice(),
+        path: st.path.slice(),
+        goals: preGoals,
+      });
+    }
+  } else {
+    for (let i = 0; i < preGoals.length; i++) st.safetyObligations.push(preGoals[i] as string);
+  }
+  const preVars = new Map<string, string>();
+  for (const [rName, rVal] of st.regs) {
+    preVars.set("__pre_" + rName, rName === "rsp" ? calleeRsp : rVal);
+  }
+  const retAddrSym = retSlotLo === null ? null : "ra_" + String(st.nextSym.n);
+  let pushMem: string | null = null;
+  if (retSlotLo !== null && retAddrSym !== null) {
+    st.nextSym.n += 1;
+    const raDecl = "(declare-const " + retAddrSym + " (_ BitVec 64))";
+    st.decls.push(raDecl);
+    chargeChars(st.termBudget, raDecl.length);
+    let m = st.mem;
+    for (let b = 0; b < 8; b++) {
+      m = "(store " + m + " " + retSlotByteAddr(retSlotLo, b) + " " + retAddrByte(retAddrSym, b) + ")";
+    }
+    pushMem = bindMem(st, m);
+  }
+  let memHavocked = false;
+  for (let i = 0; i < summary.clobbers.length; i++) {
+    const cl = summary.clobbers[i] as string;
+    if (cl === "mem") {
+      const sym = "um_" + String(st.nextSym.n);
+      st.nextSym.n += 1;
+      const decl = "(declare-const " + sym + " (Array (_ BitVec 64) (_ BitVec 8)))";
+      st.decls.push(decl);
+      chargeChars(st.termBudget, decl.length);
+      st.mem = sym;
+      memHavocked = true;
+    } else if (cl === "flags" || cl === "rflags" || cl === "eflags") {
+      // Flags are unconditionally havoced below.
+    } else if (/^k[0-7]$/.test(cl)) {
+      if (st.kregs !== null) {
+        const ki = Number(cl.slice(1));
+        if (ki >= 0 && ki < 8) st.kregs[ki] = freshUndefBv(st, 64);
+      }
+    } else {
+      const vecIdx = parseVecRegIndex(cl);
+      if (vecIdx >= 0) {
+        if (st.vecs !== null && st.vecBits > 0) {
+          const vn = "xmm" + String(vecIdx);
+          if (st.vecs.has(vn)) st.vecs.set(vn, freshUndefBv(st, st.vecBits));
+        }
+      } else {
+        const info = lookupSubReg(cl);
+        if (info !== null) {
+          st.regs.set(info.base, freshUndefBv(st, 64));
+        } else {
+          return {
+            ok: false,
+            code: "prove-unmodeled-clobber",
+            message: `callee summary clobber '${cl}' is not modeled by the prover`,
+          };
+        }
+      }
+    }
+  }
+  st.cf = freshUndefBool(st);
+  st.zf = freshUndefBool(st);
+  st.sf = freshUndefBool(st);
+  st.of = freshUndefBool(st);
+  if (pushMem !== null && retAddrSym !== null && retSlotLo !== null) {
+    if (!memHavocked) {
+      st.mem = pushMem;
+    } else {
+      for (let b = 0; b < 8; b++) {
+        const eq = "(= (select " + st.mem + " " + retSlotByteAddr(retSlotLo, b) + ") " + retAddrByte(retAddrSym, b) + ")";
+        st.path.push(eq);
+        chargeChars(st.termBudget, eq.length);
+      }
+    }
+  }
+  const postCtx: LowerCtx = { ...baseCtx, curState: st, vars: preVars };
+  for (let i = 0; i < summary.ensures.length; i++) {
+    const ens = lowerExprChecked(summary.ensures[i] as SpecExpr, postCtx);
+    if (ens === null) return { ok: false, code: "prove-lower-error", message: "cannot lower callee_summary.ensures" };
+    st.path.push(ens.term);
+  }
+  const minCallBytes = (isCall ? 8 : 0) + Math.max(calleePrivBytes, 128);
+  const preCallMem = st.mem;
+  const nextMem = "um_" + String(st.nextSym.n);
+  st.nextSym.n += 1;
+  const memDecl = "(declare-const " + nextMem + " (Array (_ BitVec 64) (_ BitVec 8)))";
+  st.decls.push(memDecl);
+  chargeChars(st.termBudget, memDecl.length);
+  const fa = "fa_" + String(baseCtx.nextQuantId.n);
+  baseCtx.nextQuantId.n += 1;
+  const callLo = "(bvsub " + curRsp + " " + bv64Int(minCallBytes) + ")";
+  const outCallWin =
+    "(ite (bvuge " + curRsp + " " + bv64Int(minCallBytes) + ") " +
+      "(or (bvult " + fa + " " + callLo + ") (bvuge " + fa + " " + curRsp + ")) " +
+      "(and (bvuge " + fa + " " + curRsp + ") (bvult " + fa + " " + callLo + ")))";
+  let preserveGuard: string;
+  if (callerPrivBytes === 0) {
+    preserveGuard = "(and (bvuge " + fa + " " + curRsp + ") " + outCallWin + ")";
+  } else {
+    const rsp0 = baseCtx.entryState.regs.get("rsp") as string;
+    const privLo = "(bvsub " + rsp0 + " " + bv64Int(callerPrivBytes) + ")";
+    const outCallerBelowRsp = "(or (bvult " + fa + " " + privLo + ") (bvuge " + fa + " " + curRsp + "))";
+    preserveGuard = "(and " + outCallWin + " " + outCallerBelowRsp + ")";
+  }
+  const frameAx =
+    preCallSink === null
+      ? "(= " + nextMem + " " + preCallMem + ")"
+      : "(forall ((" + fa + " (_ BitVec 64))) (=> " + preserveGuard +
+        " (= (select " + nextMem + " " + fa + ") (select " + preCallMem + " " + fa + "))))";
+  st.path.push(frameAx);
+  chargeChars(st.termBudget, frameAx.length);
+  st.mem = nextMem;
+  return { ok: true };
+}
+
 function stepIrInsn(
   st: SymState,
   lifted: LiftedInsn,
   codeLen: number,
   reqAlignByOffset: ReadonlyMap<number, number> | null = null,
   fragmentExitSet: ReadonlySet<number> | null = null,
+  calleeCtx: CalleeExecCtx | null = null,
 ): StepResult {
   const tierCheck = requireTierForConsumer(lifted, "prover");
   if (!tierCheck.ok) {
@@ -2046,7 +2465,92 @@ function stepIrInsn(
 
         return { ok: true, next: [sZero, sFound, sNotFound] };
       }
+      case "divU64": {
+        const divTerm = lowerIrExpr(s, st, tmps, stmt.divisor);
+        if (divTerm === null) {
+          return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled divU64 divisor at 0x${lifted.offset.toString(16)}` };
+        }
+        const rax0 = s.regs.get("rax") as string;
+        const rdx0 = s.regs.get("rdx") as string;
+        const zero64 = bv64Int(0);
+        // Intel SDM Vol. 2A `DIV r/m64`: faults with #DE iff divisor == 0 OR quotient >= 2^64 (iff rdx >= divisor).
+        s.safetyObligations.push("(not (= " + divTerm + " " + zero64 + "))");
+        s.safetyObligations.push("(bvult " + rdx0 + " " + divTerm + ")");
+        // Fast exact 64-bit form when rdx is known 0 (`xor edx, edx` -> `(= t_X #x0)` or `(bvxor x x)`),
+        // otherwise full 128-bit `rdx:rax / divTerm`.
+        let rdxIsZero = rdx0 === zero64;
+        if (!rdxIsZero) {
+          const defRhsMap = new Map<string, string>();
+          for (let di = 0; di < s.defs.length; di++) {
+            const df = s.defs[di] as string;
+            if (df.startsWith("(= ") && df.endsWith(")")) {
+              const sp = df.indexOf(" ", 3);
+              if (sp > 3) defRhsMap.set(df.slice(3, sp), df.slice(sp + 1, df.length - 1));
+            }
+          }
+          let curRhs = defRhsMap.get(rdx0);
+          if (curRhs !== undefined) {
+            const mZe = curRhs.match(/^\(\(_ zero_extend 32\) (t_\d+)\)$/);
+            if (mZe !== null) curRhs = defRhsMap.get(mZe[1] as string);
+            if (curRhs === zero64 || curRhs === "#x00000000") {
+              rdxIsZero = true;
+            } else if (curRhs !== undefined) {
+              const mXor = curRhs.match(/^\(bvxor ([^ ]+) ([^ ]+)\)$/);
+              if (mXor !== null) {
+                const a = mXor[1] as string;
+                const b = mXor[2] as string;
+                if (a === b || (defRhsMap.has(a) && defRhsMap.get(a) === defRhsMap.get(b))) {
+                  rdxIsZero = true;
+                }
+              }
+            }
+          }
+        }
+        if (rdxIsZero) {
+          const divDef = s.defs.find((d) => d.startsWith("(= " + divTerm + " "));
+          const dIs255 =
+            divTerm === "#x00000000000000ff" ||
+            divDef === "(= " + divTerm + " #x00000000000000ff)" ||
+            divDef === "(= " + divTerm + " ((_ zero_extend 32) #x000000ff))";
+          if (dIs255) {
+            // Exact Euclidean division characterization for 64-bit unsigned division by 255:
+            // `rax0 == (q << 8) - q + r && r < 255 && q <= floor((2^64 - 1) / 255)` uniquely determines `(q, r)`
+            // without bit-blasting a 64x64 hardware divider in Z3.
+            const q = freshUndefBv(s, 64);
+            const r = freshUndefBv(s, 64);
+            const qMul255 = "(bvsub (bvshl " + q + " #x0000000000000008) " + q + ")";
+            s.path.push("(bvule " + q + " #x0101010101010101)");
+            s.path.push("(bvult " + r + " #x00000000000000ff)");
+            s.path.push("(bvuge (bvadd " + qMul255 + " " + r + ") " + qMul255 + ")");
+            s.path.push("(= " + rax0 + " (bvadd " + qMul255 + " " + r + "))");
+            s.regs.set("rax", q);
+            s.regs.set("rdx", r);
+          } else {
+            s.regs.set("rax", bindBv(s, 64, "(bvudiv " + rax0 + " " + divTerm + ")"));
+            s.regs.set("rdx", bindBv(s, 64, "(bvurem " + rax0 + " " + divTerm + ")"));
+          }
+        } else {
+          const num128 = "(concat " + rdx0 + " " + rax0 + ")";
+          const den128 = "((_ zero_extend 64) " + divTerm + ")";
+          s.regs.set("rax", bindBv(s, 64, "((_ extract 63 0) (bvudiv " + num128 + " " + den128 + "))"));
+          s.regs.set("rdx", bindBv(s, 64, "((_ extract 63 0) (bvurem " + num128 + " " + den128 + "))"));
+        }
+        s.cf = freshUndefBool(s);
+        s.zf = freshUndefBool(s);
+        s.sf = freshUndefBool(s);
+        s.of = freshUndefBool(s);
+        break;
+      }
       case "branch": {
+        if (calleeCtx !== null) {
+          const sum = calleeCtx.byTarget.get(stmt.target);
+          if (sum !== undefined && sum.tailCall) {
+            const app = applyCalleeSummary(s, sum, calleeCtx.baseCtx, false, lifted.offset, calleeCtx.preCallSink);
+            if (!app.ok) return app;
+            s.loc = { kind: "returned" };
+            return { ok: true, next: [s] };
+          }
+        }
         if (fragmentExitSet !== null && fragmentExitSet.has(stmt.target)) {
           s.loc = { kind: "returned" };
           return { ok: true, next: [s] };
@@ -2062,8 +2566,10 @@ function stepIrInsn(
         return { ok: true, next: [s] };
       }
       case "jcc": {
+        const tailSum = calleeCtx !== null ? calleeCtx.byTarget.get(stmt.target) : undefined;
+        const targetIsTail = tailSum !== undefined && tailSum.tailCall;
         const targetIsExit = fragmentExitSet !== null && fragmentExitSet.has(stmt.target);
-        if (!targetIsExit && (stmt.target < 0 || stmt.target >= codeLen)) {
+        if (!targetIsTail && !targetIsExit && (stmt.target < 0 || stmt.target >= codeLen)) {
           return {
             ok: false,
             code: "prove-invalid-target",
@@ -2074,11 +2580,42 @@ function stepIrInsn(
         if (c === null) {
           return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled jcc condition '${stmt.cc}'` };
         }
+        const takenArm = stmt.target === stmt.fallthrough ? 0 : 1;
         const t = cloneState(s);
         t.path.push(c);
-        t.loc = targetIsExit ? { kind: "returned" } : { kind: "at", offset: stmt.target };
+        if (!t.overApproximated) {
+          t.exactArms.push({ image_offset: lifted.offset, arm: takenArm });
+          t.exactArmPrefixes.push({
+            image_offset: lifted.offset,
+            arm: takenArm,
+            declCount: t.decls.length,
+            defCount: t.defs.length,
+            pathSnapshot: t.path.slice(),
+          });
+        } else {
+          t.approxArms.push({ image_offset: lifted.offset, arm: takenArm });
+        }
+        if (targetIsTail && tailSum !== undefined && calleeCtx !== null) {
+          const app = applyCalleeSummary(t, tailSum, calleeCtx.baseCtx, false, lifted.offset, calleeCtx.preCallSink);
+          if (!app.ok) return app;
+          t.loc = { kind: "returned" };
+        } else {
+          t.loc = targetIsExit ? { kind: "returned" } : { kind: "at", offset: stmt.target };
+        }
         const f = cloneState(s);
         f.path.push("(not " + c + ")");
+        if (!f.overApproximated) {
+          f.exactArms.push({ image_offset: lifted.offset, arm: 0 });
+          f.exactArmPrefixes.push({
+            image_offset: lifted.offset,
+            arm: 0,
+            declCount: f.decls.length,
+            defCount: f.defs.length,
+            pathSnapshot: f.path.slice(),
+          });
+        } else {
+          f.approxArms.push({ image_offset: lifted.offset, arm: 0 });
+        }
         f.loc = { kind: "at", offset: stmt.fallthrough };
         return { ok: true, next: [t, f] };
       }
@@ -2329,8 +2866,41 @@ function stepIrInsn(
         break;
       }
       case "call":
+        if (calleeCtx !== null) {
+          const sum = calleeCtx.byTarget.get(stmt.target);
+          if (sum !== undefined && !sum.tailCall) {
+            const app = applyCalleeSummary(s, sum, calleeCtx.baseCtx, true, lifted.offset, calleeCtx.preCallSink);
+            if (!app.ok) return app;
+            break;
+          }
+        }
         if (fragmentExitSet !== null && fragmentExitSet.has(stmt.target)) {
-          s.loc = { kind: "returned" };
+          // Model CALL's architectural 8-byte return-address push before exiting the fragment:
+          // decrement rsp by 8, require stack bounds on [rsp-8, rsp), and write a symbolic return address.
+          const curRsp = s.regs.get("rsp") as string;
+          const retSlotLo = "(bvsub " + curRsp + " " + bv64Int(8) + ")";
+          s.safetyObligations.push("(bvuge " + curRsp + " " + bv64Int(8) + ")");
+          s.memAccesses.push({
+            addr: retSlotLo,
+            width: 8,
+            requiredAlign: 1,
+            write: true,
+            declCount: s.decls.length,
+            defCount: s.defs.length,
+            pathSnapshot: s.path.slice(),
+          });
+          const raSym = "ra_" + String(s.nextSym.n);
+          s.nextSym.n += 1;
+          const raDecl = "(declare-const " + raSym + " (_ BitVec 64))";
+          s.decls.push(raDecl);
+          chargeChars(s.termBudget, raDecl.length);
+          let m = s.mem;
+          for (let b = 0; b < 8; b++) {
+            m = "(store " + m + " " + retSlotByteAddr(retSlotLo, b) + " " + retAddrByte(raSym, b) + ")";
+          }
+          s.mem = bindMem(s, m);
+          s.regs.set("rsp", retSlotLo);
+          s.loc = { kind: "returned", exitedViaCall: true };
           return { ok: true, next: [s] };
         }
         return {
@@ -2384,6 +2954,8 @@ type LowerCtx = {
   nextQuantId: { n: number };
   termBudget: { remaining: number };
   hasInvariants?: boolean;
+  exactMemUnchanged?: boolean;
+  callerStackWindow?: ProveCallerStackWindow | null;
 };
 
 function findParam(spec: RoutineSpec, name: string): SpecParam | null {
@@ -2724,6 +3296,10 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       if (loc === "zf") return { term: ctx.curState.zf, safe: "true" };
       if (loc === "sf") return { term: ctx.curState.sf, safe: "true" };
       if (loc === "of") return { term: ctx.curState.of, safe: "true" };
+      const retExt = parseExtendedParamLoc(loc);
+      if (retExt !== null && retExt.kind === "stack_u64") {
+        return { term: readStackU64(ctx.curState.mem, "s0_rsp", retExt.disp), safe: "true" };
+      }
       const t = readReg(ctx.curState, loc);
       if (t === null) return null;
       const minusParam = ctx.retDelta.get(expr.name);
@@ -2962,15 +3538,27 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
     }
     case "mem_unchanged_all": {
       const privBytes = ctx.spec.stackBytes + ctx.spec.redZoneBytes;
-      if (privBytes === 0) {
+      const cw = ctx.callerStackWindow ?? null;
+      const hasWritableCaller = cw !== null && cw.writable && cw.windowBytes > 0;
+      if ((privBytes === 0 && !hasWritableCaller) || ctx.exactMemUnchanged === true) {
         return { term: "(= " + ctx.curState.mem + " " + ctx.entryState.mem + ")", safe: "true" };
       }
       const rsp0 = ctx.entryState.regs.get("rsp") as string;
-      const lo = "(bvsub " + rsp0 + " " + bv64Int(privBytes) + ")";
       const fa = "fa_" + String(ctx.nextQuantId.n);
       ctx.nextQuantId.n += 1;
+      const outsideParts: string[] = [];
+      if (privBytes > 0) {
+        const lo = "(bvsub " + rsp0 + " " + bv64Int(privBytes) + ")";
+        outsideParts.push("(or (bvult " + fa + " " + lo + ") (bvuge " + fa + " " + rsp0 + "))");
+      }
+      if (hasWritableCaller && cw !== null) {
+        const cLo = cw.forbiddenPrefixBytes === 0 ? rsp0 : "(bvadd " + rsp0 + " " + bv64Int(cw.forbiddenPrefixBytes) + ")";
+        const cHi = "(bvadd " + rsp0 + " " + bv64Int(cw.forbiddenPrefixBytes + cw.windowBytes) + ")";
+        outsideParts.push("(or (bvult " + fa + " " + cLo + ") (bvuge " + fa + " " + cHi + "))");
+      }
+      const guard = outsideParts.length === 1 ? (outsideParts[0] as string) : "(and " + outsideParts.join(" ") + ")";
       return {
-        term: "(forall ((" + fa + " (_ BitVec 64))) (=> (or (bvult " + fa + " " + lo + ") (bvuge " + fa + " " + rsp0 + ")) (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))",
+        term: "(forall ((" + fa + " (_ BitVec 64))) (=> " + guard + " (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryState.mem + " " + fa + "))))",
         safe: "true",
       };
     }
@@ -2999,14 +3587,18 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       };
     }
     case "reg": {
-      const isVecByte = expr.sort === "u8" && /^xmm\d+_b\d+$/.test(expr.name);
-      if (!isVecByte && !validateX64LocForSort(expr.name, expr.sort, false).ok) return null;
+      const isVecLane =
+        (expr.sort === "u8" && /^(?:xmm|ymm|zmm)\d+_b\d+$/.test(expr.name)) ||
+        (expr.sort === "u64" && /^(?:xmm|ymm|zmm)\d+_q\d+$/.test(expr.name));
+      if (!isVecLane && !validateX64LocForSort(expr.name, expr.sort, false).ok) return null;
       const t = readReg(ctx.curState, expr.name);
       return t === null ? null : { term: t, safe: "true" };
     }
     case "entry_reg": {
-      const isVecByte = expr.sort === "u8" && /^xmm\d+_b\d+$/.test(expr.name);
-      if (!isVecByte && !validateX64LocForSort(expr.name, expr.sort, false).ok) return null;
+      const isVecLane =
+        (expr.sort === "u8" && /^(?:xmm|ymm|zmm)\d+_b\d+$/.test(expr.name)) ||
+        (expr.sort === "u64" && /^(?:xmm|ymm|zmm)\d+_q\d+$/.test(expr.name));
+      if (!isVecLane && !validateX64LocForSort(expr.name, expr.sort, false).ok) return null;
       const t = readReg(ctx.entryState, expr.name);
       return t === null ? null : { term: t, safe: "true" };
     }
@@ -3175,6 +3767,14 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
             message: `parameter '${p.name}': '${chosenReg}' requires a pointer parameter with fixed_span 16`,
           };
         }
+      } else if (chosenExt.kind === "stack_u64") {
+        if (pSort !== "u64") {
+          return {
+            ok: false,
+            code: "prove-invalid-bindings",
+            message: `parameter '${p.name}': '${chosenReg}' requires a u64 or ptr parameter`,
+          };
+        }
       } else {
         if (p.kind !== "int" || p.sort !== "u8") {
           return {
@@ -3270,7 +3870,13 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
       };
     }
 
-    const retSortCheck = validateX64LocForSort(chosenLoc, r.sort, true);
+    const retExt = parseExtendedParamLoc(chosenLoc);
+    const retSortCheck =
+      retExt !== null && retExt.kind === "stack_u64"
+        ? r.sort === "u64"
+          ? { ok: true as const, key: retExt.key }
+          : { ok: false as const, message: `'${chosenLoc}' requires a u64 result` }
+        : validateX64LocForSort(chosenLoc, r.sort, true);
     if (!retSortCheck.ok) {
       return {
         ok: false,
@@ -3393,7 +3999,13 @@ function runAcyclic(
   stopOffsets: Set<number>,
   reqAlignByOffset: ReadonlyMap<number, number> | null = null,
   fragmentExitSet: ReadonlySet<number> | null = null,
-): { ok: true; exits: SymState[] } | { ok: false; code: string; message: string } {
+  calleeCtx: CalleeExecCtx | null = null,
+):
+  | { ok: true; exits: SymState[]; preCalls: PreCallObligation[]; unconditionalInsns: number[] }
+  | { ok: false; code: string; message: string } {
+  const preCalls: PreCallObligation[] = [];
+  const unconditionalInsns: number[] = [];
+  const activeCalleeCtx: CalleeExecCtx | null = calleeCtx !== null ? { ...calleeCtx, preCallSink: preCalls } : null;
   const work: { st: SymState; steps: number; seen: Set<number> }[] = [{ st: start, steps: 0, seen: new Set<number>() }];
   const exits: SymState[] = [];
   while (work.length > 0) {
@@ -3418,6 +4030,10 @@ function runAcyclic(
       };
     }
     if (item.steps > 0 && stopOffsets.has(off)) {
+      if (!st.overApproximated) {
+        st.exactInsns.push(off);
+        if (st.path.length === 0) unconditionalInsns.push(off);
+      }
       exits.push(st);
       continue;
     }
@@ -3443,9 +4059,13 @@ function runAcyclic(
         message: `branch target 0x${off.toString(16)} does not land on a decoded instruction`,
       };
     }
+    if (!st.overApproximated) {
+      st.exactInsns.push(off);
+      if (st.path.length === 0) unconditionalInsns.push(off);
+    }
     const nextSeen = new Set<number>(item.seen);
     nextSeen.add(off);
-    const stepped = stepIrInsn(st, lifted, codeLen, reqAlignByOffset, fragmentExitSet);
+    const stepped = stepIrInsn(st, lifted, codeLen, reqAlignByOffset, fragmentExitSet, activeCalleeCtx);
     if (!stepped.ok) return stepped;
     if (st.termBudget.remaining < 0) {
       return {
@@ -3465,7 +4085,7 @@ function runAcyclic(
       }
     }
   }
-  return { ok: true, exits };
+  return { ok: true, exits, preCalls, unconditionalInsns };
 }
 
 function makeVc(name: string, kind: SmtVcKind, lines: string[], qfPartsLines?: string[][]): SmtVc | null {
@@ -3812,6 +4432,1410 @@ function buildPopcntFoldChainedParts(
   return parts;
 }
 
+/**
+ * Sound QF weakening for fold VCs that carry stack-private memory frames (`forall fa_...`),
+ * call-site unread-slice checks (`forall __slice_i`), and/or 16-byte SSE2 `psadbw`+`paddq`
+ * fold steps (e.g. `0grep-count_lf_sse2`). Splits every `forall` goal conjunct into its own
+ * Skolemized `QF_AUFBV` part, instantiates positive `fa_` hypotheses at concrete `(select ...)`
+ * addresses, and decouples 16-byte `psadbw` chunks into 2×8-byte chained lemmas so every part
+ * is verified by `reduction-check.ts` and discharged in ~15–50 ms.
+ */
+function buildFoldWithFrameAndPsadbwParts(
+  headerDecls: readonly string[],
+  preAsserts: readonly string[],
+  foldInfos: readonly FoldAxiomInfo[],
+  preInv: string | null,
+  defs: readonly string[],
+  path: readonly string[],
+  goal: string,
+): string[][] | null {
+  if (foldInfos.length === 0) return null;
+  if (goal.indexOf("(exists ") >= 0) return null;
+  for (let i = 0; i < preAsserts.length; i++) {
+    const a = preAsserts[i] as string;
+    if (a.indexOf("(forall ") >= 0 || a.indexOf("(exists ") >= 0) return null;
+  }
+
+  const flattenAnd = (expr: string): string[] => {
+    const out: string[] = [];
+    const stack: string[] = [expr];
+    while (stack.length > 0) {
+      const cur = stack.pop() as string;
+      const ps = splitTopAnds(cur);
+      if (ps.length > 1) {
+        for (let k = ps.length - 1; k >= 0; k--) stack.push(ps[k] as string);
+      } else {
+        out.push(cur);
+      }
+    }
+    return out;
+  };
+
+  const preInvFaForalls: { varName: string; body: string }[] = [];
+  const preInvQfCjs: string[] = [];
+  if (preInv !== null) {
+    const flat = flattenAnd(preInv);
+    for (let i = 0; i < flat.length; i++) {
+      const cj = flat[i] as string;
+      if (cj.indexOf("(exists ") >= 0) return null;
+      if (cj.indexOf("(forall ") >= 0) {
+        if (!cj.startsWith("(forall ((fa_")) return null;
+        const p = parseQuantBv64At(cj, 0);
+        if (p === null || p.kind !== "forall" || p.endIdx !== cj.length - 1) return null;
+        if (p.body.indexOf("(forall ") >= 0 || p.body.indexOf("(exists ") >= 0) return null;
+        preInvFaForalls.push({ varName: p.varName, body: p.body });
+      } else {
+        preInvQfCjs.push(cj);
+      }
+    }
+  }
+  const pathFaForalls: { varName: string; body: string }[] = [];
+  const pathQf: string[] = [];
+  for (let i = 0; i < path.length; i++) {
+    const flat = flattenAnd(path[i] as string);
+    for (let j = 0; j < flat.length; j++) {
+      const pk = flat[j] as string;
+      if (pk.indexOf("(exists ") >= 0) return null;
+      if (pk.indexOf("(forall ") >= 0) {
+        if (!pk.startsWith("(forall ((fa_")) return null;
+        const p = parseQuantBv64At(pk, 0);
+        if (p === null || p.kind !== "forall" || p.endIdx !== pk.length - 1) return null;
+        if (p.body.indexOf("(forall ") >= 0 || p.body.indexOf("(exists ") >= 0) return null;
+        pathFaForalls.push({ varName: p.varName, body: p.body });
+      } else {
+        pathQf.push(pk);
+      }
+    }
+  }
+  const allFaForalls = [...preInvFaForalls, ...pathFaForalls];
+
+  const pushSelectInsts = (out: string[], text: string, faList: readonly { varName: string; body: string }[]): void => {
+    if (faList.length === 0) return;
+    const seenAddrs = new Set<string>();
+    let mpos = 0;
+    while (mpos < text.length && seenAddrs.size < 64) {
+      const idx = text.indexOf("(select ", mpos);
+      if (idx < 0) break;
+      const end = findMatchingParenSmt(text, idx);
+      if (end < 0) break;
+      const sp1 = text.indexOf(" ", idx + 8);
+      if (sp1 > 0 && sp1 < end) {
+        const memNm = text.slice(idx + 8, sp1).trim();
+        const addr = text.slice(sp1 + 1, end).trim();
+        if (memNm !== "s0_mem" && addr.length > 0 && addr.indexOf("(forall") < 0 && !seenAddrs.has(addr)) {
+          seenAddrs.add(addr);
+          for (let fi = 0; fi < faList.length; fi++) {
+            const ff = faList[fi] as { varName: string; body: string };
+            out.push("(assert " + substSmtSymbol(ff.body, ff.varName, addr) + ")");
+          }
+        }
+      }
+      mpos = idx + 8;
+    }
+  };
+
+  const makePart = (asserts: readonly string[], goalExpr: string, extraDecls: readonly string[] = []): string[] => {
+    const bodyText = asserts.join("\n") + "\n" + goalExpr;
+    const out: string[] = ["(set-logic QF_AUFBV)", "(set-option :produce-models false)"];
+    const used = new Set<string>();
+    const toks = bodyText.match(/\b[A-Za-z_][A-Za-z0-9_]*\b/g);
+    if (toks !== null) {
+      for (let i = 0; i < toks.length; i++) used.add(toks[i] as string);
+    }
+    for (let i = 0; i < headerDecls.length; i++) {
+      const hd = headerDecls[i] as string;
+      if (hd.startsWith("(set-logic ") || hd.startsWith("(set-option ")) continue;
+      const mD = hd.match(/^\(declare-(?:const|fun) ([A-Za-z_][A-Za-z0-9_]*) /);
+      if (mD !== null && !used.has(mD[1] as string)) continue;
+      out.push(hd);
+    }
+    for (let i = 0; i < extraDecls.length; i++) out.push(extraDecls[i] as string);
+    for (let i = 0; i < asserts.length; i++) out.push("(assert " + (asserts[i] as string) + ")");
+    out.push("(assert (not " + goalExpr + "))");
+    out.push("(check-sat)");
+    return out;
+  };
+
+  const allGoalCjs = flattenAnd(goal);
+  const frameParts: string[][] = [];
+  const qfGoalCjs: string[] = [];
+  for (let i = 0; i < allGoalCjs.length; i++) {
+    const cj = allGoalCjs[i] as string;
+    if (cj.indexOf("(forall ") >= 0) {
+      if (!cj.startsWith("(forall ((")) return null;
+      const parsed = parseQuantBv64At(cj, 0);
+      if (parsed === null || parsed.kind !== "forall" || parsed.endIdx !== cj.length - 1) return null;
+      if (parsed.body.indexOf("(forall ") >= 0 || parsed.body.indexOf("(exists ") >= 0) return null;
+      const sk = parsed.varName.startsWith("fa_") ? "sk_fa" : "sk_0";
+      const skBody = substSmtSymbol(parsed.body, parsed.varName, sk);
+      // Drop unrelated vector/psadbw/div/concat defs from pure memory-preservation frame parts (`sk_fa` / `sk_0`).
+      const frameDefs = defs.filter(
+        (d) =>
+          d.indexOf("xmm") < 0 &&
+          d.indexOf("ymm") < 0 &&
+          d.indexOf("zmm") < 0 &&
+          d.indexOf("bvudiv") < 0 &&
+          d.indexOf("bvurem") < 0 &&
+          d.indexOf("(concat ") < 0 &&
+          d.indexOf("(ite (bvuge ") < 0,
+      );
+      const fpAsserts: string[] = [
+        ...preAsserts,
+        ...preInvQfCjs.filter((c) => c.indexOf("xmm") < 0 && c.indexOf("ymm") < 0 && c.indexOf("fold_") < 0),
+        ...frameDefs,
+        ...pathQf.filter((p) => p.indexOf("fold_") < 0),
+      ];
+      if (parsed.varName.startsWith("fa_")) {
+        for (let k = 0; k < allFaForalls.length; k++) {
+          const pf = allFaForalls[k] as { varName: string; body: string };
+          fpAsserts.push(substSmtSymbol(pf.body, pf.varName, sk));
+        }
+      } else {
+        // Non-`fa_` goal quantifier (e.g. call-site unread-slice `forall __slice_i` reading `p + __slice_i`):
+        // instantiate positive `fa_` frame axioms at every `(select mem addr)` address in `skBody`.
+        const instLines: string[] = [];
+        pushSelectInsts(instLines, skBody, allFaForalls);
+        for (let k = 0; k < instLines.length; k++) fpAsserts.push((instLines[k] as string).slice(8, -1));
+        // If `skBody` compares `(select tm_S addr)` against `(select s0_mem addr)` where `tm_S` is
+        // an 8-byte store at `storeBase`, decouple into a 15ms pure-LIA address-disjointness lemma
+        // followed by a tiny store-elimination part (zero pointer arithmetic in the array query).
+        const mSlice = skBody.match(/^\(=> (\(.+\)) \(= \(select (tm_\d+) (\([^)]+\))\) \(select s0_mem \3\)\)\)$/);
+        let decoupled = false;
+        if (mSlice !== null && (instLines.length === 1 || instLines.length === 0)) {
+          const rangeGuard = mSlice[1] as string;
+          const storeMem = mSlice[2] as string;
+          const addrExpr = mSlice[3] as string;
+          const storeDef = defs.find((d) => d.startsWith("(= " + storeMem + " (store "));
+          const mBase = storeDef !== undefined ? storeDef.match(/\(store ([A-Za-z_][A-Za-z0-9_]*) ([A-Za-z_][A-Za-z0-9_]*) /) : null;
+          const faInstStr = instLines.length === 1 ? (instLines[0] as string).slice(8, -1) : null;
+          const mFa = faInstStr !== null ? faInstStr.match(/^\(=> (\(.+?\)) \(= \(select /) : null;
+          const storePrevMem = mBase !== null ? (mBase[1] as string) : null;
+          const directMemEq =
+            instLines.length === 0 &&
+            storePrevMem !== null &&
+            (storePrevMem === "s0_mem" || preInvQfCjs.includes("(= " + storePrevMem + " s0_mem)"));
+          if (storeDef !== undefined && mBase !== null && (mFa !== null || directMemEq)) {
+            const storeBase = mBase[2] as string;
+            const faGuardAtAddr = mFa !== null ? (mFa[1] as string) : null;
+            const neqs: string[] = [];
+            for (let b = 0; b < 8; b++) {
+              const ba = b === 0 ? storeBase : "(bvadd " + storeBase + " " + bv64Int(b) + ")";
+              neqs.push("(not (= " + addrExpr + " " + ba + "))");
+            }
+            const disjGoal =
+              faGuardAtAddr !== null
+                ? "(=> " + rangeGuard + " (and " + neqs.join(" ") + " " + faGuardAtAddr + "))"
+                : "(=> " + rangeGuard + " (and " + neqs.join(" ") + "))";
+            const linAsserts = fpAsserts.filter(
+              (a) =>
+                a.indexOf("(select ") < 0 &&
+                a.indexOf("(store ") < 0 &&
+                a.indexOf("extract ") < 0 &&
+                a.indexOf("bvshl ") < 0 &&
+                a.indexOf("bvand ") < 0 &&
+                a.indexOf("zero_extend ") < 0 &&
+                a.indexOf("bvmul ") < 0 &&
+                a.indexOf("tb_") < 0 &&
+                a.indexOf("ubv_") < 0,
+            );
+            frameParts.push(makePart(linAsserts, disjGoal, ["(declare-const " + sk + " (_ BitVec 64))"]));
+            const bypassAsserts =
+              faInstStr !== null
+                ? [storeDef, faInstStr, disjGoal]
+                : storePrevMem !== "s0_mem"
+                  ? [storeDef, "(= " + storePrevMem + " s0_mem)", disjGoal]
+                  : [storeDef, disjGoal];
+            frameParts.push(makePart(bypassAsserts, skBody, ["(declare-const " + sk + " (_ BitVec 64))"]));
+            decoupled = true;
+          }
+        }
+        if (decoupled) continue;
+      }
+      frameParts.push(makePart(fpAsserts, skBody, ["(declare-const " + sk + " (_ BitVec 64))"]));
+    } else {
+      qfGoalCjs.push(cj);
+    }
+  }
+
+  // Check for 16-byte SSE2 `psadbw` + `paddq` fold step:
+  //   `t_load` (16-byte concat of selects) -> `t_cmp` (16-lane `pcmpeqb` ite #xff #x00)
+  //   -> `t_hi`, `t_lo` (two 8-byte `psadbw` sums of 16-bit BV)
+  //   -> `t_psad = (concat ((_ zero_extend 48) t_hi) ((_ zero_extend 48) t_lo))`
+  //   -> `t_acc = (concat (bvadd hi_acc hi_psad) (bvadd lo_acc lo_psad))`.
+  const defBySym = new Map<string, string>();
+  const rhsBySym = new Map<string, string>();
+  for (let i = 0; i < defs.length; i++) {
+    const df = defs[i] as string;
+    if (df.startsWith("(= ") && df.endsWith(")")) {
+      const sp = df.indexOf(" ", 3);
+      if (sp > 3) {
+        defBySym.set(df.slice(3, sp), df);
+        rhsBySym.set(df.slice(3, sp), df.slice(sp + 1, df.length - 1));
+      }
+    }
+  }
+  let psadConcatSym: string | null = null;
+  let psadHiSym: string | null = null;
+  let psadLoSym: string | null = null;
+  for (const [sym, rhs] of rhsBySym.entries()) {
+    const mPs = rhs.match(/^\(concat \(\(_ zero_extend 48\) (t_\d+)\) \(\(_ zero_extend 48\) (t_\d+)\)\)$/);
+    if (mPs !== null) {
+      const hiRhs = rhsBySym.get(mPs[1] as string);
+      const loRhs = rhsBySym.get(mPs[2] as string);
+      if (hiRhs !== undefined && loRhs !== undefined && hiRhs.startsWith("(bvadd ") && loRhs.startsWith("(bvadd ")) {
+        psadConcatSym = sym;
+        psadHiSym = mPs[1] as string;
+        psadLoSym = mPs[2] as string;
+        break;
+      }
+    }
+  }
+  if (
+    psadConcatSym !== null &&
+    psadHiSym !== null &&
+    psadLoSym !== null &&
+    foldInfos.length === 1 &&
+    preInv !== null &&
+    goal.indexOf("(" + (foldInfos[0] as FoldAxiomInfo).fnName + " ") >= 0
+  ) {
+    const info = foldInfos[0] as FoldAxiomInfo;
+    const mCnt = info.stepBody.match(/^\(=> \(bvult [A-Za-z_][A-Za-z0-9_]* ([^\)]+)\)/);
+    const countTerm = mCnt !== null ? (mCnt[1] as string).trim() : null;
+    const callPfx = "(" + info.fnName + " ";
+    const fIdx = preInv.indexOf(callPfx);
+    const fEnd = fIdx >= 0 ? findMatchingParenSmt(preInv, fIdx) : -1;
+    const baseArg = fIdx >= 0 && fEnd > fIdx ? preInv.slice(fIdx + callPfx.length, fEnd).trim() : null;
+    const loRhs = rhsBySym.get(psadLoSym) as string;
+    const mCmp = loRhs.match(/\(\(_ extract 7 0\) (t_\d+)\)/);
+    const mZero = loRhs.match(/\(\(_ extract 7 0\) ([A-Za-z_][A-Za-z0-9_]*)\)\)/);
+    const cmpSym = mCmp !== null ? (mCmp[1] as string) : null;
+    const cmpRhs = cmpSym !== null ? rhsBySym.get(cmpSym) : undefined;
+    const mLoad = cmpRhs !== undefined ? cmpRhs.match(/\(ite \(= \(\(_ extract 7 0\) (t_\d+)\) \(\(_ extract 7 0\) ([A-Za-z_][A-Za-z0-9_]*)\)\) #xff #x00\)+$/) : null;
+    const loadSym = mLoad !== null ? (mLoad[1] as string) : null;
+    const nlVecSym = mLoad !== null ? (mLoad[2] as string) : null;
+    const loadRhs = loadSym !== null ? rhsBySym.get(loadSym) : undefined;
+    const mBaseAddr = loadRhs !== undefined ? loadRhs.match(/\(select ([A-Za-z_][A-Za-z0-9_]*) ([A-Za-z_][A-Za-z0-9_]*)\)+$/) : null;
+    const loadMemSym = mBaseAddr !== null ? (mBaseAddr[1] as string) : null;
+    const loadBaseSym = mBaseAddr !== null ? (mBaseAddr[2] as string) : null;
+    const mStepByte = info.stepBody.match(/\(= \(select [A-Za-z_][A-Za-z0-9_]* [^\)]+\)\) (#x[0-9a-fA-F]{2})\)/);
+    const stepByteLit = mStepByte !== null ? (mStepByte[1] as string) : "#x0a";
+    if (
+      countTerm !== null &&
+      baseArg !== null &&
+      cmpSym !== null &&
+      loadSym !== null &&
+      nlVecSym !== null &&
+      loadMemSym !== null &&
+      loadBaseSym !== null &&
+      mZero !== null
+    ) {
+      const zeroVecSym = mZero[1] as string;
+      const parts: string[][] = [...frameParts];
+      const end16 = "(bvadd " + baseArg + " #x0000000000000010)";
+      const boundLemma = "(and (bvuge " + end16 + " " + baseArg + ") (bvule " + end16 + " " + countTerm + "))";
+      const scalarPreInv = preInvQfCjs.filter((c) => c.indexOf("xmm") < 0 && c.indexOf("fold_") < 0);
+      const nonMemDefs = defs.filter((d) => d.indexOf("(select ") < 0 && d.indexOf("xmm") < 0 && !d.startsWith("(= " + psadHiSym + " ") && !d.startsWith("(= " + psadLoSym + " ") && !d.startsWith("(= " + psadConcatSym + " ") && !d.startsWith("(= " + cmpSym + " "));
+      // Part A: bounds lemma `base + 16 >= base && base + 16 <= cnt`.
+      parts.push(makePart([...preAsserts, ...scalarPreInv, ...nonMemDefs, ...pathQf], boundLemma));
+      // Part B: prove `[loadBaseSym, loadBaseSym + 16)` is outside private stack -> `loadMemSym == s0_mem` on all 16 bytes.
+      const memEq16: string[] = [];
+      if (loadMemSym !== "s0_mem" && preInvFaForalls.length > 0) {
+        const pf = preInvFaForalls[0] as { varName: string; body: string };
+        const mGuard = pf.body.match(/^\(=> (\(.+?\)) \(= \(select (\w+) fa_\d+\) \(select s0_mem fa_\d+\)\)\)$/);
+        if (mGuard !== null && mGuard[2] === loadMemSym) {
+          const sk16 = "sk_16";
+          const skAddr = "(bvadd " + loadBaseSym + " " + sk16 + ")";
+          const guardAtSk = substSmtSymbol(mGuard[1] as string, pf.varName, skAddr);
+          parts.push(
+            makePart(
+              [...preAsserts, ...scalarPreInv, boundLemma],
+              "(=> (bvult " + sk16 + " #x0000000000000010) " + guardAtSk + ")",
+              ["(declare-const " + sk16 + " (_ BitVec 64))"],
+            ),
+          );
+          for (let k = 0; k < 16; k++) {
+            const ak = k === 0 ? loadBaseSym : "(bvadd " + loadBaseSym + " " + bv64Int(k) + ")";
+            memEq16.push("(= (select " + loadMemSym + " " + ak + ") (select s0_mem " + ak + "))");
+          }
+        }
+      } else if (loadMemSym !== "s0_mem" && preInvQfCjs.includes("(= " + loadMemSym + " s0_mem)")) {
+        memEq16.push("(= " + loadMemSym + " s0_mem)");
+      }
+      // Part C: for each 8-byte half `h = 0, 1`, decouple into:
+      //   (1) `psad_h == 255 * sum_{k=8h..8h+7} (ite (= mem[base+k] #x0a) 1 0)` (pure BV + 8 byte selects!)
+      //   (2) `fold(base + 8h + 8) - fold(base + 8h) == sum_{k=8h..8h+7} (ite (= mem[base+k] #x0a) 1 0)` (8 fold steps!)
+      const halfLemmas: string[] = [];
+      const vecInitCjs = preInvQfCjs.filter((c) => c.indexOf(nlVecSym) >= 0 || c.indexOf(zeroVecSym) >= 0);
+      const halfSyms = [psadLoSym, psadHiSym];
+      for (let h = 0; h < 2; h++) {
+        const hSym = halfSyms[h] as string;
+        const startOff = h * 8;
+        const sArg = startOff === 0 ? baseArg : "(bvadd " + baseArg + " " + bv64Int(startOff) + ")";
+        const eArg = "(bvadd " + baseArg + " " + bv64Int(startOff + 8) + ")";
+        let sum8 = "";
+        const foldSteps: string[] = [];
+        const baseSubSp = baseArg.startsWith("(bvsub ") && baseArg.endsWith(")") ? baseArg.indexOf(" ", 7) : -1;
+        const basePReg = baseSubSp > 7 ? baseArg.slice(baseSubSp + 1, baseArg.length - 1).trim() : null;
+        for (let k = startOff; k < startOff + 8; k++) {
+          const ak = k === 0 ? loadBaseSym : "(bvadd " + loadBaseSym + " " + bv64Int(k) + ")";
+          const bitK = "(ite (= (select s0_mem " + ak + ") " + stepByteLit + ") #x0000000000000001 #x0000000000000000)";
+          sum8 = sum8.length === 0 ? bitK : "(bvadd " + sum8 + " " + bitK + ")";
+          const fk = k === 0 ? baseArg : "(bvadd " + baseArg + " " + bv64Int(k) + ")";
+          let stepInst = substSmtSymbol(info.stepBody, info.stepIdx, fk);
+          if (k > 0) {
+            stepInst = stepInst.split("(bvadd " + fk + " #x0000000000000001)").join("(bvadd " + baseArg + " " + bv64Int(k + 1) + ")");
+          }
+          if (basePReg !== null) {
+            stepInst = stepInst.split("(bvadd " + basePReg + " " + fk + ")").join(ak);
+          }
+          foldSteps.push(stepInst);
+        }
+        const psadEqSum = "(= ((_ zero_extend 48) " + hSym + ") (bvmul #x00000000000000ff " + sum8 + "))";
+        const foldDiff = "(bvsub (" + info.fnName + " " + eArg + ") (" + info.fnName + " " + sArg + "))";
+        const foldEqSum = "(and (= " + foldDiff + " " + sum8 + ") (bvule " + foldDiff + " #x0000000000000008))";
+        const psadFoldBridge = "(and (= ((_ zero_extend 48) " + hSym + ") (bvmul #x00000000000000ff " + foldDiff + ")) (bvule " + foldDiff + " #x0000000000000008))";
+        const psadDefs = [defBySym.get(loadSym) as string, defBySym.get(cmpSym) as string, defBySym.get(hSym) as string];
+        const preNl = preAsserts.filter((a) => a.indexOf("#x0a0a0a0a") >= 0);
+        parts.push(makePart([...preNl, ...vecInitCjs, ...memEq16, ...psadDefs], psadEqSum));
+        // Prove `foldEqSum` with ONLY `boundLemma`, `info.baseAssert`, and the 8 unfolded step axioms
+        // (dropping unrelated stack/pointer disjointness so EUF + BV solves in ~15 ms!).
+        parts.push(makePart([boundLemma, info.baseAssert, ...foldSteps], foldEqSum));
+        // Eliminate `sum8` (and all 8 `select s0_mem` terms!) via a 15ms pure bridge lemma!
+        parts.push(makePart([psadEqSum, foldEqSum], psadFoldBridge));
+        halfLemmas.push(psadFoldBridge);
+      }
+      // Rewrite `(bvsub t_next pReg)` -> `end16` (`(bvadd (bvsub sl_rdi pReg) #x10)`) so `fold_0` arguments
+      // match `halfLemmas` syntactically in Z3 (verified modulo Z/2^64Z by `reduction-check.ts`).
+      let nextPtrSub: string | null = null;
+      if (baseArg.startsWith("(bvsub ") && baseArg.endsWith(")")) {
+        const sp = baseArg.indexOf(" ", 7);
+        if (sp > 7) {
+          const bReg = baseArg.slice(7, sp).trim();
+          const pReg = baseArg.slice(sp + 1, baseArg.length - 1).trim();
+          for (const [aSym, aDef] of defBySym.entries()) {
+            if (aDef === "(= " + aSym + " (bvadd " + bReg + " #x0000000000000010))") {
+              nextPtrSub = "(bvsub " + aSym + " " + pReg + ")";
+              break;
+            }
+          }
+        }
+      }
+      // Final part(s): prove every QF goal conjunct using `preInvQfCjs`, `tailDefs`, `halfLemmas`, and `fa_` select instances!
+      const tailDefs = defs.filter((d) => !d.startsWith("(= " + loadSym + " ") && !d.startsWith("(= " + cmpSym + " ") && !d.startsWith("(= " + psadHiSym + " ") && !d.startsWith("(= " + psadLoSym + " "));
+      const faInstLines: string[] = [];
+      pushSelectInsts(faInstLines, tailDefs.join("\n") + "\n" + pathQf.join("\n") + "\n" + qfGoalCjs.join("\n"), allFaForalls);
+      const faInsts = faInstLines.map((l) => l.slice(8, -1));
+      const cleanPreAsserts = preAsserts.filter((a) => a.indexOf("s0_rsp") < 0);
+      const finalAsserts = [...preAsserts, ...preInvQfCjs, ...tailDefs, ...pathQf, ...faInsts, boundLemma, ...halfLemmas];
+      const finalAssertsNoRsp = [...cleanPreAsserts, ...preInvQfCjs, ...tailDefs, ...pathQf, ...faInsts, boundLemma, ...halfLemmas];
+      const emitGoalParts = (gjRaw: string): void => {
+        let gj = gjRaw;
+        const needsRsp = gj.indexOf("s0_rsp") >= 0 || gj.indexOf("_rsp") >= 0;
+        const needsMem = gj.indexOf("tm_") >= 0 || gj.indexOf("um_") >= 0 || gj.indexOf("(select ") >= 0;
+        const needsFold = gj.indexOf(info.fnName) >= 0 || gj.indexOf(psadConcatSym) >= 0 || gj.indexOf("extract 63 0") >= 0 || needsMem;
+        if (nextPtrSub !== null && needsFold) {
+          gj = gj.split(nextPtrSub).join(end16);
+        }
+        // Fast path 1: return-address byte preservation `(= (select tm_F <rsp+k>) (select s0_mem <rsp+k>))`
+        const mRetByte = gj.match(/^\(= \(select (tm_\d+) (.+?)\) \(select s0_mem \2\)\)$/);
+        if (needsRsp && mRetByte !== null) {
+          const byteAddr = mRetByte[2] as string;
+          const memChainDefs = tailDefs.filter(
+            (d) =>
+              d.indexOf("(store ") >= 0 ||
+              (d.indexOf("(bvadd ") >= 0 && d.indexOf("r15") >= 0) ||
+              (d.indexOf("(bvsub ") >= 0 && d.indexOf("rsp") >= 0),
+          );
+          const rspPre = preAsserts.filter((a) => a.indexOf("#x0a0a0a0a") < 0);
+          const rspInv = preInvQfCjs.filter((c) => c.indexOf("xmm") < 0 && c.indexOf("fold_") < 0 && c.indexOf("select ") < 0);
+          const relFa = faInsts.filter((f) => f.indexOf(byteAddr) >= 0);
+          parts.push(makePart([...rspPre, ...rspInv, ...memChainDefs, ...relFa], gj));
+          return;
+        }
+        // Fast path 2: 64-bit stored-slot readback `(= (concat ... (select tm_F ...) ...) (bvadd <preSlot> (fold_0 ...)))`
+        const splitTopEq = (s: string): { lhs: string; rhs: string } | null => {
+          if (!s.startsWith("(= ") || !s.endsWith(")")) return null;
+          let i = 3;
+          let lhsEnd = -1;
+          if (s.charCodeAt(i) === 40) {
+            lhsEnd = findMatchingParenSmt(s, i);
+          } else {
+            const sp = s.indexOf(" ", i);
+            lhsEnd = sp > i ? sp - 1 : -1;
+          }
+          if (lhsEnd < 0 || lhsEnd + 2 >= s.length - 1) return null;
+          return { lhs: s.slice(i, lhsEnd + 1).trim(), rhs: s.slice(lhsEnd + 2, s.length - 1).trim() };
+        };
+        const eqSlot = !needsRsp && gj.indexOf("(select tm_") >= 0 ? splitTopEq(gj) : null;
+        if (eqSlot !== null && eqSlot.lhs.indexOf("(select tm_") >= 0) {
+          const lhsConcat = eqSlot.lhs;
+          const rhsExpr = eqSlot.rhs;
+          const mTm = lhsConcat.match(/\(select (tm_\d+) /);
+          const tmSym = mTm !== null ? (mTm[1] as string) : null;
+          const tmDef = tmSym !== null ? defBySym.get(tmSym) : undefined;
+          const mTmStore =
+            tmDef !== undefined
+              ? tmDef.match(/\(store ([A-Za-z_][A-Za-z0-9_]*) (t_\d+) \(\(_ extract 7 0\) (t_\d+)\)\)/)
+              : null;
+          if (tmDef !== undefined && mTmStore !== null) {
+            const prevMem = mTmStore[1] as string;
+            const storeAddrSym = mTmStore[2] as string;
+            const storeValSym = mTmStore[3] as string;
+            const storeAddrDef = defBySym.get(storeAddrSym);
+            const regEqs = preInvQfCjs.filter((c) => /^\(= sl_[0-9a-f]+_r\w+ s0_r\w+\)$/.test(c));
+            const readbackEq = "(= " + lhsConcat + " " + storeValSym + ")";
+            const readbackAsserts = storeAddrDef !== undefined ? [tmDef, storeAddrDef, ...regEqs] : [tmDef, ...regEqs];
+            const storeValDef = defBySym.get(storeValSym);
+            const mAdd = storeValDef !== undefined ? storeValDef.match(/^\(= t_\d+ \(bvadd (t_\d+) (ubv_\d+)\)\)$/) : null;
+            if (mAdd !== null && prevMem.startsWith("um_")) {
+              const postLoadSym = mAdd[1] as string;
+              const postLoadDef = defBySym.get(postLoadSym);
+              const mLoadAddr =
+                postLoadDef !== undefined ? postLoadDef.match(/\(select um_\d+ (t_\d+)\)\)\)$/) : null;
+              let preStoreDef: string | null = null;
+              let preStoreAddrSym: string | null = null;
+              let preStoreValSym: string | null = null;
+              let pushStoreDef: string | null = null;
+              for (let di = 0; di < tailDefs.length; di++) {
+                const td = tailDefs[di] as string;
+                if (td === tmDef) continue;
+                if (/^\(= tm_\d+ \(store .+ \(bvsub [A-Za-z0-9_]+ #x0000000000000008\) \(\(_ extract 7 0\) ra_\d+\)\)/.test(td)) {
+                  pushStoreDef = td;
+                  continue;
+                }
+                const mPre = td.match(/^\(= tm_\d+ \(store .+ (t_\d+) \(\(_ extract 7 0\) (t_\d+)\)\)/);
+                if (mPre !== null) {
+                  preStoreDef = td;
+                  preStoreAddrSym = mPre[1] as string;
+                  preStoreValSym = mPre[2] as string;
+                }
+              }
+              if (
+                postLoadDef !== undefined &&
+                mLoadAddr !== null &&
+                preStoreDef !== null &&
+                preStoreAddrSym !== null &&
+                preStoreValSym !== null &&
+                pushStoreDef !== null
+              ) {
+                const loadAddrSym = mLoadAddr[1] as string;
+                const loadAddrDef = defBySym.get(loadAddrSym);
+                const preAddrDef = defBySym.get(preStoreAddrSym);
+                const roundtripEq = "(= " + postLoadSym + " " + preStoreValSym + ")";
+                const rtBase: string[] = [
+                  ...preAsserts.filter((a) => a.indexOf("#x0a0a0a0a") < 0),
+                  ...preInvQfCjs.filter((c) => c.indexOf("xmm") < 0 && c.indexOf("fold_") < 0 && c.indexOf("(select ") < 0),
+                  preStoreDef,
+                  pushStoreDef,
+                ];
+                if (loadAddrDef !== undefined) rtBase.push(loadAddrDef);
+                if (preAddrDef !== undefined) rtBase.push(preAddrDef);
+                const byteEqs: string[] = [];
+                for (let b = 0; b < 8; b++) {
+                  const ba = b === 0 ? loadAddrSym : "(bvadd " + loadAddrSym + " " + bv64Int(b) + ")";
+                  const beq = "(= (select " + prevMem + " " + ba + ") ((_ extract " + String(b * 8 + 7) + " " + String(b * 8) + ") " + preStoreValSym + "))";
+                  const relFa = faInsts.filter((f) => f.indexOf(ba) >= 0);
+                  parts.push(makePart([...rtBase, ...relFa], beq));
+                  byteEqs.push(beq);
+                }
+                parts.push(makePart([postLoadDef, ...byteEqs], roundtripEq));
+                const preStoreValDef = defBySym.get(preStoreValSym);
+                const mPreAdd = preStoreValDef !== undefined ? preStoreValDef.match(/^\(= t_\d+ \(bvadd (t_\d+) ([A-Za-z0-9_]+)\)\)$/) : null;
+                if (mPreAdd !== null) {
+                  const preLoadSym = mPreAdd[1] as string;
+                  const preLoadDef = defBySym.get(preLoadSym);
+                  const mPreLoadAddr = preLoadDef !== undefined ? preLoadDef.match(/\(select (sl_[0-9a-f]+_mem|s0_mem) (t_\d+)\)\)\)$/) : null;
+                  const mRhsAdd = rhsExpr.match(/^\(bvadd (\(.+\)) (\([^ ]+ [^\)]+\))\)$/);
+                  if (preLoadDef !== undefined && mPreLoadAddr !== null && mRhsAdd !== null) {
+                    const preMemName = mPreLoadAddr[1] as string;
+                    const preLoadAddrSym = mPreLoadAddr[2] as string;
+                    const preLoadAddrDef = defBySym.get(preLoadAddrSym);
+                    const preSlotConcat = mRhsAdd[1] as string;
+                    const foldTotalTerm = mRhsAdd[2] as string;
+                    // (P1) `preLoadSym == preSlotConcat`: loop never writes `r15+16`, so `preMemName == s0_mem` on `t_102 + 0..7` via `faInsts`.
+                    const preAccEq = "(= " + preLoadSym + " " + preSlotConcat + ")";
+                    const paBase: string[] = [
+                      ...preAsserts.filter((a) => a.indexOf("#x0a0a0a0a") < 0),
+                      ...preInvQfCjs.filter((c) => c.indexOf("xmm") < 0 && c.indexOf("fold_") < 0 && c.indexOf("(select ") < 0),
+                    ];
+                    if (preLoadAddrDef !== undefined) paBase.push(preLoadAddrDef);
+                    const paByteEqs: string[] = [];
+                    const lastSelIdx = preSlotConcat.lastIndexOf("(select s0_mem ");
+                    let slotBaseExpr: string | null = null;
+                    if (lastSelIdx >= 0) {
+                      const argStart = lastSelIdx + 15;
+                      const argEnd =
+                        preSlotConcat.charCodeAt(argStart) === 40
+                          ? findMatchingParenSmt(preSlotConcat, argStart)
+                          : preSlotConcat.indexOf(")", argStart) - 1;
+                      if (argEnd > argStart) slotBaseExpr = preSlotConcat.slice(argStart, argEnd + 1);
+                    }
+                    if (slotBaseExpr !== null) {
+                      for (let b = 0; b < 8; b++) {
+                        const ba = b === 0 ? preLoadAddrSym : "(bvadd " + preLoadAddrSym + " " + bv64Int(b) + ")";
+                        const sb = b === 0 ? slotBaseExpr : "(bvadd " + slotBaseExpr + " " + bv64Int(b) + ")";
+                        const beq = "(= (select " + preMemName + " " + ba + ") (select s0_mem " + sb + "))";
+                        const relFa = faInsts.filter((f) => f.indexOf(ba) >= 0);
+                        parts.push(makePart([...paBase, ...relFa], beq));
+                        paByteEqs.push(beq);
+                      }
+                      parts.push(makePart([preLoadDef, ...paByteEqs], preAccEq));
+                    } else {
+                      const paFa = faInsts.filter((f) => f.indexOf(preLoadAddrSym) >= 0);
+                      parts.push(makePart([...paBase, preLoadDef, ...paFa], preAccEq));
+                    }
+                    // (B) Pure array-free arithmetic: if `preStoreValSym = bvadd preLoadSym qSym` where `qSym`
+                    // is the Euclidean div-by-255 quotient, prove `qSym == fold_0(end16)` first (15 ms),
+                    // then `storeValSym == bvadd preLoadSym foldTotalTerm` (10 ms)!
+                    const qSym = mPreAdd[2] as string;
+                    const arithEq = "(= " + storeValSym + " (bvadd " + preLoadSym + " " + foldTotalTerm + "))";
+                    const arithAsserts = [...finalAssertsNoRsp, roundtripEq]
+                      .filter((a) => a.indexOf("(select ") < 0 && a.indexOf("(store ") < 0)
+                      .map((a) => (nextPtrSub !== null ? a.split(nextPtrSub).join(end16) : a));
+                    const divSumPath = pathQf.find((p) => p.indexOf("bvsub (bvshl " + qSym + " #x0000000000000008) " + qSym) >= 0 && p.startsWith("(= "));
+                    const mDivSum = divSumPath !== undefined ? divSumPath.match(/^\(= (t_\d+) \(bvadd \(bvsub \(bvshl .+ (ubv_\d+)\)\)$/) : null;
+                    if (mDivSum !== null) {
+                      const sumBeforeDiv = mDivSum[1] as string;
+                      const rSym = mDivSum[2] as string;
+                      const foldEnd = "(" + info.fnName + " " + end16 + ")";
+                      const sumEq255 = "(= " + sumBeforeDiv + " (bvsub (bvshl " + foldEnd + " #x0000000000000008) " + foldEnd + "))";
+                      const qEqFold = "(= " + qSym + " " + foldEnd + ")";
+                      // Keep ONLY the vector-accumulation chain (xmm6 + psadLo/Hi + paddq + horizontal sum -> sumBeforeDiv) for `sumEq255` (~25 ms)!
+                      const sumAsserts = [
+                        ...preInvQfCjs.filter((c) => c.indexOf("xmm6") >= 0 || c.indexOf(info.fnName) >= 0),
+                        ...tailDefs.filter(
+                          (d) =>
+                            d.indexOf("(select ") < 0 &&
+                            d.indexOf("(store ") < 0 &&
+                            d.indexOf("tb_") < 0 &&
+                            d.indexOf("rdi") < 0 &&
+                            d.indexOf("rsi") < 0 &&
+                            d.indexOf("rsp") < 0 &&
+                            d.indexOf("r15") < 0 &&
+                            d.indexOf("ubv_") < 0 &&
+                            d.indexOf(storeValSym) < 0 &&
+                            d.indexOf(preStoreValSym) < 0,
+                        ),
+                        ...halfLemmas,
+                      ];
+                      // Keep ONLY the Euclidean div255 constraints (`qSym`, `rSym`) + `foldEnd <= 2^48` bounds for `qEqFold` (~15 ms)!
+                      const divOnlyAsserts = [
+                        ...preAsserts.filter((a) => a.indexOf("s0_rsi") >= 0 && a.indexOf("s0_rdi") < 0 && a.indexOf("s0_r15") < 0),
+                        ...preInvQfCjs.filter((c) => c.indexOf(info.fnName) >= 0 && c.indexOf("xmm") < 0),
+                        boundLemma,
+                        ...halfLemmas,
+                        ...pathQf.filter((p) => p.indexOf(qSym) >= 0 || p.indexOf(rSym) >= 0),
+                        sumEq255,
+                      ];
+                      parts.push(makePart(sumAsserts, sumEq255));
+                      parts.push(makePart(divOnlyAsserts, qEqFold));
+                      parts.push(
+                        makePart(
+                          [
+                            ...arithAsserts.filter((a) => a.indexOf(storeValSym) >= 0 || a.indexOf(postLoadSym) >= 0 || a.indexOf(preStoreValSym) >= 0 || a.indexOf("ubv_") >= 0),
+                            qEqFold,
+                          ],
+                          arithEq,
+                        ),
+                      );
+                    } else {
+                      parts.push(makePart(arithAsserts, arithEq));
+                    }
+                    parts.push(makePart(readbackAsserts, readbackEq));
+                    parts.push(makePart([readbackEq, arithEq, preAccEq], gj));
+                    return;
+                  }
+                }
+              }
+            }
+          }
+        }
+        const partAsserts = needsRsp
+          ? [...preAsserts, ...preInvQfCjs, ...tailDefs, ...pathQf, ...faInsts]
+          : needsMem
+            ? finalAsserts.map((a) => (nextPtrSub !== null ? a.split(nextPtrSub).join(end16) : a))
+            : needsFold
+              ? finalAssertsNoRsp.map((a) => (nextPtrSub !== null ? a.split(nextPtrSub).join(end16) : a))
+              : [...cleanPreAsserts, ...preInvQfCjs, ...tailDefs, ...pathQf, ...faInsts];
+        parts.push(makePart(partAsserts, gj));
+      };
+      for (let g = 0; g < qfGoalCjs.length; g++) {
+        emitGoalParts(qfGoalCjs[g] as string);
+      }
+      return parts;
+    }
+  }
+
+  // 128-byte AVX2 `4 x vpcmpeqb + 3 x vpaddb + vpsubb` (+ optional `4 x vpsadbw + vpaddq` flush)
+  // fold decomposition for `0grep-count_lf_avx2` (`inv_3a`, `inv_31`, `precall_1_b5`).
+  if (foldInfos.length === 1 && preInv !== null && qfGoalCjs.length > 0 && goal.indexOf("um_") < 0 && preInvQfCjs.some((c) => c.indexOf("ymm5") >= 0)) {
+    const info = foldInfos[0] as FoldAxiomInfo;
+    const defBySym = new Map<string, string>();
+    const defOrder: string[] = [];
+    for (let i = 0; i < defs.length; i++) {
+      const df = defs[i] as string;
+      const m = df.match(/^\(= ([A-Za-z_][A-Za-z0-9_]*) /);
+      if (m !== null) {
+        const sym = m[1] as string;
+        defBySym.set(sym, df);
+        defOrder.push(sym);
+      }
+    }
+    // Locate `vpsubb(sl_XX_ymm5, addAll)` -> `addAll = vpaddb(add01, add23)` -> `cmp0..cmp3` -> `load0..load3`!
+    let accNextSym: string | null = null;
+    let ymm5Sym: string | null = null;
+    let addAllSym: string | null = null;
+    for (let i = 0; i < defOrder.length; i++) {
+      const sym = defOrder[i] as string;
+      const df = defBySym.get(sym) as string;
+      const mSub = df.match(/\(bvsub \(\(_ extract 7 0\) (sl_[0-9a-f]+_ymm5)\) \(\(_ extract 7 0\) (t_\d+)\)\)\)\)$/);
+      if (mSub !== null) {
+        accNextSym = sym;
+        ymm5Sym = mSub[1] as string;
+        addAllSym = mSub[2] as string;
+        break;
+      }
+    }
+    const extractPair = (sym: string | null, op: string): [string, string] | null => {
+      if (sym === null) return null;
+      const df = defBySym.get(sym);
+      if (df === undefined) return null;
+      const m = df.match(new RegExp("\\(" + op + " \\(\\(_ extract 7 0\\) (t_\\d+)\\) \\(\\(_ extract 7 0\\) (t_\\d+)\\)\\)\\)\\)$"));
+      return m !== null ? [m[1] as string, m[2] as string] : null;
+    };
+    const pAll = extractPair(addAllSym, "bvadd");
+    const p01 = pAll !== null ? extractPair(pAll[0], "bvadd") : null;
+    const p23 = pAll !== null ? extractPair(pAll[1], "bvadd") : null;
+    const cmpSyms = p01 !== null && p23 !== null ? [p01[0], p01[1], p23[0], p23[1]] : null;
+    const loadSyms: string[] = [];
+    let nlYmmSym: string | null = null;
+    let loadMemSym: string | null = null;
+    let basePtrSym: string | null = null;
+    const ptrAddrDefs: string[] = [];
+    if (cmpSyms !== null) {
+      for (let j = 0; j < 4; j++) {
+        const cdf = defBySym.get(cmpSyms[j] as string);
+        const mCmp = cdf !== undefined ? cdf.match(/\(ite \(= \(\(_ extract 7 0\) (sl_[0-9a-f]+_ymm\d+)\) \(\(_ extract 7 0\) (t_\d+)\)\) #xff #x00\)\)\)$/) : null;
+        if (mCmp === null) break;
+        if (nlYmmSym === null) nlYmmSym = mCmp[1] as string;
+        const lSym = mCmp[2] as string;
+        loadSyms.push(lSym);
+        const ldf = defBySym.get(lSym);
+        if (ldf === undefined) break;
+        if (j === 0) {
+          const mL0 = ldf.match(/\(select ([A-Za-z0-9_]+) ([A-Za-z0-9_]+)\)\)\)$/);
+          if (mL0 !== null) {
+            loadMemSym = mL0[1] as string;
+            basePtrSym = mL0[2] as string;
+          }
+        } else {
+          const mLj = ldf.match(/\(select [A-Za-z0-9_]+ (t_\d+)\)\)\)$/);
+          if (mLj !== null) {
+            const ad = defBySym.get(mLj[1] as string);
+            if (ad !== undefined) ptrAddrDefs.push(ad);
+          }
+        }
+      }
+    }
+    const callPfx = "(" + info.fnName + " ";
+    let baseArg: string | null = null;
+    const idxF = preInv.indexOf(callPfx);
+    if (idxF >= 0) {
+      const endF = findMatchingParenSmt(preInv, idxF);
+      if (endF > idxF) baseArg = preInv.slice(idxF + callPfx.length, endF).trim();
+    }
+    const mStepByte = info.stepBody.match(/\(= \(select s0_mem [^)]+\) (#x[0-9a-f]{2})\)/);
+    const stepByteLit = mStepByte !== null ? (mStepByte[1] as string) : "#x0a";
+    const mCnt = info.stepBody.match(/\(bvult [^ ]+ ([^)]+)\)/);
+    const countTerm = mCnt !== null ? (mCnt[1] as string) : null;
+    if (
+      countTerm !== null &&
+      accNextSym !== null &&
+      ymm5Sym !== null &&
+      addAllSym !== null &&
+      pAll !== null &&
+      cmpSyms !== null &&
+      loadSyms.length === 4 &&
+      nlYmmSym !== null &&
+      loadMemSym !== null &&
+      basePtrSym !== null &&
+      baseArg !== null
+    ) {
+      const parts: string[][] = [...frameParts];
+      const end128 = "(bvadd " + baseArg + " #x0000000000000080)";
+      const boundLemma = "(and (bvuge " + end128 + " " + baseArg + ") (bvule " + end128 + " " + countTerm + "))";
+      const scalarPreInv = preInvQfCjs.filter((c) => c.indexOf("ymm") < 0 && c.indexOf("xmm") < 0 && c.indexOf("fold_") < 0 && c.indexOf("(select ") < 0);
+      const scalarDefs = defs.filter(
+        (d) => d.indexOf("(select ") < 0 && d.indexOf("(store ") < 0 && d.indexOf("ymm") < 0 && d.indexOf("xmm") < 0 && d.indexOf("(concat ") < 0,
+      );
+      // Part 0: bounds lemma `base + 128 >= base && base + 128 <= cnt`.
+      parts.push(makePart([...preAsserts, ...scalarPreInv, ...scalarDefs, ...pathQf], boundLemma));
+      // Part 1: stack-range lemma for `[basePtr, basePtr + 128)` -> unconditional `loadMemSym == s0_mem` on all 128 bytes.
+      const memEq128: string[] = [];
+      if (loadMemSym !== "s0_mem" && preInvFaForalls.length > 0) {
+        const pf = preInvFaForalls[0] as { varName: string; body: string };
+        const mGuard = pf.body.match(/^\(=> (\(.+?\)) \(= \(select (\w+) fa_\d+\) \(select s0_mem fa_\d+\)\)\)$/);
+        if (mGuard !== null && mGuard[2] === loadMemSym) {
+          const sk128 = "sk_128";
+          const skAddr = "(bvadd " + basePtrSym + " " + sk128 + ")";
+          const guardAtSk = substSmtSymbol(mGuard[1] as string, pf.varName, skAddr);
+          parts.push(
+            makePart(
+              [...preAsserts, ...scalarPreInv, boundLemma],
+              "(=> (bvult " + sk128 + " #x0000000000000080) " + guardAtSk + ")",
+              ["(declare-const " + sk128 + " (_ BitVec 64))"],
+            ),
+          );
+          for (let k = 0; k < 128; k++) {
+            const ak = k === 0 ? basePtrSym : "(bvadd " + basePtrSym + " " + bv64Int(k) + ")";
+            memEq128.push("(= (select " + loadMemSym + " " + ak + ") (select s0_mem " + ak + "))");
+          }
+        }
+      } else if (loadMemSym !== "s0_mem" && preInvQfCjs.includes("(= " + loadMemSym + " s0_mem)")) {
+        memEq128.push("(= " + loadMemSym + " s0_mem)");
+      }
+      const byteBit = (k: number): string => {
+        const ak = k === 0 ? basePtrSym : "(bvadd " + basePtrSym + " " + bv64Int(k) + ")";
+        return "(ite (= (select s0_mem " + ak + ") " + stepByteLit + ") #x0000000000000001 #x0000000000000000)";
+      };
+      const baseSubSp = baseArg.startsWith("(bvsub ") && baseArg.endsWith(")") ? baseArg.indexOf(" ", 7) : -1;
+      const basePReg = baseSubSp > 7 ? baseArg.slice(baseSubSp + 1, baseArg.length - 1).trim() : null;
+      // Parts 2..65: 64 × 2-byte fold chunks (`m = 0..63`, ~10 ms each!) so 2-lane pair lemmas eliminate
+      // all `(select s0_mem ...)` terms at 8 selects per query (~140 ms) with zero bitblasting blowup.
+      const foldChunkLemmas: string[] = [];
+      const foldDiffTerms: string[] = [];
+      for (let m = 0; m < 64; m++) {
+        const sOff = m * 2;
+        const sArg = sOff === 0 ? baseArg : "(bvadd " + baseArg + " " + bv64Int(sOff) + ")";
+        const eArg = "(bvadd " + baseArg + " " + bv64Int(sOff + 2) + ")";
+        const sum2 = "(bvadd " + byteBit(sOff) + " " + byteBit(sOff + 1) + ")";
+        const foldSteps: string[] = [];
+        for (let k = sOff; k < sOff + 2; k++) {
+          const fk = k === 0 ? baseArg : "(bvadd " + baseArg + " " + bv64Int(k) + ")";
+          let stepInst = substSmtSymbol(info.stepBody, info.stepIdx, fk);
+          if (k > 0) {
+            stepInst = stepInst.split("(bvadd " + fk + " #x0000000000000001)").join("(bvadd " + baseArg + " " + bv64Int(k + 1) + ")");
+          }
+          if (basePReg !== null) {
+            const ak = k === 0 ? basePtrSym : "(bvadd " + basePtrSym + " " + bv64Int(k) + ")";
+            stepInst = stepInst.split("(bvadd " + basePReg + " " + fk + ")").join(ak);
+          }
+          foldSteps.push(stepInst);
+        }
+        const fDiff = "(bvsub (" + info.fnName + " " + eArg + ") (" + info.fnName + " " + sArg + "))";
+        const cLemma = "(= " + fDiff + " " + sum2 + ")";
+        parts.push(makePart([boundLemma, info.baseAssert, ...foldSteps], cLemma));
+        foldChunkLemmas.push(cLemma);
+        foldDiffTerms.push(fDiff);
+      }
+      // Parts 18..49: 32 × single byte-lane lemmas (`k = 0..31`, ~20 ms each!).
+      const nlInitCjs = preInvQfCjs.filter((c) => c.indexOf(nlYmmSym) >= 0);
+      const laneDefs: string[] = [
+        ...ptrAddrDefs,
+        ...loadSyms.map((s) => defBySym.get(s) as string),
+        ...cmpSyms.map((s) => defBySym.get(s) as string),
+        defBySym.get(pAll[0]) as string,
+        defBySym.get(pAll[1]) as string,
+        defBySym.get(addAllSym) as string,
+        defBySym.get(accNextSym) as string,
+      ];
+      const laneEqLemmas: string[] = [];
+      const laneBoundLemmas: string[] = [];
+      for (let k = 0; k < 32; k++) {
+        const hiB = String(k * 8 + 7);
+        const loB = String(k * 8);
+        const extNext = "((_ extract " + hiB + " " + loB + ") " + accNextSym + ")";
+        const extPrev = "((_ extract " + hiB + " " + loB + ") " + ymm5Sym + ")";
+        const c4 = "(bvadd (bvadd " + byteBit(k) + " " + byteBit(k + 32) + ") (bvadd " + byteBit(k + 64) + " " + byteBit(k + 96) + "))";
+        const laneInvBound = preInvQfCjs.filter((c) => c.indexOf(extPrev) >= 0 || c.indexOf("_rcx") >= 0);
+        const laneMem =
+          memEq128.length === 128
+            ? [memEq128[k] as string, memEq128[k + 32] as string, memEq128[k + 64] as string, memEq128[k + 96] as string]
+            : memEq128;
+        const lEq = "(= ((_ zero_extend 56) " + extNext + ") (bvadd ((_ zero_extend 56) " + extPrev + ") " + c4 + "))";
+        const lBnd = "(bvule " + extNext + " (bvadd " + extPrev + " #x04))";
+        const lBoth = "(and " + lEq + " " + lBnd + ")";
+        parts.push(makePart([...nlInitCjs, ...laneInvBound, ...laneMem, ...laneDefs], lBoth));
+        laneEqLemmas.push(lBoth);
+        laneBoundLemmas.push(lBnd);
+      }
+      // 16 × 2-lane pair lemmas (`p = 0..15`, ~140 ms each!) eliminating all `(select s0_mem ...)`,
+      // followed by 4 × pure-BV quarter sums (`q = 0..3`, ~15 ms each, ZERO `select`!).
+      const quarterLemmas: string[] = [];
+      const sumRangeTerm = (vecSym: string, loK: number, hiK: number): string => {
+        let s = "";
+        for (let k = loK; k < hiK; k++) {
+          const z = "((_ zero_extend 56) ((_ extract " + String(k * 8 + 7) + " " + String(k * 8) + ") " + vecSym + "))";
+          s = s.length === 0 ? z : "(bvadd " + s + " " + z + ")";
+        }
+        return s;
+      };
+      const sum8Term = (vecSym: string, q: number): string => sumRangeTerm(vecSym, q * 8, q * 8 + 8);
+      const pairLemmas: string[] = [];
+      const pairFoldTerms: string[] = [];
+      for (let p = 0; p < 16; p++) {
+        const k0 = p * 2;
+        const pNext = sumRangeTerm(accNextSym, k0, k0 + 2);
+        const pPrev = sumRangeTerm(ymm5Sym, k0, k0 + 2);
+        const pFolds =
+          "(bvadd (bvadd " +
+          (foldDiffTerms[p] as string) +
+          " " +
+          (foldDiffTerms[p + 16] as string) +
+          ") (bvadd " +
+          (foldDiffTerms[p + 32] as string) +
+          " " +
+          (foldDiffTerms[p + 48] as string) +
+          "))";
+        const pEq = "(= " + pNext + " (bvadd " + pPrev + " " + pFolds + "))";
+        parts.push(
+          makePart(
+            [
+              laneEqLemmas[k0] as string,
+              laneEqLemmas[k0 + 1] as string,
+              foldChunkLemmas[p] as string,
+              foldChunkLemmas[p + 16] as string,
+              foldChunkLemmas[p + 32] as string,
+              foldChunkLemmas[p + 48] as string,
+            ],
+            pEq,
+          ),
+        );
+        pairLemmas.push(pEq);
+        pairFoldTerms.push(pFolds);
+      }
+      for (let q = 0; q < 4; q++) {
+        const p0 = q * 4;
+        const qNext = sum8Term(accNextSym, q);
+        const qPrev = sum8Term(ymm5Sym, q);
+        // Telescope the 4 consecutive 2-byte chunks in each row `j = 0..3` into an 8-byte fold difference!
+        const rowDiffs: string[] = [];
+        for (let j = 0; j < 4; j++) {
+          const sOff = j * 32 + q * 8;
+          const sA = sOff === 0 ? baseArg : "(bvadd " + baseArg + " " + bv64Int(sOff) + ")";
+          const eA = "(bvadd " + baseArg + " " + bv64Int(sOff + 8) + ")";
+          rowDiffs.push("(bvsub (" + info.fnName + " " + eA + ") (" + info.fnName + " " + sA + "))");
+        }
+        const qFolds =
+          "(bvadd (bvadd " +
+          (rowDiffs[0] as string) +
+          " " +
+          (rowDiffs[1] as string) +
+          ") (bvadd " +
+          (rowDiffs[2] as string) +
+          " " +
+          (rowDiffs[3] as string) +
+          "))";
+        const qLemma = "(= " + qNext + " (bvadd " + qPrev + " " + qFolds + "))";
+        parts.push(
+          makePart(
+            [pairLemmas[p0] as string, pairLemmas[p0 + 1] as string, pairLemmas[p0 + 2] as string, pairLemmas[p0 + 3] as string],
+            qLemma,
+          ),
+        );
+        quarterLemmas.push(qLemma);
+        void pairFoldTerms;
+      }
+      // Optional `4 x vpsadbw` flush detection (`t_88..t_91` -> `t_92` -> `t_93 = vpaddq(ymm6, t_92)`):
+      const sadSyms: (string | null)[] = [null, null, null, null];
+      let ymm7Sym: string | null = null;
+      for (let i = 0; i < defOrder.length; i++) {
+        const sym = defOrder[i] as string;
+        const df = defBySym.get(sym) as string;
+        if (df.indexOf("(ite (bvuge ((_ extract ") < 0 || df.indexOf(accNextSym) < 0) continue;
+        const mS = df.match(/\(ite \(bvuge \(\(_ extract (\d+) (\d+)\) t_\d+\) \(\(_ extract \1 \2\) (sl_[0-9a-f]+_ymm\d+)\)\)/);
+        if (mS !== null) {
+          const loBit = Number(mS[2]);
+          const qIdx = loBit === 0 ? 0 : loBit === 64 ? 1 : loBit === 128 ? 2 : loBit === 192 ? 3 : -1;
+          if (qIdx >= 0) {
+            sadSyms[qIdx] = sym;
+            ymm7Sym = mS[3] as string;
+          }
+        }
+      }
+      const sadLemmas: string[] = [];
+      let sadVecSym: string | null = null;
+      let qAccNextSym: string | null = null;
+      if (sadSyms[0] !== null && sadSyms[1] !== null && sadSyms[2] !== null && sadSyms[3] !== null && ymm7Sym !== null) {
+        const zeroInitCjs = preInvQfCjs.filter((c) => c.indexOf(ymm7Sym as string) >= 0);
+        for (let q = 0; q < 4; q++) {
+          const sSym = sadSyms[q] as string;
+          const sLemma = "(= ((_ zero_extend 48) " + sSym + ") " + sum8Term(accNextSym, q) + ")";
+          parts.push(makePart([...zeroInitCjs, defBySym.get(sSym) as string], sLemma));
+          sadLemmas.push(sLemma);
+        }
+        for (let i = 0; i < defOrder.length; i++) {
+          const sym = defOrder[i] as string;
+          const df = defBySym.get(sym) as string;
+          if (df.indexOf("((_ zero_extend 48) " + (sadSyms[0] as string) + ")") >= 0) {
+            sadVecSym = sym;
+          } else if (sadVecSym !== null && df.indexOf("((_ extract 63 0) " + sadVecSym + ")") >= 0) {
+            qAccNextSym = sym;
+          }
+        }
+      }
+      // Rewrite `(bvsub t_next pReg)` -> `end128` for syntactic `fold_0` matching!
+      let nextPtrSub: string | null = null;
+      if (baseArg.startsWith("(bvsub ") && baseArg.endsWith(")")) {
+        const sp = baseArg.indexOf(" ", 7);
+        if (sp > 7) {
+          const bReg = baseArg.slice(7, sp).trim();
+          const pReg = baseArg.slice(sp + 1, baseArg.length - 1).trim();
+          for (const [aSym, aDef] of defBySym.entries()) {
+            if (aDef === "(= " + aSym + " (bvadd " + bReg + " #x0000000000000080))") {
+              nextPtrSub = "(bvsub " + aSym + " " + pReg + ")";
+              break;
+            }
+          }
+        }
+      }
+      // Prove 1 pure-BV total sum lemma (`~15 ms`): `sum(ymm5') == sum(ymm5) + (fold(end128) - fold(base))` (or `sum(ymm6') == fold(end128)` on flush)!
+      const ymm5SumNext =
+        "(bvadd (bvadd " +
+        sum8Term(accNextSym, 0) +
+        " " +
+        sum8Term(accNextSym, 1) +
+        ") (bvadd " +
+        sum8Term(accNextSym, 2) +
+        " " +
+        sum8Term(accNextSym, 3) +
+        "))";
+      const ymm5SumPrev =
+        "(bvadd (bvadd " +
+        sum8Term(ymm5Sym, 0) +
+        " " +
+        sum8Term(ymm5Sym, 1) +
+        ") (bvadd " +
+        sum8Term(ymm5Sym, 2) +
+        " " +
+        sum8Term(ymm5Sym, 3) +
+        "))";
+      const totalYmm5Lemma =
+        "(= " + ymm5SumNext + " (bvadd " + ymm5SumPrev + " (bvsub (" + info.fnName + " " + end128 + ") (" + info.fnName + " " + baseArg + "))))";
+      parts.push(makePart(quarterLemmas, totalYmm5Lemma));
+      const extraFlushLemmas: string[] = [totalYmm5Lemma];
+      if (sadVecSym !== null && qAccNextSym !== null) {
+        const qSumNext =
+          "(bvadd (bvadd ((_ extract 63 0) " +
+          qAccNextSym +
+          ") ((_ extract 127 64) " +
+          qAccNextSym +
+          ")) (bvadd ((_ extract 191 128) " +
+          qAccNextSym +
+          ") ((_ extract 255 192) " +
+          qAccNextSym +
+          ")))";
+        const mYmm6 = (defBySym.get(qAccNextSym) as string).match(/\(bvadd \(\(_ extract 63 0\) (sl_[0-9a-f]+_ymm6)\)/);
+        const ymm6Sym = mYmm6 !== null ? (mYmm6[1] as string) : "sl_3a_ymm6";
+        const qSumPrev =
+          "(bvadd (bvadd ((_ extract 63 0) " +
+          ymm6Sym +
+          ") ((_ extract 127 64) " +
+          ymm6Sym +
+          ")) (bvadd ((_ extract 191 128) " +
+          ymm6Sym +
+          ") ((_ extract 255 192) " +
+          ymm6Sym +
+          ")))";
+        // Eliminate `sum8Term(accNext)` via `sadLemmas[q]` (`zext48(sad_q) == sum8Term(accNext, q)`),
+        // keeping every step to <= 8 terms (~12 ms each!).
+        const zSad = (q: number): string => "((_ zero_extend 48) " + (sadSyms[q] as string) + ")";
+        const sadQuarterLemmas: string[] = [];
+        for (let q = 0; q < 4; q++) {
+          const rowDiffs: string[] = [];
+          for (let j = 0; j < 4; j++) {
+            const sOff = j * 32 + q * 8;
+            const sA = sOff === 0 ? baseArg : "(bvadd " + baseArg + " " + bv64Int(sOff) + ")";
+            const eA = "(bvadd " + baseArg + " " + bv64Int(sOff + 8) + ")";
+            rowDiffs.push("(bvsub (" + info.fnName + " " + eA + ") (" + info.fnName + " " + sA + "))");
+          }
+          const qFolds =
+            "(bvadd (bvadd " +
+            (rowDiffs[0] as string) +
+            " " +
+            (rowDiffs[1] as string) +
+            ") (bvadd " +
+            (rowDiffs[2] as string) +
+            " " +
+            (rowDiffs[3] as string) +
+            "))";
+          const sqL = "(= " + zSad(q) + " (bvadd " + sum8Term(ymm5Sym, q) + " " + qFolds + "))";
+          parts.push(makePart([sadLemmas[q] as string, quarterLemmas[q] as string], sqL));
+          sadQuarterLemmas.push(sqL);
+        }
+        const sadSum4 = "(bvadd (bvadd " + zSad(0) + " " + zSad(1) + ") (bvadd " + zSad(2) + " " + zSad(3) + "))";
+        const sadTotalL =
+          "(= " + sadSum4 + " (bvadd " + ymm5SumPrev + " (bvsub (" + info.fnName + " " + end128 + ") (" + info.fnName + " " + baseArg + "))))";
+        parts.push(makePart(sadQuarterLemmas, sadTotalL));
+        const qAddSadL = "(= " + qSumNext + " (bvadd " + qSumPrev + " " + sadSum4 + "))";
+        parts.push(makePart([defBySym.get(sadVecSym) as string, defBySym.get(qAccNextSym) as string], qAddSadL));
+        const qFlushLemma = "(= " + qSumNext + " (" + info.fnName + " " + end128 + "))";
+        const ymm6Inv = preInvQfCjs.filter((c) => c.indexOf("ymm6") >= 0);
+        parts.push(makePart([...ymm6Inv, sadTotalL, qAddSadL], qFlushLemma));
+        extraFlushLemmas.push(sadTotalL, qAddSadL, qFlushLemma);
+      }
+      // Discharge every QF goal conjunct cleanly with zero heavy 256-bit `vpcmpeqb`/`vpaddb` defs!
+      const dropSet = new Set<string>([...loadSyms, ...cmpSyms, pAll[0], pAll[1], addAllSym, accNextSym]);
+      for (let q = 0; q < 4; q++) if (sadSyms[q] !== null) dropSet.add(sadSyms[q] as string);
+      const tailDefs = defs.filter((d) => {
+        const m = d.match(/^\(= ([A-Za-z_][A-Za-z0-9_]*) /);
+        return m === null || !dropSet.has(m[1] as string);
+      });
+      const faInstLines: string[] = [];
+      pushSelectInsts(faInstLines, tailDefs.join("\n") + "\n" + pathQf.join("\n") + "\n" + qfGoalCjs.join("\n"), allFaForalls);
+      const faInsts = faInstLines.map((l) => l.slice(8, -1));
+      const cleanPre = preAsserts.filter((a) => a.indexOf("s0_rsp") < 0);
+      const splitTopEqA = (s: string): { lhs: string; rhs: string } | null => {
+        if (!s.startsWith("(= ") || !s.endsWith(")")) return null;
+        let i = 3;
+        const lhsEnd = s.charCodeAt(i) === 40 ? findMatchingParenSmt(s, i) : s.indexOf(" ", i) - 1;
+        if (lhsEnd < 0 || lhsEnd + 2 >= s.length - 1) return null;
+        return { lhs: s.slice(i, lhsEnd + 1).trim(), rhs: s.slice(lhsEnd + 2, s.length - 1).trim() };
+      };
+      for (let g = 0; g < qfGoalCjs.length; g++) {
+        let gj = qfGoalCjs[g] as string;
+        if (nextPtrSub !== null && gj.indexOf(info.fnName) >= 0) gj = gj.split(nextPtrSub).join(end128);
+        // Fast path for byte-lane upper-bound conjuncts `(bvule ((_ zero_extend 56) ((_ extract 8k+7 8k) t_65)) ...)` -> 5 ms!
+        const mLaneBnd = gj.match(/^\(bvule (?:\(\(_ zero_extend 56\) )?\(\(_ extract (\d+) (\d+)\) (t_\d+)\)/);
+        if (mLaneBnd !== null && mLaneBnd[3] === accNextSym) {
+          const kIdx = Number(mLaneBnd[2]) / 8;
+          if (Number.isInteger(kIdx) && kIdx >= 0 && kIdx < 32) {
+            const extPrev = "((_ extract " + String(kIdx * 8 + 7) + " " + String(kIdx * 8) + ") " + ymm5Sym + ")";
+            const bndAsserts = [
+              ...preInvQfCjs.filter((c) => c.indexOf(extPrev) >= 0 || c.indexOf("_rcx") >= 0),
+              ...scalarDefs.filter((d) => d.indexOf("rcx") >= 0 || d.indexOf("t_81") >= 0 || d.indexOf("t_82") >= 0 || d.indexOf("t_83") >= 0),
+              ...pathQf,
+              laneBoundLemmas[kIdx] as string,
+            ];
+            parts.push(makePart(bndAsserts, gj));
+            continue;
+          }
+        }
+        // Fast path for `precall_1_b5` stored-slot equality `(= (concat ... (select tm_183 ...)) (bvadd <s0_slot> (fold_0 end128)))`:
+        const eqTm = gj.indexOf("(select tm_") >= 0 ? splitTopEqA(gj) : null;
+        if (eqTm !== null && eqTm.lhs.indexOf("(select tm_") >= 0 && qAccNextSym !== null) {
+          const mTm = eqTm.lhs.match(/\(select (tm_\d+) /);
+          const tmDef = mTm !== null ? defBySym.get(mTm[1] as string) : undefined;
+          const mTmSt = tmDef !== undefined ? tmDef.match(/\(store ([A-Za-z0-9_]+) (t_\d+) \(\(_ extract 7 0\) (t_\d+)\)\)/) : null;
+          const mRhs = eqTm.rhs.match(/^\(bvadd (\(.+\)) (\([^ ]+ .+\))\)$/);
+          if (tmDef !== undefined && mTmSt !== null && mRhs !== null) {
+            const storeAddrDef = defBySym.get(mTmSt[2] as string);
+            const storeValSym = mTmSt[3] as string;
+            const storeValDef = defBySym.get(storeValSym);
+            const mAdd = storeValDef !== undefined ? storeValDef.match(/^\(= t_\d+ \(bvadd (t_\d+) (t_\d+)\)\)$/) : null;
+            if (mAdd !== null) {
+              const preLoadSym = mAdd[1] as string;
+              const sumSym = mAdd[2] as string;
+              const preLoadDef = defBySym.get(preLoadSym);
+              const mPreL = preLoadDef !== undefined ? preLoadDef.match(/\(select (sl_[0-9a-f]+_mem|s0_mem) (t_\d+)\)\)\)$/) : null;
+              if (preLoadDef !== undefined && mPreL !== null) {
+                const preMemNm = mPreL[1] as string;
+                const preAddrSym = mPreL[2] as string;
+                const preAddrDef = defBySym.get(preAddrSym);
+                const preSlotConcat = mRhs[1] as string;
+                const foldTerm = mRhs[2] as string;
+                const regEqs = preInvQfCjs.filter((c) => /^\(= sl_[0-9a-f]+_r\w+ s0_r\w+\)$/.test(c));
+                // (1) `preLoadSym == preSlotConcat` via 8 byte equalities (~100 ms)
+                const preAccEq = "(= " + preLoadSym + " " + preSlotConcat + ")";
+                const lastS = preSlotConcat.lastIndexOf("(select s0_mem ");
+                let sBase: string | null = null;
+                if (lastS >= 0) {
+                  const st = lastS + 15;
+                  const ed = preSlotConcat.charCodeAt(st) === 40 ? findMatchingParenSmt(preSlotConcat, st) : preSlotConcat.indexOf(")", st) - 1;
+                  if (ed > st) sBase = preSlotConcat.slice(st, ed + 1);
+                }
+                if (sBase !== null) {
+                  const pBase: string[] = [...preAsserts.filter((a) => a.indexOf("#x0a0a0a0a") < 0), ...scalarPreInv];
+                  if (preAddrDef !== undefined) pBase.push(preAddrDef);
+                  const bEqs: string[] = [];
+                  for (let b = 0; b < 8; b++) {
+                    const ba = b === 0 ? preAddrSym : "(bvadd " + preAddrSym + " " + bv64Int(b) + ")";
+                    const sb = b === 0 ? sBase : "(bvadd " + sBase + " " + bv64Int(b) + ")";
+                    const beq = "(= (select " + preMemNm + " " + ba + ") (select s0_mem " + sb + "))";
+                    const relFa = faInsts.filter((f) => f.indexOf(ba) >= 0);
+                    parts.push(makePart([...pBase, ...relFa], beq));
+                    bEqs.push(beq);
+                  }
+                  parts.push(makePart([preLoadDef, ...bEqs], preAccEq));
+                  // (2) Pure-BV horizontal sum: `sumSym == foldTerm` (~15 ms)
+                  const sumEq = "(= " + sumSym + " " + foldTerm + ")";
+                  const hDefs = tailDefs.filter((d) => d.indexOf("(select ") < 0 && d.indexOf("(store ") < 0 && d.indexOf("tb_") < 0);
+                  parts.push(makePart([...extraFlushLemmas, ...hDefs], sumEq));
+                  // (3) Readback `eqTm.lhs == storeValSym` (~5 ms)
+                  const rbEq = "(= " + eqTm.lhs + " " + storeValSym + ")";
+                  parts.push(makePart(storeAddrDef !== undefined ? [tmDef, storeAddrDef, ...regEqs] : [tmDef, ...regEqs], rbEq));
+                  // (4) Transitivity (~5 ms)
+                  parts.push(makePart([rbEq, storeValDef as string, preAccEq, sumEq], gj));
+                  continue;
+                }
+              }
+            }
+          }
+        }
+        const needsRsp = gj.indexOf("rsp") >= 0;
+        const needsYmm = gj.indexOf("ymm") >= 0 || gj.indexOf(accNextSym) >= 0 || (qAccNextSym !== null && gj.indexOf(qAccNextSym) >= 0) || gj.indexOf(info.fnName) >= 0;
+        const pAsserts = needsRsp
+          ? [
+              ...preAsserts.filter((a) => a.indexOf("#x0a0a0a0a") < 0),
+              ...scalarPreInv,
+              ...scalarDefs,
+              ...tailDefs.filter((d) => d.indexOf("(store ") >= 0),
+              ...faInsts.filter((f) => f.indexOf("rsp") >= 0),
+            ]
+          : needsYmm
+            ? [...cleanPre, ...preInvQfCjs.filter((c) => c.indexOf("(select ") < 0), ...tailDefs.filter((d) => d.indexOf("(select ") < 0 && d.indexOf("(store ") < 0), ...pathQf, boundLemma, ...extraFlushLemmas, ...sadLemmas]
+            : [...cleanPre, ...scalarPreInv, ...scalarDefs, ...pathQf];
+        parts.push(makePart(pAsserts, gj));
+      }
+      return parts;
+    }
+  }
+
+  // General fold VC with `fa_` stack frames (e.g. `vc_entry_1_ret`, `vc_loop_20_precall_0_64`, `vc_loop_20_0_ret`):
+  if (frameParts.length === 0 && allFaForalls.length === 0) return null;
+  const parts: string[][] = [...frameParts];
+  if (qfGoalCjs.length > 0) {
+    const qfGoal = qfGoalCjs.length === 1 ? (qfGoalCjs[0] as string) : "(and " + qfGoalCjs.join(" ") + ")";
+    const scanText = preInvQfCjs.join(" ") + " " + pathQf.join(" ") + " " + qfGoal;
+    const foldInsts: string[] = [];
+    for (let f = 0; f < foldInfos.length; f++) {
+      const info = foldInfos[f] as FoldAxiomInfo;
+      foldInsts.push(info.baseAssert);
+      const callPfx = "(" + info.fnName + " ";
+      const seen = new Set<string>();
+      let pos = 0;
+      while (pos < scanText.length && seen.size < 16) {
+        const idx = scanText.indexOf(callPfx, pos);
+        if (idx < 0) break;
+        const end = findMatchingParenSmt(scanText, idx);
+        if (end < 0) break;
+        const arg = scanText.slice(idx + callPfx.length, end).trim();
+        if (arg.length > 0 && !seen.has(arg)) {
+          seen.add(arg);
+          foldInsts.push("(let ((" + info.stepIdx + " " + arg + ")) " + info.stepBody + ")");
+        }
+        pos = idx + callPfx.length;
+      }
+    }
+    const faInstLines: string[] = [];
+    pushSelectInsts(faInstLines, qfGoal + "\n" + pathQf.join("\n") + "\n" + defs.join("\n"), allFaForalls);
+    const faInsts = faInstLines.map((l) => l.slice(8, -1));
+    const genDefBySym = new Map<string, string>();
+    for (let di = 0; di < defs.length; di++) {
+      const df = defs[di] as string;
+      const md = df.match(/^\(= ([A-Za-z_][A-Za-z0-9_]*) /);
+      if (md !== null) genDefBySym.set(md[1] as string, df);
+    }
+    const baseAsserts = [...preAsserts, ...preInvQfCjs, ...foldInsts, ...defs, ...pathQf, ...faInsts];
+    for (let g = 0; g < qfGoalCjs.length; g++) {
+      const gj = qfGoalCjs[g] as string;
+      const mRetByte = gj.match(/^\(= \(select (tm_\d+|um_\d+) (.+?)\) \(select s0_mem \2\)\)$/);
+      if (mRetByte !== null && gj.indexOf("rsp") >= 0) {
+        const byteAddr = mRetByte[2] as string;
+        const memChainDefs = defs.filter(
+          (d) =>
+            d.indexOf("(store ") >= 0 ||
+            (d.indexOf("(bvadd ") >= 0 && d.indexOf("r15") >= 0) ||
+            (d.indexOf("(bvsub ") >= 0 && d.indexOf("rsp") >= 0),
+        );
+        const rspPre = preAsserts.filter((a) => a.indexOf("#x0a0a0a0a") < 0);
+        const rspInv = preInvQfCjs.filter((c) => c.indexOf("xmm") < 0 && c.indexOf("ymm") < 0 && c.indexOf("fold_") < 0 && c.indexOf("select ") < 0);
+        const relFa = faInsts.filter((f) => f.indexOf(byteAddr) >= 0);
+        const relFaDefs: string[] = [];
+        const seenRelDef = new Set<string>(memChainDefs);
+        const qSyms: string[] = [];
+        const relToks = relFa.join("\n").match(/\bt_\d+\b/g);
+        if (relToks !== null) {
+          for (let ti = 0; ti < relToks.length; ti++) qSyms.push(relToks[ti] as string);
+        }
+        while (qSyms.length > 0) {
+          const sym = qSyms.pop() as string;
+          const df = genDefBySym.get(sym);
+          if (df === undefined || seenRelDef.has(df)) continue;
+          seenRelDef.add(df);
+          relFaDefs.push(df);
+          const subToks = df.match(/\bt_\d+\b/g);
+          if (subToks !== null) {
+            for (let ti = 0; ti < subToks.length; ti++) qSyms.push(subToks[ti] as string);
+          }
+        }
+        parts.push(makePart([...rspPre, ...rspInv, ...memChainDefs, ...relFaDefs, ...relFa], gj));
+        continue;
+      }
+      const splitTopEqGen = (s: string): { lhs: string; rhs: string } | null => {
+        if (!s.startsWith("(= ") || !s.endsWith(")")) return null;
+        let i = 3;
+        let lhsEnd = -1;
+        if (s.charCodeAt(i) === 40) lhsEnd = findMatchingParenSmt(s, i);
+        else {
+          const sp = s.indexOf(" ", i);
+          lhsEnd = sp > i ? sp - 1 : -1;
+        }
+        if (lhsEnd < 0 || lhsEnd + 2 >= s.length - 1) return null;
+        return { lhs: s.slice(i, lhsEnd + 1).trim(), rhs: s.slice(lhsEnd + 2, s.length - 1).trim() };
+      };
+      // Fast path 1b: tail-call postcondition readback (`um_post[r15+16] == um_callee[r15+16] == pre[r15+16] + fold_0(len)`)
+      // where `pathQf` already asserts the callee's postcondition on `um_callee` and `faInsts` link `um_post == um_callee`.
+      const eqUmSlot = gj.indexOf("(select um_") >= 0 ? splitTopEqGen(gj) : null;
+      if (eqUmSlot !== null && eqUmSlot.lhs.indexOf("(select um_") >= 0) {
+        const mUm = eqUmSlot.lhs.match(/\(select (um_\d+) /);
+        const postUm = mUm !== null ? (mUm[1] as string) : null;
+        const calleePostEq = pathQf.find((p) => p.indexOf("(select um_") >= 0 && p.endsWith(" " + eqUmSlot.rhs + ")"));
+        if (postUm !== null && calleePostEq !== undefined) {
+          const mCalUm = calleePostEq.match(/\(select (um_\d+) /);
+          const calUm = mCalUm !== null ? (mCalUm[1] as string) : null;
+          if (calUm !== null && calUm !== postUm) {
+            const umBase: string[] = [
+              ...preAsserts.filter((a) => a.indexOf("#x0a0a0a0a") < 0),
+              ...preInvQfCjs.filter((c) => c.indexOf("xmm") < 0 && c.indexOf("ymm") < 0 && c.indexOf("fold_") < 0 && c.indexOf("(select ") < 0),
+            ];
+            const lastSelU = eqUmSlot.lhs.lastIndexOf("(select " + postUm + " ");
+            let baseU: string | null = null;
+            if (lastSelU >= 0) {
+              const aSt = lastSelU + 9 + postUm.length;
+              const aEd = eqUmSlot.lhs.charCodeAt(aSt) === 40 ? findMatchingParenSmt(eqUmSlot.lhs, aSt) : eqUmSlot.lhs.indexOf(")", aSt) - 1;
+              if (aEd > aSt) baseU = eqUmSlot.lhs.slice(aSt, aEd + 1);
+            }
+            if (baseU !== null) {
+              const bEqs: string[] = [];
+              for (let b = 0; b < 8; b++) {
+                const ba = b === 0 ? baseU : "(bvadd " + baseU + " " + bv64Int(b) + ")";
+                const beq = "(= (select " + postUm + " " + ba + ") (select " + calUm + " " + ba + "))";
+                const relFa = faInsts.filter((f) => f.indexOf(postUm) >= 0 && f.indexOf(ba) >= 0);
+                parts.push(makePart([...umBase, ...relFa], beq));
+                bEqs.push(beq);
+              }
+              parts.push(makePart([calleePostEq, ...bEqs], gj));
+              continue;
+            }
+          }
+        }
+      }
+      const eqSlotGen = gj.indexOf("(select tm_") >= 0 ? splitTopEqGen(gj) : null;
+      if (eqSlotGen !== null && eqSlotGen.lhs.indexOf("(select tm_") >= 0) {
+        const lhsConcat = eqSlotGen.lhs;
+        const rhsExpr = eqSlotGen.rhs;
+        const mTm = lhsConcat.match(/\(select (tm_\d+) /);
+        const tmDef = mTm !== null ? genDefBySym.get(mTm[1] as string) : undefined;
+        const mTmStore =
+          tmDef !== undefined
+            ? tmDef.match(/\(store ([A-Za-z_][A-Za-z0-9_]*) (t_\d+) \(\(_ extract 7 0\) (t_\d+)\)\)/)
+            : null;
+        if (tmDef !== undefined && mTmStore !== null && (mTmStore[1] as string).startsWith("um_")) {
+          const storeAddrSym = mTmStore[2] as string;
+          const storeValSym = mTmStore[3] as string;
+          const storeAddrDef = genDefBySym.get(storeAddrSym);
+          const storeValDef = genDefBySym.get(storeValSym);
+          const mAdd = storeValDef !== undefined ? storeValDef.match(/^\(= t_\d+ \(bvadd (t_\d+) (ubv_\d+)\)\)$/) : null;
+          let preStoreDef: string | null = null;
+          let preStoreAddrSym: string | null = null;
+          let preStoreValSym: string | null = null;
+          let pushStoreDef: string | null = null;
+          for (let di = 0; di < defs.length; di++) {
+            const td = defs[di] as string;
+            if (td === tmDef) continue;
+            if (/^\(= tm_\d+ \(store .+ \(bvsub [A-Za-z0-9_]+ #x0000000000000008\) \(\(_ extract 7 0\) ra_\d+\)\)/.test(td)) {
+              pushStoreDef = td;
+              continue;
+            }
+            const mPre = td.match(/^\(= tm_\d+ \(store .+ (t_\d+) \(\(_ extract 7 0\) (t_\d+)\)\)/);
+            if (mPre !== null) {
+              preStoreDef = td;
+              preStoreAddrSym = mPre[1] as string;
+              preStoreValSym = mPre[2] as string;
+            }
+          }
+          if (mAdd !== null && preStoreDef !== null && preStoreAddrSym !== null && preStoreValSym !== null && pushStoreDef !== null) {
+            const postLoadSym = mAdd[1] as string;
+            const postLoadDef = genDefBySym.get(postLoadSym);
+            const mLoadAddr = postLoadDef !== undefined ? postLoadDef.match(/\(select um_\d+ (t_\d+)\)\)\)$/) : null;
+            const mRhsAdd = rhsExpr.match(/^\(bvadd (\(.+\)) (\([^ ]+ [^\)]+\))\)$/);
+            if (postLoadDef !== undefined && mLoadAddr !== null && mRhsAdd !== null) {
+              const prevMemGen = mTmStore[1] as string;
+              const loadAddrSym = mLoadAddr[1] as string;
+              const loadAddrDef = genDefBySym.get(loadAddrSym);
+              const preAddrDef = genDefBySym.get(preStoreAddrSym);
+              const preSlotConcat = mRhsAdd[1] as string;
+              const foldTotalTerm = mRhsAdd[2] as string;
+              const roundtripEq = "(= " + postLoadSym + " " + preStoreValSym + ")";
+              const rtBase: string[] = [
+                ...preAsserts.filter((a) => a.indexOf("#x0a0a0a0a") < 0),
+                preStoreDef,
+                pushStoreDef,
+              ];
+              if (loadAddrDef !== undefined) rtBase.push(loadAddrDef);
+              if (preAddrDef !== undefined) rtBase.push(preAddrDef);
+              const byteEqs: string[] = [];
+              for (let b = 0; b < 8; b++) {
+                const ba = b === 0 ? loadAddrSym : "(bvadd " + loadAddrSym + " " + bv64Int(b) + ")";
+                const beq = "(= (select " + prevMemGen + " " + ba + ") ((_ extract " + String(b * 8 + 7) + " " + String(b * 8) + ") " + preStoreValSym + "))";
+                const relFa = faInsts.filter((f) => f.indexOf(ba) >= 0);
+                parts.push(makePart([...rtBase, ...relFa], beq));
+                byteEqs.push(beq);
+              }
+              parts.push(makePart([postLoadDef, ...byteEqs], roundtripEq));
+              const preStoreValDef = genDefBySym.get(preStoreValSym);
+              const mPreAdd = preStoreValDef !== undefined ? preStoreValDef.match(/^\(= t_\d+ \(bvadd (t_\d+) ([A-Za-z0-9_]+)\)\)$/) : null;
+              if (mPreAdd !== null) {
+                const preLoadSym = mPreAdd[1] as string;
+                const preLoadDef = genDefBySym.get(preLoadSym);
+                const mPreLoadAddr = preLoadDef !== undefined ? preLoadDef.match(/\(select s0_mem (t_\d+)\)\)\)$/) : null;
+                if (preLoadDef !== undefined && mPreLoadAddr !== null) {
+                  const preLoadAddrDef = genDefBySym.get(mPreLoadAddr[1] as string);
+                  // (P1) `preLoadSym == preSlotConcat` (from `t_31` def + `t_30 == s0_r15 + 16`, 5 ms).
+                  const preAccEq = "(= " + preLoadSym + " " + preSlotConcat + ")";
+                  const paAsserts: string[] = preLoadAddrDef !== undefined ? [preLoadDef, preLoadAddrDef] : [preLoadDef];
+                  parts.push(makePart(paAsserts, preAccEq));
+                  // (B) Pure array-free arithmetic (`15 ms`): `storeValSym == bvadd preLoadSym foldTotalTerm`!
+                  const arithAsserts = [...baseAsserts, roundtripEq].filter(
+                    (a) => a.indexOf("(select ") < 0 && a.indexOf("(store ") < 0 && a.indexOf("s0_rsp") < 0,
+                  );
+                  const arithEq = "(= " + storeValSym + " (bvadd " + preLoadSym + " " + foldTotalTerm + "))";
+                  const readbackEq = "(= " + lhsConcat + " " + storeValSym + ")";
+                  const readbackAsserts = storeAddrDef !== undefined ? [tmDef, storeAddrDef] : [tmDef];
+                  parts.push(makePart(arithAsserts, arithEq));
+                  parts.push(makePart(readbackAsserts, readbackEq));
+                  parts.push(makePart([readbackEq, arithEq, preAccEq], gj));
+                  continue;
+                }
+              }
+            }
+          }
+        }
+      }
+      if (
+        gj.indexOf("(select ") < 0 &&
+        gj.indexOf("fold_") < 0 &&
+        gj.indexOf("xmm") < 0 &&
+        gj.indexOf("ymm") < 0 &&
+        gj.indexOf("zmm") < 0 &&
+        gj.indexOf("ubv_") < 0
+      ) {
+        const scalarAsserts = [
+          ...preAsserts.filter((a) => a.indexOf("#x0a0a0a0a") < 0),
+          ...preInvQfCjs.filter((c) => c.indexOf("xmm") < 0 && c.indexOf("ymm") < 0 && c.indexOf("zmm") < 0 && c.indexOf("fold_") < 0 && c.indexOf("(select ") < 0),
+          ...defs.filter(
+            (d) =>
+              d.indexOf("xmm") < 0 &&
+              d.indexOf("ymm") < 0 &&
+              d.indexOf("zmm") < 0 &&
+              d.indexOf("(select ") < 0 &&
+              d.indexOf("(store ") < 0 &&
+              d.indexOf("(concat ") < 0 &&
+              d.indexOf("ubv_") < 0 &&
+              d.indexOf("(ite (bvuge ") < 0,
+          ),
+          ...pathQf.filter((p) => p.indexOf("ubv_") < 0 && p.indexOf("fold_") < 0 && p.indexOf("xmm") < 0 && p.indexOf("ymm") < 0),
+        ];
+        parts.push(makePart(scalarAsserts, gj));
+      } else {
+        parts.push(makePart(baseAsserts, gj));
+      }
+    }
+  }
+  return parts.length > 0 ? parts : null;
+}
+
 function buildFoldQfWeakeningLines(
   headerDecls: readonly string[],
   preAsserts: readonly string[],
@@ -4022,6 +6046,117 @@ function collectSelectWitnessOffsets(exprs: readonly string[], ptrBases: readonl
   return out;
 }
 
+type BvorLeafPathInfo = {
+  pathExpr: string;
+  negated: boolean;
+  testDefRaws: string[];
+};
+
+type BvorMaskTreeInfo = {
+  orPathExpr: string;
+  orNegated: boolean;
+  leaves: string[];
+  treeDefRaws: string[];
+  leafPaths: Map<string, BvorLeafPathInfo>;
+};
+
+function analyzeBvorMaskTree(defs: readonly string[], path: readonly string[]): BvorMaskTreeInfo | null {
+  const defBySym = new Map<string, { raw: string; rhs: string }>();
+  for (let i = 0; i < defs.length; i++) {
+    const d = defs[i] as string;
+    if (d.startsWith("(= ") && d.endsWith(")")) {
+      const sp = d.indexOf(" ", 3);
+      if (sp > 3) {
+        defBySym.set(d.slice(3, sp), { raw: d, rhs: d.slice(sp + 1, d.length - 1) });
+      }
+    }
+  }
+  let orPathExpr: string | null = null;
+  let orNegated = false;
+  const leaves: string[] = [];
+  const treeDefRaws: string[] = [];
+  const treeSeen = new Set<string>();
+  for (let pi = 0; pi < path.length; pi++) {
+    const p = path[pi] as string;
+    const mDbl = p.match(/^\(not \(not (tb_\d+)\)\)$/);
+    const mNeg = mDbl === null ? p.match(/^\(not (tb_\d+)\)$/) : null;
+    const mPos = mDbl === null && mNeg === null ? p.match(/^(tb_\d+)$/) : null;
+    const tbSym = mDbl !== null ? (mDbl[1] as string) : mNeg !== null ? (mNeg[1] as string) : mPos !== null ? (mPos[1] as string) : null;
+    if (tbSym === null) continue;
+    const tbEnt = defBySym.get(tbSym);
+    if (tbEnt === undefined) continue;
+    const mEq = tbEnt.rhs.match(/^\(= (t_\d+) #x0000000000000000\)$/);
+    if (mEq === null) continue;
+    const rootSym = mEq[1] as string;
+    const rootEnt = defBySym.get(rootSym);
+    if (rootEnt === undefined || !rootEnt.rhs.startsWith("(bvor ")) continue;
+    const collectLeaves = (sym: string, depth: number): boolean => {
+      if (depth > 8) return false;
+      const ent = defBySym.get(sym);
+      if (ent !== undefined) {
+        const mOr = ent.rhs.match(/^\(bvor (t_\d+) (t_\d+)\)$/);
+        if (mOr !== null) {
+          if (!collectLeaves(mOr[1] as string, depth + 1)) return false;
+          if (!collectLeaves(mOr[2] as string, depth + 1)) return false;
+          if (!treeSeen.has(sym)) {
+            treeSeen.add(sym);
+            treeDefRaws.push(ent.raw);
+          }
+          return true;
+        }
+      }
+      if (!leaves.includes(sym)) leaves.push(sym);
+      return true;
+    };
+    if (collectLeaves(rootSym, 0) && leaves.length >= 2) {
+      treeDefRaws.push(tbEnt.raw);
+      orPathExpr = p;
+      orNegated = mNeg !== null;
+      break;
+    }
+    leaves.length = 0;
+    treeDefRaws.length = 0;
+    treeSeen.clear();
+  }
+  if (orPathExpr === null || leaves.length < 2) return null;
+
+  const leafSet = new Set<string>(leaves);
+  const leafPaths = new Map<string, BvorLeafPathInfo>();
+  for (let pi = 0; pi < path.length; pi++) {
+    const p = path[pi] as string;
+    if (p === orPathExpr) continue;
+    const mDbl = p.match(/^\(not \(not (tb_\d+)\)\)$/);
+    const mNeg = mDbl === null ? p.match(/^\(not (tb_\d+)\)$/) : null;
+    const mPos = mDbl === null && mNeg === null ? p.match(/^(tb_\d+)$/) : null;
+    const tbSym = mDbl !== null ? (mDbl[1] as string) : mNeg !== null ? (mNeg[1] as string) : mPos !== null ? (mPos[1] as string) : null;
+    if (tbSym === null) continue;
+    const tbEnt = defBySym.get(tbSym);
+    if (tbEnt === undefined) continue;
+    const mEq = tbEnt.rhs.match(/^\(= (t_\d+) #x0000000000000000\)$/);
+    if (mEq === null) continue;
+    const tSym = mEq[1] as string;
+    let leafSym: string | null = null;
+    const testDefRaws: string[] = [];
+    if (leafSet.has(tSym)) {
+      leafSym = tSym;
+      testDefRaws.push(tbEnt.raw);
+    } else {
+      const tEnt = defBySym.get(tSym);
+      if (tEnt !== undefined) {
+        const mAnd = tEnt.rhs.match(/^\(bvand (t_\d+) \1\)$/);
+        if (mAnd !== null && leafSet.has(mAnd[1] as string)) {
+          leafSym = mAnd[1] as string;
+          testDefRaws.push(tEnt.raw, tbEnt.raw);
+        }
+      }
+    }
+    if (leafSym !== null && !leafPaths.has(leafSym)) {
+      leafPaths.set(leafSym, { pathExpr: p, negated: mNeg !== null, testDefRaws });
+    }
+  }
+  return { orPathExpr, orNegated, leaves, treeDefRaws, leafPaths };
+}
+
 function buildSingleScalarQuantQfParts(
   headerDecls: readonly string[],
   preAsserts: readonly string[],
@@ -4074,6 +6209,7 @@ function buildSingleScalarQuantQfParts(
     preInvQf = kept.length === 0 ? "true" : kept.length === 1 ? (kept[0] as string) : "(and " + kept.join(" ") + ")";
   }
   const pathQf: string[] = [];
+  const pathNegExForalls: Array<{ raw: string; varName: string; body: string }> = [];
   for (let i = 0; i < path.length; i++) {
     const p = path[i] as string;
     if (p.indexOf("(exists ") >= 0) return null;
@@ -4084,7 +6220,11 @@ function buildSingleScalarQuantQfParts(
     if (!p.startsWith("(forall ((")) return null;
     const parsed = parseQuantBv64At(p, 0);
     if (parsed === null || parsed.kind !== "forall" || parsed.endIdx !== p.length - 1) return null;
-    hypForalls.push({ varName: parsed.varName, body: parsed.body });
+    if (parsed.body.startsWith("(not ")) {
+      pathNegExForalls.push({ raw: p, varName: parsed.varName, body: parsed.body });
+    } else {
+      hypForalls.push({ varName: parsed.varName, body: parsed.body });
+    }
   }
   for (let i = 0; i < defs.length; i++) {
     const d = defs[i] as string;
@@ -4352,6 +6492,9 @@ function buildSingleScalarQuantQfParts(
   let simdLoadSym: string | null = null;
   const simdLoadConsumers = new Set<string>();
   let simdStride = 0;
+  let storeMemSym: string | null = null;
+  let storeBase: string | null = null;
+  let storeWidth = 0;
   for (let i = 0; i < defs.length; i++) {
     const d = defs[i] as string;
     if (d.startsWith("(= ") && d.endsWith(")")) {
@@ -4362,6 +6505,17 @@ function buildSingleScalarQuantQfParts(
         const entry = { sym, raw: d, rhs };
         defEntries.push(entry);
         defByName.set(sym, entry);
+        if (storeMemSym === null && sym.startsWith("tm_") && rhs.startsWith("(store ")) {
+          let cnt = 0;
+          let p = 0;
+          while (rhs.startsWith("(store ", p)) { cnt += 1; p += 7; }
+          const mInner = rhs.slice(p).match(/^([A-Za-z_][A-Za-z0-9_]*) ([A-Za-z_][A-Za-z0-9_]*) /);
+          if (mInner !== null && (cnt === 1 || cnt === 8 || cnt === 16)) {
+            storeMemSym = sym;
+            storeBase = mInner[2] as string;
+            storeWidth = cnt;
+          }
+        }
         if (bsfSym === null) {
           if (
             rhs.startsWith("(ite (= ((_ extract 0 0) ") &&
@@ -4447,6 +6601,8 @@ function buildSingleScalarQuantQfParts(
   // Pre-prove pure scalar `(ite (bvult (bvsub R X) #xK) ...)` exit-branch conditions once in a tiny
   // vector-free `QF_BV` part and chain the proved fact into all downstream parts via `reduction-check.ts`.
   const chainedConds: string[] = [];
+  let provedIteBranch: "then" | "else" | null = null;
+  let provedIteCond: string | null = null;
   {
     const allSubText = subGoals.join(" ");
     const mIteCond = allSubText.match(/\(ite (\(bvult \(bvsub ([A-Za-z_][A-Za-z0-9_]*) ([A-Za-z_][A-Za-z0-9_]*)\) (#x[0-9a-f]{16})\)) /);
@@ -4457,8 +6613,12 @@ function buildSingleScalarQuantQfParts(
       let candidateFact: string | null = null;
       if (xSym.startsWith("t_") && pathQf.some((p) => p.startsWith("(not (or tb_"))) {
         candidateFact = condExpr;
+        provedIteBranch = "then";
+        provedIteCond = condExpr;
       } else if (xSym.startsWith("sl_") && preInvQf.indexOf("(bvule " + xSym + " (bvsub ") >= 0 && preInvQf.indexOf(kHex) >= 0) {
         candidateFact = "(not " + condExpr + ")";
+        provedIteBranch = "else";
+        provedIteCond = condExpr;
       }
       if (candidateFact !== null) {
         if (emittedLemmas === undefined || !emittedLemmas.has(candidateFact)) {
@@ -4492,11 +6652,334 @@ function buildSingleScalarQuantQfParts(
         chainedConds.push(candidateFact);
       }
     }
+    // Pre-prove scalar `(ite (bvult (bvsub R ptr) len) ...)` exit-branch bound when `R = base + bsfOut`
+    // and `bsf` input is proved non-zero by the path guard (eliminates redundant 64-bit `bvult` bit-blasting
+    // across every per-lane `bsf` split part).
+    if (bsfSym !== null && bsfBits === 64 && preInvQf !== null) {
+      const mBsfIte = allSubText.match(
+        /\(ite (\(bvult \(bvsub (t_\d+) ([A-Za-z_][A-Za-z0-9_]*)\) (\((?:bvsub [A-Za-z_][A-Za-z0-9_]* [A-Za-z_][A-Za-z0-9_]*)\)|[A-Za-z_][A-Za-z0-9_]*)\)) /,
+      );
+      if (mBsfIte !== null) {
+        const boundCond = mBsfIte[1] as string;
+        const rSym = mBsfIte[2] as string;
+        const rEnt = defByName.get(rSym);
+        const bsfEnt = defByName.get(bsfSym);
+        let bsfOutSym: string | null = null;
+        let bsfZeroFlag: string | null = null;
+        for (let di = 0; di < defEntries.length; di++) {
+          const de = defEntries[di] as { sym: string; raw: string; rhs: string };
+          const mW = de.rhs.match(new RegExp("^\\(ite (tb_\\d+) ubv_\\d+ " + bsfSym + "\\)$"));
+          if (mW !== null) {
+            bsfOutSym = de.sym;
+            bsfZeroFlag = mW[1] as string;
+            break;
+          }
+        }
+        const mIn = bsfEnt !== undefined ? bsfEnt.rhs.match(/\(\(_ extract 0 0\) (t_\d+)\)/) : null;
+        const maskSym = mIn !== null ? (mIn[1] as string) : null;
+        if (
+          rEnt !== undefined &&
+          bsfEnt !== undefined &&
+          bsfOutSym !== null &&
+          bsfZeroFlag !== null &&
+          maskSym !== null &&
+          rEnt.rhs.indexOf(bsfOutSym) >= 0 &&
+          preInvQf.indexOf("#x0000000000000040") >= 0
+        ) {
+          // Find scalar non-zero test path condition on `maskSym` (e.g. `(not tb_9)` where `tb_9 = (= t_8 0)` and `t_8 = (bvand mask mask)`).
+          let nzPathExpr: string | null = null;
+          const nzDefRaws: string[] = [];
+          for (let pi = 0; pi < pathQf.length; pi++) {
+            const pq = pathQf[pi] as string;
+            const mNot = pq.match(/^\(not (tb_\d+)\)$/);
+            if (mNot === null) continue;
+            const tbEnt = defByName.get(mNot[1] as string);
+            if (tbEnt === undefined) continue;
+            const mEq = tbEnt.rhs.match(/^\(= (t_\d+) #x0000000000000000\)$/);
+            if (mEq === null) continue;
+            const tTest = mEq[1] as string;
+            if (tTest === maskSym) {
+              nzPathExpr = pq;
+              nzDefRaws.push(tbEnt.raw);
+              break;
+            }
+            const tTestEnt = defByName.get(tTest);
+            if (tTestEnt !== undefined && tTestEnt.rhs === "(bvand " + maskSym + " " + maskSym + ")") {
+              nzPathExpr = pq;
+              nzDefRaws.push(tTestEnt.raw, tbEnt.raw);
+              break;
+            }
+          }
+          const zeroFlagEnt = defByName.get(bsfZeroFlag);
+          const outEnt = defByName.get(bsfOutSym);
+          if (nzPathExpr !== null && zeroFlagEnt !== undefined && outEnt !== undefined) {
+            const bsfBoundFact = "(bvult " + bsfOutSym + " #x0000000000000040)";
+            const bvDecls = headerDecls.filter((d) => d.indexOf("zmm") < 0 && d.indexOf("ymm") < 0 && d.indexOf("xmm") < 0 && d.indexOf("_k") < 0 && d.indexOf("(Array ") < 0 && d.indexOf("BitVec 512") < 0 && d.indexOf("BitVec 256") < 0 && d.indexOf("BitVec 128") < 0);
+            if (emittedLemmas === undefined || !emittedLemmas.has(bsfBoundFact)) {
+              if (emittedLemmas !== undefined) emittedLemmas.add(bsfBoundFact);
+              outParts.push([
+                "(set-logic QF_BV)",
+                ...bvDecls,
+                ...nzDefRaws.map((d) => "(assert " + d + ")"),
+                "(assert " + bsfEnt.raw + ")",
+                "(assert " + zeroFlagEnt.raw + ")",
+                "(assert " + outEnt.raw + ")",
+                "(assert " + nzPathExpr + ")",
+                "(assert (not " + bsfBoundFact + "))",
+                "(check-sat)",
+              ]);
+            }
+            chainedConds.push(bsfBoundFact);
+            if (emittedLemmas === undefined || !emittedLemmas.has(boundCond)) {
+              if (emittedLemmas !== undefined) emittedLemmas.add(boundCond);
+              const bvPre = preAssertsQf.filter((a) => a.indexOf("zmm") < 0 && a.indexOf("ymm") < 0 && a.indexOf("xmm") < 0 && a.indexOf("(select ") < 0 && a.indexOf("s0_rsp") < 0);
+              const bvInv = splitTopAnds(preInvQf).filter((c) => c.indexOf("zmm") < 0 && c.indexOf("ymm") < 0 && c.indexOf("xmm") < 0 && c.indexOf("_k") < 0 && c.indexOf("(select ") < 0 && c.indexOf("_mem") < 0);
+              const bvPath: string[] = [];
+              for (let pi = 0; pi < pathQf.length; pi++) {
+                const pq = pathQf[pi] as string;
+                if (pq === nzPathExpr) continue;
+                const { sliced: pDefs } = sliceDefsFor([pq]);
+                if (pq.indexOf("(select ") < 0 && pDefs.every((d) => d.indexOf("(select ") < 0)) bvPath.push(pq);
+              }
+              const { sliced: pDefs } = sliceDefsFor(bvPath);
+              outParts.push([
+                "(set-logic QF_BV)",
+                ...bvDecls,
+                ...bvPre.map((a) => "(assert " + a + ")"),
+                ...bvInv.map((c) => "(assert " + c + ")"),
+                ...pDefs.filter((d) => d.indexOf("(select ") < 0).map((d) => "(assert " + d + ")"),
+                "(assert " + rEnt.raw + ")",
+                ...bvPath.map((p) => "(assert " + p + ")"),
+                "(assert " + bsfBoundFact + ")",
+                "(assert (not " + boundCond + "))",
+                "(check-sat)",
+              ]);
+            }
+            chainedConds.push(boundCond);
+          }
+        }
+      }
+    }
   }
+
+  // Decompose multi-chunk `bvor` 64-bit mask path conditions (`tb_or = (= (bvor m0 (bvor m1 ...)) 0)`)
+  // so each per-lane / unrolled sub-goal pulls in ONLY its own 64-byte chunk instead of all chunks.
+  const bvorInfo = analyzeBvorMaskTree(defs, pathQf);
+  const bvorLeafChainedEq = new Map<string, string>();
+  let bvorMode: "none" | "all_zero" | "some_hit" = "none";
+  if (bvorInfo !== null) {
+    if (!bvorInfo.orNegated) {
+      bvorMode = "all_zero";
+      const scalarDecls = headerDecls.filter((d) => d.indexOf("(Array ") < 0 && d.indexOf("BitVec 512") < 0 && d.indexOf("BitVec 256") < 0 && d.indexOf("BitVec 128") < 0 && d.indexOf("zmm") < 0 && d.indexOf("ymm") < 0 && d.indexOf("xmm") < 0);
+      for (let li = 0; li < bvorInfo.leaves.length; li++) {
+        const leaf = bvorInfo.leaves[li] as string;
+        const eqFact = "(bvule " + leaf + " #x0000000000000000)";
+        bvorLeafChainedEq.set(leaf, eqFact);
+        if (emittedLemmas === undefined || !emittedLemmas.has(eqFact)) {
+          if (emittedLemmas !== undefined) emittedLemmas.add(eqFact);
+          outParts.push([
+            "(set-logic QF_BV)",
+            ...scalarDecls,
+            ...bvorInfo.treeDefRaws.map((d) => "(assert " + d + ")"),
+            "(assert " + bvorInfo.orPathExpr + ")",
+            "(assert (not " + eqFact + "))",
+            "(check-sat)",
+          ]);
+        }
+      }
+    } else {
+      let hasHit = false;
+      for (const lp of bvorInfo.leafPaths.values()) {
+        if (lp.negated) { hasHit = true; break; }
+      }
+      if (hasHit) bvorMode = "some_hit";
+    }
+  }
+  const bvorLeafPathExprSet = new Set<string>();
+  if (bvorInfo !== null) {
+    for (const lp of bvorInfo.leafPaths.values()) bvorLeafPathExprSet.add(lp.pathExpr);
+  }
+  const resolvePtrDelta = (ptrSym: string): number | null => {
+    if (ptrSym.startsWith("sl_")) return 0;
+    const ent = defByName.get(ptrSym);
+    if (ent === undefined) return null;
+    const mAdd = ent.rhs.match(/^\(bvadd sl_[0-9a-f]+_[a-z0-9]+ #x([0-9a-f]{16})\)$/);
+    if (mAdd === null) return null;
+    return parseInt((mAdd[1] as string).slice(-4), 16);
+  };
+  const extractUnrollChunkInfo = (
+    sgText: string,
+  ): { chunkIdx: number; beforeLoopPtr: boolean; ptrDelta: number; jTerm: string; posExpr: string } | null => {
+    // Match unrolled index `(bvsub (bvadd <posExpr> #xK) #xS)` inside `(and (bvule #x0 <J>) (bvult <J> <posExpr>))`
+    const unrollPfx = "(and (bvule #x0000000000000000 ";
+    const uIdx = sgText.indexOf(unrollPfx);
+    if (uIdx < 0) return null;
+    const jStart = uIdx + unrollPfx.length;
+    if (sgText.charCodeAt(jStart) !== 0x28) return null;
+    const jEnd = findMatchingParenSmt(sgText, jStart);
+    if (jEnd <= jStart) return null;
+    const jTerm = sgText.slice(jStart, jEnd + 1);
+    const mSub = jTerm.match(/^\(bvsub \(bvadd (.+) #x([0-9a-f]{16})\) #x([0-9a-f]{16})\)$/);
+    if (mSub === null) return null;
+    const posExpr = mSub[1] as string;
+    const kVal = parseInt((mSub[2] as string).slice(-4), 16);
+    const strideVal = parseInt((mSub[3] as string).slice(-4), 16);
+    if (strideVal !== 256) return null;
+    let hiPtr: string | null = null;
+    if (posExpr.startsWith("(bvsub ")) {
+      const mDirect = posExpr.match(/^\(bvsub ([A-Za-z_][A-Za-z0-9_]*) [A-Za-z_][A-Za-z0-9_]*\)$/);
+      if (mDirect !== null) hiPtr = mDirect[1] as string;
+    } else if (posExpr.startsWith("(ite ") && provedIteBranch !== null && provedIteCond !== null && posExpr.startsWith("(ite " + provedIteCond + " ")) {
+      const rest = posExpr.slice(6 + provedIteCond.length, posExpr.length - 1).trim();
+      const tEnd = rest.startsWith("(") ? findMatchingParenSmt(rest, 0) : rest.indexOf(" ") - 1;
+      if (tEnd > 0) {
+        const branchExpr = provedIteBranch === "then" ? rest.slice(0, tEnd + 1).trim() : rest.slice(tEnd + 1).trim();
+        const mBr = branchExpr.match(/^\(bvsub ([A-Za-z_][A-Za-z0-9_]*) [A-Za-z_][A-Za-z0-9_]*\)$/);
+        if (mBr !== null) hiPtr = mBr[1] as string;
+      }
+    }
+    if (hiPtr === null) return null;
+    const ptrDelta = resolvePtrDelta(hiPtr);
+    if (ptrDelta === null) return null;
+    const relOff = ptrDelta + kVal - strideVal;
+    if (relOff < 0) return { chunkIdx: -1, beforeLoopPtr: true, ptrDelta, jTerm, posExpr };
+    return { chunkIdx: Math.floor(relOff / 64), beforeLoopPtr: false, ptrDelta, jTerm, posExpr };
+  };
+  // Extract loop-invariant upper bound expression `<invHi>` from `(bvult <varName> <invHi>)` in `hypForalls`.
+  let invRangeHi: string | null = null;
+  for (let hi = 0; hi < hypForalls.length; hi++) {
+    const hf = hypForalls[hi] as { varName: string; body: string };
+    if (hf.varName.startsWith("fa_")) continue;
+    const pfx = "(bvult " + hf.varName + " ";
+    const idx = hf.body.indexOf(pfx);
+    if (idx < 0) continue;
+    const s = idx + pfx.length;
+    const e = hf.body.charCodeAt(s) === 0x28 ? findMatchingParenSmt(hf.body, s) + 1 : hf.body.indexOf(")", s);
+    if (e > s) {
+      const cand = hf.body.slice(s, e).trim();
+      if (cand.length > 0 && cand.indexOf("zmm") < 0 && cand.indexOf("(select ") < 0) {
+        invRangeHi = cand;
+        break;
+      }
+    }
+  }
+  const pruneUnusedDecls = (partLines: readonly string[]): string[] => {
+    const usedBodySyms = new Set<string>();
+    for (let i = 0; i < partLines.length; i++) {
+      const ln = partLines[i] as string;
+      if (ln.startsWith("(declare-const ")) continue;
+      let p = 0;
+      while (p < ln.length) {
+        const ch = ln.charCodeAt(p);
+        if ((ch >= 97 && ch <= 122) || (ch >= 65 && ch <= 90) || ch === 95) {
+          let q = p + 1;
+          while (q < ln.length) {
+            const c2 = ln.charCodeAt(q);
+            if ((c2 >= 97 && c2 <= 122) || (c2 >= 65 && c2 <= 90) || (c2 >= 48 && c2 <= 57) || c2 === 95) q += 1;
+            else break;
+          }
+          usedBodySyms.add(ln.slice(p, q));
+          p = q;
+        } else {
+          p += 1;
+        }
+      }
+    }
+    const out: string[] = [];
+    for (let i = 0; i < partLines.length; i++) {
+      const ln = partLines[i] as string;
+      if (ln.startsWith("(declare-const ")) {
+        const sp = ln.indexOf(" ", 15);
+        if (sp > 15 && !usedBodySyms.has(ln.slice(15, sp))) continue;
+      }
+      out.push(ln);
+    }
+    return out;
+  };
+  const emitPureScalarLemma = (lemmaFact: string): void => {
+    if (emittedLemmas !== undefined && emittedLemmas.has(lemmaFact)) return;
+    if (emittedLemmas !== undefined) emittedLemmas.add(lemmaFact);
+    const bvPre = preAssertsQf.filter((a) => a.indexOf("zmm") < 0 && a.indexOf("ymm") < 0 && a.indexOf("xmm") < 0 && a.indexOf("(select ") < 0);
+    const bvInv = preInvQf !== null
+      ? splitTopAnds(preInvQf).filter((c) => c.indexOf("zmm") < 0 && c.indexOf("ymm") < 0 && c.indexOf("xmm") < 0 && c.indexOf("_k") < 0 && c.indexOf("(select ") < 0 && c.indexOf("_mem") < 0)
+      : [];
+    const bvPath: string[] = [];
+    for (let pi = 0; pi < pathQf.length; pi++) {
+      const pq = pathQf[pi] as string;
+      const { sliced: pDefs } = sliceDefsFor([pq]);
+      if (pq.indexOf("(select ") < 0 && pDefs.every((d) => d.indexOf("(select ") < 0)) bvPath.push(pq);
+    }
+    const { sliced: bvDefs } = sliceDefsFor([lemmaFact, ...bvPath, ...chainedConds]);
+    const bvDefsClean = bvDefs.filter((d) => d.indexOf("(select ") < 0 && d.indexOf("zmm") < 0 && d.indexOf("ymm") < 0 && d.indexOf("xmm") < 0);
+    outParts.push(
+      pruneUnusedDecls([
+        "(set-logic QF_BV)",
+        ...headerDecls,
+        ...bvPre.map((a) => "(assert " + a + ")"),
+        ...bvInv.map((c) => "(assert " + c + ")"),
+        ...bvDefsClean.map((d) => "(assert " + d + ")"),
+        ...bvPath.map((p) => "(assert " + p + ")"),
+        ...chainedConds.map((c) => "(assert " + c + ")"),
+        "(assert (not " + lemmaFact + "))",
+        "(check-sat)",
+      ]),
+    );
+  };
+
   for (let sgIdx = 0; sgIdx < subGoals.length; sgIdx++) {
     const sg = subGoals[sgIdx] as string;
     const usesSk = sg.indexOf(sk) >= 0;
-    const sgHasSelect = sg.indexOf("(select ") >= 0;
+    // Fast path for 64-lane mask-split witness goals (`(=> (= ((_ extract k k) mask) #b1) (=> true (and <bounds> (= (select ...) ...))))`):
+    // decouple the pure scalar bounds check into a ~5 ms `QF_BV`/`lia-fastpath` lemma and discharge the
+    // byte-match implication with only the mask/load defs + vector/memory invariant equalities (~17 ms instead of ~3–5 s).
+    if (!usesSk && preInvQf !== null && sg.startsWith("(=> (= ((_ extract ")) {
+      const mLane = sg.match(/^\(=> (\(= \(\(_ extract (\d+) \2\) (t_\d+)\) #b1\)) \(=> true \(and (\(.+\))\)\)\)$/);
+      if (mLane !== null) {
+        const laneGuard = mLane[1] as string;
+        const innerCjs = splitTopAnds("(and " + (mLane[4] as string) + ")");
+        if (innerCjs.length >= 2) {
+          const matchPart = innerCjs[innerCjs.length - 1] as string;
+          const boundsCjs = innerCjs.slice(0, innerCjs.length - 1);
+          const boundsPart = boundsCjs.length === 1 ? (boundsCjs[0] as string) : "(and " + boundsCjs.join(" ") + ")";
+          if (
+            boundsPart.indexOf("(select ") < 0 &&
+            boundsPart.indexOf("zmm") < 0 &&
+            boundsPart.indexOf("ymm") < 0 &&
+            boundsPart.indexOf("xmm") < 0 &&
+            matchPart.indexOf("(select ") >= 0
+          ) {
+            const { sliced: laneDefs, usedSyms: laneSyms } = sliceDefsFor([laneGuard, matchPart]);
+            const laneInvEqs = splitTopAnds(preInvQf).filter((c) => {
+              if (!c.startsWith("(= ")) return false;
+              const sp = c.indexOf(" ", 3);
+              if (sp <= 3) return false;
+              const lhs = c.slice(3, sp);
+              return (
+                (lhs.indexOf("zmm") >= 0 || lhs.indexOf("ymm") >= 0 || lhs.indexOf("xmm") >= 0 || lhs.endsWith("_mem")) &&
+                (laneSyms.has(lhs) || laneDefs.some((d) => d.indexOf(lhs) >= 0) || matchPart.indexOf(lhs) >= 0)
+              );
+            });
+            emitPureScalarLemma(boundsPart);
+            outParts.push(
+              pruneUnusedDecls([
+                "(set-logic QF_ABV)",
+                ...headerDecls,
+                ...laneInvEqs.map((c) => "(assert " + c + ")"),
+                ...laneDefs.map((d) => "(assert " + d + ")"),
+                "(assert " + boundsPart + ")",
+                "(assert (not " + sg + "))",
+                "(check-sat)",
+              ]),
+            );
+            continue;
+          }
+        }
+      }
+    }
+    const sgHasSelect =
+      sg.indexOf("(select ") >= 0 ||
+      pathNegExForalls.some((nef) => nef.raw.indexOf("(select ") >= 0) ||
+      pathQf.some((p) => /\bew_\d+\b/.test(p) && p.indexOf("(select ") >= 0);
     const sgHasVec = sg.indexOf("zmm") >= 0 || sg.indexOf("ymm") >= 0 || sg.indexOf("xmm") >= 0 || sg.indexOf("_k") >= 0;
     const sgOnlySyms = !sgHasSelect ? sliceDefsFor([sg]).usedSyms : null;
     // For pure scalar subgoals (`!sgHasSelect && !sgHasVec`), drop vector-register equalities from
@@ -4504,13 +6987,108 @@ function buildSingleScalarQuantQfParts(
     let effectivePreInvQf = preInvQf;
     let effectivePreAssertsQf = preAssertsQf;
     if (!sgHasSelect && !sgHasVec && preInvQf !== null) {
+      const sgHasMem = sg.indexOf("_mem") >= 0;
       const keptInv = splitTopAnds(preInvQf).filter(
-        (c) => c.indexOf("zmm") < 0 && c.indexOf("ymm") < 0 && c.indexOf("xmm") < 0 && c.indexOf("_k") < 0 && c.indexOf("(select ") < 0,
+        (c) => c.indexOf("zmm") < 0 && c.indexOf("ymm") < 0 && c.indexOf("xmm") < 0 && c.indexOf("_k") < 0 && c.indexOf("(select ") < 0 && (sgHasMem || c.indexOf("_mem") < 0),
       );
       effectivePreInvQf = keptInv.length === 0 ? "true" : keptInv.length === 1 ? (keptInv[0] as string) : "(and " + keptInv.join(" ") + ")";
       effectivePreAssertsQf = preAssertsQf.filter(
-        (a) => a.indexOf("zmm") < 0 && a.indexOf("ymm") < 0 && a.indexOf("xmm") < 0 && a.indexOf("(select ") < 0,
+        (a) => a.indexOf("zmm") < 0 && a.indexOf("ymm") < 0 && a.indexOf("xmm") < 0 && a.indexOf("(select ") < 0 && (sgHasMem || a.indexOf("_mem") < 0),
       );
+    }
+    // Determine per-subgoal `bvor` chunk filter (sound hypothesis weakening: keep only the chunk mask
+    // relevant to this subgoal's byte offset or mask-split bit, or none when covered by loop invariant).
+    const partExtraChained: string[] = [];
+    let dropOrPath = false;
+    let keepOnlyLeafPath: string | null = null;
+    let dropAllLeafPaths = false;
+    if (bvorInfo !== null && bvorMode !== "none") {
+      const isSgMaskSplit = sg.startsWith("(=> (= ((_ extract ") || (sg.startsWith("(=> (= ") && sg.indexOf("#x0000000000000000)") >= 0);
+      if (bvorMode === "some_hit") {
+        // `(not tb_or)` is redundant whenever a specific leaf hit `(not tb_i)` is on the path.
+        dropOrPath = true;
+        if (isSgMaskSplit) {
+          for (let li = 0; li < bvorInfo.leaves.length; li++) {
+            const lf = bvorInfo.leaves[li] as string;
+            if (sg.indexOf(lf) >= 0) {
+              const lp = bvorInfo.leafPaths.get(lf);
+              if (lp !== undefined) keepOnlyLeafPath = lp.pathExpr;
+              else dropAllLeafPaths = true;
+              break;
+            }
+          }
+        } else if (usesSk && (sg.indexOf("#x0000000000000100") >= 0 || sg.indexOf("(select tm_") >= 0)) {
+          dropAllLeafPaths = true;
+          if (invRangeHi !== null && sg.indexOf("#x0000000000000100") >= 0) {
+            const skPfx = "(bvult " + sk + " ";
+            const spIdx = sg.indexOf(skPfx);
+            if (spIdx >= 0) {
+              const cStart = spIdx + skPfx.length;
+              const cEnd = sg.charCodeAt(cStart) === 0x28 ? findMatchingParenSmt(sg, cStart) + 1 : sg.indexOf(")", cStart);
+              if (cEnd > cStart) {
+                const prefixCap = sg.slice(cStart, cEnd).trim();
+                const capFact = "(bvule " + prefixCap + " " + invRangeHi + ")";
+                emitPureScalarLemma(capFact);
+                partExtraChained.push(capFact);
+              }
+            }
+          }
+        } else if (!usesSk && sgHasSelect) {
+          const ci = extractUnrollChunkInfo(sg);
+          if (ci !== null) {
+            if (ci.beforeLoopPtr || ci.chunkIdx >= bvorInfo.leaves.length) {
+              dropAllLeafPaths = true;
+              if (ci.beforeLoopPtr && invRangeHi !== null) {
+                const bridgeFact =
+                  ci.ptrDelta === 0
+                    ? "(bvule " + ci.posExpr + " " + invRangeHi + ")"
+                    : "(=> (bvult " + ci.jTerm + " " + ci.posExpr + ") (bvult " + ci.jTerm + " " + invRangeHi + "))";
+                emitPureScalarLemma(bridgeFact);
+                partExtraChained.push(bridgeFact);
+              }
+            } else {
+              const lf = bvorInfo.leaves[ci.chunkIdx] as string;
+              const lp = bvorInfo.leafPaths.get(lf);
+              if (lp !== undefined && !lp.negated) keepOnlyLeafPath = lp.pathExpr;
+              else dropAllLeafPaths = true;
+            }
+          }
+        }
+      } else if (bvorMode === "all_zero") {
+        if (usesSk && (sg.indexOf("#x0000000000000100") >= 0 || sg.indexOf("(select tm_") >= 0)) {
+          dropOrPath = true;
+          dropAllLeafPaths = true;
+          if (invRangeHi !== null && sg.indexOf("#x0000000000000100") >= 0) {
+            const skPfx = "(bvult " + sk + " ";
+            const spIdx = sg.indexOf(skPfx);
+            if (spIdx >= 0) {
+              const cStart = spIdx + skPfx.length;
+              const cEnd = sg.charCodeAt(cStart) === 0x28 ? findMatchingParenSmt(sg, cStart) + 1 : sg.indexOf(")", cStart);
+              if (cEnd > cStart) {
+                const prefixCap = sg.slice(cStart, cEnd).trim();
+                const capFact = "(bvule " + prefixCap + " " + invRangeHi + ")";
+                emitPureScalarLemma(capFact);
+                partExtraChained.push(capFact);
+              }
+            }
+          }
+        } else if (!usesSk && sgHasSelect) {
+          const ci = extractUnrollChunkInfo(sg);
+          if (ci !== null) {
+            dropOrPath = true;
+            dropAllLeafPaths = true;
+            if (!ci.beforeLoopPtr && ci.chunkIdx >= 0 && ci.chunkIdx < bvorInfo.leaves.length) {
+              const lf = bvorInfo.leaves[ci.chunkIdx] as string;
+              const eqFact = bvorLeafChainedEq.get(lf);
+              if (eqFact !== undefined) partExtraChained.push(eqFact);
+            } else if (ci.beforeLoopPtr && invRangeHi !== null) {
+              const bridgeFact = "(=> (bvult " + ci.jTerm + " " + ci.posExpr + ") (bvult " + ci.jTerm + " " + invRangeHi + "))";
+              emitPureScalarLemma(bridgeFact);
+              partExtraChained.push(bridgeFact);
+            }
+          }
+        }
+      }
     }
     // For pure non-memory subgoals (`!sgHasSelect`), omit `pathQf` predicates whose transitive
     // definitions pull in wide SIMD memory loads AND share no `t_*` symbol with `sg`
@@ -4519,6 +7097,9 @@ function buildSingleScalarQuantQfParts(
     const effectivePathQf: string[] = [];
     for (let pi = 0; pi < pathQf.length; pi++) {
       const pq = pathQf[pi] as string;
+      if (dropOrPath && bvorInfo !== null && pq === bvorInfo.orPathExpr) continue;
+      if (dropAllLeafPaths && bvorLeafPathExprSet.has(pq)) continue;
+      if (keepOnlyLeafPath !== null && bvorLeafPathExprSet.has(pq) && pq !== keepOnlyLeafPath) continue;
       if (!sgHasSelect && sgOnlySyms !== null) {
         const { sliced: pDefs, usedSyms: pSyms } = sliceDefsFor([pq]);
         let hasWideMem = pq.indexOf("(select ") >= 0;
@@ -4534,7 +7115,7 @@ function buildSingleScalarQuantQfParts(
       }
       effectivePathQf.push(pq);
     }
-    const sliceRoots: string[] = [sg, ...effectivePathQf];
+    const sliceRoots: string[] = [sg, ...effectivePathQf, ...partExtraChained];
     if (sgHasSelect) {
       for (let h = 0; h < hypForalls.length; h++) sliceRoots.push((hypForalls[h] as { body: string }).body);
     }
@@ -4551,54 +7132,244 @@ function buildSingleScalarQuantQfParts(
     collectSelectAddrs([sg], sgSelectAddrs, sgSelectSeen, 128);
 
     // Determine whether this sub-goal should be split into sound exhaustive BV/interval parts.
-    const splitTargets: { goal: string; laneAddr: string | null }[] = [];
-    if (bsfSym !== null && simdLoadBase !== null && simdStride > 0 && usedSyms.has(bsfSym) && sg.indexOf("(select ") >= 0) {
+    const splitTargets: { goal: string; laneAddr: string | null; omitStore?: boolean; laneIdx?: number }[] = [];
+    let bsfSplitBase: string | null = simdLoadBase;
+    let bsfSplitStride = simdStride;
+    let bsfChunkW = bsfBits <= 32 ? 32 : 64;
+    if (bsfSym !== null) {
+      let bsfOutSym = bsfSym;
+      for (let d = 0; d < activeDefs.length; d++) {
+        const df = activeDefs[d] as string;
+        const mWrap = df.match(new RegExp("^\\(= (t_\\d+) \\(ite tb_\\d+ ubv_\\d+ " + bsfSym + "\\)\\)$"));
+        if (mWrap !== null) {
+          bsfOutSym = mWrap[1] as string;
+          break;
+        }
+      }
+      for (let d = 0; d < activeDefs.length; d++) {
+        const df = activeDefs[d] as string;
+        const mCb = df.match(new RegExp("^\\(= t_\\d+ \\(bvadd ([A-Za-z_][A-Za-z0-9_]*) (?:" + bsfSym + "|" + bsfOutSym + ")\\)\\)$"));
+        if (mCb !== null) {
+          let curBase = mCb[1] as string;
+          let extraOff = 0;
+          for (let hops = 0; hops < 8; hops++) {
+            const bDef = activeDefs.find((x) => x.startsWith("(= " + curBase + " "));
+            if (bDef === undefined) break;
+            const mAdd = bDef.match(/^\(= t_\d+ \(bvadd ([A-Za-z_][A-Za-z0-9_]*) #x([0-9a-f]{16})\)\)$/);
+            if (mAdd === null) break;
+            const stepVal = parseInt((mAdd[2] as string).slice(-4), 16);
+            if (stepVal <= 0 || stepVal > 128) break;
+            curBase = mAdd[1] as string;
+            extraOff += stepVal;
+          }
+          // Detect 32-bit vs 64-bit mask width (32-bit `vpmovmskb` zero-extended to 64-bit `bsf rax, rax` has stride 32).
+          let chunkW = bsfBits <= 32 ? 32 : 64;
+          const bsfDef = activeDefs.find((x) => x.startsWith("(= " + bsfSym + " "));
+          if (bsfDef !== undefined) {
+            const mIn = bsfDef.match(/\(\(_ extract 0 0\) (t_\d+)\)/);
+            if (mIn !== null) {
+              const inDef = activeDefs.find((x) => x.startsWith("(= " + (mIn[1] as string) + " "));
+              if (inDef !== undefined && inDef.indexOf("(_ zero_extend 32)") >= 0) chunkW = 32;
+            }
+          }
+          if (simdStride > 0 && simdStride < chunkW) chunkW = simdStride;
+          if (extraOff + chunkW <= 128) {
+            bsfSplitBase = curBase;
+            bsfSplitStride = extraOff + chunkW;
+            bsfChunkW = chunkW;
+          }
+          break;
+        }
+      }
+    }
+    if (bsfSym !== null && bsfSplitBase !== null && bsfSplitStride > 0 && usedSyms.has(bsfSym) && sg.indexOf("(select ") >= 0) {
       if (usesSk && hasGoalForall) {
         const skAddr =
-          primaryPtr !== null && sg.indexOf("(bvadd " + primaryPtr + " " + sk + ")") >= 0
+          primaryPtr !== null && (sg.indexOf("(bvadd " + primaryPtr + " " + sk + ")") >= 0 || bsfSplitBase !== simdLoadBase)
             ? "(bvadd " + primaryPtr + " " + sk + ")"
             : sk;
-        splitTargets.push({ goal: "(=> (bvult " + skAddr + " " + simdLoadBase + ") " + sg + ")", laneAddr: null });
-        for (let k = 0; k < simdStride; k++) {
-          const rhs = k === 0 ? simdLoadBase : "(bvadd " + simdLoadBase + " " + bvHexLit(k, 64) + ")";
+        splitTargets.push({ goal: "(=> (bvult " + skAddr + " " + bsfSplitBase + ") " + sg + ")", laneAddr: null });
+        for (let k = 0; k < bsfSplitStride; k++) {
+          const rhs = k === 0 ? bsfSplitBase : "(bvadd " + bsfSplitBase + " " + bvHexLit(k, 64) + ")";
           splitTargets.push({ goal: "(=> (= " + skAddr + " " + rhs + ") " + sg + ")", laneAddr: rhs });
         }
         splitTargets.push({
           goal:
-            "(=> (and (bvuge " + skAddr + " " + simdLoadBase + ") (bvuge (bvsub " + skAddr + " " + simdLoadBase + ") " + bvHexLit(simdStride, 64) + ")) " + sg + ")",
+            "(=> (and (bvuge " + skAddr + " " + bsfSplitBase + ") (bvuge (bvsub " + skAddr + " " + bsfSplitBase + ") " + bvHexLit(bsfSplitStride, 64) + ")) " + sg + ")",
           laneAddr: null,
         });
       } else if (!usesSk) {
-        for (let k = 0; k < simdStride; k++) {
-          const rhs = k === 0 ? simdLoadBase : "(bvadd " + simdLoadBase + " " + bvHexLit(k, 64) + ")";
+        const bsfLaneW = Math.min(bsfSplitStride, bsfChunkW);
+        for (let k = 0; k < bsfLaneW; k++) {
+          const rhs = k === 0 ? bsfSplitBase : "(bvadd " + bsfSplitBase + " " + bvHexLit(k, 64) + ")";
           splitTargets.push({ goal: "(=> (= " + bsfSym + " " + bvHexLit(k, bsfBits) + ") " + sg + ")", laneAddr: rhs });
         }
-        splitTargets.push({ goal: "(=> (bvuge " + bsfSym + " " + bvHexLit(simdStride, bsfBits) + ") " + sg + ")", laneAddr: null });
+        splitTargets.push({ goal: "(=> (bvuge " + bsfSym + " " + bvHexLit(bsfLaneW, bsfBits) + ") " + sg + ")", laneAddr: null });
       }
+    } else if (
+      storeMemSym !== null &&
+      storeBase !== null &&
+      storeWidth > 0 &&
+      usesSk &&
+      hasGoalForall &&
+      primaryPtr !== null &&
+      sg.indexOf("(select " + storeMemSym + " ") >= 0 &&
+      sg.indexOf("(bvadd " + primaryPtr + " " + sk + ")") >= 0
+    ) {
+      const skAddr = "(bvadd " + primaryPtr + " " + sk + ")";
+      splitTargets.push({ goal: "(=> (bvult " + skAddr + " " + storeBase + ") " + sg + ")", laneAddr: null });
+      for (let k = 0; k < storeWidth; k++) {
+        const rhs = k === 0 ? storeBase : "(bvadd " + storeBase + " " + bvHexLit(k, 64) + ")";
+        splitTargets.push({ goal: "(=> (= " + skAddr + " " + rhs + ") " + sg + ")", laneAddr: rhs, laneIdx: k });
+      }
+      splitTargets.push({
+        goal:
+          "(=> (and (bvuge " + skAddr + " " + storeBase + ") (bvuge (bvsub " + skAddr + " " + storeBase + ") " + bvHexLit(storeWidth, 64) + ")) " + sg + ")",
+        laneAddr: null,
+        omitStore: true,
+      });
+    } else if (
+      bsfSym === null &&
+      simdLoadSym !== null &&
+      simdLoadBase !== null &&
+      simdStride === 16 &&
+      headerDecls.every((d) => d.indexOf("BitVec 256") < 0 && d.indexOf("BitVec 512") < 0) &&
+      primaryPtr !== null &&
+      sg.indexOf("(bvadd " + primaryPtr + " " + sk + ")") >= 0 &&
+      sg.indexOf("(ite (bvule ") < 0 &&
+      usedSyms.has(simdLoadSym) &&
+      usesSk &&
+      hasGoalForall &&
+      sg.indexOf("(select ") >= 0
+    ) {
+      const skAddr =
+        primaryPtr !== null && sg.indexOf("(bvadd " + primaryPtr + " " + sk + ")") >= 0
+          ? "(bvadd " + primaryPtr + " " + sk + ")"
+          : sk;
+      splitTargets.push({ goal: "(=> (bvult " + skAddr + " " + simdLoadBase + ") " + sg + ")", laneAddr: null });
+      for (let k = 0; k < simdStride; k++) {
+        const rhs = k === 0 ? simdLoadBase : "(bvadd " + simdLoadBase + " " + bvHexLit(k, 64) + ")";
+        splitTargets.push({ goal: "(=> (= " + skAddr + " " + rhs + ") " + sg + ")", laneAddr: rhs });
+      }
+      splitTargets.push({
+        goal:
+          "(=> (and (bvuge " + skAddr + " " + simdLoadBase + ") (bvuge (bvsub " + skAddr + " " + simdLoadBase + ") " + bvHexLit(simdStride, 64) + ")) " + sg + ")",
+        laneAddr: null,
+      });
     }
     const isSplit = splitTargets.length > 0;
     const isMaskSplit = !isSplit && (sg.startsWith("(=> (= ((_ extract ") || (sg.startsWith("(=> (= ") && sg.indexOf("#x0000000000000000)") >= 0));
     const emitTargets = isSplit ? splitTargets : [{ goal: sg, laneAddr: null }];
 
     for (let et = 0; et < emitTargets.length; et++) {
-      const target = emitTargets[et] as { goal: string; laneAddr: string | null };
+      const target = emitTargets[et] as { goal: string; laneAddr: string | null; omitStore?: boolean; laneIdx?: number };
       const targetGoal = target.goal;
-      const omitSimdLoad = isSplit && target.laneAddr === null && simdLoadSym !== null;
-      const lines: string[] = ["(set-logic QF_ABV)", ...headerDecls];
+      const omitSimdLoad =
+        isSplit && target.laneAddr === null && simdLoadSym !== null && (usesSk || pathQf.length > 0);
+      const omitStoreDef = target.omitStore === true && storeMemSym !== null;
+      const lines: string[] = [pathNegExForalls.length > 0 ? "(set-logic AUFBV)" : "(set-logic QF_ABV)", ...headerDecls];
       if (usesSk) lines.push("(declare-const " + sk + " (_ BitVec 64))");
-      for (let i = 0; i < effectivePreAssertsQf.length; i++) lines.push("(assert " + (effectivePreAssertsQf[i] as string) + ")");
-      if (effectivePreInvQf !== null) lines.push("(assert " + effectivePreInvQf + ")");
+      const hasStackFrameInInv = effectivePreInvQf !== null && effectivePreInvQf.indexOf("_rsp") >= 0;
+      const targetNeedsRsp =
+        hasStackFrameInInv ||
+        targetGoal.indexOf("rsp") >= 0 ||
+        activeDefs.some((d) => d.indexOf("rsp") >= 0) ||
+        hypForalls.some((hf) => hf.body.indexOf("rsp") >= 0);
+      const targetNeedsVec =
+        target.laneIdx !== undefined ||
+        targetGoal.indexOf("xmm") >= 0 ||
+        targetGoal.indexOf("ymm") >= 0 ||
+        targetGoal.indexOf("zmm") >= 0;
+      const targetIsPureLinear =
+        !sgHasSelect &&
+        !usesSk &&
+        !targetNeedsVec &&
+        targetGoal.indexOf("bvand") < 0 &&
+        targetGoal.indexOf("bvor") < 0 &&
+        targetGoal.indexOf("bvxor") < 0 &&
+        targetGoal.indexOf("bvmul") < 0;
+      const dropUnusedRsp = storeMemSym !== null && !targetNeedsRsp;
+      for (let i = 0; i < effectivePreAssertsQf.length; i++) {
+        const pa = effectivePreAssertsQf[i] as string;
+        if (dropUnusedRsp && pa.indexOf("s0_rsp") >= 0) continue;
+        lines.push("(assert " + pa + ")");
+      }
+      if (effectivePreInvQf !== null) {
+        const defsUseVec = activeDefs.some((d) => d.indexOf("xmm") >= 0 || d.indexOf("ymm") >= 0 || d.indexOf("zmm") >= 0);
+        const kept = splitTopAnds(effectivePreInvQf).filter((c) => {
+          // Always drop auto-framed `(= sl_XX_xmmK ...)` for vector registers not referenced in defs or goal.
+          const mVecFrame = c.match(/^\(= (sl_[0-9a-f]+_(?:xmm|ymm|zmm)\d+) /);
+          if (mVecFrame !== null) {
+            const vSym = mVecFrame[1] as string;
+            if (targetGoal.indexOf(vSym) < 0 && !activeDefs.some((d) => d.indexOf(vSym) >= 0)) return false;
+          }
+          if (!defsUseVec && !targetNeedsVec && (c.indexOf("xmm") >= 0 || c.indexOf("ymm") >= 0 || c.indexOf("zmm") >= 0)) return false;
+          if ((omitStoreDef || targetIsPureLinear) && c.indexOf("(select ") >= 0) return false;
+          if (targetIsPureLinear && c.indexOf("bvand") >= 0) return false;
+          if (dropUnusedRsp && c.indexOf("_rsp") >= 0) return false;
+          return true;
+        });
+        if (kept.length > 0) lines.push("(assert " + (kept.length === 1 ? (kept[0] as string) : "(and " + kept.join(" ") + ")") + ")");
+      }
+      const omitSelectsInTail = isSplit && target.laneAddr === null && usesSk && hasGoalForall && bsfSym !== null;
+      const wideVecSyms = new Set<string>();
+      if (omitSelectsInTail) {
+        for (let h = 0; h < headerDecls.length; h++) {
+          const hd = headerDecls[h] as string;
+          const mW = hd.match(/^\(declare-const (t_\d+) \(_ BitVec (?:128|256|512)\)\)$/);
+          if (mW !== null) wideVecSyms.add(mW[1] as string);
+        }
+      }
+      const droppedVecMemSyms = new Set<string>();
       for (let i = 0; i < activeDefs.length; i++) {
         const ad = activeDefs[i] as string;
-        if (omitSimdLoad && ad.startsWith("(= ")) {
+        if (ad.startsWith("(= ")) {
           const sp = ad.indexOf(" ", 3);
           const sym = sp > 3 ? ad.slice(3, sp) : "";
-          if (sym === simdLoadSym || simdLoadConsumers.has(sym)) continue;
+          if (omitSelectsInTail && sym !== "" && sym !== bsfSym) {
+            const rhs = ad.slice(sp + 1);
+            let dropIt = rhs.indexOf("(select ") >= 0;
+            if (!dropIt && droppedVecMemSyms.size > 0 && rhs.indexOf("zero_extend") < 0) {
+              const toks = rhs.match(/\btb?_\d+\b/g);
+              if (toks !== null) {
+                for (let ti = 0; ti < toks.length; ti++) {
+                  if (droppedVecMemSyms.has(toks[ti] as string)) {
+                    dropIt = true;
+                    break;
+                  }
+                }
+              }
+            }
+            if (dropIt) {
+              // Only propagate through wide vector temps (128/256/512-bit); once a scalar
+              // bitmask (e.g. `t_7` from `vpcmpeqb`/`vpmovmskb`) is severed from memory,
+              // keep every downstream scalar defining assertion (such as `(= t_8 (bvand t_7 t_7))`).
+              if (wideVecSyms.has(sym)) droppedVecMemSyms.add(sym);
+              continue;
+            }
+          }
+          if (omitSimdLoad && (sym === simdLoadSym || simdLoadConsumers.has(sym))) continue;
+          if (omitStoreDef && sym === storeMemSym) continue;
         }
         lines.push("(assert " + ad + ")");
       }
       for (let i = 0; i < effectivePathQf.length; i++) lines.push("(assert " + (effectivePathQf[i] as string) + ")");
+      for (let i = 0; i < pathNegExForalls.length; i++) {
+        const nef = pathNegExForalls[i] as { raw: string; varName: string; body: string };
+        lines.push("(assert " + nef.raw + ")");
+        const goalTemps = targetGoal.match(/\bt_\d+\b/g);
+        if (goalTemps !== null) {
+          const seen = new Set<string>();
+          for (let g = 0; g < goalTemps.length && seen.size < 4; g++) {
+            const gt = goalTemps[g] as string;
+            if (seen.has(gt)) continue;
+            seen.add(gt);
+            lines.push("(assert " + substSmtSymbol(nef.body, nef.varName, gt) + ")");
+          }
+        }
+      }
       for (let i = 0; i < chainedConds.length; i++) lines.push("(assert " + (chainedConds[i] as string) + ")");
+      for (let i = 0; i < partExtraChained.length; i++) lines.push("(assert " + (partExtraChained[i] as string) + ")");
       for (let i = 0; i < hypForalls.length; i++) {
         const hf = hypForalls[i] as { varName: string; body: string };
         if (!hf.varName.startsWith("fa_")) {
@@ -4609,8 +7380,25 @@ function buildSingleScalarQuantQfParts(
             }
           }
           if (!isSplit && !isMaskSplit && sgHasSelect) {
-            for (let w = 0; w < witnesses.length && w < 16; w++) {
-              lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, witnesses[w] as string) + ")");
+            let unrollJTerm: string | null = null;
+            if (!usesSk) {
+              const unrollPfx = "(and (bvule #x0000000000000000 ";
+              const uIdx = sg.indexOf(unrollPfx);
+              if (uIdx >= 0) {
+                const jStart = uIdx + unrollPfx.length;
+                const jEnd = sg.charCodeAt(jStart) === 0x28
+                  ? findMatchingParenSmt(sg, jStart) + 1
+                  : sg.indexOf(")", jStart);
+                if (jEnd > jStart) {
+                  const cand = sg.slice(jStart, jEnd).trim();
+                  if (cand.length > 0) unrollJTerm = cand;
+                }
+              }
+            }
+            if (unrollJTerm === null || witnesses.length <= 16) {
+              for (let w = 0; w < witnesses.length && w < 16; w++) {
+                lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, witnesses[w] as string) + ")");
+              }
             }
             if (!usesSk && primaryPtr !== null) {
               const goalAddrs: string[] = [];
@@ -4624,19 +7412,15 @@ function buildSingleScalarQuantQfParts(
             }
             // Also extract exact unrolled index `J` from `(and (bvule #x0000000000000000 <J>) (bvult <J> ...))`
             // so bodies reading `p[J + off1]` / `p[J + off2]` instantiate `hypForalls` at `J` directly.
-            if (!usesSk) {
-              const unrollPfx = "(and (bvule #x0000000000000000 ";
-              const uIdx = sg.indexOf(unrollPfx);
-              if (uIdx >= 0) {
-                const jStart = uIdx + unrollPfx.length;
-                const jEnd = sg.charCodeAt(jStart) === 0x28
-                  ? findMatchingParenSmt(sg, jStart) + 1
-                  : sg.indexOf(")", jStart);
-                if (jEnd > jStart) {
-                  const jTerm = sg.slice(jStart, jEnd).trim();
-                  if (jTerm.length > 0) {
-                    lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, jTerm) + ")");
-                  }
+            if (unrollJTerm !== null) {
+              lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, unrollJTerm) + ")");
+              const mStepJ = hf.body.match(new RegExp("\\(bvsub " + hf.varName + " ([A-Za-z_][A-Za-z0-9_]*)\\)"));
+              if (mStepJ !== null) {
+                const stepSym = mStepJ[1] as string;
+                let cur = "(bvsub " + unrollJTerm + " " + stepSym + ")";
+                for (let st = 0; st < 3; st++) {
+                  lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, cur) + ")");
+                  cur = "(bvsub " + cur + " " + stepSym + ")";
                 }
               }
             }
@@ -4645,6 +7429,11 @@ function buildSingleScalarQuantQfParts(
           if (isSplit) {
             if (target.laneAddr !== null) {
               lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, target.laneAddr) + ")");
+            }
+            if (storeMemSym !== null && !omitStoreDef) {
+              for (let a = 0; a < sgSelectAddrs.length; a++) {
+                lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, sgSelectAddrs[a] as string) + ")");
+              }
             }
           } else {
             for (let a = 0; a < sgSelectAddrs.length; a++) {
@@ -4674,13 +7463,538 @@ function buildSingleScalarQuantQfParts(
                   lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, "(bvsub (bvadd " + primaryPtr + " " + sk + ") " + relBase + ")") + ")");
                 }
               }
+              if (!hf.varName.startsWith("fa_")) {
+                // For periodic recurrence `forall`s referencing `(bvsub qv step)` (e.g., overlapping wildcopy),
+                // chain up to 3 backward steps `sk - step`, `sk - 2*step`, `sk - 3*step`.
+                const mStep = hf.body.match(new RegExp("\\(bvsub " + hf.varName + " ([A-Za-z_][A-Za-z0-9_]*)\\)"));
+                if (mStep !== null) {
+                  const stepSym = mStep[1] as string;
+                  let cur = "(bvsub " + sk + " " + stepSym + ")";
+                  for (let st = 0; st < 3; st++) {
+                    lines.push("(assert " + substSmtSymbol(hf.body, hf.varName, cur) + ")");
+                    cur = "(bvsub " + cur + " " + stepSym + ")";
+                  }
+                }
+              }
             }
           }
         }
       }
       lines.push("(assert (not " + targetGoal + "))");
       lines.push("(check-sat)");
-      outParts.push(lines);
+      const hasWideVecDecl = headerDecls.some(
+        (d) => d.indexOf("BitVec 512") >= 0 || d.indexOf("BitVec 256") >= 0 || d.indexOf("BitVec 128") >= 0,
+      );
+      if (storeMemSym !== null || hasWideVecDecl) {
+        // Prune unused `(declare-const ...)` lines on memory-store and SIMD kernels so pure 64-bit
+        // QF_AUFBV parts without vector assertions can discharge in milliseconds via `lia-fastpath`.
+        outParts.push(pruneUnusedDecls(lines));
+      } else {
+        outParts.push(lines);
+      }
+    }
+  }
+  return outParts;
+}
+
+function buildVpmovmskbBsfChainedParts(
+  headerDecls: readonly string[],
+  preAsserts: readonly string[],
+  preInv: string | null,
+  defs: readonly string[],
+  path: readonly string[],
+  goal: string,
+): string[][] | null {
+  if (preInv === null || goal.indexOf("(forall ") < 0) return null;
+  const defBySym = new Map<string, string>();
+  const rhsBySym = new Map<string, string>();
+  for (let i = 0; i < defs.length; i++) {
+    const df = defs[i] as string;
+    if (df.startsWith("(= ") && df.endsWith(")")) {
+      const sp = df.indexOf(" ", 3);
+      if (sp > 3) {
+        const sym = df.slice(3, sp);
+        defBySym.set(sym, df);
+        rhsBySym.set(sym, df.slice(sp + 1, df.length - 1));
+      }
+    }
+  }
+  let bsfSym: string | null = null;
+  let zextSym: string | null = null;
+  let mLast: string | null = null;
+  for (const [sym, rhs] of rhsBySym.entries()) {
+    if (rhs.startsWith("(ite (= ((_ extract 0 0) ") && rhs.indexOf("#x0000000000000000 (ite (= ((_ extract 1 1) ") >= 0) {
+      const mIn = rhs.match(/^\(ite \(= \(\(_ extract 0 0\) (t_\d+)\) #b1\)/);
+      if (mIn !== null) {
+        const zs = mIn[1] as string;
+        const zRhs = rhsBySym.get(zs);
+        const mZ = zRhs !== undefined ? zRhs.match(/^\(\(_ zero_extend 32\) (t_\d+)\)$/) : null;
+        if (mZ !== null) {
+          bsfSym = sym;
+          zextSym = zs;
+          mLast = mZ[1] as string;
+          break;
+        }
+      }
+    }
+  }
+  if (bsfSym === null || zextSym === null || mLast === null) return null;
+
+  let bsfOutSym = bsfSym;
+  let bsfZeroFlag: string | null = null;
+  for (const [sym, rhs] of rhsBySym.entries()) {
+    const mW = rhs.match(new RegExp("^\\(ite (tb_\\d+) ubv_\\d+ " + bsfSym + "\\)$"));
+    if (mW !== null) {
+      bsfOutSym = sym;
+      bsfZeroFlag = mW[1] as string;
+      break;
+    }
+  }
+  let outPtrSym: string | null = null;
+  let chunkBaseSym: string | null = null;
+  for (const [sym, rhs] of rhsBySym.entries()) {
+    const mOut = rhs.match(new RegExp("^\\(bvadd ([A-Za-z_][A-Za-z0-9_]*) (?:" + bsfSym + "|" + bsfOutSym + ")\\)$"));
+    if (mOut !== null) {
+      outPtrSym = sym;
+      chunkBaseSym = mOut[1] as string;
+      break;
+    }
+  }
+  if (outPtrSym === null || chunkBaseSym === null) return null;
+
+  const chunkBaseChainDefs: string[] = [];
+  let rootBase = chunkBaseSym;
+  let extraOff = 0;
+  for (let hops = 0; hops < 4; hops++) {
+    const bDef = defBySym.get(rootBase);
+    if (bDef === undefined) break;
+    const mAdd = bDef.match(/^\(= t_\d+ \(bvadd ([A-Za-z_][A-Za-z0-9_]*) #x([0-9a-f]{16})\)\)$/);
+    if (mAdd === null) break;
+    const stepVal = parseInt((mAdd[2] as string).slice(-4), 16);
+    if (stepVal !== 32) break;
+    chunkBaseChainDefs.unshift(bDef);
+    rootBase = mAdd[1] as string;
+    extraOff += stepVal;
+  }
+  const numChunks = extraOff / 32 + 1;
+  if (numChunks < 1 || numChunks > 4) return null;
+
+  type ChunkInfo = {
+    maskSym: string;
+    vAndSym: string;
+    cmp1Sym: string;
+    or1Sym: string;
+    load1Sym: string;
+    base1: string;
+    ymmM1: string;
+    ymmB1: string;
+    cmp2Sym: string;
+    or2Sym: string;
+    load2Sym: string;
+    base2: string;
+    ymmM2: string;
+    ymmB2: string;
+  };
+  const chunks: ChunkInfo[] = [];
+  let combinedMaskSym: string | null = null;
+  for (let i = 0; i < defs.length; i++) {
+    const df = defs[i] as string;
+    if (!df.startsWith("(= ")) continue;
+    const sp = df.indexOf(" ", 3);
+    if (sp < 0) continue;
+    const sym = df.slice(3, sp);
+    const rhs = df.slice(sp + 1, df.length - 1);
+    const mPm = rhs.match(/\(\(_ extract 7 7\) (t_\d+)\)+$/);
+    if (mPm === null || rhs.indexOf("((_ extract 255 255) ") < 0) continue;
+    const vSym = mPm[1] as string;
+    const vRhs = rhsBySym.get(vSym);
+    if (vRhs === undefined) continue;
+    const mAnd = vRhs.match(/^\(bvand (t_\d+) (t_\d+)\)$/);
+    if (mAnd === null) {
+      if (vRhs.startsWith("(bvor ")) combinedMaskSym = sym;
+      continue;
+    }
+    const cmp1Sym = mAnd[1] as string;
+    const cmp2Sym = mAnd[2] as string;
+    const parseCmp = (cSym: string): { orSym: string; loadSym: string; base: string; ymmM: string; ymmB: string } | null => {
+      const cRhs = rhsBySym.get(cSym);
+      if (cRhs === undefined) return null;
+      const mC = cRhs.match(/\(ite \(= \(\(_ extract 7 0\) (t_\d+)\) \(\(_ extract 7 0\) ([A-Za-z_][A-Za-z0-9_]*)\)\) #xff #x00\)+$/);
+      if (mC === null) return null;
+      const orSym = mC[1] as string;
+      const ymmB = mC[2] as string;
+      const orRhs = rhsBySym.get(orSym);
+      if (orRhs === undefined) return null;
+      const mOr = orRhs.match(/^\(bvor ([A-Za-z_][A-Za-z0-9_]*) (t_\d+)\)$/);
+      if (mOr === null) return null;
+      const ymmM = mOr[1] as string;
+      const loadSym = mOr[2] as string;
+      const loadRhs = rhsBySym.get(loadSym);
+      if (loadRhs === undefined) return null;
+      const mBase = loadRhs.match(/\(select s0_mem ([A-Za-z_][A-Za-z0-9_]*)\)+$/);
+      if (mBase === null) return null;
+      return { orSym, loadSym, base: mBase[1] as string, ymmM, ymmB };
+    };
+    const p1 = parseCmp(cmp1Sym);
+    const p2 = parseCmp(cmp2Sym);
+    if (p1 === null || p2 === null) return null;
+    chunks.push({
+      maskSym: sym,
+      vAndSym: vSym,
+      cmp1Sym,
+      or1Sym: p1.orSym,
+      load1Sym: p1.loadSym,
+      base1: p1.base,
+      ymmM1: p1.ymmM,
+      ymmB1: p1.ymmB,
+      cmp2Sym,
+      or2Sym: p2.orSym,
+      load2Sym: p2.loadSym,
+      base2: p2.base,
+      ymmM2: p2.ymmM,
+      ymmB2: p2.ymmB,
+    });
+  }
+  if (chunks.length !== numChunks || (chunks[chunks.length - 1] as ChunkInfo).maskSym !== mLast) return null;
+
+  const c0 = chunks[0] as ChunkInfo;
+  const splatRegs = [c0.ymmB1, c0.ymmB2, c0.ymmM1, c0.ymmM2];
+  const splatCjs: string[] = [];
+  const splatS0Reg = new Map<string, string>();
+  const scalarPreInvCjs: string[] = [];
+  const hypForalls: { varName: string; body: string }[] = [];
+  const preInvAll: string[] = [];
+  const preStack: string[] = [preInv];
+  while (preStack.length > 0) {
+    const cur = preStack.pop() as string;
+    const parts = splitTopAnds(cur);
+    if (parts.length > 1) {
+      for (let pi = parts.length - 1; pi >= 0; pi--) preStack.push(parts[pi] as string);
+    } else {
+      preInvAll.push(cur);
+    }
+  }
+  for (let i = 0; i < preInvAll.length; i++) {
+    const cj = preInvAll[i] as string;
+    if (cj === "(= s0_mem s0_mem)") continue;
+    if (cj.indexOf("(forall ") >= 0) {
+      const fIdx = cj.indexOf("(forall ");
+      const p = parseQuantBv64At(cj, fIdx);
+      if (p !== null && p.kind === "forall" && fIdx === 0 && p.endIdx === cj.length - 1) {
+        hypForalls.push({ varName: p.varName, body: p.body });
+      }
+      continue;
+    }
+    let isSplat = false;
+    for (let s = 0; s < splatRegs.length; s++) {
+      const sr = splatRegs[s] as string;
+      if (cj.startsWith("(= " + sr + " (concat ")) {
+        const mS0 = cj.match(/(s0_ymm\d+)\)+$/);
+        if (mS0 === null) return null;
+        splatS0Reg.set(sr, mS0[1] as string);
+        splatCjs.push(cj);
+        isSplat = true;
+        break;
+      }
+    }
+    if (!isSplat && cj.indexOf("ymm") < 0 && cj.indexOf("xmm") < 0) {
+      // Skip unused register frames (`sl_XX_rbx..r15`, `sl_XX_r11`, `sl_XX_r8` when unused in path) to keep per-lane queries tiny.
+      const mFrame = cj.match(/^\(= (sl_[0-9a-f]+_(?:rbx|rcx|rbp|r9|r10|r11|r12|r14|r15)) /);
+      if (mFrame === null || goal.indexOf(mFrame[1] as string) >= 0) {
+        scalarPreInvCjs.push(cj);
+      }
+    }
+  }
+  if (splatS0Reg.size !== 4) return null;
+
+  const pathQf: string[] = [];
+  for (let i = 0; i < path.length; i++) {
+    const pk = path[i] as string;
+    if (pk.indexOf("(forall ") >= 0 || pk.indexOf("(exists ") >= 0) return null;
+    pathQf.push(pk);
+  }
+  let primaryPtr: string | null = null;
+  for (let i = 0; i < preAsserts.length; i++) {
+    const mP = (preAsserts[i] as string).match(/^\(not \(= ([A-Za-z_][A-Za-z0-9_]*) #x0000000000000000\)\)$/);
+    if (mP !== null) {
+      primaryPtr = mP[1] as string;
+      break;
+    }
+  }
+  if (primaryPtr === null) return null;
+
+  const makePart = (asserts: readonly string[], goalExpr: string, extraDecls: readonly string[] = []): string[] => {
+    const bodyText = asserts.join("\n") + "\n" + goalExpr;
+    const out: string[] = ["(set-logic QF_ABV)", "(set-option :produce-models false)"];
+    const used = new Set<string>();
+    const toks = bodyText.match(/\b[A-Za-z_][A-Za-z0-9_]*\b/g);
+    if (toks !== null) {
+      for (let i = 0; i < toks.length; i++) used.add(toks[i] as string);
+    }
+    for (let i = 0; i < headerDecls.length; i++) {
+      const hd = headerDecls[i] as string;
+      const mD = hd.match(/^\(declare-const ([A-Za-z_][A-Za-z0-9_]*) /);
+      if (mD !== null && used.has(mD[1] as string)) out.push(hd);
+    }
+    for (let i = 0; i < extraDecls.length; i++) out.push(extraDecls[i] as string);
+    for (let i = 0; i < asserts.length; i++) out.push("(assert " + (asserts[i] as string) + ")");
+    out.push("(assert (not " + goalExpr + "))");
+    out.push("(check-sat)");
+    return out;
+  };
+  const collectDepsFor = (roots: readonly string[], stopAt: ReadonlySet<string>): string[] => {
+    const needed = new Set<string>();
+    const stack: string[] = [...roots];
+    while (stack.length > 0) {
+      const sym = stack.pop() as string;
+      if (needed.has(sym) || stopAt.has(sym)) continue;
+      const rhs = rhsBySym.get(sym);
+      if (rhs === undefined) continue;
+      needed.add(sym);
+      const toks = rhs.match(/\btb?_\d+\b/g);
+      if (toks !== null) {
+        for (let i = 0; i < toks.length; i++) {
+          const tk = toks[i] as string;
+          if (!needed.has(tk) && !stopAt.has(tk) && rhsBySym.has(tk)) stack.push(tk);
+        }
+      }
+    }
+    const ordered: string[] = [];
+    for (let i = 0; i < defs.length; i++) {
+      const df = defs[i] as string;
+      if (!df.startsWith("(= ")) continue;
+      const sp = df.indexOf(" ", 3);
+      if (sp > 3 && needed.has(df.slice(3, sp))) ordered.push(df);
+    }
+    return ordered;
+  };
+  const stopAtLoads = new Set<string>();
+  for (let c = 0; c < chunks.length; c++) {
+    const ch = chunks[c] as ChunkInfo;
+    stopAtLoads.add(ch.load1Sym);
+    stopAtLoads.add(ch.load2Sym);
+    stopAtLoads.add(ch.or1Sym);
+    stopAtLoads.add(ch.or2Sym);
+    stopAtLoads.add(ch.cmp1Sym);
+    stopAtLoads.add(ch.cmp2Sym);
+    stopAtLoads.add(ch.vAndSym);
+  }
+
+  const outParts: string[][] = [];
+
+  // Lemma 0: prove each zero chunk `m_c == 0`, `mLast != 0`, `bsfOutSym < 32`, `bsfOutSym == bsfSym`.
+  const zeroMaskLemmas: string[] = [];
+  for (let c = 0; c < chunks.length - 1; c++) {
+    zeroMaskLemmas.push("(= " + (chunks[c] as ChunkInfo).maskSym + " #x00000000)");
+  }
+  const lastNonZeroLemma = "(not (= " + mLast + " #x00000000))";
+  const bsfBoundLemma = "(bvult " + bsfOutSym + " #x0000000000000020)";
+  const bsfEqLemma = "(= " + bsfOutSym + " " + bsfSym + ")";
+  {
+    const l0Roots: string[] = [bsfOutSym, bsfSym, zextSym, mLast];
+    if (bsfZeroFlag !== null) l0Roots.push(bsfZeroFlag);
+    if (combinedMaskSym !== null) l0Roots.push(combinedMaskSym);
+    for (let c = 0; c < chunks.length; c++) l0Roots.push((chunks[c] as ChunkInfo).maskSym);
+    for (let p = 0; p < pathQf.length; p++) {
+      const toks = (pathQf[p] as string).match(/\btb?_\d+\b/g);
+      if (toks !== null) for (let t = 0; t < toks.length; t++) l0Roots.push(toks[t] as string);
+    }
+    const l0Deps = collectDepsFor(l0Roots, stopAtLoads);
+    for (let z = 0; z < zeroMaskLemmas.length; z++) {
+      outParts.push(makePart([...l0Deps, ...pathQf], zeroMaskLemmas[z] as string));
+    }
+    outParts.push(makePart([...l0Deps, ...pathQf], lastNonZeroLemma));
+    outParts.push(makePart([...l0Deps, ...pathQf, lastNonZeroLemma], bsfBoundLemma));
+    outParts.push(makePart([...l0Deps, ...pathQf, lastNonZeroLemma], bsfEqLemma));
+  }
+
+  // Lemma 1: prove all 32 lanes of the 4 splat byte equalities in 1 combined part.
+  const splatLaneLemmas: string[] = [];
+  for (let j = 0; j < 32; j++) {
+    const hi = String(j * 8 + 7);
+    const lo = String(j * 8);
+    const eqs: string[] = [];
+    for (let s = 0; s < splatRegs.length; s++) {
+      const sr = splatRegs[s] as string;
+      const s0r = splatS0Reg.get(sr) as string;
+      eqs.push("(= ((_ extract " + hi + " " + lo + ") " + sr + ") ((_ extract 7 0) " + s0r + "))");
+    }
+    splatLaneLemmas.push("(and " + eqs.join(" ") + ")");
+  }
+  outParts.push(makePart(splatCjs, "(and " + splatLaneLemmas.join(" ") + ")"));
+
+  // Lemma 2: prove all 32 `bsf` bit implications (`j < bsfOutSym => bit_j == 0` and `bsfSym == j => bit_j == 1`) in 1 part.
+  const bsfLaneLtLemmas: string[] = [];
+  const bsfLaneEqLemmas: string[] = [];
+  {
+    const bsfDefs: string[] = [];
+    for (const s of [zextSym, bsfSym, bsfZeroFlag, bsfOutSym !== bsfSym ? bsfOutSym : null]) {
+      if (s !== null) {
+        const d = defBySym.get(s);
+        if (d !== undefined) bsfDefs.push(d);
+      }
+    }
+    const allBsfLms: string[] = [];
+    for (let j = 0; j < 32; j++) {
+      const jHex = bv64Int(j);
+      const jStr = String(j);
+      const ltLm = "(=> (bvult " + jHex + " " + bsfOutSym + ") (= ((_ extract " + jStr + " " + jStr + ") " + mLast + ") #b0))";
+      const eqLm = "(=> (= " + bsfSym + " " + jHex + ") (= ((_ extract " + jStr + " " + jStr + ") " + mLast + ") #b1))";
+      bsfLaneLtLemmas.push(ltLm);
+      bsfLaneEqLemmas.push(eqLm);
+      allBsfLms.push(ltLm, eqLm);
+    }
+    outParts.push(makePart([...bsfDefs, lastNonZeroLemma, bsfEqLemma], "(and " + allBsfLms.join(" ") + ")"));
+  }
+
+  // Lemma 3: for each chunk `c`, prove all 32 lane equivalences (`bit_j(m_c) <=> byte-pair match`) in 1 part per chunk.
+  const chunkLaneLemmas: string[][] = [];
+  for (let c = 0; c < chunks.length; c++) {
+    const ch = chunks[c] as ChunkInfo;
+    const chDefs: string[] = [];
+    for (const s of [ch.load1Sym, ch.or1Sym, ch.cmp1Sym, ch.load2Sym, ch.or2Sym, ch.cmp2Sym, ch.vAndSym, ch.maskSym]) {
+      const d = defBySym.get(s);
+      if (d !== undefined) chDefs.push(d);
+    }
+    const lanes: string[] = [];
+    for (let j = 0; j < 32; j++) {
+      const hi = String(j * 8 + 7);
+      const lo = String(j * 8);
+      const jStr = String(j);
+      const a1 = j === 0 ? ch.base1 : "(bvadd " + ch.base1 + " " + bv64Int(j) + ")";
+      const a2 = j === 0 ? ch.base2 : "(bvadd " + ch.base2 + " " + bv64Int(j) + ")";
+      const lm =
+        "(= (= ((_ extract " + jStr + " " + jStr + ") " + ch.maskSym + ") #b1) " +
+        "(and (= (bvor (select s0_mem " + a1 + ") ((_ extract " + hi + " " + lo + ") " + ch.ymmM1 + ")) ((_ extract " + hi + " " + lo + ") " + ch.ymmB1 + ")) " +
+        "(= (bvor (select s0_mem " + a2 + ") ((_ extract " + hi + " " + lo + ") " + ch.ymmM2 + ")) ((_ extract " + hi + " " + lo + ") " + ch.ymmB2 + "))))";
+      lanes.push(lm);
+    }
+    outParts.push(makePart(chDefs, "(and " + lanes.join(" ") + ")"));
+    chunkLaneLemmas.push(lanes);
+  }
+
+  const outPtrDef = defBySym.get(outPtrSym) as string;
+  const scalarPath = pathQf.filter((p) => {
+    const mTb = p.match(/^\(not (tb_\d+)\)$/) ?? p.match(/^(tb_\d+)$/);
+    if (mTb === null) return false;
+    const tbDef = defBySym.get(mTb[1] as string);
+    return tbDef !== undefined && tbDef.indexOf("bvult") >= 0;
+  });
+  const scalarPathDeps = collectDepsFor(
+    scalarPath.map((p) => (p.startsWith("(not ") ? p.slice(5, p.length - 1) : p)),
+    stopAtLoads,
+  );
+  const scalarPreAsserts = preAsserts.filter(
+    (a) => a.indexOf("s0_rsp") < 0 && a.indexOf("s0_rbp") < 0 && a.indexOf("s0_rsi") < 0 && a.indexOf("s0_r8") < 0,
+  );
+  const scalarBaseAsserts = [
+    ...scalarPreAsserts,
+    ...scalarPreInvCjs.filter((c) => c.indexOf("_r8 ") < 0 || scalarPathDeps.some((d) => d.indexOf("_r8") >= 0)),
+    ...chunkBaseChainDefs,
+    outPtrDef,
+    ...scalarPathDeps,
+    ...scalarPath,
+    bsfBoundLemma,
+    bsfEqLemma,
+  ];
+
+  const conjuncts = splitTopAnds(goal);
+  for (let i = 0; i < conjuncts.length; i++) {
+    const cj = conjuncts[i] as string;
+    const fIdx = cj.indexOf("(forall ");
+    if (fIdx === 0) {
+      const parsed = parseQuantBv64At(cj, 0);
+      if (parsed === null || parsed.kind !== "forall" || parsed.endIdx !== cj.length - 1) return null;
+      const sk = "sk_0";
+      const skDecl = "(declare-const " + sk + " (_ BitVec 64))";
+      const sg = substSmtSymbol(parsed.body, parsed.varName, sk);
+      const skAddr = "(bvadd " + primaryPtr + " " + sk + ")";
+      const totalStride = numChunks * 32;
+      const preHyps: string[] = [];
+      for (let h = 0; h < hypForalls.length; h++) {
+        const hf = hypForalls[h] as { varName: string; body: string };
+        preHyps.push(substSmtSymbol(hf.body, hf.varName, sk));
+      }
+      outParts.push(makePart([...scalarBaseAsserts, ...preHyps], "(=> (bvult " + skAddr + " " + rootBase + ") " + sg + ")", [skDecl]));
+      for (let k = 0; k < totalStride; k++) {
+        const cIdx = Math.floor(k / 32);
+        const jIdx = k % 32;
+        const ch = chunks[cIdx] as ChunkInfo;
+        const rhs = k === 0 ? rootBase : "(bvadd " + rootBase + " " + bv64Int(k) + ")";
+        const laneAsserts: string[] = [...scalarBaseAsserts];
+        const b1Def = defBySym.get(ch.base1);
+        const b2Def = defBySym.get(ch.base2);
+        if (b1Def !== undefined) laneAsserts.push(b1Def);
+        if (b2Def !== undefined) laneAsserts.push(b2Def);
+        laneAsserts.push(splatLaneLemmas[jIdx] as string);
+        laneAsserts.push((chunkLaneLemmas[cIdx] as string[])[jIdx] as string);
+        if (cIdx < numChunks - 1) {
+          laneAsserts.push(zeroMaskLemmas[cIdx] as string);
+        } else {
+          laneAsserts.push(bsfLaneLtLemmas[jIdx] as string);
+        }
+        outParts.push(makePart(laneAsserts, "(=> (= " + skAddr + " " + rhs + ") " + sg + ")", [skDecl]));
+      }
+      const tailAsserts = scalarBaseAsserts.filter(
+        (a) => a.indexOf("s0_rdx") < 0 && a.indexOf("s0_r13") < 0 && a.indexOf("_rsi ") < 0 && a !== bsfEqLemma,
+      );
+      const tailCond =
+        "(and (bvuge " + skAddr + " " + rootBase + ") (bvuge (bvsub " + skAddr + " " + rootBase + ") " + bv64Int(totalStride) + "))";
+      const tailFullGoal = "(=> " + tailCond + " " + sg + ")";
+      let emittedTailSplit = false;
+      if (sg.startsWith("(=> (")) {
+        const gEnd = findMatchingParenSmt(sg, 4);
+        if (gEnd > 4) {
+          const sgGuard = sg.slice(4, gEnd + 1);
+          if (sgGuard.indexOf("(select ") < 0 && sgGuard.indexOf("ymm") < 0) {
+            const tailContraGoal = "(=> " + tailCond + " (not " + sgGuard + "))";
+            outParts.push(makePart(tailAsserts, tailContraGoal, [skDecl]));
+            outParts.push(makePart([tailContraGoal], tailFullGoal, [skDecl]));
+            emittedTailSplit = true;
+          }
+        }
+      }
+      if (!emittedTailSplit) {
+        outParts.push(makePart(tailAsserts, tailFullGoal, [skDecl]));
+      }
+    } else if (cj.indexOf("(select ") >= 0) {
+      const lastCh = chunks[numChunks - 1] as ChunkInfo;
+      const b1Def = defBySym.get(lastCh.base1);
+      const b2Def = defBySym.get(lastCh.base2);
+      // Extract `(bvult (bvsub outPtr primaryPtr) lenSym)` if present in `cj` and prove it once as a
+      // pure `QF_BV` lemma (discharged by `lia-fastpath` in ~15ms), so all 32 `bsf` match parts drop
+      // `r8`/`r12` bounds and solve in ~30ms each!
+      const mOutLt = cj.match(new RegExp("\\(bvult \\(bvsub " + outPtrSym + " " + primaryPtr + "\\) ([A-Za-z_][A-Za-z0-9_]*)\\)"));
+      const outLtLemma = mOutLt !== null ? mOutLt[0] : null;
+      if (outLtLemma !== null) {
+        outParts.push(makePart(scalarBaseAsserts, outLtLemma));
+      }
+      const matchBase =
+        outLtLemma !== null
+          ? [
+              ...scalarBaseAsserts.filter(
+                (a) =>
+                  a.indexOf("_r8") < 0 &&
+                  a.indexOf("s0_r12") < 0 &&
+                  a.indexOf("bvult") < 0 &&
+                  a.indexOf("bvule") < 0 &&
+                  a.indexOf("bvuge") < 0,
+              ),
+              outLtLemma,
+            ]
+          : scalarBaseAsserts;
+      for (let j = 0; j < 32; j++) {
+        const laneAsserts: string[] = [...matchBase];
+        if (b1Def !== undefined) laneAsserts.push(b1Def);
+        if (b2Def !== undefined) laneAsserts.push(b2Def);
+        laneAsserts.push(splatLaneLemmas[j] as string);
+        laneAsserts.push(bsfLaneEqLemmas[j] as string);
+        laneAsserts.push((chunkLaneLemmas[numChunks - 1] as string[])[j] as string);
+        outParts.push(makePart(laneAsserts, "(=> (= " + bsfSym + " " + bv64Int(j) + ") " + cj + ")"));
+      }
+      outParts.push(makePart(scalarBaseAsserts, "(=> (bvuge " + bsfSym + " #x0000000000000020) " + cj + ")"));
+    } else {
+      outParts.push(makePart(scalarBaseAsserts, cj));
     }
   }
   return outParts;
@@ -4953,8 +8267,59 @@ function buildScalarQuantQfParts(
   goal: string,
   ptrBases: readonly string[],
 ): string[][] | null {
+  const vpmovmskbBsfParts = buildVpmovmskbBsfChainedParts(headerDecls, preAsserts, preInv, defs, path, goal);
+  if (vpmovmskbBsfParts !== null) return vpmovmskbBsfParts;
   const vpshufbParts = buildVpshufbLutChainedParts(headerDecls, preAsserts, preInv, defs, path, goal);
   if (vpshufbParts !== null) return vpshufbParts;
+  // Dead-path pure-BV contradiction discharge: when a negated `bvor`-tree zero-test `(not tb_or)`
+  // appears alongside positive zero-tests for every leaf mask in the tree, prove `false` once in
+  // vector-free `QF_BV` and chain `false` to discharge the goal without expanding wide SIMD chunks.
+  const deadBvor = analyzeBvorMaskTree(defs, path);
+  if (
+    deadBvor !== null &&
+    deadBvor.orNegated &&
+    deadBvor.leaves.every((lf) => {
+      const lp = deadBvor.leafPaths.get(lf);
+      return lp !== undefined && !lp.negated;
+    })
+  ) {
+    const scalarDecls = headerDecls.filter(
+      (d) =>
+        d.indexOf("(Array ") < 0 &&
+        d.indexOf("BitVec 512") < 0 &&
+        d.indexOf("BitVec 256") < 0 &&
+        d.indexOf("BitVec 128") < 0 &&
+        d.indexOf("zmm") < 0 &&
+        d.indexOf("ymm") < 0 &&
+        d.indexOf("xmm") < 0,
+    );
+    const leafTestDefs: string[] = [];
+    const leafPathAsserts: string[] = [];
+    for (let li = 0; li < deadBvor.leaves.length; li++) {
+      const lp = deadBvor.leafPaths.get(deadBvor.leaves[li] as string) as BvorLeafPathInfo;
+      for (let ti = 0; ti < lp.testDefRaws.length; ti++) leafTestDefs.push("(assert " + (lp.testDefRaws[ti] as string) + ")");
+      leafPathAsserts.push("(assert " + lp.pathExpr + ")");
+    }
+    const falsePart: string[] = [
+      "(set-logic QF_BV)",
+      ...scalarDecls,
+      ...deadBvor.treeDefRaws.map((d) => "(assert " + d + ")"),
+      ...leafTestDefs,
+      "(assert " + deadBvor.orPathExpr + ")",
+      ...leafPathAsserts,
+      "(assert (not false))",
+      "(check-sat)",
+    ];
+    const goalHasQuant = goal.indexOf("(forall ") >= 0 || goal.indexOf("(exists ") >= 0;
+    const goalPart: string[] = [
+      goalHasQuant ? "(set-logic AUFBV)" : "(set-logic QF_ABV)",
+      ...headerDecls,
+      "(assert false)",
+      "(assert (not " + goal + "))",
+      "(check-sat)",
+    ];
+    return [falsePart, goalPart];
+  }
   const hasAnyQuant =
     goal.indexOf("(forall ") >= 0 ||
     goal.indexOf("(exists ") >= 0 ||
@@ -5006,6 +8371,56 @@ function buildScalarQuantQfParts(
               }
             }
             return null;
+          }
+        }
+      }
+    }
+    if (cj.startsWith("(ite ") && cj.endsWith(")") && (cj.indexOf("(forall ((") >= 0 || cj.indexOf("(exists ((") >= 0)) {
+      const cStart = 5;
+      const cEnd = cj.charCodeAt(cStart) === 0x28 ? findMatchingParenSmt(cj, cStart) : cj.indexOf(" ", cStart) - 1;
+      if (cEnd > cStart && cEnd + 2 < cj.length) {
+        const condExpr = cj.slice(cStart, cEnd + 1).trim();
+        if (condExpr.indexOf("(forall ") < 0 && condExpr.indexOf("(exists ") < 0) {
+          const rest = cj.slice(cEnd + 1, cj.length - 1).trim();
+          const tEnd = rest.startsWith("(") ? findMatchingParenSmt(rest, 0) : rest.indexOf(" ") - 1;
+          if (tEnd > 0 && tEnd + 1 < rest.length) {
+            const thenExpr = rest.slice(0, tEnd + 1).trim();
+            const elseExpr = rest.slice(tEnd + 1).trim();
+            const eEnd = elseExpr.startsWith("(") ? findMatchingParenSmt(elseExpr, 0) : elseExpr.length - 1;
+            if (elseExpr.length > 0 && eEnd === elseExpr.length - 1) {
+              const wrapImp = (antecedent: string, branchCj: string): string => {
+                if (branchCj.startsWith("(forall ((")) {
+                  const pFa = parseQuantBv64At(branchCj, 0);
+                  if (pFa !== null && pFa.kind === "forall" && pFa.endIdx === branchCj.length - 1 && !new RegExp("\\b" + pFa.varName + "\\b").test(antecedent)) {
+                    return "(forall ((" + pFa.varName + " (_ BitVec 64))) (=> " + antecedent + " " + pFa.body + "))";
+                  }
+                }
+                return "(=> " + antecedent + " " + branchCj + ")";
+              };
+              const thenCjs = splitTopAnds(thenExpr);
+              const elseCjs = splitTopAnds(elseExpr);
+              const branchParts: string[][] = [];
+              let iteOk = true;
+              for (let t = 0; t < thenCjs.length; t++) {
+                const subGoal = wrapImp(condExpr, thenCjs[t] as string);
+                const partsT = buildSingleScalarQuantQfParts(headerDecls, preAsserts, preInv, defs, path, subGoal, ptrBases, emittedLemmas);
+                if (partsT === null) { iteOk = false; break; }
+                for (let k = 0; k < partsT.length; k++) branchParts.push(partsT[k] as string[]);
+              }
+              if (iteOk) {
+                const notCond = "(not " + condExpr + ")";
+                for (let e = 0; e < elseCjs.length; e++) {
+                  const subGoal = wrapImp(notCond, elseCjs[e] as string);
+                  const partsE = buildSingleScalarQuantQfParts(headerDecls, preAsserts, preInv, defs, path, subGoal, ptrBases, emittedLemmas);
+                  if (partsE === null) { iteOk = false; break; }
+                  for (let k = 0; k < partsE.length; k++) branchParts.push(partsE[k] as string[]);
+                }
+              }
+              if (iteOk) {
+                for (let k = 0; k < branchParts.length; k++) allParts.push(branchParts[k] as string[]);
+                continue;
+              }
+            }
           }
         }
       }
@@ -5113,6 +8528,78 @@ function byteSpanRefToU64Expr(ref: SpecByteSpanRef, params: readonly SpecParam[]
   return pRef;
 }
 
+/**
+ * Decode reachable x86-64 instructions starting at offset 0.
+ * Fast path: linear `decodeLeaf(bytes)`. If linear decoding fails on unreachable zero/NOP
+ * alignment padding after an unconditional `jmp`/`ret`, falls back to CFG-reachable decoding
+ * through the same `decodeLeaf` decoder, failing closed if any skipped byte is not `0x00`/`0x90`
+ * or if any reachable instruction fails to decode.
+ */
+export function decodeReachableX64(
+  bytes: readonly number[],
+): { ok: true; insns: DecodedInsn[] } | { ok: false; offset: number; message: string } {
+  const linear = decodeLeaf(bytes);
+  if (linear.ok) return { ok: true, insns: linear.insns };
+  const byOff = new Map<number, DecodedInsn>();
+  const work: number[] = [0];
+  const visited = new Set<number>();
+  const covered = new Uint8Array(bytes.length);
+  while (work.length > 0) {
+    let cur = work.pop() as number;
+    while (cur >= 0 && cur < bytes.length && !visited.has(cur)) {
+      visited.add(cur);
+      let found: DecodedInsn | null = null;
+      const maxLen = Math.min(15, bytes.length - cur);
+      for (let len = 1; len <= maxLen; len++) {
+        const sub = decodeLeaf(bytes.slice(cur, cur + len));
+        if (sub.ok && sub.insns.length === 1) {
+          const di = sub.insns[0] as DecodedInsn;
+          found = {
+            ...di,
+            offset: cur,
+            branchTarget: di.branchTarget !== null ? cur + di.branchTarget : null,
+          };
+          break;
+        }
+      }
+      if (found === null) {
+        return { ok: false, offset: cur, message: linear.message };
+      }
+      byOff.set(cur, found);
+      for (let b = 0; b < found.length; b++) covered[cur + b] = 1;
+      const op = found.opName;
+      if (found.branchTarget !== null && found.branchTarget >= 0 && found.branchTarget < bytes.length && !visited.has(found.branchTarget)) {
+        work.push(found.branchTarget);
+      }
+      if (op === "ret" || op === "jmp") break;
+      cur += found.length;
+    }
+  }
+  for (let i = 0; i < bytes.length; i++) {
+    if (covered[i] === 0 && bytes[i] !== 0x00 && bytes[i] !== 0x90) {
+      return { ok: false, offset: linear.offset, message: linear.message };
+    }
+  }
+  const insns = Array.from(byOff.values()).sort((a, b) => a.offset - b.offset);
+  return insns.length > 0 ? { ok: true, insns } : { ok: false, offset: linear.offset, message: linear.message };
+}
+
+function readStackU64(mem: string, rspBase: string, disp: number): string {
+  const bytes8: string[] = [];
+  for (let b = 7; b >= 0; b--) {
+    const off = disp + b;
+    const addr = off === 0 ? rspBase : "(bvadd " + rspBase + " " + bv64Int(off) + ")";
+    bytes8.push("(select " + mem + " " + addr + ")");
+  }
+  return "(concat " + bytes8.join(" ") + ")";
+}
+
+export type ProveCallerStackWindow = {
+  forbiddenPrefixBytes: number;
+  windowBytes: number;
+  writable: boolean;
+};
+
 export function emitX64ProofVcs(
   bytes: readonly number[],
   spec: RoutineSpec,
@@ -5120,6 +8607,7 @@ export function emitX64ProofVcs(
   eraseOnly: boolean = false,
   smtOnly: boolean = false,
   fragmentExits: readonly number[] = [],
+  callerStackWindow: ProveCallerStackWindow | null = null,
 ): VcEmitResult {
   const seenParams = new Set<string>();
   for (let i = 0; i < spec.params.length; i++) {
@@ -5146,7 +8634,7 @@ export function emitX64ProofVcs(
     seenLets.add(nm);
   }
 
-  const decoded = decodeLeaf(bytes);
+  const decoded = decodeReachableX64(bytes);
   if (!decoded.ok) {
     return { ok: false, code: "prove-decode-failed", message: decoded.message };
   }
@@ -5377,7 +8865,7 @@ export function emitX64ProofVcs(
     const regName = paramBindings.get(p.name);
     if (regName === undefined) continue;
     const extLoc: ExtendedParamLoc | null = parseExtendedParamLoc(regName);
-    if (extLoc !== null && extLoc.kind !== "stack_u8") {
+    if (extLoc !== null && extLoc.kind !== "stack_u8" && extLoc.kind !== "stack_u64") {
       if (extLoc.minBits > effVecBits) effVecBits = extLoc.minBits;
     }
   }
@@ -5408,8 +8896,13 @@ export function emitX64ProofVcs(
         const vSym = entry.st.vecs?.get("xmm" + String(extLoc.vecIdx)) ?? null;
         if (vSym === null) return { ok: false, code: "prove-binding-error", message: `vector location '${regName}' unavailable` };
         const byteTerm = "((_ extract 7 0) " + vSym + ")";
-        const repCount = effVecBits / 8;
-        preAsserts.push("(= " + vSym + " ((_ repeat " + String(repCount) + ") " + byteTerm + "))");
+        const declaredBits = extLoc.minBits;
+        const repCount = declaredBits / 8;
+        const targetSlice =
+          declaredBits === effVecBits
+            ? vSym
+            : "((_ extract " + String(declaredBits - 1) + " 0) " + vSym + ")";
+        preAsserts.push("(= " + targetSlice + " ((_ repeat " + String(repCount) + ") " + byteTerm + "))");
         pTerm = byteTerm;
       } else if (extLoc.kind === "vec_lut16") {
         const vSym = entry.st.vecs?.get("xmm" + String(extLoc.vecIdx)) ?? null;
@@ -5431,6 +8924,11 @@ export function emitX64ProofVcs(
         const addrHi = "(bvadd s0_rsp " + bv64Int(extLoc.disp + 1) + ")";
         extStackReadRegions.push({ lo: addr, hi: addrHi });
         pTerm = "(select s0_mem " + addr + ")";
+      } else if (extLoc.kind === "stack_u64") {
+        const addr = extLoc.disp === 0 ? "s0_rsp" : "(bvadd s0_rsp " + bv64Int(extLoc.disp) + ")";
+        const addrHi = "(bvadd s0_rsp " + bv64Int(extLoc.disp + 8) + ")";
+        extStackReadRegions.push({ lo: addr, hi: addrHi });
+        pTerm = readStackU64("s0_mem", "s0_rsp", extLoc.disp);
       }
     } else {
       const raw = readReg(entry.st, regName);
@@ -5465,7 +8963,36 @@ export function emitX64ProofVcs(
     }
     return raw;
   };
+  const lowerSpanExpr64 = (span: SpecSpanExpr): { term: string; noOverflow: string[] } | null => {
+    if (span.op === "const") {
+      if (!Number.isSafeInteger(span.value) || span.value < 0) return null;
+      return { term: bv64Int(span.value), noOverflow: [] };
+    }
+    if (span.op === "param") {
+      const t = readSpan64(span.name);
+      if (t === null) return null;
+      return { term: t, noOverflow: [] };
+    }
+    const a = lowerSpanExpr64(span.a);
+    const b = lowerSpanExpr64(span.b);
+    if (a === null || b === null) return null;
+    const noOverflow = [...a.noOverflow, ...b.noOverflow];
+    if (span.op === "add") {
+      const term = "(bvadd " + a.term + " " + b.term + ")";
+      noOverflow.push("(bvuge " + term + " " + a.term + ")");
+      return { term, noOverflow };
+    }
+    if (span.op === "sub") {
+      const term = "(bvsub " + a.term + " " + b.term + ")";
+      noOverflow.push("(bvuge " + a.term + " " + b.term + ")");
+      return { term, noOverflow };
+    }
+    const term = "(bvmul " + a.term + " " + b.term + ")";
+    noOverflow.push("(= ((_ extract 127 64) (bvmul ((_ zero_extend 64) " + a.term + ") ((_ zero_extend 64) " + b.term + "))) #x0000000000000000)");
+    return { term, noOverflow };
+  };
   const ptrBases: string[] = [];
+  const ptrSpanTerms = new Map<string, { base: string; span: string }>();
 
   // Contract bounds + pointer non-wrap + disjoint_pairs
   for (let i = 0; i < spec.params.length; i++) {
@@ -5480,24 +9007,54 @@ export function emitX64ProofVcs(
     } else {
       ptrBases.push(pTerm);
       if (!p.nullable) preAsserts.push("(not (= " + pTerm + " " + bv64Int(0) + "))");
-      if (p.spanParam !== null) {
-        const spTerm = readSpan64(p.spanParam);
-        if (spTerm !== null) {
-          preAsserts.push("(bvuge (bvadd " + pTerm + " " + spTerm + ") " + pTerm + ")");
+      let spTerm: string | null = null;
+      if (p.spanExpr !== null) {
+        const spRes = lowerSpanExpr64(p.spanExpr);
+        if (spRes !== null) {
+          for (let k = 0; k < spRes.noOverflow.length; k++) preAsserts.push(spRes.noOverflow[k] as string);
+          spTerm = spRes.term;
         }
+      } else if (p.spanParam !== null) {
+        spTerm = readSpan64(p.spanParam);
       } else if (p.fixedSpan !== null) {
-        preAsserts.push("(bvuge (bvadd " + pTerm + " " + bv64Int(p.fixedSpan) + ") " + pTerm + ")");
+        spTerm = bv64Int(p.fixedSpan);
       }
+      if (spTerm !== null) {
+        preAsserts.push("(bvuge (bvadd " + pTerm + " " + spTerm + ") " + pTerm + ")");
+        ptrSpanTerms.set(p.name, { base: pTerm, span: spTerm });
+      }
+    }
+  }
+  for (let i = 0; i < spec.disjointPairs.length; i++) {
+    const pair = spec.disjointPairs[i] as [string, string];
+    const a = ptrSpanTerms.get(pair[0]);
+    const b = ptrSpanTerms.get(pair[1]);
+    if (a !== undefined && b !== undefined) {
+      preAsserts.push(
+        "(or (= " + a.span + " " + bv64Int(0) + ") (= " + b.span + " " + bv64Int(0) + ")" +
+        " (bvule (bvadd " + a.base + " " + a.span + ") " + b.base + ")" +
+        " (bvule (bvadd " + b.base + " " + b.span + ") " + a.base + "))",
+      );
     }
   }
   const privBytes = spec.stackBytes + spec.redZoneBytes;
   const hasPtrParam = spec.params.some((p) => p.kind === "ptr");
   const privLo = privBytes > 0 ? "(bvsub s0_rsp " + bv64Int(privBytes) + ")" : "s0_rsp";
-  const retAddrHi = "(bvadd s0_rsp " + bv64Int(8) + ")";
+  const callerWindowTop =
+    callerStackWindow !== null && callerStackWindow.windowBytes > 0
+      ? callerStackWindow.forbiddenPrefixBytes + callerStackWindow.windowBytes
+      : 8;
+  const retAddrHi = "(bvadd s0_rsp " + bv64Int(callerWindowTop) + ")";
   // Every x86-64 function entry has an 8-byte caller return-address slot at `[s0_rsp, s0_rsp + 8)`
-  // (plus any private stack / red-zone window `[s0_rsp - privBytes, s0_rsp)`). Non-empty caller
-  // buffer pointers must never alias this stack + return-address region.
-  if (privBytes > 0 || hasPtrParam || extStackReadRegions.length > 0) {
+  // (plus any private stack / red-zone window `[s0_rsp - privBytes, s0_rsp)` and optional foreign ABI
+  // caller stack window `[s0_rsp + forbiddenPrefixBytes, s0_rsp + callerWindowTop)`). Non-empty caller
+  // buffer pointers must never alias this stack region.
+  if (
+    privBytes > 0 ||
+    hasPtrParam ||
+    extStackReadRegions.length > 0 ||
+    (callerStackWindow !== null && callerStackWindow.windowBytes > 0)
+  ) {
     preAsserts.push("(bvuge s0_rsp " + bv64Int(privBytes + 16) + ")");
     preAsserts.push("(bvule s0_rsp #xffffffffffff0000)");
     for (let i = 0; i < spec.params.length; i++) {
@@ -5505,12 +9062,8 @@ export function emitX64ProofVcs(
       if (p.kind !== "ptr") continue;
       const pTerm = paramTerm(p.name);
       if (pTerm === null) continue;
-      let spanTerm: string | null = null;
-      if (p.spanParam !== null) {
-        spanTerm = readSpan64(p.spanParam);
-      } else if (p.fixedSpan !== null) {
-        spanTerm = bv64Int(p.fixedSpan);
-      }
+      const spanInfo = ptrSpanTerms.get(p.name);
+      const spanTerm = spanInfo !== undefined ? spanInfo.span : null;
       if (spanTerm !== null) {
         // A pointer that touches nothing (`span == 0`) may sit anywhere, including inside the
         // private stack or return-address slot: excluding it would omit valid empty inputs.
@@ -5524,17 +9077,24 @@ export function emitX64ProofVcs(
   // Allowed memory spans for per-access bounds obligations under `--smt-only`.
   const readRegions: { lo: string; hi: string }[] = [...extStackReadRegions];
   const writeRegions: { lo: string; hi: string }[] = [];
+  if (callerStackWindow !== null && callerStackWindow.windowBytes > 0) {
+    const cLo =
+      callerStackWindow.forbiddenPrefixBytes === 0
+        ? "s0_rsp"
+        : "(bvadd s0_rsp " + bv64Int(callerStackWindow.forbiddenPrefixBytes) + ")";
+    const cHi = "(bvadd s0_rsp " + bv64Int(callerStackWindow.forbiddenPrefixBytes + callerStackWindow.windowBytes) + ")";
+    readRegions.push({ lo: cLo, hi: cHi });
+    if (callerStackWindow.writable) {
+      writeRegions.push({ lo: cLo, hi: cHi });
+    }
+  }
   for (let i = 0; i < spec.params.length; i++) {
     const p = spec.params[i] as SpecParam;
     if (p.kind !== "ptr") continue;
     const pTerm = paramTerm(p.name);
     if (pTerm === null) continue;
-    let spanTerm: string | null = null;
-    if (p.spanParam !== null) {
-      spanTerm = readSpan64(p.spanParam);
-    } else if (p.fixedSpan !== null) {
-      spanTerm = bv64Int(p.fixedSpan);
-    }
+    const spanInfo = ptrSpanTerms.get(p.name);
+    const spanTerm = spanInfo !== undefined ? spanInfo.span : null;
     if (spanTerm === null) continue;
     const hi = "(bvadd " + pTerm + " " + spanTerm + ")";
     if (p.access === "read" || p.access === "readwrite") {
@@ -5677,36 +9237,57 @@ export function emitX64ProofVcs(
     }
 
     const goalMentionsVec = boundsGoal.indexOf("zmm") >= 0 || boundsGoal.indexOf("ymm") >= 0 || boundsGoal.indexOf("xmm") >= 0;
-    const qLines: string[] = ["(set-logic QF_AUFBV)", "(set-option :produce-models false)"];
-    for (let i = 0; i < header.length; i++) {
-      const h = header[i] as string;
-      if (h.startsWith("(set-logic ") || h.startsWith("(set-option ")) continue;
-      qLines.push(h);
-    }
+    const assertLines: string[] = [];
     for (let i = 0; i < preAsserts.length; i++) {
       const parts = splitTopAnds(preAsserts[i] as string);
       for (let j = 0; j < parts.length; j++) {
         const c = parts[j] as string;
-        if (c.indexOf("(forall ") >= 0 || c.indexOf("(exists ") >= 0) continue;
+        if (c.indexOf("(forall ") >= 0 || c.indexOf("(exists ") >= 0 || c.indexOf("fold_") >= 0) continue;
         if (!goalMentionsVec && (c.indexOf("zmm") >= 0 || c.indexOf("ymm") >= 0 || c.indexOf("xmm") >= 0)) continue;
-        qLines.push("(assert " + c + ")");
+        assertLines.push("(assert " + c + ")");
       }
     }
     if (preInv !== null) {
-      const parts = splitTopAnds(preInv);
-      for (let j = 0; j < parts.length; j++) {
-        const c = parts[j] as string;
-        if (c.indexOf("(forall ") >= 0 || c.indexOf("(exists ") >= 0) continue;
+      const flatInv: string[] = [];
+      const invStack: string[] = [preInv];
+      while (invStack.length > 0) {
+        const cur = invStack.pop() as string;
+        const ps = splitTopAnds(cur);
+        if (ps.length > 1) {
+          for (let k = ps.length - 1; k >= 0; k--) invStack.push(ps[k] as string);
+        } else {
+          flatInv.push(cur);
+        }
+      }
+      for (let j = 0; j < flatInv.length; j++) {
+        const c = flatInv[j] as string;
+        if (c === "(= s0_mem s0_mem)") continue;
+        if (c.indexOf("(forall ") >= 0 || c.indexOf("(exists ") >= 0 || c.indexOf("fold_") >= 0) continue;
         if (!goalMentionsVec && (c.indexOf("zmm") >= 0 || c.indexOf("ymm") >= 0 || c.indexOf("xmm") >= 0)) continue;
-        qLines.push("(assert " + c + ")");
+        assertLines.push("(assert " + c + ")");
       }
     }
     for (let i = 0; i < accDefs.length; i++) {
       const d = accDefs[i] as string;
-      if (neededDefs.has(d)) qLines.push("(assert " + d + ")");
+      if (neededDefs.has(d)) assertLines.push("(assert " + d + ")");
     }
-    for (let i = 0; i < linearPath.length; i++) qLines.push("(assert " + (linearPath[i] as string) + ")");
-    qLines.push("(assert (not " + boundsGoal + "))");
+    for (let i = 0; i < linearPath.length; i++) assertLines.push("(assert " + (linearPath[i] as string) + ")");
+    assertLines.push("(assert (not " + boundsGoal + "))");
+    const usedBody = assertLines.join("\n");
+    const usedSyms = new Set<string>();
+    const bodyToks = usedBody.match(/\b[A-Za-z_][A-Za-z0-9_]*\b/g);
+    if (bodyToks !== null) {
+      for (let i = 0; i < bodyToks.length; i++) usedSyms.add(bodyToks[i] as string);
+    }
+    const qLines: string[] = ["(set-logic QF_AUFBV)", "(set-option :produce-models false)"];
+    for (let i = 0; i < header.length; i++) {
+      const h = header[i] as string;
+      if (h.startsWith("(set-logic ") || h.startsWith("(set-option ")) continue;
+      const mDecl = h.match(/^\(declare-const ([A-Za-z_][A-Za-z0-9_]*) /);
+      if (mDecl !== null && !usedSyms.has(mDecl[1] as string)) continue;
+      qLines.push(h);
+    }
+    for (let i = 0; i < assertLines.length; i++) qLines.push(assertLines[i] as string);
     qLines.push("(check-sat)");
     return qLines;
   }
@@ -5724,7 +9305,24 @@ export function emitX64ProofVcs(
       const ex = exits[e] as SymState;
       for (let a = 0; a < ex.memAccesses.length; a++) {
         const acc = ex.memAccesses[a] as RecordedMemAccess;
-        const dedupKey = acc.addr + "\0" + String(acc.width) + "\0" + String(acc.requiredAlign) + "\0" + (acc.write ? "w" : "r") + "\0" + acc.pathSnapshot.join("\0");
+        const dedupKey =
+          acc.addr +
+          "\0" +
+          String(acc.width) +
+          "\0" +
+          (acc.widthExpr ?? "") +
+          "\0" +
+          (acc.maskExpr ?? "") +
+          "\0" +
+          String(acc.elemBytes ?? 0) +
+          "\0" +
+          String(acc.broadcastMaskBits ?? 0) +
+          "\0" +
+          String(acc.requiredAlign) +
+          "\0" +
+          (acc.write ? "w" : "r") +
+          "\0" +
+          acc.pathSnapshot.join("\0");
         if (seen.has(dedupKey)) continue;
         seen.add(dedupKey);
         const boundsGoal = buildSingleMemAccessBoundsGoal(acc);
@@ -5751,19 +9349,73 @@ export function emitX64ProofVcs(
             const bConjs = splitTopAnds(boundsGoal);
             if (spanPart !== null && bConjs.length > 0) {
               const built: string[][] = [spanPart];
-              const bvHeader: string[] = ["(set-logic QF_BV)", "(set-option :produce-models false)"];
+              const declLines: string[] = [];
               for (let hi = 0; hi < header.length; hi++) {
                 const hl = header[hi] as string;
-                if (hl.startsWith("(set-logic ") || hl.startsWith("(set-option ") || hl.indexOf("(Array ") >= 0 || hl.indexOf("(declare-fun ") >= 0) continue;
-                bvHeader.push(hl);
+                if (
+                  hl.startsWith("(set-logic ") ||
+                  hl.startsWith("(set-option ") ||
+                  hl.indexOf("(Array ") >= 0 ||
+                  hl.indexOf("(declare-fun ") >= 0 ||
+                  hl.indexOf("BitVec 512") >= 0 ||
+                  hl.indexOf("BitVec 256") >= 0 ||
+                  hl.indexOf("BitVec 128") >= 0
+                ) {
+                  continue;
+                }
+                declLines.push(hl);
               }
+              const pickDeclsFor = (exprs: readonly string[]): string[] => {
+                const syms = new Set<string>();
+                for (let ei = 0; ei < exprs.length; ei++) {
+                  const s = exprs[ei] as string;
+                  const toks = s.match(/\b[A-Za-z_][A-Za-z0-9_]*\b/g);
+                  if (toks !== null) for (let ti = 0; ti < toks.length; ti++) syms.add(toks[ti] as string);
+                }
+                const out: string[] = [];
+                for (let di = 0; di < declLines.length; di++) {
+                  const dl = declLines[di] as string;
+                  if (dl.startsWith("(declare-const ")) {
+                    const sp = dl.indexOf(" ", 15);
+                    if (sp > 15 && !syms.has(dl.slice(15, sp))) continue;
+                  }
+                  out.push(dl);
+                }
+                return out;
+              };
               for (let ci = 0; ci < bConjs.length; ci++) {
-                built.push([
-                  ...bvHeader,
-                  "(assert " + fullSpanGoal + ")",
-                  "(assert (not " + (bConjs[ci] as string) + "))",
-                  "(check-sat)",
-                ]);
+                const bc = bConjs[ci] as string;
+                const mLane = bc.match(/^\(=> \(= \(\(_ extract \d+ \d+\) [A-Za-z0-9_]+\) #b1\) (.+)\)$/);
+                if (mLane !== null) {
+                  // Prove the unconditional lane bounds in pure 64-bit QF_BV (discharges via LIA in ~20 ms),
+                  // then discharge the mask-guarded implication as a propositional tautology (~10 ms).
+                  const laneBounds = mLane[1] as string;
+                  built.push([
+                    "(set-logic QF_BV)",
+                    "(set-option :produce-models false)",
+                    ...pickDeclsFor([fullSpanGoal, laneBounds]),
+                    "(assert " + fullSpanGoal + ")",
+                    "(assert (not " + laneBounds + "))",
+                    "(check-sat)",
+                  ]);
+                  built.push([
+                    "(set-logic QF_BV)",
+                    "(set-option :produce-models false)",
+                    ...pickDeclsFor([laneBounds, bc]),
+                    "(assert " + laneBounds + ")",
+                    "(assert (not " + bc + "))",
+                    "(check-sat)",
+                  ]);
+                } else {
+                  built.push([
+                    "(set-logic QF_BV)",
+                    "(set-option :produce-models false)",
+                    ...pickDeclsFor([fullSpanGoal, bc]),
+                    "(assert " + fullSpanGoal + ")",
+                    "(assert (not " + bc + "))",
+                    "(check-sat)",
+                  ]);
+                }
               }
               bQfParts = built;
             }
@@ -5786,6 +9438,7 @@ export function emitX64ProofVcs(
     spec,
     entryState: entry.st,
     curState: entry.st,
+    callerStackWindow,
     paramBindings,
     paramTerms,
     paramDelta,
@@ -5957,11 +9610,18 @@ export function emitX64ProofVcs(
   function lowerPostClauses(curState: SymState): string[] | null {
     const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
     const clauses: string[] = [];
-    // Stack discipline at every `ret`: `rsp` must equal entry `s0_rsp` and the 8-byte caller
-    // return-address slot `[s0_rsp, s0_rsp + 8)` must still hold its original entry bytes.
+    // Stack discipline at exit: `ret` and non-call fragment exits must restore `rsp == s0_rsp`,
+    // while a `call` fragment exit pushes an 8-byte return address so `rsp == s0_rsp - 8`.
     const curRsp = curState.regs.get("rsp") as string;
-    clauses.push("(= " + curRsp + " s0_rsp)");
-    if (curState.mem !== "s0_mem") {
+    const expectedRsp =
+      curState.loc.kind === "returned" && curState.loc.exitedViaCall === true
+        ? "(bvsub s0_rsp " + bv64Int(8) + ")"
+        : "s0_rsp";
+    clauses.push("(= " + curRsp + " " + expectedRsp + ")");
+    for (let si = 0; si < curState.safetyObligations.length; si++) {
+      clauses.push(curState.safetyObligations[si] as string);
+    }
+    if (curState.mem !== "s0_mem" && fragmentExitSet.size === 0) {
       for (let rb = 0; rb < 8; rb++) {
         const ra = rb === 0 ? "s0_rsp" : "(bvadd s0_rsp " + bv64Int(rb) + ")";
         clauses.push("(= (select " + curState.mem + " " + ra + ") (select s0_mem " + ra + "))");
@@ -6012,10 +9672,56 @@ export function emitX64ProofVcs(
     return clauses.length === 1 ? (clauses[0] as string) : "(and " + clauses.join(" ") + ")";
   }
 
+  let calleeCtx: CalleeExecCtx | null = null;
+  if (hints !== null && hints.calleeSummaries !== undefined && hints.calleeSummaries.length > 0) {
+    const byTarget = new Map<number, CalleeSummaryHint>();
+    for (let i = 0; i < hints.calleeSummaries.length; i++) {
+      const cs = hints.calleeSummaries[i] as CalleeSummaryHint;
+      byTarget.set(cs.target, cs);
+    }
+    calleeCtx = { byTarget, baseCtx: ctxBase, preCallSink: [] };
+  }
+
+  function emitPreCallVcs(
+    prefix: string,
+    extraDecls: readonly string[],
+    preInv: string | null,
+    preCalls: readonly PreCallObligation[],
+  ): { ok: true } | { ok: false; code: string; message: string } {
+    for (let i = 0; i < preCalls.length; i++) {
+      const pc = preCalls[i] as PreCallObligation;
+      const goal = pc.goals.length === 1 ? (pc.goals[0] as string) : "(and " + pc.goals.join(" ") + ")";
+      const hdr = [...baseHeader, ...extraDecls, ...pc.decls];
+      const qfFoldFrame = foldInfos.length > 0 ? buildFoldWithFrameAndPsadbwParts(hdr, preAsserts, foldInfos, preInv, pc.defs, pc.path, goal) : null;
+      const qfParts = qfFoldFrame === null ? buildScalarQuantQfParts(hdr, preAsserts, preInv, pc.defs, pc.path, goal, ptrBases) : null;
+      const qfFold = qfFoldFrame === null && qfParts === null ? buildFoldQfWeakeningLines(hdr, preAsserts, foldInfos, preInv, pc.defs, pc.path, goal) : null;
+      const lines: string[] = [...hdr];
+      for (let a = 0; a < preAsserts.length; a++) lines.push("(assert " + (preAsserts[a] as string) + ")");
+      if (preInv !== null) lines.push("(assert " + preInv + ")");
+      for (let f = 0; f < foldAxioms.length; f++) lines.push("(assert " + (foldAxioms[f] as string) + ")");
+      for (let d = 0; d < pc.defs.length; d++) lines.push("(assert " + (pc.defs[d] as string) + ")");
+      for (let p = 0; p < pc.path.length; p++) lines.push("(assert " + (pc.path[p] as string) + ")");
+      lines.push("(assert (not " + goal + "))");
+      lines.push("(check-sat)");
+      const vcName = `${prefix}_precall_${String(i)}_${pc.siteOffset.toString(16)}`;
+      const vc = makeVc(
+        vcName,
+        "proof",
+        lines,
+        qfParts !== null ? qfParts : qfFoldFrame !== null ? qfFoldFrame : qfFold !== null ? [qfFold] : undefined,
+      );
+      if (vc === null) return { ok: false, code: "prove-term-budget", message: `VC '${vcName}' exceeded size budget` };
+      vcs.push(vc);
+    }
+    return { ok: true };
+  }
+
   // Entry VCs: 0 -> {cutpoints, ret} (computed before auto-framing so loop-invariant prologue
   // values, such as broadcast SIMD constants or saved stack pointers, can be framed soundly).
-  const entryRun = runAcyclic(insnMap, bytes.length, entry.st, stopOffsets, reqAlignByOffset, fragmentExitSet);
+  const entryRun = runAcyclic(insnMap, bytes.length, entry.st, stopOffsets, reqAlignByOffset, fragmentExitSet, calleeCtx);
   if (!entryRun.ok) return entryRun;
+  const entryPreRes = emitPreCallVcs("vc_entry", [], null, entryRun.preCalls);
+  if (!entryPreRes.ok) return entryPreRes;
 
   // Sound opt-in loop auto-framing (`hints.autoFrame === true`): computes `mayWriteFromEntry(C)`
   // to a fixed point over ALL instructions reachable on ANY path from entry `0` to `C` (including
@@ -6031,6 +9737,7 @@ export function emitX64ProofVcs(
     vecs: string[];
     constGprs: { reg: string; term: string }[];
     constVecs: { reg: string; term: string }[];
+    frameMem: boolean;
   };
   const autoFrameRegsByCutpoint = new Map<number, AutoFrameSpec>();
   if (hints !== null && hints.autoFrame === true && hints.invariants.length > 0) {
@@ -6069,9 +9776,10 @@ export function emitX64ProofVcs(
         preds.push(off);
       }
     }
-    const collectWritten = (nodes: Set<number>): { gprs: Set<string>; vecs: Set<string> } => {
+    const collectWritten = (nodes: Set<number>): { gprs: Set<string>; vecs: Set<string>; writesMem: boolean } => {
       const gprs = new Set<string>();
       const vecs = new Set<string>();
+      let writesMem = false;
       for (const node of nodes) {
         const ins = insnMap.get(node);
         if (ins === undefined) continue;
@@ -6086,13 +9794,23 @@ export function emitX64ProofVcs(
           } else if (st.kind === "writeVec") {
             const v = canonicalVecReg(st.reg);
             if (v !== null) vecs.add(v);
+          } else if (
+            st.kind === "store" ||
+            st.kind === "storeVec" ||
+            st.kind === "storeMask" ||
+            st.kind === "havocMem" ||
+            st.kind === "sideEffect"
+          ) {
+            writesMem = true;
           } else if (st.kind === "push" || st.kind === "pop" || (st.kind === "call" && !fragmentExitSet.has(st.target))) {
             gprs.add("rsp");
+            if (st.kind === "push") writesMem = true;
             if (st.kind === "pop") {
               const base = canonicalX64RegBase(st.dst.reg) ?? st.dst.reg;
               gprs.add(base);
             }
             if (st.kind === "call") {
+              writesMem = true;
               for (const cs of ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"]) gprs.add(cs);
               for (let v = 0; v < VEC_REG_LIST.length; v++) vecs.add(VEC_REG_LIST[v] as string);
             }
@@ -6101,10 +9819,16 @@ export function emitX64ProofVcs(
             if (base !== null) gprs.add(base);
             const v = canonicalVecReg(st.place.reg);
             if (v !== null) vecs.add(v);
+          } else if (st.kind === "divU64") {
+            gprs.add("rax");
+            gprs.add("rdx");
+          } else if (st.kind === "repneScasb") {
+            gprs.add("rdi");
+            gprs.add("rcx");
           }
         }
       }
-      return { gprs, vecs };
+      return { gprs, vecs, writesMem };
     };
     const expandEntryTerm = (term: string, defs: readonly string[]): string | null => {
       const defMap = new Map<string, string>();
@@ -6220,17 +9944,34 @@ export function emitX64ProofVcs(
         }
       }
       // Infer loop-invariant prologue constants for registers written before `cutOff` but not in `loopNodes`.
+      // When other cutpoints can reach `cutOff` (e.g., `simd_loop -> scalar_tail`), exclude any register written
+      // after an ancestor cutpoint and require agreement across all entry exits reaching `cutOff` or its ancestors.
+      const postCutNodes = new Set<number>();
+      const ancestorCuts = new Set<number>();
+      for (let o = 0; o < hints.invariants.length; o++) {
+        const otherCut = (hints.invariants[o] as HintInvariant).offset;
+        if (otherCut === cutOff) continue;
+        if (!canReachCut.has(otherCut)) continue;
+        ancestorCuts.add(otherCut);
+        const reachFromOther = reachFrom(otherCut);
+        for (const node of reachFromOther) {
+          if (canReachCut.has(node)) postCutNodes.add(node);
+        }
+      }
+      const postCutWritten = collectWritten(postCutNodes);
       const entryExitsToCut: SymState[] = [];
       for (let e = 0; e < entryRun.exits.length; e++) {
         const ex = entryRun.exits[e] as SymState;
-        if (ex.loc.kind === "at" && ex.loc.offset === cutOff) entryExitsToCut.push(ex);
+        if (ex.loc.kind === "at" && (ex.loc.offset === cutOff || ancestorCuts.has(ex.loc.offset))) {
+          entryExitsToCut.push(ex);
+        }
       }
       const constGprs: { reg: string; term: string }[] = [];
       const constVecs: { reg: string; term: string }[] = [];
       if (entryExitsToCut.length > 0) {
         for (let r = 0; r < REG64_LIST.length; r++) {
           const g = REG64_LIST[r] as string;
-          if (!written.gprs.has(g) || loopWritten.gprs.has(g)) continue;
+          if (!written.gprs.has(g) || loopWritten.gprs.has(g) || postCutWritten.gprs.has(g)) continue;
           let agreed: string | null = null;
           let okAll = true;
           for (let e = 0; e < entryExitsToCut.length; e++) {
@@ -6247,7 +9988,7 @@ export function emitX64ProofVcs(
         if (effVecBits !== 0) {
           for (let v = 0; v < vecList.length; v++) {
             const vr = vecList[v] as string;
-            if (!written.vecs.has(vr) || loopWritten.vecs.has(vr)) continue;
+            if (!written.vecs.has(vr) || loopWritten.vecs.has(vr) || postCutWritten.vecs.has(vr)) continue;
             let agreed: string | null = null;
             let okAll = true;
             for (let e = 0; e < entryExitsToCut.length; e++) {
@@ -6263,53 +10004,69 @@ export function emitX64ProofVcs(
           }
         }
       }
-      autoFrameRegsByCutpoint.set(cutOff, { gprs: framedGprs, vecs: framedVecs, constGprs, constVecs });
+      autoFrameRegsByCutpoint.set(cutOff, {
+        gprs: framedGprs,
+        vecs: framedVecs,
+        constGprs,
+        constVecs,
+        frameMem: !written.writesMem,
+      });
     }
   }
 
   function lowerInv(inv: HintInvariant, curState: SymState, unrollGoals: boolean = false): LoweredExpr | null {
-    const ctx: LowerCtx = { ...ctxBase, curState, vars: new Map<string, string>() };
+    const framed = autoFrameRegsByCutpoint.get(inv.offset);
+    const ctx: LowerCtx = {
+      ...ctxBase,
+      curState,
+      vars: new Map<string, string>(),
+      exactMemUnchanged: framed !== undefined && framed.frameMem,
+    };
     const invStride = inv.unroll !== undefined ? inv.unroll : hints !== null && hints.forallStride !== undefined ? hints.forallStride : null;
     const expr = unrollGoals && invStride !== null ? unrollForallGoals(inv.expr, invStride) : inv.expr;
     const base = lowerExprChecked(expr, ctx);
     if (base === null) return null;
-    const framed = autoFrameRegsByCutpoint.get(inv.offset);
-    if (
-      framed === undefined ||
-      (framed.gprs.length === 0 && framed.vecs.length === 0 && framed.constGprs.length === 0 && framed.constVecs.length === 0)
-    ) {
+    const hasFramed =
+      framed !== undefined &&
+      (framed.gprs.length > 0 || framed.vecs.length > 0 || framed.constGprs.length > 0 || framed.constVecs.length > 0 || framed.frameMem);
+    if (!hasFramed && curState.safetyObligations.length === 0) {
       return base;
     }
-    const extra: string[] = [base.term];
-    for (let i = 0; i < framed.gprs.length; i++) {
-      const g = framed.gprs[i] as string;
-      const curG = curState.regs.get(g);
-      const entG = entry.st.regs.get(g);
-      if (curG !== undefined && entG !== undefined && curG !== entG) {
-        extra.push("(= " + curG + " " + entG + ")");
+    const extra: string[] = [base.term, ...curState.safetyObligations];
+    if (hasFramed && framed !== undefined) {
+      if (framed.frameMem && curState.mem !== entry.st.mem) {
+        extra.push("(= " + curState.mem + " " + entry.st.mem + ")");
       }
-    }
-    for (let i = 0; i < framed.constGprs.length; i++) {
-      const cg = framed.constGprs[i] as { reg: string; term: string };
-      const curG = curState.regs.get(cg.reg);
-      if (curG !== undefined && curG !== cg.term) {
-        extra.push("(= " + curG + " " + cg.term + ")");
-      }
-    }
-    if (curState.vecs !== null && entry.st.vecs !== null) {
-      for (let i = 0; i < framed.vecs.length; i++) {
-        const vr = framed.vecs[i] as string;
-        const curV = curState.vecs.get(vr);
-        const entV = entry.st.vecs.get(vr);
-        if (curV !== undefined && entV !== undefined && curV !== entV) {
-          extra.push("(= " + curV + " " + entV + ")");
+      for (let i = 0; i < framed.gprs.length; i++) {
+        const g = framed.gprs[i] as string;
+        const curG = curState.regs.get(g);
+        const entG = entry.st.regs.get(g);
+        if (curG !== undefined && entG !== undefined && curG !== entG) {
+          extra.push("(= " + curG + " " + entG + ")");
         }
       }
-      for (let i = 0; i < framed.constVecs.length; i++) {
-        const cv = framed.constVecs[i] as { reg: string; term: string };
-        const curV = curState.vecs.get(cv.reg);
-        if (curV !== undefined && curV !== cv.term) {
-          extra.push("(= " + curV + " " + cv.term + ")");
+      for (let i = 0; i < framed.constGprs.length; i++) {
+        const cg = framed.constGprs[i] as { reg: string; term: string };
+        const curG = curState.regs.get(cg.reg);
+        if (curG !== undefined && curG !== cg.term) {
+          extra.push("(= " + curG + " " + cg.term + ")");
+        }
+      }
+      if (curState.vecs !== null && entry.st.vecs !== null) {
+        for (let i = 0; i < framed.vecs.length; i++) {
+          const vr = framed.vecs[i] as string;
+          const curV = curState.vecs.get(vr);
+          const entV = entry.st.vecs.get(vr);
+          if (curV !== undefined && entV !== undefined && curV !== entV) {
+            extra.push("(= " + curV + " " + entV + ")");
+          }
+        }
+        for (let i = 0; i < framed.constVecs.length; i++) {
+          const cv = framed.constVecs[i] as { reg: string; term: string };
+          const curV = curState.vecs.get(cv.reg);
+          if (curV !== undefined && curV !== cv.term) {
+            extra.push("(= " + curV + " " + cv.term + ")");
+          }
         }
       }
     }
@@ -6355,14 +10112,31 @@ export function emitX64ProofVcs(
     for (let k = 0; k < ex.defs.length; k++) prefixLines.push("(assert " + (ex.defs[k] as string) + ")");
     for (let k = 0; k < ex.path.length; k++) prefixLines.push("(assert " + (ex.path[k] as string) + ")");
     const lines: string[] = [...prefixLines, "(assert (not " + goal + "))", "(check-sat)"];
-    const qfFold = buildFoldQfWeakeningLines([...baseHeader, ...ex.decls], preAsserts, foldInfos, null, ex.defs, ex.path, goal);
-    let qfParts: string[][] | null = qfFold !== null ? [qfFold] : null;
+    const entryHdr = [...baseHeader, ...ex.decls];
+    const qfUnrolled = buildUnrolledFoldChainParts({
+      headerDecls: entryHdr,
+      preAsserts,
+      foldInfos,
+      preInv: null,
+      defs: ex.defs,
+      path: ex.path,
+      goal,
+      maxVcChars: MAX_VC_CHARS,
+    });
+    const qfFold = qfUnrolled === null ? buildFoldQfWeakeningLines(entryHdr, preAsserts, foldInfos, null, ex.defs, ex.path, goal) : null;
+    const qfFoldFrame = qfUnrolled === null && qfFold === null ? buildFoldWithFrameAndPsadbwParts(entryHdr, preAsserts, foldInfos, null, ex.defs, ex.path, goal) : null;
+    let qfParts: string[][] | null = qfUnrolled !== null ? qfUnrolled : qfFold !== null ? [qfFold] : qfFoldFrame;
     if (qfParts === null && postClauses !== null && postClauses.length > 1) {
-      let hasQuant = false;
+      let hasFrameForall = false;
+      let hasFunctionalQuant = false;
       for (let c = 0; c < postClauses.length; c++) {
-        if ((postClauses[c] as string).indexOf("(forall ") >= 0) { hasQuant = true; break; }
+        const pc = postClauses[c] as string;
+        if (pc.indexOf("(forall ((fa_") >= 0) hasFrameForall = true;
+        if ((pc.indexOf("(forall ") >= 0 && pc.indexOf("(forall ((fa_") < 0) || pc.indexOf("(exists ") >= 0) {
+          hasFunctionalQuant = true;
+        }
       }
-      if (hasQuant) {
+      if (hasFrameForall && !hasFunctionalQuant) {
         // Order fast non-return-address QF functional clauses first so counterexamples refute fast,
         // followed by stack/return-address clauses and quantified frame clauses.
         const fastParts: string[][] = [];
@@ -6385,7 +10159,7 @@ export function emitX64ProofVcs(
         for (let k = 0; k < ex.path.length; k++) preservePrefix.push("(assert " + (ex.path[k] as string) + ")");
         for (let c = 0; c < postClauses.length; c++) {
           const clause = postClauses[c] as string;
-          if (clause.indexOf("(forall ") >= 0 || clause.indexOf("s0_rsp") >= 0) {
+          if (clause.indexOf("(forall ((fa_") >= 0 || clause.indexOf("s0_rsp") >= 0) {
             slowParts.push([...preservePrefix, "(assert (not " + clause + "))", "(check-sat)"]);
           } else {
             fastParts.push([...prefixLines, "(assert (not " + clause + "))", "(check-sat)"]);
@@ -6405,6 +10179,7 @@ export function emitX64ProofVcs(
 
   // Cutpoint / loop VCs: first symbolically execute all cutpoints to build the cutpoint CFG,
   // compute SCCs, and require strict ranking decrease on EVERY cyclic edge (including multi-cutpoint cycles).
+  const cutpointArms: ProofPathArm[] = [];
   if (hints !== null && hints.invariants.length > 0) {
     type CutRun = {
       inv: HintInvariant;
@@ -6434,12 +10209,16 @@ export function emitX64ProofVcs(
           ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on ranking 0x${inv.offset.toString(16)}` }
           : { ok: false, code: "prove-lower-error", message: `cannot lower ranking at 0x${inv.offset.toString(16)}` };
       }
-      const lpRun = runAcyclic(insnMap, bytes.length, lp.st, stopOffsets, reqAlignByOffset, fragmentExitSet);
+      const lpRun = runAcyclic(insnMap, bytes.length, lp.st, stopOffsets, reqAlignByOffset, fragmentExitSet, calleeCtx);
       if (!lpRun.ok) return lpRun;
+      const lpPreRes = emitPreCallVcs(`vc_loop_${inv.offset.toString(16)}`, lp.decls, preInvLowered.term, lpRun.preCalls);
+      if (!lpPreRes.ok) return lpPreRes;
       const targets = new Set<number>();
       for (let i = 0; i < lpRun.exits.length; i++) {
         const ex = lpRun.exits[i] as SymState;
         if (ex.loc.kind === "at") targets.add(ex.loc.offset);
+        for (let ai = 0; ai < ex.exactArms.length; ai++) cutpointArms.push(ex.exactArms[ai]!);
+        for (let ai = 0; ai < ex.approxArms.length; ai++) cutpointArms.push(ex.approxArms[ai]!);
       }
       cutNodes.push(inv.offset);
       adj.set(inv.offset, targets);
@@ -6501,19 +10280,42 @@ export function emitX64ProofVcs(
         for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
         lines.push("(assert (not " + goal + "))");
         lines.push("(check-sat)");
-        const qfPopcnt = buildPopcntFoldChainedParts([...baseHeader, ...cr.lpDecls, ...ex.decls], preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal);
+        const loopHdr = [...baseHeader, ...cr.lpDecls, ...ex.decls];
+        const qfPopcnt = buildPopcntFoldChainedParts(loopHdr, preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal);
+        const qfFoldFrame =
+          qfPopcnt === null
+            ? buildFoldWithFrameAndPsadbwParts(loopHdr, preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal)
+            : null;
+        const qfUnrolled =
+          qfPopcnt === null && qfFoldFrame === null
+            ? buildUnrolledFoldChainParts({
+                headerDecls: loopHdr,
+                preAsserts,
+                foldInfos,
+                preInv: cr.preInv,
+                defs: ex.defs,
+                path: ex.path,
+                goal,
+                hintUnroll: inv.unroll ?? null,
+                maxVcChars: MAX_VC_CHARS,
+              })
+            : null;
         const qfFold =
-          qfPopcnt !== null
-            ? null
-            : buildFoldQfWeakeningLines([...baseHeader, ...cr.lpDecls, ...ex.decls], preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal);
+          qfPopcnt === null && qfFoldFrame === null && qfUnrolled === null
+            ? buildFoldQfWeakeningLines(loopHdr, preAsserts, foldInfos, cr.preInv, ex.defs, ex.path, goal)
+            : null;
         const qfParts =
           qfPopcnt !== null
             ? qfPopcnt
-            : qfFold !== null
-              ? [qfFold]
-              : foldInfos.length === 0
-                ? buildScalarQuantQfParts([...baseHeader, ...cr.lpDecls, ...ex.decls], preAsserts, cr.preInv, ex.defs, ex.path, goal, ptrBases)
-                : null;
+            : qfFoldFrame !== null
+              ? qfFoldFrame
+              : qfUnrolled !== null
+                ? qfUnrolled
+                : qfFold !== null
+                  ? [qfFold]
+                  : foldInfos.length === 0
+                    ? buildScalarQuantQfParts(loopHdr, preAsserts, cr.preInv, ex.defs, ex.path, goal, ptrBases)
+                    : null;
         const pushed = pushVc("vc_loop_" + inv.offset.toString(16) + "_" + String(i) + "_" + tag, "proof", lines, qfParts ?? undefined);
         if (!pushed.ok) return pushed;
       }
@@ -6521,6 +10323,90 @@ export function emitX64ProofVcs(
       if (!loopBoundsRes.ok) return loopBoundsRes;
     }
   }
+
+  // Build sound entry-witness path coverage plan from exact entry symbolic paths.
+  const allBranchArms: ProofPathArm[] = [];
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const ins = decoded.insns[i] as DecodedInsn;
+    if (ins.branchKind === "jcc") {
+      const fall = ins.offset + ins.length;
+      if (ins.branchTarget !== null && ins.branchTarget === fall) {
+        allBranchArms.push({ image_offset: ins.offset, arm: 0 });
+      } else {
+        allBranchArms.push({ image_offset: ins.offset, arm: 0 });
+        allBranchArms.push({ image_offset: ins.offset, arm: 1 });
+      }
+    }
+  }
+  const buildX64EntryWitnessQuery = (
+    decls: readonly string[],
+    defs: readonly string[],
+    path: readonly string[],
+  ): string | null => {
+    if (path.length === 0) return null;
+    const lines: string[] = [...baseHeader, ...decls];
+    for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
+    for (let k = 0; k < foldNonVacuityAxioms.length; k++) {
+      lines.push("(assert " + (foldNonVacuityAxioms[k] as string) + ")");
+    }
+    for (let k = 0; k < defs.length; k++) lines.push("(assert " + (defs[k] as string) + ")");
+    for (let k = 0; k < path.length; k++) lines.push("(assert " + (path[k] as string) + ")");
+    lines.push("(check-sat)");
+    const smt2 = lines.join("\n") + "\n";
+    return smt2.length <= MAX_VC_CHARS ? smt2 : null;
+  };
+  const entryPaths: EntryWitnessPathRecord[] = [];
+  const armPrefixQueries: EntryWitnessArmQuery[] = [];
+  const seenPrefixKeys = new Set<string>();
+  const mayReachViaCutpointOrApprox: ProofPathArm[] = cutpointArms.slice();
+  for (let i = 0; i < entryRun.exits.length; i++) {
+    const ex = entryRun.exits[i] as SymState;
+    for (let ai = 0; ai < ex.approxArms.length; ai++) {
+      mayReachViaCutpointOrApprox.push(ex.approxArms[ai]!);
+    }
+    const snap = ex.exactSnapshot;
+    const eDecls = snap !== null ? ex.decls.slice(0, snap.declCount) : ex.decls;
+    const eDefs = snap !== null ? ex.defs.slice(0, snap.defCount) : ex.defs;
+    const ePath = snap !== null ? ex.path.slice(0, snap.pathLen) : ex.path;
+    const smt2 = buildX64EntryWitnessQuery(eDecls, eDefs, ePath);
+    if (ePath.length > 0 && smt2 === null) {
+      // Oversized path query: fail closed on this path (mark its arms unknown, never credit it).
+      for (let ai = 0; ai < ex.exactArms.length; ai++) {
+        mayReachViaCutpointOrApprox.push(ex.exactArms[ai]!);
+      }
+      continue;
+    }
+    entryPaths.push({
+      insns: ex.exactInsns,
+      arms: ex.exactArms,
+      smt2,
+      truncatedByApprox: snap !== null,
+    });
+    for (let pi = 0; pi < ex.exactArmPrefixes.length; pi++) {
+      const ap = ex.exactArmPrefixes[pi]!;
+      const pSmt2 = buildX64EntryWitnessQuery(
+        ex.decls.slice(0, ap.declCount),
+        ex.defs.slice(0, ap.defCount),
+        ap.pathSnapshot,
+      );
+      if (pSmt2 !== null) {
+        const pk = String(ap.image_offset) + ":" + String(ap.arm) + ":" + pSmt2;
+        if (!seenPrefixKeys.has(pk)) {
+          seenPrefixKeys.add(pk);
+          armPrefixQueries.push({ image_offset: ap.image_offset, arm: ap.arm, smt2: pSmt2 });
+        }
+      }
+    }
+  }
+  const pathCoveragePlan: EntryWitnessPlan = {
+    offsetsAreAbsolute: false,
+    unconditionalInsns: entryRun.unconditionalInsns,
+    entryPaths,
+    selectArmQueries: [],
+    armPrefixQueries,
+    allBranchArms,
+    mayReachViaCutpointOrApprox,
+  };
 
   // Deterministic vc_set_sha256 binding every VC name and exact SMT-LIB2 body
   const setHash = createHash("sha256");
@@ -6537,6 +10423,7 @@ export function emitX64ProofVcs(
     insnCount: decoded.insns.length,
     lowering: "x64-ir-v1",
     irSchema: IR_X64_SCHEMA,
+    pathCoveragePlan,
   };
 }
 
@@ -6557,6 +10444,293 @@ export type X64DiffConcreteState = {
   mem: Uint8Array;
   memBase: U64Word;
 };
+
+export type CalleeExpectedInputBinding = {
+  calleeParam: string;
+  expectedReg: string;
+  expectedMinusReg?: string | null;
+};
+
+/**
+ * Collect every architectural register (GPR, SIMD xmm/ymm/zmm, opmask k0..k7) that reachable
+ * instructions in `bytes` may write, failing closed if reachable decoding fails.
+ */
+export function collectCalleeClobberRegs(
+  bytes: readonly number[],
+): { ok: true; clobbers: string[] } | { ok: false; message: string } {
+  const dec = decodeReachableX64(bytes);
+  if (!dec.ok) return { ok: false, message: dec.message };
+  const clobberSet = new Set<string>();
+  for (let i = 0; i < dec.insns.length; i++) {
+    const ins = dec.insns[i] as DecodedInsn;
+    for (let j = 0; j < ins.writesRegs.length; j++) {
+      const w = ins.writesRegs[j] as string;
+      if (w !== "rsp") clobberSet.add(w);
+    }
+  }
+  return { ok: true, clobbers: Array.from(clobberSet) };
+}
+
+/**
+ * Emit SMT VCs proving that:
+ *  (1) the callee's own proved `ensures` entails the summary `claimedCalleeEnsures`, and
+ *  (2) the caller's preconditions + call-site `callSiteRequires` entail every `calleeSpec.requires`
+ *      and callee scalar parameter `min`/`max` bound.
+ */
+export function emitCalleeSummaryEntailmentVcs(
+  calleeSpec: RoutineSpec,
+  calleeHints: ProofHints | null,
+  callerSpec: RoutineSpec,
+  callerHints: ProofHints | null,
+  expectedCalleeInputBindings: readonly CalleeExpectedInputBinding[],
+  claimedCalleeEnsures: readonly SpecExpr[],
+  callSiteRequires: readonly SpecExpr[],
+): { ok: true; vcs: SmtVc[] } | { ok: false; code: string; message: string } {
+  const cBindings = buildBindings(calleeSpec, calleeHints);
+  if (!cBindings.ok) return cBindings;
+  const rBindings = buildBindings(callerSpec, callerHints);
+  if (!rBindings.ok) return rBindings;
+  for (let i = 0; i < expectedCalleeInputBindings.length; i++) {
+    const eb = expectedCalleeInputBindings[i] as CalleeExpectedInputBinding;
+    const actualReg = cBindings.paramBindings.get(eb.calleeParam);
+    if (actualReg === undefined) {
+      return {
+        ok: false,
+        code: "prove-callee-binding-mismatch",
+        message: `callee parameter '${eb.calleeParam}' is not bound to a register (expected '${eb.expectedReg}')`,
+      };
+    }
+    if (actualReg !== eb.expectedReg) {
+      return {
+        ok: false,
+        code: "prove-callee-binding-mismatch",
+        message: `callee parameter '${eb.calleeParam}' is bound to '${actualReg}', not caller-assumed '${eb.expectedReg}'`,
+      };
+    }
+    const actualMinus = cBindings.paramDelta.get(eb.calleeParam) ?? null;
+    const expectedMinus = eb.expectedMinusReg ?? null;
+    if (actualMinus !== expectedMinus) {
+      return {
+        ok: false,
+        code: "prove-callee-binding-mismatch",
+        message: `callee parameter '${eb.calleeParam}' minus_reg binding is '${String(actualMinus)}', not caller-assumed '${String(expectedMinus)}'`,
+      };
+    }
+  }
+  const readBoundParamTerm = (
+    st: SymState,
+    paramBindings: Map<string, string>,
+    paramDelta: Map<string, string>,
+    paramName: string,
+  ): string | null => {
+    const rn = paramBindings.get(paramName);
+    if (rn === undefined) return null;
+    const t = readReg(st, rn);
+    if (t === null) return null;
+    const minus = paramDelta.get(paramName);
+    if (minus !== undefined) {
+      const mt = readReg(st, minus);
+      if (mt === null) return null;
+      return "(bvsub " + t + " " + mt + ")";
+    }
+    return t;
+  };
+  const nextSym = { n: 0 };
+  const termBudget = { remaining: MAX_TERM_CHARS };
+  const cEntry = freshState("ce0", 0, nextSym, termBudget, 0, false);
+  const cPost = freshState("ce1", 0, nextSym, termBudget, 0, false);
+  const cParamTerms = new Map<string, string>();
+  for (let i = 0; i < calleeSpec.params.length; i++) {
+    const p = calleeSpec.params[i] as SpecParam;
+    const t = readBoundParamTerm(cEntry.st, cBindings.paramBindings, cBindings.paramDelta, p.name);
+    if (t === null) return { ok: false, code: "prove-callee-summary-unentailed", message: `callee param '${p.name}' invalid or unbound` };
+    cParamTerms.set(p.name, t);
+  }
+  const cFoldNames = new Map<string, string>();
+  const cHeader: string[] = ["(set-option :produce-models false)", ...cEntry.decls, ...cPost.decls];
+  for (let i = 0; i < calleeSpec.folds.length; i++) {
+    const f = calleeSpec.folds[i] as SpecFold;
+    const fnName = "cfold_" + String(i);
+    cFoldNames.set(f.name, fnName);
+    cHeader.push("(declare-fun " + fnName + " ((_ BitVec 64)) " + smtSortOf(f.sort) + ")");
+  }
+  const cCtxPre: LowerCtx = {
+    spec: calleeSpec,
+    entryState: cEntry.st,
+    curState: cEntry.st,
+    paramBindings: cBindings.paramBindings,
+    paramTerms: cParamTerms,
+    paramDelta: cBindings.paramDelta,
+    retBindings: cBindings.retBindings,
+    retDelta: cBindings.retDelta,
+    retExprs: cBindings.retExprs,
+    letTerms: new Map<string, string>(),
+    vars: new Map<string, string>(),
+    accTerm: null,
+    elemTerm: null,
+    elem2Term: null,
+    accSort: null,
+    elemSort: null,
+    foldFnNames: cFoldNames,
+    nextQuantId: { n: 0 },
+    termBudget,
+  };
+  const cCtxPost: LowerCtx = { ...cCtxPre, curState: cPost.st, vars: new Map<string, string>() };
+  const cPreLines: string[] = [];
+  for (let i = 0; i < calleeSpec.requires.length; i++) {
+    const rq = lowerExprChecked(calleeSpec.requires[i] as SpecExpr, cCtxPre);
+    if (rq === null) return { ok: false, code: "prove-callee-summary-unentailed", message: "cannot lower callee requires" };
+    cPreLines.push("(assert " + rq.term + ")");
+  }
+  const cEnsLines: string[] = [];
+  for (let i = 0; i < calleeSpec.ensures.length; i++) {
+    const en = lowerExprChecked(calleeSpec.ensures[i] as SpecExpr, cCtxPost);
+    if (en === null) return { ok: false, code: "prove-callee-summary-unentailed", message: "cannot lower callee ensures" };
+    cEnsLines.push("(assert " + en.term + ")");
+  }
+  const claimedParts: string[] = [];
+  for (let i = 0; i < claimedCalleeEnsures.length; i++) {
+    const cl = lowerExprChecked(claimedCalleeEnsures[i] as SpecExpr, cCtxPost);
+    if (cl === null) return { ok: false, code: "prove-callee-summary-unentailed", message: "cannot lower claimed callee summary ensures" };
+    claimedParts.push(cl.term);
+  }
+  if (claimedParts.length === 0) {
+    return { ok: false, code: "prove-callee-summary-unentailed", message: "claimed callee summary ensures is empty" };
+  }
+  const claimedGoal = claimedParts.length === 1 ? (claimedParts[0] as string) : "(and " + claimedParts.join(" ") + ")";
+  const vcEns = makeVc("vc_callee_entails_ensures", "proof", [
+    ...cHeader,
+    ...cPreLines,
+    ...cEnsLines,
+    "(assert (not " + claimedGoal + "))",
+    "(check-sat)",
+  ]);
+  if (vcEns === null) return { ok: false, code: "prove-term-budget", message: "callee entailment VC exceeded size budget" };
+
+  const vcs: SmtVc[] = [vcEns];
+  const hasCalleeScalarBounds = calleeSpec.params.some((p) => p.kind === "int" && (p.min !== null || p.max !== null));
+  if (calleeSpec.requires.length > 0 || hasCalleeScalarBounds) {
+    const rEntry = freshState("rc0", 0, nextSym, termBudget, 0, false);
+    const rCall = freshState("rc1", 0, nextSym, termBudget, 0, false);
+    const rParamTerms = new Map<string, string>();
+    for (let i = 0; i < callerSpec.params.length; i++) {
+      const p = callerSpec.params[i] as SpecParam;
+      const t = readBoundParamTerm(rEntry.st, rBindings.paramBindings, rBindings.paramDelta, p.name);
+      if (t === null) return { ok: false, code: "prove-callee-requires-unentailed", message: `caller param '${p.name}' invalid or unbound` };
+      rParamTerms.set(p.name, t);
+    }
+    const rHeader: string[] = ["(set-option :produce-models false)", ...rEntry.decls, ...rCall.decls];
+    const rFoldNames = new Map<string, string>();
+    for (let i = 0; i < callerSpec.folds.length; i++) {
+      const f = callerSpec.folds[i] as SpecFold;
+      const fnName = "rfold_" + String(i);
+      rFoldNames.set(f.name, fnName);
+      rHeader.push("(declare-fun " + fnName + " ((_ BitVec 64)) " + smtSortOf(f.sort) + ")");
+    }
+    const rCtxPre: LowerCtx = {
+      spec: callerSpec,
+      entryState: rEntry.st,
+      curState: rEntry.st,
+      paramBindings: rBindings.paramBindings,
+      paramTerms: rParamTerms,
+      paramDelta: rBindings.paramDelta,
+      retBindings: rBindings.retBindings,
+      retDelta: rBindings.retDelta,
+      retExprs: rBindings.retExprs,
+      letTerms: new Map<string, string>(),
+      vars: new Map<string, string>(),
+      accTerm: null,
+      elemTerm: null,
+      elem2Term: null,
+      accSort: null,
+      elemSort: null,
+      foldFnNames: rFoldNames,
+      nextQuantId: { n: 0 },
+      termBudget,
+    };
+    const rCtxCall: LowerCtx = { ...rCtxPre, curState: rCall.st, vars: new Map<string, string>() };
+    const hypLines: string[] = [];
+    for (let i = 0; i < callerSpec.params.length; i++) {
+      const p = callerSpec.params[i] as SpecParam;
+      const pt = rParamTerms.get(p.name);
+      if (pt === undefined) continue;
+      if (p.kind === "int") {
+        if (p.min !== null) hypLines.push("(assert (bvuge " + pt + " " + u65ToSmt(p.min, p.sort) + "))");
+        if (p.max !== null) hypLines.push("(assert (bvule " + pt + " " + u65ToSmt(p.max, p.sort) + "))");
+        continue;
+      }
+      if (!p.nullable) hypLines.push("(assert (not (= " + pt + " " + bv64Int(0) + ")))");
+      if (p.spanParam !== null) {
+        const sp = rParamTerms.get(p.spanParam);
+        if (sp !== undefined) hypLines.push("(assert (bvuge (bvadd " + pt + " " + sp + ") " + pt + "))");
+      } else if (p.fixedSpan !== null) {
+        hypLines.push("(assert (bvuge (bvadd " + pt + " " + bv64Int(p.fixedSpan) + ") " + pt + "))");
+      }
+    }
+    for (let i = 0; i < callerSpec.requires.length; i++) {
+      const rq = lowerExprChecked(callerSpec.requires[i] as SpecExpr, rCtxPre);
+      if (rq === null) return { ok: false, code: "prove-callee-requires-unentailed", message: "cannot lower caller requires" };
+      hypLines.push("(assert " + rq.term + ")");
+    }
+    for (let i = 0; i < callSiteRequires.length; i++) {
+      const rq = lowerExprChecked(callSiteRequires[i] as SpecExpr, rCtxCall);
+      if (rq === null) return { ok: false, code: "prove-callee-requires-unentailed", message: "cannot lower callSite requires" };
+      hypLines.push("(assert " + rq.term + ")");
+    }
+    const cAtCallParamTerms = new Map<string, string>();
+    for (let i = 0; i < calleeSpec.params.length; i++) {
+      const p = calleeSpec.params[i] as SpecParam;
+      const t = readBoundParamTerm(rCall.st, cBindings.paramBindings, cBindings.paramDelta, p.name);
+      if (t === null) return { ok: false, code: "prove-callee-requires-unentailed", message: `callee param '${p.name}' invalid or unbound` };
+      cAtCallParamTerms.set(p.name, t);
+    }
+    const cAtCallCtx: LowerCtx = {
+      spec: calleeSpec,
+      entryState: rCall.st,
+      curState: rCall.st,
+      paramBindings: cBindings.paramBindings,
+      paramTerms: cAtCallParamTerms,
+      paramDelta: cBindings.paramDelta,
+      retBindings: cBindings.retBindings,
+      retDelta: cBindings.retDelta,
+      retExprs: cBindings.retExprs,
+      letTerms: new Map<string, string>(),
+      vars: new Map<string, string>(),
+      accTerm: null,
+      elemTerm: null,
+      elem2Term: null,
+      accSort: null,
+      elemSort: null,
+      foldFnNames: rFoldNames,
+      nextQuantId: { n: 0 },
+      termBudget,
+    };
+    const reqGoals: string[] = [];
+    for (let i = 0; i < calleeSpec.params.length; i++) {
+      const p = calleeSpec.params[i] as SpecParam;
+      if (p.kind !== "int") continue;
+      const pt = cAtCallParamTerms.get(p.name);
+      if (pt === undefined) return { ok: false, code: "prove-callee-requires-unentailed", message: `callee param '${p.name}' unbound` };
+      if (p.min !== null) reqGoals.push("(bvuge " + pt + " " + u65ToSmt(p.min, p.sort) + ")");
+      if (p.max !== null) reqGoals.push("(bvule " + pt + " " + u65ToSmt(p.max, p.sort) + ")");
+    }
+    for (let i = 0; i < calleeSpec.requires.length; i++) {
+      const g = lowerExprChecked(calleeSpec.requires[i] as SpecExpr, cAtCallCtx);
+      if (g === null) return { ok: false, code: "prove-callee-requires-unentailed", message: "cannot lower callee requires at call site" };
+      reqGoals.push(g.term);
+    }
+    const reqGoal = reqGoals.length === 1 ? (reqGoals[0] as string) : "(and " + reqGoals.join(" ") + ")";
+    const vcReq = makeVc("vc_callee_requires_entailed", "proof", [
+      ...rHeader,
+      ...hypLines,
+      "(assert (not " + reqGoal + "))",
+      "(check-sat)",
+    ]);
+    if (vcReq === null) return { ok: false, code: "prove-term-budget", message: "callee requires entailment VC exceeded size budget" };
+    vcs.push(vcReq);
+  }
+  return { ok: true, vcs };
+}
 
 export type X64DiffCheckResult =
   | {

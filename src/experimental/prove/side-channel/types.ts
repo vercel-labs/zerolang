@@ -1,15 +1,11 @@
 /**
  * Closed types for x86-64 side-channel verification (constant time and secret erasure).
  */
+import type { CtModelId } from "../../../arch/targets.ts";
 import type { CallContext } from "../../../verify/calls.ts";
 import type { SpecByteSpanRef, SpecSecrets } from "../types.ts";
 
-export type CtModelId =
-  | "x86_64-doitm-v1"
-  | "x86_64-no-mul-v1"
-  | "aarch64-dit-v1"
-  | "wasm32-ct-v1"
-  | "wasm32-ct-strict-v1";
+export type { CtModelId };
 
 export type LatencyVerdict = "fixed_all" | "fixed_public_ctrl" | "variable";
 

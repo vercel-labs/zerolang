@@ -1,20 +1,50 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
-      "name": "munmap_valid_region",
-      "op": "munmap_valid",
-      "length": 8192,
-      "expect_ret": 0
+      "name": "munmap_unaligned_addr_einval",
+      "syscalls": [
+        "munmap"
+      ],
+      "params": {
+        "addr": {
+          "addr": "0x1"
+        },
+        "length": 4096
+      },
+      "returns": {
+        "status": -22
+      }
     },
     {
       "name": "munmap_zero_length_einval",
-      "op": "munmap_zero_len",
-      "expect_ret": -22
+      "syscalls": [
+        "munmap"
+      ],
+      "params": {
+        "addr": {
+          "addr": "0x100000"
+        },
+        "length": 0
+      },
+      "returns": {
+        "status": -22
+      }
     },
     {
-      "name": "munmap_unaligned_addr_einval",
-      "op": "munmap_unaligned",
-      "expect_ret": -22
+      "name": "munmap_valid_region",
+      "syscalls": [
+        "munmap"
+      ],
+      "params": {
+        "addr": {
+          "addr": "0x100000"
+        },
+        "length": 8192
+      },
+      "returns": {
+        "status": 0
+      }
     }
   ]
 }

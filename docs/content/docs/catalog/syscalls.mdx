@@ -1,7 +1,7 @@
 ---
 title: Syscall primitives
-description: Complete ABI, byte size, side-effect class, and clobber reference for all 19 catalog/sys and 11 catalog/sys-arm64 audited syscall bundles
-summary: Audited Linux x86-64 and Linux AArch64 syscall wrapper bundles for file I/O, directory scanning, memory mapping, seccomp installation, and process exit.
+description: Complete ABI, byte size, side-effect class, and clobber reference for all 19 catalog/sys and 18 catalog/sys-arm64 audited syscall bundles
+summary: Audited Linux x86-64 and Linux AArch64 syscall wrapper bundles for file I/O, directory scanning, memory mapping, futex synchronization, worker spawning, seccomp installation, and process exit.
 related:
   - /docs/catalog
   - /docs/catalog/contracts
@@ -9,8 +9,8 @@ related:
   - /docs/cli
 ---
 
-The catalog ships 30 audited syscall primitives: 19 bundles under `catalog/sys/` for `linux-x86_64`
-and 11 bundles under `catalog/sys-arm64/` for `linux-aarch64`. Every bundle uses
+The catalog ships 37 audited syscall primitives: 19 bundles under `catalog/sys/` for `linux-x86_64`
+and 18 bundles under `catalog/sys-arm64/` for `linux-aarch64`. Every bundle uses
 `verification_mode: "audited_syscall_primitive"` and `termination.kind: "os_blocking"`. Because leaf
 profiles forbid raw syscall instructions (`syscall` on x86-64, `svc` on AArch64) and allow only
 `pure` side effects, every syscall bundle is rejected by standalone `verifyLeaf` with
@@ -46,23 +46,32 @@ six-argument wrappers move `rcx` to `r10` per the Linux `x86_64` kernel ABI and 
 
 ## Linux AArch64 (`catalog/sys-arm64/*@0.0.0`)
 
-All 11 AArch64 syscall wrappers are 12 bytes (three A64 instructions: load the Linux `aarch64`
-syscall number into `x8`, execute `svc #0`, and `ret`), allocate 0 stack bytes, preserve all
-callee-saved registers (`x19`–`x29`), and clobber `x0`, `x8`, and `flags`:
+The 11 direct AArch64 syscall wrappers are 12 bytes each (three A64 instructions: load the Linux
+`aarch64` syscall number into `x8`, execute `svc #0`, and `ret`), allocate 0 stack bytes, preserve
+callee-saved registers (`x19`–`x29`), and clobber `x0`, `x8`, and `flags`. Seven guarded and
+looping primitives (`futex_wait`, `futex_wake`, `mmap_guarded`, `mprotect_guarded`,
+`seccomp_install`, `spawn_worker`, and `write_all`) match the x86-64 `catalog/sys/` wrappers:
 
 | Routine | Bytes | Cases | Side-effect class |
 | --- | ---: | ---: | --- |
 | `sys-arm64/close` | <Num>12</Num> | <Num>1</Num> | `syscall:write` |
 | `sys-arm64/exit` | <Num>12</Num> | <Num>3</Num> | `syscall:exit` |
 | `sys-arm64/fstat` | <Num>12</Num> | <Num>1</Num> | `syscall:read` |
+| `sys-arm64/futex_wait` | <Num>32</Num> | <Num>0</Num> | `syscall:futex` |
+| `sys-arm64/futex_wake` | <Num>44</Num> | <Num>0</Num> | `syscall:futex` |
 | `sys-arm64/getcwd` | <Num>12</Num> | <Num>1</Num> | `syscall:read` |
 | `sys-arm64/getdents64` | <Num>12</Num> | <Num>1</Num> | `syscall:read` |
 | `sys-arm64/mmap` | <Num>12</Num> | <Num>1</Num> | `syscall:mmap_rw` |
+| `sys-arm64/mmap_guarded` | <Num>28</Num> | <Num>0</Num> | `syscall:mmap_rw` |
+| `sys-arm64/mprotect_guarded` | <Num>52</Num> | <Num>0</Num> | `syscall:mprotect` |
 | `sys-arm64/munmap` | <Num>12</Num> | <Num>1</Num> | `syscall:mmap_rw` |
 | `sys-arm64/newfstatat` | <Num>12</Num> | <Num>1</Num> | `syscall:read` |
 | `sys-arm64/openat` | <Num>12</Num> | <Num>1</Num> | `syscall:write` |
 | `sys-arm64/read` | <Num>12</Num> | <Num>1</Num> | `syscall:read` |
+| `sys-arm64/seccomp_install` | <Num>72</Num> | <Num>0</Num> | `syscall:seccomp` |
+| `sys-arm64/spawn_worker` | <Num>212</Num> | <Num>0</Num> | `syscall:clone` |
 | `sys-arm64/write` | <Num>12</Num> | <Num>1</Num> | `syscall:write` |
+| `sys-arm64/write_all` | <Num>80</Num> | <Num>0</Num> | `syscall:write` |
 
 ## Error convention and auditing
 

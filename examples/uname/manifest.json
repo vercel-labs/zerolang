@@ -8,5 +8,6 @@
     "src/x86_64/uname.hex": "sha256:058a92df4dddf4732a667ca145d26b7b25ee8f2b2ca015061c304142ba4ce4d5",
     "tests/uname.test.ts": "sha256:df87726f9e919f80d553e5dbbd6f2865cf7bb669d580f177b888593549215099"
   },
-  "bundle_digest": "sha256:d9e139f8c42df447399469cd5c997ef848d02071cfc2ed13b67876e9f1f8a0c7"
+  "bundle_digest": "sha256:220740fc0969209c9bc012950f21f05f44cfabb0d0f1449aaf2294d700562b05",
+  "tests_digest": "sha256:71ca4e81a266fafe28564a8c4368acdaf5b753dc5e168aa787c7e82e91ef0d3d"
 }

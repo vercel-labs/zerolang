@@ -1,0 +1,58 @@
+0000: 31 c0                ; xor eax, eax
+0002: 48 85 f6             ; test rsi, rsi
+0005: 74 25                ; jz u_done
+0007: 0f b6 0f             ; movzx ecx, byte [rdi]
+000a: 83 f9 22             ; cmp ecx, 0x22
+000d: 74 1e                ; je quoted
+000f: 48 39 f0             ; u_loop: cmp rax, rsi
+0012: 73 18                ; jae u_done
+0014: 0f b6 0c 07          ; movzx ecx, byte [rdi + rax]
+0018: 83 f9 2c             ; cmp ecx, 0x2c
+001b: 74 0f                ; je u_done
+001d: 83 f9 0a             ; cmp ecx, 0x0a
+0020: 74 0a                ; je u_done
+0022: 83 f9 0d             ; cmp ecx, 0x0d
+0025: 74 05                ; je u_done
+0027: 48 ff c0             ; inc rax
+002a: eb e3                ; jmp u_loop
+002c: c3                   ; u_done: ret
+002d: ba 01 00 00 00       ; quoted: mov edx, 1
+0032: 41 b8 01 00 00 00    ; mov r8d, 1
+0038: 45 31 c9             ; xor r9d, r9d
+003b: 48 39 f2             ; q_loop: cmp rdx, rsi
+003e: 73 4f                ; jae q_eof
+0040: 41 83 f8 03          ; cmp r8d, 3
+0044: 73 44                ; jae q_next
+0046: 0f b6 0c 17          ; movzx ecx, byte [rdi + rdx]
+004a: 41 83 f8 01          ; cmp r8d, 1
+004e: 75 0d                ; jne after_q
+0050: 83 f9 22             ; cmp ecx, 0x22
+0053: 75 35                ; jne q_next
+0055: 41 b8 02 00 00 00    ; mov r8d, 2
+005b: eb 2d                ; jmp q_next
+005d: 83 f9 22             ; after_q: cmp ecx, 0x22
+0060: 75 08                ; jne chk_delim
+0062: 41 b8 01 00 00 00    ; mov r8d, 1
+0068: eb 20                ; jmp q_next
+006a: 83 f9 2c             ; chk_delim: cmp ecx, 0x2c
+006d: 74 12                ; je set_done
+006f: 83 f9 0a             ; cmp ecx, 0x0a
+0072: 74 0d                ; je set_done
+0074: 83 f9 0d             ; cmp ecx, 0x0d
+0077: 74 08                ; je set_done
+0079: 41 b8 04 00 00 00    ; mov r8d, 4
+007f: eb 09                ; jmp q_next
+0081: 49 89 d1             ; set_done: mov r9, rdx
+0084: 41 b8 03 00 00 00    ; mov r8d, 3
+008a: 48 ff c2             ; q_next: inc rdx
+008d: eb ac                ; jmp q_loop
+008f: 41 83 f8 02          ; q_eof: cmp r8d, 2
+0093: 75 04                ; jne chk_3
+0095: 48 89 f0             ; mov rax, rsi
+0098: c3                   ; ret
+0099: 41 83 f8 03          ; chk_3: cmp r8d, 3
+009d: 75 04                ; jne ret_err
+009f: 4c 89 c8             ; mov rax, r9
+00a2: c3                   ; ret
+00a3: 48 c7 c0 ff ff ff ff ; ret_err: mov rax, -1
+00aa: c3                   ; ret

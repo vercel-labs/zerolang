@@ -1,4 +1,4 @@
-# Testing, execution, fuzzing, and experimental commands
+# Testing, execution, fuzzing, and coverage
 
 ## Project and script tests
 
@@ -15,92 +15,53 @@
 
 ```sh
 zero test --project demo
-zero test --scripts --dir examples/yes   # zerolang-manifest-v2 suites (needs no exposed evaluator key)
+zero test --scripts --dir examples/yes   # zerolang-manifest-v2 suites
+zero test --wasm worker.wasm --threads 1,2,3,4 --mem-dump 0:64  # determinism across thread counts (not race freedom)
 ```
 
 ## Execution, tracing, and profiling
 
 ```sh
-# Verified leaf execution and register tracing (space-separated flags only)
+# Verified leaf execution and tracing (space-separated flags only)
 zero run-leaf [--target linux-aarch64] [--profile <id>] --code-hex "<mem-order-hex>" --stdin-hex 616263
 zero trace-leaf [--target linux-aarch64] [--profile <id>] --code-hex "<mem-order-hex>" --stdin-hex 6162 --predict pred.json
 
-# Whole-program ELF execution (--fixture-dir read-only at /fixture, --output-dir read-write at /output)
-zero run-elf --elf prog.elf --project demo --stdin-hex 616263 --source prog.hex [--fixture-dir dir] [--output-dir out]
-
-# The image is verified against the project --project names, by the verifier verify-elf runs.
-# No project means no run. --unverified runs an image with no project, for lab work, and the
-# report says verified: false. The two flags together are a usage error.
-zero run-elf --elf prog.elf --project demo --stdin-hex 616263
+# Whole-program ELF execution (--project verifies image first; --unverified runs without a project; never pass both)
+zero run-elf --elf prog.elf --project demo --stdin-hex 616263 [--source prog.hex] [--fixture-dir dir] [--output-dir out]
 zero run-elf --unverified --elf hand-written.elf --stdin-hex 616263
 
-# Profiling (native perf script or built-in wasm interpreter)
+# WebAssembly trace & native/wasm profile
+zero trace --wasm add64.wasm --invoke add --arg i64:2 --arg i64:40 [--max-memory <bytes>]
+zero trace --wasm atomic.wasm --workers 2 --invoke worker --schedule random --schedule-seed 1 --detect-races
 zero profile --file prog.hex --perf-input samples.txt --load-va 0x555555554000 --top 10
 zero profile --wasm add.wasm --invoke add --arg i32:2 --arg i32:40
 ```
 
-- Hardware breakpoints and watchpoints (up to 4 slots): `--break-offset <off>` and
-  `--watch-addr <addr:len:r|w|rw>`.
-- On `linux-aarch64`, `run-leaf`, `trace-leaf`, `run-elf` (`ET_EXEC` and static PIE `ET_DYN`), and
-  `fuzz` run automatically on the built-in AArch64 emulator when `guest-exec` is absent.
+- Hardware breakpoints/watchpoints (up to 4): `--break-offset <off>`, `--watch-addr <addr:len:r|w|rw>`.
+- Large zero-filled `.bss` segments (> 1 MiB): pass opt-in `--max-bss-bytes <n>` (`1048576`..`268435456`, matching `verify`/`verify-elf`) to `run-elf`, `test`, `fuzz`, or `coverage`.
+- On `linux-aarch64`, `run-leaf`, `trace-leaf`, `run-elf` (`ET_EXEC` and static PIE `ET_DYN`), and `fuzz` run on the built-in emulator when `guest-exec` is absent.
+- Shared-memory wasm `zero trace` flags: `--workers <n>`, `--thread-plan <path>`, `--schedule round-robin|random`, `--schedule-seed <n>`, `--quantum <n>`, `--ns-per-step <n>`, `--detect-races`, `--abort-on-trap`, `--main-thread-no-wait`.
 
 ## Fuzzing
 
 ```sh
-zero fuzz --project demo --iterations 200 --seed 1
+zero fuzz --project demo --iterations 200 --seed 1 [--coverage --coverage-dir cov]
 zero fuzz --elf prog.elf --source prog.hex --iterations 200 --seed 1 [--fuzz-argv] [--fuzz-file input.bin]
 zero fuzz --wasm add.wasm --invoke add --iterations 200 --seed 1
 ```
 
-## Experimental commands (opt-in)
+## Coverage (experimental)
 
-Enable via `--experimental=<name>` or `ZERO_EXPERIMENTAL=<name>` (`=` required). Experimental
-commands may change or be removed without a major release.
+`zero coverage` and `--coverage` on `test` / `fuzz` are experimental and may change without a major release.
 
 ```sh
-# hex-index: read-only index, search, slice, and --scope check output (x86-64, AArch64, wasm32)
-zero --experimental=hex-index index --file prog.hex [--target <id>]
-zero --experimental=hex-index search --file prog.hex --mnemonic call
-zero --experimental=hex-index slice --file prog.hex --routine main
-zero --experimental=hex-index lint --file prog.hex --scope main
-
-# prove: zerolang-spec-v1 check/fmt/eval and SMT functional or side-channel proofs
-#        (linux-x86_64 scalar/SSE2/AVX2/AVX-512, linux-aarch64 scalar/NEON, wasm32 Core/SIMD128)
-zero --experimental=prove spec-check --spec spec.json --contract contract.json
-zero --experimental=prove spec-eval --spec spec.json --cases cases.json --contract contract.json
-zero --experimental=prove prove --hex leaf.hex --spec spec.json --contract contract.json --solver auto
-zero --experimental=prove prove --hex avx512.hex --profile zerolang-avx512-v1 --spec spec.json --contract contract.json --mode full --ct-model x86_64-doitm-v1
-zero --experimental=prove prove --target linux-aarch64 --hex leaf_a64.hex --profile zerolang-neon-arm64-v1 --spec spec.json --contract contract.json --mode full --ct-model aarch64-dit-v1
-zero --experimental=prove spec-check --spec add.spec.json --target wasm32
-zero --experimental=prove prove --target wasm32 --wasm add.wasm --func add --spec add.spec.json --solver auto
-zero --experimental=prove prove --target wasm32 --wasm ct.wasm --func ct_memeq --spec spec.json --mode full --ct-model wasm32-ct-v1 --solver auto
+zero test --project demo --coverage --coverage-dir cov
+zero coverage merge --project demo --counters cov --require-sealed -o merged.covraw.json
+zero coverage report --project demo --counters cov --format summary
+zero coverage show --project demo --counters cov --only-uncovered
+zero coverage export --project demo --counters cov --format lcov --listing-dir listings -o tested.info
 ```
 
-Parallelism and caching: `--jobs <1..32>` sets solver queries in flight, and solved results are
-cached outside the repository (default `~/.cache/zerolang/prove`) with `--no-cache`, `--cache-dir`,
-`--cache-max-mb`, and `--clear-cache`. A receipt records `cache: { enabled, hit, key }`, and x86-64
-side-channel receipts under `x86_64-doitm-v1` also bind `doitm_list_revision` (`2024-03`).
-
-Note on targets and specs: `prove` and `spec-*` take `--target wasm32` (not `wasm32-core`,
-`wasm32-wasi`, or `wasm32-browser`). Each entry in `params` requires `"kind": "int" | "ptr"`, and
-parameter references use `"op": "param"` (not `"var"`, which binds quantifiers). Minimal
-`zerolang-spec-v1` example for `add(u32, u32) -> u32`:
-
-```json
-{
-  "schema": "zerolang-spec-v1",
-  "params": [
-    { "name": "a", "kind": "int", "sort": "u32" },
-    { "name": "b", "kind": "int", "sort": "u32" }
-  ],
-  "returns": [{ "name": "sum", "sort": "u32" }],
-  "requires": [],
-  "ensures": [
-    {
-      "op": "eq",
-      "a": { "op": "result", "name": "sum" },
-      "b": { "op": "add", "a": { "op": "param", "name": "a" }, "b": { "op": "param", "name": "b" } }
-    }
-  ]
-}
-```
+- Fails closed on `--unverified`, stale `tests_digest` (`cov-stale-tests`), modified code (`cov-code-modified`), conflicting merge lineage (`cov-merge-conflict`), and unwired targets (`cov-backend-unavailable`).
+- `--gate-require-passing-tests` counts only passing `test_hits` (excludes oracle-free `fuzz_hits`).
+- For `--experimental=prove`, see [prove.md](prove.md). For `zero mcp`, see [mcp.md](mcp.md).

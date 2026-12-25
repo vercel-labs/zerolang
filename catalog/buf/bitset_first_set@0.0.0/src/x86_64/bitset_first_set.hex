@@ -1,0 +1,24 @@
+0000: 31 d2                ; xor edx, edx
+0002: 48 39 f2             ; loop: cmp rdx, rsi
+0005: 73 35                ; jae not_found
+0007: 0f b6 0c 17          ; movzx ecx, byte [rdi + rdx]
+000b: 85 c9                ; test ecx, ecx
+000d: 75 05                ; jnz found_byte
+000f: 48 ff c2             ; inc rdx
+0012: eb ee                ; jmp loop
+0014: 48 89 d0             ; found_byte: mov rax, rdx
+0017: 48 c1 e0 03          ; shl rax, 3
+001b: f6 c1 0f             ; test cl, 0x0f
+001e: 75 07                ; jnz chk2
+0020: 48 83 c0 04          ; add rax, 4
+0024: c1 e9 04             ; shr ecx, 4
+0027: f6 c1 03             ; chk2: test cl, 0x03
+002a: 75 07                ; jnz chk1
+002c: 48 83 c0 02          ; add rax, 2
+0030: c1 e9 02             ; shr ecx, 2
+0033: f6 c1 01             ; chk1: test cl, 0x01
+0036: 75 03                ; jnz ret_ok
+0038: 48 ff c0             ; inc rax
+003b: c3                   ; ret_ok: ret
+003c: 48 c7 c0 ff ff ff ff ; not_found: mov rax, -1
+0043: c3                   ; ret

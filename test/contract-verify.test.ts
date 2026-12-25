@@ -12,7 +12,7 @@ import { test } from "node:test";
 
 import { DEFAULT_ARCH, archById } from "../src/arch/descriptor.ts";
 import { parseJson, type JsonObject } from "../src/catalog/json.ts";
-import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
+import { manifestCodeHexRelPath, validateContract, type RoutineContract } from "../src/catalog/schema.ts";
 import { sha256Buffer } from "../src/catalog/validate.ts";
 import { verifyContractBytes } from "../src/catalog/verify.ts";
 import { parseCallContext } from "../src/verify/calls.ts";
@@ -509,14 +509,35 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "sys-arm64/close", code: "opcode-not-allowed" },
   { id: "sys-arm64/exit", code: "opcode-not-allowed" },
   { id: "sys-arm64/fstat", code: "opcode-not-allowed" },
+  { id: "sys-arm64/futex_wait", code: "opcode-not-allowed" },
+  { id: "sys-arm64/futex_wake", code: "opcode-not-allowed" },
   { id: "sys-arm64/getcwd", code: "opcode-not-allowed" },
   { id: "sys-arm64/getdents64", code: "opcode-not-allowed" },
   { id: "sys-arm64/mmap", code: "opcode-not-allowed" },
+  { id: "sys-arm64/mmap_guarded", code: "opcode-not-allowed" },
+  { id: "sys-arm64/mprotect_guarded", code: "opcode-not-allowed" },
   { id: "sys-arm64/munmap", code: "opcode-not-allowed" },
   { id: "sys-arm64/newfstatat", code: "opcode-not-allowed" },
   { id: "sys-arm64/openat", code: "opcode-not-allowed" },
   { id: "sys-arm64/read", code: "opcode-not-allowed" },
+  { id: "sys-arm64/seccomp_install", code: "opcode-not-allowed" },
+  { id: "sys-arm64/spawn_worker", code: "opcode-not-allowed" },
   { id: "sys-arm64/write", code: "opcode-not-allowed" },
+  { id: "sys-arm64/write_all", code: "opcode-not-allowed" },
+  // `zerolang-func-v2` routines larger than the leaf profile's 128-byte limit, refused before
+  // decoding; their own profile verifies them (`zero catalog verify --dir`).
+  { id: "utf8/validate", code: "capacity-overflow" },
+  { id: "utf8/decode_one", code: "capacity-overflow" },
+  { id: "utf8/encode_one", code: "capacity-overflow" },
+  { id: "codec/csv_next_field_len", code: "capacity-overflow" },
+  { id: "crypto/chacha20_qr", code: "opcode-not-allowed" },
+  { id: "json/number_end", code: "capacity-overflow" },
+  { id: "json/string_end", code: "capacity-overflow" },
+  { id: "http/chunk_size_parse", code: "capacity-overflow" },
+  { id: "http/eoh_scan", code: "capacity-overflow" },
+  { id: "http/req_line_method", code: "capacity-overflow" },
+  { id: "net/ipv4_parse", code: "capacity-overflow" },
+  { id: "time/rfc3339_date_valid", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {
@@ -545,7 +566,8 @@ test("the contract engine proves every catalog routine the boundary table accept
   const bundles = catalogBundles();
   assert.ok(bundles.length >= 33, "catalog bundles found: " + String(bundles.length));
   for (const bundle of bundles) {
-    const raw = JSON.parse(readFileSync(join(bundle.dir, "contract.json"), "utf8"));
+    const raw = JSON.parse(readFileSync(join(bundle.dir, "contract.json"), "utf8")) as { schema?: string };
+    if (raw.schema === "zerolang-wasm-contract-v1") continue;
     const parsed = parseJson(JSON.stringify(raw));
     if (parsed.ok === false) {
       throw new Error(bundle.id + ": " + parsed.message);
@@ -555,7 +577,16 @@ test("the contract engine proves every catalog routine the boundary table accept
       throw new Error(bundle.id + " contract rejected");
     }
     const arch = archById(validated.value.target) ?? DEFAULT_ARCH;
-    const bin = readHexFile(join(bundle.dir, arch.codeHexFile));
+    // A v2 bundle keeps its bytes at `src/<arch>/<name>.hex`; the legacy layout at `<arch>/code.hex`.
+    const manifest = JSON.parse(readFileSync(join(bundle.dir, "manifest.json"), "utf8")) as {
+      files?: Record<string, string>;
+    };
+    const sealedPaths = Object.keys(manifest.files ?? {});
+    const codeRelPath = manifestCodeHexRelPath(sealedPaths, arch);
+    if (codeRelPath === null) {
+      throw new Error(bundle.id + " manifest seals no code .hex for " + arch.id);
+    }
+    const bin = readHexFile(join(bundle.dir, codeRelPath));
     const bytes: number[] = [];
     for (let i = 0; i < bin.length; i++) {
       bytes.push(bin[i] as number);

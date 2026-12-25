@@ -1,6 +1,41 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
-    { "name": "equal", "pdf_a": 2.0, "pdf_b": 2.0, "expected": 0.5 },
-    { "name": "zero_both", "pdf_a": 0.0, "pdf_b": 0.0, "expected": 0.0 }
+    {
+      "name": "equal",
+      "buffers": {},
+      "params": {
+        "pdf_a": {
+          "bytes": "00000040"
+        },
+        "pdf_b": {
+          "bytes": "00000040"
+        }
+      },
+      "returns": {
+        "weight": {
+          "bytes": "0000003f",
+          "tolerance": 1e-06
+        }
+      }
+    },
+    {
+      "name": "zero_both",
+      "buffers": {},
+      "params": {
+        "pdf_a": {
+          "bytes": "00000000"
+        },
+        "pdf_b": {
+          "bytes": "00000000"
+        }
+      },
+      "returns": {
+        "weight": {
+          "bytes": "00000000",
+          "tolerance": 1e-06
+        }
+      }
+    }
   ]
 }

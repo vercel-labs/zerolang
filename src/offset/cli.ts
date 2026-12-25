@@ -16,12 +16,13 @@
 import { readFileSync } from "node:fs";
 
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
+import { resolveOutputModeFromFlags } from "../cli/output-mode.ts";
 import { findRange, hasUnsafePathChars, isSafeRangeId, loadProject, shellQuoteArgOrNull } from "../project/project.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import { lineAtOffset, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
 import { toHex } from "../verify/bytes.ts";
 import { proposeWasmOffsets } from "../wasm/hex-tools.ts";
-import { isWasm32Target, isWasm64Target, isWasmTarget } from "../wasm/targets.ts";
+import { isWasm32Target, isWasm64Target, isWasmTarget, isWasmThreadsTarget } from "../wasm/targets.ts";
 import { proposeOffsets, type ProposalWindow } from "./propose.ts";
 
 const EXIT_OK = 0;
@@ -139,8 +140,19 @@ function codeWindow(
   };
 }
 
+function hasFlag(args: OffsetArgs, name: string): boolean {
+  for (const flag of args.flags) {
+    if (flag.name === name) return true;
+  }
+  return false;
+}
+
 /** `zero offset propose …` */
 export function offsetCommand(args: OffsetArgs): number {
+  const outMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (outMode.ok === false) {
+    return usageError(outMode.detail);
+  }
   if (args.sub !== "propose") {
     const given = args.sub === null ? "no subcommand" : "subcommand " + args.sub;
     return usageError("offset: " + given + "; the only form is `zero offset propose`");
@@ -234,6 +246,8 @@ export function offsetCommand(args: OffsetArgs): number {
     archById(targetFlag) === null &&
     targetFlag !== "wasm32" &&
     targetFlag !== "wasm64" &&
+    targetFlag !== "wasm32-threads" &&
+    targetFlag !== "wasm64-threads" &&
     !isWasmTarget(targetFlag)
   ) {
     return usageError(`unknown target "${targetFlag}"`);
@@ -242,16 +256,21 @@ export function offsetCommand(args: OffsetArgs): number {
     const matchesProject =
       targetFlag === projectTarget ||
       (targetFlag === "wasm32" && isWasm32Target(projectTarget)) ||
-      (targetFlag === "wasm64" && isWasm64Target(projectTarget));
+      (targetFlag === "wasm64" && isWasm64Target(projectTarget)) ||
+      (targetFlag === "wasm32-threads" && isWasm32Target(projectTarget) && isWasmThreadsTarget(projectTarget)) ||
+      (targetFlag === "wasm64-threads" && isWasm64Target(projectTarget) && isWasmThreadsTarget(projectTarget));
     if (!matchesProject) {
       return usageError(`--target "${targetFlag}" does not match project target "${projectTarget}"`);
     }
   }
   const effectiveTarget = targetFlag ?? projectTarget;
   const isWasm64 =
-    effectiveTarget === "wasm64" || (effectiveTarget !== null && isWasm64Target(effectiveTarget));
+    effectiveTarget === "wasm64" ||
+    effectiveTarget === "wasm64-threads" ||
+    (effectiveTarget !== null && isWasm64Target(effectiveTarget));
   if (
     effectiveTarget === "wasm32" ||
+    effectiveTarget === "wasm32-threads" ||
     isWasm64 ||
     (effectiveTarget !== null && isWasmTarget(effectiveTarget))
   ) {
@@ -265,7 +284,14 @@ export function offsetCommand(args: OffsetArgs): number {
     if (wasmProp.ok === false) {
       return refuse(wasmProp.code, wasmProp.message, wasmProp.offset);
     }
-    if (args.json) {
+    if (outMode.explicitCompact || (args.json && outMode.compact)) {
+      emit(JSON.stringify({
+        ok: true,
+        delta: wasmProp.delta,
+        shifted: wasmProp.shifted_instructions.length,
+        diff: wasmProp.diff,
+      }));
+    } else if (args.json) {
       emit(JSON.stringify(wasmProp, null, 2));
     } else {
       emit(
@@ -397,6 +423,17 @@ export function offsetCommand(args: OffsetArgs): number {
     suggested_write: suggestedWrite,
   };
 
+  if (outMode.explicitCompact || (args.json && outMode.compact)) {
+    emit(JSON.stringify({
+      ok: true,
+      at: proposal.at,
+      delta: proposal.delta,
+      relocated: proposal.relocated.length,
+      proposed_hex: proposal.proposed_hex,
+      suggested_commands: suggested,
+    }));
+    return EXIT_OK;
+  }
   if (args.json) {
     emit(JSON.stringify(report, null, 2));
     return EXIT_OK;

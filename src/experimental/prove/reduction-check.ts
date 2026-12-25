@@ -51,7 +51,7 @@ export type ReductionCheckResult =
 const MAX_SEXPR_DEPTH = 512;
 const MAX_SEXPR_NODES = 250_000;
 const MAX_CANON_DEPTH = 512;
-const MAX_CANON_STEPS = 4_000_000;
+const MAX_CANON_STEPS = 40_000_000;
 const MAX_CANON_TREE_NODES = 65_536;
 const MAX_CANON_INTERNED_NODES = 1_000_000;
 const MAX_CANON_LIN_TERMS = 1024;
@@ -1926,6 +1926,12 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
   const provedPlainGoals: Array<{ expr: SExpr; canonExpr: SExpr; witnessSorts: Map<string, string> }> = [];
 
   // Conditional goals proved under pending case assumptions.
+  type IteExistsTag = {
+    goalKey: string;
+    branch: "then" | "else";
+    branchAssumpCanonKey: string;
+    witnessName?: string;
+  };
   type PendingCase = {
     partIndex: number;
     assumptions: Array<{ expr: SExpr; canonExpr: SExpr; key: string; canonKey: string }>;
@@ -1935,10 +1941,72 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
     goalKey: string;
     goalCanonKey: string;
     skolems: Array<{ name: string; sort: string }>;
-    iteExistsTag: { goalKey: string; branch: "then" | "else"; witnessName?: string } | null;
+    consumedPendingIndices: number[];
+    iteExistsTag: IteExistsTag | null;
     discharged: boolean;
   };
   const pendingCases: PendingCase[] = [];
+
+  const exprMentionsSymbolFree = (expr: SExpr, sym: string): boolean => {
+    const free = new Set<string>();
+    collectFreeSymbols(expr, new Set<string>(), free);
+    return free.has(sym);
+  };
+
+  const sexprHasBinderName = (node: SExpr, name: string): boolean => {
+    if (node.kind === "atom") return false;
+    const items = node.items;
+    if (
+      items.length === 3 &&
+      isList(items[1]) &&
+      (isAtom(items[0], "forall") || isAtom(items[0], "exists") || isAtom(items[0], "let"))
+    ) {
+      for (let i = 0; i < items[1].items.length; i++) {
+        const b = items[1].items[i] as SExpr;
+        if (isList(b) && b.items.length === 2 && isAtom(b.items[0], name)) return true;
+      }
+    }
+    for (let i = 0; i < items.length; i++) {
+      if (sexprHasBinderName(items[i] as SExpr, name)) return true;
+    }
+    return false;
+  };
+
+  const skolemsMatch = (
+    a: readonly { name: string; sort: string }[],
+    b: readonly { name: string; sort: string }[],
+  ): boolean => {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      const sa = a[i] as { name: string; sort: string };
+      const sb = b[i] as { name: string; sort: string };
+      if (sa.name !== sb.name || sa.sort !== sb.sort) return false;
+    }
+    return true;
+  };
+
+  const skolemsSig = (sks: readonly { name: string; sort: string }[]): string => {
+    if (sks.length === 0) return "";
+    const parts: string[] = [];
+    for (let i = 0; i < sks.length; i++) {
+      const s = sks[i] as { name: string; sort: string };
+      parts.push(s.name + ":" + s.sort);
+    }
+    return parts.join(",");
+  };
+
+  const sameIteExistsTag = (a: IteExistsTag | null, b: IteExistsTag | null): IteExistsTag | null => {
+    if (a === null || b === null) return null;
+    if (
+      a.goalKey === b.goalKey &&
+      a.branch === b.branch &&
+      a.branchAssumpCanonKey === b.branchAssumpCanonKey &&
+      a.witnessName === b.witnessName
+    ) {
+      return a;
+    }
+    return null;
+  };
 
   const expandOnly = (expr: SExpr, defs: Map<string, SExpr>, depth: number): SExpr => {
     const symMemo = new Map<string, SExpr>();
@@ -2222,7 +2290,8 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
     const referencedFreshConsts = new Set<string>();
     const partAbsSubst = new Map<string, SExpr>();
     const partCaseAssumps: Array<{ expr: SExpr; canonExpr: SExpr; key: string; canonKey: string }> = [];
-    let partIteTag: { goalKey: string; branch: "then" | "else"; witnessName?: string } | null = null;
+    const partConsumedPendingIndices: number[] = [];
+    let partIteTag: IteExistsTag | null = null;
     const partLocalForalls: ForallTemplate[] = [];
 
     let partCanonEnvCache: CanonEnv | null = null;
@@ -2289,45 +2358,66 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
       //      OR implication transitivity `(P => Q)` + `(Q => R)` => `(P => R)`.
       if (partCaseAssumps.length > 0) {
         const curAssumpSet = new Set<string>(partCaseAssumps.map((a) => a.canonKey));
+        const isChainablePendingCase = (pc: PendingCase): boolean => {
+          if (!pc.assumptions.every((a) => curAssumpSet.has(a.canonKey))) return false;
+          const allowedChainSyms = new Set<string>(origDeclNames);
+          for (let ai = 0; ai < pc.assumptions.length; ai++) {
+            const a = pc.assumptions[ai] as PendingCase["assumptions"][number];
+            collectFreeSymbols(a.expr, new Set<string>(), allowedChainSyms);
+          }
+          for (let si = 0; si < pc.skolems.length; si++) {
+            const sk = pc.skolems[si] as { name: string; sort: string };
+            if (!allowedChainSyms.has(sk.name)) {
+              if (partSortEnv.get(sk.name)?.retSort !== sk.sort) return false;
+              allowedChainSyms.add(sk.name);
+            }
+          }
+          return allSymbolsInScope(pc.goalExpanded, allowedChainSyms);
+        };
         for (let ci = 0; ci < pendingCases.length; ci++) {
           const pc = pendingCases[ci] as PendingCase;
-          if (pc.assumptions.every((a) => curAssumpSet.has(a.canonKey))) {
-            if (pc.goalCanonKey === hCanonKey || pc.goalKey === hKey) {
-              chainedGoalsUsed += 1;
-              return { ok: true };
-            }
+          if (!isChainablePendingCase(pc)) continue;
+          const pcExpKey = sexprKey(pc.goalExpanded);
+          if (pc.goalCanonKey === hCanonKey || pcExpKey === hKey) {
+            partConsumedPendingIndices.push(ci);
+            chainedGoalsUsed += 1;
+            return { ok: true };
           }
         }
         if (isList(hCanon) && hCanon.items.length === 3 && isAtom(hCanon.items[0], "=>")) {
           const pKey = sexprKey(hCanon.items[1] as SExpr);
           const rKey = sexprKey(hCanon.items[2] as SExpr);
-          const availableImps: Array<{ aKey: string; bKey: string }> = [];
+          const availableImps: Array<{ aKey: string; bKey: string; pendingIdx: number | null }> = [];
           for (let gi = 0; gi < provedPlainGoals.length; gi++) {
             const g = (provedPlainGoals[gi] as { canonExpr: SExpr }).canonExpr;
             if (isList(g) && g.items.length === 3 && isAtom(g.items[0], "=>")) {
-              availableImps.push({ aKey: sexprKey(g.items[1] as SExpr), bKey: sexprKey(g.items[2] as SExpr) });
+              availableImps.push({ aKey: sexprKey(g.items[1] as SExpr), bKey: sexprKey(g.items[2] as SExpr), pendingIdx: null });
             }
           }
           for (let gi = 0; gi < provedSkolemGoals.length; gi++) {
-            const g = (provedSkolemGoals[gi] as { canonExpr: SExpr }).canonExpr;
+            const sg = provedSkolemGoals[gi] as (typeof provedSkolemGoals)[number];
+            if (partSortEnv.get(sg.skName)?.retSort !== sg.skSort) continue;
+            const g = sg.canonExpr;
             if (isList(g) && g.items.length === 3 && isAtom(g.items[0], "=>")) {
-              availableImps.push({ aKey: sexprKey(g.items[1] as SExpr), bKey: sexprKey(g.items[2] as SExpr) });
+              availableImps.push({ aKey: sexprKey(g.items[1] as SExpr), bKey: sexprKey(g.items[2] as SExpr), pendingIdx: null });
             }
           }
           for (let ci = 0; ci < pendingCases.length; ci++) {
             const pc = pendingCases[ci] as PendingCase;
-            if (!pc.assumptions.every((a) => curAssumpSet.has(a.canonKey))) continue;
+            if (!isChainablePendingCase(pc)) continue;
             const g = pc.goalCanonExpr;
             if (isList(g) && g.items.length === 3 && isAtom(g.items[0], "=>")) {
-              availableImps.push({ aKey: sexprKey(g.items[1] as SExpr), bKey: sexprKey(g.items[2] as SExpr) });
+              availableImps.push({ aKey: sexprKey(g.items[1] as SExpr), bKey: sexprKey(g.items[2] as SExpr), pendingIdx: ci });
             }
           }
           for (let i1 = 0; i1 < availableImps.length; i1++) {
-            const imp1 = availableImps[i1] as { aKey: string; bKey: string };
+            const imp1 = availableImps[i1] as { aKey: string; bKey: string; pendingIdx: number | null };
             if (imp1.aKey !== pKey) continue;
             for (let i2 = 0; i2 < availableImps.length; i2++) {
-              const imp2 = availableImps[i2] as { aKey: string; bKey: string };
+              const imp2 = availableImps[i2] as { aKey: string; bKey: string; pendingIdx: number | null };
               if (imp2.aKey === imp1.bKey && imp2.bKey === rKey) {
+                if (imp1.pendingIdx !== null) partConsumedPendingIndices.push(imp1.pendingIdx);
+                if (imp2.pendingIdx !== null) partConsumedPendingIndices.push(imp2.pendingIdx);
                 chainedGoalsUsed += 1;
                 return { ok: true };
               }
@@ -2577,7 +2667,8 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
               isAtom(wit) &&
               partFreshConsts.get(wit.text) === bfe.tmpl.varSorts[0] &&
               !definedFreshConsts.has(wit.text) &&
-              !usedWitnessConsts.has(wit.text)
+              !usedWitnessConsts.has(wit.text) &&
+              !partAbsSubst.has(wit.text)
             ) {
               usedWitnessConsts.add(wit.text);
               partDefinedSymbols.add(wit.text);
@@ -2643,11 +2734,12 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
               isAtom(ew) &&
               partFreshConsts.get(ew.text) === ig.existsTmpl.varSorts[0] &&
               !definedFreshConsts.has(ew.text) &&
-              !usedWitnessConsts.has(ew.text)
+              !usedWitnessConsts.has(ew.text) &&
+              !partAbsSubst.has(ew.text)
             ) {
               usedWitnessConsts.add(ew.text);
               partDefinedSymbols.add(ew.text);
-              partIteTag = { goalKey: ig.goalKey, branch: "then", witnessName: ew.text };
+              partIteTag = { goalKey: ig.goalKey, branch: "then", branchAssumpCanonKey: hCanonKey, witnessName: ew.text };
               partCaseAssumps.push({ expr: hyp, canonExpr: hCanon, key: hKey, canonKey: hCanonKey });
               return { ok: true };
             }
@@ -2665,7 +2757,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
             const alphaSubst = new Map<string, SExpr>([[ig.existsTmpl.vars[0] as string, { kind: "atom", text: fa.vars[0] as string }]]);
             const expectedBody = substSexprVars(ig.existsTmpl.body, alphaSubst, new Set<string>());
             if (sexprEquals(fa.body.items[1] as SExpr, expectedBody)) {
-              partIteTag = { goalKey: ig.goalKey, branch: "else" };
+              partIteTag = { goalKey: ig.goalKey, branch: "else", branchAssumpCanonKey: hCanonKey };
               partLocalForalls.push(fa);
               partCaseAssumps.push({ expr: hyp, canonExpr: hCanon, key: hKey, canonKey: hCanonKey });
               return { ok: true };
@@ -2748,6 +2840,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
         goalKey: sexprKey(part.goal),
         goalCanonKey: sexprKey(goalCanon),
         skolems: usedSkolems,
+        consumedPendingIndices: partConsumedPendingIndices,
         iteExistsTag: partIteTag,
         discharged: false,
       });
@@ -2756,29 +2849,6 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
 
   // 2b. Discharge closed case-splits across parts (Excluded Middle, original OR-elimination,
   //     exhaustive BV64 stride partition, and `(ite (exists ...) T E)`).
-  // First: `(ite (exists ...) T E)` discharge.
-  for (let gi = 0; gi < origIteExistsGoals.length; gi++) {
-    const ig = origIteExistsGoals[gi] as (typeof origIteExistsGoals)[number];
-    const thenCjs: SExpr[] = [];
-    flattenAndConjuncts(ig.thenExpr, thenCjs);
-    const thenCases = pendingCases.filter((pc) => pc.iteExistsTag?.goalKey === ig.goalKey && pc.iteExistsTag.branch === "then");
-    const elseCases = pendingCases.filter((pc) => pc.iteExistsTag?.goalKey === ig.goalKey && pc.iteExistsTag.branch === "else");
-    if (thenCases.length > 0 && elseCases.length > 0) {
-      const thenProvedKeys = new Set<string>(thenCases.map((pc) => pc.goalCanonKey));
-      const elseProvedKeys = new Set<string>(elseCases.map((pc) => pc.goalCanonKey));
-      const elseCanonKey = sexprKey(canonOrig(ig.elseExpr));
-      const allThenOk = thenCjs.every((tc) => {
-        const tck = sexprKey(canonOrig(tc));
-        return thenProvedKeys.has(tck) || thenCases.some((pc) => pc.goalKey === sexprKey(tc));
-      });
-      if (allThenOk && (elseProvedKeys.has(elseCanonKey) || elseCases.some((pc) => pc.goalKey === sexprKey(ig.elseExpr)))) {
-        provedGoalKeys.add(ig.goalKey);
-        for (let k = 0; k < thenCases.length; k++) (thenCases[k] as PendingCase).discharged = true;
-        for (let k = 0; k < elseCases.length; k++) (elseCases[k] as PendingCase).discharged = true;
-      }
-    }
-  }
-
   // Canonicalize original OR-hypotheses for OR-elimination.
   const origOrCanonGroups: Set<string>[] = [];
   for (let i = 0; i < origOrHypotheses.length; i++) {
@@ -2791,23 +2861,25 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
   }
 
   // Iteratively collapse case splits by grouping pending cases that share the same goal + skolem.
+  type AssumpEntry = { expr: SExpr; canonExpr: SExpr };
   type CaseRecord = {
-    assumps: Map<string, SExpr>;
+    assumps: Map<string, AssumpEntry>;
     goalExpr: SExpr;
     goalExpanded: SExpr;
     goalCanonExpr: SExpr;
     goalCanonKey: string;
     skolems: Array<{ name: string; sort: string }>;
+    iteExistsTag: IteExistsTag | null;
     sourceIndices: number[];
   };
   const activeRecords: CaseRecord[] = [];
   for (let i = 0; i < pendingCases.length; i++) {
     const pc = pendingCases[i] as PendingCase;
     if (pc.discharged) continue;
-    const m = new Map<string, SExpr>();
+    const m = new Map<string, AssumpEntry>();
     for (let j = 0; j < pc.assumptions.length; j++) {
       const a = pc.assumptions[j] as PendingCase["assumptions"][number];
-      m.set(a.canonKey, a.canonExpr);
+      m.set(a.canonKey, { expr: a.expr, canonExpr: a.canonExpr });
     }
     activeRecords.push({
       assumps: m,
@@ -2816,6 +2888,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
       goalCanonExpr: pc.goalCanonExpr,
       goalCanonKey: pc.goalCanonKey,
       skolems: pc.skolems,
+      iteExistsTag: pc.iteExistsTag,
       sourceIndices: [i],
     });
   }
@@ -2858,30 +2931,46 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
 
     const added: CaseRecord[] = [];
     const seenMergedKey = new Set<string>();
-    const sigOf = (gk: string, m: Map<string, SExpr>): string => {
+    const sigOf = (
+      gk: string,
+      m: Map<string, AssumpEntry>,
+      sks: readonly { name: string; sort: string }[],
+      tag: IteExistsTag | null,
+    ): string => {
       const ks = Array.from(m.keys()).sort();
-      return gk + "||" + ks.join("&&");
+      const tagKey = tag === null ? "" : tag.goalKey + ":" + tag.branch + ":" + (tag.witnessName ?? "");
+      return gk + "||" + skolemsSig(sks) + "||" + tagKey + "||" + ks.join("&&");
     };
     for (let i = 0; i < activeRecords.length; i++) {
       const r = activeRecords[i] as CaseRecord;
-      seenMergedKey.add(sigOf(r.goalCanonKey, r.assumps));
+      seenMergedKey.add(sigOf(r.goalCanonKey, r.assumps, r.skolems, r.iteExistsTag));
     }
 
     for (const [gk, list] of byGoal.entries()) {
-      // (1) 2-way Excluded Middle: same remaining assumptions, one has C and the other has !C.
+      // (1) 2-way Excluded Middle: same remaining assumptions, same Skolems, one has C and the other has !C.
       for (let i = 0; i < list.length; i++) {
         const r1 = list[i] as CaseRecord;
         for (let j = i + 1; j < list.length; j++) {
           const r2 = list[j] as CaseRecord;
           if (r1.assumps.size !== r2.assumps.size) continue;
-          const diff1: Array<[string, SExpr]> = [];
-          const diff2: Array<[string, SExpr]> = [];
+          if (!skolemsMatch(r1.skolems, r2.skolems)) continue;
+          const diff1: Array<[string, AssumpEntry]> = [];
+          const diff2: Array<[string, AssumpEntry]> = [];
           for (const [k, e] of r1.assumps.entries()) if (!r2.assumps.has(k)) diff1.push([k, e]);
           for (const [k, e] of r2.assumps.entries()) if (!r1.assumps.has(k)) diff2.push([k, e]);
-          if (diff1.length === 1 && diff2.length === 1 && isExactComplementBool((diff1[0] as [string, SExpr])[1], (diff2[0] as [string, SExpr])[1])) {
-            const nextMap = new Map<string, SExpr>(r1.assumps);
-            nextMap.delete((diff1[0] as [string, SExpr])[0]);
-            const mergedSig = sigOf(gk, nextMap);
+          if (
+            diff1.length === 1 &&
+            diff2.length === 1 &&
+            isExactComplementBool(
+              (diff1[0] as [string, AssumpEntry])[1].canonExpr,
+              (diff2[0] as [string, AssumpEntry])[1].canonExpr,
+            )
+          ) {
+            const nextMap = new Map<string, AssumpEntry>(r1.assumps);
+            nextMap.delete((diff1[0] as [string, AssumpEntry])[0]);
+            const sharedTag = sameIteExistsTag(r1.iteExistsTag, r2.iteExistsTag);
+            const nextTag = sharedTag !== null && nextMap.has(sharedTag.branchAssumpCanonKey) ? sharedTag : null;
+            const mergedSig = sigOf(gk, nextMap, r1.skolems, nextTag);
             if (!seenMergedKey.has(mergedSig)) {
               seenMergedKey.add(mergedSig);
               const srcs = Array.from(new Set<number>([...r1.sourceIndices, ...r2.sourceIndices]));
@@ -2892,6 +2981,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
                 goalCanonExpr: r1.goalCanonExpr,
                 goalCanonKey: gk,
                 skolems: r1.skolems,
+                iteExistsTag: nextTag,
                 sourceIndices: srcs,
               });
               progress = true;
@@ -2900,11 +2990,11 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
         }
       }
 
-      // (2) Original OR-elimination: for each `origOrCanonGroups`, check if all disjuncts exist with the same base assumptions.
+      // (2) Original OR-elimination: for each `origOrCanonGroups`, check if all disjuncts exist with the same base assumptions + Skolems.
       for (let oi = 0; oi < origOrCanonGroups.length; oi++) {
         const orSet = origOrCanonGroups[oi] as Set<string>;
-        // Group records in `list` by their assumption map minus any key in `orSet`.
-        const byBase = new Map<string, { baseMap: Map<string, SExpr>; covered: Set<string>; srcs: number[]; sample: CaseRecord }>();
+        // Group records in `list` by their assumption map minus any key in `orSet` (plus Skolem signature).
+        const byBase = new Map<string, { baseMap: Map<string, AssumpEntry>; covered: Set<string>; srcs: number[]; sample: CaseRecord; sharedTag: IteExistsTag | null }>();
         for (let i = 0; i < list.length; i++) {
           const r = list[i] as CaseRecord;
           let matchedKey: string | null = null;
@@ -2915,12 +3005,13 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
             }
           }
           if (matchedKey === null) continue;
-          const baseMap = new Map<string, SExpr>(r.assumps);
+          const baseMap = new Map<string, AssumpEntry>(r.assumps);
           baseMap.delete(matchedKey);
-          const bSig = sigOf(gk, baseMap);
+          const recTag = r.iteExistsTag !== null && baseMap.has(r.iteExistsTag.branchAssumpCanonKey) ? r.iteExistsTag : null;
+          const bSig = sigOf(gk, baseMap, r.skolems, recTag);
           let entry = byBase.get(bSig);
           if (entry === undefined) {
-            entry = { baseMap, covered: new Set<string>(), srcs: [], sample: r };
+            entry = { baseMap, covered: new Set<string>(), srcs: [], sample: r, sharedTag: recTag };
             byBase.set(bSig, entry);
           }
           entry.covered.add(matchedKey);
@@ -2928,7 +3019,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
         }
         for (const entry of byBase.values()) {
           if (entry.covered.size === orSet.size) {
-            const mergedSig = sigOf(gk, entry.baseMap);
+            const mergedSig = sigOf(gk, entry.baseMap, entry.sample.skolems, entry.sharedTag);
             if (!seenMergedKey.has(mergedSig)) {
               seenMergedKey.add(mergedSig);
               added.push({
@@ -2938,6 +3029,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
                 goalCanonExpr: entry.sample.goalCanonExpr,
                 goalCanonKey: gk,
                 skolems: entry.sample.skolems,
+                iteExistsTag: entry.sharedTag,
                 sourceIndices: Array.from(new Set<number>(entry.srcs)),
               });
               progress = true;
@@ -2953,17 +3045,19 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
       if (singleRecs.length >= 2) {
         for (let i = 0; i < singleRecs.length; i++) {
           const loRec = singleRecs[i] as CaseRecord;
-          const loExpr = Array.from(loRec.assumps.values())[0] as SExpr;
+          const loExpr = (Array.from(loRec.assumps.values())[0] as AssumpEntry).canonExpr;
           const skName = (loRec.skolems[0] as { name: string }).name;
           if (!isList(loExpr) || loExpr.items.length !== 3 || !isAtom(loExpr.items[0], "bvult") || !isAtom(loExpr.items[1], skName)) {
             continue;
           }
           const doneExpr = loExpr.items[2] as SExpr;
+          if (!allSymbolsInScope(doneExpr, origDeclNames)) continue;
           const offsets = new Map<number, CaseRecord>();
           const geBounds = new Map<number, CaseRecord>();
           for (let j = 0; j < singleRecs.length; j++) {
             const rr = singleRecs[j] as CaseRecord;
-            const e = Array.from(rr.assumps.values())[0] as SExpr;
+            if (!skolemsMatch(loRec.skolems, rr.skolems)) continue;
+            const e = (Array.from(rr.assumps.values())[0] as AssumpEntry).canonExpr;
             if (isList(e) && e.items.length === 3 && isAtom(e.items[0], "=")) {
               const other = isAtom(e.items[1], skName) ? (e.items[2] as SExpr) : isAtom(e.items[2], skName) ? (e.items[1] as SExpr) : null;
               if (other !== null) {
@@ -2994,8 +3088,8 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
               }
             }
             if (geRec !== undefined || vacuousHi) {
-              const emptyMap = new Map<string, SExpr>();
-              const mergedSig = sigOf(gk, emptyMap);
+              const emptyMap = new Map<string, AssumpEntry>();
+              const mergedSig = sigOf(gk, emptyMap, loRec.skolems, null);
               if (!seenMergedKey.has(mergedSig)) {
                 seenMergedKey.add(mergedSig);
                 const srcs = new Set<number>(loRec.sourceIndices);
@@ -3013,6 +3107,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
                   goalCanonExpr: loRec.goalCanonExpr,
                   goalCanonKey: gk,
                   skolems: loRec.skolems,
+                  iteExistsTag: null,
                   sourceIndices: Array.from(srcs),
                 });
                 progress = true;
@@ -3038,6 +3133,117 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
           if (helpers !== undefined) {
             for (let h = 0; h < helpers.length; h++) markQueue.push(helpers[h] as number);
           }
+        }
+      }
+    }
+  }
+
+  // Discharge `(ite (exists ...) T E)` goals using only records whose sole remaining assumption
+  // is the matching branch assumption (no extra undischarged assumptions) and with strict
+  // eigenvariable freshness on universal introduction.
+  for (let gi = 0; gi < origIteExistsGoals.length; gi++) {
+    const ig = origIteExistsGoals[gi] as (typeof origIteExistsGoals)[number];
+    const isEligibleIteRecord = (r: CaseRecord, branch: "then" | "else"): boolean => {
+      const tag = r.iteExistsTag;
+      if (tag === null || tag.goalKey !== ig.goalKey || tag.branch !== branch) return false;
+      return r.assumps.size === 1 && r.assumps.has(tag.branchAssumpCanonKey);
+    };
+    const thenRecords = activeRecords.filter((r) => isEligibleIteRecord(r, "then"));
+    const elseRecords = activeRecords.filter((r) => isEligibleIteRecord(r, "else"));
+    if (thenRecords.length === 0 && elseRecords.length === 0) continue;
+
+    const thenCjs: SExpr[] = [];
+    flattenAndConjuncts(ig.thenExpr, thenCjs);
+    const elseCjs: SExpr[] = [];
+    flattenAndConjuncts(ig.elseExpr, elseCjs);
+    const matchedRecords: CaseRecord[] = [];
+
+    const matchesCaseCj = (tc: SExpr, records: readonly CaseRecord[]): boolean => {
+      const tcRawKey = sexprKey(tc);
+      const tck = sexprKey(canonOrig(tc));
+      if (provedGoalKeys.has(tcRawKey) || provedCanonGoalKeys.has(tck)) return true;
+      for (let ci = 0; ci < records.length; ci++) {
+        const r = records[ci] as CaseRecord;
+        if (r.skolems.length !== 0) continue;
+        if (!allSymbolsInScope(r.goalExpanded, origDeclNames)) continue;
+        if (r.goalCanonKey === tck || sexprKey(r.goalExpanded) === tcRawKey) {
+          matchedRecords.push(r);
+          return true;
+        }
+      }
+      const fa = parseForallExpr(tc);
+      if (fa !== null && fa.vars.length === 1) {
+        // Also allow an unconditionally proved Skolem goal to cover a branch `forall`.
+        for (let i = 0; i < provedSkolemGoals.length; i++) {
+          const sg = provedSkolemGoals[i] as (typeof provedSkolemGoals)[number];
+          if (sg.skSort !== fa.varSorts[0]) continue;
+          if (sexprHasBinderName(fa.body, sg.skName)) continue;
+          const skSortEnv = new Map<string, SortSig>(origSortEnv);
+          skSortEnv.set(sg.skName, { paramSorts: [], retSort: sg.skSort });
+          const skSubst = new Map<string, SExpr>([[fa.vars[0] as string, { kind: "atom", text: sg.skName }]]);
+          const instBody = substSexprVars(fa.body, skSubst, new Set<string>());
+          const instCanon = canonicalizeExpr(instBody, emptyDefs, origBv64LinearDefs, skSortEnv, emptyLocals, 0, canonShared);
+          if (canonShared.budget.exceeded) return false;
+          if (sexprEquals(instCanon, sg.canonExpr)) return true;
+        }
+        for (let ci = 0; ci < records.length; ci++) {
+          const r = records[ci] as CaseRecord;
+          if (r.skolems.length !== 1) continue;
+          const sk = r.skolems[0] as { name: string; sort: string };
+          if (sk.sort !== fa.varSorts[0]) continue;
+          // Eigenvariable freshness: `sk` must not be the branch witness, must not occur free in
+          // any remaining assumption of `r`, must not be captured by an inner binder of `fa.body`,
+          // and `r.goalExpanded` must only reference `origDeclNames ∪ {sk.name}`.
+          if (r.iteExistsTag?.witnessName === sk.name) continue;
+          if (sexprHasBinderName(fa.body, sk.name)) continue;
+          let skFreeInAssump = false;
+          for (const a of r.assumps.values()) {
+            if (exprMentionsSymbolFree(a.expr, sk.name) || exprMentionsSymbolFree(a.canonExpr, sk.name)) {
+              skFreeInAssump = true;
+              break;
+            }
+          }
+          if (skFreeInAssump) continue;
+          const allowedWithSk = new Set<string>(origDeclNames);
+          allowedWithSk.add(sk.name);
+          if (!allSymbolsInScope(r.goalExpanded, allowedWithSk)) continue;
+          const skSortEnv = new Map<string, SortSig>(origSortEnv);
+          skSortEnv.set(sk.name, { paramSorts: [], retSort: sk.sort });
+          const skSubst = new Map<string, SExpr>([[fa.vars[0] as string, { kind: "atom", text: sk.name }]]);
+          const instBody = substSexprVars(fa.body, skSubst, new Set<string>());
+          const instCanon = canonicalizeExpr(instBody, emptyDefs, origBv64LinearDefs, skSortEnv, emptyLocals, 0, canonShared);
+          if (canonShared.budget.exceeded) return false;
+          if (sexprEquals(instCanon, r.goalCanonExpr)) {
+            matchedRecords.push(r);
+            return true;
+          }
+        }
+      }
+      return false;
+    };
+
+    if (
+      thenCjs.every((tc) => matchesCaseCj(tc, thenRecords)) &&
+      elseCjs.every((ec) => matchesCaseCj(ec, elseRecords)) &&
+      matchedRecords.length > 0
+    ) {
+      provedGoalKeys.add(ig.goalKey);
+      // Discharge ONLY the pending cases that actually proved a branch conjunct (plus any helper
+      // lemmas they consumed via `(b')`).
+      const markQueue: number[] = [];
+      for (let m = 0; m < matchedRecords.length; m++) {
+        const rec = matchedRecords[m] as CaseRecord;
+        for (let s = 0; s < rec.sourceIndices.length; s++) {
+          markQueue.push(rec.sourceIndices[s] as number);
+        }
+      }
+      while (markQueue.length > 0) {
+        const idx = markQueue.pop() as number;
+        const pc = pendingCases[idx];
+        if (pc === undefined || pc.discharged) continue;
+        pc.discharged = true;
+        for (let h = 0; h < pc.consumedPendingIndices.length; h++) {
+          markQueue.push(pc.consumedPendingIndices[h] as number);
         }
       }
     }
@@ -3127,6 +3333,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
       for (let i = 0; i < provedSkolemGoals.length; i++) {
         const sg = provedSkolemGoals[i] as (typeof provedSkolemGoals)[number];
         if (sg.skSort !== fa.varSorts[0]) continue;
+        if (sexprHasBinderName(fa.body, sg.skName)) continue;
         const skSortEnv = new Map<string, SortSig>(origSortEnv);
         skSortEnv.set(sg.skName, { paramSorts: [], retSort: sg.skSort });
         const skSubst = new Map<string, SExpr>([[fa.vars[0] as string, { kind: "atom", text: sg.skName }]]);
@@ -3134,6 +3341,43 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
         const instCanon = canonicalizeExpr(instBody, emptyDefs, origBv64LinearDefs, skSortEnv, emptyLocals, 0, canonShared);
         if (canonShared.budget.exceeded) return false;
         if (sexprEquals(instCanon, sg.canonExpr)) return true;
+      }
+    }
+
+    // (a') Sound `ite` goal case-split: `(ite C T E)` holds iff every conjunct of `T` holds under `C`
+    //      and every conjunct of `E` holds under `(not C)`.
+    if (isList(req) && req.items.length === 4 && isAtom(req.items[0], "ite")) {
+      const cExpr = req.items[1] as SExpr;
+      const tExpr = req.items[2] as SExpr;
+      const eExpr = req.items[3] as SExpr;
+      const notC: SExpr = { kind: "list", items: [{ kind: "atom", text: "not" }, cExpr] };
+      const tCjs: SExpr[] = [];
+      const eCjs: SExpr[] = [];
+      flattenAndConjuncts(tExpr, tCjs);
+      flattenAndConjuncts(eExpr, eCjs);
+      const wrapImpExpr = (ant: SExpr, cons: SExpr): SExpr => {
+        const cFa = parseForallExpr(cons);
+        if (cFa !== null && cFa.vars.length === 1) {
+          const antFree = new Set<string>();
+          collectFreeSymbols(ant, new Set<string>(), antFree);
+          if (!antFree.has(cFa.vars[0] as string)) {
+            return {
+              kind: "list",
+              items: [
+                { kind: "atom", text: "forall" },
+                (cons as { kind: "list"; items: SExpr[] }).items[1] as SExpr,
+                { kind: "list", items: [{ kind: "atom", text: "=>" }, ant, cFa.body] },
+              ],
+            };
+          }
+        }
+        return { kind: "list", items: [{ kind: "atom", text: "=>" }, ant, cons] };
+      };
+      if (
+        tCjs.every((tc) => isConjunctProved(wrapImpExpr(cExpr, tc))) &&
+        eCjs.every((ec) => isConjunctProved(wrapImpExpr(notC, ec)))
+      ) {
+        return true;
       }
     }
 
@@ -3157,6 +3401,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
         for (let i = 0; i < provedSkolemGoals.length; i++) {
           const sg = provedSkolemGoals[i] as (typeof provedSkolemGoals)[number];
           if (sg.skSort !== qFa.varSorts[0]) continue;
+          if (sexprHasBinderName(qFa.body, sg.skName)) continue;
           const skSortEnv = new Map<string, SortSig>(origSortEnv);
           skSortEnv.set(sg.skName, { paramSorts: [], retSort: sg.skSort });
           const skSubst = new Map<string, SExpr>([[qFa.vars[0] as string, { kind: "atom", text: sg.skName }]]);
@@ -3246,6 +3491,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
         for (let i = 0; i < provedSkolemGoals.length; i++) {
           const sg = provedSkolemGoals[i] as (typeof provedSkolemGoals)[number];
           if (sg.skSort !== qEx.varSorts[0]) continue;
+          if (sexprHasBinderName(qEx.body, sg.skName)) continue;
           const skSortEnv = new Map<string, SortSig>(origSortEnv);
           skSortEnv.set(sg.skName, { paramSorts: [], retSort: sg.skSort });
           const skSubst = new Map<string, SExpr>([[qEx.vars[0] as string, { kind: "atom", text: sg.skName }]]);
@@ -3265,6 +3511,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
           for (let i = 0; i < provedSkolemGoals.length; i++) {
             const sg = provedSkolemGoals[i] as (typeof provedSkolemGoals)[number];
             if (sg.skSort !== qEx.varSorts[0]) continue;
+            if (sexprHasBinderName(qEx.body, sg.skName)) continue;
             if (!isList(sg.expr) || sg.expr.items.length !== 3 || !isAtom(sg.expr.items[0], "=>")) continue;
             const cond = sg.expr.items[1] as SExpr;
             const body = sg.expr.items[2] as SExpr;
@@ -3522,7 +3769,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
       const parseBv64Const = (e: SExpr): number | null => {
         if (e.kind !== "atom" || !e.text.startsWith("#x") || e.text.length !== 18) return null;
         const val = Number.parseInt(e.text.slice(2), 16);
-        return Number.isSafeInteger(val) && val >= 0 && val <= 64 ? val : null;
+        return Number.isSafeInteger(val) && val >= 0 && val <= 128 ? val : null;
       };
       type IntPart = { hasLt: boolean; eqs: Set<number>; ges: number[] };
       const byPair = new Map<string, IntPart>();
@@ -3582,6 +3829,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
       for (let i = 0; i < provedSkolemGoals.length; i++) {
         const sg = provedSkolemGoals[i] as (typeof provedSkolemGoals)[number];
         if (sg.skSort !== "(_ BitVec 64)") continue;
+        if (sexprHasBinderName(fa.body, sg.skName)) continue;
         const g = sg.expr;
         if (!isList(g) || g.items.length !== 3 || !isAtom(g.items[0], "=>")) continue;
         const conseq = g.items[2] as SExpr;
@@ -3612,7 +3860,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
           if (isList(rhs) && rhs.items.length === 3 && isAtom(rhs.items[0], "bvadd")) {
             const k = parseBv64Const(rhs.items[2] as SExpr);
             const bExpr = rhs.items[1] as SExpr;
-            if (k !== null && k < 64 && inferSmtSort(bExpr, skSortEnv, emptyLocals) === "(_ BitVec 64)") {
+            if (k !== null && k < 128 && inferSmtSort(bExpr, skSortEnv, emptyLocals) === "(_ BitVec 64)") {
               getPart(aKey, keyWithSkolem(bExpr, sg.skName, emptyBound)).eqs.add(k);
             }
           } else if (inferSmtSort(rhs, skSortEnv, emptyLocals) === "(_ BitVec 64)") {
@@ -3633,7 +3881,7 @@ export function checkVcReduction(originalSmt2: string, partSmt2s: readonly strin
             const aExpr = c1.items[1] as SExpr;
             const bExpr = c1.items[2] as SExpr;
             if (
-              w !== null && w >= 1 && w <= 64 &&
+              w !== null && w >= 1 && w <= 128 &&
               sexprEquals(aExpr, subItems[1] as SExpr) &&
               sexprEquals(bExpr, subItems[2] as SExpr) &&
               inferSmtSort(aExpr, skSortEnv, emptyLocals) === "(_ BitVec 64)" &&

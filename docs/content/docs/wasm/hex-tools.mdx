@@ -1,6 +1,6 @@
 ---
 title: WebAssembly hex tools
-description: fmt, lint, lint-offsets, offset propose, and pack on a wasm32 hex source
+description: fmt, lint, lint-offsets, offset propose, and pack on a wasm32 or wasm64 hex source
 summary: Format, lint, and pack a WebAssembly module written as framed hex, and the target flag that makes these commands read WebAssembly instead of x86-64.
 related:
   - /docs/wasm
@@ -8,20 +8,29 @@ related:
   - /docs/program-format/byte-view
 ---
 
-A wasm32 module is authored as a framed hex source, the same shape an x86-64 leaf uses: one line per
-instruction, its byte offset on the left, an optional comment after `;`. Five commands work on that
-source instead of on the packed module.
+A `wasm32` or `wasm64` module is authored as a framed hex source, the same shape an x86-64 leaf
+uses: one line per instruction, its byte offset on the left, an optional comment after `;`. Five
+commands work on that source instead of on the packed module.
 
 ## `--target` selects WebAssembly
 
 `fmt`, `lint`, `lint-offsets`, and `offset propose` decode hex bytes as x86-64 instructions unless
-`--target` names a wasm32 target. Pass `--target wasm32-core`, `--target wasm32-wasi`, or
-`--target wasm32-browser` and the same commands check the source as WebAssembly instructions:
+`--target` names a WebAssembly target. Pass `--target wasm32-core`, `--target wasm32-wasi`,
+`--target wasm32-browser`, `--target wasm64-core`, `--target wasm64-browser`, or a threads target
+(`--target wasm32-threads`, `--target wasm64-threads`, `--target wasm32-core-threads`,
+`--target wasm32-browser-threads`, `--target wasm64-core-threads`, `--target wasm64-browser-threads`)
+and the same commands check the source as WebAssembly instructions (`wasm64-*` decodes 64-bit
+Memory64 limits and `memarg` offsets). `wasm*-threads` additionally decodes `0x03`/`0x07` shared
+limits and all 67 `0xfe` atomic opcodes, checking exact natural alignment with
+`wasm-atomic-alignment-mismatch` and non-minimal `0xfe` LEB128 advisories, while legacy targets
+refuse them. Run these checks from `docs/fixtures/wasm` in a checkout:
 
 ```sh
 zero fmt --target wasm32-core --file add.hex --check
 zero lint --target wasm32-core --file add.hex
 zero lint-offsets --target wasm32-core --file add.hex
+zero fmt --target wasm64-core --file add64.hex --check
+zero lint --target wasm32-core-threads --file atomic_inc.hex
 ```
 
 Without the flag these commands read the file as x86-64 bytes and refuse it, because a WebAssembly
@@ -34,6 +43,18 @@ instruction per line, offsets in order, comments aligned to one column, and its 
 every instruction. With `--check` it writes nothing and exits 1 when a rewrite would change the
 file. It exits 0 when the source is canonical after the command, 1 when it refused the source or
 `--check` found a change, and 2 when the command line could not run.
+
+### `--fix-sizes`
+
+```sh
+zero fmt --target wasm32-core --fix-sizes [--profile <id>] [--require-padded] [--check] --file mod.hex
+```
+
+After adding or removing bytes in a WebAssembly module `.hex` file, `--fix-sizes` recomputes every
+section payload size, every function `body_size`, and every `xxxx:` offset ruler in one pass. It
+accepts stale LEB128 sizes and `??` placeholder byte pairs (1 to 5 bytes) in length fields,
+preserves 5-byte padded LEB128 width when the field, the file, or `--require-padded` requires it,
+runs full module verification on the result, and refuses to write the file if verification fails.
 
 ## `zero lint`
 
@@ -54,9 +75,9 @@ never rewrites anything.
 ## `zero offset propose`
 
 `zero offset propose --file <path> --at <offset> --expected <hex> --new <hex>`, with `--target` for a
-wasm32 source, is read-only. It computes the offsets a length-changing replacement would move, and
-the padding a fixed slot needs, and prints them with the arguments that apply them. It writes no
-byte and no revision. The bytes it prints are the author's to supply.
+`wasm32-*` or `wasm64-*` source, is read-only. It computes the offsets a length-changing replacement
+would move, and the padding a fixed slot needs, and prints them with the arguments that apply them.
+It writes no byte and no revision. The bytes it prints are the author's to supply.
 
 ## `zero pack`
 

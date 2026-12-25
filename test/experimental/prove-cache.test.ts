@@ -477,10 +477,12 @@ test("live CLI proof cache: hit skips solver, --no-cache bypasses, --solver none
       const jSmtWarm = JSON.parse(rSmtWarm.stdout) as Record<string, unknown>;
       assert.equal(jSmtWarm["profile"], "smt-only");
       assert.equal((jSmtWarm["cache"] as { hit: boolean }).hit, true);
+      // Cache hits intentionally never mint a fresh evaluator HMAC seal (`seal: null`).
+      assert.equal(jSmtWarm["seal"], null);
       assert.deepEqual(
-        { ...jSmtWarm, cache: { ...(jSmtWarm["cache"] as object), hit: false } },
+        { ...jSmtWarm, cache: { ...(jSmtWarm["cache"] as object), hit: false }, seal: jSmtCold["seal"] },
         jSmtCold,
-        "warm --smt-only receipt must match cold --smt-only receipt verbatim",
+        "warm --smt-only receipt must match cold --smt-only receipt verbatim (modulo cache.hit and seal)",
       );
 
       // 7b. A full-verify run against the same cache dir MUST NOT hit the cached --smt-only entry

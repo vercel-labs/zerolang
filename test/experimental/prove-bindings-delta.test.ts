@@ -140,11 +140,11 @@ test("delta bindings: header validation refuses bindings that would misdescribe 
       code: "hints-invalid-reg",
     },
     {
-      name: "minus_reg on a non-x86-64 target",
+      name: "minus_reg on wasm32",
       mutate: (h) => {
-        h["target"] = "linux-aarch64";
-        h["reg_bindings"] = { p: "x0", len: { reg: "x1", minus_reg: "x0" } };
-        h["ret_bindings"] = { index: "x0" };
+        h["target"] = "wasm32";
+        h["reg_bindings"] = { p: "local0", len: { reg: "local1", minus_reg: "local0" } };
+        h["ret_bindings"] = { index: "ret0" };
       },
       code: "hints-invalid-reg",
     },
@@ -299,8 +299,7 @@ test("delta bindings: emitArm64ProofVcs and emitWasm32ProofVcs refuse programmat
     retBindings: [{ result: "r", loc: "x0" }],
     invariants: [],
   });
-  assert.equal(armMinusReg.ok, false, "ARM64 prover must fail closed on programmatic minusReg");
-  assert.equal((armMinusReg as { code: string }).code, "prove-invalid-bindings");
+  assert.equal(armMinusReg.ok, true, armMinusReg.ok ? "" : `${armMinusReg.code}: ${armMinusReg.message}`);
 
   const armMinusParam = emitArm64ProofVcs(arm64Ret, scalarSpec, {
     schema: "zerolang-proof-hints-v1",
@@ -312,8 +311,23 @@ test("delta bindings: emitArm64ProofVcs and emitWasm32ProofVcs refuse programmat
     retBindings: [{ result: "r", loc: "x0", minusParam: "a" }],
     invariants: [],
   });
-  assert.equal(armMinusParam.ok, false, "ARM64 prover must fail closed on programmatic minusParam");
-  assert.equal((armMinusParam as { code: string }).code, "prove-invalid-bindings");
+  assert.equal(armMinusParam.ok, true, armMinusParam.ok ? "" : `${armMinusParam.code}: ${armMinusParam.message}`);
+  if (armMinusParam.ok) {
+    assert.match(armMinusParam.vcs.map((v) => v.smt2).join("\n"), /\(bvsub s0_x0 s0_x0\)/);
+  }
+
+  const armCycle = emitArm64ProofVcs(arm64Ret, scalarSpec, {
+    schema: "zerolang-proof-hints-v1",
+    target: "linux-aarch64",
+    regBindings: [
+      { param: "a", reg: "x0", minusReg: "x1" },
+      { param: "b", reg: "x1", minusReg: "x0" },
+    ],
+    retBindings: [{ result: "r", loc: "x0" }],
+    invariants: [],
+  });
+  assert.equal(armCycle.ok, false, "ARM64 prover must fail closed on cyclic minusReg");
+  assert.equal((armCycle as { code: string }).code, "prove-invalid-bindings");
 
   // Wasm32: (func (export "f") (param i64 i64) (result i64) (local.get 0))
   const wasmId = [

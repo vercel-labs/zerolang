@@ -70,9 +70,9 @@ function findAllBundles(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-test("91/95 catalog bundles pass verifyCatalogBundle and CLI catalog verify; 4 fail closed with audited exceptions", () => {
+test("catalog bundles pass verifyCatalogBundle and CLI catalog verify except pinned audited exceptions", () => {
   const bundles = findAllBundles(join(ROOT, "catalog")).sort();
-  assert.equal(bundles.length, 95, `expected 95 catalog bundles, got ${bundles.length}`);
+  assert.ok(bundles.length >= 108, `expected at least 108 catalog bundles, got ${bundles.length}`);
   let verified = 0;
   let refused = 0;
   for (const abs of bundles) {
@@ -88,8 +88,8 @@ test("91/95 catalog bundles pass verifyCatalogBundle and CLI catalog verify; 4 f
       verified += 1;
     }
   }
-  assert.equal(verified, 91, `expected 91 verified catalog bundles, got ${verified}`);
-  assert.equal(refused, 4, `expected 4 refused catalog bundles, got ${refused}`);
+  assert.equal(verified + refused, bundles.length, `verified (${verified}) + refused (${refused}) != total (${bundles.length})`);
+  assert.equal(refused, AUDITED_L2_EXCEPTIONS.size, `expected ${AUDITED_L2_EXCEPTIONS.size} refused catalog bundles, got ${refused}`);
 
   for (const rel of PREVIOUSLY_FAILING_NOW_VERIFIED) {
     const abs = join(ROOT, "catalog", rel);

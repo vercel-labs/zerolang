@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
   PROOF_RECEIPT_SCHEMA,
   checkVcReduction,
+  emitX64ProofVcs,
   parseAndValidateProofReceipt,
   parseAndValidateSpec,
   parseProofHints,
@@ -17,6 +18,7 @@ import {
 import { decodeLeaf } from "../../src/verify/decode-x64.ts";
 import { createConcreteState, evalX64Ir } from "../../src/verify/eval-x64-ir.ts";
 import { liftX64Insns } from "../../src/verify/lift-x64.ts";
+import { parseHexInput } from "../../src/verify/parse-hex.ts";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = join(__dirname, "..", "..");
@@ -26,10 +28,10 @@ const CLI = join(REPO_ROOT, "src", "cli.ts");
 function runZero(args: string[]): { status: number | null; stdout: string; stderr: string } {
   const zeroBin = process.env.ZERO_BIN;
   if (zeroBin) {
-    const r = spawnSync(zeroBin, args, { encoding: "utf8", cwd: REPO_ROOT });
+    const r = spawnSync(zeroBin, args, { encoding: "utf8", cwd: REPO_ROOT, maxBuffer: 32 * 1024 * 1024 });
     return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
   }
-  const r = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", cwd: REPO_ROOT });
+  const r = spawnSync(process.execPath, [CLI, ...args], { encoding: "utf8", cwd: REPO_ROOT, maxBuffer: 32 * 1024 * 1024 });
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "" };
 }
 
@@ -208,13 +210,35 @@ test("0grep-single_lit_prefilter_avx512 proves natively on x64-ir-v1 and refutes
     "--fragment-exit", "-0x10", "--fragment-exit", "-0x231b6",
     "--smt-only",
     "--solver", hasZ3 ? "z3" : "none",
+    "--jobs", "4",
     "--timeout-ms", "60000",
+    "--no-cache",
   ]);
   assert.equal(res.status, 0, `0grep-single_lit_prefilter_avx512 failed: ${res.stdout} ${res.stderr}`);
-  const j = JSON.parse(res.stdout) as { ok: boolean; verdict: string; schema: string };
+  const j = JSON.parse(res.stdout) as {
+    ok: boolean;
+    verdict: string;
+    schema: string;
+    vcs: Array<{ name: string; status: string; reduction_status: string; solved_query_digests: string[] }>;
+  };
   assert.equal(j.ok, true);
   assert.equal(j.verdict, hasZ3 ? "PROVED" : "EMITTED");
   assert.equal(j.schema, PROOF_RECEIPT_SCHEMA);
+  if (hasZ3) {
+    assert.equal(j.vcs.length, 23);
+    for (const vc of j.vcs) {
+      if (vc.name === "vc_non_vacuity") {
+        assert.equal(vc.status, "sat");
+      } else {
+        assert.equal(vc.status, "unsat", `${vc.name} expected unsat`);
+        assert.equal(vc.reduction_status, "checked", `${vc.name} expected checked reduction`);
+      }
+    }
+    const deadRet = j.vcs.find((v) => v.name === "vc_loop_30_6_ret");
+    const deadInv = j.vcs.find((v) => v.name === "vc_loop_30_7_inv_30");
+    assert.equal(deadRet?.solved_query_digests.length, 2, "dead path vc_loop_30_6_ret should discharge via 2-part checked BV contradiction");
+    assert.equal(deadInv?.solved_query_digests.length, 2, "dead path vc_loop_30_7_inv_30 should discharge via 2-part checked BV contradiction");
+  }
 
   if (hasZ3) {
     const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-slp-avx512-neg-"));
@@ -447,5 +471,128 @@ test("reduction checker security: (g1)/(g2)/(g3) reject cross-part alias and exi
     ];
     const r = checkVcReduction(orig, parts);
     assert.equal(r.ok, false, "original-VC symbol named __SK__ must not collide with (g2) Skolem normalization");
+  }
+});
+
+test("omitSelectsInTail regression: reduced tail parts keep every scalar defining assertion", () => {
+  const hasZ3 = resolveSolver("z3").ok;
+  const kernels: readonly { name: string; spec: string; vcName: string; requiredAssert: string }[] = [
+    {
+      name: "find_lf_avx512",
+      spec: "0grep-find_lf_avx512.spec.json",
+      vcName: "vc_loop_5_1_ret",
+      requiredAssert: "(assert (= t_8 (bvand t_7 t_7)))",
+    },
+    {
+      name: "find_byte_avx512",
+      spec: "0grep-find_byte_avx512-abi.spec.json",
+      vcName: "vc_loop_5_1_ret",
+      requiredAssert: "(assert (= t_8 (bvand t_7 t_7)))",
+    },
+    {
+      name: "find_lf_sse2",
+      spec: "0grep-find_lf_sse2.spec.json",
+      vcName: "vc_loop_10_1_ret",
+      requiredAssert: "(assert (= t_15 ((_ zero_extend 16) ",
+    },
+  ];
+
+  for (const k of kernels) {
+    const hexParsed = parseHexInput(readFixture(`0grep-${k.name}.hex`));
+    assert.equal(hexParsed.ok, true, `${k.name} hex parse failed`);
+    if (!hexParsed.ok) continue;
+    const specParsed = parseAndValidateSpec(readFixture(k.spec), null);
+    assert.equal(specParsed.ok, true, `${k.name} spec parse failed`);
+    if (!specParsed.ok) continue;
+    const hintsParsed = parseProofHints(readFixture(`0grep-${k.name}.x86_64.proof.json`), specParsed.spec);
+    assert.equal(hintsParsed.ok, true, `${k.name} hints parse failed`);
+    if (!hintsParsed.ok) continue;
+
+    const emitted = emitX64ProofVcs(hexParsed.bytes, specParsed.spec, hintsParsed.hints, false, true, []);
+    assert.equal(emitted.ok, true, `${k.name} VC emit failed`);
+    if (!emitted.ok) continue;
+
+    const vc = emitted.vcs.find((v) => v.name === k.vcName);
+    assert.ok(vc !== undefined, `${k.name} missing ${k.vcName}`);
+    assert.ok(vc.qfParts !== undefined && vc.qfParts.length > 0, `${k.name} ${k.vcName} expected qfParts`);
+    const rc = checkVcReduction(vc.smt2, vc.qfParts);
+    assert.equal(rc.ok, true, `${k.name} ${k.vcName} checkVcReduction failed`);
+
+    // Map every original defining assertion `(= sym rhs)` and wide-vector declarations in the VC.
+    const origDefs = new Map<string, string>();
+    const wideVecSyms = new Set<string>();
+    for (const line of vc.smt2.split("\n")) {
+      const mW = line.match(/^\(declare-const (t_\d+) \(_ BitVec (?:128|256|512)\)\)$/);
+      if (mW !== null) wideVecSyms.add(mW[1] as string);
+      const mD = line.match(/^\(assert \(= (tb?_\d+) (.+)\)\)$/);
+      if (mD !== null) origDefs.set(mD[1] as string, mD[2] as string);
+    }
+
+    // Locate the Skolemized tail guard parts (`skAddr < base` and `skAddr >= base + stride`).
+    const tailIndices: number[] = [];
+    for (let pi = 0; pi < vc.qfParts.length; pi++) {
+      const part = vc.qfParts[pi] as string;
+      const goalLine = part.trim().split("\n").at(-2) ?? "";
+      if (
+        part.includes("sk_0") &&
+        (goalLine.includes("(bvult (bvadd s0_rdi sk_0)") || goalLine.includes("(bvuge (bvsub (bvadd s0_rdi sk_0)"))
+      ) {
+        tailIndices.push(pi);
+      }
+    }
+    assert.equal(tailIndices.length, 2, `${k.name} ${k.vcName} expected 2 Skolemized tail guard parts, got ${String(tailIndices.length)}`);
+
+    // Check every `QF_ABV` reduced part (excluding standalone `QF_BV` chained helper lemmas):
+    // any referenced symbol whose original definition does not read memory `(select ...)` and
+    // does not reference a wide vector (128/256/512-bit) MUST keep its defining assertion.
+    for (let pi = 0; pi < vc.qfParts.length; pi++) {
+      const part = vc.qfParts[pi] as string;
+      if (part.startsWith("(set-logic QF_BV)\n")) continue;
+      const partDefs = new Set<string>();
+      const partRefs = new Set<string>();
+      for (const line of part.split("\n")) {
+        if (!line.startsWith("(assert ")) continue;
+        const mD = line.match(/^\(assert \(= (tb?_\d+) (.+)\)\)$/);
+        if (mD !== null) {
+          partDefs.add(mD[1] as string);
+          const toks = (mD[2] as string).match(/\btb?_\d+\b/g);
+          if (toks !== null) for (const tok of toks) partRefs.add(tok);
+        } else {
+          const toks = line.match(/\btb?_\d+\b/g);
+          if (toks !== null) for (const tok of toks) partRefs.add(tok);
+        }
+      }
+      for (const ref of partRefs) {
+        if (partDefs.has(ref)) continue;
+        const origRhs = origDefs.get(ref);
+        if (origRhs === undefined) continue;
+        const readsMem = origRhs.includes("(select ");
+        const toks = origRhs.match(/\btb?_\d+\b/g) ?? [];
+        const readsWideVec = toks.some((t) => wideVecSyms.has(t));
+        assert.equal(
+          readsMem || readsWideVec,
+          true,
+          `${k.name} ${k.vcName} part ${String(pi)} dropped scalar defining assertion (= ${ref} ${origRhs})`,
+        );
+      }
+    }
+
+    // Explicit regression check for the tail guard parts:
+    // defining assertions needed to constrain the `bsf` input mask MUST be retained.
+    for (const tailIdx of tailIndices) {
+      const tailPart = vc.qfParts[tailIdx] as string;
+      assert.equal(
+        tailPart.includes(k.requiredAssert),
+        true,
+        `${k.name} ${k.vcName} part ${String(tailIdx)} must retain ${k.requiredAssert}`,
+      );
+    }
+
+    if (hasZ3) {
+      const hiTailIdx = tailIndices[tailIndices.length - 1] as number;
+      const rTail = spawnSync("z3", ["-in"], { input: vc.qfParts[hiTailIdx] as string, encoding: "utf8", timeout: 30_000 });
+      assert.equal(rTail.status, 0, `${k.name} part ${String(hiTailIdx)} z3 exited ${String(rTail.status)}: ${rTail.stderr}`);
+      assert.equal(rTail.stdout.trim(), "unsat", `${k.name} ${k.vcName} part ${String(hiTailIdx)} must be unsat (was ${rTail.stdout.trim()})`);
+    }
   }
 });

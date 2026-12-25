@@ -59,16 +59,17 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   {
     opClass: "sse_mov",
     prefixes: [
-      "movaps", "movups", "movss", "movlps", "movhps", "movhlps", "movlhps",
+      "movaps", "movups", "movapd", "movupd", "movss", "movsd",
+      "movlps", "movhps", "movlpd", "movhpd", "movhlps", "movlhps",
       "movmskps", "movdqa", "movdqu", "movd", "movq",
     ],
   },
   {
     opClass: "sse_arith",
     prefixes: [
-      "addps", "addss", "subps", "subss", "mulps", "mulss", "divps", "divss",
-      "sqrtps", "sqrtss", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
-      "minps", "minss", "maxps", "maxss",
+      "addps", "addss", "addsd", "subps", "subss", "subsd", "mulps", "mulss", "mulsd", "divps", "divss", "divsd",
+      "sqrtps", "sqrtss", "sqrtsd", "rsqrtps", "rsqrtss", "rcpps", "rcpss",
+      "minps", "minss", "minsd", "maxps", "maxss", "maxsd",
       "paddusb", "paddusw", "paddsb", "paddsw", "paddb", "paddw", "paddd", "paddq",
       "psubusb", "psubusw", "psubsb", "psubsw", "psubb", "psubw", "psubd", "psubq",
       "pminub", "pmaxub", "pminsw", "pmaxsw", "pmullw", "pmuludq", "psadbw",
@@ -76,11 +77,11 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   },
   {
     opClass: "sse_bitwise",
-    prefixes: ["andps", "andnps", "orps", "xorps", "pandn", "pand", "por", "pxor"],
+    prefixes: ["andps", "andnps", "orps", "xorps", "andpd", "andnpd", "orpd", "xorpd", "pandn", "pand", "por", "pxor"],
   },
   {
     opClass: "sse_cmp",
-    prefixes: ["comiss", "ucomiss", "cmpps", "cmpss", "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpgtb", "pcmpgtw", "pcmpgtd"],
+    prefixes: ["comiss", "ucomiss", "comisd", "ucomisd", "cmpps", "cmpss", "cmpsd", "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpgtb", "pcmpgtw", "pcmpgtd"],
   },
   {
     opClass: "sse_shuffle",
@@ -97,7 +98,10 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "sse_bitmask", prefixes: ["pmovmskb"] },
   {
     opClass: "sse_cvt",
-    prefixes: ["cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq"],
+    prefixes: [
+      "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
+      "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd",
+    ],
   },
   { opClass: "sse_pack", prefixes: ["packsswb", "packssdw", "packuswb"] },
   { opClass: "rotate", prefixes: ["rol", "ror"] },
@@ -188,6 +192,9 @@ export function classOfMnemonic(mnemonic: string, opClass: string): string {
       continue;
     }
     if (entry.opClass.startsWith("evex_") && opClass.startsWith("avx_")) {
+      continue;
+    }
+    if (entry.opClass.startsWith("sse_") && opClass === "string") {
       continue;
     }
     for (const prefix of entry.prefixes) {

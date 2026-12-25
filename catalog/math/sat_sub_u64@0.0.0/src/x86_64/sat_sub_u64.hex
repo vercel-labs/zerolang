@@ -1,0 +1,5 @@
+0000: 48 89 f8              ; mov rax, rdi
+0003: 48 29 f0              ; sub rax, rsi
+0006: 73 02                 ; jae done
+0008: 31 c0                 ; xor eax, eax
+000a: c3                    ; done: ret

@@ -23,7 +23,7 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import {
   DEFAULT_ARCH,
@@ -33,9 +33,12 @@ import {
   type ArchDescriptor,
 } from "../arch/descriptor.ts";
 import { decodeForArch, defaultProfileForArch } from "../arch/dispatch.ts";
+import { resolveOutputModeFromFlags } from "./output-mode.ts";
+import { unknownFlagMessage } from "./command-flags.ts";
 import { runProjectTestScripts } from "../test-runner/scripts.ts";
 import {
   checkReceipt,
+  digestBuffer,
   digestBytes,
   digestText,
   sealReceipt,
@@ -85,16 +88,24 @@ import {
   type RangeSpec,
 } from "../project/project.ts";
 import { checkArm64Offsets } from "../arm64/hex-tools.ts";
-import { isWasm64Target, isWasmTarget } from "../wasm/targets.ts";
+import { isWasm64Target, isWasmTarget, isWasmThreadsTarget } from "../wasm/targets.ts";
 import { checkWasmOffsets } from "../wasm/hex-tools.ts";
 import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
 import {
   DEFAULT_LIMITS as WASM_DEFAULT_LIMITS,
   MAX_DECODE_MODULE_BYTES,
   WASM_HARD_MAX_MEMORY_BYTES,
+  type SchedulePolicy,
   type WasmValue,
 } from "../wasm/interp/index.ts";
 import { DEFAULT_WASM_PROFILE_TOP, parseProfileTypedArg, profileWasmModule } from "../wasm/profile.ts";
+import {
+  parseThreadCountsList,
+  parseWasmThreadArgSpec,
+  runWasmThreadsDeterminismTest,
+  type WasmThreadArgSpec,
+} from "../wasm/test-threads.ts";
+import type { WasmTraceMemoryWrite } from "../wasm/trace.ts";
 import {
   WASM_TEMPLATES,
   findWasmTemplate,
@@ -114,6 +125,7 @@ import {
 import {
   catalogRangesFor,
   envelopeEntryPlacementProblem,
+  catalogRoot,
   leafAbiProblem,
   placeInto,
   placementTargets,
@@ -121,16 +133,38 @@ import {
   resolveBundle,
   type PlacementProblem,
 } from "../catalog/place.ts";
+import { showCatalogRoutine } from "../catalog/search.ts";
 import { runGuest, type RunReply } from "../host/guest-exec.ts";
-import { hexToBytes, limitsFor, parseSuite, type TestCase } from "../host/runner.ts";
+import {
+  formatLeafCaseDetail,
+  hexToBytes,
+  leafResultMatchesExpected,
+  limitsFor,
+  parseExpectedLeafInt,
+  parseSuite,
+  type TestCase,
+} from "../host/runner.ts";
 import { runFmt } from "../fmt/cli.ts";
 import { runLint } from "../lint/lint.ts";
 import { checkOffsets } from "../lint/offsets.ts";
 import { verifyLeaf } from "../verify/index.ts";
+import type { CallDiagnostic } from "../verify/cfg.ts";
 import { leafFlow, type FlowSummary } from "../verify/flow.ts";
 import { parseHexInput, type HexLine, type WordOrder } from "../verify/parse-hex.ts";
-import { parseHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
-import { inspectImageEnvelope, type CatalogRange } from "../verify/elf.ts";
+import { packHexWithGaps, parseHexWithMap, type ByteSourceMap } from "../verify/source-map.ts";
+import {
+  hasElfMagic,
+  inspectImageEnvelope,
+  MAX_BSS_BYTES_USAGE,
+  parseMaxBssBytes,
+  type CatalogRange,
+} from "../verify/elf.ts";
+import { verifyElfAgainstProject } from "../verify/elf-project.ts";
+import {
+  allowedSyscallOffsetsByRange,
+  type AllowedRangeSyscalls,
+  type SyscallOffsetRange,
+} from "../verify/syscalls.ts";
 import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
@@ -138,12 +172,16 @@ import { profileWithMap } from "../profile/sample-map.ts";
 import { runLspServer } from "../lsp/server.ts";
 import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
+import { coverageCommand } from "../coverage/cli.ts";
+import { runProjectLeafCasesWithCoverage, writeCovRawToDir } from "../coverage/collect.ts";
+import { defaultEvaluatorCoverageDir, isWithinRoot } from "../coverage/safe-io.ts";
+import { buildProjectCoverageMap } from "../coverage/map.ts";
 
 export const NAME = "zero";
-export const VERSION = "0.15.0";
+export const VERSION = "0.18.0";
 export const TARGET = DEFAULT_ARCH_ID;
 export const LEAF_ABI = "zerolang-leaf-v1";
-export const VERIFIER_VERSION = "0.15.0";
+export const VERIFIER_VERSION = "0.18.0";
 
 /**
  * The platform this binary runs on, named the way the targets are named: the OS Node
@@ -179,7 +217,11 @@ export const ALL_COMMANDS: readonly string[] = [
   "lint-offsets",
   "fmt",
   "lint",
+  "index",
+  "search",
+  "slice",
   "lsp",
+  "mcp",
   "catalog",
   "new",
   "create",
@@ -198,6 +240,8 @@ export const ALL_COMMANDS: readonly string[] = [
   "validate-wasm",
   "trace",
   "verify-wasm-leaf",
+  "coverage",
+  "symbols",
 ];
 
 const EXIT_OK = 0;
@@ -228,7 +272,10 @@ export const USAGE = [
   "                                          refill its slack, verified before publication",
   "                                          (--intent-file and --tests-file replace the",
   "                                          criteria the revision is accepted against)",
-  "  zero test --project <dir>               verify every range and run its public cases",
+  "  zero test --project <dir> [--coverage [--coverage-dir <dir>]]",
+  "                                          verify every range, run public cases, and optionally write counters",
+  "  zero test (--wasm <path> | --hex <hex>) --threads <n1,n2,...> [--invoke <export>] [--mem-dump <off:len>]",
+  "                                          run a shared-memory wasm test at each thread count and compare output bytes",
   "  zero revisions --project <dir>          list the stored revisions",
   "  zero receipt --project <dir>            check the current receipt against the artifacts",
   "  zero rollback --project <dir> --to <digest>",
@@ -240,16 +287,28 @@ export const USAGE = [
   "  zero verify-leaf --hex \"<hex>\" [--calls <json>] [--json]  verify one leaf from hex bytes",
   "  zero verify-elf --elf <path> --project <dir> [--json]",
   "                                          verify a whole static ELF64 image",
-  "  zero lint-offsets --file <path> [--base <hex>] [--json]",
+  "  zero lint-offsets --file <path> [--base <hex>] [--scope <spec>] [--json]",
   "                                          check rulers and branch comments against the bytes",
-  "  zero fmt  --file <path> [--check]       rewrite a hex source in canonical form",
-  "  zero lint --file <path> [--base <hex>] [--json]",
+  "  zero fmt  --file <path> [--check] [--target <id>] [--fix-sizes [--profile <id>] [--require-padded]]",
+  "                                          rewrite a hex source in canonical form (with --fix-sizes: recompute wasm sizes, verify, and format)",
+  "  zero lint --file <path> [--base <hex>] [--scope <spec>] [--json]",
   "                                          check rulers, branches, comments, and encodings",
+  "  zero index --file <path> [--target <id>] [--base <hex>] [--raw [--limit <n>]]",
+  "                                          index routines, spans, call edges, registers, stack, memory, and syscalls",
+  "  zero search --file <path> [--target <id>] [--query|--label|--mnemonic|--bytes|--reg|--syscall|--calls|--called-by|--comment ...] [--raw]",
+  "                                          search a .hex file without loading the full file",
+  "  zero slice --file <path> [--target <id>] (--routine <name> | --label <name> | --lines <a..b> | --range <a..b>) [--with-disasm] [--raw]",
+  "                                          extract one routine, label, line range, or byte range from a .hex file",
   "  zero lsp [--target <target>]           serve diagnostics, hover, and labels over stdio",
+  "  zero mcp                                serve verify, prove, test, lint, offset propose, and hex-index tools over stdio",
   "  zero catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle",
   "  zero catalog verify   --dir <bundle-dir> [--json]  verify a catalog bundle against its contract",
-  "  zero catalog place --project <dir> --bundle <dir> --range <id>",
-  "                                          pin a bundle's bytes into a project range",
+  "  zero catalog search   [--q <query>] [--target <id>] [--profile <id>] [--domain <d>] [--limit N] [--json]",
+  "                                          search verified catalog bundles without dumping the full index",
+  "  zero catalog show     --id <domain/name[@ver]> [--target <id>] [--hex] [--out <file>] [--json]",
+  "                                          inspect one catalog routine's ABI, summary, and optional verbatim hex copy",
+  "  zero catalog place --project <dir> (--bundle <dir> | --id <domain/name[@ver]>) --range <id>",
+  "                                          pin a bundle's bytes into a project range and return its offset and ABI",
   "  zero run-leaf    --code FILE [--json]   run a leaf in the isolated guest",
   "  zero trace-leaf  --code FILE [--json]   run a leaf and record its instruction trace",
   "  zero run-elf     --elf FILE [--project DIR] [--json]",
@@ -271,6 +330,10 @@ export const USAGE = [
   "                                          step and trace a .wasm module on the built-in interpreter",
   "  zero verify-wasm-leaf (--hex \"<hex>\" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--memory-subregions <spec>]",
   "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
+  "  zero coverage (report|show|export|merge) --project <dir> --counters <file-or-dir>...",
+  "                                          [experimental] report, annotate, export (lcov/json), or merge machine-code counters",
+  "  zero symbols --elf <path> [--match <substring>] [--json]",
+  "                                          list function symbols and audit PT_LOAD and dynamic relocations in an ELF64 binary",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",
@@ -297,6 +360,10 @@ function parseArgs(args: readonly string[]): Args {
       continue;
     }
     const name = arg.slice(2);
+    if (name === "compact" || name === "no-compact") {
+      parsed.flags.push({ name, value: null });
+      continue;
+    }
     const next = index < args.length ? (args[index] as string) : null;
     if (next !== null && next.startsWith("--") === false) {
       parsed.flags.push({ name, value: next });
@@ -624,7 +691,31 @@ type RangeRefusal = {
   offset: number | null;
   bytesHex: string | null;
   violatedInvariant: string | null;
+  callDiagnostic?: CallDiagnostic;
 };
+
+type RangeRefusalPayload = {
+  ok: false;
+  code: string;
+  message: string;
+  offset: number | null;
+  violatedInvariant: string | null;
+  callDiagnostic?: CallDiagnostic;
+};
+
+function formatRangeRefusal(refusal: RangeRefusal): string {
+  const payload: RangeRefusalPayload = {
+    ok: false,
+    code: refusal.code,
+    message: refusal.message,
+    offset: refusal.offset,
+    violatedInvariant: refusal.violatedInvariant,
+  };
+  if (refusal.callDiagnostic !== undefined) {
+    payload.callDiagnostic = refusal.callDiagnostic;
+  }
+  return JSON.stringify(payload, null, 2);
+}
 
 /**
  * Trap padding: after `usedLength`, every byte up to `capacity` must match the target's
@@ -730,6 +821,7 @@ export function verifyRangesScoped(
   scopeRangeId: string | null = null,
   profile: LeafProfile = LEAF_PROFILE,
   target: string = TARGET,
+  allowedSyscallsByRange: ReadonlyMap<string, AllowedRangeSyscalls> | null = null,
 ): RangeVerifyOutcome {
   const verifiedRanges: string[] = [];
   if (isWasmTarget(target)) {
@@ -830,20 +922,35 @@ export function verifyRangesScoped(
       continue;
     }
     const used = usedBytes(app, range);
-    const result = verifyLeaf(used, profile, {
-      callerRangeId: range.range_id,
-      callerVa: range.file_offset,
-      targets: placed.targets,
-    });
+    const result = verifyLeaf(
+      used,
+      profile,
+      {
+        callerRangeId: range.range_id,
+        callerVa: range.file_offset,
+        targets: placed.targets,
+      },
+      null,
+      null,
+      "bytes",
+      null,
+      null,
+      null,
+      allowedSyscallsByRange !== null ? (allowedSyscallsByRange.get(range.range_id) ?? null) : null,
+    );
     if (result.ok === false) {
+      const refusal: RangeRefusal = {
+        code: result.code,
+        message: result.message,
+        offset: result.offset,
+        bytesHex: result.bytesHex,
+        violatedInvariant: result.violatedInvariant,
+      };
+      if (result.callDiagnostic !== undefined) {
+        refusal.callDiagnostic = result.callDiagnostic;
+      }
       return {
-        refusal: {
-          code: result.code,
-          message: result.message,
-          offset: result.offset,
-          bytesHex: result.bytesHex,
-          violatedInvariant: result.violatedInvariant,
-        },
+        refusal,
         verifiedRanges,
       };
     }
@@ -857,8 +964,9 @@ function verifyRanges(
   placementsTrusted: boolean,
   profile: LeafProfile = LEAF_PROFILE,
   target: string = TARGET,
+  allowedSyscallsByRange: ReadonlyMap<string, AllowedRangeSyscalls> | null = null,
 ): RangeRefusal | null {
-  return verifyRangesScoped(app, ranges, placementsTrusted, null, profile, target).refusal;
+  return verifyRangesScoped(app, ranges, placementsTrusted, null, profile, target, allowedSyscallsByRange).refusal;
 }
 
 /**
@@ -871,6 +979,7 @@ function runCases(
   leaf: readonly number[],
   tests: string,
   targetArch: string = DEFAULT_ARCH.id,
+  profileId?: string,
 ): { ok: true; results: CaseResult[] } | { ok: false; code: string; message: string; results: CaseResult[] } {
   const parsed = parseSuite(tests);
   const results: CaseResult[] = [];
@@ -894,6 +1003,7 @@ function runCases(
        * namespaces: the run is refused, the same way the command line refuses it. */
       requireNamespaces: true,
       targetArch,
+      profileId,
     });
     if (reply.error !== "") {
       /* A host that cannot build the helper, match the target architecture, give the guest
@@ -915,17 +1025,12 @@ function runCases(
       return { ok: false, code, message: reply.error + ": " + reply.detail, results };
     }
     const run = reply.run;
-    const expected = expectedResult(testCase);
-    const ok =
-      expected !== null &&
-      run.outcome === "returned" &&
-      run.resultDec === String(expected);
+    const expected = parseExpectedLeafInt(testCase.stdout);
+    const ok = leafResultMatchesExpected(run.outcome, run.result, run.resultDec, expected);
     results.push({
       name: testCase.name,
       ok,
-      detail: ok
-        ? "returned " + run.resultDec
-        : "expected " + (expected === null ? "a decimal line" : String(expected)) + ", got " + run.outcome + " " + run.resultDec,
+      detail: formatLeafCaseDetail(run.outcome, run.result, run.resultDec, expected, ok),
     });
   }
   for (const result of results) {
@@ -934,16 +1039,6 @@ function runCases(
     }
   }
   return { ok: true, results };
-}
-
-/** The expected return value a case names in `stdout`, as a decimal line. */
-function expectedResult(testCase: TestCase): number | null {
-  const text = testCase.stdout.trim();
-  if (/^-?[0-9]+$/.test(text) === false) {
-    return null;
-  }
-  const value = Number(text);
-  return Number.isSafeInteger(value) ? value : null;
 }
 
 type SuiteState =
@@ -1001,7 +1096,7 @@ function publish(
     if (range === null) {
       return { ok: false, code: "range-unknown", message: "no range named " + String(rangeId) };
     }
-    const ran = runCases(usedBytes(app, range), project.tests, project.file.target);
+    const ran = runCases(usedBytes(app, range), project.tests, project.file.target, projectProfile(project).id);
     if (ran.ok === false) {
       return { ok: false, code: ran.code, message: ran.message };
     }
@@ -1251,6 +1346,10 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
 }
 
 function createCommand(args: Args): number {
+  const createMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (createMode.ok === false) {
+    return usageError(createMode.detail);
+  }
   const target = args.positionals.length > 0 ? (args.positionals[0] as string) : "";
   if (target === "") {
     return usageError("a project needs a directory: zero new <dir>, or zero create <dir> --range id:offset:capacity --leaf <hex>");
@@ -1343,7 +1442,7 @@ function createCommand(args: Args): number {
     return refuse("suite-invalid", suite.message);
   }
   if (suite.kind === "cases") {
-    const ran = runCases(leaf, tests, shaped.target);
+    const ran = runCases(leaf, tests, shaped.target, profile.id);
     if (ran.ok === false) {
       return refuse(ran.code, ran.message);
     }
@@ -1415,6 +1514,20 @@ function createCommand(args: Args): number {
       : ["zero", "write", "--project", target, "--range", first.range_id, "--leaf-file", "leaf.hex", "--intent-file", "intent.md", "--tests-file", "tests.json"],
     cases: published.cases,
   };
+  if (createMode.compact) {
+    emit(JSON.stringify({
+      ok: true,
+      dir: target,
+      target: shaped.target,
+      abi: shaped.abi,
+      revision: published.digest,
+      ranges: ranges.length,
+      range_id: first.range_id,
+      used_length: leaf.length,
+      cases: published.cases.length,
+    }));
+    return EXIT_OK;
+  }
   emit(JSON.stringify(report, null, 2));
   return EXIT_OK;
 }
@@ -1434,6 +1547,14 @@ function loadForCommand(args: Args): { ok: true; project: Project } | { ok: fals
 }
 
 function observeCommand(args: Args): number {
+  const observeMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (observeMode.ok === false) {
+    return usageError(observeMode.detail);
+  }
+  const wantFlow = hasFlag(args, "flow");
+  if (observeMode.explicitCompact && wantFlow) {
+    return usageError("--compact cannot be combined with --flow");
+  }
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
     return loaded.status;
@@ -1550,6 +1671,19 @@ function observeCommand(args: Args): number {
     receipt_digest: revision.sealed.seal.digest,
     instructions,
   };
+  if (observeMode.compact && !wantFlow) {
+    emit(JSON.stringify({
+      ok: true,
+      revision: current,
+      range_id: range.range_id,
+      file_offset: range.file_offset,
+      capacity: range.capacity,
+      used_length: range.used_length,
+      instructions: instructions.length,
+      bytes_hex: toHex(bytes),
+    }));
+    return EXIT_OK;
+  }
   /* The state before every instruction is a large answer for a large range, so it is
    * reported when it is asked for. The boundaries above are always reported. */
   if (hasFlag(args, "flow")) {
@@ -1616,6 +1750,11 @@ function rangeFlow(
  * and nothing is written.
  */
 function lintOffsetsCommand(args: Args): number {
+  const mode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
   const file = flagValue(args, "file");
   if (file === null) {
     return usageError("lint-offsets needs --file <path>");
@@ -1636,6 +1775,8 @@ function lintOffsetsCommand(args: Args): number {
     target !== "linux-aarch64" &&
     target !== "wasm32" &&
     target !== "wasm64" &&
+    target !== "wasm32-threads" &&
+    target !== "wasm64-threads" &&
     !isWasmTarget(target)
   ) {
     return usageError(`unknown target "${target}"`);
@@ -1648,23 +1789,46 @@ function lintOffsetsCommand(args: Args): number {
   }
   const parsed = parseHexWithMap(text, file);
   if (parsed.ok === false) {
-    emit(JSON.stringify({
+    const errObj = {
       ok: false,
       code: parsed.error.code,
       message: parsed.error.message,
       line: parsed.error.line,
       file,
-    }, null, 2));
+    };
+    emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
     return EXIT_REJECTED;
   }
-  const isWasm64 = target === "wasm64" || (target !== null && isWasm64Target(target));
-  const isWasm = target === "wasm32" || isWasm64 || (target !== null && isWasmTarget(target));
+  const isThreads =
+    target === "wasm32-threads" || target === "wasm64-threads" || (target !== null && isWasmThreadsTarget(target));
+  const isWasm64 = target === "wasm64" || target === "wasm64-threads" || (target !== null && isWasm64Target(target));
+  const isWasm = target === "wasm32" || target === "wasm32-threads" || isWasm64 || (target !== null && isWasmTarget(target));
   const report = isWasm
-    ? checkWasmOffsets(parsed.map, base, true, isWasm64)
+    ? checkWasmOffsets(parsed.map, base, true, isWasm64, isThreads)
     : target === "linux-aarch64"
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
   const first = report.problems[0] ?? null;
+  if (compact) {
+    if (first === null) {
+      emit(JSON.stringify({
+        ok: true,
+        code: "offsets-match",
+        file: report.file,
+        problems: [],
+      }));
+      return EXIT_OK;
+    }
+    emit(JSON.stringify({
+      ok: false,
+      code: first.code,
+      message: first.message,
+      file: report.file,
+      problem_count: report.problems.length,
+      problems: report.problems.slice(0, 10),
+    }));
+    return EXIT_REJECTED;
+  }
   emit(JSON.stringify({
     ok: first === null,
     code: first === null ? "offsets-match" : first.code,
@@ -1702,6 +1866,10 @@ function lspCommand(args: Args): number {
 }
 
 function editCommand(args: Args): number {
+  const editMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (editMode.ok === false) {
+    return usageError(editMode.detail);
+  }
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
     return loaded.status;
@@ -1810,19 +1978,23 @@ function editCommand(args: Args): number {
     project.file.target,
   );
   if (verified.refusal !== null) {
-    emit(JSON.stringify({
-      ok: false,
-      code: verified.refusal.code,
-      message: verified.refusal.message,
-      offset: verified.refusal.offset,
-      violatedInvariant: verified.refusal.violatedInvariant,
-    }, null, 2));
+    emit(formatRangeRefusal(verified.refusal));
     return EXIT_REJECTED;
   }
 
   const published = publish(project, key, nextApp, range.range_id, base);
   if (published.ok === false) {
     return refuse(published.code, published.message);
+  }
+  if (editMode.compact) {
+    emit(JSON.stringify({
+      ok: true,
+      revision: published.digest,
+      range: range.range_id,
+      offset,
+      length: replacement.length,
+    }));
+    return EXIT_OK;
   }
   emit(JSON.stringify({
     ok: true,
@@ -1899,6 +2071,10 @@ function isTemplateSkeletonRoot(
 }
 
 function writeCommand(args: Args): number {
+  const writeMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (writeMode.ok === false) {
+    return usageError(writeMode.detail);
+  }
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
     return loaded.status;
@@ -2041,13 +2217,7 @@ function writeCommand(args: Args): number {
   const scope = incrementalScopeFor(accepted.sealed.receipt, project, range);
   const verified = verifyRangesScoped(nextApp, nextRanges, true, scope, projectProfile(project), project.file.target);
   if (verified.refusal !== null) {
-    emit(JSON.stringify({
-      ok: false,
-      code: verified.refusal.code,
-      message: verified.refusal.message,
-      offset: verified.refusal.offset,
-      violatedInvariant: verified.refusal.violatedInvariant,
-    }, null, 2));
+    emit(formatRangeRefusal(verified.refusal));
     return EXIT_REJECTED;
   }
 
@@ -2138,6 +2308,17 @@ function writeCommand(args: Args): number {
     restoreProjectFileText(project.dir, ["intent.md"], previousIntent);
     restoreProjectFileText(project.dir, ["tests", "public.json"], previousTests);
     return refuse(published.code, published.message);
+  }
+  if (writeMode.compact) {
+    emit(JSON.stringify({
+      ok: true,
+      revision: published.digest,
+      range: range.range_id,
+      used_length: leaf.length,
+      capacity: range.capacity,
+      cases: published.cases.length,
+    }));
+    return EXIT_OK;
   }
   emit(JSON.stringify({
     ok: true,
@@ -2372,8 +2553,255 @@ function rangesMismatch(project: readonly RangeSpec[], receipt: readonly RangeRe
   return null;
 }
 
+const WASM_THREADS_TEST_ONLY_FLAGS: readonly string[] = [
+  "wasm", "hex", "invoke", "arg", "mem-write", "mem-dump",
+  "schedule", "schedule-seed", "quantum", "ns-per-step", "fuel", "max-memory",
+  "abort-on-trap", "main-thread-no-wait", "detect-races",
+];
+
+const NON_WASM_TEST_FLAGS: readonly string[] = [
+  "project", "range", "scripts", "dir", "coverage", "coverage-dir",
+];
+
+const WASM_THREADS_VALUE_FLAGS: readonly string[] = [
+  "threads", "wasm", "hex", "invoke", "arg", "mem-write", "mem-dump",
+  "schedule", "schedule-seed", "quantum", "ns-per-step", "fuel", "timeout-ms", "max-memory",
+];
+
+function testWasmThreadsCommand(args: Args): number {
+  for (let i = 0; i < NON_WASM_TEST_FLAGS.length; i++) {
+    const conflict = NON_WASM_TEST_FLAGS[i] as string;
+    if (hasFlag(args, conflict)) {
+      return usageError("test: --threads cannot be combined with --" + conflict);
+    }
+  }
+  for (let i = 0; i < args.flags.length; i++) {
+    const f = args.flags[i]!;
+    if (WASM_THREADS_VALUE_FLAGS.indexOf(f.name) >= 0 && (f.value === null || f.value === "")) {
+      return usageError("test --threads: --" + f.name + " requires a value");
+    }
+  }
+
+  const threadsRaw = flagValue(args, "threads");
+  if (threadsRaw === null || threadsRaw.trim() === "") {
+    return usageError("test: --threads requires a comma-separated list of positive integers (for example 1,2,3,4)");
+  }
+  const parsedCounts = parseThreadCountsList(threadsRaw);
+  if (parsedCounts.ok === false) {
+    return usageError("test: " + parsedCounts.message);
+  }
+
+  const hasWasm = hasFlag(args, "wasm");
+  const hasHex = hasFlag(args, "hex");
+  const wasmPath = flagValue(args, "wasm");
+  const hexInput = flagValue(args, "hex");
+  if (hasWasm && hasHex) {
+    return usageError("test --threads: pass either --wasm or --hex, not both");
+  }
+  if (!hasWasm && !hasHex) {
+    return usageError("test --threads: pass --wasm <path> or --hex <bytes>");
+  }
+
+  let rawBytes: Uint8Array;
+  if (hasWasm) {
+    if (wasmPath === null || wasmPath === "") {
+      return usageError("test --threads: --wasm requires a file path");
+    }
+    const read = readWasmFileBounded(wasmPath, MAX_DECODE_MODULE_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        emit(JSON.stringify({ ok: false, code: "wasm-decode-error", message: "module exceeds decode byte limit" }, null, 2));
+        return EXIT_REJECTED;
+      }
+      return usageError("test --threads: " + read.detail);
+    }
+    rawBytes = read.bytes;
+  } else {
+    if (hexInput === null || hexInput.trim() === "") {
+      return usageError("test --threads: --hex requires hex bytes");
+    }
+    const parsedHex = parseWasmHexCompact(hexInput);
+    if (parsedHex === null) {
+      return usageError("test --threads: invalid --hex bytes");
+    }
+    rawBytes = Uint8Array.from(parsedHex);
+  }
+
+  const exportName = flagValue(args, "invoke");
+  if (hasFlag(args, "invoke") && (exportName === null || exportName === "")) {
+    return usageError("test --threads: --invoke requires an export name");
+  }
+
+  const argSpecsRaw = flagValues(args, "arg");
+  const argSpecs: WasmThreadArgSpec[] = [];
+  for (let i = 0; i < argSpecsRaw.length; i++) {
+    const raw = argSpecsRaw[i] as string;
+    const spec = parseWasmThreadArgSpec(raw);
+    if (spec === null) {
+      return usageError(`test --threads: invalid --arg "${raw}"`);
+    }
+    argSpecs.push(spec);
+  }
+
+  const memWritesRaw = flagValues(args, "mem-write");
+  const memoryWrites: WasmTraceMemoryWrite[] = [];
+  for (let i = 0; i < memWritesRaw.length; i++) {
+    const raw = memWritesRaw[i] as string;
+    const colon = raw.indexOf(":");
+    if (colon < 0) {
+      return usageError(`test --threads: invalid --mem-write "${raw}"`);
+    }
+    const off = offsetNumber(raw.slice(0, colon));
+    const bytes = parseWasmHexCompact(raw.slice(colon + 1));
+    if (off === null || bytes === null) {
+      return usageError(`test --threads: invalid --mem-write "${raw}"`);
+    }
+    memoryWrites.push({ offset: off, bytes });
+  }
+
+  let memDump: { offset: number; len: number } | null = null;
+  if (hasFlag(args, "mem-dump")) {
+    const rawDump = flagValue(args, "mem-dump");
+    if (rawDump === null) {
+      return usageError("test --threads: --mem-dump requires offset:len");
+    }
+    const colon = rawDump.indexOf(":");
+    if (colon < 0) {
+      return usageError(`test --threads: invalid --mem-dump "${rawDump}"`);
+    }
+    const off = offsetNumber(rawDump.slice(0, colon));
+    const len = offsetNumber(rawDump.slice(colon + 1));
+    if (off === null || len === null) {
+      return usageError(`test --threads: invalid --mem-dump "${rawDump}"`);
+    }
+    memDump = { offset: off, len };
+  }
+
+  let schedule: SchedulePolicy = "round-robin";
+  if (hasFlag(args, "schedule")) {
+    const schedRaw = flagValue(args, "schedule");
+    if (schedRaw !== "round-robin" && schedRaw !== "random") {
+      return usageError('test --threads: --schedule must be "round-robin" or "random"');
+    }
+    schedule = schedRaw;
+  }
+
+  let scheduleSeed: number | undefined = undefined;
+  if (hasFlag(args, "schedule-seed")) {
+    const seedRaw = flagValue(args, "schedule-seed");
+    const parsedSeed = seedRaw === null ? null : offsetNumber(seedRaw);
+    if (parsedSeed === null) {
+      return usageError(`test --threads: invalid --schedule-seed "${String(seedRaw ?? "")}"`);
+    }
+    scheduleSeed = parsedSeed >>> 0;
+  }
+
+  let quantum: number | undefined = undefined;
+  if (hasFlag(args, "quantum")) {
+    const qRaw = flagValue(args, "quantum");
+    const parsedQ = qRaw === null ? null : offsetNumber(qRaw);
+    if (parsedQ === null || parsedQ < 1) {
+      return usageError(`test --threads: invalid --quantum "${String(qRaw ?? "")}"`);
+    }
+    quantum = parsedQ;
+  }
+
+  let nsPerStep: number | undefined = undefined;
+  if (hasFlag(args, "ns-per-step")) {
+    const nsRaw = flagValue(args, "ns-per-step");
+    const parsedNs = nsRaw === null ? null : offsetNumber(nsRaw);
+    if (parsedNs === null || parsedNs < 1) {
+      return usageError(`test --threads: invalid --ns-per-step "${String(nsRaw ?? "")}"`);
+    }
+    nsPerStep = parsedNs;
+  }
+
+  let fuel = WASM_DEFAULT_LIMITS.fuel;
+  if (hasFlag(args, "fuel")) {
+    const fuelRaw = flagValue(args, "fuel");
+    const parsedFuel = fuelRaw === null ? null : offsetNumber(fuelRaw);
+    if (parsedFuel === null) {
+      return usageError(`test --threads: invalid --fuel "${String(fuelRaw ?? "")}"`);
+    }
+    fuel = parsedFuel;
+  }
+
+  let timeoutMs = WASM_DEFAULT_LIMITS.timeoutMs;
+  if (hasFlag(args, "timeout-ms")) {
+    const toRaw = flagValue(args, "timeout-ms");
+    const parsedTo = toRaw === null ? null : offsetNumber(toRaw);
+    if (parsedTo === null) {
+      return usageError(`test --threads: invalid --timeout-ms "${String(toRaw ?? "")}"`);
+    }
+    timeoutMs = parsedTo;
+  }
+
+  let maxMemoryBytes = WASM_DEFAULT_LIMITS.maxMemoryBytes;
+  if (hasFlag(args, "max-memory")) {
+    const memRaw = flagValue(args, "max-memory");
+    const parsedMem = memRaw === null ? null : offsetNumber(memRaw);
+    if (parsedMem === null || parsedMem > WASM_HARD_MAX_MEMORY_BYTES) {
+      return usageError(
+        `test --threads: invalid --max-memory "${String(memRaw ?? "")}" (must be <= ${String(WASM_HARD_MAX_MEMORY_BYTES)} bytes)`,
+      );
+    }
+    maxMemoryBytes = parsedMem;
+  }
+
+  const report = runWasmThreadsDeterminismTest(rawBytes, {
+    threadCounts: parsedCounts.counts,
+    exportName,
+    args: argSpecs.length > 0 ? argSpecs : undefined,
+    memoryWrites,
+    memDump,
+    schedule,
+    scheduleSeed,
+    quantum,
+    nsPerStep,
+    fuel,
+    timeoutMs,
+    maxMemoryBytes,
+    abortOnTrap: hasFlag(args, "abort-on-trap"),
+    mainThreadNoWait: hasFlag(args, "main-thread-no-wait"),
+    detectRaces: hasFlag(args, "detect-races"),
+  });
+  emit(JSON.stringify(report, null, 2));
+  return report.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
 function testCommand(args: Args): number {
+  const testMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (testMode.ok === false) {
+    return usageError(testMode.detail);
+  }
+  let maxBssBytes: number | undefined = undefined;
+  if (hasFlag(args, "max-bss-bytes")) {
+    const maxBssArg = flagValue(args, "max-bss-bytes");
+    if (maxBssArg === null) {
+      return usageError("--max-bss-bytes needs a value");
+    }
+    const parsedBss = parseMaxBssBytes(maxBssArg);
+    if (parsedBss === null) {
+      return usageError(MAX_BSS_BYTES_USAGE);
+    }
+    maxBssBytes = parsedBss;
+  }
+  const wantThreads = hasFlag(args, "threads");
   const wantScripts = hasFlag(args, "scripts");
+  const wantCovFlag = hasFlag(args, "coverage") || flagValue(args, "coverage-dir") !== null;
+  if (testMode.explicitCompact && (wantThreads || wantScripts || wantCovFlag)) {
+    return usageError("--compact cannot be combined with --threads, --scripts, --coverage, or --coverage-dir");
+  }
+  const compact = testMode.compact && !wantThreads && !wantScripts && !wantCovFlag;
+  if (wantThreads) {
+    return testWasmThreadsCommand(args);
+  }
+  for (let i = 0; i < WASM_THREADS_TEST_ONLY_FLAGS.length; i++) {
+    const flag = WASM_THREADS_TEST_ONLY_FLAGS[i] as string;
+    if (hasFlag(args, flag)) {
+      return usageError("test: --" + flag + " requires --threads <n1,n2,...>");
+    }
+  }
   const dirFlag = flagValue(args, "dir");
   const projectFlag = flagValue(args, "project");
   const candidateDir = dirFlag ?? projectFlag ?? process.cwd();
@@ -2390,7 +2818,12 @@ function testCommand(args: Args): number {
       }
       timeoutMs = Math.trunc(parsedT);
     }
-    const report = runProjectTestScripts(candidateDir, timeoutMs);
+    const scriptCovDirFlag = flagValue(args, "coverage-dir");
+    const wantScriptCov = hasFlag(args, "coverage") || scriptCovDirFlag !== null;
+    const effectiveScriptCovDir = wantScriptCov
+      ? scriptCovDirFlag ?? join(defaultEvaluatorCoverageDir(candidateDir), "scripts")
+      : null;
+    const report = runProjectTestScripts(candidateDir, timeoutMs, effectiveScriptCovDir);
     emit(JSON.stringify(report, null, 2));
     return report.ok ? EXIT_OK : EXIT_REJECTED;
   }
@@ -2439,7 +2872,81 @@ function testCommand(args: Args): number {
     recorded = revision.sealed.receipt.results.public.length;
   }
   const profile = projectProfile(project);
-  const refusal = verifyRanges(project.app, project.file.ranges, current !== null, profile, project.file.target);
+  const isStandaloneElf =
+    !isWasmTarget(project.file.target) &&
+    hasElfMagic(project.app) &&
+    inspectImageEnvelope(project.app).kind !== "pinned";
+  let allowedSyscallsByRange: Map<string, AllowedRangeSyscalls> | null = null;
+  if (
+    isStandaloneElf &&
+    project.file.allowed_syscalls !== undefined &&
+    project.file.allowed_syscalls.length > 0
+  ) {
+    if (current === null) {
+      for (const range of project.file.ranges) {
+        if (range.catalog !== undefined) {
+          emit(
+            JSON.stringify(
+              {
+                ok: false,
+                code: "placement-untrusted",
+                message:
+                  "range " + range.range_id + " places " + range.catalog.id + "@" + range.catalog.version +
+                  "; a placement is accepted only from a revision this evaluator published",
+                offset: null,
+              },
+              null,
+              2,
+            ),
+          );
+          return EXIT_REJECTED;
+        }
+      }
+    }
+    const elfVerdict = verifyElfAgainstProject(project.app, project.dir, {
+      layout: "standalone",
+      maxBssBytes,
+    });
+    if (elfVerdict.status === "usage") {
+      return usageError(elfVerdict.message);
+    }
+    if (elfVerdict.status === "project") {
+      return refuse(elfVerdict.code, elfVerdict.message);
+    }
+    if (elfVerdict.status === "refused") {
+      emit(
+        JSON.stringify(
+          {
+            ok: false,
+            code: elfVerdict.report.code,
+            message: elfVerdict.report.message,
+            offset: elfVerdict.report.offset,
+          },
+          null,
+          2,
+        ),
+      );
+      return EXIT_REJECTED;
+    }
+    const syscallRanges: SyscallOffsetRange[] = [];
+    for (let i = 0; i < project.file.ranges.length; i++) {
+      const r = project.file.ranges[i]!;
+      syscallRanges.push({
+        range_id: r.range_id,
+        file_offset: r.file_offset,
+        used_length: r.used_length,
+      });
+    }
+    allowedSyscallsByRange = allowedSyscallOffsetsByRange(syscallRanges, elfVerdict.report.syscalls);
+  }
+  const refusal = verifyRanges(
+    project.app,
+    project.file.ranges,
+    current !== null,
+    profile,
+    project.file.target,
+    allowedSyscallsByRange,
+  );
   if (refusal !== null) {
     emit(JSON.stringify({ ok: false, code: refusal.code, message: refusal.message, offset: refusal.offset }, null, 2));
     return EXIT_REJECTED;
@@ -2483,7 +2990,22 @@ function testCommand(args: Args): number {
       );
     }
   }
+  const coverageDirFlag = flagValue(args, "coverage-dir");
+  const wantCoverage = hasFlag(args, "coverage") || coverageDirFlag !== null;
   if (suite.kind === "empty") {
+    if (wantCoverage) {
+      return refuse("cov-empty-suite", "cannot collect test coverage on a project with no public cases");
+    }
+    if (compact) {
+      emit(JSON.stringify({
+        ok: true,
+        code: "verified",
+        ranges: project.file.ranges.length,
+        executed: false,
+        cases: 0,
+      }));
+      return EXIT_OK;
+    }
     emit(JSON.stringify({
       ok: true,
       code: "verified",
@@ -2496,14 +3018,90 @@ function testCommand(args: Args): number {
     }, null, 2));
     return EXIT_OK;
   }
-  const ran = runCases(usedBytes(project.app, range), project.tests, project.file.target);
+  if (wantCoverage) {
+    const mapRes = buildProjectCoverageMap(project, {
+      layout: isStandaloneElf ? "standalone" : "envelope",
+      maxBssBytes,
+    });
+    if (mapRes.ok === false) {
+      return refuse(mapRes.code, mapRes.message);
+    }
+    const covRan = runProjectLeafCasesWithCoverage(project, range, mapRes.map, VERSION);
+    const covCases: { name: string; ok: boolean; detail: string }[] = [];
+    for (const result of covRan.results) {
+      covCases.push({ name: result.name, ok: result.ok, detail: result.detail });
+    }
+    if (covRan.ok === false) {
+      if (covRan.status === EXIT_USAGE) {
+        process.stderr.write(JSON.stringify({ ok: false, code: covRan.code, message: covRan.message }) + "\n");
+        return EXIT_USAGE;
+      }
+      emit(JSON.stringify({ ok: false, code: covRan.code, message: covRan.message, range: range.range_id, executed: true, cases: covCases }, null, 2));
+      return EXIT_REFUSED_HOST;
+    }
+    const outDir = coverageDirFlag !== null ? coverageDirFlag : defaultEvaluatorCoverageDir(project.dir);
+    const rootBound: string | null =
+      coverageDirFlag !== null && isWithinRoot(resolve(outDir), resolve(project.dir))
+        ? project.dir
+        : null;
+    let covPath: string;
+    try {
+      covPath = writeCovRawToDir(outDir, covRan.covraw, rootBound);
+    } catch (err) {
+      const msg: string = err instanceof Error ? err.message : String(err);
+      emit(JSON.stringify({ ok: false, code: "cov-write-failed", message: "cannot write coverage file in " + outDir + ": " + msg }, null, 2));
+      return EXIT_REFUSED_HOST;
+    }
+    emit(JSON.stringify({
+      ok: true,
+      code: "verified",
+      ranges: project.file.ranges.length,
+      range_table: rangeTable(project),
+      range: range.range_id,
+      recorded_cases: recorded,
+      executed: true,
+      cases: covCases,
+      coverage_file: covPath,
+      coverage_run_id: covRan.covraw.run_id,
+    }, null, 2));
+    return EXIT_OK;
+  }
+  const ran = runCases(usedBytes(project.app, range), project.tests, project.file.target, profile.id);
   const cases: { name: string; ok: boolean; detail: string }[] = [];
   for (const result of ran.results) {
     cases.push({ name: result.name, ok: result.ok, detail: result.detail });
   }
   if (ran.ok === false) {
+    if (compact) {
+      const failed: { name: string; detail: string }[] = [];
+      for (const c of cases) {
+        if (c.ok === false && failed.length < 10) {
+          failed.push({ name: c.name, detail: c.detail });
+        }
+      }
+      emit(JSON.stringify({
+        ok: false,
+        code: ran.code,
+        message: ran.message,
+        range: range.range_id,
+        executed: true,
+        failed,
+      }));
+      return EXIT_REFUSED_HOST;
+    }
     emit(JSON.stringify({ ok: false, code: ran.code, message: ran.message, range: range.range_id, executed: true, cases }, null, 2));
     return EXIT_REFUSED_HOST;
+  }
+  if (compact) {
+    emit(JSON.stringify({
+      ok: true,
+      code: "verified",
+      range: range.range_id,
+      executed: true,
+      cases: cases.length,
+      passed: cases.length,
+    }));
+    return EXIT_OK;
   }
   emit(JSON.stringify({
     ok: true,
@@ -2519,16 +3117,25 @@ function testCommand(args: Args): number {
 }
 
 function revisionsCommand(args: Args): number {
+  const revMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (revMode.ok === false) {
+    return usageError(revMode.detail);
+  }
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
     return loaded.status;
   }
   const project = loaded.project;
-  emit(JSON.stringify({ ok: true, project: project.dir, current: currentDigest(project.dir), revisions: listRevisions(project.dir) }, null, 2));
+  const payload = { ok: true, project: project.dir, current: currentDigest(project.dir), revisions: listRevisions(project.dir) };
+  emit(revMode.compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2));
   return EXIT_OK;
 }
 
 function receiptCommand(args: Args): number {
+  const receiptMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (receiptMode.ok === false) {
+    return usageError(receiptMode.detail);
+  }
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
     return loaded.status;
@@ -2597,6 +3204,17 @@ function receiptCommand(args: Args): number {
   if (drift !== null) {
     return refuse(drift.code, drift.message);
   }
+  if (receiptMode.compact) {
+    emit(JSON.stringify({
+      ok: true,
+      code: "verified",
+      revision: current,
+      receipt_digest: checked.digest,
+      ranges: revision.sealed.receipt.ranges.length,
+      cases: revision.sealed.receipt.results.public.length,
+    }));
+    return EXIT_OK;
+  }
   emit(JSON.stringify({
     ok: true,
     code: "verified",
@@ -2633,6 +3251,10 @@ function rangesFromRecords(records: readonly RangeRecord[]): RangeSpec[] {
 }
 
 function rollbackCommand(args: Args): number {
+  const rbMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (rbMode.ok === false) {
+    return usageError(rbMode.detail);
+  }
   const loaded = loadForCommand(args);
   if (loaded.ok === false) {
     return loaded.status;
@@ -2721,13 +3343,14 @@ function rollbackCommand(args: Args): number {
     restoreProjectFileText(project.dir, ["tests", "public.json"], previousTests);
     return refuse(result.code, result.message);
   }
-  emit(JSON.stringify({
+  const rbPayload = {
     ok: true,
     revision: result.digest,
     replaced: result.replaced,
     intent_restored: revision.intent !== null,
     tests_restored: revision.tests !== null,
-  }, null, 2));
+  };
+  emit(rbMode.compact ? JSON.stringify(rbPayload) : JSON.stringify(rbPayload, null, 2));
   return EXIT_OK;
 }
 
@@ -2739,12 +3362,23 @@ function rollbackCommand(args: Args): number {
  * version, and digest on the range. A refused placement puts the project file back.
  */
 export function catalogPlaceCommand(args: readonly string[]): number {
+  const unknownFlag = unknownFlagMessage("catalog place", args);
+  if (unknownFlag !== null) return usageError(unknownFlag);
   const parsed = parseArgs(args);
+  const placeMode = resolveOutputModeFromFlags(hasFlag(parsed, "compact"), hasFlag(parsed, "no-compact"));
+  if (placeMode.ok === false) {
+    return usageError(placeMode.detail);
+  }
   const projectArg = flagValue(parsed, "project");
   const bundleArg = flagValue(parsed, "bundle");
+  const idArg = flagValue(parsed, "id");
+  const catalogDirArg = flagValue(parsed, "catalog-dir");
   const rangeId = flagValue(parsed, "range");
-  if (projectArg === null || bundleArg === null || rangeId === null) {
-    return usageError("catalog place needs --project <dir> --bundle <dir> --range <id>");
+  if (projectArg === null || rangeId === null || (bundleArg === null && idArg === null)) {
+    return usageError("catalog place needs --project <dir> (--bundle <dir> | --id <domain/name[@ver]>) --range <id>");
+  }
+  if (bundleArg !== null && idArg !== null) {
+    return usageError("catalog place takes either --bundle <dir> or --id <domain/name[@ver]>, not both");
   }
   const loaded = loadProject(projectArg);
   if (loaded.ok === false) {
@@ -2758,7 +3392,19 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   if (range === null) {
     return refuse("range-unknown", "no range named " + rangeId);
   }
-  const bundle = readBundle(bundleArg);
+  let resolvedBundleDir: string = bundleArg !== null ? bundleArg : "";
+  if (idArg !== null) {
+    const shown = showCatalogRoutine(idArg, {
+      catalogDir: catalogDirArg,
+      target: project.file.target,
+    });
+    if (shown.ok === false) {
+      return refuse(shown.code, shown.message);
+    }
+    const catBase = catalogDirArg !== null && catalogDirArg.length > 0 ? resolve(catalogDirArg) : catalogRoot();
+    resolvedBundleDir = join(catBase, shown.bundle_dir);
+  }
+  const bundle = readBundle(resolvedBundleDir);
   if (bundle.ok === false) {
     return refuse(bundle.code, bundle.message);
   }
@@ -2808,13 +3454,7 @@ export function catalogPlaceCommand(args: readonly string[]): number {
   }
   const refusal = verifyRanges(placed.app, nextRanges, true, projectProfile(project), project.file.target);
   if (refusal !== null) {
-    emit(JSON.stringify({
-      ok: false,
-      code: refusal.code,
-      message: refusal.message,
-      offset: refusal.offset,
-      violatedInvariant: refusal.violatedInvariant,
-    }, null, 2));
+    emit(formatRangeRefusal(refusal));
     return EXIT_REJECTED;
   }
 
@@ -2844,13 +3484,42 @@ export function catalogPlaceCommand(args: readonly string[]): number {
     restoreProjectText(project.dir, previousText);
     return refuse(published.code, published.message);
   }
+  const abiParams: string[] = [];
+  for (const p of bundle.contract.abi.params) {
+    abiParams.push(`${p.reg}:${p.name}(${p.kind})`);
+  }
+  const abiReturns: string[] = [];
+  for (const r of bundle.contract.abi.returns) {
+    abiReturns.push(`${r.reg}:${r.name}(${r.kind})`);
+  }
+  if (placeMode.compact) {
+    emit(JSON.stringify({
+      ok: true,
+      revision: published.digest,
+      range: range.range_id,
+      offset: range.file_offset,
+      bundle: bundle.id + "@" + bundle.version,
+      used_length: bundle.bytes.length,
+      capacity: range.capacity,
+      summary: bundle.summary,
+      params: abiParams,
+      returns: abiReturns,
+      clobbers: bundle.contract.abi.clobbers,
+    }));
+    return EXIT_OK;
+  }
   emit(JSON.stringify({
     ok: true,
     revision: published.digest,
     range: range.range_id,
+    offset: range.file_offset,
     bundle: { id: bundle.id, version: bundle.version, digest: bundle.bundle_digest },
     used_length: bundle.bytes.length,
     capacity: range.capacity,
+    summary: bundle.summary,
+    params: abiParams,
+    returns: abiReturns,
+    clobbers: bundle.contract.abi.clobbers,
   }, null, 2));
   return EXIT_OK;
 }
@@ -3090,8 +3759,8 @@ function profileCommand(args: Args): number {
 
 const PACK_FILE_MAX_BYTES = 16 * 1024 * 1024;
 const PACK_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG;
-const PACK_WRITE_FLAGS: number =
-  constants.O_WRONLY | constants.O_CREAT | O_NOFOLLOW_FLAG | O_NONBLOCK_FLAG;
+const PACK_WRITE_BASE_FLAGS: number = constants.O_WRONLY | constants.O_CREAT | O_NONBLOCK_FLAG;
+const PACK_WRITE_FLAGS: number = PACK_WRITE_BASE_FLAGS | O_NOFOLLOW_FLAG;
 
 type PackFileRead =
   | { ok: true; text: string }
@@ -3140,7 +3809,7 @@ function readPackFile(path: string): PackFileRead {
   }
 }
 
-type PackFileWrite =
+export type PackFileWrite =
   | { ok: true }
   | { ok: false; code: "symlink-refused" | "write-failed"; message: string };
 
@@ -3149,10 +3818,32 @@ type PackFileWrite =
  * truncating, writes all bytes through the open descriptor, and sets mode `0755` via `fchmod`
  * when `executable` is requested so the symlink check, write, and chmod cannot race.
  */
-function writePackFile(outPath: string, buffer: Buffer, executable: boolean): PackFileWrite {
+export function writePackFile(
+  outPath: string,
+  buffer: Buffer,
+  executable: boolean,
+  noFollowFlag: number = O_NOFOLLOW_FLAG,
+): PackFileWrite {
+  if (noFollowFlag === 0) {
+    let isSym = false;
+    try {
+      isSym = lstatSync(outPath).isSymbolicLink();
+    } catch {
+      isSym = false;
+    }
+    if (isSym) {
+      return {
+        ok: false,
+        code: "symlink-refused",
+        message: outPath + " is a symbolic link; refusing to overwrite",
+      };
+    }
+  }
+  const writeFlags: number =
+    noFollowFlag === O_NOFOLLOW_FLAG ? PACK_WRITE_FLAGS : PACK_WRITE_BASE_FLAGS | noFollowFlag;
   let fd = -1;
   try {
-    fd = openSync(outPath, PACK_WRITE_FLAGS, executable ? 0o755 : 0o644);
+    fd = openSync(outPath, writeFlags, executable ? 0o755 : 0o644);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     let isSym = detail.indexOf("ELOOP") >= 0 || detail.toLowerCase().indexOf("symbolic link") >= 0;
@@ -3201,10 +3892,14 @@ function writePackFile(outPath: string, buffer: Buffer, executable: boolean): Pa
 /**
  * `zero pack`: writes exact raw bytes from an authored `.hex` file to `--out`.
  *
- * Strips comments and fills skipped ruler offsets with `0x00` bytes via `parseHexWithGaps`.
+ * Strips comments and fills skipped ruler offsets with `0x00` bytes via `packHexWithGaps`.
  * Never assembles, relocates, or synthesizes any instruction byte.
  */
 function packCommand(args: Args): number {
+  const packMode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (packMode.ok === false) {
+    return usageError(packMode.detail);
+  }
   const file = flagValue(args, "file");
   const outPath = flagValue(args, "out");
   if (file === null || outPath === null) {
@@ -3221,46 +3916,41 @@ function packCommand(args: Args): number {
       file + " is " + String(input.size) + " bytes, past the " + String(PACK_FILE_MAX_BYTES) + "-byte pack input bound",
     );
   }
-  const text = input.text;
-  const rawParsed = parseHexInput(text);
-  if (rawParsed.ok === false) {
-    emit(JSON.stringify({
+  const packed = packHexWithGaps(input.text);
+  if (packed.ok === false) {
+    const errObj = {
       ok: false,
-      code: rawParsed.error.code,
-      message: rawParsed.error.message,
-      line: rawParsed.error.line,
+      code: packed.error.code,
+      message: packed.error.message,
+      line: packed.error.line,
       file,
-    }, null, 2));
+    };
+    emit(packMode.compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
     return EXIT_REJECTED;
   }
-  const parsed = parseHexWithGaps(text, file);
-  if (parsed.ok === false) {
-    emit(JSON.stringify({
-      ok: false,
-      code: parsed.error.code,
-      message: parsed.error.message,
-      line: parsed.error.line,
-      file,
-    }, null, 2));
-    return EXIT_REJECTED;
-  }
-  const bytes = parsed.map.bytes;
-  const buffer = Buffer.alloc(bytes.length);
-  for (let i = 0; i < bytes.length; i++) {
-    buffer[i] = bytes[i] as number;
-  }
-  const written = writePackFile(outPath, buffer, executable);
+  const written = writePackFile(outPath, packed.buffer, executable);
   if (written.ok === false) {
     return refuse(written.code, written.message);
+  }
+  if (packMode.compact) {
+    emit(JSON.stringify({
+      ok: true,
+      code: "packed",
+      file,
+      out: outPath,
+      bytes: packed.buffer.length,
+      executable,
+    }));
+    return EXIT_OK;
   }
   emit(JSON.stringify({
     ok: true,
     code: "packed",
     file,
     out: outPath,
-    bytes: bytes.length,
-    gaps: bytes.length - rawParsed.bytes.length,
-    sha256: digestBytes(bytes),
+    bytes: packed.buffer.length,
+    gaps: packed.gaps,
+    sha256: digestBuffer(packed.buffer),
     executable,
   }, null, 2));
   return EXIT_OK;
@@ -3285,6 +3975,10 @@ function hostFeaturesCommand(wantsJson: boolean): number {
 }
 
 function projectAbiCommand(parsed: Args): number {
+  const abiMode = resolveOutputModeFromFlags(hasFlag(parsed, "compact"), hasFlag(parsed, "no-compact"));
+  if (abiMode.ok === false) {
+    return usageError(abiMode.detail);
+  }
   const dir = flagValue(parsed, "project") ?? (parsed.positionals.length > 0 ? (parsed.positionals[0] as string) : null);
   const nextAbi = flagValue(parsed, "abi");
   if (dir === null || nextAbi === null) {
@@ -3337,20 +4031,15 @@ function projectAbiCommand(parsed: Args): number {
     updated.memory_subregions = project.file.memory_subregions;
   }
   writeFileSync(projectPath(dir), JSON.stringify(updated, null, 2) + "\n", "utf8");
-  emit(
-    JSON.stringify(
-      {
-        ok: true,
-        code: "project-abi-updated",
-        project: dir,
-        target: project.file.target,
-        previous_abi: previousAbi,
-        abi: nextAbi,
-      },
-      null,
-      2,
-    ),
-  );
+  const abiPayload = {
+    ok: true,
+    code: "project-abi-updated",
+    project: dir,
+    target: project.file.target,
+    previous_abi: previousAbi,
+    abi: nextAbi,
+  };
+  emit(abiMode.compact ? JSON.stringify(abiPayload) : JSON.stringify(abiPayload, null, 2));
   return EXIT_OK;
 }
 
@@ -3388,6 +4077,9 @@ export function runCli(argv: readonly string[]): number {
     process.stdout.write(NAME + " " + VERSION + " (" + PLATFORM + ")\n");
     return EXIT_OK;
   }
+
+  const unknownFlag = unknownFlagMessage(command, args.slice(1));
+  if (unknownFlag !== null) return usageError(unknownFlag);
 
   if (command === "create" || command === "init") return createCommand(parsed);
   // `new` is the starting command: it takes the first template unless one is named, so a
@@ -3438,6 +4130,9 @@ export function runCli(argv: readonly string[]): number {
       json: wantsJson,
       commands: ALL_COMMANDS,
     });
+  }
+  if (command === "coverage") {
+    return coverageCommand(args.slice(1));
   }
 
   process.stderr.write(JSON.stringify({ ok: false, error: "unknown-command", command }) + "\n");

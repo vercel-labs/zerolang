@@ -85,8 +85,45 @@ def load_rodata(rel):
     page.write(data)
     return page, ctypes.addressof(ctypes.c_char.from_buffer(page))
 
+def _flatten(c):
+    """A case in the shape the oracles below read, whichever schema its file uses."""
+    if not isinstance(c.get("params"), dict):
+        return c
+    if not any(isinstance(v, dict) and ("bytes" in v or "buffer" in v) for v in c["params"].values()):
+        return c
+    out = {"name": c["name"]}
+    bufs = c.get("buffers") or {}
+    for name, p in (c.get("params") or {}).items():
+        if isinstance(p, dict) and "buffer" in p:
+            raw = bytes.fromhex(bufs[p["buffer"]])
+            out[name] = list(struct.unpack("<" + str(len(raw) // 4) + "f", raw))
+    for name, p in (c.get("params") or {}).items():
+        if isinstance(p, dict) and "bytes" in p:
+            raw = bytes.fromhex(p["bytes"])
+            vals = struct.unpack("<" + str(len(raw) // 4) + "f", raw)
+            out[name] = list(vals) if len(vals) > 1 else vals[0]
+    for name, r in (c.get("returns") or {}).items():
+        if isinstance(r, dict) and "bytes" in r:
+            raw = bytes.fromhex(r["bytes"])
+            vals = struct.unpack("<" + str(len(raw) // 4) + "f", raw)
+            out["expected"] = list(vals) if len(vals) > 1 else vals[0]
+            out["expected_" + name] = out["expected"]
+            out[name] = out["expected"]
+    for buf, image in (c.get("post") or {}).items():
+        raw = bytes.fromhex(image)
+        vals = struct.unpack("<" + str(len(raw) // 4) + "f", raw)
+        out["expected"] = list(vals)
+    if "incident" in out:
+        out["i"] = out["incident"]
+    if "normal" in out:
+        out["n"] = out["normal"]
+    if "mat" in out:
+        out["m"] = out["mat"]
+    return out
+
 def load_public(rel):
-    return json.load(open(os.path.join(root, "catalog", rel, "tests", "public.json"), "r", encoding="utf-8"))["cases"]
+    cases = json.load(open(os.path.join(root, "catalog", rel, "tests", "public.json"), "r", encoding="utf-8"))["cases"]
+    return [_flatten(c) for c in cases]
 
 TRAMP_HEX = "48 89 f8 48 89 f7 0f 10 02 0f 10 09 41 0f 10 10 41 51 ff d0 41 59 41 0f 11 01 41 0f 11 49 10 c3"
 tramp_page = mmap.mmap(-1, 4096, prot=mmap.PROT_READ | mmap.PROT_WRITE | mmap.PROT_EXEC)

@@ -22,7 +22,9 @@ platform when `guest-exec` is absent, or natively in a source-built `guest-exec`
 A run that faults is a crash. The faulting instruction's address becomes an image offset, the
 offset becomes a line of the hex source, and the report names the line, the label, and the author
 comment. A run that ends any other way, including a clean exit, a refused syscall, or a limit, is
-counted in `outcomes` and is not a crash.
+counted in `outcomes` and is not a crash. Fuzzing still fails closed when zero or at most half of
+cases complete target execution cleanly (`exited` or `returned`), so a binary whose runs die by
+`seccomp` or sandbox setup never reports `ok: true`.
 
 Nothing here assembles, rewrites, or relocates an instruction. The input generator produces
 bytes, the guest executes the image as written, and the line map only reads the source.
@@ -45,12 +47,17 @@ bytes, the guest executes the image as written, and the line map only reads the 
 | `--max-input <n>` | <Num>4096</Num> | The largest input a case carries |
 | `--show <n>` | <Num>64</Num> | Bytes of a crashing input the report prints |
 | `--no-shrink` | off | Report the input as found, without shrinking it |
-| `--allow-syscalls <list>` | `elf-static` | The declared syscall set, as `run-elf` reads it |
+| `--elf-mode <mode>` | `strict` | ELF admission mode (`strict` or `static-pie`), forwarded to `run-elf` |
+| `--max-virtual-bytes <bytes>` | omitted | Virtual address-space ceiling decoupled from `--rss-bytes` via cgroup v2, forwarded to `run-elf` |
+| `--allow-advisory-rss` | off | Opt-in weaker `/proc/<pid>/statm` fallback when delegated cgroup v2 is unavailable |
+| `--cgroup-root <dir>` | auto | Verified delegated cgroup v2 parent directory under `/sys/fs/cgroup` |
+| `--allow-syscalls <list>` | `elf-static` | The declared syscall set (`elf-static`, `runtime-libc`, or a list), as `run-elf` reads it |
 | `--fixture-dir <dir>` | none | A directory mounted read-only at `/fixture` |
 | `--timeout-ms <n>` | <Num>1000</Num> | Wall-clock limit for one case (`5000` for `--wasm`) |
 | `--cpu-ms <n>` | <Num>500</Num> | CPU-time limit for one case |
 | `--rss-bytes <n>` | <Num>16777216</Num> | Memory limit for one case |
 | `--stdout-cap <n>` | <Num>65536</Num> | Captured `stdout` before truncation, for one case |
+| `--max-bss-bytes <n>` | <Num>1048576</Num> | Opt-in upper bound on non-executable zero-filled `.bss` `PT_LOAD` size during project ELF verification (`1048576` to `268435456`) |
 | `--max-code <n>` | <Num>16777216</Num> | The largest image the helper reads |
 | `--stack-bytes <n>` | <Num>65536</Num> | The guest stack |
 | `--fuel <n>` | <Num>10000000</Num> | For `--wasm`: interpreter fuel limit per case |
@@ -107,11 +114,13 @@ verification with `--unverified`, the same way `fuzz --elf` does.
 
 ## 4. The report
 
-One JSON line on `stdout`. `ok` is true only when no case faulted, and `code` is `fuzzed` or
-`crash`.
+One JSON line on `stdout`. `ok` is true only when no case faulted and more than half of cases
+completed target execution cleanly. `code` is `fuzzed`, `crash`, `fuzz-no-execution`, or
+`fuzz-insufficient-runs`.
 
 | Field | Meaning |
 | --- | --- |
+| `message` | Diagnostic explaining why the run failed closed without crashing, present on `fuzz-no-execution` and `fuzz-insufficient-runs` |
 | `file` | The image path as given |
 | `source` | The source path as given, or null |
 | `argv` | The arguments every case ran with, without `argv[0]` |
@@ -168,8 +177,8 @@ by its ruler.
 
 | Status | Meaning |
 | --- | --- |
-| <Num>0</Num> | No case faulted, and the report is on `stdout` |
-| <Num>1</Num> | A case faulted, or the source or the image was refused, and the report or the refusal is on `stdout` |
+| <Num>0</Num> | No case faulted, more than half of cases completed target execution cleanly, and the report is on `stdout` |
+| <Num>1</Num> | A case faulted, too few cases completed target execution, or the source or the image was refused, and the report or the refusal is on `stdout` |
 | <Num>2</Num> | The command could not run: a missing or unusable flag or path, or a helper the host cannot provide, as one JSON line on `stderr` |
 
 An image the x86-64 `guest-exec` loader refuses is exit <Num>1</Num> with the loader's code on

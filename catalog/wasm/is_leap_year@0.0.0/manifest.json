@@ -1,0 +1,18 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "wasm/is_leap_year",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:f3c7e64126395927531ff7c04922efeaf5b5d4676d93c5394545973ee9a87ce0",
+    "intent.md": "sha256:04480b81a42083893ddea5413e9c3d91478e6fa65904d08f9c7d764e8a42ec68",
+    "proof/wasm32/proof.json": "sha256:60301940818b29818eceb80d6a240dd818ba4d757552508a7328bb0f9aa5c543",
+    "spec.json": "sha256:3c59414143b69df3699ab4c0986bbcec2bb945ea018d66ee5acb50e7d2fffbe8",
+    "src/wasm32/is_leap_year.hex": "sha256:52c3ea10fcf37661bc1952af13314f25a01124e3729803df8a3e93c9b29dd9b8",
+    "tests/public.json": "sha256:e8554f2f835c1edf003214d136f930b52f123075515eafe33904ac964eb76871",
+    "wasm32/convention.md": "sha256:9a944eefce590cf18993500f90949e19dd054d08196414a79d56106ba59ce7bb",
+    "wasm32/proof-card.md": "sha256:1bf723cda3c93d8f7fe8ecf6801624d7611b667e467d137f765ea05d5c51c0e8"
+  },
+  "bundle_digest": "sha256:05d3bebdf7f32ed93793f14c70c707e599caf6f9d8d7e6c51a7f94020426dbba",
+  "tests_digest": "sha256:7ca4abb237c831911fff4a03ec47249aba6edff46a0e666839be35cd2412e0fd"
+}

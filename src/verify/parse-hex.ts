@@ -57,6 +57,36 @@ export type HexLine = {
   annotation: string;
 };
 
+/** One parsed source line with its ruler offset, authored byte count, and comment annotation. */
+export type ParsedHexLine = {
+  /** 1-based line number in the source. */
+  line: number;
+  /** The written ruler prefix as a byte offset, or null when the line has no ruler. */
+  rulerOffset: number | null;
+  /** Number of authored bytes on this line. */
+  byteCount: number;
+  /** Text after the comment character, trimmed; empty when the line has no annotation. */
+  annotation: string;
+};
+
+/** One full parse of a hex source: bytes, line metadata, raw lines, and word order. */
+export type ParsedHexSource = {
+  /** Every authored byte in source order, without ruler gaps. */
+  bytes: number[];
+  /** Per-line metadata, one entry per line in `sourceLines` (index `i` is line `i + 1`). */
+  parsedLines: ParsedHexLine[];
+  /** Every raw line from `text.split("\n")`. */
+  sourceLines: string[];
+  /** The word order in effect, `bytes` when the source declares none. */
+  wordOrder: WordOrder;
+  /** The 1-based line that declares the word order; 0 when it declares none. */
+  wordOrderLine: number;
+};
+
+export type ParseSourceResult =
+  | { ok: true; source: ParsedHexSource }
+  | { ok: false; error: ParseError };
+
 export type ParseResult =
   | {
       ok: true;
@@ -69,12 +99,8 @@ export type ParseResult =
     }
   | { ok: false; error: ParseError };
 
-type LineError = { code: ParseErrorCode; line: number; text: string; message: string };
-
-type LineResult = { bytes: number[]; annotation: string } | { error: LineError };
-
-function lineError(code: ParseErrorCode, line: number, text: string, detail: string): { error: LineError } {
-  return { error: { code, line, text, message: code + " on line " + String(line) + ": " + detail } };
+function makeLineError(code: ParseErrorCode, line: number, text: string, detail: string): ParseError {
+  return { code, line, text, message: code + " on line " + String(line) + ": " + detail };
 }
 
 /**
@@ -122,18 +148,74 @@ function readWordOrder(comment: string): WordOrderRead {
   return { kind: "bad", value };
 }
 
+function appendWord(out: number[], token: string): void {
+  let index = token.length - 2;
+  while (index >= 0) {
+    out.push(parseInt(token.slice(index, index + 2), 16));
+    index -= 2;
+  }
+}
+
+function parseTokens(
+  text: string,
+  lineNumber: number,
+  wordOrder: WordOrder,
+  out: number[],
+): ParseError | null {
+  const tokens = text.split(/\s+/);
+  for (let t = 0; t < tokens.length; t++) {
+    const token = tokens[t] as string;
+    if (token.length === 0) {
+      continue;
+    }
+    if (/^[0-9a-fA-F]+$/.test(token) === false) {
+      return makeLineError("bad-hex", lineNumber, token, token);
+    }
+    if (wordOrder === "le32") {
+      if (token.length === 2) {
+        out.push(parseInt(token, 16));
+        continue;
+      }
+      if (token.length === 8) {
+        appendWord(out, token);
+        continue;
+      }
+      return makeLineError(
+        "bad-word",
+        lineNumber,
+        token,
+        '"' + token + '" is neither a 2-digit byte nor an 8-digit 32-bit word; this source ' +
+          'declares "# word-order: le32", so write 8 hex digits per word or 2 per byte',
+      );
+    }
+    if (token.length % 2 !== 0) {
+      return makeLineError("odd-digit", lineNumber, token, token);
+    }
+    let index = 0;
+    while (index < token.length) {
+      out.push(parseInt(token.slice(index, index + 2), 16));
+      index += 2;
+    }
+  }
+  return null;
+}
+
 /**
- * Finds the word order a source declares. A declaration is a comment whose text starts
- * with `word-order:`; it applies to the whole source, and two different declarations are
- * refused rather than one silently winning.
+ * Parses a hex source once, keeping each line's ruler offset, byte count, and comment
+ * annotation so callers that measure gaps or frame source maps never re-parse the text.
  */
-function readWordOrderDeclaration(sourceLines: readonly string[]):
-  | { ok: true; wordOrder: WordOrder; line: number }
-  | { ok: false; error: ParseError } {
+export function parseHexSource(text: string): ParseSourceResult {
+  const sourceLines = text.split("\n");
+  const bodies: string[] = [];
+  const annotations: string[] = [];
   let wordOrder: WordOrder = "bytes";
-  let line = 0;
+  let wordOrderLine = 0;
+
   for (let i = 0; i < sourceLines.length; i++) {
-    const read = readWordOrder(splitComment(sourceLines[i] as string).comment);
+    const split = splitComment(sourceLines[i] as string);
+    bodies.push(split.body);
+    annotations.push(split.comment);
+    const read = readWordOrder(split.comment);
     if (read.kind === "none") {
       continue;
     }
@@ -152,7 +234,7 @@ function readWordOrderDeclaration(sourceLines: readonly string[]):
         },
       };
     }
-    if (line !== 0 && wordOrder !== read.value) {
+    if (wordOrderLine !== 0 && wordOrder !== read.value) {
       return {
         ok: false,
         error: {
@@ -161,108 +243,57 @@ function readWordOrderDeclaration(sourceLines: readonly string[]):
           text: read.value,
           message:
             "bad-word-order on line " + String(i + 1) + ": the source declares " + read.value +
-            ", but line " + String(line) + " already declares " + wordOrder +
+            ", but line " + String(wordOrderLine) + " already declares " + wordOrder +
             "; keep one declaration",
         },
       };
     }
     wordOrder = read.value;
-    if (line === 0) {
-      line = i + 1;
+    if (wordOrderLine === 0) {
+      wordOrderLine = i + 1;
     }
   }
-  return { ok: true, wordOrder, line };
-}
-
-function appendWord(out: number[], token: string): void {
-  let index = token.length - 2;
-  while (index >= 0) {
-    out.push(parseInt(token.slice(index, index + 2), 16));
-    index -= 2;
-  }
-}
-
-function parseLine(line: string, lineNumber: number, wordOrder: WordOrder): LineResult {
-  const split = splitComment(line);
-  const annotation = split.comment;
-  let text = split.body.trim();
-  if (text.length === 0) {
-    return { bytes: [], annotation };
-  }
-
-  // Strip a byte-offset ruler such as `0000:` or `0x10:` at the start of a line.
-  const colon = text.indexOf(":");
-  if (colon >= 0 && colon <= 8) {
-    const head = text.slice(0, colon).trim();
-    const digits = head.startsWith("0x") ? head.slice(2) : head;
-    if (digits.length === 0 || /^[0-9a-fA-F]+$/.test(digits) === false) {
-      return lineError("bad-offset", lineNumber, head, head);
-    }
-    text = text.slice(colon + 1).trim();
-  }
-
-  if (text.length === 0) {
-    return { bytes: [], annotation };
-  }
-
-  const out: number[] = [];
-  for (const token of text.split(/\s+/)) {
-    if (token.length === 0) {
-      continue;
-    }
-    if (/^[0-9a-fA-F]+$/.test(token) === false) {
-      return lineError("bad-hex", lineNumber, token, token);
-    }
-    if (wordOrder === "le32") {
-      if (token.length === 2) {
-        out.push(parseInt(token, 16));
-        continue;
-      }
-      if (token.length === 8) {
-        appendWord(out, token);
-        continue;
-      }
-      return lineError(
-        "bad-word",
-        lineNumber,
-        token,
-        '"' + token + '" is neither a 2-digit byte nor an 8-digit 32-bit word; this source ' +
-          'declares "# word-order: le32", so write 8 hex digits per word or 2 per byte',
-      );
-    }
-    if (token.length % 2 !== 0) {
-      return lineError("odd-digit", lineNumber, token, token);
-    }
-    let index = 0;
-    while (index < token.length) {
-      out.push(parseInt(token.slice(index, index + 2), 16));
-      index += 2;
-    }
-  }
-  return { bytes: out, annotation };
-}
-
-export function parseHexInput(text: string): ParseResult {
-  const sourceLines = text.split("\n");
-  const declared = readWordOrderDeclaration(sourceLines);
-  if (declared.ok === false) {
-    return { ok: false, error: declared.error };
-  }
-  const wordOrder = declared.wordOrder;
 
   const bytes: number[] = [];
-  const lines: HexLine[] = [];
+  const parsedLines: ParsedHexLine[] = [];
   for (let i = 0; i < sourceLines.length; i++) {
-    const parsed = parseLine(sourceLines[i] as string, i + 1, wordOrder);
-    if ("error" in parsed) {
-      return { ok: false, error: parsed.error };
+    const lineNumber = i + 1;
+    const annotation = annotations[i] as string;
+    let body = (bodies[i] as string).trim();
+    if (body.length === 0) {
+      parsedLines.push({ line: lineNumber, rulerOffset: null, byteCount: 0, annotation });
+      continue;
     }
-    if (parsed.bytes.length > 0 || parsed.annotation.length > 0) {
-      lines.push({ line: i + 1, offset: bytes.length, annotation: parsed.annotation });
+
+    // Strip a byte-offset ruler such as `0000:` or `0x10:` at the start of a line.
+    let rulerOffset: number | null = null;
+    const colon = body.indexOf(":");
+    if (colon >= 0 && colon <= 8) {
+      const head = body.slice(0, colon).trim();
+      const digits = head.startsWith("0x") ? head.slice(2) : head;
+      if (digits.length === 0 || /^[0-9a-fA-F]+$/.test(digits) === false) {
+        return { ok: false, error: makeLineError("bad-offset", lineNumber, head, head) };
+      }
+      rulerOffset = parseInt(digits, 16);
+      body = body.slice(colon + 1).trim();
     }
-    for (const byte of parsed.bytes) {
-      bytes.push(byte);
+
+    if (body.length === 0) {
+      parsedLines.push({ line: lineNumber, rulerOffset, byteCount: 0, annotation });
+      continue;
     }
+
+    const before = bytes.length;
+    const error = parseTokens(body, lineNumber, wordOrder, bytes);
+    if (error !== null) {
+      return { ok: false, error };
+    }
+    parsedLines.push({
+      line: lineNumber,
+      rulerOffset,
+      byteCount: bytes.length - before,
+      annotation,
+    });
   }
 
   if (bytes.length === 0) {
@@ -271,5 +302,38 @@ export function parseHexInput(text: string): ParseResult {
       error: { code: "empty-input", line: 0, text: "", message: "no hex bytes given" },
     };
   }
-  return { ok: true, bytes, lines, wordOrder, wordOrderLine: declared.line };
+  return {
+    ok: true,
+    source: {
+      bytes,
+      parsedLines,
+      sourceLines,
+      wordOrder,
+      wordOrderLine,
+    },
+  };
+}
+
+export function parseHexInput(text: string): ParseResult {
+  const parsed = parseHexSource(text);
+  if (parsed.ok === false) {
+    return { ok: false, error: parsed.error };
+  }
+  const src = parsed.source;
+  const lines: HexLine[] = [];
+  let offset = 0;
+  for (let i = 0; i < src.parsedLines.length; i++) {
+    const entry = src.parsedLines[i] as ParsedHexLine;
+    if (entry.byteCount > 0 || entry.annotation.length > 0) {
+      lines.push({ line: entry.line, offset, annotation: entry.annotation });
+    }
+    offset += entry.byteCount;
+  }
+  return {
+    ok: true,
+    bytes: src.bytes,
+    lines,
+    wordOrder: src.wordOrder,
+    wordOrderLine: src.wordOrderLine,
+  };
 }

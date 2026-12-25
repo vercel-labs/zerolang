@@ -646,6 +646,22 @@ function liftArm64Neon(insn: DecodedInsn, word: number): LiftedArm64Insn | null 
         }
         return makeExact(insn, [{ kind: "writeVec", reg: rd, value: { kind: "vecBitwise", op: "mvn", a: readVec(rn), q } }]);
       }
+      if ((opcode === 2 || opcode === 6) && size <= 2) {
+        const srcSize = size as 0 | 1 | 2;
+        const accumulate = opcode === 6;
+        const op = accumulate
+          ? (uBit === 0 ? "sadalp" : "uadalp")
+          : (uBit === 0 ? "saddlp" : "uaddlp");
+        return makeExact(insn, [
+          {
+            kind: "writeVec",
+            reg: rd,
+            value: accumulate
+              ? { kind: "vecPairwiseLong", op, a: readVec(rn), dst: readVec(rd), size: srcSize, q }
+              : { kind: "vecPairwiseLong", op, a: readVec(rn), size: srcSize, q },
+          },
+        ]);
+      }
       if (uBit === 0 && opcode === 18 && size <= 2) {
         const dstSize = size as 0 | 1 | 2;
         return makeExact(insn, [
@@ -806,6 +822,12 @@ export function liftArm64Insn(insn: DecodedInsn): LiftedArm64Insn {
   }
   if (insn.opClass === "jmp" && insn.branchTarget !== null) {
     return makeExact(insn, [{ kind: "branch", target: insn.branchTarget }]);
+  }
+  if (insn.opClass === "jmp_indirect") {
+    if (insn.srcReg !== null) {
+      return makeExact(insn, [{ kind: "branchIndirect", reg: makePlace(insn.srcReg, 64) }]);
+    }
+    return liftHavoc(insn, "unmodeled:jmp_indirect");
   }
   if (insn.opClass === "call" && insn.branchTarget !== null) {
     return makeExact(insn, [{ kind: "call", target: insn.branchTarget, returnOffset: nextOffset }]);
@@ -1440,6 +1462,7 @@ function collectVecExprSemantics(expr: Arm64VecExpr, reads: string[], mems: MemA
       return;
     case "vecShiftImm":
     case "vecNarrow":
+    case "vecPairwiseLong":
       collectVecExprSemantics(expr.a, reads, mems);
       if (expr.dst !== undefined) collectVecExprSemantics(expr.dst, reads, mems);
       return;
@@ -1622,6 +1645,11 @@ export function deriveArm64DecodedSemantics(lifted: LiftedArm64Insn): DerivedDec
       case "branch":
         branchKind = "jmp";
         branchTarget = stmt.target;
+        terminates = true;
+        break;
+      case "branchIndirect":
+        addRegUnique(readsRegs, stmt.reg.reg);
+        branchKind = "jmp";
         terminates = true;
         break;
       case "branchCond":
@@ -1944,6 +1972,10 @@ export const EXACT_ARM64_FORM_IDS: readonly string[] = [
   "neon/add",
   "neon/sub",
   "neon/addp",
+  "neon/saddlp",
+  "neon/uaddlp",
+  "neon/sadalp",
+  "neon/uadalp",
   "neon/mul",
   "neon/mla",
   "neon/mls",

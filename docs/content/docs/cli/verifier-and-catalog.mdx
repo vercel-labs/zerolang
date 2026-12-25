@@ -62,14 +62,33 @@ Infers and verifies a `zerolang-contract-v1` signature from machine-code bytes (
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
-| `--hex "<hex>"` | one of `--hex` or `--file` | Machine-code bytes as hex |
-| `--file <path>` | one of `--hex` or `--file` | Framed hex source file |
-| `--target <id>` | no | `linux-x86_64` (default) or `linux-aarch64` |
+| `--hex "<hex>"` | one of `--hex`, `--file`, or `--elf` | Machine-code bytes as hex |
+| `--file <path>` | one of `--hex`, `--file`, or `--elf` | Framed hex source file |
+| `--elf <path>` | one of `--hex`, `--file`, or `--elf` | ELF64 binary to extract a symbol from (requires `--symbol`) |
+| `--symbol <name>` | with `--elf` | Exact function symbol name inside `--elf` |
+| `--symbol-va <int\|0xhex>` | no | Disambiguate a duplicate symbol name inside `--elf` |
+| `--abi <id>` | no | Opt-in foreign ABI descriptor (`zerolang-leaf-v1`, `sysv`, `aapcs64`, `go-internal`, `go-abi0`). Defaults to `zerolang-leaf-v1` |
+| `--signature <id>` | no | Opt-in foreign leaf signature (`buf-len-to-u64`, `bytes-slice-to-u64`, `string-to-u64`, `u64-to-u64`) |
+| `--caller-stack-bytes <n>` | no | Opt-in caller-owned stack window in bytes above the forbidden return-address prefix (multiple of 8 up to 4096) |
+| `--target <id>` | no | `linux-x86_64` (default) or `linux-aarch64` (auto-detected from `--elf`) |
 | `--profile <id>` | no | Verifier profile id |
 | `--id <domain/name>` | no | Contract identifier (defaults to `inferred/routine`) |
 | `--overrides <path>` | no | JSON file overriding inferred parameter or return bounds |
 | `--calls <path>` | no | Call-target table for routines containing direct calls |
 | `--caller-va <int\|0xhex>` | no | Caller virtual address for resolving direct calls |
+| `--json` | no | Accepted. The command always prints JSON. |
+
+## `zero symbols`
+
+Lists function symbols (`STT_FUNC` and `STT_GNU_IFUNC`) inside an ELF64 binary (`linux-x86_64` or
+`linux-aarch64`) without spawning `readelf`, `objdump`, or `nm`. Audits `PT_LOAD` page mapping and
+dynamic relocations (`PT_DYNAMIC` and allocated relocation sections) and reports non-overlapping
+executable byte union counts alongside each symbol's virtual address, file offset, and byte size.
+
+| Flag | Required | Meaning |
+| --- | --- | --- |
+| `--elf <path>` | yes | ELF64 binary to inspect |
+| `--match <substring>` | no | Filter returned symbols to names containing `<substring>` |
 | `--json` | no | Accepted. The command always prints JSON. |
 
 ## `zero verify-leaf`
@@ -88,9 +107,15 @@ with the reason.
 
 | Flag | Required | Meaning |
 | --- | --- | --- |
-| `--hex "<hex>"` | one of `--hex` or `--file` | The bytes, as spaced hex pairs or as instruction-framed lines. Text after `;` or `#` on a line is a comment. A line may declare `word-order: bytes` or `word-order: le32` in a comment |
-| `--file <path>` | one of `--hex` or `--file` | A hex file. The report then also carries a `source` object for the refused offset. |
-| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, or a `wasm32-*` target |
+| `--hex "<hex>"` | one of `--hex`, `--file`, or `--elf` | The bytes, as spaced hex pairs or as instruction-framed lines. Text after `#` on a line is a comment. A line may declare `word-order: bytes` or `word-order: le32` in a comment |
+| `--file <path>` | one of `--hex`, `--file`, or `--elf` | A hex file. The report then also carries a `source` object for the refused offset. |
+| `--elf <path>` | one of `--hex`, `--file`, or `--elf` | An ELF64 binary to extract one relocation-free function symbol from (requires `--symbol`). Adds an `elf_symbol` provenance object with `verification_subject_digest` |
+| `--symbol <name>` | with `--elf` | Exact function symbol name inside `--elf` |
+| `--symbol-va <int\|0xhex>` | no | Virtual address to disambiguate a duplicate symbol name inside `--elf` |
+| `--abi <id>` | no | Opt-in foreign ABI descriptor (`zerolang-leaf-v1`, `sysv`, `aapcs64`, `go-internal`, `go-abi0`). Default behavior for `.hex` inputs is unchanged when omitted |
+| `--signature <id>` | no | Opt-in foreign leaf signature (`buf-len-to-u64`, `bytes-slice-to-u64`, `string-to-u64`, `u64-to-u64`). Pass `--contract <path>` for custom signatures |
+| `--caller-stack-bytes <n>` | no | Opt-in caller-owned stack window in bytes above the unwaivable return-address prefix (multiple of 8 up to 4096) |
+| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, `wasm32-*`, or `wasm64-*` (auto-detected from `--elf`) |
 | `--profile <id>` | no | Verifier profile id for the selected target |
 | `--contract <path>` | no | Verify the routine against a `zerolang-contract-v1` JSON contract |
 | `--calls <path>` | no | A call-target table. Without it, a direct call is refused because its target cannot be resolved. |
@@ -106,40 +131,18 @@ is JSON but not a valid call table exits 1 with `"code": "contract-violation"`.
 
 ### Accepted report
 
+The routine in `docs/fixtures/x86_64/leaf_sum.hex` adds the unsigned input bytes.
+Check the machine code from the repository root:
+
 ```sh
-$ zero verify-leaf --hex "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3"
+zero verify-leaf --file docs/fixtures/x86_64/leaf_sum.hex --compact
 ```
 
-```json title="Accepted report, with the instruction list cut to its first entry"
-{
-  "ok": true,
-  "code": "verified",
-  "message": "leaf verified",
-  "leaf": {
-    "bytes": 25,
-    "sha256": "sha256:f10bcb728200d0de0143eaf05f8a8f2b78542049d78784bcbb949ef61a292ee7",
-    "hex": "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3",
-    "profile": "zerolang-leaf-v1"
-  },
-  "facts": {
-    "bytes": 25,
-    "instructions": 10,
-    "loops": 1,
-    "stackBytes": 0,
-    "calleeSavedUsed": [],
-    "branches": 2,
-    "calls": 0
-  },
-  "instructions": [
-    { "offset": 0, "length": 2, "bytesHex": "31 c0", "opClass": "alu" }
-  ],
-  "oracle": { "used": true, "name": "builtin-x64", "checked": 10 },
-  "offset": null,
-  "bytesHex": null,
-  "violatedInvariant": null,
-  "disagreements": []
-}
+```json
+{"ok":true,"code":"verified","bytes":25,"profile":"zerolang-leaf-v1","instructions":10}
 ```
+
+This verdict checks the profile, not the sum. Use `--no-compact` for the full report:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -155,13 +158,13 @@ $ zero verify-leaf --hex "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff 
 
 ### Refusals
 
-A refused leaf exits 1. These three were run as shown.
+A refused leaf exits 1. These messages distinguish three different causes.
 
 | Leaf | `code` | `violatedInvariant` | `message` |
 | --- | --- | --- | --- |
-| `31 c0 48 ff c0 eb fb` | `non-monotone-back-edge` | `bounded loop` | the counter has no bounded value at its update, so a wrap cannot be ruled out |
-| `0f 05 c3` | `opcode-not-allowed` | `decoding` | syscall: raw system calls are not part of the leaf ABI |
-| `0f b6 04 37 c3` | `illegal-memory-access` | `memory access` | this read can pass the maximum input size |
+| Loop without an upper bound | `non-monotone-back-edge` | `bounded loop` | the counter has no bounded value at its update, so a wrap cannot be ruled out |
+| Direct system call | `opcode-not-allowed` | `decoding` | syscall: raw system calls are not part of the leaf ABI |
+| Read past the buffer | `illegal-memory-access` | `memory access` | this read can pass the maximum input size |
 
 Thirteen encodings are refused by name, so the message says what was found rather than that an
 opcode was unknown.
@@ -321,7 +324,7 @@ as a catalog range, and refuses a disagreement between the two as `elf-region`.
   call also needs its `sa_handler` proved to be `SIG_DFL` or `SIG_IGN`, or its act argument proved
   null, because a code address would enter a site with the interrupted registers instead of the
   proved constant. The handler value is read from one full-width store at the start of the field in
-  the same basic block as the call, and the frame base may not change in that block; a
+  the same basic block as the call, and the frame base may not change in that block. A
   read-modify-write, a partial or overlapping store, or a rewrite through an indexed frame address,
   the stack pointer, or an unknown base register is refused. An authored `rt_sigreturn` is refused
   too, because it restores a register context the verifier cannot model. Any unproved,
@@ -373,6 +376,9 @@ Passing both, or neither, exits 2. A bundle that fails a check exits 1 with `ok`
 
 ### `catalog validate` output
 
+`core/find_byte` searches a buffer for one byte. Check the entire bundle before using its code,
+then compare the result with checking the contract alone:
+
 ```sh
 $ zero catalog validate --dir catalog/core/find_byte@0.0.0
 ```
@@ -385,7 +391,7 @@ $ zero catalog validate --dir catalog/core/find_byte@0.0.0
   "id": "core/find_byte",
   "version": "0.0.0",
   "kind": "routine",
-  "bundleDigest": "sha256:d540e9602a450f7fac1abeee218bc6a41189a745cfbf96b4950cbb075a63bd4d",
+  "bundleDigest": "sha256:ab1a03126b19c6f44fdf4112b0b624a2e3139dfe028b0dd1cdf36f9e56140da5",
   "codeSha256": "sha256:f89bc455c3cc01ed81770bc68ce9cc1851af2512d440c753f79068a1b4c6ff92",
   "codeBytes": 21,
   "checkedFiles": 6,
@@ -432,25 +438,26 @@ the contract's memory and register obligations.
 
 ### Which cases run
 
-The guest leaf ABI hands a routine one read-only buffer in `rdi`, its length in `rsi`, and zero in
-`rax`, `rcx`, `rdx`, and `r8` to `r11`. A case runs when the bundle declares exactly that shape and
-the case's fields map onto it, so the mapping is per bundle and explicit:
+Bundles whose `tests/public.json` uses `"schema": "zerolang-catalog-cases-v2"` run directly from
+their `contract.json` layout in the isolated guest. The v2 runner packs every named buffer into one
+input image, sets entry integer and `xmm` vector registers, maps writable buffers and dumps post
+images for comparison, carries modified images across multi-step cases, maps fixed self-referential
+input addresses when declared, and permits bounded per-case syscalls for syscall bundles.
 
-- `core/strlen` runs every case: the buffer is `buf_hex`, the offset is `buf_offset`, and the length
-  register takes `max_len`.
-- `core/parse_i64_dec`, `core/parse_u64_dec`, and `core/parse_u64_hex` run every case: the buffer is
-  `input_hex`, the length register takes the buffer's length, and `rax`, `rcx`, and `rdx` are compared
-  from the run's last traced step.
-
-Every other bundle reports its cases under `skipped` with the reason: a writable buffer, a second
-pointer, a nonzero value in another register, or a file descriptor the guest does not have. A skipped
-case is never counted as a pass. A case that disagrees with its expectation is a refusal:
-`ok` false, `code` `case-failed`, and the first failing case name and detail in `message`.
+Legacy v1 `tests/public.json` bundles run only when an explicit leaf-ABI adapter maps their fields
+onto one read-only buffer in `rdi` and its length in `rsi` (`core/strlen`, `core/parse_i64_dec`,
+`core/parse_u64_dec`, and `core/parse_u64_hex`), and report other v1 cases under `skipped` with the
+reason. A skipped case is never counted as a pass. A case that disagrees with its expectation is a
+refusal: `ok` false, `code` `case-failed`, and the first failing case name and detail in `message`.
 
 A host that cannot run the helper at all runs no case and says so in `cases.host`. The static
 verdict stands on its own.
 
 ### `catalog verify` output
+
+`core/strlen` measures the length of a string up to a supplied limit. The report below shows
+one of ten cases on a host with `guest-exec`. Without the helper, `cases.executed` is zero,
+`cases.skipped` is ten, and `cases.host` is `guest-exec-missing`.
 
 ```sh
 $ zero catalog verify --dir catalog/core/strlen@0.0.0
@@ -512,19 +519,21 @@ recorded it: a project with no published revision that names one is refused with
 `placement-untrusted`. `test` refuses a placed range as the range its cases enter unless the
 bundle's contract asks for no more than the leaf ABI hands it, with `contract-precondition-failed`.
 
+For a project named `app` with an empty 128-byte range named `memchr`, pin the routine that
+finds the first matching byte:
+
 ```sh
-$ zero catalog place --project app --bundle catalog/core/memchr@0.0.0 --range memchr
+zero catalog place --project app --bundle catalog/core/memchr@0.0.0 --range memchr --no-compact
 ```
 
-```json
+```json title="Selected fields"
 {
   "ok": true,
-  "revision": "sha256:…",
   "range": "memchr",
   "bundle": {
     "id": "core/memchr",
     "version": "0.0.0",
-    "digest": "sha256:dbbae4206a1e8f85b42dd2a3ab145b570f272333c31f4efb1bd7f6dcb4caef2c"
+    "digest": "sha256:64ea61ab2cc3296278ed18da70713cf38b136da1995c4f3870c0b3da1f68b173"
   },
   "used_length": 28,
   "capacity": 128
@@ -542,7 +551,7 @@ view](/docs/program-format/byte-view) states the ruler and comment rules it comp
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `--file <path>` | yes | The hex source to check |
-| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, or `wasm32-*` |
+| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, `wasm32-*`, or `wasm64-*` |
 | `--base <n>` | no | The ruler's origin, in decimal or `0x` hex. Defaults to the offset of the first ruler's own line |
 | `--json` | no | Accepted. The command always prints JSON. |
 
@@ -636,7 +645,7 @@ leave the output alone.
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `--file <path>` | yes | The hex source to format |
-| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, or `wasm32-*` |
+| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, `wasm32-*`, or `wasm64-*` |
 | `--check` | no | Write nothing. Report `not-formatted` at exit 1 when a write would change the file |
 | `--json` | no | Accepted. The command always prints JSON. |
 
@@ -732,7 +741,7 @@ a comment.
 | Flag | Required | Meaning |
 | --- | --- | --- |
 | `--file <path>` | yes | The hex source to check |
-| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, or `wasm32-*` |
+| `--target <id>` | no | Target architecture: `linux-x86_64` (default), `linux-aarch64`, `wasm32-*`, or `wasm64-*` |
 | `--base <n>` | no | The ruler's origin, in decimal or `0x` hex, as `lint-offsets` takes it |
 | `--json` | no | Accepted. The command always prints JSON. |
 
@@ -792,9 +801,8 @@ $ echo $?
 | `instructions` | Instructions decoded across the code spans, at the origin |
 | `base`, `base_pinned`, `lines`, `rulers`, `code_lines`, `data_lines`, `labels`, `branches`, `targets_checked` | What `lint-offsets` reports, unchanged |
 
-`ok` is true and `code` is `lint-clean` when no problem was found. A problem exits 1. A byte the
-decoder refuses refuses the whole check with the decoder's own code at exit 1, because a finding
-list built on a decode that stopped would name lines the decoder never reached. A missing `--file`,
+`ok` is true and `code` is `lint-clean` when no problem was found. A problem exits 1. If decoding
+stops, the check exits 1 with the decoder's code. It cannot report on lines it never reached. A missing `--file`,
 an unreadable path, or a `--base` that is not a number is a usage error at exit 2.
 
 ## `zero offset propose`
@@ -804,22 +812,25 @@ number of bytes, so a replacement of a different length moves every instruction 
 span and leaves each relative field reaching the wrong place. The command names every such field and
 the bytes that keep its target. It writes nothing.
 
+A countdown loop must subtract one on every pass. To see why the subtraction cannot simply
+be removed, ask for a preview from the repository root:
+
 ```sh
-$ zero offset propose --project ./counter --range leaf --at 5 \
-    --expected "b8 01 00 00 00" --new "31 c0"
-offset propose: leaf at 5, 5 bytes become 2
-decoded 4 instructions, cross-checked with builtin-x64, 1 displacement moves
-
-@@ -0,11 +0,8 @@
--0000: 48 85 f6 74 05 b8 01 00 00 00 c3
-+0000: 48 85 f6 74 02 31 c0 c3
-
-no command in this build writes a range of a new length
-proposed bytes: 48 85 f6 74 02 31 c0 c3
+zero offset propose --file docs/fixtures/x86_64/countdown.hex \
+  --at 5 --expected "48 ff c9" --new "" --compact
 ```
 
-The jump at offset 3 reached the `ret` at offset 10. Removing three bytes moves the `ret` to offset
-7, and its displacement falls from 5 to 2.
+```json
+{
+  "ok": false,
+  "code": "target-inside-replaced-span",
+  "message": "jcc at offset 8 targets offset 5, which the replacement replaces",
+  "offset": 8
+}
+```
+
+The instruction at offset 8 jumps back to the instruction at offset 5. Removing its target
+would leave the branch without a destination. The preview refuses the change.
 
 A replacement of the same length applies through `zero edit`, so the command suggests one call for
 the replaced span and one for each moved field, each equal-length. A replacement that changes the
@@ -833,7 +844,7 @@ reads the range and reports.
 | --- | --- | --- |
 | `--project <dir>` and `--range <id>` | one of this pair or `--file` | The range to read. Its used bytes are the window |
 | `--file <path>` | one of this pair or `--project` | A hex file. The `; code:` span that holds `--at` is the window |
-| `--target <id>` | no | Target architecture for `--file`: `linux-x86_64` (default), `linux-aarch64`, or `wasm32-*` |
+| `--target <id>` | no | Target architecture for `--file`: `linux-x86_64` (default), `linux-aarch64`, `wasm32-*`, or `wasm64-*` |
 | `--at <n>` | yes | The offset the replacement starts at, in decimal or `0x` hex. It must be an instruction boundary |
 | `--expected "<hex>"` | yes | The bytes the replacement replaces. They must be whole instructions and must match the window. An empty value inserts `--new` at `--at` |
 | `--new "<hex>"` | yes | The replacement bytes, of any length. An empty value removes the expected bytes |

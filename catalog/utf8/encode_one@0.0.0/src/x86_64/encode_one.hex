@@ -1,0 +1,62 @@
+0000: 83 fe 7f                ; cmp esi, 0x7f
+0003: 77 09                   ; ja try_2
+0005: 40 88 37                ; mov byte [rdi], sil
+0008: b8 01 00 00 00          ; mov eax, 1
+000d: c3                      ; ret
+000e: 81 fe ff 07 00 00       ; try_2: cmp esi, 0x7ff
+0014: 77 21                   ; ja try_3
+0016: 89 f0                   ; mov eax, esi
+0018: c1 e8 06                ; shr eax, 6
+001b: 81 c8 c0 00 00 00       ; or eax, 0xc0
+0021: 88 07                   ; mov byte [rdi], al
+0023: 89 f0                   ; mov eax, esi
+0025: 83 e0 3f                ; and eax, 0x3f
+0028: 81 c8 80 00 00 00       ; or eax, 0x80
+002e: 88 47 01                ; mov byte [rdi+1], al
+0031: b8 02 00 00 00          ; mov eax, 2
+0036: c3                      ; ret
+0037: 81 fe ff ff 00 00       ; try_3: cmp esi, 0xffff
+003d: 77 3c                   ; ja try_4
+003f: 89 f0                   ; mov eax, esi
+0041: c1 e8 0b                ; shr eax, 11
+0044: 83 f8 1b                ; cmp eax, 0x1b
+0047: 74 7d                   ; je invalid
+0049: 89 f0                   ; mov eax, esi
+004b: c1 e8 0c                ; shr eax, 12
+004e: 81 c8 e0 00 00 00       ; or eax, 0xe0
+0054: 88 07                   ; mov byte [rdi], al
+0056: 89 f0                   ; mov eax, esi
+0058: c1 e8 06                ; shr eax, 6
+005b: 83 e0 3f                ; and eax, 0x3f
+005e: 81 c8 80 00 00 00       ; or eax, 0x80
+0064: 88 47 01                ; mov byte [rdi+1], al
+0067: 89 f0                   ; mov eax, esi
+0069: 83 e0 3f                ; and eax, 0x3f
+006c: 81 c8 80 00 00 00       ; or eax, 0x80
+0072: 88 47 02                ; mov byte [rdi+2], al
+0075: b8 03 00 00 00          ; mov eax, 3
+007a: c3                      ; ret
+007b: 81 fe ff ff 10 00       ; try_4: cmp esi, 0x10ffff
+0081: 77 43                   ; ja invalid
+0083: 89 f0                   ; mov eax, esi
+0085: c1 e8 12                ; shr eax, 18
+0088: 81 c8 f0 00 00 00       ; or eax, 0xf0
+008e: 88 07                   ; mov byte [rdi], al
+0090: 89 f0                   ; mov eax, esi
+0092: c1 e8 0c                ; shr eax, 12
+0095: 83 e0 3f                ; and eax, 0x3f
+0098: 81 c8 80 00 00 00       ; or eax, 0x80
+009e: 88 47 01                ; mov byte [rdi+1], al
+00a1: 89 f0                   ; mov eax, esi
+00a3: c1 e8 06                ; shr eax, 6
+00a6: 83 e0 3f                ; and eax, 0x3f
+00a9: 81 c8 80 00 00 00       ; or eax, 0x80
+00af: 88 47 02                ; mov byte [rdi+2], al
+00b2: 89 f0                   ; mov eax, esi
+00b4: 83 e0 3f                ; and eax, 0x3f
+00b7: 81 c8 80 00 00 00       ; or eax, 0x80
+00bd: 88 47 03                ; mov byte [rdi+3], al
+00c0: b8 04 00 00 00          ; mov eax, 4
+00c5: c3                      ; ret
+00c6: 48 c7 c0 ff ff ff ff    ; invalid: mov rax, -1
+00cd: c3                      ; ret

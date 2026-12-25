@@ -157,6 +157,30 @@ const MODELED_NEON_SAMPLES: readonly NeonSample[] = [
   { label: "shrn2 v0.16b, v1.8h, #4", word: 0x4f0c8420, formId: "neon/shrn2" },
   { label: "addp v0.16b, v1.16b, v2.16b", word: 0x4e22bc20, formId: "neon/addp" },
   { label: "addp d0, v1.2d", word: 0x5ef1b820, formId: "neon/addp" },
+  { label: "saddlp v0.4h, v1.8b", word: 0x0e202820, formId: "neon/saddlp" },
+  { label: "saddlp v0.8h, v1.16b", word: 0x4e202820, formId: "neon/saddlp" },
+  { label: "saddlp v0.2s, v1.4h", word: 0x0e602820, formId: "neon/saddlp" },
+  { label: "saddlp v0.4s, v1.8h", word: 0x4e602820, formId: "neon/saddlp" },
+  { label: "saddlp v0.1d, v1.2s", word: 0x0ea02820, formId: "neon/saddlp" },
+  { label: "saddlp v0.2d, v1.4s", word: 0x4ea02820, formId: "neon/saddlp" },
+  { label: "uaddlp v0.4h, v1.8b", word: 0x2e202820, formId: "neon/uaddlp" },
+  { label: "uaddlp v0.8h, v1.16b", word: 0x6e202820, formId: "neon/uaddlp" },
+  { label: "uaddlp v0.2s, v1.4h", word: 0x2e602820, formId: "neon/uaddlp" },
+  { label: "uaddlp v0.4s, v1.8h", word: 0x6e602820, formId: "neon/uaddlp" },
+  { label: "uaddlp v0.1d, v1.2s", word: 0x2ea02820, formId: "neon/uaddlp" },
+  { label: "uaddlp v0.2d, v1.4s", word: 0x6ea02820, formId: "neon/uaddlp" },
+  { label: "sadalp v0.4h, v1.8b", word: 0x0e206820, formId: "neon/sadalp" },
+  { label: "sadalp v0.8h, v1.16b", word: 0x4e206820, formId: "neon/sadalp" },
+  { label: "sadalp v0.2s, v1.4h", word: 0x0e606820, formId: "neon/sadalp" },
+  { label: "sadalp v0.4s, v1.8h", word: 0x4e606820, formId: "neon/sadalp" },
+  { label: "sadalp v0.1d, v1.2s", word: 0x0ea06820, formId: "neon/sadalp" },
+  { label: "sadalp v0.2d, v1.4s", word: 0x4ea06820, formId: "neon/sadalp" },
+  { label: "uadalp v0.4h, v1.8b", word: 0x2e206820, formId: "neon/uadalp" },
+  { label: "uadalp v0.8h, v1.16b", word: 0x6e206820, formId: "neon/uadalp" },
+  { label: "uadalp v0.2s, v1.4h", word: 0x2e606820, formId: "neon/uadalp" },
+  { label: "uadalp v0.4s, v1.8h", word: 0x6e606820, formId: "neon/uadalp" },
+  { label: "uadalp v0.1d, v1.2s", word: 0x2ea06820, formId: "neon/uadalp" },
+  { label: "uadalp v0.2d, v1.4s", word: 0x6ea06820, formId: "neon/uadalp" },
   { label: "xtn v0.8b, v1.8h", word: 0x0e212820, formId: "neon/xtn" },
   { label: "xtn2 v0.16b, v1.8h", word: 0x4e212820, formId: "neon/xtn2" },
   { label: "sli v0.16b, v1.16b, #3", word: 0x6f0b5420, formId: "neon/sli" },
@@ -783,7 +807,7 @@ test("ARM64 NEON fuzz gate: >= 500 seeded NEON candidates agree across Arm64Cpu 
 test("read-only lens knows every modeled ARM64 NEON mnemonic", () => {
   const mnemonics = [
     "ld1", "st1", "ld1r", "ldr", "str",
-    "shrn", "shrn2", "addp", "xtn", "xtn2", "sli", "sri", "usra", "ssra",
+    "shrn", "shrn2", "addp", "saddlp", "uaddlp", "sadalp", "uadalp", "xtn", "xtn2", "sli", "sri", "usra", "ssra",
     "tbl", "cnt", "rev16", "rev32", "rev64",
     "dup", "ins", "umov", "smov", "fmov", "ext",
     "uzp1", "uzp2", "zip1", "zip2", "trn1", "trn2",
@@ -882,4 +906,302 @@ test("regression: shrn/shrn2/xtn/xtn2 SMT sorts, SP-based SIMD disp alignment, a
   const ld1rOr = decodeArm64WithOracle(wordsToBytes([0x4ddfc800])); // ld1r {v0.4s}, [x0], #4
   assert.equal(ld1rOr.ok, true);
   if (ld1rOr.ok) assert.equal(ld1rOr.insns[0]!.operands, "{v0.4s}, [x0], #4");
+});
+
+test("pairwise add-long (saddlp/uaddlp/sadalp/uadalp): oracle operands, aliasing, upper-half zeroing, wrapping, and Z3 proofs", () => {
+  // 1. Oracle disassembly spelling and readsRegs across all 24 valid forms.
+  const allForms: readonly { word: number; mnem: string; operands: string; acc: boolean }[] = [
+    { word: 0x0e202820, mnem: "saddlp", operands: "v0.4h, v1.8b", acc: false },
+    { word: 0x4e202820, mnem: "saddlp", operands: "v0.8h, v1.16b", acc: false },
+    { word: 0x0e602820, mnem: "saddlp", operands: "v0.2s, v1.4h", acc: false },
+    { word: 0x4e602820, mnem: "saddlp", operands: "v0.4s, v1.8h", acc: false },
+    { word: 0x0ea02820, mnem: "saddlp", operands: "v0.1d, v1.2s", acc: false },
+    { word: 0x4ea02820, mnem: "saddlp", operands: "v0.2d, v1.4s", acc: false },
+    { word: 0x2e202820, mnem: "uaddlp", operands: "v0.4h, v1.8b", acc: false },
+    { word: 0x6e202820, mnem: "uaddlp", operands: "v0.8h, v1.16b", acc: false },
+    { word: 0x2e602820, mnem: "uaddlp", operands: "v0.2s, v1.4h", acc: false },
+    { word: 0x6e602820, mnem: "uaddlp", operands: "v0.4s, v1.8h", acc: false },
+    { word: 0x2ea02820, mnem: "uaddlp", operands: "v0.1d, v1.2s", acc: false },
+    { word: 0x6ea02820, mnem: "uaddlp", operands: "v0.2d, v1.4s", acc: false },
+    { word: 0x0e206820, mnem: "sadalp", operands: "v0.4h, v1.8b", acc: true },
+    { word: 0x4e206820, mnem: "sadalp", operands: "v0.8h, v1.16b", acc: true },
+    { word: 0x0e606820, mnem: "sadalp", operands: "v0.2s, v1.4h", acc: true },
+    { word: 0x4e606820, mnem: "sadalp", operands: "v0.4s, v1.8h", acc: true },
+    { word: 0x0ea06820, mnem: "sadalp", operands: "v0.1d, v1.2s", acc: true },
+    { word: 0x4ea06820, mnem: "sadalp", operands: "v0.2d, v1.4s", acc: true },
+    { word: 0x2e206820, mnem: "uadalp", operands: "v0.4h, v1.8b", acc: true },
+    { word: 0x6e206820, mnem: "uadalp", operands: "v0.8h, v1.16b", acc: true },
+    { word: 0x2e606820, mnem: "uadalp", operands: "v0.2s, v1.4h", acc: true },
+    { word: 0x6e606820, mnem: "uadalp", operands: "v0.4s, v1.8h", acc: true },
+    { word: 0x2ea06820, mnem: "uadalp", operands: "v0.1d, v1.2s", acc: true },
+    { word: 0x6ea06820, mnem: "uadalp", operands: "v0.2d, v1.4s", acc: true },
+  ];
+  for (const f of allForms) {
+    const bytes = wordsToBytes([f.word]);
+    const ora = decodeArm64WithOracle(bytes);
+    assert.equal(ora.ok, true, `${f.mnem} ${f.operands}: oracle decode failed`);
+    if (ora.ok) {
+      assert.equal(ora.insns[0]!.mnemonic, f.mnem);
+      assert.equal(ora.insns[0]!.operands, f.operands);
+    }
+    const dec = decodeArm64Leaf(bytes);
+    assert.equal(dec.ok, true, `${f.mnem} ${f.operands}: primary decode failed`);
+    if (dec.ok) {
+      assert.deepEqual(dec.insns[0]!.readsRegs, f.acc ? ["v0", "v1"] : ["v1"]);
+      assert.deepEqual(dec.insns[0]!.writesRegs, ["v0"]);
+    }
+  }
+
+  // 2. Semantic edge cases: aliasing (Rd == Rn), Q=0 upper-half clearing, signed vs unsigned, per-lane wrapping.
+  const makeBaseRegs = (): U64Word[] => {
+    const regs: U64Word[] = [];
+    for (let r = 0; r < 32; r++) regs.push(u64FromLoHi(r === 31 ? ARM64_SCRATCH_BASE_LO + 16 : ARM64_SCRATCH_BASE_LO, 0));
+    return regs;
+  };
+  const checkEdge = (
+    label: string,
+    word: number,
+    v0Init: [number, number, number, number],
+    v1Init: [number, number, number, number],
+    v0Expected: [number, number, number, number],
+  ): void => {
+    const bytes = wordsToBytes([word]);
+    const vecs = new Uint32Array(128);
+    vecs[0] = v0Init[0] >>> 0; vecs[1] = v0Init[1] >>> 0; vecs[2] = v0Init[2] >>> 0; vecs[3] = v0Init[3] >>> 0;
+    vecs[4] = v1Init[0] >>> 0; vecs[5] = v1Init[1] >>> 0; vecs[6] = v1Init[2] >>> 0; vecs[7] = v1Init[3] >>> 0;
+    const input: Arm64InputCase = { regs: makeBaseRegs(), vecs, flags: zeroFlags(), mem: new Uint8Array(ARM64_SCRATCH_SIZE) };
+    const emuOut = runArm64BatchOnOldEmu(word, "linear", [input])[0]!;
+    const dec = decodeArm64Leaf(bytes);
+    assert.equal(dec.ok, true, `${label}: decode failed`);
+    if (!dec.ok) return;
+    const lifted = liftAndCheckArm64(dec.insns);
+    assert.equal(lifted.ok, true, `${label}: lift failed`);
+    if (!lifted.ok) return;
+    const pre = makeEvalState(input);
+    const irStep = evalArm64Ir(lifted.lifted[0]!, pre);
+    assert.equal(irStep.ok, true, `${label}: eval failed`);
+    if (!irStep.ok) return;
+    for (let w = 0; w < 4; w++) {
+      assert.equal(emuOut.vecs[w], v0Expected[w]! >>> 0, `${label}: emu v0[${w}]`);
+      assert.equal(irStep.state.v[w], v0Expected[w]! >>> 0, `${label}: ir v0[${w}]`);
+    }
+    const smt = emitArm64DiffCheckSmt2(wordsToBytes([word, 0xd65f03c0]), toSmtDiffState(pre), toSmtDiffState(irStep.state), []);
+    assert.equal(smt.ok, true, `${label}: smt failed`);
+    if (smt.ok) {
+      assertValidSmt2(smt.smt2, label);
+      if (HAS_Z3) assert.equal(z3Status(smt.smt2), "unsat", `${label}: Z3 diff mismatch`);
+    }
+  };
+
+  // uadalp v0.2s, v1.4h: lane0 wraps 0xffffffff + (0xffff + 0xffff) = 0x0001fffd without carrying into lane1; upper 64 bits cleared.
+  checkEdge(
+    "uadalp v0.2s, v1.4h independent wrap + upper zero",
+    0x2e606820,
+    [0xffffffff, 0x00000001, 0xdeadbeef, 0xcafebabe],
+    [0xffffffff, 0x00020003, 0x99999999, 0x88888888],
+    [0x0001fffd, 0x00000006, 0x00000000, 0x00000000],
+  );
+  // saddlp v0.4h, v1.8b: signed bytes (-128 + -128 = -256 = 0xff00, -1 + -1 = -2 = 0xfffe, 127 + 127 = 254 = 0x00fe, -128 + 127 = -1 = 0xffff); upper 64 bits cleared.
+  checkEdge(
+    "saddlp v0.4h, v1.8b signed boundaries + upper zero",
+    0x0e202820,
+    [0x11111111, 0x22222222, 0x33333333, 0x44444444],
+    [0xffff8080, 0x7f807f7f, 0x55555555, 0x66666666],
+    [0xfffeff00, 0xffff00fe, 0x00000000, 0x00000000],
+  );
+  // uadalp v0.4h, v0.8b (aliased Rd == Rn = v0): reads old v0 both as bytes and as halfword accumulators before writing.
+  // old bytes: [0x01, 0x02, 0x80, 0xff, 0x00, 0x00, 0xff, 0xff]
+  // old halfwords: [0x0201, 0xff80, 0x0000, 0xffff]
+  // sums: [0x0201 + 0x03 = 0x0204, (0xff80 + 0x017f) & 0xffff = 0x00ff, 0x0000, (0xffff + 0x01fe) & 0xffff = 0x01fd]
+  checkEdge(
+    "uadalp v0.4h, v0.8b aliased Rd==Rn + wrap + upper zero",
+    0x2e206800,
+    [0xff800201, 0xffff0000, 0xabcdef01, 0x23456789],
+    [0, 0, 0, 0],
+    [0x00ff0204, 0x01fd0000, 0x00000000, 0x00000000],
+  );
+  // sadalp v0.2d, v0.4s (aliased Rd == Rn = v0, 128-bit):
+  // lane0: old d0 = 0x00000001_ffffffff, src words = [0xffffffff (-1), 0x00000001 (+1)], pairSum = 0 -> 0x00000001_ffffffff
+  // lane1: old d1 = 0x80000000_80000000, src words = [0x80000000 (-2^31), 0x80000000 (-2^31)], pairSum = -2^32 -> 0x7fffffff_80000000
+  checkEdge(
+    "sadalp v0.2d, v0.4s aliased Rd==Rn 64-bit lanes",
+    0x4ea06800,
+    [0xffffffff, 0x00000001, 0x80000000, 0x80000000],
+    [0, 0, 0, 0],
+    [0xffffffff, 0x00000001, 0x80000000, 0x7fffffff],
+  );
+  // uadalp v0.2d, v1.4s: 64-bit unsigned wrap on lane0 (0xffffffff_ffffffff + 0xffffffff + 0xffffffff = 0x00000001_fffffffd) without carrying into lane1.
+  checkEdge(
+    "uadalp v0.2d, v1.4s 64-bit lane wrap without cross-lane carry",
+    0x6ea06820,
+    [0xffffffff, 0xffffffff, 0x00000000, 0x00000000],
+    [0xffffffff, 0xffffffff, 0x00000001, 0x00000002],
+    [0xfffffffd, 0x00000001, 0x00000003, 0x00000000],
+  );
+
+  // 3. End-to-end VC emission and live Z3 proofs + negative controls.
+  const tmp = mkdtempSync(join(tmpdir(), "zero-prove-neon-pairwise-"));
+  try {
+    const writeJson = (name: string, obj: unknown): string => {
+      const p = join(tmp, name);
+      writeFileSync(p, JSON.stringify(obj, null, 2));
+      return p;
+    };
+
+    // Routine A: fmov d0, x0; dup v1.8b, w1; uaddlp v2.4h, v1.8b; uadalp v0.2s, v2.4h; fmov x0, d0; ret
+    // Each 32-bit lane of x0 independently adds 4 * b mod 2^32 (no carry from lane 0 into lane 1).
+    const uadalpWords = [
+      0x9e670000, // fmov d0, x0
+      0x0e010c21, // dup v1.8b, w1
+      0x2e202822, // uaddlp v2.4h, v1.8b
+      0x2e606840, // uadalp v0.2s, v2.4h
+      0x9e660000, // fmov x0, d0
+      0xd65f03c0, // ret
+    ];
+    const uadalpHex = join(tmp, "uadalp_lanes.hex");
+    writeFileSync(uadalpHex, wordsToHex(uadalpWords));
+    const uadalpContract = writeJson(
+      "uadalp_lanes.contract.json",
+      makeNeonContractObj(
+        "test/neon_uadalp_lanes",
+        [
+          { reg: "x0", name: "acc", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" },
+          { reg: "x1", name: "b", kind: "int", width: 8, signed: false, min: 0, max: 255 },
+        ],
+        [{ reg: "x0", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+        { kind: "straight_line", max_iterations: null },
+      ),
+    );
+    const delta = { op: "mul", a: { op: "zext", target: "u64", x: { op: "param", name: "b" } }, b: { op: "lit", sort: "u64", v: 4 } };
+    const mask32 = { op: "lit", sort: "u64", v: 0xffffffff };
+    const loAcc = { op: "bitand", a: { op: "param", name: "acc" }, b: mask32 };
+    const hiAcc = { op: "lshr", a: { op: "param", name: "acc" }, b: { op: "lit", sort: "u64", v: 32 } };
+    const loOut = { op: "bitand", a: { op: "add", a: loAcc, b: delta }, b: mask32 };
+    const hiOut = { op: "bitand", a: { op: "add", a: hiAcc, b: delta }, b: mask32 };
+    const uadalpGoodSpec = writeJson("uadalp_lanes.good.spec.json", {
+      schema: "zerolang-spec-v1",
+      requires: [],
+      ensures: [
+        {
+          op: "eq",
+          a: { op: "result", name: "out" },
+          b: { op: "bitor", a: loOut, b: { op: "shl", a: hiOut, b: { op: "lit", sort: "u64", v: 32 } } },
+        },
+      ],
+    });
+    // Tempting buggy spec: single 64-bit add leaks carry from bit 31 into bit 32.
+    const uadalpBadSpec = writeJson("uadalp_lanes.bad.spec.json", {
+      schema: "zerolang-spec-v1",
+      requires: [],
+      ensures: [
+        {
+          op: "eq",
+          a: { op: "result", name: "out" },
+          b: {
+            op: "add",
+            a: { op: "param", name: "acc" },
+            b: { op: "bitor", a: delta, b: { op: "shl", a: delta, b: { op: "lit", sort: "u64", v: 32 } } },
+          },
+        },
+      ],
+    });
+
+    // Routine B: fmov d0, x0; dup v1.8b, w1; saddlp v2.4h, v1.8b; saddlp v2.2s, v2.4h; sadalp v0.1d, v2.2s; fmov x0, d0; ret
+    // Adds 8 * sign_extend(b) mod 2^64 to x0.
+    const sadalpWords = [
+      0x9e670000, // fmov d0, x0
+      0x0e010c21, // dup v1.8b, w1
+      0x0e202822, // saddlp v2.4h, v1.8b
+      0x0e602842, // saddlp v2.2s, v2.4h
+      0x0ea06840, // sadalp v0.1d, v2.2s
+      0x9e660000, // fmov x0, d0
+      0xd65f03c0, // ret
+    ];
+    const sadalpHex = join(tmp, "sadalp_signed.hex");
+    writeFileSync(sadalpHex, wordsToHex(sadalpWords));
+    const sadalpContract = writeJson(
+      "sadalp_signed.contract.json",
+      makeNeonContractObj(
+        "test/neon_sadalp_signed",
+        [
+          { reg: "x0", name: "acc", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" },
+          { reg: "x1", name: "b", kind: "int", width: 8, signed: false, min: 0, max: 255 },
+        ],
+        [{ reg: "x0", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+        { kind: "straight_line", max_iterations: null },
+      ),
+    );
+    const b64 = { op: "zext", target: "u64", x: { op: "param", name: "b" } };
+    const sadalpGoodSpec = writeJson("sadalp_signed.good.spec.json", {
+      schema: "zerolang-spec-v1",
+      requires: [],
+      ensures: [
+        {
+          op: "eq",
+          a: { op: "result", name: "out" },
+          b: {
+            op: "ite",
+            cond: { op: "ult", a: b64, b: { op: "lit", sort: "u64", v: 128 } },
+            then: { op: "add", a: { op: "param", name: "acc" }, b: { op: "mul", a: b64, b: { op: "lit", sort: "u64", v: 8 } } },
+            else: {
+              op: "sub",
+              a: { op: "param", name: "acc" },
+              b: { op: "mul", a: { op: "sub", a: { op: "lit", sort: "u64", v: 256 }, b: b64 }, b: { op: "lit", sort: "u64", v: 8 } },
+            },
+          },
+        },
+      ],
+    });
+    const sadalpBadSpec = writeJson("sadalp_signed.bad.spec.json", {
+      schema: "zerolang-spec-v1",
+      requires: [],
+      ensures: [
+        {
+          op: "eq",
+          a: { op: "result", name: "out" },
+          b: { op: "add", a: { op: "param", name: "acc" }, b: { op: "mul", a: b64, b: { op: "lit", sort: "u64", v: 8 } } },
+        },
+      ],
+    });
+
+    // VC emission without a solver must succeed for both routines.
+    for (const [label, h, c, s] of [
+      ["uadalp_emit", uadalpHex, uadalpContract, uadalpGoodSpec],
+      ["sadalp_emit", sadalpHex, sadalpContract, sadalpGoodSpec],
+    ] as const) {
+      const emitRes = runZero([
+        "--experimental=prove", "prove", "--target", "linux-aarch64",
+        "--hex", h, "--contract", c, "--spec", s, "--solver", "none",
+      ]);
+      assert.equal(emitRes.status, 0, `${label}: ${emitRes.stdout}${emitRes.stderr}`);
+      assert.equal((JSON.parse(emitRes.stdout) as { verdict: string }).verdict, "EMITTED");
+    }
+
+    if (HAS_Z3) {
+      for (const [label, h, c, s] of [
+        ["uadalp_good", uadalpHex, uadalpContract, uadalpGoodSpec],
+        ["sadalp_good", sadalpHex, sadalpContract, sadalpGoodSpec],
+      ] as const) {
+        const res = runZero([
+          "--experimental=prove", "prove", "--target", "linux-aarch64",
+          "--hex", h, "--contract", c, "--spec", s, "--solver", "z3", "--timeout-ms", "30000",
+        ]);
+        assert.equal(res.status, 0, `${label} live Z3 failed: ${res.stdout}${res.stderr}`);
+        assert.equal((JSON.parse(res.stdout) as { verdict: string }).verdict, "PROVED");
+      }
+      for (const [label, h, c, s] of [
+        ["uadalp_bad_carry", uadalpHex, uadalpContract, uadalpBadSpec],
+        ["sadalp_bad_unsigned", sadalpHex, sadalpContract, sadalpBadSpec],
+      ] as const) {
+        const res = runZero([
+          "--experimental=prove", "prove", "--target", "linux-aarch64",
+          "--hex", h, "--contract", c, "--spec", s, "--solver", "z3", "--timeout-ms", "30000",
+        ]);
+        assert.notEqual(res.status, 0, `${label} should fail`);
+        assert.equal((JSON.parse(res.stdout) as { verdict: string }).verdict, "REFUTED");
+      }
+    }
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

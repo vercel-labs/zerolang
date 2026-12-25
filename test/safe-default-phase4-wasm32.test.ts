@@ -828,7 +828,6 @@ test("CLI verify-wasm-leaf and scoped verify-wasm-leaf enforce --memory-subregio
 
     // 5. Experimental hex-index scoped verify-wasm-leaf parity
     const rScopedBad = runCli([
-      "--experimental=hex-index",
       "verify-wasm-leaf",
       "--wasm",
       badWasm,

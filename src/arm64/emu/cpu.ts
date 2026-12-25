@@ -76,6 +76,9 @@ function addAddrSigned(lo: number, hi: number, delta: number): number {
 
 /** Executes one 32-bit A64 instruction at `cpu.getPc()`. Advances PC on `STEP_OK` and `STEP_SVC`. */
 export function stepCpu(cpu: Arm64Cpu, mem: EmuMemory): number {
+  cpu.lastBranchDecision = -1;
+  cpu.lastCallTarget = -1;
+  cpu.lastInsnWasRet = false;
   const pc: number = cpu.getPc();
   const word: number = mem.fetchInsn(pc);
   if (word < 0) {
@@ -308,7 +311,9 @@ export function stepCpu(cpu: Arm64Cpu, mem: EmuMemory): number {
     if (((word & 0xff000010) >>> 0) === 0x54000000) {
       const cond: number = word & 0xf;
       const imm19: number = signExtend32((word >>> 5) & 0x7ffff, 19);
-      if (evalCond(cond, cpu.nzcv)) {
+      const taken: boolean = evalCond(cond, cpu.nzcv);
+      cpu.lastBranchDecision = taken ? 1 : 0;
+      if (taken) {
         cpu.setPc(pc + imm19 * 4);
       } else {
         cpu.setPc(nextPc);
@@ -391,8 +396,13 @@ export function stepCpu(cpu: Arm64Cpu, mem: EmuMemory): number {
       return setIllegal(cpu, pc);
     }
 
-    // Unconditional branch (register): BR / BLR / RET
+    // Unconditional branch (register): BR / BLR / RET / RETAA / RETAB
     if (((word & 0xfe000000) >>> 0) === 0xd6000000) {
+      if (word === 0xd65f0bff || word === 0xd65f0fff) {
+        cpu.lastInsnWasRet = true;
+        cpu.setPc(cpu.getRegAddr(30, false));
+        return STEP_OK;
+      }
       const opc: number = (word >>> 21) & 0xf;
       const op2: number = (word >>> 16) & 0x1f;
       const op3: number = (word >>> 10) & 0x3f;
@@ -402,6 +412,9 @@ export function stepCpu(cpu: Arm64Cpu, mem: EmuMemory): number {
         const target: number = cpu.getRegAddr(rn, false);
         if (opc === 1) {
           cpu.setRegAddr(30, nextPc, false);
+          cpu.lastCallTarget = target;
+        } else if (opc === 2) {
+          cpu.lastInsnWasRet = true;
         }
         cpu.setPc(target);
         return STEP_OK;
@@ -413,10 +426,12 @@ export function stepCpu(cpu: Arm64Cpu, mem: EmuMemory): number {
     if ((word & 0x7c000000) === 0x14000000) {
       const isLink: boolean = (word >>> 31) !== 0;
       const imm26: number = signExtend32(word & 0x3ffffff, 26);
+      const target: number = pc + imm26 * 4;
       if (isLink) {
         cpu.setRegAddr(30, nextPc, false);
+        cpu.lastCallTarget = target;
       }
-      cpu.setPc(pc + imm26 * 4);
+      cpu.setPc(target);
       return STEP_OK;
     }
 
@@ -429,7 +444,9 @@ export function stepCpu(cpu: Arm64Cpu, mem: EmuMemory): number {
       const lo: number = cpu.getRegLo(rt, false);
       const hi: number = sf === 1 ? cpu.getRegHi(rt, false) : 0;
       const isZero: boolean = lo === 0 && hi === 0;
-      if (isNz ? !isZero : isZero) {
+      const taken: boolean = isNz ? !isZero : isZero;
+      cpu.lastBranchDecision = taken ? 1 : 0;
+      if (taken) {
         cpu.setPc(pc + imm19 * 4);
       } else {
         cpu.setPc(nextPc);
@@ -449,7 +466,9 @@ export function stepCpu(cpu: Arm64Cpu, mem: EmuMemory): number {
         bit < 32
           ? ((cpu.getRegLo(rt, false) >>> bit) & 1)
           : ((cpu.getRegHi(rt, false) >>> (bit - 32)) & 1);
-      if (isNz ? tested !== 0 : tested === 0) {
+      const taken: boolean = isNz ? tested !== 0 : tested === 0;
+      cpu.lastBranchDecision = taken ? 1 : 0;
+      if (taken) {
         cpu.setPc(pc + imm14 * 4);
       } else {
         cpu.setPc(nextPc);

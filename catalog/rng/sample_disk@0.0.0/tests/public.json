@@ -1,34 +1,49 @@
 {
+  "schema": "zerolang-catalog-cases-v2",
   "cases": [
     {
       "name": "center",
-      "u": [
-        0.5,
-        0.5,
-        0,
-        0
-      ],
-      "expected": [
-        0,
-        0,
-        0,
-        0
-      ]
+      "buffers": {
+        "consts": "00000040000000400000000000000000000080bf000080bf0000000000000000ffffff7fffffff7fffffff7fffffff7fdb0f493fabaa2abe8988083c010d50b90000803f000000bfabaa2a3d610bb6ba83f9a23e000000000000000000000000"
+      },
+      "params": {
+        "consts": {
+          "buffer": "consts",
+          "offset": 0,
+          "len": 96
+        },
+        "u": {
+          "bytes": "0000003f0000003f0000000000000000"
+        }
+      },
+      "returns": {
+        "disk": {
+          "bytes": "00000000000000000000000000000000",
+          "tolerance": 1e-06
+        }
+      }
     },
     {
       "name": "corner_1_0",
-      "u": [
-        1.0,
-        0.5,
-        0,
-        0
-      ],
-      "expected": [
-        1,
-        0,
-        0,
-        0
-      ]
+      "buffers": {
+        "consts": "00000040000000400000000000000000000080bf000080bf0000000000000000ffffff7fffffff7fffffff7fffffff7fdb0f493fabaa2abe8988083c010d50b90000803f000000bfabaa2a3d610bb6ba83f9a23e000000000000000000000000"
+      },
+      "params": {
+        "consts": {
+          "buffer": "consts",
+          "offset": 0,
+          "len": 96
+        },
+        "u": {
+          "bytes": "0000803f0000003f0000000000000000"
+        }
+      },
+      "returns": {
+        "disk": {
+          "bytes": "0000803f000000000000000000000000",
+          "tolerance": 1e-06
+        }
+      }
     }
   ]
 }

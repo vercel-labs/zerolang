@@ -1,0 +1,43 @@
+0000: 00 61 73 6d                                                 ; magic \0asm
+0004: 01 00 00 00                                                 ; version 1
+0008: 01 07                                                       ; type section, 7 bytes
+000a: 01 60 02 7f 7e 01 7f                                        ; 1 type: (i32, i64) -> (i32)
+0011: 03 02                                                       ; function section, 2 bytes
+0013: 01 00                                                       ; 1 function, type 0
+0015: 05 04                                                       ; memory section, 4 bytes
+0017: 01 01 01 01                                                 ; 1 memory, min 1, max 1
+001b: 07 1e                                                       ; export section, 30 bytes
+001d: 02 06 6d 65 6d 6f 72 79 02 00                               ; export "memory" -> mem 0
+0027: 11 74 75 6e 65 5f 74 68 72 65 61 64 73 5f 73 74 65 70 00 00 ; export "tune_threads_step" -> func 0
+003b: 0a c4 01                                                    ; code section, 196 bytes
+003e: 01 c1 01                                                    ; 1 body, 193 bytes
+0041: 01 06 7f                                                    ; 6 locals: count, index, cand, next_index, best, next_cand (i32)
+0044: 20 00 41 e8 fd 03 4b                                        ; state_ptr >u 65256
+004b: 04 40 41 00 0f 0b                                           ; if out of bounds return 0
+0051: 20 00 41 07 71 41 00 47                                     ; (state_ptr & 7) != 0
+0059: 04 40 41 00 0f 0b                                           ; if misaligned return 0
+005f: 20 00 28 02 00 22 02 45                                     ; count = u32[state_ptr + 0], count == 0
+0067: 04 40 41 00 0f 0b                                           ; if 0 return 0
+006d: 20 02 41 c0 00 4b                                           ; count >u 64
+0073: 04 40 41 00 0f 0b                                           ; if > 64 return 0
+0079: 20 00 28 02 08 21 06                                        ; best = u32[state_ptr + 8]
+0080: 20 00 28 02 04 22 03 20 02 4f                               ; index = u32[state_ptr + 4], index >=u count
+008a: 04 40                                                       ; if already done
+008c: 20 00 41 01 36 02 0c                                        ; u32[state_ptr + 12] = 1
+0093: 20 06 0f 0b                                                 ; return best, end
+0097: 20 00 20 03 41 02 74 6a 28 02 18 21 04                      ; cand = candidates[index]
+00a4: 20 03 41 01 6a 22 05 20 02 49                               ; next_index = index + 1, next_index <u count
+00ae: 04 40                                                       ; if more candidates remain
+00b0: 20 00 20 05 41 02 74 6a 28 02 18 21 07 0b                   ; next_cand = candidates[next_index], end
+00be: 20 03 45 20 01 20 00 29 03 10 54 72                         ; (index == 0) | (elapsed_ns <u best_ns)
+00ca: 04 40                                                       ; if faster
+00cc: 20 04 21 06                                                 ; best = cand
+00d0: 20 00 20 04 36 02 08                                        ; u32[state_ptr + 8] = cand
+00d7: 20 00 20 01 37 03 10 0b                                     ; best_ns = elapsed_ns, end
+00df: 20 00 20 05 36 02 04                                        ; u32[state_ptr + 4] = next_index
+00e6: 20 05 20 02 4f                                              ; next_index >=u count
+00eb: 04 40                                                       ; if tuning complete
+00ed: 20 00 41 01 36 02 0c                                        ; done = 1
+00f4: 20 06 0f 0b                                                 ; return best, end
+00f8: 20 00 41 00 36 02 0c                                        ; done = 0
+00ff: 20 07 0b                                                    ; return next_cand, end

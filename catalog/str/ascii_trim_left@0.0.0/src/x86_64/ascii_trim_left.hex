@@ -1,0 +1,12 @@
+0000: 31 c0          ; xor eax, eax
+0002: 48 39 f0       ; loop: cmp rax, rsi
+0005: 73 16          ; jae done
+0007: 0f b6 0c 07    ; movzx ecx, byte [rdi + rax]
+000b: 83 f9 20       ; cmp ecx, 0x20
+000e: 74 08          ; je is_ws
+0010: 83 e9 09       ; sub ecx, 9
+0013: 83 f9 04       ; cmp ecx, 4
+0016: 77 05          ; ja done
+0018: 48 ff c0       ; is_ws: inc rax
+001b: eb e5          ; jmp loop
+001d: c3             ; done: ret

@@ -60,6 +60,18 @@
  * Each `--argv VALUE` adds one argument, in order, and argv[0] is always `image`, so the
  * count a caller passes is one less than the argc the guest sees.
  *
+ * Catalog cases: [--regs NAME=VALUE,...] [--rw-input] [--dump-input FILE]
+ *        `--regs` sets the leaf's entry registers (rdi, rsi, rdx, rcx, r8, r9, rax, r10,
+ *        r11) from a comma-separated list, so a routine whose contract is not the
+ *        one-buffer leaf ABI can be entered. A register the list omits keeps the default:
+ *        rdi is the input buffer, rsi its length, and the rest are zero. `rsp` and `rip`
+ *        are refused because the helper owns the stack and the entry point, an unknown name
+ *        is refused, and so is a repeated one. `--rw-input` maps the input region writable,
+ *        which a routine with a write parameter needs; without it the input stays read-only.
+ *        `--dump-input` writes the input region back after the run, read through the tracer
+ *        at the return trap, so a case can compare its post images. All three are refused
+ *        for whole-program runs, and `--regs` is refused on an AArch64 build.
+ *
  * The reply carries a region table for every mapping the guest can touch, and, when the
  * guest faults, a 64-byte window from `rsp` read through PTRACE_PEEKDATA. The helper does
  * not decide what a fault means: it reports where the access landed, and the host names it.
@@ -92,10 +104,9 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/user.h>
+#include <sys/vfs.h>
 #include <sys/wait.h>
-#if defined(__aarch64__)
 #include <sys/auxv.h>
-#endif
 #include <time.h>
 #include <unistd.h>
 
@@ -114,6 +125,8 @@
 #define MAX_STEPS ((uint64_t)65536)
 #define MAX_TIMEOUT_MS ((uint64_t)300000)
 #define MAX_RSS_BYTES ((uint64_t)1024 * 1024 * 1024)
+#define MAX_VIRTUAL_BYTES ((uint64_t)16ULL * 1024 * 1024 * 1024)
+#define CGROUP2_SUPER_MAGIC_VAL 0x63677270UL
 #define MAX_CAPTURE ((uint64_t)4 * 1024 * 1024)
 #define MAX_STDOUT_CAPTURE ((uint64_t)64 * 1024 * 1024)
 #define OUTPUT_FSIZE_LIMIT ((uint64_t)64 * 1024 * 1024)
@@ -121,8 +134,13 @@
 #define OUTPUT_QUOTA_INODES ((uint64_t)256)
 #define OUTPUT_COPY_MAX_DEPTH 16
 #define OUTPUT_EXPORT_DEADLINE_US ((uint64_t)10 * 1000000u)
+#define ROOT_QUOTA_BYTES ((uint64_t)1024 * 1024)
+#define ROOT_QUOTA_INODES ((uint64_t)64)
+#define ROOT_CLEANUP_MAX_DEPTH 64
 #define MAX_ELF_BYTES ((uint64_t)64 * 1024 * 1024)
-#define MAX_SEGMENTS 16
+#define MAX_SEGMENTS_STRICT 16
+#define MAX_SEGMENTS 32
+#define MAX_DYNAMIC_ENTRIES 4096
 #define MAX_ARGV 256
 #define WATCH_BYTES 64
 #define NGREGS GUEST_NGREGS
@@ -132,6 +150,8 @@
 /* What the child leaves with when it has no file system boundary at all: no chroot and no
  * ruleset. The parent turns that into a setup error, so the guest never runs that way. */
 #define CHILD_NO_ISOLATION 124
+/* The caller pinned the input address and it was taken. No guest instruction ran. */
+#define CHILD_INPUT_ADDR 125
 /* The child could not map the image as its segments describe. */
 #define CHILD_ELF_LAYOUT 126
 /* The child could not give the guest the read-only fixture directory its caller asked for. */
@@ -177,7 +197,20 @@ static const char *signal_name(int sig) {
 }
 
 static const char *const OUTCOMES[] = {"returned", "exited", "trap",      "fault", "seccomp",
-                                       "timeout",  "cpu-limit", "step-limit", "setup", "none"};
+                                       "timeout",  "cpu-limit", "step-limit", "rss-limit", "thread-limit",
+                                       "setup",    "none"};
+
+enum {
+  MEM_ENFORCE_RLIMIT_AS = 0,
+  MEM_ENFORCE_CGROUP_V2,
+  MEM_ENFORCE_ADVISORY,
+};
+
+static const char *mem_enforcement_name(int mode) {
+  if (mode == MEM_ENFORCE_CGROUP_V2) return "cgroup-v2";
+  if (mode == MEM_ENFORCE_ADVISORY) return "advisory-poll";
+  return "rlimit-as";
+}
 
 typedef struct {
   uint32_t signo, code;
@@ -246,6 +279,7 @@ static const syscall_name SYSCALL_NAMES[] = {
     {"read", SYS_read},
     {"write", SYS_write},
     {"pread64", SYS_pread64},
+    {"pwrite64", SYS_pwrite64},
     {"readv", SYS_readv},
     {"writev", SYS_writev},
 #ifdef SYS_open
@@ -313,7 +347,53 @@ static const syscall_name SYSCALL_NAMES[] = {
     {"rt_sigprocmask", SYS_rt_sigprocmask},
     {"sigaltstack", SYS_sigaltstack},
     {"clock_gettime", SYS_clock_gettime},
+#ifdef SYS_clock_nanosleep
+    {"clock_nanosleep", SYS_clock_nanosleep},
+#endif
     {"nanosleep", SYS_nanosleep},
+#ifdef SYS_sched_getaffinity
+    {"sched_getaffinity", SYS_sched_getaffinity},
+#endif
+#ifdef SYS_poll
+    {"poll", SYS_poll},
+#endif
+#ifdef SYS_ppoll
+    {"ppoll", SYS_ppoll},
+#endif
+    {"clone", SYS_clone},
+#ifdef SYS_epoll_create1
+    {"epoll_create1", SYS_epoll_create1},
+#endif
+#ifdef SYS_epoll_ctl
+    {"epoll_ctl", SYS_epoll_ctl},
+#endif
+#ifdef SYS_epoll_pwait
+    {"epoll_pwait", SYS_epoll_pwait},
+#endif
+#ifdef SYS_pipe2
+    {"pipe2", SYS_pipe2},
+#endif
+#ifdef SYS_eventfd2
+    {"eventfd2", SYS_eventfd2},
+#endif
+#ifdef SYS_getrlimit
+    {"getrlimit", SYS_getrlimit},
+#endif
+#ifdef SYS_mlock
+    {"mlock", SYS_mlock},
+#endif
+#ifdef SYS_mincore
+    {"mincore", SYS_mincore},
+#endif
+#ifdef SYS_gettimeofday
+    {"gettimeofday", SYS_gettimeofday},
+#endif
+#ifdef SYS_restart_syscall
+    {"restart_syscall", SYS_restart_syscall},
+#endif
+#ifdef SYS_umask
+    {"umask", SYS_umask},
+#endif
     {"getpid", SYS_getpid},
     {"gettid", SYS_gettid},
     {"getuid", SYS_getuid},
@@ -331,6 +411,55 @@ static const syscall_name SYSCALL_NAMES[] = {
 
 /* The leaf ABI's set: what a single verified leaf may use, and nothing else. */
 static const char *const LEAF_SYSCALLS[] = {"read", "write", "exit_group", "rt_sigreturn"};
+
+/* The syscalls a catalog case may add to a leaf's set. Every one of them acts on memory or on
+ * a descriptor the case itself opened, so a leaf that declares them still reaches no path the
+ * fixture directory does not serve. Anything else, exec or fork above all, is refused by name:
+ * a case cannot widen its own reach, only name what this list already holds. */
+static const char *const LEAF_CASE_SYSCALLS[] = {
+    "read",     "write",   "exit_group", "rt_sigreturn", "mmap",   "munmap", "mprotect",
+    "close",    "fstat",   "newfstatat", "getdents64",   "getcwd", "lseek",  "open",
+    "openat",   "pread64", "readv",      "writev",       "dup",    "fcntl", "futex",
+    /* A leaf may create a thread of its own: the supervisor already tracks a cloned task as a
+     * thread rather than a process to kill, so a routine whose contract says it spawns a worker
+     * can be run the way it is meant to run. */
+    "clone",    "exit",
+#ifdef SYS_dup2
+    "dup2",
+#endif
+    "dup3",
+};
+
+/* True when a name may be added to a leaf's set for a catalog case. */
+static int leaf_case_syscall_allowed(const char *name) {
+  for (size_t i = 0; i < sizeof LEAF_CASE_SYSCALLS / sizeof LEAF_CASE_SYSCALLS[0]; i++)
+    if (strcmp(LEAF_CASE_SYSCALLS[i], name) == 0) return 1;
+  return 0;
+}
+
+/* Refuses the first name in a list that a leaf case may not declare. */
+static int check_leaf_case_syscalls(const char *spec, char *bad, size_t bad_size) {
+  char copy[1024];
+  if (strlen(spec) >= sizeof copy) {
+    snprintf(bad, bad_size, "list is longer than %zu bytes", sizeof copy - 1);
+    return -1;
+  }
+  snprintf(copy, sizeof copy, "%s", spec);
+  char *save = NULL;
+  int seen = 0;
+  for (char *token = strtok_r(copy, ", \t", &save); token != NULL; token = strtok_r(NULL, ", \t", &save)) {
+    seen = 1;
+    if (!leaf_case_syscall_allowed(token)) {
+      snprintf(bad, bad_size, "%s is not a syscall a leaf case may declare", token);
+      return -1;
+    }
+  }
+  if (!seen) {
+    snprintf(bad, bad_size, "the declared list is empty");
+    return -1;
+  }
+  return 0;
+}
 /* The whole-program default: what a static C program needs to start, read a directory,
  * write, and exit. The startup part was measured on a statically linked glibc program,
  * which reaches readlinkat, brk, arch_prctl, set_tid_address, set_robust_list, rseq,
@@ -351,16 +480,158 @@ static const char *const ELF_SYSCALLS[] = {
     "set_tid_address", "set_robust_list", "rseq", "prlimit64", "getrandom",
     "futex",  "rt_sigreturn", "ioctl", "exit", "exit_group",
 };
+/* Single-threaded runtime profile for static-PIE Rust std, scriptc, and static C/C++ binaries.
+ * Extends elf-static with signal setup, timers, affinity/process metadata, polling, and filtered prctl. */
+static const char *const RUNTIME_LIBC_SYSCALLS[] = {
+    "read", "write", "readv", "writev", "pread64", "pwrite64", "openat", "close", "lseek", "fstat",
+    "dup",
+#ifdef SYS_dup2
+    "dup2",
+#endif
+    "dup3", "fcntl", "newfstatat",
+#ifdef SYS_statx
+    "statx",
+#endif
+    "getdents64", "readlinkat", "faccessat",
+#ifdef SYS_faccessat2
+    "faccessat2",
+#endif
+    "getcwd", "mmap", "munmap", "mprotect", "mremap", "madvise",
+#ifdef SYS_fadvise64
+    "fadvise64",
+#endif
+    "brk",
+#ifdef SYS_arch_prctl
+    "arch_prctl",
+#endif
+    "set_tid_address", "set_robust_list",
+#ifdef SYS_rseq
+    "rseq",
+#endif
+    "prlimit64", "getrandom", "futex", "rt_sigreturn", "rt_sigaction", "rt_sigprocmask",
+    "sigaltstack", "clock_gettime",
+#ifdef SYS_clock_nanosleep
+    "clock_nanosleep",
+#endif
+    "nanosleep",
+#ifdef SYS_sched_getaffinity
+    "sched_getaffinity",
+#endif
+    "sched_yield", "getpid", "gettid", "getuid", "geteuid", "getgid", "getegid", "tgkill",
+#ifdef SYS_poll
+    "poll",
+#endif
+#ifdef SYS_ppoll
+    "ppoll",
+#endif
+    "uname", "sysinfo", "ioctl",
+#ifdef SYS_prctl
+    "prctl",
+#endif
+    "exit", "exit_group",
+};
+/* Multi-threaded runtime profile for static Go binaries (extensible superset of runtime-libc
+ * with closed 64-bit thread-only `clone`, epoll, pipe2/eventfd2, and `SIGURG` delivery). */
+static const char *const RUNTIME_GO_SYSCALLS[] = {
+    "read", "write", "readv", "writev", "pread64", "pwrite64", "openat", "close", "lseek", "fstat",
+    "dup",
+#ifdef SYS_dup2
+    "dup2",
+#endif
+    "dup3", "fcntl", "newfstatat",
+#ifdef SYS_statx
+    "statx",
+#endif
+    "getdents64", "readlinkat", "faccessat",
+#ifdef SYS_faccessat2
+    "faccessat2",
+#endif
+    "getcwd", "mmap", "munmap", "mprotect", "mremap", "madvise",
+#ifdef SYS_fadvise64
+    "fadvise64",
+#endif
+    "brk",
+#ifdef SYS_arch_prctl
+    "arch_prctl",
+#endif
+    "set_tid_address", "set_robust_list",
+#ifdef SYS_rseq
+    "rseq",
+#endif
+    "prlimit64",
+#ifdef SYS_getrlimit
+    "getrlimit",
+#endif
+    "getrandom", "futex", "rt_sigreturn", "rt_sigaction", "rt_sigprocmask",
+    "sigaltstack", "clock_gettime",
+#ifdef SYS_clock_nanosleep
+    "clock_nanosleep",
+#endif
+    "nanosleep",
+#ifdef SYS_gettimeofday
+    "gettimeofday",
+#endif
+#ifdef SYS_restart_syscall
+    "restart_syscall",
+#endif
+#ifdef SYS_sched_getaffinity
+    "sched_getaffinity",
+#endif
+    "sched_yield", "getpid", "gettid", "getuid", "geteuid", "getgid", "getegid", "tgkill",
+    "clone",
+#ifdef SYS_epoll_create1
+    "epoll_create1",
+#endif
+#ifdef SYS_epoll_ctl
+    "epoll_ctl",
+#endif
+#ifdef SYS_epoll_pwait
+    "epoll_pwait",
+#endif
+#ifdef SYS_pipe2
+    "pipe2",
+#endif
+#ifdef SYS_eventfd2
+    "eventfd2",
+#endif
+#ifdef SYS_mlock
+    "mlock",
+#endif
+#ifdef SYS_mincore
+    "mincore",
+#endif
+#ifdef SYS_umask
+    "umask",
+#endif
+#ifdef SYS_poll
+    "poll",
+#endif
+#ifdef SYS_ppoll
+    "ppoll",
+#endif
+    "uname", "sysinfo", "ioctl",
+#ifdef SYS_prctl
+    "prctl",
+#endif
+    "exit", "exit_group",
+};
 #define LEAF_SYSCALL_COUNT ((sizeof LEAF_SYSCALLS) / sizeof LEAF_SYSCALLS[0])
 #define ELF_SYSCALL_COUNT ((sizeof ELF_SYSCALLS) / sizeof ELF_SYSCALLS[0])
+#define RUNTIME_LIBC_SYSCALL_COUNT ((sizeof RUNTIME_LIBC_SYSCALLS) / sizeof RUNTIME_LIBC_SYSCALLS[0])
+#define RUNTIME_GO_SYSCALL_COUNT ((sizeof RUNTIME_GO_SYSCALLS) / sizeof RUNTIME_GO_SYSCALLS[0])
 #define MAX_DECLARED 128
 
 /* Numbers the filter admits, in the order they were declared. */
 static int g_declared[MAX_DECLARED];
 static int g_declared_count;
+/* 0 = strict/leaf, 1 = runtime-libc (SIGALRM/SIGPIPE), 2 = runtime-go (+SIGURG). */
+static int g_is_runtime_profile = 0;
+/* Non-zero when guarded thread-only `clone` is declared (`runtime-go` or custom list with `clone`). */
+static int g_allow_multithread = 0;
+#define MAX_GUEST_THREADS 16
 /* Built from the declared set; the child installs it unchanged (or tightens it when
  * Landlock is the only filesystem boundary). */
-#define MAX_FILTER_INSNS (4 + MAX_DECLARED + 16)
+#define MAX_FILTER_INSNS 512
 static struct sock_filter g_filter[MAX_FILTER_INSNS];
 static unsigned short g_filter_len;
 
@@ -416,21 +687,136 @@ static int add_declared(const char *name, char *bad, size_t bad_size) {
   return 0;
 }
 
-/* Turn a declared set into one filter: the arch check, then one equality test per number
- * that jumps past the trap, then the trap. When `allow_path_meta` is 0 (Landlock-only, no
- * empty chroot), path-based metadata syscalls are omitted and `O_PATH` is rejected on
- * `openat`/`open` so a guest cannot stat or readlink host paths outside the fixture.
- * SECCOMP_RET_TRAP aborts an undeclared syscall and raises SIGSYS so the tracer catches
- * the stop and kills the child with SIGKILL. */
-static void build_filter(int allow_path_meta) {
+/* Syscalls that create filesystem entries directly. Omitted when chroot runs on a
+ * host-backed directory without tmpfs or Landlock so a guest cannot exhaust host inodes. */
+static int is_fs_create_syscall(int nr) {
+  switch (nr) {
+#ifdef SYS_creat
+    case SYS_creat:
+#endif
+#ifdef SYS_mkdir
+    case SYS_mkdir:
+#endif
+    case SYS_mkdirat:
+#ifdef SYS_mknod
+    case SYS_mknod:
+#endif
+    case SYS_mknodat:
+#ifdef SYS_symlink
+    case SYS_symlink:
+#endif
+    case SYS_symlinkat:
+#ifdef SYS_link
+    case SYS_link:
+#endif
+    case SYS_linkat:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+/* Allowed `prctl(option, ...)` option constants (applied to both named profiles and custom lists). */
+#ifndef PR_SET_VMA
+#define PR_SET_VMA 0x53564d41U
+#endif
+static const uint32_t ALLOWED_PRCTL_OPTIONS[] = {
+    PR_GET_NAME,
+    PR_SET_NAME,
+    PR_GET_DUMPABLE,
+    PR_GET_NO_NEW_PRIVS,
+    PR_GET_TIMERSLACK,
+    PR_CAPBSET_READ,
+    PR_GET_SECCOMP,
+    PR_SET_VMA,
+};
+#define ALLOWED_PRCTL_COUNT ((sizeof ALLOWED_PRCTL_OPTIONS) / sizeof ALLOWED_PRCTL_OPTIONS[0])
+
+static uint8_t bpf_jmp_off(size_t target, size_t cur) {
+  if (target <= cur || target - cur - 1 > 255) _exit(120);
+  return (uint8_t)(target - cur - 1);
+}
+
+/* Turn a declared set into one filter:
+ *   1. Architecture check (mismatch -> SECCOMP_RET_TRAP).
+ *   2. Plain declared syscalls -> SECCOMP_RET_ALLOW.
+ *   3. Mandatory `clone3` -> SECCOMP_RET_ERRNO | ENOSYS (unconditional, never admitted).
+ *   4. Landlock-only path-metadata `EACCES` fallback when `g_is_runtime_profile != 0`.
+ *   5. Mandatory argument guards applied to BOTH named profiles AND custom `--allow-syscalls`:
+ *      - `mmap` / `mprotect`: trap whenever `(prot & PROT_EXEC) != 0`
+ *      - `prctl`: check both 32-bit halves of `args[0]` (`hi == 0` and `lo` in explicit allowlist)
+ *      - `tgkill`: check both 32-bit halves of `args[0]` (`tgid`) and `args[1]` (`tid`) equal `self_pid`
+ *      - `openat` / `open`: reject `O_PATH` (Landlock-only) and `O_CREAT`/`__O_TMPFILE` (no tmpfs)
+ *   6. Default -> SECCOMP_RET_TRAP.
+ */
+#ifndef CLONE_NEWCGROUP
+#define CLONE_NEWCGROUP 0x02000000U
+#endif
+#ifndef CLONE_NEWTIME
+#define CLONE_NEWTIME 0x00000080U
+#endif
+#define CLONE_REQUIRED_FLAGS ((uint32_t)(CLONE_THREAD | CLONE_VM | CLONE_SIGHAND))
+#define CLONE_FORBIDDEN_FLAGS                                                         \
+  ((uint32_t)(CLONE_NEWNS | CLONE_NEWCGROUP | CLONE_NEWUTS | CLONE_NEWIPC |           \
+              CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWNET | CLONE_NEWTIME |           \
+              CLONE_VFORK | CLONE_PTRACE | CLONE_UNTRACED))
+
+static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pid) {
   int plain[MAX_DECLARED];
+  int eacces_meta[MAX_DECLARED];
   int m = 0;
+  int me = 0;
   int guard_openat = 0;
   int guard_open = 0;
+  int guard_mmap = 0;
+  int guard_mprotect = 0;
+  int guard_prctl = 0;
+  int guard_tgkill = 0;
+  int guard_clone = 0;
+  uint32_t open_reject_mask = 0;
+  if (!allow_path_meta) open_reject_mask |= (uint32_t)O_PATH;
+  if (!allow_create) {
+    open_reject_mask |= (uint32_t)O_CREAT;
+#ifdef __O_TMPFILE
+    open_reject_mask |= (uint32_t)__O_TMPFILE;
+#endif
+  }
   for (int i = 0; i < g_declared_count; i++) {
     int nr = g_declared[i];
-    if (!allow_path_meta) {
-      if (is_path_metadata_syscall(nr)) continue;
+#ifdef SYS_clone3
+    /* Never allow clone3 to create untraced processes; always handled below as ENOSYS. */
+    if (nr == SYS_clone3) continue;
+#endif
+    if (nr == SYS_clone) {
+      guard_clone = 1;
+      continue;
+    }
+    if (!allow_path_meta && is_path_metadata_syscall(nr)) {
+      if (g_is_runtime_profile) eacces_meta[me++] = nr;
+      continue;
+    }
+    if (!allow_create && is_fs_create_syscall(nr)) continue;
+    if (nr == SYS_mmap) {
+      guard_mmap = 1;
+      continue;
+    }
+    if (nr == SYS_mprotect) {
+      guard_mprotect = 1;
+      continue;
+    }
+#ifdef SYS_prctl
+    if (nr == SYS_prctl) {
+      guard_prctl = 1;
+      continue;
+    }
+#endif
+#ifdef SYS_tgkill
+    if (nr == SYS_tgkill) {
+      guard_tgkill = 1;
+      continue;
+    }
+#endif
+    if (open_reject_mask != 0) {
       if (nr == SYS_openat) {
         guard_openat = 1;
         continue;
@@ -444,54 +830,232 @@ static void build_filter(int allow_path_meta) {
     }
     plain[m++] = nr;
   }
+#ifdef SYS_clone3
+  int emit_clone3_enosys = 1;
+#else
+  int emit_clone3_enosys = 0;
+#endif
+  /* Precompute exact instruction counts so every tail return index is known cleanly. */
+  size_t body = 4; /* arch check (3) + load nr (1) */
+  body += (size_t)m;
+  body += (size_t)me;
+  if (emit_clone3_enosys) body += 1;
+  if (guard_openat) body += 3;
+  if (guard_open) body += 3;
+  if (guard_mmap) body += 3;
+  if (guard_mprotect) body += 3;
+  /* prctl guard: JEQ nr (1) + LD hi (1) + JEQ 0 (1) + LD lo (1) + ALLOWED_PRCTL_COUNT JEQs + JA trap (1) */
+  if (guard_prctl) body += 4 + ALLOWED_PRCTL_COUNT + 1;
+  /* clone guard: JEQ nr (1) + LD hi (1) + JEQ 0 (1) + LD lo (1) + AND req (1) + JEQ req (1) + LD lo (1) + JSET forbid (1) = 8 */
+  if (guard_clone) body += 8;
+  /* tgkill guard:
+   * - single-thread: JEQ nr (1) + args[0] hi/lo (4) + args[1] hi/lo (4) = 9 insns
+   * - multi-thread:  JEQ nr (1) + args[0] hi/lo (4) = 5 insns (kernel enforces tid in tgid) */
+  if (guard_tgkill) body += guard_clone ? 5 : 9;
+
+  size_t idx_trap = body;
+  size_t idx_allow = body + 1;
+  size_t idx_enosys = body + 2;
+  size_t idx_eacces = body + 3;
+  if (idx_eacces + 1 > MAX_FILTER_INSNS) _exit(120);
+
   size_t k = 0;
-  size_t idx_trap = 4 + (size_t)m + (guard_openat ? 3u : 0u) + (guard_open ? 3u : 0u);
-  size_t idx_allow = idx_trap + 1;
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch));
   g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, GUEST_AUDIT_ARCH, 1, 0);
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr));
+
   for (int i = 0; i < m; i++) {
-    uint8_t jt = (uint8_t)(idx_allow - k - 1);
+    uint8_t jt = bpf_jmp_off(idx_allow, k);
     g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)plain[i], jt, 0);
   }
+  for (int i = 0; i < me; i++) {
+    uint8_t jt = bpf_jmp_off(idx_eacces, k);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)eacces_meta[i], jt, 0);
+  }
+#ifdef SYS_clone3
+  if (emit_clone3_enosys) {
+    uint8_t jt = bpf_jmp_off(idx_enosys, k);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_clone3, jt, 0);
+  }
+#endif
   if (guard_openat) {
     g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_openat, 0, 2);
     g_filter[k++] =
         (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]));
-    uint8_t jt_trap = (uint8_t)(idx_trap - k - 1);
-    uint8_t jf_allow = (uint8_t)(idx_allow - k - 1);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, (uint32_t)O_PATH, jt_trap, jf_allow);
+    uint8_t jt_trap = bpf_jmp_off(idx_trap, k);
+    uint8_t jf_allow = bpf_jmp_off(idx_allow, k);
+    g_filter[k++] =
+        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, open_reject_mask, jt_trap, jf_allow);
   }
 #ifdef SYS_open
   if (guard_open) {
     g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_open, 0, 2);
     g_filter[k++] =
         (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]));
-    uint8_t jt_trap = (uint8_t)(idx_trap - k - 1);
-    uint8_t jf_allow = (uint8_t)(idx_allow - k - 1);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, (uint32_t)O_PATH, jt_trap, jf_allow);
+    uint8_t jt_trap = bpf_jmp_off(idx_trap, k);
+    uint8_t jf_allow = bpf_jmp_off(idx_allow, k);
+    g_filter[k++] =
+        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, open_reject_mask, jt_trap, jf_allow);
   }
 #endif
+  if (guard_mmap) {
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_mmap, 0, 2);
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]));
+    uint8_t jt_trap = bpf_jmp_off(idx_trap, k);
+    uint8_t jf_allow = bpf_jmp_off(idx_allow, k);
+    g_filter[k++] =
+        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, (uint32_t)PROT_EXEC, jt_trap, jf_allow);
+  }
+  if (guard_mprotect) {
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_mprotect, 0, 2);
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]));
+    uint8_t jt_trap = bpf_jmp_off(idx_trap, k);
+    uint8_t jf_allow = bpf_jmp_off(idx_allow, k);
+    g_filter[k++] =
+        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, (uint32_t)PROT_EXEC, jt_trap, jf_allow);
+  }
+#ifdef SYS_prctl
+  if (guard_prctl) {
+    uint8_t skip = (uint8_t)(3 + ALLOWED_PRCTL_COUNT + 1);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_prctl, 0, skip);
+    /* Check high 32-bit word of args[0] == 0 (little-endian: offset + 4). */
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4);
+    uint8_t jf_hi_trap = bpf_jmp_off(idx_trap, k);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, jf_hi_trap);
+    /* Load low 32-bit word of args[0] and compare against explicit PR_* allowlist. */
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
+    for (size_t p = 0; p < ALLOWED_PRCTL_COUNT; p++) {
+      uint8_t jt = bpf_jmp_off(idx_allow, k);
+      g_filter[k++] =
+          (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ALLOWED_PRCTL_OPTIONS[p], jt, 0);
+    }
+    uint8_t ja_trap = bpf_jmp_off(idx_trap, k);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JA, ja_trap, 0, 0);
+  }
+#endif
+  if (guard_clone) {
+    /* Closed 64-bit thread-only `clone(flags, ...)`: require high 32-bit word == 0,
+     * require CLONE_THREAD | CLONE_VM | CLONE_SIGHAND, and reject namespace/vfork/ptrace
+     * flags. Applied identically to `runtime-go` and custom `--allow-syscalls` lists. */
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_clone, 0, 7);
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4);
+    uint8_t jf_c0 = bpf_jmp_off(idx_trap, k);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, jf_c0);
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
+    g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_ALU | BPF_AND | BPF_K, CLONE_REQUIRED_FLAGS);
+    uint8_t jf_c1 = bpf_jmp_off(idx_trap, k);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, CLONE_REQUIRED_FLAGS, 0, jf_c1);
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
+    uint8_t jt_c2 = bpf_jmp_off(idx_trap, k);
+    uint8_t jf_c2 = bpf_jmp_off(idx_allow, k);
+    g_filter[k++] =
+        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, CLONE_FORBIDDEN_FLAGS, jt_c2, jf_c2);
+  }
+#ifdef SYS_tgkill
+  if (guard_tgkill) {
+    /* Restrict tgkill(tgid, tid, sig) strictly to the guest's own thread group (`args[0] == self_pid`).
+     * In single-thread mode also pin `args[1] == self_pid`; in multi-thread mode the Linux kernel
+     * enforces that `tid` belongs to `tgid == self_pid`, allowing `SIGURG` preemption between the
+     * guest's own worker threads while still preventing signaling any other host process. */
+    uint8_t skip_tg = guard_clone ? 4 : 8;
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_tgkill, 0, skip_tg);
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4);
+    uint8_t jf_t0 = bpf_jmp_off(idx_trap, k);
+    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, jf_t0);
+    g_filter[k++] =
+        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
+    if (guard_clone) {
+      uint8_t jt_ok = bpf_jmp_off(idx_allow, k);
+      uint8_t jf_t1 = bpf_jmp_off(idx_trap, k);
+      g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, self_pid, jt_ok, jf_t1);
+    } else {
+      uint8_t jf_t1 = bpf_jmp_off(idx_trap, k);
+      g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, self_pid, 0, jf_t1);
+      g_filter[k++] =
+          (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]) + 4);
+      uint8_t jf_t2 = bpf_jmp_off(idx_trap, k);
+      g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, jf_t2);
+      g_filter[k++] =
+          (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]));
+      uint8_t jt_ok = bpf_jmp_off(idx_allow, k);
+      uint8_t jf_t3 = bpf_jmp_off(idx_trap, k);
+      g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, self_pid, jt_ok, jf_t3);
+    }
+  }
+#endif
+  if (k != idx_trap) _exit(120);
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
   g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (ENOSYS & SECCOMP_RET_DATA));
+  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EACCES & SECCOMP_RET_DATA));
   g_filter_len = (unsigned short)k;
 }
 
 /* Parse `--allow-syscalls`: a profile name, or a comma- or space-separated list. */
+/* A leaf case keeps the leaf's own set and adds what it declared: a case that names mmap still
+ * needs exit_group, and the base set is what every leaf run has always had. */
+static int declare_leaf_case_syscalls(const char *spec, char *bad, size_t bad_size) {
+  g_declared_count = 0;
+  for (size_t i = 0; i < LEAF_SYSCALL_COUNT; i++)
+    if (add_declared(LEAF_SYSCALLS[i], bad, bad_size) != 0) return -1;
+  char copy[1024];
+  if (strlen(spec) >= sizeof copy) {
+    snprintf(bad, bad_size, "list is longer than %zu bytes", sizeof copy - 1);
+    return -1;
+  }
+  snprintf(copy, sizeof copy, "%s", spec);
+  char *save = NULL;
+  for (char *token = strtok_r(copy, ", \t", &save); token != NULL; token = strtok_r(NULL, ", \t", &save)) {
+    if (add_declared(token, bad, bad_size) != 0) return -1;
+    /* A leaf that declares clone means to create a thread, and the supervisor has to know that
+     * before the guest runs. Without this the filter lets the clone through and the supervisor
+     * kills the new task as a process it never expected, which reads as a seccomp ending with no
+     * syscall named: the trap it reports is the clone event, not a refused call. */
+    if (strcmp(token, "clone") == 0) g_allow_multithread = 1;
+  }
+  build_filter(1, 1, 0);
+  return 0;
+}
+
 static int declare_syscalls(const char *spec, char *bad, size_t bad_size) {
   g_declared_count = 0;
+  g_is_runtime_profile = 0;
+  g_allow_multithread = 0;
   if (spec == NULL) spec = "elf-static";
   if (strcmp(spec, "leaf") == 0 || strcmp(spec, "leaf-v1") == 0) {
     for (size_t i = 0; i < LEAF_SYSCALL_COUNT; i++)
       if (add_declared(LEAF_SYSCALLS[i], bad, bad_size) != 0) return -1;
-    build_filter(1);
+    build_filter(1, 1, 0);
     return 0;
   }
   if (strcmp(spec, "elf-static") == 0) {
     for (size_t i = 0; i < ELF_SYSCALL_COUNT; i++)
       if (add_declared(ELF_SYSCALLS[i], bad, bad_size) != 0) return -1;
-    build_filter(1);
+    build_filter(1, 1, 0);
+    return 0;
+  }
+  if (strcmp(spec, "runtime-libc") == 0) {
+    g_is_runtime_profile = 1;
+    for (size_t i = 0; i < RUNTIME_LIBC_SYSCALL_COUNT; i++)
+      if (add_declared(RUNTIME_LIBC_SYSCALLS[i], bad, bad_size) != 0) return -1;
+    build_filter(1, 1, 0);
+    return 0;
+  }
+  if (strcmp(spec, "runtime-go") == 0) {
+    g_is_runtime_profile = 2;
+    g_allow_multithread = 1;
+    for (size_t i = 0; i < RUNTIME_GO_SYSCALL_COUNT; i++)
+      if (add_declared(RUNTIME_GO_SYSCALLS[i], bad, bad_size) != 0) return -1;
+    build_filter(1, 1, 0);
     return 0;
   }
   char copy[1024];
@@ -503,12 +1067,13 @@ static int declare_syscalls(const char *spec, char *bad, size_t bad_size) {
   char *save = NULL;
   for (char *token = strtok_r(copy, ", \t", &save); token != NULL; token = strtok_r(NULL, ", \t", &save)) {
     if (add_declared(token, bad, bad_size) != 0) return -1;
+    if (strcmp(token, "clone") == 0) g_allow_multithread = 1;
   }
   if (g_declared_count == 0) {
     snprintf(bad, bad_size, "the declared list is empty");
     return -1;
   }
-  build_filter(1);
+  build_filter(1, 1, 0);
   return 0;
 }
 
@@ -604,10 +1169,37 @@ typedef struct {
 } elf_segment;
 
 typedef struct {
-  uint64_t entry, phoff, phentsize, phnum;
+  uint64_t entry, phoff, phentsize, phnum, phdr_va;
   int count;
   elf_segment segment[MAX_SEGMENTS];
 } elf_image;
+
+#define MAX_FOREIGN_RODATA 32
+#define MAX_FOREIGN_RODATA_TOTAL ((uint64_t)16 * 1024 * 1024)
+#define MAX_FOREIGN_VA_SPAN ((uint64_t)256 * 1024 * 1024)
+#define MAX_FOREIGN_CALLER_STACK ((uint64_t)4096)
+
+enum {
+  FOREIGN_ABI_NONE = 0,
+  FOREIGN_ABI_SYSV,
+  FOREIGN_ABI_AAPCS64,
+  FOREIGN_ABI_GO_INTERNAL,
+  FOREIGN_ABI_GO_ABI0,
+};
+
+enum {
+  FOREIGN_SIG_NONE = 0,
+  FOREIGN_SIG_BUF_LEN_TO_U64,
+  FOREIGN_SIG_BYTES_SLICE_TO_U64,
+  FOREIGN_SIG_STRING_TO_U64,
+  FOREIGN_SIG_U64_TO_U64,
+};
+
+typedef struct {
+  uint64_t va;
+  const uint8_t *data;
+  uint64_t len;
+} foreign_rodata_rec;
 
 /* Everything one run is made of: the bytes, the input, and, in whole-program mode, the
  * parsed image, its arguments, and the directory the guest may read. */
@@ -616,14 +1208,36 @@ typedef struct {
   uint64_t code_len;
   const uint8_t *input;
   uint64_t input_len;
+  /* Non-zero when the caller pinned where the input must land. */
+  uint64_t input_addr;
   const elf_image *elf;
   int argc;
   const char *argv[MAX_ARGV];
   uint64_t stack_bytes;
   const char *root;
+  int root_tmpfs;
   const char *fixture_dir;
   const char *output_dir;
-  uint64_t cpu_ms, rss_bytes;
+  uint64_t cpu_ms, rss_bytes, max_virtual_bytes;
+  /* Opt-in foreign leaf ABI + relative-VA RODATA layout (zero/NONE for default .hex leaves). */
+  int foreign_abi;
+  int foreign_sig;
+  uint64_t caller_stack_bytes;
+  uint64_t u64_arg;
+  int code_va_given;
+  uint64_t code_va;
+  int foreign_ro_count;
+  foreign_rodata_rec foreign_ro[MAX_FOREIGN_RODATA];
+#if GUEST_SUPPORTS_ENTRY_REGS
+  /* Bits mark the entries `--regs` named; unnamed entries keep the leaf defaults. */
+  uint32_t entry_regs_given;
+  /* Vector registers a case names; zero means the stub leaves xmm alone. */
+  uint32_t entry_vecs_given;
+  uint8_t entry_vecs[16][16];
+  /* Bits mark entries given as `input+N`, resolved against the input base in the child. */
+  uint32_t entry_regs_relative;
+  uint64_t entry_regs[GUEST_ENTRY_REG_COUNT];
+#endif
 } guest_plan;
 #define MAX_REGIONS 64
 typedef struct {
@@ -633,17 +1247,124 @@ typedef struct {
 /* Addresses only: the guest can read this page, and it is read-only before the guest
  * runs, so nothing here can change a verdict. */
 typedef struct {
-  volatile uint64_t code_base, code_len, input_base, stack_top, stack_base, stack_len, entry, top;
+  volatile uint64_t code_base, code_len, input_base, input_len, stack_top, stack_base, stack_len, entry, top;
   volatile int64_t root, fs, fixture, output;
   volatile int region_count;
   volatile region_rec region[MAX_REGIONS];
 } shared_page;
 enum { OUT_RETURNED, OUT_EXITED, OUT_TRAP, OUT_FAULT, OUT_SECCOMP, OUT_TIMEOUT, OUT_CPU_LIMIT,
-       OUT_STEP_LIMIT, OUT_SETUP, OUT_NONE };
+       OUT_STEP_LIMIT, OUT_RSS_LIMIT, OUT_THREAD_LIMIT, OUT_SETUP, OUT_NONE };
 /* offset, rax, rdi, rsi, rcx, rdx, r8, r9, r10, r11, rflags */
 typedef struct { uint64_t v[GUEST_NSTEP_FIELDS]; } trace_step;
 
 static shared_page *g_share;
+
+
+#if GUEST_SUPPORTS_ENTRY_REGS
+/* `--vecs xmm0=0x<32 hex>,xmm1=...` names initial vector registers. A value is exactly the
+ * 16 bytes of one xmm register, low lane first, and a name outside xmm0 to xmm15 is
+ * refused: the stub has no other vector register to load. */
+static int parse_entry_vecs(const char *spec, uint8_t table[16][16], uint32_t *given, const char **code) {
+  if (spec == NULL || *spec == '\0') {
+    *code = "usage";
+    return -1;
+  }
+  const char *p = spec;
+  while (*p != '\0') {
+    const char *comma = strchr(p, ',');
+    size_t len = comma == NULL ? strlen(p) : (size_t)(comma - p);
+    if (len < 5 || strncmp(p, "xmm", 3) != 0) {
+      *code = "vec-unknown";
+      return -1;
+    }
+    uint32_t index = 0;
+    size_t at = 3;
+    while (at < len && p[at] >= '0' && p[at] <= '9') {
+      index = index * 10 + (uint32_t)(p[at] - '0');
+      at++;
+    }
+    if (at == 3 || at >= len || p[at] != '=' || index >= 16) {
+      *code = "vec-unknown";
+      return -1;
+    }
+    const char *hex = p + at + 1;
+    size_t digits = len - at - 1;
+    if (digits >= 2 && hex[0] == '0' && (hex[1] == 'x' || hex[1] == 'X')) {
+      hex += 2;
+      digits -= 2;
+    }
+    if (digits != 32) {
+      *code = "vec-value";
+      return -1;
+    }
+    for (size_t i = 0; i < 32; i++) {
+      char c = hex[i];
+      int v;
+      if (c >= '0' && c <= '9') v = c - '0';
+      else if (c >= 'a' && c <= 'f') v = c - 'a' + 10;
+      else if (c >= 'A' && c <= 'F') v = c - 'A' + 10;
+      else {
+        *code = "vec-value";
+        return -1;
+      }
+      if (i % 2 == 0) table[index][i / 2] = (uint8_t)(v << 4);
+      else table[index][i / 2] |= (uint8_t)v;
+    }
+    *given |= 1u << index;
+    if (comma == NULL) break;
+    p = comma + 1;
+  }
+  return 0;
+}
+
+/* Read the vector registers the stub stored after the call. The child writes them into its
+ * own copy of g_ret_vecs, which is private after the fork, so the parent reads them the same
+ * way it reads the input region: through the tracer, not through memory of its own. */
+static int read_vecs(int pid, uint8_t out[16][16]) {
+  for (size_t i = 0; i < sizeof(g_ret_vecs); i += 8) {
+    errno = 0;
+    long word = ptrace(PTRACE_PEEKDATA, pid, (void *)((uintptr_t)&g_ret_vecs + i), NULL);
+    if (word == -1 && errno != 0) return -1;
+    memcpy(((uint8_t *)out) + i, &word, 8);
+  }
+  return 0;
+}
+#endif
+
+/* Where the parent writes the input region back, or NULL when the caller asked for none. */
+static const char *g_dump_input_path = NULL;
+/* A catalog case writes its writable spans, so the caller can ask for a writable input
+ * region. The default stays a read-only buffer, which is the leaf ABI every verifier
+ * receipt was written against. */
+static int g_rw_input = 0;
+/* A caller that needs to know where its input lands before the run names the address, and
+ * the mapping then fails rather than moving: a case that holds pointers into its own image
+ * cannot have them silently point somewhere else. */
+static uint64_t g_input_addr = 0;
+/* A re-entrant run makes several calls into the same process, so descriptor and futex state
+ * carries between them. Each call names its own entry registers; a call with none reuses the
+ * previous set, which is what a case that only changes one value wants. */
+#define MAX_CALLS 64
+/* What a case can capture from the pipe its routine writes: the same bound a buffer has. A
+ * routine that writes past it is reported as truncating, never silently cut short. */
+#define MAX_PIPE_OUT 65536u
+static int g_calls = 1;
+#if GUEST_SUPPORTS_ENTRY_REGS
+static uint64_t g_call_regs[MAX_CALLS][GUEST_ENTRY_REG_COUNT];
+static uint32_t g_call_mask[MAX_CALLS];
+static uint32_t g_call_relative[MAX_CALLS];
+static int g_call_rows = 0;
+#endif
+/* A case's own pipes: its routine reads fd 3 and writes fd 4. The parent primes the first with
+ * these bytes and keeps the read end of the second, so what was written is reported back. */
+static const char *g_pipe_in_hex = NULL;
+static int g_pipe_in_none = 0;
+static int g_pipe_out_wanted = 0;
+static uint64_t g_pipe_out_cap = 0;
+/* Set when the caller asked for the vector registers the stub stored after the call. */
+#if GUEST_SUPPORTS_ENTRY_REGS
+static int g_read_vecs = 0;
+#endif
 static shared_page g_share_snap;
 
 enum { REG_CODE = 1, REG_INPUT, REG_INPUT_GUARD, REG_STACK, REG_STACK_GUARD, REG_TEXT, REG_DATA, REG_RODATA, REG_SEG_GUARD };
@@ -677,8 +1398,13 @@ static int round_up_page(uint64_t n, uint64_t *out) {
 }
 
 /* Read the program headers. Every refusal here is a setup error with a name, because an
- * image the helper cannot map as written is not a weaker run: nothing starts. */
-static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char **error) {
+ * image the helper cannot map as written is not a weaker run: nothing starts.
+ * When `static_pie` is 0 (default strict mode), zero-relocation zerolang ELF rules hold.
+ * When `static_pie` is 1 (`--elf-mode static-pie`), `PT_INTERP` is still refused, `PT_DYNAMIC`
+ * is audited through its `PT_LOAD`-mapped range to confirm zero `DT_NEEDED` entries and a
+ * `DT_NULL` terminator, non-zero `ET_DYN` base addresses are rebased cleanly to `PIE_LOAD_BASE`,
+ * and up to 32 `PT_LOAD` segments are admitted. */
+static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, int static_pie, const char **error) {
   memset(img, 0, sizeof *img);
   if (len < 64) {
     *error = "elf-header-short";
@@ -697,16 +1423,11 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
     *error = "elf-type";
     return -1;
   }
-  uint64_t pie_base = type == ET_DYN ? PIE_LOAD_BASE : 0;
   if (rd16(p + 18) != GUEST_ELF_MACHINE) {
     *error = "elf-machine";
     return -1;
   }
   uint64_t raw_entry = rd64(p + 24);
-  if (add_u64(raw_entry, pie_base, &img->entry) != 0) {
-    *error = "elf-entry";
-    return -1;
-  }
   img->phoff = rd64(p + 32);
   uint64_t shoff = rd64(p + 40);
   img->phentsize = rd16(p + 54);
@@ -723,7 +1444,7 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
     *error = "elf-header-short";
     return -1;
   }
-  if (shnum > 0) {
+  if (!static_pie && shnum > 0) {
     uint64_t sh_bytes = 0, sh_end = 0;
     if (shentsize != 64 || shnum > 256 || mul_u64(shnum, shentsize, &sh_bytes) != 0 ||
         add_u64(shoff, sh_bytes, &sh_end) != 0 || sh_end > len) {
@@ -742,9 +1463,11 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
       }
     }
   }
-  uint64_t total_mapped = 0;
+  /* First pass: reject PT_INTERP unconditionally, record PT_DYNAMIC, and find min raw vaddr. */
   int have_load = 0;
   uint64_t min_raw_vaddr = UINT64_MAX;
+  int have_dynamic = 0;
+  uint64_t dyn_file_off = 0, dyn_raw_vaddr = 0, dyn_file_size = 0;
   for (uint64_t i = 0; i < img->phnum; i++) {
     uint64_t ph_step = 0, ph_at = 0;
     if (mul_u64(i, img->phentsize, &ph_step) != 0 || add_u64(img->phoff, ph_step, &ph_at) != 0) {
@@ -759,16 +1482,51 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
       return -1;
     }
     if (ptype == 2) {
-      *error = "elf-dynamic";
-      return -1;
+      if (!static_pie || have_dynamic) {
+        *error = "elf-dynamic";
+        return -1;
+      }
+      have_dynamic = 1;
+      dyn_file_off = rd64(ph + 8);
+      dyn_raw_vaddr = rd64(ph + 16);
+      dyn_file_size = rd64(ph + 32);
+      continue;
     }
     if (ptype != PT_LOAD) continue;
-    if (img->count == MAX_SEGMENTS) {
-      *error = "elf-segments";
+    uint64_t mem_size = rd64(ph + 40);
+    if (mem_size == 0) continue;
+    uint64_t raw_vaddr = rd64(ph + 16);
+    have_load = 1;
+    if (raw_vaddr < min_raw_vaddr) min_raw_vaddr = raw_vaddr;
+  }
+  if (!have_load) {
+    *error = "elf-segment";
+    return -1;
+  }
+  uint64_t min_page = 0;
+  if (type == ET_DYN) {
+    if (!static_pie && min_raw_vaddr != 0) {
+      *error = "elf-dynamic-base";
       return -1;
     }
-    elf_segment seg;
-    seg.flags = rd32(ph + 4);
+    min_page = (min_raw_vaddr / PAGE) * PAGE;
+    if (raw_entry < min_page || add_u64(PIE_LOAD_BASE, raw_entry - min_page, &img->entry) != 0) {
+      *error = "elf-entry";
+      return -1;
+    }
+  } else {
+    img->entry = raw_entry;
+  }
+  int max_segs = static_pie ? MAX_SEGMENTS : MAX_SEGMENTS_STRICT;
+  uint64_t total_mapped = 0;
+  for (uint64_t i = 0; i < img->phnum; i++) {
+    uint64_t ph_step = 0, ph_at = 0;
+    if (mul_u64(i, img->phentsize, &ph_step) != 0 || add_u64(img->phoff, ph_step, &ph_at) != 0) {
+      *error = "elf-header-short";
+      return -1;
+    }
+    const uint8_t *ph = p + ph_at;
+    if (rd32(ph) != PT_LOAD) continue;
     uint64_t file_off = rd64(ph + 8);
     uint64_t raw_vaddr = rd64(ph + 16);
     uint64_t file_size = rd64(ph + 32);
@@ -779,12 +1537,20 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
       return -1;
     }
     if (mem_size == 0) continue; /* nothing to map, so nothing to check */
-    have_load = 1;
-    if (raw_vaddr < min_raw_vaddr) min_raw_vaddr = raw_vaddr;
-    uint64_t vaddr = 0;
-    if (add_u64(raw_vaddr, pie_base, &vaddr) != 0) {
-      *error = "elf-segment";
+    if (img->count == max_segs) {
+      *error = "elf-segments";
       return -1;
+    }
+    elf_segment seg;
+    seg.flags = rd32(ph + 4);
+    uint64_t vaddr = 0;
+    if (type == ET_DYN) {
+      if (raw_vaddr < min_page || add_u64(PIE_LOAD_BASE, raw_vaddr - min_page, &vaddr) != 0) {
+        *error = "elf-segment";
+        return -1;
+      }
+    } else {
+      vaddr = raw_vaddr;
     }
     /* The only alignment the image has to keep is the one that lets a segment's bytes
      * land where its header puts them: its file offset reaches the page boundary the same
@@ -813,12 +1579,6 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
     *error = "elf-segment";
     return -1;
   }
-  if (type == ET_DYN && (!have_load || min_raw_vaddr != 0)) {
-    /* A static PIE ET_DYN image starts at image-relative vaddr 0; a non-zero base is not a
-     * zero-relocation static PIE image. */
-    *error = "elf-dynamic-base";
-    return -1;
-  }
   for (int i = 0; i < img->count; i++) {
     const elf_segment *seg = &img->segment[i];
     uint64_t seg_end = 0;
@@ -838,6 +1598,97 @@ static int elf_parse(const uint8_t *p, uint64_t len, elf_image *img, const char 
         return -1;
       }
     }
+  }
+  if (have_dynamic) {
+    /* Static-PIE PT_DYNAMIC audit: verify PT_DYNAMIC maps through a readable PT_LOAD at the
+     * declared file offset, terminates with DT_NULL within p_filesz, and declares zero
+     * DT_NEEDED / DT_AUXILIARY / DT_FILTER shared-library dependencies. */
+    uint64_t dyn_end = 0;
+    if (dyn_file_size < 16 || (dyn_file_size % 16) != 0 ||
+        add_u64(dyn_file_off, dyn_file_size, &dyn_end) != 0 || dyn_end > len) {
+      *error = "elf-dynamic";
+      return -1;
+    }
+    uint64_t dyn_va = 0;
+    if (type == ET_DYN) {
+      if (dyn_raw_vaddr < min_page || add_u64(PIE_LOAD_BASE, dyn_raw_vaddr - min_page, &dyn_va) != 0) {
+        *error = "elf-dynamic";
+        return -1;
+      }
+    } else {
+      dyn_va = dyn_raw_vaddr;
+    }
+    uint64_t dyn_va_end = 0;
+    if (add_u64(dyn_va, dyn_file_size, &dyn_va_end) != 0) {
+      *error = "elf-dynamic";
+      return -1;
+    }
+    int dyn_mapped = 0;
+    for (int i = 0; i < img->count; i++) {
+      const elf_segment *seg = &img->segment[i];
+      if ((seg->flags & PF_R) == 0) continue;
+      uint64_t seg_file_va_end = 0;
+      if (add_u64(seg->base, seg->file_size, &seg_file_va_end) != 0) continue;
+      if (dyn_va >= seg->base && dyn_va_end <= seg_file_va_end) {
+        uint64_t mapped_foff = seg->file_off + (dyn_va - seg->base);
+        if (mapped_foff != dyn_file_off) {
+          *error = "elf-dynamic";
+          return -1;
+        }
+        dyn_mapped = 1;
+        break;
+      }
+    }
+    if (!dyn_mapped) {
+      *error = "elf-dynamic";
+      return -1;
+    }
+    uint64_t n_entries = dyn_file_size / 16;
+    if (n_entries > MAX_DYNAMIC_ENTRIES) {
+      *error = "elf-dynamic";
+      return -1;
+    }
+    int saw_null = 0;
+    for (uint64_t d = 0; d < n_entries; d++) {
+      uint64_t tag = rd64(p + dyn_file_off + d * 16);
+      if (tag == 0) { /* DT_NULL */
+        saw_null = 1;
+        break;
+      }
+      if (tag == 1 || tag == 0x7ffffffdULL || tag == 0x7fffffffULL) {
+        /* DT_NEEDED, DT_AUXILIARY, DT_FILTER */
+        *error = "elf-shared-lib";
+        return -1;
+      }
+    }
+    if (!saw_null) {
+      *error = "elf-dynamic";
+      return -1;
+    }
+  }
+  int phdr_mapped = 0;
+  for (int i = 0; i < img->count; i++) {
+    const elf_segment *seg = &img->segment[i];
+    if ((seg->flags & PF_R) == 0) continue;
+    uint64_t raw_file_off = 0, seg_file_end = 0;
+    if (add_u64(seg->file_off, seg->page_off, &raw_file_off) != 0 ||
+        add_u64(seg->file_off, seg->file_size, &seg_file_end) != 0) {
+      *error = "elf-segment";
+      return -1;
+    }
+    if (img->phoff >= raw_file_off && ph_end <= seg_file_end) {
+      uint64_t delta = img->phoff - seg->file_off;
+      if (add_u64(seg->base, delta, &img->phdr_va) != 0) {
+        *error = "elf-phdr-unmapped";
+        return -1;
+      }
+      phdr_mapped = 1;
+      break;
+    }
+  }
+  if (!phdr_mapped) {
+    *error = "elf-phdr-unmapped";
+    return -1;
   }
   for (int i = 0; i < img->count; i++) {
     const elf_segment *seg = &img->segment[i];
@@ -984,10 +1835,11 @@ static int build_program_stack(uint8_t *stack, uint64_t stack_bytes, const elf_i
     close(fd);
   }
 
-  /* argc, argv, the null that ends it, the null that ends an empty environment, and 13
-   * auxiliary pairs plus AT_NULL. The count is fixed, so the vector's address is known
-   * before any of it is written. */
-  const uint64_t aux_pairs = 14;
+  /* argc, argv, the null that ends it, the null that ends an empty environment, and 17
+   * auxiliary pairs plus AT_NULL. AT_SYSINFO_EHDR is intentionally omitted so runtimes
+   * fall back to real supervised syscalls rather than an unmapped vDSO page. The count
+   * is fixed, so the vector's address is known before any of it is written. */
+  const uint64_t aux_pairs = 18;
   const uint64_t words = 1 + (uint64_t)plan->argc + 1 + 1 + 2 * aux_pairs;
   top &= ~(uint64_t)15;
   uint64_t vec_bytes = 0, min_bytes = 0;
@@ -1000,17 +1852,20 @@ static int build_program_stack(uint8_t *stack, uint64_t stack_bytes, const elf_i
     sp -= 8; /* the ABI enters with a 16-byte aligned stack */
   }
   if (sp - base < 64) return -1;
-  uint64_t phdr = 0;
-  if (add_u64(img->segment[0].base, img->phoff, &phdr) != 0) return -1;
+  long clktck = sysconf(_SC_CLK_TCK);
+  uint64_t hz = clktck > 0 ? (uint64_t)clktck : (uint64_t)100;
+  uint64_t hwcap = (uint64_t)getauxval(AT_HWCAP);
+  uint64_t hwcap2 = (uint64_t)getauxval(AT_HWCAP2);
+  uint64_t execfn = plan->argc > 0 ? argp[0] : 0;
   uint64_t *w = (uint64_t *)(uintptr_t)sp;
   uint64_t k = 0;
   w[k++] = (uint64_t)plan->argc;
   for (int i = 0; i < plan->argc; i++) w[k++] = argp[i];
   w[k++] = 0;
   w[k++] = 0; /* envp is empty: the guest is given no environment */
-  w[k++] = 4; w[k++] = PAGE;                              /* AT_PHENT */
+  w[k++] = 4; w[k++] = img->phentsize;                    /* AT_PHENT */
   w[k++] = 5; w[k++] = img->phnum;                        /* AT_PHNUM */
-  w[k++] = 3; w[k++] = phdr;                              /* AT_PHDR */
+  w[k++] = 3; w[k++] = img->phdr_va;                      /* AT_PHDR */
   w[k++] = 6; w[k++] = PAGE;                              /* AT_PAGESZ */
   w[k++] = 9; w[k++] = img->entry;                        /* AT_ENTRY */
   w[k++] = 7; w[k++] = 0;                                 /* AT_BASE: no loader */
@@ -1019,9 +1874,13 @@ static int build_program_stack(uint8_t *stack, uint64_t stack_bytes, const elf_i
   w[k++] = 12; w[k++] = (uint64_t)geteuid();              /* AT_EUID */
   w[k++] = 13; w[k++] = (uint64_t)getgid();               /* AT_GID */
   w[k++] = 14; w[k++] = (uint64_t)getegid();              /* AT_EGID */
+  w[k++] = 16; w[k++] = hwcap;                            /* AT_HWCAP */
+  w[k++] = 17; w[k++] = hz;                               /* AT_CLKTCK */
   w[k++] = 23; w[k++] = 0;                                /* AT_SECURE */
-  w[k++] = 25; w[k++] = random_bytes;                      /* AT_RANDOM */
-  w[k++] = 0; w[k++] = 0;                                  /* AT_NULL */
+  w[k++] = 25; w[k++] = random_bytes;                     /* AT_RANDOM */
+  w[k++] = 26; w[k++] = hwcap2;                           /* AT_HWCAP2 */
+  w[k++] = 31; w[k++] = execfn;                           /* AT_EXECFN */
+  w[k++] = 0; w[k++] = 0;                                 /* AT_NULL */
   if (k != words) return -1; /* the count above and the vector written here disagree */
   *sp_out = sp;
   return 0;
@@ -1337,7 +2196,48 @@ static int copy_output_stage(const char *stage_dir, const char *dest_dir, char *
   return rc;
 }
 
-static void cleanup_root_dir(const char *root_dir, int made_root, int output_staged, const char *output_stage) {
+static void remove_dir_contents_fd(int dir_fd, dev_t root_dev, int depth) {
+  if (depth > ROOT_CLEANUP_MAX_DEPTH) {
+    close(dir_fd);
+    return;
+  }
+  DIR *d = fdopendir(dir_fd);
+  if (d == NULL) {
+    close(dir_fd);
+    return;
+  }
+  int fd = dirfd(d);
+  int removed;
+  do {
+    removed = 0;
+    rewinddir(d);
+    struct dirent *ent;
+    while ((ent = readdir(d)) != NULL) {
+      if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) continue;
+      struct stat est;
+      if (fstatat(fd, ent->d_name, &est, AT_SYMLINK_NOFOLLOW) != 0) continue;
+      if (S_ISDIR(est.st_mode)) {
+        if (est.st_dev != root_dev) {
+          if (unlinkat(fd, ent->d_name, AT_REMOVEDIR) == 0) removed = 1;
+          continue;
+        }
+        int sub_fd = openat(fd, ent->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (sub_fd < 0 && errno == EACCES) {
+          (void)fchmodat(fd, ent->d_name, 0700, 0);
+          sub_fd = openat(fd, ent->d_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        }
+        if (sub_fd >= 0) remove_dir_contents_fd(sub_fd, root_dev, depth + 1);
+        if (unlinkat(fd, ent->d_name, AT_REMOVEDIR) == 0) removed = 1;
+      } else {
+        if (unlinkat(fd, ent->d_name, 0) == 0) removed = 1;
+      }
+    }
+  } while (removed);
+  closedir(d);
+}
+
+static void cleanup_root_dir(const char *root_dir, int made_root, int root_tmpfs,
+                             int output_staged, const char *output_stage) {
   if (output_staged && output_stage != NULL && output_stage[0] != 0) {
     umount2(output_stage, MNT_DETACH);
     rmdir(output_stage);
@@ -1349,7 +2249,18 @@ static void cleanup_root_dir(const char *root_dir, int made_root, int output_sta
       rmdir(fix_dir);
     }
   }
-  if (made_root && root_dir != NULL) rmdir(root_dir);
+  if (root_tmpfs && root_dir != NULL) {
+    umount2(root_dir, MNT_DETACH);
+  }
+  if (made_root && root_dir != NULL) {
+    int rfd = open(root_dir, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (rfd >= 0) {
+      struct stat rst;
+      if (fstat(rfd, &rst) == 0) remove_dir_contents_fd(rfd, rst.st_dev, 0);
+      else close(rfd);
+    }
+    rmdir(root_dir);
+  }
 }
 
 /* ---- the child ------------------------------------------------------- */
@@ -1373,10 +2284,17 @@ static void child_run(const guest_plan *plan) {
   int fixture_mounted = 0;
   if (read_fd >= 0 && plan->root != NULL) {
     char target[4096];
-    if (snprintf(target, sizeof target, "%s/fixture", plan->root) > 0 && mkdir(target, 0555) == 0 &&
-        mount(plan->fixture_dir, target, NULL, MS_BIND | MS_REC, NULL) == 0 &&
-        mount(NULL, target, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) == 0)
-      fixture_mounted = 1;
+    if (snprintf(target, sizeof target, "%s/fixture", plan->root) > 0 && mkdir(target, 0555) == 0) {
+      /* A bind mount takes its source's flags, so the read-only flag has to be set by a second
+       * call; asking for it on the bind itself is ignored by the kernel and would leave a writable
+       * fixture in the guest's root. Where that second call is refused, the mount is taken down
+       * again: the guest then has no fixture, and the run says so instead of running against a
+       * directory it can write to. */
+      if (mount(plan->fixture_dir, target, NULL, MS_BIND | MS_REC, NULL) == 0) {
+        if (mount(NULL, target, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) == 0) fixture_mounted = 1;
+        else umount2(target, MNT_DETACH);
+      }
+    }
   }
   int output_mounted = 0;
   if (plan->root != NULL && chroot(plan->root) == 0 && chdir("/") == 0) root_ok = 1;
@@ -1397,6 +2315,68 @@ static void child_run(const guest_plan *plan) {
     for (int i = 0; i < plan->elf->count; i++) {
       if (add_u64(mapped, plan->elf->segment[i].len, &mapped) != 0) _exit(CHILD_ELF_LAYOUT);
     }
+  } else if (plan->foreign_ro_count > 0 || plan->code_va_given != 0) {
+    /* Map the leaf code and every verified read-only RODATA region inside one contiguous
+     * PROT_NONE virtual reservation so every relative VA (RIP-relative / ADRP) is preserved
+     * verbatim while all gap pages and outer guards stay PROT_NONE. */
+    uint64_t pmask = ~(PAGE - 1);
+    uint64_t code_va = plan->code_va_given != 0 ? plan->code_va : 0;
+    uint64_t code_end = 0;
+    if (add_u64(code_va, plan->code_len, &code_end) != 0) _exit(CHILD_ELF_LAYOUT);
+    uint64_t code_page_lo = code_va & pmask;
+    uint64_t code_page_hi = 0;
+    if (round_up_page(code_end, &code_page_hi) != 0 || code_page_hi <= code_page_lo) _exit(CHILD_ELF_LAYOUT);
+    uint64_t span_lo = code_page_lo;
+    uint64_t span_hi = code_page_hi;
+    uint64_t ro_lo[MAX_FOREIGN_RODATA];
+    uint64_t ro_hi[MAX_FOREIGN_RODATA];
+    for (int r = 0; r < plan->foreign_ro_count; r++) {
+      uint64_t rva = plan->foreign_ro[r].va;
+      uint64_t rlen = plan->foreign_ro[r].len;
+      uint64_t rend = 0;
+      if (rlen == 0 || add_u64(rva, rlen, &rend) != 0) _exit(CHILD_ELF_LAYOUT);
+      ro_lo[r] = rva & pmask;
+      if (round_up_page(rend, &ro_hi[r]) != 0 || ro_hi[r] <= ro_lo[r]) _exit(CHILD_ELF_LAYOUT);
+      if (ro_lo[r] < code_page_hi && code_page_lo < ro_hi[r]) _exit(CHILD_ELF_LAYOUT);
+      for (int q = 0; q < r; q++) {
+        if (ro_lo[r] < ro_hi[q] && ro_lo[q] < ro_hi[r]) _exit(CHILD_ELF_LAYOUT);
+      }
+      if (ro_lo[r] < span_lo) span_lo = ro_lo[r];
+      if (ro_hi[r] > span_hi) span_hi = ro_hi[r];
+    }
+    uint64_t span_bytes = span_hi - span_lo;
+    uint64_t total_res = 0;
+    if (span_bytes == 0 || span_bytes > MAX_FOREIGN_VA_SPAN ||
+        add_u64(span_bytes, 2 * PAGE, &total_res) != 0)
+      _exit(CHILD_ELF_LAYOUT);
+    void *res = mmap(NULL, total_res, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (res == MAP_FAILED) _exit(CHILD_ELF_LAYOUT);
+    uint64_t res_inner = (uint64_t)(uintptr_t)((uint8_t *)res + PAGE);
+    /* Unsigned wrap-safe translation: `va_mapped = res_inner + (va - span_lo)`. */
+    uint64_t code_map_addr = res_inner + (code_page_lo - span_lo);
+    uint64_t code_map_len = code_page_hi - code_page_lo;
+    uint64_t code_entry_addr = res_inner + (code_va - span_lo);
+    if (mprotect((void *)(uintptr_t)code_map_addr, code_map_len, PROT_READ | PROT_WRITE) != 0) _exit(121);
+#if GUEST_ELF_MACHINE == 62
+    memset((void *)(uintptr_t)code_map_addr, 0xcc, code_map_len);
+#endif
+    memcpy((void *)(uintptr_t)code_entry_addr, plan->code, plan->code_len);
+    __builtin___clear_cache((char *)(uintptr_t)code_entry_addr,
+                            (char *)(uintptr_t)code_entry_addr + plan->code_len);
+    if (mprotect((void *)(uintptr_t)code_map_addr, code_map_len, PROT_READ | PROT_EXEC) != 0) _exit(121);
+    g_share->code_base = code_entry_addr;
+    g_share->code_len = plan->code_len;
+    add_region(REG_CODE, PERM_RX, code_map_addr, code_map_len, 0);
+    for (int r = 0; r < plan->foreign_ro_count; r++) {
+      uint64_t rmap_addr = res_inner + (ro_lo[r] - span_lo);
+      uint64_t rmap_len = ro_hi[r] - ro_lo[r];
+      uint64_t rdata_addr = res_inner + (plan->foreign_ro[r].va - span_lo);
+      if (mprotect((void *)(uintptr_t)rmap_addr, rmap_len, PROT_READ | PROT_WRITE) != 0) _exit(CHILD_ELF_LAYOUT);
+      memcpy((void *)(uintptr_t)rdata_addr, plan->foreign_ro[r].data, plan->foreign_ro[r].len);
+      if (mprotect((void *)(uintptr_t)rmap_addr, rmap_len, PROT_READ) != 0) _exit(CHILD_ELF_LAYOUT);
+      add_region(REG_RODATA, PERM_R, rmap_addr, rmap_len, 0);
+    }
+    if (add_u64(mapped, total_res, &mapped) != 0) _exit(CHILD_ELF_LAYOUT);
   } else {
     uint64_t code_total = 0, code_pages = 0;
     if (round_up_page(plan->code_len, &code_pages) != 0) _exit(121);
@@ -1415,20 +2395,30 @@ static void child_run(const guest_plan *plan) {
   if (round_up_page(plan->input_len, &input_pages_bytes) != 0 ||
       add_u64(input_pages_bytes, 2 * PAGE, &input_total) != 0)
     _exit(122);
-  void *input_run = mmap((void *)(uintptr_t)INPUT_BASE, input_total, PROT_NONE,
-                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
-  if (input_run == MAP_FAILED)
-    input_run = mmap(NULL, input_total, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-  if (input_run == MAP_FAILED) _exit(122);
+  void *input_run;
+  if (plan->input_addr != 0) {
+    /* Pinned: the run fails if the address is taken, because the caller's case holds
+     * pointers computed against it. */
+    input_run = mmap((void *)(uintptr_t)plan->input_addr, input_total, PROT_NONE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (input_run == MAP_FAILED) _exit(CHILD_INPUT_ADDR);
+  } else {
+    input_run = mmap((void *)(uintptr_t)INPUT_BASE, input_total, PROT_NONE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (input_run == MAP_FAILED)
+      input_run = mmap(NULL, input_total, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (input_run == MAP_FAILED) _exit(122);
+  }
   uint8_t *body = (uint8_t *)input_run + PAGE;
   if (input_pages_bytes > 0) {
     if (mprotect(body, input_pages_bytes, PROT_READ | PROT_WRITE) != 0) _exit(122);
     memcpy(body + input_pages_bytes - plan->input_len, plan->input, plan->input_len);
-    if (mprotect(body, input_pages_bytes, PROT_READ) != 0) _exit(122);
+    if (mprotect(body, input_pages_bytes, g_rw_input ? (PROT_READ | PROT_WRITE) : PROT_READ) != 0) _exit(122);
     add_region(REG_INPUT, PERM_R, (uint64_t)(uintptr_t)body, input_pages_bytes, 0);
   }
   uint8_t *buf = body + input_pages_bytes - plan->input_len;
   g_share->input_base = (uint64_t)(uintptr_t)buf;
+  g_share->input_len = plan->input_len;
   add_region(REG_INPUT_GUARD, PERM_NONE, (uint64_t)(uintptr_t)body + input_pages_bytes, PAGE, 0);
 
   uint64_t stack_total = 0;
@@ -1454,7 +2444,8 @@ static void child_run(const guest_plan *plan) {
   uint64_t cpu_s = (plan->cpu_ms + 999) / 1000;
   if (cpu_s < 1) cpu_s = 1;
   uint64_t as_limit = 0;
-  if (add_u64(mapped, plan->rss_bytes, &as_limit) != 0) _exit(CHILD_ELF_LAYOUT);
+  uint64_t virt_headroom = plan->max_virtual_bytes > plan->rss_bytes ? plan->max_virtual_bytes : plan->rss_bytes;
+  if (add_u64(mapped, virt_headroom, &as_limit) != 0) _exit(CHILD_ELF_LAYOUT);
   uint64_t fsize_limit = plan->output_dir != NULL ? OUTPUT_FSIZE_LIMIT : 0;
   set_limit(RLIMIT_CORE, 0, 0);
   set_limit(RLIMIT_CPU, cpu_s, cpu_s + 1);
@@ -1465,16 +2456,139 @@ static void child_run(const guest_plan *plan) {
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(120);
 
   g_entry_code = (void *)(uintptr_t)g_share->code_base;
+#if GUEST_SUPPORTS_ENTRY_REGS
+  g_foreign_rbx = 0;
+  g_foreign_load_rbx = 0;
+  g_foreign_zero_xmm15 = 0;
+  g_foreign_ret_stack_off = -1;
+  for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) g_entry_regs[i] = 0;
+  g_entry_regs[0] = (uint64_t)(uintptr_t)buf;
+  g_entry_regs[1] = plan->input_len;
+  for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) {
+    if ((plan->entry_regs_given & (1u << (unsigned)i)) == 0) continue;
+    uint64_t value = plan->entry_regs[i];
+    if (plan->entry_regs_relative & (1u << (unsigned)i)) value += (uint64_t)(uintptr_t)buf;
+    g_entry_regs[i] = value;
+  }
+  g_entry_vecs_given = plan->entry_vecs_given != 0;
+  g_store_vecs = g_read_vecs;
+  if (plan->entry_vecs_given != 0) memcpy(g_entry_vecs, plan->entry_vecs, sizeof g_entry_vecs);
+  if (plan->foreign_abi != FOREIGN_ABI_NONE) {
+    uint64_t reserve = (plan->caller_stack_bytes + 15ULL) & ~(uint64_t)15;
+    if (reserve >= stack_bytes / 2) _exit(123);
+    uint8_t *entry_sp = (uint8_t *)stack_top - reserve;
+    if (reserve > 0) memset(entry_sp, 0, reserve);
+    stack_top = (void *)entry_sp;
+    g_share->stack_top = (uint64_t)(uintptr_t)stack_top;
+    for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) g_entry_regs[i] = 0;
+    if (plan->foreign_abi == FOREIGN_ABI_SYSV) {
+      if (plan->foreign_sig == FOREIGN_SIG_U64_TO_U64) {
+        g_entry_regs[0] = plan->u64_arg; /* rdi */
+      } else if (plan->foreign_sig == FOREIGN_SIG_BYTES_SLICE_TO_U64) {
+        g_entry_regs[0] = (uint64_t)(uintptr_t)buf; /* rdi */
+        g_entry_regs[1] = plan->input_len;          /* rsi */
+        g_entry_regs[2] = plan->input_len;          /* rdx = cap */
+      } else {
+        g_entry_regs[0] = (uint64_t)(uintptr_t)buf; /* rdi */
+        g_entry_regs[1] = plan->input_len;          /* rsi */
+      }
+    } else if (plan->foreign_abi == FOREIGN_ABI_GO_INTERNAL) {
+      g_foreign_load_rbx = 1;
+      g_foreign_zero_xmm15 = 1;
+      if (plan->foreign_sig == FOREIGN_SIG_U64_TO_U64) {
+        g_entry_regs[6] = plan->u64_arg; /* rax */
+        g_foreign_rbx = 0;
+      } else if (plan->foreign_sig == FOREIGN_SIG_BYTES_SLICE_TO_U64) {
+        g_entry_regs[6] = (uint64_t)(uintptr_t)buf; /* rax */
+        g_foreign_rbx = plan->input_len;            /* rbx */
+        g_entry_regs[3] = plan->input_len;          /* rcx = cap */
+      } else {
+        g_entry_regs[6] = (uint64_t)(uintptr_t)buf; /* rax */
+        g_foreign_rbx = plan->input_len;            /* rbx */
+      }
+    } else if (plan->foreign_abi == FOREIGN_ABI_GO_ABI0) {
+      g_foreign_load_rbx = 1;
+      g_foreign_rbx = 0;
+      /* `callq` pushes 8-byte return PC at `entry_sp - 8`, so inside the callee
+       * `[callee_rsp + 8]` maps to `entry_sp + 0`. After `ret`, `rsp == entry_sp`. */
+      uint64_t *slots = (uint64_t *)entry_sp;
+      if (plan->foreign_sig == FOREIGN_SIG_U64_TO_U64) {
+        slots[0] = plan->u64_arg;
+        g_foreign_ret_stack_off = 8;
+      } else if (plan->foreign_sig == FOREIGN_SIG_BYTES_SLICE_TO_U64) {
+        slots[0] = (uint64_t)(uintptr_t)buf;
+        slots[1] = plan->input_len;
+        slots[2] = plan->input_len;
+        g_foreign_ret_stack_off = 24;
+      } else {
+        slots[0] = (uint64_t)(uintptr_t)buf;
+        slots[1] = plan->input_len;
+        g_foreign_ret_stack_off = 16;
+      }
+    }
+  }
+#else
+  /* The AArch64 stub loads x0, x1, and x2 from these symbols. */
   g_entry_buf = buf;
   g_entry_len = plan->input_len;
+  g_entry_x2 = 0;
+  g_foreign_ret_stack_off = -1;
+  if (plan->foreign_abi != FOREIGN_ABI_NONE) {
+    uint64_t prefix = (plan->foreign_abi == FOREIGN_ABI_GO_INTERNAL || plan->foreign_abi == FOREIGN_ABI_GO_ABI0) ? 8ULL : 0ULL;
+    uint64_t reserve = (prefix + plan->caller_stack_bytes + 15ULL) & ~(uint64_t)15;
+    if (reserve >= stack_bytes / 2) _exit(123);
+    uint8_t *entry_sp = (uint8_t *)stack_top - reserve;
+    if (reserve > 0) memset(entry_sp, 0, reserve);
+    stack_top = (void *)entry_sp;
+    g_share->stack_top = (uint64_t)(uintptr_t)stack_top;
+    if (plan->foreign_abi == FOREIGN_ABI_AAPCS64 || plan->foreign_abi == FOREIGN_ABI_GO_INTERNAL) {
+      if (plan->foreign_sig == FOREIGN_SIG_U64_TO_U64) {
+        g_entry_buf = (void *)(uintptr_t)plan->u64_arg;
+        g_entry_len = 0;
+        g_entry_x2 = 0;
+      } else if (plan->foreign_sig == FOREIGN_SIG_BYTES_SLICE_TO_U64) {
+        g_entry_buf = buf;
+        g_entry_len = plan->input_len;
+        g_entry_x2 = plan->input_len;
+      } else {
+        g_entry_buf = buf;
+        g_entry_len = plan->input_len;
+        g_entry_x2 = 0;
+      }
+    } else if (plan->foreign_abi == FOREIGN_ABI_GO_ABI0) {
+      g_entry_buf = NULL;
+      g_entry_len = 0;
+      g_entry_x2 = 0;
+      /* On AArch64 `blr` does not push LR, so `[callee_sp + 0..7]` is the reserved caller LR slot
+       * and args start at `entry_sp + 8`. */
+      uint64_t *slots = (uint64_t *)(entry_sp + 8);
+      if (plan->foreign_sig == FOREIGN_SIG_U64_TO_U64) {
+        slots[0] = plan->u64_arg;
+        g_foreign_ret_stack_off = 16;
+      } else if (plan->foreign_sig == FOREIGN_SIG_BYTES_SLICE_TO_U64) {
+        slots[0] = (uint64_t)(uintptr_t)buf;
+        slots[1] = plan->input_len;
+        slots[2] = plan->input_len;
+        g_foreign_ret_stack_off = 32;
+      } else {
+        slots[0] = (uint64_t)(uintptr_t)buf;
+        slots[1] = plan->input_len;
+        g_foreign_ret_stack_off = 24;
+      }
+    }
+  }
+#endif
   g_entry_stack = stack_top;
 
   long landlock_abi = 0;
   int fs_ok = install_landlock(read_fd, write_fd, &landlock_abi) == 0;
-  /* With a root to enter, the fixture directory is bind-mounted MS_RDONLY. Without a root,
-   * Landlock is the only boundary protecting the fixture, and Landlock ABI 1/2 lacks the
-   * TRUNCATE right (allowing O_RDONLY|O_TRUNC to truncate host fixture files), so refuse
-   * Landlock-only fixtures unless Landlock ABI >= 3 enforces TRUNCATE. */
+  /* The fixture directory is bind-mounted MS_RDONLY when the root can be entered. Where that
+   * mount is refused, Landlock protects the fixture instead, and Landlock ABI 1/2 lacks the
+   * TRUNCATE right (allowing O_RDONLY|O_TRUNC to truncate host fixture files), so a fixture
+   * without the mount is refused unless Landlock ABI >= 3 enforces TRUNCATE, and only where no
+   * root was entered: under a root the guest can reach /fixture and nothing else, so a ruleset
+   * naming the host path would guard a directory the guest cannot see while /fixture stays empty.
+   * A root without its mount is a run with no fixture, and it refuses rather than pretending. */
   int fixture_ok = fixture_mounted || (read_fd >= 0 && fs_ok && !root_ok && landlock_abi >= 3);
   if (read_fd >= 0 && !fixture_ok) _exit(CHILD_NO_FIXTURE);
   if (read_fd >= 0) close(read_fd);
@@ -1490,9 +2604,11 @@ static void child_run(const guest_plan *plan) {
    * file access where it does not. With neither, the guest would run with the host's file
    * system in reach, which is a setup error and not a weaker run: the guest never starts. */
   if (!root_ok && !fs_ok) _exit(CHILD_NO_ISOLATION);
-  /* When Landlock is the only filesystem boundary, tighten seccomp to block path-based
-   * metadata syscalls and O_PATH opens that Landlock does not restrict. */
-  if (!root_ok) build_filter(0);
+  /* Rebuild seccomp in the child with the child's own PID so `tgkill` is pinned strictly
+   * to the child's single-thread `(tgid, tid)`, and Landlock-only / non-tmpfs guards apply. */
+  int allow_path_meta = root_ok ? 1 : 0;
+  int allow_create = (root_ok && !fs_ok && !plan->root_tmpfs) ? 0 : 1;
+  build_filter(allow_path_meta, allow_create, (uint32_t)getpid());
 
   /* The shared page carries addresses and the isolation result. Unmap it from the child
    * before stopping for the tracer so the guest has no mapping to remap or modify. */
@@ -1516,9 +2632,14 @@ static void child_run(const guest_plan *plan) {
 typedef struct { uint8_t *data; uint64_t len, cap, limit; int truncated; } capture;
 
 /* Read what is there now. Bytes past the cap are counted and dropped, so a guest that
- * writes a lot cannot make the parent allocate more than `limit`. */
+ * writes a lot cannot make the parent allocate more than `limit`. Every read is preceded by a
+ * poll with no wait: a read only happens when a byte is known to be there, so the loop that
+ * enforces the guest's deadline can never block on a descriptor, whatever flag anyone has set. */
 static void drain(int fd, capture *c) {
   for (;;) {
+    struct pollfd ready = {fd, POLLIN, 0};
+    int r = poll(&ready, 1, 0);
+    if (r <= 0 || (ready.revents & POLLIN) == 0) return;
     uint8_t chunk[8192];
     ssize_t n = read(fd, chunk, sizeof chunk);
     if (n <= 0) return;
@@ -1544,6 +2665,12 @@ static void drain(int fd, capture *c) {
  * where `rip` falls in the bytes the caller named when it falls there at all, which is the
  * offset the host turns into a source line. */
 #define MAX_HW_HITS 64
+#define COV_MAX_SAFE 9007199254740991ULL
+#define COV_DEFAULT_MAX_STEPS 1000000ULL
+#define COV_CEILING_MAX_STEPS 100000000ULL
+#define COV_EDGE_BUCKETS 8192u
+#define COV_MAX_EDGES 4096u
+
 typedef struct {
   int slot, kind, hit, has_offset;
   uint64_t rip, addr, image_off;
@@ -1551,15 +2678,81 @@ typedef struct {
 } hw_hit;
 
 typedef struct {
-  int outcome, status, sig, timed_out, have_fault, started, returned, reaped, exit_code, out_fd, err_fd;
+  uint32_t from, to;
+  uint64_t hits;
+  int used;
+} cov_edge;
+
+typedef struct {
+  uint64_t seccomp_nr;
+  int outcome, status, sig, timed_out, rss_exceeded, have_fault, started, returned, reaped, exit_code, out_fd, err_fd, pipe_fd;
   int offset_known, hw_armed;
+  uint64_t advisory_rss_limit;
   int hw_hit_count, hw_hits_truncated, hw_slot_hits[GUEST_HW_SLOTS];
   hw_hit hit[MAX_HW_HITS];
   uint64_t steps, wall_us, result;
+  /* Each call a re-entrant run made, in order, and how many there were. */
+  int calls_done;
+  uint64_t call_results[MAX_CALLS];
+  int have_pipe_out;
+  int have_vectors;
+  uint8_t vectors[16][16];
   fault_rec fault;
   trace_step *trace;
-  capture out, err;
+  uint64_t *cov_insns;
+  uint64_t cov_code_len;
+  cov_edge *cov_edges;
+  uint32_t cov_edge_count;
+  uint64_t cov_steps, cov_max_steps;
+  uint32_t cov_prev_off;
+  int cov_have_prev, cov_truncated, cov_saturated;
+  capture out, err, pipe_out;
 } run_state;
+
+static inline void cov_inc(uint64_t *slot, int *saturated) {
+  if (*slot >= COV_MAX_SAFE) {
+    *slot = COV_MAX_SAFE;
+    *saturated = 1;
+  } else {
+    (*slot)++;
+  }
+}
+
+static void cov_record_edge(run_state *st, uint32_t from, uint32_t to) {
+  if (st->cov_edges == NULL) return;
+  uint32_t h = ((from * 2654435761u) ^ (to * 2246822519u)) & (COV_EDGE_BUCKETS - 1u);
+  for (uint32_t probe = 0; probe < COV_EDGE_BUCKETS; probe++) {
+    uint32_t idx = (h + probe) & (COV_EDGE_BUCKETS - 1u);
+    cov_edge *e = &st->cov_edges[idx];
+    if (!e->used) {
+      if (st->cov_edge_count >= COV_MAX_EDGES) {
+        st->cov_truncated = 1;
+        st->cov_saturated = 1;
+        return;
+      }
+      e->from = from;
+      e->to = to;
+      e->hits = 1;
+      e->used = 1;
+      st->cov_edge_count++;
+      return;
+    }
+    if (e->from == from && e->to == to) {
+      cov_inc(&e->hits, &st->cov_saturated);
+      return;
+    }
+  }
+  st->cov_truncated = 1;
+  st->cov_saturated = 1;
+}
+
+static int cov_edge_cmp(const void *a, const void *b) {
+  const cov_edge *ea = (const cov_edge *)a;
+  const cov_edge *eb = (const cov_edge *)b;
+  if (ea->from != eb->from) return ea->from < eb->from ? -1 : 1;
+  if (ea->to != eb->to) return ea->to < eb->to ? -1 : 1;
+  return 0;
+}
 
 /* Kill the guest and reap it. A traced task that is stopped reports its stop again, so
  * resume it until its death is reported. `reaped` records that this path saw the child
@@ -1571,10 +2764,15 @@ static void kill_and_reap(int pid, run_state *st) {
   kill(pid, SIGKILL);
   kill(-pid, SIGKILL);
   for (;;) {
-    pid_t got = waitpid(pid, &st->status, 0);
-    if (got == pid) {
-      if (WIFEXITED(st->status) || WIFSIGNALED(st->status)) break;
-      ptrace(PTRACE_CONT, pid, NULL, NULL);
+    int ws = 0;
+    pid_t got = waitpid(-1, &ws, __WALL);
+    if (got > 0) {
+      if (WIFEXITED(ws) || WIFSIGNALED(ws)) {
+        if (got == pid) st->status = ws;
+        continue;
+      }
+      kill(got, SIGKILL);
+      ptrace(PTRACE_CONT, got, NULL, NULL);
       continue;
     }
     if (got < 0 && errno == EINTR) continue;
@@ -1583,7 +2781,8 @@ static void kill_and_reap(int pid, run_state *st) {
   st->reaped = 1;
 }
 
-typedef struct { capture *out, *err; int out_fd, err_fd; } pipes;
+typedef struct { capture *out, *err, *pipe; int out_fd, err_fd, pipe_fd; } pipes;
+
 
 /* Wait for one stop or exit, draining the pipes meanwhile.
  * 1 = stopped or exited, 0 = deadline passed, -1 = the child is gone.
@@ -1592,19 +2791,526 @@ typedef struct { capture *out, *err; int out_fd, err_fd; } pipes;
  * yields instead of sleeping on a poll timeout, which keeps a round trip in the
  * microsecond range. A child running under a plain continue needs no polling either, but
  * the deadline still has to be checked, so there the parent sleeps briefly. */
-static int wait_stop(int pid, int *status, uint64_t deadline, pipes *pl, int *timed_out, int spin) {
-  struct pollfd fds[2] = {{pl->out_fd, POLLIN, 0}, {pl->err_fd, POLLIN, 0}};
-  /* A stop that arrives within a few hundred yields is the common case: the guest went
-   * straight from a resumed stop into the next trap. Yielding first keeps that round trip
-   * in the microsecond range instead of paying a poll timeout for it. A guest that runs
-   * for longer sleeps on the pipes and costs nothing. */
-  uint64_t yields = spin ? 1u << 30 : 500;
+/* ---- kernel-enforced cgroup v2 memory boundary ----------------------- */
+
+typedef struct {
+  int active;
+  int parent_fd;
+  int leaf_fd;
+  char leaf_name[128];
+} cgroup_ctx;
+
+static void cgroup_init(cgroup_ctx *cg) {
+  cg->active = 0;
+  cg->parent_fd = -1;
+  cg->leaf_fd = -1;
+  cg->leaf_name[0] = '\0';
+}
+
+static int cgroup_read_at(int dirfd, const char *name, char *buf, size_t cap) {
+  int fd = openat(dirfd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) return -1;
+  ssize_t n = read(fd, buf, cap - 1);
+  close(fd);
+  if (n < 0) return -1;
+  buf[n] = '\0';
+  return 0;
+}
+
+static int cgroup_write_at(int dirfd, const char *name, const char *text) {
+  int fd = openat(dirfd, name, O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) return -1;
+  size_t len = strlen(text);
+  ssize_t n = write(fd, text, len);
+  int saved = errno;
+  close(fd);
+  errno = saved;
+  return (n >= 0 && (size_t)n == len) ? 0 : -1;
+}
+
+/* Open a validated cgroup v2 directory under `/sys/fs/cgroup` without following symlinks. */
+static int cgroup_open_verified_dir(const char *path) {
+  if (path == NULL || strncmp(path, "/sys/fs/cgroup", 14) != 0) return -1;
+  if (path[14] != '\0' && path[14] != '/') return -1;
+  int root = open("/sys/fs/cgroup", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (root < 0) return -1;
+  struct statfs sfs;
+  if (fstatfs(root, &sfs) != 0 || (unsigned long)sfs.f_type != CGROUP2_SUPER_MAGIC_VAL) {
+    close(root);
+    return -1;
+  }
+  const char *rel = path + 14;
+  while (*rel == '/') rel++;
+  if (*rel == '\0') return root;
+  int cur = root;
+  while (*rel != '\0') {
+    const char *slash = strchr(rel, '/');
+    size_t clen = slash != NULL ? (size_t)(slash - rel) : strlen(rel);
+    if (clen == 0 || clen >= 255) {
+      close(cur);
+      return -1;
+    }
+    char comp[256];
+    memcpy(comp, rel, clen);
+    comp[clen] = '\0';
+    if (strcmp(comp, ".") == 0 || strcmp(comp, "..") == 0) {
+      close(cur);
+      return -1;
+    }
+    int next = openat(cur, comp, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    close(cur);
+    if (next < 0) return -1;
+    if (fstatfs(next, &sfs) != 0 || (unsigned long)sfs.f_type != CGROUP2_SUPER_MAGIC_VAL) {
+      close(next);
+      return -1;
+    }
+    cur = next;
+    rel += clen;
+    while (*rel == '/') rel++;
+  }
+  return cur;
+}
+
+static int read_proc_cgroup_v2_path(const char *proc_path, char *out, size_t cap) {
+  int fd = open(proc_path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return -1;
+  char buf[4096];
+  ssize_t n = read(fd, buf, sizeof buf - 1);
+  close(fd);
+  if (n <= 0) return -1;
+  buf[n] = '\0';
+  char *line = buf;
+  while (line != NULL && *line != '\0') {
+    char *nl = strchr(line, '\n');
+    if (nl != NULL) *nl = '\0';
+    if (strncmp(line, "0::", 3) == 0) {
+      const char *rel = line + 3;
+      if (strlen(rel) + 1 > cap) return -1;
+      snprintf(out, cap, "%s", rel);
+      return 0;
+    }
+    line = nl != NULL ? nl + 1 : NULL;
+  }
+  return -1;
+}
+
+static int cgroup_has_word(const char *list, const char *word) {
+  size_t wlen = strlen(word);
+  const char *p = list;
+  while (*p != '\0') {
+    while (*p == ' ' || *p == '\t' || *p == '\n') p++;
+    const char *start = p;
+    while (*p != '\0' && *p != ' ' && *p != '\t' && *p != '\n') p++;
+    if ((size_t)(p - start) == wlen && memcmp(start, word, wlen) == 0) return 1;
+  }
+  return 0;
+}
+
+static int cgroup_discover_parent_fd(const char *override_root) {
+  char path[4096];
+  if (override_root != NULL && override_root[0] != '\0') {
+    return cgroup_open_verified_dir(override_root);
+  }
+  char rel[2048];
+  if (read_proc_cgroup_v2_path("/proc/self/cgroup", rel, sizeof rel) != 0) return -1;
+  if (rel[0] == '/' && rel[1] == '\0') {
+    snprintf(path, sizeof path, "/sys/fs/cgroup");
+  } else {
+    snprintf(path, sizeof path, "/sys/fs/cgroup%s", rel);
+  }
+  return cgroup_open_verified_dir(path);
+}
+
+static void cgroup_cleanup(cgroup_ctx *cg) {
+  if (!cg->active) return;
+  if (cg->leaf_fd >= 0) {
+    (void)cgroup_write_at(cg->leaf_fd, "cgroup.kill", "1\n");
+    char procs[4096];
+    if (cgroup_read_at(cg->leaf_fd, "cgroup.procs", procs, sizeof procs) == 0) {
+      char *p = procs;
+      while (*p != '\0') {
+        char *end = NULL;
+        long v = strtol(p, &end, 10);
+        if (end == p) break;
+        if (v > 1) kill((pid_t)v, SIGKILL);
+        p = end;
+        while (*p == '\n' || *p == ' ' || *p == '\t') p++;
+      }
+    }
+    close(cg->leaf_fd);
+    cg->leaf_fd = -1;
+  }
+  if (cg->parent_fd >= 0) {
+    if (cg->leaf_name[0] != '\0') {
+      for (int attempt = 0; attempt < 40; attempt++) {
+        if (unlinkat(cg->parent_fd, cg->leaf_name, AT_REMOVEDIR) == 0) break;
+        if (errno == ENOENT) break;
+        struct timespec ts = {0, 5 * 1000 * 1000};
+        nanosleep(&ts, NULL);
+      }
+    }
+    close(cg->parent_fd);
+    cg->parent_fd = -1;
+  }
+  cg->leaf_name[0] = '\0';
+  cg->active = 0;
+}
+
+static cgroup_ctx *g_active_cg = NULL;
+static void cgroup_atexit_cleanup(void) {
+  if (g_active_cg != NULL) cgroup_cleanup(g_active_cg);
+}
+
+static int host_has_active_swap(void) {
+  int fd = open("/proc/swaps", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return 1; /* Fail closed when host swap state cannot be read. */
+  char buf[4096];
+  ssize_t n = read(fd, buf, sizeof buf - 1);
+  close(fd);
+  if (n < 0) return 1;
+  buf[n] = '\0';
+  char *nl = strchr(buf, '\n');
+  if (nl == NULL) return 0;
+  const char *p = nl + 1;
+  while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+  return *p != '\0' ? 1 : 0;
+}
+
+/* Close every open descriptor >= `min_fd` in the child before entering guest code.
+ * Checks `close_range`'s return value and falls back to `/proc/self/fd` or bounded
+ * `RLIMIT_NOFILE`, failing closed (`_exit(126)`) if any descriptor cannot be closed. */
+static void close_fds_from(int min_fd) {
+  if (syscall(SYS_close_range, (unsigned int)min_fd, ~0u, 0) == 0) return;
+  int dirfd = open("/proc/self/fd", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (dirfd >= 0) {
+    DIR *d = fdopendir(dirfd);
+    if (d == NULL) _exit(126);
+    int fds[1024];
+    int n = 0;
+    for (;;) {
+      struct dirent *ent = readdir(d);
+      if (ent == NULL) break;
+      if (ent->d_name[0] < '0' || ent->d_name[0] > '9') continue;
+      char *end = NULL;
+      long fd = strtol(ent->d_name, &end, 10);
+      if (end == NULL || *end != '\0' || fd < (long)min_fd || fd == dirfd) continue;
+      if (n < (int)(sizeof fds / sizeof fds[0])) fds[n++] = (int)fd;
+      else if (close((int)fd) != 0 && errno != EBADF) _exit(126);
+    }
+    closedir(d);
+    for (int i = 0; i < n; i++) {
+      if (close(fds[i]) != 0 && errno != EBADF) _exit(126);
+    }
+    return;
+  }
+  struct rlimit rl;
+  if (getrlimit(RLIMIT_NOFILE, &rl) != 0 || rl.rlim_cur == RLIM_INFINITY || rl.rlim_cur > 1048576ULL) {
+    _exit(126);
+  }
+  for (int fd = min_fd; (rlim_t)fd < rl.rlim_cur; fd++) {
+    if (close(fd) != 0 && errno != EBADF) _exit(126);
+  }
+}
+
+static int cgroup_create_and_configure(const char *override_root, uint64_t rss_bytes, cgroup_ctx *cg,
+                                       char *reason, size_t reason_cap) {
+  cgroup_init(cg);
+  int parent_fd = cgroup_discover_parent_fd(override_root);
+  if (parent_fd < 0) {
+    snprintf(reason, reason_cap, "no writable cgroup v2 parent directory");
+    return -1;
+  }
+  char sub[512];
+  if (cgroup_read_at(parent_fd, "cgroup.subtree_control", sub, sizeof sub) != 0) {
+    close(parent_fd);
+    snprintf(reason, reason_cap, "cannot read cgroup.subtree_control");
+    return -1;
+  }
+  if (!cgroup_has_word(sub, "memory")) {
+    if (cgroup_write_at(parent_fd, "cgroup.subtree_control", "+memory\n") != 0 ||
+        cgroup_read_at(parent_fd, "cgroup.subtree_control", sub, sizeof sub) != 0 ||
+        !cgroup_has_word(sub, "memory")) {
+      close(parent_fd);
+      snprintf(reason, reason_cap, "memory controller is not enabled in cgroup.subtree_control");
+      return -1;
+    }
+  }
+  static uint64_t cg_seq = 0;
+  cg_seq++;
+  snprintf(cg->leaf_name, sizeof cg->leaf_name, "zero-guest-%d-%llu", (int)getpid(), (unsigned long long)cg_seq);
+  if (mkdirat(parent_fd, cg->leaf_name, 0700) != 0) {
+    close(parent_fd);
+    cg->leaf_name[0] = '\0';
+    snprintf(reason, reason_cap, "cannot create transient cgroup directory (errno=%d)", errno);
+    return -1;
+  }
+  int leaf_fd = openat(parent_fd, cg->leaf_name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+  if (leaf_fd < 0) {
+    unlinkat(parent_fd, cg->leaf_name, AT_REMOVEDIR);
+    close(parent_fd);
+    cg->leaf_name[0] = '\0';
+    snprintf(reason, reason_cap, "cannot open transient cgroup directory");
+    return -1;
+  }
+  cg->parent_fd = parent_fd;
+  cg->leaf_fd = leaf_fd;
+  cg->active = 1;
+
+  char numbuf[64], readback[128];
+  snprintf(numbuf, sizeof numbuf, "%llu\n", (unsigned long long)rss_bytes);
+  if (cgroup_write_at(leaf_fd, "memory.max", numbuf) != 0 ||
+      cgroup_read_at(leaf_fd, "memory.max", readback, sizeof readback) != 0) {
+    cgroup_cleanup(cg);
+    snprintf(reason, reason_cap, "cannot write/verify memory.max");
+    return -1;
+  }
+  char *end = NULL;
+  unsigned long long verified_max = strtoull(readback, &end, 10);
+  if (end == readback || verified_max == 0 || verified_max > (unsigned long long)(rss_bytes + PAGE)) {
+    cgroup_cleanup(cg);
+    snprintf(reason, reason_cap, "memory.max readback mismatch");
+    return -1;
+  }
+  int swap_probe = openat(leaf_fd, "memory.swap.max", O_WRONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (swap_probe >= 0) {
+    close(swap_probe);
+    if (cgroup_write_at(leaf_fd, "memory.swap.max", "0\n") != 0 ||
+        cgroup_read_at(leaf_fd, "memory.swap.max", readback, sizeof readback) != 0 ||
+        readback[0] != '0') {
+      cgroup_cleanup(cg);
+      snprintf(reason, reason_cap, "cannot pin memory.swap.max to 0");
+      return -1;
+    }
+  } else if (host_has_active_swap()) {
+    cgroup_cleanup(cg);
+    snprintf(reason, reason_cap, "host swap is active and memory.swap.max is unavailable");
+    return -1;
+  }
+  if (cgroup_write_at(leaf_fd, "memory.oom.group", "1\n") != 0 ||
+      cgroup_read_at(leaf_fd, "memory.oom.group", readback, sizeof readback) != 0 ||
+      readback[0] != '1') {
+    cgroup_cleanup(cg);
+    snprintf(reason, reason_cap, "cannot pin memory.oom.group to 1");
+    return -1;
+  }
+  return 0;
+}
+
+static int cgroup_attach_and_verify(const cgroup_ctx *cg, pid_t child_pid) {
+  if (!cg->active || cg->leaf_fd < 0) return -1;
+  char pid_str[32];
+  snprintf(pid_str, sizeof pid_str, "%d\n", (int)child_pid);
+  if (cgroup_write_at(cg->leaf_fd, "cgroup.procs", pid_str) != 0) return -1;
+  char proc_path[64], cpath[2048];
+  snprintf(proc_path, sizeof proc_path, "/proc/%d/cgroup", (int)child_pid);
+  if (read_proc_cgroup_v2_path(proc_path, cpath, sizeof cpath) != 0) return -1;
+  size_t clen = strlen(cpath);
+  size_t nlen = strlen(cg->leaf_name);
+  if (clen < nlen + 1 || cpath[clen - nlen - 1] != '/' || strcmp(cpath + clen - nlen, cg->leaf_name) != 0) {
+    return -1;
+  }
+  return 0;
+}
+
+static int cgroup_read_oom_events(const cgroup_ctx *cg, uint64_t *oom_kill, uint64_t *oom_group_kill) {
+  *oom_kill = 0;
+  *oom_group_kill = 0;
+  if (!cg->active || cg->leaf_fd < 0) return -1;
+  char buf[2048];
+  if (cgroup_read_at(cg->leaf_fd, "memory.events", buf, sizeof buf) != 0) return -1;
+  char *line = buf;
+  while (line != NULL && *line != '\0') {
+    char *nl = strchr(line, '\n');
+    if (nl != NULL) *nl = '\0';
+    if (strncmp(line, "oom_kill ", 9) == 0) {
+      *oom_kill = strtoull(line + 9, NULL, 10);
+    } else if (strncmp(line, "oom_group_kill ", 15) == 0) {
+      *oom_group_kill = strtoull(line + 15, NULL, 10);
+    }
+    line = nl != NULL ? nl + 1 : NULL;
+  }
+  return 0;
+}
+
+static int read_proc_rss_bytes(pid_t pid, uint64_t *rss_out) {
+  char path[64], buf[256];
+  snprintf(path, sizeof path, "/proc/%d/statm", (int)pid);
+  int fd = open(path, O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return -1;
+  ssize_t n = read(fd, buf, sizeof buf - 1);
+  close(fd);
+  if (n <= 0) return -1;
+  buf[n] = '\0';
+  char *p = buf;
+  while (*p != '\0' && *p != ' ') p++;
+  while (*p == ' ') p++;
+  if (*p == '\0') return -1;
+  unsigned long long rss_pages = strtoull(p, NULL, 10);
+  uint64_t bytes = 0;
+  if (mul_u64((uint64_t)rss_pages, PAGE, &bytes) != 0) return -1;
+  *rss_out = bytes;
+  return 0;
+}
+
+static int probe_landlock_abi(void) {
+  long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
+  return abi >= 1 ? 1 : 0;
+}
+
+typedef struct {
+  pid_t tids[MAX_GUEST_THREADS];
+  int started[MAX_GUEST_THREADS];
+  uint64_t prev_rip[MAX_GUEST_THREADS];
+  uint32_t cov_prev_off[MAX_GUEST_THREADS];
+  int cov_have_prev[MAX_GUEST_THREADS];
+  int count;
+  pid_t leader;
+  int leader_exited;
+  int leader_status;
+  int any_nonzero_exit;
+  int last_nonzero_status;
+} thread_table;
+
+static void thread_table_init(thread_table *tt, pid_t leader) {
+  memset(tt, 0, sizeof *tt);
+  tt->leader = leader;
+  tt->tids[0] = leader;
+  tt->started[0] = 1;
+  tt->count = 1;
+}
+
+static int thread_table_find(const thread_table *tt, pid_t tid) {
+  for (int i = 0; i < tt->count; i++) {
+    if (tt->tids[i] == tid) return i;
+  }
+  return -1;
+}
+
+static int thread_table_add(thread_table *tt, pid_t tid, int mark_started) {
+  int idx = thread_table_find(tt, tid);
+  if (idx >= 0) {
+    if (mark_started) tt->started[idx] = 1;
+    return 0;
+  }
+  if (tt->count >= MAX_GUEST_THREADS) return -1;
+  tt->tids[tt->count] = tid;
+  tt->started[tt->count] = mark_started ? 1 : 0;
+  tt->prev_rip[tt->count] = 0;
+  tt->cov_prev_off[tt->count] = 0;
+  tt->cov_have_prev[tt->count] = 0;
+  tt->count++;
+  return 0;
+}
+
+static void thread_table_remove(thread_table *tt, pid_t tid) {
+  int idx = thread_table_find(tt, tid);
+  if (idx < 0) return;
+  for (int i = idx; i + 1 < tt->count; i++) {
+    tt->tids[i] = tt->tids[i + 1];
+    tt->started[i] = tt->started[i + 1];
+    tt->prev_rip[i] = tt->prev_rip[i + 1];
+    tt->cov_prev_off[i] = tt->cov_prev_off[i + 1];
+    tt->cov_have_prev[i] = tt->cov_have_prev[i + 1];
+  }
+  tt->count--;
+}
+
+/* True only when the current SIGTRAP stop was genuinely produced by `PTRACE_SINGLESTEP`:
+ * - On x86-64: `TRAP_TRACE (2)` for ordinary instructions, `TRAP_BRKPT (1)` when Linux
+ *   steps across `syscall`, or `TRAP_UNK (5)` on signal-handler entry when stepping with a
+ *   delivered signal (whereas `int3` delivers `SI_KERNEL = 0x80` and is also caught by
+ *   `guest_is_brkpt_stop` and `guest_image_trap_at`).
+ * - On AArch64: `TRAP_TRACE (2)` only (`brk #imm` delivers `TRAP_BRKPT = 1`).
+ * Fails closed (returns 0) on `SI_KERNEL`, guest-sent `SI_TKILL`/`SI_USER`, or `PTRACE_GETSIGINFO` failure. */
+static int is_single_step_trap(pid_t tid) {
+  siginfo_t si;
+  memset(&si, 0, sizeof si);
+  if (ptrace(PTRACE_GETSIGINFO, tid, NULL, &si) != 0) return 0;
+#if defined(__x86_64__)
+  return si.si_code == 2 /* TRAP_TRACE */ ||
+         si.si_code == 1 /* TRAP_BRKPT (syscall step) */ ||
+         si.si_code == 5 /* TRAP_UNK (signal-handler entry step) */;
+#else
+  return si.si_code == 2 /* TRAP_TRACE */;
+#endif
+}
+
+static void kill_and_reap_threads(thread_table *tt, run_state *st) {
+  kill(tt->leader, SIGKILL);
+  kill(-tt->leader, SIGKILL);
+  for (int i = 0; i < tt->count; i++) {
+    if (tt->tids[i] > 1) kill(tt->tids[i], SIGKILL);
+  }
   for (;;) {
-    int r = waitpid(pid, status, WNOHANG);
-    if (r == pid) return 1;
+    int ws = 0;
+    pid_t got = waitpid(-1, &ws, __WALL);
+    if (got > 0) {
+      if (WIFEXITED(ws) || WIFSIGNALED(ws)) {
+        if (got == tt->leader && !tt->leader_exited) {
+          tt->leader_exited = 1;
+          tt->leader_status = ws;
+          st->status = ws;
+        }
+        thread_table_remove(tt, got);
+        continue;
+      }
+      kill(got, SIGKILL);
+      ptrace(PTRACE_CONT, got, NULL, NULL);
+      continue;
+    }
+    if (got < 0 && errno == EINTR) continue;
+    break;
+  }
+  st->reaped = 1;
+}
+
+/* Poll any live tracked TID so advisory RSS enforcement stays active even if the
+ * thread-group leader calls SYS_exit while worker threads continue allocating. */
+static int check_advisory_rss(int leader, const thread_table *tt, uint64_t advisory_rss_limit) {
+  if (advisory_rss_limit == 0) return 0;
+  uint64_t cur_rss = 0;
+  int got_rss = 0;
+  if (tt != NULL && tt->count > 0) {
+    for (int i = 0; i < tt->count; i++) {
+      if (read_proc_rss_bytes(tt->tids[i], &cur_rss) == 0 && cur_rss > 0) {
+        got_rss = 1;
+        break;
+      }
+    }
+  } else if (read_proc_rss_bytes((pid_t)leader, &cur_rss) == 0) {
+    got_rss = 1;
+  }
+  return got_rss && cur_rss > advisory_rss_limit;
+}
+
+static int wait_stop(int leader, const thread_table *tt, int any_tid, pid_t *out_tid, int *status,
+                     uint64_t deadline, pipes *pl, int *timed_out, int spin,
+                     uint64_t advisory_rss_limit, int *rss_exceeded) {
+  struct pollfd fds[3] = {{pl->out_fd, POLLIN, 0}, {pl->err_fd, POLLIN, 0}, {pl->pipe_fd, POLLIN, 0}};
+  uint64_t yields = spin ? 1u << 30 : 500;
+  uint64_t poll_count = 0;
+  for (;;) {
+    /* Enforce the wall-clock deadline before reaping a pending stop so concurrent worker
+     * signal floods that keep waitpid continuously ready cannot starve timeout checks. */
+    if (now_us() > deadline) {
+      *timed_out = 1;
+      return 0;
+    }
+    pid_t r = waitpid(any_tid ? -1 : leader, status, WNOHANG | __WALL);
+    if (r > 0) {
+      if (out_tid != NULL) *out_tid = r;
+      return 1;
+    }
     if (r < 0 && errno != EINTR) return -1;
     drain(pl->out_fd, pl->out);
     drain(pl->err_fd, pl->err);
+    if (pl->pipe_fd >= 0) drain(pl->pipe_fd, pl->pipe);
+    if (advisory_rss_limit > 0 && rss_exceeded != NULL && ((poll_count++ & 7u) == 0)) {
+      if (check_advisory_rss(leader, tt, advisory_rss_limit)) {
+        *rss_exceeded = 1;
+        return 0;
+      }
+    }
     if (now_us() > deadline) {
       *timed_out = 1;
       return 0;
@@ -1613,7 +3319,7 @@ static int wait_stop(int pid, int *status, uint64_t deadline, pipes *pl, int *ti
       yields--;
       sched_yield();
     } else {
-      poll(fds, 2, 1);
+      poll(fds, 3, 1);
     }
   }
 }
@@ -1652,6 +3358,8 @@ static void fault_from_stop(int pid, int sig, fault_rec *rec) {
  * bytes land, so a leaf's execute slot keeps its offset here until the first stop. */
 static hw_config g_hw;
 
+
+
 /* The offset in the bytes the caller named that an address falls at, or 0 when it falls
  * outside every region that came from a file. The child recorded the regions, so the parent
  * reads the answer instead of recomputing where the image put its segments. */
@@ -1661,6 +3369,20 @@ static int image_offset_of(uint64_t address, uint64_t *off) {
     if (region.name != REG_CODE && region.name != REG_TEXT && region.name != REG_DATA &&
         region.name != REG_RODATA)
       continue;
+    uint64_t region_end = 0;
+    if (add_u64(region.base, region.len, &region_end) != 0) continue;
+    if (address < region.base || address >= region_end) continue;
+    if (add_u64(region.file_off, address - region.base, off) != 0) return 0;
+    return 1;
+  }
+  return 0;
+}
+
+/* Map a virtual address inside an executable text/code region back to its file offset. */
+static int text_file_offset_of(uint64_t address, uint64_t *off) {
+  for (int i = 0; i < g_share->region_count; i++) {
+    const region_rec region = g_share->region[i];
+    if (region.name != REG_CODE && region.name != REG_TEXT) continue;
     uint64_t region_end = 0;
     if (add_u64(region.base, region.len, &region_end) != 0) continue;
     if (address < region.base || address >= region_end) continue;
@@ -1704,12 +3426,39 @@ static int guest_image_trap_at(const uint8_t *code, uint64_t file_len, uint64_t 
   return guest_trap_at(code, file_len, rip - off, prev_rip, rip);
 }
 
+/* Write the guest's input region back while the guest is stopped at its return trap. The
+ * bytes are read out of the child's address space by the tracer, so the guest never sees a
+ * file and cannot influence the copy. A failed read or write is a setup error, never a
+ * short image the caller might mistake for the guest's work. */
+static int dump_input_region(int pid, const char *path, uint64_t len) {
+  if (g_share == NULL) return -1;
+  int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0) return -1;
+  uint64_t off = 0;
+  while (off < len) {
+    errno = 0;
+    long word = ptrace(PTRACE_PEEKDATA, pid, (void *)(uintptr_t)(g_share->input_base + off), NULL);
+    if (word == -1 && errno != 0) {
+      close(fd);
+      return -1;
+    }
+    uint64_t take = len - off < 8 ? len - off : 8;
+    if (write(fd, &word, (size_t)take) != (ssize_t)take) {
+      close(fd);
+      return -1;
+    }
+    off += take;
+  }
+  if (close(fd) != 0) return -1;
+  return 0;
+}
+
 /* Drive the guest from its first instruction to its exit, and record what it did. Every
  * outcome here is read from a stop or from the exit status, so a guest that forges what
  * it can write still cannot forge its verdict. */
 static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint8_t *code, uint64_t code_file_len,
                       int single_step, int program, run_state *st) {
-  pipes pl = {&st->out, &st->err, st->out_fd, st->err_fd};
+  pipes pl = {&st->out, &st->err, &st->pipe_out, st->out_fd, st->err_fd, st->pipe_fd};
   /* Where the last stop left the guest, which is where the next instruction starts. A
    * SIGTRAP is traced back to the instruction that raised it from here. */
   uint64_t prev_rip = program ? guest_stub_after_trap(guest_elf_trap)
@@ -1724,16 +3473,21 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
    * is over either way: kill whatever the child is doing and reap it here. Its status is
    * still the initial zero on this path, and a zero status reads as a clean exit, so the
    * check has to be on whether this code saw the child die, not on the status. */
-  int first = wait_stop(pid, &st->status, deadline, &pl, &st->timed_out, single_step);
+  thread_table threads;
+  thread_table_init(&threads, pid);
+  pid_t stopped_tid = pid;
+  int first = wait_stop(pid, &threads, 0, &stopped_tid, &st->status, deadline, &pl, &st->timed_out, single_step,
+                        st->advisory_rss_limit, &st->rss_exceeded);
   if (first != 1 || !WIFSTOPPED(st->status)) {
     if (first == 1) {
       st->reaped = 1;
     } else {
-      kill_and_reap(pid, st);
+      kill_and_reap_threads(&threads, st);
     }
     return;
   }
-  ptrace(PTRACE_SETOPTIONS, pid, NULL, (void *)(uintptr_t)PTRACE_O_EXITKILL);
+  unsigned long ptrace_opts = PTRACE_O_EXITKILL | PTRACE_O_TRACECLONE | PTRACE_O_TRACEFORK | PTRACE_O_TRACEVFORK;
+  ptrace(PTRACE_SETOPTIONS, pid, NULL, (void *)(uintptr_t)ptrace_opts);
   /* Snapshot the setup metadata into supervisor-private memory and release the shared page
    * before resuming the child for its first instruction. */
   memcpy(&g_share_snap, (const void *)g_share, sizeof g_share_snap);
@@ -1758,12 +3512,88 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
   st->hw_armed = armed;
   ptrace(PTRACE_CONT, pid, NULL, NULL);
 
+  uint64_t supervisor_events = 0;
   for (;;) {
-    if (wait_stop(pid, &st->status, deadline, &pl, &st->timed_out, single_step) != 1) return;
-    if (WIFEXITED(st->status) || WIFSIGNALED(st->status)) {
+    /* Check wall-clock deadline on every iteration and bound events processed between pipe
+     * drains and advisory-RSS polls so high-rate worker signal/clone events cannot starve them. */
+    if (now_us() > deadline) {
+      st->timed_out = 1;
+      kill_and_reap_threads(&threads, st);
+      return;
+    }
+    if (supervisor_events >= 64) {
+      supervisor_events = 0;
+      drain(pl.out_fd, pl.out);
+      drain(pl.err_fd, pl.err);
+      if (pl.pipe_fd >= 0) drain(pl.pipe_fd, pl.pipe);
+      if (st->advisory_rss_limit > 0 &&
+          check_advisory_rss(pid, &threads, st->advisory_rss_limit)) {
+        st->rss_exceeded = 1;
+        kill_and_reap_threads(&threads, st);
+        return;
+      }
+      if (now_us() > deadline) {
+        st->timed_out = 1;
+        kill_and_reap_threads(&threads, st);
+        return;
+      }
+    }
+    int wstatus = 0;
+    pid_t tid = pid;
+    if (wait_stop(pid, &threads, 1, &tid, &wstatus, deadline, &pl, &st->timed_out, single_step,
+                  st->advisory_rss_limit, &st->rss_exceeded) != 1) {
+      kill_and_reap_threads(&threads, st);
+      return;
+    }
+    supervisor_events++;
+    if (WIFEXITED(wstatus) || WIFSIGNALED(wstatus)) {
+      thread_table_remove(&threads, tid);
+      if (tid == pid) {
+        threads.leader_exited = 1;
+        threads.leader_status = wstatus;
+      }
+      if (WIFEXITED(wstatus) && WEXITSTATUS(wstatus) != 0) {
+        threads.any_nonzero_exit = 1;
+        threads.last_nonzero_status = wstatus;
+      }
+      /* A worker thread killed by a fatal signal (other than SIGKILL from exit_group/OOM)
+       * terminates the entire thread group immediately with a fault/seccomp/cpu verdict. */
+      if (WIFSIGNALED(wstatus)) {
+        int died = WTERMSIG(wstatus);
+        if (died == SIGSYS) {
+          st->outcome = OUT_SECCOMP;
+          kill_and_reap_threads(&threads, st);
+          return;
+        }
+        if (died == SIGXCPU) {
+          st->outcome = OUT_CPU_LIMIT;
+          kill_and_reap_threads(&threads, st);
+          return;
+        }
+        if (died != SIGKILL) {
+          st->outcome = OUT_FAULT;
+          memset(&st->fault, 0, sizeof st->fault);
+          st->fault.signo = (uint32_t)died;
+          st->have_fault = 1;
+          kill_and_reap_threads(&threads, st);
+          return;
+        }
+      }
+      if (threads.count > 0) continue;
       st->reaped = 1;
-      /* A death that never became a stop: the kernel killed the guest outright. Which
-       * signal did it names the outcome, and it is the kernel's word, not the guest's. */
+      kill(-pid, SIGKILL);
+      st->status = threads.any_nonzero_exit ? threads.last_nonzero_status : threads.leader_status;
+      /* A guest that reported the return of its last call has returned: the value the trap
+       * carried is the run's answer. A signal that lands while the guest is being let out is
+       * teardown, not a fault, and it must not overwrite an answer already given. A run whose exit
+       * is delayed can be reached this way, which is why it stayed invisible until a guest shared
+       * its run with other processes. The count matters: a `--calls` run that died between calls
+       * has a returned flag from an earlier call and no answer for the last one, so it stays a
+       * fault. */
+      if (st->returned && st->calls_done >= (g_calls > 1 ? g_calls : 1)) {
+        st->outcome = OUT_RETURNED;
+        return;
+      }
       if (WIFSIGNALED(st->status)) {
         int died = WTERMSIG(st->status);
         if (died == SIGSYS) {
@@ -1779,9 +3609,178 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       }
       return;
     }
-    int sig = WSTOPSIG(st->status);
+    int sig = WSTOPSIG(wstatus);
+    int ptrace_ev = (wstatus >> 16) & 0xffff;
+    /* Handle ptrace fork/vfork/clone events before normal signal/trap inspection. */
+    if (sig == SIGTRAP && (ptrace_ev == PTRACE_EVENT_FORK || ptrace_ev == PTRACE_EVENT_VFORK)) {
+      unsigned long new_pid = 0;
+      if (ptrace(PTRACE_GETEVENTMSG, tid, NULL, &new_pid) == 0 && new_pid > 1) {
+        kill((pid_t)new_pid, SIGKILL);
+        kill(-(pid_t)new_pid, SIGKILL);
+      }
+      st->outcome = OUT_SECCOMP;
+      kill_and_reap_threads(&threads, st);
+      return;
+    }
+    if (sig == SIGTRAP && ptrace_ev == PTRACE_EVENT_CLONE) {
+      unsigned long new_tid = 0;
+      if (ptrace(PTRACE_GETEVENTMSG, tid, NULL, &new_tid) != 0 || new_tid <= 1) {
+        st->outcome = OUT_SECCOMP;
+        kill_and_reap_threads(&threads, st);
+        return;
+      }
+      if (!g_allow_multithread) {
+        kill((pid_t)new_tid, SIGKILL);
+        st->outcome = OUT_SECCOMP;
+        kill_and_reap_threads(&threads, st);
+        return;
+      }
+      if (thread_table_add(&threads, (pid_t)new_tid, 0) != 0) {
+        kill((pid_t)new_tid, SIGKILL);
+        st->outcome = OUT_THREAD_LIMIT;
+        kill_and_reap_threads(&threads, st);
+        return;
+      }
+      ptrace(single_step ? PTRACE_SINGLESTEP : PTRACE_CONT, tid, NULL, NULL);
+      continue;
+    }
+    if (tid != pid && sig == SIGSTOP) {
+      int idx = thread_table_find(&threads, tid);
+      if (idx < 0 || !threads.started[idx]) {
+        if (!g_allow_multithread) {
+          kill(tid, SIGKILL);
+          st->outcome = OUT_SECCOMP;
+          kill_and_reap_threads(&threads, st);
+          return;
+        }
+        if (thread_table_add(&threads, tid, 1) != 0) {
+          kill(tid, SIGKILL);
+          st->outcome = OUT_THREAD_LIMIT;
+          kill_and_reap_threads(&threads, st);
+          return;
+        }
+        ptrace(single_step ? PTRACE_SINGLESTEP : PTRACE_CONT, tid, NULL, NULL);
+        continue;
+      }
+    }
+    /* Non-leader worker thread stops (only active under multi-thread ELF profiles). */
+    if (tid != pid) {
+      if (sig == SIGTRAP && single_step) {
+        int widx = thread_table_find(&threads, tid);
+        guest_regs_t wregs;
+        if (guest_get_regs(tid, &wregs) != 0) {
+          kill_and_reap_threads(&threads, st);
+          return;
+        }
+        uint64_t wrip = guest_reg_pc(&wregs);
+        uint64_t wprev = widx >= 0 ? threads.prev_rip[widx] : 0;
+        /* Fail closed: only a genuine kernel `TRAP_TRACE` stop that is neither a software
+         * breakpoint (`int3`/`brk`) nor a guest image trap instruction may continue stepping. */
+        if (!is_single_step_trap(tid) || guest_is_brkpt_stop(tid) ||
+            guest_image_trap_at(code, code_file_len, g_share->code_base, g_share->code_len, wprev, wrip, program)) {
+          fault_from_stop(tid, SIGTRAP, &st->fault);
+          guest_adjust_trap_pc(code, g_share->code_len, g_share->code_base, wrip, &st->fault.rip, &st->offset_known);
+          st->have_fault = 1;
+          st->outcome = OUT_TRAP;
+          kill_and_reap_threads(&threads, st);
+          return;
+        }
+        /* A worker executes the same code the leader does, so its instruction is counted and
+         * traced the same way: a run that hid its work in a thread would otherwise report fewer
+         * steps than it took, and could spend more than the budget it was given. */
+        if (st->trace != NULL) {
+          if (st->steps >= max_steps) {
+            st->outcome = OUT_STEP_LIMIT;
+            kill_and_reap_threads(&threads, st);
+            return;
+          }
+          guest_trace_step_from_regs(&wregs, wrip - g_share->code_base, st->trace[st->steps++].v);
+        }
+        if (st->cov_insns != NULL) {
+          uint64_t cov_off = 0;
+          /* A worker in a leaf run executes the bundle's own bytes at the same base as the leader,
+           * so its offset is the distance from that base. The ELF form asks the image instead.
+           * Without this every thread instruction mapped to nothing and the worker neither showed
+           * up in coverage nor spent the coverage budget. */
+          int cov_inside = 0;
+          if (program) {
+            cov_inside = text_file_offset_of(wrip, &cov_off);
+          } else if (wrip >= g_share->code_base && wrip - g_share->code_base < g_share->code_len) {
+            cov_inside = 1;
+            cov_off = wrip - g_share->code_base;
+          }
+          if (cov_inside) {
+            if (st->cov_steps >= st->cov_max_steps) {
+              st->cov_truncated = 1;
+              st->outcome = OUT_STEP_LIMIT;
+              kill_and_reap_threads(&threads, st);
+              return;
+            }
+            if (cov_off < st->cov_code_len) {
+              uint32_t off = (uint32_t)cov_off;
+              st->cov_steps++;
+              cov_inc(&st->cov_insns[off], &st->cov_saturated);
+              if (widx >= 0) {
+                if (threads.cov_have_prev[widx]) {
+                  cov_record_edge(st, threads.cov_prev_off[widx], off);
+                }
+                threads.cov_prev_off[widx] = off;
+                threads.cov_have_prev[widx] = 1;
+              }
+            }
+          } else if (widx >= 0) {
+            threads.cov_have_prev[widx] = 0;
+          }
+        }
+        if (widx >= 0) threads.prev_rip[widx] = wrip;
+        if (now_us() > deadline) {
+          st->timed_out = 1;
+          kill_and_reap_threads(&threads, st);
+          return;
+        }
+        ptrace(PTRACE_SINGLESTEP, tid, NULL, NULL);
+        continue;
+      }
+      if (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE || sig == SIGABRT) {
+        fault_from_stop(tid, sig, &st->fault);
+        st->have_fault = 1;
+        st->offset_known = 1;
+        st->outcome = OUT_FAULT;
+        kill_and_reap_threads(&threads, st);
+        return;
+      }
+      if (sig == SIGSYS) {
+        /* A worker's refused call is named the same way the leader's is: the stop is the
+         * worker's, and its registers still hold the number the calling convention passes. */
+        guest_regs_t worker_seccomp;
+        if (guest_get_regs(tid, &worker_seccomp) == 0) st->seccomp_nr = guest_reg_syscall_nr(&worker_seccomp);
+        st->outcome = OUT_SECCOMP;
+        kill_and_reap_threads(&threads, st);
+        return;
+      }
+      if (sig == SIGXCPU) {
+        st->outcome = OUT_CPU_LIMIT;
+        kill_and_reap_threads(&threads, st);
+        return;
+      }
+      if ((g_is_runtime_profile >= 1 && (sig == SIGALRM || sig == SIGPIPE)) ||
+          (g_is_runtime_profile >= 2 && sig == SIGURG)) {
+        ptrace(single_step ? PTRACE_SINGLESTEP : PTRACE_CONT, tid, NULL, (void *)(uintptr_t)sig);
+        continue;
+      }
+      fault_from_stop(tid, sig, &st->fault);
+      st->have_fault = 1;
+      st->offset_known = 1;
+      st->outcome = OUT_FAULT;
+      kill_and_reap_threads(&threads, st);
+      return;
+    }
+    st->status = wstatus;
     guest_regs_t regs;
-    if (guest_get_regs(pid, &regs) != 0) return;
+    if (guest_get_regs(pid, &regs) != 0) {
+      kill_and_reap_threads(&threads, st);
+      return;
+    }
     uint64_t base = g_share->code_base, code_len = g_share->code_len;
     uint64_t rip = guest_reg_pc(&regs);
     int inside = rip >= base && rip - base < code_len;
@@ -1826,8 +3825,78 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           }
         }
         if (!program && guest_is_stub_trap(rip, guest_trap_on_return)) {
+          int expected_calls = g_calls > 1 ? g_calls : 1;
+          if (expected_calls > MAX_CALLS) expected_calls = MAX_CALLS;
+          if (st->calls_done >= expected_calls || st->calls_done >= MAX_CALLS) {
+            fault_from_stop(pid, SIGTRAP, &st->fault);
+            st->have_fault = 1;
+            st->offset_known = 1;
+            st->outcome = OUT_FAULT;
+            kill_and_reap_threads(&threads, st);
+            return;
+          }
           st->returned = 1;
           st->result = guest_reg_ret(&regs);
+          st->call_results[st->calls_done] = st->result;
+          st->calls_done += 1;
+          /* A run that makes several calls re-enters the leaf here, in the same process and
+           * with the same page table, so descriptor and futex state carries between calls. The
+           * registers are the next call's, the stack starts over, and control resumes at the
+           * call instruction the stub's trap precedes. */
+#if GUEST_SUPPORTS_ENTRY_REGS
+          if (!program && g_calls > 1 && st->calls_done < g_calls) {
+            int row = st->calls_done < g_call_rows ? st->calls_done : g_call_rows - 1;
+            if (row < 0) row = 0;
+            int placed = 1;
+            /* Every call starts from the same default entry state a first call gets, with the
+             * input in rdi and its length in rsi, rather than from whatever the previous call
+             * left in the registers: a case states what a call receives, and nothing else. */
+            for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) {
+              uint64_t value = i == 0 ? g_share_snap.input_base : i == 1 ? g_share_snap.input_len : 0;
+              if (guest_set_entry_reg(&regs, i, value) != 0) placed = 0;
+            }
+            for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) {
+              if ((g_call_mask[row] & (1u << (unsigned)i)) == 0) continue;
+              uint64_t value = g_call_regs[row][i];
+              if ((g_call_relative[row] & (1u << (unsigned)i)) != 0) value += g_share_snap.input_base;
+              if (guest_set_entry_reg(&regs, i, value) != 0) placed = 0;
+            }
+            if (!placed) {
+              st->outcome = OUT_SETUP;
+              kill_and_reap_threads(&threads, st);
+              return;
+            }
+            guest_set_sp(&regs, g_share_snap.stack_top);
+            guest_set_pc(&regs, guest_stub_after_trap(guest_trap_after_setup));
+            if (guest_set_regs(pid, &regs) != 0) {
+              st->outcome = OUT_SETUP;
+              kill_and_reap_threads(&threads, st);
+              return;
+            }
+            prev_rip = guest_reg_pc(&regs);
+            /* The next call resumes in the mode the first one ran in: a traced or covered run
+             * single-steps every call, and the instruction budget counts across all of them,
+             * rather than the later calls running free of both. */
+            if (!single_step) ptrace(PTRACE_CONT, pid, NULL, NULL);
+            else ptrace(PTRACE_SINGLESTEP, pid, NULL, NULL);
+            continue;
+          }
+#endif
+#if GUEST_SUPPORTS_ENTRY_REGS
+          if (g_read_vecs) {
+            if (read_vecs(pid, st->vectors) != 0) {
+              st->outcome = OUT_SETUP;
+              kill_and_reap_threads(&threads, st);
+              return;
+            }
+            st->have_vectors = 1;
+          }
+#endif
+          if (g_dump_input_path != NULL && dump_input_region(pid, g_dump_input_path, g_share->input_len) != 0) {
+            st->outcome = OUT_SETUP;
+            kill_and_reap_threads(&threads, st);
+            return;
+          }
           if (guest_advance_past_stub_trap(pid, &regs) != 0) return;
           ptrace(PTRACE_CONT, pid, NULL, NULL);
           continue;
@@ -1840,12 +3909,12 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
           else ptrace(PTRACE_SINGLESTEP, pid, NULL, NULL);
           continue;
         }
-        if (!single_step || guest_trap_at(code, code_len, base, prev_rip, rip)) {
+        if (!single_step || guest_image_trap_at(code, code_file_len, base, code_len, prev_rip, rip, program)) {
           fault_from_stop(pid, SIGTRAP, &st->fault);
           guest_adjust_trap_pc(code, code_len, base, rip, &st->fault.rip, &st->offset_known);
           st->have_fault = 1;
           st->outcome = OUT_TRAP;
-          kill_and_reap(pid, st);
+          kill_and_reap_threads(&threads, st);
           return;
         }
       }
@@ -1854,40 +3923,81 @@ static void run_guest(int pid, uint64_t deadline, uint64_t max_steps, const uint
       st->have_fault = 1;
       st->offset_known = 1;
       st->outcome = OUT_FAULT;
-      kill_and_reap(pid, st);
+      kill_and_reap_threads(&threads, st);
       return;
     } else if (sig == SIGSYS) {
+      /* Name the call the filter refused: "the run ended in seccomp" does not say what to
+       * declare, and a reader should not have to rebuild the helper to find out. The stop
+       * arrives with the number still in the register the calling convention passes it in. */
+      guest_regs_t seccomp_regs;
+      if (guest_get_regs(pid, &seccomp_regs) == 0) st->seccomp_nr = guest_reg_syscall_nr(&seccomp_regs);
       st->outcome = OUT_SECCOMP;
-      kill_and_reap(pid, st);
+      kill_and_reap_threads(&threads, st);
       return;
     } else if (sig == SIGXCPU) {
       st->outcome = OUT_CPU_LIMIT;
-      kill_and_reap(pid, st);
+      kill_and_reap_threads(&threads, st);
       return;
+    } else if ((g_is_runtime_profile >= 1 && (sig == SIGALRM || sig == SIGPIPE)) ||
+               (g_is_runtime_profile >= 2 && sig == SIGURG)) {
+      /* Under runtime profiles (`runtime-libc` / `runtime-go`), deliver non-fatal runtime signals
+       * to the guest's own signal disposition while keeping fatal signals (`SIGSEGV`, `SIGBUS`,
+       * `SIGILL`, `SIGFPE`, `SIGABRT`, `SIGSYS`, `SIGXCPU`) as immediate fault verdicts. */
+      if (!single_step) ptrace(PTRACE_CONT, pid, NULL, (void *)(uintptr_t)sig);
+      else ptrace(PTRACE_SINGLESTEP, pid, NULL, (void *)(uintptr_t)sig);
+      continue;
     } else {
       /* A signal the guest did not ask for and cannot handle: report it as a fault. */
       fault_from_stop(pid, sig, &st->fault);
       st->have_fault = 1;
       st->offset_known = 1;
       st->outcome = OUT_FAULT;
-      kill_and_reap(pid, st);
+      kill_and_reap_threads(&threads, st);
       return;
     }
 
-    if (inside && counts_as_a_step) {
-      if (st->trace != NULL) {
-        if (st->steps >= max_steps) {
+    if (inside && counts_as_a_step && st->trace != NULL) {
+      if (st->steps >= max_steps) {
+        st->outcome = OUT_STEP_LIMIT;
+        kill_and_reap_threads(&threads, st);
+        return;
+      }
+      /* One entry per instruction: the state the machine is in as it executes it. */
+      guest_trace_step_from_regs(&regs, rip - base, st->trace[st->steps++].v);
+    }
+    if (st->cov_insns != NULL) {
+      uint64_t cov_off = 0;
+      int cov_inside = 0;
+      if (program) {
+        cov_inside = text_file_offset_of(rip, &cov_off);
+      } else if (inside) {
+        cov_inside = 1;
+        cov_off = rip - base;
+      }
+      if (cov_inside && counts_as_a_step) {
+        if (st->cov_steps >= st->cov_max_steps) {
+          st->cov_truncated = 1;
           st->outcome = OUT_STEP_LIMIT;
-          kill_and_reap(pid, st);
+          kill_and_reap_threads(&threads, st);
           return;
         }
-        /* One entry per instruction: the state the machine is in as it executes it. */
-        guest_trace_step_from_regs(&regs, rip - base, st->trace[st->steps++].v);
+        if (cov_off < st->cov_code_len) {
+          uint32_t off = (uint32_t)cov_off;
+          st->cov_steps++;
+          cov_inc(&st->cov_insns[off], &st->cov_saturated);
+          if (st->cov_have_prev) {
+            cov_record_edge(st, st->cov_prev_off, off);
+          }
+          st->cov_prev_off = off;
+          st->cov_have_prev = 1;
+        }
+      } else if (!cov_inside) {
+        st->cov_have_prev = 0;
       }
     }
     if (now_us() > deadline) {
       st->timed_out = 1;
-      kill_and_reap(pid, st);
+      kill_and_reap_threads(&threads, st);
       return;
     }
     /* The instruction at `rip` is the one the next stop will have run. */
@@ -1933,6 +4043,75 @@ static int parse_u64(const char *text, uint64_t *value) {
   *value = (uint64_t)got;
   return 0;
 }
+
+#if GUEST_SUPPORTS_ENTRY_REGS
+/* The entry-register table holds one slot per name in GUEST_ENTRY_REG_NAMES, so a name the
+ * stub does not load cannot be claimed. `rsp` is refused because the helper owns the stack
+ * and `rip` because the entry point is the image's first byte. Each refusal carries its own
+ * code, so a caller can tell a typo from a register that may never be set. */
+static int parse_entry_regs(const char *spec, uint32_t *mask, uint32_t *relative, uint64_t *values, const char **code) {
+  const char *p = spec;
+  if (*p == 0) {
+    *code = "usage";
+    return -1;
+  }
+  while (*p != 0) {
+    const char *eq = strchr(p, '=');
+    if (eq == NULL || eq == p) {
+      *code = "usage";
+      return -1;
+    }
+    size_t name_len = (size_t)(eq - p);
+    char name[8];
+    if (name_len >= sizeof name) {
+      *code = "reg-unknown";
+      return -1;
+    }
+    for (size_t i = 0; i < name_len; i++) {
+      char ch = p[i];
+      name[i] = (ch >= 'A' && ch <= 'Z') ? (char)(ch - 'A' + 'a') : ch;
+    }
+    name[name_len] = 0;
+    int index = -1;
+    for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) {
+      if (strcmp(name, GUEST_ENTRY_REG_NAMES[i]) == 0) index = i;
+    }
+    if (index < 0) {
+      *code = (strcmp(name, "rsp") == 0 || strcmp(name, "rip") == 0) ? "reg-not-overridable" : "reg-unknown";
+      return -1;
+    }
+    if ((*mask & (1u << (unsigned)index)) != 0) {
+      *code = "reg-duplicate";
+      return -1;
+    }
+    const char *end = strchr(eq + 1, ',');
+    size_t value_len = end == NULL ? strlen(eq + 1) : (size_t)(end - (eq + 1));
+    char value_text[32];
+    if (value_len == 0 || value_len >= sizeof value_text) {
+      *code = "usage";
+      return -1;
+    }
+    memcpy(value_text, eq + 1, value_len);
+    value_text[value_len] = 0;
+    int is_relative = 0;
+    const char *number = value_text;
+    if (value_len > 6 && strncmp(value_text, "input+", 6) == 0) {
+      is_relative = 1;
+      number = value_text + 6;
+    }
+    uint64_t value = 0;
+    if (parse_u64(number, &value) != 0) {
+      *code = "usage";
+      return -1;
+    }
+    values[index] = value;
+    *mask |= 1u << (unsigned)index;
+    if (is_relative) *relative |= 1u << (unsigned)index;
+    p = end == NULL ? eq + 1 + value_len : end + 1;
+  }
+  return 0;
+}
+#endif
 
 /* `addr:len:rw`: the address, how many bytes the processor watches, and the access that
  * trips it. The hardware has a write watchpoint and a read-or-write watchpoint and no
@@ -2477,18 +4656,552 @@ static int print_probe_features(void) {
 }
 #endif
 
+static int safe_write_all(int fd, const uint8_t *buf, size_t len) {
+  size_t off = 0;
+  while (off < len) {
+    ssize_t n = write(fd, buf + off, len - off);
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      return -1;
+    }
+    if (n == 0) return -1;
+    off += (size_t)n;
+  }
+  return 0;
+}
+
+/* Open an absolute directory path one component at a time with O_DIRECTORY|O_NOFOLLOW
+ * relative to `start_fd` (which must be an open directory fd). When `create_missing` is
+ * non-zero, creates missing directories with mkdirat(0700) and immediately opens them
+ * with O_DIRECTORY|O_NOFOLLOW so no mutable path string is ever reused across calls. */
+static int walk_dir_nofollow(int start_fd, const char *rel_path, int create_missing, int *out_fd) {
+  int cur = dup(start_fd);
+  if (cur < 0) return -1;
+  const char *p = rel_path;
+  while (*p == '/') p++;
+  while (*p != '\0') {
+    const char *slash = strchr(p, '/');
+    size_t seg_len = slash != NULL ? (size_t)(slash - p) : strlen(p);
+    if (seg_len == 0) {
+      if (slash == NULL) break;
+      p = slash + 1;
+      continue;
+    }
+    if (seg_len >= 256 ||
+        (seg_len == 1 && p[0] == '.') ||
+        (seg_len == 2 && p[0] == '.' && p[1] == '.')) {
+      close(cur);
+      errno = EINVAL;
+      return -1;
+    }
+    char seg[256];
+    memcpy(seg, p, seg_len);
+    seg[seg_len] = '\0';
+
+    int next = openat(cur, seg, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (next < 0 && errno == ENOENT && create_missing) {
+      if (mkdirat(cur, seg, 0700) != 0 && errno != EEXIST) {
+        int saved = errno;
+        close(cur);
+        errno = saved;
+        return -1;
+      }
+      next = openat(cur, seg, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    }
+    if (next < 0) {
+      int saved = errno;
+      close(cur);
+      errno = saved;
+      return -1;
+    }
+    close(cur);
+    cur = next;
+    if (slash == NULL) break;
+    p = slash + 1;
+  }
+  *out_fd = cur;
+  return 0;
+}
+
+static int run_safe_mkdir(const char *dir_path, const char *root_path) {
+  if (dir_path == NULL || dir_path[0] != '/') {
+    return fail(2, "cov-write-failed", "--safe-mkdir requires an absolute directory path");
+  }
+  int slash_fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (slash_fd < 0) {
+    return fail(1, "cov-write-failed", "cannot open root directory");
+  }
+  int dir_fd = -1;
+  if (root_path != NULL && root_path[0] != '\0') {
+    if (root_path[0] != '/') {
+      close(slash_fd);
+      return fail(2, "cov-write-failed", "--safe-write-root must be absolute");
+    }
+    size_t root_len = strlen(root_path);
+    while (root_len > 1 && root_path[root_len - 1] == '/') root_len--;
+    char norm_root[4096];
+    if (root_len >= sizeof(norm_root)) {
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "root path too long");
+    }
+    memcpy(norm_root, root_path, root_len);
+    norm_root[root_len] = '\0';
+    if (strncmp(dir_path, norm_root, root_len) != 0 ||
+        (dir_path[root_len] != '\0' && dir_path[root_len] != '/' && !(root_len == 1 && norm_root[0] == '/'))) {
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "directory escapes --safe-write-root");
+    }
+    int root_fd = -1;
+    if (walk_dir_nofollow(slash_fd, norm_root, 0, &root_fd) != 0) {
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "cannot open --safe-write-root without following symlinks");
+    }
+    close(slash_fd);
+    if (walk_dir_nofollow(root_fd, dir_path + root_len, 1, &dir_fd) != 0) {
+      close(root_fd);
+      return fail(1, "cov-write-failed", "refusing symlink or inaccessible directory inside root");
+    }
+    close(root_fd);
+  } else {
+    if (walk_dir_nofollow(slash_fd, dir_path, 1, &dir_fd) != 0) {
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "refusing symlink or inaccessible directory");
+    }
+    close(slash_fd);
+  }
+  close(dir_fd);
+  printf("{\"ok\":true}\n");
+  return 0;
+}
+
+/* Descriptor-anchored atomic file writer: walks every parent component via
+ * openat(O_DIRECTORY|O_NOFOLLOW), optionally pins a --safe-write-root boundary fd,
+ * rejects symlink/directory leaves via fstatat(AT_SYMLINK_NOFOLLOW), stages stdin into
+ * openat(O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW), and commits via renameat(). */
+static int run_safe_write(const char *target_path, const char *root_path) {
+  if (target_path == NULL || target_path[0] != '/') {
+    return fail(2, "cov-write-failed", "--safe-write requires an absolute target path");
+  }
+  const char *last_slash = strrchr(target_path, '/');
+  if (last_slash == NULL || last_slash[1] == '\0') {
+    return fail(2, "cov-write-failed", "--safe-write target must include a filename");
+  }
+  const char *leaf = last_slash + 1;
+  if (strlen(leaf) >= 256 || strcmp(leaf, ".") == 0 || strcmp(leaf, "..") == 0) {
+    return fail(2, "cov-write-failed", "invalid target filename");
+  }
+  size_t parent_len = (size_t)(last_slash - target_path);
+  char parent_buf[4096];
+  if (parent_len >= sizeof(parent_buf)) {
+    return fail(1, "cov-write-failed", "target parent path too long");
+  }
+  if (parent_len == 0) {
+    parent_buf[0] = '/';
+    parent_buf[1] = '\0';
+  } else {
+    memcpy(parent_buf, target_path, parent_len);
+    parent_buf[parent_len] = '\0';
+  }
+
+  int slash_fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (slash_fd < 0) {
+    return fail(1, "cov-write-failed", "cannot open root directory");
+  }
+
+  int dir_fd = -1;
+  if (root_path != NULL && root_path[0] != '\0') {
+    if (root_path[0] != '/') {
+      close(slash_fd);
+      return fail(2, "cov-write-failed", "--safe-write-root must be absolute");
+    }
+    size_t root_len = strlen(root_path);
+    while (root_len > 1 && root_path[root_len - 1] == '/') root_len--;
+    char norm_root[4096];
+    if (root_len >= sizeof(norm_root)) {
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "root path too long");
+    }
+    memcpy(norm_root, root_path, root_len);
+    norm_root[root_len] = '\0';
+
+    if (strncmp(parent_buf, norm_root, root_len) != 0 ||
+        (parent_buf[root_len] != '\0' && parent_buf[root_len] != '/' && !(root_len == 1 && norm_root[0] == '/'))) {
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "target path escapes --safe-write-root");
+    }
+
+    int root_fd = -1;
+    if (walk_dir_nofollow(slash_fd, norm_root, 0, &root_fd) != 0) {
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "cannot open --safe-write-root without following symlinks");
+    }
+    close(slash_fd);
+    const char *rel_tail = parent_buf + root_len;
+    if (walk_dir_nofollow(root_fd, rel_tail, 1, &dir_fd) != 0) {
+      close(root_fd);
+      return fail(1, "cov-write-failed", "refusing symlink or inaccessible ancestor inside root");
+    }
+    close(root_fd);
+  } else {
+    if (walk_dir_nofollow(slash_fd, parent_buf, 1, &dir_fd) != 0) {
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "refusing symlink or inaccessible ancestor directory");
+    }
+    close(slash_fd);
+  }
+
+  struct stat leaf_st;
+  if (fstatat(dir_fd, leaf, &leaf_st, AT_SYMLINK_NOFOLLOW) == 0) {
+    if (!S_ISREG(leaf_st.st_mode)) {
+      close(dir_fd);
+      return fail(1, "cov-write-failed", "refusing symlink or non-regular target file");
+    }
+  } else if (errno != ENOENT) {
+    close(dir_fd);
+    return fail(1, "cov-write-failed", "cannot stat target file");
+  }
+
+  /* Create exclusive O_NOFOLLOW temp file relative to dir_fd. */
+  char tmp_name[128];
+  int tmp_fd = -1;
+  uint64_t seed = (uint64_t)getpid() ^ now_us();
+  for (unsigned attempt = 0; attempt < 32; attempt++) {
+    snprintf(tmp_name, sizeof(tmp_name), ".zero-sw-%ld-%llx-%u.tmp",
+             (long)getpid(), (unsigned long long)(seed + attempt), attempt);
+    tmp_fd = openat(dir_fd, tmp_name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (tmp_fd >= 0) break;
+    if (errno != EEXIST) {
+      close(dir_fd);
+      return fail(1, "cov-write-failed", "cannot create temp file via openat");
+    }
+  }
+  if (tmp_fd < 0) {
+    close(dir_fd);
+    return fail(1, "cov-write-failed", "cannot allocate unique temp file");
+  }
+
+  /* Stream stdin into tmp_fd with a 64 MiB cap. */
+  const size_t max_bytes = 64u * 1024u * 1024u;
+  size_t total = 0;
+  uint8_t io_buf[65536];
+  for (;;) {
+    ssize_t nr = read(0, io_buf, sizeof(io_buf));
+    if (nr < 0) {
+      if (errno == EINTR) continue;
+      close(tmp_fd);
+      unlinkat(dir_fd, tmp_name, 0);
+      close(dir_fd);
+      return fail(1, "cov-write-failed", "failed reading stdin payload");
+    }
+    if (nr == 0) break;
+    if (total + (size_t)nr > max_bytes) {
+      close(tmp_fd);
+      unlinkat(dir_fd, tmp_name, 0);
+      close(dir_fd);
+      return fail(1, "cov-write-failed", "payload exceeds 64 MiB limit");
+    }
+    if (safe_write_all(tmp_fd, io_buf, (size_t)nr) != 0) {
+      close(tmp_fd);
+      unlinkat(dir_fd, tmp_name, 0);
+      close(dir_fd);
+      return fail(1, "cov-write-failed", "failed writing temp file");
+    }
+    total += (size_t)nr;
+  }
+  if (close(tmp_fd) != 0) {
+    unlinkat(dir_fd, tmp_name, 0);
+    close(dir_fd);
+    return fail(1, "cov-write-failed", "failed closing temp file");
+  }
+
+  if (fstatat(dir_fd, leaf, &leaf_st, AT_SYMLINK_NOFOLLOW) == 0 && !S_ISREG(leaf_st.st_mode)) {
+    unlinkat(dir_fd, tmp_name, 0);
+    close(dir_fd);
+    return fail(1, "cov-write-failed", "refusing symlink or non-regular target file before renameat");
+  }
+
+  if (renameat(dir_fd, tmp_name, dir_fd, leaf) != 0) {
+    unlinkat(dir_fd, tmp_name, 0);
+    close(dir_fd);
+    return fail(1, "cov-write-failed", "renameat failed");
+  }
+  close(dir_fd);
+  printf("{\"ok\":true}\n");
+  return 0;
+}
+
+static int parse_dev_ino_pair(const char *s, uint64_t *out_dev, uint64_t *out_ino) {
+  if (s == NULL || s[0] == '\0') return -1;
+  char *colon = NULL;
+  unsigned long long d = strtoull(s, &colon, 10);
+  if (colon == s || *colon != ':' || colon[1] == '\0') return -1;
+  char *end = NULL;
+  unsigned long long ino = strtoull(colon + 1, &end, 10);
+  if (end == colon + 1 || *end != '\0') return -1;
+  *out_dev = (uint64_t)d;
+  *out_ino = (uint64_t)ino;
+  return 0;
+}
+
+static int run_safe_flush_cov(
+    const char *stage_path,
+    const char *dest_path,
+    const char *stage_id,
+    const char *dest_id,
+    const char *dest_root) {
+  uint64_t want_stage_dev = 0, want_stage_ino = 0;
+  uint64_t want_dest_dev = 0, want_dest_ino = 0;
+  if (stage_path == NULL || stage_path[0] != '/' ||
+      dest_path == NULL || dest_path[0] != '/' ||
+      parse_dev_ino_pair(stage_id, &want_stage_dev, &want_stage_ino) != 0 ||
+      parse_dev_ino_pair(dest_id, &want_dest_dev, &want_dest_ino) != 0) {
+    return fail(2, "cov-write-failed", "invalid --safe-flush-cov arguments");
+  }
+
+  int slash_fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (slash_fd < 0) return fail(1, "cov-write-failed", "cannot open root directory");
+
+  int stage_fd = -1;
+  if (walk_dir_nofollow(slash_fd, stage_path, 0, &stage_fd) != 0) {
+    close(slash_fd);
+    return fail(1, "cov-write-failed", "staging directory symlink or missing ancestor");
+  }
+  struct stat stage_st;
+  if (fstat(stage_fd, &stage_st) != 0 || !S_ISDIR(stage_st.st_mode) ||
+      stage_st.st_uid != getuid() || (stage_st.st_mode & 0077) != 0 ||
+      (uint64_t)stage_st.st_dev != want_stage_dev || (uint64_t)stage_st.st_ino != want_stage_ino) {
+    close(stage_fd);
+    close(slash_fd);
+    return fail(1, "cov-write-failed", "staging directory ownership, mode, or identity changed");
+  }
+
+  int dest_fd = -1;
+  if (dest_root != NULL && dest_root[0] != '\0') {
+    if (dest_root[0] != '/') {
+      close(stage_fd);
+      close(slash_fd);
+      return fail(2, "cov-write-failed", "--safe-write-root must be absolute");
+    }
+    size_t root_len = strlen(dest_root);
+    while (root_len > 1 && dest_root[root_len - 1] == '/') root_len--;
+    char norm_root[4096];
+    if (root_len >= sizeof(norm_root)) {
+      close(stage_fd);
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "root path too long");
+    }
+    memcpy(norm_root, dest_root, root_len);
+    norm_root[root_len] = '\0';
+    if (strncmp(dest_path, norm_root, root_len) != 0 ||
+        (dest_path[root_len] != '\0' && dest_path[root_len] != '/' && !(root_len == 1 && norm_root[0] == '/'))) {
+      close(stage_fd);
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "destination directory escapes --safe-write-root");
+    }
+    int root_fd = -1;
+    if (walk_dir_nofollow(slash_fd, norm_root, 0, &root_fd) != 0) {
+      close(stage_fd);
+      close(slash_fd);
+      return fail(1, "cov-write-failed", "cannot open --safe-write-root without following symlinks");
+    }
+    close(slash_fd);
+    if (walk_dir_nofollow(root_fd, dest_path + root_len, 0, &dest_fd) != 0) {
+      close(root_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "destination directory symlink or missing ancestor inside root");
+    }
+    close(root_fd);
+  } else {
+    if (walk_dir_nofollow(slash_fd, dest_path, 0, &dest_fd) != 0) {
+      close(slash_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "destination directory symlink or missing ancestor");
+    }
+    close(slash_fd);
+  }
+
+  struct stat dest_st;
+  if (fstat(dest_fd, &dest_st) != 0 || !S_ISDIR(dest_st.st_mode) ||
+      (uint64_t)dest_st.st_dev != want_dest_dev || (uint64_t)dest_st.st_ino != want_dest_ino) {
+    close(dest_fd);
+    close(stage_fd);
+    return fail(1, "cov-write-failed", "destination directory identity changed");
+  }
+
+  int dir_dup = dup(stage_fd);
+  if (dir_dup < 0) {
+    close(dest_fd);
+    close(stage_fd);
+    return fail(1, "cov-write-failed", "cannot dup staging directory fd");
+  }
+  DIR *dp = fdopendir(dir_dup);
+  if (dp == NULL) {
+    close(dir_dup);
+    close(dest_fd);
+    close(stage_fd);
+    return fail(1, "cov-write-failed", "fdopendir failed on staging directory");
+  }
+
+  const size_t max_bytes = 16u * 1024u * 1024u;
+  uint8_t io_buf[65536];
+  unsigned copied = 0;
+  struct dirent *ent;
+  while ((ent = readdir(dp)) != NULL) {
+    const char *name = ent->d_name;
+    size_t nlen = strlen(name);
+    if (nlen <= 12 || strcmp(name + nlen - 12, ".covraw.json") != 0) continue;
+    if (nlen >= 256 || strchr(name, '/') != NULL) continue;
+
+    struct stat pre_st;
+    if (fstatat(stage_fd, name, &pre_st, AT_SYMLINK_NOFOLLOW) != 0 || !S_ISREG(pre_st.st_mode)) {
+      closedir(dp);
+      close(dest_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "refusing symlink, FIFO, or non-regular staged coverage entry");
+    }
+
+    int src_fd = openat(stage_fd, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (src_fd < 0) {
+      closedir(dp);
+      close(dest_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "refusing symlink or unreadable staged coverage file");
+    }
+    struct stat src_st;
+    if (fstat(src_fd, &src_st) != 0 || !S_ISREG(src_st.st_mode) ||
+        src_st.st_nlink != 1 || (uint64_t)src_st.st_size > max_bytes) {
+      close(src_fd);
+      closedir(dp);
+      close(dest_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "refusing non-regular, hardlinked, or oversized staged coverage file");
+    }
+
+    struct stat leaf_st;
+    if (fstatat(dest_fd, name, &leaf_st, AT_SYMLINK_NOFOLLOW) == 0 && !S_ISREG(leaf_st.st_mode)) {
+      close(src_fd);
+      closedir(dp);
+      close(dest_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "refusing symlink or non-regular destination coverage file");
+    }
+
+    char tmp_name[128];
+    int tmp_fd = -1;
+    uint64_t seed = (uint64_t)getpid() ^ now_us() ^ copied;
+    for (unsigned attempt = 0; attempt < 32; attempt++) {
+      snprintf(tmp_name, sizeof(tmp_name), ".zero-fl-%ld-%llx-%u.tmp",
+               (long)getpid(), (unsigned long long)(seed + attempt), attempt);
+      tmp_fd = openat(dest_fd, tmp_name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+      if (tmp_fd >= 0) break;
+      if (errno != EEXIST) break;
+    }
+    if (tmp_fd < 0) {
+      close(src_fd);
+      closedir(dp);
+      close(dest_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "cannot create temp destination file via openat");
+    }
+
+    size_t total = 0;
+    int copy_err = 0;
+    for (;;) {
+      ssize_t nr = read(src_fd, io_buf, sizeof(io_buf));
+      if (nr < 0) {
+        if (errno == EINTR) continue;
+        copy_err = 1;
+        break;
+      }
+      if (nr == 0) break;
+      if (total + (size_t)nr > max_bytes || safe_write_all(tmp_fd, io_buf, (size_t)nr) != 0) {
+        copy_err = 1;
+        break;
+      }
+      total += (size_t)nr;
+    }
+    close(src_fd);
+    if (close(tmp_fd) != 0) copy_err = 1;
+    if (copy_err != 0) {
+      unlinkat(dest_fd, tmp_name, 0);
+      closedir(dp);
+      close(dest_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "failed copying staged coverage file");
+    }
+
+    if (fstatat(dest_fd, name, &leaf_st, AT_SYMLINK_NOFOLLOW) == 0 && !S_ISREG(leaf_st.st_mode)) {
+      unlinkat(dest_fd, tmp_name, 0);
+      closedir(dp);
+      close(dest_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "refusing symlink target before renameat");
+    }
+    if (renameat(dest_fd, tmp_name, dest_fd, name) != 0) {
+      unlinkat(dest_fd, tmp_name, 0);
+      closedir(dp);
+      close(dest_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "renameat failed during coverage flush");
+    }
+    if (unlinkat(stage_fd, name, 0) != 0) {
+      closedir(dp);
+      close(dest_fd);
+      close(stage_fd);
+      return fail(1, "cov-write-failed", "unlinkat failed on staged coverage file");
+    }
+    copied += 1;
+  }
+
+  closedir(dp);
+  close(dest_fd);
+  close(stage_fd);
+  printf("{\"ok\":true,\"copied\":%u}\n", copied);
+  return 0;
+}
+
 int main(int argc, char **argv) {
   const char *code_path = NULL, *stdin_path = NULL, *root_path = NULL;
   const char *elf_path = NULL, *fixture_path = NULL, *output_path = NULL, *syscall_spec = NULL;
   const char *expected_arch = NULL;
   const char *require_isa_arg = NULL;
+  const char *safe_write_target = NULL, *safe_write_root = NULL, *safe_mkdir_target = NULL;
+  const char *safe_flush_stage = NULL, *safe_flush_dest = NULL;
+  const char *safe_flush_stage_id = NULL, *safe_flush_dest_id = NULL;
+  const char *dump_input_path = NULL;
+  int rw_input = 0;
+#if GUEST_SUPPORTS_ENTRY_REGS
+  uint32_t entry_regs_mask = 0;
+  uint32_t entry_regs_relative = 0;
+  uint64_t entry_reg_values[GUEST_ENTRY_REG_COUNT];
+  memset(entry_reg_values, 0, sizeof entry_reg_values);
+  uint32_t entry_vecs_given = 0;
+  uint8_t entry_vec_values[16][16];
+  memset(entry_vec_values, 0, sizeof entry_vec_values);
+#endif
   const char *extra_argv[MAX_ARGV];
   int extra_argc = 0;
   uint64_t timeout_ms = 2000, cpu_ms = 1000, rss_bytes = 16 * 1024 * 1024;
+  uint64_t max_virtual_bytes = 0;
+  int max_virtual_bytes_given = 0;
+  int allow_advisory_rss = 0;
+  const char *cgroup_root = NULL;
   uint64_t stdout_cap = 65536, stderr_cap = 65536, max_steps = 4096;
+  uint64_t max_cov_steps = COV_DEFAULT_MAX_STEPS;
   uint64_t max_code = MAX_CODE, max_input = MAX_INPUT, stack_bytes = STACK_SIZE;
   int max_code_given = 0, max_input_given = 0;
-  int trace = 0, require_namespaces = 1, unverified = 0, probe_features = 0, scan_isa_only = 0;
+  int trace = 0, coverage = 0, require_namespaces = 1, unverified = 0, probe_features = 0, scan_isa_only = 0;
+  int elf_mode_static_pie = 0, elf_mode_given = 0;
+  int foreign_abi = FOREIGN_ABI_NONE, foreign_sig = FOREIGN_SIG_NONE;
+  uint64_t caller_stack_bytes = 0, u64_arg = 0, code_va = 0;
+  int code_va_given = 0;
+  int foreign_ro_count = 0;
+  uint64_t foreign_ro_vas[MAX_FOREIGN_RODATA];
+  const char *foreign_ro_paths[MAX_FOREIGN_RODATA];
+  uint8_t *foreign_ro_bufs[MAX_FOREIGN_RODATA];
+  uint64_t foreign_ro_lens[MAX_FOREIGN_RODATA];
+  memset(foreign_ro_bufs, 0, sizeof foreign_ro_bufs);
+  memset(foreign_ro_lens, 0, sizeof foreign_ro_lens);
 
   for (int i = 1; i < argc; i++) {
     const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : "";
@@ -2508,6 +5221,30 @@ int main(int argc, char **argv) {
       trace = 1;
       continue;
     }
+    if (strcmp(a, "--coverage") == 0) {
+      coverage = 1;
+      continue;
+    }
+    if (strcmp(a, "--rw-input") == 0) {
+      rw_input = 1;
+      continue;
+    }
+    if (strcmp(a, "--pipe-in-none") == 0) {
+      g_pipe_in_none = 1;
+      continue;
+    }
+    if (strcmp(a, "--pipe-out") == 0) {
+      g_pipe_out_wanted = 1;
+      continue;
+    }
+    if (strcmp(a, "--read-vecs") == 0) {
+#if GUEST_SUPPORTS_ENTRY_REGS
+      g_read_vecs = 1;
+      continue;
+#else
+      return fail(2, "vecs-unsupported", GUEST_ARCH_NAME);
+#endif
+    }
     if (strcmp(a, "--require-namespaces") == 0) {
       require_namespaces = 1;
       continue;
@@ -2516,8 +5253,25 @@ int main(int argc, char **argv) {
       require_namespaces = 0;
       continue;
     }
+    if (strcmp(a, "--allow-advisory-rss") == 0) {
+      allow_advisory_rss = 1;
+      continue;
+    }
     if (*v == 0 && strcmp(a, "--argv") != 0) return fail(2, "usage", a);
     if (strcmp(a, "--elf") == 0) elf_path = v;
+    else if (strcmp(a, "--elf-mode") == 0) {
+      elf_mode_given = 1;
+      if (strcmp(v, "strict") == 0) elf_mode_static_pie = 0;
+      else if (strcmp(v, "static-pie") == 0) elf_mode_static_pie = 1;
+      else return fail(2, "usage", v);
+    }
+    else if (strcmp(a, "--safe-write") == 0) safe_write_target = v;
+    else if (strcmp(a, "--safe-mkdir") == 0) safe_mkdir_target = v;
+    else if (strcmp(a, "--safe-flush-cov") == 0) safe_flush_stage = v;
+    else if (strcmp(a, "--safe-flush-dest") == 0) safe_flush_dest = v;
+    else if (strcmp(a, "--safe-flush-stage-id") == 0) safe_flush_stage_id = v;
+    else if (strcmp(a, "--safe-flush-dest-id") == 0) safe_flush_dest_id = v;
+    else if (strcmp(a, "--safe-write-root") == 0) safe_write_root = v;
     else if (strcmp(a, "--require-isa") == 0) require_isa_arg = v;
     else if (strcmp(a, "--fixture-dir") == 0) fixture_path = v;
     else if (strcmp(a, "--output-dir") == 0) output_path = v;
@@ -2532,6 +5286,65 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--code") == 0) code_path = v;
     else if (strcmp(a, "--arch") == 0) expected_arch = v;
     else if (strcmp(a, "--stdin") == 0) stdin_path = v;
+    else if (strcmp(a, "--pipe-in") == 0) g_pipe_in_hex = v;
+    else if (strcmp(a, "--pipe-out-cap") == 0) g_pipe_out_cap = strtoull(v, NULL, 10);
+    else if (strcmp(a, "--dump-input") == 0) dump_input_path = v;
+    else if (strcmp(a, "--calls") == 0) {
+      char *end = NULL;
+      unsigned long parsed = strtoul(v, &end, 10);
+      if (end == NULL || *end != '\0' || parsed == 0 || parsed > MAX_CALLS) return fail(2, "calls", v);
+      g_calls = (int)parsed;
+    }
+    else if (strcmp(a, "--input-addr") == 0) {
+      char *end = NULL;
+      unsigned long long parsed = strtoull(v, &end, 0);
+      if (end == NULL || *end != '\0' || parsed == 0 || (parsed & (PAGE - 1)) != 0) {
+        return fail(2, "input-addr", v);
+      }
+      g_input_addr = (uint64_t)parsed;
+    }
+
+    else if (strcmp(a, "--vecs") == 0) {
+#if GUEST_SUPPORTS_ENTRY_REGS
+      const char *vec_code = "usage";
+      if (parse_entry_vecs(v, entry_vec_values, &entry_vecs_given, &vec_code) != 0) return fail(2, vec_code, v);
+#else
+      return fail(2, "vecs-unsupported", GUEST_ARCH_NAME);
+#endif
+    }
+    else if (strcmp(a, "--regs") == 0) {
+#if GUEST_SUPPORTS_ENTRY_REGS
+      const char *reg_code = "usage";
+      /* One row per --regs: the calls of a re-entrant run each name their own registers, and
+       * the same register named again in a later call is a different call, not a duplicate. */
+      uint32_t row_mask = 0, row_relative = 0;
+      uint64_t row_values[GUEST_ENTRY_REG_COUNT] = {0};
+      /* A call of a routine that takes no parameters still needs a row, and `-` names an empty
+       * one: the defaults a first call gets, and nothing named. */
+      if (strcmp(v, "-") != 0) {
+        if (parse_entry_regs(v, &row_mask, &row_relative, row_values, &reg_code) != 0) return fail(2, reg_code, v);
+      }
+#if GUEST_SUPPORTS_ENTRY_REGS
+      if (g_call_rows < MAX_CALLS) {
+        for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) g_call_regs[g_call_rows][i] = row_values[i];
+        g_call_mask[g_call_rows] = row_mask;
+        g_call_relative[g_call_rows] = row_relative;
+        g_call_rows += 1;
+      }
+      /* The first row is the first call's registers, which is also what a single-call run uses.
+       * Later rows belong to later calls and must not overwrite it. */
+      if (g_call_rows == 1) {
+        entry_regs_mask |= row_mask;
+        entry_regs_relative |= row_relative;
+        for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) {
+          if ((row_mask & (1u << (unsigned)i)) != 0) entry_reg_values[i] = row_values[i];
+        }
+      }
+#endif
+#else
+      return fail(2, "regs-unsupported", GUEST_ARCH_NAME);
+#endif
+    }
     else if (strcmp(a, "--root") == 0) root_path = v;
     else if (strcmp(a, "--timeout-ms") == 0) timeout_ms = strtoull(v, NULL, 10);
     else if (strcmp(a, "--cpu-ms") == 0) cpu_ms = strtoull(v, NULL, 10);
@@ -2539,6 +5352,10 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--stdout-cap") == 0) stdout_cap = strtoull(v, NULL, 10);
     else if (strcmp(a, "--stderr-cap") == 0) stderr_cap = strtoull(v, NULL, 10);
     else if (strcmp(a, "--max-steps") == 0) max_steps = strtoull(v, NULL, 10);
+    else if (strcmp(a, "--max-coverage-steps") == 0) {
+      if (parse_u64(v, &max_cov_steps) != 0 || max_cov_steps < 1) return fail(2, "usage", v);
+      if (max_cov_steps > COV_CEILING_MAX_STEPS) max_cov_steps = COV_CEILING_MAX_STEPS;
+    }
     else if (strcmp(a, "--break-offset") == 0) {
       if (g_hw.count >= 4) return fail(2, "too-many-debug-slots", a);
       uint64_t off = 0;
@@ -2559,6 +5376,54 @@ int main(int argc, char **argv) {
        * refused rather than moved. */
       if (slot->addr % (uint64_t)slot->len != 0) return fail(2, "watch-address-unaligned", v);
       g_hw.count++;
+    } else if (strcmp(a, "--foreign-abi") == 0) {
+      if (strcmp(v, "sysv") == 0) {
+        if (GUEST_ELF_MACHINE != 62) return fail(2, "unsupported-foreign-abi", v);
+        foreign_abi = FOREIGN_ABI_SYSV;
+      } else if (strcmp(v, "aapcs64") == 0) {
+        if (GUEST_ELF_MACHINE != 183) return fail(2, "unsupported-foreign-abi", v);
+        foreign_abi = FOREIGN_ABI_AAPCS64;
+      } else if (strcmp(v, "go-internal") == 0) {
+        foreign_abi = FOREIGN_ABI_GO_INTERNAL;
+      } else if (strcmp(v, "go-abi0") == 0) {
+        foreign_abi = FOREIGN_ABI_GO_ABI0;
+      } else {
+        return fail(2, "unsupported-foreign-abi", v);
+      }
+    } else if (strcmp(a, "--foreign-sig") == 0) {
+      if (strcmp(v, "buf-len-to-u64") == 0) foreign_sig = FOREIGN_SIG_BUF_LEN_TO_U64;
+      else if (strcmp(v, "bytes-slice-to-u64") == 0) foreign_sig = FOREIGN_SIG_BYTES_SLICE_TO_U64;
+      else if (strcmp(v, "string-to-u64") == 0) foreign_sig = FOREIGN_SIG_STRING_TO_U64;
+      else if (strcmp(v, "u64-to-u64") == 0) foreign_sig = FOREIGN_SIG_U64_TO_U64;
+      else return fail(2, "unsupported-foreign-signature", v);
+    } else if (strcmp(a, "--caller-stack-bytes") == 0) {
+      if (parse_u64(v, &caller_stack_bytes) != 0 || caller_stack_bytes > MAX_FOREIGN_CALLER_STACK ||
+          (caller_stack_bytes % 8) != 0)
+        return fail(2, "invalid-caller-stack-bytes", v);
+    } else if (strcmp(a, "--u64-arg") == 0) {
+      if (parse_u64(v, &u64_arg) != 0) return fail(2, "usage", v);
+    } else if (strcmp(a, "--code-va") == 0) {
+      if (parse_u64(v, &code_va) != 0) return fail(2, "usage", v);
+      code_va_given = 1;
+    } else if (strcmp(a, "--max-virtual-bytes") == 0) {
+      if (parse_u64(v, &max_virtual_bytes) != 0) return fail(2, "bad-limit", a);
+      max_virtual_bytes_given = 1;
+    } else if (strcmp(a, "--cgroup-root") == 0) {
+      cgroup_root = v;
+    } else if (strcmp(a, "--rodata") == 0) {
+      if (foreign_ro_count >= MAX_FOREIGN_RODATA) return fail(2, "elf-rodata-limit", a);
+      const char *colon = strchr(v, ':');
+      if (colon == NULL || colon == v || colon[1] == '\0') return fail(2, "usage", v);
+      char va_buf[64];
+      size_t va_len = (size_t)(colon - v);
+      if (va_len >= sizeof va_buf) return fail(2, "usage", v);
+      memcpy(va_buf, v, va_len);
+      va_buf[va_len] = '\0';
+      uint64_t rva = 0;
+      if (parse_u64(va_buf, &rva) != 0) return fail(2, "usage", v);
+      foreign_ro_vas[foreign_ro_count] = rva;
+      foreign_ro_paths[foreign_ro_count] = colon + 1;
+      foreign_ro_count++;
     } else return fail(2, "usage", a);
 
     i++;
@@ -2566,6 +5431,64 @@ int main(int argc, char **argv) {
   if (probe_features) {
     return print_probe_features();
   }
+  if (safe_flush_stage != NULL) {
+    return run_safe_flush_cov(
+      safe_flush_stage, safe_flush_dest, safe_flush_stage_id, safe_flush_dest_id, safe_write_root);
+  }
+  if (safe_mkdir_target != NULL) {
+    return run_safe_mkdir(safe_mkdir_target, safe_write_root);
+  }
+  if (safe_write_target != NULL) {
+    return run_safe_write(safe_write_target, safe_write_root);
+  }
+  if (elf_path == NULL && elf_mode_given) return fail(2, "usage", "--elf-mode requires --elf");
+  if (elf_path != NULL && dump_input_path != NULL) return fail(2, "leaf-only", "--dump-input");
+  if (elf_path != NULL && rw_input) return fail(2, "leaf-only", "--rw-input");
+  if (elf_path != NULL &&
+      (foreign_abi != FOREIGN_ABI_NONE || foreign_sig != FOREIGN_SIG_NONE || caller_stack_bytes != 0 ||
+       code_va_given != 0 || foreign_ro_count > 0)) {
+    return fail(2, "leaf-only", "--foreign-abi/--rodata");
+  }
+  if (foreign_sig != FOREIGN_SIG_NONE && foreign_abi == FOREIGN_ABI_NONE) {
+    foreign_abi = GUEST_ELF_MACHINE == 183 ? FOREIGN_ABI_AAPCS64 : FOREIGN_ABI_SYSV;
+  }
+  if (foreign_abi != FOREIGN_ABI_NONE && foreign_sig == FOREIGN_SIG_NONE) {
+    foreign_sig = FOREIGN_SIG_BUF_LEN_TO_U64;
+  }
+  if (foreign_abi == FOREIGN_ABI_GO_ABI0) {
+    uint64_t min_abi0 = foreign_sig == FOREIGN_SIG_U64_TO_U64
+                            ? 16
+                            : (foreign_sig == FOREIGN_SIG_BYTES_SLICE_TO_U64 ? 32 : 24);
+    if (caller_stack_bytes < min_abi0) return fail(2, "caller-stack-oob", "--caller-stack-bytes too small for go-abi0");
+  }
+  uint64_t total_ro_bytes = 0;
+  for (int r = 0; r < foreign_ro_count; r++) {
+    int ro_too_large = 0;
+    uint64_t rlen = 0;
+    uint8_t *rbuf = read_file(foreign_ro_paths[r], MAX_FOREIGN_RODATA_TOTAL, &rlen, &ro_too_large);
+    if (rbuf == NULL) return fail(2, "rodata-unreadable", foreign_ro_paths[r]);
+    if (ro_too_large || rlen == 0 || add_u64(total_ro_bytes, rlen, &total_ro_bytes) != 0 ||
+        total_ro_bytes > MAX_FOREIGN_RODATA_TOTAL)
+      return fail(2, "elf-rodata-limit", foreign_ro_paths[r]);
+    foreign_ro_bufs[r] = rbuf;
+    foreign_ro_lens[r] = rlen;
+  }
+  /* A target without the entry-register helpers cannot re-enter a leaf, so it refuses the flag
+   * outright. This check must sit outside the positive guard, or it would be compiled away on
+   * exactly the architecture it exists for. */
+#if !GUEST_SUPPORTS_ENTRY_REGS
+  if (g_calls > 1) return fail(2, "calls-unsupported", GUEST_ARCH_NAME);
+#endif
+#if GUEST_SUPPORTS_ENTRY_REGS
+  if (elf_path != NULL && entry_regs_mask != 0) return fail(2, "leaf-only", "--regs");
+  if (foreign_abi != FOREIGN_ABI_NONE && entry_regs_mask != 0) return fail(2, "usage", "--foreign-abi cannot be combined with --regs");
+  if (g_calls > 1 && elf_path != NULL) return fail(2, "leaf-only", "--calls");
+  if (g_calls > 1 && g_call_rows < g_calls) return fail(2, "calls", "each call needs its own --regs");
+  if (elf_path != NULL && (entry_vecs_given != 0 || g_read_vecs)) return fail(2, "leaf-only", "--vecs");
+#endif
+  g_dump_input_path = dump_input_path;
+  g_rw_input = rw_input;
+  if (elf_path != NULL && g_input_addr != 0) return fail(2, "leaf-only", "--input-addr");
   int flag_isa_level = ISA_LEVEL_V1;
   if (require_isa_arg != NULL && parse_isa_level(require_isa_arg, &flag_isa_level) != 0) {
     return fail(2, "usage", require_isa_arg);
@@ -2578,23 +5501,49 @@ int main(int argc, char **argv) {
              expected_arch, GUEST_ARCH_NAME);
     return fail(2, "arch-mismatch", detail);
   }
-  if (elf_path == NULL && (fixture_path != NULL || output_path != NULL || extra_argc > 0))
-    return fail(2, "usage", "--argv, --fixture-dir, and --output-dir need --elf");
+  /* A leaf case may read a fixture directory: the child mounts it read-only at /fixture inside
+   * the empty root, and Landlock is the second boundary where the root cannot be entered. A
+   * leaf has no argv, and its output goes through the reply rather than a staged directory. */
+  if (elf_path == NULL && (output_path != NULL || extra_argc > 0))
+    return fail(2, "usage", "--argv and --output-dir need --elf");
   /* A trace is one entry per instruction, and a whole program has far more of them than a
    * trace of a leaf is meant to hold. */
   if (elf_path != NULL && trace) return fail(2, "usage", "--trace needs --code");
+  if (trace && coverage) return fail(2, "usage", "pass either --trace or --coverage, not both");
+#if !defined(__x86_64__) && !defined(__aarch64__)
+  if (coverage) return fail(2, "cov-backend-unavailable", "--coverage is supported on linux-x86_64 and linux-aarch64 only");
+#endif
   if (max_code > MAX_ELF_BYTES) max_code = MAX_ELF_BYTES;
   if (max_input > MAX_ELF_BYTES) max_input = MAX_ELF_BYTES;
   if (stack_bytes < 16 * 1024) stack_bytes = 16 * 1024;
   if (stack_bytes > 64 * 1024 * 1024) stack_bytes = 64 * 1024 * 1024;
   if (round_up_page(stack_bytes, &stack_bytes) != 0) return fail(2, "usage", "--stack-bytes");
   char bad_syscall[128] = {0};
-  if (declare_syscalls(elf_path != NULL ? syscall_spec : "leaf", bad_syscall, sizeof bad_syscall) != 0)
+  if (syscall_spec != NULL && elf_path == NULL) {
+    if (check_leaf_case_syscalls(syscall_spec, bad_syscall, sizeof bad_syscall) != 0)
+      return fail(2, "leaf-syscall", bad_syscall);
+  }
+  if (syscall_spec != NULL && elf_path == NULL) {
+    if (declare_leaf_case_syscalls(syscall_spec, bad_syscall, sizeof bad_syscall) != 0)
+      return fail(2, "unknown-syscall", bad_syscall);
+  } else if (declare_syscalls(elf_path != NULL ? syscall_spec : "leaf", bad_syscall, sizeof bad_syscall) != 0) {
     return fail(2, "unknown-syscall", bad_syscall);
+  }
   if (elf_path == NULL) {
-    /* A leaf keeps the ceilings it has always had. */
-    max_code = MAX_CODE;
+    /* A leaf keeps the ceilings it has always had, except in case mode: a catalog case
+     * image holds every named buffer, so two 4 KiB spans already exceed the leaf's 4 KiB
+     * input. Case mode (`--regs`) may raise the input ceiling up to the whole-program one,
+     * and the reply reports the value it used. */
+#if GUEST_SUPPORTS_ENTRY_REGS
+    int case_mode = 0;
+    for (int i = 1; i < argc; i++) {
+      if (strcmp(argv[i], "--regs") == 0) case_mode = 1;
+    }
+    if (!(case_mode && max_input_given)) max_input = MAX_INPUT;
+#else
     max_input = MAX_INPUT;
+#endif
+    max_code = MAX_CODE;
   } else {
     /* A whole program is larger than a leaf, so an unset ceiling is the whole-program
      * default and not the leaf's 64 KiB. */
@@ -2621,20 +5570,26 @@ int main(int argc, char **argv) {
   if (too_large) return fail(2, elf_path != NULL ? "elf-too-large" : "code-too-large", NULL);
   if (code_len == 0) return fail(2, elf_path != NULL ? "elf-empty" : "code-empty", NULL);
   elf_image image;
+  if (max_virtual_bytes_given) {
+    if (max_virtual_bytes == 0 || max_virtual_bytes > MAX_VIRTUAL_BYTES) {
+      return fail(2, "bad-limit", "--max-virtual-bytes");
+    }
+  }
+  uint64_t eff_mem_span = max_virtual_bytes > rss_bytes ? max_virtual_bytes : rss_bytes;
   if (elf_path != NULL) {
     const char *error = NULL;
-    if (elf_parse(code, code_len, &image, &error) != 0) return fail(2, error, NULL);
+    if (elf_parse(code, code_len, &image, elf_mode_static_pie, &error) != 0) return fail(2, error, NULL);
     uint64_t needed = stack_bytes;
     for (int i = 0; i < image.count; i++) {
       if (add_u64(needed, image.segment[i].len, &needed) != 0) {
         return fail(2, "rss-limit-exceeded", "ELF segments exceed the address-space bound");
       }
     }
-    if (needed > rss_bytes) {
+    if (needed > eff_mem_span) {
       char detail[192];
       snprintf(detail, sizeof detail,
                "ELF segments and stack require %llu bytes, which exceeds --rss-bytes %llu; raise --rss-bytes to at least %llu",
-               (unsigned long long)needed, (unsigned long long)rss_bytes, (unsigned long long)needed);
+               (unsigned long long)needed, (unsigned long long)eff_mem_span, (unsigned long long)needed);
       return fail(2, "rss-limit-exceeded", detail);
     }
   }
@@ -2711,6 +5666,30 @@ int main(int argc, char **argv) {
   g_share = (shared_page *)shared;
   g_share->code_len = code_len;
 
+  /* When `--max-virtual-bytes` exceeds `--rss-bytes`, decouple RLIMIT_AS from resident memory
+   * using a kernel-enforced transient cgroup v2 leaf (`memory.max`, `memory.swap.max = 0`,
+   * `memory.oom.group = 1`). Refuse closed with `memory-boundary-unavailable` if delegated
+   * cgroup v2 memory control is unavailable unless `--allow-advisory-rss` is explicitly set. */
+  int mem_enforcement = MEM_ENFORCE_RLIMIT_AS;
+  cgroup_ctx cg;
+  cgroup_init(&cg);
+  if (max_virtual_bytes_given && max_virtual_bytes > rss_bytes) {
+    char cg_reason[192] = {0};
+    if (cgroup_create_and_configure(cgroup_root, rss_bytes, &cg, cg_reason, sizeof cg_reason) == 0) {
+      g_active_cg = &cg;
+      atexit(cgroup_atexit_cleanup);
+      mem_enforcement = MEM_ENFORCE_CGROUP_V2;
+    } else if (allow_advisory_rss) {
+      mem_enforcement = MEM_ENFORCE_ADVISORY;
+    } else {
+      char cap_detail[384];
+      snprintf(cap_detail, sizeof cap_detail,
+               "%s (hostCapabilities: landlock=%s seccomp=true cgroupV2Memory=false)",
+               cg_reason, probe_landlock_abi() ? "true" : "false");
+      return fail(2, "memory-boundary-unavailable", cap_detail);
+    }
+  }
+
   /* The namespaces are created before the fork, so the guest is PID 1 of its own pid
    * namespace. A host that cannot provide them is a setup error unless the caller said
    * the run may go ahead without them. */
@@ -2719,19 +5698,49 @@ int main(int argc, char **argv) {
   long ns = syscall(SYS_unshare, CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC |
                                     CLONE_NEWUTS | CLONE_NEWPID);
   int namespaces = ns == 0;
-  if (!namespaces && require_namespaces)
+  if (!namespaces && require_namespaces) {
+    cgroup_cleanup(&cg);
     return fail(2, "namespaces-unavailable", "the guest needs unprivileged namespaces");
+  }
   int id_map_ok = namespaces && write_id_map(orig_uid, orig_gid) == 0;
 
-  /* An empty root for this run, created after the namespaces so it belongs to them. A
-   * caller may name one instead, which is how a host that cannot chroot is exercised. */
-  char root[] = "/tmp/zerolang-root-XXXXXX";
+  /* An empty root for this run, created after the namespaces so it belongs to them. Back it
+   * with a private size- and inode-limited tmpfs when the namespace allows mounting so a
+   * guest cannot consume host inodes even on hosts without Landlock. A caller may name a root
+   * instead, which is how a host that cannot chroot is exercised. */
+  char root[2048];
   int made_root = 0;
+  int root_tmpfs = 0;
   const char *root_dir = root_path;
-  if (root_dir == NULL && namespaces && mkdtemp(root) != NULL) {
-    chmod(root, 0755);
-    root_dir = root;
-    made_root = 1;
+  if (root_dir == NULL && namespaces) {
+    const char *tmp = getenv("TMPDIR");
+    int made = 0;
+    if (tmp != NULL && tmp[0] == '/') {
+      size_t len = strlen(tmp);
+      while (len > 1 && tmp[len - 1] == '/') len--;
+      if (len > 1 && len < sizeof root - 32) {
+        int n = snprintf(root, sizeof root, "%.*s/zerolang-root-XXXXXX", (int)len, tmp);
+        if (n > 0 && (size_t)n < sizeof root && mkdtemp(root) != NULL) made = 1;
+      }
+    }
+    if (!made) {
+      snprintf(root, sizeof root, "/tmp/zerolang-root-XXXXXX");
+      if (mkdtemp(root) != NULL) made = 1;
+    }
+    if (made) {
+      chmod(root, 0755);
+      root_dir = root;
+      made_root = 1;
+      if (id_map_ok) {
+        char root_opts[128];
+        snprintf(root_opts, sizeof root_opts, "size=%llu,nr_inodes=%llu,mode=0755",
+                 (unsigned long long)ROOT_QUOTA_BYTES,
+                 (unsigned long long)ROOT_QUOTA_INODES);
+        if (mount("tmpfs", root_dir, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, root_opts) == 0) {
+          root_tmpfs = 1;
+        }
+      }
+    }
   }
 
   /* A writable --output-dir is backed by a per-run quota-enforced tmpfs (aggregate byte
@@ -2742,12 +5751,12 @@ int main(int argc, char **argv) {
   int output_staged = 0;
   if (output_path != NULL) {
     if (!namespaces || !id_map_ok || root_dir == NULL) {
-      cleanup_root_dir(root_dir, made_root, 0, NULL);
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, 0, NULL);
       return fail(2, "output-unavailable", "writable --output-dir requires an aggregate quota-enforced mount");
     }
     int n = snprintf(output_stage, sizeof output_stage, "%s/output", root_dir);
     if (n <= 0 || (size_t)n >= sizeof output_stage || mkdir(output_stage, 0755) != 0) {
-      cleanup_root_dir(root_dir, made_root, 0, NULL);
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, 0, NULL);
       return fail(2, "output-unavailable", "cannot prepare quota-enforced mount point for --output-dir");
     }
     char opts[128];
@@ -2756,69 +5765,181 @@ int main(int argc, char **argv) {
              (unsigned long long)(OUTPUT_QUOTA_INODES + 1));
     if (mount("tmpfs", output_stage, "tmpfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, opts) != 0) {
       rmdir(output_stage);
-      cleanup_root_dir(root_dir, made_root, 0, NULL);
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, 0, NULL);
       return fail(2, "output-unavailable", "cannot mount quota-enforced tmpfs for --output-dir");
     }
     output_staged = 1;
+  }
+
+  /* The pipes a case's routine uses: it reads fd 3 and writes fd 4. */
+  int case_in[2] = {-1, -1};
+  int case_out[2] = {-1, -1};
+  int pipe_in_read = -1, pipe_out_write = -1;
+  if ((g_pipe_in_hex != NULL || g_pipe_in_none != 0) && pipe(case_in) != 0) {
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+    return fail(2, "setup", "pipe for the case input");
+  }
+  if (g_pipe_in_hex != NULL) {
+    size_t hex_len = strlen(g_pipe_in_hex);
+    if (hex_len % 2 != 0 || hex_len / 2 > 4096) {
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+      return fail(2, "pipe-in", "the pipe content must be whole hex bytes, at most 4096");
+    }
+    size_t count = hex_len / 2;
+    uint8_t bytes[4096];
+    for (size_t i = 0; i < count; i++) {
+      char pair[3] = {g_pipe_in_hex[i * 2], g_pipe_in_hex[i * 2 + 1], 0};
+      bytes[i] = (uint8_t)strtoul(pair, NULL, 16);
+    }
+    if (fcntl(case_in[1], F_SETFL, O_NONBLOCK) != 0) {
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+      return fail(2, "setup", "pipe for the case input cannot be made non-blocking");
+    }
+    size_t written = 0;
+    while (written < count) {
+      ssize_t step = write(case_in[1], bytes + written, count - written);
+      if (step <= 0) break;
+      written += (size_t)step;
+    }
+    if (written != count) {
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+      return fail(2, "pipe-in", "the pipe would not take the bytes the case supplied");
+    }
+    pipe_in_read = case_in[0];
+    /* The write end closes at once: the pipe holds exactly the bytes the case supplied and then
+     * reports end of file, so a case cannot leave the guest waiting on a pipe that never closes. */
+    close(case_in[1]);
+    case_in[1] = -1;
+  } else if (g_pipe_in_none != 0) {
+    pipe_in_read = case_in[0];
+    close(case_in[1]);
+    case_in[1] = -1;
+  }
+  if (g_pipe_out_wanted != 0) {
+    if (pipe(case_out) != 0) {
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+      return fail(2, "setup", "pipe for the case output");
+    }
+    pipe_out_write = case_out[1];
   }
 
   int out_pipe[2], err_pipe[2];
   /* The child holds the write end of `live`; the helper keeps the read end for as long as it
    * lives. A write that nobody can read means the helper is gone. */
   int live[2];
+  int cg_sync[2] = {-1, -1};
+  if (mem_enforcement == MEM_ENFORCE_CGROUP_V2 && pipe(cg_sync) != 0) {
+    cgroup_cleanup(&cg);
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+    return fail(2, "setup", "cgroup sync pipe");
+  }
   if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0 || pipe(live) != 0) {
-    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+    if (cg_sync[0] >= 0) close(cg_sync[0]);
+    if (cg_sync[1] >= 0) close(cg_sync[1]);
+    cgroup_cleanup(&cg);
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "setup", "pipes");
   }
-  for (int i = 0; i < 2; i++) {
-    int fd = i == 0 ? out_pipe[0] : err_pipe[0];
+  for (int i = 0; i < 3; i++) {
+    int fd = i == 0 ? out_pipe[0] : i == 1 ? err_pipe[0] : case_out[0];
+    if (fd < 0) continue;
     if (fcntl(fd, F_SETFL, O_NONBLOCK) != 0) {
-      cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+      if (cg_sync[0] >= 0) close(cg_sync[0]);
+      if (cg_sync[1] >= 0) close(cg_sync[1]);
+      cgroup_cleanup(&cg);
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
       return fail(2, "setup", "nonblock");
     }
   }
 
   pid_t pid = fork();
   if (pid < 0) {
-    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+    if (cg_sync[0] >= 0) close(cg_sync[0]);
+    if (cg_sync[1] >= 0) close(cg_sync[1]);
+    cgroup_cleanup(&cg);
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "setup", "fork");
   }
   if (pid == 0) {
-    /* A guest must never outlive its helper. PTRACE_O_EXITKILL is only set once the child
-     * has reached the stop its tracer waits for, so a helper that dies before that stop (a
-     * caller's timeout, a signal, a crash) used to leave a child that went on to raise
-     * SIGSTOP with no tracer and stayed stopped forever. Ask the kernel to kill the child
-     * when its parent goes away, and say so on `live` in the same breath: a helper that died
-     * between the fork and the request leaves nobody to read that byte, and SIGPIPE ends the
-     * child there. A parent that is alive reads nothing, which costs one pipe.
-     * The child leads its own process group as well, so anything the guest forks for itself
-     * is killed with it; the helper kills that group too. */
     signal(SIGPIPE, SIG_DFL);
     prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0);
     close(live[0]);
     if (write(live[1], "1", 1) != 1) _exit(CHILD_PARENT_GONE);
     close(live[1]);
     setpgid(0, 0);
+    /* Pre-mapping cgroup v2 handshake: block before mapping a single guest page until the
+     * parent has written our PID into `cgroup.procs` and verified `/proc/<pid>/cgroup`.
+     * Explicitly close the inherited cgroup directory fds in the child immediately so they
+     * can never survive into guest code even if `close_range` is unavailable. */
+    if (cg.leaf_fd >= 0) {
+      close(cg.leaf_fd);
+      cg.leaf_fd = -1;
+    }
+    if (cg.parent_fd >= 0) {
+      close(cg.parent_fd);
+      cg.parent_fd = -1;
+    }
+    if (cg_sync[0] >= 0) {
+      close(cg_sync[1]);
+      char go = 0;
+      if (read(cg_sync[0], &go, 1) != 1 || go != 'G') _exit(125);
+      close(cg_sync[0]);
+    }
     dup2(in_fd, 0);
     dup2(out_pipe[1], 1);
     dup2(err_pipe[1], 2);
-    syscall(SYS_close_range, 3u, ~0u, 0);
+    if (pipe_in_read >= 0 && pipe_in_read != 3 && dup2(pipe_in_read, 3) < 0) _exit(126);
+    if (pipe_out_write >= 0 && pipe_out_write != 4 && dup2(pipe_out_write, 4) < 0) _exit(126);
+    if (case_in[1] >= 0 && case_in[1] != 3 && case_in[1] != 4) close(case_in[1]);
+    if (case_out[0] >= 0 && case_out[0] != 3 && case_out[0] != 4) close(case_out[0]);
+    if (pipe_in_read >= 0 && pipe_out_write >= 0) {
+      close_fds_from(5);
+    } else if (pipe_in_read >= 0) {
+      close_fds_from(4);
+    } else if (pipe_out_write >= 0) {
+      close(3);
+      close_fds_from(5);
+    } else {
+      close_fds_from(3);
+    }
     guest_plan plan;
     memset(&plan, 0, sizeof plan);
     plan.code = code;
     plan.code_len = code_len;
     plan.input = input;
     plan.input_len = input_len;
+    plan.input_addr = g_input_addr;
     plan.elf = elf_path != NULL ? &image : NULL;
     plan.argc = 1 + extra_argc;
     plan.argv[0] = "image";
     for (int i = 0; i < extra_argc; i++) plan.argv[i + 1] = extra_argv[i];
     plan.stack_bytes = stack_bytes;
     plan.root = namespaces ? root_dir : NULL;
+    plan.root_tmpfs = root_tmpfs;
     plan.fixture_dir = fixture_path;
     plan.output_dir = output_staged ? output_stage : NULL;
-    plan.cpu_ms = cpu_ms;
+    plan.cpu_ms = coverage && cpu_ms < 30000 ? 30000 : cpu_ms;
     plan.rss_bytes = rss_bytes;
+    plan.max_virtual_bytes = max_virtual_bytes_given ? max_virtual_bytes : 0;
+    plan.foreign_abi = foreign_abi;
+    plan.foreign_sig = foreign_sig;
+    plan.caller_stack_bytes = caller_stack_bytes;
+    plan.u64_arg = u64_arg;
+    plan.code_va_given = code_va_given;
+    plan.code_va = code_va;
+    plan.foreign_ro_count = foreign_ro_count;
+    for (int r = 0; r < foreign_ro_count; r++) {
+      plan.foreign_ro[r].va = foreign_ro_vas[r];
+      plan.foreign_ro[r].data = foreign_ro_bufs[r];
+      plan.foreign_ro[r].len = foreign_ro_lens[r];
+    }
+#if GUEST_SUPPORTS_ENTRY_REGS
+    plan.entry_vecs_given = entry_vecs_given;
+    memcpy(plan.entry_vecs, entry_vec_values, sizeof plan.entry_vecs);
+    plan.entry_regs_given = entry_regs_mask;
+    plan.entry_regs_relative = entry_regs_relative;
+    for (int i = 0; i < GUEST_ENTRY_REG_COUNT; i++) plan.entry_regs[i] = entry_reg_values[i];
+#endif
     child_run(&plan);
     _exit(125);
   }
@@ -2828,54 +5949,135 @@ int main(int argc, char **argv) {
   /* Closed by the helper's exit, which is what tells the child it is on its own. */
   close(live[1]);
 
+  if (mem_enforcement == MEM_ENFORCE_CGROUP_V2) {
+    close(cg_sync[0]);
+    if (cgroup_attach_and_verify(&cg, pid) != 0) {
+      close(cg_sync[1]);
+      kill(pid, SIGKILL);
+      kill(-pid, SIGKILL);
+      int dummy = 0;
+      while (waitpid(pid, &dummy, 0) < 0 && errno == EINTR) {}
+      cgroup_cleanup(&cg);
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+      return fail(2, "memory-boundary-unavailable", "failed to attach child process to cgroup v2 leaf");
+    }
+    char go = 'G';
+    ssize_t wn = write(cg_sync[1], &go, 1);
+    close(cg_sync[1]);
+    if (wn != 1) {
+      kill(pid, SIGKILL);
+      kill(-pid, SIGKILL);
+      int dummy = 0;
+      while (waitpid(pid, &dummy, 0) < 0 && errno == EINTR) {}
+      cgroup_cleanup(&cg);
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+      return fail(2, "setup", "cgroup sync handshake failed");
+    }
+  }
+
   run_state st;
   memset(&st, 0, sizeof st);
   st.outcome = OUT_NONE;
+  st.advisory_rss_limit = mem_enforcement == MEM_ENFORCE_ADVISORY ? rss_bytes : 0;
   st.out.limit = stdout_cap;
   st.err.limit = stderr_cap;
+  /* The capture stops one byte past what the case expects, which is enough to tell a longer write
+   * from a matching one. The absolute ceiling still applies. */
+  st.pipe_out.limit = g_pipe_out_cap == 0 || g_pipe_out_cap > MAX_PIPE_OUT ? MAX_PIPE_OUT : g_pipe_out_cap;
   st.out_fd = out_pipe[0];
   st.err_fd = err_pipe[0];
+  /* The pipe the routine writes is drained by the same loop that drains its output, so a routine
+   * that writes more than the capture holds never blocks on a full pipe. */
+  st.pipe_fd = case_out[0];
   st.trace = trace ? calloc((size_t)max_steps, sizeof(trace_step)) : NULL;
+  if (coverage) {
+    st.cov_insns = calloc(code_len > 0 ? (size_t)code_len : 1u, sizeof(uint64_t));
+    st.cov_edges = calloc(COV_EDGE_BUCKETS, sizeof(cov_edge));
+    if (st.cov_insns == NULL || st.cov_edges == NULL) {
+      free(st.cov_insns);
+      free(st.cov_edges);
+      kill_and_reap(pid, &st);
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+      return fail(2, "setup-failed", "cannot allocate coverage counter tables");
+    }
+    st.cov_code_len = code_len;
+    st.cov_max_steps = max_cov_steps;
+  }
   uint64_t start = now_us();
-  uint64_t deadline = start + timeout_ms * 1000;
+  uint64_t eff_timeout_ms = coverage && timeout_ms < 30000 ? 30000 : timeout_ms;
+  uint64_t deadline = start + eff_timeout_ms * 1000;
 
-  run_guest(pid, deadline, max_steps, code, code_len, trace, elf_path != NULL, &st);
+  run_guest(pid, deadline, max_steps, code, code_len, trace || coverage, elf_path != NULL, &st);
   st.wall_us = now_us() - start;
   if (!st.reaped) kill_and_reap(pid, &st);
+  kill(-pid, SIGKILL);
+  /* Read cgroup v2 `memory.events` BEFORE tearing down the transient leaf so OOM attribution
+   * is strictly event-based (`oom_kill > 0 || oom_group_kill > 0`) rather than guessed from
+   * `SIGKILL` alone. Always remove the transient cgroup before returning on any path. */
+  uint64_t cg_oom_kill = 0, cg_oom_group_kill = 0;
+  if (mem_enforcement == MEM_ENFORCE_CGROUP_V2) {
+    (void)cgroup_read_oom_events(&cg, &cg_oom_kill, &cg_oom_group_kill);
+    cgroup_cleanup(&cg);
+  }
   drain(out_pipe[0], &st.out);
   drain(err_pipe[0], &st.err);
+  if (case_out[0] >= 0) {
+    drain(case_out[0], &st.pipe_out);
+    st.have_pipe_out = 1;
+    close(case_out[0]);
+    case_out[0] = -1;
+    st.pipe_fd = -1;
+  }
+  if (case_in[0] >= 0) {
+    close(case_in[0]);
+    case_in[0] = -1;
+  }
+  if (case_in[1] >= 0) {
+    close(case_in[1]);
+    case_in[1] = -1;
+  }
+  if (case_out[1] >= 0) {
+    close(case_out[1]);
+    case_out[1] = -1;
+  }
 
   /* The child left before the first guest instruction because it had no file system
    * boundary. The run did not happen, and the reply says why, the same way a host without
    * namespaces is reported. */
   if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_NO_ISOLATION) {
-    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "isolation-unavailable", "chroot and the Landlock ruleset both failed");
+  }
+  /* The caller pinned where the input must land and that address was taken. The case's
+   * pointers are computed against it, so the run fails rather than moving. */
+  if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_INPUT_ADDR) {
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+    return fail(2, "input-addr", "the pinned input address is already in use");
   }
   /* The child could not lay the image out as its own headers describe, or could not give
    * the guest the fixture directory. Either way no guest instruction ran. */
   if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_ELF_LAYOUT) {
-    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "elf-layout", "a segment address is already taken, or the stack is too small");
   }
   if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_NO_FIXTURE) {
-    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "fixture-unavailable", "the run cannot mount the fixture directory read-only");
   }
   if (!st.started && WIFEXITED(st.status) && WEXITSTATUS(st.status) == CHILD_NO_OUTPUT) {
-    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "output-unavailable", "the run cannot mount the output directory read-write");
   }
   /* The kernel refused the debug registers, so no guest instruction ran and the slots the
    * caller asked for were never there: the run is refused instead of going on without them. */
   if (g_hw.count > 0 && st.hw_armed < g_hw.count) {
-    cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+    cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
     return fail(2, "debug-arming", "the kernel refused the debug registers");
   }
   if (output_staged && output_path != NULL) {
     char export_err[256] = {0};
     if (copy_output_stage(output_stage, output_path, export_err, sizeof export_err) != 0) {
-      cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
       return fail(2, "output-unavailable",
                   export_err[0] != 0 ? export_err : "failed to export staged output directory");
     }
@@ -2889,11 +6091,18 @@ int main(int argc, char **argv) {
     st.sig = (int)st.fault.signo;
     st.exit_code = 128 + st.sig;
   }
-  if (st.timed_out) {
+  if (cg_oom_kill > 0 || cg_oom_group_kill > 0 || st.rss_exceeded) {
+    st.outcome = OUT_RSS_LIMIT;
+    st.have_fault = 0;
+    st.sig = SIGKILL;
+    st.exit_code = 128 + SIGKILL;
+  } else if (st.timed_out) {
     st.outcome = OUT_TIMEOUT;
     st.exit_code = 128 + SIGKILL;
   } else if (st.outcome == OUT_NONE) {
-    if (st.returned) {
+    /* A run is a return only when the call it was asked for is the one that answered: with
+     * several calls, a returned flag from an earlier call says nothing about the last one. */
+    if (st.returned && st.calls_done >= (g_calls > 1 ? g_calls : 1)) {
       st.outcome = OUT_RETURNED;
     } else if (WIFEXITED(st.status) && !st.started) {
       st.outcome = OUT_SETUP;
@@ -2911,13 +6120,51 @@ int main(int argc, char **argv) {
     st.sig = SIGXCPU;
     st.exit_code = 128 + SIGXCPU;
   }
-  int ok = st.outcome == OUT_RETURNED || st.outcome == OUT_EXITED;
+  /* A run that was asked for several calls and answered fewer has not finished, whatever the
+   * ending looked like: the reply must not present it as a run that did what it was asked. */
+  int ok = (st.outcome == OUT_RETURNED || st.outcome == OUT_EXITED) &&
+           (g_calls > 1 ? st.calls_done >= g_calls : 1);
 
   outbuf b = {0};
   out_addf(&b, "{\"ok\":%s,\"outcome\":\"%s\"", ok ? "true" : "false", OUTCOMES[st.outcome]);
+  if (st.outcome == OUT_SECCOMP && st.seccomp_nr != 0) {
+    out_addf(&b, ",\"seccomp\":{\"syscallNr\":%llu}", (unsigned long long)st.seccomp_nr);
+  }
   out_addf(&b, ",\"result\":\"0x%llx\",\"resultDec\":\"%lld\"", (unsigned long long)st.result,
            (long long)(int64_t)st.result);
+  if (st.have_pipe_out) {
+    out_addf(&b, ",\"pipeOut\":\"");
+    for (uint64_t i = 0; i < st.pipe_out.len; i++) out_addf(&b, "%02x", st.pipe_out.data[i]);
+    out_addf(&b, "\"");
+    /* A routine that wrote past the capture is reported, so a shorter expectation cannot pass. */
+    if (st.pipe_out.truncated) out_addf(&b, ",\"pipeOutTruncated\":true");
+  }
+  if (g_calls > 1) {
+    /* One entry per call, in order, so a case can check what each call of a re-entrant run
+     * returned rather than only the last one. */
+    int ncalls = st.calls_done;
+    if (ncalls < 0) ncalls = 0;
+    if (ncalls > MAX_CALLS) ncalls = MAX_CALLS;
+    out_addf(&b, ",\"calls\":[");
+    for (int i = 0; i < ncalls; i++) {
+      if (i != 0) out_addf(&b, ",");
+      out_addf(&b, "\"0x%llx\"", (unsigned long long)st.call_results[i]);
+    }
+    out_addf(&b, "]");
+  }
   out_addf(&b, ",\"exit\":%d", st.exit_code);
+  if (st.have_vectors) {
+    out_addf(&b, ",\"vectors\":[");
+    for (int i = 0; i < 16; i++) {
+      if (i != 0) out_addf(&b, ",");
+      out_addf(&b, "\"");
+      for (int j = 0; j < 16; j++) out_addf(&b, "%02x", st.vectors[i][j]);
+      out_addf(&b, "\"");
+    }
+    out_addf(&b, "]");
+  } else {
+    out_addf(&b, ",\"vectors\":null");
+  }
   out_hex(&b, "stdout", st.out.data, st.out.len);
   out_hex(&b, "stderr", st.err.data, st.err.len);
   out_addf(&b, ",\"stdoutTruncated\":%s,\"stderrTruncated\":%s", st.out.truncated ? "true" : "false",
@@ -2950,6 +6197,9 @@ int main(int argc, char **argv) {
            (unsigned long long)g_share->stack_top);
   out_addf(&b, ",\"mode\":\"%s\",\"entry\":\"0x%llx\",\"hwBreakpoints\":%d",
            elf_path != NULL ? "elf" : "leaf", (unsigned long long)g_share->entry, st.hw_armed);
+  if (max_virtual_bytes_given) {
+    out_addf(&b, ",\"memoryEnforcement\":\"%s\"", mem_enforcement_name(mem_enforcement));
+  }
   /* The debug slots the run armed, in the order the caller named them, and every stop they
    * took. Both are always present, as [] when the run named none, so a reply has one shape. */
   out_addf(&b, ",\"hwSlots\":[");
@@ -3068,8 +6318,40 @@ int main(int argc, char **argv) {
            (unsigned long long)stdout_cap, (unsigned long long)stderr_cap,
            (unsigned long long)max_code, (unsigned long long)max_input,
            (unsigned long long)(elf_path != NULL ? stack_bytes : STACK_SIZE));
+  if (st.cov_insns != NULL) {
+    out_addf(&b, ",\"coverage\":{\"steps\":%llu,\"truncated\":%s,\"saturated\":%s,\"insns\":[",
+             (unsigned long long)st.cov_steps,
+             st.cov_truncated ? "true" : "false",
+             st.cov_saturated ? "true" : "false");
+    int first_i = 1;
+    for (uint64_t off = 0; off < st.cov_code_len; off++) {
+      if (st.cov_insns[off] == 0) continue;
+      out_addf(&b, "%s[%llu,%llu]", first_i ? "" : ",",
+               (unsigned long long)off, (unsigned long long)st.cov_insns[off]);
+      first_i = 0;
+    }
+    out_addf(&b, "],\"edges\":[");
+    cov_edge *sorted = st.cov_edge_count > 0 ? malloc((size_t)st.cov_edge_count * sizeof(cov_edge)) : NULL;
+    uint32_t n_edges = 0;
+    if (sorted != NULL) {
+      for (uint32_t k = 0; k < COV_EDGE_BUCKETS && n_edges < st.cov_edge_count; k++) {
+        if (st.cov_edges[k].used) {
+          sorted[n_edges++] = st.cov_edges[k];
+        }
+      }
+      qsort(sorted, n_edges, sizeof(cov_edge), cov_edge_cmp);
+      for (uint32_t k = 0; k < n_edges; k++) {
+        out_addf(&b, "%s[%u,%u,%llu]", k == 0 ? "" : ",",
+                 sorted[k].from, sorted[k].to, (unsigned long long)sorted[k].hits);
+      }
+      free(sorted);
+    }
+    out_addf(&b, "]}");
+  }
   out_addf(&b, ",\"wallUs\":%llu}\n", (unsigned long long)st.wall_us);
   fwrite(b.p, 1, b.n, stdout);
-  cleanup_root_dir(root_dir, made_root, output_staged, output_stage);
+  free(st.cov_insns);
+  free(st.cov_edges);
+  cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
   return 0;
 }

@@ -17,9 +17,11 @@
  * syscall, a limit), 2 when the command itself could not run. A non-zero status reports a
  * verdict, and the JSON is still printed.
  */
-import { closeSync, constants, fstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
 
+import { resolveOutputModeFromFlags } from "../cli/output-mode.ts";
 import { AARCH64_ARCH, DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
+import { defaultProfileForArch, profileByIdForArch } from "../arch/dispatch.ts";
 import {
   clampLimits,
   DEFAULT_LIMITS,
@@ -29,12 +31,38 @@ import {
   ELF_DEFAULT_MAX_CODE,
   ELF_DEFAULT_MAX_INPUT,
   ELF_DEFAULT_STACK,
+  isArm64EmuBackend,
+  isElfCoverageBackendAvailable,
   MAX_DEBUG_SLOTS,
   runElf,
   runGuest,
+  type ElfMode,
+  type ForeignRunLeafContext,
+  type ForeignU64Arg,
   type GuestLimits,
   type Watchpoint,
 } from "./guest-exec.ts";
+import {
+  MAX_FOREIGN_ELF_BYTES,
+  buildSymbolSubjectAndProvenance,
+  parseForeignElf,
+  readForeignElfFileBounded,
+  resolveElfSymbol,
+} from "../foreign/elf-symbols.ts";
+import { resolveForeignAbiContext, type ForeignSignatureId } from "../foreign/abi.ts";
+import type { ElfSymbolProvenance } from "../foreign/subject.ts";
+import { parseHexInput } from "../verify/parse-hex.ts";
+import {
+  hexToBytes,
+  leafResultMatchesExpected,
+  parseExpectedLeafInt,
+  parseSuite,
+  type ExpectedLeafInt,
+} from "./runner.ts";
+import { CoverageAccumulator, writeCovRawToDir } from "../coverage/collect.ts";
+import { buildProjectCoverageMap } from "../coverage/map.ts";
+import { loadProject, testsDigest } from "../project/project.ts";
+import { digestBytes } from "../receipt/receipt.ts";
 import { runFuzz, type FuzzOptions } from "../fuzz/runner.ts";
 import { runProjectFuzz } from "../fuzz/project-fuzz.ts";
 import { MAX_WASM_SOURCE_BYTES, readWasmFileBounded, readWasmTextFileBounded } from "../wasm/interp/io.ts";
@@ -50,14 +78,16 @@ import {
   DEFAULT_WASM_FUZZ_SHOW,
   runWasmFuzz,
 } from "../wasm/fuzz.ts";
+import { parseHexSource } from "../verify/parse-hex.ts";
 import {
   lineAtOffset,
   MAX_GAP_FILL,
-  measureHexWithGaps,
-  parseHexWithGaps,
+  measureParsedHexWithGaps,
+  parseHexWithGapsFromSource,
   type ByteSourceMap,
 } from "../verify/source-map.ts";
 import { toHex } from "../verify/bytes.ts";
+import { MAX_BSS_BYTES_USAGE, parseMaxBssBytes } from "../verify/elf.ts";
 import { verifyElfAgainstProject, type ElfProjectVerdict } from "../verify/elf-project.ts";
 import { imageOffsetOf, triageRun, type FaultClass, type GuestRegion } from "./fault-class.ts";
 import {
@@ -72,6 +102,7 @@ import {
   type GuestIsolation,
   type GuestLimitsEcho,
   type GuestRun,
+  type MemoryEnforcementMode,
   type TraceStep,
 } from "./protocol.ts";
 import { sourceForOffset, type SourceContext } from "./source-json.ts";
@@ -95,6 +126,47 @@ const USAGE: readonly string[] = [
 
 /** The slots a request names, which one command line flag adds to. */
 type DebugSlots = { breakOffsets: number[]; watchpoints: Watchpoint[] };
+
+/** Parses a lossless unsigned 64-bit integer in decimal or `0x` hex across `[0, 2^64 - 1]` without BigInt. */
+function parseU64Arg(text: string): ForeignU64Arg | null {
+  if (text.length === 0) return null;
+  const isHex = text.startsWith("0x") || text.startsWith("0X");
+  const digits = isHex ? text.slice(2) : text;
+  if (digits.length === 0) return null;
+  let w0 = 0;
+  let w1 = 0;
+  let w2 = 0;
+  let w3 = 0;
+  const base = isHex ? 16 : 10;
+  for (let i = 0; i < digits.length; i++) {
+    const c = digits.charCodeAt(i);
+    let d = -1;
+    if (c >= 48 && c <= 57) d = c - 48;
+    else if (isHex && c >= 97 && c <= 102) d = c - 87;
+    else if (isHex && c >= 65 && c <= 70) d = c - 55;
+    if (d < 0) return null;
+    let acc = w0 * base + d;
+    w0 = acc & 0xffff;
+    let carry = acc >>> 16;
+    acc = w1 * base + carry;
+    w1 = acc & 0xffff;
+    carry = acc >>> 16;
+    acc = w2 * base + carry;
+    w2 = acc & 0xffff;
+    carry = acc >>> 16;
+    acc = w3 * base + carry;
+    w3 = acc & 0xffff;
+    carry = acc >>> 16;
+    if (carry !== 0) return null;
+  }
+  const lo = ((w1 << 16) | w0) >>> 0;
+  const hi = ((w3 << 16) | w2) >>> 0;
+  const hex =
+    hi !== 0
+      ? "0x" + hi.toString(16) + lo.toString(16).padStart(8, "0")
+      : "0x" + lo.toString(16);
+  return { lo, hi, hex };
+}
 
 /** A number a caller wrote: decimal, or hexadecimal with a `0x` prefix, or null. */
 function parseNumber(text: string): number | null {
@@ -157,9 +229,21 @@ function debugFlag(flag: string, value: string, slots: DebugSlots): Failure | nu
   return null;
 }
 
+export const MAX_BATCH_LEAF_CASES = 64;
+const MAX_LEAF_TEXT_FILE_BYTES = 256 * 1024;
+
+export type LeafCaseSpec = {
+  name: string;
+  stdinHex: string;
+  stdin: Uint8Array;
+  expected: ExpectedLeafInt | null;
+  expectedText: string | null;
+};
+
 export type Options = {
   code: Uint8Array | null;
   stdin: Uint8Array;
+  cases: LeafCaseSpec[];
   limits: GuestLimits;
   maxSteps: number;
   predict: PredictedStep[] | null;
@@ -177,6 +261,18 @@ export type Options = {
   targetArch: string;
   /** Optional ISA profile ID (`--profile`), or empty when using target default. */
   profileId: string;
+  /** Opt-in virtual address space ceiling decoupled from `--rss-bytes` via cgroup v2. */
+  maxVirtualBytes: number;
+  /** Opt-in weaker advisory RSS polling fallback when delegated cgroup v2 is unavailable. */
+  allowAdvisoryRss: boolean;
+  /** Optional delegated cgroup v2 parent directory override under `/sys/fs/cgroup`. */
+  cgroupRoot: string;
+  /** Opt-in foreign-symbol execution context (`--elf --symbol`), or null for `.hex` runs. */
+  foreign: ForeignRunLeafContext | null;
+  /** Emit concise single-line summary JSON (`--compact`, `ZERO_OUTPUT=compact`, or agent env). */
+  compact: boolean;
+  /** True only when `--compact` was explicitly passed on the command line. */
+  explicitCompact: boolean;
 };
 
 export type OptionsReply = {
@@ -246,6 +342,8 @@ type Output = {
   hwHitsTruncated: boolean;
   verified: boolean;
   wallUs: number;
+  memoryEnforcement?: MemoryEnforcementMode;
+  elf_symbol?: ElfSymbolProvenance;
 };
 
 /** One JSON line on stderr, the same shape every other command uses for a refusal. */
@@ -254,7 +352,7 @@ function printError(code: string, detail: string, status: number): number {
   return status;
 }
 
-type BoundedSeedRead =
+export type BoundedSeedRead =
   | { ok: true; bytes: number[] }
   | { ok: false; kind: "unreadable" | "non-regular" }
   | { ok: false; kind: "too-large"; size: number };
@@ -333,10 +431,25 @@ function readRegularBytesBounded(path: string, maxBytes: number): BoundedBytesRe
  * Opens a seed file without following symlinks or blocking on special files, refuses any
  * non-regular file, and reads at most `maxBytes + 1` bytes.
  */
-function readRegularFileBounded(path: string, maxBytes: number): BoundedSeedRead {
+export function readRegularFileBounded(
+  path: string,
+  maxBytes: number,
+  noFollowFlag: number = O_NOFOLLOW_FLAG,
+): BoundedSeedRead {
+  if (noFollowFlag === 0) {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return { ok: false, kind: "unreadable" };
+      }
+    } catch {
+      return { ok: false, kind: "unreadable" };
+    }
+  }
   let fd = -1;
+  const openFlags: number =
+    noFollowFlag === O_NOFOLLOW_FLAG ? SEED_OPEN_FLAGS : BOUNDED_OPEN_FLAGS | noFollowFlag;
   try {
-    fd = openSync(path, SEED_OPEN_FLAGS);
+    fd = openSync(path, openFlags);
   } catch {
     return { ok: false, kind: "unreadable" };
   }
@@ -385,21 +498,58 @@ function readText(path: string): string | null {
   return bytes === null ? null : new TextDecoder("utf-8").decode(bytes);
 }
 
+function hexNibble(code: number): number {
+  if (code >= 48 && code <= 57) return code - 48;
+  if (code >= 65 && code <= 70) return code - 55;
+  if (code >= 97 && code <= 102) return code - 87;
+  return -1;
+}
+
 function hexBytes(text: string): Uint8Array | null {
-  if (text.length % 2 !== 0) return null;
-  const out: Uint8Array = new Uint8Array(text.length / 2);
+  const cleaned: string = text.replace(/[\t\n\r ]+/g, "");
+  if (cleaned.length % 2 !== 0) return null;
+  const out: Uint8Array = new Uint8Array(cleaned.length / 2);
   for (let i = 0; i < out.length; i++) {
-    const byte: number = parseInt(text.slice(i * 2, i * 2 + 2), 16);
-    if (Number.isNaN(byte)) return null;
-    out[i] = byte;
+    const hi: number = hexNibble(cleaned.charCodeAt(i * 2));
+    const lo: number = hexNibble(cleaned.charCodeAt(i * 2 + 1));
+    if (hi < 0 || lo < 0) return null;
+    out[i] = (hi << 4) | lo;
   }
   return out;
+}
+
+function parseCaseSpec(spec: string, idx: number): { ok: true; item: LeafCaseSpec } | { ok: false; detail: string } {
+  const eq = spec.indexOf("=");
+  const hexPart = (eq >= 0 ? spec.slice(0, eq) : spec).trim();
+  const expPart = eq >= 0 ? spec.slice(eq + 1).trim() : null;
+  const stdin = hexBytes(hexPart);
+  if (stdin === null) {
+    return { ok: false, detail: "--case " + spec + " has invalid stdin hex" };
+  }
+  let expected: ExpectedLeafInt | null = null;
+  if (expPart !== null) {
+    expected = parseExpectedLeafInt(expPart);
+    if (expected === null) {
+      return { ok: false, detail: "--case " + spec + " expected value must be a 64-bit signed or unsigned decimal integer" };
+    }
+  }
+  return {
+    ok: true,
+    item: {
+      name: "case_" + String(idx),
+      stdinHex: hexPart,
+      stdin,
+      expected,
+      expectedText: expPart,
+    },
+  };
 }
 
 export function parseArgs(args: readonly string[]): OptionsReply {
   const options: Options = {
     code: null,
     stdin: new Uint8Array(0),
+    cases: [],
     limits: {
       timeoutMs: DEFAULT_LIMITS.timeoutMs,
       cpuMs: DEFAULT_LIMITS.cpuMs,
@@ -417,7 +567,28 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     watchpoints: [],
     targetArch: "",
     profileId: "",
+    maxVirtualBytes: 0,
+    allowAdvisoryRss: false,
+    cgroupRoot: "",
+    foreign: null,
+    compact: false,
+    explicitCompact: false,
   };
+  let compactFlag = false;
+  let noCompactFlag = false;
+  let elfPath: string | null = null;
+  let symbolName: string | null = null;
+  let symbolVa: number | null = null;
+  let abiArg: string | null = null;
+  let signatureArg: string | null = null;
+  let callerStackBytesArg = 0;
+  let callerStackBytesGiven = false;
+  let u64Arg: ForeignU64Arg | undefined = undefined;
+  let codeFlagGiven = false;
+  let hexFilePath: string | null = null;
+  let hexFileWordOrder: "bytes" | "le32" = "bytes";
+  let stdinFlagGiven = false;
+  let casesFilePath: string | null = null;
   for (let i = 1; i < args.length; i++) {
     const flag: string = args[i] as string;
     if (flag === "--json") continue;
@@ -433,30 +604,111 @@ export function parseArgs(args: readonly string[]): OptionsReply {
       options.requireNamespaces = false;
       continue;
     }
+    if (flag === "--allow-advisory-rss") {
+      options.allowAdvisoryRss = true;
+      continue;
+    }
+    if (flag === "--compact") {
+      compactFlag = true;
+      continue;
+    }
+    if (flag === "--no-compact") {
+      noCompactFlag = true;
+      continue;
+    }
     const value: string | undefined = args[i + 1];
     if (value === undefined) return { options: null, error: "usage", detail: flag + " needs a value" };
     if (flag === "--code") {
+      if (codeFlagGiven) return { options: null, error: "usage", detail: "pass only one of --code, --code-hex, or --file" };
       const bytes: Uint8Array | null = readBytes(value);
       if (bytes === null) return { options: null, error: "code-unreadable", detail: value };
       options.code = bytes;
+      codeFlagGiven = true;
     } else if (flag === "--code-hex") {
+      if (codeFlagGiven) return { options: null, error: "usage", detail: "pass only one of --code, --code-hex, or --file" };
       const bytes: Uint8Array | null = hexBytes(value);
       if (bytes === null) return { options: null, error: "code-unreadable", detail: "--code-hex is not hex" };
       options.code = bytes;
+      codeFlagGiven = true;
+    } else if (flag === "--file") {
+      if (codeFlagGiven) return { options: null, error: "usage", detail: "pass only one of --code, --code-hex, or --file" };
+      const read = readWasmTextFileBounded(value, MAX_LEAF_TEXT_FILE_BYTES);
+      if (read.ok === false) {
+        return {
+          options: null,
+          error: "code-unreadable",
+          detail: read.kind === "too-large" ? value + " exceeds size cap" : read.detail,
+        };
+      }
+      const parsedHex = parseHexInput(read.text);
+      if (parsedHex.ok === false) {
+        return { options: null, error: "usage", detail: "invalid hex in " + value + ": " + parsedHex.error.message };
+      }
+      options.code = Uint8Array.from(parsedHex.bytes);
+      hexFilePath = value;
+      hexFileWordOrder = parsedHex.wordOrder;
+      codeFlagGiven = true;
+    } else if (flag === "--case") {
+      if (options.cases.length >= MAX_BATCH_LEAF_CASES) {
+        return { options: null, error: "usage", detail: "at most " + String(MAX_BATCH_LEAF_CASES) + " --case entries are allowed" };
+      }
+      const parsedCase = parseCaseSpec(value, options.cases.length + 1);
+      if (parsedCase.ok === false) return { options: null, error: "usage", detail: parsedCase.detail };
+      options.cases.push(parsedCase.item);
+    } else if (flag === "--cases") {
+      if (casesFilePath !== null) return { options: null, error: "usage", detail: "pass --cases at most once" };
+      casesFilePath = value;
+    } else if (flag === "--elf") {
+      elfPath = value;
+    } else if (flag === "--symbol") {
+      symbolName = value;
+    } else if (flag === "--symbol-va") {
+      const parsedVa = parseNumber(value);
+      if (parsedVa === null || !Number.isSafeInteger(parsedVa)) {
+        return { options: null, error: "usage", detail: "invalid --symbol-va " + value };
+      }
+      symbolVa = parsedVa;
+    } else if (flag === "--abi") {
+      abiArg = value;
+    } else if (flag === "--signature") {
+      signatureArg = value;
+    } else if (flag === "--caller-stack-bytes") {
+      const parsedCs = parseNumber(value);
+      if (parsedCs === null || !Number.isSafeInteger(parsedCs)) {
+        return { options: null, error: "invalid-caller-stack-bytes", detail: "invalid --caller-stack-bytes " + value };
+      }
+      callerStackBytesArg = parsedCs;
+      callerStackBytesGiven = true;
+    } else if (flag === "--u64-arg") {
+      const parsedU64 = parseU64Arg(value);
+      if (parsedU64 === null) {
+        return { options: null, error: "usage", detail: "invalid --u64-arg " + value };
+      }
+      u64Arg = parsedU64;
     } else if (flag === "--stdin") {
       const bytes: Uint8Array | null = readBytes(value);
       if (bytes === null) return { options: null, error: "stdin-unreadable", detail: value };
       options.stdin = bytes;
+      stdinFlagGiven = true;
     } else if (flag === "--stdin-hex") {
       const bytes: Uint8Array | null = hexBytes(value);
       if (bytes === null) return { options: null, error: "stdin-unreadable", detail: "--stdin-hex is not hex" };
       options.stdin = bytes;
+      stdinFlagGiven = true;
     } else if (flag === "--timeout-ms") {
       options.limits.timeoutMs = Number(value);
     } else if (flag === "--cpu-ms") {
       options.limits.cpuMs = Number(value);
     } else if (flag === "--rss-bytes") {
       options.limits.rssBytes = Number(value);
+    } else if (flag === "--max-virtual-bytes") {
+      const count: number | null = readByteLimit(value, MAX_VIRTUAL_BYTES);
+      if (count === null) {
+        return { options: null, error: "usage", detail: "--max-virtual-bytes must be a positive integer up to 16 GiB" };
+      }
+      options.maxVirtualBytes = count;
+    } else if (flag === "--cgroup-root") {
+      options.cgroupRoot = value;
     } else if (flag === "--stdout-cap") {
       options.limits.stdoutCap = Number(value);
     } else if (flag === "--max-steps") {
@@ -484,8 +736,162 @@ export function parseArgs(args: readonly string[]): OptionsReply {
     }
     i++;
   }
+  if (elfPath === null && (symbolName !== null || symbolVa !== null)) {
+    return { options: null, error: "usage", detail: "--symbol and --symbol-va require --elf <path>" };
+  }
+  if (elfPath !== null && codeFlagGiven) {
+    return { options: null, error: "usage", detail: "pass either --elf or --code/--code-hex, not both" };
+  }
+  if (elfPath !== null) {
+    if (symbolName === null || symbolName.length === 0) {
+      return { options: null, error: "usage", detail: "--elf requires --symbol <name>" };
+    }
+    const elfRead = readForeignElfFileBounded(elfPath, MAX_FOREIGN_ELF_BYTES);
+    if (elfRead.ok === false) {
+      return {
+        options: null,
+        error: elfRead.kind === "too-large" ? "elf-too-large" : "elf-unreadable",
+        detail:
+          elfRead.kind === "too-large"
+            ? `ELF file ${elfPath} is ${String(elfRead.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`
+            : elfRead.detail,
+      };
+    }
+    const parsedElf = parseForeignElf(elfRead.bytes);
+    if (parsedElf.ok === false) {
+      return { options: null, error: parsedElf.code, detail: parsedElf.message };
+    }
+    if (options.targetArch !== "" && options.targetArch !== parsedElf.elf.target) {
+      return {
+        options: null,
+        error: "usage",
+        detail: `--target "${options.targetArch}" does not match ELF target "${parsedElf.elf.target}"`,
+      };
+    }
+    options.targetArch = parsedElf.elf.target;
+    const symRes = resolveElfSymbol(elfRead.bytes, parsedElf.elf, symbolName, symbolVa);
+    if (symRes.ok === false) {
+      return { options: null, error: symRes.code, detail: symRes.message };
+    }
+    const arch = archById(parsedElf.elf.target) ?? DEFAULT_ARCH;
+    const profile =
+      options.profileId !== ""
+        ? profileByIdForArch(arch, options.profileId)
+        : defaultProfileForArch(arch);
+    if (profile === null) {
+      return {
+        options: null,
+        error: "unknown-profile",
+        detail: `unknown ISA profile ${options.profileId} for target ${parsedElf.elf.target}`,
+      };
+    }
+    const defaultForeignAbi = parsedElf.elf.target === "linux-aarch64" ? "aapcs64" : "sysv";
+    const resolvedAbi = resolveForeignAbiContext({
+      abi: abiArg ?? defaultForeignAbi,
+      target: parsedElf.elf.target,
+      signature: signatureArg ?? "buf-len-to-u64",
+      callerStackBytes: callerStackBytesArg,
+      profile,
+      hasExplicitContract: false,
+    });
+    if (resolvedAbi.ok === false) {
+      return { options: null, error: resolvedAbi.code, detail: resolvedAbi.message };
+    }
+    const sigId: ForeignSignatureId = resolvedAbi.signatureId ?? "buf-len-to-u64";
+    const { subject, provenance } = buildSymbolSubjectAndProvenance(symRes.resolved, {
+      profileId: profile.id,
+      abiId: resolvedAbi.spec.id,
+      signatureId: sigId,
+      callerStackBytes: resolvedAbi.callerStackBytes,
+    });
+    options.code = Uint8Array.from(symRes.resolved.codeBytes);
+    options.foreign = {
+      resolvedSymbol: symRes.resolved,
+      abiId: resolvedAbi.spec.id,
+      signatureId: sigId,
+      callerStackBytes: resolvedAbi.callerStackBytes,
+      u64Arg,
+      abiCtx: resolvedAbi.verifyCtx,
+      subject,
+      provenance,
+    };
+  } else if (abiArg !== null || signatureArg !== null || callerStackBytesGiven || u64Arg !== undefined) {
+    return {
+      options: null,
+      error: "usage",
+      detail: "--abi, --signature, --caller-stack-bytes, and --u64-arg require --elf <path> --symbol <name>",
+    };
+  }
+  if (hexFilePath !== null) {
+    if (hexFileWordOrder === "le32" && options.targetArch !== AARCH64_ARCH.id) {
+      return { options: null, error: "usage", detail: "word-order: le32 requires --target linux-aarch64" };
+    }
+    if (options.sourcePath === null) {
+      options.sourcePath = hexFilePath;
+    }
+  }
+  if (casesFilePath !== null) {
+    const read = readWasmTextFileBounded(casesFilePath, MAX_LEAF_TEXT_FILE_BYTES);
+    if (read.ok === false) {
+      return {
+        options: null,
+        error: "usage",
+        detail: read.kind === "too-large" ? casesFilePath + " exceeds size cap" : read.detail,
+      };
+    }
+    const suiteReply = parseSuite(read.text);
+    if (suiteReply.suite === null) return { options: null, error: "usage", detail: "invalid --cases file: " + suiteReply.detail };
+    if (suiteReply.suite.cases.length === 0) {
+      return { options: null, error: "usage", detail: "--cases file must contain at least one case" };
+    }
+    if (options.cases.length + suiteReply.suite.cases.length > MAX_BATCH_LEAF_CASES) {
+      return { options: null, error: "usage", detail: "at most " + String(MAX_BATCH_LEAF_CASES) + " total cases are allowed" };
+    }
+    for (const tc of suiteReply.suite.cases) {
+      const stdinArr = hexToBytes(tc.stdin_hex);
+      if (stdinArr === null) {
+        return { options: null, error: "usage", detail: "case " + tc.name + " has invalid stdin_hex" };
+      }
+      const exp = parseExpectedLeafInt(tc.stdout);
+      if (exp === null) {
+        return { options: null, error: "usage", detail: "case " + tc.name + " stdout must be a 64-bit decimal integer" };
+      }
+      options.cases.push({
+        name: tc.name,
+        stdinHex: tc.stdin_hex,
+        stdin: Uint8Array.from(stdinArr),
+        expected: exp,
+        expectedText: tc.stdout.trim(),
+      });
+    }
+  }
+  if (options.cases.length > 0) {
+    if (stdinFlagGiven) {
+      return { options: null, error: "usage", detail: "--case/--cases cannot be combined with --stdin or --stdin-hex" };
+    }
+    if (options.foreign !== null) {
+      return { options: null, error: "usage", detail: "--case/--cases cannot be combined with --elf --symbol" };
+    }
+    if (options.breakOffsets.length > 0 || options.watchpoints.length > 0 || options.predict !== null) {
+      return { options: null, error: "usage", detail: "--case/--cases cannot be combined with --break-offset, --watch-addr, or --predict" };
+    }
+  }
+  const outMode = resolveOutputModeFromFlags(compactFlag, noCompactFlag);
+  if (outMode.ok === false) {
+    return { options: null, error: "usage", detail: outMode.detail };
+  }
+  const hasDebugReport = options.breakOffsets.length > 0 || options.watchpoints.length > 0 || options.predict !== null;
+  if (outMode.explicitCompact && hasDebugReport) {
+    return {
+      options: null,
+      error: "usage",
+      detail: "--compact cannot be combined with --break-offset, --watch-addr, or --predict",
+    };
+  }
+  options.explicitCompact = outMode.explicitCompact;
+  options.compact = outMode.compact && !hasDebugReport;
   if (options.code === null) {
-    return { options: null, error: "usage", detail: "--code FILE or --code-hex HEX is required" };
+    return { options: null, error: "usage", detail: "--code FILE, --code-hex HEX, or --elf FILE --symbol NAME is required" };
   }
   return { options, error: "", detail: "" };
 }
@@ -497,8 +903,56 @@ function emit(
   verified: boolean,
   source: SourceContext | null,
   hits: HitOutput[],
+  elfSymbol: ElfSymbolProvenance | null = null,
+  compact = false,
 ): void {
   const triage = triageRun(run);
+  if (compact && run.trace.length === 0 && diff === null) {
+    if (run.ok) {
+      if (elfSymbol !== null) {
+        process.stdout.write(
+          JSON.stringify({
+            ok: true,
+            outcome: run.outcome,
+            result: run.result,
+            resultDec: run.resultDec,
+            exit: run.exit,
+            verified,
+            elf_symbol: elfSymbol,
+          }) + "\n",
+        );
+      } else {
+        process.stdout.write(
+          JSON.stringify({
+            ok: true,
+            outcome: run.outcome,
+            result: run.result,
+            resultDec: run.resultDec,
+            exit: run.exit,
+            verified,
+          }) + "\n",
+        );
+      }
+      return;
+    }
+    process.stdout.write(
+      JSON.stringify({
+        ok: false,
+        outcome: run.outcome,
+        result: run.result,
+        resultDec: run.resultDec,
+        exit: run.exit,
+        signal: run.signal,
+        signalName: run.signalName,
+        faultClass: triage.faultClass,
+        faultRegion: triage.faultRegion,
+        faultOffset: run.fault === null ? null : run.fault.offset,
+        source,
+        verified,
+      }) + "\n",
+    );
+    return;
+  }
   const out: Output = {
     ok: run.ok,
     outcome: run.outcome,
@@ -535,14 +989,143 @@ function emit(
      * Node run and a shipped-binary run print identical bytes by default. */
     wallUs: timings ? run.wallUs : 0,
   };
+  if (run.memoryEnforcement !== undefined) {
+    out.memoryEnforcement = run.memoryEnforcement;
+  }
+  if (elfSymbol !== null) {
+    out.elf_symbol = elfSymbol;
+  }
   process.stdout.write(JSON.stringify(out) + "\n");
+}
+
+function runLeafBatch(options: Options, code: Uint8Array): number {
+  const results: {
+    name: string;
+    stdin_hex: string;
+    ok: boolean;
+    outcome: string;
+    result: string;
+    resultDec: string;
+    expected: string | null;
+    exit: number;
+    faultClass: FaultClass | null;
+  }[] = [];
+  let passed = 0;
+  let allHaveExpected = true;
+  let verified = false;
+  for (let i = 0; i < options.cases.length; i++) {
+    const c = options.cases[i] as LeafCaseSpec;
+    if (c.expected === null) allHaveExpected = false;
+    const reply = runGuest({
+      code,
+      stdin: c.stdin,
+      limits: options.limits,
+      trace: false,
+      maxSteps: options.maxSteps,
+      unverified: options.unverified,
+      requireNamespaces: options.requireNamespaces,
+      breakOffsets: [],
+      watchpoints: [],
+      targetArch: options.targetArch === "" ? undefined : options.targetArch,
+      profileId: options.profileId === "" ? undefined : options.profileId,
+      maxVirtualBytes: options.maxVirtualBytes > 0 ? options.maxVirtualBytes : undefined,
+      allowAdvisoryRss: options.allowAdvisoryRss ? true : undefined,
+      cgroupRoot: options.cgroupRoot !== "" ? options.cgroupRoot : undefined,
+    });
+    if (reply.error === "unverified") {
+      const verdict = reply.verification;
+      const vCode = verdict === null ? "unverified" : verdict.code;
+      const message = verdict === null ? reply.detail : verdict.message;
+      process.stdout.write(JSON.stringify({ ok: false, error: "unverified", code: vCode, message }) + "\n");
+      return EXIT_FAIL;
+    }
+    if (reply.error !== "") return printError(reply.error, reply.detail, EXIT_USAGE);
+    verified = reply.verified;
+    const run = reply.run;
+    const triage = triageRun(run);
+    const matched =
+      c.expected === null
+        ? run.ok
+        : run.ok && leafResultMatchesExpected(run.outcome, run.result, run.resultDec, c.expected);
+    if (matched) passed += 1;
+    results.push({
+      name: c.name,
+      stdin_hex: c.stdinHex,
+      ok: matched,
+      outcome: run.outcome,
+      result: run.result,
+      resultDec: run.resultDec,
+      expected: c.expectedText,
+      exit: run.exit,
+      faultClass: triage.faultClass,
+    });
+  }
+  const allOk = passed === results.length;
+  if (options.compact) {
+    if (allOk) {
+      if (allHaveExpected) {
+        process.stdout.write(
+          JSON.stringify({ ok: true, verified, cases: results.length, passed }) + "\n",
+        );
+      } else {
+        const compactResults: { name: string; stdin_hex: string; result: string; resultDec: string }[] = [];
+        for (const r of results) {
+          compactResults.push({ name: r.name, stdin_hex: r.stdin_hex, result: r.result, resultDec: r.resultDec });
+        }
+        process.stdout.write(
+          JSON.stringify({ ok: true, verified, cases: results.length, passed, results: compactResults }) + "\n",
+        );
+      }
+      return EXIT_OK;
+    }
+    const failed: {
+      name: string;
+      stdin_hex: string;
+      expected: string | null;
+      outcome: string;
+      result: string;
+      resultDec: string;
+      faultClass: FaultClass | null;
+    }[] = [];
+    for (const r of results) {
+      if (!r.ok && failed.length < 10) {
+        failed.push({
+          name: r.name,
+          stdin_hex: r.stdin_hex,
+          expected: r.expected,
+          outcome: r.outcome,
+          result: r.result,
+          resultDec: r.resultDec,
+          faultClass: r.faultClass,
+        });
+      }
+    }
+    process.stdout.write(
+      JSON.stringify({ ok: false, verified, cases: results.length, passed, failed }) + "\n",
+    );
+    return EXIT_FAIL;
+  }
+  process.stdout.write(
+    JSON.stringify({ ok: allOk, verified, cases: results.length, passed, failed: results.length - passed, results }) + "\n",
+  );
+  return allOk ? EXIT_OK : EXIT_FAIL;
 }
 
 function runLeaf(args: readonly string[], trace: boolean): number {
   const parsed: OptionsReply = parseArgs(args);
   if (parsed.options === null) return printError(parsed.error, parsed.detail, EXIT_USAGE);
   const options: Options = parsed.options;
+  if (trace && options.explicitCompact) {
+    return printError("usage", "--compact is not supported on trace-leaf", EXIT_USAGE);
+  }
+  if (trace && options.cases.length > 0) {
+    return printError("usage", "--case/--cases is not supported on trace-leaf", EXIT_USAGE);
+  }
+  const effectiveCompact = trace ? false : options.compact;
   const code: Uint8Array = options.code as Uint8Array;
+  if (options.cases.length > 0) {
+    return runLeafBatch(options, code);
+  }
   const reply = runGuest({
     code,
     stdin: options.stdin,
@@ -555,17 +1138,35 @@ function runLeaf(args: readonly string[], trace: boolean): number {
     watchpoints: options.watchpoints,
     targetArch: options.targetArch === "" ? undefined : options.targetArch,
     profileId: options.profileId === "" ? undefined : options.profileId,
+    maxVirtualBytes: options.maxVirtualBytes > 0 ? options.maxVirtualBytes : undefined,
+    allowAdvisoryRss: options.allowAdvisoryRss ? true : undefined,
+    cgroupRoot: options.cgroupRoot !== "" ? options.cgroupRoot : undefined,
+    foreign: options.foreign ?? undefined,
   });
   if (reply.error === "unverified") {
     const verdict = reply.verification;
-    process.stdout.write(
-      JSON.stringify({
-        ok: false,
-        error: "unverified",
-        code: verdict === null ? "unverified" : verdict.code,
-        message: verdict === null ? reply.detail : verdict.message,
-      }) + "\n",
-    );
+    const code = verdict === null ? "unverified" : verdict.code;
+    const message = verdict === null ? reply.detail : verdict.message;
+    if (options.foreign !== null) {
+      process.stdout.write(
+        JSON.stringify({
+          ok: false,
+          error: "unverified",
+          code,
+          message,
+          elf_symbol: options.foreign.provenance,
+        }) + "\n",
+      );
+    } else {
+      process.stdout.write(
+        JSON.stringify({
+          ok: false,
+          error: "unverified",
+          code,
+          message,
+        }) + "\n",
+      );
+    }
     return EXIT_FAIL;
   }
   if (reply.error !== "") return printError(reply.error, reply.detail, EXIT_USAGE);
@@ -577,7 +1178,16 @@ function runLeaf(args: readonly string[], trace: boolean): number {
   }
   const source: SourceContext | null =
     options.sourcePath === null ? null : sourceAt(options.sourcePath, run.fault === null ? null : run.fault.offset);
-  emit(run, diff, options.timings, reply.verified, source, hitsWithSource(run.hwHits, options.sourcePath));
+  emit(
+    run,
+    diff,
+    options.timings,
+    reply.verified,
+    source,
+    hitsWithSource(run.hwHits, options.sourcePath),
+    options.foreign === null ? null : options.foreign.provenance,
+    effectiveCompact,
+  );
   if (diff !== null && !diff.ok) return EXIT_FAIL;
   return run.ok ? EXIT_OK : EXIT_FAIL;
 }
@@ -625,13 +1235,14 @@ type ElfOutput = {
   hwHitsTruncated: boolean;
   verified: boolean;
   wallUs: number;
+  memoryEnforcement?: MemoryEnforcementMode;
   source: SourceContext | null;
 };
 
 const ELF_USAGE: readonly string[] = [
   "  run-elf --elf FILE [--project DIR] [--argv VALUE]... [--stdin FILE | --stdin-hex HEX]",
   "          [--fixture-dir DIR] [--output-dir DIR] [--allow-syscalls LIST|elf-static] [--source FILE]",
-  "          [--max-code N] [--max-input N] [--stack-bytes N]",
+  "          [--max-bss-bytes N] [--max-code N] [--max-input N] [--stack-bytes N]",
   "          [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--stdout-cap N] [--timings] [--json]",
   "          [--break-offset OFF] [--watch-addr ADDR:LEN:RW], up to four slots",
   "  The image is a static ELF64 executable, and every PT_LOAD segment is mapped at the",
@@ -669,6 +1280,18 @@ export type ElfOptions = {
   breakOffsets: number[];
   /** Addresses to watch for an access. */
   watchpoints: Watchpoint[];
+  /** Opt-in ELF admission mode (`strict` default, or `static-pie`). */
+  elfMode: ElfMode;
+  /** Opt-in upper bound on non-executable zero-filled BSS segment size (`--max-bss-bytes`). */
+  maxBssBytes?: number;
+  /** Opt-in virtual address space ceiling decoupled from `--rss-bytes` via cgroup v2. */
+  maxVirtualBytes: number;
+  /** Opt-in weaker advisory RSS polling fallback when delegated cgroup v2 is unavailable. */
+  allowAdvisoryRss: boolean;
+  /** Optional delegated cgroup v2 parent directory override under `/sys/fs/cgroup`. */
+  cgroupRoot: string;
+  /** Emit concise single-line summary JSON (`--compact`). */
+  compact: boolean;
 };
 
 export type ElfOptionsReply = {
@@ -702,7 +1325,14 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     sourcePath: null,
     breakOffsets: [],
     watchpoints: [],
+    elfMode: "strict",
+    maxVirtualBytes: 0,
+    allowAdvisoryRss: false,
+    cgroupRoot: "",
+    compact: false,
   };
+  let compactFlag = false;
+  let noCompactFlag = false;
   let elfPath: string | null = null;
   let stdinPath: string | null = null;
   let stdinHexGiven: boolean = false;
@@ -721,10 +1351,27 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
       options.requireNamespaces = false;
       continue;
     }
+    if (flag === "--allow-advisory-rss") {
+      options.allowAdvisoryRss = true;
+      continue;
+    }
+    if (flag === "--compact") {
+      compactFlag = true;
+      continue;
+    }
+    if (flag === "--no-compact") {
+      noCompactFlag = true;
+      continue;
+    }
     const value: string | undefined = args[i + 1];
     if (value === undefined) return { options: null, error: "usage", detail: flag + " needs a value" };
     if (flag === "--elf") {
       elfPath = value;
+    } else if (flag === "--elf-mode") {
+      if (value !== "strict" && value !== "static-pie") {
+        return { options: null, error: "usage", detail: "unknown --elf-mode " + value + " (expected strict or static-pie)" };
+      }
+      options.elfMode = value;
     } else if (flag === "--project") {
       options.projectDir = value;
     } else if (flag === "--argv") {
@@ -747,6 +1394,12 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     } else if (flag === "--source") {
       if (readText(value) === null) return { options: null, error: "source-unreadable", detail: value };
       options.sourcePath = value;
+    } else if (flag === "--max-bss-bytes") {
+      const parsedBss = parseMaxBssBytes(value);
+      if (parsedBss === null) {
+        return { options: null, error: "usage", detail: MAX_BSS_BYTES_USAGE };
+      }
+      options.maxBssBytes = parsedBss;
     } else if (flag === "--max-code") {
       options.maxCode = Number(value);
     } else if (flag === "--max-input") {
@@ -759,6 +1412,14 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
       options.limits.cpuMs = Number(value);
     } else if (flag === "--rss-bytes") {
       options.limits.rssBytes = Number(value);
+    } else if (flag === "--max-virtual-bytes") {
+      const count: number | null = readByteLimit(value, MAX_VIRTUAL_BYTES);
+      if (count === null) {
+        return { options: null, error: "usage", detail: "--max-virtual-bytes must be a positive integer up to 16 GiB" };
+      }
+      options.maxVirtualBytes = count;
+    } else if (flag === "--cgroup-root") {
+      options.cgroupRoot = value;
     } else if (flag === "--stdout-cap") {
       options.limits.stdoutCap = Number(value);
     } else if (flag === "--break-offset" || flag === "--watch-addr") {
@@ -776,6 +1437,19 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
       detail: "--project verifies the image against a project, and --unverified runs it without verification. Pass one, not both",
     };
   }
+  const elfOutMode = resolveOutputModeFromFlags(compactFlag, noCompactFlag);
+  if (elfOutMode.ok === false) {
+    return { options: null, error: "usage", detail: elfOutMode.detail };
+  }
+  const elfHasDebug = options.breakOffsets.length > 0 || options.watchpoints.length > 0;
+  if (elfOutMode.explicitCompact && elfHasDebug) {
+    return {
+      options: null,
+      error: "usage",
+      detail: "--compact cannot be combined with --break-offset or --watch-addr",
+    };
+  }
+  options.compact = elfOutMode.compact && !elfHasDebug;
   if (elfPath === null) return { options: null, error: "usage", detail: "--elf FILE is required" };
   const effectiveMaxCode: number = clampWhole(options.maxCode, 1, ELF_CEILING_MAX_CODE);
   const elfRead = readRegularBytesBounded(elfPath, effectiveMaxCode);
@@ -846,7 +1520,9 @@ function runElfCommand(args: readonly string[]): number {
      * project is named by the caller and never read from beside the image: an image must
      * not supply the ranges that decide whether it passes. */
     const image: number[] = Array.from(options.elf as Uint8Array);
-    const verdict: ElfProjectVerdict = verifyElfAgainstProject(image, projectDir);
+    const verdict: ElfProjectVerdict = verifyElfAgainstProject(image, projectDir, {
+      maxBssBytes: options.maxBssBytes,
+    });
     if (verdict.status === "usage") {
       process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: verdict.message, usage: ELF_USAGE }) + "\n");
       return EXIT_USAGE;
@@ -861,8 +1537,37 @@ function runElfCommand(args: readonly string[]): number {
     }
     verified = true;
   }
+  const scriptCovDir: string =
+    verified && projectDir !== null && process.env["ZERO_COVERAGE_DIR"] !== undefined
+      ? (process.env["ZERO_COVERAGE_DIR"] as string).trim()
+      : "";
+  let scriptCovAcc: CoverageAccumulator | null = null;
+  let scriptCovProjectTarget = "";
+  let scriptCovTestsDigest: string | null = null;
+  let scriptCovUseArm64Emu = false;
+  if (scriptCovDir.length > 0 && projectDir !== null) {
+    const loadedProj = loadProject(projectDir);
+    if (loadedProj.ok && isElfCoverageBackendAvailable(loadedProj.project.file.target)) {
+      const builtMap = buildProjectCoverageMap(loadedProj.project, {
+        maxBssBytes: options.maxBssBytes,
+      });
+      const executedElfDigest = digestBytes(Array.from(options.elf as Uint8Array));
+      if (builtMap.ok && executedElfDigest === builtMap.map.image_sha256) {
+        scriptCovAcc = new CoverageAccumulator(builtMap.map);
+        scriptCovAcc.beginCase();
+        scriptCovProjectTarget = loadedProj.project.file.target;
+        scriptCovTestsDigest = testsDigest(loadedProj.project);
+        scriptCovUseArm64Emu = isArm64EmuBackend(scriptCovProjectTarget);
+      }
+    }
+  }
+
   const reply = runElf({
     elf: options.elf as Uint8Array,
+    elfMode: options.elfMode === "static-pie" ? "static-pie" : undefined,
+    maxVirtualBytes: options.maxVirtualBytes > 0 ? options.maxVirtualBytes : undefined,
+    allowAdvisoryRss: options.allowAdvisoryRss ? true : undefined,
+    cgroupRoot: options.cgroupRoot !== "" ? options.cgroupRoot : undefined,
     argv: options.argv,
     stdin: options.stdin,
     fixtureDir: options.fixtureDir,
@@ -876,6 +1581,8 @@ function runElfCommand(args: readonly string[]): number {
     requireNamespaces: options.requireNamespaces,
     breakOffsets: options.breakOffsets,
     watchpoints: options.watchpoints,
+    coverage: scriptCovAcc !== null && scriptCovUseArm64Emu ? scriptCovAcc.makeArm64ElfSink() : null,
+    collectCoverage: scriptCovAcc !== null && !scriptCovUseArm64Emu,
   });
   if (reply.error !== "") {
     /* An image the helper could not read or lay out is a refusal of the image, which is
@@ -890,10 +1597,85 @@ function runElfCommand(args: readonly string[]): number {
     return image ? EXIT_FAIL : EXIT_USAGE;
   }
   const run: GuestRun = reply.run;
+  if (scriptCovAcc !== null && scriptCovDir.length > 0 && (run.outcome === "exited" || run.outcome === "returned")) {
+    let truncated = false;
+    if (!scriptCovUseArm64Emu && run.coverage !== undefined) {
+      if (run.coverage.truncated) truncated = true;
+      scriptCovAcc.recordNativeElfCoverage(run.coverage);
+    }
+    if (!truncated) {
+      scriptCovAcc.commitCase("test");
+      const covFile = scriptCovAcc.finalize({
+        provenance: "script",
+        sliceOffset: 0,
+        sliceLength: (options.elf as Uint8Array).length,
+        wasmFuncIndex: null,
+        exclusionsDigest: null,
+        manifest: {
+          tests_digest: scriptCovTestsDigest,
+          expected_cases: 1,
+          completed_cases: 1,
+          expected_shards: 1,
+          completed_shards: 1,
+          all_cases_passed: run.ok,
+          complete: true,
+          truncated: false,
+          tool_version: "0.15.0",
+          backend: scriptCovUseArm64Emu
+            ? "arm64-emu-script"
+            : scriptCovProjectTarget === "linux-aarch64"
+              ? "guest-exec-arm64-script"
+              : "guest-exec-x64-script",
+        },
+        evaluatorKey: null,
+      });
+      try {
+        writeCovRawToDir(scriptCovDir, covFile, null);
+      } catch {
+        // Never break a verified run-elf reply on best-effort script counter persistence
+      }
+    }
+  }
   const triage = triageRun(run);
   const faultClass: FaultClass | null = triage.faultClass;
   const source: SourceContext | null =
     options.sourcePath === null ? null : sourceAt(options.sourcePath, imageOffsetOf(run));
+  if (options.compact) {
+    if (run.ok) {
+      process.stdout.write(
+        JSON.stringify({
+          ok: true,
+          outcome: run.outcome,
+          exit: run.exit,
+          stdout: run.stdout,
+          stderr: run.stderr,
+          stdoutTruncated: run.stdoutTruncated,
+          stderrTruncated: run.stderrTruncated,
+          verified,
+        }) + "\n",
+      );
+    } else {
+      process.stdout.write(
+        JSON.stringify({
+          ok: false,
+          outcome: run.outcome,
+          exit: run.exit,
+          signal: run.signal,
+          signalName: run.signalName,
+          faultClass,
+          faultRegion: triage.faultRegion,
+          faultOffset: run.fault === null ? null : run.fault.offset,
+          stdout: run.stdout,
+          stderr: run.stderr,
+          stdoutTruncated: run.stdoutTruncated,
+          stderrTruncated: run.stderrTruncated,
+          source,
+          verified,
+        }) + "\n",
+      );
+    }
+    return run.ok ? EXIT_OK : EXIT_FAIL;
+  }
   const out: ElfOutput = {
     ok: run.ok,
     outcome: run.outcome,
@@ -928,6 +1710,9 @@ function runElfCommand(args: readonly string[]): number {
     wallUs: options.timings ? run.wallUs : 0,
     source,
   };
+  if (run.memoryEnforcement !== undefined) {
+    out.memoryEnforcement = run.memoryEnforcement;
+  }
   process.stdout.write(JSON.stringify(out) + "\n");
   return run.ok ? EXIT_OK : EXIT_FAIL;
 }
@@ -1160,12 +1945,19 @@ function projectFuzzCommand(args: readonly string[]): number {
   let cpuMs: number | null = null;
   let rssBytes: number | null = null;
   let exportName: string | null = null;
+  let wantCoverage = false;
+  let coverageDir: string | null = null;
+  let maxBssBytes: number | undefined = undefined;
 
   for (let i = 1; i < args.length; i++) {
     const flag = args[i] as string;
     if (flag === "--json") continue;
     if (flag === "--allow-no-namespaces") {
       requireNamespaces = false;
+      continue;
+    }
+    if (flag === "--coverage") {
+      wantCoverage = true;
       continue;
     }
     const value = args[i + 1];
@@ -1221,6 +2013,16 @@ function projectFuzzCommand(args: readonly string[]): number {
         return EXIT_USAGE;
       }
       rssBytes = n;
+    } else if (flag === "--coverage-dir") {
+      coverageDir = value;
+      wantCoverage = true;
+    } else if (flag === "--max-bss-bytes") {
+      const parsedBss = parseMaxBssBytes(value);
+      if (parsedBss === null) {
+        process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: MAX_BSS_BYTES_USAGE, usage: FUZZ_USAGE }) + "\n");
+        return EXIT_USAGE;
+      }
+      maxBssBytes = parsedBss;
     } else {
       process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: flag, usage: FUZZ_USAGE }) + "\n");
       return EXIT_USAGE;
@@ -1242,6 +2044,9 @@ function projectFuzzCommand(args: readonly string[]): number {
     cpuMs,
     rssBytes,
     exportName,
+    coverage: wantCoverage,
+    coverageDir,
+    maxBssBytes,
   });
   if (result.kind === "refusal") {
     if (result.status === EXIT_USAGE) {
@@ -1288,15 +2093,16 @@ const FUZZ_USAGE: readonly string[] = [
   "       [--iterations N] [--seed N] [--max-input N] [--show N] [--no-shrink]",
   "       [--allow-syscalls LIST|elf-static] [--fixture-dir DIR]",
   "       [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--stdout-cap N]",
-  "       [--max-code N] [--stack-bytes N] [--allow-no-namespaces] [--json]",
+  "       [--max-bss-bytes N] [--max-code N] [--stack-bytes N] [--allow-no-namespaces] [--json]",
   "  The image runs once per case, each time with different bytes on stdin, and the case",
   "  loop is reproducible from --seed. A run that faults is a crash: its faulting",
   "  instruction is mapped to the image offset and then to the line of --source, and the",
   "  input that reaches it is shrunk towards the shortest one that reaches the same fault.",
   "  With --fuzz-file the guest sees the generated file at /fixture/NAME, or at the caller's",
   "  own path when the host gives the run no root, and argv carries that path.",
-  "  Exit status is 0 when no case faulted, 1 when a case faulted, 2 when the command or",
-  "  the host could not run.",
+  "  Exit status is 0 when no case faulted and more than half of cases completed cleanly,",
+  "  1 when a case faulted or too few cases completed target execution, 2 when the command",
+  "  or the host could not run.",
 ];
 
 /** The fuzzer's own defaults: what a case may spend, and how many cases a run makes. */
@@ -1329,6 +2135,16 @@ function fuzzUnreadable(code: string, detail: string): FuzzOptionsReply {
 /** Input the fuzzer refuses to run on: exit 1, JSON on stdout. */
 function fuzzRefusal(code: string, detail: string, line: number): FuzzOptionsReply {
   return { options: null, error: code, detail, line, status: EXIT_FAIL };
+}
+
+const MAX_VIRTUAL_BYTES = 16 * 1024 * 1024 * 1024;
+
+/** A positive decimal byte limit in `[1, max]`, or null. Supports multi-GiB limits up to 16 GiB. */
+function readByteLimit(text: string, max: number): number | null {
+  if (/^[0-9]{1,15}$/.test(text) === false) return null;
+  const value: number = parseInt(text, 10);
+  if (!Number.isSafeInteger(value) || value < 1 || value > max) return null;
+  return value;
 }
 
 /** A non-negative decimal count, or null. */
@@ -1384,6 +2200,10 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
       options.fuzzArgv = true;
       continue;
     }
+    if (flag === "--allow-advisory-rss") {
+      options.allowAdvisoryRss = true;
+      continue;
+    }
     if (flag === "--allow-no-namespaces") {
       options.requireNamespaces = false;
       continue;
@@ -1421,6 +2241,11 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
       options.fuzzFile = value;
     } else if (flag === "--allow-syscalls") {
       options.allowSyscalls = value;
+    } else if (flag === "--elf-mode") {
+      if (value !== "strict" && value !== "static-pie") {
+        return fuzzUsage("unknown --elf-mode " + value + " (expected strict or static-pie)");
+      }
+      options.elfMode = value;
     } else if (flag === "--iterations") {
       const count: number | null = readCount(value);
       if (count === null || count < 1) {
@@ -1445,6 +2270,10 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
         return fuzzUsage("--max-input must be a non-negative integer");
       }
       options.maxInput = count;
+    } else if (flag === "--max-bss-bytes") {
+      if (parseMaxBssBytes(value) === null) {
+        return fuzzUsage(MAX_BSS_BYTES_USAGE);
+      }
     } else if (flag === "--max-code") {
       const count: number | null = readCount(value);
       if (count === null) {
@@ -1463,6 +2292,14 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
       options.limits.cpuMs = Number(value);
     } else if (flag === "--rss-bytes") {
       options.limits.rssBytes = Number(value);
+    } else if (flag === "--max-virtual-bytes") {
+      const count: number | null = readByteLimit(value, MAX_VIRTUAL_BYTES);
+      if (count === null) {
+        return fuzzUsage("--max-virtual-bytes must be a positive integer up to 16 GiB");
+      }
+      options.maxVirtualBytes = count;
+    } else if (flag === "--cgroup-root") {
+      options.cgroupRoot = value;
     } else if (flag === "--stdout-cap") {
       options.limits.stdoutCap = Number(value);
     } else {
@@ -1516,7 +2353,11 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
     if (text === null) {
       return fuzzRefusal("source-unreadable", options.sourcePath, 0);
     }
-    const measured = measureHexWithGaps(text, MAX_GAP_FILL);
+    const parsedSource = parseHexSource(text);
+    if (parsedSource.ok === false) {
+      return fuzzRefusal(parsedSource.error.code, parsedSource.error.message, parsedSource.error.line);
+    }
+    const measured = measureParsedHexWithGaps(parsedSource.source, MAX_GAP_FILL);
     if (measured.ok === false) {
       return fuzzRefusal(measured.error.code, measured.error.message, measured.error.line);
     }
@@ -1530,7 +2371,7 @@ export function parseFuzzArgs(args: readonly string[]): FuzzOptionsReply {
         0,
       );
     }
-    const parsed = parseHexWithGaps(text, options.sourcePath, options.elf.length);
+    const parsed = parseHexWithGapsFromSource(parsedSource.source, options.sourcePath, options.elf.length);
     if (parsed.ok === false) {
       return fuzzRefusal(parsed.error.code, parsed.error.message, parsed.error.line);
     }

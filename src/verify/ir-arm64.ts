@@ -91,6 +91,8 @@ export type Arm64VecArithOp =
 
 export type Arm64VecAcrossOp = "addv" | "saddlv" | "uaddlv" | "smaxv" | "umaxv" | "sminv" | "uminv";
 
+export type Arm64VecPairwiseLongOp = "saddlp" | "uaddlp" | "sadalp" | "uadalp";
+
 export type Arm64VecCmpOp = "cmeq" | "cmgt" | "cmge" | "cmhi" | "cmhs" | "cmlt" | "cmle" | "cmtst";
 
 export type Arm64VecPermOp = "uzp1" | "uzp2" | "trn1" | "trn2" | "zip1" | "zip2";
@@ -108,6 +110,7 @@ export type Arm64VecExpr =
   | { kind: "vecBitwise"; op: Arm64VecBitwiseOp; a: Arm64VecExpr; b?: Arm64VecExpr; c?: Arm64VecExpr; q: 0 | 1 }
   | { kind: "vecArith"; op: Arm64VecArithOp; a: Arm64VecExpr; b?: Arm64VecExpr; c?: Arm64VecExpr; size: 0 | 1 | 2 | 3; q: 0 | 1 }
   | { kind: "vecScalarAddp"; a: Arm64VecExpr }
+  | { kind: "vecPairwiseLong"; op: Arm64VecPairwiseLongOp; a: Arm64VecExpr; dst?: Arm64VecExpr; size: 0 | 1 | 2; q: 0 | 1 }
   | { kind: "vecAcross"; op: Arm64VecAcrossOp; a: Arm64VecExpr; size: 0 | 1 | 2; q: 0 | 1 }
   | { kind: "vecCmp"; op: Arm64VecCmpOp; a: Arm64VecExpr; b?: Arm64VecExpr; size: 0 | 1 | 2 | 3; q: 0 | 1 }
   | { kind: "vecDupGpr"; src: Arm64Expr; size: 0 | 1 | 2 | 3; q: 0 | 1 }
@@ -160,6 +163,7 @@ export type Arm64Stmt =
   | { kind: "storeVecMulti"; baseReg: number; nregs: 1 | 2 | 3 | 4; bytesPerReg: 8 | 16; addr: Arm64Addr; requiredAlign?: 1 | 16 }
   | { kind: "setFlags"; spec: Arm64FlagSpec }
   | { kind: "branch"; target: number }
+  | { kind: "branchIndirect"; reg: Arm64RegPlace }
   | { kind: "branchCond"; cc: string; target: number; fallthrough: number }
   | { kind: "branchZero"; width: Arm64Width; nonZero: boolean; reg: Arm64RegPlace; target: number; fallthrough: number }
   | { kind: "branchBit"; nonZero: boolean; bit: number; reg: Arm64RegPlace; target: number; fallthrough: number }

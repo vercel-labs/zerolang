@@ -16,6 +16,7 @@ const MAX_BUNDLE_FILE_BYTES = 16 * 1024 * 1024;
 
 import {
   MANIFEST_SCHEMA_V2,
+  manifestCodeHexRelPath,
   validateContract,
   validateManifest,
   type BundleManifest,
@@ -24,6 +25,13 @@ import {
   type RoutineContract,
   type SchemaIssue,
 } from "./schema.ts";
+import {
+  findSealedWasmCodeHex,
+  isWasmContractJson,
+  validateWasmContract,
+  wasmAnatomyArchDir,
+  type WasmRoutineContract,
+} from "./wasm-contract.ts";
 
 export type CatalogValidationReport = {
   ok: boolean;
@@ -43,16 +51,10 @@ export function sha256Buffer(data: Buffer): string {
   return "sha256:" + createHash("sha256").update(data).digest("hex");
 }
 
-/**
- * Canonical bundle digest:
- *   - `zerolang-manifest-v1`: SHA-256 of `<path> <sha256>\n` lines sorted by relative path.
- *   - `zerolang-manifest-v2`: prepends `kind <value>\n` before the sorted `<path> <sha256>\n` lines
- *     so mutating `kind` always changes `bundle_digest`.
- */
-export function computeBundleDigest(
-  files: readonly ManifestFileEntry[],
-  kind?: CatalogItemKind,
-): string {
+/** Test fixtures are sealed separately: they never change a bundle's artifact digest. */
+export const TESTS_PREFIX = "tests/";
+
+function canonicalLines(files: readonly ManifestFileEntry[], kind: CatalogItemKind | undefined): string {
   const sorted = files.slice().sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   const lines: string[] = [];
   if (kind !== undefined) {
@@ -61,7 +63,30 @@ export function computeBundleDigest(
   for (const entry of sorted) {
     lines.push(entry.path + " " + entry.sha256 + "\n");
   }
-  return sha256Buffer(Buffer.from(lines.join(""), "utf8"));
+  return lines.join("");
+}
+
+/**
+ * Canonical artifact digest over every sealed file. `tests/` entries are excluded: the seal
+ * binds code, rodata, contract, and intent, while test fixtures carry their own recorded
+ * digest (`tests_digest`) so migrating a case file never rewrites the artifact digest.
+ *   - `zerolang-manifest-v1`: SHA-256 of `<path> <sha256>\n` lines sorted by relative path.
+ *   - `zerolang-manifest-v2`: prepends `kind <value>\n` before the sorted lines so mutating
+ *     `kind` always changes `bundle_digest`.
+ */
+export function computeBundleDigest(
+  files: readonly ManifestFileEntry[],
+  kind?: CatalogItemKind,
+): string {
+  const sealed = files.filter((entry) => !entry.path.startsWith(TESTS_PREFIX));
+  return sha256Buffer(Buffer.from(canonicalLines(sealed, kind), "utf8"));
+}
+
+/** Canonical digest of the bundle's test fixtures, the value `tests_digest` records. */
+export function computeTestsDigest(files: readonly ManifestFileEntry[]): string | null {
+  const tests = files.filter((entry) => entry.path.startsWith(TESTS_PREFIX));
+  if (tests.length === 0) return null;
+  return sha256Buffer(Buffer.from(canonicalLines(tests, undefined), "utf8"));
 }
 
 
@@ -155,6 +180,38 @@ export function validateContractFile(filePath: string): CatalogValidationReport 
       codeBytes: null,
       checkedFiles: 0,
       errors: [{ path: "", message: parsed.message }],
+    };
+  }
+  if (isWasmContractJson(parsed.value)) {
+    const checkedWasm = validateWasmContract(parsed.value);
+    if (checkedWasm.ok === false) {
+      return {
+        ok: false,
+        code: "contract-violation",
+        message: `contract validation failed with ${String(checkedWasm.errors.length)} error(s)`,
+        id: null,
+        version: null,
+        kind: undefined,
+        bundleDigest: null,
+        codeSha256: null,
+        codeBytes: null,
+        checkedFiles: 1,
+        errors: checkedWasm.errors,
+      };
+    }
+    const wc: WasmRoutineContract = checkedWasm.value;
+    return {
+      ok: true,
+      code: "valid",
+      message: "catalog contract valid",
+      id: wc.id,
+      version: wc.version,
+      kind: undefined,
+      bundleDigest: null,
+      codeSha256: wc.code_sha256,
+      codeBytes: wc.code_bytes,
+      checkedFiles: 1,
+      errors: [],
     };
   }
   const checked = validateContract(parsed.value);
@@ -260,6 +317,7 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
   }
 
   let contract: RoutineContract | null = null;
+  let wasmContract: WasmRoutineContract | null = null;
   if (!isV2 || hasRootContract) {
     if (contractJson.ok === false) {
       return {
@@ -271,18 +329,33 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
         errors: [{ path: "contract.json", message: contractJson.message }],
       };
     }
-    const contractRes = validateContract(contractJson.value);
-    if (contractRes.ok === false) {
-      return {
-        ...base,
-        id: manifest.id,
-        version: manifest.version,
-        kind: manifest.kind,
-        message: `contract.json failed schema validation (${String(contractRes.errors.length)} error(s))`,
-        errors: contractRes.errors,
-      };
+    if (isWasmContractJson(contractJson.value)) {
+      const wasmRes = validateWasmContract(contractJson.value);
+      if (wasmRes.ok === false) {
+        return {
+          ...base,
+          id: manifest.id,
+          version: manifest.version,
+          kind: manifest.kind,
+          message: `contract.json failed schema validation (${String(wasmRes.errors.length)} error(s))`,
+          errors: wasmRes.errors,
+        };
+      }
+      wasmContract = wasmRes.value;
+    } else {
+      const contractRes = validateContract(contractJson.value);
+      if (contractRes.ok === false) {
+        return {
+          ...base,
+          id: manifest.id,
+          version: manifest.version,
+          kind: manifest.kind,
+          message: `contract.json failed schema validation (${String(contractRes.errors.length)} error(s))`,
+          errors: contractRes.errors,
+        };
+      }
+      contract = contractRes.value;
     }
-    contract = contractRes.value;
   }
   const arch = contract !== null ? (archById(contract.target) ?? DEFAULT_ARCH) : manifestArch;
 
@@ -295,6 +368,26 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
       issues.push({
         path: "manifest.version",
         message: `manifest version (${manifest.version}) disagrees with contract version (${contract.version})`,
+      });
+    }
+  }
+  let wasmCodeRelPath: string | null = null;
+  if (wasmContract !== null) {
+    if (manifest.id !== wasmContract.id) {
+      issues.push({ path: "manifest.id", message: `manifest id (${manifest.id}) disagrees with contract id (${wasmContract.id})` });
+    }
+    if (manifest.version !== wasmContract.version) {
+      issues.push({
+        path: "manifest.version",
+        message: `manifest version (${manifest.version}) disagrees with contract version (${wasmContract.version})`,
+      });
+    }
+    const sealedNames = manifest.files.map((f) => f.path);
+    wasmCodeRelPath = findSealedWasmCodeHex(sealedNames, wasmAnatomyArchDir(wasmContract.target));
+    if (wasmCodeRelPath === null) {
+      issues.push({
+        path: "files.src",
+        message: `wasm routine manifest must seal a unique src/${wasmAnatomyArchDir(wasmContract.target)}/*.hex`,
       });
     }
   }
@@ -355,6 +448,30 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
               message: `manifest version (${manifest.version}) disagrees with ${entry.path} version (${cCheck.value.version})`,
             });
           }
+        }
+      }
+    }
+    if (wasmContract !== null && wasmCodeRelPath !== null && entry.path === wasmCodeRelPath) {
+      const parsedHex = parseHexInput(data.toString("utf8"));
+      if (parsedHex.ok === false) {
+        issues.push({
+          path: "files." + wasmCodeRelPath,
+          message: `${wasmCodeRelPath} parse failed: ${parsedHex.error.message}`,
+        });
+      } else {
+        const rawBuf = Buffer.from(parsedHex.bytes);
+        const codeDigest = sha256Buffer(rawBuf);
+        if (rawBuf.length !== wasmContract.code_bytes) {
+          issues.push({
+            path: "contract.code_bytes",
+            message: `${wasmCodeRelPath} decodes to ${String(rawBuf.length)} bytes, contract declares ${String(wasmContract.code_bytes)}`,
+          });
+        }
+        if (codeDigest !== wasmContract.code_sha256) {
+          issues.push({
+            path: "contract.code_sha256",
+            message: `${wasmCodeRelPath} decoded digest (${codeDigest}) disagrees with contract.code_sha256 (${wasmContract.code_sha256})`,
+          });
         }
       }
     }
@@ -520,6 +637,19 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
       message: `bundle_digest mismatch: expected ${manifest.bundle_digest}, computed ${expectedBundleDigest}`,
     });
   }
+  const expectedTestsDigest = computeTestsDigest(manifest.files);
+  if (expectedTestsDigest !== null) {
+    if (manifest.tests_digest === null) {
+      issues.push({ path: "manifest.tests_digest", message: "bundle lists test fixtures but records no tests_digest" });
+    } else if (manifest.tests_digest !== expectedTestsDigest) {
+      issues.push({
+        path: "manifest.tests_digest",
+        message: `tests_digest mismatch: expected ${manifest.tests_digest}, computed ${expectedTestsDigest}`,
+      });
+    }
+  } else if (manifest.tests_digest !== null) {
+    issues.push({ path: "manifest.tests_digest", message: "tests_digest is recorded but the bundle lists no test fixtures" });
+  }
 
   if (issues.length > 0) {
     const isDigestIssue = issues.some(
@@ -533,8 +663,8 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
       version: manifest.version,
       kind: manifest.kind,
       bundleDigest: manifest.bundle_digest,
-      codeSha256: contract !== null ? contract.code_sha256 : null,
-      codeBytes: contract !== null ? contract.code_bytes : null,
+      codeSha256: contract !== null ? contract.code_sha256 : wasmContract !== null ? wasmContract.code_sha256 : null,
+      codeBytes: contract !== null ? contract.code_bytes : wasmContract !== null ? wasmContract.code_bytes : null,
       checkedFiles,
       errors: issues,
     };
@@ -548,8 +678,8 @@ export function validateBundleDir(dirPath: string): CatalogValidationReport {
     version: manifest.version,
     kind: manifest.kind,
     bundleDigest: manifest.bundle_digest,
-    codeSha256: contract !== null ? contract.code_sha256 : null,
-    codeBytes: contract !== null ? contract.code_bytes : null,
+    codeSha256: contract !== null ? contract.code_sha256 : wasmContract !== null ? wasmContract.code_sha256 : null,
+    codeBytes: contract !== null ? contract.code_bytes : wasmContract !== null ? wasmContract.code_bytes : null,
     checkedFiles,
     errors: [],
   };
@@ -563,9 +693,47 @@ export type SealedRoutineResolution =
       contractRelPath: string;
       codeHexRelPath: string;
       codeHexData: Buffer;
+      intentSummary: string;
       sealedFiles: ReadonlySet<string>;
     }
   | { ok: false; code: string; message: string };
+
+/**
+ * Extracts a single-line summary (first non-heading line, capped at 180 chars)
+ * from already-verified `intent.md` bytes.
+ */
+export function extractIntentSummaryText(data: Buffer): string {
+  const lines = data.toString("utf8").split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    const line = (lines[i] as string).trim();
+    if (line.length === 0 || line.startsWith("#")) continue;
+    return line.length > 180 ? line.slice(0, 177) + "..." : line;
+  }
+  return "";
+}
+
+/**
+ * Reads `intent.md` strictly as a contained regular file inside `rootReal` and verifies
+ * its SHA-256 digest against the sealed manifest entry before extracting a summary.
+ */
+export function readSealedIntentSummary(
+  dirPath: string,
+  rootReal: string,
+  expectedSha256: string,
+): { ok: true; summary: string } | { ok: false; code: string; message: string } {
+  const loaded = readContainedRegularFile(rootReal, join(dirPath, "intent.md"));
+  if (loaded.ok === false) {
+    return { ok: false, code: "contract-violation", message: loaded.message };
+  }
+  if (sha256Buffer(loaded.data) !== expectedSha256) {
+    return {
+      ok: false,
+      code: "catalog-digest-mismatch",
+      message: "intent.md digest disagrees with manifest.files",
+    };
+  }
+  return { ok: true, summary: extractIntentSummaryText(loaded.data) };
+}
 
 /**
  * Resolves the sealed contract and `.hex` source for a single-routine bundle directory
@@ -646,23 +814,9 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
   const contract = contractChecked.value;
   const arch = archById(contract.target) ?? DEFAULT_ARCH;
 
-  let codeHexRelPath: string | null = null;
-  if (sealedPaths.indexOf(arch.codeHexFile) >= 0) {
-    codeHexRelPath = arch.codeHexFile;
-  } else if (isV2) {
-    const archDir = arch.id === "linux-aarch64" ? "aarch64" : "x86_64";
-    const srcPrefix = "src/" + archDir + "/";
-    const hexFiles: string[] = [];
-    for (let i = 0; i < sealedPaths.length; i++) {
-      const p = sealedPaths[i] as string;
-      if (p.startsWith(srcPrefix) && p.endsWith(".hex") && !p.endsWith(".rodata.hex")) {
-        hexFiles.push(p);
-      }
-    }
-    if (hexFiles.length === 1) {
-      codeHexRelPath = hexFiles[0] as string;
-    }
-  }
+  const codeHexRelPath = isV2 || sealedPaths.indexOf(arch.codeHexFile) >= 0
+    ? manifestCodeHexRelPath(sealedPaths, arch)
+    : null;
   if (codeHexRelPath === null) {
     return {
       ok: false,
@@ -674,12 +828,142 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
   if (hLoaded.ok === false) {
     return { ok: false, code: "contract-violation", message: hLoaded.message };
   }
+  const codeFileIdx = filesVal.keys.indexOf(codeHexRelPath);
+  const codeFileVal = codeFileIdx >= 0 ? filesVal.values[codeFileIdx] : undefined;
+  const expectedCodeFileSha = codeFileVal !== undefined && codeFileVal.kind === "str" ? codeFileVal.value : null;
+  if (expectedCodeFileSha === null || sha256Buffer(hLoaded.data) !== expectedCodeFileSha) {
+    return {
+      ok: false,
+      code: "catalog-digest-mismatch",
+      message: `${codeHexRelPath} digest disagrees with manifest.files`,
+    };
+  }
+
+  let intentSummary = "";
+  const intentIdx = filesVal.keys.indexOf("intent.md");
+  if (intentIdx >= 0) {
+    const intentVal = filesVal.values[intentIdx];
+    const expectedIntentSha = intentVal !== undefined && intentVal.kind === "str" ? intentVal.value : null;
+    if (expectedIntentSha === null) {
+      return {
+        ok: false,
+        code: "catalog-digest-mismatch",
+        message: "intent.md digest entry in manifest.files is invalid",
+      };
+    }
+    const summaryRes = readSealedIntentSummary(dirPath, rootReal, expectedIntentSha);
+    if (summaryRes.ok === false) {
+      return summaryRes;
+    }
+    intentSummary = summaryRes.summary;
+  }
 
   return {
     ok: true,
     rootReal,
     contract,
     contractRelPath,
+    codeHexRelPath,
+    codeHexData: hLoaded.data,
+    intentSummary,
+    sealedFiles: new Set<string>(sealedPaths),
+  };
+}
+
+export type SealedWasmRoutineResolution =
+  | {
+      ok: true;
+      rootReal: string;
+      contract: WasmRoutineContract;
+      contractRelPath: string;
+      codeHexRelPath: string;
+      codeHexData: Buffer;
+      sealedFiles: ReadonlySet<string>;
+    }
+  | { ok: false; notWasm: boolean; code: string; message: string };
+
+/**
+ * Resolves a sealed `zerolang-wasm-contract-v1` catalog routine bundle.
+ * Returns `{ ok: false, notWasm: true }` when the bundle uses a native contract instead.
+ */
+export function resolveSealedWasmRoutinePaths(dirPath: string): SealedWasmRoutineResolution {
+  let rootReal: string;
+  try {
+    rootReal = realpathSync(dirPath);
+  } catch (error) {
+    return {
+      ok: false,
+      notWasm: false,
+      code: "contract-violation",
+      message: `cannot resolve bundle directory ${dirPath}: ${(error as Error).message}`,
+    };
+  }
+  const mLoaded = readContainedRegularFile(rootReal, join(dirPath, "manifest.json"));
+  if (mLoaded.ok === false) {
+    return { ok: false, notWasm: false, code: "contract-violation", message: mLoaded.message };
+  }
+  const manifestRaw = parseJson(mLoaded.data.toString("utf8"));
+  if (manifestRaw.ok === false || manifestRaw.value.kind !== "obj") {
+    return { ok: false, notWasm: false, code: "contract-violation", message: `invalid manifest.json in ${dirPath}` };
+  }
+  const mObj = manifestRaw.value;
+  const filesIdx = mObj.keys.indexOf("files");
+  const filesVal = filesIdx >= 0 ? mObj.values[filesIdx] : undefined;
+  if (filesVal === undefined || filesVal.kind !== "obj") {
+    return { ok: false, notWasm: false, code: "contract-violation", message: `manifest.json in ${dirPath} is missing files table` };
+  }
+  const sealedPaths = filesVal.keys;
+  if (sealedPaths.indexOf("contract.json") < 0) {
+    return { ok: false, notWasm: true, code: "not-wasm", message: "no root contract.json" };
+  }
+  const cLoaded = readContainedRegularFile(rootReal, join(dirPath, "contract.json"));
+  if (cLoaded.ok === false) {
+    return { ok: false, notWasm: false, code: "contract-violation", message: cLoaded.message };
+  }
+  const contractParsed = parseJson(cLoaded.data.toString("utf8"));
+  if (contractParsed.ok === false) {
+    return { ok: false, notWasm: false, code: "contract-violation", message: contractParsed.message };
+  }
+  if (!isWasmContractJson(contractParsed.value)) {
+    return { ok: false, notWasm: true, code: "not-wasm", message: "not a wasm contract" };
+  }
+  const checked = validateWasmContract(contractParsed.value);
+  if (checked.ok === false) {
+    const first = checked.errors[0];
+    const detail = first === undefined ? "invalid wasm contract" : `${first.path}: ${first.message}`;
+    return { ok: false, notWasm: false, code: "contract-violation", message: `contract.json invalid (${detail})` };
+  }
+  const contract = checked.value;
+  const archDir = wasmAnatomyArchDir(contract.target);
+  const codeHexRelPath = findSealedWasmCodeHex(sealedPaths, archDir);
+  if (codeHexRelPath === null) {
+    return {
+      ok: false,
+      notWasm: false,
+      code: "contract-violation",
+      message: `bundle ${dirPath} does not seal a unique src/${archDir}/*.hex in manifest.files`,
+    };
+  }
+  const hLoaded = readContainedRegularFile(rootReal, join(dirPath, codeHexRelPath));
+  if (hLoaded.ok === false) {
+    return { ok: false, notWasm: false, code: "contract-violation", message: hLoaded.message };
+  }
+  const codeFileIdx = filesVal.keys.indexOf(codeHexRelPath);
+  const codeFileVal = codeFileIdx >= 0 ? filesVal.values[codeFileIdx] : undefined;
+  const expectedCodeFileSha = codeFileVal !== undefined && codeFileVal.kind === "str" ? codeFileVal.value : null;
+  if (expectedCodeFileSha === null || sha256Buffer(hLoaded.data) !== expectedCodeFileSha) {
+    return {
+      ok: false,
+      notWasm: false,
+      code: "catalog-digest-mismatch",
+      message: `${codeHexRelPath} digest disagrees with manifest.files`,
+    };
+  }
+  return {
+    ok: true,
+    rootReal,
+    contract,
+    contractRelPath: "contract.json",
     codeHexRelPath,
     codeHexData: hLoaded.data,
     sealedFiles: new Set<string>(sealedPaths),

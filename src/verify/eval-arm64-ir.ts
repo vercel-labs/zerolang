@@ -773,6 +773,47 @@ function evalArm64VecExpr(state: Arm64ConcreteState, tmps: Map<number, U64Word>,
       vecWriteLaneU64(out, 0, sum);
       return out;
     }
+    case "vecPairwiseLong": {
+      const a = evalArm64VecExpr(state, tmps, expr.a);
+      if (a === null) return null;
+      const dst = expr.dst !== undefined ? evalArm64VecExpr(state, tmps, expr.dst) : null;
+      if (expr.dst !== undefined && dst === null) return null;
+      const signed = expr.op === "saddlp" || expr.op === "sadalp";
+      const total = expr.q === 1 ? 16 : 8;
+      if (expr.size === 2) {
+        const dstLanes = expr.q === 1 ? 2 : 1;
+        for (let i = 0; i < dstLanes; i++) {
+          const e0 = vecReadLaneU32(a, i * 2, 2);
+          const e1 = vecReadLaneU32(a, i * 2 + 1, 2);
+          const hi0 = signed && (e0 & 0x80000000) !== 0 ? 0xffffffff : 0;
+          const hi1 = signed && (e1 & 0x80000000) !== 0 ? 0xffffffff : 0;
+          let sum = addU64({ lo: e0, hi: hi0 }, { lo: e1, hi: hi1 });
+          if (dst !== null) {
+            sum = addU64(vecReadLaneU64(dst, i), sum);
+          }
+          vecWriteLaneU64(out, i, sum);
+        }
+        return out;
+      }
+      const srcSz = expr.size;
+      const dstSz = (srcSz + 1) as 1 | 2;
+      const dstLanes = total >>> dstSz;
+      for (let i = 0; i < dstLanes; i++) {
+        const raw0 = vecReadLaneU32(a, i * 2, srcSz);
+        const raw1 = vecReadLaneU32(a, i * 2 + 1, srcSz);
+        const e0 = signed ? signExtLane32(raw0, srcSz) : raw0;
+        const e1 = signed ? signExtLane32(raw1, srcSz) : raw1;
+        let sum = (e0 + e1) | 0;
+        if (dst !== null) {
+          const old = vecReadLaneU32(dst, i, dstSz);
+          sum = (old + sum) >>> 0;
+        } else {
+          sum = sum >>> 0;
+        }
+        vecWriteLaneU32(out, i, dstSz, sum);
+      }
+      return out;
+    }
     case "vecArith": {
       const a = evalArm64VecExpr(state, tmps, expr.a);
       const b = expr.b !== undefined ? evalArm64VecExpr(state, tmps, expr.b) : null;
@@ -1435,6 +1476,14 @@ export function evalArm64Ir(lifted: LiftedArm64Insn, state: Arm64ConcreteState):
       case "branch":
         nextPc = stmt.target;
         break;
+      case "branchIndirect": {
+        const targetWord = readArm64RegPlace(next, stmt.reg);
+        if (targetWord === null) {
+          return { ok: false, code: "ir-eval-fault", message: `failed to read branch target at offset ${String(lifted.offset)}` };
+        }
+        nextPc = targetWord.hi * 4294967296 + targetWord.lo;
+        break;
+      }
       case "branchCond":
         nextPc = evalArm64Condition(stmt.cc, next.flags) ? stmt.target : stmt.fallthrough;
         break;

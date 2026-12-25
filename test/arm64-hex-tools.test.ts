@@ -12,7 +12,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-import { formatArm64Source } from "../src/arm64/hex-tools.ts";
+import {
+  formatArm64Source,
+  lintArm64Source,
+  MAX_CALL_CLOBBER_FINDINGS_PER_ROUTINE,
+  MAX_CALL_CLOBBER_LABEL_CHARS,
+} from "../src/arm64/hex-tools.ts";
 import { parseHexWithMap } from "../src/verify/source-map.ts";
 import { runCli } from "./harness.ts";
 
@@ -470,4 +475,724 @@ test("lint-offsets and lint refuse code that follows an odd-length data span", (
   const ok = runCli(["lint-offsets", "--target", "linux-aarch64", "--file", even]);
   assert.equal(ok.status, 0, ok.stdout + ok.stderr);
   assert.equal(parseJsonOut(ok.stdout).code, "offsets-match");
+});
+
+/* ---- 4. Advisory for non-16-byte-aligned 128-bit Q load/store offsets ---- */
+
+test("zero lint --target linux-aarch64 emits unaligned-128bit-offset advisory for misaligned Q offsets", () => {
+  const dir = makeScratch("zl-arm64-q-align-");
+
+  // Positive: 16-byte aligned Q offsets produce no alignment advisory.
+  const alignedPath = writeTemp(
+    dir,
+    "aligned-q.hex",
+    [
+      "0000: 00 04 c0 3d ; ldr q0, [x0, #16]",
+      "0004: 00 00 c1 3c ; ldur q0, [x0, #16]",
+      "0008: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const alignedRes = runCli(["lint", "--target", "linux-aarch64", "--file", alignedPath, "--no-compact"]);
+  assert.equal(alignedRes.status, 0, alignedRes.stdout + alignedRes.stderr);
+  const alignedBody = parseJsonOut(alignedRes.stdout);
+  assert.equal((alignedBody.advisories as unknown[]).length, 0);
+
+  // Advisory: ldur q0, [x0, #8] and stur q0, [sp, #8] emit unaligned-128bit-offset advisories and exit 0.
+  const unalignedPath = writeTemp(
+    dir,
+    "unaligned-q.hex",
+    [
+      "0000: 00 80 c0 3c ; ldur q0, [x0, #8]",
+      "0004: e0 83 80 3c ; stur q0, [sp, #8]",
+      "0008: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const unalignedRes = runCli(["lint", "--target", "linux-aarch64", "--file", unalignedPath, "--no-compact"]);
+  assert.equal(unalignedRes.status, 0, unalignedRes.stdout + unalignedRes.stderr);
+  const unalignedBody = parseJsonOut(unalignedRes.stdout);
+  const advisories = unalignedBody.advisories as { code: string; message: string }[];
+  assert.equal(advisories.length, 2);
+  assert.equal(advisories[0]!.code, "unaligned-128bit-offset");
+  assert.equal(advisories[1]!.code, "unaligned-128bit-offset");
+});
+
+/* ---- 5. Scalar/vector frecpe/frecps/frsqrte/frsqrts Newton-step aliasing lint ---- */
+
+test("zero lint --target linux-aarch64 flags destructive frecpe/frecps and frsqrte/frsqrts aliasing while allowing valid steps", () => {
+  const dir = makeScratch("zl-arm64-newton-lint-");
+
+  // Positive 1: valid 3-reg scalar Newton step.
+  const validScalar = writeTemp(
+    dir,
+    "valid-scalar.hex",
+    [
+      "0000: 01 d8 a1 5e ; frecpe s1, s0",
+      "0004: 02 fc 21 5e ; frecps s2, s0, s1",
+      "0008: 21 08 22 1e ; fmul s1, s1, s2",
+      "000c: 02 fc 21 5e ; frecps s2, s0, s1",
+      "0010: 20 08 22 1e ; fmul s0, s1, s2",
+      "0014: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const validScalarRes = runCli(["lint", "--target", "linux-aarch64", "--file", validScalar]);
+  assert.equal(validScalarRes.status, 0, validScalarRes.stdout + validScalarRes.stderr);
+  assert.equal(parseJsonOut(validScalarRes.stdout).code, "lint-clean");
+
+  // Positive 2: valid 2-reg final Newton step (overwrites dead input s1, NOT estimate s0).
+  const validTwoReg = writeTemp(
+    dir,
+    "valid-two-reg.hex",
+    [
+      "0000: 20 d8 a1 5e ; frecpe s0, s1",
+      "0004: 21 fc 20 5e ; frecps s1, s1, s0",
+      "0008: 00 08 21 1e ; fmul s0, s0, s1",
+      "000c: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const validTwoRegRes = runCli(["lint", "--target", "linux-aarch64", "--file", validTwoReg]);
+  assert.equal(validTwoRegRes.status, 0, validTwoRegRes.stdout + validTwoRegRes.stderr);
+  assert.equal(parseJsonOut(validTwoRegRes.stdout).code, "lint-clean");
+
+  // Positive 3: valid copy before in-place frecpe, standalone frecpe without frecps, and valid frsqrte/frsqrts.
+  const validRsqrt = writeTemp(
+    dir,
+    "valid-rsqrt.hex",
+    [
+      "0000: 01 40 20 1e ; fmov s1, s0",
+      "0004: 00 d8 a1 5e ; frecpe s0, s0",
+      "0008: 22 fc 20 5e ; frecps s2, s1, s0",
+      "000c: 00 08 22 1e ; fmul s0, s0, s2",
+      "0010: 01 d8 a1 7e ; frsqrte s1, s0",
+      "0014: 22 08 21 1e ; fmul s2, s1, s1",
+      "0018: 02 fc a2 5e ; frsqrts s2, s0, s2",
+      "001c: 20 08 22 1e ; fmul s0, s1, s2",
+      "0020: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const validRsqrtRes = runCli(["lint", "--target", "linux-aarch64", "--file", validRsqrt]);
+  assert.equal(validRsqrtRes.status, 0, validRsqrtRes.stdout + validRsqrtRes.stderr);
+  assert.equal(parseJsonOut(validRsqrtRes.stdout).code, "lint-clean");
+
+  // Negative 1: scalar frecpe s0, s0 (sd == sn) followed by frecps s2, s0, s0.
+  const scalarAlias = writeTemp(
+    dir,
+    "scalar-alias.hex",
+    [
+      "0000: 00 d8 a1 5e ; frecpe s0, s0",
+      "0004: 02 fc 20 5e ; frecps s2, s0, s0",
+      "0008: 00 08 22 1e ; fmul s0, s0, s2",
+      "000c: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const scalarAliasRes = runCli(["lint", "--target", "linux-aarch64", "--file", scalarAlias]);
+  assert.equal(scalarAliasRes.status, 1, scalarAliasRes.stdout + scalarAliasRes.stderr);
+  assert.equal(parseJsonOut(scalarAliasRes.stdout).code, "newton-reg-alias");
+
+  // Negative 2: vector frecps overwriting live estimate register (vd == vm).
+  const vecEstAlias = writeTemp(
+    dir,
+    "vec-est-alias.hex",
+    [
+      "0000: 01 d8 a1 4e ; frecpe v1.4s, v0.4s",
+      "0004: 01 fc 21 4e ; frecps v1.4s, v0.4s, v1.4s",
+      "0008: 21 dc 21 6e ; fmul v1.4s, v1.4s, v1.4s",
+      "000c: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const vecEstAliasRes = runCli(["lint", "--target", "linux-aarch64", "--file", vecEstAlias]);
+  assert.equal(vecEstAliasRes.status, 1, vecEstAliasRes.stdout + vecEstAliasRes.stderr);
+  assert.equal(parseJsonOut(vecEstAliasRes.stdout).code, "newton-reg-alias");
+
+  // Negative 3: second Newton iteration reads input register clobbered by first frecps.
+  const secondStepBad = writeTemp(
+    dir,
+    "second-step-bad.hex",
+    [
+      "0000: 20 d8 a1 5e ; frecpe s0, s1",
+      "0004: 21 fc 20 5e ; frecps s1, s1, s0",
+      "0008: 00 08 21 1e ; fmul s0, s0, s1",
+      "000c: 22 fc 20 5e ; frecps s2, s1, s0",
+      "0010: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const secondStepBadRes = runCli(["lint", "--target", "linux-aarch64", "--file", secondStepBad]);
+  assert.equal(secondStepBadRes.status, 1, secondStepBadRes.stdout + secondStepBadRes.stderr);
+  assert.equal(parseJsonOut(secondStepBadRes.stdout).code, "newton-reg-alias");
+
+  // Negative 4: frsqrte s0, s0 aliased input used in frsqrts.
+  const rsqrtAlias = writeTemp(
+    dir,
+    "rsqrt-alias.hex",
+    [
+      "0000: 00 d8 a1 7e ; frsqrte s0, s0",
+      "0004: 02 08 20 1e ; fmul s2, s0, s0",
+      "0008: 02 fc a2 5e ; frsqrts s2, s0, s2",
+      "000c: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const rsqrtAliasRes = runCli(["lint", "--target", "linux-aarch64", "--file", rsqrtAlias]);
+  assert.equal(rsqrtAliasRes.status, 1, rsqrtAliasRes.stdout + rsqrtAliasRes.stderr);
+  assert.equal(parseJsonOut(rsqrtAliasRes.stdout).code, "newton-reg-alias");
+
+  // Positive 4: overwriting an intermediate copy register preserves equivalence between surviving copies.
+  // fmov s1, s0 (0x1e204001); fmov s2, s1 (0x1e204022); fadd s1, s1, s3 (0x1e232821);
+  // frecpe s0, s0 (0x5ea1d800); frecps s3, s2, s0 (0x5e20fc43); fmul s0, s0, s3 (0x1e230800); ret
+  const chainedCopy = writeTemp(
+    dir,
+    "chained-copy.hex",
+    [
+      "0000: 01 40 20 1e ; fmov s1, s0",
+      "0004: 22 40 20 1e ; fmov s2, s1",
+      "0008: 21 28 23 1e ; fadd s1, s1, s3",
+      "000c: 00 d8 a1 5e ; frecpe s0, s0",
+      "0010: 43 fc 20 5e ; frecps s3, s2, s0",
+      "0014: 00 08 23 1e ; fmul s0, s0, s3",
+      "0018: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const chainedCopyRes = runCli(["lint", "--target", "linux-aarch64", "--file", chainedCopy]);
+  assert.equal(chainedCopyRes.status, 0, chainedCopyRes.stdout + chainedCopyRes.stderr);
+  assert.equal(parseJsonOut(chainedCopyRes.stdout).code, "lint-clean");
+
+  // Positive 5: valid sqrt(x) refinements reusing dead estimate register s1 in frsqrts (both non-operand and operand reuse).
+  // frsqrte s1, s0 (0x7ea1d801); fmul s3, s0, s1 (0x1e210803); fmul s2, s1, s1 (0x1e210822);
+  // frsqrts s1, s0, s2 (0x5ea2fc01); fmul s0, s3, s1 (0x1e210860);
+  // frsqrte s1, s0 (0x7ea1d801); fmul s2, s0, s1 (0x1e210802); frsqrts s1, s2, s1 (0x5ea1fc41); fmul s0, s2, s1 (0x1e210840); ret
+  const validSqrtReuse = writeTemp(
+    dir,
+    "valid-sqrt-reuse.hex",
+    [
+      "0000: 01 d8 a1 7e ; frsqrte s1, s0",
+      "0004: 03 08 21 1e ; fmul s3, s0, s1",
+      "0008: 22 08 21 1e ; fmul s2, s1, s1",
+      "000c: 01 fc a2 5e ; frsqrts s1, s0, s2",
+      "0010: 60 08 21 1e ; fmul s0, s3, s1",
+      "0014: 01 d8 a1 7e ; frsqrte s1, s0",
+      "0018: 02 08 21 1e ; fmul s2, s0, s1",
+      "001c: 41 fc a1 5e ; frsqrts s1, s2, s1",
+      "0020: 40 08 21 1e ; fmul s0, s2, s1",
+      "0024: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const validSqrtReuseRes = runCli(["lint", "--target", "linux-aarch64", "--file", validSqrtReuse]);
+  assert.equal(validSqrtReuseRes.status, 0, validSqrtReuseRes.stdout + validSqrtReuseRes.stderr);
+  assert.equal(parseJsonOut(validSqrtReuseRes.stdout).code, "lint-clean");
+
+  // Negative 5: frsqrts clobbering estimate s1 right before fmul s1, s1, s1 is still caught.
+  const badRsqrtReuse = writeTemp(
+    dir,
+    "bad-rsqrt-reuse.hex",
+    [
+      "0000: 01 d8 a1 7e ; frsqrte s1, s0",
+      "0004: 22 08 21 1e ; fmul s2, s1, s1",
+      "0008: 01 fc a2 5e ; frsqrts s1, s0, s2",
+      "000c: 21 08 21 1e ; fmul s1, s1, s1",
+      "0010: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const badRsqrtReuseRes = runCli(["lint", "--target", "linux-aarch64", "--file", badRsqrtReuse]);
+  assert.equal(badRsqrtReuseRes.status, 1, badRsqrtReuseRes.stdout + badRsqrtReuseRes.stderr);
+  assert.equal(parseJsonOut(badRsqrtReuseRes.stdout).code, "newton-reg-alias");
+});
+
+/* ---- 6. Cross-bl live-register clobber lint ---- */
+
+test("zero lint --target linux-aarch64 flags callers relying on registers clobbered across bl", () => {
+  const dir = makeScratch("zl-arm64-bl-clobber-");
+
+  // Positive 1: loop counter in callee-saved x19, helper saves and restores x19; return value in x0.
+  const cleanCalleeSaved = writeTemp(
+    dir,
+    "clean-callee-saved.hex",
+    [
+      "; caller:",
+      "0000: f3 7b bf a9 ; stp x19, x30, [sp, #-16]!",
+      "0004: 93 00 80 d2 ; movz x19, #4",
+      "; loop:",
+      "0008: 06 00 00 94 ; bl helper",
+      "000c: 00 04 00 91 ; add x0, x0, #1",
+      "0010: 73 06 00 f1 ; subs x19, x19, #1",
+      "0014: a1 ff ff 54 ; b.ne loop",
+      "0018: f3 7b c1 a8 ; ldp x19, x30, [sp], #16",
+      "001c: c0 03 5f d6 ; ret",
+      "; helper:",
+      "0020: f3 7b bf a9 ; stp x19, x30, [sp, #-16]!",
+      "0024: 33 01 80 d2 ; movz x19, #9",
+      "0028: 20 00 80 d2 ; movz x0, #1",
+      "002c: f3 7b c1 a8 ; ldp x19, x30, [sp], #16",
+      "0030: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const cleanRes = runCli(["lint", "--target", "linux-aarch64", "--file", cleanCalleeSaved]);
+  assert.equal(cleanRes.status, 0, cleanRes.stdout + cleanRes.stderr);
+  assert.equal(parseJsonOut(cleanRes.stdout).code, "lint-clean");
+
+  // Positive 2: caller writes x9 before bl, overwrites x9 after bl before reading it.
+  const deadBeforeRead = writeTemp(
+    dir,
+    "dead-before-read.hex",
+    [
+      "; caller:",
+      "0000: fd 7b bf a9 ; stp x29, x30, [sp, #-16]!",
+      "0004: 89 00 80 d2 ; movz x9, #4",
+      "0008: 04 00 00 94 ; bl helper",
+      "000c: 89 00 80 d2 ; movz x9, #4",
+      "0010: fd 7b c1 a8 ; ldp x29, x30, [sp], #16",
+      "0014: c0 03 5f d6 ; ret",
+      "; helper:",
+      "0018: e9 03 80 d2 ; movz x9, #31",
+      "001c: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const deadRes = runCli(["lint", "--target", "linux-aarch64", "--file", deadBeforeRead]);
+  assert.equal(deadRes.status, 0, deadRes.stdout + deadRes.stderr);
+  assert.equal(parseJsonOut(deadRes.stdout).code, "lint-clean");
+
+  // Negative 1: loop counter in caller-saved x9 clobbered by direct callee.
+  const directClobber = writeTemp(
+    dir,
+    "direct-clobber.hex",
+    [
+      "; caller:",
+      "0000: fd 7b bf a9 ; stp x29, x30, [sp, #-16]!",
+      "0004: 89 00 80 d2 ; movz x9, #4",
+      "; loop:",
+      "0008: 05 00 00 94 ; bl helper",
+      "000c: 29 05 00 f1 ; subs x9, x9, #1",
+      "0010: c1 ff ff 54 ; b.ne loop",
+      "0014: fd 7b c1 a8 ; ldp x29, x30, [sp], #16",
+      "0018: c0 03 5f d6 ; ret",
+      "; helper:",
+      "001c: e9 03 80 d2 ; movz x9, #31",
+      "0020: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const directRes = runCli(["lint", "--target", "linux-aarch64", "--file", directClobber]);
+  assert.equal(directRes.status, 1, directRes.stdout + directRes.stderr);
+  const directBody = parseJsonOut(directRes.stdout);
+  assert.equal(directBody.code, "call-clobbered-reg");
+  assert.match(String(directBody.message), /bl helper clobbers caller-saved x9/);
+
+  // Negative 2: transitive clobber (caller holds x10 across bl mid -> bl leaf clobbering x10).
+  const transitiveClobber = writeTemp(
+    dir,
+    "transitive-clobber.hex",
+    [
+      "; caller:",
+      "0000: fd 7b bf a9 ; stp x29, x30, [sp, #-16]!",
+      "0004: 8a 00 80 d2 ; movz x10, #4",
+      "; loop:",
+      "0008: 05 00 00 94 ; bl mid",
+      "000c: 4a 05 00 f1 ; subs x10, x10, #1",
+      "0010: c1 ff ff 54 ; b.ne loop",
+      "0014: fd 7b c1 a8 ; ldp x29, x30, [sp], #16",
+      "0018: c0 03 5f d6 ; ret",
+      "; mid:",
+      "001c: fd 7b bf a9 ; stp x29, x30, [sp, #-16]!",
+      "0020: 03 00 00 94 ; bl leaf",
+      "0024: fd 7b c1 a8 ; ldp x29, x30, [sp], #16",
+      "0028: c0 03 5f d6 ; ret",
+      "; leaf:",
+      "002c: ea 00 80 d2 ; movz x10, #7",
+      "0030: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const transRes = runCli(["lint", "--target", "linux-aarch64", "--file", transitiveClobber]);
+  assert.equal(transRes.status, 1, transRes.stdout + transRes.stderr);
+  assert.equal(parseJsonOut(transRes.stdout).code, "call-clobbered-reg");
+  assert.match(String(parseJsonOut(transRes.stdout).message), /bl mid clobbers caller-saved x10/);
+
+  // Negative 3: callee clobbers callee-saved x19 without saving/restoring.
+  const unsavedCalleeSaved = writeTemp(
+    dir,
+    "unsaved-x19.hex",
+    [
+      "; caller:",
+      "0000: f3 7b bf a9 ; stp x19, x30, [sp, #-16]!",
+      "0004: 93 00 80 d2 ; movz x19, #4",
+      "; loop:",
+      "0008: 05 00 00 94 ; bl helper",
+      "000c: 73 06 00 f1 ; subs x19, x19, #1",
+      "0010: c1 ff ff 54 ; b.ne loop",
+      "0014: f3 7b c1 a8 ; ldp x19, x30, [sp], #16",
+      "0018: c0 03 5f d6 ; ret",
+      "; helper:",
+      "001c: 33 01 80 d2 ; movz x19, #9",
+      "0020: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const unsavedRes = runCli(["lint", "--target", "linux-aarch64", "--file", unsavedCalleeSaved]);
+  assert.equal(unsavedRes.status, 1, unsavedRes.stdout + unsavedRes.stderr);
+  assert.equal(parseJsonOut(unsavedRes.stdout).code, "call-clobbered-reg");
+  assert.match(String(parseJsonOut(unsavedRes.stdout).message), /callee-saved x19/);
+
+  // Negative 4: loop-carried argument register x1 clobbered by callee.
+  const loopArgClobber = writeTemp(
+    dir,
+    "loop-arg-x1.hex",
+    [
+      "; caller:",
+      "0000: fd 7b bf a9 ; stp x29, x30, [sp, #-16]!",
+      "; loop:",
+      "0004: 05 00 00 94 ; bl helper",
+      "0008: 21 04 00 f1 ; subs x1, x1, #1",
+      "000c: c1 ff ff 54 ; b.ne loop",
+      "0010: fd 7b c1 a8 ; ldp x29, x30, [sp], #16",
+      "0014: c0 03 5f d6 ; ret",
+      "; helper:",
+      "0018: e1 00 80 d2 ; movz x1, #7",
+      "001c: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const loopArgRes = runCli(["lint", "--target", "linux-aarch64", "--file", loopArgClobber]);
+  assert.equal(loopArgRes.status, 1, loopArgRes.stdout + loopArgRes.stderr);
+  assert.equal(parseJsonOut(loopArgRes.stdout).code, "call-clobbered-reg");
+  assert.match(String(parseJsonOut(loopArgRes.stdout).message), /loop-carried x1/);
+
+  // Negative 5: labeled internal block after early ret still belongs to caller, so live x9 use is caught.
+  const earlyRetInternalBlock = writeTemp(
+    dir,
+    "early-ret-internal.hex",
+    [
+      "; caller:",
+      "0000: fd 7b bf a9 ; stp x29, x30, [sp, #-16]!",
+      "0004: 89 00 80 d2 ; movz x9, #4",
+      "0008: 07 00 00 94 ; bl helper",
+      "000c: 60 00 00 b4 ; cbz x0, slow_path",
+      "0010: fd 7b c1 a8 ; ldp x29, x30, [sp], #16",
+      "0014: c0 03 5f d6 ; ret",
+      "; slow_path:",
+      "0018: 00 00 09 8b ; add x0, x0, x9",
+      "001c: fd 7b c1 a8 ; ldp x29, x30, [sp], #16",
+      "0020: c0 03 5f d6 ; ret",
+      "; helper:",
+      "0024: e9 03 80 d2 ; movz x9, #31",
+      "0028: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const earlyRetRes = runCli(["lint", "--target", "linux-aarch64", "--file", earlyRetInternalBlock]);
+  assert.equal(earlyRetRes.status, 1, earlyRetRes.stdout + earlyRetRes.stderr);
+  assert.equal(parseJsonOut(earlyRetRes.stdout).code, "call-clobbered-reg");
+  assert.match(String(parseJsonOut(earlyRetRes.stdout).message), /bl helper clobbers caller-saved x9/);
+
+  // Negative 6: saving and reloading only 32-bit w19 does not preserve 64-bit x19.
+  const narrowW19Save = writeTemp(
+    dir,
+    "narrow-w19-save.hex",
+    [
+      "; caller:",
+      "0000: f3 7b bf a9 ; stp x19, x30, [sp, #-16]!",
+      "0004: 93 00 80 d2 ; movz x19, #4",
+      "; loop:",
+      "0008: 05 00 00 94 ; bl helper",
+      "000c: 73 06 00 f1 ; subs x19, x19, #1",
+      "0010: c1 ff ff 54 ; b.ne loop",
+      "0014: f3 7b c1 a8 ; ldp x19, x30, [sp], #16",
+      "0018: c0 03 5f d6 ; ret",
+      "; helper:",
+      "001c: ff 43 00 d1 ; sub sp, sp, #16",
+      "0020: f3 03 00 b9 ; str w19, [sp]",
+      "0024: 33 01 80 d2 ; movz x19, #9",
+      "0028: f3 03 40 b9 ; ldr w19, [sp]",
+      "002c: ff 43 00 91 ; add sp, sp, #16",
+      "0030: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const narrowRes = runCli(["lint", "--target", "linux-aarch64", "--file", narrowW19Save]);
+  assert.equal(narrowRes.status, 1, narrowRes.stdout + narrowRes.stderr);
+  assert.equal(parseJsonOut(narrowRes.stdout).code, "call-clobbered-reg");
+  assert.match(String(parseJsonOut(narrowRes.stdout).message), /callee-saved x19/);
+
+  // Negative 7: routine with both restoring ret and tail call to distinct clobbering leaf propagates tail clobber.
+  const tailPathClobber = writeTemp(
+    dir,
+    "tail-path-clobber.hex",
+    [
+      "; caller:",
+      "0000: f3 7b bf a9 ; stp x19, x30, [sp, #-16]!",
+      "0004: 93 00 80 d2 ; movz x19, #4",
+      "; loop:",
+      "0008: 07 00 00 94 ; bl mid",
+      "000c: 73 06 00 f1 ; subs x19, x19, #1",
+      "0010: c1 ff ff 54 ; b.ne loop",
+      "0014: f3 7b c1 a8 ; ldp x19, x30, [sp], #16",
+      "0018: c0 03 5f d6 ; ret",
+      "; leaf:",
+      "001c: 33 01 80 d2 ; movz x19, #9",
+      "0020: c0 03 5f d6 ; ret",
+      "; mid:",
+      "0024: f3 7b bf a9 ; stp x19, x30, [sp, #-16]!",
+      "0028: 80 00 00 b4 ; cbz x0, fast_tail",
+      "002c: 33 01 80 d2 ; movz x19, #9",
+      "0030: f3 7b c1 a8 ; ldp x19, x30, [sp], #16",
+      "0034: c0 03 5f d6 ; ret",
+      "; fast_tail:",
+      "0038: f3 7b c1 a8 ; ldp x19, x30, [sp], #16",
+      "003c: f8 ff ff 17 ; b leaf",
+      "",
+    ].join("\n"),
+  );
+  const tailPathRes = runCli(["lint", "--target", "linux-aarch64", "--file", tailPathClobber]);
+  assert.equal(tailPathRes.status, 1, tailPathRes.stdout + tailPathRes.stderr);
+  assert.equal(parseJsonOut(tailPathRes.stdout).code, "call-clobbered-reg");
+  assert.match(String(parseJsonOut(tailPathRes.stdout).message), /bl mid clobbers callee-saved x19/);
+});
+
+test("zero lint --target linux-aarch64 handles large many-call inputs in linear time and enforces analysis work budget", () => {
+  const dir = makeScratch("zl-arm64-clobber-budget-");
+
+  const leWord = (word: number): string => {
+    const b0 = (word & 0xff).toString(16).padStart(2, "0");
+    const b1 = ((word >>> 8) & 0xff).toString(16).padStart(2, "0");
+    const b2 = ((word >>> 16) & 0xff).toString(16).padStart(2, "0");
+    const b3 = ((word >>> 24) & 0xff).toString(16).padStart(2, "0");
+    return `${b0} ${b1} ${b2} ${b3}`;
+  };
+
+  // Build a routine with 1,500 `bl <huge_label>` calls inside a loop to verify both linear time
+  // and bounded diagnostic output size (label truncation + per-routine finding cap + summary count).
+  const numCalls = 1500;
+  const hugeLabel = "helper_" + "x".repeat(4096);
+  const helperOffset = (2 + numCalls + 4) * 4;
+  const lines: string[] = [
+    "; caller:",
+    `0000: fd 7b bf a9 ; stp x29, x30, [sp, #-16]!`,
+    `0004: 89 00 80 d2 ; movz x9, #4`,
+    "; loop:",
+  ];
+  for (let i = 0; i < numCalls; i++) {
+    const pc = (2 + i) * 4;
+    const relWords = (helperOffset - pc) >> 2;
+    const blWord = (0x94000000 | (relWords & 0x03ffffff)) >>> 0;
+    lines.push(`${pc.toString(16).padStart(4, "0")}: ${leWord(blWord)} ; bl ${hugeLabel}`);
+  }
+  const subsPc = (2 + numCalls) * 4;
+  const bnePc = subsPc + 4;
+  const backWords = (8 - bnePc) >> 2;
+  const bneWord = (0x54000001 | ((backWords & 0x7ffff) << 5)) >>> 0;
+  lines.push(`${subsPc.toString(16).padStart(4, "0")}: 29 05 00 f1 ; subs x9, x9, #1`);
+  lines.push(`${bnePc.toString(16).padStart(4, "0")}: ${leWord(bneWord)} ; b.ne loop`);
+  lines.push(`${(bnePc + 4).toString(16).padStart(4, "0")}: fd 7b c1 a8 ; ldp x29, x30, [sp], #16`);
+  lines.push(`${(bnePc + 8).toString(16).padStart(4, "0")}: c0 03 5f d6 ; ret`);
+  lines.push(`; ${hugeLabel}:`);
+  lines.push(`${helperOffset.toString(16).padStart(4, "0")}: e9 03 80 d2 ; movz x9, #31`);
+  lines.push(`${(helperOffset + 4).toString(16).padStart(4, "0")}: c0 03 5f d6 ; ret`);
+  lines.push("");
+
+  const largeText = lines.join("\n");
+  const largePath = writeTemp(dir, "many-calls.hex", largeText);
+  const parsed = parseHexWithMap(largeText, largePath);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+
+  // Under default budget: linear-time worklist + single Tarjan SCC finishes quickly, truncates labels,
+  // caps per-routine diagnostics with an omitted-count summary, and keeps serialized output small.
+  const t0 = Date.now();
+  const res = lintArm64Source(parsed.map, null);
+  const elapsedMs = Date.now() - t0;
+  assert.equal(res.ok, true);
+  if (!res.ok) return;
+  assert.ok(elapsedMs < 3000, `many-call lint took ${String(elapsedMs)}ms; expected linear-time completion`);
+  assert.equal(res.report.problems.length, MAX_CALL_CLOBBER_FINDINGS_PER_ROUTINE);
+  assert.equal(res.report.problems[0]!.code, "call-clobbered-reg");
+  assert.equal(res.report.problems[0]!.message.includes(hugeLabel), false);
+  assert.ok(
+    res.report.problems[0]!.message.includes(hugeLabel.slice(0, MAX_CALL_CLOBBER_LABEL_CHARS - 3) + "..."),
+  );
+  const capSummary = res.report.advisories.find((a) => a.code === "call-clobber-findings-capped");
+  assert.ok(capSummary !== undefined, "expected call-clobber-findings-capped summary advisory");
+  assert.match(capSummary.message, new RegExp(`omitted ${String(numCalls - MAX_CALL_CLOBBER_FINDINGS_PER_ROUTINE)} additional`));
+  const serializedBytes = JSON.stringify(res.report).length;
+  assert.ok(serializedBytes < 32_768, `serialized report grew to ${String(serializedBytes)} bytes`);
+  assert.equal(
+    res.report.advisories.some((a) => a.code === "analysis-budget-exceeded"),
+    false,
+  );
+
+  // Exceeding the work budget stops cleanly and emits a clear 'analysis budget exceeded' warning.
+  const budgeted = lintArm64Source(parsed.map, null, 200);
+  assert.equal(budgeted.ok, true);
+  if (!budgeted.ok) return;
+  const budgetWarn = budgeted.report.advisories.find((a) => a.code === "analysis-budget-exceeded");
+  assert.ok(budgetWarn !== undefined, "expected analysis-budget-exceeded advisory");
+  assert.match(budgetWarn.message, /analysis budget exceeded/);
+});
+
+/* ---- 7. Comment immediate and memory-offset disagreement checks ---- */
+
+test("zero lint --target linux-aarch64 catches truncated add immediates and ldr q offset mismatches", () => {
+  const dir = makeScratch("zl-arm64-imm-lint-");
+
+  // Positive: matching immediates, lsl #12, scaled ldr q, unscaled ldur q, pre/post-index, movz/movk.
+  const validPath = writeTemp(
+    dir,
+    "valid-imm.hex",
+    [
+      "0000: 00 40 00 91 ; add x0, x0, #16",
+      "0004: 00 04 40 91 ; add x0, x0, #1, lsl #12",
+      "0008: 00 04 c0 3d ; ldr q0, [x0, #16]",
+      "000c: 00 80 c0 3c ; ldur q0, [x0, #8]",
+      "0010: fd 7b bf a9 ; stp x29, x30, [sp, #-16]!",
+      "0014: fd 7b c1 a8 ; ldp x29, x30, [sp], #16",
+      "0018: 21 00 a0 d2 ; movz x1, #1, lsl #16",
+      "001c: 41 00 a0 f2 ; movk x1, #2, lsl #16",
+      "0020: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const validRes = runCli(["lint", "--target", "linux-aarch64", "--file", validPath]);
+  assert.equal(validRes.status, 0, validRes.stdout + validRes.stderr);
+  assert.equal(parseJsonOut(validRes.stdout).code, "lint-clean");
+
+  // Negative 1: add immediate >4095 silently truncated to imm & 0xfff (#4112 -> #16).
+  const truncAddPath = writeTemp(
+    dir,
+    "trunc-add.hex",
+    [
+      "0000: 00 40 00 91 ; add x0, x0, #4112",
+      "0004: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const truncAddRes = runCli(["lint", "--target", "linux-aarch64", "--file", truncAddPath]);
+  assert.equal(truncAddRes.status, 1, truncAddRes.stdout + truncAddRes.stderr);
+  const truncAddBody = parseJsonOut(truncAddRes.stdout);
+  assert.equal(truncAddBody.code, "comment-disagreement");
+  assert.match(String(truncAddBody.message), /#4112.*#16/);
+
+  // Negative 2: add immediate #4096 overflowing into sh bit (encodes #0, lsl #12).
+  const shOverflowPath = writeTemp(
+    dir,
+    "sh-overflow.hex",
+    [
+      "0000: 00 00 40 91 ; add x0, x0, #4096",
+      "0004: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const shOverflowRes = runCli(["lint", "--target", "linux-aarch64", "--file", shOverflowPath]);
+  assert.equal(shOverflowRes.status, 1, shOverflowRes.stdout + shOverflowRes.stderr);
+  const shOverflowBody = parseJsonOut(shOverflowRes.stdout);
+  assert.equal(shOverflowBody.code, "comment-disagreement");
+  assert.match(String(shOverflowBody.message), /#4096.*#0/);
+
+  // Negative 3: ldr q non-multiple-of-16 offset truncated (8 >> 4 = 0) or unscaled (8 << 10 -> #128).
+  const ldrQTruncPath = writeTemp(
+    dir,
+    "ldr-q-trunc.hex",
+    [
+      "0000: 00 00 c0 3d ; ldr q0, [x0, #8]",
+      "0004: 00 20 c0 3d ; ldr q0, [x0, #8]",
+      "0008: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const ldrQTruncRes = runCli(["lint", "--target", "linux-aarch64", "--file", ldrQTruncPath]);
+  assert.equal(ldrQTruncRes.status, 1, ldrQTruncRes.stdout + ldrQTruncRes.stderr);
+  const ldrQBody = parseJsonOut(ldrQTruncRes.stdout);
+  assert.equal(ldrQBody.code, "comment-disagreement");
+  const problems = ldrQBody.problems as { message: string }[];
+  assert.equal(problems.length, 2);
+  assert.match(problems[0]!.message, /#8.*#0/);
+  assert.match(problems[1]!.message, /#8.*#128/);
+
+  // Negative 4: movk shift disagreement.
+  const movkBadPath = writeTemp(
+    dir,
+    "movk-bad.hex",
+    [
+      "0000: 41 00 a0 f2 ; movk x1, #2, lsl #32",
+      "0004: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const movkBadRes = runCli(["lint", "--target", "linux-aarch64", "--file", movkBadPath]);
+  assert.equal(movkBadRes.status, 1, movkBadRes.stdout + movkBadRes.stderr);
+  assert.equal(parseJsonOut(movkBadRes.stdout).code, "comment-disagreement");
+
+  // Negative 5: in-bracket offset #0 comment on post-indexed ldp [sp], #16 is flagged.
+  const postIdxMismatch = writeTemp(
+    dir,
+    "post-idx-mismatch.hex",
+    [
+      "0000: fd 7b c1 a8 ; ldp x29, x30, [sp, #0]",
+      "0004: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const postIdxRes = runCli(["lint", "--target", "linux-aarch64", "--file", postIdxMismatch]);
+  assert.equal(postIdxRes.status, 1, postIdxRes.stdout + postIdxRes.stderr);
+  assert.equal(parseJsonOut(postIdxRes.stdout).code, "comment-disagreement");
+  assert.match(String(parseJsonOut(postIdxRes.stdout).message), /post-indexed/);
+
+  // Positive: immediate expressions in immediates, shifts, and post-index offsets do not trigger false comment-disagreement.
+  const exprComment = writeTemp(
+    dir,
+    "expr-comment.hex",
+    [
+      "0000: 00 40 00 91 ; add x0, x0, #8+8",
+      "0004: 00 04 c0 3d ; ldr q0, [x0, #8 + 8]",
+      "0008: 00 04 40 91 ; add x0, x0, #1, lsl #6+6",
+      "000c: fd 7b c1 a8 ; ldp x29, x30, [sp], #8+8",
+      "0010: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const exprRes = runCli(["lint", "--target", "linux-aarch64", "--file", exprComment]);
+  assert.equal(exprRes.status, 0, exprRes.stdout + exprRes.stderr);
+  assert.equal(parseJsonOut(exprRes.stdout).code, "lint-clean");
+
+  // Negative 6: missing or spurious pre-index writeback marker (!) is flagged.
+  const preIdxMismatch = writeTemp(
+    dir,
+    "pre-idx-mismatch.hex",
+    [
+      "0000: fd 7b bf a9 ; stp x29, x30, [sp, #-16]",
+      "0004: 00 04 c0 3d ; ldr q0, [x0, #16]!",
+      "0008: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const preIdxRes = runCli(["lint", "--target", "linux-aarch64", "--file", preIdxMismatch]);
+  assert.equal(preIdxRes.status, 1, preIdxRes.stdout + preIdxRes.stderr);
+  const preIdxBody = parseJsonOut(preIdxRes.stdout);
+  assert.equal(preIdxBody.code, "comment-disagreement");
+  assert.equal((preIdxBody.problems as unknown[]).length, 2);
+
+  // DoS regression: ~100 KB malformed immediate/shift comment finishes in linear time without backtracking.
+  const hugeCommentText = [
+    `0000: 00 40 00 91 ; add x0, x0, #${"0".repeat(100_000)} + 1, lsl #${" ".repeat(10_000)}12`,
+    `0004: 00 04 c0 3d ; ldr q0, [x0, #${"9".repeat(100_000)}!]`,
+    "0008: c0 03 5f d6 ; ret",
+    "",
+  ].join("\n");
+  const hugePath = writeTemp(dir, "huge-malformed-imm.hex", hugeCommentText);
+  const hugeParsed = parseHexWithMap(hugeCommentText, hugePath);
+  assert.equal(hugeParsed.ok, true);
+  if (!hugeParsed.ok) return;
+  const t0 = Date.now();
+  const hugeRes = lintArm64Source(hugeParsed.map, null);
+  const elapsedMs = Date.now() - t0;
+  assert.equal(hugeRes.ok, true);
+  assert.ok(elapsedMs < 1000, `100 KB malformed immediate comment took ${String(elapsedMs)}ms; expected fast linear completion`);
 });

@@ -11,7 +11,7 @@ import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescri
 import type { Arm64OperandModifier, DecodedInsn, MemAccess, OperandWidth } from "../arch/insn.ts";
 import { applyCallContract, type CallTarget } from "./calls.ts";
 import { dominates, type Cfg, type Violation } from "./cfg.ts";
-import { andMaskRounding } from "./align.ts";
+import { andMaskRounding, defaultEntryStackResidue } from "./align.ts";
 import { negateCondition, normalizeCond, signedCondAsUnsigned, unsignedCond } from "./cond.ts";
 import {
   MAX_ALIGN,
@@ -44,10 +44,13 @@ import {
   withNonZeroWidth,
   type NonZeroWidth,
   ptrAbsAlign,
+  ptrBases,
   ptrOffAlign,
   ptrVal,
   ptrWalking,
   regIndex,
+  regionLength,
+  regionWritable,
   restoreEntry,
   shiftWalks,
   stateLeq,
@@ -59,6 +62,7 @@ import {
   type CmpOperand,
   type FlagFact,
   type FlowState,
+  type FrameState,
   type RegCap,
   type RegVal,
   type Walk,
@@ -66,6 +70,7 @@ import {
 } from "./domain.ts";
 import { ARM64_CALLEE_SAVED_SIMD } from "./isa-arm64.ts";
 import { type LeafProfile } from "./isa-profile.ts";
+import { classifySyscallMemoryEffect, type AllowedRangeSyscalls } from "./syscalls.ts";
 
 export type Transition = { ok: true; state: FlowState } | { ok: false; violation: Violation };
 
@@ -76,7 +81,100 @@ export type StepInsnFn = (
   callTargets?: ReadonlyMap<number, CallTarget> | null,
   callerContract?: RoutineContract | null,
   walkHints?: WalkHintTable | null,
+  allowedSyscalls?: AllowedRangeSyscalls | null,
 ) => Transition;
+
+const X64_SYSCALL_ARG_REGS: readonly string[] = ["rdi", "rsi", "rdx", "r10", "r8", "r9"];
+const ARM64_SYSCALL_ARG_REGS: readonly string[] = ["x0", "x1", "x2", "x3", "x4", "x5"];
+
+function havocAllFrameMemoryFacts(frame: FrameState): void {
+  frame.slots.clear();
+  if (frame.callerSlots !== undefined) {
+    for (const [off, slot] of Array.from(frame.callerSlots.entries())) {
+      frame.callerSlots.set(off, { initialized: slot.initialized, value: topVal() });
+    }
+  }
+}
+
+function syscallBufferDisjointFromFrame(
+  state: FlowState,
+  arch: ArchDescriptor,
+  bufArg: number,
+  lenArg: number,
+): boolean {
+  const argRegs = arch.id === "linux-aarch64" ? ARM64_SYSCALL_ARG_REGS : X64_SYSCALL_ARG_REGS;
+  const bufName = argRegs[bufArg];
+  const lenName = argRegs[lenArg];
+  if (bufName === undefined || lenName === undefined) return false;
+  const bufIdx = archGprIndex(arch, bufName);
+  const lenIdx = archGprIndex(arch, lenName);
+  if (bufIdx < 0 || lenIdx < 0) return false;
+  const bufVal = state.regs[bufIdx] as RegVal;
+  const lenVal = state.regs[lenIdx] as RegVal;
+  if (!isPtr(bufVal) || bufVal.nullable || bufVal.offLo < 0) return false;
+  if (!isInt(lenVal) || lenVal.lo < 0 || lenVal.hi > MAX_TRACKED) return false;
+  const endHi = bufVal.offHi + lenVal.hi;
+  if (!Number.isSafeInteger(endHi)) return false;
+  const bases = ptrBases(bufVal);
+  if (bases.length === 0) return false;
+  for (let i = 0; i < bases.length; i++) {
+    const base = bases[i] as string;
+    if (!regionWritable(state, base)) return false;
+    const len = regionLength(state, base);
+    if (len === null || endHi > len.lenLo) return false;
+  }
+  return true;
+}
+
+/**
+ * Models guest-memory write effects of an admitted standalone `syscall` / `svc #0`.
+ *
+ * - Unknown/unmodeled syscalls are refused fail-closed.
+ * - Syscalls that never write guest memory preserve frame facts.
+ * - Syscalls writing `[buf, buf + len)` preserve frame facts only when `(buf, len)` is
+ *   proven strictly inside a writable non-stack data region; otherwise every frame slot
+ *   (spills and saved-register records) and caller stack slot is havoc'd.
+ * - Other memory-writing syscalls unconditionally havoc all frame and caller stack facts.
+ */
+export function applySyscallMemoryEffect(
+  preState: FlowState,
+  nextState: FlowState,
+  insn: DecodedInsn,
+  arch: ArchDescriptor,
+  allowedSyscalls: AllowedRangeSyscalls | null,
+): Violation | null {
+  if (insn.opClass !== "syscall") return null;
+  const name = allowedSyscalls !== null ? (allowedSyscalls.namesByOffset.get(insn.offset) ?? null) : null;
+  if (name === null) {
+    return bad(
+      "opcode-not-allowed",
+      insn,
+      "syscall memory effect",
+      "unmodeled syscall: missing proved syscall identity",
+    );
+  }
+  const effect = classifySyscallMemoryEffect(name);
+  if (effect.kind === "unknown") {
+    return bad(
+      "opcode-not-allowed",
+      insn,
+      "syscall memory effect",
+      "syscall " + name + ": memory effects are not modeled for standalone leaf verification",
+    );
+  }
+  if (effect.kind === "no_mem_write") {
+    return null;
+  }
+  if (effect.kind === "write_buf_len") {
+    if (syscallBufferDisjointFromFrame(preState, arch, effect.bufArg, effect.lenArg)) {
+      return null;
+    }
+    havocAllFrameMemoryFacts(nextState.frame);
+    return null;
+  }
+  havocAllFrameMemoryFacts(nextState.frame);
+  return null;
+}
 
 function bad(code: string, insn: DecodedInsn | null, invariant: string, message: string): Violation {
   return {
@@ -329,6 +427,14 @@ function frameReadValue(state: FlowState, insn: DecodedInsn, profile: LeafProfil
     return null;
   }
   const range = frameAccessRange(state.frame, access.disp, access.width);
+  if (state.frame.callerSlots !== undefined && access.disp >= state.frame.rspOffset) {
+    const entryOff = access.disp - state.frame.rspOffset;
+    const cs = state.frame.callerSlots.get(entryOff);
+    if (cs !== undefined && cs.initialized) {
+      return cs.value;
+    }
+    return null;
+  }
   if (frameSlotDepth(range.lo) !== range.hi) {
     return null;
   }
@@ -382,6 +488,21 @@ function recordFrameStores(state: FlowState, insn: DecodedInsn, profile: LeafPro
       continue;
     }
     const range = frameAccessRange(state.frame, access.disp, access.width);
+    if (state.frame.callerSlots !== undefined && access.disp >= state.frame.rspOffset) {
+      const entryLo = access.disp - state.frame.rspOffset;
+      const entryHi = entryLo + access.width;
+      const stored = access.width === 8 ? frameStoredValue(state, insn) : null;
+      for (const [off, prev] of state.frame.callerSlots.entries()) {
+        if (entryLo < off + 8 && entryHi > off) {
+          if (entryLo === off && access.width === 8) {
+            state.frame.callerSlots.set(off, { initialized: true, value: stored ?? topVal() });
+          } else {
+            state.frame.callerSlots.set(off, { initialized: prev.initialized, value: topVal() });
+          }
+        }
+      }
+      continue;
+    }
     const whole = access.width === 8 && frameSlotDepth(range.lo) === range.hi;
     const stored = whole ? frameStoredValue(state, insn) : null;
     let depth = frameSlotDepth(range.lo);
@@ -667,6 +788,20 @@ function recordArm64FrameStoreAt(
   width: number,
   stored: RegVal | null,
 ): void {
+  if (state.frame.callerSlots !== undefined && disp >= state.frame.rspOffset) {
+    const entryLo = disp - state.frame.rspOffset;
+    const entryHi = entryLo + width;
+    for (const [off, prev] of state.frame.callerSlots.entries()) {
+      if (entryLo < off + 8 && entryHi > off) {
+        if (entryLo === off && width === 8) {
+          state.frame.callerSlots.set(off, { initialized: true, value: stored ?? topVal() });
+        } else {
+          state.frame.callerSlots.set(off, { initialized: prev.initialized, value: topVal() });
+        }
+      }
+    }
+    return;
+  }
   const range = frameAccessRange(state.frame, disp, width);
   const whole = width === 8 && frameSlotDepth(range.lo) === range.hi;
   let depth = frameSlotDepth(range.lo);
@@ -698,6 +833,14 @@ function bitCeilMask(n: number): number {
 
 function readArm64FrameSlotAt(state: FlowState, disp: number, width: number): RegVal | null {
   if (width !== 8) {
+    return null;
+  }
+  if (state.frame.callerSlots !== undefined && disp >= state.frame.rspOffset) {
+    const entryOff = disp - state.frame.rspOffset;
+    const cs = state.frame.callerSlots.get(entryOff);
+    if (cs !== undefined && cs.initialized) {
+      return cs.value;
+    }
     return null;
   }
   const range = frameAccessRange(state.frame, disp, width);
@@ -899,6 +1042,16 @@ function transferAluArm64(state: FlowState, insn: DecodedInsn, arch: ArchDescrip
   writeReg(state, insn.dstReg, insn.dstSubReg, result, arch);
 }
 
+function writesXmm15Alias(writesRegs: readonly string[]): boolean {
+  for (let i = 0; i < writesRegs.length; i++) {
+    const r = writesRegs[i] as string;
+    if (r === "xmm15" || r === "ymm15" || r === "zmm15") {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function isReturnInsn(insn: DecodedInsn): boolean {
   return (
     insn.opClass === "ret" ||
@@ -936,6 +1089,16 @@ function transferInsnArm64(
       }
       state.regs[idx] = topVal();
       markWritten(state, idx);
+    }
+    return null;
+  }
+
+  if (insn.opClass === "syscall") {
+    // Linux AArch64 `svc #0` overwrites `x0` with the syscall return value / -errno.
+    const x0Idx = archGprIndex(arch, "x0");
+    if (x0Idx >= 0) {
+      state.regs[x0Idx] = topVal();
+      markWritten(state, x0Idx);
     }
     return null;
   }
@@ -1897,6 +2060,17 @@ export function syncWalks(
       }
     }
   }
+  if (after.frame.callerSlots !== undefined && after.frame.callerSlots.size > 0) {
+    for (const [off, cs] of after.frame.callerSlots.entries()) {
+      if (!cs.initialized) {
+        continue;
+      }
+      const synced = syncValueWalks(before, after, insn, writtenMask, cs.value, arch);
+      if (synced !== cs.value) {
+        after.frame.callerSlots.set(off, { initialized: true, value: synced });
+      }
+    }
+  }
 }
 
 /** Bitmask of the GPR indices 0..31 named in `regs`. */
@@ -2273,6 +2447,7 @@ export function applyInsn(
   callTargets: ReadonlyMap<number, CallTarget> | null = null,
   callerContract: RoutineContract | null = null,
   walkHints: WalkHintTable | null = null,
+  allowedSyscalls: AllowedRangeSyscalls | null = null,
 ): Transition {
   const arch = archById(profile.target) ?? DEFAULT_ARCH;
 
@@ -2374,6 +2549,12 @@ export function applyInsn(
   }
 
   const refusal = transferInsn(next, insn, profile, arch);
+  if (insn.opClass === "syscall") {
+    const sysViolation = applySyscallMemoryEffect(state, next, insn, arch, allowedSyscalls);
+    if (sysViolation !== null) {
+      return { ok: false, violation: sysViolation };
+    }
+  }
   if (refusal === "callee-saved-simd") {
     return {
       ok: false,
@@ -2444,7 +2625,40 @@ export function applyInsn(
     };
   }
 
+  if (next.frame.xmm15Dirty !== undefined && writesXmm15Alias(insn.writesRegs)) {
+    if (insn.opName !== "vzeroupper") {
+      const legacySelfZero =
+        (insn.opName === "xorps" || insn.opName === "xorpd" || insn.opName === "pxor") &&
+        insn.dstReg === "xmm15" &&
+        insn.srcReg === "xmm15" &&
+        insn.memAccess.length === 0;
+      const vexSelfZero =
+        (insn.opName === "vpxor" ||
+          insn.opName === "vpxord" ||
+          insn.opName === "vpxorq" ||
+          insn.opName === "vxorps" ||
+          insn.opName === "vxorpd") &&
+        (insn.dstReg === "xmm15" || insn.dstReg === "ymm15" || insn.dstReg === "zmm15") &&
+        insn.srcReg !== null &&
+        insn.srcReg === insn.srcReg2 &&
+        insn.memAccess.length === 0 &&
+        (insn.evexMask === undefined || insn.evexMask === null);
+      next.frame.xmm15Dirty = !(legacySelfZero || vexSelfZero);
+    }
+  }
+
   if (isReturnInsn(insn)) {
+    if (next.frame.xmm15Dirty === true) {
+      return {
+        ok: false,
+        violation: bad(
+          "abi-violation",
+          insn,
+          "go-internal xmm15 zero register",
+          "xmm15 is not zero at this return under go-internal ABI",
+        ),
+      };
+    }
     for (const name of profile.calleeSaved) {
       const idx = archGprIndex(arch, name);
       const value = getRegIdx(next, idx);
@@ -2464,7 +2678,7 @@ export function applyInsn(
 
   if (insn.opName === "blsr") {
     next.flags = flagFactFor(insn, arch);
-  } else if (insn.flagEffect === "clobber") {
+  } else if (insn.flagEffect === "clobber" || insn.opClass === "syscall") {
     next.flags = null;
   } else if (insn.flagEffect === "cmp" || insn.flagEffect === "test" || insn.flagEffect === "zero_only") {
     next.flags = flagFactFor(insn, arch);
@@ -2498,7 +2712,14 @@ export function applyInsn(
   if (arch.id !== "linux-aarch64") {
     recordFrameStores(next, insn, profile);
   }
-  syncWalks(state, next, insn, regMask(insn.writesRegs, arch), arch);
+  let writtenMask = regMask(insn.writesRegs, arch);
+  if (arch.id === "linux-aarch64" && insn.opClass === "syscall") {
+    const x0Idx = archGprIndex(arch, "x0");
+    if (x0Idx >= 0 && x0Idx < 32) {
+      writtenMask |= 1 << x0Idx;
+    }
+  }
+  syncWalks(state, next, insn, writtenMask, arch);
   establishWalks(next, profile, arch, walkHints);
   return { ok: true, state: normalizeState(next) };
 }
@@ -3074,6 +3295,7 @@ export function solveFlow(
   tailCallOffsets: ReadonlySet<number> | null = null,
   callerContract: RoutineContract | null = null,
   stepInsn: StepInsnFn = applyInsn,
+  allowedSyscalls: AllowedRangeSyscalls | null = null,
 ): FlowOutcome {
   const states: (FlowState | null)[] = [];
   for (let i = 0; i < cfg.n; i++) {
@@ -3089,7 +3311,7 @@ export function solveFlow(
           lenHi: profile.maxInputBytes,
           lengthRegion: "buf",
           regions: [],
-          frame: emptyFrame(),
+          frame: emptyFrame(defaultEntryStackResidue(arch.callReturnPushBytes)),
           flags: null,
           written: noWritten(arch.gprCount),
         }
@@ -3217,8 +3439,14 @@ export function solveFlow(
           "the back edge reaches the header with a different frame, or contradicts a proven loop bound",
         );
       }
-      if (!equalState(existing, widened)) {
-        states[to] = widened;
+      /* The entry is a header of every loop that starts at it, and its seeded state is the only
+       * place the caller's own facts come from: the untrusted pointer and the length it points
+       * with. Widening a back edge into it would replace that seed with the loop's own
+       * self-description, so a routine whose entry is a loop header would forget the provenance it
+       * was handed and could be walked into a write the seed had ruled out. Joining keeps both. */
+      const merged = to === 0 ? (joinState(widened, initial) ?? widened) : widened;
+      if (!equalState(existing, merged)) {
+        states[to] = merged;
         pushWork(to);
       }
       return null;
@@ -3258,7 +3486,7 @@ export function solveFlow(
       continue;
     }
     const insn = insns[index] as DecodedInsn;
-    const applied = stepInsn(state, insn, profile, callTargets, callerContract, walkHints);
+    const applied = stepInsn(state, insn, profile, callTargets, callerContract, walkHints, allowedSyscalls);
     if (applied.ok === false) {
       return { ok: false, violation: applied.violation };
     }
@@ -3311,7 +3539,7 @@ export function solveFlow(
       continue;
     }
 
-    if (!insn.terminates) {
+    if (!insn.terminates && (cfg.succ[index] as number[]).indexOf(index + 1) >= 0) {
       const problem = deliver(index, index + 1, out);
       if (problem !== null) return { ok: false, violation: problem };
     }
@@ -3341,6 +3569,7 @@ export function solveFlow(
       callerContract,
       walkHints,
       stepInsn,
+      allowedSyscalls,
     );
     return { ok: true, states: narrowed };
   }
@@ -3392,7 +3621,7 @@ function stepOutEdges(
     }
     return true;
   }
-  if (!insn.terminates) {
+  if (!insn.terminates && (cfg.succ[index] as number[]).indexOf(index + 1) >= 0) {
     if (!emit(index + 1, normalizeState(out))) return false;
   }
   return true;
@@ -3416,6 +3645,7 @@ function narrowFlow(
   callerContract: RoutineContract | null,
   walkHints: WalkHintTable | null = null,
   stepInsn: StepInsnFn = applyInsn,
+  allowedSyscalls: AllowedRangeSyscalls | null = null,
 ): FlowState[] {
   const arch = archById(profile.target) ?? DEFAULT_ARCH;
   let current = widened;
@@ -3434,6 +3664,7 @@ function narrowFlow(
         callTargets,
         callerContract,
         walkHints,
+        allowedSyscalls,
       );
       if (applied.ok === false) {
         stepOk = false;
@@ -3486,7 +3717,7 @@ function narrowFlow(
       }
       const st = cand[idx] ?? (current[idx] as FlowState);
       cand[idx] = st;
-      const applied = stepInsn(st, insns[idx] as DecodedInsn, profile, callTargets, callerContract, walkHints);
+      const applied = stepInsn(st, insns[idx] as DecodedInsn, profile, callTargets, callerContract, walkHints, allowedSyscalls);
       if (applied.ok === false) {
         stepOk = false;
         break;
@@ -3530,6 +3761,7 @@ function narrowFlow(
         callTargets,
         callerContract,
         walkHints,
+        allowedSyscalls,
       );
       if (applied.ok === false) {
         sound = false;

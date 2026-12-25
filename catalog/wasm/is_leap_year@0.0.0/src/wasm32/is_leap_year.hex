@@ -1,0 +1,18 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 06                                                 ; type section
+000a: 01 60 01 7f 01 7f                                     ; (i32) -> (i32)
+0010: 03 02                                                 ; function section
+0012: 01 00                                                 ; 1 func, type 0
+0014: 07 10                                                 ; export section
+0016: 01 0c 69 73 5f 6c 65 61 70 5f 79 65 61 72 00 00       ; export "is_leap_year" -> func 0
+0026: 0a 2d                                                 ; code section
+0028: 01 2b                                                 ; 1 body
+002a: 01 01 7f                                              ; local 1: q (i32)
+002d: 20 00 ad                                              ; i64.extend_i32_u(year)
+0030: 42 9f 8a ae 8f 05                                     ; i64.const 0x51eb851f
+0036: 7e 42 25 88 a7 21 01                                  ; q = i32.wrap_i64((y * 0x51eb851f) >>u 37)
+003d: 20 00 41 03 71 45                                     ; (year & 3) == 0
+0043: 20 01 41 e4 00 6c 20 00 47                            ; (q * 100) != year
+004c: 20 01 41 03 71 45                                     ; (q & 3) == 0
+0052: 72 71 0b                                              ; ((year&3)==0) & ((q*100!=year) | ((q&3)==0)), end

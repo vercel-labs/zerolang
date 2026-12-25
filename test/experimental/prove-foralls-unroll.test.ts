@@ -87,11 +87,11 @@ test("forall unrolling: header accepts the stride forms and refuses out-of-range
     { name: "stride 257", mutate: (h) => { h["forall_stride"] = 257; }, code: "hints-invalid" },
     { name: "stride fractional", mutate: (h) => { h["forall_stride"] = 1.5; }, code: "hints-invalid" },
     {
-      name: "stride on aarch64",
+      name: "stride on wasm32",
       mutate: (h) => {
-        h["target"] = "linux-aarch64";
-        h["reg_bindings"] = { p: "x0", len: "x1" };
-        h["ret_bindings"] = { index: "x0" };
+        h["target"] = "wasm32";
+        h["reg_bindings"] = { p: "local0", len: "local1" };
+        h["ret_bindings"] = { index: "ret0" };
         h["forall_stride"] = 16;
       },
       code: "hints-invalid",

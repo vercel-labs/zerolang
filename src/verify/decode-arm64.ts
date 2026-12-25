@@ -846,12 +846,23 @@ function decodeBranchSystem(word: number, offset: number, bytes: readonly number
           terminates: true,
         });
       }
-      if ((opc === 0 || opc === 1) && op2 === 31 && op3 === 0 && op4 === 0) {
+      if (opc === 0 && op2 === 31 && op3 === 0 && op4 === 0) {
+        const reg = arm64GprName(rn, true, false);
+        return makeInsn(offset, bytes, "jmp_indirect", "br", {
+          srcReg: reg,
+          readsRegs: [reg],
+          opWidth: 64,
+          srcSubReg: "full64",
+          branchKind: "jmp",
+          terminates: true,
+        });
+      }
+      if (opc === 1 && op2 === 31 && op3 === 0 && op4 === 0) {
         return fail(
           "opcode-not-allowed",
           offset,
           bytes,
-          `${opc === 0 ? "br" : "blr"}: indirect branches and calls are not allowed`,
+          "blr: indirect branches and calls are not allowed",
         );
       }
       if (opc === 4 || opc === 5) {
@@ -2308,6 +2319,21 @@ function decodeNeonTwoRegMisc(word: number, offset: number, bytes: readonly numb
       dstReg: dst, srcReg: src, readsRegs: [src], writesRegs: [dst], opWidth, srcWidth: opWidth,
     });
   }
+  // SADDLP / UADDLP (opcode=2) and SADALP / UADALP (opcode=6): size in 0..2 (size=3 is unallocated).
+  if ((opcode === 2 || opcode === 6) && size <= 2) {
+    const accumulate = opcode === 6;
+    const name = accumulate
+      ? (uBit === 0 ? "sadalp" : "uadalp")
+      : (uBit === 0 ? "saddlp" : "uaddlp");
+    return makeInsn(offset, bytes, "neon_pairwise", name, {
+      dstReg: dst,
+      srcReg: src,
+      readsRegs: accumulate ? [dst, src] : [src],
+      writesRegs: [dst],
+      opWidth,
+      srcWidth: opWidth,
+    });
+  }
   // XTN / XTN2: U=0, opcode=10010 (18), size in 0..2.
   if (uBit === 0 && opcode === 18 && size <= 2) {
     return makeInsn(offset, bytes, "neon_narrow", qBit === 1 ? "xtn2" : "xtn", {
@@ -2818,6 +2844,67 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
       writesRegs: [dst],
       opWidth: 64,
       srcWidth: 128,
+    });
+  }
+
+  // Advanced SIMD scalar two-register miscellaneous FRECPE / FRSQRTE (Sd, Sn / Dd, Dn):
+  // 0 1 U 11110 1 sz 10000 11101 10 Rn Rd.
+  if (
+    bit(word, 31) === 0 &&
+    bit(word, 30) === 1 &&
+    bits(word, 28, 24) === 0x1e &&
+    bit(word, 23) === 1 &&
+    bits(word, 21, 17) === 0x10 &&
+    bits(word, 16, 12) === 29 &&
+    bits(word, 11, 10) === 2
+  ) {
+    const uBit = bit(word, 29);
+    const sz = bit(word, 22);
+    const rn = bits(word, 9, 5);
+    const rd = bits(word, 4, 0);
+    const prefix: Arm64VecPrefix = sz === 0 ? "s" : "d";
+    const opWidth: OperandWidth = sz === 0 ? 32 : 64;
+    const dst = arm64VecName(rd, prefix);
+    const src = arm64VecName(rn, prefix);
+    return makeInsn(offset, bytes, "neon_fp_arith", uBit === 0 ? "frecpe" : "frsqrte", {
+      dstReg: dst,
+      srcReg: src,
+      readsRegs: [src],
+      writesRegs: [dst],
+      opWidth,
+      srcWidth: opWidth,
+    });
+  }
+
+  // Advanced SIMD scalar three-same FRECPS / FRSQRTS (Sd, Sn, Sm / Dd, Dn, Dm):
+  // 0 1 0 11110 hiSize sz 1 Rm 11111 1 Rn Rd.
+  if (
+    bit(word, 31) === 0 &&
+    bit(word, 30) === 1 &&
+    bit(word, 29) === 0 &&
+    bits(word, 28, 24) === 0x1e &&
+    bit(word, 21) === 1 &&
+    bits(word, 15, 11) === 31 &&
+    bit(word, 10) === 1
+  ) {
+    const hiSize = bit(word, 23);
+    const sz = bit(word, 22);
+    const rm = bits(word, 20, 16);
+    const rn = bits(word, 9, 5);
+    const rd = bits(word, 4, 0);
+    const prefix: Arm64VecPrefix = sz === 0 ? "s" : "d";
+    const opWidth: OperandWidth = sz === 0 ? 32 : 64;
+    const dst = arm64VecName(rd, prefix);
+    const src1 = arm64VecName(rn, prefix);
+    const src2 = arm64VecName(rm, prefix);
+    return makeInsn(offset, bytes, "neon_fp_arith", hiSize === 0 ? "frecps" : "frsqrts", {
+      dstReg: dst,
+      srcReg: src1,
+      srcReg2: src2,
+      readsRegs: [src1, src2],
+      writesRegs: [dst],
+      opWidth,
+      srcWidth: opWidth,
     });
   }
 

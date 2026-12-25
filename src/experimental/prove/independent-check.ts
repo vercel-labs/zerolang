@@ -11,10 +11,11 @@
  * `scriptc --strict` share identical behavior.
  */
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { removeDirRecursiveWithRetry } from "../../fs-cleanup.ts";
 import { parseSmtScript, type SExpr } from "./reduction-check.ts";
 
 export type VcFragmentKind = "pure-qfbv" | "qf-uf-array" | "quantified";
@@ -426,7 +427,7 @@ export function runCvc5CarcaraCheck(smt2: string, options: Cvc5CarcaraOptions = 
       detail: evaluated.detail,
     };
   } finally {
-    rmSync(tmpDir, { recursive: true, force: true });
+    removeDirRecursiveWithRetry(tmpDir);
   }
 }
 
@@ -1180,6 +1181,6 @@ export function runLeanBvDecideCheck(
       detail: `proved (${String(parsedAx.axioms.length)} axioms)`,
     };
   } finally {
-    rmSync(tmpDir, { recursive: true, force: true });
+    removeDirRecursiveWithRetry(tmpDir);
   }
 }

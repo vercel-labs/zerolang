@@ -7,8 +7,19 @@
  * the registry does not hold, and checks the experimental commands before the evaluator
  * and the project tool.
  */
-import { runCli } from "./cli/commands.ts";
+import { runCli, VERSION } from "./cli/commands.ts";
+import { unknownFlagMessage } from "./cli/command-flags.ts";
 import { EVALUATOR_COMMANDS, runEvaluator } from "./evaluator.ts";
+import {
+  HEX_INDEX_COMMANDS,
+  interceptScopedCheck,
+  runHexIndexCommand,
+} from "./hex-index/cli.ts";
+import { serveMcp } from "./mcp/server.ts";
+import {
+  hasProofCoverageFlags,
+  runExperimentalProofCoverage,
+} from "./experimental/prove/coverage-bridge.ts";
 import {
   EXPERIMENTAL_ENV,
   EXPERIMENTAL_FEATURES,
@@ -33,6 +44,66 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
       process.stdout.write(run.stdout);
       process.stderr.write(run.stderr);
       return run.status;
+    }
+    if (command === "coverage" && hasProofCoverageFlags(argv.slice(3))) {
+      let hasProve = false;
+      for (let i = 0; i < features.length; i++) {
+        if (features[i]!.name === "prove") {
+          hasProve = true;
+          break;
+        }
+      }
+      if (hasProve) {
+        const pRes = runExperimentalProofCoverage(argv.slice(3));
+        process.stdout.write(pRes.stdout);
+        process.stderr.write(pRes.stderr);
+        return pRes.status;
+      }
+    }
+  }
+  if (command === "mcp") {
+    if (argv.length !== 3) {
+      process.stderr.write(
+        JSON.stringify({ ok: false, code: "usage", message: "zero mcp takes no arguments" }) + "\n",
+      );
+      return EXPERIMENTAL_USAGE_STATUS;
+    }
+    return serveMcp(VERSION);
+  }
+  const rest = argv.slice(3);
+  if (HEX_INDEX_COMMANDS.indexOf(command) >= 0) {
+    const unknownFlag = unknownFlagMessage(command, rest);
+    if (unknownFlag !== null) {
+      process.stderr.write(JSON.stringify({ ok: false, code: "usage", message: unknownFlag }) + "\n");
+      return EXPERIMENTAL_USAGE_STATUS;
+    }
+    const hexRes = runHexIndexCommand(command, rest);
+    if (hexRes !== null) {
+      process.stdout.write(hexRes.stdout);
+      process.stderr.write(hexRes.stderr);
+      return hexRes.status;
+    }
+  }
+  const hasScope = rest.some((arg) => arg === "--scope" || arg.startsWith("--scope="));
+  if (
+    hasScope &&
+    (command === "lint" ||
+      command === "lint-offsets" ||
+      command === "verify-leaf" ||
+      command === "verify-wasm-leaf" ||
+      command === "verify-elf" ||
+      command === "validate-wasm")
+  ) {
+    const unknownFlag = unknownFlagMessage(command, rest);
+    if (unknownFlag !== null) {
+      process.stderr.write(JSON.stringify({ ok: false, code: "usage", message: unknownFlag }) + "\n");
+      return EXPERIMENTAL_USAGE_STATUS;
+    }
+    const scopedRes = interceptScopedCheck(command, rest);
+    if (scopedRes !== null) {
+      process.stdout.write(scopedRes.stdout);
+      process.stderr.write(scopedRes.stderr);
+      return scopedRes.status;
     }
   }
   if (EVALUATOR_COMMANDS.indexOf(command) >= 0) {

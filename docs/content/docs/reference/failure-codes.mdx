@@ -23,7 +23,7 @@ fields depend on the command and on how far the command got:
 | `run-leaf` or `trace-leaf` refuse the bytes before a guest starts | <Num>1</Num> | `stdout` | `{"ok":false,"error":"unverified","code":<code>,"message":<text>}` |
 | `run-elf` refuses the image before a guest starts | <Num>1</Num> | `stdout` | the report `verify-elf` prints for the same image, with `code`, `message`, `offset`, and `bytesHex` |
 | `run-leaf`, `trace-leaf` or `run-elf` report a fault | <Num>1</Num> | `stdout` | the run report, with `ok` false, `outcome`, and `fault` when the guest faulted |
-| `fuzz` finds a crash | <Num>1</Num> | `stdout` | the fuzz report, with `ok` false, `code` `"crash"`, and one `faults` row per distinct fault |
+| `fuzz` finds a crash or fails closed on blocked runs | <Num>1</Num> | `stdout` | the fuzz report, with `ok` false, `code` `"crash"`, `"fuzz-no-execution"`, or `"fuzz-insufficient-runs"`, `outcomes`, and `faults` or `message` |
 | `fuzz` refuses a source | <Num>1</Num> | `stdout` | `{"ok":false,"code":<code>,"message":<text>,"line":<n>}` |
 | a host command cannot carry out the request: an unreadable path, an unknown syscall, no namespaces, or an image the loader refuses | <Num>1</Num> or <Num>2</Num> | `stderr` | `{"ok":false,"error":<code>,"detail":<text>,"usage":[...]}`, with status 2 for a missing or unusable input and 1 for a refused image |
 | any command is given a flag or value it cannot use | <Num>2</Num> | `stderr` | `{"ok":false,"error":"usage","message":<text>}` or `{"ok":false,"code":"usage","message":<text>}`, depending on the command |
@@ -55,7 +55,7 @@ part of the binary that produces them.
 | --- | --- | --- |
 | `undecodable` | <Num>1</Num> | A byte cannot be decoded, or an instruction is truncated |
 | `word-order` | <Num>1</Num> | An AArch64 source's bytes decode as A64 only when each 4-byte word is reversed, so it reads as 32-bit words without a declaration. The message names the line, the word, the bytes in memory order, and the declaration to add |
-| `opcode-not-allowed` | <Num>1</Num> | A decoded instruction is outside the 20 classes the v1 profile allows. The 13 encodings refused by name report their name and reason |
+| `opcode-not-allowed` | <Num>1</Num> | A decoded instruction is outside the active profile's allowlist (including SSE2 scalar double-precision forms under `zerolang-leaf-v1`, which report `requiredProfile: "zerolang-simd-v1"`). The 13 encodings refused by name report their name and reason |
 
 ## Structure, bounds, and loops
 
@@ -163,7 +163,7 @@ caller runs with a contract attached.
 | `elf-coverage` | <Num>1</Num> | An executable byte belongs to no envelope, range, or trap padding |
 | `elf-padding` | <Num>1</Num> | A byte past a range's used length is not trap padding (`0xCC` on x86-64, `brk #0` on AArch64) |
 | `elf-inline-data` | <Num>1</Num> | The used bytes of an authored range do not decode as instructions |
-| `elf-syscall` | <Num>1</Num> | The image fails its syscall policy: a raw syscall instruction (`syscall`/`sysenter` on x86-64, `svc`/`hvc`/`smc` on AArch64) lies outside the envelope, an audited catalog syscall range, and the project's `allowed_syscalls`; an indirect jump, indirect call, or return could reach a trusted syscall site; a transfer enters a trusted span after its first byte; an `rt_sigaction` handler is not `SIG_DFL` or `SIG_IGN`; or an authored `rt_sigreturn` is present |
+| `elf-syscall` | <Num>1</Num> | The image fails its syscall policy: a raw syscall instruction (`syscall`/`sysenter` on x86-64, `svc`/`hvc`/`smc` on AArch64) lies outside the envelope, an audited catalog syscall range, and the project's `allowed_syscalls`. An indirect jump, indirect call, or return could reach a trusted syscall site. A transfer enters a trusted span after its first byte. An `rt_sigaction` handler is not `SIG_DFL` or `SIG_IGN`. Or an authored `rt_sigreturn` is present |
 | `elf-isa-profile-violation` | <Num>1</Num> | An instruction in an authored or catalog span is outside the project's ISA profile, or the image holds `vpmaskmovd`, `vpmaskmovq`, or `vpgather*`, which no ELF image may carry |
 | `elf-isa-note-missing` | <Num>1</Num> | The image uses `x86-64-v2`, `x86-64-v3`, or `x86-64-v4` instructions and lacks the matching `GNU_PROPERTY_X86_ISA_1_NEEDED` bit |
 | `elf-missing-cpu-gate` | <Num>1</Num> | The image uses `x86-64-v2`, `x86-64-v3`, or `x86-64-v4` instructions without a matching pinned CPUID/XGETBV startup envelope |
@@ -190,7 +190,13 @@ caller runs with a contract attached.
 | `elf-header-short`, `elf-segments`, `elf-segment`, `elf-empty` | <Num>1</Num> | The image is truncated, its program header table is malformed, or it holds no segment |
 | `elf-segment-unaligned`, `elf-segment-overlap` | <Num>1</Num> | A segment maps at an address its header cannot name exactly, or two segments overlap |
 | `elf-entry` | <Num>1</Num> | The entry point is not inside an executable segment |
-| `elf-dynamic-base`, `elf-dynamic`, `elf-interpreter` | <Num>1</Num> | The image would need relocation, holds a dynamic section, or asks for an interpreter |
+| `elf-phdr-unmapped` | <Num>1</Num> | No readable `PT_LOAD` segment covers the image's program header table |
+| `elf-wx-violation` | <Num>1</Num> | A `PT_LOAD` segment is both writable and executable |
+| `elf-symbol-not-found`, `elf-symbol-empty`, `elf-symbol-not-executable`, `elf-symbol-ambiguous`, `elf-symbol-ifunc` | <Num>1</Num> | A requested `--elf --symbol` is absent, zero-sized/undefined, outside executable file-backed segments, ambiguous without `--symbol-va`, or an `STT_GNU_IFUNC` resolver |
+| `elf-reloc-in-slice`, `elf-reloc-unsupported`, `elf-reloc-conflict`, `elf-rodata-limit` | <Num>1</Num> | A dynamic relocation intersects the selected symbol or read-only segment, uses an unsupported tag or type, disagrees between `PT_DYNAMIC` and `PT_LOAD`/relocation sections, or read-only `PT_LOAD` segments overlap in file range or exceed extraction limits |
+| `return-address-overlap`, `caller-stack-oob`, `uninitialized-caller-slot`, `abi-violation` | <Num>1</Num> | An opt-in foreign ABI routine accesses the unwaivable return-address prefix at `[entry_sp + 0 .. 7]`, reaches past `--caller-stack-bytes`, reads an uninitialized caller spill or result slot before writing it on all paths, or violates an ABI return invariant such as `go-internal` `xmm15 == 0` |
+| `unsupported-foreign-abi`, `unsupported-foreign-signature`, `invalid-caller-stack-bytes`, `subject-digest-mismatch` | <Num>2</Num> | `--abi` does not match the target architecture, `--signature` is outside the closed signature allowlist, `--caller-stack-bytes` is not a multiple of 8 within `[0, 4096]`, or `ForeignSymbolSubject.verification_subject_digest` drifted before host execution |
+| `elf-dynamic-base`, `elf-dynamic`, `elf-interpreter`, `elf-shared-lib` | <Num>1</Num> | The image would need relocation, holds a dynamic section in strict mode, asks for an interpreter, or declares a `DT_NEEDED` shared-library dependency under `--elf-mode static-pie` |
 | `elf-layout` | <Num>1</Num> | A segment collides with a mapping the guest already holds |
 | `elf-too-large` | <Num>1</Num> | The image is larger than `--max-code` |
 | `unknown-syscall` | <Num>1</Num> | `--allow-syscalls` names a syscall the helper does not know |
@@ -208,6 +214,8 @@ caller runs with a contract attached.
 | `guest-build`, `guest-spawn`, `guest-exec-missing`, `guest-nonsense` | <Num>2</Num> | The helper cannot be built, started, found beside the binary, or understood |
 | `wsl-missing`, `wsl-no-distribution`, `wsl-not-wsl2` | <Num>2</Num> | A Windows host cannot start the Linux guest: WSL2 is not installed, no distribution is installed, or the default distribution runs WSL1 |
 | `namespaces-unavailable`, `isolation-unavailable` | <Num>2</Num> | The host cannot give the guest its namespaces or the isolation it requires |
+| `memory-boundary-unavailable` | <Num>2</Num> | `--max-virtual-bytes` exceeds `--rss-bytes`, but delegated cgroup v2 memory enforcement is unavailable on this host and `--allow-advisory-rss` was not passed |
+| `thread-limit` (run outcome) | <Num>1</Num> | A multi-threaded guest under `runtime-go` or guarded `clone` exceeded the 16 live thread ceiling and was terminated atomically |
 | `cpu-feature-missing` | <Num>2</Num> | The host CPU lacks a feature the guest's code needs, so the verified leaf or image never starts. The detail names the missing features |
 | `cpu-scan-undecodable` | <Num>2</Num> | The helper cannot decode the code it must scan for the CPU level, so it refuses before a guest starts |
 | `setup` | <Num>2</Num> | The guest could not be set up, and no guest instruction ran |
@@ -229,6 +237,8 @@ caller runs with a contract attached.
 | `ruler-gap` | <Num>1</Num> | A ruler skips more than <Num>64</Num> MiB of zeros |
 | `bad-hex`, `odd-digit`, `bad-offset`, `empty-input`, `bad-word`, `bad-word-order` | <Num>1</Num> | The source is not hex, with the line that holds the problem |
 | `crash` | <Num>1</Num> | A case faulted. This is the report's `code`, not a refusal |
+| `fuzz-no-execution` | <Num>1</Num> | Zero cases completed target execution cleanly (`exited` or `returned`), for example when every run died by `seccomp` or `setup`. The report carries `outcomes` and a diagnostic `message` |
+| `fuzz-insufficient-runs` | <Num>1</Num> | At most half of the cases completed target execution cleanly. The report carries `outcomes` and a diagnostic `message` |
 
 The four host codes of section 7 apply here too: a helper that cannot run, a host without
 namespaces, and an image the loader refuses.

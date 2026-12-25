@@ -875,11 +875,11 @@ const ARM64_LINT_MNEMONICS: readonly string[] = [
   "fabs", "fadd", "faddp", "fcmeq", "fcmge", "fcmgt", "fcmle", "fcmlt", "fcmp", "fcsel",
   "fcvt", "fcvtas", "fcvtau", "fcvtms", "fcvtmu", "fcvtns", "fcvtnu", "fcvtps", "fcvtpu",
   "fcvtzs", "fcvtzu", "fdiv", "fmadd", "fmax", "fmaxnm", "fmin", "fminnm", "fmla", "fmls",
-  "fmov", "fmsub", "fmul", "fneg", "fnmadd", "fnmsub", "fnmul", "frinta", "frinti",
-  "frintm", "frintn", "frintp", "frintx", "frintz", "fsqrt", "fsub",
+  "fmov", "fmsub", "fmul", "fneg", "fnmadd", "fnmsub", "fnmul", "frecpe", "frecps", "frinta", "frinti",
+  "frintm", "frintn", "frintp", "frintx", "frintz", "frsqrte", "frsqrts", "fsqrt", "fsub",
   "ins", "mla", "mls", "not", "pmul", "rev64",
-  "scvtf", "shl", "sli", "smax", "smin", "smov", "sri", "sshr", "tbl", "trn1", "trn2",
-  "ucvtf", "umax", "umin", "umov", "ushr", "uzp1", "uzp2", "zip1", "zip2",
+  "sadalp", "saddlp", "scvtf", "shl", "sli", "smax", "smin", "smov", "sri", "sshr", "tbl", "trn1", "trn2",
+  "uadalp", "uaddlp", "ucvtf", "umax", "umin", "umov", "ushr", "uzp1", "uzp2", "zip1", "zip2",
 ];
 
 const ARM64_MNEMONIC_SET: Set<string> = new Set<string>(ARM64_LINT_MNEMONICS);
@@ -1045,6 +1045,392 @@ function detectSpXzrTrap(
   return null;
 }
 
+const MAX_ARM64_IMM_COMMENT_CHARS = 512;
+
+function isAsciiSpace(ch: number): boolean {
+  return ch === 32 || ch === 9 || ch === 10 || ch === 13;
+}
+
+function isAsciiDigit(ch: number): boolean {
+  return ch >= 48 && ch <= 57;
+}
+
+function isAsciiHexDigit(ch: number): boolean {
+  return (ch >= 48 && ch <= 57) || (ch >= 65 && ch <= 70) || (ch >= 97 && ch <= 102);
+}
+
+function isImmImmediateExprOrIdentChar(ch: number): boolean {
+  if ((ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || ch === 95) {
+    return true;
+  }
+  return (
+    ch === 43 || // +
+    ch === 45 || // -
+    ch === 42 || // *
+    ch === 47 || // /
+    ch === 37 || // %
+    ch === 38 || // &
+    ch === 124 || // |
+    ch === 94 || // ^
+    ch === 46 || // .
+    ch === 60 || // <
+    ch === 62 // >
+  );
+}
+
+function startsWithBinaryExprOp(text: string, pos: number): boolean {
+  if (pos >= text.length) return false;
+  const ch = text.charCodeAt(pos);
+  if (
+    ch === 43 || // +
+    ch === 45 || // -
+    ch === 42 || // *
+    ch === 37 || // %
+    ch === 38 || // &
+    ch === 124 || // |
+    ch === 94 // ^
+  ) {
+    return true;
+  }
+  if (ch === 47) {
+    // `/` is division unless `//` line comment
+    return pos + 1 >= text.length || text.charCodeAt(pos + 1) !== 47;
+  }
+  if (ch === 60 && pos + 1 < text.length && text.charCodeAt(pos + 1) === 60) {
+    return true; // <<
+  }
+  if (ch === 62 && pos + 1 < text.length && text.charCodeAt(pos + 1) === 62) {
+    return true; // >>
+  }
+  return false;
+}
+
+/** Linear hand scanner for `#<int>` (decimal or `0x` hex); returns null on expressions, floats, or oversized text. */
+function extractLeadingHashInt(text: string): { value: number; rest: string } | null {
+  if (text.length > MAX_ARM64_IMM_COMMENT_CHARS) {
+    return null;
+  }
+  const len = text.length;
+  let pos = 0;
+  while (pos < len && isAsciiSpace(text.charCodeAt(pos))) {
+    pos += 1;
+  }
+  if (pos >= len || text.charCodeAt(pos) !== 35) {
+    return null; // '#'
+  }
+  pos += 1;
+  while (pos < len && isAsciiSpace(text.charCodeAt(pos))) {
+    pos += 1;
+  }
+  if (pos >= len) {
+    return null;
+  }
+  let sign = 1;
+  const signCh = text.charCodeAt(pos);
+  if (signCh === 45) {
+    sign = -1;
+    pos += 1;
+  } else if (signCh === 43) {
+    pos += 1;
+  }
+  if (pos >= len) {
+    return null;
+  }
+  let mag = 0;
+  if (
+    text.charCodeAt(pos) === 48 &&
+    pos + 1 < len &&
+    (text.charCodeAt(pos + 1) === 120 || text.charCodeAt(pos + 1) === 88)
+  ) {
+    pos += 2;
+    const hexStart = pos;
+    while (pos < len && isAsciiHexDigit(text.charCodeAt(pos))) {
+      pos += 1;
+    }
+    if (pos === hexStart) {
+      return null;
+    }
+    mag = parseInt(text.slice(hexStart, pos), 16);
+  } else {
+    const decStart = pos;
+    while (pos < len && isAsciiDigit(text.charCodeAt(pos))) {
+      pos += 1;
+    }
+    if (pos === decStart) {
+      return null;
+    }
+    mag = parseInt(text.slice(decStart, pos), 10);
+  }
+  if (Number.isSafeInteger(mag) === false) {
+    return null;
+  }
+  // Do not misparse compound expressions (`#8+8`, `#8 + 8`, `#1 << 4`), floats (`#1.5`), or suffixed tokens.
+  if (pos < len && isImmImmediateExprOrIdentChar(text.charCodeAt(pos))) {
+    return null;
+  }
+  let restPos = pos;
+  while (restPos < len && isAsciiSpace(text.charCodeAt(restPos))) {
+    restPos += 1;
+  }
+  if (startsWithBinaryExprOp(text, restPos)) {
+    return null;
+  }
+  const value = sign * mag;
+  return {
+    value: value === 0 ? 0 : value,
+    rest: text.slice(restPos).trimEnd(),
+  };
+}
+
+type OptionalLslShift =
+  | { kind: "none" }
+  | { kind: "shift"; value: number }
+  | { kind: "unparsed" };
+
+/** Linear hand scanner for optional `, lsl #<int>` shift suffix. */
+function extractOptionalLslShift(rest: string): OptionalLslShift {
+  if (rest.length > MAX_ARM64_IMM_COMMENT_CHARS) {
+    return { kind: "unparsed" };
+  }
+  const len = rest.length;
+  let pos = 0;
+  while (pos < len && isAsciiSpace(rest.charCodeAt(pos))) {
+    pos += 1;
+  }
+  if (pos >= len || rest.charCodeAt(pos) !== 44) {
+    return { kind: "none" }; // ','
+  }
+  pos += 1;
+  while (pos < len && isAsciiSpace(rest.charCodeAt(pos))) {
+    pos += 1;
+  }
+  if (pos + 3 > len) {
+    return { kind: "none" };
+  }
+  const c0 = rest.charCodeAt(pos) | 32;
+  const c1 = rest.charCodeAt(pos + 1) | 32;
+  const c2 = rest.charCodeAt(pos + 2) | 32;
+  if (c0 !== 108 || c1 !== 115 || c2 !== 108) {
+    return { kind: "none" }; // 'l', 's', 'l'
+  }
+  pos += 3;
+  if (pos < len && !isAsciiSpace(rest.charCodeAt(pos)) && rest.charCodeAt(pos) !== 35) {
+    return { kind: "none" };
+  }
+  while (pos < len && isAsciiSpace(rest.charCodeAt(pos))) {
+    pos += 1;
+  }
+  if (pos >= len || rest.charCodeAt(pos) !== 35) {
+    return { kind: "none" };
+  }
+  const parsed = extractLeadingHashInt(rest.slice(pos));
+  if (parsed === null) {
+    return { kind: "unparsed" };
+  }
+  return { kind: "shift", value: parsed.value };
+}
+
+function checkArm64ImmDisagreement(
+  operandText: string,
+  insn: DecodedInsn,
+  line: number,
+  origin: number,
+  absolute: number,
+): string | null {
+  if (operandText.length > MAX_ARM64_IMM_COMMENT_CHARS) {
+    return null;
+  }
+  // 1. Immediate memory offsets (`[base, #imm]`, `[base, #imm]!`, `[base], #imm`, `[base]`).
+  if (
+    insn.memAccess.length > 0 &&
+    insn.opName !== "ld1" &&
+    insn.opName !== "st1" &&
+    insn.opName !== "ld1r"
+  ) {
+    const access = insn.memAccess[0];
+    if (access === undefined || access.ripRelative || access.index !== null) {
+      return null;
+    }
+    const open = operandText.indexOf("[");
+    const close = open >= 0 ? operandText.indexOf("]", open + 1) : -1;
+    if (open < 0 || close < 0) {
+      return null;
+    }
+    const inside = operandText.slice(open + 1, close).trim();
+    const after = operandText.slice(close + 1).trim();
+    const parts = inside.split(",");
+    if (parts.length >= 2) {
+      const parsed = extractLeadingHashInt(parts[1] as string);
+      if (parsed === null) {
+        return null;
+      }
+      if (insn.writeback === "post") {
+        return (
+          "line " + String(line) + ": the comment names in-bracket offset #" + String(parsed.value) +
+          ", but the " + insn.opName + " at " + at(origin + absolute) +
+          " is post-indexed (offset #" + String(insn.immediate ?? 0) + ")"
+        );
+      }
+      const commentPre = after.startsWith("!");
+      if (commentPre && insn.writeback !== "pre") {
+        return (
+          "line " + String(line) + ": the comment writes pre-index writeback (!), but the " +
+          insn.opName + " at " + at(origin + absolute) + " is not pre-indexed"
+        );
+      }
+      if (!commentPre && insn.writeback === "pre") {
+        return (
+          "line " + String(line) + ": the comment omits pre-index writeback (!), but the " +
+          insn.opName + " at " + at(origin + absolute) + " is pre-indexed"
+        );
+      }
+      const actualDisp =
+        insn.writeback === "pre" && insn.immediate !== null ? insn.immediate : access.disp;
+      if (parsed.value !== actualDisp) {
+        return (
+          "line " + String(line) + ": the comment names memory offset #" + String(parsed.value) +
+          ", but the " + insn.opName + " at " + at(origin + absolute) +
+          " encodes #" + String(actualDisp)
+        );
+      }
+      return null;
+    }
+    if (parts.length === 1 && inside.length > 0) {
+      if (after.startsWith(",")) {
+        const afterComma = after.slice(1).trim();
+        if (afterComma.startsWith("#")) {
+          const post = extractLeadingHashInt(afterComma);
+          if (post === null) {
+            // Unsupported immediate expression in post-index offset (e.g. `#8+8`): skip rather than treating as `#0`.
+            return null;
+          }
+          if (insn.writeback !== "post") {
+            return (
+              "line " + String(line) + ": the comment names post-index offset #" + String(post.value) +
+              ", but the " + insn.opName + " at " + at(origin + absolute) +
+              " is not post-indexed (offset #" + String(access.disp) + ")"
+            );
+          }
+          if (insn.immediate !== null && post.value !== insn.immediate) {
+            return (
+              "line " + String(line) + ": the comment names post-index offset #" + String(post.value) +
+              ", but the " + insn.opName + " at " + at(origin + absolute) +
+              " encodes #" + String(insn.immediate)
+            );
+          }
+          return null;
+        }
+      }
+      if (after.startsWith("!") && insn.writeback !== "pre") {
+        return (
+          "line " + String(line) + ": the comment writes pre-index writeback (!), but the " +
+          insn.opName + " at " + at(origin + absolute) + " is not pre-indexed"
+        );
+      }
+      if (!after.startsWith("!") && insn.writeback === "pre") {
+        return (
+          "line " + String(line) + ": the comment omits pre-index writeback (!), but the " +
+          insn.opName + " at " + at(origin + absolute) + " is pre-indexed"
+        );
+      }
+      const actualDisp =
+        insn.writeback !== "none" && insn.immediate !== null ? insn.immediate : access.disp;
+      if (actualDisp !== 0) {
+        return (
+          "line " + String(line) + ": the comment names memory offset #0, but the " +
+          insn.opName + " at " + at(origin + absolute) + " encodes #" + String(actualDisp)
+        );
+      }
+    }
+    return null;
+  }
+
+  // 2. Add/Sub/Cmp/Cmn immediate (`#imm12{, lsl #12}`).
+  if (
+    (insn.opName === "add" ||
+      insn.opName === "adds" ||
+      insn.opName === "sub" ||
+      insn.opName === "subs" ||
+      insn.opName === "cmp" ||
+      insn.opName === "cmn") &&
+    insn.srcReg2 === null &&
+    insn.immediate !== null
+  ) {
+    const hash = operandText.indexOf("#");
+    if (hash < 0) {
+      return null;
+    }
+    const parsed = extractLeadingHashInt(operandText.slice(hash));
+    if (parsed === null) {
+      return null;
+    }
+    const shift = extractOptionalLslShift(parsed.rest);
+    if (shift.kind === "unparsed") {
+      return null;
+    }
+    let stated = parsed.value;
+    if (shift.kind === "shift") {
+      if (shift.value === 12) {
+        stated = parsed.value * 4096;
+      } else if (shift.value !== 0) {
+        return null;
+      }
+    }
+    if (stated !== insn.immediate) {
+      return (
+        "line " + String(line) + ": the comment names immediate #" + String(stated) +
+        ", but the " + insn.opName + " at " + at(origin + absolute) +
+        " encodes #" + String(insn.immediate)
+      );
+    }
+    return null;
+  }
+
+  // 3. Move-wide (`movz`, `movk`) immediate (`#imm16{, lsl #shift}`).
+  if ((insn.opName === "movz" || insn.opName === "movk") && insn.immediate !== null) {
+    const hash = operandText.indexOf("#");
+    if (hash < 0) {
+      return null;
+    }
+    const parsed = extractLeadingHashInt(operandText.slice(hash));
+    if (parsed === null || parsed.value < 0) {
+      return null;
+    }
+    const shift = extractOptionalLslShift(parsed.rest);
+    if (shift.kind === "unparsed") {
+      return null;
+    }
+    const shiftVal = shift.kind === "shift" ? shift.value : null;
+    if (insn.opName === "movz") {
+      if (shiftVal !== null && shiftVal !== 0 && shiftVal !== 16 && shiftVal !== 32) {
+        return null;
+      }
+      const mult = shiftVal === 32 ? 4294967296 : shiftVal === 16 ? 65536 : 1;
+      const stated = parsed.value * mult;
+      if (stated !== insn.immediate) {
+        return (
+          "line " + String(line) + ": the comment names immediate #" + String(stated) +
+          ", but the " + insn.opName + " at " + at(origin + absolute) +
+          " encodes #" + String(insn.immediate)
+        );
+      }
+      return null;
+    }
+    const actualShift = insn.bitfieldLsb ?? 0;
+    const statedShift = shiftVal ?? 0;
+    if (parsed.value !== insn.immediate || statedShift !== actualShift) {
+      return (
+        "line " + String(line) + ": the comment names immediate #" + String(parsed.value) +
+        (statedShift !== 0 ? ", lsl #" + String(statedShift) : "") +
+        ", but the " + insn.opName + " at " + at(origin + absolute) +
+        " encodes #" + String(insn.immediate) +
+        (actualShift !== 0 ? ", lsl #" + String(actualShift) : "")
+      );
+    }
+  }
+  return null;
+}
+
 function fromOffsetProblem(problem: OffsetProblem): LintFinding {
   return {
     severity: "problem",
@@ -1065,8 +1451,1228 @@ function byPlace(left: LintFinding, right: LintFinding): number {
   return left.instructionOffset - right.instructionOffset;
 }
 
-/** Lints an AArch64 hex source: offset/branch checks, dual-decoder gate, comment claims, sp/xzr traps, and loop alignment. */
-export function lintArm64Source(map: ByteSourceMap, base: number | null = null): LintOutcome {
+/** Maximum worklist/graph steps allowed in AArch64 call-clobber lint before stopping with a warning. */
+export const MAX_ARM64_CALL_CLOBBER_WORK = 100_000;
+/** Maximum characters of a routine/callee label included in a call-clobber diagnostic. */
+export const MAX_CALL_CLOBBER_LABEL_CHARS = 64;
+/** Maximum characters of a line comment included in a call-clobber diagnostic. */
+export const MAX_CALL_CLOBBER_COMMENT_CHARS = 128;
+/** Maximum individual `call-clobbered-reg` findings emitted per routine before summarizing. */
+export const MAX_CALL_CLOBBER_FINDINGS_PER_ROUTINE = 32;
+/** Maximum individual `call-clobbered-reg` findings emitted across one file before summarizing. */
+export const MAX_CALL_CLOBBER_FINDINGS_TOTAL = 256;
+
+function truncateDiagText(text: string, maxChars: number): string {
+  if (text.length <= maxChars) {
+    return text;
+  }
+  return text.slice(0, maxChars - 3) + "...";
+}
+
+// 64-bit register masks: bits 0..30 in `lo` = x0..x30; bits 0..31 in `hi` = v0..v31.
+const ARM64_SCRATCH_LO = 0x0003fe00; // x9..x17
+const ARM64_SCRATCH_HI = 0xffff0000 >>> 0; // v16..v31
+const ARM64_CALLEE_SAVED_LO = 0x3ff80000; // x19..x29
+const ARM64_CALLEE_SAVED_HI = 0x0000ff00; // v8..v15
+const ARM64_LOOP_ARG_LO = 0x000001fe; // x1..x8
+
+function arm64RegBit(norm: string): number {
+  if (norm.length < 2) return -1;
+  const c0 = norm.charCodeAt(0);
+  if (c0 === 120) {
+    // 'x'
+    const n = parseInt(norm.slice(1), 10);
+    return n >= 0 && n <= 30 ? n : -1;
+  }
+  if (c0 === 118) {
+    // 'v'
+    const n = parseInt(norm.slice(1), 10);
+    return n >= 0 && n <= 31 ? 32 + n : -1;
+  }
+  return -1;
+}
+
+function arm64MaskToSortedNames(lo: number, hi: number): string[] {
+  const out: string[] = [];
+  let m = lo >>> 0;
+  while (m !== 0) {
+    const lsb = m & -m;
+    out.push("x" + String(31 - Math.clz32(lsb)));
+    m = (m ^ lsb) >>> 0;
+  }
+  m = hi >>> 0;
+  while (m !== 0) {
+    const lsb = m & -m;
+    out.push("v" + String(31 - Math.clz32(lsb)));
+    m = (m ^ lsb) >>> 0;
+  }
+  out.sort();
+  return out;
+}
+
+type SccResult = {
+  sccId: Int32Array;
+  sccSize: Int32Array;
+  sccCount: number;
+  budgetExceeded: boolean;
+  stepsUsed: number;
+};
+
+/** Iterative Tarjan SCC in O(V + E) time without recursion, bounded by `remainingSteps`. */
+function computeRoutineSccs(
+  len: number,
+  succ: readonly (readonly number[])[],
+  remainingSteps: number,
+): SccResult {
+  const index = new Int32Array(len).fill(-1);
+  const lowlink = new Int32Array(len);
+  const onStack = new Uint8Array(len);
+  const sccId = new Int32Array(len).fill(-1);
+  const sccSize = new Int32Array(len);
+  const tarjanStack = new Int32Array(len);
+  let tTop = 0;
+  const callNode = new Int32Array(len);
+  const callEdge = new Int32Array(len);
+  let nextIndex = 0;
+  let sccCount = 0;
+  let steps = 0;
+
+  for (let start = 0; start < len; start++) {
+    if (index[start] !== -1) continue;
+    let cTop = 0;
+    callNode[0] = start;
+    callEdge[0] = 0;
+    index[start] = nextIndex;
+    lowlink[start] = nextIndex;
+    nextIndex += 1;
+    tarjanStack[tTop] = start;
+    tTop += 1;
+    onStack[start] = 1;
+    cTop = 1;
+
+    while (cTop > 0) {
+      steps += 1;
+      if (steps > remainingSteps) {
+        return { sccId, sccSize, sccCount, budgetExceeded: true, stepsUsed: steps };
+      }
+      const v = callNode[cTop - 1] as number;
+      const ei = callEdge[cTop - 1] as number;
+      const edges = succ[v] as readonly number[];
+      if (ei < edges.length) {
+        callEdge[cTop - 1] = ei + 1;
+        const w = edges[ei] as number;
+        if (index[w] === -1) {
+          index[w] = nextIndex;
+          lowlink[w] = nextIndex;
+          nextIndex += 1;
+          tarjanStack[tTop] = w;
+          tTop += 1;
+          onStack[w] = 1;
+          callNode[cTop] = w;
+          callEdge[cTop] = 0;
+          cTop += 1;
+        } else if (onStack[w] === 1) {
+          const idxW = index[w] as number;
+          if (idxW < (lowlink[v] as number)) {
+            lowlink[v] = idxW;
+          }
+        }
+      } else {
+        cTop -= 1;
+        if (cTop > 0) {
+          const parent = callNode[cTop - 1] as number;
+          const lowV = lowlink[v] as number;
+          if (lowV < (lowlink[parent] as number)) {
+            lowlink[parent] = lowV;
+          }
+        }
+        if (lowlink[v] === index[v]) {
+          let size = 0;
+          while (tTop > 0) {
+            tTop -= 1;
+            const w = tarjanStack[tTop] as number;
+            onStack[w] = 0;
+            sccId[w] = sccCount;
+            size += 1;
+            if (w === v) break;
+          }
+          sccSize[sccCount] = size;
+          sccCount += 1;
+        }
+      }
+    }
+  }
+  return { sccId, sccSize, sccCount, budgetExceeded: false, stepsUsed: steps };
+}
+
+type Arm64FlatInsn = {
+  spanIdx: number;
+  absolute: number;
+  insn: DecodedInsn;
+  absBranchTarget: number | null;
+  line: number;
+  authorComment: string;
+};
+
+function isFullWidthArm64PreservedReg(regName: string, memWidth: number): boolean {
+  if (regName.startsWith("x")) {
+    return memWidth === 8;
+  }
+  if (regName.startsWith("q")) {
+    return memWidth === 16;
+  }
+  if (regName.startsWith("d") && memWidth === 8) {
+    const idx = parseInt(regName.slice(1), 10);
+    return idx >= 8 && idx <= 15;
+  }
+  return false;
+}
+
+function arm64StackSaveRegs(insn: DecodedInsn): string[] {
+  const out: string[] = [];
+  if (
+    insn.memAccess.length > 0 &&
+    insn.memAccess[0]!.kind === "write" &&
+    (insn.memAccess[0]!.base === "sp" || insn.memAccess[0]!.base === "x29")
+  ) {
+    const width = insn.memAccess[0]!.width;
+    if (insn.srcReg !== null && isFullWidthArm64PreservedReg(insn.srcReg, width)) {
+      out.push(arm64NormalizeReg(insn.srcReg));
+    }
+    if (
+      insn.srcReg2 !== null &&
+      insn.opName === "stp" &&
+      isFullWidthArm64PreservedReg(insn.srcReg2, width)
+    ) {
+      out.push(arm64NormalizeReg(insn.srcReg2));
+    }
+  }
+  return out;
+}
+
+function arm64StackRestoreRegs(insn: DecodedInsn): string[] {
+  const out: string[] = [];
+  if (
+    insn.memAccess.length > 0 &&
+    insn.memAccess[0]!.kind === "read" &&
+    (insn.memAccess[0]!.base === "sp" || insn.memAccess[0]!.base === "x29")
+  ) {
+    const width = insn.memAccess[0]!.width;
+    if (insn.dstReg !== null && isFullWidthArm64PreservedReg(insn.dstReg, width)) {
+      out.push(arm64NormalizeReg(insn.dstReg));
+    }
+    if (
+      insn.srcReg2 !== null &&
+      insn.opName === "ldp" &&
+      isFullWidthArm64PreservedReg(insn.srcReg2, width)
+    ) {
+      out.push(arm64NormalizeReg(insn.srcReg2));
+    }
+  }
+  return out;
+}
+
+function arm64InsnUseRegs(insn: DecodedInsn): string[] {
+  const out: string[] = [];
+  if (insn.branchKind === "call") {
+    return out;
+  }
+  const add = (name: string | null): void => {
+    if (name === null) return;
+    const norm = arm64NormalizeReg(name);
+    if (norm !== "sp" && norm !== "xzr" && out.indexOf(norm) < 0) {
+      out.push(norm);
+    }
+  };
+  for (let i = 0; i < insn.readsRegs.length; i++) {
+    add(insn.readsRegs[i] as string);
+  }
+  for (let i = 0; i < insn.memAccess.length; i++) {
+    add(insn.memAccess[i]!.base);
+    add(insn.memAccess[i]!.index);
+  }
+  return out;
+}
+
+function arm64InsnDefRegs(insn: DecodedInsn): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < insn.writesRegs.length; i++) {
+    const norm = arm64NormalizeReg(insn.writesRegs[i] as string);
+    if (norm !== "sp" && norm !== "xzr" && out.indexOf(norm) < 0) {
+      out.push(norm);
+    }
+  }
+  return out;
+}
+
+function checkArm64CallClobbers(
+  map: ByteSourceMap,
+  spans: readonly Arm64SpanInsns[],
+  origin: number,
+  problems: LintFinding[],
+  advisories: LintFinding[],
+  maxWork: number = MAX_ARM64_CALL_CLOBBER_WORK,
+): void {
+  const labelsByOffset = new Map<number, string>();
+  for (let i = 0; i < map.lines.length; i++) {
+    const rec = map.lines[i] as SourceLine;
+    if (rec.label !== null && !labelsByOffset.has(rec.startByte)) {
+      labelsByOffset.set(rec.startByte, rec.label);
+    }
+  }
+
+  const flat: Arm64FlatInsn[] = [];
+  const offsetToFlatIdx = new Map<number, number>();
+  const blTargets = new Set<number>();
+
+  for (let si = 0; si < spans.length; si++) {
+    const { span, insns } = spans[si] as Arm64SpanInsns;
+    const spanLines = span.lines;
+    let lineCursor = 0;
+    for (let k = 0; k < insns.length; k++) {
+      const insn = insns[k] as DecodedInsn;
+      const absolute = span.startByte + insn.offset;
+      while (lineCursor < spanLines.length && (spanLines[lineCursor] as SourceLine).endByte <= absolute) {
+        lineCursor += 1;
+      }
+      const record = lineCursor < spanLines.length ? (spanLines[lineCursor] as SourceLine) : null;
+      const lineNum = record !== null ? record.line : (lineOfSpanOffset(span, insn.offset) ?? 1);
+      const authorComment = record !== null && record.startByte === absolute ? record.comment : "";
+      const absBranchTarget = insn.branchTarget === null ? null : span.startByte + insn.branchTarget;
+      if (insn.branchKind === "call" && absBranchTarget !== null) {
+        blTargets.add(absBranchTarget);
+      }
+      offsetToFlatIdx.set(absolute, flat.length);
+      flat.push({
+        spanIdx: si,
+        absolute,
+        insn,
+        absBranchTarget,
+        line: lineNum,
+        authorComment,
+      });
+    }
+  }
+
+  if (blTargets.size === 0 || flat.length === 0) {
+    return;
+  }
+
+  // Only proceed if at least one `bl` targets a decoded instruction in this file.
+  let hasInFileBl = false;
+  for (const tgt of blTargets) {
+    if (offsetToFlatIdx.has(tgt)) {
+      hasInFileBl = true;
+      break;
+    }
+  }
+  if (!hasInFileBl) {
+    return;
+  }
+
+  // Discover routine entry indices: span starts, in-file `bl` targets, and labeled instructions
+  // after terminators that are not inside the forward-branch span of the current routine.
+  const entryIdxSet = new Set<number>();
+  entryIdxSet.add(0);
+  let maxForwardTarget = -1;
+  const updateForwardTarget = (rec: Arm64FlatInsn): void => {
+    if (
+      (rec.insn.branchKind === "jmp" || rec.insn.branchKind === "jcc") &&
+      rec.absBranchTarget !== null &&
+      rec.absBranchTarget > rec.absolute &&
+      !blTargets.has(rec.absBranchTarget)
+    ) {
+      const tgtIdx = offsetToFlatIdx.get(rec.absBranchTarget);
+      if (tgtIdx !== undefined && (flat[tgtIdx] as Arm64FlatInsn).spanIdx === rec.spanIdx) {
+        if (rec.absBranchTarget > maxForwardTarget) {
+          maxForwardTarget = rec.absBranchTarget;
+        }
+      }
+    }
+  };
+  updateForwardTarget(flat[0] as Arm64FlatInsn);
+  for (let i = 1; i < flat.length; i++) {
+    const cur = flat[i] as Arm64FlatInsn;
+    const prev = flat[i - 1] as Arm64FlatInsn;
+    if (cur.spanIdx !== prev.spanIdx) {
+      entryIdxSet.add(i);
+      maxForwardTarget = -1;
+    } else if (blTargets.has(cur.absolute)) {
+      entryIdxSet.add(i);
+      maxForwardTarget = -1;
+    } else if (
+      prev.insn.terminates &&
+      labelsByOffset.has(cur.absolute) &&
+      cur.absolute > maxForwardTarget
+    ) {
+      entryIdxSet.add(i);
+      maxForwardTarget = -1;
+    }
+    updateForwardTarget(cur);
+  }
+  const entryIdxs = Array.from(entryIdxSet).sort((a, b) => a - b);
+
+  type RoutineInfo = {
+    start: number;
+    end: number;
+    name: string;
+    preserved: Set<string>;
+    clobbers: Set<string>;
+    callCalleeRoutines: Set<number>;
+    tailCalleeRoutines: Set<number>;
+  };
+
+  const entryOffsetToRoutine = new Map<number, number>();
+  const routines: RoutineInfo[] = [];
+  for (let r = 0; r < entryIdxs.length; r++) {
+    const start = entryIdxs[r] as number;
+    const end = r + 1 < entryIdxs.length ? (entryIdxs[r + 1] as number) : flat.length;
+    const first = flat[start] as Arm64FlatInsn;
+    const name = labelsByOffset.get(first.absolute) ?? at(origin + first.absolute);
+    entryOffsetToRoutine.set(first.absolute, r);
+    routines.push({
+      start,
+      end,
+      name,
+      preserved: new Set<string>(),
+      clobbers: new Set<string>(),
+      callCalleeRoutines: new Set<number>(),
+      tailCalleeRoutines: new Set<number>(),
+    });
+  }
+
+  // Compute direct clobbers, stack-preserved registers, and intra-file callees per routine.
+  for (let r = 0; r < routines.length; r++) {
+    const routine = routines[r] as RoutineInfo;
+    const bbLeaders = new Set<number>();
+    bbLeaders.add((flat[routine.start] as Arm64FlatInsn).absolute);
+    for (let i = routine.start; i < routine.end; i++) {
+      const rec = flat[i] as Arm64FlatInsn;
+      if (rec.absBranchTarget !== null) {
+        bbLeaders.add(rec.absBranchTarget);
+      }
+      if ((rec.insn.branchKind !== null || rec.insn.terminates) && i + 1 < routine.end) {
+        bbLeaders.add((flat[i + 1] as Arm64FlatInsn).absolute);
+      }
+      if (labelsByOffset.has(rec.absolute)) {
+        bbLeaders.add(rec.absolute);
+      }
+    }
+
+    const savedOnEntry = new Set<string>();
+    const writtenBeforeSave = new Set<string>();
+    for (let i = routine.start; i < routine.end; i++) {
+      const rec = flat[i] as Arm64FlatInsn;
+      if (i > routine.start && bbLeaders.has(rec.absolute)) {
+        break;
+      }
+      const saved = arm64StackSaveRegs(rec.insn);
+      for (let k = 0; k < saved.length; k++) {
+        const reg = saved[k] as string;
+        if (reg !== "sp" && reg !== "xzr" && !writtenBeforeSave.has(reg)) {
+          savedOnEntry.add(reg);
+        }
+      }
+      const defs = arm64InsnDefRegs(rec.insn);
+      for (let k = 0; k < defs.length; k++) {
+        writtenBeforeSave.add(defs[k] as string);
+      }
+      if (rec.insn.branchKind !== null || rec.insn.terminates) {
+        break;
+      }
+    }
+
+    let preserved: Set<string> | null = null;
+    if (savedOnEntry.size > 0) {
+      for (let i = routine.start; i < routine.end; i++) {
+        const rec = flat[i] as Arm64FlatInsn;
+        const isTailExit =
+          (rec.insn.branchKind === "jmp" || rec.insn.branchKind === "jcc") &&
+          rec.absBranchTarget !== null &&
+          entryOffsetToRoutine.get(rec.absBranchTarget) !== undefined &&
+          entryOffsetToRoutine.get(rec.absBranchTarget) !== r;
+        if (rec.insn.opClass !== "ret" && !isTailExit) {
+          continue;
+        }
+        const restoredHere = new Set<string>();
+        const writtenAfter = new Set<string>();
+        for (let j = i - 1; j >= routine.start; j--) {
+          const prev = flat[j] as Arm64FlatInsn;
+          if (prev.insn.branchKind !== null || prev.insn.terminates) {
+            break;
+          }
+          const restored = arm64StackRestoreRegs(prev.insn);
+          for (let k = 0; k < restored.length; k++) {
+            const reg = restored[k] as string;
+            if (!writtenAfter.has(reg)) {
+              restoredHere.add(reg);
+            }
+          }
+          const defs = arm64InsnDefRegs(prev.insn);
+          for (let k = 0; k < defs.length; k++) {
+            const w = defs[k] as string;
+            if (restored.indexOf(w) < 0) {
+              writtenAfter.add(w);
+            }
+          }
+          if (bbLeaders.has(prev.absolute)) {
+            break;
+          }
+        }
+        if (preserved === null) {
+          preserved = new Set<string>();
+          for (const reg of savedOnEntry) {
+            if (restoredHere.has(reg)) {
+              preserved.add(reg);
+            }
+          }
+        } else {
+          for (const reg of Array.from(preserved)) {
+            if (!restoredHere.has(reg)) {
+              preserved.delete(reg);
+            }
+          }
+        }
+      }
+    }
+    routine.preserved = preserved ?? new Set<string>();
+
+    for (let i = routine.start; i < routine.end; i++) {
+      const rec = flat[i] as Arm64FlatInsn;
+      const defs = arm64InsnDefRegs(rec.insn);
+      for (let k = 0; k < defs.length; k++) {
+        const reg = defs[k] as string;
+        if (!routine.preserved.has(reg)) {
+          routine.clobbers.add(reg);
+        }
+      }
+      if (rec.absBranchTarget !== null) {
+        const targetR = entryOffsetToRoutine.get(rec.absBranchTarget);
+        if (targetR !== undefined) {
+          if (rec.insn.branchKind === "call") {
+            routine.callCalleeRoutines.add(targetR);
+          } else if ((rec.insn.branchKind === "jmp" || rec.insn.branchKind === "jcc") && targetR !== r) {
+            routine.tailCalleeRoutines.add(targetR);
+          }
+        }
+      }
+    }
+  }
+
+  // Transitive clobber closure across in-file calls and tail calls using a reverse-edge
+  // FIFO worklist over 64-bit register masks, bounded by `maxWork`.
+  const numRoutines = routines.length;
+  const clobberLo = new Uint32Array(numRoutines);
+  const clobberHi = new Uint32Array(numRoutines);
+  const preservedLo = new Uint32Array(numRoutines);
+  const preservedHi = new Uint32Array(numRoutines);
+  const callCallersOf: number[][] = [];
+  const tailCallersOf: number[][] = [];
+  for (let r = 0; r < numRoutines; r++) {
+    callCallersOf.push([]);
+    tailCallersOf.push([]);
+    const routine = routines[r] as RoutineInfo;
+    for (const reg of routine.clobbers) {
+      const b = arm64RegBit(reg);
+      if (b >= 0 && b < 32) clobberLo[r] = ((clobberLo[r] as number) | (1 << b)) >>> 0;
+      else if (b >= 32) clobberHi[r] = ((clobberHi[r] as number) | (1 << (b - 32))) >>> 0;
+    }
+    for (const reg of routine.preserved) {
+      const b = arm64RegBit(reg);
+      if (b >= 0 && b < 32) preservedLo[r] = ((preservedLo[r] as number) | (1 << b)) >>> 0;
+      else if (b >= 32) preservedHi[r] = ((preservedHi[r] as number) | (1 << (b - 32))) >>> 0;
+    }
+  }
+  for (let r = 0; r < numRoutines; r++) {
+    const routine = routines[r] as RoutineInfo;
+    for (const calleeR of routine.callCalleeRoutines) {
+      (callCallersOf[calleeR] as number[]).push(r);
+    }
+    for (const calleeR of routine.tailCalleeRoutines) {
+      (tailCallersOf[calleeR] as number[]).push(r);
+    }
+  }
+
+  let workSteps = 0;
+  const emitBudgetWarning = (): void => {
+    advisories.push({
+      severity: "advisory",
+      code: "analysis-budget-exceeded",
+      message:
+        "call-clobber analysis budget exceeded (" +
+        String(maxWork) +
+        " steps); remaining call sites were not checked",
+      line: 1,
+      offset: origin,
+      authorComment: "",
+      decodedMnemonic: null,
+      instructionOffset: origin,
+    });
+  };
+
+  const propQueue: number[] = [];
+  const propInQueue = new Uint8Array(numRoutines);
+  for (let r = 0; r < numRoutines; r++) {
+    if (
+      ((clobberLo[r] as number) !== 0 || (clobberHi[r] as number) !== 0) &&
+      ((callCallersOf[r] as number[]).length > 0 || (tailCallersOf[r] as number[]).length > 0)
+    ) {
+      propQueue.push(r);
+      propInQueue[r] = 1;
+    }
+  }
+  let propHead = 0;
+  while (propHead < propQueue.length) {
+    const calleeR = propQueue[propHead] as number;
+    propHead += 1;
+    propInQueue[calleeR] = 0;
+    const cLo = clobberLo[calleeR] as number;
+    const cHi = clobberHi[calleeR] as number;
+
+    const callCallers = callCallersOf[calleeR] as number[];
+    for (let ci = 0; ci < callCallers.length; ci++) {
+      workSteps += 1;
+      if (workSteps > maxWork) {
+        emitBudgetWarning();
+        return;
+      }
+      const callerR = callCallers[ci] as number;
+      const curLo = clobberLo[callerR] as number;
+      const curHi = clobberHi[callerR] as number;
+      const nextLo = (curLo | (cLo & ~(preservedLo[callerR] as number))) >>> 0;
+      const nextHi = (curHi | (cHi & ~(preservedHi[callerR] as number))) >>> 0;
+      if (nextLo !== curLo || nextHi !== curHi) {
+        clobberLo[callerR] = nextLo;
+        clobberHi[callerR] = nextHi;
+        if (propInQueue[callerR] === 0) {
+          propQueue.push(callerR);
+          propInQueue[callerR] = 1;
+        }
+      }
+    }
+
+    const tailCallers = tailCallersOf[calleeR] as number[];
+    for (let ci = 0; ci < tailCallers.length; ci++) {
+      workSteps += 1;
+      if (workSteps > maxWork) {
+        emitBudgetWarning();
+        return;
+      }
+      const callerR = tailCallers[ci] as number;
+      const curLo = clobberLo[callerR] as number;
+      const curHi = clobberHi[callerR] as number;
+      const nextLo = (curLo | cLo) >>> 0;
+      const nextHi = (curHi | cHi) >>> 0;
+      if (nextLo !== curLo || nextHi !== curHi) {
+        clobberLo[callerR] = nextLo;
+        clobberHi[callerR] = nextHi;
+        if (propInQueue[callerR] === 0) {
+          propQueue.push(callerR);
+          propInQueue[callerR] = 1;
+        }
+      }
+    }
+  }
+
+  // Check each routine's `bl` sites for live registers clobbered by the callee.
+  let totalClobberFindings = 0;
+  for (let r = 0; r < numRoutines; r++) {
+    const routine = routines[r] as RoutineInfo;
+    const len = routine.end - routine.start;
+    if (len <= 0) continue;
+
+    let routineHasInFileBl = false;
+    for (let i = 0; i < len; i++) {
+      const rec = flat[routine.start + i] as Arm64FlatInsn;
+      if (
+        rec.insn.branchKind === "call" &&
+        rec.absBranchTarget !== null &&
+        entryOffsetToRoutine.has(rec.absBranchTarget)
+      ) {
+        routineHasInFileBl = true;
+        break;
+      }
+    }
+    if (!routineHasInFileBl) continue;
+
+    workSteps += len;
+    if (workSteps > maxWork) {
+      emitBudgetWarning();
+      return;
+    }
+
+    const succ: number[][] = [];
+    const pred: number[][] = [];
+    const useLo = new Uint32Array(len);
+    const useHi = new Uint32Array(len);
+    const defLo = new Uint32Array(len);
+    const defHi = new Uint32Array(len);
+    const liveInLo = new Uint32Array(len);
+    const liveInHi = new Uint32Array(len);
+    const liveOutLo = new Uint32Array(len);
+    const liveOutHi = new Uint32Array(len);
+    const defInLo = new Uint32Array(len);
+    const defInHi = new Uint32Array(len);
+    const defOutLo = new Uint32Array(len);
+    const defOutHi = new Uint32Array(len);
+
+    for (let i = 0; i < len; i++) {
+      succ.push([]);
+      pred.push([]);
+      const rec = flat[routine.start + i] as Arm64FlatInsn;
+      const uList = arm64InsnUseRegs(rec.insn);
+      let uLo = 0;
+      let uHi = 0;
+      for (let k = 0; k < uList.length; k++) {
+        const b = arm64RegBit(uList[k] as string);
+        if (b >= 0 && b < 32) uLo = (uLo | (1 << b)) >>> 0;
+        else if (b >= 32) uHi = (uHi | (1 << (b - 32))) >>> 0;
+      }
+      useLo[i] = uLo;
+      useHi[i] = uHi;
+      const dList = arm64InsnDefRegs(rec.insn);
+      let dLo = 0;
+      let dHi = 0;
+      for (let k = 0; k < dList.length; k++) {
+        const b = arm64RegBit(dList[k] as string);
+        if (b >= 0 && b < 32) dLo = (dLo | (1 << b)) >>> 0;
+        else if (b >= 32) dHi = (dHi | (1 << (b - 32))) >>> 0;
+      }
+      defLo[i] = dLo;
+      defHi[i] = dHi;
+    }
+
+    for (let i = 0; i < len; i++) {
+      const rec = flat[routine.start + i] as Arm64FlatInsn;
+      const bk = rec.insn.branchKind;
+      if (bk === "jmp" || bk === "jcc") {
+        if (rec.absBranchTarget !== null) {
+          const tgtFlat = offsetToFlatIdx.get(rec.absBranchTarget);
+          if (tgtFlat !== undefined && tgtFlat >= routine.start && tgtFlat < routine.end) {
+            const localTgt = tgtFlat - routine.start;
+            (succ[i] as number[]).push(localTgt);
+            (pred[localTgt] as number[]).push(i);
+          }
+        }
+        if (bk === "jcc" && i + 1 < len) {
+          (succ[i] as number[]).push(i + 1);
+          (pred[i + 1] as number[]).push(i);
+        }
+      } else if (!rec.insn.terminates && i + 1 < len) {
+        (succ[i] as number[]).push(i + 1);
+        (pred[i + 1] as number[]).push(i);
+      }
+    }
+
+    // Backward liveness worklist over 64-bit masks (leaving `bl` transparent for non-x30 caller registers).
+    const liveQueue: number[] = [];
+    const liveInQ = new Uint8Array(len);
+    for (let i = len - 1; i >= 0; i--) {
+      liveQueue.push(i);
+      liveInQ[i] = 1;
+    }
+    let liveHead = 0;
+    while (liveHead < liveQueue.length) {
+      workSteps += 1;
+      if (workSteps > maxWork) {
+        emitBudgetWarning();
+        return;
+      }
+      const i = liveQueue[liveHead] as number;
+      liveHead += 1;
+      liveInQ[i] = 0;
+
+      let outLo = liveOutLo[i] as number;
+      let outHi = liveOutHi[i] as number;
+      const sList = succ[i] as number[];
+      for (let si = 0; si < sList.length; si++) {
+        const s = sList[si] as number;
+        outLo = (outLo | (liveInLo[s] as number)) >>> 0;
+        outHi = (outHi | (liveInHi[s] as number)) >>> 0;
+      }
+      liveOutLo[i] = outLo;
+      liveOutHi[i] = outHi;
+
+      const nextInLo = ((useLo[i] as number) | (outLo & ~(defLo[i] as number))) >>> 0;
+      const nextInHi = ((useHi[i] as number) | (outHi & ~(defHi[i] as number))) >>> 0;
+      if (nextInLo !== (liveInLo[i] as number) || nextInHi !== (liveInHi[i] as number)) {
+        liveInLo[i] = nextInLo;
+        liveInHi[i] = nextInHi;
+        const pList = pred[i] as number[];
+        for (let pi = 0; pi < pList.length; pi++) {
+          const p = pList[pi] as number;
+          if (liveInQ[p] === 0) {
+            liveQueue.push(p);
+            liveInQ[p] = 1;
+          }
+        }
+      }
+    }
+
+    // Forward reaching-def worklist over 64-bit masks (registers defined by caller before each point).
+    const defQueue: number[] = [];
+    const defInQ = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      defQueue.push(i);
+      defInQ[i] = 1;
+    }
+    let defHead = 0;
+    while (defHead < defQueue.length) {
+      workSteps += 1;
+      if (workSteps > maxWork) {
+        emitBudgetWarning();
+        return;
+      }
+      const i = defQueue[defHead] as number;
+      defHead += 1;
+      defInQ[i] = 0;
+
+      let inLo = defInLo[i] as number;
+      let inHi = defInHi[i] as number;
+      const pList = pred[i] as number[];
+      for (let pi = 0; pi < pList.length; pi++) {
+        const p = pList[pi] as number;
+        inLo = (inLo | (defOutLo[p] as number)) >>> 0;
+        inHi = (inHi | (defOutHi[p] as number)) >>> 0;
+      }
+      defInLo[i] = inLo;
+      defInHi[i] = inHi;
+
+      const rec = flat[routine.start + i] as Arm64FlatInsn;
+      const nextOutLo = rec.insn.branchKind === "call" ? inLo : ((inLo | (defLo[i] as number)) >>> 0);
+      const nextOutHi = rec.insn.branchKind === "call" ? inHi : ((inHi | (defHi[i] as number)) >>> 0);
+      if (nextOutLo !== (defOutLo[i] as number) || nextOutHi !== (defOutHi[i] as number)) {
+        defOutLo[i] = nextOutLo;
+        defOutHi[i] = nextOutHi;
+        const sList = succ[i] as number[];
+        for (let si = 0; si < sList.length; si++) {
+          const s = sList[si] as number;
+          if (defInQ[s] === 0) {
+            defQueue.push(s);
+            defInQ[s] = 1;
+          }
+        }
+      }
+    }
+
+    // Compute SCCs once per routine in O(V + E) so per-call loop-counter lookup is O(1).
+    const scc = computeRoutineSccs(len, succ, maxWork - workSteps);
+    workSteps += scc.stepsUsed;
+    if (scc.budgetExceeded || workSteps > maxWork) {
+      emitBudgetWarning();
+      return;
+    }
+    const sccLoopLo = new Uint32Array(scc.sccCount);
+    for (let u = 0; u < len; u++) {
+      const id = scc.sccId[u] as number;
+      if (id < 0 || (scc.sccSize[id] as number) <= 1) continue;
+      const nRec = flat[routine.start + u] as Arm64FlatInsn;
+      const op = nRec.insn.opName;
+      if (op === "add" || op === "adds" || op === "sub" || op === "subs") {
+        const selfUpdate = ((useLo[u] as number) & (defLo[u] as number)) >>> 0;
+        sccLoopLo[id] = ((sccLoopLo[id] as number) | selfUpdate) >>> 0;
+      }
+    }
+
+    const calleeClobberTextCache = new Map<number, string>();
+    let routineFindings = 0;
+    let routineOmitted = 0;
+    for (let i = 0; i < len; i++) {
+      const rec = flat[routine.start + i] as Arm64FlatInsn;
+      if (rec.insn.branchKind !== "call" || rec.absBranchTarget === null) {
+        continue;
+      }
+      const calleeR = entryOffsetToRoutine.get(rec.absBranchTarget);
+      if (calleeR === undefined) {
+        continue;
+      }
+      const liveLo = liveOutLo[i] as number;
+      const liveHi = liveOutHi[i] as number;
+      const cLo = clobberLo[calleeR] as number;
+      const cHi = clobberHi[calleeR] as number;
+      const overlapLo = (liveLo & cLo) >>> 0;
+      const overlapHi = (liveHi & cHi) >>> 0;
+      if (overlapLo === 0 && overlapHi === 0) {
+        continue;
+      }
+
+      const dInLo = defInLo[i] as number;
+      const dInHi = defInHi[i] as number;
+      const id = scc.sccId[i] as number;
+      const loopLo = id >= 0 ? (sccLoopLo[id] as number) : 0;
+
+      const badScratchLo = (overlapLo & ARM64_SCRATCH_LO & dInLo) >>> 0;
+      const badScratchHi = (overlapHi & ARM64_SCRATCH_HI & dInHi) >>> 0;
+      const badSavedLo = (overlapLo & ARM64_CALLEE_SAVED_LO) >>> 0;
+      const badSavedHi = (overlapHi & ARM64_CALLEE_SAVED_HI) >>> 0;
+      const badLoopLo = (overlapLo & ARM64_LOOP_ARG_LO & loopLo) >>> 0;
+
+      const anyBadLo = (badScratchLo | badSavedLo | badLoopLo) >>> 0;
+      const anyBadHi = (badScratchHi | badSavedHi) >>> 0;
+      if (anyBadLo === 0 && anyBadHi === 0) {
+        continue;
+      }
+
+      const callee = routines[calleeR] as RoutineInfo;
+      const calleeLabel = truncateDiagText(callee.name, MAX_CALL_CLOBBER_LABEL_CHARS);
+      let clobberList = calleeClobberTextCache.get(calleeR);
+      if (clobberList === undefined) {
+        clobberList = arm64MaskToSortedNames(cLo, cHi).join(", ");
+        calleeClobberTextCache.set(calleeR, clobberList);
+      }
+
+      const badRegs = arm64MaskToSortedNames(anyBadLo, anyBadHi);
+      for (let bi = 0; bi < badRegs.length; bi++) {
+        if (
+          routineFindings >= MAX_CALL_CLOBBER_FINDINGS_PER_ROUTINE ||
+          totalClobberFindings >= MAX_CALL_CLOBBER_FINDINGS_TOTAL
+        ) {
+          routineOmitted += 1;
+          continue;
+        }
+        const reg = badRegs[bi] as string;
+        const b = arm64RegBit(reg);
+        let kind = "caller-saved";
+        if (b < 32) {
+          const bitMask = (1 << b) >>> 0;
+          if ((badScratchLo & bitMask) !== 0) kind = "caller-saved";
+          else if ((badSavedLo & bitMask) !== 0) kind = "callee-saved";
+          else kind = "loop-carried";
+        } else {
+          const bitMask = (1 << (b - 32)) >>> 0;
+          kind = (badScratchHi & bitMask) !== 0 ? "caller-saved" : "callee-saved";
+        }
+        routineFindings += 1;
+        totalClobberFindings += 1;
+        problems.push({
+          severity: "problem",
+          code: "call-clobbered-reg",
+          message:
+            "line " + String(rec.line) + ": bl " + calleeLabel + " clobbers " + kind + " " +
+            reg + ", which remains live after the call (clobbers: " +
+            clobberList + ")",
+          line: rec.line,
+          offset: origin + rec.absolute,
+          authorComment: truncateDiagText(rec.authorComment, MAX_CALL_CLOBBER_COMMENT_CHARS),
+          decodedMnemonic: rec.insn.opName,
+          instructionOffset: origin + rec.absolute,
+        });
+      }
+    }
+    if (routineOmitted > 0) {
+      const firstRec = flat[routine.start] as Arm64FlatInsn;
+      const routineLabel = truncateDiagText(routine.name, MAX_CALL_CLOBBER_LABEL_CHARS);
+      advisories.push({
+        severity: "advisory",
+        code: "call-clobber-findings-capped",
+        message:
+          "routine " + routineLabel + ": omitted " + String(routineOmitted) +
+          " additional call-clobbered-reg finding(s) (cap: " +
+          String(MAX_CALL_CLOBBER_FINDINGS_PER_ROUTINE) + " per routine, " +
+          String(MAX_CALL_CLOBBER_FINDINGS_TOTAL) + " total)",
+        line: firstRec.line,
+        offset: origin + firstRec.absolute,
+        authorComment: "",
+        decodedMnemonic: null,
+        instructionOffset: origin + firstRec.absolute,
+      });
+    }
+  }
+}
+
+type NewtonEstimateInfo = {
+  kind: "recip" | "rsqrt";
+  inputReg: string;
+  aliasedInput: boolean;
+  estOffset: number;
+};
+
+type NewtonStepInfo = {
+  kind: "recip" | "rsqrt";
+  estReg: string;
+  inputReg: string;
+};
+
+function isArm64VecNorm(norm: string): boolean {
+  return norm.startsWith("v") && norm.length >= 2;
+}
+
+function invalidateNewtonReg(
+  reg: string,
+  copyGroup: Map<string, number>,
+  estimates: Map<string, NewtonEstimateInfo>,
+  stepRegs: Map<string, NewtonStepInfo>,
+  clobberedInputs: Map<string, string>,
+): void {
+  copyGroup.delete(reg);
+  estimates.delete(reg);
+  stepRegs.delete(reg);
+  clobberedInputs.delete(reg);
+}
+
+function hasLiveCopyOf(copyGroup: ReadonlyMap<string, number>, reg: string, exclude: string): boolean {
+  const group = copyGroup.get(reg);
+  if (group === undefined) {
+    return false;
+  }
+  for (const [other, otherGroup] of copyGroup.entries()) {
+    if (other !== reg && other !== exclude && otherGroup === group) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function nextUsesRegAsBothFmulOps(
+  insns: readonly DecodedInsn[],
+  startIdx: number,
+  reg: string,
+  spanStart: number,
+  branchTargets: ReadonlySet<number>,
+  labelOffsets: ReadonlySet<number>,
+): boolean {
+  for (let i = startIdx; i < insns.length; i++) {
+    const nxt = insns[i] as DecodedInsn;
+    const abs = spanStart + nxt.offset;
+    if (branchTargets.has(abs) || labelOffsets.has(abs)) {
+      return false;
+    }
+    if (
+      nxt.opName === "fmul" &&
+      nxt.srcReg !== null &&
+      nxt.srcReg2 !== null &&
+      arm64NormalizeReg(nxt.srcReg) === reg &&
+      arm64NormalizeReg(nxt.srcReg2) === reg
+    ) {
+      return true;
+    }
+    for (let k = 0; k < nxt.writesRegs.length; k++) {
+      if (arm64NormalizeReg(nxt.writesRegs[k] as string) === reg) {
+        return false;
+      }
+    }
+    if (nxt.branchKind !== null || nxt.opClass === "ret" || nxt.opClass === "syscall") {
+      return false;
+    }
+  }
+  return false;
+}
+
+function checkArm64NewtonAliasing(
+  span: CodeSpan,
+  insns: readonly DecodedInsn[],
+  origin: number,
+  problems: LintFinding[],
+): void {
+  const branchTargets = new Set<number>();
+  for (const insn of insns) {
+    if (insn.branchTarget !== null) {
+      branchTargets.add(span.startByte + insn.branchTarget);
+    }
+  }
+  const labelOffsets = new Set<number>();
+  for (let i = 0; i < span.lines.length; i++) {
+    const rec = span.lines[i] as SourceLine;
+    if (rec.label !== null) {
+      labelOffsets.add(rec.startByte);
+    }
+  }
+
+  const copyGroup = new Map<string, number>();
+  let nextCopyGroupId = 1;
+  const estimates = new Map<string, NewtonEstimateInfo>();
+  const stepRegs = new Map<string, NewtonStepInfo>();
+  const clobberedInputs = new Map<string, string>();
+
+  const resetBlock = (): void => {
+    copyGroup.clear();
+    estimates.clear();
+    stepRegs.clear();
+    clobberedInputs.clear();
+  };
+
+  const spanLines = span.lines;
+  let lineCursor = 0;
+
+  for (let idx = 0; idx < insns.length; idx++) {
+    const insn = insns[idx] as DecodedInsn;
+    const absolute = span.startByte + insn.offset;
+    while (lineCursor < spanLines.length && (spanLines[lineCursor] as SourceLine).endByte <= absolute) {
+      lineCursor += 1;
+    }
+    const record = lineCursor < spanLines.length ? (spanLines[lineCursor] as SourceLine) : null;
+    if (branchTargets.has(absolute) || (record !== null && record.startByte === absolute && record.label !== null)) {
+      resetBlock();
+    }
+
+    const lineNum = record !== null ? record.line : (lineOfSpanOffset(span, insn.offset) ?? 1);
+    const authorComment = record !== null && record.startByte === absolute ? record.comment : "";
+    const place = {
+      line: lineNum,
+      offset: origin + absolute,
+      authorComment,
+      decodedMnemonic: insn.opName,
+      instructionOffset: origin + absolute,
+    };
+
+    const op = insn.opName;
+    if ((op === "frecpe" || op === "frsqrte") && insn.dstReg !== null && insn.srcReg !== null) {
+      const d = arm64NormalizeReg(insn.dstReg);
+      const s = arm64NormalizeReg(insn.srcReg);
+      const kind: "recip" | "rsqrt" = op === "frecpe" ? "recip" : "rsqrt";
+      const hasCopy = hasLiveCopyOf(copyGroup, s, d);
+      invalidateNewtonReg(d, copyGroup, estimates, stepRegs, clobberedInputs);
+      estimates.set(d, {
+        kind,
+        inputReg: s,
+        aliasedInput: d === s && !hasCopy,
+        estOffset: origin + absolute,
+      });
+    } else if (
+      (op === "frecps" || op === "frsqrts") &&
+      insn.dstReg !== null &&
+      insn.srcReg !== null &&
+      insn.srcReg2 !== null
+    ) {
+      const d = arm64NormalizeReg(insn.dstReg);
+      const a = arm64NormalizeReg(insn.srcReg);
+      const b = arm64NormalizeReg(insn.srcReg2);
+      const kind: "recip" | "rsqrt" = op === "frecps" ? "recip" : "rsqrt";
+      const estOp = kind === "recip" ? "frecpe" : "frsqrte";
+
+      const estA = estimates.get(a);
+      const estB = estimates.get(b);
+      let estReg: string | null = null;
+      let estInfo: NewtonEstimateInfo | null = null;
+      if (estA !== undefined && estA.kind === kind) {
+        estReg = a;
+        estInfo = estA;
+      } else if (estB !== undefined && estB.kind === kind) {
+        estReg = b;
+        estInfo = estB;
+      }
+
+      if (a === b) {
+        const msg =
+          estInfo !== null && estInfo.aliasedInput
+            ? "line " + String(lineNum) + ": " + op + " reads " + insn.srcReg +
+              " for both operands after in-place " + estOp + " at " + at(estInfo.estOffset) +
+              " overwrote its input"
+            : "line " + String(lineNum) + ": " + op + " aliases both source operands (" +
+              insn.srcReg + ", " + insn.srcReg2 + "), which corrupts a Newton-Raphson step";
+        problems.push({ severity: "problem", code: "newton-reg-alias", message: msg, ...place });
+      } else if (estInfo !== null && estInfo.aliasedInput) {
+        problems.push({
+          severity: "problem",
+          code: "newton-reg-alias",
+          message:
+            "line " + String(lineNum) + ": " + op + " uses " + estReg +
+            " whose " + estOp + " at " + at(estInfo.estOffset) +
+            " aliased destination and source (sd == sn) without preserving the input",
+          ...place,
+        });
+      } else if (clobberedInputs.has(a) || clobberedInputs.has(b)) {
+        const badReg = clobberedInputs.has(a) ? a : b;
+        const priorOp = clobberedInputs.get(badReg) as string;
+        problems.push({
+          severity: "problem",
+          code: "newton-reg-alias",
+          message:
+            "line " + String(lineNum) + ": " + op + " reads " + badReg +
+            ", which was already overwritten by an earlier " + priorOp + " step",
+          ...place,
+        });
+      } else if (
+        (kind === "recip" && estReg !== null && d === estReg && !hasLiveCopyOf(copyGroup, estReg, d)) ||
+        (kind === "rsqrt" &&
+          estimates.get(d)?.kind === "rsqrt" &&
+          !hasLiveCopyOf(copyGroup, d, d) &&
+          nextUsesRegAsBothFmulOps(insns, idx + 1, d, span.startByte, branchTargets, labelOffsets))
+      ) {
+        problems.push({
+          severity: "problem",
+          code: "newton-reg-alias",
+          message:
+            "line " + String(lineNum) + ": " + op + " destination " + insn.dstReg +
+            " aliases the live " + estOp + " estimate register, overwriting it before the multiply step",
+          ...place,
+        });
+      }
+
+      const inputReg = estReg === a ? b : estReg === b ? a : null;
+      invalidateNewtonReg(d, copyGroup, estimates, stepRegs, clobberedInputs);
+      if (inputReg !== null && d === inputReg) {
+        clobberedInputs.set(d, op);
+      }
+      if (estReg !== null && d !== estReg) {
+        stepRegs.set(d, { kind, estReg, inputReg: inputReg ?? "" });
+      }
+    } else if (op === "fmul" && insn.dstReg !== null && insn.srcReg !== null && insn.srcReg2 !== null) {
+      const d = arm64NormalizeReg(insn.dstReg);
+      const a = arm64NormalizeReg(insn.srcReg);
+      const b = arm64NormalizeReg(insn.srcReg2);
+      const stepA = stepRegs.get(a);
+      const stepB = stepRegs.get(b);
+      let refined: NewtonStepInfo | null = null;
+      if (stepA !== undefined && stepA.estReg === b) {
+        refined = stepA;
+      } else if (stepB !== undefined && stepB.estReg === a) {
+        refined = stepB;
+      }
+      invalidateNewtonReg(d, copyGroup, estimates, stepRegs, clobberedInputs);
+      if (refined !== null) {
+        estimates.set(d, {
+          kind: refined.kind,
+          inputReg: refined.inputReg,
+          aliasedInput: false,
+          estOffset: origin + absolute,
+        });
+      }
+    } else if ((op === "fmov" || op === "mov") && insn.dstReg !== null && insn.srcReg !== null) {
+      const d = arm64NormalizeReg(insn.dstReg);
+      const s = arm64NormalizeReg(insn.srcReg);
+      if (isArm64VecNorm(d) && isArm64VecNorm(s) && d !== s) {
+        const estSrc = estimates.get(s);
+        let group = copyGroup.get(s);
+        if (group === undefined) {
+          group = nextCopyGroupId;
+          nextCopyGroupId += 1;
+          copyGroup.set(s, group);
+        }
+        invalidateNewtonReg(d, copyGroup, estimates, stepRegs, clobberedInputs);
+        copyGroup.set(d, group);
+        if (estSrc !== undefined) {
+          estimates.set(d, { ...estSrc });
+        }
+      } else {
+        for (const w of insn.writesRegs) {
+          const nw = arm64NormalizeReg(w);
+          if (isArm64VecNorm(nw)) {
+            invalidateNewtonReg(nw, copyGroup, estimates, stepRegs, clobberedInputs);
+          }
+        }
+      }
+    } else {
+      for (const w of insn.writesRegs) {
+        const nw = arm64NormalizeReg(w);
+        if (isArm64VecNorm(nw)) {
+          invalidateNewtonReg(nw, copyGroup, estimates, stepRegs, clobberedInputs);
+        }
+      }
+    }
+
+    if (insn.branchKind !== null || insn.opClass === "ret" || insn.opClass === "syscall") {
+      resetBlock();
+    }
+  }
+}
+
+/** Lints an AArch64 hex source: offset/branch checks, dual-decoder gate, comment claims, sp/xzr traps, Newton aliasing, call clobbers, and loop alignment. */
+export function lintArm64Source(
+  map: ByteSourceMap,
+  base: number | null = null,
+  maxCallClobberWork: number = MAX_ARM64_CALL_CLOBBER_WORK,
+): LintOutcome {
   const decoded = decodeArm64Spans(map);
   if (decoded.ok === false) {
     return { ok: false, code: decoded.code, message: decoded.message, line: decoded.line };
@@ -1150,6 +2756,46 @@ export function lintArm64Source(map: ByteSourceMap, base: number | null = null):
               insn.opName + " at " + at(origin + absolute) + " names " + namesText(actualCanon),
             ...place,
           });
+        } else {
+          const immProblem = checkArm64ImmDisagreement(
+            operandText,
+            insn,
+            record.line,
+            origin,
+            absolute,
+          );
+          if (immProblem !== null) {
+            problems.push({
+              severity: "problem",
+              code: "comment-disagreement",
+              message: immProblem,
+              ...place,
+            });
+          }
+        }
+      }
+
+      if (
+        insn.opClass === "neon_mov" &&
+        insn.opWidth === 128 &&
+        insn.memAccess.length > 0 &&
+        insn.memAccess[0]!.width === 16 &&
+        !insn.memAccess[0]!.ripRelative &&
+        insn.memAccess[0]!.index === null
+      ) {
+        const off =
+          insn.writeback !== "none" && insn.immediate !== null
+            ? insn.immediate
+            : insn.memAccess[0]!.disp;
+        if (off % 16 !== 0) {
+          advisories.push({
+            severity: "advisory",
+            code: "unaligned-128bit-offset",
+            message:
+              "line " + String(record.line) + ": 128-bit " + insn.opName + " at " + at(origin + absolute) +
+              " uses offset #" + String(off) + " (not a multiple of 16 bytes)",
+            ...place,
+          });
         }
       }
 
@@ -1165,7 +2811,10 @@ export function lintArm64Source(map: ByteSourceMap, base: number | null = null):
         });
       }
     }
+    checkArm64NewtonAliasing(span, insns, origin, problems);
   }
+
+  checkArm64CallClobbers(map, decoded.spans, origin, problems, advisories, maxCallClobberWork);
 
   problems.sort(byPlace);
   advisories.sort(byPlace);

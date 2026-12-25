@@ -1,0 +1,18 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "cli/env_split_eq",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:28438895055431836d765870b81d71870a7774b1a469c510ba4446becf5cd349",
+    "intent.md": "sha256:2e36e442311595d4b48ed266e3615dc203166e54d3ffb645cf085a3d5266e56e",
+    "proof/x86_64/proof.json": "sha256:4f3f3248b42025cdbe2394cdcd50747dcb63e2c5da432002a94f9f733d93f5aa",
+    "spec.json": "sha256:e0b58030603b42b1a51c2637df1cc35481302560133bc3c4423dadaff6487053",
+    "src/x86_64/env_split_eq.hex": "sha256:13e1ace4cdf947428d78e9f1cf9a054460d2ab089ca1b2d0368b0339c9d8c22e",
+    "tests/public.json": "sha256:21130676c4e3cd8b94b29e9ae6622c50b4bf00fbee87e5b932f0c71ca435a9e7",
+    "x86_64/convention.md": "sha256:e89d3789d73dbe146f70929a66b7c1b1555aae5f7c72ed5a6de76d48bbb13766",
+    "x86_64/proof-card.md": "sha256:6b30da9cad4ea3288a9c783b0277e3b615981d1b82921da3f4af938bbb44355a"
+  },
+  "bundle_digest": "sha256:a711f86ff9dd73235837b7a62cca332b7cab5e25a95693285cd45e7a035200b5",
+  "tests_digest": "sha256:0918cf6fd37b3fa2d59f40d16bcf048a23935ef608b11f46fca052f23dfa6893"
+}

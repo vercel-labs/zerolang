@@ -1,7 +1,7 @@
 ---
 title: CLI reference
 description: Every zero command, alias, flag, exit code, and JSON report
-summary: One binary, zero, runs the verifier, the catalog validator, the isolated guest runner, the profiler, and the project store.
+summary: Use zero to write, check, test, and inspect machine code.
 related:
   - /docs/cli/verifier-and-catalog
   - /docs/cli/host-execution
@@ -9,9 +9,12 @@ related:
   - /docs/reference/failure-codes
 ---
 
-One binary, `zero`, runs the static verifier, the catalog validator, the isolated Linux guest
-runner, the built-in AArch64 emulator, the built-in WebAssembly interpreter, the profiler, and the
-project revision store. The same source (`src/cli.ts`) runs under Node 24 as `node src/cli.ts` and
+Use `zero` to write and check machine code. Start with `intent.md` and public cases. For a
+native project, `zero new` creates a starter and `zero write` checks the agent's bytes and tests
+before accepting a revision. Use `zero test` to rerun the cases. For WebAssembly, use `zero pack`,
+`zero verify-wasm-leaf`, and `zero trace`.
+
+The same source (`src/cli.ts`) runs under Node 24 as `node src/cli.ts` and
 as the `scriptc --strict` binary `dist/zero` built by `pnpm run build`. The binary looks for
 `dist/guest-exec` beside itself for native Linux execution. Linux AArch64 leaves and static ELF64
 images run on the built-in AArch64 emulator when `guest-exec` is absent, and WebAssembly modules run
@@ -29,6 +32,8 @@ on the built-in interpreter.
 | `zero infer-contract` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Infers and verifies a `zerolang-contract-v1` signature from machine-code bytes |
 | `zero verify-elf` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a whole static ELF64 image against its project's ranges |
 | `zero host-features` | | this page | Prints the host platform, the CPU features it probed, and each ISA profile's verify and run support |
+| `zero catalog search` | | [Routine catalog](/docs/catalog) | Lists matching routines and the total count |
+| `zero catalog show` | | [Routine catalog](/docs/catalog) | Shows one versioned routine and its contract |
 | `zero catalog validate` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Validates a catalog bundle (`--dir`) or one `contract.json` (`--contract`) |
 | `zero catalog verify` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Verifies a bundle against its contract and runs the public cases the leaf ABI can decide |
 | `zero catalog place` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Pins a bundle's bytes into a project range and publishes a revision that records it |
@@ -36,6 +41,7 @@ on the built-in interpreter.
 | `zero fmt` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Rewrites a hex source in canonical form, or checks that it already is |
 | `zero lint` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Checks rulers, branch comments, instruction comments, and encodings, read-only |
 | `zero lsp` | | [Language server](/docs/cli/lsp) | Serves diagnostics, hover, definitions, references, and offset previews for a hex document over stdio |
+| `zero mcp` | | [MCP server](/docs/cli/mcp) | Serves verify, prove, test, lint, offset propose, and hex-index search and slice as MCP tools over stdio |
 | `zero run-leaf` | | [Host execution](/docs/cli/host-execution) | Verifies one leaf and runs it in the isolated guest |
 | `zero trace-leaf` | | [Host execution](/docs/cli/host-execution) | Runs one leaf and records the registers before every instruction |
 | `zero run-elf` | | [Host execution](/docs/cli/host-execution) | Verifies a static ELF64 program against its project, then runs it at the addresses its headers name |
@@ -54,9 +60,11 @@ on the built-in interpreter.
 | `zero offset propose` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Reports the displacements a length-changing edit breaks, read-only |
 | `zero pack` | | [WebAssembly hex tools](/docs/wasm/hex-tools) | Writes exact raw bytes from an authored `.hex` file to `--out` |
 | `zero skills` | | this page | Prints the skill this build ships, or lists and locates it |
-| `zero validate-wasm` | | [WebAssembly commands](/docs/wasm/commands) | Validates a WebAssembly Core and SIMD module against a target and profile |
-| `zero trace` | | [WebAssembly commands](/docs/wasm/commands) | Steps and traces a `.wasm` module on the built-in interpreter |
-| `zero verify-wasm-leaf` | | [WebAssembly commands](/docs/wasm/commands) | Statically verifies a wasm32 leaf or module under a profile |
+| `zero validate-wasm` | | [WebAssembly commands](/docs/wasm/commands) | Validates a WebAssembly Core, SIMD, Memory64, or Threads/Atomics module against a target and profile |
+| `zero trace` | | [WebAssembly commands](/docs/wasm/commands) | Steps and traces a `wasm32`, `wasm64`, or WebAssembly Threads `.wasm` module on the built-in interpreter |
+| `zero verify-wasm-leaf` | | [WebAssembly commands](/docs/wasm/commands) | Statically verifies a `wasm32`, `wasm64`, or module-only WebAssembly Threads module under a profile |
+| `zero coverage` | | [Coverage (experimental)](/docs/cli/coverage) | Experimental: reports, annotates (`show`), exports (`lcov`/`json`), and merges machine-code coverage counters |
+| `zero symbols` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Lists function symbols inside an ELF64 binary and audits `PT_LOAD` mapping and dynamic relocations |
 
 `--version` and `--help` also answer to the words `version` and `help`, and to `-v` and `-h`.
 `create` also answers to `init`, and `observe` also answers to `read`.
@@ -69,8 +77,7 @@ change or be removed without a major release.
 
 | Feature | Commands and options | Scope |
 | --- | --- | --- |
-| `--experimental=hex-index` | `zero index`, `zero search`, `zero slice`, `--scope` on check commands | Read-only indexing, search, slicing, and scoped check output across `linux-x86_64`, `linux-aarch64`, and `wasm32` (`docs/experimental/hex-index.md`) |
-| `--experimental=prove` | `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, `zero prove` | Check, render, concretely evaluate, and SMT-prove `zerolang-spec-v1` specs for `linux-x86_64`, `linux-aarch64`, and `wasm32` ([Proving routines](/docs/prove)) |
+| `--experimental=prove` | `zero spec-check`, `zero spec-fmt`, `zero spec-eval`, `zero prove` | Check, render, concretely evaluate, and SMT-prove `zerolang-spec-v1` specs for `linux-x86_64`, `linux-aarch64`, ELF64 symbols (`--elf --symbol`), `wasm32`, `wasm64`, and `wasm32-threads` / `wasm64-threads` (unshared by default, opt-in shared-memory trap-safety under `--concurrency-model interference-havoc`) ([Proving routines](/docs/prove)) |
 
 ## Exit codes
 
@@ -78,7 +85,7 @@ change or be removed without a major release.
 | --- | --- | --- |
 | <Num>0</Num> | The command ran: the leaf verified, the bundle is valid, the guest returned or exited cleanly, or the project operation was accepted | `stdout` (JSON) |
 | <Num>1</Num> | The artifact or the run was refused: a verifier rejection, an invalid bundle, a guest fault, trap, or limit, a diverging prediction, or a refused project operation | `stdout` (JSON), except an image the ELF loader refuses, which is one JSON line on `stderr` |
-| <Num>2</Num> | The command could not run: no command, an unknown command, a missing or conflicting flag, an unreadable input, or a helper the host cannot provide | `stderr` (JSON line) |
+| <Num>2</Num> | The command could not run: no command, an unknown command, an unknown, missing, or conflicting flag, an unreadable input, or a helper the host cannot provide | `stderr` (JSON line) |
 
 A non-zero status still prints its JSON report. Which stream it goes to and which fields it carries
 depend on the command, and the [failure and refusal page](/docs/reference/failure-codes) has a table
@@ -101,19 +108,45 @@ $ echo $?
 2
 ```
 
+## Output verbosity
+
+Commands that support compact summaries (`verify-leaf`, `verify`, `audit`, `run-leaf`, `run-elf`,
+`lint`, `lint-offsets`, `fmt`, `pack`, `offset propose`, `new`, `create`, `observe`, `edit`, `write`,
+`test`, `revisions`, `receipt`, `rollback`, `project-abi`, `catalog place`, `catalog search`, and
+`catalog show`) emit full JSON by default for interactive terminals, scripts, CI, and `zero mcp`.
+When `zero` detects a coding-agent environment, those commands default to single-line compact summary
+JSON with the same exit codes and verification semantics.
+
+Precedence, from highest to lowest:
+
+1. `--compact` forces compact summary JSON. `--no-compact` forces full JSON. Passing both exits 2
+   before running or modifying any files.
+2. `ZERO_OUTPUT=compact` or `ZERO_OUTPUT=full` (case-insensitive). Any other non-empty value exits 2
+   before running or modifying any files.
+3. Coding-agent environment detection when `ZERO_OUTPUT` is unset or empty. Generic CI and terminal
+   variables (`CI`, `TERM`) do not enable compact output.
+4. Full JSON default.
+
+When compact output is selected implicitly by `ZERO_OUTPUT=compact` or environment detection,
+commands whose flags request full diagnostic, trace, flow, or coverage payloads (`trace-leaf`,
+`run-leaf` with `--break-offset`, `--watch-addr`, or `--predict`, `run-elf` with `--break-offset`
+or `--watch-addr`, `observe --flow`, and `test` with `--threads`, `--scripts`, `--coverage`, or
+`--coverage-dir`) fall back to full JSON automatically. Passing `--compact` explicitly with those
+flags exits 2. `zero mcp` sets `ZERO_OUTPUT=full` for child CLI calls when `ZERO_OUTPUT` is unset.
+
 ## `--version` and `--help`
 
 ```sh
 $ zero --version --json
-{"name":"zero","version":"0.15.0","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+{"name":"zero","version":"0.18.0","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
 ```
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.15.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","lsp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf"]}
+{"name":"zero","version":"0.18.0","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","index","search","slice","lsp","mcp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf","coverage","symbols"]}
 ```
 
-Without `--json`, `zero --version` prints one line, `zero 0.15.0 (linux-x86_64)`, where the value
+Without `--json`, `zero --version` prints one line, `zero 0.18.0 (linux-x86_64)`, where the value
 in parentheses is the host platform the binary runs on. `zero --help` prints the usage text for
 every command.
 
@@ -173,10 +206,15 @@ commands in the first position, not flags that a command takes after its name.
 | `--code` | `run-leaf`, `trace-leaf` |
 | `--code-hex` | `run-leaf`, `trace-leaf` |
 | `--code-va` | `verify-leaf` |
+| `--compact` | `verify`, `audit`, `verify-leaf`, `run-leaf`, `run-elf`, `lint`, `lint-offsets`, `fmt`, `pack`, `offset propose`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `project-abi`, `catalog place`, `catalog search`, `catalog show` |
 | `--contract` | `catalog validate`, `verify-leaf` |
+| `--counters` | `coverage` (experimental) |
+| `--coverage` | `test`, `fuzz` (experimental) |
+| `--coverage-dir` | `test`, `fuzz` (experimental) |
 | `--cpu-ms` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
+| `--detect-races` | `trace` |
 | `--dir` | `catalog validate`, `catalog verify`, `test --scripts` |
-| `--elf` | `verify-elf`, `run-elf`, `fuzz` |
+| `--elf` | `verify-elf`, `verify-leaf`, `infer-contract`, `symbols`, `run-elf`, `fuzz` |
 | `--executable` | `pack` |
 | `--expected` | `edit`, `offset propose` |
 | `--experimental` | top-level opt-in (`--experimental=<name>`) |
@@ -202,7 +240,9 @@ commands in the first position, not flags that a command takes after its name.
 | `--leaf-file` | `write` |
 | `--leaf-hex` | `write` |
 | `--load-va` | `profile` |
-| `--max-bss-bytes` | `verify`, `verify-elf` |
+| `--main-thread-no-wait` | `trace` |
+| `--match` | `symbols` |
+| `--max-bss-bytes` | `verify`, `verify-elf`, `run-elf`, `test`, `fuzz`, `coverage` |
 | `--max-code` | `run-elf`, `fuzz` |
 | `--max-depth` | `trace`, `fuzz --wasm`, `profile --wasm` |
 | `--max-input` | `run-elf`, `fuzz` |
@@ -214,6 +254,7 @@ commands in the first position, not flags that a command takes after its name.
 | `--memory-subregions` | `verify`, `verify-wasm-leaf` |
 | `--memory-subregions-file` | `verify`, `verify-wasm-leaf` |
 | `--new` | `edit`, `offset propose` |
+| `--no-compact` | `verify`, `audit`, `verify-leaf`, `run-leaf`, `run-elf`, `lint`, `lint-offsets`, `fmt`, `pack`, `offset propose`, `new`, `create`, `observe`, `edit`, `write`, `test`, `revisions`, `receipt`, `rollback`, `project-abi`, `catalog place`, `catalog search`, `catalog show` |
 | `--no-memory-events` | `trace` |
 | `--no-shrink` | `fuzz` |
 | `--no-simd` | `validate-wasm` |
@@ -243,9 +284,12 @@ commands in the first position, not flags that a command takes after its name.
 | `--stdin-hex` | `run-leaf`, `trace-leaf`, `run-elf`, `trace`, `profile --wasm` |
 | `--stdin-seed` | `fuzz` |
 | `--stdout-cap` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz` |
+| `--symbol` | `verify-leaf`, `infer-contract` |
+| `--symbol-va` | `verify-leaf`, `infer-contract` |
 | `--target` | `verify-leaf`, `infer-contract`, `validate-wasm`, `verify-wasm-leaf`, `run-leaf`, `trace-leaf`, `create`, `new`, `fmt`, `lint`, `lint-offsets`, `lsp`, `offset propose` |
 | `--template` | `create`, `new` |
 | `--tests-file` | `create`, `new`, `write` |
+| `--thread-plan` | `trace` |
 | `--timeout-ms` | `run-leaf`, `trace-leaf`, `run-elf`, `fuzz`, `trace`, `profile --wasm` |
 | `--timings` | `run-leaf`, `trace-leaf`, `run-elf` |
 | `--to` | `rollback` |
@@ -255,6 +299,8 @@ commands in the first position, not flags that a command takes after its name.
 | `--wasm` | `validate-wasm`, `trace`, `verify-wasm-leaf`, `fuzz`, `profile` |
 | `--watch` | `trace` |
 | `--watch-addr` | `run-leaf`, `trace-leaf`, `run-elf` |
+| `--worker-only` | `verify-wasm-leaf` |
+| `--workers` | `trace` |
 
 `-v` and `-h` are the only single-dash forms. A project or evaluator command also takes a value
 after an equals sign, as in `--offset=13`. A host command takes its value as the next argument, so
@@ -290,11 +336,14 @@ printing nothing. `zero skills get <name>` for a name the directory does not hol
 
 - [Language server](/docs/cli/lsp): `lsp`, its methods, the hover it answers, and the offset
   previews it offers.
+- [MCP server](/docs/cli/mcp): `mcp`, client configuration, the seven read-only tools, output
+  limits, and safety boundaries.
 - [Verifier and catalog commands](/docs/cli/verifier-and-catalog): `verify`, `audit`, `verify-leaf`,
-  `infer-contract`, `verify-elf`, `catalog validate`, `catalog verify`, `catalog place`,
+  `infer-contract`, `verify-elf`, `symbols`, `catalog validate`, `catalog verify`, `catalog place`,
   `lint-offsets`, `fmt`, `lint`, `offset propose`.
 - [Host execution commands](/docs/cli/host-execution): `run-leaf`, `trace-leaf`, `run-elf`, `profile`.
 - [Fuzzing](/docs/cli/fuzzing): `fuzz` (`--elf`, `--project`, `--wasm`).
+- [Coverage (experimental)](/docs/cli/coverage): `coverage` (`report`, `show`, `export`, `merge`, `--project`).
 - [Project commands](/docs/cli/project-commands): `new`, `create`, `observe`, `edit`, `write`, `test`,
   `revisions`, `receipt`, `rollback`.
 - [WebAssembly commands](/docs/wasm/commands): `validate-wasm`, `trace`, `verify-wasm-leaf`.

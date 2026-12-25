@@ -1,5 +1,6 @@
 import {
   defineGeistdocsSourceConfig,
+  geistShikiTheme,
   geistdocsFrontmatterSchema,
   geistdocsMetaSchema,
   resolveGeistdocsRemarkPlugins,
@@ -22,7 +23,29 @@ export const docs = defineDocs({
   },
 });
 
-const baseConfig = defineGeistdocsSourceConfig();
+const baseConfig = defineGeistdocsSourceConfig({
+  mdxOptions: {
+    rehypeCodeOptions: {
+      themes: { light: geistShikiTheme },
+      transformers: [
+        {
+          name: "zerolang:examples",
+          pre(node) {
+            if (this.options.lang === "markdown" || this.options.lang === "md") {
+              node.properties["data-markdown"] = this.source;
+            }
+          },
+          line(node, number) {
+            if (this.options.lang !== "diff") return;
+            const line = this.source.split("\n")[number - 1];
+            if (line.startsWith("-")) node.properties["data-diff"] = "removed";
+            else if (line.startsWith("+")) node.properties["data-diff"] = "added";
+          },
+        },
+      ],
+    },
+  },
+});
 const baseMdxOptions =
   typeof baseConfig.mdxOptions === "object" ? baseConfig.mdxOptions : {};
 
