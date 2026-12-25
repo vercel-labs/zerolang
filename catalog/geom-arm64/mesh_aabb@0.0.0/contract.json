@@ -5,8 +5,8 @@
   "target": "linux-aarch64",
   "isa_profile": "zerolang-neon-arm64-v1",
   "verification_mode": "self_verified",
-  "code_sha256": "sha256:f09c1a812112e9ac635446e8e1525ccfde93692600d24cef93552a08b82a77de",
-  "code_bytes": 332,
+  "code_sha256": "sha256:a5a12454eed8e6751f6a3c5f8982e68cd9b44a8161c92709214521ffbc3f31e0",
+  "code_bytes": 340,
   "rodata": null,
   "allowed_entry_offsets": [
     0

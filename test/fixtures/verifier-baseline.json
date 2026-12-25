@@ -1407,7 +1407,7 @@
           "status": 1,
           "ok": false,
           "code": "illegal-memory-access",
-          "offset": 300
+          "offset": 308
         }
       }
     },
