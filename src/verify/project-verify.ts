@@ -825,7 +825,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         instructionOffset: 0,
       });
     } else {
-      const linted = lintSource(parsed.map, null, arch);
+      const linted = lintSource(parsed.map, null, arch, { suppressVerifierDupes: true });
       if (linted.ok === false) {
         lintSummary.ok = false;
         lintSummary.problems.push({

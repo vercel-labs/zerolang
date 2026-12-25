@@ -2667,11 +2667,276 @@ function checkArm64NewtonAliasing(
   }
 }
 
-/** Lints an AArch64 hex source: offset/branch checks, dual-decoder gate, comment claims, sp/xzr traps, Newton aliasing, call clobbers, and loop alignment. */
+const MAX_ARM64_LINT_ADVISORIES = 64;
+
+const ARM64_MIXED_WIDTH_EXEMPT_OPS: ReadonlySet<string> = new Set<string>([
+  "uxtb", "uxth", "uxtw", "sxtb", "sxth", "sxtw", "bfm", "ubfm", "sbfm",
+  "extr", "fcvt", "fcvtzs", "fcvtzu", "fcvtas", "fcvtau", "fcvtms", "fcvtmu",
+  "fcvtns", "fcvtnu", "fcvtps", "fcvtpu", "scvtf", "ucvtf", "fmov", "umov", "smov", "ins", "dup",
+]);
+
+function arm64ScalarVecPrefix(tok: string): "b" | "h" | "s" | "d" | "q" | null {
+  if (tok.length < 2) return null;
+  const c = tok[0];
+  if (c !== "b" && c !== "h" && c !== "s" && c !== "d" && c !== "q") return null;
+  const rest = tok.slice(1);
+  if (/^[0-9]+$/.test(rest) === false) return null;
+  const num = Number(rest);
+  return num >= 0 && num <= 31 ? c : null;
+}
+
+function arm64GprWidthPrefix(tok: string): { prefix: "w" | "x"; index: number } | null {
+  if (tok.length < 2) return null;
+  const c = tok[0];
+  if (c !== "w" && c !== "x") return null;
+  const rest = tok.slice(1);
+  if (/^[0-9]+$/.test(rest) === false) return null;
+  const num = Number(rest);
+  return num >= 0 && num <= 30 ? { prefix: c, index: num } : null;
+}
+
+/** Collects un-normalized operand registers directly from decoded instruction fields (never canonical readsRegs/writesRegs). */
+function arm64ExactOperandRegs(insn: DecodedInsn): string[] {
+  const out: string[] = [];
+  const push = (name: string | null): void => {
+    if (name === null) return;
+    const lower = name.toLowerCase();
+    if (ARM64_REG_SET.has(lower) && out.indexOf(lower) < 0) {
+      out.push(lower);
+    }
+  };
+  push(insn.dstReg);
+  push(insn.srcReg);
+  push(insn.srcReg2);
+  for (const access of insn.memAccess) {
+    push(access.base);
+    push(access.index);
+  }
+  if (insn.opName === "ldp" || insn.opName === "stp") {
+    const ref = insn.dstReg ?? insn.srcReg;
+    if (ref !== null) {
+      const refLower = ref.toLowerCase();
+      const refPrefix = refLower[0] ?? "";
+      const list = insn.opName === "ldp" ? insn.writesRegs : insn.readsRegs;
+      for (const r of list) {
+        const canon = arm64NormalizeReg(r);
+        if (canon === "sp") continue;
+        if (canon.startsWith("x") && (refPrefix === "w" || refPrefix === "x")) {
+          push(refPrefix + canon.slice(1));
+        } else if (canon.startsWith("v") && (refPrefix === "s" || refPrefix === "d" || refPrefix === "q")) {
+          push(refPrefix + canon.slice(1));
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function checkArm64RegWidthMismatch(
+  statedTokens: readonly string[],
+  insn: DecodedInsn,
+  named: string,
+  line: number,
+  origin: number,
+  absolute: number,
+): string | null {
+  if (ARM64_MIXED_WIDTH_EXEMPT_OPS.has(insn.opName) || ARM64_MIXED_WIDTH_EXEMPT_OPS.has(named)) {
+    return null;
+  }
+  // Register-offset loads/stores (`ldr x0, [x1, w2, uxtw]`) may mix index width.
+  if (insn.memAccess.length > 0 && insn.memAccess[0]!.index !== null) {
+    return null;
+  }
+  const exact = arm64ExactOperandRegs(insn);
+  if (exact.length === 0) {
+    return null;
+  }
+  for (let i = 0; i < statedTokens.length; i++) {
+    const tok = statedTokens[i] as string;
+    const gpr = arm64GprWidthPrefix(tok);
+    if (gpr !== null) {
+      const sameExact = exact.indexOf(tok) >= 0;
+      const otherTok = (gpr.prefix === "w" ? "x" : "w") + String(gpr.index);
+      const otherExact = exact.indexOf(otherTok) >= 0;
+      if (!sameExact && otherExact) {
+        return (
+          "line " + String(line) + ": the comment names " + tok + ", but the " +
+          insn.opName + " at " + at(origin + absolute) + " encodes " + otherTok +
+          " (register width mismatch)"
+        );
+      }
+      continue;
+    }
+    const spfx = arm64ScalarVecPrefix(tok);
+    if (spfx !== null) {
+      const idxStr = tok.slice(1);
+      if (exact.indexOf(tok) >= 0) continue;
+      const prefixes: readonly string[] = ["b", "h", "s", "d", "q"];
+      for (let p = 0; p < prefixes.length; p++) {
+        const alt = (prefixes[p] as string) + idxStr;
+        if (alt !== tok && exact.indexOf(alt) >= 0) {
+          return (
+            "line " + String(line) + ": the comment names " + tok + ", but the " +
+            insn.opName + " at " + at(origin + absolute) + " encodes " + alt +
+            " (SIMD/FP register width mismatch)"
+          );
+        }
+      }
+    }
+  }
+  return null;
+}
+
+function arm64Mod16(n: number): number {
+  const m = n % 16;
+  return m < 0 ? m + 16 : m;
+}
+
+function checkArm64AlignmentAdvisories(
+  insns: readonly DecodedInsn[],
+  origin: number,
+  spanStart: number,
+  lineForOffset: (offset: number) => { line: number; comment: string; byteOffset: number },
+  advisories: LintFinding[],
+  suppressSpDupes: boolean,
+): void {
+  // Collect branch targets inside this span so straight-line sp/offset tracking resets at join points.
+  const joinTargets = new Set<number>();
+  for (let i = 0; i < insns.length; i++) {
+    const bt = insns[i]!.branchTarget;
+    if (bt !== null) joinTargets.add(bt);
+  }
+
+  let spMod16: number | null = 0;
+  const spOffsetRegs = new Map<string, number>();
+
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i]!;
+    if (joinTargets.has(insn.offset)) {
+      spMod16 = null;
+      spOffsetRegs.clear();
+    }
+    const absolute = spanStart + insn.offset;
+    const loc = lineForOffset(insn.offset);
+    const place = {
+      line: loc.line,
+      offset: origin + loc.byteOffset,
+      authorComment: loc.comment,
+      decodedMnemonic: insn.opName,
+      instructionOffset: origin + absolute,
+    };
+
+    // 1. PC-relative literal pool alignment advisory.
+    if (insn.memAccess.length > 0 && insn.memAccess[0]!.ripRelative) {
+      const access = insn.memAccess[0]!;
+      const targetAddr = origin + absolute + access.disp;
+      if (access.width > 1 && Math.abs(targetAddr) % access.width !== 0) {
+        advisories.push({
+          severity: "advisory",
+          code: "literal-pool-alignment",
+          message:
+            "line " + String(loc.line) + ": PC-relative " + insn.opName + " at " + at(origin + absolute) +
+            " loads " + String(access.width) + " bytes from unaligned target " + at(targetAddr),
+          ...place,
+        });
+      }
+    }
+
+    // 2. Exclusive/atomic known-sp-offset base alignment advisory (`ldaxr`/`stlxr`/`cas*` have disp 0).
+    if (insn.opClass === "atomic" && insn.memAccess.length > 0) {
+      const access = insn.memAccess[0]!;
+      if (access.base !== null && access.width > 1) {
+        const baseNorm = arm64NormalizeReg(access.base);
+        const knownSpOff = baseNorm === "sp" ? (spMod16 === null ? null : spMod16) : (spOffsetRegs.get(baseNorm) ?? null);
+        if (knownSpOff !== null && arm64Mod16(knownSpOff) % access.width !== 0) {
+          advisories.push({
+            severity: "advisory",
+            code: "atomic-base-alignment",
+            message:
+              "line " + String(loc.line) + ": atomic " + insn.opName + " at " + at(origin + absolute) +
+              " accesses " + String(access.width) + " bytes through " + access.base +
+              " at sp+" + String(knownSpOff) + " (not " + String(access.width) + "-byte aligned)",
+            ...place,
+          });
+        }
+      }
+    }
+
+    // 3. `sp` 16-byte alignment at `bl`/`blr` (suppressed inside `zero verify --source` to avoid duplicating #906).
+    if (!suppressSpDupes && insn.branchKind === "call" && spMod16 !== null && spMod16 !== 0) {
+      advisories.push({
+        severity: "advisory",
+        code: "sp-unaligned-call",
+        message:
+          "line " + String(loc.line) + ": " + insn.opName + " at " + at(origin + absolute) +
+          " runs with sp misaligned by " + String(spMod16) + " bytes (AAPCS64 requires 16-byte alignment)",
+        ...place,
+      });
+    }
+
+    // Update straight-line sp mod 16 and constant `add/sub xR, sp, #imm` tracking.
+    const dstNorm = insn.dstReg !== null ? arm64NormalizeReg(insn.dstReg) : null;
+    const srcNorm = insn.srcReg !== null ? arm64NormalizeReg(insn.srcReg) : null;
+    if (
+      dstNorm === "sp" &&
+      srcNorm === "sp" &&
+      insn.srcReg2 === null &&
+      insn.immediate !== null &&
+      (insn.opName === "add" || insn.opName === "sub")
+    ) {
+      if (spMod16 !== null) {
+        const delta = insn.opName === "add" ? insn.immediate : -insn.immediate;
+        spMod16 = arm64Mod16(spMod16 + delta);
+      }
+      spOffsetRegs.clear();
+    } else if (
+      insn.writeback !== "none" &&
+      insn.immediate !== null &&
+      insn.memAccess.length > 0 &&
+      insn.memAccess[0]!.base === "sp"
+    ) {
+      if (spMod16 !== null) {
+        spMod16 = arm64Mod16(spMod16 + insn.immediate);
+      }
+      spOffsetRegs.clear();
+    } else if (
+      dstNorm !== null &&
+      dstNorm !== "sp" &&
+      srcNorm === "sp" &&
+      insn.srcReg2 === null &&
+      insn.immediate !== null &&
+      (insn.opName === "add" || insn.opName === "sub") &&
+      spMod16 !== null
+    ) {
+      const delta = insn.opName === "add" ? insn.immediate : -insn.immediate;
+      spOffsetRegs.set(dstNorm, spMod16 + delta);
+    } else {
+      for (const w of insn.writesRegs) {
+        const wn = arm64NormalizeReg(w);
+        if (wn === "sp") {
+          spMod16 = null;
+          spOffsetRegs.clear();
+        } else {
+          spOffsetRegs.delete(wn);
+        }
+      }
+    }
+
+    if (insn.branchKind !== null || insn.opClass === "ret" || insn.opClass === "syscall") {
+      if (insn.branchKind !== "call") {
+        spMod16 = null;
+      }
+      spOffsetRegs.clear();
+    }
+  }
+}
+
+/** Lints an AArch64 hex source: offset/branch checks, dual-decoder gate, comment claims, register widths, sp/xzr traps, Newton aliasing, call clobbers, and alignment advisories. */
 export function lintArm64Source(
   map: ByteSourceMap,
   base: number | null = null,
   maxCallClobberWork: number = MAX_ARM64_CALL_CLOBBER_WORK,
+  suppressVerifierDupes: boolean = false,
 ): LintOutcome {
   const decoded = decodeArm64Spans(map);
   if (decoded.ok === false) {
@@ -2757,20 +3022,37 @@ export function lintArm64Source(
             ...place,
           });
         } else {
-          const immProblem = checkArm64ImmDisagreement(
-            operandText,
+          const widthProblem = checkArm64RegWidthMismatch(
+            statedTokens,
             insn,
+            named,
             record.line,
             origin,
             absolute,
           );
-          if (immProblem !== null) {
+          if (widthProblem !== null) {
             problems.push({
               severity: "problem",
-              code: "comment-disagreement",
-              message: immProblem,
+              code: "register-width-mismatch",
+              message: widthProblem,
               ...place,
             });
+          } else {
+            const immProblem = checkArm64ImmDisagreement(
+              operandText,
+              insn,
+              record.line,
+              origin,
+              absolute,
+            );
+            if (immProblem !== null) {
+              problems.push({
+                severity: "problem",
+                code: "comment-disagreement",
+                message: immProblem,
+                ...place,
+              });
+            }
           }
         }
       }
@@ -2812,12 +3094,27 @@ export function lintArm64Source(
       }
     }
     checkArm64NewtonAliasing(span, insns, origin, problems);
+    checkArm64AlignmentAdvisories(
+      insns,
+      origin,
+      span.startByte,
+      (off) => {
+        const line = lineOfSpanOffset(span, off) ?? 1;
+        return { line, comment: "", byteOffset: span.startByte + off };
+      },
+      advisories,
+      suppressVerifierDupes,
+    );
   }
 
   checkArm64CallClobbers(map, decoded.spans, origin, problems, advisories, maxCallClobberWork);
 
   problems.sort(byPlace);
   advisories.sort(byPlace);
+  const cappedAdvisories =
+    advisories.length > MAX_ARM64_LINT_ADVISORIES
+      ? advisories.slice(0, MAX_ARM64_LINT_ADVISORIES)
+      : advisories;
   const codes: string[] = [];
   for (const problem of problems) {
     if (codes.indexOf(problem.code) < 0) {
@@ -2838,8 +3135,122 @@ export function lintArm64Source(
     targets_checked: offsets.targets_checked,
     instructions,
     problems,
-    advisories,
+    advisories: cappedAdvisories,
     codes,
   };
   return { ok: true, report };
+}
+
+/** Comment-free AArch64 lint for raw decoded symbol bytes (such as foreign ELF64 symbols). */
+export function lintArm64DecodedBytes(
+  bytes: readonly number[],
+  base: number,
+  label: string,
+): LintOutcome {
+  if (bytes.length > MAX_ARM64_HEX_BYTES) {
+    return {
+      ok: false,
+      code: "capacity-overflow",
+      message: "symbol holds " + String(bytes.length) + " bytes, past the " + String(MAX_ARM64_HEX_BYTES) + "-byte limit",
+      line: null,
+    };
+  }
+  const decoded = decodeArm64Leaf(bytes);
+  if (decoded.ok === false) {
+    return { ok: false, code: decoded.code, message: decoded.message, line: null };
+  }
+  const cross = crossCheckArm64(bytes, decoded.insns);
+  if (cross.ok === false) {
+    return {
+      ok: false,
+      code: cross.code,
+      message: cross.message,
+      line: null,
+    };
+  }
+  const problems: LintFinding[] = [];
+  const advisories: LintFinding[] = [];
+  const syntheticSpan: CodeSpan = { startByte: 0, endByte: bytes.length, lines: [] };
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const insn = decoded.insns[i]!;
+    const place = {
+      line: 1,
+      offset: base + insn.offset,
+      authorComment: "",
+      decodedMnemonic: insn.opName,
+      instructionOffset: base + insn.offset,
+    };
+    if (
+      insn.opClass === "neon_mov" &&
+      insn.opWidth === 128 &&
+      insn.memAccess.length > 0 &&
+      insn.memAccess[0]!.width === 16 &&
+      !insn.memAccess[0]!.ripRelative &&
+      insn.memAccess[0]!.index === null
+    ) {
+      const off =
+        insn.writeback !== "none" && insn.immediate !== null
+          ? insn.immediate
+          : insn.memAccess[0]!.disp;
+      if (off % 16 !== 0) {
+        advisories.push({
+          severity: "advisory",
+          code: "unaligned-128bit-offset",
+          message:
+            "128-bit " + insn.opName + " at " + at(base + insn.offset) +
+            " uses offset #" + String(off) + " (not a multiple of 16 bytes)",
+          ...place,
+        });
+      }
+    }
+    if (insn.branchTarget !== null && insn.branchTarget <= insn.offset && (base + insn.branchTarget) % ARM64_LOOP_ALIGN_BYTES !== 0) {
+      advisories.push({
+        severity: "advisory",
+        code: "loop-alignment",
+        message:
+          "the back edge to " + at(base + insn.branchTarget) +
+          " lands " + String((base + insn.branchTarget) % ARM64_LOOP_ALIGN_BYTES) + " bytes into a " +
+          String(ARM64_LOOP_ALIGN_BYTES) + "-byte block",
+        ...place,
+      });
+    }
+  }
+  checkArm64NewtonAliasing(syntheticSpan, decoded.insns, base, problems);
+  checkArm64AlignmentAdvisories(
+    decoded.insns,
+    base,
+    0,
+    (off) => ({ line: 1, comment: "", byteOffset: off }),
+    advisories,
+    false,
+  );
+  problems.sort(byPlace);
+  advisories.sort(byPlace);
+  const cappedAdvisories =
+    advisories.length > MAX_ARM64_LINT_ADVISORIES
+      ? advisories.slice(0, MAX_ARM64_LINT_ADVISORIES)
+      : advisories;
+  const codes: string[] = [];
+  for (const problem of problems) {
+    if (codes.indexOf(problem.code) < 0) codes.push(problem.code);
+  }
+  return {
+    ok: true,
+    report: {
+      file: label,
+      base,
+      base_pinned: true,
+      lines: 0,
+      rulers: 0,
+      code_lines: 0,
+      data_lines: 0,
+      labels: 0,
+      branches: 0,
+      targets_checked: 0,
+      instructions: decoded.insns.length,
+      problems,
+      advisories: cappedAdvisories,
+      codes,
+    },
+  };
 }
