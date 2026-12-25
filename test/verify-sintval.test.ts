@@ -1,8 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { verifyCatalogBundle } from "../src/catalog/verify.ts";
+import { parseJson } from "../src/catalog/json.ts";
+import { validateContract } from "../src/catalog/schema.ts";
+import { verifyCatalogBundle, verifyContractBytes } from "../src/catalog/verify.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import {
   addSignedVals,
@@ -188,4 +192,39 @@ test("img/denoise_atrous@0.0.0 verifies cleanly with zero exceptions", () => {
   assert.equal(rep.ok, true, `${rep.code}: ${rep.message}`);
   assert.equal(rep.code, "verified");
   assert.equal(rep.facts?.loops, 4);
+});
+
+test("catalog verifier preserves signed32 across signed comparison refinement so 64-bit reads cannot treat zero-extended u32 as negative", () => {
+  const raw = parseJson(readFileSync(join(ROOT, "catalog", "core", "crc32@0.0.0", "contract.json"), "utf8"));
+  assert.equal(raw.ok, true);
+  if (!raw.ok) return;
+  const validated = validateContract(raw.value);
+  assert.equal(validated.ok, true);
+  if (!validated.ok) return;
+  // `cmp rsi, 16; jb done` (so buf has >= 16 bytes)
+  // `mov eax, -2` (`rax = 0x00000000fffffffe`, signed32 = true)
+  // `cmp eax, 2; jg done` -> rebuilds `[-2, 2]` via `updateL`!
+  // `lea rdx, [rdi + 8]; movzx eax, byte [rdx + rax]` -> MUST refuse because `rax` is zero-extended u32 (`+4294967294`), NOT `-2`!
+  const code = [
+    0x48, 0x83, 0xfe, 0x10,       // 00: cmp rsi, 16
+    0x72, 0x12,                   // 04: jb +18 (-> 18)
+    0xb8, 0xfe, 0xff, 0xff, 0xff, // 06: mov eax, -2
+    0x83, 0xf8, 0x02,             // 0b: cmp eax, 2
+    0x7f, 0x08,                   // 0e: jg +8 (-> 18)
+    0x48, 0x8d, 0x57, 0x08,       // 10: lea rdx, [rdi + 8]
+    0x0f, 0xb6, 0x04, 0x02,       // 14: movzx eax, byte [rdx + rax]
+    0xc3,                         // 18: ret
+  ];
+  const contract = {
+    ...validated.value,
+    abi: {
+      ...validated.value.abi,
+      clobbers: [...validated.value.abi.clobbers, "rax", "rdx", "flags"],
+    },
+    code_bytes: code.length,
+    code_sha256: "sha256:" + createHash("sha256").update(Buffer.from(code)).digest("hex"),
+  };
+  const rep = verifyContractBytes(contract, code);
+  assert.equal(rep.ok, false, "signed32 must survive signed comparison refinement and fail closed on 64-bit read");
+  assert.equal(rep.code, "illegal-memory-access");
 });
