@@ -640,7 +640,7 @@ test(
       assert.equal(outBufRun.outcome, "exited");
       assert.equal(outBufRun.exit, 14);
 
-      // (d) Native ARM64 `RtlVirtualUnwind` crossing `slot_2_write` (0x1508, ehandler=true)
+      // (d) Native ARM64 `RtlVirtualUnwind` crossing `slot_2_write` (fault at 0x1508, CONTEXT.Pc at 0x150C, ehandler=true)
       //     -> framed `core_main` (0x4018) -> `_start` (0x1130)!
       const framedPacked = packWin32Arm64PortablePe({
         coreBytes: FRAMED_WRITE_CORE_ARM64,
@@ -660,7 +660,9 @@ test(
       assert.equal(unwindRun.outcome, "trap");
       assert.equal(unwindRun.faultRva, "0x1508");
       assert.ok(unwindRun.unwindFrames !== undefined && unwindRun.unwindFrames.length >= 3);
-      assert.equal(unwindRun.unwindFrames[0]?.rva, "0x1508");
+      // On Windows ARM64, `CONTEXT.Pc` advances 4 bytes past `brk #0xF000` (0x1508 + 4 = 0x150C),
+      // mirroring Windows x64 advancing `Rip` 1 byte past `int3`.
+      assert.equal(unwindRun.unwindFrames[0]?.rva, "0x150C");
       assert.equal(unwindRun.unwindFrames[0]?.hasPdata, true);
       assert.equal(unwindRun.unwindFrames[0]?.hasEhandler, true);
       assert.equal(unwindRun.unwindFrames[1]?.rva, "0x4018");
