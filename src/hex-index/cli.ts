@@ -136,6 +136,7 @@ function runIndexCommand(argv: readonly string[]): HexIndexCliResult {
   }
 
   const rawOutput = hasFlag(flags, "raw");
+  const withDisasm = hasFlag(flags, "with-disasm");
   let rawLimit = DEFAULT_RAW_INDEX_LIMIT;
   const limitArg = flagValue(flags, "limit");
   if (limitArg !== null) {
@@ -160,7 +161,7 @@ function runIndexCommand(argv: readonly string[]): HexIndexCliResult {
     return usageResult(read.message);
   }
 
-  const result = buildHexIndex(read.text, file, target, base);
+  const result = buildHexIndex(read.text, file, target, base, withDisasm);
   if (result.ok === false) {
     return jsonResult(
       EXIT_REFUSED,

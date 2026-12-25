@@ -31,6 +31,11 @@ export function formatIndexRaw(report: IndexReport, limit: number = DEFAULT_RAW_
     lines.push(
       `${String(r.span.startLine)}-${String(r.span.endLine)} ${String(r.span.bytes)} ${r.name}`,
     );
+    if (r.disasm !== undefined) {
+      for (let j = 0; j < r.disasm.length; j++) {
+        lines.push("  " + (r.disasm[j] as string));
+      }
+    }
   }
   if (shown < total) {
     lines.push(`# ... ${String(total - shown)} more routines (pass --limit ${String(total)} for all)`);
@@ -43,13 +48,38 @@ export function buildHexIndex(
   file: string,
   target: HexIndexArchId,
   base: number | null = null,
+  withDisasm: boolean = false,
 ): IndexResult {
   const analyzed = analyzeHexText(text, file, target, base);
   if (analyzed.ok === false) {
     return analyzed;
   }
   const summary = analyzed.analyzed.summary;
-  const serialized = JSON.stringify(summary);
+  let routines = summary.routines;
+  if (withDisasm) {
+    const byRoutine = new Map<string, string[]>();
+    const insns = analyzed.analyzed.instructions;
+    for (let i = 0; i < insns.length; i++) {
+      const ins = insns[i]!;
+      const line = "0x" + ins.offset.toString(16) + ": " + ins.disasm;
+      const list = byRoutine.get(ins.routineName);
+      if (list === undefined) {
+        byRoutine.set(ins.routineName, [line]);
+      } else {
+        list.push(line);
+      }
+    }
+    routines = [];
+    for (let i = 0; i < summary.routines.length; i++) {
+      const r = summary.routines[i]!;
+      routines.push({
+        ...r,
+        disasm: byRoutine.get(r.name) ?? [],
+      });
+    }
+  }
+  const payloadSummary = withDisasm ? { ...summary, routines } : summary;
+  const serialized = JSON.stringify(payloadSummary);
   return {
     ok: true,
     indexTokens: estimateTokens(serialized),
@@ -64,6 +94,6 @@ export function buildHexIndex(
     codeBytes: summary.codeBytes,
     dataBytes: summary.dataBytes,
     routineCount: summary.routineCount,
-    routines: summary.routines,
+    routines,
   };
 }

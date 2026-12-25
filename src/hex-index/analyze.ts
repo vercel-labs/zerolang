@@ -34,6 +34,7 @@ import {
   rangeCharsFromPrefix,
   rangeTokensFromPrefix,
 } from "./tokens.ts";
+import { formatNativeDisasm, formatWasmDisasm } from "./disasm.ts";
 import type {
   AnalyzeResult,
   HexIndexArchId,
@@ -642,12 +643,15 @@ function analyzeNativeHex(
         trackedSyscallConst = updateSyscallConst(arch, syscallReg, insn, insnWrites, trackedSyscallConst);
       }
 
+      const mnem = insnMnemonicForArch(arch, insn);
+      const resolvedBranch = rec.absBranchTarget !== null ? origin + rec.absBranchTarget : null;
       instructions.push({
         offset: origin + rec.absOffset,
         fileOffset: rec.absOffset,
         length: insn.length,
         line: rec.line,
-        mnemonic: insnMnemonicForArch(arch, insn),
+        mnemonic: mnem,
+        disasm: formatNativeDisasm(arch, insn, mnem, resolvedBranch),
         opClass: insn.opClass,
         bytesHex: insn.bytesHex,
         routineName: name,
@@ -660,7 +664,7 @@ function analyzeNativeHex(
         ripRelative: insnRipRel,
         isCall,
         isTailTarget,
-        branchTarget: rec.absBranchTarget !== null ? origin + rec.absBranchTarget : null,
+        branchTarget: resolvedBranch,
         syscallNumber,
         syscallName,
       });
@@ -1449,6 +1453,7 @@ function analyzeWasmModuleHex(
         length: insn.length,
         line: insnLine,
         mnemonic: insn.mnemonic,
+        disasm: formatWasmDisasm(insn),
         opClass: insn.category,
         bytesHex: insn.bytesHex,
         routineName: name,
@@ -1734,6 +1739,7 @@ function analyzeWasmHex(
         length: insn.length,
         line: insnLine,
         mnemonic: insn.mnemonic,
+        disasm: formatWasmDisasm(insn),
         opClass: insn.category,
         bytesHex: insn.bytesHex,
         routineName: name,

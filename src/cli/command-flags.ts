@@ -37,7 +37,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["lint-offsets", ["file", "base", "target", "scope", "compact", "no-compact"]],
   ["fmt", ["file", "check", "target", "fix-sizes", "profile", "require-padded", "compact", "no-compact"]],
   ["lint", ["file", "elf", "symbol", "symbol-va", "base", "target", "scope", "compact", "no-compact"]],
-  ["index", ["file", "target", "base", "limit", "raw", "compact"]],
+  ["index", ["file", "target", "base", "limit", "with-disasm", "raw", "compact"]],
   ["search", ["file", "target", "base", "query", "text", "label", "mnemonic", "op", "bytes", "reg", "register", "syscall", "calls", "called-by", "comment", "reads-mem", "writes-mem", "limit", "context", "raw", "compact"]],
   ["slice", ["file", "target", "base", "routine", "label", "lines", "range", "offset", "bytes", "context", "with-disasm", "raw", "compact"]],
   ["lsp", ["target"]],

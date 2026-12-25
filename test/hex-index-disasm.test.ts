@@ -1,0 +1,141 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+const ROOT = join(import.meta.dirname, "..");
+const CLI = join(ROOT, "src", "cli.ts");
+
+function runCli(args: readonly string[]): { status: number; stdout: string; stderr: string } {
+  const res = spawnSync(process.execPath, [CLI, ...args], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
+  return { status: res.status ?? 1, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
+}
+
+test("slice --with-disasm and index --with-disasm expose exact x86-64 operands including REX register selections, widths, memory, and branch targets", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-disasm-x64-"));
+  try {
+    const hexPath = join(dir, "rex.hex");
+    // Deliberately contrast REX.W/R/B encodings that share mnemonic `mov`:
+    //   48 89 c2 -> mov rdx, rax
+    //   49 89 c2 -> mov r10, rax (REX.B=1 changes rdx -> r10!)
+    //   4c 89 c2 -> mov rdx, r8  (REX.R=1 changes rax -> r8!)
+    //   89 c2    -> mov edx, eax (32-bit without REX.W!)
+    //   48 8b 44 8f 10 -> mov rax, [rdi+rcx*4+0x10]
+    //   75 01    -> jne 0x15
+    //   90       -> nop
+    //   c3       -> ret
+    writeFileSync(
+      hexPath,
+      [
+        "; entry:",
+        "0000: 48 89 c2 ; mov rdx, rax",
+        "0003: 49 89 c2 ; mov r10, rax",
+        "0006: 4c 89 c2 ; mov rdx, r8",
+        "0009: 89 c2 ; mov edx, eax",
+        "000b: 48 8b 44 8f 10 ; mov rax, [rdi+rcx*4+0x10]",
+        "0010: 75 01 ; jne 0x13",
+        "0012: 90 ; nop",
+        "0013: c3 ; ret",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    const sliceRes = runCli(["slice", "--file", hexPath, "--routine", "entry", "--with-disasm"]);
+    assert.equal(sliceRes.status, 0, sliceRes.stdout + sliceRes.stderr);
+    const sliceObj = JSON.parse(sliceRes.stdout) as {
+      ok: boolean;
+      lines: Array<{ line: number; decoded: string | null }>;
+    };
+    assert.equal(sliceObj.ok, true);
+    const decoded = sliceObj.lines.map((l) => l.decoded).filter((d): d is string => d !== null);
+    assert.equal(decoded[0], "mov rdx, rax");
+    assert.equal(decoded[1], "mov r10, rax");
+    assert.equal(decoded[2], "mov rdx, r8");
+    assert.equal(decoded[3], "mov edx, eax");
+    assert.ok(decoded[4]!.includes("rax") && decoded[4]!.includes("rdi") && decoded[4]!.includes("rcx*4") && decoded[4]!.includes("0x10"), decoded[4]);
+    assert.equal(decoded[5], "jne 0x13");
+    assert.equal(decoded[6], "nop");
+    assert.equal(decoded[7], "ret");
+
+    // `zero index --with-disasm` includes per-routine operand disassembly in JSON and `--raw`
+    const idxRes = runCli(["index", "--file", hexPath, "--with-disasm"]);
+    assert.equal(idxRes.status, 0, idxRes.stdout + idxRes.stderr);
+    const idxObj = JSON.parse(idxRes.stdout) as {
+      ok: boolean;
+      routines: Array<{ name: string; disasm?: string[] }>;
+    };
+    assert.equal(idxObj.ok, true);
+    assert.ok(idxObj.routines[0]?.disasm?.includes("0x3: mov r10, rax"));
+    assert.ok(idxObj.routines[0]?.disasm?.includes("0x6: mov rdx, r8"));
+
+    const idxRawRes = runCli(["index", "--file", hexPath, "--with-disasm", "--raw"]);
+    assert.equal(idxRawRes.status, 0, idxRawRes.stdout + idxRawRes.stderr);
+    assert.ok(idxRawRes.stdout.includes("0x3: mov r10, rax"));
+
+    // Without `--with-disasm`, `index` omits `disasm` (backwards-compatible)
+    const idxPlain = runCli(["index", "--file", hexPath]);
+    assert.equal(idxPlain.status, 0);
+    const plainObj = JSON.parse(idxPlain.stdout) as { routines: Array<{ disasm?: string[] }> };
+    assert.equal(plainObj.routines[0]?.disasm, undefined);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("slice --with-disasm formats AArch64 and WebAssembly operands accurately", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-disasm-arm-wasm-"));
+  try {
+    // AArch64: `add x0, x0, #1` (00 04 00 91), `add w0, w0, w1` (00 00 01 0b), `ret` (c0 03 5f d6)
+    const armPath = join(dir, "arm.hex");
+    writeFileSync(
+      armPath,
+      [
+        "; inc:",
+        "0000: 00 04 00 91 ; add x0, x0, #1",
+        "0004: 00 00 01 0b ; add w0, w0, w1",
+        "0008: c0 03 5f d6 ; ret",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const armRes = runCli(["slice", "--target", "linux-aarch64", "--file", armPath, "--routine", "inc", "--with-disasm"]);
+    assert.equal(armRes.status, 0, armRes.stdout + armRes.stderr);
+    const armDecoded = (JSON.parse(armRes.stdout) as { lines: Array<{ decoded: string | null }> }).lines
+      .map((l) => l.decoded)
+      .filter((d): d is string => d !== null);
+    assert.equal(armDecoded[0], "add x0, x0, #1");
+    assert.equal(armDecoded[1], "add w0, w0, w1");
+    assert.equal(armDecoded[2], "ret");
+
+    // WASM standalone instruction stream: `local.get 0` (20 00), `i32.const 7` (41 07), `i32.add` (6a), `end` (0b)
+    const wasmPath = join(dir, "w.hex");
+    writeFileSync(
+      wasmPath,
+      [
+        "; add7:",
+        "0000: 20 00 ; local.get 0",
+        "0002: 41 07 ; i32.const 7",
+        "0004: 6a ; i32.add",
+        "0005: 0b ; end",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const wasmRes = runCli(["slice", "--target", "wasm32", "--file", wasmPath, "--routine", "add7", "--with-disasm"]);
+    assert.equal(wasmRes.status, 0, wasmRes.stdout + wasmRes.stderr);
+    const wasmDecoded = (JSON.parse(wasmRes.stdout) as { lines: Array<{ decoded: string | null }> }).lines
+      .map((l) => l.decoded)
+      .filter((d): d is string => d !== null);
+    assert.equal(wasmDecoded[0], "local.get 0");
+    assert.equal(wasmDecoded[1], "i32.const 7");
+    assert.equal(wasmDecoded[2], "i32.add");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

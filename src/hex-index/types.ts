@@ -60,6 +60,7 @@ export type RoutineEntry = {
   memory: MemoryEffect;
   syscalls: SyscallTouch[];
   internalLabels: string[];
+  disasm?: string[];
 };
 
 export type IndexedInstruction = {
@@ -68,6 +69,7 @@ export type IndexedInstruction = {
   length: number;
   line: number;
   mnemonic: string;
+  disasm: string;
   opClass: string;
   bytesHex: string;
   routineName: string;
