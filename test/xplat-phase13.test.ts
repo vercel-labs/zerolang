@@ -41,7 +41,9 @@ test("qualifyCatalog qualifies native self_verified catalog bundles in-place wit
     }
   }
 
-  // Negative fixture: 1-byte tamper in a qualified bundle's code.hex MUST fail closed with catalog-code-digest-mismatch.
+  // Negative fixture 1: 1-byte tamper in a qualified bundle's code.hex MUST fail closed with catalog-code-digest-mismatch.
+  // Negative fixture 2 (PR #952 review r5056449595): bundles declaring rodata MUST bind actual rodata_sha256 and
+  // fail closed on rodata tamper (`catalog-rodata-digest-mismatch`) or deletion (`catalog-missing-rodata`).
   const tmp = mkdtempSync(join(tmpdir(), "zl-qual-tamper-"));
   try {
     const copyDir = join(tmp, "adler32@0.0.0");
@@ -53,6 +55,29 @@ test("qualifyCatalog qualifies native self_verified catalog bundles in-place wit
     assert.equal(tampered.status, "unqualified");
     assert.equal(tampered.reason_code, "catalog-code-digest-mismatch");
     assert.equal(tampered.verified_subject_digest, null);
+
+    const rodataOrig = qualifyCatalogBundle(join(ROOT, "catalog", "img", "linear_to_srgb@0.0.0"), join(ROOT, "catalog"));
+    assert.equal(rodataOrig.status, "qualified");
+    assert.equal(rodataOrig.rodata_bytes, 96);
+    assert.equal(
+      rodataOrig.rodata_sha256,
+      "sha256:d2e69880fd309195d694d079994097f901b4d1133d07b0d7e6c0196460c6d7ab",
+    );
+
+    const rodataCopy = join(tmp, "linear_to_srgb@0.0.0");
+    cpSync(join(ROOT, "catalog", "img", "linear_to_srgb@0.0.0"), rodataCopy, { recursive: true });
+    const rodataPath = join(rodataCopy, "x86_64", "rodata.hex");
+    writeFileSync(rodataPath, readFileSync(rodataPath, "utf8") + "\n00\n", "utf8");
+    const rodataTampered = qualifyCatalogBundle(rodataCopy, tmp);
+    assert.equal(rodataTampered.status, "unqualified");
+    assert.equal(rodataTampered.reason_code, "catalog-rodata-digest-mismatch");
+    assert.equal(rodataTampered.verified_subject_digest, null);
+
+    rmSync(rodataPath);
+    const rodataMissing = qualifyCatalogBundle(rodataCopy, tmp);
+    assert.equal(rodataMissing.status, "unqualified");
+    assert.equal(rodataMissing.reason_code, "catalog-missing-rodata");
+    assert.equal(rodataMissing.verified_subject_digest, null);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -335,7 +360,45 @@ test("--experimental=xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pa
       const testLinJson = JSON.parse(testLin.stdout) as { ok: boolean; passed: number };
       assert.equal(testLinJson.ok, true);
       assert.equal(testLinJson.passed, 2);
+
+      // Regression for PR #952 review r5056449596: non-UTF-8 binary --stdin-hex must survive native Linux execution intact.
+      const binLin = runCli([
+        "--experimental=xplat",
+        "xplat-run",
+        "--target",
+        "linux-x86_64",
+        "--mode",
+        "native",
+        "--file",
+        catX64Hex,
+        "--slots",
+        PORTABLE_CAT_X64.allowedHostSlots.join(","),
+        "--stdin-hex",
+        "fffe0080",
+      ]);
+      assert.equal(binLin.status, 0, binLin.stdout + binLin.stderr);
+      const binLinJson = JSON.parse(binLin.stdout) as { ok: boolean; stdout_hex: string };
+      assert.equal(binLinJson.ok, true);
+      assert.equal(binLinJson.stdout_hex, "fffe0080");
     }
+
+    // Binary --stdin-hex also survives virtual host emulation byte-for-byte.
+    const binEmu = runCli([
+      "--experimental=xplat",
+      "xplat-run",
+      "--target",
+      "darwin-aarch64",
+      "--mode",
+      "emu",
+      "--file",
+      catArm64Hex,
+      "--slots",
+      PORTABLE_CAT_ARM64.allowedHostSlots.join(","),
+      "--stdin-hex",
+      "fffe0080",
+    ]);
+    assert.equal(binEmu.status, 0, binEmu.stdout + binEmu.stderr);
+    assert.equal((JSON.parse(binEmu.stdout) as { stdout_hex: string }).stdout_hex, "fffe0080");
 
     // 8. xplat-qualify CLI (--compact and --id)
     const qCompact = runCli(["--experimental=xplat", "xplat-qualify", "--compact"]);

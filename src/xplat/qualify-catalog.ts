@@ -43,6 +43,8 @@ export type CatalogBundleQualification = {
   readonly portable_targets: readonly NativeXplatTargetId[];
   readonly code_bytes: number;
   readonly code_sha256: string | null;
+  readonly rodata_bytes: number;
+  readonly rodata_sha256: string | null;
   readonly verified_subject_digest: string | null;
   readonly max_stack_bytes: number | null;
   readonly reason_code: string | null;
@@ -78,12 +80,23 @@ function sha256Prefixed(bytes: Uint8Array): string {
 
 const EMPTY_RODATA_SHA256: string = sha256Prefixed(new Uint8Array(0));
 
+type ParsedRodataSpec = {
+  readonly sha256: string;
+  readonly bytes: number;
+};
+
 type ParsedContract = {
   readonly id: string;
   readonly version: string;
   readonly target: string;
   readonly verification_mode: string;
   readonly code_sha256: string;
+  readonly rodata: ParsedRodataSpec | null;
+};
+
+type RawRodataJson = {
+  readonly sha256?: string;
+  readonly bytes?: number;
 };
 
 type RawContractJson = {
@@ -92,6 +105,7 @@ type RawContractJson = {
   readonly target?: string;
   readonly verification_mode?: string;
   readonly code_sha256?: string;
+  readonly rodata?: RawRodataJson | null;
 };
 
 type RawManifestJson = {
@@ -108,7 +122,13 @@ function readContract(path: string): ParsedContract | null {
       typeof raw.verification_mode === "string" ? raw.verification_mode : "";
     const code_sha256 = typeof raw.code_sha256 === "string" ? raw.code_sha256 : "";
     if (id.length === 0 || target.length === 0) return null;
-    return { id, version, target, verification_mode, code_sha256 };
+    let rodata: ParsedRodataSpec | null = null;
+    if (raw.rodata !== undefined && raw.rodata !== null && typeof raw.rodata === "object") {
+      const rSha = typeof raw.rodata.sha256 === "string" ? raw.rodata.sha256 : "";
+      const rBytes = typeof raw.rodata.bytes === "number" ? raw.rodata.bytes : -1;
+      rodata = { sha256: rSha, bytes: rBytes };
+    }
+    return { id, version, target, verification_mode, code_sha256, rodata };
   } catch {
     return null;
   }
@@ -124,7 +144,7 @@ function findHexRelativePath(bundleDir: string, isa: IsaId): string | null {
         const keys = Object.keys(files).sort();
         for (let i = 0; i < keys.length; i++) {
           const k = keys[i]!;
-          if (k.endsWith(".hex") && existsSync(join(bundleDir, k))) {
+          if (k.endsWith(".hex") && !k.endsWith("rodata.hex") && existsSync(join(bundleDir, k))) {
             return k;
           }
         }
@@ -136,6 +156,31 @@ function findHexRelativePath(bundleDir: string, isa: IsaId): string | null {
   const archHex = join(isa, "code.hex");
   if (existsSync(join(bundleDir, archHex))) return archHex;
   if (existsSync(join(bundleDir, "code.hex"))) return "code.hex";
+  return null;
+}
+
+function findRodataRelativePath(bundleDir: string, isa: IsaId): string | null {
+  const manifestPath = join(bundleDir, "manifest.json");
+  if (existsSync(manifestPath)) {
+    try {
+      const m = JSON.parse(readFileSync(manifestPath, "utf8")) as RawManifestJson;
+      const files = m.files;
+      if (files !== undefined && files !== null && typeof files === "object" && !Array.isArray(files)) {
+        const keys = Object.keys(files).sort();
+        for (let i = 0; i < keys.length; i++) {
+          const k = keys[i]!;
+          if (k.endsWith("rodata.hex") && existsSync(join(bundleDir, k))) {
+            return k;
+          }
+        }
+      }
+    } catch {
+      // Fall through to well-known layout fallback.
+    }
+  }
+  const archRodata = join(isa, "rodata.hex");
+  if (existsSync(join(bundleDir, archRodata))) return archRodata;
+  if (existsSync(join(bundleDir, "rodata.hex"))) return "rodata.hex";
   return null;
 }
 
@@ -196,6 +241,8 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
       portable_targets: [],
       code_bytes: 0,
       code_sha256: null,
+      rodata_bytes: 0,
+      rodata_sha256: null,
       verified_subject_digest: null,
       max_stack_bytes: null,
       reason_code: "catalog-invalid-contract",
@@ -215,6 +262,8 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
       portable_targets: [],
       code_bytes: 0,
       code_sha256: contract.code_sha256.length > 0 ? contract.code_sha256 : null,
+      rodata_bytes: 0,
+      rodata_sha256: null,
       verified_subject_digest: null,
       max_stack_bytes: null,
       reason_code: "catalog-syscall-primitive",
@@ -238,6 +287,8 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
       portable_targets: [],
       code_bytes: 0,
       code_sha256: contract.code_sha256.length > 0 ? contract.code_sha256 : null,
+      rodata_bytes: 0,
+      rodata_sha256: null,
       verified_subject_digest: null,
       max_stack_bytes: null,
       reason_code: "catalog-non-native-target",
@@ -258,6 +309,8 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
       portable_targets: [],
       code_bytes: 0,
       code_sha256: null,
+      rodata_bytes: 0,
+      rodata_sha256: null,
       verified_subject_digest: null,
       max_stack_bytes: null,
       reason_code: "catalog-missing-hex",
@@ -279,6 +332,8 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
       portable_targets: [],
       code_bytes: 0,
       code_sha256: null,
+      rodata_bytes: 0,
+      rodata_sha256: null,
       verified_subject_digest: null,
       max_stack_bytes: null,
       reason_code: "catalog-invalid-hex",
@@ -300,11 +355,85 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
       portable_targets: [],
       code_bytes: bytes.length,
       code_sha256: actualSha,
+      rodata_bytes: 0,
+      rodata_sha256: null,
       verified_subject_digest: null,
       max_stack_bytes: null,
       reason_code: "catalog-code-digest-mismatch",
       reason_message: `code sha256 ${actualSha} does not match contract.json ${contract.code_sha256}`,
     };
+  }
+
+  let rodataBytesLen = 0;
+  let rodataSha = EMPTY_RODATA_SHA256;
+  if (contract.rodata !== null) {
+    const rodataRel = findRodataRelativePath(bundleDir, isa);
+    if (rodataRel === null) {
+      return {
+        id: contract.id,
+        version: contract.version,
+        bundle_dir: relDir,
+        legacy_target: contract.target,
+        verification_mode: contract.verification_mode,
+        status: "unqualified",
+        isa,
+        portable_targets: [],
+        code_bytes: bytes.length,
+        code_sha256: actualSha,
+        rodata_bytes: 0,
+        rodata_sha256: null,
+        verified_subject_digest: null,
+        max_stack_bytes: null,
+        reason_code: "catalog-missing-rodata",
+        reason_message: "contract.json declares rodata but no rodata.hex file was found",
+      };
+    }
+    const parsedRodata = parseHexInput(readFileSync(join(bundleDir, rodataRel), "utf8"));
+    if (!parsedRodata.ok) {
+      return {
+        id: contract.id,
+        version: contract.version,
+        bundle_dir: relDir,
+        legacy_target: contract.target,
+        verification_mode: contract.verification_mode,
+        status: "unqualified",
+        isa,
+        portable_targets: [],
+        code_bytes: bytes.length,
+        code_sha256: actualSha,
+        rodata_bytes: 0,
+        rodata_sha256: null,
+        verified_subject_digest: null,
+        max_stack_bytes: null,
+        reason_code: "catalog-invalid-rodata",
+        reason_message: parsedRodata.error.message,
+      };
+    }
+    rodataBytesLen = parsedRodata.bytes.length;
+    rodataSha = sha256Prefixed(Uint8Array.from(parsedRodata.bytes));
+    if (
+      (contract.rodata.bytes >= 0 && rodataBytesLen !== contract.rodata.bytes) ||
+      (contract.rodata.sha256.length > 0 && rodataSha !== contract.rodata.sha256)
+    ) {
+      return {
+        id: contract.id,
+        version: contract.version,
+        bundle_dir: relDir,
+        legacy_target: contract.target,
+        verification_mode: contract.verification_mode,
+        status: "unqualified",
+        isa,
+        portable_targets: [],
+        code_bytes: bytes.length,
+        code_sha256: actualSha,
+        rodata_bytes: rodataBytesLen,
+        rodata_sha256: rodataSha,
+        verified_subject_digest: null,
+        max_stack_bytes: null,
+        reason_code: "catalog-rodata-digest-mismatch",
+        reason_message: `rodata (${String(rodataBytesLen)} B, ${rodataSha}) does not match contract.json (${String(contract.rodata.bytes)} B, ${contract.rodata.sha256})`,
+      };
+    }
   }
 
   const coreRes = verifyCore({
@@ -325,6 +454,8 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
       portable_targets: [],
       code_bytes: bytes.length,
       code_sha256: actualSha,
+      rodata_bytes: rodataBytesLen,
+      rodata_sha256: rodataSha,
       verified_subject_digest: null,
       max_stack_bytes: null,
       reason_code: coreRes.code,
@@ -337,7 +468,7 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
     cpu_level: isa === "x86_64" ? "x86-64-v1" : "armv8.0-a",
     entry_mode: "leaf",
     core_sha256: actualSha,
-    rodata_sha256: EMPTY_RODATA_SHA256,
+    rodata_sha256: rodataSha,
     relative_layout_id: QUALIFY_CATALOG_RELATIVE_LAYOUT_ID,
     allowed_host_slots: [],
     max_stack_bytes: MAX_PORTABLE_STACK_BYTES,
@@ -357,6 +488,8 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
     portable_targets: isa === "x86_64" ? PORTABLE_TARGETS_X64 : PORTABLE_TARGETS_ARM64,
     code_bytes: bytes.length,
     code_sha256: actualSha,
+    rodata_bytes: rodataBytesLen,
+    rodata_sha256: rodataSha,
     verified_subject_digest: digest,
     max_stack_bytes: coreRes.maxStackBytes,
     reason_code: null,

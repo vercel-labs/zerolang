@@ -841,6 +841,7 @@ type SinglePortableRun = {
   readonly outcome: string;
   readonly exit: number | null;
   readonly stdout: string;
+  readonly stdout_hex?: string;
   readonly stderr: string;
   readonly core_sha256: string;
   readonly verified_subject_digest: string | null;
@@ -878,7 +879,6 @@ function executePortableCoreOnce(opts: {
     };
   }
   const rodataArr = Array.from(opts.rodataBytes);
-  const stdinStr = Buffer.from(opts.stdin).toString("utf8");
   const hostOs = detectHostOs();
   const hostIsa = detectHostIsa();
 
@@ -951,13 +951,15 @@ function executePortableCoreOnce(opts: {
         message: emu.message,
       };
     }
+    const emuStdoutBuf = Buffer.from(emu.stdout);
     return {
       ok: true,
       target: opts.target,
       mode: "emu",
       outcome: emu.outcome,
       exit: emu.exitCode,
-      stdout: Buffer.from(emu.stdout).toString("utf8"),
+      stdout: emuStdoutBuf.toString("utf8"),
+      stdout_hex: emuStdoutBuf.toString("hex"),
       stderr: Buffer.from(emu.stderr).toString("utf8"),
       core_sha256: coreSha,
       verified_subject_digest: null,
@@ -1003,7 +1005,7 @@ function executePortableCoreOnce(opts: {
       rodataBytes: rodataArr,
       allowedHostSlots: opts.slots,
       argv: opts.argv,
-      stdin: stdinStr,
+      stdin: opts.stdin,
       timeoutMs: opts.timeoutMs,
       sandbox: opts.seatbelt,
       unverified: opts.unverified,
@@ -1029,7 +1031,7 @@ function executePortableCoreOnce(opts: {
       rodataBytes: opts.rodataBytes,
       allowedHostSlots: opts.slots,
       args: opts.argv,
-      stdin: stdinStr,
+      stdin: opts.stdin,
       timeoutMs: opts.timeoutMs,
       unverified: opts.unverified,
     });
@@ -1073,10 +1075,12 @@ function executePortableCoreOnce(opts: {
       const binPath = join(dir, "prog");
       writeAtomicFile(binPath, packed.image, true);
       const child = spawnSync(binPath, opts.argv.slice(), {
-        input: stdinStr,
+        encoding: "latin1",
+        input: Buffer.from(opts.stdin).toString("latin1"),
         timeout: opts.timeoutMs,
-        encoding: "utf8",
       });
+      const outBuf = typeof child.stdout === "string" ? Buffer.from(child.stdout, "latin1") : Buffer.alloc(0);
+      const errBuf = typeof child.stderr === "string" ? Buffer.from(child.stderr, "latin1") : Buffer.alloc(0);
       if (child.error !== undefined) {
         const isTimeout = child.error.message.includes("ETIMEDOUT");
         return {
@@ -1085,8 +1089,9 @@ function executePortableCoreOnce(opts: {
           mode: "native",
           outcome: isTimeout ? "timeout" : "error",
           exit: null,
-          stdout: child.stdout ?? "",
-          stderr: child.stderr ?? "",
+          stdout: outBuf.toString("utf8"),
+          stdout_hex: outBuf.toString("hex"),
+          stderr: errBuf.toString("utf8"),
           core_sha256: coreSha,
           verified_subject_digest: packed.receipt.verified_subject_digest,
           code: isTimeout ? "timeout" : "exec-error",
@@ -1100,8 +1105,9 @@ function executePortableCoreOnce(opts: {
           mode: "native",
           outcome: "trapped",
           exit: null,
-          stdout: child.stdout ?? "",
-          stderr: child.stderr ?? "",
+          stdout: outBuf.toString("utf8"),
+          stdout_hex: outBuf.toString("hex"),
+          stderr: errBuf.toString("utf8"),
           core_sha256: coreSha,
           verified_subject_digest: packed.receipt.verified_subject_digest,
           code: child.signal,
@@ -1113,8 +1119,9 @@ function executePortableCoreOnce(opts: {
         mode: "native",
         outcome: "exited",
         exit: child.status ?? 0,
-        stdout: child.stdout ?? "",
-        stderr: child.stderr ?? "",
+        stdout: outBuf.toString("utf8"),
+        stdout_hex: outBuf.toString("hex"),
+        stderr: errBuf.toString("utf8"),
         core_sha256: coreSha,
         verified_subject_digest: packed.receipt.verified_subject_digest,
       };
