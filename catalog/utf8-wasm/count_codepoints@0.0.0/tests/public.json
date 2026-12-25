@@ -1,0 +1,144 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "ascii_5",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "68656c6c6f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "two_byte_e_acute",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "c3a9"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:2"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "three_byte_euro",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "e282ac"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "four_byte_emoji",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "f09f9880"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "mixed_multibyte",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "68656c6c6fc3a9f09f9880"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:11"
+          ],
+          "expected": "i32:7"
+        }
+      ]
+    },
+    {
+      "name": "only_continuations",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "8090a0bf"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "boundary_0x7f_0xc0_0xbf",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "7fc0bf"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    }
+  ]
+}

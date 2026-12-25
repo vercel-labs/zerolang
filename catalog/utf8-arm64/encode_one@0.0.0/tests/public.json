@@ -1,0 +1,245 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "ascii_nul",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cp": 0
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "dst": "00aaaaaa"
+      }
+    },
+    {
+      "name": "ascii_max",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cp": 127
+      },
+      "returns": {
+        "written": 1
+      },
+      "post": {
+        "dst": "7faaaaaa"
+      }
+    },
+    {
+      "name": "two_byte_e_acute",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cp": 233
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "dst": "c3a9aaaa"
+      }
+    },
+    {
+      "name": "two_byte_max",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cp": 2047
+      },
+      "returns": {
+        "written": 2
+      },
+      "post": {
+        "dst": "dfbfaaaa"
+      }
+    },
+    {
+      "name": "three_byte_euro",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cp": 8364
+      },
+      "returns": {
+        "written": 3
+      },
+      "post": {
+        "dst": "e282acaa"
+      }
+    },
+    {
+      "name": "three_byte_before_surr",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cp": 55295
+      },
+      "returns": {
+        "written": 3
+      },
+      "post": {
+        "dst": "ed9fbfaa"
+      }
+    },
+    {
+      "name": "surrogate_low_rejected",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cp": 55296
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "dst": "aaaaaaaa"
+      }
+    },
+    {
+      "name": "surrogate_high_rejected",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cp": 57343
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "dst": "aaaaaaaa"
+      }
+    },
+    {
+      "name": "three_byte_after_surr",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cp": 57344
+      },
+      "returns": {
+        "written": 3
+      },
+      "post": {
+        "dst": "ee8080aa"
+      }
+    },
+    {
+      "name": "four_byte_emoji",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cp": 128512
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "f09f9880"
+      }
+    },
+    {
+      "name": "four_byte_max",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cp": 1114111
+      },
+      "returns": {
+        "written": 4
+      },
+      "post": {
+        "dst": "f48fbfbf"
+      }
+    },
+    {
+      "name": "above_max_rejected",
+      "buffers": {
+        "dst": "aaaaaaaa"
+      },
+      "params": {
+        "dst": {
+          "buffer": "dst",
+          "offset": 0,
+          "len": 4
+        },
+        "cp": 1114112
+      },
+      "returns": {
+        "written": -1
+      },
+      "post": {
+        "dst": "aaaaaaaa"
+      }
+    }
+  ]
+}
