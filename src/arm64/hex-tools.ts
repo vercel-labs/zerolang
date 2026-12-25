@@ -875,8 +875,8 @@ const ARM64_LINT_MNEMONICS: readonly string[] = [
   "fabs", "fadd", "faddp", "fcmeq", "fcmge", "fcmgt", "fcmle", "fcmlt", "fcmp", "fcsel",
   "fcvt", "fcvtas", "fcvtau", "fcvtms", "fcvtmu", "fcvtns", "fcvtnu", "fcvtps", "fcvtpu",
   "fcvtzs", "fcvtzu", "fdiv", "fmadd", "fmax", "fmaxnm", "fmin", "fminnm", "fmla", "fmls",
-  "fmov", "fmsub", "fmul", "fneg", "fnmadd", "fnmsub", "fnmul", "frinta", "frinti",
-  "frintm", "frintn", "frintp", "frintx", "frintz", "fsqrt", "fsub",
+  "fmov", "fmsub", "fmul", "fneg", "fnmadd", "fnmsub", "fnmul", "frecpe", "frecps", "frinta", "frinti",
+  "frintm", "frintn", "frintp", "frintx", "frintz", "frsqrte", "frsqrts", "fsqrt", "fsub",
   "ins", "mla", "mls", "not", "pmul", "rev64",
   "sadalp", "saddlp", "scvtf", "shl", "sli", "smax", "smin", "smov", "sri", "sshr", "tbl", "trn1", "trn2",
   "uadalp", "uaddlp", "ucvtf", "umax", "umin", "umov", "ushr", "uzp1", "uzp2", "zip1", "zip2",
@@ -1994,7 +1994,294 @@ function checkArm64CallClobbers(
   }
 }
 
-/** Lints an AArch64 hex source: offset/branch checks, dual-decoder gate, comment claims, sp/xzr traps, call clobbers, and loop alignment. */
+type NewtonEstimateInfo = {
+  kind: "recip" | "rsqrt";
+  inputReg: string;
+  aliasedInput: boolean;
+  estOffset: number;
+};
+
+type NewtonStepInfo = {
+  kind: "recip" | "rsqrt";
+  estReg: string;
+  inputReg: string;
+};
+
+function isArm64VecNorm(norm: string): boolean {
+  return norm.startsWith("v") && norm.length >= 2;
+}
+
+function invalidateNewtonReg(
+  reg: string,
+  copyGroup: Map<string, number>,
+  estimates: Map<string, NewtonEstimateInfo>,
+  stepRegs: Map<string, NewtonStepInfo>,
+  clobberedInputs: Map<string, string>,
+): void {
+  copyGroup.delete(reg);
+  estimates.delete(reg);
+  stepRegs.delete(reg);
+  clobberedInputs.delete(reg);
+}
+
+function hasLiveCopyOf(copyGroup: ReadonlyMap<string, number>, reg: string, exclude: string): boolean {
+  const group = copyGroup.get(reg);
+  if (group === undefined) {
+    return false;
+  }
+  for (const [other, otherGroup] of copyGroup.entries()) {
+    if (other !== reg && other !== exclude && otherGroup === group) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function nextUsesRegAsBothFmulOps(
+  insns: readonly DecodedInsn[],
+  startIdx: number,
+  reg: string,
+  spanStart: number,
+  branchTargets: ReadonlySet<number>,
+  labelOffsets: ReadonlySet<number>,
+): boolean {
+  for (let i = startIdx; i < insns.length; i++) {
+    const nxt = insns[i] as DecodedInsn;
+    const abs = spanStart + nxt.offset;
+    if (branchTargets.has(abs) || labelOffsets.has(abs)) {
+      return false;
+    }
+    if (
+      nxt.opName === "fmul" &&
+      nxt.srcReg !== null &&
+      nxt.srcReg2 !== null &&
+      arm64NormalizeReg(nxt.srcReg) === reg &&
+      arm64NormalizeReg(nxt.srcReg2) === reg
+    ) {
+      return true;
+    }
+    for (let k = 0; k < nxt.writesRegs.length; k++) {
+      if (arm64NormalizeReg(nxt.writesRegs[k] as string) === reg) {
+        return false;
+      }
+    }
+    if (nxt.branchKind !== null || nxt.opClass === "ret" || nxt.opClass === "syscall") {
+      return false;
+    }
+  }
+  return false;
+}
+
+function checkArm64NewtonAliasing(
+  span: CodeSpan,
+  insns: readonly DecodedInsn[],
+  origin: number,
+  problems: LintFinding[],
+): void {
+  const branchTargets = new Set<number>();
+  for (const insn of insns) {
+    if (insn.branchTarget !== null) {
+      branchTargets.add(span.startByte + insn.branchTarget);
+    }
+  }
+  const labelOffsets = new Set<number>();
+  for (let i = 0; i < span.lines.length; i++) {
+    const rec = span.lines[i] as SourceLine;
+    if (rec.label !== null) {
+      labelOffsets.add(rec.startByte);
+    }
+  }
+
+  const copyGroup = new Map<string, number>();
+  let nextCopyGroupId = 1;
+  const estimates = new Map<string, NewtonEstimateInfo>();
+  const stepRegs = new Map<string, NewtonStepInfo>();
+  const clobberedInputs = new Map<string, string>();
+
+  const resetBlock = (): void => {
+    copyGroup.clear();
+    estimates.clear();
+    stepRegs.clear();
+    clobberedInputs.clear();
+  };
+
+  const spanLines = span.lines;
+  let lineCursor = 0;
+
+  for (let idx = 0; idx < insns.length; idx++) {
+    const insn = insns[idx] as DecodedInsn;
+    const absolute = span.startByte + insn.offset;
+    while (lineCursor < spanLines.length && (spanLines[lineCursor] as SourceLine).endByte <= absolute) {
+      lineCursor += 1;
+    }
+    const record = lineCursor < spanLines.length ? (spanLines[lineCursor] as SourceLine) : null;
+    if (branchTargets.has(absolute) || (record !== null && record.startByte === absolute && record.label !== null)) {
+      resetBlock();
+    }
+
+    const lineNum = record !== null ? record.line : (lineOfSpanOffset(span, insn.offset) ?? 1);
+    const authorComment = record !== null && record.startByte === absolute ? record.comment : "";
+    const place = {
+      line: lineNum,
+      offset: origin + absolute,
+      authorComment,
+      decodedMnemonic: insn.opName,
+      instructionOffset: origin + absolute,
+    };
+
+    const op = insn.opName;
+    if ((op === "frecpe" || op === "frsqrte") && insn.dstReg !== null && insn.srcReg !== null) {
+      const d = arm64NormalizeReg(insn.dstReg);
+      const s = arm64NormalizeReg(insn.srcReg);
+      const kind: "recip" | "rsqrt" = op === "frecpe" ? "recip" : "rsqrt";
+      const hasCopy = hasLiveCopyOf(copyGroup, s, d);
+      invalidateNewtonReg(d, copyGroup, estimates, stepRegs, clobberedInputs);
+      estimates.set(d, {
+        kind,
+        inputReg: s,
+        aliasedInput: d === s && !hasCopy,
+        estOffset: origin + absolute,
+      });
+    } else if (
+      (op === "frecps" || op === "frsqrts") &&
+      insn.dstReg !== null &&
+      insn.srcReg !== null &&
+      insn.srcReg2 !== null
+    ) {
+      const d = arm64NormalizeReg(insn.dstReg);
+      const a = arm64NormalizeReg(insn.srcReg);
+      const b = arm64NormalizeReg(insn.srcReg2);
+      const kind: "recip" | "rsqrt" = op === "frecps" ? "recip" : "rsqrt";
+      const estOp = kind === "recip" ? "frecpe" : "frsqrte";
+
+      const estA = estimates.get(a);
+      const estB = estimates.get(b);
+      let estReg: string | null = null;
+      let estInfo: NewtonEstimateInfo | null = null;
+      if (estA !== undefined && estA.kind === kind) {
+        estReg = a;
+        estInfo = estA;
+      } else if (estB !== undefined && estB.kind === kind) {
+        estReg = b;
+        estInfo = estB;
+      }
+
+      if (a === b) {
+        const msg =
+          estInfo !== null && estInfo.aliasedInput
+            ? "line " + String(lineNum) + ": " + op + " reads " + insn.srcReg +
+              " for both operands after in-place " + estOp + " at " + at(estInfo.estOffset) +
+              " overwrote its input"
+            : "line " + String(lineNum) + ": " + op + " aliases both source operands (" +
+              insn.srcReg + ", " + insn.srcReg2 + "), which corrupts a Newton-Raphson step";
+        problems.push({ severity: "problem", code: "newton-reg-alias", message: msg, ...place });
+      } else if (estInfo !== null && estInfo.aliasedInput) {
+        problems.push({
+          severity: "problem",
+          code: "newton-reg-alias",
+          message:
+            "line " + String(lineNum) + ": " + op + " uses " + estReg +
+            " whose " + estOp + " at " + at(estInfo.estOffset) +
+            " aliased destination and source (sd == sn) without preserving the input",
+          ...place,
+        });
+      } else if (clobberedInputs.has(a) || clobberedInputs.has(b)) {
+        const badReg = clobberedInputs.has(a) ? a : b;
+        const priorOp = clobberedInputs.get(badReg) as string;
+        problems.push({
+          severity: "problem",
+          code: "newton-reg-alias",
+          message:
+            "line " + String(lineNum) + ": " + op + " reads " + badReg +
+            ", which was already overwritten by an earlier " + priorOp + " step",
+          ...place,
+        });
+      } else if (
+        (kind === "recip" && estReg !== null && d === estReg && !hasLiveCopyOf(copyGroup, estReg, d)) ||
+        (kind === "rsqrt" &&
+          estimates.get(d)?.kind === "rsqrt" &&
+          !hasLiveCopyOf(copyGroup, d, d) &&
+          nextUsesRegAsBothFmulOps(insns, idx + 1, d, span.startByte, branchTargets, labelOffsets))
+      ) {
+        problems.push({
+          severity: "problem",
+          code: "newton-reg-alias",
+          message:
+            "line " + String(lineNum) + ": " + op + " destination " + insn.dstReg +
+            " aliases the live " + estOp + " estimate register, overwriting it before the multiply step",
+          ...place,
+        });
+      }
+
+      const inputReg = estReg === a ? b : estReg === b ? a : null;
+      invalidateNewtonReg(d, copyGroup, estimates, stepRegs, clobberedInputs);
+      if (inputReg !== null && d === inputReg) {
+        clobberedInputs.set(d, op);
+      }
+      if (estReg !== null && d !== estReg) {
+        stepRegs.set(d, { kind, estReg, inputReg: inputReg ?? "" });
+      }
+    } else if (op === "fmul" && insn.dstReg !== null && insn.srcReg !== null && insn.srcReg2 !== null) {
+      const d = arm64NormalizeReg(insn.dstReg);
+      const a = arm64NormalizeReg(insn.srcReg);
+      const b = arm64NormalizeReg(insn.srcReg2);
+      const stepA = stepRegs.get(a);
+      const stepB = stepRegs.get(b);
+      let refined: NewtonStepInfo | null = null;
+      if (stepA !== undefined && stepA.estReg === b) {
+        refined = stepA;
+      } else if (stepB !== undefined && stepB.estReg === a) {
+        refined = stepB;
+      }
+      invalidateNewtonReg(d, copyGroup, estimates, stepRegs, clobberedInputs);
+      if (refined !== null) {
+        estimates.set(d, {
+          kind: refined.kind,
+          inputReg: refined.inputReg,
+          aliasedInput: false,
+          estOffset: origin + absolute,
+        });
+      }
+    } else if ((op === "fmov" || op === "mov") && insn.dstReg !== null && insn.srcReg !== null) {
+      const d = arm64NormalizeReg(insn.dstReg);
+      const s = arm64NormalizeReg(insn.srcReg);
+      if (isArm64VecNorm(d) && isArm64VecNorm(s) && d !== s) {
+        const estSrc = estimates.get(s);
+        let group = copyGroup.get(s);
+        if (group === undefined) {
+          group = nextCopyGroupId;
+          nextCopyGroupId += 1;
+          copyGroup.set(s, group);
+        }
+        invalidateNewtonReg(d, copyGroup, estimates, stepRegs, clobberedInputs);
+        copyGroup.set(d, group);
+        if (estSrc !== undefined) {
+          estimates.set(d, { ...estSrc });
+        }
+      } else {
+        for (const w of insn.writesRegs) {
+          const nw = arm64NormalizeReg(w);
+          if (isArm64VecNorm(nw)) {
+            invalidateNewtonReg(nw, copyGroup, estimates, stepRegs, clobberedInputs);
+          }
+        }
+      }
+    } else {
+      for (const w of insn.writesRegs) {
+        const nw = arm64NormalizeReg(w);
+        if (isArm64VecNorm(nw)) {
+          invalidateNewtonReg(nw, copyGroup, estimates, stepRegs, clobberedInputs);
+        }
+      }
+    }
+
+    if (insn.branchKind !== null || insn.opClass === "ret" || insn.opClass === "syscall") {
+      resetBlock();
+    }
+  }
+}
+
+/** Lints an AArch64 hex source: offset/branch checks, dual-decoder gate, comment claims, sp/xzr traps, Newton aliasing, call clobbers, and loop alignment. */
 export function lintArm64Source(
   map: ByteSourceMap,
   base: number | null = null,
@@ -2122,6 +2409,7 @@ export function lintArm64Source(
         });
       }
     }
+    checkArm64NewtonAliasing(span, insns, origin, problems);
   }
 
   checkArm64CallClobbers(map, decoded.spans, origin, problems, advisories, maxCallClobberWork);
