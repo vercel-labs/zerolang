@@ -1,0 +1,31 @@
+0000: 31 c0                          ; xor eax, eax
+0002: 48 83 fe 02                    ; cmp rsi, 2
+0006: 72 57                          ; jb done
+0008: 0f b6 0f                       ; movzx ecx, byte [rdi]
+000b: 89 ca                          ; mov edx, ecx
+000d: 83 e2 0f                       ; and edx, 0x0f
+0010: 83 fa 08                       ; cmp edx, 8
+0013: 75 4a                          ; jne done
+0015: 89 ca                          ; mov edx, ecx
+0017: c1 ea 04                       ; shr edx, 4
+001a: 83 fa 07                       ; cmp edx, 7
+001d: 77 40                          ; ja done
+001f: 0f b6 57 01                    ; movzx edx, byte [rdi+1]
+0023: c1 e1 08                       ; shl ecx, 8
+0026: 09 d1                          ; or ecx, edx
+0028: 89 c8                          ; mov eax, ecx
+002a: 49 b8 11 42 08 00 00 00 00 00  ; mov r8, 0x84211
+0034: 49 0f af c0                    ; imul rax, r8
+0038: 48 c1 e8 18                    ; shr rax, 24
+003c: 48 6b c0 1f                    ; imul rax, rax, 31
+0040: 39 c8                          ; cmp eax, ecx
+0042: 75 19                          ; jne fail
+0044: b8 02 00 00 00                 ; mov eax, 2
+0049: f7 c2 20 00 00 00              ; test edx, 0x20
+004f: 74 0b                          ; jz done2
+0051: 48 83 fe 06                    ; cmp rsi, 6
+0055: 72 06                          ; jb fail
+0057: b8 06 00 00 00                 ; mov eax, 6
+005c: c3                             ; done2: ret
+005d: 31 c0                          ; fail: xor eax, eax
+005f: c3                             ; done: ret
