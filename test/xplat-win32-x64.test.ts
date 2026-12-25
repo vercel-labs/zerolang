@@ -592,10 +592,17 @@ test(
       leaRo("rdi", sF1.at); fsX64.push(0xbe, ...le32(sF1.len), 0xba, ...le32(0o644)); fCall(24); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
       leaRo("rdi", sF1.at); fsX64.push(0xbe, ...le32(sF1.len)); leaRo("rdx", sF2.at); fsX64.push(0xb9, ...le32(sF2.len)); fCall(20); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
       leaRo("rdi", sF2.at); fsX64.push(0xbe, ...le32(sF2.len)); leaRo("rdx", sF3.at); fsX64.push(0xb9, ...le32(sF3.len), 0x45, 0x31, 0xc0); fCall(21); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
-      // 9. dir_open(file)<0; dir_open(dir)>0 -> dir_read > 0 -> dir_close == 0
+      // 9. dir_open(file)<0; dir_open(dir)>0 -> undersized dir_read(1)==-22 (keeps pending!) -> retry dir_read(64)>0 with trailing '\n' (0x0a) -> dir_close == 0
       leaRo("rdi", sF2.at); fsX64.push(0xbe, ...le32(sF2.len)); fCall(15); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x89);
       leaRo("rdi", sD.at); fsX64.push(0xbe, ...le32(sD.len)); fCall(15); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x8e); fsX64.push(0x49, 0x89, 0xc6);
+      // Undersized buffer (1 byte, too small even for ".\n") must return -22 (-EINVAL) without consuming entry
+      fsX64.push(0x4c, 0x89, 0xf7, 0x4c, 0x89, 0xee, 0xba, ...le32(1)); fCall(16); fsX64.push(0x48, 0x83, 0xf8, 0xea); fJcc(0x85);
+      // Retry with 64-byte buffer: must return >0 AND end with '\n' (0x0a), NOT NUL (0x00)
       fsX64.push(0x4c, 0x89, 0xf7, 0x4c, 0x89, 0xee, 0xba, ...le32(64)); fCall(16); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x8e);
+      fsX64.push(0x41, 0x80, 0x7c, 0x05, 0xff, 0x0a); fJcc(0x85); // cmp byte [r13 + rax - 1], 0x0a
+      // Verify second entry is also present (undersized read did not skip first entry; >= 2 entries exist)
+      fsX64.push(0x4c, 0x89, 0xf7, 0x4c, 0x89, 0xee, 0xba, ...le32(64)); fCall(16); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x8e);
+      fsX64.push(0x41, 0x80, 0x7c, 0x05, 0xff, 0x0a); fJcc(0x85); // cmp byte [r13 + rax - 1], 0x0a
       fsX64.push(0x4c, 0x89, 0xf7); fCall(17); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
       // 10. unlink b.txt, c.txt, rmdir d1; write "FS_OK", exit(0)
       leaRo("rdi", sF2.at); fsX64.push(0xbe, ...le32(sF2.len), 0x31, 0xd2); fCall(19); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);

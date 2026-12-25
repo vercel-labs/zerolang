@@ -1382,16 +1382,16 @@ d0 00 00 d0                    ; 2194: adrp x16, +0x1a000             -> 0x1C000
 00 02 3f d6                    ; 219c: blr x16
 80 00 00 35                    ; 21a0: cbnz w0, +0x10                 -> 0x21b0 (.emit)
 e0 17 40 f9                    ; 21a4: ldr x0, [sp, #0x28]
-42 03 00 94                    ; 21a8: bl +0xd08                      -> 0x2eb0 (dir_mark_eof)
+46 03 00 94                    ; 21a8: bl +0xd18                      -> 0x2ec0 (dir_mark_eof)
 08 00 00 14                    ; 21ac: b +0x20                        -> 0x21cc (.done)
 ; .emit (21b0):
 e0 13 40 f9                    ; 21b0: ldr x0, [sp, #0x20]
-2b 03 00 94                    ; 21b4: bl +0xcac                      -> 0x2e60 (append_lf_utf16 -> x0=cch, x2=cFileName!)
-e3 03 00 2a                    ; 21b8: mov w3, w0
-e0 03 02 aa                    ; 21bc: mov x0, x2
-24 00 80 52                    ; 21c0: mov w4, #1
-e1 0b 41 a9                    ; 21c4: ldp x1, x2, [sp, #0x10]
-56 ff ff 97                    ; 21c8: bl -0x2a8                      -> 0x1f20 (emit_utf16_out)
+2b 03 00 94                    ; 21b4: bl +0xcac                      -> 0x2e60 (append_lf_utf16 -> x0=cFileName, w3=cch, w4=1)
+e1 0b 41 a9                    ; 21b8: ldp x1, x2, [sp, #0x10]
+59 ff ff 97                    ; 21bc: bl -0x29c                      -> 0x1f20 (emit_utf16_out)
+60 00 00 b6                    ; 21c0: tbz x0, #63, +0x0c             -> 0x21cc (.done: success!)
+e1 17 40 f9                    ; 21c4: ldr x1, [sp, #0x28]            ; idx
+e2 03 00 94                    ; 21c8: bl +0xf88                      -> 0x3150 (dir_mark_pending: preserves x0)
 ; .done (21cc):
 bf 03 00 91                    ; 21cc: mov sp, x29
 fd 7b c4 a8                    ; 21d0: ldp x29, x30, [sp], #0x40
@@ -2253,7 +2253,9 @@ c0 03 5f d6                    ; 2e50: ret
 `,
   },
 
-  // === S12. append_lf_utf16 at 0x2E60 (self_verified, leaf) ===
+  // === S12. append_lf_utf16 at 0x2E60 (self_verified, leaf, idempotent on retry) ===
+  // Input: x0 = dirSlot. Appends '\n' (0x0a) at end of cFileName (stopping at NUL or existing '\n').
+  // Output: x0 = cFileName, w3 = cchWithLf, w4 = 1.
   {
     name: "append_lf_utf16",
     rva: 0x2e60,
@@ -2270,36 +2272,40 @@ c0 03 5f d6                    ; 2e50: ret
 03 1c 40 92                    ; 2e74: and x3, x0, #0xff
 44 04 03 8b                    ; 2e78: add x4, x2, x3, lsl #1
 85 00 40 79                    ; 2e7c: ldrh w5, [x4, #0]
-85 00 00 34                    ; 2e80: cbz w5, +0x10                  -> 0x2e90 (.done)
-00 04 00 91                    ; 2e84: add x0, x0, #1
-1f fc 03 f1                    ; 2e88: cmp x0, #255
-43 ff ff 54                    ; 2e8c: b.lo -0x18                     -> 0x2e74
-; .done (2e90):
-03 1c 40 92                    ; 2e90: and x3, x0, #0xff
-44 04 03 8b                    ; 2e94: add x4, x2, x3, lsl #1
-45 01 80 52                    ; 2e98: mov w5, #0x0a
-85 00 00 79                    ; 2e9c: strh w5, [x4, #0]
-00 04 00 91                    ; 2ea0: add x0, x0, #1
-c0 03 5f d6                    ; 2ea4: ret
+c5 00 00 34                    ; 2e80: cbz w5, +0x18                  -> 0x2e98 (.done)
+bf 28 00 71                    ; 2e84: cmp w5, #0x0a                  ; already LF from retried dir_read?
+80 00 00 54                    ; 2e88: b.eq +0x10                     -> 0x2e98 (.done)
+00 04 00 91                    ; 2e8c: add x0, x0, #1
+1f fc 03 f1                    ; 2e90: cmp x0, #255
+03 ff ff 54                    ; 2e94: b.lo -0x20                     -> 0x2e74 (.loop)
+; .done (2e98):
+03 1c 40 92                    ; 2e98: and x3, x0, #0xff
+44 04 03 8b                    ; 2e9c: add x4, x2, x3, lsl #1
+45 01 80 52                    ; 2ea0: mov w5, #0x0a
+85 00 00 79                    ; 2ea4: strh w5, [x4, #0]
+03 04 00 11                    ; 2ea8: add w3, w0, #1                 ; w3 = cchWithLf
+e0 03 02 aa                    ; 2eac: mov x0, x2                     ; x0 = cFileName
+24 00 80 52                    ; 2eb0: mov w4, #1                     ; w4 = isDirRead = 1
+c0 03 5f d6                    ; 2eb4: ret
 `,
   },
 
-  // === S13. dir_mark_eof at 0x2EB0 (self_verified, leaf) ===
+  // === S13. dir_mark_eof at 0x2EC0 (self_verified, leaf) ===
   // Input: x0 = idx (3..1023). Sets handleTable[idx].active = 4 (EOF), returns x0 = 0.
   {
     name: "dir_mark_eof",
-    rva: 0x2eb0,
+    rva: 0x2ec0,
     slotIndex: -1,
     unwind: "leaf",
     kind: "self_verified",
     hex: `
-01 24 40 92                    ; 2eb0: and x1, x0, #0x3ff
-22 01 00 90                    ; 2eb4: adrp x2, +0x24000              -> 0x26000
-42 10 01 8b                    ; 2eb8: add x2, x2, x1, lsl #4
-83 00 80 52                    ; 2ebc: mov w3, #4
-43 28 00 39                    ; 2ec0: strb w3, [x2, #10]
-00 00 80 d2                    ; 2ec4: mov x0, #0
-c0 03 5f d6                    ; 2ec8: ret
+01 24 40 92                    ; 2ec0: and x1, x0, #0x3ff
+22 01 00 90                    ; 2ec4: adrp x2, +0x24000              -> 0x26000
+42 10 01 8b                    ; 2ec8: add x2, x2, x1, lsl #4
+83 00 80 52                    ; 2ecc: mov w3, #4
+43 28 00 39                    ; 2ed0: strb w3, [x2, #10]
+00 00 80 d2                    ; 2ed4: mov x0, #0
+c0 03 5f d6                    ; 2ed8: ret
 `,
   },
 
@@ -2519,6 +2525,24 @@ fd 03 00 91                    ; 3104: mov x29, sp
 bf 03 00 91                    ; 3138: mov sp, x29
 fd 7b c1 a8                    ; 313c: ldp x29, x30, [sp], #0x10
 c0 03 5f d6                    ; 3140: ret
+`,
+  },
+
+  // === S21. dir_mark_pending at 0x3150 (self_verified, leaf) ===
+  // Input: x1 = idx (3..1023), x0 = error return value (preserved). Sets handleTable[idx].active = 2 (pending).
+  {
+    name: "dir_mark_pending",
+    rva: 0x3150,
+    slotIndex: -1,
+    unwind: "leaf",
+    kind: "self_verified",
+    hex: `
+21 24 40 92                    ; 3150: and x1, x1, #0x3ff
+02 01 00 f0                    ; 3154: adrp x2, +0x23000              -> 0x26000
+42 10 01 8b                    ; 3158: add x2, x2, x1, lsl #4
+43 00 80 52                    ; 315c: mov w3, #2
+43 28 00 39                    ; 3160: strb w3, [x2, #10]
+c0 03 5f d6                    ; 3164: ret
 `,
   },
 ];

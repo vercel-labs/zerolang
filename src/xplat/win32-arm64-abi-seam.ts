@@ -1080,6 +1080,7 @@ export function verifyWin32Arm64AbiSeam(
           "append_dir_wildcard",
           "append_lf_utf16",
           "dir_mark_eof",
+          "dir_mark_pending",
           "nul_term_pathW",
           "copy_stat_out",
           "dir_read_prep",

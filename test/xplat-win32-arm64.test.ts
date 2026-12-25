@@ -1410,9 +1410,14 @@ function buildArm64Fs12To25Program(baseDir: string): { coreBytes: number[]; roda
   loadStr(0, 1, sF2); loadStr(2, 3, sF3); movImm(4, 0); callSlot(21); checkZero(22);
   loadStr(0, 1, sF2); callSlot(15); checkNeg(23);
   loadStr(0, 1, sD); callSlot(15); checkPos(24); emit(0xaa0003f4);
-  // Zero-length host_dir_read(dh, buf, 0) must return -22 (-EINVAL)
+  // Zero-length & undersized (1 B) host_dir_read must return -22 (-EINVAL) without consuming the pending entry!
   emit(0xaa1403e0, 0xaa1503e1); movImm(2, 0); callSlot(16); emit(0xb100581f, 0x54000060); fail(34);
+  emit(0xaa1403e0, 0xaa1503e1); movImm(2, 1); callSlot(16); emit(0xb100581f, 0x54000060); fail(35);
+  // Retrying with 64 B must emit entry #1 ending with '\n' (0x0a), then entry #2 ending with '\n' (0x0a)
   emit(0xaa1403e0, 0xaa1503e1); movImm(2, 64); callSlot(16); checkPos(25);
+  emit(0xd1000409, 0x38696aa9); checkEq(9, 0x0a, 36); // sub x9, x0, #1; ldrb w9, [x21, x9] == '\n'
+  emit(0xaa1403e0, 0xaa1503e1); movImm(2, 64); callSlot(16); checkPos(37);
+  emit(0xd1000409, 0x38696aa9); checkEq(9, 0x0a, 38); // sub x9, x0, #1; ldrb w9, [x21, x9] == '\n'
   emit(0xaa1403e0); callSlot(17); checkZero(26);
   loadStr(0, 1, sF2); movImm(2, 0); callSlot(19); checkZero(27);
   loadStr(0, 1, sF3); movImm(2, 0); callSlot(19); checkZero(28);

@@ -1097,7 +1097,7 @@ c3                             ; 1e50: ret
 `,
   },
 
-  // === 26. slot_16_dir_read at 0x1EF0 (102 B <= 128 B) ===
+  // === 26. slot_16_dir_read at 0x1EF0 (114 B <= 128 B) ===
   {
     name: "slot_16_dir_read",
     rva: 0x1ef0,
@@ -1112,7 +1112,7 @@ c3                             ; 1e50: ret
 48 89 55 f0                    ; 1f00: mov [rbp - 16], rdx             ; len
 e8 07 0e 00 00                 ; 1f04: call +0x0e07                    -> 0x2d10 (dir_read_prep)
 48 85 c0                       ; 1f09: test rax, rax
-7e 43                          ; 1f0c: jle +67                         -> 0x1f51 (.ret)
+7e 50                          ; 1f0c: jle +80                         -> 0x1f5e (.ret)
 48 89 55 e8                    ; 1f0e: mov [rbp - 24], rdx             ; &dirFindData[dirSlot]
 4c 89 45 e0                    ; 1f12: mov [rbp - 32], r8              ; &entry
 83 f8 01                       ; 1f16: cmp eax, 1                      ; pending?
@@ -1123,7 +1123,7 @@ ff 15 a7 a1 01 00              ; 1f1b: call [rip + 0x1a1a7]            -> IAT[25
 48 8b 45 e0                    ; 1f25: mov rax, [rbp - 32]
 c6 40 0a 04                    ; 1f29: mov byte [rax + 10], 4          ; EOF
 31 c0                          ; 1f2d: xor eax, eax
-eb 20                          ; 1f2f: jmp +32                         -> 0x1f51 (.ret)
+eb 2d                          ; 1f2f: jmp +45                         -> 0x1f5e (.ret)
 ; .emit (0x1f31):
 48 8b 7d e8                    ; 1f31: mov rdi, [rbp - 24]
 48 83 c7 2c                    ; 1f35: add rdi, 44                     ; cFileName
@@ -1132,10 +1132,14 @@ eb 20                          ; 1f2f: jmp +32                         -> 0x1f51
 b9 ff ff ff ff                 ; 1f41: mov ecx, -1
 41 b8 01 00 00 00              ; 1f46: mov r8d, 1
 e8 2f 04 00 00                 ; 1f4c: call +0x042f                    -> 0x2380 (emit_utf16_out)
-; .ret (0x1f51):
-48 89 ec                       ; 1f51: mov rsp, rbp
-5d                             ; 1f54: pop rbp
-c3                             ; 1f55: ret
+48 85 c0                       ; 1f51: test rax, rax
+79 08                          ; 1f54: jns +8                          -> 0x1f5e (.ret)
+48 8b 55 e0                    ; 1f56: mov rdx, [rbp - 32]             ; &entry
+c6 42 0a 02                    ; 1f5a: mov byte [rdx + 10], 2          ; keep pending on error so retry does not skip entry
+; .ret (0x1f5e):
+48 89 ec                       ; 1f5e: mov rsp, rbp
+5d                             ; 1f61: pop rbp
+c3                             ; 1f62: ret
 `,
   },
 
@@ -1452,7 +1456,7 @@ c3                             ; 236e: ret
 55                             ; 2380: push rbp
 48 89 e5                       ; 2381: mov rbp, rsp
 48 83 e4 f0                    ; 2384: and rsp, -16
-48 83 ec 50                    ; 2388: sub rsp, 0x50
+48 83 ec 60                    ; 2388: sub rsp, 0x60                   ; keep [rsp+0x38] disjoint from [rbp-20]
 48 89 75 f8                    ; 238c: mov [rbp - 8], rsi              ; out
 48 89 55 f0                    ; 2390: mov [rbp - 16], rdx             ; outLen
 44 89 45 ec                    ; 2394: mov [rbp - 20], r8d             ; appendNl
