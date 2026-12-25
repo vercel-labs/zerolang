@@ -17,14 +17,22 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { AGENT_ENV_SIGNALS } from "../../src/cli/output-mode.ts";
 import type { EvalCaps, GateConfig, RunStatus } from "../catalog-stdlib/scoring.ts";
 import { compareGateArms, type AxisMultiplier, type GateEvalRecord, type PairedArmSummary } from "./scoring.ts";
 
-export const AX_SURFACE_SCHEMA = "zerolang-ax-surface-v1";
+export const AX_SURFACE_SCHEMA = "zerolang-ax-surface-v2";
 export const AX_SCORE_SCHEMA = "zerolang-ax-score-v1";
+export const AX_CI_VERDICT_SCHEMA = "zerolang-ax-verdict-v1";
 
 export type SurfaceFileEntry = {
   readonly path: string;
+  readonly bytes: number;
+  readonly sha256: string;
+};
+
+export type SurfaceProbeEntry = {
+  readonly name: string;
   readonly bytes: number;
   readonly sha256: string;
 };
@@ -39,6 +47,10 @@ export type LinuxAgentSurfaceSnapshot = {
   readonly help_text_sha256: string;
   readonly help_json_bytes: number;
   readonly help_json_sha256: string;
+  readonly mcp_tools_count: number;
+  readonly mcp_tools_list_bytes: number;
+  readonly mcp_tools_list_sha256: string;
+  readonly cli_probes: readonly SurfaceProbeEntry[];
   readonly manifest_tasks_sha256: string;
   readonly overall_sha256: string;
 };
@@ -49,9 +61,26 @@ export type SurfaceDiffResult = {
   readonly code: "tier1-identical" | "tier1-surface-changed";
   readonly skill_md_changed: boolean;
   readonly skill_md_byte_delta: number;
+  readonly mcp_tools_changed: boolean;
+  readonly mcp_tools_byte_delta: number;
   readonly changed_fields: readonly string[];
   readonly requires_tier2_live: boolean;
 };
+
+export type AxCiVerdict = {
+  readonly schema: typeof AX_CI_VERDICT_SCHEMA;
+  readonly base_sha: string;
+  readonly head_sha: string;
+  readonly base_surface_sha256: string;
+  readonly head_surface_sha256: string;
+  readonly aa_pass: boolean;
+  readonly raw_jsonl_sha256: string;
+  readonly score: AxScoreVerdict;
+};
+
+export type AxCiVerdictCheckResult =
+  | { readonly ok: true; readonly code: "tier2-verdict-verified"; readonly verdict_path: string | null }
+  | { readonly ok: false; readonly code: string; readonly message: string };
 
 export type AxFailureCode =
   | "ax-malformed-jsonl"
@@ -114,19 +143,35 @@ function sha256Hex(data: Buffer | string): string {
   return "sha256:" + createHash("sha256").update(data).digest("hex");
 }
 
-function runZeroHelp(rootDir: string, zeroCmd: readonly string[], args: readonly string[]): Buffer {
+const CLI_SURFACE_FIXTURE = "bench/catalog-stdlib/references/p0_t01_utf8_count.x86_64.hex";
+
+function cleanZeroEnv(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, ZERO_EXPERIMENTAL: "", ZERO_OUTPUT: "" };
+  for (let i = 0; i < AGENT_ENV_SIGNALS.length; i++) {
+    delete env[AGENT_ENV_SIGNALS[i]!];
+  }
+  return env;
+}
+
+function runZeroSubcommand(
+  rootDir: string,
+  zeroCmd: readonly string[],
+  args: readonly string[],
+  stdinText?: string,
+): Buffer {
   const bin = zeroCmd[0];
   if (bin === undefined) {
     throw new Error("zeroCmd must have at least one element");
   }
   const res = spawnSync(bin, [...zeroCmd.slice(1), ...args], {
     cwd: rootDir,
+    input: stdinText !== undefined ? Buffer.from(stdinText, "utf8") : undefined,
     encoding: "buffer",
     timeout: 30_000,
-    env: { ...process.env, ZERO_EXPERIMENTAL: "" },
+    env: cleanZeroEnv(),
   });
   if (res.error !== undefined) {
-    throw new Error(`failed to execute zero help (${args.join(" ")}): ${res.error.message}`);
+    throw new Error(`failed to execute zero (${args.join(" ")}): ${res.error.message}`);
   }
   if (res.status !== 0) {
     const errText = res.stderr ? res.stderr.toString("utf8") : "";
@@ -135,7 +180,60 @@ function runZeroHelp(rootDir: string, zeroCmd: readonly string[], args: readonly
   return res.stdout ?? Buffer.alloc(0);
 }
 
-/** Computes a deterministic Tier-1 snapshot of the Linux agent-visible surface. */
+/** Captures the canonical `tools/list` result payload from `zero mcp`. */
+function runZeroMcpToolsList(
+  rootDir: string,
+  zeroCmd: readonly string[],
+): { readonly count: number; readonly bytes: number; readonly sha256: string } {
+  const req = [
+    JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-03-26",
+        capabilities: {},
+        clientInfo: { name: "ax-gate", version: "1" },
+      },
+    }),
+    JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }),
+  ].join("\n") + "\n";
+
+  const outText = runZeroSubcommand(rootDir, zeroCmd, ["mcp"], req).toString("utf8");
+  const lines = outText.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (lines.length < 2) {
+    throw new Error(`zero mcp returned ${String(lines.length)} lines, expected at least 2`);
+  }
+  const resp = JSON.parse(lines[1]!) as { id?: unknown; result?: { tools?: unknown } };
+  if (resp.id !== 2 || resp.result === undefined || !Array.isArray(resp.result.tools)) {
+    throw new Error("zero mcp tools/list response missing valid result.tools array");
+  }
+  const canonical = JSON.stringify(resp.result);
+  return {
+    count: resp.result.tools.length,
+    bytes: Buffer.byteLength(canonical, "utf8"),
+    sha256: sha256Hex(canonical),
+  };
+}
+
+/** Captures deterministic default CLI output probes on a pinned reference hex fixture. */
+function runZeroCliProbes(rootDir: string, zeroCmd: readonly string[]): SurfaceProbeEntry[] {
+  const probes: readonly { readonly name: string; readonly args: readonly string[] }[] = [
+    { name: "lint:compact", args: ["lint", "--file", CLI_SURFACE_FIXTURE, "--compact"] },
+    { name: "lint:full", args: ["lint", "--file", CLI_SURFACE_FIXTURE, "--no-compact"] },
+    { name: "verify-leaf:compact", args: ["verify-leaf", "--file", CLI_SURFACE_FIXTURE, "--compact"] },
+    { name: "verify-leaf:full", args: ["verify-leaf", "--file", CLI_SURFACE_FIXTURE, "--no-compact"] },
+  ];
+  const entries: SurfaceProbeEntry[] = [];
+  for (let i = 0; i < probes.length; i++) {
+    const p = probes[i]!;
+    const out = runZeroSubcommand(rootDir, zeroCmd, p.args);
+    entries.push({ name: p.name, bytes: out.length, sha256: sha256Hex(out) });
+  }
+  return entries;
+}
+
+/** Computes a deterministic Tier-1 snapshot of the Linux surface (docs, CLI help, MCP tools/list, and CLI probes). */
 export function computeLinuxAgentSurface(opts: {
   readonly rootDir: string;
   readonly zeroCmd?: readonly string[];
@@ -159,8 +257,10 @@ export function computeLinuxAgentSurface(opts: {
     }
   }
 
-  const helpTextBuf = runZeroHelp(rootDir, zeroCmd, ["--help"]);
-  const helpJsonBuf = runZeroHelp(rootDir, zeroCmd, ["--help", "--json"]);
+  const helpTextBuf = runZeroSubcommand(rootDir, zeroCmd, ["--help"]);
+  const helpJsonBuf = runZeroSubcommand(rootDir, zeroCmd, ["--help", "--json"]);
+  const mcpTools = runZeroMcpToolsList(rootDir, zeroCmd);
+  const cliProbes = runZeroCliProbes(rootDir, zeroCmd);
 
   const manifestRaw = readFileSync(join(rootDir, "bench", "gate-eval", "manifest.json"), "utf8");
   const manifestObj = JSON.parse(manifestRaw) as { tasks?: unknown };
@@ -176,6 +276,10 @@ export function computeLinuxAgentSurface(opts: {
     help_text_sha256: sha256Hex(helpTextBuf),
     help_json_bytes: helpJsonBuf.length,
     help_json_sha256: sha256Hex(helpJsonBuf),
+    mcp_tools_count: mcpTools.count,
+    mcp_tools_list_bytes: mcpTools.bytes,
+    mcp_tools_list_sha256: mcpTools.sha256,
+    cli_probes: cliProbes,
     manifest_tasks_sha256: manifestTasksSha,
   };
 
@@ -185,12 +289,15 @@ export function computeLinuxAgentSurface(opts: {
   };
 }
 
-/** Compares two Tier-1 snapshots and reports whether any Linux agent-visible byte changed. */
+/** Compares two Tier-1 snapshots and reports whether any surface byte changed. */
 export function compareLinuxAgentSurface(
   baseline: LinuxAgentSurfaceSnapshot,
   candidate: LinuxAgentSurfaceSnapshot,
 ): SurfaceDiffResult {
   const changed: string[] = [];
+  if (baseline.schema !== candidate.schema) {
+    changed.push("schema");
+  }
   const skillMdChanged =
     baseline.skill_md_sha256 !== candidate.skill_md_sha256 ||
     baseline.skill_md_bytes !== candidate.skill_md_bytes;
@@ -218,6 +325,33 @@ export function compareLinuxAgentSurface(
 
   if (baseline.help_text_sha256 !== candidate.help_text_sha256) changed.push("zero --help");
   if (baseline.help_json_sha256 !== candidate.help_json_sha256) changed.push("zero --help --json");
+
+  const mcpToolsChanged =
+    baseline.mcp_tools_list_sha256 !== candidate.mcp_tools_list_sha256 ||
+    baseline.mcp_tools_list_bytes !== candidate.mcp_tools_list_bytes ||
+    baseline.mcp_tools_count !== candidate.mcp_tools_count;
+  if (mcpToolsChanged) changed.push("zero mcp tools/list");
+
+  const baseProbes = new Map<string, SurfaceProbeEntry>();
+  for (let i = 0; i < baseline.cli_probes.length; i++) {
+    const p = baseline.cli_probes[i]!;
+    baseProbes.set(p.name, p);
+  }
+  const candProbes = new Map<string, SurfaceProbeEntry>();
+  for (let i = 0; i < candidate.cli_probes.length; i++) {
+    const p = candidate.cli_probes[i]!;
+    candProbes.set(p.name, p);
+  }
+  const allProbeNames = Array.from(new Set([...baseProbes.keys(), ...candProbes.keys()])).sort();
+  for (let i = 0; i < allProbeNames.length; i++) {
+    const name = allProbeNames[i]!;
+    const b = baseProbes.get(name);
+    const c = candProbes.get(name);
+    if (b === undefined || c === undefined || b.sha256 !== c.sha256 || b.bytes !== c.bytes) {
+      changed.push(`cli-probe:${name}`);
+    }
+  }
+
   if (baseline.manifest_tasks_sha256 !== candidate.manifest_tasks_sha256) {
     changed.push("bench/gate-eval/manifest.json#tasks");
   }
@@ -229,9 +363,79 @@ export function compareLinuxAgentSurface(
     code: identical ? "tier1-identical" : "tier1-surface-changed",
     skill_md_changed: skillMdChanged,
     skill_md_byte_delta: candidate.skill_md_bytes - baseline.skill_md_bytes,
+    mcp_tools_changed: mcpToolsChanged,
+    mcp_tools_byte_delta: candidate.mcp_tools_list_bytes - baseline.mcp_tools_list_bytes,
     changed_fields: changed,
     requires_tier2_live: !identical,
   };
+}
+
+const SHA256_RE = /^sha256:[0-9a-f]{64}$/;
+const GIT_SHA_RE = /^[0-9a-f]{7,40}$/;
+
+/** Validates a checked-in Tier-2 CI verdict artifact fail-closed against expected surface and commit SHAs. */
+export function verifyTier2CiVerdict(
+  raw: unknown,
+  expected: {
+    readonly baseSurfaceSha256: string;
+    readonly headSurfaceSha256: string;
+    readonly baseSha?: string | null;
+    readonly headSha?: string | null;
+    readonly verdictPath?: string | null;
+  },
+): AxCiVerdictCheckResult {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return { ok: false, code: "ax-verdict-malformed", message: "verdict is not a JSON object" };
+  }
+  const obj = raw as Record<string, unknown>;
+  if (obj["schema"] !== AX_CI_VERDICT_SCHEMA) {
+    return { ok: false, code: "ax-verdict-schema", message: `expected schema ${AX_CI_VERDICT_SCHEMA}` };
+  }
+  const baseSha = obj["base_sha"];
+  const headSha = obj["head_sha"];
+  if (typeof baseSha !== "string" || !GIT_SHA_RE.test(baseSha) || typeof headSha !== "string" || !GIT_SHA_RE.test(headSha)) {
+    return { ok: false, code: "ax-verdict-sha-invalid", message: "verdict must carry valid hex base_sha and head_sha" };
+  }
+  if (expected.baseSha !== undefined && expected.baseSha !== null && baseSha !== expected.baseSha) {
+    return { ok: false, code: "ax-verdict-base-sha-mismatch", message: `verdict base_sha ${baseSha} !== ${expected.baseSha}` };
+  }
+  if (expected.headSha !== undefined && expected.headSha !== null && headSha !== expected.headSha) {
+    return { ok: false, code: "ax-verdict-head-sha-mismatch", message: `verdict head_sha ${headSha} !== ${expected.headSha}` };
+  }
+  if (obj["base_surface_sha256"] !== expected.baseSurfaceSha256) {
+    return { ok: false, code: "ax-verdict-base-surface-mismatch", message: "verdict base_surface_sha256 does not match base snapshot" };
+  }
+  if (obj["head_surface_sha256"] !== expected.headSurfaceSha256) {
+    return { ok: false, code: "ax-verdict-head-surface-mismatch", message: "verdict head_surface_sha256 does not match candidate snapshot" };
+  }
+  if (obj["aa_pass"] !== true) {
+    return { ok: false, code: "ax-verdict-aa-not-passed", message: "verdict requires aa_pass: true" };
+  }
+  const rawLogSha = obj["raw_jsonl_sha256"];
+  if (typeof rawLogSha !== "string" || !SHA256_RE.test(rawLogSha)) {
+    return { ok: false, code: "ax-verdict-log-digest-invalid", message: "verdict requires valid sha256 raw_jsonl_sha256" };
+  }
+  const score = obj["score"];
+  if (typeof score !== "object" || score === null || Array.isArray(score)) {
+    return { ok: false, code: "ax-verdict-score-missing", message: "verdict missing score object" };
+  }
+  const s = score as Record<string, unknown>;
+  if (
+    s["schema"] !== AX_SCORE_SCHEMA ||
+    s["ok"] !== true ||
+    s["code"] !== "ax-pass" ||
+    s["compare_wall"] !== true ||
+    typeof s["total_pairs"] !== "number" ||
+    !Number.isInteger(s["total_pairs"]) ||
+    (s["total_pairs"] as number) <= 0 ||
+    !Array.isArray(s["models_scored"]) ||
+    (s["models_scored"] as unknown[]).length === 0 ||
+    !Array.isArray(s["failures"]) ||
+    (s["failures"] as unknown[]).length !== 0
+  ) {
+    return { ok: false, code: "ax-verdict-score-failed", message: "verdict score must be a passing ax-pass compare_wall verdict with non-empty models and pairs" };
+  }
+  return { ok: true, code: "tier2-verdict-verified", verdict_path: expected.verdictPath ?? null };
 }
 
 function isNonEmptyString(v: unknown): v is string {
@@ -610,9 +814,62 @@ function hasFlag(args: readonly string[], name: string): boolean {
   return args.includes(`--${name}`);
 }
 
+function checkTier2VerdictFromPaths(
+  verdictFile: string | null,
+  verdictDir: string | null,
+  expected: {
+    readonly baseSurfaceSha256: string;
+    readonly headSurfaceSha256: string;
+    readonly baseSha: string | null;
+    readonly headSha: string | null;
+  },
+): AxCiVerdictCheckResult {
+  const candidates: string[] = [];
+  if (verdictFile !== null) {
+    if (!existsSync(verdictFile)) {
+      return { ok: false, code: "ax-verdict-missing", message: `verdict file not found: ${verdictFile}` };
+    }
+    candidates.push(verdictFile);
+  } else if (verdictDir !== null && existsSync(verdictDir)) {
+    const names = readdirSync(verdictDir).filter((n) => n.endsWith(".json")).sort();
+    for (let i = 0; i < names.length; i++) {
+      candidates.push(join(verdictDir, names[i]!));
+    }
+  }
+  if (candidates.length === 0) {
+    return {
+      ok: false,
+      code: "ax-verdict-missing",
+      message: "Tier-1 surface changed and no Tier-2 verdict file was supplied",
+    };
+  }
+  let lastError: AxCiVerdictCheckResult = {
+    ok: false,
+    code: "ax-verdict-missing",
+    message: "no matching Tier-2 verdict found",
+  };
+  for (let i = 0; i < candidates.length; i++) {
+    const p = candidates[i]!;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(p, "utf8"));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      lastError = { ok: false, code: "ax-verdict-malformed", message: `${p}: ${msg}` };
+      continue;
+    }
+    const checked = verifyTier2CiVerdict(parsed, { ...expected, verdictPath: p });
+    if (checked.ok) return checked;
+    lastError = checked;
+  }
+  return lastError;
+}
+
 function cliMain(argv: readonly string[]): number {
   const mode = flagVal(argv, "mode");
-  const rootDir = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const defaultRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+  const rootArg = flagVal(argv, "root");
+  const rootDir = rootArg !== null ? resolve(rootArg) : defaultRoot;
 
   if (mode === "surface-snapshot") {
     const outPath = flagVal(argv, "out");
@@ -632,8 +889,32 @@ function cliMain(argv: readonly string[]): number {
     const baseline = JSON.parse(readFileSync(baselinePath, "utf8")) as LinuxAgentSurfaceSnapshot;
     const candidate = computeLinuxAgentSurface({ rootDir });
     const diff = compareLinuxAgentSurface(baseline, candidate);
+    if (diff.ok) {
+      process.stdout.write(JSON.stringify(diff, null, 2) + "\n");
+      return 0;
+    }
+    const verdictFile = flagVal(argv, "verdict");
+    const verdictDir = flagVal(argv, "verdict-dir");
+    if (verdictFile !== null || verdictDir !== null) {
+      const checked = checkTier2VerdictFromPaths(verdictFile, verdictDir, {
+        baseSurfaceSha256: baseline.overall_sha256,
+        headSurfaceSha256: candidate.overall_sha256,
+        baseSha: flagVal(argv, "base-sha"),
+        headSha: flagVal(argv, "head-sha"),
+      });
+      if (checked.ok) {
+        process.stdout.write(
+          JSON.stringify({ ...diff, ok: true, code: checked.code, verdict_path: checked.verdict_path }, null, 2) + "\n",
+        );
+        return 0;
+      }
+      process.stdout.write(
+        JSON.stringify({ ...diff, verdict_error: checked.code, verdict_message: checked.message }, null, 2) + "\n",
+      );
+      return 1;
+    }
     process.stdout.write(JSON.stringify(diff, null, 2) + "\n");
-    return diff.ok ? 0 : 1;
+    return 1;
   }
 
   if (mode === "score") {
