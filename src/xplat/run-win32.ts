@@ -19,6 +19,11 @@ import {
   packWin32X64PortablePe,
   verifyWin32X64PeRederivation,
 } from "./pack-win32.ts";
+import {
+  inspectWin32Arm64PeHeaders,
+  packWin32Arm64PortablePe,
+  verifyWin32Arm64PeRederivation,
+} from "./pack-win32-arm64.ts";
 import type { PortableReceipt } from "./receipt.ts";
 
 export type Win32UnwindFrame = {
@@ -193,6 +198,17 @@ export function ensureWin32GuestExecHelper(repoRoot: string = process.cwd()): st
   const srcPath = resolve(repoRoot, "native", "guest-exec-win32.c");
   mkdirSync(dirname(outPath), { recursive: true });
 
+  // On ARM64 Windows, prefer MSVC `cl.exe` so x64 MinGW `gcc` on PATH cannot produce an x64 helper.
+  if (process.arch === "arm64") {
+    const cl = spawnSync("cl", ["/nologo", "/O2", "/W4", "/WX", srcPath, `/Fe:${outPath}`, "kernel32.lib"], {
+      encoding: "utf8",
+    });
+    if (cl.status === 0 && existsSync(outPath)) return outPath;
+    throw new Error(
+      `Failed to compile native/guest-exec-win32.c for arm64 (cl=${String(cl.status)}: ${cl.stderr ?? ""})`,
+    );
+  }
+
   // Try GCC/Clang first if on PATH, otherwise MSVC `cl.exe`.
   const gcc = spawnSync("gcc", ["-O2", "-Wall", "-Wextra", "-Werror", srcPath, "-o", outPath], {
     encoding: "utf8",
@@ -291,6 +307,154 @@ export function runWin32PortableNative(opts: RunWin32PortableOptions): Win32Gues
       };
     }
     const audit = inspectWin32X64PeHeaders(stagedBytes);
+    if (!audit.ok) {
+      return {
+        ok: false,
+        outcome: "refused",
+        exit: -1,
+        code: audit.code,
+        stdout: "",
+        stderr: "",
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        error: audit.message,
+      };
+    }
+
+    const maxOutput = opts.maxOutputBytes ?? 1048576;
+    const args: string[] = [
+      "--timeout-ms",
+      String(opts.timeoutMs ?? 5000),
+      "--memory-mb",
+      String(opts.memoryMb ?? 64),
+      "--max-output",
+      String(maxOutput),
+    ];
+    if (opts.noAcg === true) args.push("--no-acg");
+    if (opts.debugEvents === true) args.push("--debug-events");
+    if (opts.unwindProbe === true) args.push("--unwind-probe");
+    args.push("--", exePath);
+    if (opts.args !== undefined) {
+      for (let i = 0; i < opts.args.length; i++) args.push(opts.args[i]!);
+    }
+
+    const maxBuffer = Math.max(4 * 1024 * 1024, maxOutput * 12 + 65536);
+    const res = spawnSync(helper, args, {
+      encoding: "utf8",
+      input: opts.stdin ?? "",
+      timeout: (opts.timeoutMs ?? 5000) + 5000,
+      maxBuffer,
+    });
+    if (res.error !== undefined || typeof res.stdout !== "string") {
+      return {
+        ok: false,
+        outcome: "exec_error",
+        exit: -1,
+        stdout: "",
+        stderr: typeof res.stderr === "string" ? res.stderr : "",
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        error:
+          res.error !== undefined
+            ? `Failed to spawn guest-exec-win32: ${res.error.message}`
+            : "guest-exec-win32 returned no stdout",
+      };
+    }
+
+    const parsed = parseWin32GuestExecJson(res.stdout);
+    const receipt: PortableReceipt = {
+      ...packed.receipt,
+      launcher_policy: "win32-job-acg",
+    };
+    return { ...parsed, receipt };
+  } finally {
+    rmSync(stageDir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Verifies, packs, stages, re-verifies the exact staged PE32+ ARM64 bytes, and executes a
+ * portable `arch-aarch64` core natively on Windows ARM64 via `guest-exec-win32.exe`
+ * (non-admin Job Object + ACG + `FORCE_RELOCATE_IMAGES`).
+ */
+export function runWin32Arm64PortableNative(opts: RunWin32PortableOptions): Win32GuestExecResult {
+  // Hard R2 guard: never execute unverified bytes natively on Windows.
+  if (opts.unverified === true) {
+    return {
+      ok: false,
+      outcome: "refused",
+      exit: -1,
+      code: "win32-unverified-native-refused",
+      stdout: "",
+      stderr: "",
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      error:
+        "Unverified native execution is refused on win32-aarch64 (no mandatory OS I/O sandbox in v1); run in the emulator instead.",
+    };
+  }
+
+  if (process.platform !== "win32" || process.arch !== "arm64") {
+    return {
+      ok: false,
+      outcome: "exec_error",
+      exit: -1,
+      code: "win32-arm64-host-required",
+      stdout: "",
+      stderr: "",
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      error: `runWin32Arm64PortableNative requires win32/arm64 host (got ${process.platform}/${process.arch})`,
+    };
+  }
+
+  const packed = packWin32Arm64PortablePe({
+    coreBytes: opts.coreBytes,
+    rodataBytes: opts.rodataBytes,
+    allowedHostSlots: opts.allowedHostSlots,
+  });
+  if (!packed.ok) {
+    return {
+      ok: false,
+      outcome: "refused",
+      exit: -1,
+      code: packed.code,
+      stdout: "",
+      stderr: "",
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      error: packed.message,
+    };
+  }
+
+  const helper = opts.helperPath ?? ensureWin32GuestExecHelper();
+  const stageDir = mkdtempSync(join(tmpdir(), "zero-win32-arm64-run-"));
+  const exePath = join(stageDir, "program.exe");
+
+  try {
+    writeFileSync(exePath, packed.image);
+    // R2 TOCTOU discipline: re-read and re-verify the EXACT staged file before spawning.
+    const stagedBytes = new Uint8Array(readFileSync(exePath));
+    const rederiv = verifyWin32Arm64PeRederivation(
+      stagedBytes,
+      opts.coreBytes,
+      opts.allowedHostSlots,
+      opts.rodataBytes,
+    );
+    if (!rederiv.ok) {
+      return {
+        ok: false,
+        outcome: "refused",
+        exit: -1,
+        code: rederiv.code,
+        stdout: "",
+        stderr: "",
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        error: rederiv.message,
+      };
+    }
+    const audit = inspectWin32Arm64PeHeaders(stagedBytes);
     if (!audit.ok) {
       return {
         ok: false,

@@ -284,8 +284,47 @@ export {
 export {
   ensureWin32GuestExecHelper,
   parseWin32GuestExecJson,
+  runWin32Arm64PortableNative,
   runWin32PortableNative,
   type RunWin32PortableOptions,
   type Win32GuestExecResult,
   type Win32UnwindFrame,
 } from "./run-win32.ts";
+export {
+  WIN32_ARM64_BRK_WORD,
+  WIN32_ARM64_KERNEL32_IMPORTS,
+  WIN32_ARM64_LAYOUT,
+  WIN32_ARM64_MAX_AUDITED_THUNK_BYTES,
+  WIN32_ARM64_MAX_TOTAL_AUDITED_SHIM_BYTES,
+  WIN32_ARM64_SHIM_CHUNKS,
+  buildWin32Arm64Trampolines,
+  parseWin32Arm64ShimChunkBytes,
+  type Win32Arm64ShimChunk,
+  type Win32Arm64ShimUnwindKind,
+} from "./win32-arm64-shim.ts";
+export {
+  IMAGE_FILE_MACHINE_ARM64,
+  WIN32_ARM64_IMPLEMENTED_SLOTS,
+  buildArm64XdataRecord,
+  extractWin32Arm64CoreUnwindEntries,
+  inspectWin32Arm64PeHeaders,
+  packWin32Arm64PortablePe,
+  verifyWin32Arm64PeRederivation,
+  type ExtractArm64CoreUnwindResult,
+  type InspectWin32Arm64PeResult,
+  type PackWin32Arm64Options,
+  type PackWin32Arm64Result,
+  type VerifyWin32Arm64RederivationResult,
+  type Win32Arm64UnwindFunctionEntry,
+} from "./pack-win32-arm64.ts";
+export {
+  FIXED_WIN32_ARM64_STARTUP_IMPORTS,
+  WIN32_ARM64_SLOT_IMPORTS,
+  deriveWin32Arm64ImportAllowlist,
+  verifyWin32Arm64AbiSeam,
+  type DeriveWin32Arm64ImportError,
+  type DerivedWin32Arm64ImportAllowlist,
+  type VerifyWin32Arm64AbiSeamOptions,
+  type VerifyWin32Arm64AbiSeamResult,
+  type Win32Arm64ChunkAudit,
+} from "./win32-arm64-abi-seam.ts";

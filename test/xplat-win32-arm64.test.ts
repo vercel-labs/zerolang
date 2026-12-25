@@ -1,0 +1,984 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { stepCpu } from "../src/arm64/emu/cpu.ts";
+import { EmuMemory, PERM_R, PERM_W, PERM_X } from "../src/arm64/emu/memory.ts";
+import { Arm64Cpu, STEP_OK } from "../src/arm64/emu/state.ts";
+import { parseHexInput } from "../src/verify/parse-hex.ts";
+import {
+  IMAGE_FILE_MACHINE_ARM64,
+  PORTABLE_CAT_ARM64,
+  PORTABLE_ECHO_ARM64,
+  WIN32_ARM64_BRK_WORD,
+  WIN32_ARM64_MAX_AUDITED_THUNK_BYTES,
+  WIN32_ARM64_MAX_TOTAL_AUDITED_SHIM_BYTES,
+  WIN32_ARM64_SHIM_CHUNKS,
+  ensureWin32GuestExecHelper,
+  extractWin32Arm64CoreUnwindEntries,
+  inspectWin32Arm64PeHeaders,
+  packWin32Arm64PortablePe,
+  parseArm64PilotBytes,
+  parseWin32GuestExecJson,
+  runWin32Arm64PortableNative,
+  verifyWin32Arm64AbiSeam,
+  verifyWin32Arm64PeRederivation,
+  type Win32Arm64ShimChunk,
+} from "../src/xplat/index.ts";
+
+const IS_WIN32_ARM64 = process.platform === "win32" && process.arch === "arm64";
+const REQUIRE_WIN32_ARM64 = process.env.ZERO_REQUIRE_WIN32_ARM64 === "1";
+
+function mustHex(hex: string): number[] {
+  const res = parseHexInput(hex);
+  if (!res.ok) throw new Error(res.error.message);
+  return res.bytes;
+}
+
+/**
+ * Framed OS-free `arch-aarch64` core (`stp x29, x30, [sp, #-0x10]!; mov x29, sp; ...`)
+ * that writes `"A"` from `.rodata` via `host_write` (slot 2 at `-0x30`) and returns `0` cleanly.
+ * Used for ARM64 `.pdata`/`.xdata` extraction AND live `RtlVirtualUnwind` across
+ * `slot_2_write` (0x1508, ehandler=true) -> `core_main` (0x4018) -> `_start` (0x1130).
+ */
+const FRAMED_WRITE_CORE_ARM64: number[] = mustHex(`
+fd 7b bf a9                    ; 00: stp x29, x30, [sp, #-0x10]!
+fd 03 00 91                    ; 04: mov x29, sp
+01 0c 40 f9                    ; 08: ldr x1, [x0, #24]         ; rodata_ptr
+20 00 80 d2                    ; 0c: mov x0, #1                ; STDOUT
+22 00 80 d2                    ; 10: mov x2, #1                ; len = 1
+ef ff ff 97                    ; 14: bl -0x44                  -> 0x3FD0 (host_write)
+00 00 80 d2                    ; 18: mov x0, #0                ; return 0 (return site = 0x4018)
+fd 7b c1 a8                    ; 1c: ldp x29, x30, [sp], #0x10
+c0 03 5f d6                    ; 20: ret
+`);
+
+/**
+ * Unbounded spin loop core (`b 0`) that passes `verifyCore` + `verifyWriteSafety`
+ * so Job Object wall-clock timeout enforcement can be tested natively on `windows-11-arm`.
+ */
+const INFINITE_LOOP_CORE_ARM64: number[] = mustHex(`
+00 00 00 14                    ; 00: b 0 (infinite loop)
+`);
+
+test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed on all 12 negative fixtures", () => {
+  const okAll = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_read", "host_write"],
+  });
+  assert.equal(okAll.ok, true);
+  if (okAll.ok) {
+    assert.equal(okAll.target, "win32-aarch64");
+    assert.ok(okAll.totalAuditedBytes <= WIN32_ARM64_MAX_TOTAL_AUDITED_SHIM_BYTES);
+    assert.ok(okAll.maxThunkBytes <= WIN32_ARM64_MAX_AUDITED_THUNK_BYTES);
+    assert.equal(okAll.activeChunks.length, WIN32_ARM64_SHIM_CHUNKS.length);
+    assert.ok(okAll.observedImports.includes("ReadFile"));
+    assert.ok(okAll.observedImports.includes("WriteFile"));
+    assert.ok(okAll.observedImports.includes("ExitProcess"));
+  }
+
+  const okExitOnly = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"] });
+  assert.equal(okExitOnly.ok, true);
+  if (okExitOnly.ok) {
+    assert.equal(okExitOnly.observedImports.includes("ReadFile"), false);
+    assert.equal(okExitOnly.observedImports.includes("WriteFile"), false);
+  }
+
+  // 1. Indirect register jump (`br x0`) must be rejected
+  const badBr: Win32Arm64ShimChunk[] = [
+    { name: "bad_br", rva: 0x1400, slotIndex: 0, unwind: "leaf", hex: "00 00 1f d6" },
+  ];
+  const r1 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badBr });
+  assert.equal(r1.ok, false);
+  if (!r1.ok) assert.equal(r1.code, "win32-arm64-indirect-branch-forbidden");
+
+  // 2. Unpinned `blr x16` without `adrp x16, 0x1C000; ldr x16, [x16, #off]` must be rejected
+  const badUnpinnedBlr: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_blr",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9 fd 03 00 91 00 02 3f d6 bf 03 00 91 fd 7b c1 a8 c0 03 5f d6",
+    },
+  ];
+  const r2 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badUnpinnedBlr });
+  assert.equal(r2.ok, false);
+  if (!r2.ok) assert.equal(r2.code, "win32-arm64-unpinned-indirect-call");
+
+  // 3. Control-flow bypass skipping `ldr x16` before `blr x16` must be rejected
+  const badCfgBlr: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_cfg_blr",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: `
+        fd 7b bf a9 ; 1400: stp x29, x30, [sp, #-0x10]!
+        fd 03 00 91 ; 1404: mov x29, sp
+        60 00 00 b4 ; 1408: cbz x0, +0x0c -> 1414 (skip adrp+ldr!)
+        d0 00 00 f0 ; 140c: adrp x16, 0x1C000
+        10 02 40 f9 ; 1410: ldr x16, [x16, #0]
+        00 02 3f d6 ; 1414: blr x16 (unpinned on taken path!)
+        bf 03 00 91 ; 1418: mov sp, x29
+        fd 7b c1 a8 ; 141c: ldp x29, x30, [sp], #0x10
+        c0 03 5f d6 ; 1420: ret
+      `,
+    },
+  ];
+  const r3 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badCfgBlr });
+  assert.equal(r3.ok, false);
+  if (!r3.ok) assert.equal(r3.code, "win32-arm64-unpinned-indirect-call");
+
+  // 4. Branch jumping straight to `ret` bypassing epilog must be rejected
+  const badJumpRet: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_jmp_ret",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: `
+        fd 7b bf a9 ; 1400: stp x29, x30, [sp, #-0x10]!
+        fd 03 00 91 ; 1404: mov x29, sp
+        60 00 00 b4 ; 1408: cbz x0, +0x0c -> 1414 (ret!)
+        bf 03 00 91 ; 140c: mov sp, x29
+        fd 7b c1 a8 ; 1410: ldp x29, x30, [sp], #0x10
+        c0 03 5f d6 ; 1414: ret
+      `,
+    },
+  ];
+  const r4 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badJumpRet });
+  assert.equal(r4.ok, false);
+  if (!r4.ok) assert.equal(r4.code, "win32-arm64-frame-not-restored");
+
+  // 5. Branch jumping directly to `ldp x29, x30` bypassing `mov sp, x29` must be rejected
+  const badMidEpilog: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_mid_epilog",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: `
+        fd 7b bf a9 ; 1400: stp x29, x30, [sp, #-0x10]!
+        fd 03 00 91 ; 1404: mov x29, sp
+        40 00 00 b4 ; 1408: cbz x0, +0x08 -> 1410 (ldp!)
+        bf 03 00 91 ; 140c: mov sp, x29
+        fd 7b c1 a8 ; 1410: ldp x29, x30, [sp], #0x10
+        c0 03 5f d6 ; 1414: ret
+      `,
+    },
+  ];
+  const r5 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badMidEpilog });
+  assert.equal(r5.ok, false);
+  if (!r5.ok) assert.equal(r5.code, "win32-arm64-frame-reg-clobber");
+
+  // 6. Touching reserved Windows ARM64 TEB register `x18` must be rejected
+  const badX18: Win32Arm64ShimChunk[] = [
+    { name: "bad_x18", rva: 0x1400, slotIndex: -1, unwind: "leaf", hex: "12 00 80 d2 c0 03 5f d6" },
+  ];
+  const r6 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badX18 });
+  assert.equal(r6.ok, false);
+  if (!r6.ok) assert.equal(r6.code, "win32-arm64-x18-forbidden");
+
+  // 7. Raw `svc #0` syscall must be rejected
+  const badSvc: Win32Arm64ShimChunk[] = [
+    { name: "bad_svc", rva: 0x1400, slotIndex: -1, unwind: "leaf", hex: "01 00 00 d4 c0 03 5f d6" },
+  ];
+  const r7 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badSvc });
+  assert.equal(r7.ok, false);
+  if (!r7.ok) assert.equal(r7.code, "win32-arm64-raw-svc-forbidden");
+
+  // 8. Unsaved callee-saved register `x21` clobber in framed chunk must be rejected
+  const badCs: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_cs",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9 fd 03 00 91 15 00 80 d2 bf 03 00 91 fd 7b c1 a8 c0 03 5f d6",
+    },
+  ];
+  const r8 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badCs });
+  assert.equal(r8.ok, false);
+  if (!r8.ok) assert.equal(r8.code, "win32-arm64-callee-saved-clobber");
+
+  // 9. Leaf chunk clobbering `x19` must be rejected
+  const badLeafCs: Win32Arm64ShimChunk[] = [
+    { name: "bad_leaf_cs", rva: 0x1400, slotIndex: -1, unwind: "leaf", hex: "13 00 80 d2 c0 03 5f d6" },
+  ];
+  const r9 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badLeafCs });
+  assert.equal(r9.ok, false);
+  if (!r9.ok) assert.equal(r9.code, "win32-arm64-leaf-callee-saved-clobber");
+
+  // 10. Calling `ReadFile` when only `host_exit` is allowed must be rejected
+  const badImport: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_imp",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9 fd 03 00 91 d0 00 00 f0 10 0e 40 f9 00 02 3f d6 bf 03 00 91 fd 7b c1 a8 c0 03 5f d6",
+    },
+  ];
+  const r10 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badImport });
+  assert.equal(r10.ok, false);
+  if (!r10.ok) assert.equal(r10.code, "win32-arm64-import-not-allowed");
+
+  // 11. Chunk fallthrough past end without `ret` must be rejected
+  const badFall: Win32Arm64ShimChunk[] = [
+    { name: "bad_fall", rva: 0x1400, slotIndex: -1, unwind: "leaf", hex: "1f 20 03 d5" },
+  ];
+  const r11 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badFall });
+  assert.equal(r11.ok, false);
+  if (!r11.ok) assert.equal(r11.code, "win32-arm64-chunk-fallthrough");
+
+  // 12. Host thunk exceeding 128 B hard ceiling must be rejected
+  const hugeNops = Array.from({ length: 32 }, () => "1f 20 03 d5").join(" ");
+  const badSize: Win32Arm64ShimChunk[] = [
+    { name: "too_big", rva: 0x1400, slotIndex: 0, unwind: "leaf", hex: `${hugeNops} c0 03 5f d6` },
+  ];
+  const r12 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badSize });
+  assert.equal(r12.ok, false);
+  if (!r12.ok) assert.equal(r12.code, "win32-arm64-thunk-too-large");
+
+  // 13. Framed chunk clobbering callee-saved SIMD/FP `d8` (`fmov d8, xzr`) must be rejected
+  const badD8: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_d8",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9 fd 03 00 91 e8 03 67 9e bf 03 00 91 fd 7b c1 a8 c0 03 5f d6",
+    },
+  ];
+  const r13 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badD8 });
+  assert.equal(r13.ok, false);
+  if (!r13.ok) assert.equal(r13.code, "win32-arm64-callee-saved-clobber");
+
+  // 14. Leaf chunk clobbering callee-saved SIMD `v15` (`orr v15.16b, v0.16b, v0.16b`) must be rejected
+  const badV15: Win32Arm64ShimChunk[] = [
+    { name: "bad_v15", rva: 0x1400, slotIndex: -1, unwind: "leaf", hex: "0f 1c a0 4e c0 03 5f d6" },
+  ];
+  const r14 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badV15 });
+  assert.equal(r14.ok, false);
+  if (!r14.ok) assert.equal(r14.code, "win32-arm64-leaf-callee-saved-clobber");
+
+  // 15. Direct overwrite of saved FP/LR stack slot `[sp, #0]` must be rejected
+  const badSavedSlot: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_slot",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9 fd 03 00 91 ff 03 00 f9 bf 03 00 91 fd 7b c1 a8 c0 03 5f d6",
+    },
+  ];
+  const r15 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badSavedSlot });
+  assert.equal(r15.ok, false);
+  if (!r15.ok) assert.equal(r15.code, "win32-arm64-saved-slot-corrupted");
+
+  // 16. Store through unproved/aliased pointer (`str xzr, [x0, #0]`) in framed chunk must be rejected
+  const badAliasStore: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_alias",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9 fd 03 00 91 1f 00 00 f9 bf 03 00 91 fd 7b c1 a8 c0 03 5f d6",
+    },
+  ];
+  const r16 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badAliasStore });
+  assert.equal(r16.ok, false);
+  if (!r16.ok) assert.equal(r16.code, "win32-arm64-unproved-frame-store");
+
+  // 17. IAT `ReadFile` call without `check_out_buf` proof must be rejected
+  const badUncheckedRead: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_read",
+      rva: 0x1480,
+      slotIndex: 1,
+      unwind: "frame-fp-32-ehandler",
+      hex: `
+        fd 7b be a9 ; stp x29, x30, [sp, #-0x20]!
+        fd 03 00 91 ; mov x29, sp
+        e3 43 00 91 ; add x3, sp, #0x10
+        04 00 80 d2 ; mov x4, #0
+        d0 00 00 f0 ; adrp x16, 0x1C000
+        10 0e 40 f9 ; ldr x16, [x16, #0x18] (ReadFile)
+        00 02 3f d6 ; blr x16 (x1 was NOT checked by check_out_buf!)
+        bf 03 00 91 ; mov sp, x29
+        fd 7b c2 a8 ; ldp x29, x30, [sp], #0x20
+        c0 03 5f d6 ; ret
+      `,
+    },
+  ];
+  const r17 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_read"],
+    chunks: badUncheckedRead,
+  });
+  assert.equal(r17.ok, false);
+  if (!r17.ok) assert.equal(r17.code, "win32-arm64-call-may-clobber-frame");
+
+  // 18. IAT `WriteFile` passing `x3 = x29` (overwrites saved FP slot!) must be rejected
+  const badWriteOutPtr: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_write_ptr",
+      rva: 0x1500,
+      slotIndex: 2,
+      unwind: "frame-fp-32-ehandler",
+      hex: `
+        fd 7b be a9 ; stp x29, x30, [sp, #-0x20]!
+        fd 03 00 91 ; mov x29, sp
+        e3 03 1d aa ; mov x3, x29 (points to saved FP/LR!)
+        04 00 80 d2 ; mov x4, #0
+        d0 00 00 f0 ; adrp x16, 0x1C000
+        10 12 40 f9 ; ldr x16, [x16, #0x20] (WriteFile)
+        00 02 3f d6 ; blr x16
+        bf 03 00 91 ; mov sp, x29
+        fd 7b c2 a8 ; ldp x29, x30, [sp], #0x20
+        c0 03 5f d6 ; ret
+      `,
+    },
+  ];
+  const r18 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_write"],
+    chunks: badWriteOutPtr,
+  });
+  assert.equal(r18.ok, false);
+  if (!r18.ok) assert.equal(r18.code, "win32-arm64-call-may-clobber-frame");
+
+  // 19. Atomic `swp x0, x1, [sp]` overwriting saved FP slot `[sp, #0]` must be rejected
+  const badSwpSlot: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_swp",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9 fd 03 00 91 e1 83 20 f8 bf 03 00 91 fd 7b c1 a8 c0 03 5f d6",
+    },
+  ];
+  const r19 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badSwpSlot });
+  assert.equal(r19.ok, false);
+  if (!r19.ok) assert.equal(r19.code, "win32-arm64-saved-slot-corrupted");
+
+  // 20. RMW atomic `ldadd x0, x1, [sp]` overwriting saved FP slot `[sp, #0]` must be rejected
+  const badLdaddSlot: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_ldadd",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9 fd 03 00 91 e1 03 20 f8 bf 03 00 91 fd 7b c1 a8 c0 03 5f d6",
+    },
+  ];
+  const r20 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badLdaddSlot });
+  assert.equal(r20.ok, false);
+  if (!r20.ok) assert.equal(r20.code, "win32-arm64-saved-slot-corrupted");
+
+  // 21. RMW atomic `cas x0, x1, [sp]` overwriting saved FP slot `[sp, #0]` must be rejected
+  const badCasSlot: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_cas",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9 fd 03 00 91 e1 7f a0 c8 bf 03 00 91 fd 7b c1 a8 c0 03 5f d6",
+    },
+  ];
+  const r21 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badCasSlot });
+  assert.equal(r21.ok, false);
+  if (!r21.ok) assert.equal(r21.code, "win32-arm64-saved-slot-corrupted");
+
+  // 22. Atomic `swp x0, x1, [x0]` through unproved/aliased pointer must be rejected
+  const badAliasSwp: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_alias_swp",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9 fd 03 00 91 01 80 20 f8 bf 03 00 91 fd 7b c1 a8 c0 03 5f d6",
+    },
+  ];
+  const r22 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badAliasSwp });
+  assert.equal(r22.ok, false);
+  if (!r22.ok) assert.equal(r22.code, "win32-arm64-unproved-frame-store");
+
+  // 23. `casp x0, x1, x2, x3, [x1]` where second result register overlaps a `non-stack` base
+  //     must clear `x1`'s provenance so a subsequent `str xzr, [x1, #0]` is rejected fail-closed.
+  const badCaspProvenance: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_casp_prov",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: `
+        fd 7b bf a9 ; stp x29, x30, [sp, #-0x10]!
+        fd 03 00 91 ; mov x29, sp
+        01 01 00 f0 ; adrp x1, +0x23000 -> 0x24000 (x1 = non-stack)
+        22 7c 20 48 ; casp x0, x1, x2, x3, [x1] (overwrites x0 and x1 from memory!)
+        3f 00 00 f9 ; str xzr, [x1, #0] (x1 is no longer proved non-stack!)
+        bf 03 00 91 ; mov sp, x29
+        fd 7b c1 a8 ; ldp x29, x30, [sp], #0x10
+        c0 03 5f d6 ; ret
+      `,
+    },
+  ];
+  const r23 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badCaspProvenance });
+  assert.equal(r23.ok, false);
+  if (!r23.ok) assert.equal(r23.code, "win32-arm64-unproved-frame-store");
+});
+
+test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64PeRederivation enforce PE32+ ARM64 invariants", () => {
+  // 1. Core unwind extraction for framed ARM64 core
+  const uw = extractWin32Arm64CoreUnwindEntries(FRAMED_WRITE_CORE_ARM64);
+  assert.equal(uw.ok, true);
+  if (uw.ok) {
+    assert.equal(uw.entries.length, 1);
+    assert.equal(uw.entries[0]?.beginRva, 0x4000);
+    assert.equal(uw.entries[0]?.endRva, 0x4024);
+  }
+
+  // 2. Pack identical OS-free ARM64 pilots (`cat`, `echo`) + framed core
+  for (const spec of [PORTABLE_CAT_ARM64, PORTABLE_ECHO_ARM64]) {
+    const coreBytes = parseArm64PilotBytes(spec);
+    const packed = packWin32Arm64PortablePe({
+      coreBytes,
+      allowedHostSlots: spec.allowedHostSlots,
+    });
+    assert.equal(packed.ok, true, `expected ${spec.name} to pack cleanly`);
+    if (!packed.ok) continue;
+
+    assert.equal(packed.image.length, 131072);
+    assert.equal(packed.receipt.target, "win32-aarch64");
+    assert.equal(packed.receipt.isa, "aarch64");
+    assert.equal(packed.receipt.write_safety, "proved-in-bounds");
+
+    const hdr = inspectWin32Arm64PeHeaders(packed.image);
+    assert.equal(hdr.ok, true);
+    if (hdr.ok) {
+      assert.equal(hdr.machine, IMAGE_FILE_MACHINE_ARM64);
+      assert.equal(hdr.stackCommit, hdr.stackReserve);
+      assert.equal(hdr.sectionCount, 6);
+      assert.equal(hdr.relocEntryCount, 1);
+      assert.deepEqual(hdr.importedDlls, ["KERNEL32.dll"]);
+      assert.equal(hdr.thunkEhandlerCount, spec.allowedHostSlots.length);
+      assert.equal(hdr.entryPointRva, 0x1000);
+    }
+
+    const rederivOk = verifyWin32Arm64PeRederivation(packed.image, coreBytes, spec.allowedHostSlots);
+    assert.equal(rederivOk.ok, true);
+
+    // 1-byte tamper across header, shim, trampoline, core, .pdata, and .reloc must all fail!
+    for (const off of [0x10, 0x1005, 0x3ff0, 0x4000, 0x1c800, 0x1f008]) {
+      const tampered = Uint8Array.from(packed.image);
+      tampered[off] = (tampered[off]! ^ 0x01) & 0xff;
+      const rederivBad = verifyWin32Arm64PeRederivation(tampered, coreBytes, spec.allowedHostSlots);
+      assert.equal(rederivBad.ok, false, `expected tamper at 0x${off.toString(16)} to fail`);
+    }
+  }
+
+  // 3. Framed core emits core `.pdata` entry + negative header checks
+  const framed = packWin32Arm64PortablePe({
+    coreBytes: FRAMED_WRITE_CORE_ARM64,
+    rodataBytes: [0x41],
+    allowedHostSlots: ["host_exit", "host_write"],
+  });
+  assert.equal(framed.ok, true);
+  if (framed.ok) {
+    assert.equal(framed.coreFunctionCount, 1);
+    const badMachine = Uint8Array.from(framed.image);
+    new DataView(badMachine.buffer).setUint16(0x84, 0x8664, true);
+    const mRes = inspectWin32Arm64PeHeaders(badMachine);
+    assert.equal(mRes.ok, false);
+    if (!mRes.ok) assert.equal(mRes.code, "pe-wrong-machine");
+
+    const badStack = Uint8Array.from(framed.image);
+    new DataView(badStack.buffer).setUint32(0x98 + 80, 0x1000, true);
+    const sRes = inspectWin32Arm64PeHeaders(badStack);
+    assert.equal(sRes.ok, false);
+    if (!sRes.ok) assert.equal(sRes.code, "pe-stack-commit-mismatch");
+
+    const strippedReloc = Uint8Array.from(framed.image);
+    new DataView(strippedReloc.buffer).setUint16(0x84 + 18, 0x0023, true);
+    const rRes = inspectWin32Arm64PeHeaders(strippedReloc);
+    assert.equal(rRes.ok, false);
+    if (!rRes.ok) assert.equal(rRes.code, "pe-relocs-stripped");
+
+    // Disallowed DLL import (e.g. ADVAPI32.dll) must be rejected fail-closed
+    const badDll = Uint8Array.from(framed.image);
+    const dllNameRva = new DataView(badDll.buffer).getUint32(0x1c100 + 12, true);
+    const badDllName = Buffer.from("ADVAPI32.dll\0", "ascii");
+    badDll.set(badDllName, dllNameRva);
+    const dllRes = inspectWin32Arm64PeHeaders(badDll);
+    assert.equal(dllRes.ok, false);
+    if (!dllRes.ok) assert.equal(dllRes.code, "pe-disallowed-dll");
+
+    // Disallowed KERNEL32 function import (e.g. WinExec) must be rejected fail-closed
+    const badFn = Uint8Array.from(framed.image);
+    const iltRva = new DataView(badFn.buffer).getUint32(0x1c100 + 0, true);
+    const hintRva = new DataView(badFn.buffer).getUint32(iltRva, true);
+    const badFnName = Buffer.from("WinExec\0", "ascii");
+    badFn.set(badFnName, hintRva + 2);
+    const fnRes = inspectWin32Arm64PeHeaders(badFn);
+    assert.equal(fnRes.ok, false);
+    if (!fnRes.ok) assert.equal(fnRes.code, "pe-disallowed-import");
+  }
+
+  // 3b. Multi-function framed ARM64 core with internal `bl` must extract both function unwind entries and pack cleanly
+  const multiFnCore = mustHex(`
+    fd 7b bf a9 ; 00: stp x29, x30, [sp, #-0x10]!
+    fd 03 00 91 ; 04: mov x29, sp
+    04 00 00 94 ; 08: bl +0x10 -> 0x18 (core_fn_0x18)
+    fd 7b c1 a8 ; 0c: ldp x29, x30, [sp], #0x10
+    c0 03 5f d6 ; 10: ret
+    1f 20 03 d5 ; 14: nop
+    ; core_fn_0x18 (0x18):
+    fd 7b bf a9 ; 18: stp x29, x30, [sp, #-0x10]!
+    fd 03 00 91 ; 1c: mov x29, sp
+    00 00 80 d2 ; 20: mov x0, #0
+    fd 7b c1 a8 ; 24: ldp x29, x30, [sp], #0x10
+    c0 03 5f d6 ; 28: ret
+  `);
+  const multiUw = extractWin32Arm64CoreUnwindEntries(multiFnCore);
+  assert.equal(multiUw.ok, true);
+  if (multiUw.ok) {
+    assert.equal(multiUw.entries.length, 2);
+    assert.equal(multiUw.entries[0]?.beginRva, 0x4000);
+    assert.equal(multiUw.entries[0]?.endRva, 0x4018);
+    assert.equal(multiUw.entries[1]?.beginRva, 0x4018);
+    assert.equal(multiUw.entries[1]?.endRva, 0x402c);
+  }
+  const multiPacked = packWin32Arm64PortablePe({
+    coreBytes: multiFnCore,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(multiPacked.ok, true);
+  if (multiPacked.ok) {
+    assert.equal(multiPacked.coreFunctionCount, 2);
+  }
+
+  // 3c. Core with many framed functions fitting inside `.pdata` (<=512 entries) but exceeding
+  //     `.xdata` (5,632 B) must fail closed with `win32-arm64-xdata-overflow`.
+  const xdataFnCount = 475;
+  const xdataCore: number[] = [];
+  const pushU32 = (w: number): void => {
+    xdataCore.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+  };
+  // Entry function `core_main`: prolog + `bl` to each helper + epilog + `ret`
+  pushU32(0xa9be7bfd); // stp x29, x30, [sp, #-0x20]!
+  pushU32(0xa90153f3); // stp x19, x20, [sp, #0x10]
+  pushU32(0x910003fd); // mov x29, sp
+  const helpersStartByte = (3 + xdataFnCount + 4) * 4;
+  for (let i = 0; i < xdataFnCount; i++) {
+    const callByte = (3 + i) * 4;
+    const targetByte = helpersStartByte + i * 24;
+    const imm26 = ((targetByte - callByte) >> 2) & 0x03ffffff;
+    pushU32((0x94000000 | imm26) >>> 0); // bl helper_i
+  }
+  pushU32(0xd2800000); // mov x0, #0
+  pushU32(0xa94153f3); // ldp x19, x20, [sp, #0x10]
+  pushU32(0xa8c27bfd); // ldp x29, x30, [sp], #0x20
+  pushU32(0xd65f03c0); // ret
+  for (let i = 0; i < xdataFnCount; i++) {
+    // 24 B framed helper -> 12 B `.xdata` each (475 * 12 = 5,700 B > 5,632 B xdataMaxBytes)
+    pushU32(0xa9be7bfd); // stp x29, x30, [sp, #-0x20]!
+    pushU32(0xa90153f3); // stp x19, x20, [sp, #0x10]
+    pushU32(0x910003fd); // mov x29, sp
+    pushU32(0xa94153f3); // ldp x19, x20, [sp, #0x10]
+    pushU32(0xa8c27bfd); // ldp x29, x30, [sp], #0x20
+    pushU32(0xd65f03c0); // ret
+  }
+  const xdataOv = packWin32Arm64PortablePe({
+    coreBytes: xdataCore,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(xdataOv.ok, false);
+  if (!xdataOv.ok) assert.equal(xdataOv.code, "win32-arm64-xdata-overflow");
+
+  // 4. Write-safety mandatory refusal (unprovable arbitrary store `str x1, [x0, #0]` to HostContext)
+  const badStore = mustHex("01 00 00 f9 00 00 80 d2 c0 03 5f d6");
+  const wsRefused = packWin32Arm64PortablePe({
+    coreBytes: badStore,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(wsRefused.ok, false);
+
+  // 5. Unimplemented Phase 9 slot refusal
+  const slotRefused = packWin32Arm64PortablePe({
+    coreBytes: parseArm64PilotBytes(PORTABLE_CAT_ARM64),
+    allowedHostSlots: ["host_exit", "host_open"],
+  });
+  assert.equal(slotRefused.ok, false);
+  if (!slotRefused.ok) assert.equal(slotRefused.code, "win32-arm64-slot-not-implemented");
+
+  // 6. R2 unverified native refusal
+  const unv = runWin32Arm64PortableNative({
+    coreBytes: parseArm64PilotBytes(PORTABLE_ECHO_ARM64),
+    allowedHostSlots: PORTABLE_ECHO_ARM64.allowedHostSlots,
+    unverified: true,
+  });
+  assert.equal(unv.ok, false);
+  assert.equal(unv.outcome, "refused");
+  assert.equal(unv.code, "win32-unverified-native-refused");
+});
+
+test("packed relocated win32-aarch64 PE32+ echo and cat execute end-to-end in Arm64Cpu emulator with CRT quoting and x18 invariance", () => {
+  function runPeInArm64Emu(image: Uint8Array, cmdlineUtf8: string, stdinBytes: Uint8Array): {
+    exitCode: number | null;
+    stdout: string;
+    vehRva: number;
+    ctxProtected: boolean;
+  } {
+    const BASE = 0x10000000;
+    const STUB_BASE = 0x20000000;
+    const STACK_TOP = 0x30040000;
+    const STACK_SIZE = 0x40000;
+    const WIDE_ADDR = 0x28000000;
+    const mem = new EmuMemory(16 * 1024 * 1024);
+
+    mem.mapPages(BASE, 0x1000, PERM_R);
+    mem.loadBytes(BASE, image.subarray(0, 0x1000));
+    mem.mapPages(BASE + 0x1000, 0x17000, PERM_R | PERM_X);
+    mem.loadBytes(BASE + 0x1000, image.subarray(0x1000, 0x18000));
+    mem.mapPages(BASE + 0x18000, 0x4000, PERM_R);
+    mem.loadBytes(BASE + 0x18000, image.subarray(0x18000, 0x1c000));
+    mem.mapPages(BASE + 0x1c000, 0x4000, PERM_R | PERM_W);
+    mem.loadBytes(BASE + 0x1c000, image.subarray(0x1c000, 0x20000));
+    for (let i = 0; i < 12; i++) {
+      mem.writeU64(BASE + 0x1c000 + i * 8, (STUB_BASE + i * 16) >>> 0, 0);
+    }
+    mem.protectPages(BASE + 0x1c000, 0x4000, PERM_R);
+    mem.mapPages(BASE + 0x20000, 0x4000, PERM_R | PERM_W);
+    mem.mapPages(BASE + 0x24000, 0x8000, PERM_R | PERM_W);
+    mem.mapPages(BASE + 0x2c000, 0x10000, PERM_R | PERM_W);
+    mem.mapPages(STACK_TOP - STACK_SIZE, STACK_SIZE, PERM_R | PERM_W);
+    mem.mapPages(STUB_BASE, 0x1000, PERM_R | PERM_X);
+    mem.mapPages(WIDE_ADDR, 0x2000, PERM_R);
+    mem.loadBytes(WIDE_ADDR, Buffer.from(cmdlineUtf8 + "\0", "utf16le"));
+
+    const cpu = new Arm64Cpu();
+    const setReg = (r: number, val: number): void => {
+      cpu.xLo[r] = val >>> 0;
+      cpu.xHi[r] = Math.floor(val / 0x100000000) >>> 0;
+    };
+    const getReg = (r: number): number => cpu.xHi[r]! * 0x100000000 + cpu.xLo[r]!;
+    const setPc = (val: number): void => {
+      cpu.pcLo = val >>> 0;
+      cpu.pcHi = Math.floor(val / 0x100000000) >>> 0;
+    };
+    const getPc = (): number => cpu.pcHi * 0x100000000 + cpu.pcLo;
+
+    setPc(BASE + 0x1000);
+    setReg(31, STACK_TOP - 0x100);
+    setReg(30, 0xdeadbeef);
+    cpu.xLo[18] = 0x18181818;
+    cpu.xHi[18] = 0x18181818;
+
+    const stdoutChunks: Uint8Array[] = [];
+    let stdinOff = 0;
+    let exitCode: number | null = null;
+    let vehRva = 0;
+    let ctxProtected = false;
+
+    for (let step = 0; step < 200000; step++) {
+      const pc = getPc();
+      if (pc >= STUB_BASE && pc < STUB_BASE + 12 * 16) {
+        const idx = (pc - STUB_BASE) / 16;
+        if (idx === 0) {
+          exitCode = cpu.xLo[0]!;
+          break;
+        } else if (idx === 2) {
+          const id = cpu.xLo[0]! | 0;
+          setReg(0, id === -10 ? 0x100 : id === -11 ? 0x200 : 0x300);
+        } else if (idx === 3) {
+          const buf = getReg(1);
+          const len = cpu.xLo[2]!;
+          const lpRead = getReg(3);
+          const avail = Math.min(len, stdinBytes.length - stdinOff);
+          if (avail > 0) {
+            mem.writeGuestBytes(buf, stdinBytes.subarray(stdinOff, stdinOff + avail), avail);
+            stdinOff += avail;
+          }
+          mem.writeU32(lpRead, avail);
+          setReg(0, 1);
+        } else if (idx === 4) {
+          const buf = getReg(1);
+          const len = cpu.xLo[2]!;
+          const lpWritten = getReg(3);
+          const out = mem.readGuestBytes(buf, len);
+          assert.ok(out !== null);
+          stdoutChunks.push(out);
+          mem.writeU32(lpWritten, len);
+          setReg(0, 1);
+        } else if (idx === 6) {
+          if (getReg(0) === BASE + 0x20000 && getReg(1) === 0x4000 && cpu.xLo[2] === 2) {
+            ctxProtected = true;
+            mem.protectPages(BASE + 0x20000, 0x4000, PERM_R);
+          }
+          setReg(0, 1);
+        } else if (idx === 8) {
+          vehRva = getReg(1) - BASE;
+          setReg(0, 1);
+        } else if (idx === 9) {
+          setReg(0, WIDE_ADDR);
+        } else if (idx === 10) {
+          const dst = getReg(4);
+          const utf8 = Buffer.from(cmdlineUtf8 + "\0", "utf8");
+          mem.writeGuestBytes(dst, utf8, utf8.length);
+          setReg(0, utf8.length);
+        } else {
+          setReg(0, 0);
+        }
+        setPc(getReg(30));
+        continue;
+      }
+      const res = stepCpu(cpu, mem);
+      assert.equal(cpu.xLo[18], 0x18181818);
+      assert.equal(cpu.xHi[18], 0x18181818);
+      assert.equal(res, STEP_OK, `unexpected emulator stop ${String(res)} at rva 0x${(pc - BASE).toString(16)}`);
+    }
+
+    return {
+      exitCode,
+      stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+      vehRva,
+      ctxProtected,
+    };
+  }
+
+  const echoPack = packWin32Arm64PortablePe({
+    coreBytes: parseArm64PilotBytes(PORTABLE_ECHO_ARM64),
+    allowedHostSlots: PORTABLE_ECHO_ARM64.allowedHostSlots,
+  });
+  assert.equal(echoPack.ok, true);
+  if (echoPack.ok) {
+    const rEcho = runPeInArm64Emu(
+      echoPack.image,
+      `echo.exe "C:\\foo bar\\\\" "a\\"b" "a\\\\\\"b" "he""llo" café`,
+      new Uint8Array(0),
+    );
+    assert.equal(rEcho.exitCode, 0);
+    assert.equal(rEcho.ctxProtected, true);
+    assert.equal(rEcho.vehRva, 0x1200);
+    assert.equal(rEcho.stdout, `C:\\foo bar\\ a"b a\\"b he"llo café\n`);
+  }
+
+  const catPack = packWin32Arm64PortablePe({
+    coreBytes: parseArm64PilotBytes(PORTABLE_CAT_ARM64),
+    allowedHostSlots: PORTABLE_CAT_ARM64.allowedHostSlots,
+  });
+  assert.equal(catPack.ok, true);
+  if (catPack.ok) {
+    const msg = "win32-aarch64 zero-build-step portable PE32+!\n";
+    const rCat = runPeInArm64Emu(catPack.image, "cat.exe", Buffer.from(msg, "utf8"));
+    assert.equal(rCat.exitCode, 0);
+    assert.equal(rCat.ctxProtected, true);
+    assert.equal(rCat.stdout, msg);
+  }
+});
+
+test(
+  "win32-aarch64 native non-admin execution, ACG+ASLR, CRT quoting, timeout, faults, and RtlVirtualUnwind",
+  { skip: !IS_WIN32_ARM64 && !REQUIRE_WIN32_ARM64 },
+  () => {
+    assert.equal(
+      IS_WIN32_ARM64,
+      true,
+      `ZERO_REQUIRE_WIN32_ARM64=1 requires win32/arm64 host (got ${process.platform}/${process.arch})`,
+    );
+    const helper = ensureWin32GuestExecHelper();
+
+    // 1. Identical OS-free `echo` core with UTF-8 + spaces + CRT backslash-quote args under ACG + ASLR
+    const echoRun = runWin32Arm64PortableNative({
+      coreBytes: parseArm64PilotBytes(PORTABLE_ECHO_ARM64),
+      allowedHostSlots: PORTABLE_ECHO_ARM64.allowedHostSlots,
+      args: ["hello", "from win32 arm64", "café", "C:\\foo bar\\", 'a"b', 'a\\"b', 'a\\\\"b'],
+      debugEvents: true,
+      helperPath: helper,
+    });
+    assert.equal(echoRun.ok, true);
+    assert.equal(echoRun.outcome, "exited");
+    assert.equal(echoRun.exit, 0);
+    assert.equal(echoRun.stdout, 'hello from win32 arm64 café C:\\foo bar\\ a"b a\\"b a\\\\"b\n');
+    assert.equal(echoRun.acgApplied, true);
+    assert.equal(echoRun.forceRelocApplied, true);
+    assert.equal(echoRun.relocated, true);
+    assert.equal(echoRun.receipt?.target, "win32-aarch64");
+    assert.equal(echoRun.receipt?.launcher_policy, "win32-job-acg");
+
+    // 2. Identical OS-free `cat` core with streaming stdin > maxOutputBytes
+    const catRun = runWin32Arm64PortableNative({
+      coreBytes: parseArm64PilotBytes(PORTABLE_CAT_ARM64),
+      allowedHostSlots: PORTABLE_CAT_ARM64.allowedHostSlots,
+      stdin: "hello from win32-aarch64 native cat!\nline 2\n",
+      helperPath: helper,
+    });
+    assert.equal(catRun.ok, true);
+    assert.equal(catRun.outcome, "exited");
+    assert.equal(catRun.exit, 0);
+    assert.equal(catRun.stdout, "hello from win32-aarch64 native cat!\nline 2\n");
+
+    // 3. Framed ARM64 core normal run
+    const framedRun = runWin32Arm64PortableNative({
+      coreBytes: FRAMED_WRITE_CORE_ARM64,
+      rodataBytes: [0x41],
+      allowedHostSlots: ["host_exit", "host_write"],
+      helperPath: helper,
+    });
+    assert.equal(framedRun.ok, true);
+    assert.equal(framedRun.outcome, "exited");
+    assert.equal(framedRun.exit, 0);
+    assert.equal(framedRun.stdout, "A");
+
+    // 4. Job Object wall-clock timeout enforcement
+    const timeoutRun = runWin32Arm64PortableNative({
+      coreBytes: INFINITE_LOOP_CORE_ARM64,
+      allowedHostSlots: ["host_exit"],
+      timeoutMs: 300,
+      helperPath: helper,
+    });
+    assert.equal(timeoutRun.ok, true);
+    assert.equal(timeoutRun.outcome, "timeout");
+
+    // 5. Hardware trap, RO `.ctx` fault, runtime `check_out_buf` `-14`, and live `RtlVirtualUnwind`
+    const tmp = mkdtempSync(join(tmpdir(), "zero-win32-arm64-hw-"));
+    try {
+      const catPacked = packWin32Arm64PortablePe({
+        coreBytes: parseArm64PilotBytes(PORTABLE_CAT_ARM64),
+        allowedHostSlots: ["host_exit", "host_read", "host_write"],
+      });
+      assert.equal(catPacked.ok, true);
+      if (!catPacked.ok) return;
+
+      // (a) Disabled slot 1 trampoline (`0x3FE0..0x3FEF` filled with `brk #0xF000`)
+      const trapImg = Uint8Array.from(catPacked.image);
+      const trapView = new DataView(trapImg.buffer);
+      for (let off = 0x3fe0; off < 0x3ff0; off += 4) {
+        trapView.setUint32(off, WIN32_ARM64_BRK_WORD, true);
+      }
+      const trapExe = join(tmp, "trap.exe");
+      writeFileSync(trapExe, trapImg);
+
+      const trapDbg = parseWin32GuestExecJson(
+        spawnSync(helper, ["--debug-events", "--", trapExe], { encoding: "utf8" }).stdout,
+      );
+      assert.equal(trapDbg.outcome, "trap");
+      assert.equal(trapDbg.faultCode, "0x80000003");
+      assert.equal(trapDbg.faultInImage, true);
+      assert.equal(trapDbg.faultRva, "0x3FE0");
+
+      const trapVeh = parseWin32GuestExecJson(
+        spawnSync(helper, ["--", trapExe], { encoding: "utf8" }).stdout,
+      );
+      assert.equal(trapVeh.outcome, "trap");
+      assert.equal(trapVeh.faultCode, "0x80000003");
+
+      // (b) Write into hardware PAGE_READONLY `.ctx` (`str w1, [x0, #0]; ret`)
+      const roImg = Uint8Array.from(catPacked.image);
+      roImg.set(mustHex("01 00 00 b9 c0 03 5f d6"), 0x4000);
+      const roExe = join(tmp, "rofault.exe");
+      writeFileSync(roExe, roImg);
+
+      const roDbg = parseWin32GuestExecJson(
+        spawnSync(helper, ["--debug-events", "--", roExe], { encoding: "utf8" }).stdout,
+      );
+      assert.equal(roDbg.outcome, "fault");
+      assert.equal(roDbg.faultCode, "0xC0000005");
+      assert.equal(roDbg.faultInImage, true);
+      assert.equal(roDbg.faultRva, "0x4000");
+
+      const roVeh = parseWin32GuestExecJson(
+        spawnSync(helper, ["--", roExe], { encoding: "utf8" }).stdout,
+      );
+      assert.equal(roVeh.outcome, "fault");
+      assert.equal(roVeh.faultCode, "0xC0000005");
+
+      // (c) Runtime `check_out_buf`: hostile core calls `host_read(0, &HostContext, 16)` -> `-14` (`-EFAULT`)
+      const outBufImg = Uint8Array.from(catPacked.image);
+      outBufImg.set(
+        mustHex(`
+          e1 03 00 aa ; 4000: mov x1, x0 (&HostContext)
+          00 00 80 d2 ; 4004: mov x0, #0 (STDIN)
+          02 02 80 d2 ; 4008: mov x2, #16
+          f5 ff ff 97 ; 400c: bl -0x2c -> 0x3FE0 (host_read)
+          e0 03 00 cb ; 4010: neg x0, x0 -> 14
+          f7 ff ff 97 ; 4014: bl -0x24 -> 0x3FF0 (host_exit)
+        `),
+        0x4000,
+      );
+      const outBufExe = join(tmp, "outbuf.exe");
+      writeFileSync(outBufExe, outBufImg);
+      const outBufRun = parseWin32GuestExecJson(
+        spawnSync(helper, ["--", outBufExe], { encoding: "utf8", input: "abc" }).stdout,
+      );
+      assert.equal(outBufRun.outcome, "exited");
+      assert.equal(outBufRun.exit, 14);
+
+      // (d) Native ARM64 `RtlVirtualUnwind` crossing `slot_2_write` (fault at 0x1508, CONTEXT.Pc at 0x150C, ehandler=true)
+      //     -> framed `core_main` (0x4018) -> `_start` (0x1130)!
+      const framedPacked = packWin32Arm64PortablePe({
+        coreBytes: FRAMED_WRITE_CORE_ARM64,
+        rodataBytes: [0x41],
+        allowedHostSlots: ["host_exit", "host_write"],
+      });
+      assert.equal(framedPacked.ok, true);
+      if (!framedPacked.ok) return;
+      const unwindImg = Uint8Array.from(framedPacked.image);
+      new DataView(unwindImg.buffer).setUint32(0x1508, WIN32_ARM64_BRK_WORD, true); // brk #0xF000 right after slot_2_write prolog
+      const unwindExe = join(tmp, "unwind_seam.exe");
+      writeFileSync(unwindExe, unwindImg);
+
+      const unwindRun = parseWin32GuestExecJson(
+        spawnSync(helper, ["--unwind-probe", "--", unwindExe], { encoding: "utf8" }).stdout,
+      );
+      assert.equal(unwindRun.outcome, "trap");
+      assert.equal(unwindRun.faultRva, "0x1508");
+      assert.ok(unwindRun.unwindFrames !== undefined && unwindRun.unwindFrames.length >= 3);
+      // On Windows ARM64, `CONTEXT.Pc` advances 4 bytes past `brk #0xF000` (0x1508 + 4 = 0x150C),
+      // mirroring Windows x64 advancing `Rip` 1 byte past `int3`.
+      assert.equal(unwindRun.unwindFrames[0]?.rva, "0x150C");
+      assert.equal(unwindRun.unwindFrames[0]?.hasPdata, true);
+      assert.equal(unwindRun.unwindFrames[0]?.hasEhandler, true);
+      assert.equal(unwindRun.unwindFrames[1]?.rva, "0x4018");
+      assert.equal(unwindRun.unwindFrames[1]?.hasPdata, true);
+      assert.equal(unwindRun.unwindFrames[2]?.rva, "0x1130");
+      assert.equal(unwindRun.unwindFrames[2]?.hasPdata, true);
+
+      // (e) Oversized `.xdata` frame (`alloc_l` = 128 KiB > 64 KiB copied stack window):
+      //     `guest-exec-win32` must validate unwind bounds BEFORE calling `RtlVirtualUnwind`
+      //     and stop cleanly at frame 0 without reading past copied memory.
+      const bigUwImg = Uint8Array.from(unwindImg);
+      const bigView = new DataView(bigUwImg.buffer);
+      const pdataRva = bigView.getUint32(0x80 + 4 + 20 + 112 + 3 * 8, true);
+      const pdataSize = bigView.getUint32(0x80 + 4 + 20 + 112 + 3 * 8 + 4, true);
+      let patchedSlot2 = false;
+      for (let off = pdataRva; off + 8 <= pdataRva + pdataSize; off += 8) {
+        const begin = bigView.getUint32(off, true);
+        if (begin === 0x1500) {
+          const xdataRva = bigView.getUint32(off + 4, true);
+          const oldHdr = bigView.getUint32(xdataRva, true);
+          // Keep FunctionLength + X=0, E=0, CodeWords=2; write `alloc_l` for 0x2000 * 16 = 128 KiB.
+          const newHdr = ((oldHdr & 0x3ffff) | (2 << 27)) >>> 0;
+          bigView.setUint32(xdataRva, newHdr, true);
+          bigUwImg.set([0xe0, 0x00, 0x20, 0x00, 0xe4, 0xe4, 0xe4, 0xe4], xdataRva + 4);
+          patchedSlot2 = true;
+          break;
+        }
+      }
+      assert.equal(patchedSlot2, true);
+      const bigUwExe = join(tmp, "oversized_unwind.exe");
+      writeFileSync(bigUwExe, bigUwImg);
+      const bigUwRun = parseWin32GuestExecJson(
+        spawnSync(helper, ["--unwind-probe", "--", bigUwExe], { encoding: "utf8" }).stdout,
+      );
+      assert.equal(bigUwRun.ok, true);
+      assert.equal(bigUwRun.outcome, "trap");
+      assert.equal(bigUwRun.faultRva, "0x1508");
+      assert.equal(bigUwRun.unwindFrames?.length, 1);
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  },
+);
