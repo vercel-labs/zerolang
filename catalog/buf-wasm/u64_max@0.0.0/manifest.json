@@ -4,13 +4,13 @@
   "id": "buf-wasm/u64_max",
   "version": "0.0.0",
   "files": {
-    "contract.json": "sha256:db439b634f386e78d8846111ab11dd322d071aac682c63c0d71f06cef7a2b76c",
-    "intent.md": "sha256:9c415a6a6e9d0982fd6bc39b76dc5ea0bd43030b684113ecc08c9db44cb022bd",
-    "src/wasm32/u64_max.hex": "sha256:74f3fa15e0b3267acb3d8560896f98ef7c9649fcb25eb869804e7c71a325c828",
-    "tests/public.json": "sha256:eed2b9180668df9bdd0e77d12ea115ce62f048656afce1d1add5cd7967fc7ea1",
+    "contract.json": "sha256:961efedc9724c1fce7c5eb09326e8cd4437614a017c41f814f3a8d91d7cbd523",
+    "intent.md": "sha256:fdbddab411de6160417285ca8ee2bc295e52c0f68d78fae5860400c855b1cf53",
+    "src/wasm32/u64_max.hex": "sha256:47afbbcdaee2c4ac542a736afc5630fdc9d9b41f1f7c4ebc4b935b890991decd",
+    "tests/public.json": "sha256:3a7a731a0ff20325ccb2cde8262af74e6ed34deb70c8149e5f28df3656cd88f0",
     "wasm32/convention.md": "sha256:8723a88416401391313479dfb0a529ed20458fdb14db805ef949facbef93af83",
-    "wasm32/proof-card.md": "sha256:eaa45a77b7acac13b11283b0521bb30683c9a8a40c11ed6a3355fdeaca20e58d"
+    "wasm32/proof-card.md": "sha256:4717f7dc9626f7dab0110b989171a1d21396a5fe77e6384b353f8fc070144fda"
   },
-  "bundle_digest": "sha256:849556d523f3b833b1ec672faac88136ead0f539c3b5f3a2883c1e4fd677b5bc",
-  "tests_digest": "sha256:1bb7029b4d818973840e9600d93fa88d04de31266e1ac4f111aab6108deb9946"
+  "bundle_digest": "sha256:ccd6e06432ab039b649576d3fdaa8d0851197dd0d779b39a62cee1d1569ff6b4",
+  "tests_digest": "sha256:c16748fabdd66df2102c5457a9ec36f039b4c6a3e2f4ad4e88c2bf91fa0c5e03"
 }

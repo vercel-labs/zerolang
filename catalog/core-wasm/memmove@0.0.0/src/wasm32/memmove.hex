@@ -1,45 +1,49 @@
-0000: 00 61 73 6d                                     ; magic \0asm
-0004: 01 00 00 00                                     ; version 1
-0008: 01 08                                           ; type section
-000a: 01 60 03 7f 7f 7f 01 7f                         ; (i32, i32, i32) -> i32
-0012: 03 02                                           ; function section
-0014: 01 00                                           ; 1 func: type 0
-0016: 05 04                                           ; memory section
-0018: 01 01 01 01                                     ; 1 mem: min=1 max=1
-001c: 07 14                                           ; export section
-001e: 02                                              ; 2 exports
-001f: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
-0028: 07 6d 65 6d 6d 6f 76 65 00 00                   ; export "memmove" func 0
-0032: 0a a8 01                                        ; code section
-0035: 01                                              ; 1 body
-0036: a5 01                                           ; body size
-0038: 01 02 7f                                        ; 2 i32 locals: 3=i, 4=idx
-003b: 20 02 45 04 40 20 00 0f 0b                      ; if len == 0 return dst
-0044: 20 00 20 01 46 04 40 20 00 0f 0b                ; if dst == src return dst
-004f: 20 02 41 80 20 4b 04 40 20 00 0f 0b             ; guard len >u 4096 yield dst
-005b: 20 00 41 80 e0 03 4b 04 40 20 00 0f 0b          ; guard dst >u 61440 yield dst
-0068: 20 01 41 80 e0 03 4b 04 40 20 00 0f 0b          ; guard src >u 61440 yield dst
-0075: 20 00 20 01 49                                  ; dst <u src
-007a: 04 40                                           ; if dst <u src: forward
-007c: 02 40                                           ; block $fwd_done
-007e: 03 40                                           ; loop $fwd
-0080: 20 03 20 02 4f 0d 01                            ; i >=u len break
-0087: 20 00 20 03 6a 20 01 20 03 6a 2d 00 00 3a 00 00 ; dst[i] = src[i]
-0097: 20 03 41 01 6a 21 03                            ; i += 1
-009e: 0c 00                                           ; br $fwd
-00a0: 0b                                              ; end loop
-00a1: 0b                                              ; end block
-00a2: 05                                              ; else: backward
-00a3: 02 40                                           ; block $bwd_done
-00a5: 03 40                                           ; loop $bwd
-00a7: 20 03 20 02 4f 0d 01                            ; i >=u len break
-00ae: 20 02 41 01 6b 20 03 6b 22 04                   ; idx = len - 1 - i
-00b8: 20 02 4f 0d 01                                  ; idx >=u len break
-00bd: 20 00 20 04 6a 20 01 20 04 6a 2d 00 00 3a 00 00 ; dst[idx] = src[idx]
-00cd: 20 03 41 01 6a 21 03                            ; i += 1
-00d4: 0c 00                                           ; br $bwd
-00d6: 0b                                              ; end loop
-00d7: 0b                                              ; end block
-00d8: 0b                                              ; end if
-00d9: 20 00 0f                                        ; return dst
-00dc: 0b                                              ; end
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 08                                                 ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                               ; (i32, i32, i32) -> i32
+0012: 03 02                                                 ; function section
+0014: 01 00                                                 ; 1 func: type 0
+0016: 05 04                                                 ; memory section
+0018: 01 01 01 01                                           ; 1 mem: min=1 max=1
+001c: 07 14                                                 ; export section
+001e: 02                                                    ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                            ; export "memory" mem 0
+0028: 07 6d 65 6d 6d 6f 76 65 00 00                         ; export "memmove" func 0
+0032: 0a ea 01                                              ; code section
+0035: 01                                                    ; 1 body
+0036: e7 01                                                 ; body size
+0038: 01 04 7f                                              ; 4 i32 locals: 3=i, 4=idx, 5=pd, 6=ps
+003b: 20 02 41 80 20 4b 04 40 41 00 0f 0b                   ; guard len >u 4096 yield 0
+0047: 20 00 41 80 80 04 20 02 6b 4b 04 40 41 00 0f 0b       ; guard dst >u 65536 - len yield 0
+0057: 20 01 41 80 80 04 20 02 6b 4b 04 40 41 00 0f 0b       ; guard src >u 65536 - len yield 0
+0067: 20 02 45 04 40 20 00 0f 0b                            ; if len == 0 return dst
+0070: 20 00 20 01 46 04 40 20 00 0f 0b                      ; if dst == src return dst
+007b: 20 00 20 01 49                                        ; dst <u src
+0080: 04 40                                                 ; if dst <u src: forward
+0082: 02 40                                                 ; block $fwd_done
+0084: 03 40                                                 ; loop $fwd
+0086: 20 03 20 02 4f 0d 01                                  ; i >=u len break
+008d: 20 00 20 03 6a 22 05 41 80 80 04 4f 04 40 41 00 0f 0b ; pd = dst + i; guard pd >=u 65536 yield 0
+009f: 20 01 20 03 6a 22 06 41 80 80 04 4f 04 40 41 00 0f 0b ; ps = src + i; guard ps >=u 65536 yield 0
+00b1: 20 05 20 06 2d 00 00 3a 00 00                         ; mem[pd] = mem[ps]
+00bb: 20 03 41 01 6a 21 03                                  ; i += 1
+00c2: 0c 00                                                 ; br $fwd
+00c4: 0b                                                    ; end loop
+00c5: 0b                                                    ; end block
+00c6: 05                                                    ; else: backward
+00c7: 02 40                                                 ; block $bwd_done
+00c9: 03 40                                                 ; loop $bwd
+00cb: 20 03 20 02 4f 0d 01                                  ; i >=u len break
+00d2: 20 02 41 01 6b 20 03 6b 22 04                         ; idx = len - 1 - i
+00dc: 20 02 4f 0d 01                                        ; idx >=u len break
+00e1: 20 00 20 04 6a 22 05 41 80 80 04 4f 04 40 41 00 0f 0b ; pd = dst + idx; guard pd >=u 65536 yield 0
+00f3: 20 01 20 04 6a 22 06 41 80 80 04 4f 04 40 41 00 0f 0b ; ps = src + idx; guard ps >=u 65536 yield 0
+0105: 20 05 20 06 2d 00 00 3a 00 00                         ; mem[pd] = mem[ps]
+010f: 20 03 41 01 6a 21 03                                  ; i += 1
+0116: 0c 00                                                 ; br $bwd
+0118: 0b                                                    ; end loop
+0119: 0b                                                    ; end block
+011a: 0b                                                    ; end if
+011b: 20 00 0f                                              ; return dst
+011e: 0b                                                    ; end

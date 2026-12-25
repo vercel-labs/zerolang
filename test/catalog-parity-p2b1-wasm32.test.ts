@@ -16,17 +16,17 @@ const P2B1_WASM32 = [
   { id: "mem-wasm/memzero_explicit", dir: "catalog/mem-wasm/memzero_explicit@0.0.0", hex: "src/wasm32/memzero_explicit.hex", target: "wasm32-browser", func: "memzero_explicit", minCases: 5, proved: false },
   { id: "buf-wasm/bitset_first_set", dir: "catalog/buf-wasm/bitset_first_set@0.0.0", hex: "src/wasm32/bitset_first_set.hex", target: "wasm32-core", func: "bitset_first_set", minCases: 9, proved: false },
   { id: "buf-wasm/bitset_popcount", dir: "catalog/buf-wasm/bitset_popcount@0.0.0", hex: "src/wasm32/bitset_popcount.hex", target: "wasm32-core", func: "bitset_popcount", minCases: 7, proved: false },
-  { id: "buf-wasm/u64_max", dir: "catalog/buf-wasm/u64_max@0.0.0", hex: "src/wasm32/u64_max.hex", target: "wasm32-browser", func: "u64_max", minCases: 6, proved: false },
+  { id: "buf-wasm/u64_max", dir: "catalog/buf-wasm/u64_max@0.0.0", hex: "src/wasm32/u64_max.hex", target: "wasm32-browser", func: "u64_max", minCases: 8, proved: false },
   { id: "sort-wasm/bsearch_u8", dir: "catalog/sort-wasm/bsearch_u8@0.0.0", hex: "src/wasm32/bsearch_u8.hex", target: "wasm32-core", func: "bsearch_u8", minCases: 10, proved: false },
   { id: "sort-wasm/is_sorted_u8", dir: "catalog/sort-wasm/is_sorted_u8@0.0.0", hex: "src/wasm32/is_sorted_u8.hex", target: "wasm32-core", func: "is_sorted_u8", minCases: 7, proved: false },
   { id: "core-wasm/strlen", dir: "catalog/core-wasm/strlen@0.0.0", hex: "src/wasm32/strlen.hex", target: "wasm32-core", func: "strlen", minCases: 10, proved: false },
   { id: "core-wasm/find_byte", dir: "catalog/core-wasm/find_byte@0.0.0", hex: "src/wasm32/find_byte.hex", target: "wasm32-core", func: "find_byte", minCases: 10, proved: false },
   { id: "core-wasm/memchr", dir: "catalog/core-wasm/memchr@0.0.0", hex: "src/wasm32/memchr.hex", target: "wasm32-core", func: "memchr", minCases: 10, proved: false },
-  { id: "core-wasm/memcmp", dir: "catalog/core-wasm/memcmp@0.0.0", hex: "src/wasm32/memcmp.hex", target: "wasm32-browser", func: "memcmp", minCases: 12, proved: false },
-  { id: "core-wasm/memcpy", dir: "catalog/core-wasm/memcpy@0.0.0", hex: "src/wasm32/memcpy.hex", target: "wasm32-browser", func: "memcpy", minCases: 10, proved: false },
-  { id: "core-wasm/memmove", dir: "catalog/core-wasm/memmove@0.0.0", hex: "src/wasm32/memmove.hex", target: "wasm32-browser", func: "memmove", minCases: 13, proved: false },
+  { id: "core-wasm/memcmp", dir: "catalog/core-wasm/memcmp@0.0.0", hex: "src/wasm32/memcmp.hex", target: "wasm32-browser", func: "memcmp", minCases: 16, proved: false },
+  { id: "core-wasm/memcpy", dir: "catalog/core-wasm/memcpy@0.0.0", hex: "src/wasm32/memcpy.hex", target: "wasm32-browser", func: "memcpy", minCases: 12, proved: false },
+  { id: "core-wasm/memmove", dir: "catalog/core-wasm/memmove@0.0.0", hex: "src/wasm32/memmove.hex", target: "wasm32-browser", func: "memmove", minCases: 15, proved: false },
   { id: "core-wasm/memset", dir: "catalog/core-wasm/memset@0.0.0", hex: "src/wasm32/memset.hex", target: "wasm32-browser", func: "memset", minCases: 10, proved: false },
-  { id: "core-wasm/span_eq", dir: "catalog/core-wasm/span_eq@0.0.0", hex: "src/wasm32/span_eq.hex", target: "wasm32-browser", func: "span_eq", minCases: 11, proved: false },
+  { id: "core-wasm/span_eq", dir: "catalog/core-wasm/span_eq@0.0.0", hex: "src/wasm32/span_eq.hex", target: "wasm32-browser", func: "span_eq", minCases: 15, proved: false },
 ] as const;
 
 test("Parity Wave P2b-1: all 16 wasm32 mem/buf/sort/core bundles validate, verify, execute all 146 cases, and fail closed on tamper", () => {

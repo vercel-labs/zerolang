@@ -4,13 +4,13 @@
   "id": "core-wasm/memcmp",
   "version": "0.0.0",
   "files": {
-    "contract.json": "sha256:b75a8f8c7eb8fb9e856906cf91508751c301032567cae7fc92146590ecd44b81",
-    "intent.md": "sha256:38a41061a82b3818049f431530b1c7fee63d32f661b8b12e6202e47c7d26da73",
-    "src/wasm32/memcmp.hex": "sha256:a526ceeda9afa1c47421be67e4411631f0cffd3dd03566755d488849c7dfd20f",
-    "tests/public.json": "sha256:8e81b438e6491da85c3e9c6f9c2ecc4ecc98f2a677db3520230d739622cfb116",
+    "contract.json": "sha256:6819b3097e20b709732c2fb43fa7c13183cb47982054b1e44df15e7252c08c89",
+    "intent.md": "sha256:27037d16755788c3e77cd03d47e431b63cfe2782761afcaf41f9829cabe10eaf",
+    "src/wasm32/memcmp.hex": "sha256:21feece4cec5a6c1bd8b8f95a7581fb60b0627f5f98fe99db397fa5afd6f5f4c",
+    "tests/public.json": "sha256:e3d209e76d3a4941dc994edd06dce0cb10c6b4c1990f622f5e6f23835b6cfc44",
     "wasm32/convention.md": "sha256:a998f4661f62e4592bd7737e2e299ef629f81fe1e38d6787f9fca869d9e2d2e5",
-    "wasm32/proof-card.md": "sha256:9e86df71ac28d2cc192ac6436821073487c7948c587a462120528e1b23ce5b4c"
+    "wasm32/proof-card.md": "sha256:b38100b8ed5d029dc4e057ece047f352cbc5a39e379b6c4ba7ab64f14687688b"
   },
-  "bundle_digest": "sha256:4054d9e9cf0fa5cdc5e6ae4546ef13dedde032aac68376458979159dd612d662",
-  "tests_digest": "sha256:669d3ec65bc11690f877d0a06696ddce9317f61f93da7ca0e6c0990a555cbfb0"
+  "bundle_digest": "sha256:be324faa8ab4c972dbd88d3a62190b7b5d01cdac7e7e04e3873be5eef9559adc",
+  "tests_digest": "sha256:70df6e91957355571eb752f3535a281355a6700310e3f55542272bb66527d941"
 }

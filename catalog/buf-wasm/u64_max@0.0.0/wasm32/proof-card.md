@@ -1,1 +1,1 @@
-Tier P3 (`verified+oracle`): static `zerolang-wasm32-browser-v1` verification + 6 deterministic WebAssembly interpreter cases.
+Tier P3 (`verified+oracle`): static `zerolang-wasm32-browser-v1` verification + 8 deterministic WebAssembly interpreter cases.

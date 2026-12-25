@@ -5,8 +5,8 @@
   "target": "wasm32-browser",
   "isa_profile": "zerolang-wasm32-browser-v1",
   "verification_mode": "self_verified",
-  "code_sha256": "sha256:6ccbb9ddb60e0297ab608c2fe4d8f58752bd5a3c772349a8d64b7bf62ae16dd5",
-  "code_bytes": 156,
+  "code_sha256": "sha256:40e43804745854929cb67b1f007eb17f4d86e4b345f3c5e1d9bc1a1581d8c55f",
+  "code_bytes": 194,
   "export": "span_eq",
   "abi": {
     "params": [
