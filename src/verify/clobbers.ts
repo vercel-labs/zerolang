@@ -1,0 +1,595 @@
+/**
+ * Standalone, read-only register liveness, clobber-set, and ABI summary analyzer for
+ * decoded `linux-x86_64` and `linux-aarch64` routines.
+ *
+ * Unlike `infer-contract`, this analyzer does not require full abstract-interpretation
+ * leaf verification to succeed, so it works on arbitrary decoded `.hex` routines and
+ * foreign ELF64 function symbols. When a routine contains an indirect branch, an
+ * unmodeled external call, a non-constant stack-pointer write, or exceeds the work
+ * budget, it fails closed by setting `complete: false`, `unknown_clobbers: true`, and
+ * `callee_saved_restored: "unknown"` rather than guessing restoration.
+ */
+import { archNormalizeReg, type ArchDescriptor } from "../arch/descriptor.ts";
+import type { DecodedInsn } from "../arch/insn.ts";
+
+export type ClobberAbiId = "sysv" | "aapcs64" | "go-internal" | "go-abi0";
+
+export type MemoryEffectKind = "none" | "read" | "write" | "readwrite" | "atomic";
+
+export type ClobberReport = {
+  readonly target: string;
+  readonly abi: ClobberAbiId;
+  readonly instructions: number;
+  readonly bytes: number;
+  readonly complete: boolean;
+  readonly unknown_clobbers: boolean;
+  readonly incomplete_reasons: readonly string[];
+  readonly live_in: readonly string[];
+  readonly writes: readonly string[];
+  readonly clobbers_caller_saved: readonly string[];
+  readonly callee_saved_touched: readonly string[];
+  readonly callee_saved_restored: readonly string[] | "unknown";
+  readonly callee_saved_clobbered: readonly string[];
+  readonly simd_upper_clobbers: readonly string[];
+  readonly flags_modified: boolean;
+  readonly memory_effects: MemoryEffectKind;
+  readonly stack_bytes: number | null;
+  readonly calls_out: readonly number[];
+};
+
+const MAX_CLOBBER_INSNS = 10_000;
+const MAX_LIVENESS_ITERS = 200_000;
+
+const X64_SYSV_CALLER_SAVED: ReadonlySet<string> = new Set([
+  "rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11",
+  "xmm0", "xmm1", "xmm2", "xmm3", "xmm4", "xmm5", "xmm6", "xmm7",
+  "xmm8", "xmm9", "xmm10", "xmm11", "xmm12", "xmm13", "xmm14", "xmm15",
+]);
+
+const X64_SYSV_CALLEE_SAVED: ReadonlySet<string> = new Set([
+  "rbx", "rbp", "r12", "r13", "r14", "r15",
+]);
+
+const ARM64_AAPCS64_CALLER_SAVED: ReadonlySet<string> = new Set([
+  "x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8",
+  "x9", "x10", "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18",
+  "v0", "v1", "v2", "v3", "v4", "v5", "v6", "v7",
+  "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23",
+  "v24", "v25", "v26", "v27", "v28", "v29", "v30", "v31",
+]);
+
+const ARM64_AAPCS64_CALLEE_SAVED: ReadonlySet<string> = new Set([
+  "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28", "x29", "x30",
+  "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15",
+]);
+
+const ARM64_CALLEE_SAVED_SIMD: ReadonlySet<string> = new Set([
+  "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15",
+]);
+
+const X64_GO_CALLEE_SAVED: ReadonlySet<string> = new Set(["rbp", "r14"]);
+const ARM64_GO_CALLEE_SAVED: ReadonlySet<string> = new Set(["x28", "x29", "x30"]);
+
+export function defaultAbiForArchId(archId: string): ClobberAbiId {
+  return archId === "linux-aarch64" ? "aapcs64" : "sysv";
+}
+
+function abiPartitions(
+  arch: ArchDescriptor,
+  abi: ClobberAbiId,
+): { readonly callerSaved: ReadonlySet<string>; readonly calleeSaved: ReadonlySet<string> } {
+  if (arch.id === "linux-aarch64") {
+    if (abi === "go-internal" || abi === "go-abi0") {
+      return { callerSaved: ARM64_AAPCS64_CALLER_SAVED, calleeSaved: ARM64_GO_CALLEE_SAVED };
+    }
+    return { callerSaved: ARM64_AAPCS64_CALLER_SAVED, calleeSaved: ARM64_AAPCS64_CALLEE_SAVED };
+  }
+  if (abi === "go-internal" || abi === "go-abi0") {
+    return { callerSaved: X64_SYSV_CALLER_SAVED, calleeSaved: X64_GO_CALLEE_SAVED };
+  }
+  return { callerSaved: X64_SYSV_CALLER_SAVED, calleeSaved: X64_SYSV_CALLEE_SAVED };
+}
+
+function isSpName(arch: ArchDescriptor, norm: string): boolean {
+  return arch.id === "linux-aarch64" ? norm === "sp" : norm === "rsp";
+}
+
+function isZeroReg(arch: ArchDescriptor, norm: string): boolean {
+  return arch.id === "linux-aarch64" && norm === "xzr";
+}
+
+function isSelfZeroXorX64(arch: ArchDescriptor, insn: DecodedInsn, reg: string): boolean {
+  return (
+    arch.id === "linux-x86_64" &&
+    insn.opName === "xor" &&
+    insn.memAccess.length === 0 &&
+    insn.dstReg !== null &&
+    insn.srcReg !== null &&
+    insn.dstReg === insn.srcReg &&
+    archNormalizeReg(arch, insn.dstReg) === reg &&
+    (insn.opWidth === 32 || insn.opWidth === 64)
+  );
+}
+
+function collectInsnReads(arch: ArchDescriptor, insn: DecodedInsn): string[] {
+  if (arch.id === "linux-aarch64" && (insn.branchKind === "ret" || insn.opClass === "ret")) {
+    return [];
+  }
+  const out: string[] = [];
+  const add = (raw: string | null): void => {
+    if (raw === null) return;
+    const norm = archNormalizeReg(arch, raw);
+    if (isZeroReg(arch, norm)) return;
+    if (isSelfZeroXorX64(arch, insn, norm)) return;
+    if (out.indexOf(norm) < 0) out.push(norm);
+  };
+  for (let i = 0; i < insn.readsRegs.length; i++) add(insn.readsRegs[i]!);
+  for (let i = 0; i < insn.memAccess.length; i++) {
+    const m = insn.memAccess[i]!;
+    add(m.base);
+    add(m.index);
+  }
+  return out;
+}
+
+function collectInsnWrites(arch: ArchDescriptor, insn: DecodedInsn): string[] {
+  const out: string[] = [];
+  const add = (raw: string | null): void => {
+    if (raw === null) return;
+    const norm = archNormalizeReg(arch, raw);
+    if (isZeroReg(arch, norm)) return;
+    if (out.indexOf(norm) < 0) out.push(norm);
+  };
+  for (let i = 0; i < insn.writesRegs.length; i++) add(insn.writesRegs[i]!);
+  return out;
+}
+
+function isFullWidthWrite(arch: ArchDescriptor, insn: DecodedInsn, norm: string): boolean {
+  if (arch.id === "linux-aarch64") {
+    if (norm.startsWith("x")) return true; // 32-bit wN writes zero-extend full 64-bit xN
+    if (norm.startsWith("v")) return insn.opWidth >= 64;
+    return false;
+  }
+  if (norm.startsWith("xmm")) return insn.opWidth >= 128;
+  return insn.opWidth === 32 || insn.opWidth === 64;
+}
+
+/**
+ * Analyzes decoded instructions for live-in registers, writes, caller/callee-saved
+ * clobbers, SIMD upper-state clobbers, memory effects, stack frame depth, and CFG completeness.
+ */
+export function analyzeClobbers(
+  insns: readonly DecodedInsn[],
+  arch: ArchDescriptor,
+  abi: ClobberAbiId = defaultAbiForArchId(arch.id),
+): ClobberReport {
+  let totalBytes = 0;
+  for (let i = 0; i < insns.length; i++) totalBytes += insns[i]!.length;
+
+  const { callerSaved, calleeSaved } = abiPartitions(arch, abi);
+  const incompleteReasons: string[] = [];
+  const addReason = (r: string): void => {
+    if (incompleteReasons.indexOf(r) < 0) incompleteReasons.push(r);
+  };
+
+  if (insns.length === 0) {
+    addReason("empty-instruction-stream");
+  }
+  if (insns.length > MAX_CLOBBER_INSNS) {
+    addReason("instruction-budget-exceeded");
+  }
+
+  const offsetToIndex = new Map<number, number>();
+  for (let i = 0; i < insns.length; i++) {
+    offsetToIndex.set(insns[i]!.offset, i);
+  }
+
+  // Build intra-procedural CFG successors and collect completeness hazards.
+  const succs: number[][] = [];
+  const preds: number[][] = [];
+  for (let i = 0; i < insns.length; i++) {
+    succs.push([]);
+    preds.push([]);
+  }
+
+  const callsOutSet = new Set<number>();
+  const allWrites = new Set<string>();
+  const simdUpperClobbers = new Set<string>();
+  let flagsModified = false;
+  let hasRead = false;
+  let hasWrite = false;
+  let hasAtomic = false;
+  let retCount = 0;
+  let hasIndirectStoreOrAlias = false;
+
+  // Track which x64 routines write ymm/zmm without vzeroupper.
+  let wroteYmmOrZmm = false;
+  let sawVzeroUpperAfterWide = false;
+
+  const limit = insns.length > MAX_CLOBBER_INSNS ? MAX_CLOBBER_INSNS : insns.length;
+  for (let i = 0; i < limit; i++) {
+    const insn = insns[i]!;
+    const ws = collectInsnWrites(arch, insn);
+    for (let j = 0; j < ws.length; j++) allWrites.add(ws[j]!);
+
+    if (insn.flagEffect !== "none") flagsModified = true;
+    if (insn.opClass === "atomic") hasAtomic = true;
+    for (let j = 0; j < insn.memAccess.length; j++) {
+      const m = insn.memAccess[j]!;
+      if (m.kind === "read") hasRead = true;
+      else if (m.kind === "write") hasWrite = true;
+      else if (m.kind === "readwrite") {
+        hasRead = true;
+        hasWrite = true;
+      }
+    }
+
+    // SIMD upper-state tracking
+    if (arch.id === "linux-aarch64") {
+      if (insn.opWidth === 128) {
+        for (let j = 0; j < ws.length; j++) {
+          const w = ws[j]!;
+          if (ARM64_CALLEE_SAVED_SIMD.has(w)) {
+            simdUpperClobbers.add(`${w}[127:64]`);
+          }
+        }
+      }
+    } else {
+      if (insn.opName === "vzeroupper") {
+        sawVzeroUpperAfterWide = true;
+      } else if (insn.opWidth >= 256) {
+        wroteYmmOrZmm = true;
+        sawVzeroUpperAfterWide = false;
+      }
+    }
+
+    // Control flow & completeness
+    const fallthrough = i + 1 < limit ? i + 1 : -1;
+    if (insn.branchKind === "ret" || insn.opClass === "ret") {
+      retCount += 1;
+      continue;
+    }
+    if (insn.opClass === "syscall") {
+      addReason("unmodeled-syscall");
+      if (fallthrough >= 0) {
+        succs[i]!.push(fallthrough);
+        preds[fallthrough]!.push(i);
+      }
+      continue;
+    }
+    const isIndirectControl =
+      insn.opClass === "branch_indirect" ||
+      insn.opName === "br" ||
+      insn.opName === "blr" ||
+      ((insn.branchKind === "jmp" || insn.branchKind === "call") && insn.branchTarget === null);
+    if (isIndirectControl) {
+      addReason(`indirect-control-flow-at-0x${insn.offset.toString(16)}`);
+      continue;
+    }
+    if (insn.branchKind === "call") {
+      const target = insn.branchTarget;
+      if (target !== null) callsOutSet.add(target);
+      addReason(`unmodeled-call-at-0x${insn.offset.toString(16)}`);
+      if (fallthrough >= 0) {
+        succs[i]!.push(fallthrough);
+        preds[fallthrough]!.push(i);
+      }
+      continue;
+    }
+    if (insn.branchKind === "jmp") {
+      const tIdx = insn.branchTarget !== null ? offsetToIndex.get(insn.branchTarget) : undefined;
+      if (tIdx !== undefined && tIdx < limit) {
+        succs[i]!.push(tIdx);
+        preds[tIdx]!.push(i);
+      } else {
+        if (insn.branchTarget !== null) callsOutSet.add(insn.branchTarget);
+        addReason(`external-tail-branch-at-0x${insn.offset.toString(16)}`);
+      }
+      continue;
+    }
+    if (insn.branchKind === "jcc") {
+      const tIdx = insn.branchTarget !== null ? offsetToIndex.get(insn.branchTarget) : undefined;
+      if (tIdx !== undefined && tIdx < limit) {
+        succs[i]!.push(tIdx);
+        preds[tIdx]!.push(i);
+      } else {
+        addReason(`external-branch-at-0x${insn.offset.toString(16)}`);
+      }
+      if (fallthrough >= 0) {
+        succs[i]!.push(fallthrough);
+        preds[fallthrough]!.push(i);
+      }
+      continue;
+    }
+    if (fallthrough >= 0) {
+      succs[i]!.push(fallthrough);
+      preds[fallthrough]!.push(i);
+    } else {
+      addReason("fallthrough-past-end");
+    }
+  }
+
+  if (retCount === 0 && limit > 0) {
+    addReason("no-return-instruction");
+  }
+  if (wroteYmmOrZmm && !sawVzeroUpperAfterWide) {
+    simdUpperClobbers.add("ymm/zmm[upper]");
+  }
+
+  // Backward liveness for exact live_in at entry (index 0).
+  const liveIn: Set<string>[] = [];
+  const liveOut: Set<string>[] = [];
+  const insnReads: string[][] = [];
+  const insnKills: string[][] = [];
+  for (let i = 0; i < limit; i++) {
+    liveIn.push(new Set<string>());
+    liveOut.push(new Set<string>());
+    const insn = insns[i]!;
+    insnReads.push(collectInsnReads(arch, insn));
+    const kills: string[] = [];
+    const ws = collectInsnWrites(arch, insn);
+    for (let j = 0; j < ws.length; j++) {
+      const w = ws[j]!;
+      if (isFullWidthWrite(arch, insn, w)) kills.push(w);
+    }
+    insnKills.push(kills);
+  }
+
+  const queue: number[] = [];
+  const inQueue = new Uint8Array(limit);
+  for (let i = limit - 1; i >= 0; i--) {
+    queue.push(i);
+    inQueue[i] = 1;
+  }
+  let livenessSteps = 0;
+  let qHead = 0;
+  while (qHead < queue.length) {
+    livenessSteps += 1;
+    if (livenessSteps > MAX_LIVENESS_ITERS) {
+      addReason("liveness-budget-exceeded");
+      break;
+    }
+    const idx = queue[qHead++]!;
+    inQueue[idx] = 0;
+    const outSet = liveOut[idx]!;
+    outSet.clear();
+    const sc = succs[idx]!;
+    for (let s = 0; s < sc.length; s++) {
+      for (const r of liveIn[sc[s]!]!) outSet.add(r);
+    }
+    const nextIn = new Set<string>(outSet);
+    const kills = insnKills[idx]!;
+    for (let k = 0; k < kills.length; k++) nextIn.delete(kills[k]!);
+    const reads = insnReads[idx]!;
+    for (let r = 0; r < reads.length; r++) nextIn.add(reads[r]!);
+
+    const curIn = liveIn[idx]!;
+    if (nextIn.size !== curIn.size || Array.from(nextIn).some((v) => !curIn.has(v))) {
+      curIn.clear();
+      for (const v of nextIn) curIn.add(v);
+      const pr = preds[idx]!;
+      for (let p = 0; p < pr.length; p++) {
+        const pi = pr[p]!;
+        if (inQueue[pi] === 0) {
+          queue.push(pi);
+          inQueue[pi] = 1;
+        }
+      }
+    }
+  }
+
+  // Conservative stack-frame & exact callee-saved save/restore verification (straight-line /
+  // non-aliasing slot tracking when CFG is complete).
+  let stackBytes: number | null = 0;
+  let maxStackDepth = 0;
+  const spName = arch.id === "linux-aarch64" ? "sp" : "rsp";
+  let curSpDelta: number | null = 0;
+  const savedAtSlot = new Map<number, { reg: string; width: number }>();
+  const modifiedBeforeSave = new Set<string>();
+  const restoredRegs = new Set<string>();
+  const dirtyAfterRestore = new Set<string>();
+
+  for (let i = 0; i < limit; i++) {
+    const insn = insns[i]!;
+    // Detect sp escape (e.g. mov rdi, rsp / add x0, sp, #...) which could allow aliasing stack stores.
+    const reads = insnReads[i]!;
+    const writes = collectInsnWrites(arch, insn);
+    for (let w = 0; w < writes.length; w++) {
+      const wn = writes[w]!;
+      if (wn !== spName && reads.indexOf(spName) >= 0 && insn.memAccess.length === 0) {
+        hasIndirectStoreOrAlias = true;
+      }
+    }
+
+    if (curSpDelta !== null) {
+      if (arch.id === "linux-x86_64") {
+        if (insn.opName === "push") {
+          curSpDelta -= 8;
+          if (-curSpDelta > maxStackDepth) maxStackDepth = -curSpDelta;
+          const pushed = insn.srcReg ?? insn.readsRegs.find((r) => archNormalizeReg(arch, r) !== "rsp") ?? null;
+          if (pushed !== null) {
+            const rn = archNormalizeReg(arch, pushed);
+            if (calleeSaved.has(rn) && !modifiedBeforeSave.has(rn) && !savedAtSlot.has(curSpDelta)) {
+              savedAtSlot.set(curSpDelta, { reg: rn, width: 64 });
+            }
+          }
+          continue;
+        }
+        if (insn.opName === "pop") {
+          const popped = insn.dstReg ?? insn.writesRegs.find((r) => archNormalizeReg(arch, r) !== "rsp") ?? null;
+          if (popped !== null) {
+            const rn = archNormalizeReg(arch, popped);
+            const slot = savedAtSlot.get(curSpDelta);
+            if (slot !== undefined && slot.reg === rn && slot.width >= 64) {
+              restoredRegs.add(rn);
+              dirtyAfterRestore.delete(rn);
+            }
+          }
+          curSpDelta += 8;
+          continue;
+        }
+        if (
+          (insn.opName === "sub" || insn.opName === "add") &&
+          insn.dstReg === "rsp" &&
+          insn.memAccess.length === 0 &&
+          insn.immediate !== null
+        ) {
+          curSpDelta += insn.opName === "add" ? insn.immediate : -insn.immediate;
+          if (-curSpDelta > maxStackDepth) maxStackDepth = -curSpDelta;
+          continue;
+        }
+      } else {
+        const dstN = insn.dstReg !== null ? archNormalizeReg(arch, insn.dstReg) : null;
+        const srcN = insn.srcReg !== null ? archNormalizeReg(arch, insn.srcReg) : null;
+        if (
+          (insn.opName === "sub" || insn.opName === "add") &&
+          dstN === "sp" &&
+          srcN === "sp" &&
+          insn.srcReg2 === null &&
+          insn.immediate !== null
+        ) {
+          curSpDelta += insn.opName === "add" ? insn.immediate : -insn.immediate;
+          if (-curSpDelta > maxStackDepth) maxStackDepth = -curSpDelta;
+          continue;
+        }
+        if (
+          insn.writeback !== "none" &&
+          insn.immediate !== null &&
+          insn.memAccess.length > 0 &&
+          insn.memAccess[0]!.base === "sp"
+        ) {
+          const isPre = insn.writeback === "pre";
+          if (isPre) {
+            curSpDelta += insn.immediate;
+            if (-curSpDelta > maxStackDepth) maxStackDepth = -curSpDelta;
+          }
+          if (insn.opName === "stp" || insn.opName === "str") {
+            const storeRegs = insn.readsRegs
+              .map((r) => archNormalizeReg(arch, r))
+              .filter((r) => r !== "sp" && r !== "xzr");
+            const wBytes = insn.opWidth >= 128 ? 16 : insn.opWidth >= 64 ? 8 : 4;
+            for (let s = 0; s < storeRegs.length; s++) {
+              const rn = storeRegs[s]!;
+              const slotOff = curSpDelta + s * wBytes;
+              if (calleeSaved.has(rn) && !modifiedBeforeSave.has(rn) && !savedAtSlot.has(slotOff)) {
+                savedAtSlot.set(slotOff, { reg: rn, width: wBytes * 8 });
+              }
+            }
+          } else if (insn.opName === "ldp" || insn.opName === "ldr") {
+            const loadRegs = insn.writesRegs
+              .map((r) => archNormalizeReg(arch, r))
+              .filter((r) => r !== "sp" && r !== "xzr");
+            const wBytes = insn.opWidth >= 128 ? 16 : insn.opWidth >= 64 ? 8 : 4;
+            for (let s = 0; s < loadRegs.length; s++) {
+              const rn = loadRegs[s]!;
+              const slotOff = curSpDelta + s * wBytes;
+              const slot = savedAtSlot.get(slotOff);
+              if (slot !== undefined && slot.reg === rn && slot.width >= 64 && wBytes * 8 >= 64) {
+                restoredRegs.add(rn);
+                dirtyAfterRestore.delete(rn);
+              }
+            }
+          }
+          if (!isPre) {
+            curSpDelta += insn.immediate;
+            if (-curSpDelta > maxStackDepth) maxStackDepth = -curSpDelta;
+          }
+          continue;
+        }
+      }
+
+      // Non-sp writes to stack slots overwrite saved slots.
+      for (let m = 0; m < insn.memAccess.length; m++) {
+        const acc = insn.memAccess[m]!;
+        if (acc.kind === "write" && acc.base !== null && isSpName(arch, archNormalizeReg(arch, acc.base))) {
+          const slotOff = curSpDelta + acc.disp;
+          if (acc.index !== null) {
+            hasIndirectStoreOrAlias = true;
+          } else if (savedAtSlot.has(slotOff)) {
+            savedAtSlot.delete(slotOff);
+          }
+        }
+      }
+    }
+
+    for (let w = 0; w < writes.length; w++) {
+      const wn = writes[w]!;
+      if (wn === spName) {
+        curSpDelta = null;
+        stackBytes = null;
+        addReason("non-constant-stack-pointer");
+      } else if (calleeSaved.has(wn)) {
+        modifiedBeforeSave.add(wn);
+        if (restoredRegs.has(wn)) dirtyAfterRestore.add(wn);
+      }
+    }
+  }
+
+  if (stackBytes !== null) {
+    stackBytes = maxStackDepth;
+  }
+  if (hasIndirectStoreOrAlias) {
+    addReason("stack-slot-aliasing-possible");
+  }
+  if (retCount > 1) {
+    // Multiple return sites require per-path restoration proof; mark incomplete for exact restoration.
+    addReason("multiple-return-paths");
+  }
+
+  const complete = incompleteReasons.length === 0;
+  const writesSorted = Array.from(allWrites).filter((r) => !isSpName(arch, r)).sort();
+  const liveInSorted = (liveIn.length > 0 ? Array.from(liveIn[0]!) : []).filter((r) => !isSpName(arch, r)).sort();
+  const clobbersCaller = writesSorted.filter((r) => callerSaved.has(r));
+  const calleeTouched = writesSorted.filter((r) => calleeSaved.has(r));
+
+  let calleeRestoredOut: readonly string[] | "unknown";
+  let calleeClobberedOut: string[];
+  if (!complete) {
+    calleeRestoredOut = "unknown";
+    calleeClobberedOut = calleeTouched.slice();
+  } else {
+    const restored: string[] = [];
+    const clobbered: string[] = [];
+    for (let i = 0; i < calleeTouched.length; i++) {
+      const r = calleeTouched[i]!;
+      if (restoredRegs.has(r) && !dirtyAfterRestore.has(r) && curSpDelta === 0) {
+        restored.push(r);
+      } else {
+        clobbered.push(r);
+      }
+    }
+    calleeRestoredOut = restored;
+    calleeClobberedOut = clobbered;
+  }
+
+  const memoryEffects: MemoryEffectKind = hasAtomic
+    ? "atomic"
+    : hasRead && hasWrite
+      ? "readwrite"
+      : hasWrite
+        ? "write"
+        : hasRead
+          ? "read"
+          : "none";
+
+  return {
+    target: arch.id,
+    abi,
+    instructions: insns.length,
+    bytes: totalBytes,
+    complete,
+    unknown_clobbers: !complete,
+    incomplete_reasons: incompleteReasons,
+    live_in: liveInSorted,
+    writes: writesSorted,
+    clobbers_caller_saved: clobbersCaller,
+    callee_saved_touched: calleeTouched,
+    callee_saved_restored: calleeRestoredOut,
+    callee_saved_clobbered: calleeClobberedOut,
+    simd_upper_clobbers: Array.from(simdUpperClobbers).sort(),
+    flags_modified: flagsModified,
+    memory_effects: memoryEffects,
+    stack_bytes: stackBytes,
+    calls_out: Array.from(callsOutSet).sort((a, b) => a - b),
+  };
+}
