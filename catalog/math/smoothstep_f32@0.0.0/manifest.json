@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "math/smoothstep_f32",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:be718798b970211509976ab1afcbcda71be2c9bf825be92ebe931f1655c066a7",
+    "intent.md": "sha256:7bacb6690b8308b0b2cece9aceffb40fbd01595c2f191b8075ff99fc208a0a3b",
+    "tests/public.json": "sha256:fe3550231bfb6402d018ecad07004f4d549ebdda050b9a99ef5a466fbb055312",
+    "x86_64/code.hex": "sha256:a4976848eec5eff0658c5d7ff2463b80432f2d070696e3de7d0e0702daf84641",
+    "x86_64/convention.md": "sha256:cb3fde3583d202a90bfd94e1204f68dcffe008dfd8b27f18958d6972e63b97a5",
+    "x86_64/proof-card.md": "sha256:728a284235ffbda72fd97e44c5d118bdfec7b14c9eb35cdc073e31fe284ca0f9"
+  },
+  "bundle_digest": "sha256:a014cd6ea294800525f3e096322a93a25b0b6db4a153ec118c044d816e3f8580",
+  "tests_digest": "sha256:f48394bab78c976ee62bdc8f7429ef016c95da413dfdd242e02f7d45c7d6348d"
+}

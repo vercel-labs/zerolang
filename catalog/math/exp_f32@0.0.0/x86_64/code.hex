@@ -1,0 +1,67 @@
+; math/exp_f32@0.0.0 — IEEE-754 single-precision exponential exp(x)
+; ABI: (xmm0=x) -> xmm0=exp(x)
+; Pure register-only SSE2 (zerolang-simd-v1), 0 stack, 0 rodata.
+; Cody-Waite range reduction (r = (x - k*LN2_HI) - k*LN2_LO) + degree-6 Taylor polynomial
+; + split 2^k1 * 2^k2 scaling. Underflows x < -87.33654 to +0.0; clamps x > 88.72283 to max finite.
+0000: b8 4f ac ae c2 ; mov eax, 0xc2aeac4f ; -87.33654
+0005: 66 0f 6e c8    ; movd xmm1, eax
+0009: 0f 2e c1       ; ucomiss xmm0, xmm1 ; x < -87.33654?
+000c: 73 04          ; jae not_under
+000e: 0f 57 c0       ; xorps xmm0, xmm0 ; +0.0
+0011: c3             ; ret
+0012: b8 17 72 b1 42 ; not_under: mov eax, 0x42b17217 ; 88.72283
+0017: 66 0f 6e c8    ; movd xmm1, eax
+001b: f3 0f 5d c1    ; minss xmm0, xmm1 ; clamp high
+; k = round(x * log2(e))
+001f: b8 3b aa b8 3f ; mov eax, 0x3fb8aa3b ; LOG2E
+0024: 66 0f 6e c8    ; movd xmm1, eax
+0028: f3 0f 59 c8    ; mulss xmm1, xmm0 ; x * LOG2E
+002c: f3 0f 2d c1    ; cvtss2si eax, xmm1 ; k (nearest int in [-126, 128])
+0030: f3 0f 2a c8    ; cvtsi2ss xmm1, eax ; kf = float(k)
+; Cody-Waite: r = (x - kf * LN2_HI) - kf * LN2_LO
+0034: ba 00 72 31 3f ; mov edx, 0x3f317200 ; LN2_HI
+0039: 66 0f 6e d2    ; movd xmm2, edx
+003d: f3 0f 59 d1    ; mulss xmm2, xmm1 ; kf * LN2_HI (exact)
+0041: f3 0f 5c c2    ; subss xmm0, xmm2 ; x - kf * LN2_HI
+0045: ba 8e be bf 35 ; mov edx, 0x35bfbe8e ; LN2_LO
+004a: 66 0f 6e d2    ; movd xmm2, edx
+004e: f3 0f 59 d1    ; mulss xmm2, xmm1 ; kf * LN2_LO
+0052: f3 0f 5c c2    ; subss xmm0, xmm2 ; r in [-0.3466, +0.3466]
+; degree-6 Horner: p = (((((1/720*r + 1/120)*r + 1/24)*r + 1/6)*r + 0.5)*r + 1.0)*r + 1.0
+0056: ba 61 0b b6 3a ; mov edx, 0x3ab60b61 ; 1/720
+005b: 66 0f 6e ca    ; movd xmm1, edx
+005f: f3 0f 59 c8    ; mulss xmm1, xmm0
+0063: ba 89 88 08 3c ; mov edx, 0x3c088889 ; 1/120
+0068: 66 0f 6e d2    ; movd xmm2, edx
+006c: f3 0f 58 ca    ; addss xmm1, xmm2
+0070: f3 0f 59 c8    ; mulss xmm1, xmm0
+0074: ba ab aa 2a 3d ; mov edx, 0x3d2aaaab ; 1/24
+0079: 66 0f 6e d2    ; movd xmm2, edx
+007d: f3 0f 58 ca    ; addss xmm1, xmm2
+0081: f3 0f 59 c8    ; mulss xmm1, xmm0
+0085: ba ab aa 2a 3e ; mov edx, 0x3e2aaaab ; 1/6
+008a: 66 0f 6e d2    ; movd xmm2, edx
+008e: f3 0f 58 ca    ; addss xmm1, xmm2
+0092: f3 0f 59 c8    ; mulss xmm1, xmm0
+0096: ba 00 00 00 3f ; mov edx, 0x3f000000 ; 0.5
+009b: 66 0f 6e d2    ; movd xmm2, edx
+009f: f3 0f 58 ca    ; addss xmm1, xmm2
+00a3: f3 0f 59 c8    ; mulss xmm1, xmm0
+00a7: ba 00 00 80 3f ; mov edx, 0x3f800000 ; 1.0
+00ac: 66 0f 6e d2    ; movd xmm2, edx
+00b0: f3 0f 58 ca    ; addss xmm1, xmm2
+00b4: f3 0f 59 c8    ; mulss xmm1, xmm0
+00b8: f3 0f 58 ca    ; addss xmm1, xmm2 ; exp(r)
+; split scale: k1 = k >> 1, k2 = k - k1; result = exp(r) * 2^k1 * 2^k2
+00bc: 89 c1          ; mov ecx, eax ; k
+00be: d1 f8          ; sar eax, 1 ; k1 in [-63, 64]
+00c0: 29 c1          ; sub ecx, eax ; k2 in [-63, 64]
+00c2: 83 c0 7f       ; add eax, 127
+00c5: c1 e0 17       ; shl eax, 23 ; 2^k1
+00c8: 66 0f 6e c0    ; movd xmm0, eax
+00cc: f3 0f 59 c1    ; mulss xmm0, xmm1 ; exp(r) * 2^k1
+00d0: 83 c1 7f       ; add ecx, 127
+00d3: c1 e1 17       ; shl ecx, 23 ; 2^k2
+00d6: 66 0f 6e c9    ; movd xmm1, ecx
+00da: f3 0f 59 c1    ; mulss xmm0, xmm1 ; exp(x)
+00de: c3             ; ret
