@@ -4,13 +4,13 @@
   "id": "wasm/silu_f32",
   "version": "0.0.0",
   "files": {
-    "contract.json": "sha256:89ee53a1dc77f58d86e1b73d594b623f33d610c541d40b93a56124898e6db1a6",
-    "intent.md": "sha256:cc8e7397d5c9f29b5493799b76b07d6fc36126add38d74542fa0c5b150674c51",
-    "src/wasm32/silu_f32.hex": "sha256:3e9a68be5e1e317623b3531ca467eedd6fe878374154dd6d98e2e62eb6457083",
-    "tests/public.json": "sha256:51a49e53d670752a1c3d872bf962b18972f10897b2a3cba84956bc6307f827e6",
+    "contract.json": "sha256:9be986708cb040bed167cd80ff507639495f0b992492e7b69fb99fc8191bd597",
+    "intent.md": "sha256:13f0cfafe13b497017d39493aef73f2eec3c49b475022f1bef9c0d9e9b3aae4f",
+    "src/wasm32/silu_f32.hex": "sha256:875d8b988ce9683a3c0507428f51c7ac87cefffb6226221d9c977d915b4dfe46",
+    "tests/public.json": "sha256:f3a4b2c4be480ace51641bda3c5143852db82b48218cd2923016cbcae102f2a7",
     "wasm32/convention.md": "sha256:7c2d919e1e8674deff2eba79ea4b3897c01e4dbe3640be8f41081f4694ac0625",
     "wasm32/proof-card.md": "sha256:dd3763177f71ed06846c59f71201878b83c6eea97d1bab7e475b79f718baf6d1"
   },
-  "bundle_digest": "sha256:085fc434d057de41d3274aeee5ff168df67015312e2affbaa2c7bd2d7969301f",
-  "tests_digest": "sha256:37c6319033a86494ab72136279c4fc86c80d495f805acba7d6a4ec1f77ce28c8"
+  "bundle_digest": "sha256:545eedb30d6c0b2bc4eedf0ae9489813c149c9d38f461821d95c42a5b4d82740",
+  "tests_digest": "sha256:440eca265aeb00846daf313e681dafc7f9cd19fae92f08b5a2a2bf6d78230bd2"
 }

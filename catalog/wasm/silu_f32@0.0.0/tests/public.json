@@ -21,6 +21,19 @@
       ]
     },
     {
+      "name": "large_negative_underflows_to_zero_in_simd_and_tail",
+      "mem_writes": [
+        { "offset": 0, "hex": "3f2249f1000080ff3f2249f13f2249f13f2249f1" },
+        { "offset": 64, "hex": "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef" }
+      ],
+      "steps": [
+        { "args": ["i32:0", "i32:64", "i32:5"], "expected": "i32:0" }
+      ],
+      "mem_checks": [
+        { "offset": 64, "hex": "0000000000000000000000000000000000000000" }
+      ]
+    },
+    {
       "name": "rejects_partial_overlap_and_oob_without_writing",
       "mem_writes": [
         { "offset": 4, "hex": "deadbeef" }

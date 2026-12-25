@@ -63,7 +63,7 @@ function resealTempBundle(dir: string): void {
 
 test("silu_f32, rmsnorm_f32, and softmax_f32 validate, verify, pass fmt/lint, and fail closed on tamper", () => {
   const bundles = [
-    { dir: SILU_DIR, hex: join(SILU_DIR, "src/wasm32/silu_f32.hex"), bytes: 621, loops: 2, cases: 3 },
+    { dir: SILU_DIR, hex: join(SILU_DIR, "src/wasm32/silu_f32.hex"), bytes: 668, loops: 2, cases: 4 },
     { dir: RMS_DIR, hex: join(RMS_DIR, "src/wasm32/rmsnorm_f32.hex"), bytes: 663, loops: 4, cases: 3 },
     { dir: SOFTMAX_DIR, hex: join(SOFTMAX_DIR, "src/wasm32/softmax_f32.hex"), bytes: 940, loops: 6, cases: 4 },
   ];
@@ -129,7 +129,7 @@ test("silu_f32 matches f64 oracle within 1e-5 across odd lengths, extremes, in-p
   const zMem = zInst.memories[0]!.bytes;
   const zView = new DataView(zMem.buffer, zMem.byteOffset);
 
-  const inputs = [-50, -10, -2.5, -0.5, 0, 1e-30, 0.25, 1.0, 3.5, 12.0, 50.0, -0.125, 0.75, -1.75, 2.25, -4.0, 6.5];
+  const inputs = [-1e30, -1e38, -2.5, -0.5, 0, 1e-30, 0.25, 1.0, 3.5, 12.0, 50.0, -0.125, 0.75, -1.75, 2.25, -4.0, -1e30];
   const n = inputs.length; // 17 (4x SIMD + 1 scalar tail)
   const srcPtr = 128;
   const dstPtr = 512;
@@ -166,6 +166,26 @@ test("silu_f32 matches f64 oracle within 1e-5 across odd lengths, extremes, in-p
   for (let i = 0; i < n; i++) {
     assert.equal(v8View.getUint32(srcPtr + i * 4, true), v8View.getUint32(dstPtr + i * 4, true));
   }
+
+  // Edge values: -1e30 -> 0.0, -Inf -> 0.0, +Inf -> +Inf, NaN -> NaN (both SIMD and scalar tail)
+  const edges = [-1e30, -Infinity, Infinity, Number.NaN, -1e30];
+  for (let i = 0; i < edges.length; i++) {
+    v8View.setFloat32(srcPtr + i * 4, edges[i]!, true);
+    zView.setFloat32(srcPtr + i * 4, edges[i]!, true);
+  }
+  assert.equal(v8Fn(srcPtr, dstPtr, edges.length), 0);
+  const zrEdge = callExport(zInst, "silu_f32", [i32Val(srcPtr), i32Val(dstPtr), i32Val(edges.length)]);
+  assert.equal(zrEdge.status, "returned", JSON.stringify(zrEdge));
+  assert.equal(v8View.getFloat32(dstPtr + 0, true), 0);
+  assert.equal(v8View.getFloat32(dstPtr + 4, true), 0);
+  assert.equal(v8View.getFloat32(dstPtr + 8, true), Infinity);
+  assert.ok(Number.isNaN(v8View.getFloat32(dstPtr + 12, true)));
+  assert.equal(v8View.getFloat32(dstPtr + 16, true), 0);
+  assert.equal(zView.getFloat32(dstPtr + 0, true), 0);
+  assert.equal(zView.getFloat32(dstPtr + 4, true), 0);
+  assert.equal(zView.getFloat32(dstPtr + 8, true), Infinity);
+  assert.ok(Number.isNaN(zView.getFloat32(dstPtr + 12, true)));
+  assert.equal(zView.getFloat32(dstPtr + 16, true), 0);
 });
 
 test("rmsnorm_f32 matches f64 oracle within 1e-5 across odd lengths and in-place alias in V8 and interpreter", () => {
