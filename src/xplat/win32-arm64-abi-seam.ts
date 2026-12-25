@@ -1138,13 +1138,21 @@ export function verifyWin32Arm64AbiSeam(
             next.regOrigins.delete(w);
           }
         } else {
-          // Post-index writeback on base register (e.g., `strb w9, [x3], #1`) preserves `non-stack` origin!
-          const isPostIndexNonStack =
-            isStoreInsn(ins) &&
+          // Only pure non-atomic scalar/pair post-index store writeback (`str`/`strb`/`strh`/`stp`
+          // with `dstReg === null` and `writesRegs.length === 1`) modifies solely the base register
+          // by a constant immediate; every other written register (including all atomic/RMW result
+          // pairs like `casp`, `ldp`/`ldxp` pairs, and exclusive status registers) loses provenance.
+          const isPurePostIndexNonStackWriteback =
+            ins.opClass !== "atomic" &&
+            (ins.opName === "str" || ins.opName === "strb" || ins.opName === "strh" || ins.opName === "stp") &&
+            ins.dstReg === null &&
+            ins.writesRegs.length === 1 &&
             ins.memAccess.length > 0 &&
+            ins.memAccess[0]!.kind === "write" &&
+            ins.memAccess[0]!.index === null &&
             normalizeGpr(ins.memAccess[0]!.base) === w &&
             curState.regOrigins.get(w) === "non-stack";
-          if (!isPostIndexNonStack) {
+          if (!isPurePostIndexNonStackWriteback) {
             next.regOrigins.delete(w);
           }
         }

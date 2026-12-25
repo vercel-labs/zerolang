@@ -404,6 +404,30 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
   const r22 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badAliasSwp });
   assert.equal(r22.ok, false);
   if (!r22.ok) assert.equal(r22.code, "win32-arm64-unproved-frame-store");
+
+  // 23. `casp x0, x1, x2, x3, [x1]` where second result register overlaps a `non-stack` base
+  //     must clear `x1`'s provenance so a subsequent `str xzr, [x1, #0]` is rejected fail-closed.
+  const badCaspProvenance: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_casp_prov",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: `
+        fd 7b bf a9 ; stp x29, x30, [sp, #-0x10]!
+        fd 03 00 91 ; mov x29, sp
+        01 01 00 f0 ; adrp x1, +0x23000 -> 0x24000 (x1 = non-stack)
+        22 7c 20 48 ; casp x0, x1, x2, x3, [x1] (overwrites x0 and x1 from memory!)
+        3f 00 00 f9 ; str xzr, [x1, #0] (x1 is no longer proved non-stack!)
+        bf 03 00 91 ; mov sp, x29
+        fd 7b c1 a8 ; ldp x29, x30, [sp], #0x10
+        c0 03 5f d6 ; ret
+      `,
+    },
+  ];
+  const r23 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badCaspProvenance });
+  assert.equal(r23.ok, false);
+  if (!r23.ok) assert.equal(r23.code, "win32-arm64-unproved-frame-store");
 });
 
 test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64PeRederivation enforce PE32+ ARM64 invariants", () => {
@@ -534,6 +558,44 @@ test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64
   if (multiPacked.ok) {
     assert.equal(multiPacked.coreFunctionCount, 2);
   }
+
+  // 3c. Core with many framed functions fitting inside `.pdata` (<=512 entries) but exceeding
+  //     `.xdata` (5,632 B) must fail closed with `win32-arm64-xdata-overflow`.
+  const xdataFnCount = 475;
+  const xdataCore: number[] = [];
+  const pushU32 = (w: number): void => {
+    xdataCore.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+  };
+  // Entry function `core_main`: prolog + `bl` to each helper + epilog + `ret`
+  pushU32(0xa9be7bfd); // stp x29, x30, [sp, #-0x20]!
+  pushU32(0xa90153f3); // stp x19, x20, [sp, #0x10]
+  pushU32(0x910003fd); // mov x29, sp
+  const helpersStartByte = (3 + xdataFnCount + 4) * 4;
+  for (let i = 0; i < xdataFnCount; i++) {
+    const callByte = (3 + i) * 4;
+    const targetByte = helpersStartByte + i * 24;
+    const imm26 = ((targetByte - callByte) >> 2) & 0x03ffffff;
+    pushU32((0x94000000 | imm26) >>> 0); // bl helper_i
+  }
+  pushU32(0xd2800000); // mov x0, #0
+  pushU32(0xa94153f3); // ldp x19, x20, [sp, #0x10]
+  pushU32(0xa8c27bfd); // ldp x29, x30, [sp], #0x20
+  pushU32(0xd65f03c0); // ret
+  for (let i = 0; i < xdataFnCount; i++) {
+    // 24 B framed helper -> 12 B `.xdata` each (475 * 12 = 5,700 B > 5,632 B xdataMaxBytes)
+    pushU32(0xa9be7bfd); // stp x29, x30, [sp, #-0x20]!
+    pushU32(0xa90153f3); // stp x19, x20, [sp, #0x10]
+    pushU32(0x910003fd); // mov x29, sp
+    pushU32(0xa94153f3); // ldp x19, x20, [sp, #0x10]
+    pushU32(0xa8c27bfd); // ldp x29, x30, [sp], #0x20
+    pushU32(0xd65f03c0); // ret
+  }
+  const xdataOv = packWin32Arm64PortablePe({
+    coreBytes: xdataCore,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(xdataOv.ok, false);
+  if (!xdataOv.ok) assert.equal(xdataOv.code, "win32-arm64-xdata-overflow");
 
   // 4. Write-safety mandatory refusal (unprovable arbitrary store `str x1, [x0, #0]` to HostContext)
   const badStore = mustHex("01 00 00 f9 00 00 80 d2 c0 03 5f d6");

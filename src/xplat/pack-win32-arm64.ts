@@ -876,6 +876,18 @@ export function packWin32Arm64PortablePe(opts: PackWin32Arm64Options): PackWin32
       message: `PE32+ ARM64 .pdata overflow (${String(allUnwindEntries.length)} entries)`,
     };
   }
+  let totalXdataBytes = 0;
+  for (let i = 0; i < allUnwindEntries.length; i++) {
+    totalXdataBytes += alignUp(allUnwindEntries[i]!.xdataBytes.length, 4);
+  }
+  if (totalXdataBytes > WIN32_ARM64_LAYOUT.xdataMaxBytes) {
+    return {
+      ok: false,
+      code: "win32-arm64-xdata-overflow",
+      offset: 0,
+      message: `PE32+ ARM64 .xdata overflow (${String(totalXdataBytes)} B exceeds ${String(WIN32_ARM64_LAYOUT.xdataMaxBytes)} B region)`,
+    };
+  }
 
   const tramps = buildWin32Arm64Trampolines(enabledIndices);
   image.set(tramps, WIN32_ARM64_LAYOUT.trampolineBaseRva);
