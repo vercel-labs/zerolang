@@ -20,6 +20,9 @@ import {
   loadSuiteManifest,
   validateSuiteManifest,
 } from "../bench/gate-eval/runner.ts";
+import { buildGuest } from "../src/host/guest-exec.ts";
+
+const IS_LINUX_X64 = process.platform === "linux" && process.arch === "x64";
 
 const X64_NEWLINE_COUNT_HEX = [
   "0000: 31 c0          ; xor eax, eax",
@@ -163,9 +166,14 @@ test("all 4 os-cap tasks pass end-to-end with reference solutions and fail close
   const taskById = new Map(manifest.tasks.map((t) => [t.id, t]));
   const scratch = mkdtempSync(join(tmpdir(), "zero-oscap-e2e-"));
 
+  if (IS_LINUX_X64) {
+    const built = buildGuest();
+    assert.equal(built.error, "", `building native/guest-exec.c failed: ${built.detail}`);
+  }
+
   try {
     // 1. OSCAP-FS1: x86-64 project newline counter via zero verify + guest-exec run-elf
-    {
+    if (IS_LINUX_X64) {
       const task = taskById.get("OSCAP-FS1")!;
       const workDir = join(scratch, "fs1");
       prepareOsCapTaskWorkspace(task, workDir);
@@ -181,7 +189,7 @@ test("all 4 os-cap tasks pass end-to-end with reference solutions and fail close
     }
 
     // 2. OSCAP-NET1: x86-64 project XOR checksum with allowed_syscalls + zero fuzz --project
-    {
+    if (IS_LINUX_X64) {
       const task = taskById.get("OSCAP-NET1")!;
       const workDir = join(scratch, "net1");
       prepareOsCapTaskWorkspace(task, workDir);
