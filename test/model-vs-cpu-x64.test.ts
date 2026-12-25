@@ -1639,5 +1639,5 @@ test("step3 catalog completeness: every exact-tier instruction across all 93 cat
       assert.ok(id !== null && known.has(id), `${f} @${String(insn.offset)} (${insn.opClass}/${insn.opName}): unclassified form ${String(id)}`);
     }
   }
-  assert.equal(exactCount, 3879);
+  assert.equal(exactCount, 3902);
 });
