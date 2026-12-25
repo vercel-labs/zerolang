@@ -37,6 +37,8 @@ import {
   type HintInvariant,
   type ProofHints,
 } from "./hints.ts";
+import type { ProofPathArm } from "./attestation.ts";
+import type { EntryWitnessArmQuery, EntryWitnessPathRecord, EntryWitnessPlan } from "./path-coverage.ts";
 import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
@@ -187,6 +189,14 @@ type RecordedArm64RetCheck = {
   pathSnapshot: string[];
 };
 
+type RecordedArm64ArmPrefix = {
+  image_offset: number;
+  arm: number;
+  declCount: number;
+  defCount: number;
+  pathSnapshot: string[];
+};
+
 type Arm64SymState = {
   regs: Map<string, string>;
   vecs: Map<string, string> | null;
@@ -203,6 +213,9 @@ type Arm64SymState = {
   memAccesses: RecordedArm64MemAccess[];
   spAlignChecks: RecordedArm64SpAlign[];
   retChecks: RecordedArm64RetCheck[];
+  visitedInsns: number[];
+  takenArms: ProofPathArm[];
+  armPrefixes: RecordedArm64ArmPrefix[];
   nextSym: { n: number };
   termBudget: { remaining: number };
   termCache: Map<string, string>;
@@ -306,6 +319,9 @@ function cloneState(st: Arm64SymState): Arm64SymState {
     memAccesses: st.memAccesses.slice(),
     spAlignChecks: st.spAlignChecks.slice(),
     retChecks: st.retChecks.slice(),
+    visitedInsns: st.visitedInsns.slice(),
+    takenArms: st.takenArms.slice(),
+    armPrefixes: st.armPrefixes.slice(),
     nextSym: st.nextSym,
     termBudget: st.termBudget,
     termCache: new Map<string, string>(st.termCache),
@@ -365,6 +381,9 @@ function freshState(
       memAccesses: [],
       spAlignChecks: [],
       retChecks: [],
+      visitedInsns: [],
+      takenArms: [],
+      armPrefixes: [],
       nextSym,
       termBudget,
       termCache: new Map<string, string>(),
@@ -1001,11 +1020,28 @@ function stepBranchSystem(st: Arm64SymState, ins: DecodedInsn, word: number): St
     const isZero = bindBool(st, "(= " + v + " " + bvZero(w) + ")");
     const takenCond = isNz ? "(not " + isZero + ")" : isZero;
     const fallCond = isNz ? isZero : "(not " + isZero + ")";
+    const takenArm = ins.branchTarget === nextOff ? 0 : 1;
     const stTaken = cloneState(st);
     stTaken.path.push(takenCond);
+    stTaken.takenArms.push({ image_offset: ins.offset, arm: takenArm });
+    stTaken.armPrefixes.push({
+      image_offset: ins.offset,
+      arm: takenArm,
+      declCount: stTaken.decls.length,
+      defCount: stTaken.defs.length,
+      pathSnapshot: stTaken.path.slice(),
+    });
     stTaken.loc = { kind: "at", offset: ins.branchTarget };
     const stFall = st;
     stFall.path.push(fallCond);
+    stFall.takenArms.push({ image_offset: ins.offset, arm: 0 });
+    stFall.armPrefixes.push({
+      image_offset: ins.offset,
+      arm: 0,
+      declCount: stFall.decls.length,
+      defCount: stFall.defs.length,
+      pathSnapshot: stFall.path.slice(),
+    });
     stFall.loc = { kind: "at", offset: nextOff };
     return { ok: true, next: [stFall, stTaken] };
   }
@@ -1023,11 +1059,28 @@ function stepBranchSystem(st: Arm64SymState, ins: DecodedInsn, word: number): St
     const isZeroBit = bindBool(st, "(= ((_ extract " + String(bitNum) + " " + String(bitNum) + ") " + v64 + ") #b0)");
     const takenCond = isNz ? "(not " + isZeroBit + ")" : isZeroBit;
     const fallCond = isNz ? isZeroBit : "(not " + isZeroBit + ")";
+    const takenArm = ins.branchTarget === nextOff ? 0 : 1;
     const stTaken = cloneState(st);
     stTaken.path.push(takenCond);
+    stTaken.takenArms.push({ image_offset: ins.offset, arm: takenArm });
+    stTaken.armPrefixes.push({
+      image_offset: ins.offset,
+      arm: takenArm,
+      declCount: stTaken.decls.length,
+      defCount: stTaken.defs.length,
+      pathSnapshot: stTaken.path.slice(),
+    });
     stTaken.loc = { kind: "at", offset: ins.branchTarget };
     const stFall = st;
     stFall.path.push(fallCond);
+    stFall.takenArms.push({ image_offset: ins.offset, arm: 0 });
+    stFall.armPrefixes.push({
+      image_offset: ins.offset,
+      arm: 0,
+      declCount: stFall.decls.length,
+      defCount: stFall.defs.length,
+      pathSnapshot: stFall.path.slice(),
+    });
     stFall.loc = { kind: "at", offset: nextOff };
     return { ok: true, next: [stFall, stTaken] };
   }
@@ -1036,16 +1089,34 @@ function stepBranchSystem(st: Arm64SymState, ins: DecodedInsn, word: number): St
   if (op0 === 2 && bits(word, 25, 24) === 0 && bit(word, 4) === 0) {
     const condIdx = bits(word, 3, 0);
     if (ins.branchTarget === null) return unmodeled(ins);
+    const takenArm = ins.branchTarget === nextOff ? 0 : 1;
     if ((condIdx & 0xe) === 0xe) {
+      st.takenArms.push({ image_offset: ins.offset, arm: takenArm });
       st.loc = { kind: "at", offset: ins.branchTarget };
       return { ok: true, next: [st] };
     }
     const cExpr = bindBool(st, evalArm64CondIdx(st, condIdx));
     const stTaken = cloneState(st);
     stTaken.path.push(cExpr);
+    stTaken.takenArms.push({ image_offset: ins.offset, arm: takenArm });
+    stTaken.armPrefixes.push({
+      image_offset: ins.offset,
+      arm: takenArm,
+      declCount: stTaken.decls.length,
+      defCount: stTaken.defs.length,
+      pathSnapshot: stTaken.path.slice(),
+    });
     stTaken.loc = { kind: "at", offset: ins.branchTarget };
     const stFall = st;
     stFall.path.push("(not " + cExpr + ")");
+    stFall.takenArms.push({ image_offset: ins.offset, arm: 0 });
+    stFall.armPrefixes.push({
+      image_offset: ins.offset,
+      arm: 0,
+      declCount: stFall.decls.length,
+      defCount: stFall.defs.length,
+      pathSnapshot: stFall.path.slice(),
+    });
     stFall.loc = { kind: "at", offset: nextOff };
     return { ok: true, next: [stFall, stTaken] };
   }
@@ -3368,10 +3439,11 @@ function runAcyclic(
   start: Arm64SymState,
   stopOffsets: Set<number>,
   fragmentExits: ReadonlySet<number> = new Set<number>(),
-): { ok: true; exits: Arm64SymState[] } | { ok: false; code: string; message: string } {
+): { ok: true; exits: Arm64SymState[]; unconditionalInsns: number[] } | { ok: false; code: string; message: string } {
   const codeLen = codeBytes.length;
   const work: { st: Arm64SymState; steps: number; seen: Set<number> }[] = [{ st: cloneState(start), steps: 0, seen: new Set<number>() }];
   const exits: Arm64SymState[] = [];
+  const unconditionalInsns: number[] = [];
   while (work.length > 0) {
     const item = work.pop() as { st: Arm64SymState; steps: number; seen: Set<number> };
     const st = item.st;
@@ -3393,6 +3465,8 @@ function runAcyclic(
       };
     }
     if (item.steps > 0 && stopOffsets.has(off)) {
+      st.visitedInsns.push(off);
+      if (st.path.length === 0) unconditionalInsns.push(off);
       exits.push(st);
       continue;
     }
@@ -3418,6 +3492,8 @@ function runAcyclic(
         message: `branch target 0x${off.toString(16)} does not land on a decoded instruction`,
       };
     }
+    st.visitedInsns.push(off);
+    if (st.path.length === 0) unconditionalInsns.push(off);
     const nextSeen = new Set<number>(item.seen);
     nextSeen.add(off);
     const word = readArm64Word(codeBytes, off);
@@ -3441,7 +3517,7 @@ function runAcyclic(
       }
     }
   }
-  return { ok: true, exits };
+  return { ok: true, exits, unconditionalInsns };
 }
 
 function makeVc(
@@ -4612,6 +4688,87 @@ export function emitArm64ProofVcs(
     }
   }
 
+  // Build sound entry-witness path coverage plan from exact entry symbolic paths.
+  const allBranchArms: ProofPathArm[] = [];
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const ins = decoded.insns[i] as DecodedInsn;
+    if (ins.branchKind === "jcc") {
+      const fall = ins.offset + ins.length;
+      if (ins.branchTarget !== null && ins.branchTarget === fall) {
+        allBranchArms.push({ image_offset: ins.offset, arm: 0 });
+      } else {
+        allBranchArms.push({ image_offset: ins.offset, arm: 0 });
+        allBranchArms.push({ image_offset: ins.offset, arm: 1 });
+      }
+    }
+  }
+  const buildArm64EntryWitnessQuery = (
+    decls: readonly string[],
+    defs: readonly string[],
+    path: readonly string[],
+  ): string | null => {
+    if (path.length === 0) return null;
+    const lines: string[] = [...baseHeader, ...decls];
+    for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
+    for (let k = 0; k < foldNonVacuityAxioms.length; k++) {
+      lines.push("(assert " + (foldNonVacuityAxioms[k] as string) + ")");
+    }
+    for (let k = 0; k < defs.length; k++) lines.push("(assert " + (defs[k] as string) + ")");
+    for (let k = 0; k < path.length; k++) lines.push("(assert " + (path[k] as string) + ")");
+    lines.push("(check-sat)");
+    const smt2 = lines.join("\n") + "\n";
+    return smt2.length <= MAX_VC_CHARS ? smt2 : null;
+  };
+  const mayReachViaCutpointOrApprox: ProofPathArm[] = [];
+  for (let h = 0; h < rawCutRuns.length; h++) {
+    const rc = rawCutRuns[h] as RawCutRun;
+    for (let ei = 0; ei < rc.exits.length; ei++) {
+      const ex = rc.exits[ei] as Arm64SymState;
+      for (let ai = 0; ai < ex.takenArms.length; ai++) mayReachViaCutpointOrApprox.push(ex.takenArms[ai]!);
+    }
+  }
+  const entryPaths: EntryWitnessPathRecord[] = [];
+  const armPrefixQueries: EntryWitnessArmQuery[] = [];
+  const seenPrefixKeys = new Set<string>();
+  for (let i = 0; i < entryRun.exits.length; i++) {
+    const ex = entryRun.exits[i] as Arm64SymState;
+    const smt2 = buildArm64EntryWitnessQuery(ex.decls, ex.defs, ex.path);
+    if (ex.path.length > 0 && smt2 === null) {
+      for (let ai = 0; ai < ex.takenArms.length; ai++) mayReachViaCutpointOrApprox.push(ex.takenArms[ai]!);
+      continue;
+    }
+    entryPaths.push({
+      insns: ex.visitedInsns,
+      arms: ex.takenArms,
+      smt2,
+      truncatedByApprox: false,
+    });
+    for (let pi = 0; pi < ex.armPrefixes.length; pi++) {
+      const ap = ex.armPrefixes[pi]!;
+      const pSmt2 = buildArm64EntryWitnessQuery(
+        ex.decls.slice(0, ap.declCount),
+        ex.defs.slice(0, ap.defCount),
+        ap.pathSnapshot,
+      );
+      if (pSmt2 !== null) {
+        const pk = String(ap.image_offset) + ":" + String(ap.arm) + ":" + pSmt2;
+        if (!seenPrefixKeys.has(pk)) {
+          seenPrefixKeys.add(pk);
+          armPrefixQueries.push({ image_offset: ap.image_offset, arm: ap.arm, smt2: pSmt2 });
+        }
+      }
+    }
+  }
+  const pathCoveragePlan: EntryWitnessPlan = {
+    offsetsAreAbsolute: false,
+    unconditionalInsns: entryRun.unconditionalInsns,
+    entryPaths,
+    selectArmQueries: [],
+    armPrefixQueries,
+    allBranchArms,
+    mayReachViaCutpointOrApprox,
+  };
+
   const setHash = createHash("sha256");
   for (let i = 0; i < vcs.length; i++) {
     const v = vcs[i] as SmtVc;
@@ -4624,6 +4781,7 @@ export function emitArm64ProofVcs(
     vcSetSha256: "sha256:" + setHash.digest("hex"),
     codeSha256: sha256Bytes(bytes),
     insnCount: decoded.insns.length,
+    pathCoveragePlan,
   };
 }
 
