@@ -558,6 +558,156 @@ test("verifyWriteSafety refuses non-zero sign-flag refinement, memory-operand cm
   if (!entryBackEdgeOverwrite.ok) assert.equal(entryBackEdgeOverwrite.code, "core-unproved-store");
 });
 
+test("verifyWriteSafety clamps reg-reg add/sub overflow and alloc sizes, clears cmpFact on sbb, and refuses 16-bit movzx upper-bit preservation", () => {
+  const dupAddRax = (n: number): number[] => {
+    const out: number[] = [];
+    for (let i = 0; i < n; i++) out.push(0x48, 0x01, 0xc0); // add rax, rax
+    return out;
+  };
+
+  // 1a. Reg-reg add/sub must clamp instead of letting float64 rounding turn (2^69 + 65536) - 2^69 into Const(0).
+  const doubleRoundZero = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x8b, 0x77, 0x28,             // mov rsi, [rdi + 40] (scratch)
+      0xb8, 0x01, 0x00, 0x00, 0x00,       // mov eax, 1
+      ...dupAddRax(69),                   // concrete 0, unclamped float64 = 2^69
+      0xba, 0x00, 0x00, 0x01, 0x00,       // mov edx, 65536
+      0x48, 0x89, 0xc1,                   // mov rcx, rax
+      0x48, 0x01, 0xd1,                   // add rcx, rdx (unclamped: 2^69 + 65536 === 2^69)
+      0x48, 0x29, 0xc1,                   // sub rcx, rax (unclamped: 0, concrete: 65536!)
+      0xc6, 0x04, 0x0e, 0x01,             // mov byte [rsi + rcx], 1 (OOB at +65536!)
+      0xc3,
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(doubleRoundZero.ok, false);
+  if (!doubleRoundZero.ok) assert.equal(doubleRoundZero.code, "core-unproved-store");
+
+  // 1b. Reg-reg add producing >= 2^64 must not pass host_mem_alloc with a fake giant minSize.
+  const allocWrapBytes: number[] = [
+    0xb8, 0x01, 0x00, 0x00, 0x00,         // mov eax, 1
+    ...dupAddRax(64),                     // concrete 0, unclamped 2^64
+    0xba, 0x40, 0x00, 0x00, 0x00,         // mov edx, 64
+    0x48, 0x01, 0xd0,                     // add rax, rdx (concrete 64, unclamped 2^64 + 64)
+    0x48, 0x89, 0xc7,                     // mov rdi, rax
+  ];
+  allocWrapBytes.push(...x64Call(allocWrapBytes.length, slotOffset(4)));
+  allocWrapBytes.push(
+    0x48, 0x85, 0xc0,                     // test rax, rax
+    0x78, 0x07,                           // js +7 -> exit
+    0xc6, 0x80, 0x00, 0x00, 0x01, 0x00, 0x01, // mov byte [rax + 65536], 1 (OOB on 64 B alloc!)
+    0x31, 0xff,                           // xor edi, edi
+  );
+  allocWrapBytes.push(...x64Call(allocWrapBytes.length, slotOffset(0)));
+  const allocWrap64 = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: allocWrapBytes,
+    allowedHostSlots: ["host_exit", "host_mem_alloc"],
+  });
+  assert.equal(allocWrap64.ok, false);
+  if (!allocWrap64.ok) assert.equal(allocWrap64.code, "core-unproved-store");
+
+  // 1c. Widened [64, INF] allocation length can wrap mod 2^64 below 64, so host_mem_alloc must refuse it.
+  const allocInfBytes: number[] = [
+    0x48, 0x89, 0xfe,                     // 00: mov rsi, rdi (context)
+    0xbf, 0x40, 0x00, 0x00, 0x00,         // 03: mov edi, 64
+    0x48, 0xff, 0xc7,                     // 08: inc rdi (widens to [64, INF])
+    0x80, 0x3e, 0x00,                     // 0b: cmp byte [rsi], 0
+    0x75, 0xf8,                           // 0e: jne -8 -> 0x08
+  ];
+  allocInfBytes.push(...x64Call(allocInfBytes.length, slotOffset(4)));
+  allocInfBytes.push(0x48, 0x85, 0xc0, 0x78, 0x03, 0xc6, 0x00, 0x01, 0x31, 0xff);
+  allocInfBytes.push(...x64Call(allocInfBytes.length, slotOffset(0)));
+  const allocInf = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: allocInfBytes,
+    allowedHostSlots: ["host_exit", "host_mem_alloc"],
+  });
+  assert.equal(allocInf.ok, false);
+  if (!allocInf.ok) assert.equal(allocInf.code, "core-unproved-store");
+
+  // 1d. Reg-reg sub producing wrapped negative values beyond -2^63 must clamp to -INF/Top so
+  // `test rcx, rcx; jns` cannot treat a wrapped +2^63-1 value as Const(0).
+  const wrappedTestJns = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x8b, 0x77, 0x28,             // mov rsi, [rdi + 40] (scratch)
+      0xb8, 0x01, 0x00, 0x00, 0x00,       // mov eax, 1
+      ...dupAddRax(63),                   // concrete -2^63, unclamped +2^63
+      0x31, 0xc9,                         // xor ecx, ecx
+      0x80, 0x3f, 0x00,                   // cmp byte [rdi], 0
+      0x74, 0x09,                         // je +9 -> .merge (rcx = 0)
+      0x0f, 0xb6, 0x17,                   // movzx edx, byte [rdi] ([0, 255])
+      0x48, 0x29, 0xc1,                   // sub rcx, rax (unclamped -2^63)
+      0x48, 0x29, 0xd1,                   // sub rcx, rdx (unclamped [-2^63-255, -2^63], concrete wraps to +2^63-1!)
+      0x48, 0x85, 0xc9,                   // test rcx, rcx
+      0x78, 0x04,                         // js +4 -> .done
+      0xc6, 0x04, 0x0e, 0x01,             // mov byte [rsi + rcx], 1 (OOB!)
+      0xc3,                               // .done: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(wrappedTestJns.ok, false);
+  if (!wrappedTestJns.ok) assert.equal(wrappedTestJns.code, "core-unproved-store");
+
+  // 2. `sbb` writes arithmetic flags (`flagEffect: "clobber"`), so inserting `sbb` between
+  // `test rax, rax` and `js` must invalidate `cmpFact` instead of forging SF=0 on `alloc_result`.
+  const sbbDecoded = decodeLeaf([0x83, 0xda, 0x00]);
+  assert.equal(sbbDecoded.ok, true);
+  if (sbbDecoded.ok) {
+    assert.equal(sbbDecoded.insns[0]?.opName, "sbb");
+    assert.equal(sbbDecoded.insns[0]?.flagEffect, "clobber");
+  }
+  const sbbForgeFlags = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0xbf, 0x40, 0x00, 0x00, 0x00,       // 00: mov edi, 64
+      ...x64Call(5, slotOffset(4)),       // 05: call host_mem_alloc (alloc_result)
+      0xba, 0x01, 0x00, 0x00, 0x00,       // 0a: mov edx, 1
+      0x48, 0x85, 0xc0,                   // 0f: test rax, rax (sets cmpFact + CF=0)
+      0x83, 0xda, 0x00,                   // 12: sbb edx, 0 (clobbers flags with SF=0!)
+      0x78, 0x03,                         // 15: js +3 -> 0x1a (.exit)
+      0xc6, 0x00, 0x01,                   // 17: mov byte [rax], 1 (unchecked alloc!)
+      0x31, 0xff,                         // 1a: xor edi, edi
+      ...x64Call(0x1c, slotOffset(0)),    // 1c: call host_exit
+    ],
+    allowedHostSlots: ["host_exit", "host_mem_alloc"],
+  });
+  assert.equal(sbbForgeFlags.ok, false);
+  if (!sbbForgeFlags.ok) assert.equal(sbbForgeFlags.code, "core-unproved-store");
+
+  // 3a. 16-bit `movzx cx, byte [rdi]` (66 0f b6 0f) preserves the upper 48 bits of rcx (0x10000),
+  // so it must leave rcx as Top rather than narrowing it to [0, 255].
+  const movzx16UpperBits = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x8b, 0x77, 0x28,             // 00: mov rsi, [rdi + 40] (scratch)
+      0xb9, 0x00, 0x00, 0x01, 0x00,       // 04: mov ecx, 0x10000 (upper bits survive!)
+      0x66, 0x0f, 0xb6, 0x0f,             // 09: movzx cx, byte [rdi] (concrete [65536, 65791])
+      0xc6, 0x04, 0x0e, 0x01,             // 0d: mov byte [rsi + rcx], 1 (OOB at +65536!)
+      0xc3,                               // 11: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(movzx16UpperBits.ok, false);
+  if (!movzx16UpperBits.ok) assert.equal(movzx16UpperBits.code, "core-unproved-store");
+
+  // 3b. Positive check: 32-bit `movzx ecx, byte [rdi]` zero-extends to 64 bits and stays in [0, 255].
+  const movzx32Ok = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x8b, 0x77, 0x28,             // 00: mov rsi, [rdi + 40] (scratch)
+      0xb9, 0x00, 0x00, 0x01, 0x00,       // 04: mov ecx, 0x10000
+      0x0f, 0xb6, 0x0f,                   // 09: movzx ecx, byte [rdi] (zero-extends -> [0, 255])
+      0xc6, 0x04, 0x0e, 0x01,             // 0c: mov byte [rsi + rcx], 1 (in bounds!)
+      0xc3,                               // 10: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(movzx32Ok.ok, true, movzx32Ok.ok ? "" : movzx32Ok.message);
+});
+
 test("verifyWriteSafety accepts bounded stack/scratch loops, checked alloc/free lifecycle, and infinite server loops", () => {
   // Guarded bounded stack loop: sub rsp, 64; xor ecx, ecx; .L: cmp rcx, 64; jae .done; mov byte [rsp + rcx], 0; inc rcx; jmp .L; .done: add rsp, 64; ret
   const boundedLoop = verifyWriteSafety({

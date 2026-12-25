@@ -198,18 +198,38 @@ function joinVal(a: AbsVal, b: AbsVal): AbsVal {
   return VAL_TOP;
 }
 
+/**
+ * Normalizes an integer interval `[rawLo, rawHi]` so every finite bound stays strictly inside
+ * `[-MAX_TRACKED_INT, MAX_TRACKED_INT]` (exact in float64 and well below 64-bit signed wrap).
+ * Degenerate or fully unbounded ranges collapse to `VAL_TOP`.
+ */
+function makeIntVal(rawLo: number, rawHi: number): AbsVal {
+  if (Number.isNaN(rawLo) || Number.isNaN(rawHi) || rawLo > rawHi) {
+    return VAL_TOP;
+  }
+  const lo = clampLo(rawLo);
+  const hi = clampHi(rawHi);
+  if (lo === INF || hi === NEG_INF || (lo === NEG_INF && hi === INF)) {
+    return VAL_TOP;
+  }
+  if (lo === hi && Number.isFinite(lo)) {
+    return { kind: "const", value: lo };
+  }
+  return { kind: "interval", lo, hi };
+}
+
 function widenVal(prev: AbsVal, next: AbsVal): AbsVal {
   const joined = joinVal(prev, next);
   if (valEquals(prev, joined)) return prev;
   if (prev.kind === "const" && joined.kind === "interval") {
     const lo = joined.lo < prev.value ? (joined.lo >= 0 ? 0 : NEG_INF) : prev.value;
     const hi = joined.hi > prev.value ? INF : prev.value;
-    return { kind: "interval", lo, hi };
+    return makeIntVal(lo, hi);
   }
   if (prev.kind === "interval" && joined.kind === "interval") {
     const lo = joined.lo < prev.lo ? (joined.lo >= 0 && prev.lo >= 0 ? 0 : NEG_INF) : prev.lo;
     const hi = joined.hi > prev.hi ? INF : prev.hi;
-    return { kind: "interval", lo, hi };
+    return makeIntVal(lo, hi);
   }
   if (prev.kind === "ptr" && joined.kind === "ptr" && prev.region === joined.region && prev.allocId === joined.allocId) {
     const lo = joined.lo < prev.lo ? (joined.lo >= 0 && prev.lo >= 0 ? 0 : NEG_INF) : prev.lo;
@@ -221,16 +241,23 @@ function widenVal(prev: AbsVal, next: AbsVal): AbsVal {
 
 function addOffset(v: AbsVal, deltaLo: number, deltaHi: number): AbsVal {
   if (v.kind === "const") {
-    const lo = clampLo(v.value + deltaLo);
-    const hi = clampHi(v.value + deltaHi);
-    if (lo === hi && Number.isFinite(lo)) return { kind: "const", value: lo };
-    return { kind: "interval", lo, hi };
+    return makeIntVal(v.value + deltaLo, v.value + deltaHi);
   }
   if (v.kind === "interval") {
-    return { kind: "interval", lo: clampLo(v.lo + deltaLo), hi: clampHi(v.hi + deltaHi) };
+    return makeIntVal(v.lo + deltaLo, v.hi + deltaHi);
   }
   if (v.kind === "ptr") {
-    return { kind: "ptr", region: v.region, lo: clampLo(v.lo + deltaLo), hi: clampHi(v.hi + deltaHi), allocId: v.allocId };
+    const rawLo = v.lo + deltaLo;
+    const rawHi = v.hi + deltaHi;
+    if (Number.isNaN(rawLo) || Number.isNaN(rawHi)) {
+      return { kind: "ptr", region: v.region, lo: NEG_INF, hi: INF, allocId: v.allocId };
+    }
+    const lo = clampLo(rawLo);
+    const hi = clampHi(rawHi);
+    if (lo === INF || hi === NEG_INF || lo > hi) {
+      return { kind: "ptr", region: v.region, lo: NEG_INF, hi: INF, allocId: v.allocId };
+    }
+    return { kind: "ptr", region: v.region, lo, hi, allocId: v.allocId };
   }
   return VAL_TOP;
 }
@@ -253,8 +280,7 @@ function addAbsVals(a: AbsVal, b: AbsVal): AbsVal {
   const ab = valBounds(a);
   const bb = valBounds(b);
   if (ab !== null && bb !== null) {
-    if (ab.lo === ab.hi && bb.lo === bb.hi) return { kind: "const", value: ab.lo + bb.lo };
-    return { kind: "interval", lo: ab.lo + bb.lo, hi: ab.hi + bb.hi };
+    return makeIntVal(ab.lo + bb.lo, ab.hi + bb.hi);
   }
   return VAL_TOP;
 }
@@ -267,8 +293,7 @@ function subAbsVals(a: AbsVal, b: AbsVal): AbsVal {
   const ab = valBounds(a);
   const bb = valBounds(b);
   if (ab !== null && bb !== null) {
-    if (ab.lo === ab.hi && bb.lo === bb.hi) return { kind: "const", value: ab.lo - bb.lo };
-    return { kind: "interval", lo: ab.lo - bb.hi, hi: ab.hi - bb.lo };
+    return makeIntVal(ab.lo - bb.hi, ab.hi - bb.lo);
   }
   return VAL_TOP;
 }
@@ -276,8 +301,13 @@ function subAbsVals(a: AbsVal, b: AbsVal): AbsVal {
 function scaleInterval(v: AbsVal, scale: number): { readonly lo: number; readonly hi: number } | null {
   const b = valBounds(v);
   if (b === null) return null;
-  if (scale >= 0) return { lo: b.lo * scale, hi: b.hi * scale };
-  return { lo: b.hi * scale, hi: b.lo * scale };
+  const rawLo = scale >= 0 ? b.lo * scale : b.hi * scale;
+  const rawHi = scale >= 0 ? b.hi * scale : b.lo * scale;
+  if (Number.isNaN(rawLo) || Number.isNaN(rawHi)) return null;
+  const lo = clampLo(rawLo);
+  const hi = clampHi(rawHi);
+  if (lo === INF || hi === NEG_INF || (lo === NEG_INF && hi === INF)) return null;
+  return { lo, hi };
 }
 
 type CmpFact = {
@@ -397,7 +427,7 @@ function evalMemAddr(
   if (ripRelative) {
     return { kind: "ptr", region: "rodata", lo: disp, hi: disp, allocId: -1 };
   }
-  let acc: AbsVal = { kind: "const", value: disp };
+  let acc: AbsVal = makeIntVal(disp, disp);
   if (base !== null) {
     acc = addAbsVals(getReg(state, isa, base, curDepth), acc);
   }
@@ -570,7 +600,7 @@ function refineOnBranch(state: WsState, cond: string | null, taken: boolean): Ws
 
   if (lo > hi) return state;
   const next = cloneState(state);
-  next.regs.set(fact.reg, lo === hi ? { kind: "const", value: lo } : { kind: "interval", lo, hi });
+  next.regs.set(fact.reg, makeIntVal(lo, hi));
   return next;
 }
 
@@ -822,7 +852,9 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
           if (spec.allocEffect === "alloc") {
             const lenVal = getReg(state, isa, argRegs[0]!, curDepth);
             const lb = valBounds(lenVal);
-            if (lb !== null && lb.lo > 0 && Number.isFinite(lb.lo)) {
+            // Require both bounds finite and within MAX_TRACKED_INT so 64-bit wraparound cannot
+            // allocate fewer bytes than `lb.lo`.
+            if (lb !== null && lb.lo > 0 && Number.isFinite(lb.lo) && Number.isFinite(lb.hi) && lb.hi <= MAX_TRACKED_INT) {
               let id = allocIdByCallOffset.get(insn.offset);
               if (id === undefined) {
                 id = nextAllocId;
@@ -1065,9 +1097,9 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
             }
           } else if (!isNarrowX64 && !isNarrowArm64 && addr.kind === "ptr" && addr.region === "stack" && addr.lo === addr.hi && ma.width === 8) {
             next.regs.set(dst, state.stackVals.get(-addr.lo) ?? VAL_TOP);
-          } else if (ma.width === 1 && op === "movzx") {
+          } else if (ma.width === 1 && op === "movzx" && (!isNarrowX64 || is32BitZeroExtX64)) {
             next.regs.set(dst, { kind: "interval", lo: 0, hi: 255 });
-          } else if (ma.width === 2 && op === "movzx") {
+          } else if (ma.width === 2 && op === "movzx" && (!isNarrowX64 || is32BitZeroExtX64)) {
             next.regs.set(dst, { kind: "interval", lo: 0, hi: 65535 });
           }
         } else if ((op === "mov" || op === "movz") && insn.memAccess.length === 0) {
@@ -1084,7 +1116,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
           } else if (insn.srcReg !== null) {
             next.regs.set(dst, getReg(state, isa, insn.srcReg, curDepth));
           } else if (insn.immediate !== null) {
-            next.regs.set(dst, { kind: "const", value: insn.immediate });
+            next.regs.set(dst, makeIntVal(insn.immediate, insn.immediate));
           }
         } else if (
           isa === "x86_64" &&
@@ -1153,8 +1185,8 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
           next.regs.set(dst, addOffset(getReg(state, isa, dst, curDepth), 1, 1));
         } else if (op === "dec" && !isNarrowX64) {
           next.regs.set(dst, addOffset(getReg(state, isa, dst, curDepth), -1, -1));
-        } else if (op === "and" && insn.immediate !== null && insn.immediate >= 0 && (!isNarrowX64 || is32BitZeroExtX64)) {
-          next.regs.set(dst, { kind: "interval", lo: 0, hi: insn.immediate });
+        } else if (op === "and" && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && (!isNarrowX64 || is32BitZeroExtX64)) {
+          next.regs.set(dst, makeIntVal(0, insn.immediate));
         }
       }
 

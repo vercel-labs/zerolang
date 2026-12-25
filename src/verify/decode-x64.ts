@@ -267,25 +267,51 @@ export function requiredAlignForX64Mem(opClass: string, opName: string, width: n
 function defaultFlagEffect(opName: string): FlagEffect {
   if (opName === "cmp") return "cmp";
   if (opName === "test") return "test";
-  if (opName === "add" || opName === "sub") return "clobber";
+  if (opName === "add" || opName === "sub" || opName === "adc" || opName === "sbb") return "clobber";
   if (opName === "and" || opName === "or" || opName === "xor") return "zero_only";
   if (opName === "inc" || opName === "dec") return "zero_only";
   if (opName === "bsf" || opName === "bsr") return "zero_only";
   if (
     opName === "rol" ||
     opName === "ror" ||
+    opName === "rcl" ||
+    opName === "rcr" ||
     opName === "bt" ||
     opName === "bts" ||
     opName === "btr" ||
     opName === "btc" ||
     opName === "clc" ||
     opName === "stc" ||
+    opName === "cmc" ||
     opName === "cld" ||
     opName === "std" ||
+    opName === "popfq" ||
+    opName === "sahf" ||
     opName === "xadd" ||
     opName === "cmpxchg" ||
+    opName === "popcnt" ||
+    opName === "tzcnt" ||
+    opName === "lzcnt" ||
+    opName === "andn" ||
+    opName === "blsi" ||
+    opName === "blsmsk" ||
+    opName === "blsr" ||
     opName === "bzhi" ||
     opName === "bextr" ||
+    opName === "adcx" ||
+    opName === "adox" ||
+    opName === "shld" ||
+    opName === "shrd" ||
+    opName === "comiss" ||
+    opName === "comisd" ||
+    opName === "ucomiss" ||
+    opName === "ucomisd" ||
+    opName === "vptest" ||
+    opName === "ptest" ||
+    opName === "kortestb" ||
+    opName === "kortestw" ||
+    opName === "kortestd" ||
+    opName === "kortestq" ||
     opName === "scasb" ||
     opName === "scasw" ||
     opName === "scasd" ||
@@ -293,13 +319,16 @@ function defaultFlagEffect(opName: string): FlagEffect {
     opName === "cmpsb" ||
     opName === "cmpsw" ||
     opName === "cmpsd" ||
-    opName === "cmpsq"
+    opName === "cmpsq" ||
+    opName === "syscall" ||
+    opName === "call"
   ) {
     return "clobber";
   }
   if (
     opName === "neg" ||
     opName === "shl" ||
+    opName === "sal" ||
     opName === "shr" ||
     opName === "sar" ||
     opName === "imul" ||
