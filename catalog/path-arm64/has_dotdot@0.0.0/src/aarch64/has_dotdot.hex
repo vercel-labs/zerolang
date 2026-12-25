@@ -1,0 +1,26 @@
+0000: 02 00 80 d2  ; movz x2, #0
+0004: 03 00 80 d2  ; movz x3, #0
+0008: 5f 00 01 eb  ; loop: cmp x2, x1
+000c: 22 02 00 54  ; b.hs end_chk
+0010: 04 68 62 38  ; ldrb w4, [x0, x2]
+0014: 9f bc 00 71  ; cmp w4, #0x2f
+0018: a1 00 00 54  ; b.ne not_slash
+001c: 7f 08 00 f1  ; cmp x3, #2
+0020: 00 02 00 54  ; b.eq ret_one
+0024: 03 00 80 d2  ; movz x3, #0
+0028: 08 00 00 14  ; b adv
+002c: 9f b8 00 71  ; not_slash: cmp w4, #0x2e
+0030: a1 00 00 54  ; b.ne bad_seg
+0034: 7f 0c 00 f1  ; cmp x3, #3
+0038: 82 00 00 54  ; b.hs adv
+003c: 63 04 00 91  ; add x3, x3, #1
+0040: 02 00 00 14  ; b adv
+0044: 63 00 80 d2  ; bad_seg: movz x3, #3
+0048: 42 04 00 91  ; adv: add x2, x2, #1
+004c: ef ff ff 17  ; b loop
+0050: 7f 08 00 f1  ; end_chk: cmp x3, #2
+0054: 60 00 00 54  ; b.eq ret_one
+0058: 00 00 80 d2  ; movz x0, #0
+005c: c0 03 5f d6  ; ret
+0060: 20 00 80 d2  ; ret_one: movz x0, #1
+0064: c0 03 5f d6  ; ret

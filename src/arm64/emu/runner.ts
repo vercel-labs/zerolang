@@ -107,6 +107,10 @@ export type EmuLeafOptions = {
   verified: boolean;
   coverage?: Arm64CoverageSink | null;
   foreign?: EmuForeignLeafOptions | null;
+  regs?: Record<string, string>;
+  rwInput?: boolean;
+  dumpInput?: boolean;
+  maxInput?: number;
 };
 
 export type EmuElfOptions = {
@@ -131,7 +135,93 @@ export type EmuReply = {
   error: string;
   detail: string;
   verified: boolean;
+  inputAfter?: Uint8Array | null;
 };
+
+function parseArm64EntryRegIndex(name: string): number {
+  if (name.length < 2 || name.length > 3) return -1;
+  const c0 = name.charCodeAt(0);
+  if (c0 !== 0x78 && c0 !== 0x77) return -1; // 'x' or 'w'
+  const rest = name.slice(1);
+  if (!/^(?:0|[1-9][0-9]?)$/.test(rest)) return -1;
+  const idx = Number.parseInt(rest, 10);
+  return idx >= 0 && idx <= 28 ? idx : -1;
+}
+
+function parseHexU64Words(hexDigits: string): { lo: number; hi: number } | null {
+  if (hexDigits.length === 0 || hexDigits.length > 16) return null;
+  for (let i = 0; i < hexDigits.length; i++) {
+    const ch = hexDigits.charCodeAt(i);
+    const isHex = (ch >= 0x30 && ch <= 0x39) || (ch >= 0x61 && ch <= 0x66) || (ch >= 0x41 && ch <= 0x46);
+    if (!isHex) return null;
+  }
+  const padded = hexDigits.padStart(16, "0");
+  const hi = Number.parseInt(padded.slice(0, 8), 16) >>> 0;
+  const lo = Number.parseInt(padded.slice(8, 16), 16) >>> 0;
+  return { lo, hi };
+}
+
+function parseDecU64Words(raw: string): { lo: number; hi: number } | null {
+  if (raw.length === 0 || raw.length > 20) return null;
+  let lo = 0;
+  let hi = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const d = raw.charCodeAt(i) - 0x30;
+    if (d < 0 || d > 9) return null;
+    // Multiply (hi:lo) by 10 + d using exact 16-bit limbs (no BigInt).
+    const a0 = lo & 0xffff;
+    const a1 = (lo >>> 16) & 0xffff;
+    const a2 = hi & 0xffff;
+    const a3 = (hi >>> 16) & 0xffff;
+    const r0 = a0 * 10 + d;
+    const r1 = a1 * 10 + (r0 >>> 16);
+    const r2 = a2 * 10 + (r1 >>> 16);
+    const r3 = a3 * 10 + (r2 >>> 16);
+    if ((r3 >>> 16) !== 0) return null;
+    lo = (((r1 & 0xffff) << 16) | (r0 & 0xffff)) >>> 0;
+    hi = (((r3 & 0xffff) << 16) | (r2 & 0xffff)) >>> 0;
+  }
+  return { lo, hi };
+}
+
+function parseArm64EntryRegValue(
+  raw: string,
+  inputAddr: number,
+  inputLen: number,
+): { lo: number; hi: number } | null {
+  if (raw === "input") {
+    return { lo: inputAddr >>> 0, hi: Math.floor(inputAddr / 4294967296) >>> 0 };
+  }
+  if (raw.startsWith("input+")) {
+    const tail = raw.slice(6);
+    let off = -1;
+    if (tail.startsWith("0x") || tail.startsWith("0X")) {
+      const w = parseHexU64Words(tail.slice(2));
+      if (w === null || w.hi !== 0) return null;
+      off = w.lo;
+    } else {
+      const w = parseDecU64Words(tail);
+      if (w === null || w.hi !== 0) return null;
+      off = w.lo;
+    }
+    if (off < 0 || off > inputLen) return null;
+    const addr = inputAddr + off;
+    return { lo: addr >>> 0, hi: Math.floor(addr / 4294967296) >>> 0 };
+  }
+  if (raw.startsWith("0x") || raw.startsWith("0X")) {
+    return parseHexU64Words(raw.slice(2));
+  }
+  if (raw.startsWith("-")) {
+    const pos = parseDecU64Words(raw.slice(1));
+    if (pos === null) return null;
+    const invLo = (~pos.lo) >>> 0;
+    const invHi = (~pos.hi) >>> 0;
+    const lo = (invLo + 1) >>> 0;
+    const hi = (invHi + (lo === 0 ? 1 : 0)) >>> 0;
+    return { lo, hi };
+  }
+  return parseDecU64Words(raw);
+}
 
 const SIGXCPU: number = 24;
 
@@ -234,8 +324,11 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
   if (opts.code.length > LEAF_MAX_CODE) {
     return errorReply("code-too-large", "leaf code exceeds " + String(LEAF_MAX_CODE) + " bytes");
   }
-  if (opts.stdin.length > LEAF_MAX_INPUT) {
-    return errorReply("input-too-large", "input exceeds " + String(LEAF_MAX_INPUT) + " bytes");
+  const maxInput: number = opts.maxInput !== undefined && opts.maxInput > LEAF_MAX_INPUT
+    ? (opts.maxInput > 1048576 ? 1048576 : opts.maxInput)
+    : LEAF_MAX_INPUT;
+  if (opts.stdin.length > maxInput) {
+    return errorReply("input-too-large", "input exceeds " + String(maxInput) + " bytes");
   }
 
   const breakOffsets: readonly number[] = opts.breakOffsets ?? [];
@@ -310,15 +403,16 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
     mem.addRegionRecord("code", PERM_R | PERM_X, CODE_BASE, codeMapSize, 0);
   }
 
+  const inputPerm: number = opts.rwInput === true ? (PERM_R | PERM_W) : PERM_R;
   const inputMapSize: number = roundPage(opts.stdin.length);
-  if (!mem.mapPages(INPUT_BASE, inputMapSize, PERM_R, true)) {
+  if (!mem.mapPages(INPUT_BASE, inputMapSize, inputPerm, true)) {
     return errorReply("rss-limit-exceeded", "leaf input exceeds rss limit");
   }
   const inputAddr: number = INPUT_BASE + inputMapSize - opts.stdin.length;
   if (opts.stdin.length > 0) {
     mem.loadBytes(inputAddr, opts.stdin, 0, opts.stdin.length);
   }
-  mem.addRegionRecord("input", PERM_R, INPUT_BASE, inputMapSize, null);
+  mem.addRegionRecord("input", inputPerm, INPUT_BASE, inputMapSize, null);
   mem.mapPages(INPUT_BASE + inputMapSize, EMU_PAGE_SIZE, PERM_NONE, false);
   mem.addRegionRecord("input-guard", PERM_NONE, INPUT_BASE + inputMapSize, EMU_PAGE_SIZE, null);
 
@@ -401,6 +495,26 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
   } else {
     cpu.setRegAddr(0, inputAddr, false);
     cpu.setRegAddr(1, opts.stdin.length, false);
+    if (opts.regs !== undefined) {
+      const regNames = Object.keys(opts.regs);
+      for (let i = 0; i < regNames.length; i++) {
+        const name = regNames[i] as string;
+        const idx = parseArm64EntryRegIndex(name);
+        if (idx < 0) {
+          return errorReply("bad-entry-reg", "unsupported AArch64 entry register: " + name);
+        }
+        const rawVal = opts.regs[name];
+        if (typeof rawVal !== "string") {
+          return errorReply("bad-entry-reg", "missing value for AArch64 entry register: " + name);
+        }
+        const words = parseArm64EntryRegValue(rawVal, inputAddr, opts.stdin.length);
+        if (words === null) {
+          return errorReply("bad-entry-reg", "invalid value for AArch64 entry register " + name + ": " + rawVal);
+        }
+        cpu.xLo[idx] = words.lo;
+        cpu.xHi[idx] = name.charCodeAt(0) === 0x77 ? 0 : words.hi;
+      }
+    }
   }
   cpu.setRegAddr(30, RETURN_SENTINEL, false);
   cpu.setRegAddr(31, entrySp, true);
@@ -641,7 +755,17 @@ export function runArm64LeafEmu(opts: EmuLeafOptions): EmuReply {
     wallUs: Math.max(0, nowUs() - startUs),
   };
 
-  return { run, error: "", detail: "", verified: opts.verified };
+  let inputAfter: Uint8Array | null = null;
+  if (opts.dumpInput === true && outcome === "returned") {
+    const out = new Uint8Array(opts.stdin.length);
+    for (let i = 0; i < opts.stdin.length; i++) {
+      const b = mem.readU8(inputAddr + i);
+      out[i] = b !== null ? b : 0;
+    }
+    inputAfter = out;
+  }
+
+  return { run, error: "", detail: "", verified: opts.verified, inputAfter };
 }
 
 type ElfSegment = {
