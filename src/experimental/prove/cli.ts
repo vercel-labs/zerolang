@@ -14,7 +14,7 @@ import { availableParallelism } from "node:os";
 import { join } from "node:path";
 
 import {
-  CT_MODEL_IDS,
+  PROVE_CT_MODEL_IDS,
   isCtModelId,
   isProofTarget,
   type ProofTarget,
@@ -2078,7 +2078,7 @@ function prepareProve(
               : "x86_64-doitm-v1";
   const ctModelRaw = flagValue(flags, "ct-model") ?? defaultCtModel;
   if (!isCtModelId(ctModelRaw)) {
-    return donePrep(usageError("--ct-model must be one of " + CT_MODEL_IDS.join(", ")));
+    return donePrep(usageError("--ct-model must be one of " + PROVE_CT_MODEL_IDS.join(", ")));
   }
   const ctModel: CtModelId = ctModelRaw;
   const isWasm32Model = ctModel === "wasm32-ct-v1" || ctModel === "wasm32-ct-strict-v1";

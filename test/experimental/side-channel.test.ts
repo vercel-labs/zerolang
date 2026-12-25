@@ -1455,7 +1455,9 @@ test("x86_64-doitm-v2 proves bswap constant-time while doitm-v1 stays frozen and
   assert.equal(v1Res.ok, false);
   if (!v1Res.ok) assert.equal(v1Res.code, "ct-unclassified-insn");
 
-  // `x86_64-doitm-v2` (Intel ID 768547, rev 2026-02-23) proves secret `bswap` constant-time.
+  // `x86_64-doitm-v2` (Intel ID 768547, rev 2026-02-23) proves secret `bswap` constant-time
+  // when the return is explicitly declassified, AND preserves secret taint through `bswap` so
+  // a public return fails closed with `ct-secret-return-leak` (both 64-bit and 32-bit forms).
   const v2Res = verifySideChannelX64(verified.insns, verified.states, specRes.spec, cVal.value, null, FUNC_V3_PROFILE, "x86_64-doitm-v2");
   assert.equal(v2Res.ok, true, v2Res.ok ? "" : `${v2Res.code}: ${v2Res.message}`);
   if (v2Res.ok) {
@@ -1463,6 +1465,64 @@ test("x86_64-doitm-v2 proves bswap constant-time while doitm-v1 stays frozen and
     assert.equal(v2Res.doitmListRevision, X64_DOITM_V2_LIST_REVISION);
     assert.notEqual(v2Res.latencyTableSha256, latencyTableSha256("x86_64-doitm-v1"));
   }
+
+  const publicRetSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: {
+        params: [{ name: "x", scope: "value" }],
+        returns: [{ name: "out", classification: "public" }],
+        erase: { memory: [] },
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    contractJson,
+  );
+  assert.equal(publicRetSpecRes.ok, true, publicRetSpecRes.ok ? "" : publicRetSpecRes.message);
+  if (!publicRetSpecRes.ok) return;
+  const leak64 = verifySideChannelX64(verified.insns, verified.states, publicRetSpecRes.spec, cVal.value, null, FUNC_V3_PROFILE, "x86_64-doitm-v2");
+  assert.equal(leak64.ok, false, "64-bit bswap must preserve secret taint and refuse public return");
+  if (!leak64.ok) assert.equal(leak64.code, "ct-secret-return-leak");
+
+  // 32-bit `mov eax, edi; bswap eax; xor edi, edi; ret` must also preserve secret taint.
+  const bytes32 = [0x89, 0xf8, 0x0f, 0xc8, 0x31, 0xff, 0xc3];
+  const contract32Json = makeContract({
+    bytes: bytes32,
+    profile: "zerolang-func-v3",
+    sideEffect: "pure",
+    params: [{ reg: "rdi", name: "x", kind: "int", width: 32, signed: false, min: 0, max: "profile.max_tracked" }],
+    returns: [{ reg: "rax", name: "out", kind: "int", width: 32, signed: false, min: 0, max: "profile.max_tracked" }],
+    clobbers: ["rax", "rdi", "flags"],
+    preserves: ["rbx", "rbp", "r12", "r13", "r14", "r15"],
+  });
+  const c32Parsed = parseJson(contract32Json);
+  assert.equal(c32Parsed.ok, true);
+  if (!c32Parsed.ok) return;
+  const c32Val = validateContract(c32Parsed.value);
+  assert.equal(c32Val.ok, true);
+  if (!c32Val.ok) return;
+  const v32 = verifyLeafWithStates(bytes32, FUNC_V3_PROFILE, null, c32Val.value);
+  assert.equal(v32.ok, true, v32.result.message);
+  if (!v32.ok) return;
+  const pubSpec32 = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: {
+        params: [{ name: "x", scope: "value" }],
+        returns: [{ name: "out", classification: "public" }],
+        erase: { memory: [] },
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    contract32Json,
+  );
+  assert.equal(pubSpec32.ok, true);
+  if (!pubSpec32.ok) return;
+  const leak32 = verifySideChannelX64(v32.insns, v32.states, pubSpec32.spec, c32Val.value, null, FUNC_V3_PROFILE, "x86_64-doitm-v2");
+  assert.equal(leak32.ok, false, "32-bit bswap must preserve secret taint and refuse public return");
+  if (!leak32.ok) assert.equal(leak32.code, "ct-secret-return-leak");
 
   // Spot-check Intel ID 768547 classifications: DOIT ops are fixed_all/fixed_public_ctrl; non-DOIT ops stay variable.
   const mk = (opClass: string, opName: string, isMem: boolean = false) =>
