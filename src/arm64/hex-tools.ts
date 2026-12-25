@@ -1084,29 +1084,60 @@ function isArm64VecNorm(norm: string): boolean {
 
 function invalidateNewtonReg(
   reg: string,
-  copies: Map<string, string>,
+  copyGroup: Map<string, number>,
   estimates: Map<string, NewtonEstimateInfo>,
   stepRegs: Map<string, NewtonStepInfo>,
   clobberedInputs: Map<string, string>,
 ): void {
-  copies.delete(reg);
-  for (const [dst, src] of copies.entries()) {
-    if (src === reg) {
-      copies.delete(dst);
-    }
-  }
+  copyGroup.delete(reg);
   estimates.delete(reg);
   stepRegs.delete(reg);
   clobberedInputs.delete(reg);
 }
 
-function hasLiveCopyOf(copies: ReadonlyMap<string, string>, reg: string, exclude: string): boolean {
-  for (const [dst, src] of copies.entries()) {
-    if (dst !== exclude && src === reg) {
+function hasLiveCopyOf(copyGroup: ReadonlyMap<string, number>, reg: string, exclude: string): boolean {
+  const group = copyGroup.get(reg);
+  if (group === undefined) {
+    return false;
+  }
+  for (const [other, otherGroup] of copyGroup.entries()) {
+    if (other !== reg && other !== exclude && otherGroup === group) {
       return true;
     }
-    if (src !== exclude && dst === reg) {
+  }
+  return false;
+}
+
+function nextUsesRegAsBothFmulOps(
+  insns: readonly DecodedInsn[],
+  startIdx: number,
+  reg: string,
+  spanStart: number,
+  branchTargets: ReadonlySet<number>,
+  labelOffsets: ReadonlySet<number>,
+): boolean {
+  for (let i = startIdx; i < insns.length; i++) {
+    const nxt = insns[i] as DecodedInsn;
+    const abs = spanStart + nxt.offset;
+    if (branchTargets.has(abs) || labelOffsets.has(abs)) {
+      return false;
+    }
+    if (
+      nxt.opName === "fmul" &&
+      nxt.srcReg !== null &&
+      nxt.srcReg2 !== null &&
+      arm64NormalizeReg(nxt.srcReg) === reg &&
+      arm64NormalizeReg(nxt.srcReg2) === reg
+    ) {
       return true;
+    }
+    for (let k = 0; k < nxt.writesRegs.length; k++) {
+      if (arm64NormalizeReg(nxt.writesRegs[k] as string) === reg) {
+        return false;
+      }
+    }
+    if (nxt.branchKind !== null || nxt.opClass === "ret" || nxt.opClass === "syscall") {
+      return false;
     }
   }
   return false;
@@ -1124,14 +1155,22 @@ function checkArm64NewtonAliasing(
       branchTargets.add(span.startByte + insn.branchTarget);
     }
   }
+  const labelOffsets = new Set<number>();
+  for (let i = 0; i < span.lines.length; i++) {
+    const rec = span.lines[i] as SourceLine;
+    if (rec.label !== null) {
+      labelOffsets.add(rec.startByte);
+    }
+  }
 
-  const copies = new Map<string, string>();
+  const copyGroup = new Map<string, number>();
+  let nextCopyGroupId = 1;
   const estimates = new Map<string, NewtonEstimateInfo>();
   const stepRegs = new Map<string, NewtonStepInfo>();
   const clobberedInputs = new Map<string, string>();
 
   const resetBlock = (): void => {
-    copies.clear();
+    copyGroup.clear();
     estimates.clear();
     stepRegs.clear();
     clobberedInputs.clear();
@@ -1140,7 +1179,8 @@ function checkArm64NewtonAliasing(
   const spanLines = span.lines;
   let lineCursor = 0;
 
-  for (const insn of insns) {
+  for (let idx = 0; idx < insns.length; idx++) {
+    const insn = insns[idx] as DecodedInsn;
     const absolute = span.startByte + insn.offset;
     while (lineCursor < spanLines.length && (spanLines[lineCursor] as SourceLine).endByte <= absolute) {
       lineCursor += 1;
@@ -1165,8 +1205,8 @@ function checkArm64NewtonAliasing(
       const d = arm64NormalizeReg(insn.dstReg);
       const s = arm64NormalizeReg(insn.srcReg);
       const kind: "recip" | "rsqrt" = op === "frecpe" ? "recip" : "rsqrt";
-      const hasCopy = hasLiveCopyOf(copies, s, d);
-      invalidateNewtonReg(d, copies, estimates, stepRegs, clobberedInputs);
+      const hasCopy = hasLiveCopyOf(copyGroup, s, d);
+      invalidateNewtonReg(d, copyGroup, estimates, stepRegs, clobberedInputs);
       estimates.set(d, {
         kind,
         inputReg: s,
@@ -1228,8 +1268,11 @@ function checkArm64NewtonAliasing(
           ...place,
         });
       } else if (
-        (estReg !== null && d === estReg && !hasLiveCopyOf(copies, estReg, d)) ||
-        (kind === "rsqrt" && estimates.get(d)?.kind === "rsqrt" && !hasLiveCopyOf(copies, d, d))
+        (estReg !== null && d === estReg && !hasLiveCopyOf(copyGroup, estReg, d)) ||
+        (kind === "rsqrt" &&
+          estimates.get(d)?.kind === "rsqrt" &&
+          !hasLiveCopyOf(copyGroup, d, d) &&
+          nextUsesRegAsBothFmulOps(insns, idx + 1, d, span.startByte, branchTargets, labelOffsets))
       ) {
         problems.push({
           severity: "problem",
@@ -1242,7 +1285,7 @@ function checkArm64NewtonAliasing(
       }
 
       const inputReg = estReg === a ? b : estReg === b ? a : null;
-      invalidateNewtonReg(d, copies, estimates, stepRegs, clobberedInputs);
+      invalidateNewtonReg(d, copyGroup, estimates, stepRegs, clobberedInputs);
       if (inputReg !== null && d === inputReg) {
         clobberedInputs.set(d, op);
       }
@@ -1261,7 +1304,7 @@ function checkArm64NewtonAliasing(
       } else if (stepB !== undefined && stepB.estReg === a) {
         refined = stepB;
       }
-      invalidateNewtonReg(d, copies, estimates, stepRegs, clobberedInputs);
+      invalidateNewtonReg(d, copyGroup, estimates, stepRegs, clobberedInputs);
       if (refined !== null) {
         estimates.set(d, {
           kind: refined.kind,
@@ -1275,8 +1318,14 @@ function checkArm64NewtonAliasing(
       const s = arm64NormalizeReg(insn.srcReg);
       if (isArm64VecNorm(d) && isArm64VecNorm(s) && d !== s) {
         const estSrc = estimates.get(s);
-        invalidateNewtonReg(d, copies, estimates, stepRegs, clobberedInputs);
-        copies.set(d, s);
+        let group = copyGroup.get(s);
+        if (group === undefined) {
+          group = nextCopyGroupId;
+          nextCopyGroupId += 1;
+          copyGroup.set(s, group);
+        }
+        invalidateNewtonReg(d, copyGroup, estimates, stepRegs, clobberedInputs);
+        copyGroup.set(d, group);
         if (estSrc !== undefined) {
           estimates.set(d, { ...estSrc });
         }
@@ -1284,7 +1333,7 @@ function checkArm64NewtonAliasing(
         for (const w of insn.writesRegs) {
           const nw = arm64NormalizeReg(w);
           if (isArm64VecNorm(nw)) {
-            invalidateNewtonReg(nw, copies, estimates, stepRegs, clobberedInputs);
+            invalidateNewtonReg(nw, copyGroup, estimates, stepRegs, clobberedInputs);
           }
         }
       }
@@ -1292,7 +1341,7 @@ function checkArm64NewtonAliasing(
       for (const w of insn.writesRegs) {
         const nw = arm64NormalizeReg(w);
         if (isArm64VecNorm(nw)) {
-          invalidateNewtonReg(nw, copies, estimates, stepRegs, clobberedInputs);
+          invalidateNewtonReg(nw, copyGroup, estimates, stepRegs, clobberedInputs);
         }
       }
     }

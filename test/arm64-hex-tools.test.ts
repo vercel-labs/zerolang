@@ -596,4 +596,62 @@ test("zero lint --target linux-aarch64 flags destructive frecpe/frecps and frsqr
   const rsqrtAliasRes = runCli(["lint", "--target", "linux-aarch64", "--file", rsqrtAlias]);
   assert.equal(rsqrtAliasRes.status, 1, rsqrtAliasRes.stdout + rsqrtAliasRes.stderr);
   assert.equal(parseJsonOut(rsqrtAliasRes.stdout).code, "newton-reg-alias");
+
+  // Positive 4: overwriting an intermediate copy register preserves equivalence between surviving copies.
+  // fmov s1, s0 (0x1e204001); fmov s2, s1 (0x1e204022); fadd s1, s1, s3 (0x1e232821);
+  // frecpe s0, s0 (0x5ea1d800); frecps s3, s2, s0 (0x5e20fc43); fmul s0, s0, s3 (0x1e230800); ret
+  const chainedCopy = writeTemp(
+    dir,
+    "chained-copy.hex",
+    [
+      "0000: 01 40 20 1e ; fmov s1, s0",
+      "0004: 22 40 20 1e ; fmov s2, s1",
+      "0008: 21 28 23 1e ; fadd s1, s1, s3",
+      "000c: 00 d8 a1 5e ; frecpe s0, s0",
+      "0010: 43 fc 20 5e ; frecps s3, s2, s0",
+      "0014: 00 08 23 1e ; fmul s0, s0, s3",
+      "0018: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const chainedCopyRes = runCli(["lint", "--target", "linux-aarch64", "--file", chainedCopy]);
+  assert.equal(chainedCopyRes.status, 0, chainedCopyRes.stdout + chainedCopyRes.stderr);
+  assert.equal(parseJsonOut(chainedCopyRes.stdout).code, "lint-clean");
+
+  // Positive 5: valid sqrt(x) refinement reusing dead estimate register s1 in frsqrts after computing x*est in s3.
+  // frsqrte s1, s0 (0x7ea1d801); fmul s3, s0, s1 (0x1e210803); fmul s2, s1, s1 (0x1e210822);
+  // frsqrts s1, s0, s2 (0x5ea2fc01); fmul s0, s3, s1 (0x1e210860); ret
+  const validSqrtReuse = writeTemp(
+    dir,
+    "valid-sqrt-reuse.hex",
+    [
+      "0000: 01 d8 a1 7e ; frsqrte s1, s0",
+      "0004: 03 08 21 1e ; fmul s3, s0, s1",
+      "0008: 22 08 21 1e ; fmul s2, s1, s1",
+      "000c: 01 fc a2 5e ; frsqrts s1, s0, s2",
+      "0010: 60 08 21 1e ; fmul s0, s3, s1",
+      "0014: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const validSqrtReuseRes = runCli(["lint", "--target", "linux-aarch64", "--file", validSqrtReuse]);
+  assert.equal(validSqrtReuseRes.status, 0, validSqrtReuseRes.stdout + validSqrtReuseRes.stderr);
+  assert.equal(parseJsonOut(validSqrtReuseRes.stdout).code, "lint-clean");
+
+  // Negative 5: frsqrts clobbering estimate s1 right before fmul s1, s1, s1 is still caught.
+  const badRsqrtReuse = writeTemp(
+    dir,
+    "bad-rsqrt-reuse.hex",
+    [
+      "0000: 01 d8 a1 7e ; frsqrte s1, s0",
+      "0004: 22 08 21 1e ; fmul s2, s1, s1",
+      "0008: 01 fc a2 5e ; frsqrts s1, s0, s2",
+      "000c: 21 08 21 1e ; fmul s1, s1, s1",
+      "0010: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const badRsqrtReuseRes = runCli(["lint", "--target", "linux-aarch64", "--file", badRsqrtReuse]);
+  assert.equal(badRsqrtReuseRes.status, 1, badRsqrtReuseRes.stdout + badRsqrtReuseRes.stderr);
+  assert.equal(parseJsonOut(badRsqrtReuseRes.stdout).code, "newton-reg-alias");
 });
