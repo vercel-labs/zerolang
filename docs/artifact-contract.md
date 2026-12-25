@@ -51,8 +51,10 @@ There is no parallel source tree, no per-module hex directory, and no build step
   across all executable segments.
 - A native ELF project manifest (`project.json`) may declare an optional `allowed_syscalls`
   array of unique canonical Linux syscall names for its target architecture (at most 128
-  entries, refused as `project-invalid` on `wasm32-*` targets or on unknown or duplicate
-  names). When omitted, authored ranges may not issue `syscall` or `svc #0`. When present,
+  entries, refused as `project-invalid` on `wasm32-*` targets, on unknown or duplicate
+  names, or on permanently forbidden syscalls such as `fork`, `vfork`, `execve`, `execveat`,
+  `clone3`, `ptrace`, `io_uring_*`, `bpf`, `mount`, `unshare`, `kill`, `tkill`, `wait4`, and
+  `waitid`). When omitted, authored ranges may not issue `syscall` or `svc #0`. When present,
   `verify-elf` still scans every executable byte literally for `0f 05`, `0f 34`, `svc`,
   `hvc`, and `smc` across span boundaries, and permits an authored `syscall` / `svc #0` site
   only when it starts a decoded syscall instruction, no non-padding span contains an

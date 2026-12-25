@@ -28,6 +28,7 @@ import type { DecodedInsn, MemAccess } from "../arch/insn.ts";
 import { toHex } from "./bytes.ts";
 import { arm64NormalizeReg } from "./isa-arm64.ts";
 import { normalizeReg } from "./isa-profile.ts";
+import { isPermanentlyForbiddenSyscall } from "./syscall-catalog.ts";
 
 function archNormalizeReg(arch: ArchDescriptor, name: string): string {
   return arch.id === "linux-aarch64" ? arm64NormalizeReg(name) : normalizeReg(name);
@@ -665,7 +666,8 @@ export type AllowedSyscallsValidation =
 
 /**
  * Validates a project's declared `allowed_syscalls` list against the target architecture's
- * canonical Linux syscall table. Fails closed on unknown names, duplicates, or oversized lists.
+ * canonical Linux syscall table. Fails closed on permanently forbidden syscalls, unknown
+ * names, duplicates, or oversized lists.
  */
 export function validateAllowedSyscalls(
   names: readonly string[],
@@ -683,6 +685,12 @@ export function validateAllowedSyscalls(
   const out: string[] = [];
   for (let i = 0; i < names.length; i++) {
     const name = names[i] as string;
+    if (isPermanentlyForbiddenSyscall(name)) {
+      return {
+        ok: false,
+        message: 'syscall "' + name + '" is permanently forbidden in allowed_syscalls',
+      };
+    }
     if (name.length === 0 || linuxSyscallNumberForName(arch, name) === null) {
       return {
         ok: false,
@@ -2022,8 +2030,6 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
     case "eventfd":
     case "eventfd2":
     case "timerfd_create":
-    case "kill":
-    case "tkill":
     case "tgkill":
       return { kind: "no_mem" };
 
@@ -2107,8 +2113,6 @@ export function classifySyscallMemoryEffect(name: string): SyscallMemoryEffect {
     case "epoll_wait":
     case "epoll_pwait":
     case "epoll_pwait2":
-    case "wait4":
-    case "waitid":
     case "getrlimit":
     case "setrlimit":
     case "prlimit64":
