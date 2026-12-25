@@ -108,7 +108,7 @@ test("compareAgainstArm64Outside catches disagreements in every checked field", 
   assert.equal(badOp.length, 1);
   assert.equal(badOp[0]!.field, "opcode");
 
-  // operand register mismatch
+  // operand register mismatch (different register AND wN vs xN width mismatch, including elided-xzr fallback)
   const badReg = compareAgainstArm64Outside(
     movBytes,
     movInsns,
@@ -116,6 +116,29 @@ test("compareAgainstArm64Outside catches disagreements in every checked field", 
   );
   assert.equal(badReg.length, 1);
   assert.equal(badReg[0]!.field, "operand");
+
+  const badWidthMov = compareAgainstArm64Outside(
+    movBytes,
+    movInsns,
+    outsideOne(0, "00 00 80 d2", "mov", "w0, #0"),
+  );
+  assert.equal(badWidthMov.length, 1);
+  assert.equal(badWidthMov[0]!.field, "operand");
+
+  // cmp x0, x1 (1f 00 01 eb): elides xzr in llvm-mc, exercising the fallback path.
+  const cmpBytes = hexBytes("1f 00 01 eb");
+  const cmpInsns = decodeOk("1f 00 01 eb");
+  assert.deepEqual(
+    compareAgainstArm64Outside(cmpBytes, cmpInsns, outsideOne(0, "1f 00 01 eb", "cmp", "x0, x1")),
+    [],
+  );
+  const badWidthCmp = compareAgainstArm64Outside(
+    cmpBytes,
+    cmpInsns,
+    outsideOne(0, "1f 00 01 eb", "cmp", "w0, w1"),
+  );
+  assert.equal(badWidthCmp.length, 1);
+  assert.equal(badWidthCmp[0]!.field, "operand");
 
   // branch target mismatch: b +8 (02 00 00 14)
   const bBytes = hexBytes("02 00 00 14");
@@ -131,6 +154,35 @@ test("compareAgainstArm64Outside catches disagreements in every checked field", 
   );
   assert.equal(badTarget.length, 1);
   assert.equal(badTarget[0]!.field, "target");
+
+  // adr and adrp displacement checks (stored in `immediate`, not `branchTarget`)
+  const adrBytes = hexBytes("20 00 00 10");
+  const adrInsns = decodeOk("20 00 00 10");
+  assert.deepEqual(
+    compareAgainstArm64Outside(adrBytes, adrInsns, outsideOne(0, "20 00 00 10", "adr", "x0, #4")),
+    [],
+  );
+  const badAdr = compareAgainstArm64Outside(
+    adrBytes,
+    adrInsns,
+    outsideOne(0, "20 00 00 10", "adr", "x0, #8"),
+  );
+  assert.equal(badAdr.length, 1);
+  assert.equal(badAdr[0]!.field, "target");
+
+  const adrpBytes = hexBytes("20 00 00 90");
+  const adrpInsns = decodeOk("20 00 00 90");
+  assert.deepEqual(
+    compareAgainstArm64Outside(adrpBytes, adrpInsns, outsideOne(0, "20 00 00 90", "adrp", "x0, #16384")),
+    [],
+  );
+  const badAdrp = compareAgainstArm64Outside(
+    adrpBytes,
+    adrpInsns,
+    outsideOne(0, "20 00 00 90", "adrp", "x0, #4096"),
+  );
+  assert.equal(badAdrp.length, 1);
+  assert.equal(badAdrp[0]!.field, "target");
 });
 
 test("deterministic AArch64 word generator produces reproducible 4-byte encodings", () => {

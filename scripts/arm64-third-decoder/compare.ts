@@ -193,24 +193,60 @@ function registersCompatibleWithLlvm(mine: DecodedInsn, outside: Arm64OutsideIns
 
   const ourCanon = collectCanonical(ourNames);
   const theirCanon = collectCanonical(llvmRegs);
-  if (ourCanon.join(",") === theirCanon.join(",")) {
-    return null;
+  if (ourCanon.join(",") !== theirCanon.join(",")) {
+    return `ours [${ourCanon.join(",")}], llvm-mc [${theirCanon.join(",")}] (${outside.mnemonic} ${outside.operands})`;
   }
-  return `ours [${ourCanon.join(",")}], llvm-mc [${theirCanon.join(",")}] (${outside.mnemonic} ${outside.operands})`;
+
+  // Preserve exact GPR width/spelling (`wN` vs `xN`, `wsp` vs `sp`) on every explicit
+  // non-zero GPR operand; only elided `xzr`/`wzr` and SIMD prefixes (`vN` vs `q/d/s/h/bN`)
+  // are relaxed by this fallback.
+  const isNonZeroGpr = (name: string): boolean => {
+    const lower = name.toLowerCase();
+    return lower === "sp" || lower === "wsp" || /^x([0-9]|[12][0-9]|30)$/.test(lower) || /^w([0-9]|[12][0-9]|30)$/.test(lower);
+  };
+  const explicitOurGprs: string[] = [];
+  const addExplicitGpr = (r: string | null): void => {
+    if (r !== null && isNonZeroGpr(r) && explicitOurGprs.indexOf(r.toLowerCase()) < 0) {
+      explicitOurGprs.push(r.toLowerCase());
+    }
+  };
+  addExplicitGpr(mine.dstReg);
+  addExplicitGpr(mine.srcReg);
+  addExplicitGpr(mine.srcReg2);
+  for (let i = 0; i < mine.memAccess.length; i++) {
+    const m = mine.memAccess[i]!;
+    addExplicitGpr(m.base);
+    addExplicitGpr(m.index);
+  }
+  const theirGprs: string[] = [];
+  for (let i = 0; i < llvmRegs.length; i++) {
+    const r = llvmRegs[i] as string;
+    if (isNonZeroGpr(r) && theirGprs.indexOf(r) < 0) {
+      theirGprs.push(r);
+    }
+  }
+  explicitOurGprs.sort();
+  theirGprs.sort();
+  if (explicitOurGprs.join(",") !== theirGprs.join(",")) {
+    return `GPR width/spelling mismatch: ours [${explicitOurGprs.join(",")}], llvm-mc [${theirGprs.join(",")}] (${outside.mnemonic} ${outside.operands})`;
+  }
+  return null;
 }
 
-/** Parses LLVM-MC's PC-relative branch/adr immediate (`#0x...` or `#-16` or `#16`) from operand text. */
+/** Parses LLVM-MC's PC-relative branch or `adr`/`adrp` immediate (`#0x...` or `#-16` or `#16`) from operand text. */
 function parseLlvmRelImm(mnemonic: string, operands: string): number | null {
   const m = mnemonic.toLowerCase();
-  const isBranch =
+  const isPcRel =
     m === "b" ||
     m === "bl" ||
     m.startsWith("b.") ||
     m === "cbz" ||
     m === "cbnz" ||
     m === "tbz" ||
-    m === "tbnz";
-  if (!isBranch) return null;
+    m === "tbnz" ||
+    m === "adr" ||
+    m === "adrp";
+  if (!isPcRel) return null;
   const parts = operands.split(",");
   const last = (parts[parts.length - 1] ?? "").trim();
   const match = /^#(-?0x[0-9a-fA-F]+|-?\d+)$/.exec(last);
@@ -343,6 +379,18 @@ export function compareAgainstArm64Outside(
             message: `${hex} at offset ${String(mine.offset)}: branch target ours ${String(mine.branchTarget)}, llvm-mc ${String(expectedTarget)}`,
           });
         }
+      }
+    } else if (mine.opClass === "adr") {
+      const rel = parseLlvmRelImm(normMnem, normOps);
+      if (rel === null || mine.immediate !== rel) {
+        out.push({
+          hex,
+          offset: mine.offset,
+          field: "target",
+          ours: String(mine.immediate),
+          outside: String(rel),
+          message: `${hex} at offset ${String(mine.offset)}: ${mine.opName} displacement ours ${String(mine.immediate)}, llvm-mc ${String(rel)}`,
+        });
       }
     }
   }
