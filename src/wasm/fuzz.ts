@@ -38,7 +38,7 @@ import {
   type WasmModule,
   type WasmValue,
 } from "./interp/index.ts";
-import type { WasmFuncType } from "./types.ts";
+import { normalizeWasmFeatures, type WasmFeatureSet, type WasmFuncType } from "./types.ts";
 
 export const DEFAULT_WASM_FUZZ_ITERATIONS = 100;
 export const DEFAULT_WASM_FUZZ_SEED = 1;
@@ -89,6 +89,8 @@ export type WasmFuzzOptions = {
   coverageHooksFactory?: (() => DebugHooks | null) | null;
   /** Optional callback after each main iteration finishes with its outcome kind. */
   onCaseComplete?: ((outcome: string) => void) | null;
+  /** Opt-in WebAssembly extension authorizations (default empty). */
+  features?: WasmFeatureSet;
 };
 
 export type WasmFuzzFault = {
@@ -436,7 +438,8 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
     }
   }
 
-  const decoded = decodeWasmModule(options.wasmBytes);
+  const features = normalizeWasmFeatures(options.features);
+  const decoded = decodeWasmModule(options.wasmBytes, { features });
   if (!decoded.ok) {
     return { kind: "refusal", code: "decode-error", detail: decoded.error, status: 1 };
   }

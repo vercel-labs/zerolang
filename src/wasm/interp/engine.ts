@@ -7,6 +7,7 @@
  * dependencies.
  */
 import {
+  unsupportedWasmFeatureMessage,
   valTypeCode,
   type WasmFuncType,
 } from "../types.ts";
@@ -483,6 +484,15 @@ export function instantiateModule(
   mod: WasmModule,
   options: InstantiateOptions | null = null,
 ): InstantiateResult {
+  const featErr = unsupportedWasmFeatureMessage(options !== null ? options.features : null);
+  if (featErr !== null) {
+    return {
+      ok: false,
+      error: "wasm-feature-unsupported",
+      detail: featErr,
+      trap: null,
+    };
+  }
   const validated = validateWasmModule(mod);
   if (!validated.ok) {
     return {

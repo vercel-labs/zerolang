@@ -11,6 +11,7 @@
 import {
   WASM_PAGE_BYTES,
   valTypeFromCode,
+  type WasmFeatureSet,
   type WasmImportKind,
   type WasmProfile,
 } from "../types.ts";
@@ -354,6 +355,8 @@ export type InstantiateOptions = {
   imports: ImportEntry[] | null;
   hooks: DebugHooks | null;
   interference?: InterferenceOptions | null;
+  /** Opt-in WebAssembly extension authorizations (default empty). */
+  features?: WasmFeatureSet;
   /** When true, do not synchronously execute `mod.startFunc` inside `instantiateModule` (used by `WasmScheduler`). */
   deferStart?: boolean;
 };

@@ -24,8 +24,11 @@ import {
   WASM64_SPEC_MAX_PAGES_HI,
   WASM64_SPEC_MAX_PAGES_LO,
   WASM_END_BYTE,
+  normalizeWasmFeatures,
+  unsupportedWasmFeatureMessage,
   valTypeCode,
   type WasmExport,
+  type WasmFeatureSet,
   type WasmFuncType,
   type WasmGlobalType,
   type WasmImport,
@@ -750,12 +753,23 @@ export function lowerDecodedWasmModule(decoded: WasmDecodedModule, bytes: Uint8A
   };
 }
 
+export type DecodeWasmOptions = {
+  /** Opt-in WebAssembly extension authorizations (default empty). */
+  features?: WasmFeatureSet;
+};
+
 /** Decode a WebAssembly binary module (Core + Fixed-Width SIMD + Memory64 + Threads) via the unified decoder. */
-export function decodeWasmModule(bytes: Uint8Array): DecodeResult {
+export function decodeWasmModule(bytes: Uint8Array, options?: DecodeWasmOptions): DecodeResult {
+  const features = normalizeWasmFeatures(options?.features);
+  const featErr = unsupportedWasmFeatureMessage(features);
+  if (featErr !== null) {
+    return { ok: false, error: featErr, offset: 0 };
+  }
   const decoded = decodePrimaryWasmModule(bytes, {
     simd: true,
     memory64: true,
     threads: true,
+    features,
     skipBytesHex: true,
     enforceResourceLimits: true,
   });

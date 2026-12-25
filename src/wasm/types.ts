@@ -303,3 +303,76 @@ export type WasmTargetDescriptor = {
   fixtureReadOnly: boolean;
   runtime: WasmRuntimeKind;
 };
+
+/** Opt-in WebAssembly extension names controlled independently of target and profile. */
+export type WasmFeatureName = "tail-call" | "relaxed-simd";
+
+export const WASM_FEATURE_NAMES: readonly WasmFeatureName[] = ["tail-call", "relaxed-simd"];
+
+/** Authorization set for opt-in WebAssembly extensions (default empty). */
+export type WasmFeatureSet = {
+  readonly tailCall: boolean;
+  readonly relaxedSimd: boolean;
+};
+
+export const EMPTY_WASM_FEATURES: WasmFeatureSet = {
+  tailCall: false,
+  relaxedSimd: false,
+};
+
+export function normalizeWasmFeatures(features?: Partial<WasmFeatureSet> | null): WasmFeatureSet {
+  if (features === undefined || features === null) return EMPTY_WASM_FEATURES;
+  const tailCall = features.tailCall === true;
+  const relaxedSimd = features.relaxedSimd === true;
+  if (!tailCall && !relaxedSimd) return EMPTY_WASM_FEATURES;
+  return { tailCall, relaxedSimd };
+}
+
+export function hasAnyWasmFeature(features?: Partial<WasmFeatureSet> | null): boolean {
+  return (
+    features !== undefined &&
+    features !== null &&
+    (features.tailCall === true || features.relaxedSimd === true)
+  );
+}
+
+export function isEmptyWasmFeatures(features?: Partial<WasmFeatureSet> | null): boolean {
+  return !hasAnyWasmFeature(features);
+}
+
+export function wasmFeatureList(features?: Partial<WasmFeatureSet> | null): WasmFeatureName[] {
+  const out: WasmFeatureName[] = [];
+  if (features !== undefined && features !== null) {
+    if (features.tailCall === true) out.push("tail-call");
+    if (features.relaxedSimd === true) out.push("relaxed-simd");
+  }
+  return out;
+}
+
+/**
+ * Returns an error message when a caller requests a WebAssembly feature that is not yet
+ * enabled in this build, or null when the requested feature set is supported.
+ */
+export function unsupportedWasmFeatureMessage(features?: Partial<WasmFeatureSet> | null): string | null {
+  const list = wasmFeatureList(features);
+  if (list.length === 0) return null;
+  return `WebAssembly feature(s) not supported in this build: ${list.join(", ")}`;
+}
+
+/**
+ * Maps an opt-in WebAssembly opcode to the feature required to decode it, or null when the
+ * opcode is not governed by an opt-in feature (including always-refused opcodes like `0x14`
+ * `call_ref` and `0x15` `return_call_ref`).
+ */
+export function requiredWasmFeatureForOpcode(
+  opcode: number,
+  subOpcode: number | null,
+): WasmFeatureName | null {
+  if (opcode === 0x12 || opcode === 0x13) {
+    return "tail-call";
+  }
+  if (opcode === 0xfd && subOpcode !== null && subOpcode >= 0x100 && subOpcode <= 0x113) {
+    return "relaxed-simd";
+  }
+  return null;
+}
