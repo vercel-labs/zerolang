@@ -1592,7 +1592,11 @@ function sha256BytesHex(bytes: readonly number[]): string {
   return "sha256:" + createHash("sha256").update(buf).digest("hex");
 }
 
-function prepareProve(args: readonly string[]): PreparedProve {
+function prepareProve(
+  args: readonly string[],
+  hexTextOverride?: string,
+  touchCacheMtime = true,
+): PreparedProve {
   const flags = parseFlags(args);
   const cacheDirRaw = flagValue(flags, "cache-dir");
   const cacheDir = cacheDirRaw !== null && cacheDirRaw.length > 0 ? cacheDirRaw : defaultProveCacheDir();
@@ -1919,9 +1923,15 @@ function prepareProve(args: readonly string[]): PreparedProve {
       linkedImageSha256 = sha256BytesHex(ph.bytes);
     }
   } else {
-    const hexFile = readBoundedUtf8(hexPath as string, "hex");
-    if (!hexFile.ok) return donePrep(hexFile.result);
-    const parsedHex = parseHexWithGaps(hexFile.text, hexPath as string);
+    let hexText: string;
+    if (hexTextOverride !== undefined) {
+      hexText = hexTextOverride;
+    } else {
+      const hexFile = readBoundedUtf8(hexPath as string, "hex");
+      if (!hexFile.ok) return donePrep(hexFile.result);
+      hexText = hexFile.text;
+    }
+    const parsedHex = parseHexWithGaps(hexText, hexPath as string);
     if (!parsedHex.ok) {
       return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: parsedHex.error })));
     }
@@ -3020,7 +3030,7 @@ function prepareProve(args: readonly string[]): PreparedProve {
   });
 
   if (cacheEnabled) {
-    const cached = readProofCacheEntry(cacheDir, cacheKey);
+    const cached = readProofCacheEntry(cacheDir, cacheKey, undefined, touchCacheMtime);
     if (
       cached !== null &&
       cached.profile === effectiveProfileId &&
@@ -3302,6 +3312,62 @@ function formatProveBatch(
       ...(prep.elfSymbol !== null ? { elf_symbol: prep.elfSymbol } : {}),
     }),
   );
+}
+
+export type ProveCacheProbeResult =
+  | { kind: "hit"; json: string; codeSha256: string }
+  | { kind: "miss"; codeSha256: string; vcSetSha256: string; profile: string }
+  | { kind: "error"; status: number; json: string };
+
+/**
+ * Strictly read-only proof cache probe using the exact `prepareProve` key computation without
+ * touching cache mtimes, writing any file, or launching any solver.
+ */
+export function checkProveCacheReadOnly(
+  args: readonly string[],
+  hexTextOverride?: string,
+): ProveCacheProbeResult {
+  const prep = prepareProve(args, hexTextOverride, false);
+  if (prep.kind === "done") {
+    const body = prep.result.json ?? "";
+    if (prep.result.status === EXIT_OK && body.includes('"hit":true')) {
+      const m = body.match(/"code_sha256":"([^"]+)"/);
+      return { kind: "hit", json: body, codeSha256: m !== null ? (m[1] as string) : "" };
+    }
+    return { kind: "error", status: prep.result.status, json: body };
+  }
+  return {
+    kind: "miss",
+    codeSha256: prep.codeSha256,
+    vcSetSha256: prep.vcSetSha256,
+    profile: prep.smtOnlyGate ? "smt-only" : prep.profileId,
+  };
+}
+
+/**
+ * Strictly read-only synchronous prove helper (`--no-cache`, zero files written) for LSP
+ * `didSave` re-proving and `zero.proveRange`.
+ */
+export function runProveReadOnly(
+  args: readonly string[],
+  hexTextOverride?: string,
+): ExperimentalResult {
+  const fullArgs: string[] = [];
+  for (let i = 0; i < args.length; i++) fullArgs.push(args[i] as string);
+  if (fullArgs.indexOf("--no-cache") < 0) fullArgs.push("--no-cache");
+  const prep = prepareProve(fullArgs, hexTextOverride, false);
+  if (prep.kind === "done") return prep.result;
+  const solvedQueries: SolvedQueryRecord[] = [...prep.calleeEvidence];
+  const batch = solveVcBatchWithEvidence({
+    solver: prep.plan.primary,
+    vcs: prep.vcs,
+    timeoutMs: prep.timeoutMs,
+    rlimit: prep.rlimit,
+    roleScope: "main",
+    calleeTarget: null,
+    evidenceSink: solvedQueries,
+  });
+  return formatProveBatch(prep, batch, solvedQueries, prep.pathCoverage);
 }
 
 function runProve(args: readonly string[]): ExperimentalResult {

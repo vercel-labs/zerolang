@@ -574,6 +574,7 @@ export function readProofCacheEntry(
   cacheDir: string,
   key: string,
   nowMs?: () => number,
+  touchMtime = true,
 ): CachedProofRecord | null {
   if (!isValidCacheKey(key)) return null;
   if (!isSafeCacheDir(cacheDir, false)) return null;
@@ -587,12 +588,14 @@ export function readProofCacheEntry(
     if (parsed === null) return null;
     if (parsed.key !== key) return null;
     if (!isCacheableProofOutcome(parsed)) return null;
-    const tsMs = nowMs !== undefined ? nowMs() : Date.now();
-    const tsSec = tsMs / 1000;
-    try {
-      utimesSync(entryPath, tsSec, tsSec);
-    } catch {
-      // Non-fatal if filesystem disallows utimes
+    if (touchMtime) {
+      const tsMs = nowMs !== undefined ? nowMs() : Date.now();
+      const tsSec = tsMs / 1000;
+      try {
+        utimesSync(entryPath, tsSec, tsSec);
+      } catch {
+        // Non-fatal if filesystem disallows utimes
+      }
     }
     return parsed;
   } catch {
