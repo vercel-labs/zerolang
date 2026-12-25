@@ -30,7 +30,8 @@ import {
   trapByteAt,
   type ArchDescriptor,
 } from "../arch/descriptor.ts";
-import { decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
+import { profileVerdictForArch } from "../arch/dispatch.ts";
+import { createSpanDecodeMemo, decodeSpanMemoized, type SpanDecodeMemo } from "./span-decode-memo.ts";
 import { certifyJumpTablesSelfContained } from "./bounds.ts";
 import { toHex } from "./bytes.ts";
 import {
@@ -541,6 +542,8 @@ export type ElfVerifyOptions = {
    * a decoded syscall instruction with a statically proved constant syscall number in this list.
    */
   allowedSyscalls?: readonly string[];
+  /** Optional lazy, digest-verified per-span decode memo shared with `verifyProject`. */
+  decodeMemo?: SpanDecodeMemo;
 };
 
 export type SegmentFacts = {
@@ -2468,6 +2471,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
 
   // An authored range holds instructions and then trap padding. Inline data would decode
   // as something, so the sweep has to end exactly at the declared used length.
+  const decodeMemo = options.decodeMemo ?? createSpanDecodeMemo();
   const decodedStartsByVa = new Map<number, string>();
   for (const span of spans) {
     if (span.kind !== "authored" || span.used === 0) {
@@ -2477,7 +2481,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     for (let i = span.offset; i < span.offset + span.used; i++) {
       bytes.push(image[i] as number);
     }
-    const decoded = decodeForArch(arch, bytes);
+    const decoded = decodeSpanMemoized(decodeMemo, arch, span.offset, bytes);
     if (decoded.ok === false) {
       return refuse(
         "elf-inline-data",
@@ -2723,7 +2727,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       for (let i = span.offset; i < span.offset + span.used; i++) {
         spanBytes.push(image[i] as number);
       }
-      const dec = decodeForArch(arch, spanBytes);
+      const dec = decodeSpanMemoized(decodeMemo, arch, span.offset, spanBytes);
       if (dec.ok === false) continue;
       const indirectOffsets: number[] = [];
       for (let i = 0; i < dec.insns.length; i++) {
@@ -2768,6 +2772,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
           options.allowedSyscalls,
           entry,
           certifiedIndirectJumpOffsets.size > 0 ? certifiedIndirectJumpOffsets : undefined,
+          decodeMemo,
         )
       : customPolicy(syscallSpans);
   base.syscalls = policy.sites;
@@ -2801,7 +2806,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     for (let i = span.offset; i < span.offset + span.used; i++) {
       bytes.push(image[i] as number);
     }
-    const decoded = decodeForArch(arch, bytes);
+    const decoded = decodeSpanMemoized(decodeMemo, arch, span.offset, bytes);
     if (decoded.ok === false) {
       return refuse(
         "elf-inline-data",
