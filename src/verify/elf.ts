@@ -2819,7 +2819,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
           const deferArm64JumpTable =
             arch.id === AARCH64_ARCH.id &&
             !requireLandingPads &&
-            ((insn.opClass === "adr" && insn.opName === "adr" && insn.dstReg !== "x18") ||
+            ((insn.opClass === "adr" && (insn.opName === "adr" || insn.opName === "adrp") && insn.dstReg !== "x18") ||
               (insn.opClass === "jmp_indirect" && insn.opName === "br" && insn.srcReg !== "x18"));
           if (deferArm64JumpTable) {
             spanNeedsJumpTableCert = true;

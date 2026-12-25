@@ -1360,3 +1360,251 @@ test("verifyElf invalidates frame spill slots across stack-aliasing stores in no
   assert.equal(armAliasRes.ok, false, "AArch64 stack-alias spill overwrite must fail closed");
   assert.equal(armAliasRes.code, "jump-table-unbounded");
 });
+
+function arm64AdrpWord(rd: number, pageDeltaPages: number): number {
+  const immlo = pageDeltaPages & 3;
+  const immhi = (pageDeltaPages >> 2) & 0x7ffff;
+  return (0x90000000 | (immlo << 29) | (immhi << 5) | (rd & 31)) >>> 0;
+}
+
+function arm64AddImmWord(rd: number, rn: number, imm12: number, shift12: boolean = false): number {
+  return (0x91000000 | (shift12 ? 1 << 22 : 0) | ((imm12 & 0xfff) << 10) | ((rn & 31) << 5) | (rd & 31)) >>> 0;
+}
+
+test("arm64 adrp+add jump tables: safe >4 GiB page math, single-entry dominance, ELF verification, and negatives", () => {
+  // Helper: build an AArch64 `adrp x3, #pageDelta; add x3, x3, #pageOff` jump table switch.
+  const buildAdrpSwitch = (codeVa: number, tableVa: number): { code: number[]; roBytes: number[]; ctx: JumpTableContext } => {
+    const adrpVa = codeVa + 0x08;
+    const pcPage = Math.floor(adrpVa / 4096);
+    const tblPage = Math.floor(tableVa / 4096);
+    const pageDelta = tblPage - pcPage;
+    const pageOff = tableVa - tblPage * 4096;
+    const code = arm64Words([
+      0xf100103f,                           // 00: cmp x1, #4
+      0x540000c2,                           // 04: b.hs +24 (0x1c: default)
+      arm64AdrpWord(3, pageDelta),          // 08: adrp x3, #pageDelta
+      arm64AddImmWord(3, 3, pageOff),       // 0c: add x3, x3, #pageOff
+      0xb8a17864,                           // 10: ldrsw x4, [x3, x1, lsl #2]
+      0x8b040064,                           // 14: add x4, x3, x4
+      0xd61f0080,                           // 18: br x4
+      0xd2801fe0, 0xd65f03c0,               // 1c: default -> 0xff
+      0xd2800140, 0xd65f03c0,               // 24: case 0 -> 10
+      0xd2800280, 0xd65f03c0,               // 2c: case 1 -> 20
+      0xd28003c0, 0xd65f03c0,               // 34: case 2 -> 30
+      0xd2800500, 0xd65f03c0,               // 3c: case 3 -> 40
+    ]);
+    const roBytes: number[] = [];
+    for (const off of [0x24, 0x2c, 0x34, 0x3c]) {
+      roBytes.push(...le32((codeVa + off) - tableVa));
+    }
+    return { code, roBytes, ctx: { codeVa, roRegions: [{ va: tableVa, bytes: roBytes }], isPie: true } };
+  };
+
+  // 1. Positive: >4 GiB virtual address (`0x5555_5555_5000` -> `0x5555_5555_6400`), proving
+  //    `Math.floor(va / 4096) * 4096` avoids 32-bit JS bitwise truncation!
+  const hiCodeVa = 0x555555555000;
+  const hiTableVa = 0x555555556400;
+  const hi = buildAdrpSwitch(hiCodeVa, hiTableVa);
+  const hiDec = decodeArm64Leaf(hi.code);
+  assert.equal(hiDec.ok, true);
+  if (hiDec.ok) {
+    assert.equal(crossCheckArm64(hi.code, hiDec.insns).ok, true);
+  }
+  const hiLeaf = verifyLeaf(hi.code, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, hi.ctx);
+  assert.equal(hiLeaf.ok, true, `>4GiB adrp+add switch must verify: ${hiLeaf.code}: ${hiLeaf.message}`);
+  assert.equal(hiLeaf.facts?.jumpTables, 1);
+  assert.deepEqual(hiLeaf.facts?.jumpTableTargets, [0x24, 0x2c, 0x34, 0x3c]);
+  const hiIr = verifyLeafIr(hi.code, LEAF_ARM64_PROFILE, null, null, hi.ctx);
+  assert.equal(hiIr.ok, true, `shadow IR must agree on >4GiB adrp+add: ${hiIr.code}: ${hiIr.message}`);
+
+  // 2. Positive: unhardened standalone ELF64 with `adrp + add` jump table passes `verifyElf`.
+  const elfSw = buildAdrpSwitch(0x401000, 0x400400);
+  const elfImg = buildStandaloneJumpTableElf({ arch: "aarch64", code: elfSw.code, roBytes: elfSw.roBytes });
+  const elfOk = verifyElf(elfImg.image, {
+    layout: "standalone",
+    arch: AARCH64_ARCH,
+    ranges: elfImg.ranges,
+    profile: LEAF_ARM64_PROFILE,
+  });
+  assert.equal(elfOk.ok, true, `unhardened AArch64 adrp+add ELF must verify: ${elfOk.code}: ${elfOk.message}`);
+
+  // 3. Positive: page-aligned `adrp` jump table (offset 0 into page, no `add`) verifies.
+  const pageCodeVa = 0x401000;
+  const pageTableVa = 0x402000;
+  const pageOnlyCode = arm64Words([
+    0xf100103f,                    // 00: cmp x1, #4
+    0x540000a2,                    // 04: b.hs +20 (0x18: default)
+    arm64AdrpWord(3, 1),           // 08: adrp x3, #4096 (-> 0x402000)
+    0xb8a17864,                    // 0c: ldrsw x4, [x3, x1, lsl #2]
+    0x8b040064,                    // 10: add x4, x3, x4
+    0xd61f0080,                    // 14: br x4
+    0xd2801fe0, 0xd65f03c0,        // 18: default
+    0xd2800140, 0xd65f03c0,        // 20: case 0
+    0xd2800280, 0xd65f03c0,        // 28: case 1
+    0xd28003c0, 0xd65f03c0,        // 30: case 2
+    0xd2800500, 0xd65f03c0,        // 38: case 3
+  ]);
+  const pageOnlyRo: number[] = [];
+  for (const off of [0x20, 0x28, 0x30, 0x38]) pageOnlyRo.push(...le32((pageCodeVa + off) - pageTableVa));
+  const pageRes = verifyLeaf(pageOnlyCode, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, {
+    codeVa: pageCodeVa,
+    roRegions: [{ va: pageTableVa, bytes: pageOnlyRo }],
+    isPie: true,
+  });
+  assert.equal(pageRes.ok, true, `page-aligned adrp switch must verify: ${pageRes.code}: ${pageRes.message}`);
+
+  // 4. Negative: mid-pair branch jumping directly onto `add` (bypassing `adrp`) fails closed.
+  const midPairCode = arm64Words([
+    0xf100103f,                    // 00: cmp x1, #4
+    0x540000e2,                    // 04: b.hs +28 (0x20: default)
+    0x54000040,                    // 08: b.eq +8  (0x10: lands directly on `add`, bypassing `adrp`!)
+    arm64AdrpWord(3, -1),          // 0c: adrp x3, #-4096
+    arm64AddImmWord(3, 3, 0x400),  // 10: add x3, x3, #0x400  <-- mid-pair target!
+    0xb8a17864,                    // 14: ldrsw x4, [x3, x1, lsl #2]
+    0x8b040064,                    // 18: add x4, x3, x4
+    0xd61f0080,                    // 1c: br x4
+    0xd2801fe0, 0xd65f03c0,        // 20: default
+    0xd2800140, 0xd65f03c0,        // 28: case 0
+    0xd2800280, 0xd65f03c0,        // 30: case 1
+    0xd28003c0, 0xd65f03c0,        // 38: case 2
+    0xd2800500, 0xd65f03c0,        // 40: case 3
+  ]);
+  const midPairRo: number[] = [];
+  for (const off of [0x28, 0x30, 0x38, 0x40]) midPairRo.push(...le32((0x401000 + off) - 0x400400));
+  const midPairRes = verifyLeaf(midPairCode, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, {
+    codeVa: 0x401000,
+    roRegions: [{ va: 0x400400, bytes: midPairRo }],
+    isPie: true,
+  });
+  assert.equal(midPairRes.ok, false, "mid-pair branch onto `add` must fail closed");
+  assert.equal(midPairRes.code, "unproven-indirect-jump");
+
+  // 5. Negative: hardened BTI/PAC required still refuses `adrp + add` jump table until landing-pad ordering lands.
+  const hardSw = buildAdrpSwitch(0x401004, 0x400400);
+  const hardElf = buildStandaloneJumpTableElf({
+    arch: "aarch64",
+    code: [...arm64Words([0xd503233f]), ...hardSw.code],
+    roBytes: hardSw.roBytes,
+    withHardeningNote: true,
+  });
+  const hardRes = verifyElf(hardElf.image, {
+    layout: "standalone",
+    arch: AARCH64_ARCH,
+    ranges: hardElf.ranges,
+    profile: LEAF_ARM64_PROFILE,
+    btiPac: "required",
+  });
+  assert.equal(hardRes.ok, false);
+  assert.equal(hardRes.code, "elf-isa-profile-violation");
+});
+
+test("arm64 standalone .rodata adr and adrp+add: read-only loads verify in leaf, shadow IR, and ELF; writes, OOB, and mid-pair fail closed", () => {
+  const codeVa = 0x401000;
+  const roVa = 0x400400;
+  const roData = [...le32(0x11223344), ...le32(0x55667788), ...le32(0x99aabbcc), ...le32(0xddeeff00)];
+  const ctx: JumpTableContext = {
+    codeVa,
+    roRegions: [{ va: roVa, bytes: roData }],
+    isPie: true,
+  };
+
+  // 1. Positive: standalone `adrp x3, #-4096; add x3, x3, #0x400; ldr w0, [x3]; ret`
+  const adrpRead = arm64Words([
+    arm64AdrpWord(3, -1),          // 00: adrp x3, #-4096 (-> 0x400000)
+    arm64AddImmWord(3, 3, 0x400),  // 04: add x3, x3, #0x400 (-> 0x400400)
+    0xb9400060,                    // 08: ldr w0, [x3]
+    0xd65f03c0,                    // 0c: ret
+  ]);
+  const r1 = verifyLeaf(adrpRead, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(r1.ok, true, `standalone adrp+add rodata read must verify: ${r1.code}: ${r1.message}`);
+  const r1Ir = verifyLeafIr(adrpRead, LEAF_ARM64_PROFILE, null, null, ctx);
+  assert.equal(r1Ir.ok, true, `shadow IR must agree on standalone adrp+add read: ${r1Ir.code}: ${r1Ir.message}`);
+  const elf1 = buildStandaloneJumpTableElf({ arch: "aarch64", code: adrpRead, roBytes: roData });
+  const elf1Res = verifyElf(elf1.image, { layout: "standalone", arch: AARCH64_ARCH, ranges: elf1.ranges, profile: LEAF_ARM64_PROFILE });
+  assert.equal(elf1Res.ok, true, `verifyElf must accept standalone adrp+add rodata read: ${elf1Res.code}: ${elf1Res.message}`);
+
+  // 2. Positive: bounded indexed read `cmp x1, #4; b.hs done; adrp x3, #-4096; add x3, x3, #0x400; ldr w0, [x3, x1, lsl #2]; ret; done: mov x0, #0; ret`
+  const indexedRead = arm64Words([
+    0xf100103f,                    // 00: cmp x1, #4
+    0x540000a2,                    // 04: b.hs +20 (0x18)
+    arm64AdrpWord(3, -1),          // 08: adrp x3, #-4096
+    arm64AddImmWord(3, 3, 0x400),  // 0c: add x3, x3, #0x400
+    0xb8617860,                    // 10: ldr w0, [x3, x1, lsl #2]
+    0xd65f03c0,                    // 14: ret
+    0xd2800000,                    // 18: mov x0, #0
+    0xd65f03c0,                    // 1c: ret
+  ]);
+  const r2 = verifyLeaf(indexedRead, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(r2.ok, true, `indexed adrp+add rodata read must verify: ${r2.code}: ${r2.message}`);
+  const r2Ir = verifyLeafIr(indexedRead, LEAF_ARM64_PROFILE, null, null, ctx);
+  assert.equal(r2Ir.ok, true, `shadow IR must agree on indexed adrp+add read: ${r2Ir.code}: ${r2Ir.message}`);
+
+  // 3. Positive: standalone `adr x3, #disp; ldr w0, [x3]; ret` targeting `.rodata`
+  const adrRead = arm64Words([
+    arm64AdrWord(3, roVa - codeVa),
+    0xb9400060,
+    0xd65f03c0,
+  ]);
+  const r3 = verifyLeaf(adrRead, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(r3.ok, true, `standalone adr rodata read must verify: ${r3.code}: ${r3.message}`);
+  const r3Ir = verifyLeafIr(adrRead, LEAF_ARM64_PROFILE, null, null, ctx);
+  assert.equal(r3Ir.ok, true, `shadow IR must agree on standalone adr read: ${r3Ir.code}: ${r3Ir.message}`);
+
+  // 4. Negative: write through `.rodata` pointer (`str w0, [x3]`) fails closed!
+  const roWrite = arm64Words([
+    arm64AdrpWord(3, -1),
+    arm64AddImmWord(3, 3, 0x400),
+    0xb9000060, // str w0, [x3]
+    0xd65f03c0,
+  ]);
+  const wRes = verifyLeaf(roWrite, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(wRes.ok, false, "write through rodata pointer must fail closed");
+  assert.equal(wRes.code, "illegal-memory-access");
+
+  // 5. Negative: OOB read past end of `.rodata` (`ldr w0, [x3, #16]`) fails closed!
+  const roOob = arm64Words([
+    arm64AdrpWord(3, -1),
+    arm64AddImmWord(3, 3, 0x400),
+    0xb9401060, // ldr w0, [x3, #16] (roData is 16 bytes -> OOB!)
+    0xd65f03c0,
+  ]);
+  const oobRes = verifyLeaf(roOob, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(oobRes.ok, false, "OOB read past rodata end must fail closed");
+  assert.equal(oobRes.code, "illegal-memory-access");
+
+  // 6. Negative: mid-pair branch onto `add` in standalone `adrp + add` fails closed in both verifyLeaf and verifyElf!
+  const midPairStandalone = arm64Words([
+    0xb4000040,                    // 00: cbz x0, +8 (0x08: jumps onto `add`, skipping `adrp`!)
+    arm64AdrpWord(3, -1),          // 04: adrp x3, #-4096
+    arm64AddImmWord(3, 3, 0x400),  // 08: add x3, x3, #0x400
+    0xb9400060,                    // 0c: ldr w0, [x3]
+    0xd65f03c0,                    // 10: ret
+  ]);
+  const mpLeaf = verifyLeaf(midPairStandalone, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(mpLeaf.ok, false);
+  assert.equal(mpLeaf.code, "illegal-memory-access");
+  const mpElf = buildStandaloneJumpTableElf({ arch: "aarch64", code: midPairStandalone, roBytes: roData });
+  const mpElfRes = verifyElf(mpElf.image, { layout: "standalone", arch: AARCH64_ARCH, ranges: mpElf.ranges, profile: LEAF_ARM64_PROFILE });
+  assert.equal(mpElfRes.ok, false);
+  assert.equal(mpElfRes.code, "illegal-memory-access");
+
+  // 7. Negative: `adrp + add` targeting RW segment (`0x402000`, outside RO `[0x400000, 0x401000)`) fails closed!
+  const rwTarget = arm64Words([
+    arm64AdrpWord(3, 1),           // 00: adrp x3, #+4096 (-> 0x402000, RW!)
+    arm64AddImmWord(3, 3, 0x10),   // 04: add x3, x3, #0x10
+    0xd65f03c0,                    // 08: ret
+  ]);
+  const rwLeaf = verifyLeaf(rwTarget, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(rwLeaf.ok, false);
+  assert.equal(rwLeaf.code, "opcode-not-allowed");
+  const rwElf = buildStandaloneJumpTableElf({ arch: "aarch64", code: rwTarget, roBytes: roData });
+  const rwElfRes = verifyElf(rwElf.image, { layout: "standalone", arch: AARCH64_ARCH, ranges: rwElf.ranges, profile: LEAF_ARM64_PROFILE });
+  assert.equal(rwElfRes.ok, false);
+  assert.equal(rwElfRes.code, "opcode-not-allowed");
+
+  // 8. Negative: forbidden platform register `x18` in `adrp x18, #-4096` fails closed immediately!
+  const adrpX18 = arm64Words([arm64AdrpWord(18, -1), 0xd65f03c0]);
+  const x18Res = verifyLeaf(adrpX18, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(x18Res.ok, false);
+  assert.equal(x18Res.code, "opcode-not-allowed");
+});

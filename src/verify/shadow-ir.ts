@@ -83,7 +83,7 @@ export function verifyLeafIr(
       const deferArm64JumpTable =
         arch.id === "linux-aarch64" &&
         jumpTableCtx !== null &&
-        ((insn.opClass === "adr" && insn.opName === "adr" && insn.dstReg !== "x18") ||
+        ((insn.opClass === "adr" && (insn.opName === "adr" || insn.opName === "adrp") && insn.dstReg !== "x18") ||
           (insn.opClass === "jmp_indirect" && insn.opName === "br" && insn.srcReg !== "x18"));
       if (deferArm64JumpTable) {
         continue;
