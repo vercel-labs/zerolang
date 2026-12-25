@@ -917,6 +917,7 @@ export function structureStates(
   jumpTableCtx: JumpTableContext | null = null,
   stepInsn: StepInsnFn = applyInsn,
   abiCtx: ForeignAbiVerifyContext | null = null,
+  terminatingSyscallOffsets: ReadonlySet<number> | null = null,
 ): StructureFlow | Violation {
   if (insns.length === 0) {
     return violation("undecodable", null, "no instructions", "the leaf contains no instructions");
@@ -1027,7 +1028,7 @@ export function structureStates(
   }
 
   const tailSet = tailCallOffsets.size > 0 ? tailCallOffsets : null;
-  const built = buildCfg(insns, indexOf, byteLength, tailSet, jtMap);
+  const built = buildCfg(insns, indexOf, byteLength, tailSet, jtMap, terminatingSyscallOffsets);
   if (built.ok === false) {
     return built.violation;
   }
@@ -1202,6 +1203,7 @@ export function verifyStructure(
   jumpTableCtx: JumpTableContext | null = null,
   stepInsn: StepInsnFn = applyInsn,
   abiCtx: ForeignAbiVerifyContext | null = null,
+  terminatingSyscallOffsets: ReadonlySet<number> | null = null,
 ): StructureResult {
   const res = verifyStructureCore(
     insns,
@@ -1214,6 +1216,7 @@ export function verifyStructure(
     jumpTableCtx,
     stepInsn,
     abiCtx,
+    terminatingSyscallOffsets,
   );
   if (stepInsn === applyInsn && process.env.ZERO_IR_SHADOW === "1") {
     const archS = archById(profile.target) ?? DEFAULT_ARCH;
@@ -1261,8 +1264,19 @@ function verifyStructureCore(
   jumpTableCtx: JumpTableContext | null = null,
   stepInsn: StepInsnFn = applyInsn,
   abiCtx: ForeignAbiVerifyContext | null = null,
+  terminatingSyscallOffsets: ReadonlySet<number> | null = null,
 ): StructureResult {
-  const solved = structureStates(insns, byteLength, profile, callCtx, contract, jumpTableCtx, stepInsn, abiCtx);
+  const solved = structureStates(
+    insns,
+    byteLength,
+    profile,
+    callCtx,
+    contract,
+    jumpTableCtx,
+    stepInsn,
+    abiCtx,
+    terminatingSyscallOffsets,
+  );
   if (solved.ok === false) {
     return solved;
   }

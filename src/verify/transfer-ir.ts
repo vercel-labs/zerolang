@@ -1508,6 +1508,18 @@ export function makeIrStepInsnArm64(liftedList: readonly LiftedArm64Insn[]): Ste
           if (retViolation !== null) return { ok: false, violation: retViolation };
           break;
         }
+        case "sideEffect": {
+          // Linux AArch64 `svc #0` overwrites `x0` with the syscall return value / -errno.
+          if (insn.opClass === "syscall") {
+            const x0Idx = archGprIndex(arch, "x0");
+            if (x0Idx >= 0) {
+              next.regs[x0Idx] = topVal();
+              markWritten(next, x0Idx);
+              writtenRegs.push("x0");
+            }
+          }
+          break;
+        }
         default:
           break;
       }

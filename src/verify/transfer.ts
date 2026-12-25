@@ -995,6 +995,16 @@ function transferInsnArm64(
     return null;
   }
 
+  if (insn.opClass === "syscall") {
+    // Linux AArch64 `svc #0` overwrites `x0` with the syscall return value / -errno.
+    const x0Idx = archGprIndex(arch, "x0");
+    if (x0Idx >= 0) {
+      state.regs[x0Idx] = topVal();
+      markWritten(state, x0Idx);
+    }
+    return null;
+  }
+
   if (
     isReturnInsn(insn) ||
     op === "nop" ||
@@ -2597,7 +2607,14 @@ export function applyInsn(
   if (arch.id !== "linux-aarch64") {
     recordFrameStores(next, insn, profile);
   }
-  syncWalks(state, next, insn, regMask(insn.writesRegs, arch), arch);
+  let writtenMask = regMask(insn.writesRegs, arch);
+  if (arch.id === "linux-aarch64" && insn.opClass === "syscall") {
+    const x0Idx = archGprIndex(arch, "x0");
+    if (x0Idx >= 0 && x0Idx < 32) {
+      writtenMask |= 1 << x0Idx;
+    }
+  }
+  syncWalks(state, next, insn, writtenMask, arch);
   establishWalks(next, profile, arch, walkHints);
   return { ok: true, state: normalizeState(next) };
 }
@@ -3416,7 +3433,7 @@ export function solveFlow(
       continue;
     }
 
-    if (!insn.terminates) {
+    if (!insn.terminates && (cfg.succ[index] as number[]).indexOf(index + 1) >= 0) {
       const problem = deliver(index, index + 1, out);
       if (problem !== null) return { ok: false, violation: problem };
     }
@@ -3497,7 +3514,7 @@ function stepOutEdges(
     }
     return true;
   }
-  if (!insn.terminates) {
+  if (!insn.terminates && (cfg.succ[index] as number[]).indexOf(index + 1) >= 0) {
     if (!emit(index + 1, normalizeState(out))) return false;
   }
   return true;

@@ -1959,3 +1959,66 @@ export function deriveAllowedSyscalls(sites: readonly SyscallSite[]): string[] {
   }
   return out;
 }
+
+export type SyscallOffsetRange = {
+  readonly range_id: string;
+  readonly file_offset: number;
+  readonly used_length: number;
+};
+
+/**
+ * Per-range syscall offsets already proved allowed by `verifyElf` (`syscallPolicy`)
+ * against `project.json` `allowed_syscalls` in standalone layout.
+ */
+export type AllowedRangeSyscalls = {
+  /** Range-relative offsets of `syscall` / `svc #0` instructions proved in `allowed_syscalls`. */
+  readonly offsets: ReadonlySet<number>;
+  /** Subset of `offsets` proved to be process-terminating (`exit` or `exit_group`). */
+  readonly terminatingOffsets: ReadonlySet<number>;
+};
+
+/**
+ * Maps each authored range ID to the range-relative byte offsets whose `syscall` /
+ * `svc #0` instructions were proved allowed by `syscallPolicy`. Used by whole-project
+ * verification and `zero test` in standalone layout so per-range leaf checks honor the
+ * ELF-proved `allowed_syscalls` allowlist while still refusing every undeclared site.
+ */
+export function allowedSyscallOffsetsByRange(
+  ranges: readonly SyscallOffsetRange[],
+  sites: readonly SyscallSite[],
+): Map<string, AllowedRangeSyscalls> {
+  const byRange = new Map<string, { offsets: Set<number>; terminatingOffsets: Set<number> }>();
+  const rangeById = new Map<string, SyscallOffsetRange>();
+  for (let i = 0; i < ranges.length; i++) {
+    const r = ranges[i] as SyscallOffsetRange;
+    rangeById.set(r.range_id, r);
+  }
+  for (let i = 0; i < sites.length; i++) {
+    const site = sites[i] as SyscallSite;
+    if (site.span_kind !== "authored" || site.allowed !== true) {
+      continue;
+    }
+    const range = rangeById.get(site.span_id);
+    if (range === undefined) {
+      continue;
+    }
+    const localOff = site.file_offset - range.file_offset;
+    if (localOff < 0 || localOff >= range.used_length) {
+      continue;
+    }
+    let entry = byRange.get(site.span_id);
+    if (entry === undefined) {
+      entry = { offsets: new Set<number>(), terminatingOffsets: new Set<number>() };
+      byRange.set(site.span_id, entry);
+    }
+    entry.offsets.add(localOff);
+    if (site.syscall_name === "exit" || site.syscall_name === "exit_group") {
+      entry.terminatingOffsets.add(localOff);
+    }
+  }
+  const out = new Map<string, AllowedRangeSyscalls>();
+  for (const [id, entry] of byRange) {
+    out.set(id, entry);
+  }
+  return out;
+}
