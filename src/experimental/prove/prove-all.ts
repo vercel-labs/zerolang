@@ -29,6 +29,7 @@ import { PROOF_RECEIPT_SCHEMA } from "./types.ts";
 
 export const PROVE_ALL_MANIFEST_SCHEMA = "zerolang-prove-all-manifest-v1";
 export const PROVE_ALL_REPORT_SCHEMA = "zerolang-prove-all-v1";
+export const PROVE_ALL_EVENT_SCHEMA = "zerolang-prove-all-event-v1";
 export const MAX_PROVE_ALL_MANIFEST_BYTES = 1_048_576;
 export const MAX_PROVE_ALL_TARGETS = 512;
 export const MAX_PROVE_ALL_DEPS_PER_TARGET = 64;
@@ -95,6 +96,139 @@ export type ProveAllReport = {
   wall_ms: number;
   results: ProveAllTargetOutcome[];
 };
+
+export type ProveAllOutputFormat = "json" | "ndjson";
+
+export type ProveAllStartEvent = {
+  schema: string;
+  event: "start";
+  mode: "manifest" | "dir";
+  jobs: number;
+  no_cache: boolean;
+  total: number;
+  waves: string[][];
+  experimental: "prove";
+};
+
+export type ProveAllTargetResultEvent = {
+  schema: string;
+  event: "target_result";
+  id: string;
+  wave: number;
+  depends_on: string[];
+  ok: boolean;
+  verdict: string;
+  code: string;
+  cache_hit: boolean;
+  ms: number;
+  vc_set_sha256: string | null;
+  solved_query_set_sha256: string | null;
+  failed_dependencies?: string[];
+  message?: string;
+  experimental: "prove";
+};
+
+export type ProveAllSummaryEvent = {
+  schema: string;
+  event: "summary";
+  ok: boolean;
+  code: string;
+  mode: "manifest" | "dir";
+  no_cache: boolean;
+  jobs: number;
+  total: number;
+  proved: number;
+  emitted: number;
+  failed: number;
+  skipped: number;
+  cache_hits: number;
+  wall_ms: number;
+  experimental: "prove";
+};
+
+export type ProveAllErrorEvent = {
+  schema: string;
+  event: "error";
+  ok: false;
+  code: string;
+  message: string;
+  cycle_ids?: string[];
+  experimental: "prove";
+};
+
+export type ProveAllStreamEvent =
+  | ProveAllStartEvent
+  | ProveAllTargetResultEvent
+  | ProveAllSummaryEvent
+  | ProveAllErrorEvent;
+
+export function formatProveAllEventJson(ev: ProveAllStreamEvent): string {
+  if (ev.event === "start") {
+    return (
+      `{"schema":${JSON.stringify(ev.schema)}` +
+      `,"event":"start"` +
+      `,"mode":${JSON.stringify(ev.mode)}` +
+      `,"jobs":${String(ev.jobs)}` +
+      `,"no_cache":${ev.no_cache ? "true" : "false"}` +
+      `,"total":${String(ev.total)}` +
+      `,"waves":${JSON.stringify(ev.waves)}` +
+      `,"experimental":"prove"}`
+    );
+  }
+  if (ev.event === "target_result") {
+    let out =
+      `{"schema":${JSON.stringify(ev.schema)}` +
+      `,"event":"target_result"` +
+      `,"id":${JSON.stringify(ev.id)}` +
+      `,"wave":${String(ev.wave)}` +
+      `,"depends_on":${JSON.stringify(ev.depends_on)}` +
+      `,"ok":${ev.ok ? "true" : "false"}` +
+      `,"verdict":${JSON.stringify(ev.verdict)}` +
+      `,"code":${JSON.stringify(ev.code)}` +
+      `,"cache_hit":${ev.cache_hit ? "true" : "false"}` +
+      `,"ms":${String(ev.ms)}` +
+      `,"vc_set_sha256":${ev.vc_set_sha256 === null ? "null" : JSON.stringify(ev.vc_set_sha256)}` +
+      `,"solved_query_set_sha256":${ev.solved_query_set_sha256 === null ? "null" : JSON.stringify(ev.solved_query_set_sha256)}`;
+    if (ev.failed_dependencies !== undefined) {
+      out += `,"failed_dependencies":${JSON.stringify(ev.failed_dependencies)}`;
+    }
+    if (ev.message !== undefined) {
+      out += `,"message":${JSON.stringify(ev.message)}`;
+    }
+    out += `,"experimental":"prove"}`;
+    return out;
+  }
+  if (ev.event === "summary") {
+    return (
+      `{"schema":${JSON.stringify(ev.schema)}` +
+      `,"event":"summary"` +
+      `,"ok":${ev.ok ? "true" : "false"}` +
+      `,"code":${JSON.stringify(ev.code)}` +
+      `,"mode":${JSON.stringify(ev.mode)}` +
+      `,"no_cache":${ev.no_cache ? "true" : "false"}` +
+      `,"jobs":${String(ev.jobs)}` +
+      `,"total":${String(ev.total)}` +
+      `,"proved":${String(ev.proved)}` +
+      `,"emitted":${String(ev.emitted)}` +
+      `,"failed":${String(ev.failed)}` +
+      `,"skipped":${String(ev.skipped)}` +
+      `,"cache_hits":${String(ev.cache_hits)}` +
+      `,"wall_ms":${String(ev.wall_ms)}` +
+      `,"experimental":"prove"}`
+    );
+  }
+  let out =
+    `{"schema":${JSON.stringify(ev.schema)}` +
+    `,"event":"error"` +
+    `,"ok":false` +
+    `,"code":${JSON.stringify(ev.code)}` +
+    `,"message":${JSON.stringify(ev.message)}`;
+  if (ev.cycle_ids !== undefined) {
+    out += `,"cycle_ids":${JSON.stringify(ev.cycle_ids)}`;
+  }
+  out += `,"experimental":"prove"}`;
+  return out;
+}
 
 export type ProveAllRunner = (args: readonly string[]) => Promise<ExperimentalResult>;
 
@@ -1070,6 +1204,27 @@ function parseSingleProveOutcome(
   return out;
 }
 
+function outcomeToStreamEvent(out: ProveAllTargetOutcome): ProveAllTargetResultEvent {
+  const ev: ProveAllTargetResultEvent = {
+    schema: PROVE_ALL_EVENT_SCHEMA,
+    event: "target_result",
+    id: out.id,
+    wave: out.wave,
+    depends_on: out.depends_on,
+    ok: out.ok,
+    verdict: out.verdict,
+    code: out.code,
+    cache_hit: out.cache_hit,
+    ms: out.ms,
+    vc_set_sha256: out.vc_set_sha256,
+    solved_query_set_sha256: out.solved_query_set_sha256,
+    experimental: "prove",
+  };
+  if (out.failed_dependencies !== undefined) ev.failed_dependencies = out.failed_dependencies;
+  if (out.message !== undefined) ev.message = out.message;
+  return ev;
+}
+
 /**
  * Executes a validated bottom-up call-graph DAG in one process using up to `shared.jobs`
  * concurrent workers per wave. Fails closed when any callee fails so callers never run on
@@ -1081,12 +1236,26 @@ export async function executeProveAllDag(
   mode: "manifest" | "dir",
   shared: ProveAllSharedOptions,
   runner: ProveAllRunner,
+  onEvent?: (ev: ProveAllStreamEvent) => void,
 ): Promise<ProveAllReport> {
   const startedAt = Date.now();
   const byId = new Map<string, ProveAllTargetSpec>();
   for (let i = 0; i < targets.length; i++) {
     const t = targets[i] as ProveAllTargetSpec;
     byId.set(t.id, t);
+  }
+
+  if (onEvent !== undefined) {
+    onEvent({
+      schema: PROVE_ALL_EVENT_SCHEMA,
+      event: "start",
+      mode,
+      jobs: shared.jobs,
+      no_cache: shared.noCache,
+      total: dag.orderedIds.length,
+      waves: dag.waves,
+      experimental: "prove",
+    });
   }
 
   const allowEmitted = shared.solver === "none";
@@ -1101,7 +1270,7 @@ export async function executeProveAllDag(
       const id = waveIds[i] as string;
       const spec = byId.get(id) as ProveAllTargetSpec;
       if (failFastTriggered) {
-        outcomesById.set(id, {
+        const skippedOut: ProveAllTargetOutcome = {
           id,
           wave: w,
           depends_on: spec.dependsOn,
@@ -1112,7 +1281,9 @@ export async function executeProveAllDag(
           ms: 0,
           vc_set_sha256: null,
           solved_query_set_sha256: null,
-        });
+        };
+        outcomesById.set(id, skippedOut);
+        if (onEvent !== undefined) onEvent(outcomeToStreamEvent(skippedOut));
         continue;
       }
 
@@ -1125,7 +1296,7 @@ export async function executeProveAllDag(
         }
       }
       if (failedDeps.length > 0) {
-        outcomesById.set(id, {
+        const skippedOut: ProveAllTargetOutcome = {
           id,
           wave: w,
           depends_on: spec.dependsOn,
@@ -1137,7 +1308,9 @@ export async function executeProveAllDag(
           vc_set_sha256: null,
           solved_query_set_sha256: null,
           failed_dependencies: failedDeps,
-        });
+        };
+        outcomesById.set(id, skippedOut);
+        if (onEvent !== undefined) onEvent(outcomeToStreamEvent(skippedOut));
         continue;
       }
 
@@ -1166,6 +1339,7 @@ export async function executeProveAllDag(
             const elapsed = Math.max(0, Date.now() - t0);
             const outcome = parseSingleProveOutcome(spec, w, res, elapsed, allowEmitted);
             outcomesById.set(spec.id, outcome);
+            if (onEvent !== undefined) onEvent(outcomeToStreamEvent(outcome));
             if (!outcome.ok && shared.failFast) {
               failFastTriggered = true;
               break;
@@ -1180,7 +1354,7 @@ export async function executeProveAllDag(
     for (let i = 0; i < readyToRun.length; i++) {
       const spec = readyToRun[i] as ProveAllTargetSpec;
       if (!outcomesById.has(spec.id)) {
-        outcomesById.set(spec.id, {
+        const skippedOut: ProveAllTargetOutcome = {
           id: spec.id,
           wave: w,
           depends_on: spec.dependsOn,
@@ -1191,7 +1365,9 @@ export async function executeProveAllDag(
           ms: 0,
           vc_set_sha256: null,
           solved_query_set_sha256: null,
-        });
+        };
+        outcomesById.set(spec.id, skippedOut);
+        if (onEvent !== undefined) onEvent(outcomeToStreamEvent(skippedOut));
       }
     }
   }
@@ -1220,7 +1396,8 @@ export async function executeProveAllDag(
   }
 
   const allOk = failed === 0 && skipped === 0 && (allowEmitted ? emitted + proved === results.length : proved === results.length);
-  return {
+  const wallMs = Math.max(0, Date.now() - startedAt);
+  const report: ProveAllReport = {
     schema: PROVE_ALL_REPORT_SCHEMA,
     ok: allOk,
     code: allOk ? "ok" : "prove-all-failed",
@@ -1234,9 +1411,29 @@ export async function executeProveAllDag(
     failed,
     skipped,
     cache_hits: cacheHits,
-    wall_ms: Math.max(0, Date.now() - startedAt),
+    wall_ms: wallMs,
     results,
   };
+  if (onEvent !== undefined) {
+    onEvent({
+      schema: PROVE_ALL_EVENT_SCHEMA,
+      event: "summary",
+      ok: report.ok,
+      code: report.code,
+      mode: report.mode,
+      no_cache: report.no_cache,
+      jobs: report.jobs,
+      total: report.total,
+      proved: report.proved,
+      emitted: report.emitted,
+      failed: report.failed,
+      skipped: report.skipped,
+      cache_hits: report.cache_hits,
+      wall_ms: report.wall_ms,
+      experimental: "prove",
+    });
+  }
+  return report;
 }
 
 export function defaultProveAllJobs(): number {

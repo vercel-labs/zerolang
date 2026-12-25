@@ -78,8 +78,12 @@ import {
   defaultProveAllJobs,
   discoverProveAllTargetsInDir,
   executeProveAllDag,
+  formatProveAllEventJson,
   loadProveAllManifest,
+  PROVE_ALL_EVENT_SCHEMA,
+  type ProveAllOutputFormat,
   type ProveAllSharedOptions,
+  type ProveAllStreamEvent,
   type ProveAllTargetSpec,
 } from "./prove-all.ts";
 import { canonicalX64RegBase, parseProofHints, subRegForSort, type CalleeImplicitParam, type CalleeSummaryHint, type ProofHints } from "./hints.ts";
@@ -3385,11 +3389,21 @@ function prepareProveAll(
   | {
       kind: "run";
       mode: "manifest" | "dir";
+      format: ProveAllOutputFormat;
       targets: ProveAllTargetSpec[];
       dag: Extract<ReturnType<typeof buildProveDag>, { ok: true }>;
       shared: ProveAllSharedOptions;
     } {
   const flags = parseFlags(args);
+  const formatRaw = flagValue(flags, "format");
+  let format: ProveAllOutputFormat = "json";
+  if (formatRaw !== null) {
+    if (formatRaw !== "json" && formatRaw !== "ndjson") {
+      return { kind: "done", result: usageError("--format must be 'json' or 'ndjson'") };
+    }
+    format = formatRaw;
+  }
+
   const manifestPath = flagValue(flags, "manifest");
   const dirPath = flagValue(flags, "dir");
   const hasManifest = manifestPath !== null && manifestPath.length > 0;
@@ -3458,6 +3472,14 @@ function prepareProveAll(
     }
   }
 
+  const ndjsonRefusal = (code: string, message: string, cycleIds?: string[]): ExperimentalResult => {
+    const ev: ProveAllStreamEvent =
+      cycleIds !== undefined
+        ? { schema: PROVE_ALL_EVENT_SCHEMA, event: "error", ok: false, code, message, cycle_ids: cycleIds, experimental: "prove" }
+        : { schema: PROVE_ALL_EVENT_SCHEMA, event: "error", ok: false, code, message, experimental: "prove" };
+    return { status: EXIT_REFUSED, report: null, json: null, text: formatProveAllEventJson(ev), error: "" };
+  };
+
   const mode: "manifest" | "dir" = hasManifest ? "manifest" : "dir";
   const loaded = hasManifest
     ? loadProveAllManifest(manifestPath as string)
@@ -3465,16 +3487,22 @@ function prepareProveAll(
   if (!loaded.ok) {
     return {
       kind: "done",
-      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: loaded.code, message: loaded.message })),
+      result:
+        format === "ndjson"
+          ? ndjsonRefusal(loaded.code, loaded.message)
+          : jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: loaded.code, message: loaded.message })),
     };
   }
   if (loaded.targets.length === 0) {
     return {
       kind: "done",
-      result: jsonOut(
-        EXIT_REFUSED,
-        JSON.stringify({ ok: false, code: "prove-all-no-targets", message: "no proveable targets discovered" }),
-      ),
+      result:
+        format === "ndjson"
+          ? ndjsonRefusal("prove-all-no-targets", "no proveable targets discovered")
+          : jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({ ok: false, code: "prove-all-no-targets", message: "no proveable targets discovered" }),
+            ),
     };
   }
 
@@ -3482,15 +3510,18 @@ function prepareProveAll(
   if (!dag.ok) {
     return {
       kind: "done",
-      result: jsonOut(
-        EXIT_REFUSED,
-        JSON.stringify({
-          ok: false,
-          code: dag.code,
-          message: dag.message,
-          cycle_ids: dag.cycleIds,
-        }),
-      ),
+      result:
+        format === "ndjson"
+          ? ndjsonRefusal(dag.code, dag.message, dag.cycleIds)
+          : jsonOut(
+              EXIT_REFUSED,
+              JSON.stringify({
+                ok: false,
+                code: dag.code,
+                message: dag.message,
+                cycle_ids: dag.cycleIds,
+              }),
+            ),
     };
   }
 
@@ -3507,7 +3538,7 @@ function prepareProveAll(
     failFast: flags.some((f) => f.name === "fail-fast"),
   };
 
-  return { kind: "run", mode, targets: loaded.targets, dag, shared };
+  return { kind: "run", mode, format, targets: loaded.targets, dag, shared };
 }
 
 function runProveAll(_args: readonly string[]): ExperimentalResult {
@@ -3517,6 +3548,12 @@ function runProveAll(_args: readonly string[]): ExperimentalResult {
 async function runProveAllAsync(args: readonly string[]): Promise<ExperimentalResult> {
   const prep = prepareProveAll(args);
   if (prep.kind === "done") return prep.result;
+  if (prep.format === "ndjson") {
+    const report = await executeProveAllDag(prep.targets, prep.dag, prep.mode, prep.shared, runProveAsync, (ev) => {
+      process.stdout.write(formatProveAllEventJson(ev) + "\n");
+    });
+    return { status: report.ok ? EXIT_OK : EXIT_REFUSED, report: null, json: null, text: null, error: "" };
+  }
   const report = await executeProveAllDag(prep.targets, prep.dag, prep.mode, prep.shared, runProveAsync);
   return jsonOut(report.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(report));
 }
