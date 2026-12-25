@@ -110,11 +110,13 @@ export function formatCompactExpr(expr: SpecExpr): string {
     case "cmp":
       return "(" + formatCompactExpr(expr.a) + " " + cmpSymbol(expr.cmpOp) + " " + formatCompactExpr(expr.b) + ")";
     case "and": {
+      if (expr.args.length === 1) return "and(" + formatCompactExpr(expr.args[0]!) + ")";
       const parts: string[] = [];
       for (let i = 0; i < expr.args.length; i++) parts.push(formatCompactExpr(expr.args[i]!));
       return "(" + parts.join(" && ") + ")";
     }
     case "or": {
+      if (expr.args.length === 1) return "or(" + formatCompactExpr(expr.args[0]!) + ")";
       const parts: string[] = [];
       for (let i = 0; i < expr.args.length; i++) parts.push(formatCompactExpr(expr.args[i]!));
       return "(" + parts.join(" || ") + ")";
@@ -144,7 +146,7 @@ export function formatCompactExpr(expr: SpecExpr): string {
     case "vec_eq":
       return "vec_eq(" + expr.reg + ", 0x" + expr.hex + ")";
     case "vec_lane":
-      return "vec_lane(" + expr.reg + ", " + String(expr.laneBits) + ", " + String(expr.index) + ":" + expr.sort + ")";
+      return "vec_lane(" + expr.reg + ", " + String(expr.laneBits) + ", " + String(expr.index) + ")";
     case "vec_lane_sum":
       return "vec_lane_sum(" + expr.reg + ", " + String(expr.laneBits) + ")";
   }
@@ -167,6 +169,8 @@ const COMPACT_RESERVED_IDENTS = new Set<string>([
   "var",
   "let",
   "fold",
+  "and",
+  "or",
 ]);
 
 /**
@@ -216,11 +220,13 @@ export function formatCompactExprInScope(expr: SpecExpr, scope: CompactExprScope
     case "cmp":
       return "(" + formatCompactExprInScope(expr.a, scope) + " " + cmpSymbol(expr.cmpOp) + " " + formatCompactExprInScope(expr.b, scope) + ")";
     case "and": {
+      if (expr.args.length === 1) return "and(" + formatCompactExprInScope(expr.args[0]!, scope) + ")";
       const parts: string[] = [];
       for (let i = 0; i < expr.args.length; i++) parts.push(formatCompactExprInScope(expr.args[i]!, scope));
       return "(" + parts.join(" && ") + ")";
     }
     case "or": {
+      if (expr.args.length === 1) return "or(" + formatCompactExprInScope(expr.args[0]!, scope) + ")";
       const parts: string[] = [];
       for (let i = 0; i < expr.args.length; i++) parts.push(formatCompactExprInScope(expr.args[i]!, scope));
       return "(" + parts.join(" || ") + ")";
@@ -254,7 +260,7 @@ export function formatCompactExprInScope(expr: SpecExpr, scope: CompactExprScope
     case "vec_eq":
       return "vec_eq(" + expr.reg + ", 0x" + expr.hex + ")";
     case "vec_lane":
-      return "vec_lane(" + expr.reg + ", " + String(expr.laneBits) + ", " + String(expr.index) + ":" + expr.sort + ")";
+      return "vec_lane(" + expr.reg + ", " + String(expr.laneBits) + ", " + String(expr.index) + ")";
     case "vec_lane_sum":
       return "vec_lane_sum(" + expr.reg + ", " + String(expr.laneBits) + ")";
   }
@@ -754,6 +760,21 @@ export function parseCompactExpr(
       // Built-in call forms
       if (peek().kind === "punct" && peek().text === "(") {
         next();
+        if (name === "and" || name === "or") {
+          const args: SpecExpr[] = [];
+          const firstArg = parseExpr(depth + 1);
+          if (!firstArg.ok) return firstArg;
+          args.push(firstArg.expr);
+          while (peek().kind === "punct" && peek().text === ",") {
+            next();
+            const nextArg = parseExpr(depth + 1);
+            if (!nextArg.ok) return nextArg;
+            args.push(nextArg.expr);
+          }
+          const rp = expect("punct", ")");
+          if (!rp.ok) return rp;
+          return { ok: true, expr: name === "and" ? { op: "and", args } : { op: "or", args } };
+        }
         if (name === "mem_unchanged_all") {
           const rp = expect("punct", ")");
           if (!rp.ok) return rp;
@@ -875,14 +896,18 @@ export function parseCompactExpr(
           if (!Number.isInteger(idx) || idx < 0) {
             return { ok: false, code: "spec-parse-syntax", message: "vec_lane index must be non-negative integer" };
           }
-          const col = expect("punct", ":");
-          if (!col.ok) return col;
-          const sortTok = next();
-          const rs = sortTok.kind === "ident" ? parseRegSort(sortTok.text) : null;
-          if (rs === null) return { ok: false, code: "spec-parse-syntax", message: "vec_lane sort must be u8|u32|u64" };
+          const derivedSort: "u8" | "u32" | "u64" = bits === 8 ? "u8" : bits === 64 ? "u64" : "u32";
+          if (peek().kind === "punct" && peek().text === ":") {
+            next();
+            const sortTok = next();
+            const rs = sortTok.kind === "ident" ? parseRegSort(sortTok.text) : null;
+            if (rs === null || rs !== derivedSort) {
+              return { ok: false, code: "spec-parse-syntax", message: `vec_lane sort must match lane_bits (${derivedSort})` };
+            }
+          }
           const rp = expect("punct", ")");
           if (!rp.ok) return rp;
-          return { ok: true, expr: { op: "vec_lane", reg: rTok.text, laneBits: bits, index: idx, sort: rs } };
+          return { ok: true, expr: { op: "vec_lane", reg: rTok.text, laneBits: bits, index: idx, sort: derivedSort } };
         }
         if (name === "vec_lane_sum") {
           const rTok = next();
@@ -1004,7 +1029,7 @@ export function specExprToCanonicalJson(expr: SpecExpr): string {
     case "vec_eq":
       return `{"op":"vec_eq","reg":${JSON.stringify(expr.reg)},"hex":${JSON.stringify(expr.hex)}}`;
     case "vec_lane":
-      return `{"op":"vec_lane","reg":${JSON.stringify(expr.reg)},"lane_bits":${String(expr.laneBits)},"index":${String(expr.index)},"sort":${JSON.stringify(expr.sort)}}`;
+      return `{"op":"vec_lane","reg":${JSON.stringify(expr.reg)},"lane_bits":${String(expr.laneBits)},"index":${String(expr.index)}}`;
     case "vec_lane_sum":
       return `{"op":"vec_lane_sum","reg":${JSON.stringify(expr.reg)},"lane_bits":${String(expr.laneBits)}}`;
   }
@@ -1054,20 +1079,37 @@ export function formatCompactSpecJson(rawSpecJson: string, spec: RoutineSpec): C
     foldByName.set(f.name, { init: f.init, step: f.step });
   }
 
+  const emitExprOrOriginal = (expr: SpecExpr, origVal: JsonValue, exprScope: CompactExprScope): string => {
+    const compact = formatCompactExprInScope(expr, exprScope);
+    if (compact.length <= MAX_COMPACT_EXPR_CHARS) {
+      const check = parseCompactExpr(compact, exprScope);
+      if (check.ok) return JSON.stringify(compact);
+    }
+    return serializeJsonValue(origVal);
+  };
+
   const outPairs: string[] = [];
   for (let i = 0; i < root.keys.length; i++) {
     const key = root.keys[i] as string;
     const val = root.values[i] as JsonValue;
     if (key === "lets" && val.kind === "obj") {
       const lPairs: string[] = [];
+      const seenLets = new Set<string>();
       for (let j = 0; j < val.keys.length; j++) {
         const lk = val.keys[j] as string;
         const le = letByName.get(lk);
         if (le !== undefined) {
-          lPairs.push(JSON.stringify(lk) + ":" + JSON.stringify(formatCompactExprInScope(le, scope)));
+          const letScope: CompactExprScope = {
+            params: scope.params,
+            lets: seenLets,
+            folds: scope.folds,
+            vars: scope.vars,
+          };
+          lPairs.push(JSON.stringify(lk) + ":" + emitExprOrOriginal(le, val.values[j]!, letScope));
         } else {
           lPairs.push(JSON.stringify(lk) + ":" + serializeJsonValue(val.values[j]!));
         }
+        seenLets.add(lk);
       }
       outPairs.push(`"lets":{${lPairs.join(",")}}`);
     } else if (key === "folds" && val.kind === "arr") {
@@ -1081,9 +1123,9 @@ export function formatCompactSpecJson(rawSpecJson: string, spec: RoutineSpec): C
           for (let k = 0; k < fObj.keys.length; k++) {
             const fk = fObj.keys[k] as string;
             if (fk === "init") {
-              fp.push(`"init":${JSON.stringify(formatCompactExprInScope(fInfo.init, scope))}`);
+              fp.push(`"init":${emitExprOrOriginal(fInfo.init, fObj.values[k]!, scope)}`);
             } else if (fk === "step") {
-              fp.push(`"step":${JSON.stringify(formatCompactExprInScope(fInfo.step, scope))}`);
+              fp.push(`"step":${emitExprOrOriginal(fInfo.step, fObj.values[k]!, scope)}`);
             } else {
               fp.push(JSON.stringify(fk) + ":" + serializeJsonValue(fObj.values[k]!));
             }
@@ -1097,13 +1139,13 @@ export function formatCompactSpecJson(rawSpecJson: string, spec: RoutineSpec): C
     } else if (key === "requires" && val.kind === "arr") {
       const reqStrs: string[] = [];
       for (let j = 0; j < spec.requires.length; j++) {
-        reqStrs.push(JSON.stringify(formatCompactExprInScope(spec.requires[j]!, scope)));
+        reqStrs.push(emitExprOrOriginal(spec.requires[j]!, val.items[j]!, scope));
       }
       outPairs.push(`"requires":[${reqStrs.join(",")}]`);
     } else if (key === "ensures" && val.kind === "arr") {
       const ensStrs: string[] = [];
       for (let j = 0; j < spec.ensures.length; j++) {
-        ensStrs.push(JSON.stringify(formatCompactExprInScope(spec.ensures[j]!, scope)));
+        ensStrs.push(emitExprOrOriginal(spec.ensures[j]!, val.items[j]!, scope));
       }
       outPairs.push(`"ensures":[${ensStrs.join(",")}]`);
     } else {

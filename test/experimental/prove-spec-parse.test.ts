@@ -82,6 +82,8 @@ test("formatCompactExpr <-> parseCompactExpr is strictly bijective across every 
     { op: "zext", target: "u64", x: u8Lit },
     { op: "trunc", target: "u8", x: { op: "param", name: "x" } },
     { op: "cmp", cmpOp: "ule", a: { op: "param", name: "x" }, b: u64Lit },
+    { op: "and", args: [trueLit] },
+    { op: "or", args: [falseLit] },
     { op: "and", args: [trueLit, falseLit, { op: "cmp", cmpOp: "eq", a: u8Lit, b: u8Lit }] },
     { op: "or", args: [falseLit, { op: "not", x: trueLit }] },
     { op: "ite", cond: trueLit, thenExpr: u64Lit, elseExpr: { op: "param", name: "n" } },
@@ -120,6 +122,43 @@ test("formatCompactExpr <-> parseCompactExpr is strictly bijective across every 
     if (reparsed.ok) {
       assert.deepEqual(reparsed.expr, expr, `sample[${String(i)}] AST mismatch for '${compact}'`);
       assert.equal(specExprToCanonicalJson(reparsed.expr), specExprToCanonicalJson(expr));
+    }
+  }
+
+  // Regression (PRRT_kwDOSejWrM7I2Y10): vec_lane JSON must not emit extra `sort` key rejected by schema.ts
+  const vecLaneParsed = parseCompactExpr("vec_lane(xmm2, 8, 3)");
+  assert.equal(vecLaneParsed.ok, true);
+  if (vecLaneParsed.ok) {
+    const jObj = JSON.parse(specExprToCanonicalJson(vecLaneParsed.expr)) as Record<string, unknown>;
+    assert.deepEqual(Object.keys(jObj).sort(), ["index", "lane_bits", "op", "reg"]);
+  }
+
+  // Regression (PRRT_kwDOSejWrM7I2Y1r): valid spec whose expression exceeds compact parser depth/size
+  // limits falls back to its original JSON AST node so spec-parse always accepts the output.
+  let wideAnd: Record<string, unknown> = { op: "eq", a: { op: "param", name: "x" }, b: { op: "param", name: "x" } };
+  const many: Record<string, unknown>[] = [];
+  for (let i = 0; i < 650; i++) many.push(wideAnd);
+  wideAnd = { op: "and", args: many };
+  const bigSpecRaw = JSON.stringify({
+    schema: "zerolang-spec-v1",
+    params: [{ name: "x", kind: "int", sort: "u64" }],
+    returns: [{ name: "r", sort: "u64" }],
+    requires: [wideAnd],
+    ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "param", name: "x" } }],
+  });
+  const bigOrig = parseAndValidateSpec(bigSpecRaw, null);
+  assert.equal(bigOrig.ok, true);
+  if (bigOrig.ok) {
+    const bigCompact = formatCompactSpecJson(bigSpecRaw, bigOrig.spec);
+    assert.equal(bigCompact.ok, true);
+    if (bigCompact.ok) {
+      const bigReparsed = parseCompactSpecJson(bigCompact.json);
+      assert.equal(bigReparsed.ok, true, bigReparsed.ok ? "" : bigReparsed.message);
+      if (bigReparsed.ok) {
+        const bigValid = parseAndValidateSpec(bigReparsed.json, null);
+        assert.equal(bigValid.ok, true);
+        if (bigValid.ok) assert.deepEqual(bigValid.spec, bigOrig.spec);
+      }
     }
   }
 });
