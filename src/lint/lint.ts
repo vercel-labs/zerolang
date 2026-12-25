@@ -309,15 +309,26 @@ function parsePureIntLiteral(raw: string): number | null {
 
 function x64ImmMatches(stated: number, actual: number, opWidth: number): boolean {
   if (stated === actual) return true;
-  if (opWidth === 8) return ((stated & 0xff) === (actual & 0xff));
-  if (opWidth === 16) return ((stated & 0xffff) === (actual & 0xffff));
-  if (opWidth === 32 || opWidth === 64) {
-    if ((stated >>> 0) === (actual >>> 0)) return true;
-    const s32 = stated | 0;
-    const a32 = actual | 0;
-    if (s32 === a32 && Math.abs(stated) <= 0xffffffff && Math.abs(actual) <= 0xffffffff) {
-      return true;
-    }
+  if (opWidth === 8) {
+    return stated >= -128 && stated <= 0xff && actual >= -128 && actual <= 0xff && (stated & 0xff) === (actual & 0xff);
+  }
+  if (opWidth === 16) {
+    return (
+      stated >= -32768 &&
+      stated <= 0xffff &&
+      actual >= -32768 &&
+      actual <= 0xffff &&
+      (stated & 0xffff) === (actual & 0xffff)
+    );
+  }
+  if (opWidth === 32) {
+    return (
+      stated >= -0x80000000 &&
+      stated <= 0xffffffff &&
+      actual >= -0x80000000 &&
+      actual <= 0xffffffff &&
+      (stated >>> 0) === (actual >>> 0)
+    );
   }
   return false;
 }
@@ -351,14 +362,18 @@ function checkX64ImmDisagreement(
     const close = open >= 0 ? operandText.indexOf("]", open + 1) : -1;
     if (open >= 0 && close > open) {
       const inside = operandText.slice(open + 1, close).trim();
-      const dispMatch = inside.match(/([+-])\s*(0x[0-9a-fA-F]+|[0-9]+)\s*$/);
-      if (dispMatch !== null) {
-        const before = inside.slice(0, dispMatch.index).trim();
+      const plusPos = inside.lastIndexOf("+");
+      const minusPos = inside.lastIndexOf("-");
+      const signPos = plusPos > minusPos ? plusPos : minusPos;
+      if (signPos > 0) {
+        const before = inside.slice(0, signPos).trim();
+        const signChar = inside.charAt(signPos);
+        const literalText = inside.slice(signPos + 1).trim();
         // Skip compound expressions with multiple +/- terms or non-register symbols.
-        if (before.indexOf("+") < 0 && before.indexOf("-") < 0) {
-          const parsed = parsePureIntLiteral(dispMatch[2] as string);
+        if (before.indexOf("+") < 0 && before.indexOf("-") < 0 && !literalText.startsWith("-")) {
+          const parsed = parsePureIntLiteral(literalText);
           if (parsed !== null) {
-            const statedDisp = dispMatch[1] === "-" ? -parsed : parsed;
+            const statedDisp = signChar === "-" ? -parsed : parsed;
             const actualDisp = insn.memAccess[0]!.disp;
             if (statedDisp !== actualDisp) {
               return {
@@ -481,6 +496,16 @@ function checkX64RspCallAlignment(
   }
 }
 
+function hasLabelAtOffset(map: ByteSourceMap, offset: number, name: string): boolean {
+  for (let i = 0; i < map.lines.length; i++) {
+    const rec = map.lines[i] as SourceLine;
+    if (rec.startByte === offset && rec.label === name) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * Checks a mapped source. The ruler and branch checks come from `checkOffsets`; the
  * decode checks come from one decode per code span, refused wholesale when the decoder
@@ -511,8 +536,7 @@ export function lintSource(
       return { ok: false, code: decoded.code, message: decoded.message, line: null };
     }
     instructions += decoded.insns.length;
-    const firstRecord = lineOf(map, span.startByte);
-    const isStartSpan = firstRecord !== null && firstRecord.label === "_start";
+    const isStartSpan = hasLabelAtOffset(map, span.startByte, "_start");
     for (const insn of decoded.insns) {
       const absolute = span.startByte + insn.offset;
       const record = lineOf(map, absolute);

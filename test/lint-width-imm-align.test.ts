@@ -291,6 +291,58 @@ test("x86-64 lint catches commented immediate/displacement mismatches, emits imm
     assert.equal(r4.status, 0, r4.stdout + r4.stderr);
     const rep4 = JSON.parse(r4.stdout) as { advisories: { code: string }[] };
     assert.ok(rep4.advisories.some((a) => a.code === "rsp-unaligned-call"));
+
+    // Standalone `; _start:` label starts at rsp % 16 == 0: direct call is aligned, push+call is misaligned
+    const startOk = join(dir, "start-ok.hex");
+    writeFileSync(
+      startOk,
+      [
+        "; _start:",
+        "0000: e8 01 00 00 00 ; call callee",
+        "0005: c3             ; ret",
+        "; callee:",
+        "0006: c3             ; ret",
+        "",
+      ].join("\n"),
+    );
+    const rStartOk = runCli(["lint", "--file", startOk, "--no-compact"]);
+    assert.equal(rStartOk.status, 0, rStartOk.stdout + rStartOk.stderr);
+    const repStartOk = JSON.parse(rStartOk.stdout) as { advisories: { code: string }[] };
+    assert.equal(repStartOk.advisories.some((a) => a.code === "rsp-unaligned-call"), false);
+
+    const startMis = join(dir, "start-mis.hex");
+    writeFileSync(
+      startMis,
+      [
+        "; _start:",
+        "0000: 53             ; push rbx",
+        "0001: e8 02 00 00 00 ; call callee",
+        "0006: 5b             ; pop rbx",
+        "0007: c3             ; ret",
+        "; callee:",
+        "0008: c3             ; ret",
+        "",
+      ].join("\n"),
+    );
+    const rStartMis = runCli(["lint", "--file", startMis, "--no-compact"]);
+    assert.equal(rStartMis.status, 0, rStartMis.stdout + rStartMis.stderr);
+    const repStartMis = JSON.parse(rStartMis.stdout) as { advisories: { code: string }[] };
+    assert.ok(repStartMis.advisories.some((a) => a.code === "rsp-unaligned-call"));
+
+    // 64-bit immediate comparison must NOT discard upper 32 bits (movabs rax, 0x100000001 vs 0x1)
+    const imm64Bad = join(dir, "imm64-bad.hex");
+    writeFileSync(
+      imm64Bad,
+      [
+        "0000: 48 b8 01 00 00 00 01 00 00 00 ; movabs rax, 0x1",
+        "000a: c3                            ; ret",
+        "",
+      ].join("\n"),
+    );
+    const r64 = runCli(["lint", "--file", imm64Bad, "--no-compact"]);
+    assert.equal(r64.status, 1, r64.stdout + r64.stderr);
+    const p64 = JSON.parse(r64.stdout) as { code: string };
+    assert.equal(p64.code, "comment-disagreement");
   });
 });
 
