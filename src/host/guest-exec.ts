@@ -705,6 +705,19 @@ function isArm64Elf(elf: Uint8Array): boolean {
 
 const MAX_GUEST_LEAF_CODE_BYTES = 65536;
 
+export function shouldUseArm64LeafEmu(
+  archId: string,
+  nativeArm64Linux: boolean,
+  hasBinary: boolean,
+  req: Pick<GuestRequest, "regs" | "rwInput" | "dumpInput">,
+): boolean {
+  if (archId !== AARCH64_ARCH.id) return false;
+  if (!nativeArm64Linux || !hasBinary) return true;
+  // The native Linux arm64 C helper explicitly refuses `--regs`; route single-call v2 case
+  // requests to the built-in AArch64 emulator even when native `guest-exec` is installed.
+  return req.regs !== undefined || req.rwInput === true || req.dumpInput === true;
+}
+
 export function runGuest(req: GuestRequest): RunReply {
   const refusal: Failure = debugRefusal(req.breakOffsets, req.watchpoints);
   if (refusal.error !== "") {
@@ -835,21 +848,23 @@ export function runGuest(req: GuestRequest): RunReply {
     };
   }
   const binary: string = guestBinaryPath();
-  if (archId === AARCH64_ARCH.id && (!isNativeArm64Linux() || binary === "")) {
-    /* The emulator runs one buffer through the leaf ABI and has no entry-register table and
-     * no writable data mapping, so case options are refused instead of being dropped: a
-     * reply that looked successful while ignoring them would be a wrong answer. */
+  if (shouldUseArm64LeafEmu(archId, isNativeArm64Linux(), binary !== "", req)) {
+    /* The emulator runs single-call leaves with optional entry registers and writable/dumped
+     * input buffers, while multi-call, syscall, pipe, vector, and fixed-address modes stay
+     * refused fail-closed instead of being silently dropped. */
     if (
-      req.regs !== undefined ||
-      req.rwInput === true ||
-      req.dumpInput === true ||
       (req.calls !== undefined && req.calls.length > 0) ||
-      (req.leafSyscalls !== undefined && req.leafSyscalls.length > 0)
+      (req.leafSyscalls !== undefined && req.leafSyscalls.length > 0) ||
+      (req.vecs !== undefined && Object.keys(req.vecs).length > 0) ||
+      req.readVecs === true ||
+      req.pipeIn !== undefined ||
+      req.pipeOut === true ||
+      req.inputAddr !== undefined
     ) {
       return {
         run: emptyRun(),
         error: "case-mode-unsupported",
-        detail: "the built-in AArch64 emulator has no entry-register, multi-call, syscall or case-data mode",
+        detail: "the built-in AArch64 emulator has no multi-call, syscall, pipe, vector, or fixed-address mode",
         verified: false,
         verification: null,
       };
@@ -883,8 +898,19 @@ export function runGuest(req: GuestRequest): RunReply {
       verified: verification !== null,
       coverage: req.coverage ?? null,
       foreign: emuForeign,
+      regs: req.regs,
+      rwInput: req.rwInput,
+      dumpInput: req.dumpInput,
+      maxInput: req.maxInput,
     });
-    return { run: emu.run, error: emu.error, detail: emu.detail, verified: emu.verified, verification: null };
+    return {
+      run: emu.run,
+      error: emu.error,
+      detail: emu.detail,
+      verified: emu.verified,
+      verification: null,
+      inputAfter: emu.inputAfter ?? null,
+    };
   }
   const wantCov = (req.coverage !== undefined && req.coverage !== null) || req.collectCoverage === true;
   if (wantCov) {
