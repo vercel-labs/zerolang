@@ -83,8 +83,11 @@ const X64_UNWIND_REG_NUM: Readonly<Record<string, number>> = {
   r15: 15,
 };
 
-/** Phase 10 implemented Win32 x86-64 Core slots (`0..11`). */
-export const WIN32_X64_IMPLEMENTED_SLOTS: ReadonlySet<number> = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+/** Phase 11 implemented Win32 x86-64 Core+FS slots (`0..25`). */
+export const WIN32_X64_IMPLEMENTED_SLOTS: ReadonlySet<number> = new Set([
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+  12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+]);
 
 export type Win32UnwindFunctionEntry = {
   readonly beginRva: number;

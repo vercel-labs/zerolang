@@ -441,6 +441,106 @@ test("live darwin-aarch64 guest-exec-macos conformance, Seatbelt, timeout, SIGTR
   assert.equal(coreRes.exit, 0);
   assert.equal(coreRes.stdout, "darwin aarch64:user\n");
 
+  // 2a2. Phase 11 FS 12..25 conformance (getcwd, mkdir, open/write/fstat/seek/read/close, APPEND, utimes, stat, chmod, rename, link, dir_open/read/close, unlink/rmdir)
+  const fsDir = mkdtempSync(join(tmpdir(), "zl-darwin-fs-"));
+  try {
+    const fsInsns: number[] = [];
+    const fsFixups: number[] = [];
+    const fEmit = (...ws: number[]): void => {
+      for (const w of ws) fsInsns.push(w >>> 0);
+    };
+    const fCall = (slotIdx: number): void => {
+      const cur = fsInsns.length * 4;
+      const imm26 = ((slotOffset(slotIdx) - cur) >> 2) & 0x03ffffff;
+      fEmit((0x94000000 | imm26) >>> 0);
+    };
+    const fFail = (code: number): void => {
+      fEmit(0xd2800000 | ((code & 0xffff) << 5));
+      fsFixups.push(fsInsns.length);
+      fEmit(0x14000000);
+    };
+    const fEq = (reg: number, imm: number, code: number): void => {
+      fEmit(0xf100001f | ((imm & 0xfff) << 10) | ((reg & 31) << 5));
+      fEmit(0x54000060);
+      fFail(code);
+    };
+    const fZero = (code: number): void => { fEmit(0xb4000060); fFail(code); };
+    const fPos = (code: number): void => { fEmit(0xf100001f, 0x5400006c); fFail(code); };
+    const fNeg = (code: number): void => { fEmit(0xb7f80060); fFail(code); };
+    const fMov = (reg: number, imm: number): void => fEmit((0xd2800000 | ((imm & 0xffff) << 5) | (reg & 31)) >>> 0);
+    const fsRodata = new Uint8Array(512);
+    const enc = new TextEncoder();
+    const putS = (at: number, s: string): { at: number; len: number } => {
+      const b = enc.encode(s);
+      fsRodata.set(b, at);
+      return { at, len: b.length };
+    };
+    const sD = putS(0, join(fsDir, "d1"));
+    const sF1 = putS(96, join(fsDir, "d1/a.txt"));
+    const sF2 = putS(192, join(fsDir, "d1/b.txt"));
+    const sF3 = putS(288, join(fsDir, "d1/c.txt"));
+    const sHi = putS(384, "hello");
+    const sWo = putS(400, "world");
+    const sOk = putS(416, "FS_OK");
+    const fStr = (rP: number, rL: number, s: { at: number; len: number }): void => {
+      fEmit((0x91000260 | ((s.at & 0xfff) << 10) | (rP & 31)) >>> 0);
+      fMov(rL, s.len);
+    };
+    fEmit(0xf9400c13, 0xf9401415); // x19 = rodata_ptr, x21 = scratch_ptr
+    fEmit(0xaa1503e0); fMov(1, 128); fCall(23); fPos(1); // getcwd
+    fStr(0, 1, sD); fMov(2, 0o755); fCall(18); fZero(2); // mkdir
+    fStr(0, 1, sF1); fMov(2, 0x32); fMov(3, 0o644); fCall(12); fPos(3); fEmit(0xaa0003f4); // open
+    fEmit(0xaa1403e0); fStr(1, 2, sHi); fCall(2); fEq(0, 5, 4); // write
+    fEmit(0xaa1403e0, 0xaa1503e1); fCall(14); fZero(5); // fstat
+    fEmit(0xf94002a0); fEq(0, 5, 6);
+    fEmit(0xb9400ea0); fEq(0, 8, 7);
+    fEmit(0xaa1403e0); fMov(1, 0); fMov(2, 0); fCall(25); fZero(8); // seek
+    fEmit(0xaa1403e0); fCall(3); fZero(9); // close
+    fEmit(0xaa1403e0); fCall(3); fNeg(10); // double close -> -EBADF
+    fStr(0, 1, sF1); fMov(2, 0x43); fMov(3, 0); fCall(12); fPos(11); fEmit(0xaa0003f4); // open APPEND
+    fEmit(0xaa1403e0); fStr(1, 2, sWo); fCall(2); fEq(0, 5, 12);
+    fEmit(0xaa1403e0); fMov(1, 0); fMov(2, 0); fCall(25); fZero(13);
+    fEmit(0xaa1403e0, 0xaa1503e1); fMov(2, 32); fCall(1); fEq(0, 10, 14); // read == 10
+    fEmit(0xaa1403e0); fCall(3); fZero(15);
+    fStr(0, 1, sF1); fEmit(0xd29e2002, 0xf2aca7e2, 0x91019043); fCall(22); fZero(16); // utimes
+    fStr(0, 1, sF1); fEmit(0xaa1503e2); fMov(3, 1); fCall(13); fZero(17); // stat
+    fEmit(0xf94002a0); fEq(0, 10, 18);
+    fStr(0, 1, sF1); fMov(2, 0o444); fCall(24); fZero(19); // chmod
+    fStr(0, 1, sF1); fMov(2, 0o644); fCall(24); fZero(20);
+    fStr(0, 1, sF1); fStr(2, 3, sF2); fCall(20); fZero(21); // rename
+    fStr(0, 1, sF2); fStr(2, 3, sF3); fMov(4, 0); fCall(21); fZero(22); // link
+    fStr(0, 1, sF2); fCall(15); fNeg(23); // dir_open(file) -> -ENOTDIR
+    fStr(0, 1, sD); fCall(15); fPos(24); fEmit(0xaa0003f4); // dir_open(dir)
+    fEmit(0xaa1403e0, 0xaa1503e1); fMov(2, 64); fCall(16); fPos(25); // dir_read
+    fEmit(0xaa1403e0); fCall(17); fZero(26); // dir_close
+    fStr(0, 1, sF2); fMov(2, 0); fCall(19); fZero(27); // unlink
+    fStr(0, 1, sF3); fMov(2, 0); fCall(19); fZero(28);
+    fStr(0, 1, sD); fMov(2, 1); fCall(19); fZero(29); // rmdir
+    fMov(0, 1); fStr(1, 2, sOk); fCall(2);
+    fMov(0, 0);
+    const fsExitIdx = fsInsns.length;
+    for (const idx of fsFixups) fsInsns[idx] = (0x14000000 | ((fsExitIdx - idx) & 0x03ffffff)) >>> 0;
+    fCall(0);
+    const fsCoreBytes: number[] = [];
+    for (const w of fsInsns) fsCoreBytes.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+    const fsRes = runDarwinPortableNative({
+      coreBytes: fsCoreBytes,
+      rodataBytes: Array.from(fsRodata),
+      allowedHostSlots: [
+        "host_exit", "host_read", "host_write", "host_close",
+        "host_open", "host_stat", "host_fstat", "host_dir_open", "host_dir_read", "host_dir_close",
+        "host_mkdir", "host_unlink", "host_rename", "host_link", "host_utimes", "host_getcwd", "host_chmod", "host_seek",
+      ],
+      guestExecPath: helper,
+    });
+    assert.equal(fsRes.ok, true, fsRes.error);
+    assert.equal(fsRes.outcome, "exited");
+    assert.equal(fsRes.exit, 0);
+    assert.equal(fsRes.stdout, "FS_OK");
+  } finally {
+    rmSync(fsDir, { recursive: true, force: true });
+  }
+
   // 2b. Non-executable helper returns exec_error cleanly without throwing (PRRT_kwDOSejWrM7I1V5t)
   const nonExecDir = mkdtempSync(join(tmpdir(), "zl-darwin-noexec-"));
   try {

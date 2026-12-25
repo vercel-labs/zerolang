@@ -55,12 +55,12 @@ export const FIXED_WIN32_ARM64_STARTUP_IMPORTS: readonly string[] = [
   "WideCharToMultiByte",
 ];
 
-/** Minimal `KERNEL32.dll` / `bcrypt.dll` imports executed by each implemented Phase 10 Core slot (`0..11`). */
+/** Minimal `KERNEL32.dll` / `bcrypt.dll` imports executed by each implemented Phase 11 Core+FS slot (`0..25`). */
 export const WIN32_ARM64_SLOT_IMPORTS: ReadonlyMap<number, readonly string[]> = new Map<number, readonly string[]>([
   [0, ["ExitProcess"]],
   [1, ["ReadFile", "GetLastError"]],
   [2, ["WriteFile", "GetLastError"]],
-  [3, ["CloseHandle", "GetLastError"]],
+  [3, ["CloseHandle", "FindClose", "GetLastError"]],
   [4, ["VirtualAlloc"]],
   [5, ["VirtualFree"]],
   [6, ["QueryPerformanceCounter", "QueryPerformanceFrequency"]],
@@ -69,6 +69,20 @@ export const WIN32_ARM64_SLOT_IMPORTS: ReadonlyMap<number, readonly string[]> = 
   [9, ["BCryptGenRandom"]],
   [10, []],
   [11, []],
+  [12, ["CloseHandle", "CreateFileW", "GetLastError", "MultiByteToWideChar"]],
+  [13, ["GetFileAttributesExW", "GetLastError", "MultiByteToWideChar"]],
+  [14, ["GetFileInformationByHandle", "GetLastError"]],
+  [15, ["FindClose", "FindFirstFileW", "GetFileAttributesExW", "GetLastError", "MultiByteToWideChar"]],
+  [16, ["FindNextFileW", "WideCharToMultiByte"]],
+  [17, ["CloseHandle", "FindClose", "GetLastError"]],
+  [18, ["CreateDirectoryW", "GetLastError", "MultiByteToWideChar"]],
+  [19, ["DeleteFileW", "GetLastError", "MultiByteToWideChar", "RemoveDirectoryW"]],
+  [20, ["GetLastError", "MoveFileExW", "MultiByteToWideChar"]],
+  [21, ["CreateHardLinkW", "CreateSymbolicLinkW", "GetLastError", "MultiByteToWideChar"]],
+  [22, ["CloseHandle", "CreateFileW", "GetLastError", "MultiByteToWideChar", "SetFileTime"]],
+  [23, ["GetCurrentDirectoryW", "GetLastError", "WideCharToMultiByte"]],
+  [24, ["GetFileAttributesExW", "GetLastError", "MultiByteToWideChar", "SetFileAttributesW"]],
+  [25, ["GetLastError", "SetFilePointerEx"]],
 ]);
 
 /** Maps IAT byte offset relative to `0x1C000` -> canonical imported Win32 API name. */
@@ -143,6 +157,7 @@ export type Win32Arm64ChunkAudit = {
   readonly name: string;
   readonly rva: number;
   readonly slotIndex: number;
+  readonly kind: "audited_os_thunk" | "self_verified";
   readonly byteLength: number;
   readonly unwind: Win32Arm64ShimUnwindKind;
   readonly importsCalled: readonly string[];
@@ -153,6 +168,7 @@ export type VerifyWin32Arm64AbiSeamResult =
       readonly ok: true;
       readonly target: "win32-aarch64";
       readonly totalAuditedBytes: number;
+      readonly totalSelfVerifiedBytes: number;
       readonly maxThunkBytes: number;
       readonly activeChunks: readonly Win32Arm64ChunkAudit[];
       readonly observedImports: readonly string[];
@@ -206,7 +222,7 @@ type X16IatState = number;
 //   "stack-local-safe": points strictly to `[sp + off]` where `savedEnd <= off && off + 8 <= expectedFrameBytes`
 //   "null": statically proved constant 0 (NULL pointer)
 //   "unknown": may alias saved stack slots (fail closed on stores & call output pointers)
-type RegOrigin = "non-stack" | "stack-local-safe" | "null" | "unknown";
+type RegOrigin = "non-stack" | "stack-local-safe" | "null" | "null-or-non-stack" | "unknown";
 
 // Abstract state per (instruction index, frameState) using monotone lattice joins.
 type CfgState = {
@@ -223,8 +239,12 @@ type CfgState = {
   /** True when `x3` holds constant `0x7fffffff` for clamping `x2` downward via `csel`. */
   x3IsMaxInt32: boolean;
   regOrigins: Map<string, RegOrigin>;
-  /** GPRs statically proved to hold an unsigned value `<= 0xfff` (e.g. via `and Rd, Rn, #0x3ff`/`#0x7f0`). */
-  smallBoundedRegs: Set<string>;
+  /** GPRs statically proved to hold an unsigned value `<= 0xfff`, mapped to their upper bound. */
+  smallBoundedRegs: Map<string, number>;
+  /** Register currently holding the `check_out_buf`-verified pointer (e.g. `"x1"` -> `"x4"` via `mov x4, x1`). */
+  checkedOutPtrReg: string | null;
+  /** Register currently holding the `check_out_buf`-verified length (e.g. `"x2"` -> `"x5"` via `mov x5, x2`). */
+  checkedOutLenReg: string | null;
 };
 
 function cloneCfgState(s: CfgState): CfgState {
@@ -237,13 +257,19 @@ function cloneCfgState(s: CfgState): CfgState {
     pendingOutBufCheck: s.pendingOutBufCheck,
     x3IsMaxInt32: s.x3IsMaxInt32,
     regOrigins: new Map<string, RegOrigin>(s.regOrigins),
-    smallBoundedRegs: new Set<string>(s.smallBoundedRegs),
+    smallBoundedRegs: new Map<string, number>(s.smallBoundedRegs),
+    checkedOutPtrReg: s.checkedOutPtrReg,
+    checkedOutLenReg: s.checkedOutLenReg,
   };
 }
 
 function joinOrigin(a: RegOrigin | undefined, b: RegOrigin | undefined): RegOrigin {
-  if (a === undefined || b === undefined || a !== b) return "unknown";
-  return a;
+  if (a === undefined || b === undefined) return "unknown";
+  if (a === b) return a;
+  const isNullOrNonStack = (x: RegOrigin): boolean =>
+    x === "null" || x === "non-stack" || x === "null-or-non-stack";
+  if (isNullOrNonStack(a) && isNullOrNonStack(b)) return "null-or-non-stack";
+  return "unknown";
 }
 
 /** Monotone lattice join; returns true if `target` was weakened (changed). */
@@ -296,11 +322,25 @@ function mergeCfgState(target: CfgState, incoming: CfgState): boolean {
       changed = true;
     }
   }
-  for (const r of Array.from(target.smallBoundedRegs)) {
-    if (!incoming.smallBoundedRegs.has(r)) {
+  for (const [r, bound] of Array.from(target.smallBoundedRegs.entries())) {
+    const inc = incoming.smallBoundedRegs.get(r);
+    if (inc === undefined) {
       target.smallBoundedRegs.delete(r);
       changed = true;
+    } else if (inc > bound) {
+      target.smallBoundedRegs.set(r, inc);
+      changed = true;
     }
+  }
+  const nextPtrReg = target.checkedOutPtrReg === incoming.checkedOutPtrReg ? target.checkedOutPtrReg : null;
+  if (nextPtrReg !== target.checkedOutPtrReg) {
+    target.checkedOutPtrReg = nextPtrReg;
+    changed = true;
+  }
+  const nextLenReg = target.checkedOutLenReg === incoming.checkedOutLenReg ? target.checkedOutLenReg : null;
+  if (nextLenReg !== target.checkedOutLenReg) {
+    target.checkedOutLenReg = nextLenReg;
+    changed = true;
   }
   return changed;
 }
@@ -456,16 +496,63 @@ function checkIatCallFrameSafety(
   if (impName === "WideCharToMultiByte") {
     const x4 = originOf("x4");
     const x7 = originOf("x7");
-    if (x4 !== "non-stack") {
+    const x4IsCheckedOut =
+      state.outBufChecked && state.checkedOutPtrReg === "x4" && state.checkedOutLenReg === "x5";
+    if (x4 !== "non-stack" && !x4IsCheckedOut) {
       return {
         ok: false,
-        message: `WideCharToMultiByte lpMultiByteStr (x4) origin is '${x4}', expected 'non-stack'`,
+        message: `WideCharToMultiByte lpMultiByteStr (x4) origin is '${x4}', expected 'non-stack' or check_out_buf-verified (x4,x5)`,
       };
     }
     if (x7 !== "null" && x7 !== "non-stack") {
       return {
         ok: false,
         message: `WideCharToMultiByte lpUsedDefaultChar (x7) origin is '${x7}', expected 'null' or 'non-stack'`,
+      };
+    }
+    return { ok: true };
+  }
+  if (impName === "MultiByteToWideChar") {
+    const x4 = originOf("x4");
+    if (x4 !== "non-stack") {
+      return {
+        ok: false,
+        message: `MultiByteToWideChar lpWideCharStr (x4) origin is '${x4}', expected 'non-stack'`,
+      };
+    }
+    return { ok: true };
+  }
+  if (
+    impName === "GetFileInformationByHandle" ||
+    impName === "FindFirstFileW" ||
+    impName === "FindNextFileW" ||
+    impName === "GetCurrentDirectoryW"
+  ) {
+    const x1 = originOf("x1");
+    if (x1 !== "non-stack") {
+      return {
+        ok: false,
+        message: `${impName} out pointer (x1) origin is '${x1}', expected 'non-stack'`,
+      };
+    }
+    return { ok: true };
+  }
+  if (impName === "GetFileAttributesExW") {
+    const x2 = originOf("x2");
+    if (x2 !== "non-stack") {
+      return {
+        ok: false,
+        message: `GetFileAttributesExW lpFileInformation (x2) origin is '${x2}', expected 'non-stack'`,
+      };
+    }
+    return { ok: true };
+  }
+  if (impName === "SetFilePointerEx") {
+    const x2 = originOf("x2");
+    if (x2 !== "stack-local-safe" && x2 !== "non-stack") {
+      return {
+        ok: false,
+        message: `SetFilePointerEx lpNewFilePointer (x2) origin is '${x2}' and may overlap saved frame slots`,
       };
     }
     return { ok: true };
@@ -479,10 +566,10 @@ function checkIatCallFrameSafety(
         message: `WriteFile lpNumberOfBytesWritten (x3) origin is '${x3}' and may overlap saved frame slots`,
       };
     }
-    if (x4 !== "null") {
+    if (x4 !== "null" && x4 !== "non-stack" && x4 !== "null-or-non-stack") {
       return {
         ok: false,
-        message: `WriteFile lpOverlapped (x4) origin is '${x4}', expected 'null'`,
+        message: `WriteFile lpOverlapped (x4) origin is '${x4}', expected 'null' or 'non-stack'`,
       };
     }
     return { ok: true };
@@ -570,6 +657,7 @@ export function verifyWin32Arm64AbiSeam(
   }
 
   let totalAuditedBytes = 0;
+  let totalSelfVerifiedBytes = 0;
   let maxThunkBytes = 0;
   const activeChunks: Win32Arm64ChunkAudit[] = [];
   const observedImports = new Set<string>();
@@ -579,6 +667,10 @@ export function verifyWin32Arm64AbiSeam(
     if (ch.slotIndex >= 0 && !enabledSlots.has(ch.slotIndex)) {
       continue;
     }
+    if (ch.requiredAnySlot !== undefined && !ch.requiredAnySlot.some((s) => enabledSlots.has(s))) {
+      continue;
+    }
+    const chunkKind = ch.kind ?? "audited_os_thunk";
 
     let bytes: number[];
     try {
@@ -629,15 +721,19 @@ export function verifyWin32Arm64AbiSeam(
         };
       }
     }
-    totalAuditedBytes += bytes.length;
-    if (totalAuditedBytes > WIN32_ARM64_MAX_TOTAL_AUDITED_SHIM_BYTES) {
-      return {
-        ok: false,
-        code: "win32-arm64-shim-too-large",
-        chunk: ch.name,
-        offset: 0,
-        message: `Total audited Win32 ARM64 shim bytes (${String(totalAuditedBytes)} B) exceeds ${String(WIN32_ARM64_MAX_TOTAL_AUDITED_SHIM_BYTES)} B ceiling`,
-      };
+    if (chunkKind === "self_verified") {
+      totalSelfVerifiedBytes += bytes.length;
+    } else {
+      totalAuditedBytes += bytes.length;
+      if (totalAuditedBytes > WIN32_ARM64_MAX_TOTAL_AUDITED_SHIM_BYTES) {
+        return {
+          ok: false,
+          code: "win32-arm64-shim-too-large",
+          chunk: ch.name,
+          offset: 0,
+          message: `Total audited Win32 ARM64 shim bytes (${String(totalAuditedBytes)} B) exceeds ${String(WIN32_ARM64_MAX_TOTAL_AUDITED_SHIM_BYTES)} B ceiling`,
+        };
+      }
     }
 
     // Decode all 4-byte instructions in the chunk.
@@ -725,9 +821,14 @@ export function verifyWin32Arm64AbiSeam(
         };
       }
       bodyStartIdx = 3;
-    } else if (ch.unwind === "frame-fp-16-ehandler" || ch.unwind === "frame-fp-32-ehandler") {
-      expectedFrameBytes = ch.unwind === "frame-fp-16-ehandler" ? 16 : 32;
-      savedEnd = 16; // [sp+0..15] = x29/x30; [sp+16..31] (if frame=32) is safe local scratch
+    } else if (
+      ch.unwind === "frame-fp-16-ehandler" ||
+      ch.unwind === "frame-fp-32-ehandler" ||
+      ch.unwind === "frame-fp-64-ehandler"
+    ) {
+      expectedFrameBytes =
+        ch.unwind === "frame-fp-16-ehandler" ? 16 : ch.unwind === "frame-fp-32-ehandler" ? 32 : 64;
+      savedEnd = 16; // [sp+0..15] = x29/x30; [sp+16..N-1] is safe local scratch
       if (
         items.length < 2 ||
         items[0]!.kind !== "insn" ||
@@ -776,7 +877,9 @@ export function verifyWin32Arm64AbiSeam(
       pendingOutBufCheck: false,
       x3IsMaxInt32: false,
       regOrigins: new Map<string, RegOrigin>(),
-      smallBoundedRegs: new Set<string>(),
+      smallBoundedRegs: new Map<string, number>(),
+      checkedOutPtrReg: null,
+      checkedOutLenReg: null,
     };
     propagate(bodyStartIdx, 0, initState);
 
@@ -934,10 +1037,39 @@ export function verifyWin32Arm64AbiSeam(
           "check_out_buf",
           "check_in_buf",
           "map_win32_err",
+          "map_win32_err_fs",
           "parse_cmdline_utf8",
           "alloc_slot_find",
+          "alloc_slot_commit",
+          "qpc_to_ns",
+          "ft_to_unix_ns",
+          "ns_to_ms",
           "handle_detach",
           "alloc_slot_remove",
+          "win32_err_ret",
+          "win32_bool_ret",
+          "utf8_to_pathW",
+          "path1_getattr",
+          "utf8_to_path2W",
+          "emit_utf16_out",
+          "alloc_or_close_file",
+          "dir_open_find",
+          "utimes_apply",
+          "handle_resolve_rw",
+          "handle_alloc",
+          "handle_detach_full",
+          "open_flags_xlate",
+          "pack_win32_stat",
+          "store_utimes_ft",
+          "dir_slot_alloc",
+          "dir_slot_free",
+          "append_dir_wildcard",
+          "append_lf_utf16",
+          "dir_mark_eof",
+          "nul_term_pathW",
+          "copy_stat_out",
+          "dir_read_prep",
+          "check_path_in",
           "core_main",
         ]);
         if (!safeCallees.has(calleeName)) {
@@ -953,6 +1085,8 @@ export function verifyWin32Arm64AbiSeam(
         next.x16 = -2;
         next.outBufChecked = false;
         next.outBufCheckedMinLen = 0;
+        next.checkedOutPtrReg = null;
+        next.checkedOutLenReg = null;
         next.pendingOutBufCheck = calleeName === "check_out_buf";
         next.pendingOutBufLen = calleeName === "check_out_buf" ? curState.x2ConstLen : 0;
         next.x2ConstLen = 0;
@@ -977,6 +1111,10 @@ export function verifyWin32Arm64AbiSeam(
           };
         }
         const targetRva = item.rva + ins.branchTarget;
+        // Leaf tail branch (`b slot_3_close`, `b map_win32_err_fs`) to another verified chunk entry.
+        if (!isFramed && isUnconditionalDirectBranch(ins.opName) && allowedCallNameByRva.has(targetRva)) {
+          continue;
+        }
         const targetIdx = rvaToIdx.get(targetRva);
         if (targetIdx === undefined || targetIdx < bodyStartIdx) {
           return {
@@ -997,11 +1135,15 @@ export function verifyWin32Arm64AbiSeam(
         if (curState.pendingOutBufCheck && ins.opName === "cbnz" && normalizeGpr(ins.srcReg) === "x0") {
           fallState.outBufChecked = true;
           fallState.outBufCheckedMinLen = curState.pendingOutBufLen;
+          fallState.checkedOutPtrReg = "x1";
+          fallState.checkedOutLenReg = "x2";
         }
         // `cbz x0, .ok` right after `bl check_out_buf`: taken branch proves `x0 === 0`.
         if (curState.pendingOutBufCheck && ins.opName === "cbz" && normalizeGpr(ins.srcReg) === "x0") {
           takenState.outBufChecked = true;
           takenState.outBufCheckedMinLen = curState.pendingOutBufLen;
+          takenState.checkedOutPtrReg = "x1";
+          takenState.checkedOutLenReg = "x2";
         }
         propagate(targetIdx, curNode.frame, takenState);
         if (isConditionalBranch(ins.opName)) {
@@ -1189,10 +1331,13 @@ export function verifyWin32Arm64AbiSeam(
         }
       }
 
-      // Update `outBufChecked`: clear if x1 or x2 is modified, EXCEPT clamping x2 downward to 0x7fffffff.
+      // Update `outBufChecked` and tracked checked-buffer `(ptrReg, lenReg)` pair.
       if (ins.writesRegs.includes("x1")) {
-        next.outBufChecked = false;
-        next.outBufCheckedMinLen = 0;
+        if (curState.checkedOutPtrReg === "x1") {
+          next.outBufChecked = false;
+          next.outBufCheckedMinLen = 0;
+          next.checkedOutPtrReg = null;
+        }
       }
       if (ins.writesRegs.includes("x2")) {
         const isDownwardClamp =
@@ -1201,9 +1346,10 @@ export function verifyWin32Arm64AbiSeam(
           curState.x3IsMaxInt32 &&
           ins.readsRegs.includes("x3") &&
           ins.readsRegs.includes("x2");
-        if (!isDownwardClamp) {
+        if (!isDownwardClamp && curState.checkedOutLenReg === "x2") {
           next.outBufChecked = false;
           next.outBufCheckedMinLen = 0;
+          next.checkedOutLenReg = null;
         }
         if (
           (ins.opName === "movz" || ins.opName === "mov") &&
@@ -1216,6 +1362,36 @@ export function verifyWin32Arm64AbiSeam(
           next.x2ConstLen = ins.immediate;
         } else {
           next.x2ConstLen = 0;
+        }
+      }
+      // Track `mov x4, <checkedOutPtrReg>` / `mov x5, <checkedOutLenReg>` (and invalidate on overwrite).
+      for (let wi = 0; wi < ins.writesRegs.length; wi++) {
+        const w = normalizeGpr(ins.writesRegs[wi]!);
+        if (w === null) continue;
+        if (
+          ins.opName === "mov" &&
+          normalizeGpr(ins.dstReg) === w &&
+          ins.srcReg !== null &&
+          ins.immediate === null
+        ) {
+          const srcN = normalizeGpr(ins.srcReg);
+          if (curState.outBufChecked && srcN !== null && srcN === curState.checkedOutPtrReg) {
+            next.checkedOutPtrReg = w;
+          } else if (w === next.checkedOutPtrReg) {
+            next.checkedOutPtrReg = null;
+          }
+          if (curState.outBufChecked && srcN !== null && srcN === curState.checkedOutLenReg) {
+            next.checkedOutLenReg = w;
+          } else if (w === next.checkedOutLenReg) {
+            next.checkedOutLenReg = null;
+          }
+        } else {
+          if (w === next.checkedOutPtrReg && !(w === "x1" && ins.writesRegs.includes("x1") && curState.checkedOutPtrReg !== "x1")) {
+            next.checkedOutPtrReg = null;
+          }
+          if (w === next.checkedOutLenReg && !(w === "x2" && ins.opName === "csel" && curState.x3IsMaxInt32)) {
+            next.checkedOutLenReg = null;
+          }
         }
       }
       if (ins.writesRegs.includes("x3")) {
@@ -1238,7 +1414,7 @@ export function verifyWin32Arm64AbiSeam(
           ins.immediate >= 0 &&
           ins.immediate <= 0xfff
         ) {
-          next.smallBoundedRegs.add(w);
+          next.smallBoundedRegs.set(w, ins.immediate);
         } else if (
           w === dstNorm &&
           (ins.opName === "movz" || ins.opName === "mov") &&
@@ -1247,7 +1423,7 @@ export function verifyWin32Arm64AbiSeam(
           ins.immediate >= 0 &&
           ins.immediate <= 0xfff
         ) {
-          next.smallBoundedRegs.add(w);
+          next.smallBoundedRegs.set(w, ins.immediate);
         } else {
           next.smallBoundedRegs.delete(w);
         }
@@ -1286,16 +1462,18 @@ export function verifyWin32Arm64AbiSeam(
             ins.readsRegs.length === 2
           ) {
             // `add Rd, Rn, Rm[, lsl #k]` preserves `non-stack` ONLY when `Rn` is `non-stack`
-            // and `Rm` is statically proved `<= 0xfff` (cannot wrap onto stack).
+            // and `(bound(Rm) << k) <= 0x4000` (proved strictly bounded inside `.shim`, cannot wrap onto stack).
             const r0 = normalizeGpr(ins.srcReg);
             const r1 = normalizeGpr(ins.srcReg2);
             const o0 = r0 !== null ? (curState.regOrigins.get(r0) ?? "unknown") : "unknown";
+            const bound1 = r1 !== null ? curState.smallBoundedRegs.get(r1) : undefined;
             const mod = ins.src2Modifier;
-            const modSafe =
-              mod === null ||
-              mod === undefined ||
-              (mod.kind === "shift" && mod.shift === "lsl" && mod.amount >= 0 && mod.amount <= 4);
-            if (o0 === "non-stack" && r1 !== null && curState.smallBoundedRegs.has(r1) && modSafe) {
+            let shiftAmt = -1;
+            if (mod === null || mod === undefined) shiftAmt = 0;
+            else if (mod.kind === "shift" && mod.shift === "lsl" && mod.amount >= 0 && mod.amount <= 12) {
+              shiftAmt = mod.amount;
+            }
+            if (o0 === "non-stack" && bound1 !== undefined && shiftAmt >= 0 && (bound1 << shiftAmt) <= 0x4000) {
               next.regOrigins.set(w, "non-stack");
             } else {
               next.regOrigins.delete(w);
@@ -1309,10 +1487,6 @@ export function verifyWin32Arm64AbiSeam(
             next.regOrigins.delete(w);
           }
         } else {
-          // Only pure non-atomic scalar/pair post-index store writeback (`str`/`strb`/`strh`/`stp`
-          // with `dstReg === null` and `writesRegs.length === 1`) modifies solely the base register
-          // by a constant immediate; every other written register (including all atomic/RMW result
-          // pairs like `casp`, `ldp`/`ldxp` pairs, and exclusive status registers) loses provenance.
           const isPurePostIndexNonStackWriteback =
             ins.opClass !== "atomic" &&
             (ins.opName === "str" || ins.opName === "strb" || ins.opName === "strh" || ins.opName === "stp") &&
@@ -1332,10 +1506,21 @@ export function verifyWin32Arm64AbiSeam(
       propagate(curNode.idx + 1, nextFrame, next);
     }
 
+    if (chunkKind === "self_verified" && chunkImports.size > 0) {
+      return {
+        ok: false,
+        code: "win32-arm64-self-verified-iat-call",
+        chunk: ch.name,
+        offset: 0,
+        message: `self_verified chunk '${ch.name}' must not perform OS IAT calls (${Array.from(chunkImports).join(", ")})`,
+      };
+    }
+
     activeChunks.push({
       name: ch.name,
       rva: ch.rva,
       slotIndex: ch.slotIndex,
+      kind: chunkKind,
       byteLength: bytes.length,
       unwind: ch.unwind,
       importsCalled: Array.from(chunkImports).sort(),
@@ -1346,6 +1531,7 @@ export function verifyWin32Arm64AbiSeam(
     ok: true,
     target: "win32-aarch64",
     totalAuditedBytes,
+    totalSelfVerifiedBytes,
     maxThunkBytes,
     activeChunks,
     observedImports: Array.from(observedImports).sort(),

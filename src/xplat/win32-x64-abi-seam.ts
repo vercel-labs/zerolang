@@ -57,12 +57,12 @@ export const FIXED_WIN32_X64_STARTUP_IMPORTS: readonly string[] = [
   "WideCharToMultiByte",
 ];
 
-/** Per-slot additional `KERNEL32.dll` / `bcrypt.dll` imports for the Phase 10 Core `0..11` Win32 x64 slice. */
+/** Per-slot additional `KERNEL32.dll` / `bcrypt.dll` imports for Phase 11 Core+FS (`0..25`) Win32 x64 slice. */
 export const WIN32_X64_SLOT_IMPORTS: Readonly<Record<number, readonly string[]>> = {
   0: ["ExitProcess"],
   1: ["GetLastError", "ReadFile"],
   2: ["GetLastError", "WriteFile"],
-  3: ["CloseHandle", "GetLastError"],
+  3: ["CloseHandle", "FindClose", "GetLastError"],
   4: ["VirtualAlloc"],
   5: ["VirtualFree"],
   6: ["QueryPerformanceCounter", "QueryPerformanceFrequency"],
@@ -71,12 +71,27 @@ export const WIN32_X64_SLOT_IMPORTS: Readonly<Record<number, readonly string[]>>
   9: ["BCryptGenRandom"],
   10: [],
   11: [],
+  12: ["CloseHandle", "CreateFileW", "GetLastError", "MultiByteToWideChar"],
+  13: ["GetFileAttributesExW", "GetLastError", "MultiByteToWideChar"],
+  14: ["GetFileInformationByHandle", "GetLastError"],
+  15: ["FindClose", "FindFirstFileW", "GetFileAttributesExW", "GetLastError", "MultiByteToWideChar"],
+  16: ["FindNextFileW", "WideCharToMultiByte"],
+  17: ["CloseHandle", "FindClose", "GetLastError"],
+  18: ["CreateDirectoryW", "GetLastError", "MultiByteToWideChar"],
+  19: ["DeleteFileW", "GetLastError", "MultiByteToWideChar", "RemoveDirectoryW"],
+  20: ["GetLastError", "MoveFileExW", "MultiByteToWideChar"],
+  21: ["CreateHardLinkW", "CreateSymbolicLinkW", "GetLastError", "MultiByteToWideChar"],
+  22: ["CloseHandle", "CreateFileW", "GetLastError", "MultiByteToWideChar", "SetFileTime"],
+  23: ["GetCurrentDirectoryW", "GetLastError", "WideCharToMultiByte"],
+  24: ["GetFileAttributesExW", "GetLastError", "MultiByteToWideChar", "SetFileAttributesW"],
+  25: ["GetLastError", "SetFilePointerEx"],
 };
 
 export type Win32AbiSeamChunkReport = {
   readonly name: string;
   readonly rva: number;
   readonly slotIndex: number;
+  readonly kind: "audited_os_thunk" | "self_verified";
   readonly bytes: number;
   readonly iatCalls: readonly string[];
 };
@@ -85,6 +100,7 @@ export type VerifyWin32AbiSeamResult =
   | {
       readonly ok: true;
       readonly totalAuditedBytes: number;
+      readonly totalSelfVerifiedBytes: number;
       readonly maxThunkBytes: number;
       readonly chunkCount: number;
       readonly importsObserved: readonly string[];
@@ -179,14 +195,20 @@ export function verifyWin32X64AbiSeam(
   }
 
   let totalAuditedBytes = 0;
+  let totalSelfVerifiedBytes = 0;
   let maxThunkBytes = 0;
   const allImports = new Set<string>();
   const reports: Win32AbiSeamChunkReport[] = [];
 
   for (let ci = 0; ci < chunks.length; ci++) {
     const ch = chunks[ci]!;
+    const chunkKind = ch.kind ?? "audited_os_thunk";
     const bytes = parseWin32ShimChunkBytes(ch);
-    totalAuditedBytes += bytes.length;
+    if (chunkKind === "self_verified") {
+      totalSelfVerifiedBytes += bytes.length;
+    } else {
+      totalAuditedBytes += bytes.length;
+    }
     if (ch.slotIndex >= 0) {
       if (bytes.length > maxThunkBytes) maxThunkBytes = bytes.length;
       if (bytes.length > WIN32_X64_MAX_AUDITED_THUNK_BYTES) {
@@ -319,6 +341,8 @@ export function verifyWin32X64AbiSeam(
               message: `Direct call in '${ch.name}' targets unknown RVA 0x${absTarget.toString(16)}`,
             };
           }
+        } else if (ins.opName === "jmp" && ch.unwind === "leaf" && chunkEntryRvas.has(absTarget)) {
+          // Tail jump from leaf trampoline/wrapper to another verified shim chunk entry.
         } else if (!insnOffsets.has(absTarget)) {
           return {
             ok: false,
@@ -592,10 +616,21 @@ export function verifyWin32X64AbiSeam(
       }
     }
 
+    if (chunkKind === "self_verified" && chunkIats.size > 0) {
+      return {
+        ok: false,
+        code: "win32-abi-seam-self-verified-iat-call",
+        chunk: ch.name,
+        offset: 0,
+        message: `self_verified chunk '${ch.name}' must not perform OS IAT calls (${Array.from(chunkIats).join(", ")})`,
+      };
+    }
+
     reports.push({
       name: ch.name,
       rva: ch.rva,
       slotIndex: ch.slotIndex,
+      kind: chunkKind,
       bytes: bytes.length,
       iatCalls: Array.from(chunkIats).sort(),
     });
@@ -614,6 +649,7 @@ export function verifyWin32X64AbiSeam(
   return {
     ok: true,
     totalAuditedBytes,
+    totalSelfVerifiedBytes,
     maxThunkBytes,
     chunkCount: chunks.length,
     importsObserved: Array.from(allImports).sort(),

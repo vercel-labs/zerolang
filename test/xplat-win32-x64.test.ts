@@ -71,33 +71,38 @@ test("verifyWin32X64AbiSeam proves all 9 audited Win64 shim chunks under hard by
     assert.equal(derived.imports.includes("ReadFile"), false);
   }
 
-  const derivedCore = deriveWin32X64ImportAllowlist([
+  const derivedCoreFs = deriveWin32X64ImportAllowlist([
     "host_exit", "host_read", "host_write", "host_close",
     "host_mem_alloc", "host_mem_free", "host_clock_mono_ns", "host_clock_wall_ns",
     "host_sleep_ns", "host_get_random", "host_sys_info", "host_user_name",
+    "host_open", "host_stat", "host_fstat", "host_dir_open", "host_dir_read", "host_dir_close",
+    "host_mkdir", "host_unlink", "host_rename", "host_link", "host_utimes", "host_getcwd", "host_chmod", "host_seek",
   ]);
-  assert.equal(derivedCore.ok, true);
-  if (derivedCore.ok) {
-    assert.equal(derivedCore.imports.includes("BCryptGenRandom"), true);
-    assert.equal(derivedCore.imports.includes("VirtualAlloc"), true);
-    assert.equal(derivedCore.imports.includes("QueryPerformanceCounter"), true);
+  assert.equal(derivedCoreFs.ok, true);
+  if (derivedCoreFs.ok) {
+    assert.equal(derivedCoreFs.imports.includes("BCryptGenRandom"), true);
+    assert.equal(derivedCoreFs.imports.includes("VirtualAlloc"), true);
+    assert.equal(derivedCoreFs.imports.includes("QueryPerformanceCounter"), true);
+    assert.equal(derivedCoreFs.imports.includes("CreateFileW"), true);
+    assert.equal(derivedCoreFs.imports.includes("FindFirstFileW"), true);
+    assert.equal(derivedCoreFs.imports.includes("SetFilePointerEx"), true);
   }
 
-  const unimpl = deriveWin32X64ImportAllowlist(["host_exit", "host_open"]);
+  const unimpl = deriveWin32X64ImportAllowlist(["host_exit", "host_tcp_listen"]);
   assert.equal(unimpl.ok, false);
   if (!unimpl.ok) assert.equal(unimpl.code, "win32-slot-not-implemented");
 });
 
 test("verifyWin32X64AbiSeam fails closed on adversarial shim violations", () => {
-  // 1. Unpinned IAT call target (`0x1C0D0` outside pinned IAT)
+  // 1. Unpinned IAT call target (`0x1C170` outside pinned KERNEL32/bcrypt IAT slots)
   const badIat: Win32X64ShimChunk[] = [
     {
       name: "bad_iat",
       rva: 0x1420,
       slotIndex: 0,
       unwind: "frame-rbp-ehandler",
-      // prolog (12 B) + `ff 15 9e ac 01 00` -> 0x1432 + 0x1ac9e = 0x1C0D0 (unpinned!) + ud2
-      hex: "55 48 89 e5 48 83 e4 f0 48 83 ec 20  ff 15 9e ac 01 00  0f 0b",
+      // prolog (12 B) + `ff 15 3e ad 01 00` -> 0x1432 + 0x1ad3e = 0x1C170 (unpinned!) + ud2
+      hex: "55 48 89 e5 48 83 e4 f0 48 83 ec 20  ff 15 3e ad 01 00  0f 0b",
     },
   ];
   const r1 = verifyWin32X64AbiSeam(badIat);
@@ -232,6 +237,22 @@ test("verifyWin32X64AbiSeam fails closed on adversarial shim violations", () => 
   ];
   const r9b = verifyWin32X64AbiSeam(indCall);
   assert.equal(r9b.ok, false);
+
+  // 10. `self_verified` chunk invoking an OS IAT call must fail closed!
+  const badSvIat: Win32X64ShimChunk[] = [
+    {
+      name: "bad_sv_iat",
+      rva: 0x2800,
+      slotIndex: -1,
+      unwind: "frame-rbp-ehandler",
+      kind: "self_verified",
+      // prolog (12 B) + `ff 15 ee 97 01 00` -> 0x2812 + 0x197ee = 0x1C000 (ExitProcess) + epilog
+      hex: "55 48 89 e5 48 83 e4 f0 48 83 ec 20  ff 15 ee 97 01 00  48 89 ec 5d c3",
+    },
+  ];
+  const r10 = verifyWin32X64AbiSeam(badSvIat);
+  assert.equal(r10.ok, false);
+  if (!r10.ok) assert.equal(r10.code, "win32-abi-seam-self-verified-iat-call");
 });
 
 test("packWin32X64PortablePe refuses unsafe stores and unrepresentable frames, emits valid PE32+ (.reloc/.pdata/Commit==Reserve), and catches any 1-byte tamper", () => {
@@ -247,10 +268,10 @@ test("packWin32X64PortablePe refuses unsafe stores and unrepresentable frames, e
   assert.equal(dynFrame.ok, false);
   if (!dynFrame.ok) assert.equal(dynFrame.code, "win32-unrepresentable-frame");
 
-  // 3. Refuse unimplemented Phase 11+ slot (`host_open`)
+  // 3. Refuse unimplemented Phase 12+ slot (`host_tcp_listen`)
   const unimplSlot = packWin32X64PortablePe({
     coreBytes: parsePilotBytes(PORTABLE_ECHO_X64),
-    allowedHostSlots: ["host_exit", "host_write", "host_open"],
+    allowedHostSlots: ["host_exit", "host_write", "host_tcp_listen"],
   });
   assert.equal(unimplSlot.ok, false);
   if (!unimplSlot.ok) assert.equal(unimplSlot.code, "win32-slot-not-implemented");
@@ -316,7 +337,7 @@ test("packWin32X64PortablePe refuses unsafe stores and unrepresentable frames, e
 
     // Disallowed bcrypt.dll function import must fail closed
     const badBcrypt = Uint8Array.from(framed.image);
-    const bcIlt = new DataView(badBcrypt.buffer).getUint32(0x1c100 + 20, true);
+    const bcIlt = new DataView(badBcrypt.buffer).getUint32(WIN32_X64_LAYOUT.importDirRva + 20, true);
     const bcHint = new DataView(badBcrypt.buffer).getUint32(bcIlt, true);
     badBcrypt.set(Buffer.from("BCryptEvil\0", "ascii"), bcHint + 2);
     const bRes = inspectWin32X64PeHeaders(badBcrypt);
@@ -495,6 +516,101 @@ test(
     assert.equal(coreX64Res.outcome, "exited");
     assert.equal(coreX64Res.exit, 0);
     assert.equal(coreX64Res.stdout, "win32 x86_64:user\n");
+
+    // 4c. Phase 11 FS 12..25 native conformance on win32-x86_64
+    const fsTmp = mkdtempSync(join(tmpdir(), "zl-win64-fs-"));
+    try {
+      const fsX64: number[] = [];
+      const fCall = (slotIdx: number): void => {
+        const rel = slotOffset(slotIdx) - (fsX64.length + 5);
+        fsX64.push(0xe8, ...le32(rel));
+      };
+      const fFixups: number[] = [];
+      const fJcc = (op2: number): void => { fsX64.push(0x0f, op2, 0, 0, 0, 0); fFixups.push(fsX64.length); };
+      const fsRodata = new Uint8Array(512);
+      const enc = new TextEncoder();
+      const putS = (at: number, s: string): { at: number; len: number } => {
+        const b = enc.encode(s);
+        fsRodata.set(b, at);
+        return { at, len: b.length };
+      };
+      const sD = putS(0, join(fsTmp, "d1"));
+      const sF1 = putS(96, join(fsTmp, "d1", "a.txt"));
+      const sF2 = putS(192, join(fsTmp, "d1", "b.txt"));
+      const sF3 = putS(288, join(fsTmp, "d1", "c.txt"));
+      const sHi = putS(384, "hello");
+      const sWo = putS(400, "world");
+      const sOk = putS(416, "FS_OK");
+      // r12 = rodata_ptr ([rdi+24]), r13 = scratch_ptr ([rdi+40]), r14 = handle
+      fsX64.push(0x4c, 0x8b, 0x67, 0x18, 0x4c, 0x8b, 0x6f, 0x28);
+      const leaRo = (reg: "rdi" | "rsi" | "rdx", at: number): void => {
+        const modrm = reg === "rdi" ? 0xbc : reg === "rsi" ? 0xb4 : 0x94;
+        fsX64.push(0x49, 0x8d, modrm, 0x24, ...le32(at));
+      };
+      // 1. getcwd(r13, 256) > 0
+      fsX64.push(0x4c, 0x89, 0xef, 0xbe, ...le32(256)); fCall(23); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x8e);
+      // 2. mkdir(d1) == 0
+      leaRo("rdi", sD.at); fsX64.push(0xbe, ...le32(sD.len), 0xba, ...le32(0o755)); fCall(18); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
+      // 3. open(a.txt, WRONLY|CREAT|TRUNC=0x32, 0644) > 0 -> r14
+      leaRo("rdi", sF1.at); fsX64.push(0xbe, ...le32(sF1.len), 0xba, ...le32(0x32), 0xb9, ...le32(0o644)); fCall(12); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x8e); fsX64.push(0x49, 0x89, 0xc6);
+      // 4. write(r14, "hello", 5) == 5
+      fsX64.push(0x4c, 0x89, 0xf7); leaRo("rsi", sHi.at); fsX64.push(0xba, ...le32(sHi.len)); fCall(2); fsX64.push(0x48, 0x83, 0xf8, 5); fJcc(0x85);
+      // 5. fstat(r14, r13) == 0, size == 5, kind == 8
+      fsX64.push(0x4c, 0x89, 0xf7, 0x4c, 0x89, 0xee); fCall(14); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
+      fsX64.push(0x49, 0x83, 0x7d, 0, 5); fJcc(0x85);
+      fsX64.push(0x41, 0x83, 0x7d, 12, 8); fJcc(0x85);
+      // 6. seek(r14, 0, 0) == 0; close(r14) == 0; close(r14) < 0
+      fsX64.push(0x4c, 0x89, 0xf7, 0x31, 0xf6, 0x31, 0xd2); fCall(25); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
+      fsX64.push(0x4c, 0x89, 0xf7); fCall(3); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
+      fsX64.push(0x4c, 0x89, 0xf7); fCall(3); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x89);
+      // 7. open(a.txt, RDWR|APPEND=0x43, 0) -> write("world") -> seek(0) -> read(32)==10 -> close
+      leaRo("rdi", sF1.at); fsX64.push(0xbe, ...le32(sF1.len), 0xba, ...le32(0x43), 0x31, 0xc9); fCall(12); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x8e); fsX64.push(0x49, 0x89, 0xc6);
+      fsX64.push(0x4c, 0x89, 0xf7); leaRo("rsi", sWo.at); fsX64.push(0xba, ...le32(sWo.len)); fCall(2); fsX64.push(0x48, 0x83, 0xf8, 5); fJcc(0x85);
+      fsX64.push(0x4c, 0x89, 0xf7, 0x31, 0xf6, 0x31, 0xd2); fCall(25); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
+      fsX64.push(0x4c, 0x89, 0xf7, 0x4c, 0x89, 0xee, 0xba, ...le32(32)); fCall(1); fsX64.push(0x48, 0x83, 0xf8, 10); fJcc(0x85);
+      fsX64.push(0x4c, 0x89, 0xf7); fCall(3); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
+      // 8. utimes + stat(size==10) + chmod(0444, 0644) + rename + link
+      leaRo("rdi", sF1.at); fsX64.push(0xbe, ...le32(sF1.len), 0xba, ...le32(1700000000), 0xb9, ...le32(1700000100)); fCall(22); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
+      leaRo("rdi", sF1.at); fsX64.push(0xbe, ...le32(sF1.len), 0x4c, 0x89, 0xea, 0xb9, ...le32(1)); fCall(13); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
+      fsX64.push(0x49, 0x83, 0x7d, 0, 10); fJcc(0x85);
+      leaRo("rdi", sF1.at); fsX64.push(0xbe, ...le32(sF1.len), 0xba, ...le32(0o444)); fCall(24); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
+      leaRo("rdi", sF1.at); fsX64.push(0xbe, ...le32(sF1.len), 0xba, ...le32(0o644)); fCall(24); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
+      leaRo("rdi", sF1.at); fsX64.push(0xbe, ...le32(sF1.len)); leaRo("rdx", sF2.at); fsX64.push(0xb9, ...le32(sF2.len)); fCall(20); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
+      leaRo("rdi", sF2.at); fsX64.push(0xbe, ...le32(sF2.len)); leaRo("rdx", sF3.at); fsX64.push(0xb9, ...le32(sF3.len), 0x45, 0x31, 0xc0); fCall(21); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
+      // 9. dir_open(file)<0; dir_open(dir)>0 -> dir_read > 0 -> dir_close == 0
+      leaRo("rdi", sF2.at); fsX64.push(0xbe, ...le32(sF2.len)); fCall(15); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x89);
+      leaRo("rdi", sD.at); fsX64.push(0xbe, ...le32(sD.len)); fCall(15); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x8e); fsX64.push(0x49, 0x89, 0xc6);
+      fsX64.push(0x4c, 0x89, 0xf7, 0x4c, 0x89, 0xee, 0xba, ...le32(64)); fCall(16); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x8e);
+      fsX64.push(0x4c, 0x89, 0xf7); fCall(17); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
+      // 10. unlink b.txt, c.txt, rmdir d1; write "FS_OK", exit(0)
+      leaRo("rdi", sF2.at); fsX64.push(0xbe, ...le32(sF2.len), 0x31, 0xd2); fCall(19); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
+      leaRo("rdi", sF3.at); fsX64.push(0xbe, ...le32(sF3.len), 0x31, 0xd2); fCall(19); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
+      leaRo("rdi", sD.at); fsX64.push(0xbe, ...le32(sD.len), 0xba, ...le32(1)); fCall(19); fsX64.push(0x48, 0x85, 0xc0); fJcc(0x85);
+      fsX64.push(0xbf, ...le32(1)); leaRo("rsi", sOk.at); fsX64.push(0xba, ...le32(sOk.len)); fCall(2);
+      fsX64.push(0x31, 0xff); fCall(0);
+      const fsFailPos = fsX64.length;
+      fsX64.push(0xbf, ...le32(1)); fCall(0);
+      for (const endPos of fFixups) {
+        const b = le32(fsFailPos - endPos);
+        for (let k = 0; k < 4; k++) fsX64[endPos - 4 + k] = b[k]!;
+      }
+      const fsX64Res = runWin32PortableNative({
+        coreBytes: fsX64,
+        rodataBytes: fsRodata,
+        allowedHostSlots: [
+          "host_exit", "host_read", "host_write", "host_close",
+          "host_open", "host_stat", "host_fstat", "host_dir_open", "host_dir_read", "host_dir_close",
+          "host_mkdir", "host_unlink", "host_rename", "host_link", "host_utimes", "host_getcwd", "host_chmod", "host_seek",
+        ],
+        helperPath: helper,
+      });
+      assert.equal(fsX64Res.ok, true, fsX64Res.error);
+      assert.equal(fsX64Res.outcome, "exited");
+      assert.equal(fsX64Res.exit, 0);
+      assert.equal(fsX64Res.stdout, "FS_OK");
+    } finally {
+      rmSync(fsTmp, { recursive: true, force: true });
+    }
 
     // 5. Infinite-loop timeout enforced cleanly by Job Object + deadline
     const loopRes = runWin32PortableNative({

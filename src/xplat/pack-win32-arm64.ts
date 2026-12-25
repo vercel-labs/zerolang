@@ -62,8 +62,11 @@ const IMAGE_REL_BASED_DIR64 = 10;
 const ARM64_UWOP_SET_FP = 0xe1;
 const ARM64_UWOP_END = 0xe4;
 
-/** Phase 10 implemented Win32 ARM64 Core slots (`0..11`). */
-export const WIN32_ARM64_IMPLEMENTED_SLOTS: ReadonlySet<number> = new Set([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+/** Phase 11 implemented Win32 ARM64 Core+FS slots (`0..25`). */
+export const WIN32_ARM64_IMPLEMENTED_SLOTS: ReadonlySet<number> = new Set([
+  0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
+  12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+]);
 
 export type Win32Arm64UnwindFunctionEntry = {
   readonly beginRva: number;
@@ -860,6 +863,9 @@ export function packWin32Arm64PortablePe(opts: PackWin32Arm64Options): PackWin32
     if (chunk.slotIndex >= 0 && !enabledIndices.has(chunk.slotIndex)) {
       continue;
     }
+    if (chunk.requiredAnySlot !== undefined && !chunk.requiredAnySlot.some((s) => enabledIndices.has(s))) {
+      continue;
+    }
     image.set(bytes, chunk.rva);
 
     if (chunk.unwind === "frame-fp-x19x20-32") {
@@ -885,6 +891,16 @@ export function packWin32Arm64PortablePe(opts: PackWin32Arm64Options): PackWin32
     } else if (chunk.unwind === "frame-fp-32-ehandler") {
       // Prolog: stp x29,x30,[sp,#-0x20]!; mov x29,sp
       const codes = [ARM64_UWOP_SET_FP, ...encodeSaveFpLrX(0x20), ARM64_UWOP_END];
+      allUnwindEntries.push({
+        beginRva: chunk.rva,
+        endRva: chunk.rva + bytes.length,
+        xdataBytes: buildArm64XdataRecord(bytes.length, codes, thunkHandlerRva, 0),
+        hasExceptionHandler: true,
+        name: chunk.name,
+      });
+    } else if (chunk.unwind === "frame-fp-64-ehandler") {
+      // Prolog: stp x29,x30,[sp,#-0x40]!; mov x29,sp
+      const codes = [ARM64_UWOP_SET_FP, ...encodeSaveFpLrX(0x40), ARM64_UWOP_END];
       allUnwindEntries.push({
         beginRva: chunk.rva,
         endRva: chunk.rva + bytes.length,
