@@ -106,7 +106,14 @@ import {
   type Wasm64CtModelId,
   type WasmThreadsCtModelId,
 } from "./side-channel/index.ts";
-import { emitArm64ProofVcs } from "./smt-arm64.ts";
+import { emitArm64CalleeSummaryEntailmentVcs, emitArm64ProofVcs } from "./smt-arm64.ts";
+import {
+  calleeAbiForTarget,
+  collectArm64CalleeClobberRegs,
+  liftPureScalarCalleeExprToCaller,
+  resolveParamRegBindingForTarget,
+  type CalleeTargetArch,
+} from "./callee-common.ts";
 import {
   emitWasm32ProofVcs,
   emitWasm32ThreadsProofVcs,
@@ -477,6 +484,7 @@ function proveVerifiedCallee(
   depth: number,
   evidenceSink: SolvedQueryRecord[],
   elfCtx: ElfCalleeContext | null = null,
+  calleeTargetArch: CalleeTargetArch = "linux-x86_64",
 ): { ok: true; summary: CalleeSummaryHint } | { ok: false; result: ExperimentalResult } {
   if (depth > 4) {
     return {
@@ -591,9 +599,10 @@ function proveVerifiedCallee(
     }
   }
 
+  const abi = calleeAbiForTarget(calleeTargetArch);
   const nestedCallees: CalleeSummaryHint[] = [];
   for (let i = 1; i < chain.length; i++) {
-    const sub = proveVerifiedCallee(cParsedSpec.spec, cHints, imageBytes, absCalleeOff, chain[i] as string, false, solverChoice, timeoutMs, depth + 1, evidenceSink, elfCtx);
+    const sub = proveVerifiedCallee(cParsedSpec.spec, cHints, imageBytes, absCalleeOff, chain[i] as string, false, solverChoice, timeoutMs, depth + 1, evidenceSink, elfCtx, calleeTargetArch);
     if (!sub.ok) return sub;
     nestedCallees.push(sub.summary);
   }
@@ -601,10 +610,13 @@ function proveVerifiedCallee(
     nestedCallees.length > 0
       ? cHints !== null
         ? { ...cHints, calleeSummaries: nestedCallees }
-        : { schema: "zerolang-proof-hints-v1", target: "linux-x86_64", regBindings: [], retBindings: [], invariants: [], calleeSummaries: nestedCallees }
+        : { schema: "zerolang-proof-hints-v1", target: calleeTargetArch, regBindings: [], retBindings: [], invariants: [], calleeSummaries: nestedCallees }
       : cHints;
 
-  const cEmitted = emitX64ProofVcs(cBytes, cParsedSpec.spec, cHintsWithNested, false, true);
+  const cEmitted =
+    calleeTargetArch === "linux-aarch64"
+      ? emitArm64ProofVcs(cBytes, cParsedSpec.spec, cHintsWithNested, false, true)
+      : emitX64ProofVcs(cBytes, cParsedSpec.spec, cHintsWithNested, false, true);
   if (!cEmitted.ok) {
     return {
       ok: false,
@@ -645,7 +657,7 @@ function proveVerifiedCallee(
   }
 
   const clobberSet = new Set<string>();
-  const cClob = collectCalleeClobberRegs(cBytes);
+  const cClob = calleeTargetArch === "linux-aarch64" ? collectArm64CalleeClobberRegs(cBytes) : collectCalleeClobberRegs(cBytes);
   if (!cClob.ok) {
     return {
       ok: false,
@@ -657,22 +669,23 @@ function proveVerifiedCallee(
   for (let i = 0; i < nestedCallees.length; i++) {
     const nc = nestedCallees[i] as CalleeSummaryHint;
     for (let j = 0; j < nc.clobbers.length; j++) clobberSet.add(nc.clobbers[j] as string);
-    const ncNeed = (nc.tailCall ? 0 : 8) + Math.max(nc.stackBytes ?? 0, 128);
+    const ncNeed = (nc.tailCall ? 0 : abi.retAddrSlotBytes) + Math.max(nc.stackBytes ?? 0, 128);
     if (ncNeed > calleeStackBytes) calleeStackBytes = ncNeed;
   }
-  const cDecMem = decodeReachableX64(cBytes);
+  const cDecMem = calleeTargetArch === "linux-aarch64" ? decodeArm64Leaf(cBytes) : decodeReachableX64(cBytes);
   const calleeWritesMem =
     !cDecMem.ok ||
     cDecMem.insns.some((ins) => ins.opName === "push" || ins.memAccess.some((m) => m.kind === "write" || m.kind === "readwrite"));
   const provesMemUnchangedAll = cParsedSpec.spec.ensures.some((e) => e.op === "mem_unchanged_all");
   // When the callee proved `mem_unchanged_all`, `applyCalleeSummary`'s post-call stack-frame
-  // axiom already havocs `[rsp - minCallBytes, rsp)` while preserving `preCallMem` outside it.
-  if (!provesMemUnchangedAll) clobberSet.add("mem");
+  // axiom already havocs `[sp - minCallBytes, sp)` while preserving `preCallMem` outside it.
+  if (!provesMemUnchangedAll && calleeWritesMem) clobberSet.add("mem");
+  else if (!provesMemUnchangedAll) clobberSet.add("mem");
 
   const implicitParams: CalleeImplicitParam[] = [];
   for (let i = 0; i < cParsedSpec.spec.params.length; i++) {
     const cp = cParsedSpec.spec.params[i] as SpecParam;
-    const bRes = resolveParamRegBinding(cParsedSpec.spec, cHints, cp.name);
+    const bRes = resolveParamRegBindingForTarget(cParsedSpec.spec, cHints, cp.name, calleeTargetArch);
     if (!bRes.ok) {
       return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-callee-binding-mismatch", message: bRes.message })) };
     }
@@ -684,7 +697,7 @@ function proveVerifiedCallee(
       let spanSort: SpecSort | null = null;
       if (cp.spanParam !== null) {
         const spObj = cParsedSpec.spec.params.find((x) => x.name === cp.spanParam) ?? null;
-        const spBind = resolveParamRegBinding(cParsedSpec.spec, cHints, cp.spanParam);
+        const spBind = resolveParamRegBindingForTarget(cParsedSpec.spec, cHints, cp.spanParam, calleeTargetArch);
         if (!spBind.ok || spObj === null || spObj.kind !== "int") {
           return {
             ok: false,
@@ -716,6 +729,117 @@ function proveVerifiedCallee(
 
   const cFold = cParsedSpec.spec.folds.length === 1 ? (cParsedSpec.spec.folds[0] as SpecFold) : null;
   const callerFold = callerSpec.folds.length === 1 ? (callerSpec.folds[0] as SpecFold) : null;
+
+  // Path A: Pure scalar/register callee summary (`mem_unchanged_all`, no folds, scalar params only).
+  const isPureScalarCallee =
+    cFold === null &&
+    provesMemUnchangedAll &&
+    cParsedSpec.spec.params.every((p) => p.kind === "int");
+
+  if (isPureScalarCallee) {
+    const scalarRequires: SpecExpr[] = [];
+    const scalarEnsures: SpecExpr[] = [];
+    const scalarClaimed: SpecExpr[] = [{ op: "mem_unchanged_all" }];
+    const scalarExpectedBindings: CalleeExpectedInputBinding[] = [];
+    for (let i = 0; i < cParsedSpec.spec.params.length; i++) {
+      const cp = cParsedSpec.spec.params[i] as SpecParam;
+      const b = resolveParamRegBindingForTarget(cParsedSpec.spec, cHints, cp.name, calleeTargetArch);
+      if (!b.ok) {
+        return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-callee-binding-mismatch", message: b.message })) };
+      }
+      scalarExpectedBindings.push({ calleeParam: cp.name, expectedReg: b.reg, expectedMinusReg: b.minusReg });
+    }
+    for (let i = 0; i < cParsedSpec.spec.requires.length; i++) {
+      const liftedReq = liftPureScalarCalleeExprToCaller(
+        cParsedSpec.spec.requires[i] as SpecExpr,
+        cParsedSpec.spec,
+        cHints,
+        calleeTargetArch,
+        "pre",
+      );
+      if (liftedReq === null) {
+        return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `callee at ${String(target)} has unsupported scalar requires[${String(i)}]` })) };
+      }
+      scalarRequires.push(liftedReq);
+    }
+    for (let i = 0; i < cParsedSpec.spec.ensures.length; i++) {
+      const en = cParsedSpec.spec.ensures[i] as SpecExpr;
+      if (en.op === "mem_unchanged_all") continue;
+      const liftedEns = liftPureScalarCalleeExprToCaller(en, cParsedSpec.spec, cHints, calleeTargetArch, "post");
+      if (liftedEns === null) {
+        return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `callee at ${String(target)} has unsupported scalar ensures[${String(i)}]` })) };
+      }
+      scalarEnsures.push(liftedEns);
+      scalarClaimed.push(en);
+    }
+    const entailScalar =
+      calleeTargetArch === "linux-aarch64"
+        ? emitArm64CalleeSummaryEntailmentVcs(
+            cParsedSpec.spec,
+            cHints,
+            callerSpec,
+            callerHints,
+            scalarExpectedBindings,
+            scalarClaimed,
+            scalarRequires,
+          )
+        : emitCalleeSummaryEntailmentVcs(
+            cParsedSpec.spec,
+            cHints,
+            callerSpec,
+            callerHints,
+            scalarExpectedBindings,
+            scalarClaimed,
+            scalarRequires,
+          );
+    if (!entailScalar.ok) {
+      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: entailScalar.code, message: entailScalar.message })) };
+    }
+    if (solverChoice !== "none") {
+      const plan = resolveSolverPlan(solverChoice, false);
+      if (!plan.ok) {
+        return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: plan.code, message: plan.message })) };
+      }
+      const eBatch = solveVcBatchWithEvidence({
+        solver: plan.primary,
+        vcs: entailScalar.vcs,
+        timeoutMs,
+        roleScope: "callee_entailment",
+        calleeTarget: String(target),
+        evidenceSink,
+      });
+      if (!eBatch.ok) {
+        const failed = eBatch.vcResults[eBatch.vcResults.length - 1];
+        const failedName = failed !== undefined ? failed.name : "unknown";
+        const failedStatus = failed !== undefined ? failed.result.status : "error";
+        return {
+          ok: false,
+          result: jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "REFUTED",
+              code: "prove-callee-summary-unentailed",
+              message: `callee at ${String(target)} failed summary entailment VC '${failedName}' (${failedStatus})`,
+            }),
+          ),
+        };
+      }
+    }
+    return {
+      ok: true,
+      summary: {
+        target,
+        tailCall,
+        clobbers: Array.from(clobberSet),
+        requires: scalarRequires,
+        ensures: scalarEnsures,
+        stackBytes: calleeStackBytes,
+        implicitParams,
+      },
+    };
+  }
+
   if (
     cFold === null ||
     callerFold === null ||
@@ -732,18 +856,18 @@ function proveVerifiedCallee(
   const pName = callerFold.ptr;
   const lenName = callerFold.count;
   const fName = callerFold.name;
-  const rdi: SpecExpr = { op: "reg", name: "rdi", sort: "u64" };
-  const rsi: SpecExpr = { op: "reg", name: "rsi", sort: "u64" };
+  const ptrArgReg: SpecExpr = { op: "reg", name: abi.ptrReg, sort: "u64" };
+  const lenArgReg: SpecExpr = { op: "reg", name: abi.lenReg, sort: "u64" };
   const pExpr: SpecExpr = { op: "param", name: pName };
   const lenExpr: SpecExpr = { op: "param", name: lenName };
-  const offExpr: SpecExpr = { op: "bin", binOp: "sub", a: rdi, b: pExpr };
-  const preOffExpr: SpecExpr = { op: "bin", binOp: "sub", a: { op: "var", name: "__pre_rdi" }, b: pExpr };
+  const offExpr: SpecExpr = { op: "bin", binOp: "sub", a: ptrArgReg, b: pExpr };
+  const preOffExpr: SpecExpr = { op: "bin", binOp: "sub", a: { op: "var", name: "__pre_" + abi.ptrReg }, b: pExpr };
 
   const stateFrame = cParsedSpec.spec.ensures.find((e) => e.op === "frame_outside");
   const requires: SpecExpr[] = [
-    { op: "cmp", cmpOp: "uge", a: rdi, b: pExpr },
-    { op: "cmp", cmpOp: "ule", a: rsi, b: lenExpr },
-    { op: "cmp", cmpOp: "eq", a: { op: "bin", binOp: "add", a: offExpr, b: rsi }, b: lenExpr },
+    { op: "cmp", cmpOp: "uge", a: ptrArgReg, b: pExpr },
+    { op: "cmp", cmpOp: "ule", a: lenArgReg, b: lenExpr },
+    { op: "cmp", cmpOp: "eq", a: { op: "bin", binOp: "add", a: offExpr, b: lenArgReg }, b: lenExpr },
     {
       op: "quant",
       quant: "forall",
@@ -760,8 +884,8 @@ function proveVerifiedCallee(
   ];
 
   const expectedInputBindings: CalleeExpectedInputBinding[] = [
-    { calleeParam: cFold.ptr, expectedReg: "rdi", expectedMinusReg: null },
-    { calleeParam: cFold.count, expectedReg: "rsi", expectedMinusReg: null },
+    { calleeParam: cFold.ptr, expectedReg: abi.ptrReg, expectedMinusReg: null },
+    { calleeParam: cFold.count, expectedReg: abi.lenReg, expectedMinusReg: null },
   ];
 
   for (let i = 0; i < cParsedSpec.spec.requires.length; i++) {
@@ -790,13 +914,13 @@ function proveVerifiedCallee(
     claimedCalleeEnsures.push({
       op: "cmp",
       cmpOp: "eq",
-      a: { op: "reg", name: "rax", sort: "u64" },
+      a: { op: "reg", name: abi.retReg, sort: "u64" },
       b: { op: "fold_at", name: cFold.name, index: { op: "param", name: cFold.count } },
     });
     ensures.push({
       op: "cmp",
       cmpOp: "eq",
-      a: { op: "reg", name: "rax", sort: "u64" },
+      a: { op: "reg", name: abi.retReg, sort: "u64" },
       b: {
         op: "bin",
         binOp: "sub",
@@ -806,7 +930,7 @@ function proveVerifiedCallee(
     });
   } else if (stateFrame !== undefined && stateFrame.op === "frame_outside") {
     const stPtr = stateFrame.ptr;
-    const callerStBind = resolveParamRegBinding(callerSpec, callerHints, stPtr);
+    const callerStBind = resolveParamRegBindingForTarget(callerSpec, callerHints, stPtr, calleeTargetArch);
     if (!callerStBind.ok || callerStBind.minusReg !== null) {
       return {
         ok: false,
@@ -870,15 +994,26 @@ function proveVerifiedCallee(
     };
   }
 
-  const entail = emitCalleeSummaryEntailmentVcs(
-    cParsedSpec.spec,
-    cHints,
-    callerSpec,
-    callerHints,
-    expectedInputBindings,
-    claimedCalleeEnsures,
-    requires,
-  );
+  const entail =
+    calleeTargetArch === "linux-aarch64"
+      ? emitArm64CalleeSummaryEntailmentVcs(
+          cParsedSpec.spec,
+          cHints,
+          callerSpec,
+          callerHints,
+          expectedInputBindings,
+          claimedCalleeEnsures,
+          requires,
+        )
+      : emitCalleeSummaryEntailmentVcs(
+          cParsedSpec.spec,
+          cHints,
+          callerSpec,
+          callerHints,
+          expectedInputBindings,
+          claimedCalleeEnsures,
+          requires,
+        );
   if (!entail.ok) {
     return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: entail.code, message: entail.message })) };
   }
@@ -2669,7 +2804,11 @@ function prepareProve(
   const calleeTailArgs = flagValues(flags, "callee-tail");
   const calleeBaseOffset = resolvedElfSymbol !== null ? resolvedElfSymbol.vaddr : sliceOffset;
   const calleeEvidence: SolvedQueryRecord[] = [];
-  if ((calleeArgs.length > 0 || calleeTailArgs.length > 0) && target === "linux-x86_64") {
+  if (calleeArgs.length > 0 || calleeTailArgs.length > 0) {
+    if (target !== "linux-x86_64" && target !== "linux-aarch64") {
+      return donePrep(usageError(`--callee and --callee-tail are supported only on linux-x86_64 and linux-aarch64 (got ${target})`));
+    }
+    const calleeArch: CalleeTargetArch = target;
     const verifiedCallees: CalleeSummaryHint[] = [];
     for (let i = 0; i < calleeArgs.length; i++) {
       const sub = proveVerifiedCallee(
@@ -2684,6 +2823,7 @@ function prepareProve(
         0,
         calleeEvidence,
         elfCalleeCtx,
+        calleeArch,
       );
       if (!sub.ok) return donePrep(sub.result);
       verifiedCallees.push(sub.summary);
@@ -2701,6 +2841,7 @@ function prepareProve(
         0,
         calleeEvidence,
         elfCalleeCtx,
+        calleeArch,
       );
       if (!sub.ok) return donePrep(sub.result);
       verifiedCallees.push(sub.summary);
@@ -2711,7 +2852,7 @@ function prepareProve(
           ? { ...hints, calleeSummaries: verifiedCallees }
           : {
               schema: "zerolang-proof-hints-v1",
-              target: "linux-x86_64",
+              target: calleeArch,
               regBindings: [],
               retBindings: [],
               invariants: [],
