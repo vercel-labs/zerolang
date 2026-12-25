@@ -17,6 +17,7 @@ import { crossCheckForArch, decodeForArch, profileVerdictForArch } from "../arch
 import type { DecodedInsn } from "../arch/insn.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import { toHex } from "./bytes.ts";
+import { classifySyscallMemoryEffect, type AllowedRangeSyscalls } from "./syscalls.ts";
 import { verifyStructure, type LeafFacts, type Violation, type WaivedSite, type WaiverWindow } from "./bounds.ts";
 import type { CallDiagnostic } from "./cfg.ts";
 import type { FlowState, ForeignAbiVerifyContext } from "./domain.ts";
@@ -128,6 +129,12 @@ export function verifyLeafWithStates(
   waiverWindows: readonly WaiverWindow[] | null = null,
   jumpTableCtx: JumpTableContext | null = null,
   abiCtx: ForeignAbiVerifyContext | null = null,
+  /**
+   * Optional range-relative offsets whose `syscall` / `svc #0` instructions were already
+   * proved allowed by `verifyElf` (`syscallPolicy`) against `project.json` `allowed_syscalls`
+   * in standalone layout. Any syscall outside this set (or when null) is refused fail-closed.
+   */
+  allowedSyscalls: AllowedRangeSyscalls | null = null,
 ): VerifyLeafWithStatesResult {
   // The profile's size limit is checked before anything else: an oversized buffer is
   // refused without hashing it, decoding it, or walking it against the allowlist.
@@ -244,6 +251,35 @@ export function verifyLeafWithStates(
       if (deferArm64JumpTable) {
         continue;
       }
+      // Standalone ELF ranges whose syscalls were already proved constant and declared in
+      // `project.json` `allowed_syscalls` by `verifyElf` (`syscallPolicy`) pass exact
+      // verified offsets here; any undeclared, unproved, or unmodeled site stays refused.
+      const provedSyscallName =
+        allowedSyscalls !== null ? (allowedSyscalls.namesByOffset.get(insn.offset) ?? null) : null;
+      const isAdmittedSyscallSite =
+        allowedSyscalls !== null &&
+        provedSyscallName !== null &&
+        insn.opClass === "syscall" &&
+        ((arch.id === "linux-aarch64" && insn.opName === "svc" && insn.immediate === 0) ||
+          (arch.id === "linux-x86_64" && insn.opName === "syscall")) &&
+        allowedSyscalls.offsets.has(insn.offset);
+      if (isAdmittedSyscallSite) {
+        if (classifySyscallMemoryEffect(provedSyscallName).kind !== "unknown") {
+          continue;
+        }
+        return {
+          ok: false,
+          result: {
+            ...base,
+            code: verdict.code,
+            message: `syscall ${provedSyscallName}: memory effects are not modeled for standalone leaf verification`,
+            offset: insn.offset,
+            bytesHex: insn.bytesHex,
+            violatedInvariant: "syscall memory effect",
+            requiredProfile: verdict.requiredProfile,
+          },
+        };
+      }
       return {
         ok: false,
         result: {
@@ -273,6 +309,7 @@ export function verifyLeafWithStates(
     jumpTableCtx,
     undefined,
     abiCtx,
+    allowedSyscalls,
   );
   if (structure.ok === false) {
     const bad = structure as Violation;
@@ -376,8 +413,20 @@ export function verifyLeaf(
   waiverWindows: readonly WaiverWindow[] | null = null,
   jumpTableCtx: JumpTableContext | null = null,
   abiCtx: ForeignAbiVerifyContext | null = null,
+  allowedSyscalls: AllowedRangeSyscalls | null = null,
 ): VerifyResult {
-  return verifyLeafWithStates(bytes, profile, callCtx, contract, source, wordOrder, waiverWindows, jumpTableCtx, abiCtx).result;
+  return verifyLeafWithStates(
+    bytes,
+    profile,
+    callCtx,
+    contract,
+    source,
+    wordOrder,
+    waiverWindows,
+    jumpTableCtx,
+    abiCtx,
+    allowedSyscalls,
+  ).result;
 }
 
 export { LEAF_PROFILE, FUNC_V2_PROFILE, SIMD_PROFILE, profileById };

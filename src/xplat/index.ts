@@ -185,6 +185,26 @@ export {
   parseArm64PilotBytes,
 } from "./portable-pilots-arm64.ts";
 export {
+  DARWIN_ARM64_LAYOUT,
+  DARWIN_ARM64_SHIM_CHUNKS,
+  DARWIN_MAX_THUNK_BYTES,
+  DARWIN_MAX_TOTAL_SHIM_BYTES,
+  auditDarwinShimBudget,
+  buildDarwinArm64Trampolines,
+  parseDarwinShimChunkBytes,
+  type DarwinShimChunk,
+} from "./darwin-arm64-shim.ts";
+export {
+  buildDarwinCodeSignature,
+  packDarwinArm64PortableMachO,
+  verifyDarwinArm64MachORederivation,
+  type PackDarwinArm64Failure,
+  type PackDarwinArm64Options,
+  type PackDarwinArm64Result,
+  type PackDarwinArm64Success,
+  type RederivationCheckResult as DarwinRederivationCheckResult,
+} from "./pack-darwin.ts";
+export {
   HOST_TRANSCRIPT_SCHEMA,
   VIRTUAL_HOST_LAYOUT,
   computeTranscriptDigest,
