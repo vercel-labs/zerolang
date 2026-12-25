@@ -16,7 +16,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
@@ -312,7 +312,48 @@ test(
       assert.equal(rCalleeMut.status, 1);
       assert.equal((JSON.parse(rCalleeMut.stdout) as { code: string }).code, "verify-receipt-image-mismatch");
 
-      // 12. Usage error on missing --receipt
+      // 12. Regression (PRRT_kwDOSejWrM7I5GbT): --dir --arch wasm32 discovers src/wasm32/*.hex (text hex, not binary .wasm)
+      const wasmBundleDir = join(tmpDir, "wasm-bundle");
+      mkdirSync(join(wasmBundleDir, "src", "wasm32"), { recursive: true });
+      copyFileSync(
+        join(ROOT, "catalog/wasm/is_leap_year@0.0.0/src/wasm32/is_leap_year.hex"),
+        join(wasmBundleDir, "src", "wasm32", "is_leap_year.hex"),
+      );
+      copyFileSync(
+        join(ROOT, "catalog/wasm/is_leap_year@0.0.0/spec.json"),
+        join(wasmBundleDir, "spec.json"),
+      );
+      const wasmReceiptPath = join(tmpDir, "wasm32.receipt.json");
+      const rWasmProve = runZeroCli(
+        [
+          "--experimental=prove",
+          "prove",
+          "--dir=" + wasmBundleDir,
+          "--arch=wasm32",
+          "--target=wasm32",
+          "--func=is_leap_year",
+          "--solver=z3",
+          "--no-cache",
+        ],
+        envWithKey,
+      );
+      assert.equal(rWasmProve.status, 0, rWasmProve.stdout + rWasmProve.stderr);
+      writeFileSync(wasmReceiptPath, rWasmProve.stdout, "utf8");
+
+      const rWasmVerify = runZeroCli(
+        [
+          "--experimental=prove",
+          "verify-receipt",
+          "--receipt=" + wasmReceiptPath,
+          "--dir=" + wasmBundleDir,
+          "--arch=wasm32",
+        ],
+        envWithKey,
+      );
+      assert.equal(rWasmVerify.status, 0, rWasmVerify.stdout + rWasmVerify.stderr);
+      assert.equal((JSON.parse(rWasmVerify.stdout) as { ok: boolean; seal_verified: boolean }).seal_verified, true);
+
+      // 13. Usage error on missing --receipt
       assert.equal(runZeroCli(["--experimental=prove", "verify-receipt"]).status, 2);
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });

@@ -3801,7 +3801,7 @@ function runVerifyReceipt(args: readonly string[]): ExperimentalResult {
     if (!disc.ok) {
       return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: disc.code, message: disc.message }));
     }
-    if (disc.arch.startsWith("wasm")) {
+    if (disc.hexPath.endsWith(".wasm")) {
       wasmPath = disc.hexPath;
     } else {
       hexPath = disc.hexPath;
