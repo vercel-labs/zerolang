@@ -276,14 +276,21 @@ export function limitsFromProfile(
   };
 }
 
+export type HostMeterResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: "out-of-fuel" | "timeout"; readonly detail: string };
+
+export type HostCallMeter = (units: number, opName: string) => HostMeterResult;
+
 export type HostFuncResult =
   | { ok: true; values: WasmValue[] }
-  | { ok: false; trap: TrapKind; detail: string };
+  | { ok: false; trap: TrapKind; stop?: undefined; detail: string }
+  | { ok: false; stop: "out-of-fuel" | "timeout"; trap?: undefined; detail: string };
 
 export type HostFunc = {
   params: number[];
   results: number[];
-  call: (args: WasmValue[], mem0: Uint8Array | null) => HostFuncResult;
+  call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter) => HostFuncResult;
 };
 
 export type HostMemory = {

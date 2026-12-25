@@ -159,8 +159,11 @@ import {
   type BreakpointSpec,
   type DebugHooks,
   type FrameSnapshot,
+  type HostCallMeter,
   type HostFunc,
+  type HostFuncResult,
   type HostGlobal,
+  type HostMeterResult,
   type ImportEntry,
   type InstantiateOptions,
   type InterferenceOptions,
@@ -1786,8 +1789,36 @@ export function step(inst: WasmInstance): StepResult {
             });
           }
           const mem0 = inst.memories.length > 0 ? (inst.memories[0] as RuntimeMemory).bytes : null;
-          const hostRes = hostFn.call(hostArgs, mem0);
+          const chargeHostFuel: HostCallMeter = (units: number, opName: string): HostMeterResult => {
+            if (inst.deadlineWallMs >= 0 && Date.now() > inst.deadlineWallMs) {
+              return {
+                ok: false,
+                reason: "timeout",
+                detail: `wall-clock timeout (${inst.limits.timeoutMs} ms) exceeded during host call ${opName}`,
+              };
+            }
+            const cost = units > 0 ? Math.ceil(units) : 0;
+            if (cost === 0) return { ok: true };
+            if (inst.fuelRemaining >= 0) {
+              if (cost > inst.fuelRemaining) {
+                inst.fuelConsumed += inst.fuelRemaining;
+                inst.fuelRemaining = 0;
+                return {
+                  ok: false,
+                  reason: "out-of-fuel",
+                  detail: `fuel exhausted during host call ${opName} after ${inst.fuelConsumed} units`,
+                };
+              }
+              inst.fuelRemaining -= cost;
+            }
+            inst.fuelConsumed += cost;
+            return { ok: true };
+          };
+          const hostRes: HostFuncResult = hostFn.call(hostArgs, mem0, chargeHostFuel);
           if (!hostRes.ok) {
+            if (hostRes.stop !== undefined) {
+              return makeStop(inst, frame, insn, hostRes.stop, hostRes.detail, null, null);
+            }
             return makeTrap(inst, frame, insn, hostRes.trap, hostRes.detail);
           }
           if (hostRes.values.length !== calleeType.results.length) {

@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 
 import { WasiPreview1Host, buildWasiPreview1Imports, i32Val, i64Val } from "../src/wasm/interp/index.ts";
-import { MAX_FIXTURE_ENTRIES } from "../src/wasm/interp/wasi-host.ts";
+import { MAX_FIXTURE_ENTRIES, MAX_WASI_IO_BYTES, MAX_WASI_RANDOM_BYTES } from "../src/wasm/interp/wasi-host.ts";
 import { decodeWasmModule } from "../src/wasm/interp/decode.ts";
 import { findWasmTemplate, materializeWasmTemplate } from "../src/wasm/templates.ts";
 import { traceWasmModule } from "../src/wasm/trace.ts";
@@ -537,6 +537,146 @@ test("CLOCKID_MONOTONIC does not go backwards when wall clock Date.now jumps bac
     assert.ok(t2 >= t1, `monotonic clock went backwards: ${String(t2)} < ${String(t1)}`);
   } finally {
     Date.now = origNow;
+    host.closeAll();
+  }
+});
+
+test("security regression: WASI bulk host calls meter fuel per byte before doing work and enforce per-call size caps", () => {
+  const encodeS32Leb = (n: number): number[] => {
+    const out: number[] = [];
+    let v = n | 0;
+    for (;;) {
+      const byte = v & 0x7f;
+      v >>= 7;
+      if ((v === 0 && (byte & 0x40) === 0) || (v === -1 && (byte & 0x40) !== 0)) {
+        out.push(byte);
+        break;
+      }
+      out.push(byte | 0x80);
+    }
+    return out;
+  };
+
+  /** Builds a minimal WASI module calling `random_get(0, reqLen)` and returning errno. */
+  const makeRandomGetModule = (reqLen: number, memPages: number): Uint8Array => {
+    const code = [
+      0x00, // 0 locals
+      0x41, 0x00, // ptr = 0
+      0x41, ...encodeS32Leb(reqLen), // len = reqLen
+      0x10, 0x00, // call 0 (random_get)
+      0x0b, // end
+    ];
+    return new Uint8Array([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...wasmSection(1, [0x02, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f, 0x60, 0x00, 0x01, 0x7f]),
+      ...wasmSection(2, [0x01, ...wasmStr("wasi_snapshot_preview1"), ...wasmStr("random_get"), 0x00, 0x00]),
+      ...wasmSection(3, [0x01, 0x01]),
+      ...wasmSection(5, [0x01, 0x01, memPages, memPages]),
+      ...wasmSection(7, [0x02, ...wasmStr("memory"), 0x02, 0x00, ...wasmStr("run"), 0x00, 0x01]),
+      ...wasmSection(10, [0x01, code.length, ...code]),
+    ]);
+  };
+
+  // 1. Tiny fuel budget + big random_get (64 KiB) with wall-clock timeout disabled traps out-of-fuel
+  //    before writing any bytes to guest linear memory.
+  const bigRandMod = makeRandomGetModule(MAX_WASI_RANDOM_BYTES, 2);
+  const lowFuelRep = traceWasmModule(bigRandMod, {
+    exportName: "run",
+    fuel: 100,
+    timeoutMs: -1,
+    wasiTestSeed: 7,
+    memDump: { offset: 0, len: 16 },
+  });
+  assert.equal(lowFuelRep.ok, false);
+  assert.equal(lowFuelRep.status, "stopped");
+  assert.equal(lowFuelRep.code, "out-of-fuel");
+  assert.equal(lowFuelRep.reason, "out-of-fuel");
+  assert.equal(lowFuelRep.memDumpHex, "00".repeat(16));
+
+  // 2. With sufficient fuel for the byte cost, the exact same 64 KiB random_get succeeds.
+  const okFuelRep = traceWasmModule(bigRandMod, {
+    exportName: "run",
+    fuel: MAX_WASI_RANDOM_BYTES + 100,
+    timeoutMs: -1,
+    wasiTestSeed: 7,
+  });
+  assert.equal(okFuelRep.ok, true, okFuelRep.detail ?? undefined);
+  assert.equal(okFuelRep.values[0]?.dec, "0");
+  assert.ok(okFuelRep.fuelConsumed >= MAX_WASI_RANDOM_BYTES);
+
+  // 3. Per-call size cap rejects random_get > MAX_WASI_RANDOM_BYTES with WASI_EINVAL (28).
+  const overCapRandMod = makeRandomGetModule(MAX_WASI_RANDOM_BYTES + 1, 2);
+  const overCapRep = traceWasmModule(overCapRandMod, {
+    exportName: "run",
+    fuel: 200_000,
+    timeoutMs: -1,
+    wasiTestSeed: 7,
+  });
+  assert.equal(overCapRep.ok, true);
+  assert.equal(overCapRep.values[0]?.dec, "28"); // WASI_EINVAL
+
+  // 4. Tiny fuel budget + bulk fd_write (32 KiB) stops out-of-fuel before copying stdout.
+  const makeBulkWriteModule = (writeLen: number): Uint8Array => {
+    const code = [
+      0x00,
+      0x41, 0x01, // fd = stdout
+      0x41, 0x00, // iovs = 0
+      0x41, 0x01, // iovs_len = 1
+      0x41, 0x10, // nwritten = 16
+      0x10, 0x00, // call fd_write
+      0x0b,
+    ];
+    const lenBytes = [
+      writeLen & 0xff,
+      (writeLen >>> 8) & 0xff,
+      (writeLen >>> 16) & 0xff,
+      (writeLen >>> 24) & 0xff,
+    ];
+    return new Uint8Array([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...wasmSection(1, [0x02, 0x60, 0x04, 0x7f, 0x7f, 0x7f, 0x7f, 0x01, 0x7f, 0x60, 0x00, 0x01, 0x7f]),
+      ...wasmSection(2, [0x01, ...wasmStr("wasi_snapshot_preview1"), ...wasmStr("fd_write"), 0x00, 0x00]),
+      ...wasmSection(3, [0x01, 0x01]),
+      ...wasmSection(5, [0x01, 0x01, 2, 2]),
+      ...wasmSection(7, [0x02, ...wasmStr("memory"), 0x02, 0x00, ...wasmStr("run"), 0x00, 0x01]),
+      ...wasmSection(10, [0x01, code.length, ...code]),
+      ...wasmSection(11, [0x01, 0x00, 0x41, 0x00, 0x0b, 0x08, 0x20, 0x00, 0x00, 0x00, ...lenBytes]),
+    ]);
+  };
+
+  const writeLowFuel = traceWasmModule(makeBulkWriteModule(32 * 1024), {
+    exportName: "run",
+    fuel: 100,
+    timeoutMs: -1,
+  });
+  assert.equal(writeLowFuel.ok, false);
+  assert.equal(writeLowFuel.status, "stopped");
+  assert.equal(writeLowFuel.code, "out-of-fuel");
+  assert.equal(writeLowFuel.wasi?.stdoutHex, "");
+
+  // 5. Per-call size cap rejects fd_write, fd_read, and fd_readdir > MAX_WASI_IO_BYTES with WASI_EINVAL (28).
+  const overCapWrite = traceWasmModule(makeBulkWriteModule(MAX_WASI_IO_BYTES + 1), {
+    exportName: "run",
+    fuel: 200_000,
+    timeoutMs: -1,
+  });
+  assert.equal(overCapWrite.ok, true);
+  assert.equal(overCapWrite.values[0]?.dec, "28"); // WASI_EINVAL
+
+  const host = new WasiPreview1Host({ stdin: new Uint8Array(MAX_WASI_IO_BYTES + 16) });
+  try {
+    const mem = new Uint8Array(MAX_WASI_IO_BYTES + 64);
+    const dv = new DataView(mem.buffer);
+    dv.setUint32(0, 32, true);
+    dv.setUint32(4, MAX_WASI_IO_BYTES + 1, true);
+    const readRes = host.makeHostFunc("fd_read")!.call([i32Val(0), i32Val(0), i32Val(1), i32Val(16)], mem);
+    assert.equal(readRes.ok, true);
+    if (readRes.ok) assert.equal(readRes.values[0]?.a, 28); // WASI_EINVAL
+
+    const readdirRes = host.makeHostFunc("fd_readdir")!.call([i32Val(3), i32Val(32), i32Val(MAX_WASI_IO_BYTES + 1), i64Val(0, 0), i32Val(16)], mem);
+    assert.equal(readdirRes.ok, true);
+    if (readdirRes.ok) assert.equal(readdirRes.values[0]?.a, 28); // WASI_EINVAL
+  } finally {
     host.closeAll();
   }
 });
