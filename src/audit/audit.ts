@@ -214,6 +214,7 @@ function emptyByKind(): Record<string, number> {
 function totalCodeBytesOf(project: Project): number {
   let total = 0;
   for (const range of project.file.ranges) {
+    if (range.kind === "data") continue;
     total += range.used_length;
   }
   return total;

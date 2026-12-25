@@ -111,7 +111,7 @@ export type ProjectVerifyOptions = {
 
 export type RangeVerifySummary = {
   range_id: string;
-  kind: "authored" | "catalog";
+  kind: "authored" | "catalog" | "data";
   ok: boolean;
   code: string;
   message: string;
@@ -387,6 +387,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     const authored: AuthoredRange[] = [];
     for (let i = 0; i < project.file.ranges.length; i++) {
       const r = project.file.ranges[i]!;
+      if (r.kind === "data") continue;
       authored.push({
         range_id: r.range_id,
         file_offset: r.file_offset,
@@ -675,6 +676,21 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     let cachedRoRegions: RoDataRegion[] | null = null;
     for (let i = 0; i < project.file.ranges.length; i++) {
       const range = project.file.ranges[i]!;
+      if (range.kind === "data") {
+        rangeSummaries.push({
+          range_id: range.range_id,
+          kind: "data",
+          ok: true,
+          code: "verified",
+          message: "non-executable data range",
+          cached: false,
+          waived_by: null,
+          bytes: range.used_length,
+          offset: null,
+        });
+        verifiedCount += 1;
+        continue;
+      }
       if (range.catalog !== undefined) {
         const outcome = catalogOutcomes.get(range.range_id);
         if (outcome === undefined || outcome.ok === false) {

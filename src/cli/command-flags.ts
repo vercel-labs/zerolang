@@ -18,9 +18,9 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["catalog place", ["project", "bundle", "id", "catalog-dir", "range", "compact", "no-compact"]],
   ["catalog search", ["catalog-dir", "target", "profile", "domain", "q", "limit", "compact", "no-compact"]],
   ["catalog show", ["catalog-dir", "id", "target", "hex", "out", "compact", "no-compact"]],
-  ["create", ["template", "target", "abi", "range", "leaf", "intent-file", "tests-file", "compact", "no-compact"]],
-  ["init", ["template", "target", "abi", "range", "leaf", "intent-file", "tests-file", "compact", "no-compact"]],
-  ["new", ["template", "target", "abi", "range", "leaf", "intent-file", "tests-file", "compact", "no-compact"]],
+  ["create", ["template", "target", "abi", "range", "leaf", "allow-syscalls", "intent-file", "tests-file", "compact", "no-compact"]],
+  ["init", ["template", "target", "abi", "range", "leaf", "allow-syscalls", "intent-file", "tests-file", "compact", "no-compact"]],
+  ["new", ["template", "target", "abi", "range", "leaf", "allow-syscalls", "intent-file", "tests-file", "compact", "no-compact"]],
   ["observe", ["project", "range", "flow", "compact", "no-compact"]],
   ["read", ["project", "range", "flow", "compact", "no-compact"]],
   ["edit", ["project", "range", "offset", "expected", "new", "compact", "no-compact"]],
@@ -46,6 +46,8 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["skills", ["all"]],
   ["host-features", []],
   ["project-abi", ["project", "abi", "compact", "no-compact"]],
+  ["project-range", ["project", "add", "offset", "capacity", "kind", "compact", "no-compact"]],
+  ["project-syscalls", ["project", "allow-syscalls", "compact", "no-compact"]],
   ["offset", ["project", "range", "file", "at", "expected", "new", "target", "compact", "no-compact"]],
 ]);
 

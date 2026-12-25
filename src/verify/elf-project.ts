@@ -139,6 +139,7 @@ export function verifyElfAgainstProject(
   }
   const ranges: AuthoredRange[] = [];
   for (const range of loaded.project.file.ranges) {
+    if (range.kind === "data") continue;
     ranges.push({
       range_id: range.range_id,
       file_offset: range.file_offset,

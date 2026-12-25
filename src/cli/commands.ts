@@ -81,6 +81,10 @@ import {
   rangeBoundsFor,
   rangeBytes,
   testsDigest,
+  MAX_IMAGE_BYTES,
+  isSafeRangeId,
+  rangeOverlap,
+  resolveProjectAllowedSyscallsArg,
   trapByteForTarget,
   usedBytes,
   type Project,
@@ -914,6 +918,10 @@ export function verifyRangesScoped(
     if (scopeRangeId !== null && range.range_id !== scopeRangeId) {
       continue;
     }
+    if (range.kind === "data") {
+      // Non-executable container/ELF-header/rodata ranges are never decoded as instructions.
+      continue;
+    }
     const slack = slackRefusal(app, range.range_id, range.file_offset, range.used_length, range.capacity, trapByte, target);
     if (slack !== null) {
       return { refusal: slack, verifiedRanges };
@@ -1391,9 +1399,27 @@ function createCommand(args: Args): number {
   } else if (leaf === null) {
     return usageError("create needs --leaf \"<hex>\" for the first range");
   }
-  const first = ranges[0] as RangeSpec;
+  let firstCodeRange: RangeSpec | null = null;
+  for (let i = 0; i < ranges.length; i++) {
+    if (ranges[i]!.kind !== "data") {
+      firstCodeRange = ranges[i]!;
+      break;
+    }
+  }
+  const first = firstCodeRange ?? (ranges[0] as RangeSpec);
   if (leaf.length > first.capacity) {
     return refuse("capacity-overflow", "the leaf is larger than the first range's capacity");
+  }
+  const allowSyscallsArg = flagValue(args, "allow-syscalls");
+  let initialAllowedSyscalls: string[] | undefined = undefined;
+  if (allowSyscallsArg !== null) {
+    const resolvedSys = resolveProjectAllowedSyscallsArg(allowSyscallsArg, shaped.target);
+    if (resolvedSys.ok === false) {
+      return usageError(resolvedSys.message);
+    }
+    if (resolvedSys.syscalls !== null) {
+      initialAllowedSyscalls = resolvedSys.syscalls;
+    }
   }
   if (isWasmTarget(shaped.target)) {
     return refuse(
@@ -1417,7 +1443,9 @@ function createCommand(args: Args): number {
     }
   }
   for (const range of ranges) {
-    range.used_length = 0;
+    if (range.kind !== "data") {
+      range.used_length = 0;
+    }
   }
   first.used_length = leaf.length;
   const trapByte = trapByteForTarget(shaped.target);
@@ -1425,6 +1453,13 @@ function createCommand(args: Args): number {
   const app: number[] = [];
   for (let i = 0; i < end; i++) {
     app.push(shapedArch !== null ? trapByteAt(shapedArch, i) : trapByte);
+  }
+  for (const range of ranges) {
+    if (range.kind === "data") {
+      for (let i = 0; i < range.capacity; i++) {
+        app[range.file_offset + i] = 0;
+      }
+    }
   }
   for (let i = 0; i < shaped.header.length; i++) {
     app[i] = shaped.header[i] as number;
@@ -1462,6 +1497,9 @@ function createCommand(args: Args): number {
   }
 
   const file: ProjectFile = { schema: PROJECT_SCHEMA, target: shaped.target, abi: shaped.abi, ranges };
+  if (initialAllowedSyscalls !== undefined) {
+    file.allowed_syscalls = initialAllowedSyscalls;
+  }
   try {
     mkdirSync(join(target, "tests"), { recursive: true });
   } catch (error) {
@@ -4108,6 +4146,7 @@ function projectAbiCommand(parsed: Args): number {
   }
   for (let i = 0; i < project.file.ranges.length; i++) {
     const r = project.file.ranges[i]!;
+    if (r.kind === "data") continue;
     if (r.capacity > bounds.maxBytes) {
       return refuse(
         "capacity-overflow",
@@ -4128,6 +4167,9 @@ function projectAbiCommand(parsed: Args): number {
   if (project.file.memory_subregions !== undefined) {
     updated.memory_subregions = project.file.memory_subregions;
   }
+  if (project.file.allowed_syscalls !== undefined) {
+    updated.allowed_syscalls = project.file.allowed_syscalls;
+  }
   writeFileSync(projectPath(dir), JSON.stringify(updated, null, 2) + "\n", "utf8");
   const abiPayload = {
     ok: true,
@@ -4138,6 +4180,135 @@ function projectAbiCommand(parsed: Args): number {
     abi: nextAbi,
   };
   emit(abiMode.compact ? JSON.stringify(abiPayload) : JSON.stringify(abiPayload, null, 2));
+  return EXIT_OK;
+}
+
+function projectRangeCommand(parsed: Args): number {
+  const mode = resolveOutputModeFromFlags(hasFlag(parsed, "compact"), hasFlag(parsed, "no-compact"));
+  if (mode.ok === false) return usageError(mode.detail);
+  const dir = flagValue(parsed, "project") ?? (parsed.positionals.length > 0 ? (parsed.positionals[0] as string) : null);
+  const rangeId = flagValue(parsed, "add");
+  const offsetRaw = flagValue(parsed, "offset");
+  const capacityRaw = flagValue(parsed, "capacity");
+  const kindRaw = flagValue(parsed, "kind") ?? "code";
+  if (dir === null || rangeId === null || offsetRaw === null || capacityRaw === null) {
+    return usageError("project-range requires --project <dir> --add <range_id> --offset <n> --capacity <n> [--kind code|data]");
+  }
+  if (!isSafeRangeId(rangeId)) {
+    return usageError(`range id "${rangeId}" must start with an ASCII letter or digit and use only letters, digits, ., _, or -`);
+  }
+  if (kindRaw !== "code" && kindRaw !== "data") {
+    return usageError(`unknown --kind "${kindRaw}"; expected "code" or "data"`);
+  }
+  const fileOffset = Number(offsetRaw);
+  const capacity = Number(capacityRaw);
+  if (!Number.isSafeInteger(fileOffset) || fileOffset < 0 || !Number.isSafeInteger(capacity) || capacity <= 0) {
+    return usageError("--offset must be a non-negative integer and --capacity must be a positive integer");
+  }
+  const loaded = loadProject(dir);
+  if (loaded.ok === false) return refuse(loaded.code, loaded.message);
+  const project = loaded.project;
+  const bounds = rangeBoundsFor(project.file.target, project.file.abi);
+  if (bounds.ok === false) return refuse(bounds.code, bounds.message);
+  if (kindRaw === "code" && capacity > bounds.maxBytes) {
+    return refuse(
+      "capacity-overflow",
+      `range ${rangeId} capacity ${String(capacity)} exceeds ${bounds.profileId}'s ${String(bounds.maxBytes)}-byte limit (upgrade ABI with zero project-abi --abi zerolang-module-v1 for up to 16384 B)`,
+    );
+  }
+  if (fileOffset + capacity > MAX_IMAGE_BYTES) {
+    return refuse("capacity-overflow", `range ${rangeId} ends at ${String(fileOffset + capacity)}, past the ${String(MAX_IMAGE_BYTES)}-byte image bound`);
+  }
+
+  const nextRange: RangeSpec =
+    kindRaw === "data"
+      ? { range_id: rangeId, file_offset: fileOffset, capacity, used_length: capacity, allowed_edges: [], kind: "data" }
+      : { range_id: rangeId, file_offset: fileOffset, capacity, used_length: 0, allowed_edges: [] };
+  const nextRanges: RangeSpec[] = [];
+  for (let i = 0; i < project.file.ranges.length; i++) {
+    nextRanges.push(project.file.ranges[i]!);
+  }
+  nextRanges.push(nextRange);
+  const overlap = rangeOverlap(nextRanges);
+  if (overlap !== null) return refuse(overlap.code, overlap.message);
+
+  // Extend app.bin if the new range reaches past its current length.
+  const needed = fileOffset + capacity;
+  if (needed > project.app.length) {
+    const nextApp: number[] = project.app.slice();
+    const arch = archById(project.file.target);
+    const trapByte = trapByteForTarget(project.file.target);
+    for (let i = project.app.length; i < needed; i++) {
+      const inData = kindRaw === "data" && i >= fileOffset;
+      nextApp.push(inData ? 0 : arch !== null ? trapByteAt(arch, i) : trapByte);
+    }
+    try {
+      writeFileSync(join(dir, "app"), Buffer.from(nextApp));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return refuse("store-unavailable", "cannot extend app image: " + msg);
+    }
+  }
+
+  const updated: ProjectFile = {
+    schema: project.file.schema,
+    target: project.file.target,
+    abi: project.file.abi,
+    ranges: nextRanges,
+  };
+  if (project.file.catalog_ranges !== undefined) updated.catalog_ranges = project.file.catalog_ranges;
+  if (project.file.memory_subregions !== undefined) updated.memory_subregions = project.file.memory_subregions;
+  if (project.file.allowed_syscalls !== undefined) updated.allowed_syscalls = project.file.allowed_syscalls;
+  const written = writeProjectFile(dir, updated);
+  if (written !== null) return refuse(written.code, written.message);
+
+  const payload = {
+    ok: true,
+    code: "project-range-added",
+    project: dir,
+    range: nextRange,
+    ranges: nextRanges.length,
+  };
+  emit(mode.compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2));
+  return EXIT_OK;
+}
+
+function projectSyscallsCommand(parsed: Args): number {
+  const mode = resolveOutputModeFromFlags(hasFlag(parsed, "compact"), hasFlag(parsed, "no-compact"));
+  if (mode.ok === false) return usageError(mode.detail);
+  const dir = flagValue(parsed, "project") ?? (parsed.positionals.length > 0 ? (parsed.positionals[0] as string) : null);
+  const allowRaw = flagValue(parsed, "allow-syscalls");
+  if (dir === null || allowRaw === null) {
+    return usageError("project-syscalls requires --project <dir> --allow-syscalls <list|elf-static|none>");
+  }
+  const loaded = loadProject(dir);
+  if (loaded.ok === false) return refuse(loaded.code, loaded.message);
+  const project = loaded.project;
+  const resolved = resolveProjectAllowedSyscallsArg(allowRaw, project.file.target);
+  if (resolved.ok === false) return usageError(resolved.message);
+
+  const updated: ProjectFile = {
+    schema: project.file.schema,
+    target: project.file.target,
+    abi: project.file.abi,
+    ranges: project.file.ranges,
+  };
+  if (project.file.catalog_ranges !== undefined) updated.catalog_ranges = project.file.catalog_ranges;
+  if (project.file.memory_subregions !== undefined) updated.memory_subregions = project.file.memory_subregions;
+  if (resolved.syscalls !== null) {
+    updated.allowed_syscalls = resolved.syscalls;
+  }
+  const written = writeProjectFile(dir, updated);
+  if (written !== null) return refuse(written.code, written.message);
+
+  const payload = {
+    ok: true,
+    code: "project-syscalls-updated",
+    project: dir,
+    target: project.file.target,
+    allowed_syscalls: resolved.syscalls ?? [],
+  };
+  emit(mode.compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2));
   return EXIT_OK;
 }
 
@@ -4225,6 +4396,12 @@ export function runCli(argv: readonly string[]): number {
   }
   if (command === "project-abi") {
     return projectAbiCommand(parsed);
+  }
+  if (command === "project-range") {
+    return projectRangeCommand(parsed);
+  }
+  if (command === "project-syscalls") {
+    return projectSyscallsCommand(parsed);
   }
   if (command === "offset") {
     return offsetCommand({
