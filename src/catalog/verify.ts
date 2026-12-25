@@ -40,6 +40,7 @@ import {
   gcdAlign,
   isValidRequiredAlign,
   MAX_ALIGN,
+  defaultEntryStackResidue,
   stackAccessAlign,
   type EntryStackResidue,
 } from "../verify/align.ts";
@@ -2308,7 +2309,8 @@ function entryStateFor(contract: RoutineContract, arch: ArchDescriptor): CatStat
     ineqs: [],
     affineCaps: [],
     arenaDescWritten: false,
-    entryStackResidue: contract.abi.stack_align === 16 ? "mod16_8" : "mod8_any",
+    entryStackResidue:
+      contract.abi.stack_align === 16 ? defaultEntryStackResidue(arch.callReturnPushBytes) : "mod8_any",
   };
 }
 

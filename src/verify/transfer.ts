@@ -11,7 +11,7 @@ import { DEFAULT_ARCH, archById, archGprIndex, archNormalizeReg, type ArchDescri
 import type { Arm64OperandModifier, DecodedInsn, MemAccess, OperandWidth } from "../arch/insn.ts";
 import { applyCallContract, type CallTarget } from "./calls.ts";
 import { dominates, type Cfg, type Violation } from "./cfg.ts";
-import { andMaskRounding } from "./align.ts";
+import { andMaskRounding, defaultEntryStackResidue } from "./align.ts";
 import { negateCondition, normalizeCond, signedCondAsUnsigned, unsignedCond } from "./cond.ts";
 import {
   MAX_ALIGN,
@@ -3188,7 +3188,7 @@ export function solveFlow(
           lenHi: profile.maxInputBytes,
           lengthRegion: "buf",
           regions: [],
-          frame: emptyFrame(),
+          frame: emptyFrame(defaultEntryStackResidue(arch.callReturnPushBytes)),
           flags: null,
           written: noWritten(arch.gprCount),
         }
