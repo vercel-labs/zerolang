@@ -179,3 +179,20 @@ export {
   PORTABLE_PINGPONG_X64_HEX,
   parsePortablePingpongBytes,
 } from "./portable-pingpong.ts";
+export {
+  PORTABLE_CAT_ARM64,
+  PORTABLE_ECHO_ARM64,
+  parseArm64PilotBytes,
+} from "./portable-pilots-arm64.ts";
+export {
+  HOST_TRANSCRIPT_SCHEMA,
+  VIRTUAL_HOST_LAYOUT,
+  computeTranscriptDigest,
+  replayArm64Transcript,
+  runArm64PortableEmulated,
+  type HostCallTranscript,
+  type HostCallTranscriptEntry,
+  type VirtualFsInitialFile,
+  type VirtualHostRunOptions,
+  type VirtualHostRunResult,
+} from "./virtual-host.ts";
