@@ -271,7 +271,11 @@ export function commandOf(argv: readonly string[]): string {
 /** True when the command line asks for the help message. */
 export function wantsHelp(argv: readonly string[]): boolean {
   const command = commandOf(argv);
-  return command === "--help" || command === "-h" || command === "help";
+  if (command === "--help" || command === "-h") return true;
+  if (command === "help") {
+    return argv.length === 3 || (argv.length === 4 && argv[3] === "--json");
+  }
+  return false;
 }
 
 /** What an experimental command printed, and the status it ended with. */

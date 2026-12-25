@@ -9,6 +9,7 @@
  */
 import { runCli, VERSION } from "./cli/commands.ts";
 import { unknownFlagMessage } from "./cli/command-flags.ts";
+import { maybeRunCommandHelp } from "./cli/command-help.ts";
 import { EVALUATOR_COMMANDS, runEvaluator } from "./evaluator.ts";
 import {
   HEX_INDEX_COMMANDS,
@@ -73,6 +74,12 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
         return runExperimentalProveLsp(argv.slice(3), VERSION);
       }
     }
+  }
+  const cmdHelp = maybeRunCommandHelp(argv);
+  if (cmdHelp !== null) {
+    process.stdout.write(cmdHelp.stdout);
+    process.stderr.write(cmdHelp.stderr);
+    return cmdHelp.status;
   }
   if (command === "mcp") {
     if (argv.length !== 3) {

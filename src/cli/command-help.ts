@@ -1,0 +1,302 @@
+/**
+ * Focused per-command help (`zero <cmd> --help`, `zero <cmd> -h`, `zero help <cmd>`).
+ *
+ * Extracts the matching block(s) from the top-level `USAGE` text and pairs them with the
+ * command's accepted flags so callers inspect one command (~200-400 B) without dumping the
+ * full multi-kilobyte `zero --help` reference or failing with `<cmd> has no flag --help`.
+ */
+import { ALL_COMMANDS, USAGE } from "./commands.ts";
+import { knownFlagsFor } from "./command-flags.ts";
+
+const EXIT_OK = 0;
+const EXIT_USAGE = 2;
+
+export type CommandHelpReply = {
+  status: number;
+  stdout: string;
+  stderr: string;
+};
+
+/** Aliases mapped to their canonical command name in `USAGE`. */
+const COMMAND_ALIASES: ReadonlyMap<string, string> = new Map<string, string>([
+  ["init", "create"],
+  ["read", "observe"],
+]);
+
+/** Commands that take a second-word subcommand in `USAGE` / `COMMAND_FLAGS`. */
+const TWO_WORD_SUBCOMMANDS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
+  ["catalog", ["validate", "verify", "search", "show", "place"]],
+  ["offset", ["propose"]],
+  ["skills", ["list", "get", "path"]],
+  ["coverage", ["report", "show", "export", "merge"]],
+]);
+
+/** Commands that parse flags in their own argument loops instead of `COMMAND_FLAGS`. */
+const SELF_CHECKED_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
+  [
+    "run-leaf",
+    [
+      "code", "code-hex", "file", "elf", "symbol", "symbol-va", "target", "profile",
+      "stdin", "stdin-hex", "case", "cases", "u64", "timeout-ms", "cpu-ms", "rss-bytes",
+      "break-offset", "watch-addr", "unverified", "allow-no-namespaces", "timings",
+      "compact", "no-compact",
+    ],
+  ],
+  [
+    "trace-leaf",
+    [
+      "code", "code-hex", "file", "elf", "symbol", "symbol-va", "target", "profile",
+      "stdin", "stdin-hex", "u64", "max-steps", "predict", "timeout-ms", "cpu-ms",
+      "rss-bytes", "break-offset", "watch-addr", "unverified", "allow-no-namespaces",
+      "timings",
+    ],
+  ],
+  [
+    "run-elf",
+    [
+      "elf", "project", "target", "stdin", "stdin-hex", "arg", "timeout-ms", "cpu-ms",
+      "rss-bytes", "max-rss-bytes", "allow-advisory-rss", "cgroup-root", "break-offset",
+      "watch-addr", "unverified", "allow-no-namespaces", "timings", "compact", "no-compact",
+    ],
+  ],
+  [
+    "fuzz",
+    [
+      "elf", "project", "source", "iterations", "seed", "max-len", "timeout-ms",
+      "cpu-ms", "rss-bytes", "unverified", "allow-no-namespaces",
+    ],
+  ],
+  [
+    "trace",
+    [
+      "wasm", "hex", "file", "invoke", "arg", "stdin", "stdin-hex", "max-steps",
+      "fuel", "timeout-ms", "max-memory", "max-depth", "target", "profile",
+    ],
+  ],
+  [
+    "coverage",
+    [
+      "project", "counters", "source", "range", "format", "out", "only-uncovered",
+      "wasm", "cases", "target", "profile", "invoke", "fuel", "timeout-ms", "max-memory",
+    ],
+  ],
+  ["mcp", []],
+]);
+
+/** Fallback one-line summaries for stable commands omitted from the top-level `USAGE` block. */
+const FALLBACK_USAGE: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
+  ["host-features", ["  zero host-features [--json]             probe host ISA levels and runnable profiles"]],
+  [
+    "project-abi",
+    [
+      "  zero project-abi --project <dir> --abi <profile> [--compact | --no-compact]",
+      "                                          switch the leaf ABI profile recorded in project.json",
+    ],
+  ],
+  [
+    "infer-contract",
+    [
+      "  zero infer-contract (--hex <hex> | --file <path> | --elf <path> --symbol <name>) [--target <id>] [--json]",
+      "                                          infer a draft routine contract from verified bytes",
+    ],
+  ],
+]);
+
+/** Flags whose immediately following argument is free-form user text, not a CLI switch. */
+const TEXT_VALUE_FLAGS: ReadonlySet<string> = new Set<string>([
+  "--query",
+  "--text",
+  "--comment",
+  "--q",
+  "--match",
+  "--stdin",
+  "--arg",
+  "--leaf",
+  "--hex",
+  "--code-hex",
+  "--stdin-hex",
+  "--expected",
+  "--new",
+  "--case",
+  "--id",
+]);
+
+function isKnownTopCommand(cmd: string): boolean {
+  if (cmd.startsWith("--") || cmd === "") return false;
+  if (COMMAND_ALIASES.has(cmd)) return true;
+  if (ALL_COMMANDS.indexOf(cmd) >= 0) return true;
+  return false;
+}
+
+function hasHelpSwitch(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    const tok = args[i] as string;
+    if (tok === "--") return false;
+    if (TEXT_VALUE_FLAGS.has(tok)) {
+      i += 1;
+      continue;
+    }
+    if (tok === "--help" || tok === "-h") {
+      return true;
+    }
+  }
+  return false;
+}
+
+function firstNonFlagArg(args: readonly string[]): string | null {
+  for (let i = 0; i < args.length; i++) {
+    const tok = args[i] as string;
+    if (tok.startsWith("-")) continue;
+    return tok;
+  }
+  return null;
+}
+
+function extractUsageBlocks(prefix: string): string[] {
+  const lines = USAGE.split("\n");
+  const out: string[] = [];
+  let capturing = false;
+  const headerPrefix = "  zero " + prefix;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i] as string;
+    if (line.startsWith("  zero ")) {
+      const rest = line.slice(headerPrefix.length);
+      if (line.startsWith(headerPrefix) && (rest.length === 0 || rest.startsWith(" "))) {
+        capturing = true;
+        out.push(line);
+      } else {
+        capturing = false;
+      }
+      continue;
+    }
+    if (capturing) {
+      if (line.startsWith("    ")) {
+        out.push(line);
+      } else {
+        capturing = false;
+      }
+    }
+  }
+  return out;
+}
+
+function flagsForKey(key: string): string[] {
+  const fromTable = knownFlagsFor(key);
+  if (fromTable !== null) {
+    const out: string[] = [];
+    for (let i = 0; i < fromTable.length; i++) {
+      out.push("--" + (fromTable[i] as string));
+    }
+    out.push("--json");
+    return out;
+  }
+  const selfChecked = SELF_CHECKED_FLAGS.get(key);
+  if (selfChecked !== undefined) {
+    const out: string[] = [];
+    for (let i = 0; i < selfChecked.length; i++) {
+      out.push("--" + (selfChecked[i] as string));
+    }
+    if (key !== "mcp") out.push("--json");
+    return out;
+  }
+  const space = key.indexOf(" ");
+  if (space > 0) {
+    return flagsForKey(key.slice(0, space));
+  }
+  return [];
+}
+
+function formatCommandHelp(displayKey: string, lookupKey: string, wantsJson: boolean): CommandHelpReply {
+  let blocks = extractUsageBlocks(lookupKey);
+  if (blocks.length === 0) {
+    const fallback = FALLBACK_USAGE.get(lookupKey);
+    if (fallback !== undefined) {
+      blocks = [...fallback];
+    }
+  }
+  const flags = flagsForKey(lookupKey);
+  if (wantsJson) {
+    const trimmedUsage: string[] = [];
+    for (let i = 0; i < blocks.length; i++) {
+      trimmedUsage.push((blocks[i] as string).trim());
+    }
+    return {
+      status: EXIT_OK,
+      stdout: JSON.stringify({ ok: true, command: displayKey, usage: trimmedUsage, flags }) + "\n",
+      stderr: "",
+    };
+  }
+  const outLines: string[] = [];
+  if (displayKey !== lookupKey) {
+    outLines.push(`zero ${displayKey} (alias of zero ${lookupKey})`);
+  }
+  for (let i = 0; i < blocks.length; i++) {
+    outLines.push(blocks[i] as string);
+  }
+  if (flags.length > 0) {
+    outLines.push("Flags: " + flags.join(", "));
+  }
+  return {
+    status: EXIT_OK,
+    stdout: outLines.join("\n") + "\n",
+    stderr: "",
+  };
+}
+
+/**
+ * Checks whether `argv` asks for focused help on a specific command:
+ * - `zero <cmd> [--help | -h] [--json]`
+ * - `zero <cmd> <subcmd> [--help | -h] [--json]`
+ * - `zero help <cmd> [<subcmd>] [--json]`
+ *
+ * Returns `null` when `argv` is not a per-command help request (or when `<cmd>` is unknown
+ * in `<cmd> --help`, letting normal unknown-command handling reject it with exit 2).
+ */
+export function maybeRunCommandHelp(argv: readonly string[]): CommandHelpReply | null {
+  if (argv.length < 4) return null;
+  const first = argv[2] as string;
+  const rest = argv.slice(3);
+  const wantsJson = rest.indexOf("--json") >= 0;
+
+  if (first === "help") {
+    const target = firstNonFlagArg(rest);
+    if (target === null) return null;
+    if (!isKnownTopCommand(target)) {
+      return {
+        status: EXIT_USAGE,
+        stdout: "",
+        stderr: JSON.stringify({ ok: false, error: "unknown-command", message: "unknown command: " + target }) + "\n",
+      };
+    }
+    const canonical = COMMAND_ALIASES.get(target) ?? target;
+    const afterTarget: string[] = [];
+    let skipped = false;
+    for (let i = 0; i < rest.length; i++) {
+      const tok = rest[i] as string;
+      if (!skipped && tok === target) {
+        skipped = true;
+        continue;
+      }
+      afterTarget.push(tok);
+    }
+    const sub = firstNonFlagArg(afterTarget);
+    const validSubs = TWO_WORD_SUBCOMMANDS.get(canonical);
+    if (sub !== null && validSubs !== undefined && validSubs.indexOf(sub) >= 0) {
+      const key = canonical + " " + sub;
+      return formatCommandHelp(key, key, wantsJson);
+    }
+    return formatCommandHelp(target, canonical, wantsJson);
+  }
+
+  if (!isKnownTopCommand(first)) return null;
+  if (!hasHelpSwitch(rest)) return null;
+
+  const canonical = COMMAND_ALIASES.get(first) ?? first;
+  const sub = firstNonFlagArg(rest);
+  const validSubs = TWO_WORD_SUBCOMMANDS.get(canonical);
+  if (sub !== null && validSubs !== undefined && validSubs.indexOf(sub) >= 0) {
+    const key = canonical + " " + sub;
+    return formatCommandHelp(key, key, wantsJson);
+  }
+  return formatCommandHelp(first, canonical, wantsJson);
+}

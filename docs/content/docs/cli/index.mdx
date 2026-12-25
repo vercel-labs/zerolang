@@ -67,6 +67,9 @@ on the built-in interpreter.
 | `zero symbols` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Lists function symbols inside an ELF64 binary and audits `PT_LOAD` mapping and dynamic relocations |
 
 `--version` and `--help` also answer to the words `version` and `help`, and to `-v` and `-h`.
+Passing `--help` or `-h` to any command (or running `zero help <command> [<subcommand>]`) prints
+that command's usage lines and accepted flags without executing it; adding `--json` prints a
+single-line `{ ok, command, usage, flags }` report.
 `create` also answers to `init`, and `observe` also answers to `read`.
 
 ### Experimental commands (opt-in)
