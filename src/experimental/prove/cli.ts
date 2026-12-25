@@ -3512,9 +3512,7 @@ function runScaffold(args: readonly string[]): ExperimentalResult {
     );
   }
   const maxGapExpandBytes =
-    offRes.value === null && lenRes.value === null
-      ? profile.maxLeafBytes
-      : Math.min(maxSliceFileBytes, start + (lenRes.value ?? profile.maxLeafBytes));
+    offRes.value === null && lenRes.value === null ? profile.maxLeafBytes : maxSliceFileBytes;
 
   const hexFile = readBoundedUtf8(hexPath, "hex");
   if (!hexFile.ok) return hexFile.result;

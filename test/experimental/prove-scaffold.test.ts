@@ -360,6 +360,12 @@ test("buildProofScaffold infers ABI bindings, loop cutpoints, counters, and rank
     assert.equal(jGap.ok, false);
     assert.ok(jGap.code === "hex-invalid" || jGap.code === "capacity-overflow", `unexpected code: ${jGap.code}`);
     assert.ok(elapsedMs < 5_000, `gap-bomb rejection took too long: ${String(elapsedMs)} ms`);
+
+    // Multi-routine hex image with trailing bytes after an explicit --length slice must still succeed
+    const multiHexPath = join(gapTmp, "multi-routine.hex");
+    writeFileSync(multiHexPath, "0000: c3\n0010: 90 90 c3\n", "utf8");
+    const rSlice = runZeroCli(["--experimental=prove", "scaffold", "--hex", multiHexPath, "--offset", "0", "--length", "1"]);
+    assert.equal(rSlice.status, 0, rSlice.stdout + rSlice.stderr);
   } finally {
     rmSync(gapTmp, { recursive: true, force: true });
   }
