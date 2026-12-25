@@ -119,6 +119,32 @@ test("subcommand --help --json returns structured single-line JSON with usage an
   assert.equal(tObj.flags.includes("--target"), false);
   assert.equal(tObj.flags.includes("--profile"), false);
 
+  const runElf = runCli(["run-elf", "--help", "--json"]);
+  assert.equal(runElf.status, 0, runElf.stderr);
+  const reObj = JSON.parse(runElf.stdout) as { ok: boolean; command: string; flags: string[] };
+  assert.equal(reObj.command, "run-elf");
+  assert.ok(reObj.flags.includes("--argv"));
+  assert.ok(reObj.flags.includes("--elf-mode"));
+  assert.ok(reObj.flags.includes("--fixture-dir"));
+  assert.ok(reObj.flags.includes("--max-bss-bytes"));
+  assert.equal(reObj.flags.includes("--arg"), false);
+  assert.equal(reObj.flags.includes("--target"), false);
+  assert.equal(reObj.flags.includes("--max-rss-bytes"), false);
+
+  const runLeaf = runCli(["run-leaf", "--help", "--json"]);
+  assert.equal(runLeaf.status, 0, runLeaf.stderr);
+  const rlObj = JSON.parse(runLeaf.stdout) as { ok: boolean; command: string; flags: string[] };
+  assert.ok(rlObj.flags.includes("--u64-arg"));
+  assert.equal(rlObj.flags.includes("--u64"), false);
+
+  const fuzz = runCli(["fuzz", "--help", "--json"]);
+  assert.equal(fuzz.status, 0, fuzz.stderr);
+  const fzObj = JSON.parse(fuzz.stdout) as { ok: boolean; command: string; flags: string[] };
+  assert.ok(fzObj.flags.includes("--max-input"));
+  assert.ok(fzObj.flags.includes("--no-shrink"));
+  assert.equal(fzObj.flags.includes("--max-len"), false);
+  assert.equal(fzObj.flags.includes("--unverified"), false);
+
   const skillsList = runCli(["skills", "list", "--help", "--json"]);
   assert.equal(skillsList.status, 0, skillsList.stderr);
   const slObj = JSON.parse(skillsList.stdout) as { ok: boolean; command: string; usage: string[] };

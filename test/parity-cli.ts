@@ -221,6 +221,7 @@ const STEPS: Step[] = [
   { args: () => ["skills", "list", "--help"] },
   { args: () => ["coverage", "report", "--help"] },
   { args: () => ["trace", "--help", "--json"] },
+  { args: () => ["run-elf", "--help", "--json"] },
 ];
 
 type Transcript = { status: number; stdout: string; stderr: string; dir: string };
