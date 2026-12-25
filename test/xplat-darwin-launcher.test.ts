@@ -1,0 +1,333 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import {
+  DARWIN_ARM64_LAYOUT,
+  DARWIN_ARM64_SHIM_CHUNKS,
+  DARWIN_CS_FLAGS,
+  PORTABLE_CAT_ARM64,
+  PORTABLE_ECHO_ARM64,
+  buildDarwinDisabledSlotCore,
+  buildDarwinSeatbeltProfile,
+  buildDarwinTimeoutLoopCore,
+  deriveDarwinSyscallAllowlist,
+  inspectMachoSignatureFlags,
+  isSafeSeatbeltPath,
+  packDarwinArm64PortableMachO,
+  parseArm64PilotBytes,
+  parseDarwinGuestExecJson,
+  runDarwinPortableNative,
+  slotOffset,
+  verifyDarwinAbiSeam,
+  type DarwinShimChunk,
+} from "../src/xplat/index.ts";
+
+test("verifyDarwinAbiSeam proves all 54 Darwin AArch64 shim chunks and derives minimal BSD syscalls", () => {
+  const seam = verifyDarwinAbiSeam();
+  assert.equal(seam.ok, true, seam.ok ? "" : seam.message);
+  if (!seam.ok) return;
+
+  assert.equal(seam.chunksVerified, DARWIN_ARM64_SHIM_CHUNKS.length);
+  assert.ok(seam.totalAuditedBytes <= 3072, `total=${String(seam.totalAuditedBytes)}`);
+  assert.ok(seam.maxThunkBytes <= 128, `maxThunk=${String(seam.maxThunkBytes)}`);
+  assert.ok(seam.allProvedSyscalls.length >= 30);
+  assert.equal(seam.digestHex.length, 64);
+
+  const catSys = deriveDarwinSyscallAllowlist(PORTABLE_CAT_ARM64.allowedHostSlots);
+  assert.equal(catSys.ok, true);
+  if (catSys.ok) {
+    assert.deepEqual(catSys.syscallNumbers, [1, 3, 4, 74]);
+    assert.deepEqual(catSys.syscallNames, ["exit", "read", "write", "mprotect"]);
+  }
+  const badSys = deriveDarwinSyscallAllowlist(["host_exit", "host_nonexistent"]);
+  assert.equal(badSys.ok, false);
+});
+
+test("verifyDarwinAbiSeam fails closed on all 7 adversarial AArch64 ABI-seam violations", () => {
+  // 1. Unbalanced SP at ret: `sub sp, sp, #16; ret`
+  const unbalSp: DarwinShimChunk[] = [
+    { name: "bad_sp", va: 0x1000, slotIndex: -1, hex: "ff 43 00 d1  c0 03 5f d6" },
+  ];
+  const r1 = verifyDarwinAbiSeam(unbalSp);
+  assert.equal(r1.ok, false);
+  if (!r1.ok) assert.equal(r1.code, "abi-seam-unbalanced-stack");
+
+  // 2. Clobbered callee-saved x19 without save/restore: `movz x19, #7; ret`
+  const clobCallee: DarwinShimChunk[] = [
+    { name: "bad_callee", va: 0x1000, slotIndex: -1, hex: "f3 00 80 d2  c0 03 5f d6" },
+  ];
+  const r2 = verifyDarwinAbiSeam(clobCallee);
+  assert.equal(r2.ok, false);
+  if (!r2.ok) assert.equal(r2.code, "abi-seam-callee-clobber");
+
+  // 3. Saved x19 stack slot overwritten before restore:
+  //    `sub sp, sp, #16; str x19, [sp]; movz x19, #1; str x0, [sp]; ldr x19, [sp]; add sp, sp, #16; ret`
+  const corruptSlot: DarwinShimChunk[] = [
+    {
+      name: "bad_slot_overwrite",
+      va: 0x1000,
+      slotIndex: -1,
+      hex: "ff 43 00 d1  f3 03 00 f9  33 00 80 d2  e0 03 00 f9  f3 03 40 f9  ff 43 00 91  c0 03 5f d6",
+    },
+  ];
+  const r3 = verifyDarwinAbiSeam(corruptSlot);
+  assert.equal(r3.ok, false);
+  if (!r3.ok) assert.equal(r3.code, "abi-seam-callee-clobber");
+
+  // 4. svc #0x80 with non-constant x16 (`mov x16, x0; svc #0x80; ret`)
+  const badSvc: DarwinShimChunk[] = [
+    { name: "bad_svc", va: 0x1000, slotIndex: -1, hex: "f0 03 00 aa  01 10 00 d4  c0 03 5f d6" },
+  ];
+  const r4 = verifyDarwinAbiSeam(badSvc);
+  assert.equal(r4.ok, false);
+  if (!r4.ok) assert.equal(r4.code, "abi-seam-unknown-syscall");
+
+  // 5. Direct bl to unrecognized VA (`bl +0x400; ret`)
+  const badCall: DarwinShimChunk[] = [
+    { name: "bad_call", va: 0x1000, slotIndex: -1, hex: "00 01 00 94  c0 03 5f d6" },
+  ];
+  const r5 = verifyDarwinAbiSeam(badCall);
+  assert.equal(r5.ok, false);
+  if (!r5.ok) assert.equal(r5.code, "abi-seam-unknown-call");
+
+  // 6. Unbalanced inter-chunk tail jump (`sub sp, sp, #16; b 0x1020`)
+  const badTail: DarwinShimChunk[] = [
+    { name: "tail_caller", va: 0x1000, slotIndex: -1, hex: "ff 43 00 d1  07 00 00 14" },
+    { name: "tail_callee", va: 0x1020, slotIndex: -1, hex: "c0 03 5f d6" },
+  ];
+  const r6 = verifyDarwinAbiSeam(badTail);
+  assert.equal(r6.ok, false);
+  if (!r6.ok) assert.equal(r6.code, "abi-seam-unbalanced-tail-jmp");
+
+  // 7. Fallthrough past end of chunk (`movz x0, #0` with no ret/branch)
+  const fallthrough: DarwinShimChunk[] = [
+    { name: "bad_fall", va: 0x1000, slotIndex: -1, hex: "00 00 80 d2" },
+  ];
+  const r7 = verifyDarwinAbiSeam(fallthrough);
+  assert.equal(r7.ok, false);
+  if (!r7.ok) assert.equal(r7.code, "abi-seam-fallthrough");
+});
+
+test("inspectMachoSignatureFlags enforces CS_ADHOC|CS_RUNTIME and rejects lab-trace / entitlements in normal mode", () => {
+  const cat = packDarwinArm64PortableMachO({
+    coreBytes: parseArm64PilotBytes(PORTABLE_CAT_ARM64),
+    allowedHostSlots: PORTABLE_CAT_ARM64.allowedHostSlots,
+  });
+  assert.equal(cat.ok, true);
+  if (!cat.ok) return;
+
+  const okAudit = inspectMachoSignatureFlags(cat.image);
+  assert.equal(okAudit.ok, true);
+  if (okAudit.ok) {
+    assert.equal(okAudit.adhoc, true);
+    assert.equal(okAudit.hardenedRuntime, true);
+    assert.equal(okAudit.labTrace, false);
+  }
+
+  const sigOff = DARWIN_ARM64_LAYOUT.codeLimit;
+  const view0 = new DataView(cat.image.buffer, cat.image.byteOffset, cat.image.byteLength);
+  const cdRel = view0.getUint32(sigOff + 16, false);
+
+  // 1. CS_GET_TASK_ALLOW (lab-trace) rejected
+  const lab1 = new Uint8Array(cat.image);
+  const v1 = new DataView(lab1.buffer);
+  v1.setUint32(sigOff + cdRel + 12, v1.getUint32(sigOff + cdRel + 12, false) | DARWIN_CS_FLAGS.GET_TASK_ALLOW, false);
+  const a1 = inspectMachoSignatureFlags(lab1);
+  assert.equal(a1.ok, false);
+  if (!a1.ok) {
+    assert.equal(a1.code, "lab-trace-rejected");
+    assert.equal(a1.rejectedLabTrace, true);
+  }
+
+  // 2. CS_DEBUGGED rejected
+  const lab2 = new Uint8Array(cat.image);
+  const v2 = new DataView(lab2.buffer);
+  v2.setUint32(sigOff + cdRel + 12, v2.getUint32(sigOff + cdRel + 12, false) | DARWIN_CS_FLAGS.DEBUGGED, false);
+  const a2 = inspectMachoSignatureFlags(lab2);
+  assert.equal(a2.ok, false);
+  if (!a2.ok) {
+    assert.equal(a2.code, "lab-trace-rejected");
+    assert.equal(a2.rejectedLabTrace, true);
+  }
+
+  // 3. Embedded entitlements blob (0xfade7171) rejected
+  const entImg = new Uint8Array(cat.image);
+  const ve = new DataView(entImg.buffer);
+  ve.setUint32(sigOff + cdRel, 0xfade7171, false);
+  const a3 = inspectMachoSignatureFlags(entImg);
+  assert.equal(a3.ok, false);
+  if (!a3.ok) {
+    assert.equal(a3.code, "lab-trace-rejected");
+    assert.equal(a3.rejectedLabTrace, true);
+  }
+
+  // 4. Missing CS_RUNTIME rejected
+  const noRt = new Uint8Array(cat.image);
+  const vr = new DataView(noRt.buffer);
+  vr.setUint32(sigOff + cdRel + 12, DARWIN_CS_FLAGS.ADHOC, false);
+  const a4 = inspectMachoSignatureFlags(noRt);
+  assert.equal(a4.ok, false);
+  if (!a4.ok) assert.equal(a4.code, "missing-required-flags");
+
+  // 5. Truncated / non-Mach-O rejected
+  const a5 = inspectMachoSignatureFlags(new Uint8Array(16));
+  assert.equal(a5.ok, false);
+  if (!a5.ok) assert.equal(a5.code, "invalid-macho");
+});
+
+test("buildDarwinSeatbeltProfile blocks path injection, and runDarwinPortableNative refuses unverified execution (R2)", () => {
+  const good = buildDarwinSeatbeltProfile({
+    binaryPath: "/tmp/zl-darwin-run-123/portable.macho",
+    allowDir: "/tmp/zl-work",
+    allowLoopbackNet: true,
+  });
+  assert.equal(good.ok, true);
+  if (good.ok) {
+    assert.ok(good.profile.includes("(deny default)"));
+    assert.ok(good.profile.includes('(subpath "/tmp/zl-work")'));
+    assert.ok(good.profile.includes('(local ip "localhost:*")'));
+  }
+
+  // Injection & traversal negatives
+  for (const badPath of [
+    '/tmp/a")(allow default)(literal "',
+    "/tmp/a\n(allow default)",
+    "/tmp/../etc",
+    "relative/path",
+    "/tmp/has space",
+    "/tmp/has\\backslash",
+  ]) {
+    assert.equal(isSafeSeatbeltPath(badPath), false, `expected unsafe: ${badPath}`);
+    const res = buildDarwinSeatbeltProfile({ binaryPath: badPath });
+    assert.equal(res.ok, false);
+    const resDir = buildDarwinSeatbeltProfile({ binaryPath: "/tmp/ok", allowDir: badPath });
+    assert.equal(resDir.ok, false);
+  }
+
+  // R2: unverified native execution refused on every host
+  const unv = runDarwinPortableNative({
+    coreBytes: parseArm64PilotBytes(PORTABLE_CAT_ARM64),
+    allowedHostSlots: PORTABLE_CAT_ARM64.allowedHostSlots,
+    unverified: true,
+  });
+  assert.equal(unv.ok, false);
+  assert.equal(unv.outcome, "exec_error");
+  assert.ok((unv.error ?? "").includes("unverified-native-refused"));
+
+  // JSON parser positive & fail-closed negative
+  const parsed = parseDarwinGuestExecJson(
+    '{"ok":true,"outcome":"signal","exit":null,"signal":5,"signalName":"SIGTRAP","stdout":"","stderr":"","stdoutTruncated":false,"stderrTruncated":false,"elapsedMs":12,"peakRssBytes":1671168,"sandbox":"seatbelt","rejectedLabTrace":false}',
+  );
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.outcome, "signal");
+  assert.equal(parsed.signalName, "SIGTRAP");
+  assert.equal(parsed.sandbox, "seatbelt");
+
+  const badJson = parseDarwinGuestExecJson("not-json");
+  assert.equal(badJson.ok, false);
+  assert.equal(badJson.outcome, "exec_error");
+});
+
+test("live darwin-aarch64 guest-exec-macos conformance, Seatbelt, timeout, SIGTRAP, and lab-trace rejection", (t) => {
+  const requireLive = process.env["ZERO_REQUIRE_DARWIN_ARM64"] === "1";
+  if (process.platform !== "darwin" || process.arch !== "arm64") {
+    if (requireLive) {
+      assert.fail(`ZERO_REQUIRE_DARWIN_ARM64=1 set on non-darwin-arm64 host (${process.platform}/${process.arch})`);
+    }
+    t.skip(`darwin-aarch64 native runner test runs on darwin/arm64 (host=${process.platform}/${process.arch})`);
+    return;
+  }
+
+  const helper = join(process.cwd(), "dist", "guest-exec-macos");
+  if (!existsSync(helper)) {
+    if (requireLive) {
+      assert.fail(`ZERO_REQUIRE_DARWIN_ARM64=1 set but ${helper} was not built`);
+    }
+    t.skip(`${helper} not built`);
+    return;
+  }
+
+  // 1. echo without sandbox
+  const echoRes = runDarwinPortableNative({
+    coreBytes: parseArm64PilotBytes(PORTABLE_ECHO_ARM64),
+    allowedHostSlots: PORTABLE_ECHO_ARM64.allowedHostSlots,
+    argv: ["macos", "ci", "ok"],
+    guestExecPath: helper,
+  });
+  assert.equal(echoRes.ok, true, echoRes.error);
+  assert.equal(echoRes.outcome, "exited");
+  assert.equal(echoRes.exit, 0);
+  assert.equal(echoRes.stdout, "macos ci ok\n");
+  assert.ok(echoRes.peakRssBytes > 0);
+
+  // 2. cat under Seatbelt --sandbox
+  const catRes = runDarwinPortableNative({
+    coreBytes: parseArm64PilotBytes(PORTABLE_CAT_ARM64),
+    allowedHostSlots: PORTABLE_CAT_ARM64.allowedHostSlots,
+    stdin: "seatbelt-ci-ok\n",
+    sandbox: true,
+    guestExecPath: helper,
+  });
+  assert.equal(catRes.ok, true, catRes.error);
+  assert.equal(catRes.outcome, "exited");
+  assert.equal(catRes.exit, 0);
+  assert.equal(catRes.stdout, "seatbelt-ci-ok\n");
+  assert.equal(catRes.sandbox, "seatbelt");
+
+  // 3. Deterministic timeout via kqueue
+  const toRes = runDarwinPortableNative({
+    coreBytes: buildDarwinTimeoutLoopCore(),
+    allowedHostSlots: ["host_exit"],
+    timeoutMs: 200,
+    guestExecPath: helper,
+  });
+  assert.equal(toRes.ok, true, toRes.error);
+  assert.equal(toRes.outcome, "timeout");
+
+  // 4. Deterministic SIGTRAP on disabled slot brk #0 & lab-trace rejection directly on guest-exec-macos
+  const dir = mkdtempSync(join(tmpdir(), "zl-darwin-ci-"));
+  try {
+    const trapBase = packDarwinArm64PortableMachO({
+      coreBytes: buildDarwinDisabledSlotCore(),
+      allowedHostSlots: ["host_exit", "host_open"],
+    });
+    assert.equal(trapBase.ok, true);
+    if (!trapBase.ok) return;
+
+    const trapImg = new Uint8Array(trapBase.image);
+    const tv = new DataView(trapImg.buffer);
+    tv.setUint32(DARWIN_ARM64_LAYOUT.coreVa + slotOffset(12), 0xd4200000, true);
+    const sigOff = DARWIN_ARM64_LAYOUT.codeLimit;
+    const cdOff = sigOff + tv.getUint32(sigOff + 16, false);
+    const hashOff = cdOff + tv.getUint32(cdOff + 16, false);
+    const page3Hash = createHash("sha256").update(trapImg.subarray(0x3000, 0x4000)).digest();
+    trapImg.set(page3Hash, hashOff + 3 * 32);
+    const trapPath = join(dir, "trap.macho");
+    writeFileSync(trapPath, trapImg, { mode: 0o500 });
+    const trapOut = spawnSync(helper, ["--macho", trapPath], { encoding: "utf8" });
+    const trapJson = parseDarwinGuestExecJson(trapOut.stdout);
+    assert.equal(trapJson.ok, true);
+    assert.equal(trapJson.outcome, "signal");
+    assert.equal(trapJson.signalName, "SIGTRAP");
+
+    // Lab-trace CS_GET_TASK_ALLOW rejected
+    const labImg = new Uint8Array(trapBase.image);
+    const lv = new DataView(labImg.buffer);
+    const lcdOff = sigOff + lv.getUint32(sigOff + 16, false);
+    lv.setUint32(lcdOff + 12, lv.getUint32(lcdOff + 12, false) | DARWIN_CS_FLAGS.GET_TASK_ALLOW, false);
+    const labPath = join(dir, "lab.macho");
+    writeFileSync(labPath, labImg, { mode: 0o500 });
+    const labOut = spawnSync(helper, ["--macho", labPath], { encoding: "utf8" });
+    const labJson = parseDarwinGuestExecJson(labOut.stdout);
+    assert.equal(labJson.ok, false);
+    assert.equal(labJson.outcome, "exec_error");
+    assert.equal(labJson.rejectedLabTrace, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

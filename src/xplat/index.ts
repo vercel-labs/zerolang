@@ -185,6 +185,37 @@ export {
   parseArm64PilotBytes,
 } from "./portable-pilots-arm64.ts";
 export {
+  DARWIN_BSD_SYSCALL_NAMES,
+  DARWIN_SLOT_SYSCALLS,
+  FIXED_DARWIN_ARM64_STARTUP_SYSCALLS,
+  deriveDarwinSyscallAllowlist,
+  verifyDarwinAbiSeam,
+  type DarwinAbiSeamChunkReport,
+  type DeriveDarwinSyscallError,
+  type DerivedDarwinSyscallAllowlist,
+  type VerifyDarwinAbiSeamFailure,
+  type VerifyDarwinAbiSeamOk,
+  type VerifyDarwinAbiSeamResult,
+} from "./darwin-abi-seam.ts";
+export {
+  DARWIN_CS_FLAGS,
+  buildDarwinDisabledSlotCore,
+  buildDarwinSeatbeltProfile,
+  buildDarwinTimeoutLoopCore,
+  inspectMachoSignatureFlags,
+  isSafeSeatbeltPath,
+  parseDarwinGuestExecJson,
+  runDarwinPortableNative,
+  type BuildSeatbeltResult,
+  type DarwinRunOutcome,
+  type DarwinRunResult,
+  type DarwinSeatbeltOptions,
+  type MachoSignatureAuditFail,
+  type MachoSignatureAuditOk,
+  type MachoSignatureAuditResult,
+  type RunDarwinPortableOptions,
+} from "./run-darwin.ts";
+export {
   DARWIN_ARM64_LAYOUT,
   DARWIN_ARM64_SHIM_CHUNKS,
   DARWIN_MAX_THUNK_BYTES,

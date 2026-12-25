@@ -306,3 +306,30 @@ jobs:
         env:
           ZERO_REQUIRE_ARM64_CPU: "1"
         run: node --test test/model-vs-cpu-arm64.test.ts
+
+  xplat-darwin-arm64:
+    name: Verify (macOS Apple silicon non-admin launcher)
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build non-admin guest-exec-macos helper
+        run: |
+          mkdir -p dist
+          cc -O2 -Wall -Wextra -Werror native/guest-exec-macos.c -o dist/guest-exec-macos
+
+      - name: Run darwin-aarch64 native conformance, Seatbelt, and fault/trap tests
+        env:
+          ZERO_REQUIRE_DARWIN_ARM64: "1"
+        run: node --test test/xplat-darwin-arm64.test.ts test/xplat-darwin-launcher.test.ts
