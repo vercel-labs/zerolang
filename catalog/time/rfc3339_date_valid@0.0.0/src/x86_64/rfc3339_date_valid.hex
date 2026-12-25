@@ -1,0 +1,79 @@
+0000: 31 c0                 ; xor eax, eax
+0002: 48 83 fe 0a           ; cmp rsi, 10
+0006: 0f 85 1a 01 00 00     ; jne done
+000c: 80 7f 04 2d           ; cmp byte [rdi+4], 0x2d
+0010: 0f 85 10 01 00 00     ; jne done
+0016: 80 7f 07 2d           ; cmp byte [rdi+7], 0x2d
+001a: 0f 85 06 01 00 00     ; jne done
+0020: 0f b6 0f              ; movzx ecx, byte [rdi]
+0023: 83 e9 30              ; sub ecx, 0x30
+0026: 83 f9 09              ; cmp ecx, 9
+0029: 0f 87 f7 00 00 00     ; ja done
+002f: 0f b6 57 01           ; movzx edx, byte [rdi+1]
+0033: 83 ea 30              ; sub edx, 0x30
+0036: 83 fa 09              ; cmp edx, 9
+0039: 0f 87 e7 00 00 00     ; ja done
+003f: 6b c9 0a              ; imul ecx, ecx, 10
+0042: 01 d1                 ; add ecx, edx
+0044: 44 0f b6 47 02        ; movzx r8d, byte [rdi+2]
+0049: 41 83 e8 30           ; sub r8d, 0x30
+004d: 41 83 f8 09           ; cmp r8d, 9
+0051: 0f 87 cf 00 00 00     ; ja done
+0057: 0f b6 57 03           ; movzx edx, byte [rdi+3]
+005b: 83 ea 30              ; sub edx, 0x30
+005e: 83 fa 09              ; cmp edx, 9
+0061: 0f 87 bf 00 00 00     ; ja done
+0067: 45 6b c0 0a           ; imul r8d, r8d, 10
+006b: 41 01 d0              ; add r8d, edx
+006e: 44 0f b6 4f 05        ; movzx r9d, byte [rdi+5]
+0073: 41 83 e9 30           ; sub r9d, 0x30
+0077: 41 83 f9 09           ; cmp r9d, 9
+007b: 0f 87 a5 00 00 00     ; ja done
+0081: 0f b6 57 06           ; movzx edx, byte [rdi+6]
+0085: 83 ea 30              ; sub edx, 0x30
+0088: 83 fa 09              ; cmp edx, 9
+008b: 0f 87 95 00 00 00     ; ja done
+0091: 45 6b c9 0a           ; imul r9d, r9d, 10
+0095: 41 01 d1              ; add r9d, edx
+0098: 41 83 f9 01           ; cmp r9d, 1
+009c: 0f 82 84 00 00 00     ; jb done
+00a2: 41 83 f9 0c           ; cmp r9d, 12
+00a6: 77 7e                 ; ja done
+00a8: 44 0f b6 57 08        ; movzx r10d, byte [rdi+8]
+00ad: 41 83 ea 30           ; sub r10d, 0x30
+00b1: 41 83 fa 09           ; cmp r10d, 9
+00b5: 77 6f                 ; ja done
+00b7: 0f b6 57 09           ; movzx edx, byte [rdi+9]
+00bb: 83 ea 30              ; sub edx, 0x30
+00be: 83 fa 09              ; cmp edx, 9
+00c1: 77 63                 ; ja done
+00c3: 45 6b d2 0a           ; imul r10d, r10d, 10
+00c7: 41 01 d2              ; add r10d, edx
+00ca: 41 83 fa 01           ; cmp r10d, 1
+00ce: 72 56                 ; jb done
+00d0: ba 1f 00 00 00        ; mov edx, 31
+00d5: 41 83 f9 04           ; cmp r9d, 4
+00d9: 74 3c                 ; je m30
+00db: 41 83 f9 06           ; cmp r9d, 6
+00df: 74 36                 ; je m30
+00e1: 41 83 f9 09           ; cmp r9d, 9
+00e5: 74 30                 ; je m30
+00e7: 41 83 f9 0b           ; cmp r9d, 11
+00eb: 74 2a                 ; je m30
+00ed: 41 83 f9 02           ; cmp r9d, 2
+00f1: 75 29                 ; jne chk_day
+00f3: ba 1c 00 00 00        ; mov edx, 28
+00f8: 45 85 c0              ; test r8d, r8d
+00fb: 74 0b                 ; je chk_cent
+00fd: 41 f7 c0 03 00 00 00  ; test r8d, 3
+0104: 75 16                 ; jne chk_day
+0106: eb 08                 ; jmp set29
+0108: f7 c1 03 00 00 00     ; chk_cent: test ecx, 3
+010e: 75 0c                 ; jne chk_day
+0110: ba 1d 00 00 00        ; set29: mov edx, 29
+0115: eb 05                 ; jmp chk_day
+0117: ba 1e 00 00 00        ; m30: mov edx, 30
+011c: 41 39 d2              ; chk_day: cmp r10d, edx
+011f: 77 05                 ; ja done
+0121: b8 01 00 00 00        ; mov eax, 1
+0126: c3                    ; done: ret

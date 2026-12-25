@@ -1,0 +1,15 @@
+0000: f7 c7 03 00 00 00     ; test edi, 3
+0006: 75 1e                 ; jne ret_zero
+0008: 89 f8                 ; mov eax, edi
+000a: b9 1f 85 eb 51        ; mov ecx, 0x51eb851f
+000f: 48 0f af c1           ; imul rax, rcx
+0013: 48 c1 e8 25           ; shr rax, 37
+0017: 48 6b c8 64           ; imul rcx, rax, 100
+001b: 39 f9                 ; cmp ecx, edi
+001d: 75 0a                 ; jne ret_one
+001f: a9 03 00 00 00        ; test eax, 3
+0024: 74 03                 ; je ret_one
+0026: 31 c0                 ; ret_zero: xor eax, eax
+0028: c3                    ; ret
+0029: b8 01 00 00 00        ; ret_one: mov eax, 1
+002e: c3                    ; ret

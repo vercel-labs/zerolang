@@ -533,6 +533,11 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "crypto/chacha20_qr", code: "opcode-not-allowed" },
   { id: "json/number_end", code: "capacity-overflow" },
   { id: "json/string_end", code: "capacity-overflow" },
+  { id: "http/chunk_size_parse", code: "capacity-overflow" },
+  { id: "http/eoh_scan", code: "capacity-overflow" },
+  { id: "http/req_line_method", code: "capacity-overflow" },
+  { id: "net/ipv4_parse", code: "capacity-overflow" },
+  { id: "time/rfc3339_date_valid", code: "capacity-overflow" },
 ];
 
 function catalogBundles(): { id: string; dir: string }[] {

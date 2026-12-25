@@ -1,0 +1,165 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "year_0",
+      "buffers": {},
+      "params": {
+        "year": 0
+      },
+      "returns": {
+        "is_leap": 1
+      }
+    },
+    {
+      "name": "year_1",
+      "buffers": {},
+      "params": {
+        "year": 1
+      },
+      "returns": {
+        "is_leap": 0
+      }
+    },
+    {
+      "name": "year_4",
+      "buffers": {},
+      "params": {
+        "year": 4
+      },
+      "returns": {
+        "is_leap": 1
+      }
+    },
+    {
+      "name": "year_100",
+      "buffers": {},
+      "params": {
+        "year": 100
+      },
+      "returns": {
+        "is_leap": 0
+      }
+    },
+    {
+      "name": "year_400",
+      "buffers": {},
+      "params": {
+        "year": 400
+      },
+      "returns": {
+        "is_leap": 1
+      }
+    },
+    {
+      "name": "year_1900",
+      "buffers": {},
+      "params": {
+        "year": 1900
+      },
+      "returns": {
+        "is_leap": 0
+      }
+    },
+    {
+      "name": "year_1999",
+      "buffers": {},
+      "params": {
+        "year": 1999
+      },
+      "returns": {
+        "is_leap": 0
+      }
+    },
+    {
+      "name": "year_2000",
+      "buffers": {},
+      "params": {
+        "year": 2000
+      },
+      "returns": {
+        "is_leap": 1
+      }
+    },
+    {
+      "name": "year_2004",
+      "buffers": {},
+      "params": {
+        "year": 2004
+      },
+      "returns": {
+        "is_leap": 1
+      }
+    },
+    {
+      "name": "year_2023",
+      "buffers": {},
+      "params": {
+        "year": 2023
+      },
+      "returns": {
+        "is_leap": 0
+      }
+    },
+    {
+      "name": "year_2024",
+      "buffers": {},
+      "params": {
+        "year": 2024
+      },
+      "returns": {
+        "is_leap": 1
+      }
+    },
+    {
+      "name": "year_2100",
+      "buffers": {},
+      "params": {
+        "year": 2100
+      },
+      "returns": {
+        "is_leap": 0
+      }
+    },
+    {
+      "name": "year_2400",
+      "buffers": {},
+      "params": {
+        "year": 2400
+      },
+      "returns": {
+        "is_leap": 1
+      }
+    },
+    {
+      "name": "year_9996",
+      "buffers": {},
+      "params": {
+        "year": 9996
+      },
+      "returns": {
+        "is_leap": 1
+      }
+    },
+    {
+      "name": "year_9999",
+      "buffers": {},
+      "params": {
+        "year": 9999
+      },
+      "returns": {
+        "is_leap": 0
+      }
+    },
+    {
+      "name": "year_u32_max",
+      "buffers": {},
+      "params": {
+        "year": 4294967295
+      },
+      "returns": {
+        "is_leap": 0
+      }
+    }
+  ]
+}
