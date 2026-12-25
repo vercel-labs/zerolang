@@ -2847,6 +2847,67 @@ function decodeSimdFp(word: number, offset: number, bytes: readonly number[]): O
     });
   }
 
+  // Advanced SIMD scalar two-register miscellaneous FRECPE / FRSQRTE (Sd, Sn / Dd, Dn):
+  // 0 1 U 11110 1 sz 10000 11101 10 Rn Rd.
+  if (
+    bit(word, 31) === 0 &&
+    bit(word, 30) === 1 &&
+    bits(word, 28, 24) === 0x1e &&
+    bit(word, 23) === 1 &&
+    bits(word, 21, 17) === 0x10 &&
+    bits(word, 16, 12) === 29 &&
+    bits(word, 11, 10) === 2
+  ) {
+    const uBit = bit(word, 29);
+    const sz = bit(word, 22);
+    const rn = bits(word, 9, 5);
+    const rd = bits(word, 4, 0);
+    const prefix: Arm64VecPrefix = sz === 0 ? "s" : "d";
+    const opWidth: OperandWidth = sz === 0 ? 32 : 64;
+    const dst = arm64VecName(rd, prefix);
+    const src = arm64VecName(rn, prefix);
+    return makeInsn(offset, bytes, "neon_fp_arith", uBit === 0 ? "frecpe" : "frsqrte", {
+      dstReg: dst,
+      srcReg: src,
+      readsRegs: [src],
+      writesRegs: [dst],
+      opWidth,
+      srcWidth: opWidth,
+    });
+  }
+
+  // Advanced SIMD scalar three-same FRECPS / FRSQRTS (Sd, Sn, Sm / Dd, Dn, Dm):
+  // 0 1 0 11110 hiSize sz 1 Rm 11111 1 Rn Rd.
+  if (
+    bit(word, 31) === 0 &&
+    bit(word, 30) === 1 &&
+    bit(word, 29) === 0 &&
+    bits(word, 28, 24) === 0x1e &&
+    bit(word, 21) === 1 &&
+    bits(word, 15, 11) === 31 &&
+    bit(word, 10) === 1
+  ) {
+    const hiSize = bit(word, 23);
+    const sz = bit(word, 22);
+    const rm = bits(word, 20, 16);
+    const rn = bits(word, 9, 5);
+    const rd = bits(word, 4, 0);
+    const prefix: Arm64VecPrefix = sz === 0 ? "s" : "d";
+    const opWidth: OperandWidth = sz === 0 ? 32 : 64;
+    const dst = arm64VecName(rd, prefix);
+    const src1 = arm64VecName(rn, prefix);
+    const src2 = arm64VecName(rm, prefix);
+    return makeInsn(offset, bytes, "neon_fp_arith", hiSize === 0 ? "frecps" : "frsqrts", {
+      dstReg: dst,
+      srcReg: src1,
+      srcReg2: src2,
+      readsRegs: [src1, src2],
+      writesRegs: [dst],
+      opWidth,
+      srcWidth: opWidth,
+    });
+  }
+
   // Advanced SIMD modified immediate & shift by immediate: bit 31 = 0, bits[28:23] = 011110, bit 10 = 1.
   if (bit(word, 31) === 0 && bits(word, 28, 23) === 0x1e && bit(word, 10) === 1) {
     const immh = bits(word, 22, 19);
