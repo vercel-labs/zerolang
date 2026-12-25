@@ -37,6 +37,16 @@ zero pack --file prog.hex --out prog [--executable]
 - **Compact & batched:** coding-agent environments default to compact single-line JSON automatically (override with `ZERO_OUTPUT=compact|full` or `--compact`/`--no-compact`; no need to pass `--compact` on every command). Chain checks in one shell call (`verify-leaf && lint && run-leaf --file leaf.hex --case ...`).
 - **Reading `.hex` (50+ lines):** never read a whole `.hex` file. Known routine → `zero slice --file f.hex --routine <n> --raw` or `zero index --file f.hex --raw` (`start-end bytes name`) for the table; unknown → `zero search --file f.hex <filter> --raw`, then `zero slice --lines a..b --raw` or bounded `read_file(start_line, line_count)`. Use `--scope <routine|lines:a..b|0x..0x>` on check commands (the full check still runs); read small leaves directly.
 
+## Hot-loop replacement (C, Rust, or any C-ABI host)
+
+Replace one pure hot loop in an existing project without rewriting the host. Keep the original function as both test oracle and non-SIMD fallback. Reference implementation in the zerolang repo: `examples/hot-loop` (`hosts/c/adler32.c`, `hosts/rust/adler32.rs`, `run.sh`).
+
+1. **Profile:** find one pure leaf candidate (`(ptr, len) -> u64/u32`, no allocs/syscalls) with your host profiler (`perf record -g` / `perf report`, `samply`). Run `zero host-features` to pick an ISA profile (`zerolang-avx2-v1`, `zerolang-simd-v1`, `zerolang-neon-arm64-v1`).
+2. **Author + contract:** write `intent.md` and author `.hex` bytes directly (no compiler/assembler; end AVX2 routines with `vzeroupper` + `ret`). Default leaf ABI is `(rdi=buf, rsi=len 0..4096) -> rax` (`x0, x1 -> x0` on AArch64; 32-bit `eax` return zero-extends `rax`). For extra params or output buffers, add a `zerolang-contract-v2` file and pass `--contract contract.json` (`references/catalog.md`).
+3. **Verify + guest test:** run `zero verify-leaf --profile <p> [--contract c.json] --file fn.hex && zero lint --file fn.hex && zero run-leaf --profile <p> --file fn.hex --case "<stdin_hex>=<dec>" ...` (repeatable `--case`, mapping raw input hex to decimal return value).
+4. **Pack + link (`W^X`):** `zero pack --file fn.hex --out fn.bin` (never commit `.bin`). In C/Rust, check CPU features at startup (`__builtin_cpu_supports("avx2")` / `is_x86_feature_detected!("avx2")`), read or embed `fn.bin` bytes, map `PROT_READ|PROT_WRITE` with `mmap`, copy the bytes, switch to `PROT_READ|PROT_EXEC` with `mprotect` (never RWX), cast to an `extern "C"` function pointer, and `munmap` on teardown. Keep every call inside the verified `0..4096` byte input bound: chunk buffers `> 4096` B in the host and combine chunk results.
+5. **Diff + paired benchmark:** diff host vs zerolang across edge sizes (`0, 1, 31, 32, 33, 4095, 4096, 4097`, multi-MiB) against a reference oracle. Benchmark optimized release builds (`-O3` / `rustc -O`) with warm-up, `volatile`/`black_box`, checksum verification every run, an A/A control (~`1.00×`), and 30 randomized interleaved fresh-process pairs; report geometric-mean `N× faster` with 95% CI. See [references/hot-loop.md](references/hot-loop.md).
+
 ## MCP server
 
 If connected to `zero mcp`, prefer its read-only tools (`zero_verify`, `zero_prove`, `zero_test`, `zero_lint`, `zero_offset_propose`, `zero_hex_index_search`, `zero_hex_index_slice`, `zero_catalog_search`, `zero_catalog_show`). See [references/mcp.md](references/mcp.md).
@@ -44,4 +54,4 @@ If connected to `zero mcp`, prefer its read-only tools (`zero_verify`, `zero_pro
 ## Reference files
 
 Locate with `zero skills path zerolang`; read only as needed:
-`references/targets.md` (x86-64/AArch64 starters), `references/wasm.md` (wasm32/64/threads), `references/errors.md` (refusals/fixes), `references/projects.md` (templates/audit/rollback), `references/catalog.md` (bundles/contracts/symbols), `references/testing-and-fuzz.md` (run/trace/fuzz/coverage), `references/prove.md` (`--experimental=prove`), `references/mcp.md` (`zero mcp`). Docs: https://zerolang.ai/docs
+`references/targets.md` (x86-64/AArch64 starters), `references/hot-loop.md` (C/Rust host `W^X` linking, chunking, paired benchmarks), `references/wasm.md` (wasm32/64/threads), `references/errors.md` (refusals/fixes), `references/projects.md` (templates/audit/rollback), `references/catalog.md` (bundles/contracts/symbols), `references/testing-and-fuzz.md` (run/trace/fuzz/coverage), `references/prove.md` (`--experimental=prove`), `references/mcp.md` (`zero mcp`). Docs: https://zerolang.ai/docs
