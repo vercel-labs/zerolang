@@ -38,7 +38,7 @@ const SYSV_X64_PARAM_REGS: readonly string[] = ["rdi", "rsi", "rdx", "rcx", "r8"
 const AAPCS64_PARAM_REGS: readonly string[] = ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"];
 
 export type ScaffoldExprJson =
-  | { op: "bool"; value: boolean }
+  | { op: "lit"; sort: "bool"; v: boolean }
   | { op: "param"; name: string }
   | { op: "reg"; name: string; sort: "u8" | "u32" | "u64" }
   | { op: "eq" | "ule"; a: ScaffoldExprJson; b: ScaffoldExprJson }
@@ -358,14 +358,45 @@ export function buildProofScaffold(opts: BuildScaffoldOptions): BuildScaffoldRes
         boundRegsByParam.set(p.name, { reg, base: chosenBase, sort });
       }
     }
+    const retRegsOrder =
+      opts.target === "linux-x86_64"
+        ? (["rax", "rdx", "rcx", "r8", "r9", "r10", "r11"] as const)
+        : (["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"] as const);
+    const boolRetFlags = ["cf", "zf", "sf", "of"] as const;
+    const usedRetLocs = new Set<string>();
     for (let i = 0; i < opts.spec.returns.length; i++) {
       const r = opts.spec.returns[i] as RoutineSpec["returns"][number];
       if (r.sort === "bool" && r.abiReg === undefined && opts.target === "linux-x86_64") {
-        retBindings[r.name] = "cf";
-        continue;
+        let chosenFlag: string | null = null;
+        for (let fi = 0; fi < boolRetFlags.length; fi++) {
+          const fl = boolRetFlags[fi] as string;
+          if (!usedRetLocs.has(fl)) {
+            chosenFlag = fl;
+            break;
+          }
+        }
+        if (chosenFlag !== null) {
+          usedRetLocs.add(chosenFlag);
+          retBindings[r.name] = chosenFlag;
+          continue;
+        }
       }
-      const retBase = r.abiReg !== undefined ? (canonicalBase(opts.target, r.abiReg) ?? defaultRetBase) : defaultRetBase;
-      retBindings[r.name] = subRegForTarget(opts.target, retBase, r.sort);
+      let retBase: string | null = null;
+      if (r.abiReg !== undefined) {
+        retBase = canonicalBase(opts.target, r.abiReg) ?? defaultRetBase;
+      } else {
+        for (let ri = 0; ri < retRegsOrder.length; ri++) {
+          const cand = retRegsOrder[ri] as string;
+          if (!usedRetLocs.has(cand)) {
+            retBase = cand;
+            break;
+          }
+        }
+      }
+      if (retBase !== null) {
+        usedRetLocs.add(retBase);
+        retBindings[r.name] = subRegForTarget(opts.target, retBase, r.sort);
+      }
     }
   } else if (opts.contract !== null) {
     for (let i = 0; i < opts.contract.abi.params.length; i++) {
@@ -483,7 +514,7 @@ export function buildProofScaffold(opts: BuildScaffoldOptions): BuildScaffoldRes
 
     const invExpr: ScaffoldExprJson =
       conjuncts.length === 0
-        ? { op: "bool", value: true }
+        ? { op: "lit", sort: "bool", v: true }
         : conjuncts.length === 1
           ? (conjuncts[0] as ScaffoldExprJson)
           : { op: "and", args: conjuncts };

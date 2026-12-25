@@ -438,8 +438,10 @@ function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget): strin
       const check = validateArm64LocForSort(expr.name, expr.sort, false);
       if (!check.ok) return check.message;
     } else if (target === "linux-x86_64" && expr.op === "entry_reg") {
-      const isVecByte = expr.sort === "u8" && /^xmm\d+_b\d+$/.test(expr.name);
-      if (!isVecByte) {
+      const isVecLane =
+        (expr.sort === "u8" && /^[xyz]mm([0-9]|[12][0-9]|3[01])_b\d+$/.test(expr.name)) ||
+        (expr.sort === "u64" && /^[xyz]mm([0-9]|[12][0-9]|3[01])_q\d+$/.test(expr.name));
+      if (!isVecLane) {
         const check = validateX64LocForSort(expr.name, expr.sort, false);
         if (!check.ok) return check.message;
       }
@@ -447,7 +449,7 @@ function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget): strin
       const validX64 =
         canonicalX64RegBase(expr.name) !== null ||
         /^k[0-7]$/.test(expr.name) ||
-        /^[xyz]mm([0-9]|[12][0-9]|3[01])(_b\d+)?$/.test(expr.name);
+        /^[xyz]mm([0-9]|[12][0-9]|3[01])(_[bq]\d+)?$/.test(expr.name);
       if (!validX64) {
         return `register '${expr.name}' is not a valid linux-x86_64 register`;
       }

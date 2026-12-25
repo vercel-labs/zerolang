@@ -234,6 +234,70 @@ test("buildProofScaffold infers ABI bindings, loop cutpoints, counters, and rank
   assert.equal(scArm.report.analysis.loops[0]?.inferred_counter_reg, "x1");
   assert.equal(scArm.report.analysis.loops[0]?.inferred_direction, "down");
   assert.equal(parseProofHints(JSON.stringify(scArm.report.hints), armSpecRes.spec).ok, true);
+
+  // 3. Regressions for PRRT_kwDOSejWrM7I2Ylv (empty-conjunct loop emits valid {"op":"lit","sort":"bool","v":true}),
+  //    PRRT_kwDOSejWrM7I2Yl4 (two integer results bind distinct registers rax/rdx instead of duplicate rax),
+  //    and PRRT_kwDOSejWrM7I2Yl0 (xmm6_q0 / ymm6_q0 qword lanes accepted by hints.ts).
+  const twoRetSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "a", kind: "int", sort: "u64" }],
+      returns: [
+        { name: "q", sort: "u64" },
+        { name: "r", sort: "u64" },
+      ],
+      requires: [],
+      ensures: [
+        { op: "eq", a: { op: "result", name: "q" }, b: { op: "param", name: "a" } },
+        { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0 } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(twoRetSpecRes.ok, true);
+  if (twoRetSpecRes.ok) {
+    // x86-64 loop that clobbers rdi (param `a`), leaving 0 preserved-param conjuncts and 0 counter bounds:
+    //   0x0: 48 83 ef 01  sub rdi, 1
+    //   0x4: 75 fa        jne 0x0
+    //   0x6: c3           ret
+    const emptyConjBytes = [0x48, 0x83, 0xef, 0x01, 0x75, 0xfa, 0xc3];
+    const scTwo = buildProofScaffold({
+      target: "linux-x86_64",
+      bytes: emptyConjBytes,
+      spec: twoRetSpecRes.spec,
+      contract: null,
+    });
+    assert.equal(scTwo.ok, true, scTwo.ok ? "" : scTwo.message);
+    if (scTwo.ok) {
+      assert.equal(scTwo.report.hints.ret_bindings["q"], "rax");
+      assert.equal(scTwo.report.hints.ret_bindings["r"], "rdx");
+      assert.equal(scTwo.report.hints.invariants.length, 1);
+      const parsedTwo = parseProofHints(JSON.stringify(scTwo.report.hints), twoRetSpecRes.spec);
+      assert.equal(parsedTwo.ok, true, parsedTwo.ok ? "" : parsedTwo.message);
+    }
+
+    const qLaneHints = parseProofHints(
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: { a: "rdi" },
+        ret_bindings: { q: "rax", r: "rdx" },
+        invariants: [
+          {
+            label: "vec_q",
+            offset: "0x0",
+            expr: {
+              op: "eq",
+              a: { op: "reg", name: "ymm6_q0", sort: "u64" },
+              b: { op: "reg", name: "xmm6_q0", sort: "u64" },
+            },
+          },
+        ],
+      }),
+      twoRetSpecRes.spec,
+    );
+    assert.equal(qLaneHints.ok, true, qLaneHints.ok ? "" : qLaneHints.message);
+  }
 });
 
 test("live CLI scaffold + hint-local lets: scaffold feeds zero prove directly and hint-local lets prove count_lf_scalar", { skip: !HAS_Z3 && !REQUIRE_Z3 }, () => {
