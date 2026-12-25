@@ -290,8 +290,8 @@ c4 10 40 f9                    ; 12b0: ldr x4, [x6, #0x20]            ; imageBas
 63 00 00 54                    ; 12c0: b.lo +0x0c                     -> 0x12cc (.chk_stk)
 7f 00 04 eb                    ; 12c4: cmp x3, x4
 29 01 00 54                    ; 12c8: b.ls +0x24                     -> 0x12ec (.ok)
-; .chk_stk (12cc): Check live stack [stackLow, stackHigh]
-c5 14 40 f9                    ; 12cc: ldr x5, [x6, #0x28]            ; stackLow
+; .chk_stk (12cc): Check caller live stack [sp + 0x20, stackHigh] (excludes thunk frame [sp, sp + 0x20))
+e5 83 00 91                    ; 12cc: add x5, sp, #0x20              ; callerSp (excludes slot_1_read frame)
 c4 18 40 f9                    ; 12d0: ldr x4, [x6, #0x30]            ; stackHigh
 3f 00 05 eb                    ; 12d4: cmp x1, x5
 63 00 00 54                    ; 12d8: b.lo +0x0c                     -> 0x12e4 (.efault)

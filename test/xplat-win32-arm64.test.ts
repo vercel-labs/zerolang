@@ -242,6 +242,112 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
   const r12 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badSize });
   assert.equal(r12.ok, false);
   if (!r12.ok) assert.equal(r12.code, "win32-arm64-thunk-too-large");
+
+  // 13. Framed chunk clobbering callee-saved SIMD/FP `d8` (`fmov d8, xzr`) must be rejected
+  const badD8: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_d8",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9 fd 03 00 91 e8 03 67 9e bf 03 00 91 fd 7b c1 a8 c0 03 5f d6",
+    },
+  ];
+  const r13 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badD8 });
+  assert.equal(r13.ok, false);
+  if (!r13.ok) assert.equal(r13.code, "win32-arm64-callee-saved-clobber");
+
+  // 14. Leaf chunk clobbering callee-saved SIMD `v15` (`orr v15.16b, v0.16b, v0.16b`) must be rejected
+  const badV15: Win32Arm64ShimChunk[] = [
+    { name: "bad_v15", rva: 0x1400, slotIndex: -1, unwind: "leaf", hex: "0f 1c a0 4e c0 03 5f d6" },
+  ];
+  const r14 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badV15 });
+  assert.equal(r14.ok, false);
+  if (!r14.ok) assert.equal(r14.code, "win32-arm64-leaf-callee-saved-clobber");
+
+  // 15. Direct overwrite of saved FP/LR stack slot `[sp, #0]` must be rejected
+  const badSavedSlot: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_slot",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9 fd 03 00 91 ff 03 00 f9 bf 03 00 91 fd 7b c1 a8 c0 03 5f d6",
+    },
+  ];
+  const r15 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badSavedSlot });
+  assert.equal(r15.ok, false);
+  if (!r15.ok) assert.equal(r15.code, "win32-arm64-saved-slot-corrupted");
+
+  // 16. Store through unproved/aliased pointer (`str xzr, [x0, #0]`) in framed chunk must be rejected
+  const badAliasStore: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_alias",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9 fd 03 00 91 1f 00 00 f9 bf 03 00 91 fd 7b c1 a8 c0 03 5f d6",
+    },
+  ];
+  const r16 = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badAliasStore });
+  assert.equal(r16.ok, false);
+  if (!r16.ok) assert.equal(r16.code, "win32-arm64-unproved-frame-store");
+
+  // 17. IAT `ReadFile` call without `check_out_buf` proof must be rejected
+  const badUncheckedRead: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_read",
+      rva: 0x1480,
+      slotIndex: 1,
+      unwind: "frame-fp-32-ehandler",
+      hex: `
+        fd 7b be a9 ; stp x29, x30, [sp, #-0x20]!
+        fd 03 00 91 ; mov x29, sp
+        e3 43 00 91 ; add x3, sp, #0x10
+        04 00 80 d2 ; mov x4, #0
+        d0 00 00 f0 ; adrp x16, 0x1C000
+        10 0e 40 f9 ; ldr x16, [x16, #0x18] (ReadFile)
+        00 02 3f d6 ; blr x16 (x1 was NOT checked by check_out_buf!)
+        bf 03 00 91 ; mov sp, x29
+        fd 7b c2 a8 ; ldp x29, x30, [sp], #0x20
+        c0 03 5f d6 ; ret
+      `,
+    },
+  ];
+  const r17 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_read"],
+    chunks: badUncheckedRead,
+  });
+  assert.equal(r17.ok, false);
+  if (!r17.ok) assert.equal(r17.code, "win32-arm64-call-may-clobber-frame");
+
+  // 18. IAT `WriteFile` passing `x3 = x29` (overwrites saved FP slot!) must be rejected
+  const badWriteOutPtr: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_write_ptr",
+      rva: 0x1500,
+      slotIndex: 2,
+      unwind: "frame-fp-32-ehandler",
+      hex: `
+        fd 7b be a9 ; stp x29, x30, [sp, #-0x20]!
+        fd 03 00 91 ; mov x29, sp
+        e3 03 1d aa ; mov x3, x29 (points to saved FP/LR!)
+        04 00 80 d2 ; mov x4, #0
+        d0 00 00 f0 ; adrp x16, 0x1C000
+        10 12 40 f9 ; ldr x16, [x16, #0x20] (WriteFile)
+        00 02 3f d6 ; blr x16
+        bf 03 00 91 ; mov sp, x29
+        fd 7b c2 a8 ; ldp x29, x30, [sp], #0x20
+        c0 03 5f d6 ; ret
+      `,
+    },
+  ];
+  const r18 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_write"],
+    chunks: badWriteOutPtr,
+  });
+  assert.equal(r18.ok, false);
+  if (!r18.ok) assert.equal(r18.code, "win32-arm64-call-may-clobber-frame");
 });
 
 test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64PeRederivation enforce PE32+ ARM64 invariants", () => {
@@ -319,6 +425,58 @@ test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64
     const rRes = inspectWin32Arm64PeHeaders(strippedReloc);
     assert.equal(rRes.ok, false);
     if (!rRes.ok) assert.equal(rRes.code, "pe-relocs-stripped");
+
+    // Disallowed DLL import (e.g. ADVAPI32.dll) must be rejected fail-closed
+    const badDll = Uint8Array.from(framed.image);
+    const dllNameRva = new DataView(badDll.buffer).getUint32(0x1c100 + 12, true);
+    const badDllName = Buffer.from("ADVAPI32.dll\0", "ascii");
+    badDll.set(badDllName, dllNameRva);
+    const dllRes = inspectWin32Arm64PeHeaders(badDll);
+    assert.equal(dllRes.ok, false);
+    if (!dllRes.ok) assert.equal(dllRes.code, "pe-disallowed-dll");
+
+    // Disallowed KERNEL32 function import (e.g. WinExec) must be rejected fail-closed
+    const badFn = Uint8Array.from(framed.image);
+    const iltRva = new DataView(badFn.buffer).getUint32(0x1c100 + 0, true);
+    const hintRva = new DataView(badFn.buffer).getUint32(iltRva, true);
+    const badFnName = Buffer.from("WinExec\0", "ascii");
+    badFn.set(badFnName, hintRva + 2);
+    const fnRes = inspectWin32Arm64PeHeaders(badFn);
+    assert.equal(fnRes.ok, false);
+    if (!fnRes.ok) assert.equal(fnRes.code, "pe-disallowed-import");
+  }
+
+  // 3b. Multi-function framed ARM64 core with internal `bl` must extract both function unwind entries and pack cleanly
+  const multiFnCore = mustHex(`
+    fd 7b bf a9 ; 00: stp x29, x30, [sp, #-0x10]!
+    fd 03 00 91 ; 04: mov x29, sp
+    04 00 00 94 ; 08: bl +0x10 -> 0x18 (core_fn_0x18)
+    fd 7b c1 a8 ; 0c: ldp x29, x30, [sp], #0x10
+    c0 03 5f d6 ; 10: ret
+    1f 20 03 d5 ; 14: nop
+    ; core_fn_0x18 (0x18):
+    fd 7b bf a9 ; 18: stp x29, x30, [sp, #-0x10]!
+    fd 03 00 91 ; 1c: mov x29, sp
+    00 00 80 d2 ; 20: mov x0, #0
+    fd 7b c1 a8 ; 24: ldp x29, x30, [sp], #0x10
+    c0 03 5f d6 ; 28: ret
+  `);
+  const multiUw = extractWin32Arm64CoreUnwindEntries(multiFnCore);
+  assert.equal(multiUw.ok, true);
+  if (multiUw.ok) {
+    assert.equal(multiUw.entries.length, 2);
+    assert.equal(multiUw.entries[0]?.beginRva, 0x4000);
+    assert.equal(multiUw.entries[0]?.endRva, 0x4018);
+    assert.equal(multiUw.entries[1]?.beginRva, 0x4018);
+    assert.equal(multiUw.entries[1]?.endRva, 0x402c);
+  }
+  const multiPacked = packWin32Arm64PortablePe({
+    coreBytes: multiFnCore,
+    allowedHostSlots: ["host_exit"],
+  });
+  assert.equal(multiPacked.ok, true);
+  if (multiPacked.ok) {
+    assert.equal(multiPacked.coreFunctionCount, 2);
   }
 
   // 4. Write-safety mandatory refusal (unprovable arbitrary store `str x1, [x0, #0]` to HostContext)
@@ -669,6 +827,38 @@ test(
       assert.equal(unwindRun.unwindFrames[1]?.hasPdata, true);
       assert.equal(unwindRun.unwindFrames[2]?.rva, "0x1130");
       assert.equal(unwindRun.unwindFrames[2]?.hasPdata, true);
+
+      // (e) Oversized `.xdata` frame (`alloc_l` = 128 KiB > 64 KiB copied stack window):
+      //     `guest-exec-win32` must validate unwind bounds BEFORE calling `RtlVirtualUnwind`
+      //     and stop cleanly at frame 0 without reading past copied memory.
+      const bigUwImg = Uint8Array.from(unwindImg);
+      const bigView = new DataView(bigUwImg.buffer);
+      const pdataRva = bigView.getUint32(0x80 + 4 + 20 + 112 + 3 * 8, true);
+      const pdataSize = bigView.getUint32(0x80 + 4 + 20 + 112 + 3 * 8 + 4, true);
+      let patchedSlot2 = false;
+      for (let off = pdataRva; off + 8 <= pdataRva + pdataSize; off += 8) {
+        const begin = bigView.getUint32(off, true);
+        if (begin === 0x1500) {
+          const xdataRva = bigView.getUint32(off + 4, true);
+          const oldHdr = bigView.getUint32(xdataRva, true);
+          // Keep FunctionLength + X=0, E=0, CodeWords=2; write `alloc_l` for 0x2000 * 16 = 128 KiB.
+          const newHdr = ((oldHdr & 0x3ffff) | (2 << 27)) >>> 0;
+          bigView.setUint32(xdataRva, newHdr, true);
+          bigUwImg.set([0xe0, 0x00, 0x20, 0x00, 0xe4, 0xe4, 0xe4, 0xe4], xdataRva + 4);
+          patchedSlot2 = true;
+          break;
+        }
+      }
+      assert.equal(patchedSlot2, true);
+      const bigUwExe = join(tmp, "oversized_unwind.exe");
+      writeFileSync(bigUwExe, bigUwImg);
+      const bigUwRun = parseWin32GuestExecJson(
+        spawnSync(helper, ["--unwind-probe", "--", bigUwExe], { encoding: "utf8" }).stdout,
+      );
+      assert.equal(bigUwRun.ok, true);
+      assert.equal(bigUwRun.outcome, "trap");
+      assert.equal(bigUwRun.faultRva, "0x1508");
+      assert.equal(bigUwRun.unwindFrames?.length, 1);
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }

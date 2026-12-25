@@ -336,7 +336,113 @@ static void append_quoted_arg(wchar_t **buf, size_t *len, size_t *cap, const wch
 #define UNW_FLAG_NHANDLER 0x0
 #endif
 
+#if defined(_M_X64) || defined(__x86_64__) || defined(_M_ARM64) || defined(__aarch64__)
+/*
+ * Verifies that every byte in `[addr, addr + len)` lies inside the local copied guest
+ * stack window `[local_lo, local_hi)` AND that every touched 4 KiB page was actually
+ * copied from the guest process (prevents `RtlVirtualUnwind` from reading unmapped or
+ * out-of-bounds heap memory when unwinding oversized or adversarial frames).
+ */
+static bool is_local_stack_range_valid(
+    uint64_t addr,
+    uint64_t len,
+    uint64_t local_lo,
+    uint64_t local_hi,
+    const bool page_valid[16]) {
+  if (addr < local_lo || addr > local_hi) return false;
+  if (len > (local_hi - addr)) return false;
+  if (len == 0) {
+    if (addr == local_hi) return false;
+    size_t p = (size_t)((addr - local_lo) / 4096ULL);
+    return p < 16 && page_valid[p];
+  }
+  uint64_t first_off = addr - local_lo;
+  uint64_t last_off = first_off + len - 1ULL;
+  size_t p0 = (size_t)(first_off / 4096ULL);
+  size_t p1 = (size_t)(last_off / 4096ULL);
+  if (p1 >= 16) return false;
+  for (size_t p = p0; p <= p1; p++) {
+    if (!page_valid[p]) return false;
+  }
+  return true;
+}
+#endif
+
 #if defined(_M_X64) || defined(__x86_64__)
+/*
+ * Validates that an x64 `UNWIND_INFO` frame unwind will only read inside the copied
+ * valid pages of `local_stack` before invoking `RtlVirtualUnwind`.
+ */
+static bool validate_x64_unwind_bounds(
+    const uint8_t *local_img,
+    size_t img_size,
+    const RUNTIME_FUNCTION *rf,
+    const CONTEXT *walk,
+    uint64_t local_lo,
+    uint64_t local_hi,
+    const bool page_valid[16]) {
+  uint32_t uw = rf->UnwindData;
+  if ((size_t)uw + 4 > img_size) return false;
+  uint8_t ver = local_img[uw] & 0x7U;
+  uint8_t flags = local_img[uw] >> 3;
+  uint8_t code_count = local_img[uw + 2];
+  uint8_t frame_reg = local_img[uw + 3] & 0xFU;
+  uint8_t frame_off = (local_img[uw + 3] >> 4) & 0xFU;
+  if (ver != 1U || (flags & 0x4U) != 0U) return false;
+  size_t codes_off = (size_t)uw + 4;
+  if (codes_off + (size_t)code_count * 2 > img_size) return false;
+
+  uint64_t sp = walk->Rsp;
+  if (frame_reg != 0U) {
+    if (frame_reg != 5U) return false; /* Only RBP frame pointer is supported. */
+    uint64_t sub = (uint64_t)frame_off * 16ULL;
+    if (walk->Rbp < sub) return false;
+    sp = walk->Rbp - sub;
+  }
+  if (!is_local_stack_range_valid(sp, 8, local_lo, local_hi, page_valid)) return false;
+
+  for (uint32_t i = 0; i < code_count; ) {
+    uint8_t op_info = local_img[codes_off + i * 2 + 1];
+    uint8_t op = op_info & 0xFU;
+    uint8_t info = (op_info >> 4) & 0xFU;
+    if (op == 0U) { /* UWOP_PUSH_NONVOL */
+      if (!is_local_stack_range_valid(sp, 8, local_lo, local_hi, page_valid)) return false;
+      sp += 8;
+      i += 1;
+    } else if (op == 1U) { /* UWOP_ALLOC_LARGE */
+      uint64_t alloc = 0;
+      if (info == 0U) {
+        if (i + 1 >= code_count) return false;
+        uint16_t s = 0;
+        memcpy(&s, local_img + codes_off + (i + 1) * 2, 2);
+        alloc = (uint64_t)s * 8ULL;
+        i += 2;
+      } else if (info == 1U) {
+        if (i + 2 >= code_count) return false;
+        uint32_t s = 0;
+        memcpy(&s, local_img + codes_off + (i + 1) * 2, 4);
+        alloc = (uint64_t)s;
+        i += 3;
+      } else {
+        return false;
+      }
+      if (!is_local_stack_range_valid(sp, alloc, local_lo, local_hi, page_valid)) return false;
+      sp += alloc;
+    } else if (op == 2U) { /* UWOP_ALLOC_SMALL */
+      uint64_t alloc = (uint64_t)(info + 1U) * 8ULL;
+      if (!is_local_stack_range_valid(sp, alloc, local_lo, local_hi, page_valid)) return false;
+      sp += alloc;
+      i += 1;
+    } else if (op == 3U) { /* UWOP_SET_FPREG */
+      i += 1;
+    } else {
+      return false;
+    }
+  }
+  /* Final return address pop at [sp]. */
+  return is_local_stack_range_valid(sp, 8, local_lo, local_hi, page_valid);
+}
+
 /*
  * Walks the live suspended guest thread's stack using Windows's own `RtlVirtualUnwind`
  * over the guest image's real `.pdata` and `.xdata` tables (Plan v3 row 8/15 & AR4).
@@ -388,22 +494,28 @@ static size_t probe_native_virtual_unwind(
   }
   uint64_t guest_stack_base = (ctx.Rsp & ~0xFFFULL);
   if (guest_stack_base >= 0x1000) guest_stack_base -= 0x1000;
-  SIZE_T stack_got = 0;
-  /* Read page-by-page so an unmapped page above stack top doesn't abort the read. */
+  bool page_valid[16];
+  memset(page_valid, 0, sizeof(page_valid));
+  bool any_page = false;
+  /* Read page-by-page and track which exact 4 KiB pages were copied. */
   memset(local_stack, 0, stack_win);
-  for (size_t off = 0; off < stack_win; off += 4096) {
+  for (size_t p = 0; p < 16; p++) {
     SIZE_T pg = 0;
-    if (ReadProcessMemory(hProcess, (LPCVOID)(uintptr_t)(guest_stack_base + off), local_stack + off, 4096, &pg) && pg > 0) {
-      stack_got = off + pg;
+    size_t off = p * 4096;
+    if (ReadProcessMemory(hProcess, (LPCVOID)(uintptr_t)(guest_stack_base + off), local_stack + off, 4096, &pg) && pg == 4096) {
+      page_valid[p] = true;
+      any_page = true;
     }
   }
-  if (stack_got == 0) {
+  if (!any_page) {
     free(local_stack);
     free(local_img);
     return 0;
   }
 
-  int64_t stack_delta = (int64_t)((uintptr_t)local_stack) - (int64_t)guest_stack_base;
+  uint64_t local_stack_lo = (uint64_t)(uintptr_t)local_stack;
+  uint64_t local_stack_hi = local_stack_lo + (uint64_t)stack_win;
+  int64_t stack_delta = (int64_t)local_stack_lo - (int64_t)guest_stack_base;
   CONTEXT walk = ctx;
   uint64_t cur_rip = walk.Rip;
   walk.Rsp = (DWORD64)((int64_t)walk.Rsp + stack_delta);
@@ -435,6 +547,9 @@ static size_t probe_native_virtual_unwind(
     count++;
 
     if (found != NULL) {
+      if (!validate_x64_unwind_bounds(local_img, got, found, &walk, local_stack_lo, local_stack_hi, page_valid)) {
+        break;
+      }
       RUNTIME_FUNCTION rf_copy = *found;
       PVOID handler_data = NULL;
       ULONG64 establisher_frame = 0;
@@ -449,13 +564,13 @@ static size_t probe_native_virtual_unwind(
           &establisher_frame,
           NULL);
       cur_rip = walk.Rip;
-      if (walk.Rbp >= guest_stack_base && walk.Rbp < guest_stack_base + stack_win) {
+      if (!(walk.Rbp >= local_stack_lo && walk.Rbp < local_stack_hi) &&
+          walk.Rbp >= guest_stack_base && walk.Rbp < guest_stack_base + stack_win) {
         walk.Rbp = (DWORD64)((int64_t)walk.Rbp + stack_delta);
       }
     } else {
       /* Frameless leaf rule: return address sits at [RSP]. */
-      if (walk.Rsp < (DWORD64)(uintptr_t)local_stack ||
-          walk.Rsp + 8 > (DWORD64)(uintptr_t)(local_stack + stack_win)) {
+      if (!is_local_stack_range_valid(walk.Rsp, 8, local_stack_lo, local_stack_hi, page_valid)) {
         break;
       }
       uint64_t ret_ip = 0;
@@ -471,6 +586,201 @@ static size_t probe_native_virtual_unwind(
   return count;
 }
 #elif defined(_M_ARM64) || defined(__aarch64__)
+/*
+ * Simulates one ARM64 `.xdata` unwind code sequence starting at `start_idx` and validates
+ * that every stack read and SP/FP transition remains inside valid copied pages of `local_stack`.
+ */
+static bool validate_arm64_unwind_sequence(
+    const uint8_t *codes,
+    size_t code_bytes,
+    size_t start_idx,
+    const CONTEXT *walk,
+    uint64_t local_lo,
+    uint64_t local_hi,
+    const bool page_valid[16]) {
+  if (start_idx >= code_bytes) return false;
+  uint64_t sp = walk->Sp;
+  if (!is_local_stack_range_valid(sp, 0, local_lo, local_hi, page_valid)) return false;
+
+  size_t i = start_idx;
+  while (i < code_bytes) {
+    uint8_t b0 = codes[i];
+    if (b0 <= 0x1FU) { /* alloc_s (1 B): (b0 & 0x1F) * 16 */
+      uint64_t alloc = (uint64_t)(b0 & 0x1FU) * 16ULL;
+      if (alloc > 0 && !is_local_stack_range_valid(sp, alloc, local_lo, local_hi, page_valid)) return false;
+      sp += alloc;
+      i += 1;
+    } else if (b0 <= 0x3FU) { /* save_r19r20_x (1 B): pre-index -Z*8 */
+      uint64_t step = (uint64_t)(b0 & 0x1FU) * 8ULL;
+      uint64_t req = step > 16ULL ? step : 16ULL;
+      if (!is_local_stack_range_valid(sp, req, local_lo, local_hi, page_valid)) return false;
+      sp += step;
+      i += 1;
+    } else if (b0 <= 0x7FU) { /* save_fplr (1 B): [sp + Z*8] (16 B) */
+      uint64_t off = (uint64_t)(b0 & 0x3FU) * 8ULL;
+      if (!is_local_stack_range_valid(sp, off + 16ULL, local_lo, local_hi, page_valid)) return false;
+      i += 1;
+    } else if (b0 <= 0xBFU) { /* save_fplr_x (1 B): pre-index -(Z+1)*8 */
+      uint64_t step = (uint64_t)((b0 & 0x3FU) + 1U) * 8ULL;
+      uint64_t req = step > 16ULL ? step : 16ULL;
+      if (!is_local_stack_range_valid(sp, req, local_lo, local_hi, page_valid)) return false;
+      sp += step;
+      i += 1;
+    } else if (b0 <= 0xC7U) { /* alloc_m (2 B): 11-bit * 16 */
+      if (i + 1 >= code_bytes) return false;
+      uint64_t alloc = (uint64_t)((((uint32_t)(b0 & 0x7U)) << 8) | codes[i + 1]) * 16ULL;
+      if (alloc > 0 && !is_local_stack_range_valid(sp, alloc, local_lo, local_hi, page_valid)) return false;
+      sp += alloc;
+      i += 2;
+    } else if (b0 <= 0xCBU) { /* save_regp (2 B): [sp + Z*8] (16 B) */
+      if (i + 1 >= code_bytes) return false;
+      uint64_t off = (uint64_t)(codes[i + 1] & 0x3FU) * 8ULL;
+      if (!is_local_stack_range_valid(sp, off + 16ULL, local_lo, local_hi, page_valid)) return false;
+      i += 2;
+    } else if (b0 <= 0xCFU) { /* save_regp_x (2 B): pre-index -(Z+1)*8 */
+      if (i + 1 >= code_bytes) return false;
+      uint64_t step = (uint64_t)((codes[i + 1] & 0x3FU) + 1U) * 8ULL;
+      uint64_t req = step > 16ULL ? step : 16ULL;
+      if (!is_local_stack_range_valid(sp, req, local_lo, local_hi, page_valid)) return false;
+      sp += step;
+      i += 2;
+    } else if (b0 <= 0xD3U) { /* save_reg (2 B): [sp + Z*8] (8 B) */
+      if (i + 1 >= code_bytes) return false;
+      uint64_t off = (uint64_t)(codes[i + 1] & 0x3FU) * 8ULL;
+      if (!is_local_stack_range_valid(sp, off + 8ULL, local_lo, local_hi, page_valid)) return false;
+      i += 2;
+    } else if (b0 <= 0xD5U) { /* save_reg_x (2 B): pre-index -(Z+1)*8 (8 B) */
+      if (i + 1 >= code_bytes) return false;
+      uint64_t step = (uint64_t)((codes[i + 1] & 0x1FU) + 1U) * 8ULL;
+      uint64_t req = step > 8ULL ? step : 8ULL;
+      if (!is_local_stack_range_valid(sp, req, local_lo, local_hi, page_valid)) return false;
+      sp += step;
+      i += 2;
+    } else if (b0 <= 0xD7U) { /* save_lrpair (2 B): [sp + Z*8] (16 B) */
+      if (i + 1 >= code_bytes) return false;
+      uint64_t off = (uint64_t)(codes[i + 1] & 0x3FU) * 8ULL;
+      if (!is_local_stack_range_valid(sp, off + 16ULL, local_lo, local_hi, page_valid)) return false;
+      i += 2;
+    } else if (b0 <= 0xD9U) { /* save_fregp (2 B): [sp + Z*8] (16 B) */
+      if (i + 1 >= code_bytes) return false;
+      uint64_t off = (uint64_t)(codes[i + 1] & 0x3FU) * 8ULL;
+      if (!is_local_stack_range_valid(sp, off + 16ULL, local_lo, local_hi, page_valid)) return false;
+      i += 2;
+    } else if (b0 <= 0xDBU) { /* save_fregp_x (2 B): pre-index -(Z+1)*8 */
+      if (i + 1 >= code_bytes) return false;
+      uint64_t step = (uint64_t)((codes[i + 1] & 0x3FU) + 1U) * 8ULL;
+      uint64_t req = step > 16ULL ? step : 16ULL;
+      if (!is_local_stack_range_valid(sp, req, local_lo, local_hi, page_valid)) return false;
+      sp += step;
+      i += 2;
+    } else if (b0 <= 0xDDU) { /* save_freg (2 B): [sp + Z*8] (8 B) */
+      if (i + 1 >= code_bytes) return false;
+      uint64_t off = (uint64_t)(codes[i + 1] & 0x3FU) * 8ULL;
+      if (!is_local_stack_range_valid(sp, off + 8ULL, local_lo, local_hi, page_valid)) return false;
+      i += 2;
+    } else if (b0 == 0xDEU) { /* save_freg_x (2 B): pre-index -(Z+1)*8 */
+      if (i + 1 >= code_bytes) return false;
+      uint64_t step = (uint64_t)((codes[i + 1] & 0x1FU) + 1U) * 8ULL;
+      uint64_t req = step > 8ULL ? step : 8ULL;
+      if (!is_local_stack_range_valid(sp, req, local_lo, local_hi, page_valid)) return false;
+      sp += step;
+      i += 2;
+    } else if (b0 == 0xE0U) { /* alloc_l (4 B): 24-bit * 16 */
+      if (i + 3 >= code_bytes) return false;
+      uint64_t alloc =
+          (uint64_t)((((uint32_t)codes[i + 1]) << 16) | (((uint32_t)codes[i + 2]) << 8) | codes[i + 3]) * 16ULL;
+      if (alloc > 0 && !is_local_stack_range_valid(sp, alloc, local_lo, local_hi, page_valid)) return false;
+      sp += alloc;
+      i += 4;
+    } else if (b0 == 0xE1U) { /* set_fp (1 B): sp = fp */
+      if (!is_local_stack_range_valid(walk->Fp, 0, local_lo, local_hi, page_valid)) return false;
+      sp = walk->Fp;
+      i += 1;
+    } else if (b0 == 0xE2U) { /* add_fp (2 B): sp = fp - 8*x */
+      if (i + 1 >= code_bytes) return false;
+      uint64_t delta = (uint64_t)codes[i + 1] * 8ULL;
+      if (walk->Fp < delta) return false;
+      sp = walk->Fp - delta;
+      if (!is_local_stack_range_valid(sp, 0, local_lo, local_hi, page_valid)) return false;
+      i += 2;
+    } else if (b0 == 0xE3U) { /* nop (1 B) */
+      i += 1;
+    } else if (b0 == 0xE4U || b0 == 0xE5U) { /* end / end_c */
+      return true;
+    } else {
+      /* Fail closed on unknown, SVE, custom-frame, or save_next unwind opcodes. */
+      return false;
+    }
+  }
+  return false;
+}
+
+/*
+ * Validates an ARM64 `.pdata`/`.xdata` entry against the copied valid pages of `local_stack`
+ * BEFORE calling `RtlVirtualUnwind`, refusing frames whose unwind would read outside it.
+ */
+static bool validate_arm64_unwind_bounds(
+    const uint8_t *local_img,
+    size_t img_size,
+    const RUNTIME_FUNCTION *rf,
+    const CONTEXT *walk,
+    uint64_t local_lo,
+    uint64_t local_hi,
+    const bool page_valid[16]) {
+  uint32_t udata = rf->UnwindData;
+  uint32_t flag = udata & 3U;
+  if (flag == 1U || flag == 2U) {
+    /* Packed unwind data: 9-bit FrameSize * 16 bytes at [Sp, Sp + frame_bytes). */
+    uint64_t frame_bytes = (uint64_t)((udata >> 23) & 0x1FFU) * 16ULL;
+    uint64_t req = frame_bytes > 16ULL ? frame_bytes : 16ULL;
+    return is_local_stack_range_valid(walk->Sp, req, local_lo, local_hi, page_valid);
+  }
+  if (flag != 0U) {
+    /* Fail closed on chained (flag == 3) records. */
+    return false;
+  }
+  if ((size_t)udata + 4 > img_size) return false;
+  uint32_t hdr = 0;
+  memcpy(&hdr, local_img + udata, sizeof(hdr));
+  if (((hdr >> 18) & 3U) != 0U) return false;
+  uint32_t epilog_field = (hdr >> 22) & 0x1FU;
+  uint32_t code_words = (hdr >> 27) & 0x1FU;
+  size_t cursor = (size_t)udata + 4;
+  if (epilog_field == 0U && code_words == 0U) {
+    if (cursor + 4 > img_size) return false;
+    uint32_t ext = 0;
+    memcpy(&ext, local_img + cursor, sizeof(ext));
+    cursor += 4;
+    epilog_field = ext & 0xFFFFU;
+    code_words = (ext >> 16) & 0xFFU;
+  }
+  bool epilog_in_header = ((hdr & (1U << 21)) != 0U);
+  uint32_t epilog_scopes = epilog_in_header ? 0U : epilog_field;
+  size_t scopes_off = cursor;
+  size_t codes_off = scopes_off + (size_t)epilog_scopes * 4;
+  size_t code_bytes = (size_t)code_words * 4;
+  if (code_bytes == 0 || codes_off + code_bytes > img_size) return false;
+
+  const uint8_t *codes = local_img + codes_off;
+  if (!validate_arm64_unwind_sequence(codes, code_bytes, 0, walk, local_lo, local_hi, page_valid)) {
+    return false;
+  }
+  if (epilog_in_header && epilog_field > 0U) {
+    if (!validate_arm64_unwind_sequence(codes, code_bytes, epilog_field, walk, local_lo, local_hi, page_valid)) {
+      return false;
+    }
+  }
+  for (uint32_t e = 0; e < epilog_scopes; e++) {
+    uint32_t scope = 0;
+    memcpy(&scope, local_img + scopes_off + (size_t)e * 4, sizeof(scope));
+    uint32_t start_idx = (scope >> 22) & 0x3FFU;
+    if (!validate_arm64_unwind_sequence(codes, code_bytes, start_idx, walk, local_lo, local_hi, page_valid)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /*
  * Walks the live suspended ARM64 guest thread's stack using Windows's own `RtlVirtualUnwind`
  * over the guest image's real 8-byte ARM64 `.pdata` and `.xdata` tables (Plan v3 row 9/15 & AR4).
@@ -513,7 +823,7 @@ static size_t probe_native_virtual_unwind(
     return 0;
   }
 
-  /* Copy a 64 KiB window of the live guest stack into local memory for RtlVirtualUnwind. */
+  /* Copy a 64 KiB window of the live guest stack into local memory and record valid pages. */
   const size_t stack_win = 65536;
   uint8_t *local_stack = (uint8_t *)malloc(stack_win);
   if (!local_stack) {
@@ -522,15 +832,19 @@ static size_t probe_native_virtual_unwind(
   }
   uint64_t guest_stack_base = (ctx.Sp & ~0xFFFULL);
   if (guest_stack_base >= 0x1000) guest_stack_base -= 0x1000;
-  SIZE_T stack_got = 0;
+  bool page_valid[16];
+  memset(page_valid, 0, sizeof(page_valid));
+  bool any_page = false;
   memset(local_stack, 0, stack_win);
-  for (size_t off = 0; off < stack_win; off += 4096) {
+  for (size_t p = 0; p < 16; p++) {
     SIZE_T pg = 0;
-    if (ReadProcessMemory(hProcess, (LPCVOID)(uintptr_t)(guest_stack_base + off), local_stack + off, 4096, &pg) && pg > 0) {
-      stack_got = off + pg;
+    size_t off = p * 4096;
+    if (ReadProcessMemory(hProcess, (LPCVOID)(uintptr_t)(guest_stack_base + off), local_stack + off, 4096, &pg) && pg == 4096) {
+      page_valid[p] = true;
+      any_page = true;
     }
   }
-  if (stack_got == 0) {
+  if (!any_page) {
     free(local_stack);
     free(local_img);
     return 0;
@@ -585,6 +899,9 @@ static size_t probe_native_virtual_unwind(
     count++;
 
     if (found != NULL) {
+      if (!validate_arm64_unwind_bounds(local_img, got, found, &walk, local_stack_lo, local_stack_hi, page_valid)) {
+        break;
+      }
       RUNTIME_FUNCTION rf_copy = *found;
       PVOID handler_data = NULL;
       ULONG64 establisher_frame = 0;

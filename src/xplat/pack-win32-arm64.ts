@@ -296,12 +296,12 @@ export function extractWin32Arm64CoreUnwindEntries(
     offsetToIdx.set(insns[i]!.offset, i);
   }
 
-  // Discover function entry offsets: 0 + every internal `bl` target.
+  // Discover function entry offsets: 0 + every internal `bl` target (`branchTarget` is already absolute).
   const entrySet = new Set<number>([0]);
   for (let i = 0; i < insns.length; i++) {
     const ins = insns[i]!;
     if (ins.branchKind === "call" && ins.branchTarget !== null) {
-      const target = ins.offset + ins.branchTarget;
+      const target = ins.branchTarget;
       if (target >= 0 && target < bytesArr.length && offsetToIdx.has(target)) {
         entrySet.add(target);
       }
@@ -1073,6 +1073,7 @@ export function inspectWin32Arm64PeHeaders(image: Uint8Array): InspectWin32Arm64
 
   const dd = opt + 112;
   const importRva = view.getUint32(dd + 1 * 8, true);
+  const importSize = view.getUint32(dd + 1 * 8 + 4, true);
   const pdataRva = view.getUint32(dd + 3 * 8, true);
   const pdataSize = view.getUint32(dd + 3 * 8 + 4, true);
   const relocRva = view.getUint32(dd + 5 * 8, true);
@@ -1140,27 +1141,50 @@ export function inspectWin32Arm64PeHeaders(image: Uint8Array): InspectWin32Arm64
     return { ok: false, code: "pe-no-dir64-reloc", message: ".reloc contains no DIR64 relocations" };
   }
 
-  // Inspect imports (must be strictly KERNEL32.dll).
-  if (importRva === 0 || importRva + 40 > image.length) {
-    return { ok: false, code: "pe-bad-imports", message: "Missing import directory" };
+  // Inspect imports (fail closed: strictly KERNEL32.dll + audited WIN32_ARM64_KERNEL32_IMPORTS).
+  if (importRva === 0 || importSize < 20 || importRva + importSize > image.length) {
+    return { ok: false, code: "pe-bad-imports", message: "Missing or truncated import directory" };
   }
+  const allowedImports = new Set<string>(WIN32_ARM64_KERNEL32_IMPORTS);
   const importedDlls: string[] = [];
   const importedFunctions: string[] = [];
-  let desc = importRva;
-  while (desc + 20 <= image.length) {
+  for (let desc = importRva; desc + 20 <= importRva + importSize; desc += 20) {
     const ilt = view.getUint32(desc + 0, true);
     const nameRva = view.getUint32(desc + 12, true);
-    if (ilt === 0 && nameRva === 0) break;
-    const dll = readCString(image, nameRva, 64);
-    importedDlls.push(dll);
-    let t = ilt;
-    while (t + 8 <= image.length) {
-      const entry = readU64LE(view, t);
-      if (entry === 0) break;
-      importedFunctions.push(readCString(image, entry + 2, 128));
-      t += 8;
+    const iat = view.getUint32(desc + 16, true);
+    if (ilt === 0 && nameRva === 0 && iat === 0) break;
+    if (nameRva === 0 || nameRva >= image.length) {
+      return { ok: false, code: "pe-disallowed-dll", message: "Import DLL name RVA out of bounds" };
     }
-    desc += 20;
+    const dll = readCString(image, nameRva, 128);
+    if (dll.toUpperCase() !== "KERNEL32.DLL") {
+      return { ok: false, code: "pe-disallowed-dll", message: `Disallowed DLL import '${dll}'` };
+    }
+    importedDlls.push(dll);
+    const tableRva = ilt !== 0 ? ilt : iat;
+    if (tableRva === 0 || tableRva + 8 > image.length) {
+      return { ok: false, code: "pe-bad-imports", message: "Import lookup table RVA out of bounds" };
+    }
+    for (let t = tableRva; t + 8 <= image.length; t += 8) {
+      const lo = view.getUint32(t, true);
+      const hi = view.getUint32(t + 4, true);
+      if (lo === 0 && hi === 0) break;
+      if ((hi & 0x80000000) !== 0) {
+        return { ok: false, code: "pe-disallowed-import", message: "Ordinal imports are forbidden" };
+      }
+      const entry = hi * 0x100000000 + lo;
+      if (entry + 2 >= image.length) {
+        return { ok: false, code: "pe-disallowed-import", message: "Import Hint/Name RVA out of bounds" };
+      }
+      const fnName = readCString(image, entry + 2, 128);
+      if (!allowedImports.has(fnName)) {
+        return { ok: false, code: "pe-disallowed-import", message: `Disallowed KERNEL32 import '${fnName}'` };
+      }
+      importedFunctions.push(fnName);
+    }
+  }
+  if (importedDlls.length === 0 || importedFunctions.length === 0) {
+    return { ok: false, code: "pe-bad-imports", message: "Import directory contains no valid KERNEL32 imports" };
   }
 
   return {
