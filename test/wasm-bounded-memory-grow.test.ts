@@ -450,6 +450,35 @@ test("cross-callee, call_indirect, loop-wrapped callee, and start+entry cumulati
     assert.equal(badExpRet.ok, false);
     assert.equal(badExpRet.code, "memory-grow-unbounded");
   }
+
+  // 11. Performance/budget regression: exporting a single function with a long non-funcref
+  //     result vector under many aliases scans its result type once and completes in linear time.
+  {
+    const longResults: number[] = [];
+    for (let i = 0; i < 256; i++) longResults.push(I32);
+    const typeSec = section(1, vec([encodeFuncType([], longResults)]));
+    const funcSec = section(3, [...uleb(1), 0]);
+    const memSec = section(5, vec([[0x01, ...uleb(1), ...uleb(4)]]));
+    const exportEntries: number[][] = [];
+    for (let i = 0; i < 500; i++) {
+      exportEntries.push(encodeExport("alias_" + String(i), 0x00, 0));
+    }
+    const expSec = section(7, vec(exportEntries));
+    const body: number[] = [0x00];
+    for (let i = 0; i < 256; i++) body.push(0x41, 0x00);
+    body.push(0x0b);
+    const codeSec = section(10, vec([encodeBody(body)]));
+    const aliasMod = buildModule([typeSec, funcSec, memSec, expSec, codeSec]);
+    const t0 = performance.now();
+    const res = verifyWasmModuleLeaf(aliasMod, {
+      profile: WASM32_BROWSER_PROFILE,
+      allowBoundedMemoryGrow: true,
+      skipOracle: true,
+    });
+    const elapsedMs = performance.now() - t0;
+    assert.equal(res.ok, true, `many-alias module should verify quickly: ${res.code} ${res.message}`);
+    assert.ok(elapsedMs < 2000, `many-alias scan took too long: ${String(elapsedMs)}ms`);
+  }
 });
 
 test("CLI validate-wasm and verify-wasm-leaf enforce --allow-bounded-memory-grow opt-in", () => {

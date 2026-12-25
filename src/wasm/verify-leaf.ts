@@ -7238,45 +7238,70 @@ export function verifyWasmModuleLeaf(
     maxGrowPages: 0,
   };
   let hasHostFuncrefEscape = false;
-  for (let ti = 0; ti < allTables.length; ti++) {
-    const tbl = allTables[ti]!;
-    if (tbl.elemType === "funcref" && (!tbl.isLocal || exportedTables.has(ti))) {
-      hasHostFuncrefEscape = true;
-      break;
-    }
-  }
-  if (!hasHostFuncrefEscape) {
-    for (let gi = 0; gi < importedGlobals.length; gi++) {
-      if (importedGlobals[gi]!.valType === "funcref") {
+  if (resolveEffectiveAllowMemoryGrow(profile, options.allowBoundedMemoryGrow)) {
+    for (let ti = 0; ti < allTables.length; ti++) {
+      workBudget.remaining -= 1;
+      if (workBudget.remaining < 0) return budgetExceeded(null);
+      const tbl = allTables[ti]!;
+      if (tbl.elemType === "funcref" && (!tbl.isLocal || exportedTables.has(ti))) {
         hasHostFuncrefEscape = true;
         break;
       }
     }
-  }
-  if (!hasHostFuncrefEscape) {
-    for (let ei = 0; ei < mod.exports.length; ei++) {
-      const exp = mod.exports[ei]!;
-      if (exp.kind === "global") {
-        const g = allGlobals[exp.index];
-        if (g !== undefined && g.valType === "funcref") {
-          hasHostFuncrefEscape = true;
-          break;
-        }
-      } else if (exp.kind === "func") {
-        const ft = allFuncTypes[exp.index];
-        if (ft !== undefined && ft.results.indexOf("funcref") >= 0) {
+    if (!hasHostFuncrefEscape) {
+      for (let gi = 0; gi < importedGlobals.length; gi++) {
+        workBudget.remaining -= 1;
+        if (workBudget.remaining < 0) return budgetExceeded(null);
+        if (importedGlobals[gi]!.valType === "funcref") {
           hasHostFuncrefEscape = true;
           break;
         }
       }
     }
-  }
-  if (!hasHostFuncrefEscape) {
-    for (let fi = 0; fi < importedFuncs; fi++) {
-      const ft = allFuncTypes[fi];
-      if (ft !== undefined && ft.params.indexOf("funcref") >= 0) {
-        hasHostFuncrefEscape = true;
-        break;
+    if (!hasHostFuncrefEscape) {
+      for (let ei = 0; ei < mod.exports.length; ei++) {
+        workBudget.remaining -= 1;
+        if (workBudget.remaining < 0) return budgetExceeded(null);
+        const exp = mod.exports[ei]!;
+        if (exp.kind === "global") {
+          const g = allGlobals[exp.index];
+          if (g !== undefined && g.valType === "funcref") {
+            hasHostFuncrefEscape = true;
+            break;
+          }
+        }
+      }
+    }
+    if (!hasHostFuncrefEscape) {
+      const checkedResultTypes = new Set<WasmFuncType>();
+      for (const fnIdx of exportedFuncIndices) {
+        workBudget.remaining -= 1;
+        if (workBudget.remaining < 0) return budgetExceeded(null);
+        const ft = allFuncTypes[fnIdx];
+        if (ft === undefined || checkedResultTypes.has(ft)) continue;
+        checkedResultTypes.add(ft);
+        workBudget.remaining -= ft.results.length;
+        if (workBudget.remaining < 0) return budgetExceeded(null);
+        if (ft.results.indexOf("funcref") >= 0) {
+          hasHostFuncrefEscape = true;
+          break;
+        }
+      }
+    }
+    if (!hasHostFuncrefEscape) {
+      const checkedParamTypes = new Set<WasmFuncType>();
+      for (let fi = 0; fi < importedFuncs; fi++) {
+        workBudget.remaining -= 1;
+        if (workBudget.remaining < 0) return budgetExceeded(null);
+        const ft = allFuncTypes[fi];
+        if (ft === undefined || checkedParamTypes.has(ft)) continue;
+        checkedParamTypes.add(ft);
+        workBudget.remaining -= ft.params.length;
+        if (workBudget.remaining < 0) return budgetExceeded(null);
+        if (ft.params.indexOf("funcref") >= 0) {
+          hasHostFuncrefEscape = true;
+          break;
+        }
       }
     }
   }
