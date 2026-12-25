@@ -2175,41 +2175,42 @@ c0 03 5f d6                    ; 2dc0: ret
     kind: "self_verified",
     hex: `
 04 fc 60 d3                    ; 2dd0: lsr x4, x0, #32
-c4 03 00 b5                    ; 2dd4: cbnz x4, +0x78                 -> 0x2e4c (.ebadf)
+e4 03 00 b5                    ; 2dd4: cbnz x4, +0x7c                 -> 0x2e50 (.ebadf)
 03 3c 00 12                    ; 2dd8: and w3, w0, #0xffff
 7f 0c 00 71                    ; 2ddc: cmp w3, #3
-63 03 00 54                    ; 2de0: b.lo +0x6c                     -> 0x2e4c (.ebadf)
+83 03 00 54                    ; 2de0: b.lo +0x70                     -> 0x2e50 (.ebadf)
 7f 00 10 71                    ; 2de4: cmp w3, #1024
-22 03 00 54                    ; 2de8: b.hs +0x64                     -> 0x2e4c (.ebadf)
+42 03 00 54                    ; 2de8: b.hs +0x68                     -> 0x2e50 (.ebadf)
 63 24 40 92                    ; 2dec: and x3, x3, #0x3ff
 24 01 00 90                    ; 2df0: adrp x4, +0x24000              -> 0x26000
 84 10 03 8b                    ; 2df4: add x4, x4, x3, lsl #4
 05 7c 10 53                    ; 2df8: lsr w5, w0, #16
 86 10 40 79                    ; 2dfc: ldrh w6, [x4, #8]
 df 00 05 6b                    ; 2e00: cmp w6, w5
-41 02 00 54                    ; 2e04: b.ne +0x48                     -> 0x2e4c (.ebadf)
+61 02 00 54                    ; 2e04: b.ne +0x4c                     -> 0x2e50 (.ebadf)
 86 28 40 39                    ; 2e08: ldrb w6, [x4, #10]
 df 08 00 71                    ; 2e0c: cmp w6, #2
-e3 01 00 54                    ; 2e10: b.lo +0x3c                     -> 0x2e4c (.ebadf)
+03 02 00 54                    ; 2e10: b.lo +0x40                     -> 0x2e50 (.ebadf)
 df 10 00 71                    ; 2e14: cmp w6, #4
-60 01 00 54                    ; 2e18: b.eq +0x2c                     -> 0x2e44 (.eof)
-81 00 40 f9                    ; 2e1c: ldr x1, [x4, #0]
-82 0c 40 b9                    ; 2e20: ldr w2, [x4, #12]
-df 08 00 71                    ; 2e24: cmp w6, #2
-a1 00 00 54                    ; 2e28: b.ne +0x14                     -> 0x2e3c (.next)
-66 00 80 52                    ; 2e2c: mov w6, #3
-86 28 00 39                    ; 2e30: strb w6, [x4, #10]
-20 00 80 d2                    ; 2e34: mov x0, #1
-c0 03 5f d6                    ; 2e38: ret
-; .next (2e3c):
-40 00 80 d2                    ; 2e3c: mov x0, #2
-c0 03 5f d6                    ; 2e40: ret
-; .eof (2e44):
-00 00 80 d2                    ; 2e44: mov x0, #0
-c0 03 5f d6                    ; 2e48: ret
-; .ebadf (2e4c):
-00 01 80 92                    ; 2e4c: mov x0, #-9
-c0 03 5f d6                    ; 2e50: ret
+80 01 00 54                    ; 2e18: b.eq +0x30                     -> 0x2e48 (.eof)
+a8 01 00 54                    ; 2e1c: b.hi +0x34                     -> 0x2e50 (.ebadf)
+81 00 40 f9                    ; 2e20: ldr x1, [x4, #0]
+82 0c 40 b9                    ; 2e24: ldr w2, [x4, #12]
+df 08 00 71                    ; 2e28: cmp w6, #2
+a1 00 00 54                    ; 2e2c: b.ne +0x14                     -> 0x2e40 (.next)
+66 00 80 52                    ; 2e30: mov w6, #3
+86 28 00 39                    ; 2e34: strb w6, [x4, #10]
+20 00 80 d2                    ; 2e38: mov x0, #1
+c0 03 5f d6                    ; 2e3c: ret
+; .next (2e40):
+40 00 80 d2                    ; 2e40: mov x0, #2
+c0 03 5f d6                    ; 2e44: ret
+; .eof (2e48):
+00 00 80 d2                    ; 2e48: mov x0, #0
+c0 03 5f d6                    ; 2e4c: ret
+; .ebadf (2e50):
+00 01 80 92                    ; 2e50: mov x0, #-9
+c0 03 5f d6                    ; 2e54: ret
 `,
   },
 

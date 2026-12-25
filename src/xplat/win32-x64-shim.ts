@@ -3562,11 +3562,11 @@ c3                             ; 3ab9: ret
 41 bb 80 00 00 00              ; 3ac5: mov r11d, 0x80                  ; bit7 = is_socket
 49 8b 08                       ; 3acb: mov rcx, [r8]
 c3                             ; 3ace: ret
-; .dir (0x3acf): kind == 2 or 3 ONLY
+; .dir (0x3acf): kind == 2, 3, or 4 (pending, active, or EOF) ONLY
 83 f8 02                       ; 3acf: cmp eax, 2
-74 05                          ; 3ad2: je +5                           -> 0x3ad9
-83 f8 03                       ; 3ad4: cmp eax, 3
-75 86                          ; 3ad7: jne -122                        -> 0x3a5f (.bad)
+72 8b                          ; 3ad2: jb -117                         -> 0x3a5f (.bad)
+83 f8 04                       ; 3ad4: cmp eax, 4
+77 86                          ; 3ad7: ja -122                         -> 0x3a5f (.bad)
 45 8b 58 0c                    ; 3ad9: mov r11d, [r8 + 12]
 49 8b 08                       ; 3add: mov rcx, [r8]
 c3                             ; 3ae0: ret

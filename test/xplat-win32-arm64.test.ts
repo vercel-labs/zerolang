@@ -1739,6 +1739,8 @@ function buildArm64DirPollDisjointProgram(port: number): { coreBytes: number[]; 
   const backDrain = (drainStart - words.length * 4) >> 2;
   emit((0x5400000c | ((backDrain & 0x7ffff) << 5)) >>> 0); // b.gt drainStart
   checkEq(0, 11);
+  // Repeated host_dir_read on exhausted dir_h (kind=4) MUST return 0 (EOF), never -EBADF.
+  emit(0xaa1403e0, 0x910402a1, 0xd2800802); callSlot(16); checkEq(0, 14);
   // Exhausted dir_h (kind=4) MUST return -EBADF (-9) from host_read (not treated as socket!)
   emit(0xaa1403e0, 0x910402a1, 0xd2800102); callSlot(1); checkNeg(9, 12);
   // host_close(dir_h) MUST free dir slot and return 0
@@ -1746,6 +1748,9 @@ function buildArm64DirPollDisjointProgram(port: number): { coreBytes: number[]; 
   emit(0x91000739, 0xf1002b3f); // add x25, x25, #1; cmp x25, #10
   const backLoop = (loopStart - words.length * 4) >> 2;
   emit((0x5400000b | ((backLoop & 0x7ffff) << 5)) >>> 0); // b.lt loopStart
+  // Passing poll_h (kind=5) or listen_h (kind=6) to host_dir_read MUST return -EBADF (-9) without corrupting handle kind!
+  emit(0xaa1703e0, 0x910402a1, 0xd2800802); callSlot(16); checkNeg(9, 15);
+  emit(0xaa1603e0, 0x910402a1, 0xd2800802); callSlot(16); checkNeg(9, 16);
   // 5. Poll set (0x2B000+) MUST still be intact and report listen_h readable with tag=333!
   emit(0xaa1703e0, 0x910102a1, 0xd2800102, 0xd2807d03); callSlot(32); checkGt0(20);
   emit(0xb94042a0); checkEq(333, 21);
