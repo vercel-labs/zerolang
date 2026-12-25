@@ -1399,4 +1399,29 @@ test("zero index reports direct and transitive routine clobber sets excluding sa
   assert.ok(midTail.callees.includes("tail_leaf"), "mid_tail must record tail_leaf as a separate callee");
   assert.ok(narrowHelper.registers.clobbers.includes("x19"), "32-bit w19 save/load must not preserve x19");
   assert.ok(midTail.registers.clobbers.includes("x19"), "tail callee x19 clobber must propagate through mid_tail");
+
+  // x86-64 push/pop preservation excludes saved-and-restored rbx from clobbers while keeping rax.
+  const x64Path = join(dir, "clobbers-x64.hex");
+  writeFileSync(
+    x64Path,
+    [
+      "; preserve_rbx:",
+      "0000: 53          ; push rbx",
+      "0001: bb 07 00 00 00 ; mov ebx, 7",
+      "0006: b8 01 00 00 00 ; mov eax, 1",
+      "000b: 5b          ; pop rbx",
+      "000c: c3          ; ret",
+      "",
+    ].join("\n"),
+  );
+  const x64Res = runCli(["index", "--file", x64Path, "--target", "linux-x86_64"]);
+  assert.equal(x64Res.status, 0, x64Res.stdout + x64Res.stderr);
+  const x64Body = JSON.parse(x64Res.stdout) as {
+    ok: boolean;
+    routines: Array<{ name: string; registers: { written: string[]; clobbers: string[] } }>;
+  };
+  const x64Routine = x64Body.routines.find((r) => r.name === "preserve_rbx");
+  assert.ok(x64Routine);
+  assert.ok(x64Routine.registers.written.includes("rbx"));
+  assert.deepEqual(x64Routine.registers.clobbers, ["rax"]);
 });

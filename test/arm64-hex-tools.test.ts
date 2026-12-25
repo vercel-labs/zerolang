@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 
-import { formatArm64Source } from "../src/arm64/hex-tools.ts";
+import { formatArm64Source, lintArm64Source } from "../src/arm64/hex-tools.ts";
 import { parseHexWithMap } from "../src/verify/source-map.ts";
 import { runCli } from "./harness.ts";
 
@@ -721,4 +721,72 @@ test("zero lint --target linux-aarch64 flags callers relying on registers clobbe
   assert.equal(tailPathRes.status, 1, tailPathRes.stdout + tailPathRes.stderr);
   assert.equal(parseJsonOut(tailPathRes.stdout).code, "call-clobbered-reg");
   assert.match(String(parseJsonOut(tailPathRes.stdout).message), /bl mid clobbers callee-saved x19/);
+});
+
+test("zero lint --target linux-aarch64 handles large many-call inputs in linear time and enforces analysis work budget", () => {
+  const dir = makeScratch("zl-arm64-clobber-budget-");
+
+  const leWord = (word: number): string => {
+    const b0 = (word & 0xff).toString(16).padStart(2, "0");
+    const b1 = ((word >>> 8) & 0xff).toString(16).padStart(2, "0");
+    const b2 = ((word >>> 16) & 0xff).toString(16).padStart(2, "0");
+    const b3 = ((word >>> 24) & 0xff).toString(16).padStart(2, "0");
+    return `${b0} ${b1} ${b2} ${b3}`;
+  };
+
+  // Build a routine with 1,500 `bl helper` calls inside a loop (would be quadratic under per-call BFS).
+  const numCalls = 1500;
+  const helperOffset = (2 + numCalls + 4) * 4;
+  const lines: string[] = [
+    "; caller:",
+    `0000: fd 7b bf a9 ; stp x29, x30, [sp, #-16]!`,
+    `0004: 89 00 80 d2 ; movz x9, #4`,
+    "; loop:",
+  ];
+  for (let i = 0; i < numCalls; i++) {
+    const pc = (2 + i) * 4;
+    const relWords = (helperOffset - pc) >> 2;
+    const blWord = (0x94000000 | (relWords & 0x03ffffff)) >>> 0;
+    lines.push(`${pc.toString(16).padStart(4, "0")}: ${leWord(blWord)} ; bl helper`);
+  }
+  const subsPc = (2 + numCalls) * 4;
+  const bnePc = subsPc + 4;
+  const backWords = (8 - bnePc) >> 2;
+  const bneWord = (0x54000001 | ((backWords & 0x7ffff) << 5)) >>> 0;
+  lines.push(`${subsPc.toString(16).padStart(4, "0")}: 29 05 00 f1 ; subs x9, x9, #1`);
+  lines.push(`${bnePc.toString(16).padStart(4, "0")}: ${leWord(bneWord)} ; b.ne loop`);
+  lines.push(`${(bnePc + 4).toString(16).padStart(4, "0")}: fd 7b c1 a8 ; ldp x29, x30, [sp], #16`);
+  lines.push(`${(bnePc + 8).toString(16).padStart(4, "0")}: c0 03 5f d6 ; ret`);
+  lines.push("; helper:");
+  lines.push(`${helperOffset.toString(16).padStart(4, "0")}: e9 03 80 d2 ; movz x9, #31`);
+  lines.push(`${(helperOffset + 4).toString(16).padStart(4, "0")}: c0 03 5f d6 ; ret`);
+  lines.push("");
+
+  const largeText = lines.join("\n");
+  const largePath = writeTemp(dir, "many-calls.hex", largeText);
+  const parsed = parseHexWithMap(largeText, largePath);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+
+  // Under default budget: linear-time worklist + single Tarjan SCC finishes quickly and catches clobbers.
+  const t0 = Date.now();
+  const res = lintArm64Source(parsed.map, null);
+  const elapsedMs = Date.now() - t0;
+  assert.equal(res.ok, true);
+  if (!res.ok) return;
+  assert.ok(elapsedMs < 3000, `many-call lint took ${String(elapsedMs)}ms; expected linear-time completion`);
+  assert.equal(res.report.problems.length, numCalls);
+  assert.equal(res.report.problems[0]!.code, "call-clobbered-reg");
+  assert.equal(
+    res.report.advisories.some((a) => a.code === "analysis-budget-exceeded"),
+    false,
+  );
+
+  // Exceeding the work budget stops cleanly and emits a clear 'analysis budget exceeded' warning.
+  const budgeted = lintArm64Source(parsed.map, null, 200);
+  assert.equal(budgeted.ok, true);
+  if (!budgeted.ok) return;
+  const budgetWarn = budgeted.report.advisories.find((a) => a.code === "analysis-budget-exceeded");
+  assert.ok(budgetWarn !== undefined, "expected analysis-budget-exceeded advisory");
+  assert.match(budgetWarn.message, /analysis budget exceeded/);
 });

@@ -728,46 +728,143 @@ function analyzeNativeHex(
     });
   }
 
-  // Propagate callee clobbers transitively across in-file calls and tail calls.
+  // Propagate callee clobbers transitively across in-file calls and tail calls using a
+  // reverse-edge FIFO worklist over compact register bitmasks, capped by a strict work budget.
   // Normal calls return to the caller's epilogue (so `callerPreserved` masks them);
   // tail calls jump out to the callee and return directly to the caller's caller,
   // so tail-callee clobbers escape unfiltered by `callerPreserved`.
-  let clobberChanged = true;
-  while (clobberChanged) {
-    clobberChanged = false;
-    for (let r = 0; r < routines.length; r++) {
-      const callerClobbers = clobberSets[r] as Set<string>;
-      const callerPreserved = preservedSets[r] as Set<string>;
-      const callCalleeIdxs = callCalleeIdxSets[r] as Set<number>;
-      for (const calleeIdx of callCalleeIdxs) {
-        const calleeClobbers = clobberSets[calleeIdx] as Set<string>;
-        for (const reg of calleeClobbers) {
-          if (callerPreserved.has(reg) || callerClobbers.has(reg)) {
-            continue;
-          }
-          callerClobbers.add(reg);
-          clobberChanged = true;
+  const MAX_CLOBBER_PROPAGATION_STEPS = 200_000;
+  const regToBit = new Map<string, number>();
+  const bitToReg: string[] = [];
+  const internReg = (reg: string): number => {
+    const existing = regToBit.get(reg);
+    if (existing !== undefined) return existing;
+    const id = bitToReg.length;
+    regToBit.set(reg, id);
+    bitToReg.push(reg);
+    return id;
+  };
+  for (let r = 0; r < routines.length; r++) {
+    for (const reg of clobberSets[r] as Set<string>) internReg(reg);
+    for (const reg of preservedSets[r] as Set<string>) internReg(reg);
+  }
+  const numRoutines = routines.length;
+  const words = bitToReg.length > 0 ? ((bitToReg.length + 31) >>> 5) : 1;
+  const clobberBits = new Uint32Array(numRoutines * words);
+  const preservedBits = new Uint32Array(numRoutines * words);
+  const callCallersOf: number[][] = [];
+  const tailCallersOf: number[][] = [];
+  for (let r = 0; r < numRoutines; r++) {
+    callCallersOf.push([]);
+    tailCallersOf.push([]);
+    const base = r * words;
+    for (const reg of clobberSets[r] as Set<string>) {
+      const id = regToBit.get(reg) as number;
+      clobberBits[base + (id >>> 5)] = ((clobberBits[base + (id >>> 5)] as number) | (1 << (id & 31))) >>> 0;
+    }
+    for (const reg of preservedSets[r] as Set<string>) {
+      const id = regToBit.get(reg) as number;
+      preservedBits[base + (id >>> 5)] = ((preservedBits[base + (id >>> 5)] as number) | (1 << (id & 31))) >>> 0;
+    }
+  }
+  for (let r = 0; r < numRoutines; r++) {
+    for (const calleeIdx of callCalleeIdxSets[r] as Set<number>) {
+      (callCallersOf[calleeIdx] as number[]).push(r);
+    }
+    for (const calleeIdx of tailCalleeIdxSets[r] as Set<number>) {
+      (tailCallersOf[calleeIdx] as number[]).push(r);
+    }
+  }
+
+  const queue: number[] = [];
+  const inQueue = new Uint8Array(numRoutines);
+  for (let r = 0; r < numRoutines; r++) {
+    const base = r * words;
+    let nonZero = false;
+    for (let w = 0; w < words; w++) {
+      if ((clobberBits[base + w] as number) !== 0) {
+        nonZero = true;
+        break;
+      }
+    }
+    if (nonZero && ((callCallersOf[r] as number[]).length > 0 || (tailCallersOf[r] as number[]).length > 0)) {
+      queue.push(r);
+      inQueue[r] = 1;
+    }
+  }
+
+  let qHead = 0;
+  let propSteps = 0;
+  while (qHead < queue.length && propSteps < MAX_CLOBBER_PROPAGATION_STEPS) {
+    const calleeIdx = queue[qHead] as number;
+    qHead += 1;
+    inQueue[calleeIdx] = 0;
+    const calleeBase = calleeIdx * words;
+
+    const callCallers = callCallersOf[calleeIdx] as number[];
+    for (let ci = 0; ci < callCallers.length; ci++) {
+      propSteps += 1;
+      if (propSteps > MAX_CLOBBER_PROPAGATION_STEPS) break;
+      const callerIdx = callCallers[ci] as number;
+      const callerBase = callerIdx * words;
+      let updated = false;
+      for (let w = 0; w < words; w++) {
+        const cur = clobberBits[callerBase + w] as number;
+        const added = ((clobberBits[calleeBase + w] as number) & ~(preservedBits[callerBase + w] as number)) >>> 0;
+        const next = (cur | added) >>> 0;
+        if (next !== cur) {
+          clobberBits[callerBase + w] = next;
+          updated = true;
         }
       }
-      const tailCalleeIdxs = tailCalleeIdxSets[r] as Set<number>;
-      for (const calleeIdx of tailCalleeIdxs) {
-        const calleeClobbers = clobberSets[calleeIdx] as Set<string>;
-        for (const reg of calleeClobbers) {
-          if (callerClobbers.has(reg)) {
-            continue;
-          }
-          callerClobbers.add(reg);
-          clobberChanged = true;
+      if (updated && inQueue[callerIdx] === 0) {
+        queue.push(callerIdx);
+        inQueue[callerIdx] = 1;
+      }
+    }
+
+    const tailCallers = tailCallersOf[calleeIdx] as number[];
+    for (let ci = 0; ci < tailCallers.length; ci++) {
+      propSteps += 1;
+      if (propSteps > MAX_CLOBBER_PROPAGATION_STEPS) break;
+      const callerIdx = tailCallers[ci] as number;
+      const callerBase = callerIdx * words;
+      let updated = false;
+      for (let w = 0; w < words; w++) {
+        const cur = clobberBits[callerBase + w] as number;
+        const next = (cur | (clobberBits[calleeBase + w] as number)) >>> 0;
+        if (next !== cur) {
+          clobberBits[callerBase + w] = next;
+          updated = true;
         }
+      }
+      if (updated && inQueue[callerIdx] === 0) {
+        queue.push(callerIdx);
+        inQueue[callerIdx] = 1;
       }
     }
   }
 
-  for (let r = 0; r < routines.length; r++) {
+  for (let r = 0; r < numRoutines; r++) {
     const entry = routines[r] as RoutineEntry;
     entry.callers = sortedFromSet(callersSets[r] as Set<string>);
     entry.callees = sortedFromSet(calleesSets[r] as Set<string>);
-    entry.registers.clobbers = sortedFromSet(clobberSets[r] as Set<string>);
+    const base = r * words;
+    const outClobbers: string[] = [];
+    for (let w = 0; w < words; w++) {
+      let bits = clobberBits[base + w] as number;
+      while (bits !== 0) {
+        const lsb = bits & -bits;
+        const bitPos = 31 - Math.clz32(lsb);
+        const regIdx = (w << 5) + bitPos;
+        if (regIdx < bitToReg.length) {
+          outClobbers.push(bitToReg[regIdx] as string);
+        }
+        bits = (bits ^ lsb) >>> 0;
+      }
+    }
+    outClobbers.sort();
+    entry.registers.clobbers = outClobbers;
   }
 
   const totalTokens = rangeTokensFromPrefix(tokenPrefix, 0, map.sourceLines.length);
@@ -841,8 +938,16 @@ function stackSaveRegsOf(arch: ArchDescriptor, insn: DecodedInsn): string[] {
     return out;
   }
   if (arch.id === "linux-x86_64") {
-    if (insn.opName === "push" && insn.srcReg !== null && insn.opWidth === 64) {
-      out.push(archNormalizeReg(arch, insn.srcReg));
+    if (
+      insn.opName === "push" &&
+      insn.opWidth === 64 &&
+      insn.memAccess.length === 1 &&
+      insn.readsRegs.length === 1
+    ) {
+      const pushed = archNormalizeReg(arch, insn.readsRegs[0] as string);
+      if (pushed !== "rsp") {
+        out.push(pushed);
+      }
     } else if (
       insn.opName === "mov" &&
       insn.memAccess.length > 0 &&
@@ -880,8 +985,16 @@ function stackRestoreRegsOf(arch: ArchDescriptor, insn: DecodedInsn): string[] {
     return out;
   }
   if (arch.id === "linux-x86_64") {
-    if (insn.opName === "pop" && insn.dstReg !== null && insn.opWidth === 64) {
-      out.push(archNormalizeReg(arch, insn.dstReg));
+    if (
+      insn.opName === "pop" &&
+      insn.dstReg !== null &&
+      insn.opWidth === 64 &&
+      insn.memAccess.length === 1
+    ) {
+      const popped = archNormalizeReg(arch, insn.dstReg);
+      if (popped !== "rsp") {
+        out.push(popped);
+      }
     } else if (
       insn.opName === "mov" &&
       insn.memAccess.length > 0 &&
