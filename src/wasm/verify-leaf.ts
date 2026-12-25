@@ -7238,7 +7238,8 @@ export function verifyWasmModuleLeaf(
     maxGrowPages: 0,
   };
   let startGrowPages = 0;
-  let maxNonStartGrowPages = 0;
+  let maxEntryGrowPages = 0;
+  let maxAnyGrowPages = 0;
 
   let explicitEntryFuncIndex: number | null = null;
   if (entryAbiPrecondition !== null && entryAbiPrecondition.kind === "ptr_len") {
@@ -7386,8 +7387,14 @@ export function verifyWasmModuleLeaf(
     });
     if (mod.start !== null && fnIdx === mod.start) {
       startGrowPages = fnGrow;
-    } else if (fnGrow > maxNonStartGrowPages) {
-      maxNonStartGrowPages = fnGrow;
+    }
+    const isEntryFunc =
+      selectedFuncIndex !== null ? fnIdx === selectedFuncIndex : exportedFuncIndices.has(fnIdx);
+    if (isEntryFunc && fnGrow > maxEntryGrowPages) {
+      maxEntryGrowPages = fnGrow;
+    }
+    if (fnGrow > maxAnyGrowPages) {
+      maxAnyGrowPages = fnGrow;
     }
     combined.bytes += res.facts.bytes;
     combined.instructions += res.facts.instructions;
@@ -7402,10 +7409,11 @@ export function verifyWasmModuleLeaf(
     if (res.facts.writesMemory) combined.writesMemory = true;
   }
 
-  const totalModuleGrowPages = startGrowPages + maxNonStartGrowPages;
+  const hasEntryOrStart = selectedFuncIndex !== null || exportedFuncIndices.size > 0 || mod.start !== null;
+  const totalModuleGrowPages = hasEntryOrStart ? startGrowPages + maxEntryGrowPages : maxAnyGrowPages;
   if (
     startGrowPages > 0 &&
-    maxNonStartGrowPages > 0 &&
+    maxEntryGrowPages > 0 &&
     memories.length > 0
   ) {
     const mem0 = memories[0]!;
@@ -7415,7 +7423,7 @@ export function verifyWasmModuleLeaf(
         ...base,
         leaf: { ...base.leaf, funcIndex: mod.start },
         code: "memory-grow-unbounded",
-        message: `combined start (${String(startGrowPages)} pages) + entry (${String(maxNonStartGrowPages)} pages) memory.grow exceeds remaining capacity (${String(growRoom)} pages)`,
+        message: `combined start (${String(startGrowPages)} pages) + entry (${String(maxEntryGrowPages)} pages) memory.grow exceeds remaining capacity (${String(growRoom)} pages)`,
         violatedInvariant: "memory-bounds",
         oracle: oracleInfo,
       };

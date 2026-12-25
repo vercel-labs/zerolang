@@ -344,6 +344,46 @@ test("cross-callee, call_indirect, loop-wrapped callee, and start+entry cumulati
     assert.equal(badStart.ok, false);
     assert.equal(badStart.code, "memory-grow-unbounded");
   }
+
+  // 6. Positive start-only private helper growth: private helper grows 2 pages, start calls helper,
+  //    exported entry grows 0 pages (2 + 0 = 2 <= 3 on 1..4) -> must NOT double-count the private helper.
+  {
+    const typeSec = section(1, vec([encodeFuncType([], []), encodeFuncType([], [I32])]));
+    const funcSec = section(3, [...uleb(3), 0, 0, 1]);
+    const memSec = section(5, vec([[0x01, ...uleb(1), ...uleb(4)]]));
+    const expSec = section(7, vec([encodeExport("entry", 0x00, 2)]));
+    const startSec = section(8, [...uleb(1)]);
+    const privateHelperBody = [0x00, 0x41, 0x02, 0x40, 0x00, 0x1a, 0x0b]; // func 0 (private)
+    const startBody = [0x00, 0x10, 0x00, 0x0b];                            // func 1 (start -> helper)
+    const entryBody = [0x00, 0x41, 0x2a, 0x0b];                            // func 2 (exported, 0 growth)
+    const codeSec = section(10, vec([encodeBody(privateHelperBody), encodeBody(startBody), encodeBody(entryBody)]));
+    const okStartHelperMod = buildModule([typeSec, funcSec, memSec, expSec, startSec, codeSec]);
+    const okRes = verifyWasmModuleLeaf(okStartHelperMod, {
+      profile: WASM32_BROWSER_PROFILE,
+      allowBoundedMemoryGrow: true,
+    });
+    assert.equal(okRes.ok, true, `safe start-only private helper growth should verify: ${okRes.code} ${okRes.message}`);
+    assert.equal(okRes.facts?.maxGrowPages, 2);
+  }
+
+  // 7. Negative exported start function: start grows 2 pages AND is also exported, so instantiation
+  //    plus an exported call grows 2 + 2 = 4 > 3 on 1..4 -> must fail closed with memory-grow-unbounded.
+  {
+    const typeSec = section(1, vec([encodeFuncType([], [])]));
+    const funcSec = section(3, [...uleb(1), 0]);
+    const memSec = section(5, vec([[0x01, ...uleb(1), ...uleb(4)]]));
+    const expSec = section(7, vec([encodeExport("init", 0x00, 0)]));
+    const startSec = section(8, [...uleb(0)]);
+    const startBody = [0x00, 0x41, 0x02, 0x40, 0x00, 0x1a, 0x0b];
+    const codeSec = section(10, vec([encodeBody(startBody)]));
+    const expStartMod = buildModule([typeSec, funcSec, memSec, expSec, startSec, codeSec]);
+    const badExpStart = verifyWasmModuleLeaf(expStartMod, {
+      profile: WASM32_BROWSER_PROFILE,
+      allowBoundedMemoryGrow: true,
+    });
+    assert.equal(badExpStart.ok, false);
+    assert.equal(badExpStart.code, "memory-grow-unbounded");
+  }
 });
 
 test("CLI validate-wasm and verify-wasm-leaf enforce --allow-bounded-memory-grow opt-in", () => {
