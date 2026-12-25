@@ -123,6 +123,27 @@ test("replayCandidateCrossOs enforces zero OS bytes, identical core/rodata diges
     if (canRunX64Native) assert.equal(x64.local_cases_passed, 2);
   }
 
+  // Env isolation regression: candidate executed on linux/x64 MUST see envc === 0 (no inherited host env vars).
+  if (canRunX64Native) {
+    const prevSecret = process.env["ZL_REPLAY_SENTINEL"];
+    process.env["ZL_REPLAY_SENTINEL"] = "DO_NOT_LEAK";
+    try {
+      // mov rdi, [rdi + 24] (HostContext.envc); call -0x10 (host_exit)
+      const envcExitHex = "48 8b 7f 18 e8 e7 ff ff ff";
+      const envRes = replayCandidateCrossOs({
+        isa: "x86_64",
+        coreHex: envcExitHex,
+        allowedHostSlots: ["host_exit"],
+        cases: [{ name: "empty-env", stdin: "", expected_stdout: "", expected_exit: 0 }],
+      });
+      assert.equal(envRes.ok, true, envRes.ok ? "" : envRes.message);
+      if (envRes.ok) assert.equal(envRes.local_cases_passed, 1);
+    } finally {
+      if (prevSecret === undefined) delete process.env["ZL_REPLAY_SENTINEL"];
+      else process.env["ZL_REPLAY_SENTINEL"] = prevSecret;
+    }
+  }
+
   // Positive aarch64: packs unchanged for darwin-aarch64 + win32-aarch64 + runs cases in virtual host.
   const arm64 = replayCandidateCrossOs({
     isa: "aarch64",

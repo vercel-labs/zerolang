@@ -9,8 +9,8 @@
  * bundles that fail `verify-core` fail closed with explicit classification codes.
  */
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { parseHexInput } from "../verify/parse-hex.ts";
 
@@ -112,9 +112,109 @@ type RawManifestJson = {
   readonly files?: Record<string, string>;
 };
 
-function readContract(path: string): ParsedContract | null {
+type PathCheckResult =
+  | { readonly ok: true; readonly realPath: string }
+  | { readonly ok: false; readonly code: "catalog-symlink-forbidden" | "catalog-path-escape" | "catalog-unreadable"; readonly message: string };
+
+function isWithinRealRoot(candidateReal: string, rootReal: string): boolean {
+  const rel = relative(rootReal, candidateReal);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+}
+
+/**
+ * Checks that `targetPath` and every path segment from `rootPath` down to `targetPath`
+ * is free of symlinks (`lstatSync`) and resolves strictly inside `rootReal` (`realpathSync`).
+ */
+function checkConfinedPath(
+  targetPath: string,
+  rootPath: string,
+  rootReal: string,
+  expectDir: boolean,
+): PathCheckResult {
+  const absTarget = resolve(targetPath);
+  const absRoot = resolve(rootPath);
+  const rel = relative(absRoot, absTarget);
+  if (rel.startsWith("..") || isAbsolute(rel)) {
+    return {
+      ok: false,
+      code: "catalog-path-escape",
+      message: "path escapes catalog root",
+    };
+  }
+  const parts = rel.length === 0 ? [] : rel.split(sep);
+  let cur = absRoot;
+  for (let i = 0; i < parts.length; i++) {
+    cur = join(cur, parts[i]!);
+    try {
+      const st = lstatSync(cur);
+      if (st.isSymbolicLink()) {
+        return {
+          ok: false,
+          code: "catalog-symlink-forbidden",
+          message: "symbolic links are forbidden inside catalog bundles",
+        };
+      }
+    } catch {
+      return {
+        ok: false,
+        code: "catalog-unreadable",
+        message: "catalog path is missing or unreadable",
+      };
+    }
+  }
   try {
-    const raw = JSON.parse(readFileSync(path, "utf8")) as RawContractJson;
+    const st = lstatSync(absTarget);
+    if (st.isSymbolicLink()) {
+      return {
+        ok: false,
+        code: "catalog-symlink-forbidden",
+        message: "symbolic links are forbidden inside catalog bundles",
+      };
+    }
+    if (expectDir ? !st.isDirectory() : !st.isFile()) {
+      return {
+        ok: false,
+        code: "catalog-unreadable",
+        message: expectDir ? "expected regular directory" : "expected regular file",
+      };
+    }
+    const realTarget = realpathSync(absTarget);
+    if (!isWithinRealRoot(realTarget, rootReal)) {
+      return {
+        ok: false,
+        code: "catalog-path-escape",
+        message: "resolved path escapes catalog root",
+      };
+    }
+    return { ok: true, realPath: realTarget };
+  } catch {
+    return {
+      ok: false,
+      code: "catalog-unreadable",
+      message: "catalog path is missing or unreadable",
+    };
+  }
+}
+
+function readConfinedUtf8(
+  filePath: string,
+  rootPath: string,
+  rootReal: string,
+): { readonly ok: true; readonly text: string } | { readonly ok: false; readonly code: string; readonly message: string } {
+  const chk = checkConfinedPath(filePath, rootPath, rootReal, false);
+  if (!chk.ok) return chk;
+  try {
+    return { ok: true, text: readFileSync(chk.realPath, "utf8") };
+  } catch {
+    return { ok: false, code: "catalog-unreadable", message: "failed to read catalog file" };
+  }
+}
+
+function readContract(path: string, rootPath: string, rootReal: string): ParsedContract | null {
+  const file = readConfinedUtf8(path, rootPath, rootReal);
+  if (!file.ok) return null;
+  try {
+    const raw = JSON.parse(file.text) as RawContractJson;
     const id = typeof raw.id === "string" ? raw.id : "";
     const version = typeof raw.version === "string" ? raw.version : "";
     const target = typeof raw.target === "string" ? raw.target : "";
@@ -134,17 +234,18 @@ function readContract(path: string): ParsedContract | null {
   }
 }
 
-function findHexRelativePath(bundleDir: string, isa: IsaId): string | null {
+function findHexRelativePath(bundleDir: string, isa: IsaId, rootPath: string, rootReal: string): string | null {
   const manifestPath = join(bundleDir, "manifest.json");
-  if (existsSync(manifestPath)) {
+  const mFile = readConfinedUtf8(manifestPath, rootPath, rootReal);
+  if (mFile.ok) {
     try {
-      const m = JSON.parse(readFileSync(manifestPath, "utf8")) as RawManifestJson;
+      const m = JSON.parse(mFile.text) as RawManifestJson;
       const files = m.files;
       if (files !== undefined && files !== null && typeof files === "object" && !Array.isArray(files)) {
         const keys = Object.keys(files).sort();
         for (let i = 0; i < keys.length; i++) {
           const k = keys[i]!;
-          if (k.endsWith(".hex") && !k.endsWith("rodata.hex") && existsSync(join(bundleDir, k))) {
+          if (k.endsWith(".hex") && !k.endsWith("rodata.hex")) {
             return k;
           }
         }
@@ -159,17 +260,18 @@ function findHexRelativePath(bundleDir: string, isa: IsaId): string | null {
   return null;
 }
 
-function findRodataRelativePath(bundleDir: string, isa: IsaId): string | null {
+function findRodataRelativePath(bundleDir: string, isa: IsaId, rootPath: string, rootReal: string): string | null {
   const manifestPath = join(bundleDir, "manifest.json");
-  if (existsSync(manifestPath)) {
+  const mFile = readConfinedUtf8(manifestPath, rootPath, rootReal);
+  if (mFile.ok) {
     try {
-      const m = JSON.parse(readFileSync(manifestPath, "utf8")) as RawManifestJson;
+      const m = JSON.parse(mFile.text) as RawManifestJson;
       const files = m.files;
       if (files !== undefined && files !== null && typeof files === "object" && !Array.isArray(files)) {
         const keys = Object.keys(files).sort();
         for (let i = 0; i < keys.length; i++) {
           const k = keys[i]!;
-          if (k.endsWith("rodata.hex") && existsSync(join(bundleDir, k))) {
+          if (k.endsWith("rodata.hex")) {
             return k;
           }
         }
@@ -187,7 +289,11 @@ function findRodataRelativePath(bundleDir: string, isa: IsaId): string | null {
 function parseBundleHexBytes(raw: string, isa: IsaId): { ok: true; bytes: number[] } | { ok: false; message: string } {
   const parsed = parseHexInput(raw);
   if (!parsed.ok) {
-    return { ok: false, message: parsed.error.message };
+    // Never echo raw file content in error messages; report only sanitized error code & line.
+    return {
+      ok: false,
+      message: `invalid hex syntax (${parsed.error.code} at line ${String(parsed.error.line)})`,
+    };
   }
   const bytes = parsed.bytes;
   if (isa === "aarch64" && /;\s*word-order:\s*le32\b/i.test(raw)) {
@@ -211,7 +317,9 @@ function collectBundleDirs(dir: string, out: string[]): void {
     const full = join(dir, name);
     let isDir = false;
     try {
-      isDir = statSync(full).isDirectory();
+      const st = lstatSync(full);
+      if (st.isSymbolicLink()) continue;
+      isDir = st.isDirectory();
     } catch {
       continue;
     }
@@ -226,9 +334,54 @@ function collectBundleDirs(dir: string, out: string[]): void {
 
 /** Qualifies one catalog bundle directory under `verify-core` (`entryMode: "leaf"`). */
 export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): CatalogBundleQualification {
+  const rootPath = resolve(catalogRoot ?? dirname(bundleDir));
+  let rootReal = rootPath;
+  try {
+    rootReal = realpathSync(rootPath);
+  } catch {
+    return {
+      id: bundleDir,
+      version: "",
+      bundle_dir: bundleDir,
+      legacy_target: "",
+      verification_mode: "",
+      status: "unqualified",
+      isa: null,
+      portable_targets: [],
+      code_bytes: 0,
+      code_sha256: null,
+      rodata_bytes: 0,
+      rodata_sha256: null,
+      verified_subject_digest: null,
+      max_stack_bytes: null,
+      reason_code: "catalog-unreadable",
+      reason_message: "catalog root does not exist",
+    };
+  }
   const relDir =
     catalogRoot !== undefined ? relative(catalogRoot, bundleDir).split(sep).join("/") : bundleDir;
-  const contract = readContract(join(bundleDir, "contract.json"));
+  const bundleCheck = checkConfinedPath(bundleDir, rootPath, rootReal, true);
+  if (!bundleCheck.ok) {
+    return {
+      id: relDir,
+      version: "",
+      bundle_dir: relDir,
+      legacy_target: "",
+      verification_mode: "",
+      status: "unqualified",
+      isa: null,
+      portable_targets: [],
+      code_bytes: 0,
+      code_sha256: null,
+      rodata_bytes: 0,
+      rodata_sha256: null,
+      verified_subject_digest: null,
+      max_stack_bytes: null,
+      reason_code: bundleCheck.code,
+      reason_message: bundleCheck.message,
+    };
+  }
+  const contract = readContract(join(bundleDir, "contract.json"), rootPath, rootReal);
   if (contract === null) {
     return {
       id: relDir,
@@ -296,7 +449,7 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
     };
   }
 
-  const hexRel = findHexRelativePath(bundleDir, isa);
+  const hexRel = findHexRelativePath(bundleDir, isa, rootPath, rootReal);
   if (hexRel === null) {
     return {
       id: contract.id,
@@ -318,8 +471,28 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
     };
   }
 
-  const rawHex = readFileSync(join(bundleDir, hexRel), "utf8");
-  const parsed = parseBundleHexBytes(rawHex, isa);
+  const rawHexRes = readConfinedUtf8(join(bundleDir, hexRel), rootPath, rootReal);
+  if (!rawHexRes.ok) {
+    return {
+      id: contract.id,
+      version: contract.version,
+      bundle_dir: relDir,
+      legacy_target: contract.target,
+      verification_mode: contract.verification_mode,
+      status: "unqualified",
+      isa,
+      portable_targets: [],
+      code_bytes: 0,
+      code_sha256: null,
+      rodata_bytes: 0,
+      rodata_sha256: null,
+      verified_subject_digest: null,
+      max_stack_bytes: null,
+      reason_code: rawHexRes.code,
+      reason_message: rawHexRes.message,
+    };
+  }
+  const parsed = parseBundleHexBytes(rawHexRes.text, isa);
   if (!parsed.ok) {
     return {
       id: contract.id,
@@ -367,7 +540,7 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
   let rodataBytesLen = 0;
   let rodataSha = EMPTY_RODATA_SHA256;
   if (contract.rodata !== null) {
-    const rodataRel = findRodataRelativePath(bundleDir, isa);
+    const rodataRel = findRodataRelativePath(bundleDir, isa, rootPath, rootReal);
     if (rodataRel === null) {
       return {
         id: contract.id,
@@ -388,7 +561,29 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
         reason_message: "contract.json declares rodata but no rodata.hex file was found",
       };
     }
-    const parsedRodata = parseHexInput(readFileSync(join(bundleDir, rodataRel), "utf8"));
+    const rodataFileRes = readConfinedUtf8(join(bundleDir, rodataRel), rootPath, rootReal);
+    if (!rodataFileRes.ok) {
+      return {
+        id: contract.id,
+        version: contract.version,
+        bundle_dir: relDir,
+        legacy_target: contract.target,
+        verification_mode: contract.verification_mode,
+        status: "unqualified",
+        isa,
+        portable_targets: [],
+        code_bytes: bytes.length,
+        code_sha256: actualSha,
+        rodata_bytes: 0,
+        rodata_sha256: null,
+        verified_subject_digest: null,
+        max_stack_bytes: null,
+        reason_code:
+          rodataFileRes.code === "catalog-unreadable" ? "catalog-missing-rodata" : rodataFileRes.code,
+        reason_message: rodataFileRes.message,
+      };
+    }
+    const parsedRodata = parseHexInput(rodataFileRes.text);
     if (!parsedRodata.ok) {
       return {
         id: contract.id,
@@ -406,7 +601,7 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
         verified_subject_digest: null,
         max_stack_bytes: null,
         reason_code: "catalog-invalid-rodata",
-        reason_message: parsedRodata.error.message,
+        reason_message: `invalid rodata hex syntax (${parsedRodata.error.code} at line ${String(parsedRodata.error.line)})`,
       };
     }
     rodataBytesLen = parsedRodata.bytes.length;

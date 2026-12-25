@@ -1561,6 +1561,28 @@ test("packed relocated win32-aarch64 PE32+ echo and cat execute end-to-end in Ar
     assert.equal(rNet.stdout, "NET_OK\n");
   }
 
+  // PR #946 security regression:
+  // (a) Simultaneous poll set (0x2B000+) and directory iteration (0x2A000..0x2AFFF) do not corrupt each other.
+  // (b) Closing exhausted directories (kind=4) 10 consecutive times (> 4 dir slots) via host_close frees dir slots
+  //     instead of colliding with socket handles (now kind=6), and host_read on an exhausted dir returns -EBADF.
+  const dpProg = buildArm64DirPollDisjointProgram(39445);
+  const dpPack = packWin32Arm64PortablePe({
+    coreBytes: dpProg.coreBytes,
+    rodataBytes: dpProg.rodataBytes,
+    allowedHostSlots: [
+      "host_exit", "host_read", "host_write", "host_close",
+      "host_open", "host_mkdir", "host_dir_open", "host_dir_read",
+      "host_tcp_listen", "host_tcp_connect", "host_poll_create", "host_poll_ctl", "host_poll_wait",
+    ],
+  });
+  assert.equal(dpPack.ok, true);
+  if (dpPack.ok) {
+    const rDp = runPeInArm64Emu(dpPack.image, "dirpoll.exe", new Uint8Array(0));
+    assert.equal(rDp.exitCode, 0);
+    assert.equal(rDp.ctxProtected, true);
+    assert.equal(rDp.stdout, "DP_OK\n");
+  }
+
   // Enabling `host_dir_close` (17) without `host_close` (3) must emit `slot_3_close` body
   // while leaving slot 3's trampoline trap-stamped (`brk #0xF000`) and run `host_dir_close` cleanly.
   const dirOnlyInsns = [
@@ -1666,6 +1688,82 @@ function buildArm64Net26To32Program(port: number): { coreBytes: number[]; rodata
   const coreBytes: number[] = [];
   for (const w of words) coreBytes.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
   return { coreBytes, rodataBytes: Buffer.from("PINGPONGNET_OK\n", "utf8") };
+}
+
+function buildArm64DirPollDisjointProgram(port: number): { coreBytes: number[]; rodataBytes: Uint8Array } {
+  const words: number[] = [];
+  const emit = (...ws: number[]): void => {
+    for (const w of ws) words.push(w >>> 0);
+  };
+  const callSlot = (slot: number): void => {
+    const pc = words.length * 4;
+    const rel = (slotOffset(slot) - pc) >> 2;
+    emit((0x94000000 | (rel & 0x03ffffff)) >>> 0);
+  };
+  const fail = (step: number): void => {
+    emit((0xd2800000 | ((step & 0xffff) << 5)) >>> 0);
+    callSlot(0);
+  };
+  const checkEq = (imm: number, step: number): void => {
+    emit((0xf100001f | ((imm & 0xfff) << 10)) >>> 0, 0x54000060);
+    fail(step);
+  };
+  const checkNeg = (immPos: number, step: number): void => {
+    emit((0xb100001f | ((immPos & 0xfff) << 10)) >>> 0, 0x54000060);
+    fail(step);
+  };
+  const checkGt0 = (step: number): void => {
+    emit(0xf100001f, 0x5400006c);
+    fail(step);
+  };
+  // rodata at 0x18000: "d2/a" (0..3, prefix "d2" is 0..1), "DP_OK\n" (4..9)
+  emit(0xa9bb7bfd, 0x910003fd, 0xa90153f3, 0xa9025bf5, 0xa90363f7, 0xf90023f9);
+  emit(0xf9401415, 0x900000b3); // x21 = scratch, x19 = rodata (0x18000)
+  emit(0x52800fe9, 0x72a02009, 0xb90002a9); // 127.0.0.1
+  // 1. mkdir("d2", 0755) + open("d2/a", CREAT|WRONLY=0x12, 0644) + close
+  emit(0xaa1303e0, 0xd2800041, 0xd2803da2); callSlot(18);
+  emit(0xaa1303e0, 0xd2800081, 0xd2800242, 0xd2803483); callSlot(12); checkGt0(9); callSlot(3); checkEq(0, 91);
+  // 2. listen + poll_create + poll_ctl(ADD listen_h, IN, tag=333)
+  emit(0xaa1503e0, (0xd2800001 | ((port & 0xffff) << 5)) >>> 0, 0xd2800102); callSlot(26); checkGt0(1); emit(0xaa0003f6);
+  callSlot(30); checkGt0(2); emit(0xaa0003f7);
+  emit(0xaa1703e0, 0xd2800021, 0xaa1603e2, 0xd2800023, 0xd28029a4); callSlot(31); checkEq(0, 3);
+  // 3. Connect client so listen_h becomes readable in poll set
+  emit(0xaa1503e0, (0xd2800001 | ((port & 0xffff) << 5)) >>> 0); callSlot(28); checkGt0(4); emit(0xaa0003f8);
+  // 4. Loop 10 times: dir_open("d2") -> drain dir_read until 0 (EOF, kind=4) -> verify host_read(dir_h)==-9 -> host_close(dir_h)==0
+  emit(0xd2800019); // x25 = 0 (loop counter)
+  const loopStart = words.length * 4;
+  emit(0xaa1303e0, 0xd2800041); callSlot(15); checkGt0(10); emit(0xaa0003f4); // x20 = dir_h
+  const drainStart = words.length * 4;
+  emit(0xaa1403e0, 0x910402a1, 0xd2800802); callSlot(16); // dir_read(dir_h, scratch+0x100, 64)
+  emit(0xf100001f); // cmp x0, #0
+  const backDrain = (drainStart - words.length * 4) >> 2;
+  emit((0x5400000c | ((backDrain & 0x7ffff) << 5)) >>> 0); // b.gt drainStart
+  checkEq(0, 11);
+  // Repeated host_dir_read on exhausted dir_h (kind=4) MUST return 0 (EOF), never -EBADF.
+  emit(0xaa1403e0, 0x910402a1, 0xd2800802); callSlot(16); checkEq(0, 14);
+  // Exhausted dir_h (kind=4) MUST return -EBADF (-9) from host_read (not treated as socket!)
+  emit(0xaa1403e0, 0x910402a1, 0xd2800102); callSlot(1); checkNeg(9, 12);
+  // host_close(dir_h) MUST free dir slot and return 0
+  emit(0xaa1403e0); callSlot(3); checkEq(0, 13);
+  emit(0x91000739, 0xf1002b3f); // add x25, x25, #1; cmp x25, #10
+  const backLoop = (loopStart - words.length * 4) >> 2;
+  emit((0x5400000b | ((backLoop & 0x7ffff) << 5)) >>> 0); // b.lt loopStart
+  // Passing poll_h (kind=5) or listen_h (kind=6) to host_dir_read MUST return -EBADF (-9) without corrupting handle kind!
+  emit(0xaa1703e0, 0x910402a1, 0xd2800802); callSlot(16); checkNeg(9, 15);
+  emit(0xaa1603e0, 0x910402a1, 0xd2800802); callSlot(16); checkNeg(9, 16);
+  // 5. Poll set (0x2B000+) MUST still be intact and report listen_h readable with tag=333!
+  emit(0xaa1703e0, 0x910102a1, 0xd2800102, 0xd2807d03); callSlot(32); checkGt0(20);
+  emit(0xb94042a0); checkEq(333, 21);
+  // 6. Close handles + print "DP_OK\n"
+  emit(0xaa1803e0); callSlot(3); checkEq(0, 22);
+  emit(0xaa1603e0); callSlot(3); checkEq(0, 23);
+  emit(0xaa1703e0); callSlot(3); checkEq(0, 24);
+  emit(0xd2800020, 0x91001261, 0xd28000c2); callSlot(2);
+  emit(0xd2800000); callSlot(0);
+  emit(0xf94023f9, 0xa94363f7, 0xa9425bf5, 0xa94153f3, 0xa8c57bfd, 0xd65f03c0);
+  const coreBytes: number[] = [];
+  for (const w of words) coreBytes.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+  return { coreBytes, rodataBytes: Buffer.from("d2/aDP_OK\n", "utf8") };
 }
 
 function buildArm64Fs12To25Program(baseDir: string): { coreBytes: number[]; rodataBytes: Uint8Array } {

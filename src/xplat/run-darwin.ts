@@ -10,9 +10,10 @@
  *  - Normalized JSON run schema shared across Linux and macOS runners.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { slotOffset } from "./host-abi.ts";
 import {
@@ -420,6 +421,58 @@ export function parseDarwinGuestExecJson(raw: string): DarwinRunResult {
   };
 }
 
+const DARWIN_MODULE_URL: string = import.meta.url;
+
+function isRegularFilePath(path: string): boolean {
+  try {
+    const st = lstatSync(path);
+    return st.isFile() && !st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function installRootFromModuleUrl(moduleUrl: string): string | null {
+  try {
+    const filePath = fileURLToPath(moduleUrl);
+    return resolve(dirname(filePath), "..", "..");
+  } catch {
+    return null;
+  }
+}
+
+function isNodeHostBinary(execPath: string): boolean {
+  const name = basename(execPath).toLowerCase();
+  return name === "node" || name === "node.exe" || name === "nodejs";
+}
+
+/**
+ * Resolves `guest-exec-macos` / `guest-exec-darwin-arm64` strictly from the `zero`
+ * installation directory (beside a compiled `zero` binary or `<packageRoot>/dist/`),
+ * never from `process.cwd()` or any workspace path.
+ */
+export function resolveDarwinGuestExecHelper(
+  execPath: string = process.execPath,
+  moduleUrl: string = DARWIN_MODULE_URL,
+): string | null {
+  const candidates: string[] = [];
+  if (execPath.length > 0 && !isNodeHostBinary(execPath)) {
+    const execDir = resolve(dirname(execPath));
+    candidates.push(join(execDir, "guest-exec-darwin-arm64"));
+    candidates.push(join(execDir, "guest-exec-macos"));
+  }
+  const pkgRoot = installRootFromModuleUrl(moduleUrl);
+  if (pkgRoot !== null) {
+    candidates.push(join(pkgRoot, "dist", "guest-exec-darwin-arm64"));
+    candidates.push(join(pkgRoot, "dist", "guest-exec-macos"));
+  }
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i]!;
+    if (isRegularFilePath(c)) return c;
+  }
+  return null;
+}
+
 /**
  * Pack, re-derive, audit signature flags, and run an OS-free `arch-aarch64` portable core
  * natively on Apple Silicon macOS via `guest-exec-macos` (non-admin).
@@ -536,8 +589,8 @@ export function runDarwinPortableNative(opts: RunDarwinPortableOptions): DarwinR
     };
   }
 
-  const helper = opts.guestExecPath ?? join(process.cwd(), "dist", "guest-exec-macos");
-  if (!existsSync(helper)) {
+  const helper = opts.guestExecPath ?? resolveDarwinGuestExecHelper();
+  if (helper === null || !existsSync(helper)) {
     return {
       ok: false,
       outcome: "exec_error",
@@ -553,7 +606,10 @@ export function runDarwinPortableNative(opts: RunDarwinPortableOptions): DarwinR
       sandbox: sandboxMode,
       rejectedLabTrace: false,
       receipt: packed.receipt,
-      error: `guest-exec-macos helper not found at ${helper}`,
+      error:
+        helper === null
+          ? "darwin-guest-exec-missing: guest-exec-darwin-arm64 / guest-exec-macos not found in zero install directory"
+          : `guest-exec-macos helper not found at ${helper}`,
     };
   }
 
