@@ -49,10 +49,115 @@ export type CatalogBundle = {
  * directory. A checkout's catalog sits beside `src`, three levels above this module. */
 const MODULE_URL: string = import.meta.url;
 
-/** The catalog in the checkout this evaluator was built from. */
+const MAX_CATALOG_WALK_UP = 16;
+
+function isExistingDir(dir: string): boolean {
+  try {
+    return statSync(dir).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Returns true when `dir` looks like a zerolang catalog root: either it contains
+ * `exceptions.json`, or it contains at least one `<domain>/<name>@<ver>/manifest.json` bundle.
+ */
+function isCatalogRootDir(dir: string): boolean {
+  if (!isExistingDir(dir)) return false;
+  if (existsSync(join(dir, "exceptions.json"))) return true;
+  let domains: string[];
+  try {
+    domains = readdirSync(dir);
+  } catch {
+    return false;
+  }
+  for (let i = 0; i < domains.length; i++) {
+    const domPath = join(dir, domains[i] as string);
+    if (!isExistingDir(domPath)) continue;
+    let entries: string[];
+    try {
+      entries = readdirSync(domPath);
+    } catch {
+      continue;
+    }
+    for (let j = 0; j < entries.length; j++) {
+      const name = entries[j] as string;
+      if (name.indexOf("@") > 0 && existsSync(join(domPath, name, "manifest.json"))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+export type ResolveCatalogRootOptions = {
+  readonly cwd?: string;
+  readonly execPath?: string;
+  readonly moduleUrl?: string;
+  readonly envDir?: string | null;
+};
+
+/**
+ * Locates the routine catalog root directory when `--catalog-dir` is not explicitly given:
+ *   1. `ZERO_CATALOG_DIR` environment variable (when set and an existing directory)
+ *   2. Source-checkout path derived from `import.meta.url`
+ *   3. Nearest ancestor of `process.cwd()` containing a valid `catalog/` root (up to 16 levels)
+ *   4. Sibling/share locations relative to `process.execPath` (`<binDir>/catalog`,
+ *      `<binDir>/../catalog`, `<binDir>/../share/zerolang/catalog`)
+ *   5. Fallback to the module-relative `catalog/` path so missing-catalog behavior stays deterministic.
+ */
+export function resolveCatalogRoot(opts?: ResolveCatalogRootOptions): string {
+  const envDir =
+    opts !== undefined && opts.envDir !== undefined
+      ? opts.envDir
+      : (process.env["ZERO_CATALOG_DIR"] ?? null);
+  if (envDir !== null && envDir.trim().length > 0 && isExistingDir(envDir.trim())) {
+    return envDir.trim();
+  }
+
+  const modUrl = opts !== undefined && opts.moduleUrl !== undefined ? opts.moduleUrl : MODULE_URL;
+  const modPath: string = modUrl.startsWith("file://") ? modUrl.slice("file://".length) : modUrl;
+  const baked = join(dirname(dirname(dirname(modPath))), "catalog");
+  if (isCatalogRootDir(baked)) {
+    return baked;
+  }
+
+  const startCwd = opts !== undefined && opts.cwd !== undefined ? opts.cwd : process.cwd();
+  let cur = startCwd;
+  for (let depth = 0; depth < MAX_CATALOG_WALK_UP; depth++) {
+    const candidate = join(cur, "catalog");
+    if (isCatalogRootDir(candidate)) {
+      return candidate;
+    }
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+
+  const execPath = opts !== undefined && opts.execPath !== undefined ? opts.execPath : process.execPath;
+  if (execPath.length > 0) {
+    const binDir = dirname(execPath);
+    const parentDir = dirname(binDir);
+    const execCandidates: readonly string[] = [
+      join(binDir, "catalog"),
+      join(parentDir, "catalog"),
+      join(parentDir, "share", "zerolang", "catalog"),
+    ];
+    for (let i = 0; i < execCandidates.length; i++) {
+      const candidate = execCandidates[i] as string;
+      if (isCatalogRootDir(candidate)) {
+        return candidate;
+      }
+    }
+  }
+
+  return baked;
+}
+
+/** The catalog root for this process (`ZERO_CATALOG_DIR`, checkout root, ancestor `catalog/`, or beside the binary). */
 export function catalogRoot(): string {
-  const path: string = MODULE_URL.startsWith("file://") ? MODULE_URL.slice("file://".length) : MODULE_URL;
-  return join(dirname(dirname(dirname(path))), "catalog");
+  return resolveCatalogRoot();
 }
 
 /**

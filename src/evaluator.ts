@@ -1191,8 +1191,60 @@ function verifyElfCommand(args: readonly string[]): number {
   return verdict.status === "refused" ? EXIT_REJECTED : EXIT_OK;
 }
 
+function hasHelpFlag(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--help" || args[i] === "-h") return true;
+  }
+  return false;
+}
+
+function printCatalogHelp(sub: string): number {
+  const lines: string[] = [];
+  if (sub === "search") {
+    lines.push("Usage: zero catalog search [options]");
+    lines.push("  --q <query>            lexical / Rosetta-alias search terms");
+    lines.push("  --target <id>          filter by target (linux-x86_64, linux-aarch64, wasm32-core, ...)");
+    lines.push("  --profile <id>         filter by ISA profile");
+    lines.push("  --domain <domain>      filter by catalog domain");
+    lines.push("  --limit <1..20>        maximum matches to return (default 5)");
+    lines.push("  --catalog-dir <dir>    path to catalog root (defaults to ZERO_CATALOG_DIR, ./catalog, ancestor catalog/, or beside binary)");
+    lines.push("  --compact | --no-compact | --json");
+  } else if (sub === "show") {
+    lines.push("Usage: zero catalog show --id <domain/name[@version]> [options]");
+    lines.push("  --id <id>              routine identifier, e.g. core/crc32@0.0.0");
+    lines.push("  --target <id>          disambiguate multi-target bundles");
+    lines.push("  --hex                  include verbatim sealed hex source");
+    lines.push("  --out <file>           write sealed hex source to a file");
+    lines.push("  --catalog-dir <dir>    path to catalog root (defaults to ZERO_CATALOG_DIR, ./catalog, ancestor catalog/, or beside binary)");
+    lines.push("  --compact | --no-compact | --json");
+  } else if (sub === "validate") {
+    lines.push("Usage: zero catalog validate (--dir <bundle-dir> | --contract <contract.json>) [--json]");
+  } else if (sub === "verify") {
+    lines.push("Usage: zero catalog verify (--dir <bundle-dir> | --contract <contract.json> --hex <hex>) [--json]");
+  } else {
+    lines.push("Usage: zero catalog <subcommand> [options]");
+    lines.push("  search   [--q <query>] [--target <id>] [--profile <id>] [--domain <d>] [--limit N] [--catalog-dir <dir>]");
+    lines.push("  show     --id <domain/name[@ver]> [--target <id>] [--hex] [--out <file>] [--catalog-dir <dir>]");
+    lines.push("  place    --project <dir> (--bundle <dir> | --id <domain/name[@ver]>) --range <id> [--catalog-dir <dir>]");
+    lines.push("  validate (--dir <bundle-dir> | --contract <contract.json>)");
+    lines.push("  verify   (--dir <bundle-dir> | --contract <contract.json> --hex <hex>)");
+    lines.push("");
+    lines.push("Catalog discovery order (when --catalog-dir is omitted): ZERO_CATALOG_DIR, checkout catalog/, ancestor ./catalog, or beside binary.");
+  }
+  process.stdout.write(lines.join("\n") + "\n");
+  return EXIT_OK;
+}
+
 function catalogCommand(args: readonly string[]): number {
   const sub: string = args.length > 0 ? (args[0] as string) : "";
+  if (sub === "--help" || sub === "-h" || sub === "help") {
+    return printCatalogHelp("");
+  }
+  if (hasHelpFlag(args.slice(1))) {
+    if (sub === "search" || sub === "show" || sub === "validate" || sub === "verify") {
+      return printCatalogHelp(sub);
+    }
+  }
   if (sub === "verify") {
     const rest: readonly string[] = args.slice(1);
     const dirArg = flagValue(rest, "--dir");
