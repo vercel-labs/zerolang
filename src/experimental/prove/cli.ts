@@ -71,6 +71,7 @@ import {
   parseCompactSpecJson,
   specExprToCanonicalJson,
 } from "./compact-expr.ts";
+import { verifyProofReceiptFile } from "./verify-receipt.ts";
 import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
 import {
@@ -3773,6 +3774,57 @@ function runScaffold(args: readonly string[]): ExperimentalResult {
   return jsonOut(EXIT_OK, JSON.stringify(built.report));
 }
 
+function runVerifyReceipt(args: readonly string[]): ExperimentalResult {
+  const flags = parseFlags(args);
+  const receiptPath = flagValue(flags, "receipt");
+  if (receiptPath === null || receiptPath.length === 0) {
+    return usageError("verify-receipt requires --receipt <path>");
+  }
+  const dirPath = flagValue(flags, "dir");
+  let hexPath = flagValue(flags, "hex");
+  let wasmPath = flagValue(flags, "wasm");
+  let specPath = flagValue(flags, "spec");
+  let contractPath = flagValue(flags, "contract");
+  let hintsPath = flagValue(flags, "hints");
+  const keyPath = flagValue(flags, "key");
+
+  if (dirPath !== null && dirPath.length > 0) {
+    const disc = discoverAnatomyProofTarget({
+      dir: dirPath,
+      hexPath,
+      specPath,
+      contractPath,
+      hintsPath,
+      arch: flagValue(flags, "arch"),
+      routine: flagValue(flags, "routine"),
+    });
+    if (!disc.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: disc.code, message: disc.message }));
+    }
+    if (disc.arch.startsWith("wasm")) {
+      wasmPath = disc.hexPath;
+    } else {
+      hexPath = disc.hexPath;
+    }
+    specPath = disc.specPath;
+    contractPath = disc.contractPath;
+    hintsPath = disc.hintsPath;
+  }
+
+  const res = verifyProofReceiptFile({
+    receiptPath,
+    hexPath,
+    wasmPath,
+    specPath,
+    contractPath,
+    hintsPath,
+    keyPath,
+    requireTrustedSolver: flags.some((f) => f.name === "require-trusted-solver"),
+    disallowCacheHit: flags.some((f) => f.name === "no-cache-hit"),
+  });
+  return jsonOut(res.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(res));
+}
+
 export const PROVE_FEATURE: ExperimentalFeature = {
   name: "prove",
   summary: "Check, evaluate, and SMT-prove zerolang-spec-v1 routine specifications",
@@ -3813,6 +3865,11 @@ export const PROVE_FEATURE: ExperimentalFeature = {
       name: "scaffold",
       summary: "emit a read-only zerolang-proof-hints-v1 template with ABI bindings, loop cutpoints, and ranking seeds",
       run: runScaffold,
+    },
+    {
+      name: "verify-receipt",
+      summary: "verify a sealed zerolang-proof-receipt-v2 file against its HMAC key and bound code/spec/contract/hints artifacts",
+      run: runVerifyReceipt,
     },
   ],
 };

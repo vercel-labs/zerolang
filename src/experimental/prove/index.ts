@@ -85,6 +85,14 @@ export {
   type ProofCounterexampleSource,
   type ProofCounterexampleValue,
 } from "./counterexample.ts";
+export {
+  MAX_VERIFY_RECEIPT_FILE_BYTES,
+  MAX_VERIFY_RECEIPT_HEX_EXPANDED_BYTES,
+  VERIFY_RECEIPT_REPORT_SCHEMA,
+  verifyProofReceiptFile,
+  type VerifyReceiptOptions,
+  type VerifyReceiptResult,
+} from "./verify-receipt.ts";
 export { PROVE_FEATURE, checkProveCacheReadOnly, runProveReadOnly, type ProveCacheProbeResult } from "./cli.ts";
 export {
   createExperimentalLspProofHook,

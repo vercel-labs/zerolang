@@ -1,0 +1,406 @@
+/**
+ * Standalone fail-closed proof receipt verifier (`zero --experimental=prove verify-receipt`,
+ * Roadmap v3 Section 2 Step 3).
+ *
+ * Verifies a `zerolang-proof-receipt-v2` file strictly read-only (0 bytes written, never
+ * creating an evaluator key):
+ *  1. Bounded non-symlink file reads (`lstatSync` + Windows-safe `O_NOFOLLOW` + `fstatSync`).
+ *  2. Schema (`zerolang-proof-receipt-v2`), `ok: true`, `PROVED` verdict, non-`smt-only` profile,
+ *     complete VCs (`checkCompleteVcs`), and zero `reduction_status === "rejected"` VCs.
+ *  3. Constant-time HMAC-SHA256 `seal` verification via `verifyProofReceiptSeal` against the
+ *     local evaluator key (`readEvaluatorKey()`) or an explicit `--key <path>`.
+ *  4. Live SHA-256 recomputation of the full linked image (`subject.image_sha256`), sliced
+ *     routine bytes (`code_sha256` at `subject.slice_offset` / `subject.slice_length`),
+ *     `spec_sha256`, `contract_sha256`, and `hints_sha256`. Any 1-byte mutation in code,
+ *     callee image, spec, contract, or hints fails closed with exit 1.
+ */
+import { createHash } from "node:crypto";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
+
+import { asArr, asBool, asObj, asString, objGet, parseJson, type JsonObject, type JsonValue } from "../../catalog/json.ts";
+import { readEvaluatorKey } from "../../receipt/key.ts";
+import { parseHexWithGaps } from "../../verify/source-map.ts";
+import {
+  verifyProofReceiptSeal,
+  type ProofSealPayload,
+} from "./attestation.ts";
+import {
+  checkCompleteVcs,
+  extractPathCoverage,
+  extractProofSubject,
+  parseSideChannelFromReceipt,
+  parseThreadsSealFromReceipt,
+} from "./coverage-bridge.ts";
+import { PROOF_RECEIPT_SCHEMA } from "./types.ts";
+
+export const VERIFY_RECEIPT_REPORT_SCHEMA = "zerolang-verify-receipt-v1";
+export const MAX_VERIFY_RECEIPT_FILE_BYTES = 4_194_304;
+export const MAX_VERIFY_RECEIPT_HEX_EXPANDED_BYTES = 1_048_576;
+
+const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const O_NONBLOCK_FLAG: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const REGULAR_READ_FLAGS: number = constants.O_RDONLY | O_NONBLOCK_FLAG | O_NOFOLLOW_FLAG;
+
+export type VerifyReceiptOptions = {
+  receiptPath: string;
+  hexPath: string | null;
+  wasmPath: string | null;
+  specPath: string | null;
+  contractPath: string | null;
+  hintsPath: string | null;
+  keyPath: string | null;
+  requireTrustedSolver: boolean;
+  disallowCacheHit: boolean;
+};
+
+export type VerifyReceiptResult =
+  | {
+      ok: true;
+      schema: string;
+      code: "ok";
+      target: string;
+      verdict: string;
+      profile: string;
+      solver: string;
+      solver_version: string | null;
+      solver_trusted: boolean;
+      code_sha256: string;
+      image_sha256: string;
+      spec_sha256: string;
+      contract_sha256: string | null;
+      hints_sha256: string | null;
+      vc_set_sha256: string;
+      solved_query_set_sha256: string | null;
+      seal_verified: true;
+    }
+  | {
+      ok: false;
+      schema: string;
+      code: string;
+      message: string;
+    };
+
+function asNum(v: JsonValue | null): number | null {
+  return v !== null && v.kind === "num" ? v.value : null;
+}
+
+function sha256Buf(buf: Uint8Array): string {
+  return "sha256:" + createHash("sha256").update(buf).digest("hex");
+}
+
+function sha256ByteArray(bytes: readonly number[]): string {
+  const buf = Buffer.allocUnsafe(bytes.length);
+  for (let i = 0; i < bytes.length; i++) {
+    buf[i] = (bytes[i] as number) & 0xff;
+  }
+  return sha256Buf(buf);
+}
+
+function readBoundedRegularFile(
+  path: string,
+  label: string,
+  maxBytes: number = MAX_VERIFY_RECEIPT_FILE_BYTES,
+): { ok: true; bytes: Buffer; text: string; sha256: string } | { ok: false; code: string; message: string } {
+  let fd = -1;
+  try {
+    const lst = lstatSync(path);
+    if (lst.isSymbolicLink() || !lst.isFile()) {
+      return { ok: false, code: "verify-receipt-io", message: `${label} '${path}' must be a regular non-symlink file` };
+    }
+    if (lst.size < 0 || lst.size > maxBytes) {
+      return {
+        ok: false,
+        code: "verify-receipt-too-large",
+        message: `${label} '${path}' exceeds maximum size of ${String(maxBytes)} bytes`,
+      };
+    }
+    fd = openSync(path, REGULAR_READ_FLAGS);
+    const st = fstatSync(fd);
+    if (!st.isFile() || st.size < 0 || st.size > maxBytes) {
+      return {
+        ok: false,
+        code: "verify-receipt-too-large",
+        message: `${label} '${path}' exceeds maximum size of ${String(maxBytes)} bytes`,
+      };
+    }
+    const buf = Buffer.allocUnsafe(st.size);
+    let offset = 0;
+    while (offset < st.size) {
+      const n = readSync(fd, buf, offset, st.size - offset, null);
+      if (n <= 0) break;
+      offset += n;
+    }
+    const slice = buf.subarray(0, offset);
+    return { ok: true, bytes: slice, text: slice.toString("utf8"), sha256: sha256Buf(slice) };
+  } catch (err) {
+    return {
+      ok: false,
+      code: "verify-receipt-io",
+      message: `unable to read ${label} '${path}': ${(err as Error).message}`,
+    };
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Ignore close failure
+      }
+    }
+  }
+}
+
+function checkNoRejectedReductions(root: JsonObject): { ok: true } | { ok: false; message: string } {
+  const vcs = asArr(objGet(root, "vcs"));
+  if (vcs === null) return { ok: false, message: "receipt is missing vcs array" };
+  for (let i = 0; i < vcs.length; i++) {
+    const vo = asObj(vcs[i] ?? null);
+    if (vo === null) return { ok: false, message: `vcs[${String(i)}] is not an object` };
+    const red = asString(objGet(vo, "reduction_status"));
+    if (red === "rejected") {
+      return { ok: false, message: `vcs[${String(i)}] has rejected reduction_status` };
+    }
+  }
+  return { ok: true };
+}
+
+function fail(code: string, message: string): VerifyReceiptResult {
+  return { ok: false, schema: VERIFY_RECEIPT_REPORT_SCHEMA, code, message };
+}
+
+/**
+ * Verifies a sealed `zerolang-proof-receipt-v2` file against its HMAC key and bound artifacts.
+ */
+export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceiptResult {
+  const recRead = readBoundedRegularFile(opts.receiptPath, "receipt");
+  if (!recRead.ok) return fail(recRead.code, recRead.message);
+
+  const parsed = parseJson(recRead.text);
+  if (!parsed.ok) return fail("verify-receipt-invalid-json", `receipt JSON invalid: ${parsed.message}`);
+  const root = asObj(parsed.value);
+  if (root === null) return fail("verify-receipt-invalid-json", "receipt root must be a JSON object");
+
+  const schema = asString(objGet(root, "schema"));
+  if (schema !== PROOF_RECEIPT_SCHEMA) {
+    return fail(
+      "verify-receipt-schema",
+      `receipt schema must be '${PROOF_RECEIPT_SCHEMA}', got '${schema ?? "(missing)"}'`,
+    );
+  }
+
+  const okVal = asBool(objGet(root, "ok"));
+  const verdict = asString(objGet(root, "verdict"));
+  if (okVal !== true || (verdict !== "PROVED" && verdict !== "FUNCTIONAL_PROVED" && verdict !== "SIDE_CHANNEL_PROVED")) {
+    return fail("verify-receipt-not-proved", `receipt verdict is not PROVED (ok=${String(okVal)}, verdict=${verdict ?? "(missing)"})`);
+  }
+
+  const profile = asString(objGet(root, "profile"));
+  if (profile === null || profile.length === 0 || profile === "smt-only") {
+    return fail("verify-receipt-smt-only", `receipt profile '${profile ?? "(missing)"}' is refused (must not be smt-only)`);
+  }
+
+  const target = asString(objGet(root, "target"));
+  const proofMode = asString(objGet(root, "proof_mode"));
+  const lowering = asString(objGet(root, "lowering"));
+  const codeSha = asString(objGet(root, "code_sha256"));
+  const specSha = asString(objGet(root, "spec_sha256"));
+  const vcSetSha = asString(objGet(root, "vc_set_sha256"));
+  const solver = asString(objGet(root, "solver"));
+  const solverMode = asString(objGet(root, "solver_mode"));
+  if (
+    target === null ||
+    proofMode === null ||
+    lowering === null ||
+    codeSha === null ||
+    specSha === null ||
+    vcSetSha === null ||
+    solver === null ||
+    solverMode === null
+  ) {
+    return fail("verify-receipt-missing-field", "receipt is missing required core attestation fields");
+  }
+
+  const isSideChannelOnly = proofMode === "side-channel" && verdict === "SIDE_CHANNEL_PROVED";
+  if (!isSideChannelOnly) {
+    const vcCheck = checkCompleteVcs(root);
+    if (!vcCheck.ok) {
+      return fail("verify-receipt-incomplete-vcs", `receipt VCs failed completeness check: ${vcCheck.reason}`);
+    }
+    const redCheck = checkNoRejectedReductions(root);
+    if (!redCheck.ok) {
+      return fail("verify-receipt-rejected-reduction", redCheck.message);
+    }
+  }
+
+  const solverTrusted = asBool(objGet(root, "solver_trusted")) === true;
+  const solverBinSha = asString(objGet(root, "solver_binary_sha256"));
+  if (opts.requireTrustedSolver && (!solverTrusted || solverBinSha === null)) {
+    return fail("verify-receipt-untrusted-solver", "receipt was not produced by an attested trusted solver binary");
+  }
+
+  const cacheObj = asObj(objGet(root, "cache"));
+  if (opts.disallowCacheHit && cacheObj !== null && asBool(objGet(cacheObj, "hit")) === true) {
+    return fail("verify-receipt-cache-hit", "receipt is a cache hit, which is disallowed by --no-cache-hit");
+  }
+
+  const subject = extractProofSubject(root);
+  if (subject === null) return fail("verify-receipt-missing-subject", "receipt is missing a valid subject object");
+  const pathCoverage = extractPathCoverage(root);
+  if (pathCoverage === null) return fail("verify-receipt-missing-coverage", "receipt is missing a valid path_coverage object");
+  const sideChannel = parseSideChannelFromReceipt(objGet(root, "side_channel"));
+  if (sideChannel === null) return fail("verify-receipt-missing-side-channel", "receipt is missing a valid side_channel object");
+  const threadsSeal = parseThreadsSealFromReceipt(root);
+
+  // Load evaluator key strictly read-only (never creates a key!)
+  let evaluatorKey: string | null = null;
+  if (opts.keyPath !== null) {
+    const kRead = readBoundedRegularFile(opts.keyPath, "key", 4096);
+    if (!kRead.ok) return fail(kRead.code, kRead.message);
+    const trimmed = kRead.text.trim();
+    if (trimmed.length === 0) return fail("verify-receipt-key-empty", "evaluator key file is empty");
+    evaluatorKey = trimmed;
+  } else {
+    evaluatorKey = readEvaluatorKey();
+  }
+  if (evaluatorKey === null) {
+    return fail("verify-receipt-key-missing", "no local evaluator key found (pass --key <path> or seal with zero prove first)");
+  }
+
+  const sealVal = asString(objGet(root, "seal"));
+  const contractSha = asString(objGet(root, "contract_sha256"));
+  const hintsSha = asString(objGet(root, "hints_sha256"));
+  const solvedQuerySetSha = asString(objGet(root, "solved_query_set_sha256"));
+  const solverVersion = asString(objGet(root, "solver_version"));
+
+  const sealPayload: ProofSealPayload = {
+    schema,
+    lowering,
+    ir_schema: asString(objGet(root, "ir_schema")),
+    ok: okVal,
+    verdict,
+    target,
+    proof_mode: proofMode,
+    profile,
+    code_sha256: codeSha,
+    rodata_sha256: asString(objGet(root, "rodata_sha256")),
+    contract_sha256: contractSha,
+    spec_sha256: specSha,
+    hints_sha256: hintsSha,
+    vc_set_sha256: vcSetSha,
+    solved_query_set_sha256: solvedQuerySetSha,
+    solver,
+    solver_version: solverVersion,
+    solver_mode: solverMode,
+    solver_binary_sha256: solverBinSha,
+    solver_trusted: solverTrusted,
+    rlimit: asNum(objGet(root, "rlimit")),
+    side_channel: sideChannel,
+    subject,
+    path_coverage: pathCoverage,
+    threads: threadsSeal,
+  };
+
+  if (!verifyProofReceiptSeal(sealPayload, sealVal, evaluatorKey)) {
+    return fail("verify-receipt-bad-seal", "HMAC-SHA256 seal verification failed (receipt tampered or wrong evaluator key)");
+  }
+
+  // Verify live artifact digests (fail closed on any mismatch or omitted bound artifact)
+  if (opts.hexPath !== null && opts.wasmPath !== null) {
+    return fail("verify-receipt-usage", "pass either --hex or --wasm, not both");
+  }
+  if (opts.hexPath !== null) {
+    const hexRead = readBoundedRegularFile(opts.hexPath, "hex");
+    if (!hexRead.ok) return fail(hexRead.code, hexRead.message);
+    const parsedHex = parseHexWithGaps(hexRead.text, opts.hexPath, MAX_VERIFY_RECEIPT_HEX_EXPANDED_BYTES);
+    if (!parsedHex.ok) return fail("verify-receipt-hex-invalid", parsedHex.error.message);
+    const imageBytes = parsedHex.map.bytes;
+    const actualImageSha = sha256ByteArray(imageBytes);
+    if (actualImageSha !== subject.image_sha256) {
+      return fail(
+        "verify-receipt-image-mismatch",
+        `linked image digest mismatch: expected ${subject.image_sha256}, got ${actualImageSha}`,
+      );
+    }
+    const start = subject.slice_offset;
+    const end = start + subject.slice_length;
+    if (start < 0 || subject.slice_length <= 0 || end > imageBytes.length) {
+      return fail(
+        "verify-receipt-slice-out-of-range",
+        `subject slice [${String(start)}, ${String(end)}) exceeds image length ${String(imageBytes.length)}`,
+      );
+    }
+    const routineSlice = imageBytes.slice(start, end);
+    const actualCodeSha = sha256ByteArray(routineSlice);
+    if (actualCodeSha !== codeSha) {
+      return fail(
+        "verify-receipt-code-mismatch",
+        `routine code digest mismatch: expected ${codeSha}, got ${actualCodeSha}`,
+      );
+    }
+  } else if (opts.wasmPath !== null) {
+    const wasmRead = readBoundedRegularFile(opts.wasmPath, "wasm");
+    if (!wasmRead.ok) return fail(wasmRead.code, wasmRead.message);
+    if (wasmRead.sha256 !== subject.image_sha256 || wasmRead.sha256 !== codeSha) {
+      return fail(
+        "verify-receipt-code-mismatch",
+        `wasm module digest mismatch: expected ${codeSha}, got ${wasmRead.sha256}`,
+      );
+    }
+  } else {
+    return fail("verify-receipt-missing-code", "must supply --hex <path>, --wasm <path>, or --dir <path> to verify code digest");
+  }
+
+  if (opts.specPath === null) {
+    return fail("verify-receipt-missing-spec", "must supply --spec <path> (or --dir <path>) to verify spec digest");
+  }
+  const specRead = readBoundedRegularFile(opts.specPath, "spec");
+  if (!specRead.ok) return fail(specRead.code, specRead.message);
+  if (specRead.sha256 !== specSha) {
+    return fail("verify-receipt-spec-mismatch", `spec digest mismatch: expected ${specSha}, got ${specRead.sha256}`);
+  }
+
+  if (contractSha !== null) {
+    if (opts.contractPath === null) {
+      return fail("verify-receipt-missing-contract", "receipt binds contract_sha256; pass --contract <path> to verify it");
+    }
+    const cRead = readBoundedRegularFile(opts.contractPath, "contract");
+    if (!cRead.ok) return fail(cRead.code, cRead.message);
+    if (cRead.sha256 !== contractSha) {
+      return fail("verify-receipt-contract-mismatch", `contract digest mismatch: expected ${contractSha}, got ${cRead.sha256}`);
+    }
+  } else if (opts.contractPath !== null) {
+    return fail("verify-receipt-contract-mismatch", "caller supplied --contract but receipt does not bind contract_sha256");
+  }
+
+  if (hintsSha !== null) {
+    if (opts.hintsPath === null) {
+      return fail("verify-receipt-missing-hints", "receipt binds hints_sha256; pass --hints <path> to verify it");
+    }
+    const hRead = readBoundedRegularFile(opts.hintsPath, "hints");
+    if (!hRead.ok) return fail(hRead.code, hRead.message);
+    if (hRead.sha256 !== hintsSha) {
+      return fail("verify-receipt-hints-mismatch", `hints digest mismatch: expected ${hintsSha}, got ${hRead.sha256}`);
+    }
+  } else if (opts.hintsPath !== null) {
+    return fail("verify-receipt-hints-mismatch", "caller supplied --hints but receipt does not bind hints_sha256");
+  }
+
+  return {
+    ok: true,
+    schema: VERIFY_RECEIPT_REPORT_SCHEMA,
+    code: "ok",
+    target,
+    verdict,
+    profile,
+    solver,
+    solver_version: solverVersion,
+    solver_trusted: solverTrusted,
+    code_sha256: codeSha,
+    image_sha256: subject.image_sha256,
+    spec_sha256: specSha,
+    contract_sha256: contractSha,
+    hints_sha256: hintsSha,
+    vc_set_sha256: vcSetSha,
+    solved_query_set_sha256: solvedQuerySetSha,
+    seal_verified: true,
+  };
+}
