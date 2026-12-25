@@ -708,6 +708,82 @@ test("verifyWriteSafety clamps reg-reg add/sub overflow and alloc sizes, clears 
   assert.equal(movzx32Ok.ok, true, movzx32Ok.ok ? "" : movzx32Ok.message);
 });
 
+test("verifyWriteSafety refuses addr32 (0x67) lea pointer truncation and 32-bit zero-extension", () => {
+  // 1. `lea rax, [eax]` (67 48 8d 00) truncates scratch pointer to 32 bits, losing provenance.
+  const leaAddr32Scratch = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x8b, 0x47, 0x28,             // 00: mov rax, [rdi + 40] (scratch)
+      0x67, 0x48, 0x8d, 0x00,             // 04: lea rax, [eax] (truncates pointer!)
+      0xc6, 0x00, 0x00,                   // 08: mov byte [rax], 0
+      0xc3,                               // 0b: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(leaAddr32Scratch.ok, false);
+  if (!leaAddr32Scratch.ok) assert.equal(leaAddr32Scratch.code, "core-unproved-store");
+
+  // 2. `lea rax, [eax + 8]` (67 48 8d 40 08) also truncates scratch pointer with displacement.
+  const leaAddr32ScratchDisp = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x8b, 0x47, 0x28,             // 00: mov rax, [rdi + 40] (scratch)
+      0x67, 0x48, 0x8d, 0x40, 0x08,       // 04: lea rax, [eax + 8]
+      0xc6, 0x00, 0x00,                   // 09: mov byte [rax], 0
+      0xc3,                               // 0c: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(leaAddr32ScratchDisp.ok, false);
+  if (!leaAddr32ScratchDisp.ok) assert.equal(leaAddr32ScratchDisp.code, "core-unproved-store");
+
+  // 3. `lea rax, [esp]` (67 48 8d 04 24) truncates stack pointer to 32 bits, losing stack provenance.
+  const leaAddr32Stack = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x83, 0xec, 0x10,             // 00: sub rsp, 16
+      0x67, 0x48, 0x8d, 0x04, 0x24,       // 04: lea rax, [esp] (truncates stack ptr!)
+      0xc6, 0x00, 0x00,                   // 09: mov byte [rax], 0
+      0x48, 0x83, 0xc4, 0x10,             // 0c: add rsp, 16
+      0xc3,                               // 10: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(leaAddr32Stack.ok, false);
+  if (!leaAddr32Stack.ok) assert.equal(leaAddr32Stack.code, "core-unproved-store");
+
+  // 4. `lea rax, [eax]` on integer -1 zero-extends 0xffffffff to +4294967295 rather than keeping -1,
+  // so `inc rax` produces +4 GiB (OOB) instead of 0.
+  const leaAddr32NegInt = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x8b, 0x77, 0x28,             // 00: mov rsi, [rdi + 40] (scratch)
+      0x31, 0xc0,                         // 04: xor eax, eax (0)
+      0x48, 0xff, 0xc8,                   // 06: dec rax (-1)
+      0x67, 0x48, 0x8d, 0x00,             // 09: lea rax, [eax] (concrete 0xffffffff!)
+      0x48, 0xff, 0xc0,                   // 0d: inc rax (concrete 0x1_0000_0000 = +4 GiB!)
+      0xc6, 0x04, 0x06, 0x00,             // 10: mov byte [rsi + rax], 0 (OOB!)
+      0xc3,                               // 14: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(leaAddr32NegInt.ok, false);
+  if (!leaAddr32NegInt.ok) assert.equal(leaAddr32NegInt.code, "core-unproved-store");
+
+  // 5. Positive check: 64-bit `lea rax, [rax + 8]` (without 0x67) preserves scratch provenance.
+  const lea64Ok = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: [
+      0x48, 0x8b, 0x47, 0x28,             // 00: mov rax, [rdi + 40] (scratch)
+      0x48, 0x8d, 0x40, 0x08,             // 04: lea rax, [rax + 8]
+      0xc6, 0x00, 0x00,                   // 08: mov byte [rax], 0 (in bounds!)
+      0xc3,                               // 0b: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(lea64Ok.ok, true, lea64Ok.ok ? "" : lea64Ok.message);
+});
+
 test("verifyWriteSafety accepts bounded stack/scratch loops, checked alloc/free lifecycle, and infinite server loops", () => {
   // Guarded bounded stack loop: sub rsp, 64; xor ecx, ecx; .L: cmp rcx, 64; jae .done; mov byte [rsp + rcx], 0; inc rcx; jmp .L; .done: add rsp, 64; ret
   const boundedLoop = verifyWriteSafety({

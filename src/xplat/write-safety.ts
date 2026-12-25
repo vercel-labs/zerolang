@@ -421,9 +421,15 @@ function evalMemAddr(
   scale: number,
   disp: number,
   ripRelative: boolean,
+  addr32: boolean,
   state: WsState,
   curDepth: number,
 ): AbsVal {
+  // A 0x67 address-size override computes a 32-bit effective address zero-extended to 64 bits,
+  // truncating 64-bit pointers (losing provenance) and wrapping arithmetic mod 2^32.
+  if (addr32) {
+    return VAL_TOP;
+  }
   if (ripRelative) {
     return { kind: "ptr", region: "rodata", lo: disp, hi: disp, allocId: -1 };
   }
@@ -993,7 +999,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
         const ma = insn.memAccess[m]!;
         if (ma.kind === "write" || ma.kind === "readwrite") {
           const storeCheckDepth = isa === "aarch64" && insn.writeback === "pre" && ma.base === "sp" ? nextDepth : curDepth;
-          const addr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth);
+          const addr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, insn.addr32 === true, state, curDepth);
           if (enforceChecks) {
             totalStoresChecked += 1;
             const chk = checkWritableRange(addr, ma.width, storeCheckDepth, state.savedSlots, state.liveAllocs);
@@ -1084,11 +1090,11 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
         if (op === "lea" && insn.memAccess.length === 1) {
           if (!isNarrowX64) {
             const ma = insn.memAccess[0]!;
-            next.regs.set(dst, evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth));
+            next.regs.set(dst, evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, insn.addr32 === true, state, curDepth));
           }
         } else if ((op === "mov" || op === "movzx" || op === "movz" || op === "ldr") && insn.memAccess.length === 1 && insn.memAccess[0]!.kind === "read") {
           const ma = insn.memAccess[0]!;
-          const addr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, state, curDepth);
+          const addr = evalMemAddr(isa, ma.base, ma.index, ma.scale, ma.disp, ma.ripRelative, insn.addr32 === true, state, curDepth);
           if (!isNarrowX64 && !isNarrowArm64 && addr.kind === "ptr" && addr.region === "context" && addr.lo === addr.hi && ma.width === 8) {
             if (addr.lo === HOST_CONTEXT_LAYOUT.scratchPtrOffset) {
               next.regs.set(dst, { kind: "ptr", region: "scratch", lo: 0, hi: 0, allocId: -1 });

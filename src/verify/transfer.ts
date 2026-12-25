@@ -1431,7 +1431,7 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
   if (op === "lea") {
     if (insn.dstReg !== null) {
       let value: RegVal = topVal();
-      if (insn.memAccess.length > 0) {
+      if (insn.memAccess.length > 0 && insn.addr32 !== true) {
         const access = insn.memAccess[0]!;
         if (access.ripRelative) {
           value = topVal();
@@ -1865,7 +1865,7 @@ export function exactStepOf(insn: DecodedInsn, regIdx: number, arch: ArchDescrip
     return -1;
   }
   if (insn.memAccess.length > 0) {
-    if (insn.opName !== "lea") {
+    if (insn.opName !== "lea" || insn.addr32 === true) {
       return null;
     }
     const access = insn.memAccess[0]!;

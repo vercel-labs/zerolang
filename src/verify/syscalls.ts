@@ -1058,7 +1058,7 @@ function sigactionHandlerProblem(
     const insn = insns[i] as DecodedInsn;
     if (writesRegisterValue(arch, actReg, insn) === false) continue;
     actFound = true;
-    if (insn.opName === "lea" && insn.memAccess.length === 1) {
+    if (insn.opName === "lea" && insn.addr32 !== true && insn.memAccess.length === 1) {
       const mem = insn.memAccess[0] as MemAccess;
       if (mem.base === "rbp" && mem.index === null && mem.scale === 1) {
         frameSlot = mem.disp;

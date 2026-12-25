@@ -280,7 +280,7 @@ function stepOf(
     const d = -imm;
     return { sign: d > 0 ? 1 : -1, delta: d, checkedBounds: false };
   }
-  if (insn.opName === "lea" && insn.memAccess.length > 0) {
+  if (insn.opName === "lea" && insn.addr32 !== true && insn.memAccess.length > 0) {
     const access = insn.memAccess[0]!;
     if (access.index === null && access.base === reg && access.disp !== 0 && Math.abs(access.disp) <= 4096) {
       return { sign: access.disp > 0 ? 1 : -1, delta: access.disp, checkedBounds: false };
