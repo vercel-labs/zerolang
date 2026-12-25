@@ -549,6 +549,7 @@ export function buildLeafCoverageMap(
 export type ProjectMapOptions = {
   sourceMap?: ByteSourceMap | null;
   layout?: ElfLayout;
+  maxBssBytes?: number;
   rangeFilter?: string | null;
 };
 
@@ -584,6 +585,7 @@ export function buildProjectCoverageMap(project: Project, options: ProjectMapOpt
   if (hasElfMagic(project.app)) {
     const verdict = verifyElfAgainstProject(project.app, project.dir, {
       layout: options.layout ?? "envelope",
+      maxBssBytes: options.maxBssBytes,
     });
     if (verdict.status === "refused") {
       return {

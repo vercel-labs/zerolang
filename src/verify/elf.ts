@@ -63,6 +63,26 @@ export const PAGE_BYTES: number = X86_64_ARCH.pageBytes;
 export const MAX_IMAGE_BYTES: number = 1048576;
 export const MAX_BSS_BYTES: number = 256 * 1024 * 1024;
 export const MAX_ELF_RANGES: number = 4096;
+export const MAX_BSS_BYTES_USAGE: string =
+  "--max-bss-bytes must be an integer between " + String(MAX_IMAGE_BYTES) + " and " + String(MAX_BSS_BYTES);
+
+/**
+ * Parses an opt-in `--max-bss-bytes` CLI value (decimal or `0x`-prefixed hex) and enforces
+ * `[MAX_IMAGE_BYTES, MAX_BSS_BYTES]`. Returns `null` on any invalid or out-of-range value.
+ */
+export function parseMaxBssBytes(raw: string): number | null {
+  const hex = raw.startsWith("0x") || raw.startsWith("0X");
+  const digits = hex ? raw.slice(2) : raw;
+  if (digits.length === 0) return null;
+  if (hex ? /^[0-9a-fA-F]+$/.test(digits) === false : /^[0-9]+$/.test(digits) === false) {
+    return null;
+  }
+  const value = parseInt(digits, hex ? 16 : 10);
+  if (!Number.isSafeInteger(value) || value < MAX_IMAGE_BYTES || value > MAX_BSS_BYTES) {
+    return null;
+  }
+  return value;
+}
 
 /** Every image is entered here, at the first byte of the pinned envelope. */
 export const ENVELOPE_VA: number = X86_64_ARCH.envelopeVa;

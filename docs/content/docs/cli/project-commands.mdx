@@ -425,6 +425,7 @@ cases, or runs script test suites inside a `zerolang-manifest-v2` directory with
 | --- | --- | --- |
 | `--project <dir>` | yes (unless `--scripts`) | The project directory |
 | `--range <id>` | no | The range whose leaf runs against the cases. Without it, the first range |
+| `--max-bss-bytes <n>` | no | Opt-in upper bound on non-executable zero-filled `.bss` `PT_LOAD` size during ELF verification (`1048576` to `268435456`) |
 | `--scripts` | no | Run `tests/*.test.ts` and `tests/test_*.py` suites for a `zerolang-manifest-v2` package or program |
 | `--dir <path>` | with `--scripts` | Directory holding the `zerolang-manifest-v2` package |
 
