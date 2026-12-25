@@ -205,6 +205,7 @@ export {
   inspectMachoSignatureFlags,
   isSafeSeatbeltPath,
   parseDarwinGuestExecJson,
+  resolveDarwinGuestExecHelper,
   runDarwinPortableNative,
   type BuildSeatbeltResult,
   type DarwinRunOutcome,
@@ -288,6 +289,7 @@ export {
 export {
   ensureWin32GuestExecHelper,
   parseWin32GuestExecJson,
+  resolveWin32GuestExecHelper,
   runWin32Arm64PortableNative,
   runWin32PortableNative,
   type RunWin32PortableOptions,
@@ -336,3 +338,26 @@ export {
   type VerifyWin32Arm64AbiSeamResult,
   type Win32Arm64ChunkAudit,
 } from "./win32-arm64-abi-seam.ts";
+export {
+  QUALIFY_CATALOG_RELATIVE_LAYOUT_ID,
+  QUALIFY_CATALOG_SCHEMA,
+  QUALIFY_CATALOG_VERIFIER_VERSION,
+  qualifyCatalog,
+  qualifyCatalogBundle,
+  type CatalogBundleQualification,
+  type CatalogQualificationReport,
+  type CatalogQualificationStatus,
+} from "./qualify-catalog.ts";
+export {
+  XPLAT_CLI_EXIT_OK,
+  XPLAT_CLI_EXIT_REFUSED,
+  XPLAT_CLI_EXIT_USAGE,
+  runXplatAbiCommand,
+  runXplatPackCommand,
+  runXplatQualifyCommand,
+  runXplatRunCommand,
+  runXplatTestCommand,
+  runXplatVerifyCommand,
+  runXplatVerifyImageCommand,
+  type XplatCliOutcome,
+} from "./cli-xplat.ts";
