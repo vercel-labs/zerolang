@@ -1,0 +1,41 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 07                                        ; type section
+000a: 01 60 02 7f 7f 01 7f                         ; (i32, i32) -> i32
+0011: 03 02                                        ; func section
+0013: 01 00                                        ; func 0 -> type 0
+0015: 05 04                                        ; memory section
+0017: 01 01 01 01                                  ; 1 memory, min=1 max=1
+001b: 07 19                                        ; export section
+001d: 02                                           ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                   ; export "memory"
+0027: 0c 65 6e 76 5f 73 70 6c 69 74 5f 65 71 00 00 ; export "env_split_eq"
+0036: 0a 80 01                                     ; code section
+0039: 01                                           ; 1 body
+003a: 7e                                           ; body size
+003b: 01 02 7f                                     ; 2 extra locals: i (local 2), b (local 3)
+003e: 20 01 41 02 49                               ; len <u 2
+0043: 04 40 41 7f 0f 0b                            ; guard when len < 2 yield -1
+0049: 20 00 2d 00 00 22 03                         ; b = entry[0]
+0050: 41 df 00 47                                  ; b != '_' (0x5f signed LEB = df 00)
+0054: 20 03 41 20 72 41 e1 00 6b 41 19 4b          ; ((b | 0x20) - 0x61) >u 25
+0060: 71                                           ; &&
+0061: 04 40 41 7f 0f 0b                            ; guard when invalid first char yield -1
+0067: 41 01 21 02                                  ; i = 1
+006b: 02 40                                        ; block $done
+006d: 03 40                                        ; loop $loop
+006f: 20 02 20 01 4f                               ; i >=u len
+0074: 0d 01                                        ; exit $done
+0076: 20 00 20 02 6a 2d 00 00 22 03                ; b = entry[i]
+0080: 41 3d 46                                     ; b == '='
+0083: 04 40 20 02 0f 0b                            ; guard when b == '=' yield i
+0089: 20 03 41 df 00 47                            ; b != '_'
+008f: 20 03 41 30 6b 41 09 4b 71                   ; && (b - '0') >u 9
+0098: 20 03 41 20 72 41 e1 00 6b 41 19 4b 71       ; && ((b | 0x20) - 'a') >u 25
+00a5: 04 40 41 7f 0f 0b                            ; guard when invalid yield -1
+00ab: 20 02 41 01 6a 21 02                         ; i += 1
+00b2: 0c 00                                        ; next $loop
+00b4: 0b                                           ; end loop
+00b5: 0b                                           ; end block
+00b6: 41 7f                                        ; yield -1
+00b8: 0b                                           ; end

@@ -20,6 +20,7 @@ const PREVIOUSLY_FAILING_NOW_VERIFIED: readonly string[] = [
   "geom/bvh_traverse@0.0.0",
   "geom/grid_traverse@0.0.0",
   "img/aa_resolve@0.0.0",
+  "img/denoise_atrous@0.0.0",
   "img/fmt_ppm_header@0.0.0",
   "img/write_png_stored@0.0.0",
   "rast/clip_tri_frustum@0.0.0",
@@ -29,7 +30,6 @@ const PREVIOUSLY_FAILING_NOW_VERIFIED: readonly string[] = [
 const AUDITED_L2_EXCEPTIONS: ReadonlyMap<string, string> = new Map([
   ["core/fmt_u64_hex@0.0.0", "illegal-memory-access"],
   ["geom/bvh_build_sah@0.0.0", "analysis-limit"],
-  ["img/denoise_atrous@0.0.0", "non-monotone-back-edge"],
 ]);
 
 function loadBundle(rel: string): { contract: RoutineContract; code: number[] } {
@@ -109,13 +109,13 @@ test("catalog bundles pass verifyCatalogBundle and CLI catalog verify except pin
     assert.equal(parsed.code, expectedCode, `${rel}: expected ${expectedCode}, got ${parsed.code}`);
   }
 
-  // Validate catalog/exceptions.json covers exactly the 3 refused bundles with live SHA-256 digests.
+  // Validate catalog/exceptions.json covers exactly the 2 refused bundles with live SHA-256 digests.
   const ledgerText = readFileSync(join(ROOT, "catalog", "exceptions.json"), "utf8");
   const ledgerRes = parseExceptionsJson(ledgerText);
   assert.equal(ledgerRes.ok, true, ledgerRes.ok ? "" : `${ledgerRes.code}: ${ledgerRes.message}`);
   if (ledgerRes.ok) {
-    assert.equal(ledgerRes.ledger.max_exceptions, 3);
-    assert.equal(ledgerRes.ledger.exceptions.length, 3);
+    assert.equal(ledgerRes.ledger.max_exceptions, 2);
+    assert.equal(ledgerRes.ledger.exceptions.length, 2);
     const seen = new Set<string>();
     for (const ex of ledgerRes.ledger.exceptions) {
       assert.equal(AUDITED_L2_EXCEPTIONS.has(ex.range_id), true, `unexpected catalog exception ${ex.range_id}`);
@@ -126,7 +126,7 @@ test("catalog bundles pass verifyCatalogBundle and CLI catalog verify except pin
       assert.equal(ex.bytes_sha256, actualSha, `${ex.id} digest must match live code.hex bytes`);
       seen.add(ex.range_id);
     }
-    assert.equal(seen.size, 3);
+    assert.equal(seen.size, 2);
   }
 });
 
@@ -165,6 +165,29 @@ test("negative: decimal formatters fail closed when output span is shrunk by 1 b
     assert.equal(res.ok, false, `${rel} with span_bytes=${shrunkSpan} must fail closed`);
     assert.equal(res.code, "illegal-memory-access", `${rel}: got ${res.code}`);
   }
+});
+
+test("negative: img/denoise_atrous fails closed when dst span shrinks or inner loop guard is removed", () => {
+  const { contract, code } = loadBundle("img/denoise_atrous@0.0.0");
+  assert.equal(verifyContractBytes(contract, code).ok, true);
+  // Shrinking dst span from n_pixels*16 to n_pixels*12 must fail closed.
+  const shrunk: RoutineContract = structuredClone(contract);
+  const dstParam = shrunk.abi.params.find((p) => p.name === "dst");
+  assert.ok(dstParam !== undefined && dstParam.kind === "ptr");
+  dstParam.span_bytes = {
+    op: "mul",
+    a: { op: "param", reg: "r9" },
+    b: { op: "const", value: 12 },
+  };
+  const shrunkRes = verifyContractBytes(shrunk, code);
+  assert.equal(shrunkRes.ok, false, "denoise_atrous with n_pixels*12 dst span must fail closed");
+  assert.equal(shrunkRes.code, "illegal-memory-access");
+  // Removing the `inc r15d` induction step at 0x27f..0x282 must fail closed.
+  assert.deepEqual(code.slice(0x27f, 0x282), [0x41, 0xff, 0xc7]);
+  const noStep = nopOut(code, 0x27f, 3);
+  const stepRes = verifyContractBytes(withCodeDigest(contract, noStep), noStep);
+  assert.equal(stepRes.ok, false, "denoise_atrous without inner induction step must fail closed");
+  assert.equal(stepRes.code, "non-monotone-back-edge");
 });
 
 test("negative: rast/clip_tri_frustum fails closed when output span shrinks or write guard is removed", () => {

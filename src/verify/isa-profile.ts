@@ -18,7 +18,12 @@ import {
   type ArchId,
 } from "../arch/descriptor.ts";
 import type { DecodedInsn, OperandWidth, RegisterWidth, VectorWidth } from "../arch/insn.ts";
-import { lookupX64FormPolicy, profileAdmits } from "./isa-policy.ts";
+import {
+  formAdmittedByProfile,
+  lookupX64FormPolicy,
+  parseProfileSpec,
+  requiredProfileSpecForForm,
+} from "./isa-policy.ts";
 
 export type { OperandWidth, RegisterWidth, VectorWidth };
 
@@ -323,25 +328,46 @@ export function commonProfileRefusal(insn: PolicyInsn, profileName: string): Pol
   return null;
 }
 
+function baseX64ProfileById(baseId: string): LeafProfile | null {
+  if (baseId === LEAF_PROFILE.id || baseId === "zerolang-catalog-v1") {
+    return LEAF_PROFILE;
+  }
+  if (baseId === FUNC_V2_PROFILE.id) {
+    return FUNC_V2_PROFILE;
+  }
+  if (baseId === SIMD_PROFILE.id) {
+    return SIMD_PROFILE;
+  }
+  if (baseId === MODULE_PROFILE.id) {
+    return MODULE_PROFILE;
+  }
+  if (baseId === AVX2_PROFILE.id) {
+    return AVX2_PROFILE;
+  }
+  if (baseId === AVX512_PROFILE.id) {
+    return AVX512_PROFILE;
+  }
+  return null;
+}
+
 function x64FormTableVerdict(profileId: string, insn: PolicyInsn): PolicyVerdict {
-  const common = commonProfileRefusal(insn, profileId);
-  if (common !== null) return common;
-  if (insn.lockPrefix === true) {
-    const isLeafV1 = profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1";
+  const parsed = parseProfileSpec(profileId);
+  if (parsed === null || parsed.arch !== "linux-x86_64" || baseX64ProfileById(parsed.base) === null) {
     return {
       ok: false,
       code: REFUSAL_CODE,
-      message: isLeafV1
-        ? `${insn.opName} under a lock prefix is not part of the v1 leaf allowlist`
-        : `${insn.opName} under a lock prefix is not allowed in ${profileId}`,
+      message: `unknown ISA profile "${profileId}"`,
     };
   }
+  const common = commonProfileRefusal(insn, profileId);
+  if (common !== null) return common;
+  const isLeafV1 = parsed.base === "zerolang-leaf-v1" || parsed.base === "zerolang-catalog-v1";
   if (insn.opClass === "syscall") {
     return {
       ok: false,
       code: REFUSAL_CODE,
       message:
-        profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1"
+        isLeafV1 && parsed.features.length === 0
           ? "syscall: raw system calls are not part of the leaf ABI"
           : `syscall: raw system calls are not part of the ${profileId} profile`,
     };
@@ -349,7 +375,7 @@ function x64FormTableVerdict(profileId: string, insn: PolicyInsn): PolicyVerdict
   if (insn.opClass === "push" || insn.opClass === "pop") {
     const pushed = insn.opClass === "push";
     const reg = pushed ? (insn.readsRegs[0] ?? "") : (insn.writesRegs[0] ?? "");
-    if (profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1") {
+    if (isLeafV1) {
       if (CALLEE_SAVED.indexOf(reg) < 0) {
         return {
           ok: false,
@@ -368,23 +394,35 @@ function x64FormTableVerdict(profileId: string, insn: PolicyInsn): PolicyVerdict
       };
     }
   }
-  const isLeafV1 = profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1";
-  const allowlistLabel = isLeafV1 ? "v1 leaf" : profileId;
+  const allowlistLabel = isLeafV1 && parsed.features.length === 0 ? "v1 leaf" : profileId;
   const entry = lookupX64FormPolicy(insn);
   if (entry === null || entry.verifyProfileMin === null) {
+    const message =
+      insn.lockPrefix === true
+        ? isLeafV1 && parsed.features.length === 0
+          ? `${insn.opName} under a lock prefix is not part of the v1 leaf allowlist`
+          : `${insn.opName} under a lock prefix is not allowed in ${profileId}`
+        : `${insn.opName} is not part of the ${allowlistLabel} allowlist`;
     return {
       ok: false,
       code: REFUSAL_CODE,
-      message: `${insn.opName} is not part of the ${allowlistLabel} allowlist`,
+      message,
       requiredProfile: null,
     };
   }
-  if (!profileAdmits(profileId, entry.verifyProfileMin)) {
+  if (!formAdmittedByProfile(profileId, entry)) {
+    const reqSpec = requiredProfileSpecForForm(entry);
+    const message =
+      insn.lockPrefix === true
+        ? isLeafV1 && parsed.features.length === 0
+          ? `${insn.opName} under a lock prefix is not part of the v1 leaf allowlist`
+          : `${insn.opName} under a lock prefix is not allowed in ${profileId}`
+        : `${insn.opName} is not part of the ${allowlistLabel} allowlist`;
     return {
       ok: false,
       code: REFUSAL_CODE,
-      message: `${insn.opName} is not part of the ${allowlistLabel} allowlist`,
-      requiredProfile: entry.verifyProfileMin,
+      message,
+      requiredProfile: reqSpec,
     };
   }
   return { ok: true };
@@ -431,50 +469,29 @@ export function avx512ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
 
 /** Dispatches the allowlist verdict for a declared catalog or project ISA profile. */
 export function profileVerdictFor(profileId: string, insn: PolicyInsn): PolicyVerdict {
-  if (profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1") {
-    return leafProfileVerdict(insn);
+  const parsed = parseProfileSpec(profileId);
+  if (parsed === null || parsed.arch !== "linux-x86_64" || baseX64ProfileById(parsed.base) === null) {
+    return {
+      ok: false,
+      code: REFUSAL_CODE,
+      message: `unknown ISA profile "${profileId}"`,
+    };
   }
-  if (profileId === "zerolang-func-v2") {
-    return funcV2ProfileVerdict(insn);
-  }
-  if (profileId === "zerolang-simd-v1") {
-    return simdProfileVerdict(insn);
-  }
-  if (profileId === "zerolang-module-v1") {
-    return moduleProfileVerdict(insn);
-  }
-  if (profileId === "zerolang-avx2-v1") {
-    return avx2ProfileVerdict(insn);
-  }
-  if (profileId === "zerolang-avx512-v1") {
-    return avx512ProfileVerdict(insn);
-  }
-  return {
-    ok: false,
-    code: REFUSAL_CODE,
-    message: `unknown ISA profile "${profileId}"`,
-  };
+  return x64FormTableVerdict(parsed.features.length === 0 ? profileId : parsed.canonicalId, insn);
 }
 
-/** Resolves a profile object by its identifier, or null when unknown. */
+/** Resolves a profile object by its identifier (including `+feature` specs), or null when unknown. */
 export function profileById(profileId: string): LeafProfile | null {
-  if (profileId === LEAF_PROFILE.id || profileId === "zerolang-catalog-v1") {
-    return LEAF_PROFILE;
+  const parsed = parseProfileSpec(profileId);
+  if (parsed === null || parsed.arch !== "linux-x86_64") {
+    return null;
   }
-  if (profileId === FUNC_V2_PROFILE.id) {
-    return FUNC_V2_PROFILE;
-  }
-  if (profileId === SIMD_PROFILE.id) {
-    return SIMD_PROFILE;
-  }
-  if (profileId === MODULE_PROFILE.id) {
-    return MODULE_PROFILE;
-  }
-  if (profileId === AVX2_PROFILE.id) {
-    return AVX2_PROFILE;
-  }
-  if (profileId === AVX512_PROFILE.id) {
-    return AVX512_PROFILE;
-  }
-  return null;
+  const base = baseX64ProfileById(parsed.base);
+  if (base === null) return null;
+  if (parsed.features.length === 0) return base;
+  return {
+    ...base,
+    id: parsed.canonicalId,
+    abi: parsed.canonicalId,
+  };
 }

@@ -9,19 +9,14 @@ import { crossCheckArm64 } from "../verify/cross-check-arm64.ts";
 import { crossCheck, type CrossCheckResult } from "../verify/cross-check.ts";
 import { decodeArm64Leaf } from "../verify/decode-arm64.ts";
 import { decodeLeaf } from "../verify/decode-x64.ts";
+import { parseProfileSpec } from "../verify/isa-policy.ts";
 import {
   LEAF_ARM64_PROFILE,
-  NEON_ARM64_PROFILE,
   arm64ProfileById,
   arm64ProfileVerdictFor,
 } from "../verify/isa-arm64.ts";
 import {
-  AVX2_PROFILE,
-  AVX512_PROFILE,
-  FUNC_V2_PROFILE,
   LEAF_PROFILE,
-  MODULE_PROFILE,
-  SIMD_PROFILE,
   profileById,
   profileVerdictFor,
   type LeafProfile,
@@ -112,19 +107,14 @@ export function profileByIdForArch(arch: ArchDescriptor, profileId: string): Lea
 }
 
 export function profileForAbiForArch(arch: ArchDescriptor, abi: string): LeafProfile | null {
-  if (arch.id === "linux-x86_64") {
-    if (abi === LEAF_PROFILE.abi) return LEAF_PROFILE;
-    if (abi === FUNC_V2_PROFILE.abi) return FUNC_V2_PROFILE;
-    if (abi === SIMD_PROFILE.abi) return SIMD_PROFILE;
-    if (abi === MODULE_PROFILE.abi) return MODULE_PROFILE;
-    if (abi === AVX2_PROFILE.abi) return AVX2_PROFILE;
-    if (abi === AVX512_PROFILE.abi) return AVX512_PROFILE;
+  const parsed = parseProfileSpec(abi);
+  if (parsed === null || parsed.arch !== arch.id) {
+    return null;
   }
-  if (arch.id === "linux-aarch64") {
-    if (abi === LEAF_ARM64_PROFILE.abi) return LEAF_ARM64_PROFILE;
-    if (abi === NEON_ARM64_PROFILE.abi) return NEON_ARM64_PROFILE;
+  if (parsed.base === "zerolang-catalog-v1") {
+    return null;
   }
-  return null;
+  return profileByIdForArch(arch, abi);
 }
 
 export function profileVerdictForArch(

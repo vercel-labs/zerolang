@@ -1404,6 +1404,9 @@ function traceWasmCommand(args: readonly string[]): number {
   let detectRaces = false;
   let abortOnTrap = false;
   let mainThreadNoWait = false;
+  let fixtureDir: string | null = null;
+  const wasiArgv: string[] = [];
+  let wasiTestSeed: number | null = null;
 
   for (let i = 0; i < args.length; i++) {
     const flag = args[i] as string;
@@ -1577,6 +1580,20 @@ function traceWasmCommand(args: readonly string[]): number {
       const len = parseNonNegativeInt(v.slice(colon + 1));
       if (off === null || len === null || len < 1) return usageError(`trace: invalid --mem-dump "${v}"`);
       memDump = { offset: off, len };
+    } else if (flag === "--fixture-dir") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --fixture-dir requires a directory path");
+      fixtureDir = v;
+    } else if (flag === "--argv") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --argv requires a string value");
+      wasiArgv.push(v);
+    } else if (flag === "--wasi-test-seed") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --wasi-test-seed requires an integer");
+      const n = parseNonNegativeInt(v);
+      if (n === null) return usageError(`trace: invalid --wasi-test-seed "${v}"`);
+      wasiTestSeed = n >>> 0;
     } else {
       return usageError(`trace: unknown flag "${flag}"`);
     }
@@ -1719,6 +1736,9 @@ function traceWasmCommand(args: readonly string[]): number {
     memDump,
     recordMemoryEvents,
     stackTop,
+    fixtureDir,
+    argv: wasiArgv.length > 0 ? ["program", ...wasiArgv] : undefined,
+    wasiTestSeed,
   });
   process.stdout.write(JSON.stringify(report, null, 2) + "\n");
   return report.ok ? EXIT_OK : EXIT_REJECTED;

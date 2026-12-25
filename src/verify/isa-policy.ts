@@ -12,11 +12,110 @@ import type { DecodedInsn, OracleInsn } from "../arch/insn.ts";
 
 export type CpuLevel = "x86-64-v1" | "x86-64-v2" | "x86-64-v3" | "x86-64-v4" | "armv8-a";
 
+export type X64ProfileFeatureId =
+  | "atomic"
+  | "cx16"
+  | "tls"
+  | "adx"
+  | "aes"
+  | "pclmul"
+  | "sha"
+  | "vnni"
+  | "vbmi"
+  | "vpopcntdq"
+  | "bitalg"
+  | "avx512-gather";
+
+export type Arm64ProfileFeatureId =
+  | "atomic"
+  | "lse"
+  | "tls"
+  | "crc32"
+  | "aes"
+  | "pmull"
+  | "sha1"
+  | "sha256"
+  | "fp16"
+  | "dotprod"
+  | "bf16"
+  | "i8mm"
+  | "sve"
+  | "sve2";
+
+export type ProfileFeatureId = X64ProfileFeatureId | Arm64ProfileFeatureId;
+
+export const X64_PROFILE_FEATURES: readonly X64ProfileFeatureId[] = [
+  "atomic",
+  "cx16",
+  "tls",
+  "adx",
+  "aes",
+  "pclmul",
+  "sha",
+  "vnni",
+  "vbmi",
+  "vpopcntdq",
+  "bitalg",
+  "avx512-gather",
+];
+
+export const ARM64_PROFILE_FEATURES: readonly Arm64ProfileFeatureId[] = [
+  "atomic",
+  "lse",
+  "tls",
+  "crc32",
+  "aes",
+  "pmull",
+  "sha1",
+  "sha256",
+  "fp16",
+  "dotprod",
+  "bf16",
+  "i8mm",
+  "sve",
+  "sve2",
+];
+
+export type CpuFeatureBit =
+  | "cx16"
+  | "adx"
+  | "aes"
+  | "pclmulqdq"
+  | "sha"
+  | "avx512_vnni"
+  | "avx512_vbmi"
+  | "avx512_vpopcntdq"
+  | "avx512_bitalg"
+  | "hwcap_atomics"
+  | "hwcap_crc32"
+  | "hwcap_aes"
+  | "hwcap_pmull"
+  | "hwcap_sha1"
+  | "hwcap_sha2"
+  | "hwcap_fphp"
+  | "hwcap_asimdhp"
+  | "hwcap_asimddp"
+  | "hwcap2_bf16"
+  | "hwcap2_i8mm"
+  | "hwcap_sve"
+  | "hwcap2_sve2";
+
+export type ParsedProfile = {
+  readonly arch: "linux-x86_64" | "linux-aarch64";
+  readonly base: string;
+  readonly features: readonly ProfileFeatureId[];
+  readonly canonicalId: string;
+};
+
 export type ProfileScope = "full" | "verify-only";
 
 export type FormPolicyEntry = {
   verifyProfileMin: string | null;
   requiredCpuLevel: CpuLevel;
+  /** Optional orthogonal profile `+feature` flags required in addition to `verifyProfileMin`. */
+  requiredProfileFeatures?: readonly ProfileFeatureId[];
+  /** Optional fine-grained hardware CPUID / HWCAP feature bits required beyond `requiredCpuLevel`. */
+  requiredCpuFeatures?: readonly CpuFeatureBit[];
   proveExact: boolean;
   ctEligible: boolean;
 };
@@ -28,10 +127,10 @@ export type PolicyCheckVerdict =
   | { ok: false; code: string; message: string; requiredProfile?: string | null };
 
 // ---------------------------------------------------------------------------
-// Profile capability hierarchy and scope helpers
+// Profile capability lattice: (baseProfile, featureSet) and scope helpers
 // ---------------------------------------------------------------------------
 
-/** Returns the rank of an x86-64 profile in the capability hierarchy, or -1 if not x86-64. */
+/** Returns the rank of an x86-64 base profile in the base capability hierarchy, or -1 if unknown. */
 function x64ProfileRank(profileId: string): number {
   if (profileId === "zerolang-leaf-v1" || profileId === "zerolang-catalog-v1") return 1;
   if (profileId === "zerolang-func-v2") return 2;
@@ -42,40 +141,119 @@ function x64ProfileRank(profileId: string): number {
   return -1;
 }
 
-/** Returns the rank of an AArch64 profile in the capability hierarchy, or -1 if not AArch64. */
+/** Returns the rank of an AArch64 base profile in the base capability hierarchy, or -1 if unknown. */
 function arm64ProfileRank(profileId: string): number {
   if (profileId === "zerolang-leaf-arm64-v1") return 1;
   if (profileId === "zerolang-neon-arm64-v1") return 2;
   return -1;
 }
 
+function isKnownX64Feature(name: string): name is X64ProfileFeatureId {
+  return (X64_PROFILE_FEATURES as readonly string[]).indexOf(name) >= 0;
+}
+
+function isKnownArm64Feature(name: string): name is Arm64ProfileFeatureId {
+  return (ARM64_PROFILE_FEATURES as readonly string[]).indexOf(name) >= 0;
+}
+
 /**
- * Capability partial order: true when a caller under `callerProfileId` may invoke or admit
- * everything required by `calleeProfileId`.
+ * Parses a native profile specification `<base>[+<feature>...]` into its validated
+ * architecture, base profile, sorted unique feature list, and canonical identifier.
+ * Fails closed (`null`) on unknown bases, unknown features, empty segments, duplicates,
+ * or cross-architecture features.
+ */
+export function parseProfileSpec(profileId: string): ParsedProfile | null {
+  if (profileId.length === 0) return null;
+  const parts = profileId.split("+");
+  const base = parts[0] as string;
+  if (base.length === 0) return null;
+
+  const isX64 = x64ProfileRank(base) > 0;
+  const isArm64 = !isX64 && arm64ProfileRank(base) > 0;
+  if (!isX64 && !isArm64) return null;
+
+  const arch: "linux-x86_64" | "linux-aarch64" = isX64 ? "linux-x86_64" : "linux-aarch64";
+  if (parts.length === 1) {
+    return { arch, base, features: [], canonicalId: base };
+  }
+
+  const seen: ProfileFeatureId[] = [];
+  for (let i = 1; i < parts.length; i++) {
+    const raw = parts[i] as string;
+    if (raw.length === 0) return null;
+    if (isX64) {
+      if (!isKnownX64Feature(raw)) return null;
+    } else if (!isKnownArm64Feature(raw)) {
+      return null;
+    }
+    const feat = raw as ProfileFeatureId;
+    if (seen.indexOf(feat) >= 0) return null;
+    seen.push(feat);
+  }
+  seen.sort();
+  return {
+    arch,
+    base,
+    features: seen,
+    canonicalId: base + "+" + seen.join("+"),
+  };
+}
+
+/**
+ * Capability lattice containment: true when `callerProfileId` has the same architecture as
+ * `calleeProfileId`, its base profile dominates `callee`'s base, and its feature set is a
+ * superset of `callee`'s feature set. Fails closed (`false`) on any unknown base or feature.
  */
 export function profileAdmits(callerProfileId: string, calleeProfileId: string): boolean {
-  const callerX64 = x64ProfileRank(callerProfileId);
-  const calleeX64 = x64ProfileRank(calleeProfileId);
-  if (callerX64 > 0 && calleeX64 > 0) {
-    return callerX64 >= calleeX64;
+  const caller = parseProfileSpec(callerProfileId);
+  const callee = parseProfileSpec(calleeProfileId);
+  if (caller === null || callee === null) return false;
+  if (caller.arch !== callee.arch) return false;
+
+  const baseOk =
+    caller.arch === "linux-x86_64"
+      ? x64ProfileRank(caller.base) >= x64ProfileRank(callee.base)
+      : arm64ProfileRank(caller.base) >= arm64ProfileRank(callee.base);
+  if (!baseOk) return false;
+
+  for (let i = 0; i < callee.features.length; i++) {
+    if (caller.features.indexOf(callee.features[i] as ProfileFeatureId) < 0) {
+      return false;
+    }
   }
-  const callerArm = arm64ProfileRank(callerProfileId);
-  const calleeArm = arm64ProfileRank(calleeProfileId);
-  if (callerArm > 0 && calleeArm > 0) {
-    return callerArm >= calleeArm;
+  return true;
+}
+
+/** Canonical minimum profile specification required by a policy entry, or null when refused. */
+export function requiredProfileSpecForForm(entry: FormPolicyEntry): string | null {
+  if (entry.verifyProfileMin === null) return null;
+  const reqFeats = entry.requiredProfileFeatures;
+  if (reqFeats === undefined || reqFeats.length === 0) {
+    return entry.verifyProfileMin;
   }
-  return false;
+  const sorted = reqFeats.slice().sort();
+  return entry.verifyProfileMin + "+" + sorted.join("+");
+}
+
+/** True when `profileId` satisfies both the base profile and required feature set of `entry`. */
+export function formAdmittedByProfile(profileId: string, entry: FormPolicyEntry): boolean {
+  const req = requiredProfileSpecForForm(entry);
+  if (req === null) return false;
+  return profileAdmits(profileId, req);
 }
 
 /** True when the profile admits vector instructions and float/vector contract parameters. */
 export function profileAllowsVector(profileId: string | null): boolean {
+  if (profileId === null) return false;
+  const parsed = parseProfileSpec(profileId);
+  if (parsed === null) return false;
   return (
-    profileId === "zerolang-simd-v1" ||
-    profileId === "zerolang-module-v1" ||
-    profileId === "zerolang-sse4-v1" ||
-    profileId === "zerolang-avx2-v1" ||
-    profileId === "zerolang-avx512-v1" ||
-    profileId === "zerolang-neon-arm64-v1"
+    parsed.base === "zerolang-simd-v1" ||
+    parsed.base === "zerolang-module-v1" ||
+    parsed.base === "zerolang-sse4-v1" ||
+    parsed.base === "zerolang-avx2-v1" ||
+    parsed.base === "zerolang-avx512-v1" ||
+    parsed.base === "zerolang-neon-arm64-v1"
   );
 }
 
@@ -85,17 +263,22 @@ export function profileAllowsVector(profileId: string | null): boolean {
  * separately without requiring full 32-register vector partitioning.
  */
 export function profileTracksVectorPartition(profileId: string | null): boolean {
+  if (profileId === null) return false;
+  const parsed = parseProfileSpec(profileId);
+  if (parsed === null) return false;
   return (
-    profileId === "zerolang-simd-v1" ||
-    profileId === "zerolang-sse4-v1" ||
-    profileId === "zerolang-avx2-v1" ||
-    profileId === "zerolang-neon-arm64-v1"
+    parsed.base === "zerolang-simd-v1" ||
+    parsed.base === "zerolang-sse4-v1" ||
+    parsed.base === "zerolang-avx2-v1" ||
+    parsed.base === "zerolang-neon-arm64-v1"
   );
 }
 
 /** True when the profile tracks AVX-512 opmask registers (`k0`-`k7`). */
 export function profileAllowsKmask(profileId: string | null): boolean {
-  return profileId === "zerolang-avx512-v1";
+  if (profileId === null) return false;
+  const parsed = parseProfileSpec(profileId);
+  return parsed !== null && parsed.base === "zerolang-avx512-v1";
 }
 
 /** Scope of a profile: all shipped ISA profiles (including `zerolang-avx512-v1`) support full verification, projects, ELF, and proving. */
@@ -394,7 +577,14 @@ export function deriveArm64FormKeyFromOracle(oracle: OracleInsn, opClass: string
 // Closed x86-64 per-form policy table
 // ---------------------------------------------------------------------------
 
-const X64_FORM_POLICY: ReadonlyMap<string, FormPolicyEntry> = buildX64FormPolicy();
+let x64FormPolicyCache: ReadonlyMap<string, FormPolicyEntry> | null = null;
+
+function getX64FormPolicy(): ReadonlyMap<string, FormPolicyEntry> {
+  if (x64FormPolicyCache === null) {
+    x64FormPolicyCache = buildX64FormPolicy();
+  }
+  return x64FormPolicyCache;
+}
 
 function addForms(
   map: Map<string, FormPolicyEntry>,
@@ -408,6 +598,16 @@ function addForms(
     for (let j = 0; j < shapes.length; j++) {
       map.set(enc + ":" + op + ":" + (shapes[j] as string), entry);
     }
+  }
+}
+
+function addLockedForms(
+  map: Map<string, FormPolicyEntry>,
+  ops: readonly string[],
+  entry: FormPolicyEntry,
+): void {
+  for (let i = 0; i < ops.length; i++) {
+    map.set("base:" + (ops[i] as string) + ":mem:lock", entry);
   }
 }
 
@@ -611,6 +811,20 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
   addForms(m, "base", ["movsb", "movsq", "stosb", "stosq", "cmpsb", "lodsb", "scasb"], ["none"], alwaysRefusedV1);
   addForms(m, "base", ["sbb", "bt", "bts", "btr", "btc", "bswap", "xadd", "cmpxchg"], ["reg", "mem"], alwaysRefusedV1);
   addForms(m, "base", ["push", "pop"], ["imm", "mem"], alwaysRefusedV1);
+  // Locked RMW forms live in the closed policy table rather than a hardcoded profile branch.
+  // They remain refused (`verifyProfileMin: null`) until atomic memory/alignment rules ship.
+  const lockedRefusedV1: FormPolicyEntry = {
+    verifyProfileMin: null,
+    requiredCpuLevel: "x86-64-v1",
+    requiredProfileFeatures: ["atomic"],
+    proveExact: false,
+    ctEligible: false,
+  };
+  addLockedForms(
+    m,
+    ["add", "or", "and", "sub", "xor", "inc", "dec", "not", "neg", "bts", "btr", "btc", "xadd", "cmpxchg"],
+    lockedRefusedV1,
+  );
   addForms(m, "evex", ["vpgatherdd"], ["mem"], {
     verifyProfileMin: null,
     requiredCpuLevel: "x86-64-v4",
@@ -624,7 +838,7 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
 /** Looks up the closed policy entry for a decoded x86-64 instruction, or null when unmapped. */
 export function lookupX64FormPolicy(insn: PolicyInsnShape): FormPolicyEntry | null {
   const key = insn.formKey ?? deriveX64FormKeyFromDecoded(insn);
-  return X64_FORM_POLICY.get(key) ?? null;
+  return getX64FormPolicy().get(key) ?? null;
 }
 
 /**
@@ -640,7 +854,14 @@ export function isX64FormCtEligible(insn: PolicyInsnShape): boolean {
 // Closed AArch64 per-form policy table
 // ---------------------------------------------------------------------------
 
-const ARM64_FORM_POLICY: ReadonlyMap<string, FormPolicyEntry> = buildArm64FormPolicy();
+let arm64FormPolicyCache: ReadonlyMap<string, FormPolicyEntry> | null = null;
+
+function getArm64FormPolicy(): ReadonlyMap<string, FormPolicyEntry> {
+  if (arm64FormPolicyCache === null) {
+    arm64FormPolicyCache = buildArm64FormPolicy();
+  }
+  return arm64FormPolicyCache;
+}
 
 function buildArm64FormPolicy(): Map<string, FormPolicyEntry> {
   const m = new Map<string, FormPolicyEntry>();
@@ -735,7 +956,7 @@ function buildArm64FormPolicy(): Map<string, FormPolicyEntry> {
 /** Looks up the closed policy entry for a decoded AArch64 instruction, or null when unmapped. */
 export function lookupArm64FormPolicy(insn: PolicyInsnShape): FormPolicyEntry | null {
   const key = insn.formKey ?? deriveArm64FormKeyFromDecoded(insn);
-  return ARM64_FORM_POLICY.get(key) ?? null;
+  return getArm64FormPolicy().get(key) ?? null;
 }
 
 /** Rank of an x86-64 or AArch64 CPU level for taking maxima across instructions. */
@@ -751,15 +972,41 @@ export function maxCpuLevel(a: CpuLevel, b: CpuLevel): CpuLevel {
   return cpuLevelRank(a) >= cpuLevelRank(b) ? a : b;
 }
 
-/** Minimum host CPU level implied by an ISA profile name. */
+/** Minimum host CPU level implied by an ISA profile name (including `+feature` specs). */
 export function minCpuLevelForProfile(profileId: string): CpuLevel {
-  if (profileId === "zerolang-leaf-arm64-v1" || profileId === "zerolang-neon-arm64-v1") {
+  const parsed = parseProfileSpec(profileId);
+  const base = parsed !== null ? parsed.base : profileId;
+  if (base === "zerolang-leaf-arm64-v1" || base === "zerolang-neon-arm64-v1") {
     return "armv8-a";
   }
-  if (profileId === "zerolang-sse4-v1") return "x86-64-v2";
-  if (profileId === "zerolang-avx2-v1") return "x86-64-v3";
-  if (profileId === "zerolang-avx512-v1") return "x86-64-v4";
+  if (base === "zerolang-sse4-v1") return "x86-64-v2";
+  if (base === "zerolang-avx2-v1") return "x86-64-v3";
+  if (base === "zerolang-avx512-v1") return "x86-64-v4";
   return "x86-64-v1";
+}
+
+/**
+ * Collects the sorted unique fine-grained hardware feature bits required by every decoded
+ * instruction in `insns` according to the closed per-form policy table.
+ */
+export function requiredCpuFeaturesForInsns(
+  insns: readonly DecodedInsn[],
+  archId: string,
+): CpuFeatureBit[] {
+  const found: CpuFeatureBit[] = [];
+  for (let i = 0; i < insns.length; i++) {
+    const insn = insns[i] as DecodedInsn;
+    const entry = archId === "linux-aarch64" ? lookupArm64FormPolicy(insn) : lookupX64FormPolicy(insn);
+    if (entry === null || entry.requiredCpuFeatures === undefined) continue;
+    for (let j = 0; j < entry.requiredCpuFeatures.length; j++) {
+      const bit = entry.requiredCpuFeatures[j] as CpuFeatureBit;
+      if (found.indexOf(bit) < 0) {
+        found.push(bit);
+      }
+    }
+  }
+  found.sort();
+  return found;
 }
 
 /**
