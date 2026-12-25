@@ -3316,8 +3316,14 @@ export function solveFlow(
           "the back edge reaches the header with a different frame, or contradicts a proven loop bound",
         );
       }
-      if (!equalState(existing, widened)) {
-        states[to] = widened;
+      /* The entry is a header of every loop that starts at it, and its seeded state is the only
+       * place the caller's own facts come from: the untrusted pointer and the length it points
+       * with. Widening a back edge into it would replace that seed with the loop's own
+       * self-description, so a routine whose entry is a loop header would forget the provenance it
+       * was handed and could be walked into a write the seed had ruled out. Joining keeps both. */
+      const merged = to === 0 ? (joinState(widened, initial) ?? widened) : widened;
+      if (!equalState(existing, merged)) {
+        states[to] = merged;
         pushWork(to);
       }
       return null;
