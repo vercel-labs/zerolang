@@ -1,0 +1,27 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section
+000a: 01 60 02 7e 7e 01 7e                                  ; (i64, i64) -> (i64)
+0011: 03 02                                                 ; function section
+0013: 01 00                                                 ; 1 func, type 0
+0015: 05 04                                                 ; memory section
+0017: 01 05 01 01                                           ; 1 memory64, min 1, max 1
+001b: 07 1b                                                 ; export section
+001d: 02 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" -> mem 0
+0027: 0e 6a 73 6f 6e 5f 73 6b 69 70 5f 77 73 36 34 00 00    ; export "json_skip_ws64" -> func 0
+0038: 0a 47                                                 ; code section
+003a: 01 45                                                 ; 1 body
+003c: 02 01 7e 01 7f                                        ; local 2: i (i64), local 3: b (i32)
+0041: 20 01 50                                              ; len == 0
+0044: 04 40 42 00 0f 0b                                     ; if return 0i64
+004a: 03 40                                                 ; loop
+004c: 20 00 20 02 7c 2d 00 00 22 03                         ; b = i32.load8_u [buf + i]
+0056: 41 20 47                                              ; b != 0x20
+0059: 20 03 41 09 47 71                                     ; & (b != 0x09)
+005f: 20 03 41 0a 47 71                                     ; & (b != 0x0a)
+0065: 20 03 41 0d 47 71                                     ; & (b != 0x0d)
+006b: 04 40 20 02 0f 0b                                     ; if non-ws return i
+0071: 20 02 42 01 7c 22 02                                  ; i = i + 1
+0078: 20 01 54 0d 00                                        ; if i <u len br_if loop
+007d: 0b                                                    ; end loop
+007e: 20 01 0b                                              ; return len, end

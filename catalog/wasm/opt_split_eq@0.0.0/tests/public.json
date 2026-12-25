@@ -1,0 +1,108 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "no_equals",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "2d2d766572626f7365"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:9"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "leading_equals",
+      "mem_writes": [
+        {
+          "offset": 32,
+          "hex": "3d76616c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:32",
+            "i32:4"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "middle_equals",
+      "mem_writes": [
+        {
+          "offset": 64,
+          "hex": "2d2d6f75743d66696c652e62696e"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:64",
+            "i32:14"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "multiple_equals_first",
+      "mem_writes": [
+        {
+          "offset": 96,
+          "hex": "613d623d63"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:96",
+            "i32:5"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "trailing_equals",
+      "mem_writes": [
+        {
+          "offset": 128,
+          "hex": "666c61673d"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:128",
+            "i32:5"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    }
+  ]
+}

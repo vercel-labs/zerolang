@@ -1,0 +1,48 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "wasm/ct_memeq",
+  "version": "0.0.0",
+  "target": "wasm32-core",
+  "isa_profile": "zerolang-wasm32-leaf-v1",
+  "verification_mode": "self_verified",
+  "worker_only": false,
+  "code_sha256": "sha256:afea8c4325f91e30cee567a488724b601207ddbf83d83323fe68edf2eb1a52a2",
+  "code_bytes": 146,
+  "export": "ct_memeq",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "a",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "b",
+        "type": "i32"
+      },
+      {
+        "index": 2,
+        "name": "len",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "equal",
+        "type": "i32"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": "len"
+  }
+}

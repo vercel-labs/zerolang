@@ -1,0 +1,29 @@
+0000: 00 61 73 6d                                           ; magic \0asm
+0004: 01 00 00 00                                           ; version 1
+0008: 01 07                                                 ; type section
+000a: 01 60 02 7f 7f 01 7f                                  ; (i32, i32) -> (i32)
+0011: 03 02                                                 ; function section
+0013: 01 00                                                 ; 1 func, type 0
+0015: 05 04                                                 ; memory section
+0017: 01 01 01 01                                           ; 1 memory, min 1, max 1
+001b: 07 19                                                 ; export section
+001d: 02 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" -> mem 0
+0027: 0c 6a 73 6f 6e 5f 73 6b 69 70 5f 77 73 00 00          ; export "json_skip_ws" -> func 0
+0036: 0a 4a                                                 ; code section
+0038: 01 48                                                 ; 1 body
+003a: 01 02 7f                                              ; locals: i, b (i32)
+003d: 20 01 45                                              ; len == 0
+0040: 04 40 41 00 0f 0b                                     ; if return 0
+0046: 03 40                                                 ; loop
+0048: 02 40                                                 ; block ws
+004a: 20 00 20 02 6a 2d 00 00 22 03                         ; b = i32.load8_u [buf + i]
+0054: 41 20 46 0d 00                                        ; if b == 0x20 br ws
+0059: 20 03 41 09 46 0d 00                                  ; if b == 0x09 br ws
+0060: 20 03 41 0a 46 0d 00                                  ; if b == 0x0a br ws
+0067: 20 03 41 0d 46 0d 00                                  ; if b == 0x0d br ws
+006e: 20 02 0f                                              ; return i
+0071: 0b                                                    ; end ws
+0072: 20 02 41 01 6a 22 02                                  ; i = i + 1
+0079: 20 01 49 0d 00                                        ; if i <u len br_if loop
+007e: 0b                                                    ; end loop
+007f: 20 01 0b                                              ; return len, end

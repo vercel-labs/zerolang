@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "wasm/is_leap_year",
+  "version": "0.0.0",
+  "target": "wasm32-core",
+  "isa_profile": "zerolang-wasm32-leaf-v1",
+  "verification_mode": "self_verified",
+  "worker_only": false,
+  "code_sha256": "sha256:51f400f088da0745ecf9c53bfc988e10a1e3af1ca8d468c4a3401e1c1428e48d",
+  "code_bytes": 85,
+  "export": "is_leap_year",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "year",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "is_leap",
+        "type": "i32"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 0,
+    "max_pages": 0,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}

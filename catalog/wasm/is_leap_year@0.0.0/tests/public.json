@@ -1,0 +1,52 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "gregorian_boundaries",
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        },
+        {
+          "args": [
+            "i32:1900"
+          ],
+          "expected": "i32:0"
+        },
+        {
+          "args": [
+            "i32:2000"
+          ],
+          "expected": "i32:1"
+        },
+        {
+          "args": [
+            "i32:2023"
+          ],
+          "expected": "i32:0"
+        },
+        {
+          "args": [
+            "i32:2024"
+          ],
+          "expected": "i32:1"
+        },
+        {
+          "args": [
+            "i32:2100"
+          ],
+          "expected": "i32:0"
+        },
+        {
+          "args": [
+            "i32:2400"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    }
+  ]
+}

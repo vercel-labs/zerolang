@@ -836,6 +836,92 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
       },
     ],
   },
+  {
+    name: "catalog-search",
+    title: "zero catalog search",
+    argv: ["catalog", "search", "--compact"],
+    experimental: null,
+    description:
+      "Search verified routine catalog bundles read-only by keyword, Rosetta alias, target, profile, or domain without dumping the full catalog tree.",
+    options: [
+      {
+        flag: "q",
+        prop: "q",
+        kind: "string",
+        description: "Keyword or Rosetta alias query (e.g. 'json_ws', 'ipv4', 'ct_memeq', 'getopt')",
+      },
+      {
+        flag: "target",
+        prop: "target",
+        kind: "string",
+        enumValues: FULL_TARGET_VALUES,
+        description: "Restrict matches to routines targeting this architecture (supports x86-64, AArch64, wasm32, wasm64)",
+      },
+      {
+        flag: "profile",
+        prop: "profile",
+        kind: "string",
+        description: "Restrict matches to routines admissible under this ISA profile",
+      },
+      {
+        flag: "domain",
+        prop: "domain",
+        kind: "string",
+        description: "Restrict matches to one catalog domain (e.g. core, cli, utf8, json, http, net, time, wasm)",
+      },
+      {
+        flag: "limit",
+        prop: "limit",
+        kind: "integer",
+        minimum: 1,
+        maximum: 50,
+        description: "Maximum matches to return (1..50, default 5)",
+      },
+      {
+        flag: "catalog-dir",
+        prop: "catalog_dir",
+        kind: "string",
+        description: "Optional path to an alternate local catalog root directory",
+      },
+    ],
+  },
+  {
+    name: "catalog-show",
+    title: "zero catalog show",
+    argv: ["catalog", "show", "--compact"],
+    experimental: null,
+    description:
+      "Inspect one verified catalog routine's compact ABI card (params, returns, clobbers, summary) and optional verbatim hex source read-only.",
+    options: [
+      {
+        flag: "id",
+        prop: "id",
+        kind: "string",
+        required: true,
+        description: "Routine identifier as domain/name or domain/name@version",
+      },
+      {
+        flag: "target",
+        prop: "target",
+        kind: "string",
+        enumValues: FULL_TARGET_VALUES,
+        description: "Optional target architecture disambiguator",
+      },
+      {
+        flag: "hex",
+        prop: "hex",
+        kind: "boolean",
+        defaultValue: false,
+        description: "Include verbatim sealed hex source in the returned JSON",
+      },
+      {
+        flag: "catalog-dir",
+        prop: "catalog_dir",
+        kind: "string",
+        description: "Optional path to an alternate local catalog root directory",
+      },
+    ],
+  },
 ];
 
 /** The MCP tool name for a specification. */
