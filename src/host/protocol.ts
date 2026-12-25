@@ -210,6 +210,12 @@ export type GuestRun = {
   argv: string[];
   /** The declared syscall set, by the names the caller wrote. */
   syscalls: { declared: string[] };
+  /**
+   * Which call a seccomp refusal was about, when the supervisor could see it. A run that ends
+   * this way names the number so a reader knows what to declare, rather than only that the
+   * filter said no.
+   */
+  seccomp?: { syscallNr: number };
   fixture: GuestFixture | null;
   output: GuestFixture | null;
   regions: GuestRegion[];
@@ -287,6 +293,7 @@ export function emptyRun(): GuestRun {
     entry: "0x0",
     argv: [],
     syscalls: { declared: [] },
+    seccomp: undefined,
     fixture: null,
     output: null,
     regions: [],
