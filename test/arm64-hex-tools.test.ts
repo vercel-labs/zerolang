@@ -563,4 +563,34 @@ test("zero lint --target linux-aarch64 catches truncated add immediates and ldr 
   const movkBadRes = runCli(["lint", "--target", "linux-aarch64", "--file", movkBadPath]);
   assert.equal(movkBadRes.status, 1, movkBadRes.stdout + movkBadRes.stderr);
   assert.equal(parseJsonOut(movkBadRes.stdout).code, "comment-disagreement");
+
+  // Negative 5: in-bracket offset #0 comment on post-indexed ldp [sp], #16 is flagged.
+  const postIdxMismatch = writeTemp(
+    dir,
+    "post-idx-mismatch.hex",
+    [
+      "0000: fd 7b c1 a8 ; ldp x29, x30, [sp, #0]",
+      "0004: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const postIdxRes = runCli(["lint", "--target", "linux-aarch64", "--file", postIdxMismatch]);
+  assert.equal(postIdxRes.status, 1, postIdxRes.stdout + postIdxRes.stderr);
+  assert.equal(parseJsonOut(postIdxRes.stdout).code, "comment-disagreement");
+  assert.match(String(parseJsonOut(postIdxRes.stdout).message), /post-indexed/);
+
+  // Positive: immediate expressions like #8+8 or #8 + 8 do not trigger false comment-disagreement.
+  const exprComment = writeTemp(
+    dir,
+    "expr-comment.hex",
+    [
+      "0000: 00 40 00 91 ; add x0, x0, #8+8",
+      "0004: 00 04 c0 3d ; ldr q0, [x0, #8 + 8]",
+      "0008: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const exprRes = runCli(["lint", "--target", "linux-aarch64", "--file", exprComment]);
+  assert.equal(exprRes.status, 0, exprRes.stdout + exprRes.stderr);
+  assert.equal(parseJsonOut(exprRes.stdout).code, "lint-clean");
 });

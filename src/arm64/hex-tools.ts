@@ -1074,19 +1074,29 @@ function extractLeadingHashInt(text: string): { value: number; rest: string } | 
   if (match === null) {
     return null;
   }
+  const rawRest = match[2] as string;
+  // Do not misparse compound expressions (`#8+8`, `#8 + 8`, `#1 << 4`), floats (`#1.5`), or suffixed tokens.
+  if (/^[+\-*/%&|^.<>A-Za-z_]/.test(rawRest)) {
+    return null;
+  }
+  const rest = rawRest.trim();
+  if (/^(?:[+\-*%&|^]|<<|>>|\/(?!\/))/.test(rest)) {
+    return null;
+  }
   const value = parseArm64IntLiteral(match[1] as string);
   if (value === null) {
     return null;
   }
-  return { value, rest: (match[2] as string).trim() };
+  return { value, rest };
 }
 
 function extractOptionalLslShift(rest: string): number | null {
-  const match = /^,\s*lsl\s*#\s*(0[xX][0-9a-fA-F]+|[0-9]+)\b/i.exec(rest);
+  const match = /^,\s*lsl\s*(#.*)$/i.exec(rest);
   if (match === null) {
     return null;
   }
-  return parseArm64IntLiteral(match[1] as string);
+  const parsed = extractLeadingHashInt(match[1] as string);
+  return parsed === null ? null : parsed.value;
 }
 
 function checkArm64ImmDisagreement(
@@ -1119,6 +1129,13 @@ function checkArm64ImmDisagreement(
       const parsed = extractLeadingHashInt(parts[1] as string);
       if (parsed === null) {
         return null;
+      }
+      if (insn.writeback === "post") {
+        return (
+          "line " + String(line) + ": the comment names in-bracket offset #" + String(parsed.value) +
+          ", but the " + insn.opName + " at " + at(origin + absolute) +
+          " is post-indexed (offset #" + String(insn.immediate ?? 0) + ")"
+        );
       }
       const actualDisp =
         insn.writeback === "pre" && insn.immediate !== null ? insn.immediate : access.disp;
