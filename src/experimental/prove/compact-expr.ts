@@ -105,6 +105,8 @@ export function formatCompactExpr(expr: SpecExpr): string {
       return "(~" + formatCompactExpr(expr.x) + ")";
     case "zext":
       return "zext_" + expr.target + "(" + formatCompactExpr(expr.x) + ")";
+    case "sext":
+      return "sext_" + expr.target + "(" + formatCompactExpr(expr.x) + ")";
     case "trunc":
       return "trunc_" + expr.target + "(" + formatCompactExpr(expr.x) + ")";
     case "cmp":
@@ -215,6 +217,8 @@ export function formatCompactExprInScope(expr: SpecExpr, scope: CompactExprScope
       return "(~" + formatCompactExprInScope(expr.x, scope) + ")";
     case "zext":
       return "zext_" + expr.target + "(" + formatCompactExprInScope(expr.x, scope) + ")";
+    case "sext":
+      return "sext_" + expr.target + "(" + formatCompactExprInScope(expr.x, scope) + ")";
     case "trunc":
       return "trunc_" + expr.target + "(" + formatCompactExprInScope(expr.x, scope) + ")";
     case "cmp":
@@ -788,6 +792,14 @@ export function parseCompactExpr(
           if (!rp.ok) return rp;
           return { ok: true, expr: { op: "zext", target, x: x.expr } };
         }
+        if (name === "sext_u32" || name === "sext_u64" || name === "sext_u65") {
+          const target: "u32" | "u64" | "u65" = name === "sext_u32" ? "u32" : name === "sext_u64" ? "u64" : "u65";
+          const x = parseExpr(depth + 1);
+          if (!x.ok) return x;
+          const rp = expect("punct", ")");
+          if (!rp.ok) return rp;
+          return { ok: true, expr: { op: "sext", target, x: x.expr } };
+        }
         if (name === "trunc_u8" || name === "trunc_u32" || name === "trunc_u64") {
           const target: "u8" | "u32" | "u64" = name === "trunc_u8" ? "u8" : name === "trunc_u32" ? "u32" : "u64";
           const x = parseExpr(depth + 1);
@@ -994,6 +1006,8 @@ export function specExprToCanonicalJson(expr: SpecExpr): string {
       return `{"op":"bitnot","x":${specExprToCanonicalJson(expr.x)}}`;
     case "zext":
       return `{"op":"zext","target":${JSON.stringify(expr.target)},"x":${specExprToCanonicalJson(expr.x)}}`;
+    case "sext":
+      return `{"op":"sext","target":${JSON.stringify(expr.target)},"x":${specExprToCanonicalJson(expr.x)}}`;
     case "trunc":
       return `{"op":"trunc","target":${JSON.stringify(expr.target)},"x":${specExprToCanonicalJson(expr.x)}}`;
     case "cmp":

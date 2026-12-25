@@ -1,0 +1,50 @@
+0000: 00 61 73 6d                                                                               ; magic \0asm
+0004: 01 00 00 00                                                                               ; version 1
+0008: 01 07                                                                                     ; type section
+000a: 01 60 02 7f 7e 01 7f                                                                      ; (i32, i64) -> i32
+0011: 03 02                                                                                     ; function section
+0013: 01 00                                                                                     ; 1 func: type 0
+0015: 05 04                                                                                     ; memory section
+0017: 01 01 01 01                                                                               ; 1 mem: min=1 max=1
+001b: 07 18                                                                                     ; export section
+001d: 02                                                                                        ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                ; export "memory" mem 0
+0027: 0b 66 6d 74 5f 69 36 34 5f 64 65 63 00 00                                                 ; export "fmt_i64_dec" func 0
+0035: 0a 84 02                                                                                  ; code section
+0038: 01                                                                                        ; 1 body
+0039: 81 02                                                                                     ; body size
+003b: 01 0a 7f                                                                                  ; 10 i32 locals: 2=n, 3=d, 4=k, 5=lo, 6=hi, 7=pa, 8=pb, 9=a, 10=b, 11=start
+003e: 20 00 41 eb ff 03 4b 04 40 41 00 0f 0b                                                    ; guard dst >u 65515 yield 0
+004b: 20 01 50 04 40 20 00 41 30 3a 00 00 41 01 0f 0b                                           ; if val == 0 write '0' return 1
+005b: 20 01 42 00 53 04 40 20 00 41 2d 3a 00 00 42 00 20 01 7d 21 01 41 01 21 02 41 01 21 0b 0b ; if val <s 0 write '-', neg, n=1, start=1
+0079: 02 40                                                                                     ; block $emit_done
+007b: 03 40                                                                                     ; loop $emit
+007d: 20 02 41 15 4f 0d 01                                                                      ; n >=u 21 break
+0084: 20 01 50 0d 01                                                                            ; val == 0 break
+0089: 20 01 42 0a 82 a7 41 30 6a 21 03                                                          ; d = (i32)(val %u 10) + '0'
+0094: 20 00 20 02 6a 22 07 41 80 80 04 4f 04 40 41 00 0f 0b                                     ; pa = dst + n; guard pa >=u 65536
+00a6: 20 07 20 03 3a 00 00                                                                      ; mem[pa] = d
+00ad: 20 01 42 0a 80 21 01                                                                      ; val /=u 10
+00b4: 20 02 41 01 6a 21 02                                                                      ; n += 1
+00bb: 0c 00                                                                                     ; br $emit
+00bd: 0b                                                                                        ; end loop
+00be: 0b                                                                                        ; end block
+00bf: 20 02 41 02 49 04 40 20 02 0f 0b                                                          ; if n < 2 return n
+00ca: 02 40                                                                                     ; block $rev_done
+00cc: 03 40                                                                                     ; loop $rev
+00ce: 20 04 41 15 4f 0d 01                                                                      ; k >=u 21 break
+00d5: 20 0b 20 04 6a 21 05                                                                      ; lo = start + k
+00dc: 20 02 41 01 6b 20 04 6b 21 06                                                             ; hi = n - 1 - k
+00e6: 20 05 20 06 4f 0d 01                                                                      ; lo >=u hi break
+00ed: 20 00 20 05 6a 22 07 41 80 80 04 4f 04 40 41 00 0f 0b                                     ; pa = dst + lo
+00ff: 20 00 20 06 6a 22 08 41 80 80 04 4f 04 40 41 00 0f 0b                                     ; pb = dst + hi
+0111: 20 07 2d 00 00 21 09                                                                      ; a = mem[pa]
+0118: 20 08 2d 00 00 21 0a                                                                      ; b = mem[pb]
+011f: 20 07 20 0a 3a 00 00                                                                      ; mem[pa] = b
+0126: 20 08 20 09 3a 00 00                                                                      ; mem[pb] = a
+012d: 20 04 41 01 6a 21 04                                                                      ; k += 1
+0134: 0c 00                                                                                     ; br $rev
+0136: 0b                                                                                        ; end loop
+0137: 0b                                                                                        ; end block
+0138: 20 02 0f                                                                                  ; return n
+013b: 0b                                                                                        ; end

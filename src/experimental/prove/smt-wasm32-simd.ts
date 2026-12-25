@@ -13,6 +13,8 @@ export type WasmSimdStackVal = {
   type: "i32" | "i64" | "f32" | "f64" | "v128";
   expr: string;
   lanes?: string[];
+  lanes16?: string[];
+  lanes32?: string[];
   boolLanes?: string[];
 };
 
@@ -90,6 +92,8 @@ function makeV128(lanes: string[], boolLanes?: string[]): WasmSimdStackVal {
 
 function lanesOf(v: WasmSimdStackVal): string[] {
   if (v.lanes !== undefined) return v.lanes;
+  if (v.lanes16 !== undefined) return unpackLanes(v.lanes16, 2);
+  if (v.lanes32 !== undefined) return unpackLanes(v.lanes32, 4);
   const out: string[] = [];
   for (let i = 0; i < 16; i++) {
     out.push("((_ extract " + String(i * 8 + 7) + " " + String(i * 8) + ") " + v.expr + ")");
