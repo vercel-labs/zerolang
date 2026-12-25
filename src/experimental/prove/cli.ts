@@ -65,6 +65,12 @@ import {
   type CachedVcReport,
   type ProofCacheReceipt,
 } from "./cache.ts";
+import {
+  formatCompactSpecJson,
+  parseCompactExpr,
+  parseCompactSpecJson,
+  specExprToCanonicalJson,
+} from "./compact-expr.ts";
 import { evaluateCasesJson } from "./eval.ts";
 import { formatSpecInfix } from "./format.ts";
 import {
@@ -1049,7 +1055,7 @@ function parseOptionalTargetFlag(
 function loadSpecFromFlags(
   flags: readonly Flag[],
 ):
-  | { ok: true; spec: ReturnType<typeof parseAndValidateSpec> & { ok: true }; target: ProofTarget | null }
+  | { ok: true; spec: ReturnType<typeof parseAndValidateSpec> & { ok: true }; specText: string; target: ProofTarget | null }
   | { ok: false; result: ExperimentalResult } {
   const targetRes = parseOptionalTargetFlag(flags);
   if (!targetRes.ok) return targetRes;
@@ -1095,7 +1101,7 @@ function loadSpecFromFlags(
       }
     }
   }
-  return { ok: true, spec: parsed, target: targetRes.target };
+  return { ok: true, spec: parsed, specText: specFile.text, target: targetRes.target };
 }
 
 function runSpecCheck(args: readonly string[]): ExperimentalResult {
@@ -1145,11 +1151,87 @@ function runSpecFmt(args: readonly string[]): ExperimentalResult {
   const flags = parseFlags(args);
   const loaded = loadSpecFromFlags(flags);
   if (!loaded.ok) return loaded.result;
+  if (flags.some((f) => f.name === "compact")) {
+    const comp = formatCompactSpecJson(loaded.specText, loaded.spec.spec);
+    if (!comp.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: comp.code, message: comp.message }));
+    }
+    return {
+      status: EXIT_OK,
+      report: null,
+      json: null,
+      text: comp.json,
+      error: "",
+    };
+  }
   return {
     status: EXIT_OK,
     report: null,
     json: null,
     text: formatSpecInfix(loaded.spec.spec),
+    error: "",
+  };
+}
+
+function runSpecParse(args: readonly string[]): ExperimentalResult {
+  const flags = parseFlags(args);
+  const exprStr = flagValue(flags, "expr");
+  const specPath = flagValue(flags, "spec") ?? flagValue(flags, "input");
+
+  if (exprStr !== null && specPath !== null) {
+    return usageError("spec-parse accepts either --expr <text> or --spec <path>, not both");
+  }
+  if (exprStr !== null) {
+    const res = parseCompactExpr(exprStr);
+    if (!res.ok) {
+      return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: res.code, message: res.message }));
+    }
+    return {
+      status: EXIT_OK,
+      report: null,
+      json: null,
+      text: specExprToCanonicalJson(res.expr),
+      error: "",
+    };
+  }
+  if (specPath === null || specPath.length === 0) {
+    return usageError("spec-parse requires --spec <path> (or --expr <text>)");
+  }
+
+  const specFile = readBoundedUtf8(specPath, "spec");
+  if (!specFile.ok) return specFile.result;
+
+  const contractPath = flagValue(flags, "contract");
+  let contractText: string | null = null;
+  const contractParamNames: string[] = [];
+  if (contractPath !== null && contractPath.length > 0) {
+    const cFile = readBoundedUtf8(contractPath, "contract");
+    if (!cFile.ok) return cFile.result;
+    contractText = cFile.text;
+    const cj = parseJson(cFile.text);
+    if (cj.ok) {
+      const cv = validateContract(cj.value);
+      if (cv.ok) {
+        for (let i = 0; i < cv.value.abi.params.length; i++) {
+          contractParamNames.push(cv.value.abi.params[i]!.name);
+        }
+      }
+    }
+  }
+
+  const expanded = parseCompactSpecJson(specFile.text, contractParamNames);
+  if (!expanded.ok) {
+    return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: expanded.code, message: expanded.message }));
+  }
+  const validated = parseAndValidateSpec(expanded.json, contractText);
+  if (!validated.ok) {
+    return jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: validated.code, message: validated.message }));
+  }
+  return {
+    status: EXIT_OK,
+    report: null,
+    json: null,
+    text: expanded.json,
     error: "",
   };
 }
@@ -3449,8 +3531,13 @@ export const PROVE_FEATURE: ExperimentalFeature = {
     },
     {
       name: "spec-fmt",
-      summary: "render a zerolang-spec-v1 spec.json in read-only infix form",
+      summary: "render a zerolang-spec-v1 spec.json in read-only infix form (or --compact bijective JSON)",
       run: runSpecFmt,
+    },
+    {
+      name: "spec-parse",
+      summary: "parse compact bijective expressions or a compact spec back into canonical zerolang-spec-v1 JSON",
+      run: runSpecParse,
     },
     {
       name: "spec-eval",
