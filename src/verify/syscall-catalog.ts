@@ -127,11 +127,12 @@ export const PERMANENTLY_FORBIDDEN_SYSCALLS: readonly string[] = [
   "waitid",
 ];
 
-/** Exact default syscall ceiling for `zero run-elf` (`ELF_SYSCALLS` on x86-64: 29 names). */
+/** Exact default syscall ceiling for `zero run-elf` (`ELF_SYSCALLS` on x86-64: 30 names). */
 export const RUN_ELF_DEFAULT_CEILING_X64: readonly string[] = [
   "read",
   "write",
   "writev",
+  "open",
   "openat",
   "close",
   "lseek",

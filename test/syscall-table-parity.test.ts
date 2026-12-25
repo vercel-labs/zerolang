@@ -130,7 +130,7 @@ test("native/guest-exec.c and src/arm64/emu/syscall.ts parity with LINUX_SYSCALL
   const elfStatic = extractCStringList(guestSrc, "ELF_SYSCALLS");
 
   assert.deepEqual(RUN_ELF_DEFAULT_CEILING_X64, elfStatic, "RUN_ELF_DEFAULT_CEILING_X64 must match ELF_SYSCALLS");
-  assert.equal(RUN_ELF_DEFAULT_CEILING_X64.length, 29);
+  assert.equal(RUN_ELF_DEFAULT_CEILING_X64.length, 30);
   assert.equal(RUN_ELF_DEFAULT_CEILING_ARM64.length, 27);
   assert.equal(FUZZ_DEFAULT_CEILING.length, 23);
   assert.equal(LEAF_DEFAULT_CEILING.length, 4);
