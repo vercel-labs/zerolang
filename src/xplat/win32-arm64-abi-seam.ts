@@ -37,6 +37,8 @@ import {
   WIN32_ARM64_MAX_AUDITED_THUNK_BYTES,
   WIN32_ARM64_MAX_TOTAL_AUDITED_SHIM_BYTES,
   WIN32_ARM64_SHIM_CHUNKS,
+  WIN32_ARM64_WS2_32_IAT_RVA,
+  WIN32_ARM64_WS2_32_IMPORTS,
   parseWin32Arm64ShimChunkBytes,
   type Win32Arm64ShimChunk,
   type Win32Arm64ShimUnwindKind,
@@ -55,12 +57,12 @@ export const FIXED_WIN32_ARM64_STARTUP_IMPORTS: readonly string[] = [
   "WideCharToMultiByte",
 ];
 
-/** Minimal `KERNEL32.dll` / `bcrypt.dll` imports executed by each implemented Phase 11 Core+FS slot (`0..25`). */
+/** Minimal `KERNEL32.dll` / `bcrypt.dll` / `WS2_32.dll` imports executed by each implemented Phase 12 Core+FS+Net slot (`0..32`). */
 export const WIN32_ARM64_SLOT_IMPORTS: ReadonlyMap<number, readonly string[]> = new Map<number, readonly string[]>([
   [0, ["ExitProcess"]],
-  [1, ["ReadFile", "GetLastError"]],
-  [2, ["WriteFile", "GetLastError"]],
-  [3, ["CloseHandle", "FindClose", "GetLastError"]],
+  [1, ["ReadFile", "GetLastError", "recv", "WSAGetLastError"]],
+  [2, ["WriteFile", "GetLastError", "send", "WSAGetLastError"]],
+  [3, ["CloseHandle", "FindClose", "GetLastError", "closesocket", "WSAGetLastError"]],
   [4, ["VirtualAlloc"]],
   [5, ["VirtualFree"]],
   [6, ["QueryPerformanceCounter", "QueryPerformanceFrequency"]],
@@ -74,7 +76,7 @@ export const WIN32_ARM64_SLOT_IMPORTS: ReadonlyMap<number, readonly string[]> = 
   [14, ["GetFileInformationByHandle", "GetLastError"]],
   [15, ["FindClose", "FindFirstFileW", "GetFileAttributesExW", "GetLastError", "MultiByteToWideChar"]],
   [16, ["FindNextFileW", "WideCharToMultiByte"]],
-  [17, ["CloseHandle", "FindClose", "GetLastError"]],
+  [17, ["CloseHandle", "FindClose", "GetLastError", "closesocket", "WSAGetLastError"]],
   [18, ["CreateDirectoryW", "GetLastError", "MultiByteToWideChar"]],
   [19, ["DeleteFileW", "GetLastError", "MultiByteToWideChar", "RemoveDirectoryW"]],
   [20, ["GetLastError", "MoveFileExW", "MultiByteToWideChar"]],
@@ -83,6 +85,13 @@ export const WIN32_ARM64_SLOT_IMPORTS: ReadonlyMap<number, readonly string[]> = 
   [23, ["GetCurrentDirectoryW", "GetLastError", "WideCharToMultiByte"]],
   [24, ["GetFileAttributesExW", "GetLastError", "MultiByteToWideChar", "SetFileAttributesW"]],
   [25, ["GetLastError", "SetFilePointerEx"]],
+  [26, ["WSAStartup", "socket", "ioctlsocket", "bind", "listen", "closesocket", "WSAGetLastError"]],
+  [27, ["accept", "ioctlsocket", "closesocket", "WSAGetLastError"]],
+  [28, ["WSAStartup", "socket", "connect", "closesocket", "WSAGetLastError"]],
+  [29, ["shutdown", "WSAGetLastError"]],
+  [30, []],
+  [31, []],
+  [32, ["WSAPoll", "Sleep", "WSAGetLastError"]],
 ]);
 
 /** Maps IAT byte offset relative to `0x1C000` -> canonical imported Win32 API name. */
@@ -94,6 +103,10 @@ function buildArm64IatOffsetMap(): ReadonlyMap<number, string> {
   const bcBaseOff = WIN32_ARM64_BCRYPT_IAT_RVA - WIN32_ARM64_LAYOUT.iatRva;
   for (let i = 0; i < WIN32_ARM64_BCRYPT_IMPORTS.length; i++) {
     map.set(bcBaseOff + i * 8, WIN32_ARM64_BCRYPT_IMPORTS[i]!);
+  }
+  const wsBaseOff = WIN32_ARM64_WS2_32_IAT_RVA - WIN32_ARM64_LAYOUT.iatRva;
+  for (let i = 0; i < WIN32_ARM64_WS2_32_IMPORTS.length; i++) {
+    map.set(wsBaseOff + i * 8, WIN32_ARM64_WS2_32_IMPORTS[i]!);
   }
   return map;
 }
@@ -632,6 +645,56 @@ function checkIatCallFrameSafety(
     }
     return { ok: true };
   }
+  if (impName === "recv") {
+    if (state.checkedOutPtrReg !== "x1" || state.checkedOutLenReg !== "x2") {
+      return {
+        ok: false,
+        message: `recv buf/len (x1,x2) were not proved checked by check_out_buf along all paths`,
+      };
+    }
+    return { ok: true };
+  }
+  if (impName === "WSAStartup" || impName === "bind" || impName === "connect") {
+    const x1 = originOf("x1");
+    if (x1 !== "non-stack") {
+      return {
+        ok: false,
+        message: `${impName} pointer argument (x1) origin is '${x1}', expected 'non-stack'`,
+      };
+    }
+    return { ok: true };
+  }
+  if (impName === "ioctlsocket") {
+    const x2 = originOf("x2");
+    if (x2 !== "non-stack") {
+      return {
+        ok: false,
+        message: `ioctlsocket argp (x2) origin is '${x2}', expected 'non-stack'`,
+      };
+    }
+    return { ok: true };
+  }
+  if (impName === "WSAPoll") {
+    const x0 = originOf("x0");
+    if (x0 !== "non-stack") {
+      return {
+        ok: false,
+        message: `WSAPoll fdArray (x0) origin is '${x0}', expected 'non-stack'`,
+      };
+    }
+    return { ok: true };
+  }
+  if (impName === "accept") {
+    const x1 = originOf("x1");
+    const x2 = originOf("x2");
+    if (x1 !== "null" || x2 !== "null") {
+      return {
+        ok: false,
+        message: `accept addr/addrlen (x1,x2) origins are ('${x1}','${x2}'), expected ('null','null')`,
+      };
+    }
+    return { ok: true };
+  }
   // ExitProcess, TerminateProcess, GetStdHandle, GetLastError, SetErrorMode,
   // AddVectoredExceptionHandler, GetCommandLineW, IsDebuggerPresent, CloseHandle,
   // VirtualAlloc, VirtualFree, Sleep take no caller-writable stack buffer.
@@ -1085,6 +1148,44 @@ export function verifyWin32Arm64AbiSeam(
           "copy_stat_out",
           "dir_read_prep",
           "check_path_in",
+          "call_close_handle",
+          "call_find_close",
+          "call_valloc",
+          "call_vfree",
+          "call_create_file_w",
+          "call_create_dir_w",
+          "call_delete_file_w",
+          "call_remove_dir_w",
+          "call_move_file_w",
+          "call_hard_link_w",
+          "call_sym_link_w",
+          "call_set_attrs_w",
+          "call_get_file_info",
+          "call_get_cwd_w",
+          "read_file_checked",
+          "read_sock_checked",
+          "write_file_checked",
+          "write_sock_checked",
+          "wsa_err_ret",
+          "wsa_closesocket",
+          "wsa_shutdown",
+          "wsa_set_nonblock",
+          "wsa_ensure_open",
+          "wsa_bind_listen",
+          "wsa_accept_nb",
+          "wsa_connect",
+          "wsa_poll",
+          "fill_sockaddr_in",
+          "poll_set_alloc",
+          "poll_set_free",
+          "poll_ctl_exec",
+          "poll_wait_prep",
+          "poll_wait_unpack",
+          "copy_poll_event_out",
+          "copy_poll_events_out",
+          "handle_resolve_rw_impl",
+          "map_wsa_err",
+          "alloc_or_close_sock",
           "core_main",
         ]);
         if (!safeCallees.has(calleeName)) {

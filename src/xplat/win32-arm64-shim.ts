@@ -57,7 +57,7 @@ export const WIN32_ARM64_LAYOUT = {
   rdataRva: 0x1c000,
   rdataBytes: 0x4000,
   iatRva: 0x1c000,
-  importDirRva: 0x1c200,
+  importDirRva: 0x1c210,
   pdataRva: 0x1c800,
   pdataMaxBytes: 0x1000,
   xdataRva: 0x1d800,
@@ -121,6 +121,25 @@ export const WIN32_ARM64_BCRYPT_IMPORTS: readonly string[] = [
   "BCryptGenRandom", // 0: 0x1C180
 ];
 export const WIN32_ARM64_BCRYPT_IAT_RVA = 0x1c180;
+
+/** Fixed `WS2_32.dll` IAT imports at `0x1C190` (after bcrypt NULL terminator at `0x1C188`). */
+export const WIN32_ARM64_WS2_32_IMPORTS: readonly string[] = [
+  "WSAStartup",       // 0:  0x1C190
+  "WSAGetLastError",  // 1:  0x1C198
+  "socket",           // 2:  0x1C1A0
+  "setsockopt",       // 3:  0x1C1A8
+  "ioctlsocket",      // 4:  0x1C1B0
+  "bind",             // 5:  0x1C1B8
+  "listen",           // 6:  0x1C1C0
+  "accept",           // 7:  0x1C1C8
+  "connect",          // 8:  0x1C1D0
+  "shutdown",         // 9:  0x1C1D8
+  "closesocket",      // 10: 0x1C1E0
+  "recv",             // 11: 0x1C1E8
+  "send",             // 12: 0x1C1F0
+  "WSAPoll",          // 13: 0x1C1F8
+];
+export const WIN32_ARM64_WS2_32_IAT_RVA = 0x1c190;
 
 export type Win32Arm64ShimUnwindKind =
   | "frame-fp-x19x20-32"
@@ -298,6 +317,7 @@ c0 03 5f d6                    ; 126c: ret
     rva: 0x1280,
     slotIndex: -1,
     unwind: "leaf",
+    kind: "self_verified",
     hex: `
 20 00 80 52                    ; 1280: mov w0, #1                     ; ExceptionContinueSearch
 c0 03 5f d6                    ; 1284: ret
@@ -458,91 +478,59 @@ c0 03 5f d6                    ; 141c: ret
 `,
   },
 
-  // === 8. slot_1_read at 0x1480 (124 B <= 128 B) ===
+  // === 8. slot_1_read at 0x1480 (64 B <= 128 B, self_verified; dispatches to read_file_checked / read_sock_checked) ===
   {
     name: "slot_1_read",
     rva: 0x1480,
     slotIndex: 1,
-    unwind: "frame-fp-32-ehandler",
+    unwind: "frame-fp-16-ehandler",
+    kind: "self_verified",
     hex: `
-fd 7b be a9                    ; 1480: stp x29, x30, [sp, #-0x20]!
+fd 7b bf a9                    ; 1480: stp x29, x30, [sp, #-0x10]!
 fd 03 00 91                    ; 1484: mov x29, sp
 06 00 80 52                    ; 1488: mov w6, #0                     ; mode = 0 (read)
-19 05 00 94                    ; 148c: bl +0x1464                     -> 0x28f0 (handle_resolve_rw)
-e0 02 00 b4                    ; 1490: cbz x0, +0x5c                  -> 0x14ec (.ebadf)
-e0 0f 00 f9                    ; 1494: str x0, [sp, #0x18]            ; save HANDLE
-aa 00 00 94                    ; 1498: bl +0x2a8                      -> 0x1740 (check_out_buf)
-a0 02 00 b5                    ; 149c: cbnz x0, +0x54                 -> 0x14f0 (.done)
-e3 7b 00 32                    ; 14a0: mov w3, #0x7fffffff
-5f 00 03 eb                    ; 14a4: cmp x2, x3
-62 80 82 9a                    ; 14a8: csel x2, x3, x2, hi
-e0 0f 40 f9                    ; 14ac: ldr x0, [sp, #0x18]
-ff 13 00 b9                    ; 14b0: str wzr, [sp, #0x10]
-e3 43 00 91                    ; 14b4: add x3, sp, #0x10
-04 00 80 d2                    ; 14b8: mov x4, #0
-d0 00 00 f0                    ; 14bc: adrp x16, +0x1b000             -> 0x1C000
-10 0e 40 f9                    ; 14c0: ldr x16, [x16, #0x18]          ; ReadFile
-00 02 3f d6                    ; 14c4: blr x16
-60 00 00 34                    ; 14c8: cbz w0, +0x0c                  -> 0x14d4 (.err)
-e0 13 40 b9                    ; 14cc: ldr w0, [sp, #0x10]
-08 00 00 14                    ; 14d0: b +0x20                        -> 0x14f0 (.done)
-; .err (14d4):
-d0 00 00 f0                    ; 14d4: adrp x16, +0x1b000             -> 0x1C000
-10 16 40 f9                    ; 14d8: ldr x16, [x16, #0x28]          ; GetLastError
-00 02 3f d6                    ; 14dc: blr x16
-21 00 80 52                    ; 14e0: mov w1, #1                     ; read EOF on BROKEN_PIPE
-af ff ff 97                    ; 14e4: bl -0x144                      -> 0x13a0 (map_win32_err)
-02 00 00 14                    ; 14e8: b +0x08                        -> 0x14f0 (.done)
-; .ebadf (14ec):
-00 01 80 92                    ; 14ec: mov x0, #-9
-; .done (14f0):
-bf 03 00 91                    ; 14f0: mov sp, x29
-fd 7b c2 a8                    ; 14f4: ldp x29, x30, [sp], #0x20
-c0 03 5f d6                    ; 14f8: ret
+19 05 00 94                    ; 148c: bl +0x1464                     -> 0x28f0 (handle_resolve_rw -> x0, w7)
+c0 00 00 b4                    ; 1490: cbz x0, +0x18                  -> 0x14a8 (.ebadf)
+67 00 38 37                    ; 1494: tbnz w7, #7, +0x0c             -> 0x14a0 (.sock)
+22 04 00 94                    ; 1498: bl +0x1088                     -> 0x2520 (read_file_checked)
+04 00 00 14                    ; 149c: b +0x10                        -> 0x14ac (.done)
+; .sock (14a0):
+38 00 00 94                    ; 14a0: bl +0xe0                       -> 0x1580 (read_sock_checked)
+02 00 00 14                    ; 14a4: b +0x08                        -> 0x14ac (.done)
+; .ebadf (14a8):
+00 01 80 92                    ; 14a8: mov x0, #-9
+; .done (14ac):
+bf 03 00 91                    ; 14ac: mov sp, x29
+fd 7b c1 a8                    ; 14b0: ldp x29, x30, [sp], #0x10
+c0 03 5f d6                    ; 14b4: ret
 `,
   },
 
-  // === 9. slot_2_write at 0x1500 (120 B <= 128 B) ===
+  // === 9. slot_2_write at 0x1500 (64 B <= 128 B, self_verified; dispatches to write_file_checked / write_sock_checked) ===
   {
     name: "slot_2_write",
     rva: 0x1500,
     slotIndex: 2,
-    unwind: "frame-fp-32-ehandler",
+    unwind: "frame-fp-16-ehandler",
+    kind: "self_verified",
     hex: `
-fd 7b be a9                    ; 1500: stp x29, x30, [sp, #-0x20]!
+fd 7b bf a9                    ; 1500: stp x29, x30, [sp, #-0x10]!
 fd 03 00 91                    ; 1504: mov x29, sp
 26 00 80 52                    ; 1508: mov w6, #1                     ; mode = 1 (write)  [RVA 0x1508: unwind probe]
-f9 04 00 94                    ; 150c: bl +0x13e4                     -> 0x28f0 (handle_resolve_rw)
-c0 02 00 b4                    ; 1510: cbz x0, +0x58                  -> 0x1568 (.ebadf)
-e0 0f 00 f9                    ; 1514: str x0, [sp, #0x18]
-ae 00 00 94                    ; 1518: bl +0x2b8                      -> 0x17d0 (check_in_buf)
-80 02 00 b5                    ; 151c: cbnz x0, +0x50                 -> 0x156c (.done)
-e3 7b 00 32                    ; 1520: mov w3, #0x7fffffff
-5f 00 03 eb                    ; 1524: cmp x2, x3
-62 80 82 9a                    ; 1528: csel x2, x3, x2, hi
-e0 0f 40 f9                    ; 152c: ldr x0, [sp, #0x18]
-ff 13 00 b9                    ; 1530: str wzr, [sp, #0x10]
-e3 43 00 91                    ; 1534: add x3, sp, #0x10
-04 00 80 d2                    ; 1538: mov x4, #0
-67 00 00 36                    ; 153c: tbz w7, #0, +0x0c              -> 0x1548 (.dowrite)
-24 01 00 90                    ; 1540: adrp x4, +0x24000              -> 0x25000
-84 00 3e 91                    ; 1544: add x4, x4, #0xf80             -> 0x25F80 (appendOvl)
-; .dowrite (1548):
-d0 00 00 f0                    ; 1548: adrp x16, +0x1b000             -> 0x1C000
-10 12 40 f9                    ; 154c: ldr x16, [x16, #0x20]          ; WriteFile
-00 02 3f d6                    ; 1550: blr x16
-60 00 00 34                    ; 1554: cbz w0, +0x0c                  -> 0x1560 (.err)
-e0 13 40 b9                    ; 1558: ldr w0, [sp, #0x10]
-04 00 00 14                    ; 155c: b +0x10                        -> 0x156c (.done)
-; .err (1560):
-08 02 00 94                    ; 1560: bl +0x820                      -> 0x1d80 (win32_err_ret)
-02 00 00 14                    ; 1564: b +0x08                        -> 0x156c (.done)
-; .ebadf (1568):
-00 01 80 92                    ; 1568: mov x0, #-9
-; .done (156c):
-bf 03 00 91                    ; 156c: mov sp, x29
-fd 7b c2 a8                    ; 1570: ldp x29, x30, [sp], #0x20
-c0 03 5f d6                    ; 1574: ret
+f9 04 00 94                    ; 150c: bl +0x13e4                     -> 0x28f0 (handle_resolve_rw -> x0, w7)
+c0 00 00 b4                    ; 1510: cbz x0, +0x18                  -> 0x1528 (.ebadf)
+67 00 38 37                    ; 1514: tbnz w7, #7, +0x0c             -> 0x1520 (.sock)
+16 07 00 94                    ; 1518: bl +0x1c58                     -> 0x3170 (write_file_checked)
+04 00 00 14                    ; 151c: b +0x10                        -> 0x152c (.done)
+; .sock (1520):
+c0 ff ff 97                    ; 1520: bl -0x100                      -> 0x1420 (write_sock_checked)
+02 00 00 14                    ; 1524: b +0x08                        -> 0x152c (.done)
+; .ebadf (1528):
+00 01 80 92                    ; 1528: mov x0, #-9
+; .done (152c):
+bf 03 00 91                    ; 152c: mov sp, x29
+fd 7b c1 a8                    ; 1530: ldp x29, x30, [sp], #0x10
+c0 03 5f d6                    ; 1534: ret
 `,
   },
 
@@ -733,46 +721,54 @@ c0 03 5f d6                    ; 194c: ret
 `,
   },
 
-  // === 13. slot_3_close at 0x1950 (80 B <= 128 B) ===
+  // === 13. slot_3_close at 0x1950 (96 B <= 128 B, self_verified; files=1, dirs=2/3, sockets=4, polls=5) ===
   {
     name: "slot_3_close",
     rva: 0x1950,
     slotIndex: 3,
-    unwind: "frame-fp-32-ehandler",
+    unwind: "frame-fp-16-ehandler",
+    kind: "self_verified",
     hex: `
-fd 7b be a9                    ; 1950: stp x29, x30, [sp, #-0x20]!
+fd 7b bf a9                    ; 1950: stp x29, x30, [sp, #-0x10]!
 fd 03 00 91                    ; 1954: mov x29, sp
-36 04 00 94                    ; 1958: bl +0x10d8                     -> 0x2a30 (handle_detach_full)
-a0 01 00 b4                    ; 195c: cbz x0, +0x34                  -> 0x1990 (.ebadf)
+36 04 00 94                    ; 1958: bl +0x10d8                     -> 0x2a30 (handle_detach_full -> x0, w1=kind, w2=aux)
+20 02 00 b4                    ; 195c: cbz x0, +0x44                  -> 0x19a0 (.ebadf)
 3f 04 00 71                    ; 1960: cmp w1, #1
-a1 00 00 54                    ; 1964: b.ne +0x14                     -> 0x1978 (.dir)
-d0 00 00 f0                    ; 1968: adrp x16, +0x1b000             -> 0x1C000
-10 32 40 f9                    ; 196c: ldr x16, [x16, #0x60]          ; CloseHandle
-00 02 3f d6                    ; 1970: blr x16
-05 00 00 14                    ; 1974: b +0x14                        -> 0x1988 (.chk)
-; .dir (1978):
-f2 04 00 94                    ; 1978: bl +0x13c8                     -> 0x2d40 (dir_slot_free)
-d0 00 00 f0                    ; 197c: adrp x16, +0x1b000             -> 0x1C000
-10 6a 40 f9                    ; 1980: ldr x16, [x16, #0xd0]          ; FindClose
-00 02 3f d6                    ; 1984: blr x16
-; .chk (1988):
-0a 01 00 94                    ; 1988: bl +0x428                      -> 0x1db0 (win32_bool_ret)
-02 00 00 14                    ; 198c: b +0x08                        -> 0x1994 (.done)
-; .ebadf (1990):
-00 01 80 92                    ; 1990: mov x0, #-9
-; .done (1994):
-bf 03 00 91                    ; 1994: mov sp, x29
-fd 7b c2 a8                    ; 1998: ldp x29, x30, [sp], #0x20
-c0 03 5f d6                    ; 199c: ret
+61 00 00 54                    ; 1964: b.ne +0x0c                     -> 0x1970 (.chk_sock)
+4a fe ff 97                    ; 1968: bl -0x6d8                      -> 0x1290 (call_close_handle)
+0b 00 00 14                    ; 196c: b +0x2c                        -> 0x1998 (.chk)
+; .chk_sock (1970):
+3f 10 00 71                    ; 1970: cmp w1, #4
+61 00 00 54                    ; 1974: b.ne +0x0c                     -> 0x1980 (.chk_poll)
+96 03 00 94                    ; 1978: bl +0xe58                      -> 0x27d0 (wsa_closesocket)
+0a 00 00 14                    ; 197c: b +0x28                        -> 0x19a4 (.done)
+; .chk_poll (1980):
+3f 14 00 71                    ; 1980: cmp w1, #5
+61 00 00 54                    ; 1984: b.ne +0x0c                     -> 0x1990 (.dir)
+0a fe ff 97                    ; 1988: bl -0x7d8                      -> 0x11b0 (poll_set_free; takes w2!)
+06 00 00 14                    ; 198c: b +0x18                        -> 0x19a4 (.done)
+; .dir (1990):
+ec 04 00 94                    ; 1990: bl +0x13b0                     -> 0x2d40 (dir_slot_free)
+47 fe ff 97                    ; 1994: bl -0x6e4                      -> 0x12b0 (call_find_close)
+; .chk (1998):
+06 01 00 94                    ; 1998: bl +0x418                      -> 0x1db0 (win32_bool_ret)
+02 00 00 14                    ; 199c: b +0x08                        -> 0x19a4 (.done)
+; .ebadf (19a0):
+00 01 80 92                    ; 19a0: mov x0, #-9
+; .done (19a4):
+bf 03 00 91                    ; 19a4: mov sp, x29
+fd 7b c1 a8                    ; 19a8: ldp x29, x30, [sp], #0x10
+c0 03 5f d6                    ; 19ac: ret
 `,
   },
 
-  // === 14. slot_4_mem_alloc at 0x19B0 (76 B <= 128 B) ===
+  // === 14. slot_4_mem_alloc at 0x19B0 (76 B <= 128 B, self_verified) ===
   {
     name: "slot_4_mem_alloc",
     rva: 0x19b0,
     slotIndex: 4,
     unwind: "frame-fp-32-ehandler",
+    kind: "self_verified",
     hex: `
 fd 7b be a9                    ; 19b0: stp x29, x30, [sp, #-0x20]!
 fd 03 00 91                    ; 19b4: mov x29, sp
@@ -782,9 +778,9 @@ e0 07 01 a9                    ; 19c0: stp x0, x1, [sp, #0x10]        ; slotOff,
 00 00 80 d2                    ; 19c4: mov x0, #0
 02 00 86 52                    ; 19c8: mov w2, #0x3000
 83 00 80 52                    ; 19cc: mov w3, #4
-d0 00 00 f0                    ; 19d0: adrp x16, +0x1b000             -> 0x1C000
-10 36 40 f9                    ; 19d4: ldr x16, [x16, #0x68]          ; VirtualAlloc
-00 02 3f d6                    ; 19d8: blr x16
+40 fe ff 97                    ; 19d0: bl -0x700                      -> 0x12d0 (call_valloc)
+1f 20 03 d5                    ; 19d4: nop
+1f 20 03 d5                    ; 19d8: nop
 80 00 00 b4                    ; 19dc: cbz x0, +0x10                  -> 0x19ec (.enomem)
 e3 07 41 a9                    ; 19e0: ldp x3, x1, [sp, #0x10]
 7b 05 00 94                    ; 19e4: bl +0x15ec                     -> 0x2fd0 (alloc_slot_commit)
@@ -841,13 +837,14 @@ c0 03 5f d6                    ; 1aa4: ret
 `,
   },
 
-  // === 16. slot_5_mem_free at 0x1AB0 (64 B <= 128 B) ===
+  // === 16. slot_5_mem_free at 0x1AB0 (64 B <= 128 B, self_verified) ===
   // host_mem_free(x0=ptr, x1=len) -> 0 or -EINVAL (-22)
   {
     name: "slot_5_mem_free",
     rva: 0x1ab0,
     slotIndex: 5,
     unwind: "frame-fp-16-ehandler",
+    kind: "self_verified",
     hex: `
 fd 7b bf a9                    ; 1ab0: stp x29, x30, [sp, #-0x10]!
 fd 03 00 91                    ; 1ab4: mov x29, sp
@@ -855,9 +852,9 @@ e2 ff ff 97                    ; 1ab8: bl -0x78                       -> 0x1a40 
 20 01 00 b4                    ; 1abc: cbz x0, +0x24                  -> 0x1ae0 (.einval)
 01 00 80 d2                    ; 1ac0: mov x1, #0                     ; dwSize = 0
 02 00 90 52                    ; 1ac4: mov w2, #0x8000                ; MEM_RELEASE
-d0 00 00 f0                    ; 1ac8: adrp x16, +0x1b000             -> 0x1C000
-10 3a 40 f9                    ; 1acc: ldr x16, [x16, #0x70]          ; VirtualFree
-00 02 3f d6                    ; 1ad0: blr x16
+0a fe ff 97                    ; 1ac8: bl -0x7d8                      -> 0x12f0 (call_vfree)
+1f 20 03 d5                    ; 1acc: nop
+1f 20 03 d5                    ; 1ad0: nop
 60 00 00 34                    ; 1ad4: cbz w0, +0x0c                  -> 0x1ae0 (.einval)
 00 00 80 d2                    ; 1ad8: mov x0, #0
 02 00 00 14                    ; 1adc: b +0x08                        -> 0x1ae4 (.done)
@@ -1076,6 +1073,7 @@ c0 03 5f d6                    ; 1da4: ret
     slotIndex: -1,
     requiredAnySlot: [3, 17, 18, 19, 20, 21, 22, 24],
     unwind: "frame-fp-16-ehandler",
+    kind: "self_verified",
     hex: `
 fd 7b bf a9                    ; 1db0: stp x29, x30, [sp, #-0x10]!
 fd 03 00 91                    ; 1db4: mov x29, sp
@@ -1173,6 +1171,7 @@ c0 03 5f d6                    ; 1ed0: ret
     slotIndex: -1,
     requiredAnySlot: [20, 21],
     unwind: "frame-fp-32-ehandler",
+    kind: "self_verified",
     hex: `
 fd 7b be a9                    ; 1ee0: stp x29, x30, [sp, #-0x20]!
 fd 03 00 91                    ; 1ee4: mov x29, sp
@@ -1232,12 +1231,13 @@ c0 03 5f d6                    ; 1f90: ret
 `,
   },
 
-  // === 27. slot_12_open at 0x1FA0 (112 B <= 128 B) ===
+  // === 27. slot_12_open at 0x1FA0 (112 B <= 128 B, self_verified) ===
   {
     name: "slot_12_open",
     rva: 0x1fa0,
     slotIndex: 12,
     unwind: "frame-fp-32-ehandler",
+    kind: "self_verified",
     hex: `
 fd 7b be a9                    ; 1fa0: stp x29, x30, [sp, #-0x20]!
 fd 03 00 91                    ; 1fa4: mov x29, sp
@@ -1254,9 +1254,9 @@ e1 03 00 2a                    ; 1fc4: mov w1, w0
 e2 00 80 52                    ; 1fd0: mov w2, #7
 03 00 80 d2                    ; 1fd4: mov x3, #0
 06 00 80 d2                    ; 1fd8: mov x6, #0
-d0 00 00 f0                    ; 1fdc: adrp x16, +0x1b000             -> 0x1C000
-10 52 40 f9                    ; 1fe0: ldr x16, [x16, #0xa0]          ; CreateFileW
-00 02 3f d6                    ; 1fe4: blr x16
+cd fc ff 97                    ; 1fdc: bl -0xccc                      -> 0x1310 (call_create_file_w)
+1f 20 03 d5                    ; 1fe0: nop
+1f 20 03 d5                    ; 1fe4: nop
 1f 04 00 b1                    ; 1fe8: cmn x0, #1
 a0 00 00 54                    ; 1fec: b.eq +0x14                     -> 0x2000 (.err)
 e2 13 40 b9                    ; 1ff0: ldr w2, [sp, #0x10]
@@ -1272,12 +1272,13 @@ c0 03 5f d6                    ; 200c: ret
 `,
   },
 
-  // === 28. slot_13_stat at 0x2020 (52 B <= 128 B) ===
+  // === 28. slot_13_stat at 0x2020 (52 B <= 128 B, self_verified) ===
   {
     name: "slot_13_stat",
     rva: 0x2020,
     slotIndex: 13,
     unwind: "frame-fp-32-ehandler",
+    kind: "self_verified",
     hex: `
 fd 7b be a9                    ; 2020: stp x29, x30, [sp, #-0x20]!
 fd 03 00 91                    ; 2024: mov x29, sp
@@ -1295,12 +1296,13 @@ c0 03 5f d6                    ; 204c: ret
 `,
   },
 
-  // === 29. slot_14_fstat at 0x2080 (88 B <= 128 B) ===
+  // === 29. slot_14_fstat at 0x2080 (92 B <= 128 B, self_verified) ===
   {
     name: "slot_14_fstat",
     rva: 0x2080,
     slotIndex: 14,
     unwind: "frame-fp-32-ehandler",
+    kind: "self_verified",
     hex: `
 fd 7b be a9                    ; 2080: stp x29, x30, [sp, #-0x20]!
 fd 03 00 91                    ; 2084: mov x29, sp
@@ -1310,9 +1312,9 @@ e1 0b 00 f9                    ; 2088: str x1, [sp, #0x10]
 c0 01 00 b4                    ; 2094: cbz x0, +0x38                  -> 0x20cc (.ebadf)
 01 01 00 f0                    ; 2098: adrp x1, +0x23000              -> 0x25000
 21 00 34 91                    ; 209c: add x1, x1, #0xd00
-d0 00 00 d0                    ; 20a0: adrp x16, +0x1a000             -> 0x1C000
-10 5a 40 f9                    ; 20a4: ldr x16, [x16, #0xb0]          ; GetFileInformationByHandle
-00 02 3f d6                    ; 20a8: blr x16
+a8 01 00 94                    ; 20a0: bl +0x6a0                      -> 0x2740 (call_get_file_info)
+1f 20 03 d5                    ; 20a4: nop
+1f 20 03 d5                    ; 20a8: nop
 c0 00 00 34                    ; 20ac: cbz w0, +0x18                  -> 0x20c4 (.err)
 20 00 80 52                    ; 20b0: mov w0, #1
 bb 02 00 94                    ; 20b4: bl +0xaec                      -> 0x2ba0 (pack_win32_stat)
@@ -1331,12 +1333,13 @@ c0 03 5f d6                    ; 20d8: ret
 `,
   },
 
-  // === 30. slot_15_dir_open at 0x2110 (56 B <= 128 B) ===
+  // === 30. slot_15_dir_open at 0x2110 (56 B <= 128 B, self_verified) ===
   {
     name: "slot_15_dir_open",
     rva: 0x2110,
     slotIndex: 15,
     unwind: "frame-fp-16-ehandler",
+    kind: "self_verified",
     hex: `
 fd 7b bf a9                    ; 2110: stp x29, x30, [sp, #-0x10]!
 fd 03 00 91                    ; 2114: mov x29, sp
@@ -1399,23 +1402,25 @@ c0 03 5f d6                    ; 21d4: ret
 `,
   },
 
-  // === 32. slot_17_dir_close at 0x21F0 (4 B <= 128 B) ===
+  // === 32. slot_17_dir_close at 0x21F0 (4 B <= 128 B, self_verified) ===
   {
     name: "slot_17_dir_close",
     rva: 0x21f0,
     slotIndex: 17,
     unwind: "leaf",
+    kind: "self_verified",
     hex: `
 d8 fd ff 17                    ; 21f0: b -0x8a0                       -> 0x1950 (slot_3_close)
 `,
   },
 
-  // === 33. slot_18_mkdir at 0x2200 (60 B <= 128 B) ===
+  // === 33. slot_18_mkdir at 0x2200 (60 B <= 128 B, self_verified) ===
   {
     name: "slot_18_mkdir",
     rva: 0x2200,
     slotIndex: 18,
     unwind: "frame-fp-16-ehandler",
+    kind: "self_verified",
     hex: `
 fd 7b bf a9                    ; 2200: stp x29, x30, [sp, #-0x10]!
 fd 03 00 91                    ; 2204: mov x29, sp
@@ -1425,9 +1430,9 @@ f5 fe ff 97                    ; 220c: bl -0x42c                      -> 0x1de0 
 00 01 00 f0                    ; 2214: adrp x0, +0x23000              -> 0x25000
 00 00 24 91                    ; 2218: add x0, x0, #0x900
 01 00 80 d2                    ; 221c: mov x1, #0
-d0 00 00 d0                    ; 2220: adrp x16, +0x1a000             -> 0x1C000
-10 6e 40 f9                    ; 2224: ldr x16, [x16, #0xd8]          ; CreateDirectoryW
-00 02 3f d6                    ; 2228: blr x16
+44 fc ff 97                    ; 2220: bl -0xef0                      -> 0x1330 (call_create_dir_w)
+1f 20 03 d5                    ; 2224: nop
+1f 20 03 d5                    ; 2228: nop
 e1 fe ff 97                    ; 222c: bl -0x47c                      -> 0x1db0 (win32_bool_ret)
 ; .done (2230):
 bf 03 00 91                    ; 2230: mov sp, x29
@@ -1436,12 +1441,13 @@ c0 03 5f d6                    ; 2238: ret
 `,
   },
 
-  // === 34. slot_19_unlink at 0x2240 (100 B <= 128 B) ===
+  // === 34. slot_19_unlink at 0x2240 (100 B <= 128 B, self_verified) ===
   {
     name: "slot_19_unlink",
     rva: 0x2240,
     slotIndex: 19,
     unwind: "frame-fp-32-ehandler",
+    kind: "self_verified",
     hex: `
 fd 7b be a9                    ; 2240: stp x29, x30, [sp, #-0x20]!
 fd 03 00 91                    ; 2244: mov x29, sp
@@ -1455,14 +1461,14 @@ e0 01 00 b7                    ; 225c: tbnz x0, #63, +0x3c            -> 0x2298 
 00 00 24 91                    ; 2264: add x0, x0, #0x900
 e1 13 40 b9                    ; 2268: ldr w1, [sp, #0x10]
 a1 00 00 35                    ; 226c: cbnz w1, +0x14                 -> 0x2280 (.rmdir)
-d0 00 00 d0                    ; 2270: adrp x16, +0x1a000             -> 0x1C000
-10 72 40 f9                    ; 2274: ldr x16, [x16, #0xe0]          ; DeleteFileW
-00 02 3f d6                    ; 2278: blr x16
+38 fc ff 97                    ; 2270: bl -0xf20                      -> 0x1350 (call_delete_file_w)
+1f 20 03 d5                    ; 2274: nop
+1f 20 03 d5                    ; 2278: nop
 04 00 00 14                    ; 227c: b +0x10                        -> 0x228c (.chk)
 ; .rmdir (2280):
-d0 00 00 d0                    ; 2280: adrp x16, +0x1a000             -> 0x1C000
-10 76 40 f9                    ; 2284: ldr x16, [x16, #0xe8]          ; RemoveDirectoryW
-00 02 3f d6                    ; 2288: blr x16
+3c fc ff 97                    ; 2280: bl -0xf10                      -> 0x1370 (call_remove_dir_w)
+1f 20 03 d5                    ; 2284: nop
+1f 20 03 d5                    ; 2288: nop
 ; .chk (228c):
 c9 fe ff 97                    ; 228c: bl -0x4dc                      -> 0x1db0 (win32_bool_ret)
 02 00 00 14                    ; 2290: b +0x08                        -> 0x2298 (.done)
@@ -1475,12 +1481,13 @@ c0 03 5f d6                    ; 22a0: ret
 `,
   },
 
-  // === 35. slot_20_rename at 0x22B0 (64 B <= 128 B) ===
+  // === 35. slot_20_rename at 0x22B0 (64 B <= 128 B, self_verified) ===
   {
     name: "slot_20_rename",
     rva: 0x22b0,
     slotIndex: 20,
     unwind: "frame-fp-16-ehandler",
+    kind: "self_verified",
     hex: `
 fd 7b bf a9                    ; 22b0: stp x29, x30, [sp, #-0x10]!
 fd 03 00 91                    ; 22b4: mov x29, sp
@@ -1491,9 +1498,9 @@ fd 03 00 91                    ; 22b4: mov x29, sp
 01 01 00 f0                    ; 22c8: adrp x1, +0x23000              -> 0x25000
 21 00 2c 91                    ; 22cc: add x1, x1, #0xb00
 22 00 80 52                    ; 22d0: mov w2, #1
-d0 00 00 d0                    ; 22d4: adrp x16, +0x1a000             -> 0x1C000
-10 7a 40 f9                    ; 22d8: ldr x16, [x16, #0xf0]          ; MoveFileExW
-00 02 3f d6                    ; 22dc: blr x16
+fb 00 00 94                    ; 22d4: bl +0x3ec                      -> 0x26c0 (call_move_file_w)
+1f 20 03 d5                    ; 22d8: nop
+1f 20 03 d5                    ; 22dc: nop
 b4 fe ff 97                    ; 22e0: bl -0x530                      -> 0x1db0 (win32_bool_ret)
 ; .done (22e4):
 bf 03 00 91                    ; 22e4: mov sp, x29
@@ -1502,12 +1509,13 @@ c0 03 5f d6                    ; 22ec: ret
 `,
   },
 
-  // === 36. slot_21_link at 0x2300 (100 B <= 128 B) ===
+  // === 36. slot_21_link at 0x2300 (100 B <= 128 B, self_verified) ===
   {
     name: "slot_21_link",
     rva: 0x2300,
     slotIndex: 21,
     unwind: "frame-fp-32-ehandler",
+    kind: "self_verified",
     hex: `
 fd 7b be a9                    ; 2300: stp x29, x30, [sp, #-0x20]!
 fd 03 00 91                    ; 2304: mov x29, sp
@@ -1521,15 +1529,15 @@ f5 fe ff 97                    ; 230c: bl -0x42c                      -> 0x1ee0 
 e3 13 40 b9                    ; 2324: ldr w3, [sp, #0x10]
 c3 00 00 35                    ; 2328: cbnz w3, +0x18                 -> 0x2340 (.sym)
 02 00 80 d2                    ; 232c: mov x2, #0
-d0 00 00 d0                    ; 2330: adrp x16, +0x1a000             -> 0x1C000
-10 7e 40 f9                    ; 2334: ldr x16, [x16, #0xf8]          ; CreateHardLinkW
-00 02 3f d6                    ; 2338: blr x16
+ec 00 00 94                    ; 2330: bl +0x3b0                      -> 0x26e0 (call_hard_link_w)
+1f 20 03 d5                    ; 2334: nop
+1f 20 03 d5                    ; 2338: nop
 06 00 00 14                    ; 233c: b +0x18                        -> 0x2354 (.chk)
 ; .sym (2340):
 42 00 80 52                    ; 2340: mov w2, #2
-d0 00 00 d0                    ; 2344: adrp x16, +0x1a000             -> 0x1C000
-10 82 40 f9                    ; 2348: ldr x16, [x16, #0x100]         ; CreateSymbolicLinkW
-00 02 3f d6                    ; 234c: blr x16
+ef 00 00 94                    ; 2344: bl +0x3bc                      -> 0x2700 (call_sym_link_w)
+1f 20 03 d5                    ; 2348: nop
+1f 20 03 d5                    ; 234c: nop
 00 1c 00 12                    ; 2350: and w0, w0, #0xff
 ; .chk (2354):
 97 fe ff 97                    ; 2354: bl -0x5a4                      -> 0x1db0 (win32_bool_ret)
@@ -1540,12 +1548,13 @@ c0 03 5f d6                    ; 2360: ret
 `,
   },
 
-  // === 37. slot_22_utimes at 0x2370 (108 B <= 128 B) ===
+  // === 37. slot_22_utimes at 0x2370 (108 B <= 128 B, self_verified) ===
   {
     name: "slot_22_utimes",
     rva: 0x2370,
     slotIndex: 22,
     unwind: "frame-fp-32-ehandler",
+    kind: "self_verified",
     hex: `
 fd 7b be a9                    ; 2370: stp x29, x30, [sp, #-0x20]!
 fd 03 00 91                    ; 2374: mov x29, sp
@@ -1563,9 +1572,9 @@ e2 00 80 52                    ; 239c: mov w2, #7
 64 00 80 52                    ; 23a4: mov w4, #3
 05 40 a0 52                    ; 23a8: movz w5, #0x200, lsl #16
 06 00 80 d2                    ; 23ac: mov x6, #0
-d0 00 00 d0                    ; 23b0: adrp x16, +0x1a000             -> 0x1C000
-10 52 40 f9                    ; 23b4: ldr x16, [x16, #0xa0]          ; CreateFileW
-00 02 3f d6                    ; 23b8: blr x16
+d8 fb ff 97                    ; 23b0: bl -0x10a0                     -> 0x1310 (call_create_file_w)
+1f 20 03 d5                    ; 23b4: nop
+1f 20 03 d5                    ; 23b8: nop
 1f 04 00 b1                    ; 23bc: cmn x0, #1
 60 00 00 54                    ; 23c0: b.eq +0x0c                     -> 0x23cc (.err)
 a7 00 00 94                    ; 23c4: bl +0x29c                      -> 0x2660 (utimes_apply)
@@ -1579,12 +1588,13 @@ c0 03 5f d6                    ; 23d8: ret
 `,
   },
 
-  // === 38. slot_23_getcwd at 0x23F0 (100 B <= 128 B) ===
+  // === 38. slot_23_getcwd at 0x23F0 (100 B <= 128 B, self_verified) ===
   {
     name: "slot_23_getcwd",
     rva: 0x23f0,
     slotIndex: 23,
     unwind: "frame-fp-32-ehandler",
+    kind: "self_verified",
     hex: `
 fd 7b be a9                    ; 23f0: stp x29, x30, [sp, #-0x20]!
 fd 03 00 91                    ; 23f4: mov x29, sp
@@ -1592,9 +1602,9 @@ e0 07 01 a9                    ; 23f8: stp x0, x1, [sp, #0x10]
 e0 1f 80 52                    ; 23fc: mov w0, #255
 01 01 00 f0                    ; 2400: adrp x1, +0x23000              -> 0x25000
 21 00 24 91                    ; 2404: add x1, x1, #0x900
-d0 00 00 d0                    ; 2408: adrp x16, +0x1a000             -> 0x1C000
-10 8a 40 f9                    ; 240c: ldr x16, [x16, #0x110]         ; GetCurrentDirectoryW
-00 02 3f d6                    ; 2410: blr x16
+da 00 00 94                    ; 2408: bl +0x368                      -> 0x2770 (call_get_cwd_w)
+1f 20 03 d5                    ; 240c: nop
+1f 20 03 d5                    ; 2410: nop
 80 01 00 34                    ; 2414: cbz w0, +0x30                  -> 0x2444 (.err)
 1f fc 03 71                    ; 2418: cmp w0, #255
 08 01 00 54                    ; 241c: b.hi +0x20                     -> 0x243c (.erange)
@@ -1617,12 +1627,13 @@ c0 03 5f d6                    ; 2450: ret
 `,
   },
 
-  // === 39. slot_24_chmod at 0x2460 (84 B <= 128 B) ===
+  // === 39. slot_24_chmod at 0x2460 (84 B <= 128 B, self_verified) ===
   {
     name: "slot_24_chmod",
     rva: 0x2460,
     slotIndex: 24,
     unwind: "frame-fp-32-ehandler",
+    kind: "self_verified",
     hex: `
 fd 7b be a9                    ; 2460: stp x29, x30, [sp, #-0x20]!
 fd 03 00 91                    ; 2464: mov x29, sp
@@ -1638,9 +1649,9 @@ e2 13 40 b9                    ; 2484: ldr w2, [sp, #0x10]
 21 00 00 32                    ; 248c: orr w1, w1, #1
 00 01 00 f0                    ; 2490: adrp x0, +0x23000              -> 0x25000
 00 00 24 91                    ; 2494: add x0, x0, #0x900
-d0 00 00 d0                    ; 2498: adrp x16, +0x1a000             -> 0x1C000
-10 8e 40 f9                    ; 249c: ldr x16, [x16, #0x118]         ; SetFileAttributesW
-00 02 3f d6                    ; 24a0: blr x16
+a2 00 00 94                    ; 2498: bl +0x288                      -> 0x2720 (call_set_attrs_w)
+1f 20 03 d5                    ; 249c: nop
+1f 20 03 d5                    ; 24a0: nop
 43 fe ff 97                    ; 24a4: bl -0x6f4                      -> 0x1db0 (win32_bool_ret)
 ; .done (24a8):
 bf 03 00 91                    ; 24a8: mov sp, x29
@@ -1860,7 +1871,7 @@ c0 03 5f d6                    ; 28dc: ret
 `,
   },
 
-  // === S2. handle_resolve_rw at 0x28F0 (self_verified, leaf) ===
+  // === S2. handle_resolve_rw at 0x28F0 (4 B tail branch -> handle_resolve_rw_impl at 0x3900) ===
   {
     name: "handle_resolve_rw",
     rva: 0x28f0,
@@ -1868,58 +1879,7 @@ c0 03 5f d6                    ; 28dc: ret
     unwind: "leaf",
     kind: "self_verified",
     hex: `
-07 00 80 52                    ; 28f0: mov w7, #0
-1f 08 00 f1                    ; 28f4: cmp x0, #2
-28 02 00 54                    ; 28f8: b.hi +0x44                     -> 0x293c (.tbl)
-c6 00 00 35                    ; 28fc: cbnz w6, +0x18                 -> 0x2914 (.chk_w)
-20 05 00 b5                    ; 2900: cbnz x0, +0xa4                 -> 0x29a4 (.bad)
-04 01 00 d0                    ; 2904: adrp x4, +0x22000              -> 0x24000
-80 00 40 f9                    ; 2908: ldr x0, [x4, #0]
-07 00 00 14                    ; 290c: b +0x1c                        -> 0x2928 (.chk_std)
-1f 20 03 d5                    ; 2910: nop
-; .chk_w (2914):
-df 04 00 71                    ; 2914: cmp w6, #1
-61 04 00 54                    ; 2918: b.ne +0x8c                     -> 0x29a4 (.bad)
-40 04 00 b4                    ; 291c: cbz x0, +0x88                  -> 0x29a4 (.bad)
-04 01 00 d0                    ; 2920: adrp x4, +0x22000              -> 0x24000
-80 78 60 f8                    ; 2924: ldr x0, [x4, x0, lsl #3]
-; .chk_std (2928):
-04 04 00 91                    ; 2928: add x4, x0, #1
-9f 04 00 f1                    ; 292c: cmp x4, #1
-48 00 00 54                    ; 2930: b.hi +0x08                     -> 0x2938 (ret)
-00 00 80 d2                    ; 2934: mov x0, #0
-c0 03 5f d6                    ; 2938: ret
-; .tbl (293c):
-04 fc 60 d3                    ; 293c: lsr x4, x0, #32
-24 03 00 b5                    ; 2940: cbnz x4, +0x64                 -> 0x29a4 (.bad)
-03 3c 00 12                    ; 2944: and w3, w0, #0xffff
-7f 0c 00 71                    ; 2948: cmp w3, #3
-c3 02 00 54                    ; 294c: b.lo +0x58                     -> 0x29a4 (.bad)
-7f 00 10 71                    ; 2950: cmp w3, #1024
-82 02 00 54                    ; 2954: b.hs +0x50                     -> 0x29a4 (.bad)
-63 24 40 92                    ; 2958: and x3, x3, #0x3ff
-24 01 00 90                    ; 295c: adrp x4, +0x24000              -> 0x26000
-84 10 03 8b                    ; 2960: add x4, x4, x3, lsl #4
-05 7c 10 53                    ; 2964: lsr w5, w0, #16
-88 10 40 79                    ; 2968: ldrh w8, [x4, #8]
-1f 01 05 6b                    ; 296c: cmp w8, w5
-a1 01 00 54                    ; 2970: b.ne +0x34                     -> 0x29a4 (.bad)
-88 28 40 39                    ; 2974: ldrb w8, [x4, #10]
-1f 05 00 71                    ; 2978: cmp w8, #1
-41 01 00 54                    ; 297c: b.ne +0x28                     -> 0x29a4 (.bad)
-87 2c 40 39                    ; 2980: ldrb w7, [x4, #11]
-80 00 40 f9                    ; 2984: ldr x0, [x4, #0]
-c7 00 00 36                    ; 2988: tbz w7, #0, +0x18              -> 0x29a0 (.ok_ret)
-04 01 00 f0                    ; 298c: adrp x4, +0x23000              -> 0x25000
-84 00 3e 91                    ; 2990: add x4, x4, #0xf80             -> 0x25F80
-9f 7c 00 a9                    ; 2994: stp xzr, xzr, [x4, #0]
-08 00 80 92                    ; 2998: mov x8, #-1
-88 7c 01 a9                    ; 299c: stp x8, xzr, [x4, #16]
-; .ok_ret (29a0):
-c0 03 5f d6                    ; 29a0: ret
-; .bad (29a4):
-00 00 80 d2                    ; 29a4: mov x0, #0
-c0 03 5f d6                    ; 29a8: ret
+04 04 00 14                    ; 28f0: b +0x1010                      -> 0x3900 (handle_resolve_rw_impl)
 `,
   },
 
@@ -2543,6 +2503,1167 @@ c0 03 5f d6                    ; 3140: ret
 43 00 80 52                    ; 315c: mov w3, #2
 43 28 00 39                    ; 3160: strb w3, [x2, #10]
 c0 03 5f d6                    ; 3164: ret
+`,
+  },
+
+  // === A1..A14: Minimal 32-40 B single-API audited_os_thunk wrappers (in 0x1290..0x138F and 0x26C0..0x278F) ===
+  {
+    name: "call_close_handle", rva: 0x1290, slotIndex: -1, requiredAnySlot: [3, 17], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9  fd 03 00 91  d0 00 00 f0  10 32 40 f9
+00 02 3f d6  bf 03 00 91  fd 7b c1 a8  c0 03 5f d6
+`,
+  },
+  {
+    name: "call_find_close", rva: 0x12b0, slotIndex: -1, requiredAnySlot: [3, 17], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9  fd 03 00 91  d0 00 00 f0  10 6a 40 f9
+00 02 3f d6  bf 03 00 91  fd 7b c1 a8  c0 03 5f d6
+`,
+  },
+  {
+    name: "call_valloc", rva: 0x12d0, slotIndex: -1, requiredAnySlot: [4], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9  fd 03 00 91  d0 00 00 f0  10 36 40 f9
+00 02 3f d6  bf 03 00 91  fd 7b c1 a8  c0 03 5f d6
+`,
+  },
+  {
+    name: "call_vfree", rva: 0x12f0, slotIndex: -1, requiredAnySlot: [5], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9  fd 03 00 91  d0 00 00 f0  10 3a 40 f9
+00 02 3f d6  bf 03 00 91  fd 7b c1 a8  c0 03 5f d6
+`,
+  },
+  {
+    name: "call_create_file_w", rva: 0x1310, slotIndex: -1, requiredAnySlot: [12, 22], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9  fd 03 00 91  d0 00 00 f0  10 52 40 f9
+00 02 3f d6  bf 03 00 91  fd 7b c1 a8  c0 03 5f d6
+`,
+  },
+  {
+    name: "call_create_dir_w", rva: 0x1330, slotIndex: -1, requiredAnySlot: [18], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9  fd 03 00 91  d0 00 00 f0  10 6e 40 f9
+00 02 3f d6  bf 03 00 91  fd 7b c1 a8  c0 03 5f d6
+`,
+  },
+  {
+    name: "call_delete_file_w", rva: 0x1350, slotIndex: -1, requiredAnySlot: [19], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9  fd 03 00 91  d0 00 00 f0  10 72 40 f9
+00 02 3f d6  bf 03 00 91  fd 7b c1 a8  c0 03 5f d6
+`,
+  },
+  {
+    name: "call_remove_dir_w", rva: 0x1370, slotIndex: -1, requiredAnySlot: [19], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9  fd 03 00 91  d0 00 00 f0  10 76 40 f9
+00 02 3f d6  bf 03 00 91  fd 7b c1 a8  c0 03 5f d6
+`,
+  },
+  {
+    name: "call_move_file_w", rva: 0x26c0, slotIndex: -1, requiredAnySlot: [20], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9  fd 03 00 91  d0 00 00 d0  10 7a 40 f9
+00 02 3f d6  bf 03 00 91  fd 7b c1 a8  c0 03 5f d6
+`,
+  },
+  {
+    name: "call_hard_link_w", rva: 0x26e0, slotIndex: -1, requiredAnySlot: [21], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9  fd 03 00 91  d0 00 00 d0  10 7e 40 f9
+00 02 3f d6  bf 03 00 91  fd 7b c1 a8  c0 03 5f d6
+`,
+  },
+  {
+    name: "call_sym_link_w", rva: 0x2700, slotIndex: -1, requiredAnySlot: [21], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9  fd 03 00 91  d0 00 00 d0  10 82 40 f9
+00 02 3f d6  bf 03 00 91  fd 7b c1 a8  c0 03 5f d6
+`,
+  },
+  {
+    name: "call_set_attrs_w", rva: 0x2720, slotIndex: -1, requiredAnySlot: [24], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9  fd 03 00 91  d0 00 00 d0  10 8e 40 f9
+00 02 3f d6  bf 03 00 91  fd 7b c1 a8  c0 03 5f d6
+`,
+  },
+  {
+    name: "call_get_file_info", rva: 0x2740, slotIndex: -1, requiredAnySlot: [14], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9  fd 03 00 91  01 01 00 f0  21 00 34 91
+d0 00 00 d0  10 5a 40 f9  00 02 3f d6  bf 03 00 91
+fd 7b c1 a8  c0 03 5f d6
+`,
+  },
+  {
+    name: "call_get_cwd_w", rva: 0x2770, slotIndex: -1, requiredAnySlot: [23], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9  fd 03 00 91  01 01 00 f0  21 00 24 91
+d0 00 00 d0  10 8a 40 f9  00 02 3f d6  bf 03 00 91
+fd 7b c1 a8  c0 03 5f d6
+`,
+  },
+
+  // === N1. wsa_err_ret at 0x27A0 (audited_os_thunk, 36 B) ===
+  {
+    name: "wsa_err_ret", rva: 0x27a0, slotIndex: -1, requiredAnySlot: [1, 2, 3, 17, 26, 27, 28, 29, 32], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9                    ; 27a0: stp x29, x30, [sp, #-0x10]!
+fd 03 00 91                    ; 27a4: mov x29, sp
+d0 00 00 d0                    ; 27a8: adrp x16, +0x1a000             -> 0x1C000
+10 ce 40 f9                    ; 27ac: ldr x16, [x16, #0x198]         ; WSAGetLastError
+00 02 3f d6                    ; 27b0: blr x16
+97 04 00 94                    ; 27b4: bl +0x125c                     -> 0x3a10 (map_wsa_err)
+bf 03 00 91                    ; 27b8: mov sp, x29
+fd 7b c1 a8                    ; 27bc: ldp x29, x30, [sp], #0x10
+c0 03 5f d6                    ; 27c0: ret
+`,
+  },
+
+  // === N2. wsa_closesocket at 0x27D0 (audited_os_thunk, 44 B) ===
+  {
+    name: "wsa_closesocket", rva: 0x27d0, slotIndex: -1, requiredAnySlot: [3, 17, 26, 27, 28], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9                    ; 27d0: stp x29, x30, [sp, #-0x10]!
+fd 03 00 91                    ; 27d4: mov x29, sp
+d0 00 00 d0                    ; 27d8: adrp x16, +0x1a000             -> 0x1C000
+10 f2 40 f9                    ; 27dc: ldr x16, [x16, #0x1e0]         ; closesocket
+00 02 3f d6                    ; 27e0: blr x16
+40 00 00 34                    ; 27e4: cbz w0, +0x08                  -> 0x27ec (.done)
+ee ff ff 97                    ; 27e8: bl -0x48                       -> 0x27a0 (wsa_err_ret)
+; .done (27ec):
+bf 03 00 91                    ; 27ec: mov sp, x29
+fd 7b c1 a8                    ; 27f0: ldp x29, x30, [sp], #0x10
+c0 03 5f d6                    ; 27f4: ret
+`,
+  },
+
+  // === N3. wsa_shutdown at 0x1150 (audited_os_thunk, 44 B) ===
+  {
+    name: "wsa_shutdown", rva: 0x1150, slotIndex: -1, requiredAnySlot: [29], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9                    ; 1150: stp x29, x30, [sp, #-0x10]!
+fd 03 00 91                    ; 1154: mov x29, sp
+d0 00 00 f0                    ; 1158: adrp x16, +0x1b000             -> 0x1C000
+10 ee 40 f9                    ; 115c: ldr x16, [x16, #0x1d8]         ; shutdown
+00 02 3f d6                    ; 1160: blr x16
+40 00 00 34                    ; 1164: cbz w0, +0x08                  -> 0x116c (.done)
+8e 05 00 94                    ; 1168: bl +0x1638                     -> 0x27a0 (wsa_err_ret)
+; .done (116c):
+bf 03 00 91                    ; 116c: mov sp, x29
+fd 7b c1 a8                    ; 1170: ldp x29, x30, [sp], #0x10
+c0 03 5f d6                    ; 1174: ret
+`,
+  },
+
+  // === S22. fill_sockaddr_in at 0x1180 (self_verified, leaf, 36 B) ===
+  // Input: x0 = addr_ptr (4 B IPv4 network order), w1 = port (host order). Writes 16 B sockaddr_in at 0x25F00.
+  {
+    name: "fill_sockaddr_in", rva: 0x1180, slotIndex: -1, requiredAnySlot: [26, 28], unwind: "leaf", kind: "self_verified",
+    hex: `
+22 01 00 90                    ; 1180: adrp x2, +0x24000              -> 0x25000
+42 00 3c 91                    ; 1184: add x2, x2, #0xf00             -> 0x25F00 (sockaddr_in)
+43 00 80 52                    ; 1188: mov w3, #2                     ; AF_INET
+43 00 00 79                    ; 118c: strh w3, [x2, #0]
+23 04 c0 5a                    ; 1190: rev16 w3, w1                   ; htons(port)
+43 04 00 79                    ; 1194: strh w3, [x2, #2]
+03 00 40 b9                    ; 1198: ldr w3, [x0, #0]               ; IPv4
+43 04 00 b9                    ; 119c: str w3, [x2, #4]
+5f 04 00 f9                    ; 11a0: str xzr, [x2, #8]
+c0 03 5f d6                    ; 11a4: ret
+`,
+  },
+
+  // === S23. poll_set_free at 0x11B0 (self_verified, leaf, 32 B) ===
+  // Input: w2 = pollIdx (0..1). Clears pollSetUsed[w2] at 0x24058 + w2*4; returns x0 = 0.
+  {
+    name: "poll_set_free", rva: 0x11b0, slotIndex: -1, requiredAnySlot: [3, 17, 30], unwind: "leaf", kind: "self_verified",
+    hex: `
+5f 08 00 71                    ; 11b0: cmp w2, #2
+c2 00 00 54                    ; 11b4: b.hs +0x18                     -> 0x11cc (.done)
+42 00 00 12                    ; 11b8: and w2, w2, #1
+03 01 00 f0                    ; 11bc: adrp x3, +0x23000              -> 0x24000
+63 60 01 91                    ; 11c0: add x3, x3, #0x58              -> 0x24058
+63 08 02 8b                    ; 11c4: add x3, x3, x2, lsl #2
+7f 00 00 b9                    ; 11c8: str wzr, [x3, #0]
+; .done (11cc):
+00 00 80 d2                    ; 11cc: mov x0, #0
+c0 03 5f d6                    ; 11d0: ret
+`,
+  },
+
+  // === N4. wsa_set_nonblock at 0x13B0 (audited_os_thunk, 56 B) ===
+  // Input: x0 = SOCKET. Sets FIONBIO (0x8004667E) = 1 at 0x25F10.
+  {
+    name: "wsa_set_nonblock", rva: 0x13b0, slotIndex: -1, requiredAnySlot: [26, 27, 28], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9                    ; 13b0: stp x29, x30, [sp, #-0x10]!
+fd 03 00 91                    ; 13b4: mov x29, sp
+22 01 00 90                    ; 13b8: adrp x2, +0x24000              -> 0x25000
+42 40 3c 91                    ; 13bc: add x2, x2, #0xf10             -> 0x25F10
+23 00 80 52                    ; 13c0: mov w3, #1
+43 00 00 b9                    ; 13c4: str w3, [x2, #0]
+c1 cf 8c 52                    ; 13c8: movz w1, #0x667e
+81 00 b0 72                    ; 13cc: movk w1, #0x8004, lsl #16      ; FIONBIO
+d0 00 00 f0                    ; 13d0: adrp x16, +0x1b000             -> 0x1C000
+10 da 40 f9                    ; 13d4: ldr x16, [x16, #0x1b0]         ; ioctlsocket
+00 02 3f d6                    ; 13d8: blr x16
+bf 03 00 91                    ; 13dc: mov sp, x29
+fd 7b c1 a8                    ; 13e0: ldp x29, x30, [sp], #0x10
+c0 03 5f d6                    ; 13e4: ret
+`,
+  },
+
+  // === N5. write_sock_checked at 0x1420 (audited_os_thunk, 80 B) ===
+  // Input: x0=SOCKET, x1=buf, x2=len. Calls check_in_buf(x1,x2) + send(x0,x1,min(len,INT32_MAX),0).
+  {
+    name: "write_sock_checked", rva: 0x1420, slotIndex: -1, requiredAnySlot: [2], unwind: "frame-fp-32-ehandler",
+    hex: `
+fd 7b be a9                    ; 1420: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 1424: mov x29, sp
+e0 0b 00 f9                    ; 1428: str x0, [sp, #0x10]            ; save sock
+e9 00 00 94                    ; 142c: bl +0x3a4                      -> 0x17d0 (check_in_buf)
+a0 01 00 b5                    ; 1430: cbnz x0, +0x34                 -> 0x1464 (.done)
+82 01 00 b4                    ; 1434: cbz x2, +0x30                  -> 0x1464 (.done: len==0 -> x0=0)
+e3 7b 00 32                    ; 1438: mov w3, #0x7fffffff
+5f 00 03 eb                    ; 143c: cmp x2, x3
+62 80 82 9a                    ; 1440: csel x2, x3, x2, hi
+e0 0b 40 f9                    ; 1444: ldr x0, [sp, #0x10]
+03 00 80 52                    ; 1448: mov w3, #0                     ; flags = 0
+d0 00 00 f0                    ; 144c: adrp x16, +0x1b000             -> 0x1C000
+10 fa 40 f9                    ; 1450: ldr x16, [x16, #0x1f0]         ; send
+00 02 3f d6                    ; 1454: blr x16
+00 7c 40 93                    ; 1458: sxtw x0, w0
+40 00 f8 b6                    ; 145c: tbz x0, #63, +0x08             -> 0x1464 (.done)
+d0 04 00 94                    ; 1460: bl +0x1340                     -> 0x27a0 (wsa_err_ret)
+; .done (1464):
+bf 03 00 91                    ; 1464: mov sp, x29
+fd 7b c2 a8                    ; 1468: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 146c: ret
+`,
+  },
+
+  // === N6. read_sock_checked at 0x1580 (audited_os_thunk, 80 B) ===
+  // Input: x0=SOCKET, x1=buf, x2=len. Calls check_out_buf(x1,x2) + recv(x0,x1,min(len,INT32_MAX),0).
+  {
+    name: "read_sock_checked", rva: 0x1580, slotIndex: -1, requiredAnySlot: [1], unwind: "frame-fp-32-ehandler",
+    hex: `
+fd 7b be a9                    ; 1580: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 1584: mov x29, sp
+e0 0b 00 f9                    ; 1588: str x0, [sp, #0x10]            ; save sock
+6d 00 00 94                    ; 158c: bl +0x1b4                      -> 0x1740 (check_out_buf)
+a0 01 00 b5                    ; 1590: cbnz x0, +0x34                 -> 0x15c4 (.done)
+82 01 00 b4                    ; 1594: cbz x2, +0x30                  -> 0x15c4 (.done: len==0 -> x0=0)
+e3 7b 00 32                    ; 1598: mov w3, #0x7fffffff
+5f 00 03 eb                    ; 159c: cmp x2, x3
+62 80 82 9a                    ; 15a0: csel x2, x3, x2, hi
+e0 0b 40 f9                    ; 15a4: ldr x0, [sp, #0x10]
+03 00 80 52                    ; 15a8: mov w3, #0                     ; flags = 0
+d0 00 00 f0                    ; 15ac: adrp x16, +0x1b000             -> 0x1C000
+10 f6 40 f9                    ; 15b0: ldr x16, [x16, #0x1e8]         ; recv
+00 02 3f d6                    ; 15b4: blr x16
+00 7c 40 93                    ; 15b8: sxtw x0, w0
+40 00 f8 b6                    ; 15bc: tbz x0, #63, +0x08             -> 0x15c4 (.done)
+78 04 00 94                    ; 15c0: bl +0x11e0                     -> 0x27a0 (wsa_err_ret)
+; .done (15c4):
+bf 03 00 91                    ; 15c4: mov sp, x29
+fd 7b c2 a8                    ; 15c8: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 15cc: ret
+`,
+  },
+
+  // === N7. read_file_checked at 0x2520 (audited_os_thunk, 108 B) ===
+  // Input: x0=HANDLE, x1=buf, x2=len. Calls check_out_buf + ReadFile + GetLastError/map_win32_err.
+  {
+    name: "read_file_checked", rva: 0x2520, slotIndex: -1, requiredAnySlot: [1], unwind: "frame-fp-32-ehandler",
+    hex: `
+fd 7b be a9                    ; 2520: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 2524: mov x29, sp
+e0 0f 00 f9                    ; 2528: str x0, [sp, #0x18]            ; save HANDLE
+85 fc ff 97                    ; 252c: bl -0xdec                      -> 0x1740 (check_out_buf)
+80 02 00 b5                    ; 2530: cbnz x0, +0x50                 -> 0x2580 (.done)
+e3 7b 00 32                    ; 2534: mov w3, #0x7fffffff
+5f 00 03 eb                    ; 2538: cmp x2, x3
+62 80 82 9a                    ; 253c: csel x2, x3, x2, hi
+e0 0f 40 f9                    ; 2540: ldr x0, [sp, #0x18]
+ff 13 00 b9                    ; 2544: str wzr, [sp, #0x10]
+e3 43 00 91                    ; 2548: add x3, sp, #0x10
+04 00 80 d2                    ; 254c: mov x4, #0
+d0 00 00 d0                    ; 2550: adrp x16, +0x1a000             -> 0x1C000
+10 0e 40 f9                    ; 2554: ldr x16, [x16, #0x18]          ; ReadFile
+00 02 3f d6                    ; 2558: blr x16
+60 00 00 34                    ; 255c: cbz w0, +0x0c                  -> 0x2568 (.err)
+e0 13 40 b9                    ; 2560: ldr w0, [sp, #0x10]
+07 00 00 14                    ; 2564: b +0x1c                        -> 0x2580 (.done)? -> 0x2580!
+; .err (2568):
+d0 00 00 d0                    ; 2568: adrp x16, +0x1a000             -> 0x1C000
+10 16 40 f9                    ; 256c: ldr x16, [x16, #0x28]          ; GetLastError
+00 02 3f d6                    ; 2570: blr x16
+21 00 80 52                    ; 2574: mov w1, #1                     ; read EOF on BROKEN_PIPE
+8a fb ff 97                    ; 2578: bl -0x11d8                     -> 0x13a0 (map_win32_err)
+01 00 00 14                    ; 257c: b +0x04                        -> 0x2580 (.done)
+; .done (2580):
+bf 03 00 91                    ; 2580: mov sp, x29
+fd 7b c2 a8                    ; 2584: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 2588: ret
+`,
+  },
+
+  // === N8. write_file_checked at 0x3170 (audited_os_thunk, 100 B) ===
+  // Input: x0=HANDLE, x1=buf, x2=len, w7=flags (bit0=APPEND). Calls check_in_buf + WriteFile + win32_err_ret.
+  {
+    name: "write_file_checked", rva: 0x3170, slotIndex: -1, requiredAnySlot: [2], unwind: "frame-fp-32-ehandler",
+    hex: `
+fd 7b be a9                    ; 3170: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 3174: mov x29, sp
+e0 0f 00 f9                    ; 3178: str x0, [sp, #0x18]
+95 f9 ff 97                    ; 317c: bl -0x19ac                     -> 0x17d0 (check_in_buf)
+60 02 00 b5                    ; 3180: cbnz x0, +0x4c                 -> 0x31cc (.done)
+e3 7b 00 32                    ; 3184: mov w3, #0x7fffffff
+5f 00 03 eb                    ; 3188: cmp x2, x3
+62 80 82 9a                    ; 318c: csel x2, x3, x2, hi
+e0 0f 40 f9                    ; 3190: ldr x0, [sp, #0x18]
+ff 13 00 b9                    ; 3194: str wzr, [sp, #0x10]
+e3 43 00 91                    ; 3198: add x3, sp, #0x10
+04 00 80 d2                    ; 319c: mov x4, #0
+67 00 00 36                    ; 31a0: tbz w7, #0, +0x0c              -> 0x31ac (.dowrite)
+04 01 00 d0                    ; 31a4: adrp x4, +0x22000              -> 0x25000
+84 00 3e 91                    ; 31a8: add x4, x4, #0xf80             -> 0x25F80 (appendOvl)
+; .dowrite (31ac):
+d0 00 00 b0                    ; 31ac: adrp x16, +0x19000             -> 0x1C000
+10 12 40 f9                    ; 31b0: ldr x16, [x16, #0x20]          ; WriteFile
+00 02 3f d6                    ; 31b4: blr x16
+60 00 00 34                    ; 31b8: cbz w0, +0x0c                  -> 0x31c4 (.err)
+e0 13 40 b9                    ; 31bc: ldr w0, [sp, #0x10]
+03 00 00 14                    ; 31c0: b +0x0c                        -> 0x31cc (.done)
+; .err (31c4):
+ef fa ff 97                    ; 31c4: bl -0x1444                     -> 0x1d80 (win32_err_ret)
+01 00 00 14                    ; 31c8: b +0x04                        -> 0x31cc (.done)
+; .done (31cc):
+bf 03 00 91                    ; 31cc: mov sp, x29
+fd 7b c2 a8                    ; 31d0: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 31d4: ret
+`,
+  },
+
+  // === N9. wsa_ensure_open at 0x31E0 (audited_os_thunk, 144 B) ===
+  // Input: w0 = nonblock (0 or 1). Initializes WSAStartup(0x0202) lazily, opens TCP IPv4 socket,
+  // optionally calls wsa_set_nonblock. Returns x0 = SOCKET or -HOST_ERRNO.
+  {
+    name: "wsa_ensure_open", rva: 0x31e0, slotIndex: -1, requiredAnySlot: [26, 28], unwind: "frame-fp-32-ehandler",
+    hex: `
+fd 7b be a9                    ; 31e0: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 31e4: mov x29, sp
+e0 13 00 b9                    ; 31e8: str w0, [sp, #0x10]            ; nonblock
+04 01 00 b0                    ; 31ec: adrp x4, +0x21000              -> 0x24000
+85 40 41 39                    ; 31f0: ldrb w5, [x4, #0x50]           ; wsaInited
+65 01 00 35                    ; 31f4: cbnz w5, +0x2c                 -> 0x3220 (.open)
+40 40 80 52                    ; 31f8: mov w0, #0x0202
+01 01 00 d0                    ; 31fc: adrp x1, +0x22000              -> 0x25000
+21 00 34 91                    ; 3200: add x1, x1, #0xd00             -> 0x25D00 (WSADATA)
+d0 00 00 b0                    ; 3204: adrp x16, +0x19000             -> 0x1C000
+10 ca 40 f9                    ; 3208: ldr x16, [x16, #0x190]         ; WSAStartup
+00 02 3f d6                    ; 320c: blr x16
+80 02 00 35                    ; 3210: cbnz w0, +0x50                 -> 0x3260 (.eio)
+04 01 00 b0                    ; 3214: adrp x4, +0x21000              -> 0x24000
+25 00 80 52                    ; 3218: mov w5, #1
+85 40 01 39                    ; 321c: strb w5, [x4, #0x50]
+; .open (3220):
+40 00 80 52                    ; 3220: mov w0, #2                     ; AF_INET
+21 00 80 52                    ; 3224: mov w1, #1                     ; SOCK_STREAM
+c2 00 80 52                    ; 3228: mov w2, #6                     ; IPPROTO_TCP
+d0 00 00 b0                    ; 322c: adrp x16, +0x19000             -> 0x1C000
+10 d2 40 f9                    ; 3230: ldr x16, [x16, #0x1a0]         ; socket
+00 02 3f d6                    ; 3234: blr x16
+1f 04 00 b1                    ; 3238: cmn x0, #1
+e0 00 00 54                    ; 323c: b.eq +0x1c                     -> 0x3258 (.err)
+e1 13 40 b9                    ; 3240: ldr w1, [sp, #0x10]
+01 01 00 34                    ; 3244: cbz w1, +0x20                  -> 0x3264 (.done)
+e0 0f 00 f9                    ; 3248: str x0, [sp, #0x18]
+59 f8 ff 97                    ; 324c: bl -0x1e9c                     -> 0x13b0 (wsa_set_nonblock)
+e0 0f 40 f9                    ; 3250: ldr x0, [sp, #0x18]
+04 00 00 14                    ; 3254: b +0x10                        -> 0x3264 (.done)
+; .err (3258):
+52 fd ff 97                    ; 3258: bl -0xab8                      -> 0x27a0 (wsa_err_ret)
+02 00 00 14                    ; 325c: b +0x08                        -> 0x3264 (.done)
+; .eio (3260):
+80 00 80 92                    ; 3260: mov x0, #-5                    ; -EIO
+; .done (3264):
+bf 03 00 91                    ; 3264: mov sp, x29
+fd 7b c2 a8                    ; 3268: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 326c: ret
+`,
+  },
+
+  // === N10. wsa_bind_listen at 0x3270 (audited_os_thunk, 88 B) ===
+  // Input: x0 = SOCKET, w1 = backlog. Uses sockaddr_in at 0x25F00. Returns 0 or -HOST_ERRNO.
+  {
+    name: "wsa_bind_listen", rva: 0x3270, slotIndex: -1, requiredAnySlot: [26], unwind: "frame-fp-32-ehandler",
+    hex: `
+fd 7b be a9                    ; 3270: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 3274: mov x29, sp
+e0 0b 00 f9                    ; 3278: str x0, [sp, #0x10]            ; sock
+e1 1b 00 b9                    ; 327c: str w1, [sp, #0x18]            ; backlog
+01 01 00 d0                    ; 3280: adrp x1, +0x22000              -> 0x25000
+21 00 3c 91                    ; 3284: add x1, x1, #0xf00             -> 0x25F00
+02 02 80 52                    ; 3288: mov w2, #16
+d0 00 00 b0                    ; 328c: adrp x16, +0x19000             -> 0x1C000
+10 de 40 f9                    ; 3290: ldr x16, [x16, #0x1b8]         ; bind
+00 02 3f d6                    ; 3294: blr x16
+00 01 00 35                    ; 3298: cbnz w0, +0x20                 -> 0x32b8 (.err)
+e0 0b 40 f9                    ; 329c: ldr x0, [sp, #0x10]
+e1 1b 40 b9                    ; 32a0: ldr w1, [sp, #0x18]
+d0 00 00 b0                    ; 32a4: adrp x16, +0x19000             -> 0x1C000
+10 e2 40 f9                    ; 32a8: ldr x16, [x16, #0x1c0]         ; listen
+00 02 3f d6                    ; 32ac: blr x16
+40 00 00 35                    ; 32b0: cbnz w0, +0x08                 -> 0x32b8 (.err)
+02 00 00 14                    ; 32b4: b +0x08                        -> 0x32bc (.done)
+; .err (32b8):
+3a fd ff 97                    ; 32b8: bl -0xb18                      -> 0x27a0 (wsa_err_ret)
+; .done (32bc):
+bf 03 00 91                    ; 32bc: mov sp, x29
+fd 7b c2 a8                    ; 32c0: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 32c4: ret
+`,
+  },
+
+  // === N11. wsa_accept_nb at 0x32D0 (audited_os_thunk, 68 B) ===
+  // Input: x0 = listen SOCKET. Calls accept(s, 0, 0) + wsa_set_nonblock. Returns client SOCKET or -HOST_ERRNO.
+  {
+    name: "wsa_accept_nb", rva: 0x32d0, slotIndex: -1, requiredAnySlot: [27], unwind: "frame-fp-32-ehandler",
+    hex: `
+fd 7b be a9                    ; 32d0: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 32d4: mov x29, sp
+01 00 80 d2                    ; 32d8: mov x1, #0
+02 00 80 d2                    ; 32dc: mov x2, #0
+d0 00 00 b0                    ; 32e0: adrp x16, +0x19000             -> 0x1C000
+10 e6 40 f9                    ; 32e4: ldr x16, [x16, #0x1c8]         ; accept
+00 02 3f d6                    ; 32e8: blr x16
+1f 04 00 b1                    ; 32ec: cmn x0, #1
+a0 00 00 54                    ; 32f0: b.eq +0x14                     -> 0x3304 (.err)
+e0 0b 00 f9                    ; 32f4: str x0, [sp, #0x10]
+2e f8 ff 97                    ; 32f8: bl -0x1f48                     -> 0x13b0 (wsa_set_nonblock)
+e0 0b 40 f9                    ; 32fc: ldr x0, [sp, #0x10]
+02 00 00 14                    ; 3300: b +0x08                        -> 0x3308 (.done)
+; .err (3304):
+27 fd ff 97                    ; 3304: bl -0xb64                      -> 0x27a0 (wsa_err_ret)
+; .done (3308):
+bf 03 00 91                    ; 3308: mov sp, x29
+fd 7b c2 a8                    ; 330c: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 3310: ret
+`,
+  },
+
+  // === N12. wsa_connect at 0x3320 (audited_os_thunk, 56 B) ===
+  // Input: x0 = SOCKET. Uses sockaddr_in at 0x25F00. Returns 0 or -HOST_ERRNO.
+  {
+    name: "wsa_connect", rva: 0x3320, slotIndex: -1, requiredAnySlot: [28], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9                    ; 3320: stp x29, x30, [sp, #-0x10]!
+fd 03 00 91                    ; 3324: mov x29, sp
+01 01 00 d0                    ; 3328: adrp x1, +0x22000              -> 0x25000
+21 00 3c 91                    ; 332c: add x1, x1, #0xf00             -> 0x25F00
+02 02 80 52                    ; 3330: mov w2, #16
+d0 00 00 b0                    ; 3334: adrp x16, +0x19000             -> 0x1C000
+10 ea 40 f9                    ; 3338: ldr x16, [x16, #0x1d0]         ; connect
+00 02 3f d6                    ; 333c: blr x16
+40 00 00 34                    ; 3340: cbz w0, +0x08                  -> 0x3348 (.done)
+17 fd ff 97                    ; 3344: bl -0xba4                      -> 0x27a0 (wsa_err_ret)
+; .done (3348):
+bf 03 00 91                    ; 3348: mov sp, x29
+fd 7b c1 a8                    ; 334c: ldp x29, x30, [sp], #0x10
+c0 03 5f d6                    ; 3350: ret
+`,
+  },
+
+  // === N13. wsa_poll at 0x3360 (audited_os_thunk, 92 B) ===
+  // Input: w0 = nfds, w1 = timeout_ms. If nfds==0 calls Sleep(timeout_ms) (if >0) and returns 0;
+  // else calls WSAPoll(0x2B000, nfds, timeout_ms). Returns count (>=0) or -HOST_ERRNO.
+  {
+    name: "wsa_poll", rva: 0x3360, slotIndex: -1, requiredAnySlot: [32], unwind: "frame-fp-16-ehandler",
+    hex: `
+fd 7b bf a9                    ; 3360: stp x29, x30, [sp, #-0x10]!
+fd 03 00 91                    ; 3364: mov x29, sp
+60 01 00 34                    ; 3368: cbz w0, +0x2c                  -> 0x3394 (.empty)
+e2 03 01 2a                    ; 336c: mov w2, w1                     ; timeout_ms
+e1 03 00 2a                    ; 3370: mov w1, w0                     ; nfds
+40 01 00 90                    ; 3374: adrp x0, +0x28000              -> 0x2B000 (wsaPollFds)
+d0 00 00 b0                    ; 3378: adrp x16, +0x19000             -> 0x1C000
+10 fe 40 f9                    ; 337c: ldr x16, [x16, #0x1f8]         ; WSAPoll
+00 02 3f d6                    ; 3380: blr x16
+00 7c 40 93                    ; 3384: sxtw x0, w0
+40 01 f8 b6                    ; 3388: tbz x0, #63, +0x28             -> 0x33b0 (.done)
+05 fd ff 97                    ; 338c: bl -0xbec                      -> 0x27a0 (wsa_err_ret)
+08 00 00 14                    ; 3390: b +0x20                        -> 0x33b0 (.done)
+; .empty (3394):
+3f 00 00 71                    ; 3394: cmp w1, #0
+ad 00 00 54                    ; 3398: b.le +0x14                     -> 0x33ac (.zero)
+e0 03 01 2a                    ; 339c: mov w0, w1
+d0 00 00 b0                    ; 33a0: adrp x16, +0x19000             -> 0x1C000
+10 4a 40 f9                    ; 33a4: ldr x16, [x16, #0x90]          ; Sleep
+00 02 3f d6                    ; 33a8: blr x16
+; .zero (33ac):
+00 00 80 d2                    ; 33ac: mov x0, #0
+; .done (33b0):
+bf 03 00 91                    ; 33b0: mov sp, x29
+fd 7b c1 a8                    ; 33b4: ldp x29, x30, [sp], #0x10
+c0 03 5f d6                    ; 33b8: ret
+`,
+  },
+
+  // === S25. slot_26_tcp_listen at 0x33C0 (self_verified, 84 B <= 128 B) ===
+  // host_tcp_listen(x0=addr_ptr, w1=port, w2=backlog) -> listen_h or -HOST_ERRNO
+  {
+    name: "slot_26_tcp_listen", rva: 0x33c0, slotIndex: 26, unwind: "frame-fp-32-ehandler", kind: "self_verified",
+    hex: `
+fd 7b be a9                    ; 33c0: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 33c4: mov x29, sp
+e2 13 00 b9                    ; 33c8: str w2, [sp, #0x10]            ; backlog
+6d f7 ff 97                    ; 33cc: bl -0x224c                     -> 0x1180 (fill_sockaddr_in)
+20 00 80 52                    ; 33d0: mov w0, #1                     ; nonblock = 1
+83 ff ff 97                    ; 33d4: bl -0x1f4                      -> 0x31e0 (wsa_ensure_open)
+80 01 f8 b7                    ; 33d8: tbnz x0, #63, +0x30            -> 0x3408 (.done)
+e0 0f 00 f9                    ; 33dc: str x0, [sp, #0x18]            ; sock
+e1 13 40 b9                    ; 33e0: ldr w1, [sp, #0x10]            ; backlog
+a3 ff ff 97                    ; 33e4: bl -0x174                      -> 0x3270 (wsa_bind_listen)
+80 00 f8 b7                    ; 33e8: tbnz x0, #63, +0x10            -> 0x33f8 (.close_err)
+e0 0f 40 f9                    ; 33ec: ldr x0, [sp, #0x18]
+c4 01 00 94                    ; 33f0: bl +0x710                      -> 0x3b00 (alloc_or_close_sock)
+05 00 00 14                    ; 33f4: b +0x14                        -> 0x3408 (.done)
+; .close_err (33f8):
+e0 0b 00 f9                    ; 33f8: str x0, [sp, #0x10]            ; save -errno
+e0 0f 40 f9                    ; 33fc: ldr x0, [sp, #0x18]
+f4 fc ff 97                    ; 3400: bl -0xc30                      -> 0x27d0 (wsa_closesocket)
+e0 0b 40 f9                    ; 3404: ldr x0, [sp, #0x10]
+; .done (3408):
+bf 03 00 91                    ; 3408: mov sp, x29
+fd 7b c2 a8                    ; 340c: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 3410: ret
+`,
+  },
+
+  // === S26. slot_27_tcp_accept at 0x3420 (self_verified, 56 B <= 128 B) ===
+  // host_tcp_accept(x0=listen_h) -> client_h or -HOST_ERRNO
+  {
+    name: "slot_27_tcp_accept", rva: 0x3420, slotIndex: 27, unwind: "frame-fp-16-ehandler", kind: "self_verified",
+    hex: `
+fd 7b bf a9                    ; 3420: stp x29, x30, [sp, #-0x10]!
+fd 03 00 91                    ; 3424: mov x29, sp
+86 00 80 52                    ; 3428: mov w6, #4                     ; mode = 4 (socket)
+31 fd ff 97                    ; 342c: bl -0xb3c                      -> 0x28f0 (handle_resolve_rw)
+a0 00 00 b4                    ; 3430: cbz x0, +0x14                  -> 0x3444 (.ebadf)
+a7 ff ff 97                    ; 3434: bl -0x164                      -> 0x32d0 (wsa_accept_nb)
+80 00 f8 b7                    ; 3438: tbnz x0, #63, +0x10            -> 0x3448 (.done)
+b1 01 00 94                    ; 343c: bl +0x6c4                      -> 0x3b00 (alloc_or_close_sock)
+02 00 00 14                    ; 3440: b +0x08                        -> 0x3448 (.done)
+; .ebadf (3444):
+00 01 80 92                    ; 3444: mov x0, #-9
+; .done (3448):
+bf 03 00 91                    ; 3448: mov sp, x29
+fd 7b c1 a8                    ; 344c: ldp x29, x30, [sp], #0x10
+c0 03 5f d6                    ; 3450: ret
+`,
+  },
+
+  // === S27. slot_28_tcp_connect at 0x3460 (self_verified, 76 B <= 128 B) ===
+  // host_tcp_connect(x0=addr_ptr, w1=port) -> client_h or -HOST_ERRNO
+  {
+    name: "slot_28_tcp_connect", rva: 0x3460, slotIndex: 28, unwind: "frame-fp-32-ehandler", kind: "self_verified",
+    hex: `
+fd 7b be a9                    ; 3460: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 3464: mov x29, sp
+46 f7 ff 97                    ; 3468: bl -0x22e8                     -> 0x1180 (fill_sockaddr_in)
+00 00 80 52                    ; 346c: mov w0, #0                     ; nonblock = 0 (blocking connect)
+5c ff ff 97                    ; 3470: bl -0x290                      -> 0x31e0 (wsa_ensure_open)
+60 01 f8 b7                    ; 3474: tbnz x0, #63, +0x2c            -> 0x34a0 (.done)
+e0 0f 00 f9                    ; 3478: str x0, [sp, #0x18]            ; sock
+a9 ff ff 97                    ; 347c: bl -0x15c                      -> 0x3320 (wsa_connect)
+80 00 f8 b7                    ; 3480: tbnz x0, #63, +0x10            -> 0x3490 (.close_err)
+e0 0f 40 f9                    ; 3484: ldr x0, [sp, #0x18]
+9e 01 00 94                    ; 3488: bl +0x678                      -> 0x3b00 (alloc_or_close_sock)
+05 00 00 14                    ; 348c: b +0x14                        -> 0x34a0 (.done)
+; .close_err (3490):
+e0 0b 00 f9                    ; 3490: str x0, [sp, #0x10]
+e0 0f 40 f9                    ; 3494: ldr x0, [sp, #0x18]
+ce fc ff 97                    ; 3498: bl -0xcc8                      -> 0x27d0 (wsa_closesocket)
+e0 0b 40 f9                    ; 349c: ldr x0, [sp, #0x10]
+; .done (34a0):
+bf 03 00 91                    ; 34a0: mov sp, x29
+fd 7b c2 a8                    ; 34a4: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 34a8: ret
+`,
+  },
+
+  // === S28. slot_29_tcp_shutdown at 0x34B0 (self_verified, 64 B <= 128 B) ===
+  // host_tcp_shutdown(x0=sock_h, w1=how) -> 0 or -HOST_ERRNO
+  {
+    name: "slot_29_tcp_shutdown", rva: 0x34b0, slotIndex: 29, unwind: "frame-fp-16-ehandler", kind: "self_verified",
+    hex: `
+fd 7b bf a9                    ; 34b0: stp x29, x30, [sp, #-0x10]!
+fd 03 00 91                    ; 34b4: mov x29, sp
+3f 08 00 71                    ; 34b8: cmp w1, #2
+28 01 00 54                    ; 34bc: b.hi +0x24                     -> 0x34e0 (.einval)
+86 00 80 52                    ; 34c0: mov w6, #4                     ; mode = 4 (socket)
+0b fd ff 97                    ; 34c4: bl -0xbd4                      -> 0x28f0 (handle_resolve_rw)
+80 00 00 b4                    ; 34c8: cbz x0, +0x10                  -> 0x34d8 (.ebadf)
+21 f7 ff 97                    ; 34cc: bl -0x237c                     -> 0x1150 (wsa_shutdown)
+05 00 00 14                    ; 34d0: b +0x14                        -> 0x34e4 (.done)
+1f 20 03 d5                    ; 34d4: nop
+; .ebadf (34d8):
+00 01 80 92                    ; 34d8: mov x0, #-9
+02 00 00 14                    ; 34dc: b +0x08                        -> 0x34e4 (.done)
+; .einval (34e0):
+a0 02 80 92                    ; 34e0: mov x0, #-22
+; .done (34e4):
+bf 03 00 91                    ; 34e4: mov sp, x29
+fd 7b c1 a8                    ; 34e8: ldp x29, x30, [sp], #0x10
+c0 03 5f d6                    ; 34ec: ret
+`,
+  },
+
+  // === S29. slot_30_poll_create at 0x34F0 (self_verified, 68 B <= 128 B) ===
+  // host_poll_create() -> poll_h or -EMFILE
+  {
+    name: "slot_30_poll_create", rva: 0x34f0, slotIndex: 30, unwind: "frame-fp-32-ehandler", kind: "self_verified",
+    hex: `
+fd 7b be a9                    ; 34f0: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 34f4: mov x29, sp
+4e 00 00 94                    ; 34f8: bl +0x138                      -> 0x3630 (poll_set_alloc -> x0=pollIdx or -24)
+80 01 f8 b7                    ; 34fc: tbnz x0, #63, +0x30            -> 0x352c (.done)
+e0 13 00 b9                    ; 3500: str w0, [sp, #0x10]            ; save pollIdx
+e2 03 00 2a                    ; 3504: mov w2, w0                     ; aux = pollIdx
+20 00 80 d2                    ; 3508: mov x0, #1                     ; non-zero sentinel
+a1 00 80 52                    ; 350c: mov w1, #5                     ; kind = 5 (poll)
+28 fd ff 97                    ; 3510: bl -0xb60                      -> 0x29b0 (handle_alloc)
+c0 00 f8 b6                    ; 3514: tbz x0, #63, +0x18             -> 0x352c (.done)
+e2 13 40 b9                    ; 3518: ldr w2, [sp, #0x10]
+25 f7 ff 97                    ; 351c: bl -0x236c                     -> 0x11b0 (poll_set_free)
+e0 02 80 92                    ; 3520: mov x0, #-24                   ; -EMFILE
+02 00 00 14                    ; 3524: b +0x08                        -> 0x352c (.done)
+1f 20 03 d5                    ; 3528: nop
+; .done (352c):
+bf 03 00 91                    ; 352c: mov sp, x29
+fd 7b c2 a8                    ; 3530: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 3534: ret
+`,
+  },
+
+  // === S30. slot_31_poll_ctl at 0x3540 (self_verified, 92 B <= 128 B) ===
+  // host_poll_ctl(x0=ph, w1=op, w2=target_h, w3=events, w4=tag) -> 0 or -HOST_ERRNO
+  {
+    name: "slot_31_poll_ctl", rva: 0x3540, slotIndex: 31, unwind: "frame-fp-64-ehandler", kind: "self_verified",
+    hex: `
+fd 7b bc a9                    ; 3540: stp x29, x30, [sp, #-0x40]!
+fd 03 00 91                    ; 3544: mov x29, sp
+e1 0b 02 29                    ; 3548: stp w1, w2, [sp, #0x10]        ; op, target_h
+e3 13 03 29                    ; 354c: stp w3, w4, [sp, #0x18]        ; events, tag
+a6 00 80 52                    ; 3550: mov w6, #5                     ; mode = 5 (poll)
+e7 fc ff 97                    ; 3554: bl -0xc64                      -> 0x28f0 (handle_resolve_rw -> x0=1, w7=pollIdx)
+80 01 00 b4                    ; 3558: cbz x0, +0x30                  -> 0x3588 (.ebadf)
+e7 23 00 b9                    ; 355c: str w7, [sp, #0x20]            ; save pollIdx
+e0 17 40 b9                    ; 3560: ldr w0, [sp, #0x14]            ; target_h (zero-extended)
+86 00 80 52                    ; 3564: mov w6, #4                     ; mode = 4 (socket)
+e2 fc ff 97                    ; 3568: bl -0xc78                      -> 0x28f0 (handle_resolve_rw)
+e0 00 00 b4                    ; 356c: cbz x0, +0x1c                  -> 0x3588 (.ebadf)
+e0 23 40 b9                    ; 3570: ldr w0, [sp, #0x20]            ; pollIdx
+e1 0b 42 29                    ; 3574: ldp w1, w2, [sp, #0x10]        ; op, target_h
+e3 13 43 29                    ; 3578: ldp w3, w4, [sp, #0x18]        ; events, tag
+45 00 00 94                    ; 357c: bl +0x114                      -> 0x3690 (poll_ctl_exec)
+03 00 00 14                    ; 3580: b +0x0c                        -> 0x358c (.done)
+1f 20 03 d5                    ; 3584: nop
+; .ebadf (3588):
+00 01 80 92                    ; 3588: mov x0, #-9
+; .done (358c):
+bf 03 00 91                    ; 358c: mov sp, x29
+fd 7b c4 a8                    ; 3590: ldp x29, x30, [sp], #0x40
+c0 03 5f d6                    ; 3594: ret
+`,
+  },
+
+  // === S31. slot_32_poll_wait at 0x35A0 (self_verified, 128 B <= 128 B) ===
+  // host_poll_wait(x0=ph, x1=out, w2=max, w3=timeout_ms) -> count (>=0) or -HOST_ERRNO
+  {
+    name: "slot_32_poll_wait", rva: 0x35a0, slotIndex: 32, unwind: "frame-fp-64-ehandler", kind: "self_verified",
+    hex: `
+fd 7b bc a9                    ; 35a0: stp x29, x30, [sp, #-0x40]!
+fd 03 00 91                    ; 35a4: mov x29, sp
+5f 00 01 71                    ; 35a8: cmp w2, #64
+49 00 00 54                    ; 35ac: b.ls +0x08                     -> 0x35b4
+02 08 80 52                    ; 35b0: mov w2, #64                    ; clamp max to 64
+e1 0b 00 f9                    ; 35b4: str x1, [sp, #0x10]            ; out
+e2 0f 03 29                    ; 35b8: stp w2, w3, [sp, #0x18]        ; max, timeout_ms
+a6 00 80 52                    ; 35bc: mov w6, #5                     ; mode = 5 (poll)
+cc fc ff 97                    ; 35c0: bl -0xcd0                      -> 0x28f0 (handle_resolve_rw -> x0=1, w7=pollIdx)
+60 02 00 b4                    ; 35c4: cbz x0, +0x4c                  -> 0x3610 (.ebadf)
+e7 23 00 b9                    ; 35c8: str w7, [sp, #0x20]            ; pollIdx
+e1 0b 40 f9                    ; 35cc: ldr x1, [sp, #0x10]            ; out
+e2 1b 40 b9                    ; 35d0: ldr w2, [sp, #0x18]            ; max
+42 ec 7c d3                    ; 35d4: lsl x2, x2, #4                 ; max * 16
+5a f8 ff 97                    ; 35d8: bl -0x1e98                     -> 0x1740 (check_out_buf)
+c0 01 00 b5                    ; 35dc: cbnz x0, +0x38                 -> 0x3614 (.done)
+e0 23 40 b9                    ; 35e0: ldr w0, [sp, #0x20]            ; pollIdx
+6b 00 00 94                    ; 35e4: bl +0x1ac                      -> 0x3790 (poll_wait_prep -> w0=nfds)
+e0 27 00 b9                    ; 35e8: str w0, [sp, #0x24]            ; nfds
+e1 1f 40 b9                    ; 35ec: ldr w1, [sp, #0x1c]            ; timeout_ms
+5c ff ff 97                    ; 35f0: bl -0x290                      -> 0x3360 (wsa_poll)
+1f 00 00 f1                    ; 35f4: cmp x0, #0
+ed 00 00 54                    ; 35f8: b.le +0x1c                     -> 0x3614 (.done)
+e0 27 40 b9                    ; 35fc: ldr w0, [sp, #0x24]            ; nfds
+e1 1b 40 b9                    ; 3600: ldr w1, [sp, #0x18]            ; max
+e2 0b 40 f9                    ; 3604: ldr x2, [sp, #0x10]            ; out
+52 01 00 94                    ; 3608: bl +0x548                      -> 0x3b50 (copy_poll_events_out)
+02 00 00 14                    ; 360c: b +0x08                        -> 0x3614 (.done)
+; .ebadf (3610):
+00 01 80 92                    ; 3610: mov x0, #-9
+; .done (3614):
+bf 03 00 91                    ; 3614: mov sp, x29
+fd 7b c4 a8                    ; 3618: ldp x29, x30, [sp], #0x40
+c0 03 5f d6                    ; 361c: ret
+`,
+  },
+
+  // === S32. poll_set_alloc at 0x3630 (self_verified, leaf, 84 B) ===
+  // Finds free poll set i in 0..1 at 0x24058, zeroes pollSets[i] (0x2A000 + i*2048), returns x0 = i or -24.
+  {
+    name: "poll_set_alloc", rva: 0x3630, slotIndex: -1, requiredAnySlot: [30], unwind: "leaf", kind: "self_verified",
+    hex: `
+01 01 00 b0                    ; 3630: adrp x1, +0x21000              -> 0x24000
+21 60 01 91                    ; 3634: add x1, x1, #0x58              -> 0x24058
+00 00 80 d2                    ; 3638: mov x0, #0
+22 00 40 b9                    ; 363c: ldr w2, [x1, #0]
+c2 00 00 34                    ; 3640: cbz w2, +0x18                  -> 0x3658 (.use)
+20 00 80 d2                    ; 3644: mov x0, #1
+22 04 40 b9                    ; 3648: ldr w2, [x1, #4]
+62 00 00 34                    ; 364c: cbz w2, +0x0c                  -> 0x3658 (.use)
+e0 02 80 92                    ; 3650: mov x0, #-24                   ; -EMFILE
+c0 03 5f d6                    ; 3654: ret
+; .use (3658):
+22 00 80 52                    ; 3658: mov w2, #1
+22 78 20 b8                    ; 365c: str w2, [x1, x0, lsl #2]
+23 01 00 f0                    ; 3660: adrp x3, +0x27000              -> 0x2A000 (pollSets)
+63 2c 00 8b                    ; 3664: add x3, x3, x0, lsl #11        ; + i * 2048
+04 00 80 d2                    ; 3668: mov x4, #0
+; .zloop (366c):
+7f 0c 00 b9                    ; 366c: str wzr, [x3, #12]             ; active = 0
+63 40 00 91                    ; 3670: add x3, x3, #16
+84 04 00 91                    ; 3674: add x4, x4, #1
+9f 00 02 f1                    ; 3678: cmp x4, #128
+83 ff ff 54                    ; 367c: b.lo -0x10                     -> 0x366c (.zloop)
+c0 03 5f d6                    ; 3680: ret
+`,
+  },
+
+  // === S33. poll_ctl_exec at 0x3690 (self_verified, leaf, 184 B) ===
+  // Input: w0=pollIdx (0..1), w1=op (1=ADD, 2=DEL, 3=MOD), w2=target_h, w3=events, w4=tag.
+  {
+    name: "poll_ctl_exec", rva: 0x3690, slotIndex: -1, requiredAnySlot: [31], unwind: "leaf", kind: "self_verified",
+    hex: `
+25 01 00 f0                    ; 3690: adrp x5, +0x27000              -> 0x2A000 (pollSets)
+00 00 00 12                    ; 3694: and w0, w0, #1
+a5 2c 00 8b                    ; 3698: add x5, x5, x0, lsl #11        ; x5 = &pollSets[pollIdx][0]
+06 00 80 92                    ; 369c: mov x6, #-1                    ; free_off = -1
+07 00 80 92                    ; 36a0: mov x7, #-1                    ; found_off = -1
+08 00 80 d2                    ; 36a4: mov x8, #0                     ; off = 0
+; .scan (36a8):
+a9 00 08 8b                    ; 36a8: add x9, x5, x8
+2a 0d 40 b9                    ; 36ac: ldr w10, [x9, #12]             ; active
+aa 00 00 35                    ; 36b0: cbnz w10, +0x14                -> 0x36c4 (.chk_match)
+df 04 00 b1                    ; 36b4: cmn x6, #1
+01 01 00 54                    ; 36b8: b.ne +0x20                     -> 0x36d8 (.next)
+e6 03 08 aa                    ; 36bc: mov x6, x8                     ; first free
+06 00 00 14                    ; 36c0: b +0x18                        -> 0x36d8 (.next)
+; .chk_match (36c4):
+2a 01 40 b9                    ; 36c4: ldr w10, [x9, #0]              ; target_h
+5f 01 02 6b                    ; 36c8: cmp w10, w2
+61 00 00 54                    ; 36cc: b.ne +0x0c                     -> 0x36d8 (.next)
+e7 03 08 aa                    ; 36d0: mov x7, x8                     ; found_off
+1f 20 03 d5                    ; 36d4: nop
+; .next (36d8):
+08 41 00 91                    ; 36d8: add x8, x8, #16
+1f 01 20 f1                    ; 36dc: cmp x8, #2048
+43 fe ff 54                    ; 36e0: b.lo -0x38                     -> 0x36a8 (.scan)
+; Dispatch on w1 (op): 1=ADD, 2=DEL, 3=MOD
+3f 04 00 71                    ; 36e4: cmp w1, #1
+e0 00 00 54                    ; 36e8: b.eq +0x1c                     -> 0x3704 (.add)
+3f 08 00 71                    ; 36ec: cmp w1, #2
+80 02 00 54                    ; 36f0: b.eq +0x50                     -> 0x3740 (.del)
+3f 0c 00 71                    ; 36f4: cmp w1, #3
+60 03 00 54                    ; 36f8: b.eq +0x6c                     -> 0x3764 (.mod)
+a0 02 80 92                    ; 36fc: mov x0, #-22                   ; -EINVAL
+c0 03 5f d6                    ; 3700: ret
+; .add (3704):
+ff 04 00 b1                    ; 3704: cmn x7, #1
+60 00 00 54                    ; 3708: b.eq +0x0c                     -> 0x3714
+00 02 80 92                    ; 370c: mov x0, #-17                   ; -EEXIST
+c0 03 5f d6                    ; 3710: ret
+df 04 00 b1                    ; 3714: cmn x6, #1
+61 00 00 54                    ; 3718: b.ne +0x0c                     -> 0x3724
+60 01 80 92                    ; 371c: mov x0, #-12                   ; -ENOMEM
+c0 03 5f d6                    ; 3720: ret
+c6 18 7c 92                    ; 3724: and x6, x6, #0x7f0             ; proved small bounded
+a9 00 06 8b                    ; 3728: add x9, x5, x6
+22 0d 00 29                    ; 372c: stp w2, w3, [x9, #0]           ; target_h, events
+2a 00 80 52                    ; 3730: mov w10, #1
+24 29 01 29                    ; 3734: stp w4, w10, [x9, #8]          ; tag, active=1
+00 00 80 d2                    ; 3738: mov x0, #0
+c0 03 5f d6                    ; 373c: ret
+; .del (3740):
+ff 04 00 b1                    ; 3740: cmn x7, #1
+61 00 00 54                    ; 3744: b.ne +0x0c                     -> 0x3750
+20 00 80 92                    ; 3748: mov x0, #-2                    ; -ENOENT
+c0 03 5f d6                    ; 374c: ret
+e7 18 7c 92                    ; 3750: and x7, x7, #0x7f0             ; proved small bounded
+a9 00 07 8b                    ; 3754: add x9, x5, x7
+3f 0d 00 b9                    ; 3758: str wzr, [x9, #12]             ; active = 0
+00 00 80 d2                    ; 375c: mov x0, #0
+c0 03 5f d6                    ; 3760: ret
+; .mod (3764):
+ff 04 00 b1                    ; 3764: cmn x7, #1
+61 00 00 54                    ; 3768: b.ne +0x0c                     -> 0x3774
+20 00 80 92                    ; 376c: mov x0, #-2                    ; -ENOENT
+c0 03 5f d6                    ; 3770: ret
+e7 18 7c 92                    ; 3774: and x7, x7, #0x7f0             ; proved small bounded
+a9 00 07 8b                    ; 3778: add x9, x5, x7
+23 05 00 b9                    ; 377c: str w3, [x9, #4]               ; events
+24 09 00 b9                    ; 3780: str w4, [x9, #8]               ; tag
+00 00 80 d2                    ; 3784: mov x0, #0
+c0 03 5f d6                    ; 3788: ret
+`,
+  },
+
+  // === S34. poll_wait_prep at 0x3790 (self_verified, leaf, 184 B) ===
+  // Input: w0 = pollIdx (0..1). Walks pollSets[pollIdx][0..127], populates wsaPollFds (0x2B000) and wsaPollTags (0x2B800).
+  // Output: x0 = nfds (0..128).
+  {
+    name: "poll_wait_prep", rva: 0x3790, slotIndex: -1, requiredAnySlot: [32], unwind: "leaf", kind: "self_verified",
+    hex: `
+21 01 00 f0                    ; 3790: adrp x1, +0x27000              -> 0x2A000 (pollSets)
+00 00 00 12                    ; 3794: and w0, w0, #1
+21 2c 00 8b                    ; 3798: add x1, x1, x0, lsl #11
+42 01 00 90                    ; 379c: adrp x2, +0x28000              -> 0x2B000 (wsaPollFds)
+43 01 00 90                    ; 37a0: adrp x3, +0x28000              -> 0x2B000
+63 00 20 91                    ; 37a4: add x3, x3, #0x800             -> 0x2B800 (wsaPollTags)
+04 01 00 f0                    ; 37a8: adrp x4, +0x23000              -> 0x26000 (handleTable)
+00 00 80 d2                    ; 37ac: mov x0, #0                     ; nfds = 0
+05 00 80 d2                    ; 37b0: mov x5, #0                     ; off = 0
+; .loop (37b4):
+26 00 05 8b                    ; 37b4: add x6, x1, x5
+c7 0c 40 b9                    ; 37b8: ldr w7, [x6, #12]              ; active
+e7 03 00 34                    ; 37bc: cbz w7, +0x7c                  -> 0x3838 (.next)
+c7 00 40 b9                    ; 37c0: ldr w7, [x6, #0]               ; target_h
+e8 3c 00 12                    ; 37c4: and w8, w7, #0xffff            ; idx
+1f 0d 00 71                    ; 37c8: cmp w8, #3
+63 03 00 54                    ; 37cc: b.lo +0x6c                     -> 0x3838 (.next)
+1f 01 10 71                    ; 37d0: cmp w8, #1024
+22 03 00 54                    ; 37d4: b.hs +0x64                     -> 0x3838 (.next)
+08 25 40 92                    ; 37d8: and x8, x8, #0x3ff
+89 10 08 8b                    ; 37dc: add x9, x4, x8, lsl #4         ; &handleTable[idx]
+ea 7c 10 53                    ; 37e0: lsr w10, w7, #16               ; gen
+2b 11 40 79                    ; 37e4: ldrh w11, [x9, #8]
+7f 01 0a 6b                    ; 37e8: cmp w11, w10
+61 02 00 54                    ; 37ec: b.ne +0x4c                     -> 0x3838 (.next)
+2b 29 40 39                    ; 37f0: ldrb w11, [x9, #10]            ; kind
+7f 11 00 71                    ; 37f4: cmp w11, #4                    ; socket?
+01 02 00 54                    ; 37f8: b.ne +0x40                     -> 0x3838 (.next)
+; Valid socket: write WSAPOLLFD at [x2 + (x0&0x7f)*16] and tag at [x3 + (x0&0x7f)*4]
+2a 01 40 f9                    ; 37fc: ldr x10, [x9, #0]              ; SOCKET
+0c 18 40 92                    ; 3800: and x12, x0, #0x7f             ; proved small bounded
+4b 10 0c 8b                    ; 3804: add x11, x2, x12, lsl #4
+6a 01 00 f9                    ; 3808: str x10, [x11, #0]             ; fd = SOCKET
+c7 04 40 b9                    ; 380c: ldr w7, [x6, #4]               ; host events
+0a 00 80 52                    ; 3810: mov w10, #0                    ; wsa events
+47 00 00 36                    ; 3814: tbz w7, #0, +0x08              -> 0x381c
+4a 01 18 32                    ; 3818: orr w10, w10, #0x100           ; POLLRDNORM
+47 00 10 36                    ; 381c: tbz w7, #2, +0x08              -> 0x3824
+4a 01 1c 32                    ; 3820: orr w10, w10, #0x10            ; POLLWRNORM
+6a 09 00 b9                    ; 3824: str w10, [x11, #8]             ; events (lo16) + revents=0 (hi16)
+c7 08 40 b9                    ; 3828: ldr w7, [x6, #8]               ; tag
+6b 08 0c 8b                    ; 382c: add x11, x3, x12, lsl #2
+67 01 00 b9                    ; 3830: str w7, [x11, #0]              ; wsaPollTags[nfds] = tag
+00 04 00 91                    ; 3834: add x0, x0, #1                 ; nfds++
+; .next (3838):
+a5 40 00 91                    ; 3838: add x5, x5, #16
+bf 00 20 f1                    ; 383c: cmp x5, #2048
+a3 fb ff 54                    ; 3840: b.lo -0x8c                     -> 0x37b4 (.loop)
+c0 03 5f d6                    ; 3844: ret
+`,
+  },
+
+  // === S35. poll_wait_unpack at 0x3850 (self_verified, leaf, 152 B) ===
+  // Input: w0 = nfds, w1 = max (<= 64). Translates wsaPollFds (0x2B000) + wsaPollTags (0x2B800)
+  // into staging buffer 0x2BA00 (HostPollEvent[0..count-1]). Output: x0 = outCount.
+  {
+    name: "poll_wait_unpack", rva: 0x3850, slotIndex: -1, requiredAnySlot: [32], unwind: "leaf", kind: "self_verified",
+    hex: `
+42 01 00 90                    ; 3850: adrp x2, +0x28000              -> 0x2B000 (wsaPollFds)
+43 01 00 90                    ; 3854: adrp x3, +0x28000              -> 0x2B000
+63 00 20 91                    ; 3858: add x3, x3, #0x800             -> 0x2B800 (wsaPollTags)
+44 01 00 90                    ; 385c: adrp x4, +0x28000              -> 0x2B000
+84 00 28 91                    ; 3860: add x4, x4, #0xa00             -> 0x2BA00 (stageOut)
+e5 03 00 2a                    ; 3864: mov w5, w0                     ; nfds
+00 00 80 d2                    ; 3868: mov x0, #0                     ; outCount = 0
+06 00 80 d2                    ; 386c: mov x6, #0                     ; i = 0
+; .loop (3870):
+df 00 05 6b                    ; 3870: cmp w6, w5
+82 03 00 54                    ; 3874: b.hs +0x70                     -> 0x38e4 (.done)
+1f 00 01 6b                    ; 3878: cmp w0, w1
+42 03 00 54                    ; 387c: b.hs +0x68                     -> 0x38e4 (.done)
+47 10 06 8b                    ; 3880: add x7, x2, x6, lsl #4
+e8 14 40 79                    ; 3884: ldrh w8, [x7, #10]             ; revents
+a8 02 00 34                    ; 3888: cbz w8, +0x54                  -> 0x38dc (.next)
+09 00 80 52                    ; 388c: mov w9, #0                     ; host_ev = 0
+1f 05 18 72                    ; 3890: tst w8, #0x300                 ; POLLRDNORM|POLLRDBAND
+40 00 00 54                    ; 3894: b.eq +0x08                     -> 0x389c
+29 01 00 32                    ; 3898: orr w9, w9, #1                 ; IN
+48 00 20 36                    ; 389c: tbz w8, #4, +0x08              -> 0x38a4
+29 01 1e 32                    ; 38a0: orr w9, w9, #4                 ; OUT
+aa 00 80 52                    ; 38a4: mov w10, #5                    ; POLLERR|POLLNVAL
+1f 01 0a 6a                    ; 38a8: tst w8, w10
+40 00 00 54                    ; 38ac: b.eq +0x08                     -> 0x38b4
+29 01 1d 32                    ; 38b0: orr w9, w9, #8                 ; ERR
+68 00 08 36                    ; 38b4: tbz w8, #1, +0x0c              -> 0x38c0 (skip HUP)
+49 00 00 37                    ; 38b8: tbnz w9, #0, +0x08             -> 0x38c0 (skip HUP if IN set)
+29 01 1c 32                    ; 38bc: orr w9, w9, #0x10              ; HUP
+; Store HostPollEvent at [x4 + (x0&0x3f)*16]
+e9 00 00 34                    ; 38c0: cbz w9, +0x1c                  -> 0x38dc (.next)
+6a 78 66 b8                    ; 38c4: ldr w10, [x3, x6, lsl #2]      ; tag
+0c 14 40 92                    ; 38c8: and x12, x0, #0x3f             ; proved small bounded
+8b 10 0c 8b                    ; 38cc: add x11, x4, x12, lsl #4
+6a 25 00 29                    ; 38d0: stp w10, w9, [x11, #0]         ; tag, events
+7f 05 00 f9                    ; 38d4: str xzr, [x11, #8]             ; reserved = 0
+00 04 00 91                    ; 38d8: add x0, x0, #1                 ; outCount++
+; .next (38dc):
+c6 04 00 91                    ; 38dc: add x6, x6, #1
+e4 ff ff 17                    ; 38e0: b -0x70                        -> 0x3870 (.loop)
+; .done (38e4):
+c0 03 5f d6                    ; 38e4: ret
+`,
+  },
+
+  // === S36. handle_resolve_rw_impl at 0x3900 (self_verified, leaf, 240 B) ===
+  // Input: x0 = host handle, w6 = mode (0=read, 1=write, 2=any file, 4=socket, 5=poll).
+  // Output: x0 = OS HANDLE/SOCKET/1 (or 0 on EBADF), w7 = flags/aux (bit7=0x80 for socket in modes 0/1; pollIdx in mode 5).
+  {
+    name: "handle_resolve_rw_impl", rva: 0x3900, slotIndex: -1, unwind: "leaf", kind: "self_verified",
+    hex: `
+07 00 80 52                    ; 3900: mov w7, #0
+1f 08 00 f1                    ; 3904: cmp x0, #2
+28 02 00 54                    ; 3908: b.hi +0x44                     -> 0x394c (.tbl)
+c6 00 00 35                    ; 390c: cbnz w6, +0x18                 -> 0x3924 (.chk_w)
+a0 01 00 b5                    ; 3910: cbnz x0, +0x34                 -> 0x3944 (.bad)
+04 01 00 b0                    ; 3914: adrp x4, +0x21000              -> 0x24000
+80 00 40 f9                    ; 3918: ldr x0, [x4, #0]
+07 00 00 14                    ; 391c: b +0x1c                        -> 0x3938 (.chk_std)
+1f 20 03 d5                    ; 3920: nop
+; .chk_w (3924):
+df 04 00 71                    ; 3924: cmp w6, #1
+e1 00 00 54                    ; 3928: b.ne +0x1c                     -> 0x3944 (.bad)
+c0 00 00 b4                    ; 392c: cbz x0, +0x18                  -> 0x3944 (.bad)
+04 01 00 b0                    ; 3930: adrp x4, +0x21000              -> 0x24000
+80 78 60 f8                    ; 3934: ldr x0, [x4, x0, lsl #3]
+; .chk_std (3938):
+04 04 00 91                    ; 3938: add x4, x0, #1
+9f 04 00 f1                    ; 393c: cmp x4, #1
+48 00 00 54                    ; 3940: b.hi +0x08                     -> 0x3948 (ret)
+; .bad (3944):
+00 00 80 d2                    ; 3944: mov x0, #0
+c0 03 5f d6                    ; 3948: ret
+; .tbl (394c):
+04 fc 60 d3                    ; 394c: lsr x4, x0, #32
+a4 ff ff b5                    ; 3950: cbnz x4, -0x0c                 -> 0x3944 (.bad)
+03 3c 00 12                    ; 3954: and w3, w0, #0xffff
+7f 0c 00 71                    ; 3958: cmp w3, #3
+43 ff ff 54                    ; 395c: b.lo -0x18                     -> 0x3944 (.bad)
+7f 00 10 71                    ; 3960: cmp w3, #1024
+02 ff ff 54                    ; 3964: b.hs -0x20                     -> 0x3944 (.bad)
+63 24 40 92                    ; 3968: and x3, x3, #0x3ff
+04 01 00 f0                    ; 396c: adrp x4, +0x23000              -> 0x26000 (handleTable)
+84 10 03 8b                    ; 3970: add x4, x4, x3, lsl #4
+05 7c 10 53                    ; 3974: lsr w5, w0, #16
+88 10 40 79                    ; 3978: ldrh w8, [x4, #8]
+1f 01 05 6b                    ; 397c: cmp w8, w5
+21 fe ff 54                    ; 3980: b.ne -0x3c                     -> 0x3944 (.bad)
+88 28 40 39                    ; 3984: ldrb w8, [x4, #10]             ; kind
+df 10 00 71                    ; 3988: cmp w6, #4
+a0 02 00 54                    ; 398c: b.eq +0x54                     -> 0x39e0 (.sock_only)
+df 14 00 71                    ; 3990: cmp w6, #5
+e0 02 00 54                    ; 3994: b.eq +0x5c                     -> 0x39f0 (.poll_only)
+; modes 0 (read), 1 (write), 2 (any file)
+1f 05 00 71                    ; 3998: cmp w8, #1
+41 01 00 54                    ; 399c: b.ne +0x28                     -> 0x39c4 (.maybe_sock_rw)
+87 2c 40 39                    ; 39a0: ldrb w7, [x4, #11]
+80 00 40 f9                    ; 39a4: ldr x0, [x4, #0]
+c7 00 00 36                    ; 39a8: tbz w7, #0, +0x18              -> 0x39c0 (.ok_ret)
+04 01 00 d0                    ; 39ac: adrp x4, +0x22000              -> 0x25000
+84 00 3e 91                    ; 39b0: add x4, x4, #0xf80             -> 0x25F80 (appendOvl)
+9f 7c 00 a9                    ; 39b4: stp xzr, xzr, [x4, #0]
+08 00 80 92                    ; 39b8: mov x8, #-1
+88 7c 01 a9                    ; 39bc: stp x8, xzr, [x4, #16]
+; .ok_ret (39c0):
+c0 03 5f d6                    ; 39c0: ret
+; .maybe_sock_rw (39c4): allow kind==4 in modes 0 and 1 ONLY
+df 08 00 71                    ; 39c4: cmp w6, #2
+e2 fb ff 54                    ; 39c8: b.hs -0x84                     -> 0x3944 (.bad)
+1f 11 00 71                    ; 39cc: cmp w8, #4
+a1 fb ff 54                    ; 39d0: b.ne -0x8c                     -> 0x3944 (.bad)
+07 10 80 52                    ; 39d4: mov w7, #0x80                  ; bit7 = is_socket
+80 00 40 f9                    ; 39d8: ldr x0, [x4, #0]
+c0 03 5f d6                    ; 39dc: ret
+; .sock_only (39e0):
+1f 11 00 71                    ; 39e0: cmp w8, #4
+01 fb ff 54                    ; 39e4: b.ne -0xa0                     -> 0x3944 (.bad)
+80 00 40 f9                    ; 39e8: ldr x0, [x4, #0]
+c0 03 5f d6                    ; 39ec: ret
+; .poll_only (39f0):
+1f 15 00 71                    ; 39f0: cmp w8, #5
+81 fa ff 54                    ; 39f4: b.ne -0xb0                     -> 0x3944 (.bad)
+87 0c 40 b9                    ; 39f8: ldr w7, [x4, #12]              ; pollIdx
+80 00 40 f9                    ; 39fc: ldr x0, [x4, #0]               ; 1
+c0 03 5f d6                    ; 3a00: ret
+`,
+  },
+
+  // === S37. map_wsa_err at 0x3A10 (self_verified, leaf, 212 B) ===
+  // Input: w0 = WSAGetLastError(). Output: x0 = -HOST_ERRNO.
+  {
+    name: "map_wsa_err", rva: 0x3a10, slotIndex: -1, requiredAnySlot: [1, 2, 3, 17, 26, 27, 28, 29, 32], unwind: "leaf", kind: "self_verified",
+    hex: `
+01 e2 84 52                    ; 3a10: mov w1, #10000
+00 00 01 4b                    ; 3a14: sub w0, w0, w1                 ; delta = wsaErr - 10000
+82 00 80 92                    ; 3a18: mov x2, #-5                    ; default -EIO
+1f 10 00 71                    ; 3a1c: cmp w0, #4                     ; WSAEINTR -> -4
+63 00 80 92                    ; 3a20: mov x3, #-4
+62 00 82 9a                    ; 3a24: csel x2, x3, x2, eq
+1f 24 00 71                    ; 3a28: cmp w0, #9                     ; WSAEBADF -> -9
+03 01 80 92                    ; 3a2c: mov x3, #-9
+62 00 82 9a                    ; 3a30: csel x2, x3, x2, eq
+1f 98 00 71                    ; 3a34: cmp w0, #38                    ; WSAENOTSOCK -> -9
+62 00 82 9a                    ; 3a38: csel x2, x3, x2, eq
+1f 34 00 71                    ; 3a3c: cmp w0, #13                    ; WSAEACCES -> -13
+83 01 80 92                    ; 3a40: mov x3, #-13
+62 00 82 9a                    ; 3a44: csel x2, x3, x2, eq
+1f 38 00 71                    ; 3a48: cmp w0, #14                    ; WSAEFAULT -> -14
+a3 01 80 92                    ; 3a4c: mov x3, #-14
+62 00 82 9a                    ; 3a50: csel x2, x3, x2, eq
+1f 58 00 71                    ; 3a54: cmp w0, #22                    ; WSAEINVAL -> -22
+a3 02 80 92                    ; 3a58: mov x3, #-22
+62 00 82 9a                    ; 3a5c: csel x2, x3, x2, eq
+1f 60 00 71                    ; 3a60: cmp w0, #24                    ; WSAEMFILE -> -24
+e3 02 80 92                    ; 3a64: mov x3, #-24
+62 00 82 9a                    ; 3a68: csel x2, x3, x2, eq
+1f 8c 00 71                    ; 3a6c: cmp w0, #35                    ; WSAEWOULDBLOCK -> -11
+43 01 80 92                    ; 3a70: mov x3, #-11
+62 00 82 9a                    ; 3a74: csel x2, x3, x2, eq
+1f 90 00 71                    ; 3a78: cmp w0, #36                    ; WSAEINPROGRESS -> -11
+62 00 82 9a                    ; 3a7c: csel x2, x3, x2, eq
+1f c0 00 71                    ; 3a80: cmp w0, #48                    ; WSAEADDRINUSE -> -98
+23 0c 80 92                    ; 3a84: mov x3, #-98
+62 00 82 9a                    ; 3a88: csel x2, x3, x2, eq
+1f c4 00 71                    ; 3a8c: cmp w0, #49                    ; WSAEADDRNOTAVAIL -> -99
+43 0c 80 92                    ; 3a90: mov x3, #-99
+62 00 82 9a                    ; 3a94: csel x2, x3, x2, eq
+1f d4 00 71                    ; 3a98: cmp w0, #53                    ; WSAECONNABORTED -> -104
+e3 0c 80 92                    ; 3a9c: mov x3, #-104
+62 00 82 9a                    ; 3aa0: csel x2, x3, x2, eq
+1f d8 00 71                    ; 3aa4: cmp w0, #54                    ; WSAECONNRESET -> -104
+62 00 82 9a                    ; 3aa8: csel x2, x3, x2, eq
+1f e4 00 71                    ; 3aac: cmp w0, #57                    ; WSAENOTCONN -> -107
+43 0d 80 92                    ; 3ab0: mov x3, #-107
+62 00 82 9a                    ; 3ab4: csel x2, x3, x2, eq
+1f f0 00 71                    ; 3ab8: cmp w0, #60                    ; WSAETIMEDOUT -> -110
+a3 0d 80 92                    ; 3abc: mov x3, #-110
+62 00 82 9a                    ; 3ac0: csel x2, x3, x2, eq
+1f f4 00 71                    ; 3ac4: cmp w0, #61                    ; WSAECONNREFUSED -> -111
+c3 0d 80 92                    ; 3ac8: mov x3, #-111
+62 00 82 9a                    ; 3acc: csel x2, x3, x2, eq
+e0 03 02 aa                    ; 3ad0: mov x0, x2
+c0 03 5f d6                    ; 3ad4: ret
+`,
+  },
+
+  // === S38. alloc_or_close_sock at 0x3B00 (self_verified, frame-fp-32-ehandler, 52 B) ===
+  // Input: x0 = SOCKET. Allocates handleTable kind=4; on EMFILE closes socket and returns -24.
+  {
+    name: "alloc_or_close_sock", rva: 0x3b00, slotIndex: -1, requiredAnySlot: [26, 27, 28], unwind: "frame-fp-32-ehandler", kind: "self_verified",
+    hex: `
+fd 7b be a9                    ; 3b00: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 3b04: mov x29, sp
+e0 0b 00 f9                    ; 3b08: str x0, [sp, #0x10]
+81 00 80 52                    ; 3b0c: mov w1, #4                     ; kind = 4 (socket)
+02 00 80 52                    ; 3b10: mov w2, #0
+a7 fb ff 97                    ; 3b14: bl -0x1164                     -> 0x29b0 (handle_alloc)
+80 00 f8 b6                    ; 3b18: tbz x0, #63, +0x10             -> 0x3b28 (.done)
+e0 0b 40 f9                    ; 3b1c: ldr x0, [sp, #0x10]
+2c fb ff 97                    ; 3b20: bl -0x1350                     -> 0x27d0 (wsa_closesocket)
+e0 02 80 92                    ; 3b24: mov x0, #-24                   ; -EMFILE
+; .done (3b28):
+bf 03 00 91                    ; 3b28: mov sp, x29
+fd 7b c2 a8                    ; 3b2c: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 3b30: ret
+`,
+  },
+
+  // === S39. copy_poll_events_out at 0x3B50 (self_verified, frame-fp-64-ehandler, 88 B) ===
+  // Input: w0 = nfds, w1 = max, x2 = guest out. Unpacks via poll_wait_unpack to 0x2BA00, then copies
+  // each 16 B event into guest out via copy_poll_event_out (each bounded by check_out_buf(ptr, 16)).
+  // Output: x0 = outCount (or -EFAULT).
+  {
+    name: "copy_poll_events_out", rva: 0x3b50, slotIndex: -1, requiredAnySlot: [32], unwind: "frame-fp-64-ehandler", kind: "self_verified",
+    hex: `
+fd 7b bc a9                    ; 3b50: stp x29, x30, [sp, #-0x40]!
+fd 03 00 91                    ; 3b54: mov x29, sp
+e2 0b 00 f9                    ; 3b58: str x2, [sp, #0x10]            ; guest out
+3d ff ff 97                    ; 3b5c: bl -0x30c                      -> 0x3850 (poll_wait_unpack -> x0=outCount)
+e0 0f 00 f9                    ; 3b60: str x0, [sp, #0x18]            ; outCount
+ff 13 00 f9                    ; 3b64: str xzr, [sp, #0x20]           ; i = 0
+; .loop (3b68):
+e4 13 40 f9                    ; 3b68: ldr x4, [sp, #0x20]            ; i
+e5 0f 40 f9                    ; 3b6c: ldr x5, [sp, #0x18]            ; outCount
+9f 00 05 eb                    ; 3b70: cmp x4, x5
+82 01 00 54                    ; 3b74: b.hs +0x30                     -> 0x3ba4 (.ok)
+e1 0b 40 f9                    ; 3b78: ldr x1, [sp, #0x10]            ; guest out
+21 10 04 8b                    ; 3b7c: add x1, x1, x4, lsl #4         ; out + i*16
+43 01 00 90                    ; 3b80: adrp x3, +0x28000              -> 0x2B000
+63 00 28 91                    ; 3b84: add x3, x3, #0xa00             -> 0x2BA00 (stageOut)
+63 10 04 8b                    ; 3b88: add x3, x3, x4, lsl #4         ; stageOut + i*16
+0d 00 00 94                    ; 3b8c: bl +0x34                       -> 0x3bc0 (copy_poll_event_out)
+c0 00 00 b5                    ; 3b90: cbnz x0, +0x18                 -> 0x3ba8 (.done: error)
+e4 13 40 f9                    ; 3b94: ldr x4, [sp, #0x20]
+84 04 00 91                    ; 3b98: add x4, x4, #1
+e4 13 00 f9                    ; 3b9c: str x4, [sp, #0x20]
+f2 ff ff 17                    ; 3ba0: b -0x38                        -> 0x3b68 (.loop)
+; .ok (3ba4):
+e0 0f 40 f9                    ; 3ba4: ldr x0, [sp, #0x18]            ; return outCount
+; .done (3ba8):
+bf 03 00 91                    ; 3ba8: mov sp, x29
+fd 7b c4 a8                    ; 3bac: ldp x29, x30, [sp], #0x40
+c0 03 5f d6                    ; 3bb0: ret
+`,
+  },
+
+  // === S40. copy_poll_event_out at 0x3BC0 (self_verified, frame-fp-32-ehandler, 52 B) ===
+  // Input: x1 = guest dst (16 B), x3 = src (in .shim 0x2BA00+). Saves x3 across check_out_buf(x1, 16) then stp [x1, #0].
+  {
+    name: "copy_poll_event_out", rva: 0x3bc0, slotIndex: -1, requiredAnySlot: [32], unwind: "frame-fp-32-ehandler", kind: "self_verified",
+    hex: `
+fd 7b be a9                    ; 3bc0: stp x29, x30, [sp, #-0x20]!
+fd 03 00 91                    ; 3bc4: mov x29, sp
+e3 0b 00 f9                    ; 3bc8: str x3, [sp, #0x10]            ; save src
+02 02 80 d2                    ; 3bcc: mov x2, #16
+dc f6 ff 97                    ; 3bd0: bl -0x2490                     -> 0x1740 (check_out_buf)
+a0 00 00 b5                    ; 3bd4: cbnz x0, +0x14                 -> 0x3be8 (.done)
+e3 0b 40 f9                    ; 3bd8: ldr x3, [sp, #0x10]            ; restore src
+64 14 40 a9                    ; 3bdc: ldp x4, x5, [x3, #0]
+24 14 00 a9                    ; 3be0: stp x4, x5, [x1, #0]
+00 00 80 d2                    ; 3be4: mov x0, #0
+; .done (3be8):
+bf 03 00 91                    ; 3be8: mov sp, x29
+fd 7b c2 a8                    ; 3bec: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 3bf0: ret
 `,
   },
 ];
