@@ -380,6 +380,67 @@ test("live darwin-aarch64 guest-exec-macos conformance, Seatbelt, timeout, SIGTR
   assert.equal(catRes.stdout, utf8Sample);
   assert.equal(catRes.sandbox, "seatbelt");
 
+  // 2a. Phase 10 full Core 0..11 native conformance on darwin-aarch64
+  const coreInsns: number[] = [];
+  const emitW = (w: number): void => {
+    coreInsns.push(w >>> 0);
+  };
+  const blSlot = (slotIdx: number): void => {
+    const curOff = coreInsns.length * 4;
+    const imm26 = ((slotOffset(slotIdx) - curOff) >> 2) & 0x03ffffff;
+    emitW((0x94000000 | imm26) >>> 0);
+  };
+  const failFixups: Array<{ idx: number; cond: number }> = [];
+  const bCondFail = (cond: number): void => {
+    failFixups.push({ idx: coreInsns.length, cond });
+    emitW(0x54000000 | cond);
+  };
+  emitW(0xf9401413); // ldr x19, [x0, #40] (scratch_ptr)
+  emitW(0xaa1303e0); emitW(0xd2800401); blSlot(10); // host_sys_info(x19, 32)
+  emitW(0xf100041f); bCondFail(0xb);
+  emitW(0xf100801f); bCondFail(0x8);
+  emitW(0xaa0003f4); // x20 = sys_info len
+  emitW(0x52800741); emitW(0x39008261); // scratch[32] = ':'
+  emitW(0x52800141); emitW(0x39009661); // scratch[37] = '\n'
+  emitW(0x91008660); emitW(0xd2800081); blSlot(11); // host_user_name(x19+33, 4)
+  emitW(0xf100101f); bCondFail(0x1);
+  blSlot(6); emitW(0xf100001f); bCondFail(0x0); emitW(0xaa0003f5); // clock_mono_ns -> x21
+  blSlot(7); emitW(0xf100001f); bCondFail(0x0); // clock_wall_ns > 0
+  emitW(0xd2909000); emitW(0xf2a003c0); blSlot(8); emitW(0xf100001f); bCondFail(0x1); // sleep_ns(2ms)
+  blSlot(6); emitW(0xeb15001f); bCondFail(0x3); // monotonic >= x21
+  emitW(0x91010260); emitW(0xd2800401); blSlot(9); emitW(0xf100801f); bCondFail(0x1); // get_random(32)
+  emitW(0xd2820000); blSlot(4); emitW(0xf100001f); bCondFail(0xd); emitW(0xaa0003f6); // mem_alloc(4096) -> x22
+  emitW(0xd2800541); emitW(0xf90002c1); emitW(0xf94002c2); emitW(0xf100a85f); bCondFail(0x1); // rw check
+  emitW(0xaa1603e0); emitW(0xd2820001); blSlot(5); emitW(0xf100001f); bCondFail(0x1); // mem_free
+  emitW(0xd2800000); blSlot(3); emitW(0xb100241f); bCondFail(0x1); // close(0) == -9
+  emitW(0xd2800060); emitW(0xf2a00020); blSlot(3); emitW(0xb100241f); bCondFail(0x1); // close(0x10003) == -9
+  emitW(0xd2800020); emitW(0xaa1303e1); emitW(0xaa1403e2); blSlot(2);
+  emitW(0xd2800020); emitW(0x91008261); emitW(0xd28000c2); blSlot(2);
+  emitW(0xd2800000); blSlot(0);
+  const failIdx = coreInsns.length;
+  emitW(0xd2800020); blSlot(0);
+  for (const f of failFixups) {
+    const imm19 = (failIdx - f.idx) & 0x7ffff;
+    coreInsns[f.idx] = (0x54000000 | (imm19 << 5) | f.cond) >>> 0;
+  }
+  const coreProgBytes: number[] = [];
+  for (const w of coreInsns) {
+    coreProgBytes.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+  }
+  const coreRes = runDarwinPortableNative({
+    coreBytes: coreProgBytes,
+    allowedHostSlots: [
+      "host_exit", "host_write", "host_close", "host_mem_alloc", "host_mem_free",
+      "host_clock_mono_ns", "host_clock_wall_ns", "host_sleep_ns",
+      "host_get_random", "host_sys_info", "host_user_name",
+    ],
+    guestExecPath: helper,
+  });
+  assert.equal(coreRes.ok, true, coreRes.error);
+  assert.equal(coreRes.outcome, "exited");
+  assert.equal(coreRes.exit, 0);
+  assert.equal(coreRes.stdout, "darwin aarch64:user\n");
+
   // 2b. Non-executable helper returns exec_error cleanly without throwing (PRRT_kwDOSejWrM7I1V5t)
   const nonExecDir = mkdtempSync(join(tmpdir(), "zl-darwin-noexec-"));
   try {

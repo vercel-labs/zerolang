@@ -16,6 +16,8 @@
 import { decodeLeaf, type DecodedInsn } from "../verify/decode-x64.ts";
 import { resolveAllowedHostSlots } from "./host-abi.ts";
 import {
+  WIN32_X64_BCRYPT_IAT_RVA,
+  WIN32_X64_BCRYPT_IMPORTS,
   WIN32_X64_KERNEL32_IMPORTS,
   WIN32_X64_LAYOUT,
   WIN32_X64_MAX_AUDITED_THUNK_BYTES,
@@ -55,11 +57,20 @@ export const FIXED_WIN32_X64_STARTUP_IMPORTS: readonly string[] = [
   "WideCharToMultiByte",
 ];
 
-/** Per-slot additional `KERNEL32.dll` imports for the Phase 8 3-slot Win32 x64 slice. */
+/** Per-slot additional `KERNEL32.dll` / `bcrypt.dll` imports for the Phase 10 Core `0..11` Win32 x64 slice. */
 export const WIN32_X64_SLOT_IMPORTS: Readonly<Record<number, readonly string[]>> = {
   0: ["ExitProcess"],
   1: ["GetLastError", "ReadFile"],
   2: ["GetLastError", "WriteFile"],
+  3: ["CloseHandle", "GetLastError"],
+  4: ["VirtualAlloc"],
+  5: ["VirtualFree"],
+  6: ["QueryPerformanceCounter", "QueryPerformanceFrequency"],
+  7: ["GetSystemTimePreciseAsFileTime"],
+  8: ["Sleep"],
+  9: ["BCryptGenRandom"],
+  10: [],
+  11: [],
 };
 
 export type Win32AbiSeamChunkReport = {
@@ -156,6 +167,9 @@ export function verifyWin32X64AbiSeam(
   const iatMap = new Map<number, string>();
   for (let i = 0; i < WIN32_X64_KERNEL32_IMPORTS.length; i++) {
     iatMap.set(WIN32_X64_LAYOUT.iatRva + i * 8, WIN32_X64_KERNEL32_IMPORTS[i]!);
+  }
+  for (let i = 0; i < WIN32_X64_BCRYPT_IMPORTS.length; i++) {
+    iatMap.set(WIN32_X64_BCRYPT_IAT_RVA + i * 8, WIN32_X64_BCRYPT_IMPORTS[i]!);
   }
 
   const chunkEntryRvas = new Set<number>();

@@ -9,6 +9,7 @@ import {
   PORTABLE_CAT_X64,
   PORTABLE_ECHO_X64,
   PORTABLE_WC_X64,
+  WIN32_X64_BCRYPT_IMPORTS,
   WIN32_X64_KERNEL32_IMPORTS,
   WIN32_X64_LAYOUT,
   WIN32_X64_MAX_AUDITED_THUNK_BYTES,
@@ -22,6 +23,7 @@ import {
   parsePilotBytes,
   parseWin32GuestExecJson,
   runWin32PortableNative,
+  slotOffset,
   verifyWin32X64AbiSeam,
   verifyWin32X64PeRederivation,
   type Win32X64ShimChunk,
@@ -55,8 +57,8 @@ test("verifyWin32X64AbiSeam proves all 9 audited Win64 shim chunks under hard by
     `max thunk ${String(seam.maxThunkBytes)} B > ceiling ${String(WIN32_X64_MAX_AUDITED_THUNK_BYTES)} B`,
   );
 
-  // Every observed IAT call must be inside the pinned 12-entry KERNEL32 allowlist.
-  const pinned = new Set<string>(WIN32_X64_KERNEL32_IMPORTS);
+  // Every observed IAT call must be inside the pinned KERNEL32 + bcrypt allowlists.
+  const pinned = new Set<string>([...WIN32_X64_KERNEL32_IMPORTS, ...WIN32_X64_BCRYPT_IMPORTS]);
   for (const api of seam.importsObserved) {
     assert.equal(pinned.has(api), true, `unexpected IAT import ${api}`);
   }
@@ -69,21 +71,33 @@ test("verifyWin32X64AbiSeam proves all 9 audited Win64 shim chunks under hard by
     assert.equal(derived.imports.includes("ReadFile"), false);
   }
 
-  const unimpl = deriveWin32X64ImportAllowlist(["host_exit", "host_clock_mono_ns"]);
+  const derivedCore = deriveWin32X64ImportAllowlist([
+    "host_exit", "host_read", "host_write", "host_close",
+    "host_mem_alloc", "host_mem_free", "host_clock_mono_ns", "host_clock_wall_ns",
+    "host_sleep_ns", "host_get_random", "host_sys_info", "host_user_name",
+  ]);
+  assert.equal(derivedCore.ok, true);
+  if (derivedCore.ok) {
+    assert.equal(derivedCore.imports.includes("BCryptGenRandom"), true);
+    assert.equal(derivedCore.imports.includes("VirtualAlloc"), true);
+    assert.equal(derivedCore.imports.includes("QueryPerformanceCounter"), true);
+  }
+
+  const unimpl = deriveWin32X64ImportAllowlist(["host_exit", "host_open"]);
   assert.equal(unimpl.ok, false);
   if (!unimpl.ok) assert.equal(unimpl.code, "win32-slot-not-implemented");
 });
 
 test("verifyWin32X64AbiSeam fails closed on adversarial shim violations", () => {
-  // 1. Unpinned IAT call target (`0x1C080` outside 12-entry IAT)
+  // 1. Unpinned IAT call target (`0x1C0D0` outside pinned IAT)
   const badIat: Win32X64ShimChunk[] = [
     {
       name: "bad_iat",
       rva: 0x1420,
       slotIndex: 0,
       unwind: "frame-rbp-ehandler",
-      // prolog (12 B) + `ff 15 4e ac 01 00` -> 0x1432 + 0x1ac4e = 0x1C080 (unpinned!) + ud2
-      hex: "55 48 89 e5 48 83 e4 f0 48 83 ec 20  ff 15 4e ac 01 00  0f 0b",
+      // prolog (12 B) + `ff 15 9e ac 01 00` -> 0x1432 + 0x1ac9e = 0x1C0D0 (unpinned!) + ud2
+      hex: "55 48 89 e5 48 83 e4 f0 48 83 ec 20  ff 15 9e ac 01 00  0f 0b",
     },
   ];
   const r1 = verifyWin32X64AbiSeam(badIat);
@@ -233,10 +247,10 @@ test("packWin32X64PortablePe refuses unsafe stores and unrepresentable frames, e
   assert.equal(dynFrame.ok, false);
   if (!dynFrame.ok) assert.equal(dynFrame.code, "win32-unrepresentable-frame");
 
-  // 3. Refuse unimplemented slot in Phase 8 3-slot slice
+  // 3. Refuse unimplemented Phase 11+ slot (`host_open`)
   const unimplSlot = packWin32X64PortablePe({
     coreBytes: parsePilotBytes(PORTABLE_ECHO_X64),
-    allowedHostSlots: ["host_exit", "host_write", "host_clock_mono_ns"],
+    allowedHostSlots: ["host_exit", "host_write", "host_open"],
   });
   assert.equal(unimplSlot.ok, false);
   if (!unimplSlot.ok) assert.equal(unimplSlot.code, "win32-slot-not-implemented");
@@ -266,7 +280,7 @@ test("packWin32X64PortablePe refuses unsafe stores and unrepresentable frames, e
       assert.ok(audit.relocEntryCount >= 1);
       assert.ok(audit.pdataCount >= 6);
       assert.equal(audit.thunkEhandlerCount, spec.allowedHostSlots.length);
-      assert.deepEqual(audit.importedDlls, ["KERNEL32.dll"]);
+      assert.deepEqual(audit.importedDlls, ["KERNEL32.dll", "bcrypt.dll"]);
     }
 
     const rederivOk = verifyWin32X64PeRederivation(packed.image, coreBytes, spec.allowedHostSlots);
@@ -299,6 +313,15 @@ test("packWin32X64PortablePe refuses unsafe stores and unrepresentable frames, e
     const rRes = inspectWin32X64PeHeaders(strippedReloc);
     assert.equal(rRes.ok, false);
     if (!rRes.ok) assert.equal(rRes.code, "pe-relocs-stripped");
+
+    // Disallowed bcrypt.dll function import must fail closed
+    const badBcrypt = Uint8Array.from(framed.image);
+    const bcIlt = new DataView(badBcrypt.buffer).getUint32(0x1c100 + 20, true);
+    const bcHint = new DataView(badBcrypt.buffer).getUint32(bcIlt, true);
+    badBcrypt.set(Buffer.from("BCryptEvil\0", "ascii"), bcHint + 2);
+    const bRes = inspectWin32X64PeHeaders(badBcrypt);
+    assert.equal(bRes.ok, false);
+    if (!bRes.ok) assert.equal(bRes.code, "pe-disallowed-import");
   }
 });
 
@@ -420,6 +443,58 @@ test(
     assert.equal(framedRes.outcome, "exited");
     assert.equal(framedRes.exit, 0);
     assert.equal(framedRes.stdout, "O");
+
+    // 4b. Phase 10 full Core 0..11 native conformance on win32-x86_64
+    const le32 = (v: number): number[] => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
+    const coreX64: number[] = [];
+    const callSlotX64 = (slotIdx: number): void => {
+      const rel = slotOffset(slotIdx) - (coreX64.length + 5);
+      coreX64.push(0xe8, ...le32(rel));
+    };
+    const failFixupsX64: number[] = [];
+    const jccFailX64 = (op2: number): void => {
+      coreX64.push(0x0f, op2, 0, 0, 0, 0);
+      failFixupsX64.push(coreX64.length);
+    };
+    coreX64.push(0x4c, 0x8b, 0x67, 0x28); // r12 = scratch_ptr
+    coreX64.push(0x4c, 0x89, 0xe7, 0xbe, ...le32(64)); callSlotX64(10); // host_sys_info == 12
+    coreX64.push(0x48, 0x83, 0xf8, 12); jccFailX64(0x85);
+    coreX64.push(0x41, 0xc6, 0x44, 0x24, 12, 0x3a); // ':'
+    coreX64.push(0x49, 0x8d, 0x7c, 0x24, 13, 0xbe, ...le32(32)); callSlotX64(11); // host_user_name == 4
+    coreX64.push(0x48, 0x83, 0xf8, 4); jccFailX64(0x85);
+    coreX64.push(0x41, 0xc6, 0x44, 0x24, 17, 0x0a); // '\n'
+    callSlotX64(6); coreX64.push(0x48, 0x85, 0xc0); jccFailX64(0x84); coreX64.push(0x49, 0x89, 0xc5); // mono -> r13
+    callSlotX64(7); coreX64.push(0x48, 0x85, 0xc0); jccFailX64(0x84); // wall > 0
+    coreX64.push(0xbf, ...le32(2000000)); callSlotX64(8); coreX64.push(0x48, 0x85, 0xc0); jccFailX64(0x85); // sleep 2ms
+    callSlotX64(6); coreX64.push(0x4c, 0x39, 0xe8); jccFailX64(0x82); // monotonic >= r13
+    coreX64.push(0x49, 0x8d, 0x7c, 0x24, 64, 0xbe, ...le32(32)); callSlotX64(9); coreX64.push(0x48, 0x83, 0xf8, 32); jccFailX64(0x85);
+    coreX64.push(0xbf, ...le32(4096)); callSlotX64(4); coreX64.push(0x48, 0x85, 0xc0); jccFailX64(0x8e); coreX64.push(0x49, 0x89, 0xc6);
+    coreX64.push(0x4c, 0x89, 0xf7, 0xbe, ...le32(16)); callSlotX64(9); coreX64.push(0x48, 0x83, 0xf8, 16); jccFailX64(0x85);
+    coreX64.push(0x49, 0xc7, 0x06, 0x2a, 0x00, 0x00, 0x00, 0x49, 0x83, 0x3e, 0x2a); jccFailX64(0x85);
+    coreX64.push(0x4c, 0x89, 0xf7, 0xbe, ...le32(4096)); callSlotX64(5); coreX64.push(0x48, 0x85, 0xc0); jccFailX64(0x85);
+    coreX64.push(0x31, 0xff); callSlotX64(3); coreX64.push(0x48, 0x83, 0xf8, 0xf7); jccFailX64(0x85);
+    coreX64.push(0xbf, ...le32(0x10003)); callSlotX64(3); coreX64.push(0x48, 0x83, 0xf8, 0xf7); jccFailX64(0x85);
+    coreX64.push(0xbf, ...le32(1), 0x4c, 0x89, 0xe6, 0xba, ...le32(18)); callSlotX64(2);
+    coreX64.push(0x31, 0xff); callSlotX64(0);
+    const failPosX64 = coreX64.length;
+    coreX64.push(0xbf, ...le32(1)); callSlotX64(0);
+    for (const endPos of failFixupsX64) {
+      const b = le32(failPosX64 - endPos);
+      for (let k = 0; k < 4; k++) coreX64[endPos - 4 + k] = b[k]!;
+    }
+    const coreX64Res = runWin32PortableNative({
+      coreBytes: coreX64,
+      allowedHostSlots: [
+        "host_exit", "host_write", "host_close", "host_mem_alloc", "host_mem_free",
+        "host_clock_mono_ns", "host_clock_wall_ns", "host_sleep_ns",
+        "host_get_random", "host_sys_info", "host_user_name",
+      ],
+      helperPath: helper,
+    });
+    assert.equal(coreX64Res.ok, true, coreX64Res.error);
+    assert.equal(coreX64Res.outcome, "exited");
+    assert.equal(coreX64Res.exit, 0);
+    assert.equal(coreX64Res.stdout, "win32 x86_64:user\n");
 
     // 5. Infinite-loop timeout enforced cleanly by Job Object + deadline
     const loopRes = runWin32PortableNative({

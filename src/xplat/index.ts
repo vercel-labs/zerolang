@@ -249,6 +249,8 @@ export {
   type VirtualHostRunResult,
 } from "./virtual-host.ts";
 export {
+  WIN32_X64_BCRYPT_IAT_RVA,
+  WIN32_X64_BCRYPT_IMPORTS,
   WIN32_X64_KERNEL32_IMPORTS,
   WIN32_X64_LAYOUT,
   WIN32_X64_MAX_AUDITED_THUNK_BYTES,
@@ -291,6 +293,8 @@ export {
   type Win32UnwindFrame,
 } from "./run-win32.ts";
 export {
+  WIN32_ARM64_BCRYPT_IAT_RVA,
+  WIN32_ARM64_BCRYPT_IMPORTS,
   WIN32_ARM64_BRK_WORD,
   WIN32_ARM64_KERNEL32_IMPORTS,
   WIN32_ARM64_LAYOUT,

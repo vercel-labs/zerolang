@@ -66,19 +66,32 @@ export const WIN32_X64_LAYOUT = {
 
 /** Fixed `KERNEL32.dll` IAT imports at `0x1C000 + index * 8`. */
 export const WIN32_X64_KERNEL32_IMPORTS: readonly string[] = [
-  "ExitProcess",                 // 0:  0x1C000
-  "TerminateProcess",            // 1:  0x1C008
-  "GetStdHandle",                // 2:  0x1C010
-  "ReadFile",                    // 3:  0x1C018
-  "WriteFile",                   // 4:  0x1C020
-  "GetLastError",                // 5:  0x1C028
-  "VirtualProtect",              // 6:  0x1C030
-  "SetErrorMode",                // 7:  0x1C038
-  "AddVectoredExceptionHandler", // 8:  0x1C040
-  "GetCommandLineW",             // 9:  0x1C048
-  "WideCharToMultiByte",         // 10: 0x1C050
-  "IsDebuggerPresent",           // 11: 0x1C058
+  "ExitProcess",                    // 0:  0x1C000
+  "TerminateProcess",               // 1:  0x1C008
+  "GetStdHandle",                   // 2:  0x1C010
+  "ReadFile",                       // 3:  0x1C018
+  "WriteFile",                      // 4:  0x1C020
+  "GetLastError",                   // 5:  0x1C028
+  "VirtualProtect",                 // 6:  0x1C030
+  "SetErrorMode",                   // 7:  0x1C038
+  "AddVectoredExceptionHandler",    // 8:  0x1C040
+  "GetCommandLineW",                // 9:  0x1C048
+  "WideCharToMultiByte",            // 10: 0x1C050
+  "IsDebuggerPresent",              // 11: 0x1C058
+  "CloseHandle",                    // 12: 0x1C060
+  "VirtualAlloc",                   // 13: 0x1C068
+  "VirtualFree",                    // 14: 0x1C070
+  "QueryPerformanceCounter",        // 15: 0x1C078
+  "QueryPerformanceFrequency",      // 16: 0x1C080
+  "GetSystemTimePreciseAsFileTime", // 17: 0x1C088
+  "Sleep",                          // 18: 0x1C090
 ];
+
+/** Fixed `bcrypt.dll` IAT import at `0x1C0A0` (after KERNEL32 NULL terminator at `0x1C098`). */
+export const WIN32_X64_BCRYPT_IMPORTS: readonly string[] = [
+  "BCryptGenRandom", // 0: 0x1C0A0
+];
+export const WIN32_X64_BCRYPT_IAT_RVA = 0x1c0a0;
 
 export type Win32ShimUnwindKind = "frame-rbp" | "frame-rbp-ehandler" | "leaf";
 
@@ -385,42 +398,61 @@ ff 15 a5 ac 01 00              ; 135d: call [rip + 0x1aca5]            -> IAT[1]
 `,
   },
 
-  // === 5. check_out_buf at 0x1370 ===
+  // === 5. check_out_buf at 0x1740 (118 B) ===
   // Runtime output-buffer range check (Plan v3 §5 S1):
-  // Inputs: rsi = buf, rdx = len. Output: rax = 0 if [buf, buf+len) lies in core `.scratch`
-  // or core stack [stackLow, stackHigh] without 64-bit wraparound; else -14 (-EFAULT).
+  // Inputs: rsi = buf, rdx = len. Output: rax = 0 if [buf, buf+len) lies in core `.scratch`,
+  // core stack [stackLow, stackHigh], or an active `host_mem_alloc` entry in `allocTable`
+  // (0x25100, 128 entries) without 64-bit wraparound; else -14 (-EFAULT).
   {
     name: "check_out_buf",
-    rva: 0x1370,
+    rva: 0x1740,
     slotIndex: -1,
     unwind: "leaf",
     hex: `
-48 85 d2                       ; 1370: test rdx, rdx
-74 39                          ; 1373: jz +57                          -> 0x13ae (.ok)
-4c 8d 04 16                    ; 1375: lea r8, [rsi + rdx]             ; end
-49 39 f0                       ; 1379: cmp r8, rsi
-72 35                          ; 137c: jb +53                          -> 0x13b3 (.fault)
+48 85 d2                       ; 1740: test rdx, rdx
+74 69                          ; 1743: jz +105                         -> 0x17ae (.ok)
+4c 8d 04 16                    ; 1745: lea r8, [rsi + rdx]             ; end
+49 39 f0                       ; 1749: cmp r8, rsi
+72 64                          ; 174c: jb +100                         -> 0x17b2 (.fault)
 ; Check .scratch [imageBase + 0x2C000, imageBase + 0x3C000]
-4c 8d 0d 7b ac 02 00           ; 137e: lea r9, [rip + 0x2ac7b]         -> 0x2C000 (scratch start)
-4d 8d 91 00 00 01 00           ; 1385: lea r10, [r9 + 0x10000]         -> 0x3C000 (scratch end)
-4c 39 ce                       ; 138c: cmp rsi, r9
-72 05                          ; 138f: jb +5                           -> 0x1396 (.try_stack)
-4d 39 d0                       ; 1391: cmp r8, r10
-76 18                          ; 1394: jbe +24                         -> 0x13ae (.ok)
-; .try_stack (0x1396): check [stackLow, stackHigh] from 0x24028 / 0x24030
-4c 8b 0d 8b 2c 02 00           ; 1396: mov r9, [rip + 0x22c8b]         -> 0x24028 (stackLow)
-4c 8b 15 8c 2c 02 00           ; 139d: mov r10, [rip + 0x22c8c]        -> 0x24030 (stackHigh)
-4c 39 ce                       ; 13a4: cmp rsi, r9
-72 0a                          ; 13a7: jb +10                          -> 0x13b3 (.fault)
-4d 39 d0                       ; 13a9: cmp r8, r10
-77 05                          ; 13ac: ja +5                           -> 0x13b3 (.fault)
-; .ok (0x13ae):
-31 c0                          ; 13ae: xor eax, eax
-c3                             ; 13b0: ret
-90 90                          ; 13b1: nop pad
-; .fault (0x13b3):
-48 c7 c0 f2 ff ff ff           ; 13b3: mov rax, -14                    ; -EFAULT
-c3                             ; 13ba: ret
+4c 8d 0d ab a8 02 00           ; 174e: lea r9, [rip + 0x2a8ab]         -> 0x2C000 (scratch start)
+4d 8d 91 00 00 01 00           ; 1755: lea r10, [r9 + 0x10000]         -> 0x3C000 (scratch end)
+4c 39 ce                       ; 175c: cmp rsi, r9
+72 05                          ; 175f: jb +5                           -> 0x1766 (.try_stack)
+4d 39 d0                       ; 1761: cmp r8, r10
+76 48                          ; 1764: jbe +72                         -> 0x17ae (.ok)
+; .try_stack (0x1766): check [stackLow, stackHigh] from 0x24028 / 0x24030
+4c 8b 0d bb 28 02 00           ; 1766: mov r9, [rip + 0x228bb]         -> 0x24028 (stackLow)
+4c 8b 15 bc 28 02 00           ; 176d: mov r10, [rip + 0x228bc]        -> 0x24030 (stackHigh)
+4c 39 ce                       ; 1774: cmp rsi, r9
+72 05                          ; 1777: jb +5                           -> 0x177e (.try_alloc)
+4d 39 d0                       ; 1779: cmp r8, r10
+76 30                          ; 177c: jbe +48                         -> 0x17ae (.ok)
+; .try_alloc (0x177e): scan allocTable at 0x25100 (128 * 16 B = 2048 B)
+4c 8d 0d 7b 39 02 00           ; 177e: lea r9, [rip + 0x2397b]         -> 0x25100 (allocTable)
+31 c9                          ; 1785: xor ecx, ecx
+; .aloop (0x1787):
+4d 8b 14 09                    ; 1787: mov r10, [r9 + rcx]             ; entry.ptr
+4d 85 d2                       ; 178b: test r10, r10
+74 11                          ; 178e: jz +17                          -> 0x17a1 (.anext)
+4c 39 d6                       ; 1790: cmp rsi, r10
+72 0c                          ; 1793: jb +12                          -> 0x17a1 (.anext)
+4d 03 54 09 08                 ; 1795: add r10, [r9 + rcx + 8]         ; entry.ptr + entry.len
+4d 39 d0                       ; 179a: cmp r8, r10
+76 0f                          ; 179d: jbe +15                         -> 0x17ae (.ok)
+90 90                          ; 179f: nop pad
+; .anext (0x17a1):
+83 c1 10                       ; 17a1: add ecx, 16
+81 f9 00 08 00 00              ; 17a4: cmp ecx, 2048
+72 db                          ; 17aa: jb -37                          -> 0x1787 (.aloop)
+eb 04                          ; 17ac: jmp +4                          -> 0x17b2 (.fault)
+; .ok (0x17ae):
+31 c0                          ; 17ae: xor eax, eax
+c3                             ; 17b0: ret
+90                             ; 17b1: nop
+; .fault (0x17b2):
+48 c7 c0 f2 ff ff ff           ; 17b2: mov rax, -14                    ; -EFAULT
+c3                             ; 17b9: ret
 `,
   },
 
@@ -493,7 +525,7 @@ ff 15 c6 ab 01 00              ; 1434: call [rip + 0x1abc6]            -> IAT[0]
 48 83 ec 40                    ; 1488: sub rsp, 0x40
 48 85 ff                       ; 148c: test rdi, rdi                   ; handle == STDIN (0)?
 75 5e                          ; 148f: jnz +94                         -> 0x14ef (.ebadf)
-e8 da fe ff ff                 ; 1491: call -0x126                     -> 0x1370 (check_out_buf)
+e8 aa 02 00 00                 ; 1491: call +0x2aa                     -> 0x1740 (check_out_buf)
 48 85 c0                       ; 1496: test rax, rax
 75 57                          ; 1499: jnz +87                         -> 0x14f2 (.ret)
 48 85 d2                       ; 149b: test rdx, rdx                   ; len == 0 -> return 0 (rax is 0)
@@ -582,6 +614,404 @@ eb 03                          ; 1593: jmp +3                          -> 0x1598
 48 89 ec                       ; 1598: mov rsp, rbp
 5d                             ; 159b: pop rbp
 c3                             ; 159c: ret
+`,
+  },
+
+  // === 10. alloc_slot_find at 0x17E0 (66 B, leaf) ===
+  // Input: rdi = requested len (1..64 MiB). Page-aligns rdi upward, checks
+  // allocTotalBytes (0x24048) + rdi <= 64 MiB, scans allocTable (0x25100, 128 * 16 B) for a free slot.
+  // Output: rax = byte offset or -12 (-ENOMEM), rdi = page-aligned size.
+  {
+    name: "alloc_slot_find",
+    rva: 0x17e0,
+    slotIndex: -1,
+    unwind: "leaf",
+    hex: `
+48 81 c7 ff 0f 00 00           ; 17e0: add rdi, 0xfff
+48 81 e7 00 f0 ff ff           ; 17e7: and rdi, -0x1000                ; page-aligned
+48 8b 05 53 28 02 00           ; 17ee: mov rax, [rip + 0x22853]        -> 0x24048 (allocTotalBytes)
+48 01 f8                       ; 17f5: add rax, rdi
+48 3d 00 00 00 04              ; 17f8: cmp rax, 0x4000000              ; 64 MiB cap
+77 1a                          ; 17fe: ja +26                          -> 0x181a (.enomem)
+4c 8d 0d f9 38 02 00           ; 1800: lea r9, [rip + 0x238f9]         -> 0x25100 (allocTable)
+31 c0                          ; 1807: xor eax, eax
+; .scan (0x1809):
+49 83 3c 01 00                 ; 1809: cmp qword [r9 + rax], 0
+74 11                          ; 180e: je +17                          -> 0x1821 (.ret)
+83 c0 10                       ; 1810: add eax, 16
+3d 00 08 00 00                 ; 1813: cmp eax, 2048
+72 ef                          ; 1818: jb -17                          -> 0x1809 (.scan)
+; .enomem (0x181a):
+48 c7 c0 f4 ff ff ff           ; 181a: mov rax, -12                    ; -ENOMEM
+; .ret (0x1821):
+c3                             ; 1821: ret
+`,
+  },
+
+  // === 11. slot_3_close at 0x1830 (122 B <= 128 B) ===
+  // host_close(rdi=handle) -> 0 or -HOST_ERRNO
+  {
+    name: "slot_3_close",
+    rva: 0x1830,
+    slotIndex: 3,
+    unwind: "frame-rbp-ehandler",
+    hex: `
+55                             ; 1830: push rbp
+48 89 e5                       ; 1831: mov rbp, rsp
+48 83 e4 f0                    ; 1834: and rsp, -16
+48 83 ec 20                    ; 1838: sub rsp, 0x20
+0f b7 cf                       ; 183c: movzx ecx, di                   ; idx = h & 0xffff
+83 f9 03                       ; 183f: cmp ecx, 3
+72 60                          ; 1842: jb +96                          -> 0x18a4 (.ebadf)
+81 f9 00 04 00 00              ; 1844: cmp ecx, 1024
+73 58                          ; 184a: jae +88                         -> 0x18a4 (.ebadf)
+c1 e1 04                       ; 184c: shl ecx, 4                      ; idx * 16
+4c 8d 05 aa 47 02 00           ; 184f: lea r8, [rip + 0x247aa]         -> 0x26000 (handleTable)
+41 80 7c 08 0a 00              ; 1856: cmp byte [r8 + rcx + 10], 0     ; active?
+74 46                          ; 185c: je +70                          -> 0x18a4 (.ebadf)
+89 f8                          ; 185e: mov eax, edi
+c1 e8 10                       ; 1860: shr eax, 16                     ; gen
+66 41 39 44 08 08              ; 1863: cmp word [r8 + rcx + 8], ax
+75 39                          ; 1869: jne +57                         -> 0x18a4 (.ebadf)
+4d 8b 0c 08                    ; 186b: mov r9, [r8 + rcx]              ; HANDLE
+41 c6 44 08 0a 00              ; 186f: mov byte [r8 + rcx + 10], 0     ; active = 0
+ff c0                          ; 1875: inc eax
+66 85 c0                       ; 1877: test ax, ax
+75 02                          ; 187a: jnz +2
+ff c0                          ; 187c: inc eax                         ; skip gen 0
+66 41 89 44 08 08              ; 187e: mov word [r8 + rcx + 8], ax
+4c 89 c9                       ; 1884: mov rcx, r9                     ; hObject
+ff 15 d3 a7 01 00              ; 1887: call [rip + 0x1a7d3]            -> IAT[12] CloseHandle (0x1C060)
+85 c0                          ; 188d: test eax, eax
+74 04                          ; 188f: jz +4                           -> 0x1895 (.err)
+31 c0                          ; 1891: xor eax, eax
+eb 14                          ; 1893: jmp +20                         -> 0x18a9 (.ret)
+; .err (0x1895):
+ff 15 8d a7 01 00              ; 1895: call [rip + 0x1a78d]            -> IAT[5] GetLastError (0x1C028)
+e8 20 fb ff ff                 ; 189b: call -0x4e0                     -> 0x13c0 (xlate_win32_err)
+eb 07                          ; 18a0: jmp +7                          -> 0x18a9 (.ret)
+90 90                          ; 18a2: nop pad
+; .ebadf (0x18a4):
+6a f7                          ; 18a4: push -9
+58                             ; 18a6: pop rax                         ; -EBADF
+90 90                          ; 18a7: nop pad
+; .ret (0x18a9):
+48 89 ec                       ; 18a9: mov rsp, rbp
+5d                             ; 18ac: pop rbp
+c3                             ; 18ad: ret
+`,
+  },
+
+  // === 12. slot_4_mem_alloc at 0x18C0 (118 B <= 128 B) ===
+  // host_mem_alloc(rdi=len) -> ptr or -HOST_ERRNO (4 KiB page-aligned RW, 64 MiB cap)
+  {
+    name: "slot_4_mem_alloc",
+    rva: 0x18c0,
+    slotIndex: 4,
+    unwind: "frame-rbp-ehandler",
+    hex: `
+55                             ; 18c0: push rbp
+48 89 e5                       ; 18c1: mov rbp, rsp
+48 83 e4 f0                    ; 18c4: and rsp, -16
+48 83 ec 30                    ; 18c8: sub rsp, 0x30
+48 85 ff                       ; 18cc: test rdi, rdi
+74 58                          ; 18cf: jz +88                          -> 0x1929 (.einval)
+48 81 ff 00 00 00 04           ; 18d1: cmp rdi, 0x4000000              ; 64 MiB cap
+77 54                          ; 18d8: ja +84                          -> 0x192e (.enomem)
+e8 01 ff ff ff                 ; 18da: call -0xff                      -> 0x17e0 (alloc_slot_find; aligns rdi)
+48 85 c0                       ; 18df: test rax, rax
+78 4d                          ; 18e2: js +77                          -> 0x1931 (.ret)
+48 89 7d f8                    ; 18e4: mov [rbp - 8], rdi              ; aligned
+48 89 45 f0                    ; 18e8: mov [rbp - 16], rax             ; slot offset
+31 c9                          ; 18ec: xor ecx, ecx                    ; lpAddress = NULL
+48 89 fa                       ; 18ee: mov rdx, rdi                    ; dwSize
+41 b8 00 30 00 00              ; 18f1: mov r8d, 0x3000                 ; MEM_COMMIT|MEM_RESERVE
+41 b9 04 00 00 00              ; 18f7: mov r9d, 4                      ; PAGE_READWRITE
+ff 15 65 a7 01 00              ; 18fd: call [rip + 0x1a765]            -> IAT[13] VirtualAlloc (0x1C068)
+48 85 c0                       ; 1903: test rax, rax
+74 26                          ; 1906: jz +38                          -> 0x192e (.enomem)
+48 8b 55 f8                    ; 1908: mov rdx, [rbp - 8]              ; aligned
+48 8b 4d f0                    ; 190c: mov rcx, [rbp - 16]             ; slot offset
+4c 8d 0d e9 37 02 00           ; 1910: lea r9, [rip + 0x237e9]         -> 0x25100 (allocTable)
+49 89 04 09                    ; 1917: mov [r9 + rcx], rax             ; entry.ptr
+49 89 54 09 08                 ; 191b: mov [r9 + rcx + 8], rdx         ; entry.len
+48 01 15 21 27 02 00           ; 1920: add [rip + 0x22721], rdx        -> 0x24048 (allocTotalBytes)
+eb 08                          ; 1927: jmp +8                          -> 0x1931 (.ret)
+; .einval (0x1929):
+6a ea                          ; 1929: push -22
+58                             ; 192b: pop rax                         ; -EINVAL
+eb 03                          ; 192c: jmp +3                          -> 0x1931 (.ret)
+; .enomem (0x192e):
+6a f4                          ; 192e: push -12
+58                             ; 1930: pop rax                         ; -ENOMEM
+; .ret (0x1931):
+48 89 ec                       ; 1931: mov rsp, rbp
+5d                             ; 1934: pop rbp
+c3                             ; 1935: ret
+`,
+  },
+
+  // === 13. slot_5_mem_free at 0x1950 (120 B <= 128 B) ===
+  // host_mem_free(rdi=ptr, rsi=len) -> 0 or -EINVAL (-22)
+  {
+    name: "slot_5_mem_free",
+    rva: 0x1950,
+    slotIndex: 5,
+    unwind: "frame-rbp-ehandler",
+    hex: `
+55                             ; 1950: push rbp
+48 89 e5                       ; 1951: mov rbp, rsp
+48 83 e4 f0                    ; 1954: and rsp, -16
+48 83 ec 20                    ; 1958: sub rsp, 0x20
+48 85 ff                       ; 195c: test rdi, rdi
+74 5f                          ; 195f: jz +95                          -> 0x19c0 (.einval)
+48 85 f6                       ; 1961: test rsi, rsi
+74 5a                          ; 1964: jz +90                          -> 0x19c0 (.einval)
+48 81 c6 ff 0f 00 00           ; 1966: add rsi, 0xfff
+48 81 e6 00 f0 ff ff           ; 196d: and rsi, -0x1000                ; aligned
+4c 8d 0d 85 37 02 00           ; 1974: lea r9, [rip + 0x23785]         -> 0x25100 (allocTable)
+31 c9                          ; 197b: xor ecx, ecx
+; .scan (0x197d):
+49 39 3c 09                    ; 197d: cmp [r9 + rcx], rdi
+75 07                          ; 1981: jne +7                          -> 0x198a (.next)
+49 39 74 09 08                 ; 1983: cmp [r9 + rcx + 8], rsi
+74 0d                          ; 1988: je +13                          -> 0x1997 (.found)
+; .next (0x198a):
+83 c1 10                       ; 198a: add ecx, 16
+81 f9 00 08 00 00              ; 198d: cmp ecx, 2048
+72 e8                          ; 1993: jb -24                          -> 0x197d (.scan)
+eb 29                          ; 1995: jmp +41                         -> 0x19c0 (.einval)
+; .found (0x1997):
+31 d2                          ; 1997: xor edx, edx                    ; 0 (also dwSize for VirtualFree)
+49 89 14 09                    ; 1999: mov [r9 + rcx], rdx
+49 89 54 09 08                 ; 199d: mov [r9 + rcx + 8], rdx
+48 29 35 9f 26 02 00           ; 19a2: sub [rip + 0x2269f], rsi        -> 0x24048 (allocTotalBytes)
+48 89 f9                       ; 19a9: mov rcx, rdi                    ; lpAddress
+41 b8 00 80 00 00              ; 19ac: mov r8d, 0x8000                 ; MEM_RELEASE
+ff 15 b8 a6 01 00              ; 19b2: call [rip + 0x1a6b8]            -> IAT[14] VirtualFree (0x1C070)
+85 c0                          ; 19b8: test eax, eax
+74 04                          ; 19ba: jz +4                           -> 0x19c0 (.einval)
+31 c0                          ; 19bc: xor eax, eax
+eb 03                          ; 19be: jmp +3                          -> 0x19c3 (.ret)
+; .einval (0x19c0):
+6a ea                          ; 19c0: push -22
+58                             ; 19c2: pop rax                         ; -EINVAL
+; .ret (0x19c3):
+48 89 ec                       ; 19c3: mov rsp, rbp
+5d                             ; 19c6: pop rbp
+c3                             ; 19c7: ret
+`,
+  },
+
+  // === 14. slot_6_clock_mono_ns at 0x19E0 (87 B <= 128 B) ===
+  // host_clock_mono_ns() -> u64 monotonic nanoseconds (overflow-free QPC)
+  {
+    name: "slot_6_clock_mono_ns",
+    rva: 0x19e0,
+    slotIndex: 6,
+    unwind: "frame-rbp-ehandler",
+    hex: `
+55                             ; 19e0: push rbp
+48 89 e5                       ; 19e1: mov rbp, rsp
+48 83 e4 f0                    ; 19e4: and rsp, -16
+48 83 ec 30                    ; 19e8: sub rsp, 0x30
+48 8d 4d f0                    ; 19ec: lea rcx, [rbp - 16]             ; &freq
+ff 15 8a a6 01 00              ; 19f0: call [rip + 0x1a68a]            -> IAT[16] QueryPerformanceFrequency (0x1C080)
+48 8d 4d f8                    ; 19f6: lea rcx, [rbp - 8]              ; &counter
+ff 15 78 a6 01 00              ; 19fa: call [rip + 0x1a678]            -> IAT[15] QueryPerformanceCounter (0x1C078)
+4c 8b 45 f0                    ; 1a00: mov r8, [rbp - 16]              ; freq
+4d 85 c0                       ; 1a04: test r8, r8
+74 27                          ; 1a07: jz +39                          -> 0x1a30 (.zero)
+48 8b 45 f8                    ; 1a09: mov rax, [rbp - 8]              ; counter
+31 d2                          ; 1a0d: xor edx, edx
+49 f7 f0                       ; 1a0f: div r8                          ; rax = sec, rdx = rem
+41 b9 00 ca 9a 3b              ; 1a12: mov r9d, 1000000000
+49 0f af c1                    ; 1a18: imul rax, r9                    ; sec * 1e9
+48 89 c1                       ; 1a1c: mov rcx, rax
+48 89 d0                       ; 1a1f: mov rax, rdx                    ; rem
+49 0f af c1                    ; 1a22: imul rax, r9                    ; rem * 1e9
+31 d2                          ; 1a26: xor edx, edx
+49 f7 f0                       ; 1a28: div r8                          ; (rem * 1e9) / freq
+48 01 c8                       ; 1a2b: add rax, rcx
+eb 02                          ; 1a2e: jmp +2                          -> 0x1a32 (.ret)
+; .zero (0x1a30):
+31 c0                          ; 1a30: xor eax, eax
+; .ret (0x1a32):
+48 89 ec                       ; 1a32: mov rsp, rbp
+5d                             ; 1a35: pop rbp
+c3                             ; 1a36: ret
+`,
+  },
+
+  // === 15. slot_7_clock_wall_ns at 0x1A40 (54 B <= 128 B) ===
+  // host_clock_wall_ns() -> u64 Unix epoch nanoseconds
+  {
+    name: "slot_7_clock_wall_ns",
+    rva: 0x1a40,
+    slotIndex: 7,
+    unwind: "frame-rbp-ehandler",
+    hex: `
+55                             ; 1a40: push rbp
+48 89 e5                       ; 1a41: mov rbp, rsp
+48 83 e4 f0                    ; 1a44: and rsp, -16
+48 83 ec 30                    ; 1a48: sub rsp, 0x30
+48 8d 4d f8                    ; 1a4c: lea rcx, [rbp - 8]              ; &FILETIME
+ff 15 32 a6 01 00              ; 1a50: call [rip + 0x1a632]            -> IAT[17] GetSystemTimePreciseAsFileTime (0x1C088)
+48 8b 45 f8                    ; 1a56: mov rax, [rbp - 8]
+48 b9 00 80 3e d5 de b1 9d 01  ; 1a5a: mov rcx, 0x019db1ded53e8000     ; 1601->1970 100ns ticks
+48 29 c8                       ; 1a64: sub rax, rcx
+72 06                          ; 1a67: jb +6                           -> 0x1a6f (.zero)
+48 6b c0 64                    ; 1a69: imul rax, rax, 100
+eb 02                          ; 1a6d: jmp +2                          -> 0x1a71 (.ret)
+; .zero (0x1a6f):
+31 c0                          ; 1a6f: xor eax, eax
+; .ret (0x1a71):
+48 89 ec                       ; 1a71: mov rsp, rbp
+5d                             ; 1a74: pop rbp
+c3                             ; 1a75: ret
+`,
+  },
+
+  // === 16. slot_8_sleep_ns at 0x1A80 (63 B <= 128 B) ===
+  // host_sleep_ns(rdi=ns) -> 0
+  {
+    name: "slot_8_sleep_ns",
+    rva: 0x1a80,
+    slotIndex: 8,
+    unwind: "frame-rbp-ehandler",
+    hex: `
+55                             ; 1a80: push rbp
+48 89 e5                       ; 1a81: mov rbp, rsp
+48 83 e4 f0                    ; 1a84: and rsp, -16
+48 83 ec 20                    ; 1a88: sub rsp, 0x20
+48 85 ff                       ; 1a8c: test rdi, rdi
+74 27                          ; 1a8f: jz +39                          -> 0x1ab8 (.done)
+48 89 f8                       ; 1a91: mov rax, rdi
+31 d2                          ; 1a94: xor edx, edx
+b9 40 42 0f 00                 ; 1a96: mov ecx, 1000000
+48 f7 f1                       ; 1a9b: div rcx                         ; rax = ms, rdx = rem_ns
+48 85 d2                       ; 1a9e: test rdx, rdx
+74 03                          ; 1aa1: jz +3
+48 ff c0                       ; 1aa3: inc rax                         ; round up >= 1 ms
+b9 ff ff ff 7f                 ; 1aa6: mov ecx, 0x7fffffff
+48 39 c8                       ; 1aab: cmp rax, rcx
+48 0f 42 c8                    ; 1aae: cmovb rcx, rax
+ff 15 d8 a5 01 00              ; 1ab2: call [rip + 0x1a5d8]            -> IAT[18] Sleep (0x1C090)
+; .done (0x1ab8):
+31 c0                          ; 1ab8: xor eax, eax
+48 89 ec                       ; 1aba: mov rsp, rbp
+5d                             ; 1abd: pop rbp
+c3                             ; 1abe: ret
+`,
+  },
+
+  // === 17. slot_9_get_random at 0x1AD0 (89 B <= 128 B) ===
+  // host_get_random(rdi=buf, rsi=len) -> bytes_filled or -HOST_ERRNO
+  {
+    name: "slot_9_get_random",
+    rva: 0x1ad0,
+    slotIndex: 9,
+    unwind: "frame-rbp-ehandler",
+    hex: `
+55                             ; 1ad0: push rbp
+48 89 e5                       ; 1ad1: mov rbp, rsp
+48 83 e4 f0                    ; 1ad4: and rsp, -16
+48 83 ec 30                    ; 1ad8: sub rsp, 0x30
+48 85 f6                       ; 1adc: test rsi, rsi
+74 3c                          ; 1adf: jz +60                          -> 0x1b1d (.zero)
+48 89 f2                       ; 1ae1: mov rdx, rsi                    ; len
+48 89 fe                       ; 1ae4: mov rsi, rdi                    ; buf
+e8 54 fc ff ff                 ; 1ae7: call -0x3ac                     -> 0x1740 (check_out_buf)
+48 85 c0                       ; 1aec: test rax, rax
+75 33                          ; 1aef: jnz +51                         -> 0x1b24 (.ret)
+41 b8 ff ff ff 7f              ; 1af1: mov r8d, 0x7fffffff
+4c 39 c2                       ; 1af7: cmp rdx, r8
+4c 0f 42 c2                    ; 1afa: cmovb r8, rdx                   ; cbBuffer = min(len, INT32_MAX)
+4c 89 45 f8                    ; 1afe: mov [rbp - 8], r8
+31 c9                          ; 1b02: xor ecx, ecx                    ; hAlgorithm = NULL
+48 89 f2                       ; 1b04: mov rdx, rsi                    ; pbBuffer
+41 b9 02 00 00 00              ; 1b07: mov r9d, 2                      ; BCRYPT_USE_SYSTEM_PREFERRED_RNG
+ff 15 8d a5 01 00              ; 1b0d: call [rip + 0x1a58d]            -> IAT[19] BCryptGenRandom (0x1C0A0)
+85 c0                          ; 1b13: test eax, eax                   ; NTSTATUS == 0?
+75 0a                          ; 1b15: jnz +10                         -> 0x1b21 (.eio)
+48 8b 45 f8                    ; 1b17: mov rax, [rbp - 8]
+eb 07                          ; 1b1b: jmp +7                          -> 0x1b24 (.ret)
+; .zero (0x1b1d):
+31 c0                          ; 1b1d: xor eax, eax
+eb 03                          ; 1b1f: jmp +3                          -> 0x1b24 (.ret)
+; .eio (0x1b21):
+6a fb                          ; 1b21: push -5
+58                             ; 1b23: pop rax                         ; -EIO
+; .ret (0x1b24):
+48 89 ec                       ; 1b24: mov rsp, rbp
+5d                             ; 1b27: pop rbp
+c3                             ; 1b28: ret
+`,
+  },
+
+  // === 18. slot_10_sys_info at 0x1B40 (71 B <= 128 B) ===
+  // host_sys_info(rdi=out, rsi=len) -> 12 ("win32 x86_64") or -ERANGE/-EFAULT
+  {
+    name: "slot_10_sys_info",
+    rva: 0x1b40,
+    slotIndex: 10,
+    unwind: "frame-rbp-ehandler",
+    hex: `
+55                             ; 1b40: push rbp
+48 89 e5                       ; 1b41: mov rbp, rsp
+48 83 e4 f0                    ; 1b44: and rsp, -16
+48 83 ec 20                    ; 1b48: sub rsp, 0x20
+48 83 fe 0c                    ; 1b4c: cmp rsi, 12
+72 2d                          ; 1b50: jb +45                          -> 0x1b7f (.erange)
+48 89 fe                       ; 1b52: mov rsi, rdi
+ba 0c 00 00 00                 ; 1b55: mov edx, 12
+e8 e1 fb ff ff                 ; 1b5a: call -0x41f                     -> 0x1740 (check_out_buf)
+48 85 c0                       ; 1b5f: test rax, rax
+75 1e                          ; 1b62: jnz +30                         -> 0x1b82 (.ret)
+48 b8 77 69 6e 33 32 20 78 38  ; 1b64: mov rax, "win32 x8"
+48 89 06                       ; 1b6e: mov [rsi], rax
+c7 46 08 36 5f 36 34           ; 1b71: mov dword [rsi + 8], "6_64"
+b8 0c 00 00 00                 ; 1b78: mov eax, 12
+eb 03                          ; 1b7d: jmp +3                          -> 0x1b82 (.ret)
+; .erange (0x1b7f):
+6a de                          ; 1b7f: push -34
+58                             ; 1b81: pop rax                         ; -ERANGE
+; .ret (0x1b82):
+48 89 ec                       ; 1b82: mov rsp, rbp
+5d                             ; 1b85: pop rbp
+c3                             ; 1b86: ret
+`,
+  },
+
+  // === 19. slot_11_user_name at 0x1B90 (57 B <= 128 B) ===
+  // host_user_name(rdi=out, rsi=len) -> 4 ("user") or -ERANGE/-EFAULT
+  {
+    name: "slot_11_user_name",
+    rva: 0x1b90,
+    slotIndex: 11,
+    unwind: "frame-rbp-ehandler",
+    hex: `
+55                             ; 1b90: push rbp
+48 89 e5                       ; 1b91: mov rbp, rsp
+48 83 e4 f0                    ; 1b94: and rsp, -16
+48 83 ec 20                    ; 1b98: sub rsp, 0x20
+48 83 fe 04                    ; 1b9c: cmp rsi, 4
+72 1f                          ; 1ba0: jb +31                          -> 0x1bc1 (.erange)
+48 89 fe                       ; 1ba2: mov rsi, rdi
+ba 04 00 00 00                 ; 1ba5: mov edx, 4
+e8 91 fb ff ff                 ; 1baa: call -0x46f                     -> 0x1740 (check_out_buf)
+48 85 c0                       ; 1baf: test rax, rax
+75 10                          ; 1bb2: jnz +16                         -> 0x1bc4 (.ret)
+c7 06 75 73 65 72              ; 1bb4: mov dword [rsi], "user"
+b8 04 00 00 00                 ; 1bba: mov eax, 4
+eb 03                          ; 1bbf: jmp +3                          -> 0x1bc4 (.ret)
+; .erange (0x1bc1):
+6a de                          ; 1bc1: push -34
+58                             ; 1bc3: pop rax                         ; -ERANGE
+; .ret (0x1bc4):
+48 89 ec                       ; 1bc4: mov rsp, rbp
+5d                             ; 1bc7: pop rbp
+c3                             ; 1bc8: ret
 `,
   },
 ];
