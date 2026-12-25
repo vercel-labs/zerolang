@@ -125,8 +125,7 @@ test("wasm/tile_partition@0.0.0 forms exact disjoint monotone partition of [0, n
 
   const call = (i: number, n: number, nth: number): number => {
     const r = callExport(inst, "tile_bound", [i32Val(i), i32Val(n), i32Val(nth)]);
-    assert.equal(r.status, "returned", r.status === "returned" ? "" : r.trap);
-    if (r.status !== "returned") throw new Error(r.trap);
+    assert.equal(r.status, "returned", JSON.stringify(r));
     return (r.values[0] as { tag: number; a: number }).a >>> 0;
   };
 
