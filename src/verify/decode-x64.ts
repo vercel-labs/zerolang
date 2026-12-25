@@ -506,6 +506,14 @@ function decodeAlu(
   const writes: string[] = [];
   if (rmOperand !== null) reads.push(normalizeReg(rmOperand));
   for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
+  /* `cmp r/m, r` computes r/m - r, so the architectural order of its operands is the r/m side
+   * first. The list above is built in encoding order, which puts the ModRM reg field (the source
+   * here) first; anything that reads readsRegs as the operands in the order the instruction
+   * computes them would subtract the other way round and refine the wrong register. */
+  if (name === "cmp" && rmIsDest && rmOperand !== null) {
+    reads[0] = normalizeReg(rmOperand);
+    reads[1] = normalizeReg(regOperand);
+  }
 
   if (name !== "cmp") {
     if (rmIsDest && rmOperand !== null) {
