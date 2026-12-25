@@ -31,6 +31,7 @@ import {
   type ArchDescriptor,
 } from "../arch/descriptor.ts";
 import { decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
+import { verifyStructure } from "./bounds.ts";
 import { toHex } from "./bytes.ts";
 import {
   isProjectSupportedProfile,
@@ -39,6 +40,7 @@ import {
   type CpuLevel,
 } from "./isa-policy.ts";
 import type { LeafProfile } from "./isa-profile.ts";
+import { extractElfRoRegions, type JumpTableContext, type RoDataRegion } from "./jump-tables.ts";
 import { auditedSyscallPrimitives, type AuditedSyscallEntry } from "../catalog/place.ts";
 import {
   ENVELOPE_PROVED_SYSCALLS,
@@ -2702,12 +2704,75 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       allowed_edges: spanEdges.length > 0 ? spanEdges : undefined,
     });
   }
+  const activeProfile = options.profile ?? null;
+  let elfRoRegions: RoDataRegion[] | null = null;
+  const requireLandingPads = cetPolicy === "required" || btiPacPolicy === "required";
+  const certifiedJumpTableSpans = new Set<string>();
+  const certifiedIndirectJumpOffsets = new Set<number>();
+  if (
+    options.syscallPolicy === undefined &&
+    activeProfile !== null &&
+    isProjectSupportedProfile(activeProfile.id) &&
+    !requireLandingPads
+  ) {
+    for (const span of spans) {
+      if ((span.kind !== "authored" && span.kind !== "catalog") || span.used === 0) {
+        continue;
+      }
+      const spanBytes: number[] = [];
+      for (let i = span.offset; i < span.offset + span.used; i++) {
+        spanBytes.push(image[i] as number);
+      }
+      const dec = decodeForArch(arch, spanBytes);
+      if (dec.ok === false) continue;
+      const indirectOffsets: number[] = [];
+      for (let i = 0; i < dec.insns.length; i++) {
+        const insn = dec.insns[i]!;
+        if (insn.opClass === "jmp_indirect") {
+          indirectOffsets.push(span.offset + insn.offset);
+        }
+      }
+      if (indirectOffsets.length === 0) continue;
+      if (elfRoRegions === null) {
+        elfRoRegions = extractElfRoRegions(image, segments);
+      }
+      if (elfRoRegions.length === 0) continue;
+      const jtCtx: JumpTableContext = {
+        codeVa: span.vaddr,
+        roRegions: elfRoRegions,
+        isPie: type === ET_DYN,
+      };
+      const cert = verifyStructure(
+        dec.insns,
+        spanBytes.length,
+        activeProfile,
+        null,
+        null,
+        null,
+        undefined,
+        jtCtx,
+      );
+      if (cert.ok && cert.facts.jumpTables !== undefined && cert.facts.jumpTables > 0) {
+        certifiedJumpTableSpans.add(span.id);
+        for (let k = 0; k < indirectOffsets.length; k++) {
+          certifiedIndirectJumpOffsets.add(indirectOffsets[k] as number);
+        }
+      }
+    }
+  }
+
   // A caller may supply its own policy over the same verified spans, so a layer such as a
   // derived seccomp filter reads the spans without parsing the image again.
   const customPolicy: SyscallPolicyEvaluator | undefined = options.syscallPolicy;
   const policy: SyscallPolicyResult =
     customPolicy === undefined
-      ? syscallPolicy(syscallSpans, arch, options.allowedSyscalls, entry)
+      ? syscallPolicy(
+          syscallSpans,
+          arch,
+          options.allowedSyscalls,
+          entry,
+          certifiedIndirectJumpOffsets.size > 0 ? certifiedIndirectJumpOffsets : undefined,
+        )
       : customPolicy(syscallSpans);
   base.syscalls = policy.sites;
   if (policy.ok === false) {
@@ -2723,7 +2788,6 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
 
   // Whole-image ISA policy, CPU level, and final virtual-address alignment sweep across
   // all authored and catalog executable spans.
-  const activeProfile = options.profile ?? null;
   if (activeProfile !== null && !isProjectSupportedProfile(activeProfile.id)) {
     return refuse(
       "profile-verify-only",
@@ -2751,16 +2815,37 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "inline data",
       );
     }
+    let spanNeedsJumpTableCert = false;
     for (const insn of decoded.insns) {
       if (activeProfile !== null && insn.opClass !== "syscall") {
         const verdict = profileVerdictForArch(arch, activeProfile.id, insn);
         if (verdict.ok === false) {
-          return refuse(
-            "elf-isa-profile-violation",
-            "range " + span.id + " at offset +" + String(insn.offset) + ": " + verdict.message,
-            span.offset + insn.offset,
-            "ISA profile",
-          );
+          const deferArm64JumpTable =
+            arch.id === AARCH64_ARCH.id &&
+            !requireLandingPads &&
+            ((insn.opClass === "adr" && insn.opName === "adr" && insn.dstReg !== "x18") ||
+              (insn.opClass === "jmp_indirect" && insn.opName === "br" && insn.srcReg !== "x18"));
+          if (deferArm64JumpTable) {
+            spanNeedsJumpTableCert = true;
+          } else {
+            return refuse(
+              "elf-isa-profile-violation",
+              "range " + span.id + " at offset +" + String(insn.offset) + ": " + verdict.message,
+              span.offset + insn.offset,
+              "ISA profile",
+            );
+          }
+        } else if (insn.opClass === "jmp_indirect") {
+          if (requireLandingPads) {
+            return refuse(
+              "elf-isa-profile-violation",
+              "range " + span.id + " at offset +" + String(insn.offset) +
+                ": indirect jump-table dispatch is refused under required CET/BTI hardening",
+              span.offset + insn.offset,
+              "ISA profile",
+            );
+          }
+          spanNeedsJumpTableCert = true;
         }
       }
       if (arch.id === X86_64_ARCH.id) {
@@ -2810,6 +2895,33 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
             }
           }
         }
+      }
+    }
+    if (spanNeedsJumpTableCert && activeProfile !== null && !certifiedJumpTableSpans.has(span.id)) {
+      if (elfRoRegions === null) {
+        elfRoRegions = extractElfRoRegions(image, segments);
+      }
+      const jtCtx: JumpTableContext | null =
+        elfRoRegions.length > 0
+          ? { codeVa: span.vaddr, roRegions: elfRoRegions, isPie: type === ET_DYN }
+          : null;
+      const cert = verifyStructure(
+        decoded.insns,
+        bytes.length,
+        activeProfile,
+        null,
+        null,
+        null,
+        undefined,
+        jtCtx,
+      );
+      if (cert.ok === false) {
+        return refuse(
+          cert.code,
+          "range " + span.id + " at offset +" + String(cert.offset) + ": " + cert.message,
+          span.offset + cert.offset,
+          cert.violatedInvariant,
+        );
       }
     }
   }

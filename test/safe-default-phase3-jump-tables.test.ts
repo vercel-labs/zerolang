@@ -1,7 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
+import { AARCH64_ARCH } from "../src/arch/descriptor.ts";
+import { PROJECT_SCHEMA } from "../src/project/project.ts";
+import {
+  ENVELOPE_BYTES,
+  ENVELOPE_SHA256,
+  verifyElf,
+  type AuthoredRange,
+} from "../src/verify/elf.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
+import { verifyProject } from "../src/verify/project-verify.ts";
 import { verifyLeafIr } from "../src/verify/shadow-ir.ts";
 import { LEAF_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE } from "../src/verify/isa-profile.ts";
@@ -10,6 +22,15 @@ import { crossCheckArm64 } from "../src/verify/cross-check-arm64.ts";
 import { crossCheck } from "../src/verify/cross-check.ts";
 import { decodeArm64Leaf } from "../src/verify/decode-arm64.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
+import { openEvaluatorKey } from "../src/receipt/key.ts";
+import {
+  RECEIPT_SCHEMA,
+  digestBytes,
+  digestText,
+  sealReceipt,
+  type Receipt,
+} from "../src/receipt/receipt.ts";
+import { commitRevision } from "../src/store/store.ts";
 import { runCli } from "./harness.ts";
 
 function le32(v: number): number[] {
@@ -683,5 +704,369 @@ test("arm64 negative: uncertified br/adr, missing ctx, unbounded index, bad roda
     const res = verifyLeaf(mutated, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
     assert.equal(res.ok, false, `${bc.label} must fail closed`);
     assert.equal(res.code, "unproven-indirect-jump", `${bc.label}: got ${res.code}: ${res.message}`);
+  }
+});
+
+function buildStandaloneJumpTableElf(opts: {
+  arch: "x86_64" | "aarch64";
+  code: readonly number[];
+  roBytes: readonly number[];
+  roTableOff?: number;
+  withHardeningNote?: boolean;
+}): { image: number[]; ranges: AuthoredRange[]; codeVa: number; tableVa: number; tableFileOff: number } {
+  const roVa = 0x400000;
+  const rxVa = 0x401000;
+  const rwVa = 0x402000;
+  const roTableOff = opts.roTableOff ?? 0x400;
+  const tableVa = roVa + roTableOff;
+  const phnum = opts.withHardeningNote ? 5 : 4;
+  const buf = new Uint8Array(0x3000);
+  const w16 = (at: number, v: number): void => {
+    buf[at] = v & 0xff;
+    buf[at + 1] = (v >>> 8) & 0xff;
+  };
+  const w32 = (at: number, v: number): void => {
+    buf[at] = v & 0xff;
+    buf[at + 1] = (v >>> 8) & 0xff;
+    buf[at + 2] = (v >>> 16) & 0xff;
+    buf[at + 3] = (v >>> 24) & 0xff;
+  };
+  const w64 = (at: number, v: number): void => {
+    w32(at, v >>> 0);
+    w32(at + 4, Math.floor(v / 4294967296) >>> 0);
+  };
+  const phdr = (idx: number, type: number, flags: number, off: number, va: number, filesz: number, memsz: number, align: number): void => {
+    const at = 64 + idx * 56;
+    w32(at, type);
+    w32(at + 4, flags);
+    w64(at + 8, off);
+    w64(at + 16, va);
+    w64(at + 24, va);
+    w64(at + 32, filesz);
+    w64(at + 40, memsz);
+    w64(at + 48, align);
+  };
+
+  buf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0], 0);
+  w16(16, 2); // ET_EXEC
+  w16(18, opts.arch === "aarch64" ? 183 : 62);
+  w32(20, 1);
+  w64(24, rxVa);
+  w64(32, 64);
+  w16(52, 64);
+  w16(54, 56);
+  w16(56, phnum);
+
+  phdr(0, 1, 4, 0x0000, roVa, 0x1000, 0x1000, 0x1000);
+  phdr(1, 1, 5, 0x1000, rxVa, 0x1000, 0x1000, 0x1000);
+  phdr(2, 1, 6, 0x2000, rwVa, 0x1000, 0x2000, 0x1000);
+  phdr(3, 0x6474e551, 6, 0, 0, 0, 0, 16); // PT_GNU_STACK NX
+  if (opts.withHardeningNote) {
+    const noteOff = 0x200;
+    phdr(4, 0x6474e553, 4, noteOff, roVa + noteOff, 32, 32, 8);
+    w32(noteOff, 4);
+    w32(noteOff + 4, 16);
+    w32(noteOff + 8, 5);
+    buf.set([0x47, 0x4e, 0x55, 0x00], noteOff + 12);
+    w32(noteOff + 16, opts.arch === "aarch64" ? 0xc0000000 : 0xc0000002);
+    w32(noteOff + 20, 4);
+    w32(noteOff + 24, 0x3);
+    w32(noteOff + 28, 0);
+  }
+
+  buf.set(opts.roBytes, roTableOff);
+  if (opts.arch === "aarch64") {
+    for (let off = 0x1000; off < 0x2000; off += 4) {
+      buf[off] = 0x00;
+      buf[off + 1] = 0x00;
+      buf[off + 2] = 0x20;
+      buf[off + 3] = 0xd4;
+    }
+  } else {
+    buf.fill(0xcc, 0x1000, 0x2000);
+  }
+  buf.set(opts.code, 0x1000);
+  const ranges: AuthoredRange[] = [
+    {
+      range_id: "switch_entry",
+      file_offset: 0x1000,
+      capacity: 0x1000,
+      used_length: opts.code.length,
+      allowed_edges: [0],
+    },
+  ];
+  return { image: Array.from(buf), ranges, codeVa: rxVa, tableVa, tableFileOff: roTableOff };
+}
+
+test("verifyElf post-flow jump-table certification: AArch64 and x86-64 positive, unbounded negative, and hardened refusal", () => {
+  const codeVa = 0x401000;
+  const tableVa = 0x400400;
+
+  // 1. AArch64 positive: valid adr + br constant jump table passes verifyElf under LEAF_ARM64_PROFILE.
+  const armGood = buildArm64Rel32Switch(codeVa, tableVa);
+  const armElf = buildStandaloneJumpTableElf({
+    arch: "aarch64",
+    code: armGood.code,
+    roBytes: armGood.roBytes,
+  });
+  const armOk = verifyElf(armElf.image, {
+    layout: "standalone",
+    arch: AARCH64_ARCH,
+    ranges: armElf.ranges,
+    profile: LEAF_ARM64_PROFILE,
+  });
+  assert.equal(armOk.ok, true, `valid AArch64 ELF jump table must pass verifyElf: ${armOk.code}: ${armOk.message}`);
+
+  // 2. AArch64 negative: unguarded `br` fails closed in verifyElf with jump-table-unbounded.
+  const armBadCode = arm64Words([
+    arm64AdrWord(3, tableVa - codeVa),
+    0xb8a17864,
+    0x8b040064,
+    0xd61f0080,
+    0xd2800140, 0xd65f03c0,
+  ]);
+  const armBadElf = buildStandaloneJumpTableElf({
+    arch: "aarch64",
+    code: armBadCode,
+    roBytes: armGood.roBytes,
+  });
+  const armBad = verifyElf(armBadElf.image, {
+    layout: "standalone",
+    arch: AARCH64_ARCH,
+    ranges: armBadElf.ranges,
+    profile: LEAF_ARM64_PROFILE,
+  });
+  assert.equal(armBad.ok, false);
+  assert.equal(armBad.code, "jump-table-unbounded");
+
+  // 3. AArch64 negative: standalone uncertified `adr` fails closed in verifyElf.
+  const armAdrOnly = buildStandaloneJumpTableElf({
+    arch: "aarch64",
+    code: arm64Words([arm64AdrWord(0, 0x10), 0xd65f03c0]),
+    roBytes: armGood.roBytes,
+  });
+  const armAdrRes = verifyElf(armAdrOnly.image, {
+    layout: "standalone",
+    arch: AARCH64_ARCH,
+    ranges: armAdrOnly.ranges,
+    profile: LEAF_ARM64_PROFILE,
+  });
+  assert.equal(armAdrRes.ok, false);
+  assert.equal(armAdrRes.code, "opcode-not-allowed");
+
+  // 4. AArch64 negative: hardened BTI/PAC required still refuses jump-table dispatch until landing-pad verification lands.
+  const armHardenedCode = [
+    ...arm64Words([0xd503233f]), // paciasp entry pad
+    ...buildArm64Rel32Switch(codeVa + 4, tableVa).code,
+  ];
+  const armHardenedElf = buildStandaloneJumpTableElf({
+    arch: "aarch64",
+    code: armHardenedCode,
+    roBytes: buildArm64Rel32Switch(codeVa + 4, tableVa).roBytes,
+    withHardeningNote: true,
+  });
+  const armHardenedRes = verifyElf(armHardenedElf.image, {
+    layout: "standalone",
+    arch: AARCH64_ARCH,
+    ranges: armHardenedElf.ranges,
+    profile: LEAF_ARM64_PROFILE,
+    btiPac: "required",
+  });
+  assert.equal(armHardenedRes.ok, false);
+  assert.equal(armHardenedRes.code, "elf-isa-profile-violation");
+
+  // 5. x86-64 positive: valid rel32s jump table passes verifyElf under FUNC_V2_PROFILE.
+  const x64Good = buildRel32Switch(codeVa, tableVa);
+  const x64Elf = buildStandaloneJumpTableElf({
+    arch: "x86_64",
+    code: x64Good.code,
+    roBytes: x64Good.roBytes,
+  });
+  const x64Ok = verifyElf(x64Elf.image, {
+    layout: "standalone",
+    ranges: x64Elf.ranges,
+    profile: FUNC_V2_PROFILE,
+  });
+  assert.equal(x64Ok.ok, true, `valid x86-64 ELF jump table must pass verifyElf: ${x64Ok.code}: ${x64Ok.message}`);
+
+  // 6. x86-64 negative: unguarded `jmp rax` fails closed in verifyElf (post-flow check runs in verifyElf).
+  const x64BadDisp = tableVa - (codeVa + 7);
+  const x64BadCode = [
+    0x48, 0x8d, 0x0d, ...le32(x64BadDisp), // lea rcx, [rip + disp]
+    0x48, 0x63, 0x04, 0xb1,                // movsxd rax, dword ptr [rcx + rsi*4]
+    0x48, 0x01, 0xc8,                      // add rax, rcx
+    0xff, 0xe0,                            // jmp rax (no bounds check!)
+    0xb8, 0x0a, 0x00, 0x00, 0x00, 0xc3,
+  ];
+  const x64BadElf = buildStandaloneJumpTableElf({
+    arch: "x86_64",
+    code: x64BadCode,
+    roBytes: x64Good.roBytes,
+  });
+  const x64Bad = verifyElf(x64BadElf.image, {
+    layout: "standalone",
+    ranges: x64BadElf.ranges,
+    profile: FUNC_V2_PROFILE,
+  });
+  assert.equal(x64Bad.ok, false);
+  assert.equal(x64Bad.code, "jump-table-unbounded");
+
+  // 7. x86-64 negative: CET required refuses jump-table dispatch until landing-pad verification lands.
+  const x64CetBase = buildRel32Switch(codeVa + 4, tableVa);
+  const x64CetElf = buildStandaloneJumpTableElf({
+    arch: "x86_64",
+    code: [0xf3, 0x0f, 0x1e, 0xfa, ...x64CetBase.code], // endbr64 entry
+    roBytes: x64CetBase.roBytes,
+    withHardeningNote: true,
+  });
+  const x64CetRes = verifyElf(x64CetElf.image, {
+    layout: "standalone",
+    ranges: x64CetElf.ranges,
+    profile: FUNC_V2_PROFILE,
+    cet: "required",
+  });
+  assert.equal(x64CetRes.ok, false);
+  assert.equal(x64CetRes.code, "elf-isa-profile-violation");
+});
+
+test("verifyProject bypasses range cache for jump-table ranges so .rodata mutations cannot pass via stale receipt", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-jt-cache-"));
+  try {
+    const switchOff = 0x1100;
+    const plainOff = 0x1200;
+    const codeVa = 0x400000 + switchOff;
+    const tableVa = 0x400400;
+    const x64Good = buildRel32Switch(codeVa, tableVa);
+    const plainCode = [0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3]; // mov eax, 1; ret
+    // Build an ET_EXEC ELF64 carrying the pinned startup envelope at 0x1000 so checkReceipt authenticates it.
+    const elf = buildStandaloneJumpTableElf({
+      arch: "x86_64",
+      code: ENVELOPE_BYTES,
+      roBytes: x64Good.roBytes,
+    });
+    for (let i = 0; i < x64Good.code.length; i++) elf.image[switchOff + i] = x64Good.code[i]!;
+    for (let i = 0; i < plainCode.length; i++) elf.image[plainOff + i] = plainCode[i]!;
+    const ranges: AuthoredRange[] = [
+      {
+        range_id: "switch_entry",
+        file_offset: switchOff,
+        capacity: 0x80,
+        used_length: x64Good.code.length,
+        allowed_edges: [],
+      },
+      {
+        range_id: "plain_helper",
+        file_offset: plainOff,
+        capacity: 0x80,
+        used_length: plainCode.length,
+        allowed_edges: [],
+      },
+    ];
+
+    const appPath = join(dir, "app");
+    const intentText = "# jump table cache test\n";
+    const testsText = JSON.stringify({ schema: "zerolang.tests/v1", public: [], hidden: [] }, null, 2) + "\n";
+    writeFileSync(appPath, Uint8Array.from(elf.image));
+    writeFileSync(join(dir, "intent.md"), intentText);
+    mkdirSync(join(dir, "tests"), { recursive: true });
+    writeFileSync(join(dir, "tests", "public.json"), testsText);
+    const projectFile = {
+      schema: PROJECT_SCHEMA,
+      target: "linux-x86_64",
+      abi: "zerolang-leaf-v1",
+      image: "app",
+      intent: "intent.md",
+      tests: "tests/public.json",
+      ranges: ranges.map((r) => ({
+        range_id: r.range_id,
+        file_offset: r.file_offset,
+        image_relative_va: r.file_offset,
+        capacity: r.capacity,
+        used_length: r.used_length,
+        allowed_edges: r.allowed_edges,
+      })),
+    };
+    writeFileSync(join(dir, "project.json"), JSON.stringify(projectFile, null, 2) + "\n");
+
+    const evKey = openEvaluatorKey();
+    if (evKey.ok === false) assert.fail(evKey.message);
+    const receipt: Receipt = {
+      schema: RECEIPT_SCHEMA,
+      app_digest: digestBytes(elf.image),
+      intent_digest: digestText(intentText),
+      tests_digest: digestText(testsText),
+      parent_digest: null,
+      verifier: { name: "zerolang-verifier", version: "0.18.1", profile: "zerolang-leaf-v1" },
+      target: "linux-x86_64",
+      abi: "zerolang-leaf-v1",
+      envelope_digest: ENVELOPE_SHA256,
+      results: { public: [], hidden: [] },
+      ranges: [
+        {
+          range_id: "switch_entry",
+          file_offset: switchOff,
+          image_relative_va: switchOff,
+          capacity: 0x80,
+          used_length: x64Good.code.length,
+          digest: digestBytes(x64Good.code),
+          allowed_edges: [],
+        },
+        {
+          range_id: "plain_helper",
+          file_offset: plainOff,
+          image_relative_va: plainOff,
+          capacity: 0x80,
+          used_length: plainCode.length,
+          digest: digestBytes(plainCode),
+          allowed_edges: [],
+        },
+      ],
+    };
+    const sealed = sealReceipt(receipt, evKey.key);
+    const committed = commitRevision(dir, {
+      app: elf.image,
+      sealed,
+      expectedBase: null,
+      intent: intentText,
+      tests: testsText,
+    });
+    assert.equal(committed.ok, true, committed.ok ? "" : committed.message);
+
+    // Clean run succeeds: `plain_helper` hits cache while `switch_entry` bypasses cache.
+    const cleanRes = verifyProject({
+      projectDir: dir,
+      verifierVersion: "0.18.1",
+      layout: "envelope",
+      full: false,
+    });
+    assert.equal(cleanRes.ok, true, `${cleanRes.code}: ${cleanRes.message}`);
+    const switchClean = cleanRes.ranges.find((r) => r.range_id === "switch_entry");
+    const plainClean = cleanRes.ranges.find((r) => r.range_id === "plain_helper");
+    assert.equal(switchClean?.cached, false, "jump-table range must bypass code-only range cache");
+    assert.equal(plainClean?.cached, true, "non-table range should still hit authenticated range cache");
+
+    // Tamper with a .rodata jump-table target (mid-instruction +1) while leaving code bytes identical.
+    const tamperedImage = elf.image.slice();
+    const badRel = le32((codeVa + 0x1d) - tableVa);
+    for (let i = 0; i < 4; i++) tamperedImage[elf.tableFileOff + i] = badRel[i]!;
+    writeFileSync(appPath, Uint8Array.from(tamperedImage));
+
+    const incRes = verifyProject({
+      projectDir: dir,
+      verifierVersion: "0.18.1",
+      layout: "envelope",
+      full: false,
+    });
+    const fullRes = verifyProject({
+      projectDir: dir,
+      verifierVersion: "0.18.1",
+      layout: "envelope",
+      full: true,
+    });
+    assert.equal(incRes.ok, false, "incremental verifyProject must fail closed on tampered .rodata jump table");
+    assert.equal(fullRes.ok, false, "full verifyProject must fail closed on tampered .rodata jump table");
+    assert.equal(incRes.code, fullRes.code);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
