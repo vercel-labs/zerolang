@@ -3467,19 +3467,36 @@ function emitWasmProofVcsImpl(
         }
       }
     }
+    let fixedWitnessChars = "(check-sat)\n".length;
+    for (let k = 0; k < baseHeader.length; k++) fixedWitnessChars += (baseHeader[k] as string).length + 1;
+    for (let k = 0; k < preAsserts.length; k++) fixedWitnessChars += (preAsserts[k] as string).length + 10;
+
     const buildWasmEntryWitnessQuery = (
       decls: readonly string[],
       asserts: readonly string[],
       path: readonly string[],
-    ): string | null => {
-      if (path.length === 0) return null;
+    ): { ok: true; smt2: string | null } | { ok: false; code: string; message: string } => {
+      if (path.length === 0) return { ok: true, smt2: null };
+      let queryChars = fixedWitnessChars;
+      for (let k = 0; k < decls.length; k++) queryChars += (decls[k] as string).length + 1;
+      for (let k = 0; k < asserts.length; k++) queryChars += (asserts[k] as string).length + 10;
+      for (let k = 0; k < path.length; k++) queryChars += (path[k] as string).length + 10;
+      if (queryChars > MAX_VC_CHARS) return { ok: true, smt2: null };
+      if (totalSmtChars + queryChars > MAX_TOTAL_SMT_CHARS) {
+        return {
+          ok: false,
+          code: "prove-vc-budget",
+          message: `total wasm SMT-LIB2 output (including entry-witness coverage queries) exceeds cap of ${String(MAX_TOTAL_SMT_CHARS)}`,
+        };
+      }
+      totalSmtChars += queryChars;
       const lines: string[] = [...baseHeader, ...decls];
       for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
       for (let k = 0; k < asserts.length; k++) lines.push("(assert " + (asserts[k] as string) + ")");
       for (let k = 0; k < path.length; k++) lines.push("(assert " + (path[k] as string) + ")");
       lines.push("(check-sat)");
       const smt2 = lines.join("\n") + "\n";
-      return smt2.length <= MAX_VC_CHARS ? smt2 : null;
+      return { ok: true, smt2 };
     };
     const mayReachViaCutpointOrApprox: ProofPathArm[] = [];
     for (let h = 0; h < cutRuns.length; h++) {
@@ -3500,7 +3517,9 @@ function emitWasmProofVcsImpl(
     const seenPrefixKeys = new Set<string>();
     for (let i = 0; i < entryRun.exits.length; i++) {
       const ex = entryRun.exits[i] as WasmSymState;
-      const smt2 = buildWasmEntryWitnessQuery(ex.extraDecls, ex.extraAsserts, ex.path);
+      const qRes = buildWasmEntryWitnessQuery(ex.extraDecls, ex.extraAsserts, ex.path);
+      if (!qRes.ok) return qRes;
+      const smt2 = qRes.smt2;
       if (ex.path.length > 0 && smt2 === null) {
         for (let ai = 0; ai < ex.takenArms.length; ai++) mayReachViaCutpointOrApprox.push(ex.takenArms[ai]!);
         for (let si = 0; si < ex.selectArms.length; si++) {
@@ -3517,13 +3536,15 @@ function emitWasmProofVcsImpl(
       });
       for (let si = 0; si < ex.selectArms.length; si++) {
         const sa = ex.selectArms[si]!;
-        const sSmt2 = buildWasmEntryWitnessQuery(
+        const sqRes = buildWasmEntryWitnessQuery(
           ex.extraDecls.slice(0, sa.declCount),
           ex.extraAsserts.slice(0, sa.assertCount),
           [...sa.pathSnapshot, sa.cond],
         );
+        if (!sqRes.ok) return sqRes;
+        const sSmt2 = sqRes.smt2;
         if (sSmt2 !== null) {
-          const sk = String(sa.image_offset) + ":" + String(sa.arm) + ":" + sSmt2;
+          const sk = String(sa.image_offset) + ":" + String(sa.arm) + ":" + createHash("sha256").update(sSmt2).digest("hex");
           if (!seenSelectKeys.has(sk)) {
             seenSelectKeys.add(sk);
             selectArmQueries.push({ image_offset: sa.image_offset, arm: sa.arm, smt2: sSmt2 });
@@ -3534,13 +3555,15 @@ function emitWasmProofVcsImpl(
       }
       for (let pi = 0; pi < ex.armPrefixes.length; pi++) {
         const ap = ex.armPrefixes[pi]!;
-        const pSmt2 = buildWasmEntryWitnessQuery(
+        const pqRes = buildWasmEntryWitnessQuery(
           ex.extraDecls.slice(0, ap.declCount),
           ex.extraAsserts.slice(0, ap.assertCount),
           ap.pathSnapshot,
         );
+        if (!pqRes.ok) return pqRes;
+        const pSmt2 = pqRes.smt2;
         if (pSmt2 !== null) {
-          const pk = String(ap.image_offset) + ":" + String(ap.arm) + ":" + pSmt2;
+          const pk = String(ap.image_offset) + ":" + String(ap.arm) + ":" + createHash("sha256").update(pSmt2).digest("hex");
           if (!seenPrefixKeys.has(pk)) {
             seenPrefixKeys.add(pk);
             armPrefixQueries.push({ image_offset: ap.image_offset, arm: ap.arm, smt2: pSmt2 });

@@ -28,6 +28,8 @@ import {
   emptyFrame,
   equalState,
   equalWalks,
+  evalWalkInterval,
+  findRegionState,
   flagsMention,
   frameAccessRange,
   frameSlotDepth,
@@ -43,6 +45,7 @@ import {
   noWritten,
   withNonZeroWidth,
   type NonZeroWidth,
+  type PtrVal,
   ptrAbsAlign,
   ptrBases,
   ptrOffAlign,
@@ -87,58 +90,241 @@ export type StepInsnFn = (
 const X64_SYSCALL_ARG_REGS: readonly string[] = ["rdi", "rsi", "rdx", "r10", "r8", "r9"];
 const ARM64_SYSCALL_ARG_REGS: readonly string[] = ["x0", "x1", "x2", "x3", "x4", "x5"];
 
-function havocAllFrameMemoryFacts(frame: FrameState): void {
-  frame.slots.clear();
-  if (frame.callerSlots !== undefined) {
-    for (const [off, slot] of Array.from(frame.callerSlots.entries())) {
-      frame.callerSlots.set(off, { initialized: slot.initialized, value: topVal() });
+function syscallPtrWalkBounds(
+  state: FlowState,
+  value: PtrVal,
+  related: boolean,
+  scale: number,
+  bias: number,
+): { offLo: number; offHi: number; maxOffMinusLen: number | null } {
+  let offLo = value.offLo;
+  let offHi = value.offHi;
+  let maxOffMinusLen =
+    related && scale === 1 && value.maxOffMinusLen !== null ? value.maxOffMinusLen - bias : null;
+  for (let wi = 0; wi < value.walks.length; wi++) {
+    const walk = value.walks[wi] as Walk;
+    if (walk.lenScale > 0 && !related) {
+      continue;
     }
+    const index = walk.reg;
+    if (index < 0 || index >= state.regs.length) {
+      continue;
+    }
+    const counter = state.regs[index] as RegVal;
+    if (!isInt(counter)) {
+      continue;
+    }
+    const interval = evalWalkInterval(walk, counter, state.lenLo, state.lenHi);
+    if (interval === null) {
+      continue;
+    }
+    if (walk.coeff > 0) {
+      if (related && walk.lenScale === scale) {
+        const prod = walk.coeff * counter.lo;
+        const rel = walk.sum - prod - bias;
+        if (Number.isSafeInteger(prod) && Number.isSafeInteger(rel)) {
+          if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+            maxOffMinusLen = rel;
+          }
+        }
+      }
+    } else {
+      const m = -walk.coeff;
+      if (related && walk.lenScale === 0 && m === scale && counter.maxMinusLen !== null) {
+        const prod = m * counter.maxMinusLen;
+        const rel = walk.sum + prod - bias;
+        if (Number.isSafeInteger(prod) && Number.isSafeInteger(rel)) {
+          if (maxOffMinusLen === null || rel < maxOffMinusLen) {
+            maxOffMinusLen = rel;
+          }
+        }
+      }
+    }
+    if (interval.lo > offLo) offLo = interval.lo;
+    if (interval.hi < offHi) offHi = interval.hi;
   }
+  return { offLo, offHi, maxOffMinusLen };
 }
 
-function syscallBufferDisjointFromFrame(
+function checkSyscallBuffer(
   state: FlowState,
   arch: ArchDescriptor,
+  insn: DecodedInsn,
+  syscallName: string,
   bufArg: number,
   lenArg: number,
-): boolean {
+  requireWritable: boolean,
+): Violation | null {
   const argRegs = arch.id === "linux-aarch64" ? ARM64_SYSCALL_ARG_REGS : X64_SYSCALL_ARG_REGS;
   const bufName = argRegs[bufArg];
   const lenName = argRegs[lenArg];
-  if (bufName === undefined || lenName === undefined) return false;
+  if (bufName === undefined || lenName === undefined) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: invalid buffer argument descriptor`,
+    );
+  }
   const bufIdx = archGprIndex(arch, bufName);
   const lenIdx = archGprIndex(arch, lenName);
-  if (bufIdx < 0 || lenIdx < 0) return false;
+  if (bufIdx < 0 || lenIdx < 0) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: missing buffer argument register`,
+    );
+  }
   const bufVal = state.regs[bufIdx] as RegVal;
   const lenVal = state.regs[lenIdx] as RegVal;
-  if (!isPtr(bufVal) || bufVal.nullable || bufVal.offLo < 0) return false;
-  if (!isInt(lenVal) || lenVal.lo < 0 || lenVal.hi > MAX_TRACKED) return false;
-  const endHi = bufVal.offHi + lenVal.hi;
-  if (!Number.isSafeInteger(endHi)) return false;
+  if (!isPtr(bufVal)) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: buffer pointer ${bufName} is not a proven pointer to a declared region`,
+    );
+  }
+  if (bufVal.nullable) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: buffer pointer ${bufName} may be the null pointer`,
+    );
+  }
+  if (!isInt(lenVal) || lenVal.lo < 0 || lenVal.hi > MAX_TRACKED) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: buffer length ${lenName} is not a proven non-negative bounded integer`,
+    );
+  }
   const bases = ptrBases(bufVal);
-  if (bases.length === 0) return false;
+  if (bases.length === 0) {
+    return bad(
+      "illegal-memory-access",
+      insn,
+      "memory bounds",
+      `syscall ${syscallName}: buffer pointer ${bufName} has no declared region base`,
+    );
+  }
   for (let i = 0; i < bases.length; i++) {
     const base = bases[i] as string;
-    if (!regionWritable(state, base)) return false;
-    const len = regionLength(state, base);
-    if (len === null || endHi > len.lenLo) return false;
+    const region = regionLength(state, base, arch);
+    if (region === null) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: buffer pointer ${bufName} points into region "${base}", which has no declared span`,
+      );
+    }
+    if (requireWritable && !regionWritable(state, base)) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: buffer pointer ${bufName} requires writable access, but region "${base}" is read-only`,
+      );
+    }
+    const declared = findRegionState(state, base);
+    if (declared !== null && region.related) {
+      for (let d = 1; d < declared.drivers.length; d++) {
+        const driver = declared.drivers[d] as string;
+        if (driver === state.lengthRegion) {
+          continue;
+        }
+        const index = archGprIndex(arch, driver);
+        const other = index < 0 ? null : (state.regs[index] as RegVal);
+        if (other === null || !isLength(other)) {
+          return bad(
+            "illegal-memory-access",
+            insn,
+            "memory bounds",
+            `syscall ${syscallName}: region "${base}" is measured by ${driver}, which is not proven equal to the length variable`,
+          );
+        }
+      }
+    } else if (declared !== null && declared.drivers.length > 0) {
+      const driver = declared.drivers[0] as string;
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: region "${base}" is measured by ${driver}, which is not proven equal to the length variable`,
+      );
+    }
+
+    const walked = syscallPtrWalkBounds(state, bufVal, region.related, region.scale, region.bias);
+    if (walked.offLo > walked.offHi) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: buffer pointer ${bufName} has no reachable offset inside region "${base}"`,
+      );
+    }
+    if (walked.offLo < 0) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: buffer pointer ${bufName} starts before region "${base}"`,
+      );
+    }
+    const endHi = walked.offHi + lenVal.hi;
+    if (!Number.isSafeInteger(endHi) || endHi > region.lenHi) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: buffer [${String(walked.offLo)}, ${String(endHi)}) can exceed region "${base}" capacity (${String(region.lenHi)})`,
+      );
+    }
+    const unitScale = region.scale === 1 && region.bias === 0;
+    const guardedByLenLo = endHi <= region.lenLo;
+    const guardedBySpanRel =
+      region.related &&
+      unitScale &&
+      lenVal.maxMinusLen !== null &&
+      Number.isSafeInteger(walked.offHi + lenVal.maxMinusLen) &&
+      walked.offHi + lenVal.maxMinusLen <= 0;
+    const guardedByPtrRel =
+      region.related &&
+      unitScale &&
+      walked.maxOffMinusLen !== null &&
+      Number.isSafeInteger(walked.maxOffMinusLen + lenVal.hi) &&
+      walked.maxOffMinusLen + lenVal.hi <= 0;
+    if (!guardedByLenLo && !guardedBySpanRel && !guardedByPtrRel) {
+      return bad(
+        "illegal-memory-access",
+        insn,
+        "memory bounds",
+        `syscall ${syscallName}: buffer (${bufName}, ${lenName}) is not proven to stay inside region "${base}"`,
+      );
+    }
   }
-  return true;
+  return null;
 }
 
 /**
- * Models guest-memory write effects of an admitted standalone `syscall` / `svc #0`.
+ * Verifies guest-memory safety of an admitted standalone `syscall` / `svc #0`.
  *
- * - Unknown/unmodeled syscalls are refused fail-closed.
- * - Syscalls that never write guest memory preserve frame facts.
- * - Syscalls writing `[buf, buf + len)` preserve frame facts only when `(buf, len)` is
- *   proven strictly inside a writable non-stack data region; otherwise every frame slot
- *   (spills and saved-register records) and caller stack slot is havoc'd.
- * - Other memory-writing syscalls unconditionally havoc all frame and caller stack facts.
+ * - Unknown/unmodeled syscalls are refused fail-closed (`opcode-not-allowed`).
+ * - Pure scalar syscalls (`no_mem`) never touch guest memory and preserve frame facts.
+ * - Buffer-reading (`read_buf_len`) and buffer-writing (`write_buf_len`) syscalls must
+ *   prove `[arg[bufArg], arg[bufArg] + arg[lenArg])` inside a declared region with the
+ *   required read/write permission; otherwise verification fails closed with
+ *   `illegal-memory-access`.
+ * - Other memory-touching syscalls (`unproven_mem`) whose pointer/struct/path arguments
+ *   cannot be proved in region are refused fail-closed with `illegal-memory-access`.
  */
 export function applySyscallMemoryEffect(
   preState: FlowState,
-  nextState: FlowState,
+  _nextState: FlowState,
   insn: DecodedInsn,
   arch: ArchDescriptor,
   allowedSyscalls: AllowedRangeSyscalls | null,
@@ -162,18 +348,21 @@ export function applySyscallMemoryEffect(
       "syscall " + name + ": memory effects are not modeled for standalone leaf verification",
     );
   }
-  if (effect.kind === "no_mem_write") {
+  if (effect.kind === "no_mem") {
     return null;
+  }
+  if (effect.kind === "read_buf_len") {
+    return checkSyscallBuffer(preState, arch, insn, name, effect.bufArg, effect.lenArg, false);
   }
   if (effect.kind === "write_buf_len") {
-    if (syscallBufferDisjointFromFrame(preState, arch, effect.bufArg, effect.lenArg)) {
-      return null;
-    }
-    havocAllFrameMemoryFacts(nextState.frame);
-    return null;
+    return checkSyscallBuffer(preState, arch, insn, name, effect.bufArg, effect.lenArg, true);
   }
-  havocAllFrameMemoryFacts(nextState.frame);
-  return null;
+  return bad(
+    "illegal-memory-access",
+    insn,
+    "memory bounds",
+    `syscall ${name}: memory-touching pointer arguments cannot be proved in a declared region`,
+  );
 }
 
 function bad(code: string, insn: DecodedInsn | null, invariant: string, message: string): Violation {

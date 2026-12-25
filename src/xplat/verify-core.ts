@@ -748,6 +748,16 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
   if (bytes.length === 0) {
     return fail("core-empty", 0, "portable core byte stream must not be empty");
   }
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i]!;
+    if (!Number.isInteger(b) || b < 0 || b > 255) {
+      return fail(
+        "core-invalid-byte",
+        i,
+        `portable core byte at offset 0x${i.toString(16)} is not an integer in 0..255`,
+      );
+    }
+  }
 
   const maxAllowedStack = opts.maxStackBytes ?? MAX_PORTABLE_STACK_BYTES;
   if (!Number.isInteger(maxAllowedStack) || maxAllowedStack < 0 || maxAllowedStack > MAX_PORTABLE_STACK_BYTES) {

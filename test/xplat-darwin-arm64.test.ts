@@ -653,3 +653,57 @@ test("packDarwinArm64PortableMachO refuses unsafe stores, emits valid receipt + 
     }
   }
 });
+
+test("packDarwinArm64PortableMachO rejects non-byte coreBytes and rodataBytes so truncated values cannot smuggle stores", () => {
+  // Smuggled store: `str x0, [x0]` is 0xf9000000 ([0x00, 0x00, 0x00, 0xf9]),
+  // while `ldr x0, [x0]` is 0xf9400000. Setting byte 0 to 0x00400000 makes
+  // readArm64Word decode `ldr x0, [x0]` during verification while Uint8Array.set
+  // truncates 0x00400000 to 0x00 and emits `str x0, [x0]`.
+  const smuggledStore = [0x00400000, 0x00, 0x00, 0xf9, 0xc0, 0x03, 0x5f, 0xd6];
+  const smuggledRes = packDarwinArm64PortableMachO({
+    coreBytes: smuggledStore,
+    allowedHostSlots: [],
+  });
+  assert.equal(smuggledRes.ok, false);
+  if (!smuggledRes.ok) {
+    assert.equal(smuggledRes.code, "core-invalid-byte");
+    assert.equal(smuggledRes.offset, 0);
+  }
+
+  // Other invalid core byte values: negative, > 255, float, NaN, Infinity.
+  const validRet = [0xc0, 0x03, 0x5f, 0xd6];
+  for (const badVal of [-1, 256, 0x100 + 0xc0, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const res = packDarwinArm64PortableMachO({
+      coreBytes: [badVal, validRet[1]!, validRet[2]!, validRet[3]!],
+      allowedHostSlots: [],
+    });
+    assert.equal(res.ok, false, `expected bad coreByte ${String(badVal)} to be refused`);
+    if (!res.ok) {
+      assert.equal(res.code, "core-invalid-byte");
+      assert.equal(res.offset, 0);
+    }
+  }
+
+  // Invalid rodata byte values must also be refused before packing.
+  for (const badVal of [-1, 256, 2.5, Number.NaN]) {
+    const res = packDarwinArm64PortableMachO({
+      coreBytes: validRet,
+      rodataBytes: [0x41, badVal],
+      allowedHostSlots: [],
+    });
+    assert.equal(res.ok, false, `expected bad rodataByte ${String(badVal)} to be refused`);
+    if (!res.ok) {
+      assert.equal(res.code, "rodata-invalid-byte");
+      assert.equal(res.offset, 1);
+    }
+  }
+
+  // Positive control: exact in-range 0..255 coreBytes + rodataBytes still pack cleanly.
+  const okRes = packDarwinArm64PortableMachO({
+    coreBytes: [0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6], // movz x0, #0; ret
+    rodataBytes: [0x00, 0x41, 0xff],
+    allowedHostSlots: [],
+  });
+  assert.equal(okRes.ok, true, okRes.ok ? "" : okRes.message);
+});
+

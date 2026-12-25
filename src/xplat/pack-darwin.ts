@@ -473,12 +473,35 @@ function buildMachOHeaderAndLoadCommands(): Uint8Array {
   return out;
 }
 
+function validateByteArray(
+  input: readonly number[],
+  code: string,
+  label: string,
+): { readonly ok: true; readonly bytes: Uint8Array; readonly numbers: number[] } | PackDarwinArm64Failure {
+  const bytes = new Uint8Array(input.length);
+  const numbers: number[] = new Array(input.length);
+  for (let i = 0; i < input.length; i++) {
+    const b = input[i]!;
+    if (!Number.isInteger(b) || b < 0 || b > 255) {
+      return {
+        ok: false,
+        code,
+        offset: i,
+        message: `${label} element at offset 0x${i.toString(16)} is not an integer in 0..255`,
+      };
+    }
+    bytes[i] = b;
+    numbers[i] = b;
+  }
+  return { ok: true, bytes, numbers };
+}
+
 /**
  * Stamps a verified OS-free `arch-aarch64` core into the fixed 115,712-byte `darwin-aarch64`
  * Mach-O PIE container with pure-TS `LC_CODE_SIGNATURE` (`CS_ADHOC | CS_RUNTIME`).
  */
 export function packDarwinArm64PortableMachO(opts: PackDarwinArm64Options): PackDarwinArm64Result {
-  const rodataBytes = opts.rodataBytes ?? [];
+  const rodataInput = opts.rodataBytes ?? [];
   const ident = opts.codeSigIdentifier ?? "zero";
   if (Buffer.byteLength(ident, "utf8") > 15 || ident.length === 0) {
     return { ok: false, code: "darwin-bad-ident", offset: 0, message: "codeSigIdentifier must be 1..15 UTF-8 bytes" };
@@ -494,24 +517,35 @@ export function packDarwinArm64PortableMachO(opts: PackDarwinArm64Options): Pack
       message: `coreBytes (${String(opts.coreBytes.length)} B) exceeds ${String(DARWIN_ARM64_LAYOUT.coreMaxBytes)} B region`,
     };
   }
-  if (rodataBytes.length > DARWIN_ARM64_LAYOUT.rodataBytes) {
+  if (rodataInput.length > DARWIN_ARM64_LAYOUT.rodataBytes) {
     return {
       ok: false,
       code: "rodata-too-large",
       offset: 0,
-      message: `rodataBytes (${String(rodataBytes.length)} B) exceeds ${String(DARWIN_ARM64_LAYOUT.rodataBytes)} B region`,
+      message: `rodataBytes (${String(rodataInput.length)} B) exceeds ${String(DARWIN_ARM64_LAYOUT.rodataBytes)} B region`,
     };
   }
+
+  const coreValidated = validateByteArray(opts.coreBytes, "core-invalid-byte", "coreBytes");
+  if (!coreValidated.ok) {
+    return coreValidated;
+  }
+  const rodataValidated = validateByteArray(rodataInput, "rodata-invalid-byte", "rodataBytes");
+  if (!rodataValidated.ok) {
+    return rodataValidated;
+  }
+  const coreBuf = coreValidated.bytes;
+  const rodataBuf = rodataValidated.bytes;
 
   const slotRes = resolveAllowedHostSlots(opts.allowedHostSlots);
   if (!slotRes.ok) {
     return { ok: false, code: slotRes.code, offset: 0, message: slotRes.message };
   }
 
-  // Mandatory Phase 2 core + Phase 3 write-safety proof before packing for native macOS execution!
+  // Mandatory Phase 2 core + Phase 3 write-safety proof on the exact bytes to be emitted!
   const verifyOpts = {
     isa: "aarch64" as const,
-    bytes: opts.coreBytes,
+    bytes: coreValidated.numbers,
     allowedHostSlots: opts.allowedHostSlots,
     entryMode: "core-program" as const,
     maxStackBytes: MAX_PORTABLE_STACK_BYTES,
@@ -566,19 +600,19 @@ export function packDarwinArm64PortableMachO(opts: PackDarwinArm64Options): Pack
   image.set(tramps, DARWIN_ARM64_LAYOUT.trampolineBaseVa);
 
   // 4. Verified OS-free `arch-aarch64` core at 0x4000..0x17FFF.
-  image.set(opts.coreBytes, DARWIN_ARM64_LAYOUT.coreVa);
+  image.set(coreBuf, DARWIN_ARM64_LAYOUT.coreVa);
 
   // 5. Immutable `core_rodata` at 0x18000..0x1BFFF.
-  if (rodataBytes.length > 0) {
-    image.set(rodataBytes, DARWIN_ARM64_LAYOUT.rodataVa);
+  if (rodataBuf.length > 0) {
+    image.set(rodataBuf, DARWIN_ARM64_LAYOUT.rodataVa);
   }
 
   // 6. Pure-TS ad-hoc `LC_CODE_SIGNATURE` (`CS_ADHOC | CS_RUNTIME`) at 0x1C000..0x1C3FF.
   const sig = buildDarwinCodeSignature(image.subarray(0, DARWIN_ARM64_LAYOUT.codeLimit), ident);
   image.set(sig, DARWIN_ARM64_LAYOUT.codeLimit);
 
-  const coreSha256 = sha256Prefixed(Uint8Array.from(opts.coreBytes));
-  const rodataSha256 = sha256Prefixed(Uint8Array.from(rodataBytes));
+  const coreSha256 = sha256Prefixed(coreBuf);
+  const rodataSha256 = sha256Prefixed(rodataBuf);
   const imageSha256 = sha256Prefixed(image);
   const templateDigest = sha256Prefixed(hdr);
 

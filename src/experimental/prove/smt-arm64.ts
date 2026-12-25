@@ -4702,12 +4702,32 @@ export function emitArm64ProofVcs(
       }
     }
   }
+  let fixedWitnessChars = "(check-sat)\n".length;
+  for (let k = 0; k < baseHeader.length; k++) fixedWitnessChars += (baseHeader[k] as string).length + 1;
+  for (let k = 0; k < preAsserts.length; k++) fixedWitnessChars += (preAsserts[k] as string).length + 10;
+  for (let k = 0; k < foldNonVacuityAxioms.length; k++) {
+    fixedWitnessChars += (foldNonVacuityAxioms[k] as string).length + 10;
+  }
+
   const buildArm64EntryWitnessQuery = (
     decls: readonly string[],
     defs: readonly string[],
     path: readonly string[],
-  ): string | null => {
-    if (path.length === 0) return null;
+  ): { ok: true; smt2: string | null } | { ok: false; code: string; message: string } => {
+    if (path.length === 0) return { ok: true, smt2: null };
+    let queryChars = fixedWitnessChars;
+    for (let k = 0; k < decls.length; k++) queryChars += (decls[k] as string).length + 1;
+    for (let k = 0; k < defs.length; k++) queryChars += (defs[k] as string).length + 10;
+    for (let k = 0; k < path.length; k++) queryChars += (path[k] as string).length + 10;
+    if (queryChars > MAX_VC_CHARS) return { ok: true, smt2: null };
+    if (totalSmtChars + queryChars > MAX_TOTAL_SMT_CHARS) {
+      return {
+        ok: false,
+        code: "prove-term-budget",
+        message: `SMT-LIB2 output (including entry-witness coverage queries) exceeded size budget of ${String(MAX_TOTAL_SMT_CHARS)}`,
+      };
+    }
+    totalSmtChars += queryChars;
     const lines: string[] = [...baseHeader, ...decls];
     for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
     for (let k = 0; k < foldNonVacuityAxioms.length; k++) {
@@ -4717,7 +4737,7 @@ export function emitArm64ProofVcs(
     for (let k = 0; k < path.length; k++) lines.push("(assert " + (path[k] as string) + ")");
     lines.push("(check-sat)");
     const smt2 = lines.join("\n") + "\n";
-    return smt2.length <= MAX_VC_CHARS ? smt2 : null;
+    return { ok: true, smt2 };
   };
   const mayReachViaCutpointOrApprox: ProofPathArm[] = [];
   for (let h = 0; h < rawCutRuns.length; h++) {
@@ -4732,7 +4752,9 @@ export function emitArm64ProofVcs(
   const seenPrefixKeys = new Set<string>();
   for (let i = 0; i < entryRun.exits.length; i++) {
     const ex = entryRun.exits[i] as Arm64SymState;
-    const smt2 = buildArm64EntryWitnessQuery(ex.decls, ex.defs, ex.path);
+    const qRes = buildArm64EntryWitnessQuery(ex.decls, ex.defs, ex.path);
+    if (!qRes.ok) return qRes;
+    const smt2 = qRes.smt2;
     if (ex.path.length > 0 && smt2 === null) {
       for (let ai = 0; ai < ex.takenArms.length; ai++) mayReachViaCutpointOrApprox.push(ex.takenArms[ai]!);
       continue;
@@ -4745,13 +4767,15 @@ export function emitArm64ProofVcs(
     });
     for (let pi = 0; pi < ex.armPrefixes.length; pi++) {
       const ap = ex.armPrefixes[pi]!;
-      const pSmt2 = buildArm64EntryWitnessQuery(
+      const pqRes = buildArm64EntryWitnessQuery(
         ex.decls.slice(0, ap.declCount),
         ex.defs.slice(0, ap.defCount),
         ap.pathSnapshot,
       );
+      if (!pqRes.ok) return pqRes;
+      const pSmt2 = pqRes.smt2;
       if (pSmt2 !== null) {
-        const pk = String(ap.image_offset) + ":" + String(ap.arm) + ":" + pSmt2;
+        const pk = String(ap.image_offset) + ":" + String(ap.arm) + ":" + createHash("sha256").update(pSmt2).digest("hex");
         if (!seenPrefixKeys.has(pk)) {
           seenPrefixKeys.add(pk);
           armPrefixQueries.push({ image_offset: ap.image_offset, arm: ap.arm, smt2: pSmt2 });

@@ -135,6 +135,44 @@ export class EmuMemory {
     return this.pages.has(pageIndex);
   }
 
+  /**
+   * Maps `[base, base + size)` strictly into fresh, currently-unmapped, page-aligned pages.
+   * Refuses without modifying any page if any page in the range is already mapped (including
+   * read-only or `PERM_NONE` guard pages) or if arguments are not page-aligned safe integers.
+   */
+  public mapFreshPages(base: number, size: number, perms: number, countTowardsRss: boolean = true): boolean {
+    if (
+      !Number.isSafeInteger(base) ||
+      !Number.isSafeInteger(size) ||
+      base < EMU_PAGE_SIZE ||
+      size <= 0 ||
+      base % EMU_PAGE_SIZE !== 0 ||
+      size % EMU_PAGE_SIZE !== 0 ||
+      !Number.isSafeInteger(base + size)
+    ) {
+      return false;
+    }
+    const startPage: number = Math.floor(base / EMU_PAGE_SIZE);
+    const numPages: number = size / EMU_PAGE_SIZE;
+    const maxPages: number = Math.ceil(this.maxBytes / EMU_PAGE_SIZE);
+    if (numPages <= 0 || numPages > maxPages + 64) {
+      return false;
+    }
+    if (countTowardsRss && perms !== PERM_NONE && numPages > maxPages) {
+      return false;
+    }
+    for (let i = 0; i < numPages; i++) {
+      if ((i & 1023) === 0 && this.deadlineMs > 0 && Date.now() >= this.deadlineMs) {
+        this.timedOut = true;
+        return false;
+      }
+      if (this.pages.has(startPage + i)) {
+        return false;
+      }
+    }
+    return this.mapPages(base, size, perms, countTowardsRss);
+  }
+
   /** Maps `[base, base + size)` (page-aligned) with `perms`. Guard pages (`PERM_NONE`) allocate no backing data beyond a shared zero sentinel. */
   public mapPages(base: number, size: number, perms: number, countTowardsRss: boolean = true): boolean {
     if (base < 0 || size <= 0 || !Number.isSafeInteger(base) || !Number.isSafeInteger(size)) {
@@ -322,10 +360,13 @@ export class EmuMemory {
           break;
         }
       }
-      if (free) break;
+      if (free) {
+        if (candidate + aligned > 0x70000000) return -1;
+        break;
+      }
       if (candidate >= 0x70000000) return -1;
     }
-    if (!this.mapPages(candidate, aligned, perms, true)) {
+    if (!this.mapFreshPages(candidate, aligned, perms, true)) {
       return -1;
     }
     this.mmapCursor = candidate + aligned + EMU_PAGE_SIZE; // Leave a 1-page gap.
