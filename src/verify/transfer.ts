@@ -21,6 +21,7 @@ import {
   clobberBelowRsp,
   effectiveNonZeroWidth,
   normalizeState,
+  normalizeStateInPlace,
   MAX_TRACKED,
   WIDEN_CAP,
   addWalk,
@@ -2910,7 +2911,7 @@ export function applyInsn(
   }
   syncWalks(state, next, insn, writtenMask, arch);
   establishWalks(next, profile, arch, walkHints);
-  return { ok: true, state: normalizeState(next) };
+  return { ok: true, state: normalizeStateInPlace(next) };
 }
 
 function widthMax(width: number): number {
