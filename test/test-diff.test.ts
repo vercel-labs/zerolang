@@ -1,0 +1,243 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { diffProjectRevisionRuns, parseDiffOperand } from "../src/test/diff.ts";
+
+const ROOT = join(import.meta.dirname, "..");
+const CLI = join(ROOT, "src", "cli.ts");
+
+function runCli(
+  args: readonly string[],
+  envExtra?: Record<string, string>,
+): { status: number; stdout: string; stderr: string } {
+  const res = spawnSync(process.execPath, [CLI, ...args], {
+    cwd: ROOT,
+    encoding: "utf8",
+    env: envExtra !== undefined ? { ...process.env, ...envExtra } : process.env,
+  });
+  return { status: res.status ?? 1, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
+}
+
+function uleb(v: number): number[] {
+  const out: number[] = [];
+  let n = v >>> 0;
+  do {
+    let b = n & 0x7f;
+    n >>>= 7;
+    if (n !== 0) b |= 0x80;
+    out.push(b);
+  } while (n !== 0);
+  return out;
+}
+
+function section(id: number, payload: number[]): number[] {
+  return [id, ...uleb(payload.length), ...payload];
+}
+
+function strBytes(s: string): number[] {
+  const b = Array.from(Buffer.from(s, "utf8"));
+  return [...uleb(b.length), ...b];
+}
+
+function buildTwoArgI32Wasm(exportName: string, body: number[]): Buffer {
+  const typeSec = section(1, [0x01, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f]);
+  const funcSec = section(3, [0x01, 0x00]);
+  const memSec = section(5, [0x01, 0x01, 0x01, 0x01]);
+  const expSec = section(7, [0x02, ...strBytes("memory"), 0x02, 0x00, ...strBytes(exportName), 0x00, 0x00]);
+  const fullBody = [0x00, ...body, 0x0b];
+  const codeSec = section(10, [0x01, ...uleb(fullBody.length), ...fullBody]);
+  return Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, ...typeSec, ...funcSec, ...memSec, ...expSec, ...codeSec]);
+}
+
+test("zero test --diff --a/--b matches and catches divergence on wasm: operands and verifies by default", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-diff-wasm-"));
+  try {
+    const addWasm = join(dir, "add.wasm");
+    const add2Wasm = join(dir, "add2.wasm");
+    const subWasm = join(dir, "sub.wasm");
+    const recWasm = join(dir, "rec.wasm");
+    const casesPath = join(dir, "cases.json");
+
+    // add(a, b) = a + b
+    writeFileSync(addWasm, buildTwoArgI32Wasm("f", [0x20, 0x00, 0x20, 0x01, 0x6a]));
+    // add2(a, b) = b + a (different byte sequence, identical semantics)
+    writeFileSync(add2Wasm, buildTwoArgI32Wasm("f", [0x20, 0x01, 0x20, 0x00, 0x6a]));
+    // sub(a, b) = a - b (diverges when b != 0)
+    writeFileSync(subWasm, buildTwoArgI32Wasm("f", [0x20, 0x00, 0x20, 0x01, 0x6b]));
+    // recursive function (refused by default verifier)
+    writeFileSync(recWasm, buildTwoArgI32Wasm("f", [0x20, 0x00, 0x20, 0x01, 0x10, 0x00]));
+
+    writeFileSync(
+      casesPath,
+      JSON.stringify([
+        { name: "zeros", args: [0, 0] },
+        { name: "pos", args: [7, 5] },
+        { name: "neg", args: [10, 3] },
+      ]),
+      "utf8",
+    );
+
+    // Matching pair -> exit 0, matched: 3, mismatched: 0
+    const matchRes = runCli([
+      "test", "--diff",
+      "--a", `wasm:${addWasm}:f`,
+      "--b", `wasm:${add2Wasm}:f`,
+      "--cases-file", casesPath,
+    ]);
+    assert.equal(matchRes.status, 0, matchRes.stdout + matchRes.stderr);
+    const matchRep = JSON.parse(matchRes.stdout) as { ok: boolean; matched: number; mismatched: number; total: number };
+    assert.equal(matchRep.ok, true);
+    assert.equal(matchRep.total, 3);
+    assert.equal(matchRep.matched, 3);
+    assert.equal(matchRep.mismatched, 0);
+
+    // Diverging pair -> exit 1, return-mismatch on case 1 ("pos": 12 vs 2)
+    const divRes = runCli([
+      "test", "--diff",
+      "--a", `wasm:${addWasm}:f`,
+      "--b", `wasm:${subWasm}:f`,
+      "--cases-file", casesPath,
+    ]);
+    assert.equal(divRes.status, 1, divRes.stdout + divRes.stderr);
+    const divRep = JSON.parse(divRes.stdout) as {
+      ok: boolean;
+      code: string;
+      matched: number;
+      mismatched: number;
+      first_mismatch: { index: number; name: string; diff_kind: string; a: { resultDec: string }; b: { resultDec: string } };
+    };
+    assert.equal(divRep.ok, false);
+    assert.equal(divRep.code, "return-mismatch");
+    assert.equal(divRep.matched, 1);
+    assert.equal(divRep.mismatched, 2);
+    assert.equal(divRep.first_mismatch.index, 1);
+    assert.equal(divRep.first_mismatch.name, "pos");
+    assert.equal(divRep.first_mismatch.a.resultDec, "12");
+    assert.equal(divRep.first_mismatch.b.resultDec, "2");
+
+    // Unverified cyclic wasm is refused by default
+    const unvRes = runCli([
+      "test", "--diff",
+      "--a", `wasm:${recWasm}:f`,
+      "--b", `wasm:${addWasm}:f`,
+      "--cases-file", casesPath,
+    ]);
+    assert.equal(unvRes.status, 1);
+    const unvRep = JSON.parse(unvRes.stdout) as { ok: boolean; code: string };
+    assert.equal(unvRep.ok, false);
+    assert.equal(unvRep.code, "call-cycle");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("zero test --diff enforces mandatory --project/--unverified on elf: and strict --allow-cmd-oracle / MCP ban on cmd:", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-diff-gates-"));
+  try {
+    const fakeElf = join(dir, "dummy.elf");
+    writeFileSync(fakeElf, Buffer.from([0x7f, 0x45, 0x4c, 0x46]));
+
+    // 1. elf: without --project or --unverified -> exit 2 elf-verification-required
+    const elfGate = runCli([
+      "test", "--diff",
+      "--a", `elf:${fakeElf}`,
+      "--b", `elf:${fakeElf}`,
+      "--input", "hi",
+    ]);
+    assert.equal(elfGate.status, 2);
+    assert.equal((JSON.parse(elfGate.stderr) as { code: string }).code, "elf-verification-required");
+
+    // 2. cmd: without --allow-cmd-oracle -> exit 2 cmd-oracle-disallowed
+    const cmdGate = runCli([
+      "test", "--diff",
+      "--a", `cmd:${JSON.stringify([process.execPath, "-e", "process.stdin.pipe(process.stdout)"])}`,
+      "--b", `cmd:${JSON.stringify([process.execPath, "-e", "process.stdin.pipe(process.stdout)"])}`,
+      "--input", "hello",
+    ]);
+    assert.equal(cmdGate.status, 2);
+    assert.equal((JSON.parse(cmdGate.stderr) as { code: string }).code, "cmd-oracle-disallowed");
+
+    // 3. cmd: with ZERO_MCP_MODE=1 even with --allow-cmd-oracle -> exit 2 cmd-oracle-mcp-forbidden
+    const mcpGate = runCli(
+      [
+        "test", "--diff",
+        "--allow-cmd-oracle",
+        "--a", `cmd:${JSON.stringify([process.execPath, "-e", "process.stdin.pipe(process.stdout)"])}`,
+        "--b", `cmd:${JSON.stringify([process.execPath, "-e", "process.stdin.pipe(process.stdout)"])}`,
+        "--input", "hello",
+      ],
+      { ZERO_MCP_MODE: "1" },
+    );
+    assert.equal(mcpGate.status, 2);
+    assert.equal((JSON.parse(mcpGate.stderr) as { code: string }).code, "cmd-oracle-mcp-forbidden");
+
+    // 4. cmd: with explicit --allow-cmd-oracle matches identical outputs and detects output divergence
+    const cmdOk = runCli([
+      "test", "--diff",
+      "--allow-cmd-oracle",
+      "--a", `cmd:${JSON.stringify([process.execPath, "-e", "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>process.stdout.write(d.toUpperCase()))"])}`,
+      "--b", `cmd:${JSON.stringify([process.execPath, "-e", "let d='';process.stdin.on('data',c=>d+=c);process.stdin.on('end',()=>process.stdout.write(d.toUpperCase()))"])}`,
+      "--input", "zero",
+    ]);
+    assert.equal(cmdOk.status, 0, cmdOk.stdout + cmdOk.stderr);
+    assert.equal((JSON.parse(cmdOk.stdout) as { ok: boolean }).ok, true);
+
+    const cmdDiff = runCli([
+      "test", "--diff",
+      "--allow-cmd-oracle",
+      "--a", `cmd:${JSON.stringify([process.execPath, "-e", "process.stdout.write('AAA')"])}`,
+      "--b", `cmd:${JSON.stringify([process.execPath, "-e", "process.stdout.write('BBB')"])}`,
+      "--input", "zero",
+    ]);
+    assert.equal(cmdDiff.status, 1, cmdDiff.stdout + cmdDiff.stderr);
+    assert.equal((JSON.parse(cmdDiff.stdout) as { code: string }).code, "output-mismatch");
+
+    // 5. --diff-only flag without --diff -> exit 2
+    const flagOnly = runCli(["test", "--allow-cmd-oracle"]);
+    assert.equal(flagOnly.status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("project revision diff classifies same_pass, regression, improvement, same_fail, and detail_changed accurately", () => {
+  const rep = diffProjectRevisionRuns({
+    range: "r0",
+    revA: "sha256:aaa",
+    revB: "working",
+    bytesA: [0x31, 0xc0, 0xc3],
+    bytesB: [0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3],
+    casesA: [
+      { name: "c_pass", ok: true, detail: "ok" },
+      { name: "c_reg", ok: true, detail: "ok" },
+      { name: "c_imp", ok: false, detail: "expected 1 got 0" },
+      { name: "c_fail_same", ok: false, detail: "trap" },
+      { name: "c_fail_diff", ok: false, detail: "got 2" },
+    ],
+    casesB: [
+      { name: "c_pass", ok: true, detail: "ok" },
+      { name: "c_reg", ok: false, detail: "expected 0 got 1" },
+      { name: "c_imp", ok: true, detail: "ok" },
+      { name: "c_fail_same", ok: false, detail: "trap" },
+      { name: "c_fail_diff", ok: false, detail: "got 3" },
+    ],
+  });
+  assert.equal(rep.ok, false);
+  assert.equal(rep.code, "regression");
+  assert.equal(rep.bytes_identical, false);
+  assert.deepEqual(rep.summary, {
+    total: 5,
+    same_pass: 1,
+    same_fail: 1,
+    regressions: 1,
+    improvements: 1,
+    detail_changed: 1,
+  });
+
+  // Operand parser rejects bare string without scheme
+  assert.equal(parseDiffOperand("plain-path").ok, false);
+});

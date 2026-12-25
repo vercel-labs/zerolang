@@ -37,6 +37,14 @@ import { resolveOutputModeFromFlags } from "./output-mode.ts";
 import { unknownFlagMessage } from "./command-flags.ts";
 import { runProjectTestScripts } from "../test-runner/scripts.ts";
 import {
+  defaultDiffTimeoutMs,
+  diffProjectRevisionRuns,
+  parseDiffCasesFile,
+  runDifferentialOracle,
+  type DiffCaseInput,
+  type ProjectRevCaseOutcome,
+} from "../test/diff.ts";
+import {
   checkReceipt,
   digestBuffer,
   digestBytes,
@@ -2559,6 +2567,240 @@ const WASM_THREADS_TEST_ONLY_FLAGS: readonly string[] = [
   "abort-on-trap", "main-thread-no-wait", "detect-races",
 ];
 
+const DIFF_TEST_ONLY_FLAGS: readonly string[] = [
+  "rev-a", "rev-b", "a", "b", "input", "input-file", "cases-file",
+  "unverified", "allow-cmd-oracle", "target", "max-cases",
+];
+
+function testDiffCommand(args: Args, compact: boolean): number {
+  const opA = flagValue(args, "a");
+  const opB = flagValue(args, "b");
+  const revAArg = flagValue(args, "rev-a");
+  const revBArg = flagValue(args, "rev-b");
+
+  if ((opA !== null) !== (opB !== null)) {
+    return usageError("test --diff: pass both --a <operand> and --b <operand> for oracle mode");
+  }
+  if (opA !== null && opB !== null) {
+    if (revAArg !== null || revBArg !== null) {
+      return usageError("test --diff: --rev-a/--rev-b cannot be combined with --a/--b");
+    }
+    const timeoutMs = defaultDiffTimeoutMs(flagValue(args, "timeout-ms"));
+    if (timeoutMs === null) {
+      return usageError("test --diff: --timeout-ms must be in [100, 30000]");
+    }
+    let maxCases = 1024;
+    const rawMax = flagValue(args, "max-cases");
+    if (rawMax !== null) {
+      const n = Number(rawMax);
+      if (!Number.isSafeInteger(n) || n < 1 || n > 1024) {
+        return usageError("test --diff: --max-cases must be an integer in [1, 1024]");
+      }
+      maxCases = n;
+    }
+
+    const casesFile = flagValue(args, "cases-file");
+    const inputArg = flagValue(args, "input");
+    const inputFileArg = flagValue(args, "input-file");
+    let cases: DiffCaseInput[] = [];
+    if (casesFile !== null) {
+      if (inputArg !== null || inputFileArg !== null) {
+        return usageError("test --diff: pass only one of --cases-file, --input, or --input-file");
+      }
+      const parsed = parseDiffCasesFile(casesFile, maxCases);
+      if (parsed.ok === false) return usageError(parsed.message);
+      cases = parsed.cases;
+    } else if (inputFileArg !== null) {
+      if (inputArg !== null) {
+        return usageError("test --diff: pass only one of --input or --input-file");
+      }
+      try {
+        const raw = readFileSync(inputFileArg);
+        if (raw.length > 1024 * 1024) {
+          return usageError("test --diff: --input-file exceeds 1 MiB limit");
+        }
+        cases = [{ name: "input-file", stdinHex: raw.toString("hex"), args: [] }];
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return usageError("test --diff: cannot read --input-file: " + msg);
+      }
+    } else if (inputArg !== null) {
+      const cleanHex = inputArg.startsWith("hex:") ? inputArg.slice(4) : null;
+      if (cleanHex !== null) {
+        const compactHex = cleanHex.replace(/[\s_]/g, "");
+        if (compactHex.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(compactHex)) {
+          return usageError("test --diff: --input hex:... must contain valid hex bytes");
+        }
+        cases = [{ name: "input", stdinHex: compactHex.toLowerCase(), args: [] }];
+      } else {
+        cases = [{ name: "input", stdinHex: Buffer.from(inputArg, "utf8").toString("hex"), args: [] }];
+      }
+    } else {
+      cases = [{ name: "empty", stdinHex: "", args: [] }];
+    }
+
+    const reply = runDifferentialOracle({
+      operandA: opA,
+      operandB: opB,
+      projectDir: flagValue(args, "project"),
+      unverified: hasFlag(args, "unverified"),
+      allowCmdOracle: hasFlag(args, "allow-cmd-oracle"),
+      targetArch: flagValue(args, "target") ?? DEFAULT_ARCH_ID,
+      timeoutMs,
+      maxCases,
+      cases,
+      mcpMode: process.env["ZERO_MCP_MODE"] === "1",
+    });
+    if (reply.status === "usage") {
+      process.stderr.write(JSON.stringify({ ok: false, code: reply.code, message: reply.message }) + "\n");
+      return EXIT_USAGE;
+    }
+    if (reply.status === "refused") {
+      emit(JSON.stringify({ ok: false, code: reply.code, message: reply.message }, null, 2));
+      return EXIT_REJECTED;
+    }
+    if (compact) {
+      emit(JSON.stringify({
+        schema: reply.report.schema,
+        mode: reply.report.mode,
+        ok: reply.report.ok,
+        code: reply.report.code,
+        total: reply.report.total,
+        matched: reply.report.matched,
+        mismatched: reply.report.mismatched,
+        first_mismatch: reply.report.first_mismatch,
+      }));
+      return reply.report.ok ? EXIT_OK : EXIT_REJECTED;
+    }
+    emit(JSON.stringify(reply.report, null, 2));
+    return reply.report.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+
+  // Mode A: project revision diff (`--rev-a` default `current`, `--rev-b` default `working`)
+  const loaded = loadForCommand(args);
+  if (loaded.ok === false) return loaded.status;
+  const project = loaded.project;
+  const suite = suiteState(project.tests);
+  if (suite.kind === "invalid") return refuse("suite-invalid", suite.message);
+  if (suite.kind === "empty") return refuse("diff-empty-suite", "project has no public test cases to diff");
+
+  const wanted = flagValue(args, "range");
+  const chosen =
+    wanted === null
+      ? project.file.ranges.length > 0
+        ? (project.file.ranges[0] as RangeSpec)
+        : null
+      : findRange(project, wanted);
+  if (chosen === null) {
+    return refuse("range-unknown", wanted === null ? "this project has no ranges" : "no range named " + wanted);
+  }
+  const range = chosen;
+  const key = readEvaluatorKey();
+  if (key === null) {
+    return refuse("key-missing", "the evaluator has no receipt key; `zero create` makes one on first use");
+  }
+  const exRes = projectExceptionsText(project.dir);
+  if (exRes.ok === false) return refuse(exRes.code, exRes.message);
+
+  const loadRevApp = (
+    spec: string,
+  ): { ok: true; label: string; app: number[]; rangeBytes: number[] } | { ok: false; code: string; message: string } => {
+    if (spec === "working") {
+      return {
+        ok: true,
+        label: "working",
+        app: project.app,
+        rangeBytes: usedBytes(project.app, range),
+      };
+    }
+    const digest = spec === "current" ? currentDigest(project.dir) : spec;
+    if (digest === null) {
+      return { ok: false, code: "revision-missing", message: "project has no published current revision to diff against" };
+    }
+    const rev = loadRevision(project.dir, digest);
+    if (rev.ok === false) return { ok: false, code: rev.code, message: rev.message };
+    const checked = checkReceipt(
+      rev.sealed,
+      { app: rev.app, intent: project.intent, tests: project.tests, exceptions: exRes.text },
+      key,
+    );
+    if (checked.ok === false) return { ok: false, code: "receipt-untrusted", message: checked.message };
+    let recRange: RangeSpec = range;
+    for (let i = 0; i < rev.sealed.receipt.ranges.length; i++) {
+      const rr = rev.sealed.receipt.ranges[i]!;
+      if (rr.range_id === range.range_id) {
+        recRange = {
+          ...range,
+          file_offset: rr.file_offset,
+          capacity: rr.capacity,
+          used_length: rr.used_length,
+        };
+        break;
+      }
+    }
+    return {
+      ok: true,
+      label: digest,
+      app: rev.app,
+      rangeBytes: usedBytes(rev.app, recRange),
+    };
+  };
+
+  const specA = revAArg ?? "current";
+  const specB = revBArg ?? "working";
+  const resolvedA = loadRevApp(specA);
+  if (resolvedA.ok === false) return refuse(resolvedA.code, resolvedA.message);
+  const resolvedB = loadRevApp(specB);
+  if (resolvedB.ok === false) return refuse(resolvedB.code, resolvedB.message);
+
+  const profile = projectProfile(project);
+  const ranA = runCases(resolvedA.rangeBytes, project.tests, project.file.target, profile.id);
+  if (ranA.ok === false && ranA.code !== "case-failed") {
+    return refuse(ranA.code, "rev-a: " + ranA.message);
+  }
+  const ranB = runCases(resolvedB.rangeBytes, project.tests, project.file.target, profile.id);
+  if (ranB.ok === false && ranB.code !== "case-failed") {
+    return refuse(ranB.code, "rev-b: " + ranB.message);
+  }
+
+  const casesA: ProjectRevCaseOutcome[] = [];
+  for (let i = 0; i < ranA.results.length; i++) {
+    const r = ranA.results[i]!;
+    casesA.push({ name: r.name, ok: r.ok, detail: r.detail });
+  }
+  const casesB: ProjectRevCaseOutcome[] = [];
+  for (let i = 0; i < ranB.results.length; i++) {
+    const r = ranB.results[i]!;
+    casesB.push({ name: r.name, ok: r.ok, detail: r.detail });
+  }
+
+  const report = diffProjectRevisionRuns({
+    range: range.range_id,
+    revA: resolvedA.label,
+    revB: resolvedB.label,
+    bytesA: resolvedA.rangeBytes,
+    bytesB: resolvedB.rangeBytes,
+    casesA,
+    casesB,
+  });
+  if (compact) {
+    emit(JSON.stringify({
+      schema: report.schema,
+      mode: report.mode,
+      ok: report.ok,
+      code: report.code,
+      range: report.range,
+      rev_a: report.rev_a,
+      rev_b: report.rev_b,
+      bytes_identical: report.bytes_identical,
+      summary: report.summary,
+    }));
+    return report.ok ? EXIT_OK : EXIT_REJECTED;
+  }
+  emit(JSON.stringify(report, null, 2));
+  return report.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
 const NON_WASM_TEST_FLAGS: readonly string[] = [
   "project", "range", "scripts", "dir", "coverage", "coverage-dir",
 ];
@@ -2788,11 +3030,24 @@ function testCommand(args: Args): number {
   }
   const wantThreads = hasFlag(args, "threads");
   const wantScripts = hasFlag(args, "scripts");
+  const wantDiff = hasFlag(args, "diff");
   const wantCovFlag = hasFlag(args, "coverage") || flagValue(args, "coverage-dir") !== null;
   if (testMode.explicitCompact && (wantThreads || wantScripts || wantCovFlag)) {
     return usageError("--compact cannot be combined with --threads, --scripts, --coverage, or --coverage-dir");
   }
   const compact = testMode.compact && !wantThreads && !wantScripts && !wantCovFlag;
+  if (wantDiff) {
+    if (wantThreads || wantScripts || wantCovFlag) {
+      return usageError("test --diff cannot be combined with --threads, --scripts, --coverage, or --coverage-dir");
+    }
+    return testDiffCommand(args, compact);
+  }
+  for (let i = 0; i < DIFF_TEST_ONLY_FLAGS.length; i++) {
+    const flag = DIFF_TEST_ONLY_FLAGS[i] as string;
+    if (hasFlag(args, flag)) {
+      return usageError("test: --" + flag + " requires --diff");
+    }
+  }
   if (wantThreads) {
     return testWasmThreadsCommand(args);
   }
