@@ -6,6 +6,7 @@ use std::time::Instant;
 
 const MOD_ADLER: u32 = 65521;
 const NMAX: usize = 5552;
+const ZERO_LEAF_MAX_INPUT: usize = 4096;
 
 const PROT_READ: i32 = 1;
 const PROT_WRITE: i32 = 2;
@@ -74,7 +75,25 @@ impl ZeroLeaf {
 
     fn call(&self, data: &[u8]) -> u32 {
         match self.func {
-            Some(f) => f(data.as_ptr(), data.len()),
+            Some(f) => {
+                if data.len() <= ZERO_LEAF_MAX_INPUT {
+                    return f(data.as_ptr(), data.len());
+                }
+                let mut s1: u32 = 1;
+                let mut s2: u32 = 0;
+                for chunk in data.chunks(ZERO_LEAF_MAX_INPUT) {
+                    let c = f(chunk.as_ptr(), chunk.len());
+                    let c1 = c & 0xffff;
+                    let c2 = c >> 16;
+                    let sum2 = (s2 as u64)
+                        + (c2 as u64)
+                        + (chunk.len() as u64) * ((s1 as u64) + (MOD_ADLER as u64) - 1);
+                    s1 = (((s1 as u64) + (c1 as u64) + (MOD_ADLER as u64) - 1)
+                        % (MOD_ADLER as u64)) as u32;
+                    s2 = (sum2 % (MOD_ADLER as u64)) as u32;
+                }
+                (s2 << 16) | s1
+            }
             None => adler32_scalar(data),
         }
     }

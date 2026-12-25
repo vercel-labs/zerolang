@@ -4,10 +4,10 @@
   "id": "examples/hot-loop",
   "version": "0.0.0",
   "files": {
-    "intent.md": "sha256:c7a1853962bca99c465657a5ef8941bd716a1054bb19a7dd1f0ea877b3a3ee35",
+    "intent.md": "sha256:953f1a4fa559e50429dafe6be1b122a8342f189c9dd1fc1ae63d2b7527912131",
     "src/x86_64/adler32_avx2.hex": "sha256:c947655180ce579ccc6c897f68127c79e9a6efe2f2a2df0d4a297d39db5c319a",
     "tests/hot-loop.test.ts": "sha256:8b995988efcec58e90ead3eb0b1080f9b467bd5870d7b827aae1d2abdc864a41"
   },
-  "bundle_digest": "sha256:b483488a9e7dbbc82ca329fc9e3f3ab09d93332c4d32b0811fcfb4d81e43acec",
+  "bundle_digest": "sha256:349be5fe62b61be59688bb1d73bdb593f99a20b7677d037ba76c36370dbb8ba6",
   "tests_digest": "sha256:6e0ac85ec4f187f80185f699707d67cd54aaf3f006d5d6583aee9014aece38a2"
 }

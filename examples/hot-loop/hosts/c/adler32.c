@@ -10,8 +10,31 @@
 
 #define MOD_ADLER 65521u
 #define NMAX 5552u
+#define ZERO_LEAF_MAX_INPUT 4096u
 
 typedef uint32_t (*adler32_fn)(const uint8_t *buf, size_t len);
+
+static uint32_t adler32_zero_chunked(adler32_fn leaf, const uint8_t *data, size_t len) {
+    if (len <= ZERO_LEAF_MAX_INPUT) {
+        return leaf(data, len);
+    }
+    uint32_t s1 = 1u;
+    uint32_t s2 = 0u;
+    size_t pos = 0;
+    while (pos < len) {
+        size_t rem = len - pos;
+        size_t chunk = rem < ZERO_LEAF_MAX_INPUT ? rem : ZERO_LEAF_MAX_INPUT;
+        uint32_t c = leaf(data + pos, chunk);
+        uint32_t c1 = c & 0xffffu;
+        uint32_t c2 = c >> 16;
+        uint64_t sum2 = (uint64_t)s2 + (uint64_t)c2
+            + (uint64_t)chunk * ((uint64_t)s1 + MOD_ADLER - 1u);
+        s1 = (uint32_t)(((uint64_t)s1 + (uint64_t)c1 + MOD_ADLER - 1u) % MOD_ADLER);
+        s2 = (uint32_t)(sum2 % MOD_ADLER);
+        pos += chunk;
+    }
+    return (s2 << 16) | s1;
+}
 
 static int host_has_avx2(void) {
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
@@ -110,7 +133,7 @@ int main(int argc, char **argv) {
         if (!zfn) return 1;
         const uint8_t wiki[] = "Wikipedia";
         uint32_t w_host = adler32_scalar(wiki, 9);
-        uint32_t w_zero = zfn(wiki, 9);
+        uint32_t w_zero = adler32_zero_chunked(zfn, wiki, 9);
         if (w_host != 0x11e60398u || w_zero != 0x11e60398u) {
             fprintf(stderr, "Wikipedia mismatch: host=%#x zero=%#x\n", w_host, w_zero);
             if (mapped > 0) munmap((void *)zfn, mapped);
@@ -128,7 +151,7 @@ int main(int argc, char **argv) {
                 return 1;
             }
             uint32_t h = adler32_scalar(buf, sizes[i]);
-            uint32_t z = zfn(buf, sizes[i]);
+            uint32_t z = adler32_zero_chunked(zfn, buf, sizes[i]);
             free(buf);
             if (h != z) {
                 fprintf(stderr, "mismatch at size=%zu: host=%#x zero=%#x\n", sizes[i], h, z);
@@ -154,16 +177,16 @@ int main(int argc, char **argv) {
             if (mapped > 0) munmap((void *)zfn, mapped);
             return 1;
         }
-        adler32_fn fn = strcmp(mode, "zero") == 0 ? zfn : adler32_scalar;
+        int use_zero = strcmp(mode, "zero") == 0;
         uint32_t warm_acc = 0;
         for (size_t w = 0; w < 4; w++) {
-            warm_acc ^= fn(payload, size);
+            warm_acc ^= use_zero ? adler32_zero_chunked(zfn, payload, size) : adler32_scalar(payload, size);
         }
         g_sink = warm_acc;
         uint64_t t0 = now_ns();
         uint32_t last = 0;
         for (size_t i = 0; i < iters; i++) {
-            last = fn(payload, size);
+            last = use_zero ? adler32_zero_chunked(zfn, payload, size) : adler32_scalar(payload, size);
             g_sink = last;
         }
         uint64_t t1 = now_ns();

@@ -1,11 +1,11 @@
 # Adler-32 checksum (AVX2 leaf)
 
-Compute the RFC 1950 Adler-32 checksum over an arbitrary byte buffer.
+Compute the RFC 1950 Adler-32 checksum over a byte buffer of `0..4096` bytes (the statically verified `zerolang-avx2-v1` input bound). Hosts processing larger buffers chunk into `<= 4096`-byte calls and combine chunk checksums with RFC 1950 `adler32_combine`.
 
 ## Signature
 
 - Target: `linux-x86_64`, profile `zerolang-avx2-v1`
-- ABI: `rdi` = pointer to input bytes, `rsi` = byte length, `rax` = 32-bit checksum `(s2 << 16) | s1`
+- ABI: `rdi` = pointer to input bytes, `rsi` = byte length (`0..4096`), `rax` = 32-bit checksum `(s2 << 16) | s1`
 - Preserves all callee-saved registers (`rbx`, `rbp`, `r12`–`r15`, `rsp`) and ends with `vzeroupper` and `ret`
 
 ## Rules

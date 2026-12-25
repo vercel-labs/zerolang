@@ -57,7 +57,7 @@ Keep the original host function intact. You will use it as both a test oracle an
 
 Write a short `intent.md` that states the exact specification, ABI, register contract, and known test vectors. See `examples/hot-loop/intent.md` for a complete reference.
 
-On Linux x86-64, the default leaf ABI matches System V AMD64 for `(ptr, len) -> u64`: `rdi` holds the input pointer, `rsi` holds the byte length, `rax` holds the return value, and callee-saved registers (`rbx`, `rbp`, `r12` through `r15`, and `rsp`) must be preserved. A 32-bit return value (`uint32_t` in C, `u32` in Rust) works with the same ABI because writing `eax` zero-extends `rax`. For routines with extra scalar arguments or an output buffer, define a `zerolang-contract-v2` file and pass `--contract <path>` (see [Calls and contracts](/docs/verifier/calls-and-contracts)).
+On Linux x86-64, the default leaf ABI matches System V AMD64 for `(ptr, len) -> u64`: `rdi` holds the input pointer, `rsi` holds the byte length, `rax` holds the return value, and callee-saved registers (`rbx`, `rbp`, `r12` through `r15`, and `rsp`) must be preserved. Under `zerolang-avx2-v1`, `zero verify-leaf` statically verifies input lengths in `0..4096` bytes (`profile.maxInputBytes = 4096`). To process larger buffers while keeping every invocation inside the statically verified domain, split the buffer into chunks of at most `4096` bytes in the host and combine chunk results (for Adler-32, RFC 1950 `adler32_combine`). A 32-bit return value (`uint32_t` in C, `u32` in Rust) works with the same ABI because writing `eax` zero-extends `rax`. For routines with extra scalar arguments or an output buffer, define a `zerolang-contract-v2` file and pass `--contract <path>` (see [Calls and contracts](/docs/verifier/calls-and-contracts)).
 
 Give your coding agent the built-in zerolang skill (`zero skills get zerolang`) and a prompt like this:
 
@@ -108,9 +108,9 @@ clang -O3 -std=c11 examples/hot-loop/hosts/c/adler32.c -o "$out/adler32_c"
 ok 18
 ```
 
-Inside the host, allocate a read-write page with `mmap(PROT_READ | PROT_WRITE)`, copy the packed bytes, switch permissions to read-execute with `mprotect(PROT_READ | PROT_EXEC)`, check AVX2 support at startup, and cast the pointer to your C ABI function pointer. See `examples/hot-loop/hosts/c/adler32.c` and `examples/hot-loop/hosts/rust/adler32.rs` for complete `W^X` loaders with CPU feature checks and scalar fallbacks.
+Inside the host, allocate a read-write page with `mmap(PROT_READ | PROT_WRITE)`, copy the packed bytes, switch permissions to read-execute with `mprotect(PROT_READ | PROT_EXEC)`, check AVX2 support at startup, and cast the pointer to your C ABI function pointer. Because `zerolang-avx2-v1` statically verifies `0 <= len <= 4096` bytes per call, both hosts chunk inputs larger than `4096` bytes into `<= 4096`-byte calls and combine chunk checksums with RFC 1950 `adler32_combine`. Every call to the machine-code leaf stays inside the verified input bound. See `examples/hot-loop/hosts/c/adler32.c` and `examples/hot-loop/hosts/rust/adler32.rs` for complete `W^X` loaders with chunking, CPU feature checks, and scalar fallbacks.
 
-Diff across empty input, 1 byte, vector-width boundaries (31, 32, 33, 63, 64, 65 bytes), algorithm-specific chunk boundaries (for Adler-32: 4095, 4096, 4097, 5552, and 5553 bytes), and multi-megabyte buffers.
+Diff across empty input, 1 byte, vector-width boundaries (31, 32, 33, 63, 64, 65 bytes), chunk boundaries (4095, 4096, 4097, 5552, and 5553 bytes), and multi-megabyte buffers to test both the verified leaf and the host chunk combiner.
 
 ## 4. Measure with a paired benchmark
 
@@ -121,17 +121,17 @@ Benchmark the optimized release build of your host (`-O3` in C, `-O` in Rust) ag
 - Run an A/A control (host vs host) to confirm measurement noise is centered near `1.00×`
 - Run randomized interleaved pairs (host vs host + zerolang, fresh process per sample) and report geometric-mean speedup as `N× faster` with a 95% confidence interval
 
-Running `bash examples/hot-loop/run.sh` verifies and packs the leaf in a temporary directory, builds both hosts, runs the 18-case diff, checks 10 A/A control pairs, and measures 30 randomized interleaved pairs over 4 MiB × 64 iterations (256 MiB per run). On a Linux x86-64 Xeon host with `clang 21.1.8 -O3` and `rustc 1.93.1 -O`, the summary lines for the same 474-byte verified routine were:
+Running `bash examples/hot-loop/run.sh` verifies and packs the leaf in a temporary directory, builds both hosts, runs the 18-case diff, checks 10 A/A control pairs, and measures 30 randomized interleaved pairs over 4 MiB × 64 iterations (256 MiB per run, chunked into `<= 4096`-byte verified leaf calls). On a Linux x86-64 Xeon host with `clang 21.1.8 -O3` and `rustc 1.93.1 -O`, the summary lines for the same 474-byte verified routine were:
 
 ```text title="Summary lines from bash examples/hot-loop/run.sh"
 [C] diff: ok 18 cases match, 4 MiB checksum 0xd13a43da matches zlib.adler32
-[C] A/A control (n=10): 1.00× (95% CI 1.00×..1.01×)
-[C] C-only median 82.57 ms (3.03 GiB/s), C + zerolang median 10.58 ms (23.64 GiB/s)
-[C] result (n=30): 8.13× faster (95% CI 7.68×..8.60×)
+[C] A/A control (n=10): 1.00× (95% CI 0.82×..1.22×)
+[C] C-only median 81.97 ms (3.05 GiB/s), C + zerolang median 10.83 ms (23.09 GiB/s)
+[C] result (n=30): 7.40× faster (95% CI 7.25×..7.56×)
 [Rust] diff: ok 18 cases match, 4 MiB checksum 0xd13a43da matches zlib.adler32
-[Rust] A/A control (n=10): 1.01× (95% CI 0.98×..1.04×)
-[Rust] Rust-only median 81.09 ms (3.08 GiB/s), Rust + zerolang median 10.45 ms (23.93 GiB/s)
-[Rust] result (n=30): 7.47× faster (95% CI 7.17×..7.78×)
+[Rust] A/A control (n=10): 0.97× (95% CI 0.90×..1.05×)
+[Rust] Rust-only median 81.21 ms (3.08 GiB/s), Rust + zerolang median 10.96 ms (22.81 GiB/s)
+[Rust] result (n=30): 6.98× faster (95% CI 6.64×..7.34×)
 ```
 
 Pass `--quick` (`bash examples/hot-loop/run.sh --quick`) when iterating and run the default 30-pair benchmark before recording numbers.
@@ -139,6 +139,7 @@ Pass `--quick` (`bash examples/hot-loop/run.sh --quick`) when iterating and run 
 ## Production notes
 
 - Check CPU features at startup (`__builtin_cpu_supports("avx2")` in C, `std::arch::is_x86_feature_detected!("avx2")` in Rust) and fall back to the host function when the required ISA profile is absent.
+- Respect the verified input bound on every call. `zerolang-avx2-v1` statically verifies `0 <= len <= 4096` bytes per invocation, so chunk larger host buffers into `<= 4096`-byte calls (and combine chunk outputs on the host side) rather than passing unverified lengths directly to the leaf.
 - Never map a page writable and executable at the same time. On Linux, copy bytes into `PROT_READ | PROT_WRITE`, then call `mprotect(..., PROT_READ | PROT_EXEC)` before calling the function pointer. On macOS or Windows, use the platform `W^X` APIs (`MAP_JIT` with `pthread_jit_write_protect_np`, or `VirtualAlloc` followed by `VirtualProtect`).
 - Commit only `.hex` source and `intent.md`, never packed `.bin` files or compiled host binaries. In production builds, run `zero verify-leaf` and `zero pack` from your `Makefile`, `CMakeLists.txt`, or `build.rs`, then embed the packed bytes (for example with `include_bytes!` in Rust or a generated byte array in C) and copy them into a `W^X` page at startup.
 - To profile a deployed routine by source line, log the `mmap` base address once at startup, capture samples with `perf record` and `perf script > samples.txt`, and map instruction pointers back to `.hex` lines with `zero profile --file <routine.hex> --perf-input samples.txt --load-va <base-hex>`.
