@@ -36,9 +36,12 @@ const MH_EXECUTE = 2;
 /** MH_NOUNDEFS | MH_DYLDLINK | MH_TWOLEVEL | MH_PIE | MH_NO_HEAP_EXECUTION */
 const MH_FLAGS_PORTABLE = 0x01200085;
 
-const LC_SEGMENT_64 = 0x19;
+const LC_SYMTAB = 0x02;
+const LC_DYSYMTAB = 0x0b;
 const LC_LOAD_DYLIB = 0x0c;
 const LC_LOAD_DYLINKER = 0x0e;
+const LC_SEGMENT_64 = 0x19;
+const LC_UUID = 0x1b;
 const LC_CODE_SIGNATURE = 0x1d;
 const LC_BUILD_VERSION = 0x32;
 const LC_MAIN = 0x80000028;
@@ -215,6 +218,37 @@ function encodeLcMain(entryoff: number): Uint8Array {
   view.setUint32(4, 24, true);
   writeU64LE(view, 8, entryoff);
   writeU64LE(view, 16, 0);
+  return buf;
+}
+
+function encodeLcSymtab(): Uint8Array {
+  const buf = new Uint8Array(24);
+  const view = new DataView(buf.buffer);
+  view.setUint32(0, LC_SYMTAB, true);
+  view.setUint32(4, 24, true);
+  // symoff = 0, nsyms = 0, stroff = 0, strsize = 0 (required by macOS 15 dyld)
+  return buf;
+}
+
+function encodeLcDysymtab(): Uint8Array {
+  const buf = new Uint8Array(80);
+  const view = new DataView(buf.buffer);
+  view.setUint32(0, LC_DYSYMTAB, true);
+  view.setUint32(4, 80, true);
+  // All 18 uint32 fields remain 0 (empty dynamic symbol table; required by macOS 15 dyld)
+  return buf;
+}
+
+function encodeLcUuid(): Uint8Array {
+  const buf = new Uint8Array(24);
+  const view = new DataView(buf.buffer);
+  view.setUint32(0, LC_UUID, true);
+  view.setUint32(4, 24, true);
+  const digest = createHash("sha256").update("zerolang/darwin-aarch64/" + PORTABLE_LAYOUT_112K_V1).digest();
+  for (let i = 0; i < 16; i++) buf[8 + i] = digest[i]!;
+  // RFC 4122 version 5 + variant 1
+  buf[8 + 6] = (buf[8 + 6]! & 0x0f) | 0x50;
+  buf[8 + 8] = (buf[8 + 8]! & 0x3f) | 0x80;
   return buf;
 }
 
@@ -407,10 +441,13 @@ function buildMachOHeaderAndLoadCommands(): Uint8Array {
       1,
       1,
     ),
+    encodeLcSymtab(),
+    encodeLcDysymtab(),
     encodeDylinker("/usr/lib/dyld"),
-    encodeDylib("/usr/lib/libSystem.B.dylib"),
+    encodeLcUuid(),
     encodeBuildVersion(),
     encodeLcMain(DARWIN_ARM64_LAYOUT.shimBaseVa),
+    encodeDylib("/usr/lib/libSystem.B.dylib"),
     encodeLcCodeSignature(DARWIN_ARM64_LAYOUT.codeLimit, DARWIN_ARM64_LAYOUT.codeSigBytes),
   ];
 

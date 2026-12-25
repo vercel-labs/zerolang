@@ -196,6 +196,20 @@ test("verifyDarwinAbiSeam fails closed on all 7 adversarial AArch64 ABI-seam vio
   const r13b = verifyDarwinAbiSeam(retClobX30);
   assert.equal(r13b.ok, false);
   if (!r13b.ok) assert.equal(r13b.code, "abi-seam-callee-clobber");
+
+  // 14. Register-indexed stack load (`ldr x19, [sp, x0]` = `0xf8606bf3`) must NOT certify restore of saved `x19`!
+  //     `sub sp, sp, #16; str x19, [sp]; movz x19, #1; ldr x19, [sp, x0]; add sp, sp, #16; ret`
+  const indexedRestore: DarwinShimChunk[] = [
+    {
+      name: "bad_indexed_restore",
+      va: 0x1000,
+      slotIndex: -1,
+      hex: "ff 43 00 d1  f3 03 00 f9  33 00 80 d2  f3 6b 60 f8  ff 43 00 91  c0 03 5f d6",
+    },
+  ];
+  const r14 = verifyDarwinAbiSeam(indexedRestore);
+  assert.equal(r14.ok, false);
+  if (!r14.ok) assert.equal(r14.code, "abi-seam-callee-clobber");
 });
 
 test("inspectMachoSignatureFlags enforces CS_ADHOC|CS_RUNTIME and rejects lab-trace / entitlements in normal mode", () => {

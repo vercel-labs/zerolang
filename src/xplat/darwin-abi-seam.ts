@@ -557,13 +557,12 @@ export function verifyDarwinAbiSeam(
         }
       }
 
-      // Track restores of callee-saved registers via SP `ldr`/`ldp`.
+      // Track restores of callee-saved registers via non-indexed 64-bit SP `ldr`/`ldp`.
       const isSpLoad =
         insn.memAccess.length > 0 &&
-        insn.memAccess[0]!.kind === "read" &&
-        insn.memAccess[0]!.base === "sp";
+        insn.memAccess.every((m) => m.kind === "read" && m.base === "sp" && m.index === null);
       const restoredRegs = new Set<string>();
-      if (isSpLoad && insn.opWidth >= 64 && (insn.opName === "ldr" || insn.opName === "ldp")) {
+      if (isSpLoad && insn.opWidth === 64 && (insn.opName === "ldr" || insn.opName === "ldp")) {
         const ma = insn.memAccess[0]!;
         const slotDepth0 = curDepth - ma.disp;
         const loadedRegs: string[] = [];
