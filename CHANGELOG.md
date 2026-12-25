@@ -7,6 +7,7 @@
 ### Features
 
 - Cross-platform portable execution adds the `host-abi-v1` slot table, portable core verifier, whole-program write-safety verifier, Linux x86-64 host shim and portable packer, weakest-common host summaries with a Linux ABI-seam verifier, and an isolated virtual host table with replayable transcripts and OS-free AArch64 pilot cores ([#890](https://github.com/vercel-labs/zerolang/pull/890), [#895](https://github.com/vercel-labs/zerolang/pull/895), [#897](https://github.com/vercel-labs/zerolang/pull/897), [#907](https://github.com/vercel-labs/zerolang/pull/907))
+- Cross-platform portable execution packs verified AArch64 programs into ad-hoc signed macOS Mach-O binaries with an audited Darwin host shim and byte-for-byte re-derivation checks for Apple silicon without external linkers or signing tools ([#913](https://github.com/vercel-labs/zerolang/pull/913))
 - `zero catalog` adds five JSON routines in `catalog/json/` (`classify_token`, `is_literal`, `number_end`, `skip_ws`, `string_end` at `@0.0.0`), and `zero catalog place` returns the placed callee ABI summary ([#894](https://github.com/vercel-labs/zerolang/pull/894))
 - `zero catalog` adds six routines across `catalog/http/` (`chunk_size_parse`, `eoh_scan`, `req_line_method`), `catalog/net/` (`ipv4_parse`), and `catalog/time/` (`is_leap_year`, `rfc3339_date_valid`) at `@0.0.0` ([#898](https://github.com/vercel-labs/zerolang/pull/898))
 - `zero catalog` adds six WebAssembly routines in `catalog/wasm/` (`ct_memeq`, `hex_is_valid`, `is_leap_year`, `json_skip_ws`, `json_skip_ws64`, `opt_split_eq` at `@0.0.0`) for `wasm32` and `wasm64`, and `zero mcp` exposes read-only `catalog-search` and `catalog-show` tools ([#899](https://github.com/vercel-labs/zerolang/pull/899))
@@ -22,6 +23,7 @@
 - The x86-64 verifier puts `cmp r/m, r` operands in architectural order and preserves the entry seed when widening back edges into offset 0 ([#900](https://github.com/vercel-labs/zerolang/pull/900))
 - The portable write-safety and Linux ABI-seam verifiers separate memory `push` and `pop` from register spills, compute `pop [rsp + disp]` addresses from post-increment `rsp`, refuse register-indexed memory `bts`, `btr`, and `btc`, avoid 64-bit zero-extension assumptions on 16-bit `movzx`, and apply AArch64 pre-index writeback displacement once ([#902](https://github.com/vercel-labs/zerolang/pull/902))
 - The AArch64 verifier uses 16-byte entry stack alignment ([#906](https://github.com/vercel-labs/zerolang/pull/906))
+- `zero verify --layout standalone` and `zero test` honor the `allowed_syscalls` declared in `project.json` while refusing undeclared or unproved dynamic syscall numbers, and the AArch64 verifier clears flags and treats the `svc` return value as clobbered ([#912](https://github.com/vercel-labs/zerolang/pull/912))
 - `guest-exec` treats a guest that already answered the requested call as returned during teardown ([#892](https://github.com/vercel-labs/zerolang/pull/892))
 
 ### Experimental
@@ -31,6 +33,7 @@
 ### Contributors
 
 - @ctate
+- @kaushal07wick
 - @kvnloo
 - @monstercameron
 
