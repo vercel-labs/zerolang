@@ -179,6 +179,41 @@ test("resolveCatalogRoot discovers catalog via ZERO_CATALOG_DIR and trusted exec
         `expected clear group-writable warning, got: ${JSON.stringify(grpWarnings)}`,
       );
       chmodSync(prefixCat, 0o755);
+
+      // Security regression (PRRT_kwDOSejWrM7JC0MJ): a symlink inside a trusted dir whose intermediate
+      // hop traverses a writable directory (trusted/catalog -> /tmp/.../hop -> trusted/real-catalog)
+      // MUST fail the trust check so other users in the writable dir cannot redirect the catalog!
+      const hopPrefix = mkdtempSync(join(trustedBase, ".zerolang-cat-hop-"));
+      try {
+        chmodSync(hopPrefix, 0o755);
+        const hopInTmp = join(sharedTmpRoot, "intermediate-hop");
+        symlinkSync(prefixCat, hopInTmp);
+        const chainedCatalog = join(hopPrefix, "catalog");
+        symlinkSync(hopInTmp, chainedCatalog);
+        const hopTrust = checkTrustedPosixCatalogDir(chainedCatalog);
+        assert.equal(hopTrust.ok, false, "symlink traversing an intermediate hop in /tmp must be rejected");
+        if (hopTrust.ok === false) {
+          assert.match(hopTrust.reason, /writable/);
+        }
+        const hopWarnings: string[] = [];
+        assert.throws(
+          () =>
+            resolveCatalogRoot({
+              moduleUrl: fakeModuleUrl,
+              execPath: join(hopPrefix, "zero"),
+              envDir: null,
+              onWarning: (msg) => hopWarnings.push(msg),
+            }),
+          /no trusted routine catalog found/,
+          "resolveCatalogRoot must reject a catalog symlink traversing a writable intermediate directory",
+        );
+        assert.ok(
+          hopWarnings.some((w) => w.includes("ignoring untrusted executable-adjacent catalog") && w.includes("writable")),
+          `expected clear intermediate-hop warning, got: ${JSON.stringify(hopWarnings)}`,
+        );
+      } finally {
+        rmSync(hopPrefix, { recursive: true, force: true });
+      }
     }
   } finally {
     rmSync(envDir, { recursive: true, force: true });

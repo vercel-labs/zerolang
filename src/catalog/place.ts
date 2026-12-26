@@ -7,7 +7,7 @@
  * checks the pin again. A project file is untrusted input, so nothing it says about a
  * bundle's contract is trusted: the contract comes from the catalog entry the digest names.
  */
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -137,92 +137,115 @@ export type PosixCatalogTrustResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly path: string; readonly reason: string };
 
+const MAX_POSIX_SYMLINK_HOPS = 40;
+
 /**
- * On POSIX, checks that `dirPath` and every ancestor directory up to `/` are owned by the
- * current user or root (uid 0) and are neither group-writable nor world-writable (`mode & 0o022 === 0`).
- * Symlinks in the path must themselves be owned by the current user or root, and the resolved
- * `realpathSync` directory chain is verified under the exact same rules.
+ * On POSIX, walks `dirPath` left-to-right from `/` using `lstatSync` and `readlinkSync`,
+ * verifying that EVERY directory and EVERY intermediate symlink hop (and every ancestor
+ * traversed by every symlink target) is owned by the current user or root (uid 0) and that
+ * every traversed directory is neither group- nor world-writable (`mode & 0o022 === 0`).
  */
 export function checkTrustedPosixCatalogDir(dirPath: string): PosixCatalogTrustResult {
   if (process.platform === "win32" || typeof process.getuid !== "function") {
     return { ok: true };
   }
   const myUid = process.getuid();
-  const checkChain = (startPath: string): PosixCatalogTrustResult => {
-    let cur = resolve(startPath);
-    for (let depth = 0; depth < 256; depth++) {
-      let lst: ReturnType<typeof lstatSync>;
-      try {
-        lst = lstatSync(cur);
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        return { ok: false, path: cur, reason: "cannot stat directory: " + msg };
-      }
-      if (lst.uid !== myUid && lst.uid !== 0) {
-        return {
-          ok: false,
-          path: cur,
-          reason: `owned by uid ${String(lst.uid)} (expected current user ${String(myUid)} or root)`,
-        };
-      }
-      if (lst.isSymbolicLink()) {
-        let targetStat: ReturnType<typeof statSync>;
-        try {
-          targetStat = statSync(cur);
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : String(err);
-          return { ok: false, path: cur, reason: "cannot stat symlink target: " + msg };
-        }
-        if (!targetStat.isDirectory()) {
-          return { ok: false, path: cur, reason: "symlink target is not a directory" };
-        }
-        if (targetStat.uid !== myUid && targetStat.uid !== 0) {
-          return {
-            ok: false,
-            path: cur,
-            reason: `symlink target owned by uid ${String(targetStat.uid)} (expected current user ${String(myUid)} or root)`,
-          };
-        }
-        if ((targetStat.mode & 0o022) !== 0) {
-          return {
-            ok: false,
-            path: cur,
-            reason: `symlink target is group- or world-writable (mode 0${(targetStat.mode & 0o7777).toString(8)})`,
-          };
-        }
-      } else {
-        if (!lst.isDirectory()) {
-          return { ok: false, path: cur, reason: "is not a directory" };
-        }
-        if ((lst.mode & 0o022) !== 0) {
-          return {
-            ok: false,
-            path: cur,
-            reason: `is group- or world-writable (mode 0${(lst.mode & 0o7777).toString(8)})`,
-          };
-        }
-      }
-      const parent = dirname(cur);
-      if (parent === cur) break;
-      cur = parent;
-    }
-    return { ok: true };
-  };
 
-  const rawRes = checkChain(dirPath);
-  if (rawRes.ok === false) return rawRes;
-
-  let realTarget: string;
+  // Verify filesystem root `/` first.
+  let rootStat: ReturnType<typeof lstatSync>;
   try {
-    realTarget = realpathSync(dirPath);
+    rootStat = lstatSync("/");
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
-    return { ok: false, path: dirPath, reason: "cannot resolve realpath: " + msg };
+    return { ok: false, path: "/", reason: "cannot stat directory: " + msg };
   }
-  if (realTarget !== resolve(dirPath)) {
-    const realRes = checkChain(realTarget);
-    if (realRes.ok === false) return realRes;
+  if (!rootStat.isDirectory()) {
+    return { ok: false, path: "/", reason: "is not a directory" };
   }
+  if (rootStat.uid !== myUid && rootStat.uid !== 0) {
+    return {
+      ok: false,
+      path: "/",
+      reason: `owned by uid ${String(rootStat.uid)} (expected current user ${String(myUid)} or root)`,
+    };
+  }
+  if ((rootStat.mode & 0o022) !== 0) {
+    return {
+      ok: false,
+      path: "/",
+      reason: `is group- or world-writable (mode 0${(rootStat.mode & 0o7777).toString(8)})`,
+    };
+  }
+
+  const abs = resolve(dirPath);
+  const pending: string[] = abs.split("/");
+  let cur = "/";
+  let hops = 0;
+  let steps = 0;
+
+  while (pending.length > 0) {
+    steps += 1;
+    if (steps > 4096) {
+      return { ok: false, path: cur, reason: "path traversal exceeded maximum component budget" };
+    }
+    const seg = pending.shift() as string;
+    if (seg.length === 0 || seg === ".") continue;
+    if (seg === "..") {
+      cur = dirname(cur);
+      continue;
+    }
+    const next = cur === "/" ? "/" + seg : cur + "/" + seg;
+    let lst: ReturnType<typeof lstatSync>;
+    try {
+      lst = lstatSync(next);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, path: next, reason: "cannot stat directory: " + msg };
+    }
+    if (lst.uid !== myUid && lst.uid !== 0) {
+      return {
+        ok: false,
+        path: next,
+        reason: `owned by uid ${String(lst.uid)} (expected current user ${String(myUid)} or root)`,
+      };
+    }
+    if (lst.isSymbolicLink()) {
+      hops += 1;
+      if (hops > MAX_POSIX_SYMLINK_HOPS) {
+        return { ok: false, path: next, reason: "too many symbolic links" };
+      }
+      let linkTarget: string;
+      try {
+        linkTarget = readlinkSync(next);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { ok: false, path: next, reason: "cannot read symlink: " + msg };
+      }
+      if (linkTarget.length === 0) {
+        return { ok: false, path: next, reason: "empty symlink target" };
+      }
+      const targetSegs = linkTarget.startsWith("/") ? linkTarget.slice(1).split("/") : linkTarget.split("/");
+      if (linkTarget.startsWith("/")) {
+        cur = "/";
+      }
+      for (let ti = targetSegs.length - 1; ti >= 0; ti--) {
+        pending.unshift(targetSegs[ti] as string);
+      }
+      continue;
+    }
+    if (!lst.isDirectory()) {
+      return { ok: false, path: next, reason: "is not a directory" };
+    }
+    if ((lst.mode & 0o022) !== 0) {
+      return {
+        ok: false,
+        path: next,
+        reason: `is group- or world-writable (mode 0${(lst.mode & 0o7777).toString(8)})`,
+      };
+    }
+    cur = next;
+  }
+
   return { ok: true };
 }
 
