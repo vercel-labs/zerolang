@@ -941,7 +941,7 @@ static const uint32_t ALLOWED_PRCTL_OPTIONS[] = {
 #ifndef CLONE_NEWTIME
 #define CLONE_NEWTIME 0x00000080U
 #endif
-#define CLONE_REQUIRED_FLAGS ((uint32_t)(CLONE_THREAD | CLONE_VM | CLONE_SIGHAND))
+#define CLONE_REQUIRED_FLAGS ((uint32_t)(CLONE_THREAD | CLONE_VM | CLONE_SIGHAND | CLONE_FILES))
 #define CLONE_FORBIDDEN_FLAGS                                                         \
   ((uint32_t)(CLONE_NEWNS | CLONE_NEWCGROUP | CLONE_NEWUTS | CLONE_NEWIPC |           \
               CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWNET | CLONE_NEWTIME |           \

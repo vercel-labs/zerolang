@@ -1007,4 +1007,30 @@ test("security regression (PR #1036): --net bounds listen backlog, pending queue
     assert.equal(withoutNet.run.outcome, "exited");
     assert.equal(withoutNet.run.exit, 0, "control run without --net succeeds 8 MiB mmap under 18 MiB RLIMIT_AS");
   }
+
+  // 7. Thread `clone()` without `CLONE_FILES` traps with SIGSYS under `--net`, ensuring every
+  //    thread shares the single RLIMIT_NOFILE descriptor table covered by the socket-memory reserve.
+  {
+    // CLONE_VM (0x100) | CLONE_SIGHAND (0x800) | CLONE_THREAD (0x10000) = 0x10900 (missing CLONE_FILES 0x400!)
+    const noFilesFlags = 0x10900n;
+    const badClone = runElf({
+      elf: buildTinyX64Elf(emitSyscallThenExit0(56n, noFilesFlags, 0n, 0n)),
+      argv: [],
+      stdin: new Uint8Array(0),
+      fixtureDir: null,
+      allowSyscalls: "clone,exit_group",
+      net: "loopback",
+      limits: { ...DEFAULT_LIMITS, timeoutMs: 2000, cpuMs: 1000 },
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: ELF_DEFAULT_MAX_INPUT,
+      stackBytes: ELF_DEFAULT_STACK,
+      requireNamespaces: true,
+      unverified: true,
+    });
+    assert.equal(
+      badClone.run.outcome,
+      "seccomp",
+      "clone() without CLONE_FILES must trap with SIGSYS under --net",
+    );
+  }
 });
