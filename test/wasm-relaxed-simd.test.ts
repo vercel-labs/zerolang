@@ -323,7 +323,7 @@ test("SMT prover proves parameter-independent Q4_0 x Q8_0 relaxed dot product an
 
     // 2. With --wasm-feature relaxed-simd: PROVED across all 4 (R_idot, R_idot_add) choices + routine-only coverage
     const okRes = runCli([
-      "--experimental=prove", "prove", "--target", "wasm32", "--wasm-feature", "relaxed-simd",
+      "--experimental=prove", "prove", "--target", "wasm32", "--wasm-features", "relaxed-simd",
       "--wasm", wasmPath, "--func", "f", "--spec", specPath, "--solver", "z3", "--json",
     ]);
     assert.equal(okRes.status, 0, okRes.stdout + okRes.stderr);
@@ -401,7 +401,7 @@ test("SMT prover REFUTES both Q8_0 -128 sign-folding bugs (w = -128 and w = -1, 
       "utf8",
     );
     const res1 = runCli([
-      "--experimental=prove", "prove", "--target", "wasm32", "--wasm-feature", "relaxed-simd",
+      "--experimental=prove", "prove", "--target", "wasm32", "--wasm-features", "relaxed-simd",
       "--wasm", wasmPath, "--func", "f", "--spec", specBug1, "--solver", "z3", "--json",
     ]);
     assert.equal(res1.status, 1, res1.stdout + res1.stderr);
@@ -435,7 +435,7 @@ test("SMT prover REFUTES both Q8_0 -128 sign-folding bugs (w = -128 and w = -1, 
       "utf8",
     );
     const res2 = runCli([
-      "--experimental=prove", "prove", "--target", "wasm32", "--wasm-feature", "relaxed-simd",
+      "--experimental=prove", "prove", "--target", "wasm32", "--wasm-features", "relaxed-simd",
       "--wasm", wasmPath, "--func", "f", "--spec", specBug2, "--solver", "z3", "--json",
     ]);
     assert.equal(res2.status, 1, res2.stdout + res2.stderr);
@@ -480,13 +480,13 @@ test("SMT prover REFUTES both Q8_0 -128 sign-folding bugs (w = -128 and w = -1, 
     writeFileSync(maskedPath, Buffer.from(makeSwizMod(true)));
     writeFileSync(unmaskedPath, Buffer.from(makeSwizMod(false)));
     const swizOk = runCli([
-      "--experimental=prove", "prove", "--target", "wasm32", "--wasm-feature", "relaxed-simd",
+      "--experimental=prove", "prove", "--target", "wasm32", "--wasm-features", "relaxed-simd",
       "--wasm", maskedPath, "--func", "f", "--spec", swizSpecPath, "--solver", "z3", "--json",
     ]);
     assert.equal(swizOk.status, 0, swizOk.stdout + swizOk.stderr);
     assert.equal((JSON.parse(swizOk.stdout) as { verdict: string }).verdict, "PROVED");
     const swizBad = runCli([
-      "--experimental=prove", "prove", "--target", "wasm32", "--wasm-feature", "relaxed-simd",
+      "--experimental=prove", "prove", "--target", "wasm32", "--wasm-features", "relaxed-simd",
       "--wasm", unmaskedPath, "--func", "f", "--spec", swizSpecPath, "--solver", "z3", "--json",
     ]);
     assert.equal(swizBad.status, 1, swizBad.stdout + swizBad.stderr);
@@ -540,7 +540,7 @@ test("SMT prover refuses FP relaxed SIMD under --fp-model refuse and admits trap
     writeFileSync(specPath, maddSpecJson, "utf8");
     const res = runCli([
       "--experimental=prove", "prove", "--target", "wasm32",
-      "--wasm-feature", "relaxed-simd", "--fp-model", "opaque-bv",
+      "--wasm-features", "relaxed-simd", "--fp-model", "opaque-bv",
       "--wasm", wasmPath, "--func", "f", "--spec", specPath, "--solver", "z3", "--json",
     ]);
     assert.equal(res.status, 0, res.stdout + res.stderr);

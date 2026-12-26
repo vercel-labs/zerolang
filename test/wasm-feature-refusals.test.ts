@@ -87,7 +87,7 @@ test("WasmFeatureSet helpers normalize cleanly and reject non-empty sets", () =>
   const tc = normalizeWasmFeatures({ tailCall: true });
   assert.equal(hasAnyWasmFeature(tc), true);
   assert.deepEqual(wasmFeatureList(tc), ["tail-call"]);
-  assert.ok(unsupportedWasmFeatureMessage(tc)?.includes("tail-call"));
+  assert.equal(unsupportedWasmFeatureMessage(tc), null);
 
   const rs = normalizeWasmFeatures({ relaxedSimd: true });
   assert.deepEqual(wasmFeatureList(rs), ["relaxed-simd"]);
@@ -95,7 +95,7 @@ test("WasmFeatureSet helpers normalize cleanly and reject non-empty sets", () =>
 
   const both = normalizeWasmFeatures({ tailCall: true, relaxedSimd: true });
   assert.deepEqual(wasmFeatureList(both), ["tail-call", "relaxed-simd"]);
-  assert.ok(unsupportedWasmFeatureMessage(both)?.includes("tail-call"));
+  assert.equal(unsupportedWasmFeatureMessage(both), null);
 
   // Opcode -> required feature classification
   assert.equal(requiredWasmFeatureForOpcode(0x12, null), "tail-call");
@@ -169,54 +169,31 @@ test("both decoders, cross-check, validator, verifier, and interpreter refuse 0x
   }
 });
 
-test("unsupported WasmFeatureSet API calls (tail-call) fail closed with wasm-feature-unsupported", () => {
+test("supported opt-in WasmFeatureSet API calls succeed on valid feature-free modules while unknown CLI features fail closed", () => {
   const validMod = wrapMinimalModule([0x41, 0x2a]);
   const validLeaf = [0x00, 0x41, 0x2a, 0x0b];
   const validInsns = [0x41, 0x2a, 0x0b];
 
-  for (const features of [{ tailCall: true, relaxedSimd: false }, { tailCall: true, relaxedSimd: true }]) {
-    const d1 = decodeWasmInstructions(validInsns, { features });
-    assert.equal(d1.ok, false);
-    if (!d1.ok) assert.equal(d1.code, "wasm-feature-unsupported");
-
-    const d2 = decodeWasmModule(validMod, { features });
-    assert.equal(d2.ok, false);
-    if (!d2.ok) assert.equal(d2.code, "wasm-feature-unsupported");
-
-    const o1 = decodeWasmInstructionsWithOracle(validInsns, { features });
-    assert.equal(o1.ok, false);
-    if (!o1.ok) assert.equal(o1.code, "wasm-feature-unsupported");
-
-    const o2 = decodeWasmModuleWithOracle(validMod, { features });
-    assert.equal(o2.ok, false);
-    if (!o2.ok) assert.equal(o2.code, "wasm-feature-unsupported");
-
-    const v = validateWasmModuleBytes(validMod, { features });
-    assert.equal(v.ok, false);
-    assert.equal(v.code, "wasm-feature-unsupported");
-
-    const vl = verifyWasmLeaf(validLeaf, { features, signature: { params: [], results: ["i32"] } });
-    assert.equal(vl.ok, false);
-    assert.equal(vl.code, "wasm-feature-unsupported");
-
-    const vm = verifyWasmModuleLeaf(validMod, { features });
-    assert.equal(vm.ok, false);
-    assert.equal(vm.code, "wasm-feature-unsupported");
-
+  for (const features of [
+    { tailCall: true, relaxedSimd: false },
+    { tailCall: false, relaxedSimd: true },
+    { tailCall: true, relaxedSimd: true },
+  ]) {
+    assert.equal(decodeWasmInstructions(validInsns, { features }).ok, true);
+    assert.equal(decodeWasmModule(validMod, { features }).ok, true);
+    assert.equal(decodeWasmInstructionsWithOracle(validInsns, { features }).ok, true);
+    assert.equal(decodeWasmModuleWithOracle(validMod, { features }).ok, true);
+    assert.equal(validateWasmModuleBytes(validMod, { features }).ok, true);
+    assert.equal(verifyWasmLeaf(validLeaf, { features, signature: { params: [], results: ["i32"] } }).ok, true);
+    assert.equal(verifyWasmModuleLeaf(validMod, { features }).ok, true);
     const id = decodeInterpWasmModule(new Uint8Array(validMod), { features });
-    assert.equal(id.ok, false);
-
-    const decodedClean = decodeInterpWasmModule(new Uint8Array(validMod));
-    assert.equal(decodedClean.ok, true);
-    if (decodedClean.ok) {
-      const inst = instantiateModule(decodedClean.module, { limits: null, imports: null, hooks: null, features });
-      assert.equal(inst.ok, false);
-      if (!inst.ok) assert.equal(inst.error, "wasm-feature-unsupported");
+    assert.equal(id.ok, true);
+    if (id.ok) {
+      const inst = instantiateModule(id.module, { limits: null, imports: null, hooks: null, features });
+      assert.equal(inst.ok, true);
     }
-
     const cov = buildWasmCoverageMap(new Uint8Array(validMod), "wasm32-core", "valid", null, features);
-    assert.equal(cov.ok, false);
-    if (!cov.ok) assert.equal(cov.code, "wasm-feature-unsupported");
+    assert.equal(cov.ok, true);
   }
 });
 

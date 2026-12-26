@@ -182,6 +182,8 @@ export type CallEvent = {
   byteOffset: number;
   isHost: boolean;
   stepIndex: number;
+  /** Emitted only on tail transfers (`return_call` / `return_call_indirect`). */
+  tail?: true;
 };
 
 export type ReturnEvent = {
