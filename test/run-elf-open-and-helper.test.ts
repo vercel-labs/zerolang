@@ -22,10 +22,11 @@ test("elf-static syscall ceiling includes open(2) on x86-64 with seccomp guard p
   assert.equal(RUN_ELF_DEFAULT_CEILING_ARM64.includes("open"), false);
   assert.equal(RUN_ELF_DEFAULT_CEILING_ARM64.includes("openat"), true);
 
-  // Confirm native/guest-exec.c guards SYS_open with the same open_reject_mask filter as SYS_openat.
+  // Confirm native/guest-exec.c + native/guest-seccomp-guards.h guard SYS_open with open_reject_mask.
   const cSrc = readFileSync(join(ROOT, "native", "guest-exec.c"), "utf8");
+  const guardSrc = readFileSync(join(ROOT, "native", "guest-seccomp-guards.h"), "utf8");
   assert.ok(cSrc.includes('#ifdef SYS_open\n    "open",\n#endif'), "ELF_SYSCALLS must include guarded open");
-  assert.ok(cSrc.includes("if (nr == SYS_open) {\n        guard_open = 1;"), "SYS_open must use open_reject_mask guard");
+  assert.ok(guardSrc.includes("if (nr == SYS_open) {\n        guard_open = 1;"), "SYS_open must use open_reject_mask guard");
 });
 
 test("helperCandidates resolves platform release-asset guest-exec beside zero and refuses symlinks", () => {
