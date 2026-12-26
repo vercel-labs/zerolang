@@ -25,6 +25,7 @@ import { digestBytes } from "../receipt/receipt.ts";
 import type { AllowedRangeSyscalls } from "../verify/syscalls.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import type { SpanDecodeOptions } from "../verify/span-decode-memo.ts";
+import type { VerifyCacheCapability } from "../verify/cache.ts";
 import type { JumpTableContext } from "../verify/jump-tables.ts";
 import type { CallContext } from "../verify/calls.ts";
 import type { WaivedSite, WaiverWindow } from "../verify/bounds.ts";
@@ -154,6 +155,7 @@ export function verifyRangeWithWaivers(
   jumpTableCtx: JumpTableContext | null = null,
   allowedSyscalls: AllowedRangeSyscalls | null = null,
   decodeOptions: SpanDecodeOptions | null = null,
+  verifyCache: VerifyCacheCapability | null = null,
 ): RangeWaiverScan {
   const res = verifyLeaf(
     bytes,
@@ -167,6 +169,7 @@ export function verifyRangeWithWaivers(
     null,
     allowedSyscalls,
     decodeOptions,
+    windows !== null && windows.length > 0 ? null : verifyCache,
   );
   const waived: WaivedViolation[] = [];
   for (let i = 0; i < res.waived.length; i++) {

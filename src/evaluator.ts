@@ -38,6 +38,7 @@ import {
   type ElfVerifyResult,
 } from "./verify/elf.ts";
 import { verifyElfAgainstProject, type ElfProjectVerdict } from "./verify/elf-project.ts";
+import { createVerifyCacheCapability } from "./verify/cache.ts";
 import { defaultAbiForTarget, isKnownTarget, KNOWN_TARGETS, loadProject } from "./project/project.ts";
 import { catalogPlaceCommand } from "./cli/commands.ts";
 import { readWasmFileBounded } from "./wasm/interp/io.ts";
@@ -728,17 +729,33 @@ function verifyCommand(args: readonly string[]): number {
     effectiveCallerStackBytes = resolvedAbi.callerStackBytes;
   }
 
-  const result: VerifyResult = verifyLeaf(
-    bytesToVerify,
-    profile,
-    callCtx,
-    contract,
-    sourceLines,
-    wordOrder,
-    null,
-    jumpTableCtx,
-    abiCtx,
-  );
+  const leafCacheDirArg = flagValue(args, "--cache-dir");
+  const leafFull = args.indexOf("--full") >= 0;
+  const leafVerifyCache = createVerifyCacheCapability({
+    command: "verify-leaf",
+    full: leafFull,
+    cacheDir: leafCacheDirArg,
+    toolVersion: VERSION,
+  });
+  let result: VerifyResult;
+  try {
+    result = verifyLeaf(
+      bytesToVerify,
+      profile,
+      callCtx,
+      contract,
+      sourceLines,
+      wordOrder,
+      null,
+      jumpTableCtx,
+      abiCtx,
+      null,
+      null,
+      leafVerifyCache,
+    );
+  } finally {
+    leafVerifyCache?.flush();
+  }
   const mode = resolveOutputMode(args);
   if (mode.ok === false) {
     return usageError(mode.detail);
@@ -2450,22 +2467,36 @@ function projectVerifyCommand(args: readonly string[]): number {
   if (subRegionsRes.ok === false) return subRegionsRes.status;
   const jobsRes = parseJobsFlag(flagValue(args, "--jobs"));
   if (jobsRes.ok === false) return usageError(jobsRes.message);
-  const report = verifyProject({
-    projectDir: projectArg,
-    verifierVersion: VERSION,
-    layout,
-    maxBssBytes,
-    requireGuardGaps,
-    cet,
-    btiPac,
-    indirectTargets,
-    memorySubRegions: subRegionsRes.regions,
+  const verifyCacheDirArg = flagValue(args, "--cache-dir");
+  const projectVerifyCache = createVerifyCacheCapability({
+    command: "verify",
     full,
-    jobs: jobsRes.jobs,
-    sourceText,
-    sourceName: sourceArg,
-    sourceRangeId: rangeArg,
+    cacheDir: verifyCacheDirArg,
+    projectDir: projectArg,
+    toolVersion: VERSION,
   });
+  let report: ReturnType<typeof verifyProject>;
+  try {
+    report = verifyProject({
+      projectDir: projectArg,
+      verifierVersion: VERSION,
+      layout,
+      maxBssBytes,
+      requireGuardGaps,
+      cet,
+      btiPac,
+      indirectTargets,
+      memorySubRegions: subRegionsRes.regions,
+      full,
+      jobs: jobsRes.jobs,
+      sourceText,
+      sourceName: sourceArg,
+      sourceRangeId: rangeArg,
+      verifyCache: projectVerifyCache,
+    });
+  } finally {
+    projectVerifyCache?.flush();
+  }
   if (compact) {
     if (report.ok) {
       const ranges: { range_id: string; kind: "authored" | "catalog"; ok: boolean; bytes: number; cached: boolean }[] = [];
