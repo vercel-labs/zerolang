@@ -6,8 +6,8 @@
  * argument, every byte of output, and every exit code.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 
 import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById } from "./arch/descriptor.ts";
 import { defaultProfileForArch, profileByIdForArch } from "./arch/dispatch.ts";
@@ -422,38 +422,180 @@ function formatExtractedSymbolHex(symbol: string, vaddr: number, bytes: readonly
 }
 
 const EXTRACT_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const EXTRACT_DIRECTORY_FLAG: number = process.platform === "win32" ? 0 : constants.O_DIRECTORY;
+const EXTRACT_DIR_OPEN_FLAGS: number =
+  constants.O_RDONLY | EXTRACT_DIRECTORY_FLAG | EXTRACT_NOFOLLOW_FLAG;
 const EXTRACT_TEMP_WRITE_FLAGS: number =
   constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | EXTRACT_NOFOLLOW_FLAG;
 
-function isRefusedExtractTarget(fullPath: string): boolean {
+type InspectTargetResult =
+  | { ok: true; mode: number | null }
+  | { ok: false; code: "symlink-refused"; message: string };
+
+function inspectExtractTarget(targetPath: string, displayDest: string): InspectTargetResult {
   try {
-    const st = lstatSync(fullPath);
-    return st.isSymbolicLink() || !st.isFile();
+    const st = lstatSync(targetPath);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      return {
+        ok: false,
+        code: "symlink-refused",
+        message: `--out refuses symlink or non-file target: ${displayDest}`,
+      };
+    }
+    return { ok: true, mode: st.mode & 0o777 };
+  } catch {
+    return { ok: true, mode: null };
+  }
+}
+
+function openDirStep(nextPath: string): number {
+  try {
+    return openSync(nextPath, EXTRACT_DIR_OPEN_FLAGS);
+  } catch {
+    return -1;
+  }
+}
+
+function isSymlinkOrNonDir(targetPath: string): boolean {
+  try {
+    const lst = lstatSync(targetPath);
+    return lst.isSymbolicLink() || !lst.isDirectory();
   } catch {
     return false;
   }
+}
+
+function isFdDirectory(fd: number): boolean {
+  try {
+    return fstatSync(fd).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function safeCloseFd(fd: number): void {
+  if (fd < 0) return;
+  try {
+    closeSync(fd);
+  } catch {
+    // Best-effort cleanup.
+  }
+}
+
+/**
+ * Walks every path component of `absParent` with `O_DIRECTORY | O_NOFOLLOW` via
+ * `/proc/self/fd/<fd>/<seg>` on Linux. Returns the open directory fd (`>= 0`),
+ * `-2` if any ancestor is a symlink/non-directory, or `-1` on other open failure.
+ */
+function openVerifiedParentDirLinux(absParent: string): number {
+  const rawParts: string[] = absParent.split("/");
+  let curFd: number = openDirStep("/");
+  if (curFd < 0) return -1;
+  for (let i = 0; i < rawParts.length; i++) {
+    const seg: string = rawParts[i] as string;
+    if (seg.length === 0 || seg === ".") continue;
+    const nextPath: string = "/proc/self/fd/" + String(curFd) + "/" + seg;
+    const nextFd: number = openDirStep(nextPath);
+    if (nextFd < 0) {
+      const linkOrNonDir: boolean = isSymlinkOrNonDir(nextPath);
+      safeCloseFd(curFd);
+      return linkOrNonDir ? -2 : -1;
+    }
+    if (!isFdDirectory(nextFd)) {
+      safeCloseFd(nextFd);
+      safeCloseFd(curFd);
+      return -2;
+    }
+    safeCloseFd(curFd);
+    curFd = nextFd;
+  }
+  return curFd;
+}
+
+/** Verifies every ancestor component on non-Linux hosts refuses symlinks. */
+function verifyParentAncestorsNonLinux(
+  absParent: string,
+  displayDest: string,
+): { ok: true } | { ok: false; code: "symlink-refused" | "write-failed"; message: string } {
+  const rawParts = absParent.split(/[\\/]/);
+  let cur = process.platform === "win32" ? "" : "/";
+  let depth = 0;
+  for (let i = 0; i < rawParts.length; i++) {
+    const seg = rawParts[i] as string;
+    if (seg.length === 0 || seg === ".") continue;
+    cur = cur === "" ? seg + "\\" : cur === "/" ? "/" + seg : join(cur, seg);
+    const curDepth = depth;
+    depth += 1;
+    if (process.platform === "darwin" && curDepth === 0 && (cur === "/tmp" || cur === "/var")) {
+      continue;
+    }
+    try {
+      const st = lstatSync(cur);
+      if (st.isSymbolicLink() || !st.isDirectory()) {
+        return {
+          ok: false,
+          code: "symlink-refused",
+          message: `--out refuses symlink or non-directory ancestor in path: ${displayDest}`,
+        };
+      }
+    } catch {
+      return { ok: false, code: "write-failed", message: `cannot inspect parent directory for ${displayDest}` };
+    }
+  }
+  return { ok: true };
 }
 
 function writeExtractedHexAtomically(
   dest: string,
   text: string,
 ): { ok: true } | { ok: false; code: "symlink-refused" | "write-failed"; message: string } {
-  if (isRefusedExtractTarget(dest)) {
-    return {
-      ok: false,
-      code: "symlink-refused",
-      message: `--out refuses symlink or non-file target: ${dest}`,
-    };
+  if (dest.length === 0 || dest.indexOf("\0") >= 0) {
+    return { ok: false, code: "write-failed", message: "invalid --out path" };
   }
-  const parent = dirname(dest);
-  const tmpPath = join(
-    parent,
-    ".zero-extract-" + String(process.pid) + "-" + randomBytes(6).toString("hex") + ".tmp",
-  );
+  if (dest.endsWith("/") || dest.endsWith("\\")) {
+    return { ok: false, code: "symlink-refused", message: `--out refuses directory target: ${dest}` };
+  }
+  const absDest = resolve(dest);
+  const leafName = basename(absDest);
+  if (leafName.length === 0 || leafName === "." || leafName === "..") {
+    return { ok: false, code: "symlink-refused", message: `--out refuses invalid file target: ${dest}` };
+  }
+  const absParent = dirname(absDest);
+  const tmpName = ".zero-extract-" + String(process.pid) + "-" + randomBytes(6).toString("hex") + ".tmp";
+
+  let parentFd = -1;
+  let destPath: string;
+  let tmpPath: string;
+  if (process.platform === "linux") {
+    const walkedFd = openVerifiedParentDirLinux(absParent);
+    if (walkedFd === -2) {
+      return {
+        ok: false,
+        code: "symlink-refused",
+        message: `--out refuses symlink or non-directory ancestor in path: ${dest}`,
+      };
+    }
+    if (walkedFd < 0) {
+      return { ok: false, code: "write-failed", message: `cannot open parent directory for ${dest}` };
+    }
+    parentFd = walkedFd;
+    const fdDir = "/proc/self/fd/" + String(parentFd);
+    destPath = fdDir + "/" + leafName;
+    tmpPath = fdDir + "/" + tmpName;
+  } else {
+    const check = verifyParentAncestorsNonLinux(absParent, dest);
+    if (check.ok === false) return check;
+    destPath = absDest;
+    tmpPath = join(absParent, tmpName);
+  }
+
   let fd = -1;
   let created = false;
   try {
-    fd = openSync(tmpPath, EXTRACT_TEMP_WRITE_FLAGS, 0o644);
+    const existing = inspectExtractTarget(destPath, dest);
+    if (existing.ok === false) return existing;
+
+    fd = openSync(tmpPath, EXTRACT_TEMP_WRITE_FLAGS, 0o600);
     created = true;
     const st = fstatSync(fd);
     if (!st.isFile()) {
@@ -468,16 +610,15 @@ function writeExtractedHexAtomically(
       }
       offset += n;
     }
+    if (existing.mode !== null && process.platform !== "win32") {
+      fchmodSync(fd, existing.mode);
+    }
     closeSync(fd);
     fd = -1;
-    if (isRefusedExtractTarget(dest)) {
-      return {
-        ok: false,
-        code: "symlink-refused",
-        message: `--out refuses symlink or non-file target: ${dest}`,
-      };
-    }
-    renameSync(tmpPath, dest);
+
+    const recheck = inspectExtractTarget(destPath, dest);
+    if (recheck.ok === false) return recheck;
+    renameSync(tmpPath, destPath);
     created = false;
     return { ok: true };
   } catch (err) {
@@ -496,6 +637,13 @@ function writeExtractedHexAtomically(
         unlinkSync(tmpPath);
       } catch {
         // Best-effort temp cleanup.
+      }
+    }
+    if (parentFd >= 0) {
+      try {
+        closeSync(parentFd);
+      } catch {
+        // Best-effort parent dir fd cleanup.
       }
     }
   }

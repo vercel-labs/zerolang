@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -290,6 +290,41 @@ test("zero symbols --extract refuses --out symlink targets and sanitizes control
     const verJson = JSON.parse(ver.stdout) as { ok: boolean; leaf?: { bytes: number } };
     assert.equal(verJson.ok, true);
     assert.equal(verJson.leaf?.bytes, SUM_LEAF_X64.length);
+
+    // 3. Symlinked parent directory in --out must be refused and victim outside dir untouched.
+    const outsideDir = join(dir, "outside");
+    mkdirSync(outsideDir);
+    const outsideVictim = join(outsideDir, "escaped.hex");
+    writeFileSync(outsideVictim, "untouched-outside\n", "utf8");
+    const parentLink = join(dir, "sub-link");
+    symlinkSync(outsideDir, parentLink);
+    const parentEscapeRes = runCli([
+      "symbols",
+      "--elf",
+      elfPath,
+      "--extract",
+      "sum_bytes",
+      "--out",
+      join(parentLink, "escaped.hex"),
+    ]);
+    assert.equal(parentEscapeRes.status, 1);
+    const parentEscapeJson = JSON.parse(parentEscapeRes.stdout) as { ok: boolean; code: string };
+    assert.equal(parentEscapeJson.ok, false);
+    assert.equal(parentEscapeJson.code, "symlink-refused");
+    assert.equal(readFileSync(outsideVictim, "utf8"), "untouched-outside\n");
+
+    // 4. Temp/new files default to 0600 and overwriting an existing 0600 file never widens mode.
+    const freshOut = join(dir, "fresh.hex");
+    const freshRes = runCli(["symbols", "--elf", elfPath, "--extract", "sum_bytes", "--out", freshOut]);
+    assert.equal(freshRes.status, 0, freshRes.stderr + freshRes.stdout);
+    assert.equal(statSync(freshOut).mode & 0o777, 0o600);
+
+    const restrictedOut = join(dir, "restricted.hex");
+    writeFileSync(restrictedOut, "old\n", "utf8");
+    chmodSync(restrictedOut, 0o600);
+    const overwriteRes = runCli(["symbols", "--elf", elfPath, "--extract", "sum_bytes", "--out", restrictedOut]);
+    assert.equal(overwriteRes.status, 0, overwriteRes.stderr + overwriteRes.stdout);
+    assert.equal(statSync(restrictedOut).mode & 0o777, 0o600);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
