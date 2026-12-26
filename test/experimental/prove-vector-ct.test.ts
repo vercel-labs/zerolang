@@ -175,7 +175,7 @@ function proveCase(opts: {
     "--ct-model",
     opts.ctModel ?? "x86_64-doitm-v1",
     "--solver",
-    HAS_Z3 ? "z3" : "none",
+    HAS_Z3 ? "z3" : opts.mode === "side-channel" ? "auto" : "none",
     "--timeout-ms",
     "20000",
     "--emit-smt2",
