@@ -50,9 +50,17 @@ function sha256Text(text: string): string {
   return createHash("sha256").update(text, "utf8").digest("hex");
 }
 
-/** Length-prefixed canonical string encoding so embedded separators (`,`, `|`, `:`, `\0`) can never collide. */
+/**
+ * Lossless UTF-16 code-unit hex encoding so embedded separators AND ill-formed Unicode
+ * (such as lone surrogates `"\uD800"` vs replacement char `"\uFFFD"`) can never collide
+ * when hashed as UTF-8.
+ */
 function encodeStr(s: string): string {
-  return String(s.length) + ":" + s;
+  const units: string[] = [];
+  for (let i = 0; i < s.length; i++) {
+    units.push(s.charCodeAt(i).toString(16).padStart(4, "0"));
+  }
+  return String(s.length) + ":" + units.join("");
 }
 
 function encodeStrList(items: readonly string[]): string {

@@ -480,6 +480,65 @@ test("leaf-v1 security regressions: call-context delimiter collision and overlap
     assert.equal(resCyclic.ok, false, "cyclic callee graph must never reuse acyclic cached PASS");
     assert.equal(capCyclic.stats.hits, 0);
 
+    // 1b. Lone UTF-16 surrogate (`"\uD800"`) vs U+FFFD (`"\uFFFD"`) must NOT collide under UTF-8 hashing:
+    //     warming an acyclic table pointing at `"\uD800"` must never allow a cyclic table pointing at `"\uFFFD"` to hit.
+    const surrogateAcyclicCtx: CallContext = {
+      callerRangeId: "\uFFFD",
+      callerVa: 0x1000,
+      targets: [
+        {
+          rangeId: "helper",
+          entryVa: 0x1100,
+          allowedOffsets: [0],
+          contract: pureContract,
+          callees: ["\uD800"],
+        },
+      ],
+    };
+    const fffdCyclicCtx: CallContext = {
+      callerRangeId: "\uFFFD",
+      callerVa: 0x1000,
+      targets: [
+        {
+          rangeId: "helper",
+          entryVa: 0x1100,
+          allowedOffsets: [0],
+          contract: pureContract,
+          callees: ["\uFFFD"],
+        },
+      ],
+    };
+    assert.notEqual(
+      serializeCallContext(surrogateAcyclicCtx),
+      serializeCallContext(fffdCyclicCtx),
+      "UTF-16 code-unit key encoding must distinguish lone surrogate \\uD800 from \\uFFFD",
+    );
+    const capSurr = createVerifyCacheCapability({
+      command: "verify-leaf",
+      cacheDir,
+      keyPathOverride: keyPath,
+      fingerprintOverride: fp,
+      platform: "linux",
+      env,
+    });
+    assert.ok(capSurr !== null);
+    const resSurr = verifyLeaf(callBytes, FUNC_V2_PROFILE, surrogateAcyclicCtx, null, null, "bytes", null, null, null, null, null, capSurr);
+    assert.equal(resSurr.ok, true, resSurr.message);
+    assert.equal(capSurr.flush(), true);
+
+    const capFffd = createVerifyCacheCapability({
+      command: "verify-leaf",
+      cacheDir,
+      keyPathOverride: keyPath,
+      fingerprintOverride: fp,
+      platform: "linux",
+      env,
+    });
+    assert.ok(capFffd !== null);
+    const resFffd = verifyLeaf(callBytes, FUNC_V2_PROFILE, fffdCyclicCtx, null, null, "bytes", null, null, null, null, null, capFffd);
+    assert.equal(resFffd.ok, false, "U+FFFD cyclic call graph must never reuse lone-surrogate acyclic cached PASS");
+    assert.equal(capFffd.stats.hits, 0);
+
     // 2. Overlapping RO region: an RO region overlapping `[codeVa, codeVa + bytes.length)` and extending
     //    past the leaf must skip the cache fail-closed (0 hits, 0 writes) so outside-leaf bytes are never dropped.
     const roBytes = [0x8b, 0x05, 0x00, 0x00, 0x00, 0x00, 0xc3]; // mov eax, [rip + 0]; ret (reads at 0x1006..0x100a)
