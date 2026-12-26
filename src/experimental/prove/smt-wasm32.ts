@@ -2691,6 +2691,13 @@ function stepWasmInsn(
 
     for (let i = 0; i < callSpanDecls.length; i++) s.extraDecls.push(callSpanDecls[i] as string);
     for (let i = 0; i < callSpanAsserts.length; i++) s.extraAsserts.push(callSpanAsserts[i] as string);
+    // The callee FP lowering pushes fresh NaN/byte declarations and assertions into
+    // `calleeFrameState.extraDecls`/`extraAsserts` (via `curState`). Those are separate from
+    // the caller's propagatable `callSpanDecls`/`callSpanAsserts`, so forward them into the
+    // caller query too; otherwise the caller's SMT query references undeclared NaN symbols
+    // (a valid caller proof then fails to parse).
+    for (let i = 0; i < calleeFrameState.extraDecls.length; i++) s.extraDecls.push(calleeFrameState.extraDecls[i] as string);
+    for (let i = 0; i < calleeFrameState.extraAsserts.length; i++) s.extraAsserts.push(calleeFrameState.extraAsserts[i] as string);
     for (let i = 0; i < postObls.length; i++) s.trapChecks.push(postObls[i] as string);
     // Assume callee postconditions ONLY under the call's preconditions.
     const reqGuard =

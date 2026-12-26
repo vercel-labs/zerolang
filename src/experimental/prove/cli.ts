@@ -2683,6 +2683,7 @@ function prepareProve(
     jobs = parsedJ;
   }
   const usePersistentZ3 = !flags.some((f) => f.name === "no-persistent-z3");
+  const requireTrustedSolver = flags.some((f) => f.name === "require-trusted-solver");
 
   const emitDir = flagValue(flags, "emit-smt2");
   if (emitDir !== null && emitDir.length > 0) {
@@ -3777,6 +3778,75 @@ function prepareProve(
     );
   }
 
+  // Pre-attest solver binaries BEFORE resolveSolverPlan spawns any subprocess (including `--version` probing).
+  if (solverChoice === "z3" || solverChoice === "bitwuzla" || solverChoice === "portfolio") {
+    const preSec: "z3" | "bitwuzla" | null =
+      solverChoice === "portfolio"
+        ? "bitwuzla"
+        : crosscheckSolver
+          ? (solverChoice === "z3" ? "bitwuzla" : "z3")
+          : null;
+    const preAttest = attestSolverBinary(solverChoice, null, preSec);
+    if (preAttest.error !== null) {
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-solver-attestation-failed",
+            message: preAttest.error,
+          }),
+        ),
+      );
+    }
+    if (requireTrustedSolver && !preAttest.trusted) {
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-untrusted-solver",
+            message:
+              "refusing to run or seal proof with unpinned PATH solver under --require-trusted-solver; pin solver binary path and sha256 in evaluator-owned ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
+          }),
+        ),
+      );
+    }
+  } else if (solverChoice === "auto") {
+    const z3Pre = attestSolverBinary("z3", null, null);
+    const bwPre = attestSolverBinary("bitwuzla", null, null);
+    const preErr = z3Pre.error ?? bwPre.error;
+    if (preErr !== null) {
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-solver-attestation-failed",
+            message: preErr,
+          }),
+        ),
+      );
+    }
+    if (requireTrustedSolver && (crosscheckSolver ? !(z3Pre.trusted && bwPre.trusted) : !(z3Pre.trusted || bwPre.trusted))) {
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-untrusted-solver",
+            message:
+              "refusing to run or seal proof with unpinned PATH solver under --require-trusted-solver; pin solver binary path and sha256 in evaluator-owned ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
+          }),
+        ),
+      );
+    }
+  }
+
   const plan = resolveSolverPlan(solverChoice, crosscheckSolver);
   if (!plan.ok) {
     return donePrep(
@@ -3797,6 +3867,33 @@ function prepareProve(
     null,
     plan.secondary,
   );
+  if (solverAttest.error !== null) {
+    return donePrep(
+      jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-solver-attestation-failed",
+          message: solverAttest.error,
+        }),
+      ),
+    );
+  }
+  if (requireTrustedSolver && !solverAttest.trusted) {
+    return donePrep(
+      jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-untrusted-solver",
+          message:
+            "refusing to run or seal proof with unpinned PATH solver under --require-trusted-solver; pin solver binary path and sha256 in evaluator-owned ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
+        }),
+      ),
+    );
+  }
 
   const jumpTableCacheBindings: ProofCacheJumpTableBinding[] = [];
   if (elfJumpTableCtx !== null && (target === "linux-x86_64" || target === "linux-aarch64")) {
