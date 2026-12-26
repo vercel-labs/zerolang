@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -7,7 +8,11 @@ import { test } from "node:test";
 import { buildProveDag, executeProveAllDag, type ProveAllTargetSpec } from "../../src/experimental/prove/prove-all.ts";
 import { runCli } from "../harness.ts";
 
-test("CLI: --smt-only never mints an evaluator HMAC seal and verify-receipt rejects it", () => {
+const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+const REQUIRE_Z3 = process.env["ZERO_REQUIRE_Z3"] === "1";
+
+test("CLI: --smt-only never mints an evaluator HMAC seal and verify-receipt rejects it", { skip: !HAS_Z3 && !REQUIRE_Z3 }, () => {
+  if (!HAS_Z3) assert.fail("ZERO_REQUIRE_Z3=1 is set but z3 is missing");
   const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-smt-only-noseal-"));
   try {
     const fixtures = "test/experimental/fixtures/prove";
