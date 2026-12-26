@@ -67,10 +67,14 @@ import { codeVaForRange, extractElfRoRegions, type JumpTableContext, type RoData
 import {
   type JobsSpec,
   type ParallelAuthoredRangeInput,
+  type ParallelCatalogPlacementInput,
   type ParallelRangeOutcome,
   type ParallelRoRegionSlice,
+  catalogPlacementKey,
+  isCompiledVerifyRuntime,
   resolveWorkerCount,
   runParallelAuthoredRanges,
+  runParallelCatalogPlacements,
 } from "./parallel-pool.ts";
 import { parseHexWithMap } from "./source-map.ts";
 import { createSpanDecodeMemo, decodeSpanMemoized, type SpanDecodeMemo } from "./span-decode-memo.ts";
@@ -657,6 +661,8 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     | { ok: false; code: string; message: string; offset: number | null };
   const catalogRegistry = options.catalogRegistry ?? createCatalogSnapshotRegistry();
   const catalogOutcomes = new Map<string, CatalogRangeOutcome>();
+  const jobsSpec: JobsSpec = options.jobs ?? 1;
+  const isCompiledRuntime = isCompiledVerifyRuntime();
   const verifiedCatalogRanges: CatalogRange[] = [];
   const verifiedTargets: CallTarget[] = [];
   let firstCatalogError: { code: string; message: string } | null = null;
@@ -686,13 +692,51 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         }
       }
     } else {
+      let parallelResolvedBundles: Map<string, CatalogBundle> | null = null;
+      if (jobsSpec !== 1 && catalogCount > 1 && catalogRegistry.verifyCache === null) {
+        const uniqueRecords: ParallelCatalogPlacementInput[] = [];
+        const seenKeys = new Set<string>();
+        for (let i = 0; i < project.file.ranges.length; i++) {
+          const cat = project.file.ranges[i]!.catalog;
+          if (cat === undefined) continue;
+          const key = catalogPlacementKey(cat.id, cat.version, cat.bundle_digest);
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+          uniqueRecords.push({ id: cat.id, version: cat.version, bundleDigest: cat.bundle_digest });
+        }
+        const catWorkers = resolveWorkerCount(jobsSpec, uniqueRecords.length, isCompiledRuntime);
+        if (catWorkers > 1) {
+          const catPar = runParallelCatalogPlacements(
+            catalogRegistry.rootDir,
+            uniqueRecords,
+            catWorkers,
+          );
+          if (catPar.ok) {
+            parallelResolvedBundles = new Map<string, CatalogBundle>();
+            for (let bi = 0; bi < catPar.bundles.length; bi++) {
+              const b = catPar.bundles[bi]!;
+              parallelResolvedBundles.set(catalogPlacementKey(b.id, b.version, b.bundle_digest), b);
+            }
+          }
+        }
+      }
       const candidateTargetOffsets: number[] = [];
       for (let i = 0; i < project.file.ranges.length; i++) {
         const range = project.file.ranges[i]!;
         if (range.catalog === undefined) {
           continue;
         }
-        const resolved = resolveBundle(range.catalog, catalogRegistry);
+        const parallelBundle =
+          parallelResolvedBundles !== null
+            ? parallelResolvedBundles.get(
+                catalogPlacementKey(
+                  range.catalog.id,
+                  range.catalog.version,
+                  range.catalog.bundle_digest,
+                ),
+              )
+            : undefined;
+        const resolved = parallelBundle !== undefined ? parallelBundle : resolveBundle(range.catalog, catalogRegistry);
         if (resolved.ok === false) {
           const outcome: CatalogRangeOutcome = {
             ok: false,
@@ -1177,13 +1221,12 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     // Main thread has already validated project/ELF/placements/syscalls; any refusal, worker failure,
     // timeout, or post-join SAB integrity mismatch discards parallel outputs and replays sequentially.
     let parallelOutcomes: Map<string, ParallelRangeOutcome> | null = null;
-    const jobsSpec: JobsSpec = options.jobs ?? 1;
     if (jobsSpec !== 1) {
       const parallelEligible: ParallelAuthoredRangeInput[] = [];
+      let totalAuthoredBytes = 0;
       for (let pi = 0; pi < project.file.ranges.length; pi++) {
         const range = project.file.ranges[pi]!;
         if (range.catalog !== undefined || range.kind === "data") continue;
-        if (verifiedTargets.length > 0 && hasElfMagic(project.app)) continue;
         if (range.file_offset + range.used_length > project.app.length) continue;
         const wlist = waiverWindows.get(range.range_id);
         if (wlist !== undefined && wlist.length > 0) continue;
@@ -1201,20 +1244,32 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
           digestBytes(bytes) === cachedRec.digest &&
           !rangeDependsOnExternalRoData(arch, range.file_offset, bytes, decodeMemo);
         if (canUseCache) continue;
+        let callerVa = range.file_offset;
+        if (verifiedTargets.length > 0) {
+          const callerVaRes = resolveProjectRangeVa(project.app, range.file_offset, bytes.length);
+          if (callerVaRes.ok === false) continue;
+          callerVa = callerVaRes.vaddr;
+        }
         const codeVa =
           elfResult !== null && elfResult.elf.segments.length > 0
             ? codeVaForRange(elfResult.elf.segments, range.file_offset, bytes.length)
             : null;
+        totalAuthoredBytes += bytes.length;
         parallelEligible.push({
           rangeId: range.range_id,
           fileOffset: range.file_offset,
           usedLength: range.used_length,
           codeVa,
+          callerVa,
           allowedSyscalls:
             allowedSyscallsByRange !== null ? (allowedSyscallsByRange.get(range.range_id) ?? null) : null,
         });
       }
-      const workerCount = resolveWorkerCount(jobsSpec, parallelEligible.length, false);
+      const skipSmallAuthoredWithLargeTargetTable =
+        verifiedTargets.length > 0 && totalAuthoredBytes < verifiedTargets.length * 64;
+      const workerCount = skipSmallAuthoredWithLargeTargetTable
+        ? 1
+        : resolveWorkerCount(jobsSpec, parallelEligible.length, isCompiledRuntime);
       if (workerCount > 1) {
         const roSlices: ParallelRoRegionSlice[] = [];
         if (elfResult !== null && elfResult.elf.segments.length > 0) {

@@ -17,7 +17,11 @@ import { availableParallelism } from "node:os";
 import { Worker } from "node:worker_threads";
 
 import { asArr, asBool, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
+import type { CatalogBundle } from "../catalog/place.ts";
+import { validateContract } from "../catalog/schema.ts";
 import { verifyCatalogBundle } from "../catalog/verify.ts";
+import { digestBytes } from "../receipt/receipt.ts";
+import { VERIFIER_BUILD_FINGERPRINT } from "./build-fingerprint.ts";
 import type { CallTarget } from "./calls.ts";
 import type { AllowedRangeSyscalls } from "./syscalls.ts";
 import type { VerifyWorkerData } from "./verify-worker.ts";
@@ -27,8 +31,16 @@ export type JobsSpec = number | "auto";
 export const MAX_VERIFY_JOBS = 32;
 export const DEFAULT_WORKER_TIMEOUT_MS = 60_000;
 const PER_WORKER_OUT_CAP_BYTES = 1024 * 1024;
-const NODE_AUTO_BREAK_EVEN_ITEMS = 16;
+const MAX_PLACEMENT_OUT_CAP_BYTES = 16 * 1024 * 1024;
+const NODE_AUTO_BREAK_EVEN_ITEMS = 64;
 const COMPILED_AUTO_BREAK_EVEN_ITEMS = 4;
+const NODE_AUTO_MAX_WORKERS = 4;
+const COMPILED_AUTO_MAX_WORKERS = 8;
+
+/** True when running inside the compiled `scriptc --strict` binary (`dist/zero`). */
+export function isCompiledVerifyRuntime(): boolean {
+  return VERIFIER_BUILD_FINGERPRINT !== null;
+}
 
 const STATUS_RUNNING = 0;
 const STATUS_OK = 1;
@@ -71,21 +83,25 @@ export function parseJobsFlag(
   return { ok: true, jobs: n };
 }
 
-/** Resolves the effective worker count, respecting `--jobs 1` default and `--jobs auto` break-even. */
+/** Resolves the effective worker count, respecting `--jobs 1` default, single-core fallback, and `--jobs auto` break-even. */
 export function resolveWorkerCount(
   jobs: JobsSpec,
   itemCount: number,
   isCompiledBinary: boolean = false,
+  availableCpus?: number,
 ): number {
   if (itemCount <= 1) return 1;
   if (jobs === 1) return 1;
-  const maxCpus = Math.max(1, Math.min(availableParallelism(), MAX_VERIFY_JOBS));
+  const rawCpus = availableCpus !== undefined ? availableCpus : availableParallelism();
+  const maxCpus = Math.max(1, Math.min(Math.floor(rawCpus), MAX_VERIFY_JOBS));
+  if (maxCpus <= 1) return 1;
   if (jobs === "auto") {
     const threshold = isCompiledBinary ? COMPILED_AUTO_BREAK_EVEN_ITEMS : NODE_AUTO_BREAK_EVEN_ITEMS;
     if (itemCount < threshold) return 1;
-    return Math.min(maxCpus, itemCount, 8);
+    const cap = isCompiledBinary ? COMPILED_AUTO_MAX_WORKERS : NODE_AUTO_MAX_WORKERS;
+    return Math.min(maxCpus, itemCount, cap);
   }
-  return Math.max(1, Math.min(jobs, itemCount, MAX_VERIFY_JOBS));
+  return Math.max(1, Math.min(jobs, itemCount, maxCpus, MAX_VERIFY_JOBS));
 }
 
 export function sha256Buffer(view: Uint8Array): string {
@@ -103,6 +119,7 @@ export type ParallelAuthoredRangeInput = {
   readonly fileOffset: number;
   readonly usedLength: number;
   readonly codeVa: number | null;
+  readonly callerVa?: number;
   readonly allowedSyscalls: AllowedRangeSyscalls | null;
 };
 
@@ -249,6 +266,7 @@ export function runParallelAuthoredRanges( // scriptc-allow SC6107
           ',"fileOffset":' + String(rg.fileOffset) +
           ',"usedLength":' + String(rg.usedLength) +
           ',"codeVa":' + (rg.codeVa === null ? "null" : String(rg.codeVa)) +
+          ',"callerVa":' + String(rg.callerVa !== undefined ? rg.callerVa : rg.fileOffset) +
           ',"allowedSyscalls":' + serializeAllowedSyscalls(rg.allowedSyscalls) + "}",
         );
       }
@@ -411,7 +429,7 @@ export function verifyCatalogBundlesParallel(
   timeoutMs: number = DEFAULT_WORKER_TIMEOUT_MS,
   mutateSabBeforeCheckForTest?: (sab: SharedArrayBuffer) => void,
 ): ParallelCatalogBatchResult {
-  const workerCount = resolveWorkerCount(jobs, bundleDirs.length, false);
+  const workerCount = resolveWorkerCount(jobs, bundleDirs.length, isCompiledVerifyRuntime());
   if (workerCount <= 1) {
     return runCatalogSequential(bundleDirs, runCases, null);
   }
@@ -538,5 +556,259 @@ export function verifyCatalogBundlesParallel(
     usedWorkers: workerCount,
     mergedDigest: mergedCatalogSummariesDigest(ordered),
     fallbackReason: null,
+  };
+}
+
+export type ParallelCatalogPlacementInput = {
+  readonly id: string;
+  readonly version: string;
+  readonly bundleDigest: string;
+};
+
+export type ParallelCatalogPlacementsResult =
+  | {
+      readonly ok: true;
+      readonly bundles: readonly CatalogBundle[];
+      readonly workerCount: number;
+      readonly mergedDigest: string;
+    }
+  | {
+      readonly ok: false;
+      readonly fallbackReason: string;
+    };
+
+/** Canonical deduplication key for a placed catalog bundle record. */
+export function catalogPlacementKey(id: string, version: string, bundleDigest: string): string {
+  return id + "\0" + version + "\0" + bundleDigest;
+}
+
+/** Deterministic SHA-256 over resolved catalog placements for single- vs multi-thread equivalence tests. */
+export function mergedCatalogPlacementsDigest(bundles: readonly CatalogBundle[]): string {
+  const h = createHash("sha256");
+  h.update("zerolang-parallel-placements-v1\0");
+  for (let i = 0; i < bundles.length; i++) {
+    const b = bundles[i] as CatalogBundle;
+    h.update(
+      b.id + "\0" + b.version + "\0" + b.bundle_digest + "\0" +
+      b.dir + "\0" + b.summary + "\0" +
+      b.contract.code_sha256 + "\0" + String(b.contract.code_bytes) + "\0" +
+      b.contract.verification_mode + "\0" + b.contract.memory.side_effect_class + "\0",
+    );
+    h.update(Buffer.from(b.bytes));
+    h.update("\0");
+  }
+  return h.digest("hex");
+}
+
+function decodeHexBytes(hex: string): number[] | null {
+  if ((hex.length & 1) !== 0) return null;
+  const count = hex.length >> 1;
+  const out = new Array<number>(count);
+  for (let i = 0; i < count; i++) {
+    const c0 = hex.charCodeAt(i * 2);
+    const c1 = hex.charCodeAt(i * 2 + 1);
+    const h0 = c0 >= 0x30 && c0 <= 0x39 ? c0 - 0x30 : c0 >= 0x61 && c0 <= 0x66 ? c0 - 0x57 : c0 >= 0x41 && c0 <= 0x46 ? c0 - 0x37 : -1;
+    const h1 = c1 >= 0x30 && c1 <= 0x39 ? c1 - 0x30 : c1 >= 0x61 && c1 <= 0x66 ? c1 - 0x57 : c1 >= 0x41 && c1 <= 0x46 ? c1 - 0x37 : -1;
+    if (h0 < 0 || h1 < 0) return null;
+    out[i] = (h0 << 4) | h1;
+  }
+  return out;
+}
+
+/**
+ * Resolves and statically verifies unique placed catalog bundle records across `workerCount`
+ * worker threads, verifying post-join SAB integrity and re-validating returned contracts and
+ * code digests on the parent thread. Returns `{ ok: false, fallbackReason }` on any refusal,
+ * crash, timeout, overflow, or integrity mismatch so the caller replays sequentially.
+ */
+export function runParallelCatalogPlacements( // scriptc-allow SC6107
+  catalogRootDir: string,
+  records: readonly ParallelCatalogPlacementInput[],
+  workerCount: number,
+  timeoutMs: number = DEFAULT_WORKER_TIMEOUT_MS,
+  mutateSabBeforeCheckForTest?: (sab: SharedArrayBuffer) => void,
+): ParallelCatalogPlacementsResult {
+  if (workerCount <= 1 || records.length <= 1) {
+    return { ok: false, fallbackReason: "below-worker-threshold" };
+  }
+  const actualWorkers = Math.min(workerCount, records.length, MAX_VERIFY_JOBS);
+
+  const keyParts: string[] = [catalogRootDir];
+  for (let i = 0; i < records.length; i++) {
+    const r = records[i] as ParallelCatalogPlacementInput;
+    keyParts.push(r.id, r.version, r.bundleDigest);
+  }
+  const sentinelBytes = Buffer.from(keyParts.join("\0"), "utf8");
+  const inputSab = new SharedArrayBuffer(Math.max(1, sentinelBytes.length));
+  const inputView = new Uint8Array(inputSab);
+  inputView.set(sentinelBytes, 0);
+  const preDigest = sha256Buffer(inputView);
+
+  const buckets: ParallelCatalogPlacementInput[][] = [];
+  for (let w = 0; w < actualWorkers; w++) buckets.push([]);
+  for (let i = 0; i < records.length; i++) {
+    (buckets[i % actualWorkers] as ParallelCatalogPlacementInput[]).push(
+      records[i] as ParallelCatalogPlacementInput,
+    );
+  }
+  let maxBucketLen = 0;
+  for (let w = 0; w < actualWorkers; w++) {
+    const len = (buckets[w] as ParallelCatalogPlacementInput[]).length;
+    if (len > maxBucketLen) maxBucketLen = len;
+  }
+  const outCapPerWorker = Math.min(
+    MAX_PLACEMENT_OUT_CAP_BYTES,
+    Math.max(PER_WORKER_OUT_CAP_BYTES, maxBucketLen * 16384),
+  );
+
+  const ctrlSab = new SharedArrayBuffer(actualWorkers * 2 * 4);
+  const ctrl = new Int32Array(ctrlSab);
+  const outSab = new SharedArrayBuffer(actualWorkers * outCapPerWorker);
+
+  const workerUrl = new URL("./verify-worker.ts", import.meta.url);
+  const workers: Worker[] = [];
+  const deadline = Date.now() + timeoutMs;
+
+  try {
+    for (let slot = 0; slot < actualWorkers; slot++) {
+      const bucket = buckets[slot] as ParallelCatalogPlacementInput[];
+      const recParts: string[] = [];
+      for (let i = 0; i < bucket.length; i++) {
+        const rec = bucket[i] as ParallelCatalogPlacementInput;
+        recParts.push(
+          '{"id":' + JSON.stringify(rec.id) +
+          ',"version":' + JSON.stringify(rec.version) +
+          ',"bundleDigest":' + JSON.stringify(rec.bundleDigest) + "}",
+        );
+      }
+      const taskJson =
+        '{"catalogRoot":' + JSON.stringify(catalogRootDir) + ',"records":[' + recParts.join(",") + "]}";
+      const workerData: VerifyWorkerData = {
+        mode: "placed-catalog",
+        inputSab,
+        ctrlSab,
+        outSab,
+        slot,
+        outOffset: slot * outCapPerWorker,
+        outCap: outCapPerWorker,
+        taskJson,
+      };
+      workers.push(spawnVerifyWorker(workerUrl, workerData, ctrl, slot));
+    }
+
+    for (let slot = 0; slot < actualWorkers; slot++) {
+      while (Atomics.load(ctrl, slot * 2) === STATUS_RUNNING) {
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) {
+          return { ok: false, fallbackReason: "worker-timeout" };
+        }
+        const waitRes = Atomics.wait(ctrl, slot * 2, STATUS_RUNNING, remaining);
+        if (waitRes === "timed-out" && Atomics.load(ctrl, slot * 2) === STATUS_RUNNING) {
+          return { ok: false, fallbackReason: "worker-timeout" };
+        }
+      }
+      if (Atomics.load(ctrl, slot * 2) !== STATUS_OK) {
+        return { ok: false, fallbackReason: "worker-error" };
+      }
+    }
+  } catch {
+    return { ok: false, fallbackReason: "worker-spawn-failed" };
+  } finally {
+    for (let i = 0; i < workers.length; i++) {
+      const w = workers[i] as Worker;
+      try {
+        void w.terminate();
+        w.unref();
+      } catch {
+        // ignore cleanup error
+      }
+    }
+  }
+
+  if (mutateSabBeforeCheckForTest !== undefined) {
+    mutateSabBeforeCheckForTest(inputSab);
+  }
+  if (!verifySabIntegrity(inputSab, preDigest)) {
+    return { ok: false, fallbackReason: "sab-integrity-mismatch" };
+  }
+
+  const byKey = new Map<string, CatalogBundle>();
+  for (let slot = 0; slot < actualWorkers; slot++) {
+    const byteLen = Atomics.load(ctrl, slot * 2 + 1);
+    if (byteLen <= 0 || byteLen > outCapPerWorker) {
+      return { ok: false, fallbackReason: "worker-empty-output" };
+    }
+    const raw = Buffer.from(new Uint8Array(outSab, slot * outCapPerWorker, byteLen)).toString("utf8");
+    const parsed = parseJson(raw);
+    if (!parsed.ok) return { ok: false, fallbackReason: "worker-bad-json" };
+    const root = asObj(parsed.value);
+    if (root === null) return { ok: false, fallbackReason: "worker-reported-error" };
+    if (asBool(objGet(root, "ok")) !== true) {
+      return { ok: false, fallbackReason: "refusal-replay-sequential" };
+    }
+    const arr = asArr(objGet(root, "bundles"));
+    if (arr === null) return { ok: false, fallbackReason: "worker-missing-results" };
+    for (let i = 0; i < arr.length; i++) {
+      const item = asObj(arr[i]!);
+      if (item === null) return { ok: false, fallbackReason: "worker-bad-item" };
+      const dir = asString(objGet(item, "dir"));
+      const id = asString(objGet(item, "id"));
+      const version = asString(objGet(item, "version"));
+      const bundleDigest = asString(objGet(item, "bundle_digest"));
+      const summary = asString(objGet(item, "summary"));
+      const bytesHex = asString(objGet(item, "bytesHex"));
+      const contractVal = objGet(item, "contract");
+      if (
+        dir === null ||
+        id === null ||
+        version === null ||
+        bundleDigest === null ||
+        summary === null ||
+        bytesHex === null ||
+        contractVal === null
+      ) {
+        return { ok: false, fallbackReason: "worker-malformed-item" };
+      }
+      const validated = validateContract(contractVal);
+      if (!validated.ok) {
+        return { ok: false, fallbackReason: "worker-bad-contract" };
+      }
+      const bytes = decodeHexBytes(bytesHex);
+      if (
+        bytes === null ||
+        bytes.length !== validated.value.code_bytes ||
+        digestBytes(bytes) !== validated.value.code_sha256
+      ) {
+        return { ok: false, fallbackReason: "worker-bad-bytes" };
+      }
+      const key = catalogPlacementKey(id, version, bundleDigest);
+      byKey.set(key, {
+        ok: true,
+        dir,
+        id,
+        version,
+        bundle_digest: bundleDigest,
+        summary,
+        contract: validated.value,
+        bytes,
+      });
+    }
+  }
+
+  const ordered: CatalogBundle[] = [];
+  for (let i = 0; i < records.length; i++) {
+    const rec = records[i] as ParallelCatalogPlacementInput;
+    const found = byKey.get(catalogPlacementKey(rec.id, rec.version, rec.bundleDigest));
+    if (found === undefined) {
+      return { ok: false, fallbackReason: "worker-missing-bundle" };
+    }
+    ordered.push(found);
+  }
+
+  return {
+    ok: true,
+    bundles: ordered,
+    workerCount: actualWorkers,
+    mergedDigest: mergedCatalogPlacementsDigest(ordered),
   };
 }
