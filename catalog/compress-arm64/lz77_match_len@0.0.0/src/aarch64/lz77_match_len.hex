@@ -1,0 +1,13 @@
+0000: 03 00 80 d2 ; movz x3, #0
+0004: 7f 00 02 eb ; loop: cmp x3, x2
+0008: 22 01 00 54 ; b.hs ret_max
+000c: 04 68 63 38 ; ldrb w4, [x0, x3]
+0010: 25 68 63 38 ; ldrb w5, [x1, x3]
+0014: 9f 00 05 6b ; cmp w4, w5
+0018: 61 00 00 54 ; b.ne done
+001c: 63 04 00 91 ; add x3, x3, #1
+0020: f9 ff ff 17 ; b loop
+0024: e0 03 03 aa ; done: mov x0, x3
+0028: c0 03 5f d6 ; ret
+002c: e0 03 02 aa ; ret_max: mov x0, x2
+0030: c0 03 5f d6 ; ret

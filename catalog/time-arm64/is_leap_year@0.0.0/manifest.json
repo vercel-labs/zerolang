@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "time-arm64/is_leap_year",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:1a8d1eaf72126a7f0faccd92b9445a66db7268b585e1f706f6b8ef579c126d1a",
+    "aarch64/proof-card.md": "sha256:2e92e163f9a6c849fb827236410516c7b1dc17bf8dca85c71b48d65f59ccfd5c",
+    "contract.json": "sha256:d820c41bc4c98145e87a21db3913afd03c3cb1dea3e53dfc94be3591e9f98a91",
+    "intent.md": "sha256:742f5bca52ec86127eea74ce76e10349b98f1f2b03e22c1a37ebf791bab9ed1b",
+    "src/aarch64/is_leap_year.hex": "sha256:dbc4bbb1742d2000334f0d8259667927b3fd2b10d33839bd5f76ea8152d00cbd",
+    "tests/public.json": "sha256:c5dd62079e8f6b74f43be6b475e6139c59fda0abef4ae6c38cefec8419bfc68b"
+  },
+  "bundle_digest": "sha256:4a3927911fb7dd25a9d7a1ccd562a5176bd68cb6f273817e3aa955ff54a0ba4e",
+  "tests_digest": "sha256:9f4404ea1d4c868a804bbc18864440e84cbc1619e880c1e1fd165c4d7cc4f36a"
+}

@@ -1,0 +1,60 @@
+0000: 41 07 00 b4 ; cbz x1, fail
+0004: 03 00 40 39 ; ldrb w3, [x0, #0]
+0008: 7f 88 00 71 ; cmp w3, #0x22
+000c: e1 06 00 54 ; b.ne fail
+0010: 22 00 80 d2 ; movz x2, #1
+0014: 04 00 80 52 ; movz w4, #0
+0018: 5f 00 01 eb ; loop: cmp x2, x1
+001c: 62 06 00 54 ; b.hs fail
+0020: 03 68 62 38 ; ldrb w3, [x0, x2]
+0024: 42 04 00 91 ; add x2, x2, #1
+0028: 44 01 00 35 ; cbnz w4, in_esc
+002c: 7f 88 00 71 ; cmp w3, #0x22
+0030: 80 05 00 54 ; b.eq ret_ok
+0034: 7f 70 01 71 ; cmp w3, #0x5c
+0038: 61 00 00 54 ; b.ne chk_ctrl
+003c: 24 00 80 52 ; movz w4, #1
+0040: f6 ff ff 17 ; b loop
+0044: 7f 80 00 71 ; chk_ctrl: cmp w3, #0x20
+0048: 03 05 00 54 ; b.lo fail
+004c: f3 ff ff 17 ; b loop
+0050: 9f 04 00 71 ; in_esc: cmp w4, #1
+0054: e1 02 00 54 ; b.ne in_uhex
+0058: 7f 88 00 71 ; cmp w3, #0x22
+005c: 60 02 00 54 ; b.eq esc_done
+0060: 7f 70 01 71 ; cmp w3, #0x5c
+0064: 20 02 00 54 ; b.eq esc_done
+0068: 7f bc 00 71 ; cmp w3, #0x2f
+006c: e0 01 00 54 ; b.eq esc_done
+0070: 7f 88 01 71 ; cmp w3, #0x62
+0074: a0 01 00 54 ; b.eq esc_done
+0078: 7f 98 01 71 ; cmp w3, #0x66
+007c: 60 01 00 54 ; b.eq esc_done
+0080: 7f b8 01 71 ; cmp w3, #0x6e
+0084: 20 01 00 54 ; b.eq esc_done
+0088: 7f c8 01 71 ; cmp w3, #0x72
+008c: e0 00 00 54 ; b.eq esc_done
+0090: 7f d0 01 71 ; cmp w3, #0x74
+0094: a0 00 00 54 ; b.eq esc_done
+0098: 7f d4 01 71 ; cmp w3, #0x75
+009c: 61 02 00 54 ; b.ne fail
+00a0: a4 00 80 52 ; movz w4, #5
+00a4: dd ff ff 17 ; b loop
+00a8: 04 00 80 52 ; esc_done: movz w4, #0
+00ac: db ff ff 17 ; b loop
+00b0: 65 c0 00 51 ; in_uhex: sub w5, w3, #0x30
+00b4: bf 24 00 71 ; cmp w5, #9
+00b8: a9 00 00 54 ; b.ls hex_ok
+00bc: 65 00 1b 32 ; orr w5, w3, #0x20
+00c0: a5 84 01 51 ; sub w5, w5, #0x61
+00c4: bf 14 00 71 ; cmp w5, #5
+00c8: 08 01 00 54 ; b.hi fail
+00cc: 84 04 00 51 ; hex_ok: sub w4, w4, #1
+00d0: 9f 04 00 71 ; cmp w4, #1
+00d4: 21 fa ff 54 ; b.ne loop
+00d8: 04 00 80 52 ; movz w4, #0
+00dc: cf ff ff 17 ; b loop
+00e0: e0 03 02 aa ; ret_ok: mov x0, x2
+00e4: c0 03 5f d6 ; ret
+00e8: 00 00 80 92 ; fail: movn x0, #0
+00ec: c0 03 5f d6 ; ret
