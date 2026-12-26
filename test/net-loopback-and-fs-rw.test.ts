@@ -243,7 +243,7 @@ test("examples/pingpong (#751) serves live HTTP/1.1 pong through isolated loopba
       fixtureDir: null,
       allowSyscalls: pingpongSyscalls,
       net: "loopback-port=3000:0",
-      maxFds: 64,
+      maxFds: 32,
       readyTimeoutMs: 4000,
       limits: { ...DEFAULT_LIMITS, timeoutMs: 10_000, cpuMs: 5000 },
       maxCode: ELF_DEFAULT_MAX_CODE,
@@ -265,7 +265,7 @@ test("examples/pingpong (#751) serves live HTTP/1.1 pong through isolated loopba
     await sess.done;
   }
 
-  // 2. Live verified `zero run-elf --project examples/pingpong --net loopback-port=3000:0 --max-fds 64 --ready-file ...` CLI test!
+  // 2. Live verified `zero run-elf --project examples/pingpong --net loopback-port=3000:0 --max-fds 32 --ready-file ...` CLI test!
   {
     const scratch = mkdtempSync(join(tmpdir(), "zero-pr3-pingpong-"));
     const elfPath = join(scratch, "pingpong.elf");
@@ -282,7 +282,7 @@ test("examples/pingpong (#751) serves live HTTP/1.1 pong through isolated loopba
           "--elf-mode", "static-pie",
           "--net", "loopback-port=3000:0",
           "--grant", "core-ext,ipc,net",
-          "--max-fds", "64",
+          "--max-fds", "32",
           "--ready-file", readyPath,
           "--timeout-ms", "8000",
         ],
@@ -708,7 +708,7 @@ test("security regression (PR #1036): --net bounds listen backlog, pending queue
   });
   if (probe.error === "namespaces-unavailable") return;
 
-  // 1. `--max-fds` > 64 under `--net` is refused closed with `bad-limit`.
+  // 1. `--max-fds` > 32 under `--net` is refused closed with `bad-limit`.
   {
     const overFd = runElf({
       elf: buildTinyX64Elf(emitSyscallThenExit0(231n, 0n, 0n, 0n)),
@@ -717,7 +717,7 @@ test("security regression (PR #1036): --net bounds listen backlog, pending queue
       fixtureDir: null,
       allowSyscalls: "exit_group",
       net: "loopback",
-      maxFds: 128,
+      maxFds: 64,
       limits: { ...DEFAULT_LIMITS, timeoutMs: 2000, cpuMs: 1000 },
       maxCode: ELF_DEFAULT_MAX_CODE,
       maxInput: ELF_DEFAULT_MAX_INPUT,
@@ -725,7 +725,7 @@ test("security regression (PR #1036): --net bounds listen backlog, pending queue
       requireNamespaces: true,
       unverified: true,
     });
-    assert.equal(overFd.error, "bad-limit", "--max-fds > 64 under --net must fail closed");
+    assert.equal(overFd.error, "bad-limit", "--max-fds > 32 under --net must fail closed");
   }
 
   // 2. `setsockopt(fd, SOL_SOCKET=1, SO_SNDBUF=7 / SO_RCVBUF=8)` and `listen(fd, 8192 / -1)` trap with SIGSYS.
@@ -846,8 +846,8 @@ test("security regression (PR #1036): --net bounds listen backlog, pending queue
     assert.equal(floodRes.error, "");
     assert.equal(floodRes.run.outcome, "exited");
     assert.ok(
-      floodRes.run.exit > 0 && floodRes.run.exit <= 12,
-      `pending connection flood must hit somaxconn=8 cap cleanly (connected ${floodRes.run.exit} of 24)`,
+      floodRes.run.exit > 0 && floodRes.run.exit <= 6,
+      `pending connection flood must hit somaxconn=4 cap cleanly (connected ${floodRes.run.exit} of 24)`,
     );
   }
 

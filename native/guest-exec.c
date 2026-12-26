@@ -5957,7 +5957,7 @@ int main(int argc, char **argv) {
     if (!max_fds_explicit) {
       max_fds = GUEST_NET_DEFAULT_FDS;
     } else if (max_fds > GUEST_NET_MAX_FDS) {
-      return fail(2, "bad-limit", "--max-fds must be <= 64 when --net is active");
+      return fail(2, "bad-limit", "--max-fds must be <= 32 when --net is active");
     }
   }
   if (net_cfg.mode != GUEST_NET_NONE && !require_namespaces) {
@@ -6142,12 +6142,15 @@ int main(int argc, char **argv) {
   } else if (net_cfg.mode != GUEST_NET_NONE) {
     /* When delegated cgroup v2 memory control is available, attach networked guests best-effort so
      * kernel socket/slab memory (kmem) is accounted alongside user RSS under `memory.max`.
-     * When unavailable, per-netns somaxconn=8, tcp_rmem/wmem=64KiB, RLIMIT_NOFILE<=64, and
-     * setsockopt SO_RCVBUF/SO_SNDBUF traps still bound total kernel socket memory. */
+     * Setting `mem_enforcement = MEM_ENFORCE_CGROUP_V2` ensures the child PID is actually attached
+     * via `cgroup_attach_and_verify` and OOM events / leaf cleanup run cleanly. When unavailable,
+     * per-netns somaxconn=4, tcp_rmem/wmem=16KiB, RLIMIT_NOFILE<=32 (default 16), and setsockopt
+     * SO_RCVBUF/SO_SNDBUF traps still bound worst-case kernel socket memory under ~2-4 MiB. */
     char cg_reason[192] = {0};
     if (cgroup_create_and_configure(cgroup_root, rss_bytes, &cg, cg_reason, sizeof cg_reason) == 0) {
       g_active_cg = &cg;
       atexit(cgroup_atexit_cleanup);
+      mem_enforcement = MEM_ENFORCE_CGROUP_V2;
     }
   }
 
