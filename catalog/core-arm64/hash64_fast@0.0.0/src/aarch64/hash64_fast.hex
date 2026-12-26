@@ -1,0 +1,31 @@
+0000: a5 32 9d d2 ; movz x5, #0xe995
+0004: 25 7a ab f2 ; movk x5, #0x5bd1, lsl #16
+0008: 65 f2 d4 f2 ; movk x5, #0xa793, lsl #32
+000c: 85 d4 f8 f2 ; movk x5, #0xc6a4, lsl #48
+0010: 23 7c 05 9b ; mul x3, x1, x5
+0014: 63 00 02 ca ; eor x3, x3, x2
+0018: 04 00 80 d2 ; movz x4, #0
+001c: 26 f0 7d 92 ; and x6, x1, #-8
+0020: 9f 00 06 eb ; wloop: cmp x4, x6
+0024: 22 01 00 54 ; b.hs tail
+0028: 07 68 64 f8 ; ldr x7, [x0, x4]
+002c: 63 00 07 ca ; eor x3, x3, x7
+0030: 63 7c 05 9b ; mul x3, x3, x5
+0034: 67 fc 6f d3 ; lsr x7, x3, #47
+0038: 63 00 07 ca ; eor x3, x3, x7
+003c: 63 7c 05 9b ; mul x3, x3, x5
+0040: 84 20 00 91 ; add x4, x4, #8
+0044: f7 ff ff 17 ; b wloop
+0048: 9f 00 01 eb ; tail: cmp x4, x1
+004c: c2 00 00 54 ; b.hs fin
+0050: 07 68 64 38 ; ldrb w7, [x0, x4]
+0054: 63 00 07 ca ; eor x3, x3, x7
+0058: 63 7c 05 9b ; mul x3, x3, x5
+005c: 84 04 00 91 ; add x4, x4, #1
+0060: fa ff ff 17 ; b tail
+0064: 67 fc 6f d3 ; fin: lsr x7, x3, #47
+0068: 63 00 07 ca ; eor x3, x3, x7
+006c: 63 7c 05 9b ; mul x3, x3, x5
+0070: 67 fc 6f d3 ; lsr x7, x3, #47
+0074: 60 00 07 ca ; eor x0, x3, x7
+0078: c0 03 5f d6 ; ret

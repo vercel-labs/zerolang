@@ -1,0 +1,145 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "cond_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:111",
+            "i64:222"
+          ],
+          "expected": "i64:222"
+        }
+      ]
+    },
+    {
+      "name": "cond_1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1",
+            "i64:111",
+            "i64:222"
+          ],
+          "expected": "i64:111"
+        }
+      ]
+    },
+    {
+      "name": "cond_high_bit",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-9223372036854775808",
+            "i64:12345",
+            "i64:67890"
+          ],
+          "expected": "i64:12345"
+        }
+      ]
+    },
+    {
+      "name": "cond_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-1",
+            "i64:0",
+            "i64:999"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "both_zero_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:0",
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "both_zero_1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:1",
+            "i64:0",
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "max_a",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:42",
+            "i64:-1",
+            "i64:1"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "max_b",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:1",
+            "i64:-1"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "equal_vals_0",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:81985529216486895",
+            "i64:81985529216486895"
+          ],
+          "expected": "i64:81985529216486895"
+        }
+      ]
+    },
+    {
+      "name": "equal_vals_1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:7",
+            "i64:81985529216486895",
+            "i64:81985529216486895"
+          ],
+          "expected": "i64:81985529216486895"
+        }
+      ]
+    }
+  ]
+}

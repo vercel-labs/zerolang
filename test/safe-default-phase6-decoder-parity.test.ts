@@ -103,7 +103,13 @@ test("0grep Phase 6 x86-64 decoder parity: all 12 closed instruction families de
     { label: "multi-byte nop 3B", hex: "0f 1f 00", opName: "nop", opClass: "nop" },
     { label: "multi-byte nop 5B", hex: "0f 1f 44 00 00", opName: "nop", opClass: "nop" },
     { label: "multi-byte nop 6B", hex: "66 0f 1f 44 00 00", opName: "nop", opClass: "nop" },
+    { label: "multi-byte nop 10B", hex: "66 2e 0f 1f 84 00 00 00 00 00", opName: "nop", opClass: "nop" },
     { label: "multi-byte nop 11B", hex: "66 66 2e 0f 1f 84 00 00 00 00 00", opName: "nop", opClass: "nop" },
+    { label: "multi-byte nop 12B", hex: "66 66 66 2e 0f 1f 84 00 00 00 00 00", opName: "nop", opClass: "nop" },
+    { label: "multi-byte nop 13B", hex: "66 66 66 66 2e 0f 1f 84 00 00 00 00 00", opName: "nop", opClass: "nop" },
+    { label: "multi-byte nop 14B", hex: "66 66 66 66 66 2e 0f 1f 84 00 00 00 00 00", opName: "nop", opClass: "nop" },
+    { label: "multi-byte nop 15B", hex: "66 66 66 66 66 66 2e 0f 1f 84 00 00 00 00 00", opName: "nop", opClass: "nop" },
+    { label: "multi-byte nop repeated 2e", hex: "66 2e 2e 0f 1f 84 00 00 00 00 00", opName: "nop", opClass: "nop" },
     { label: "addr32 lea edx, [eax-0x41]", hex: "67 8d 50 bf", opName: "lea", opClass: "lea" },
     { label: "addr32 lea r9d, [r8d-0x4]", hex: "67 45 8d 48 fc", opName: "lea", opClass: "lea" },
     { label: "blsr rax, rax", hex: "c4 e2 f8 f3 c8", opName: "blsr", opClass: "bmi" },
@@ -180,9 +186,15 @@ test("0grep Phase 6 x86-64 decoder parity: policy profiles stay fail-closed and 
 
   // Malformed or disallowed prefix/opcode combinations must fail closed at decode time.
   const mustFailDecode: readonly string[] = [
-    "66 66 90",                // repeated 66 on non-0f1f
-    "2e 90",                   // CS segment on non-0f1f
-    "67 89 c0",                // addr32 on non-lea
+    "66 66 90",                                         // repeated 66 on non-0f1f
+    "66 66 66 31 c0",                                   // repeated 66 on non-0f1f
+    "2e 90",                                            // CS segment on non-0f1f
+    "2e 2e 31 c0",                                      // repeated CS segment on non-0f1f
+    "66 66 66 66 66 66 66 2e 0f 1f 84 00 00 00 00 00",  // 16-byte overlong nop (> 15B x86-64 limit)
+    "66 66 66 2e 0f 1f 08",                             // repeated 66/2e on 0f 1f /1
+    "48 66 0f 1f 00",                                   // 66 after REX
+    "48 2e 0f 1f 00",                                   // 2e after REX
+    "67 89 c0",                                         // addr32 on non-lea
     "67 8d 05 00 00 00 00",    // addr32 eip-relative lea
     "f3 66 90",                // f3 66 on non-string
     "0f 1f 08",                // 0f 1f /1

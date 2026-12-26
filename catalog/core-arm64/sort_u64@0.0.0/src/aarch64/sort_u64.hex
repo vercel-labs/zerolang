@@ -1,0 +1,26 @@
+0000: e2 03 01 aa ; mov x2, x1
+0004: 5f 08 00 f1 ; outer: cmp x2, #2
+0008: e3 02 00 54 ; b.lo done
+000c: 42 04 00 d1 ; sub x2, x2, #1
+0010: 5f 00 01 eb ; cmp x2, x1
+0014: 82 02 00 54 ; b.hs done
+0018: e3 03 02 aa ; mov x3, x2
+001c: 05 78 62 f8 ; ldr x5, [x0, x2, lsl #3]
+0020: e4 03 02 aa ; mov x4, x2
+0024: 44 01 00 b4 ; inner: cbz x4, do_swap
+0028: 84 04 00 d1 ; sub x4, x4, #1
+002c: 9f 00 01 eb ; cmp x4, x1
+0030: e2 00 00 54 ; b.hs do_swap
+0034: 06 78 64 f8 ; ldr x6, [x0, x4, lsl #3]
+0038: df 00 05 eb ; cmp x6, x5
+003c: 49 ff ff 54 ; b.ls inner
+0040: e5 03 06 aa ; mov x5, x6
+0044: e3 03 04 aa ; mov x3, x4
+0048: f7 ff ff 17 ; b inner
+004c: 7f 00 01 eb ; do_swap: cmp x3, x1
+0050: a2 fd ff 54 ; b.hs outer
+0054: 06 78 62 f8 ; ldr x6, [x0, x2, lsl #3]
+0058: 05 78 22 f8 ; str x5, [x0, x2, lsl #3]
+005c: 06 78 23 f8 ; str x6, [x0, x3, lsl #3]
+0060: e9 ff ff 17 ; b outer
+0064: c0 03 5f d6 ; done: ret

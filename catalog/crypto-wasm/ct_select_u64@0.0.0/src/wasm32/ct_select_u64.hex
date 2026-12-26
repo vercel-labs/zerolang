@@ -1,0 +1,18 @@
+0000: 00 61 73 6d                                     ; magic \0asm
+0004: 01 00 00 00                                     ; version 1
+0008: 01 08                                           ; type section
+000a: 01 60 03 7e 7e 7e 01 7e                         ; (i64, i64, i64) -> i64
+0012: 03 02                                           ; function section
+0014: 01 00                                           ; 1 func: type 0
+0016: 05 04                                           ; memory section
+0018: 01 01 01 01                                     ; 1 mem: min=1 max=1
+001c: 07 1a                                           ; export section
+001e: 02                                              ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                      ; export "memory" mem 0
+0028: 0d 63 74 5f 73 65 6c 65 63 74 5f 75 36 34 00 00 ; export "ct_select_u64" func 0
+0038: 0a 0f                                           ; code section
+003a: 01                                              ; 1 body
+003b: 0d                                              ; body size
+003c: 00                                              ; 0 locals
+003d: 20 01 20 02 20 00 42 00 52 1b 0f                ; select(a, b, cond != 0)
+0048: 0b                                              ; end

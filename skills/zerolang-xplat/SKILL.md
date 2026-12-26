@@ -13,13 +13,14 @@ Exit codes match the stable CLI: `0` pass, `1` refusal/failure, `2` usage error 
 
 ```sh
 zero xplat-abi [--slot <name|index>] [--compact]
-zero xplat-verify --isa x86_64|aarch64 --file core.hex --slots host_exit,host_read,host_write [--rodata-hex "<hex>"]
-zero xplat-pack --target linux-x86_64|darwin-aarch64|win32-x86_64|win32-aarch64 --file core.hex --slots host_exit,host_read,host_write --out prog [--receipt receipt.json]
-zero xplat-verify-image --target <id> --file core.hex --slots <list> --image prog
-zero xplat-run --file core.hex --target <id> [--mode auto|native|emu] --slots <list> [--stdin "hi"] [--arg foo]
-zero xplat-test --file core.hex --cases tests/public.json --target <id> --slots <list>
+zero xplat-verify --isa x86_64|aarch64 --file core.hex --slots host_exit,host_read,host_write [--rodata rodata.bin|--rodata-hex "<hex>"]
+zero xplat-pack --target linux-x86_64|darwin-aarch64|win32-x86_64|win32-aarch64 --file core.hex --slots host_exit,host_read,host_write --out prog [--rodata rodata.bin] [--receipt receipt.json]
+zero xplat-verify-image --target <id> --file core.hex --slots <list> --image prog [--rodata rodata.bin]
+zero xplat-run --file core.hex --target <id> [--mode auto|native|emu] --slots <list> [--rodata rodata.bin] [--stdin "hi"] [--arg foo]
+zero xplat-test --file core.hex --cases tests/public.json --target <id> --slots <list> [--rodata rodata.bin]
 zero xplat-qualify [--catalog catalog] [--id core/adler32] [--compact]
 ```
+Pass `--help` to any `xplat-*` command for its full flag list.
 
 ## Portable core rules (enforced statically by `xplat-verify`)
 

@@ -17,6 +17,7 @@
  * computed import has no build to point at.
  */
 import { ALL_COMMANDS, NAME, USAGE, VERSION } from "../cli/commands.ts";
+import { CLOBBERS_FEATURE } from "./clobbers/index.ts";
 import { PROVE_FEATURE } from "./prove/index.ts";
 
 /** Exit status for a usage error, the same one the stable commands use. */
@@ -100,6 +101,7 @@ export type ExperimentalFeature = {
  */
 export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = [
   PROVE_FEATURE,
+  CLOBBERS_FEATURE,
 ];
 
 function usageLine(message: string): string {
@@ -272,7 +274,11 @@ export function commandOf(argv: readonly string[]): string {
 /** True when the command line asks for the help message. */
 export function wantsHelp(argv: readonly string[]): boolean {
   const command = commandOf(argv);
-  return command === "--help" || command === "-h" || command === "help";
+  if (command === "--help" || command === "-h") return true;
+  if (command === "help") {
+    return argv.length === 3 || (argv.length === 4 && argv[3] === "--json");
+  }
+  return false;
 }
 
 /** What an experimental command printed, and the status it ended with. */
