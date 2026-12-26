@@ -1,0 +1,44 @@
+0000: 00 61 73 6d                                                          ; magic \0asm
+0004: 01 00 00 00                                                          ; version 1
+0008: 01 07                                                                ; type section
+000a: 01 60 02 7f 7f 01 7f                                                 ; (i32, i32) -> i32
+0011: 03 02                                                                ; function section
+0013: 01 00                                                                ; 1 func: type 0
+0015: 05 04                                                                ; memory section
+0017: 01 01 01 01                                                          ; 1 mem: min=1 max=1
+001b: 07 1f                                                                ; export section
+001d: 02                                                                   ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                           ; export "memory" mem 0
+0027: 12 63 73 76 5f 6e 65 78 74 5f 66 69 65 6c 64 5f 6c 65 6e 00 00       ; export "csv_next_field_len" func 0
+003c: 0a cc 01                                                             ; code section
+003f: 01                                                                   ; 1 body
+0040: c9 01                                                                ; body size
+0042: 01 03 7f                                                             ; 3 i32 locals: 2=i, 3=c, 4=st
+0045: 20 01 45 04 40 41 00 0f 0b                                           ; if len == 0 return 0
+004e: 20 00 2d 00 00 41 22 46                                              ; buf[0] == '"'
+0056: 04 40                                                                ; if quoted
+0058: 41 01 21 02 41 01 21 04                                              ; i = 1, st = 1
+0060: 02 40                                                                ; block $qdone
+0062: 03 40                                                                ; loop $qscan
+0064: 20 02 20 01 4f 0d 01                                                 ; i >=u len break $qdone
+006b: 20 00 20 02 6a 2d 00 00 21 03                                        ; c = buf[i]
+0075: 20 04 41 01 46 04 40 20 03 41 22 46 04 40 41 02 21 04 0b 05 20 03 41 22 46 04 40 41 01 21 04 05 20 03 41 2c 46 20 03 41 0a 46 72 20 03 41 0d 46 72 04 40 20 02 0f 05 41 7f 0f 0b 0b 0b ; state step
+00b2: 20 02 41 01 6a 21 02                                                 ; i += 1
+00b9: 0c 00                                                                ; br $qscan
+00bb: 0b                                                                   ; end loop
+00bc: 0b                                                                   ; end block
+00bd: 20 04 41 02 46 04 40 20 01 0f 0b 41 7f 0f                            ; eof: if st==2 return len else -1
+00cb: 05                                                                   ; else unquoted
+00cc: 02 40                                                                ; block $udone
+00ce: 03 40                                                                ; loop $uscan
+00d0: 20 02 20 01 4f 0d 01                                                 ; i >=u len break $udone
+00d7: 20 00 20 02 6a 2d 00 00 21 03                                        ; c = buf[i]
+00e1: 20 03 41 2c 46 20 03 41 0a 46 72 20 03 41 0d 46 72 04 40 20 02 0f 0b ; delim return i
+00f8: 20 02 41 01 6a 21 02                                                 ; i += 1
+00ff: 0c 00                                                                ; br $uscan
+0101: 0b                                                                   ; end loop
+0102: 0b                                                                   ; end block
+0103: 20 01 0f                                                             ; return len
+0106: 0b                                                                   ; end if
+0107: 41 7f 0f                                                             ; unreachable fallback -1
+010a: 0b                                                                   ; end
