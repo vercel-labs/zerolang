@@ -690,6 +690,9 @@ export function resolveSolverExecutable(
 ): string | null {
   if (opts === undefined) {
     const attested = resolveAttestedSolverExecutable(bin);
+    if (attested.error !== null) {
+      return null;
+    }
     if (attested.trusted && attested.path !== null) {
       return attested.path;
     }
