@@ -19,10 +19,15 @@ import {
   WASM_MAGIC,
   WASM_PADDED_U32_LEB_BYTES,
   WASM_VERSION,
+  normalizeWasmFeatures,
+  requiredWasmFeatureForOpcode,
   sectionName,
+  unsupportedWasmFeatureMessage,
   valTypeFromCode,
   type WasmExport,
   type WasmExportKind,
+  type WasmFeatureName,
+  type WasmFeatureSet,
   type WasmFuncType,
   type WasmGlobalType,
   type WasmImport,
@@ -94,6 +99,8 @@ export type WasmDecodeFailure = {
   offset: number;
   bytesHex: string;
   message: string;
+  /** Opt-in feature required to accept the refused opcode, omitted for non-feature errors. */
+  requiredFeature?: WasmFeatureName;
 };
 
 export type WasmInsnDecodeOptions = {
@@ -102,6 +109,8 @@ export type WasmInsnDecodeOptions = {
   memory64?: boolean;
   /** Decode WebAssembly threads & atomics (`0xfe` prefix opcodes). Defaults to false. */
   threads?: boolean;
+  /** Opt-in WebAssembly extension authorizations (default empty). */
+  features?: WasmFeatureSet;
   startOffset?: number;
   endOffset?: number;
   requireEnd?: boolean;
@@ -203,6 +212,8 @@ export type WasmModuleDecodeOptions = {
   memory64?: boolean;
   /** Allow WebAssembly threads & atomics (`0x03`/`0x07` shared memory limits and `0xfe` opcodes). Defaults to false. */
   threads?: boolean;
+  /** Opt-in WebAssembly extension authorizations (default empty). */
+  features?: WasmFeatureSet;
   /** Skip formatting per-instruction hex strings (`bytesHex: ""`) when callers do not display hex. */
   skipBytesHex?: boolean;
   /** Enforce module byte, local count, instruction count, and block nesting caps (default true). */
@@ -235,6 +246,7 @@ type Cursor = {
   skipBytesHex: boolean;
   memory64: boolean;
   threads: boolean;
+  features: WasmFeatureSet;
   budget: DecodeBudget;
 };
 
@@ -266,10 +278,21 @@ function fail(
   offset: number,
   message: string,
   spanLen: number = 1,
+  requiredFeature?: WasmFeatureName,
 ): WasmDecodeFailure {
   const safeOffset = offset < 0 ? 0 : offset;
   const cappedLen = spanLen < 0 ? 0 : spanLen > MAX_FAIL_HEX_BYTES ? MAX_FAIL_HEX_BYTES : spanLen;
   const end = safeOffset + cappedLen > bytes.length ? bytes.length : safeOffset + cappedLen;
+  if (requiredFeature !== undefined) {
+    return {
+      ok: false,
+      code,
+      offset: safeOffset,
+      bytesHex: sliceHexSource(bytes, safeOffset, end),
+      message,
+      requiredFeature,
+    };
+  }
   return {
     ok: false,
     code,
@@ -1307,7 +1330,15 @@ function decodeFdPrefix(cur: Cursor, start: number, allowSimd: boolean): ReadVal
     return { ok: true, value: makeInsn(cur, start, 0xfd, op, plain, "simd", true, { kind: "none" }) };
   }
 
-  return fail(cur.bytes, "wasm-unknown-opcode", start, `unknown 0xfd SIMD sub-opcode ${String(op)} at offset ${String(start)}`, cur.pos - start);
+  const reqFeat = requiredWasmFeatureForOpcode(0xfd, op);
+  return fail(
+    cur.bytes,
+    "wasm-unknown-opcode",
+    start,
+    `unknown 0xfd SIMD sub-opcode ${String(op)} at offset ${String(start)}`,
+    cur.pos - start,
+    reqFeat !== null ? reqFeat : undefined,
+  );
 }
 
 const ATOMIC_MEMARG_MNEMONICS: readonly (string | null)[] = [
@@ -1531,7 +1562,15 @@ function decodeOneInsn(cur: Cursor, allowSimd: boolean): ReadVal<WasmInsn> {
     return decodeFePrefix(cur, start);
   }
 
-  return fail(cur.bytes, "wasm-unknown-opcode", start, `unknown opcode 0x${op.toString(16).padStart(2, "0")} at offset ${String(start)}`);
+  const reqFeat = requiredWasmFeatureForOpcode(op, null);
+  return fail(
+    cur.bytes,
+    "wasm-unknown-opcode",
+    start,
+    `unknown opcode 0x${op.toString(16).padStart(2, "0")} at offset ${String(start)}`,
+    1,
+    reqFeat !== null ? reqFeat : undefined,
+  );
 }
 
 /**
@@ -1592,11 +1631,17 @@ export function decodeWasmInstructions(
   const allowSimd = options.simd ?? true;
   const memory64 = options.memory64 ?? false;
   const threads = options.threads ?? false;
+  const features = normalizeWasmFeatures(options.features);
   const startOffset = options.startOffset ?? 0;
   const endOffset = options.endOffset ?? bytes.length;
   const requireEnd = options.requireEnd ?? false;
   const enforceResourceLimits = options.enforceResourceLimits ?? true;
   const src = makeByteSource(bytes);
+
+  const featErr = unsupportedWasmFeatureMessage(features);
+  if (featErr !== null) {
+    return fail(src, "wasm-feature-unsupported", 0, featErr, 0);
+  }
 
   if (
     Number.isInteger(startOffset) === false ||
@@ -1624,6 +1669,7 @@ export function decodeWasmInstructions(
     skipBytesHex: false,
     memory64,
     threads,
+    features,
     budget: {
       enforce: enforceResourceLimits,
       remainingLocals: MAX_MODULE_LOCALS,
@@ -2058,6 +2104,7 @@ function decodeCodeSection(
       skipBytesHex: cur.skipBytesHex,
       memory64: cur.memory64,
       threads: cur.threads,
+      features: cur.features,
       budget: cur.budget,
     };
     const localDeclCount = readU32(bodyCur);
@@ -2205,9 +2252,15 @@ export function decodeWasmModule(
   const allowSimd = options.simd ?? true;
   const allowMemory64 = options.memory64 ?? false;
   const allowThreads = options.threads ?? false;
+  const features = normalizeWasmFeatures(options.features);
   const skipBytesHex = options.skipBytesHex ?? false;
   const enforceResourceLimits = options.enforceResourceLimits ?? true;
   const src = makeByteSource(bytes);
+
+  const featErr = unsupportedWasmFeatureMessage(features);
+  if (featErr !== null) {
+    return fail(src, "wasm-feature-unsupported", 0, featErr, 0);
+  }
 
   if (enforceResourceLimits && src.length > MAX_DECODE_MODULE_BYTES) {
     return fail(
@@ -2240,7 +2293,7 @@ export function decodeWasmModule(
     remainingBrTableTargets: MAX_SECTION_ITEMS,
     remainingTypeEntries: MAX_SECTION_ITEMS,
   };
-  const cur: Cursor = { bytes: src, pos: 8, end: src.length, skipBytesHex, memory64: false, threads: allowThreads, budget };
+  const cur: Cursor = { bytes: src, pos: 8, end: src.length, skipBytesHex, memory64: false, threads: allowThreads, features, budget };
   const sections: WasmDecodedSection[] = [];
   const customSections: WasmCustomSection[] = [];
   const types: WasmFuncType[] = [];
@@ -2299,7 +2352,7 @@ export function decodeWasmModule(
       );
     }
 
-    const secCur: Cursor = { bytes: src, pos: payloadOffset, end: payloadEnd, skipBytesHex, memory64: mem0Is64, threads: allowThreads, budget };
+    const secCur: Cursor = { bytes: src, pos: payloadOffset, end: payloadEnd, skipBytesHex, memory64: mem0Is64, threads: allowThreads, features, budget };
     let problem: WasmDecodeFailure | null = null;
 
     if (id === 0) {
@@ -2558,6 +2611,7 @@ function scanCodeSectionSizes(
       skipBytesHex: true,
       memory64: cur.memory64,
       threads: cur.threads,
+      features: cur.features,
       budget: cur.budget,
     };
     const localDeclCount = readU32(bodyCur);
@@ -2665,8 +2719,14 @@ export function scanWasmModuleSizes(
   const allowSimd = options.simd ?? true;
   const allowMemory64 = options.memory64 ?? false;
   const allowThreads = options.threads ?? false;
+  const features = normalizeWasmFeatures(options.features);
   const enforceResourceLimits = options.enforceResourceLimits ?? true;
   const src = makeByteSource(bytes);
+
+  const featErr = unsupportedWasmFeatureMessage(features);
+  if (featErr !== null) {
+    return fail(src, "wasm-feature-unsupported", 0, featErr, 0);
+  }
 
   if (enforceResourceLimits && src.length > MAX_DECODE_MODULE_BYTES) {
     return fail(
@@ -2708,7 +2768,7 @@ export function scanWasmModuleSizes(
     remainingBrTableTargets: MAX_SECTION_ITEMS,
     remainingTypeEntries: MAX_SECTION_ITEMS,
   };
-  const cur: Cursor = { bytes: src, pos: 8, end: src.length, skipBytesHex: true, memory64: false, threads: allowThreads, budget };
+  const cur: Cursor = { bytes: src, pos: 8, end: src.length, skipBytesHex: true, memory64: false, threads: allowThreads, features, budget };
   const sections: WasmScannedSectionSize[] = [];
   const types: WasmFuncType[] = [];
   const imports: WasmImport[] = [];
@@ -2792,7 +2852,7 @@ export function scanWasmModuleSizes(
           `placeholder byte is only allowed in section or function body length fields (offset ${String(badCustomPh)})`,
         );
       }
-      const secCur: Cursor = { bytes: src, pos: payloadOffset, end: payloadEnd, skipBytesHex: true, memory64: mem0Is64, threads: allowThreads, budget };
+      const secCur: Cursor = { bytes: src, pos: payloadOffset, end: payloadEnd, skipBytesHex: true, memory64: mem0Is64, threads: allowThreads, features, budget };
       const customName = readUtf8Name(secCur);
       if (customName.ok === false) return customName;
       customCount += 1;
@@ -2813,7 +2873,7 @@ export function scanWasmModuleSizes(
       continue;
     }
 
-    const secCur: Cursor = { bytes: src, pos: payloadOffset, end: cur.end, skipBytesHex: true, memory64: mem0Is64, threads: allowThreads, budget };
+    const secCur: Cursor = { bytes: src, pos: payloadOffset, end: cur.end, skipBytesHex: true, memory64: mem0Is64, threads: allowThreads, features, budget };
     if (id === 10) {
       const scannedCode = scanCodeSectionSizes(secCur, allowSimd, types, functions, placeholderMask);
       if (scannedCode.ok === false) return scannedCode;

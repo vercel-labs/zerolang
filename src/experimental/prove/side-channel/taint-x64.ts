@@ -1672,6 +1672,7 @@ function stepTaintInsn(
   if (
     insn.opName !== "cmp" &&
     insn.opName !== "test" &&
+    insn.opName !== "bt" &&
     insn.opName !== "ucomiss" &&
     insn.opName !== "comiss" &&
     insn.opName !== "ucomisd" &&

@@ -497,7 +497,7 @@ function decodeAlu(
     const imm = readImm(cur, immWidth, true);
     if (typeof imm !== "number") return imm;
     const writes = name === "cmp" ? [] : [normalizeReg(accName)];
-    const aluClass = name === "cmp" ? "cmp" : name === "sbb" ? "sbb" : name === "adc" ? "adc" : "alu";
+    const aluClass = name === "cmp" ? "cmp" : name === "adc" ? "adc" : name === "sbb" ? "sbb" : "alu";
     return readableInsn(offset, cur, aluClass, {
       opName: name,
       dstReg: accName,
@@ -546,7 +546,7 @@ function decodeAlu(
     }
   }
 
-  const aluClass = name === "cmp" ? "cmp" : name === "sbb" ? "sbb" : name === "adc" ? "adc" : "alu";
+  const aluClass = name === "cmp" ? "cmp" : name === "adc" ? "adc" : name === "sbb" ? "sbb" : "alu";
   return readableInsn(offset, cur, aluClass, {
     opName: name,
     dstReg: rmIsDest ? rmOperand : regOperand,
@@ -1258,8 +1258,13 @@ function decodeBitTest(
   for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
   return readableInsn(offset, cur, "bittest", {
     opName: name,
+    opWidth: width,
+    srcWidth: width,
     dstReg: dest,
     srcReg: src,
+    dstSubReg: dest !== null ? subRegOf(dest, width) : null,
+    srcSubReg: subRegOf(src, width),
+    flagEffect: "clobber",
     lockPrefix: locked,
     readsRegs: reads,
     writesRegs: writes,
@@ -1306,7 +1311,11 @@ function decodeBitTestImm(
   }
   return readableInsn(offset, cur, "bittest", {
     opName: name,
+    opWidth: width,
+    srcWidth: width,
     dstReg: dest,
+    dstSubReg: dest !== null ? subRegOf(dest, width) : null,
+    flagEffect: "clobber",
     lockPrefix: locked,
     readsRegs: reads,
     writesRegs: writes,
@@ -1431,7 +1440,7 @@ function decodeRepString(
 }
 
 const LOCKED_NAMES: readonly string[] = [
-  "add", "or", "and", "sub", "xor",
+  "add", "or", "adc", "sbb", "and", "sub", "xor",
   "inc", "dec", "not", "neg",
   "bts", "btr", "btc",
   "xadd", "cmpxchg",
@@ -1484,6 +1493,8 @@ function decodeLocked(
   if (form <= 3) {
     if (family === 0x00) return withLock(decodeAlu(cur, offset, pfx, op, "add", true), offset, cur, true);
     if (family === 0x08) return withLock(decodeAlu(cur, offset, pfx, op, "or", true), offset, cur, true);
+    if (family === 0x10) return withLock(decodeAlu(cur, offset, pfx, op, "adc", true), offset, cur, true);
+    if (family === 0x18) return withLock(decodeAlu(cur, offset, pfx, op, "sbb", true), offset, cur, true);
     if (family === 0x20) return withLock(decodeAlu(cur, offset, pfx, op, "and", true), offset, cur, true);
     if (family === 0x28) return withLock(decodeAlu(cur, offset, pfx, op, "sub", true), offset, cur, true);
     if (family === 0x30) return withLock(decodeAlu(cur, offset, pfx, op, "xor", true), offset, cur, true);
@@ -2999,11 +3010,7 @@ function decodeGroup1(
     reads.push(dest);
     if (name !== "cmp") writes.push(dest);
   }
-  return readableInsn(
-    offset,
-    cur,
-    name === "cmp" ? "cmp" : name === "sbb" ? "sbb" : name === "adc" ? "adc" : "alu",
-    {
+  return readableInsn(offset, cur, name === "cmp" ? "cmp" : name === "adc" ? "adc" : name === "sbb" ? "sbb" : "alu", {
     opName: name,
     dstReg: op0.mod === 3 ? regName(op0.rm, width, pfx.rexPresent) : null,
     srcReg: null,

@@ -229,11 +229,22 @@ test("decodeOneX64 and crossCheckOneX64 decode and cross-check single instructio
   const neg = decodeOneX64(buf, -1);
   assert.equal(neg.ok, false);
 
-  // Negative: disallowed LOCK prefix on adc fails closed in decodeOneX64.
+  // Negative: LOCK-prefixed memory adc decodes with lockPrefix=true and stays refused by profile policy;
+  // LOCK on a register destination fails decode closed.
   const lockedAdc = decodeOneX64(hexBytes("f0 48 11 07"), 0);
-  assert.equal(lockedAdc.ok, false);
+  assert.equal(lockedAdc.ok, true);
+  if (lockedAdc.ok) {
+    assert.equal(lockedAdc.insn.lockPrefix, true);
+    assert.equal(leafProfileVerdict(lockedAdc.insn).ok, false);
+  }
   const lockedGroup1Adc = decodeOneX64(hexBytes("f0 83 17 01"), 0);
-  assert.equal(lockedGroup1Adc.ok, false);
+  assert.equal(lockedGroup1Adc.ok, true);
+  if (lockedGroup1Adc.ok) {
+    assert.equal(lockedGroup1Adc.insn.lockPrefix, true);
+    assert.equal(leafProfileVerdict(lockedGroup1Adc.insn).ok, false);
+  }
+  const lockedRegAdc = decodeOneX64(hexBytes("f0 48 11 c8"), 0);
+  assert.equal(lockedRegAdc.ok, false);
 });
 
 test("negative: mov eax, N; adc eax, ecx; syscall refuses the constant-syscall proof", () => {

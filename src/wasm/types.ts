@@ -36,11 +36,13 @@ export type WasmProfileId =
   | "zerolang-wasm32-simd-v1"
   | "zerolang-wasm32-wasi-v1"
   | "zerolang-wasm32-browser-v1"
+  | "zerolang-wasm32-kernel-v1"
   | "zerolang-wasm64-leaf-v1"
   | "zerolang-wasm64-simd-v1"
   | "zerolang-wasm64-browser-v1"
   | "zerolang-wasm32-threads-v1"
   | "zerolang-wasm32-browser-threads-v1"
+  | "zerolang-wasm32-kernel-threads-v1"
   | "zerolang-wasm64-threads-v1"
   | "zerolang-wasm64-browser-threads-v1";
 
@@ -49,11 +51,13 @@ export const WASM_PROFILE_IDS: readonly WasmProfileId[] = [
   "zerolang-wasm32-simd-v1",
   "zerolang-wasm32-wasi-v1",
   "zerolang-wasm32-browser-v1",
+  "zerolang-wasm32-kernel-v1",
   "zerolang-wasm64-leaf-v1",
   "zerolang-wasm64-simd-v1",
   "zerolang-wasm64-browser-v1",
   "zerolang-wasm32-threads-v1",
   "zerolang-wasm32-browser-threads-v1",
+  "zerolang-wasm32-kernel-threads-v1",
   "zerolang-wasm64-threads-v1",
   "zerolang-wasm64-browser-threads-v1",
 ];
@@ -93,6 +97,9 @@ export const WASM_MODULE_SLOT_MAX_BYTES = 8192;
 
 /** Default bounded linear memory ceiling in pages for WASI and wasm32 browser modules (16 MiB). */
 export const WASM_DEFAULT_MAX_MEMORY_PAGES = 256;
+
+/** Bounded linear memory ceiling in pages for opt-in wasm32 kernel modules (4 GiB). */
+export const WASM32_KERNEL_MAX_MEMORY_PAGES = 65536;
 
 /** Portable bounded linear memory ceiling in pages for wasm64 browser modules (4 GiB). */
 export const WASM64_BROWSER_MAX_MEMORY_PAGES = 65536;
@@ -258,7 +265,9 @@ export type WasmImportPolicy = {
   kind: WasmImportPolicyKind;
   allowWasi: boolean;
   allowedModules: readonly string[];
-  /** True when importing shared `env.memory` is permitted. */
+  /** True when importing unshared `env.memory` (`0x01`) is permitted. */
+  allowUnsharedMemoryImport?: boolean;
+  /** True when importing shared `env.memory` (`0x03`/`0x07`) is permitted. */
   allowSharedMemoryImport?: boolean;
 };
 
@@ -280,6 +289,8 @@ export type WasmProfile = {
   simd: boolean;
   /** True when WebAssembly threads & atomics (`0xfe` + shared memory) are enabled. */
   threads?: boolean;
+  /** True for strict host-heap kernel profiles: forbids start, active data, mutable globals, and unproved trapping scalar ops. */
+  strictKernel?: boolean;
   memory: WasmMemoryPolicy;
   imports: WasmImportPolicy;
   allowedSideEffects: readonly string[];
@@ -303,3 +314,76 @@ export type WasmTargetDescriptor = {
   fixtureReadOnly: boolean;
   runtime: WasmRuntimeKind;
 };
+
+/** Opt-in WebAssembly extension names controlled independently of target and profile. */
+export type WasmFeatureName = "tail-call" | "relaxed-simd";
+
+export const WASM_FEATURE_NAMES: readonly WasmFeatureName[] = ["tail-call", "relaxed-simd"];
+
+/** Authorization set for opt-in WebAssembly extensions (default empty). */
+export type WasmFeatureSet = {
+  readonly tailCall: boolean;
+  readonly relaxedSimd: boolean;
+};
+
+export const EMPTY_WASM_FEATURES: WasmFeatureSet = {
+  tailCall: false,
+  relaxedSimd: false,
+};
+
+export function normalizeWasmFeatures(features?: Partial<WasmFeatureSet> | null): WasmFeatureSet {
+  if (features === undefined || features === null) return EMPTY_WASM_FEATURES;
+  const tailCall = features.tailCall === true;
+  const relaxedSimd = features.relaxedSimd === true;
+  if (!tailCall && !relaxedSimd) return EMPTY_WASM_FEATURES;
+  return { tailCall, relaxedSimd };
+}
+
+export function hasAnyWasmFeature(features?: Partial<WasmFeatureSet> | null): boolean {
+  return (
+    features !== undefined &&
+    features !== null &&
+    (features.tailCall === true || features.relaxedSimd === true)
+  );
+}
+
+export function isEmptyWasmFeatures(features?: Partial<WasmFeatureSet> | null): boolean {
+  return !hasAnyWasmFeature(features);
+}
+
+export function wasmFeatureList(features?: Partial<WasmFeatureSet> | null): WasmFeatureName[] {
+  const out: WasmFeatureName[] = [];
+  if (features !== undefined && features !== null) {
+    if (features.tailCall === true) out.push("tail-call");
+    if (features.relaxedSimd === true) out.push("relaxed-simd");
+  }
+  return out;
+}
+
+/**
+ * Returns an error message when a caller requests a WebAssembly feature that is not yet
+ * enabled in this build, or null when the requested feature set is supported.
+ */
+export function unsupportedWasmFeatureMessage(features?: Partial<WasmFeatureSet> | null): string | null {
+  const list = wasmFeatureList(features);
+  if (list.length === 0) return null;
+  return `WebAssembly feature(s) not supported in this build: ${list.join(", ")}`;
+}
+
+/**
+ * Maps an opt-in WebAssembly opcode to the feature required to decode it, or null when the
+ * opcode is not governed by an opt-in feature (including always-refused opcodes like `0x14`
+ * `call_ref` and `0x15` `return_call_ref`).
+ */
+export function requiredWasmFeatureForOpcode(
+  opcode: number,
+  subOpcode: number | null,
+): WasmFeatureName | null {
+  if (opcode === 0x12 || opcode === 0x13) {
+    return "tail-call";
+  }
+  if (opcode === 0xfd && subOpcode !== null && subOpcode >= 0x100 && subOpcode <= 0x113) {
+    return "relaxed-simd";
+  }
+  return null;
+}

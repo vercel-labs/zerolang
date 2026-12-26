@@ -1532,6 +1532,18 @@ function transferInsnArm64(
     return null;
   }
 
+  // Carry arithmetic (`adc`, `adcs`, `sbc`, `sbcs`, `ngc`, `ngcs`): result depends on PSTATE.C,
+  // so 64-bit writes widen to `top` and 32-bit writes zero-extend to `[0, 0xffffffff]` via `writeReg`.
+  if (insn.opClass === "alu_carry") {
+    if (insn.dstReg !== null) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, topVal(), arch);
+    }
+    if (insn.flagEffect !== "none") {
+      state.flags = null;
+    }
+    return null;
+  }
+
   // Three-address ALU.
   if (
     op === "add" || op === "adds" || op === "sub" || op === "subs" ||
@@ -1825,6 +1837,22 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
 
   if (op === "add" || op === "sub" || op === "and" || op === "or" || op === "xor" || op === "cmp") {
     transferAlu(state, insn, profile);
+    return null;
+  }
+
+  if (op === "adc" || op === "sbb") {
+    if (insn.dstReg !== null) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, topVal());
+    }
+    state.flags = null;
+    return null;
+  }
+
+  if (insn.opClass === "bittest") {
+    if (op !== "bt" && insn.dstReg !== null) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, topVal());
+    }
+    state.flags = null;
     return null;
   }
 
