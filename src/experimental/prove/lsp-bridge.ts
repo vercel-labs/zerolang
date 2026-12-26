@@ -29,7 +29,7 @@ import { parseLineByteColumns } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps, type ByteSourceMap, type SourceLine } from "../../verify/source-map.ts";
 import { discoverAnatomyProofTarget } from "./anatomy.ts";
 import { defaultProveCacheDir } from "./cache.ts";
-import { checkProveCacheReadOnly, runProveReadOnly } from "./cli.ts";
+import { checkProveCacheReadOnly, parseContiguousWasmHex, runProveReadOnly } from "./cli.ts";
 import { parseProofHints } from "./hints.ts";
 import { buildProofScaffold } from "./scaffold.ts";
 import { parseAndValidateSpec } from "./schema.ts";
@@ -214,11 +214,11 @@ export function resolveWasmFuncSelection(
   if (hexText === null || hexText.length > MAX_LSP_COMPANION_BYTES) {
     return { ok: false, reason: "not proved: unable to read WebAssembly hex module" };
   }
-  const framed = parseHexWithGaps(hexText, hexPath, MAX_LSP_HEX_EXPANDED_BYTES);
-  if (!framed.ok) {
-    return { ok: false, reason: "not proved: invalid WebAssembly hex module" };
+  const parsed = parseContiguousWasmHex(hexText);
+  if (!parsed.ok) {
+    return { ok: false, reason: `not proved: invalid WebAssembly hex module (${parsed.error})` };
   }
-  const decoded = decodeWasmModule(framed.map.bytes, wasmDecodeOptionsForTarget(target));
+  const decoded = decodeWasmModule(parsed.bytes, wasmDecodeOptionsForTarget(target));
   if (!decoded.ok) {
     return { ok: false, reason: `not proved: WebAssembly decode failed (${decoded.message})` };
   }

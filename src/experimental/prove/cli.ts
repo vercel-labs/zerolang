@@ -28,7 +28,7 @@ import { commonProfileRefusal } from "../../verify/isa-profile.ts";
 import { FUNC_V2_PROFILE, profileById, verifyLeafWithStates, type LeafProfile } from "../../verify/index.ts";
 import { LEAF_ARM64_PROFILE, arm64NormalizeReg, arm64ProfileById } from "../../verify/isa-arm64.ts";
 import { discoverJumpTables, type JumpTableContext } from "../../verify/jump-tables.ts";
-import { parseHexInput } from "../../verify/parse-hex.ts";
+import { parseHexSource } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import { decodeWasmModule } from "../../wasm/decode.ts";
 import { hasAnyWasmFeature, parseWasmFeaturesFromArgv, wasmFeatureList } from "../../wasm/types.ts";
@@ -1542,6 +1542,35 @@ function writeSmtFileSafe(dirPath: string, vcName: string, content: string): boo
   }
 }
 
+/**
+ * Parses a WebAssembly `.hex` source using the exact contiguous `parseHexSource` byte layout
+ * shared by `prepareProve`, `resolveWasmFuncSelection`, and the editor `ByteSourceMap`.
+ * Fails closed if any line declares a non-contiguous ruler offset (`rulerOffset !== runningOffset`)
+ * so function byte boundaries can never shift between gapped and ungapped interpretations.
+ */
+export function parseContiguousWasmHex(
+  hexText: string,
+): { readonly ok: true; readonly bytes: number[] } | { readonly ok: false; readonly error: string } {
+  const parsed = parseHexSource(hexText);
+  if (!parsed.ok) {
+    return { ok: false, error: parsed.error.message };
+  }
+  const src = parsed.source;
+  let runningOffset = 0;
+  for (let i = 0; i < src.parsedLines.length; i++) {
+    const line = src.parsedLines[i];
+    if (line === undefined) continue;
+    if (line.rulerOffset !== null && line.rulerOffset !== runningOffset) {
+      return {
+        ok: false,
+        error: `non-contiguous ruler offset 0x${line.rulerOffset.toString(16)} at line ${String(line.line)} (expected 0x${runningOffset.toString(16)})`,
+      };
+    }
+    runningOffset += line.byteCount;
+  }
+  return { ok: true, bytes: src.bytes };
+}
+
 function readBoundedBytes(path: string, label: string): { ok: true; bytes: number[] } | { ok: false; result: ExperimentalResult } {
   if (process.platform === "win32") {
     try {
@@ -2235,7 +2264,7 @@ function prepareProve(
         if (!hf.ok) return donePrep(hf.result);
         hexText = hf.text;
       }
-      const ph = parseHexInput(hexText);
+      const ph = parseContiguousWasmHex(hexText);
       if (!ph.ok) return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: ph.error })));
       routineBytes = ph.bytes;
       linkedImageSha256 = sha256BytesHex(ph.bytes);

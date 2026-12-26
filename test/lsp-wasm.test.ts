@@ -535,6 +535,62 @@ test("PR #1057 security & review regressions: decoy-first multi-export fails clo
     const hovLe32Good = hook.hoverSummaryForPosition(le32Uri, LE32_HEX, le32Framed.map, { line: 7, character: w2Start + 6 }, DEFAULT_ARCH, "wasm32-core");
     assert.ok(hovLe32Bad !== null && !hovLe32Bad.includes("`PROVED") && hovLe32Bad.includes("outside proved function"), `le32 high byte belonging to func 1 must NEVER show PROVED, got: ${String(hovLe32Bad)}`);
     assert.ok(hovLe32Good !== null && hovLe32Good.includes("func `good` #0"), `le32 low byte belonging to func 0 must match func good #0, got: ${String(hovLe32Good)}`);
+
+    // 6. Ruler-gap boundary consistency negative control:
+    //    If a WebAssembly `.hex` file declares a non-contiguous ruler offset (e.g. a 5-byte gap inside a custom section),
+    //    expanding gaps would shift func 0 (`good`, 0x30..0x35 gapped) directly onto func 1 (`bad`, 0x30..0x35 ungapped in the editor map).
+    //    Selection and proving MUST share the exact contiguous byte layout and refuse non-contiguous ruler offsets fail-closed.
+    const gapPath = join(dir, "ruler-gap-two.hex");
+    const gapSpec = join(dir, "ruler-gap-two.spec.json");
+    const RULER_GAP_HEX = [
+      "; target: wasm32-core",
+      "0000: 00 61 73 6d 01 00 00 00",
+      "0008: 00 07 01 61",
+      "0011: 01 05 01 60 00 01 7f",
+      "0018: 03 03 02 00 00",
+      "001d: 07 0e 02 04 67 6f 6f 64 00 00 03 62 61 64 00 01",
+      "002d: 0a 0b 02",
+      "0030: 04 00 41 2a 0b",
+      "0035: 04 00 41 00 0b",
+      "",
+    ].join("\n");
+    writeFileSync(gapPath, RULER_GAP_HEX);
+    writeFileSync(gapSpec, goodSpecText);
+    const gapSel = resolveWasmFuncSelection(gapSpec, gapPath, "wasm32", RULER_GAP_HEX);
+    assert.equal(gapSel.ok, false, "WebAssembly hex with non-contiguous ruler gap must fail closed");
+    if (!gapSel.ok) {
+      assert.match(gapSel.reason, /non-contiguous ruler offset/);
+    }
+    const gapUri = pathToFileURL(gapPath).href;
+    const gapFramed = parseHexWithMap(RULER_GAP_HEX, gapUri);
+    assert.equal(gapFramed.ok, true);
+    hook.onDidSave(gapUri, RULER_GAP_HEX, gapFramed.map, DEFAULT_ARCH, "wasm32-core");
+    // Hovering line 8 (`0035: 04 00 41 00 0b`, `bad`, ungapped offsets 0x30..0x35) MUST NOT show PROVED or func `good`!
+    const hovGapBad = hook.hoverSummaryForPosition(gapUri, RULER_GAP_HEX, gapFramed.map, { line: 8, character: 12 }, DEFAULT_ARCH, "wasm32-core");
+    assert.ok(hovGapBad !== null && !hovGapBad.includes("`PROVED") && !hovGapBad.includes("func `good`"), `ruler-gap module must never project PROVED onto func 1, got: ${String(hovGapBad)}`);
+
+    // Positive control: exact contiguous rulers on a two-export module succeed and preserve identical byte offsets across selection and editor map!
+    const contigPath = join(dir, "contig-ruler-two.hex");
+    const contigSpec = join(dir, "contig-ruler-two.spec.json");
+    const CONTIG_RULER_HEX = [
+      "; target: wasm32-core",
+      "0000: 00 61 73 6d 01 00 00 00",
+      "0008: 01 05 01 60 00 01 7f",
+      "000f: 03 03 02 00 00",
+      "0014: 07 0e 02 04 67 6f 6f 64 00 00 03 62 61 64 00 01",
+      "0024: 0a 0b 02",
+      "0027: 04 00 41 2a 0b",
+      "002c: 04 00 41 00 0b",
+      "",
+    ].join("\n");
+    writeFileSync(contigPath, CONTIG_RULER_HEX);
+    writeFileSync(contigSpec, goodSpecText);
+    const contigSel = resolveWasmFuncSelection(contigSpec, contigPath, "wasm32", CONTIG_RULER_HEX);
+    assert.equal(contigSel.ok, true, contigSel.ok ? "" : contigSel.reason);
+    if (contigSel.ok) {
+      assert.equal(contigSel.byteStart, 0x27);
+      assert.equal(contigSel.byteEnd, 0x2c);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
