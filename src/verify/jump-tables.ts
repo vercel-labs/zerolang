@@ -378,6 +378,7 @@ export function findArm64RoDataTarget(
   index: number,
   ctx: JumpTableContext | null,
   arch: ArchDescriptor,
+  extraEntryIndices: ReadonlySet<number> | null = null,
 ): Arm64RoDataTarget {
   const insn = insns[index] as DecodedInsn;
   if (
@@ -414,7 +415,11 @@ export function findArm64RoDataTarget(
     const next = index + 1 < insns.length ? (insns[index + 1] as DecodedInsn) : null;
     if (next !== null && isArm64AdrpPageOffsetAdd(arch, next, baseReg)) {
       const preds = cfg.pred[index + 1] as number[];
-      if (preds.length !== 1 || preds[0] !== index) {
+      if (
+        preds.length !== 1 ||
+        preds[0] !== index ||
+        (extraEntryIndices !== null && extraEntryIndices.has(index + 1))
+      ) {
         return {
           ok: false,
           reason: "mid-pair-branch",
@@ -988,19 +993,41 @@ export function discoverJumpTables(
  * the converged abstract state at `loadIndex` proves `0 <= indexReg <= maxIndex` along
  * EVERY path reaching the jump table.
  */
+function reachesWithoutNode(cfg: Cfg, start: number, target: number, blocked: number): boolean {
+  if (start === blocked) return false;
+  if (start === target) return true;
+  const seen = new Uint8Array(cfg.n);
+  seen[start] = 1;
+  const q: number[] = [start];
+  for (let qi = 0; qi < q.length; qi++) {
+    const cur = q[qi] as number;
+    const succs = cfg.succ[cur] as number[];
+    for (let si = 0; si < succs.length; si++) {
+      const next = succs[si] as number;
+      if (next === blocked || seen[next] !== 0) continue;
+      if (next === target) return true;
+      seen[next] = 1;
+      q.push(next);
+    }
+  }
+  return false;
+}
+
 export function verifyJumpTablesPostFlow(
   tables: readonly CertifiedJumpTable[],
   insns: readonly DecodedInsn[],
   cfg: Cfg,
   states: readonly FlowState[],
   arch: ArchDescriptor,
+  extraEntryIndices: readonly number[] | null = null,
 ): Violation | null {
   for (let i = 0; i < tables.length; i++) {
     const t = tables[i] as CertifiedJumpTable;
     const loadInsn = insns[t.loadIndex] as DecodedInsn;
     const jmpInsn = insns[t.jmpIndex] as DecodedInsn;
 
-    // 1. Dominance and single-entry dispatch sequence: no branch may land inside `[lea+1 .. jmp]`.
+    // 1. Dominance and single-entry dispatch sequence: no branch (internal or cross-span) may
+    //    land inside `[lea+1 .. jmp]` or bypass `lea` / `load`.
     if (!dominates(cfg, t.leaIndex, t.loadIndex) || !dominates(cfg, t.loadIndex, t.jmpIndex)) {
       return bad(
         "unproven-indirect-jump",
@@ -1018,6 +1045,30 @@ export function verifyJumpTablesPostFlow(
           "constant jump table entry",
           "control flow enters the middle of a jump table dispatch sequence",
         );
+      }
+    }
+    if (extraEntryIndices !== null) {
+      for (let ei = 0; ei < extraEntryIndices.length; ei++) {
+        const entryIdx = extraEntryIndices[ei] as number;
+        if (entryIdx > t.leaIndex && entryIdx <= t.jmpIndex) {
+          return bad(
+            "unproven-indirect-jump",
+            insns[entryIdx] as DecodedInsn,
+            "constant jump table entry",
+            "external control flow enters the middle of a jump table dispatch sequence",
+          );
+        }
+        if (
+          reachesWithoutNode(cfg, entryIdx, t.loadIndex, t.leaIndex) ||
+          reachesWithoutNode(cfg, entryIdx, t.jmpIndex, t.loadIndex)
+        ) {
+          return bad(
+            "unproven-indirect-jump",
+            jmpInsn,
+            "constant jump table dominance",
+            "external interior entry can reach jump table dispatch without passing through its setup",
+          );
+        }
       }
     }
 

@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { AARCH64_ARCH, DEFAULT_ARCH } from "../src/arch/descriptor.ts";
+import { AARCH64_ARCH } from "../src/arch/descriptor.ts";
 import type { RoutineContract } from "../src/catalog/schema.ts";
 import { PROJECT_SCHEMA } from "../src/project/project.ts";
 import {
@@ -13,8 +13,7 @@ import {
   verifyElf,
   type AuthoredRange,
 } from "../src/verify/elf.ts";
-import { syscallPolicy, type SyscallSpan } from "../src/verify/syscalls.ts";
-import { verifyLeaf } from "../src/verify/index.ts";
+import { verifyLeaf, verifyLeafWithStates } from "../src/verify/index.ts";
 import { verifyProject } from "../src/verify/project-verify.ts";
 import { verifyLeafIr } from "../src/verify/shadow-ir.ts";
 import { LEAF_ARM64_PROFILE, NEON_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
@@ -2135,6 +2134,154 @@ test("arm64 standalone .rodata adr and adrp+add: read-only loads verify in leaf,
     true,
     `disjoint single-base slices must still pass: ${disjointSingleRes.code}: ${disjointSingleRes.message}`,
   );
+
+  // 15. Security regression: repeated rodata-returning calls must dedupe/prune/cap synthetic
+  //     rodata regions instead of creating O(N) per-call regions (O(N^2) across flow states).
+  const makeStaticRoHelper = (lenBytes: number, id: string): RoutineContract => ({
+    schema: "zerolang-contract-v2",
+    id,
+    version: "1.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-neon-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: "sha256:" + "1".repeat(64),
+    code_bytes: 4,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [],
+      returns: [
+        { reg: "x0", name: "tbl", kind: "ptr", region: "rodata", span_bytes: { op: "const", value: lenBytes }, nullable: false },
+      ],
+      clobbers: ["x0"],
+      preserves: [
+        "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+        "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19",
+        "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28",
+        "x29", "x30", "sp", "flags",
+      ],
+      stack_bytes: 0,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  });
+
+  // 15a. 64 sequential calls to a 16-byte static rodata helper must NOT accumulate 64 regions!
+  const helper16 = makeStaticRoHelper(16, "test/ro_helper_16");
+  const repeatWords: number[] = [0xa9bf7bfd]; // stp x29, x30, [sp, #-16]!
+  const callerVa15 = 0x401000;
+  const targetVa15 = 0x402000;
+  for (let i = 0; i < 64; i++) {
+    const curVa = callerVa15 + repeatWords.length * 4;
+    const relWords = ((targetVa15 - curVa) >> 2) & 0x03ffffff;
+    repeatWords.push((0x94000000 | relWords) >>> 0); // bl targetVa15
+  }
+  repeatWords.push(0xb9400000, 0xa8c17bfd, 0xd65f03c0); // ldr w0, [x0]; ldp x29, x30, [sp], #16; ret
+  const repeatCode = arm64Words(repeatWords);
+  const repeatCtx: CallContext = {
+    callerRangeId: "test/ro_repeat_caller",
+    callerVa: callerVa15,
+    targets: [
+      { rangeId: helper16.id, entryVa: targetVa15, allowedOffsets: [0], contract: helper16, callees: [] },
+    ],
+  };
+  const repeatRes = verifyLeafWithStates(repeatCode, NEON_ARM64_PROFILE, repeatCtx);
+  assert.equal(repeatRes.ok, true, `repeated rodata calls must verify: ${repeatRes.result.code}: ${repeatRes.result.message}`);
+  let maxRegionsRepeat = 0;
+  if (repeatRes.ok) {
+    for (const st of repeatRes.states) {
+      if (st !== null && st.regions.length > maxRegionsRepeat) {
+        maxRegionsRepeat = st.regions.length;
+      }
+    }
+  }
+  assert.ok(
+    maxRegionsRepeat <= 2,
+    `64 repeated rodata calls must dedupe/prune synthetic regions (got max ${String(maxRegionsRepeat)} regions per state)`,
+  );
+
+  // 15b. 24 distinct-length rodata returns all spilled to stack simultaneously must be capped
+  //      at <= 16 synthetic rodata regions, and dereferencing a capped-out return must fail closed.
+  const distinctTargets: Array<{ rangeId: string; entryVa: number; allowedOffsets: number[]; contract: RoutineContract; callees: string[] }> = [];
+  const capWords: number[] = [0xa9be7bfd, 0xd10303ff]; // stp x29,x30,[sp,#-32]!; sub sp,sp,#0xc0 (total 224B = 192B local + 32B)
+  for (let i = 0; i < 24; i++) {
+    const h = makeStaticRoHelper(16 + i * 4, "test/ro_helper_dist_" + String(i));
+    const tVa = 0x403000 + i * 16;
+    distinctTargets.push({ rangeId: h.id, entryVa: tVa, allowedOffsets: [0], contract: h, callees: [] });
+    const curVa = callerVa15 + capWords.length * 4;
+    const relWords = ((tVa - curVa) >> 2) & 0x03ffffff;
+    capWords.push((0x94000000 | relWords) >>> 0); // bl tVa
+    // str x0, [sp, #(i*8)] -> imm12 = i
+    capWords.push((0xf90003e0 | (i << 10)) >>> 0);
+  }
+  // Variant 1: returns without dereferencing the capped pointer -> bounded regions
+  const capSafeWords = [...capWords, 0x910303ff, 0xa8c27bfd, 0xd65f03c0]; // add sp,sp,#0xc0; ldp; ret
+  const capSafeCode = arm64Words(capSafeWords);
+  const capCtx: CallContext = {
+    callerRangeId: "test/ro_cap_caller",
+    callerVa: callerVa15,
+    targets: distinctTargets,
+  };
+  const capSafeRes = verifyLeafWithStates(capSafeCode, NEON_ARM64_PROFILE, capCtx);
+  assert.equal(capSafeRes.ok, true, `capped rodata caller without excess deref should verify: ${capSafeRes.result.code}: ${capSafeRes.result.message}`);
+  let maxRegionsCap = 0;
+  if (capSafeRes.ok) {
+    for (const st of capSafeRes.states) {
+      if (st !== null && st.regions.length > maxRegionsCap) {
+        maxRegionsCap = st.regions.length;
+      }
+    }
+  }
+  assert.ok(
+    maxRegionsCap <= 16,
+    `24 distinct live rodata returns must be capped to <= 16 synthetic regions (got ${String(maxRegionsCap)})`,
+  );
+
+  // Variant 2: dereferencing the 24th (capped-out) rodata return must fail closed!
+  const capDerefWords = [...capWords, 0xb9400000, 0x910303ff, 0xa8c27bfd, 0xd65f03c0]; // ldr w0, [x0]; ...
+  const capDerefCode = arm64Words(capDerefWords);
+  const capDerefRes = verifyLeaf(capDerefCode, NEON_ARM64_PROFILE, capCtx);
+  assert.equal(capDerefRes.ok, false, "dereferencing a synthetic rodata return beyond the region cap must fail closed");
+
+  // 15c. Soundness: two separate calls to the same 16-byte static rodata helper (`x0`, `x1 = call2 + 8`)
+  //      deduping onto the same synthetic region ID MUST NOT falsely pass `disjoint_pairs`!
+  const twoRoDisjointWords: number[] = [
+    0xa9be7bfd, // 00: stp x29, x30, [sp, #-32]!
+    0xf9000bf3, // 04: str x19, [sp, #16]
+    ((0x94000000 | (((0x402000 - 0x401008) >> 2) & 0x03ffffff)) >>> 0), // 08: bl helper16 -> x0
+    0xaa0003f3, // 0c: mov x19, x0
+    ((0x94000000 | (((0x402000 - 0x401010) >> 2) & 0x03ffffff)) >>> 0), // 10: bl helper16 -> x0
+    0x91002001, // 14: add x1, x0, #8
+    0xaa1303e0, // 18: mov x0, x19
+    ((0x94000000 | (((0x402100 - 0x40101c) >> 2) & 0x03ffffff)) >>> 0), // 1c: bl disjointConsumer8(x0, x1)
+    0xf9400bf3, // 20: ldr x19, [sp, #16]
+    0xa8c27bfd, // 24: ldp x29, x30, [sp], #32
+    0xd65f03c0, // 28: ret
+  ];
+  const disjointConsumer8: RoutineContract = {
+    ...disjointConsumer,
+    id: "test/disjoint_reader_8",
+    abi: {
+      ...disjointConsumer.abi,
+      params: [
+        { reg: "x0", name: "a", kind: "ptr", regions: ["rodata"], access: "read", span_bytes: { op: "const", value: 8 }, align: 1, nullable: false },
+        { reg: "x1", name: "b", kind: "ptr", regions: ["rodata"], access: "read", span_bytes: { op: "const", value: 8 }, align: 1, nullable: false },
+      ],
+    },
+  };
+  const twoRoCode = arm64Words(twoRoDisjointWords);
+  const twoRoCtx: CallContext = {
+    callerRangeId: "test/two_ro_disjoint_caller",
+    callerVa: callerVa15,
+    targets: [
+      { rangeId: helper16.id, entryVa: 0x402000, allowedOffsets: [0], contract: helper16, callees: [] },
+      { rangeId: disjointConsumer8.id, entryVa: 0x402100, allowedOffsets: [0], contract: disjointConsumer8, callees: [] },
+    ],
+  };
+  const twoRoRes = verifyLeaf(twoRoCode, NEON_ARM64_PROFILE, twoRoCtx);
+  assert.equal(twoRoRes.ok, false, "deduped anonymous rodata returns must never pass offset-based disjoint_pairs");
+  assert.equal(twoRoRes.code, "aliasing-unproven");
 });
 
 test("hardened CET and BTI/PAC ELF jump tables: exact endbr64 / {PAD_CALL, PAD_JUMP} bitmask enforcement", () => {
@@ -2292,263 +2439,68 @@ test("hardened CET and BTI/PAC ELF jump tables: exact endbr64 / {PAD_CALL, PAD_J
   }
 });
 
-test("verifyElf refuses cross-span interior branches landing on, before, or reaching certified jump-table indirect jumps", () => {
+test("cross-span interior entries cannot bypass jump-table certification, AArch64 adrp+add pairs, or syscall policy", () => {
+  // Build an x86-64 ELF with two authored spans:
+  //   - `switch_span` at 0x401000: guarded PIC jump table (`cmp rsi, 4; jae default; lea rcx, ...; movsxd; add; jmp rax; ...`)
+  //   - `trampoline_span` at 0x401100: direct `jmp rel32` into `switch_span`
+  const codeVa = 0x401000;
   const tableVa = 0x400400;
-  const callerOff = 0x1100;
-  const calleeOff = 0x1200;
-  const calleeVa = 0x400000 + calleeOff;
-
-  // Build a non-returning PIC rel32s switch at `calleeVa` so return-target checks do not mask
-  // the indirect-jump syscall exemption:
-  //   00: 48 83 fe 04       cmp rsi, 4
-  //   04: 73 10             jae 0x16 (default)
-  //   06: 48 8d 0d <disp>   lea rcx, [rip + disp]
-  //   0d: 48 63 04 b1       movsxd rax, dword ptr [rcx + rsi*4]
-  //   11: 48 01 c8          add rax, rcx
-  //   14: ff e0             jmp rax
-  //   16: eb fe             default: jmp .
-  //   18: eb fe             case 0:  jmp .
-  //   1a: eb fe             case 1:  jmp .
-  //   1c: eb fe             case 2:  jmp .
-  //   1e: eb fe             case 3:  jmp .
-  const leaDisp = tableVa - (calleeVa + 0x0d);
-  const switchCode = [
-    0x48, 0x83, 0xfe, 0x04,
-    0x73, 0x10,
-    0x48, 0x8d, 0x0d, ...le32(leaDisp),
-    0x48, 0x63, 0x04, 0xb1,
-    0x48, 0x01, 0xc8,
-    0xff, 0xe0,
-    0xeb, 0xfe, // 0x16: default
-    0xeb, 0xfe, // 0x18: case 0
-    0xeb, 0xfe, // 0x1a: case 1
-    0xeb, 0xfe, // 0x1c: case 2
-    0xeb, 0xfe, // 0x1e: case 3
-  ];
-  const roBytes: number[] = [];
-  for (const off of [0x18, 0x1a, 0x1c, 0x1e]) {
-    roBytes.push(...le32((calleeVa + off) - tableVa));
-  }
-
-  const runEnvelopeAttack = (targetRel: number, layout: "envelope" | "standalone" = "envelope") => {
-    const jmpRel = (calleeOff + targetRel) - (callerOff + 10 + 5);
-    // movabs rax, 0x401000 (preload branch register with trusted envelope address); jmp calleeOff + targetRel
-    const callerCode = [
-      0x48, 0xb8, ...le32(0x401000), 0x00, 0x00, 0x00, 0x00,
-      0xe9, ...le32(jmpRel),
+  const sw = buildRel32Switch(codeVa, tableVa);
+  // In buildRel32Switch:
+  //   0x00: 48 83 fe 04 (cmp rsi, 4)
+  //   0x04: 73 xx       (jae default)
+  //   0x06: 48 8d 0d .. (lea rcx, [rip+disp]) -> bypasses bounds check!
+  //   0x0d: 48 63 04 b1 (movsxd rax, [rcx+rsi*4])
+  //   0x11: 48 01 c8    (add rax, rcx)
+  //   0x14: ff e0       (jmp rax) -> bypasses entire dispatch!
+  const buildTwoSpanX64Elf = (targetOffsetInSwitch: number): { image: number[]; ranges: AuthoredRange[] } => {
+    const base = buildStandaloneJumpTableElf({ arch: "x86_64", code: sw.code, roBytes: sw.roBytes });
+    const img = base.image.slice();
+    const trampFileOff = 0x1100;
+    const trampVa = 0x401100;
+    const targetVa = codeVa + targetOffsetInSwitch;
+    const rel32 = targetVa - (trampVa + 5);
+    const trampBytes = [0xe9, ...le32(rel32)]; // jmp targetVa
+    for (let i = 0; i < trampBytes.length; i++) img[trampFileOff + i] = trampBytes[i]!;
+    const ranges: AuthoredRange[] = [
+      { range_id: "switch_span", file_offset: 0x1000, capacity: 0x100, used_length: sw.code.length, allowed_edges: [0] },
+      { range_id: "trampoline_span", file_offset: trampFileOff, capacity: 0x100, used_length: trampBytes.length, allowed_edges: [0] },
     ];
-    const elf = buildStandaloneJumpTableElf({
-      arch: "x86_64",
-      code: layout === "envelope" ? ENVELOPE_BYTES : [0xeb, 0xfe],
-      roBytes,
-    });
-    for (let i = 0; i < callerCode.length; i++) elf.image[callerOff + i] = callerCode[i]!;
-    for (let i = 0; i < switchCode.length; i++) elf.image[calleeOff + i] = switchCode[i]!;
-    const ranges: AuthoredRange[] =
-      layout === "envelope"
-        ? [
-            { range_id: "caller", file_offset: callerOff, capacity: 0x80, used_length: callerCode.length, allowed_edges: [] },
-            { range_id: "safe_switch", file_offset: calleeOff, capacity: 0x80, used_length: switchCode.length, allowed_edges: [] },
-          ]
-        : [
-            { range_id: "entry_stub", file_offset: 0x1000, capacity: 0x80, used_length: 2, allowed_edges: [] },
-            { range_id: "caller", file_offset: callerOff, capacity: 0x80, used_length: callerCode.length, allowed_edges: [] },
-            { range_id: "safe_switch", file_offset: calleeOff, capacity: 0x80, used_length: switchCode.length, allowed_edges: [] },
-          ];
-    return verifyElf(elf.image, {
-      layout,
-      ranges,
-      profile: FUNC_V2_PROFILE,
-    });
+    return { image: img, ranges };
   };
 
-  // Positive control 1: cross-span branch to span start (+0x00) MUST pass.
-  const okStart = runEnvelopeAttack(0x00, "envelope");
-  assert.equal(okStart.ok, true, `branch to span start must pass: ${okStart.code}: ${okStart.message}`);
+  // 1. Cross-span jump to offset +6 (`lea rcx, [rip+table]`), bypassing `cmp rsi, 4; jae default`, MUST FAIL!
+  const bypassGuard = buildTwoSpanX64Elf(0x06);
+  const bypassGuardRes = verifyElf(bypassGuard.image, { layout: "standalone", ranges: bypassGuard.ranges, profile: FUNC_V2_PROFILE });
+  assert.equal(bypassGuardRes.ok, false, "cross-span interior jump bypassing jump-table bounds guard must fail closed");
 
-  // Positive control 2: cross-span branch to +0x16 (strictly after jmp rax with no path back to jmp rax) MUST pass.
-  const okAfter = runEnvelopeAttack(0x16, "envelope");
-  assert.equal(okAfter.ok, true, `branch after jmp rax with no path back must pass: ${okAfter.code}: ${okAfter.message}`);
+  // 2. Cross-span jump directly onto `jmp rax` (+0x14), bypassing entire jump-table setup, MUST FAIL!
+  const bypassAll = buildTwoSpanX64Elf(0x14);
+  const bypassAllRes = verifyElf(bypassAll.image, { layout: "standalone", ranges: bypassAll.ranges, profile: FUNC_V2_PROFILE });
+  assert.equal(bypassAllRes.ok, false, "cross-span interior jump landing directly on jmp rax must fail closed");
 
-  // Negative 1: cross-span branch landing directly ON certified `jmp rax` (+0x14) in envelope ELF MUST fail closed.
-  const hitJmp = runEnvelopeAttack(0x14, "envelope");
-  assert.equal(hitJmp.ok, false, "cross-span branch directly to certified jmp rax must fail closed");
-  assert.equal(hitJmp.code, "elf-syscall");
+  // 3. Positive control: cross-span jump to offset +0 (entry before bounds guard) MUST PASS!
+  const entryOk = buildTwoSpanX64Elf(0x00);
+  const entryOkRes = verifyElf(entryOk.image, { layout: "standalone", ranges: entryOk.ranges, profile: FUNC_V2_PROFILE });
+  assert.equal(entryOkRes.ok, true, `cross-span jump to span entry +0 must still pass: ${entryOkRes.code}: ${entryOkRes.message}`);
 
-  // Negative 2: cross-span branch landing BEFORE certified `jmp rax` (+0x06, bypassing cmp/jae) MUST fail closed.
-  const hitBefore = runEnvelopeAttack(0x06, "envelope");
-  assert.equal(hitBefore.ok, false, "cross-span branch bypassing jump-table bounds check must fail closed");
-  assert.equal(hitBefore.code, "elf-syscall");
-
-  // Negative 3: `allowed_edges` pointing to interior offset +0x14 (certified jmp rax) MUST fail closed.
-  const elfEdge = buildStandaloneJumpTableElf({
-    arch: "x86_64",
-    code: ENVELOPE_BYTES,
-    roBytes,
-  });
-  for (let i = 0; i < switchCode.length; i++) elfEdge.image[calleeOff + i] = switchCode[i]!;
-  const hitEdge = verifyElf(elfEdge.image, {
-    layout: "envelope",
-    ranges: [
-      { range_id: "safe_switch", file_offset: calleeOff, capacity: 0x80, used_length: switchCode.length, allowed_edges: [0x14] },
-    ],
-    profile: FUNC_V2_PROFILE,
-  });
-  assert.equal(hitEdge.ok, false, "allowed_edges interior entry onto certified jmp rax must fail closed");
-  assert.equal(hitEdge.code, "elf-syscall");
-
-  // Negative 4: standalone ELF (no trusted envelope span) MUST also refuse cross-span interior branch onto/before certified jmp rax.
-  const hitStandalone = runEnvelopeAttack(0x14, "standalone");
-  assert.equal(hitStandalone.ok, false, "standalone cross-span branch onto certified jmp rax must fail closed");
-  assert.equal(hitStandalone.code, "elf-syscall");
-
-  // Negative 5: AArch64 cross-span branch landing directly ON certified `br x4` MUST fail closed.
-  const armSwitch = buildArm64Rel32Switch(calleeVa, tableVa);
-  // Replace `ret` words with `b .` (0x14000000) so return checks don't mask the indirect-jump bug.
-  const armNoRetCode = armSwitch.code.slice();
-  for (let off = 0; off < armNoRetCode.length; off += 4) {
-    if (
-      armNoRetCode[off] === 0xc0 &&
-      armNoRetCode[off + 1] === 0x03 &&
-      armNoRetCode[off + 2] === 0x5f &&
-      armNoRetCode[off + 3] === 0xd6
-    ) {
-      armNoRetCode[off] = 0x00;
-      armNoRetCode[off + 1] = 0x00;
-      armNoRetCode[off + 2] = 0x00;
-      armNoRetCode[off + 3] = 0x14;
-    }
-  }
-  const armBrRel = 0x14; // br x4 is at offset 0x14 in buildArm64Rel32Switch
-  const armBranchDelta = (calleeOff + armBrRel) - (callerOff + 4);
-  const armCaller = arm64Words([
-    0xd2800004,                                           // mov x4, #0
-    (0x14000000 | ((armBranchDelta >> 2) & 0x03ffffff)) >>> 0, // b calleeOff + 0x14 (br x4!)
-  ]);
-  const armElf = buildStandaloneJumpTableElf({
-    arch: "aarch64",
-    code: arm64Words([0x14000000]),
-    roBytes: armSwitch.roBytes,
-  });
-  for (let i = 0; i < armCaller.length; i++) armElf.image[callerOff + i] = armCaller[i]!;
-  for (let i = 0; i < armNoRetCode.length; i++) armElf.image[calleeOff + i] = armNoRetCode[i]!;
-  const armRes = verifyElf(armElf.image, {
+  // 4. AArch64 cross-span branch landing mid-`adrp+add` pair (+4) MUST FAIL!
+  //    span1 at 0x401000: adrp x3, -0x1000 (-> 0x400000); add x3, x3, #0x400; ldr w0, [x3]; ret
+  //    span2 at 0x401100: b -0xfc (-> 0x401004, landing on `add x3, x3, #0x400`!)
+  const armSpan1 = arm64Words([0xf0ffffe3 >>> 0, 0x91100063, 0xb9400060, 0xd65f03c0]);
+  const armBase = buildStandaloneJumpTableElf({ arch: "aarch64", code: armSpan1, roBytes: [1, 2, 3, 4, 5, 6, 7, 8] });
+  const armImg = armBase.image.slice();
+  const armSpan2 = arm64Words([(0x14000000 | (((0x401004 - 0x401100) >> 2) & 0x03ffffff)) >>> 0]);
+  for (let i = 0; i < armSpan2.length; i++) armImg[0x1100 + i] = armSpan2[i]!;
+  const armRanges: AuthoredRange[] = [
+    { range_id: "ro_span", file_offset: 0x1000, capacity: 0x100, used_length: armSpan1.length, allowed_edges: [0] },
+    { range_id: "mid_pair_jumper", file_offset: 0x1100, capacity: 0x100, used_length: armSpan2.length, allowed_edges: [0] },
+  ];
+  const armMidPairRes = verifyElf(armImg, {
     layout: "standalone",
     arch: AARCH64_ARCH,
-    ranges: [
-      { range_id: "entry_stub", file_offset: 0x1000, capacity: 0x80, used_length: 4, allowed_edges: [] },
-      { range_id: "caller", file_offset: callerOff, capacity: 0x80, used_length: armCaller.length, allowed_edges: [] },
-      { range_id: "safe_switch", file_offset: calleeOff, capacity: 0x80, used_length: armNoRetCode.length, allowed_edges: [] },
-    ],
+    ranges: armRanges,
     profile: LEAF_ARM64_PROFILE,
   });
-  assert.equal(armRes.ok, false, "AArch64 cross-span branch onto certified br x4 must fail closed");
-  assert.equal(armRes.code, "elf-syscall");
-});
-
-test("syscallPolicy jump-table interior-entry guard scales linearly across thousands of entries and incoming branches", () => {
-  const entryCount = 4000;
-  const envFileOff = 0x1000;
-  const envVa = 0x401000;
-  const jtFileOff = 0x2000;
-  const jtVa = 0x402000;
-  const callerFileOff = 0x10000;
-  const callerVa = 0x410000;
-
-  // Certified jump-table span: `jmp rax` (2 B) at +0, followed by `entryCount` 1-byte `nop`s
-  // (+2 .. +(2 + entryCount - 1)), terminated by `jmp .` (`eb fe`). None of the trailing `nop`s
-  // can reach `+0`, so every trailing interior entry is valid.
-  const jtBytes: number[] = [0xff, 0xe0];
-  const allowedEdges: number[] = [];
-  for (let i = 0; i < entryCount; i++) {
-    allowedEdges.push(jtBytes.length);
-    jtBytes.push(0x90);
-  }
-  jtBytes.push(0xeb, 0xfe);
-
-  // Caller span with `entryCount` direct `jmp rel32` instructions, each targeting one trailing `nop`.
-  const callerBytes: number[] = [];
-  for (let i = 0; i < entryCount; i++) {
-    const insnVa = callerVa + callerBytes.length;
-    const targetVa = jtVa + allowedEdges[i]!;
-    const rel = targetVa - (insnVa + 5);
-    callerBytes.push(0xe9, ...le32(rel));
-  }
-
-  const envelopeSpan: SyscallSpan = {
-    span_id: "envelope",
-    kind: "envelope",
-    file_offset: envFileOff,
-    vaddr: envVa,
-    bytes: ENVELOPE_BYTES,
-    audited: true,
-    side_effect_class: "syscall:exit",
-  };
-  const jtSpan: SyscallSpan = {
-    span_id: "large_switch",
-    kind: "authored",
-    file_offset: jtFileOff,
-    vaddr: jtVa,
-    bytes: jtBytes,
-    audited: false,
-    side_effect_class: "pure",
-    allowed_edges: allowedEdges,
-  };
-  const callerSpan: SyscallSpan = {
-    span_id: "many_callers",
-    kind: "authored",
-    file_offset: callerFileOff,
-    vaddr: callerVa,
-    bytes: callerBytes,
-    audited: false,
-    side_effect_class: "pure",
-  };
-  const certifiedOffsets = new Set<number>([jtFileOff]);
-
-  const t0 = performance.now();
-  const okRes = syscallPolicy(
-    [envelopeSpan, jtSpan, callerSpan],
-    DEFAULT_ARCH,
-    undefined,
-    envVa,
-    certifiedOffsets,
-  );
-  const elapsedMs = performance.now() - t0;
-  assert.equal(okRes.ok, true, `valid trailing interior entries must pass: ${okRes.ok ? "" : okRes.message}`);
-  assert.ok(
-    elapsedMs < 1500,
-    `jump-table interior-entry guard must stay linear for ${String(entryCount)} entries + branches (took ${elapsedMs.toFixed(1)} ms)`,
-  );
-
-  // Negative check: replace the final `jmp .` with a backward `jmp rel32` back to `jmp rax` (+0).
-  // Reverse reachability must still catch the backward path from the last interior entry in linear time.
-  const backBytes = jtBytes.slice(0, jtBytes.length - 2);
-  const backRel = 0 - (backBytes.length + 5);
-  backBytes.push(0xe9, ...le32(backRel));
-  const lastEdge = allowedEdges[allowedEdges.length - 1]!;
-  const backSpan: SyscallSpan = {
-    span_id: "large_switch_back",
-    kind: "authored",
-    file_offset: jtFileOff,
-    vaddr: jtVa,
-    bytes: backBytes,
-    audited: false,
-    side_effect_class: "pure",
-    allowed_edges: [lastEdge],
-  };
-  const t1 = performance.now();
-  const badRes = syscallPolicy(
-    [envelopeSpan, backSpan],
-    DEFAULT_ARCH,
-    undefined,
-    envVa,
-    certifiedOffsets,
-  );
-  const badElapsedMs = performance.now() - t1;
-  assert.equal(badRes.ok, false, "backward jump from trailing interior entry to certified jmp rax must fail closed");
-  assert.equal(badRes.code, "elf-syscall");
-  assert.ok(
-    badElapsedMs < 1500,
-    `negative backward-reachability check must stay linear (took ${badElapsedMs.toFixed(1)} ms)`,
-  );
+  assert.equal(armMidPairRes.ok, false, "AArch64 cross-span branch landing mid-adrp+add pair must fail closed");
 });

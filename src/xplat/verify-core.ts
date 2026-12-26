@@ -943,87 +943,16 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
   // Pass 2: Per-function CFG, constant stack depth, alignment, callee-saved, and post-call clobber verification.
   const entryOffsets = Array.from(internalEntrySet).sort((a, b) => a - b);
 
-  // Precompute which internal functions may write caller-reachable memory (directly via a `ptr_w`
-  // host slot, via any non-SP memory store, or transitively through another internal wrapper).
-  const fnMayWriteCallerMemory = new Set<number>();
-  const fnCalleeEdges = new Map<number, Set<number>>();
-  const spName = isa === "x86_64" ? "rsp" : "sp";
-  for (let fi = 0; fi < entryOffsets.length; fi++) {
-    const entryOff = entryOffsets[fi]!;
-    const startIdx = indexByOffset.get(entryOff);
-    if (startIdx === undefined) continue;
-    const seen = new Set<number>([startIdx]);
-    const q: number[] = [startIdx];
-    const callees = new Set<number>();
-    fnCalleeEdges.set(entryOff, callees);
-    for (let qi = 0; qi < q.length; qi++) {
-      const idx = q[qi]!;
-      const insn = insns[idx]!;
-      for (let mi = 0; mi < insn.memAccess.length; mi++) {
-        const ma = insn.memAccess[mi]!;
-        if ((ma.kind === "write" || ma.kind === "readwrite") && ma.base !== spName) {
-          fnMayWriteCallerMemory.add(entryOff);
-        }
-      }
-      if (isRetInsn(insn)) continue;
-      if (insn.branchKind === "call") {
-        const target = insn.branchTarget as number;
-        if (target < 0) {
-          const spec = allowedSlotByIndex.get(slotIndexFromOffset(target));
-          if (spec !== undefined) {
-            for (let ai = 0; ai < spec.args.length; ai++) {
-              if (spec.args[ai]!.kind === "ptr_w") {
-                fnMayWriteCallerMemory.add(entryOff);
-                break;
-              }
-            }
-            if (spec.noreturn) continue;
-          }
-        } else {
-          callees.add(target);
-        }
-        if (idx + 1 < insns.length && !seen.has(idx + 1)) {
-          seen.add(idx + 1);
-          q.push(idx + 1);
-        }
-      } else if (insn.branchKind === "jmp") {
-        const tIdx = indexByOffset.get(insn.branchTarget as number);
-        if (tIdx !== undefined && !seen.has(tIdx)) {
-          seen.add(tIdx);
-          q.push(tIdx);
-        }
-      } else if (insn.branchKind === "jcc") {
-        const tIdx = indexByOffset.get(insn.branchTarget as number);
-        if (tIdx !== undefined && !seen.has(tIdx)) {
-          seen.add(tIdx);
-          q.push(tIdx);
-        }
-        if (idx + 1 < insns.length && !seen.has(idx + 1)) {
-          seen.add(idx + 1);
-          q.push(idx + 1);
-        }
-      } else if (idx + 1 < insns.length && !seen.has(idx + 1)) {
-        seen.add(idx + 1);
-        q.push(idx + 1);
-      }
-    }
-  }
-  let propChanged = true;
-  while (propChanged) {
-    propChanged = false;
-    for (const [caller, callees] of fnCalleeEdges) {
-      if (fnMayWriteCallerMemory.has(caller)) continue;
-      for (const callee of callees) {
-        if (fnMayWriteCallerMemory.has(callee)) {
-          fnMayWriteCallerMemory.add(caller);
-          propChanged = true;
-          break;
-        }
-      }
-    }
-  }
-
-  const fnAnalysisByOffset = new Map<number, FunctionAnalysis>();
+  type FnCfgPass = {
+    readonly entryOff: number;
+    readonly entryIdx: number;
+    readonly depthAtEntry: Map<number, number>;
+    readonly succMap: Map<number, number[]>;
+    readonly internalCalls: InternalCallEdge[];
+    readonly localMaxStack: number;
+    readonly hasRet: boolean;
+  };
+  const fnCfgPasses: FnCfgPass[] = [];
 
   for (let fi = 0; fi < entryOffsets.length; fi++) {
     const entryOff = entryOffsets[fi]!;
@@ -1164,6 +1093,78 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         dfsFrames.push(entered);
       }
     }
+
+    fnCfgPasses.push({ entryOff, entryIdx, depthAtEntry, succMap, internalCalls, localMaxStack, hasRet });
+  }
+
+  // Precompute which internal functions may write caller-reachable memory: directly via a `ptr_w`
+  // host slot, via any non-SP memory store, via an SP-relative store at or above entry SP (or
+  // indexed / unbounded), or transitively through another internal wrapper.
+  const fnMayWriteCallerMemory = new Set<number>();
+  const fnCalleeEdges = new Map<number, Set<number>>();
+  const spName = isa === "x86_64" ? "rsp" : "sp";
+  for (let fi = 0; fi < fnCfgPasses.length; fi++) {
+    const pass = fnCfgPasses[fi]!;
+    const entryOff = pass.entryOff;
+    const callees = new Set<number>();
+    fnCalleeEdges.set(entryOff, callees);
+    for (let ci = 0; ci < pass.internalCalls.length; ci++) {
+      callees.add(pass.internalCalls[ci]!.calleeOffset);
+    }
+    for (const [idx, curDepth] of pass.depthAtEntry) {
+      const insn = insns[idx]!;
+      if (insn.opClass === "string") {
+        fnMayWriteCallerMemory.add(entryOff);
+      }
+      const isUnboundedBitTest = isa === "x86_64" && insn.opClass === "bittest" && insn.srcReg !== null;
+      const baseDepthForWrite = isa === "x86_64" && insn.opClass === "pop" ? curDepth + stackDeltas[idx]! : curDepth;
+      for (let mi = 0; mi < insn.memAccess.length; mi++) {
+        const ma = insn.memAccess[mi]!;
+        if (ma.kind !== "write" && ma.kind !== "readwrite") continue;
+        if (ma.base !== spName) {
+          fnMayWriteCallerMemory.add(entryOff);
+        } else {
+          const writeWidth = ma.width > 0 ? ma.width : 8;
+          if (isUnboundedBitTest || ma.index !== null || ma.width <= 0 || ma.disp + writeWidth > baseDepthForWrite) {
+            fnMayWriteCallerMemory.add(entryOff);
+          }
+        }
+      }
+      if (insn.branchKind === "call") {
+        const target = insn.branchTarget as number;
+        if (target < 0) {
+          const spec = allowedSlotByIndex.get(slotIndexFromOffset(target));
+          if (spec !== undefined) {
+            for (let ai = 0; ai < spec.args.length; ai++) {
+              if (spec.args[ai]!.kind === "ptr_w") {
+                fnMayWriteCallerMemory.add(entryOff);
+                break;
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  let propChanged = true;
+  while (propChanged) {
+    propChanged = false;
+    for (const [caller, callees] of fnCalleeEdges) {
+      if (fnMayWriteCallerMemory.has(caller)) continue;
+      for (const callee of callees) {
+        if (fnMayWriteCallerMemory.has(callee)) {
+          fnMayWriteCallerMemory.add(caller);
+          propChanged = true;
+          break;
+        }
+      }
+    }
+  }
+
+  const fnAnalysisByOffset = new Map<number, FunctionAnalysis>();
+
+  for (let fi = 0; fi < fnCfgPasses.length; fi++) {
+    const { entryOff, entryIdx, depthAtEntry, succMap, internalCalls, localMaxStack, hasRet } = fnCfgPasses[fi]!;
 
     // 2b: Forward dataflow over defined registers & callee-saved preservation.
     const inState = new Map<number, FlowState>();
@@ -1328,11 +1329,18 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         if (insn.opWidth >= 64 && insn.opName === "stp" && insn.readsRegs.length >= 2) {
           const r0 = arm64CalleeSavedKey(insn.readsRegs[0]!);
           const r1 = arm64CalleeSavedKey(insn.readsRegs[1]!);
-          if (r0.length > 0 && state.preserved.has(r0)) nextSlots.set(off0, r0);
-          if (r1.length > 0 && state.preserved.has(r1)) nextSlots.set(off0 - ma.width, r1);
+          if (r0.length > 0 && state.preserved.has(r0) && off0 >= 8 && off0 <= nextDepth) {
+            nextSlots.set(off0, r0);
+          }
+          const off1 = off0 - ma.width;
+          if (r1.length > 0 && state.preserved.has(r1) && off1 >= 8 && off1 <= nextDepth) {
+            nextSlots.set(off1, r1);
+          }
         } else if (insn.opWidth >= 64 && insn.opName === "str" && insn.readsRegs.length >= 1) {
           const r0 = arm64CalleeSavedKey(insn.readsRegs[0]!);
-          if (r0.length > 0 && state.preserved.has(r0)) nextSlots.set(off0, r0);
+          if (r0.length > 0 && state.preserved.has(r0) && off0 >= 8 && off0 <= nextDepth) {
+            nextSlots.set(off0, r0);
+          }
         }
       } else if (
         isa === "aarch64" &&

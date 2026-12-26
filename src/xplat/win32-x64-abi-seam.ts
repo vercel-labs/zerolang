@@ -403,20 +403,24 @@ export function verifyWin32X64AbiSeam(
       const FRAME_ACTIVE = 1;
       const RSP_RESTORED = 2;
       const READY_RET = 3;
+      // Frame-alias offset lattice per register:
+      //   `< 0`: exact known negative offset below `rbp` (`rbp + off`)
+      //   `0` (`ALIAS_ANY`): arbitrary or non-negative frame/stack alias (all stores rejected)
+      const ALIAS_ANY = 0;
       const prologFrameSize = bytes[11]!;
 
       const stateAt = new Map<number, number>();
-      const aliasAt = new Map<number, Set<string>>();
+      const aliasAt = new Map<number, Map<string, number>>();
       const worklist: number[] = [4];
       stateAt.set(4, FRAME_ACTIVE);
-      aliasAt.set(4, new Set<string>());
+      aliasAt.set(4, new Map<string, number>());
       let hasReturnOrTrap = false;
 
       const pushEdge = (
         targetIdx: number,
         nextState: number,
         fromOff: number,
-        nextAliases?: ReadonlySet<string>,
+        nextAliases?: ReadonlyMap<string, number>,
       ): VerifyWin32AbiSeamResult | null => {
         if (targetIdx < 4 || targetIdx >= items.length) {
           return {
@@ -428,10 +432,10 @@ export function verifyWin32X64AbiSeam(
           };
         }
         const prev = stateAt.get(targetIdx);
-        const incomingAlias = nextAliases ?? new Set<string>();
+        const incomingAlias = nextAliases ?? new Map<string, number>();
         if (prev === undefined) {
           stateAt.set(targetIdx, nextState);
-          aliasAt.set(targetIdx, new Set<string>(incomingAlias));
+          aliasAt.set(targetIdx, new Map<string, number>(incomingAlias));
           worklist.push(targetIdx);
           return null;
         }
@@ -447,9 +451,13 @@ export function verifyWin32X64AbiSeam(
         const curAlias = aliasAt.get(targetIdx);
         if (curAlias !== undefined) {
           let grew = false;
-          for (const r of incomingAlias) {
-            if (!curAlias.has(r)) {
-              curAlias.add(r);
+          for (const [r, incOff] of incomingAlias) {
+            const curOff = curAlias.get(r);
+            if (curOff === undefined) {
+              curAlias.set(r, incOff);
+              grew = true;
+            } else if (curOff !== ALIAS_ANY && curOff !== incOff) {
+              curAlias.set(r, ALIAS_ANY);
               grew = true;
             }
           }
@@ -461,7 +469,7 @@ export function verifyWin32X64AbiSeam(
       while (worklist.length > 0) {
         const idx = worklist.pop()!;
         const st = stateAt.get(idx)!;
-        const curAliases = aliasAt.get(idx) ?? new Set<string>();
+        const curAliases = aliasAt.get(idx) ?? new Map<string, number>();
         const it = items[idx]!;
 
         if (it.kind === "ud2") {
@@ -478,7 +486,7 @@ export function verifyWin32X64AbiSeam(
               message: `IAT call in '${ch.name}' occurs outside FRAME_ACTIVE state`,
             };
           }
-          const afterCallAliases = new Set<string>(curAliases);
+          const afterCallAliases = new Map<string, number>(curAliases);
           for (const vr of ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11"]) afterCallAliases.delete(vr);
           const e = pushEdge(idx + 1, FRAME_ACTIVE, it.off, afterCallAliases);
           if (e !== null) return e;
@@ -551,7 +559,7 @@ export function verifyWin32X64AbiSeam(
           };
         }
 
-        const nextAliases = new Set<string>(curAliases);
+        const nextAliases = new Map<string, number>(curAliases);
         if (ch.name !== "_start") {
           // Reject any memory store that could overwrite the saved caller rbp ([rbp+0..+7]),
           // saved return address ([rbp+8..+15]), or caller frame ([rbp+16+]).
@@ -579,41 +587,119 @@ export function verifyWin32X64AbiSeam(
                   message: `Chunk '${ch.name}' writes outside local prolog frame via [rsp + ${String(ma.disp)}] (frame=${String(prologFrameSize)} B)`,
                 };
               }
-            } else if (
-              (ma.base !== null && curAliases.has(normX64Reg(ma.base))) ||
-              (ma.index !== null && curAliases.has(normX64Reg(ma.index)))
-            ) {
-              return {
-                ok: false,
-                code: "win32-abi-seam-frame-clobber",
-                chunk: ch.name,
-                offset: it.off,
-                message: `Chunk '${ch.name}' writes through frame-pointer alias register '${ma.base ?? ma.index ?? "?"}'`,
-              };
+            } else {
+              const baseAlias = ma.base !== null ? curAliases.get(normX64Reg(ma.base)) : undefined;
+              const indexAliased = ma.index !== null && curAliases.has(normX64Reg(ma.index));
+              if (indexAliased) {
+                return {
+                  ok: false,
+                  code: "win32-abi-seam-frame-clobber",
+                  chunk: ch.name,
+                  offset: it.off,
+                  message: `Chunk '${ch.name}' writes through frame-pointer alias index register '${ma.index ?? "?"}'`,
+                };
+              }
+              if (baseAlias !== undefined) {
+                if (
+                  baseAlias >= 0 ||
+                  ma.index !== null ||
+                  baseAlias + ma.disp >= 0 ||
+                  baseAlias + ma.disp + wBytes > 0
+                ) {
+                  return {
+                    ok: false,
+                    code: "win32-abi-seam-frame-clobber",
+                    chunk: ch.name,
+                    offset: it.off,
+                    message: `Chunk '${ch.name}' writes through frame-pointer alias register '${ma.base ?? "?"}' (rbp${String(baseAlias)}+${String(ma.disp)}, width=${String(wBytes)})`,
+                  };
+                }
+              }
             }
           }
 
-          // Track registers that alias `rbp`, `rsp`, or another frame-alias register
-          // (allowing `lea dst, [rbp - k]` strictly inside local frame when `k > 0` and no index).
-          const isSafeLocalLea =
-            ins.opName === "lea" &&
-            ins.memAccess.length === 1 &&
-            ins.memAccess[0]!.base === "rbp" &&
-            ins.memAccess[0]!.index === null &&
-            ins.memAccess[0]!.disp < 0;
+          // Track registers that alias `rbp`, `rsp`, or another frame-alias register, preserving
+          // exact negative `rbp` offsets for `lea`/`add`/`sub`/`mov` and failing closed (`ALIAS_ANY`)
+          // whenever arithmetic reaches `>= 0` or is non-constant.
           const isLoad = ins.opName !== "lea" && ins.memAccess.some((m) => m.kind === "read" || m.kind === "readwrite");
-          const readsFrameAlias =
-            !isSafeLocalLea &&
+          let handledAliasUpdate = false;
+          if (ins.opName === "lea" && ins.opWidth === 64 && ins.memAccess.length === 1 && ins.writesRegs.length === 1) {
+            const dst = normX64Reg(ins.writesRegs[0]!);
+            if (dst !== "rsp" && dst !== "rbp") {
+              handledAliasUpdate = true;
+              const m = ins.memAccess[0]!;
+              const baseNorm = m.base !== null ? normX64Reg(m.base) : null;
+              const idxNorm = m.index !== null ? normX64Reg(m.index) : null;
+              if (idxNorm === null && baseNorm === "rbp") {
+                nextAliases.set(dst, m.disp < 0 ? m.disp : ALIAS_ANY);
+              } else if (idxNorm === null && baseNorm !== null && curAliases.has(baseNorm)) {
+                const bo = curAliases.get(baseNorm)!;
+                const nextOff = bo < 0 ? bo + m.disp : ALIAS_ANY;
+                nextAliases.set(dst, nextOff < 0 ? nextOff : ALIAS_ANY);
+              } else if (
+                (baseNorm !== null && (baseNorm === "rsp" || baseNorm === "rbp" || curAliases.has(baseNorm))) ||
+                (idxNorm !== null && (idxNorm === "rsp" || idxNorm === "rbp" || curAliases.has(idxNorm)))
+              ) {
+                nextAliases.set(dst, ALIAS_ANY);
+              } else {
+                nextAliases.delete(dst);
+              }
+            }
+          } else if (
+            (ins.opName === "add" || ins.opName === "sub") &&
+            ins.opWidth === 64 &&
             !isLoad &&
-            ins.readsRegs.some((r) => {
-              const nr = normX64Reg(r);
-              return nr === "rbp" || nr === "rsp" || curAliases.has(nr);
-            });
-          for (let wi = 0; wi < ins.writesRegs.length; wi++) {
-            const nr = normX64Reg(ins.writesRegs[wi]!);
-            if (nr === "rsp" || nr === "rbp") continue;
-            if (readsFrameAlias) nextAliases.add(nr);
-            else nextAliases.delete(nr);
+            ins.immediate !== null &&
+            ins.srcReg === null &&
+            ins.dstReg !== null
+          ) {
+            const dst = normX64Reg(ins.dstReg);
+            if (dst !== "rsp" && dst !== "rbp" && curAliases.has(dst)) {
+              handledAliasUpdate = true;
+              const curOff = curAliases.get(dst)!;
+              const nextOff =
+                curOff < 0
+                  ? ins.opName === "add"
+                    ? curOff + ins.immediate
+                    : curOff - ins.immediate
+                  : ALIAS_ANY;
+              nextAliases.set(dst, nextOff < 0 ? nextOff : ALIAS_ANY);
+            }
+          } else if (
+            ins.opName === "mov" &&
+            ins.opWidth === 64 &&
+            !isLoad &&
+            ins.memAccess.length === 0 &&
+            ins.srcReg !== null &&
+            ins.dstReg !== null
+          ) {
+            const dst = normX64Reg(ins.dstReg);
+            const src = normX64Reg(ins.srcReg);
+            if (dst !== "rsp" && dst !== "rbp") {
+              handledAliasUpdate = true;
+              if (src === "rbp" || src === "rsp") {
+                nextAliases.set(dst, ALIAS_ANY);
+              } else if (curAliases.has(src)) {
+                nextAliases.set(dst, curAliases.get(src)!);
+              } else {
+                nextAliases.delete(dst);
+              }
+            }
+          }
+
+          if (!handledAliasUpdate) {
+            const readsFrameAlias =
+              !isLoad &&
+              ins.readsRegs.some((r) => {
+                const nr = normX64Reg(r);
+                return nr === "rbp" || nr === "rsp" || curAliases.has(nr);
+              });
+            for (let wi = 0; wi < ins.writesRegs.length; wi++) {
+              const nr = normX64Reg(ins.writesRegs[wi]!);
+              if (nr === "rsp" || nr === "rbp") continue;
+              if (readsFrameAlias) nextAliases.set(nr, ALIAS_ANY);
+              else nextAliases.delete(nr);
+            }
           }
 
           for (let wi = 0; wi < ins.writesRegs.length; wi++) {

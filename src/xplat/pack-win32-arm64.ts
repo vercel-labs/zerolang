@@ -342,12 +342,22 @@ export function extractWin32Arm64CoreUnwindEntries(
       // 1. stp x29, x30, [sp, #-N]! (pre-indexed frame allocation + fp/lr save)
       if (
         ins.opName === "stp" &&
-        ins.readsRegs.includes("x29") &&
-        ins.readsRegs.includes("x30") &&
-        ins.writesRegs.includes("sp") &&
-        ins.memAccess.length > 0 &&
+        ins.opWidth === 64 &&
+        ins.writeback === "pre" &&
+        ins.srcReg === "x29" &&
+        ins.srcReg2 === "x30" &&
+        ins.readsRegs.length === 3 &&
+        ins.readsRegs[0] === "x29" &&
+        ins.readsRegs[1] === "x30" &&
+        ins.readsRegs[2] === "sp" &&
+        ins.writesRegs.length === 1 &&
+        ins.writesRegs[0] === "sp" &&
+        ins.memAccess.length === 2 &&
         ins.memAccess[0]!.base === "sp" &&
-        ins.memAccess[0]!.disp < 0
+        ins.memAccess[0]!.index === null &&
+        ins.memAccess[0]!.width === 8 &&
+        ins.memAccess[0]!.disp < 0 &&
+        ins.immediate === ins.memAccess[0]!.disp
       ) {
         const alloc = -ins.memAccess[0]!.disp;
         if (alloc % 16 !== 0 || alloc < 16 || alloc > 512) {
@@ -366,8 +376,10 @@ export function extractWin32Arm64CoreUnwindEntries(
       // 2. sub sp, sp, #N
       if (
         ins.opName === "sub" &&
+        ins.opWidth === 64 &&
         ins.dstReg === "sp" &&
         ins.srcReg === "sp" &&
+        ins.srcReg2 === null &&
         ins.immediate !== null &&
         ins.immediate > 0
       ) {
@@ -388,11 +400,19 @@ export function extractWin32Arm64CoreUnwindEntries(
       // 3. stp x29, x30, [sp, #off] (non-writeback)
       if (
         ins.opName === "stp" &&
-        ins.readsRegs.includes("x29") &&
-        ins.readsRegs.includes("x30") &&
-        !ins.writesRegs.includes("sp") &&
-        ins.memAccess.length > 0 &&
+        ins.opWidth === 64 &&
+        ins.writeback === "none" &&
+        ins.srcReg === "x29" &&
+        ins.srcReg2 === "x30" &&
+        ins.readsRegs.length === 3 &&
+        ins.readsRegs[0] === "x29" &&
+        ins.readsRegs[1] === "x30" &&
+        ins.readsRegs[2] === "sp" &&
+        ins.writesRegs.length === 0 &&
+        ins.memAccess.length === 2 &&
         ins.memAccess[0]!.base === "sp" &&
+        ins.memAccess[0]!.index === null &&
+        ins.memAccess[0]!.width === 8 &&
         ins.memAccess[0]!.disp >= 0 &&
         ins.memAccess[0]!.disp <= 504 &&
         ins.memAccess[0]!.disp % 8 === 0
@@ -404,13 +424,17 @@ export function extractWin32Arm64CoreUnwindEntries(
       // 4. stp x(19+k), x(20+k), [sp, #off] (non-writeback)
       if (
         ins.opName === "stp" &&
-        !ins.writesRegs.includes("sp") &&
-        ins.memAccess.length > 0 &&
+        ins.opWidth === 64 &&
+        ins.writeback === "none" &&
+        ins.writesRegs.length === 0 &&
+        ins.memAccess.length === 2 &&
         ins.memAccess[0]!.base === "sp" &&
+        ins.memAccess[0]!.index === null &&
+        ins.memAccess[0]!.width === 8 &&
         ins.memAccess[0]!.disp >= 0 &&
         ins.memAccess[0]!.disp <= 504 &&
         ins.memAccess[0]!.disp % 8 === 0 &&
-        ins.readsRegs.length >= 2
+        ins.readsRegs.length === 3
       ) {
         const r0 = parseCalleeSavedRegIndex(ins.readsRegs[0]!);
         const r1 = parseCalleeSavedRegIndex(ins.readsRegs[1]!);
@@ -423,9 +447,13 @@ export function extractWin32Arm64CoreUnwindEntries(
       // 5. str x(19+k), [sp, #off] (non-writeback)
       if (
         ins.opName === "str" &&
-        !ins.writesRegs.includes("sp") &&
-        ins.memAccess.length > 0 &&
+        ins.opWidth === 64 &&
+        ins.writeback === "none" &&
+        ins.writesRegs.length === 0 &&
+        ins.memAccess.length === 1 &&
         ins.memAccess[0]!.base === "sp" &&
+        ins.memAccess[0]!.index === null &&
+        ins.memAccess[0]!.width === 8 &&
         ins.memAccess[0]!.disp >= 0 &&
         ins.memAccess[0]!.disp <= 504 &&
         ins.memAccess[0]!.disp % 8 === 0 &&
@@ -441,9 +469,14 @@ export function extractWin32Arm64CoreUnwindEntries(
       // 6. mov x29, sp (set_fp)
       if (
         (ins.opName === "mov" || ins.opName === "add") &&
+        ins.opWidth === 64 &&
         ins.dstReg === "x29" &&
         ins.srcReg === "sp" &&
-        (ins.immediate === null || ins.immediate === 0)
+        ins.srcReg2 === null &&
+        (ins.src2Modifier === null || ins.src2Modifier === undefined) &&
+        (ins.immediate === null || ins.immediate === 0) &&
+        ins.readsRegs.length === 1 &&
+        ins.writesRegs.length === 1
       ) {
         prologOps.push([ARM64_UWOP_SET_FP]);
         hasFp = true;
@@ -466,19 +499,49 @@ export function extractWin32Arm64CoreUnwindEntries(
           const prev = fnInsns[k]!;
           const isPostLdpFpLr =
             prev.opName === "ldp" &&
-            prev.writesRegs.includes("x29") &&
-            prev.writesRegs.includes("x30") &&
-            prev.writesRegs.includes("sp");
-          const isAddSp = prev.opName === "add" && prev.dstReg === "sp" && prev.srcReg === "sp";
+            prev.opWidth === 64 &&
+            prev.writeback === "post" &&
+            prev.dstReg === "x29" &&
+            prev.srcReg2 === "x30" &&
+            prev.writesRegs.length === 3 &&
+            prev.writesRegs[0] === "x29" &&
+            prev.writesRegs[1] === "x30" &&
+            prev.writesRegs[2] === "sp" &&
+            prev.memAccess.length === 2 &&
+            prev.memAccess[0]!.base === "sp" &&
+            prev.memAccess[0]!.index === null &&
+            prev.memAccess[0]!.width === 8 &&
+            prev.memAccess[0]!.disp === 0 &&
+            prev.immediate !== null &&
+            prev.immediate > 0 &&
+            prev.immediate % 16 === 0;
+          const isAddSp =
+            prev.opName === "add" &&
+            prev.opWidth === 64 &&
+            prev.dstReg === "sp" &&
+            prev.srcReg === "sp" &&
+            prev.srcReg2 === null &&
+            prev.immediate !== null &&
+            prev.immediate > 0 &&
+            prev.immediate % 16 === 0;
           const isMovSpFp =
             (prev.opName === "mov" || prev.opName === "add") &&
+            prev.opWidth === 64 &&
             prev.dstReg === "sp" &&
             prev.srcReg === "x29" &&
-            (prev.immediate === null || prev.immediate === 0);
+            prev.srcReg2 === null &&
+            (prev.src2Modifier === null || prev.src2Modifier === undefined) &&
+            (prev.immediate === null || prev.immediate === 0) &&
+            prev.readsRegs.length === 1 &&
+            prev.writesRegs.length === 1;
           const isLdpRestore =
             (prev.opName === "ldp" || prev.opName === "ldr") &&
+            prev.opWidth === 64 &&
+            prev.writeback === "none" &&
             prev.memAccess.length > 0 &&
             prev.memAccess[0]!.base === "sp" &&
+            prev.memAccess[0]!.index === null &&
+            prev.memAccess[0]!.width === 8 &&
             !prev.writesRegs.includes("sp");
           if (isPostLdpFpLr || isAddSp || isMovSpFp || isLdpRestore) {
             epilogIndices.add(k);

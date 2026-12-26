@@ -2313,6 +2313,77 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   const certifiedIndirectJumpOffsets = new Set<number>();
   const certifiedJumpTableTargetVas = new Set<number>();
 
+  /* Every declared indirect target is looked up per decoded `endbr64`, so the list is held
+   * as a set, and a list longer than the image's byte count (the most distinct addresses an
+   * image can hold) is refused before the lookup table is built. */
+  const declaredTargets: readonly number[] = options.indirectTargets ?? [];
+  if (declaredTargets.length > image.length) {
+    return refuse(
+      "elf-cet",
+      "the declared indirect targets are more than the image has bytes (" + String(image.length) + ")",
+      null,
+      "CET indirect targets",
+    );
+  }
+  const indirectTargets = new Set<number>(declaredTargets);
+
+  // Collect every external interior entry (`rel > 0`) into each span — from cross-span direct
+  // branches/calls, `e_entry`, declared `indirectTargets`, and `allowed_edges` — BEFORE jump-table
+  // certification so no cross-span branch can bypass a span's bounds guard, dispatch setup,
+  // AArch64 `adrp+add` pair, or syscall policy.
+  const interiorEntriesBySpan = new Map<string, Set<number>>();
+  const addInteriorEntry = (spanId: string, rel: number): void => {
+    if (rel <= 0) return;
+    let set = interiorEntriesBySpan.get(spanId);
+    if (set === undefined) {
+      set = new Set<number>();
+      interiorEntriesBySpan.set(spanId, set);
+    }
+    set.add(rel);
+  };
+  for (const span of spans) {
+    if (span.used === 0) continue;
+    if (entry > span.vaddr && entry < span.vaddr + span.used) {
+      addInteriorEntry(span.id, entry - span.vaddr);
+    }
+    const edges = allowedEdgesBySpan.get(span.id);
+    if (edges !== undefined) {
+      for (const edge of edges) {
+        if (edge > 0 && edge < span.used) addInteriorEntry(span.id, edge);
+      }
+    }
+    for (const target of indirectTargets) {
+      if (target > span.vaddr && target < span.vaddr + span.used) {
+        addInteriorEntry(span.id, target - span.vaddr);
+      }
+    }
+  }
+  for (const srcSpan of spans) {
+    if (srcSpan.used === 0) continue;
+    const srcBytes: number[] = [];
+    for (let i = srcSpan.offset; i < srcSpan.offset + srcSpan.used; i++) {
+      srcBytes.push(image[i] as number);
+    }
+    const srcDec = decodeSpanMemoized(decodeMemo, arch, srcSpan.offset, srcBytes);
+    if (srcDec.ok === false) continue;
+    for (let i = 0; i < srcDec.insns.length; i++) {
+      const insn = srcDec.insns[i]!;
+      if (insn.branchTarget === null) continue;
+      const targetVa = srcSpan.vaddr + insn.branchTarget;
+      for (const dstSpan of spans) {
+        if (dstSpan.id === srcSpan.id || dstSpan.used === 0) continue;
+        if (targetVa > dstSpan.vaddr && targetVa < dstSpan.vaddr + dstSpan.used) {
+          addInteriorEntry(dstSpan.id, targetVa - dstSpan.vaddr);
+        }
+      }
+    }
+  }
+  const extraEntriesForSpan = (spanId: string): number[] | null => {
+    const set = interiorEntriesBySpan.get(spanId);
+    if (set === undefined || set.size === 0) return null;
+    return Array.from(set).sort((a, b) => a - b);
+  };
+
   // Certify read-only constant jump tables BEFORE the CET and BTI landing-pad scans so
   // every certified jump-table target VA is registered as an authorized jump landing site
   // (requiring `endbr64` under CET or `bti j`/`bti jc` under BTI/PAC) while any uncertified
@@ -2350,6 +2421,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         spanBytes.length,
         activeProfile,
         jtCtx,
+        extraEntriesForSpan(span.id),
       );
       if (cert.ok && cert.jumpTables > 0) {
         certifiedJumpTableSpans.add(span.id);
@@ -2362,19 +2434,6 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       }
     }
   }
-  /* Every declared indirect target is looked up per decoded `endbr64`, so the list is held
-   * as a set, and a list longer than the image's byte count (the most distinct addresses an
-   * image can hold) is refused before the lookup table is built. */
-  const declaredTargets: readonly number[] = options.indirectTargets ?? [];
-  if (declaredTargets.length > image.length) {
-    return refuse(
-      "elf-cet",
-      "the declared indirect targets are more than the image has bytes (" + String(image.length) + ")",
-      null,
-      "CET indirect targets",
-    );
-  }
-  const indirectTargets = new Set<number>(declaredTargets);
   if (cetPolicy === "required") {
     if (base.elf.hardening.cet_ibt === false || base.elf.hardening.cet_shstk === false) {
       return refuse(
@@ -2980,6 +3039,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         bytes.length,
         activeProfile,
         jtCtx,
+        extraEntriesForSpan(span.id),
       );
       if (cert.ok === false) {
         return refuse(

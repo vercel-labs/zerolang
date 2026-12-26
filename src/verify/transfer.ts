@@ -40,6 +40,7 @@ import {
   isInt,
   isLength,
   isPtr,
+  isSyntheticRoRegionId,
   joinState,
   joinVal,
   markWritten,
@@ -3551,6 +3552,7 @@ export function solveFlow(
   callerContract: RoutineContract | null = null,
   stepInsn: StepInsnFn = applyInsn,
   allowedSyscalls: AllowedRangeSyscalls | null = null,
+  extraEntryIndices: readonly number[] | null = null,
 ): FlowOutcome {
   const states: (FlowState | null)[] = [];
   for (let i = 0; i < cfg.n; i++) {
@@ -3655,6 +3657,15 @@ export function solveFlow(
   };
 
   pushWork(0);
+  if (extraEntryIndices !== null) {
+    for (let ei = 0; ei < extraEntryIndices.length; ei++) {
+      const eIdx = extraEntryIndices[ei] as number;
+      if (eIdx > 0 && eIdx < cfg.n) {
+        states[eIdx] = normalizeState(copyState(initial));
+        pushWork(eIdx);
+      }
+    }
+  }
   let steps = 0;
   const limit = cfg.n * 64 + 64;
 
@@ -3723,7 +3734,16 @@ export function solveFlow(
   };
 
   while (heapSize > 0) {
-    steps += 1;
+    const index = popWork();
+    const state = states[index] ?? null;
+    if (state === null) {
+      continue;
+    }
+    let synthRoCount = 0;
+    for (let ri = 0; ri < state.regions.length; ri++) {
+      if (isSyntheticRoRegionId(state.regions[ri]!.id)) synthRoCount += 1;
+    }
+    steps += 1 + synthRoCount;
     if (steps > limit) {
       return {
         ok: false,
@@ -3734,11 +3754,6 @@ export function solveFlow(
           "the abstract interpretation did not converge, which means a loop changes its facts on every iteration",
         ),
       };
-    }
-    const index = popWork();
-    const state = states[index] ?? null;
-    if (state === null) {
-      continue;
     }
     const insn = insns[index] as DecodedInsn;
     const applied = stepInsn(state, insn, profile, callTargets, callerContract, walkHints, allowedSyscalls);

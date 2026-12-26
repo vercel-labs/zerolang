@@ -210,6 +210,13 @@ function normArm64Gpr(reg: string): string {
     if (n === "zr") return "xzr";
     return `x${n}`;
   }
+  if (
+    reg.length >= 2 &&
+    (reg[0] === "q" || reg[0] === "d" || reg[0] === "s" || reg[0] === "h" || reg[0] === "b")
+  ) {
+    const n = Number(reg.slice(1));
+    if (Number.isInteger(n) && n >= 0 && n <= 31) return `v${String(n)}`;
+  }
   return reg;
 }
 
@@ -363,6 +370,8 @@ export function verifyDarwinAbiSeam(
     const preservedAt = new Map<number, Set<string>>();
     const savedAt = new Map<number, Map<number, string>>();
     const spDerivedAt = new Map<number, Set<string>>();
+    const spDerivedSlotsAt = new Map<number, Set<number>>();
+    const spDerivedEscapedAt = new Map<number, boolean>();
 
     const initPres = new Set<string>(ARM64_CALLEE_SAVED_SET);
     depthAt.set(0, 0);
@@ -376,6 +385,8 @@ export function verifyDarwinAbiSeam(
     preservedAt.set(0, initPres);
     savedAt.set(0, new Map<number, string>());
     spDerivedAt.set(0, new Set<string>());
+    spDerivedSlotsAt.set(0, new Set<number>());
+    spDerivedEscapedAt.set(0, false);
 
     const chunkSyscalls = new Set<number>();
     const queue: number[] = [0];
@@ -391,6 +402,8 @@ export function verifyDarwinAbiSeam(
       const curPres = preservedAt.get(off)!;
       const curSaved = savedAt.get(off)!;
       const curSpDerived = spDerivedAt.get(off)!;
+      const curSpDerivedSlots = spDerivedSlotsAt.get(off)!;
+      const curSpDerivedEscaped = spDerivedEscapedAt.get(off)!;
 
       // 1. Check `svc #0x80` syscall constant proof across ALL paths reaching this offset.
       if (insn.opClass === "syscall" || insn.opName === "svc") {
@@ -462,6 +475,8 @@ export function verifyDarwinAbiSeam(
       const nextPres = new Set<string>(curPres);
       const nextSaved = new Map<number, string>(curSaved);
       const nextSpDerived = new Set<string>(curSpDerived);
+      const nextSpDerivedSlots = new Set<number>(curSpDerivedSlots);
+      let nextSpDerivedEscaped = curSpDerivedEscaped;
 
       // Update SP depth from stack arithmetic or pre/post-indexed SP load/store.
       // Fail closed on ANY other instruction that writes `sp` (e.g. `mov sp, x0` / `add sp, sp, x0`).
@@ -489,15 +504,19 @@ export function verifyDarwinAbiSeam(
         }
       }
 
-      // If stack shrank, drop saved slots freed below SP.
+      // If stack shrank, drop saved slots and spilled stack-pointer slots freed below SP.
       if (nextDepth < curDepth) {
         for (const [slotDepth] of nextSaved) {
           if (slotDepth > nextDepth) nextSaved.delete(slotDepth);
         }
+        for (const d of Array.from(nextSpDerivedSlots)) {
+          if (d > nextDepth) nextSpDerivedSlots.delete(d);
+        }
       }
 
       // Track stack-derived pointer registers conservatively across `add`/`sub`/`mov`/`orr`/ALU copies
-      // from `sp` or any already-`spDerived` register (never allowing register copies to bypass invalidation).
+      // AND across memory spills/reloads (`spDerivedSlots` for SP-relative spills, `spDerivedEscaped`
+      // once an SP-derived pointer is spilled to non-SP or indexed memory).
       const isMemLoad = insn.memAccess.some((m) => m.kind === "read" || m.kind === "readwrite");
       const readsSpOrDerived = insn.readsRegs.some((r) => {
         const nr = normArm64Gpr(r);
@@ -510,14 +529,55 @@ export function verifyDarwinAbiSeam(
         }
       }
 
+      // Detect whether any memory load may reload a previously spilled SP-derived pointer.
+      let loadMayReturnSpDerived = false;
+      if (isMemLoad) {
+        if (curSpDerivedEscaped) {
+          loadMayReturnSpDerived = true;
+        } else if (curSpDerivedSlots.size > 0) {
+          for (let mi = 0; mi < insn.memAccess.length; mi++) {
+            const ma = insn.memAccess[mi]!;
+            if (ma.kind !== "read" && ma.kind !== "readwrite") continue;
+            if (ma.base === "sp") {
+              if (ma.index !== null) {
+                loadMayReturnSpDerived = true;
+                break;
+              }
+              const rWidth = ma.width > 0 ? ma.width : 16;
+              const hi = curDepth - ma.disp;
+              const lo = curDepth - ma.disp - (rWidth - 1);
+              for (const d of curSpDerivedSlots) {
+                if (d >= lo && d <= hi) {
+                  loadMayReturnSpDerived = true;
+                  break;
+                }
+              }
+              if (loadMayReturnSpDerived) break;
+            } else if (
+              (ma.base !== null && curSpDerived.has(normArm64Gpr(ma.base))) ||
+              (ma.index !== null && curSpDerived.has(normArm64Gpr(ma.index)))
+            ) {
+              loadMayReturnSpDerived = true;
+              break;
+            }
+          }
+        }
+      }
+
       // FIRST invalidate EVERY saved 8-byte stack slot overlapped by ANY memory write (including 128-bit
-      // NEON `str q` / `stp q, q`, partial stores, indexed SP stores, and SP-derived pointer stores).
+      // NEON `str q` / `stp q, q`, partial stores, indexed SP stores, and SP-derived pointer stores),
+      // and propagate stack-pointer provenance into spilled stack slots or escaped memory.
+      const storesSpDerivedData = insn.readsRegs.some((r) => {
+        const nr = normArm64Gpr(r);
+        return nr !== "sp" && curSpDerived.has(nr);
+      });
       for (let mi = 0; mi < insn.memAccess.length; mi++) {
         const ma = insn.memAccess[mi]!;
         if (ma.kind !== "write" && ma.kind !== "readwrite") continue;
         if (ma.base === "sp") {
           if (ma.index !== null) {
             nextSaved.clear();
+            if (storesSpDerivedData) nextSpDerivedEscaped = true;
           } else {
             const wWidth = ma.width > 0 ? ma.width : 16;
             const hi = curDepth - ma.disp;
@@ -528,12 +588,26 @@ export function verifyDarwinAbiSeam(
                 nextSaved.delete(slotDepth);
               }
             }
+            if (storesSpDerivedData) {
+              if (wWidth <= 64 && lo >= -4096 && hi <= 4096) {
+                for (let d = lo; d <= hi; d++) nextSpDerivedSlots.add(d);
+              } else {
+                nextSpDerivedEscaped = true;
+              }
+            } else if (ma.kind === "write") {
+              for (let d = lo; d <= hi; d++) nextSpDerivedSlots.delete(d);
+            }
           }
-        } else if (
-          (ma.base !== null && nextSpDerived.has(normArm64Gpr(ma.base))) ||
-          (ma.index !== null && nextSpDerived.has(normArm64Gpr(ma.index)))
-        ) {
-          nextSaved.clear();
+        } else {
+          if (
+            (ma.base !== null && nextSpDerived.has(normArm64Gpr(ma.base))) ||
+            (ma.index !== null && nextSpDerived.has(normArm64Gpr(ma.index)))
+          ) {
+            nextSaved.clear();
+          }
+          if (storesSpDerivedData || insn.readsRegs.includes("sp")) {
+            nextSpDerivedEscaped = true;
+          }
         }
       }
 
@@ -600,13 +674,25 @@ export function verifyDarwinAbiSeam(
       }
 
       // Any non-restore write to a callee-saved register drops its preserved status.
-      // Any write to a register also drops its spDerived status unless this instruction propagated spDerived into it.
+      // Any write to a register also drops its spDerived status unless this instruction propagated
+      // spDerived into it (directly, via writeback of an spDerived base, or via reload of a spilled pointer).
       const propagatedSpDerived = !isMemLoad && readsSpOrDerived;
+      const writebackBase =
+        (insn.writeback === "pre" || insn.writeback === "post") &&
+        insn.memAccess.length > 0 &&
+        insn.memAccess[0]!.base !== null
+          ? normArm64Gpr(insn.memAccess[0]!.base)
+          : null;
       for (let wi = 0; wi < insn.writesRegs.length; wi++) {
         const raw = insn.writesRegs[wi]!;
         const r = normArm64Gpr(raw);
         if (r === "sp" || r === "xzr") continue;
-        if (!propagatedSpDerived) nextSpDerived.delete(r);
+        const keepsWritebackSpDerived = writebackBase === r && curSpDerived.has(r);
+        if (propagatedSpDerived || keepsWritebackSpDerived || (loadMayReturnSpDerived && !restoredRegs.has(r))) {
+          nextSpDerived.add(r);
+        } else {
+          nextSpDerived.delete(r);
+        }
         if (isArm64CalleeSaved(r) && !restoredRegs.has(r)) {
           nextPres.delete(r);
         }
@@ -829,6 +915,8 @@ export function verifyDarwinAbiSeam(
           preservedAt.set(s, new Set<string>(nextPres));
           savedAt.set(s, new Map<number, string>(nextSaved));
           spDerivedAt.set(s, new Set<string>(nextSpDerived));
+          spDerivedSlotsAt.set(s, new Set<number>(nextSpDerivedSlots));
+          spDerivedEscapedAt.set(s, nextSpDerivedEscaped);
           queue.push(s);
         } else {
           if (depthAt.get(s)! !== nextDepth) {
@@ -866,6 +954,18 @@ export function verifyDarwinAbiSeam(
               prevSpD.add(r);
               changed = true;
             }
+          }
+          const prevSpSlots = spDerivedSlotsAt.get(s)!;
+          for (const d of nextSpDerivedSlots) {
+            if (!prevSpSlots.has(d)) {
+              prevSpSlots.add(d);
+              changed = true;
+            }
+          }
+          const prevEscaped = spDerivedEscapedAt.get(s)!;
+          if (!prevEscaped && nextSpDerivedEscaped) {
+            spDerivedEscapedAt.set(s, true);
+            changed = true;
           }
           if (changed) queue.push(s);
         }

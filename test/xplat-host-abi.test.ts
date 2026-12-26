@@ -464,6 +464,66 @@ test("verifyCore enforces balanced stack, callee-saved preservation, recursion b
   assert.equal(wrapperPtrW.ok, false);
   if (!wrapperPtrW.ok) assert.equal(wrapperPtrW.code, "core-callee-saved-clobbered");
 
+  // Internal x86-64 helper writing above its entry RSP into caller's saved `rbx` slot (`[rsp + 8]`)
+  // MUST invalidate caller's saved callee-saved stack slots.
+  // main (0x00): push rbx; mov ebx, 1; call helper (0x0e); pop rbx; ret
+  // helper (0x0e): mov [rsp + 8], rdi; ret
+  const x64HelperSpAbove = verifyCore({
+    isa: "x86_64",
+    bytes: [
+      0x53,                         // 0x00: push rbx
+      0xbb, 0x01, 0x00, 0x00, 0x00, // 0x01: mov ebx, 1
+      0xe8, 0x03, 0x00, 0x00, 0x00, // 0x06: call +3 -> 0x0e (helper)
+      0x5b,                         // 0x0b: pop rbx
+      0xc3,                         // 0x0c: ret
+      0x90,                         // 0x0d: nop
+      0x48, 0x89, 0x7c, 0x24, 0x08, // 0x0e: mov [rsp + 8], rdi (overwrites caller's saved rbx!)
+      0xc3,                         // 0x13: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(x64HelperSpAbove.ok, false);
+  if (!x64HelperSpAbove.ok) assert.equal(x64HelperSpAbove.code, "core-callee-saved-clobbered");
+
+  // Same with local stack allocation: helper allocates 16 B then writes at `[rsp + 24]` (above entry RSP).
+  const x64HelperSpSubAbove = verifyCore({
+    isa: "x86_64",
+    bytes: [
+      0x53,                         // 0x00: push rbx
+      0xbb, 0x01, 0x00, 0x00, 0x00, // 0x01: mov ebx, 1
+      0xe8, 0x03, 0x00, 0x00, 0x00, // 0x06: call +3 -> 0x0e (helper)
+      0x5b,                         // 0x0b: pop rbx
+      0xc3,                         // 0x0c: ret
+      0x90,                         // 0x0d: nop
+      0x48, 0x83, 0xec, 0x10,       // 0x0e: sub rsp, 16
+      0x48, 0x89, 0x7c, 0x24, 0x18, // 0x12: mov [rsp + 24], rdi (overwrites caller's saved rbx!)
+      0x48, 0x83, 0xc4, 0x10,       // 0x17: add rsp, 16
+      0xc3,                         // 0x1b: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(x64HelperSpSubAbove.ok, false);
+  if (!x64HelperSpSubAbove.ok) assert.equal(x64HelperSpSubAbove.code, "core-callee-saved-clobbered");
+
+  // Positive control: helper writing strictly inside its own local frame `[rsp + 8]` after `sub rsp, 16` preserves caller saves.
+  const x64HelperSpLocalOk = verifyCore({
+    isa: "x86_64",
+    bytes: [
+      0x53,                         // 0x00: push rbx
+      0xbb, 0x01, 0x00, 0x00, 0x00, // 0x01: mov ebx, 1
+      0xe8, 0x03, 0x00, 0x00, 0x00, // 0x06: call +3 -> 0x0e (helper)
+      0x5b,                         // 0x0b: pop rbx
+      0xc3,                         // 0x0c: ret
+      0x90,                         // 0x0d: nop
+      0x48, 0x83, 0xec, 0x10,       // 0x0e: sub rsp, 16
+      0x48, 0x89, 0x7c, 0x24, 0x08, // 0x12: mov [rsp + 8], rdi (strictly inside helper's own 16 B frame)
+      0x48, 0x83, 0xc4, 0x10,       // 0x17: add rsp, 16
+      0xc3,                         // 0x1b: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(x64HelperSpLocalOk.ok, true, x64HelperSpLocalOk.ok ? "" : x64HelperSpLocalOk.message);
+
   // Security Review (3b): AArch64 non-SP aliased `str x0, [x0]` must clear saved stack slots so ldp cannot forge preserved x30.
   const aliasedStrArm = verifyCore({
     isa: "aarch64",
@@ -478,6 +538,60 @@ test("verifyCore enforces balanced stack, callee-saved preservation, recursion b
   });
   assert.equal(aliasedStrArm.ok, false);
   if (!aliasedStrArm.ok) assert.equal(aliasedStrArm.code, "core-callee-saved-clobbered");
+
+  // ARM64 helper writing at/above its entry SP (`str x0, [sp, #0]`) into caller's saved `x29`/`x30`
+  // MUST invalidate caller's saved callee-saved stack slots.
+  // main (0x00): stp x29, x30, [sp, #-16]!; bl helper (0x10); ldp x29, x30, [sp], #16; ret
+  // helper (0x10): str x0, [sp, #0]; ret
+  const arm64HelperSpAbove = verifyCore({
+    isa: "aarch64",
+    bytes: [
+      0xfd, 0x7b, 0xbf, 0xa9, // 0x00: stp x29, x30, [sp, #-16]!
+      ...arm64Bl(4, 16),      // 0x04: bl 0x10 (helper)
+      0xfd, 0x7b, 0xc1, 0xa8, // 0x08: ldp x29, x30, [sp], #16
+      0xc0, 0x03, 0x5f, 0xd6, // 0x0c: ret
+      0xe0, 0x03, 0x00, 0xf9, // 0x10: str x0, [sp, #0] (overwrites caller's saved x29!)
+      0xc0, 0x03, 0x5f, 0xd6, // 0x14: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(arm64HelperSpAbove.ok, false);
+  if (!arm64HelperSpAbove.ok) assert.equal(arm64HelperSpAbove.code, "core-callee-saved-clobbered");
+
+  // Same with helper local stack allocation (`sub sp, sp, #16; str x0, [sp, #16]; add sp, sp, #16; ret`).
+  const arm64HelperSpSubAbove = verifyCore({
+    isa: "aarch64",
+    bytes: [
+      0xfd, 0x7b, 0xbf, 0xa9, // 0x00: stp x29, x30, [sp, #-16]!
+      ...arm64Bl(4, 16),      // 0x04: bl 0x10 (helper)
+      0xfd, 0x7b, 0xc1, 0xa8, // 0x08: ldp x29, x30, [sp], #16
+      0xc0, 0x03, 0x5f, 0xd6, // 0x0c: ret
+      0xff, 0x43, 0x00, 0xd1, // 0x10: sub sp, sp, #16
+      0xe0, 0x0b, 0x00, 0xf9, // 0x14: str x0, [sp, #16] (overwrites caller's saved x29!)
+      0xff, 0x43, 0x00, 0x91, // 0x18: add sp, sp, #16
+      0xc0, 0x03, 0x5f, 0xd6, // 0x1c: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(arm64HelperSpSubAbove.ok, false);
+  if (!arm64HelperSpSubAbove.ok) assert.equal(arm64HelperSpSubAbove.code, "core-callee-saved-clobbered");
+
+  // Positive control: ARM64 helper writing strictly inside its own 16 B local frame (`[sp, #8]`) preserves caller saves.
+  const arm64HelperSpLocalOk = verifyCore({
+    isa: "aarch64",
+    bytes: [
+      0xfd, 0x7b, 0xbf, 0xa9, // 0x00: stp x29, x30, [sp, #-16]!
+      ...arm64Bl(4, 16),      // 0x04: bl 0x10 (helper)
+      0xfd, 0x7b, 0xc1, 0xa8, // 0x08: ldp x29, x30, [sp], #16
+      0xc0, 0x03, 0x5f, 0xd6, // 0x0c: ret
+      0xff, 0x43, 0x00, 0xd1, // 0x10: sub sp, sp, #16
+      0xe0, 0x07, 0x00, 0xf9, // 0x14: str x0, [sp, #8] (strictly inside helper's own 16 B frame)
+      0xff, 0x43, 0x00, 0x91, // 0x18: add sp, sp, #16
+      0xc0, 0x03, 0x5f, 0xd6, // 0x1c: ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(arm64HelperSpLocalOk.ok, true, arm64HelperSpLocalOk.ok ? "" : arm64HelperSpLocalOk.message);
 });
 
 test("verifyCore handles 10,000-NOP cores iteratively, tracks x86-64 partial GPR writes, enforces AArch64 d8-d15 preservation, and defines arithmetic flags", () => {
