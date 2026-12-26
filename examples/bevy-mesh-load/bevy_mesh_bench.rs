@@ -636,6 +636,17 @@ fn build_mesh_fixture(grid: usize) -> MeshFixture {
     MeshFixture { positions, uvs, indices }
 }
 
+fn checked_max_abs_err(label: &str, a: f32, b: f32, cur: f32) -> Result<f32, String> {
+    if !a.is_finite() || !b.is_finite() {
+        return Err(format!("{label} produced non-finite value: a={a}, b={b}"));
+    }
+    let diff = (a - b).abs();
+    if !diff.is_finite() {
+        return Err(format!("{label} produced non-finite diff: a={a}, b={b}"));
+    }
+    Ok(if diff > cur { diff } else { cur })
+}
+
 fn run_safety_suite(zk: &ZeroKernels) -> Result<(), String> {
     let lz4_attacks: &[(&str, &[u8], usize)] = &[
         ("truncated_literal_len", &[0xf0, 0xff], 1024),
@@ -726,13 +737,20 @@ fn run_safety_suite(zk: &ZeroKernels) -> Result<(), String> {
     let mut aabb_z = [0.0f32; 6];
     bevy_rust_aabb(&mesh.positions, &mut aabb_r);
     unsafe { c_mesh_aabb(mesh.positions.as_ptr() as *const f32, nv as u32, aabb_c.as_mut_ptr()); }
-    if aabb_r != aabb_c {
+    if !aabb_r.iter().all(|v| v.is_finite()) || !aabb_c.iter().all(|v| v.is_finite()) || aabb_r != aabb_c {
         return Err(format!("AABB Rust/C mismatch: rust={aabb_r:?} c={aabb_c:?}"));
     }
     if let Some(rc) = zk.run_aabb(&mesh.positions, &mut aabb_z) {
-        if rc != 1 || aabb_r != aabb_z || aabb_c != aabb_z {
+        if rc != 1 || !aabb_z.iter().all(|v| v.is_finite()) || aabb_r != aabb_z || aabb_c != aabb_z {
             return Err(format!("AABB mismatch: rc={rc} rust={aabb_r:?} c={aabb_c:?} zero={aabb_z:?}"));
         }
+    }
+
+    // Verify the finite-parity helper refuses NaN and Inf inputs fail-closed.
+    if checked_max_abs_err("nan_guard", 0.0, f32::NAN, 0.0).is_ok()
+        || checked_max_abs_err("inf_guard", 0.0, f32::INFINITY, 0.0).is_ok()
+    {
+        return Err("checked_max_abs_err failed to reject NaN/Inf".into());
     }
 
     let mut nrm_r = vec![[0.0f32; 3]; nv];
@@ -751,7 +769,7 @@ fn run_safety_suite(zk: &ZeroKernels) -> Result<(), String> {
     let mut max_nrm_err = 0.0f32;
     for i in 0..nv {
         for k in 0..3 {
-            max_nrm_err = max_nrm_err.max((nrm_r[i][k] - nrm_c[i][k]).abs());
+            max_nrm_err = checked_max_abs_err("normals(rust,c)", nrm_r[i][k], nrm_c[i][k], max_nrm_err)?;
         }
     }
     if let Some(rc) = zk.run_normals(&mesh.positions, &mesh.indices, &mut nrm_z) {
@@ -760,14 +778,14 @@ fn run_safety_suite(zk: &ZeroKernels) -> Result<(), String> {
         }
         for i in 0..nv {
             for k in 0..3 {
-                max_nrm_err = max_nrm_err.max((nrm_r[i][k] - nrm_z[i][k]).abs());
-                max_nrm_err = max_nrm_err.max((nrm_c[i][k] - nrm_z[i][k]).abs());
+                max_nrm_err = checked_max_abs_err("normals(rust,zero)", nrm_r[i][k], nrm_z[i][k], max_nrm_err)?;
+                max_nrm_err = checked_max_abs_err("normals(c,zero)", nrm_c[i][k], nrm_z[i][k], max_nrm_err)?;
             }
         }
     } else {
         nrm_z.copy_from_slice(&nrm_r);
     }
-    if max_nrm_err > 1e-5 {
+    if !max_nrm_err.is_finite() || max_nrm_err > 1e-5 {
         return Err(format!("normals max_err too large: {max_nrm_err}"));
     }
 
@@ -795,7 +813,7 @@ fn run_safety_suite(zk: &ZeroKernels) -> Result<(), String> {
     let mut max_tan_err = 0.0f32;
     for i in 0..nv {
         for k in 0..4 {
-            max_tan_err = max_tan_err.max((tan_r[i][k] - tan_c[i][k]).abs());
+            max_tan_err = checked_max_abs_err("tangents(rust,c)", tan_r[i][k], tan_c[i][k], max_tan_err)?;
         }
     }
     if let Some(rc) = zk.run_tangents(&mesh.positions, &nrm_z, &mesh.uvs, &mesh.indices, &mut tb, &mut tan_z) {
@@ -804,12 +822,12 @@ fn run_safety_suite(zk: &ZeroKernels) -> Result<(), String> {
         }
         for i in 0..nv {
             for k in 0..4 {
-                max_tan_err = max_tan_err.max((tan_r[i][k] - tan_z[i][k]).abs());
-                max_tan_err = max_tan_err.max((tan_c[i][k] - tan_z[i][k]).abs());
+                max_tan_err = checked_max_abs_err("tangents(rust,zero)", tan_r[i][k], tan_z[i][k], max_tan_err)?;
+                max_tan_err = checked_max_abs_err("tangents(c,zero)", tan_c[i][k], tan_z[i][k], max_tan_err)?;
             }
         }
     }
-    if max_tan_err > 1e-5 {
+    if !max_tan_err.is_finite() || max_tan_err > 1e-5 {
         return Err(format!("tangents max_err too large: {max_tan_err}"));
     }
 
