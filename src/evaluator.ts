@@ -74,6 +74,11 @@ import {
   type WasmCalleeSpec,
   type WasmMemorySubRegion,
 } from "./wasm/verify-leaf.ts";
+import {
+  MAX_HOST_IMPORTS_FILE_BYTES,
+  parseBrowserHostImportsJson,
+  type BrowserHostImportSpec,
+} from "./wasm/host-imports.ts";
 import { validateWasmModuleBytes } from "./wasm/validate.ts";
 import {
   MAX_FOREIGN_ELF_BYTES,
@@ -1872,6 +1877,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   const assumeLeafAbi = args.includes("--assume-leaf-abi");
   const workerOnly = args.includes("--worker-only");
   const allowBoundedMemoryGrow = args.includes("--allow-bounded-memory-grow");
+  const hostImportsFile = flagValue(args, "--host-imports-file");
   const ptrAlignArg = flagValue(args, "--ptr-align");
 
   let sources = 0;
@@ -1902,6 +1908,21 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   if (subRegionsRes.ok === false) return subRegionsRes.status;
   const memorySubRegions = subRegionsRes.regions;
 
+  let hostImports: readonly BrowserHostImportSpec[] | undefined = undefined;
+  if (hostImportsFile !== null) {
+    const read = readRegularTextFileBounded(hostImportsFile, MAX_HOST_IMPORTS_FILE_BYTES);
+    if (read.ok === false) {
+      return usageError(
+        read.kind === "too-large"
+          ? `${hostImportsFile} exceeds host-imports file size cap`
+          : `cannot read --host-imports-file ${hostImportsFile}: ${read.detail}`,
+      );
+    }
+    const parsedHi = parseBrowserHostImportsJson(read.text, isWasm64);
+    if (parsedHi.ok === false) return usageError(`${hostImportsFile}: ${parsedHi.message}`);
+    hostImports = parsedHi.imports;
+  }
+
   const builtModuleOpts = buildWasmModuleVerifyOptions({
     profile,
     funcSelector: funcArg,
@@ -1910,6 +1931,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     ptrAlignArg,
     workerOnly,
     allowBoundedMemoryGrow,
+    hostImports,
   });
   if (builtModuleOpts.ok === false) return usageError(builtModuleOpts.message);
 
@@ -2015,6 +2037,7 @@ function validateWasmCommand(args: readonly string[]): number {
   const requirePadded = args.includes("--require-padded");
   const noSimd = args.includes("--no-simd");
   const allowBoundedMemoryGrow = args.includes("--allow-bounded-memory-grow");
+  const hostImportsFile = flagValue(args, "--host-imports-file");
 
   let sources = 0;
   if (wasmArg !== null) sources += 1;
@@ -2103,6 +2126,21 @@ function validateWasmCommand(args: readonly string[]): number {
     rawBytes = parsed.bytes;
   }
 
+  let hostImports: readonly BrowserHostImportSpec[] | undefined = undefined;
+  if (hostImportsFile !== null) {
+    const read = readRegularTextFileBounded(hostImportsFile, MAX_HOST_IMPORTS_FILE_BYTES);
+    if (read.ok === false) {
+      return usageError(
+        read.kind === "too-large"
+          ? `${hostImportsFile} exceeds host-imports file size cap`
+          : `cannot read --host-imports-file ${hostImportsFile}: ${read.detail}`,
+      );
+    }
+    const parsedHi = parseBrowserHostImportsJson(read.text, profile !== null && profile.memory.addressType === "i64");
+    if (parsedHi.ok === false) return usageError(`${hostImportsFile}: ${parsedHi.message}`);
+    hostImports = parsedHi.imports;
+  }
+
   const simd = noSimd ? false : (profile !== null ? profile.simd : true);
   const result = validateWasmModuleBytes(rawBytes, {
     profile,
@@ -2110,6 +2148,7 @@ function validateWasmCommand(args: readonly string[]): number {
     requirePadded,
     maxModuleBytes,
     allowBoundedMemoryGrow,
+    hostImports,
   });
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   return result.ok ? EXIT_OK : EXIT_REJECTED;

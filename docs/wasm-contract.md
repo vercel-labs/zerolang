@@ -53,7 +53,7 @@ Five `wasm32` targets (eight profiles) and four `wasm64` targets (five profiles)
 `wasm32-browser` targets browser-embeddable modules with zero WASI dependency and bounded linear memory.
 
 - Every WASI import (`wasi_snapshot_preview1`, `wasi_unstable`, or any `wasi:*` module) is refused with `wasi-import-disallowed`.
-- All other imports are refused with `import-not-allowed`. Modules communicate through exported functions and linear memory only.
+- All other imports are refused by default with `import-not-allowed`. Modules communicate through exported functions and linear memory unless an operator explicitly supplies an attested `zerolang-wasm-host-imports-v1` manifest via `--host-imports-file <path>` declaring four independent effect axes (`memory_effect`, `global_effect`, `table_effect`, `reentry`) plus `declared_spans` for every host function. Verifier checks every declared buffer span at both direct `call` and `call_indirect`, refuses `table_effect: "write"` when `call_indirect` requires immutable tables, refuses `reentry: "may_reenter"`, records `hostImportAssumptions` in the verification report, and wraps runtime callbacks via `wrapBoundedBrowserHostCallback` so host code receives only isolated copies of its declared spans.
 - Linear memory must declare an explicit `max` limit (`limits.flags = 0x01`) with `0 <= min <= max <= 256` pages (16 MiB). `memory.grow` is refused by default, and may be enabled with `--allow-bounded-memory-grow` when every growth delta and cumulative growth across callees and `start` is statically proved within `max - min` (never inside loops).
 
 ### `wasm64-core` and `wasm64-browser`

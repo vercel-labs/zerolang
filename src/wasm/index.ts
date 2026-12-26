@@ -51,6 +51,28 @@ export {
 } from "./types.ts";
 
 export {
+  BROWSER_HOST_IMPORTS_SCHEMA,
+  MAX_BROWSER_HOST_IMPORTS,
+  MAX_DECLARED_HOST_SPANS,
+  MAX_HOST_IMPORTS_FILE_BYTES,
+  browserHostImportMatchesSignature,
+  buildHostImportAssumptions,
+  findBrowserHostImport,
+  parseBrowserHostImportsJson,
+  wrapBoundedBrowserHostCallback,
+  type BoundedBrowserCallback,
+  type BoundedHostSpanView,
+  type BrowserHostImportAssumption,
+  type BrowserHostImportSpec,
+  type BrowserHostMemorySpan,
+  type HostMemoryEffect,
+  type HostReentryEffect,
+  type HostSpanAccess,
+  type HostStateEffect,
+  type ParseHostImportsResult,
+} from "./host-imports.ts";
+
+export {
   WASI_FIXTURE_FD,
   WASI_FIXTURE_PATH,
   WASI_PREVIEW1_ALLOWED_NAMES,
@@ -107,6 +129,7 @@ export {
   WASM_ARCH_ENTRIES,
   WASM_PROFILES,
   WASM_TARGET_DESCRIPTORS,
+  isBrowserHostImportsProfile,
   isWasm32Target,
   isWasm64Profile,
   isWasm64Target,
