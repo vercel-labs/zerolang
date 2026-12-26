@@ -1,6 +1,6 @@
 # ocean-wasm
 
-Hand-authored WebAssembly (`wasm32-browser`, `5,970` bytes, zero imports, `v128` SIMD) open-ocean simulation paired with a minimal 136-line WebGPU draw pass (`ocean.wgsl`) matching `examples/ocean`. At startup, `ocean.wasm` caches the static initial JONSWAP + Phillips wave spectrum `h0(k)` in SoA arrays, precomputes the 256-entry `bitrev8` table, and bakes static Cloud/Foam (`256x256`) and Capillary (`128x128`) lookup textures into linear memory. Every frame, `step_frame` synthesizes two 256x256 wave cascades using quantized 10-second periodic dispersion with 4-wide `f32x4` SIMD spectrum synthesis, a zero-transpose 4-row `f32x4` SIMD radix-2 2D IFFT in L1 scratch memory, 4-wide `f32x4` SIMD spatial slopes and Jacobian folding/foam fields, 32x32 conservative block height bounds, camera parameters, and the 64-byte GPU uniform block. `index.html` uploads the wave fields as hardware linear-filtered textures (core `rgba16float`/`rg16float` by default, or `rgba32float`/`rg32float` with `?f32=1` when `float32-filterable` is supported), and `ocean.wgsl` samples them to raymarch and shade water and sky.
+Hand-authored WebAssembly (`wasm32-browser`, `7,197` bytes, zero imports, `v128` SIMD) open-ocean simulation paired with a minimal 136-line WebGPU draw pass (`ocean.wgsl`) matching `examples/ocean`. At startup, `ocean.wasm` caches the static initial JONSWAP + Phillips wave spectrum `h0(k)` in SoA arrays, precomputes the 256-entry base-4 `digitrev4` table, and bakes static Cloud/Foam (`256x256`) and Capillary (`128x128`) lookup textures into linear memory. Every frame, `step_frame` synthesizes two 256x256 wave cascades using quantized 10-second periodic dispersion with 4-wide `f32x4` SIMD spectrum synthesis, a zero-transpose 4-row `f32x4` SIMD fused radix-4 2D IFFT in L1 scratch memory, 4-wide `f32x4` SIMD spatial slopes and Jacobian folding/foam fields, L2-warm contiguous SIMD 32x32 conservative block height bounds, camera parameters, and the 64-byte GPU uniform block. `index.html` uploads the wave fields as hardware linear-filtered textures (core `rgba16float`/`rg16float` by default, or `rgba32float`/`rg32float` with `?f32=1` when `float32-filterable` is supported), and `ocean.wgsl` samples them to raymarch and shade water and sky.
 
 ## Install and quick start
 
@@ -22,7 +22,7 @@ zero verify-wasm-leaf --wasm examples/ocean-wasm/ocean.wasm --target wasm32-brow
 zero trace --wasm examples/ocean-wasm/ocean.wasm --invoke buffer_table_ptr --fuel 1000 --max-steps 16 --json
 ```
 
-The packed `ocean.wasm` (`5,970` bytes, `sha256:bf02317cc727f54187ed5a7d12dbf89b702c776b1e03a06856055dc29bdda48e`) is committed next to `index.html`, so the example runs on any static host with no build step and the test fails if `ocean.wasm` and `src/wasm32/ocean.hex` drift. Run `zero pack` only when `src/wasm32/ocean.hex` changes, then commit the regenerated `ocean.wasm` with it.
+The packed `ocean.wasm` (`7,197` bytes, `sha256:22b65111d026cea422f0ce2ffb476bfc68ec3444a09cead3cbc2e1f31ad3da97`) is committed next to `index.html`, so the example runs on any static host with no build step and the test fails if `ocean.wasm` and `src/wasm32/ocean.hex` drift. Run `zero pack` only when `src/wasm32/ocean.hex` changes, then commit the regenerated `ocean.wasm` with it.
 
 Run the test:
 
@@ -67,13 +67,17 @@ FFT scratch buffers occupy `0x000000..0x17ffff` (`1.5 MiB`, SoA `re`/`im`) plus 
 
 ## Measured numbers
 
-- Module size: `5,970` bytes (`3,144` bytes `gzip -9`, `14` functions, padded 5-byte LEB128 section and body headers, zero imports, `usesSimd: true`)
+- Module size: `7,197` bytes (`3,444` bytes `gzip -9`, `14` functions, padded 5-byte LEB128 section and body headers, zero imports, `usesSimd: true`)
 - Linear memory: `256` pages (`16,777,216` bytes fixed, zero growth)
-- Static verification: all `14` functions pass `zero verify-wasm-leaf --target wasm32-browser` (`23/23` bounded loops)
+- Static verification: all `14` functions pass `zero verify-wasm-leaf --target wasm32-browser` (`21/21` bounded loops)
 - Seamless 10-second loop wrap (`t = 0 ms` vs `t = 10,000 ms`): `0` differing bytes across all `4,464,768` bytes of GPU upload buffers
-- Visual fidelity at `t = 3.5 s` (`1080x1080` WebGPU render vs `examples/ocean` x86-64 PNG): `51.29` dB PSNR (`f32` textures, `0.21%` of pixels `> 5/255`) and `49.66` dB PSNR (`f16` textures, `0.35%` `> 5/255`)
-- Chrome WebGPU on Apple M1 (previous `6,347`-byte build, not re-measured for the `5,970`-byte build, 8-core Apple M1 GPU, `apple / metal-3`, Chrome 159, `f16` default, 620+ frames, recorder off):
+- Numerical fidelity vs radix-2 reference at `t = 3.5 s`: `128.1 dB` PSNR (`hD0`), `124.8 dB` PSNR (`hD1`), `110–113 dB` PSNR (`sl0`/`sl1`), bit-exact `tLUT`/`tCap` and `block_Hmax`/`block_Hmin`
+- Visual fidelity at `t = 3.5 s` (`1080x1080` WebGPU render vs `examples/ocean` x86-64 PNG, previous `5,970`-byte build, not re-measured for the `7,197`-byte build): `51.29` dB PSNR (`f32` textures, `0.21%` of pixels `> 5/255`) and `49.66` dB PSNR (`f16` textures, `0.35%` `> 5/255`)
+- Chrome WebGPU on Apple M1 (previous `6,347`-byte build, not re-measured for the `7,197`-byte build, 8-core Apple M1 GPU, `apple / metal-3`, Chrome 159, `f16` default, 620+ frames, recorder off):
   - `1080x1080` (`540x540` pt at 2x, `100%` scale, `630` frames): `59.88` fps median (`60.00` fps mean, `56.18` fps worst 1%), `8.4` ms median Wasm `step_frame` (`8.6` ms p99)
   - Full Retina window (`1200x1050` pt at 2x, DRS `64%` -> `1536x1344`, `629` frames): `59.88` fps median (`59.91` fps mean, `54.95` fps worst 1%), `8.4` ms median Wasm `step_frame` (`8.6` ms p99)
   - Tall 9:16 window (`540x960` pt at 2x, `100%` scale -> `1080x1920`, `628` frames): `59.88` fps median (`60.00` fps mean, `58.48` fps worst 1%), `8.4` ms median Wasm `step_frame` (`8.6` ms p99)
-- Single-core Wasm simulation on 1 Intel Xeon vCPU @ 2.50 GHz (Node `v24.24.0`, V8 `13.6.233.17-node.66`, 30 interleaved paired rounds): `5.47` ms median `step_frame` (`2.78× faster` than the previous `15.18` ms build)
+- Single-core Wasm simulation (30 interleaved paired rounds × 25 frames, radix-4 `7,197`-byte build vs previous radix-2 `5,970`-byte build):
+  - V8 / Node `v24.24.0` on 1 Intel Xeon vCPU @ 2.90 GHz: `2.682` ms median `step_frame` (`1.382× faster` than `3.707` ms, 95% CI `[1.373× faster, 1.391× faster]`)
+  - Wasmtime `52.0.1` on 1 Intel Xeon vCPU @ 2.90 GHz: `3.229` ms median `step_frame` (`1.162× faster` than `3.753` ms, 95% CI `[1.160× faster, 1.166× faster]`)
+  - V8 / Node `v24.10.0` on AMD EPYC 7R13 (Windows x64): `2.673` ms median `step_frame` (`1.322× faster` than `3.533` ms, 95% CI `[1.314× faster, 1.331× faster]`)

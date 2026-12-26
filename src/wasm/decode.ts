@@ -1445,17 +1445,17 @@ function decodeOneInsn(cur: Cursor, allowSimd: boolean): ReadVal<WasmInsn> {
     return { ok: true, value: makeInsn(cur, start, op, null, "br_table", "control", false, { kind: "br_table", targets, defaultTarget: def.value }) };
   }
   if (op === 0x0f) return { ok: true, value: makeInsn(cur, start, op, null, "return", "control", false, { kind: "none" }) };
-  if (op === 0x10) {
+  if (op === 0x10 || (op === 0x12 && cur.features.tailCall)) {
     const fn = readU32(cur);
     if (fn.ok === false) return fn;
-    return { ok: true, value: makeInsn(cur, start, op, null, "call", "control", false, { kind: "u32", value: fn.value }) };
+    return { ok: true, value: makeInsn(cur, start, op, null, op === 0x12 ? "return_call" : "call", "control", false, { kind: "u32", value: fn.value }) };
   }
-  if (op === 0x11) {
+  if (op === 0x11 || (op === 0x13 && cur.features.tailCall)) {
     const typeIdx = readU32(cur);
     if (typeIdx.ok === false) return typeIdx;
     const tableIdx = readU32(cur);
     if (tableIdx.ok === false) return tableIdx;
-    return { ok: true, value: makeInsn(cur, start, op, null, "call_indirect", "control", false, { kind: "call_indirect", typeIndex: typeIdx.value, tableIndex: tableIdx.value }) };
+    return { ok: true, value: makeInsn(cur, start, op, null, op === 0x13 ? "return_call_indirect" : "call_indirect", "control", false, { kind: "call_indirect", typeIndex: typeIdx.value, tableIndex: tableIdx.value }) };
   }
 
   if (op === 0x1a) return { ok: true, value: makeInsn(cur, start, op, null, "drop", "parametric", false, { kind: "none" }) };
