@@ -2007,12 +2007,11 @@ function prepareProve(
       usageError(`--rely-guarantee is only valid with --concurrency-model rely-guarantee (got '${concurrencyModel}')`),
     );
   }
-  const fpModelFlag = flagValue(flags, "fp-model");
-  const fpModelRaw = fpModelFlag ?? "refuse";
-  if (fpModelRaw !== "refuse" && fpModelRaw !== "opaque-bv" && fpModelRaw !== "ieee") {
-    return donePrep(usageError("--fp-model must be 'refuse', 'opaque-bv', or 'ieee'"));
+  const fpModelRaw = flagValue(flags, "fp-model") ?? "refuse";
+  if (fpModelRaw !== "refuse" && fpModelRaw !== "opaque-bv") {
+    return donePrep(usageError("--fp-model must be 'refuse' or 'opaque-bv'"));
   }
-  let fpModel: "refuse" | "opaque-bv" | "ieee" = fpModelRaw;
+  const fpModel: "refuse" | "opaque-bv" = fpModelRaw;
   if (fpModel === "opaque-bv" && !isWasmTarget) {
     return donePrep(usageError("--fp-model opaque-bv requires a WebAssembly target (--target wasm32|wasm64|wasm32-threads|wasm64-threads)"));
   }
@@ -2185,16 +2184,6 @@ function prepareProve(
     }
   }
 
-  if (
-    isWasmTarget &&
-    fpModelFlag === null &&
-    ((parsedSpec.spec.fpEnv !== undefined && parsedSpec.spec.fpEnv !== null) ||
-      parsedSpec.spec.params.some((p) => p.kind === "float") ||
-      parsedSpec.spec.returns.some((r) => r.sort === "f32" || r.sort === "f64"))
-  ) {
-    fpModel = "ieee";
-  }
-
   let hints: ProofHints | null = null;
   let hintsSha256: string | null = null;
   if (hintsPath !== null && hintsPath.length > 0) {
@@ -2322,6 +2311,7 @@ function prepareProve(
     jobs = parsedJ;
   }
   const usePersistentZ3 = !flags.some((f) => f.name === "no-persistent-z3");
+  const requireTrustedSolver = flags.some((f) => f.name === "require-trusted-solver");
 
   const emitDir = flagValue(flags, "emit-smt2");
   if (emitDir !== null && emitDir.length > 0) {
@@ -3180,8 +3170,8 @@ function prepareProve(
                 features: wasmFeatures,
               })
             : target === "linux-aarch64"
-          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx, fpModel)
-          : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx, fpModel);
+          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx)
+          : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx);
   if (!emitted.ok) {
     return donePrep(
       jsonOut(
@@ -3374,6 +3364,33 @@ function prepareProve(
     null,
     plan.secondary,
   );
+  if (solverAttest.error !== null) {
+    return donePrep(
+      jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-solver-attestation-failed",
+          message: solverAttest.error,
+        }),
+      ),
+    );
+  }
+  if (requireTrustedSolver && !solverAttest.trusted) {
+    return donePrep(
+      jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: "prove-untrusted-solver",
+          message:
+            "refusing to run or seal proof with unpinned PATH solver under --require-trusted-solver; pin solver binary path and sha256 in evaluator-owned ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
+        }),
+      ),
+    );
+  }
 
   const jumpTableCacheBindings: ProofCacheJumpTableBinding[] = [];
   if (elfJumpTableCtx !== null && (target === "linux-x86_64" || target === "linux-aarch64")) {
