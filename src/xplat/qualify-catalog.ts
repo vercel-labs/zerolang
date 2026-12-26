@@ -12,6 +12,10 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "../catalog/json.ts";
+import { validateContract } from "../catalog/schema.ts";
+import { verifyContractBytes } from "../catalog/verify.ts";
+import { decodeLeaf } from "../verify/decode-x64.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 
 import { computeHostAbiSummaryDigest } from "./host-abi.ts";
@@ -92,20 +96,9 @@ type ParsedContract = {
   readonly verification_mode: string;
   readonly code_sha256: string;
   readonly rodata: ParsedRodataSpec | null;
-};
-
-type RawRodataJson = {
-  readonly sha256?: string;
-  readonly bytes?: number;
-};
-
-type RawContractJson = {
-  readonly id?: string;
-  readonly version?: string;
-  readonly target?: string;
-  readonly verification_mode?: string;
-  readonly code_sha256?: string;
-  readonly rodata?: RawRodataJson | null;
+  readonly nonStackPtrRegs: readonly string[];
+  readonly nonStackIntRegs: readonly string[];
+  readonly rawJson: JsonValue;
 };
 
 type RawManifestJson = {
@@ -213,25 +206,74 @@ function readConfinedUtf8(
 function readContract(path: string, rootPath: string, rootReal: string): ParsedContract | null {
   const file = readConfinedUtf8(path, rootPath, rootReal);
   if (!file.ok) return null;
-  try {
-    const raw = JSON.parse(file.text) as RawContractJson;
-    const id = typeof raw.id === "string" ? raw.id : "";
-    const version = typeof raw.version === "string" ? raw.version : "";
-    const target = typeof raw.target === "string" ? raw.target : "";
-    const verification_mode =
-      typeof raw.verification_mode === "string" ? raw.verification_mode : "";
-    const code_sha256 = typeof raw.code_sha256 === "string" ? raw.code_sha256 : "";
-    if (id.length === 0 || target.length === 0) return null;
-    let rodata: ParsedRodataSpec | null = null;
-    if (raw.rodata !== undefined && raw.rodata !== null && typeof raw.rodata === "object") {
-      const rSha = typeof raw.rodata.sha256 === "string" ? raw.rodata.sha256 : "";
-      const rBytes = typeof raw.rodata.bytes === "number" ? raw.rodata.bytes : -1;
-      rodata = { sha256: rSha, bytes: rBytes };
-    }
-    return { id, version, target, verification_mode, code_sha256, rodata };
-  } catch {
-    return null;
+  const parsed = parseJson(file.text);
+  if (!parsed.ok) return null;
+  const raw = asObj(parsed.value);
+  if (raw === null) return null;
+  const id = asString(objGet(raw, "id")) ?? "";
+  const version = asString(objGet(raw, "version")) ?? "";
+  const target = asString(objGet(raw, "target")) ?? "";
+  const verification_mode = asString(objGet(raw, "verification_mode")) ?? "";
+  const code_sha256 = asString(objGet(raw, "code_sha256")) ?? "";
+  if (id.length === 0 || target.length === 0) return null;
+
+  let rodata: ParsedRodataSpec | null = null;
+  const rawRodata = asObj(objGet(raw, "rodata"));
+  if (rawRodata !== null) {
+    const rSha = asString(objGet(rawRodata, "sha256")) ?? "";
+    const rBytes = asSafeInt(objGet(rawRodata, "bytes")) ?? -1;
+    rodata = { sha256: rSha, bytes: rBytes };
   }
+
+  const nonStackPtrRegs: string[] = [];
+  const nonStackIntRegs: string[] = [];
+  const rawAbi = asObj(objGet(raw, "abi"));
+  const abiParams = rawAbi !== null ? asArr(objGet(rawAbi, "params")) : null;
+  if (abiParams !== null) {
+    for (let i = 0; i < abiParams.length; i++) {
+      const pObj = asObj(abiParams[i]!);
+      if (pObj === null) continue;
+      const reg = asString(objGet(pObj, "reg")) ?? "";
+      const kind = asString(objGet(pObj, "kind")) ?? "";
+      if (reg.length === 0) continue;
+      const regions = asArr(objGet(pObj, "regions"));
+      const access = asString(objGet(pObj, "access")) ?? "";
+      if (
+        (kind === "ptr" || kind === "struct_ptr") &&
+        (access === "write" || access === "readwrite") &&
+        regions !== null &&
+        regions.length > 0
+      ) {
+        // Writable entry pointer parameters belong to the caller (base >= entry RSP, strictly
+        // disjoint from this leaf's own local saved-slot frame below entry RSP when indexed with
+        // strictly non-negative forward offsets and displacements).
+        nonStackPtrRegs.push(reg);
+      } else if (kind === "int") {
+        const minVal = asSafeInt(objGet(pObj, "min"));
+        const rawMax = objGet(pObj, "max");
+        const maxNum = asSafeInt(rawMax);
+        const maxStr = asString(rawMax);
+        const boundedMax =
+          (maxNum !== null && maxNum >= 0 && maxNum <= 16_777_216) ||
+          maxStr === "profile.max_input_bytes" ||
+          maxStr === "profile.max_copy_bytes";
+        if (minVal !== null && minVal >= 0 && boundedMax) {
+          nonStackIntRegs.push(reg);
+        }
+      }
+    }
+  }
+  return {
+    id,
+    version,
+    target,
+    verification_mode,
+    code_sha256,
+    rodata,
+    nonStackPtrRegs,
+    nonStackIntRegs,
+    rawJson: parsed.value,
+  };
 }
 
 function findHexRelativePath(bundleDir: string, isa: IsaId, rootPath: string, rootReal: string): string | null {
@@ -333,6 +375,55 @@ function collectBundleDirs(dir: string, out: string[]): void {
 }
 
 /** Qualifies one catalog bundle directory under `verify-core` (`entryMode: "leaf"`). */
+function proveNonStackStoreOffsetsViaContract(
+  contract: ParsedContract,
+  bytes: readonly number[],
+  bundleDir: string,
+  rootReal: string,
+): ReadonlySet<number> | null {
+  const validated = validateContract(contract.rawJson);
+  if (!validated.ok || !validated.value.memory.writes_only_declared_params) {
+    return null;
+  }
+  const decoded = decodeLeaf(bytes);
+  if (!decoded.ok) {
+    return null;
+  }
+  const storeOffsets = new Set<number>();
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const insn = decoded.insns[i]!;
+    const readsRspAsValue =
+      insn.memAccess.length === 0 &&
+      insn.readsRegs.some((r) => r === "rsp" || r === "esp" || r === "sp" || r === "spl");
+    const writesNonRsp = insn.writesRegs.some((w) => w !== "rsp" && w !== "esp" && w !== "sp" && w !== "spl");
+    if (readsRspAsValue && writesNonRsp) {
+      return null;
+    }
+    const leaReadsRsp =
+      insn.opName === "lea" &&
+      insn.memAccess.some(
+        (m) => m.base === "rsp" || m.base === "esp" || m.index === "rsp" || m.index === "esp",
+      );
+    if (leaReadsRsp) {
+      return null;
+    }
+    for (let m = 0; m < insn.memAccess.length; m++) {
+      const ma = insn.memAccess[m]!;
+      if ((ma.kind === "write" || ma.kind === "readwrite") && ma.base !== "rsp") {
+        storeOffsets.add(insn.offset);
+      }
+    }
+  }
+  if (storeOffsets.size === 0) {
+    return null;
+  }
+  const report = verifyContractBytes(validated.value, bytes, bundleDir, null, rootReal);
+  if (!report.ok) {
+    return null;
+  }
+  return storeOffsets;
+}
+
 export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): CatalogBundleQualification {
   const rootPath = resolve(catalogRoot ?? dirname(bundleDir));
   let rootReal = rootPath;
@@ -631,12 +722,28 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
     }
   }
 
-  const coreRes = verifyCore({
+  let coreRes = verifyCore({
     isa,
     bytes,
     allowedHostSlots: [],
     entryMode: "leaf",
+    nonStackPtrRegs: contract.nonStackPtrRegs,
+    nonStackIntRegs: contract.nonStackIntRegs,
   });
+  if (!coreRes.ok && isa === "x86_64" && coreRes.code === "core-callee-saved-clobbered") {
+    const provedOffsets = proveNonStackStoreOffsetsViaContract(contract, bytes, bundleDir, rootReal);
+    if (provedOffsets !== null) {
+      coreRes = verifyCore({
+        isa,
+        bytes,
+        allowedHostSlots: [],
+        entryMode: "leaf",
+        nonStackPtrRegs: contract.nonStackPtrRegs,
+        nonStackIntRegs: contract.nonStackIntRegs,
+        provedNonStackStoreOffsets: provedOffsets,
+      });
+    }
+  }
   if (!coreRes.ok) {
     return {
       id: contract.id,
@@ -741,7 +848,7 @@ export function qualifyCatalog(catalogDir: string): CatalogQualificationReport {
 
   return {
     schema: QUALIFY_CATALOG_SCHEMA,
-    ok: entries.length > 0,
+    ok: entries.length > 0 && unqualified === 0,
     catalog_dir: catalogDir,
     total: entries.length,
     eligible,
