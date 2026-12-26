@@ -51,6 +51,7 @@ export type CalleeImplicitParam =
   | { kind: "int"; reg: string; minusReg?: string | null; sort: SpecSort; min: U65 | null; max: U65 | null }
   | {
       kind: "ptr";
+      name?: string;
       reg: string;
       access: "read" | "write" | "readwrite";
       nullable: boolean;
@@ -71,6 +72,8 @@ export type CalleeSummaryHint = {
   stackBytes?: number;
   /** Callee parameter bindings and implicit bounds/pointer preconditions from `calleeSpec.params`. */
   implicitParams?: CalleeImplicitParam[];
+  /** Declared `memory.disjoint_pairs` from the callee's contract that must be proved at each call site. */
+  disjointPairs?: readonly [string, string][];
 };
 
 export type ProofHints = {

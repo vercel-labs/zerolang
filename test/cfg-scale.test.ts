@@ -472,11 +472,12 @@ test("all self_verified catalog routines pass static verification or fail closed
     }
     for (const entry of entries) {
       const bundleDir = join(domainDir, entry);
-      let raw: { verification_mode?: string; id?: string };
+      let raw: { verification_mode?: string; id?: string; wasm_features?: string[] };
       try {
         raw = JSON.parse(readFileSync(join(bundleDir, "contract.json"), "utf8")) as {
           verification_mode?: string;
           id?: string;
+          wasm_features?: string[];
         };
       } catch {
         continue;
@@ -486,7 +487,18 @@ test("all self_verified catalog routines pass static verification or fail closed
       }
       selfVerified.push(bundleDir);
       const id = raw.id ?? entry;
-      const report = verifyCatalogBundle(bundleDir);
+      const wasmFeats = Array.isArray(raw.wasm_features) && raw.wasm_features.length > 0 ? raw.wasm_features : null;
+      if (wasmFeats !== null) {
+        const unauth = verifyCatalogBundle(bundleDir);
+        assert.equal(unauth.ok, false, id + ": must fail closed without --wasm-features");
+        assert.equal(unauth.code, "wasm-feature-unauthorized", id + ": " + unauth.code);
+      }
+      const report = wasmFeats !== null
+        ? verifyCatalogBundle(bundleDir, true, {
+            tailCall: wasmFeats.includes("tail-call"),
+            relaxedSimd: wasmFeats.includes("relaxed-simd"),
+          })
+        : verifyCatalogBundle(bundleDir);
       const expectedRefusal = SELF_VERIFIED_REFUSALS.get(id);
       if (expectedRefusal !== undefined) {
         assert.equal(report.ok, false, id + ": expected fail-closed refusal " + expectedRefusal);

@@ -1,8 +1,8 @@
 {
   "schema": "zerolang-verifier-baseline-v1",
   "summary": {
-    "bundles_total": 225,
-    "bundles_catalog_verify_ok": 225,
+    "bundles_total": 230,
+    "bundles_catalog_verify_ok": 230,
     "bundles_catalog_verify_refused": 0,
     "examples_total": 28
   },
@@ -866,6 +866,32 @@
       }
     },
     {
+      "path": "catalog/core-arm64/count_byte_neon@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-neon-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-neon-arm64-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        }
+      }
+    },
+    {
       "path": "catalog/core-arm64/crc32@0.0.0",
       "target": "linux-aarch64",
       "isa_profile": "zerolang-leaf-arm64-v1",
@@ -1074,6 +1100,32 @@
       }
     },
     {
+      "path": "catalog/core-arm64/memchr_neon@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-neon-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-neon-arm64-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        }
+      }
+    },
+    {
       "path": "catalog/core-arm64/memcmp@0.0.0",
       "target": "linux-aarch64",
       "isa_profile": "zerolang-leaf-arm64-v1",
@@ -1100,6 +1152,32 @@
       }
     },
     {
+      "path": "catalog/core-arm64/memcmp_neon@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-neon-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-neon-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "non-monotone-back-edge",
+          "offset": 60
+        }
+      }
+    },
+    {
       "path": "catalog/core-arm64/memcpy@0.0.0",
       "target": "linux-aarch64",
       "isa_profile": "zerolang-leaf-arm64-v1",
@@ -1122,6 +1200,32 @@
           "ok": false,
           "code": "non-monotone-back-edge",
           "offset": 12
+        }
+      }
+    },
+    {
+      "path": "catalog/core-arm64/memeq_neon@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-neon-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-neon-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "non-monotone-back-edge",
+          "offset": 60
         }
       }
     },
@@ -1326,6 +1430,32 @@
         },
         "verify_leaf": {
           "profile": "zerolang-leaf-arm64-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        }
+      }
+    },
+    {
+      "path": "catalog/core-arm64/strnlen_neon@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-neon-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-neon-arm64-v1",
           "status": 0,
           "ok": true,
           "code": "verified",
