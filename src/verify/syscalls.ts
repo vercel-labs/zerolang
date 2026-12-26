@@ -1274,6 +1274,47 @@ function reachesCertifiedJump(
 }
 
 /**
+ * Decodes an AArch64 pinned startup envelope word-by-word when the full-span leaf decoder
+ * rejects an SVE feature-probe instruction (such as `rdvl` in `op0 === 0b0010`).
+ *
+ * Every undecoded 32-bit word is accepted ONLY if it falls strictly inside the A64 SVE
+ * encoding space (`((word >>> 25) & 0xf) === 0x2`), which contains zero branches, calls,
+ * returns, or exception-generating instructions; any other undecoded word fails closed (`null`).
+ */
+function decodeArm64GatedEnvelopeWords(
+  arch: ArchDescriptor,
+  bytes: readonly number[],
+): DecodedInsn[] | null {
+  if (arch.id !== "linux-aarch64" || bytes.length === 0 || bytes.length % 4 !== 0) {
+    return null;
+  }
+  const out: DecodedInsn[] = [];
+  for (let off = 0; off < bytes.length; off += 4) {
+    const b0 = bytes[off] as number;
+    const b1 = bytes[off + 1] as number;
+    const b2 = bytes[off + 2] as number;
+    const b3 = bytes[off + 3] as number;
+    const dec = decodeForArch(arch, [b0, b1, b2, b3]);
+    if (dec.ok) {
+      if (dec.insns.length !== 1) return null;
+      const insn = dec.insns[0] as DecodedInsn;
+      out.push({
+        ...insn,
+        offset: off,
+        branchTarget: insn.branchTarget !== null ? insn.branchTarget + off : null,
+      });
+    } else {
+      const word = (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)) >>> 0;
+      const op0 = (word >>> 25) & 0xf;
+      if (op0 !== 0x2) {
+        return null;
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * Decodes every authored span and proves constant syscall numbers along straight-line basic
  * blocks. Fails closed on decode errors, indirect control flow, or interior branch targets.
  */
@@ -1311,23 +1352,34 @@ function analyzeAuthoredSyscalls(
       continue;
     }
     const decoded = decodeSpanMemoized(decodeMemo, arch, span.file_offset, span.bytes);
+    let spanInsns: readonly DecodedInsn[];
     if (decoded.ok === false) {
-      /* An audit-free image is already refused at the image layer for bytes that do not decode,
-       * so the structural pass records the span as opaque and refuses only a branch into it. */
-      if (proveConstants) {
-        return {
-          provedBySpan,
-          globalBlockReason: span.kind + " span " + span.span_id + " failed to decode: " + decoded.message,
-        };
+      const envFallback =
+        span.kind === "envelope" && arch.id === "linux-aarch64"
+          ? decodeArm64GatedEnvelopeWords(arch, span.bytes)
+          : null;
+      if (envFallback !== null) {
+        spanInsns = envFallback;
+      } else {
+        /* An audit-free image is already refused at the image layer for bytes that do not decode,
+         * so the structural pass records the span as opaque and refuses only a branch into it. */
+        if (proveConstants) {
+          return {
+            provedBySpan,
+            globalBlockReason: span.kind + " span " + span.span_id + " failed to decode: " + decoded.message,
+          };
+        }
+        opaqueSpans.add(span.span_id);
+        allDecoded.push({ span, insns: [], firstRetOffset: null });
+        continue;
       }
-      opaqueSpans.add(span.span_id);
-      allDecoded.push({ span, insns: [], firstRetOffset: null });
-      continue;
+    } else {
+      spanInsns = decoded.insns;
     }
     const starts = new Set<number>();
     let firstRetOffset: number | null = null;
-    for (let i = 0; i < decoded.insns.length; i++) {
-      const insn = decoded.insns[i] as DecodedInsn;
+    for (let i = 0; i < spanInsns.length; i++) {
+      const insn = spanInsns[i] as DecodedInsn;
       starts.add(insn.offset);
       if (isIndirectControlFlow(insn)) {
         if (proveConstants) {
@@ -1367,12 +1419,12 @@ function analyzeAuthoredSyscalls(
         firstRetOffset = insn.offset;
       }
     }
-    allDecoded.push({ span, insns: decoded.insns, firstRetOffset });
+    allDecoded.push({ span, insns: spanInsns, firstRetOffset });
     startsBySpan.set(span.span_id, starts);
     if (span.kind === "authored") {
-      decodedAuthored.push({ span, insns: decoded.insns, starts });
+      decodedAuthored.push({ span, insns: spanInsns, starts });
     } else {
-      decodedExternal.push({ span, insns: decoded.insns, starts });
+      decodedExternal.push({ span, insns: spanInsns, starts });
     }
   }
 
@@ -1753,12 +1805,13 @@ function analyzeAuthoredSyscalls(
         const called: boolean = hasCallToStart.has(item.span.span_id);
         const reachedByTransfer: boolean = hasUnsafeReturnEntry.has(item.span.span_id);
         if (called === false && reachedByTransfer === false) {
-          /* Nothing transfers here. The program entry is the one exception: it runs once from
-           * the loader's stack, and the return below only reads it. */
-          if (hasEntryPoint.has(item.span.span_id) === false) {
+          /* Nothing transfers here unless an opaque span could target it. The program entry is
+           * the one exception: it runs once from the loader's stack, and the return below only
+           * reads it. Never skip return-target safety checks when any opaque span exists. */
+          if (hasEntryPoint.has(item.span.span_id) === false && opaqueSpans.size === 0) {
             continue;
           }
-          callOnlyEntry = true;
+          callOnlyEntry = hasEntryPoint.has(item.span.span_id);
         } else {
           callOnlyEntry = called && reachedByTransfer === false;
         }

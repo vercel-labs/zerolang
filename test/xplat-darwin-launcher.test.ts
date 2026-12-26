@@ -210,6 +210,20 @@ test("verifyDarwinAbiSeam fails closed on all 7 adversarial AArch64 ABI-seam vio
   assert.equal(r12d.ok, false);
   if (!r12d.ok) assert.equal(r12d.code, "abi-seam-callee-clobber");
 
+  // 12d2. Recycling a stack slot across stack shrink + re-expand (`str x9, [sp]; add sp, sp, #16; sub sp, sp, #16; ldr x10, [sp]; str xzr, [x10, #16]`)
+  //       MUST retain spilled SP-derived pointer provenance and invalidate saved x19 at `[sp+16]`!
+  const spRecycledSlotReload: DarwinShimChunk[] = [
+    {
+      name: "bad_sp_recycled_slot_reload",
+      va: 0x1000,
+      slotIndex: -1,
+      hex: "ff 83 00 d1  f3 0b 00 f9  33 00 80 d2  e9 03 00 91  e9 03 00 f9  ff 43 00 91  ff 43 00 d1  ea 03 40 f9  5f 09 00 f9  f3 0b 40 f9  ff 83 00 91  c0 03 5f d6",
+    },
+  ];
+  const r12d2 = verifyDarwinAbiSeam(spRecycledSlotReload);
+  assert.equal(r12d2.ok, false, "recycled stack slot must not drop spilled SP-derived pointer provenance");
+  if (!r12d2.ok) assert.equal(r12d2.code, "abi-seam-callee-clobber");
+
   // 12e. Spilling an SP-derived pointer to non-stack memory and reloading it (`str x9, [x0]; ldr x10, [x0]; str xzr, [x10, #16]`)
   //      MUST treat the reloaded pointer as potentially aliasing the frame and invalidate saved x19!
   const spMemSpillReload: DarwinShimChunk[] = [

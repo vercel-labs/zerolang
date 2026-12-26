@@ -703,3 +703,40 @@ test("P3.2 Linux native guest-debug vs guest-exec OS policy-parity (clean exit, 
   assert.equal(cloneTrapRes.signal, 31);
   assert.equal(cloneTrapRes.seccompSyscall, 56);
 });
+
+test("P3.2 Linux native guest-debug charges loopback socket-buffer reserve to rss-bytes budget", (t) => {
+  if (process.platform !== "linux" || process.arch !== "x64") {
+    t.skip("native Linux x86-64 guest-debug test runs on linux/x64");
+    return;
+  }
+  const dbgBin = guestDebugBinaryPath();
+  if (dbgBin === "") {
+    t.skip("dist/guest-debug not built in this environment");
+    return;
+  }
+  const src = readFileSync(join(ROOT, "native", "guest-debug.c"), "utf8");
+  assert.ok(!src.includes("(void)guest_net_worst_case_socket_bytes;"), "guest-debug must actually use guest_net_worst_case_socket_bytes");
+  assert.ok(src.includes("GUEST_NET_DEFAULT_FDS"), "guest-debug must cap RLIMIT_NOFILE for networked debug guests");
+  assert.ok(src.includes("memory-budget-too-small"), "guest-debug must fail closed with memory-budget-too-small");
+
+  const x64Exit0 = [
+    0x31, 0xff,                   // xor edi, edi
+    0xb8, 0xe7, 0x00, 0x00, 0x00, // mov eax, 231 (exit_group)
+    0x0f, 0x05,                   // syscall
+  ];
+  const elf = buildMinimalElf64(62, x64Exit0);
+  // With socket syscalls admitted, worst-case socket reserve (~4.97 MiB at GUEST_NET_DEFAULT_FDS=16)
+  // + 4 MiB minimum user headroom exceeds 6 MiB, so guest-debug must fail closed BEFORE forking.
+  const tooSmall = runGuestDebug({
+    elf,
+    targetArch: "linux-x86_64",
+    allowSyscalls: "socket,exit_group",
+    limits: { rssBytes: 6 * 1024 * 1024, timeoutMs: 2000, cpuMs: 1000 },
+  });
+  assert.equal(tooSmall.ok, false);
+  assert.equal(
+    tooSmall.error,
+    "memory-budget-too-small",
+    `networked debug guest with 6 MiB rssBytes must fail closed with memory-budget-too-small, got ${tooSmall.error} (${tooSmall.detail})`,
+  );
+});

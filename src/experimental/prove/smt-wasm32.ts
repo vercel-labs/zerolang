@@ -3836,6 +3836,10 @@ function emitWasmProofVcsImpl(
       message: `relyGuarantee option is only valid with concurrencyModel 'rely-guarantee' (got '${concurrencyModel}')`,
     };
   }
+  const resolved = resolveWasmFuncBody(mod, funcSelector);
+  if (!resolved.ok) {
+    return { ok: false, code: "prove-func-not-found", message: resolved.message };
+  }
   let conditionalAssumptions: string[] | null = null;
   if (conditionalMode) {
     if (ownership === null) {
@@ -3846,7 +3850,9 @@ function emitWasmProofVcsImpl(
       };
     }
     const ownProfile = isMemory64 ? WASM64_THREADS_PROFILE : WASM32_THREADS_PROFILE;
-    const ownRes = verifyWasmThreadsOwnership(mod, ownership, ownProfile);
+    const ownRes = verifyWasmThreadsOwnership(mod, ownership, ownProfile, {
+      extraRootFuncIndices: [resolved.funcIndex],
+    });
     if (!ownRes.ok) {
       return {
         ok: false,
@@ -3888,10 +3894,6 @@ function emitWasmProofVcsImpl(
   }
   if (isMemory64 && (memPagesHi !== 0 || memPages > 65536)) {
     return { ok: false, code: "prove-invalid-module", message: `wasm64 memory initial size exceeds portable 65536-page (4 GiB) ceiling` };
-  }
-  const resolved = resolveWasmFuncBody(mod, funcSelector);
-  if (!resolved.ok) {
-    return { ok: false, code: "prove-func-not-found", message: resolved.message };
   }
   const body = resolved.body;
   const funcType = resolved.funcType;

@@ -535,10 +535,65 @@ export function diffProjectRevisionRuns(opts: {
 }
 
 type PreparedOperand =
-  | { readonly kind: "wasm"; readonly bytes: Uint8Array; readonly exportName: string; readonly funcIdx: number }
+  | {
+      readonly kind: "wasm";
+      readonly bytes: Uint8Array;
+      readonly exportName: string;
+      readonly funcIdx: number;
+      readonly assumedLeafAbi: boolean;
+      readonly paramCount: number;
+      readonly maxInputBytes: number;
+    }
   | { readonly kind: "leaf"; readonly bytes: Uint8Array }
   | { readonly kind: "elf"; readonly bytes: Uint8Array }
   | { readonly kind: "cmd"; readonly argv: string[] };
+
+function validateWasmCaseAssumptions(
+  prepared: PreparedOperand,
+  tc: DiffCaseInput,
+  operandLabel: string,
+): string | null {
+  if (prepared.kind !== "wasm" || !prepared.assumedLeafAbi) return null;
+  const stdinBytes = hexToUint8(tc.stdinHex) ?? new Uint8Array(0);
+  if (tc.args.length === 0 && stdinBytes.length > 0 && prepared.paramCount === 2) {
+    if (stdinBytes.length > prepared.maxInputBytes) {
+      return (
+        operandLabel +
+        " case '" +
+        tc.name +
+        "': stdin length " +
+        String(stdinBytes.length) +
+        " exceeds verified leaf ABI bound len <= " +
+        String(prepared.maxInputBytes)
+      );
+    }
+    return null;
+  }
+  const ptr = tc.args[0] ?? 0;
+  const len = tc.args[1] ?? 0;
+  if (!Number.isInteger(ptr) || ptr !== 0) {
+    return (
+      operandLabel +
+      " case '" +
+      tc.name +
+      "': arg[0] (ptr=" +
+      String(ptr) +
+      ") violates verified leaf ABI assumption ptr === 0"
+    );
+  }
+  if (!Number.isInteger(len) || len < 0 || len > prepared.maxInputBytes) {
+    return (
+      operandLabel +
+      " case '" +
+      tc.name +
+      "': arg[1] (len=" +
+      String(len) +
+      ") violates verified leaf ABI assumption 0 <= len <= " +
+      String(prepared.maxInputBytes)
+    );
+  }
+  return null;
+}
 
 function prepareOperand(
   parsed: ParsedOperand,
@@ -641,20 +696,53 @@ function prepareOperand(
         };
       }
     }
+    const definedIdx = expFuncIdx - dec.module.importedFuncCount;
+    const typeIdx = definedIdx >= 0 ? (dec.module.funcTypeIndices[definedIdx] ?? -1) : -1;
+    const ft = typeIdx >= 0 ? dec.module.types[typeIdx] : undefined;
+    const paramCount = ft !== undefined ? ft.params.length : 0;
+    const isPtrLenSig =
+      ft !== undefined && ft.params.length >= 2 && ft.params[0] === "i32" && ft.params[1] === "i32";
+    let assumedLeafAbi = false;
     if (!opts.unverified) {
       const list: number[] = [];
       for (let i = 0; i < read.bytes.length; i++) list.push(read.bytes[i] as number);
       // Pass the exact function index resolved from the export section (never the raw string,
       // which verifyWasmModuleLeaf would parse as a numeric index when exportName is digits).
-      const ver = verifyWasmModuleLeaf(list, {
+      // First verify without implicit leaf ABI assumptions (`ptr=0, len<=4096`) so pure scalar
+      // functions remain callable with arbitrary args; only fall back to leaf ABI assumptions
+      // when needed, and enforce those exact preconditions on every differential case.
+      const verNoAbi = verifyWasmModuleLeaf(list, {
         profile: WASM32_LEAF_PROFILE,
         funcSelector: expFuncIdx,
+        assumeLeafAbi: false,
       });
-      if (ver.ok === false) {
-        return { status: "refused", code: ver.code, message: ver.message };
+      if (verNoAbi.ok === false) {
+        if (!isPtrLenSig) {
+          return { status: "refused", code: verNoAbi.code, message: verNoAbi.message };
+        }
+        const verWithAbi = verifyWasmModuleLeaf(list, {
+          profile: WASM32_LEAF_PROFILE,
+          funcSelector: expFuncIdx,
+          assumeLeafAbi: true,
+        });
+        if (verWithAbi.ok === false) {
+          return { status: "refused", code: verWithAbi.code, message: verWithAbi.message };
+        }
+        assumedLeafAbi = true;
       }
     }
-    return { status: "ok", prepared: { kind: "wasm", bytes: read.bytes, exportName: expName, funcIdx: expFuncIdx } };
+    return {
+      status: "ok",
+      prepared: {
+        kind: "wasm",
+        bytes: read.bytes,
+        exportName: expName,
+        funcIdx: expFuncIdx,
+        assumedLeafAbi,
+        paramCount,
+        maxInputBytes: WASM32_LEAF_PROFILE.maxInputBytes,
+      },
+    };
   }
 
   if (parsed.scheme === "hex") {
@@ -718,6 +806,10 @@ function runPreparedCase(
   }
 
   if (prepared.kind === "wasm") {
+    const assumptionErr = validateWasmCaseAssumptions(prepared, tc, "wasm");
+    if (assumptionErr !== null) {
+      return { ok: false, status: "input-error", exitCode: null, resultDec: null, stdoutHex: "", detail: assumptionErr };
+    }
     const dec = decodeWasmModule(prepared.bytes);
     if (dec.ok === false) {
       return { ok: false, status: "decode-error", exitCode: null, resultDec: null, stdoutHex: "", detail: dec.error };
@@ -942,6 +1034,19 @@ export function runDifferentialOracle(opts: OracleDiffOptions): OracleDiffReply 
 
   const limit = opts.maxCases > 0 && opts.maxCases <= MAX_DIFF_CASES ? opts.maxCases : MAX_DIFF_CASES;
   const total = opts.cases.length < limit ? opts.cases.length : limit;
+
+  for (let i = 0; i < total; i++) {
+    const tc = opts.cases[i]!;
+    const errA = validateWasmCaseAssumptions(prepA.prepared, tc, "--a");
+    if (errA !== null) {
+      return { status: "refused", code: "wasm-args-outside-verified-assumptions", message: errA };
+    }
+    const errB = validateWasmCaseAssumptions(prepB.prepared, tc, "--b");
+    if (errB !== null) {
+      return { status: "refused", code: "wasm-args-outside-verified-assumptions", message: errB };
+    }
+  }
+
   const comparisons: DiffCaseComparison[] = [];
   let matched = 0;
   let mismatched = 0;

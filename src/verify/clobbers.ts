@@ -284,7 +284,24 @@ export function analyzeClobbers(
     for (let j = 0; j < ws.length; j++) addUniqueStr(allWritesList, ws[j]!);
 
     if (insn.flagEffect !== "none") flagsModified = true;
-    if (insn.opClass === "atomic") hasAtomic = true;
+    if (insn.opClass === "atomic" || insn.lockPrefix === true) hasAtomic = true;
+    if (insn.opClass === "string") {
+      if (insn.opName.startsWith("movs")) {
+        hasRead = true;
+        hasWrite = true;
+      } else if (insn.opName.startsWith("stos")) {
+        hasWrite = true;
+      } else if (
+        insn.opName.startsWith("cmps") ||
+        insn.opName.startsWith("scas") ||
+        insn.opName.startsWith("lods")
+      ) {
+        hasRead = true;
+      } else {
+        hasRead = true;
+        hasWrite = true;
+      }
+    }
     for (let j = 0; j < insn.memAccess.length; j++) {
       const m = insn.memAccess[j]!;
       if (m.kind === "read") hasRead = true;
@@ -599,17 +616,17 @@ export function analyzeClobbers(
               // x86-64 computes an RSP-based POP memory destination AFTER incrementing RSP.
               for (let m = 0; m < insn.memAccess.length; m++) {
                 const acc = insn.memAccess[m]!;
-                if (
-                  (acc.kind === "write" || acc.kind === "readwrite") &&
-                  acc.base !== null &&
-                  isSpName(arch, archNormalizeReg(arch, acc.base))
-                ) {
+                if (acc.kind !== "write" && acc.kind !== "readwrite") continue;
+                if (acc.base !== null && isSpName(arch, archNormalizeReg(arch, acc.base))) {
                   if (acc.index !== null || acc.width <= 0) {
                     hasIndirectStoreOrAlias = true;
                     savedSlots.length = 0;
                   } else {
                     invalidateOverlapping(curSpDelta + acc.disp, curSpDelta + acc.disp + acc.width);
                   }
+                } else if (savedSlots.length > 0) {
+                  hasIndirectStoreOrAlias = true;
+                  savedSlots.length = 0;
                 }
               }
             }
@@ -698,6 +715,9 @@ export function analyzeClobbers(
               restoredRegs.delete(rn);
               dirtyAfterRestore.add(rn);
             }
+            if (!isPre && insn.immediate > 0) {
+              invalidateOverlapping(curSpDelta, curSpDelta + pairDsts.length * wBytes);
+            }
           } else {
             // Invalidate saved slots overlapped by any other store with SP writeback (e.g. strb/strh/st1).
             for (let m = 0; m < insn.memAccess.length; m++) {
@@ -724,22 +744,40 @@ export function analyzeClobbers(
         }
       }
 
-      // Non-handled memory writes & read-modify-write accesses to stack slots invalidate ANY overlapping saved slot.
+      // Non-handled memory writes & read-modify-write accesses invalidate overlapping SP-frame
+      // saved slots, and any non-SP-based, indexed, register-indexed bit-test, or implicit string
+      // write while callee-saved slots are live fails closed (aliasing cannot be excluded).
       if (!handledSpInsn) {
+        if (
+          insn.opClass === "string" &&
+          savedSlots.length > 0 &&
+          (insn.opName.startsWith("movs") ||
+            insn.opName.startsWith("stos") ||
+            (!insn.opName.startsWith("cmps") && !insn.opName.startsWith("scas") && !insn.opName.startsWith("lods")))
+        ) {
+          hasIndirectStoreOrAlias = true;
+          savedSlots.length = 0;
+        }
+        const isRegIndexedBitStore =
+          arch.id === "linux-x86_64" &&
+          insn.opClass === "bittest" &&
+          insn.srcReg !== null;
         for (let m = 0; m < insn.memAccess.length; m++) {
           const acc = insn.memAccess[m]!;
-          if (
-            (acc.kind === "write" || acc.kind === "readwrite") &&
-            acc.base !== null &&
-            isSpName(arch, archNormalizeReg(arch, acc.base))
-          ) {
-            if (acc.index !== null || acc.width <= 0) {
-              hasIndirectStoreOrAlias = true;
-              savedSlots.length = 0;
+          if (acc.kind !== "write" && acc.kind !== "readwrite") continue;
+          if (acc.base !== null && isSpName(arch, archNormalizeReg(arch, acc.base))) {
+            if (isRegIndexedBitStore || acc.index !== null || acc.width <= 0) {
+              if (savedSlots.length > 0 || acc.index !== null || acc.width <= 0) {
+                hasIndirectStoreOrAlias = true;
+                savedSlots.length = 0;
+              }
             } else {
               const wStart = curSpDelta + acc.disp;
               invalidateOverlapping(wStart, wStart + acc.width);
             }
+          } else if (savedSlots.length > 0) {
+            hasIndirectStoreOrAlias = true;
+            savedSlots.length = 0;
           }
         }
       }

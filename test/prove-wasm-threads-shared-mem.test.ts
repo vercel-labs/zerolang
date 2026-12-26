@@ -1065,3 +1065,85 @@ test("P4.5 Security Review regressions (4 findings): wide-write overlap, disjoin
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("security regression: conditional wasm prover validates ownership for numeric internal --func indices and callees", () => {
+  // Module with 3 defined functions:
+  //   func 0 (exported "safe"): obeys ownership (returns 0)
+  //   func 1 (internal, unexported): illegally writes to shared_ro [0, 64)
+  //   func 2 (internal, unexported): calls func 1
+  const typeSec = section(1, [1, 0x60, 1, I32, 1, I32]);
+  const funcSec = section(3, [3, 0, 0, 0]);
+  const memSec = section(5, [1, 0x03, 1, 1]);
+  const expSec = section(7, [
+    2,
+    ...encodeStr("safe"), 0x00, 0,
+    ...encodeStr("memory"), 0x02, 0,
+  ]);
+  const body0 = [0, 0x41, 0x00, 0x0b]; // i32.const 0
+  const body1 = [0, 0x41, 0x00, 0x41, 42, 0x36, 0x02, 0x00, 0x41, 0x00, 0x0b]; // i32.store [0] = 42; return 0
+  const body2 = [0, 0x20, 0x00, 0x10, 0x01, 0x0b]; // call 1(local.get 0)
+  const codeSec = section(10, [
+    3,
+    ...uleb(body0.length), ...body0,
+    ...uleb(body1.length), ...body1,
+    ...uleb(body2.length), ...body2,
+  ]);
+  const modBytes = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...typeSec, ...funcSec, ...memSec, ...expSec, ...codeSec,
+  ];
+
+  const ownParsed = parseWasmOwnershipJson(
+    JSON.stringify({
+      schema: "zerolang-wasm-ownership-v1",
+      tid_param: 0,
+      max_threads: 4,
+      regions: [
+        { name: "ro", kind: "shared_ro", base: 0, size: 64 },
+        { name: "priv", kind: "thread_private", base: 1024, size: 256, stride: 64 },
+      ],
+    }),
+  );
+  assert.equal(ownParsed.ok, true);
+  if (!ownParsed.ok) return;
+
+  const specParsed = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "tid", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: "0" } }],
+    }),
+    null,
+  );
+  assert.equal(specParsed.ok, true);
+  if (!specParsed.ok) return;
+
+  // Positive control: exported "safe" (func 0) passes ownership.
+  const okSafe = emitWasm32ThreadsProofVcs(modBytes, "safe", specParsed.spec, null, false, {
+    concurrencyModel: "disjoint-regions",
+    ownership: ownParsed.spec,
+  });
+  assert.equal(okSafe.ok, true, "exported safe function should pass ownership");
+
+  // Negative 1: selecting internal func 1 directly by numeric index MUST fail ownership!
+  const badDirect = emitWasm32ThreadsProofVcs(modBytes, "1", specParsed.spec, null, false, {
+    concurrencyModel: "disjoint-regions",
+    ownership: ownParsed.spec,
+  });
+  assert.equal(badDirect.ok, false, "numeric --func 1 selecting unexported racy function must fail closed");
+  if (!badDirect.ok) {
+    assert.equal(badDirect.code, "prove-ownership-violation");
+  }
+
+  // Negative 2: selecting internal func 2 which calls func 1 MUST fail ownership transitively!
+  const badTransitive = emitWasm32ThreadsProofVcs(modBytes, "2", specParsed.spec, null, false, {
+    concurrencyModel: "disjoint-regions",
+    ownership: ownParsed.spec,
+  });
+  assert.equal(badTransitive.ok, false, "numeric --func 2 calling unexported racy func 1 must fail closed");
+  if (!badTransitive.ok) {
+    assert.equal(badTransitive.code, "prove-ownership-violation");
+  }
+});

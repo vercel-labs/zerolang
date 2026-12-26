@@ -63,6 +63,8 @@ const U32_LIMIT = 4_294_967_296;
 export type VerifyWasmOwnershipOptions = {
   /** Selected/reachable defined code indices (0-based into `mod.codes`). Defaults to reachable exports + start. */
   readonly codeIndices?: readonly number[];
+  /** Additional function indices (module-wide, including imported count) that must be included as roots alongside exports/start/tables. */
+  readonly extraRootFuncIndices?: readonly number[];
   /** Optional wall-clock budget in milliseconds (default 2000 ms). */
   readonly timeBudgetMs?: number;
   /** Optional maximum total instructions across analyzed functions (default 200_000). */
@@ -208,7 +210,10 @@ function countImportedFuncs(mod: WasmDecodedModule): number {
   return n;
 }
 
-function computeReachableCodeIndices(mod: WasmDecodedModule): number[] {
+function computeReachableCodeIndices(
+  mod: WasmDecodedModule,
+  extraRootFuncIndices?: readonly number[],
+): number[] {
   const importedFuncs = countImportedFuncs(mod);
   const definedCount = mod.codes.length;
   const roots: number[] = [];
@@ -228,6 +233,11 @@ function computeReachableCodeIndices(mod: WasmDecodedModule): number[] {
       }
     }
   };
+  if (extraRootFuncIndices !== undefined) {
+    for (let i = 0; i < extraRootFuncIndices.length; i++) {
+      addDef(extraRootFuncIndices[i] as number);
+    }
+  }
   if (mod.start !== null) addDef(mod.start);
   for (let i = 0; i < mod.exports.length; i++) {
     const ex = mod.exports[i]!;
@@ -633,9 +643,26 @@ export function verifyWasmThreadsOwnership(
       : DEFAULT_OWNERSHIP_TIME_BUDGET_MS;
   const deadlineMs = Date.now() + timeBudgetMs;
 
-  const targetCodeIndices: readonly number[] =
-    options?.codeIndices !== undefined ? options.codeIndices : computeReachableCodeIndices(mod);
   const importedFuncs = countImportedFuncs(mod);
+  if (options?.extraRootFuncIndices !== undefined) {
+    for (let i = 0; i < options.extraRootFuncIndices.length; i++) {
+      const fnIdx = options.extraRootFuncIndices[i] as number;
+      const ci = fnIdx - importedFuncs;
+      if (!Number.isInteger(fnIdx) || ci < 0 || ci >= mod.codes.length) {
+        return {
+          ok: false,
+          code: "ownership-violation",
+          message: `selected function index ${String(fnIdx)} has no defined code body for ownership verification`,
+          funcIndex: fnIdx,
+          offset: null,
+        };
+      }
+    }
+  }
+  const targetCodeIndices: readonly number[] =
+    options?.codeIndices !== undefined
+      ? options.codeIndices
+      : computeReachableCodeIndices(mod, options?.extraRootFuncIndices);
 
   for (let ti = 0; ti < targetCodeIndices.length; ti++) {
     const ci = targetCodeIndices[ti] as number;
