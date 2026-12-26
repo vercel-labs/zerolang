@@ -624,6 +624,61 @@ test("ET_DYN (PIE) models a symbolic 4 KiB page-aligned load slide: link-time VA
     if (runSmt2(solver.solver, vc.smt2, 15_000).status === "sat") aPieRefuted = true;
   }
   assert.equal(aPieRefuted, true, "ET_DYN (PIE) MUST refute link-time-constant VA postcondition on AArch64");
+
+  // 3. Downward PIE rebase test: a nonzero-linked ET_DYN symbol at VA `0x401000` referencing
+  // `.rodata` at `0x402000` can be loaded BELOW its link address (negative two's-complement slide,
+  // e.g. `-0x400000` -> runtime `0x2000`), so a false lower-bound postcondition `r >= 0x402000`
+  // MUST prove on ET_EXEC and be REFUTED (`sat`) on ET_DYN for both x86-64 and AArch64!
+  const lowerBoundSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "uge", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0x402000 } }],
+    }),
+    null,
+  );
+  assert.equal(lowerBoundSpec.ok, true);
+  if (!lowerBoundSpec.ok) return;
+  const hiExecCtx: JumpTableContext = { codeVa: 0x401000, roRegions: [{ va: 0x402000, bytes: [0, 0, 0, 0] }], isPie: false };
+  const hiPieCtx: JumpTableContext = { codeVa: 0x401000, roRegions: [{ va: 0x402000, bytes: [0, 0, 0, 0] }], isPie: true };
+
+  // x86-64 downward rebase refutation:
+  const xHiExec = emitX64ProofVcs(x64LeaCode, lowerBoundSpec.spec, null, false, false, [], null, hiExecCtx);
+  assert.equal(xHiExec.ok, true);
+  if (!xHiExec.ok) return;
+  for (const vc of xHiExec.vcs) {
+    if (vc.kind !== "proof") continue;
+    assert.equal(runSmt2(solver.solver, vc.smt2, 15_000).status, "unsat", "x86-64 ET_EXEC lower-bound postcondition should prove");
+  }
+  const xHiPie = emitX64ProofVcs(x64LeaCode, lowerBoundSpec.spec, null, false, false, [], null, hiPieCtx);
+  assert.equal(xHiPie.ok, true);
+  if (!xHiPie.ok) return;
+  let xDownRefuted = false;
+  for (const vc of xHiPie.vcs) {
+    if (vc.kind !== "proof") continue;
+    if (runSmt2(solver.solver, vc.smt2, 15_000).status === "sat") xDownRefuted = true;
+  }
+  assert.equal(xDownRefuted, true, "x86-64 ET_DYN downward rebase MUST refute link-address lower bound");
+
+  // AArch64 downward rebase refutation:
+  const aHiExec = emitArm64ProofVcs(armAdrpCode, lowerBoundSpec.spec, null, false, false, [], null, hiExecCtx);
+  assert.equal(aHiExec.ok, true);
+  if (!aHiExec.ok) return;
+  for (const vc of aHiExec.vcs) {
+    if (vc.kind !== "proof") continue;
+    assert.equal(runSmt2(solver.solver, vc.smt2, 15_000).status, "unsat", "ARM64 ET_EXEC lower-bound postcondition should prove");
+  }
+  const aHiPie = emitArm64ProofVcs(armAdrpCode, lowerBoundSpec.spec, null, false, false, [], null, hiPieCtx);
+  assert.equal(aHiPie.ok, true);
+  if (!aHiPie.ok) return;
+  let aDownRefuted = false;
+  for (const vc of aHiPie.vcs) {
+    if (vc.kind !== "proof") continue;
+    if (runSmt2(solver.solver, vc.smt2, 15_000).status === "sat") aDownRefuted = true;
+  }
+  assert.equal(aDownRefuted, true, "ARM64 ET_DYN downward rebase MUST refute link-address lower bound");
 });
 
 test("shared jump tables are pinned once and excessive sites or aggregate bytes fail closed with prove-term-budget (x86-64 + AArch64)", () => {

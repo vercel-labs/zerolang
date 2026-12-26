@@ -9277,20 +9277,26 @@ export function emitX64ProofVcs(
     readRegions.push({ lo: privLo, hi: "s0_rsp" });
     writeRegions.push({ lo: privLo, hi: "s0_rsp" });
   }
-  // For PIE (`ET_DYN`), model an arbitrary 4 KiB page-aligned ASLR load slide `s0_pie_base`
-  // so no postcondition can rely on link-time virtual addresses remaining fixed at runtime.
+  // For PIE (`ET_DYN`), model an arbitrary signed 4 KiB page-aligned ASLR load slide `s0_pie_base`
+  // so both upward and downward rebases are explored and no postcondition can rely on link-time
+  // virtual addresses or address lower bounds. Only the relocated runtime image range
+  // `[s0_pie_base + minPageVa, s0_pie_base + maxImageVa]` is constrained not to wrap 64-bit space.
   const jtIsPie = smtJtCtx !== null && smtJtCtx.isPie;
   if (jtIsPie && jumpTableCtx !== null) {
     baseHeader.push("(declare-const s0_pie_base (_ BitVec 64))");
     preAsserts.push("(= ((_ extract 11 0) s0_pie_base) #x000)");
+    let minImageVa = jumpTableCtx.codeVa;
     let maxImageVa = jumpTableCtx.codeVa + bytes.length;
     for (let r = 0; r < jumpTableCtx.roRegions.length; r++) {
       const reg = jumpTableCtx.roRegions[r]!;
+      if (reg.va < minImageVa) minImageVa = reg.va;
       const endVa = reg.va + reg.bytes.length;
       if (endVa > maxImageVa) maxImageVa = endVa;
     }
-    const maxVaBv = bv64Int(maxImageVa);
-    preAsserts.push("(bvuge (bvadd s0_pie_base " + maxVaBv + ") s0_pie_base)");
+    const minPageVa = Math.floor(minImageVa / 4096) * 4096;
+    const runtimeLo = "(bvadd s0_pie_base " + bv64Int(minPageVa) + ")";
+    const runtimeHi = "(bvadd s0_pie_base " + bv64Int(maxImageVa) + ")";
+    preAsserts.push("(bvuge " + runtimeHi + " " + runtimeLo + ")");
   }
   // Pin each unique certified read-only jump-table byte once into `s0_mem`, register each table
   // in `readRegions` only (never `writeRegions`), and assert every non-empty writable region is disjoint.
