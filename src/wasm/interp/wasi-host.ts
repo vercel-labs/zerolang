@@ -624,19 +624,34 @@ export function snapshotFixtureRoot(fixtureDir: string): SnapshotDirNode | null 
 }
 
 /**
- * Validates that `outputDir` is an existing, non-symlink Linux directory backed by procfs
- * `/proc/self/fd` descriptor-relative confinement (even with trailing `/` or `/.`), then
- * immediately closes the descriptor so no live host fd or pathname is held during guest execution.
+ * Opens `outputDir` as a confined directory descriptor and returns its descriptor + `(dev, ino)`
+ * identity so export can operate strictly relative to the kept descriptor without reopening by path.
  */
-function validateOutputRootDir(outputDir: string): boolean {
+function openValidatedOutputRootDir(
+  outputDir: string,
+): { readonly fd: number; readonly dev: number; readonly ino: number } | null {
   const rootFd = openConfinedRootDirFd(outputDir);
-  if (rootFd < 0) return false;
+  if (rootFd < 0) return null;
   try {
-    closeSync(rootFd);
+    const st = fstatSync(rootFd);
+    if (!st.isDirectory()) {
+      closeSync(rootFd);
+      return null;
+    }
+    const procStat = statSync("/proc/self/fd/" + String(rootFd));
+    if (procStat.dev !== st.dev || procStat.ino !== st.ino) {
+      closeSync(rootFd);
+      return null;
+    }
+    return { fd: rootFd, dev: st.dev, ino: st.ino };
   } catch {
-    // ignore close errors
+    try {
+      closeSync(rootFd);
+    } catch {
+      // ignore close errors
+    }
+    return null;
   }
-  return true;
 }
 
 function exportTreeToOpenDirFd(dirFd: number, dirNode: SnapshotDirNode, depth: number): boolean {
@@ -757,6 +772,10 @@ export class WasiPreview1Host {
   private readonly stderrCap: number;
   private readonly fixtureSnapshot: SnapshotDirNode | null;
   private readonly outputRoot: SnapshotDirNode | null;
+  private readonly outputDirBound: boolean;
+  private outputDirFd: number = -1;
+  private outputDirDev: number = -1;
+  private outputDirIno: number = -1;
   private readonly grants: readonly WasiCapabilityGrant[];
   private outputNextIno: number = 100_000;
   private outputTotalBytes: number = 0;
@@ -819,11 +838,21 @@ export class WasiPreview1Host {
     this.fixtureSnapshot = snap;
 
     let outRoot: SnapshotDirNode | null = null;
+    const hasHostOutDir =
+      opts.outputDir !== undefined && opts.outputDir !== null && opts.outputDir.length > 0;
+    this.outputDirBound = this.hasGrant("fs-write") && hasHostOutDir;
     if (this.hasGrant("fs-write")) {
-      const hostOutOk =
-        opts.outputDir === undefined || opts.outputDir === null || opts.outputDir.length === 0
-          ? true
-          : validateOutputRootDir(opts.outputDir);
+      let hostOutOk = true;
+      if (hasHostOutDir) {
+        const opened = openValidatedOutputRootDir(opts.outputDir as string);
+        if (opened !== null) {
+          this.outputDirFd = opened.fd;
+          this.outputDirDev = opened.dev;
+          this.outputDirIno = opened.ino;
+        } else {
+          hostOutOk = false;
+        }
+      }
       if (hostOutOk) {
         outRoot = makeEmptyOutputDir(this.outputNextIno++);
         this.fds.set(WASI_OUTPUT_FD, {
@@ -842,12 +871,42 @@ export class WasiPreview1Host {
   }
 
   /**
-   * Exports the in-memory `/output` virtual filesystem into `hostOutputDir` strictly via
-   * descriptor-relative Linux `/proc/self/fd` opens (`O_CREAT | O_EXCL | O_NOFOLLOW`),
-   * refusing symlink roots or pre-existing colliding files fail-closed.
+   * Exports the in-memory `/output` virtual filesystem into the validated host output directory
+   * strictly via descriptor-relative Linux `/proc/self/fd` opens (`O_CREAT | O_EXCL | O_NOFOLLOW`),
+   * reusing the directory descriptor opened at construction (with `fstat` + procfs inode verification)
+   * so ancestor symlink swaps between validation and export cannot redirect writes.
    */
-  public exportOutputToDir(hostOutputDir: string): boolean {
+  public exportOutputToDir(hostOutputDir?: string): boolean {
     if (this.outputRoot === null) return false;
+    if (this.outputDirBound) {
+      const rootFd = this.outputDirFd;
+      const expectedDev = this.outputDirDev;
+      const expectedIno = this.outputDirIno;
+      if (rootFd < 0) return false;
+      this.outputDirFd = -1;
+      this.outputDirDev = -1;
+      this.outputDirIno = -1;
+      try {
+        const fdStat = fstatSync(rootFd);
+        if (!fdStat.isDirectory() || fdStat.dev !== expectedDev || fdStat.ino !== expectedIno) {
+          return false;
+        }
+        const procStat = statSync("/proc/self/fd/" + String(rootFd));
+        if (procStat.dev !== expectedDev || procStat.ino !== expectedIno) {
+          return false;
+        }
+        return exportTreeToOpenDirFd(rootFd, this.outputRoot, 0);
+      } catch {
+        return false;
+      } finally {
+        try {
+          closeSync(rootFd);
+        } catch {
+          // ignore close errors
+        }
+      }
+    }
+    if (hostOutputDir === undefined || hostOutputDir.length === 0) return false;
     const rootFd = openConfinedRootDirFd(hostOutputDir);
     if (rootFd < 0) return false;
     try {
@@ -969,6 +1028,17 @@ export class WasiPreview1Host {
 
   public closeAll(): void {
     this.fds.clear();
+    if (this.outputDirFd >= 0) {
+      const fd = this.outputDirFd;
+      this.outputDirFd = -1;
+      this.outputDirDev = -1;
+      this.outputDirIno = -1;
+      try {
+        closeSync(fd);
+      } catch {
+        // ignore close errors
+      }
+    }
   }
 
   public summary(): WasiRunSummary {
