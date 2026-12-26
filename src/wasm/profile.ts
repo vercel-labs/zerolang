@@ -19,6 +19,8 @@ import {
   F64_OUT,
   I64_OUT,
   WASM_HARD_MAX_MEMORY_BYTES,
+  WasiPreview1Host,
+  buildWasiPreview1Imports,
   decodeWasmModule,
   externRefVal,
   f32BitsVal,
@@ -35,10 +37,12 @@ import {
   v128Val,
   type CallEvent,
   type DebugHooks,
+  type ImportEntry,
   type MemoryAccessEvent,
   type RuntimeLimits,
   type StepTraceEvent,
   type TrapKind,
+  type WasiRunSummary,
   type WasmModule,
   type WasmValue,
 } from "./interp/index.ts";
@@ -278,6 +282,11 @@ export type WasmProfileOptions = {
   timeoutMs?: number;
   maxMemoryBytes?: number;
   maxCallDepth?: number;
+  argv?: readonly string[];
+  fixtureDir?: string | null;
+  wasiTestSeed?: number | null;
+  stdoutCap?: number;
+  stderrCap?: number;
 };
 
 export type WasmHotFunc = {
@@ -335,6 +344,7 @@ export type WasmProfileReport = {
   functions: WasmHotFunc[];
   opcodes: WasmHotOpcode[];
   hotOffsets: WasmHotOffset[];
+  wasi?: WasiRunSummary;
 };
 
 function sharePermille(part: number, total: number): number {
@@ -624,13 +634,61 @@ export function profileWasmModule(
   };
 
   const limits: Partial<RuntimeLimits> = { fuel, timeoutMs, maxMemoryBytes, maxCallDepth };
-  const instRes = instantiateModule(decoded.module, { limits, imports: null, hooks });
+  const stdinBytesForWasi =
+    options.stdinBytes !== undefined && options.stdinBytes !== null
+      ? new Uint8Array(options.stdinBytes)
+      : new Uint8Array(0);
+  const wasiRes = buildWasiPreview1Imports(decoded.module, {
+    argv: options.argv,
+    stdin: stdinBytesForWasi,
+    fixtureDir: options.fixtureDir ?? null,
+    testSeed: options.wasiTestSeed ?? null,
+    stdoutCap: options.stdoutCap,
+    stderrCap: options.stderrCap,
+  });
+  if (!wasiRes.ok) {
+    return failReport(wasiRes.code, "instantiate-error", wasiRes.detail);
+  }
+  const wasiHost: WasiPreview1Host | null = wasiRes.host;
+  const imports: ImportEntry[] | null = wasiRes.imports.length > 0 ? wasiRes.imports : null;
+
+  try {
+  const instRes = instantiateModule(decoded.module, { limits, imports, hooks });
   if (!instRes.ok) {
+    if (wasiHost !== null && wasiHost.exited) {
+      const wasiSummary = wasiHost.summary();
+      const exitOk = wasiSummary.exitCode === 0;
+      return {
+        ok: exitOk,
+        code: exitOk ? "profiled" : "wasi-exit",
+        status: "exited",
+        file: fileLabel,
+        exportName: options.exportName ?? null,
+        trap: null,
+        reason: null,
+        detail: exitOk ? null : `proc_exit(${String(wasiSummary.exitCode)})`,
+        steps: 0,
+        fuelConsumed: 0,
+        memoryReads,
+        memoryWrites,
+        peakMemoryBytes: 0,
+        limits: limitEcho,
+        hotOffsetsTruncated,
+        droppedHotOffsetSteps,
+        opcodesTruncated,
+        droppedOpcodeSteps,
+        reportTruncated: false,
+        functions: [],
+        opcodes: [],
+        hotOffsets: [],
+        wasi: wasiSummary,
+      };
+    }
     return failReport(
       instRes.trap !== null ? "trapped" : "instantiate-error",
       instRes.trap !== null ? "trapped" : "instantiate-error",
       instRes.detail,
-      { trap: instRes.trap },
+      { trap: instRes.trap, ...(wasiHost !== null ? { wasi: wasiHost.summary() } : {}) },
     );
   }
 
@@ -655,8 +713,9 @@ export function profileWasmModule(
     }
   }
 
+  // Write stdin into linear memory 0 for non-WASI modules; WASI modules read stdin via fd_read(0).
   const stdinBytes = options.stdinBytes ?? null;
-  if (stdinBytes !== null && stdinBytes.length > 0) {
+  if (wasiHost === null && stdinBytes !== null && stdinBytes.length > 0) {
     if (inst.memories.length === 0) {
       return failReport("no-memory", "prepare-error", "cannot write --stdin bytes: module defines no linear memory");
     }
@@ -830,10 +889,40 @@ export function profileWasmModule(
       functions: clippedFuncs,
       opcodes: clippedOps,
       hotOffsets: clippedOffs,
+      ...(wasiHost !== null ? { wasi: wasiHost.summary() } : {}),
     };
   }
 
   if (res.status === "trapped") {
+    if (wasiHost !== null && wasiHost.exited) {
+      const wasiSummary = wasiHost.summary();
+      const exitOk = wasiSummary.exitCode === 0;
+      return {
+        ok: exitOk,
+        code: exitOk ? "profiled" : "wasi-exit",
+        status: "exited",
+        file: fileLabel,
+        exportName,
+        trap: null,
+        reason: null,
+        detail: exitOk ? null : `proc_exit(${String(wasiSummary.exitCode)})`,
+        steps: totalSteps,
+        fuelConsumed,
+        memoryReads,
+        memoryWrites,
+        peakMemoryBytes,
+        limits: limitEcho,
+        hotOffsetsTruncated,
+        droppedHotOffsetSteps,
+        opcodesTruncated,
+        droppedOpcodeSteps,
+        reportTruncated: reportBudget.truncated,
+        functions: clippedFuncs,
+        opcodes: clippedOps,
+        hotOffsets: clippedOffs,
+        wasi: wasiSummary,
+      };
+    }
     return {
       ok: false,
       code: "trapped",
@@ -857,6 +946,7 @@ export function profileWasmModule(
       functions: clippedFuncs,
       opcodes: clippedOps,
       hotOffsets: clippedOffs,
+      ...(wasiHost !== null ? { wasi: wasiHost.summary() } : {}),
     };
   }
 
@@ -884,8 +974,17 @@ export function profileWasmModule(
       functions: clippedFuncs,
       opcodes: clippedOps,
       hotOffsets: clippedOffs,
+      ...(wasiHost !== null ? { wasi: wasiHost.summary() } : {}),
     };
   }
 
-  return failReport("stopped", "stopped", "execution stopped unexpectedly", { exportName });
+  return failReport("stopped", "stopped", "execution stopped unexpectedly", {
+    exportName,
+    ...(wasiHost !== null ? { wasi: wasiHost.summary() } : {}),
+  });
+  } finally {
+    if (wasiHost !== null) {
+      wasiHost.closeAll();
+    }
+  }
 }
