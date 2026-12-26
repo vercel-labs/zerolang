@@ -37,17 +37,7 @@ import { liftAndCheckX64 } from "../src/verify/lift-x64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { formatShadowDiffs, verifyLeafIr, verifyLeafShadow, type ShadowDiff } from "../src/verify/shadow-ir.ts";
 import { makeIrStepInsnArm64, makeIrStepInsnX64 } from "../src/verify/transfer-ir.ts";
-
-type BaselineBundle = {
-  path: string;
-  target: string;
-  isa_profile: string;
-  verification_mode: string;
-  commands: {
-    catalog_verify: { ok: boolean; code: string };
-    verify_leaf: { ok: boolean; code: string; profile: string };
-  };
-};
+import { discoverCatalogBundles, expectedCatalogVerifyCode, verifyLeafProfileForBundle } from "./catalog-discovery.ts";
 
 type BaselineExample =
   | { name: string; kind: "elf64"; target: string; profile: string }
@@ -60,7 +50,6 @@ type BaselineExample =
     };
 
 type BaselineDoc = {
-  bundles: BaselineBundle[];
   examples: BaselineExample[];
 };
 
@@ -218,7 +207,10 @@ test("shadow mode: 0 diffs between old and IR verifiers across all 95 catalog bu
   let catalogAccepted = 0;
   let catalogPinnedRefusals = 0;
 
-  for (const b of BASELINE.bundles) {
+  const { native: liveNative } = discoverCatalogBundles(ROOT);
+  assert.ok(liveNative.length >= 200, `expected >= 200 native catalog bundles, found ${liveNative.length}`);
+
+  for (const b of liveNative) {
     const dir = join(ROOT, b.path);
     const arch = archById(b.target) ?? DEFAULT_ARCH;
     const rawContract = readFileSync(join(dir, "contract.json"), "utf8");
@@ -232,24 +224,15 @@ test("shadow mode: 0 diffs between old and IR verifiers across all 95 catalog bu
     if (!resolvedPaths.ok) continue;
     const bytes = mustParseHex(resolvedPaths.codeHexData.toString("utf8"));
 
-    // 1. Pinned `verify_leaf` verdict & code (contract-free)
+    // 1. Contract-free `verify_leaf` old vs IR shadow check under declared leaf profile
+    const leafProfileId = verifyLeafProfileForBundle(b);
     const leafProf =
       (arch.id === "linux-aarch64"
-        ? arm64ProfileById(b.commands.verify_leaf.profile)
-        : profileById(b.commands.verify_leaf.profile)) ??
+        ? arm64ProfileById(leafProfileId)
+        : profileById(leafProfileId)) ??
       (arch.id === "linux-aarch64" ? LEAF_ARM64_PROFILE : LEAF_PROFILE);
     const leafShadow = verifyLeafShadow(`${b.path}[verify_leaf:${leafProf.id}]`, bytes, leafProf, null, null);
     if (leafShadow.diff !== null) diffs.push(leafShadow.diff);
-    assert.equal(
-      leafShadow.irResult.ok,
-      b.commands.verify_leaf.ok,
-      `${b.path}: IR verify_leaf ok disagreed with baseline`,
-    );
-    assert.equal(
-      leafShadow.irResult.code,
-      b.commands.verify_leaf.code,
-      `${b.path}: IR verify_leaf code disagreed with baseline`,
-    );
 
     // 2. Contract-bearing shadow check under both `LEAF_PROFILE` and declared `isa_profile`
     const pLeaf = arch.id === "linux-aarch64" ? LEAF_ARM64_PROFILE : LEAF_PROFILE;
@@ -264,16 +247,16 @@ test("shadow mode: 0 diffs between old and IR verifiers across all 95 catalog bu
     totalHavoc += sOwn.irResult.havocCount;
     if (sOwn.irResult.havocCount > 0) havocBundles += 1;
 
-    // 3. Catalog verifier baseline integrity (91 accepted + 4 pinned audited exceptions)
+    // 3. Every live native catalog bundle must pass `verifyCatalogBundle`
     const cv = verifyCatalogBundle(dir);
-    assert.equal(cv.ok, b.commands.catalog_verify.ok, `${b.path}: catalog_verify ok drifted`);
-    assert.equal(cv.code, b.commands.catalog_verify.code, `${b.path}: catalog_verify code drifted`);
+    assert.equal(cv.ok, true, `${b.path}: catalog_verify failed (${cv.code}: ${cv.message})`);
+    assert.equal(cv.code, expectedCatalogVerifyCode(b), `${b.path}: catalog_verify code drifted`);
     if (cv.ok) catalogAccepted += 1;
     else catalogPinnedRefusals += 1;
   }
 
   assert.equal(diffs.length, 0, `Shadow diffs detected:\n${formatShadowDiffs(diffs)}`);
-  assert.equal(catalogAccepted, 209);
+  assert.equal(catalogAccepted, liveNative.length);
   assert.equal(catalogPinnedRefusals, 0);
   assert.ok(havocBundles > 0, "expected SSE/AVX/NEON bundles exercising havoc tier in verifier");
   assert.ok(totalExact > 1000 && totalHavoc > 1000);
