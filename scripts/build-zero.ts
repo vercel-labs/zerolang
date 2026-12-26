@@ -155,10 +155,12 @@ function main(): void {
     );
     if (res.error !== undefined) {
       process.stderr.write(`build-zero: failed to run scriptc: ${res.error.message}\n`);
-      process.exit(1);
+      process.exitCode = 1;
+      return;
     }
     if (res.status !== 0) {
-      process.exit(res.status ?? 1);
+      process.exitCode = res.status ?? 1;
+      return;
     }
   } finally {
     process.off("SIGINT", onSignal);
