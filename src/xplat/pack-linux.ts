@@ -274,6 +274,8 @@ export function packLinuxPortableElf(opts: PackLinuxPortableOptions): PackLinuxP
     core_sha256: coreSha,
     rodata_sha256: rodataSha,
     write_safety: "proved-in-bounds",
+    load_safety: "unchecked",
+    memory_spatial: "stores-only",
     os_boundary: "host-table-only",
     launcher_policy: "not-run",
     template_digest: computeLinuxX64TemplateDigest(),
