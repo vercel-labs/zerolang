@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -334,6 +334,19 @@ test("four pinned table-driven gated envelopes verify .rodata masks, reject miss
     ranges: armRange(hexBytes(armBtiLeaf).length),
   });
   assert.equal(armBtiVer.ok, true, `${armBtiVer.code}: ${armBtiVer.message}`);
+});
+
+test("native/guest-exec.c pins exact AArch64 gated envelope bytes to skip conditional RDVL on non-SVE hosts", () => {
+  const cSrc = readFileSync(join(process.cwd(), "native", "guest-exec.c"), "utf8");
+  const extractPin = (name: string): number[] => {
+    const m = cSrc.match(new RegExp(`static const uint8_t ${name}\\[\\d+\\] = \\{([\\s\\S]*?)\\};`));
+    assert.ok(m !== null, `missing ${name} in native/guest-exec.c`);
+    const hexTokens = m[1]!.match(/0x[0-9a-fA-F]{2}/g) ?? [];
+    return hexTokens.map((t) => Number.parseInt(t, 16));
+  };
+  assert.deepEqual(extractPin("ARM64_PIE_GATED_ENVELOPE_PIN"), Array.from(ARM64_PIE_GATED_ENVELOPE_BYTES));
+  assert.deepEqual(extractPin("ARM64_PIE_BTI_GATED_ENVELOPE_PIN"), Array.from(ARM64_PIE_BTI_GATED_ENVELOPE_BYTES));
+  assert.ok(cSrc.includes("start_off += arm64_pinned_gated_envelope_len("), "ELF scanner must skip pinned AArch64 gated envelope");
 });
 
 test("AArch64 gated envelopes branch to fail_126 on missing feature and shift RDVL x17 (not x9) for SVE VL check", () => {
