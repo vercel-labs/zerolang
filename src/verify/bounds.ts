@@ -1316,6 +1316,7 @@ export function certifyJumpTablesSelfContained(
   byteLength: number,
   profile: LeafProfile,
   jumpTableCtx: JumpTableContext | null,
+  extraEntryOffsets: readonly number[] | null = null,
 ): SelfContainedJumpTableCert {
   const indexOf = new Map<number, number>();
   for (let i = 0; i < insns.length; i++) {
@@ -1340,13 +1341,62 @@ export function certifyJumpTablesSelfContained(
   }
   const cfg = built.cfg;
 
+  // Resolve any external/cross-span interior entry offsets (`> 0`): every entry must land on
+  // a decoded instruction boundary reachable in the CFG, cannot enter mid-`adrp+add` pair or
+  // mid-jump-table dispatch, and is seeded with unconstrained registers in `solveFlow`.
+  const extraEntryIndices: number[] = [];
+  const extraEntrySet = new Set<number>();
+  if (extraEntryOffsets !== null && extraEntryOffsets.length > 0) {
+    const inRpo = new Uint8Array(cfg.n);
+    for (let k = 0; k < cfg.rpo.length; k++) {
+      inRpo[cfg.rpo[k] as number] = 1;
+    }
+    for (let ei = 0; ei < extraEntryOffsets.length; ei++) {
+      const off = extraEntryOffsets[ei] as number;
+      if (off <= 0) continue;
+      const idx = indexOf.get(off);
+      if (idx === undefined) {
+        return {
+          ok: false,
+          code: "entry-into-interior",
+          offset: off,
+          bytesHex: "",
+          violatedInvariant: "external entry on instruction boundary",
+          message: "external interior entry at offset +" + String(off) + " does not land on an instruction boundary",
+        };
+      }
+      if (inRpo[idx] === 0) {
+        const insn = insns[idx] as DecodedInsn;
+        return {
+          ok: false,
+          code: "unproven-indirect-jump",
+          offset: off,
+          bytesHex: insn.bytesHex,
+          violatedInvariant: "external interior entry",
+          message: "external interior entry at offset +" + String(off) + " is unreachable from span entry 0 and cannot be certified",
+        };
+      }
+      if (!extraEntrySet.has(idx)) {
+        extraEntrySet.add(idx);
+        extraEntryIndices.push(idx);
+      }
+    }
+  }
+
   // On AArch64, every `adr`/`adrp` not paired with a certified constant jump table must
   // resolve strictly inside a verified read-only region with single-entry `adrp+add` dominance.
   if (arch.id === "linux-aarch64") {
     for (let i = 0; i < insns.length; i++) {
       const insn = insns[i] as DecodedInsn;
       if (insn.opClass === "adr" && !certifiedLeaOffsets.has(insn.offset)) {
-        const roTarget = findArm64RoDataTarget(insns, cfg, i, jumpTableCtx, arch);
+        const roTarget = findArm64RoDataTarget(
+          insns,
+          cfg,
+          i,
+          jumpTableCtx,
+          arch,
+          extraEntrySet.size > 0 ? extraEntrySet : null,
+        );
         if (roTarget.ok === false) {
           return {
             ok: false,
@@ -1435,13 +1485,33 @@ export function certifyJumpTablesSelfContained(
     return res;
   };
 
-  const flow = solveFlow(insns, cfg, profile, null, unconstrainedEntry, null, null, null, stepJumpTableInsn);
+  const extraEntriesArg = extraEntryIndices.length > 0 ? extraEntryIndices : null;
+  const flow = solveFlow(
+    insns,
+    cfg,
+    profile,
+    null,
+    unconstrainedEntry,
+    null,
+    null,
+    null,
+    stepJumpTableInsn,
+    null,
+    extraEntriesArg,
+  );
   if (flow.ok === false) {
     return flow.violation;
   }
 
   if (discoveredJt.tables.length > 0) {
-    const jtProblem = verifyJumpTablesPostFlow(discoveredJt.tables, insns, cfg, flow.states, arch);
+    const jtProblem = verifyJumpTablesPostFlow(
+      discoveredJt.tables,
+      insns,
+      cfg,
+      flow.states,
+      arch,
+      extraEntriesArg,
+    );
     if (jtProblem !== null) {
       return jtProblem;
     }
