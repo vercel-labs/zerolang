@@ -475,9 +475,11 @@ test("AArch64 Tier-2 SMT memory erasure VC: --solver none pending, full 8B wipe 
     writeFileSync(sPath, JSON.stringify(spec, null, 2));
 
     const rEmit = runZero(["--experimental=prove", "prove", "--target", "linux-aarch64", "--hex", goodHex, "--contract", goodC, "--spec", sPath, "--solver", "none"]);
-    assert.equal(rEmit.status, 0, rEmit.stdout + rEmit.stderr);
+    assert.equal(rEmit.status, 1, rEmit.stdout + rEmit.stderr);
     const emitObj = JSON.parse(rEmit.stdout);
-    assert.equal(emitObj.verdict, "EMITTED");
+    assert.equal(emitObj.ok, false);
+    assert.equal(emitObj.verdict, "UNPROVED");
+    assert.equal(emitObj.code, "prove-no-solver");
     assert.equal(emitObj.side_channel.secret_erasure, "pending");
 
     const rGood = runZero(["--experimental=prove", "prove", "--target", "linux-aarch64", "--hex", goodHex, "--contract", goodC, "--spec", sPath, "--solver", "auto"]);

@@ -865,10 +865,11 @@ test("AVX-512 64-byte memeq64, memchr64_mask, masked-tail popcnt, and nibble-LUT
       "--hex", hexPath, "--contract", contractPath, "--spec", specPath,
       "--solver", "none",
     ]);
-    assert.equal(emitted.status, 0, emitted.stdout + emitted.stderr);
-    const emJson = JSON.parse(emitted.stdout) as { ok: boolean; verdict: string; profile: string };
-    assert.equal(emJson.ok, true);
-    assert.equal(emJson.verdict, "EMITTED");
+    assert.equal(emitted.status, 1, emitted.stdout + emitted.stderr);
+    const emJson = JSON.parse(emitted.stdout) as { ok: boolean; verdict: string; code: string; profile: string };
+    assert.equal(emJson.ok, false);
+    assert.equal(emJson.verdict, "UNPROVED");
+    assert.equal(emJson.code, "prove-no-solver");
     assert.equal(emJson.profile, "zerolang-avx512-v1");
 
     // 2. 64-byte AVX-512 memchr64_mask (vpbroadcastb zmm0, esi; vmovdqu8 zmm1, [rdi]; vpcmpeqb k1, zmm1, zmm0; kmovq rax, k1; vzeroupper; ret)
@@ -913,8 +914,8 @@ test("AVX-512 64-byte memeq64, memchr64_mask, masked-tail popcnt, and nibble-LUT
       "--hex", mcHexPath, "--contract", mcContractPath, "--spec", mcSpecPath,
       "--solver", "none",
     ]);
-    assert.equal(mcEmit.status, 0, mcEmit.stdout + mcEmit.stderr);
-    assert.equal((JSON.parse(mcEmit.stdout) as { verdict: string }).verdict, "EMITTED");
+    assert.equal(mcEmit.status, 1, mcEmit.stdout + mcEmit.stderr);
+    assert.equal((JSON.parse(mcEmit.stdout) as { verdict: string }).verdict, "UNPROVED");
 
     // 3. Masked-tail AVX-512 count_needle_16 ({k1}{z} masked load, vpcmpeqb k2{k1}, kmovq, popcnt)
     const tailCountHex =
@@ -937,8 +938,8 @@ test("AVX-512 64-byte memeq64, memchr64_mask, masked-tail popcnt, and nibble-LUT
       "--hex", tcHexPath, "--contract", tcContractPath, "--spec", tcSpecPath,
       "--solver", "none",
     ]);
-    assert.equal(tcEmit.status, 0, tcEmit.stdout + tcEmit.stderr);
-    assert.equal((JSON.parse(tcEmit.stdout) as { verdict: string }).verdict, "EMITTED");
+    assert.equal(tcEmit.status, 1, tcEmit.stdout + tcEmit.stderr);
+    assert.equal((JSON.parse(tcEmit.stdout) as { verdict: string }).verdict, "UNPROVED");
 
     // 4. 0grep-style AVX-512 nibble-LUT / case-fold primitive pipeline:
     // vmovdqu8, vpxord, vpsrlw, vpminub, vpandd, vpord, vpshufb, vpcmpeqb, korq, kortestq, kmovq
@@ -975,8 +976,8 @@ test("AVX-512 64-byte memeq64, memchr64_mask, masked-tail popcnt, and nibble-LUT
       "--hex", lutHexPath, "--contract", lutContractPath, "--spec", lutSpecPath,
       "--solver", "none",
     ]);
-    assert.equal(lutEmit.status, 0, lutEmit.stdout + lutEmit.stderr);
-    assert.equal((JSON.parse(lutEmit.stdout) as { verdict: string }).verdict, "EMITTED");
+    assert.equal(lutEmit.status, 1, lutEmit.stdout + lutEmit.stderr);
+    assert.equal((JSON.parse(lutEmit.stdout) as { verdict: string }).verdict, "UNPROVED");
 
     if (HAS_Z3) {
       const proveOk = runZero([

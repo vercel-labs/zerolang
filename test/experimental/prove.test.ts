@@ -523,18 +523,21 @@ test("L2 x86-64 SMT prover: deterministic VC emission, negative fail-closed chec
     const emitA = runZero(
       ["--experimental=prove", "prove", "--hex", wordHex, "--spec", wordSpec, "--hints", wordHints, "--solver", "none", "--emit-smt2", tmpDir],
     );
-    assert.equal(emitA.status, 0, emitA.stderr);
-    const repA = JSON.parse(emitA.stdout) as { ok: boolean; verdict: string; vc_set_sha256: string; vcs: { name: string }[] };
-    assert.equal(repA.ok, true);
-    assert.equal(repA.verdict, "EMITTED");
+    assert.equal(emitA.status, 1, emitA.stderr);
+    const repA = JSON.parse(emitA.stdout) as { ok: boolean; verdict: string; code: string; vc_set_sha256: string; vcs: { name: string }[] };
+    assert.equal(repA.ok, false);
+    assert.equal(repA.verdict, "UNPROVED");
+    assert.equal(repA.code, "prove-no-solver");
     assert.ok(repA.vcs.length >= 2);
     assert.ok(readFileSync(join(tmpDir, "vc_non_vacuity.smt2"), "utf8").includes("(check-sat)"));
 
     const emitB = runZero(
       ["--experimental=prove", "prove", "--hex", wordHex, "--spec", wordSpec, "--hints", wordHints, "--solver", "none"],
     );
-    assert.equal(emitB.status, 0, emitB.stderr);
-    const repB = JSON.parse(emitB.stdout) as { vc_set_sha256: string };
+    assert.equal(emitB.status, 1, emitB.stderr);
+    const repB = JSON.parse(emitB.stdout) as { ok: boolean; verdict: string; vc_set_sha256: string };
+    assert.equal(repB.ok, false);
+    assert.equal(repB.verdict, "UNPROVED");
     assert.equal(repA.vc_set_sha256, repB.vc_set_sha256);
 
     // 2. Fail-closed negative checks (no solver required):
@@ -1860,10 +1863,11 @@ test("prove CLI requires verifyLeaf to pass under --profile (default zerolang-fu
       "--hints", wordHints,
       "--solver", "none",
     ]);
-    assert.equal(okFuncV2.status, 0, okFuncV2.stdout + okFuncV2.stderr);
-    const jFuncV2 = JSON.parse(okFuncV2.stdout) as { ok: boolean; verdict: string; profile: string };
-    assert.equal(jFuncV2.ok, true);
-    assert.equal(jFuncV2.verdict, "EMITTED");
+    assert.equal(okFuncV2.status, 1, okFuncV2.stdout + okFuncV2.stderr);
+    const jFuncV2 = JSON.parse(okFuncV2.stdout) as { ok: boolean; verdict: string; code: string; profile: string };
+    assert.equal(jFuncV2.ok, false);
+    assert.equal(jFuncV2.verdict, "UNPROVED");
+    assert.equal(jFuncV2.code, "prove-no-solver");
     assert.equal(jFuncV2.profile, "zerolang-func-v2");
 
     // 2. Explicit frozen --profile zerolang-leaf-v1 rejects clc/stc before VC emission
@@ -1898,8 +1902,12 @@ test("prove CLI requires verifyLeaf to pass under --profile (default zerolang-fu
       "--profile", "zerolang-leaf-v1",
       "--solver", "none",
     ]);
-    assert.equal(okLeafV1.status, 0, okLeafV1.stdout + okLeafV1.stderr);
-    assert.equal((JSON.parse(okLeafV1.stdout) as { profile: string }).profile, "zerolang-leaf-v1");
+    assert.equal(okLeafV1.status, 1, okLeafV1.stdout + okLeafV1.stderr);
+    const jOkLeafV1 = JSON.parse(okLeafV1.stdout) as { ok: boolean; verdict: string; code: string; profile: string };
+    assert.equal(jOkLeafV1.ok, false);
+    assert.equal(jOkLeafV1.verdict, "UNPROVED");
+    assert.equal(jOkLeafV1.code, "prove-no-solver");
+    assert.equal(jOkLeafV1.profile, "zerolang-leaf-v1");
 
     // 4. Direction-flag ops (cld/std), syscall, and unguarded memory reads fail verifyLeaf before VC emission
     const trivialSpec = join(tmpDir, "trivial.spec.json");
@@ -2220,7 +2228,7 @@ test("step8: x86-64 prover lowers from IR, refuses havoc-tier instructions fail-
     "--solver",
     "none",
   ]);
-  assert.equal(cliOut.status, 0, cliOut.stderr);
+  assert.equal(cliOut.status, 1, cliOut.stderr);
   const parsedReceipt = parseAndValidateProofReceipt(cliOut.stdout);
   assert.equal(parsedReceipt.ok, true, parsedReceipt.ok ? "" : parsedReceipt.message);
   if (parsedReceipt.ok) {
@@ -2402,10 +2410,10 @@ test("L2 scalar 0grep kernels: strlen_cstr, decode_uleb128_u32, memeq_ascii_icas
       "--timeout-ms", "30000",
     ];
     const res = runZero(pArgs);
-    assert.equal(res.status, 0, `${name} prove failed: ${res.stdout} ${res.stderr}`);
+    assert.equal(res.status, hasZ3 ? 0 : 1, `${name} prove failed: ${res.stdout} ${res.stderr}`);
     const j = JSON.parse(res.stdout) as { ok: boolean; verdict: string; schema: string; lowering: string; ir_schema: string };
-    assert.equal(j.ok, true);
-    assert.equal(j.verdict, hasZ3 ? "PROVED" : "EMITTED");
+    assert.equal(j.ok, hasZ3);
+    assert.equal(j.verdict, hasZ3 ? "PROVED" : "UNPROVED");
     assert.equal(j.schema, PROOF_RECEIPT_SCHEMA);
     assert.equal(j.lowering, "x64-ir-v1");
     assert.equal(j.ir_schema, "zerolang-ir-x64-v1");
@@ -2562,10 +2570,11 @@ test("security regressions: aarch64 --smt-only emits an arm64-v1 receipt and x86
       "--hex", armHex, "--spec", simpleSpecPath,
       "--smt-only", "--solver", "none",
     ]);
-    assert.equal(armRes.status, 0, `linux-aarch64 --smt-only emits an SMT-only receipt: ${armRes.stdout}${armRes.stderr}`);
-    const armReceipt = JSON.parse(armRes.stdout) as { ok: boolean; verdict: string; profile: string; lowering: string };
-    assert.equal(armReceipt.ok, true);
-    assert.equal(armReceipt.verdict, "EMITTED");
+    assert.equal(armRes.status, 1, `linux-aarch64 --smt-only --solver none emits an UNPROVED arm64-v1 receipt: ${armRes.stdout}${armRes.stderr}`);
+    const armReceipt = JSON.parse(armRes.stdout) as { ok: boolean; verdict: string; code: string; profile: string; lowering: string };
+    assert.equal(armReceipt.ok, false);
+    assert.equal(armReceipt.verdict, "UNPROVED");
+    assert.equal(armReceipt.code, "prove-no-solver");
     assert.equal(armReceipt.profile, "smt-only");
     assert.equal(armReceipt.lowering, "arm64-v1");
 
