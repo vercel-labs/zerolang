@@ -11,11 +11,15 @@
 import { createHash } from "node:crypto";
 
 import {
+  DEFAULT_DPOR_MAX_SCHEDULES,
+  HARD_DPOR_MAX_SCHEDULES,
   HARD_MAX_THREADS,
   decodeWasmModule,
+  exploreWasmThreadsDpor,
   i32Val,
   i64Val,
   runCooperativeThreads,
+  type DporExploreReport,
   type RaceLintReport,
   type SchedulePolicy,
   type SchedulerStatus,
@@ -49,6 +53,8 @@ export type WasmThreadsTestOptions = {
   detectRaces?: boolean;
   maxRaceShadowBytes?: number;
   features?: WasmFeatureSet;
+  exploreRaces?: boolean;
+  maxSchedules?: number;
 };
 
 export type WasmThreadsTestRunSummary = {
@@ -483,5 +489,150 @@ export function runWasmThreadsDeterminismTest(
     output_sha256: baselineSha,
     runs,
     message: `output bytes matched across thread counts ${counts.join(",")} (checks determinism only, not race freedom)`,
+  };
+}
+
+export type WasmThreadsDporTestReport = DporExploreReport & {
+  readonly mode: "threads-dpor";
+  readonly threads: number;
+  readonly export_name: string | null;
+};
+
+/**
+ * Bounded stateless DPOR exploration (`zero test --wasm <path> --threads <N> --explore-races`).
+ * Explicitly labeled as bounded dynamic evidence (`checks_race_freedom: false`,
+ * `exploration_bounded: true`).
+ */
+export function runWasmThreadsDporTest(
+  wasmBytes: Uint8Array | readonly number[],
+  options: WasmThreadsTestOptions,
+): WasmThreadsDporTestReport {
+  const raw = wasmBytes instanceof Uint8Array ? wasmBytes : Uint8Array.from(wasmBytes);
+  const threadCount = options.threadCounts.length > 0 ? (options.threadCounts[options.threadCounts.length - 1] as number) : 2;
+  const maxSchedules = options.maxSchedules ?? DEFAULT_DPOR_MAX_SCHEDULES;
+  if (!Number.isInteger(threadCount) || threadCount < 1 || threadCount > HARD_MAX_THREADS) {
+    return {
+      ok: false,
+      code: "dpor-usage",
+      mode: "threads-dpor",
+      checks_race_freedom: false,
+      exploration_bounded: true,
+      exhausted: false,
+      schedules_explored: 0,
+      max_schedules: maxSchedules,
+      race_found: false,
+      output_mismatch_found: false,
+      deadlock_found: false,
+      baseline_output_sha256: null,
+      witness_output_sha256: null,
+      witness_schedule: null,
+      first_race: null,
+      threads: threadCount,
+      export_name: null,
+      message: `invalid thread count ${String(threadCount)} (must be in [1, ${String(HARD_MAX_THREADS)}])`,
+    };
+  }
+  if (!Number.isInteger(maxSchedules) || maxSchedules < 1 || maxSchedules > HARD_DPOR_MAX_SCHEDULES) {
+    return {
+      ok: false,
+      code: "dpor-usage",
+      mode: "threads-dpor",
+      checks_race_freedom: false,
+      exploration_bounded: true,
+      exhausted: false,
+      schedules_explored: 0,
+      max_schedules: maxSchedules,
+      race_found: false,
+      output_mismatch_found: false,
+      deadlock_found: false,
+      baseline_output_sha256: null,
+      witness_output_sha256: null,
+      witness_schedule: null,
+      first_race: null,
+      threads: threadCount,
+      export_name: null,
+      message: `--max-schedules must be an integer in [1, ${String(HARD_DPOR_MAX_SCHEDULES)}]`,
+    };
+  }
+  const dec = decodeWasmModule(raw);
+  if (!dec.ok) {
+    return {
+      ok: false,
+      code: "dpor-worker-error",
+      mode: "threads-dpor",
+      checks_race_freedom: false,
+      exploration_bounded: true,
+      exhausted: false,
+      schedules_explored: 0,
+      max_schedules: maxSchedules,
+      race_found: false,
+      output_mismatch_found: false,
+      deadlock_found: false,
+      baseline_output_sha256: null,
+      witness_output_sha256: null,
+      witness_schedule: null,
+      first_race: null,
+      threads: threadCount,
+      export_name: null,
+      message: `${dec.error} (at offset ${String(dec.offset)})`,
+    };
+  }
+  const mod = dec.module;
+  let exportName = options.exportName ?? null;
+  if (exportName === null || exportName.length === 0) {
+    exportName = resolveDefaultThreadExport(mod.exports);
+    if (exportName === null) {
+      return {
+        ok: false,
+        code: "dpor-worker-error",
+        mode: "threads-dpor",
+        checks_race_freedom: false,
+        exploration_bounded: true,
+        exhausted: false,
+        schedules_explored: 0,
+        max_schedules: maxSchedules,
+        race_found: false,
+        output_mismatch_found: false,
+        deadlock_found: false,
+        baseline_output_sha256: null,
+        witness_output_sha256: null,
+        witness_schedule: null,
+        first_race: null,
+        threads: threadCount,
+        export_name: null,
+        message: "module has no default exported function, pass --invoke <name>",
+      };
+    }
+  }
+  const funcType = resolveExportFuncType(mod, exportName);
+  const plan: ThreadPlanEntry[] = [];
+  for (let t = 0; t < threadCount; t++) {
+    plan.push({
+      tid: t,
+      exportName,
+      args: buildWorkerArgs(t, threadCount, options.args, funcType),
+    });
+  }
+  const report = exploreWasmThreadsDpor(mod, {
+    scheduler: {
+      threadPlan: plan,
+      initialWrites: options.memoryWrites,
+      nsPerStep: options.nsPerStep,
+      aggregateFuel: options.fuel,
+      timeoutMs: options.timeoutMs,
+      maxMemoryBytes: options.maxMemoryBytes,
+      abortOnTrap: options.abortOnTrap,
+      mainThreadNoWait: options.mainThreadNoWait,
+      detectRaces: true,
+      maxRaceShadowBytes: options.maxRaceShadowBytes,
+    },
+    maxSchedules,
+    memDump: options.memDump ?? null,
+  });
+  return {
+    ...report,
+    mode: "threads-dpor",
+    threads: threadCount,
+    export_name: exportName,
   };
 }

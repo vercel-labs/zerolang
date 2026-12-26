@@ -123,6 +123,7 @@ import {
   parseThreadCountsList,
   parseWasmThreadArgSpec,
   runWasmThreadsDeterminismTest,
+  runWasmThreadsDporTest,
   type WasmThreadArgSpec,
 } from "../wasm/test-threads.ts";
 import { hasAnyWasmFeature, parseWasmFeaturesFlags, type ParseWasmFeaturesResult } from "../wasm/types.ts";
@@ -3234,7 +3235,7 @@ function rangesMismatch(project: readonly RangeSpec[], receipt: readonly RangeRe
 const WASM_THREADS_TEST_ONLY_FLAGS: readonly string[] = [
   "wasm", "hex", "invoke", "arg", "mem-write", "mem-dump",
   "schedule", "schedule-seed", "quantum", "ns-per-step", "fuel", "max-memory",
-  "abort-on-trap", "main-thread-no-wait", "detect-races",
+  "abort-on-trap", "main-thread-no-wait", "detect-races", "explore-races", "max-schedules",
 ];
 
 const DIFF_TEST_ONLY_FLAGS: readonly string[] = [
@@ -3665,6 +3666,40 @@ function testWasmThreadsCommand(args: Args): number {
   const parsedWasmFeatures = parseWasmFeaturesFromArgs(args);
   if (parsedWasmFeatures.ok === false) {
     return usageError("test --threads: " + parsedWasmFeatures.message);
+  }
+
+  if (hasFlag(args, "explore-races")) {
+    let maxSchedules: number | undefined = undefined;
+    const maxSchedRaw = flagValue(args, "max-schedules");
+    if (maxSchedRaw !== null) {
+      if (!/^[0-9]+$/.test(maxSchedRaw)) {
+        return usageError("--max-schedules must be a positive integer");
+      }
+      const n = Number(maxSchedRaw);
+      if (!Number.isSafeInteger(n) || n < 1 || n > 1024) {
+        return usageError("--max-schedules must be an integer in [1, 1024]");
+      }
+      maxSchedules = n;
+    }
+    const dporReport = runWasmThreadsDporTest(rawBytes, {
+      threadCounts: parsedCounts.counts,
+      exportName,
+      args: argSpecs.length > 0 ? argSpecs : undefined,
+      memoryWrites,
+      memDump,
+      nsPerStep,
+      fuel,
+      timeoutMs,
+      maxMemoryBytes,
+      abortOnTrap: hasFlag(args, "abort-on-trap"),
+      mainThreadNoWait: hasFlag(args, "main-thread-no-wait"),
+      detectRaces: true,
+      exploreRaces: true,
+      maxSchedules,
+      features: parsedWasmFeatures.features,
+    });
+    emit(JSON.stringify(dporReport, null, 2));
+    return dporReport.ok ? EXIT_OK : EXIT_REJECTED;
   }
 
   const report = runWasmThreadsDeterminismTest(rawBytes, {
