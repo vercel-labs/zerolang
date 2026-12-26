@@ -627,7 +627,8 @@ function resolveArm64ClaimTarget(claim: Arm64Claim, labels: Map<string, number>,
 }
 
 /** Checks rulers, 4-byte alignment, labels, and PC-relative branch comments on an AArch64 hex source. */
-export function checkArm64Offsets(map: ByteSourceMap, base: number | null = null): OffsetCheck {
+export function checkArm64Offsets(rawMap: ByteSourceMap, base: number | null = null): OffsetCheck {
+  const map = withElfHeaderData(rawMap);
   const problems: OffsetProblem[] = [];
   const origin = resolveOrigin(map, base);
   let rulers = 0;

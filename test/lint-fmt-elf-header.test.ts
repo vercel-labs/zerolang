@@ -159,6 +159,65 @@ test("negative controls: code errors after ELF header and non-ELF magic bytes ar
 
     // 3. Non-ELF prefix bytes (`7f 45 4c 00`) are NOT skipped
     assert.equal(elfHeaderPrefixEnd([0x7f, 0x45, 0x4c, 0x00, 2, 1, 1, ...new Array<number>(60).fill(0)]), 0);
+
+    // 4. Review regression (PRRT_kwDOSejWrM7JIqlb): when ELF program headers follow code (e_phoff > 64),
+    // code between byte 64 and e_phoff is STILL linted (never silently swallowed), both with and without `; code:`.
+    const trailingPhdrPath = join(dir, "trailing-phdr.hex");
+    const hdr = new Array<number>(64).fill(0);
+    hdr[0] = 0x7f; hdr[1] = 0x45; hdr[2] = 0x4c; hdr[3] = 0x46;
+    hdr[4] = 2; hdr[5] = 1; hdr[6] = 1;
+    hdr[16] = 2; hdr[18] = 62; hdr[20] = 1;
+    hdr[32] = 0x48; // e_phoff = 0x48 (after 8 bytes of code at 0x40..0x48!)
+    hdr[52] = 64; hdr[54] = 56; hdr[56] = 1;
+    const phdr = new Array<number>(56).fill(0);
+    phdr[0] = 1; phdr[4] = 5;
+    const hexLine = (bs: number[]) => bs.map((b) => b.toString(16).padStart(2, "0")).join(" ");
+    writeFileSync(
+      trailingPhdrPath,
+      [
+        hexLine(hdr.slice(0, 16)),
+        hexLine(hdr.slice(16, 32)),
+        hexLine(hdr.slice(32, 48)),
+        hexLine(hdr.slice(48, 64)),
+        "; code: entry before trailing phdr",
+        "0040: b8 3c 00 00 00 ; mov eax, 99", // intentional wrong comment!
+        "0045: 31 ff 90 ; xor edi, edi",
+        hexLine(phdr.slice(0, 28)),
+        hexLine(phdr.slice(28, 56)),
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const lTrailing = runCli(["lint", "--file", trailingPhdrPath]);
+    assert.equal(lTrailing.status, 1, "code placed before trailing program headers must still be linted and fail on bad comment");
+
+    // 5. Review regression (src/arm64/hex-tools.ts:630): AArch64 ELF header with e_type and e_machine
+    // on separate 2-byte lines must be skipped cleanly by `zero lint-offsets --target linux-aarch64`!
+    const armSplitPath = join(dir, "arm-split-hdr.hex");
+    const aHdr = new Array<number>(64).fill(0);
+    aHdr[0] = 0x7f; aHdr[1] = 0x45; aHdr[2] = 0x4c; aHdr[3] = 0x46;
+    aHdr[4] = 2; aHdr[5] = 1; aHdr[6] = 1;
+    aHdr[16] = 2; aHdr[18] = 183; aHdr[20] = 1; // e_type=2 (2 bytes), e_machine=183 (2 bytes)
+    aHdr[32] = 64; aHdr[52] = 64; aHdr[54] = 56; aHdr[56] = 1;
+    writeFileSync(
+      armSplitPath,
+      [
+        hexLine(aHdr.slice(0, 16)),
+        hexLine(aHdr.slice(16, 18)) + " ; e_type (2 bytes)",
+        hexLine(aHdr.slice(18, 20)) + " ; e_machine (2 bytes)",
+        hexLine(aHdr.slice(20, 32)),
+        hexLine(aHdr.slice(32, 48)),
+        hexLine(aHdr.slice(48, 64)),
+        hexLine(phdr.slice(0, 28)),
+        hexLine(phdr.slice(28, 56)),
+        "0078: 00 00 80 d2 ; mov x0, #0",
+        "007c: c0 03 5f d6 ; ret",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const armOff = runCli(["lint-offsets", "--target", "linux-aarch64", "--file", armSplitPath]);
+    assert.equal(armOff.status, 0, armOff.stdout + armOff.stderr);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
