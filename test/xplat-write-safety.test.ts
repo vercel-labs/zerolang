@@ -1387,3 +1387,89 @@ test("verifyWriteSafety refuses sign-only branch narrowing after nonzero cmp on 
   const rArmOk = verifyWriteSafety({ isa: "aarch64", bytes: armZeroCmpOk, allowedHostSlots: [] });
   assert.equal(rArmOk.ok, true, rArmOk.ok ? "" : rArmOk.message);
 });
+
+test("verifyWriteSafety refuses cross-string cstr_bound transfer and spilled AArch64 cstr_byte reuse", () => {
+  // 1. x86-64 negative: scan rdx on argv[0] (strId=1), then test `cmp byte [argv[1] + rdx], 0; je`
+  //    and pass `(argv[1], rdx)` to `host_write`. `rdx` is bounded only for argv[0], NOT argv[1].
+  const x64CrossStr: number[] = [
+    0x48, 0x8b, 0x4f, 0x10,       // 00: mov rcx, [rdi + 16]      ; argv_ptr
+    0x4c, 0x8b, 0x01,             // 04: mov r8, [rcx]            ; argv[0] (strId=1)
+    0x4c, 0x8b, 0x49, 0x08,       // 07: mov r9, [rcx + 8]        ; argv[1] (strId=2)
+    0x31, 0xd2,                   // 0b: xor edx, edx             ; idx = 0
+    // .scan (0x0d):
+    0x41, 0x80, 0x3c, 0x10, 0x00, // 0d: cmp byte [r8 + rdx], 0   ; scan argv[0]
+    0x74, 0x05,                   // 12: je +5 -> 0x19 (.cross)
+    0x48, 0xff, 0xc2,             // 14: inc rdx
+    0xeb, 0xf4,                   // 17: jmp -12 -> 0x0d (.scan)
+    // .cross (0x19): rdx is cstr_bound(1), NOT cstr_bound(2)!
+    0x41, 0x80, 0x3c, 0x11, 0x00, // 19: cmp byte [r9 + rdx], 0   ; must NOT certify rdx for strId=2
+    0x75, 0x0d,                   // 1e: jne +13 -> 0x2d (.exit)
+    0xbf, 0x01, 0x00, 0x00, 0x00, // 20: mov edi, 1
+    0x4c, 0x89, 0xce,             // 25: mov rsi, r9              ; argv[1]
+  ];
+  x64CrossStr.push(...x64Call(x64CrossStr.length, slotOffset(2))); // 28: host_write(1, argv[1], rdx)
+  x64CrossStr.push(0x31, 0xff); // 2d: .exit: xor edi, edi
+  x64CrossStr.push(...x64Call(x64CrossStr.length, slotOffset(0)));
+  const rX64Cross = verifyWriteSafety({ isa: "x86_64", bytes: x64CrossStr, allowedHostSlots: ["host_exit", "host_write"] });
+  assert.equal(rX64Cross.ok, false);
+  if (!rX64Cross.ok) assert.equal(rX64Cross.code, "core-unproved-host-buffer");
+
+  // 2. AArch64 negative: cross-string `ldrb` + `cbz` using x11 scanned on argv[0] against argv[1].
+  const armCrossStr = [
+    0x09, 0x08, 0x40, 0xf9, // 00: ldr x9, [x0, #16]        ; argv_ptr
+    0x2a, 0x01, 0x40, 0xf9, // 04: ldr x10, [x9]            ; argv[0] (strId=1)
+    0x2c, 0x05, 0x40, 0xf9, // 08: ldr x12, [x9, #8]        ; argv[1] (strId=2)
+    0x0b, 0x00, 0x80, 0xd2, // 0c: mov x11, #0              ; idx = 0
+    // .scan (0x10):
+    0x41, 0x69, 0x6b, 0x38, // 10: ldrb w1, [x10, x11]
+    0x61, 0x00, 0x00, 0x34, // 14: cbz w1, +0x0c -> 0x20 (.cross)
+    0x6b, 0x05, 0x00, 0x91, // 18: add x11, x11, #1
+    0xfd, 0xff, 0xff, 0x17, // 1c: b -0x0c -> 0x10 (.scan)
+    // .cross (0x20): x11 is cstr_bound(1), NOT cstr_bound(2)!
+    0x81, 0x69, 0x6b, 0x38, // 20: ldrb w1, [x12, x11]
+    0xa1, 0x00, 0x00, 0x35, // 24: cbnz w1, +0x14 -> 0x38 (.exit)
+    0x20, 0x00, 0x80, 0xd2, // 28: mov x0, #1
+    0xe1, 0x03, 0x0c, 0xaa, // 2c: mov x1, x12              ; argv[1]
+    0xe2, 0x03, 0x0b, 0xaa, // 30: mov x2, x11
+    0xe7, 0xff, 0xff, 0x97, // 34: bl -0x30 (host_write; rel = (-0x30 - 0x34)/4 = -25)
+    // .exit (0x38):
+    0x00, 0x00, 0x80, 0xd2, // 38: mov x0, #0
+    0xed, 0xff, 0xff, 0x97, // 3c: bl -0x10 (host_exit; rel = (-0x10 - 0x3c)/4 = -19)
+  ];
+  const rArmCross = verifyWriteSafety({ isa: "aarch64", bytes: armCrossStr, allowedHostSlots: ["host_exit", "host_write"] });
+  assert.equal(rArmCross.ok, false);
+  if (!rArmCross.ok) assert.equal(rArmCross.code, "core-unproved-host-buffer");
+
+  // 3. AArch64 negative: spill `cstr_byte` loaded at index 0 to `[sp]`, advance index to 1, reload
+  //    stale `cstr_byte` from `[sp]`, and branch `cbz` to falsely certify advancing to index 2.
+  const armSpilledCstrByte = [
+    0xff, 0x43, 0x00, 0xd1, // 00: sub sp, sp, #16
+    0x09, 0x08, 0x40, 0xf9, // 04: ldr x9, [x0, #16]        ; argv_ptr
+    0x2a, 0x01, 0x40, 0xf9, // 08: ldr x10, [x9]            ; argv[0] (strId=1)
+    0x0b, 0x00, 0x80, 0xd2, // 0c: mov x11, #0              ; idx = 0
+    0x41, 0x69, 0x6b, 0x38, // 10: ldrb w1, [x10, x11]      ; x1 = cstr_byte(1, "x11") at idx=0
+    0xe1, 0x03, 0x00, 0xf9, // 14: str x1, [sp]             ; spill byte from idx=0
+    0xe1, 0x01, 0x00, 0x34, // 18: cbz w1, +0x3c -> 0x54 (.exit)  ; fallthrough: x11 = cstr_lt(1)
+    0x6b, 0x05, 0x00, 0x91, // 1c: add x11, x11, #1         ; x11 = cstr_bound(1) at idx=1 (unchecked!)
+    0xe1, 0x03, 0x40, 0xf9, // 20: ldr x1, [sp]             ; reload stale byte from idx=0
+    0x81, 0x01, 0x00, 0x34, // 24: cbz w1, +0x30 -> 0x54 (.exit)  ; must NOT certify x11 = cstr_lt(1)!
+    0x6b, 0x05, 0x00, 0x91, // 28: add x11, x11, #1         ; idx=2 (past 1-byte string!)
+    0x20, 0x00, 0x80, 0xd2, // 2c: mov x0, #1
+    0xe1, 0x03, 0x0a, 0xaa, // 30: mov x1, x10
+    0xe2, 0x03, 0x0b, 0xaa, // 34: mov x2, x11
+    0xe6, 0xff, 0xff, 0x97, // 38: bl -0x30 (host_write; rel = (-0x30 - 0x38)/4 = -26)
+    0xff, 0x43, 0x00, 0x91, // 3c: add sp, sp, #16
+    0x00, 0x00, 0x80, 0xd2, // 40: mov x0, #0
+    0xeb, 0xff, 0xff, 0x97, // 44: bl -0x10 (host_exit; rel = (-0x10 - 0x44)/4 = -21)
+    0x1f, 0x20, 0x03, 0xd5, // 48: nop
+    0x1f, 0x20, 0x03, 0xd5, // 4c: nop
+    0x1f, 0x20, 0x03, 0xd5, // 50: nop
+    // .exit (0x54):
+    0xff, 0x43, 0x00, 0x91, // 54: add sp, sp, #16
+    0x00, 0x00, 0x80, 0xd2, // 58: mov x0, #0
+    0xe5, 0xff, 0xff, 0x97, // 5c: bl -0x10 (host_exit; rel = (-0x10 - 0x5c)/4 = -27)
+  ];
+  const rArmSpill = verifyWriteSafety({ isa: "aarch64", bytes: armSpilledCstrByte, allowedHostSlots: ["host_exit", "host_write"] });
+  assert.equal(rArmSpill.ok, false);
+  if (!rArmSpill.ok) assert.equal(rArmSpill.code, "core-unproved-host-buffer");
+});

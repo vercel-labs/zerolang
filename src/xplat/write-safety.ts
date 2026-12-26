@@ -386,6 +386,27 @@ function makeCmpFact(reg: string, rhsConst: number | null, isTestSelf: boolean, 
   return { reg, rhsConst, isTestSelf, cstrStrId };
 }
 
+function isValidCstrScanIdx(val: AbsVal, strId: number): boolean {
+  return (val.kind === "cstr_bound" && val.strId === strId) || (val.kind === "const" && val.value === 0);
+}
+
+function degradeForStackSpill(val: AbsVal): AbsVal {
+  return val.kind === "cstr_byte" ? { kind: "interval", lo: 0, hi: 255 } : val;
+}
+
+function invalidateCstrBytesForIdx(state: WsState, idxReg: string): void {
+  for (const [rk, rv] of state.regs) {
+    if (rv.kind === "cstr_byte" && rv.idxReg === idxReg) {
+      state.regs.set(rk, VAL_TOP);
+    }
+  }
+  for (const [sk, sv] of state.stackVals) {
+    if (sv.kind === "cstr_byte" && sv.idxReg === idxReg) {
+      state.stackVals.set(sk, VAL_TOP);
+    }
+  }
+}
+
 function resolvePcRelRodata(targetVa: number): AbsVal {
   if (targetVa >= RODATA_BASE_VA && targetVa < RODATA_END_VA) {
     const off = targetVa - RODATA_BASE_VA;
@@ -724,7 +745,7 @@ function refineOnBranch(state: WsState, cond: string | null, taken: boolean): Ws
 
   // Refine NUL-terminated C-string index on `cmp byte [argv_str + idx], 0` branches.
   if (fact.cstrStrId >= 0) {
-    if (cur.kind === "cstr_bound" || (cur.kind === "const" && cur.value === 0)) {
+    if (isValidCstrScanIdx(cur, fact.cstrStrId)) {
       if (eff === "e" || eff === "eq" || eff === "z") {
         const next = cloneState(state);
         next.regs.set(fact.reg, { kind: "cstr_bound", strId: fact.cstrStrId });
@@ -806,7 +827,7 @@ function refineOnCbz(state: WsState, isa: IsaId, insn: DecodedInsn, taken: boole
   if (regVal === undefined || regVal.kind !== "cstr_byte") return state;
   const idxVal = state.regs.get(regVal.idxReg);
   if (idxVal === undefined) return state;
-  if (idxVal.kind !== "cstr_bound" && !(idxVal.kind === "const" && idxVal.value === 0)) return state;
+  if (!isValidCstrScanIdx(idxVal, regVal.strId)) return state;
   const isZero = insn.opName === "cbz" ? taken : !taken;
   const next = cloneState(state);
   next.regs.set(
@@ -1142,7 +1163,9 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
           }
 
           for (let ci = 0; ci < callerSaved.length; ci++) {
-            next.regs.set(callerSaved[ci]!, VAL_UNDEF);
+            const cReg = callerSaved[ci]!;
+            next.regs.set(cReg, VAL_UNDEF);
+            invalidateCstrBytesForIdx(next, cReg);
           }
           if (!spec.noreturn) {
             next.regs.set(retReg, hostRetVal);
@@ -1153,7 +1176,9 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
 
         // Internal call: clobber caller-saved regs, return value is Top.
         for (let ci = 0; ci < callerSaved.length; ci++) {
-          next.regs.set(callerSaved[ci]!, VAL_UNDEF);
+          const cReg = callerSaved[ci]!;
+          next.regs.set(cReg, VAL_UNDEF);
+          invalidateCstrBytesForIdx(next, cReg);
         }
         next.regs.set(retReg, VAL_TOP);
         next.cmpFact = null;
@@ -1203,7 +1228,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
         if (isCalleeSaved("x86_64", pushed)) {
           next.savedSlots.set(nextDepth, pushed);
         } else {
-          next.stackVals.set(nextDepth, getReg(state, isa, pushed, curDepth));
+          next.stackVals.set(nextDepth, degradeForStackSpill(getReg(state, isa, pushed, curDepth)));
         }
         return finalizeStep(next);
       }
@@ -1223,6 +1248,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
         const reloaded = state.stackVals.get(curDepth);
         next.stackVals.delete(curDepth);
         if (next.cmpFact !== null && next.cmpFact.reg === popped) next.cmpFact = null;
+        invalidateCstrBytesForIdx(next, popped);
         next.regs.set(popped, reloaded ?? VAL_TOP);
         return finalizeStep(next);
       }
@@ -1324,7 +1350,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
               (insn.opName === "mov" || insn.opName === "str") &&
               insn.srcReg !== null
             ) {
-              next.stackVals.set(-addr.lo, getReg(state, isa, insn.srcReg, curDepth));
+              next.stackVals.set(-addr.lo, degradeForStackSpill(getReg(state, isa, insn.srcReg, curDepth)));
             }
           } else if (addr.kind !== "ptr") {
             next.stackVals.clear();
@@ -1362,7 +1388,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
             baseVal.region === "argv_str" &&
             baseVal.lo === 0 &&
             baseVal.hi === 0 &&
-            (idxVal.kind === "cstr_bound" || (idxVal.kind === "const" && idxVal.value === 0))
+            isValidCstrScanIdx(idxVal, baseVal.allocId)
           ) {
             next.cmpFact = makeCmpFact(idxReg, 0, false, baseVal.allocId);
           } else {
@@ -1410,12 +1436,8 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
           if (next.cmpFact !== null && next.cmpFact.reg === w) {
             next.cmpFact = null;
           }
-          // Invalidate any `cstr_byte` register whose index register `w` just changed.
-          for (const [rk, rv] of next.regs) {
-            if (rv.kind === "cstr_byte" && rv.idxReg === w) {
-              next.regs.set(rk, VAL_TOP);
-            }
-          }
+          // Invalidate any `cstr_byte` in registers or stack slots whose index register `w` just changed.
+          invalidateCstrBytesForIdx(next, w);
         }
       }
 
@@ -1462,7 +1484,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
               baseVal.region === "argv_str" &&
               baseVal.lo === 0 &&
               baseVal.hi === 0 &&
-              (idxVal.kind === "cstr_bound" || (idxVal.kind === "const" && idxVal.value === 0))
+              isValidCstrScanIdx(idxVal, baseVal.allocId)
             ) {
               next.regs.set(dst, { kind: "cstr_byte", strId: baseVal.allocId, idxReg });
             } else {
