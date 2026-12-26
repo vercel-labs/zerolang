@@ -2723,11 +2723,14 @@ function decodeTwoByte(
   const width = operandWidth(pfx);
 
   if (op2 === 0x1f) {
-    // Multi-byte NOP (`0f 1f /0`, with optional 66/2e/REX padding prefixes).
+    // Multi-byte NOP (`0f 1f /0`, with optional 66/2e/REX padding prefixes up to 15 bytes).
     const op0r = readModRM(cur, pfx, widthBytes(width), "read");
     if (op0r.ok === false) return op0r;
     if ((op0r.op.reg & 7) !== 0) {
       return failure("opcode-not-allowed", offset, cur.bytes, `two-byte opcode 0f 1f /${op0r.op.reg & 7} is not a form this decoder knows`);
+    }
+    if (cur.pos - offset > 15) {
+      return failure("opcode-not-allowed", offset, cur.bytes, "instruction exceeds 15-byte x86-64 limit");
     }
     return readableInsn(offset, cur, "nop", { opName: "nop" });
   }
@@ -3241,10 +3244,10 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
       if (pfx.rexPresent) {
         return failure("opcode-not-allowed", offset, bytes, "a 66 prefix after REX is not a valid encoding");
       }
+      if (cur.pos - offset >= 14) {
+        return failure("opcode-not-allowed", offset, bytes, "instruction exceeds 15-byte x86-64 limit");
+      }
       if (pfx.op16) {
-        if (pfx.extraOp16) {
-          return failure("opcode-not-allowed", offset, bytes, "redundant operand-size prefix");
-        }
         pfx.extraOp16 = true;
       } else {
         pfx.op16 = true;
@@ -3253,8 +3256,11 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
       continue;
     }
     if (byte === 0x2e) {
-      if (pfx.csSeg || pfx.rexPresent || pfx.f3 || pfx.f2 || pfx.lockPrefix) {
+      if (pfx.rexPresent || pfx.f3 || pfx.f2 || pfx.lockPrefix) {
         return failure("opcode-not-allowed", offset, bytes, "segment prefixes are not allowed");
+      }
+      if (cur.pos - offset >= 14) {
+        return failure("opcode-not-allowed", offset, bytes, "instruction exceeds 15-byte x86-64 limit");
       }
       pfx.csSeg = true;
       cur.pos += 1;
