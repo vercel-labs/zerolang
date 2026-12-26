@@ -84,7 +84,7 @@ test("examples/ocean-wasm passes fmt, lint-offsets, lint, pack, validate-wasm, v
     assert.equal(trJson.values[0]?.hex, "0x00485140");
 
     const wasmBytes = readFileSync(wasmPath);
-    assert.equal(wasmBytes.length, 5970);
+    assert.equal(wasmBytes.length, 7197);
     assert.equal(WebAssembly.validate(wasmBytes), true, "V8 WebAssembly.validate accepts ocean.wasm");
 
     // The committed binary must stay identical to what zero pack builds from src/wasm32/ocean.hex.
@@ -149,6 +149,174 @@ test("examples/ocean-wasm passes fmt, lint-offsets, lint, pack, validate-wasm, v
       }
     }
     assert.equal(diffBytes, 0, "t = 10000 ms wraps bit-exactly to t = 0 ms across all 9 GPU buffers");
+
+    // Numerical fidelity: compare fused radix-4 SIMD IFFT, single-division slopes, and L2-hot
+    // block_bounds Pass 1 against an independent textbook radix-2 2D IFFT + finite-difference oracle.
+    exp.step_frame(1080, 1080, 3500, 0);
+    const refIfft1d = (re: Float64Array, im: Float64Array): void => {
+      const n = 256;
+      for (let i = 1, j = 0; i < n; i++) {
+        let bit = n >> 1;
+        for (; j & bit; bit >>= 1) j ^= bit;
+        j ^= bit;
+        if (i < j) {
+          const tr = re[i]!; re[i] = re[j]!; re[j] = tr;
+          const ti = im[i]!; im[i] = im[j]!; im[j] = ti;
+        }
+      }
+      for (let len = 2; len <= n; len <<= 1) {
+        const half = len >> 1;
+        const ang = (2 * Math.PI) / len;
+        for (let i = 0; i < n; i += len) {
+          for (let k = 0; k < half; k++) {
+            const wr = Math.cos(ang * k);
+            const wi = Math.sin(ang * k);
+            const u = i + k;
+            const v = u + half;
+            const vr = re[v]! * wr - im[v]! * wi;
+            const vi = re[v]! * wi + im[v]! * wr;
+            re[v] = re[u]! - vr;
+            im[v] = im[u]! - vi;
+            re[u] = re[u]! + vr;
+            im[u] = im[u]! + vi;
+          }
+        }
+      }
+    };
+    const refIfft2d = (re: Float64Array, im: Float64Array): Float64Array => {
+      const rowRe = new Float64Array(256);
+      const rowIm = new Float64Array(256);
+      for (let r = 0; r < 256; r++) {
+        const off = r * 256;
+        for (let c = 0; c < 256; c++) { rowRe[c] = re[off + c]!; rowIm[c] = im[off + c]!; }
+        refIfft1d(rowRe, rowIm);
+        for (let c = 0; c < 256; c++) { re[off + c] = rowRe[c]!; im[off + c] = rowIm[c]!; }
+      }
+      for (let c = 0; c < 256; c++) {
+        for (let r = 0; r < 256; r++) { rowRe[r] = re[r * 256 + c]!; rowIm[r] = im[r * 256 + c]!; }
+        refIfft1d(rowRe, rowIm);
+        for (let r = 0; r < 256; r++) { re[r * 256 + c] = rowRe[r]!; im[r * 256 + c] = rowIm[r]!; }
+      }
+      return re;
+    };
+    const checkPsnr = (label: string, actual: Float32Array, expected: Float64Array, minDb: number, maxErr: number): void => {
+      let maxAbs = 0;
+      let sumSq = 0;
+      let maxMag = 0;
+      for (let i = 0; i < actual.length; i++) {
+        const d = Math.abs(actual[i]! - expected[i]!);
+        if (d > maxAbs) maxAbs = d;
+        const m = Math.abs(expected[i]!);
+        if (m > maxMag) maxMag = m;
+        sumSq += d * d;
+      }
+      const rms = Math.sqrt(sumSq / actual.length);
+      const psnr = rms === 0 ? Number.POSITIVE_INFINITY : 20 * Math.log10(maxMag / rms);
+      assert.ok(psnr >= minDb, `${label} PSNR ${psnr.toFixed(2)} dB < ${minDb} dB`);
+      assert.ok(maxAbs <= maxErr, `${label} maxAbs ${maxAbs} > ${maxErr}`);
+    };
+    const cascadeSpecs = [
+      { cIdx: 0, h0Base: 0xc00000, hDBase: 0x180000, slBase: 0x280000, L: 180, lam: 1.4 },
+      { cIdx: 1, h0Base: 0xe00000, hDBase: 0x300000, slBase: 0x400000, L: 23, lam: 1.35 },
+    ];
+    for (const cs of cascadeSpecs) {
+      const amp = new Float32Array(exp.memory.buffer, cs.h0Base, 65536);
+      const ph = new Float32Array(exp.memory.buffer, cs.h0Base + 0x40000, 65536);
+      const nf = new Float32Array(exp.memory.buffer, cs.h0Base + 0x80000, 65536);
+      const kxn = new Float32Array(exp.memory.buffer, cs.h0Base + 0xc0000, 65536);
+      const kzn = new Float32Array(exp.memory.buffer, cs.h0Base + 0x100000, 65536);
+      const hRe = new Float64Array(65536);
+      const hIm = new Float64Array(65536);
+      const dxRe = new Float64Array(65536);
+      const dxIm = new Float64Array(65536);
+      const dzRe = new Float64Array(65536);
+      const dzIm = new Float64Array(65536);
+      const t10 = 3.5 * 0.1;
+      for (let i = 0; i < 65536; i++) {
+        const a = amp[i]!;
+        if (a <= 0) continue;
+        const cyc = nf[i]! * t10;
+        const ang = ph[i]! - (cyc - Math.trunc(cyc)) * 2 * Math.PI;
+        const hr = Math.cos(ang) * a;
+        const hi = Math.sin(ang) * a;
+        hRe[i] = hr; hIm[i] = hi;
+        dxRe[i] = -hi * kxn[i]!; dxIm[i] = hr * kxn[i]!;
+        dzRe[i] = -hi * kzn[i]!; dzIm[i] = hr * kzn[i]!;
+      }
+      const H = refIfft2d(hRe, hIm);
+      const Dx = refIfft2d(dxRe, dxIm);
+      const Dz = refIfft2d(dzRe, dzIm);
+      const refHD = new Float64Array(65536 * 4);
+      const refSL = new Float64Array(65536 * 2);
+      const sh = 128 / cs.L;
+      const sd = sh * cs.lam;
+      for (let z = 0; z < 256; z++) {
+        const zp = ((z + 1) & 255) * 256;
+        const zm = ((z - 1) & 255) * 256;
+        const row = z * 256;
+        for (let x = 0; x < 256; x++) {
+          const xp = (x + 1) & 255;
+          const xm = (x - 1) & 255;
+          const idx = row + x;
+          const dhx = (H[row + xp]! - H[row + xm]!) * sh;
+          const dhz = (H[zp + x]! - H[zm + x]!) * sh;
+          const jxx = (Dx[row + xp]! - Dx[row + xm]!) * sd + 1;
+          const ddxz = (Dx[zp + x]! - Dx[zm + x]!) * sd;
+          const ddzx = (Dz[row + xp]! - Dz[row + xm]!) * sd;
+          const jzz = (Dz[zp + x]! - Dz[zm + x]!) * sd + 1;
+          const J = jxx * jzz - ddxz * ddzx;
+          const den = Math.max(J, 0.25);
+          refSL[idx * 2] = (dhz * ddzx - dhx * jzz) / den;
+          refSL[idx * 2 + 1] = (dhx * ddxz - dhz * jxx) / den;
+          refHD[idx * 4] = H[idx]!;
+          refHD[idx * 4 + 1] = Dx[idx]! * cs.lam;
+          refHD[idx * 4 + 2] = Dz[idx]! * cs.lam;
+          refHD[idx * 4 + 3] = J;
+        }
+      }
+      checkPsnr(`hD${cs.cIdx}`, new Float32Array(exp.memory.buffer, cs.hDBase, 65536 * 4), refHD, 100, 1e-4);
+      checkPsnr(`sl${cs.cIdx}`, new Float32Array(exp.memory.buffer, cs.slBase, 65536 * 2), refSL, 95, 1e-4);
+    }
+
+    // Verify block_Hmax / block_Hmin match exact 8x8 reduction of hD0 + 3x3 periodic dilation
+    const hD0F = new Float32Array(exp.memory.buffer, 0x180000, 65536 * 4);
+    const lastMaxH = new Float32Array(exp.memory.buffer, 0x48500c, 1)[0]!;
+    const lastMinH = new Float32Array(exp.memory.buffer, 0x485010, 1)[0]!;
+    const rawMax = new Float32Array(1024);
+    const rawMin = new Float32Array(1024);
+    for (let bz = 0; bz < 32; bz++) {
+      for (let bx = 0; bx < 32; bx++) {
+        let mx = -80;
+        let mn = 80;
+        for (let rz = 0; rz < 8; rz++) {
+          for (let rx = 0; rx < 8; rx++) {
+            const h = hD0F[((bz * 8 + rz) * 256 + (bx * 8 + rx)) * 4]!;
+            if (h > mx) mx = h;
+            if (h < mn) mn = h;
+          }
+        }
+        rawMax[bz * 32 + bx] = mx;
+        rawMin[bz * 32 + bx] = mn;
+      }
+    }
+    const blkMax = new Float32Array(exp.memory.buffer, 0x483000, 1024);
+    const blkMin = new Float32Array(exp.memory.buffer, 0x484000, 1024);
+    for (let bz = 0; bz < 32; bz++) {
+      for (let bx = 0; bx < 32; bx++) {
+        let mx = -80;
+        let mn = 80;
+        for (let dz = -1; dz <= 1; dz++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const nb = ((bz + dz) & 31) * 32 + ((bx + dx) & 31);
+            if (rawMax[nb]! > mx) mx = rawMax[nb]!;
+            if (rawMin[nb]! < mn) mn = rawMin[nb]!;
+          }
+        }
+        const bi = bz * 32 + bx;
+        assert.equal(blkMax[bi], Math.fround(Math.fround(mx + lastMaxH) + Math.fround(0.03)), `block_Hmax[${bi}] bit-exact`);
+        assert.equal(blkMin[bi], Math.fround(Math.fround(mn + lastMinH) - Math.fround(0.03)), `block_Hmin[${bi}] bit-exact`);
+      }
+    }
 
     // Companion 136-line texture-backed WGSL shader and WebGPU loader page exist
     const wgsl = readFileSync(WGSL_PATH, "utf8");
