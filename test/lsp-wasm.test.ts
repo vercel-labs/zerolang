@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { DEFAULT_ARCH } from "../src/arch/descriptor.ts";
+import { createExperimentalLspProofHook } from "../src/experimental/prove/lsp-bridge.ts";
 
 import {
   resolveLspWasmTarget,
@@ -198,4 +204,73 @@ test("LSP server routes wasm32/wasm64 documents cleanly while preserving proofHo
   });
   assert.equal(cli.status, 0, cli.stderr);
   assert.match(cli.stdout, /zero-lsp/);
+});
+
+test("PR #1057 review regressions: initializationOptions.target supports WASM + native override, and proof bridge supplies --func", () => {
+  // 1. initializationOptions.target accepts WASM target without unknown-target error
+  const stWasm: ServerState = { documents: new Map(), shutdownRequested: false };
+  const outWasm: string[] = [];
+  handleMessage(
+    stWasm,
+    {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { capabilities: {}, initializationOptions: { target: "wasm32-core" } },
+    },
+    "0.18.1",
+    (p) => outWasm.push(p),
+  );
+  const initResp = JSON.parse(outWasm[0]!) as { result?: { serverInfo?: { name: string } }; error?: unknown };
+  assert.equal(initResp.error, undefined);
+  assert.equal(initResp.result?.serverInfo?.name, "zero-lsp");
+  assert.equal(stWasm.wasmTarget, "wasm32-core");
+
+  // 2. Native initializationOptions.target clears a WebAssembly CLI default
+  const stOverride: ServerState = { documents: new Map(), shutdownRequested: false, wasmTarget: "wasm64-core" };
+  const outOverride: string[] = [];
+  handleMessage(
+    stOverride,
+    {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "initialize",
+      params: { capabilities: {}, initializationOptions: { target: "linux-x86_64" } },
+    },
+    "0.18.1",
+    (p) => outOverride.push(p),
+  );
+  const ovResp = JSON.parse(outOverride[0]!) as { result?: unknown; error?: unknown };
+  assert.equal(ovResp.error, undefined);
+  assert.equal(stOverride.wasmTarget, null);
+  assert.equal(stOverride.arch?.id, "linux-x86_64");
+
+  // 3. Proof bridge supplies --func=<export> for WebAssembly bundles (never fails with "requires --func")
+  const dir = mkdtempSync(join(tmpdir(), "zero-lsp-wasm-prove-"));
+  try {
+    const hexPath = join(dir, "const42.hex");
+    const specPath = join(dir, "const42.spec.json");
+    writeFileSync(hexPath, VALID_WASM32_HEX);
+    writeFileSync(
+      specPath,
+      JSON.stringify({
+        name: "f",
+        params: [],
+        returns: { kind: "int", sort: "i32" },
+        requires: [],
+        ensures: [{ op: "==", a: { op: "ret" }, b: { op: "const", sort: "i32", value: 42 } }],
+      }),
+    );
+    const hook = createExperimentalLspProofHook({ cacheDir: join(dir, "cache"), timeoutMs: 2000 });
+    const uri = pathToFileURL(hexPath).href;
+    const res = hook.proveRange(uri, VALID_WASM32_HEX, 0, DEFAULT_ARCH, "wasm32-core") as {
+      ok?: boolean;
+      code?: string;
+      message?: string;
+    };
+    const msg = String(res.message ?? "");
+    assert.ok(!msg.includes("requires --func"), `WASM proof bridge must supply --func, got: ${JSON.stringify(res)}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

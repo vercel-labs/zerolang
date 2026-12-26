@@ -36,6 +36,7 @@ import {
   offsetPreviewAtMap,
   PREVIEW_COMMAND,
   referencesAtMap,
+  resolveLspWasmTarget,
   wasmDiagnosticsFromMap,
   wasmHoverAtMap,
   wasmTargetForDocument,
@@ -412,11 +413,18 @@ export function handleMessage(
       const initOpts = field(params, "initializationOptions");
       const targetName = stringField(initOpts, "target");
       if (targetName !== null) {
-        const resolved = archById(targetName);
-        if (resolved === null) {
-          return fail(INVALID_PARAMS, "unknown target: " + targetName);
+        const resolvedWasm = resolveLspWasmTarget(targetName);
+        if (resolvedWasm !== null) {
+          state.wasmTarget = resolvedWasm;
+          state.arch = DEFAULT_ARCH;
+        } else {
+          const resolved = archById(targetName);
+          if (resolved === null) {
+            return fail(INVALID_PARAMS, "unknown target: " + targetName);
+          }
+          state.arch = resolved;
+          state.wasmTarget = null;
         }
-        state.arch = resolved;
       }
       write(JSON.stringify(resultResponse(id, initializeResult(version, state.proofHook !== undefined))));
       return null;

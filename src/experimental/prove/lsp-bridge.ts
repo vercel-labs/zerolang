@@ -23,6 +23,7 @@ import { asArr, asBool, asObj, asString, objGet, parseJson } from "../../catalog
 import { resolveLspWasmTarget, type Diagnostic, type Position, type Range } from "../../lsp/handlers.ts";
 import type { JsonObject, JsonValue } from "../../lsp/protocol.ts";
 import { PROVE_RANGE_COMMAND, runLspServer, type LspProofHook } from "../../lsp/server.ts";
+import { decodeWasmModule } from "../../wasm/decode.ts";
 import type { WasmTargetId } from "../../wasm/types.ts";
 import { parseHexWithGaps, type ByteSourceMap, type SourceLine } from "../../verify/source-map.ts";
 import { discoverAnatomyProofTarget } from "./anatomy.ts";
@@ -47,6 +48,7 @@ type DiscoveredProofBundle = {
   specPath: string;
   contractPath: string | null;
   hintsPath: string | null;
+  wasmFunc?: string | null;
 };
 
 type SavedProofEntry = {
@@ -152,6 +154,54 @@ function archToTarget(arch: ArchDescriptor, wasmTarget?: WasmTargetId | null): L
   return arch.id === "linux-aarch64" ? "linux-aarch64" : "linux-x86_64";
 }
 
+function isWasmProofTarget(target: LspProofTarget): boolean {
+  return target === "wasm32" || target === "wasm64" || target === "wasm32-threads" || target === "wasm64-threads";
+}
+
+function resolveWasmFuncSelector(specPath: string, hexPath: string): string {
+  let specFunc: string | null = null;
+  let specName: string | null = null;
+  const specText = readBoundedCompanionUtf8(specPath, MAX_LSP_COMPANION_BYTES);
+  if (specText !== null) {
+    const parsed = parseJson(specText);
+    if (parsed.ok) {
+      const obj = asObj(parsed.value);
+      if (obj !== null) {
+        const explicitFunc = asString(objGet(obj, "func")) ?? asString(objGet(obj, "export"));
+        if (explicitFunc !== null && explicitFunc.length > 0) {
+          specFunc = explicitFunc;
+        }
+        const nameVal = asString(objGet(obj, "name"));
+        if (nameVal !== null && nameVal.length > 0) {
+          specName = nameVal;
+        }
+      }
+    }
+  }
+  if (specFunc !== null) return specFunc;
+
+  const hexText = readBoundedCompanionUtf8(hexPath, MAX_LSP_COMPANION_BYTES);
+  if (hexText !== null) {
+    const framed = parseHexWithGaps(hexText, hexPath, MAX_LSP_HEX_EXPANDED_BYTES);
+    if (framed.ok) {
+      const decoded = decodeWasmModule(framed.map.bytes);
+      if (decoded.ok) {
+        let firstExport: string | null = null;
+        for (let i = 0; i < decoded.module.exports.length; i++) {
+          const exp = decoded.module.exports[i];
+          if (exp === undefined || exp.kind !== "func") continue;
+          if (firstExport === null) firstExport = exp.name;
+          if (specName !== null && exp.name === specName) {
+            return exp.name;
+          }
+        }
+        if (firstExport !== null) return firstExport;
+      }
+    }
+  }
+  return "0";
+}
+
 function discoverBundleForHex(
   hexPath: string,
   arch: ArchDescriptor,
@@ -182,6 +232,7 @@ function discoverBundleForHex(
       specPath: disc.specPath,
       contractPath: disc.contractPath,
       hintsPath: disc.hintsPath,
+      wasmFunc: isWasmProofTarget(target) ? resolveWasmFuncSelector(disc.specPath, disc.hexPath) : null,
     };
   }
 
@@ -217,7 +268,14 @@ function discoverBundleForHex(
         ? plainHintsCandidate
         : null;
 
-  return { target, hexPath, specPath, contractPath, hintsPath };
+  return {
+    target,
+    hexPath,
+    specPath,
+    contractPath,
+    hintsPath,
+    wasmFunc: isWasmProofTarget(target) ? resolveWasmFuncSelector(specPath, hexPath) : null,
+  };
 }
 
 function buildProveCliArgs(
@@ -233,6 +291,9 @@ function buildProveCliArgs(
     "--solver=z3",
     "--timeout-ms=" + String(timeoutMs),
   ];
+  if (isWasmProofTarget(bundle.target)) {
+    args.push("--func=" + (bundle.wasmFunc !== undefined && bundle.wasmFunc !== null && bundle.wasmFunc.length > 0 ? bundle.wasmFunc : "0"));
+  }
   if (bundle.contractPath !== null) args.push("--contract=" + bundle.contractPath);
   if (bundle.hintsPath !== null) args.push("--hints=" + bundle.hintsPath);
   if (noCache) {
