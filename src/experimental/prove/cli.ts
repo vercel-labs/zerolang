@@ -3303,59 +3303,153 @@ function prepareProve(
     const codeHashBuf = Buffer.alloc(routineBytes.length);
     for (let i = 0; i < routineBytes.length; i++) codeHashBuf[i] = routineBytes[i] as number;
     const codeSha = "sha256:" + createHash("sha256").update(codeHashBuf).digest("hex");
+    const emptyVcSetSha = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     const scReceipt = buildSideChannelReceipt("proved");
     const emptyVcs: string[] = [];
     const emptyQueries: SolvedQueryRecord[] = [];
     const emptyCrosscheck: CrosscheckSummary = { enabled: false, agreed: 0, disagreed: 0, ineligible: 0 };
+    const rodataObjSc = parsedContract !== null ? parsedContract.rodata : null;
+    const rodataOffsetSc: number | null =
+      rodataObjSc !== null ? Math.ceil(routineBytes.length / Math.max(1, rodataObjSc.align)) * Math.max(1, rodataObjSc.align) : null;
+    const rodataBytesSc: number | null = rodataObjSc !== null ? rodataObjSc.bytes : null;
+    const rodataShaSc: string | null = rodataObjSc !== null ? rodataObjSc.sha256 : null;
+    const elfSegmentAlignSc: number | null = rodataObjSc !== null ? Math.max(16, rodataObjSc.align) : null;
+    let scWasmFuncIdx: number | null = null;
+    if (isWasmTarget && funcSelector !== null) {
+      const decScWasm = decodeWasmModule(routineBytes, {
+        simd: true,
+        memory64: target === "wasm64" || target === "wasm64-threads",
+        features: wasmFeatures,
+      });
+      if (decScWasm.ok) {
+        const resScFunc = resolveWasmFuncBody(decScWasm.module, funcSelector);
+        if (resScFunc.ok) scWasmFuncIdx = resScFunc.funcIndex;
+      }
+      if (scWasmFuncIdx === null && /^\d+$/.test(funcSelector)) {
+        scWasmFuncIdx = parseInt(funcSelector, 10);
+      }
+    }
+    const scSubject = buildProofSubject({
+      codeSha256: codeSha,
+      linkedImageSha256,
+      sliceOffset,
+      sliceLength: routineBytes.length,
+      wasmFuncIndex: scWasmFuncIdx,
+      fragmentExits,
+    });
+    const scPathCoverage = routineOnlyPathCoverage();
+    const scLowering = "static-taint-v1";
+    const scSeal = trySealProofReceipt({
+      schema: PROOF_RECEIPT_SCHEMA,
+      lowering: scLowering,
+      ir_schema: null,
+      ok: true,
+      verdict: "SIDE_CHANNEL_PROVED",
+      target,
+      proof_mode: proofMode,
+      profile: profile.id,
+      code_sha256: codeSha,
+      rodata_sha256: rodataShaSc,
+      contract_sha256: contractSha256,
+      spec_sha256: specSha256,
+      hints_sha256: hintsSha256,
+      vc_set_sha256: emptyVcSetSha,
+      solved_query_set_sha256: null,
+      solver: "not_applicable",
+      solver_version: null,
+      solver_mode: "not_applicable",
+      solver_binary_sha256: null,
+      solver_trusted: false,
+      rlimit: null,
+      side_channel: scReceipt,
+      subject: scSubject,
+      path_coverage: scPathCoverage,
+    });
     const payload =
       profileScope(profile.id) === "verify-only"
         ? JSON.stringify({
+            schema: PROOF_RECEIPT_SCHEMA,
+            lowering: scLowering,
+            ir_schema: null,
             ok: true,
             verdict: "SIDE_CHANNEL_PROVED",
+            target,
             code: "ok",
             proof_mode: proofMode,
             profile: profile.id,
             scope: "verify-only",
             project_and_prove_supported: false,
             code_bytes: routineBytes.length,
+            insn_count: 0,
             code_sha256: codeSha,
+            code_va: null,
+            rodata_va: null,
+            rodata_offset: rodataOffsetSc,
+            rodata_bytes: rodataBytesSc,
+            rodata_sha256: rodataShaSc,
+            elf_segment_align: elfSegmentAlignSc,
             contract_sha256: contractSha256,
             spec_sha256: specSha256,
             hints_sha256: hintsSha256,
-            vc_set_sha256: null,
+            vc_set_sha256: emptyVcSetSha,
             solved_query_set_sha256: null,
-            solver: "none",
+            solver: "not_applicable",
             solver_version: null,
-            solver_mode: "none" as SolverMode,
+            solver_mode: "not_applicable",
+            solver_binary_sha256: null,
+            solver_trusted: false,
             secondary_solver: null,
             secondary_solver_version: null,
             crosscheck: emptyCrosscheck,
+            rlimit: null,
+            counterexample: null,
             vcs: emptyVcs,
             solved_queries: emptyQueries,
             side_channel: scReceipt,
+            subject: scSubject,
+            path_coverage: scPathCoverage,
+            seal: scSeal,
           })
         : JSON.stringify({
+            schema: PROOF_RECEIPT_SCHEMA,
+            lowering: scLowering,
+            ir_schema: null,
             ok: true,
             verdict: "SIDE_CHANNEL_PROVED",
+            target,
             code: "ok",
             proof_mode: proofMode,
             profile: profile.id,
             code_bytes: routineBytes.length,
+            insn_count: 0,
             code_sha256: codeSha,
+            code_va: null,
+            rodata_va: null,
+            rodata_offset: rodataOffsetSc,
+            rodata_bytes: rodataBytesSc,
+            rodata_sha256: rodataShaSc,
+            elf_segment_align: elfSegmentAlignSc,
             contract_sha256: contractSha256,
             spec_sha256: specSha256,
             hints_sha256: hintsSha256,
-            vc_set_sha256: null,
+            vc_set_sha256: emptyVcSetSha,
             solved_query_set_sha256: null,
-            solver: "none",
+            solver: "not_applicable",
             solver_version: null,
-            solver_mode: "none" as SolverMode,
+            solver_mode: "not_applicable",
+            solver_binary_sha256: null,
+            solver_trusted: false,
             secondary_solver: null,
             secondary_solver_version: null,
             crosscheck: emptyCrosscheck,
+            rlimit: null,
+            counterexample: null,
             vcs: emptyVcs,
             solved_queries: emptyQueries,
             side_channel: scReceipt,
+            subject: scSubject,
+            path_coverage: scPathCoverage,
+            seal: scSeal,
           });
     return donePrep(jsonOut(EXIT_OK, payload));
   }
