@@ -1,0 +1,135 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "small",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:40",
+            "i64:2"
+          ],
+          "expected": "i64:42"
+        }
+      ]
+    },
+    {
+      "name": "exact_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-2",
+            "i64:1"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "overflow_by_1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-1",
+            "i64:1"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "overflow_half_half",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-9223372036854775808",
+            "i64:-9223372036854775808"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "max_plus_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-1",
+            "i64:-1"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "no_overflow_half_minus1",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-9223372036854775808",
+            "i64:9223372036854775807"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "u32_carry",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:4294967295",
+            "i64:1"
+          ],
+          "expected": "i64:4294967296"
+        }
+      ]
+    },
+    {
+      "name": "commute_zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:0",
+            "i64:-1"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "commute_zero2",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i64:-1",
+            "i64:0"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    }
+  ]
+}

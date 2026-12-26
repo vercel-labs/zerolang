@@ -452,6 +452,19 @@ test("security regression: symlink fixtureDir root is refused fail-closed, and r
   assert.equal(symRep.ok, false);
   assert.equal(symRep.code, "fixture-unavailable");
 
+  // Trailing slash(es) or "/." must not cause Linux to follow the symlinked root before O_NOFOLLOW.
+  for (const variant of [symRoot + "/", symRoot + "///", symRoot + "/.", symRoot + "/./", symRoot + "/./."]) {
+    const varRep = traceWasmModule(makeWasiHelloModule(0), { fixtureDir: variant });
+    assert.equal(varRep.ok, false, `symlink fixture root variant '${variant}' must be refused`);
+    assert.equal(varRep.code, "fixture-unavailable");
+  }
+
+  // Positive control: a real (non-symlink) fixture directory with trailing slash or "/." still succeeds.
+  for (const okVariant of [realTarget + "/", realTarget + "/."]) {
+    const okRep = traceWasmModule(makeWasiHelloModule(0), { fixtureDir: okVariant });
+    assert.equal(okRep.ok, true, `real fixture root variant '${okVariant}' must succeed: ${okRep.code ?? ""}`);
+  }
+
   // 2. Directory exceeding MAX_FIXTURE_ENTRIES (including rejected oversized sparse files)
   //    streams entries, stops as soon as the cap is exceeded, and fails closed.
   const sparseDir = join(scratch, "sparse-budget");

@@ -71,6 +71,10 @@ import {
   type WasmValType,
 } from "./wasm/types.ts";
 import {
+  parseWasmOwnershipJson,
+  type WasmOwnershipSpec,
+} from "./wasm/ownership.ts";
+import {
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
   buildWasmModuleVerifyOptions,
   parseWasmMemorySubRegionsJson,
@@ -1956,6 +1960,42 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   if (subRegionsRes.ok === false) return subRegionsRes.status;
   const memorySubRegions = subRegionsRes.regions;
 
+  const checkRaceFreedom = args.includes("--check-race-freedom");
+  const ownershipArg = flagValue(args, "--ownership");
+  let ownershipSpec: WasmOwnershipSpec | null = null;
+  if (ownershipArg !== null) {
+    if (ownershipArg.length === 0 || ownershipArg.indexOf("\0") >= 0) {
+      return usageError("verify-wasm-leaf: invalid --ownership path");
+    }
+    const readOwn = readRegularTextFileBounded(ownershipArg, MAX_WASM_SUB_REGIONS_FILE_BYTES);
+    if (readOwn.ok === false) {
+      return usageError(
+        readOwn.kind === "too-large"
+          ? `${ownershipArg} exceeds ownership file size cap`
+          : `cannot read --ownership ${ownershipArg}: ${readOwn.detail}`,
+      );
+    }
+    const parsedOwn = parseWasmOwnershipJson(readOwn.text);
+    if (parsedOwn.ok === false) {
+      return usageError(parsedOwn.message);
+    }
+    ownershipSpec = parsedOwn.spec;
+  } else if (checkRaceFreedom) {
+    return usageError("verify-wasm-leaf --check-race-freedom requires --ownership <path.json>");
+  }
+  if (checkRaceFreedom || ownershipSpec !== null) {
+    if (profile.threads !== true) {
+      return usageError(
+        "verify-wasm-leaf --check-race-freedom and --ownership require a WebAssembly threads target/profile (wasm32-*-threads or wasm64-*-threads)",
+      );
+    }
+    if (wasmArg === null) {
+      return usageError(
+        "verify-wasm-leaf --check-race-freedom and --ownership require --wasm <module.wasm>",
+      );
+    }
+  }
+
   let hostImports: readonly BrowserHostImportSpec[] | undefined = undefined;
   if (hostImportsFile !== null) {
     const read = readRegularTextFileBounded(hostImportsFile, MAX_HOST_IMPORTS_FILE_BYTES);
@@ -1978,6 +2018,8 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     assumeLeafAbi,
     ptrAlignArg,
     workerOnly,
+    checkRaceFreedom,
+    ownership: ownershipSpec,
     allowBoundedMemoryGrow,
     hostImports,
     features: wasmFeatures,

@@ -7,8 +7,10 @@
  * dependencies.
  */
 import {
+  normalizeRelaxedSimdMode,
   unsupportedWasmFeatureMessage,
   valTypeCode,
+  type RelaxedSimdMode,
   type WasmFuncType,
 } from "../types.ts";
 import type {
@@ -330,6 +332,7 @@ export type WasmInstance = {
   module: WasmModule;
   limits: RuntimeLimits;
   hooks: DebugHooks | null;
+  relaxedSimdMode: RelaxedSimdMode;
   hostFuncs: (HostFunc | null)[];
   moduleTypes: NumericFuncType[];
   funcTypes: NumericFuncType[];
@@ -515,7 +518,7 @@ export function instantiateModule(
       trap: null,
     };
   }
-  const validated = validateWasmModule(mod);
+  const validated = validateWasmModule(mod, options !== null ? options.features : null);
   if (!validated.ok) {
     return {
       ok: false,
@@ -948,6 +951,7 @@ export function instantiateModule(
     module: mod,
     limits,
     hooks,
+    relaxedSimdMode: normalizeRelaxedSimdMode(options !== null ? options.relaxedSimdMode : null),
     hostFuncs,
     moduleTypes,
     funcTypes,
@@ -3818,7 +3822,7 @@ function execPrefixFD(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
     inst.sp = bSlot;
   }
 
-  const resKind = execSimdCoreOp(sub, shift);
+  const resKind = execSimdCoreOp(sub, shift, inst.relaxedSimdMode);
   if (resKind < 0) {
     return { trap: "unreachable", detail: `unhandled SIMD sub-opcode ${sub}` };
   }

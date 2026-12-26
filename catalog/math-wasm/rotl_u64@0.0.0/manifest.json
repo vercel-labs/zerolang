@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "math-wasm/rotl_u64",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:11c7d2cda4cc777bd4a1e2dcd559f1aa4082b67b463582b4e9ef560bec24a87c",
+    "intent.md": "sha256:96710ab6c8aa6cf37e4fed9da8e268ec87934399869106d9b3865d35bc7a11a5",
+    "src/wasm32/rotl_u64.hex": "sha256:ce78cbd2c29de805c22ae4278e8fd9c5d0b02f4f5facdd80486a840311c683c0",
+    "tests/public.json": "sha256:268fe410d8e78f95ecda07a97334bd80de3f3f8157d31853c2712d8a9bd3c48d",
+    "wasm32/convention.md": "sha256:cd7e6dc3a0422e129861928613ad8ffdeef580fea52f8e06fb6d9f8e66160fed",
+    "wasm32/proof-card.md": "sha256:f22b00dc6919d3bb7cfb8ef8deaf52989c9d8a8526af69986c855649fb7aa3b9"
+  },
+  "bundle_digest": "sha256:00dd5a88bb2007357fd213f3802e817ba3a28ea26f4336274d63d36eaee230ee",
+  "tests_digest": "sha256:65c6d6435e661fbcd4a403b850ffac3a94a551d0c9b42040ce3d0eed92d8eef9"
+}
