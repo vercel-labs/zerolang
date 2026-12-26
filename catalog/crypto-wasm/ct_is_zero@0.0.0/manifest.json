@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "crypto-wasm/ct_is_zero",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:44e6ef7a23afa9c08cf39888aa2104dfcdf12e6271de27b94bde321db75d54d5",
+    "intent.md": "sha256:609bdb60419c3977a2989bf6e71c326a1dd8f03a0e05bf61bfc8141c00c4473f",
+    "src/wasm32/ct_is_zero.hex": "sha256:3f61fc6b193c84945b33d01b5072d9187c742b0f4aefcfcc9e483ea2fcd84201",
+    "tests/public.json": "sha256:470fff4abe461fa87f09d60b03497bbda896513d23dddfc350ff9e58cabda0d9",
+    "wasm32/convention.md": "sha256:412c4748e80091f9ea9f3a47219ebd49f5a200b34c0b1e7752d29c98bcb7bf4f",
+    "wasm32/proof-card.md": "sha256:f22b00dc6919d3bb7cfb8ef8deaf52989c9d8a8526af69986c855649fb7aa3b9"
+  },
+  "bundle_digest": "sha256:64082aecdee2605220f2b8cb8beb1dcc382f2fcd9e2cadde1cb6793cc9bfa791",
+  "tests_digest": "sha256:e68592803d88a8f0731628185230adb2f66d275ab759adec9648da45cff5f9fb"
+}

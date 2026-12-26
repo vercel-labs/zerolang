@@ -49,6 +49,12 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["offset", ["project", "range", "file", "at", "expected", "new", "target", "wasm-features", "compact", "no-compact"]],
 ]);
 
+/** Returns the known flags for `command` (without leading `--`), or `null` if self-checked. */
+export function knownFlagsFor(command: string): readonly string[] | null {
+  const known = COMMAND_FLAGS.get(command);
+  return known === undefined ? null : known;
+}
+
 /** The usage message for the first flag in `args` that `command` does not read, or `null`. */
 export function unknownFlagMessage(command: string, args: readonly string[]): string | null {
   const known = COMMAND_FLAGS.get(command);

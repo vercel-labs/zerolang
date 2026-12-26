@@ -16,7 +16,10 @@ import { ROOT, runCli } from "./harness.ts";
 
 const EXAMPLES_DIR = join(ROOT, "examples");
 const DISALLOWED_BIN_EXT = /\.(bin|elf|exe|o|so|wasm)$/i;
-const ALLOWED_COMMITTED_BINARIES = new Set<string>(["ocean-wasm/ocean.wasm"]);
+const ALLOWED_COMMITTED_BINARIES = new Set<string>([
+  "ocean-wasm/ocean.wasm",
+  "ocean-wasm/ocean-threads.wasm",
+]);
 
 function walkRelFiles(baseDir: string, prefix = ""): string[] {
   const out: string[] = [];

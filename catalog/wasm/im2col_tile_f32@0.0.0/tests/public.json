@@ -1,0 +1,38 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_tile_height_is_noop",
+      "steps": [
+        { "args": ["i32:0", "i32:256", "i32:3", "i32:3", "i32:0", "i32:0", "i32:1", "i32:0"], "expected": "i32:0" }
+      ]
+    },
+    {
+      "name": "3x3_stride1_pad0_single_patch_identity",
+      "mem_writes": [
+        { "offset": 0, "hex": "0000803f0000004000004040000080400000a0400000c0400000e0400000004100001041" }
+      ],
+      "steps": [
+        { "args": ["i32:0", "i32:256", "i32:3", "i32:3", "i32:0", "i32:1", "i32:1", "i32:0"], "expected": "i32:0" }
+      ],
+      "mem_checks": [
+        { "offset": 256, "hex": "0000803f0000004000004040000080400000a0400000c0400000e0400000004100001041" }
+      ]
+    },
+    {
+      "name": "rejects_invalid_geometry_overlap_and_oversized_dims",
+      "mem_writes": [
+        { "offset": 0, "hex": "deadbeef" }
+      ],
+      "steps": [
+        { "args": ["i32:0", "i32:256", "i32:129", "i32:3", "i32:0", "i32:1", "i32:1", "i32:0"], "expected": "i32:1" },
+        { "args": ["i32:0", "i32:256", "i32:3", "i32:3", "i32:0", "i32:1", "i32:3", "i32:0"], "expected": "i32:1" },
+        { "args": ["i32:0", "i32:256", "i32:3", "i32:3", "i32:0", "i32:1", "i32:1", "i32:2"], "expected": "i32:1" },
+        { "args": ["i32:0", "i32:4", "i32:3", "i32:3", "i32:0", "i32:1", "i32:1", "i32:0"], "expected": "i32:1" }
+      ],
+      "mem_checks": [
+        { "offset": 0, "hex": "deadbeef" }
+      ]
+    }
+  ]
+}

@@ -727,7 +727,7 @@ register the bytes do not use, and two advisories.
 | `comment-disagreement` | problem | The comment's first word is a mnemonic, and it names another instruction or another register than the instruction the bytes start |
 | `high-byte-trap` | problem | The comment names `ah`, `ch`, `dh`, or `bh` where the instruction names `spl`, `bpl`, `sil`, or `dil`, or the other way round. The two are one encoding with and without a REX prefix |
 | `long-encoding` | advisory | A `jmp rel32` whose displacement fits in a signed byte, or a 10-byte `mov` immediate that fits in 32 bits |
-| `loop-alignment` | advisory | A back edge whose target does not start a 16-byte block |
+| `loop-alignment` | advisory | A back edge whose target does not start a 16-byte block (on `linux-x86_64` and `linux-aarch64`; see [Speed up a hot loop](/docs/speed-up-hot-loop)) |
 
 A comment whose first word is not in the mnemonic vocabulary is prose and is not compared, so
 `; loop head` and `; restore the counter` are never reported. A comment that names one instruction

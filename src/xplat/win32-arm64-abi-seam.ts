@@ -494,6 +494,35 @@ function isStoreInsn(ins: DecodedInsn): boolean {
 }
 
 /**
+ * Validates that a direct `bl` call to an internal output-writing shim helper cannot overwrite
+ * the calling chunk's saved stack slots `[0, savedEnd)`.
+ *
+ * Helpers like `read_file_checked(x0=HANDLE, x1=buf, x2=len)` and
+ * `read_sock_checked(x0=SOCKET, x1=buf, x2=len)` call `check_out_buf` inside their own 32 B
+ * frame, which excludes only the helper's own frame `[sp_helper, sp_helper + 0x20)` and NOT
+ * the calling chunk's saved FP/LR region `[sp_caller, sp_caller + savedEnd)`. The caller must
+ * therefore prove `(x1, x2)` is disjoint from its own saved-frame region via `check_out_buf`
+ * (which excludes `[sp_caller, sp_caller + 0x20)`) or a `non-stack` pointer origin.
+ */
+function checkHelperCallFrameSafety(
+  calleeName: string,
+  state: CfgState,
+  savedEnd: number,
+): { ok: true } | { ok: false; message: string } {
+  if (calleeName === "read_file_checked" || calleeName === "read_sock_checked") {
+    const x1Origin: RegOrigin = state.regOrigins.get("x1") ?? "unknown";
+    const x1Checked = state.checkedOutPtrReg === "x1" && state.checkedOutLenReg === "x2";
+    if (!x1Checked && x1Origin !== "non-stack") {
+      return {
+        ok: false,
+        message: `${calleeName} output buffer (x1,x2) (origin='${x1Origin}') is not proved disjoint from caller's saved frame slots [0..${String(savedEnd)})`,
+      };
+    }
+  }
+  return { ok: true };
+}
+
+/**
  * Validates that a pinned KERNEL32 IAT call cannot overwrite the calling chunk's saved
  * stack slots `[0, savedEnd)`.
  */
@@ -1195,6 +1224,16 @@ export function verifyWin32Arm64AbiSeam(
             chunk: ch.name,
             offset: item.off,
             message: `Direct call to '${calleeName}' at +0x${item.off.toString(16)} is not proved disjoint from saved frame slots`,
+          };
+        }
+        const helperSafe = checkHelperCallFrameSafety(calleeName, curState, savedEnd);
+        if (!helperSafe.ok) {
+          return {
+            ok: false,
+            code: "win32-arm64-call-may-clobber-frame",
+            chunk: ch.name,
+            offset: item.off,
+            message: `Direct call to '${calleeName}' in '${ch.name}' at +0x${item.off.toString(16)}: ${helperSafe.message}`,
           };
         }
         const next = cloneCfgState(curState);
