@@ -1,0 +1,22 @@
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 5f 00 01 eb ; loop: cmp x2, x1
+0008: 42 02 00 54 ; b.hs not_found
+000c: 03 68 62 38 ; ldrb w3, [x0, x2]
+0010: 63 00 00 35 ; cbnz w3, found
+0014: 42 04 00 91 ; add x2, x2, #1
+0018: fb ff ff 17 ; b loop
+001c: 40 f0 7d d3 ; found: lsl x0, x2, #3
+0020: 7f 0c 00 72 ; tst w3, #0x0f
+0024: 61 00 00 54 ; b.ne chk2
+0028: 00 10 00 91 ; add x0, x0, #4
+002c: 63 7c 04 53 ; lsr w3, w3, #4
+0030: 7f 04 00 72 ; chk2: tst w3, #0x03
+0034: 61 00 00 54 ; b.ne chk1
+0038: 00 08 00 91 ; add x0, x0, #2
+003c: 63 7c 02 53 ; lsr w3, w3, #2
+0040: 7f 00 00 72 ; chk1: tst w3, #0x01
+0044: 41 00 00 54 ; b.ne ret_ok
+0048: 00 04 00 91 ; add x0, x0, #1
+004c: c0 03 5f d6 ; ret_ok: ret
+0050: 00 00 80 92 ; not_found: movn x0, #0
+0054: c0 03 5f d6 ; ret

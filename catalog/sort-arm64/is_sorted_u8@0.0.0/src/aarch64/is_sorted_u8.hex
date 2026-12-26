@@ -1,0 +1,16 @@
+0000: 3f 08 00 f1 ; cmp x1, #2
+0004: a3 01 00 54 ; b.lo ret_one
+0008: 03 00 40 39 ; ldrb w3, [x0, #0]
+000c: 22 00 80 d2 ; movz x2, #1
+0010: 5f 00 01 eb ; loop: cmp x2, x1
+0014: 22 01 00 54 ; b.hs ret_one
+0018: 04 68 62 38 ; ldrb w4, [x0, x2]
+001c: 9f 00 03 6b ; cmp w4, w3
+0020: 83 00 00 54 ; b.lo ret_zero
+0024: e3 03 04 aa ; mov x3, x4
+0028: 42 04 00 91 ; add x2, x2, #1
+002c: f9 ff ff 17 ; b loop
+0030: 00 00 80 d2 ; ret_zero: movz x0, #0
+0034: c0 03 5f d6 ; ret
+0038: 20 00 80 d2 ; ret_one: movz x0, #1
+003c: c0 03 5f d6 ; ret
