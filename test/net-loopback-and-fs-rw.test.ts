@@ -14,16 +14,24 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { runBuildGuest } from "../scripts/build-guest.ts";
 import {
+  buildGuest,
   DEFAULT_LIMITS,
   ELF_DEFAULT_MAX_CODE,
   ELF_DEFAULT_MAX_INPUT,
   ELF_DEFAULT_STACK,
+  guestBinaryPath,
   runElf,
   spawnElfSession,
   type ElfReadyEvent,
 } from "../src/host/guest-exec.ts";
+
+function ensureGuestBuilt(): void {
+  if (guestBinaryPath() === "") {
+    const built = buildGuest();
+    assert.equal(built.error, "", `buildGuest failed: ${built.detail}`);
+  }
+}
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { parseHexWithGaps } from "../src/verify/source-map.ts";
 
@@ -114,7 +122,7 @@ function loadPingpongElf(): Uint8Array {
 
 test("T5 networking 64-bit seccomp-BPF guards enforce socket/setsockopt allowlists and mandatory CLONE_NEWNET", () => {
   if (!IS_LINUX_X64) return;
-  runBuildGuest();
+  ensureGuestBuilt();
 
   const runNet = (code: readonly number[], allowSyscalls: string, net: string | undefined, requireNamespaces = true) =>
     runElf({
@@ -202,7 +210,7 @@ test("T5 networking 64-bit seccomp-BPF guards enforce socket/setsockopt allowlis
 
 test("examples/pingpong (#751) serves live HTTP/1.1 pong through isolated loopback relay via spawnElfSession and CLI", async () => {
   if (!IS_LINUX_X64) return;
-  runBuildGuest();
+  ensureGuestBuilt();
 
   // Probe userns availability first
   const probe = runElf({
@@ -331,7 +339,7 @@ test("examples/pingpong (#751) serves live HTTP/1.1 pong through isolated loopba
 
 test("loopback relay lifecycle: delayed listen (~150 ms), early guest exit before listen, and wall-clock timeout", async () => {
   if (!IS_LINUX_X64) return;
-  runBuildGuest();
+  ensureGuestBuilt();
 
   const probe = runElf({
     elf: buildTinyX64Elf(emitSyscallThenExit0(231n, 0n, 0n, 0n)),
@@ -435,7 +443,7 @@ test("loopback relay lifecycle: delayed listen (~150 ms), early guest exit befor
 
 test("T2 /output FS mutations and real hand-authored examples (mkdir, rm, touch, sleep, uname, whoami, ln export refusal)", () => {
   if (!IS_LINUX_X64) return;
-  runBuildGuest();
+  ensureGuestBuilt();
 
   const probeDir = mkdtempSync(join(tmpdir(), "zero-pr3-probe-"));
   const probe = runElf({
@@ -605,7 +613,7 @@ test("T2 /output FS mutations and real hand-authored examples (mkdir, rm, touch,
 
 test("review regression (r5059333502): IPv6-only [::1] guest listener is relayed cleanly over loopback-port", async () => {
   if (!IS_LINUX_X64) return;
-  runBuildGuest();
+  ensureGuestBuilt();
 
   const probe = runElf({
     elf: buildTinyX64Elf(emitSyscallThenExit0(231n, 0n, 0n, 0n)),
