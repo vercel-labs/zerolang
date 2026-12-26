@@ -5,7 +5,7 @@
  * `scriptc --strict` for the shipped binary. Both must agree exactly on every
  * argument, every byte of output, and every exit code.
  */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
 
 import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById } from "./arch/descriptor.ts";
 import { defaultProfileForArch, profileByIdForArch } from "./arch/dispatch.ts";
@@ -387,38 +387,121 @@ function resolveForeignSymbolFromFlags(
   return { ok: true, resolved: resolved.resolved };
 }
 
+function formatExtractedSymbolHex(symbol: string, vaddr: number, bytes: readonly number[]): string {
+  const lines: string[] = [
+    `; symbol ${symbol} vaddr=0x${vaddr.toString(16)} size=${String(bytes.length)}`,
+  ];
+  for (let i = 0; i < bytes.length; i += 16) {
+    const end = Math.min(i + 16, bytes.length);
+    const parts: string[] = [];
+    for (let j = i; j < end; j++) {
+      const b = bytes[j]!;
+      parts.push((b < 16 ? "0" : "") + b.toString(16));
+    }
+    lines.push(i.toString(16).padStart(4, "0") + ": " + parts.join(" "));
+  }
+  return lines.join("\n") + "\n";
+}
+
 function symbolsCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const matchArg = flagValue(args, "--match");
+  const extractArg = flagValue(args, "--extract");
+  const symbolVaArg = flagValue(args, "--symbol-va");
+  const outArg = flagValue(args, "--out");
+  const raw = args.indexOf("--raw") >= 0;
+  const mode = resolveOutputMode(args);
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
+
   if (elfArg === null || elfArg.length === 0) {
     return usageError("symbols needs --elf <path>");
   }
+  if (extractArg === null) {
+    if (symbolVaArg !== null || outArg !== null || raw) {
+      return usageError("--symbol-va, --out, and --raw require --extract <name>");
+    }
+  } else {
+    if (extractArg.length === 0) {
+      return usageError("symbols --extract requires a symbol name");
+    }
+    if (matchArg !== null) {
+      return usageError("symbols: pass either --match or --extract, not both");
+    }
+  }
+
+  let symbolVa: number | null = null;
+  if (symbolVaArg !== null) {
+    symbolVa = parseNonNegativeInt(symbolVaArg);
+    if (symbolVa === null) {
+      return usageError(`invalid --symbol-va value: ${symbolVaArg}`);
+    }
+  }
+  if (outArg !== null && outArg.length === 0) {
+    return usageError("symbols --out requires a file path");
+  }
+
   const read = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);
   if (read.ok === false) {
     if (read.kind === "too-large") {
-      process.stdout.write(
-        JSON.stringify(
-          {
-            ok: false,
-            code: "elf-too-large",
-            message: `${elfArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
-          },
-          null,
-          2,
-        ) + "\n",
-      );
+      const obj = {
+        ok: false,
+        code: "elf-too-large",
+        message: `${elfArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
       return EXIT_REJECTED;
     }
     return usageError(read.detail);
   }
   const parsed = parseForeignElf(read.bytes);
   if (parsed.ok === false) {
-    process.stdout.write(
-      JSON.stringify({ ok: false, code: parsed.code, message: parsed.message }, null, 2) + "\n",
-    );
+    const obj = { ok: false, code: parsed.code, message: parsed.message };
+    process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
     return EXIT_REJECTED;
   }
   const elf = parsed.elf;
+
+  if (extractArg !== null) {
+    const resolved = resolveElfSymbol(read.bytes, elf, extractArg, symbolVa);
+    if (resolved.ok === false) {
+      process.stdout.write((compact ? JSON.stringify(resolved) : JSON.stringify(resolved, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    const sym = resolved.resolved;
+    const hexText = formatExtractedSymbolHex(sym.symbol, sym.vaddr, sym.codeBytes);
+    if (outArg !== null) {
+      try {
+        writeFileSync(outArg, hexText, "utf8");
+      } catch (err) {
+        return usageError(`cannot write ${outArg}: ${String(err)}`);
+      }
+    }
+    if (raw && outArg === null) {
+      process.stdout.write(hexText);
+      return EXIT_OK;
+    }
+    const payload = {
+      ok: true,
+      code: "extracted",
+      elf_sha256: sym.elfSha256,
+      target: sym.target,
+      elf_type: sym.elfType,
+      symbol: sym.symbol,
+      vaddr: "0x" + sym.vaddr.toString(16),
+      file_offset: sym.fileOffset,
+      size: sym.size,
+      code_sha256: sym.codeSha256,
+      reloc_count: sym.checkedRelocCount,
+      reloc_audit_digest: sym.relocAuditDigest,
+      out: outArg,
+      hex: hexText,
+    };
+    process.stdout.write((compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2)) + "\n");
+    return EXIT_OK;
+  }
   const intervals: ByteInterval[] = [];
   const listed: {
     name: string;
