@@ -3390,7 +3390,7 @@ function sortWidth(s: SpecSort): number {
   if (s === "u32" || s === "f32") return 32;
   if (s === "u64" || s === "f64") return 64;
   if (s === "u65") return 65;
-  return 1;
+  throw new Error(`sortWidth: unsupported non-bitvector sort '${String(s)}'`);
 }
 
 function smtSortOf(s: SpecSort): string {
