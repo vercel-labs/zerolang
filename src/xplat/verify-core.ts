@@ -772,35 +772,39 @@ function requiredReadKeys(isa: IsaId, insn: DecodedInsn): string[] {
       if (raw.startsWith("xmm")) {
         const op = insn.opName;
         const isDst = insn.dstReg === raw;
+        const isSrc = insn.srcReg === raw;
         if (
           isDst &&
+          !isSrc &&
           (X64_SS_OVERWRITE_OPS.has(op) ||
             X64_SD_OVERWRITE_OPS.has(op) ||
             ((op === "movss" || op === "movsd") && insn.memAccess.length === 0))
         ) {
-          // Scalar lane overwrite (`sqrtss`/`cvtsi2ss`/`movss reg, reg`) replaces lane 0 without
-          // reading `dst`'s value into lane 0; upper lanes remain undefined unless previously defined.
+          // Scalar lane overwrite (`sqrtss`/`cvtsi2ss`/`movss reg, reg`) with distinct source and
+          // destination replaces lane 0 without reading `dst`; when `src === dst` (`movss xmm1, xmm1`,
+          // `sqrtss xmm1, xmm1`), we MUST still check the source lane read below!
           continue;
         }
         if (
           X64_XMM_REG_COPY_OPS.has(op) &&
           insn.memAccess.length === 0 &&
-          !isDst
+          isSrc
         ) {
           // Reg-to-reg XMM copy requires at least lane 0 defined; exact lanes are copied on write.
           keys.push(raw + ":s0");
         } else if (
           X64_SS_RMW_OR_READ_OPS.has(op) ||
-          (op === "movss" && !isDst) ||
-          (op === "movd" && !isDst) ||
-          ((op === "sqrtss" || op === "rsqrtss" || op === "rcpss" || op === "roundss" || op === "cvtss2sd") && !isDst)
+          (op === "movss" && (isSrc || !isDst)) ||
+          (op === "movd" && (isSrc || !isDst)) ||
+          ((op === "sqrtss" || op === "rsqrtss" || op === "rcpss" || op === "roundss" || op === "cvtss2sd") &&
+            (isSrc || !isDst))
         ) {
           keys.push(raw + ":s0");
         } else if (
           X64_SD_RMW_OR_READ_OPS.has(op) ||
-          (op === "movsd" && !isDst) ||
-          (op === "movq" && !isDst) ||
-          ((op === "sqrtsd" || op === "roundsd" || op === "cvtsd2ss") && !isDst)
+          (op === "movsd" && (isSrc || !isDst)) ||
+          (op === "movq" && (isSrc || !isDst)) ||
+          ((op === "sqrtsd" || op === "roundsd" || op === "cvtsd2ss") && (isSrc || !isDst))
         ) {
           keys.push(raw + ":d0");
         } else {
@@ -868,15 +872,29 @@ type FlowState = {
   nonStackInts: Set<string>;
 };
 
-const X64_PURE_INT_ALU_OPS: ReadonlySet<string> = new Set([
+const X64_NONNEG_64_ALU_OPS: ReadonlySet<string> = new Set([
+  "add", "imul", "shl", "shr", "and", "inc",
+]);
+
+const X64_INT_32_ALU_OPS: ReadonlySet<string> = new Set([
   "add", "sub", "imul", "shl", "shr", "sar", "rol", "ror", "and", "or", "xor",
-  "inc", "dec", "neg", "not", "movzx", "movsx", "movsxd", "cdqe", "bswap", "tzcnt", "lzcnt", "popcnt", "bsf", "bsr",
+  "inc", "dec", "neg", "not", "bswap", "tzcnt", "lzcnt", "popcnt", "bsf", "bsr",
 ]);
 
 const X64_INT_FROM_VEC_OPS: ReadonlySet<string> = new Set([
   "cvttss2si", "cvtss2si", "cvttsd2si", "cvtsd2si", "movd", "movmskps", "movmskpd", "pmovmskb",
 ]);
 
+/**
+ * Tracks strictly monotonic non-negative caller-pointer provenance (`nonStackPtrs`) and
+ * non-negative integer offset provenance (`nonStackInts`) for leaf qualification.
+ *
+ * Invariant: every register in `nonStackPtrs` holds `P + offset` where `P >= entry_rsp` is a
+ * caller-owned writable pointer and `offset >= 0` (no negative displacement, no `sub`, no
+ * signed/negative 64-bit offset). Consequently, any store at `[base + idx*scale + disp]` with
+ * `base in nonStackPtrs`, `idx in nonStackInts` (or null, unsigned), and `disp >= 0` writes at
+ * an address `>= entry_rsp`, strictly outside the callee's local saved-slot frame `[rsp, entry_rsp)`.
+ */
 function updateNonStackProvenance(
   isa: IsaId,
   insn: DecodedInsn,
@@ -899,11 +917,9 @@ function updateNonStackProvenance(
   }
   if (normWrites.length === 0) return;
 
-  // Integer divide/multiply (`div`/`idiv`/`mul`/`cdq`/`cqo`) over non-stack ints yields non-stack ints.
-  if (
-    !hasMemRead &&
-    (insn.opName === "div" || insn.opName === "idiv" || insn.opName === "mul" || insn.opName === "cdq" || insn.opName === "cqo")
-  ) {
+  // Unsigned divide/multiply (`div`/`mul`) over non-negative ints yields non-negative ints.
+  // Signed `idiv`/`cdq`/`cqo` can produce negative values and fail closed.
+  if (!hasMemRead && (insn.opName === "div" || insn.opName === "mul")) {
     const allInts = insn.readsRegs.every((r) => {
       const g = normalizeX64Reg(r);
       return g !== "rsp" && state.nonStackInts.has(g);
@@ -926,9 +942,30 @@ function updateNonStackProvenance(
   }
   const dst = normWrites[0]!;
 
-  // 8/16/32-bit loads (`mov eax, [mem]`, `movzx eax, byte ptr [mem]`) and FP-to-int conversions
-  // produce 32-bit integers (cannot hold a 64-bit stack pointer). 64-bit memory loads fail closed!
+  // Zero-extending loads (`mov r32, [mem]`, `movzx`) produce non-negative integers in [0, 2^32-1].
+  // 64-bit loads and sign-extending loads (`movsx`/`movsxd`) fail closed!
   if (hasMemRead) {
+    nextPtrs.delete(dst);
+    const isZeroExtLoad =
+      insn.opName !== "movsx" &&
+      insn.opName !== "movsxd" &&
+      (insn.opName === "movzx" || (insn.opWidth > 0 && insn.opWidth <= 32));
+    if (isZeroExtLoad) {
+      nextInts.add(dst);
+    } else {
+      nextInts.delete(dst);
+    }
+    return;
+  }
+
+  if (insn.opClass === "setcc") {
+    nextPtrs.delete(dst);
+    nextInts.add(dst);
+    return;
+  }
+
+  // Vector-to-int instructions only guarantee non-negative [0, 2^32-1] when 32-bit zero-extended.
+  if (X64_INT_FROM_VEC_OPS.has(insn.opName)) {
     nextPtrs.delete(dst);
     if (insn.opWidth > 0 && insn.opWidth <= 32) {
       nextInts.add(dst);
@@ -938,18 +975,12 @@ function updateNonStackProvenance(
     return;
   }
 
-  if (X64_INT_FROM_VEC_OPS.has(insn.opName) || insn.opClass === "setcc") {
-    nextPtrs.delete(dst);
-    nextInts.add(dst);
-    return;
-  }
-
   if (insn.opClass === "cmovcc" && insn.srcReg !== null) {
     const src = normalizeX64Reg(insn.srcReg);
-    if (state.nonStackPtrs.has(dst) && state.nonStackPtrs.has(src)) {
+    if (insn.opWidth === 64 && state.nonStackPtrs.has(dst) && state.nonStackPtrs.has(src)) {
       nextPtrs.add(dst);
       nextInts.delete(dst);
-    } else if (state.nonStackInts.has(dst) && state.nonStackInts.has(src)) {
+    } else if (insn.opWidth === 32 || (state.nonStackInts.has(dst) && state.nonStackInts.has(src))) {
       nextPtrs.delete(dst);
       nextInts.add(dst);
     } else {
@@ -965,27 +996,30 @@ function updateNonStackProvenance(
     return;
   }
 
-  // Pure immediate load (`mov dst, imm`): integer, never stack-derived.
+  // Pure immediate load (`mov dst, imm`): non-negative only when 32-bit zero-extended or imm in [0, 0xffffffff].
   if (insn.opName === "mov" && insn.srcReg === null && insn.immediate !== null && insn.memAccess.length === 0) {
     nextPtrs.delete(dst);
-    nextInts.add(dst);
+    if (
+      (insn.opWidth > 0 && insn.opWidth <= 32) ||
+      (insn.immediate >= 0 && insn.immediate <= 0xffffffff)
+    ) {
+      nextInts.add(dst);
+    } else {
+      nextInts.delete(dst);
+    }
     return;
   }
 
-  // Pure register move (`mov dst, src`): copy provenance from src.
-  if (
-    (insn.opName === "mov" || insn.opName === "movzx" || insn.opName === "movsx" || insn.opName === "movsxd") &&
-    insn.srcReg !== null &&
-    insn.memAccess.length === 0
-  ) {
+  // Pure register move (`mov` / `movzx`; NEVER sign-extending `movsx`/`movsxd`).
+  if ((insn.opName === "mov" || insn.opName === "movzx") && insn.srcReg !== null && insn.memAccess.length === 0) {
     const src = normalizeX64Reg(insn.srcReg);
     if (src === "rsp") {
       nextPtrs.delete(dst);
       nextInts.delete(dst);
-    } else if (state.nonStackPtrs.has(src)) {
+    } else if (insn.opName === "mov" && insn.opWidth === 64 && state.nonStackPtrs.has(src)) {
       nextPtrs.add(dst);
       nextInts.delete(dst);
-    } else if (state.nonStackInts.has(src)) {
+    } else if (insn.opName === "movzx" || insn.opWidth === 32 || state.nonStackInts.has(src)) {
       nextPtrs.delete(dst);
       nextInts.add(dst);
     } else {
@@ -996,6 +1030,7 @@ function updateNonStackProvenance(
   }
 
   // Address arithmetic (`lea dst, [base + index*scale + disp]`): never reads memory.
+  // Pointer provenance requires 64-bit `lea` with `disp >= 0` and unsigned non-negative index!
   if (insn.opName === "lea" && insn.memAccess.length === 1) {
     const ma = insn.memAccess[0]!;
     const base = ma.base !== null ? normalizeX64Reg(ma.base) : null;
@@ -1003,10 +1038,25 @@ function updateNonStackProvenance(
     if (base === "rsp" || idx === "rsp") {
       nextPtrs.delete(dst);
       nextInts.delete(dst);
-    } else if (base !== null && state.nonStackPtrs.has(base) && (idx === null || state.nonStackInts.has(idx))) {
+    } else if (insn.opWidth === 32) {
+      // 32-bit `lea r32, [...]` hardware-zero-extends to [0, 2^32-1].
+      nextPtrs.delete(dst);
+      nextInts.add(dst);
+    } else if (
+      insn.opWidth === 64 &&
+      ma.disp >= 0 &&
+      base !== null &&
+      state.nonStackPtrs.has(base) &&
+      (idx === null || (state.nonStackInts.has(idx) && ma.indexSigned32 !== true))
+    ) {
       nextPtrs.add(dst);
       nextInts.delete(dst);
-    } else if ((base === null || state.nonStackInts.has(base)) && (idx === null || state.nonStackInts.has(idx))) {
+    } else if (
+      insn.opWidth === 64 &&
+      ma.disp >= 0 &&
+      (base === null || state.nonStackInts.has(base)) &&
+      (idx === null || (state.nonStackInts.has(idx) && ma.indexSigned32 !== true))
+    ) {
       nextPtrs.delete(dst);
       nextInts.add(dst);
     } else {
@@ -1016,8 +1066,8 @@ function updateNonStackProvenance(
     return;
   }
 
-  // Pure integer ALU (e.g., `add r10, 0x10`, `add ptr, idx`, `imul idx, ...`, `shl rax, 4`, `inc r15d`).
-  if (X64_PURE_INT_ALU_OPS.has(insn.opName) && insn.memAccess.length === 0) {
+  // Integer ALU: 32-bit ops hardware-zero-extend to [0, 2^32-1]; 64-bit ops must be strictly non-negative!
+  if (insn.memAccess.length === 0) {
     const reads: string[] = [];
     for (let i = 0; i < insn.readsRegs.length; i++) {
       const g = normalizeX64Reg(insn.readsRegs[i]!);
@@ -1028,25 +1078,44 @@ function updateNonStackProvenance(
       }
       reads.push(g);
     }
-    const allInts = reads.every((r) => state.nonStackInts.has(r));
-    if (allInts) {
+    if (insn.opWidth === 32 && X64_INT_32_ALU_OPS.has(insn.opName)) {
       nextPtrs.delete(dst);
       nextInts.add(dst);
       return;
     }
-    // Pointer + integer offset (`add ptr, imm/int` or `sub ptr, imm/int`) preserves nonStackPtr.
-    if (
-      (insn.opName === "add" || insn.opName === "sub") &&
-      state.nonStackPtrs.has(dst) &&
-      reads.every((r) => r === dst || state.nonStackInts.has(r))
-    ) {
-      nextPtrs.add(dst);
-      nextInts.delete(dst);
-      return;
+    if (insn.opWidth === 64 && X64_NONNEG_64_ALU_OPS.has(insn.opName)) {
+      const immOk =
+        insn.immediate === null ||
+        (insn.opName === "shl"
+          ? insn.immediate >= 0 && insn.immediate <= 5
+          : insn.immediate >= 0 && insn.immediate <= 0x7fffffff);
+      // Variable-count 64-bit `shl` (immediate === null) can shift into bit 63 and wrap -> fail closed.
+      if (insn.opName === "shl" && insn.immediate === null) {
+        nextPtrs.delete(dst);
+        nextInts.delete(dst);
+        return;
+      }
+      const allInts = reads.every((r) => state.nonStackInts.has(r));
+      if (allInts && immOk) {
+        nextPtrs.delete(dst);
+        nextInts.add(dst);
+        return;
+      }
+      // Strictly forward pointer advance: `add ptr, non_neg_imm` or `add ptr, non_neg_int` (NEVER `sub`!).
+      if (
+        insn.opName === "add" &&
+        state.nonStackPtrs.has(dst) &&
+        immOk &&
+        reads.every((r) => r === dst || state.nonStackInts.has(r))
+      ) {
+        nextPtrs.add(dst);
+        nextInts.delete(dst);
+        return;
+      }
     }
   }
 
-  // Anything else: fail closed.
+  // Anything else (`sub` on pointers, negative immediates, sign extensions, etc.): fail closed.
   nextPtrs.delete(dst);
   nextInts.delete(dst);
 }
@@ -1792,15 +1861,19 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
             } else {
               // Preserve saved stack slots ONLY when the store base is a verified leaf-contract
               // non-stack pointer (never derived from `rsp` or loaded from memory) and any index
-              // register is a proven non-stack integer; otherwise fail closed.
+              // register is a proven non-negative offset, AND displacement is non-negative (`ma.disp >= 0`);
+              // otherwise fail closed and invalidate all saved slots.
               const normBase = isa === "x86_64" && ma.base !== null ? normalizeX64Reg(ma.base) : null;
               const normIdx = isa === "x86_64" && ma.index !== null ? normalizeX64Reg(ma.index) : null;
               const provablyNonStack =
                 isa === "x86_64" &&
                 opts.entryMode === "leaf" &&
+                ma.disp >= 0 &&
+                ma.width > 0 &&
+                ma.disp + ma.width <= 0x7fffffff &&
                 normBase !== null &&
                 state.nonStackPtrs.has(normBase) &&
-                (normIdx === null || state.nonStackInts.has(normIdx));
+                (normIdx === null || (state.nonStackInts.has(normIdx) && ma.indexSigned32 !== true));
               if (!provablyNonStack) {
                 nextSlots.clear();
               }

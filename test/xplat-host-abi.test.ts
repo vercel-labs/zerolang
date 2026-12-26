@@ -945,6 +945,46 @@ test("verifyCore x86-64 scalar XMM lane tracking accepts scalar-only consumers a
   });
   assert.equal(copyUndefBad.ok, false);
   if (!copyUndefBad.ok) assert.equal(copyUndefBad.code, "core-clobbered-reg-read");
+
+  // Negative 4: self-aliased `movss xmm9, xmm9` on undefined xmm9 MUST refuse.
+  const selfMovssBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    bytes: [
+      0xf3, 0x45, 0x0f, 0x10, 0xc9, // movss xmm9, xmm9 (reads undefined xmm9:s0!)
+      0xf3, 0x41, 0x0f, 0x58, 0xc1, // addss xmm0, xmm9
+      0xc3,                         // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(selfMovssBad.ok, false);
+  if (!selfMovssBad.ok) assert.equal(selfMovssBad.code, "core-clobbered-reg-read");
+
+  // Negative 5: self-aliased `sqrtss xmm9, xmm9` on undefined xmm9 MUST refuse.
+  const selfSqrtssBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    bytes: [
+      0xf3, 0x45, 0x0f, 0x51, 0xc9, // sqrtss xmm9, xmm9 (reads undefined xmm9:s0!)
+      0xc3,                         // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(selfSqrtssBad.ok, false);
+  if (!selfSqrtssBad.ok) assert.equal(selfSqrtssBad.code, "core-clobbered-reg-read");
+
+  // Negative 6: post-call clobbered `movsd xmm1, xmm1` MUST refuse.
+  const postCallSelfMovsdBad = verifyCore({
+    isa: "x86_64",
+    bytes: [
+      ...x64Call(0, slotOffset(6)),        // 0: call host_clock_mono_ns (clobbers xmm1)
+      0xf2, 0x0f, 0x10, 0xc9,              // 5: movsd xmm1, xmm1 (reads clobbered xmm1:d0!)
+      0xc3,                                // 9: ret
+    ],
+    allowedHostSlots: ["host_clock_mono_ns"],
+  });
+  assert.equal(postCallSelfMovsdBad.ok, false);
+  if (!postCallSelfMovsdBad.ok) assert.equal(postCallSelfMovsdBad.code, "core-clobbered-reg-read");
 });
 
 test("verifyCore leaf nonStackPtrRegs preserves saved slots on caller-buffer stores and refuses stack-aliased or memory-loaded bases", () => {
@@ -1013,4 +1053,95 @@ test("verifyCore leaf nonStackPtrRegs preserves saved slots on caller-buffer sto
   });
   assert.equal(memLoadPtrBad.ok, false);
   if (!memLoadPtrBad.ok) assert.equal(memLoadPtrBad.code, "core-callee-saved-clobbered");
+
+  // Negative 4: negative displacement `[rbx - 8]` through a caller pointer can step below entry RSP
+  // into the local saved-slot frame -> MUST invalidate savedSlots.
+  const negDispStoreBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0x48, 0xc7, 0x43, 0xf8, 0x00, 0x00, 0x00, 0x00, // mov qword ptr [rbx - 8], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(negDispStoreBad.ok, false);
+  if (!negDispStoreBad.ok) assert.equal(negDispStoreBad.code, "core-callee-saved-clobbered");
+
+  // Negative 5: `sub rbx, 8; mov qword ptr [rbx], 0` steps backward -> MUST invalidate.
+  const subPtrStoreBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0x48, 0x83, 0xeb, 0x08,                         // sub rbx, 8
+      0x48, 0xc7, 0x03, 0x00, 0x00, 0x00, 0x00,       // mov qword ptr [rbx], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(subPtrStoreBad.ok, false);
+  if (!subPtrStoreBad.ok) assert.equal(subPtrStoreBad.code, "core-callee-saved-clobbered");
+
+  // Negative 6: `lea rbx, [rdi - 8]; mov qword ptr [rbx], 0` steps backward -> MUST invalidate.
+  const negLeaStoreBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x8d, 0x5f, 0xf8,                         // lea rbx, [rdi - 8]
+      0x48, 0xc7, 0x03, 0x00, 0x00, 0x00, 0x00,       // mov qword ptr [rbx], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(negLeaStoreBad.ok, false);
+  if (!negLeaStoreBad.ok) assert.equal(negLeaStoreBad.code, "core-callee-saved-clobbered");
+
+  // Negative 7: negative 64-bit integer index `mov rax, -8; mov [rbx + rax], 0` -> MUST invalidate.
+  const negIdxStoreBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0x48, 0xc7, 0xc0, 0xf8, 0xff, 0xff, 0xff,       // mov rax, -8
+      0x48, 0xc7, 0x04, 0x03, 0x00, 0x00, 0x00, 0x00, // mov qword ptr [rbx + rax], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(negIdxStoreBad.ok, false);
+  if (!negIdxStoreBad.ok) assert.equal(negIdxStoreBad.code, "core-callee-saved-clobbered");
+
+  // Negative 8: 64-bit `shl` wraparound on an unsigned int index -> MUST invalidate.
+  const shlWrapStoreBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    nonStackIntRegs: ["rsi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0x48, 0x89, 0xf0,                               // mov rax, rsi
+      0x48, 0xc1, 0xe0, 0x20,                         // shl rax, 32 (could set sign bit / wrap!)
+      0x48, 0xc7, 0x04, 0x03, 0x00, 0x00, 0x00, 0x00, // mov qword ptr [rbx + rax], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(shlWrapStoreBad.ok, false);
+  if (!shlWrapStoreBad.ok) assert.equal(shlWrapStoreBad.code, "core-callee-saved-clobbered");
 });

@@ -233,12 +233,29 @@ function readContract(path: string, rootPath: string, rootReal: string): ParsedC
       const kind = asString(objGet(pObj, "kind")) ?? "";
       if (reg.length === 0) continue;
       const regions = asArr(objGet(pObj, "regions"));
-      if ((kind === "ptr" || kind === "struct_ptr") && regions !== null && regions.length > 0) {
-        // Entry pointer parameters belong to the caller (disjoint from this leaf's own local
-        // stack frame below entry RSP, even when the caller passes a pointer on the caller's stack).
+      const access = asString(objGet(pObj, "access")) ?? "";
+      if (
+        (kind === "ptr" || kind === "struct_ptr") &&
+        (access === "write" || access === "readwrite") &&
+        regions !== null &&
+        regions.length > 0
+      ) {
+        // Writable entry pointer parameters belong to the caller (base >= entry RSP, strictly
+        // disjoint from this leaf's own local saved-slot frame below entry RSP when indexed with
+        // strictly non-negative forward offsets and displacements).
         nonStackPtrRegs.push(reg);
       } else if (kind === "int") {
-        nonStackIntRegs.push(reg);
+        const minVal = asSafeInt(objGet(pObj, "min"));
+        const rawMax = objGet(pObj, "max");
+        const maxNum = asSafeInt(rawMax);
+        const maxStr = asString(rawMax);
+        const boundedMax =
+          (maxNum !== null && maxNum >= 0 && maxNum <= 16_777_216) ||
+          maxStr === "profile.max_input_bytes" ||
+          maxStr === "profile.max_copy_bytes";
+        if (minVal !== null && minVal >= 0 && boundedMax) {
+          nonStackIntRegs.push(reg);
+        }
       }
     }
   }
