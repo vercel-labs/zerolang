@@ -26,6 +26,7 @@ import { closeSync, constants, existsSync, fstatSync, lstatSync, openSync, readd
 import { dirname, join, resolve } from "node:path";
 
 import { asArr, asBool, asObj, asString, objGet, parseJson, type JsonObject, type JsonValue } from "../../catalog/json.ts";
+import { isConditionalConcurrencyModel } from "./wasm-threads-rg.ts";
 
 function asNum(v: JsonValue | null): number | null {
   return v !== null && v.kind === "num" && Number.isSafeInteger(v.value) ? v.value : null;
@@ -277,6 +278,41 @@ export function parseThreadsSealFromReceipt(root: JsonObject): ProofThreadsSealF
   if (sm === null || ac === null || ps === null || bc === null || ea === null || pa === null || hm === null) {
     return null;
   }
+  let ownSha: string | null | undefined = undefined;
+  const rawOwnSha = objGet(root, "ownership_partition_sha256");
+  if (rawOwnSha !== null) {
+    if (rawOwnSha.kind === "null") {
+      ownSha = null;
+    } else {
+      const s = asString(rawOwnSha);
+      if (s === null) return null;
+      ownSha = s;
+    }
+  }
+  let rgSha: string | null | undefined = undefined;
+  const rawRgSha = objGet(root, "rely_guarantee_sha256");
+  if (rawRgSha !== null) {
+    if (rawRgSha.kind === "null") {
+      rgSha = null;
+    } else {
+      const s = asString(rawRgSha);
+      if (s === null) return null;
+      rgSha = s;
+    }
+  }
+  let parsedAssumptions: readonly string[] | undefined = undefined;
+  const rawAssumptions = objGet(root, "assumptions");
+  if (rawAssumptions !== null) {
+    const arr = asArr(rawAssumptions);
+    if (arr === null) return null;
+    const assumptions: string[] = [];
+    for (let i = 0; i < arr.length; i++) {
+      const s = asString(arr[i] ?? null);
+      if (s === null) return null;
+      assumptions.push(s);
+    }
+    parsedAssumptions = assumptions;
+  }
   return {
     concurrency_model: cm,
     shared_memory: sm,
@@ -286,6 +322,9 @@ export function parseThreadsSealFromReceipt(root: JsonObject): ProofThreadsSealF
     entry_abi_granted: ea,
     ptr_align: pa,
     host_memory_model_unverified: hm,
+    ...(ownSha !== undefined ? { ownership_partition_sha256: ownSha } : {}),
+    ...(rgSha !== undefined ? { rely_guarantee_sha256: rgSha } : {}),
+    ...(parsedAssumptions !== undefined ? { assumptions: parsedAssumptions } : {}),
   };
 }
 
@@ -548,6 +587,11 @@ export function buildProofCoverageOverlay(
     }
     if (profile === "smt-only") {
       audits.push({ path: pPath, status: "rejected", reason: "smt-only-refused", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
+      continue;
+    }
+    const receiptConcurrencyModel = asString(objGet(root, "concurrency_model"));
+    if (verdict === "CONDITIONAL_PROVED" || isConditionalConcurrencyModel(receiptConcurrencyModel)) {
+      audits.push({ path: pPath, status: "rejected", reason: "conditional-proof-refused", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
       continue;
     }
     const isSideChannelOnly = verdict === "SIDE_CHANNEL_PROVED";

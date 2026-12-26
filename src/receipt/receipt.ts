@@ -27,6 +27,8 @@ export type RangeRecord = {
   used_length: number;
   digest: string;
   allowed_edges: number[];
+  /** Present and equal to `"data"` only for non-executable data ranges (omitted for code ranges). */
+  kind?: "data";
   /**
    * The catalog bundle the range holds, when the range holds one. A range without a
    * placement has no such field, so a receipt written before placements existed serializes
@@ -127,6 +129,7 @@ function serializeRange(range: RangeRecord): string {
         quoted("version") + ":" + quoted(range.bundle.version) + "," +
         quoted("digest") + ":" + quoted(range.bundle.digest) +
         "}";
+  const kindField = range.kind === "data" ? "," + quoted("kind") + ":" + quoted("data") : "";
   return (
     "{" +
     quoted("range_id") + ":" + quoted(range.range_id) + "," +
@@ -136,6 +139,7 @@ function serializeRange(range: RangeRecord): string {
     quoted("used_length") + ":" + numberText(range.used_length) + "," +
     quoted("digest") + ":" + quoted(range.digest) + "," +
     quoted("allowed_edges") + ":[" + edges.join(",") + "]" +
+    kindField +
     bundle +
     "}"
   );
@@ -197,6 +201,13 @@ function rangeShapeProblems(range: RangeRecord): ReceiptProblem[] {
   const problems: ReceiptProblem[] = [];
   if (typeof range.range_id !== "string" || range.range_id.length === 0) {
     problems.push({ code: "range-unknown", message: "a range has an empty id", field: "range_id" });
+  }
+  if (range.kind !== undefined && range.kind !== "data") {
+    problems.push({
+      code: "envelope-mismatch",
+      message: `range ${range.range_id} has invalid kind "${String(range.kind)}"`,
+      field: "kind",
+    });
   }
   if (typeof range.file_offset !== "number" || Number.isInteger(range.file_offset) === false || range.file_offset < 0) {
     problems.push({ code: "envelope-mismatch", message: `range ${range.range_id} has no usable file offset`, field: "file_offset" });

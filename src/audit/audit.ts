@@ -12,6 +12,7 @@ import { join } from "node:path";
 
 import { archById } from "../arch/descriptor.ts";
 import { placementTargets } from "../catalog/place.ts";
+import { resolveProjectRangeVa } from "../verify/elf.ts";
 import { loadAndValidateExclusions } from "../coverage/exclusions.ts";
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 import {
@@ -23,8 +24,10 @@ import {
 } from "../project/project.ts";
 import { digestBytes } from "../receipt/receipt.ts";
 import type { AllowedRangeSyscalls } from "../verify/syscalls.ts";
+import { hasElfMagic } from "../verify/elf.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import type { SpanDecodeOptions } from "../verify/span-decode-memo.ts";
+import type { VerifyCacheCapability } from "../verify/cache.ts";
 import type { JumpTableContext } from "../verify/jump-tables.ts";
 import type { CallContext } from "../verify/calls.ts";
 import type { WaivedSite, WaiverWindow } from "../verify/bounds.ts";
@@ -154,6 +157,7 @@ export function verifyRangeWithWaivers(
   jumpTableCtx: JumpTableContext | null = null,
   allowedSyscalls: AllowedRangeSyscalls | null = null,
   decodeOptions: SpanDecodeOptions | null = null,
+  verifyCache: VerifyCacheCapability | null = null,
 ): RangeWaiverScan {
   const res = verifyLeaf(
     bytes,
@@ -167,6 +171,7 @@ export function verifyRangeWithWaivers(
     null,
     allowedSyscalls,
     decodeOptions,
+    windows !== null && windows.length > 0 ? null : verifyCache,
   );
   const waived: WaivedViolation[] = [];
   for (let i = 0; i < res.waived.length; i++) {
@@ -237,9 +242,10 @@ function emptyByKind(): Record<string, number> {
 }
 
 function totalCodeBytesOf(project: Project): number {
+  const canExcludeData = hasElfMagic(project.app) || isWasmTarget(project.file.target);
   let total = 0;
   for (const range of project.file.ranges) {
-    if (range.kind === "data") continue;
+    if (canExcludeData && range.kind === "data") continue;
     total += range.used_length;
   }
   return total;
@@ -277,12 +283,26 @@ function verifyRangeForAudit(
       waived: [],
     };
   }
-  const targets = placementTargets(project.app, project.file.ranges);
-  const callCtx =
-    targets.ok && targets.targets.length > 0
-      ? { callerRangeId: range.range_id, callerVa: range.file_offset, targets: targets.targets }
-      : null;
   const bytes = usedBytes(project.app, range);
+  const targets = placementTargets(project.app, project.file.ranges);
+  let callCtx: CallContext | null = null;
+  if (targets.ok && targets.targets.length > 0) {
+    const callerVaRes = resolveProjectRangeVa(project.app, range.file_offset, bytes.length);
+    if (callerVaRes.ok === false) {
+      return {
+        ok: false,
+        verdict: {
+          range_id: range.range_id,
+          ok: false,
+          code: callerVaRes.code,
+          offset: range.file_offset,
+          message: callerVaRes.message,
+        },
+        waived: [],
+      };
+    }
+    callCtx = { callerRangeId: range.range_id, callerVa: callerVaRes.vaddr, targets: targets.targets };
+  }
   return verifyRangeWithWaivers(range.range_id, bytes, profile, callCtx, windows);
 }
 

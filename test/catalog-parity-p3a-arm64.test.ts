@@ -131,7 +131,6 @@ test("Parity Wave P3a: AArch64 Rosetta search aliases and target-aware catalog s
   for (const [q, expected] of [
     ["chacha20", "crypto-arm64/chacha20_qr@0.0.0"],
     ["constant_time_compare", "crypto-arm64/ct_memeq@0.0.0"],
-    ["explicit_bzero", "crypto-arm64/ct_memzero@0.0.0"],
     ["base64", "codec-arm64/b64_is_valid@0.0.0"],
     ["csv", "codec-arm64/csv_next_field_len@0.0.0"],
     ["urlencode", "codec-arm64/url_percent_valid@0.0.0"],
@@ -149,6 +148,15 @@ test("Parity Wave P3a: AArch64 Rosetta search aliases and target-aware catalog s
     assert.equal(sRep.ok, true);
     assert.equal(sRep.matches[0]?.id, expected, `${q} top match`);
   }
+
+  const bzeroRes = runCli(["catalog", "search", "--q", "explicit_bzero", "--target", "linux-aarch64", "--compact"]);
+  assert.equal(bzeroRes.status, 0, `explicit_bzero: ${bzeroRes.stdout}${bzeroRes.stderr}`);
+  const bzeroRep = JSON.parse(bzeroRes.stdout) as { ok: boolean; matches: { id: string }[] };
+  assert.equal(bzeroRep.ok, true);
+  assert.ok(
+    bzeroRep.matches.some((m) => m.id === "crypto-arm64/ct_memzero@0.0.0"),
+    `explicit_bzero matches: ${JSON.stringify(bzeroRep.matches.map((m) => m.id))}`,
+  );
 
   for (const [id, expectedId] of [
     ["crypto/ct_memeq", "crypto-arm64/ct_memeq@0.0.0"],

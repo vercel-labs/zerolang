@@ -27,7 +27,7 @@ import {
 import type { CatalogRecord, RangeSpec } from "../project/project.ts";
 import { limitValue } from "../verify/contract-check.ts";
 import type { CallTarget } from "../verify/calls.ts";
-import type { CatalogRange } from "../verify/elf.ts";
+import { resolveProjectRangeVa, type CatalogRange } from "../verify/elf.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
 import { digestBytes } from "../receipt/receipt.ts";
 import { ARCH_CODE_BIN, type RoutineContract } from "./schema.ts";
@@ -434,11 +434,14 @@ function taggedCatalogDirCandidates(opts?: ResolveCatalogRootOptions): TaggedCat
   }
 
   const platform = opts !== undefined && opts.platform !== undefined ? opts.platform : process.platform;
+  // On Windows, automatic catalog discovery is disabled because POSIX ownership/permission trust
+  // checks are unavailable; callers must select a catalog explicitly via --catalog-dir or ZERO_CATALOG_DIR.
+  if (platform === "win32") {
+    return [];
+  }
   const raw: TaggedCatalogCandidate[] = [];
-  // On Windows, do not auto-discover executable-adjacent catalogs because POSIX ownership/permission
-  // trust checks are unavailable; callers must select a catalog via --catalog-dir or ZERO_CATALOG_DIR.
   const execPath = opts !== undefined && opts.execPath !== undefined ? opts.execPath : process.execPath;
-  if (platform !== "win32" && execPath.length > 0) {
+  if (execPath.length > 0) {
     const binDir = dirname(execPath);
     const parentDir = dirname(binDir);
     raw.push({ path: join(binDir, "catalog"), kind: "exec-adjacent" });
@@ -1318,6 +1321,56 @@ export function placedRangeProblem(
   return null;
 }
 
+/** Maximum number of catalog placements checked in a single project image. */
+export const MAX_CATALOG_PLACEMENTS = 4096;
+
+export type CallTargetOverlap = {
+  readonly prevRangeId: string;
+  readonly rangeId: string;
+  readonly vaddr: number;
+};
+
+/**
+ * Checks a list of resolved call targets for virtual-address overlaps in `O(n log n)` time via
+ * a single sorted interval sweep (never quadratic pairwise comparison).
+ */
+export function findOverlappingCallTargets(
+  targets: readonly CallTarget[],
+): { readonly firstOverlap: CallTargetOverlap | null; readonly overlappingIndices: Set<number> } {
+  const overlappingIndices = new Set<number>();
+  if (targets.length < 2) {
+    return { firstOverlap: null, overlappingIndices };
+  }
+  const spans: { idx: number; rangeId: string; start: number; end: number }[] = [];
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i]!;
+    spans.push({
+      idx: i,
+      rangeId: t.rangeId,
+      start: t.entryVa,
+      end: t.entryVa + t.contract.code_bytes,
+    });
+  }
+  spans.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+  let firstOverlap: CallTargetOverlap | null = null;
+  let active = spans[0]!;
+  for (let i = 1; i < spans.length; i++) {
+    const cur = spans[i]!;
+    if (cur.start < active.end) {
+      overlappingIndices.add(cur.idx);
+      if (firstOverlap === null) {
+        firstOverlap = { prevRangeId: active.rangeId, rangeId: cur.rangeId, vaddr: cur.start };
+      }
+      if (cur.end > active.end) {
+        active = cur;
+      }
+    } else {
+      active = cur;
+    }
+  }
+  return { firstOverlap, overlappingIndices };
+}
+
 /**
  * The call targets every placement in the image in hand names, checked against that image.
  * A caller resolves a `call rel32` against these, so a placement whose bytes moved, whose
@@ -1329,6 +1382,19 @@ export function placementTargets(
   ranges: readonly RangeSpec[],
   registry?: CatalogSnapshotRegistry,
 ): { ok: true; targets: CallTarget[] } | PlacementProblem {
+  let catalogCount = 0;
+  for (let i = 0; i < ranges.length; i++) {
+    if (ranges[i]!.catalog !== undefined) {
+      catalogCount += 1;
+      if (catalogCount > MAX_CATALOG_PLACEMENTS) {
+        return {
+          ok: false,
+          code: "capacity-overflow",
+          message: `project declares more than the maximum of ${String(MAX_CATALOG_PLACEMENTS)} catalog placements`,
+        };
+      }
+    }
+  }
   const reg = registry ?? createCatalogSnapshotRegistry();
   const targets: CallTarget[] = [];
   for (const range of ranges) {
@@ -1347,13 +1413,25 @@ export function placementTargets(
     for (const offset of resolved.contract.allowed_entry_offsets) {
       allowedOffsets.push(offset);
     }
+    const vaRes = resolveProjectRangeVa(app, range.file_offset, resolved.bytes.length);
+    if (vaRes.ok === false) {
+      return { ok: false, code: vaRes.code, message: `${range.range_id}: ${vaRes.message}` };
+    }
     targets.push({
       rangeId: range.range_id,
-      entryVa: range.file_offset,
+      entryVa: vaRes.vaddr,
       allowedOffsets,
       contract: resolved.contract,
       callees: [],
     });
+  }
+  const overlap = findOverlappingCallTargets(targets);
+  if (overlap.firstOverlap !== null) {
+    return {
+      ok: false,
+      code: "elf-range-ambiguous",
+      message: `catalog targets ${overlap.firstOverlap.prevRangeId} and ${overlap.firstOverlap.rangeId} overlap at virtual address 0x${overlap.firstOverlap.vaddr.toString(16)}`,
+    };
   }
   return { ok: true, targets };
 }

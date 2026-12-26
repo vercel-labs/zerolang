@@ -822,13 +822,34 @@ two are different runs with different reports.
   `unknown-syscall`, never a silently dropped entry. Permanently forbidden syscalls are
   always refused fail-closed with `syscall-permanently-forbidden`. With `--elf` the default
   is the `elf-static` profile, and `leaf` is the four syscalls a leaf may use.
-- `--grant <core-ext|ipc|threads>` opts into extended Linux syscall tiers for verified
+- `--grant <core-ext|ipc|threads|fs-rw|net>` opts into extended Linux syscall tiers for verified
   `zero run-elf --project` runs through `resolveExecutionPolicy`, intersecting proved image
-  syscalls with the operator-granted tier allowlists. On Linux, `guest-exec` enforces 64-bit
-  seccomp-BPF argument guards (`native/guest-seccomp-guards.h`) across both named profiles
-  and custom lists: non-exec `mmap`/`mprotect`, read-only `open`/`openat` when no
-  `--output-dir` is active, safe `fcntl`/`ioctl`/`prctl`/`madvise`/`arch_prctl` allowlists,
+  syscalls with the operator-granted tier allowlists. Passing `--fixture-dir`, `--output-dir`,
+  or `--net` automatically supplies the corresponding `fs-ro`, `fs-rw`, or `net` grant. On Linux,
+  `guest-exec` enforces 64-bit seccomp-BPF argument guards (`native/guest-seccomp-guards.h`)
+  across both named profiles and custom lists: non-exec `mmap`/`mprotect`, read-only
+  `open`/`openat` returning `EROFS` when no `--output-dir` is mounted, safe
+  `fcntl`/`ioctl`/`prctl`/`madvise`/`arch_prctl`/`socket`/`setsockopt` allowlists,
   `AF_UNIX`-only `socketpair`, thread-only `clone`, and self-process `tgkill`.
+- `--net <none|loopback|loopback-port=G[:H]>` enables isolated loopback networking inside a
+  mandatory `CLONE_NEWNET` namespace (`native/guest-net.h`, always refusing `--allow-no-namespaces`
+  with `net-requires-namespaces`). `loopback-port=G[:H]` binds `127.0.0.1:H` (ephemeral when `H=0`
+  or omitted) before `unshare`, forks a dedicated Landlock-deny-all minimal-seccomp relay child
+  that probes `/proc/self/net/tcp{,6}` for real `TCP_LISTEN` readiness on guest port `G`, emits
+  `{"event":"ready","hostPort":H,"guestPort":G,"guestListening":true}` to `--ready-file` (or
+  `--ready-fd` when invoking `guest-exec` directly), and relays up to 16 concurrent TCP
+  connections to IPv4 `127.0.0.1:G` or IPv6 `[::1]:G`. Inside the guest netns, `guest-exec`
+  enforces kernel socket-memory and backlog bounds (`somaxconn = 4`, `tcp_max_syn_backlog = 4`,
+  `tcp_abort_on_overflow = 1`, `tcp_rmem`/`tcp_wmem` capped at 16 KiB, `socket` restricted to
+  `AF_INET`/`AF_INET6` `SOCK_STREAM`, `setsockopt` trapping `SO_RCVBUF`/`SO_SNDBUF`,
+  `RLIMIT_NOFILE` defaulting to `16` and capped at `32`, and delegated cgroup v2 `memory.max`
+  accounting when available; when no memory cgroup is attached, the worst-case kernel socket
+  buffer memory `fds * (backlog + 2) * 2 * (rmem_max + wmem_max)` is deducted from the guest's
+  `RLIMIT_AS` budget and runs whose `--rss-bytes` cannot fit it fail closed with
+  `memory-budget-too-small`).
+- `--max-fds N` sets the guest `RLIMIT_NOFILE` ceiling (default `8`, clamped `[8, 1024]`;
+  under `--net`, defaults to `16` and capped at `32`).
+- `--layout <auto|envelope|standalone>` selects ELF project verification layout for `zero run-elf`.
 - `elf-static` is `read`, `write`, `writev`, `openat`, `close`, `lseek`, `fstat`, `dup`,
   `dup2`, `dup3`, `fcntl`, `newfstatat`, `getdents64`, `readlinkat`, `mmap`, `munmap`,
   `mprotect`, `brk`, `arch_prctl`, `set_tid_address`, `set_robust_list`, `rseq`,

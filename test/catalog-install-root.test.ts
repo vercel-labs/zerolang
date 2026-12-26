@@ -99,6 +99,15 @@ test("catalogDirCandidates anchors to executable, skips unparseable build URL, a
       ]);
       assert.equal(candidates.indexOf(resolve(join(process.cwd(), "catalog"))) < 0 || resolve(join(process.cwd(), "catalog")) === resolve(join(homedir(), ".zerolang", "catalog")), true);
     }
+    // Always verify win32 candidate policy regardless of host OS
+    assert.deepEqual(
+      catalogDirCandidates({
+        moduleUrl: "file:///home/runner/zero%2Fcat/src/catalog/place.ts",
+        execPath: fakeExec,
+        platform: "win32",
+      }),
+      [],
+    );
   } finally {
     if (saved === undefined) delete process.env.ZERO_CATALOG_DIR;
     else process.env.ZERO_CATALOG_DIR = saved;
@@ -124,15 +133,32 @@ test("catalogRoot skips an empty beside catalog dir and honors ZERO_CATALOG_DIR 
     assert.equal(isCatalogRootDir(parentCat), true);
 
     delete process.env.ZERO_CATALOG_DIR;
-    const picked = resolveCatalogRoot({
-      moduleUrl: "file:///nonexistent-build-host/src/catalog/place.ts",
-      execPath: fakeBin,
-    });
     if (process.platform === "win32") {
-      assert.equal(picked, "");
+      assert.throws(
+        () =>
+          resolveCatalogRoot({
+            moduleUrl: "file:///nonexistent-build-host/src/catalog/place.ts",
+            execPath: fakeBin,
+          }),
+        /automatic catalog discovery is disabled on Windows/i,
+      );
     } else {
+      const picked = resolveCatalogRoot({
+        moduleUrl: "file:///nonexistent-build-host/src/catalog/place.ts",
+        execPath: fakeBin,
+      });
       assert.equal(picked, resolve(parentCat));
     }
+    // Always verify win32 fail-closed throw regardless of host OS
+    assert.throws(
+      () =>
+        resolveCatalogRoot({
+          moduleUrl: "file:///nonexistent-build-host/src/catalog/place.ts",
+          execPath: fakeBin,
+          platform: "win32",
+        }),
+      /automatic catalog discovery is disabled on Windows/i,
+    );
 
     const emptyOverride = join(tmp, "empty-override");
     mkdirSync(emptyOverride, { recursive: true });

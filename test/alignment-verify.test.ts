@@ -354,7 +354,7 @@ test("infer-contract emits stack_align: 16 when a routine performs an aligned 16
   }
 });
 
-test("cross-engine alignment parity holds across all 42 zerolang-simd-v1 catalog bundles", () => {
+test("cross-engine alignment parity holds across all 49 zerolang-simd-v1 catalog bundles", () => {
   const baseline = JSON.parse(
     readFileSync(join(ROOT, "test", "fixtures", "verifier-baseline.json"), "utf8"),
   ) as { bundles: { path: string; target: string; isa_profile: string; commands: { catalog_verify: { ok: boolean; code: string } } }[] };
@@ -388,7 +388,7 @@ test("cross-engine alignment parity holds across all 42 zerolang-simd-v1 catalog
       assert.equal(catRep.ok, true, `${b.path}: leaf passed but catalog failed (${catRep.code})`);
     }
   }
-  assert.equal(simdCount, 42);
+  assert.equal(simdCount, 49);
   assert.ok(threeEngineParityCount >= 31, `expected >= 31 three-engine parity bundles, got ${threeEngineParityCount}`);
 });
 
