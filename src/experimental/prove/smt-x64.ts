@@ -10920,6 +10920,11 @@ export function emitCalleeSummaryEntailmentVcs(
     termBudget,
   };
   const cCtxPost: LowerCtx = { ...cCtxPre, curState: cPost.st, vars: new Map<string, string>() };
+  const cPreVars = new Map<string, string>();
+  for (const [rName, rVal] of cEntry.st.regs) {
+    cPreVars.set("__pre_" + rName, rVal);
+  }
+  const cCtxClaim: LowerCtx = { ...cCtxPre, curState: cPost.st, vars: cPreVars };
   const cPreLines: string[] = [];
   for (let i = 0; i < calleeSpec.requires.length; i++) {
     const rq = lowerExprChecked(calleeSpec.requires[i] as SpecExpr, cCtxPre);
@@ -10934,7 +10939,7 @@ export function emitCalleeSummaryEntailmentVcs(
   }
   const claimedParts: string[] = [];
   for (let i = 0; i < claimedCalleeEnsures.length; i++) {
-    const cl = lowerExprChecked(claimedCalleeEnsures[i] as SpecExpr, cCtxPost);
+    const cl = lowerExprChecked(claimedCalleeEnsures[i] as SpecExpr, cCtxClaim);
     if (cl === null) return { ok: false, code: "prove-callee-summary-unentailed", message: "cannot lower claimed callee summary ensures" };
     claimedParts.push(cl.term);
   }

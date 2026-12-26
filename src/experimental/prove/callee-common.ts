@@ -4,14 +4,23 @@
  */
 import { decodeArm64Leaf } from "../../verify/decode-arm64.ts";
 import { arm64NormalizeReg } from "../../verify/isa-arm64.ts";
-import type { ProofHints } from "./hints.ts";
-import type { RoutineSpec, SpecExpr, SpecParam } from "./types.ts";
+import {
+  arm64SubRegForSort,
+  canonicalArm64RegBase,
+  canonicalX64RegBase,
+  subRegForSort,
+  validateArm64LocForSort,
+  validateX64LocForSort,
+  type ProofHints,
+} from "./hints.ts";
+import type { RoutineSpec, SpecExpr, SpecParam, SpecResult, SpecSort } from "./types.ts";
 
 export type CalleeTargetArch = "linux-x86_64" | "linux-aarch64";
 
 export type CalleeArchAbi = {
   readonly target: CalleeTargetArch;
   readonly argRegs: readonly string[];
+  readonly retRegs: readonly string[];
   readonly ptrReg: string;
   readonly lenReg: string;
   readonly retReg: string;
@@ -24,6 +33,7 @@ export type CalleeArchAbi = {
 const X64_CALLEE_ABI: CalleeArchAbi = {
   target: "linux-x86_64",
   argRegs: ["rdi", "rsi", "rdx", "rcx", "r8", "r9"],
+  retRegs: ["rax", "rdx"],
   ptrReg: "rdi",
   lenReg: "rsi",
   retReg: "rax",
@@ -36,6 +46,7 @@ const X64_CALLEE_ABI: CalleeArchAbi = {
 const ARM64_CALLEE_ABI: CalleeArchAbi = {
   target: "linux-aarch64",
   argRegs: ["x0", "x1", "x2", "x3", "x4", "x5", "x6", "x7"],
+  retRegs: ["x0", "x1"],
   ptrReg: "x0",
   lenReg: "x1",
   retReg: "x0",
@@ -49,6 +60,20 @@ export function calleeAbiForTarget(target: CalleeTargetArch): CalleeArchAbi {
   return target === "linux-aarch64" ? ARM64_CALLEE_ABI : X64_CALLEE_ABI;
 }
 
+function canonicalRegBaseForTarget(reg: string, target: CalleeTargetArch): string | null {
+  return target === "linux-aarch64" ? canonicalArm64RegBase(reg) : canonicalX64RegBase(reg);
+}
+
+function subRegForTarget(base64: string, sort: SpecSort, target: CalleeTargetArch): string {
+  return target === "linux-aarch64" ? arm64SubRegForSort(base64, sort) : subRegForSort(base64, sort);
+}
+
+function validateGprLocForTarget(loc: string, sort: SpecSort, target: CalleeTargetArch): boolean {
+  return target === "linux-aarch64"
+    ? validateArm64LocForSort(loc, sort, false).ok
+    : validateX64LocForSort(loc, sort, false).ok;
+}
+
 export function resolveParamRegBindingForTarget(
   spec: RoutineSpec,
   hints: ProofHints | null,
@@ -58,17 +83,30 @@ export function resolveParamRegBindingForTarget(
   const idx = spec.params.findIndex((p) => p.name === paramName);
   if (idx < 0) return { ok: false, message: `undeclared parameter '${paramName}'` };
   const p = spec.params[idx] as SpecParam;
+  const pSort: SpecSort = p.kind === "ptr" ? "u64" : p.sort;
   const hb = hints !== null ? hints.regBindings.find((b) => b.param === paramName) : undefined;
   const abi = calleeAbiForTarget(target);
   let reg: string;
   let minusReg: string | null = null;
   if (p.abiReg !== null && p.abiReg !== undefined) {
-    reg = p.abiReg;
+    const cBase = canonicalRegBaseForTarget(p.abiReg, target);
+    if (cBase === null) {
+      return { ok: false, message: `unsupported contract parameter register '${p.abiReg}' for '${paramName}'` };
+    }
+    reg = subRegForTarget(cBase, pSort, target);
+    if (hb !== undefined) {
+      if (hb.minusReg !== undefined && hb.minusReg !== null) {
+        return { ok: false, message: `parameter '${paramName}': minus_reg conflicts with contract register '${p.abiReg}'` };
+      }
+      if (hb.reg !== reg) {
+        return { ok: false, message: `parameter '${paramName}': hint register '${hb.reg}' conflicts with contract register '${reg}'` };
+      }
+    }
   } else if (hb !== undefined) {
     reg = hb.reg;
     minusReg = hb.minusReg ?? null;
   } else if (idx < abi.argRegs.length) {
-    reg = abi.argRegs[idx] as string;
+    reg = subRegForTarget(abi.argRegs[idx] as string, pSort, target);
   } else {
     return { ok: false, message: `parameter '${paramName}' has no ABI or hint register binding` };
   }
@@ -106,10 +144,12 @@ export function collectArm64CalleeClobberRegs(
 
 /**
  * Rewrites a pure scalar callee `SpecExpr` (containing only `lit`, `param`, `result`, `bin`,
- * `bitnot`, `zext`, `trunc`, `cmp`, `and`, `or`, `not`, `ite`) into a caller-context `SpecExpr`
- * where each `param` becomes `{ op: "var", name: "__pre_<calleeParamReg>" }` (or `reg` in `"pre"`
- * mode) and each `result` becomes `{ op: "reg", name: "<retReg>", sort }`.
- * Returns `null` if the expression uses unsupported constructs (loads, folds, quantifiers, etc.).
+ * `bitnot`, `zext`, `sext`, `trunc`, `cmp`, `and`, `or`, `not`, `ite`) into a caller-context
+ * `SpecExpr` using the exact same parameter and result bindings (`ret_exprs`, delta
+ * `ret_bindings` with `minus_param`, contract `abiReg`, and positional `ABI_RET_REGS`) that
+ * the callee verifier proved.
+ * Returns `null` if the expression or binding uses unsupported constructs (loads, flags,
+ * stack-slot results, folds, quantifiers, etc.).
  */
 export function liftPureScalarCalleeExprToCaller(
   expr: SpecExpr,
@@ -119,85 +159,142 @@ export function liftPureScalarCalleeExprToCaller(
   mode: "pre" | "post",
 ): SpecExpr | null {
   const abi = calleeAbiForTarget(target);
+  const preRegExpr = (regName: string, sort: "u8" | "u32" | "u64"): SpecExpr | null => {
+    if (!validateGprLocForTarget(regName, sort, target)) return null;
+    if (mode === "pre") {
+      return { op: "reg", name: regName, sort };
+    }
+    const base = canonicalRegBaseForTarget(regName, target);
+    if (base === null) return null;
+    const preVar: SpecExpr = { op: "var", name: "__pre_" + base };
+    return sort === "u64" ? preVar : { op: "trunc", target: sort, x: preVar };
+  };
   const paramExpr = (name: string): SpecExpr | null => {
     const p = calleeSpec.params.find((x) => x.name === name);
     if (p === undefined || p.kind !== "int") return null;
     if (p.sort !== "u8" && p.sort !== "u32" && p.sort !== "u64") return null;
     const b = resolveParamRegBindingForTarget(calleeSpec, calleeHints, name, target);
     if (!b.ok) return null;
-    const base: SpecExpr =
-      mode === "post"
-        ? { op: "var", name: "__pre_" + b.reg }
-        : { op: "reg", name: b.reg, sort: p.sort };
+    const base = preRegExpr(b.reg, p.sort);
+    if (base === null) return null;
     if (b.minusReg !== null) {
-      const minus: SpecExpr =
-        mode === "post"
-          ? { op: "var", name: "__pre_" + b.minusReg }
-          : { op: "reg", name: b.minusReg, sort: "u64" };
+      if (p.sort !== "u64") return null;
+      const minus = preRegExpr(b.minusReg, "u64");
+      if (minus === null) return null;
       return { op: "bin", binOp: "sub", a: base, b: minus };
     }
     return base;
   };
-  const visit = (e: SpecExpr): SpecExpr | null => {
+  const visit = (e: SpecExpr, allowResult: boolean): SpecExpr | null => {
     switch (e.op) {
       case "lit":
         return e;
       case "param":
         return paramExpr(e.name);
+      case "reg": {
+        // Appears inside `ret_exprs`: refers to the callee's post-call register.
+        if (mode !== "post" || allowResult) return null;
+        if (e.sort !== "u8" && e.sort !== "u32" && e.sort !== "u64") return null;
+        if (!validateGprLocForTarget(e.name, e.sort, target)) return null;
+        return { op: "reg", name: e.name, sort: e.sort };
+      }
+      case "entry_reg": {
+        // Appears inside `ret_exprs`: refers to the callee's entry register.
+        if (mode !== "post" || allowResult) return null;
+        if (e.sort !== "u8" && e.sort !== "u32" && e.sort !== "u64") return null;
+        return preRegExpr(e.name, e.sort);
+      }
       case "result": {
-        if (mode !== "post") return null;
-        const r = calleeSpec.returns.find((x) => x.name === e.name);
-        if (r === undefined) return null;
+        if (mode !== "post" || !allowResult) return null;
+        const rIdx = calleeSpec.returns.findIndex((x) => x.name === e.name);
+        if (rIdx < 0) return null;
+        const r = calleeSpec.returns[rIdx] as SpecResult;
         if (r.sort !== "u8" && r.sort !== "u32" && r.sort !== "u64") return null;
+        const re =
+          calleeHints !== null && calleeHints.retExprs !== undefined
+            ? calleeHints.retExprs.find((x) => x.result === e.name)
+            : undefined;
         const hb = calleeHints !== null ? calleeHints.retBindings.find((x) => x.result === e.name) : undefined;
-        const loc = r.abiReg ?? hb?.loc ?? abi.retReg;
-        return { op: "reg", name: loc, sort: r.sort };
+        if (re !== undefined) {
+          if (r.abiReg !== undefined || hb !== undefined) return null;
+          return visit(re.expr, false);
+        }
+        if (r.abiReg !== undefined) {
+          if (hb !== undefined && hb.minusParam !== undefined && hb.minusParam !== null) return null;
+          const cBase = canonicalRegBaseForTarget(r.abiReg, target);
+          if (cBase === null) return null;
+          const expectedLoc = subRegForTarget(cBase, r.sort, target);
+          if (hb !== undefined && hb.loc !== expectedLoc) return null;
+          if (!validateGprLocForTarget(expectedLoc, r.sort, target)) return null;
+          return { op: "reg", name: expectedLoc, sort: r.sort };
+        }
+        if (hb !== undefined) {
+          if (!validateGprLocForTarget(hb.loc, r.sort, target)) return null;
+          const regExpr: SpecExpr = { op: "reg", name: hb.loc, sort: r.sort };
+          if (hb.minusParam !== undefined && hb.minusParam !== null) {
+            if (r.sort !== "u64") return null;
+            const mp = paramExpr(hb.minusParam);
+            if (mp === null) return null;
+            return { op: "bin", binOp: "sub", a: regExpr, b: mp };
+          }
+          return regExpr;
+        }
+        if (rIdx < abi.retRegs.length) {
+          const chosenLoc = subRegForTarget(abi.retRegs[rIdx] as string, r.sort, target);
+          if (!validateGprLocForTarget(chosenLoc, r.sort, target)) return null;
+          return { op: "reg", name: chosenLoc, sort: r.sort };
+        }
+        return null;
       }
       case "bitnot": {
-        const x = visit(e.x);
+        const x = visit(e.x, allowResult);
         return x === null ? null : { op: "bitnot", x };
       }
       case "not": {
-        const x = visit(e.x);
+        const x = visit(e.x, allowResult);
         return x === null ? null : { op: "not", x };
       }
       case "zext": {
-        const x = visit(e.x);
+        const x = visit(e.x, allowResult);
         return x === null ? null : { op: "zext", target: e.target, x };
       }
+      case "sext": {
+        const x = visit(e.x, allowResult);
+        return x === null ? null : { op: "sext", target: e.target, x };
+      }
       case "trunc": {
-        const x = visit(e.x);
+        const x = visit(e.x, allowResult);
         return x === null ? null : { op: "trunc", target: e.target, x };
       }
       case "bin": {
-        const a = visit(e.a);
-        const b = visit(e.b);
+        const a = visit(e.a, allowResult);
+        const b = visit(e.b, allowResult);
         return a === null || b === null ? null : { op: "bin", binOp: e.binOp, a, b };
       }
       case "cmp": {
-        const a = visit(e.a);
-        const b = visit(e.b);
+        const a = visit(e.a, allowResult);
+        const b = visit(e.b, allowResult);
         return a === null || b === null ? null : { op: "cmp", cmpOp: e.cmpOp, a, b };
       }
       case "and":
       case "or": {
         const args: SpecExpr[] = [];
         for (let i = 0; i < e.args.length; i++) {
-          const v = visit(e.args[i] as SpecExpr);
+          const v = visit(e.args[i] as SpecExpr, allowResult);
           if (v === null) return null;
           args.push(v);
         }
         return { op: e.op, args };
       }
       case "ite": {
-        const c = visit(e.cond);
-        const t = visit(e.thenExpr);
-        const el = visit(e.elseExpr);
+        const c = visit(e.cond, allowResult);
+        const t = visit(e.thenExpr, allowResult);
+        const el = visit(e.elseExpr, allowResult);
         return c === null || t === null || el === null ? null : { op: "ite", cond: c, thenExpr: t, elseExpr: el };
       }
       default:
         return null;
     }
   };
-  return visit(expr);
+  return visit(expr, true);
 }

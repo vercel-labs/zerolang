@@ -1101,6 +1101,14 @@ function applyArm64CalleeSummary(
   siteOffset: number,
   preCallSink: Arm64PreCallObligation[],
 ): { ok: true } | { ok: false; code: string; message: string } {
+  // Non-tail `bl` writes `x30` (LR) with the return address BEFORE entering the callee,
+  // so callee preconditions, implicit param checks, and `__pre_x30`/`__pre_w30` snapshots
+  // observe BL's new LR rather than the caller's old LR (and omitting LR save/restore is
+  // still caught by `vc_ret_integrity`).
+  if (isCall) {
+    st.regs.set("x30", freshArm64UndefBv(st, 64));
+    st.pac = { key: "none", signedSym: "", origX30: "", origSp: "" };
+  }
   const curSp = st.regs.get("sp") as string;
   const curX30 = st.regs.get("x30") as string;
   const callerPrivBytes = baseCtx.spec.stackBytes + baseCtx.spec.redZoneBytes;
@@ -1305,12 +1313,6 @@ function applyArm64CalleeSummary(
     }
   }
 
-  // Non-tail `bl` ALWAYS overwrites `x30` (LR) with the return address, so any caller that omits
-  // saving/restoring `x30` around `bl` is caught by `vc_ret_integrity`.
-  if (isCall) {
-    st.regs.set("x30", freshArm64UndefBv(st, 64));
-    st.pac = { key: "none", signedSym: "", origX30: "", origSp: "" };
-  }
   st.nf = freshArm64UndefBool(st);
   st.zf = freshArm64UndefBool(st);
   st.cf = freshArm64UndefBool(st);
@@ -5657,6 +5659,14 @@ export function emitArm64CalleeSummaryEntailmentVcs(
     termBudget,
   };
   const cCtxPost: LowerCtx = { ...cCtxPre, curState: cPost.st, vars: new Map<string, string>() };
+  const cPreVars = new Map<string, string>();
+  for (const [rName, rVal] of cEntry.st.regs) {
+    cPreVars.set("__pre_" + rName, rVal);
+    if (rName.startsWith("x")) {
+      cPreVars.set("__pre_w" + rName.slice(1), "((_ extract 31 0) " + rVal + ")");
+    }
+  }
+  const cCtxClaim: LowerCtx = { ...cCtxPre, curState: cPost.st, vars: cPreVars };
   const cPreLines: string[] = [];
   for (let i = 0; i < calleeSpec.requires.length; i++) {
     const rq = lowerExprChecked(calleeSpec.requires[i] as SpecExpr, cCtxPre);
@@ -5671,7 +5681,7 @@ export function emitArm64CalleeSummaryEntailmentVcs(
   }
   const claimedParts: string[] = [];
   for (let i = 0; i < claimedCalleeEnsures.length; i++) {
-    const cl = lowerExprChecked(claimedCalleeEnsures[i] as SpecExpr, cCtxPost);
+    const cl = lowerExprChecked(claimedCalleeEnsures[i] as SpecExpr, cCtxClaim);
     if (cl === null) return { ok: false, code: "prove-callee-summary-unentailed", message: "cannot lower claimed callee summary ensures" };
     claimedParts.push(cl.term);
   }

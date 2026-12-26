@@ -780,7 +780,7 @@ function proveVerifiedCallee(
         return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `callee at ${String(target)} has unsupported scalar ensures[${String(i)}]` })) };
       }
       scalarEnsures.push(liftedEns);
-      scalarClaimed.push(en);
+      scalarClaimed.push(liftedEns);
     }
     const entailScalar =
       calleeTargetArch === "linux-aarch64"
