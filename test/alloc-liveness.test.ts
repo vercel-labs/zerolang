@@ -1199,4 +1199,27 @@ test("security regressions (round 4): aliased RBP/RSP memory-source PUSH and ARM
     );
     assert.equal(res.ok, true, `expected valid munmap of loaded destination x19, got: ${JSON.stringify(res)}`);
   }
+
+  // 2e. Negative: ARM64 writeback shifts frame pointer (`ldr x1, [x29], #16` shifts x29 by +16),
+  //     then `ldur x2, [x29, #-16]` reloads the spilled pointer from the SHIFTED frame address!
+  //     MUST preserve taint across the shifted frame coordinate and refuse OOB access through `x2`!
+  {
+    const code: number[] = [];
+    code.push(...emitArm64MmapSetup(MAIN_VA));
+    const tbnzOff = code.length;
+    code.push(...u32le(0xb7f80000)); // tbnz x0, #63, err
+    code.push(...u32le(0xf90003a0)); // str x0, [x29, #0]    — spill alloc_ptr at [x29+0]
+    code.push(...u32le(0xf84107a1)); // ldr x1, [x29], #16   — post-index writeback shifts x29 += 16
+    code.push(...u32le(0xf85f03a2)); // ldur x2, [x29, #-16] — reload same spilled pointer from shifted x29-16!
+    code.push(...u32le(0xf9480043)); // ldr x3, [x2, #4096]  — OOB read past 4096-byte mapping!
+    patchTbnz(code, tbnzOff, code.length);
+    code.push(...u32le(0xd2800000)); // movz x0, #0
+    code.push(...u32le(0xd65f03c0)); // ret
+    const res = verifyAllocLiveness(
+      [...arm64CatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      ARM64,
+    );
+    assert.equal(res.ok, false, "ARM64 reload through shifted frame pointer must preserve taint and refuse OOB");
+    if (!res.ok) assert.equal(res.code, "alloc-ambiguous-base");
+  }
 });

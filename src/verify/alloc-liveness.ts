@@ -904,6 +904,26 @@ function taintAllAllocSpills(spills: Map<string, SpillEntry>): void {
 }
 
 /**
+ * Invalidates frame-relative coordinates whenever a frame register (`sp`/`rsp`/`rbp`/`x29`)
+ * is modified (including ARM64 pre/post-index writeback loads and stores). Any previously
+ * spilled allocation pointer is collapsed into a wildcard `"*"` entry so reloading it from
+ * ANY shifted frame offset returns `ambiguous` rather than missing the overlap check.
+ */
+function invalidateFrameRelativeSpills(spills: Map<string, SpillEntry>): void {
+  let firstAlloc: AbsRegVal | null = null;
+  for (const sp of spills.values()) {
+    if (sp.val.kind === "alloc_ptr" || sp.val.kind === "alloc_result") {
+      firstAlloc = makeAmbiguousFrom(sp.val);
+      break;
+    }
+  }
+  spills.clear();
+  if (firstAlloc !== null) {
+    spills.set("*", { frameReg: "*", disp: 0, val: firstAlloc });
+  }
+}
+
+/**
  * Checks whether a frame load `[disp, disp + width)` on `frameReg` overlaps any tracked spill slot.
  * Returns exact `sp.val` ONLY for an aligned 64-bit `mov`/`ldr` at exact `sp.disp`, and returns
  * `makeAmbiguousFrom(sp.val)` for any partial or misaligned read overlapping a tracked allocation!
@@ -1883,8 +1903,10 @@ export function verifyAllocLiveness(
           }
         }
         if (insn.stackDelta !== 0 || writesFrameReg) {
-          // Any stack pointer or frame pointer change taints frame-relative spills conservatively.
-          taintAllAllocSpills(state.spills);
+          // Any stack pointer or frame pointer change (including ARM64 pre/post-index writeback)
+          // shifts frame-relative coordinates; collapse live allocation spills into the wildcard
+          // `"*"` entry so reloads from shifted offsets still report ambiguous taint.
+          invalidateFrameRelativeSpills(state.spills);
         }
 
         const invalidateWritebackBase = (): void => {
