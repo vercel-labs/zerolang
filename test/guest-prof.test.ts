@@ -67,6 +67,7 @@ test("P3.4 security audit: native/guest-prof.c enforces all OS isolation boundar
   assert.ok(src.includes("multithread-unsupported") && !src.includes('{"clone", SYS_clone}'));
   assert.ok(src.includes("memcpy(&priv_meta, shared, sizeof priv_meta)"));
   assert.ok(src.includes("fcntl(in_pipe[1], F_SETFL, O_NONBLOCK)"));
+  assert.ok(src.includes("guest_net_worst_case_socket_bytes(GUEST_NET_DEFAULT_FDS)"), "net profiling must deduct kernel socket kmem reserve from RLIMIT_AS budget");
   assert.ok(tsSrc.includes("timeout: launcherTimeoutMs"));
   assert.ok(tsSrc.includes("elf-overlapping-segment"));
 });
@@ -259,4 +260,19 @@ test("P3.4 Linux native guest-prof smoke and security isolation parity (clone, o
   const argcRes = runGuestProf({ elf: argcElf, argv: ["first-arg"], targetArch: "linux-x86_64", allowSyscalls: "exit_group" });
   assert.equal(argcRes.ok, true);
   assert.equal(argcRes.exitCode, 2, "passing 1 --arg must yield argc == 2 with argv[0] = image and argv[1] = first-arg");
+
+  // Security regression #4: net-enabled profiling deducts socket kmem reserve and rejects too-small rssBytes!
+  const netSmallRes = runGuestProf({
+    elf,
+    targetArch: "linux-x86_64",
+    allowSyscalls: "socket,exit_group",
+    limits: { rssBytes: 2 * 1024 * 1024 },
+  });
+  assert.equal(netSmallRes.ok, false);
+  assert.ok(
+    netSmallRes.error === "memory-limit-exceeded" ||
+      netSmallRes.error === "net-loopback-unavailable" ||
+      netSmallRes.error === "net-limits-unavailable",
+    `net-enabled small budget must fail closed, got: ${netSmallRes.error}`,
+  );
 });

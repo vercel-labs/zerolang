@@ -901,10 +901,18 @@ int main(int argc, char **argv) {
     rl.rlim_cur = cpu_secs;
     rl.rlim_max = cpu_secs + 1;
     (void)setrlimit(RLIMIT_CPU, &rl);
-    rl.rlim_cur = rl.rlim_max = 64;
+    rl.rlim_cur = rl.rlim_max = needs_net ? GUEST_NET_DEFAULT_FDS : 64;
     (void)setrlimit(RLIMIT_NOFILE, &rl);
 
     uint64_t guest_budget = (rss_bytes > 0) ? rss_bytes : (256ULL * 1024 * 1024);
+    if (needs_net) {
+      uint64_t kmem_reserve = guest_net_worst_case_socket_bytes(GUEST_NET_DEFAULT_FDS);
+      if (guest_budget <= kmem_reserve || (guest_budget - kmem_reserve) < GUEST_NET_MIN_USER_RSS_BYTES) {
+        snprintf(shared->setup_error, sizeof shared->setup_error, "memory-limit-exceeded");
+        _exit(121);
+      }
+      guest_budget -= kmem_reserve;
+    }
     uint64_t min_budget = (uint64_t)stack_size + 2ULL * GUEST_PAGE_BYTES;
     if (guest_budget < min_budget) {
       snprintf(shared->setup_error, sizeof shared->setup_error, "memory-limit-exceeded");
