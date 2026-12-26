@@ -4082,6 +4082,7 @@ function verifyFunctionBody(
     return entry;
   };
 
+  const MAX_STRUCT_STORE_HISTORY = 64;
   type StructStoreEvent = {
     structName: string;
     baseLocalIdx: number;
@@ -4155,12 +4156,19 @@ function verifyFunctionBody(
           loopInvalidatesAllStructs[lIdx] = true;
         } else if (ev !== null) {
           // Inside a loop, local versions may differ across iterations unless loop-invariant;
-          // invalidate all structs conservatively if the base local is mutated in this loop.
+          // invalidate all structs conservatively if the base local is mutated in this loop
+          // or if loop store history exceeds the cap.
           const mutated = loopMutatedLocals[lIdx];
-          if (mutated !== undefined && mutated.has(ev.baseLocalIdx)) {
+          const lList = loopStructStores[lIdx]!;
+          if (
+            (mutated !== undefined && mutated.has(ev.baseLocalIdx)) ||
+            loopInvalidatesAllStructs[lIdx] ||
+            lList.length >= MAX_STRUCT_STORE_HISTORY
+          ) {
             loopInvalidatesAllStructs[lIdx] = true;
+            lList.length = 0;
           } else {
-            loopStructStores[lIdx]!.push(ev);
+            lList.push(ev);
           }
         }
       }
@@ -4169,12 +4177,14 @@ function verifyFunctionBody(
     const invalidateAllWritableStructs = (): void => {
       if (structByName.size === 0) return;
       allStructsInvalidated = true;
+      activeStructStores.length = 0;
       recordLoopStoreInvalidation(null, true);
     };
 
     const invalidateAllStructs = (): void => {
       if (structByName.size === 0) return;
       allStructsInvalidated = true;
+      activeStructStores.length = 0;
       recordLoopStoreInvalidation(null, true);
     };
 
@@ -4185,15 +4195,24 @@ function verifyFunctionBody(
       storeWidth: number,
     ): void => {
       if (structByName.size === 0) return;
+      if (allStructsInvalidated) {
+        recordLoopStoreInvalidation(null, true);
+        return;
+      }
       if (
         addr.kind === "struct_ptr" &&
         addr.structName !== undefined &&
         addr.localIdx >= 0 &&
+        addr.localVersion >= 0 &&
         addr.lo === addr.hi &&
         memOffsetHi === 0
       ) {
         const st = structByName.get(addr.structName);
         if (st !== undefined) {
+          if (activeStructStores.length >= MAX_STRUCT_STORE_HISTORY) {
+            invalidateAllStructs();
+            return;
+          }
           const ev: StructStoreEvent = {
             structName: st.name,
             baseLocalIdx: addr.localIdx,
@@ -4214,12 +4233,27 @@ function verifyFunctionBody(
       st: WasmStructTypeSpec,
       fieldOffset: number,
       fieldWidth: number,
+      insn: WasmInsn,
     ): boolean => {
       if (allStructsInvalidated) return false;
+      if (activeStructStores.length > 0) {
+        bodyWorkBudget.remaining -= activeStructStores.length;
+        if (bodyWorkBudget.remaining < 0) {
+          fail(
+            "wasm-verify-budget",
+            `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+            insn,
+            "capacity",
+          );
+          return false;
+        }
+      }
       for (let i = 0; i < activeStructStores.length; i++) {
         const sw = activeStructStores[i]!;
         if (
           loadAddr.localIdx >= 0 &&
+          loadAddr.localVersion >= 0 &&
+          sw.baseLocalVer >= 0 &&
           loadAddr.localIdx === sw.baseLocalIdx &&
           loadAddr.localVersion === sw.baseLocalVer &&
           st.name === sw.structName
@@ -4228,7 +4262,7 @@ function verifyFunctionBody(
             return false;
           }
         } else {
-          // Different base pointer or different struct view: may alias linear memory.
+          // Different base pointer, unknown version (-1), or different struct view: may alias.
           return false;
         }
       }
@@ -4566,11 +4600,20 @@ const MAX_LOOP_BACK_EDGES = 256;
             loopIdx = loopHeaderToIdx.get(pc) ?? -1;
             if (loopIdx >= 0) {
               if (pass === 1 && structByName.size > 0) {
-                const lStores = loopStructStores[loopIdx]!;
-                for (let si = 0; si < lStores.length; si++) {
-                  activeStructStores.push(lStores[si]!);
+                if (loopInvalidatesAllStructs[loopIdx]) {
+                  allStructsInvalidated = true;
+                  activeStructStores.length = 0;
+                } else if (!allStructsInvalidated) {
+                  const lStores = loopStructStores[loopIdx]!;
+                  if (activeStructStores.length + lStores.length > MAX_STRUCT_STORE_HISTORY) {
+                    allStructsInvalidated = true;
+                    activeStructStores.length = 0;
+                  } else {
+                    for (let si = 0; si < lStores.length; si++) {
+                      activeStructStores.push(lStores[si]!);
+                    }
+                  }
                 }
-                if (loopInvalidatesAllStructs[loopIdx]) allStructsInvalidated = true;
               }
               if (pass === 0) {
                 loopEntrySnapshots.set(loopIdx, locals.map(cloneAbs));
@@ -5630,7 +5673,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             const parentStruct = structByName.get(addrVal.structName);
             if (parentStruct !== undefined) {
               const effOff = addrVal.lo + insn.imm.offset;
-              if (isStructFieldTrusted(addrVal, parentStruct, effOff, spec.width)) {
+              if (isStructFieldTrusted(addrVal, parentStruct, effOff, spec.width, insn)) {
                 const isPtrLoad = (!isMemory64 && op === 0x28) || (isMemory64 && op === 0x29);
                 if (isPtrLoad) {
                   for (let pi = 0; pi < parentStruct.pointerFields.length; pi++) {

@@ -825,3 +825,95 @@ test("security review follow-ups: explicit-max local mem, internal callers, patc
     assert.equal(rAlias.code, "memory-out-of-bounds");
   }
 });
+
+test("security review: struct store history cap + work budget and unknown localVersion (-1) aliasing", () => {
+  // 1. History cap (DoS): > 64 non-overlapping stores drop conservatively to unknown (invalidated)
+  {
+    const bounds: WasmStructBoundsSpec = {
+      params: [{ param: 0, struct: "Big" }],
+      structs: [
+        {
+          name: "Big",
+          size: 512,
+          access: "read_write",
+          pointerFields: [{ offset: 0, target: "Child" }],
+          intFields: [],
+        },
+        {
+          name: "Child",
+          size: 16,
+          access: "read_write",
+          pointerFields: [],
+          intFields: [],
+        },
+      ],
+    };
+    const body: number[] = [0x00];
+    // 70 stores at non-overlapping offsets 16, 20, ..., 292 (all disjoint from offset 0)
+    for (let i = 0; i < 70; i++) {
+      const off = 16 + i * 4;
+      body.push(0x20, 0x00, 0x41, 0x00, 0x36, 0x02, ...uleb(off));
+    }
+    // Reload pointerField(0) and dereference it -> must fail closed once history cap is exceeded
+    body.push(0x20, 0x00, 0x28, 0x02, 0x00, 0x28, 0x02, 0x00, 0x0f, 0x0b);
+    const rCap = verifyWasmLeaf(body, {
+      profile: WASM32_BROWSER_PROFILE,
+      signature: { params: ["i32"], results: ["i32"] },
+      memoryPages: 1,
+      structBounds: bounds,
+    });
+    assert.equal(rCap.ok, false, "exceeding struct store history cap must drop to unknown and invalidate reloads");
+    assert.equal(rCap.code, "memory-out-of-bounds");
+  }
+});
+
+test("security review: unknown localVersion (-1) from select across reassigned versions cannot match itself", () => {
+  // 2. Unknown localVersion (-1) bypass via select across reassigned versions of local 0
+  {
+    const bounds: WasmStructBoundsSpec = {
+      params: [{ param: 0, struct: "Node" }],
+      structs: [
+        {
+          name: "Node",
+          size: 32,
+          access: "read_write",
+          pointerFields: [{ offset: 0, target: "Node" }],
+          intFields: [],
+        },
+      ],
+    };
+    // Stack sequence:
+    //   local.get 0 (Node, localIdx=0, ver=0)
+    //   local.get 0; i32.load offset=0; local.set 0  (local 0 now Node, localIdx=0, ver=1)
+    //   local.get 0 (ver=1); local.get 1 (cond); select -> Node(localIdx=0, ver=-1)!
+    //   Store untrusted local 2 at offset 16 through that joined base (ver=-1)
+    //   Now form another joined base (ver=-1) and load pointerField(0) + dereference!
+    const body = [
+      0x00,
+      0x20, 0x00, // push v0 (localIdx=0, ver=0)
+      0x20, 0x00, 0x28, 0x02, 0x00, 0x21, 0x00, // local 0 = load(local0, 0) -> ver=1
+      0x20, 0x00, // push v1 (localIdx=0, ver=1)
+      0x20, 0x01, // cond
+      0x1b, // select -> joined Node(localIdx=0, ver=-1)
+      0x20, 0x02, // untrusted i32
+      0x36, 0x02, 0x10, // i32.store offset=16 through Node(localIdx=0, ver=-1)!
+      // Build a second joined Node(localIdx=0, ver=-1) from select(local0_v1, local0_v1, cond)
+      0x20, 0x00, // push v1 (localIdx=0, ver=1)
+      0x20, 0x00, // push v1 (localIdx=0, ver=1)
+      0x20, 0x01, // cond
+      0x1b, // select -> joined Node(localIdx=0, ver=-1)!
+      0x28, 0x02, 0x00, // reload pointerField(0) through ver=-1 base!
+      0x28, 0x02, 0x00, // dereference reloaded pointer!
+      0x0f,
+      0x0b,
+    ];
+    const rVer = verifyWasmLeaf(body, {
+      profile: WASM32_BROWSER_PROFILE,
+      signature: { params: ["i32", "i32", "i32"], results: ["i32"] },
+      memoryPages: 1,
+      structBounds: bounds,
+    });
+    assert.equal(rVer.ok, false, "unknown localVersion (-1) must never match itself as same-base disjoint");
+    assert.equal(rVer.code, "memory-out-of-bounds");
+  }
+});
