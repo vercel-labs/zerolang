@@ -1078,7 +1078,7 @@ int main(int argc, char **argv) {
   uint64_t nofile_limit = needs_net ? (uint64_t)GUEST_NET_DEFAULT_FDS : 64ULL;
   uint64_t effective_rss_bytes = (rss_bytes > 0) ? rss_bytes : (256ULL * 1024 * 1024);
   if (needs_net) {
-    uint64_t net_kmem_reserve = guest_net_worst_case_socket_bytes(nofile_limit, 0);
+    uint64_t net_kmem_reserve = guest_net_worst_case_socket_bytes(nofile_limit);
     if (effective_rss_bytes <= net_kmem_reserve ||
         effective_rss_bytes - net_kmem_reserve < GUEST_NET_MIN_USER_RSS_BYTES) {
       return fail(2, "memory-budget-too-small",

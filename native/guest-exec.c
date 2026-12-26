@@ -6338,7 +6338,7 @@ int main(int argc, char **argv) {
   uint64_t effective_rss_bytes = rss_bytes;
   if (net_cfg.mode != GUEST_NET_NONE && mem_enforcement != MEM_ENFORCE_CGROUP_V2) {
     int has_relay = (net_cfg.mode == GUEST_NET_LOOPBACK_PORT);
-    uint64_t net_kmem_reserve = guest_net_worst_case_socket_bytes(max_fds, has_relay);
+    uint64_t net_kmem_reserve = guest_net_worst_case_socket_bytes_ex(max_fds, has_relay);
     if (rss_bytes <= net_kmem_reserve || rss_bytes - net_kmem_reserve < GUEST_NET_MIN_USER_RSS_BYTES) {
       return fail(2, "memory-budget-too-small",
                   "guest memory budget too small to reserve worst-case kernel socket buffers without a memory cgroup");

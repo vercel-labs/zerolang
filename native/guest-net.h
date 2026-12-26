@@ -73,7 +73,7 @@ typedef struct {
  * - Each kernel TCP socket may hold up to `2 * (tcp_rmem_max + tcp_wmem_max)` accounting for
  *   Linux `sk_buff` overhead doubling (32 KiB per socket at 8 KiB tcp_rmem/tcp_wmem).
  */
-static uint64_t guest_net_worst_case_socket_bytes(uint64_t max_fds, int has_relay) {
+static inline uint64_t guest_net_worst_case_socket_bytes_ex(uint64_t max_fds, int has_relay) {
   uint64_t max_sockets = max_fds > 3 ? (max_fds - 3) : 0;
   uint64_t per_fd_sockets = 1ULL + 2ULL * (uint64_t)(GUEST_NET_MAX_LISTEN_BACKLOG + 1);
   uint64_t total_kernel_sockets = max_sockets * per_fd_sockets + (uint64_t)GUEST_NET_MAX_TW_BUCKETS;
@@ -82,6 +82,10 @@ static uint64_t guest_net_worst_case_socket_bytes(uint64_t max_fds, int has_rela
   }
   uint64_t per_socket_bytes = 2ULL * (uint64_t)(GUEST_NET_MAX_SOCK_BUF + GUEST_NET_MAX_SOCK_BUF);
   return total_kernel_sockets * per_socket_bytes;
+}
+
+static inline uint64_t guest_net_worst_case_socket_bytes(uint64_t max_fds) {
+  return guest_net_worst_case_socket_bytes_ex(max_fds, 0);
 }
 
 static int guest_net_parse_port(const char *s, size_t len, int allow_zero, uint16_t *out) {
