@@ -260,6 +260,8 @@ export type GuestRequest = {
   allowAdvisoryRss?: boolean;
   /** Optional delegated cgroup v2 parent directory override under `/sys/fs/cgroup`. */
   cgroupRoot?: string;
+  /** Optional fixed virtual load address for a leaf (`--code-va`), used to sweep code alignment offsets without modifying bytes. */
+  codeVa?: number;
   /** Opt-in foreign-symbol execution context (undefined for default `.hex` leaves). */
   foreign?: ForeignRunLeafContext;
   /** Internal staged RODATA temp files for `guestArguments` (populated by `runGuest`). */
@@ -646,6 +648,9 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
   }
   if (req.cgroupRoot !== undefined && req.cgroupRoot.length > 0) {
     args.push("--cgroup-root", req.cgroupRoot);
+  }
+  if (req.foreign === undefined && req.codeVa !== undefined && Number.isSafeInteger(req.codeVa) && req.codeVa >= 0) {
+    args.push("--code-va", "0x" + req.codeVa.toString(16));
   }
   if (req.foreign !== undefined) {
     const f = req.foreign;

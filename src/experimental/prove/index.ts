@@ -50,6 +50,7 @@ export {
   type PathCoverageSolveStatus,
 } from "./path-coverage.ts";
 export {
+  buildJumpTableCacheBindings,
   clearProofCache,
   computeProofCacheKey,
   defaultProveCacheDir,
@@ -68,6 +69,9 @@ export {
   type CachedProofRecord,
   type CachedVcReport,
   type ClearProofCacheResult,
+  type ProofCacheJumpTableBinding,
+  type ProofCacheJumpTablePadKind,
+  type ProofCacheJumpTableTarget,
   type ProofCacheCalleeRef,
   type ProofCacheKeyInputs,
   type ProofCacheReceipt,

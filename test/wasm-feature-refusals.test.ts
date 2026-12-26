@@ -87,7 +87,7 @@ test("WasmFeatureSet helpers normalize cleanly and reject non-empty sets", () =>
   const tc = normalizeWasmFeatures({ tailCall: true });
   assert.equal(hasAnyWasmFeature(tc), true);
   assert.deepEqual(wasmFeatureList(tc), ["tail-call"]);
-  assert.ok(unsupportedWasmFeatureMessage(tc)?.includes("tail-call"));
+  assert.equal(unsupportedWasmFeatureMessage(tc), null);
 
   const rs = normalizeWasmFeatures({ relaxedSimd: true });
   assert.deepEqual(wasmFeatureList(rs), ["relaxed-simd"]);
@@ -168,12 +168,12 @@ test("both decoders, cross-check, validator, verifier, and interpreter refuse 0x
   }
 });
 
-test("non-empty WasmFeatureSet API calls fail closed with wasm-feature-unsupported", () => {
+test("unsupported WasmFeatureSet API calls fail closed with wasm-feature-unsupported", () => {
   const validMod = wrapMinimalModule([0x41, 0x2a]);
   const validLeaf = [0x00, 0x41, 0x2a, 0x0b];
   const validInsns = [0x41, 0x2a, 0x0b];
 
-  for (const features of [{ tailCall: true, relaxedSimd: false }, { tailCall: false, relaxedSimd: true }]) {
+  for (const features of [{ tailCall: false, relaxedSimd: true }, { tailCall: true, relaxedSimd: true }]) {
     const d1 = decodeWasmInstructions(validInsns, { features });
     assert.equal(d1.ok, false);
     if (!d1.ok) assert.equal(d1.code, "wasm-feature-unsupported");

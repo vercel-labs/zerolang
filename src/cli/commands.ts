@@ -105,6 +105,7 @@ import {
   runWasmThreadsDeterminismTest,
   type WasmThreadArgSpec,
 } from "../wasm/test-threads.ts";
+import { hasAnyWasmFeature, parseWasmFeaturesFlags, type ParseWasmFeaturesResult } from "../wasm/types.ts";
 import type { WasmTraceMemoryWrite } from "../wasm/trace.ts";
 import {
   WASM_TEMPLATES,
@@ -176,6 +177,24 @@ import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
 import { profileWithMap } from "../profile/sample-map.ts";
+import {
+  analyzeLayoutSamples,
+  DEFAULT_LAYOUT_OFFSETS,
+  DEFAULT_LAYOUT_REPEATS,
+  DEFAULT_THRESHOLD_PCT,
+  MAX_LAYOUT_FILE_BYTES,
+  MAX_LAYOUT_REPEATS,
+  parseLayoutOffsets,
+  parseLayoutSamplesJson,
+  runLeafLayoutSweep,
+} from "../profile/layout-sensitivity.ts";
+import {
+  analyzeSchedEvents,
+  DEFAULT_STALL_THRESHOLD_US,
+  MAX_SCHED_FILE_BYTES,
+  parseSchedTrace,
+} from "../profile/sched-diag.ts";
+import { readHexFileBounded } from "../hex-index/parse.ts";
 import { runLspServer } from "../lsp/server.ts";
 import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
@@ -408,6 +427,23 @@ function flagValues(args: Args, name: string): string[] {
     }
   }
   return out;
+}
+
+function parseWasmFeaturesFromArgs(args: Args): ParseWasmFeaturesResult {
+  const values: string[] = [];
+  for (const flag of args.flags) {
+    if (flag.name === "wasm-features") {
+      if (flag.value === null) {
+        return {
+          ok: false,
+          code: "usage",
+          message: "--wasm-features requires a feature list (e.g. tail-call)",
+        };
+      }
+      values.push(flag.value);
+    }
+  }
+  return parseWasmFeaturesFlags(values);
 }
 
 /** Absorbs a stdout write error: a consumer that closed the pipe is not a failure here. */
@@ -1817,8 +1853,15 @@ function lintOffsetsCommand(args: Args): number {
     target === "wasm32-threads" || target === "wasm64-threads" || (target !== null && isWasmThreadsTarget(target));
   const isWasm64 = target === "wasm64" || target === "wasm64-threads" || (target !== null && isWasm64Target(target));
   const isWasm = target === "wasm32" || target === "wasm32-threads" || isWasm64 || (target !== null && isWasmTarget(target));
+  const parsedWasmFeatures = parseWasmFeaturesFromArgs(args);
+  if (parsedWasmFeatures.ok === false) {
+    return usageError("lint-offsets: " + parsedWasmFeatures.message);
+  }
+  if (!isWasm && hasAnyWasmFeature(parsedWasmFeatures.features)) {
+    return usageError("lint-offsets: --wasm-features requires a WebAssembly --target");
+  }
   const report = isWasm
-    ? checkWasmOffsets(parsed.map, base, true, isWasm64, isThreads)
+    ? checkWasmOffsets(parsed.map, base, true, isWasm64, isThreads, parsedWasmFeatures.features)
     : target === "linux-aarch64"
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
@@ -2854,6 +2897,11 @@ function testWasmThreadsCommand(args: Args): number {
     maxMemoryBytes = parsedMem;
   }
 
+  const parsedWasmFeatures = parseWasmFeaturesFromArgs(args);
+  if (parsedWasmFeatures.ok === false) {
+    return usageError("test --threads: " + parsedWasmFeatures.message);
+  }
+
   const report = runWasmThreadsDeterminismTest(rawBytes, {
     threadCounts: parsedCounts.counts,
     exportName,
@@ -2870,6 +2918,7 @@ function testWasmThreadsCommand(args: Args): number {
     abortOnTrap: hasFlag(args, "abort-on-trap"),
     mainThreadNoWait: hasFlag(args, "main-thread-no-wait"),
     detectRaces: hasFlag(args, "detect-races"),
+    features: parsedWasmFeatures.features,
   });
   emit(JSON.stringify(report, null, 2));
   return report.ok ? EXIT_OK : EXIT_REJECTED;
@@ -3780,6 +3829,11 @@ function wasmProfileCommand(args: Args): number {
     sourceMap = framed.map;
   }
 
+  const parsedWasmFeatures = parseWasmFeaturesFromArgs(args);
+  if (parsedWasmFeatures.ok === false) {
+    return usageError("profile --wasm: " + parsedWasmFeatures.message);
+  }
+
   const report = profileWasmModule(read.bytes, wasmPath, {
     exportName,
     args: argValues,
@@ -3790,12 +3844,153 @@ function wasmProfileCommand(args: Args): number {
     timeoutMs,
     maxMemoryBytes,
     maxCallDepth,
+    features: parsedWasmFeatures.features,
   });
   emit(JSON.stringify(report, null, 2));
   return report.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
+function layoutCheckProfileCommand(args: Args): number {
+  let thresholdPct = DEFAULT_THRESHOLD_PCT;
+  const thresholdRaw = flagValue(args, "threshold-pct");
+  if (thresholdRaw !== null) {
+    if (!/^[0-9]+(?:\.[0-9]+)?$/.test(thresholdRaw)) {
+      return usageError("invalid --threshold-pct value: " + thresholdRaw);
+    }
+    const parsed = Number(thresholdRaw);
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 1000) {
+      return usageError("invalid --threshold-pct value: " + thresholdRaw);
+    }
+    thresholdPct = parsed;
+  }
+
+  const layoutInput = flagValue(args, "layout-input");
+  if (layoutInput !== null) {
+    const readRes = readHexFileBounded(layoutInput, MAX_LAYOUT_FILE_BYTES);
+    if (readRes.ok === false) {
+      return usageError("cannot read " + layoutInput + ": " + readRes.message);
+    }
+    const parsed = parseLayoutSamplesJson(readRes.text);
+    if (parsed.ok === false) {
+      emit(JSON.stringify({ ok: false, code: parsed.code, message: parsed.message }, null, 2));
+      return EXIT_REJECTED;
+    }
+    const report = analyzeLayoutSamples(parsed.groups, { mode: "samples", thresholdPct });
+    emit(JSON.stringify(report, null, 2));
+    return EXIT_OK;
+  }
+
+  const file = flagValue(args, "file");
+  if (file === null || file.length === 0) {
+    return usageError("profile --layout-check needs --layout-input <samples.json> or --file <leaf.hex>");
+  }
+
+  let offsets: readonly number[] = DEFAULT_LAYOUT_OFFSETS;
+  const offsetsRaw = flagValue(args, "layout-offsets");
+  if (offsetsRaw !== null) {
+    const parsedOffsets = parseLayoutOffsets(offsetsRaw);
+    if (parsedOffsets.ok === false) {
+      return usageError("invalid --layout-offsets: " + parsedOffsets.message);
+    }
+    offsets = parsedOffsets.offsets;
+  }
+
+  let repeats = DEFAULT_LAYOUT_REPEATS;
+  const repeatsRaw = flagValue(args, "repeats");
+  if (repeatsRaw !== null) {
+    const parsedRepeats = /^[0-9]{1,4}$/.test(repeatsRaw) ? Number(repeatsRaw) : null;
+    if (parsedRepeats === null || !Number.isSafeInteger(parsedRepeats) || parsedRepeats < 1 || parsedRepeats > MAX_LAYOUT_REPEATS) {
+      return usageError(`invalid --repeats value: ${repeatsRaw} (must be 1..${String(MAX_LAYOUT_REPEATS)})`);
+    }
+    repeats = parsedRepeats;
+  }
+
+  const readHex = readHexFileBounded(file, MAX_LAYOUT_FILE_BYTES);
+  if (readHex.ok === false) {
+    return usageError("cannot read " + file + ": " + readHex.message);
+  }
+  const framed = parseHexWithMap(readHex.text, file);
+  if (framed.ok === false) {
+    emit(JSON.stringify({
+      ok: false,
+      code: framed.error.code,
+      message: framed.error.message,
+      line: framed.error.line,
+    }, null, 2));
+    return EXIT_REJECTED;
+  }
+
+  let stdinBytes = new Uint8Array(0);
+  const stdinHex = flagValue(args, "stdin-hex");
+  const stdinText = flagValue(args, "stdin");
+  if (stdinHex !== null) {
+    const hexParsed = parseWasmHexCompact(stdinHex);
+    if (hexParsed === null) {
+      return usageError("invalid --stdin-hex bytes");
+    }
+    stdinBytes = new Uint8Array(hexParsed);
+  } else if (stdinText !== null) {
+    stdinBytes = new TextEncoder().encode(stdinText);
+  }
+
+  const codeBytes = new Uint8Array(framed.map.bytes);
+  const targetArch = flagValue(args, "target") ?? undefined;
+  const requireNamespaces = !hasFlag(args, "no-namespaces");
+  const sweep = runLeafLayoutSweep(codeBytes, stdinBytes, {
+    offsets,
+    repeats,
+    thresholdPct,
+    targetArch,
+    requireNamespaces,
+  });
+  emit(JSON.stringify(sweep, null, 2));
+  return sweep.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
+function schedProfileCommand(args: Args): number {
+  const schedPath = flagValue(args, "sched-input");
+  if (schedPath === null || schedPath.length === 0) {
+    return usageError("profile --sched-input needs a trace file path");
+  }
+  const workerFilter = flagValue(args, "worker-filter");
+  let stallThresholdUs = DEFAULT_STALL_THRESHOLD_US;
+  const stallRaw = flagValue(args, "stall-threshold-us");
+  if (stallRaw !== null) {
+    const parsed = /^[0-9]{1,9}$/.test(stallRaw) ? Number(stallRaw) : null;
+    if (parsed === null || !Number.isSafeInteger(parsed) || parsed < 1) {
+      return usageError("invalid --stall-threshold-us value: " + stallRaw);
+    }
+    stallThresholdUs = parsed;
+  }
+  const readRes = readHexFileBounded(schedPath, MAX_SCHED_FILE_BYTES);
+  if (readRes.ok === false) {
+    return usageError("cannot read " + schedPath + ": " + readRes.message);
+  }
+  const parsed = parseSchedTrace(readRes.text);
+  if (parsed.ok === false) {
+    emit(JSON.stringify({
+      ok: false,
+      code: parsed.code,
+      message: parsed.message,
+      line: parsed.line ?? null,
+    }, null, 2));
+    return EXIT_REJECTED;
+  }
+  const report = analyzeSchedEvents(parsed.events, parsed.format, {
+    workerFilter,
+    stallThresholdUs,
+  });
+  emit(JSON.stringify(report, null, 2));
+  return EXIT_OK;
+}
+
 function profileCommand(args: Args): number {
+  if (hasFlag(args, "layout-check")) {
+    return layoutCheckProfileCommand(args);
+  }
+  if (flagValue(args, "sched-input") !== null) {
+    return schedProfileCommand(args);
+  }
   if (flagValue(args, "wasm") !== null) {
     return wasmProfileCommand(args);
   }
