@@ -3905,7 +3905,7 @@ function emitWasmProofVcsImpl(
         return {
           ok: false,
           code: "prove-wait-requires-worker-context",
-          message: `${ins.mnemonic} cannot block on the main thread under ${concurrencyModel}: pass --blocking-context worker`,
+          message: `${ins.mnemonic} cannot block on the main thread under ${concurrencyModel}: declare the module worker-only with --blocking-context worker`,
         };
       }
     }
