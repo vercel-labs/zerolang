@@ -532,7 +532,7 @@ function checkWritableRange(
   savedSlots: Map<number, string>,
   liveAllocs: Map<number, number>,
 ): { readonly ok: true } | { readonly ok: false; readonly reason: string } {
-  if (!Number.isFinite(byteWidth) || byteWidth < 0) {
+  if (!Number.isFinite(byteWidth) || byteWidth < 0 || byteWidth > MAX_TRACKED_INT) {
     return { ok: false, reason: `unbounded or negative write width (${String(byteWidth)})` };
   }
   if (byteWidth === 0) {
@@ -629,7 +629,7 @@ function checkReadableRange(
     }
     return { ok: false, reason: "argv string read requires a proved NUL-terminated scan length matching the same argv string" };
   }
-  if (!Number.isFinite(byteWidth) || byteWidth < 0) {
+  if (!Number.isFinite(byteWidth) || byteWidth < 0 || byteWidth > MAX_TRACKED_INT) {
     return { ok: false, reason: `unbounded or negative read width (${String(byteWidth)})` };
   }
   if (!Number.isFinite(addr.lo) || !Number.isFinite(addr.hi) || addr.lo > addr.hi) {
@@ -754,22 +754,21 @@ function refineOnBranch(state: WsState, cond: string | null, taken: boolean): Ws
 
   if (fact.rhsConst === null) return state;
   const k = fact.rhsConst;
+  if (!Number.isFinite(k) || k < -MAX_TRACKED_INT || k > MAX_TRACKED_INT) return state;
   const b = cur.kind === "top" ? { lo: NEG_INF, hi: INF } : valBounds(cur);
   if (b === null) return state;
 
   let lo = b.lo;
   let hi = b.hi;
   if (eff === "b" || eff === "lo" || eff === "c" || eff === "nae") {
-    // Unsigned < k (for non-negative k >= 0): [0, k - 1]
-    if (k >= 0) {
-      lo = Math.max(lo, 0);
-      hi = Math.min(hi, k - 1);
-    }
+    // Unsigned < k is sound ONLY after `cmp`/`subs` (not `test`/`tst`) with 0 <= k <= MAX_TRACKED_INT < 2^63.
+    if (fact.isTestSelf || k < 0) return state;
+    lo = Math.max(lo, 0);
+    hi = Math.min(hi, k - 1);
   } else if (eff === "be" || eff === "ls" || eff === "na") {
-    if (k >= 0) {
-      lo = Math.max(lo, 0);
-      hi = Math.min(hi, k);
-    }
+    if (fact.isTestSelf || k < 0) return state;
+    lo = Math.max(lo, 0);
+    hi = Math.min(hi, k);
   } else if (eff === "l" || eff === "lt" || eff === "nge") {
     hi = Math.min(hi, k - 1);
   } else if (eff === "le" || eff === "ng") {
@@ -782,14 +781,18 @@ function refineOnBranch(state: WsState, cond: string | null, taken: boolean): Ws
     lo = Math.max(lo, k);
     hi = Math.min(hi, k);
   } else if (eff === "ns" || eff === "pl") {
+    // Sign flag (`SF`/`N`) reflects `reg`'s own sign ONLY after `test reg, reg` or `cmp reg, 0`;
+    // after `cmp reg, K` with K != 0, `SF` is the sign of `(reg - K) mod 2^64` and proves NO bound on `reg`.
+    if (!fact.isTestSelf && k !== 0) return state;
     lo = Math.max(lo, 0);
   } else if (eff === "s" || eff === "mi") {
+    if (!fact.isTestSelf && k !== 0) return state;
     hi = Math.min(hi, -1);
   } else {
     return state;
   }
 
-  if (lo > hi) return state;
+  if (lo > hi || (lo === NEG_INF && hi === INF)) return state;
   const next = cloneState(state);
   next.regs.set(fact.reg, lo === hi ? { kind: "const", value: lo } : { kind: "interval", lo, hi });
   return next;
@@ -1486,6 +1489,24 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
               sid = nextStrId;
               nextStrId += 1;
               strIdByLoadOffset.set(insn.offset, sid);
+            }
+            // Scrub any prior NUL-scan length facts bound to `sid` so a reloaded argv/envp string
+            // at the same loop load site can never inherit a previous string's length.
+            for (const [rk, rv] of next.regs) {
+              if (
+                (rv.kind === "cstr_bound" || rv.kind === "cstr_lt" || rv.kind === "cstr_byte") &&
+                rv.strId === sid
+              ) {
+                next.regs.set(rk, VAL_TOP);
+              }
+            }
+            for (const [sk, sv] of next.stackVals) {
+              if (
+                (sv.kind === "cstr_bound" || sv.kind === "cstr_lt" || sv.kind === "cstr_byte") &&
+                sv.strId === sid
+              ) {
+                next.stackVals.set(sk, VAL_TOP);
+              }
             }
             next.regs.set(dst, { kind: "ptr", region: "argv_str", lo: 0, hi: 0, allocId: sid });
           } else if (!isNarrowX64 && !isNarrowArm64 && addr.kind === "ptr" && addr.region === "stack" && addr.lo === addr.hi && ma.width === 8) {

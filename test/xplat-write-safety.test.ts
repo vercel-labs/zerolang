@@ -1311,3 +1311,79 @@ test("verifyWriteSafety enforces mandatory ptr_r host input buffer bounds on x86
   assert.equal(rArmValid.ok, true, rArmValid.ok ? "" : rArmValid.message);
   if (rArmValid.ok) assert.equal(rArmValid.hostBuffersChecked, 1);
 });
+
+test("verifyWriteSafety refuses sign-only branch narrowing after nonzero cmp on x86-64 and AArch64", () => {
+  // 1. x86-64 negative: `cmp rax, -100; js .done; cmp rax, 16; jge .done; mov byte [rcx + rax], 0`
+  //    For rax = -50, `rax - (-100) = +50` (SF=0, js not taken) and `-50 < 16` (jge not taken),
+  //    so the store writes to `scratch - 50` (into shim_state). Must be refused fail-closed!
+  const x64NegNonZeroSign = [
+    0x48, 0x8b, 0x4f, 0x28, // 00: mov rcx, [rdi + 40]   ; scratch_ptr
+    0x48, 0x8b, 0x01,       // 04: mov rax, [rcx]        ; rax = TOP
+    0x48, 0x83, 0xf8, 0x9c, // 07: cmp rax, -100         ; SF = sign(rax + 100), NOT sign(rax)!
+    0x78, 0x0a,             // 0b: js +10 -> 0x17 (.done)
+    0x48, 0x83, 0xf8, 0x10, // 0d: cmp rax, 16
+    0x7d, 0x04,             // 11: jge +4 -> 0x17 (.done)
+    0xc6, 0x04, 0x01, 0x00, // 13: mov byte [rcx + rax], 0
+    0xc3,                   // 17: .done: ret
+  ];
+  const rX64Neg = verifyWriteSafety({ isa: "x86_64", bytes: x64NegNonZeroSign, allowedHostSlots: [] });
+  assert.equal(rX64Neg.ok, false);
+  if (!rX64Neg.ok) assert.equal(rX64Neg.code, "core-unproved-store");
+
+  // 2. x86-64 negative: positive nonzero K (`cmp rax, 100; js .done`) can also wrap INT64_MIN - 100 to SF=0.
+  const x64PosNonZeroSign = [
+    0x48, 0x8b, 0x4f, 0x28, // 00: mov rcx, [rdi + 40]
+    0x48, 0x8b, 0x01,       // 04: mov rax, [rcx]
+    0x48, 0x83, 0xf8, 0x64, // 07: cmp rax, 100
+    0x78, 0x0a,             // 0b: js +10 -> 0x17 (.done)
+    0x48, 0x83, 0xf8, 0x10, // 0d: cmp rax, 16
+    0x7d, 0x04,             // 11: jge +4 -> 0x17 (.done)
+    0xc6, 0x04, 0x01, 0x00, // 13: mov byte [rcx + rax], 0
+    0xc3,                   // 17: .done: ret
+  ];
+  const rX64Pos = verifyWriteSafety({ isa: "x86_64", bytes: x64PosNonZeroSign, allowedHostSlots: [] });
+  assert.equal(rX64Pos.ok, false);
+  if (!rX64Pos.ok) assert.equal(rX64Pos.code, "core-unproved-store");
+
+  // 3. AArch64 negative: `cmp x1, #100; b.mi .done; cmp x1, #16; b.ge .done; strb wzr, [x9, x1]`
+  const armNonZeroSign = [
+    0x09, 0x14, 0x40, 0xf9, // 00: ldr x9, [x0, #40]     ; scratch_ptr
+    0x21, 0x01, 0x40, 0xf9, // 04: ldr x1, [x9]          ; x1 = TOP
+    0x3f, 0x90, 0x01, 0xf1, // 08: cmp x1, #100          ; N = sign(x1 - 100), NOT sign(x1)!
+    0x84, 0x00, 0x00, 0x54, // 0c: b.mi +0x10 -> 0x1c (.done)
+    0x3f, 0x40, 0x00, 0xf1, // 10: cmp x1, #16
+    0x4a, 0x00, 0x00, 0x54, // 14: b.ge +0x08 -> 0x1c (.done)
+    0x3f, 0x69, 0x21, 0x38, // 18: strb wzr, [x9, x1]
+    0xc0, 0x03, 0x5f, 0xd6, // 1c: .done: ret
+  ];
+  const rArmNeg = verifyWriteSafety({ isa: "aarch64", bytes: armNonZeroSign, allowedHostSlots: [] });
+  assert.equal(rArmNeg.ok, false);
+  if (!rArmNeg.ok) assert.equal(rArmNeg.code, "core-unproved-store");
+
+  // 4. Positive control (x86-64 & AArch64): `cmp reg, 0` before `js`/`b.mi` + `cmp reg, 16; jge`/`b.ge` IS sound!
+  const x64ZeroCmpOk = [
+    0x48, 0x8b, 0x4f, 0x28, // 00: mov rcx, [rdi + 40]
+    0x48, 0x8b, 0x01,       // 04: mov rax, [rcx]
+    0x48, 0x83, 0xf8, 0x00, // 07: cmp rax, 0            ; SF == sign(rax)
+    0x78, 0x0a,             // 0b: js +10 -> 0x17 (.done)
+    0x48, 0x83, 0xf8, 0x10, // 0d: cmp rax, 16
+    0x7d, 0x04,             // 11: jge +4 -> 0x17 (.done)
+    0xc6, 0x04, 0x01, 0x00, // 13: mov byte [rcx + rax], 0
+    0xc3,                   // 17: .done: ret
+  ];
+  const rX64Ok = verifyWriteSafety({ isa: "x86_64", bytes: x64ZeroCmpOk, allowedHostSlots: [] });
+  assert.equal(rX64Ok.ok, true, rX64Ok.ok ? "" : rX64Ok.message);
+
+  const armZeroCmpOk = [
+    0x09, 0x14, 0x40, 0xf9, // 00: ldr x9, [x0, #40]
+    0x21, 0x01, 0x40, 0xf9, // 04: ldr x1, [x9]
+    0x3f, 0x00, 0x00, 0xf1, // 08: cmp x1, #0            ; N == sign(x1)
+    0x84, 0x00, 0x00, 0x54, // 0c: b.mi +0x10 -> 0x1c (.done)
+    0x3f, 0x40, 0x00, 0xf1, // 10: cmp x1, #16
+    0x4a, 0x00, 0x00, 0x54, // 14: b.ge +0x08 -> 0x1c (.done)
+    0x3f, 0x69, 0x21, 0x38, // 18: strb wzr, [x9, x1]
+    0xc0, 0x03, 0x5f, 0xd6, // 1c: .done: ret
+  ];
+  const rArmOk = verifyWriteSafety({ isa: "aarch64", bytes: armZeroCmpOk, allowedHostSlots: [] });
+  assert.equal(rArmOk.ok, true, rArmOk.ok ? "" : rArmOk.message);
+});
