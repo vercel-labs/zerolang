@@ -143,6 +143,43 @@ function sha256Hex(data: Buffer | string): string {
   return "sha256:" + createHash("sha256").update(data).digest("hex");
 }
 
+/**
+ * The tool version is not part of the agent-visible surface: a bump that changes only the
+ * version string must not read as a surface change. Every occurrence of the version in the
+ * CLI and MCP payloads is normalized to this token before the surface is hashed, so two
+ * builds that differ only in their version produce the same snapshot.
+ */
+const SURFACE_VERSION_TOKEN = "@VERSION@";
+
+/** Reads the tool version the surface hash normalizes out, from the root's package.json. */
+export function readSurfaceToolVersion(rootDir: string): string | null {
+  try {
+    const parsed = JSON.parse(readFileSync(join(rootDir, "package.json"), "utf8")) as { version?: unknown };
+    return typeof parsed.version === "string" && parsed.version.length > 0 ? parsed.version : null;
+  } catch {
+    return null;
+  }
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Replaces every whole-token occurrence of `version` with a fixed token. A version that is
+ * only part of a longer dotted number (for example `0.18.1` inside `0.18.10`) is left alone.
+ */
+export function normalizeSurfaceVersion(text: string, version: string | null): string {
+  if (version === null) return text;
+  const pattern = new RegExp("(?<![0-9.])" + escapeRegExp(version) + "(?![0-9.])", "g");
+  return text.replace(pattern, SURFACE_VERSION_TOKEN);
+}
+
+function normalizeSurfaceVersionBuffer(buf: Buffer, version: string | null): Buffer {
+  if (version === null) return buf;
+  return Buffer.from(normalizeSurfaceVersion(buf.toString("utf8"), version), "utf8");
+}
+
 const CLI_SURFACE_FIXTURE = "bench/catalog-stdlib/references/p0_t01_utf8_count.x86_64.hex";
 
 function cleanZeroEnv(): NodeJS.ProcessEnv {
@@ -184,6 +221,7 @@ function runZeroSubcommand(
 function runZeroMcpToolsList(
   rootDir: string,
   zeroCmd: readonly string[],
+  toolVersion: string | null,
 ): { readonly count: number; readonly bytes: number; readonly sha256: string } {
   const req = [
     JSON.stringify({
@@ -208,7 +246,7 @@ function runZeroMcpToolsList(
   if (resp.id !== 2 || resp.result === undefined || !Array.isArray(resp.result.tools)) {
     throw new Error("zero mcp tools/list response missing valid result.tools array");
   }
-  const canonical = JSON.stringify(resp.result);
+  const canonical = normalizeSurfaceVersion(JSON.stringify(resp.result), toolVersion);
   return {
     count: resp.result.tools.length,
     bytes: Buffer.byteLength(canonical, "utf8"),
@@ -217,7 +255,11 @@ function runZeroMcpToolsList(
 }
 
 /** Captures deterministic default CLI output probes on a pinned reference hex fixture. */
-function runZeroCliProbes(rootDir: string, zeroCmd: readonly string[]): SurfaceProbeEntry[] {
+function runZeroCliProbes(
+  rootDir: string,
+  zeroCmd: readonly string[],
+  toolVersion: string | null,
+): SurfaceProbeEntry[] {
   const probes: readonly { readonly name: string; readonly args: readonly string[] }[] = [
     { name: "lint:compact", args: ["lint", "--file", CLI_SURFACE_FIXTURE, "--compact"] },
     { name: "lint:full", args: ["lint", "--file", CLI_SURFACE_FIXTURE, "--no-compact"] },
@@ -227,8 +269,8 @@ function runZeroCliProbes(rootDir: string, zeroCmd: readonly string[]): SurfaceP
   const entries: SurfaceProbeEntry[] = [];
   for (let i = 0; i < probes.length; i++) {
     const p = probes[i]!;
-    const out = runZeroSubcommand(rootDir, zeroCmd, p.args);
-    entries.push({ name: p.name, bytes: out.length, sha256: sha256Hex(out) });
+    const out = normalizeSurfaceVersion(runZeroSubcommand(rootDir, zeroCmd, p.args).toString("utf8"), toolVersion);
+    entries.push({ name: p.name, bytes: Buffer.byteLength(out, "utf8"), sha256: sha256Hex(out) });
   }
   return entries;
 }
@@ -257,10 +299,16 @@ export function computeLinuxAgentSurface(opts: {
     }
   }
 
-  const helpTextBuf = runZeroSubcommand(rootDir, zeroCmd, ["--help"]);
-  const helpJsonBuf = runZeroSubcommand(rootDir, zeroCmd, ["--help", "--json"]);
-  const mcpTools = runZeroMcpToolsList(rootDir, zeroCmd);
-  const cliProbes = runZeroCliProbes(rootDir, zeroCmd);
+  // Normalize the tool version out of every probe payload, so a version-only release bump
+  // is not a surface change.
+  const toolVersion = readSurfaceToolVersion(rootDir);
+  const helpTextBuf = normalizeSurfaceVersionBuffer(runZeroSubcommand(rootDir, zeroCmd, ["--help"]), toolVersion);
+  const helpJsonBuf = normalizeSurfaceVersionBuffer(
+    runZeroSubcommand(rootDir, zeroCmd, ["--help", "--json"]),
+    toolVersion,
+  );
+  const mcpTools = runZeroMcpToolsList(rootDir, zeroCmd, toolVersion);
+  const cliProbes = runZeroCliProbes(rootDir, zeroCmd, toolVersion);
 
   const manifestRaw = readFileSync(join(rootDir, "bench", "gate-eval", "manifest.json"), "utf8");
   const manifestObj = JSON.parse(manifestRaw) as { tasks?: unknown };
