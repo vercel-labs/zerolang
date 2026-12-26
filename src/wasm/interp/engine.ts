@@ -540,8 +540,8 @@ export function instantiateModule(
   const tables: RuntimeTable[] = [];
   let totalTableElements = 0;
 
-  // 1. Resolve imports in O(N + M) time and charge import linking against the fuel budget.
-  if (mod.imports.length > limits.fuel) {
+  // 1. Resolve imports in O(N + M) time and charge import linking against bounded fuel budgets.
+  if (limits.fuel >= 0 && mod.imports.length > limits.fuel) {
     return {
       ok: false,
       error: "fuel-exhausted",

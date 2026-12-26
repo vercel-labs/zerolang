@@ -332,4 +332,9 @@ test("profileWasmModule links large repeated WASI imports in linear time and enf
   // Tiny fuel budget rejects linking before execution.
   const lowFuel = profileWasmModule(mod, "many_imports.wasm", { exportName: "_start", fuel: 100 });
   assert.equal(lowFuel.ok, false);
+
+  // Unlimited fuel (-1) still instantiates and runs cleanly.
+  const unlimitedFuel = profileWasmModule(mod, "many_imports.wasm", { exportName: "_start", fuel: -1 });
+  assert.equal(unlimitedFuel.ok, true, unlimitedFuel.detail ?? unlimitedFuel.code);
+  assert.equal(unlimitedFuel.wasi?.exitCode, 0);
 });
