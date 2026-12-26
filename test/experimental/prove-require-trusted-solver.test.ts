@@ -8,12 +8,13 @@ import { test } from "node:test";
 import { SOLVER_CONFIG_ENV, hashBinaryFileSha256 } from "../../src/experimental/prove/attestation.ts";
 import { runCli } from "../harness.ts";
 
-test("CLI: prove --require-trusted-solver refuses unpinned PATH solver and accepts pinned solver config", () => {
-  const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-prove-trusted-"));
+const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+const REQUIRE_Z3 = process.env["ZERO_REQUIRE_Z3"] === "1";
+
+test("CLI: prove --require-trusted-solver fails closed before solver execution when no solver is pinned", () => {
   const prevCfg = process.env[SOLVER_CONFIG_ENV];
   try {
     const routine = "catalog/crypto/ct_is_zero@0.0.0";
-    // Negative: unpinned PATH z3 MUST be refused when --require-trusted-solver is passed.
     delete process.env[SOLVER_CONFIG_ENV];
     const unpinned = runCli([
       "--experimental=prove", "prove", "--dir", routine, "--solver", "z3", "--no-cache", "--require-trusted-solver",
@@ -22,8 +23,18 @@ test("CLI: prove --require-trusted-solver refuses unpinned PATH solver and accep
     const jUnpinned = JSON.parse(unpinned.stdout) as { ok: boolean; code: string };
     assert.equal(jUnpinned.ok, false);
     assert.equal(jUnpinned.code, "prove-untrusted-solver");
+  } finally {
+    if (prevCfg === undefined) delete process.env[SOLVER_CONFIG_ENV];
+    else process.env[SOLVER_CONFIG_ENV] = prevCfg;
+  }
+});
 
-    // Positive: pinned z3 binary via evaluator-owned 0600 config outside workspace succeeds with solver_trusted=true.
+test("CLI: prove --require-trusted-solver accepts pinned solver config under live Z3", { skip: !HAS_Z3 && !REQUIRE_Z3 }, () => {
+  if (!HAS_Z3) assert.fail("ZERO_REQUIRE_Z3=1 is set but z3 is missing");
+  const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-prove-trusted-"));
+  const prevCfg = process.env[SOLVER_CONFIG_ENV];
+  try {
+    const routine = "catalog/crypto/ct_is_zero@0.0.0";
     const whichZ3 = spawnSync("which", ["z3"], { encoding: "utf8" });
     assert.equal(whichZ3.status, 0);
     const z3Path = whichZ3.stdout.trim();

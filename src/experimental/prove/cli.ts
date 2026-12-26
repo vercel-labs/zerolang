@@ -2007,11 +2007,12 @@ function prepareProve(
       usageError(`--rely-guarantee is only valid with --concurrency-model rely-guarantee (got '${concurrencyModel}')`),
     );
   }
-  const fpModelRaw = flagValue(flags, "fp-model") ?? "refuse";
-  if (fpModelRaw !== "refuse" && fpModelRaw !== "opaque-bv") {
-    return donePrep(usageError("--fp-model must be 'refuse' or 'opaque-bv'"));
+  const fpModelFlag = flagValue(flags, "fp-model");
+  const fpModelRaw = fpModelFlag ?? "refuse";
+  if (fpModelRaw !== "refuse" && fpModelRaw !== "opaque-bv" && fpModelRaw !== "ieee") {
+    return donePrep(usageError("--fp-model must be 'refuse', 'opaque-bv', or 'ieee'"));
   }
-  const fpModel: "refuse" | "opaque-bv" = fpModelRaw;
+  let fpModel: "refuse" | "opaque-bv" | "ieee" = fpModelRaw;
   if (fpModel === "opaque-bv" && !isWasmTarget) {
     return donePrep(usageError("--fp-model opaque-bv requires a WebAssembly target (--target wasm32|wasm64|wasm32-threads|wasm64-threads)"));
   }
@@ -2182,6 +2183,16 @@ function prepareProve(
     if (resolvedAbi.signatureId !== null) {
       defaultForeignBindings = defaultForeignProveBindings(resolvedAbi.spec.id, target, resolvedAbi.signatureId);
     }
+  }
+
+  if (
+    isWasmTarget &&
+    fpModelFlag === null &&
+    ((parsedSpec.spec.fpEnv !== undefined && parsedSpec.spec.fpEnv !== null) ||
+      parsedSpec.spec.params.some((p) => p.kind === "float") ||
+      parsedSpec.spec.returns.some((r) => r.sort === "f32" || r.sort === "f64"))
+  ) {
+    fpModel = "ieee";
   }
 
   let hints: ProofHints | null = null;
@@ -3170,8 +3181,8 @@ function prepareProve(
                 features: wasmFeatures,
               })
             : target === "linux-aarch64"
-          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx)
-          : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx);
+          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx, fpModel)
+          : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx, fpModel);
   if (!emitted.ok) {
     return donePrep(
       jsonOut(
@@ -3342,6 +3353,75 @@ function prepareProve(
         }),
       ),
     );
+  }
+
+  // Pre-attest solver binaries BEFORE resolveSolverPlan spawns any subprocess (including `--version` probing).
+  if (solverChoice === "z3" || solverChoice === "bitwuzla" || solverChoice === "portfolio") {
+    const preSec: "z3" | "bitwuzla" | null =
+      solverChoice === "portfolio"
+        ? "bitwuzla"
+        : crosscheckSolver
+          ? (solverChoice === "z3" ? "bitwuzla" : "z3")
+          : null;
+    const preAttest = attestSolverBinary(solverChoice, null, preSec);
+    if (preAttest.error !== null) {
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-solver-attestation-failed",
+            message: preAttest.error,
+          }),
+        ),
+      );
+    }
+    if (requireTrustedSolver && !preAttest.trusted) {
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-untrusted-solver",
+            message:
+              "refusing to run or seal proof with unpinned PATH solver under --require-trusted-solver; pin solver binary path and sha256 in evaluator-owned ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
+          }),
+        ),
+      );
+    }
+  } else if (solverChoice === "auto") {
+    const z3Pre = attestSolverBinary("z3", null, null);
+    const bwPre = attestSolverBinary("bitwuzla", null, null);
+    const preErr = z3Pre.error ?? bwPre.error;
+    if (preErr !== null) {
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-solver-attestation-failed",
+            message: preErr,
+          }),
+        ),
+      );
+    }
+    if (requireTrustedSolver && (crosscheckSolver ? !(z3Pre.trusted && bwPre.trusted) : !(z3Pre.trusted || bwPre.trusted))) {
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-untrusted-solver",
+            message:
+              "refusing to run or seal proof with unpinned PATH solver under --require-trusted-solver; pin solver binary path and sha256 in evaluator-owned ZEROLANG_SOLVER_CONFIG or ~/.zerolang/solvers.json",
+          }),
+        ),
+      );
+    }
   }
 
   const plan = resolveSolverPlan(solverChoice, crosscheckSolver);
