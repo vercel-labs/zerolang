@@ -18,7 +18,7 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
-  readFileSync,
+  readSync,
   realpathSync,
   renameSync,
   unlinkSync,
@@ -27,6 +27,8 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+
+import { asObj, asSafeInt, objGet, parseJson } from "../catalog/json.ts";
 
 /** Environment override for the cache HMAC key path (used by isolated tests). */
 export const CACHE_KEY_PATH_ENV = "ZEROLANG_CACHE_KEY_FILE";
@@ -43,19 +45,34 @@ const MAX_LOCK_FILE_BYTES = 512;
 
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
 const O_DIRECTORY_FLAG: number = process.platform === "win32" ? 0 : constants.O_DIRECTORY;
-
-function hasPosixUidCheck(): boolean {
-  return process.platform !== "win32" && typeof process.geteuid === "function";
-}
+const DIR_PIN_FLAGS: number = constants.O_RDONLY | O_DIRECTORY_FLAG | O_NOFOLLOW_FLAG;
+const FILE_READ_FLAGS: number = constants.O_RDONLY | O_NOFOLLOW_FLAG;
+const FILE_CREATE_EXCL_FLAGS: number =
+  constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW_FLAG;
 
 function currentPosixUid(): number {
-  return typeof process.geteuid === "function" ? process.geteuid() : -1;
+  return process.platform !== "win32" && typeof process.getuid === "function" ? process.getuid() : -1;
 }
 
 function isOwnerPrivateMode(st: Stats): boolean {
-  if (!hasPosixUidCheck()) return true;
-  if (st.uid !== currentPosixUid()) return false;
+  const uid = currentPosixUid();
+  if (uid < 0) return true;
+  if (st.uid !== uid) return false;
   return (st.mode & 0o077) === 0;
+}
+
+function readBoundedFromFd(fd: number, maxBytes: number): Buffer | null {
+  const buf = Buffer.allocUnsafe(maxBytes + 1);
+  let total = 0;
+  while (total <= maxBytes) {
+    const n = readSync(fd, buf, total, maxBytes + 1 - total, null);
+    if (n <= 0) break;
+    total += n;
+  }
+  if (total > maxBytes) {
+    return null;
+  }
+  return buf.subarray(0, total);
 }
 
 /**
@@ -168,8 +185,8 @@ export function ensureSafePrivateDir(dirPath: string): { ok: true; path: string 
   } catch {
     try {
       mkdirSync(abs, { recursive: true, mode: 0o700 });
-    } catch (err) {
-      return { ok: false, reason: `cannot create directory ${abs}: ${(err as Error).message}` };
+    } catch {
+      return { ok: false, reason: `cannot create directory ${abs}` };
     }
   }
 
@@ -179,7 +196,7 @@ export function ensureSafePrivateDir(dirPath: string): { ok: true; path: string 
 
   let fd = -1;
   try {
-    fd = openSync(abs, constants.O_RDONLY | O_DIRECTORY_FLAG | O_NOFOLLOW_FLAG);
+    fd = openSync(abs, DIR_PIN_FLAGS);
     const st = fstatSync(fd);
     if (!st.isDirectory()) {
       return { ok: false, reason: `not a directory: ${abs}` };
@@ -191,8 +208,8 @@ export function ensureSafePrivateDir(dirPath: string): { ok: true; path: string 
       };
     }
     return { ok: true, path: abs };
-  } catch (err) {
-    return { ok: false, reason: `cannot verify directory ${abs}: ${(err as Error).message}` };
+  } catch {
+    return { ok: false, reason: `cannot verify directory ${abs}` };
   } finally {
     if (fd >= 0) {
       try {
@@ -214,7 +231,7 @@ export function readSafePrivateFile(
 ): { ok: true; data: Buffer } | { ok: false; missing: boolean; reason: string } {
   let fd = -1;
   try {
-    fd = openSync(filePath, constants.O_RDONLY | O_NOFOLLOW_FLAG);
+    fd = openSync(filePath, FILE_READ_FLAGS);
     const st = fstatSync(fd);
     if (!st.isFile()) {
       return { ok: false, missing: false, reason: `not a regular file: ${filePath}` };
@@ -225,17 +242,18 @@ export function readSafePrivateFile(
     if (st.size > maxBytes) {
       return { ok: false, missing: false, reason: `file exceeds ${String(maxBytes)} B cap: ${filePath}` };
     }
-    const data = readFileSync(fd);
-    if (data.length > maxBytes) {
+    const data = readBoundedFromFd(fd, maxBytes);
+    if (data === null) {
       return { ok: false, missing: false, reason: `file grew past ${String(maxBytes)} B cap: ${filePath}` };
     }
     return { ok: true, data };
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") {
+  } catch {
+    try {
+      lstatSync(filePath);
+      return { ok: false, missing: false, reason: `cannot open ${filePath}` };
+    } catch {
       return { ok: false, missing: true, reason: "missing" };
     }
-    return { ok: false, missing: false, reason: (err as Error).message };
   } finally {
     if (fd >= 0) {
       try {
@@ -271,7 +289,7 @@ function verifyExistingSafeDir(dirPath: string): boolean {
   if (process.platform === "win32") return existsSync(dirPath);
   let fd = -1;
   try {
-    fd = openSync(dirPath, constants.O_RDONLY | O_DIRECTORY_FLAG | O_NOFOLLOW_FLAG);
+    fd = openSync(dirPath, DIR_PIN_FLAGS);
     const st = fstatSync(fd);
     return st.isDirectory() && isOwnerPrivateMode(st);
   } catch {
@@ -309,22 +327,14 @@ export function openVerifyCacheKey(
   const keyHex = randomBytes(32).toString("hex");
   let fd = -1;
   try {
-    fd = openSync(
-      keyPath,
-      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW_FLAG,
-      0o600,
-    );
+    fd = openSync(keyPath, FILE_CREATE_EXCL_FLAGS, 0o600);
     if (process.platform !== "win32") {
       fchmodSync(fd, 0o600);
     }
     writeSync(fd, Buffer.from(keyHex + "\n", "utf8"));
     return keyHex;
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    if (code === "EEXIST") {
-      return readVerifyCacheKey(blockedRoots, keyPath);
-    }
-    return null;
+  } catch {
+    return readVerifyCacheKey(blockedRoots, keyPath);
   } finally {
     if (fd >= 0) {
       try {
@@ -342,15 +352,15 @@ function isPidDead(pid: number): boolean {
     process.kill(pid, 0);
     return false;
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code;
-    return code === "ESRCH";
+    const msg = (err as Error).message;
+    return msg.indexOf("ESRCH") >= 0;
   }
 }
 
 function tryReclaimStaleLock(lockPath: string, nowMs: number): boolean {
   let fd = -1;
   try {
-    fd = openSync(lockPath, constants.O_RDONLY | O_NOFOLLOW_FLAG);
+    fd = openSync(lockPath, FILE_READ_FLAGS);
     const st = fstatSync(fd);
     if (!st.isFile() || !isOwnerPrivateMode(st)) {
       return false;
@@ -362,27 +372,37 @@ function tryReclaimStaleLock(lockPath: string, nowMs: number): boolean {
       }
       return false;
     }
-    const raw = readFileSync(fd, "utf8").trim();
+    const rawBuf = readBoundedFromFd(fd, MAX_LOCK_FILE_BYTES);
     let stale = false;
-    try {
-      const parsed = JSON.parse(raw) as { pid?: unknown; createdAtMs?: unknown };
-      const pid = typeof parsed.pid === "number" ? parsed.pid : -1;
-      const createdAtMs = typeof parsed.createdAtMs === "number" ? parsed.createdAtMs : 0;
-      if (isPidDead(pid) || nowMs - createdAtMs > LOCK_STALE_MS) {
+    if (rawBuf !== null) {
+      const parsed = parseJson(rawBuf.toString("utf8").trim());
+      const obj = parsed.ok ? asObj(parsed.value) : null;
+      if (obj !== null) {
+        const pidV = objGet(obj, "pid");
+        const tsV = objGet(obj, "createdAtMs");
+        const pid = pidV !== null ? (asSafeInt(pidV) ?? -1) : -1;
+        const createdAtMs = tsV !== null ? (asSafeInt(tsV) ?? 0) : 0;
+        if (isPidDead(pid) || nowMs - createdAtMs > LOCK_STALE_MS) {
+          stale = true;
+        }
+      } else if (nowMs - st.mtimeMs > LOCK_STALE_MS) {
         stale = true;
       }
-    } catch {
-      if (nowMs - st.mtimeMs > LOCK_STALE_MS) {
-        stale = true;
-      }
+    } else if (nowMs - st.mtimeMs > LOCK_STALE_MS) {
+      stale = true;
     }
     if (stale) {
       unlinkSync(lockPath);
       return true;
     }
     return false;
-  } catch (err) {
-    return (err as NodeJS.ErrnoException).code === "ENOENT";
+  } catch {
+    try {
+      lstatSync(lockPath);
+      return false;
+    } catch {
+      return true;
+    }
   } finally {
     if (fd >= 0) {
       try {
@@ -411,11 +431,7 @@ export function withVerifyCacheLock(
   const acquire = (): boolean => {
     let fd = -1;
     try {
-      fd = openSync(
-        lockPath,
-        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW_FLAG,
-        0o600,
-      );
+      fd = openSync(lockPath, FILE_CREATE_EXCL_FLAGS, 0o600);
       if (process.platform !== "win32") {
         fchmodSync(fd, 0o600);
       }
@@ -462,26 +478,22 @@ export function writeSafeCacheAtomically(safeDir: string, data: Buffer): boolean
   const stagingPath = join(safeDir, VERIFY_CACHE_STAGING_FILENAME);
   const targetPath = join(safeDir, VERIFY_CACHE_FILENAME);
   // Clean any leftover fixed staging file before writing.
+  let stagingExists = false;
   try {
     const lst = lstatSync(stagingPath);
+    stagingExists = true;
     if (lst.isSymbolicLink() || lst.isFile()) {
       unlinkSync(stagingPath);
     } else {
       return false;
     }
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
-      return false;
-    }
+  } catch {
+    if (stagingExists) return false;
   }
 
   let fd = -1;
   try {
-    fd = openSync(
-      stagingPath,
-      constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW_FLAG,
-      0o600,
-    );
+    fd = openSync(stagingPath, FILE_CREATE_EXCL_FLAGS, 0o600);
     if (process.platform !== "win32") {
       fchmodSync(fd, 0o600);
     }
@@ -495,14 +507,16 @@ export function writeSafeCacheAtomically(safeDir: string, data: Buffer): boolean
     fd = -1;
 
     // Refuse replacing a symlink at targetPath.
+    let targetExists = false;
     try {
       const tStat = lstatSync(targetPath);
+      targetExists = true;
       if (tStat.isSymbolicLink() || !tStat.isFile()) {
         unlinkSync(stagingPath);
         return false;
       }
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+    } catch {
+      if (targetExists) {
         unlinkSync(stagingPath);
         return false;
       }

@@ -7,10 +7,13 @@
  * checks the pin again. A project file is untrusted input, so nothing it says about a
  * bundle's contract is trusted: the contract comes from the catalog entry the digest names.
  */
+import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import { parseHexInput } from "../verify/parse-hex.ts";
+import { computeVerifyCacheKey, type VerifyCacheCapability } from "../verify/cache.ts";
+import { asObj, asSafeInt, asString, objGet, parseJson } from "./json.ts";
 
 import {
   DEFAULT_ARCH,
@@ -55,19 +58,56 @@ export function catalogRoot(): string {
   return join(dirname(dirname(dirname(path))), "catalog");
 }
 
+function sha256Utf8(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+function catalogCacheHitMatches(
+  payload: string,
+  bundleDigest: string,
+  codeSha256: string,
+  codeBytes: number,
+  verificationMode: string,
+): boolean {
+  const parsed = parseJson(payload);
+  if (!parsed.ok) return false;
+  const obj = asObj(parsed.value);
+  if (obj === null) return false;
+  const okVal = objGet(obj, "ok");
+  if (okVal === null || okVal.kind !== "bool" || okVal.value !== true) return false;
+  const bdVal = objGet(obj, "bundle_digest");
+  const csVal = objGet(obj, "code_sha256");
+  const cbVal = objGet(obj, "code_bytes");
+  const vmVal = objGet(obj, "verification_mode");
+  if (
+    bdVal === null || asString(bdVal) !== bundleDigest ||
+    csVal === null || asString(csVal) !== codeSha256 ||
+    cbVal === null || asSafeInt(cbVal) !== codeBytes ||
+    vmVal === null || asString(vmVal) !== verificationMode
+  ) {
+    return false;
+  }
+  return true;
+}
+
 /**
  * Reads one bundle directory, validates its manifest and digests, and statically verifies
  * its bytes against its contract. When `runCases` is true, the bundle's public cases also
  * run in the isolated guest.
+ *
+ * When a `VerifyCacheCapability` is passed (allowlisted read-only `verify` / `verify-elf`
+ * commands only) and `runCases === false`, `validateBundleDir`, `resolveSealedRoutinePaths`,
+ * hex parsing, and legacy `code.bin` checks still run fresh every time; only `verifyCatalogBundle`
+ * may be satisfied from an HMAC-authenticated `catalog-v1` entry.
  */
-function readBundleDir(dir: string, runCases: boolean): CatalogBundle | PlacementProblem {
+function readBundleDir(
+  dir: string,
+  runCases: boolean,
+  verifyCache: VerifyCacheCapability | null = null,
+): CatalogBundle | PlacementProblem {
   const validated = validateBundleDir(dir);
   if (validated.ok === false) {
     return { ok: false, code: validated.code, message: validated.message };
-  }
-  const verified = verifyCatalogBundle(dir, runCases);
-  if (verified.ok === false) {
-    return { ok: false, code: verified.code, message: verified.message, offset: verified.offset };
   }
   const resolved = resolveSealedRoutinePaths(dir);
   if (resolved.ok === false) {
@@ -99,6 +139,68 @@ function readBundleDir(dir: string, runCases: boolean): CatalogBundle | Placemen
   if (validated.bundleDigest === null) {
     return { ok: false, code: "contract-violation", message: `manifest.json in ${dir} has no bundle digest` };
   }
+
+  let verifiedFromCache = false;
+  let cacheKey: string | null = null;
+  if (!runCases && verifyCache !== null) {
+    const optionsDigest = sha256Utf8(
+      "catalog-v1\0id:" +
+        contract.id +
+        "\0ver:" +
+        contract.version +
+        "\0digest:" +
+        validated.bundleDigest +
+        "\0mode:" +
+        contract.verification_mode,
+    );
+    const inputDigest = sha256Utf8(
+      "code_hex:" +
+        resolved.codeHexSha256 +
+        "\0contract:" +
+        resolved.contractSha256 +
+        "\0rodata:" +
+        resolved.rodataSha256,
+    );
+    cacheKey = computeVerifyCacheKey({
+      verifierFp: verifyCache.verifierFp,
+      unit: "catalog-v1",
+      toolVersion: verifyCache.toolVersion,
+      target: contract.target,
+      optionsDigest,
+      inputDigest,
+    });
+    const hitPayload = verifyCache.get(cacheKey, "catalog-v1");
+    if (
+      hitPayload !== null &&
+      catalogCacheHitMatches(
+        hitPayload,
+        validated.bundleDigest,
+        contract.code_sha256,
+        contract.code_bytes,
+        contract.verification_mode,
+      )
+    ) {
+      verifiedFromCache = true;
+    }
+  }
+
+  if (!verifiedFromCache) {
+    const verified = verifyCatalogBundle(dir, runCases);
+    if (verified.ok === false) {
+      return { ok: false, code: verified.code, message: verified.message, offset: verified.offset };
+    }
+    if (!runCases && verifyCache !== null && cacheKey !== null) {
+      const payload = JSON.stringify({
+        ok: true,
+        bundle_digest: validated.bundleDigest,
+        code_sha256: contract.code_sha256,
+        code_bytes: contract.code_bytes,
+        verification_mode: contract.verification_mode,
+      });
+      verifyCache.set(cacheKey, "catalog-v1", payload);
+    }
+  }
+
   return {
     ok: true,
     dir,
@@ -172,7 +274,7 @@ export function auditedSyscallPrimitives(
     if (contractText.indexOf("audited_syscall_primitive") < 0) {
       continue;
     }
-    const bundle = readBundleDir(dir, false);
+    const bundle = readBundleDir(dir, false, registry !== undefined ? registry.verifyCache : null);
     if (bundle.ok === false) {
       continue;
     }
@@ -235,6 +337,7 @@ export type CatalogSnapshotStats = {
  */
 export type CatalogSnapshotRegistry = {
   readonly rootDir: string;
+  readonly verifyCache: VerifyCacheCapability | null;
   readonly bundles: Map<string, ResolvedBundleCacheEntry>;
   auditedPrimitives: ReadonlyMap<string, AuditedSyscallEntry> | null;
   hits: number;
@@ -242,9 +345,13 @@ export type CatalogSnapshotRegistry = {
 };
 
 /** Creates a fresh per-invocation catalog snapshot registry rooted at `rootDir` (default: checkout catalog). */
-export function createCatalogSnapshotRegistry(rootDir: string = catalogRoot()): CatalogSnapshotRegistry {
+export function createCatalogSnapshotRegistry(
+  rootDir: string = catalogRoot(),
+  verifyCache: VerifyCacheCapability | null = null,
+): CatalogSnapshotRegistry {
   return {
     rootDir,
+    verifyCache,
     bundles: new Map<string, ResolvedBundleCacheEntry>(),
     auditedPrimitives: null,
     hits: 0,
@@ -397,7 +504,7 @@ export function resolveBundleAtDir(
     registry.bundles.delete(cacheKey);
   }
   registry.misses += 1;
-  const resolved = readBundleDir(dir, false);
+  const resolved = readBundleDir(dir, false, registry.verifyCache);
   if (resolved.ok === true && resolved.bundle_digest === record.bundle_digest) {
     const arch = archById(resolved.contract.target) ?? DEFAULT_ARCH;
     const snap = captureBundleCacheSnapshot(dirReal, arch);

@@ -691,8 +691,11 @@ export type SealedRoutineResolution =
       rootReal: string;
       contract: RoutineContract;
       contractRelPath: string;
+      contractSha256: string;
       codeHexRelPath: string;
+      codeHexSha256: string;
       codeHexData: Buffer;
+      rodataSha256: string;
       intentSummary: string;
       sealedFiles: ReadonlySet<string>;
     }
@@ -858,13 +861,53 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
     intentSummary = summaryRes.summary;
   }
 
+  const contractSha256 = sha256Buffer(cLoaded.data);
+  const codeHexSha256 = expectedCodeFileSha;
+
+  // Bind any sealed rodata file digests in sorted path order (or "none" when absent).
+  const rodataPaths: string[] = [];
+  for (let i = 0; i < sealedPaths.length; i++) {
+    const p = sealedPaths[i] as string;
+    if (p.indexOf("rodata") >= 0) {
+      rodataPaths.push(p);
+    }
+  }
+  let rodataSha256 = "none";
+  if (rodataPaths.length > 0) {
+    rodataPaths.sort();
+    const roParts: string[] = [];
+    for (let i = 0; i < rodataPaths.length; i++) {
+      const rp = rodataPaths[i] as string;
+      const rLoaded = readContainedRegularFile(rootReal, join(dirPath, rp));
+      if (rLoaded.ok === false) {
+        return { ok: false, code: "contract-violation", message: rLoaded.message };
+      }
+      const rIdx = filesVal.keys.indexOf(rp);
+      const rVal = rIdx >= 0 ? filesVal.values[rIdx] : undefined;
+      const expectedRoSha = rVal !== undefined && rVal.kind === "str" ? rVal.value : null;
+      const actualRoSha = sha256Buffer(rLoaded.data);
+      if (expectedRoSha === null || actualRoSha !== expectedRoSha) {
+        return {
+          ok: false,
+          code: "catalog-digest-mismatch",
+          message: `${rp} digest disagrees with manifest.files`,
+        };
+      }
+      roParts.push(rp + ":" + actualRoSha);
+    }
+    rodataSha256 = sha256Buffer(Buffer.from(roParts.join("\0"), "utf8"));
+  }
+
   return {
     ok: true,
     rootReal,
     contract,
     contractRelPath,
+    contractSha256,
     codeHexRelPath,
+    codeHexSha256,
     codeHexData: hLoaded.data,
+    rodataSha256,
     intentSummary,
     sealedFiles: new Set<string>(sealedPaths),
   };
