@@ -298,6 +298,7 @@ test("clobbers fails closed on all 4 stack-restoration soundness traps (CFG orde
     complete: boolean;
     unknown_clobbers: boolean;
     incomplete_reasons: string[];
+    live_in: string[];
     callee_saved_restored: string[] | "unknown";
     callee_saved_clobbered: string[];
   };
@@ -418,4 +419,43 @@ test("clobbers fails closed on all 4 stack-restoration soundness traps (CFG orde
   const r6 = JSON.parse(x64PopMemPostInc.stdout) as Rep;
   assert.deepEqual(r6.callee_saved_restored, []);
   assert.deepEqual(r6.callee_saved_clobbered, ["rbx"]);
+
+  // (7a) LEA-derived stack alias + memory POP (`lea rax, [rsp + 8]; pop qword [rax]`) overwrites saved `rbx`
+  //      and MUST fail closed as incomplete (`stack-slot-aliasing-possible`), never reporting a complete restore!
+  const x64LeaPopAlias = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "53 50 bb 01 00 00 00 48 8d 44 24 08 8f 00 5b c3",
+  ]);
+  assert.equal(x64LeaPopAlias.status, 0, x64LeaPopAlias.stdout + x64LeaPopAlias.stderr);
+  const r7a = JSON.parse(x64LeaPopAlias.stdout) as Rep;
+  assert.equal(r7a.complete, false);
+  assert.equal(r7a.unknown_clobbers, true);
+  assert.equal(r7a.callee_saved_restored, "unknown");
+  assert.deepEqual(r7a.callee_saved_clobbered, ["rbx"]);
+  assert.ok(r7a.incomplete_reasons.includes("stack-slot-aliasing-possible"));
+
+  // (7b) LEA-derived stack alias + direct store (`lea rax, [rsp]; mov [rax], rcx`) also fails closed!
+  const x64LeaStoreAlias = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "53 bb 01 00 00 00 48 8d 04 24 48 89 08 5b c3",
+  ]);
+  assert.equal(x64LeaStoreAlias.status, 0, x64LeaStoreAlias.stdout + x64LeaStoreAlias.stderr);
+  const r7b = JSON.parse(x64LeaStoreAlias.stdout) as Rep;
+  assert.equal(r7b.complete, false);
+  assert.equal(r7b.unknown_clobbers, true);
+  assert.equal(r7b.callee_saved_restored, "unknown");
+  assert.deepEqual(r7b.callee_saved_clobbered, ["rbx"]);
+  assert.ok(r7b.incomplete_reasons.includes("stack-slot-aliasing-possible"));
+
+  // (8) `vzeroupper` zeroes only bits [255:128] and keeps the low 128 bits intact, so a subsequent
+  //     256-bit read (`vpaddd ymm0, ymm0, ymm1`) MUST preserve its live-in dependency on `ymm0` and `ymm1`!
+  const x64VzeroLiveIn = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "c5 f8 77 c5 fd fe c1 c3",
+  ]);
+  assert.equal(x64VzeroLiveIn.status, 0, x64VzeroLiveIn.stdout + x64VzeroLiveIn.stderr);
+  const r8 = JSON.parse(x64VzeroLiveIn.stdout) as Rep;
+  assert.equal(r8.complete, true);
+  assert.ok(r8.live_in.includes("ymm0"), `expected ymm0 in live_in, got ${JSON.stringify(r8.live_in)}`);
+  assert.ok(r8.live_in.includes("ymm1"), `expected ymm1 in live_in, got ${JSON.stringify(r8.live_in)}`);
 });

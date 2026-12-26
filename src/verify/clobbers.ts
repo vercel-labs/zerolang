@@ -190,6 +190,7 @@ function isFullWidthWrite(arch: ArchDescriptor, insn: DecodedInsn, norm: string)
     if (norm.startsWith("v")) return insn.opWidth >= 64;
     return false;
   }
+  if (insn.opName === "vzeroupper") return false;
   if (norm.startsWith("zmm")) return true;
   if (norm.startsWith("ymm")) return true;
   if (norm.startsWith("xmm")) return insn.opWidth >= 128;
@@ -504,12 +505,23 @@ export function analyzeClobbers(
     const reads = insnReads[curIdx]!;
     const writes = collectInsnWrites(arch, insn);
 
-    // Detect sp escape (e.g. mov rdi, rsp / add x0, sp, #...) which could allow aliasing stack stores.
+    // Detect sp escape (e.g. mov rdi, rsp / lea rax, [rsp + 8] / add x0, sp, #... / push rsp)
+    // which could allow aliasing stack stores or memory-destination pops.
     for (let w = 0; w < writes.length; w++) {
       const wn = writes[w]!;
-      if (wn !== spName && reads.indexOf(spName) >= 0 && insn.memAccess.length === 0) {
+      if (wn !== spName && reads.indexOf(spName) >= 0 && (insn.memAccess.length === 0 || insn.opName === "lea")) {
         hasIndirectStoreOrAlias = true;
+        savedSlots.length = 0;
       }
+    }
+    if (
+      arch.id === "linux-x86_64" &&
+      insn.opName === "push" &&
+      insn.readsRegs.length > 0 &&
+      archNormalizeReg(arch, insn.readsRegs[0] as string) === "rsp"
+    ) {
+      hasIndirectStoreOrAlias = true;
+      savedSlots.length = 0;
     }
 
     let handledSpInsn = false;
