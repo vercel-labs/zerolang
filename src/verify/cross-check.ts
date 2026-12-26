@@ -13,7 +13,7 @@ import { X86_64_ARCH, archNormalizeReg } from "../arch/descriptor.ts";
 import type { DecodedInsn, OracleInsn } from "../arch/insn.ts";
 import { sliceHex } from "./bytes.ts";
 import { deriveX64FormKeyFromDecoded, deriveX64FormKeyFromOracle } from "./isa-policy.ts";
-import { ORACLE_NAME, decodeWithOracle } from "./oracle-x64.ts";
+import { ORACLE_NAME, decodeOneWithOracle, decodeWithOracle } from "./oracle-x64.ts";
 
 export type { OracleInsn };
 
@@ -455,6 +455,41 @@ export function compareWithOracle(ours: readonly DecodedInsn[], oracle: readonly
     }
   }
   return out;
+}
+
+/**
+ * Cross-checks a single primary-decoded x86-64 instruction at `offset` inside `bytes`
+ * against the independent oracle decoder without slicing `bytes`.
+ */
+export function crossCheckOneX64(
+  bytes: readonly number[],
+  offset: number,
+  ours: DecodedInsn,
+): CrossCheckResult {
+  const disassembled = decodeOneWithOracle(bytes, offset);
+  if (disassembled.ok === false) {
+    return {
+      ok: false,
+      code: "oracle-failed",
+      message:
+        "the second decoder could not decode the leaf at offset " +
+        String(disassembled.offset) +
+        ": " +
+        disassembled.message,
+      disagreements: [],
+    };
+  }
+  const disagreements = compareWithOracle([ours], [disassembled.insn]);
+  if (disagreements.length > 0) {
+    const first = disagreements[0] as Disagreement;
+    return {
+      ok: false,
+      code: "decoder-disagreement",
+      message: `decoders disagree at offset ${first.offset} on ${first.field}: ours ${first.ours}, oracle ${first.oracle}`,
+      disagreements,
+    };
+  }
+  return { ok: true, oracle: ORACLE_NAME, checked: 1 };
 }
 
 export function crossCheck(bytes: readonly number[], ours: readonly DecodedInsn[]): CrossCheckResult {
