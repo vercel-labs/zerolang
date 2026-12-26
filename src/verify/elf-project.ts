@@ -15,10 +15,12 @@ import { readFileSync } from "node:fs";
 import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
 import {
+  createCatalogSnapshotRegistry,
   envelopeEntryPlacementProblem,
   placedRangeProblem,
   resolveBundle,
   type CatalogBundle,
+  type CatalogSnapshotRegistry,
   type PlacementProblem,
 } from "../catalog/place.ts";
 import { loadProject, profileForAbi, projectPath } from "../project/project.ts";
@@ -120,6 +122,7 @@ export type ElfProjectOptions = {
   btiPac?: ElfCetPolicy;
   requireGuardGaps?: boolean;
   indirectTargets?: readonly number[];
+  catalogRegistry?: CatalogSnapshotRegistry;
 };
 
 /**
@@ -173,6 +176,7 @@ export function verifyElfAgainstProject(
   /* A placement whose bytes already match the bundle its record names holds the bundle's
    * own bytes, not the project's, so the syscall policy may trust its stack discipline. A
    * placement that does not match keeps no such trust and is refused below, as before. */
+  const catalogRegistry = options.catalogRegistry ?? createCatalogSnapshotRegistry();
   const pinnedCatalog: string[] = [];
   const resolvedByRange = new Map<string, CatalogBundle>();
   /* One resolution per named bundle: a project may place the same bundle in many ranges,
@@ -190,7 +194,7 @@ export function verifyElfAgainstProject(
       const key = record.id + "@" + record.version;
       let resolved = resolvedByRecord.get(key);
       if (resolved === undefined) {
-        resolved = resolveBundle(record);
+        resolved = resolveBundle(record, catalogRegistry);
         resolvedByRecord.set(key, resolved);
       }
       if (resolved.ok === false) {
@@ -219,6 +223,7 @@ export function verifyElfAgainstProject(
     indirectTargets: options.indirectTargets,
     allowedSyscalls: loaded.project.file.allowed_syscalls,
     pinnedCatalog,
+    catalogRegistry,
   });
   if (report.ok === false) {
     return { status: "refused", report };

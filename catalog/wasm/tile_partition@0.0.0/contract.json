@@ -1,0 +1,48 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "wasm/tile_partition",
+  "version": "0.0.0",
+  "target": "wasm32-browser",
+  "isa_profile": "zerolang-wasm32-browser-v1",
+  "verification_mode": "self_verified",
+  "worker_only": false,
+  "code_sha256": "sha256:6eee65ac8a52ce082c2edf9859ae068dfb8a999d0cae203934b287e01d772d55",
+  "code_bytes": 91,
+  "export": "tile_bound",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "i",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "n",
+        "type": "i32"
+      },
+      {
+        "index": 2,
+        "name": "nth",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "bound",
+        "type": "i32"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}

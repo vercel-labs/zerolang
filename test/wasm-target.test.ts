@@ -94,7 +94,7 @@ test("wasm32 and wasm64 target descriptors, profiles, and ArchDescriptor plug-in
     "wasm64-core-threads",
     "wasm64-browser-threads",
   ]);
-  assert.equal(WASM_PROFILES.length, 11);
+  assert.equal(WASM_PROFILES.length, 13);
   assert.equal(WASM_ARCH_ENTRIES.length, 9);
 
   assert.equal(WASM32_CORE_TARGET.defaultAbi, "zerolang-wasm32-leaf-v1");
@@ -130,7 +130,8 @@ test("wasm32 and wasm64 target descriptors, profiles, and ArchDescriptor plug-in
 
   assert.equal(wasmProfilesForTarget("wasm32-core").length, 2);
   assert.equal(wasmProfilesForTarget("wasm32-wasi").length, 1);
-  assert.equal(wasmProfilesForTarget("wasm32-browser").length, 1);
+  assert.equal(wasmProfilesForTarget("wasm32-browser").length, 2);
+  assert.equal(wasmProfilesForTarget("wasm32-browser-threads").length, 2);
   assert.equal(wasmProfilesForTarget("wasm64-core").length, 2);
   assert.equal(wasmProfilesForTarget("wasm64-browser").length, 1);
   assert.equal(wasmTargetById("wasm32-core"), WASM32_CORE_TARGET);
