@@ -156,7 +156,11 @@ test("P4.4 positive controls: shared_ro reads, atomic_only atomics, bounded thre
   });
   assert.equal(res.ok, true, res.message);
   assert.equal(res.race_freedom, "verified-static-conditional");
-  assert.ok(Array.isArray(res.race_freedom_assumptions) && res.race_freedom_assumptions.length >= 3);
+  assert.ok(Array.isArray(res.race_freedom_assumptions) && res.race_freedom_assumptions.length >= 4);
+  assert.ok(
+    res.race_freedom_assumptions.some((a) => a.includes("atomic_only") && a.includes("atomic operations only")),
+    "conditional assumptions must require host accesses to atomic_only regions to be atomic",
+  );
 
   // Positive 2: internal helper call forwarding immutable tid verbatim (`local.get 0; call 1`)
   const callerWithHelper = buildSharedWasm({
@@ -335,5 +339,128 @@ test("P4.4 negative controls: fail closed on shared_ro writes/atomics, atomic_on
     const rBadTail = verifyWasmThreadsOwnership(tailDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
     assert.equal(rBadTail.ok, false);
     if (!rBadTail.ok) assert.match(rBadTail.message, /does not forward immutable worker tid/);
+  }
+});
+
+test("P4.4 security & review regressions: typed loop param widening, reachable-only/linear/budgeted ownership, and --hex/--file refusal", () => {
+  // 1. Security Finding (1): typed loop `(loop (param i32) ...)` must widen loop-carried stack params to TOP
+  //    so iteration 1 cannot push `tid` and iteration 2 forge `0` across the back-edge!
+  //    type 0: (i32) -> (i32)
+  //    type 1: (i32) -> ()   (typed loop blocktype!)
+  //    func 0 (worker): local.get 0; loop (type 1) [call 1; drop; i32.const 0; br 0] end; i32.const 0
+  //    func 1 (helper): writes to 1024 + param0 * 256
+  const forgedLoopMod = buildSharedWasm({
+    types: [
+      { params: [I32], results: [I32] },
+      { params: [I32], results: [] },
+    ],
+    funcTypes: [0, 0],
+    bodies: [
+      [
+        0x20, 0x00,       // local.get 0 (real tid on iter 1)
+        0x03, 0x01,       // loop (type 1: param i32 -> [])
+          0x10, 0x01,     //   call 1 (receives loop-carried param, which becomes 0 on iter 2!)
+          0x1a,           //   drop
+          0x41, 0x00,     //   i32.const 0 (forged tid for iter 2)
+          0x0c, 0x00,     //   br 0
+        0x0b,             // end
+        0x41, 0x00,       // i32.const 0
+      ],
+      [
+        0x20, 0x00,
+        0x41, ...lebS32(256),
+        0x6c,
+        0x41, ...lebS32(1024),
+        0x6a,
+        0x41, 0x07,
+        0x36, 0x02, 0x00,
+        0x41, 0x00,
+      ],
+    ],
+  });
+  const forgedDec = decodeWasmModule(Uint8Array.from(forgedLoopMod), { threads: true });
+  assert.equal(forgedDec.ok, true);
+  if (forgedDec.ok) {
+    const rForged = verifyWasmThreadsOwnership(forgedDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(rForged.ok, false, "typed loop smuggling tid=0 on back-edge must be refused");
+    if (!rForged.ok) assert.match(rForged.message, /does not forward immutable worker tid/);
+  }
+
+  // 2. Security Finding (2a): unselected/uncalled dead function with illegal write is NOT analyzed when --func selects worker
+  const uncalledBadMod = buildSharedWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcTypes: [0, 0],
+    bodies: [
+      [0x41, 0x00], // func 0 ("worker"): clean
+      [0x41, 0x00, 0x41, 0x01, 0x36, 0x02, 0x00, 0x41, 0x00], // func 1 (uncalled): illegal plain write to shared_ro
+    ],
+  });
+  const uncalledRes = verifyWasmModuleLeaf(uncalledBadMod, {
+    profile: WASM32_THREADS_PROFILE,
+    funcSelector: "worker",
+    checkRaceFreedom: true,
+    ownership: BASE_OWNERSHIP,
+  });
+  assert.equal(uncalledRes.ok, true, uncalledRes.message);
+
+  // 3. Security Finding (2b): linear-time loop widening + fail-closed instruction budget
+  //    Build a reachable body with 300 sequential loops + 64 mutated locals: must stay linear (< 500 ms)
+  const manyLoopBody: number[] = [];
+  for (let i = 0; i < 300; i++) {
+    manyLoopBody.push(0x03, 0x40, 0x41, 0x01, 0x21, ...lebU32(1 + (i % 64)), 0x0b);
+  }
+  manyLoopBody.push(0x41, 0x00);
+  // Build raw module with 64 extra i32 locals on func 0
+  const typeSec = section(1, [1, 0x60, 1, I32, 1, I32]);
+  const funcSec = section(3, [1, 0]);
+  const memSec = section(5, [1, 0x03, ...lebU32(1), ...lebU32(1)]);
+  const expSec = section(7, [1, 6, 0x77, 0x6f, 0x72, 0x6b, 0x65, 0x72, 0x00, 0]);
+  const bodyPayload = [1, ...lebU32(64), I32, ...manyLoopBody, 0x0b];
+  const codeSec = section(10, [1, ...lebU32(bodyPayload.length), ...bodyPayload]);
+  const linearMod = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, ...typeSec, ...funcSec, ...memSec, ...expSec, ...codeSec];
+  const linearDec = decodeWasmModule(Uint8Array.from(linearMod), { threads: true });
+  assert.equal(linearDec.ok, true);
+  if (linearDec.ok) {
+    const t0 = Date.now();
+    const linRes = verifyWasmThreadsOwnership(linearDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    const dt = Date.now() - t0;
+    assert.equal(linRes.ok, true, linRes.ok ? "" : linRes.message);
+    assert.ok(dt < 500, `linear loop widening should stay fast, took ${String(dt)} ms`);
+
+    // Tight budget must fail closed with ownership-budget-exceeded
+    const budgetRes = verifyWasmThreadsOwnership(linearDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE, {
+      maxTotalInstructions: 10,
+    });
+    assert.equal(budgetRes.ok, false);
+    if (!budgetRes.ok) assert.equal(budgetRes.code, "ownership-budget-exceeded");
+  }
+
+  // 4. Review Comment 1: CLI --check-race-freedom / --ownership with --hex or non-threads profile must fail closed (exit 2)
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-own-cli-"));
+  try {
+    const ownPath = join(dir, "own.json");
+    writeFileSync(ownPath, JSON.stringify({
+      schema: "zero-wasm-ownership-v1",
+      max_threads: 4,
+      tid_param: 0,
+      regions: [{ name: "ro", kind: "shared_ro", base: 0, size: 64 }],
+    }));
+    const nonThreadsHex = spawnSync(
+      process.execPath,
+      [join(ROOT, "src", "cli.ts"), "verify-wasm-leaf", "--hex", "41 00 0b", "--check-race-freedom", "--ownership", ownPath],
+      { encoding: "utf8" },
+    );
+    assert.equal(nonThreadsHex.status, 2, "non-threads --hex with --check-race-freedom must exit 2");
+    assert.match(nonThreadsHex.stderr + nonThreadsHex.stdout, /threads target\/profile/);
+
+    const threadsHex = spawnSync(
+      process.execPath,
+      [join(ROOT, "src", "cli.ts"), "verify-wasm-leaf", "--target", WASM32_THREADS_PROFILE.target, "--hex", "41 00 0b", "--check-race-freedom", "--ownership", ownPath],
+      { encoding: "utf8" },
+    );
+    assert.equal(threadsHex.status, 2, "threads --hex without --wasm must exit 2");
+    assert.match(threadsHex.stderr + threadsHex.stdout, /require --wasm/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

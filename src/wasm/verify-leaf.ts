@@ -7921,7 +7921,9 @@ export function verifyWasmModuleLeaf(
         oracle: oracleInfo,
       };
     }
-    const ownRes = verifyWasmThreadsOwnership(mod, options.ownership, profile);
+    const ownRes = verifyWasmThreadsOwnership(mod, options.ownership, profile, {
+      codeIndices: orderedCodeIndices,
+    });
     if (ownRes.ok === false) {
       return {
         ...base,

@@ -1983,6 +1983,18 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   } else if (checkRaceFreedom) {
     return usageError("verify-wasm-leaf --check-race-freedom requires --ownership <path.json>");
   }
+  if (checkRaceFreedom || ownershipSpec !== null) {
+    if (profile.threads !== true) {
+      return usageError(
+        "verify-wasm-leaf --check-race-freedom and --ownership require a WebAssembly threads target/profile (wasm32-*-threads or wasm64-*-threads)",
+      );
+    }
+    if (wasmArg === null) {
+      return usageError(
+        "verify-wasm-leaf --check-race-freedom and --ownership require --wasm <module.wasm>",
+      );
+    }
+  }
 
   let hostImports: readonly BrowserHostImportSpec[] | undefined = undefined;
   if (hostImportsFile !== null) {

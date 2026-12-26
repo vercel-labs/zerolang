@@ -47,7 +47,7 @@ export type WasmOwnershipResult =
     }
   | {
       readonly ok: false;
-      readonly code: "invalid-ownership-spec" | "ownership-violation";
+      readonly code: "invalid-ownership-spec" | "ownership-violation" | "ownership-budget-exceeded";
       readonly message: string;
       readonly funcIndex: number | null;
       readonly offset: number | null;
@@ -55,7 +55,19 @@ export type WasmOwnershipResult =
 
 const MAX_THREADS_BOUND = 4096;
 const MAX_OWNERSHIP_REGIONS = 64;
+const MAX_OWNERSHIP_FUNC_INSNS = 65_536;
+const MAX_OWNERSHIP_TOTAL_INSNS = 200_000;
+const DEFAULT_OWNERSHIP_TIME_BUDGET_MS = 2_000;
 const U32_LIMIT = 4_294_967_296;
+
+export type VerifyWasmOwnershipOptions = {
+  /** Selected/reachable defined code indices (0-based into `mod.codes`). Defaults to reachable exports + start. */
+  readonly codeIndices?: readonly number[];
+  /** Optional wall-clock budget in milliseconds (default 2000 ms). */
+  readonly timeBudgetMs?: number;
+  /** Optional maximum total instructions across analyzed functions (default 200_000). */
+  readonly maxTotalInstructions?: number;
+};
 
 /** Parses and structurally validates a JSON ownership partition document. */
 export function parseWasmOwnershipJson(
@@ -171,8 +183,75 @@ function joinVal(a: OwnershipVal, b: OwnershipVal): OwnershipVal {
   return TOP_VAL;
 }
 
-function popVal(stack: OwnershipVal[]): OwnershipVal {
-  return stack.length > 0 ? (stack.pop() as OwnershipVal) : TOP_VAL;
+function popVal(stack: OwnershipVal[], minDepth: number): OwnershipVal {
+  return stack.length > minDepth ? (stack.pop() as OwnershipVal) : TOP_VAL;
+}
+
+function resolveBlockTypeArity(
+  insn: WasmInsn,
+  mod: WasmDecodedModule,
+): { readonly params: number; readonly results: number } | null {
+  if (insn.imm.kind !== "blocktype") return null;
+  const bt = insn.imm.blockType;
+  if (bt.kind === "empty") return { params: 0, results: 0 };
+  if (bt.kind === "valtype") return { params: 0, results: 1 };
+  const ft = mod.types[bt.typeIndex];
+  if (ft === undefined) return null;
+  return { params: ft.params.length, results: ft.results.length };
+}
+
+function countImportedFuncs(mod: WasmDecodedModule): number {
+  let n = 0;
+  for (let i = 0; i < mod.imports.length; i++) {
+    if (mod.imports[i]!.desc.kind === "func") n += 1;
+  }
+  return n;
+}
+
+function computeReachableCodeIndices(mod: WasmDecodedModule): number[] {
+  const importedFuncs = countImportedFuncs(mod);
+  const definedCount = mod.codes.length;
+  const roots: number[] = [];
+  const seen = new Set<number>();
+  const addDef = (funcIdx: number): void => {
+    const ci = funcIdx - importedFuncs;
+    if (ci >= 0 && ci < definedCount && !seen.has(ci)) {
+      seen.add(ci);
+      roots.push(ci);
+    }
+  };
+  if (mod.start !== null) addDef(mod.start);
+  for (let i = 0; i < mod.exports.length; i++) {
+    const ex = mod.exports[i]!;
+    if (ex.kind === "func") addDef(ex.index);
+  }
+  if (roots.length === 0) {
+    for (let ci = 0; ci < definedCount; ci++) {
+      seen.add(ci);
+      roots.push(ci);
+    }
+    return roots;
+  }
+  const order: number[] = [];
+  const queue: number[] = roots.slice();
+  let head = 0;
+  while (head < queue.length) {
+    const ci = queue[head++] as number;
+    order.push(ci);
+    const body = mod.codes[ci];
+    if (body === undefined) continue;
+    for (let ii = 0; ii < body.insns.length; ii++) {
+      const ins = body.insns[ii] as WasmInsn;
+      if ((ins.opcode === 0x10 || ins.opcode === 0x12) && ins.imm.kind === "u32") {
+        const calleeCi = ins.imm.value - importedFuncs;
+        if (calleeCi >= 0 && calleeCi < definedCount && !seen.has(calleeCi)) {
+          seen.add(calleeCi);
+          queue.push(calleeCi);
+        }
+      }
+    }
+  }
+  return order;
 }
 
 type MemOpClass = {
@@ -398,6 +477,7 @@ export function verifyWasmThreadsOwnership(
   mod: WasmDecodedModule,
   spec: WasmOwnershipSpec,
   profile: WasmProfile,
+  options?: VerifyWasmOwnershipOptions,
 ): WasmOwnershipResult {
   if (profile.threads !== true) {
     return {
@@ -516,9 +596,62 @@ export function verifyWasmThreadsOwnership(
 
   let checkedFuncs = 0;
   let checkedMemOps = 0;
+  let totalCheckedInsns = 0;
+  const maxTotalInsns =
+    options?.maxTotalInstructions !== undefined && options.maxTotalInstructions > 0
+      ? options.maxTotalInstructions
+      : MAX_OWNERSHIP_TOTAL_INSNS;
+  const timeBudgetMs =
+    options?.timeBudgetMs !== undefined && options.timeBudgetMs > 0
+      ? options.timeBudgetMs
+      : DEFAULT_OWNERSHIP_TIME_BUDGET_MS;
+  const deadlineMs = Date.now() + timeBudgetMs;
 
-  for (let ci = 0; ci < mod.codes.length; ci++) {
-    const body = mod.codes[ci] as WasmDecodedCodeBody;
+  const targetCodeIndices: readonly number[] =
+    options?.codeIndices !== undefined ? options.codeIndices : computeReachableCodeIndices(mod);
+  const importedFuncs = countImportedFuncs(mod);
+
+  for (let ti = 0; ti < targetCodeIndices.length; ti++) {
+    const ci = targetCodeIndices[ti] as number;
+    const body = mod.codes[ci];
+    if (body === undefined) {
+      return {
+        ok: false,
+        code: "ownership-violation",
+        message: `missing code body at defined index ${String(ci)}`,
+        funcIndex: importedFuncs + ci,
+        offset: null,
+      };
+    }
+    if (Date.now() > deadlineMs) {
+      return {
+        ok: false,
+        code: "ownership-budget-exceeded",
+        message: `static race-freedom verification exceeded time budget (${String(timeBudgetMs)} ms)`,
+        funcIndex: body.funcIndex,
+        offset: body.bodyOffset,
+      };
+    }
+    if (body.insns.length > MAX_OWNERSHIP_FUNC_INSNS) {
+      return {
+        ok: false,
+        code: "ownership-budget-exceeded",
+        message: `function ${String(body.funcIndex)} has ${String(body.insns.length)} instructions, exceeding per-function ownership budget (${String(MAX_OWNERSHIP_FUNC_INSNS)})`,
+        funcIndex: body.funcIndex,
+        offset: body.bodyOffset,
+      };
+    }
+    totalCheckedInsns += body.insns.length;
+    if (totalCheckedInsns > maxTotalInsns) {
+      return {
+        ok: false,
+        code: "ownership-budget-exceeded",
+        message: `static race-freedom verification exceeded total instruction budget (${String(maxTotalInsns)})`,
+        funcIndex: body.funcIndex,
+        offset: body.bodyOffset,
+      };
+    }
+
     const typeIdx = mod.functions[ci];
     const ft = typeIdx !== undefined ? mod.types[typeIdx] : undefined;
     if (ft === undefined) {
@@ -553,13 +686,48 @@ export function verifyWasmThreadsOwnership(
 
     // Initialize local abstract environment (`tidParam` = `{ kind: "tid" }`, other params = `top`, locals = `const 0`).
     let totalLocals = ft.params.length;
-    for (let li = 0; li < body.locals.length; li++) totalLocals += body.locals[li]!.count;
+    for (let li = 0; li < body.locals.length; li++) {
+      totalLocals += body.locals[li]!.count;
+      if (totalLocals > profile.maxLocals) {
+        return {
+          ok: false,
+          code: "ownership-budget-exceeded",
+          message: `function ${String(body.funcIndex)} declares >${String(profile.maxLocals)} locals, exceeding profile budget`,
+          funcIndex: body.funcIndex,
+          offset: body.bodyOffset,
+        };
+      }
+    }
     const locals: OwnershipVal[] = [];
     for (let li = 0; li < totalLocals; li++) {
       if (li === spec.tidParam) locals.push({ kind: "tid" });
       else if (li < ft.params.length) locals.push(TOP_VAL);
       else locals.push({ kind: "const", min: 0, max: 0 });
     }
+
+    // Linear O(insns) pre-pass: record the highest instruction index where each local is written.
+    const lastWritePos = new Map<number, number>();
+    for (let ii = 0; ii < body.insns.length; ii++) {
+      const jInsn = body.insns[ii] as WasmInsn;
+      if ((jInsn.opcode === 0x21 || jInsn.opcode === 0x22) && jInsn.imm.kind === "u32") {
+        lastWritePos.set(jInsn.imm.value, ii);
+      }
+    }
+    // Subset of locals written somewhere in the function whose current abstract value is non-TOP.
+    const activeMutatedLocals = new Set<number>();
+    for (const li of lastWritePos.keys()) {
+      if (li !== spec.tidParam && li < locals.length && (locals[li] as OwnershipVal).kind !== "top") {
+        activeMutatedLocals.add(li);
+      }
+    }
+    const setLocalVal = (li: number, v: OwnershipVal): void => {
+      if (li >= locals.length) return;
+      locals[li] = v;
+      if (li !== spec.tidParam && lastWritePos.has(li)) {
+        if (v.kind === "top") activeMutatedLocals.delete(li);
+        else activeMutatedLocals.add(li);
+      }
+    };
 
     const vstack: OwnershipVal[] = [];
     type CtrlFrame = {
@@ -568,8 +736,12 @@ export function verifyWasmThreadsOwnership(
       thenLocals: OwnershipVal[] | null;
       exitLocals: OwnershipVal[] | null;
       readonly stackDepth: number;
+      readonly resultCount: number;
+      readonly savedParams: OwnershipVal[] | null;
     };
     const ctrlStack: CtrlFrame[] = [];
+    const currentMinDepth = (): number =>
+      ctrlStack.length > 0 ? (ctrlStack[ctrlStack.length - 1] as CtrlFrame).stackDepth : 0;
     const mergeBranchToLabel = (depth: number): void => {
       const targetIdx = ctrlStack.length - 1 - depth;
       if (targetIdx < 0) return;
@@ -585,8 +757,18 @@ export function verifyWasmThreadsOwnership(
     };
 
     for (let ii = 0; ii < body.insns.length; ii++) {
+      if ((ii & 255) === 0 && Date.now() > deadlineMs) {
+        return {
+          ok: false,
+          code: "ownership-budget-exceeded",
+          message: `static race-freedom verification exceeded time budget (${String(timeBudgetMs)} ms)`,
+          funcIndex: body.funcIndex,
+          offset: (body.insns[ii] as WasmInsn).offset,
+        };
+      }
       const insn = body.insns[ii] as WasmInsn;
       const op = insn.opcode;
+      const minD = currentMinDepth();
 
       // Refuse `memory.grow` (0x40) — dynamic shared memory resizing breaks static bounds.
       if (op === 0x40) {
@@ -609,34 +791,79 @@ export function verifyWasmThreadsOwnership(
         };
       }
 
-      // Structured control flow: conservative local joins + loop-carried local widening
+      // Structured control flow: frame-isolated stack + typed-block param handling + loop widening to TOP
       if (op === 0x02 || op === 0x03 || op === 0x04) {
-        if (op === 0x04) popVal(vstack); // if condition
+        if (ctrlStack.length >= profile.maxStackDepth) {
+          return {
+            ok: false,
+            code: "ownership-budget-exceeded",
+            message: `control-flow nesting depth exceeds profile limit (${String(profile.maxStackDepth)})`,
+            funcIndex: body.funcIndex,
+            offset: insn.offset,
+          };
+        }
+        const arity = resolveBlockTypeArity(insn, mod);
+        if (arity === null) {
+          return {
+            ok: false,
+            code: "ownership-violation",
+            message: `${insn.mnemonic} has invalid blocktype`,
+            funcIndex: body.funcIndex,
+            offset: insn.offset,
+          };
+        }
+        if (op === 0x04) popVal(vstack, minD); // if condition
+        const entryParams: OwnershipVal[] = new Array<OwnershipVal>(arity.params);
+        for (let pi = arity.params - 1; pi >= 0; pi--) {
+          entryParams[pi] = popVal(vstack, minD);
+        }
+        const frameStackDepth = vstack.length;
         if (op === 0x03) {
-          // Loop: conservatively wipe any local (other than immutable tidParam) that is written in the function.
-          for (let li = 0; li < locals.length; li++) {
-            if (li !== spec.tidParam) {
-              let mutated = false;
-              for (let jj = ii + 1; jj < body.insns.length; jj++) {
-                const jInsn = body.insns[jj] as WasmInsn;
-                if ((jInsn.opcode === 0x21 || jInsn.opcode === 0x22) && jInsn.imm.kind === "u32" && jInsn.imm.value === li) {
-                  mutated = true;
-                  break;
-                }
-              }
-              if (mutated) locals[li] = TOP_VAL;
+          // Loop: widen EVERY loop-carried stack parameter to TOP (sound fixpoint across back-edges!)
+          for (let pi = 0; pi < arity.params; pi++) {
+            vstack.push(TOP_VAL);
+          }
+          // Linear-time loop local widening: only visit currently non-TOP mutated locals written at/after `ii`.
+          const toWipe: number[] = [];
+          for (const li of activeMutatedLocals) {
+            const lastPos = lastWritePos.get(li);
+            if (lastPos !== undefined && lastPos > ii) {
+              toWipe.push(li);
             }
           }
+          for (let wi = 0; wi < toWipe.length; wi++) {
+            setLocalVal(toWipe[wi] as number, TOP_VAL);
+          }
+        } else {
+          // Forward-only `block` / `if`: preserve popped entry params inside the new frame
+          for (let pi = 0; pi < arity.params; pi++) {
+            vstack.push(entryParams[pi] as OwnershipVal);
+          }
         }
-        ctrlStack.push({ op, savedLocals: locals.slice(), thenLocals: null, exitLocals: null, stackDepth: vstack.length });
+        ctrlStack.push({
+          op,
+          savedLocals: locals.slice(),
+          thenLocals: null,
+          exitLocals: null,
+          stackDepth: frameStackDepth,
+          resultCount: arity.results,
+          savedParams: op === 0x04 ? entryParams : null,
+        });
         continue;
       }
       if (op === 0x05) {
         const top = ctrlStack.length > 0 ? ctrlStack[ctrlStack.length - 1] : undefined;
         if (top !== undefined && top.op === 0x04) {
           top.thenLocals = locals.slice();
-          for (let li = 0; li < locals.length; li++) locals[li] = top.savedLocals[li] as OwnershipVal;
-          vstack.length = 0;
+          for (let li = 0; li < locals.length; li++) {
+            setLocalVal(li, top.savedLocals[li] as OwnershipVal);
+          }
+          vstack.length = top.stackDepth;
+          if (top.savedParams !== null) {
+            for (let pi = 0; pi < top.savedParams.length; pi++) {
+              vstack.push(top.savedParams[pi] as OwnershipVal);
+            }
+          }
         }
         continue;
       }
@@ -649,9 +876,12 @@ export function verifyWasmThreadsOwnership(
             if (frame.exitLocals !== null) {
               joined = joinVal(joined, frame.exitLocals[li] as OwnershipVal);
             }
-            locals[li] = joined;
+            setLocalVal(li, joined);
           }
-          vstack.length = 0;
+          vstack.length = frame.stackDepth;
+          for (let ri = 0; ri < frame.resultCount; ri++) {
+            vstack.push(TOP_VAL);
+          }
         }
         continue;
       }
@@ -673,16 +903,26 @@ export function verifyWasmThreadsOwnership(
             offset: insn.offset,
           };
         }
-        const v = popVal(vstack);
-        if (idx < locals.length) locals[idx] = v;
+        const v = popVal(vstack, minD);
+        setLocalVal(idx, v);
         if (op === 0x22) vstack.push(v);
         continue;
       }
 
-      // Calls and tail calls: require immutable `tid` forwarded verbatim in `spec.tidParam`, refuse indirect calls.
+      // Calls and tail calls: refuse imported calls, index defined functions properly, require immutable `tid` forwarded verbatim in `spec.tidParam`.
       if ((op === 0x10 || op === 0x12) && insn.imm.kind === "u32") {
         const calleeIdx = insn.imm.value;
-        const calleeTypeIdx = mod.functions[calleeIdx];
+        const calleeDefIdx = calleeIdx - importedFuncs;
+        if (calleeDefIdx < 0 || calleeDefIdx >= mod.functions.length) {
+          return {
+            ok: false,
+            code: "ownership-violation",
+            message: `${insn.mnemonic} to imported or out-of-range func ${String(calleeIdx)} is disallowed under static race-freedom verification`,
+            funcIndex: body.funcIndex,
+            offset: insn.offset,
+          };
+        }
+        const calleeTypeIdx = mod.functions[calleeDefIdx];
         const calleeFt = calleeTypeIdx !== undefined ? mod.types[calleeTypeIdx] : undefined;
         if (calleeFt === undefined || spec.tidParam >= calleeFt.params.length) {
           return {
@@ -695,7 +935,7 @@ export function verifyWasmThreadsOwnership(
         }
         const argVals: OwnershipVal[] = new Array<OwnershipVal>(calleeFt.params.length);
         for (let ai = calleeFt.params.length - 1; ai >= 0; ai--) {
-          argVals[ai] = popVal(vstack);
+          argVals[ai] = popVal(vstack, minD);
         }
         if (argVals[spec.tidParam]!.kind !== "tid") {
           return {
@@ -707,7 +947,7 @@ export function verifyWasmThreadsOwnership(
           };
         }
         if (op === 0x12) {
-          vstack.length = 0;
+          vstack.length = minD;
         } else {
           for (let ri = 0; ri < calleeFt.results.length; ri++) vstack.push(TOP_VAL);
         }
@@ -743,8 +983,8 @@ export function verifyWasmThreadsOwnership(
       // `tid * stride`, `tid << k`, `(tid * stride) + base`, `private_addr + bounded_offset`, `x & mask`, `x % k`
       if (op === 0x6c || op === 0x7e) {
         // i32.mul / i64.mul
-        const b = popVal(vstack);
-        const a = popVal(vstack);
+        const b = popVal(vstack, minD);
+        const a = popVal(vstack, minD);
         if (a.kind === "tid" && b.kind === "const" && b.min === b.max && b.min > 0) {
           vstack.push({ kind: "tid_scaled", scale: b.min });
         } else if (b.kind === "tid" && a.kind === "const" && a.min === a.max && a.min > 0) {
@@ -758,8 +998,8 @@ export function verifyWasmThreadsOwnership(
       }
       if (op === 0x74 || op === 0x86) {
         // i32.shl / i64.shl
-        const b = popVal(vstack);
-        const a = popVal(vstack);
+        const b = popVal(vstack, minD);
+        const a = popVal(vstack, minD);
         if (a.kind === "tid" && b.kind === "const" && b.min === b.max && b.min >= 0 && b.min <= 20) {
           vstack.push({ kind: "tid_scaled", scale: 1 << b.min });
         } else if (a.kind === "const" && b.kind === "const" && b.min === b.max && b.min >= 0 && b.min <= 20) {
@@ -776,8 +1016,8 @@ export function verifyWasmThreadsOwnership(
       }
       if (op === 0x6a || op === 0x7c) {
         // i32.add / i64.add
-        const b = popVal(vstack);
-        const a = popVal(vstack);
+        const b = popVal(vstack, minD);
+        const a = popVal(vstack, minD);
         if (a.kind === "const" && b.kind === "const") {
           const mx = a.max + b.max;
           vstack.push(mx < addrLimit ? { kind: "const", min: a.min + b.min, max: mx } : TOP_VAL);
@@ -808,8 +1048,8 @@ export function verifyWasmThreadsOwnership(
       }
       if (op === 0x71 || op === 0x83) {
         // i32.and / i64.and — upper-bounds arbitrary index when masked by constant `mask`
-        const b = popVal(vstack);
-        const a = popVal(vstack);
+        const b = popVal(vstack, minD);
+        const a = popVal(vstack, minD);
         if (b.kind === "const" && b.min === b.max && b.max >= 0) {
           vstack.push({ kind: "const", min: 0, max: b.max });
         } else if (a.kind === "const" && a.min === a.max && a.max >= 0) {
@@ -821,8 +1061,8 @@ export function verifyWasmThreadsOwnership(
       }
       if (op === 0x70 || op === 0x82) {
         // i32.rem_u / i64.rem_u — upper-bounds arbitrary index to `[0, divisor - 1]`
-        const b = popVal(vstack);
-        popVal(vstack);
+        const b = popVal(vstack, minD);
+        popVal(vstack, minD);
         if (b.kind === "const" && b.min === b.max && b.min > 0) {
           vstack.push({ kind: "const", min: 0, max: b.min - 1 });
         } else {
@@ -845,29 +1085,29 @@ export function verifyWasmThreadsOwnership(
         let addrVal: OwnershipVal;
         if (op === 0xfe && insn.subOpcode !== null && insn.subOpcode >= 0x48 && insn.subOpcode <= 0x4e) {
           // cmpxchg: [addr, expected, replacement] -> [old]
-          popVal(vstack);
-          popVal(vstack);
-          addrVal = popVal(vstack);
+          popVal(vstack, minD);
+          popVal(vstack, minD);
+          addrVal = popVal(vstack, minD);
         } else if (op === 0xfe && (insn.subOpcode === 0x01 || insn.subOpcode === 0x02)) {
           // memory.atomic.wait32/64: [addr, expected, timeout] -> [i32]
-          popVal(vstack);
-          popVal(vstack);
-          addrVal = popVal(vstack);
+          popVal(vstack, minD);
+          popVal(vstack, minD);
+          addrVal = popVal(vstack, minD);
         } else if (op === 0xfe && insn.subOpcode === 0x00) {
           // memory.atomic.notify: [addr, count] -> [i32]
-          popVal(vstack);
-          addrVal = popVal(vstack);
+          popVal(vstack, minD);
+          addrVal = popVal(vstack, minD);
         } else if (op === 0xfd && insn.subOpcode !== null && insn.subOpcode >= 0x54 && insn.subOpcode <= 0x5b) {
           // v128.load/store_lane: [addr, vec] -> [vec] / []
-          popVal(vstack);
-          addrVal = popVal(vstack);
+          popVal(vstack, minD);
+          addrVal = popVal(vstack, minD);
         } else if (memCls.isWrite) {
           // store / atomic store / atomic rmw: [addr, val] -> [] / [old]
-          popVal(vstack);
-          addrVal = popVal(vstack);
+          popVal(vstack, minD);
+          addrVal = popVal(vstack, minD);
         } else {
           // load: [addr] -> [val]
-          addrVal = popVal(vstack);
+          addrVal = popVal(vstack, minD);
         }
 
         const violation = checkMemAccessOwnership(addrVal, memOff, memOffHi, memCls, spec, addrLimit, body.funcIndex, insn);
@@ -881,9 +1121,9 @@ export function verifyWasmThreadsOwnership(
         continue;
       }
 
-      // Drop / nop / fence / return / br / other scalar ops: conservatively maintain stack height or wipe
+      // Drop / nop / fence / return / br / other scalar ops: conservatively maintain frame-isolated stack
       if (op === 0x1a) {
-        popVal(vstack);
+        popVal(vstack, minD);
         continue;
       }
       if (op === 0x01 || (op === 0xfe && insn.subOpcode === 0x03)) {
@@ -891,30 +1131,30 @@ export function verifyWasmThreadsOwnership(
       }
       if (op === 0x0d) {
         // br_if pops condition and may jump to target label
-        popVal(vstack);
+        popVal(vstack, minD);
         if (insn.imm.kind === "u32") mergeBranchToLabel(insn.imm.value);
         continue;
       }
       if (op === 0x0c) {
         if (insn.imm.kind === "u32") mergeBranchToLabel(insn.imm.value);
-        vstack.length = 0;
+        vstack.length = minD;
         continue;
       }
       if (op === 0x0e) {
-        popVal(vstack);
+        popVal(vstack, minD);
         if (insn.imm.kind === "br_table") {
           for (let ti = 0; ti < insn.imm.targets.length; ti++) mergeBranchToLabel(insn.imm.targets[ti] as number);
           mergeBranchToLabel(insn.imm.defaultTarget);
         }
-        vstack.length = 0;
+        vstack.length = minD;
         continue;
       }
       if (op === 0x0f || op === 0x00) {
-        vstack.length = 0;
+        vstack.length = minD;
         continue;
       }
-      // Unmodeled value-producing/consuming op: fail-safe conservative wipe to TOP
-      vstack.length = 0;
+      // Unmodeled value-producing/consuming op: fail-safe conservative wipe of current frame to TOP
+      vstack.length = minD;
       vstack.push(TOP_VAL);
     }
 
@@ -928,6 +1168,7 @@ export function verifyWasmThreadsOwnership(
     assumptions: [
       `host launches at most ${String(spec.maxThreads)} concurrent workers with distinct tid in [0, ${String(spec.maxThreads)})`,
       "host performs no concurrent writes to shared_ro regions during worker execution",
+      "host accesses to atomic_only regions use atomic operations only (no concurrent non-atomic host reads or writes during worker execution)",
       "host performs no concurrent reads or writes to thread_private regions during worker execution",
       "no unmodeled host callbacks or external agents mutate linear memory concurrently",
     ],
