@@ -2215,9 +2215,15 @@ function prepareProve(
       routineBytes = wf.bytes;
       linkedImageSha256 = sha256BytesHex(wf.bytes);
     } else {
-      const hf = readBoundedUtf8(hexPath as string, "hex");
-      if (!hf.ok) return donePrep(hf.result);
-      const ph = parseHexInput(hf.text);
+      let hexText: string;
+      if (hexTextOverride !== undefined) {
+        hexText = hexTextOverride;
+      } else {
+        const hf = readBoundedUtf8(hexPath as string, "hex");
+        if (!hf.ok) return donePrep(hf.result);
+        hexText = hf.text;
+      }
+      const ph = parseHexInput(hexText);
       if (!ph.ok) return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "hex-invalid", message: ph.error })));
       routineBytes = ph.bytes;
       linkedImageSha256 = sha256BytesHex(ph.bytes);

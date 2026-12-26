@@ -8,6 +8,7 @@ import { pathToFileURL } from "node:url";
 
 import { DEFAULT_ARCH } from "../src/arch/descriptor.ts";
 import { createExperimentalLspProofHook, resolveWasmFuncSelection } from "../src/experimental/prove/lsp-bridge.ts";
+import { parseAndValidateSpec } from "../src/experimental/prove/schema.ts";
 
 import {
   resolveLspWasmTarget,
@@ -300,11 +301,11 @@ test("PR #1057 security & review regressions: decoy-first multi-export fails clo
     writeFileSync(
       specNoFunc,
       JSON.stringify({
-        name: "unrelated_spec_name",
+        schema: "zerolang-spec-v1",
         params: [],
-        returns: { kind: "int", sort: "i32" },
+        returns: [{ name: "r", sort: "u32" }],
         requires: [],
-        ensures: [{ op: "==", a: { op: "ret" }, b: { op: "const", sort: "i32", value: 42 } }],
+        ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 42 } }],
       }),
     );
     const selNone = resolveWasmFuncSelection(specNoFunc, hexPath, "wasm32", TWO_EXPORT_WASM_HEX);
@@ -326,28 +327,46 @@ test("PR #1057 security & review regressions: decoy-first multi-export fails clo
     assert.equal(prNone.ok, false);
     assert.match(prNone.message, /not proved: no function selected/);
 
-    // 2. Multi-export module where spec explicitly selects func="good" (func 0):
-    //    hovering on export 1 ("bad", line 7) MUST NOT show PROVED (strictly scoped to func 0's byte range)!
-    writeFileSync(
-      specNoFunc,
-      JSON.stringify({
-        name: "good",
-        func: "good",
-        params: [],
-        returns: { kind: "int", sort: "i32" },
-        requires: [],
-        ensures: [{ op: "==", a: { op: "ret" }, b: { op: "const", sort: "i32", value: 42 } }],
-      }),
-    );
+    // 2. Multi-export module where spec explicitly selects func="good" (valid zerolang-spec-v1):
+    //    - parseAndValidateSpec accepts `func` without spec-invalid failure!
+    //    - hovering on export 1 ("bad", line 7) MUST NOT show PROVED!
+    //    - unsaved edit to func 0's buffer (41 2a -> 41 00) is verified against live buffer (never stale on-disk bytes)!
+    const goodSpecText = JSON.stringify({
+      schema: "zerolang-spec-v1",
+      func: "good",
+      params: [],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 42 } }],
+    });
+    const parsedGoodSpec = parseAndValidateSpec(goodSpecText, null);
+    assert.equal(parsedGoodSpec.ok, true, parsedGoodSpec.ok ? "" : parsedGoodSpec.message);
+    writeFileSync(specNoFunc, goodSpecText);
     const selGood = resolveWasmFuncSelection(specNoFunc, hexPath, "wasm32", TWO_EXPORT_WASM_HEX);
     assert.equal(selGood.ok, true);
     assert.equal(selGood.selector, "good");
     assert.equal(selGood.funcIndex, 0);
-    // Run onDidSave (proves func 0 if solver installed) and verify hover on line 7 (func 1 "bad") NEVER shows PROVED!
+    // Run onDidSave and verify hover on line 7 (func 1 "bad") NEVER shows PROVED!
     hook.onDidSave(uri, TWO_EXPORT_WASM_HEX, framed.map, DEFAULT_ARCH, "wasm32-core");
     const hovBad = hook.hoverSummaryForPosition(uri, TWO_EXPORT_WASM_HEX, framed.map, { line: 7, character: 6 }, DEFAULT_ARCH, "wasm32-core");
     assert.ok(hovBad !== null && !hovBad.includes("`PROVED"), `hovering second export 'bad' must never show PROVED, got: ${String(hovBad)}`);
     assert.ok(hovBad !== null && hovBad.includes("outside proved function"));
+
+    // Unsaved incorrect edit to func 0 (41 2a -> 41 00) while disk still holds 41 2a:
+    // proveRange & diagnostics must check the edited buffer, NEVER returning PROVED from on-disk bytes!
+    const editedWasmHex = TWO_EXPORT_WASM_HEX.replace("04 00 41 2a 0b", "04 00 41 00 0b");
+    const framedEdited = parseHexWithMap(editedWasmHex, uri);
+    assert.equal(framedEdited.ok, true);
+    const editedDiags = hook.diagnosticsForDocument(uri, editedWasmHex, framedEdited.map, DEFAULT_ARCH, "wasm32-core");
+    assert.ok(editedDiags.length > 0, "unsaved edit must not retain cached PROVED status from on-disk bytes");
+    const prEdited = hook.proveRange(uri, editedWasmHex, 6, DEFAULT_ARCH, "wasm32-core") as {
+      ok: boolean;
+      code?: string;
+      verdict?: string;
+      message?: string;
+    };
+    assert.equal(prEdited.ok, false, `edited incorrect buffer must never prove PROVED: ${JSON.stringify(prEdited)}`);
+    assert.notEqual(prEdited.code, "spec-invalid", `valid spec with func must not fail spec-invalid: ${JSON.stringify(prEdited)}`);
 
     // 3. Review regression (lsp-bridge.ts:187): memory64 and shared-memory modules decode with target options
     //    and resolve a non-zero exported function index instead of falling back to "0"
@@ -364,7 +383,10 @@ test("PR #1057 security & review regressions: decoy-first multi-export fails clo
       "",
     ].join("\n");
     writeFileSync(m64Path, MEM64_TWO_FUNC_HEX);
-    writeFileSync(m64Spec, JSON.stringify({ name: "target", func: "target", params: [], returns: { kind: "int", sort: "i32" }, requires: [], ensures: [] }));
+    writeFileSync(
+      m64Spec,
+      JSON.stringify({ schema: "zerolang-spec-v1", func: "target", params: [], returns: [{ name: "r", sort: "u32" }], requires: [], ensures: [] }),
+    );
     const selM64 = resolveWasmFuncSelection(m64Spec, m64Path, "wasm64", MEM64_TWO_FUNC_HEX);
     assert.equal(selM64.ok, true, selM64.ok ? "" : selM64.reason);
     assert.equal(selM64.selector, "target");
@@ -383,7 +405,10 @@ test("PR #1057 security & review regressions: decoy-first multi-export fails clo
       "",
     ].join("\n");
     writeFileSync(thrPath, SHARED_TWO_FUNC_HEX);
-    writeFileSync(thrSpec, JSON.stringify({ name: "worker", func: "worker", params: [], returns: { kind: "int", sort: "i32" }, requires: [], ensures: [] }));
+    writeFileSync(
+      thrSpec,
+      JSON.stringify({ schema: "zerolang-spec-v1", func: "worker", params: [], returns: [{ name: "r", sort: "u32" }], requires: [], ensures: [] }),
+    );
     const selThr = resolveWasmFuncSelection(thrSpec, thrPath, "wasm32-threads", SHARED_TWO_FUNC_HEX);
     assert.equal(selThr.ok, true, selThr.ok ? "" : selThr.reason);
     assert.equal(selThr.selector, "worker");

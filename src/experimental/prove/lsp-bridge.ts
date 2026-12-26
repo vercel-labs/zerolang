@@ -182,7 +182,7 @@ function wasmDecodeOptionsForTarget(target: LspProofTarget): { memory64: boolean
  * Resolves the exact WebAssembly function to prove and its byte range `[byteStart, byteEnd)`.
  *
  * Security invariant: NEVER infers the first export of a multi-export / multi-function module.
- * Requires an explicit `func`/`export` selector in the spec (or a uniquely matching `spec.name`),
+ * Requires an explicit `func` selector in `spec.json` (validated by `parseAndValidateSpec`),
  * and fails closed (`"not proved: no function selected"`) when none is selected on a multi-export module.
  */
 export function resolveWasmFuncSelection(
@@ -192,20 +192,15 @@ export function resolveWasmFuncSelection(
   hexTextOverride?: string | null,
 ): WasmFuncSelection {
   let explicitSelector: string | null = null;
-  let specName: string | null = null;
   const specText = readBoundedCompanionUtf8(specPath, MAX_LSP_COMPANION_BYTES);
   if (specText !== null) {
     const parsed = parseJson(specText);
     if (parsed.ok) {
       const obj = asObj(parsed.value);
       if (obj !== null) {
-        const explicitFunc = asString(objGet(obj, "func")) ?? asString(objGet(obj, "export"));
+        const explicitFunc = asString(objGet(obj, "func"));
         if (explicitFunc !== null && explicitFunc.length > 0) {
           explicitSelector = explicitFunc;
-        }
-        const nameVal = asString(objGet(obj, "name"));
-        if (nameVal !== null && nameVal.length > 0) {
-          specName = nameVal;
         }
       }
     }
@@ -268,24 +263,11 @@ export function resolveWasmFuncSelection(
     return { ok: false, reason: `not proved: selected function "${explicitSelector}" not found in module` };
   }
 
-  // 2. No explicit `func`/`export`: match `spec.name` only if it matches an exported function name
-  if (specName !== null) {
-    for (let i = 0; i < funcExports.length; i++) {
-      const fe = funcExports[i]!;
-      if (fe.name === specName) {
-        const range = findCodeRange(fe.index);
-        if (range !== null) {
-          return { ok: true, selector: fe.name, funcIndex: fe.index, byteStart: range.start, byteEnd: range.end };
-        }
-      }
-    }
-  }
-
-  // 3. Multi-export or multi-function module with no matching selector: FAIL CLOSED!
+  // 2. Multi-export or multi-function module with no explicit `func` selector: FAIL CLOSED!
   if (funcExports.length > 1 || mod.codes.length > 1) {
     return {
       ok: false,
-      reason: "not proved: no function selected (module has multiple exports/functions; specify func or export in spec)",
+      reason: "not proved: no function selected (module has multiple exports/functions; specify func in spec)",
     };
   }
 
