@@ -905,6 +905,13 @@ static int is_net_syscall(int nr) {
   }
 }
 
+static int declared_has_fs_mutation_syscall(void) {
+  for (int i = 0; i < g_declared_count; i++) {
+    if (is_fs_create_syscall(g_declared[i])) return 1;
+  }
+  return 0;
+}
+
 static int declared_has_net_syscall(void) {
   for (int i = 0; i < g_declared_count; i++) {
     if (is_net_syscall(g_declared[i])) return 1;
@@ -5576,6 +5583,9 @@ int main(int argc, char **argv) {
   if (declared_has_net_syscall() && net_cfg.mode == GUEST_NET_NONE) {
     return fail(2, "net-grant-required", "networking syscalls require --net loopback or --net loopback-port=<g>[:<h>]");
   }
+  if (declared_has_fs_mutation_syscall() && output_path == NULL && !g_is_runtime_profile) {
+    return fail(2, "output-dir-required", "filesystem mutation syscalls require --output-dir");
+  }
   if (net_cfg.mode != GUEST_NET_NONE && !require_namespaces) {
     return fail(2, "net-requires-namespaces", "--net requires unprivileged namespaces (refused with --allow-no-namespaces)");
   }
@@ -5755,13 +5765,15 @@ int main(int argc, char **argv) {
     }
   }
 
-  /* Create user/mount/net/ipc/uts namespaces first. When a loopback-port relay is active,
-   * spawn the isolated relay child BEFORE unshare(CLONE_NEWPID) so the guest stays PID 1 of
-   * its own private PID namespace while guest exit does not trigger kernel SIGKILL on the
-   * draining relay child. */
+  /* Create namespaces before fork so the guest is PID 1 of its own PID namespace.
+   * When a loopback-port relay is active, split CLONE_NEWPID after spawning the isolated
+   * relay child so guest exit does not trigger kernel SIGKILL on the draining relay child. */
   uid_t orig_uid = getuid();
   gid_t orig_gid = getgid();
-  long ns = syscall(SYS_unshare, CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS);
+  int split_pid_ns = net_cfg.mode == GUEST_NET_LOOPBACK_PORT;
+  unsigned long ns_flags = CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS |
+                           (split_pid_ns ? 0UL : (unsigned long)CLONE_NEWPID);
+  long ns = syscall(SYS_unshare, ns_flags);
   int namespaces = ns == 0;
   if (!namespaces && require_namespaces) {
     if (host_listen_fd >= 0) close(host_listen_fd);
@@ -5779,7 +5791,7 @@ int main(int argc, char **argv) {
   int relay_ctl_fd = -1;
   int relay_ack_fd = -1;
   uint64_t eff_timeout_ms_pre = coverage && timeout_ms < 30000 ? 30000 : timeout_ms;
-  if (net_cfg.mode == GUEST_NET_LOOPBACK_PORT) {
+  if (split_pid_ns) {
     uint64_t eff_ready_ms = ready_timeout_ms < eff_timeout_ms_pre ? ready_timeout_ms : eff_timeout_ms_pre;
     if (guest_net_spawn_relay(host_listen_fd, bound_host_port, net_cfg.guest_port, ready_fd, eff_ready_ms,
                               &relay_ctl_fd, &relay_ack_fd, &g_relay_pid) != 0) {
@@ -5790,15 +5802,10 @@ int main(int argc, char **argv) {
     }
     close(host_listen_fd);
     host_listen_fd = -1;
-  }
-  if (namespaces) {
     if (syscall(SYS_unshare, CLONE_NEWPID) != 0) {
       guest_net_stop_relay(&g_relay_pid, &relay_ctl_fd, &relay_ack_fd, ready_fd, "setup", "CLONE_NEWPID failed");
-      if (require_namespaces) {
-        cgroup_cleanup(&cg);
-        return fail(2, "namespaces-unavailable", "the guest needs unprivileged PID namespaces");
-      }
-      namespaces = 0;
+      cgroup_cleanup(&cg);
+      return fail(2, "namespaces-unavailable", "the guest needs unprivileged PID namespaces");
     }
   }
 
