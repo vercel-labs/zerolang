@@ -22,7 +22,7 @@ import {
 import type { CatalogRecord, RangeSpec } from "../project/project.ts";
 import { limitValue } from "../verify/contract-check.ts";
 import type { CallTarget } from "../verify/calls.ts";
-import type { CatalogRange } from "../verify/elf.ts";
+import { resolveProjectRangeVa, type CatalogRange } from "../verify/elf.ts";
 import type { LeafProfile } from "../verify/isa-profile.ts";
 import { digestBytes } from "../receipt/receipt.ts";
 import { ARCH_CODE_BIN, type RoutineContract } from "./schema.ts";
@@ -512,9 +512,26 @@ export function placementTargets(
     for (const offset of resolved.contract.allowed_entry_offsets) {
       allowedOffsets.push(offset);
     }
+    const vaRes = resolveProjectRangeVa(app, range.file_offset, resolved.bytes.length);
+    if (vaRes.ok === false) {
+      return { ok: false, code: vaRes.code, message: `${range.range_id}: ${vaRes.message}` };
+    }
+    const targetStart = vaRes.vaddr;
+    const targetEnd = targetStart + resolved.contract.code_bytes;
+    for (let ti = 0; ti < targets.length; ti++) {
+      const prev = targets[ti]!;
+      const prevEnd = prev.entryVa + prev.contract.code_bytes;
+      if (targetStart < prevEnd && prev.entryVa < targetEnd) {
+        return {
+          ok: false,
+          code: "elf-range-ambiguous",
+          message: `catalog targets ${prev.rangeId} and ${range.range_id} overlap at virtual address 0x${targetStart.toString(16)}`,
+        };
+      }
+    }
     targets.push({
       rangeId: range.range_id,
-      entryVa: range.file_offset,
+      entryVa: targetStart,
       allowedOffsets,
       contract: resolved.contract,
       callees: [],

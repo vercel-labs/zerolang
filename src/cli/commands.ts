@@ -169,6 +169,7 @@ import {
   inspectImageEnvelope,
   MAX_BSS_BYTES_USAGE,
   parseMaxBssBytes,
+  resolveProjectRangeVa,
   verifyElf,
   type AuthoredRange,
   type CatalogRange,
@@ -1129,12 +1130,25 @@ export function verifyRangesScoped(
       continue;
     }
     const used = usedBytes(app, range);
+    const callerVaRes = resolveProjectRangeVa(app, range.file_offset, used.length);
+    if (callerVaRes.ok === false) {
+      return {
+        refusal: {
+          code: callerVaRes.code,
+          message: callerVaRes.message,
+          offset: range.file_offset,
+          bytesHex: null,
+          violatedInvariant: "range layout",
+        },
+        verifiedRanges,
+      };
+    }
     const result = verifyLeaf(
       used,
       profile,
       {
         callerRangeId: range.range_id,
-        callerVa: range.file_offset,
+        callerVa: callerVaRes.vaddr,
         targets: placed.targets,
       },
       null,
@@ -1991,9 +2005,13 @@ function rangeFlow(
   if (placed.ok === false) {
     return { ok: false, code: placed.code, message: placed.message, offset: null };
   }
+  const callerVaRes = resolveProjectRangeVa(app, range.file_offset, bytes.length);
+  if (callerVaRes.ok === false) {
+    return { ok: false, code: callerVaRes.code, message: callerVaRes.message, offset: range.file_offset };
+  }
   const report = leafFlow(bytes, profile, null, {
     callerRangeId: range.range_id,
-    callerVa: range.file_offset,
+    callerVa: callerVaRes.vaddr,
     targets: placed.targets,
   });
   if (report.ok === false) {

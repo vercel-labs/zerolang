@@ -22,6 +22,7 @@ import {
 import { usedBytes, type Project, type RangeSpec } from "../project/project.ts";
 import { digestBytes } from "../receipt/receipt.ts";
 import { buildCfg } from "../verify/cfg.ts";
+import { resolveProjectRangeVa } from "../verify/elf.ts";
 import { verifyElfAgainstProject } from "../verify/elf-project.ts";
 import { hasElfMagic, type ElfLayout } from "../verify/elf.ts";
 import { verifyLeaf } from "../verify/index.ts";
@@ -619,9 +620,18 @@ export function buildProjectCoverageMap(project: Project, options: ProjectMapOpt
       if (range.catalog !== undefined) continue;
       const bytes = usedBytes(project.app, range);
       if (bytes.length === 0) continue;
+      const callerVaRes = resolveProjectRangeVa(project.app, range.file_offset, bytes.length);
+      if (callerVaRes.ok === false) {
+        return {
+          ok: false,
+          code: callerVaRes.code,
+          message: callerVaRes.message,
+          offset: range.file_offset,
+        };
+      }
       const res = verifyLeaf(bytes, profile, {
         callerRangeId: range.range_id,
-        callerVa: range.file_offset,
+        callerVa: callerVaRes.vaddr,
         targets: placed.targets,
       });
       if (res.ok === false) {

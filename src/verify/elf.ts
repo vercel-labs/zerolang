@@ -677,6 +677,140 @@ export function isPinnedEnvelopeDigest(value: string): boolean {
   );
 }
 
+export type ElfRangeVaResult =
+  | { readonly ok: true; readonly vaddr: number }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+/**
+ * Resolves the runtime virtual address of `[fileOffset, fileOffset + length)` in `image`.
+ * - For non-ELF raw images (`!hasElfMagic(image)`), file offset equals execution address.
+ * - For ELF64 images, parses executable `PT_LOAD` (`p_type === 1 && (p_flags & PF_X)`) program
+ *   headers, refuses malformed tables or overlapping executable file/virtual mappings, and maps
+ *   the range uniquely via `p_vaddr + (fileOffset - p_offset)`. Fails closed if 0 or >1
+ *   executable `PT_LOAD` segments cover the range.
+ */
+export function resolveProjectRangeVa(
+  image: readonly number[],
+  fileOffset: number,
+  length: number,
+): ElfRangeVaResult {
+  if (!hasElfMagic(image)) {
+    return { ok: true, vaddr: fileOffset };
+  }
+  if (image.length < ELF_HEADER_BYTES || image[4] !== 2 || image[5] !== 1) {
+    return { ok: false, code: "elf-malformed", message: "invalid ELF64 header while resolving range virtual address" };
+  }
+  const phoff = readU64(image, 32);
+  const ehsize = readU16(image, 52);
+  const phentsize = readU16(image, 54);
+  const phnum = readU16(image, 56);
+  if (
+    phoff === null ||
+    ehsize !== ELF_HEADER_BYTES ||
+    phentsize !== PROGRAM_HEADER_BYTES ||
+    phnum < 1 ||
+    phnum > MAX_PROGRAM_HEADERS ||
+    phoff < ELF_HEADER_BYTES ||
+    phoff + phnum * PROGRAM_HEADER_BYTES > image.length
+  ) {
+    return { ok: false, code: "elf-malformed", message: "invalid ELF64 program header table while resolving range virtual address" };
+  }
+
+  type ExecLoadSeg = {
+    readonly index: number;
+    readonly fileOffset: number;
+    readonly fileSize: number;
+    readonly vaddr: number;
+    readonly memSize: number;
+  };
+  const execLoads: ExecLoadSeg[] = [];
+  for (let i = 0; i < phnum; i++) {
+    const at = phoff + i * PROGRAM_HEADER_BYTES;
+    const pType = readU32(image, at);
+    if (pType !== PT_LOAD) continue;
+    const pFlags = readU32(image, at + 4);
+    if ((pFlags & PF_X) === 0) continue;
+    const pOffset = readU64(image, at + 8);
+    const pVaddr = readU64(image, at + 16);
+    const pFilesz = readU64(image, at + 32);
+    const pMemsz = readU64(image, at + 40);
+    if (
+      pOffset === null ||
+      pVaddr === null ||
+      pFilesz === null ||
+      pMemsz === null ||
+      pFilesz === 0 ||
+      pOffset + pFilesz > image.length
+    ) {
+      return {
+        ok: false,
+        code: "elf-malformed",
+        message: "executable PT_LOAD segment " + String(i) + " has invalid bounds",
+      };
+    }
+    execLoads.push({ index: i, fileOffset: pOffset, fileSize: pFilesz, vaddr: pVaddr, memSize: pMemsz });
+  }
+
+  for (let i = 0; i < execLoads.length; i++) {
+    const a = execLoads[i]!;
+    const aFileEnd = a.fileOffset + a.fileSize;
+    const aVaEnd = a.vaddr + Math.max(a.fileSize, a.memSize);
+    for (let j = i + 1; j < execLoads.length; j++) {
+      const b = execLoads[j]!;
+      const bFileEnd = b.fileOffset + b.fileSize;
+      const bVaEnd = b.vaddr + Math.max(b.fileSize, b.memSize);
+      if (a.fileOffset < bFileEnd && b.fileOffset < aFileEnd) {
+        return {
+          ok: false,
+          code: "elf-range-ambiguous",
+          message:
+            "executable PT_LOAD segments " + String(a.index) + " and " + String(b.index) +
+            " overlap in file offsets",
+        };
+      }
+      if (a.vaddr < bVaEnd && b.vaddr < aVaEnd) {
+        return {
+          ok: false,
+          code: "elf-range-ambiguous",
+          message:
+            "executable PT_LOAD segments " + String(a.index) + " and " + String(b.index) +
+            " overlap in virtual addresses",
+        };
+      }
+    }
+  }
+
+  const spanLen = length > 0 ? length : 1;
+  const rangeEnd = fileOffset + spanLen;
+  let matched: ExecLoadSeg | null = null;
+  for (let i = 0; i < execLoads.length; i++) {
+    const seg = execLoads[i]!;
+    const segFileEnd = seg.fileOffset + seg.fileSize;
+    if (fileOffset >= seg.fileOffset && rangeEnd <= segFileEnd) {
+      if (matched !== null) {
+        return {
+          ok: false,
+          code: "elf-range-ambiguous",
+          message:
+            "range [" + String(fileOffset) + ", " + String(rangeEnd) +
+            ") maps ambiguously across multiple executable PT_LOAD segments",
+        };
+      }
+      matched = seg;
+    }
+  }
+  if (matched === null) {
+    return {
+      ok: false,
+      code: "elf-range-unmapped",
+      message:
+        "range [" + String(fileOffset) + ", " + String(rangeEnd) +
+        ") is not contained in any executable PT_LOAD segment",
+    };
+  }
+  return { ok: true, vaddr: matched.vaddr + (fileOffset - matched.fileOffset) };
+}
+
 export function hasElfMagic(bytes: readonly number[]): boolean {
   return (
     bytes.length >= 4 &&

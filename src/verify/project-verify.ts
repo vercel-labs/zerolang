@@ -51,6 +51,7 @@ import type { CallTarget } from "./calls.ts";
 import {
   hasElfMagic,
   inspectImageEnvelope,
+  resolveProjectRangeVa,
   verifyElf,
   type AuthoredRange,
   type CatalogRange,
@@ -419,9 +420,32 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       for (let j = 0; j < resolved.contract.allowed_entry_offsets.length; j++) {
         allowedOffsets.push(resolved.contract.allowed_entry_offsets[j]!);
       }
+      const targetVaRes = resolveProjectRangeVa(project.app, range.file_offset, resolved.bytes.length);
+      if (targetVaRes.ok === false) {
+        const msg = `${range.range_id}: ${targetVaRes.message}`;
+        catalogOutcomes.set(range.range_id, { ok: false, code: targetVaRes.code, message: msg, offset: range.file_offset });
+        if (firstCatalogError === null) firstCatalogError = { code: targetVaRes.code, message: msg };
+        continue;
+      }
+      let overlapErr: string | null = null;
+      const targetStart = targetVaRes.vaddr;
+      const targetEnd = targetStart + resolved.contract.code_bytes;
+      for (let ti = 0; ti < verifiedTargets.length; ti++) {
+        const prev = verifiedTargets[ti]!;
+        const prevEnd = prev.entryVa + prev.contract.code_bytes;
+        if (targetStart < prevEnd && prev.entryVa < targetEnd) {
+          overlapErr = `catalog targets ${prev.rangeId} and ${range.range_id} overlap at virtual address 0x${targetStart.toString(16)}`;
+          break;
+        }
+      }
+      if (overlapErr !== null) {
+        catalogOutcomes.set(range.range_id, { ok: false, code: "elf-range-ambiguous", message: overlapErr, offset: range.file_offset });
+        if (firstCatalogError === null) firstCatalogError = { code: "elf-range-ambiguous", message: overlapErr };
+        continue;
+      }
       verifiedTargets.push({
         rangeId: range.range_id,
-        entryVa: range.file_offset,
+        entryVa: targetStart,
         allowedOffsets,
         contract: resolved.contract,
         callees: [],
@@ -930,9 +954,35 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       }
 
       verifiedCount += 1;
+      let callerVaForCall = range.file_offset;
+      if (verifiedTargets.length > 0) {
+        const callerVaRes = resolveProjectRangeVa(project.app, range.file_offset, bytes.length);
+        if (callerVaRes.ok === false) {
+          failureFacts.push({
+            range_id: range.range_id,
+            ok: false,
+            code: callerVaRes.code,
+            offset: range.file_offset,
+            message: callerVaRes.message,
+          });
+          rangeSummaries.push({
+            range_id: range.range_id,
+            kind: "authored",
+            ok: false,
+            code: callerVaRes.code,
+            message: callerVaRes.message,
+            cached: false,
+            waived_by: null,
+            bytes: bytes.length,
+            offset: range.file_offset,
+          });
+          continue;
+        }
+        callerVaForCall = callerVaRes.vaddr;
+      }
       const callCtx =
         verifiedTargets.length > 0
-          ? { callerRangeId: range.range_id, callerVa: range.file_offset, targets: verifiedTargets }
+          ? { callerRangeId: range.range_id, callerVa: callerVaForCall, targets: verifiedTargets }
           : null;
       let jumpTableCtx: JumpTableContext | null = null;
       if (elfResult !== null && elfResult.elf.segments.length > 0) {

@@ -12,6 +12,7 @@ import { join } from "node:path";
 
 import { archById } from "../arch/descriptor.ts";
 import { placementTargets } from "../catalog/place.ts";
+import { resolveProjectRangeVa } from "../verify/elf.ts";
 import { loadAndValidateExclusions } from "../coverage/exclusions.ts";
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 import {
@@ -277,12 +278,26 @@ function verifyRangeForAudit(
       waived: [],
     };
   }
-  const targets = placementTargets(project.app, project.file.ranges);
-  const callCtx =
-    targets.ok && targets.targets.length > 0
-      ? { callerRangeId: range.range_id, callerVa: range.file_offset, targets: targets.targets }
-      : null;
   const bytes = usedBytes(project.app, range);
+  const targets = placementTargets(project.app, project.file.ranges);
+  let callCtx: CallContext | null = null;
+  if (targets.ok && targets.targets.length > 0) {
+    const callerVaRes = resolveProjectRangeVa(project.app, range.file_offset, bytes.length);
+    if (callerVaRes.ok === false) {
+      return {
+        ok: false,
+        verdict: {
+          range_id: range.range_id,
+          ok: false,
+          code: callerVaRes.code,
+          offset: range.file_offset,
+          message: callerVaRes.message,
+        },
+        waived: [],
+      };
+    }
+    callCtx = { callerRangeId: range.range_id, callerVa: callerVaRes.vaddr, targets: targets.targets };
+  }
   return verifyRangeWithWaivers(range.range_id, bytes, profile, callCtx, windows);
 }
 

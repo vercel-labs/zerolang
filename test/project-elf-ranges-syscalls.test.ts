@@ -5,6 +5,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { readBundle } from "../src/catalog/place.ts";
+import { resolveProjectRangeVa } from "../src/verify/elf.ts";
+
 const ROOT = join(import.meta.dirname, "..");
 const CLI = join(ROOT, "src", "cli.ts");
 
@@ -529,6 +532,124 @@ test("security regression: data ranges must be proven non-executable and relabel
     const afterExecBytes = readFileSync(join(pElfHdrExec, "app"));
     assert.equal(afterExecBytes[0], 0x7f, "ELF magic byte 0 must remain intact");
     assert.equal(afterExecBytes[1], 0x45, "ELF magic byte 1 must remain intact");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("security regression: ELF per-range call verification resolves caller and catalog targets by PT_LOAD vaddr, not file offset", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-proj-vabias-"));
+  try {
+    const roBundle = readBundle(join(ROOT, "catalog", "core", "find_byte@0.0.0"));
+    const rwBundle = readBundle(join(ROOT, "catalog", "core", "memset@0.0.0"));
+    assert.equal(roBundle.ok, true);
+    assert.equal(rwBundle.ok, true);
+    if (!roBundle.ok || !rwBundle.ok) return;
+
+    // Build an ELF64 with THREE executable PT_LOAD segments at DIFFERENT load biases:
+    //   PT_LOAD 0 (PF_R):   file [0, 344)       -> VA 0x400000
+    //   PT_LOAD 1 (PF_R|X): file [0x1000, +32)  -> VA 0x401000 (bias 0x400000) — caller
+    //   PT_LOAD 2 (PF_R|X): file [0x2000, +len) -> VA 0x403000 (bias 0x401000) — ro_callee (core/find_byte)
+    //   PT_LOAD 3 (PF_R|X): file [0x3000, +len) -> VA 0x402000 (bias 0x3ff000) — rw_callee (core/memset)
+    // A caller at file offset 0x1000 (VA 0x401000) doing `mov edx, 0x41; call +0x1000; ret`:
+    //   - By file offset: 0x1000 + 0x1000 = 0x2000 (ro_callee: read-only find_byte!)
+    //   - By runtime VA:  0x401000 + 0x1000 = 0x402000 (rw_callee: memory-writing memset handed read-only buf!)
+    const callerOff = 0x1000;
+    const roOff = 0x2000;
+    const rwOff = 0x3000;
+    const callerVa = 0x401000;
+    const roVa = 0x403000;
+    const rwVa = 0x402000;
+    const buildMultiBiasElf = (callerBytes: number[]): Buffer => {
+      const phnum = 5; // 1 RO + 3 RX + 1 PT_GNU_STACK
+      const hdrBytes = 64 + 56 * phnum;
+      const totalSize = rwOff + rwBundle.bytes.length;
+      const buf = Buffer.alloc(totalSize, 0);
+      const hdr = [
+        0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0, 0, 0, 0, 0, 0, 0, 0,
+        ...u16le(2), ...u16le(62), ...u32le(1),
+        ...u64le(callerVa), ...u64le(64), ...u64le(0), ...u32le(0),
+        ...u16le(64), ...u16le(56), ...u16le(phnum), ...u16le(0), ...u16le(0), ...u16le(0),
+        // PT_LOAD 0: PF_R headers
+        ...u32le(1), ...u32le(4), ...u64le(0), ...u64le(0x400000), ...u64le(0x400000),
+        ...u64le(hdrBytes), ...u64le(hdrBytes), ...u64le(0x1000),
+        // PT_LOAD 1: PF_R|X caller (bias 0x400000)
+        ...u32le(1), ...u32le(5), ...u64le(callerOff), ...u64le(callerVa), ...u64le(callerVa),
+        ...u64le(callerBytes.length), ...u64le(callerBytes.length), ...u64le(0x1000),
+        // PT_LOAD 2: PF_R|X ro_callee at file 0x2000 -> VA 0x403000 (bias 0x401000)
+        ...u32le(1), ...u32le(5), ...u64le(roOff), ...u64le(roVa), ...u64le(roVa),
+        ...u64le(roBundle.bytes.length), ...u64le(roBundle.bytes.length), ...u64le(0x1000),
+        // PT_LOAD 3: PF_R|X rw_callee at file 0x3000 -> VA 0x402000 (bias 0x3ff000)
+        ...u32le(1), ...u32le(5), ...u64le(rwOff), ...u64le(rwVa), ...u64le(rwVa),
+        ...u64le(rwBundle.bytes.length), ...u64le(rwBundle.bytes.length), ...u64le(0x1000),
+        // PT_GNU_STACK (NX)
+        ...u32le(0x6474e551), ...u32le(6), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(16),
+      ];
+      Buffer.from(hdr).copy(buf, 0);
+      Buffer.from(callerBytes).copy(buf, callerOff);
+      Buffer.from(roBundle.bytes).copy(buf, roOff);
+      Buffer.from(rwBundle.bytes).copy(buf, rwOff);
+      return buf;
+    };
+
+    // Call instruction: `ba 41 00 00 00` (mov edx, 0x41; 5 B), `e8 <rel32>` (5 B, nextIp = 10), `c3` (ret)
+    // Negative case: call delta +0x1000 (rel32 = 0x1000 - 10 = 0x0ff6) -> file offset hits ro_callee (0x2000),
+    // but runtime VA hits rw_callee (0x402000, memset) with read-only leaf input buffer `rdi` -> MUST REFUSE!
+    const badCaller = [0xba, 0x41, 0x00, 0x00, 0x00, 0xe8, 0xf6, 0x0f, 0x00, 0x00, 0xc3];
+    // Positive case: call delta +0x2000 (rel32 = 0x2000 - 10 = 0x1ff6) -> runtime VA hits ro_callee (0x403000, find_byte) -> MUST PASS!
+    const goodCaller = [0xba, 0x41, 0x00, 0x00, 0x00, 0xe8, 0xf6, 0x1f, 0x00, 0x00, 0xc3];
+
+    const proj = join(dir, "va-bias-proj");
+    assert.equal(
+      runCli([
+        "create", proj,
+        "--abi", "zerolang-leaf-v1",
+        "--range", `caller:${String(callerOff)}:${String(badCaller.length)}`,
+        "--range", `ro_callee:${String(roOff)}:${String(roBundle.bytes.length)}`,
+        "--range", `rw_callee:${String(rwOff)}:${String(rwBundle.bytes.length)}`,
+        "--leaf", "31 c0 c3",
+      ]).status,
+      0,
+    );
+    const pf = JSON.parse(readFileSync(join(proj, "project.json"), "utf8")) as {
+      ranges: Array<{
+        range_id: string;
+        used_length: number;
+        catalog?: { id: string; version: string; bundle_digest: string };
+      }>;
+    };
+    pf.ranges[0]!.used_length = badCaller.length;
+    pf.ranges[1]!.used_length = roBundle.bytes.length;
+    pf.ranges[1]!.catalog = { id: roBundle.id, version: roBundle.version, bundle_digest: roBundle.bundle_digest };
+    pf.ranges[2]!.used_length = rwBundle.bytes.length;
+    pf.ranges[2]!.catalog = { id: rwBundle.id, version: rwBundle.version, bundle_digest: rwBundle.bundle_digest };
+    writeFileSync(join(proj, "project.json"), JSON.stringify(pf, null, 2) + "\n", "utf8");
+    rmSync(join(proj, "current.json"), { force: true });
+    rmSync(join(proj, "revisions"), { recursive: true, force: true });
+
+    // Negative: file-offset-targeted call lands on rw_callee (memset) at runtime VA -> MUST BE REFUSED!
+    writeFileSync(join(proj, "app"), buildMultiBiasElf(badCaller));
+    const negRes = runCli(["verify", "--project", proj, "--layout", "standalone", "--no-compact"]);
+    assert.equal(negRes.status, 1, "call targeting ro_callee by file offset but rw_callee by VA must be refused");
+    const negObj = JSON.parse(negRes.stdout) as { ok: boolean; ranges: Array<{ range_id: string; ok: boolean; code: string }> };
+    assert.equal(negObj.ok, false);
+    const callerNeg = negObj.ranges.find((r) => r.range_id === "caller");
+    assert.equal(callerNeg?.ok, false, "caller range must fail when VA lands on memory-writing memset with RO buf");
+
+    // Positive: VA-targeted call lands on ro_callee (find_byte at VA 0x403000) -> MUST PASS!
+    writeFileSync(join(proj, "app"), buildMultiBiasElf(goodCaller));
+    const posRes = runCli(["verify", "--project", proj, "--layout", "standalone", "--no-compact"]);
+    assert.equal(posRes.status, 0, posRes.stdout + posRes.stderr);
+    assert.equal((JSON.parse(posRes.stdout) as { ok: boolean }).ok, true);
+
+    // Ambiguous overlapping executable PT_LOAD mappings fail closed in resolveProjectRangeVa
+    const overlapElf = Array.from(buildMultiBiasElf(goodCaller));
+    // Overwrite PT_LOAD 3 vaddr (at offset 64 + 3*56 + 16 = 248) to collide with PT_LOAD 2 vaddr (0x403000)
+    const collidingVa = u64le(roVa);
+    for (let k = 0; k < 8; k++) overlapElf[64 + 3 * 56 + 16 + k] = collidingVa[k] as number;
+    const ambig = resolveProjectRangeVa(overlapElf, callerOff, goodCaller.length);
+    assert.equal(ambig.ok, false);
+    if (ambig.ok === false) assert.equal(ambig.code, "elf-range-ambiguous");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
