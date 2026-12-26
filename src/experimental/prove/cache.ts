@@ -30,6 +30,8 @@ import { isAbsolute, join } from "node:path";
 
 import type { ProofTarget } from "../../arch/targets.ts";
 import { parseJson, type JsonObject, type JsonValue } from "../../catalog/json.ts";
+import type { DecodedInsn } from "../../verify/decode-x64.ts";
+import type { CertifiedJumpTable, JumpTableContext } from "../../verify/jump-tables.ts";
 import {
   computeQuerySetDigest,
   type ActiveSolver,
@@ -52,6 +54,26 @@ export type ProofCacheCalleeRef = {
   targetOffset: number;
   edgeKind: "call" | "tail_jmp";
   calleeKey: string;
+};
+
+export type ProofCacheJumpTablePadKind = "none" | "endbr64" | "bti_j" | "bti_jc";
+
+export type ProofCacheJumpTableTarget = {
+  offset: number;
+  padKind: ProofCacheJumpTablePadKind;
+};
+
+/**
+ * Soundness binding for one certified read-only constant jump table inside a proved routine:
+ * hashes the exact table backing bytes, virtual address, indirect jump site, and every target
+ * offset + authorized landing-pad kind so mutating `.rodata`, relocating the table, or changing
+ * a landing pad always invalidates cached proofs.
+ */
+export type ProofCacheJumpTableBinding = {
+  jmpOffset: number;
+  tableVa: number;
+  tableSha256: string;
+  targets: readonly ProofCacheJumpTableTarget[];
 };
 
 export type ProofCacheKeyInputs = {
@@ -92,6 +114,7 @@ export type ProofCacheKeyInputs = {
   entryAbiGranted?: boolean | null;
   ptrAlign?: 1 | 2 | 4 | 8 | null;
   hostMemoryModelUnverified?: boolean | null;
+  jumpTables?: readonly ProofCacheJumpTableBinding[];
   semanticsVersion?: string;
   proverVersion?: string;
   checkerVersion?: string;
@@ -181,6 +204,96 @@ function cacheFileNameForKey(key: string): string {
   return key.slice(7) + ".json";
 }
 
+function detectTargetPadKind(
+  codeBytes: readonly number[],
+  offset: number,
+  archId: "linux-x86_64" | "linux-aarch64",
+): ProofCacheJumpTablePadKind {
+  if (offset < 0 || offset + 4 > codeBytes.length) return "none";
+  if (archId === "linux-x86_64") {
+    if (
+      codeBytes[offset] === 0xf3 &&
+      codeBytes[offset + 1] === 0x0f &&
+      codeBytes[offset + 2] === 0x1e &&
+      codeBytes[offset + 3] === 0xfa
+    ) {
+      return "endbr64";
+    }
+    return "none";
+  }
+  const word =
+    ((codeBytes[offset] as number) |
+      ((codeBytes[offset + 1] as number) << 8) |
+      ((codeBytes[offset + 2] as number) << 16) |
+      ((codeBytes[offset + 3] as number) << 24)) >>>
+    0;
+  if (word === 0xd503249f) return "bti_j";
+  if (word === 0xd50324df) return "bti_jc";
+  return "none";
+}
+
+/**
+ * Extracts deterministic cache-key bindings (table backing-byte SHA-256, table VA, jump offset,
+ * and sorted target offsets with landing-pad kinds) for every certified jump table in a routine.
+ */
+export function buildJumpTableCacheBindings(
+  codeBytes: readonly number[],
+  insns: readonly DecodedInsn[],
+  tables: readonly CertifiedJumpTable[],
+  ctx: JumpTableContext,
+  archId: "linux-x86_64" | "linux-aarch64",
+): ProofCacheJumpTableBinding[] {
+  const out: ProofCacheJumpTableBinding[] = [];
+  for (let t = 0; t < tables.length; t++) {
+    const tbl = tables[t] as CertifiedJumpTable;
+    const jmpInsn = insns[tbl.jmpIndex] as DecodedInsn;
+    const byteLen = tbl.entryCount * tbl.entrySize;
+    const tableBuf = new Uint8Array(byteLen);
+    let found = false;
+    for (let r = 0; r < ctx.roRegions.length; r++) {
+      const reg = ctx.roRegions[r]!;
+      if (tbl.tableVa >= reg.va && tbl.tableVa + byteLen <= reg.va + reg.bytes.length) {
+        const start = tbl.tableVa - reg.va;
+        for (let b = 0; b < byteLen; b++) {
+          tableBuf[b] = reg.bytes[start + b] as number;
+        }
+        found = true;
+        break;
+      }
+    }
+    const tableSha256 = found
+      ? createHash("sha256").update(tableBuf).digest("hex")
+      : "missing";
+    const targets: ProofCacheJumpTableTarget[] = [];
+    const uniqueSet = new Set<number>();
+    const sortedOffsets: number[] = [];
+    for (let k = 0; k < tbl.targetOffsets.length; k++) {
+      const off = tbl.targetOffsets[k] as number;
+      if (!uniqueSet.has(off)) {
+        uniqueSet.add(off);
+        sortedOffsets.push(off);
+      }
+    }
+    sortedOffsets.sort((a, b) => a - b);
+    for (let k = 0; k < sortedOffsets.length; k++) {
+      const off = sortedOffsets[k] as number;
+      targets.push({ offset: off, padKind: detectTargetPadKind(codeBytes, off, archId) });
+    }
+    out.push({
+      jmpOffset: jmpInsn.offset,
+      tableVa: tbl.tableVa,
+      tableSha256,
+      targets,
+    });
+  }
+  out.sort((a, b) => {
+    if (a.jmpOffset !== b.jmpOffset) return a.jmpOffset - b.jmpOffset;
+    if (a.tableVa !== b.tableVa) return a.tableVa - b.tableVa;
+    return a.tableSha256 < b.tableSha256 ? -1 : a.tableSha256 > b.tableSha256 ? 1 : 0;
+  });
+  return out;
+}
+
 /**
  * Computes a deterministic content-addressed SHA-256 cache key over every soundness-relevant
  * proof input.
@@ -204,6 +317,32 @@ export function computeProofCacheKey(inputs: ProofCacheKeyInputs): string {
     return 0;
   });
 
+  const sortedJumpTables: {
+    jmp_offset: number;
+    table_va: number;
+    table_sha256: string;
+    targets: { offset: number; pad_kind: ProofCacheJumpTablePadKind }[];
+  }[] = [];
+  if (inputs.jumpTables !== undefined && inputs.jumpTables.length > 0) {
+    for (let i = 0; i < inputs.jumpTables.length; i++) {
+      const jt = inputs.jumpTables[i] as ProofCacheJumpTableBinding;
+      const tgs = jt.targets
+        .map((tg) => ({ offset: tg.offset, pad_kind: tg.padKind }))
+        .sort((a, b) => (a.offset !== b.offset ? a.offset - b.offset : a.pad_kind < b.pad_kind ? -1 : a.pad_kind > b.pad_kind ? 1 : 0));
+      sortedJumpTables.push({
+        jmp_offset: jt.jmpOffset,
+        table_va: jt.tableVa,
+        table_sha256: jt.tableSha256,
+        targets: tgs,
+      });
+    }
+    sortedJumpTables.sort((a, b) => {
+      if (a.jmp_offset !== b.jmp_offset) return a.jmp_offset - b.jmp_offset;
+      if (a.table_va !== b.table_va) return a.table_va - b.table_va;
+      return a.table_sha256 < b.table_sha256 ? -1 : a.table_sha256 > b.table_sha256 ? 1 : 0;
+    });
+  }
+
   const payload = JSON.stringify({
     schema: PROVE_CACHE_SCHEMA,
     target: inputs.target,
@@ -221,6 +360,7 @@ export function computeProofCacheKey(inputs: ProofCacheKeyInputs): string {
     contract_sha256: inputs.contractSha256,
     fragment_exits: sortedExits,
     callees: sortedCallees,
+    ...(sortedJumpTables.length > 0 ? { jump_tables: sortedJumpTables } : {}),
     vc_set_sha256: inputs.vcSetSha256,
     lowering: inputs.lowering,
     ir_schema: inputs.irSchema,

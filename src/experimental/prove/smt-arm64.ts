@@ -16,7 +16,14 @@
  */
 
 import { createHash } from "node:crypto";
+import { AARCH64_ARCH } from "../../arch/descriptor.ts";
 import { decodeBitmasks } from "../../arm64/emu/arith.ts";
+import {
+  arm64AdrpPageVa,
+  discoverJumpTables,
+  type CertifiedJumpTable,
+  type JumpTableContext,
+} from "../../verify/jump-tables.ts";
 import { buildUnrolledFoldChainParts, type UnrolledFoldInfo } from "./unrolled-fold-split.ts";
 import { parseExtendedParamLoc } from "./hints.ts";
 import type { ProveCallerStackWindow } from "./smt-x64.ts";
@@ -197,6 +204,22 @@ type RecordedArm64ArmPrefix = {
   pathSnapshot: string[];
 };
 
+const MAX_ARM64_JT_ARMS = 64;
+
+type RecordedArm64JumpTableCheck = {
+  jmpOffset: number;
+  targetBv: string;
+  allowedTargetVas: readonly number[];
+  declCount: number;
+  defCount: number;
+  pathSnapshot: string[];
+};
+
+type Arm64SmtJumpTableCtx = {
+  codeVa: number;
+  tablesByJmpOffset: Map<number, CertifiedJumpTable>;
+};
+
 type Arm64SymState = {
   regs: Map<string, string>;
   vecs: Map<string, string> | null;
@@ -213,6 +236,7 @@ type Arm64SymState = {
   memAccesses: RecordedArm64MemAccess[];
   spAlignChecks: RecordedArm64SpAlign[];
   retChecks: RecordedArm64RetCheck[];
+  jumpTableChecks: RecordedArm64JumpTableCheck[];
   visitedInsns: number[];
   takenArms: ProofPathArm[];
   armPrefixes: RecordedArm64ArmPrefix[];
@@ -319,6 +343,7 @@ function cloneState(st: Arm64SymState): Arm64SymState {
     memAccesses: st.memAccesses.slice(),
     spAlignChecks: st.spAlignChecks.slice(),
     retChecks: st.retChecks.slice(),
+    jumpTableChecks: st.jumpTableChecks.slice(),
     visitedInsns: st.visitedInsns.slice(),
     takenArms: st.takenArms.slice(),
     armPrefixes: st.armPrefixes.slice(),
@@ -381,6 +406,7 @@ function freshState(
       memAccesses: [],
       spAlignChecks: [],
       retChecks: [],
+      jumpTableChecks: [],
       visitedInsns: [],
       takenArms: [],
       armPrefixes: [],
@@ -783,13 +809,31 @@ function readCodeLiteralLe(bytes: readonly number[], targetOffset: number, width
   return hex;
 }
 
-function stepDataProcImm(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutcome {
+function stepDataProcImm(
+  st: Arm64SymState,
+  ins: DecodedInsn,
+  word: number,
+  jtCtx: Arm64SmtJumpTableCtx | null = null,
+): StepOutcome {
   const op0 = bits(word, 25, 23);
   const nextOff = ins.offset + 4;
 
-  // PC-relative ADR / ADRP: refused fail-closed
+  // PC-relative ADR / ADRP: modeled strictly when a certified JumpTableContext supplies `codeVa`.
   if (op0 === 0 || op0 === 1) {
-    return unmodeled(ins, "PC-relative address formation is not modeled");
+    if (jtCtx === null || ins.immediate === null || ins.dstReg === null) {
+      return unmodeled(ins, "PC-relative address formation is not modeled");
+    }
+    const rd = bits(word, 4, 0);
+    const isAdrp = bit(word, 31) === 1;
+    const targetVa = isAdrp
+      ? arm64AdrpPageVa(jtCtx.codeVa + ins.offset, ins.immediate)
+      : jtCtx.codeVa + ins.offset + ins.immediate;
+    if (!Number.isSafeInteger(targetVa) || targetVa < 0) {
+      return unmodeled(ins, "PC-relative target VA out of safe integer range");
+    }
+    if (!writeGprIdx(st, rd, bv64Int(targetVa), true, false)) return unmodeled(ins, "forbidden register");
+    st.loc = { kind: "at", offset: nextOff };
+    return { ok: true, next: [st] };
   }
 
   // Add/Subtract (immediate)
@@ -996,7 +1040,12 @@ function stepDataProcImm(st: Arm64SymState, ins: DecodedInsn, word: number): Ste
   return unmodeled(ins);
 }
 
-function stepBranchSystem(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutcome {
+function stepBranchSystem(
+  st: Arm64SymState,
+  ins: DecodedInsn,
+  word: number,
+  jtCtx: Arm64SmtJumpTableCtx | null = null,
+): StepOutcome {
   const op0 = bits(word, 31, 29);
   const nextOff = ins.offset + 4;
 
@@ -1207,6 +1256,49 @@ function stepBranchSystem(st: Arm64SymState, ins: DecodedInsn, word: number): St
         recordArm64RetCheck(st);
         st.loc = { kind: "returned" };
         return { ok: true, next: [st] };
+      }
+      // BR Xn: certified constant jump-table bounded dispatch (exact target-VA guard + exhaustiveness VC)
+      if (opc === 0 && op2 === 31 && op3 === 0 && op4 === 0) {
+        const tbl = jtCtx?.tablesByJmpOffset.get(ins.offset);
+        if (jtCtx === null || tbl === undefined) {
+          return unmodeled(ins, "indirect branch requires a certified constant jump table");
+        }
+        const uniqueTargets: number[] = [];
+        const seenTgt = new Set<number>();
+        for (let k = 0; k < tbl.targetOffsets.length; k++) {
+          const off = tbl.targetOffsets[k] as number;
+          if (!seenTgt.has(off)) {
+            seenTgt.add(off);
+            uniqueTargets.push(off);
+          }
+        }
+        if (uniqueTargets.length === 0 || uniqueTargets.length > MAX_ARM64_JT_ARMS) {
+          return unmodeled(ins, "indirect branch target count exceeds bounded SMT dispatch limit");
+        }
+        const rawTgt = readGprIdx(st, rn, true, false);
+        if (rawTgt === null) return unmodeled(ins, "forbidden register");
+        const tgtBv = bindBv(st, 64, rawTgt);
+        const allowedVas: number[] = [];
+        for (let k = 0; k < uniqueTargets.length; k++) {
+          allowedVas.push(jtCtx.codeVa + (uniqueTargets[k] as number));
+        }
+        st.jumpTableChecks.push({
+          jmpOffset: ins.offset,
+          targetBv: tgtBv,
+          allowedTargetVas: allowedVas,
+          declCount: st.decls.length,
+          defCount: st.defs.length,
+          pathSnapshot: st.path.slice(),
+        });
+        const nextStates: Arm64SymState[] = [];
+        for (let k = 0; k < uniqueTargets.length; k++) {
+          const targetOff = uniqueTargets[k] as number;
+          const arm = cloneState(st);
+          arm.path.push("(= " + tgtBv + " " + bv64Int(jtCtx.codeVa + targetOff) + ")");
+          arm.loc = { kind: "at", offset: targetOff };
+          nextStates.push(arm);
+        }
+        return { ok: true, next: nextStates };
       }
       return unmodeled(ins);
     }
@@ -2518,7 +2610,13 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
   return unmodeled(ins);
 }
 
-function stepArm64Insn(st: Arm64SymState, ins: DecodedInsn, word: number, codeBytes: readonly number[]): StepOutcome {
+function stepArm64Insn(
+  st: Arm64SymState,
+  ins: DecodedInsn,
+  word: number,
+  codeBytes: readonly number[],
+  jtCtx: Arm64SmtJumpTableCtx | null = null,
+): StepOutcome {
   // Fail-closed guard on forbidden platform register x18
   for (let i = 0; i < ins.readsRegs.length; i++) {
     if (ins.readsRegs[i] === "x18") return unmodeled(ins, "forbidden platform register x18");
@@ -2528,8 +2626,8 @@ function stepArm64Insn(st: Arm64SymState, ins: DecodedInsn, word: number, codeBy
   }
 
   const op0 = bits(word, 28, 25);
-  if ((op0 & 0xe) === 0x8) return stepDataProcImm(st, ins, word);
-  if ((op0 & 0xe) === 0xa) return stepBranchSystem(st, ins, word);
+  if ((op0 & 0xe) === 0x8) return stepDataProcImm(st, ins, word, jtCtx);
+  if ((op0 & 0xe) === 0xa) return stepBranchSystem(st, ins, word, jtCtx);
   if ((op0 & 0x5) === 0x4) return stepLoadStore(st, ins, word, codeBytes);
   if ((op0 & 0x7) === 0x5) return stepDataProcReg(st, ins, word);
   if ((op0 & 0x7) === 0x7) return stepSimdFp(st, ins, word);
@@ -3453,6 +3551,7 @@ function runAcyclic(
   start: Arm64SymState,
   stopOffsets: Set<number>,
   fragmentExits: ReadonlySet<number> = new Set<number>(),
+  jtCtx: Arm64SmtJumpTableCtx | null = null,
 ): { ok: true; exits: Arm64SymState[]; unconditionalInsns: number[] } | { ok: false; code: string; message: string } {
   const codeLen = codeBytes.length;
   const work: { st: Arm64SymState; steps: number; seen: Set<number> }[] = [{ st: cloneState(start), steps: 0, seen: new Set<number>() }];
@@ -3511,7 +3610,7 @@ function runAcyclic(
     const nextSeen = new Set<number>(item.seen);
     nextSeen.add(off);
     const word = readArm64Word(codeBytes, off);
-    const stepped = stepArm64Insn(st, ins, word, codeBytes);
+    const stepped = stepArm64Insn(st, ins, word, codeBytes, jtCtx);
     if (!stepped.ok) return stepped;
     if (st.termBudget.remaining < 0) {
       return {
@@ -3727,6 +3826,7 @@ export function emitArm64ProofVcs(
   smtOnly: boolean = false,
   fragmentExits: readonly number[] = [],
   callerStackWindow: ProveCallerStackWindow | null = null,
+  jumpTableCtx: JumpTableContext | null = null,
 ): VcEmitResult {
   const seenParams = new Set<string>();
   for (let i = 0; i < spec.params.length; i++) {
@@ -3764,6 +3864,41 @@ export function emitArm64ProofVcs(
   }
   if (!insnMap.has(0)) {
     return { ok: false, code: "prove-decode-failed", message: "no instruction at offset 0" };
+  }
+
+  let smtJtCtx: Arm64SmtJumpTableCtx | null = null;
+  const roTables: { va: number; bytes: readonly number[] }[] = [];
+  if (jumpTableCtx !== null) {
+    const indexOf = new Map<number, number>();
+    for (let i = 0; i < decoded.insns.length; i++) {
+      indexOf.set((decoded.insns[i] as DecodedInsn).offset, i);
+    }
+    const discovered = discoverJumpTables(decoded.insns, indexOf, bytes.length, jumpTableCtx, AARCH64_ARCH);
+    if (discovered.ok === false) {
+      return {
+        ok: false,
+        code: "prove-unmodeled-insn",
+        message: discovered.violation.message,
+      };
+    }
+    const tablesByJmpOffset = new Map<number, CertifiedJumpTable>();
+    for (let t = 0; t < discovered.tables.length; t++) {
+      const tbl = discovered.tables[t] as CertifiedJumpTable;
+      const jmpInsn = decoded.insns[tbl.jmpIndex] as DecodedInsn;
+      tablesByJmpOffset.set(jmpInsn.offset, tbl);
+      const byteLen = tbl.entryCount * tbl.entrySize;
+      for (let r = 0; r < jumpTableCtx.roRegions.length; r++) {
+        const reg = jumpTableCtx.roRegions[r]!;
+        if (tbl.tableVa >= reg.va && tbl.tableVa + byteLen <= reg.va + reg.bytes.length) {
+          const start = tbl.tableVa - reg.va;
+          const slice: number[] = [];
+          for (let b = 0; b < byteLen; b++) slice.push(reg.bytes[start + b] as number);
+          roTables.push({ va: tbl.tableVa, bytes: slice });
+          break;
+        }
+      }
+    }
+    smtJtCtx = { codeVa: jumpTableCtx.codeVa, tablesByJmpOffset };
   }
 
   const invByOffset = new Map<number, HintInvariant>();
@@ -3949,6 +4084,22 @@ export function emitArm64ProofVcs(
     readRegions.push(callerReg);
     if (callerStackWindow.writable) {
       writeRegions.push(callerReg);
+    }
+  }
+  // Pin certified read-only jump-table bytes into `s0_mem`, register them in `readRegions`
+  // only (never `writeRegions`), and assert every writable region is disjoint from them.
+  for (let rt = 0; rt < roTables.length; rt++) {
+    const tbl = roTables[rt]!;
+    if (tbl.bytes.length === 0) continue;
+    const tLo = bv64Int(tbl.va);
+    const tHi = bv64Int(tbl.va + tbl.bytes.length);
+    readRegions.push({ lo: tLo, hi: tHi, nonEmpty: "true" });
+    for (let b = 0; b < tbl.bytes.length; b++) {
+      preAsserts.push("(= (select s0_mem " + bv64Int(tbl.va + b) + ") " + bv8Hex(tbl.bytes[b] as number) + ")");
+    }
+    for (let wr = 0; wr < writeRegions.length; wr++) {
+      const wReg = writeRegions[wr] as MemRegion;
+      preAsserts.push("(or (not " + wReg.nonEmpty + ") (bvule " + wReg.hi + " " + tLo + ") (bvuge " + wReg.lo + " " + tHi + "))");
     }
   }
 
@@ -4188,6 +4339,34 @@ export function emitArm64ProofVcs(
     extraAsserts: readonly string[],
     exits: readonly Arm64SymState[],
   ): { ok: true } | { ok: false; code: string; message: string } {
+    // Always emit mandatory jump-table target exhaustiveness VCs (both standard and `--smt-only`)
+    // so any missing or off-by-one bounds guard is refuted rather than silently dropped.
+    const seenJt = new Set<string>();
+    for (let i = 0; i < exits.length; i++) {
+      const ex = exits[i] as Arm64SymState;
+      for (let j = 0; j < ex.jumpTableChecks.length; j++) {
+        const jc = ex.jumpTableChecks[j] as RecordedArm64JumpTableCheck;
+        const key = String(jc.jmpOffset) + "\0" + jc.targetBv + "\0" + jc.pathSnapshot.join("\0");
+        if (seenJt.has(key)) continue;
+        seenJt.add(key);
+        const eqs: string[] = [];
+        for (let k = 0; k < jc.allowedTargetVas.length; k++) {
+          eqs.push("(= " + jc.targetBv + " " + bv64Int(jc.allowedTargetVas[k] as number) + ")");
+        }
+        const goal = eqs.length === 1 ? (eqs[0] as string) : "(or " + eqs.join(" ") + ")";
+        const lines: string[] = [...baseHeader, ...extraDecls];
+        for (let d = 0; d < jc.declCount; d++) lines.push(ex.decls[d] as string);
+        for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
+        for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");
+        for (let k = 0; k < extraAsserts.length; k++) lines.push("(assert " + (extraAsserts[k] as string) + ")");
+        for (let d = 0; d < jc.defCount; d++) lines.push("(assert " + (ex.defs[d] as string) + ")");
+        for (let k = 0; k < jc.pathSnapshot.length; k++) lines.push("(assert " + (jc.pathSnapshot[k] as string) + ")");
+        lines.push("(assert (not " + goal + "))");
+        lines.push("(check-sat)");
+        const pushed = pushVc("vc_jt_exhaust_" + tagPrefix + "_" + String(i) + "_" + String(j), "proof", lines);
+        if (!pushed.ok) return pushed;
+      }
+    }
     if (!smtOnly) return { ok: true };
     for (let i = 0; i < exits.length; i++) {
       const ex = exits[i] as Arm64SymState;
@@ -4241,7 +4420,7 @@ export function emitArm64ProofVcs(
   }
 
   // Run entry paths first so auto_frame can inspect entry-to-cutpoint register values.
-  const entryRun = runAcyclic(insnMap, bytes, entry.st, stopOffsets, fragmentExitSet);
+  const entryRun = runAcyclic(insnMap, bytes, entry.st, stopOffsets, fragmentExitSet, smtJtCtx);
   if (!entryRun.ok) return entryRun;
 
   // Pre-run all cutpoints so auto_frame can inspect exact symbolic register preservation across loops.
@@ -4257,7 +4436,7 @@ export function emitArm64ProofVcs(
     for (let h = 0; h < hints.invariants.length; h++) {
       const inv = hints.invariants[h] as HintInvariant;
       const lp = freshState("sl_" + inv.offset.toString(16), inv.offset, useNeon, nextSym, termBudget);
-      const lpRun = runAcyclic(insnMap, bytes, lp.st, stopOffsets, fragmentExitSet);
+      const lpRun = runAcyclic(insnMap, bytes, lp.st, stopOffsets, fragmentExitSet, smtJtCtx);
       if (!lpRun.ok) return lpRun;
       const targets = new Set<number>();
       for (let i = 0; i < lpRun.exits.length; i++) {
