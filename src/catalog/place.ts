@@ -133,11 +133,160 @@ export function isCatalogRootDir(dir: string): boolean {
   return false;
 }
 
+export type PosixCatalogTrustResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly path: string; readonly reason: string };
+
+/**
+ * On POSIX, checks that `dirPath` and every ancestor directory up to `/` are owned by the
+ * current user or root (uid 0) and are neither group-writable nor world-writable (`mode & 0o022 === 0`).
+ * Symlinks in the path must themselves be owned by the current user or root, and the resolved
+ * `realpathSync` directory chain is verified under the exact same rules.
+ */
+export function checkTrustedPosixCatalogDir(dirPath: string): PosixCatalogTrustResult {
+  if (process.platform === "win32" || typeof process.getuid !== "function") {
+    return { ok: true };
+  }
+  const myUid = process.getuid();
+  const checkChain = (startPath: string): PosixCatalogTrustResult => {
+    let cur = resolve(startPath);
+    for (let depth = 0; depth < 256; depth++) {
+      let lst: ReturnType<typeof lstatSync>;
+      try {
+        lst = lstatSync(cur);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { ok: false, path: cur, reason: "cannot stat directory: " + msg };
+      }
+      if (lst.uid !== myUid && lst.uid !== 0) {
+        return {
+          ok: false,
+          path: cur,
+          reason: `owned by uid ${String(lst.uid)} (expected current user ${String(myUid)} or root)`,
+        };
+      }
+      if (lst.isSymbolicLink()) {
+        let targetStat: ReturnType<typeof statSync>;
+        try {
+          targetStat = statSync(cur);
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          return { ok: false, path: cur, reason: "cannot stat symlink target: " + msg };
+        }
+        if (!targetStat.isDirectory()) {
+          return { ok: false, path: cur, reason: "symlink target is not a directory" };
+        }
+        if (targetStat.uid !== myUid && targetStat.uid !== 0) {
+          return {
+            ok: false,
+            path: cur,
+            reason: `symlink target owned by uid ${String(targetStat.uid)} (expected current user ${String(myUid)} or root)`,
+          };
+        }
+        if ((targetStat.mode & 0o022) !== 0) {
+          return {
+            ok: false,
+            path: cur,
+            reason: `symlink target is group- or world-writable (mode 0${(targetStat.mode & 0o7777).toString(8)})`,
+          };
+        }
+      } else {
+        if (!lst.isDirectory()) {
+          return { ok: false, path: cur, reason: "is not a directory" };
+        }
+        if ((lst.mode & 0o022) !== 0) {
+          return {
+            ok: false,
+            path: cur,
+            reason: `is group- or world-writable (mode 0${(lst.mode & 0o7777).toString(8)})`,
+          };
+        }
+      }
+      const parent = dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+    return { ok: true };
+  };
+
+  const rawRes = checkChain(dirPath);
+  if (rawRes.ok === false) return rawRes;
+
+  let realTarget: string;
+  try {
+    realTarget = realpathSync(dirPath);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { ok: false, path: dirPath, reason: "cannot resolve realpath: " + msg };
+  }
+  if (realTarget !== resolve(dirPath)) {
+    const realRes = checkChain(realTarget);
+    if (realRes.ok === false) return realRes;
+  }
+  return { ok: true };
+}
+
 export type ResolveCatalogRootOptions = {
   readonly execPath?: string;
   readonly moduleUrl?: string;
   readonly envDir?: string | null;
+  /** Optional callback receiving clear warning messages when an untrusted executable-adjacent catalog is ignored. */
+  readonly onWarning?: (message: string) => void;
+  /** Suppress default stderr warnings for ignored untrusted executable-adjacent candidates. */
+  readonly quiet?: boolean;
 };
+
+type TaggedCatalogCandidate = {
+  readonly path: string;
+  readonly execAdjacent: boolean;
+};
+
+function taggedCatalogDirCandidates(opts?: ResolveCatalogRootOptions): TaggedCatalogCandidate[] {
+  const envDir =
+    opts !== undefined && opts.envDir !== undefined
+      ? opts.envDir
+      : (process.env["ZERO_CATALOG_DIR"] ?? null);
+  if (envDir !== null && envDir.trim().length > 0) {
+    return [{ path: resolve(envDir.trim()), execAdjacent: false }];
+  }
+
+  const raw: TaggedCatalogCandidate[] = [];
+  const execPath = opts !== undefined && opts.execPath !== undefined ? opts.execPath : process.execPath;
+  if (execPath.length > 0) {
+    const binDir = dirname(execPath);
+    const parentDir = dirname(binDir);
+    raw.push({ path: join(binDir, "catalog"), execAdjacent: true });
+    raw.push({ path: join(parentDir, "catalog"), execAdjacent: true });
+    raw.push({ path: join(parentDir, "share", "zerolang", "catalog"), execAdjacent: true });
+    const realBin = realDirOf(execPath);
+    if (realBin !== null && realBin !== binDir) {
+      const realParent = dirname(realBin);
+      raw.push({ path: join(realBin, "catalog"), execAdjacent: true });
+      raw.push({ path: join(realParent, "catalog"), execAdjacent: true });
+      raw.push({ path: join(realParent, "share", "zerolang", "catalog"), execAdjacent: true });
+    }
+  }
+
+  const modUrl = opts !== undefined && opts.moduleUrl !== undefined ? opts.moduleUrl : MODULE_URL;
+  const root = catalogBuildRoot(modUrl);
+  if (root !== null) {
+    raw.push({ path: join(root, "catalog"), execAdjacent: false });
+  }
+
+  raw.push({ path: join(homedir(), ".zerolang", "catalog"), execAdjacent: false });
+
+  const unique: TaggedCatalogCandidate[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < raw.length; i++) {
+    const entry = raw[i]!;
+    const p = resolve(entry.path);
+    if (!seen.has(p)) {
+      seen.add(p);
+      unique.push({ path: p, execAdjacent: entry.execAdjacent });
+    }
+  }
+  return unique;
+}
 
 /**
  * Anchored catalog root candidates, nearest first (never searches `process.cwd()`, because
@@ -145,55 +294,24 @@ export type ResolveCatalogRootOptions = {
  *   1. `ZERO_CATALOG_DIR` environment variable (replaces the list and fails closed if empty)
  *   2. Executable-anchored locations (`<binDir>/catalog`, `<binDir>/../catalog`,
  *      `<binDir>/../share/zerolang/catalog`), plus realpath equivalents when invoked via symlink
+ *      (on POSIX, trusted only if the directory and all ancestor directories are owned by the
+ *      current user or root and are not group- or world-writable)
  *   3. Source-checkout path derived from `import.meta.url`
  *   4. Default install prefix (`~/.zerolang/catalog`)
  */
 export function catalogDirCandidates(opts?: ResolveCatalogRootOptions): string[] {
-  const envDir =
-    opts !== undefined && opts.envDir !== undefined
-      ? opts.envDir
-      : (process.env["ZERO_CATALOG_DIR"] ?? null);
-  if (envDir !== null && envDir.trim().length > 0) {
-    return [resolve(envDir.trim())];
+  const tagged = taggedCatalogDirCandidates(opts);
+  const out: string[] = [];
+  for (let i = 0; i < tagged.length; i++) {
+    out.push(tagged[i]!.path);
   }
-
-  const candidates: string[] = [];
-  const execPath = opts !== undefined && opts.execPath !== undefined ? opts.execPath : process.execPath;
-  if (execPath.length > 0) {
-    const binDir = dirname(execPath);
-    const parentDir = dirname(binDir);
-    candidates.push(join(binDir, "catalog"));
-    candidates.push(join(parentDir, "catalog"));
-    candidates.push(join(parentDir, "share", "zerolang", "catalog"));
-    const realBin = realDirOf(execPath);
-    if (realBin !== null && realBin !== binDir) {
-      const realParent = dirname(realBin);
-      candidates.push(join(realBin, "catalog"));
-      candidates.push(join(realParent, "catalog"));
-      candidates.push(join(realParent, "share", "zerolang", "catalog"));
-    }
-  }
-
-  const modUrl = opts !== undefined && opts.moduleUrl !== undefined ? opts.moduleUrl : MODULE_URL;
-  const root = catalogBuildRoot(modUrl);
-  if (root !== null) {
-    candidates.push(join(root, "catalog"));
-  }
-
-  candidates.push(join(homedir(), ".zerolang", "catalog"));
-
-  const unique: string[] = [];
-  for (let i = 0; i < candidates.length; i++) {
-    const p = resolve(candidates[i] as string);
-    if (unique.indexOf(p) < 0) unique.push(p);
-  }
-  return unique;
+  return out;
 }
 
 /**
  * Locates the routine catalog root directory when `--catalog-dir` is not explicitly given.
  * Honors `ZERO_CATALOG_DIR` exclusively (fail-closed) when set; otherwise picks the first
- * anchored candidate holding catalog bundles without ever consulting `process.cwd()`.
+ * trusted anchored candidate holding catalog bundles without ever consulting `process.cwd()`.
  */
 export function resolveCatalogRoot(opts?: ResolveCatalogRootOptions): string {
   const envDir =
@@ -204,12 +322,25 @@ export function resolveCatalogRoot(opts?: ResolveCatalogRootOptions): string {
     return resolve(envDir.trim());
   }
 
-  const candidates = catalogDirCandidates(opts);
-  for (let i = 0; i < candidates.length; i++) {
-    const candidate = candidates[i] as string;
-    if (isCatalogRootDir(candidate)) {
-      return candidate;
+  const tagged = taggedCatalogDirCandidates(opts);
+  for (let i = 0; i < tagged.length; i++) {
+    const candidate = tagged[i]!;
+    if (!isCatalogRootDir(candidate.path)) continue;
+    if (candidate.execAdjacent) {
+      const trust = checkTrustedPosixCatalogDir(candidate.path);
+      if (trust.ok === false) {
+        const msg =
+          `warning: ignoring untrusted executable-adjacent catalog "${candidate.path}" ` +
+          `(${trust.path} ${trust.reason}); pass --catalog-dir or ZERO_CATALOG_DIR to select a catalog explicitly`;
+        if (opts !== undefined && opts.onWarning !== undefined) {
+          opts.onWarning(msg);
+        } else if (opts === undefined || opts.quiet !== true) {
+          process.stderr.write(msg + "\n");
+        }
+        continue;
+      }
     }
+    return candidate.path;
   }
 
   const modUrl = opts !== undefined && opts.moduleUrl !== undefined ? opts.moduleUrl : MODULE_URL;
@@ -217,7 +348,7 @@ export function resolveCatalogRoot(opts?: ResolveCatalogRootOptions): string {
   if (root !== null) {
     return resolve(join(root, "catalog"));
   }
-  return candidates[0] as string;
+  return resolve(join(homedir(), ".zerolang", "catalog"));
 }
 
 /** The catalog root for this process (`ZERO_CATALOG_DIR`, beside binary, checkout root, or `~/.zerolang/catalog`). */
