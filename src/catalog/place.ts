@@ -10,7 +10,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parseHexInput } from "../verify/parse-hex.ts";
@@ -511,7 +511,53 @@ export function resolveCatalogRoot(opts?: ResolveCatalogRootOptions): string {
       ? opts.envDir
       : (process.env["ZERO_CATALOG_DIR"] ?? null);
   if (envDir !== null && envDir.trim().length > 0) {
-    return resolve(envDir.trim());
+    const abs = resolve(envDir.trim());
+    const wsEnvVars = ["ZERO_MCP_WORKSPACE_DIR", "ZEROLANG_MCP_WORKSPACE_DIR"];
+    for (let wi = 0; wi < wsEnvVars.length; wi++) {
+      const mcpWsRaw = process.env[wsEnvVars[wi] as string] ?? null;
+      if (mcpWsRaw !== null && mcpWsRaw.trim().length > 0) {
+        const wsAbs = resolve(mcpWsRaw.trim());
+        const wsReal = canonicalRealPathKey(wsAbs);
+        const absReal = canonicalRealPathKey(abs);
+        if (
+          abs === wsAbs ||
+          abs.startsWith(wsAbs + sep) ||
+          absReal === wsReal ||
+          absReal.startsWith(wsReal + sep)
+        ) {
+          throw new Error(
+            `refusing untrusted ZERO_CATALOG_DIR inside workspace directory: ${abs}`,
+          );
+        }
+      }
+    }
+    try {
+      const lst = lstatSync(abs);
+      if (lst.isSymbolicLink()) {
+        throw new Error(`refusing symlinked ZERO_CATALOG_DIR: ${abs}`);
+      }
+      const effPlatform =
+        opts !== undefined && opts.platform !== undefined ? opts.platform : process.platform;
+      if (effPlatform !== "win32" && typeof process.getuid === "function") {
+        const myUid = process.getuid();
+        if (lst.uid !== myUid && lst.uid !== 0) {
+          throw new Error(
+            `refusing untrusted ZERO_CATALOG_DIR owned by uid ${String(lst.uid)}: ${abs}`,
+          );
+        }
+        if ((lst.mode & 0o022) !== 0) {
+          throw new Error(
+            `refusing group- or world-writable ZERO_CATALOG_DIR (mode 0${(lst.mode & 0o7777).toString(8)}): ${abs}`,
+          );
+        }
+      }
+    } catch (err) {
+      if (err instanceof Error && err.message.startsWith("refusing ")) {
+        throw err;
+      }
+      // Non-existent ZERO_CATALOG_DIR still returns `abs` so callers fail closed downstream with empty/missing catalog.
+    }
+    return abs;
   }
 
   const emitWarning = (msg: string): void => {
