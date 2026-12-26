@@ -42,13 +42,26 @@ export type LspProofHookOptions = {
 
 type LspProofTarget = "linux-x86_64" | "linux-aarch64" | "wasm32" | "wasm64" | "wasm32-threads" | "wasm64-threads";
 
+export type WasmFuncSelection =
+  | {
+      readonly ok: true;
+      readonly selector: string;
+      readonly funcIndex: number;
+      readonly byteStart: number;
+      readonly byteEnd: number;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: string;
+    };
+
 type DiscoveredProofBundle = {
   target: LspProofTarget;
   hexPath: string;
   specPath: string;
   contractPath: string | null;
   hintsPath: string | null;
-  wasmFunc?: string | null;
+  wasmFuncSelection?: WasmFuncSelection | null;
 };
 
 type SavedProofEntry = {
@@ -158,8 +171,27 @@ function isWasmProofTarget(target: LspProofTarget): boolean {
   return target === "wasm32" || target === "wasm64" || target === "wasm32-threads" || target === "wasm64-threads";
 }
 
-function resolveWasmFuncSelector(specPath: string, hexPath: string): string {
-  let specFunc: string | null = null;
+function wasmDecodeOptionsForTarget(target: LspProofTarget): { memory64: boolean; threads: boolean } {
+  return {
+    memory64: target === "wasm64" || target === "wasm64-threads",
+    threads: target === "wasm32-threads" || target === "wasm64-threads",
+  };
+}
+
+/**
+ * Resolves the exact WebAssembly function to prove and its byte range `[byteStart, byteEnd)`.
+ *
+ * Security invariant: NEVER infers the first export of a multi-export / multi-function module.
+ * Requires an explicit `func`/`export` selector in the spec (or a uniquely matching `spec.name`),
+ * and fails closed (`"not proved: no function selected"`) when none is selected on a multi-export module.
+ */
+export function resolveWasmFuncSelection(
+  specPath: string,
+  hexPath: string,
+  target: LspProofTarget,
+  hexTextOverride?: string | null,
+): WasmFuncSelection {
+  let explicitSelector: string | null = null;
   let specName: string | null = null;
   const specText = readBoundedCompanionUtf8(specPath, MAX_LSP_COMPANION_BYTES);
   if (specText !== null) {
@@ -169,7 +201,7 @@ function resolveWasmFuncSelector(specPath: string, hexPath: string): string {
       if (obj !== null) {
         const explicitFunc = asString(objGet(obj, "func")) ?? asString(objGet(obj, "export"));
         if (explicitFunc !== null && explicitFunc.length > 0) {
-          specFunc = explicitFunc;
+          explicitSelector = explicitFunc;
         }
         const nameVal = asString(objGet(obj, "name"));
         if (nameVal !== null && nameVal.length > 0) {
@@ -178,34 +210,102 @@ function resolveWasmFuncSelector(specPath: string, hexPath: string): string {
       }
     }
   }
-  if (specFunc !== null) return specFunc;
 
-  const hexText = readBoundedCompanionUtf8(hexPath, MAX_LSP_COMPANION_BYTES);
-  if (hexText !== null) {
-    const framed = parseHexWithGaps(hexText, hexPath, MAX_LSP_HEX_EXPANDED_BYTES);
-    if (framed.ok) {
-      const decoded = decodeWasmModule(framed.map.bytes);
-      if (decoded.ok) {
-        let firstExport: string | null = null;
-        for (let i = 0; i < decoded.module.exports.length; i++) {
-          const exp = decoded.module.exports[i];
-          if (exp === undefined || exp.kind !== "func") continue;
-          if (firstExport === null) firstExport = exp.name;
-          if (specName !== null && exp.name === specName) {
-            return exp.name;
-          }
+  const hexText =
+    hexTextOverride !== undefined && hexTextOverride !== null
+      ? hexTextOverride
+      : readBoundedCompanionUtf8(hexPath, MAX_LSP_COMPANION_BYTES);
+  if (hexText === null || hexText.length > MAX_LSP_COMPANION_BYTES) {
+    return { ok: false, reason: "not proved: unable to read WebAssembly hex module" };
+  }
+  const framed = parseHexWithGaps(hexText, hexPath, MAX_LSP_HEX_EXPANDED_BYTES);
+  if (!framed.ok) {
+    return { ok: false, reason: "not proved: invalid WebAssembly hex module" };
+  }
+  const decoded = decodeWasmModule(framed.map.bytes, wasmDecodeOptionsForTarget(target));
+  if (!decoded.ok) {
+    return { ok: false, reason: `not proved: WebAssembly decode failed (${decoded.message})` };
+  }
+
+  const mod = decoded.module;
+  const funcExports: { name: string; index: number }[] = [];
+  for (let i = 0; i < mod.exports.length; i++) {
+    const exp = mod.exports[i];
+    if (exp !== undefined && exp.kind === "func") {
+      funcExports.push({ name: exp.name, index: exp.index });
+    }
+  }
+
+  const findCodeRange = (funcIndex: number): { start: number; end: number } | null => {
+    for (let i = 0; i < mod.codes.length; i++) {
+      const body = mod.codes[i];
+      if (body !== undefined && body.funcIndex === funcIndex) {
+        return { start: body.sizeOffset, end: body.bodyOffset + body.bodySize };
+      }
+    }
+    return null;
+  };
+
+  // 1. Explicit spec selector (`func` or `export`): resolve by export name or numeric funcIndex
+  if (explicitSelector !== null) {
+    for (let i = 0; i < funcExports.length; i++) {
+      const fe = funcExports[i]!;
+      if (fe.name === explicitSelector) {
+        const range = findCodeRange(fe.index);
+        if (range === null) {
+          return { ok: false, reason: `not proved: exported function "${explicitSelector}" has no defined code body` };
         }
-        if (firstExport !== null) return firstExport;
+        return { ok: true, selector: fe.name, funcIndex: fe.index, byteStart: range.start, byteEnd: range.end };
+      }
+    }
+    if (/^[0-9]+$/.test(explicitSelector)) {
+      const idx = Number(explicitSelector);
+      const range = findCodeRange(idx);
+      if (range !== null) {
+        return { ok: true, selector: explicitSelector, funcIndex: idx, byteStart: range.start, byteEnd: range.end };
+      }
+    }
+    return { ok: false, reason: `not proved: selected function "${explicitSelector}" not found in module` };
+  }
+
+  // 2. No explicit `func`/`export`: match `spec.name` only if it matches an exported function name
+  if (specName !== null) {
+    for (let i = 0; i < funcExports.length; i++) {
+      const fe = funcExports[i]!;
+      if (fe.name === specName) {
+        const range = findCodeRange(fe.index);
+        if (range !== null) {
+          return { ok: true, selector: fe.name, funcIndex: fe.index, byteStart: range.start, byteEnd: range.end };
+        }
       }
     }
   }
-  return "0";
+
+  // 3. Multi-export or multi-function module with no matching selector: FAIL CLOSED!
+  if (funcExports.length > 1 || mod.codes.length > 1) {
+    return {
+      ok: false,
+      reason: "not proved: no function selected (module has multiple exports/functions; specify func or export in spec)",
+    };
+  }
+
+  // 4. Single-export, single-body module: bind strictly to that sole function's exact byte range
+  if (funcExports.length === 1 && mod.codes.length === 1) {
+    const fe = funcExports[0]!;
+    const range = findCodeRange(fe.index);
+    if (range !== null) {
+      return { ok: true, selector: fe.name, funcIndex: fe.index, byteStart: range.start, byteEnd: range.end };
+    }
+  }
+
+  return { ok: false, reason: "not proved: no function selected" };
 }
 
 function discoverBundleForHex(
   hexPath: string,
   arch: ArchDescriptor,
   wasmTarget?: WasmTargetId | null,
+  hexTextOverride?: string | null,
 ): DiscoveredProofBundle | null {
   const target = archToTarget(arch, wasmTarget);
   const archTag =
@@ -232,7 +332,9 @@ function discoverBundleForHex(
       specPath: disc.specPath,
       contractPath: disc.contractPath,
       hintsPath: disc.hintsPath,
-      wasmFunc: isWasmProofTarget(target) ? resolveWasmFuncSelector(disc.specPath, disc.hexPath) : null,
+      wasmFuncSelection: isWasmProofTarget(target)
+        ? resolveWasmFuncSelection(disc.specPath, disc.hexPath, target, hexTextOverride)
+        : null,
     };
   }
 
@@ -274,7 +376,9 @@ function discoverBundleForHex(
     specPath,
     contractPath,
     hintsPath,
-    wasmFunc: isWasmProofTarget(target) ? resolveWasmFuncSelector(specPath, hexPath) : null,
+    wasmFuncSelection: isWasmProofTarget(target)
+      ? resolveWasmFuncSelection(specPath, hexPath, target, hexTextOverride)
+      : null,
   };
 }
 
@@ -292,7 +396,10 @@ function buildProveCliArgs(
     "--timeout-ms=" + String(timeoutMs),
   ];
   if (isWasmProofTarget(bundle.target)) {
-    args.push("--func=" + (bundle.wasmFunc !== undefined && bundle.wasmFunc !== null && bundle.wasmFunc.length > 0 ? bundle.wasmFunc : "0"));
+    const sel = bundle.wasmFuncSelection;
+    if (sel !== undefined && sel !== null && sel.ok) {
+      args.push("--func=" + sel.selector);
+    }
   }
   if (bundle.contractPath !== null) args.push("--contract=" + bundle.contractPath);
   if (bundle.hintsPath !== null) args.push("--hints=" + bundle.hintsPath);
@@ -554,8 +661,26 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
   ): CachedViewResult | null {
     const hexPath = uriToSafeFilePath(uri);
     if (hexPath === null) return null;
-    const bundle = discoverBundleForHex(hexPath, arch, wasmTarget);
+    const bundle = discoverBundleForHex(hexPath, arch, wasmTarget, text);
     if (bundle === null) return null;
+
+    if (
+      bundle.wasmFuncSelection !== undefined &&
+      bundle.wasmFuncSelection !== null &&
+      bundle.wasmFuncSelection.ok === false
+    ) {
+      return {
+        bundle,
+        status: "UNPROVED",
+        message: bundle.wasmFuncSelection.reason,
+        failingOffset: null,
+        solver: null,
+        profile: null,
+        vcSetSha256: null,
+        cached: false,
+        cutpoints: [],
+      };
+    }
 
     const companions = loadBoundedCompanions(bundle);
     if (companions === null) {
@@ -762,15 +887,32 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
       const view = resolveCachedView(uri, text, arch, wasmTarget);
       if (view === null) return null;
 
+      const hoveredOff = offsetAtPosition(map, position);
+      const sel = view.bundle.wasmFuncSelection;
+      if (sel !== undefined && sel !== null) {
+        if (sel.ok === false) {
+          return `**Proof:** \`UNPROVED\`\n- detail: ${sel.reason}`;
+        }
+        if (hoveredOff === null || hoveredOff < sel.byteStart || hoveredOff >= sel.byteEnd) {
+          return (
+            `**Proof:** \`UNPROVED\`\n` +
+            `- detail: not proved: cursor is outside proved function \`${sel.selector}\` (func #${String(sel.funcIndex)}, bytes 0x${sel.byteStart.toString(16)}..0x${sel.byteEnd.toString(16)})`
+          );
+        }
+      }
+
       const lines: string[] = [];
       const tag = view.cached ? `${view.status} (cached)` : view.status;
-      lines.push(`**Proof:** \`${tag}\``);
+      if (sel !== undefined && sel !== null && sel.ok) {
+        lines.push(`**Proof:** \`${tag}\` (func \`${sel.selector}\` #${String(sel.funcIndex)})`);
+      } else {
+        lines.push(`**Proof:** \`${tag}\``);
+      }
       if (view.profile !== null) lines.push(`- profile: \`${view.profile}\``);
       if (view.solver !== null) lines.push(`- solver: \`${view.solver}\``);
       if (view.vcSetSha256 !== null) lines.push(`- vc_set: \`${view.vcSetSha256}\``);
       if (view.status !== "PROVED") lines.push(`- detail: ${view.message}`);
 
-      const hoveredOff = offsetAtPosition(map, position);
       if (hoveredOff !== null) {
         for (let i = 0; i < view.cutpoints.length; i++) {
           const cp = view.cutpoints[i]!;
@@ -785,8 +927,26 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
     onDidSave(uri, text, map, arch, wasmTarget) {
       const hexPath = uriToSafeFilePath(uri);
       if (hexPath === null) return [];
-      const bundle = discoverBundleForHex(hexPath, arch, wasmTarget);
+      const bundle = discoverBundleForHex(hexPath, arch, wasmTarget, text);
       if (bundle === null) return [];
+
+      if (
+        bundle.wasmFuncSelection !== undefined &&
+        bundle.wasmFuncSelection !== null &&
+        bundle.wasmFuncSelection.ok === false
+      ) {
+        return buildDiagnosticsFromView(text, map, {
+          bundle,
+          status: "UNPROVED",
+          message: bundle.wasmFuncSelection.reason,
+          failingOffset: null,
+          solver: null,
+          profile: null,
+          vcSetSha256: null,
+          cached: false,
+          cutpoints: [],
+        });
+      }
 
       const companions = loadBoundedCompanions(bundle);
       if (companions === null) {
@@ -880,7 +1040,7 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
           receipt: null,
         };
       }
-      const bundle = discoverBundleForHex(hexPath, arch, wasmTarget);
+      const bundle = discoverBundleForHex(hexPath, arch, wasmTarget, text);
       if (bundle === null) {
         return {
           ok: false,
@@ -891,6 +1051,24 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
           code: "prove-lsp-no-spec",
           message: "no sibling spec.json found for this .hex document",
           verdict: "UNPROVED",
+          receipt: null,
+        };
+      }
+      if (
+        bundle.wasmFuncSelection !== undefined &&
+        bundle.wasmFuncSelection !== null &&
+        bundle.wasmFuncSelection.ok === false
+      ) {
+        return {
+          ok: false,
+          command: PROVE_RANGE_COMMAND,
+          reads_only: true,
+          uri,
+          line,
+          status: "UNPROVED",
+          verdict: "UNPROVED",
+          code: "prove-lsp-no-function-selected",
+          message: bundle.wasmFuncSelection.reason,
           receipt: null,
         };
       }

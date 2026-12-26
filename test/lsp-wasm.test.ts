@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { DEFAULT_ARCH } from "../src/arch/descriptor.ts";
-import { createExperimentalLspProofHook } from "../src/experimental/prove/lsp-bridge.ts";
+import { createExperimentalLspProofHook, resolveWasmFuncSelection } from "../src/experimental/prove/lsp-bridge.ts";
 
 import {
   resolveLspWasmTarget,
@@ -270,6 +270,124 @@ test("PR #1057 review regressions: initializationOptions.target supports WASM + 
     };
     const msg = String(res.message ?? "");
     assert.ok(!msg.includes("requires --func"), `WASM proof bridge must supply --func, got: ${JSON.stringify(res)}`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("PR #1057 security & review regressions: decoy-first multi-export fails closed, hover scoped to exact function range, and memory64/threads decode options passed", () => {
+  // Two-export wasm32 module:
+  //   export "good" (func 0): i32.const 42; end   (conforms to spec)
+  //   export "bad"  (func 1): i32.const 0;  end   (violates spec!)
+  const TWO_EXPORT_WASM_HEX = [
+    "; target: wasm32-core",
+    "00 61 73 6d 01 00 00 00",
+    "01 05 01 60 00 01 7f",
+    "03 03 02 00 00",
+    "07 0e 02 04 67 6f 6f 64 00 00 03 62 61 64 00 01",
+    "0a 0b 02",
+    "04 00 41 2a 0b ; func 0: good (returns 42)",
+    "04 00 41 00 0b ; func 1: bad (returns 0)",
+    "",
+  ].join("\n");
+
+  const dir = mkdtempSync(join(tmpdir(), "zero-lsp-wasm-sec-"));
+  try {
+    // 1. Multi-export module with NO func/export selector in spec MUST fail closed ("not proved: no function selected")
+    const hexPath = join(dir, "two.hex");
+    const specNoFunc = join(dir, "two.spec.json");
+    writeFileSync(hexPath, TWO_EXPORT_WASM_HEX);
+    writeFileSync(
+      specNoFunc,
+      JSON.stringify({
+        name: "unrelated_spec_name",
+        params: [],
+        returns: { kind: "int", sort: "i32" },
+        requires: [],
+        ensures: [{ op: "==", a: { op: "ret" }, b: { op: "const", sort: "i32", value: 42 } }],
+      }),
+    );
+    const selNone = resolveWasmFuncSelection(specNoFunc, hexPath, "wasm32", TWO_EXPORT_WASM_HEX);
+    assert.equal(selNone.ok, false);
+    assert.match(selNone.reason, /not proved: no function selected/);
+
+    const hook = createExperimentalLspProofHook({ cacheDir: join(dir, "cache"), timeoutMs: 2000 });
+    const uri = pathToFileURL(hexPath).href;
+    const framed = parseHexWithMap(TWO_EXPORT_WASM_HEX, uri);
+    assert.equal(framed.ok, true);
+    const diags = hook.diagnosticsForDocument(uri, TWO_EXPORT_WASM_HEX, framed.map, DEFAULT_ARCH, "wasm32-core");
+    assert.ok(diags.some((d) => d.message.includes("not proved: no function selected")));
+    // Hover on BOTH export 0 (line 6) and export 1 (line 7) must NEVER say PROVED
+    const hov0 = hook.hoverSummaryForPosition(uri, TWO_EXPORT_WASM_HEX, framed.map, { line: 6, character: 6 }, DEFAULT_ARCH, "wasm32-core");
+    const hov1 = hook.hoverSummaryForPosition(uri, TWO_EXPORT_WASM_HEX, framed.map, { line: 7, character: 6 }, DEFAULT_ARCH, "wasm32-core");
+    assert.ok(hov0 !== null && !hov0.includes("`PROVED") && hov0.includes("not proved: no function selected"));
+    assert.ok(hov1 !== null && !hov1.includes("`PROVED") && hov1.includes("not proved: no function selected"));
+    const prNone = hook.proveRange(uri, TWO_EXPORT_WASM_HEX, 7, DEFAULT_ARCH, "wasm32-core") as { ok: boolean; message: string };
+    assert.equal(prNone.ok, false);
+    assert.match(prNone.message, /not proved: no function selected/);
+
+    // 2. Multi-export module where spec explicitly selects func="good" (func 0):
+    //    hovering on export 1 ("bad", line 7) MUST NOT show PROVED (strictly scoped to func 0's byte range)!
+    writeFileSync(
+      specNoFunc,
+      JSON.stringify({
+        name: "good",
+        func: "good",
+        params: [],
+        returns: { kind: "int", sort: "i32" },
+        requires: [],
+        ensures: [{ op: "==", a: { op: "ret" }, b: { op: "const", sort: "i32", value: 42 } }],
+      }),
+    );
+    const selGood = resolveWasmFuncSelection(specNoFunc, hexPath, "wasm32", TWO_EXPORT_WASM_HEX);
+    assert.equal(selGood.ok, true);
+    assert.equal(selGood.selector, "good");
+    assert.equal(selGood.funcIndex, 0);
+    // Run onDidSave (proves func 0 if solver installed) and verify hover on line 7 (func 1 "bad") NEVER shows PROVED!
+    hook.onDidSave(uri, TWO_EXPORT_WASM_HEX, framed.map, DEFAULT_ARCH, "wasm32-core");
+    const hovBad = hook.hoverSummaryForPosition(uri, TWO_EXPORT_WASM_HEX, framed.map, { line: 7, character: 6 }, DEFAULT_ARCH, "wasm32-core");
+    assert.ok(hovBad !== null && !hovBad.includes("`PROVED"), `hovering second export 'bad' must never show PROVED, got: ${String(hovBad)}`);
+    assert.ok(hovBad !== null && hovBad.includes("outside proved function"));
+
+    // 3. Review regression (lsp-bridge.ts:187): memory64 and shared-memory modules decode with target options
+    //    and resolve a non-zero exported function index instead of falling back to "0"
+    const m64Path = join(dir, "mem64.hex");
+    const m64Spec = join(dir, "mem64.spec.json");
+    const MEM64_TWO_FUNC_HEX = [
+      "; target: wasm64-core",
+      "00 61 73 6d 01 00 00 00",
+      "01 05 01 60 00 01 7f",
+      "03 03 02 00 00",
+      "05 03 01 04 01", // memory64: flags=0x04, min=1
+      "07 0a 01 06 74 61 72 67 65 74 00 01", // single export "target" -> func index 1!
+      "0a 0b 02 04 00 41 00 0b 04 00 41 07 0b",
+      "",
+    ].join("\n");
+    writeFileSync(m64Path, MEM64_TWO_FUNC_HEX);
+    writeFileSync(m64Spec, JSON.stringify({ name: "target", func: "target", params: [], returns: { kind: "int", sort: "i32" }, requires: [], ensures: [] }));
+    const selM64 = resolveWasmFuncSelection(m64Spec, m64Path, "wasm64", MEM64_TWO_FUNC_HEX);
+    assert.equal(selM64.ok, true, selM64.ok ? "" : selM64.reason);
+    assert.equal(selM64.selector, "target");
+    assert.equal(selM64.funcIndex, 1);
+
+    const thrPath = join(dir, "shared.hex");
+    const thrSpec = join(dir, "shared.spec.json");
+    const SHARED_TWO_FUNC_HEX = [
+      "; target: wasm32-threads",
+      "00 61 73 6d 01 00 00 00",
+      "01 05 01 60 00 01 7f",
+      "03 03 02 00 00",
+      "05 04 01 03 01 01", // shared memory: flags=0x03, min=1, max=1
+      "07 0a 01 06 77 6f 72 6b 65 72 00 01", // export "worker" -> func index 1!
+      "0a 0b 02 04 00 41 00 0b 04 00 41 09 0b",
+      "",
+    ].join("\n");
+    writeFileSync(thrPath, SHARED_TWO_FUNC_HEX);
+    writeFileSync(thrSpec, JSON.stringify({ name: "worker", func: "worker", params: [], returns: { kind: "int", sort: "i32" }, requires: [], ensures: [] }));
+    const selThr = resolveWasmFuncSelection(thrSpec, thrPath, "wasm32-threads", SHARED_TWO_FUNC_HEX);
+    assert.equal(selThr.ok, true, selThr.ok ? "" : selThr.reason);
+    assert.equal(selThr.selector, "worker");
+    assert.equal(selThr.funcIndex, 1);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
