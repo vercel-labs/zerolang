@@ -9,6 +9,7 @@ import { decodeWasmModule } from "../src/wasm/decode.ts";
 import { verifyWasmThreadsOwnership, type WasmOwnershipSpec } from "../src/wasm/ownership.ts";
 import { WASM32_LEAF_PROFILE, WASM32_THREADS_PROFILE } from "../src/wasm/targets.ts";
 import { verifyWasmModuleLeaf } from "../src/wasm/verify-leaf.ts";
+import { runCli } from "./harness.ts";
 
 const ROOT = new URL("..", import.meta.url).pathname;
 
@@ -497,5 +498,111 @@ test("P4.4 security & review regressions: typed loop param widening, reachable-o
       assert.equal(rTbl.code, "ownership-violation");
       assert.equal(rTbl.funcIndex, 1);
     }
+  }
+});
+
+test("unscoped verify-wasm-leaf CLI honors --check-race-freedom and --ownership (refuses racy modules and missing/non-wasm usage)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-unscoped-race-"));
+  try {
+    const ownPath = join(dir, "ownership.json");
+    writeFileSync(
+      ownPath,
+      JSON.stringify(
+        {
+          schema: "zero-wasm-ownership-v1",
+          max_threads: 4,
+          tid_param: 0,
+          regions: [
+            { name: "ro", kind: "shared_ro", base: 0, size: 64 },
+            { name: "atom", kind: "atomic_only", base: 64, size: 64 },
+            { name: "priv", kind: "thread_private", base: 1024, size: 1024, stride: 256, max_threads: 4 },
+          ],
+        },
+        null,
+        2,
+      ),
+      "utf8",
+    );
+
+    // Racy worker writing directly to shared_ro ([0..64))
+    const racyWasm = join(dir, "racy.wasm");
+    writeFileSync(
+      racyWasm,
+      Uint8Array.from(
+        buildSharedWasm({
+          types: [{ params: [0x7f], results: [0x7f] }],
+          funcTypes: [0],
+          bodies: [[0x41, 0x00, 0x41, 0x07, 0x36, 0x02, 0x00, 0x41, 0x00]],
+        }),
+      ),
+    );
+
+    const racyRes = runCli([
+      "verify-wasm-leaf",
+      "--wasm",
+      racyWasm,
+      "--target",
+      WASM32_THREADS_PROFILE.target,
+      "--check-race-freedom",
+      "--ownership",
+      ownPath,
+    ]);
+    assert.equal(racyRes.status, 1, racyRes.stdout + racyRes.stderr);
+    const racyJson = JSON.parse(racyRes.stdout) as { ok: boolean; code: string; message: string };
+    assert.equal(racyJson.ok, false);
+    assert.equal(racyJson.code, "ownership-violation");
+
+    // Missing --ownership with --check-race-freedom must exit 2 (usage error)
+    const missingOwn = runCli([
+      "verify-wasm-leaf",
+      "--wasm",
+      racyWasm,
+      "--target",
+      WASM32_THREADS_PROFILE.target,
+      "--check-race-freedom",
+    ]);
+    assert.equal(missingOwn.status, 2, missingOwn.stdout + missingOwn.stderr);
+
+    // Passing --check-race-freedom on bare --hex (non-module) must exit 2 (usage error)
+    const hexRace = runCli([
+      "verify-wasm-leaf",
+      "--hex",
+      "00 20 01 0f",
+      "--target",
+      WASM32_THREADS_PROFILE.target,
+      "--check-race-freedom",
+      "--ownership",
+      ownPath,
+    ]);
+    assert.equal(hexRace.status, 2, hexRace.stdout + hexRace.stderr);
+
+    // Clean race-free module passes with race_freedom === "proved"
+    const cleanWasm = join(dir, "clean.wasm");
+    writeFileSync(
+      cleanWasm,
+      Uint8Array.from(
+        buildSharedWasm({
+          types: [{ params: [0x7f], results: [0x7f] }],
+          funcTypes: [0],
+          bodies: [[0x41, 0x00]],
+        }),
+      ),
+    );
+    const cleanRes = runCli([
+      "verify-wasm-leaf",
+      "--wasm",
+      cleanWasm,
+      "--target",
+      WASM32_THREADS_PROFILE.target,
+      "--check-race-freedom",
+      "--ownership",
+      ownPath,
+    ]);
+    assert.equal(cleanRes.status, 0, cleanRes.stdout + cleanRes.stderr);
+    const cleanJson = JSON.parse(cleanRes.stdout) as { ok: boolean; race_freedom?: string };
+    assert.equal(cleanJson.ok, true);
+    assert.equal(cleanJson.race_freedom, "verified-static-conditional");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

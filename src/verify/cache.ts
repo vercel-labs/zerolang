@@ -96,6 +96,7 @@ export type CreateVerifyCacheOptions = {
   readonly platform?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly fingerprintOverride?: string | null;
+  readonly toolVersion?: string;
 };
 
 export type VerifyCacheKeyInput = {
@@ -287,6 +288,7 @@ export class VerifyCacheCapability {
   readonly command: VerifyCacheCommand;
   readonly cacheDir: string;
   readonly verifierFp: string;
+  readonly toolVersion: string;
   readonly maxBytes: number;
   readonly stats: VerifyCacheStats;
   private readonly blockedRoots: readonly string[];
@@ -304,10 +306,12 @@ export class VerifyCacheCapability {
     maxBytes: number,
     blockedRoots: readonly string[],
     keyPathOverride?: string,
+    toolVersion: string = "0.18.1",
   ) {
     this.command = command;
     this.cacheDir = cacheDir;
     this.verifierFp = verifierFp;
+    this.toolVersion = toolVersion;
     this.maxBytes = maxBytes;
     this.blockedRoots = blockedRoots;
     this.keyPathOverride = keyPathOverride;
@@ -538,5 +542,6 @@ export function createVerifyCacheCapability(
     maxKb * 1024,
     blocked,
     opts.keyPathOverride,
+    opts.toolVersion ?? "0.18.1",
   );
 }
