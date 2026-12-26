@@ -274,18 +274,39 @@ function defaultFlagEffect(opName: string): FlagEffect {
   if (
     opName === "rol" ||
     opName === "ror" ||
+    opName === "rcl" ||
+    opName === "rcr" ||
     opName === "bt" ||
     opName === "bts" ||
     opName === "btr" ||
     opName === "btc" ||
     opName === "clc" ||
     opName === "stc" ||
+    opName === "cmc" ||
     opName === "cld" ||
     opName === "std" ||
+    opName === "popfq" ||
     opName === "xadd" ||
     opName === "cmpxchg" ||
+    opName === "popcnt" ||
+    opName === "tzcnt" ||
+    opName === "lzcnt" ||
+    opName === "andn" ||
+    opName === "blsi" ||
+    opName === "blsmsk" ||
+    opName === "blsr" ||
     opName === "bzhi" ||
     opName === "bextr" ||
+    opName === "comiss" ||
+    opName === "comisd" ||
+    opName === "ucomiss" ||
+    opName === "ucomisd" ||
+    opName === "vptest" ||
+    opName === "kortestb" ||
+    opName === "kortestw" ||
+    opName === "kortestd" ||
+    opName === "kortestq" ||
+    opName === "syscall" ||
     opName === "scasb" ||
     opName === "scasw" ||
     opName === "scasd" ||
@@ -1180,6 +1201,7 @@ function decodePopcnt(
     readsRegs: reads,
     writesRegs: [normalizeReg(dest)],
     memAccess: op0.mem === null ? [] : [op0.mem],
+    flagEffect: "clobber",
   });
 }
 
@@ -2970,7 +2992,7 @@ function decodeGroup1(
       "opcode-not-allowed",
       offset,
       cur.bytes,
-      `group-1 /${group} (adc) is not part of the v1 leaf allowlist`,
+      `group-1 /${group} is not part of the v1 leaf allowlist`,
     );
   }
   if (name === "cmp" && op0.mem !== null) {
@@ -3444,14 +3466,6 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     if (family === 0x28) return decodeAlu(cur, offset, pfx, op, "sub");
     if (family === 0x30) return decodeAlu(cur, offset, pfx, op, "xor");
     if (family === 0x38) return decodeAlu(cur, offset, pfx, op, "cmp");
-    if (family === 0x10) {
-      return failure(
-        "opcode-not-allowed",
-        offset,
-        bytes,
-        "adc is not part of the v1 leaf allowlist",
-      );
-    }
   }
 
   if (op === 0x68 || op === 0x6a) {
@@ -4208,37 +4222,54 @@ function rexPrefixProblem(bytes: readonly number[], offset: number): string {
   return "";
 }
 
+export type DecodeOneX64Result = { ok: true; insn: DecodedInsn } | DecodeFailure;
+
+/**
+ * Decodes a single x86-64 instruction starting at `offset` inside `bytes`, applying the same
+ * length, `0x66` prefix, and REX prefix validation as `decodeLeaf`.
+ */
+export function decodeOneX64(bytes: readonly number[], offset: number = 0): DecodeOneX64Result {
+  if (!Number.isInteger(offset) || offset < 0 || offset >= bytes.length) {
+    return { ok: false, code: "undecodable", offset, bytesHex: "", message: "offset out of range" };
+  }
+  const result = decodeOne(bytes, offset);
+  if ("ok" in result && result.ok === false) {
+    return result;
+  }
+  const insn = result as DecodedInsn;
+  if (insn.length <= 0) {
+    return failure("undecodable", offset, bytes, "zero-length instruction");
+  }
+  if ((bytes[offset] as number) === 0x66) {
+    // The 66 prefix matters only where the operand size follows it, or where it is a
+    // mandatory SSE2 opcode selector.
+    const shapeHere = shapeOf(bytes, opcodePosition(bytes, offset), offset);
+    if (!shapeHere.widen && !shapeHere.mandatory66) {
+      return failure(
+        "opcode-not-allowed",
+        offset,
+        bytes,
+        "a 66 prefix is not allowed on this instruction",
+      );
+    }
+  }
+  const rexProblem = rexPrefixProblem(bytes, offset);
+  if (rexProblem !== "") {
+    return failure("opcode-not-allowed", offset, bytes, rexProblem);
+  }
+  return { ok: true, insn };
+}
+
 export function decodeLeaf(bytes: readonly number[]): DecodeResult {
   const insns: DecodedInsn[] = [];
   let offset = 0;
   while (offset < bytes.length) {
-    const result = decodeOne(bytes, offset);
-    if ("ok" in result && result.ok === false) {
-      return result;
+    const one = decodeOneX64(bytes, offset);
+    if (one.ok === false) {
+      return one;
     }
-    const insn = result as DecodedInsn;
-    if (insn.length <= 0) {
-      return failure("undecodable", offset, bytes, "zero-length instruction");
-    }
-    if ((bytes[offset] as number) === 0x66) {
-      // The 66 prefix matters only where the operand size follows it, or where it is a
-      // mandatory SSE2 opcode selector.
-      const shapeHere = shapeOf(bytes, opcodePosition(bytes, offset), offset);
-      if (!shapeHere.widen && !shapeHere.mandatory66) {
-        return failure(
-          "opcode-not-allowed",
-          offset,
-          bytes,
-          "a 66 prefix is not allowed on this instruction",
-        );
-      }
-    }
-    const rexProblem = rexPrefixProblem(bytes, offset);
-    if (rexProblem !== "") {
-      return failure("opcode-not-allowed", offset, bytes, rexProblem);
-    }
-    insns.push(insn);
-    offset += insn.length;
+    insns.push(one.insn);
+    offset += one.insn.length;
   }
   return { ok: true, insns };
 }

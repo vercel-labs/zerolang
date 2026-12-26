@@ -5,6 +5,7 @@
  * registers, stack effect, memory accesses, and syscalls touched.
  */
 import { analyzeHexText } from "./analyze.ts";
+import type { WasmFeatureSet } from "../wasm/types.ts";
 import { estimateTokens } from "./tokens.ts";
 import type { AnalyzeFailure, FileIndexSummary, HexIndexArchId } from "./types.ts";
 
@@ -43,8 +44,9 @@ export function buildHexIndex(
   file: string,
   target: HexIndexArchId,
   base: number | null = null,
+  wasmFeatures?: WasmFeatureSet,
 ): IndexResult {
-  const analyzed = analyzeHexText(text, file, target, base);
+  const analyzed = analyzeHexText(text, file, target, base, undefined, wasmFeatures);
   if (analyzed.ok === false) {
     return analyzed;
   }

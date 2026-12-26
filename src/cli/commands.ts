@@ -105,6 +105,7 @@ import {
   runWasmThreadsDeterminismTest,
   type WasmThreadArgSpec,
 } from "../wasm/test-threads.ts";
+import { hasAnyWasmFeature, parseWasmFeaturesFlags, type ParseWasmFeaturesResult } from "../wasm/types.ts";
 import type { WasmTraceMemoryWrite } from "../wasm/trace.ts";
 import {
   WASM_TEMPLATES,
@@ -426,6 +427,23 @@ function flagValues(args: Args, name: string): string[] {
     }
   }
   return out;
+}
+
+function parseWasmFeaturesFromArgs(args: Args): ParseWasmFeaturesResult {
+  const values: string[] = [];
+  for (const flag of args.flags) {
+    if (flag.name === "wasm-features") {
+      if (flag.value === null) {
+        return {
+          ok: false,
+          code: "usage",
+          message: "--wasm-features requires a feature list (e.g. tail-call)",
+        };
+      }
+      values.push(flag.value);
+    }
+  }
+  return parseWasmFeaturesFlags(values);
 }
 
 /** Absorbs a stdout write error: a consumer that closed the pipe is not a failure here. */
@@ -1835,8 +1853,15 @@ function lintOffsetsCommand(args: Args): number {
     target === "wasm32-threads" || target === "wasm64-threads" || (target !== null && isWasmThreadsTarget(target));
   const isWasm64 = target === "wasm64" || target === "wasm64-threads" || (target !== null && isWasm64Target(target));
   const isWasm = target === "wasm32" || target === "wasm32-threads" || isWasm64 || (target !== null && isWasmTarget(target));
+  const parsedWasmFeatures = parseWasmFeaturesFromArgs(args);
+  if (parsedWasmFeatures.ok === false) {
+    return usageError("lint-offsets: " + parsedWasmFeatures.message);
+  }
+  if (!isWasm && hasAnyWasmFeature(parsedWasmFeatures.features)) {
+    return usageError("lint-offsets: --wasm-features requires a WebAssembly --target");
+  }
   const report = isWasm
-    ? checkWasmOffsets(parsed.map, base, true, isWasm64, isThreads)
+    ? checkWasmOffsets(parsed.map, base, true, isWasm64, isThreads, parsedWasmFeatures.features)
     : target === "linux-aarch64"
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
@@ -2872,6 +2897,11 @@ function testWasmThreadsCommand(args: Args): number {
     maxMemoryBytes = parsedMem;
   }
 
+  const parsedWasmFeatures = parseWasmFeaturesFromArgs(args);
+  if (parsedWasmFeatures.ok === false) {
+    return usageError("test --threads: " + parsedWasmFeatures.message);
+  }
+
   const report = runWasmThreadsDeterminismTest(rawBytes, {
     threadCounts: parsedCounts.counts,
     exportName,
@@ -2888,6 +2918,7 @@ function testWasmThreadsCommand(args: Args): number {
     abortOnTrap: hasFlag(args, "abort-on-trap"),
     mainThreadNoWait: hasFlag(args, "main-thread-no-wait"),
     detectRaces: hasFlag(args, "detect-races"),
+    features: parsedWasmFeatures.features,
   });
   emit(JSON.stringify(report, null, 2));
   return report.ok ? EXIT_OK : EXIT_REJECTED;
@@ -3798,6 +3829,11 @@ function wasmProfileCommand(args: Args): number {
     sourceMap = framed.map;
   }
 
+  const parsedWasmFeatures = parseWasmFeaturesFromArgs(args);
+  if (parsedWasmFeatures.ok === false) {
+    return usageError("profile --wasm: " + parsedWasmFeatures.message);
+  }
+
   const report = profileWasmModule(read.bytes, wasmPath, {
     exportName,
     args: argValues,
@@ -3808,6 +3844,7 @@ function wasmProfileCommand(args: Args): number {
     timeoutMs,
     maxMemoryBytes,
     maxCallDepth,
+    features: parsedWasmFeatures.features,
   });
   emit(JSON.stringify(report, null, 2));
   return report.ok ? EXIT_OK : EXIT_REJECTED;

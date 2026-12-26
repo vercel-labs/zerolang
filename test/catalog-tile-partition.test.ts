@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +17,7 @@ import { ROOT, runCli } from "./harness.ts";
 
 const BUNDLE_DIR = join(ROOT, "catalog/wasm/tile_partition@0.0.0");
 const HEX_PATH = join(BUNDLE_DIR, "src/wasm32/tile_partition.hex");
+const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
 
 function loadTilePartitionBytes(): Uint8Array {
   const parsed = parseHexInput(readFileSync(HEX_PATH, "utf8"));
@@ -152,5 +154,67 @@ test("wasm/tile_partition@0.0.0 forms exact disjoint monotone partition of [0, n
       }
       assert.equal(total, n);
     }
+  }
+});
+
+test("wasm/tile_partition@0.0.0 discharges full functional Z3 proof and refutes 1-byte clamp mutation", { skip: !HAS_Z3 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-tile-z3-"));
+  try {
+    const bytes = loadTilePartitionBytes();
+    const okPath = join(dir, "tile_partition.wasm");
+    writeFileSync(okPath, bytes);
+
+    const ok = runCli([
+      "--experimental=prove",
+      "prove",
+      "--no-cache",
+      "--target",
+      "wasm32",
+      "--wasm",
+      okPath,
+      "--func",
+      "tile_bound",
+      "--spec",
+      join(BUNDLE_DIR, "spec.json"),
+      "--hints",
+      join(BUNDLE_DIR, "proof/wasm32/proof.json"),
+      "--solver",
+      "z3",
+    ]);
+    assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+    const okJson = JSON.parse(ok.stdout) as { verdict: string; path_coverage: { mode: string } };
+    assert.equal(okJson.verdict, "PROVED");
+    assert.equal(okJson.path_coverage.mode, "entry-witness");
+
+    // Negative: mutate the `i >=u nth` clamp return from `local.get 1` (n) to `local.get 0` (i) -> MUST REFUTE!
+    const mutatedHex = readFileSync(HEX_PATH, "utf8").replace("20 00 20 02 4f 04 40 20 01 0f 0b", "20 00 20 02 4f 04 40 20 00 0f 0b");
+    const parsedMut = parseHexInput(mutatedHex);
+    assert.equal(parsedMut.ok, true);
+    if (!parsedMut.ok) return;
+    const badPath = join(dir, "tile_partition_bad.wasm");
+    writeFileSync(badPath, Uint8Array.from(parsedMut.bytes));
+
+    const bad = runCli([
+      "--experimental=prove",
+      "prove",
+      "--no-cache",
+      "--target",
+      "wasm32",
+      "--wasm",
+      badPath,
+      "--func",
+      "tile_bound",
+      "--spec",
+      join(BUNDLE_DIR, "spec.json"),
+      "--hints",
+      join(BUNDLE_DIR, "proof/wasm32/proof.json"),
+      "--solver",
+      "z3",
+    ]);
+    assert.equal(bad.status, 1, bad.stdout + bad.stderr);
+    const badJson = JSON.parse(bad.stdout) as { verdict: string };
+    assert.equal(badJson.verdict, "REFUTED");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

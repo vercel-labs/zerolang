@@ -11,8 +11,8 @@
     "src/wasm32/tile_partition.hex": "sha256:8cdd6c7b92b3673be23c224a1c8e1853461b155332adaeb3e173e1ad9e644882",
     "tests/public.json": "sha256:b40925cf7cac8d1b8e346b4b8ac84caca81d6d56db1e5268f55f63649c421514",
     "wasm32/convention.md": "sha256:ea0db4adac0b991a647043aa15c6ca4dfe37ce62757552243d50f4ffd3709435",
-    "wasm32/proof-card.md": "sha256:5ddcc4b84485465a0f2e7b0f2d22614c8c5fdaf10e4329b3af1f29b6993b9b81"
+    "wasm32/proof-card.md": "sha256:f533f7eb3cb5f8f1cafd8166169bb0ef4840053d5e89572aef052a05dc4685e5"
   },
-  "bundle_digest": "sha256:3026f7fad613b65de5e42a0849a9908fde7a49effc4dd060a3819f2eb3180b96",
+  "bundle_digest": "sha256:b77e65ce5df8d296cab1b87048bc44be6f16524d5c86d053d3a5e921fb122c52",
   "tests_digest": "sha256:b34ca860f9d55be762910a78a39a9f88de858f738286872e78559a252eb9d88d"
 }
