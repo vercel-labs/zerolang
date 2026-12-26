@@ -13,6 +13,7 @@ import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { parseHexWithMap, type ByteSourceMap } from "../src/verify/source-map.ts";
 import { formatWasmSource, lintWasmSource } from "../src/wasm/hex-tools.ts";
 import { isWasm64Target, isWasmThreadsTarget } from "../src/wasm/targets.ts";
+import { EMPTY_WASM_FEATURES, normalizeWasmFeatures, type WasmFeatureSet } from "../src/wasm/types.ts";
 import { ROOT, runCli } from "./harness.ts";
 
 function catalogWasmTarget(hexPath: string): string | null {
@@ -23,6 +24,19 @@ function catalogWasmTarget(hexPath: string): string | null {
   const contractPath = join(norm.slice(0, idx), "contract.json");
   const parsed = JSON.parse(readFileSync(contractPath, "utf8")) as { target?: string };
   return parsed.target ?? "wasm32-core";
+}
+
+function catalogWasmFeatures(hexPath: string): WasmFeatureSet {
+  const norm = hexPath.replaceAll("\\", "/");
+  const idx = norm.indexOf("/src/");
+  if (idx < 0) return EMPTY_WASM_FEATURES;
+  const contractPath = join(norm.slice(0, idx), "contract.json");
+  const parsed = JSON.parse(readFileSync(contractPath, "utf8")) as { wasm_features?: string[] };
+  if (!Array.isArray(parsed.wasm_features) || parsed.wasm_features.length === 0) return EMPTY_WASM_FEATURES;
+  return normalizeWasmFeatures({
+    tailCall: parsed.wasm_features.includes("tail-call"),
+    relaxedSimd: parsed.wasm_features.includes("relaxed-simd"),
+  });
 }
 
 function mapOf(text: string, file: string = "prog.hex"): ByteSourceMap {
@@ -117,7 +131,7 @@ test("fmt leaves every catalog bundle unchanged", () => {
     const isArm64 = name.includes("/aarch64/") || name.includes("\\aarch64\\");
     const wasmTarget = catalogWasmTarget(path);
     const result = wasmTarget !== null
-      ? formatWasmSource(mapOf(text, name), text, true, undefined, isWasm64Target(wasmTarget), isWasmThreadsTarget(wasmTarget))
+      ? formatWasmSource(mapOf(text, name), text, true, undefined, isWasm64Target(wasmTarget), isWasmThreadsTarget(wasmTarget), null, catalogWasmFeatures(path))
       : isArm64
         ? formatArm64Source(mapOf(text, name), text)
         : formatSource(mapOf(text, name), text);
@@ -289,7 +303,7 @@ test("lint finds no problem in every catalog bundle or in a canonical source", (
     const wasmTarget = catalogWasmTarget(path);
     let report: LintReport;
     if (wasmTarget !== null) {
-      const outcome = lintWasmSource(mapOf(text, name), null, true, isWasm64Target(wasmTarget), isWasmThreadsTarget(wasmTarget));
+      const outcome = lintWasmSource(mapOf(text, name), null, true, isWasm64Target(wasmTarget), isWasmThreadsTarget(wasmTarget), catalogWasmFeatures(path));
       assert.equal(outcome.ok, true, outcome.ok === false ? outcome.message : "");
       report = (outcome as { ok: true; report: LintReport }).report;
     } else if (isArm64) {
