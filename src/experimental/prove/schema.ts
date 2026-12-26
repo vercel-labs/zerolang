@@ -1746,6 +1746,9 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "entry_abi_granted",
   "ptr_align",
   "host_memory_model_unverified",
+  "ownership_partition_sha256",
+  "rely_guarantee_sha256",
+  "assumptions",
 ];
 
 const THREADS_ONLY_RECEIPT_KEYS: readonly string[] = [
@@ -1757,6 +1760,9 @@ const THREADS_ONLY_RECEIPT_KEYS: readonly string[] = [
   "entry_abi_granted",
   "ptr_align",
   "host_memory_model_unverified",
+  "ownership_partition_sha256",
+  "rely_guarantee_sha256",
+  "assumptions",
 ];
 
 function isSha256Digest(s: string | null): boolean {
@@ -1854,7 +1860,7 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
   if (proofMode !== "full" && proofMode !== "functional" && proofMode !== "side-channel") {
     return { ok: false, code: "receipt-invalid", message: `invalid proof_mode '${String(proofMode)}'` };
   }
-  const okVerdicts = new Set<string>(["PROVED", "FUNCTIONAL_PROVED", "SIDE_CHANNEL_PROVED"]);
+  const okVerdicts = new Set<string>(["PROVED", "FUNCTIONAL_PROVED", "SIDE_CHANNEL_PROVED", "CONDITIONAL_PROVED"]);
   const failVerdicts = new Set<string>(["UNPROVED", "EMITTED", "REFUTED", "VACUOUS", "UNKNOWN", "ERROR"]);
   if (okVal && !okVerdicts.has(verdict)) {
     return { ok: false, code: "receipt-invalid", message: `ok=true incompatible with verdict '${verdict}'` };
@@ -1862,7 +1868,7 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
   if (!okVal && !failVerdicts.has(verdict)) {
     return { ok: false, code: "receipt-invalid", message: `ok=false incompatible with verdict '${verdict}'` };
   }
-  if (okVal && (verdict === "PROVED" || verdict === "FUNCTIONAL_PROVED") && (solver === "none" || solverMode === "none")) {
+  if (okVal && (verdict === "PROVED" || verdict === "FUNCTIONAL_PROVED" || verdict === "CONDITIONAL_PROVED") && (solver === "none" || solverMode === "none")) {
     return { ok: false, code: "receipt-invalid", message: `verdict '${verdict}' requires an active solver, not 'none'` };
   }
   const msgVal = objGet(root, "message");
@@ -2266,11 +2272,63 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
     const ea = asBool(objGet(root, "entry_abi_granted"));
     const pa = objGet(root, "ptr_align");
     const hm = asBool(objGet(root, "host_memory_model_unverified"));
-    if (cm !== "single-thread-atomics" && cm !== "interference-havoc") {
+    if (
+      cm !== "single-thread-atomics" &&
+      cm !== "interference-havoc" &&
+      cm !== "disjoint-regions" &&
+      cm !== "rely-guarantee"
+    ) {
       return {
         ok: false,
         code: "receipt-invalid",
-        message: `threads lowering requires concurrency_model 'single-thread-atomics' or 'interference-havoc', got '${String(cm)}'`,
+        message: `threads lowering requires concurrency_model 'single-thread-atomics', 'interference-havoc', 'disjoint-regions', or 'rely-guarantee', got '${String(cm)}'`,
+      };
+    }
+    const isConditionalCm = cm === "disjoint-regions" || cm === "rely-guarantee";
+    if (isConditionalCm) {
+      if (okVal && verdict !== "CONDITIONAL_PROVED") {
+        return {
+          ok: false,
+          code: "receipt-invalid",
+          message: `concurrency_model '${cm}' with ok=true requires verdict 'CONDITIONAL_PROVED', got '${verdict}'`,
+        };
+      }
+      if (!isSha256Digest(asString(objGet(root, "ownership_partition_sha256")))) {
+        return {
+          ok: false,
+          code: "receipt-invalid",
+          message: `concurrency_model '${cm}' requires sha256 ownership_partition_sha256`,
+        };
+      }
+      if (cm === "rely-guarantee" && !isSha256Digest(asString(objGet(root, "rely_guarantee_sha256")))) {
+        return {
+          ok: false,
+          code: "receipt-invalid",
+          message: "concurrency_model 'rely-guarantee' requires sha256 rely_guarantee_sha256",
+        };
+      }
+      const assumpArr = asArr(objGet(root, "assumptions"));
+      if (assumpArr === null || assumpArr.length === 0) {
+        return {
+          ok: false,
+          code: "receipt-invalid",
+          message: `concurrency_model '${cm}' requires non-empty assumptions array`,
+        };
+      }
+      for (let i = 0; i < assumpArr.length; i++) {
+        if (asString(assumpArr[i] ?? null) === null) {
+          return {
+            ok: false,
+            code: "receipt-invalid",
+            message: `assumptions[${String(i)}] must be a string`,
+          };
+        }
+      }
+    } else if (verdict === "CONDITIONAL_PROVED") {
+      return {
+        ok: false,
+        code: "receipt-invalid",
+        message: `verdict 'CONDITIONAL_PROVED' is only valid for disjoint-regions or rely-guarantee concurrency models`,
       };
     }
     if (sm === null) {
@@ -2298,6 +2356,13 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
       return { ok: false, code: "receipt-invalid", message: "threads lowering requires host_memory_model_unverified: true" };
     }
   } else {
+    if (verdict === "CONDITIONAL_PROVED") {
+      return {
+        ok: false,
+        code: "receipt-invalid",
+        message: "verdict 'CONDITIONAL_PROVED' is only allowed on wasm*-threads-v1 lowerings",
+      };
+    }
     for (let i = 0; i < THREADS_ONLY_RECEIPT_KEYS.length; i++) {
       const k = THREADS_ONLY_RECEIPT_KEYS[i] as string;
       if (objGet(root, k) !== null) {

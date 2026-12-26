@@ -31,6 +31,7 @@ import {
   parseSideChannelFromReceipt,
   parseThreadsSealFromReceipt,
 } from "./coverage-bridge.ts";
+import { isConditionalConcurrencyModel } from "./wasm-threads-rg.ts";
 import { PROOF_RECEIPT_SCHEMA } from "./types.ts";
 
 export const VERIFY_RECEIPT_REPORT_SCHEMA = "zerolang-verify-receipt-v1";
@@ -51,6 +52,7 @@ export type VerifyReceiptOptions = {
   keyPath: string | null;
   requireTrustedSolver: boolean;
   disallowCacheHit: boolean;
+  allowConditional?: boolean;
 };
 
 export type VerifyReceiptResult =
@@ -203,7 +205,22 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
 
   const okVal = asBool(objGet(root, "ok"));
   const verdict = asString(objGet(root, "verdict"));
-  if (okVal !== true || (verdict !== "PROVED" && verdict !== "FUNCTIONAL_PROVED" && verdict !== "SIDE_CHANNEL_PROVED")) {
+  const concurrencyModel = asString(objGet(root, "concurrency_model"));
+  const isConditional = verdict === "CONDITIONAL_PROVED" || isConditionalConcurrencyModel(concurrencyModel);
+  if (isConditional) {
+    if (opts.allowConditional !== true) {
+      return fail(
+        "verify-receipt-conditional-refused",
+        `receipt is conditional (${verdict ?? "(missing)"}, concurrency_model=${concurrencyModel ?? "(missing)"}); pass --allow-conditional to verify conditional concurrency proofs`,
+      );
+    }
+    if (okVal !== true || verdict !== "CONDITIONAL_PROVED" || !isConditionalConcurrencyModel(concurrencyModel)) {
+      return fail(
+        "verify-receipt-conditional-mismatch",
+        `conditional receipt must have ok=true, verdict=CONDITIONAL_PROVED, and concurrency_model disjoint-regions|rely-guarantee`,
+      );
+    }
+  } else if (okVal !== true || (verdict !== "PROVED" && verdict !== "FUNCTIONAL_PROVED" && verdict !== "SIDE_CHANNEL_PROVED")) {
     return fail("verify-receipt-not-proved", `receipt verdict is not PROVED (ok=${String(okVal)}, verdict=${verdict ?? "(missing)"})`);
   }
 
@@ -269,6 +286,32 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   const sideChannel = parseSideChannelFromReceipt(objGet(root, "side_channel"));
   if (sideChannel === null) return fail("verify-receipt-missing-side-channel", "receipt is missing a valid side_channel object");
   const threadsSeal = parseThreadsSealFromReceipt(root);
+  if (isConditional) {
+    if (
+      threadsSeal === null ||
+      threadsSeal.ownership_partition_sha256 === undefined ||
+      threadsSeal.ownership_partition_sha256 === null ||
+      !/^sha256:[0-9a-f]{64}$/.test(threadsSeal.ownership_partition_sha256) ||
+      threadsSeal.assumptions === undefined ||
+      threadsSeal.assumptions.length === 0
+    ) {
+      return fail(
+        "verify-receipt-conditional-incomplete",
+        "conditional receipt must carry sealed ownership_partition_sha256 and non-empty assumptions",
+      );
+    }
+    if (
+      threadsSeal.concurrency_model === "rely-guarantee" &&
+      (threadsSeal.rely_guarantee_sha256 === undefined ||
+        threadsSeal.rely_guarantee_sha256 === null ||
+        !/^sha256:[0-9a-f]{64}$/.test(threadsSeal.rely_guarantee_sha256))
+    ) {
+      return fail(
+        "verify-receipt-conditional-incomplete",
+        "rely-guarantee conditional receipt must carry sealed rely_guarantee_sha256",
+      );
+    }
+  }
 
   // Load evaluator key strictly read-only (never creates a key!)
   let evaluatorKey: string | null = null;

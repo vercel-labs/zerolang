@@ -17,7 +17,16 @@
 import { createHash } from "node:crypto";
 import { isWasmStructuralDelimiter } from "../../coverage/map.ts";
 import { decodeWasmModule, type WasmDecodedCodeBody, type WasmDecodedModule, type WasmInsn } from "../../wasm/decode.ts";
+import { verifyWasmThreadsOwnership, type WasmOwnershipSpec } from "../../wasm/ownership.ts";
+import { WASM32_THREADS_PROFILE, WASM64_THREADS_PROFILE } from "../../wasm/targets.ts";
 import { validateWasmModuleBytes } from "../../wasm/validate.ts";
+import {
+  buildRgGuaranteeObligation,
+  buildRgRelyAssumption,
+  isConditionalConcurrencyModel,
+  validateRgInvariantsAgainstOwnership,
+  type WasmRelyGuaranteeSpec,
+} from "./wasm-threads-rg.ts";
 import {
   EMPTY_WASM_FEATURES,
   WASM_PAGE_BYTES,
@@ -667,12 +676,20 @@ function makeV128FromLanes(lanes: string[], boolLanes?: string[]): StackVal {
 }
 
 export type WasmThreadsBlockingContext = "main" | "worker";
-export type WasmThreadsConcurrencyModel = "single-thread-atomics" | "interference-havoc";
+export type WasmThreadsConcurrencyModel =
+  | "single-thread-atomics"
+  | "interference-havoc"
+  | "disjoint-regions"
+  | "rely-guarantee";
 export type WasmThreadsProveOptions = {
   blockingContext?: WasmThreadsBlockingContext;
   concurrencyModel?: WasmThreadsConcurrencyModel;
   fpModel?: WasmFpModel;
   features?: Partial<WasmFeatureSet> | null;
+  ownership?: WasmOwnershipSpec | null;
+  ownershipSha256?: string | null;
+  relyGuarantee?: WasmRelyGuaranteeSpec | null;
+  relyGuaranteeSha256?: string | null;
 };
 
 function freshOpaqueBv(s: WasmSymState, prefix: string, sort: string): string | null {
@@ -833,6 +850,8 @@ function stepWasmInsn(
   blockingContext: WasmThreadsBlockingContext = "main",
   mem0IsShared: boolean = false,
   fpModel: WasmFpModel = "refuse",
+  conditionalMode: boolean = false,
+  relyGuarantee: WasmRelyGuaranteeSpec | null = null,
 ): WasmStepResult {
   const ins = insns[curIdx] as WasmInsn;
   const m = ins.mnemonic;
@@ -1169,7 +1188,7 @@ function stepWasmInsn(
       const base = s.stack.pop();
       if (!cnt || !base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
       emitAtomicAddrAndChecks(base.expr, 4);
-      if (interferenceHavoc && mem0IsShared) {
+      if ((interferenceHavoc || conditionalMode) && mem0IsShared) {
         const sym = prefix + "_wnotify_" + String(s.nextFillId);
         s.nextFillId += 1;
         const decl = "(declare-const " + sym + " (_ BitVec 32))";
@@ -1192,12 +1211,12 @@ function stepWasmInsn(
       const exp = s.stack.pop();
       const base = s.stack.pop();
       if (!timeout || !exp || !base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
-      if (interferenceHavoc && mem0IsShared) {
+      if ((interferenceHavoc || conditionalMode) && mem0IsShared) {
         if (blockingContext !== "worker") {
           return {
             ok: false,
             code: "prove-wait-requires-worker-context",
-            message: `${m} cannot block on the main thread under interference-havoc: declare the module worker-only with --blocking-context worker`,
+            message: `${m} cannot block on the main thread under shared-memory concurrency: declare the module worker-only with --blocking-context worker`,
           };
         }
         emitAtomicAddrAndChecks(base.expr, nb);
@@ -1243,12 +1262,28 @@ function stepWasmInsn(
         const base = s.stack.pop();
         if (!base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
         const addr = emitAtomicAddrAndChecks(base.expr, nb);
-        if (interferenceHavoc) {
-          if (havocMem(s, prefix, isMemory64) === null) {
-            return { ok: false, code: "prove-term-budget", message: "wasm havoc term size budget exceeded" };
+        let raw: string;
+        if (conditionalMode) {
+          const freshRaw = freshOpaqueBv(s, prefix + "_aload", "(_ BitVec " + String(nb * 8) + ")");
+          if (freshRaw === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
+          if (relyGuarantee !== null) {
+            const relyCond = buildRgRelyAssumption(addr, nb, freshRaw, relyGuarantee, isMemory64);
+            if (relyCond !== null) {
+              if (!chargeWasmChars(s.termBudget, relyCond.length)) {
+                return { ok: false, code: "prove-term-budget", message: "wasm rely-guarantee term size budget exceeded" };
+              }
+              s.extraAsserts.push(relyCond);
+            }
           }
+          raw = freshRaw;
+        } else {
+          if (interferenceHavoc) {
+            if (havocMem(s, prefix, isMemory64) === null) {
+              return { ok: false, code: "prove-term-budget", message: "wasm havoc term size budget exceeded" };
+            }
+          }
+          raw = loadMem(s.mem, addr, nb, isMemory64);
         }
-        const raw = loadMem(s.mem, addr, nb, isMemory64);
         const shared = shareWasmExpr(s, valType, zextOf(raw), prefix);
         if (shared === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
         s.stack.push({ type: valType, expr: shared });
@@ -1260,7 +1295,20 @@ function stepWasmInsn(
         const base = s.stack.pop();
         if (!val || !base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
         const addr = emitAtomicAddrAndChecks(base.expr, nb);
-        s.mem = storeMem(s.mem, addr, narrowOf(val.expr), nb, isMemory64);
+        const writtenNarrow = narrowOf(val.expr);
+        if (conditionalMode) {
+          if (relyGuarantee !== null) {
+            const gRes = buildRgGuaranteeObligation(addr, nb, null, writtenNarrow, relyGuarantee, isMemory64);
+            if (!gRes.ok) return { ok: false, code: "prove-rg-guarantee-unsupported", message: gRes.message };
+            if (gRes.formula !== null) s.trapChecks.push(gRes.formula);
+          }
+          // Concurrent threads may immediately overwrite the atomic_only cell: store a fresh opaque value.
+          const postAtomic = freshOpaqueBv(s, prefix + "_astore", "(_ BitVec " + String(nb * 8) + ")");
+          if (postAtomic === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
+          s.mem = storeMem(s.mem, addr, postAtomic, nb, isMemory64);
+        } else {
+          s.mem = storeMem(s.mem, addr, writtenNarrow, nb, isMemory64);
+        }
         return { ok: true, next: [s] };
       }
       if (sub <= 0x47) {
@@ -1269,12 +1317,28 @@ function stepWasmInsn(
         const base = s.stack.pop();
         if (!val || !base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
         const addr = emitAtomicAddrAndChecks(base.expr, nb);
-        if (interferenceHavoc) {
-          if (havocMem(s, prefix, isMemory64) === null) {
-            return { ok: false, code: "prove-term-budget", message: "wasm havoc term size budget exceeded" };
+        let oldRaw: string;
+        if (conditionalMode) {
+          const freshOld = freshOpaqueBv(s, prefix + "_armw", "(_ BitVec " + String(nb * 8) + ")");
+          if (freshOld === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
+          if (relyGuarantee !== null) {
+            const relyCond = buildRgRelyAssumption(addr, nb, freshOld, relyGuarantee, isMemory64);
+            if (relyCond !== null) {
+              if (!chargeWasmChars(s.termBudget, relyCond.length)) {
+                return { ok: false, code: "prove-term-budget", message: "wasm rely-guarantee term size budget exceeded" };
+              }
+              s.extraAsserts.push(relyCond);
+            }
           }
+          oldRaw = freshOld;
+        } else {
+          if (interferenceHavoc) {
+            if (havocMem(s, prefix, isMemory64) === null) {
+              return { ok: false, code: "prove-term-budget", message: "wasm havoc term size budget exceeded" };
+            }
+          }
+          oldRaw = loadMem(s.mem, addr, nb, isMemory64);
         }
-        const oldRaw = loadMem(s.mem, addr, nb, isMemory64);
         const oldShared = shareWasmExpr(s, valType, zextOf(oldRaw), prefix);
         if (oldShared === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
         const oldNarrow = narrowOf(oldShared);
@@ -1287,7 +1351,18 @@ function stepWasmInsn(
           fam === 3 ? "(bvor " + oldNarrow + " " + rhsNarrow + ")" :
           fam === 4 ? "(bvxor " + oldNarrow + " " + rhsNarrow + ")" :
           rhsNarrow;
-        s.mem = storeMem(s.mem, addr, newNarrow, nb, isMemory64);
+        if (conditionalMode) {
+          if (relyGuarantee !== null) {
+            const gRes = buildRgGuaranteeObligation(addr, nb, oldNarrow, newNarrow, relyGuarantee, isMemory64);
+            if (!gRes.ok) return { ok: false, code: "prove-rg-guarantee-unsupported", message: gRes.message };
+            if (gRes.formula !== null) s.trapChecks.push(gRes.formula);
+          }
+          const postAtomic = freshOpaqueBv(s, prefix + "_armw_post", "(_ BitVec " + String(nb * 8) + ")");
+          if (postAtomic === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
+          s.mem = storeMem(s.mem, addr, postAtomic, nb, isMemory64);
+        } else {
+          s.mem = storeMem(s.mem, addr, newNarrow, nb, isMemory64);
+        }
         s.stack.push({ type: valType, expr: oldShared });
         return { ok: true, next: [s] };
       }
@@ -1297,19 +1372,46 @@ function stepWasmInsn(
       const base = s.stack.pop();
       if (!rep || !exp || !base) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
       const addr = emitAtomicAddrAndChecks(base.expr, nb);
-      if (interferenceHavoc) {
-        if (havocMem(s, prefix, isMemory64) === null) {
-          return { ok: false, code: "prove-term-budget", message: "wasm havoc term size budget exceeded" };
+      let oldRaw: string;
+      if (conditionalMode) {
+        const freshOld = freshOpaqueBv(s, prefix + "_acx", "(_ BitVec " + String(nb * 8) + ")");
+        if (freshOld === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
+        if (relyGuarantee !== null) {
+          const relyCond = buildRgRelyAssumption(addr, nb, freshOld, relyGuarantee, isMemory64);
+          if (relyCond !== null) {
+            if (!chargeWasmChars(s.termBudget, relyCond.length)) {
+              return { ok: false, code: "prove-term-budget", message: "wasm rely-guarantee term size budget exceeded" };
+            }
+            s.extraAsserts.push(relyCond);
+          }
         }
+        oldRaw = freshOld;
+      } else {
+        if (interferenceHavoc) {
+          if (havocMem(s, prefix, isMemory64) === null) {
+            return { ok: false, code: "prove-term-budget", message: "wasm havoc term size budget exceeded" };
+          }
+        }
+        oldRaw = loadMem(s.mem, addr, nb, isMemory64);
       }
-      const oldRaw = loadMem(s.mem, addr, nb, isMemory64);
       const oldShared = shareWasmExpr(s, valType, zextOf(oldRaw), prefix);
       if (oldShared === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
       const oldNarrow = narrowOf(oldShared);
       const expNarrow = narrowOf(exp.expr);
       const repNarrow = narrowOf(rep.expr);
       const writeNarrow = "(ite (= " + oldNarrow + " " + expNarrow + ") " + repNarrow + " " + oldNarrow + ")";
-      s.mem = storeMem(s.mem, addr, writeNarrow, nb, isMemory64);
+      if (conditionalMode) {
+        if (relyGuarantee !== null) {
+          const gRes = buildRgGuaranteeObligation(addr, nb, oldNarrow, writeNarrow, relyGuarantee, isMemory64);
+          if (!gRes.ok) return { ok: false, code: "prove-rg-guarantee-unsupported", message: gRes.message };
+          if (gRes.formula !== null) s.trapChecks.push(gRes.formula);
+        }
+        const postAtomic = freshOpaqueBv(s, prefix + "_acx_post", "(_ BitVec " + String(nb * 8) + ")");
+        if (postAtomic === null) return { ok: false, code: "prove-term-budget", message: "wasm atomic term size budget exceeded" };
+        s.mem = storeMem(s.mem, addr, postAtomic, nb, isMemory64);
+      } else {
+        s.mem = storeMem(s.mem, addr, writeNarrow, nb, isMemory64);
+      }
       s.stack.push({ type: valType, expr: oldShared });
       return { ok: true, next: [s] };
     }
@@ -3191,6 +3293,8 @@ function runWasmAcyclic(
   blockingContext: WasmThreadsBlockingContext = "main",
   mem0IsShared: boolean = false,
   fpModel: WasmFpModel = "refuse",
+  conditionalMode: boolean = false,
+  relyGuarantee: WasmRelyGuaranteeSpec | null = null,
 ): { ok: true; exits: WasmSymState[]; unconditionalInsns: number[] } | { ok: false; code: string; message: string } {
   const work: { st: WasmSymState; steps: number; seen: Set<number> }[] = [{ st: start, steps: 0, seen: new Set<number>() }];
   const exits: WasmSymState[] = [];
@@ -3252,6 +3356,8 @@ function runWasmAcyclic(
       blockingContext,
       mem0IsShared,
       fpModel,
+      conditionalMode,
+      relyGuarantee,
     );
     if (!stepped.ok) return stepped;
     for (let i = 0; i < stepped.next.length; i++) {
@@ -3519,6 +3625,10 @@ export function emitWasm32ThreadsProofVcs(
     options?.blockingContext ?? "main",
     options?.fpModel ?? "refuse",
     normalizeWasmFeatures(options?.features),
+    options?.ownership ?? null,
+    options?.ownershipSha256 ?? null,
+    options?.relyGuarantee ?? null,
+    options?.relyGuaranteeSha256 ?? null,
   );
 }
 
@@ -3542,6 +3652,10 @@ export function emitWasm64ThreadsProofVcs(
     options?.blockingContext ?? "main",
     options?.fpModel ?? "refuse",
     normalizeWasmFeatures(options?.features),
+    options?.ownership ?? null,
+    options?.ownershipSha256 ?? null,
+    options?.relyGuarantee ?? null,
+    options?.relyGuaranteeSha256 ?? null,
   );
 }
 
@@ -3557,8 +3671,14 @@ function emitWasmProofVcsImpl(
   blockingContext: WasmThreadsBlockingContext = "main",
   fpModel: WasmFpModel = "refuse",
   wasmFeatures: WasmFeatureSet = EMPTY_WASM_FEATURES,
+  ownership: WasmOwnershipSpec | null = null,
+  ownershipSha256: string | null = null,
+  relyGuarantee: WasmRelyGuaranteeSpec | null = null,
+  relyGuaranteeSha256: string | null = null,
 ): VcEmitResult {
   const interferenceHavoc = allowThreads && concurrencyModel === "interference-havoc";
+  const conditionalMode = allowThreads && isConditionalConcurrencyModel(concurrencyModel);
+  const allowSharedMem = interferenceHavoc || conditionalMode;
   const targetName = allowThreads
     ? (isMemory64 ? "wasm64-threads" : "wasm32-threads")
     : (isMemory64 ? "wasm64" : "wasm32");
@@ -3608,11 +3728,11 @@ function emitWasmProofVcsImpl(
     const im = mod.imports[i] as (typeof mod.imports)[number];
     if (im.desc.kind === "memory") {
       if (im.desc.memoryType.limits.shared === true) {
-        if (!interferenceHavoc) {
+        if (!allowSharedMem) {
           return {
             ok: false,
             code: "prove-shared-memory-unsupported",
-            message: "Phase 1 single-thread-atomics prover strictly refuses shared linear memory modules (pass --concurrency-model interference-havoc for shared trap-safety)",
+            message: "Phase 1 single-thread-atomics prover strictly refuses shared linear memory modules (pass --concurrency-model interference-havoc, disjoint-regions, or rely-guarantee)",
           };
         }
         mem0IsShared = true;
@@ -3631,11 +3751,11 @@ function emitWasmProofVcsImpl(
   for (let i = 0; i < mod.memories.length; i++) {
     const lim = (mod.memories[i] as (typeof mod.memories)[number]).limits;
     if (lim.shared === true) {
-      if (!interferenceHavoc) {
+      if (!allowSharedMem) {
         return {
           ok: false,
           code: "prove-shared-memory-unsupported",
-          message: "Phase 1 single-thread-atomics prover strictly refuses shared linear memory modules (pass --concurrency-model interference-havoc for shared trap-safety)",
+          message: "Phase 1 single-thread-atomics prover strictly refuses shared linear memory modules (pass --concurrency-model interference-havoc, disjoint-regions, or rely-guarantee)",
         };
       }
       mem0IsShared = true;
@@ -3649,6 +3769,47 @@ function emitWasmProofVcsImpl(
     if (!isMemory64 && lim.memory64 === true) {
       return { ok: false, code: "prove-unsupported-target", message: "wasm64 (memory64) modules are not supported by the wasm32 prover" };
     }
+  }
+  let conditionalAssumptions: string[] | null = null;
+  if (conditionalMode) {
+    if (ownership === null) {
+      return {
+        ok: false,
+        code: "prove-ownership-required",
+        message: `--concurrency-model ${concurrencyModel} requires --ownership <path.json>`,
+      };
+    }
+    const ownProfile = isMemory64 ? WASM64_THREADS_PROFILE : WASM32_THREADS_PROFILE;
+    const ownRes = verifyWasmThreadsOwnership(mod, ownership, ownProfile);
+    if (!ownRes.ok) {
+      return {
+        ok: false,
+        code: "prove-ownership-violation",
+        message: `ownership partition check failed (${ownRes.code}): ${ownRes.message}`,
+      };
+    }
+    if (concurrencyModel === "rely-guarantee") {
+      if (relyGuarantee === null) {
+        return {
+          ok: false,
+          code: "prove-rg-required",
+          message: "--concurrency-model rely-guarantee requires --rely-guarantee <path.json>",
+        };
+      }
+      const rgValid = validateRgInvariantsAgainstOwnership(relyGuarantee, ownership);
+      if (!rgValid.ok) {
+        return { ok: false, code: "prove-rg-invalid", message: rgValid.message };
+      }
+    }
+    conditionalAssumptions = [];
+    for (let i = 0; i < ownRes.assumptions.length; i++) {
+      conditionalAssumptions.push(ownRes.assumptions[i] as string);
+    }
+    conditionalAssumptions.push(
+      concurrencyModel === "rely-guarantee"
+        ? "concurrent threads and host obey declared zerolang-wasm-rg-v1 rely-guarantee invariants on atomic_only regions"
+        : "concurrent threads and host obey declared zerolang-wasm-ownership-v1 disjoint-regions partition (no external mutation of thread_private or shared_ro)",
+    );
   }
   if (interferenceHavoc) {
     const memClauseErr = findSharedMemClauseViolation(spec, hints);
@@ -3671,14 +3832,14 @@ function emitWasmProofVcsImpl(
   if (funcType.results.length > 1) {
     return { ok: false, code: "prove-unmodeled-insn", message: "multi-value wasm returns are not supported yet" };
   }
-  if (interferenceHavoc && blockingContext !== "worker") {
+  if ((interferenceHavoc || conditionalMode) && blockingContext !== "worker") {
     for (let i = 0; i < body.insns.length; i++) {
       const ins = body.insns[i] as WasmInsn;
       if (ins.opcode === 0xfe && (ins.subOpcode === 0x01 || ins.subOpcode === 0x02)) {
         return {
           ok: false,
           code: "prove-wait-requires-worker-context",
-          message: `${ins.mnemonic} cannot block on the main thread under interference-havoc: declare the module worker-only with --blocking-context worker`,
+          message: `${ins.mnemonic} cannot block on the main thread under ${concurrencyModel}: pass --blocking-context worker`,
         };
       }
     }
@@ -4014,6 +4175,8 @@ function emitWasmProofVcsImpl(
     blockingContext,
     mem0IsShared,
     fpModel,
+    conditionalMode,
+    relyGuarantee,
   );
   if (!entryRun.ok) return entryRun;
 
@@ -4284,6 +4447,8 @@ function emitWasmProofVcsImpl(
         blockingContext,
         mem0IsShared,
         fpModel,
+        conditionalMode,
+        relyGuarantee,
       );
       if (!lpRun.ok) return lpRun;
       const targets = new Set<number>();
@@ -4380,7 +4545,7 @@ function emitWasmProofVcsImpl(
   // `interference-havoc`, `--fp-model opaque-bv`, and `--wasm-feature relaxed-simd`, where
   // fresh unconstrained choice symbols are sound for universal `unsat` obligations only).
   let pathCoveragePlan: EntryWitnessPlan | null = null;
-  if (!interferenceHavoc && fpModel !== "opaque-bv" && !wasmFeatures.relaxedSimd) {
+  if (!interferenceHavoc && !conditionalMode && fpModel !== "opaque-bv" && !wasmFeatures.relaxedSimd) {
     const allBranchArms: ProofPathArm[] = [];
     for (let i = 0; i < body.insns.length; i++) {
       const pi = body.insns[i] as WasmInsn;
@@ -4529,6 +4694,9 @@ function emitWasmProofVcsImpl(
     atomicsCount,
     sharedMemory: mem0IsShared,
     ...(allowThreads ? { concurrencyModel } : {}),
+    ...(conditionalAssumptions !== null ? { conditionalAssumptions } : {}),
+    ...(ownershipSha256 !== null ? { ownershipPartitionSha256: ownershipSha256 } : {}),
+    ...(relyGuaranteeSha256 !== null ? { relyGuaranteeSha256: relyGuaranteeSha256 } : {}),
     pathCoveragePlan,
   };
 }
