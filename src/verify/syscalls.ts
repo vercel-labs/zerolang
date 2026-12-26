@@ -2696,6 +2696,8 @@ export type ProvedSyscallSummary = {
   readonly memory_proof: Record<string, SyscallMemoryProofKind>;
   /** Sorted proved syscalls whose tier is unavailable on the Linux runner (`guest-exec`). */
   readonly unavailable_syscalls: string[];
+  /** True when `clone` is present, indicating native concurrency unmodeled by the single-threaded verifier. */
+  readonly native_threads_unmodeled?: boolean;
 };
 
 /**
@@ -2753,12 +2755,21 @@ export function deriveProvedSyscallSummary(sites: readonly SyscallSite[]): Prove
   requiredGrants.sort();
   unavailable.sort();
 
-  return {
-    proved_syscalls: proved,
-    required_grants: requiredGrants,
-    memory_proof: memoryProof,
-    unavailable_syscalls: unavailable,
-  };
+  const hasClone = proved.indexOf("clone") >= 0;
+  return hasClone
+    ? {
+        proved_syscalls: proved,
+        required_grants: requiredGrants,
+        memory_proof: memoryProof,
+        unavailable_syscalls: unavailable,
+        native_threads_unmodeled: true,
+      }
+    : {
+        proved_syscalls: proved,
+        required_grants: requiredGrants,
+        memory_proof: memoryProof,
+        unavailable_syscalls: unavailable,
+      };
 }
 
 export type SyscallOffsetRange = {

@@ -152,7 +152,7 @@ may stop before the end of the module, and an offset past it has no line. `zero 
 ## `zero verify-wasm-leaf`
 
 ```sh
-zero verify-wasm-leaf (--wasm <path> | --file <path> | --hex "<bytes>") [--target <id>] [--profile <id>] [--func <selector>] [--params <types>] [--results <types>] [--memory-pages <n>] [--memory-subregions <spec>] [--assume-leaf-abi] [--ptr-align <1|2|4|8>] [--worker-only] [--calls <path>]
+zero verify-wasm-leaf (--wasm <path> | --file <path> | --hex "<bytes>") [--target <id>] [--profile <id>] [--func <selector>] [--params <types>] [--results <types>] [--memory-pages <n>] [--memory-subregions <spec>] [--assume-leaf-abi] [--ptr-align <1|2|4|8>] [--worker-only] [--patch-mode] [--allow-import <module.name>]... [--struct-bounds <json> | --struct-bounds-file <path>] [--calls <path>]
 ```
 
 The command proves what a function may do before anything runs it: the instruction allowlist of the
@@ -179,7 +179,11 @@ ABI preconditions. On threads targets (`wasm*-threads`), only `--wasm` module mo
 | `--params <types>` | `i32,i32` (`i64,i64` on `wasm64-*`) | Body mode only: parameter types, comma-separated or `none` |
 | `--results <types>` | `i32` (`i64` on `wasm64-*`) | Body mode only: result types |
 | `--memory-pages <n>` | profile ceiling (`1` on `wasm64-*`) | Body mode only: the memory the proof may assume |
-| `--calls <path>` | none | Body mode only: a JSON call table of callee signatures |
+| `--calls <path>` | none | Body mode or `--patch-mode`: a JSON call table of callee signatures (cross-checked against module types in `--patch-mode`) |
+| `--patch-mode` | off | Module mode (`--wasm` + `--func`): verify only the selected function inside a third-party module without verifying untouched host functions; records all assumptions in `assumptions` |
+| `--allow-import <module.name>` | none | Repeatable with `--patch-mode`: allow exact foreign host import `<module>.<name>` (wildcards disallowed) |
+| `--struct-bounds <json>` | none | Inline JSON declaring assumed parameter struct byte spans, access (`read` or `read_write`), nested `pointerFields`, and bounded `intFields`; recorded in `assumptions` |
+| `--struct-bounds-file <path>` | none | Regular JSON file (non-symlink) with the same schema as `--struct-bounds` |
 
 `--hex` and `--file` are a function body, not a module: the bytes start with the local declarations
 and have no header, sections, or exports, which is how a leaf written before any module around it is
@@ -282,3 +286,28 @@ This mode checks output determinism across the listed thread counts under the co
 scheduler. It does not check or prove race freedom (`checks_race_freedom: false`). A racy module
 can still produce matching bytes under one schedule. Use `--detect-races` for conflict linting
 during a run and `zero verify-wasm-leaf` or `zero --experimental=prove` for static checks.
+
+## `zero wasm-patch-check`
+
+```sh
+zero wasm-patch-check --wasm <path> --fingerprint <path> [--replacement <path> --fallback-call-placeholder <idx>] [--target <id>] [--json]
+```
+
+Read-only verification of a structural and struct-offset function fingerprint (`zerolang-wasm-fingerprint-v1`)
+against a host `.wasm` module. It decodes the host module with dual-decoder cross-checking, verifies
+that exactly one defined function matches the declared signature, required `i32`/`i64` constant
+immediates, and required `(mnemonic, offset)` memory accesses, and fails closed with exit `1` on
+zero matches (`fingerprint-no-match`, reporting near misses) or multiple matches (`fingerprint-ambiguous`).
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--wasm <path>` | required | Host `.wasm` binary to inspect (up to 16 MiB) |
+| `--fingerprint <path>` | required | JSON file with `schema: "zerolang-wasm-fingerprint-v1"` |
+| `--replacement <path>` | none | Optional framed `.hex` function body whose fallback `call` sites should be checked |
+| `--fallback-call-placeholder <idx>` | none | Required with `--replacement`: placeholder callee index in `--replacement` to relocate to `importedFuncs + definedFuncs` |
+| `--target <id>` | `wasm32-core` | Optional wasm target enabling `memory64` or `threads` decoding |
+
+When `--replacement` and `--fallback-call-placeholder` are supplied, `wasm-patch-check` locates every
+matching `call` instruction in the replacement body and prints its byte offset, expected bytes, and
+proposed relocated `call <fallbackFuncIndex>` bytes (`padded5` when the placeholder uses a 5-byte
+padded LEB128 encoding, `minimal` otherwise). It writes no files and modifies no bytes.

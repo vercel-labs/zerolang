@@ -42,7 +42,7 @@ import { MAX_PORTABLE_STACK_BYTES, PORTABLE_LAYOUT_112K_V1 } from "./targets.ts"
 import { verifyCore } from "./verify-core.ts";
 import { verifyWriteSafety } from "./write-safety.ts";
 
-export const XPLAT_VERIFIER_VERSION = "0.18.2-xplat-p3";
+export const XPLAT_VERIFIER_VERSION = "0.18.1-xplat-p3";
 
 export type PackLinuxPortableOptions = {
   readonly coreBytes: readonly number[];
@@ -182,12 +182,22 @@ export function packLinuxPortableElf(opts: PackLinuxPortableOptions): PackLinuxP
   const needThunkBody = new Set<number>(enabledSlots);
   if (enabledSlots.has(17)) needThunkBody.add(3);
 
+  const requestedCpuLevel = opts.cpuLevel ?? "x86-64-v1";
+  if (requestedCpuLevel !== "x86-64-v1") {
+    return fail(
+      "pack-cpu-level-unsupported",
+      0,
+      `Linux v1 portable shim enforces x86-64-v1 baseline (no startup CPUID/XGETBV gate for '${requestedCpuLevel}')`,
+    );
+  }
+
   const verifyOpts = {
     isa: "x86_64" as const,
     bytes: coreValidated.numbers,
     allowedHostSlots: opts.allowedHostSlots,
     entryMode: opts.entryMode ?? "core-program",
     maxStackBytes: opts.maxStackBytes ?? MAX_PORTABLE_STACK_BYTES,
+    cpuLevel: requestedCpuLevel,
   };
 
   const coreRes = verifyCore(verifyOpts);
@@ -264,6 +274,8 @@ export function packLinuxPortableElf(opts: PackLinuxPortableOptions): PackLinuxP
     core_sha256: coreSha,
     rodata_sha256: rodataSha,
     write_safety: "proved-in-bounds",
+    load_safety: "unchecked",
+    memory_spatial: "stores-only",
     os_boundary: "host-table-only",
     launcher_policy: "not-run",
     template_digest: computeLinuxX64TemplateDigest(),

@@ -5,12 +5,12 @@
  * also accepts `--json`.
  */
 const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
-  ["verify", ["project", "layout", "max-bss-bytes", "cet", "bti-pac", "indirect-targets", "source", "range", "require-guard-gaps", "full", "jobs", "cache-dir", "memory-subregions", "memory-subregions-file", "compact", "no-compact"]],
+  ["verify", ["project", "layout", "max-bss-bytes", "cet", "bti-pac", "indirect-targets", "source", "range", "require-guard-gaps", "full", "trust-local-receipt", "jobs", "cache-dir", "memory-subregions", "memory-subregions-file", "compact", "no-compact"]],
   ["audit", ["project", "source", "range", "fuzz-report", "compact", "no-compact"]],
   ["verify-leaf", ["hex", "file", "elf", "symbol", "symbol-va", "abi", "signature", "caller-stack-bytes", "calls", "caller-va", "target", "profile", "contract", "rodata-hex", "rodata-va", "code-va", "full", "cache-dir", "scope", "compact", "no-compact"]],
   ["infer-contract", ["hex", "file", "elf", "symbol", "symbol-va", "abi", "signature", "caller-stack-bytes", "target", "profile", "id", "overrides", "calls", "caller-va"]],
   ["symbols", ["elf", "match", "extract", "symbol-va", "out", "raw", "compact", "no-compact"]],
-  ["verify-wasm-leaf", ["hex", "file", "wasm", "target", "profile", "func", "calls", "params", "results", "memory-pages", "memory-subregions", "memory-subregions-file", "assume-leaf-abi", "ptr-align", "worker-only", "recursion", "check-race-freedom", "ownership", "allow-bounded-memory-grow", "host-imports-file", "wasm-features", "full", "cache-dir", "scope"]],
+  ["verify-wasm-leaf", ["hex", "file", "wasm", "target", "profile", "func", "calls", "params", "results", "memory-pages", "memory-subregions", "memory-subregions-file", "assume-leaf-abi", "ptr-align", "worker-only", "recursion", "check-race-freedom", "ownership", "allow-bounded-memory-grow", "host-imports-file", "wasm-features", "patch-mode", "allow-import", "struct-bounds", "struct-bounds-file", "full", "cache-dir", "scope"]],
   ["verify-elf", ["elf", "file", "project", "layout", "target", "profile", "allow-syscalls", "max-bss-bytes", "cet", "bti-pac", "indirect-targets", "require-guard-gaps", "full", "cache-dir", "scope"]],
   ["validate-wasm", ["wasm", "hex", "file", "target", "profile", "require-padded", "no-simd", "allow-bounded-memory-grow", "host-imports-file", "wasm-features", "scope"]],
   ["catalog validate", ["dir", "contract", "wasm-features", "help"]],
@@ -53,6 +53,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["project-range", ["project", "add", "offset", "capacity", "kind", "compact", "no-compact"]],
   ["project-syscalls", ["project", "allow-syscalls", "compact", "no-compact"]],
   ["offset", ["project", "range", "file", "at", "expected", "new", "target", "wasm-features", "compact", "no-compact"]],
+  ["wasm-patch-check", ["wasm", "fingerprint", "replacement", "fallback-call-placeholder", "target"]],
 ]);
 
 /** Returns the known flags for `command` (without leading `--`), or `null` if self-checked. */
