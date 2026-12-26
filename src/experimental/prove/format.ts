@@ -66,6 +66,8 @@ export function formatExpr(expr: SpecExpr): string {
       return "(~" + formatExpr(expr.x) + ")";
     case "zext":
       return "zext_" + expr.target + "(" + formatExpr(expr.x) + ")";
+    case "sext":
+      return "sext_" + expr.target + "(" + formatExpr(expr.x) + ")";
     case "trunc":
       return "trunc_" + expr.target + "(" + formatExpr(expr.x) + ")";
     case "cmp":

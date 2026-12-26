@@ -1,0 +1,125 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_len",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "deadbeef"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:17",
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "deadbeef"
+        }
+      ]
+    },
+    {
+      "name": "single_byte",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "aabbccdd"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:17",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "aa00ccdd"
+        }
+      ]
+    },
+    {
+      "name": "interior_slice",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "112233445566"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:17",
+            "i32:4"
+          ],
+          "expected": "i32:4"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "110000000066"
+        }
+      ]
+    },
+    {
+      "name": "full_buffer",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ffffffffffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i32:8"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "0000000000000000"
+        }
+      ]
+    },
+    {
+      "name": "odd_size_11",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0102030405060708090a0b"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:11"
+          ],
+          "expected": "i32:11"
+        }
+      ],
+      "mem_checks": [
+        {
+          "offset": 16,
+          "hex": "0000000000000000000000"
+        }
+      ]
+    }
+  ]
+}

@@ -14,6 +14,7 @@ import {
   MAX_RAW_INDEX_LIMIT,
 } from "./index-cmd.ts";
 import { parseNonNegativeOffset, readHexFileBounded, resolveHexIndexTarget } from "./parse.ts";
+import { hasAnyWasmFeature, parseWasmFeaturesFromArgv } from "../wasm/types.ts";
 import { interceptScopedCheck, type HexIndexCliResult } from "./scoped-check.ts";
 import {
   DEFAULT_SEARCH_LIMIT,
@@ -161,7 +162,16 @@ function runIndexCommand(argv: readonly string[]): HexIndexCliResult {
     return usageResult(read.message);
   }
 
-  const result = buildHexIndex(read.text, file, target, base, withDisasm);
+  const parsedFeatures = parseWasmFeaturesFromArgv(argv);
+  if (parsedFeatures.ok === false) {
+    return usageResult("index: " + parsedFeatures.message);
+  }
+  const isWasmIdx = target === "wasm32" || target === "wasm64" || target === "wasm32-threads" || target === "wasm64-threads";
+  if (!isWasmIdx && hasAnyWasmFeature(parsedFeatures.features)) {
+    return usageResult("index: --wasm-features requires a WebAssembly --target");
+  }
+
+  const result = buildHexIndex(read.text, file, target, base, withDisasm, parsedFeatures.features);
   if (result.ok === false) {
     return jsonResult(
       EXIT_REFUSED,
@@ -265,8 +275,17 @@ function runSearchCommand(argv: readonly string[]): HexIndexCliResult {
     return usageResult(read.message);
   }
 
+  const parsedFeatures = parseWasmFeaturesFromArgv(argv);
+  if (parsedFeatures.ok === false) {
+    return usageResult("search: " + parsedFeatures.message);
+  }
+  const isWasmSearch = target === "wasm32" || target === "wasm64" || target === "wasm32-threads" || target === "wasm64-threads";
+  if (!isWasmSearch && hasAnyWasmFeature(parsedFeatures.features)) {
+    return usageResult("search: --wasm-features requires a WebAssembly --target");
+  }
+
   const rawOutput = hasFlag(flags, "raw");
-  const result = searchHexText(read.text, file, target, query, base);
+  const result = searchHexText(read.text, file, target, query, base, parsedFeatures.features);
   if (result.ok === false) {
     return jsonResult(
       EXIT_REFUSED,
@@ -377,12 +396,27 @@ function runSliceCommand(argv: readonly string[]): HexIndexCliResult {
     return usageResult(read.message);
   }
 
-  const result = sliceHexText(read.text, file, target, {
-    selector,
-    context,
-    withDisasm,
-    base,
-  });
+  const parsedFeatures = parseWasmFeaturesFromArgv(argv);
+  if (parsedFeatures.ok === false) {
+    return usageResult("slice: " + parsedFeatures.message);
+  }
+  const isWasmSlice = target === "wasm32" || target === "wasm64" || target === "wasm32-threads" || target === "wasm64-threads";
+  if (!isWasmSlice && hasAnyWasmFeature(parsedFeatures.features)) {
+    return usageResult("slice: --wasm-features requires a WebAssembly --target");
+  }
+
+  const result = sliceHexText(
+    read.text,
+    file,
+    target,
+    {
+      selector,
+      context,
+      withDisasm,
+      base,
+    },
+    parsedFeatures.features,
+  );
   if (result.ok === false) {
     return jsonResult(
       EXIT_REFUSED,

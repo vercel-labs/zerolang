@@ -54,6 +54,10 @@ import {
   prepareToolsTaskWorkspace,
 } from "./oracles-tools-eval.ts";
 import {
+  evaluateOsCapTaskDeliverable,
+  prepareOsCapTaskWorkspace,
+} from "./oracles-os-cap.ts";
+import {
   computeApiCost,
   loadPricingTable,
   type ModelPricing,
@@ -66,9 +70,9 @@ import {
   type PairedArmSummary,
 } from "./scoring.ts";
 
-export type EvalSuiteId = "gates1-4" | "tools-eval" | "tools-capability";
+export type EvalSuiteId = "gates1-4" | "tools-eval" | "tools-capability" | "os-cap";
 
-export const EVAL_SUITES: readonly EvalSuiteId[] = ["gates1-4", "tools-eval", "tools-capability"];
+export const EVAL_SUITES: readonly EvalSuiteId[] = ["gates1-4", "tools-eval", "tools-capability", "os-cap"];
 
 export type ScoringPolicy = "non-inferiority" | "capability-only";
 
@@ -102,12 +106,13 @@ export type CapabilityLiftRow = {
 };
 
 export function isEvalSuiteId(raw: string): raw is EvalSuiteId {
-  return raw === "gates1-4" || raw === "tools-eval" || raw === "tools-capability";
+  return raw === "gates1-4" || raw === "tools-eval" || raw === "tools-capability" || raw === "os-cap";
 }
 
 function manifestFileForSuite(suite: EvalSuiteId): string {
   if (suite === "tools-eval") return "manifest-tools-eval.json";
   if (suite === "tools-capability") return "manifest-tools-capability.json";
+  if (suite === "os-cap") return "manifest-os-cap.json";
   return "manifest.json";
 }
 
@@ -156,6 +161,10 @@ export function prepareSuiteTaskWorkspace(suite: EvalSuiteId, task: GateTask, wo
     prepareTaskWorkspace(task, workDir);
     return;
   }
+  if (suite === "os-cap") {
+    prepareOsCapTaskWorkspace(task, workDir);
+    return;
+  }
   prepareToolsTaskWorkspace(task, workDir);
 }
 
@@ -166,6 +175,9 @@ export function evaluateSuiteTaskDeliverable(
 ): OracleEvaluation {
   if (suite === "gates1-4") {
     return evaluateTaskDeliverable(task, workDir);
+  }
+  if (suite === "os-cap") {
+    return evaluateOsCapTaskDeliverable(task, workDir);
   }
   return evaluateToolsTaskDeliverable(task, workDir);
 }
