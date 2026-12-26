@@ -761,8 +761,8 @@ test(
       const sHi = putS(384, "hello");
       const sWo = putS(400, "world");
       const sOk = putS(416, "FS_OK");
-      // r12 = rodata_ptr ([rdi+56]), r13 = scratch_ptr ([rdi+40]), r14 = handle
-      fsX64.push(0x4c, 0x8b, 0x67, 0x38, 0x4c, 0x8b, 0x6f, 0x28);
+      // r12 = .rodata (lea r12, [rip + 0x13ff9] -> 0x18000), r13 = scratch_ptr ([rdi+40]), r14 = handle
+      fsX64.push(0x4c, 0x8d, 0x25, 0xf9, 0x3f, 0x01, 0x00, 0x4c, 0x8b, 0x6f, 0x28);
       const leaRo = (reg: "rdi" | "rsi" | "rdx", at: number): void => {
         const modrm = reg === "rdi" ? 0xbc : reg === "rsi" ? 0xb4 : 0x94;
         fsX64.push(0x49, 0x8d, modrm, 0x24, ...le32(at));

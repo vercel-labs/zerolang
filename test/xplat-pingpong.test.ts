@@ -168,7 +168,7 @@ test("R1 early feasibility gate: OS-free portable pingpong core passes verifyWri
   if (ws.ok) {
     assert.equal(ws.writeSafety, "proved-in-bounds");
     assert.ok(ws.storesChecked >= 25);
-    assert.equal(ws.hostBuffersChecked, 3);
+    assert.equal(ws.hostBuffersChecked, 5);
   }
 
   const packed = packLinuxPortableElf({

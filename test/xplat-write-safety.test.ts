@@ -1131,3 +1131,183 @@ test("adc and sbb between a compare and a guarded indexed stack store kill compa
   assert.equal(adcWithoutPriorFlagDef.ok, false);
   if (!adcWithoutPriorFlagDef.ok) assert.equal(adcWithoutPriorFlagDef.code, "core-clobbered-reg-read");
 });
+
+test("verifyWriteSafety enforces mandatory ptr_r host input buffer bounds on x86-64 and AArch64", () => {
+  // 1. x86-64 negative: host_write(1, 0x100000000000, 1 GiB)
+  const x64WildAddr: number[] = [
+    0xbf, 0x01, 0x00, 0x00, 0x00,                               // mov edi, 1
+    0x48, 0xbe, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, // movabs rsi, 0x100000000000
+    0xba, 0x00, 0x00, 0x00, 0x40,                               // mov edx, 0x40000000 (1 GiB)
+  ];
+  x64WildAddr.push(...x64Call(x64WildAddr.length, slotOffset(2)), 0x31, 0xff);
+  x64WildAddr.push(...x64Call(x64WildAddr.length, slotOffset(0)));
+  const rWild = verifyWriteSafety({ isa: "x86_64", bytes: x64WildAddr, allowedHostSlots: ["host_exit", "host_write"] });
+  assert.equal(rWild.ok, false);
+  if (!rWild.ok) assert.equal(rWild.code, "core-unproved-host-buffer");
+
+  // 2. x86-64 negative: host_write(1, [ctx + 56], 4096)
+  const x64CtxField: number[] = [
+    0x48, 0x8b, 0x77, 0x38,       // mov rsi, [rdi + 56]
+    0xbf, 0x01, 0x00, 0x00, 0x00, // mov edi, 1
+    0xba, 0x00, 0x10, 0x00, 0x00, // mov edx, 4096
+  ];
+  x64CtxField.push(...x64Call(x64CtxField.length, slotOffset(2)), 0x31, 0xff);
+  x64CtxField.push(...x64Call(x64CtxField.length, slotOffset(0)));
+  const rCtxField = verifyWriteSafety({ isa: "x86_64", bytes: x64CtxField, allowedHostSlots: ["host_exit", "host_write"] });
+  assert.equal(rCtxField.ok, false);
+  if (!rCtxField.ok) assert.equal(rCtxField.code, "core-unproved-host-buffer");
+
+  // 3. x86-64 negative: host_write(1, ctx, 64) (HostContext itself is not a readable buffer region)
+  const x64CtxRaw: number[] = [
+    0x48, 0x89, 0xfe,             // mov rsi, rdi
+    0xbf, 0x01, 0x00, 0x00, 0x00, // mov edi, 1
+    0xba, 0x40, 0x00, 0x00, 0x00, // mov edx, 64
+  ];
+  x64CtxRaw.push(...x64Call(x64CtxRaw.length, slotOffset(2)), 0x31, 0xff);
+  x64CtxRaw.push(...x64Call(x64CtxRaw.length, slotOffset(0)));
+  const rCtxRaw = verifyWriteSafety({ isa: "x86_64", bytes: x64CtxRaw, allowedHostSlots: ["host_exit", "host_write"] });
+  assert.equal(rCtxRaw.ok, false);
+  if (!rCtxRaw.ok) assert.equal(rCtxRaw.code, "core-unproved-host-buffer");
+
+  // 4. x86-64 negative: RIP-relative lea pointing past .rodata into shim_state (0x24000)
+  const x64ShimLeak: number[] = [
+    0x48, 0x8d, 0x35, 0xf9, 0xff, 0x01, 0x00, // lea rsi, [rip + 0x1fff9] -> 0x4007 + 0x1fff9 = 0x24000
+    0xbf, 0x01, 0x00, 0x00, 0x00,             // mov edi, 1
+    0xba, 0x10, 0x00, 0x00, 0x00,             // mov edx, 16
+  ];
+  x64ShimLeak.push(...x64Call(x64ShimLeak.length, slotOffset(2)), 0x31, 0xff);
+  x64ShimLeak.push(...x64Call(x64ShimLeak.length, slotOffset(0)));
+  const rShimLeak = verifyWriteSafety({ isa: "x86_64", bytes: x64ShimLeak, allowedHostSlots: ["host_exit", "host_write"] });
+  assert.equal(rShimLeak.ok, false);
+  if (!rShimLeak.ok) assert.equal(rShimLeak.code, "core-unproved-host-buffer");
+
+  // 5. x86-64 negative: .rodata tail overflow (rodata + 0x3ff0, len 32 > 0x4000)
+  const x64RodataOob: number[] = [
+    0x48, 0x8d, 0x35, 0xe9, 0x7f, 0x01, 0x00, // lea rsi, [rip + 0x17fe9] -> 0x1bff0 (rodata + 0x3ff0)
+    0xbf, 0x01, 0x00, 0x00, 0x00,             // mov edi, 1
+    0xba, 0x20, 0x00, 0x00, 0x00,             // mov edx, 32
+  ];
+  x64RodataOob.push(...x64Call(x64RodataOob.length, slotOffset(2)), 0x31, 0xff);
+  x64RodataOob.push(...x64Call(x64RodataOob.length, slotOffset(0)));
+  const rRodataOob = verifyWriteSafety({ isa: "x86_64", bytes: x64RodataOob, allowedHostSlots: ["host_exit", "host_write"] });
+  assert.equal(rRodataOob.ok, false);
+  if (!rRodataOob.ok) assert.equal(rRodataOob.code, "core-unproved-host-buffer");
+
+  // 6. x86-64 negative: scratch read overflow (scratch + 65500, len 64 > 65536)
+  const x64ScratchOob: number[] = [
+    0x48, 0x8b, 0x77, 0x28,                   // mov rsi, [rdi + 40]
+    0x48, 0x81, 0xc6, 0xdc, 0xff, 0x00, 0x00, // add rsi, 65500
+    0xbf, 0x01, 0x00, 0x00, 0x00,             // mov edi, 1
+    0xba, 0x40, 0x00, 0x00, 0x00,             // mov edx, 64
+  ];
+  x64ScratchOob.push(...x64Call(x64ScratchOob.length, slotOffset(2)), 0x31, 0xff);
+  x64ScratchOob.push(...x64Call(x64ScratchOob.length, slotOffset(0)));
+  const rScratchOob = verifyWriteSafety({ isa: "x86_64", bytes: x64ScratchOob, allowedHostSlots: ["host_exit", "host_write"] });
+  assert.equal(rScratchOob.ok, false);
+  if (!rScratchOob.ok) assert.equal(rScratchOob.code, "core-unproved-host-buffer");
+
+  // 7. x86-64 negative: argv[0] with arbitrary unproved length 1000 (no NUL scan)
+  const x64ArgvOob: number[] = [
+    0x48, 0x8b, 0x77, 0x10,       // mov rsi, [rdi + 16] (argv_ptr)
+    0x48, 0x8b, 0x36,             // mov rsi, [rsi]      (argv[0])
+    0xbf, 0x01, 0x00, 0x00, 0x00, // mov edi, 1
+    0xba, 0xe8, 0x03, 0x00, 0x00, // mov edx, 1000
+  ];
+  x64ArgvOob.push(...x64Call(x64ArgvOob.length, slotOffset(2)), 0x31, 0xff);
+  x64ArgvOob.push(...x64Call(x64ArgvOob.length, slotOffset(0)));
+  const rArgvOob = verifyWriteSafety({ isa: "x86_64", bytes: x64ArgvOob, allowedHostSlots: ["host_exit", "host_write"] });
+  assert.equal(rArgvOob.ok, false);
+  if (!rArgvOob.ok) assert.equal(rArgvOob.code, "core-unproved-host-buffer");
+
+  // 8. x86-64 negative: stack read overlapping saved return slot [0, 8)
+  const x64StackOob: number[] = [
+    0x48, 0x83, 0xec, 0x10,       // sub rsp, 16
+    0x48, 0x89, 0xe6,             // mov rsi, rsp
+    0xbf, 0x01, 0x00, 0x00, 0x00, // mov edi, 1
+    0xba, 0x18, 0x00, 0x00, 0x00, // mov edx, 24 (> 16 B frame)
+  ];
+  x64StackOob.push(...x64Call(x64StackOob.length, slotOffset(2)), 0x48, 0x83, 0xc4, 0x10, 0x31, 0xff);
+  x64StackOob.push(...x64Call(x64StackOob.length, slotOffset(0)));
+  const rStackOob = verifyWriteSafety({ isa: "x86_64", bytes: x64StackOob, allowedHostSlots: ["host_exit", "host_write"] });
+  assert.equal(rStackOob.ok, false);
+  if (!rStackOob.ok) assert.equal(rStackOob.code, "core-unproved-host-buffer");
+
+  // 9. x86-64 negative: freed host_mem_alloc buffer passed to host_write
+  const x64FreedRead: number[] = [
+    0xbf, 0x00, 0x10, 0x00, 0x00, // 00: mov edi, 4096
+  ];
+  x64FreedRead.push(...x64Call(x64FreedRead.length, slotOffset(4))); // 05: host_mem_alloc(4096)
+  x64FreedRead.push(
+    0x48, 0x85, 0xc0,             // 0a: test rax, rax
+    0x78, 0x22,                   // 0d: js .exit
+    0x49, 0x89, 0xc4,             // 0f: mov r12, rax
+    0x4c, 0x89, 0xe7,             // 12: mov rdi, r12
+    0xbe, 0x00, 0x10, 0x00, 0x00, // 15: mov esi, 4096
+  );
+  x64FreedRead.push(...x64Call(x64FreedRead.length, slotOffset(5))); // 1a: host_mem_free(r12, 4096)
+  x64FreedRead.push(
+    0xbf, 0x01, 0x00, 0x00, 0x00, // 1f: mov edi, 1
+    0x4c, 0x89, 0xe6,             // 24: mov rsi, r12
+    0xba, 0x10, 0x00, 0x00, 0x00, // 27: mov edx, 16
+  );
+  x64FreedRead.push(...x64Call(x64FreedRead.length, slotOffset(2))); // 2c: host_write(1, freed, 16)
+  x64FreedRead.push(0x31, 0xff); // 31: .exit: xor edi, edi
+  x64FreedRead.push(...x64Call(x64FreedRead.length, slotOffset(0)));
+  const rFreedRead = verifyWriteSafety({
+    isa: "x86_64",
+    bytes: x64FreedRead,
+    allowedHostSlots: ["host_exit", "host_write", "host_mem_alloc", "host_mem_free"],
+  });
+  assert.equal(rFreedRead.ok, false);
+  if (!rFreedRead.ok) assert.equal(rFreedRead.code, "core-unproved-host-buffer");
+
+  // 10. AArch64 negative: host_write(1, 0x1000, 64) arbitrary address
+  const armWild = [
+    0x20, 0x00, 0x80, 0xd2, // 00: mov x0, #1
+    0x01, 0x00, 0x82, 0xd2, // 04: mov x1, #0x1000
+    0x02, 0x08, 0x80, 0xd2, // 08: mov x2, #64
+    0xf1, 0xff, 0xff, 0x97, // 0c: bl -0x30 (host_write; rel = -0x3c / 4 = -15)
+    0x00, 0x00, 0x80, 0xd2, // 10: mov x0, #0
+    0xf7, 0xff, 0xff, 0x97, // 14: bl -0x10 (host_exit; rel = -0x24 / 4 = -9)
+  ];
+  const rArmWild = verifyWriteSafety({ isa: "aarch64", bytes: armWild, allowedHostSlots: ["host_exit", "host_write"] });
+  assert.equal(rArmWild.ok, false);
+  if (!rArmWild.ok) assert.equal(rArmWild.code, "core-unproved-host-buffer");
+
+  // 11. AArch64 negative: adrp targeting shim_state (0x24000, outside .rodata [0x18000, 0x1c000))
+  const armShimLeak = [
+    0x01, 0x01, 0x00, 0x90, // 00: adrp x1, #0x20000 -> 0x24000
+    0x20, 0x00, 0x80, 0xd2, // 04: mov x0, #1
+    0x02, 0x02, 0x80, 0xd2, // 08: mov x2, #16
+    0xf1, 0xff, 0xff, 0x97, // 0c: bl -0x30 (host_write)
+    0x00, 0x00, 0x80, 0xd2, // 10: mov x0, #0
+    0xf7, 0xff, 0xff, 0x97, // 14: bl -0x10 (host_exit)
+  ];
+  const rArmShim = verifyWriteSafety({ isa: "aarch64", bytes: armShimLeak, allowedHostSlots: ["host_exit", "host_write"] });
+  assert.equal(rArmShim.ok, false);
+  if (!rArmShim.ok) assert.equal(rArmShim.code, "core-unproved-host-buffer");
+
+  // 12. Positive x86-64 & AArch64: valid .rodata PC-relative read + valid in-frame stack read
+  const x64ValidRo: number[] = [
+    0x48, 0x8d, 0x35, 0xf9, 0x3f, 0x01, 0x00, // lea rsi, [rip + 0x13ff9] -> 0x18000 (.rodata + 0)
+    0xbf, 0x01, 0x00, 0x00, 0x00,             // mov edi, 1
+    0xba, 0x10, 0x00, 0x00, 0x00,             // mov edx, 16
+  ];
+  x64ValidRo.push(...x64Call(x64ValidRo.length, slotOffset(2)), 0x31, 0xff);
+  x64ValidRo.push(...x64Call(x64ValidRo.length, slotOffset(0)));
+  const rX64Valid = verifyWriteSafety({ isa: "x86_64", bytes: x64ValidRo, allowedHostSlots: ["host_exit", "host_write"] });
+  assert.equal(rX64Valid.ok, true, rX64Valid.ok ? "" : rX64Valid.message);
+  if (rX64Valid.ok) assert.equal(rX64Valid.hostBuffersChecked, 1);
+
+  const armValidRo = [
+    0xa1, 0x00, 0x00, 0x90, // 00: adrp x1, #0x14000 -> 0x18000 (.rodata + 0)
+    0x20, 0x00, 0x80, 0xd2, // 04: mov x0, #1
+    0x02, 0x02, 0x80, 0xd2, // 08: mov x2, #16
+    0xf1, 0xff, 0xff, 0x97, // 0c: bl -0x30 (host_write)
+    0x00, 0x00, 0x80, 0xd2, // 10: mov x0, #0
+    0xf7, 0xff, 0xff, 0x97, // 14: bl -0x10 (host_exit)
+  ];
+  const rArmValid = verifyWriteSafety({ isa: "aarch64", bytes: armValidRo, allowedHostSlots: ["host_exit", "host_write"] });
+  assert.equal(rArmValid.ok, true, rArmValid.ok ? "" : rArmValid.message);
+  if (rArmValid.ok) assert.equal(rArmValid.hostBuffersChecked, 1);
+});
