@@ -267,11 +267,13 @@ type ExactPrefixSnapshot = {
 };
 
 const MAX_X64_JT_ARMS = 64;
+const MAX_X64_JT_SITES = 64;
+const MAX_X64_JT_PINNED_BYTES = 4096;
 
 type RecordedX64JumpTableCheck = {
   jmpOffset: number;
   targetBv: string;
-  allowedTargetVas: readonly number[];
+  allowedTargetVas: readonly string[];
   declCount: number;
   defCount: number;
   pathSnapshot: string[];
@@ -279,8 +281,13 @@ type RecordedX64JumpTableCheck = {
 
 type X64SmtJumpTableCtx = {
   codeVa: number;
+  isPie: boolean;
   tablesByJmpOffset: Map<number, CertifiedJumpTable>;
 };
+
+function x64RelocVaExpr(va: number, isPie: boolean): string {
+  return isPie ? "(bvadd s0_pie_base " + bv64Int(va) + ")" : bv64Int(va);
+}
 
 type SymState = {
   regs: Map<string, string>;
@@ -302,6 +309,7 @@ type SymState = {
   memAccesses: RecordedMemAccess[];
   jumpTableChecks: RecordedX64JumpTableCheck[];
   codeVa: number | null;
+  isPie: boolean;
   safetyObligations: string[];
   exactInsns: number[];
   exactArms: ProofPathArm[];
@@ -409,6 +417,7 @@ function cloneState(st: SymState): SymState {
     memAccesses: st.memAccesses.slice(),
     jumpTableChecks: st.jumpTableChecks.slice(),
     codeVa: st.codeVa,
+    isPie: st.isPie,
     safetyObligations: st.safetyObligations.slice(),
     exactInsns: st.exactInsns.slice(),
     exactArms: st.exactArms.slice(),
@@ -486,6 +495,7 @@ function freshState(
       memAccesses: [],
       jumpTableChecks: [],
       codeVa: null,
+      isPie: false,
       safetyObligations: [],
       exactInsns: [],
       exactArms: [],
@@ -685,7 +695,7 @@ function calcIrAddr(st: SymState, a: IrAddr): string | null {
     if (st.codeVa === null) return null;
     const va = st.codeVa + a.nextOffset + a.disp;
     if (!Number.isSafeInteger(va) || va < 0) return null;
-    return bv64Int(va);
+    return x64RelocVaExpr(va, st.isPie);
   }
   const terms: string[] = [];
   if (a.base !== null) {
@@ -2976,9 +2986,9 @@ function stepIrInsn(
           };
         }
         const tgtBv = bindBv(s, 64, tgtRaw);
-        const allowedVas: number[] = [];
+        const allowedVas: string[] = [];
         for (let k = 0; k < uniqueTargets.length; k++) {
-          allowedVas.push(jtCtx.codeVa + (uniqueTargets[k] as number));
+          allowedVas.push(x64RelocVaExpr(jtCtx.codeVa + (uniqueTargets[k] as number), jtCtx.isPie));
         }
         s.jumpTableChecks.push({
           jmpOffset: lifted.offset,
@@ -2992,7 +3002,7 @@ function stepIrInsn(
         for (let k = 0; k < uniqueTargets.length; k++) {
           const targetOff = uniqueTargets[k] as number;
           const arm = cloneState(s);
-          arm.path.push("(= " + tgtBv + " " + bv64Int(jtCtx.codeVa + targetOff) + ")");
+          arm.path.push("(= " + tgtBv + " " + (allowedVas[k] as string) + ")");
           arm.loc = { kind: "at", offset: targetOff };
           nextStates.push(arm);
         }
@@ -8758,12 +8768,32 @@ export function emitX64ProofVcs(
         message: discovered.violation.message,
       };
     }
+    if (discovered.tables.length > MAX_X64_JT_SITES) {
+      return {
+        ok: false,
+        code: "prove-term-budget",
+        message: `routine has ${String(discovered.tables.length)} jump-table dispatch sites, exceeding SMT limit of ${String(MAX_X64_JT_SITES)}`,
+      };
+    }
     const tablesByJmpOffset = new Map<number, CertifiedJumpTable>();
+    const seenTableSpans = new Set<string>();
+    let totalPinnedBytes = 0;
     for (let t = 0; t < discovered.tables.length; t++) {
       const tbl = discovered.tables[t] as CertifiedJumpTable;
       const jmpInsn = decoded.insns[tbl.jmpIndex] as DecodedInsn;
       tablesByJmpOffset.set(jmpInsn.offset, tbl);
       const byteLen = tbl.entryCount * tbl.entrySize;
+      const spanKey = String(tbl.tableVa) + ":" + String(byteLen);
+      if (seenTableSpans.has(spanKey)) continue;
+      if (totalPinnedBytes + byteLen > MAX_X64_JT_PINNED_BYTES) {
+        return {
+          ok: false,
+          code: "prove-term-budget",
+          message: `aggregate jump-table bytes (${String(totalPinnedBytes + byteLen)}) exceed SMT pinning budget of ${String(MAX_X64_JT_PINNED_BYTES)} bytes`,
+        };
+      }
+      seenTableSpans.add(spanKey);
+      totalPinnedBytes += byteLen;
       for (let r = 0; r < jumpTableCtx.roRegions.length; r++) {
         const reg = jumpTableCtx.roRegions[r]!;
         if (tbl.tableVa >= reg.va && tbl.tableVa + byteLen <= reg.va + reg.bytes.length) {
@@ -8775,7 +8805,7 @@ export function emitX64ProofVcs(
         }
       }
     }
-    smtJtCtx = { codeVa: jumpTableCtx.codeVa, tablesByJmpOffset };
+    smtJtCtx = { codeVa: jumpTableCtx.codeVa, isPie: jumpTableCtx.isPie === true, tablesByJmpOffset };
   }
   const reqAlignByOffset = new Map<number, number>();
   for (let i = 0; i < decoded.insns.length; i++) {
@@ -9247,16 +9277,35 @@ export function emitX64ProofVcs(
     readRegions.push({ lo: privLo, hi: "s0_rsp" });
     writeRegions.push({ lo: privLo, hi: "s0_rsp" });
   }
-  // Pin certified read-only jump-table bytes into `s0_mem`, register them in `readRegions`
-  // only (never `writeRegions`), and assert every writable region is disjoint from them.
+  // For PIE (`ET_DYN`), model an arbitrary 4 KiB page-aligned ASLR load slide `s0_pie_base`
+  // so no postcondition can rely on link-time virtual addresses remaining fixed at runtime.
+  const jtIsPie = smtJtCtx !== null && smtJtCtx.isPie;
+  if (jtIsPie && jumpTableCtx !== null) {
+    baseHeader.push("(declare-const s0_pie_base (_ BitVec 64))");
+    preAsserts.push("(= ((_ extract 11 0) s0_pie_base) #x000)");
+    let maxImageVa = jumpTableCtx.codeVa + bytes.length;
+    for (let r = 0; r < jumpTableCtx.roRegions.length; r++) {
+      const reg = jumpTableCtx.roRegions[r]!;
+      const endVa = reg.va + reg.bytes.length;
+      if (endVa > maxImageVa) maxImageVa = endVa;
+    }
+    const maxVaBv = bv64Int(maxImageVa);
+    preAsserts.push("(bvuge (bvadd s0_pie_base " + maxVaBv + ") s0_pie_base)");
+  }
+  // Pin each unique certified read-only jump-table byte once into `s0_mem`, register each table
+  // in `readRegions` only (never `writeRegions`), and assert every non-empty writable region is disjoint.
+  const emittedRoByteVas = new Set<number>();
   for (let rt = 0; rt < roTables.length; rt++) {
     const tbl = roTables[rt]!;
     if (tbl.bytes.length === 0) continue;
-    const tLo = bv64Int(tbl.va);
-    const tHi = bv64Int(tbl.va + tbl.bytes.length);
+    const tLo = x64RelocVaExpr(tbl.va, jtIsPie);
+    const tHi = x64RelocVaExpr(tbl.va + tbl.bytes.length, jtIsPie);
     readRegions.push({ lo: tLo, hi: tHi });
     for (let b = 0; b < tbl.bytes.length; b++) {
-      preAsserts.push("(= (select s0_mem " + bv64Int(tbl.va + b) + ") " + bvLit(tbl.bytes[b] as number, 8) + ")");
+      const byteVa = tbl.va + b;
+      if (emittedRoByteVas.has(byteVa)) continue;
+      emittedRoByteVas.add(byteVa);
+      preAsserts.push("(= (select s0_mem " + x64RelocVaExpr(byteVa, jtIsPie) + ") " + bvLit(tbl.bytes[b] as number, 8) + ")");
     }
     for (let wr = 0; wr < writeRegions.length; wr++) {
       const wReg = writeRegions[wr] as { lo: string; hi: string };
@@ -9470,7 +9519,7 @@ export function emitX64ProofVcs(
         seenJt.add(key);
         const eqs: string[] = [];
         for (let k = 0; k < jc.allowedTargetVas.length; k++) {
-          eqs.push("(= " + jc.targetBv + " " + bv64Int(jc.allowedTargetVas[k] as number) + ")");
+          eqs.push("(= " + jc.targetBv + " " + (jc.allowedTargetVas[k] as string) + ")");
         }
         const goal = eqs.length === 1 ? (eqs[0] as string) : "(or " + eqs.join(" ") + ")";
         const jtDecls = ex.decls.slice(0, jc.declCount);
@@ -9908,7 +9957,10 @@ export function emitX64ProofVcs(
 
   // Entry VCs: 0 -> {cutpoints, ret} (computed before auto-framing so loop-invariant prologue
   // values, such as broadcast SIMD constants or saved stack pointers, can be framed soundly).
-  if (smtJtCtx !== null) entry.st.codeVa = smtJtCtx.codeVa;
+  if (smtJtCtx !== null) {
+    entry.st.codeVa = smtJtCtx.codeVa;
+    entry.st.isPie = smtJtCtx.isPie;
+  }
   const entryRun = runAcyclic(insnMap, bytes.length, entry.st, stopOffsets, reqAlignByOffset, fragmentExitSet, calleeCtx, smtJtCtx);
   if (!entryRun.ok) return entryRun;
   const entryPreRes = emitPreCallVcs("vc_entry", [], null, entryRun.preCalls);
@@ -10411,7 +10463,10 @@ export function emitX64ProofVcs(
           ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded on ranking 0x${inv.offset.toString(16)}` }
           : { ok: false, code: "prove-lower-error", message: `cannot lower ranking at 0x${inv.offset.toString(16)}` };
       }
-      if (smtJtCtx !== null) lp.st.codeVa = smtJtCtx.codeVa;
+      if (smtJtCtx !== null) {
+        lp.st.codeVa = smtJtCtx.codeVa;
+        lp.st.isPie = smtJtCtx.isPie;
+      }
       const lpRun = runAcyclic(insnMap, bytes.length, lp.st, stopOffsets, reqAlignByOffset, fragmentExitSet, calleeCtx, smtJtCtx);
       if (!lpRun.ok) return lpRun;
       const lpPreRes = emitPreCallVcs(`vc_loop_${inv.offset.toString(16)}`, lp.decls, preInvLowered.term, lpRun.preCalls);

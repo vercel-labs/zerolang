@@ -564,3 +564,192 @@ test("CLI zero --experimental=prove prove --elf --symbol proves certified x86-64
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("ET_DYN (PIE) models a symbolic 4 KiB page-aligned load slide: link-time VA postconditions prove on ET_EXEC and are REFUTED on ET_DYN (x86-64 + AArch64)", () => {
+  const solver = resolveSolver("auto");
+  if (!solver.ok) return;
+
+  const expectLinkVaSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [],
+      returns: [{ name: "r", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u64", v: 0x2000 } }],
+    }),
+    null,
+  );
+  assert.equal(expectLinkVaSpec.ok, true);
+  if (!expectLinkVaSpec.ok) return;
+
+  // 1. x86-64: `lea rax, [rip + (0x2000 - 0x1007)]; ret` (returns runtime VA of 0x2000)
+  const x64LeaCode = [0x48, 0x8d, 0x05, ...le32(0x2000 - 0x1007), 0xc3];
+  const x64ExecCtx: JumpTableContext = { codeVa: 0x1000, roRegions: [{ va: 0x2000, bytes: [0, 0, 0, 0] }], isPie: false };
+  const x64PieCtx: JumpTableContext = { codeVa: 0x1000, roRegions: [{ va: 0x2000, bytes: [0, 0, 0, 0] }], isPie: true };
+
+  const xExecEmit = emitX64ProofVcs(x64LeaCode, expectLinkVaSpec.spec, null, false, false, [], null, x64ExecCtx);
+  assert.equal(xExecEmit.ok, true, xExecEmit.ok ? "" : xExecEmit.message);
+  if (!xExecEmit.ok) return;
+  for (const vc of xExecEmit.vcs) {
+    if (vc.kind !== "proof") continue;
+    assert.equal(runSmt2(solver.solver, vc.smt2, 15_000).status, "unsat", "ET_EXEC link-time VA postcondition should prove");
+  }
+
+  const xPieEmit = emitX64ProofVcs(x64LeaCode, expectLinkVaSpec.spec, null, false, false, [], null, x64PieCtx);
+  assert.equal(xPieEmit.ok, true, xPieEmit.ok ? "" : xPieEmit.message);
+  if (!xPieEmit.ok) return;
+  let xPieRefuted = false;
+  for (const vc of xPieEmit.vcs) {
+    if (vc.kind !== "proof") continue;
+    if (runSmt2(solver.solver, vc.smt2, 15_000).status === "sat") xPieRefuted = true;
+  }
+  assert.equal(xPieRefuted, true, "ET_DYN (PIE) MUST refute link-time-constant VA postcondition on x86-64");
+
+  // 2. AArch64: `adrp x0, #1; add x0, x0, #0; ret` (from 0x1000 -> page 0x2000)
+  const armAdrpCode = arm64Words([arm64AdrpWord(0, 1), arm64AddImmWord(0, 0, 0), 0xd65f03c0]);
+  const aExecEmit = emitArm64ProofVcs(armAdrpCode, expectLinkVaSpec.spec, null, false, false, [], null, x64ExecCtx);
+  assert.equal(aExecEmit.ok, true, aExecEmit.ok ? "" : aExecEmit.message);
+  if (!aExecEmit.ok) return;
+  for (const vc of aExecEmit.vcs) {
+    if (vc.kind !== "proof") continue;
+    assert.equal(runSmt2(solver.solver, vc.smt2, 15_000).status, "unsat", "ARM64 ET_EXEC link-time VA postcondition should prove");
+  }
+
+  const aPieEmit = emitArm64ProofVcs(armAdrpCode, expectLinkVaSpec.spec, null, false, false, [], null, x64PieCtx);
+  assert.equal(aPieEmit.ok, true, aPieEmit.ok ? "" : aPieEmit.message);
+  if (!aPieEmit.ok) return;
+  let aPieRefuted = false;
+  for (const vc of aPieEmit.vcs) {
+    if (vc.kind !== "proof") continue;
+    if (runSmt2(solver.solver, vc.smt2, 15_000).status === "sat") aPieRefuted = true;
+  }
+  assert.equal(aPieRefuted, true, "ET_DYN (PIE) MUST refute link-time-constant VA postcondition on AArch64");
+});
+
+test("shared jump tables are pinned once and excessive sites or aggregate bytes fail closed with prove-term-budget (x86-64 + AArch64)", () => {
+  const specRes = parseAndValidateSpec(makeSwitchSpecJson(40), null);
+  assert.equal(specRes.ok, true);
+  if (!specRes.ok) return;
+
+  // 1. Two x86-64 dispatch sites sharing ONE 16-byte table: byte assertions must be pinned ONCE (16, not 32).
+  const codeVa = 0x1000;
+  const tableVa = 0x2000;
+  // Site 1 (if rdi == 0) and Site 2 (else) both dispatch through `tableVa` to the same 4 case arms.
+  const dualCode: number[] = [];
+  dualCode.push(0x48, 0x83, 0xfe, 0x04); // 00: cmp rsi, 4
+  const jaeDefIdx = dualCode.length + 1;
+  dualCode.push(0x73, 0x00); // 04: jae default
+  dualCode.push(0x48, 0x85, 0xff); // 06: test rdi, rdi
+  const jnzSite2Idx = dualCode.length + 1;
+  dualCode.push(0x75, 0x00); // 09: jnz site2
+  // Site 1:
+  const lea1Off = dualCode.length;
+  dualCode.push(0x48, 0x8d, 0x0d, ...le32(tableVa - (codeVa + lea1Off + 7)));
+  dualCode.push(0x48, 0x63, 0x04, 0xb1, 0x48, 0x01, 0xc8, 0xff, 0xe0);
+  // Site 2 (same tableVa):
+  const site2Off = dualCode.length;
+  dualCode[jnzSite2Idx] = site2Off - (jnzSite2Idx + 1);
+  dualCode.push(0x48, 0x83, 0xfe, 0x04); // re-guard for discoverJumpTables
+  const jaeDef2Idx = dualCode.length + 1;
+  dualCode.push(0x73, 0x00);
+  const lea2Off = dualCode.length;
+  dualCode.push(0x48, 0x8d, 0x0d, ...le32(tableVa - (codeVa + lea2Off + 7)));
+  dualCode.push(0x48, 0x63, 0x04, 0xb1, 0x48, 0x01, 0xc8, 0xff, 0xe0);
+  const defOff = dualCode.length;
+  dualCode[jaeDefIdx] = defOff - (jaeDefIdx + 1);
+  dualCode[jaeDef2Idx] = defOff - (jaeDef2Idx + 1);
+  dualCode.push(0xb8, 0xff, 0x00, 0x00, 0x00, 0xc3);
+  const caseOffs: number[] = [];
+  for (let c = 0; c < 4; c++) {
+    caseOffs.push(dualCode.length);
+    dualCode.push(0xb8, (c + 1) * 10, 0x00, 0x00, 0x00, 0xc3);
+  }
+  const sharedRo: number[] = [];
+  for (const off of caseOffs) sharedRo.push(...le32(codeVa + off - tableVa));
+  const dualCtx: JumpTableContext = { codeVa, roRegions: [{ va: tableVa, bytes: sharedRo }], isPie: true };
+  const dualEmit = emitX64ProofVcs(dualCode, specRes.spec, null, false, false, [], null, dualCtx);
+  assert.equal(dualEmit.ok, true, dualEmit.ok ? "" : dualEmit.message);
+  if (!dualEmit.ok) return;
+  const firstProofVc = dualEmit.vcs.find((v) => v.kind === "proof" && !v.name.startsWith("vc_jt_exhaust_"));
+  assert.ok(firstProofVc !== undefined);
+  const pinnedMatches = firstProofVc.smt2.match(/\(assert \(= \(select s0_mem /g) ?? [];
+  assert.equal(pinnedMatches.length, 16, `shared 16-byte jump table must be pinned once (16 asserts), got ${String(pinnedMatches.length)}`);
+
+  // 2. Hostile x86-64 routine with 65 dispatch sites sharing one table MUST refuse early with `prove-term-budget`.
+  const manyCode: number[] = [];
+  const siteFixups: number[] = [];
+  for (let s = 0; s < 65; s++) {
+    manyCode.push(0x48, 0x83, 0xfe, 0x04); // cmp rsi, 4
+    const jaeAt = manyCode.length + 2;
+    manyCode.push(0x0f, 0x83, 0, 0, 0, 0); // jae rel32 (next/default)
+    siteFixups.push(jaeAt);
+    const leaAt = manyCode.length;
+    manyCode.push(0x48, 0x8d, 0x0d, ...le32(tableVa - (codeVa + leaAt + 7)));
+    manyCode.push(0x48, 0x63, 0x04, 0xb1, 0x48, 0x01, 0xc8, 0xff, 0xe0);
+  }
+  const manyDefOff = manyCode.length;
+  manyCode.push(0xb8, 0xff, 0x00, 0x00, 0x00, 0xc3);
+  const manyTargetOff = manyCode.length;
+  manyCode.push(0xb8, 0x0a, 0x00, 0x00, 0x00, 0xc3);
+  for (let s = 0; s < siteFixups.length; s++) {
+    const pos = siteFixups[s]!;
+    const target = s + 1 < siteFixups.length ? siteFixups[s + 1]! - 6 : manyDefOff;
+    const rel = target - (pos + 4);
+    const bs = le32(rel);
+    for (let k = 0; k < 4; k++) manyCode[pos + k] = bs[k]!;
+  }
+  const manyRo: number[] = [];
+  for (let c = 0; c < 4; c++) manyRo.push(...le32(codeVa + manyTargetOff - tableVa));
+  const manyRes = emitX64ProofVcs(manyCode, specRes.spec, null, false, false, [], null, {
+    codeVa,
+    roRegions: [{ va: tableVa, bytes: manyRo }],
+    isPie: true,
+  });
+  assert.equal(manyRes.ok, false, "65 jump-table dispatch sites must fail closed");
+  if (!manyRes.ok) assert.equal(manyRes.code, "prove-term-budget");
+
+  // 3. Hostile AArch64 routine with TWO valid 600-entry tables (2400 + 2400 = 4800 B > 4096 B)
+  // MUST refuse early with `prove-term-budget` before allocating the second table slice.
+  const halfCount = 600;
+  const tbl1Va = 0x2000;
+  const tbl2Va = 0x3000;
+  const twoBigWords: number[] = [
+    // Site 1 (table at 0x2000, 600 entries = 2400 B):
+    (0xf100003f | ((halfCount & 0xfff) << 10)) >>> 0, // 00: cmp x1, #600
+    0x540000e2, // 04: b.hs site2 (+28 -> 0x20)
+    arm64AdrpWord(3, 1), // 08: adrp x3, #1 (0x2000)
+    arm64AddImmWord(3, 3, 0), // 0c: add x3, x3, #0
+    0xb8a17864, // 10: ldrsw x4, [x3, x1, lsl #2]
+    0x8b040064, // 14: add x4, x3, x4
+    0xd61f0080, // 18: br x4
+    0xd503201f, // 1c: nop
+    // Site 2 (table at 0x3000, 600 entries = 2400 B -> aggregate 4800 B > 4096 B):
+    (0xf100003f | ((halfCount & 0xfff) << 10)) >>> 0, // 20: cmp x1, #600
+    0x540000c2, // 24: b.hs default (+24 -> 0x3c)
+    arm64AdrpWord(3, 2), // 28: adrp x3, #2 (0x3000)
+    arm64AddImmWord(3, 3, 0), // 2c: add x3, x3, #0
+    0xb8a17864, // 30: ldrsw x4, [x3, x1, lsl #2]
+    0x8b040064, // 34: add x4, x3, x4
+    0xd61f0080, // 38: br x4
+    0xd2801fe0, // 3c: default: mov x0, #255
+    0xd65f03c0, // 40: ret
+    0xd2800140, // 44: case: mov x0, #10
+    0xd65f03c0, // 48: ret
+  ];
+  const ro1: number[] = [];
+  const ro2: number[] = [];
+  for (let c = 0; c < halfCount; c++) {
+    ro1.push(...le32(codeVa + 0x44 - tbl1Va));
+    ro2.push(...le32(codeVa + 0x44 - tbl2Va));
+  }
+  const bigRes = emitArm64ProofVcs(arm64Words(twoBigWords), specRes.spec, null, false, false, [], null, {
+    codeVa,
+    roRegions: [
+      { va: tbl1Va, bytes: ro1 },
+      { va: tbl2Va, bytes: ro2 },
+    ],
+    isPie: true,
+  });
+  assert.equal(bigRes.ok, false, "4800-byte aggregate jump tables must exceed 4096-byte pinning budget");
+  if (!bigRes.ok) assert.equal(bigRes.code, "prove-term-budget");
+});

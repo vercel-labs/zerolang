@@ -244,26 +244,31 @@ export function buildJumpTableCacheBindings(
   archId: "linux-x86_64" | "linux-aarch64",
 ): ProofCacheJumpTableBinding[] {
   const out: ProofCacheJumpTableBinding[] = [];
+  const tableDigestCache = new Map<string, string>();
   for (let t = 0; t < tables.length; t++) {
     const tbl = tables[t] as CertifiedJumpTable;
     const jmpInsn = insns[tbl.jmpIndex] as DecodedInsn;
     const byteLen = tbl.entryCount * tbl.entrySize;
-    const tableBuf = new Uint8Array(byteLen);
-    let found = false;
-    for (let r = 0; r < ctx.roRegions.length; r++) {
-      const reg = ctx.roRegions[r]!;
-      if (tbl.tableVa >= reg.va && tbl.tableVa + byteLen <= reg.va + reg.bytes.length) {
-        const start = tbl.tableVa - reg.va;
-        for (let b = 0; b < byteLen; b++) {
-          tableBuf[b] = reg.bytes[start + b] as number;
+    const spanKey = String(tbl.tableVa) + ":" + String(byteLen);
+    let tableSha256 = tableDigestCache.get(spanKey);
+    if (tableSha256 === undefined) {
+      let found = false;
+      for (let r = 0; r < ctx.roRegions.length; r++) {
+        const reg = ctx.roRegions[r]!;
+        if (tbl.tableVa >= reg.va && tbl.tableVa + byteLen <= reg.va + reg.bytes.length) {
+          const tableBuf = new Uint8Array(byteLen);
+          const start = tbl.tableVa - reg.va;
+          for (let b = 0; b < byteLen; b++) {
+            tableBuf[b] = reg.bytes[start + b] as number;
+          }
+          tableSha256 = createHash("sha256").update(tableBuf).digest("hex");
+          found = true;
+          break;
         }
-        found = true;
-        break;
       }
+      if (!found || tableSha256 === undefined) tableSha256 = "missing";
+      tableDigestCache.set(spanKey, tableSha256);
     }
-    const tableSha256 = found
-      ? createHash("sha256").update(tableBuf).digest("hex")
-      : "missing";
     const targets: ProofCacheJumpTableTarget[] = [];
     const uniqueSet = new Set<number>();
     const sortedOffsets: number[] = [];
