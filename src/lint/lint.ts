@@ -58,6 +58,7 @@ import {
 import type { DecodedInsn } from "../arch/insn.ts";
 import {
   parseHexWithMap,
+  withElfHeaderData,
   type ByteSourceMap,
   type SourceLine,
 } from "../verify/source-map.ts";
@@ -513,11 +514,12 @@ function hasLabelAtOffset(map: ByteSourceMap, offset: number, name: string): boo
  * refuses a byte.
  */
 export function lintSource(
-  map: ByteSourceMap,
+  rawMap: ByteSourceMap,
   base: number | null = null,
   arch: ArchDescriptor = DEFAULT_ARCH,
   options?: LintOptions,
 ): LintOutcome {
+  const map = withElfHeaderData(rawMap);
   if (arch.id === "linux-aarch64") {
     return lintArm64Source(map, base, undefined, options?.suppressVerifierDupes === true);
   }

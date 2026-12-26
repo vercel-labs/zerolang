@@ -14,7 +14,10 @@ export const MAX_SPEC_DEPTH = 32;
 export const DEFAULT_QUANTIFIER_CAP = 65_536;
 export const MAX_QUANTIFIER_CAP = 1_000_000;
 
-export type SpecSort = "u8" | "u32" | "u64" | "u65" | "bool";
+import type { FpRoundingMode } from "./fp-ieee.ts";
+import type { FpEnvAssumption } from "./fp-smt.ts";
+
+export type SpecSort = "u8" | "u32" | "u64" | "u65" | "bool" | "f32" | "f64";
 
 /** Exact 65-bit unsigned integer as `(lo, hi, bit64)` where `lo` and `hi` are u32 and `bit64` is 0 or 1. */
 export type U65 = {
@@ -38,6 +41,13 @@ export type SpecParam =
       min: U65 | null;
       max: U65 | null;
       /** Architectural register declared by `--contract` (e.g. `"rsi"`), if imported from a contract. */
+      abiReg?: string;
+    }
+  | {
+      name: string;
+      kind: "float";
+      sort: "f32" | "f64";
+      /** Architectural register declared by `--contract` (e.g. `"xmm0"` / `"v0"`), if imported. */
       abiReg?: string;
     }
   | {
@@ -75,6 +85,11 @@ export type SpecBinaryOp =
 
 export type SpecCmpOp = "eq" | "ne" | "ult" | "ule" | "ugt" | "uge";
 
+export type SpecFpBinOp = "fp_add" | "fp_sub" | "fp_mul" | "fp_div" | "fp_min" | "fp_max";
+export type SpecFpUnOp = "fp_neg" | "fp_abs" | "fp_sqrt";
+export type SpecFpCmpOp = "fp_eq" | "fp_lt" | "fp_le" | "fp_gt" | "fp_ge" | "fp_bit_eq";
+export type SpecFpPredOp = "is_nan" | "is_inf" | "is_zero" | "is_normal" | "is_subnormal" | "is_finite";
+
 export type SpecExpr =
   | { op: "param"; name: string }
   | { op: "result"; name: string }
@@ -106,7 +121,13 @@ export type SpecExpr =
   | { op: "vec_broadcast_eq"; reg: string; value: SpecExpr }
   | { op: "vec_eq"; reg: string; hex: string }
   | { op: "vec_lane"; reg: string; laneBits: 8 | 16 | 32 | 64; index: number; sort: "u8" | "u32" | "u64" }
-  | { op: "vec_lane_sum"; reg: string; laneBits: 8 | 16 | 32 | 64 };
+  | { op: "vec_lane_sum"; reg: string; laneBits: 8 | 16 | 32 | 64 }
+  | { op: "fp_bin"; fpOp: SpecFpBinOp; sort: "f32" | "f64"; rm: FpRoundingMode; a: SpecExpr; b: SpecExpr }
+  | { op: "fp_fma"; sort: "f32" | "f64"; rm: FpRoundingMode; a: SpecExpr; b: SpecExpr; c: SpecExpr }
+  | { op: "fp_un"; fpOp: SpecFpUnOp; sort: "f32" | "f64"; rm: FpRoundingMode; x: SpecExpr }
+  | { op: "fp_cmp"; cmpOp: SpecFpCmpOp; sort: "f32" | "f64"; a: SpecExpr; b: SpecExpr }
+  | { op: "fp_pred"; pred: SpecFpPredOp; sort: "f32" | "f64"; x: SpecExpr }
+  | { op: "fp_cast"; kind: "from_bv" | "to_bv" | "to_fp"; fromSort: SpecSort; toSort: SpecSort; rm: FpRoundingMode; x: SpecExpr };
 
 export type SpecLet = {
   name: string;
@@ -182,6 +203,7 @@ export type RoutineSpec = {
   requires: SpecExpr[];
   ensures: SpecExpr[];
   secrets?: SpecSecrets | null;
+  fpEnv?: FpEnvAssumption | null;
   stackBytes: number;
   redZoneBytes: number;
   disjointPairs: [string, string][];
