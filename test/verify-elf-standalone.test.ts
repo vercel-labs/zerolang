@@ -391,6 +391,52 @@ test("standalone verify-elf fails closed on undeclared syscalls, forbidden sysca
     }
     assert.deepEqual(deriveStandaloneElfRanges(overlapImg), []);
     assert.equal(verifyStandaloneElf(overlapImg).status, "refused");
+
+    // 16. Security Review finding 3: `cd 80` (`int 0x80`) split across two executable PT_LOAD
+    //     segments that are non-adjacent in the file (0x1000 vs 0x3000) but adjacent in virtual
+    //     memory (0x401000+0x1000 == 0x402000) must be caught by virtual-memory scanning.
+    const splitImg = new Array<number>(0x4000).fill(0);
+    for (let k = 0x1000; k < 0x2000; k++) splitImg[k] = 0x90;
+    for (let k = 0x3000; k < 0x4000; k++) splitImg[k] = 0x90;
+    splitImg[0] = 0x7f; splitImg[1] = 0x45; splitImg[2] = 0x4c; splitImg[3] = 0x46;
+    splitImg[4] = 2; splitImg[5] = 1; splitImg[6] = 1;
+    splitImg[16] = 2; splitImg[18] = 62; splitImg[20] = 1;
+    // e_entry = 0x401000
+    splitImg[24] = 0x00; splitImg[25] = 0x10; splitImg[26] = 0x40;
+    // e_phoff = 64, e_ehsize = 64, e_phentsize = 56, e_phnum = 3
+    splitImg[32] = 64; splitImg[52] = 64; splitImg[54] = 56; splitImg[56] = 3;
+    // PT_LOAD 0: PF_R|PF_X, p_offset=0x1000, p_vaddr=0x401000, p_filesz=0x1000, p_memsz=0x1000
+    const writePhdr = (idx: number, type: number, flags: number, off: number, vaddr: number, sz: number, align: number): void => {
+      const p = 64 + idx * 56;
+      for (let b = 0; b < 56; b++) splitImg[p + b] = 0;
+      const w32 = (pos: number, v: number): void => {
+        splitImg[pos] = v & 0xff; splitImg[pos + 1] = (v >>> 8) & 0xff;
+        splitImg[pos + 2] = (v >>> 16) & 0xff; splitImg[pos + 3] = (v >>> 24) & 0xff;
+      };
+      w32(p, type); w32(p + 4, flags);
+      w32(p + 8, off); w32(p + 16, vaddr); w32(p + 24, vaddr);
+      w32(p + 32, sz); w32(p + 40, sz); w32(p + 48, align);
+    };
+    writePhdr(0, 1, 5, 0x1000, 0x401000, 0x1000, 0x1000);
+    writePhdr(1, 1, 5, 0x3000, 0x402000, 0x1000, 0x1000);
+    writePhdr(2, 0x6474e551, 6, 0, 0, 0, 16); // PT_GNU_STACK NX
+    // Segment 0 ends with `mov al, 0xcd` (`b0 cd`) so last byte at vaddr 0x401fff is 0xcd
+    splitImg[0x1ffe] = 0xb0;
+    splitImg[0x1fff] = 0xcd;
+    // Segment 1 starts at vaddr 0x402000 (file 0x3000) with `add byte ptr [rax], 0` (`80 00 00`),
+    // putting `0x80` immediately after `0xcd` in virtual memory, followed by `jmp .` (`eb fe`)
+    splitImg[0x3000] = 0x80;
+    splitImg[0x3001] = 0x00;
+    splitImg[0x3002] = 0x00;
+    splitImg[0x3003] = 0xeb;
+    splitImg[0x3004] = 0xfe;
+    for (let k = 0x3005; k < 0x4000; k++) splitImg[k] = 0xcc;
+    const splitVerdict = verifyStandaloneElf(splitImg);
+    assert.equal(splitVerdict.status, "refused", "int 0x80 split across vaddr-adjacent non-file-adjacent PT_LOAD segments must fail closed");
+    if (splitVerdict.status === "refused") {
+      assert.equal(splitVerdict.report.code, "elf-syscall");
+      assert.ok(splitVerdict.report.syscalls.some((s) => s.encoding === "int80" && s.allowed === false));
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -1768,35 +1768,37 @@ export function syscallPolicy(
   const syscallRegName = arch.id === "linux-aarch64" ? "x8" : "rax";
   const provedTrustedBySpan = proveTrustedSpanSyscalls(ordered, arch, decodeMemo);
 
-  // Partition sorted spans into maximal runs that are contiguous in the file and in
-  // memory, and scan each run's concatenated bytes while tracking which span owns each
-  // byte. Two ranges that touch in the file but sit in different load segments are not
-  // adjacent when the image runs, so a pair split across them is not an encoding.
+  // Partition spans sorted by virtual address into maximal runs that are contiguous in
+  // virtual memory, and scan each run's concatenated bytes while tracking which span and
+  // file offset own each byte. Two executable segments that sit at non-adjacent file offsets
+  // still execute back-to-back when mapped adjacently in virtual memory, so scanning in
+  // virtual-address order catches any `syscall`, `sysenter`, `int 0x80`, or `svc` split
+  // across segment boundaries.
+  const vaddrOrdered = ordered.slice().sort((a, b) => a.vaddr - b.vaddr || a.file_offset - b.file_offset);
   let idx = 0;
-  while (idx < ordered.length) {
-    const firstSpan = ordered[idx] as SyscallSpan;
-    const runStart = firstSpan.file_offset;
+  while (idx < vaddrOrdered.length) {
+    const firstSpan = vaddrOrdered[idx] as SyscallSpan;
     const runBytes: number[] = [];
     const runOwners: SyscallSpan[] = [];
-    let runEnd = runStart;
+    const runFileOffsets: number[] = [];
     let runEndVaddr = firstSpan.vaddr;
 
-    while (idx < ordered.length) {
-      const span = ordered[idx] as SyscallSpan;
-      if (runBytes.length > 0 && (span.file_offset !== runEnd || span.vaddr !== runEndVaddr)) {
+    while (idx < vaddrOrdered.length) {
+      const span = vaddrOrdered[idx] as SyscallSpan;
+      if (runBytes.length > 0 && span.vaddr !== runEndVaddr) {
         break;
       }
       for (let b = 0; b < span.bytes.length; b++) {
         runBytes.push(span.bytes[b] as number);
         runOwners.push(span);
+        runFileOffsets.push(span.file_offset + b);
       }
-      runEnd = span.file_offset + span.bytes.length;
       runEndVaddr = span.vaddr + span.bytes.length;
       idx++;
     }
 
     if (arch.id === "linux-aarch64") {
-      const step = firstSpan.vaddr % 4 === 0 && runStart % 4 === 0 ? 4 : 1;
+      const step = firstSpan.vaddr % 4 === 0 ? 4 : 1;
       for (let i = 0; i + 3 < runBytes.length; i += step) {
         const b0 = runBytes[i] as number;
         const b1 = runBytes[i + 1] as number;
@@ -1813,7 +1815,7 @@ export function syscallPolicy(
           firstOwner !== (runOwners[i + 1] as SyscallSpan) ||
           firstOwner !== (runOwners[i + 2] as SyscallSpan) ||
           firstOwner !== lastOwner;
-        const fileOffset = runStart + i;
+        const fileOffset = runFileOffsets[i] as number;
         const hex = toHex([b0, b1, b2, b3]);
         const encoding: "svc" | "hvc" | "smc" =
           masked === 0xd4000001 ? "svc" : masked === 0xd4000002 ? "hvc" : "smc";
@@ -1951,7 +1953,7 @@ export function syscallPolicy(
       const firstOwner = runOwners[i] as SyscallSpan;
       const secondOwner = runOwners[i + 1] as SyscallSpan;
       const straddles = firstOwner !== secondOwner;
-      const fileOffset = runStart + i;
+      const fileOffset = runFileOffsets[i] as number;
 
       if (isInt80) {
         sites.push({
