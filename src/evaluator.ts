@@ -2453,6 +2453,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   const allowBoundedMemoryGrow = args.includes("--allow-bounded-memory-grow");
   const hostImportsFile = flagValue(args, "--host-imports-file");
   const ptrAlignArg = flagValue(args, "--ptr-align");
+  const recursionArg = flagValue(args, "--recursion");
   const parsedFeatures = parseWasmFeaturesFromArgv(args);
   if (parsedFeatures.ok === false) return usageError(parsedFeatures.message);
   const wasmFeatures = parsedFeatures.features;
@@ -2541,6 +2542,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     assumeLeafAbi,
     ptrAlignArg,
     workerOnly,
+    recursionArg,
     checkRaceFreedom,
     ownership: ownershipSpec,
     allowBoundedMemoryGrow,

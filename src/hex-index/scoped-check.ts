@@ -1074,6 +1074,7 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     assumeLeafAbi,
     ptrAlignArg,
     workerOnly,
+    recursionArg: findFlagValue(args, "--recursion"),
     checkRaceFreedom,
     ownership: ownershipSpec,
     allowBoundedMemoryGrow,
