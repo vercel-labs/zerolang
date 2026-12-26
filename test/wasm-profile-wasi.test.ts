@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { profileWasmModule } from "../src/wasm/profile.ts";
 import { runCli } from "./harness.ts";
 
 function wasmSection(id: number, payload: readonly number[]): number[] {
@@ -205,11 +206,67 @@ test("zero profile --wasm runs wasi_snapshot_preview1 modules on return, proc_ex
     assert.equal(rBad.status, 1);
     assert.equal((JSON.parse(rBad.stdout) as { ok: boolean }).ok, false);
 
-    // Usage errors on invalid WASI cap/seed flags exit 2.
+    // Usage errors on invalid or oversized WASI cap/seed flags exit 2.
     assert.equal(runCli(["profile", "--wasm", exit0Path, "--stdout-cap", "nope"]).status, 2);
     assert.equal(runCli(["profile", "--wasm", exit0Path, "--stderr-cap", "nope"]).status, 2);
+    assert.equal(runCli(["profile", "--wasm", exit0Path, "--stdout-cap", "9999999"]).status, 2);
+    assert.equal(runCli(["profile", "--wasm", exit0Path, "--stderr-cap", "9999999"]).status, 2);
     assert.equal(runCli(["profile", "--wasm", exit0Path, "--wasi-test-seed", "nope"]).status, 2);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+/** WASI module calling fd_write(1, 0, 1, 16) with a 2048-byte buffer at linear memory offset 32. */
+function makeWasiLargeWriteModule(): Uint8Array {
+  const code: number[] = [
+    0x00,
+    // iov[0].buf = 32
+    0x41, 0x00, 0x41, 0x20, 0x36, 0x02, 0x00,
+    // iov[0].len = 2048 (signed LEB128: 0x80 0x10)
+    0x41, 0x04, 0x41, 0x80, 0x10, 0x36, 0x02, 0x00,
+    // fd_write(1, 0, 1, 16) -> drop
+    0x41, 0x01, 0x41, 0x00, 0x41, 0x01, 0x41, 0x10, 0x10, 0x00, 0x1a,
+    0x0b,
+  ];
+  const bytes: number[] = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...wasmSection(1, [
+      0x02,
+      0x60, 0x04, 0x7f, 0x7f, 0x7f, 0x7f, 0x01, 0x7f,
+      0x60, 0x00, 0x00,
+    ]),
+    ...wasmSection(2, [
+      0x01,
+      ...wasmStr("wasi_snapshot_preview1"), ...wasmStr("fd_write"), 0x00, 0x00,
+    ]),
+    ...wasmSection(3, [0x01, 0x01]),
+    ...wasmSection(5, [0x01, 0x01, 0x01, 0x02]),
+    ...wasmSection(7, [
+      0x02,
+      ...wasmStr("memory"), 0x02, 0x00,
+      ...wasmStr("_start"), 0x00, 0x01,
+    ]),
+    ...wasmSection(10, [0x01, code.length, ...code]),
+  ];
+  return new Uint8Array(bytes);
+}
+
+test("profileWasmModule charges captured WASI output against maxReportBytes and sets reportTruncated", () => {
+  const mod = makeWasiLargeWriteModule();
+  const report = profileWasmModule(mod, "large.wasm", {
+    exportName: "_start",
+    maxReportBytes: 2048,
+    stdoutCap: 4096,
+  });
+  assert.equal(report.ok, true);
+  assert.equal(report.reportTruncated, true);
+  assert.ok(report.wasi !== undefined);
+  assert.equal(report.wasi.stdoutTruncated, true);
+  assert.equal(report.wasi.stdoutHex.length % 2, 0);
+  const serialized = JSON.stringify(report);
+  assert.ok(
+    serialized.length <= 2048,
+    `serialized report (${serialized.length} bytes) exceeded maxReportBytes=2048`,
+  );
 });

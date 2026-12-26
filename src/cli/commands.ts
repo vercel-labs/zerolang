@@ -3800,14 +3800,14 @@ function wasmProfileCommand(args: Args): number {
   const stdoutCapText = flagValue(args, "stdout-cap");
   if (stdoutCapText !== null) {
     const parsed = offsetNumber(stdoutCapText);
-    if (parsed === null) return usageError("invalid --stdout-cap value: " + stdoutCapText);
+    if (parsed === null || parsed > 65536) return usageError("invalid --stdout-cap value (must be 0..65536): " + stdoutCapText);
     stdoutCap = parsed;
   }
   let stderrCap: number | undefined;
   const stderrCapText = flagValue(args, "stderr-cap");
   if (stderrCapText !== null) {
     const parsed = offsetNumber(stderrCapText);
-    if (parsed === null) return usageError("invalid --stderr-cap value: " + stderrCapText);
+    if (parsed === null || parsed > 65536) return usageError("invalid --stderr-cap value (must be 0..65536): " + stderrCapText);
     stderrCap = parsed;
   }
 
