@@ -1108,7 +1108,6 @@ function isStringInstruction(insn: DecodedInsn): boolean {
     op === "lodsq" ||
     op === "cmpsb" ||
     op === "cmpsw" ||
-    op === "cmpsd" ||
     op === "cmpsq" ||
     op === "scasb" ||
     op === "scasw" ||

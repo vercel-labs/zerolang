@@ -1679,4 +1679,47 @@ test("security regressions (round 5, findings 1-6): x86 ret escape, lodsq spill 
     assert.equal(res.ok, false, "unmodeled memory load aliasing tracked stack spill must taint destination");
     if (!res.ok) assert.equal(res.code, "alloc-ambiguous-base");
   }
+
+  // 7d. Review fix: scalar SSE2 `cmpsd xmm0, xmm1, 0` (`f2 0f c2 c1 00`, opClass="sse_cmp") while
+  //     an allocation is spilled MUST pass, while string `cmpsd` (`a7`, opClass="string") MUST fail!
+  {
+    const okCode: number[] = [];
+    okCode.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    okCode.push(...hex("4885c0"));         // test rax, rax
+    const jsErr = okCode.length;
+    okCode.push(...hex("7800"));           // js err
+    okCode.push(...hex("4889442408"));     // mov [rsp+8], rax (spill tracked allocation)
+    okCode.push(...hex("f20fc2c100"));     // cmpsd xmm0, xmm1, 0 (SSE2 register-only compare!)
+    okCode.push(...hex("488b7c2408"));     // mov rdi, [rsp+8]
+    okCode.push(...hex("48c7c600100000")); // mov rsi, 4096
+    okCode.push(0xe8, ...rel32(MAIN_VA + okCode.length, 5, MUNMAP_VA));
+    const errOff = okCode.length;
+    okCode[jsErr + 1] = errOff - (jsErr + 2);
+    okCode.push(...hex("31c0c3"));
+    const resOk = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: okCode }],
+      X64,
+    );
+    assert.equal(resOk.ok, true, `SSE2 register-only cmpsd with spilled pointer must pass, got: ${JSON.stringify(resOk)}`);
+
+    const badCode: number[] = [];
+    badCode.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    badCode.push(...hex("4885c0"));
+    const jsErr2 = badCode.length;
+    badCode.push(...hex("7800"));
+    badCode.push(...hex("4889442408"));    // spill tracked allocation
+    badCode.push(...hex("a7"));            // string cmpsd (opClass="string") -> MUST refuse!
+    badCode.push(...hex("488b7c2408"));
+    badCode.push(...hex("48c7c600100000"));
+    badCode.push(0xe8, ...rel32(MAIN_VA + badCode.length, 5, MUNMAP_VA));
+    const errOff2 = badCode.length;
+    badCode[jsErr2 + 1] = errOff2 - (jsErr2 + 2);
+    badCode.push(...hex("31c0c3"));
+    const resBad = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: badCode }],
+      X64,
+    );
+    assert.equal(resBad.ok, false, "string cmpsd (0xa7) with live stack spill must still be refused");
+    if (!resBad.ok) assert.equal(resBad.code, "alloc-ambiguous-base");
+  }
 });
