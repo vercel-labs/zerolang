@@ -461,6 +461,8 @@ function evalX64IrExpr(
     }
     case "popcnt":
       return intVal(0, expr.width, null, null);
+    case "crc32":
+      return intVal(0, 0xffffffff, null, null);
     case "bzhi": {
       const iv = evalX64IrExpr(state, tmps, tmpSrc, expr.index, profile, arch);
       if (isInt(iv) && iv.lo >= 0 && iv.hi <= 31) {

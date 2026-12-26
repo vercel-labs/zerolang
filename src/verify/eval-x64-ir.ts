@@ -579,6 +579,19 @@ function evalExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: IrE
       if (expr.width === 32) return u64FromLoHi(pop32(v.lo), 0);
       return u64FromLoHi(pop32(v.lo) + pop32(v.hi), 0);
     }
+    case "crc32": {
+      const acc = evalExpr(state, tmps, expr.acc);
+      const src = evalExpr(state, tmps, expr.src);
+      if (acc === null || src === null) return null;
+      // IEEE CRC-32C (Castagnoli, reflected polynomial 0x82f63b78). Bits [63:32] are zeroed.
+      let crc = acc.lo >>> 0;
+      for (let i = 0; i < expr.srcWidth; i++) {
+        const bit = i < 32 ? ((src.lo >>> i) & 1) : ((src.hi >>> (i - 32)) & 1);
+        const lsb = (crc ^ bit) & 1;
+        crc = ((crc >>> 1) ^ (lsb !== 0 ? 0x82f63b78 : 0)) >>> 0;
+      }
+      return u64FromLoHi(crc, 0);
+    }
     case "bitscan": {
       const x = evalExpr(state, tmps, expr.x);
       const fb = evalExpr(state, tmps, expr.fallback);

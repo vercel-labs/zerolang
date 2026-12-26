@@ -1898,6 +1898,11 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return null;
   }
 
+  if (op === "crc32" && insn.dstReg !== null) {
+    writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, 0xffffffff, null, null));
+    return null;
+  }
+
   if (op === "bswap" && insn.dstReg !== null) {
     if (insn.opWidth === 32) {
       const dst = readSub(state, insn.dstReg, insn.dstSubReg);

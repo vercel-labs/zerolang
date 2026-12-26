@@ -23,6 +23,7 @@ import {
   FUNC_V3_PROFILE,
   LEAF_PROFILE,
   SIMD_PROFILE,
+  SSE4_PROFILE,
   profileById,
   profileVerdictFor,
 } from "../src/verify/isa-profile.ts";
@@ -465,7 +466,7 @@ test("capability lattice parses, canonicalizes, and refuses unknown, duplicate, 
 
   // Derived profile objects preserve exact base singletons when no features are attached.
   assert.equal(profileById("zerolang-avx2-v1"), AVX2_PROFILE);
-  assert.equal(profileById("zerolang-sse4-v1"), null);
+  assert.equal(profileById("zerolang-sse4-v1"), SSE4_PROFILE);
   assert.equal(arm64ProfileById("zerolang-neon-arm64-v1"), NEON_ARM64_PROFILE);
   const derivedX64 = profileById("zerolang-avx2-v1+aes+atomic");
   assert.notEqual(derivedX64, null);
