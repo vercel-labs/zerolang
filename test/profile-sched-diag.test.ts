@@ -151,6 +151,39 @@ test("sched-diag: CLI zero profile --sched-input supports JSON trace, worker fil
     const badParsed = parseSchedTrace("w 1 [000] 1.000: sched:sched_switch: prev_comm=a next_comm=b\n");
     assert.equal(badParsed.ok, false);
     if (!badParsed.ok) assert.equal(badParsed.code, "sched-invalid");
+
+    // Negative control 4: oversized single line rejected without splitting
+    const hugeLine = "w 1 [000] 1.000: sched:sched_switch: " + " ".repeat(5000) + "prev_pid=1 next_pid=2\n";
+    const hugeParsed = parseSchedTrace(hugeLine);
+    assert.equal(hugeParsed.ok, false);
+    if (!hugeParsed.ok) assert.equal(hugeParsed.code, "sched-invalid");
+
+    // Negative control 5: out-of-range migrate dest_cpu rejected in JSON trace
+    const badCpuJson = JSON.stringify({
+      schema: SCHED_TRACE_JSON_SCHEMA,
+      events: [{ ts_ns: 100, cpu: 0, event: "migrate", pid: 10, orig_cpu: 0, dest_cpu: 99999 }],
+    });
+    const badCpuParsed = parseSchedTrace(badCpuJson);
+    assert.equal(badCpuParsed.ok, false);
+    if (!badCpuParsed.ok) assert.equal(badCpuParsed.code, "sched-invalid");
+
+    // Security hardening: control characters in comm are stripped and length is capped
+    const escTrace = JSON.stringify({
+      schema: SCHED_TRACE_JSON_SCHEMA,
+      events: [
+        { ts_ns: 1000, cpu: 0, event: "switch", prev_pid: 0, prev_comm: "swapper/0", prev_state: "R", next_pid: 5001, next_comm: "bad\u001b[31m\nworker-" + "x".repeat(100) },
+        { ts_ns: 2000, cpu: 0, event: "switch", prev_pid: 5001, prev_comm: "bad\u001b[31m\nworker-" + "x".repeat(100), prev_state: "S", next_pid: 0, next_comm: "swapper/0" },
+      ],
+    });
+    const escParsed = parseSchedTrace(escTrace);
+    assert.equal(escParsed.ok, true);
+    if (escParsed.ok) {
+      const escReport = analyzeSchedEvents(escParsed.events, escParsed.format);
+      const comm = escReport.workers[0]!.comm;
+      assert.ok(comm.length <= 64, "comm must be capped to 64 chars");
+      assert.equal(comm.includes("\u001b"), false, "control escapes must be stripped from comm");
+      assert.equal(comm.includes("\n"), false, "newlines must be stripped from comm");
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

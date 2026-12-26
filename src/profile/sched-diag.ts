@@ -16,7 +16,14 @@ export const SCHED_PROFILE_SCHEMA = "zero-sched-profile-v1";
 export const SCHED_TRACE_JSON_SCHEMA = "zero-sched-trace-v1";
 export const MAX_SCHED_FILE_BYTES = 16 * 1024 * 1024;
 export const MAX_SCHED_EVENTS = 500_000;
+export const MAX_SCHED_LINES = 1_000_000;
+export const MAX_SCHED_LINE_CHARS = 4096;
 export const MAX_SCHED_WORKERS = 4096;
+export const MAX_SCHED_CORES = 1024;
+export const MAX_SCHED_CPU_ID = 4095;
+export const MAX_SCHED_COLLISIONS = 4096;
+export const MAX_SCHED_WARNINGS = 256;
+export const MAX_COMM_LEN = 64;
 export const DEFAULT_STALL_THRESHOLD_US = 1000;
 
 export type SchedSwitchEvent = {
@@ -138,6 +145,25 @@ function isRunnablePrevState(prevState: string): boolean {
   return prevState === "R" || prevState === "R+" || prevState.startsWith("R|");
 }
 
+/** Strips ASCII/C1 control characters and caps length so untrusted trace `comm` names cannot inject escapes or bloat output. */
+function sanitizeComm(raw: string): string {
+  let out = "";
+  const limit = raw.length < MAX_COMM_LEN ? raw.length : MAX_COMM_LEN;
+  for (let i = 0; i < limit; i++) {
+    const ch = raw.charCodeAt(i);
+    if (ch >= 0x20 && ch !== 0x7f && (ch < 0x80 || ch > 0x9f)) {
+      out += raw.charAt(i);
+    }
+  }
+  return out.trim();
+}
+
+function addSafeInt(a: number, b: number): number {
+  if (b <= 0) return a;
+  const sum = a + b;
+  return sum <= Number.MAX_SAFE_INTEGER ? sum : Number.MAX_SAFE_INTEGER;
+}
+
 /**
  * Parses a decimal seconds timestamp like `1234.567890` into exact integer nanoseconds
  * without float rounding drift on fractional digits.
@@ -235,8 +261,8 @@ function parseJsonSchedTrace(text: string): SchedParseResult {
     if (tsNs === null || tsNs < 0) {
       return { ok: false, code: "sched-invalid", message: `events[${String(i)}].ts_ns must be a non-negative safe integer` };
     }
-    if (cpu === null || cpu < 0 || cpu > 65535) {
-      return { ok: false, code: "sched-invalid", message: `events[${String(i)}].cpu must be a valid core index` };
+    if (cpu === null || cpu < 0 || cpu > MAX_SCHED_CPU_ID) {
+      return { ok: false, code: "sched-invalid", message: `events[${String(i)}].cpu must be a valid core index (0..${String(MAX_SCHED_CPU_ID)})` };
     }
     if (kind === "switch") {
       const prevPid = asSafeInt(objGet(e, "prev_pid"));
@@ -247,9 +273,9 @@ function parseJsonSchedTrace(text: string): SchedParseResult {
       if (nextPid === null || nextPid < 0) {
         return { ok: false, code: "sched-invalid", message: `events[${String(i)}].next_pid must be a non-negative integer` };
       }
-      const prevComm = asString(objGet(e, "prev_comm")) ?? ("tid-" + String(prevPid));
-      const nextComm = asString(objGet(e, "next_comm")) ?? ("tid-" + String(nextPid));
-      const prevState = asString(objGet(e, "prev_state")) ?? "S";
+      const prevComm = sanitizeComm(asString(objGet(e, "prev_comm")) ?? ("tid-" + String(prevPid))) || ("tid-" + String(prevPid));
+      const nextComm = sanitizeComm(asString(objGet(e, "next_comm")) ?? ("tid-" + String(nextPid))) || ("tid-" + String(nextPid));
+      const prevState = sanitizeComm(asString(objGet(e, "prev_state")) ?? "S") || "S";
       events.push({ kind: "switch", tsNs, cpu, seq: i, prevComm, prevPid, prevState, nextComm, nextPid });
     } else if (kind === "wakeup") {
       const pid = asSafeInt(objGet(e, "pid"));
@@ -258,19 +284,23 @@ function parseJsonSchedTrace(text: string): SchedParseResult {
       }
       const rawTarget = objGet(e, "target_cpu");
       const targetCpu = rawTarget === null ? cpu : asSafeInt(rawTarget);
-      if (targetCpu === null || targetCpu < 0 || targetCpu > 65535) {
-        return { ok: false, code: "sched-invalid", message: `events[${String(i)}].target_cpu must be a valid core index` };
+      if (targetCpu === null || targetCpu < 0 || targetCpu > MAX_SCHED_CPU_ID) {
+        return { ok: false, code: "sched-invalid", message: `events[${String(i)}].target_cpu must be a valid core index (0..${String(MAX_SCHED_CPU_ID)})` };
       }
-      const comm = asString(objGet(e, "comm")) ?? ("tid-" + String(pid));
+      const comm = sanitizeComm(asString(objGet(e, "comm")) ?? ("tid-" + String(pid))) || ("tid-" + String(pid));
       events.push({ kind: "wakeup", tsNs, cpu, seq: i, comm, pid, targetCpu });
     } else if (kind === "migrate") {
       const pid = asSafeInt(objGet(e, "pid"));
       const origCpu = asSafeInt(objGet(e, "orig_cpu"));
       const destCpu = asSafeInt(objGet(e, "dest_cpu"));
-      if (pid === null || pid < 0 || origCpu === null || origCpu < 0 || destCpu === null || destCpu < 0) {
-        return { ok: false, code: "sched-invalid", message: `events[${String(i)}] migrate requires non-negative pid, orig_cpu, dest_cpu` };
+      if (
+        pid === null || pid < 0 ||
+        origCpu === null || origCpu < 0 || origCpu > MAX_SCHED_CPU_ID ||
+        destCpu === null || destCpu < 0 || destCpu > MAX_SCHED_CPU_ID
+      ) {
+        return { ok: false, code: "sched-invalid", message: `events[${String(i)}] migrate requires valid pid and orig_cpu/dest_cpu in 0..${String(MAX_SCHED_CPU_ID)}` };
       }
-      const comm = asString(objGet(e, "comm")) ?? ("tid-" + String(pid));
+      const comm = sanitizeComm(asString(objGet(e, "comm")) ?? ("tid-" + String(pid))) || ("tid-" + String(pid));
       events.push({ kind: "migrate", tsNs, cpu, seq: i, comm, pid, origCpu, destCpu });
     } else {
       return {
@@ -283,10 +313,34 @@ function parseJsonSchedTrace(text: string): SchedParseResult {
   return { ok: true, format: "json", events };
 }
 
+/** Reads up to `maxTokens` whitespace-separated tokens from `s` without splitting the full line. */
+function readLeadingTokens(s: string, maxTokens: number): { tokens: string[]; ends: number[] } {
+  const tokens: string[] = [];
+  const ends: number[] = [];
+  let pos = 0;
+  const n = s.length;
+  while (pos < n && tokens.length < maxTokens) {
+    while (pos < n && (s.charCodeAt(pos) === 32 || s.charCodeAt(pos) === 9)) pos++;
+    if (pos >= n) break;
+    const start = pos;
+    while (pos < n && s.charCodeAt(pos) !== 32 && s.charCodeAt(pos) !== 9) pos++;
+    tokens.push(s.slice(start, pos));
+    ends.push(pos);
+  }
+  return { tokens, ends };
+}
+
 /**
  * Parses either a `perf script` / `ftrace` scheduling trace or a `zero-sched-trace-v1` JSON trace.
  */
 export function parseSchedTrace(text: string): SchedParseResult {
+  if (text.length > MAX_SCHED_FILE_BYTES) {
+    return {
+      ok: false,
+      code: "sched-too-large",
+      message: `scheduling trace exceeds ${String(MAX_SCHED_FILE_BYTES)} bytes`,
+    };
+  }
   const trimmedStart = text.trimStart();
   if (trimmedStart.length === 0) {
     return { ok: false, code: "sched-empty", message: "scheduling trace is empty" };
@@ -295,10 +349,33 @@ export function parseSchedTrace(text: string): SchedParseResult {
     return parseJsonSchedTrace(text);
   }
 
-  const lines = text.split("\n");
   const events: SchedEvent[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const rawLine = (lines[i] as string).trim();
+  let lineStart = 0;
+  let lineNum = 0;
+  const totalLen = text.length;
+  while (lineStart <= totalLen) {
+    const nl = text.indexOf("\n", lineStart);
+    const lineEnd = nl < 0 ? totalLen : nl;
+    lineNum++;
+    if (lineNum > MAX_SCHED_LINES) {
+      return {
+        ok: false,
+        code: "sched-too-large",
+        message: `scheduling trace exceeds ${String(MAX_SCHED_LINES)} lines`,
+        line: lineNum,
+      };
+    }
+    const lineLen = lineEnd - lineStart;
+    if (lineLen > MAX_SCHED_LINE_CHARS) {
+      return {
+        ok: false,
+        code: "sched-invalid",
+        message: `line ${String(lineNum)}: exceeds ${String(MAX_SCHED_LINE_CHARS)} character limit`,
+        line: lineNum,
+      };
+    }
+    const rawLine = text.slice(lineStart, lineEnd).trim();
+    lineStart = nl < 0 ? totalLen + 1 : nl + 1;
     if (rawLine.length === 0 || rawLine.startsWith("#")) continue;
 
     const lBracket = rawLine.indexOf("[");
@@ -307,10 +384,11 @@ export function parseSchedTrace(text: string): SchedParseResult {
 
     const cpuText = rawLine.slice(lBracket + 1, rBracket).trim();
     const cpu = parseNonNegInt(cpuText);
-    if (cpu === null || cpu > 65535) continue;
+    if (cpu === null || cpu > MAX_SCHED_CPU_ID) continue;
 
     const afterCpu = rawLine.slice(rBracket + 1).trimStart();
-    const parts = afterCpu.split(/\s+/);
+    const leading = readLeadingTokens(afterCpu, 6);
+    const parts = leading.tokens;
     let tsNs: number | null = null;
     let eventTokIdx = -1;
     for (let p = 0; p < parts.length && p < 4; p++) {
@@ -328,8 +406,8 @@ export function parseSchedTrace(text: string): SchedParseResult {
 
     const eventTok = parts[eventTokIdx] as string;
     const eventName = eventTok.endsWith(":") ? eventTok.slice(0, -1) : eventTok;
-    const colonAfterEvent = afterCpu.indexOf(eventTok);
-    const payload = colonAfterEvent >= 0 ? afterCpu.slice(colonAfterEvent + eventTok.length).trim() : "";
+    const payloadStart = leading.ends[eventTokIdx] as number;
+    const payload = afterCpu.slice(payloadStart).trim();
 
     if (eventName === "sched:sched_switch" || eventName === "sched_switch") {
       const prevPidStr = extractKv(payload, "prev_pid");
@@ -340,13 +418,13 @@ export function parseSchedTrace(text: string): SchedParseResult {
         return {
           ok: false,
           code: "sched-invalid",
-          message: `line ${String(i + 1)}: malformed sched_switch event`,
-          line: i + 1,
+          message: `line ${String(lineNum)}: malformed sched_switch event`,
+          line: lineNum,
         };
       }
-      const prevComm = extractKv(payload, "prev_comm") ?? ("tid-" + String(prevPid));
-      const nextComm = extractKv(payload, "next_comm") ?? ("tid-" + String(nextPid));
-      const prevState = extractKv(payload, "prev_state") ?? "S";
+      const prevComm = sanitizeComm(extractKv(payload, "prev_comm") ?? ("tid-" + String(prevPid))) || ("tid-" + String(prevPid));
+      const nextComm = sanitizeComm(extractKv(payload, "next_comm") ?? ("tid-" + String(nextPid))) || ("tid-" + String(nextPid));
+      const prevState = sanitizeComm(extractKv(payload, "prev_state") ?? "S") || "S";
       events.push({ kind: "switch", tsNs, cpu, seq: events.length, prevComm, prevPid, prevState, nextComm, nextPid });
     } else if (
       eventName === "sched:sched_wakeup" ||
@@ -360,13 +438,14 @@ export function parseSchedTrace(text: string): SchedParseResult {
         return {
           ok: false,
           code: "sched-invalid",
-          message: `line ${String(i + 1)}: malformed sched_wakeup event`,
-          line: i + 1,
+          message: `line ${String(lineNum)}: malformed sched_wakeup event`,
+          line: lineNum,
         };
       }
       const targetStr = extractKv(payload, "target_cpu");
-      const targetCpu = targetStr !== null ? (parseNonNegInt(targetStr) ?? cpu) : cpu;
-      const comm = extractKv(payload, "comm") ?? ("tid-" + String(pid));
+      const parsedTarget = targetStr !== null ? parseNonNegInt(targetStr) : null;
+      const targetCpu = parsedTarget !== null && parsedTarget <= MAX_SCHED_CPU_ID ? parsedTarget : cpu;
+      const comm = sanitizeComm(extractKv(payload, "comm") ?? ("tid-" + String(pid))) || ("tid-" + String(pid));
       events.push({ kind: "wakeup", tsNs, cpu, seq: events.length, comm, pid, targetCpu });
     } else if (eventName === "sched:sched_migrate_task" || eventName === "sched_migrate_task") {
       const pidStr = extractKv(payload, "pid");
@@ -375,15 +454,19 @@ export function parseSchedTrace(text: string): SchedParseResult {
       const pid = pidStr !== null ? parseNonNegInt(pidStr) : null;
       const origCpu = origStr !== null ? parseNonNegInt(origStr) : null;
       const destCpu = destStr !== null ? parseNonNegInt(destStr) : null;
-      if (pid === null || origCpu === null || destCpu === null) {
+      if (
+        pid === null ||
+        origCpu === null || origCpu > MAX_SCHED_CPU_ID ||
+        destCpu === null || destCpu > MAX_SCHED_CPU_ID
+      ) {
         return {
           ok: false,
           code: "sched-invalid",
-          message: `line ${String(i + 1)}: malformed sched_migrate_task event`,
-          line: i + 1,
+          message: `line ${String(lineNum)}: malformed sched_migrate_task event`,
+          line: lineNum,
         };
       }
-      const comm = extractKv(payload, "comm") ?? ("tid-" + String(pid));
+      const comm = sanitizeComm(extractKv(payload, "comm") ?? ("tid-" + String(pid))) || ("tid-" + String(pid));
       events.push({ kind: "migrate", tsNs, cpu, seq: events.length, comm, pid, origCpu, destCpu });
     }
 
@@ -392,7 +475,7 @@ export function parseSchedTrace(text: string): SchedParseResult {
         ok: false,
         code: "sched-too-large",
         message: `scheduling trace exceeds ${String(MAX_SCHED_EVENTS)} events`,
-        line: i + 1,
+        line: lineNum,
       };
     }
   }
@@ -479,9 +562,10 @@ export function analyzeSchedEvents(
     return comm.toLowerCase().includes(filter) || String(pid) === filter;
   };
 
-  const getCore = (cpu: number): CoreAcc => {
+  const getCore = (cpu: number): CoreAcc | null => {
     let c = cores.get(cpu);
     if (c === undefined) {
+      if (cores.size >= MAX_SCHED_CORES) return null;
       c = {
         core: cpu,
         totalRunNs: 0,
@@ -533,20 +617,24 @@ export function analyzeSchedEvents(
     const key = `${String(core)}:${String(aTid)}:${String(bTid)}`;
     let acc = collisions.get(key);
     if (acc === undefined) {
+      if (collisions.size >= MAX_SCHED_COLLISIONS) return;
       acc = { core, aTid, bTid, collisions: 0, preemptions: 0, contentionNs: 0 };
       collisions.set(key, acc);
     }
     acc.collisions++;
     if (isPreemption) acc.preemptions++;
-    acc.contentionNs += contentionNs;
+    acc.contentionNs = addSafeInt(acc.contentionNs, contentionNs);
     const coreAcc = getCore(core);
-    coreAcc.contentionEvents++;
-    coreAcc.contentionNs += contentionNs;
+    if (coreAcc !== null) {
+      coreAcc.contentionEvents++;
+      coreAcc.contentionNs = addSafeInt(coreAcc.contentionNs, contentionNs);
+    }
   };
 
   for (let i = 0; i < events.length; i++) {
     const ev = events[i] as SchedEvent;
     const coreAcc = getCore(ev.cpu);
+    if (coreAcc === null) continue;
 
     if (ev.kind === "wakeup") {
       const w = getWorker(ev.pid, ev.comm, ev.tsNs);
@@ -653,17 +741,17 @@ export function analyzeSchedEvents(
     const dt = lastTs - w.stateSinceNs;
     if (dt > 0) {
       if (w.state === "running" && w.currentCpu !== null) {
-        w.runNs += dt;
+        w.runNs = addSafeInt(w.runNs, dt);
         const cAcc = getCore(w.currentCpu);
-        cAcc.totalRunNs += dt;
+        if (cAcc !== null) cAcc.totalRunNs = addSafeInt(cAcc.totalRunNs, dt);
         const cEntry = w.coreRunNs.get(w.currentCpu);
         if (cEntry !== undefined) {
-          cEntry.runNs += dt;
+          cEntry.runNs = addSafeInt(cEntry.runNs, dt);
         } else {
           w.coreRunNs.set(w.currentCpu, { runNs: dt, switchesIn: 0 });
         }
       } else if (w.state === "runnable") {
-        w.waitNs += dt;
+        w.waitNs = addSafeInt(w.waitNs, dt);
         if (dt > w.maxWaitNs) w.maxWaitNs = dt;
         if (dt >= stallThresholdNs) w.stallCount++;
         if (w.waitCpu !== null) {
@@ -748,7 +836,7 @@ export function analyzeSchedEvents(
   );
 
   const warnings: SchedWarning[] = [];
-  for (let i = 0; i < coreCollisions.length; i++) {
+  for (let i = 0; i < coreCollisions.length && warnings.length < MAX_SCHED_WARNINGS; i++) {
     const c = coreCollisions[i] as CoreCollision;
     warnings.push({
       severity: "high",
@@ -758,9 +846,9 @@ export function analyzeSchedEvents(
       message: `workers ${c.worker_a_comm} (${String(c.worker_a_tid)}) and ${c.worker_b_comm} (${String(c.worker_b_tid)}) contended on core ${String(c.core)} (${String(c.collisions)} collisions, ${String(c.preemptions)} preemptions, ${String(c.contention_ns)} ns wait)`,
     });
   }
-  for (let i = 0; i < workerSummaries.length; i++) {
+  for (let i = 0; i < workerSummaries.length && warnings.length < MAX_SCHED_WARNINGS; i++) {
     const w = workerSummaries[i] as WorkerSchedSummary;
-    if (w.stall_count > 0) {
+    if (w.stall_count > 0 && warnings.length < MAX_SCHED_WARNINGS) {
       warnings.push({
         severity: "medium",
         code: "runqueue-stall",
@@ -768,7 +856,7 @@ export function analyzeSchedEvents(
         message: `worker ${w.comm} (${String(w.tid)}) had ${String(w.stall_count)} runqueue stall(s) >= ${String(stallThresholdUs)} us (max ${String(w.max_wait_ns)} ns)`,
       });
     }
-    if (w.migrations >= 4) {
+    if (w.migrations >= 4 && warnings.length < MAX_SCHED_WARNINGS) {
       warnings.push({
         severity: "low",
         code: "excessive-migrations",
