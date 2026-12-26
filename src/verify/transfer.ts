@@ -44,6 +44,7 @@ import {
   joinVal,
   markWritten,
   noWritten,
+  shrConstVal,
   withNonZeroWidth,
   type NonZeroWidth,
   type PtrVal,
@@ -1604,7 +1605,9 @@ function transferInsnArm64(
     const src = readSub(state, insn.srcReg, insn.srcSubReg, arch);
     const count = insn.srcReg2 === null && insn.immediate !== null ? shiftAmount(insn, insn.immediate) : null;
     let value: RegVal = topVal();
-    if (isInt(src)) {
+    if (op === "lsr" && (insn.opWidth === 32 || insn.opWidth === 64) && insn.srcReg2 === null && insn.immediate !== null) {
+      value = shrConstVal(src, insn.immediate, insn.opWidth === 32 ? 32 : 64);
+    } else if (isInt(src)) {
       if (count === null) {
         value = op === "lsr" ? intVal(0, src.hi, null, null) : topVal();
       } else if (count === 0) {
@@ -1983,7 +1986,10 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
       const dst = readSub(state, insn.dstReg, insn.dstSubReg);
       const count = insn.immediate === null ? null : shiftAmount(insn, insn.immediate);
       let value: RegVal = topVal();
-      if (isInt(dst)) {
+      if (op === "shr" && (insn.opWidth === 32 || insn.opWidth === 64) && insn.immediate !== null && insn.srcReg === null) {
+        const w: 32 | 64 = insn.opWidth === 32 ? 32 : 64;
+        value = shrConstVal(dst, insn.immediate, w);
+      } else if (isInt(dst)) {
         if (count === null) {
           value = op === "shr" ? intVal(0, dst.hi, null, null) : topVal();
         } else if (count === 0) {

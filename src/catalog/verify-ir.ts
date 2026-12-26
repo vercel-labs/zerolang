@@ -54,7 +54,8 @@ export type CatalogCutoverGap = {
     | "signed-int-param-and-doubling-loop"
     | "nonlinear-product-span"
     | "dead-runtime-guard-and-struct-ptr"
-    | "2d-nested-event-loop";
+    | "2d-nested-event-loop"
+    | "high-zero-nibble-scan";
   reason: string;
 };
 
@@ -160,6 +161,12 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     irCode: "non-monotone-back-edge",
     catalogOnlyFeature: "doubling-loop-counter",
     reason: "zlib/CRC stored-block encoder uses catalog-only nested loop counter tracking",
+  },
+  {
+    id: "core/fmt_u64_hex",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "high-zero-nibble-scan",
+    reason: "hex formatter uses catalog-only inductive upper-zero-bits shift scan and pending linear cap",
   },
   {
     id: "rast/tri_raster_z",
