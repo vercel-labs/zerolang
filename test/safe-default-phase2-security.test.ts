@@ -585,8 +585,7 @@ test("repro 9: zero verify and verify-elf re-verify placed catalog bundles inste
   // Negative 1: hand-placed catalog bundles refused by the verifier (illegal-memory-access /
   // analysis-limit) with exact code.hex bytes and exact bundle_digest must fail closed under zero verify.
   const refusedCases = [
-    { relDir: "catalog/rast/clip_tri_frustum@0.0.0", expectedCode: "illegal-memory-access", expectOffset: true },
-    { relDir: "catalog/geom/bvh_build_sah@0.0.0", expectedCode: "analysis-limit", expectOffset: false },
+    { relDir: "catalog/core/fmt_u64_hex@0.0.0", expectedCode: "illegal-memory-access", expectOffset: true },
   ];
   for (const tc of refusedCases) {
     const bundleDir = join(ROOT, tc.relDir);
@@ -649,7 +648,7 @@ test("repro 9: zero verify and verify-elf re-verify placed catalog bundles inste
   // bundle_digest must fail closed under both zero verify and zero verify-elf.
   const elfDir = fresh("zerolang-sec-cat-elf-");
   assert.equal(runCli(["new", elfDir, "--template", "elf64-pie-cet"]).status, 0);
-  const badBundleDir = join(ROOT, "catalog/rast/clip_tri_frustum@0.0.0");
+  const badBundleDir = join(ROOT, "catalog/core/fmt_u64_hex@0.0.0");
   const badManifest = JSON.parse(readFileSync(join(badBundleDir, "manifest.json"), "utf8")) as {
     bundle_digest: string;
   };

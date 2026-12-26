@@ -1,15 +1,38 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
+import { AARCH64_ARCH } from "../src/arch/descriptor.ts";
+import type { RoutineContract } from "../src/catalog/schema.ts";
+import { PROJECT_SCHEMA } from "../src/project/project.ts";
+import {
+  ENVELOPE_BYTES,
+  ENVELOPE_SHA256,
+  verifyElf,
+  type AuthoredRange,
+} from "../src/verify/elf.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
+import { verifyProject } from "../src/verify/project-verify.ts";
 import { verifyLeafIr } from "../src/verify/shadow-ir.ts";
-import { LEAF_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
+import { LEAF_ARM64_PROFILE, NEON_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE } from "../src/verify/isa-profile.ts";
+import type { CallContext } from "../src/verify/calls.ts";
 import { extractElfRoRegions, type JumpTableContext } from "../src/verify/jump-tables.ts";
 import { crossCheckArm64 } from "../src/verify/cross-check-arm64.ts";
 import { crossCheck } from "../src/verify/cross-check.ts";
 import { decodeArm64Leaf } from "../src/verify/decode-arm64.ts";
 import { decodeLeaf } from "../src/verify/decode-x64.ts";
+import { openEvaluatorKey } from "../src/receipt/key.ts";
+import {
+  RECEIPT_SCHEMA,
+  digestBytes,
+  digestText,
+  sealReceipt,
+  type Receipt,
+} from "../src/receipt/receipt.ts";
+import { commitRevision } from "../src/store/store.ts";
 import { runCli } from "./harness.ts";
 
 function le32(v: number): number[] {
@@ -683,5 +706,1587 @@ test("arm64 negative: uncertified br/adr, missing ctx, unbounded index, bad roda
     const res = verifyLeaf(mutated, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
     assert.equal(res.ok, false, `${bc.label} must fail closed`);
     assert.equal(res.code, "unproven-indirect-jump", `${bc.label}: got ${res.code}: ${res.message}`);
+  }
+});
+
+function buildStandaloneJumpTableElf(opts: {
+  arch: "x86_64" | "aarch64";
+  code: readonly number[];
+  roBytes: readonly number[];
+  roTableOff?: number;
+  withHardeningNote?: boolean;
+}): { image: number[]; ranges: AuthoredRange[]; codeVa: number; tableVa: number; tableFileOff: number } {
+  const roVa = 0x400000;
+  const rxVa = 0x401000;
+  const rwVa = 0x402000;
+  const roTableOff = opts.roTableOff ?? 0x400;
+  const tableVa = roVa + roTableOff;
+  const phnum = opts.withHardeningNote ? 5 : 4;
+  const buf = new Uint8Array(0x3000);
+  const w16 = (at: number, v: number): void => {
+    buf[at] = v & 0xff;
+    buf[at + 1] = (v >>> 8) & 0xff;
+  };
+  const w32 = (at: number, v: number): void => {
+    buf[at] = v & 0xff;
+    buf[at + 1] = (v >>> 8) & 0xff;
+    buf[at + 2] = (v >>> 16) & 0xff;
+    buf[at + 3] = (v >>> 24) & 0xff;
+  };
+  const w64 = (at: number, v: number): void => {
+    w32(at, v >>> 0);
+    w32(at + 4, Math.floor(v / 4294967296) >>> 0);
+  };
+  const phdr = (idx: number, type: number, flags: number, off: number, va: number, filesz: number, memsz: number, align: number): void => {
+    const at = 64 + idx * 56;
+    w32(at, type);
+    w32(at + 4, flags);
+    w64(at + 8, off);
+    w64(at + 16, va);
+    w64(at + 24, va);
+    w64(at + 32, filesz);
+    w64(at + 40, memsz);
+    w64(at + 48, align);
+  };
+
+  buf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0], 0);
+  w16(16, 2); // ET_EXEC
+  w16(18, opts.arch === "aarch64" ? 183 : 62);
+  w32(20, 1);
+  w64(24, rxVa);
+  w64(32, 64);
+  w16(52, 64);
+  w16(54, 56);
+  w16(56, phnum);
+
+  phdr(0, 1, 4, 0x0000, roVa, 0x1000, 0x1000, 0x1000);
+  phdr(1, 1, 5, 0x1000, rxVa, 0x1000, 0x1000, 0x1000);
+  phdr(2, 1, 6, 0x2000, rwVa, 0x1000, 0x2000, 0x1000);
+  phdr(3, 0x6474e551, 6, 0, 0, 0, 0, 16); // PT_GNU_STACK NX
+  if (opts.withHardeningNote) {
+    const noteOff = 0x200;
+    phdr(4, 0x6474e553, 4, noteOff, roVa + noteOff, 32, 32, 8);
+    w32(noteOff, 4);
+    w32(noteOff + 4, 16);
+    w32(noteOff + 8, 5);
+    buf.set([0x47, 0x4e, 0x55, 0x00], noteOff + 12);
+    w32(noteOff + 16, opts.arch === "aarch64" ? 0xc0000000 : 0xc0000002);
+    w32(noteOff + 20, 4);
+    w32(noteOff + 24, 0x3);
+    w32(noteOff + 28, 0);
+  }
+
+  buf.set(opts.roBytes, roTableOff);
+  if (opts.arch === "aarch64") {
+    for (let off = 0x1000; off < 0x2000; off += 4) {
+      buf[off] = 0x00;
+      buf[off + 1] = 0x00;
+      buf[off + 2] = 0x20;
+      buf[off + 3] = 0xd4;
+    }
+  } else {
+    buf.fill(0xcc, 0x1000, 0x2000);
+  }
+  buf.set(opts.code, 0x1000);
+  const ranges: AuthoredRange[] = [
+    {
+      range_id: "switch_entry",
+      file_offset: 0x1000,
+      capacity: 0x1000,
+      used_length: opts.code.length,
+      allowed_edges: [0],
+    },
+  ];
+  return { image: Array.from(buf), ranges, codeVa: rxVa, tableVa, tableFileOff: roTableOff };
+}
+
+test("verifyElf post-flow jump-table certification: AArch64 and x86-64 positive, unbounded negative, and hardened refusal", () => {
+  const codeVa = 0x401000;
+  const tableVa = 0x400400;
+
+  // 1. AArch64 positive: valid adr + br constant jump table passes verifyElf under LEAF_ARM64_PROFILE.
+  const armGood = buildArm64Rel32Switch(codeVa, tableVa);
+  const armElf = buildStandaloneJumpTableElf({
+    arch: "aarch64",
+    code: armGood.code,
+    roBytes: armGood.roBytes,
+  });
+  const armOk = verifyElf(armElf.image, {
+    layout: "standalone",
+    arch: AARCH64_ARCH,
+    ranges: armElf.ranges,
+    profile: LEAF_ARM64_PROFILE,
+  });
+  assert.equal(armOk.ok, true, `valid AArch64 ELF jump table must pass verifyElf: ${armOk.code}: ${armOk.message}`);
+
+  // 2. AArch64 negative: unguarded `br` fails closed in verifyElf with jump-table-unbounded.
+  const armBadCode = arm64Words([
+    arm64AdrWord(3, tableVa - codeVa),
+    0xb8a17864,
+    0x8b040064,
+    0xd61f0080,
+    0xd2800140, 0xd65f03c0,
+  ]);
+  const armBadElf = buildStandaloneJumpTableElf({
+    arch: "aarch64",
+    code: armBadCode,
+    roBytes: armGood.roBytes,
+  });
+  const armBad = verifyElf(armBadElf.image, {
+    layout: "standalone",
+    arch: AARCH64_ARCH,
+    ranges: armBadElf.ranges,
+    profile: LEAF_ARM64_PROFILE,
+  });
+  assert.equal(armBad.ok, false);
+  assert.equal(armBad.code, "jump-table-unbounded");
+
+  // 3. AArch64 negative: standalone uncertified `adr` fails closed in verifyElf.
+  const armAdrOnly = buildStandaloneJumpTableElf({
+    arch: "aarch64",
+    code: arm64Words([arm64AdrWord(0, 0x10), 0xd65f03c0]),
+    roBytes: armGood.roBytes,
+  });
+  const armAdrRes = verifyElf(armAdrOnly.image, {
+    layout: "standalone",
+    arch: AARCH64_ARCH,
+    ranges: armAdrOnly.ranges,
+    profile: LEAF_ARM64_PROFILE,
+  });
+  assert.equal(armAdrRes.ok, false);
+  assert.equal(armAdrRes.code, "opcode-not-allowed");
+
+  // 4. AArch64 negative: hardened BTI/PAC required refuses jump-table targets lacking `bti j` landing pads.
+  const armHardenedCode = [
+    ...arm64Words([0xd503233f]), // paciasp entry pad
+    ...buildArm64Rel32Switch(codeVa + 4, tableVa).code,
+  ];
+  const armHardenedElf = buildStandaloneJumpTableElf({
+    arch: "aarch64",
+    code: armHardenedCode,
+    roBytes: buildArm64Rel32Switch(codeVa + 4, tableVa).roBytes,
+    withHardeningNote: true,
+  });
+  const armHardenedRes = verifyElf(armHardenedElf.image, {
+    layout: "standalone",
+    arch: AARCH64_ARCH,
+    ranges: armHardenedElf.ranges,
+    profile: LEAF_ARM64_PROFILE,
+    btiPac: "required",
+  });
+  assert.equal(armHardenedRes.ok, false);
+  assert.equal(armHardenedRes.code, "elf-bti-pac");
+
+  // 5. x86-64 positive: valid rel32s jump table passes verifyElf under FUNC_V2_PROFILE.
+  const x64Good = buildRel32Switch(codeVa, tableVa);
+  const x64Elf = buildStandaloneJumpTableElf({
+    arch: "x86_64",
+    code: x64Good.code,
+    roBytes: x64Good.roBytes,
+  });
+  const x64Ok = verifyElf(x64Elf.image, {
+    layout: "standalone",
+    ranges: x64Elf.ranges,
+    profile: FUNC_V2_PROFILE,
+  });
+  assert.equal(x64Ok.ok, true, `valid x86-64 ELF jump table must pass verifyElf: ${x64Ok.code}: ${x64Ok.message}`);
+
+  // 6. x86-64 negative: unguarded `jmp rax` fails closed in verifyElf (post-flow check runs in verifyElf).
+  const x64BadDisp = tableVa - (codeVa + 7);
+  const x64BadCode = [
+    0x48, 0x8d, 0x0d, ...le32(x64BadDisp), // lea rcx, [rip + disp]
+    0x48, 0x63, 0x04, 0xb1,                // movsxd rax, dword ptr [rcx + rsi*4]
+    0x48, 0x01, 0xc8,                      // add rax, rcx
+    0xff, 0xe0,                            // jmp rax (no bounds check!)
+    0xb8, 0x0a, 0x00, 0x00, 0x00, 0xc3,
+  ];
+  const x64BadElf = buildStandaloneJumpTableElf({
+    arch: "x86_64",
+    code: x64BadCode,
+    roBytes: x64Good.roBytes,
+  });
+  const x64Bad = verifyElf(x64BadElf.image, {
+    layout: "standalone",
+    ranges: x64BadElf.ranges,
+    profile: FUNC_V2_PROFILE,
+  });
+  assert.equal(x64Bad.ok, false);
+  assert.equal(x64Bad.code, "jump-table-unbounded");
+
+  // 7. x86-64 negative: CET required refuses jump-table targets lacking `endbr64` landing pads.
+  const x64CetBase = buildRel32Switch(codeVa + 4, tableVa);
+  const x64CetElf = buildStandaloneJumpTableElf({
+    arch: "x86_64",
+    code: [0xf3, 0x0f, 0x1e, 0xfa, ...x64CetBase.code], // endbr64 entry
+    roBytes: x64CetBase.roBytes,
+    withHardeningNote: true,
+  });
+  const x64CetRes = verifyElf(x64CetElf.image, {
+    layout: "standalone",
+    ranges: x64CetElf.ranges,
+    profile: FUNC_V2_PROFILE,
+    cet: "required",
+  });
+  assert.equal(x64CetRes.ok, false);
+  assert.equal(x64CetRes.code, "elf-cet");
+});
+
+test("verifyProject bypasses range cache for jump-table ranges so .rodata mutations cannot pass via stale receipt", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-jt-cache-"));
+  try {
+    const switchOff = 0x1100;
+    const plainOff = 0x1200;
+    const codeVa = 0x400000 + switchOff;
+    const tableVa = 0x400400;
+    const x64Good = buildRel32Switch(codeVa, tableVa);
+    const plainCode = [0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3]; // mov eax, 1; ret
+    // Build an ET_EXEC ELF64 carrying the pinned startup envelope at 0x1000 so checkReceipt authenticates it.
+    const elf = buildStandaloneJumpTableElf({
+      arch: "x86_64",
+      code: ENVELOPE_BYTES,
+      roBytes: x64Good.roBytes,
+    });
+    for (let i = 0; i < x64Good.code.length; i++) elf.image[switchOff + i] = x64Good.code[i]!;
+    for (let i = 0; i < plainCode.length; i++) elf.image[plainOff + i] = plainCode[i]!;
+    const ranges: AuthoredRange[] = [
+      {
+        range_id: "switch_entry",
+        file_offset: switchOff,
+        capacity: 0x80,
+        used_length: x64Good.code.length,
+        allowed_edges: [],
+      },
+      {
+        range_id: "plain_helper",
+        file_offset: plainOff,
+        capacity: 0x80,
+        used_length: plainCode.length,
+        allowed_edges: [],
+      },
+    ];
+
+    const appPath = join(dir, "app");
+    const intentText = "# jump table cache test\n";
+    const testsText = JSON.stringify({ schema: "zerolang.tests/v1", public: [], hidden: [] }, null, 2) + "\n";
+    writeFileSync(appPath, Uint8Array.from(elf.image));
+    writeFileSync(join(dir, "intent.md"), intentText);
+    mkdirSync(join(dir, "tests"), { recursive: true });
+    writeFileSync(join(dir, "tests", "public.json"), testsText);
+    const projectFile = {
+      schema: PROJECT_SCHEMA,
+      target: "linux-x86_64",
+      abi: "zerolang-leaf-v1",
+      image: "app",
+      intent: "intent.md",
+      tests: "tests/public.json",
+      ranges: ranges.map((r) => ({
+        range_id: r.range_id,
+        file_offset: r.file_offset,
+        image_relative_va: r.file_offset,
+        capacity: r.capacity,
+        used_length: r.used_length,
+        allowed_edges: r.allowed_edges,
+      })),
+    };
+    writeFileSync(join(dir, "project.json"), JSON.stringify(projectFile, null, 2) + "\n");
+
+    const evKey = openEvaluatorKey();
+    if (evKey.ok === false) assert.fail(evKey.message);
+    const receipt: Receipt = {
+      schema: RECEIPT_SCHEMA,
+      app_digest: digestBytes(elf.image),
+      intent_digest: digestText(intentText),
+      tests_digest: digestText(testsText),
+      parent_digest: null,
+      verifier: { name: "zerolang-verifier", version: "0.18.1", profile: "zerolang-leaf-v1" },
+      target: "linux-x86_64",
+      abi: "zerolang-leaf-v1",
+      envelope_digest: ENVELOPE_SHA256,
+      results: { public: [], hidden: [] },
+      ranges: [
+        {
+          range_id: "switch_entry",
+          file_offset: switchOff,
+          image_relative_va: switchOff,
+          capacity: 0x80,
+          used_length: x64Good.code.length,
+          digest: digestBytes(x64Good.code),
+          allowed_edges: [],
+        },
+        {
+          range_id: "plain_helper",
+          file_offset: plainOff,
+          image_relative_va: plainOff,
+          capacity: 0x80,
+          used_length: plainCode.length,
+          digest: digestBytes(plainCode),
+          allowed_edges: [],
+        },
+      ],
+    };
+    const sealed = sealReceipt(receipt, evKey.key);
+    const committed = commitRevision(dir, {
+      app: elf.image,
+      sealed,
+      expectedBase: null,
+      intent: intentText,
+      tests: testsText,
+    });
+    assert.equal(committed.ok, true, committed.ok ? "" : committed.message);
+
+    // Clean run succeeds: `plain_helper` hits cache while `switch_entry` bypasses cache.
+    const cleanRes = verifyProject({
+      projectDir: dir,
+      verifierVersion: "0.18.1",
+      layout: "envelope",
+      full: false,
+    });
+    assert.equal(cleanRes.ok, true, `${cleanRes.code}: ${cleanRes.message}`);
+    const switchClean = cleanRes.ranges.find((r) => r.range_id === "switch_entry");
+    const plainClean = cleanRes.ranges.find((r) => r.range_id === "plain_helper");
+    assert.equal(switchClean?.cached, false, "jump-table range must bypass code-only range cache");
+    assert.equal(plainClean?.cached, true, "non-table range should still hit authenticated range cache");
+
+    // Tamper with a .rodata jump-table target (mid-instruction +1) while leaving code bytes identical.
+    const tamperedImage = elf.image.slice();
+    const badRel = le32((codeVa + 0x1d) - tableVa);
+    for (let i = 0; i < 4; i++) tamperedImage[elf.tableFileOff + i] = badRel[i]!;
+    writeFileSync(appPath, Uint8Array.from(tamperedImage));
+
+    const incRes = verifyProject({
+      projectDir: dir,
+      verifierVersion: "0.18.1",
+      layout: "envelope",
+      full: false,
+    });
+    const fullRes = verifyProject({
+      projectDir: dir,
+      verifierVersion: "0.18.1",
+      layout: "envelope",
+      full: true,
+    });
+    assert.equal(incRes.ok, false, "incremental verifyProject must fail closed on tampered .rodata jump table");
+    assert.equal(fullRes.ok, false, "full verifyProject must fail closed on tampered .rodata jump table");
+    assert.equal(incRes.code, fullRes.code);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("verifyElf rejects narrow/signed jump-table guards when a direct caller passes an out-of-range 64-bit index", () => {
+  const tableVa = 0x400400;
+  const callerOff = 0x1100;
+  const calleeOff = 0x1200;
+  const calleeVa = 0x400000 + calleeOff;
+
+  // Build a narrow 32-bit `cmp esi, 4` (`83 fe 04`, NOT 64-bit `48 83 fe 04`) followed by
+  // a 64-bit index load `movsxd rax, dword ptr [rcx + rsi*4]`. Under leaf-entry assumptions
+  // (`rsi in [0, maxInputBytes]`), `esi` looked safe; a direct caller passing `rsi = 0x1_0000_0000`
+  // bypasses `cmp esi, 4` (low 32 bits == 0 < 4) and indexes out of bounds.
+  const buildNarrow32Switch = (codeVa: number): { code: number[]; roBytes: number[] } => {
+    const leaEndVa = codeVa + 0x0c; // 3B cmp + 2B jae + 7B lea = 12B (0x0c)
+    const disp = tableVa - leaEndVa;
+    const code = [
+      0x83, 0xfe, 0x04,                       // 00: cmp esi, 4  (32-bit!)
+      0x73, 0x10,                             // 03: jae 0x15 (default)
+      0x48, 0x8d, 0x0d, ...le32(disp),        // 05: lea rcx, [rip + disp]
+      0x48, 0x63, 0x04, 0xb1,                 // 0c: movsxd rax, dword ptr [rcx + rsi*4] (64-bit rsi!)
+      0x48, 0x01, 0xc8,                       // 10: add rax, rcx
+      0xff, 0xe0,                             // 13: jmp rax
+      0xb8, 0xff, 0x00, 0x00, 0x00, 0xc3,     // 15: default
+      0xb8, 0x0a, 0x00, 0x00, 0x00, 0xc3,     // 1b: case 0
+      0xb8, 0x14, 0x00, 0x00, 0x00, 0xc3,     // 21: case 1
+      0xb8, 0x1e, 0x00, 0x00, 0x00, 0xc3,     // 27: case 2
+      0xb8, 0x28, 0x00, 0x00, 0x00, 0xc3,     // 2d: case 3
+    ];
+    const caseOffsets = [0x1b, 0x21, 0x27, 0x2d];
+    const roBytes: number[] = [];
+    for (const off of caseOffsets) {
+      roBytes.push(...le32((codeVa + off) - tableVa));
+    }
+    return { code, roBytes };
+  };
+
+  // Direct caller at 0x1100: `movabs rsi, 0x0000000100000000; call calleeOff; jmp self`
+  // (ends without `ret` so `caller` itself is clean under syscall return-control checks
+  // and the A/B test isolates `bad_switch` vs `safe_switch`.)
+  const callRel = calleeOff - (callerOff + 10 + 5);
+  const directCaller = [
+    0x48, 0xbe, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // movabs rsi, 0x1_0000_0000
+    0xe8, ...le32(callRel),                                      // call calleeOff
+    0xeb, 0xfe,                                                  // jmp self
+  ];
+
+  // 1. Pinned-envelope ELF64 negative: direct caller passes rsi = 0x1_0000_0000 into narrow-guard callee.
+  // Must NOT receive jump-table syscall exemption and must fail closed with `elf-syscall`.
+  const narrow = buildNarrow32Switch(calleeVa);
+  const envBad = buildStandaloneJumpTableElf({
+    arch: "x86_64",
+    code: ENVELOPE_BYTES,
+    roBytes: narrow.roBytes,
+  });
+  for (let i = 0; i < directCaller.length; i++) envBad.image[callerOff + i] = directCaller[i]!;
+  for (let i = 0; i < narrow.code.length; i++) envBad.image[calleeOff + i] = narrow.code[i]!;
+  const envBadRanges: AuthoredRange[] = [
+    { range_id: "caller", file_offset: callerOff, capacity: 0x80, used_length: directCaller.length, allowed_edges: [] },
+    { range_id: "bad_switch", file_offset: calleeOff, capacity: 0x80, used_length: narrow.code.length, allowed_edges: [] },
+  ];
+  const envBadRes = verifyElf(envBad.image, {
+    layout: "envelope",
+    ranges: envBadRanges,
+    profile: FUNC_V2_PROFILE,
+  });
+  assert.equal(envBadRes.ok, false, "narrow 32-bit guard with 64-bit index must fail closed in envelope ELF");
+  assert.equal(envBadRes.code, "elf-syscall");
+  assert.match(envBadRes.message, /bad_switch/);
+
+  // 2. Standalone x86-64 negative: narrow 32-bit guard fails closed with `jump-table-unbounded`.
+  const standaloneNarrow = buildNarrow32Switch(0x401000);
+  const x64NarrowElf = buildStandaloneJumpTableElf({
+    arch: "x86_64",
+    code: standaloneNarrow.code,
+    roBytes: standaloneNarrow.roBytes,
+  });
+  const x64NarrowRes = verifyElf(x64NarrowElf.image, {
+    layout: "standalone",
+    ranges: x64NarrowElf.ranges,
+    profile: FUNC_V2_PROFILE,
+  });
+  assert.equal(x64NarrowRes.ok, false);
+  assert.equal(x64NarrowRes.code, "jump-table-unbounded");
+
+  // 3. Standalone x86-64 negative: signed `cmp rsi, 4; jge default` (`7d 10`) fails closed on unconstrained entry.
+  const x64SignedBase = buildRel32Switch(0x401000, tableVa);
+  const x64SignedCode = x64SignedBase.code.slice();
+  x64SignedCode[4] = 0x7d; // jge instead of jae (0x73)
+  const x64SignedElf = buildStandaloneJumpTableElf({
+    arch: "x86_64",
+    code: x64SignedCode,
+    roBytes: x64SignedBase.roBytes,
+  });
+  const x64SignedRes = verifyElf(x64SignedElf.image, {
+    layout: "standalone",
+    ranges: x64SignedElf.ranges,
+    profile: FUNC_V2_PROFILE,
+  });
+  assert.equal(x64SignedRes.ok, false);
+  assert.equal(x64SignedRes.code, "jump-table-unbounded");
+
+  // 4. Standalone AArch64 negative: narrow 32-bit `cmp w1, #4` (`7100103f`) with 64-bit `x1` index fails closed.
+  const armBase = buildArm64Rel32Switch(0x401000, tableVa);
+  const armNarrowCode = armBase.code.slice();
+  const cmpW1 = le32(0x7100103f); // cmp w1, #4 (32-bit!)
+  for (let i = 0; i < 4; i++) armNarrowCode[i] = cmpW1[i]!;
+  const armNarrowElf = buildStandaloneJumpTableElf({
+    arch: "aarch64",
+    code: armNarrowCode,
+    roBytes: armBase.roBytes,
+  });
+  const armNarrowRes = verifyElf(armNarrowElf.image, {
+    layout: "standalone",
+    arch: AARCH64_ARCH,
+    ranges: armNarrowElf.ranges,
+    profile: LEAF_ARM64_PROFILE,
+  });
+  assert.equal(armNarrowRes.ok, false);
+  assert.equal(armNarrowRes.code, "jump-table-unbounded");
+
+  // 5. Positive counterpart: direct caller passing rsi = 0x1_0000_0000 into a callee with
+  //    in-routine 32-bit zero-extension (`mov eax, esi`) followed by 32-bit `cmp eax, 4; jae default`
+  //    and 64-bit `[rcx + rax*4]` is sound for every 64-bit caller argument and verifies.
+  const leaEndZeroExt = calleeVa + 0x0e; // 2B mov + 3B cmp + 2B jae + 7B lea = 14B (0x0e)
+  const dispZeroExt = tableVa - leaEndZeroExt;
+  const zeroExtCode = [
+    0x89, 0xf0,                               // 00: mov eax, esi (zero-extends low 32 bits into rax)
+    0x83, 0xf8, 0x04,                         // 02: cmp eax, 4   (32-bit guard on zero-extended rax)
+    0x73, 0x10,                               // 05: jae 0x17 (default)
+    0x48, 0x8d, 0x0d, ...le32(dispZeroExt),   // 07: lea rcx, [rip + disp]
+    0x48, 0x63, 0x04, 0x81,                   // 0e: movsxd rax, dword ptr [rcx + rax*4]
+    0x48, 0x01, 0xc8,                         // 12: add rax, rcx
+    0xff, 0xe0,                               // 15: jmp rax
+    0xb8, 0xff, 0x00, 0x00, 0x00, 0xc3,       // 17: default
+    0xb8, 0x0a, 0x00, 0x00, 0x00, 0xc3,       // 1d: case 0
+    0xb8, 0x14, 0x00, 0x00, 0x00, 0xc3,       // 23: case 1
+    0xb8, 0x1e, 0x00, 0x00, 0x00, 0xc3,       // 29: case 2
+    0xb8, 0x28, 0x00, 0x00, 0x00, 0xc3,       // 2f: case 3
+  ];
+  const zeroExtRo: number[] = [];
+  for (const off of [0x1d, 0x23, 0x29, 0x2f]) {
+    zeroExtRo.push(...le32((calleeVa + off) - tableVa));
+  }
+  const envGood = buildStandaloneJumpTableElf({
+    arch: "x86_64",
+    code: ENVELOPE_BYTES,
+    roBytes: zeroExtRo,
+  });
+  for (let i = 0; i < directCaller.length; i++) envGood.image[callerOff + i] = directCaller[i]!;
+  for (let i = 0; i < zeroExtCode.length; i++) envGood.image[calleeOff + i] = zeroExtCode[i]!;
+  const envGoodRanges: AuthoredRange[] = [
+    { range_id: "caller", file_offset: callerOff, capacity: 0x80, used_length: directCaller.length, allowed_edges: [] },
+    { range_id: "safe_switch", file_offset: calleeOff, capacity: 0x80, used_length: zeroExtCode.length, allowed_edges: [] },
+  ];
+  const envGoodRes = verifyElf(envGood.image, {
+    layout: "envelope",
+    ranges: envGoodRanges,
+    profile: FUNC_V2_PROFILE,
+  });
+  assert.equal(envGoodRes.ok, true, `self-contained zero-extended switch must verify: ${envGoodRes.code}: ${envGoodRes.message}`);
+});
+
+test("verifyElf invalidates frame spill slots across stack-aliasing stores in non-returning jump-table spans", () => {
+  const tableVa = 0x400400;
+  const spanOff = 0x1100;
+  const spanVa = 0x400000 + spanOff;
+
+  // Non-returning x86-64 span that spills bounded 0 into [rsp], overwrites [rsp] through a
+  // stack alias (`lea rdx, [rsp]; mov [rdx], rax` with rax = 0x1_0000_0000), reloads rsi
+  // from [rsp], applies a narrow 32-bit `cmp esi, 4; jae`, and dispatches via 64-bit rsi.
+  const buildAliasSpillSwitch = (codeVa: number, indexedAlias: boolean): { code: number[]; roBytes: number[] } => {
+    const aliasSetup: number[] = indexedAlias
+      ? [
+          0x31, 0xd2,                                             // xor edx, edx
+          0x48, 0xb8, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // movabs rax, 0x1_0000_0000
+          0x48, 0x89, 0x04, 0x14,                                 // mov qword ptr [rsp + rdx], rax
+        ]
+      : [
+          0x48, 0x8d, 0x14, 0x24,                                 // lea rdx, [rsp]
+          0x48, 0xb8, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, // movabs rax, 0x1_0000_0000
+          0x48, 0x89, 0x02,                                       // mov qword ptr [rdx], rax
+        ];
+    const prefix: number[] = [
+      0x48, 0x83, 0xec, 0x10,                                     // sub rsp, 16
+      0x48, 0xc7, 0x04, 0x24, 0x00, 0x00, 0x00, 0x00,             // mov qword ptr [rsp], 0
+      ...aliasSetup,
+      0x48, 0x8b, 0x34, 0x24,                                     // mov rsi, qword ptr [rsp]
+      0x83, 0xfe, 0x04,                                           // cmp esi, 4 (32-bit!)
+      0x73, 0x10,                                                 // jae +16 (default)
+    ];
+    const leaEndVa = codeVa + prefix.length + 7;
+    const disp = tableVa - leaEndVa;
+    const dispatch: number[] = [
+      0x48, 0x8d, 0x0d, ...le32(disp),                            // lea rcx, [rip + disp]
+      0x48, 0x63, 0x04, 0xb1,                                     // movsxd rax, dword ptr [rcx + rsi*4]
+      0x48, 0x01, 0xc8,                                           // add rax, rcx
+      0xff, 0xe0,                                                 // jmp rax
+    ];
+    const defaultOff = prefix.length + dispatch.length;
+    const cases: number[] = [
+      0xeb, 0xfe, // default: jmp self (non-returning)
+      0xeb, 0xfe, // case 0
+      0xeb, 0xfe, // case 1
+      0xeb, 0xfe, // case 2
+      0xeb, 0xfe, // case 3
+    ];
+    const code = [...prefix, ...dispatch, ...cases];
+    const roBytes: number[] = [];
+    for (let c = 0; c < 4; c++) {
+      const targetOff = defaultOff + 2 + c * 2;
+      roBytes.push(...le32((codeVa + targetOff) - tableVa));
+    }
+    return { code, roBytes };
+  };
+
+  // 1. Pinned-envelope ELF64 negative (`lea rdx, [rsp]; mov [rdx], rax`): must fail closed with `elf-syscall`.
+  const aliasEnv = buildAliasSpillSwitch(spanVa, false);
+  const envElf = buildStandaloneJumpTableElf({
+    arch: "x86_64",
+    code: ENVELOPE_BYTES,
+    roBytes: aliasEnv.roBytes,
+  });
+  for (let i = 0; i < aliasEnv.code.length; i++) envElf.image[spanOff + i] = aliasEnv.code[i]!;
+  const envRes = verifyElf(envElf.image, {
+    layout: "envelope",
+    ranges: [
+      { range_id: "alias_switch", file_offset: spanOff, capacity: 0x80, used_length: aliasEnv.code.length, allowed_edges: [] },
+    ],
+    profile: FUNC_V2_PROFILE,
+  });
+  assert.equal(envRes.ok, false, "stack-alias spill overwrite must fail closed in envelope ELF");
+  assert.equal(envRes.code, "elf-syscall");
+  assert.match(envRes.message, /alias_switch/);
+
+  // 2. Standalone x86-64 negative (`lea rdx, [rsp]` AND indexed `[rsp + rdx]`): must fail closed with `jump-table-unbounded`.
+  for (const indexed of [false, true]) {
+    const standalone = buildAliasSpillSwitch(0x401000, indexed);
+    const sElf = buildStandaloneJumpTableElf({
+      arch: "x86_64",
+      code: standalone.code,
+      roBytes: standalone.roBytes,
+    });
+    const sRes = verifyElf(sElf.image, {
+      layout: "standalone",
+      ranges: sElf.ranges,
+      profile: FUNC_V2_PROFILE,
+    });
+    assert.equal(sRes.ok, false, `stack-alias spill overwrite (indexed=${String(indexed)}) must fail closed`);
+    assert.equal(sRes.code, "jump-table-unbounded");
+  }
+
+  // 3. Standalone AArch64 negative: `sub sp, sp, #16; str xzr, [sp]; add x2, sp, #0; movz x5, #1, lsl #32; str x5, [x2]; ldr x1, [sp]; cmp w1, #4; b.hs default; ...`
+  const armCodeVa = 0x401000;
+  const adrOff = 0x20;
+  const armAliasCode = arm64Words([
+    0xd10043ff,                              // 00: sub sp, sp, #16
+    0xf90003ff,                              // 04: str xzr, [sp]
+    0x910003e2,                              // 08: mov x2, sp (add x2, sp, #0)
+    0xd2c00025,                              // 0c: movz x5, #1, lsl #32
+    0xf9000045,                              // 10: str x5, [x2] (overwrites [sp] via alias!)
+    0xf94003e1,                              // 14: ldr x1, [sp]
+    0x7100103f,                              // 18: cmp w1, #4 (32-bit!)
+    0x540000a2,                              // 1c: b.hs +20 (0x30: default)
+    arm64AdrWord(3, tableVa - (armCodeVa + adrOff)), // 20: adr x3, tableVa
+    0xb8a17864,                              // 24: ldrsw x4, [x3, x1, lsl #2]
+    0x8b040064,                              // 28: add x4, x3, x4
+    0xd61f0080,                              // 2c: br x4
+    0x14000000,                              // 30: default: b . (non-returning)
+    0x14000000,                              // 34: case 0
+    0x14000000,                              // 38: case 1
+    0x14000000,                              // 3c: case 2
+    0x14000000,                              // 40: case 3
+  ]);
+  const armAliasRo: number[] = [];
+  for (const off of [0x34, 0x38, 0x3c, 0x40]) {
+    armAliasRo.push(...le32((armCodeVa + off) - tableVa));
+  }
+  const armAliasElf = buildStandaloneJumpTableElf({
+    arch: "aarch64",
+    code: armAliasCode,
+    roBytes: armAliasRo,
+  });
+  const armAliasRes = verifyElf(armAliasElf.image, {
+    layout: "standalone",
+    arch: AARCH64_ARCH,
+    ranges: armAliasElf.ranges,
+    profile: LEAF_ARM64_PROFILE,
+  });
+  assert.equal(armAliasRes.ok, false, "AArch64 stack-alias spill overwrite must fail closed");
+  assert.equal(armAliasRes.code, "jump-table-unbounded");
+});
+
+function arm64AdrpWord(rd: number, pageDeltaPages: number): number {
+  const immlo = pageDeltaPages & 3;
+  const immhi = (pageDeltaPages >> 2) & 0x7ffff;
+  return (0x90000000 | (immlo << 29) | (immhi << 5) | (rd & 31)) >>> 0;
+}
+
+function arm64AddImmWord(rd: number, rn: number, imm12: number, shift12: boolean = false): number {
+  return (0x91000000 | (shift12 ? 1 << 22 : 0) | ((imm12 & 0xfff) << 10) | ((rn & 31) << 5) | (rd & 31)) >>> 0;
+}
+
+test("arm64 adrp+add jump tables: safe >4 GiB page math, single-entry dominance, ELF verification, and negatives", () => {
+  // Helper: build an AArch64 `adrp x3, #pageDelta; add x3, x3, #pageOff` jump table switch.
+  const buildAdrpSwitch = (codeVa: number, tableVa: number): { code: number[]; roBytes: number[]; ctx: JumpTableContext } => {
+    const adrpVa = codeVa + 0x08;
+    const pcPage = Math.floor(adrpVa / 4096);
+    const tblPage = Math.floor(tableVa / 4096);
+    const pageDelta = tblPage - pcPage;
+    const pageOff = tableVa - tblPage * 4096;
+    const code = arm64Words([
+      0xf100103f,                           // 00: cmp x1, #4
+      0x540000c2,                           // 04: b.hs +24 (0x1c: default)
+      arm64AdrpWord(3, pageDelta),          // 08: adrp x3, #pageDelta
+      arm64AddImmWord(3, 3, pageOff),       // 0c: add x3, x3, #pageOff
+      0xb8a17864,                           // 10: ldrsw x4, [x3, x1, lsl #2]
+      0x8b040064,                           // 14: add x4, x3, x4
+      0xd61f0080,                           // 18: br x4
+      0xd2801fe0, 0xd65f03c0,               // 1c: default -> 0xff
+      0xd2800140, 0xd65f03c0,               // 24: case 0 -> 10
+      0xd2800280, 0xd65f03c0,               // 2c: case 1 -> 20
+      0xd28003c0, 0xd65f03c0,               // 34: case 2 -> 30
+      0xd2800500, 0xd65f03c0,               // 3c: case 3 -> 40
+    ]);
+    const roBytes: number[] = [];
+    for (const off of [0x24, 0x2c, 0x34, 0x3c]) {
+      roBytes.push(...le32((codeVa + off) - tableVa));
+    }
+    return { code, roBytes, ctx: { codeVa, roRegions: [{ va: tableVa, bytes: roBytes }], isPie: true } };
+  };
+
+  // 1. Positive: >4 GiB virtual address (`0x5555_5555_5000` -> `0x5555_5555_6400`), proving
+  //    `Math.floor(va / 4096) * 4096` avoids 32-bit JS bitwise truncation!
+  const hiCodeVa = 0x555555555000;
+  const hiTableVa = 0x555555556400;
+  const hi = buildAdrpSwitch(hiCodeVa, hiTableVa);
+  const hiDec = decodeArm64Leaf(hi.code);
+  assert.equal(hiDec.ok, true);
+  if (hiDec.ok) {
+    assert.equal(crossCheckArm64(hi.code, hiDec.insns).ok, true);
+  }
+  const hiLeaf = verifyLeaf(hi.code, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, hi.ctx);
+  assert.equal(hiLeaf.ok, true, `>4GiB adrp+add switch must verify: ${hiLeaf.code}: ${hiLeaf.message}`);
+  assert.equal(hiLeaf.facts?.jumpTables, 1);
+  assert.deepEqual(hiLeaf.facts?.jumpTableTargets, [0x24, 0x2c, 0x34, 0x3c]);
+  const hiIr = verifyLeafIr(hi.code, LEAF_ARM64_PROFILE, null, null, hi.ctx);
+  assert.equal(hiIr.ok, true, `shadow IR must agree on >4GiB adrp+add: ${hiIr.code}: ${hiIr.message}`);
+
+  // 2. Positive: unhardened standalone ELF64 with `adrp + add` jump table passes `verifyElf`.
+  const elfSw = buildAdrpSwitch(0x401000, 0x400400);
+  const elfImg = buildStandaloneJumpTableElf({ arch: "aarch64", code: elfSw.code, roBytes: elfSw.roBytes });
+  const elfOk = verifyElf(elfImg.image, {
+    layout: "standalone",
+    arch: AARCH64_ARCH,
+    ranges: elfImg.ranges,
+    profile: LEAF_ARM64_PROFILE,
+  });
+  assert.equal(elfOk.ok, true, `unhardened AArch64 adrp+add ELF must verify: ${elfOk.code}: ${elfOk.message}`);
+
+  // 3. Positive: page-aligned `adrp` jump table (offset 0 into page, no `add`) verifies.
+  const pageCodeVa = 0x401000;
+  const pageTableVa = 0x402000;
+  const pageOnlyCode = arm64Words([
+    0xf100103f,                    // 00: cmp x1, #4
+    0x540000a2,                    // 04: b.hs +20 (0x18: default)
+    arm64AdrpWord(3, 1),           // 08: adrp x3, #4096 (-> 0x402000)
+    0xb8a17864,                    // 0c: ldrsw x4, [x3, x1, lsl #2]
+    0x8b040064,                    // 10: add x4, x3, x4
+    0xd61f0080,                    // 14: br x4
+    0xd2801fe0, 0xd65f03c0,        // 18: default
+    0xd2800140, 0xd65f03c0,        // 20: case 0
+    0xd2800280, 0xd65f03c0,        // 28: case 1
+    0xd28003c0, 0xd65f03c0,        // 30: case 2
+    0xd2800500, 0xd65f03c0,        // 38: case 3
+  ]);
+  const pageOnlyRo: number[] = [];
+  for (const off of [0x20, 0x28, 0x30, 0x38]) pageOnlyRo.push(...le32((pageCodeVa + off) - pageTableVa));
+  const pageRes = verifyLeaf(pageOnlyCode, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, {
+    codeVa: pageCodeVa,
+    roRegions: [{ va: pageTableVa, bytes: pageOnlyRo }],
+    isPie: true,
+  });
+  assert.equal(pageRes.ok, true, `page-aligned adrp switch must verify: ${pageRes.code}: ${pageRes.message}`);
+
+  // 4. Negative: mid-pair branch jumping directly onto `add` (bypassing `adrp`) fails closed.
+  const midPairCode = arm64Words([
+    0xf100103f,                    // 00: cmp x1, #4
+    0x540000e2,                    // 04: b.hs +28 (0x20: default)
+    0x54000040,                    // 08: b.eq +8  (0x10: lands directly on `add`, bypassing `adrp`!)
+    arm64AdrpWord(3, -1),          // 0c: adrp x3, #-4096
+    arm64AddImmWord(3, 3, 0x400),  // 10: add x3, x3, #0x400  <-- mid-pair target!
+    0xb8a17864,                    // 14: ldrsw x4, [x3, x1, lsl #2]
+    0x8b040064,                    // 18: add x4, x3, x4
+    0xd61f0080,                    // 1c: br x4
+    0xd2801fe0, 0xd65f03c0,        // 20: default
+    0xd2800140, 0xd65f03c0,        // 28: case 0
+    0xd2800280, 0xd65f03c0,        // 30: case 1
+    0xd28003c0, 0xd65f03c0,        // 38: case 2
+    0xd2800500, 0xd65f03c0,        // 40: case 3
+  ]);
+  const midPairRo: number[] = [];
+  for (const off of [0x28, 0x30, 0x38, 0x40]) midPairRo.push(...le32((0x401000 + off) - 0x400400));
+  const midPairRes = verifyLeaf(midPairCode, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, {
+    codeVa: 0x401000,
+    roRegions: [{ va: 0x400400, bytes: midPairRo }],
+    isPie: true,
+  });
+  assert.equal(midPairRes.ok, false, "mid-pair branch onto `add` must fail closed");
+  assert.equal(midPairRes.code, "unproven-indirect-jump");
+
+  // 5. Negative: hardened BTI/PAC required refuses `adrp + add` jump table whose targets lack `bti j`.
+  const hardSw = buildAdrpSwitch(0x401004, 0x400400);
+  const hardElf = buildStandaloneJumpTableElf({
+    arch: "aarch64",
+    code: [...arm64Words([0xd503233f]), ...hardSw.code],
+    roBytes: hardSw.roBytes,
+    withHardeningNote: true,
+  });
+  const hardRes = verifyElf(hardElf.image, {
+    layout: "standalone",
+    arch: AARCH64_ARCH,
+    ranges: hardElf.ranges,
+    profile: LEAF_ARM64_PROFILE,
+    btiPac: "required",
+  });
+  assert.equal(hardRes.ok, false);
+  assert.equal(hardRes.code, "elf-bti-pac");
+});
+
+test("arm64 standalone .rodata adr and adrp+add: read-only loads verify in leaf, shadow IR, and ELF; writes, OOB, and mid-pair fail closed", () => {
+  const codeVa = 0x401000;
+  const roVa = 0x400400;
+  const roData = [...le32(0x11223344), ...le32(0x55667788), ...le32(0x99aabbcc), ...le32(0xddeeff00)];
+  const ctx: JumpTableContext = {
+    codeVa,
+    roRegions: [{ va: roVa, bytes: roData }],
+    isPie: true,
+  };
+
+  // 1. Positive: standalone `adrp x3, #-4096; add x3, x3, #0x400; ldr w0, [x3]; ret`
+  const adrpRead = arm64Words([
+    arm64AdrpWord(3, -1),          // 00: adrp x3, #-4096 (-> 0x400000)
+    arm64AddImmWord(3, 3, 0x400),  // 04: add x3, x3, #0x400 (-> 0x400400)
+    0xb9400060,                    // 08: ldr w0, [x3]
+    0xd65f03c0,                    // 0c: ret
+  ]);
+  const r1 = verifyLeaf(adrpRead, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(r1.ok, true, `standalone adrp+add rodata read must verify: ${r1.code}: ${r1.message}`);
+  const r1Ir = verifyLeafIr(adrpRead, LEAF_ARM64_PROFILE, null, null, ctx);
+  assert.equal(r1Ir.ok, true, `shadow IR must agree on standalone adrp+add read: ${r1Ir.code}: ${r1Ir.message}`);
+  const elf1 = buildStandaloneJumpTableElf({ arch: "aarch64", code: adrpRead, roBytes: roData });
+  const elf1Res = verifyElf(elf1.image, { layout: "standalone", arch: AARCH64_ARCH, ranges: elf1.ranges, profile: LEAF_ARM64_PROFILE });
+  assert.equal(elf1Res.ok, true, `verifyElf must accept standalone adrp+add rodata read: ${elf1Res.code}: ${elf1Res.message}`);
+
+  // 2. Positive: bounded indexed read `cmp x1, #4; b.hs done; adrp x3, #-4096; add x3, x3, #0x400; ldr w0, [x3, x1, lsl #2]; ret; done: mov x0, #0; ret`
+  const indexedRead = arm64Words([
+    0xf100103f,                    // 00: cmp x1, #4
+    0x540000a2,                    // 04: b.hs +20 (0x18)
+    arm64AdrpWord(3, -1),          // 08: adrp x3, #-4096
+    arm64AddImmWord(3, 3, 0x400),  // 0c: add x3, x3, #0x400
+    0xb8617860,                    // 10: ldr w0, [x3, x1, lsl #2]
+    0xd65f03c0,                    // 14: ret
+    0xd2800000,                    // 18: mov x0, #0
+    0xd65f03c0,                    // 1c: ret
+  ]);
+  const r2 = verifyLeaf(indexedRead, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(r2.ok, true, `indexed adrp+add rodata read must verify: ${r2.code}: ${r2.message}`);
+  const r2Ir = verifyLeafIr(indexedRead, LEAF_ARM64_PROFILE, null, null, ctx);
+  assert.equal(r2Ir.ok, true, `shadow IR must agree on indexed adrp+add read: ${r2Ir.code}: ${r2Ir.message}`);
+
+  // 3. Positive: standalone `adr x3, #disp; ldr w0, [x3]; ret` targeting `.rodata`
+  const adrRead = arm64Words([
+    arm64AdrWord(3, roVa - codeVa),
+    0xb9400060,
+    0xd65f03c0,
+  ]);
+  const r3 = verifyLeaf(adrRead, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(r3.ok, true, `standalone adr rodata read must verify: ${r3.code}: ${r3.message}`);
+  const r3Ir = verifyLeafIr(adrRead, LEAF_ARM64_PROFILE, null, null, ctx);
+  assert.equal(r3Ir.ok, true, `shadow IR must agree on standalone adr read: ${r3Ir.code}: ${r3Ir.message}`);
+
+  // 4. Negative: write through `.rodata` pointer (`str w0, [x3]`) fails closed!
+  const roWrite = arm64Words([
+    arm64AdrpWord(3, -1),
+    arm64AddImmWord(3, 3, 0x400),
+    0xb9000060, // str w0, [x3]
+    0xd65f03c0,
+  ]);
+  const wRes = verifyLeaf(roWrite, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(wRes.ok, false, "write through rodata pointer must fail closed");
+  assert.equal(wRes.code, "illegal-memory-access");
+
+  // 5. Negative: OOB read past end of `.rodata` (`ldr w0, [x3, #16]`) fails closed!
+  const roOob = arm64Words([
+    arm64AdrpWord(3, -1),
+    arm64AddImmWord(3, 3, 0x400),
+    0xb9401060, // ldr w0, [x3, #16] (roData is 16 bytes -> OOB!)
+    0xd65f03c0,
+  ]);
+  const oobRes = verifyLeaf(roOob, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(oobRes.ok, false, "OOB read past rodata end must fail closed");
+  assert.equal(oobRes.code, "illegal-memory-access");
+
+  // 6. Negative: mid-pair branch onto `add` in standalone `adrp + add` fails closed in both verifyLeaf and verifyElf!
+  const midPairStandalone = arm64Words([
+    0xb4000040,                    // 00: cbz x0, +8 (0x08: jumps onto `add`, skipping `adrp`!)
+    arm64AdrpWord(3, -1),          // 04: adrp x3, #-4096
+    arm64AddImmWord(3, 3, 0x400),  // 08: add x3, x3, #0x400
+    0xb9400060,                    // 0c: ldr w0, [x3]
+    0xd65f03c0,                    // 10: ret
+  ]);
+  const mpLeaf = verifyLeaf(midPairStandalone, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(mpLeaf.ok, false);
+  assert.equal(mpLeaf.code, "illegal-memory-access");
+  const mpElf = buildStandaloneJumpTableElf({ arch: "aarch64", code: midPairStandalone, roBytes: roData });
+  const mpElfRes = verifyElf(mpElf.image, { layout: "standalone", arch: AARCH64_ARCH, ranges: mpElf.ranges, profile: LEAF_ARM64_PROFILE });
+  assert.equal(mpElfRes.ok, false);
+  assert.equal(mpElfRes.code, "illegal-memory-access");
+
+  // 7. Negative: `adrp + add` targeting RW segment (`0x402000`, outside RO `[0x400000, 0x401000)`) fails closed!
+  const rwTarget = arm64Words([
+    arm64AdrpWord(3, 1),           // 00: adrp x3, #+4096 (-> 0x402000, RW!)
+    arm64AddImmWord(3, 3, 0x10),   // 04: add x3, x3, #0x10
+    0xd65f03c0,                    // 08: ret
+  ]);
+  const rwLeaf = verifyLeaf(rwTarget, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(rwLeaf.ok, false);
+  assert.equal(rwLeaf.code, "opcode-not-allowed");
+  const rwElf = buildStandaloneJumpTableElf({ arch: "aarch64", code: rwTarget, roBytes: roData });
+  const rwElfRes = verifyElf(rwElf.image, { layout: "standalone", arch: AARCH64_ARCH, ranges: rwElf.ranges, profile: LEAF_ARM64_PROFILE });
+  assert.equal(rwElfRes.ok, false);
+  assert.equal(rwElfRes.code, "opcode-not-allowed");
+
+  // 8. Negative: forbidden platform register `x18` in `adrp x18, #-4096` fails closed immediately!
+  const adrpX18 = arm64Words([arm64AdrpWord(18, -1), 0xd65f03c0]);
+  const x18Res = verifyLeaf(adrpX18, LEAF_ARM64_PROFILE, null, null, null, "bytes", null, ctx);
+  assert.equal(x18Res.ok, false);
+  assert.equal(x18Res.code, "opcode-not-allowed");
+
+  // 9. Positive (review regression): standalone `adrp + add` load inside a `btiPac: "required"`
+  //    hardened ELF (valid `paciasp ... retaa`, no indirect `br` dispatch) verifies cleanly.
+  const hardRoLoad = arm64Words([
+    0xd503233f,                    // 00: paciasp
+    arm64AdrpWord(3, -1),          // 04: adrp x3, #-4096 (-> 0x400000)
+    arm64AddImmWord(3, 3, 0x400),  // 08: add x3, x3, #0x400 (-> 0x400400)
+    0xb9400060,                    // 0c: ldr w0, [x3]
+    0xd65f0bff,                    // 10: retaa
+  ]);
+  const hardRoElf = buildStandaloneJumpTableElf({
+    arch: "aarch64",
+    code: hardRoLoad,
+    roBytes: roData,
+    withHardeningNote: true,
+  });
+  const hardRoRes = verifyElf(hardRoElf.image, {
+    layout: "standalone",
+    arch: AARCH64_ARCH,
+    ranges: hardRoElf.ranges,
+    profile: LEAF_ARM64_PROFILE,
+    btiPac: "required",
+  });
+  assert.equal(
+    hardRoRes.ok,
+    true,
+    `hardened btiPac:required standalone adrp+add load must verify: ${hardRoRes.code}: ${hardRoRes.message}`,
+  );
+
+  // 10. Positive + negative (review regression): `adrp + add` pointer satisfies a return contract
+  //     declaring logical region `"rodata"` via `regionLogicalId("rodata#seg0") === "rodata"`,
+  //     and still enforces exact remaining span bounds.
+  const retRoPtr = arm64Words([
+    arm64AdrpWord(0, -1),          // 00: adrp x0, #-4096
+    arm64AddImmWord(0, 0, 0x400),  // 04: add x0, x0, #0x400
+    0xd65f03c0,                    // 08: ret
+  ]);
+  const makeRoReturnContract = (spanLen: number): RoutineContract => ({
+    schema: "zerolang-contract-v2",
+    id: "test/rodata_ptr",
+    version: "1.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-leaf-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: digestBytes(retRoPtr),
+    code_bytes: retRoPtr.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [],
+      returns: [
+        {
+          reg: "x0",
+          name: "tbl",
+          kind: "ptr",
+          region: "rodata",
+          span_bytes: { op: "const", value: spanLen },
+          nullable: false,
+        },
+      ],
+      clobbers: ["x0"],
+      preserves: [
+        "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+        "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19",
+        "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28",
+        "x29", "x30", "sp", "flags",
+      ],
+      stack_bytes: 0,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  });
+  const okRet = verifyLeaf(retRoPtr, LEAF_ARM64_PROFILE, null, makeRoReturnContract(16), null, "bytes", null, ctx);
+  assert.equal(okRet.ok, true, `return contract declaring region 'rodata' must verify: ${okRet.code}: ${okRet.message}`);
+  const okRetIr = verifyLeafIr(retRoPtr, LEAF_ARM64_PROFILE, null, makeRoReturnContract(16), ctx);
+  assert.equal(okRetIr.ok, true, `shadow IR must agree on region 'rodata' return: ${okRetIr.code}: ${okRetIr.message}`);
+
+  const overRet = verifyLeaf(retRoPtr, LEAF_ARM64_PROFILE, null, makeRoReturnContract(32), null, "bytes", null, ctx);
+  assert.equal(overRet.ok, false, "over-claimed rodata return span must fail closed");
+  assert.equal(overRet.code, "return-range-violation");
+
+  // 11. Security regression: a helper returning static `.rodata` under `region: "rodata"` whose
+  //     read parameter accepts `["rodata", "scratch"]` MUST NOT inherit writable provenance from
+  //     a caller passing writable `"scratch"` — a subsequent store to the returned pointer must
+  //     fail closed (both via direct `str` and via passing to a writable callee param), while a
+  //     bounded read verifies cleanly.
+  const helperWithScratchParam: RoutineContract = {
+    schema: "zerolang-contract-v2",
+    id: "test/rodata_or_scratch_helper",
+    version: "1.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-leaf-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: digestBytes(retRoPtr),
+    code_bytes: retRoPtr.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [
+        {
+          reg: "x0",
+          name: "hint",
+          kind: "ptr",
+          regions: ["rodata", "scratch"],
+          access: "read",
+          span_bytes: { op: "const", value: 16 },
+          align: 1,
+          nullable: false,
+        },
+      ],
+      returns: [
+        {
+          reg: "x0",
+          name: "tbl",
+          kind: "ptr",
+          region: "rodata",
+          span_bytes: { op: "const", value: 16 },
+          nullable: false,
+        },
+      ],
+      clobbers: ["x0"],
+      preserves: [
+        "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+        "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19",
+        "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28",
+        "x29", "x30", "sp", "flags",
+      ],
+      stack_bytes: 0,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  };
+  // First confirm the helper itself verifies under its contract.
+  const helperSelf = verifyLeaf(retRoPtr, LEAF_ARM64_PROFILE, null, helperWithScratchParam, null, "bytes", null, ctx);
+  assert.equal(helperSelf.ok, true, `helper must self-verify: ${helperSelf.code}: ${helperSelf.message}`);
+
+  const makeCallerContract = (codeBytes: number[]): RoutineContract => ({
+    schema: "zerolang-contract-v2",
+    id: "test/rodata_caller",
+    version: "1.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-neon-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: digestBytes(codeBytes),
+    code_bytes: codeBytes.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [
+        {
+          reg: "x0",
+          name: "scratch_buf",
+          kind: "ptr",
+          regions: ["scratch"],
+          access: "readwrite",
+          span_bytes: { op: "const", value: 64 },
+          align: 4,
+          nullable: false,
+        },
+      ],
+      returns: [
+        { reg: "x0", name: "val", kind: "int", width: 32, signed: false, min: 0, max: 0xffffffff },
+      ],
+      clobbers: ["x0", "x1"],
+      preserves: [
+        "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+        "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19",
+        "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28",
+        "x29", "x30", "sp", "flags",
+      ],
+      stack_bytes: 16,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "mem_write", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  });
+
+  const makeCallCtx = (callee: RoutineContract): CallContext => ({
+    callerRangeId: "test/rodata_caller",
+    callerVa: 0x401000,
+    targets: [
+      {
+        rangeId: callee.id,
+        entryVa: 0x401104,
+        allowedOffsets: [0],
+        contract: callee,
+        callees: [],
+      },
+    ],
+  });
+
+  // Negative caller: passes writable `scratch` (`x0`) to helper, then stores `str wzr, [x0]`!
+  //   00: stp x29, x30, [sp, #-16]!   (a9bf7bfd)
+  //   04: bl +0x100                   (94000040 -> target 0x401104)
+  //   08: str wzr, [x0]               (b900001f -> MUST FAIL: static rodata is read-only!)
+  //   0c: mov w0, #0                  (52800000)
+  //   10: ldp x29, x30, [sp], #16     (a8c17bfd)
+  //   14: ret                         (d65f03c0)
+  const callerStoreCode = arm64Words([0xa9bf7bfd, 0x94000040, 0xb900001f, 0x52800000, 0xa8c17bfd, 0xd65f03c0]);
+  const callTargets = makeCallCtx(helperWithScratchParam);
+  const storeRes = verifyLeaf(callerStoreCode, NEON_ARM64_PROFILE, callTargets, makeCallerContract(callerStoreCode));
+  assert.equal(storeRes.ok, false, "store through static rodata returned by helper(scratch) must be rejected");
+  assert.equal(storeRes.code, "illegal-memory-access");
+  assert.match(storeRes.message, /read-only/);
+  const storeIrRes = verifyLeafIr(callerStoreCode, NEON_ARM64_PROFILE, callTargets, makeCallerContract(callerStoreCode));
+  assert.equal(storeIrRes.ok, false, "shadow IR must also reject store through static rodata return");
+  assert.equal(storeIrRes.code, "illegal-memory-access");
+
+  // Positive caller: passes writable `scratch` (`x0`) to helper, then reads `ldr w0, [x0]` -> PASSES!
+  const callerReadCode = arm64Words([0xa9bf7bfd, 0x94000040, 0xb9400000, 0xa8c17bfd, 0xd65f03c0]);
+  const readRes = verifyLeaf(callerReadCode, NEON_ARM64_PROFILE, callTargets, makeCallerContract(callerReadCode));
+  assert.equal(readRes.ok, true, `bounded read through rodata return must pass: ${readRes.code}: ${readRes.message}`);
+  const readIrRes = verifyLeafIr(callerReadCode, NEON_ARM64_PROFILE, callTargets, makeCallerContract(callerReadCode));
+  assert.equal(readIrRes.ok, true, `shadow IR must agree on bounded read: ${readIrRes.code}: ${readIrRes.message}`);
+
+  // Negative caller (OOB read past 16-byte rodata span, even though scratch was 64 bytes!):
+  const callerOobCode = arm64Words([0xa9bf7bfd, 0x94000040, 0xb9401000, 0xa8c17bfd, 0xd65f03c0]); // ldr w0, [x0, #16]
+  const oobCallRes = verifyLeaf(callerOobCode, NEON_ARM64_PROFILE, callTargets, makeCallerContract(callerOobCode));
+  assert.equal(oobCallRes.ok, false, "OOB read past helper's 16-byte rodata span must fail closed");
+  assert.equal(oobCallRes.code, "illegal-memory-access");
+
+  // Also test 0-arg static rodata helper (`params: []`): read passes, store fails closed!
+  const zeroArgTargets = makeCallCtx(makeRoReturnContract(16));
+  const zeroReadRes = verifyLeaf(callerReadCode, NEON_ARM64_PROFILE, zeroArgTargets, makeCallerContract(callerReadCode));
+  assert.equal(zeroReadRes.ok, true, `0-arg rodata helper read must pass: ${zeroReadRes.code}: ${zeroReadRes.message}`);
+  const zeroStoreRes = verifyLeaf(callerStoreCode, NEON_ARM64_PROFILE, zeroArgTargets, makeCallerContract(callerStoreCode));
+  assert.equal(zeroStoreRes.ok, false, "store through 0-arg static rodata helper must fail closed");
+  assert.equal(zeroStoreRes.code, "illegal-memory-access");
+
+  // 12. Security regression (disjointness / unknown interior offset):
+  //     When `helper(scratch)` may return an interior pointer anywhere inside the 64-byte
+  //     `scratch` buffer (with 16-byte span -> offset in `[0, 48]`), passing `(returned_x0, scratch + 16)`
+  //     to a callee requiring `disjoint_pairs: [["x0", "x1"]]` MUST fail closed (`aliasing-unproven`)
+  //     because the synthetic `rodata#ret` candidate must not clamp `offHi` down to `0`.
+  const disjointConsumer: RoutineContract = {
+    schema: "zerolang-contract-v2",
+    id: "test/disjoint_reader",
+    version: "1.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-leaf-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: digestBytes(retRoPtr),
+    code_bytes: retRoPtr.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [
+        {
+          reg: "x0",
+          name: "a",
+          kind: "ptr",
+          regions: ["rodata", "scratch"],
+          access: "read",
+          span_bytes: { op: "const", value: 16 },
+          align: 1,
+          nullable: false,
+        },
+        {
+          reg: "x1",
+          name: "b",
+          kind: "ptr",
+          regions: ["scratch"],
+          access: "read",
+          span_bytes: { op: "const", value: 16 },
+          align: 1,
+          nullable: false,
+        },
+      ],
+      returns: [
+        { reg: "x0", name: "val", kind: "int", width: 32, signed: false, min: 0, max: 0xffffffff },
+      ],
+      clobbers: ["x0"],
+      preserves: [
+        "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+        "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19",
+        "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28",
+        "x29", "x30", "sp", "flags",
+      ],
+      stack_bytes: 0,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [["x0", "x1"]], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  };
+  // Caller:
+  //   00: stp x29, x30, [sp, #-32]!   (a9be7bfd)
+  //   04: str x19, [sp, #16]          (f9000bf3)
+  //   08: mov x19, x0                 (aa0003f3)  // save scratch base
+  //   0c: bl +0xf8 (-> 0x401104)      (9400003e)  // x0 = helper(scratch)
+  //   10: add x1, x19, #16            (91004261)  // x1 = scratch + 16
+  //   14: bl +0x1f0 (-> 0x401204)     (9400007c)  // disjoint_reader(x0, scratch + 16) -> MUST FAIL!
+  //   18: ldr x19, [sp, #16]          (f9400bf3)
+  //   1c: ldp x29, x30, [sp], #32     (a8c27bfd)
+  //   20: ret                         (d65f03c0)
+  const overlapCallerCode = arm64Words([
+    0xa9be7bfd, 0xf9000bf3, 0xaa0003f3, 0x9400003e, 0x91004261, 0x9400007c, 0xf9400bf3, 0xa8c27bfd, 0xd65f03c0,
+  ]);
+  const overlapContract = makeCallerContract(overlapCallerCode);
+  overlapContract.abi.stack_bytes = 32;
+  const overlapCtx: CallContext = {
+    callerRangeId: "test/rodata_caller",
+    callerVa: 0x401000,
+    targets: [
+      { rangeId: helperWithScratchParam.id, entryVa: 0x401104, allowedOffsets: [0], contract: helperWithScratchParam, callees: [] },
+      { rangeId: disjointConsumer.id, entryVa: 0x401204, allowedOffsets: [0], contract: disjointConsumer, callees: [] },
+    ],
+  };
+  const overlapRes = verifyLeaf(overlapCallerCode, NEON_ARM64_PROFILE, overlapCtx, overlapContract);
+  assert.equal(overlapRes.ok, false, "overlapping interior scratch return passed to disjoint_pairs must fail closed");
+  assert.equal(overlapRes.code, "aliasing-unproven");
+  const overlapIrRes = verifyLeafIr(overlapCallerCode, NEON_ARM64_PROFILE, overlapCtx, overlapContract);
+  assert.equal(overlapIrRes.ok, false, "shadow IR must also reject overlapping interior scratch return");
+  assert.equal(overlapIrRes.code, "aliasing-unproven");
+
+  // 13. Review regression (multi-return `rodata` spans):
+  //     A callee returning TWO `rodata` pointers (`x0`: 16 bytes, `x1`: 32 bytes) must give each
+  //     return register its own region ID so `x0`'s shorter span never shrinks `x1`'s 32-byte span.
+  const multiRoHelper: RoutineContract = {
+    schema: "zerolang-contract-v2",
+    id: "test/multi_rodata_helper",
+    version: "1.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-leaf-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: digestBytes(retRoPtr),
+    code_bytes: retRoPtr.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [],
+      returns: [
+        { reg: "x0", name: "short_tbl", kind: "ptr", region: "rodata", span_bytes: { op: "const", value: 16 }, nullable: false },
+        { reg: "x1", name: "long_tbl", kind: "ptr", region: "rodata", span_bytes: { op: "const", value: 32 }, nullable: false },
+      ],
+      clobbers: ["x0", "x1"],
+      preserves: [
+        "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+        "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19",
+        "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28",
+        "x29", "x30", "sp", "flags",
+      ],
+      stack_bytes: 0,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  };
+  const multiRoCtx = makeCallCtx(multiRoHelper);
+  // Positive: reads `ldr w0, [x0, #12]` (within 16 B) and `ldr w1, [x1, #28]` (within 32 B) -> PASSES!
+  const multiReadOk = arm64Words([
+    0xa9bf7bfd, // stp x29, x30, [sp, #-16]!
+    0x94000040, // bl +0x100 (-> 0x401104)
+    0xb9400c00, // ldr w0, [x0, #12]
+    0xb9401c21, // ldr w1, [x1, #28]
+    0x0b010000, // add w0, w0, w1
+    0xa8c17bfd, // ldp x29, x30, [sp], #16
+    0xd65f03c0, // ret
+  ]);
+  const multiOkRes = verifyLeaf(multiReadOk, NEON_ARM64_PROFILE, multiRoCtx, makeCallerContract(multiReadOk));
+  assert.equal(multiOkRes.ok, true, `distinct multi-return rodata spans must preserve longer 32B span: ${multiOkRes.code}: ${multiOkRes.message}`);
+
+  // Negative: OOB read past `x0`'s 16-byte span (`ldr w0, [x0, #16]`) still fails closed.
+  const multiShortOob = arm64Words([0xa9bf7bfd, 0x94000040, 0xb9401000, 0xa8c17bfd, 0xd65f03c0]);
+  const multiShortRes = verifyLeaf(multiShortOob, NEON_ARM64_PROFILE, multiRoCtx, makeCallerContract(multiShortOob));
+  assert.equal(multiShortRes.ok, false, "OOB read past shorter 16B rodata return must still fail closed");
+  assert.equal(multiShortRes.code, "illegal-memory-access");
+
+  // Negative: store through longer `x1` return (`str wzr, [x1]`) still fails closed as read-only.
+  const multiLongStore = arm64Words([0xa9bf7bfd, 0x94000040, 0xb900003f, 0x52800000, 0xa8c17bfd, 0xd65f03c0]);
+  const multiStoreRes = verifyLeaf(multiLongStore, NEON_ARM64_PROFILE, multiRoCtx, makeCallerContract(multiLongStore));
+  assert.equal(multiStoreRes.ok, false, "store through second rodata return must fail closed");
+  assert.equal(multiStoreRes.code, "illegal-memory-access");
+  assert.match(multiStoreRes.message, /read-only/);
+
+  // 14. Security regression (mixed-size two-source pointer return):
+  //     When a callee accepts a small 16-byte input buffer (`x0`: `rodata`) AND a larger 64-byte
+  //     writable `scratch` allocation (`x1`: `["rodata", "scratch"]`) and returns a 16-byte
+  //     `rodata` pointer, `minLenHi - span.lo` is `0`, but an interior pointer returned from the
+  //     64-byte `scratch` allocation can lie anywhere in `[0, 48]`. Passing `(returned_x0, scratch + 16)`
+  //     to `disjoint_reader` (`disjoint_pairs: [["x0", "x1"]]`) MUST fail closed (`aliasing-unproven`),
+  //     while genuinely disjoint single-base slices `(scratch + 0, scratch + 16)` still pass.
+  const mixedTwoSourceHelper: RoutineContract = {
+    schema: "zerolang-contract-v2",
+    id: "test/mixed_two_source_helper",
+    version: "1.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-leaf-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: digestBytes(retRoPtr),
+    code_bytes: retRoPtr.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [
+        {
+          reg: "x0",
+          name: "small_in",
+          kind: "ptr",
+          regions: ["rodata"],
+          access: "read",
+          span_bytes: { op: "const", value: 16 },
+          align: 1,
+          nullable: false,
+        },
+        {
+          reg: "x1",
+          name: "big_hint",
+          kind: "ptr",
+          regions: ["rodata", "scratch"],
+          access: "read",
+          span_bytes: { op: "const", value: 16 },
+          align: 1,
+          nullable: false,
+        },
+      ],
+      returns: [
+        { reg: "x0", name: "out", kind: "ptr", region: "rodata", span_bytes: { op: "const", value: 16 }, nullable: false },
+      ],
+      clobbers: ["x0"],
+      preserves: [
+        "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+        "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19",
+        "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28",
+        "x29", "x30", "sp", "flags",
+      ],
+      stack_bytes: 0,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  };
+  const makeTwoBufCallerContract = (codeBytes: number[]): RoutineContract => ({
+    schema: "zerolang-contract-v2",
+    id: "test/mixed_two_source_caller",
+    version: "1.0.0",
+    target: "linux-aarch64",
+    isa_profile: "zerolang-neon-arm64-v1",
+    verification_mode: "self_verified",
+    code_sha256: digestBytes(codeBytes),
+    code_bytes: codeBytes.length,
+    rodata: null,
+    allowed_entry_offsets: [0],
+    abi: {
+      params: [
+        {
+          reg: "x0",
+          name: "small_ro",
+          kind: "ptr",
+          regions: ["rodata"],
+          access: "read",
+          span_bytes: { op: "const", value: 16 },
+          align: 4,
+          nullable: false,
+        },
+        {
+          reg: "x1",
+          name: "big_scratch",
+          kind: "ptr",
+          regions: ["scratch"],
+          access: "readwrite",
+          span_bytes: { op: "const", value: 64 },
+          align: 4,
+          nullable: false,
+        },
+      ],
+      returns: [
+        { reg: "x0", name: "val", kind: "int", width: 32, signed: false, min: 0, max: 0xffffffff },
+      ],
+      clobbers: ["x0", "x1"],
+      preserves: [
+        "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10",
+        "x11", "x12", "x13", "x14", "x15", "x16", "x17", "x18", "x19",
+        "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27", "x28",
+        "x29", "x30", "sp", "flags",
+      ],
+      stack_bytes: 32,
+      stack_align: 16,
+    },
+    memory: { side_effect_class: "mem_write", disjoint_pairs: [], writes_only_declared_params: true },
+    termination: { kind: "straight_line", max_iterations: null },
+  });
+  // Caller:
+  //   00: stp x29, x30, [sp, #-32]!   (a9be7bfd)
+  //   04: str x19, [sp, #16]          (f9000bf3)
+  //   08: mov x19, x1                 (aa0103f3)  // save 64B scratch base
+  //   0c: bl +0xf8 (-> 0x401104)      (9400003e)  // x0 = mixedTwoSourceHelper(small_ro(16B), big_scratch(64B))
+  //   10: add x1, x19, #16            (91004261)  // x1 = big_scratch + 16
+  //   14: bl +0x1f0 (-> 0x401204)     (9400007c)  // disjoint_reader(x0, big_scratch + 16) -> MUST FAIL!
+  //   18: ldr x19, [sp, #16]          (f9400bf3)
+  //   1c: ldp x29, x30, [sp], #32     (a8c27bfd)
+  //   20: ret                         (d65f03c0)
+  const mixedOverlapCode = arm64Words([
+    0xa9be7bfd, 0xf9000bf3, 0xaa0103f3, 0x9400003e, 0x91004261, 0x9400007c, 0xf9400bf3, 0xa8c27bfd, 0xd65f03c0,
+  ]);
+  const mixedCtx: CallContext = {
+    callerRangeId: "test/mixed_two_source_caller",
+    callerVa: 0x401000,
+    targets: [
+      { rangeId: mixedTwoSourceHelper.id, entryVa: 0x401104, allowedOffsets: [0], contract: mixedTwoSourceHelper, callees: [] },
+      { rangeId: disjointConsumer.id, entryVa: 0x401204, allowedOffsets: [0], contract: disjointConsumer, callees: [] },
+    ],
+  };
+  const mixedRes = verifyLeaf(mixedOverlapCode, NEON_ARM64_PROFILE, mixedCtx, makeTwoBufCallerContract(mixedOverlapCode));
+  assert.equal(mixedRes.ok, false, "mixed-size two-source return passed with scratch+16 to disjoint_pairs must fail closed");
+  assert.equal(mixedRes.code, "aliasing-unproven");
+  const mixedIrRes = verifyLeafIr(mixedOverlapCode, NEON_ARM64_PROFILE, mixedCtx, makeTwoBufCallerContract(mixedOverlapCode));
+  assert.equal(mixedIrRes.ok, false, "shadow IR must also reject mixed-size two-source overlap");
+  assert.equal(mixedIrRes.code, "aliasing-unproven");
+
+  // Positive control: genuinely disjoint single-base slices `(big_scratch + 0, big_scratch + 16)` still pass!
+  //   00: stp x29, x30, [sp, #-32]!   (a9be7bfd)
+  //   04: mov x0, x1                  (aa0103e0)  // x0 = big_scratch + 0
+  //   08: add x1, x1, #16             (91004021)  // x1 = big_scratch + 16
+  //   0c: bl +0x1f8 (-> 0x401204)     (9400007e)  // disjoint_reader(big_scratch + 0, big_scratch + 16) -> PASSES!
+  //   10: ldp x29, x30, [sp], #32     (a8c27bfd)
+  //   14: ret                         (d65f03c0)
+  const disjointSingleCode = arm64Words([0xa9be7bfd, 0xaa0103e0, 0x91004021, 0x9400007e, 0xa8c27bfd, 0xd65f03c0]);
+  const disjointSingleRes = verifyLeaf(disjointSingleCode, NEON_ARM64_PROFILE, mixedCtx, makeTwoBufCallerContract(disjointSingleCode));
+  assert.equal(
+    disjointSingleRes.ok,
+    true,
+    `disjoint single-base slices must still pass: ${disjointSingleRes.code}: ${disjointSingleRes.message}`,
+  );
+});
+
+test("hardened CET and BTI/PAC ELF jump tables: exact endbr64 / {PAD_CALL, PAD_JUMP} bitmask enforcement", () => {
+  const codeVa = 0x401000;
+  const tableVa = 0x400400;
+  const ENDBR64 = [0xf3, 0x0f, 0x1e, 0xfa];
+
+  // --- x86-64 CET (`cet: "required"`) ---
+  const buildCetSwitch = (opts: {
+    padCase?: readonly boolean[];
+    strayDefaultPad?: boolean;
+    unbounded?: boolean;
+  } = {}): { code: number[]; roBytes: number[] } => {
+    const pads = opts.padCase ?? [true, true, true, true];
+    const prefix: number[] = [...ENDBR64];
+    if (!opts.unbounded) {
+      prefix.push(0x48, 0x83, 0xfe, 0x04); // cmp rsi, 4
+      prefix.push(0x73, 0x00);             // jae default (patched below)
+    }
+    const leaOff = prefix.length;
+    const leaDisp = tableVa - (codeVa + leaOff + 7);
+    prefix.push(0x48, 0x8d, 0x0d, ...le32(leaDisp)); // lea rcx, [rip + disp]
+    prefix.push(0x48, 0x63, 0x04, 0xb1);             // movsxd rax, dword ptr [rcx + rsi*4]
+    prefix.push(0x48, 0x01, 0xc8);                   // add rax, rcx
+    prefix.push(0xff, 0xe0);                         // jmp rax
+    const defaultOff = prefix.length;
+    if (!opts.unbounded) {
+      prefix[9] = defaultOff - 10;
+    }
+    if (opts.strayDefaultPad) prefix.push(...ENDBR64);
+    prefix.push(0xb8, 0xff, 0x00, 0x00, 0x00, 0xc3); // mov eax, 0xff; ret
+    const caseOffsets: number[] = [];
+    for (let c = 0; c < 4; c++) {
+      caseOffsets.push(prefix.length);
+      if (pads[c]) prefix.push(...ENDBR64);
+      prefix.push(0xb8, (c + 1) * 10, 0x00, 0x00, 0x00, 0xc3);
+    }
+    const roBytes: number[] = [];
+    for (const off of caseOffsets) roBytes.push(...le32((codeVa + off) - tableVa));
+    return { code: prefix, roBytes };
+  };
+
+  // 1. x86-64 CET positive: every certified jump-table target begins with `endbr64`.
+  const cetGood = buildCetSwitch();
+  const cetGoodElf = buildStandaloneJumpTableElf({ arch: "x86_64", code: cetGood.code, roBytes: cetGood.roBytes, withHardeningNote: true });
+  const cetGoodRes = verifyElf(cetGoodElf.image, { layout: "standalone", ranges: cetGoodElf.ranges, profile: FUNC_V2_PROFILE, cet: "required" });
+  assert.equal(cetGoodRes.ok, true, `CET jump table with endbr64 targets must verify: ${cetGoodRes.code}: ${cetGoodRes.message}`);
+
+  // 2. x86-64 CET negative: missing `endbr64` on case 2 fails closed with `elf-cet`.
+  const cetMissing = buildCetSwitch({ padCase: [true, true, false, true] });
+  const cetMissingElf = buildStandaloneJumpTableElf({ arch: "x86_64", code: cetMissing.code, roBytes: cetMissing.roBytes, withHardeningNote: true });
+  const cetMissingRes = verifyElf(cetMissingElf.image, { layout: "standalone", ranges: cetMissingElf.ranges, profile: FUNC_V2_PROFILE, cet: "required" });
+  assert.equal(cetMissingRes.ok, false);
+  assert.equal(cetMissingRes.code, "elf-cet");
+
+  // 3. x86-64 CET negative: stray `endbr64` on non-target default branch fails closed with `elf-cet`.
+  const cetStray = buildCetSwitch({ strayDefaultPad: true });
+  const cetStrayElf = buildStandaloneJumpTableElf({ arch: "x86_64", code: cetStray.code, roBytes: cetStray.roBytes, withHardeningNote: true });
+  const cetStrayRes = verifyElf(cetStrayElf.image, { layout: "standalone", ranges: cetStrayElf.ranges, profile: FUNC_V2_PROFILE, cet: "required" });
+  assert.equal(cetStrayRes.ok, false);
+  assert.equal(cetStrayRes.code, "elf-cet");
+
+  // 4. x86-64 CET negative: unbounded jump table whose targets carry `endbr64` is NOT added to declaredLanding -> `elf-cet`.
+  const cetUnbounded = buildCetSwitch({ unbounded: true });
+  const cetUnbElf = buildStandaloneJumpTableElf({ arch: "x86_64", code: cetUnbounded.code, roBytes: cetUnbounded.roBytes, withHardeningNote: true });
+  const cetUnbRes = verifyElf(cetUnbElf.image, { layout: "standalone", ranges: cetUnbElf.ranges, profile: FUNC_V2_PROFILE, cet: "required" });
+  assert.equal(cetUnbRes.ok, false);
+  assert.equal(cetUnbRes.code, "elf-cet");
+
+  // --- AArch64 BTI/PAC (`btiPac: "required"`) with `{PAD_CALL, PAD_JUMP}` bitmask ---
+  const W_BTI_NONE = 0xd503241f;
+  const W_BTI_C = 0xd503245f;
+  const W_BTI_J = 0xd503249f;
+  const W_BTI_JC = 0xd50324df;
+  const W_PACIASP = 0xd503233f;
+  const W_RETAA = 0xd65f0bff;
+
+  const buildBtiSwitch = (opts: {
+    useAdrp?: boolean;
+    entryPad?: number;
+    casePads?: readonly (number | null)[];
+    strayDefaultPad?: number | null;
+  } = {}): { code: number[]; roBytes: number[]; caseOffsets: number[] } => {
+    const entryPad = opts.entryPad ?? W_PACIASP;
+    const casePads = opts.casePads ?? [W_BTI_J, W_BTI_J, W_BTI_J, W_BTI_J];
+    const ws: number[] = [
+      entryPad,            // 00: paciasp (or bti c / test override)
+      0xf100103f,          // 04: cmp x1, #4
+      0x54000002,          // 08: b.hs default (patched below)
+    ];
+    if (opts.useAdrp) {
+      ws.push(arm64AdrpWord(3, -1));         // 0c: adrp x3, #-4096 (-> 0x400000)
+      ws.push(arm64AddImmWord(3, 3, 0x400)); // 10: add x3, x3, #0x400 (-> 0x400400)
+    } else {
+      const adrVa = codeVa + ws.length * 4;
+      ws.push(arm64AdrWord(3, tableVa - adrVa)); // 0c: adr x3, #disp
+    }
+    ws.push(0xb8a17864);   // ldrsw x4, [x3, x1, lsl #2]
+    ws.push(0x8b040064);   // add x4, x3, x4
+    ws.push(0xd61f0080);   // br x4
+    const defaultWordIdx = ws.length;
+    ws[2] = (0x54000002 | (((defaultWordIdx - 2) & 0x7ffff) << 5)) >>> 0;
+    if (opts.strayDefaultPad !== undefined && opts.strayDefaultPad !== null) {
+      ws.push(opts.strayDefaultPad);
+    }
+    ws.push(0xd2801fe0, entryPad === W_PACIASP ? W_RETAA : 0xd65f03c0);
+    const caseOffsets: number[] = [];
+    for (let c = 0; c < 4; c++) {
+      caseOffsets.push(ws.length * 4);
+      const pad = casePads[c];
+      if (pad !== undefined && pad !== null) ws.push(pad);
+      ws.push((0xd2800000 | ((((c + 1) * 10) & 0xffff) << 5)) >>> 0);
+      ws.push(entryPad === W_PACIASP ? W_RETAA : 0xd65f03c0);
+    }
+    const roBytes: number[] = [];
+    for (const off of caseOffsets) roBytes.push(...le32((codeVa + off) - tableVa));
+    return { code: arm64Words(ws), roBytes, caseOffsets };
+  };
+
+  // 5. AArch64 BTI/PAC positive (`adr` + `bti j`): verifies end-to-end!
+  const btiAdrGood = buildBtiSwitch({ useAdrp: false });
+  const btiAdrElf = buildStandaloneJumpTableElf({ arch: "aarch64", code: btiAdrGood.code, roBytes: btiAdrGood.roBytes, withHardeningNote: true });
+  const btiAdrRes = verifyElf(btiAdrElf.image, { layout: "standalone", arch: AARCH64_ARCH, ranges: btiAdrElf.ranges, profile: LEAF_ARM64_PROFILE, btiPac: "required" });
+  assert.equal(btiAdrRes.ok, true, `BTI/PAC adr + bti j jump table must verify: ${btiAdrRes.code}: ${btiAdrRes.message}`);
+
+  // 6. AArch64 BTI/PAC positive (`adrp + add` + `bti j`): verifies end-to-end!
+  const btiAdrpGood = buildBtiSwitch({ useAdrp: true });
+  const btiAdrpElf = buildStandaloneJumpTableElf({ arch: "aarch64", code: btiAdrpGood.code, roBytes: btiAdrpGood.roBytes, withHardeningNote: true });
+  const btiAdrpRes = verifyElf(btiAdrpElf.image, { layout: "standalone", arch: AARCH64_ARCH, ranges: btiAdrpElf.ranges, profile: LEAF_ARM64_PROFILE, btiPac: "required" });
+  assert.equal(btiAdrpRes.ok, true, `BTI/PAC adrp+add + bti j jump table must verify: ${btiAdrpRes.code}: ${btiAdrpRes.message}`);
+
+  // 7. AArch64 BTI/PAC positive (`bti jc` ONLY when BOTH call-authorized via `allowed_edges` AND jump-authorized):
+  const btiJcDual = buildBtiSwitch({ casePads: [W_BTI_JC, W_BTI_J, W_BTI_J, W_BTI_J] });
+  const btiJcDualElf = buildStandaloneJumpTableElf({ arch: "aarch64", code: btiJcDual.code, roBytes: btiJcDual.roBytes, withHardeningNote: true });
+  btiJcDualElf.ranges[0]!.allowed_edges = [btiJcDual.caseOffsets[0]!];
+  const btiJcDualRes = verifyElf(btiJcDualElf.image, { layout: "standalone", arch: AARCH64_ARCH, ranges: btiJcDualElf.ranges, profile: LEAF_ARM64_PROFILE, btiPac: "required" });
+  assert.equal(btiJcDualRes.ok, true, `bti jc at dual call+jump target must verify: ${btiJcDualRes.code}: ${btiJcDualRes.message}`);
+
+  // 8. AArch64 BTI/PAC negatives: every pad-kind mismatch & stray/missing pad fails closed with `elf-bti-pac`!
+  const btiNegatives: readonly { label: string; opts: Parameters<typeof buildBtiSwitch>[0] }[] = [
+    { label: "missing pad on case 1", opts: { casePads: [W_BTI_J, null, W_BTI_J, W_BTI_J] } },
+    { label: "bti c (PAD_CALL) at jump-only target", opts: { casePads: [W_BTI_C, W_BTI_J, W_BTI_J, W_BTI_J] } },
+    { label: "paciasp (PAD_CALL) at jump-only target", opts: { casePads: [W_PACIASP, W_BTI_J, W_BTI_J, W_BTI_J] } },
+    { label: "bti jc (PAD_CALL|PAD_JUMP) at jump-only target", opts: { casePads: [W_BTI_JC, W_BTI_J, W_BTI_J, W_BTI_J] } },
+    { label: "bare bti (no target) at jump target", opts: { casePads: [W_BTI_NONE, W_BTI_J, W_BTI_J, W_BTI_J] } },
+    { label: "bti jc (PAD_CALL|PAD_JUMP) at call-only entry", opts: { entryPad: W_BTI_JC } },
+    { label: "stray bti j on non-target default branch", opts: { strayDefaultPad: W_BTI_J } },
+  ];
+  for (const neg of btiNegatives) {
+    const sw = buildBtiSwitch(neg.opts);
+    const elf = buildStandaloneJumpTableElf({ arch: "aarch64", code: sw.code, roBytes: sw.roBytes, withHardeningNote: true });
+    const res = verifyElf(elf.image, { layout: "standalone", arch: AARCH64_ARCH, ranges: elf.ranges, profile: LEAF_ARM64_PROFILE, btiPac: "required" });
+    assert.equal(res.ok, false, `BTI negative (${neg.label}) must fail closed`);
+    assert.equal(res.code, "elf-bti-pac", `BTI negative (${neg.label}) must fail with elf-bti-pac, got ${res.code}`);
   }
 });

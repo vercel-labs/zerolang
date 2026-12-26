@@ -17,7 +17,7 @@ type RastSpec = {
 
 const PR8_ROUTINES: readonly RastSpec[] = [
   { id: "rast/zbuf_clear", dir: "catalog/rast/zbuf_clear@0.0.0", expectedBytes: 44, expectedStack: 0 },
-  { id: "rast/clip_tri_frustum", dir: "catalog/rast/clip_tri_frustum@0.0.0", expectedBytes: 132, expectedStack: 0 },
+  { id: "rast/clip_tri_frustum", dir: "catalog/rast/clip_tri_frustum@0.0.0", expectedBytes: 152, expectedStack: 0 },
   { id: "rast/tri_raster_z", dir: "catalog/rast/tri_raster_z@0.0.0", expectedBytes: 979, expectedStack: 112 },
 ];
 
@@ -32,16 +32,10 @@ test("PR 8: all 3 rast/ bundles pass catalog validate and catalog verify", () =>
     assert.equal(vRep.checkedFiles, 6, spec.id);
 
     const verRep = verifyCatalogBundle(abs);
-    if (spec.id === "rast/clip_tri_frustum") {
-      // Waiting on prover (proofs L2) with audited entry in catalog/exceptions.json.
-      assert.equal(verRep.ok, false, `${spec.id} must fail closed without exception`);
-      assert.equal(verRep.code, "illegal-memory-access", spec.id);
-    } else {
-      assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);
-      assert.equal(verRep.code, "verified", spec.id);
-      assert.equal(verRep.facts?.isaProfile, "zerolang-simd-v1", spec.id);
-      assert.equal(verRep.facts?.stackBytes, spec.expectedStack, spec.id);
-    }
+    assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);
+    assert.equal(verRep.code, "verified", spec.id);
+    assert.equal(verRep.facts?.isaProfile, "zerolang-simd-v1", spec.id);
+    assert.equal(verRep.facts?.stackBytes, spec.expectedStack, spec.id);
   }
 });
 

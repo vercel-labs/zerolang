@@ -1,0 +1,167 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_at_0",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "idx": 0
+      },
+      "returns": {
+        "is_boundary": 1
+      }
+    },
+    {
+      "name": "empty_oob",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0,
+        "idx": 1
+      },
+      "returns": {
+        "is_boundary": -1
+      }
+    },
+    {
+      "name": "ascii_start",
+      "buffers": {
+        "buf": "616263"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3,
+        "idx": 0
+      },
+      "returns": {
+        "is_boundary": 1
+      }
+    },
+    {
+      "name": "ascii_mid",
+      "buffers": {
+        "buf": "616263"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3,
+        "idx": 1
+      },
+      "returns": {
+        "is_boundary": 1
+      }
+    },
+    {
+      "name": "ascii_end",
+      "buffers": {
+        "buf": "616263"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3,
+        "idx": 3
+      },
+      "returns": {
+        "is_boundary": 1
+      }
+    },
+    {
+      "name": "two_byte_cont",
+      "buffers": {
+        "buf": "c3a9"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "idx": 1
+      },
+      "returns": {
+        "is_boundary": 0
+      }
+    },
+    {
+      "name": "four_byte_lead_and_cont",
+      "buffers": {
+        "buf": "f09f988061"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5,
+        "idx": 3
+      },
+      "returns": {
+        "is_boundary": 0
+      }
+    },
+    {
+      "name": "four_byte_next_lead",
+      "buffers": {
+        "buf": "f09f988061"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 5
+        },
+        "len": 5,
+        "idx": 4
+      },
+      "returns": {
+        "is_boundary": 1
+      }
+    },
+    {
+      "name": "oob_past_end",
+      "buffers": {
+        "buf": "c3a9"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 2
+        },
+        "len": 2,
+        "idx": 3
+      },
+      "returns": {
+        "is_boundary": -1
+      }
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "cli-wasm/env_split_eq",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:708d237b788c537f691440065c27efc2d16e017a90a014e7b55ed9b721a5c36e",
+    "intent.md": "sha256:276bd5ef3a9f86a5958fd4b7680fdfb668fda74e96bc3b00fa05bfeadda83348",
+    "src/wasm32/env_split_eq.hex": "sha256:8f3e0b0420040bfbbbd6327cee83c496fbdb70ffc99ba293b9b8b06651daaaa6",
+    "tests/public.json": "sha256:d1ce62668bdaca9d155ba098b15c0c0751bf94c80cfeb50c23b9e52d06099682",
+    "wasm32/convention.md": "sha256:45b202b315b52ad51f4b200eb9e05406f31ca8f00dc8813f480e7e77245eaceb",
+    "wasm32/proof-card.md": "sha256:ccf33a6677ef95ee4d8ba2db036474094f2a42f3776f9b5ea0de23e4f7dd483e"
+  },
+  "bundle_digest": "sha256:2e203fdc89f5b7643e611f95e8b05dd6939ce550232a8ec7659a1e69d2f37468",
+  "tests_digest": "sha256:b07f6c86ca0e57093fc1f6e1d82d4054daaa2e468a2b65493532370c87109eb0"
+}
