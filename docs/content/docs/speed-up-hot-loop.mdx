@@ -136,6 +136,32 @@ Running `bash examples/hot-loop/run.sh` verifies and packs the leaf in a tempora
 
 Pass `--quick` (`bash examples/hot-loop/run.sh --quick`) when iterating and run the default 30-pair benchmark before recording numbers.
 
+## AArch64 tuning notes
+
+### PRFM prefetching across page boundaries
+
+Hardware stream prefetchers do not cross virtual page boundaries (`4 KiB` on standard Linux `aarch64`, `16 KiB` on macOS Apple Silicon). In strided 2D scans (images, tile rows, column walks) whose row stride exceeds one page, the hardware prefetcher resets on every row and stalls on cache misses.
+
+Issue software prefetch `N` rows ahead. Because A64 unsigned-immediate `prfm pldl1keep, [base, #imm]` (`f9800000 | (((imm >> 3) & 0xfff) << 10) | (rn << 5)`) only encodes 8-byte-aligned constants in `0..32,760` bytes (`imm12 * 8`), multi-row offsets for large or runtime-variable row strides should use either register-offset `prfm pldl1keep, [base, xoff]` (`f8a06800 | (rm << 16) | (rn << 5)` with `xoff = N * stride` computed once before the loop) or a rolling prefetch pointer (`pf += stride` each iteration with `prfm pldl1keep, [pf]` = `f9800000 | (rn << 5)`). Start with `N = 4` or `N = 8` and tune against a paired benchmark so the prefetch covers miss latency without evicting the current row's working set.
+
+On an Apple M1 (`16 KiB` pages, 128 MiB buffer, 15 paired trials with a cache-flush sweep between runs), reading 32 bytes per row measured:
+
+| Row stride | No `prfm` | `prfm pldl1keep` +4 rows | `prfm pldl1keep` +8 rows |
+| --- | ---: | ---: | ---: |
+| `4,160 B` (past 4 KiB) | `8.00 ns/row` | `7.44 ns/row` (`1.07× faster`) | `7.00 ns/row` (`1.14× faster`) |
+| `16,448 B` (past 16 KiB) | `12.50 ns/row` | `12.38 ns/row` (`1.01× faster`) | `11.64 ns/row` (`1.07× faster`) |
+| `20,544 B` (past 16 KiB) | `15.00 ns/row` | `13.32 ns/row` (`1.13× faster`) | `12.55 ns/row` (`1.20× faster`) |
+
+Note that `zero verify-leaf` does not yet admit `prfm` under `zerolang-leaf-arm64-v1` or `zerolang-neon-arm64-v1`; use `prfm` in host-loaded `zero pack` AArch64 kernels or omit it when static leaf verification is required.
+
+### Code alignment sensitivity
+
+Hot-loop throughput can shift when an unrelated edit earlier in a `.hex` file moves a loop head across a 16-, 32-, or 64-byte fetch boundary.
+
+- Align hot loop heads to a 16-byte (or 32/64-byte) boundary with `nop` (`1f 20 03 d5`, LE32 `d503201f`) before the loop label. `zero lint --target linux-aarch64` reports a non-blocking `loop-alignment` advisory for any backward branch target that does not start on a 16-byte boundary.
+- Treat alignment as something to control and measure rather than assume. On an Apple M1 (8-wide decoupled front-end), placing the same 6-instruction ALU loop at offsets `+0`, `+16`, `+24`, `+44`, `+52`, and `+60` (mod 64, 60M iterations, 15-trial medians) varied by only ~1% (`0.313`–`0.317 ns/iter`), whereas narrower or fetch-bound AArch64 cores and multi-branch loops can show larger layout swings.
+- Keep hot loop heads pinned with `nop` padding and run paired benchmarks across builds (with an A/A control) so code-layout drift is not mistaken for a real speedup or regression.
+
 ## Production notes
 
 - Check CPU features at startup (`__builtin_cpu_supports("avx2")` in C, `std::arch::is_x86_feature_detected!("avx2")` in Rust) and fall back to the host function when the required ISA profile is absent.

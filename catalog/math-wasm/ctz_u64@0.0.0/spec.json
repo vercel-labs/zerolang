@@ -1,0 +1,128 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "x",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "count",
+      "sort": "u64"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "ite",
+      "cond": {
+        "op": "eq",
+        "a": {
+          "op": "param",
+          "name": "x"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      },
+      "then": {
+        "op": "eq",
+        "a": {
+          "op": "result",
+          "name": "count"
+        },
+        "b": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 64
+        }
+      },
+      "else": {
+        "op": "and",
+        "args": [
+          {
+            "op": "ule",
+            "a": {
+              "op": "result",
+              "name": "count"
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 63
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "bitand",
+              "a": {
+                "op": "lshr",
+                "a": {
+                  "op": "param",
+                  "name": "x"
+                },
+                "b": {
+                  "op": "result",
+                  "name": "count"
+                }
+              },
+              "b": {
+                "op": "lit",
+                "sort": "u64",
+                "v": 1
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 1
+            }
+          },
+          {
+            "op": "eq",
+            "a": {
+              "op": "bitand",
+              "a": {
+                "op": "param",
+                "name": "x"
+              },
+              "b": {
+                "op": "sub",
+                "a": {
+                  "op": "shl",
+                  "a": {
+                    "op": "lit",
+                    "sort": "u64",
+                    "v": 1
+                  },
+                  "b": {
+                    "op": "result",
+                    "name": "count"
+                  }
+                },
+                "b": {
+                  "op": "lit",
+                  "sort": "u64",
+                  "v": 1
+                }
+              }
+            },
+            "b": {
+              "op": "lit",
+              "sort": "u64",
+              "v": 0
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

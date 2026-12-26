@@ -127,6 +127,7 @@ const forcedSize = Number(params.get("size") || "0");
 const forcedW = Number(params.get("w") || "0");
 const forcedH = Number(params.get("h") || "0");
 const wantF32 = params.get("f32") === "1";
+const threadsParam = params.get("threads");
 const drsEnabled = params.get("drs") !== "0" && !manual && forcedSize < 64 && forcedW < 64 && forcedH < 64;
 let flags = Number(params.get("flags") || "0") | 0;
 let paused = false;
@@ -177,20 +178,179 @@ function packF16(srcF32, dstU16) {
   }
 }
 
+const TUNE_STATE_OFFSET = 0x4858c0;
+
+function canUseWasmThreads(env) {
+  if (!env || env.threadsParam === "0") return false;
+  if (env.crossOriginIsolated !== true) return false;
+  if (typeof env.SharedArrayBuffer !== "function") return false;
+  if (typeof env.Worker !== "function") return false;
+  const cores = Number(env.hardwareConcurrency) || 1;
+  return cores > 1;
+}
+
+function selectThreadCandidates(env) {
+  if (!canUseWasmThreads(env)) return [1];
+  const maxW = Math.min(8, Math.max(1, Math.floor(Number(env.hardwareConcurrency) || 1)));
+  const out = [1];
+  for (let w = 2; w <= maxW; w *= 2) out.push(w);
+  return out;
+}
+
+async function waitForCounter(ctrl, index, target, abortPromise, pollMs = 0) {
+  for (let cur = Atomics.load(ctrl, index); cur < target; cur = Atomics.load(ctrl, index)) {
+    if (typeof Atomics.waitAsync === "function") {
+      const waitRes = Atomics.waitAsync(ctrl, index, cur);
+      if (!waitRes.async) continue;
+      await (abortPromise ? Promise.race([waitRes.value, abortPromise]) : waitRes.value);
+    } else {
+      const stepP = new Promise((r) => setTimeout(r, pollMs));
+      await (abortPromise ? Promise.race([stepP, abortPromise]) : stepP);
+    }
+  }
+}
+
+async function createThreadedRunner(wasmBytes, candidates) {
+  const maxW = candidates[candidates.length - 1] || 1;
+  const module = await WebAssembly.compile(wasmBytes);
+  const memory = new WebAssembly.Memory({ initial: 256, maximum: 256, shared: true });
+  const instance = new WebAssembly.Instance(module, { env: { memory } });
+  const exp = instance.exports;
+  exp.init_constants();
+  const ctrlSab = new SharedArrayBuffer(32);
+  const ctrl = new Int32Array(ctrlSab);
+  const workers = [];
+  const terminateWorkers = () => {
+    Atomics.store(ctrl, 7, 1);
+    Atomics.add(ctrl, 0, 1);
+    Atomics.notify(ctrl, 0, maxW);
+    for (const w of workers) {
+      try {
+        w.terminate();
+      } catch {}
+    }
+    workers.length = 0;
+  };
+  let failWorker;
+  const workerFailP = new Promise((_, reject) => {
+    failWorker = reject;
+  });
+  workerFailP.catch(() => {});
+  let initTimer = 0;
+  const initTimeoutP = new Promise((_, reject) => {
+    initTimer = setTimeout(() => reject(new Error("ocean-threads worker initialization timed out")), 5000);
+  });
+  initTimeoutP.catch(() => {});
+  const initAbortP = Promise.race([workerFailP, initTimeoutP]);
+  initAbortP.catch(() => {});
+  try {
+    for (let tid = 0; tid < maxW; tid++) {
+      const w = new Worker("./ocean-threads-worker.js");
+      w.onerror = (ev) => {
+        failWorker(new Error(`ocean-threads worker ${tid} failed: ${(ev && ev.message) || "load or init error"}`));
+      };
+      w.onmessageerror = () => {
+        failWorker(new Error(`ocean-threads worker ${tid} message deserialization failed`));
+      };
+      workers.push(w);
+      w.postMessage({ module, memory, ctrlSab, tid });
+    }
+    await waitForCounter(ctrl, 6, maxW, initAbortP, 1);
+  } catch (err) {
+    terminateWorkers();
+    throw err;
+  } finally {
+    clearTimeout(initTimer);
+  }
+  // Initialize tune_threads_step state at TUNE_STATE_OFFSET (8-byte aligned)
+  const tuneU32 = new Uint32Array(memory.buffer, TUNE_STATE_OFFSET, 6 + candidates.length);
+  tuneU32.fill(0);
+  tuneU32[0] = candidates.length;
+  for (let i = 0; i < candidates.length; i++) tuneU32[6 + i] = candidates[i];
+  let activeW = candidates[0];
+  let tuneDone = candidates.length <= 1;
+  let warmFrames = 0;
+
+  async function dispatch(targetW, targetH, ms, f, wCount) {
+    if (wCount <= 1) {
+      exp.step_frame_worker(0, 1, targetW, targetH, ms, f);
+      return;
+    }
+    Atomics.store(ctrl, 6, 0);
+    Atomics.store(ctrl, 1, wCount);
+    Atomics.store(ctrl, 2, targetW);
+    Atomics.store(ctrl, 3, targetH);
+    Atomics.store(ctrl, 4, ms);
+    Atomics.store(ctrl, 5, f);
+    Atomics.add(ctrl, 0, 1);
+    Atomics.notify(ctrl, 0, maxW);
+    await waitForCounter(ctrl, 6, wCount, workerFailP, 0);
+  }
+
+  async function stepFrame(targetW, targetH, ms, f) {
+    const tStart = performance.now();
+    await dispatch(targetW, targetH, ms, f, activeW);
+    const elapsedMs = performance.now() - tStart;
+    // Skip cold frame 1 before feeding steady-state timings into tune_threads_step.
+    if (!tuneDone) {
+      warmFrames += 1;
+      if (warmFrames >= 2) {
+        const elapsedNs = BigInt(Math.max(1, Math.round(elapsedMs * 1e6)));
+        activeW = exp.tune_threads_step(TUNE_STATE_OFFSET, elapsedNs);
+        tuneDone = tuneU32[3] !== 0;
+        if (tuneDone && activeW <= 1) {
+          terminateWorkers();
+        }
+      }
+    }
+    return elapsedMs;
+  }
+
+  return {
+    exp,
+    memory,
+    stepFrame,
+    getThreads: () => activeW,
+    isShared: true,
+  };
+}
+
 async function start() {
   // Load the program first, so a missing file reads as a load failure rather
   // than as a WebGPU problem.
+  const threadEnv = {
+    crossOriginIsolated: Boolean(window.crossOriginIsolated),
+    SharedArrayBuffer: typeof SharedArrayBuffer === "function" ? SharedArrayBuffer : undefined,
+    Worker: typeof Worker === "function" ? Worker : undefined,
+    hardwareConcurrency: navigator.hardwareConcurrency || 1,
+    threadsParam,
+  };
+  const threadCandidates = selectThreadCandidates(threadEnv);
+  const tryThreads = threadCandidates.length > 1;
   let wasmBytes;
   let wgslCode;
+  let runner = null;
   try {
-    const [wasmRes, wgslRes] = await Promise.all([
+    const fetches = [
       fetch("./ocean.wasm"),
       fetch("./ocean.wgsl"),
-    ]);
+      tryThreads ? fetch("./ocean-threads.wasm").catch(() => null) : Promise.resolve(null),
+    ];
+    const [wasmRes, wgslRes, thrRes] = await Promise.all(fetches);
     if (!wasmRes.ok) throw new Error(`Failed to load ocean.wasm (HTTP ${wasmRes.status})`);
     if (!wgslRes.ok) throw new Error(`Failed to load ocean.wgsl (HTTP ${wgslRes.status})`);
     wasmBytes = new Uint8Array(await wasmRes.arrayBuffer());
     wgslCode = await wgslRes.text();
+    if (thrRes && thrRes.ok) {
+      try {
+        const thrBytes = new Uint8Array(await thrRes.arrayBuffer());
+        runner = await createThreadedRunner(thrBytes, threadCandidates);
+        wasmBytes = thrBytes;
+      } catch (thrErr) {
+        console.warn("Falling back to single-threaded ocean.wasm:", thrErr);
+        runner = null;
+      }
+    }
   } catch (err) {
     showFallback(
       "The page could not load its program files: " + String((err && err.message) || err),
@@ -201,16 +361,31 @@ async function start() {
     return;
   }
   let exp;
-  try {
-    ({ instance: { exports: exp } } = await WebAssembly.instantiate(wasmBytes));
-  } catch (err) {
-    showFallback(
-      "WebAssembly could not instantiate ocean.wasm: " + String((err && err.message) || err),
-      "Could not start the ocean simulation",
-      "Rebuild ocean.wasm with zero pack --file src/wasm32/ocean.hex --out ocean.wasm.",
-    );
-    console.error(err);
-    return;
+  if (runner) {
+    exp = runner.exp;
+  } else {
+    try {
+      ({ instance: { exports: exp } } = await WebAssembly.instantiate(wasmBytes));
+    } catch (err) {
+      showFallback(
+        "WebAssembly could not instantiate ocean.wasm: " + String((err && err.message) || err),
+        "Could not start the ocean simulation",
+        "Rebuild ocean.wasm with zero pack --file src/wasm32/ocean.hex --out ocean.wasm.",
+      );
+      console.error(err);
+      return;
+    }
+    runner = {
+      exp,
+      memory: exp.memory,
+      stepFrame: async (targetW, targetH, ms, f) => {
+        const tStart = performance.now();
+        exp.step_frame(targetW, targetH, ms, f);
+        return performance.now() - tStart;
+      },
+      getThreads: () => 1,
+      isShared: false,
+    };
   }
 
   if (!navigator.gpu) {
@@ -246,8 +421,15 @@ async function start() {
   }
   const format = navigator.gpu.getPreferredCanvasFormat();
 
-  const memBuf = exp.memory.buffer;
+  const memBuf = runner.memory.buffer;
   const memBytes = new Uint8Array(memBuf);
+  const uploadBuf = (gpuBuf, dstOff, srcOff, len) => {
+    if (runner.isShared) {
+      device.queue.writeBuffer(gpuBuf, dstOff, memBytes.slice(srcOff, srcOff + len));
+    } else {
+      device.queue.writeBuffer(gpuBuf, dstOff, memBytes, srcOff, len);
+    }
+  };
   const tblPtr = exp.buffer_table_ptr();
   const tbl = new Uint32Array(memBuf, tblPtr, 18);
   const specs = [];
@@ -280,9 +462,12 @@ async function start() {
   function uploadTex(tex, specIdx, w, h, channels) {
     const s = specs[specIdx];
     if (useF32) {
+      const src = runner.isShared
+        ? memBytes.slice(s.offset, s.offset + s.length)
+        : memBytes.subarray(s.offset, s.offset + s.length);
       device.queue.writeTexture(
         { texture: tex },
-        memBytes.subarray(s.offset, s.offset + s.length),
+        src,
         { bytesPerRow: w * channels * 4, rowsPerImage: h },
         { width: w, height: h, depthOrArrayLayers: 1 },
       );
@@ -427,7 +612,12 @@ async function start() {
   // Redraw once with updated camera and flags uniforms when the camera changes while paused,
   // reusing already-uploaded wave textures and keeping simulation time unchanged.
   function redrawAtNewCamera() {
-    device.queue.writeBuffer(uBuf, 16, memBytes, cameraOffsetForFlags(flags), 16);
+    const camOff = cameraOffsetForFlags(flags);
+    if (runner.isShared) {
+      device.queue.writeBuffer(uBuf, 16, memBytes.slice(camOff, camOff + 16));
+    } else {
+      device.queue.writeBuffer(uBuf, 16, memBytes, camOff, 16);
+    }
     flagsPatch[0] = flags;
     device.queue.writeBuffer(uBuf, 40, flagsPatch);
     encodeAndSubmitPass();
@@ -633,15 +823,15 @@ async function start() {
     };
   }
 
-  function submitFrame(tMs, waitForGpu, targetW = renderW, targetH = renderH) {
+  async function submitFrame(tMs, waitForGpu, targetW = renderW, targetH = renderH) {
     const ms = ((tMs % LOOP_MS) + LOOP_MS) % LOOP_MS | 0;
     const f0 = performance.now();
     // Keep the previous canvas backing size displayed until the new frame is ready to present.
-    exp.step_frame(targetW, targetH, ms, flags);
+    const wasmMs = await runner.stepFrame(targetW, targetH, ms, flags);
     const f1 = performance.now();
-    device.queue.writeBuffer(uBuf, 0, memBytes, specs[0].offset, specs[0].length);
-    device.queue.writeBuffer(bMaxBuf, 0, memBytes, specs[5].offset, specs[5].length);
-    device.queue.writeBuffer(bMinBuf, 0, memBytes, specs[6].offset, specs[6].length);
+    uploadBuf(uBuf, 0, specs[0].offset, specs[0].length);
+    uploadBuf(bMaxBuf, 0, specs[5].offset, specs[5].length);
+    uploadBuf(bMinBuf, 0, specs[6].offset, specs[6].length);
     uploadTex(tHD0, 1, 256, 256, 4);
     uploadTex(tSL0, 2, 256, 256, 2);
     uploadTex(tHD1, 3, 256, 256, 4);
@@ -651,7 +841,6 @@ async function start() {
     syncBackingSize(targetW, targetH);
     encodeAndSubmitPass();
 
-    const wasmMs = f1 - f0;
     if (samples.wasmMs.length < 4096) samples.wasmMs.push(wasmMs);
     totalWasmMs += wasmMs;
     frames += 1;
@@ -694,6 +883,7 @@ async function start() {
       size: renderW,
       resScale: +resScale.toFixed(2),
       flags,
+      threads: runner.getThreads(),
     });
     return waitForGpu ? doneP : Promise.resolve(wasmMs);
   }
@@ -789,8 +979,9 @@ async function start() {
   });
 
   if (!manual) {
+    let frameBusy = false;
     function tick(now) {
-      if (!paused) {
+      if (!paused && !frameBusy) {
         if (prevRaf > 0) {
           const dt = now - prevRaf;
           if (samples.rafDt.length < 4096) samples.rafDt.push(dt);
@@ -798,8 +989,11 @@ async function start() {
         }
         prevRaf = now;
         const [tw, th] = resolvePendingResize(now);
-        submitFrame((now - t0) % LOOP_MS, false, tw, th);
-      } else if (resizePending && wavesUploaded) {
+        frameBusy = true;
+        submitFrame((now - t0) % LOOP_MS, false, tw, th).finally(() => {
+          frameBusy = false;
+        });
+      } else if (paused && resizePending && wavesUploaded) {
         const [tw, th] = resolvePendingResize(now);
         if (tw !== renderW || th !== renderH) redrawAtNewSize(tw, th);
       }
