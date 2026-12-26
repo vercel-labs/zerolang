@@ -282,3 +282,28 @@ This mode checks output determinism across the listed thread counts under the co
 scheduler. It does not check or prove race freedom (`checks_race_freedom: false`). A racy module
 can still produce matching bytes under one schedule. Use `--detect-races` for conflict linting
 during a run and `zero verify-wasm-leaf` or `zero --experimental=prove` for static checks.
+
+## `zero wasm-patch-check`
+
+```sh
+zero wasm-patch-check --wasm <path> --fingerprint <path> [--replacement <path> --fallback-call-placeholder <idx>] [--target <id>] [--json]
+```
+
+Read-only verification of a structural and struct-offset function fingerprint (`zerolang-wasm-fingerprint-v1`)
+against a host `.wasm` module. It decodes the host module with dual-decoder cross-checking, verifies
+that exactly one defined function matches the declared signature, required `i32`/`i64` constant
+immediates, and required `(mnemonic, offset)` memory accesses, and fails closed with exit `1` on
+zero matches (`fingerprint-no-match`, reporting near misses) or multiple matches (`fingerprint-ambiguous`).
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--wasm <path>` | required | Host `.wasm` binary to inspect (up to 16 MiB) |
+| `--fingerprint <path>` | required | JSON file with `schema: "zerolang-wasm-fingerprint-v1"` |
+| `--replacement <path>` | none | Optional framed `.hex` function body whose fallback `call` sites should be checked |
+| `--fallback-call-placeholder <idx>` | none | Required with `--replacement`: placeholder callee index in `--replacement` to relocate to `importedFuncs + definedFuncs` |
+| `--target <id>` | `wasm32-core` | Optional wasm target enabling `memory64` or `threads` decoding |
+
+When `--replacement` and `--fallback-call-placeholder` are supplied, `wasm-patch-check` locates every
+matching `call` instruction in the replacement body and prints its byte offset, expected bytes, and
+proposed relocated `call <fallbackFuncIndex>` bytes (`padded5` when the placeholder uses a 5-byte
+padded LEB128 encoding, `minimal` otherwise). It writes no files and modifies no bytes.

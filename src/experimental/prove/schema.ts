@@ -1539,9 +1539,16 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
   if (root === null) {
     return fail("spec-invalid", "spec root must be a JSON object");
   }
-  const badRoot = checkAllowedKeys(root, ["schema", "params", "returns", "lets", "folds", "requires", "ensures", "stack_bytes", "secrets", "fp_env"], "spec root");
+  const badRoot = checkAllowedKeys(root, ["schema", "func", "params", "returns", "lets", "folds", "requires", "ensures", "stack_bytes", "secrets", "fp_env"], "spec root");
   if (badRoot !== null) {
     return fail("spec-invalid", badRoot);
+  }
+  const funcVal = objGet(root, "func");
+  if (funcVal !== null) {
+    const funcStr = asString(funcVal);
+    if (funcStr === null || funcStr.length === 0 || funcStr.length > 128) {
+      return fail("spec-invalid", "func must be a non-empty string of at most 128 characters");
+    }
   }
   const schema = asString(objGet(root, "schema"));
   if (schema !== SPEC_SCHEMA) {
@@ -2006,6 +2013,7 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "ownership_partition_sha256",
   "rely_guarantee_sha256",
   "assumptions",
+  "assumed_callees",
 ];
 
 const THREADS_ONLY_RECEIPT_KEYS: readonly string[] = [
@@ -2613,11 +2621,48 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
       return { ok: false, code: "receipt-invalid", message: "threads lowering requires host_memory_model_unverified: true" };
     }
   } else {
-    if (verdict === "CONDITIONAL_PROVED") {
+    const acNode = objGet(root, "assumed_callees");
+    let hasAssumedCallees = false;
+    if (acNode !== null) {
+      const acArr = asArr(acNode);
+      if (acArr === null || acArr.length === 0) {
+        return { ok: false, code: "receipt-invalid", message: "assumed_callees must be a non-empty array when present" };
+      }
+      for (let i = 0; i < acArr.length; i++) {
+        const entry = asObj(acArr[i] ?? null);
+        if (entry === null) {
+          return { ok: false, code: "receipt-invalid", message: `assumed_callees[${String(i)}] must be an object` };
+        }
+        for (let k = 0; k < entry.keys.length; k++) {
+          const ek = entry.keys[k] as string;
+          if (ek !== "func_index" && ek !== "spec_sha256" && ek !== "hints_sha256") {
+            return { ok: false, code: "receipt-invalid", message: `assumed_callees[${String(i)}]: unknown property '${ek}'` };
+          }
+        }
+        if (!isNonNegInt(objGet(entry, "func_index"), 0)) {
+          return { ok: false, code: "receipt-invalid", message: `assumed_callees[${String(i)}].func_index must be an integer >= 0` };
+        }
+        if (!isSha256Digest(asString(objGet(entry, "spec_sha256")))) {
+          return { ok: false, code: "receipt-invalid", message: `assumed_callees[${String(i)}].spec_sha256 must be a sha256 digest` };
+        }
+        if (!isNullableSha256(objGet(entry, "hints_sha256"))) {
+          return { ok: false, code: "receipt-invalid", message: `assumed_callees[${String(i)}].hints_sha256 must be null or a sha256 digest` };
+        }
+      }
+      hasAssumedCallees = true;
+    }
+    if (hasAssumedCallees && okVal && verdict !== "CONDITIONAL_PROVED") {
       return {
         ok: false,
         code: "receipt-invalid",
-        message: "verdict 'CONDITIONAL_PROVED' is only allowed on wasm*-threads-v1 lowerings",
+        message: `receipt with assumed_callees and ok=true requires verdict 'CONDITIONAL_PROVED', got '${verdict}'`,
+      };
+    }
+    if (verdict === "CONDITIONAL_PROVED" && !hasAssumedCallees) {
+      return {
+        ok: false,
+        code: "receipt-invalid",
+        message: "verdict 'CONDITIONAL_PROVED' on non-threads lowering requires non-empty assumed_callees",
       };
     }
     for (let i = 0; i < THREADS_ONLY_RECEIPT_KEYS.length; i++) {

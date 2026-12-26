@@ -1,4 +1,4 @@
-# rast/clip_tri_frustum@0.0.0 convention
+# rast/clip_tri_frustum@0.0.1 convention
 
 - Target: `linux-x86_64`, ISA profile `zerolang-simd-v1`, 152 bytes, no `rodata.bin`.
 - Inputs: `rdi` (`tri_clip_v1`: 48 B, 3 clip-space `vec4f` vertices), `rsi` (`verts_out`: 64 B, up to 4 clipped `vec4f` vertices).

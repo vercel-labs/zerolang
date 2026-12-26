@@ -22,7 +22,7 @@ const PR10_ROUTINES: readonly ImgSpec[] = [
   { id: "img/tonemap_agx", dir: "catalog/img/tonemap_agx@0.0.0", expectedBytes: 468, expectedStack: 0, hasRodata: true },
   { id: "img/linear_to_srgb", dir: "catalog/img/linear_to_srgb@0.0.0", expectedBytes: 261, expectedStack: 0, hasRodata: true },
   { id: "img/aa_resolve", dir: "catalog/img/aa_resolve@0.0.0", expectedBytes: 203, expectedStack: 48, hasRodata: false },
-  { id: "img/denoise_atrous", dir: "catalog/img/denoise_atrous@0.0.0", expectedBytes: 709, expectedStack: 96, hasRodata: false },
+  { id: "img/denoise_atrous", dir: "catalog/img/denoise_atrous@0.0.1", expectedBytes: 709, expectedStack: 96, hasRodata: false },
 ];
 
 test("PR 10: all 5 new img/ bundles pass catalog validate and catalog verify", () => {
@@ -231,7 +231,7 @@ for scale in (2, 4):
                 assert abs(got[k] - want[k]) < 1e-5, (scale, ox, oy, got, want)
 
 # --- 5. img/denoise_atrous ---
-p_dn, fn_dn_addr = load_bin("img/denoise_atrous@0.0.0")
+p_dn, fn_dn_addr = load_bin("img/denoise_atrous@0.0.1")
 fn_dn = ctypes.CFUNCTYPE(u64, u64, u64, u64, u64, u64, u32)(fn_dn_addr)
 W, H, STEP = 8, 8, 2
 p_dst, a_dst = alloc_buf(W * H * 16)

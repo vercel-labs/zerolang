@@ -102,6 +102,12 @@ import {
 import { validateWasmModuleBytes } from "./wasm/validate.ts";
 import { isWasiCapabilityGrant, type WasiCapabilityGrant } from "./wasm/wasi.ts";
 import {
+  MAX_WASM_FINGERPRINT_FILE_BYTES,
+  MAX_WASM_REPLACEMENT_BODY_BYTES,
+  checkWasmPatchFingerprint,
+  parseWasmFingerprintJson,
+} from "./wasm/fingerprint.ts";
+import {
   MAX_FOREIGN_ELF_BYTES,
   buildSymbolSubjectAndProvenance,
   intervalUnionBytes,
@@ -116,7 +122,7 @@ import type { ForeignAbiVerifyContext } from "./verify/domain.ts";
 import { sha256TextHex } from "./foreign/subject.ts";
 
 const NAME: string = "zero";
-const VERSION: string = "0.18.1";
+const VERSION: string = "0.18.2";
 const TARGET: string = DEFAULT_ARCH_ID;
 const LEAF_ABI: string = "zerolang-leaf-v1";
 const CONTRACT: string = "v1";
@@ -148,6 +154,7 @@ const USAGE: string = [
   `                                          verified against its project first, and --unverified skips that`,
   `  ${NAME} verify-elf --elf <path> --project <dir> [--json]  verify a whole static ELF64 image`,
   `  ${NAME} validate-wasm (--wasm <path> | --hex "<hex>" | --file <path>) [--target <id>] [--profile <id>] [--require-padded] [--no-simd] [--json]`,
+  `  ${NAME} wasm-patch-check --wasm <path> --fingerprint <path> [--replacement <path> --fallback-call-placeholder <idx>] [--target <id>] [--json]`,
   `                                          validate a WebAssembly Core + SIMD module`,
   `  ${NAME} fuzz       --elf <path> [--source <path>] [--iterations N] [--seed N] [--json]`,
   `                                          run a program on generated input, report each crash's line`,
@@ -3082,6 +3089,106 @@ function projectVerifyCommand(args: readonly string[]): number {
   return report.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
+function wasmPatchCheckCommand(args: readonly string[]): number {
+  const wasmArg = flagValue(args, "--wasm");
+  const fpArg = flagValue(args, "--fingerprint");
+  const replArg = flagValue(args, "--replacement");
+  const placeholderArg = flagValue(args, "--fallback-call-placeholder");
+  const targetArg = flagValue(args, "--target");
+
+  if (wasmArg === null) {
+    return usageError("wasm-patch-check requires --wasm <path>");
+  }
+  if (fpArg === null) {
+    return usageError("wasm-patch-check requires --fingerprint <path>");
+  }
+  if (placeholderArg !== null && replArg === null) {
+    return usageError("--fallback-call-placeholder requires --replacement <path>");
+  }
+  if (replArg !== null && placeholderArg === null) {
+    return usageError("--replacement requires --fallback-call-placeholder <idx>");
+  }
+
+  let memory64 = false;
+  let threads = false;
+  if (targetArg !== null) {
+    if (!isWasmTarget(targetArg)) {
+      return usageError(`unknown wasm target "${targetArg}"`);
+    }
+    memory64 = targetArg.startsWith("wasm64-");
+    threads = targetArg.endsWith("-threads");
+  }
+
+  let placeholderIdx: number | null = null;
+  if (placeholderArg !== null) {
+    if (!/^[0-9]+$/.test(placeholderArg.trim())) {
+      return usageError(`invalid --fallback-call-placeholder "${placeholderArg}": expected non-negative integer`);
+    }
+    const parsedIdx = Number(placeholderArg.trim());
+    if (!Number.isSafeInteger(parsedIdx) || parsedIdx < 0 || parsedIdx > 0xffffffff) {
+      return usageError(`--fallback-call-placeholder "${placeholderArg}" is out of u32 range`);
+    }
+    placeholderIdx = parsedIdx;
+  }
+
+  const fpRead = readRegularTextFileBounded(fpArg, MAX_WASM_FINGERPRINT_FILE_BYTES);
+  if (fpRead.ok === false) {
+    const detail = fpRead.kind === "too-large" ? `exceeds ${String(MAX_WASM_FINGERPRINT_FILE_BYTES)} bytes` : fpRead.detail;
+    return usageError(`cannot read --fingerprint file "${fpArg}": ${detail}`);
+  }
+  const fpParsed = parseWasmFingerprintJson(fpRead.text);
+  if (fpParsed.ok === false) {
+    process.stdout.write(JSON.stringify({ ok: false, code: fpParsed.code, message: fpParsed.message }, null, 2) + "\n");
+    return EXIT_REJECTED;
+  }
+
+  const wasmRead = readWasmFileBounded(wasmArg, MAX_DECODE_MODULE_BYTES);
+  if (wasmRead.ok === false) {
+    if (wasmRead.kind === "too-large") {
+      process.stdout.write(
+        JSON.stringify(
+          {
+            ok: false,
+            code: "module-size-limit",
+            message: `WebAssembly module (${String(wasmRead.size)} bytes) exceeds limit of ${String(MAX_DECODE_MODULE_BYTES)} bytes`,
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    return usageError(`cannot read --wasm file "${wasmArg}": ${wasmRead.detail}`);
+  }
+
+  let replacementBytes: number[] | null = null;
+  if (replArg !== null) {
+    const replRead = readRegularTextFileBounded(replArg, MAX_WASM_REPLACEMENT_BODY_BYTES * 8);
+    if (replRead.ok === false) {
+      const detail =
+        replRead.kind === "too-large" ? `exceeds ${String(MAX_WASM_REPLACEMENT_BODY_BYTES * 8)} bytes` : replRead.detail;
+      return usageError(`cannot read --replacement file "${replArg}": ${detail}`);
+    }
+    const hexParsed = parseHexInput(replRead.text);
+    if (hexParsed.ok === false) {
+      process.stdout.write(
+        JSON.stringify({ ok: false, code: hexParsed.error.code, message: hexParsed.error.message }, null, 2) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    replacementBytes = hexParsed.bytes;
+  }
+
+  const report = checkWasmPatchFingerprint(Array.from(wasmRead.bytes), fpParsed.spec, {
+    memory64,
+    threads,
+    replacementBytes,
+    fallbackCallPlaceholder: placeholderIdx,
+  });
+  process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+  return report.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
 /** The evaluator commands the `zero` entry point forwards to this module. */
 export const EVALUATOR_COMMANDS: readonly string[] = [
   "verify",
@@ -3092,6 +3199,7 @@ export const EVALUATOR_COMMANDS: readonly string[] = [
   "verify-wasm-leaf",
   "verify-elf",
   "validate-wasm",
+  "wasm-patch-check",
   "run-leaf",
   "trace-leaf",
   "trace",
@@ -3154,6 +3262,10 @@ export function runEvaluator(argv: readonly string[]): number {
 
   if (command === "validate-wasm") {
     return validateWasmCommand(args.slice(1));
+  }
+
+  if (command === "wasm-patch-check") {
+    return wasmPatchCheckCommand(args.slice(1));
   }
 
   if (command === "trace") {

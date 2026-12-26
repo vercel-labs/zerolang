@@ -19,6 +19,15 @@
 import type { DecodedInsn, SubRegKind } from "../arch/insn.ts";
 import { decodeArm64Leaf } from "../verify/decode-arm64.ts";
 import { decodeLeaf } from "../verify/decode-x64.ts";
+import {
+  cpuLevelRank,
+  lookupArm64FormPolicy,
+  lookupX64FormPolicy,
+  scanArm64RequiredFeatures,
+  scanX64RequiredIsaBytes,
+  x64LevelToFeatureMask,
+  type CpuLevel,
+} from "../verify/isa-policy.ts";
 
 import {
   HOST_ACTIVE_SLOT_COUNT,
@@ -29,16 +38,46 @@ import {
 import { MAX_PORTABLE_STACK_BYTES, type IsaId } from "./targets.ts";
 import type { CoreEntryMode } from "./receipt.ts";
 
+export type PortableCpuLevel = "x86-64-v1" | "x86-64-v2" | "x86-64-v3" | "x86-64-v4" | "armv8.0-a";
+
+export type ResolvedPortableCpuLevel =
+  | { readonly ok: true; readonly portableLevel: PortableCpuLevel; readonly policyLevel: CpuLevel }
+  | { readonly ok: false; readonly code: string; readonly message: string };
+
+/** Resolves and validates an opt-in portable CPU level against the core's ISA fail-closed. */
+export function resolvePortableCpuLevel(isa: IsaId, rawLevel?: string): ResolvedPortableCpuLevel {
+  if (isa === "x86_64") {
+    const level = rawLevel ?? "x86-64-v1";
+    if (level === "x86-64-v1" || level === "x86-64-v2" || level === "x86-64-v3" || level === "x86-64-v4") {
+      return { ok: true, portableLevel: level, policyLevel: level };
+    }
+    return {
+      ok: false,
+      code: "core-unknown-cpu-level",
+      message: `unsupported x86_64 cpuLevel '${level}' (expected x86-64-v1, x86-64-v2, x86-64-v3, or x86-64-v4)`,
+    };
+  }
+  const level = rawLevel ?? "armv8.0-a";
+  if (level === "armv8.0-a" || level === "armv8-a") {
+    return { ok: true, portableLevel: "armv8.0-a", policyLevel: "armv8-a" };
+  }
+  return {
+    ok: false,
+    code: "core-unknown-cpu-level",
+    message: `unsupported aarch64 cpuLevel '${level}' (expected armv8.0-a)`,
+  };
+}
+
 export type VerifyCoreOptions = {
   readonly isa: IsaId;
   readonly bytes: readonly number[];
   readonly allowedHostSlots: readonly string[];
   readonly entryMode?: CoreEntryMode;
   readonly maxStackBytes?: number;
+  readonly cpuLevel?: string;
   /**
    * Leaf-mode entry pointer parameter registers declared disjoint from the callee's stack
-   * frame by a verified catalog contract (`regions` excludes `"stack"`). Ignored unless
-   * `entryMode === "leaf"`.
+   * frame by a verified catalog contract. Ignored unless `entryMode === "leaf"`.
    */
   readonly nonStackPtrRegs?: readonly string[];
   /**
@@ -57,6 +96,7 @@ export type VerifyCoreOptions = {
 export type VerifyCoreSuccess = {
   readonly ok: true;
   readonly isa: IsaId;
+  readonly cpuLevel: PortableCpuLevel;
   readonly insnCount: number;
   readonly functionEntries: readonly number[];
   readonly calledHostSlots: readonly string[];
@@ -1288,6 +1328,14 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
     );
   }
 
+  const cpuRes = resolvePortableCpuLevel(isa, opts.cpuLevel);
+  if (!cpuRes.ok) {
+    return fail(cpuRes.code, 0, cpuRes.message);
+  }
+  const declaredPortableLevel = cpuRes.portableLevel;
+  const declaredPolicyLevel = cpuRes.policyLevel;
+  const declaredPolicyRank = cpuLevelRank(declaredPolicyLevel);
+
   const slotResolution = resolveAllowedHostSlots(opts.allowedHostSlots);
   if (!slotResolution.ok) {
     return fail(slotResolution.code, 0, slotResolution.message);
@@ -1326,6 +1374,41 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         insn.offset,
         `raw ${insn.opName} at 0x${insn.offset.toString(16)} is forbidden in portable cores; call a host-abi slot instead`,
       );
+    }
+
+    if (isa === "x86_64") {
+      const formEntry = lookupX64FormPolicy(insn);
+      const reqLevel: CpuLevel =
+        formEntry !== null
+          ? formEntry.requiredCpuLevel
+          : insn.opClass.startsWith("evex_") || insn.opClass === "kmask"
+            ? "x86-64-v4"
+            : insn.opClass.startsWith("avx_") || insn.opClass === "bmi"
+              ? "x86-64-v3"
+              : "x86-64-v1";
+      if (cpuLevelRank(reqLevel) > declaredPolicyRank) {
+        return fail(
+          "core-cpu-level-exceeded",
+          insn.offset,
+          `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} requires ${reqLevel} (exceeds declared cpu_level ${declaredPortableLevel})`,
+        );
+      }
+      if (formEntry !== null && formEntry.requiredCpuFeatures !== undefined && formEntry.requiredCpuFeatures.length > 0) {
+        return fail(
+          "core-cpu-feature-disallowed",
+          insn.offset,
+          `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} requires optional CPU feature(s) [${formEntry.requiredCpuFeatures.join(", ")}] disallowed at ${declaredPortableLevel}`,
+        );
+      }
+    } else {
+      const formEntry = lookupArm64FormPolicy(insn);
+      if (formEntry !== null && formEntry.requiredCpuFeatures !== undefined && formEntry.requiredCpuFeatures.length > 0) {
+        return fail(
+          "core-cpu-feature-disallowed",
+          insn.offset,
+          `instruction '${insn.opName}' at 0x${insn.offset.toString(16)} requires optional AArch64 feature(s) [${formEntry.requiredCpuFeatures.join(", ")}] disallowed at ${declaredPortableLevel}`,
+        );
+      }
     }
 
     if (isa === "x86_64" && insn.opName === "std") {
@@ -1452,6 +1535,41 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
           internalEntrySet.add(target);
         }
       }
+    }
+  }
+
+  // Lockstep raw-byte CPU feature scan (belt-and-suspenders alongside per-form policy table).
+  if (isa === "x86_64") {
+    const x64Scan = scanX64RequiredIsaBytes(bytes, false);
+    if (x64Scan.ok) {
+      if (cpuLevelRank(x64Scan.level) > declaredPolicyRank) {
+        return fail(
+          "core-cpu-level-exceeded",
+          0,
+          `byte stream requires ${x64Scan.level} (exceeds declared cpu_level ${declaredPortableLevel})`,
+        );
+      }
+      const allowedFeatMask = x64LevelToFeatureMask(declaredPolicyLevel);
+      const extraFeats = (x64Scan.featuresMask & ~allowedFeatMask) >>> 0;
+      if (extraFeats !== 0) {
+        return fail(
+          "core-cpu-feature-disallowed",
+          0,
+          `byte stream requires optional x86-64 hardware feature mask 0x${extraFeats.toString(16)} disallowed at ${declaredPortableLevel}`,
+        );
+      }
+    }
+  } else {
+    const armScan = scanArm64RequiredFeatures(bytes, true);
+    if (!armScan.ok) {
+      return fail("core-cpu-feature-disallowed", armScan.offset, armScan.message);
+    }
+    if (armScan.featuresMask !== 0) {
+      return fail(
+        "core-cpu-feature-disallowed",
+        0,
+        `byte stream requires optional AArch64 HWCAP feature mask 0x${armScan.featuresMask.toString(16)} disallowed at ${declaredPortableLevel}`,
+      );
     }
   }
 
@@ -2231,6 +2349,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
   return {
     ok: true,
     isa,
+    cpuLevel: declaredPortableLevel,
     insnCount: insns.length,
     functionEntries: entryOffsets,
     calledHostSlots: Array.from(calledSlotNames).sort(),

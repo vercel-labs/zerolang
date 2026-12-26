@@ -17,14 +17,14 @@ const PREVIOUSLY_FAILING_NOW_VERIFIED: readonly string[] = [
   "core/fmt_i64_dec@0.0.0",
   "core/fmt_u64_dec@0.0.0",
   "core/sort_u64@0.0.0",
-  "geom/bvh_build_sah@0.0.0",
+  "geom/bvh_build_sah@0.0.1",
   "geom/bvh_traverse@0.0.0",
   "geom/grid_traverse@0.0.0",
   "img/aa_resolve@0.0.0",
-  "img/denoise_atrous@0.0.0",
+  "img/denoise_atrous@0.0.1",
   "img/fmt_ppm_header@0.0.0",
   "img/write_png_stored@0.0.0",
-  "rast/clip_tri_frustum@0.0.0",
+  "rast/clip_tri_frustum@0.0.1",
   "rast/tri_raster_z@0.0.0",
 ];
 
@@ -174,7 +174,7 @@ test("negative: decimal formatters fail closed when output span is shrunk by 1 b
 });
 
 test("negative: img/denoise_atrous fails closed when dst span shrinks or inner loop guard is removed", () => {
-  const { contract, code } = loadBundle("img/denoise_atrous@0.0.0");
+  const { contract, code } = loadBundle("img/denoise_atrous@0.0.1");
   assert.equal(verifyContractBytes(contract, code).ok, true);
   // Shrinking dst span from n_pixels*16 to n_pixels*12 must fail closed.
   const shrunk: RoutineContract = structuredClone(contract);
@@ -197,7 +197,7 @@ test("negative: img/denoise_atrous fails closed when dst span shrinks or inner l
 });
 
 test("negative: rast/clip_tri_frustum fails closed when output span shrinks or write guard is removed", () => {
-  const { contract, code } = loadBundle("rast/clip_tri_frustum@0.0.0");
+  const { contract, code } = loadBundle("rast/clip_tri_frustum@0.0.1");
   assert.equal(verifyContractBytes(contract, code).ok, true);
   // Shrinking verts_out span from 64 bytes to 48 bytes must fail closed.
   const shrunk: RoutineContract = structuredClone(contract);
@@ -231,7 +231,7 @@ test("negative: bvh_traverse fails closed when DFS stack push limit exceeds scra
 });
 
 test("negative: geom/bvh_build_sah fails closed when worklist guards or nodes_out span are violated", () => {
-  const { contract, code } = loadBundle("geom/bvh_build_sah@0.0.0");
+  const { contract, code } = loadBundle("geom/bvh_build_sah@0.0.1");
   assert.equal(verifyContractBytes(contract, code).ok, true);
   // NOP out both `cmp r13d, 0x40; jae` (0x87..0x91) and `cmp r13d, 0x3e; ja` (0x53a..0x544)
   // so worklist index r13d can exceed the 2048 B scratch buffer.
@@ -551,14 +551,14 @@ test("negative: loopMaxTrips refuses conditional inc that does not dominate loop
 });
 
 test("negative: tampered geom/bvh_build_sah and rast/clip_tri_frustum fail closed", () => {
-  const bvh = loadBundle("geom/bvh_build_sah@0.0.0");
+  const bvh = loadBundle("geom/bvh_build_sah@0.0.1");
   assert.equal(verifyContractBytes(bvh.contract, bvh.code).ok, true);
   // Removing the outer fuel decrement (`dec r10d` at 0x7f..0x82) must fail closed.
   assert.deepEqual(bvh.code.slice(0x7f, 0x82), [0x41, 0xff, 0xca]);
   const noFuel = nopOut(bvh.code, 0x7f, 3);
   assert.equal(verifyContractBytes(withSha(bvh.contract, noFuel), noFuel).ok, false);
 
-  const clip = loadBundle("rast/clip_tri_frustum@0.0.0");
+  const clip = loadBundle("rast/clip_tri_frustum@0.0.1");
   assert.equal(verifyContractBytes(clip.contract, clip.code).ok, true);
   // Raising the second `cmp eax, 4` guard at 0x7f to `cmp eax, 5` must fail closed.
   assert.deepEqual(clip.code.slice(0x7f, 0x84), [0x83, 0xf8, 0x04, 0x73, 0x0c]);

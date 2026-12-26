@@ -1,0 +1,201 @@
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import {
+  CATALOG_PROVE_SHARD_SCHEMA,
+  discoverCatalogProofObligations,
+  reconcileObligationShards,
+  shardObligations,
+  type CatalogProveShardReport,
+} from "../scripts/catalog-prove-shard.ts";
+import { computeBundleDigest } from "../src/catalog/validate.ts";
+import { ROOT } from "./harness.ts";
+
+const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
+const REQUIRE_Z3 = process.env["ZERO_REQUIRE_Z3"] === "1";
+
+test("catalog obligation discovery covers every spec.json bundle and reconciles disjointly across shards", () => {
+  const all = discoverCatalogProofObligations();
+  assert.ok(all.length >= 124, `expected >= 124 catalog proof obligations, got ${String(all.length)}`);
+
+  const targets = new Set(all.map((o) => o.target));
+  assert.equal(targets.has("linux-x86_64"), true);
+  assert.equal(targets.has("linux-aarch64"), true);
+  assert.equal(targets.has("wasm32-core"), true);
+  assert.equal(targets.has("wasm32-browser-threads"), true);
+
+  for (const shards of [1, 2, 3, 4, 8]) {
+    const rec = reconcileObligationShards(all, shards);
+    assert.equal(rec.ok, true, rec.ok ? "" : rec.message);
+    if (rec.ok) assert.equal(rec.total, all.length);
+
+    const seen: string[] = [];
+    for (let s = 1; s <= shards; s++) {
+      const slice = shardObligations(all, s, shards);
+      assert.ok(slice.length > 0);
+      for (const ob of slice) seen.push(ob.obligationId);
+    }
+    assert.equal(new Set(seen).size, all.length);
+    assert.deepEqual([...seen].sort(), all.map((o) => o.obligationId));
+  }
+});
+
+test("catalog obligation sharding refuses out-of-range shards, empty shards, and tampered bundle seals", () => {
+  const all = discoverCatalogProofObligations();
+  assert.throws(() => shardObligations(all, 0, 4), /not a valid shard/);
+  assert.throws(() => shardObligations(all, 5, 4), /not a valid shard/);
+  assert.throws(() => shardObligations(all, 1, 0), /not a valid shard/);
+  assert.throws(() => shardObligations(all.slice(0, 2), 3, 3), /zero obligations/);
+
+  const badRec = reconcileObligationShards(all.slice(0, 2), 3);
+  assert.equal(badRec.ok, false);
+
+  const emptyRec = reconcileObligationShards([], 1);
+  assert.equal(emptyRec.ok, false);
+
+  // Negative: 1-byte tamper in sealed hex fails discovery closed before proving.
+  const tmp = mkdtempSync(join(tmpdir(), "zl-cat-prove-tamper-"));
+  try {
+    const dst = join(tmp, "math", "rotl_u64@0.0.0");
+    mkdirSync(join(tmp, "math"), { recursive: true });
+    cpSync(join(ROOT, "catalog/math/rotl_u64@0.0.0"), dst, { recursive: true });
+    const hexFile = join(dst, "src/x86_64/rotl_u64.hex");
+    writeFileSync(hexFile, readFileSync(hexFile, "utf8") + "\n; tamper\n", "utf8");
+    assert.throws(() => discoverCatalogProofObligations(tmp, tmp), /failed validation/);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("catalog-prove-shard fails closed when z3 is absent from PATH under ZERO_REQUIRE_Z3=1", () => {
+  const emptyBin = mkdtempSync(join(tmpdir(), "zl-cat-prove-noz3-"));
+  try {
+    const res = spawnSync(
+      process.execPath,
+      ["scripts/catalog-prove-shard.ts", "--shard", "1", "--shards", "4", "--json"],
+      {
+        cwd: ROOT,
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: emptyBin,
+          ZERO_REQUIRE_Z3: "1",
+        },
+      },
+    );
+    assert.equal(res.status, 1, `expected exit 1 without z3, got ${String(res.status)}: ${res.stdout}${res.stderr}`);
+    assert.match(res.stderr, /z3 is missing/i);
+  } finally {
+    rmSync(emptyBin, { recursive: true, force: true });
+  }
+});
+
+test(
+  "catalog-prove-shard proves x86-64, aarch64, and wasm32 bundles live under Z3 and fails closed on refuted spec",
+  { skip: !HAS_Z3 && !REQUIRE_Z3 },
+  () => {
+    if (!HAS_Z3) assert.fail("ZERO_REQUIRE_Z3=1 is set but z3 is missing");
+    const tmp = mkdtempSync(join(tmpdir(), "zl-cat-prove-live-"));
+    try {
+      const miniCat = join(tmp, "catalog");
+      const picks: readonly [string, string][] = [
+        ["math", "rotl_u64@0.0.0"],
+        ["math-arm64", "rotl_u64@0.0.0"],
+        ["math-wasm", "sat_add_u64@0.0.0"],
+      ];
+      for (const [dom, b] of picks) {
+        mkdirSync(join(miniCat, dom), { recursive: true });
+        cpSync(join(ROOT, "catalog", dom, b), join(miniCat, dom, b), { recursive: true });
+      }
+
+      const okRes = spawnSync(
+        process.execPath,
+        [
+          "scripts/catalog-prove-shard.ts",
+          "--catalog-dir",
+          miniCat,
+          "--shard",
+          "1",
+          "--shards",
+          "1",
+          "--no-cache",
+          "--json",
+        ],
+        {
+          cwd: ROOT,
+          encoding: "utf8",
+          env: { ...process.env, ZERO_REQUIRE_Z3: "1" },
+        },
+      );
+      assert.equal(okRes.status, 0, `expected exit 0: ${okRes.stdout}${okRes.stderr}`);
+      const rep = JSON.parse(okRes.stdout) as CatalogProveShardReport;
+      assert.equal(rep.schema, CATALOG_PROVE_SHARD_SCHEMA);
+      assert.equal(rep.ok, true);
+      assert.equal(rep.totalObligations, 3);
+      assert.equal(rep.shardObligations, 3);
+      assert.equal(rep.proved, 3);
+      assert.equal(rep.failed, 0);
+      for (const r of rep.results) {
+        assert.equal(r.ok, true);
+        assert.equal(r.verdict, "PROVED");
+      }
+
+      // Negative: corrupt spec.json (and re-seal manifest) so Z3 refutes the bundle and shard exits 1.
+      const badCat = join(tmp, "bad-catalog");
+      mkdirSync(join(badCat, "math"), { recursive: true });
+      const badDir = join(badCat, "math", "rotl_u64@0.0.0");
+      cpSync(join(ROOT, "catalog/math/rotl_u64@0.0.0"), badDir, { recursive: true });
+      const specPath = join(badDir, "spec.json");
+      const origSpec = readFileSync(specPath, "utf8");
+      const brokenSpec = origSpec.replace('"op": "shl"', '"op": "lshr"');
+      assert.notEqual(brokenSpec, origSpec, "spec mutation must change spec.json");
+      writeFileSync(specPath, brokenSpec, "utf8");
+
+      // Re-seal manifest.json with the mutated spec so validation passes and Z3 catches the wrong postcondition.
+      const manifestPath = join(badDir, "manifest.json");
+      const m = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+        files: Record<string, string>;
+        bundle_digest: string;
+      };
+      m.files["spec.json"] = "sha256:" + createHash("sha256").update(readFileSync(specPath)).digest("hex");
+      m.bundle_digest = computeBundleDigest(
+        Object.entries(m.files).map(([path, sha256]) => ({ path, sha256 })),
+        "routine",
+      );
+      writeFileSync(manifestPath, JSON.stringify(m, null, 2) + "\n", "utf8");
+
+      const badRes = spawnSync(
+        process.execPath,
+        [
+          "scripts/catalog-prove-shard.ts",
+          "--catalog-dir",
+          badCat,
+          "--shard",
+          "1",
+          "--shards",
+          "1",
+          "--no-cache",
+          "--json",
+        ],
+        {
+          cwd: ROOT,
+          encoding: "utf8",
+          env: { ...process.env, ZERO_REQUIRE_Z3: "1" },
+        },
+      );
+      assert.equal(badRes.status, 1, `expected exit 1 on refuted spec: ${badRes.stdout}${badRes.stderr}`);
+      const badRep = JSON.parse(badRes.stdout) as CatalogProveShardReport;
+      assert.equal(badRep.ok, false);
+      assert.equal(badRep.proved, 0);
+      assert.equal(badRep.failed, 1);
+      assert.equal(badRep.results[0]?.verdict, "REFUTED");
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  },
+);

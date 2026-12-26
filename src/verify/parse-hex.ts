@@ -200,6 +200,7 @@ function parseTokensSlice(
   lineNumber: number,
   wordOrder: WordOrder,
   out: number[],
+  columnsOut: number[] | null = null,
 ): ParseError | null {
   let pos = start;
   while (pos < end) {
@@ -232,6 +233,7 @@ function parseTokensSlice(
           ((HEX_NIBBLE[line.charCodeAt(tokStart)] as number) << 4) |
           (HEX_NIBBLE[line.charCodeAt(tokStart + 1)] as number);
         out.push(b);
+        if (columnsOut !== null) columnsOut.push(tokStart);
         continue;
       }
       if (tokLen === 8) {
@@ -251,6 +253,12 @@ function parseTokensSlice(
         out.push(b1);
         out.push(b2);
         out.push(b3);
+        if (columnsOut !== null) {
+          columnsOut.push(tokStart + 6);
+          columnsOut.push(tokStart + 4);
+          columnsOut.push(tokStart + 2);
+          columnsOut.push(tokStart);
+        }
         continue;
       }
       const token = line.slice(tokStart, pos);
@@ -272,10 +280,71 @@ function parseTokensSlice(
         ((HEX_NIBBLE[line.charCodeAt(idx)] as number) << 4) |
         (HEX_NIBBLE[line.charCodeAt(idx + 1)] as number);
       out.push(byte);
+      if (columnsOut !== null) columnsOut.push(idx);
       idx += 2;
     }
   }
   return null;
+}
+
+/**
+ * Returns the exact 0-based UTF-16 start column of every emitted byte on `raw`, using the exact
+ * comment stripping, Unicode whitespace rules, ruler parsing, and `wordOrder` (`bytes` or `le32`)
+ * of `parseHexSource`. Returns `null` if the line does not parse cleanly.
+ */
+export function parseLineByteColumns(raw: string, wordOrder: WordOrder): number[] | null {
+  const commentAt = commentIndex(raw);
+  let end = commentAt < 0 ? raw.length : commentAt;
+  let start = 0;
+  while (start < end && isWhitespace(raw.charCodeAt(start))) {
+    start += 1;
+  }
+  while (end > start && isWhitespace(raw.charCodeAt(end - 1))) {
+    end -= 1;
+  }
+  if (start >= end) {
+    return [];
+  }
+  const colonLimit = start + 9 < end ? start + 9 : end;
+  let colon = -1;
+  for (let k = start; k < colonLimit; k++) {
+    if (raw.charCodeAt(k) === 0x3a) {
+      colon = k;
+      break;
+    }
+  }
+  if (colon >= 0) {
+    let headEnd = colon;
+    while (headEnd > start && isWhitespace(raw.charCodeAt(headEnd - 1))) {
+      headEnd -= 1;
+    }
+    let dStart = start;
+    if (
+      headEnd - dStart >= 2 &&
+      raw.charCodeAt(dStart) === 0x30 &&
+      raw.charCodeAt(dStart + 1) === 0x78
+    ) {
+      dStart += 2;
+    }
+    if (dStart >= headEnd) return null;
+    for (let k = dStart; k < headEnd; k++) {
+      const cc = raw.charCodeAt(k);
+      const nib = cc < 128 ? (HEX_NIBBLE[cc] as number) : -1;
+      if (nib < 0) return null;
+    }
+    start = colon + 1;
+    while (start < end && isWhitespace(raw.charCodeAt(start))) {
+      start += 1;
+    }
+  }
+  if (start >= end) {
+    return [];
+  }
+  const dummyBytes: number[] = [];
+  const columns: number[] = [];
+  const err = parseTokensSlice(raw, start, end, 1, wordOrder, dummyBytes, columns);
+  if (err !== null) return null;
+  return columns;
 }
 
 /**

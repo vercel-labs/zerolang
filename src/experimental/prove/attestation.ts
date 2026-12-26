@@ -96,6 +96,12 @@ export type ProofThreadsSealFields = {
   assumptions?: readonly string[];
 };
 
+export type ProofAssumedCalleeSeal = {
+  func_index: number;
+  spec_sha256: string;
+  hints_sha256: string | null;
+};
+
 export type ProofSealPayload = {
   schema: string;
   lowering: string;
@@ -122,6 +128,7 @@ export type ProofSealPayload = {
   subject: ProofSubject;
   path_coverage: ProofPathCoverage;
   threads?: ProofThreadsSealFields | null;
+  assumed_callees?: readonly ProofAssumedCalleeSeal[] | null;
 };
 
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
@@ -692,6 +699,30 @@ function canonicalSealInput(p: ProofSealPayload): string {
     p.threads !== undefined && p.threads !== null
       ? ',"threads":' + canonicalThreadsJson(p.threads)
       : "";
+  let assumedPart = "";
+  if (p.assumed_callees !== undefined && p.assumed_callees !== null && p.assumed_callees.length > 0) {
+    const sorted = [...p.assumed_callees].sort((a, b) => {
+      if (a.func_index !== b.func_index) return a.func_index - b.func_index;
+      if (a.spec_sha256 !== b.spec_sha256) return a.spec_sha256 < b.spec_sha256 ? -1 : 1;
+      const ah = a.hints_sha256 ?? "";
+      const bh = b.hints_sha256 ?? "";
+      return ah < bh ? -1 : ah > bh ? 1 : 0;
+    });
+    const parts: string[] = [];
+    for (let i = 0; i < sorted.length; i++) {
+      const c = sorted[i] as ProofAssumedCalleeSeal;
+      parts.push(
+        '{"func_index":' +
+          String(c.func_index) +
+          ',"spec_sha256":' +
+          q(c.spec_sha256) +
+          ',"hints_sha256":' +
+          qn(c.hints_sha256) +
+          "}",
+      );
+    }
+    assumedPart = ',"assumed_callees":[' + parts.join(",") + "]";
+  }
   return (
     "{" +
     '"schema":' + q(p.schema) + "," +
@@ -727,6 +758,7 @@ function canonicalSealInput(p: ProofSealPayload): string {
       ',"infeasible_arms":' + armsJson(pc.infeasible_arms) +
       ',"unknown_arms":' + armsJson(pc.unknown_arms) + "}" +
     threadsPart +
+    assumedPart +
     "}"
   );
 }

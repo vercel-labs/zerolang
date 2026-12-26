@@ -182,12 +182,22 @@ export function packLinuxPortableElf(opts: PackLinuxPortableOptions): PackLinuxP
   const needThunkBody = new Set<number>(enabledSlots);
   if (enabledSlots.has(17)) needThunkBody.add(3);
 
+  const requestedCpuLevel = opts.cpuLevel ?? "x86-64-v1";
+  if (requestedCpuLevel !== "x86-64-v1") {
+    return fail(
+      "pack-cpu-level-unsupported",
+      0,
+      `Linux v1 portable shim enforces x86-64-v1 baseline (no startup CPUID/XGETBV gate for '${requestedCpuLevel}')`,
+    );
+  }
+
   const verifyOpts = {
     isa: "x86_64" as const,
     bytes: coreValidated.numbers,
     allowedHostSlots: opts.allowedHostSlots,
     entryMode: opts.entryMode ?? "core-program",
     maxStackBytes: opts.maxStackBytes ?? MAX_PORTABLE_STACK_BYTES,
+    cpuLevel: requestedCpuLevel,
   };
 
   const coreRes = verifyCore(verifyOpts);

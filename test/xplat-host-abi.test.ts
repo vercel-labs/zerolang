@@ -1,6 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
+
+import { runXplatVerifyCommand } from "../src/xplat/cli-xplat.ts";
 
 import {
   HOST_ABI_SEALED,
@@ -20,6 +24,7 @@ import {
   hostSlotByIndex,
   hostSlotByName,
   hostSlotByOffset,
+  packLinuxPortableElf,
   packTaggedHandle,
   resolveAllowedHostSlots,
   slotIndexFromOffset,
@@ -251,6 +256,7 @@ test("verifyCore catches post-call clobbered GPR, XMM, YMM, ZMM, opmask k1, and 
     isa: "x86_64",
     bytes: [0xc5, 0xf5, 0xef, 0xc9, ...x64Call(4, slotOffset(6)), 0xc5, 0xfd, 0x6f, 0xc1, 0xc3],
     allowedHostSlots: ["host_clock_mono_ns"],
+    cpuLevel: "x86-64-v3",
   });
   assert.equal(clobYmm.ok, false);
   if (!clobYmm.ok) assert.equal(clobYmm.code, "core-clobbered-reg-read");
@@ -260,6 +266,7 @@ test("verifyCore catches post-call clobbered GPR, XMM, YMM, ZMM, opmask k1, and 
     isa: "x86_64",
     bytes: [...x64Call(0, slotOffset(6)), 0x62, 0xf1, 0xfd, 0x49, 0x6f, 0xc1, 0xc3],
     allowedHostSlots: ["host_clock_mono_ns"],
+    cpuLevel: "x86-64-v4",
   });
   assert.equal(clobZmmK.ok, false);
   if (!clobZmmK.ok) assert.equal(clobZmmK.code, "core-clobbered-reg-read");
@@ -1255,4 +1262,116 @@ test("verifyCore leaf nonStackPtrRegs preserves saved slots on caller-buffer sto
   });
   assert.equal(maskedShrWrapBad.ok, false);
   if (!maskedShrWrapBad.ok) assert.equal(maskedShrWrapBad.code, "core-callee-saved-clobbered");
+});
+
+test("verifyCore enforces closed per-instruction CPU level and feature allowlists across x86-64 and AArch64", () => {
+  // 1. AVX2 (`vpxor ymm0, ymm0, ymm0; vpaddd ymm0, ymm0, ymm0; ret`): refused at v1 & v2, accepted at v3.
+  const avx2Core = [0xc5, 0xfd, 0xef, 0xc0, 0xc5, 0xfd, 0xfe, 0xc0, 0xc3];
+  const rAvx2Default = verifyCore({ isa: "x86_64", bytes: avx2Core, allowedHostSlots: [] });
+  assert.equal(rAvx2Default.ok, false);
+  if (!rAvx2Default.ok) assert.equal(rAvx2Default.code, "core-cpu-level-exceeded");
+
+  const rAvx2V2 = verifyCore({ isa: "x86_64", bytes: avx2Core, allowedHostSlots: [], cpuLevel: "x86-64-v2" });
+  assert.equal(rAvx2V2.ok, false);
+  if (!rAvx2V2.ok) assert.equal(rAvx2V2.code, "core-cpu-level-exceeded");
+
+  const rAvx2V3 = verifyCore({ isa: "x86_64", bytes: avx2Core, allowedHostSlots: [], cpuLevel: "x86-64-v3" });
+  assert.equal(rAvx2V3.ok, true, rAvx2V3.ok ? "" : rAvx2V3.message);
+  if (rAvx2V3.ok) assert.equal(rAvx2V3.cpuLevel, "x86-64-v3");
+
+  // 2. x86-64-v2 (`popcnt rax, rdi; ret`): refused at v1, accepted at v2.
+  const popcntCore = [0xf3, 0x48, 0x0f, 0xb8, 0xc7, 0xc3];
+  const rPopV1 = verifyCore({ isa: "x86_64", bytes: popcntCore, allowedHostSlots: [] });
+  assert.equal(rPopV1.ok, false);
+  if (!rPopV1.ok) assert.equal(rPopV1.code, "core-cpu-level-exceeded");
+
+  const rPopV2 = verifyCore({ isa: "x86_64", bytes: popcntCore, allowedHostSlots: [], cpuLevel: "x86-64-v2" });
+  assert.equal(rPopV2.ok, true, rPopV2.ok ? "" : rPopV2.message);
+
+  // 3. BMI1 / x86-64-v3 (`tzcnt rax, rdi; ret`): refused at v1 & v2, accepted at v3.
+  const tzcntCore = [0xf3, 0x48, 0x0f, 0xbc, 0xc7, 0xc3];
+  const rTzV2 = verifyCore({ isa: "x86_64", bytes: tzcntCore, allowedHostSlots: [], cpuLevel: "x86-64-v2" });
+  assert.equal(rTzV2.ok, false);
+  if (!rTzV2.ok) assert.equal(rTzV2.code, "core-cpu-level-exceeded");
+
+  const rTzV3 = verifyCore({ isa: "x86_64", bytes: tzcntCore, allowedHostSlots: [], cpuLevel: "x86-64-v3" });
+  assert.equal(rTzV3.ok, true, rTzV3.ok ? "" : rTzV3.message);
+
+  // 4. EVEX / x86-64-v4 (`vpxorq zmm0, zmm0, zmm0; ret`): refused at v3, accepted at v4.
+  const avx512Core = [0x62, 0xf1, 0xfd, 0x48, 0xef, 0xc0, 0xc3];
+  const r512V3 = verifyCore({ isa: "x86_64", bytes: avx512Core, allowedHostSlots: [], cpuLevel: "x86-64-v3" });
+  assert.equal(r512V3.ok, false);
+  if (!r512V3.ok) assert.equal(r512V3.code, "core-cpu-level-exceeded");
+
+  const r512V4 = verifyCore({ isa: "x86_64", bytes: avx512Core, allowedHostSlots: [], cpuLevel: "x86-64-v4" });
+  assert.equal(r512V4.ok, true, r512V4.ok ? "" : r512V4.message);
+
+  // 5. SSSE3 (`pxor xmm0, xmm0; pshufb xmm0, xmm0; ret`): requires x86-64-v2, refused at v1, accepted at v2!
+  const ssse3Core = [0x66, 0x0f, 0xef, 0xc0, 0x66, 0x0f, 0x38, 0x00, 0xc0, 0xc3];
+  const rSsse3V1 = verifyCore({ isa: "x86_64", bytes: ssse3Core, allowedHostSlots: [] });
+  assert.equal(rSsse3V1.ok, false);
+  if (!rSsse3V1.ok) assert.equal(rSsse3V1.code, "core-cpu-level-exceeded");
+
+  const rSsse3V2 = verifyCore({ isa: "x86_64", bytes: ssse3Core, allowedHostSlots: [], cpuLevel: "x86-64-v2" });
+  assert.equal(rSsse3V2.ok, true, rSsse3V2.ok ? "" : rSsse3V2.message);
+
+  // 6. Optional AArch64 HWCAP feature (ARMv8.1 LSE `ldadd x1, x2, [x0]; ret`): refused at armv8.0-a!
+  const armLse = [0x02, 0x00, 0x21, 0xf8, 0xc0, 0x03, 0x5f, 0xd6];
+  const rArmLse = verifyCore({ isa: "aarch64", bytes: armLse, allowedHostSlots: [] });
+  assert.equal(rArmLse.ok, false);
+  if (!rArmLse.ok) assert.equal(rArmLse.code, "core-cpu-feature-disallowed");
+
+  // 7. Unknown / cross-ISA cpuLevel rejected fail-closed.
+  const rBadX64 = verifyCore({ isa: "x86_64", bytes: [0x31, 0xc0, 0xc3], allowedHostSlots: [], cpuLevel: "armv8.0-a" });
+  assert.equal(rBadX64.ok, false);
+  if (!rBadX64.ok) assert.equal(rBadX64.code, "core-unknown-cpu-level");
+
+  const rBadArm = verifyCore({ isa: "aarch64", bytes: [0xc0, 0x03, 0x5f, 0xd6], allowedHostSlots: [], cpuLevel: "x86-64-v3" });
+  assert.equal(rBadArm.ok, false);
+  if (!rBadArm.ok) assert.equal(rBadArm.code, "core-unknown-cpu-level");
+
+  // 8. Baseline x86-64-v1 SSE2 (`pxor xmm0, xmm0; ret`) and armv8.0-a NEON (`eor v0.16b, v0.16b, v0.16b; ret`) pass!
+  const rSse2 = verifyCore({ isa: "x86_64", bytes: [0x66, 0x0f, 0xef, 0xc0, 0xc3], allowedHostSlots: [] });
+  assert.equal(rSse2.ok, true, rSse2.ok ? "" : rSse2.message);
+
+  const rNeon = verifyCore({ isa: "aarch64", bytes: [0x00, 0xe4, 0x00, 0x4f, 0xc0, 0x03, 0x5f, 0xd6], allowedHostSlots: [] });
+  assert.equal(rNeon.ok, true, rNeon.ok ? "" : rNeon.message);
+
+  // 9. packLinuxPortableElf refuses AVX2 at default x86-64-v1 AND refuses unsupported v3 pack without runtime CPUID gate.
+  const rPackAvxDefault = packLinuxPortableElf({ coreBytes: avx2Core, allowedHostSlots: [] });
+  assert.equal(rPackAvxDefault.ok, false);
+  if (!rPackAvxDefault.ok) assert.equal(rPackAvxDefault.code, "core-cpu-level-exceeded");
+
+  const rPackV3 = packLinuxPortableElf({ coreBytes: avx2Core, allowedHostSlots: [], cpuLevel: "x86-64-v3" });
+  assert.equal(rPackV3.ok, false);
+  if (!rPackV3.ok) assert.equal(rPackV3.code, "pack-cpu-level-unsupported");
+
+  // 10. CLI `xplat-verify` defaults to x86-64-v1 (refusing AVX2) and admits AVX2 with `--cpu-level x86-64-v3`
+  //     binding `cpu_level` into `verified_subject_digest`.
+  const tmpDir = mkdtempSync(join(tmpdir(), "xplat-cpu-level-"));
+  try {
+    const avxHexPath = join(tmpDir, "avx2.hex");
+    writeFileSync(avxHexPath, "c5 fd ef c0 c5 fd fe c0 c3\n");
+    const cliDefault = runXplatVerifyCommand(["--isa", "x86_64", "--file", avxHexPath, "--entry", "leaf"]);
+    assert.equal(cliDefault.status, 1);
+    assert.equal(JSON.parse(cliDefault.json ?? "{}").code, "core-cpu-level-exceeded");
+
+    const cliV3 = runXplatVerifyCommand([
+      "--isa", "x86_64", "--file", avxHexPath, "--entry", "leaf", "--cpu-level", "x86-64-v3",
+    ]);
+    assert.equal(cliV3.status, 0, cliV3.json ?? cliV3.error);
+    const v3Json = JSON.parse(cliV3.json ?? "{}");
+    assert.equal(v3Json.ok, true);
+    assert.equal(v3Json.cpu_level, "x86-64-v3");
+
+    const cliV4 = runXplatVerifyCommand([
+      "--isa", "x86_64", "--file", avxHexPath, "--entry", "leaf", "--cpu-level", "x86-64-v4",
+    ]);
+    assert.equal(cliV4.status, 0, cliV4.json ?? cliV4.error);
+    const v4Json = JSON.parse(cliV4.json ?? "{}");
+    assert.equal(v4Json.cpu_level, "x86-64-v4");
+    assert.notEqual(v3Json.verified_subject_digest, v4Json.verified_subject_digest);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
