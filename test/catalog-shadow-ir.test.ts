@@ -86,13 +86,13 @@ test("step7 catalog shadow mode: 85/95 bundles match (81 accepted + 4 refused), 
   assert.equal(falseAcceptances, 0, "IR catalog verifier must never accept a bundle refused by legacy catalog verifier");
   assert.equal(unexpected.length, 0, `Unexpected catalog shadow diffs:\n${formatCatalogShadowDiffs(unexpected)}`);
 
-  // Exact accounting of all 227 catalog bundles:
-  //   37 audited_syscall_primitive + 172 self_verified accepted = 209 matched acceptances
+  // Exact accounting of all 232 catalog bundles:
+  //   37 audited_syscall_primitive + 177 self_verified accepted = 214 matched acceptances
   //   0 self_verified pinned refusals = 0 matched refusals
   //   18 self_verified documented catalog-only extensions = 18 pinned known gaps
   assert.equal(auditedSyscallMatched, 37);
-  assert.equal(selfVerifiedMatched, 172);
-  assert.equal(bothAccepted, 209);
+  assert.equal(selfVerifiedMatched, 177);
+  assert.equal(bothAccepted, 214);
   assert.equal(bothRefused, 0);
   assert.deepEqual(
     knownGapsSeen.sort(),

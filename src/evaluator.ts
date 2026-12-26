@@ -2801,7 +2801,7 @@ function projectVerifyCommand(args: readonly string[]): number {
   });
   if (compact) {
     if (report.ok) {
-      const ranges: { range_id: string; kind: "authored" | "catalog"; ok: boolean; bytes: number; cached: boolean }[] = [];
+      const ranges: { range_id: string; kind: "authored" | "catalog" | "data"; ok: boolean; bytes: number; cached: boolean }[] = [];
       for (let i = 0; i < report.ranges.length; i++) {
         const r = report.ranges[i]!;
         ranges.push({

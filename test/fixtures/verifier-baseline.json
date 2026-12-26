@@ -1,8 +1,8 @@
 {
   "schema": "zerolang-verifier-baseline-v1",
   "summary": {
-    "bundles_total": 227,
-    "bundles_catalog_verify_ok": 227,
+    "bundles_total": 232,
+    "bundles_catalog_verify_ok": 232,
     "bundles_catalog_verify_refused": 0,
     "examples_total": 28
   },
@@ -311,11 +311,11 @@
           "offset": null
         },
         "verify_leaf": {
+          "profile": "zerolang-leaf-v1",
           "status": 0,
           "ok": true,
           "code": "verified",
-          "offset": null,
-          "profile": "zerolang-leaf-v1"
+          "offset": null
         }
       }
     },
@@ -337,11 +337,11 @@
           "offset": null
         },
         "verify_leaf": {
+          "profile": "zerolang-leaf-v1",
           "status": 0,
           "ok": true,
           "code": "verified",
-          "offset": null,
-          "profile": "zerolang-leaf-v1"
+          "offset": null
         }
       }
     },
@@ -571,11 +571,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-func-v2",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -970,6 +970,32 @@
       }
     },
     {
+      "path": "catalog/core-arm64/count_byte_neon@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-neon-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 0
+        }
+      }
+    },
+    {
       "path": "catalog/core-arm64/crc32@0.0.0",
       "target": "linux-aarch64",
       "isa_profile": "zerolang-leaf-arm64-v1",
@@ -1126,6 +1152,84 @@
       }
     },
     {
+      "path": "catalog/core-arm64/memchr_neon@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-neon-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 0
+        }
+      }
+    },
+    {
+      "path": "catalog/core-arm64/memcmp_neon@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-neon-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 16
+        }
+      }
+    },
+    {
+      "path": "catalog/core-arm64/memeq_neon@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-neon-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 16
+        }
+      }
+    },
+    {
       "path": "catalog/core-arm64/parse_i64_dec@0.0.0",
       "target": "linux-aarch64",
       "isa_profile": "zerolang-leaf-arm64-v1",
@@ -1226,6 +1330,32 @@
           "ok": false,
           "code": "illegal-memory-access",
           "offset": 28
+        }
+      }
+    },
+    {
+      "path": "catalog/core-arm64/strnlen_neon@0.0.0",
+      "target": "linux-aarch64",
+      "isa_profile": "zerolang-neon-arm64-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 16
         }
       }
     },
@@ -1481,11 +1611,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 17
         }
       }
     },
@@ -1533,11 +1663,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "non-monotone-back-edge",
-          "offset": 57
+          "code": "opcode-not-allowed",
+          "offset": 17
         }
       }
     },
@@ -1793,11 +1923,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 8
         }
       }
     },
@@ -1949,11 +2079,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-func-v2",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 0
+          "code": "opcode-not-allowed",
+          "offset": 17
         }
       }
     },
@@ -2079,11 +2209,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-neon-arm64-v1",
+          "profile": "zerolang-leaf-arm64-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 308
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2093,21 +2223,6 @@
       "isa_profile": "zerolang-neon-arm64-v1",
       "verification_mode": "self_verified",
       "commands": {
-        "fmt_check": {
-          "status": 0,
-          "ok": true,
-          "code": "format-ok"
-        },
-        "lint_offsets": {
-          "status": 0,
-          "ok": true,
-          "code": "offsets-ok"
-        },
-        "lint": {
-          "status": 0,
-          "ok": true,
-          "code": "lint-clean"
-        },
         "catalog_validate": {
           "status": 0,
           "ok": true,
@@ -2120,11 +2235,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-neon-arm64-v1",
+          "profile": "zerolang-leaf-arm64-v1",
           "status": 1,
           "ok": false,
-          "code": "non-monotone-back-edge",
-          "offset": 80
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2134,21 +2249,6 @@
       "isa_profile": "zerolang-neon-arm64-v1",
       "verification_mode": "self_verified",
       "commands": {
-        "fmt_check": {
-          "status": 0,
-          "ok": true,
-          "code": "format-ok"
-        },
-        "lint_offsets": {
-          "status": 0,
-          "ok": true,
-          "code": "offsets-ok"
-        },
-        "lint": {
-          "status": 0,
-          "ok": true,
-          "code": "lint-clean"
-        },
         "catalog_validate": {
           "status": 0,
           "ok": true,
@@ -2161,11 +2261,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-neon-arm64-v1",
+          "profile": "zerolang-leaf-arm64-v1",
           "status": 1,
           "ok": false,
-          "code": "non-monotone-back-edge",
-          "offset": 100
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2175,21 +2275,6 @@
       "isa_profile": "zerolang-neon-arm64-v1",
       "verification_mode": "self_verified",
       "commands": {
-        "fmt_check": {
-          "status": 0,
-          "ok": true,
-          "code": "format-ok"
-        },
-        "lint_offsets": {
-          "status": 0,
-          "ok": true,
-          "code": "offsets-ok"
-        },
-        "lint": {
-          "status": 0,
-          "ok": true,
-          "code": "lint-clean"
-        },
         "catalog_validate": {
           "status": 0,
           "ok": true,
@@ -2202,11 +2287,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-neon-arm64-v1",
+          "profile": "zerolang-leaf-arm64-v1",
           "status": 1,
           "ok": false,
-          "code": "non-monotone-back-edge",
-          "offset": 376
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2228,11 +2313,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "non-monotone-back-edge",
-          "offset": 263
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2254,11 +2339,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "non-monotone-back-edge",
-          "offset": 746
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2280,11 +2365,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "non-monotone-back-edge",
-          "offset": 1091
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2306,11 +2391,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 7
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2332,11 +2417,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "non-monotone-back-edge",
-          "offset": 79
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2358,10 +2443,10 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
+          "code": "capacity-overflow",
           "offset": 0
         }
       }
@@ -2384,11 +2469,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 18
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2410,11 +2495,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 5
         }
       }
     },
@@ -2488,11 +2573,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-neon-arm64-v1",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2514,11 +2599,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-func-v2",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2540,11 +2625,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-func-v2",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2566,11 +2651,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-func-v2",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2592,11 +2677,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "non-monotone-back-edge",
-          "offset": 158
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2618,11 +2703,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "non-monotone-back-edge",
-          "offset": 675
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2670,11 +2755,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "non-monotone-back-edge",
-          "offset": 251
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2696,11 +2781,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-neon-arm64-v1",
+          "profile": "zerolang-leaf-arm64-v1",
           "status": 1,
           "ok": false,
-          "code": "non-monotone-back-edge",
-          "offset": 44
+          "code": "opcode-not-allowed",
+          "offset": 24
         }
       }
     },
@@ -2722,11 +2807,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 9
+          "code": "opcode-not-allowed",
+          "offset": 0
         }
       }
     },
@@ -2748,10 +2833,10 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
+          "code": "capacity-overflow",
           "offset": 0
         }
       }
@@ -2852,11 +2937,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-neon-arm64-v1",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -2982,11 +3067,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-func-v2",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -3034,11 +3119,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-func-v2",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -3112,11 +3197,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-neon-arm64-v1",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -3320,11 +3405,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 245
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -3346,10 +3431,10 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
+          "code": "opcode-not-allowed",
           "offset": 0
         }
       }
@@ -3372,11 +3457,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 7
+          "code": "opcode-not-allowed",
+          "offset": 0
         }
       }
     },
@@ -3398,11 +3483,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 3
+          "code": "opcode-not-allowed",
+          "offset": 0
         }
       }
     },
@@ -3424,11 +3509,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -3450,11 +3535,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 64
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -3580,10 +3665,10 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
+          "code": "capacity-overflow",
           "offset": 0
         }
       }
@@ -3606,11 +3691,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 0
         }
       }
     },
@@ -3632,11 +3717,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 0
         }
       }
     },
@@ -3658,11 +3743,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 0
         }
       }
     },
@@ -3684,11 +3769,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 0
         }
       }
     },
@@ -3814,11 +3899,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-func-v2",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -4048,11 +4133,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 23
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -4074,11 +4159,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "non-monotone-back-edge",
-          "offset": 942
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -4100,11 +4185,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 15
+          "code": "opcode-not-allowed",
+          "offset": 6
         }
       }
     },
@@ -4126,11 +4211,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 0
+          "code": "opcode-not-allowed",
+          "offset": 76
         }
       }
     },
@@ -4152,10 +4237,10 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
+          "code": "capacity-overflow",
           "offset": 0
         }
       }
@@ -4178,11 +4263,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 4
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -4204,11 +4289,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 52
+          "code": "opcode-not-allowed",
+          "offset": 95
         }
       }
     },
@@ -4230,11 +4315,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 290
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -4256,11 +4341,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 20
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -4282,11 +4367,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 0
         }
       }
     },
@@ -4308,11 +4393,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 0
         }
       }
     },
@@ -4334,11 +4419,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 0
         }
       }
     },
@@ -4360,11 +4445,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "opcode-not-allowed",
+          "offset": 0
         }
       }
     },
@@ -4386,11 +4471,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -4412,11 +4497,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-simd-v1",
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "illegal-memory-access",
-          "offset": 33
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -5634,11 +5719,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-neon-arm64-v1",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -5686,11 +5771,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-func-v2",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -5738,11 +5823,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-neon-arm64-v1",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -5816,11 +5901,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-neon-arm64-v1",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-arm64-v1",
+          "status": 1,
+          "ok": false,
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -5868,11 +5953,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-func-v2",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -5894,11 +5979,11 @@
           "offset": null
         },
         "verify_leaf": {
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
-          "code": "unreachable-instruction",
-          "offset": 123,
-          "profile": "zerolang-func-v2"
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     },
@@ -5920,11 +6005,11 @@
           "offset": null
         },
         "verify_leaf": {
+          "profile": "zerolang-leaf-v1",
           "status": 1,
           "ok": false,
           "code": "illegal-memory-access",
-          "offset": 17,
-          "profile": "zerolang-leaf-v1"
+          "offset": 17
         }
       }
     },
@@ -5946,11 +6031,11 @@
           "offset": null
         },
         "verify_leaf": {
-          "profile": "zerolang-func-v2",
-          "status": 0,
-          "ok": true,
-          "code": "verified",
-          "offset": null
+          "profile": "zerolang-leaf-v1",
+          "status": 1,
+          "ok": false,
+          "code": "capacity-overflow",
+          "offset": 0
         }
       }
     }
