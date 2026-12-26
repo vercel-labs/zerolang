@@ -89,24 +89,50 @@ function freshNanBv(ctx: WasmFpStepContext, sort: FpSort): string | null {
   return ctx.freshBv(sort === "f32" ? 32 : 64, (sym) => fpNanBvConstraint(sort, sym));
 }
 
+function parseUnsignedDec(s: string): number {
+  if (s.length === 0) return -1;
+  let val = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c < 48 || c > 57) return -1;
+    val = val * 10 + (c - 48);
+  }
+  return val;
+}
+
 /**
  * Packs `count` little-endian 8-bit lane terms into a `count * 8`-bit bit-vector.
- * Collapses exact identity byte-shatters (`((_ extract 7 0) X)`, `((_ extract 15 8) X)`, ...)
- * directly back to `X` so `splat -> op -> extract_lane` avoids redundant concat/extract blowup.
+ * Collapses consecutive 8-bit extracts of the same source term `X` into a single
+ * width-exact `((_ extract hi lo) X)` (always preserving exact `count * 8` bit width
+ * regardless of `X`'s total width).
  */
 export function packBytesLeCompact(bytes: readonly string[], base: number, count: number): string {
+  const prefix = "((_ extract ";
   const first = bytes[base] as string;
-  if (first.startsWith("((_ extract 7 0) ") && first.endsWith(")")) {
-    const inner = first.slice("((_ extract 7 0) ".length, first.length - 1);
-    let allMatch = true;
-    for (let i = 1; i < count; i++) {
-      const expected = "((_ extract " + String(8 * i + 7) + " " + String(8 * i) + ") " + inner + ")";
-      if (bytes[base + i] !== expected) {
-        allMatch = false;
-        break;
+  if (first.startsWith(prefix) && first.endsWith(")")) {
+    const closeIdx = first.indexOf(") ", prefix.length);
+    if (closeIdx > prefix.length) {
+      const rangePart = first.slice(prefix.length, closeIdx);
+      const spIdx = rangePart.indexOf(" ");
+      if (spIdx > 0) {
+        const hi0 = parseUnsignedDec(rangePart.slice(0, spIdx));
+        const lo0 = parseUnsignedDec(rangePart.slice(spIdx + 1));
+        const inner = first.slice(closeIdx + 2, first.length - 1);
+        if (hi0 >= 0 && lo0 >= 0 && hi0 === lo0 + 7 && inner.length > 0) {
+          let allMatch = true;
+          for (let i = 1; i < count; i++) {
+            const expected = "((_ extract " + String(lo0 + 8 * i + 7) + " " + String(lo0 + 8 * i) + ") " + inner + ")";
+            if (bytes[base + i] !== expected) {
+              allMatch = false;
+              break;
+            }
+          }
+          if (allMatch) {
+            return "((_ extract " + String(lo0 + 8 * count - 1) + " " + String(lo0) + ") " + inner + ")";
+          }
+        }
       }
     }
-    if (allMatch) return inner;
   }
   let acc = bytes[base + count - 1] as string;
   for (let i = count - 2; i >= 0; i--) {

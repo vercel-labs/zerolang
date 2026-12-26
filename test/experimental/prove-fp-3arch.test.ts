@@ -11,7 +11,7 @@ import test from "node:test";
 import { parseAndValidateSpec } from "../../src/experimental/prove/schema.ts";
 import { emitArm64ProofVcs } from "../../src/experimental/prove/smt-arm64.ts";
 import { ARM64_FP_MNEMONICS, X64_SSE_FP_MNEMONICS } from "../../src/experimental/prove/smt-fp-native.ts";
-import { WASM_SCALAR_FP_MNEMONICS, WASM_SIMD128_FP_MNEMONICS } from "../../src/experimental/prove/smt-wasm32-fp.ts";
+import { packBytesLeCompact, WASM_SCALAR_FP_MNEMONICS, WASM_SIMD128_FP_MNEMONICS } from "../../src/experimental/prove/smt-wasm32-fp.ts";
 import { WASM_SIMD128_INTEGER_MEM_MNEMONICS } from "../../src/experimental/prove/smt-wasm32-simd.ts";
 import { emitWasm32ProofVcs } from "../../src/experimental/prove/smt-wasm32.ts";
 import { emitX64ProofVcs } from "../../src/experimental/prove/smt-x64.ts";
@@ -682,6 +682,105 @@ test("P4.3b security regressions: ARM64 fminnm/fmaxnm sNaN returns NaN (not fini
       if (badVcs.ok && avail.ok) {
         assert.equal(solveAllVcs(badVcs.vcs).allUnsat, false, `${arch}/${mode}: RNE postcondition under ${mode} fp_env must be REFUTED`);
       }
+    }
+  }
+
+  // 3. Width-exact lane packing: packBytesLeCompact must ALWAYS emit a width-exact extract,
+  //    never returning a wider 64/128-bit source term directly when only 32 low bits are read!
+  const wideBytes = [
+    "((_ extract 7 0) p_x)",
+    "((_ extract 15 8) p_x)",
+    "((_ extract 23 16) p_x)",
+    "((_ extract 31 24) p_x)",
+    "((_ extract 39 32) p_x)",
+    "((_ extract 47 40) p_x)",
+    "((_ extract 55 48) p_x)",
+    "((_ extract 63 56) p_x)",
+  ];
+  assert.equal(packBytesLeCompact(wideBytes, 0, 4), "((_ extract 31 0) p_x)");
+  assert.equal(packBytesLeCompact(wideBytes, 4, 4), "((_ extract 63 32) p_x)");
+
+  // End-to-end WASM SIMD128 width-exact lane tests:
+  // (a) 128-bit `v128` local (`local.get 0; f32x4.convert_i32x4_s; f32x4.extract_lane 0`) exercises `lanesOf` on a bare
+  //     128-bit `(_ BitVec 128)` term: every lane must emit an exact 32-bit `(_ extract hi lo)` slice, NEVER the 128-bit term!
+  const v128LocalBody = [0x01, 0x01, 0x7b, 0x20, 0x00, 0xfd, 0xfa, 0x01, 0xfd, 0x1f, 0x00, 0x0b];
+  const v128LocalWasm = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7d,
+    0x03, 0x02, 0x01, 0x00,
+    0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+    0x0a, v128LocalBody.length + 2, 0x01, v128LocalBody.length, ...v128LocalBody,
+  ];
+  const v128ZeroSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [],
+      ensures: [{ op: "fp_bit_eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "f32", v: "0x00000000" } }],
+    }),
+    null,
+  );
+  assert.equal(v128ZeroSpec.ok, true);
+  if (v128ZeroSpec.ok) {
+    const v128Vcs = emitWasm32ProofVcs(v128LocalWasm, "f", v128ZeroSpec.spec, null, false, { fpModel: "ieee" });
+    assert.equal(v128Vcs.ok, true, v128Vcs.ok ? "" : v128Vcs.message);
+    if (v128Vcs.ok) {
+      const pVc = v128Vcs.vcs.find((v) => v.kind === "proof")!;
+      assert.ok(pVc.smt2.includes("((_ to_fp 8 24) RNE ((_ extract 31 0) "), "lane 0 must convert exact 32-bit extract, never full 128-bit v128");
+      assert.ok(pVc.smt2.includes("((_ to_fp 8 24) RNE ((_ extract 63 32) "), "lane 1 must convert exact 32-bit extract");
+      assert.ok(!pVc.smt2.includes("((_ to_fp 8 24) RNE we_t0)"), "must never pass bare 128-bit v128 symbol to to_fp");
+      if (avail.ok) {
+        assert.equal(solveAllVcs(v128Vcs.vcs).allUnsat, true, "zero v128 local lane 0 converts cleanly to 0.0f");
+      }
+    }
+  }
+
+  // (b) Negative control for 64-bit -> 32-bit lane conversion:
+  //     (param $x i64) (result f32): i64x2.splat; f32x4.convert_i32x4_s; f32x4.extract_lane 0
+  //     For x = 0x00000001_00000000 (2^32): low 32-bit lane is 0 -> result MUST be 0.0f (`0x00000000`),
+  //     and a false spec asserting `2^32` (`0x4f800000`) MUST BE REFUTED!
+  const wideLaneWasm = buildWasmSingleFunc(
+    [0x7e], // i64
+    [0x7d], // f32
+    [
+      0x20, 0x00,       // local.get 0
+      0xfd, 0x12,       // i64x2.splat
+      0xfd, 0xfa, 0x01, // f32x4.convert_i32x4_s (250)
+      0xfd, 0x1f, 0x00, // f32x4.extract_lane 0
+    ],
+  );
+  const wideLaneTrueSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [{ op: "eq", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: "0x100000000" } }],
+      ensures: [{ op: "fp_bit_eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "f32", v: "0x00000000" } }],
+    }),
+    null,
+  );
+  const wideLaneFalseSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [{ op: "eq", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: "0x100000000" } }],
+      // Negative control: 2^32 (0x4f800000) only matches if the full 64-bit source were converted instead of its 32-bit lane!
+      ensures: [{ op: "fp_bit_eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "f32", v: "0x4f800000" } }],
+    }),
+    null,
+  );
+  assert.equal(wideLaneTrueSpec.ok, true, wideLaneTrueSpec.ok ? "" : wideLaneTrueSpec.message);
+  assert.equal(wideLaneFalseSpec.ok, true, wideLaneFalseSpec.ok ? "" : wideLaneFalseSpec.message);
+  if (wideLaneTrueSpec.ok && wideLaneFalseSpec.ok) {
+    const trueVcs = emitWasm32ProofVcs(wideLaneWasm, "f", wideLaneTrueSpec.spec, null, false, { fpModel: "ieee" });
+    const falseVcs = emitWasm32ProofVcs(wideLaneWasm, "f", wideLaneFalseSpec.spec, null, false, { fpModel: "ieee" });
+    assert.equal(trueVcs.ok, true, trueVcs.ok ? "" : trueVcs.message);
+    assert.equal(falseVcs.ok, true, falseVcs.ok ? "" : falseVcs.message);
+    if (trueVcs.ok && falseVcs.ok && avail.ok) {
+      assert.equal(solveAllVcs(trueVcs.vcs).allUnsat, true, "low 32-bit lane of 0x100000000 converts to 0.0f");
+      assert.equal(solveAllVcs(falseVcs.vcs).allUnsat, false, "false 64-bit conversion spec (2^32) MUST BE REFUTED");
     }
   }
 });
