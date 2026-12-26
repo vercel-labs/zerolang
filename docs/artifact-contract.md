@@ -874,16 +874,18 @@ Portable cores targeting `linux-x86_64`, `linux-aarch64`, `darwin-aarch64`, `dar
 slots) through `resolveXplatCapabilityPolicy` (`src/xplat/capability-policy.ts`):
 
 - **Slot capability tiers:** core slots (`0..7, 9`), extended core (`host_sleep_ns`,
-  `host_sys_info`, `host_user_name` -> `core-ext`), read-only filesystem metadata/listing
-  (`host_stat`, `host_fstat`, `host_dir_open`, `host_dir_read`, `host_dir_close`, `host_getcwd`,
-  `host_seek` -> `fs-ro`), writable filesystem open/mutation (`host_open`, `host_mkdir`,
-  `host_unlink`, `host_rename`, `host_link`, `host_utimes`, `host_chmod` -> `fs-rw`), and
-  networking/multiplexing (`host_tcp_listen`, `host_tcp_accept`, `host_tcp_connect`,
-  `host_tcp_shutdown`, `host_poll_create`, `host_poll_ctl`, `host_poll_wait` -> `net`).
-- **Linux (`seccomp-bpf+landlock+namespaces`):** `deriveLinuxPortableSyscallAllowlist` derives the
-  exact per-slot syscall allowlist, rejects permanently forbidden syscalls, enforces operator
-  grants through `resolveExecutionPolicy` when `enforceGrants` is set, and runs the packed ELF
-  inside `guest-exec` with seccomp-BPF, Landlock, and unprivileged namespaces.
+  `host_sys_info`, `host_user_name` -> `core-ext`), poll/multiplexing (`host_poll_create`,
+  `host_poll_ctl`, `host_poll_wait` -> `ipc`), read-only filesystem metadata/listing (`host_stat`,
+  `host_fstat`, `host_dir_open`, `host_dir_read`, `host_dir_close`, `host_getcwd`, `host_seek` ->
+  `fs-ro`), writable filesystem open/mutation (`host_open`, `host_mkdir`, `host_unlink`,
+  `host_rename`, `host_link`, `host_utimes`, `host_chmod` -> `fs-rw`), and TCP networking
+  (`host_tcp_listen`, `host_tcp_accept`, `host_tcp_connect`, `host_tcp_shutdown` -> `net`).
+- **Linux (`seccomp-bpf+landlock+namespaces`):** On `linux-x86_64`,
+  `deriveLinuxPortableSyscallAllowlist` derives the exact per-slot syscall allowlist, rejects
+  permanently forbidden syscalls, enforces operator grants through `resolveExecutionPolicy` when
+  `enforceGrants` is set, and runs the packed ELF inside `guest-exec` with seccomp-BPF, Landlock,
+  and unprivileged namespaces. `linux-aarch64` fails closed with `target-policy-unsupported` until
+  a verified Linux AArch64 portable shim syscall allowlist exists.
 - **macOS (`hardened-runtime+seatbelt` / `hardened-runtime+rlimits-only`):**
   `deriveDarwinSeatbeltOptions` and `buildDarwinSeatbeltProfile` derive a least-privilege
   deny-default Seatbelt profile strictly from `allowed_host_slots` and explicit operator grants:

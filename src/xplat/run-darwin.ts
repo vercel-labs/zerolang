@@ -588,10 +588,18 @@ export function runDarwinPortableNative(opts: RunDarwinPortableOptions): DarwinR
     let hasFsSlot = false;
     let hasNetSlot = false;
     for (let i = 0; i < opts.allowedHostSlots.length; i++) {
-      const spec = hostSlotByName(opts.allowedHostSlots[i]!);
+      const slotName = opts.allowedHostSlots[i]!;
+      const spec = hostSlotByName(slotName);
       if (spec !== null) {
         if (spec.tier === "fs") hasFsSlot = true;
-        else if (spec.tier === "net") hasNetSlot = true;
+        else if (
+          slotName === "host_tcp_listen" ||
+          slotName === "host_tcp_accept" ||
+          slotName === "host_tcp_connect" ||
+          slotName === "host_tcp_shutdown"
+        ) {
+          hasNetSlot = true;
+        }
       }
     }
     if (opts.sandboxAllowDir !== undefined && !isSafeSeatbeltPath(opts.sandboxAllowDir)) {

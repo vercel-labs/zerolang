@@ -24,7 +24,7 @@ import {
 } from "./run-darwin.ts";
 import { targetById, type NativeXplatTargetId, type XplatOs } from "./targets.ts";
 
-export type HostSlotCapabilityKind = "core" | "core-ext" | "fs-ro" | "fs-rw" | "net";
+export type HostSlotCapabilityKind = "core" | "core-ext" | "ipc" | "fs-ro" | "fs-rw" | "net";
 
 export type XplatIsolationBoundaryId =
   | "seccomp-bpf+landlock+namespaces"
@@ -107,19 +107,23 @@ const FS_RW_SLOT_NAMES: ReadonlySet<string> = new Set([
   "host_chmod",
 ]);
 
-const NET_SLOT_NAMES: ReadonlySet<string> = new Set([
-  "host_tcp_listen",
-  "host_tcp_accept",
-  "host_tcp_connect",
-  "host_tcp_shutdown",
+const IPC_SLOT_NAMES: ReadonlySet<string> = new Set([
   "host_poll_create",
   "host_poll_ctl",
   "host_poll_wait",
 ]);
 
+const NET_SLOT_NAMES: ReadonlySet<string> = new Set([
+  "host_tcp_listen",
+  "host_tcp_accept",
+  "host_tcp_connect",
+  "host_tcp_shutdown",
+]);
+
 /** Classifies a canonical Host ABI slot name into its capability tier (or null if unknown). */
 export function classifyHostSlotCapability(slotName: string): HostSlotCapabilityKind | null {
   if (NET_SLOT_NAMES.has(slotName)) return "net";
+  if (IPC_SLOT_NAMES.has(slotName)) return "ipc";
   if (FS_RW_SLOT_NAMES.has(slotName)) return "fs-rw";
   if (FS_RO_SLOT_NAMES.has(slotName)) return "fs-ro";
   if (CORE_EXT_SLOT_NAMES.has(slotName)) return "core-ext";
@@ -131,6 +135,7 @@ export function classifyHostSlotCapability(slotName: string): HostSlotCapability
 
 export type XplatSlotCapabilitySummary = {
   readonly hasCoreExt: boolean;
+  readonly hasIpc: boolean;
   readonly hasFsRo: boolean;
   readonly hasFsRw: boolean;
   readonly hasNet: boolean;
@@ -141,22 +146,25 @@ export function summarizeHostSlotCapabilities(
   canonicalSlots: readonly string[],
 ): XplatSlotCapabilitySummary {
   let hasCoreExt = false;
+  let hasIpc = false;
   let hasFsRo = false;
   let hasFsRw = false;
   let hasNet = false;
   for (let i = 0; i < canonicalSlots.length; i++) {
     const kind = classifyHostSlotCapability(canonicalSlots[i]!);
     if (kind === "core-ext") hasCoreExt = true;
+    else if (kind === "ipc") hasIpc = true;
     else if (kind === "fs-ro") hasFsRo = true;
     else if (kind === "fs-rw") hasFsRw = true;
     else if (kind === "net") hasNet = true;
   }
   const requiredGrants: OperatorGrantId[] = [];
   if (hasCoreExt) requiredGrants.push("core-ext");
+  if (hasIpc) requiredGrants.push("ipc");
   if (hasFsRo && !hasFsRw) requiredGrants.push("fs-ro");
   if (hasFsRw) requiredGrants.push("fs-rw");
   if (hasNet) requiredGrants.push("net");
-  return { hasCoreExt, hasFsRo, hasFsRw, hasNet, requiredGrants };
+  return { hasCoreExt, hasIpc, hasFsRo, hasFsRw, hasNet, requiredGrants };
 }
 
 export type DeriveDarwinSeatbeltInput = {
@@ -237,6 +245,20 @@ export function deriveDarwinSeatbeltOptions(
       };
     }
     allowDir = input.allowDir;
+    if (
+      input.allowReadOnlyDir !== undefined &&
+      input.allowReadOnlyDir.length > 0 &&
+      input.allowReadOnlyDir !== allowDir
+    ) {
+      if (!isSafeSeatbeltPath(input.allowReadOnlyDir)) {
+        return {
+          ok: false,
+          code: "unsafe-seatbelt-path",
+          message: "allowReadOnlyDir contains characters disallowed in Seatbelt profile",
+        };
+      }
+      allowReadOnlyDir = input.allowReadOnlyDir;
+    }
   } else if (caps.hasFsRo) {
     const roCandidate = input.allowReadOnlyDir ?? input.allowDir;
     if (roCandidate === undefined || roCandidate.length === 0) {
@@ -366,6 +388,13 @@ export function resolveXplatCapabilityPolicy(
   }
 
   if (desc.os === "linux") {
+    if (desc.isa !== "x86_64") {
+      return {
+        ok: false,
+        code: "target-policy-unsupported",
+        message: `Linux target '${input.target}' does not have a verified portable shim syscall allowlist (only linux-x86_64 is supported)`,
+      };
+    }
     const allow = deriveLinuxPortableSyscallAllowlist(resolved.canonicalNames);
     if (!allow.ok) {
       return { ok: false, code: allow.code, message: allow.message };
@@ -398,7 +427,7 @@ export function resolveXplatCapabilityPolicy(
       }
       const execPolicy = resolveExecutionPolicy({
         command: "run-elf",
-        arch: desc.isa === "aarch64" ? "linux-aarch64" : "linux-x86_64",
+        arch: "linux-x86_64",
         runner: "guest-exec",
         provedSyscalls: allow.names,
         operatorGrants: policyGrants,

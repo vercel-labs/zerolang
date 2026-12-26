@@ -18,7 +18,7 @@ import {
 
 test("classifyHostSlotCapability covers all 33 active HOST_ABI_SLOTS with zero gaps and rejects unknown slots", () => {
   assert.equal(HOST_ABI_SLOTS.length, 33);
-  const counts = { core: 0, "core-ext": 0, "fs-ro": 0, "fs-rw": 0, net: 0 };
+  const counts = { core: 0, "core-ext": 0, ipc: 0, "fs-ro": 0, "fs-rw": 0, net: 0 };
   for (const slot of HOST_ABI_SLOTS) {
     const kind = classifyHostSlotCapability(slot.name);
     assert.notEqual(kind, null, `slot '${slot.name}' must have an explicit capability classification`);
@@ -26,10 +26,11 @@ test("classifyHostSlotCapability covers all 33 active HOST_ABI_SLOTS with zero g
   }
   assert.equal(counts.core, 9);
   assert.equal(counts["core-ext"], 3);
+  assert.equal(counts.ipc, 3);
   assert.equal(counts["fs-ro"], 7);
   assert.equal(counts["fs-rw"], 7);
-  assert.equal(counts.net, 7);
-  assert.equal(counts.core + counts["core-ext"] + counts["fs-ro"] + counts["fs-rw"] + counts.net, 33);
+  assert.equal(counts.net, 4);
+  assert.equal(counts.core + counts["core-ext"] + counts.ipc + counts["fs-ro"] + counts["fs-rw"] + counts.net, 33);
   assert.equal(classifyHostSlotCapability("host_not_a_real_slot"), null);
 });
 
@@ -109,6 +110,45 @@ test("resolveXplatCapabilityPolicy enforces Linux per-slot syscalls, operator gr
   });
   assert.equal(badDup.ok, false);
   if (!badDup.ok) assert.equal(badDup.code, "host-slot-duplicate");
+
+  // Review regression (r5060028969): linux-aarch64 fails closed instead of reusing x86-64 syscalls.
+  const arm64Linux = resolveXplatCapabilityPolicy({
+    target: "linux-aarch64",
+    allowedHostSlots: ["host_exit", "host_mkdir"],
+  });
+  assert.equal(arm64Linux.ok, false);
+  if (!arm64Linux.ok) assert.equal(arm64Linux.code, "target-policy-unsupported");
+
+  // Review regression (r5060028974): EVERY ONE of all 33 HOST_ABI_SLOTS (including host_poll_*)
+  // passes Linux x86-64 grant enforcement when supplied with its advertised `requiredGrants`!
+  for (const slot of HOST_ABI_SLOTS) {
+    const slots = slot.name === "host_exit" ? ["host_exit"] : ["host_exit", slot.name];
+    const probe = resolveXplatCapabilityPolicy({
+      target: "linux-x86_64",
+      allowedHostSlots: slots,
+    });
+    assert.equal(probe.ok, true, `probe failed for slot ${slot.name}`);
+    if (!probe.ok) continue;
+    const enforced = resolveXplatCapabilityPolicy({
+      target: "linux-x86_64",
+      allowedHostSlots: slots,
+      grants: probe.capabilities.requiredGrants,
+      enforceGrants: true,
+    });
+    assert.equal(
+      enforced.ok,
+      true,
+      `slot ${slot.name} must pass Linux enforceGrants with advertised grants [${probe.capabilities.requiredGrants.join(",")}]` +
+        (enforced.ok ? "" : ` (got ${enforced.code}: ${enforced.message})`),
+    );
+  }
+  const pollWithIpc = resolveXplatCapabilityPolicy({
+    target: "linux-x86_64",
+    allowedHostSlots: ["host_exit", "host_poll_create", "host_poll_ctl", "host_poll_wait"],
+    grants: ["ipc"],
+    enforceGrants: true,
+  });
+  assert.equal(pollWithIpc.ok, true);
 });
 
 test("deriveDarwinSeatbeltOptions enforces least-privilege Seatbelt rules, RO downgrade, and fail-closed grants", () => {
@@ -162,6 +202,21 @@ test("deriveDarwinSeatbeltOptions enforces least-privilege Seatbelt rules, RO do
   if (fsRwOk.ok) {
     assert.equal(fsRwOk.options.allowDir, "/tmp/out");
     assert.ok(fsRwOk.profile.includes('(allow file-read* file-write* (subpath "/tmp/out"))'));
+  }
+
+  // Review regression (r5060028978): writable FS slots preserve a separate allowReadOnlyDir alongside allowDir!
+  const fsRwPlusRo = deriveDarwinSeatbeltOptions({
+    binaryPath: bin,
+    allowedHostSlots: ["host_exit", "host_open", "host_mkdir"],
+    allowDir: "/tmp/out",
+    allowReadOnlyDir: "/tmp/fixture",
+  });
+  assert.equal(fsRwPlusRo.ok, true);
+  if (fsRwPlusRo.ok) {
+    assert.equal(fsRwPlusRo.options.allowDir, "/tmp/out");
+    assert.equal(fsRwPlusRo.options.allowReadOnlyDir, "/tmp/fixture");
+    assert.ok(fsRwPlusRo.profile.includes('(allow file-read* (subpath "/tmp/fixture"))'));
+    assert.ok(fsRwPlusRo.profile.includes('(allow file-read* file-write* (subpath "/tmp/out"))'));
   }
 
   // 4. Networking slots fail closed without net grant, and emit localhost-only rules when granted.
