@@ -116,6 +116,21 @@ export function readContainedRegularFile(
   if (!st.isFile()) {
     return { ok: false, message: "bundle entry must be a regular file" };
   }
+  if (process.platform !== "win32" && typeof process.getuid === "function") {
+    const myUid = process.getuid();
+    if (st.uid !== myUid && st.uid !== 0) {
+      return {
+        ok: false,
+        message: `bundle file is owned by uid ${String(st.uid)} (expected current user ${String(myUid)} or root)`,
+      };
+    }
+    if ((st.mode & 0o022) !== 0) {
+      return {
+        ok: false,
+        message: `bundle file is group- or world-writable (mode 0${(st.mode & 0o7777).toString(8)})`,
+      };
+    }
+  }
   if (st.size > MAX_BUNDLE_FILE_BYTES) {
     return { ok: false, message: `bundle file exceeds maximum size (${String(MAX_BUNDLE_FILE_BYTES)} bytes)` };
   }
