@@ -163,6 +163,30 @@ test("P3.4 ARM64 emulator PC sampling + zero profile --elf CLI + hex attribution
     assert.equal(body.code, "elf-profiled");
     assert.ok(body.sampleCount >= 40);
     assert.equal(body.mapped.hotRanges[0]!.rangeId, "hot_loop");
+
+    // Regression (discussion_r5060933576): profile --elf forwards --stdin-hex to the guest!
+    // AArch64: sub sp, sp, #16; mov x0, #0 (fd 0); mov x1, sp; mov x2, #4; mov x8, #63 (read); svc #0; mov x8, #94 (exit_group); svc #0
+    const readStdinArm64 = [
+      0xff, 0x43, 0x00, 0xd1, // sub sp, sp, #16
+      0x00, 0x00, 0x80, 0xd2, // mov x0, #0
+      0xe1, 0x03, 0x00, 0x91, // mov x1, sp
+      0x82, 0x00, 0x80, 0xd2, // mov x2, #4
+      0xe8, 0x07, 0x80, 0xd2, // mov x8, #63 (read)
+      0x01, 0x00, 0x00, 0xd4, // svc #0 (x0 = bytes read)
+      0xc8, 0x0b, 0x80, 0xd2, // mov x8, #94 (exit_group)
+      0x01, 0x00, 0x00, 0xd4, // svc #0
+    ];
+    const stdinElfPath = join(dir, "stdin.elf");
+    writeFileSync(stdinElfPath, buildMinimalElf64(183, readStdinArm64));
+    const stdinCli = spawnSync(
+      process.execPath,
+      [join(ROOT, "src", "cli.ts"), "profile", "--elf", stdinElfPath, "--allow-syscalls", "read,exit_group", "--stdin-hex", "616263"],
+      { encoding: "utf8" },
+    );
+    assert.equal(stdinCli.status, 0, stdinCli.stdout + stdinCli.stderr);
+    const stdinBody = JSON.parse(stdinCli.stdout) as { ok: boolean; exitCode: number };
+    assert.equal(stdinBody.ok, true);
+    assert.equal(stdinBody.exitCode, 3, "profile --elf must forward --stdin-hex (3 bytes read)");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -228,4 +252,11 @@ test("P3.4 Linux native guest-prof smoke and security isolation parity (clone, o
   // Oversized stdin (>64 KiB) never deadlocks
   const bigIn = runGuestProf({ elf, stdin: new Uint8Array(256 * 1024), targetArch: "linux-x86_64", allowSyscalls: "exit_group" });
   assert.equal(bigIn.ok, true);
+
+  // Regression (discussion_r5060933578): --arg places first argument at argv[1] with argc == 2 (argv[0] = "image")!
+  // x86-64: mov edi, dword [rsp] (argc); mov eax, 231 (exit_group); syscall
+  const argcElf = buildMinimalElf64(62, [0x8b, 0x3c, 0x24, 0xb8, 0xe7, 0x00, 0x00, 0x00, 0x0f, 0x05]);
+  const argcRes = runGuestProf({ elf: argcElf, argv: ["first-arg"], targetArch: "linux-x86_64", allowSyscalls: "exit_group" });
+  assert.equal(argcRes.ok, true);
+  assert.equal(argcRes.exitCode, 2, "passing 1 --arg must yield argc == 2 with argv[0] = image and argv[1] = first-arg");
 });

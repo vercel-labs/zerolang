@@ -692,12 +692,12 @@ static int map_elf_in_child(const uint8_t *elf, size_t elf_len, size_t stack_siz
     snprintf(r->name, sizeof r->name, "stack");
   }
 
-  uint64_t arg_addrs[MAX_ARGV];
-  int argc = guest_argc > 0 ? guest_argc : 1;
-  if (argc > MAX_ARGV) argc = MAX_ARGV;
+  uint64_t arg_addrs[MAX_ARGV + 1];
+  int extra = guest_argc > MAX_ARGV ? MAX_ARGV : guest_argc;
+  int argc = 1 + extra;
   uint8_t *sp = stack_top;
   for (int i = argc - 1; i >= 0; i--) {
-    const char *s = (guest_argc > 0) ? guest_argv[i] : "guest";
+    const char *s = (i == 0) ? "image" : guest_argv[i - 1];
     size_t slen = strlen(s) + 1;
     sp -= slen;
     memcpy(sp, s, slen);

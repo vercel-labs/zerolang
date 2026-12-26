@@ -4883,11 +4883,36 @@ function elfProfileCommand(args: Args): number {
     timeoutMs = n;
   }
 
+  let stdinBytes: Uint8Array | undefined = undefined;
+  const stdinFile = flagValue(args, "stdin");
+  const stdinHex = flagValue(args, "stdin-hex");
+  if (stdinFile !== null && stdinHex !== null) {
+    return usageError("pass at most one of --stdin and --stdin-hex");
+  }
+  if (stdinFile !== null) {
+    try {
+      stdinBytes = readFileSync(stdinFile);
+    } catch (error) {
+      return usageError("cannot read --stdin " + stdinFile + ": " + (error as Error).message);
+    }
+  } else if (stdinHex !== null) {
+    const cleaned = stdinHex.replace(/\s+/g, "").toLowerCase();
+    if (!/^[0-9a-f]*$/.test(cleaned) || (cleaned.length & 1) !== 0) {
+      return usageError("invalid --stdin-hex value");
+    }
+    const buf = new Uint8Array(cleaned.length / 2);
+    for (let i = 0; i < buf.length; i++) {
+      buf[i] = parseInt(cleaned.slice(i * 2, i * 2 + 2), 16);
+    }
+    stdinBytes = buf;
+  }
+
   const allowSyscalls = flagValue(args, "allow-syscalls") ?? "elf-static";
   const argvVals = flagValues(args, "arg");
   const res = runGuestProf({
     elf: elfBytes,
     argv: argvVals,
+    stdin: stdinBytes,
     targetArch,
     allowSyscalls,
     limits: { timeoutMs },

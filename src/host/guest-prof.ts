@@ -13,7 +13,6 @@ import { spawnSync } from "node:child_process";
 import { lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { AARCH64_ARCH, DEFAULT_ARCH } from "../arch/descriptor.ts";
 import { asArr, asBool, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
@@ -210,6 +209,7 @@ function emptyProfReply(
   error: string,
   detail: string,
   missingGrants?: readonly OperatorGrantId[],
+  outcome: GuestProfReply["outcome"] = "setup",
 ): GuestProfReply {
   return {
     ok: false,
@@ -219,7 +219,7 @@ function emptyProfReply(
     arch,
     backend,
     pmuMode: backend === "arm64-emu" ? "emu-pc-sample" : "ptrace-timer",
-    outcome: "setup",
+    outcome,
     exitCode: 0,
     signal: 0,
     seccompSyscall: null,
@@ -496,9 +496,11 @@ export function runArm64ProfileEmu(
   };
 }
 
+const MODULE_URL: string = import.meta.url;
+
 function buildRoot(): string {
-  const here = fileURLToPath(import.meta.url);
-  return dirname(dirname(dirname(stripDriveLetterSlash(here, process.platform === "win32"))));
+  const path: string = MODULE_URL.startsWith("file://") ? MODULE_URL.slice("file://".length) : MODULE_URL;
+  return dirname(dirname(dirname(stripDriveLetterSlash(path, process.platform === "win32"))));
 }
 
 export function guestProfBinaryPath(): string {
@@ -682,32 +684,25 @@ export function runGuestProf(req: GuestProfRequest): GuestProfReply {
       for (let i = 0; i < req.argv.length; i++) args.push("--arg", req.argv[i]!);
     }
     const launch = helperLaunch(bin, args, runDir);
-    const launcherTimeoutMs = mergedLimits.timeoutMs + 5000;
+    const launcherTimeoutMs: number = mergedLimits.timeoutMs + 5000;
     const spawned = spawnSync(launch.command, launch.argv, {
       cwd: launch.cwd,
       env: launch.env,
       encoding: "utf8",
       timeout: launcherTimeoutMs,
-      killSignal: "SIGKILL",
       maxBuffer: 64 * 1024 * 1024,
     });
     if (spawned.error !== undefined) {
-      const errCode = (spawned.error as NodeJS.ErrnoException).code;
-      if (errCode === "ETIMEDOUT") {
-        return {
-          ...emptyProfReply(arch, "guest-prof", "timeout", "guest-prof launcher timeout exceeded"),
-          outcome: "timeout",
-        };
+      const msg: string = spawned.error.message;
+      if (msg.indexOf("ETIMEDOUT") >= 0) {
+        return emptyProfReply(arch, "guest-prof", "timeout", "guest-prof launcher timeout exceeded", undefined, "timeout");
       }
-      return emptyProfReply(arch, "guest-prof", "guest-prof-spawn", spawned.error.message);
+      return emptyProfReply(arch, "guest-prof", "guest-prof-spawn", msg);
     }
-    const outText = (spawned.stdout ?? "").trim();
+    const outText: string = (spawned.stdout ?? "").trim();
     if (outText.length === 0) {
-      if (spawned.signal === "SIGKILL") {
-        return {
-          ...emptyProfReply(arch, "guest-prof", "timeout", "guest-prof launcher killed after timeout"),
-          outcome: "timeout",
-        };
+      if (spawned.signal === "SIGKILL" || spawned.signal === "SIGTERM") {
+        return emptyProfReply(arch, "guest-prof", "timeout", "guest-prof launcher killed after timeout", undefined, "timeout");
       }
       return emptyProfReply(
         arch,
