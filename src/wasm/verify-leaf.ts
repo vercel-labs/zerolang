@@ -3432,22 +3432,45 @@ function verifyFunctionBody(
     }
   }
 
+  type CachedCallSig = {
+    readonly params: readonly number[];
+    readonly results: readonly number[];
+    readonly resultsMatchFn: boolean;
+  };
+  const bodyWorkBudget = workBudget ?? { remaining: MAX_MODULE_VERIFY_WORK };
+  const calleeSigCache = new Map<number, CachedCallSig>();
+  const typeSigCache = new Map<number, CachedCallSig>();
+  const getCachedSig = (
+    cache: Map<number, CachedCallSig>,
+    key: number,
+    rawParams: readonly WasmValType[],
+    rawResults: readonly WasmValType[],
+  ): CachedCallSig => {
+    const hit = cache.get(key);
+    if (hit !== undefined) return hit;
+    const params: number[] = [];
+    for (let i = 0; i < rawParams.length; i++) params.push(valTypeCode(rawParams[i]!));
+    const results: number[] = [];
+    for (let i = 0; i < rawResults.length; i++) results.push(valTypeCode(rawResults[i]!));
+    const entry: CachedCallSig = { params, results, resultsMatchFn: valTypeListEqual(results, fnResults) };
+    cache.set(key, entry);
+    return entry;
+  };
+
   for (let pass = 0; pass < 2; pass++) {
     const activeAlignFacts = new Map<number, AlignFact>();
-    if (workBudget !== null) {
-      workBudget.remaining -= insns.length;
-      if (workBudget.remaining < 0) {
-        return {
-          ok: false,
-          failure: {
-            code: "wasm-verify-budget",
-            message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
-            offset: 0,
-            bytesHex: null,
-            invariant: "capacity",
-          },
-        };
-      }
+    bodyWorkBudget.remaining -= insns.length;
+    if (bodyWorkBudget.remaining < 0) {
+      return {
+        ok: false,
+        failure: {
+          code: "wasm-verify-budget",
+          message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+          offset: 0,
+          bytesHex: null,
+          invariant: "capacity",
+        },
+      };
     }
     const valTypes: number[] = [];
     const valAbs: AbsVal[] = [];
@@ -4181,11 +4204,20 @@ const MAX_LOOP_BACK_EDGES = 256;
           );
           break;
         }
-        const cParams: number[] = [];
-        for (let i = 0; i < callee.params.length; i++) cParams.push(valTypeCode(callee.params[i]!));
-        const cResults: number[] = [];
-        for (let i = 0; i < callee.results.length; i++) cResults.push(valTypeCode(callee.results[i]!));
-        if (isTail && !valTypeListEqual(cResults, fnResults)) {
+        bodyWorkBudget.remaining -= 1 + callee.params.length + callee.results.length;
+        if (bodyWorkBudget.remaining < 0) {
+          fail(
+            "wasm-verify-budget",
+            `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+            insn,
+            "capacity",
+          );
+          break;
+        }
+        const cachedSig = getCachedSig(calleeSigCache, calleeIdx, callee.params, callee.results);
+        const cParams = cachedSig.params;
+        const cResults = cachedSig.results;
+        if (isTail && !cachedSig.resultsMatchFn) {
           fail(
             "wasm-type-mismatch",
             "type mismatch: return_call callee result types do not match caller function return types",
@@ -4328,12 +4360,21 @@ const MAX_LOOP_BACK_EDGES = 256;
           fail("wasm-unknown-type", `call_indirect references unknown type index ${String(typeIdx)}`, insn, "type-safety");
           break;
         }
+        bodyWorkBudget.remaining -= 1 + sigType.params.length + sigType.results.length;
+        if (bodyWorkBudget.remaining < 0) {
+          fail(
+            "wasm-verify-budget",
+            `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+            insn,
+            "capacity",
+          );
+          break;
+        }
         const idxVal = popExpect(VAL_I32, insn);
-        const cParams: number[] = [];
-        for (let i = 0; i < sigType.params.length; i++) cParams.push(valTypeCode(sigType.params[i]!));
-        const cResults: number[] = [];
-        for (let i = 0; i < sigType.results.length; i++) cResults.push(valTypeCode(sigType.results[i]!));
-        if (isTailIndirect && !valTypeListEqual(cResults, fnResults)) {
+        const cachedSig = getCachedSig(typeSigCache, typeIdx, sigType.params, sigType.results);
+        const cParams = cachedSig.params;
+        const cResults = cachedSig.results;
+        if (isTailIndirect && !cachedSig.resultsMatchFn) {
           fail(
             "wasm-type-mismatch",
             "type mismatch: return_call_indirect callee result types do not match caller function return types",

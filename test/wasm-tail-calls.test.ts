@@ -29,6 +29,7 @@ import {
   parseWasmFeaturesArg,
   parseWasmFeaturesFlags,
   validateWasmModuleBytes,
+  verifyWasmLeaf,
   verifyWasmModuleLeaf,
   type WasmFeatureSet,
 } from "../src/wasm/index.ts";
@@ -630,4 +631,109 @@ test("CLI tools, hex-index, trace, profile, fuzz, coverage, and prove enforce --
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test("security regression: repeated wide-signature tail calls in unreachable code hit validation and verifier work budgets quickly", () => {
+  // Type 0: () -> (1000 x i32). Func 0 returns via unreachable; Func 1 repeats 5,000 unreachable return_call 0
+  // (5,000 * 1,000 = 5,000,000 > WASM_MAX_VALIDATION_WORK = 4,000,000) in a ~11 KiB module.
+  const wideResults = new Array<number>(1000).fill(T_I32);
+  const repeatBody: number[] = [0x00]; // unreachable
+  for (let i = 0; i < 5000; i++) {
+    repeatBody.push(0x12, 0x00); // return_call 0
+  }
+  const directHostile = Array.from(
+    buildWasm({
+      funcs: [
+        { params: [], results: wideResults, body: [0x00] },
+        { name: "spam", params: [], results: wideResults, body: repeatBody },
+      ],
+    }),
+  );
+
+  // Also test return_call_indirect variant (5,000 unreachable return_call_indirect type=0 table=0)
+  const repeatIndBody: number[] = [0x00];
+  for (let i = 0; i < 5000; i++) {
+    repeatIndBody.push(0x13, 0x00, 0x00);
+  }
+  const indirectHostile = Array.from(
+    buildWasm({
+      tables: [{ elemType: T_FUNCREF, min: 1, max: 1 }],
+      elems: [{ mode: "active", tableIdx: 0, offsetExpr: i32Const(0), funcIndices: [0] }],
+      funcs: [
+        { params: [], results: wideResults, body: [0x00] },
+        { name: "spam_ind", params: [], results: wideResults, body: repeatIndBody },
+      ],
+    }),
+  );
+
+  for (const [label, bytes] of [
+    ["direct return_call", directHostile],
+    ["indirect return_call_indirect", indirectHostile],
+  ] as const) {
+    const t0 = Date.now();
+    const v1 = validateWasmModuleBytes(bytes, { features: TAIL_FEATURES });
+    assert.equal(v1.ok, false, `${label}: validateWasmModuleBytes must refuse over-budget module`);
+    assert.equal(v1.code, "wasm-validation-budget", `${label}: validateWasmModuleBytes budget code`);
+
+    const dec = decodeInterpModule(Uint8Array.from(bytes), { features: TAIL_FEATURES });
+    assert.equal(dec.ok, true, `${label}: interp decode should succeed before validation`);
+    const v2 = dec.ok ? validateWasmModule(dec.module) : null;
+    if (v2 !== null) {
+      assert.equal(v2.ok, false, `${label}: interp validateWasmModule must refuse over-budget module`);
+      if (!v2.ok) assert.ok(v2.detail.includes("budget"), `${label}: expected budget detail, got ${v2.detail}`);
+    }
+    assert.ok(Date.now() - t0 < 5000, `${label}: over-budget validation refusal must finish quickly`);
+  }
+
+  // Test verifyWasmModuleLeaf work budget (MAX_MODULE_VERIFY_WORK = 250,000) with a <1 KiB body
+  // (300 unreachable wide tail calls * 1,000 results = 300,000 > 250,000; passes validators' 4M budget and 8 KiB slot cap).
+  const modVerifyBody: number[] = [0x00];
+  for (let i = 0; i < 300; i++) modVerifyBody.push(0x12, 0x00);
+  const modVerifyHostile = Array.from(
+    buildWasm({
+      funcs: [
+        { params: [], results: wideResults, body: [0x00] },
+        { name: "spam_ver", params: [], results: wideResults, body: modVerifyBody },
+      ],
+    }),
+  );
+  const modVerifyIndBody: number[] = [0x00];
+  for (let i = 0; i < 300; i++) modVerifyIndBody.push(0x13, 0x00, 0x00);
+  const modVerifyIndHostile = Array.from(
+    buildWasm({
+      tables: [{ elemType: T_FUNCREF, min: 1, max: 1 }],
+      elems: [{ mode: "active", tableIdx: 0, offsetExpr: i32Const(0), funcIndices: [0] }],
+      funcs: [
+        { params: [], results: wideResults, body: [0x00] },
+        { name: "spam_ver_ind", params: [], results: wideResults, body: modVerifyIndBody },
+      ],
+    }),
+  );
+  for (const [label, bytes] of [
+    ["module direct return_call", modVerifyHostile],
+    ["module indirect return_call_indirect", modVerifyIndHostile],
+  ] as const) {
+    const t0 = Date.now();
+    const v3 = verifyWasmModuleLeaf(bytes, { profile: WASM32_SIMD_PROFILE, features: TAIL_FEATURES });
+    assert.equal(v3.ok, false, `${label}: verifyWasmModuleLeaf must refuse over-budget module`);
+    assert.equal(v3.code, "wasm-verify-budget", `${label}: expected wasm-verify-budget, got ${v3.code}`);
+    assert.ok(Date.now() - t0 < 5000, `${label}: verifier over-budget refusal must finish quickly`);
+  }
+
+  // Also directly exercise verifyWasmLeaf standalone verifier work budget (300 * 1000 = 300,000 > 250,000).
+  const wideValTypes = new Array<"i32">(1000).fill("i32");
+  const leafBodyBytes: number[] = [0x00, 0x00]; // 0 locals, unreachable
+  for (let i = 0; i < 300; i++) leafBodyBytes.push(0x12, 0x01);
+  leafBodyBytes.push(0x0b);
+  const standaloneRes = verifyWasmLeaf(leafBodyBytes, {
+    profile: WASM32_SIMD_PROFILE,
+    features: TAIL_FEATURES,
+    signature: { params: [], results: wideValTypes },
+    callContext: {
+      selfIndex: 0,
+      callees: [{ index: 1, params: [], results: wideValTypes, pure: true, calls: [] }],
+    },
+  });
+  assert.equal(standaloneRes.ok, false, "standalone verifyWasmLeaf must refuse over-budget wide tail calls");
+  assert.equal(standaloneRes.code, "wasm-verify-budget");
 });
