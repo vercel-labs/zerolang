@@ -1,0 +1,31 @@
+0000: 00 61 73 6d                                                                                              ; magic \0asm
+0004: 01 00 00 00                                                                                              ; version 1
+0008: 01 07                                                                                                    ; type section
+000a: 01 60 02 7f 7f 01 7f                                                                                     ; (i32, i32) -> i32
+0011: 03 02                                                                                                    ; function section
+0013: 01 00                                                                                                    ; 1 func: type 0
+0015: 05 04                                                                                                    ; memory section
+0017: 01 01 01 01                                                                                              ; 1 mem: min=1 max=1
+001b: 07 1c                                                                                                    ; export section
+001d: 02                                                                                                       ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                               ; export "memory" mem 0
+0027: 0f 72 65 71 5f 6c 69 6e 65 5f 6d 65 74 68 6f 64 00 00                                                    ; export "req_line_method" func 0
+0039: 0a ed 01                                                                                                 ; code section
+003c: 01                                                                                                       ; 1 body
+003d: ea 01                                                                                                    ; body size
+003f: 01 01 7f                                                                                                 ; 1 i32 local: 2=w
+0042: 20 01 41 04 49 04 40 41 00 0f 0b                                                                         ; if len < 4 return 0
+004d: 20 00 28 00 00 22 02                                                                                     ; w = u32le(buf[0..4])
+0054: 41 c7 8a d1 82 02 46 04 40 41 01 0f 0b                                                                   ; "GET " -> 1
+0061: 20 02 41 d0 aa d1 82 02 46 04 40 41 03 0f 0b                                                             ; "PUT " -> 3
+0070: 20 01 41 05 49 04 40 41 00 0f 0b                                                                         ; if len < 5 return 0
+007b: 20 02 41 d0 9e cd a2 05 46 20 00 2d 00 04 41 20 46 71 04 40 41 02 0f 0b                                  ; "POST " -> 2
+0093: 20 02 41 c8 8a 85 a2 04 46 20 00 2d 00 04 41 20 46 71 04 40 41 05 0f 0b                                  ; "HEAD " -> 5
+00ab: 20 01 41 06 49 04 40 41 00 0f 0b                                                                         ; if len < 6 return 0
+00b6: 20 02 41 d0 82 d1 9a 04 46 20 00 2f 00 04 41 c8 c0 00 46 71 04 40 41 06 0f 0b                            ; "PATCH " -> 6
+00d0: 20 01 41 07 49 04 40 41 00 0f 0b                                                                         ; if len < 7 return 0
+00db: 20 02 41 c4 8a b1 aa 04 46 20 00 2f 00 04 41 d4 8a 01 46 71 20 00 2d 00 06 41 20 46 71 04 40 41 04 0f 0b ; "DELETE " -> 4
+00fe: 20 01 41 08 49 04 40 41 00 0f 0b                                                                         ; if len < 8 return 0
+0109: 20 02 41 cf a0 d1 ca 04 46 20 00 28 00 04 41 cf 9c cd 82 02 46 71 04 40 41 07 0f 0b                      ; "OPTIONS " -> 7
+0125: 41 00 0f                                                                                                 ; return 0
+0128: 0b                                                                                                       ; end
