@@ -1,0 +1,323 @@
+; shade/sky_atmosphere@0.0.0 — Physical Rayleigh/Mie sky, soft sun corona & finite-distance aerial perspective
+; ABI:
+; xmm0 = ray_dir    (unit vec4f: dx, dy, dz, 0)
+; xmm1 = sun_dir    (unit vec4f: sx, sy, sz, 0)
+; xmm2 = atm_params (vec4f: dist_m, cam_alt_m, fog_density, sun_strength)
+; -> xmm0 = (r, g, b, transmittance)
+; When dist_m <= 0: infinite sky radiance (Rayleigh + HG Mie + soft corona * sun_strength), lane3 = 0.0
+; When dist_m > 0:  finite-distance height-exponential aerial perspective (inscatter_rgb, T in (0,1])
+; Pure register-only SSE2 (zerolang-simd-v1), 0 stack, 0 rodata, 0 loops.
+
+; Helper: fast C2 exp(-u) for u >= 0 is 1 / (1 + u*(1 + u*(0.5 + u*0.16666667)))
+; Extract scalars:
+; xmm3 = cos_th = clamp(dot3(ray_dir, sun_dir), -1.0, 1.0)
+; xmm4 = dy = max(ray_dir.y, 0.0)
+; xmm5 = sy = max(sun_dir.y, 0.0)
+; xmm6 = dist_m = atm_params.x
+
+; dot3(xmm0, xmm1) -> xmm3
+0000: 0f 28 d8          ; movaps xmm3, xmm0
+0003: 0f 59 d9          ; mulps xmm3, xmm1 ; componentwise product
+0006: 66 0f 70 e3 55    ; pshufd xmm4, xmm3, 0x55 ; lane 1
+000b: 66 0f 70 eb aa    ; pshufd xmm5, xmm3, 0xaa ; lane 2
+0010: f3 0f 58 dc       ; addss xmm3, xmm4
+0014: f3 0f 58 dd       ; addss xmm3, xmm5 ; dot3
+0018: b8 00 00 80 bf    ; mov eax, 0xbf800000 ; -1.0
+001d: 66 0f 6e e0       ; movd xmm4, eax
+0021: f3 0f 5f dc       ; maxss xmm3, xmm4
+0025: b8 00 00 80 3f    ; mov eax, 0x3f800000 ; 1.0
+002a: 66 44 0f 6e f8    ; movd xmm15, eax ; xmm15 = 1.0 (kept constant!)
+002f: f3 41 0f 5d df    ; minss xmm3, xmm15 ; cos_th in [-1, 1]
+
+; xmm4 = ray_dir.y (raw), xmm5 = max(sun_dir.y, 0.0), xmm6 = dist_m
+0034: 66 0f 70 e0 55    ; pshufd xmm4, xmm0, 0x55 ; ray_dir.y
+0039: 66 0f 70 e9 55    ; pshufd xmm5, xmm1, 0x55 ; sun_dir.y
+003e: 45 0f 57 f6       ; xorps xmm14, xmm14 ; xmm14 = 0.0 (kept constant!)
+0042: f3 41 0f 5f ee    ; maxss xmm5, xmm14 ; sy >= 0
+0047: 0f 28 f2          ; movaps xmm6, xmm2 ; lane0 = dist_m
+
+; Compute Henyey-Greenstein Mie phase (g=0.76) -> xmm7:
+; denom = 1.5776 - 1.52 * cos_th; phase = 0.4224 / (denom * sqrt(denom))
+004a: b8 5c 8f c2 3f    ; mov eax, 0x3fc28f5c ; 1.52
+004f: 66 0f 6e f8       ; movd xmm7, eax
+0053: f3 0f 59 fb       ; mulss xmm7, xmm3 ; 1.52 * cos_th
+0057: b8 ea ef c9 3f    ; mov eax, 0x3fc9efea ; 1.5776
+005c: 66 44 0f 6e c0    ; movd xmm8, eax
+0061: f3 44 0f 5c c7    ; subss xmm8, xmm7 ; denom
+0066: f3 45 0f 51 c8    ; sqrtss xmm9, xmm8 ; sqrt(denom)
+006b: f3 45 0f 59 c1    ; mulss xmm8, xmm9 ; denom^1.5
+0070: b8 e6 43 d8 3e    ; mov eax, 0x3ed843e6 ; 0.4224
+0075: 66 0f 6e f8       ; movd xmm7, eax
+0079: f3 41 0f 5e f8    ; divss xmm7, xmm8 ; phase -> xmm7
+
+; sunset_warmth = clamp(1.0 - sy * 1.4, 0.0, 1.0) -> xmm8
+007e: b8 33 33 b3 3f    ; mov eax, 0x3fb33333 ; 1.4
+0083: 66 44 0f 6e c0    ; movd xmm8, eax
+0088: f3 44 0f 59 c5    ; mulss xmm8, xmm5 ; sy * 1.4
+008d: 45 0f 28 cf       ; movaps xmm9, xmm15 ; 1.0
+0091: f3 45 0f 5c c8    ; subss xmm9, xmm8 ; 1.0 - 1.4*sy
+0096: f3 45 0f 5f ce    ; maxss xmm9, xmm14
+009b: f3 45 0f 5d cf    ; minss xmm9, xmm15 ; xmm9 = sunset_warmth
+
+; Branch on dist_m > 0 -> aerial_persp
+00a0: 41 0f 2e f6       ; ucomiss xmm6, xmm14 ; dist_m > 0?
+00a4: 0f 87 1b 02 00 00 ; ja aerial_persp
+
+; ==================== INFINITE SKY DOME (dist_m <= 0) ====================
+; dy_pos = max(ray_dir.y, 0.0) -> xmm4
+00aa: f3 41 0f 5f e6    ; maxss xmm4, xmm14
+
+; zenith_factor = sqrt(dy_pos) -> xmm8
+00af: f3 44 0f 51 c4    ; sqrtss xmm8, xmm4
+
+; horizon_glow = exp_fast(5.5 * dy_pos) -> xmm10
+00b4: b8 00 00 b0 40    ; mov eax, 0x40b00000 ; 5.5
+00b9: 66 44 0f 6e d0    ; movd xmm10, eax
+00be: f3 44 0f 59 d4    ; mulss xmm10, xmm4 ; u = 5.5 * dy_pos
+00c3: b8 ab aa 2a 3e    ; mov eax, 0x3e2aaaab ; 1/6
+00c8: 66 44 0f 6e d8    ; movd xmm11, eax
+00cd: f3 45 0f 59 da    ; mulss xmm11, xmm10 ; u/6
+00d2: b8 00 00 00 3f    ; mov eax, 0x3f000000 ; 0.5
+00d7: 66 44 0f 6e e0    ; movd xmm12, eax
+00dc: f3 45 0f 58 dc    ; addss xmm11, xmm12 ; 0.5 + u/6
+00e1: f3 45 0f 59 da    ; mulss xmm11, xmm10
+00e6: f3 45 0f 58 df    ; addss xmm11, xmm15 ; 1 + u*(0.5 + u/6)
+00eb: f3 45 0f 59 da    ; mulss xmm11, xmm10
+00f0: f3 45 0f 58 df    ; addss xmm11, xmm15 ; denom
+00f5: 45 0f 28 d7       ; movaps xmm10, xmm15 ; 1.0
+00f9: f3 45 0f 5e d3    ; divss xmm10, xmm11 ; horizon_glow -> xmm10
+
+; Build Rayleigh horizon & zenith RGB scalars -> (xmm0=r, xmm1=g, xmm5=b)
+; one_minus_zf = 1 - zenith_factor -> xmm11
+00fe: 45 0f 28 df       ; movaps xmm11, xmm15
+0102: f3 45 0f 5c d8    ; subss xmm11, xmm8 ; 1 - zf
+
+; R: hz_r = 0.52 + 0.42*sw; r = hz_r*(1-zf) + 0.09*zf
+0107: b8 3d 0a d7 3e    ; mov eax, 0x3ed70a3d ; 0.42
+010c: 66 0f 6e c0       ; movd xmm0, eax
+0110: f3 41 0f 59 c1    ; mulss xmm0, xmm9 ; 0.42*sw
+0115: b8 b8 1e 05 3f    ; mov eax, 0x3f051eb8 ; 0.52
+011a: 66 44 0f 6e e0    ; movd xmm12, eax
+011f: f3 41 0f 58 c4    ; addss xmm0, xmm12 ; hz_r
+0124: f3 41 0f 59 c3    ; mulss xmm0, xmm11 ; hz_r*(1-zf)
+0129: b8 ec 51 b8 3d    ; mov eax, 0x3db851ec ; 0.09
+012e: 66 44 0f 6e e0    ; movd xmm12, eax
+0133: f3 45 0f 59 e0    ; mulss xmm12, xmm8 ; 0.09*zf
+0138: f3 41 0f 58 c4    ; addss xmm0, xmm12 ; R -> xmm0
+
+; G: hz_g = 0.62 + 0.14*sw; g = hz_g*(1-zf) + 0.22*zf
+013d: b8 29 5c 0f 3e    ; mov eax, 0x3e0f5c29 ; 0.14
+0142: 66 0f 6e c8       ; movd xmm1, eax
+0146: f3 41 0f 59 c9    ; mulss xmm1, xmm9
+014b: b8 52 b8 1e 3f    ; mov eax, 0x3f1eb852 ; 0.62
+0150: 66 44 0f 6e e0    ; movd xmm12, eax
+0155: f3 41 0f 58 cc    ; addss xmm1, xmm12
+015a: f3 41 0f 59 cb    ; mulss xmm1, xmm11
+015f: b8 ae 47 61 3e    ; mov eax, 0x3e6147ae ; 0.22
+0164: 66 44 0f 6e e0    ; movd xmm12, eax
+0169: f3 45 0f 59 e0    ; mulss xmm12, xmm8
+016e: f3 41 0f 58 cc    ; addss xmm1, xmm12 ; G -> xmm1
+
+; B: hz_b = 0.74 - 0.18*sw; b = hz_b*(1-zf) + 0.56*zf
+0173: b8 ec 51 38 be    ; mov eax, 0xbe3851ec ; -0.18
+0178: 66 0f 6e e8       ; movd xmm5, eax
+017c: f3 41 0f 59 e9    ; mulss xmm5, xmm9
+0181: b8 a4 70 3d 3f    ; mov eax, 0x3f3d70a4 ; 0.74
+0186: 66 44 0f 6e e0    ; movd xmm12, eax
+018b: f3 41 0f 58 ec    ; addss xmm5, xmm12
+0190: f3 41 0f 59 eb    ; mulss xmm5, xmm11
+0195: b8 29 5c 0f 3f    ; mov eax, 0x3f0f5c29 ; 0.56
+019a: 66 44 0f 6e e0    ; movd xmm12, eax
+019f: f3 45 0f 59 e0    ; mulss xmm12, xmm8
+01a4: f3 41 0f 58 ec    ; addss xmm5, xmm12 ; B -> xmm5
+
+; Add Mie forward scatter: mie_w = phase * (0.14 + 0.28 * horizon_glow) -> xmm7
+01a9: b8 29 5c 8f 3e    ; mov eax, 0x3e8f5c29 ; 0.28
+01ae: 66 44 0f 6e e0    ; movd xmm12, eax
+01b3: f3 45 0f 59 e2    ; mulss xmm12, xmm10
+01b8: b8 29 5c 0f 3e    ; mov eax, 0x3e0f5c29 ; 0.14
+01bd: 66 44 0f 6e e8    ; movd xmm13, eax
+01c2: f3 45 0f 58 e5    ; addss xmm12, xmm13
+01c7: f3 41 0f 59 fc    ; mulss xmm7, xmm12 ; mie_w -> xmm7
+
+; R += mie_w * 1.25, G += mie_w * 0.78, B += mie_w * 0.40
+01cc: b8 00 00 a0 3f    ; mov eax, 0x3fa00000 ; 1.25
+01d1: 66 44 0f 6e e0    ; movd xmm12, eax
+01d6: f3 44 0f 59 e7    ; mulss xmm12, xmm7
+01db: f3 41 0f 58 c4    ; addss xmm0, xmm12
+
+01e0: b8 14 ae 47 3f    ; mov eax, 0x3f47ae14 ; 0.78
+01e5: 66 44 0f 6e e0    ; movd xmm12, eax
+01ea: f3 44 0f 59 e7    ; mulss xmm12, xmm7
+01ef: f3 41 0f 58 cc    ; addss xmm1, xmm12
+
+01f4: b8 cd cc cc 3e    ; mov eax, 0x3ecccccd ; 0.40
+01f9: 66 44 0f 6e e0    ; movd xmm12, eax
+01fe: f3 44 0f 59 e7    ; mulss xmm12, xmm7
+0203: f3 41 0f 58 ec    ; addss xmm5, xmm12
+
+; Soft multi-lobe sun corona (if sun_strength > 0):
+; sun_strength = atm_params.w -> xmm6
+0208: 66 0f 70 f2 ff    ; pshufd xmm6, xmm2, 0xff ; sun_strength
+020d: 41 0f 2e f6       ; ucomiss xmm6, xmm14
+0211: 0f 86 a3 00 00 00 ; jbe pack_sky_zero
+
+; u = max(1.0 - cos_th, 0.0) -> xmm7
+0217: 41 0f 28 ff       ; movaps xmm7, xmm15
+021b: f3 0f 5c fb       ; subss xmm7, xmm3
+021f: f3 41 0f 5f fe    ; maxss xmm7, xmm14
+
+; halo_wide = 0.65 / (1 + 380*u)^2 -> xmm8
+0224: b8 00 00 be 43    ; mov eax, 0x43be0000 ; 380.0
+0229: 66 44 0f 6e c0    ; movd xmm8, eax
+022e: f3 44 0f 59 c7    ; mulss xmm8, xmm7
+0233: f3 45 0f 58 c7    ; addss xmm8, xmm15
+0238: f3 45 0f 59 c0    ; mulss xmm8, xmm8
+023d: b8 66 66 26 3f    ; mov eax, 0x3f266666 ; 0.65
+0242: 66 44 0f 6e d8    ; movd xmm11, eax
+0247: f3 45 0f 5e d8    ; divss xmm11, xmm8 ; halo_wide -> xmm11
+
+; halo_core = 9.5 / (1 + 6500*u)^2 -> xmm8
+024c: b8 00 20 cb 45    ; mov eax, 0x45cb2000 ; 6500.0
+0251: 66 44 0f 6e c0    ; movd xmm8, eax
+0256: f3 44 0f 59 c7    ; mulss xmm8, xmm7
+025b: f3 45 0f 58 c7    ; addss xmm8, xmm15
+0260: f3 45 0f 59 c0    ; mulss xmm8, xmm8
+0265: b8 00 00 18 41    ; mov eax, 0x41180000 ; 9.5
+026a: 66 44 0f 6e e0    ; movd xmm12, eax
+026f: f3 45 0f 5e e0    ; divss xmm12, xmm8 ; halo_core -> xmm12
+
+; total sun = sun_strength * (halo_wide + halo_core) -> xmm11
+0274: f3 45 0f 58 dc    ; addss xmm11, xmm12
+0279: f3 44 0f 59 de    ; mulss xmm11, xmm6
+
+; R += sun * 1.80, G += sun * 1.24, B += sun * 0.68
+027e: b8 66 66 e6 3f    ; mov eax, 0x3fe66666 ; 1.80
+0283: 66 44 0f 6e e0    ; movd xmm12, eax
+0288: f3 45 0f 59 e3    ; mulss xmm12, xmm11
+028d: f3 41 0f 58 c4    ; addss xmm0, xmm12
+
+0292: b8 52 b8 9e 3f    ; mov eax, 0x3f9eb852 ; 1.24
+0297: 66 44 0f 6e e0    ; movd xmm12, eax
+029c: f3 45 0f 59 e3    ; mulss xmm12, xmm11
+02a1: f3 41 0f 58 cc    ; addss xmm1, xmm12
+
+02a6: b8 7b 14 2e 3f    ; mov eax, 0x3f2e147b ; 0.68
+02ab: 66 44 0f 6e e0    ; movd xmm12, eax
+02b0: f3 45 0f 59 e3    ; mulss xmm12, xmm11
+02b5: f3 41 0f 58 ec    ; addss xmm5, xmm12
+
+; pack (xmm0=r, xmm1=g, xmm5=b, xmm14=0.0) -> xmm0
+02ba: 0f 14 c1          ; pack_sky_zero: unpcklps xmm0, xmm1 ; (r, g, _, _)
+02bd: 41 0f 14 ee       ; unpcklps xmm5, xmm14 ; (b, 0.0, _, _)
+02c1: 0f 16 c5          ; movlhps xmm0, xmm5 ; (r, g, b, 0.0)
+02c4: c3                ; ret
+
+; ==================== FINITE-DISTANCE AERIAL PERSPECTIVE (dist_m > 0) ====================
+; xmm6 = dist_m, xmm4 = ray_dir.y, xmm7 = HG phase, xmm9 = sunset_warmth
+; cam_alt = max(atm_params.y, 0.0) -> xmm8
+; fog_density = max(atm_params.z, 0.0) -> xmm10
+02c5: 66 44 0f 70 c2 55 ; aerial_persp: pshufd xmm8, xmm2, 0x55 ; cam_alt_m
+02cb: f3 45 0f 5f c6    ; maxss xmm8, xmm14
+02d0: 66 44 0f 70 d2 aa ; pshufd xmm10, xmm2, 0xaa ; fog_density
+02d6: f3 45 0f 5f d6    ; maxss xmm10, xmm14
+
+; avg_h = max(cam_alt + 0.5 * dy * dist_m, 0.0) -> xmm8
+02db: b8 00 00 00 3f    ; mov eax, 0x3f000000 ; 0.5
+02e0: 66 44 0f 6e d8    ; movd xmm11, eax
+02e5: f3 44 0f 59 dc    ; mulss xmm11, xmm4 ; 0.5 * dy
+02ea: f3 44 0f 59 de    ; mulss xmm11, xmm6 ; 0.5 * dy * dist_m
+02ef: f3 45 0f 58 c3    ; addss xmm8, xmm11
+02f4: f3 45 0f 5f c6    ; maxss xmm8, xmm14 ; avg_h >= 0
+
+; h_atten = exp_fast(avg_h / 950.0) -> xmm8
+02f9: b8 00 80 6d 44    ; mov eax, 0x446d8000 ; 950.0
+02fe: 66 44 0f 6e d8    ; movd xmm11, eax
+0303: f3 45 0f 5e c3    ; divss xmm8, xmm11 ; u = avg_h / 950.0
+0308: b8 ab aa 2a 3e    ; mov eax, 0x3e2aaaab ; 1/6
+030d: 66 44 0f 6e d8    ; movd xmm11, eax
+0312: f3 45 0f 59 d8    ; mulss xmm11, xmm8
+0317: b8 00 00 00 3f    ; mov eax, 0x3f000000 ; 0.5
+031c: 66 44 0f 6e e0    ; movd xmm12, eax
+0321: f3 45 0f 58 dc    ; addss xmm11, xmm12
+0326: f3 45 0f 59 d8    ; mulss xmm11, xmm8
+032b: f3 45 0f 58 df    ; addss xmm11, xmm15
+0330: f3 45 0f 59 d8    ; mulss xmm11, xmm8
+0335: f3 45 0f 58 df    ; addss xmm11, xmm15
+033a: 45 0f 28 c7       ; movaps xmm8, xmm15
+033e: f3 45 0f 5e c3    ; divss xmm8, xmm11 ; h_atten -> xmm8
+
+; tau = dist_m * fog_density * (0.28 + 0.72 * h_atten) -> xmm8
+0343: b8 ec 51 38 3f    ; mov eax, 0x3f3851ec ; 0.72
+0348: 66 44 0f 6e d8    ; movd xmm11, eax
+034d: f3 45 0f 59 c3    ; mulss xmm8, xmm11
+0352: b8 29 5c 8f 3e    ; mov eax, 0x3e8f5c29 ; 0.28
+0357: 66 44 0f 6e d8    ; movd xmm11, eax
+035c: f3 45 0f 58 c3    ; addss xmm8, xmm11
+0361: f3 45 0f 59 c2    ; mulss xmm8, xmm10 ; * fog_density
+0366: f3 44 0f 59 c6    ; mulss xmm8, xmm6 ; tau -> xmm8
+
+; T = exp_fast(tau) -> xmm4; one_minus_T = 1.0 - T -> xmm6
+036b: b8 ab aa 2a 3e    ; mov eax, 0x3e2aaaab ; 1/6
+0370: 66 44 0f 6e d8    ; movd xmm11, eax
+0375: f3 45 0f 59 d8    ; mulss xmm11, xmm8
+037a: b8 00 00 00 3f    ; mov eax, 0x3f000000 ; 0.5
+037f: 66 44 0f 6e e0    ; movd xmm12, eax
+0384: f3 45 0f 58 dc    ; addss xmm11, xmm12
+0389: f3 45 0f 59 d8    ; mulss xmm11, xmm8
+038e: f3 45 0f 58 df    ; addss xmm11, xmm15
+0393: f3 45 0f 59 d8    ; mulss xmm11, xmm8
+0398: f3 45 0f 58 df    ; addss xmm11, xmm15
+039d: 41 0f 28 e7       ; movaps xmm4, xmm15
+03a1: f3 41 0f 5e e3    ; divss xmm4, xmm11 ; T in (0, 1] -> xmm4
+03a6: 41 0f 28 f7       ; movaps xmm6, xmm15
+03aa: f3 0f 5c f4       ; subss xmm6, xmm4 ; 1 - T -> xmm6
+
+; haze_color = base_blue + warm_mie * min(phase * 0.25, 1.5)
+; mie_s = min(phase * 0.25, 1.5) * (0.55 + 0.45 * sunset_warmth) -> xmm7
+03ae: b8 00 00 80 3e    ; mov eax, 0x3e800000 ; 0.25
+03b3: 66 44 0f 6e d8    ; movd xmm11, eax
+03b8: f3 41 0f 59 fb    ; mulss xmm7, xmm11
+03bd: b8 00 00 c0 3f    ; mov eax, 0x3fc00000 ; 1.5
+03c2: 66 44 0f 6e d8    ; movd xmm11, eax
+03c7: f3 41 0f 5d fb    ; minss xmm7, xmm11
+03cc: b8 66 66 e6 3e    ; mov eax, 0x3ee66666 ; 0.45
+03d1: 66 44 0f 6e d8    ; movd xmm11, eax
+03d6: f3 45 0f 59 d9    ; mulss xmm11, xmm9
+03db: b8 cd cc 0c 3f    ; mov eax, 0x3f0ccccd ; 0.55
+03e0: 66 44 0f 6e e0    ; movd xmm12, eax
+03e5: f3 45 0f 58 dc    ; addss xmm11, xmm12
+03ea: f3 41 0f 59 fb    ; mulss xmm7, xmm11 ; mie_s -> xmm7
+
+; inscatter_r = (1 - T) * (0.38 + mie_s * 1.40) -> xmm0
+03ef: b8 33 33 b3 3f    ; mov eax, 0x3fb33333 ; 1.40
+03f4: 66 0f 6e c0       ; movd xmm0, eax
+03f8: f3 0f 59 c7       ; mulss xmm0, xmm7
+03fc: b8 5c 8f c2 3e    ; mov eax, 0x3ec28f5c ; 0.38
+0401: 66 44 0f 6e d8    ; movd xmm11, eax
+0406: f3 41 0f 58 c3    ; addss xmm0, xmm11
+040b: f3 0f 59 c6       ; mulss xmm0, xmm6
+
+; inscatter_g = (1 - T) * (0.50 + mie_s * 0.88) -> xmm1
+040f: b8 ae 47 61 3f    ; mov eax, 0x3f6147ae ; 0.88
+0414: 66 0f 6e c8       ; movd xmm1, eax
+0418: f3 0f 59 cf       ; mulss xmm1, xmm7
+041c: b8 00 00 00 3f    ; mov eax, 0x3f000000 ; 0.50
+0421: 66 44 0f 6e d8    ; movd xmm11, eax
+0426: f3 41 0f 58 cb    ; addss xmm1, xmm11
+042b: f3 0f 59 ce       ; mulss xmm1, xmm6
+
+; inscatter_b = (1 - T) * (0.72 + mie_s * 0.44) -> xmm5
+042f: b8 ae 47 e1 3e    ; mov eax, 0x3ee147ae ; 0.44
+0434: 66 0f 6e e8       ; movd xmm5, eax
+0438: f3 0f 59 ef       ; mulss xmm5, xmm7
+043c: b8 ec 51 38 3f    ; mov eax, 0x3f3851ec ; 0.72
+0441: 66 44 0f 6e d8    ; movd xmm11, eax
+0446: f3 41 0f 58 eb    ; addss xmm5, xmm11
+044b: f3 0f 59 ee       ; mulss xmm5, xmm6
+
+; pack (r, g, b, T) -> xmm0
+044f: 0f 14 c1          ; unpcklps xmm0, xmm1 ; (r, g, _, _)
+0452: 0f 14 ec          ; unpcklps xmm5, xmm4 ; (b, T, _, _)
+0455: 0f 16 c5          ; movlhps xmm0, xmm5 ; (r, g, b, T)
+0458: c3                ; ret

@@ -1,0 +1,25 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "one",
+      "buffers": {},
+      "params": {
+        "x": {
+          "bytes": "0000803f"
+        }
+      },
+      "coverage": true
+    },
+    {
+      "name": "euler_e",
+      "buffers": {},
+      "params": {
+        "x": {
+          "bytes": "54f82d40"
+        }
+      },
+      "coverage": true
+    }
+  ]
+}

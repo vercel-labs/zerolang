@@ -1340,3 +1340,31 @@ test("security review regression: large dead-call cyclic SCC builds and shares S
   assert.equal(res.ok, true, `400-node dead-call SCC must verify cleanly: ${res.code}: ${res.message}`);
   assert.ok(elapsedMs < 2000, `400-node SCC verification took too long (${String(elapsedMs)}ms)`);
 });
+
+test("security review regression: many tiny acyclic functions sharing a wide result signature hit preflight work budget quickly", () => {
+  // 600 tiny acyclic functions (`unreachable`, 1 byte each) all sharing one 1,000-result signature
+  // (`600 * 1,000 = 600,000 > MAX_MODULE_VERIFY_WORK = 250,000`) MUST fail closed in preflight
+  // with `wasm-verify-budget` before per-function verification runs.
+  const wideResults: number[] = [];
+  for (let i = 0; i < 1000; i++) wideResults.push(I32);
+  const funcs: FnDef[] = [];
+  for (let i = 0; i < 600; i++) {
+    funcs.push({
+      typeIdx: 0,
+      exportName: `f${String(i)}`,
+      body: [0x00], // unreachable (polymorphic, satisfies 1,000 results in 1 byte)
+    });
+  }
+  const wideAcyclicWasm = buildWasm({
+    types: [{ params: [], results: wideResults }],
+    funcs,
+  });
+  const t0 = Date.now();
+  const res = verifyWasmModuleLeaf(wideAcyclicWasm, {
+    profile: WASM32_WASI_PROFILE,
+  });
+  const elapsedMs = Date.now() - t0;
+  assert.equal(res.ok, false, "600 tiny acyclic functions sharing a 1,000-result signature MUST fail closed");
+  assert.equal(res.code, "wasm-verify-budget", `expected wasm-verify-budget, got ${res.code}: ${res.message}`);
+  assert.ok(elapsedMs < 2000, `wide shared-signature acyclic refusal took too long (${String(elapsedMs)}ms)`);
+});

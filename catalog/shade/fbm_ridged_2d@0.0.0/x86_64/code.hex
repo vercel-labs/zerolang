@@ -1,0 +1,392 @@
+; shade/fbm_ridged_2d@0.0.0 — Rotated multi-octave hybrid fBm + ridged multifractal with slope erosion
+; ABI:
+; xmm0 = (x, y, lacunarity, gain)
+; xmm1 = (ridge_mix [0..1], erosion_k [>=0], 0, 0)
+; rdi  = octaves (u32, 1..8)
+; rsi  = seed (u32)
+; -> xmm0 = (height, dh_dx, dh_dy, ridge_acc)
+; Profile: zerolang-simd-v1, 80-byte aligned stack frame, 0 rodata, 0 calls.
+; Per octave i = 0..octaves-1:
+; 1. Evaluate C2 quintic 2D gradient noise (n, nx, ny) at (px, py) with seed_i = seed + i*1973
+; 2. Ridged value: r = 1 - |n|, r2 = r*r, dr = -2*r*sign(n), (rx, ry) = (dr*nx, dr*ny)
+; 3. Blend: v = (1 - ridge_mix)*n + ridge_mix*r2; (vx, vy) = (1 - ridge_mix)*(nx, ny) + ridge_mix*(rx, ry)
+; 4. World-space octave gradient via tracked rotation R^i = [[c, -s], [s, c]]:
+; gwx = freq * (c*vx + s*vy),  gwy = freq * (-s*vx + c*vy)
+; 5. Slope-weighted hydraulic erosion weight:
+; w = amp / (1 + erosion_k * (gx_world^2 + gy_world^2))
+; Accumulate: h_acc += w*v, gx_world += w*gwx, gy_world += w*gwy, ridge_acc += w*r2
+; 6. Advance octave:
+; (px', py') = lac * (0.8*px - 0.6*py + 13.7, 0.6*px + 0.8*py + 29.3)
+; (c', s')   = (0.8*c - 0.6*s, 0.6*c + 0.8*s)
+; amp *= gain, freq *= lac
+;
+; Stack frame (80 bytes):
+; [rsp+0x00..0x0f] = (px, py, lac, gain)
+; [rsp+0x10..0x1f] = (ridge_mix, erosion_k, amp, freq)
+; [rsp+0x20..0x2f] = (h_acc, gx_world, gy_world, ridge_acc)
+; [rsp+0x30..0x33] = rot_c (1.0), [rsp+0x34..0x37] = rot_s (0.0)
+; [rsp+0x38..0x3b] = base_seed (u32)
+
+0000: 48 83 ec 50          ; sub rsp, 80
+0004: 0f 11 04 24          ; movups xmmword [rsp], xmm0 ; (px, py, lac, gain)
+0008: 0f 11 4c 24 10       ; movups xmmword [rsp+0x10], xmm1 ; (ridge_mix, erosion_k, _, _)
+000d: 89 74 24 38          ; mov dword [rsp+0x38], esi ; base_seed
+
+; clamp ridge_mix in [0, 1], erosion_k >= 0
+0011: 0f 57 d2             ; xorps xmm2, xmm2 ; 0.0
+0014: f3 0f 10 44 24 10    ; movss xmm0, dword [rsp+0x10] ; ridge_mix
+001a: f3 0f 5f c2          ; maxss xmm0, xmm2
+001e: b8 00 00 80 3f       ; mov eax, 0x3f800000 ; 1.0
+0023: 66 0f 6e d8          ; movd xmm3, eax ; 1.0
+0027: f3 0f 5d c3          ; minss xmm0, xmm3
+002b: f3 0f 11 44 24 10    ; movss dword [rsp+0x10], xmm0
+0031: f3 0f 10 44 24 14    ; movss xmm0, dword [rsp+0x14] ; erosion_k
+0037: f3 0f 5f c2          ; maxss xmm0, xmm2
+003b: f3 0f 11 44 24 14    ; movss dword [rsp+0x14], xmm0
+
+; init amp=1.0, freq=1.0, h_acc=gx=gy=ridge_acc=0.0, rot_c=1.0, rot_s=0.0
+0041: f3 0f 11 5c 24 18    ; movss dword [rsp+0x18], xmm3 ; amp = 1.0
+0047: f3 0f 11 5c 24 1c    ; movss dword [rsp+0x1c], xmm3 ; freq = 1.0
+004d: 0f 11 54 24 20       ; movups xmmword [rsp+0x20], xmm2 ; accumulators = 0
+0052: f3 0f 11 5c 24 30    ; movss dword [rsp+0x30], xmm3 ; rot_c = 1.0
+0058: f3 0f 11 54 24 34    ; movss dword [rsp+0x34], xmm2 ; rot_s = 0.0
+
+; r11 = clamp(edi, 1, 8) (64-bit unsigned octave bound); rsi = 0 (outer rank reg)
+005e: 41 89 fb             ; mov r11d, edi
+0061: 49 83 fb 01          ; cmp r11, 1
+0065: 73 06                ; jae oct_ge1
+0067: 41 bb 01 00 00 00    ; mov r11d, 1
+006d: 49 83 fb 08          ; oct_ge1: cmp r11, 8
+0071: 76 06                ; jbe oct_le8
+0073: 41 bb 08 00 00 00    ; mov r11d, 8
+0079: 31 f6                ; oct_le8: xor esi, esi ; oct = 0
+
+; === outer octave loop: rsi = 0 .. r11-1 ===
+007b: 4c 39 de             ; oct_loop: cmp rsi, r11
+007e: 0f 83 23 04 00 00    ; jae oct_done
+
+; load px -> xmm0, py -> xmm1
+0084: f3 0f 10 04 24       ; movss xmm0, dword [rsp]
+0089: f3 0f 10 4c 24 04    ; movss xmm1, dword [rsp+0x04]
+
+; floor(px) -> r8d, fx -> xmm0; floor(py) -> r9d, fy -> xmm1
+008f: f3 0f 2c c0          ; cvttss2si eax, xmm0
+0093: f3 0f 2a d0          ; cvtsi2ss xmm2, eax
+0097: 0f 2e c2             ; ucomiss xmm0, xmm2
+009a: 73 02                ; jae fx_ok
+009c: ff c8                ; dec eax
+009e: 41 89 c0             ; fx_ok: mov r8d, eax
+00a1: f3 0f 2a d0          ; cvtsi2ss xmm2, eax
+00a5: f3 0f 5c c2          ; subss xmm0, xmm2
+
+00a9: f3 0f 2c c1          ; cvttss2si eax, xmm1
+00ad: f3 0f 2a d0          ; cvtsi2ss xmm2, eax
+00b1: 0f 2e ca             ; ucomiss xmm1, xmm2
+00b4: 73 02                ; jae fy_ok
+00b6: ff c8                ; dec eax
+00b8: 41 89 c1             ; fy_ok: mov r9d, eax
+00bb: f3 0f 2a d0          ; cvtsi2ss xmm2, eax
+00bf: f3 0f 5c ca          ; subss xmm1, xmm2
+
+; r10d = (base_seed + oct * 1973) * 0x55fdc781
+00c3: 69 c6 b5 07 00 00    ; imul eax, esi, 1973
+00c9: 03 44 24 38          ; add eax, dword [rsp+0x38]
+00cd: 44 69 d0 81 c7 fd 55 ; imul r10d, eax, 0x55fdc781
+
+; xmm9 = 1.0
+00d4: b8 00 00 80 3f       ; mov eax, 0x3f800000
+00d9: 66 44 0f 6e c8       ; movd xmm9, eax
+
+; ux -> xmm2, dux -> xmm4
+00de: b8 00 00 c0 40       ; mov eax, 0x40c00000 ; 6.0
+00e3: 66 0f 6e d0          ; movd xmm2, eax
+00e7: f3 0f 59 d0          ; mulss xmm2, xmm0
+00eb: b8 00 00 70 41       ; mov eax, 0x41700000 ; 15.0
+00f0: 66 0f 6e d8          ; movd xmm3, eax
+00f4: f3 0f 5c d3          ; subss xmm2, xmm3
+00f8: f3 0f 59 d0          ; mulss xmm2, xmm0
+00fc: b8 00 00 20 41       ; mov eax, 0x41200000 ; 10.0
+0101: 66 0f 6e d8          ; movd xmm3, eax
+0105: f3 0f 58 d3          ; addss xmm2, xmm3
+0109: 0f 28 d8             ; movaps xmm3, xmm0
+010c: f3 0f 59 d8          ; mulss xmm3, xmm0
+0110: f3 0f 59 d3          ; mulss xmm2, xmm3
+0114: f3 0f 59 d0          ; mulss xmm2, xmm0 ; ux
+
+0118: 0f 28 e0             ; movaps xmm4, xmm0
+011b: f3 41 0f 5c e1       ; subss xmm4, xmm9
+0120: f3 0f 59 e4          ; mulss xmm4, xmm4
+0124: f3 0f 59 e3          ; mulss xmm4, xmm3
+0128: b8 00 00 f0 41       ; mov eax, 0x41f00000 ; 30.0
+012d: 66 0f 6e d8          ; movd xmm3, eax
+0131: f3 0f 59 e3          ; mulss xmm4, xmm3 ; dux
+
+; uy -> xmm3, duy -> xmm5
+0135: b8 00 00 c0 40       ; mov eax, 0x40c00000
+013a: 66 0f 6e d8          ; movd xmm3, eax
+013e: f3 0f 59 d9          ; mulss xmm3, xmm1
+0142: b8 00 00 70 41       ; mov eax, 0x41700000
+0147: 66 0f 6e e8          ; movd xmm5, eax
+014b: f3 0f 5c dd          ; subss xmm3, xmm5
+014f: f3 0f 59 d9          ; mulss xmm3, xmm1
+0153: b8 00 00 20 41       ; mov eax, 0x41200000
+0158: 66 0f 6e e8          ; movd xmm5, eax
+015c: f3 0f 58 dd          ; addss xmm3, xmm5
+0160: 0f 28 e9             ; movaps xmm5, xmm1
+0163: f3 0f 59 e9          ; mulss xmm5, xmm1
+0167: f3 0f 59 dd          ; mulss xmm3, xmm5
+016b: f3 0f 59 d9          ; mulss xmm3, xmm1 ; uy
+
+016f: 0f 28 f1             ; movaps xmm6, xmm1
+0172: f3 41 0f 5c f1       ; subss xmm6, xmm9
+0177: f3 0f 59 f6          ; mulss xmm6, xmm6
+017b: f3 0f 59 ee          ; mulss xmm5, xmm6
+017f: b8 00 00 f0 41       ; mov eax, 0x41f00000
+0184: 66 0f 6e f0          ; movd xmm6, eax
+0188: f3 0f 59 ee          ; mulss xmm5, xmm6 ; duy
+
+; inner 4-corner loop: xmm6=n, xmm7=nx, xmm8=ny; ecx=0..3
+018c: 0f 57 f6             ; xorps xmm6, xmm6
+018f: 0f 57 ff             ; xorps xmm7, xmm7
+0192: 45 0f 57 c0          ; xorps xmm8, xmm8
+0196: 31 c9                ; xor ecx, ecx
+
+0198: 83 f9 04             ; c_loop: cmp ecx, 4
+019b: 0f 83 1b 01 00 00    ; jae c_done
+
+01a1: 89 c8                ; mov eax, ecx
+01a3: 83 e0 01             ; and eax, 1 ; corner_x
+01a6: 89 ca                ; mov edx, ecx
+01a8: c1 ea 01             ; shr edx, 1 ; corner_y
+
+01ab: 44 01 c0             ; add eax, r8d ; ix + corner_x
+01ae: 69 c0 b1 67 56 16    ; imul eax, eax, 0x165667b1
+01b4: 44 01 ca             ; add edx, r9d ; iy + corner_y
+01b7: 69 d2 2f eb d4 27    ; imul edx, edx, 0x27d4eb2f
+01bd: 01 d0                ; add eax, edx
+01bf: 44 01 d0             ; add eax, r10d
+01c2: 89 c2                ; mov edx, eax
+01c4: c1 ea 0d             ; shr edx, 13
+01c7: 31 d0                ; xor eax, edx
+01c9: 69 c0 61 9f f1 4b    ; imul eax, eax, 0x4bf19f61
+
+01cf: ba 00 00 00 3c       ; mov edx, 0x3c000000 ; 1/128
+01d4: 66 44 0f 6e d2       ; movd xmm10, edx
+01d9: 89 c2                ; mov edx, eax
+01db: 81 e2 ff 00 00 00    ; and edx, 0xff
+01e1: 81 ea 80 00 00 00    ; sub edx, 128
+01e7: f3 44 0f 2a da       ; cvtsi2ss xmm11, edx
+01ec: f3 45 0f 59 da       ; mulss xmm11, xmm10 ; gx
+
+01f1: c1 e8 08             ; shr eax, 8
+01f4: 25 ff 00 00 00       ; and eax, 0xff
+01f9: 2d 80 00 00 00       ; sub eax, 128
+01fe: f3 44 0f 2a e0       ; cvtsi2ss xmm12, eax
+0203: f3 45 0f 59 e2       ; mulss xmm12, xmm10 ; gy
+
+0208: f6 c1 01             ; test cl, 1
+020b: 75 18                ; jne cx_one
+020d: 44 0f 28 e8          ; movaps xmm13, xmm0
+0211: 45 0f 28 f1          ; movaps xmm14, xmm9
+0215: f3 44 0f 5c f2       ; subss xmm14, xmm2
+021a: 45 0f 57 ff          ; xorps xmm15, xmm15
+021e: f3 44 0f 5c fc       ; subss xmm15, xmm4
+0223: eb 11                ; jmp cx_done
+0225: 44 0f 28 e8          ; cx_one: movaps xmm13, xmm0
+0229: f3 45 0f 5c e9       ; subss xmm13, xmm9
+022e: 44 0f 28 f2          ; movaps xmm14, xmm2
+0232: 44 0f 28 fc          ; movaps xmm15, xmm4
+
+0236: f3 45 0f 59 eb       ; cx_done: mulss xmm13, xmm11 ; gx * delta_x
+023b: 44 0f 28 d1          ; movaps xmm10, xmm1
+023f: f6 c1 02             ; test cl, 2
+0242: 74 05                ; je dy_done
+0244: f3 45 0f 5c d1       ; subss xmm10, xmm9
+0249: f3 45 0f 59 d4       ; dy_done: mulss xmm10, xmm12
+024e: f3 45 0f 58 ea       ; addss xmm13, xmm10 ; dot
+
+0253: f3 45 0f 59 de       ; mulss xmm11, xmm14
+0258: f3 45 0f 59 fd       ; mulss xmm15, xmm13
+025d: f3 45 0f 58 df       ; addss xmm11, xmm15 ; tx
+
+0262: f6 c1 02             ; test cl, 2
+0265: 75 14                ; jne cy_one
+0267: 45 0f 28 d1          ; movaps xmm10, xmm9
+026b: f3 44 0f 5c d3       ; subss xmm10, xmm3
+0270: 45 0f 57 ff          ; xorps xmm15, xmm15
+0274: f3 44 0f 5c fd       ; subss xmm15, xmm5
+0279: eb 08                ; jmp cy_done
+027b: 44 0f 28 d3          ; cy_one: movaps xmm10, xmm3
+027f: 44 0f 28 fd          ; movaps xmm15, xmm5
+
+0283: f3 45 0f 59 da       ; cy_done: mulss xmm11, xmm10
+0288: f3 41 0f 58 fb       ; addss xmm7, xmm11 ; nx
+028d: f3 45 0f 59 e2       ; mulss xmm12, xmm10
+0292: f3 45 0f 59 fd       ; mulss xmm15, xmm13
+0297: f3 45 0f 58 e7       ; addss xmm12, xmm15
+029c: f3 45 0f 59 e6       ; mulss xmm12, xmm14
+02a1: f3 45 0f 58 c4       ; addss xmm8, xmm12 ; ny
+02a6: f3 45 0f 59 ee       ; mulss xmm13, xmm14
+02ab: f3 45 0f 59 ea       ; mulss xmm13, xmm10
+02b0: f3 41 0f 58 f5       ; addss xmm6, xmm13 ; n
+
+02b5: ff c1                ; inc ecx
+02b7: e9 dc fe ff ff       ; jmp c_loop
+
+; === post-octave blend, world gradient, erosion damping, accumulation ===
+; xmm6 = n, xmm7 = nx, xmm8 = ny, xmm9 = 1.0
+; ridged: r = 1 - |n| -> xmm0, r2 = r*r -> xmm1, dr = -2*r*sign(n) -> xmm2
+02bc: b8 ff ff ff 7f       ; c_done: mov eax, 0x7fffffff ; abs mask
+02c1: 66 0f 6e d8          ; movd xmm3, eax
+02c5: 0f 28 c6             ; movaps xmm0, xmm6 ; n
+02c8: 0f 54 c3             ; andps xmm0, xmm3 ; |n|
+02cb: 41 0f 28 c9          ; movaps xmm1, xmm9 ; 1.0
+02cf: f3 0f 5c c8          ; subss xmm1, xmm0 ; r = 1 - |n|
+02d3: 0f 28 c1             ; movaps xmm0, xmm1 ; r
+02d6: f3 0f 59 c9          ; mulss xmm1, xmm1 ; r2 = r*r
+; sign(n): if n < 0 then +2*r else -2*r -> xmm2
+02da: 0f 57 d2             ; xorps xmm2, xmm2 ; 0.0
+02dd: f3 0f 58 c0          ; addss xmm0, xmm0 ; 2*r
+02e1: 0f 2e f2             ; ucomiss xmm6, xmm2 ; n < 0?
+02e4: 72 06                ; jb sign_neg
+02e6: f3 0f 5c d0          ; subss xmm2, xmm0 ; -2*r
+02ea: eb 03                ; jmp sign_done
+02ec: 0f 28 d0             ; sign_neg: movaps xmm2, xmm0 ; +2*r
+
+; blend by ridge_mix ([rsp+0x10]):
+; v = (1 - rm)*n + rm*r2 -> xmm0
+; vx = (1 - rm)*nx + rm*(dr*nx) = nx * (1 - rm + rm*dr) -> xmm3
+; vy = ny * (1 - rm + rm*dr) -> xmm4
+02ef: f3 0f 10 6c 24 10    ; sign_done: movss xmm5, dword [rsp+0x10] ; rm
+02f5: 41 0f 28 c1          ; movaps xmm0, xmm9 ; 1.0
+02f9: f3 0f 5c c5          ; subss xmm0, xmm5 ; 1 - rm
+02fd: 0f 28 d8             ; movaps xmm3, xmm0 ; 1 - rm
+0300: f3 0f 59 c6          ; mulss xmm0, xmm6 ; (1 - rm)*n
+0304: 0f 28 e5             ; movaps xmm4, xmm5 ; rm
+0307: f3 0f 59 e1          ; mulss xmm4, xmm1 ; rm*r2
+030b: f3 0f 58 c4          ; addss xmm0, xmm4 ; v -> xmm0
+
+; grad scale = (1 - rm) + rm*dr -> xmm5; vx = scale*nx -> xmm3, vy = scale*ny -> xmm4
+030f: f3 0f 59 ea          ; mulss xmm5, xmm2 ; rm*dr
+0313: f3 0f 58 eb          ; addss xmm5, xmm3 ; scale = (1 - rm) + rm*dr
+0317: 0f 28 dd             ; movaps xmm3, xmm5
+031a: f3 0f 59 df          ; mulss xmm3, xmm7 ; vx -> xmm3
+031e: 0f 28 e5             ; movaps xmm4, xmm5
+0321: f3 41 0f 59 e0       ; mulss xmm4, xmm8 ; vy -> xmm4
+
+; world-space octave gradient via R^i = [[c, -s], [s, c]] (R^i^T = [[c, s], [-s, c]]):
+; gwx = freq * (c*vx + s*vy) -> xmm6
+; gwy = freq * (-s*vx + c*vy) -> xmm7
+0326: f3 0f 10 6c 24 30    ; movss xmm5, dword [rsp+0x30] ; c
+032c: f3 44 0f 10 54 24 34 ; movss xmm10, dword [rsp+0x34] ; s
+0333: f3 44 0f 10 5c 24 1c ; movss xmm11, dword [rsp+0x1c] ; freq
+
+033a: 0f 28 f5             ; movaps xmm6, xmm5 ; c
+033d: f3 0f 59 f3          ; mulss xmm6, xmm3 ; c*vx
+0341: 45 0f 28 e2          ; movaps xmm12, xmm10 ; s
+0345: f3 44 0f 59 e4       ; mulss xmm12, xmm4 ; s*vy
+034a: f3 41 0f 58 f4       ; addss xmm6, xmm12 ; c*vx + s*vy
+034f: f3 41 0f 59 f3       ; mulss xmm6, xmm11 ; gwx -> xmm6
+
+0354: 0f 28 fd             ; movaps xmm7, xmm5 ; c
+0357: f3 0f 59 fc          ; mulss xmm7, xmm4 ; c*vy
+035b: 45 0f 28 e2          ; movaps xmm12, xmm10 ; s
+035f: f3 44 0f 59 e3       ; mulss xmm12, xmm3 ; s*vx
+0364: f3 41 0f 5c fc       ; subss xmm7, xmm12 ; c*vy - s*vx
+0369: f3 41 0f 59 fb       ; mulss xmm7, xmm11 ; gwy -> xmm7
+
+; slope-weighted hydraulic erosion weight:
+; w = amp / (1.0 + erosion_k * (gx_world^2 + gy_world^2)) -> xmm2
+036e: f3 0f 10 54 24 24    ; movss xmm2, dword [rsp+0x24] ; gx_world
+0374: f3 0f 59 d2          ; mulss xmm2, xmm2 ; gx_world^2
+0378: f3 0f 10 5c 24 28    ; movss xmm3, dword [rsp+0x28] ; gy_world
+037e: f3 0f 59 db          ; mulss xmm3, xmm3 ; gy_world^2
+0382: f3 0f 58 d3          ; addss xmm2, xmm3 ; grad_sq
+0386: f3 0f 59 54 24 14    ; mulss xmm2, dword [rsp+0x14] ; * erosion_k
+038c: f3 41 0f 58 d1       ; addss xmm2, xmm9 ; 1.0 + erosion_k * grad_sq
+0391: f3 0f 10 5c 24 18    ; movss xmm3, dword [rsp+0x18] ; amp
+0397: f3 0f 5e da          ; divss xmm3, xmm2 ; w -> xmm3
+
+; accumulate:
+; h_acc += w*v (xmm0), gx_world += w*gwx (xmm6), gy_world += w*gwy (xmm7), ridge_acc += w*r2 (xmm1)
+039b: f3 0f 59 c3          ; mulss xmm0, xmm3 ; w*v
+039f: f3 0f 58 44 24 20    ; addss xmm0, dword [rsp+0x20]
+03a5: f3 0f 11 44 24 20    ; movss dword [rsp+0x20], xmm0
+
+03ab: f3 0f 59 f3          ; mulss xmm6, xmm3 ; w*gwx
+03af: f3 0f 58 74 24 24    ; addss xmm6, dword [rsp+0x24]
+03b5: f3 0f 11 74 24 24    ; movss dword [rsp+0x24], xmm6
+
+03bb: f3 0f 59 fb          ; mulss xmm7, xmm3 ; w*gwy
+03bf: f3 0f 58 7c 24 28    ; addss xmm7, dword [rsp+0x28]
+03c5: f3 0f 11 7c 24 28    ; movss dword [rsp+0x28], xmm7
+
+03cb: f3 0f 59 cb          ; mulss xmm1, xmm3 ; w*r2
+03cf: f3 0f 58 4c 24 2c    ; addss xmm1, dword [rsp+0x2c]
+03d5: f3 0f 11 4c 24 2c    ; movss dword [rsp+0x2c], xmm1
+
+; advance octave:
+; rot constants: 0.8 (0x3f4ccccd) -> xmm0, 0.6 (0x3f19999a) -> xmm1
+03db: b8 cd cc 4c 3f       ; mov eax, 0x3f4ccccd ; 0.8
+03e0: 66 0f 6e c0          ; movd xmm0, eax
+03e4: b8 9a 99 19 3f       ; mov eax, 0x3f19999a ; 0.6
+03e9: 66 0f 6e c8          ; movd xmm1, eax
+03ed: f3 0f 10 54 24 08    ; movss xmm2, dword [rsp+0x08] ; lac
+
+; (px', py') = lac * (0.8*px - 0.6*py + 13.7, 0.6*px + 0.8*py + 29.3)
+03f3: f3 0f 10 1c 24       ; movss xmm3, dword [rsp] ; px
+03f8: f3 0f 10 64 24 04    ; movss xmm4, dword [rsp+0x04] ; py
+
+03fe: 0f 28 f0             ; movaps xmm6, xmm0 ; 0.8
+0401: f3 0f 59 f3          ; mulss xmm6, xmm3 ; 0.8*px
+0405: 0f 28 f9             ; movaps xmm7, xmm1 ; 0.6
+0408: f3 0f 59 fc          ; mulss xmm7, xmm4 ; 0.6*py
+040c: f3 0f 5c f7          ; subss xmm6, xmm7 ; 0.8*px - 0.6*py
+0410: b8 33 33 5b 41       ; mov eax, 0x415b3333 ; 13.7
+0415: 66 0f 6e f8          ; movd xmm7, eax
+0419: f3 0f 58 f7          ; addss xmm6, xmm7
+041d: f3 0f 59 f2          ; mulss xmm6, xmm2 ; * lac
+0421: f3 0f 11 34 24       ; movss dword [rsp], xmm6 ; px'
+
+0426: 0f 28 f1             ; movaps xmm6, xmm1 ; 0.6
+0429: f3 0f 59 f3          ; mulss xmm6, xmm3 ; 0.6*px
+042d: 0f 28 f8             ; movaps xmm7, xmm0 ; 0.8
+0430: f3 0f 59 fc          ; mulss xmm7, xmm4 ; 0.8*py
+0434: f3 0f 58 f7          ; addss xmm6, xmm7 ; 0.6*px + 0.8*py
+0438: b8 66 66 ea 41       ; mov eax, 0x41ea6666 ; 29.3
+043d: 66 0f 6e f8          ; movd xmm7, eax
+0441: f3 0f 58 f7          ; addss xmm6, xmm7
+0445: f3 0f 59 f2          ; mulss xmm6, xmm2 ; * lac
+0449: f3 0f 11 74 24 04    ; movss dword [rsp+0x04], xmm6 ; py'
+
+; (c', s') = (0.8*c - 0.6*s, 0.6*c + 0.8*s) (xmm5=c, xmm10=s still live!)
+044f: 0f 28 f0             ; movaps xmm6, xmm0 ; 0.8
+0452: f3 0f 59 f5          ; mulss xmm6, xmm5 ; 0.8*c
+0456: 0f 28 f9             ; movaps xmm7, xmm1 ; 0.6
+0459: f3 41 0f 59 fa       ; mulss xmm7, xmm10 ; 0.6*s
+045e: f3 0f 5c f7          ; subss xmm6, xmm7 ; c'
+0462: f3 0f 11 74 24 30    ; movss dword [rsp+0x30], xmm6
+
+0468: 0f 28 f1             ; movaps xmm6, xmm1 ; 0.6
+046b: f3 0f 59 f5          ; mulss xmm6, xmm5 ; 0.6*c
+046f: 0f 28 f8             ; movaps xmm7, xmm0 ; 0.8
+0472: f3 41 0f 59 fa       ; mulss xmm7, xmm10 ; 0.8*s
+0477: f3 0f 58 f7          ; addss xmm6, xmm7 ; s'
+047b: f3 0f 11 74 24 34    ; movss dword [rsp+0x34], xmm6
+
+; amp *= gain, freq *= lac
+0481: f3 0f 10 44 24 18    ; movss xmm0, dword [rsp+0x18]
+0487: f3 0f 59 44 24 0c    ; mulss xmm0, dword [rsp+0x0c]
+048d: f3 0f 11 44 24 18    ; movss dword [rsp+0x18], xmm0
+
+0493: f3 44 0f 59 da       ; mulss xmm11, xmm2 ; freq * lac
+0498: f3 44 0f 11 5c 24 1c ; movss dword [rsp+0x1c], xmm11
+
+; next octave
+049f: 48 ff c6             ; inc rsi
+04a2: e9 d4 fb ff ff       ; jmp oct_loop
+
+; return xmm0 = (h_acc, gx_world, gy_world, ridge_acc)
+04a7: 0f 10 44 24 20       ; oct_done: movups xmm0, xmmword [rsp+0x20]
+04ac: 48 83 c4 50          ; add rsp, 80
+04b0: c3                   ; ret

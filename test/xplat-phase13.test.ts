@@ -726,7 +726,11 @@ test(
       // 3. Disallowed fs-mutating and net slots MUST be refused fail-closed by guest-exec's seccomp policy.
       const exitZeroHex = join(workDir, "exit-zero.hex");
       writeFileSync(exitZeroHex, "31 ff ; xor edi, edi\ne8 e9 ff ff ff ; call -0x10 (host_exit)\n", "utf8");
-      for (const badSlots of ["host_exit,host_mkdir", "host_exit,host_tcp_listen", "host_exit,host_tcp_connect"]) {
+      for (const [badSlots, expectedCode] of [
+        ["host_exit,host_mkdir", "output-dir-required"],
+        ["host_exit,host_tcp_listen", "net-grant-required"],
+        ["host_exit,host_tcp_connect", "net-grant-required"],
+      ] as const) {
         const refRes = runCli([
           "xplat-run",
           "--target",
@@ -742,7 +746,7 @@ test(
         const refJson = JSON.parse(refRes.stdout) as { ok: boolean; outcome: string; code: string };
         assert.equal(refJson.ok, false);
         assert.equal(refJson.outcome, "refused");
-        assert.equal(refJson.code, "unknown-syscall");
+        assert.equal(refJson.code, expectedCode);
       }
     } finally {
       rmSync(workDir, { recursive: true, force: true });

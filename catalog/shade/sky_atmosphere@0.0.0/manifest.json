@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "shade/sky_atmosphere",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:039890a3e74831f9ea61e55408fa8f3642788819b76b0509e480b5b6e8c2fecb",
+    "intent.md": "sha256:13a8a83c46b4d448dcc011e178b5fe3b425ce575e112051a3ea68b466f9db991",
+    "tests/public.json": "sha256:15f13f521163af4dc6c12ec35de5b2655b9358b76ed60655ed997404eedf7250",
+    "x86_64/code.hex": "sha256:dc268874f38148b23ce83612312806ec75554fbab636e52217d4f9dcba36dd4a",
+    "x86_64/convention.md": "sha256:b251c0a4dffd48153481614cd51788e16bfeda81625b9f99f279d2dd475d86d5",
+    "x86_64/proof-card.md": "sha256:306262a6cd1d316052f9bd3625075c79c5baa763d34372224a191b6f70a9592b"
+  },
+  "bundle_digest": "sha256:1571cf94d277ad36322f0e2162806bbe83e5ecd8b588b3afde3d84a5dd139db7",
+  "tests_digest": "sha256:3603132baa8005d1f5766bbddc75a8341c1192503482c5a57955da14eea881c2"
+}

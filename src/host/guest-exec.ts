@@ -11,7 +11,7 @@
  * create `dist/guest-exec`, and the evaluator must never run a program that project
  * placed. When no candidate exists, the run fails closed.
  */
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -1178,8 +1178,28 @@ export type ElfRequest = {
   coverage?: Arm64CoverageSink | null;
   /** When true, request compact whole-ELF coverage counters from native `guest-exec --elf --coverage`. */
   collectCoverage?: boolean;
+  /** Optional network mode (`none`, `loopback`, or `loopback-port=<guest>[:<host>]`). */
+  net?: string;
+  /** Optional RLIMIT_NOFILE cap (default 8, clamped [8, 1024]). */
+  maxFds?: number;
+  /** Optional readiness pipe descriptor (3..1023) for `loopback-port=...`. */
+  readyFd?: number;
+  /** Optional readiness event file path for `loopback-port=...`. */
+  readyFile?: string;
+  /** Optional guest-listening readiness timeout in ms for `loopback-port=...`. */
+  readyTimeoutMs?: number;
   /** Deterministic per-run step budget for `guest-exec --max-coverage-steps`. */
   maxCoverageSteps?: number;
+};
+
+export type ElfReadyEvent =
+  | { readonly event: "ready"; readonly hostPort: number; readonly guestPort: number; readonly guestListening: true }
+  | { readonly event: "failed"; readonly outcome: string; readonly error: string };
+
+export type ElfSession = {
+  readonly ready: Promise<ElfReadyEvent>;
+  readonly done: Promise<RunReply>;
+  stop(): void;
 };
 
 /** Returns true when `targetArch` executes on the built-in AArch64 emulator on this host. */
@@ -1291,6 +1311,21 @@ export function elfArguments(req: ElfRequest, elfPath: string, stdinPath: string
   if (req.fixtureDir !== null) args.push("--fixture-dir", guestPath(resolve(req.fixtureDir)));
   if (req.outputDir !== undefined && req.outputDir !== null) {
     args.push("--output-dir", guestPath(resolve(req.outputDir)));
+  }
+  if (req.net !== undefined && req.net !== "" && req.net !== "none") {
+    args.push("--net", req.net);
+  }
+  if (req.maxFds !== undefined) {
+    args.push("--max-fds", String(clamp(Math.floor(req.maxFds), 8, 1024)));
+  }
+  if (req.readyFd !== undefined && req.readyFd >= 3) {
+    args.push("--ready-fd", String(Math.floor(req.readyFd)));
+  }
+  if (req.readyFile !== undefined && req.readyFile !== "") {
+    args.push("--ready-file", guestPath(resolve(req.readyFile)));
+  }
+  if (req.readyTimeoutMs !== undefined && req.readyTimeoutMs > 0) {
+    args.push("--ready-timeout-ms", String(clamp(Math.floor(req.readyTimeoutMs), 50, 120_000)));
   }
   return args;
 }
@@ -1439,7 +1474,186 @@ export function runElf(req: ElfRequest): RunReply {
   const launchReq: ElfRequest = wantCov ? { ...req, collectCoverage: true } : req;
   const args: string[] = elfArguments(launchReq, elfPath, stdinPath);
   const helperTimeoutMs = wantCov && limits.timeoutMs < 35_000 ? 35_000 : limits.timeoutMs;
-  const reply: RunReply = spawnHelper(binary, args, dir, helperTimeoutMs, limits.stdoutCap, limits.stderrCap);
+  const reply: RunReply = spawnHelper(
+    binary,
+    args,
+    dir,
+    helperTimeoutMs,
+    limits.stdoutCap,
+    limits.stderrCap,
+  );
   removeDirRecursiveWithRetry(dir);
   return reply;
+}
+
+function parseReadyLine(line: string): ElfReadyEvent | null {
+  try {
+    const obj: unknown = JSON.parse(line);
+    if (typeof obj !== "object" || obj === null) return null;
+    const rec = obj as Record<string, unknown>;
+    if (
+      rec["event"] === "ready" &&
+      typeof rec["hostPort"] === "number" &&
+      typeof rec["guestPort"] === "number" &&
+      rec["guestListening"] === true
+    ) {
+      return {
+        event: "ready",
+        hostPort: rec["hostPort"],
+        guestPort: rec["guestPort"],
+        guestListening: true,
+      };
+    }
+    if (rec["event"] === "failed" && typeof rec["outcome"] === "string" && typeof rec["error"] === "string") {
+      return { event: "failed", outcome: rec["outcome"], error: rec["error"] };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Spawns a whole-ELF guest session asynchronously with `--ready-file` so callers can await real
+ * guest `TCP_LISTEN` readiness, issue live loopback TCP requests, and stop or await completion.
+ */
+export function spawnElfSession(req: ElfRequest): ElfSession {
+  const failSession = (error: string, detail: string): ElfSession => {
+    const reply: RunReply = { run: emptyRun(), error, detail, verified: false, verification: null };
+    return {
+      ready: Promise.resolve({ event: "failed", outcome: "setup", error: detail || error }),
+      done: Promise.resolve(reply),
+      stop(): void {},
+    };
+  };
+  const refusal: Failure = debugRefusal(req.breakOffsets, req.watchpoints);
+  if (refusal.error !== "") return failSession(refusal.error, refusal.detail);
+  const limits: GuestLimits = clampLimits(req.limits);
+  const clampedCode: number = clamp(req.maxCode, 1, ELF_CEILING_MAX_CODE);
+  const clampedInput: number = clamp(req.maxInput, 0, ELF_CEILING_MAX_INPUT);
+  if (req.elf.length > clampedCode) {
+    return failSession("elf-too-large", "ELF image exceeds --max-code");
+  }
+  if (req.stdin.length > clampedInput) {
+    return failSession("input-too-large", "stdin exceeds --max-input");
+  }
+  const binary: string = guestBinaryPath();
+  if (!platformSupportsGuest() || binary === "") {
+    const miss = missingHelperReply(helperCandidates());
+    return failSession(miss.error, miss.detail);
+  }
+  const dir: string = mkdtempSync(join(tmpdir(), "zerolang-elf-sess-"));
+  const elfPath: string = join(dir, "image.elf");
+  const stdinPath: string = join(dir, "stdin.bin");
+  const readyPath: string = join(dir, "ready.json");
+  writeFileSync(elfPath, req.elf);
+  writeFileSync(stdinPath, req.stdin);
+  const useReadyFile = req.net !== undefined && req.net.startsWith("loopback-port=");
+  const launchReq: ElfRequest = useReadyFile ? { ...req, readyFile: readyPath } : req;
+  const args: string[] = elfArguments(launchReq, elfPath, stdinPath);
+  const launch: HelperLaunch = helperLaunch(binary, args, dir);
+  if (launch.refusal.error !== "") {
+    removeDirRecursiveWithRetry(dir);
+    return failSession(launch.refusal.error, launch.refusal.detail);
+  }
+
+  const child = spawn(launch.command, launch.argv, {
+    cwd: launch.cwd,
+    env: launch.env,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  let readySettled = false;
+  let readyPoll: ReturnType<typeof setInterval> | null = null;
+  let resolveReady: (ev: ElfReadyEvent) => void = () => {};
+  const ready = new Promise<ElfReadyEvent>((resolveFn) => {
+    resolveReady = resolveFn;
+  });
+  const finishReady = (ev: ElfReadyEvent): void => {
+    if (readySettled) return;
+    readySettled = true;
+    if (readyPoll !== null) {
+      clearInterval(readyPoll);
+      readyPoll = null;
+    }
+    resolveReady(ev);
+  };
+
+  const checkReadyFile = (): void => {
+    if (readySettled || !existsSync(readyPath)) return;
+    try {
+      const content = readFileSync(readyPath, "utf8");
+      const nl = content.indexOf("\n");
+      if (nl >= 0) {
+        const parsed = parseReadyLine(content.slice(0, nl).trim());
+        if (parsed !== null) finishReady(parsed);
+      }
+    } catch {
+      // retry on next tick
+    }
+  };
+
+  if (useReadyFile) {
+    readyPoll = setInterval(checkReadyFile, 10);
+    readyPoll.unref();
+  } else {
+    finishReady({ event: "failed", outcome: "setup", error: "session has no loopback-port relay" });
+  }
+
+  let stdoutStr = "";
+  if (child.stdout !== null) {
+    child.stdout.on("data", (chunk: Uint8Array) => {
+      stdoutStr += Buffer.from(chunk).toString("utf8");
+    });
+  }
+  if (child.stderr !== null) {
+    child.stderr.on("data", () => {});
+  }
+
+  let stopped = false;
+  const done = new Promise<RunReply>((resolveDone) => {
+    child.on("error", () => {
+      removeDirRecursiveWithRetry(dir);
+      finishReady({ event: "failed", outcome: "setup", error: "guest-spawn failed" });
+      resolveDone({ run: emptyRun(), error: "guest-spawn", detail: binary + " could not be run", verified: false, verification: null });
+    });
+    child.on("close", () => {
+      checkReadyFile();
+      removeDirRecursiveWithRetry(dir);
+      const run: GuestRun | null = parseGuestRun(stdoutStr);
+      if (run !== null) {
+        finishReady({ event: "failed", outcome: run.outcome, error: "guest exited before ready" });
+        resolveDone({ run, error: "", detail: "", verified: false, verification: null });
+        return;
+      }
+      const reported: Failure | null = parseGuestError(stdoutStr);
+      if (reported !== null) {
+        finishReady({ event: "failed", outcome: "setup", error: reported.detail || reported.error });
+        resolveDone({ run: emptyRun(), error: reported.error, detail: reported.detail, verified: false, verification: null });
+        return;
+      }
+      finishReady({ event: "failed", outcome: stopped ? "stopped" : "exited", error: "guest stopped" });
+      resolveDone({ run: emptyRun(), error: stopped ? "stopped" : "guest-nonsense", detail: stdoutStr.slice(0, 400), verified: false, verification: null });
+    });
+  });
+
+  const stop = (): void => {
+    if (stopped) return;
+    stopped = true;
+    try {
+      child.kill("SIGTERM");
+    } catch {
+      // ignore if already exited
+    }
+    const timer = setTimeout(() => {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // ignore if already exited
+      }
+    }, 250);
+    timer.unref();
+  };
+
+  return { ready, done, stop };
 }

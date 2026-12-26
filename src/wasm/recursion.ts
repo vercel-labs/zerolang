@@ -1870,10 +1870,12 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
     }
   }
 
-  // 1b. Enforce body-size, declared-local, and signature-arity profile caps on every reachable
-  // defined function BEFORE any recursion pass expands locals or snapshots block state.
-  // Acyclic modules and modules without opt-in recursion never enter the recursion passes;
-  // they are checked directly by verifyWasmModuleLeaf (or rejected with call-cycle below).
+  // 1b. Enforce body-size, declared-local, and signature-arity/work-budget caps on every reachable
+  // defined function BEFORE any per-function verification or recursion pass runs.
+  // The stricter `maxControlDepth` (`stack-depth-exceeded`) signature-arity cap applies only when
+  // cyclic opt-in recursion passes will run; acyclic modules still charge every function signature,
+  // block signature, and `br_table` target list against `workBudget` (`wasm-verify-budget`) up front
+  // so many tiny acyclic functions sharing one wide signature cannot force unbounded verifier work.
   let hasAnyCyclicScc = false;
   if (recursion !== null || recursionByFunc !== null) {
     for (let si = 0; si < sccs.length; si++) {
@@ -1892,7 +1894,7 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
       }
     }
   }
-  if (hasAnyCyclicScc) for (let si = 0; si < sccs.length; si++) {
+  for (let si = 0; si < sccs.length; si++) {
     const scc = sccs[si]!;
     for (let mi = 0; mi < scc.length; mi++) {
       const fn = scc[mi]!;
@@ -1923,14 +1925,28 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
         }
         totalLocals += cnt;
       }
-      if (ft !== undefined && (ft.params.length > maxControlDepth || ft.results.length > maxControlDepth)) {
-        return failRec(
-          "stack-depth-exceeded",
-          `function ${String(fn)} signature arity (${String(ft.params.length)} params, ${String(ft.results.length)} results) exceeds profile cap of ${String(maxControlDepth)}`,
-          fn,
-          null,
-          "capacity",
-        );
+      if (ft !== undefined) {
+        if (hasAnyCyclicScc && (ft.params.length > maxControlDepth || ft.results.length > maxControlDepth)) {
+          return failRec(
+            "stack-depth-exceeded",
+            `function ${String(fn)} signature arity (${String(ft.params.length)} params, ${String(ft.results.length)} results) exceeds profile cap of ${String(maxControlDepth)}`,
+            fn,
+            null,
+            "capacity",
+          );
+        }
+        if (workBudget !== null) {
+          workBudget.remaining -= ft.params.length + ft.results.length + 1;
+          if (workBudget.remaining < 0) {
+            return failRec(
+              "wasm-verify-budget",
+              `module verification work budget exceeded by signature arity (${String(ft.params.length)} params, ${String(ft.results.length)} results) in function ${String(fn)}`,
+              fn,
+              null,
+              "capacity",
+            );
+          }
+        }
       }
       for (let ii = 0; ii < body.insns.length; ii++) {
         const ins = body.insns[ii]!;
@@ -1938,7 +1954,7 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
         if ((iop === 0x02 || iop === 0x03 || iop === 0x04) && ins.imm.kind === "blocktype") {
           const pCnt = blockParamCount(ins.imm.blockType, mod.types);
           const rCnt = blockResultCount(ins.imm.blockType, mod.types);
-          if (pCnt > maxControlDepth || rCnt > maxControlDepth) {
+          if (hasAnyCyclicScc && (pCnt > maxControlDepth || rCnt > maxControlDepth)) {
             return failRec(
               "stack-depth-exceeded",
               `block signature arity (${String(pCnt)} params, ${String(rCnt)} results) exceeds profile cap of ${String(maxControlDepth)} in function ${String(fn)}`,
@@ -1946,6 +1962,18 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
               ins,
               "capacity",
             );
+          }
+          if (workBudget !== null) {
+            workBudget.remaining -= pCnt + rCnt + 1;
+            if (workBudget.remaining < 0) {
+              return failRec(
+                "wasm-verify-budget",
+                `module verification work budget exceeded by block signature arity (${String(pCnt)} params, ${String(rCnt)} results) in function ${String(fn)}`,
+                fn,
+                ins,
+                "capacity",
+              );
+            }
           }
         } else if (iop === 0x0e && ins.imm.kind === "br_table" && workBudget !== null) {
           workBudget.remaining -= ins.imm.targets.length + 1;
