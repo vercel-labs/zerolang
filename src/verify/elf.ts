@@ -2273,6 +2273,53 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         );
       }
     }
+    // Data ranges must never overlap the ELF64 header, program headers, section headers, or
+    // PT_GNU_PROPERTY note, otherwise data writes could alter segment load biases or hardening
+    // metadata while per-range call verification still sees the pre-edit layout.
+    if (drStart < ELF_HEADER_BYTES) {
+      return refuse(
+        "data-range-elf-header",
+        "data range " + dr.range_id + " [" + String(drStart) + ", " + String(drEnd) +
+          ") overlaps ELF64 header [0, " + String(ELF_HEADER_BYTES) + ")",
+        drStart,
+        "ELF header immutability",
+      );
+    }
+    const phTableEnd = phoff + phnum * PROGRAM_HEADER_BYTES;
+    if (drStart < phTableEnd && phoff < drEnd) {
+      return refuse(
+        "data-range-elf-header",
+        "data range " + dr.range_id + " [" + String(drStart) + ", " + String(drEnd) +
+          ") overlaps ELF64 program header table [" + String(phoff) + ", " + String(phTableEnd) + ")",
+        drStart,
+        "ELF header immutability",
+      );
+    }
+    if (shnum > 0) {
+      const shTableEnd = shoff + shnum * SECTION_HEADER_BYTES;
+      if (drStart < shTableEnd && shoff < drEnd) {
+        return refuse(
+          "data-range-elf-header",
+          "data range " + dr.range_id + " [" + String(drStart) + ", " + String(drEnd) +
+            ") overlaps ELF64 section header table [" + String(shoff) + ", " + String(shTableEnd) + ")",
+          drStart,
+          "ELF header immutability",
+        );
+      }
+    }
+    if (propertyHeader !== null) {
+      const propStart = propertyHeader.fileOffset;
+      const propEnd = propertyHeader.fileOffset + propertyHeader.fileSize;
+      if (drStart < propEnd && propStart < drEnd) {
+        return refuse(
+          "data-range-elf-header",
+          "data range " + dr.range_id + " [" + String(drStart) + ", " + String(drEnd) +
+            ") overlaps PT_GNU_PROPERTY note [" + String(propStart) + ", " + String(propEnd) + ")",
+          drStart,
+          "ELF header immutability",
+        );
+      }
+    }
   }
 
   if (layout === "standalone") {

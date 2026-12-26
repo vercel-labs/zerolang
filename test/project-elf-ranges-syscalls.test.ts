@@ -76,20 +76,20 @@ test("projects support data ranges for ELF headers, large module ranges, project
     const setExit = runCli(["project-syscalls", "--project", projDir, "--allow-syscalls", "exit_group"]);
     assert.equal(setExit.status, 0, setExit.stdout + setExit.stderr);
 
-    // 4. Write a real standalone ELF64 image (RO ELF header in `elf_hdr` data range + RX code at 0x1000) and verify!
-    //    Previously, the `\x7fELF` bytes in `elf_hdr` caused a redundant-REX decode refusal.
+    // 4. Write a real standalone ELF64 image (RO segment [0, 320) with non-header rodata at 256 + RX code at 0x1000) and verify!
     const code = [0xb8, 0xe7, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05]; // mov eax, 231; xor edi, edi; syscall
     const codeOff = 0x1000;
     const vaddrBase = 0x400000;
     const headerBytes = 64 + 56 * 3;
+    const roSegBytes = 320;
     const elfBytes = [
       0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0, 0, 0, 0, 0, 0, 0, 0,
       ...u16le(2), ...u16le(62), ...u32le(1),
       ...u64le(vaddrBase + codeOff), ...u64le(64), ...u64le(0), ...u32le(0),
       ...u16le(64), ...u16le(56), ...u16le(3), ...u16le(0), ...u16le(0), ...u16le(0),
-      // PT_LOAD 0: PF_R header (at 0x0, size 232)
+      // PT_LOAD 0: PF_R header + rodata (at 0x0, size 320)
       ...u32le(1), ...u32le(4), ...u64le(0), ...u64le(vaddrBase), ...u64le(vaddrBase),
-      ...u64le(headerBytes), ...u64le(headerBytes), ...u64le(0x1000),
+      ...u64le(roSegBytes), ...u64le(roSegBytes), ...u64le(0x1000),
       // PT_LOAD 1: PF_R|PF_X code (at 0x1000, size 9)
       ...u32le(1), ...u32le(5), ...u64le(codeOff), ...u64le(vaddrBase + codeOff), ...u64le(vaddrBase + codeOff),
       ...u64le(code.length), ...u64le(code.length), ...u64le(0x1000),
@@ -98,12 +98,12 @@ test("projects support data ranges for ELF headers, large module ranges, project
       ...new Array<number>(codeOff - headerBytes).fill(0),
       ...code,
     ];
-    // Trim project ranges to the exact standalone ELF layout (elf_hdr data + entry code)
+    // Standalone ELF layout with non-header rodata data range + entry code
     const cleanProj = join(dir, "elf-proj");
     const c2 = runCli([
       "create", cleanProj,
       "--abi", "zerolang-module-v1",
-      "--range", `elf_hdr:0:${String(headerBytes)}:data`,
+      "--range", "rodata:256:64:data",
       "--range", `entry:${String(codeOff)}:${String(code.length)}`,
       "--leaf", "31 c0 c3",
       "--allow-syscalls", "exit_group",
@@ -328,7 +328,7 @@ test("security regression: data ranges must be proven non-executable and relabel
       runCli([
         "create", pExecData,
         "--abi", "zerolang-module-v1",
-        "--range", `elf_hdr:0:${String(headerBytes)}:data`,
+        "--range", "rodata:256:64:data",
         "--range", `entry:${String(codeOff)}:${String(code.length)}`,
         "--range", `hidden_in_rx:${String(codeOff + 16)}:16:data`,
         "--leaf", "31 c0 c3",
@@ -461,7 +461,24 @@ test("security regression: data ranges must be proven non-executable and relabel
       "project-range", "--project", pElfHdrRo,
       "--add", "elf_hdr", "--offset", "0", "--capacity", String(roHdrBytes), "--kind", "data", "--no-compact",
     ]);
-    assert.equal(addHdrRo.status, 0, addHdrRo.stdout + addHdrRo.stderr);
+    assert.equal(addHdrRo.status, 1, "data range overlapping ELF64 header/program headers must be refused");
+    assert.equal((JSON.parse(addHdrRo.stdout) as { code: string }).code, "data-range-elf-header");
+
+    // Overlapping ONLY the program header table (`[64, roHdrBytes)`) must also be refused
+    const addPhtRo = runCli([
+      "project-range", "--project", pElfHdrRo,
+      "--add", "elf_pht", "--offset", "64", "--capacity", "56", "--kind", "data", "--no-compact",
+    ]);
+    assert.equal(addPhtRo.status, 1, "data range overlapping ELF64 program header table must be refused");
+    assert.equal((JSON.parse(addPhtRo.stdout) as { code: string }).code, "data-range-elf-header");
+
+    // A data range strictly AFTER the ELF/program headers and strictly OUTSIDE executable PT_LOAD pages succeeds
+    // and preserves ELF magic intact
+    const addSafeRo = runCli([
+      "project-range", "--project", pElfHdrRo,
+      "--add", "rodata_blob", "--offset", "512", "--capacity", "64", "--kind", "data", "--no-compact",
+    ]);
+    assert.equal(addSafeRo.status, 0, addSafeRo.stdout + addSafeRo.stderr);
     const afterRoBytes = readFileSync(join(pElfHdrRo, "app"));
     assert.equal(afterRoBytes[0], 0x7f, "ELF magic byte 0 must be preserved");
     assert.equal(afterRoBytes[1], 0x45, "ELF magic byte 1 must be preserved");
