@@ -440,6 +440,106 @@ test("security regressions: open-file unlink keeps byte/inode quota until close,
   }
 });
 
+test("review regressions: root-relative output depth, removed open-dir inode/mutation confinement, and poll_oneoff earliest wakeup + clock alignment", () => {
+  const host = new WasiPreview1Host({ grants: ["fs-write", "poll"] });
+  const mem = new Uint8Array(65536);
+  const dv = new DataView(mem.buffer);
+  const call = (name: string, args: ReturnType<typeof i32Val>[]): number => {
+    const fn = host.makeHostFunc(name);
+    assert.ok(fn !== null, `missing ${name}`);
+    const res = fn.call(args, mem);
+    assert.equal(res.ok, true);
+    return res.ok ? res.values[0]!.a : -1;
+  };
+  const putStr = (off: number, s: string): number => {
+    const b = Buffer.from(s, "utf8");
+    mem.set(b, off);
+    return b.length;
+  };
+
+  try {
+    // 1. Root-relative output depth: 32 nested subdirs via open dirfds succeed, 33rd fails with EINVAL (28)
+    let curFd = WASI_OUTPUT_FD;
+    const openedDirs: number[] = [];
+    for (let depth = 1; depth <= 32; depth++) {
+      const nLen = putStr(64, "d");
+      assert.equal(call("path_create_directory", [i32Val(curFd), i32Val(64), i32Val(nLen)]), 0, `depth ${depth}`);
+      assert.equal(
+        call("path_open", [i32Val(curFd), i32Val(0), i32Val(64), i32Val(nLen), i32Val(2), i64Val(0, 0), i64Val(0, 0), i32Val(0), i32Val(256)]),
+        0,
+      );
+      curFd = dv.getUint32(256, true);
+      openedDirs.push(curFd);
+    }
+    const leafLen = putStr(64, "too_deep");
+    assert.equal(call("path_create_directory", [i32Val(curFd), i32Val(64), i32Val(leafLen)]), 28);
+    assert.equal(
+      call("path_open", [i32Val(curFd), i32Val(0), i32Val(64), i32Val(leafLen), i32Val(1), i64Val(0, 0), i64Val(0, 0), i32Val(0), i32Val(256)]),
+      28,
+    );
+    for (const dfd of openedDirs) assert.equal(call("fd_close", [i32Val(dfd)]), 0);
+
+    // 2. Open directory removed while open: inode stays charged until fd_close AND detached dirfd refuses mutations (ENOENT=44)
+    const beforeInodes = host.summary().outputInodesCreated ?? 0;
+    const tmpDirLen = putStr(64, "ephem");
+    assert.equal(call("path_create_directory", [i32Val(WASI_OUTPUT_FD), i32Val(64), i32Val(tmpDirLen)]), 0);
+    assert.equal(host.summary().outputInodesCreated, beforeInodes + 1);
+    assert.equal(
+      call("path_open", [i32Val(WASI_OUTPUT_FD), i32Val(0), i32Val(64), i32Val(tmpDirLen), i32Val(2), i64Val(0, 0), i64Val(0, 0), i32Val(0), i32Val(256)]),
+      0,
+    );
+    const ephemFd = dv.getUint32(256, true);
+    assert.equal(call("path_remove_directory", [i32Val(WASI_OUTPUT_FD), i32Val(64), i32Val(tmpDirLen)]), 0);
+    assert.equal(host.summary().outputInodesCreated, beforeInodes + 1, "inode must remain charged while dirfd is open");
+    const childLen = putStr(128, "ghost");
+    assert.equal(call("path_create_directory", [i32Val(ephemFd), i32Val(128), i32Val(childLen)]), 44);
+    assert.equal(call("fd_close", [i32Val(ephemFd)]), 0);
+    assert.equal(host.summary().outputInodesCreated, beforeInodes, "inode reclaimed only once final dirfd closes");
+
+    // 3. poll_oneoff earliest wakeup + observable production clock_time_get advancement
+    assert.equal(call("clock_time_get", [i32Val(1), i64Val(0, 0), i32Val(512)]), 0);
+    const tBefore = dv.getBigUint64(512, true);
+    const subBase = 1024;
+    mem.fill(0, subBase, subBase + 96);
+    // Sub 0: userdata=11, tag=0 (clock), clockId=1 (monotonic), timeout=100ms
+    dv.setUint32(subBase + 0, 11, true);
+    mem[subBase + 8] = 0;
+    dv.setUint32(subBase + 16, 1, true);
+    dv.setBigUint64(subBase + 24, 100_000_000n, true);
+    // Sub 1: userdata=22, tag=0 (clock), clockId=1 (monotonic), timeout=500ms
+    dv.setUint32(subBase + 48 + 0, 22, true);
+    mem[subBase + 48 + 8] = 0;
+    dv.setUint32(subBase + 48 + 16, 1, true);
+    dv.setBigUint64(subBase + 48 + 24, 500_000_000n, true);
+
+    assert.equal(call("poll_oneoff", [i32Val(subBase), i32Val(2048), i32Val(2), i32Val(3000)]), 0);
+    assert.equal(dv.getUint32(3000, true), 1, "only earliest timer should fire");
+    assert.equal(dv.getUint32(2048, true), 11, "userdata of earliest timer must match");
+    assert.equal(call("clock_time_get", [i32Val(1), i64Val(0, 0), i32Val(512)]), 0);
+    const tAfter = dv.getBigUint64(512, true);
+    assert.ok(tAfter - tBefore >= 100_000_000n, "production clock_time_get must advance past fired deadline");
+    assert.ok(tAfter - tBefore < 450_000_000n, "poll_oneoff must not sum both timers' delays");
+
+    // 4. poll_oneoff mixing a 500ms timer + ready stdout FD_WRITE emits ONLY FD_WRITE without advancing clock
+    mem.fill(0, subBase, subBase + 96);
+    dv.setUint32(subBase + 0, 33, true);
+    mem[subBase + 8] = 0;
+    dv.setUint32(subBase + 16, 1, true);
+    dv.setBigUint64(subBase + 24, 500_000_000n, true);
+    dv.setUint32(subBase + 48 + 0, 44, true);
+    mem[subBase + 48 + 8] = 2; // EVENTTYPE_FD_WRITE
+    dv.setUint32(subBase + 48 + 16, 1, true); // stdout
+    assert.equal(call("poll_oneoff", [i32Val(subBase), i32Val(2048), i32Val(2), i32Val(3000)]), 0);
+    assert.equal(dv.getUint32(3000, true), 1, "only ready fd_write should emit");
+    assert.equal(dv.getUint32(2048, true), 44, "userdata of fd_write must match");
+    assert.equal(call("clock_time_get", [i32Val(1), i64Val(0, 0), i32Val(512)]), 0);
+    const tAfterFd = dv.getBigUint64(512, true);
+    assert.ok(tAfterFd - tAfter < 200_000_000n, "immediate fd event must not advance clock by 500ms");
+  } finally {
+    host.closeAll();
+  }
+});
+
 test("CLI zero trace --wasm --wasi-grant fs-write --output-dir exports /output safely and refuses symlinks or collisions", () => {
   if (process.platform !== "linux") return;
   const scratch = mkdtempSync(join(tmpdir(), "zero-wasi-pr6b-cli-"));

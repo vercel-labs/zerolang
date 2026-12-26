@@ -50,6 +50,7 @@ import {
   VAL_I32,
   VAL_I64,
   i32Val,
+  type HostCallMeter,
   type HostFunc,
   type HostFuncResult,
   type ImportEntry,
@@ -140,7 +141,10 @@ const RO_FILE_RIGHTS_LO: number =
   (RIGHT_FD_READ | RIGHT_FD_SEEK | RIGHT_FD_TELL | RIGHT_FD_ADVISE | RIGHT_FD_FILESTAT_GET) >>> 0;
 
 const MAX_IOVECS: number = 1024;
-const MAX_IO_BYTES: number = 4 * 1024 * 1024;
+/** Maximum total bytes per single `fd_read`, `fd_write`, or `fd_readdir` call (64 KiB). */
+export const MAX_WASI_IO_BYTES: number = 64 * 1024;
+/** Maximum bytes per single `random_get` call (64 KiB). */
+export const MAX_WASI_RANDOM_BYTES: number = 64 * 1024;
 const MAX_OPEN_FDS: number = 64;
 const DEFAULT_STDIO_CAP: number = 65536;
 
@@ -178,6 +182,7 @@ const HOST_O_NOFOLLOW: number = process.platform === "win32" ? 0 : constants.O_N
 const HOST_O_NONBLOCK: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
 
 export const WASI_PROC_EXIT_PREFIX: string = "wasi:proc_exit:";
+const WASI_FIXTURE_PATH_BYTES: Uint8Array = new TextEncoder().encode(WASI_FIXTURE_PATH);
 
 export type WasiHostOptions = {
   readonly argv?: readonly string[];
@@ -228,6 +233,8 @@ type SnapshotDirNode = {
   readonly ino: number;
   readonly entries: Map<string, SnapshotNode>;
   sortedNames: string[];
+  openFds: number;
+  unlinked: boolean;
   readonly atimeNs: bigint;
   mtimeNs: bigint;
   readonly ctimeNs: bigint;
@@ -309,6 +316,19 @@ function bytesToHex(bytes: readonly number[]): string {
 
 function okErrno(errno: number): HostFuncResult {
   return { ok: true, values: [i32Val(errno >>> 0)] };
+}
+
+function chargeOrStop(
+  chargeFuel: HostCallMeter | undefined,
+  units: number,
+  opName: string,
+): HostFuncResult | null {
+  if (chargeFuel === undefined) return null;
+  const res = chargeFuel(units, opName);
+  if (!res.ok) {
+    return { ok: false, stop: res.reason, detail: res.detail };
+  }
+  return null;
 }
 
 function statTimeNs(ms: number): bigint {
@@ -502,6 +522,8 @@ function snapshotOpenDirFd(
     ino: dirIno,
     entries,
     sortedNames,
+    openFds: 0,
+    unlinked: false,
     atimeNs: statTimeNs(dirStat.atimeMs),
     mtimeNs: statTimeNs(dirStat.mtimeMs),
     ctimeNs: statTimeNs(dirStat.ctimeMs),
@@ -676,10 +698,34 @@ function makeEmptyOutputDir(ino: number): SnapshotDirNode {
     ino,
     entries: new Map<string, SnapshotNode>(),
     sortedNames: [],
+    openFds: 0,
+    unlinked: false,
     atimeNs: 0n,
     mtimeNs: 0n,
     ctimeNs: 0n,
   };
+}
+
+function findDirDepth(root: SnapshotDirNode, target: SnapshotDirNode, depth: number = 0): number {
+  if (root === target) return depth;
+  if (depth >= MAX_OUTPUT_DEPTH) return -1;
+  for (const child of root.entries.values()) {
+    if (child.kind === "dir") {
+      const found = findDirDepth(child, target, depth + 1);
+      if (found >= 0) return found;
+    }
+  }
+  return -1;
+}
+
+function subtreeMaxDepth(node: SnapshotNode): number {
+  if (node.kind !== "dir") return 0;
+  let maxChild = 0;
+  for (const child of node.entries.values()) {
+    const d = 1 + subtreeMaxDepth(child);
+    if (d > maxChild) maxChild = d;
+  }
+  return maxChild;
 }
 
 function refreshSortedNames(dir: SnapshotDirNode): void {
@@ -699,6 +745,7 @@ function isDirAncestor(ancestor: SnapshotDirNode, target: SnapshotDirNode): bool
 
 export class WasiPreview1Host {
   private readonly argvBytes: Uint8Array[];
+  private readonly argvTotalBytes: number;
   private readonly stdin: Uint8Array;
   private stdinPos: number = 0;
   private readonly stdoutBuf: number[] = [];
@@ -718,6 +765,7 @@ export class WasiPreview1Host {
   private testRngState: number | null;
   private readonly clockStartNs: bigint | null;
   private clockTicks: bigint = 0n;
+  private pollClockOffsetNs: bigint = 0n;
   private lastMonotonicNs: bigint = 0n;
   public exited: boolean = false;
   public exitCode: number | null = null;
@@ -727,12 +775,15 @@ export class WasiPreview1Host {
     const enc = new TextEncoder();
     const rawArgv = opts.argv !== undefined && opts.argv.length > 0 ? opts.argv : ["program"];
     this.argvBytes = [];
+    let totalArgvBytes = 0;
     for (let i = 0; i < rawArgv.length; i++) {
       const encoded = enc.encode(rawArgv[i]!);
       const nul = new Uint8Array(encoded.length + 1);
       nul.set(encoded, 0);
       this.argvBytes.push(nul);
+      totalArgvBytes += nul.length;
     }
+    this.argvTotalBytes = totalArgvBytes;
     this.stdin = opts.stdin ?? new Uint8Array(0);
     this.stdoutCap = opts.stdoutCap !== undefined && opts.stdoutCap >= 0 ? opts.stdoutCap : DEFAULT_STDIO_CAP;
     this.stderrCap = opts.stderrCap !== undefined && opts.stderrCap >= 0 ? opts.stderrCap : DEFAULT_STDIO_CAP;
@@ -822,6 +873,26 @@ export class WasiPreview1Host {
     }
   }
 
+  private reclaimDirNodeIfFinal(node: SnapshotDirNode): void {
+    if (node.unlinked && node.openFds <= 0) {
+      if (this.outputInodes > 0) this.outputInodes -= 1;
+    }
+  }
+
+  private readClockNs(clockId: number, bumpDeterministicTick: boolean): bigint {
+    if (this.clockStartNs !== null) {
+      if (bumpDeterministicTick) this.clockTicks += 1000n;
+      return this.clockStartNs + this.clockTicks;
+    }
+    if (clockId === 0) {
+      return BigInt(Date.now()) * 1_000_000n + this.pollClockOffsetNs;
+    }
+    const mono = BigInt(Math.floor(performance.now() * 1_000_000)) + this.pollClockOffsetNs;
+    const ns = mono < this.lastMonotonicNs ? this.lastMonotonicNs : mono;
+    this.lastMonotonicNs = ns;
+    return ns;
+  }
+
   public closeAll(): void {
     this.fds.clear();
   }
@@ -907,6 +978,9 @@ export class WasiPreview1Host {
       return { ok: false, errno: WASI_EBADF };
     }
     if (!baseFd.writable) return { ok: false, errno: WASI_EROFS };
+    if (baseFd.node.unlinked || this.outputRoot === null) return { ok: false, errno: WASI_ENOENT };
+    const baseDepth = findDirDepth(this.outputRoot, baseFd.node);
+    if (baseDepth < 0) return { ok: false, errno: WASI_ENOENT };
     if (rawRel.indexOf("\0") >= 0) return { ok: false, errno: WASI_EINVAL };
     if (rawRel.startsWith("/") || rawRel.startsWith("\\")) {
       return { ok: false, errno: WASI_ENOTCAPABLE };
@@ -920,7 +994,8 @@ export class WasiPreview1Host {
       parts.push(p);
     }
     if (parts.length === 0) return { ok: false, errno: WASI_EINVAL };
-    if (parts.length > MAX_OUTPUT_DEPTH) return { ok: false, errno: WASI_EINVAL };
+    const totalDepth = baseDepth + parts.length;
+    if (totalDepth > MAX_OUTPUT_DEPTH) return { ok: false, errno: WASI_EINVAL };
     let cur: SnapshotDirNode = baseFd.node;
     for (let i = 0; i < parts.length - 1; i++) {
       const part = parts[i]!;
@@ -931,7 +1006,7 @@ export class WasiPreview1Host {
     }
     const leaf = parts[parts.length - 1]!;
     if (!isSingleSafeEntryName(leaf)) return { ok: false, errno: WASI_EINVAL };
-    return { ok: true, parent: cur, leaf, depth: parts.length };
+    return { ok: true, parent: cur, leaf, depth: totalDepth };
   }
 
   private writeSnapshotFilestat(mem: Uint8Array, ptr: number, node: SnapshotFileNode | SnapshotDirNode): void {
@@ -960,15 +1035,15 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const stop = chargeOrStop(chargeFuel, this.argvBytes.length, "args_sizes_get");
+          if (stop !== null) return stop;
           if (mem0 === null) return okErrno(WASI_EFAULT);
           const argcPtr = args[0]!.a >>> 0;
           const sizePtr = args[1]!.a >>> 0;
           if (!checkRange(mem0, argcPtr, 4) || !checkRange(mem0, sizePtr, 4)) return okErrno(WASI_EFAULT);
-          let total = 0;
-          for (let i = 0; i < this.argvBytes.length; i++) total += this.argvBytes[i]!.length;
           writeU32(mem0, argcPtr, this.argvBytes.length);
-          writeU32(mem0, sizePtr, total);
+          writeU32(mem0, sizePtr, this.argvTotalBytes);
           return okErrno(WASI_ESUCCESS);
         },
       };
@@ -978,13 +1053,13 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const stop = chargeOrStop(chargeFuel, this.argvBytes.length * 4 + this.argvTotalBytes, "args_get");
+          if (stop !== null) return stop;
           if (mem0 === null) return okErrno(WASI_EFAULT);
           const argvPtr = args[0]!.a >>> 0;
           const bufPtr = args[1]!.a >>> 0;
-          let total = 0;
-          for (let i = 0; i < this.argvBytes.length; i++) total += this.argvBytes[i]!.length;
-          if (!checkRange(mem0, argvPtr, this.argvBytes.length * 4) || !checkRange(mem0, bufPtr, total)) {
+          if (!checkRange(mem0, argvPtr, this.argvBytes.length * 4) || !checkRange(mem0, bufPtr, this.argvTotalBytes)) {
             return okErrno(WASI_EFAULT);
           }
           let cur = bufPtr;
@@ -1003,7 +1078,9 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const stop = chargeOrStop(chargeFuel, 0, "environ_sizes_get");
+          if (stop !== null) return stop;
           if (mem0 === null) return okErrno(WASI_EFAULT);
           const cntPtr = args[0]!.a >>> 0;
           const sizePtr = args[1]!.a >>> 0;
@@ -1019,7 +1096,9 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I32],
         results: [VAL_I32],
-        call: (_args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
+        call: (_args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const stop = chargeOrStop(chargeFuel, 0, "environ_get");
+          if (stop !== null) return stop;
           if (mem0 === null) return okErrno(WASI_EFAULT);
           return okErrno(WASI_ESUCCESS);
         },
@@ -1030,23 +1109,15 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I64, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const stop = chargeOrStop(chargeFuel, 0, "clock_time_get");
+          if (stop !== null) return stop;
           if (mem0 === null) return okErrno(WASI_EFAULT);
           const clockId = args[0]!.a >>> 0;
           const outPtr = args[2]!.a >>> 0;
           if (clockId > 3) return okErrno(WASI_EINVAL);
           if (!checkRange(mem0, outPtr, 8)) return okErrno(WASI_EFAULT);
-          let ns: bigint;
-          if (this.clockStartNs !== null) {
-            this.clockTicks += 1000n;
-            ns = this.clockStartNs + this.clockTicks;
-          } else if (clockId === 0) {
-            ns = BigInt(Date.now()) * 1_000_000n;
-          } else {
-            const mono = BigInt(Math.floor(performance.now() * 1_000_000));
-            ns = mono < this.lastMonotonicNs ? this.lastMonotonicNs : mono;
-            this.lastMonotonicNs = ns;
-          }
+          const ns = this.readClockNs(clockId, true);
           writeU64BigInt(mem0, outPtr, ns);
           return okErrno(WASI_ESUCCESS);
         },
@@ -1057,11 +1128,14 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
-          if (mem0 === null) return okErrno(WASI_EFAULT);
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
           const ptr = args[0]!.a >>> 0;
           const len = args[1]!.a >>> 0;
-          if (len > MAX_IO_BYTES) return okErrno(WASI_EINVAL);
+          const chargeLen = len > MAX_WASI_RANDOM_BYTES ? MAX_WASI_RANDOM_BYTES : len;
+          const stop = chargeOrStop(chargeFuel, chargeLen, "random_get");
+          if (stop !== null) return stop;
+          if (mem0 === null) return okErrno(WASI_EFAULT);
+          if (len > MAX_WASI_RANDOM_BYTES) return okErrno(WASI_EINVAL);
           if (!checkRange(mem0, ptr, len)) return okErrno(WASI_EFAULT);
           if (this.testRngState !== null) {
             for (let i = 0; i < len; i++) {
@@ -1082,7 +1156,9 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32],
         results: [],
-        call: (args: WasmValue[], _mem0: Uint8Array | null): HostFuncResult => {
+        call: (args: WasmValue[], _mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const stop = chargeOrStop(chargeFuel, 0, "proc_exit");
+          if (stop !== null) return stop;
           const code = args[0]!.a >>> 0;
           this.exited = true;
           this.exitCode = code;
@@ -1095,7 +1171,9 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], _mem0: Uint8Array | null): HostFuncResult => {
+        call: (args: WasmValue[], _mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const stop = chargeOrStop(chargeFuel, 0, "fd_close");
+          if (stop !== null) return stop;
           const fd = args[0]!.a | 0;
           const entry = this.fds.get(fd);
           if (entry === undefined) return okErrno(WASI_EBADF);
@@ -1103,6 +1181,9 @@ export class WasiPreview1Host {
           if (entry.kind === "file" && entry.writable) {
             if (entry.node.openFds > 0) entry.node.openFds -= 1;
             this.reclaimFileNodeIfFinal(entry.node);
+          } else if (entry.kind === "dir" && entry.writable) {
+            if (entry.node.openFds > 0) entry.node.openFds -= 1;
+            this.reclaimDirNodeIfFinal(entry.node);
           }
           return okErrno(WASI_ESUCCESS);
         },
@@ -1113,7 +1194,9 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const stop = chargeOrStop(chargeFuel, 0, "fd_fdstat_get");
+          if (stop !== null) return stop;
           if (mem0 === null) return okErrno(WASI_EFAULT);
           const fd = args[0]!.a | 0;
           const outPtr = args[1]!.a >>> 0;
@@ -1146,7 +1229,9 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const stop = chargeOrStop(chargeFuel, 0, "fd_filestat_get");
+          if (stop !== null) return stop;
           if (mem0 === null) return okErrno(WASI_EFAULT);
           const fd = args[0]!.a | 0;
           const outPtr = args[1]!.a >>> 0;
@@ -1168,7 +1253,9 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const stop = chargeOrStop(chargeFuel, 0, "fd_prestat_get");
+          if (stop !== null) return stop;
           if (mem0 === null) return okErrno(WASI_EFAULT);
           const fd = args[0]!.a | 0;
           const outPtr = args[1]!.a >>> 0;
@@ -1186,7 +1273,9 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I32, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const stop = chargeOrStop(chargeFuel, WASI_FIXTURE_PATH_BYTES.length, "fd_prestat_dir_name");
+          if (stop !== null) return stop;
           if (mem0 === null) return okErrno(WASI_EFAULT);
           const fd = args[0]!.a | 0;
           const pathPtr = args[1]!.a >>> 0;
@@ -1206,12 +1295,15 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I32, VAL_I32, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
-          if (mem0 === null) return okErrno(WASI_EFAULT);
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
           const fd = args[0]!.a | 0;
           const iovsPtr = args[1]!.a >>> 0;
           const iovsLen = args[2]!.a >>> 0;
           const nwrittenPtr = args[3]!.a >>> 0;
+          const iovCharge = iovsLen > MAX_IOVECS ? MAX_IOVECS : iovsLen;
+          const iovStop = chargeOrStop(chargeFuel, iovCharge, "fd_write");
+          if (iovStop !== null) return iovStop;
+          if (mem0 === null) return okErrno(WASI_EFAULT);
           if (iovsLen > MAX_IOVECS) return okErrno(WASI_EINVAL);
           if (!checkRange(mem0, nwrittenPtr, 4) || !checkRange(mem0, iovsPtr, iovsLen * 8)) {
             return okErrno(WASI_EFAULT);
@@ -1227,10 +1319,12 @@ export class WasiPreview1Host {
             const ptr = readU32(mem0, iovsPtr + i * 8);
             const len = readU32(mem0, iovsPtr + i * 8 + 4);
             if (!checkRange(mem0, ptr, len)) return okErrno(WASI_EFAULT);
-            if (totalWant + len > MAX_IO_BYTES) return okErrno(WASI_EINVAL);
+            if (totalWant + len > MAX_WASI_IO_BYTES) return okErrno(WASI_EINVAL);
             totalWant += len;
             spans.push({ ptr, len });
           }
+          const byteStop = chargeOrStop(chargeFuel, totalWant, "fd_write");
+          if (byteStop !== null) return byteStop;
           if (entry.kind === "file") {
             const node = entry.node;
             const writePos = entry.append ? node.bytes.length : entry.pos;
@@ -1278,12 +1372,15 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I32, VAL_I32, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
-          if (mem0 === null) return okErrno(WASI_EFAULT);
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
           const fd = args[0]!.a | 0;
           const iovsPtr = args[1]!.a >>> 0;
           const iovsLen = args[2]!.a >>> 0;
           const nreadPtr = args[3]!.a >>> 0;
+          const iovCharge = iovsLen > MAX_IOVECS ? MAX_IOVECS : iovsLen;
+          const iovStop = chargeOrStop(chargeFuel, iovCharge, "fd_read");
+          if (iovStop !== null) return iovStop;
+          if (mem0 === null) return okErrno(WASI_EFAULT);
           if (iovsLen > MAX_IOVECS) return okErrno(WASI_EINVAL);
           if (!checkRange(mem0, nreadPtr, 4) || !checkRange(mem0, iovsPtr, iovsLen * 8)) {
             return okErrno(WASI_EFAULT);
@@ -1298,10 +1395,19 @@ export class WasiPreview1Host {
             const ptr = readU32(mem0, iovsPtr + i * 8);
             const len = readU32(mem0, iovsPtr + i * 8 + 4);
             if (!checkRange(mem0, ptr, len)) return okErrno(WASI_EFAULT);
-            if (totalWant + len > MAX_IO_BYTES) return okErrno(WASI_EINVAL);
+            if (totalWant + len > MAX_WASI_IO_BYTES) return okErrno(WASI_EINVAL);
             totalWant += len;
             spans.push({ ptr, len });
           }
+          const totalAvail =
+            entry.kind === "stdin"
+              ? this.stdin.length - this.stdinPos
+              : entry.pos < entry.node.bytes.length
+                ? entry.node.bytes.length - entry.pos
+                : 0;
+          const plannedRead = totalWant < totalAvail ? totalWant : totalAvail;
+          const byteStop = chargeOrStop(chargeFuel, plannedRead, "fd_read");
+          if (byteStop !== null) return byteStop;
           let totalRead = 0;
           for (let i = 0; i < spans.length; i++) {
             const sp = spans[i]!;
@@ -1337,7 +1443,9 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I64, VAL_I32, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
+          const stop = chargeOrStop(chargeFuel, 0, "fd_seek");
+          if (stop !== null) return stop;
           if (mem0 === null) return okErrno(WASI_EFAULT);
           const fd = args[0]!.a | 0;
           const offLo = args[1]!.a >>> 0;
@@ -1370,14 +1478,18 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I32, VAL_I32, VAL_I64, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
-          if (mem0 === null) return okErrno(WASI_EFAULT);
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
           const fd = args[0]!.a | 0;
           const bufPtr = args[1]!.a >>> 0;
           const bufLen = args[2]!.a >>> 0;
           const cookieLo = args[3]!.a >>> 0;
           const cookieHi = args[3]!.b >>> 0;
           const usedPtr = args[4]!.a >>> 0;
+          const chargeLen = bufLen > MAX_WASI_IO_BYTES ? MAX_WASI_IO_BYTES : bufLen;
+          const stop = chargeOrStop(chargeFuel, chargeLen, "fd_readdir");
+          if (stop !== null) return stop;
+          if (mem0 === null) return okErrno(WASI_EFAULT);
+          if (bufLen > MAX_WASI_IO_BYTES) return okErrno(WASI_EINVAL);
           if (!checkRange(mem0, usedPtr, 4) || !checkRange(mem0, bufPtr, bufLen)) return okErrno(WASI_EFAULT);
           const entry = this.fds.get(fd);
           if (entry === undefined || (entry.kind !== "preopen_dir" && entry.kind !== "dir")) {
@@ -1388,19 +1500,19 @@ export class WasiPreview1Host {
           const enc = new TextEncoder();
           let written = 0;
           for (let i = startIdx; i < names.length; i++) {
+            const room = bufLen - written;
+            if (room <= 0) break;
             const nm = names[i]!;
-            const child = entry.node.entries.get(nm);
             const nmBytes = enc.encode(nm);
             const recSize = 24 + nmBytes.length;
+            const copyLen = recSize < room ? recSize : room;
+            const child = entry.node.entries.get(nm);
             const rec = new Uint8Array(recSize);
             writeU64Number(rec, 0, i + 1); // d_next
             writeU64Number(rec, 8, child !== undefined ? child.ino : i + 1); // d_ino
             writeU32(rec, 16, nmBytes.length); // d_namlen
             rec[20] = child !== undefined && child.kind === "dir" ? FILETYPE_DIRECTORY : FILETYPE_REGULAR_FILE;
             rec.set(nmBytes, 24);
-            const room = bufLen - written;
-            if (room <= 0) break;
-            const copyLen = recSize < room ? recSize : room;
             mem0.set(rec.subarray(0, copyLen), bufPtr + written);
             written += copyLen;
             if (copyLen < recSize) break;
@@ -1415,12 +1527,15 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I32, VAL_I32, VAL_I32, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
-          if (mem0 === null) return okErrno(WASI_EFAULT);
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
           const dirfd = args[0]!.a | 0;
           const pathPtr = args[2]!.a >>> 0;
           const pathLen = args[3]!.a >>> 0;
           const outPtr = args[4]!.a >>> 0;
+          const pathCharge = pathLen > 4096 ? 4096 : pathLen;
+          const stop = chargeOrStop(chargeFuel, pathCharge, "path_filestat_get");
+          if (stop !== null) return stop;
+          if (mem0 === null) return okErrno(WASI_EFAULT);
           if (pathLen > 4096) return okErrno(WASI_EINVAL);
           if (!checkRange(mem0, pathPtr, pathLen) || !checkRange(mem0, outPtr, 64)) {
             return okErrno(WASI_EFAULT);
@@ -1438,8 +1553,7 @@ export class WasiPreview1Host {
       return {
         params: [VAL_I32, VAL_I32, VAL_I32, VAL_I32, VAL_I32, VAL_I64, VAL_I64, VAL_I32, VAL_I32],
         results: [VAL_I32],
-        call: (args: WasmValue[], mem0: Uint8Array | null): HostFuncResult => {
-          if (mem0 === null) return okErrno(WASI_EFAULT);
+        call: (args: WasmValue[], mem0: Uint8Array | null, chargeFuel?: HostCallMeter): HostFuncResult => {
           const dirfd = args[0]!.a | 0;
           const pathPtr = args[2]!.a >>> 0;
           const pathLen = args[3]!.a >>> 0;
@@ -1450,6 +1564,10 @@ export class WasiPreview1Host {
           const rightsInhHi = args[6]!.b >>> 0;
           const fdflags = args[7]!.a >>> 0;
           const fdOutPtr = args[8]!.a >>> 0;
+          const pathCharge = pathLen > 4096 ? 4096 : pathLen;
+          const stop = chargeOrStop(chargeFuel, pathCharge, "path_open");
+          if (stop !== null) return stop;
+          if (mem0 === null) return okErrno(WASI_EFAULT);
           if (pathLen > 4096) return okErrno(WASI_EINVAL);
           if (!checkRange(mem0, pathPtr, pathLen) || !checkRange(mem0, fdOutPtr, 4)) {
             return okErrno(WASI_EFAULT);
@@ -1526,6 +1644,7 @@ export class WasiPreview1Host {
           if (!resolved.ok) return okErrno(resolved.errno);
           if (resolved.node.kind === "dir") {
             const fd = this.nextFd++;
+            if (resolved.writable) resolved.node.openFds += 1;
             this.fds.set(fd, { kind: "dir", node: resolved.node, writable: resolved.writable });
             writeU32(mem0, fdOutPtr, fd);
             return okErrno(WASI_ESUCCESS);
@@ -1669,7 +1788,8 @@ export class WasiPreview1Host {
           if (existing.entries.size > 0) return okErrno(WASI_ENOTEMPTY);
           parentRes.parent.entries.delete(parentRes.leaf);
           refreshSortedNames(parentRes.parent);
-          if (this.outputInodes > 0) this.outputInodes -= 1;
+          existing.unlinked = true;
+          this.reclaimDirNodeIfFinal(existing);
           return okErrno(WASI_ESUCCESS);
         },
       };
@@ -1705,6 +1825,9 @@ export class WasiPreview1Host {
           if (srcNode.kind === "dir" && isDirAncestor(srcNode, newParent.parent)) {
             return okErrno(WASI_EINVAL);
           }
+          if (newParent.depth + subtreeMaxDepth(srcNode) > MAX_OUTPUT_DEPTH) {
+            return okErrno(WASI_EINVAL);
+          }
           const dstNode = newParent.parent.entries.get(newParent.leaf);
           if (dstNode !== undefined) {
             if (dstNode.kind === "dir" && srcNode.kind !== "dir") return okErrno(WASI_EISDIR);
@@ -1713,8 +1836,9 @@ export class WasiPreview1Host {
             if (dstNode.kind === "file") {
               dstNode.unlinked = true;
               this.reclaimFileNodeIfFinal(dstNode);
-            } else {
-              if (this.outputInodes > 0) this.outputInodes -= 1;
+            } else if (dstNode.kind === "dir") {
+              dstNode.unlinked = true;
+              this.reclaimDirNodeIfFinal(dstNode);
             }
           }
           oldParent.parent.entries.delete(oldParent.leaf);
@@ -1744,35 +1868,93 @@ export class WasiPreview1Host {
           ) {
             return okErrno(WASI_EFAULT);
           }
-          let emitted = 0;
+          // Pass 1: inspect all subscriptions to separate immediately ready events from pending timers
+          // and find the earliest wakeup across pending clock subscriptions.
+          let hasImmediate = false;
+          let minPendingWaitNs: bigint | null = null;
+          const subUdLo: number[] = [];
+          const subUdHi: number[] = [];
+          const subTag: number[] = [];
+          const subClockErr: number[] = [];
+          const subClockWaitNs: bigint[] = [];
+          const subFd: number[] = [];
+
           for (let i = 0; i < nsubs; i++) {
             const subOff = inPtr + i * 48;
-            const evOff = outPtr + emitted * 32;
-            const udLo = readU32(mem0, subOff);
-            const udHi = readU32(mem0, subOff + 4);
+            subUdLo.push(readU32(mem0, subOff));
+            subUdHi.push(readU32(mem0, subOff + 4));
             const tag = mem0[subOff + 8] as number;
-            for (let z = 0; z < 32; z++) mem0[evOff + z] = 0;
-            writeU32(mem0, evOff, udLo);
-            writeU32(mem0, evOff + 4, udHi);
+            subTag.push(tag);
             if (tag === 0) {
-              // EVENTTYPE_CLOCK
               const clkId = readU32(mem0, subOff + 16);
               const tLo = readU32(mem0, subOff + 24);
               const tHi = readU32(mem0, subOff + 28);
-              mem0[evOff + 10] = 0;
+              const subFlags = (mem0[subOff + 40]! | (mem0[subOff + 41]! << 8)) >>> 0;
+              subFd.push(-1);
               if (clkId > 3) {
-                mem0[evOff + 8] = WASI_EINVAL & 0xff;
+                subClockErr.push(WASI_EINVAL);
+                subClockWaitNs.push(0n);
+                hasImmediate = true;
               } else {
-                const waitNs = (BigInt(tHi) << 32n) | BigInt(tLo);
-                const capNs = 60_000_000_000n;
-                this.clockTicks += waitNs < capNs ? waitNs : capNs;
+                const rawTimeout = (BigInt(tHi) << 32n) | BigInt(tLo);
+                let remNs: bigint;
+                if ((subFlags & 1) !== 0) {
+                  // SUBSCRIPTION_CLOCK_ABSTIME: deadline relative to current observable clock
+                  const nowNs = this.readClockNs(clkId, false);
+                  remNs = rawTimeout > nowNs ? rawTimeout - nowNs : 0n;
+                } else {
+                  remNs = rawTimeout;
+                }
+                subClockErr.push(0);
+                subClockWaitNs.push(remNs);
+                if (remNs === 0n) {
+                  hasImmediate = true;
+                } else if (minPendingWaitNs === null || remNs < minPendingWaitNs) {
+                  minPendingWaitNs = remNs;
+                }
               }
+            } else {
+              subClockErr.push(0);
+              subClockWaitNs.push(0n);
+              subFd.push(tag === 1 || tag === 2 ? (readU32(mem0, subOff + 16) | 0) : -1);
+              // All in-memory fd_read / fd_write / invalid-tag subscriptions resolve immediately.
+              hasImmediate = true;
+            }
+          }
+
+          // Pass 2: advance observable clock ONCE by the earliest wakeup (only when nothing is already ready)
+          // and emit ONLY the events that are ready at that wakeup point.
+          let wakeThresholdNs = 0n;
+          if (!hasImmediate && minPendingWaitNs !== null) {
+            wakeThresholdNs = minPendingWaitNs;
+            if (this.clockStartNs !== null) {
+              this.clockTicks += wakeThresholdNs;
+            } else {
+              this.pollClockOffsetNs += wakeThresholdNs;
+            }
+          }
+
+          let emitted = 0;
+          for (let i = 0; i < nsubs; i++) {
+            const tag = subTag[i]!;
+            if (tag === 0) {
+              const err = subClockErr[i]!;
+              const remNs = subClockWaitNs[i]!;
+              if (err === 0 && remNs > wakeThresholdNs) continue;
+              const evOff = outPtr + emitted * 32;
+              for (let z = 0; z < 32; z++) mem0[evOff + z] = 0;
+              writeU32(mem0, evOff, subUdLo[i]!);
+              writeU32(mem0, evOff + 4, subUdHi[i]!);
+              mem0[evOff + 8] = err & 0xff;
+              mem0[evOff + 10] = 0;
               emitted += 1;
             } else if (tag === 1 || tag === 2) {
-              // EVENTTYPE_FD_READ (1) / EVENTTYPE_FD_WRITE (2)
-              const fd = readU32(mem0, subOff + 16) | 0;
-              const entry = this.fds.get(fd);
+              const evOff = outPtr + emitted * 32;
+              for (let z = 0; z < 32; z++) mem0[evOff + z] = 0;
+              writeU32(mem0, evOff, subUdLo[i]!);
+              writeU32(mem0, evOff + 4, subUdHi[i]!);
               mem0[evOff + 10] = tag;
+              const entry = this.fds.get(subFd[i]!);
               if (entry === undefined) {
                 mem0[evOff + 8] = WASI_EBADF & 0xff;
               } else if (tag === 1) {
@@ -1798,6 +1980,10 @@ export class WasiPreview1Host {
               }
               emitted += 1;
             } else {
+              const evOff = outPtr + emitted * 32;
+              for (let z = 0; z < 32; z++) mem0[evOff + z] = 0;
+              writeU32(mem0, evOff, subUdLo[i]!);
+              writeU32(mem0, evOff + 4, subUdHi[i]!);
               mem0[evOff + 8] = WASI_EINVAL & 0xff;
               mem0[evOff + 10] = tag & 0xff;
               emitted += 1;
