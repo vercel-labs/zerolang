@@ -12,7 +12,10 @@ import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
+import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "../catalog/json.ts";
+import { validateContract } from "../catalog/schema.ts";
+import { verifyContractBytes } from "../catalog/verify.ts";
+import { decodeLeaf } from "../verify/decode-x64.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 
 import { computeHostAbiSummaryDigest } from "./host-abi.ts";
@@ -95,6 +98,7 @@ type ParsedContract = {
   readonly rodata: ParsedRodataSpec | null;
   readonly nonStackPtrRegs: readonly string[];
   readonly nonStackIntRegs: readonly string[];
+  readonly rawJson: JsonValue;
 };
 
 type RawManifestJson = {
@@ -268,6 +272,7 @@ function readContract(path: string, rootPath: string, rootReal: string): ParsedC
     rodata,
     nonStackPtrRegs,
     nonStackIntRegs,
+    rawJson: parsed.value,
   };
 }
 
@@ -370,6 +375,55 @@ function collectBundleDirs(dir: string, out: string[]): void {
 }
 
 /** Qualifies one catalog bundle directory under `verify-core` (`entryMode: "leaf"`). */
+function proveNonStackStoreOffsetsViaContract(
+  contract: ParsedContract,
+  bytes: readonly number[],
+  bundleDir: string,
+  rootReal: string,
+): ReadonlySet<number> | null {
+  const validated = validateContract(contract.rawJson);
+  if (!validated.ok || !validated.value.memory.writes_only_declared_params) {
+    return null;
+  }
+  const decoded = decodeLeaf(bytes);
+  if (!decoded.ok) {
+    return null;
+  }
+  const storeOffsets = new Set<number>();
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const insn = decoded.insns[i]!;
+    const readsRspAsValue =
+      insn.memAccess.length === 0 &&
+      insn.readsRegs.some((r) => r === "rsp" || r === "esp" || r === "sp" || r === "spl");
+    const writesNonRsp = insn.writesRegs.some((w) => w !== "rsp" && w !== "esp" && w !== "sp" && w !== "spl");
+    if (readsRspAsValue && writesNonRsp) {
+      return null;
+    }
+    const leaReadsRsp =
+      insn.opName === "lea" &&
+      insn.memAccess.some(
+        (m) => m.base === "rsp" || m.base === "esp" || m.index === "rsp" || m.index === "esp",
+      );
+    if (leaReadsRsp) {
+      return null;
+    }
+    for (let m = 0; m < insn.memAccess.length; m++) {
+      const ma = insn.memAccess[m]!;
+      if ((ma.kind === "write" || ma.kind === "readwrite") && ma.base !== "rsp") {
+        storeOffsets.add(insn.offset);
+      }
+    }
+  }
+  if (storeOffsets.size === 0) {
+    return null;
+  }
+  const report = verifyContractBytes(validated.value, bytes, bundleDir, null, rootReal);
+  if (!report.ok) {
+    return null;
+  }
+  return storeOffsets;
+}
+
 export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): CatalogBundleQualification {
   const rootPath = resolve(catalogRoot ?? dirname(bundleDir));
   let rootReal = rootPath;
@@ -668,7 +722,7 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
     }
   }
 
-  const coreRes = verifyCore({
+  let coreRes = verifyCore({
     isa,
     bytes,
     allowedHostSlots: [],
@@ -676,6 +730,20 @@ export function qualifyCatalogBundle(bundleDir: string, catalogRoot?: string): C
     nonStackPtrRegs: contract.nonStackPtrRegs,
     nonStackIntRegs: contract.nonStackIntRegs,
   });
+  if (!coreRes.ok && isa === "x86_64" && coreRes.code === "core-callee-saved-clobbered") {
+    const provedOffsets = proveNonStackStoreOffsetsViaContract(contract, bytes, bundleDir, rootReal);
+    if (provedOffsets !== null) {
+      coreRes = verifyCore({
+        isa,
+        bytes,
+        allowedHostSlots: [],
+        entryMode: "leaf",
+        nonStackPtrRegs: contract.nonStackPtrRegs,
+        nonStackIntRegs: contract.nonStackIntRegs,
+        provedNonStackStoreOffsets: provedOffsets,
+      });
+    }
+  }
   if (!coreRes.ok) {
     return {
       id: contract.id,

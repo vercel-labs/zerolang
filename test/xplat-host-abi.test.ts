@@ -1144,4 +1144,71 @@ test("verifyCore leaf nonStackPtrRegs preserves saved slots on caller-buffer sto
   });
   assert.equal(shlWrapStoreBad.ok, false);
   if (!shlWrapStoreBad.ok) assert.equal(shlWrapStoreBad.code, "core-callee-saved-clobbered");
+
+  // Negative 9: repeated 64-bit `add rax, rax` wraps a 32-bit unsigned value past 2^64 into a negative index -> MUST invalidate.
+  const repeatedAdds: number[] = [];
+  for (let k = 0; k < 33; k++) repeatedAdds.push(0x48, 0x01, 0xc0); // 33x `add rax, rax`
+  const repeatedAddWrapBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0xb8, 0xff, 0xff, 0xff, 0xff,                   // mov eax, 0xffffffff
+      ...repeatedAdds,                                // wraps past 2^64 -> negative 64-bit offset!
+      0x48, 0xc7, 0x04, 0x03, 0x00, 0x00, 0x00, 0x00, // mov qword ptr [rbx + rax], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(repeatedAddWrapBad.ok, false);
+  if (!repeatedAddWrapBad.ok) assert.equal(repeatedAddWrapBad.code, "core-callee-saved-clobbered");
+
+  // Negative 10: repeated 64-bit `shl rax, 5` chains past 64 bits -> MUST invalidate.
+  const chainedShlWrapBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0xb8, 0xf8, 0xff, 0xff, 0xff,                   // mov eax, 0xfffffff8
+      0x48, 0xc1, 0xe0, 0x05,                         // shl rax, 5
+      0x48, 0xc1, 0xe0, 0x05,                         // shl rax, 5
+      0x48, 0xc1, 0xe0, 0x05,                         // shl rax, 5
+      0x48, 0xc1, 0xe0, 0x05,                         // shl rax, 5
+      0x48, 0xc1, 0xe0, 0x05,                         // shl rax, 5
+      0x48, 0xc1, 0xe0, 0x05,                         // shl rax, 5
+      0x48, 0xc1, 0xe0, 0x05,                         // shl rax, 5 (exceeds 64 bits -> negative!)
+      0x48, 0xc7, 0x04, 0x03, 0x00, 0x00, 0x00, 0x00, // mov qword ptr [rbx + rax], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(chainedShlWrapBad.ok, false);
+  if (!chainedShlWrapBad.ok) assert.equal(chainedShlWrapBad.code, "core-callee-saved-clobbered");
+
+  // Negative 11: unbounded loop `add rax, 0x7fffffff` wraps past 2^64 -> MUST invalidate.
+  const loopAddWrapBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0x31, 0xc0,                                     // xor eax, eax
+      0x48, 0x05, 0xff, 0xff, 0xff, 0x7f,             // loop: add rax, 0x7fffffff (6 B)
+      0xff, 0xc9,                                     // dec ecx (2 B)
+      0x75, 0xf6,                                     // jnz loop (-10 B)
+      0x48, 0xc7, 0x04, 0x03, 0x00, 0x00, 0x00, 0x00, // mov qword ptr [rbx + rax], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(loopAddWrapBad.ok, false);
+  if (!loopAddWrapBad.ok) assert.equal(loopAddWrapBad.code, "core-callee-saved-clobbered");
 });

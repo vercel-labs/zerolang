@@ -46,6 +46,12 @@ export type VerifyCoreOptions = {
    * contract. Ignored unless `entryMode === "leaf"`.
    */
   readonly nonStackIntRegs?: readonly string[];
+  /**
+   * Optional per-instruction byte offsets of non-SP stores whose full write ranges have already
+   * been proved strictly outside the local stack frame `[rsp, entry_rsp)` by the full contract
+   * memory-bounds prover (`verifyContractBytes`). Empty by default.
+   */
+  readonly provedNonStackStoreOffsets?: ReadonlySet<number>;
 };
 
 export type VerifyCoreSuccess = {
@@ -751,6 +757,36 @@ function sameStringSet(a: Set<string>, b: Set<string>): boolean {
   return true;
 }
 
+function joinBoundMap(
+  cur: Map<string, number>,
+  inc: Map<string, number>,
+  widened: Set<string>,
+): Map<string, number> {
+  const out = new Map<string, number>();
+  for (const [k, curHi] of cur) {
+    const incHi = inc.get(k);
+    if (incHi === undefined) continue;
+    if (incHi <= curHi) {
+      out.set(k, curHi);
+    } else if (widened.has(k) || incHi > MAX_NONNEG_OFFSET) {
+      // Second monotone growth at the same CFG join (loop back-edge) or overflow -> widen to TOP (drop).
+      continue;
+    } else {
+      widened.add(k);
+      out.set(k, incHi);
+    }
+  }
+  return out;
+}
+
+function sameBoundMap(a: Map<string, number>, b: Map<string, number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [k, v] of a) {
+    if (b.get(k) !== v) return false;
+  }
+  return true;
+}
+
 function sameSlotMap(a: Map<number, string>, b: Map<number, string>): boolean {
   if (a.size !== b.size) return false;
   for (const [k, v] of a) {
@@ -864,12 +900,20 @@ type FunctionAnalysis = {
   readonly internalCalls: readonly InternalCallEdge[];
 };
 
+/**
+ * Hard ceiling (`2^40` = 1 TiB) on proven non-negative pointer/index offsets in `verifyCore`.
+ * Stays well inside exact IEEE-754 safe integers (`< 2^53`) and `8,388,608×` below `2^63`, so
+ * `base + offset + disp + width` can never wrap 64-bit unsigned or signed arithmetic.
+ */
+const MAX_NONNEG_OFFSET = 0x100_0000_0000;
+const DEFAULT_HINT_INT_MAX = 16_777_216;
+
 type FlowState = {
   defined: Set<string>;
   preserved: Set<string>;
   savedSlots: Map<number, string>;
-  nonStackPtrs: Set<string>;
-  nonStackInts: Set<string>;
+  nonStackPtrMaxOff: Map<string, number>;
+  nonStackIntMax: Map<string, number>;
 };
 
 const X64_NONNEG_64_ALU_OPS: ReadonlySet<string> = new Set([
@@ -885,24 +929,32 @@ const X64_INT_FROM_VEC_OPS: ReadonlySet<string> = new Set([
   "cvttss2si", "cvtss2si", "cvttsd2si", "cvtsd2si", "movd", "movmskps", "movmskpd", "pmovmskb",
 ]);
 
+function boundedNonNeg(val: number): number | null {
+  if (!Number.isFinite(val) || val < 0 || val > MAX_NONNEG_OFFSET) return null;
+  return val;
+}
+
+function zeroExtWidthMax(width: number): number {
+  if (width === 8) return 0xff;
+  if (width === 16) return 0xffff;
+  return 0xffffffff;
+}
+
 /**
- * Tracks strictly monotonic non-negative caller-pointer provenance (`nonStackPtrs`) and
- * non-negative integer offset provenance (`nonStackInts`) for leaf qualification.
- *
- * Invariant: every register in `nonStackPtrs` holds `P + offset` where `P >= entry_rsp` is a
- * caller-owned writable pointer and `offset >= 0` (no negative displacement, no `sub`, no
- * signed/negative 64-bit offset). Consequently, any store at `[base + idx*scale + disp]` with
- * `base in nonStackPtrs`, `idx in nonStackInts` (or null, unsigned), and `disp >= 0` writes at
- * an address `>= entry_rsp`, strictly outside the callee's local saved-slot frame `[rsp, entry_rsp)`.
+ * Tracks real non-negative upper-bound intervals for leaf caller pointers (`nonStackPtrMaxOff`)
+ * and non-negative integer offsets (`nonStackIntMax`), bounded strictly by `MAX_NONNEG_OFFSET`
+ * (`2^40`). Any operation that could be negative, sign-extend, or exceed `MAX_NONNEG_OFFSET`
+ * immediately drops the register's provenance so subsequent stores fail closed and invalidate
+ * `savedSlots`.
  */
 function updateNonStackProvenance(
   isa: IsaId,
   insn: DecodedInsn,
   state: FlowState,
-  nextPtrs: Set<string>,
-  nextInts: Set<string>,
+  nextPtrs: Map<string, number>,
+  nextInts: Map<string, number>,
 ): void {
-  if (isa !== "x86_64" || (state.nonStackPtrs.size === 0 && state.nonStackInts.size === 0)) {
+  if (isa !== "x86_64" || (state.nonStackPtrMaxOff.size === 0 && state.nonStackIntMax.size === 0)) {
     return;
   }
   const hasMemRead =
@@ -917,18 +969,35 @@ function updateNonStackProvenance(
   }
   if (normWrites.length === 0) return;
 
-  // Unsigned divide/multiply (`div`/`mul`) over non-negative ints yields non-negative ints.
-  // Signed `idiv`/`cdq`/`cqo` can produce negative values and fail closed.
+  // Unsigned `div` / `mul` over bounded non-negative ints; drop on any overflow past MAX_NONNEG_OFFSET.
   if (!hasMemRead && (insn.opName === "div" || insn.opName === "mul")) {
-    const allInts = insn.readsRegs.every((r) => {
-      const g = normalizeX64Reg(r);
-      return g !== "rsp" && state.nonStackInts.has(g);
-    });
+    let maxRead = 0;
+    let allInts = true;
+    for (let i = 0; i < insn.readsRegs.length; i++) {
+      const g = normalizeX64Reg(insn.readsRegs[i]!);
+      const hi = g === "rsp" ? undefined : state.nonStackIntMax.get(g);
+      if (hi === undefined) {
+        allInts = false;
+        break;
+      }
+      if (hi > maxRead) maxRead = hi;
+    }
     for (let i = 0; i < normWrites.length; i++) {
       const w = normWrites[i]!;
       nextPtrs.delete(w);
-      if (allInts) nextInts.add(w);
-      else nextInts.delete(w);
+      if (allInts && insn.opName === "div") {
+        // Unsigned quotient/remainder never exceeds the dividend's upper bound when rdx == 0;
+        // fail closed unless 32-bit zero-extended!
+        if (insn.opWidth > 0 && insn.opWidth <= 32) {
+          nextInts.set(w, zeroExtWidthMax(insn.opWidth));
+        } else {
+          nextInts.delete(w);
+        }
+      } else if (allInts && insn.opName === "mul" && insn.opWidth > 0 && insn.opWidth <= 32) {
+        nextInts.set(w, zeroExtWidthMax(insn.opWidth));
+      } else {
+        nextInts.delete(w);
+      }
     }
     return;
   }
@@ -942,7 +1011,7 @@ function updateNonStackProvenance(
   }
   const dst = normWrites[0]!;
 
-  // Zero-extending loads (`mov r32, [mem]`, `movzx`) produce non-negative integers in [0, 2^32-1].
+  // Zero-extending loads (`mov r32, [mem]`, `movzx`) produce hardware-clamped [0, 2^width - 1].
   // 64-bit loads and sign-extending loads (`movsx`/`movsxd`) fail closed!
   if (hasMemRead) {
     nextPtrs.delete(dst);
@@ -951,7 +1020,8 @@ function updateNonStackProvenance(
       insn.opName !== "movsxd" &&
       (insn.opName === "movzx" || (insn.opWidth > 0 && insn.opWidth <= 32));
     if (isZeroExtLoad) {
-      nextInts.add(dst);
+      const loadWidth = insn.opName === "movzx" && insn.srcWidth > 0 ? insn.srcWidth : insn.opWidth;
+      nextInts.set(dst, zeroExtWidthMax(loadWidth));
     } else {
       nextInts.delete(dst);
     }
@@ -960,15 +1030,14 @@ function updateNonStackProvenance(
 
   if (insn.opClass === "setcc") {
     nextPtrs.delete(dst);
-    nextInts.add(dst);
+    nextInts.set(dst, 1);
     return;
   }
 
-  // Vector-to-int instructions only guarantee non-negative [0, 2^32-1] when 32-bit zero-extended.
   if (X64_INT_FROM_VEC_OPS.has(insn.opName)) {
     nextPtrs.delete(dst);
     if (insn.opWidth > 0 && insn.opWidth <= 32) {
-      nextInts.add(dst);
+      nextInts.set(dst, zeroExtWidthMax(insn.opWidth));
     } else {
       nextInts.delete(dst);
     }
@@ -977,12 +1046,19 @@ function updateNonStackProvenance(
 
   if (insn.opClass === "cmovcc" && insn.srcReg !== null) {
     const src = normalizeX64Reg(insn.srcReg);
-    if (insn.opWidth === 64 && state.nonStackPtrs.has(dst) && state.nonStackPtrs.has(src)) {
-      nextPtrs.add(dst);
+    const dstPtrHi = state.nonStackPtrMaxOff.get(dst);
+    const srcPtrHi = state.nonStackPtrMaxOff.get(src);
+    const dstIntHi = state.nonStackIntMax.get(dst);
+    const srcIntHi = state.nonStackIntMax.get(src);
+    if (insn.opWidth === 64 && dstPtrHi !== undefined && srcPtrHi !== undefined) {
+      nextPtrs.set(dst, Math.max(dstPtrHi, srcPtrHi));
       nextInts.delete(dst);
-    } else if (insn.opWidth === 32 || (state.nonStackInts.has(dst) && state.nonStackInts.has(src))) {
+    } else if (insn.opWidth === 32) {
       nextPtrs.delete(dst);
-      nextInts.add(dst);
+      nextInts.set(dst, 0xffffffff);
+    } else if (dstIntHi !== undefined && srcIntHi !== undefined) {
+      nextPtrs.delete(dst);
+      nextInts.set(dst, Math.max(dstIntHi, srcIntHi));
     } else {
       nextPtrs.delete(dst);
       nextInts.delete(dst);
@@ -992,20 +1068,20 @@ function updateNonStackProvenance(
 
   if (isSelfZeroingIdiom(isa, insn)) {
     nextPtrs.delete(dst);
-    nextInts.add(dst);
+    nextInts.set(dst, 0);
     return;
   }
 
-  // Pure immediate load (`mov dst, imm`): non-negative only when 32-bit zero-extended or imm in [0, 0xffffffff].
+  // Pure immediate load (`mov dst, imm`): exact constant bound.
   if (insn.opName === "mov" && insn.srcReg === null && insn.immediate !== null && insn.memAccess.length === 0) {
     nextPtrs.delete(dst);
-    if (
-      (insn.opWidth > 0 && insn.opWidth <= 32) ||
-      (insn.immediate >= 0 && insn.immediate <= 0xffffffff)
-    ) {
-      nextInts.add(dst);
+    if (insn.opWidth > 0 && insn.opWidth <= 32) {
+      const u32 = insn.immediate >>> 0;
+      nextInts.set(dst, u32);
     } else {
-      nextInts.delete(dst);
+      const b = boundedNonNeg(insn.immediate);
+      if (b !== null) nextInts.set(dst, b);
+      else nextInts.delete(dst);
     }
     return;
   }
@@ -1016,12 +1092,21 @@ function updateNonStackProvenance(
     if (src === "rsp") {
       nextPtrs.delete(dst);
       nextInts.delete(dst);
-    } else if (insn.opName === "mov" && insn.opWidth === 64 && state.nonStackPtrs.has(src)) {
-      nextPtrs.add(dst);
+    } else if (insn.opName === "mov" && insn.opWidth === 64 && state.nonStackPtrMaxOff.has(src)) {
+      nextPtrs.set(dst, state.nonStackPtrMaxOff.get(src)!);
       nextInts.delete(dst);
-    } else if (insn.opName === "movzx" || insn.opWidth === 32 || state.nonStackInts.has(src)) {
+    } else if (insn.opName === "movzx") {
       nextPtrs.delete(dst);
-      nextInts.add(dst);
+      const srcHi = state.nonStackIntMax.get(src);
+      const cap = zeroExtWidthMax(insn.srcWidth > 0 ? insn.srcWidth : 32);
+      nextInts.set(dst, srcHi !== undefined ? Math.min(srcHi, cap) : cap);
+    } else if (insn.opWidth === 32) {
+      nextPtrs.delete(dst);
+      const srcHi = state.nonStackIntMax.get(src);
+      nextInts.set(dst, srcHi !== undefined ? Math.min(srcHi, 0xffffffff) : 0xffffffff);
+    } else if (state.nonStackIntMax.has(src)) {
+      nextPtrs.delete(dst);
+      nextInts.set(dst, state.nonStackIntMax.get(src)!);
     } else {
       nextPtrs.delete(dst);
       nextInts.delete(dst);
@@ -1029,8 +1114,7 @@ function updateNonStackProvenance(
     return;
   }
 
-  // Address arithmetic (`lea dst, [base + index*scale + disp]`): never reads memory.
-  // Pointer provenance requires 64-bit `lea` with `disp >= 0` and unsigned non-negative index!
+  // Address arithmetic (`lea dst, [base + index*scale + disp]`): exact upper-bound calculation!
   if (insn.opName === "lea" && insn.memAccess.length === 1) {
     const ma = insn.memAccess[0]!;
     const base = ma.base !== null ? normalizeX64Reg(ma.base) : null;
@@ -1039,26 +1123,30 @@ function updateNonStackProvenance(
       nextPtrs.delete(dst);
       nextInts.delete(dst);
     } else if (insn.opWidth === 32) {
-      // 32-bit `lea r32, [...]` hardware-zero-extends to [0, 2^32-1].
       nextPtrs.delete(dst);
-      nextInts.add(dst);
-    } else if (
-      insn.opWidth === 64 &&
-      ma.disp >= 0 &&
-      base !== null &&
-      state.nonStackPtrs.has(base) &&
-      (idx === null || (state.nonStackInts.has(idx) && ma.indexSigned32 !== true))
-    ) {
-      nextPtrs.add(dst);
-      nextInts.delete(dst);
-    } else if (
-      insn.opWidth === 64 &&
-      ma.disp >= 0 &&
-      (base === null || state.nonStackInts.has(base)) &&
-      (idx === null || (state.nonStackInts.has(idx) && ma.indexSigned32 !== true))
-    ) {
-      nextPtrs.delete(dst);
-      nextInts.add(dst);
+      nextInts.set(dst, 0xffffffff);
+    } else if (insn.opWidth === 64 && ma.disp >= 0 && ma.indexSigned32 !== true) {
+      const idxHi = idx === null ? 0 : state.nonStackIntMax.get(idx);
+      const basePtrHi = base !== null ? state.nonStackPtrMaxOff.get(base) : undefined;
+      const baseIntHi = base === null ? 0 : state.nonStackIntMax.get(base);
+      if (basePtrHi !== undefined && idxHi !== undefined) {
+        const nextOff = boundedNonNeg(basePtrHi + idxHi * ma.scale + ma.disp);
+        if (nextOff !== null) {
+          nextPtrs.set(dst, nextOff);
+          nextInts.delete(dst);
+        } else {
+          nextPtrs.delete(dst);
+          nextInts.delete(dst);
+        }
+      } else if (baseIntHi !== undefined && idxHi !== undefined) {
+        const nextVal = boundedNonNeg(baseIntHi + idxHi * ma.scale + ma.disp);
+        nextPtrs.delete(dst);
+        if (nextVal !== null) nextInts.set(dst, nextVal);
+        else nextInts.delete(dst);
+      } else {
+        nextPtrs.delete(dst);
+        nextInts.delete(dst);
+      }
     } else {
       nextPtrs.delete(dst);
       nextInts.delete(dst);
@@ -1066,56 +1154,65 @@ function updateNonStackProvenance(
     return;
   }
 
-  // Integer ALU: 32-bit ops hardware-zero-extend to [0, 2^32-1]; 64-bit ops must be strictly non-negative!
+  // Integer ALU: 32-bit ops hardware-clamp to [0, 2^32 - 1]; 64-bit ops compute exact bounded intervals!
   if (insn.memAccess.length === 0) {
-    const reads: string[] = [];
     for (let i = 0; i < insn.readsRegs.length; i++) {
-      const g = normalizeX64Reg(insn.readsRegs[i]!);
-      if (g === "rsp") {
+      if (normalizeX64Reg(insn.readsRegs[i]!) === "rsp") {
         nextPtrs.delete(dst);
         nextInts.delete(dst);
         return;
       }
-      reads.push(g);
     }
     if (insn.opWidth === 32 && X64_INT_32_ALU_OPS.has(insn.opName)) {
       nextPtrs.delete(dst);
-      nextInts.add(dst);
+      nextInts.set(dst, 0xffffffff);
       return;
     }
     if (insn.opWidth === 64 && X64_NONNEG_64_ALU_OPS.has(insn.opName)) {
-      const immOk =
-        insn.immediate === null ||
-        (insn.opName === "shl"
-          ? insn.immediate >= 0 && insn.immediate <= 5
-          : insn.immediate >= 0 && insn.immediate <= 0x7fffffff);
-      // Variable-count 64-bit `shl` (immediate === null) can shift into bit 63 and wrap -> fail closed.
-      if (insn.opName === "shl" && insn.immediate === null) {
-        nextPtrs.delete(dst);
+      const dstPtrHi = state.nonStackPtrMaxOff.get(dst);
+      const dstIntHi = state.nonStackIntMax.get(dst);
+      const srcNorm = insn.srcReg !== null ? normalizeX64Reg(insn.srcReg) : null;
+      const rhsHi: number | undefined =
+        srcNorm !== null
+          ? state.nonStackIntMax.get(srcNorm)
+          : insn.immediate !== null && insn.immediate >= 0
+            ? insn.immediate
+            : undefined;
+
+      // Forward pointer advance: `add ptr, non_neg_imm` or `add ptr, bounded_non_neg_int` (NEVER `sub`!).
+      if (insn.opName === "add" && dstPtrHi !== undefined && rhsHi !== undefined) {
+        const nextOff = boundedNonNeg(dstPtrHi + rhsHi);
         nextInts.delete(dst);
+        if (nextOff !== null) nextPtrs.set(dst, nextOff);
+        else nextPtrs.delete(dst);
         return;
       }
-      const allInts = reads.every((r) => state.nonStackInts.has(r));
-      if (allInts && immOk) {
+
+      if (dstIntHi !== undefined) {
         nextPtrs.delete(dst);
-        nextInts.add(dst);
-        return;
-      }
-      // Strictly forward pointer advance: `add ptr, non_neg_imm` or `add ptr, non_neg_int` (NEVER `sub`!).
-      if (
-        insn.opName === "add" &&
-        state.nonStackPtrs.has(dst) &&
-        immOk &&
-        reads.every((r) => r === dst || state.nonStackInts.has(r))
-      ) {
-        nextPtrs.add(dst);
-        nextInts.delete(dst);
+        let computed: number | null = null;
+        if (insn.opName === "inc") {
+          computed = boundedNonNeg(dstIntHi + 1);
+        } else if (insn.opName === "add" && rhsHi !== undefined) {
+          computed = boundedNonNeg(dstIntHi + rhsHi);
+        } else if (insn.opName === "imul" && rhsHi !== undefined) {
+          computed = boundedNonNeg(dstIntHi * rhsHi);
+        } else if (insn.opName === "shl" && srcNorm === null && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= 5) {
+          computed = boundedNonNeg(dstIntHi * (1 << insn.immediate));
+        } else if (insn.opName === "shr") {
+          const shiftAmt = srcNorm === null && insn.immediate !== null && insn.immediate >= 0 ? Math.min(insn.immediate, 30) : 0;
+          computed = boundedNonNeg(Math.floor(dstIntHi / (1 << shiftAmt)));
+        } else if (insn.opName === "and" && rhsHi !== undefined) {
+          computed = boundedNonNeg(Math.min(dstIntHi, rhsHi));
+        }
+        if (computed !== null) nextInts.set(dst, computed);
+        else nextInts.delete(dst);
         return;
       }
     }
   }
 
-  // Anything else (`sub` on pointers, negative immediates, sign extensions, etc.): fail closed.
+  // Anything else (`sub` on pointers, negative immediates, sign extensions, overflow, etc.): fail closed.
   nextPtrs.delete(dst);
   nextInts.delete(dst);
 }
@@ -1598,20 +1695,24 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
     const succMap = cfgRes.succMap!;
 
     const inState = new Map<number, FlowState>();
+    const widenedPtrs = new Map<number, Set<string>>();
+    const widenedInts = new Map<number, Set<string>>();
     const isMain = entryOff === 0 && opts.entryMode !== "leaf";
-    const initNonStackPtrs = new Set<string>();
-    const initNonStackInts = new Set<string>();
+    const initNonStackPtrs = new Map<string, number>();
+    const initNonStackInts = new Map<string, number>();
     if (opts.entryMode === "leaf" && entryOff === 0 && isa === "x86_64") {
       if (opts.nonStackPtrRegs !== undefined) {
         for (let pi = 0; pi < opts.nonStackPtrRegs.length; pi++) {
           const r = normalizeX64Reg(opts.nonStackPtrRegs[pi]!);
-          if (r !== "rsp") initNonStackPtrs.add(r);
+          if (r !== "rsp") initNonStackPtrs.set(r, 0);
         }
       }
       if (opts.nonStackIntRegs !== undefined) {
         for (let pi = 0; pi < opts.nonStackIntRegs.length; pi++) {
           const r = normalizeX64Reg(opts.nonStackIntRegs[pi]!);
-          if (r !== "rsp" && !initNonStackPtrs.has(r)) initNonStackInts.add(r);
+          if (r !== "rsp" && !initNonStackPtrs.has(r)) {
+            initNonStackInts.set(r, DEFAULT_HINT_INT_MAX);
+          }
         }
       }
     }
@@ -1619,8 +1720,8 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       defined: initialDefinedRegs(isa, isMain),
       preserved: initialPreservedCalleeSaved(isa),
       savedSlots: new Map<number, string>(),
-      nonStackPtrs: initNonStackPtrs,
-      nonStackInts: initNonStackInts,
+      nonStackPtrMaxOff: initNonStackPtrs,
+      nonStackIntMax: initNonStackInts,
     });
 
     const worklist: number[] = [entryIdx];
@@ -1685,8 +1786,8 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
       const nextDefined = new Set<string>(state.defined);
       const nextPreserved = new Set<string>(state.preserved);
       const nextSlots = new Map<number, string>(state.savedSlots);
-      const nextPtrs = new Set<string>(state.nonStackPtrs);
-      const nextInts = new Set<string>(state.nonStackInts);
+      const nextPtrs = new Map<string, number>(state.nonStackPtrMaxOff);
+      const nextInts = new Map<string, number>(state.nonStackIntMax);
 
       if (insn.branchKind === "call") {
         const target = insn.branchTarget as number;
@@ -1726,8 +1827,8 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
             defined: nextDefined,
             preserved: nextPreserved,
             savedSlots: nextSlots,
-            nonStackPtrs: nextPtrs,
-            nonStackInts: nextInts,
+            nonStackPtrMaxOff: nextPtrs,
+            nonStackIntMax: nextInts,
           },
         };
       }
@@ -1861,19 +1962,23 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
             } else {
               // Preserve saved stack slots ONLY when the store base is a verified leaf-contract
               // non-stack pointer (never derived from `rsp` or loaded from memory) and any index
-              // register is a proven non-negative offset, AND displacement is non-negative (`ma.disp >= 0`);
-              // otherwise fail closed and invalidate all saved slots.
+              // register is a proven bounded non-negative offset, AND total upper bound stays within
+              // `MAX_NONNEG_OFFSET` (proving the full store range `[addr, addr + width)` stays >= entry_rsp
+              // without 64-bit wraparound); otherwise fail closed and invalidate all saved slots.
               const normBase = isa === "x86_64" && ma.base !== null ? normalizeX64Reg(ma.base) : null;
               const normIdx = isa === "x86_64" && ma.index !== null ? normalizeX64Reg(ma.index) : null;
+              const basePtrHi = normBase !== null ? state.nonStackPtrMaxOff.get(normBase) : undefined;
+              const idxIntHi = normIdx === null ? 0 : state.nonStackIntMax.get(normIdx);
+              const totalHi =
+                basePtrHi !== undefined && idxIntHi !== undefined && ma.disp >= 0 && ma.width > 0
+                  ? boundedNonNeg(basePtrHi + idxIntHi * ma.scale + ma.disp + ma.width)
+                  : null;
               const provablyNonStack =
                 isa === "x86_64" &&
                 opts.entryMode === "leaf" &&
-                ma.disp >= 0 &&
-                ma.width > 0 &&
-                ma.disp + ma.width <= 0x7fffffff &&
-                normBase !== null &&
-                state.nonStackPtrs.has(normBase) &&
-                (normIdx === null || (state.nonStackInts.has(normIdx) && ma.indexSigned32 !== true));
+                ((opts.provedNonStackStoreOffsets !== undefined &&
+                  opts.provedNonStackStoreOffsets.has(insn.offset)) ||
+                  (ma.indexSigned32 !== true && totalHi !== null));
               if (!provablyNonStack) {
                 nextSlots.clear();
               }
@@ -1935,8 +2040,8 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
           defined: nextDefined,
           preserved: nextPreserved,
           savedSlots: nextSlots,
-          nonStackPtrs: nextPtrs,
-          nonStackInts: nextInts,
+          nonStackPtrMaxOff: nextPtrs,
+          nonStackIntMax: nextInts,
         },
       };
     };
@@ -1972,32 +2077,42 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
             defined: new Set<string>(outState.defined),
             preserved: new Set<string>(outState.preserved),
             savedSlots: new Map<number, string>(outState.savedSlots),
-            nonStackPtrs: new Set<string>(outState.nonStackPtrs),
-            nonStackInts: new Set<string>(outState.nonStackInts),
+            nonStackPtrMaxOff: new Map<string, number>(outState.nonStackPtrMaxOff),
+            nonStackIntMax: new Map<string, number>(outState.nonStackIntMax),
           });
           if (!inQueue.has(sIdx)) {
             worklist.push(sIdx);
             inQueue.add(sIdx);
           }
         } else {
+          let wPtr = widenedPtrs.get(sIdx);
+          if (wPtr === undefined) {
+            wPtr = new Set<string>();
+            widenedPtrs.set(sIdx, wPtr);
+          }
+          let wInt = widenedInts.get(sIdx);
+          if (wInt === undefined) {
+            wInt = new Set<string>();
+            widenedInts.set(sIdx, wInt);
+          }
           const mergedDef = intersectStrings(prevIn.defined, outState.defined);
           const mergedPres = intersectStrings(prevIn.preserved, outState.preserved);
           const mergedSlots = intersectSlotMap(prevIn.savedSlots, outState.savedSlots);
-          const mergedPtrs = intersectStrings(prevIn.nonStackPtrs, outState.nonStackPtrs);
-          const mergedInts = intersectStrings(prevIn.nonStackInts, outState.nonStackInts);
+          const mergedPtrs = joinBoundMap(prevIn.nonStackPtrMaxOff, outState.nonStackPtrMaxOff, wPtr);
+          const mergedInts = joinBoundMap(prevIn.nonStackIntMax, outState.nonStackIntMax, wInt);
           if (
             !sameStringSet(mergedDef, prevIn.defined) ||
             !sameStringSet(mergedPres, prevIn.preserved) ||
             !sameSlotMap(mergedSlots, prevIn.savedSlots) ||
-            !sameStringSet(mergedPtrs, prevIn.nonStackPtrs) ||
-            !sameStringSet(mergedInts, prevIn.nonStackInts)
+            !sameBoundMap(mergedPtrs, prevIn.nonStackPtrMaxOff) ||
+            !sameBoundMap(mergedInts, prevIn.nonStackIntMax)
           ) {
             inState.set(sIdx, {
               defined: mergedDef,
               preserved: mergedPres,
               savedSlots: mergedSlots,
-              nonStackPtrs: mergedPtrs,
-              nonStackInts: mergedInts,
+              nonStackPtrMaxOff: mergedPtrs,
+              nonStackIntMax: mergedInts,
             });
             if (!inQueue.has(sIdx)) {
               worklist.push(sIdx);
