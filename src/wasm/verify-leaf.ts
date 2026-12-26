@@ -22,6 +22,13 @@
 import { createHash } from "node:crypto";
 
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
+import type { VerifyCacheCapability } from "../verify/cache.ts";
+import {
+  buildWasmModuleCacheKey,
+  parseCachedWasmPayload,
+  reconstructWasmCacheResult,
+  serializeCachedWasmPayload,
+} from "./wasm-cache.ts";
 import { crossCheckWasmInstructions, crossCheckWasmModule, type WasmDisagreement } from "./cross-check.ts";
 import {
   decodeWasmInstructions,
@@ -73,7 +80,7 @@ const I32_MIN = -0x80000000;
 const SAFE_U64_MAX = Number.MAX_SAFE_INTEGER;
 const SAFE_U64_MAX_HI32 = 0x001fffff;
 const MAX_STEP_MAGNITUDE = 4096;
-export const MAX_MODULE_VERIFY_WORK = 250_000;
+const MAX_MODULE_VERIFY_WORK = 250_000;
 const MAX_CTRL_DEPTH = 256;
 const MAX_TABLE_ELEMENTS = 65536;
 export const MAX_WASM_SUB_REGIONS = 256;
@@ -6252,10 +6259,8 @@ export type WasmModuleVerifyOptions = {
   allowBoundedMemoryGrow?: boolean;
   /** Optional operator-attested browser host imports (`wasm32-browser` / `wasm64-browser` only). */
   hostImports?: readonly BrowserHostImportSpec[];
-  /** Optional shared verification work budget (defaults to `{ remaining: MAX_MODULE_VERIFY_WORK }`). */
-  workBudget?: { remaining: number };
-  /** Optional out-parameter populated with the decoded module once `decodeWasmModule` succeeds. */
-  decodedModuleOut?: { module: WasmDecodedModule | null };
+  /** Optional authenticated read-only verify cache capability (`verify` / `verify-wasm-leaf` only). */
+  verifyCache?: VerifyCacheCapability | null;
 };
 
 export type WasmModuleVerifyCliFlags = {
@@ -6410,6 +6415,26 @@ export function verifyWasmModuleLeaf(
     };
   }
 
+  const verifyCache = options.verifyCache ?? null;
+  let wasmCacheKey: string | null = null;
+  if (verifyCache !== null) {
+    if (waiverChecker !== null) {
+      // Hard bypass whenever a waiverChecker is present (records bypass, zero cache I/O).
+      verifyCache.get("", "wasm-mod-v1", { waived: true });
+    } else {
+      wasmCacheKey = buildWasmModuleCacheKey(verifyCache, profile, base.leaf.sha256, options, features);
+      if (wasmCacheKey !== null) {
+        const hitRaw = verifyCache.get(wasmCacheKey, "wasm-mod-v1");
+        if (hitRaw !== null) {
+          const cached = parseCachedWasmPayload(hitRaw);
+          if (cached !== null) {
+            return reconstructWasmCacheResult(base, cached);
+          }
+        }
+      }
+    }
+  }
+
   const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: isThreads, features });
   if (decoded.ok === false) {
     return {
@@ -6420,9 +6445,6 @@ export function verifyWasmModuleLeaf(
       bytesHex: decoded.bytesHex,
       violatedInvariant: "decoding",
     };
-  }
-  if (options.decodedModuleOut !== undefined) {
-    options.decodedModuleOut.module = decoded.module;
   }
 
   let oracleInfo: { used: boolean; name: string | null; checked: number } = {
@@ -6745,7 +6767,7 @@ export function verifyWasmModuleLeaf(
     }
   }
 
-  const workBudget = options.workBudget ?? { remaining: MAX_MODULE_VERIFY_WORK };
+  const workBudget = { remaining: MAX_MODULE_VERIFY_WORK };
   const budgetExceeded = (offset: number | null): WasmLeafVerifyResult => ({
     ...base,
     code: "wasm-verify-budget",
@@ -6754,7 +6776,6 @@ export function verifyWasmModuleLeaf(
     violatedInvariant: "capacity",
     oracle: oracleInfo,
   });
-  if (workBudget.remaining < 0) return budgetExceeded(null);
 
   for (let i = 0; i < mod.elements.length; i++) {
     const el = mod.elements[i]!;
@@ -7965,14 +7986,43 @@ export function verifyWasmModuleLeaf(
     raceFreedomAssumptionsField = ownRes.assumptions;
   }
 
+  const finalFuncIndex =
+    selectedFuncIndex !== null
+      ? selectedFuncIndex
+      : rootCodeIndices.length === 1
+        ? importedFuncs + (rootCodeIndices[0] as number)
+        : null;
+  const finalMessage = `verified ${String(orderedCodeIndices.length)} ${isMemory64 ? "wasm64" : "wasm32"} function(s) under profile ${profile.id}`;
+
+  if (
+    verifyCache !== null &&
+    wasmCacheKey !== null &&
+    waiverChecker === null &&
+    waivedSites.length === 0 &&
+    usedBrowserHosts.length === 0
+  ) {
+    verifyCache.set(
+      wasmCacheKey,
+      "wasm-mod-v1",
+      serializeCachedWasmPayload({
+        message: finalMessage,
+        funcIndex: finalFuncIndex,
+        facts: combined,
+        oracleUsed: oracleInfo.used,
+        oracleName: oracleInfo.name,
+        oracleChecked: oracleInfo.checked,
+      }),
+    );
+  }
+
   return {
     ...base,
     ok: true,
     code: "verified",
-    message: `verified ${String(orderedCodeIndices.length)} ${isMemory64 ? "wasm64" : "wasm32"} function(s) under profile ${profile.id}`,
+    message: finalMessage,
     leaf: {
       ...base.leaf,
-      funcIndex: selectedFuncIndex !== null ? selectedFuncIndex : (rootCodeIndices.length === 1 ? importedFuncs + (rootCodeIndices[0] as number) : null),
+      funcIndex: finalFuncIndex,
     },
     facts: combined,
     oracle: oracleInfo,

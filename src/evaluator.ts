@@ -40,6 +40,7 @@ import {
   type ElfVerifyResult,
 } from "./verify/elf.ts";
 import { verifyElfAgainstProject, type ElfProjectVerdict } from "./verify/elf-project.ts";
+import { createVerifyCacheCapability } from "./verify/cache.ts";
 import { defaultAbiForTarget, isKnownTarget, KNOWN_TARGETS, loadProject } from "./project/project.ts";
 import { catalogPlaceCommand } from "./cli/commands.ts";
 import { readWasmFileBounded } from "./wasm/interp/io.ts";
@@ -2383,7 +2384,23 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     }
     const bytes: number[] = [];
     for (let i = 0; i < read.bytes.length; i++) bytes.push(read.bytes[i] as number);
-    const result = verifyWasmModuleLeaf(bytes, builtModuleOpts.options);
+    const wasmCacheDirArg = flagValue(args, "--cache-dir");
+    const wasmFull = args.indexOf("--full") >= 0;
+    const wasmVerifyCache = createVerifyCacheCapability({
+      command: "verify-wasm-leaf",
+      full: wasmFull,
+      cacheDir: wasmCacheDirArg,
+      toolVersion: VERSION,
+    });
+    let result: ReturnType<typeof verifyWasmModuleLeaf>;
+    try {
+      result = verifyWasmModuleLeaf(bytes, {
+        ...builtModuleOpts.options,
+        verifyCache: wasmVerifyCache,
+      });
+    } finally {
+      wasmVerifyCache?.flush();
+    }
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     return result.ok ? EXIT_OK : EXIT_REJECTED;
   }
@@ -2783,25 +2800,39 @@ function projectVerifyCommand(args: readonly string[]): number {
   if (subRegionsRes.ok === false) return subRegionsRes.status;
   const jobsRes = parseJobsFlag(flagValue(args, "--jobs"));
   if (jobsRes.ok === false) return usageError(jobsRes.message);
-  const report = verifyProject({
-    projectDir: projectArg,
-    verifierVersion: VERSION,
-    layout,
-    maxBssBytes,
-    requireGuardGaps,
-    cet,
-    btiPac,
-    indirectTargets,
-    memorySubRegions: subRegionsRes.regions,
+  const projectCacheDirArg = flagValue(args, "--cache-dir");
+  const projectVerifyCache = createVerifyCacheCapability({
+    command: "verify",
     full,
-    jobs: jobsRes.jobs,
-    sourceText,
-    sourceName: sourceArg,
-    sourceRangeId: rangeArg,
+    cacheDir: projectCacheDirArg,
+    projectDir: projectArg,
+    toolVersion: VERSION,
   });
+  let report: ReturnType<typeof verifyProject>;
+  try {
+    report = verifyProject({
+      projectDir: projectArg,
+      verifierVersion: VERSION,
+      layout,
+      maxBssBytes,
+      requireGuardGaps,
+      cet,
+      btiPac,
+      indirectTargets,
+      memorySubRegions: subRegionsRes.regions,
+      full,
+      jobs: jobsRes.jobs,
+      sourceText,
+      sourceName: sourceArg,
+      sourceRangeId: rangeArg,
+      verifyCache: projectVerifyCache,
+    });
+  } finally {
+    projectVerifyCache?.flush();
+  }
   if (compact) {
     if (report.ok) {
-      const ranges: { range_id: string; kind: "authored" | "catalog" | "data"; ok: boolean; bytes: number; cached: boolean }[] = [];
+      const ranges: { range_id: string; kind: "authored" | "catalog"; ok: boolean; bytes: number; cached: boolean }[] = [];
       for (let i = 0; i < report.ranges.length; i++) {
         const r = report.ranges[i]!;
         ranges.push({
