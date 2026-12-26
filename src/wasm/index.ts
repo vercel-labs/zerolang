@@ -370,3 +370,21 @@ export {
   type WasmThreadsTestRunSummary,
   type WasmThreadsTestWorkerFailure,
 } from "./test-threads.ts";
+
+export {
+  MAX_WASM_FINGERPRINT_CONSTS,
+  MAX_WASM_FINGERPRINT_FILE_BYTES,
+  MAX_WASM_FINGERPRINT_MEM_OPS,
+  MAX_WASM_REPLACEMENT_BODY_BYTES,
+  WASM_FINGERPRINT_SCHEMA,
+  checkWasmPatchFingerprint,
+  parseWasmFingerprintJson,
+  type WasmConstFingerprint,
+  type WasmFallbackCallRelocation,
+  type WasmFingerprintNearMiss,
+  type WasmFingerprintParseResult,
+  type WasmFingerprintSpec,
+  type WasmMemOpFingerprint,
+  type WasmPatchCheckOptions,
+  type WasmPatchCheckResult,
+} from "./fingerprint.ts";

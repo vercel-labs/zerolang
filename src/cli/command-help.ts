@@ -137,10 +137,22 @@ const TEXT_VALUE_FLAGS: ReadonlySet<string> = new Set<string>([
   "--id",
 ]);
 
+/** Focused usage lines for commands not printed in top-level `USAGE`. */
+const EXTRA_COMMAND_USAGE: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
+  [
+    "wasm-patch-check",
+    [
+      "  zero wasm-patch-check --wasm <path> --fingerprint <path> [--replacement <path> --fallback-call-placeholder <idx>] [--target <id>] [--json]",
+      "                                          verify a structural and offset fingerprint against a host .wasm module (read-only)",
+    ],
+  ],
+]);
+
 function isKnownTopCommand(cmd: string): boolean {
   if (cmd.startsWith("--") || cmd === "") return false;
   if (COMMAND_ALIASES.has(cmd)) return true;
   if (ALL_COMMANDS.indexOf(cmd) >= 0) return true;
+  if (EXTRA_COMMAND_USAGE.has(cmd)) return true;
   return false;
 }
 
@@ -191,6 +203,12 @@ function extractUsageBlocks(prefix: string): string[] {
       } else {
         capturing = false;
       }
+    }
+  }
+  if (out.length === 0) {
+    const extra = EXTRA_COMMAND_USAGE.get(prefix);
+    if (extra !== undefined) {
+      for (let i = 0; i < extra.length; i++) out.push(extra[i] as string);
     }
   }
   return out;
