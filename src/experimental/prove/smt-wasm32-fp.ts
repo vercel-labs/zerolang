@@ -89,12 +89,34 @@ function freshNanBv(ctx: WasmFpStepContext, sort: FpSort): string | null {
   return ctx.freshBv(sort === "f32" ? 32 : 64, (sym) => fpNanBvConstraint(sort, sym));
 }
 
-function packBytesLe(bytes: readonly string[], base: number, count: number): string {
+/**
+ * Packs `count` little-endian 8-bit lane terms into a `count * 8`-bit bit-vector.
+ * Collapses exact identity byte-shatters (`((_ extract 7 0) X)`, `((_ extract 15 8) X)`, ...)
+ * directly back to `X` so `splat -> op -> extract_lane` avoids redundant concat/extract blowup.
+ */
+export function packBytesLeCompact(bytes: readonly string[], base: number, count: number): string {
+  const first = bytes[base] as string;
+  if (first.startsWith("((_ extract 7 0) ") && first.endsWith(")")) {
+    const inner = first.slice("((_ extract 7 0) ".length, first.length - 1);
+    let allMatch = true;
+    for (let i = 1; i < count; i++) {
+      const expected = "((_ extract " + String(8 * i + 7) + " " + String(8 * i) + ") " + inner + ")";
+      if (bytes[base + i] !== expected) {
+        allMatch = false;
+        break;
+      }
+    }
+    if (allMatch) return inner;
+  }
   let acc = bytes[base + count - 1] as string;
   for (let i = count - 2; i >= 0; i--) {
     acc = "(concat " + acc + " " + (bytes[base + i] as string) + ")";
   }
   return acc;
+}
+
+function packBytesLe(bytes: readonly string[], base: number, count: number): string {
+  return packBytesLeCompact(bytes, base, count);
 }
 
 function unpackBvToBytesLe(bv: string, count: number, out: string[]): void {

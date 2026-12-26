@@ -41,7 +41,7 @@ import { MAX_CUTPOINTS, type HintInvariant, type ProofHints } from "./hints.ts";
 import type { EntryWitnessArmQuery, EntryWitnessPathRecord, EntryWitnessPlan } from "./path-coverage.ts";
 import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 import { stepWasmSimd128IntegerInsn } from "./smt-wasm32-simd.ts";
-import { stepWasmFpInsn } from "./smt-wasm32-fp.ts";
+import { packBytesLeCompact, stepWasmFpInsn } from "./smt-wasm32-fp.ts";
 import { fpNanBvConstraint, lowerFpSpecExprToSmt } from "./fp-smt.ts";
 import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
@@ -2285,8 +2285,7 @@ function stepWasmInsn(
       const la = lanesOf(a);
       const nb = m === "f32x4.extract_lane" ? 4 : 8;
       const base = ins.imm.lane * nb;
-      let acc = la[base + nb - 1] as string;
-      for (let i = nb - 2; i >= 0; i--) acc = "(concat " + acc + " " + (la[base + i] as string) + ")";
+      const acc = packBytesLeCompact(la, base, nb);
       s.stack.push({ type: nb === 4 ? "f32" : "f64", expr: acc });
       return { ok: true, next: [s] };
     }

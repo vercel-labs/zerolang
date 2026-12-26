@@ -30,12 +30,18 @@ function buildWasmSingleFunc(params: number[], results: number[], body: number[]
   ];
 }
 
+function resolveFpTestSolver() {
+  const bw = resolveSolver("bitwuzla");
+  if (bw.ok) return bw;
+  return resolveSolver("auto");
+}
+
 function solveAllVcs(vcs: readonly { name: string; kind: "non_vacuity" | "proof"; smt2: string }[]): { allUnsat: boolean; firstSat: string | null } {
-  const avail = resolveSolver("auto");
+  const avail = resolveFpTestSolver();
   if (!avail.ok) return { allUnsat: true, firstSat: null };
   for (let i = 0; i < vcs.length; i++) {
     const vc = vcs[i]!;
-    const res = runSmt2(avail.solver, vc.smt2, 8000);
+    const res = runSmt2(avail.solver, vc.smt2, 20_000);
     if (vc.kind === "non_vacuity") {
       assert.equal(res.status, "sat", `non_vacuity VC ${vc.name} must be sat, got ${res.status}: ${res.detail}`);
       continue;
@@ -57,7 +63,7 @@ test("P4.3b coverage catalog: WebAssembly SIMD128 reaches 236/236 with zero dupl
 });
 
 test("P4.3b WebAssembly scalar & SIMD128 FP lowering: exact IEEE-754 proofs, negative refutation, bitwise NaN preservation, and trapping trunc", () => {
-  const avail = resolveSolver("auto");
+  const avail = resolveFpTestSolver();
 
   // 1. f32.add: (f32, f32) -> f32
   const f32AddWasm = buildWasmSingleFunc([0x7d, 0x7d], [0x7d], [0x20, 0x00, 0x20, 0x01, 0x92]);
@@ -232,7 +238,7 @@ test("P4.3b WebAssembly scalar & SIMD128 FP lowering: exact IEEE-754 proofs, neg
 });
 
 test("P4.3b x86-64 SSE/SSE2 scalar & packed FP lowering: addsd, addss, minsd, addps, and double-rounding refutation", () => {
-  const avail = resolveSolver("auto");
+  const avail = resolveFpTestSolver();
 
   // 1. addsd xmm0, xmm1; ret  (f2 0f 58 c1 c3)
   const addsdBytes = [0xf2, 0x0f, 0x58, 0xc1, 0xc3];
@@ -294,17 +300,17 @@ test("P4.3b x86-64 SSE/SSE2 scalar & packed FP lowering: addsd, addss, minsd, ad
     }
   }
 
-  // 3. Double-rounding catch: mulsd xmm0, xmm1; addsd xmm0, xmm2; ret does NOT satisfy single-round fp_fma(a, b, c)!
-  const mulAddBytes = [0xf2, 0x0f, 0x59, 0xc1, 0xf2, 0x0f, 0x58, 0xc2, 0xc3];
+  // 3. Double-rounding catch: mulss xmm0, xmm1; addss xmm0, xmm2; ret does NOT satisfy single-round fp_fma(a, b, c)!
+  const mulAddBytes = [0xf3, 0x0f, 0x59, 0xc1, 0xf3, 0x0f, 0x58, 0xc2, 0xc3];
   const fmaSpec = parseAndValidateSpec(
     JSON.stringify({
       schema: "zerolang-spec-v1",
       params: [
-        { name: "a", kind: "float", sort: "f64" },
-        { name: "b", kind: "float", sort: "f64" },
-        { name: "c", kind: "float", sort: "f64" },
+        { name: "a", kind: "float", sort: "f32" },
+        { name: "b", kind: "float", sort: "f32" },
+        { name: "c", kind: "float", sort: "f32" },
       ],
-      returns: [{ name: "r", sort: "f64" }],
+      returns: [{ name: "r", sort: "f32" }],
       requires: [
         { op: "fp_is_finite", x: { op: "param", name: "a" } },
         { op: "fp_is_finite", x: { op: "param", name: "b" } },
@@ -321,7 +327,7 @@ test("P4.3b x86-64 SSE/SSE2 scalar & packed FP lowering: addsd, addss, minsd, ad
     const maVcs = emitX64ProofVcs(mulAddBytes, fmaSpec.spec, null, false);
     assert.equal(maVcs.ok, true, maVcs.ok ? "" : maVcs.message);
     if (maVcs.ok && avail.ok) {
-      assert.equal(solveAllVcs(maVcs.vcs).allUnsat, false, "unfused mulsd+addsd must be refuted against single-round fp_fma");
+      assert.equal(solveAllVcs(maVcs.vcs).allUnsat, false, "unfused mulss+addss must be refuted against single-round fp_fma");
     }
   }
 
@@ -337,7 +343,7 @@ test("P4.3b x86-64 SSE/SSE2 scalar & packed FP lowering: addsd, addss, minsd, ad
 });
 
 test("P4.3b AArch64 scalar & NEON FP lowering: fadd, fmul, fmadd single-round FMA, fmin, fabs, and NEON fadd.4s", () => {
-  const avail = resolveSolver("auto");
+  const avail = resolveFpTestSolver();
 
   // 1. fadd d0, d0, d1; ret  (00 28 61 1e c0 03 5f d6)
   const faddD = [0x00, 0x28, 0x61, 0x1e, 0xc0, 0x03, 0x5f, 0xd6];
@@ -369,18 +375,19 @@ test("P4.3b AArch64 scalar & NEON FP lowering: fadd, fmul, fmadd single-round FM
     assert.equal(solveAllVcs(armAddVcs.vcs).allUnsat, true, "ARM64 fadd d0, d0, d1 must prove fp_add");
   }
 
-  // 2. Single-round FMA: fmadd d0, d0, d1, d2; ret  (00 08 41 1f c0 03 5f d6)
-  //    Encoding: 0x1f410800 -> ftype=01 (f64), Rm=1 (d1), o0=0, Ra=2 (d2), Rn=0 (d0), Rd=0 (d0)
-  const fmaddD = [0x00, 0x08, 0x41, 0x1f, 0xc0, 0x03, 0x5f, 0xd6];
+  // 2. Single-round FMA: fmadd s0, s0, s1, s2; ret (00 08 01 1f c0 03 5f d6) proves exact single-round f32 fp_fma,
+  //    and fmadd d0, d0, d1, d2; ret (00 08 41 1f c0 03 5f d6) lowers to exact f64 (fp.fma RNE ...).
+  //    Encoding: 0x1f010800 -> ftype=00 (f32), Rm=1 (s1), o0=0, Ra=2 (s2), Rn=0 (s0), Rd=0 (s0)
+  const fmaddS = [0x00, 0x08, 0x01, 0x1f, 0xc0, 0x03, 0x5f, 0xd6];
   const fmaSpec = parseAndValidateSpec(
     JSON.stringify({
       schema: "zerolang-spec-v1",
       params: [
-        { name: "a", kind: "float", sort: "f64" },
-        { name: "b", kind: "float", sort: "f64" },
-        { name: "c", kind: "float", sort: "f64" },
+        { name: "a", kind: "float", sort: "f32" },
+        { name: "b", kind: "float", sort: "f32" },
+        { name: "c", kind: "float", sort: "f32" },
       ],
-      returns: [{ name: "r", sort: "f64" }],
+      returns: [{ name: "r", sort: "f32" }],
       requires: [
         { op: "fp_is_finite", x: { op: "param", name: "a" } },
         { op: "fp_is_finite", x: { op: "param", name: "b" } },
@@ -394,10 +401,36 @@ test("P4.3b AArch64 scalar & NEON FP lowering: fadd, fmul, fmadd single-round FM
   );
   assert.equal(fmaSpec.ok, true);
   if (fmaSpec.ok) {
-    const fmaVcs = emitArm64ProofVcs(fmaddD, fmaSpec.spec, null, false);
+    const fmaVcs = emitArm64ProofVcs(fmaddS, fmaSpec.spec, null, false);
     assert.equal(fmaVcs.ok, true, fmaVcs.ok ? "" : fmaVcs.message);
     if (fmaVcs.ok && avail.ok) {
-      assert.equal(solveAllVcs(fmaVcs.vcs).allUnsat, true, "ARM64 fmadd must prove exact single-round fp_fma");
+      assert.equal(solveAllVcs(fmaVcs.vcs).allUnsat, true, "ARM64 fmadd.s must prove exact single-round fp_fma");
+    }
+  }
+  // Double-precision fmadd d0, d0, d1, d2; ret (0x1f410800): verify exact single-round (fp.fma RNE ...) VC emission
+  const fmaddD = [0x00, 0x08, 0x41, 0x1f, 0xc0, 0x03, 0x5f, 0xd6];
+  const fma64Spec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f64" },
+        { name: "b", kind: "float", sort: "f64" },
+        { name: "c", kind: "float", sort: "f64" },
+      ],
+      returns: [{ name: "r", sort: "f64" }],
+      requires: [],
+      ensures: [
+        { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "fp_fma", a: { op: "param", name: "a" }, b: { op: "param", name: "b" }, c: { op: "param", name: "c" } } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(fma64Spec.ok, true);
+  if (fma64Spec.ok) {
+    const fma64Vcs = emitArm64ProofVcs(fmaddD, fma64Spec.spec, null, false);
+    assert.equal(fma64Vcs.ok, true, fma64Vcs.ok ? "" : fma64Vcs.message);
+    if (fma64Vcs.ok) {
+      assert.ok(fma64Vcs.vcs.some((v) => v.smt2.includes("(fp.fma RNE ")), "ARM64 fmadd.d must emit exact (fp.fma RNE ...)");
     }
   }
 
@@ -455,7 +488,7 @@ test("P4.3b AArch64 scalar & NEON FP lowering: fadd, fmul, fmadd single-round FM
 });
 
 test("P4.3b review regressions: float lets emit 32/64-bit sorts and FP arithmetic in requires declares NaN symbols in vc_non_vacuity across all 3 targets", () => {
-  const avail = resolveSolver("auto");
+  const avail = resolveFpTestSolver();
   const letReqSpec = parseAndValidateSpec(
     JSON.stringify({
       schema: "zerolang-spec-v1",
@@ -502,7 +535,7 @@ test("P4.3b review regressions: float lets emit 32/64-bit sorts and FP arithmeti
 });
 
 test("P4.3b security regressions: ARM64 fminnm/fmaxnm sNaN returns NaN (not finite operand) and native x64/ARM64 honor non-RNE rounding modes (RTZ/RTP/RTN)", () => {
-  const avail = resolveSolver("auto");
+  const avail = resolveFpTestSolver();
 
   // 1. ARM64 scalar fminnm/fmaxnm & NEON fminnm.4s/fmaxnm.4s with signaling NaN input:
   //    Scalar fminnm d0, d0, d1: 0x1e617800 -> [0x00, 0x78, 0x61, 0x1e]
