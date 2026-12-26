@@ -1175,3 +1175,109 @@ test("security review regressions (4 findings): tail calls in recursion, memory.
   assert.equal(rTableRec.ok, false, "unexported recursive helper in exported funcref table without entry bound MUST fail closed");
   assert.equal(rTableRec.code, "recursion-entry-unbounded");
 });
+
+test("security review rescan regressions (2 medium findings): block-arity / br_table CPU DoS and non-table ref.func escapes", () => {
+  // Finding 1a: multi-value block signature arity (200 results > profile.maxStackDepth) fails closed upfront
+  // even when the function body itself is tiny (< 40 bytes, well below maxSlotBytes)!
+  const manyResults: number[] = [];
+  for (let i = 0; i < 200; i++) manyResults.push(I32);
+  const bigBlockBody: number[] = [
+    0x02, 0x01, // block (type 1: () -> 200 x i32)
+    0x00,       // unreachable (polymorphic, satisfies 200 results in 1 byte!)
+    0x0b,
+    0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+    0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+    0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+  ];
+  const bigBlockWasm = buildWasm({
+    types: [
+      { params: [I32], results: [I32] },
+      { params: [], results: manyResults },
+    ],
+    funcs: [{ typeIdx: 0, exportName: "big_block", body: bigBlockBody }],
+  });
+  const rBigBlock = verifyWasmModuleLeaf(bigBlockWasm, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rBigBlock.ok, false, "block signature exceeding profile.maxStackDepth MUST fail closed");
+  assert.equal(rBigBlock.code, "stack-depth-exceeded");
+
+  // Finding 1b: small module (well under WASI maxSlotBytes) with br_table repeating the same target
+  // 2,500 times into a 60-result block with 60 locals charges workBudget (2500 * 121 > 250k) and fails closed fast.
+  const res60: number[] = [];
+  for (let i = 0; i < 60; i++) res60.push(I32);
+  const repeatedTargets: number[] = [];
+  for (let i = 0; i < 2500; i++) repeatedTargets.push(0x00);
+  const brTabBody: number[] = [
+    0x02, 0x01, // block (type 1: () -> 60 x i32)
+    ...res60.flatMap(() => [0x41, 0x00]),
+    0x41, 0x00,
+    0x0e, ...uleb(repeatedTargets.length), ...repeatedTargets, 0x00,
+    0x0b,
+    ...res60.map(() => 0x1a),
+    0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+    0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+    0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00,
+  ];
+  const brTabWasm = buildWasm({
+    types: [
+      { params: [I32], results: [I32] },
+      { params: [], results: res60 },
+    ],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "br_tab_dos",
+        locals: [{ count: 60, type: I32 }],
+        body: brTabBody,
+      },
+    ],
+  });
+  const t0 = Date.now();
+  const rBrTab = verifyWasmModuleLeaf(brTabWasm, {
+    profile: WASM32_WASI_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  const dt = Date.now() - t0;
+  assert.equal(rBrTab.ok, false, "br_table repeating target 2,500 times times arity MUST fail closed on budget");
+  assert.equal(rBrTab.code, "wasm-verify-budget");
+  assert.ok(dt < 2000, `br_table budget refusal took too long: ${String(dt)}ms`);
+
+  // Finding 2: funcref escaping outside tables (exported function returning `ref.func 1` for an
+  // unexported recursive helper with no entry bound, with zero tables in the module!) MUST fail closed.
+  const FUNCREF = 0x70;
+  const typeSec = section(1, [
+    0x02,
+    0x60, 0x00, 0x01, FUNCREF,          // type 0: () -> funcref
+    0x60, 0x01, I32, 0x01, I32,         // type 1: (i32) -> i32
+  ]);
+  const funcSec = section(3, [0x02, 0x00, 0x01]);
+  const memSec = section(5, [0x01, 0x01, 0x01, 0x01]);
+  const expSec = section(7, [
+    0x02,
+    ...strBytes("memory"), 0x02, 0x00,
+    ...strBytes("get_cb"), 0x00, 0x00,
+  ]);
+  // Declarative elem segment (flags=3, elemkind=0x00, count=1, funcidx=1) declaring func 1 for ref.func
+  const declElemSec = section(9, [0x01, 0x03, 0x00, 0x01, 0x01]);
+  const body0 = [0x00, 0xd2, 0x01, 0x0b]; // ref.func 1; end
+  const body1 = [
+    0x00,
+    0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n == 0) return 0 (NO upper bound!)
+    0x20, 0x00, 0x41, 0x01, 0x6b,
+    0x10, 0x01,                                           // call func 1(n - 1)
+    0x0b,
+  ];
+  const codeSec = section(10, [0x02, ...uleb(body0.length), ...body0, ...uleb(body1.length), ...body1]);
+  const refEscapeWasm = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...typeSec, ...funcSec, ...memSec, ...expSec, ...declElemSec, ...codeSec,
+  ];
+  const rRefEscape = verifyWasmModuleLeaf(refEscapeWasm, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rRefEscape.ok, false, "unexported recursive helper escaping via ref.func without entry bound MUST fail closed");
+  assert.equal(rRefEscape.code, "recursion-entry-unbounded");
+});

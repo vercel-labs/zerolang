@@ -171,6 +171,7 @@ function checkLinearMultiplicity(
   insns: WasmInsn[],
   sccSet: Set<number>,
   resolveIndirectTargets: (typeIndex: number, tableIndex: number) => number[],
+  workBudget: { remaining: number } | null,
 ): WasmCallGraphCheckResult | null {
   type Frame = {
     kind: "func" | "block" | "loop" | "if";
@@ -361,10 +362,28 @@ function checkLinearMultiplicity(
       continue;
     }
     if (op === 0x0e && insn.imm.kind === "br_table") {
-      for (let ti = 0; ti < insn.imm.targets.length; ti++) {
-        recordJumpToLabel(insn.imm.targets[ti] as number, insn);
+      if (workBudget !== null) {
+        workBudget.remaining -= insn.imm.targets.length + 1;
+        if (workBudget.remaining < 0) {
+          return failRec(
+            "wasm-verify-budget",
+            `module verification work budget exceeded during br_table multiplicity check in function ${String(fnIdx)}`,
+            fnIdx,
+            insn,
+            "capacity",
+          );
+        }
       }
-      recordJumpToLabel(insn.imm.defaultTarget, insn);
+      const seenTargets = new Set<number>();
+      for (let ti = 0; ti < insn.imm.targets.length; ti++) {
+        const d = insn.imm.targets[ti] as number;
+        if (seenTargets.has(d)) continue;
+        seenTargets.add(d);
+        recordJumpToLabel(d, insn);
+      }
+      if (!seenTargets.has(insn.imm.defaultTarget)) {
+        recordJumpToLabel(insn.imm.defaultTarget, insn);
+      }
       top.unreachable = true;
       continue;
     }
@@ -894,6 +913,15 @@ function verifySccMemberMeasure(
       const bt: WasmBlockType = insn.imm.kind === "blocktype" ? insn.imm.blockType : { kind: "empty" };
       const resCount = blockResultCount(bt, modTypes);
       const paramCount = blockParamCount(bt, modTypes);
+      if (paramCount > maxControlDepth || resCount > maxControlDepth) {
+        return failRec(
+          "stack-depth-exceeded",
+          `block signature arity (${String(paramCount)} params, ${String(resCount)} results) exceeds profile cap of ${String(maxControlDepth)} in function ${String(fnIdx)}`,
+          fnIdx,
+          insn,
+          "capacity",
+        );
+      }
       let cond: MeasVal = TOP_MEAS;
       if (op === 0x04) {
         cond = top.dead ? TOP_MEAS : popFrameStack(vstack, top.baseHeight);
@@ -1128,12 +1156,15 @@ function verifySccMemberMeasure(
           ? ctrl[targetIdx]!.resultCount
           : 0;
       const brVals = sliceStackResults(vstack, top.baseHeight, resCount);
+      const brCostErr = chargeBudget(1 + resCount + locals.length, insn);
+      if (brCostErr !== null) return brCostErr;
       mergeJumpIntoLabel(depth, curMin, getCurMax(), curSignedNonNeg, locals, brVals);
       top.dead = true;
       continue;
     }
     if (op === 0x0e && insn.imm.kind === "br_table") {
       popFrameStack(vstack, top.baseHeight);
+      const seenTargets = new Set<number>();
       for (let ti = 0; ti < insn.imm.targets.length; ti++) {
         const d = insn.imm.targets[ti] as number;
         const targetIdx = ctrl.length - 1 - d;
@@ -1141,6 +1172,10 @@ function verifySccMemberMeasure(
           targetIdx > 0 && targetIdx < ctrl.length && ctrl[targetIdx]!.kind !== "loop"
             ? ctrl[targetIdx]!.resultCount
             : 0;
+        const brTabCostErr = chargeBudget(1 + resCount + locals.length, insn);
+        if (brTabCostErr !== null) return brTabCostErr;
+        if (seenTargets.has(d)) continue;
+        seenTargets.add(d);
         mergeJumpIntoLabel(d, curMin, getCurMax(), curSignedNonNeg, locals, sliceStackResults(vstack, top.baseHeight, resCount));
       }
       const defD = insn.imm.defaultTarget;
@@ -1149,7 +1184,11 @@ function verifySccMemberMeasure(
         defIdx > 0 && defIdx < ctrl.length && ctrl[defIdx]!.kind !== "loop"
           ? ctrl[defIdx]!.resultCount
           : 0;
-      mergeJumpIntoLabel(defD, curMin, getCurMax(), curSignedNonNeg, locals, sliceStackResults(vstack, top.baseHeight, defRes));
+      const defCostErr = chargeBudget(1 + defRes + locals.length, insn);
+      if (defCostErr !== null) return defCostErr;
+      if (!seenTargets.has(defD)) {
+        mergeJumpIntoLabel(defD, curMin, getCurMax(), curSignedNonNeg, locals, sliceStackResults(vstack, top.baseHeight, defRes));
+      }
       top.dead = true;
       continue;
     }
@@ -1166,6 +1205,8 @@ function verifySccMemberMeasure(
         targetIdx > 0 && targetIdx < ctrl.length && ctrl[targetIdx]!.kind !== "loop"
           ? ctrl[targetIdx]!.resultCount
           : 0;
+      const brIfCostErr = chargeBudget(1 + resCount + locals.length, insn);
+      if (brIfCostErr !== null) return brIfCostErr;
       mergeJumpIntoLabel(depth, tMin, tMax, tSignedNonNeg, locals, sliceStackResults(vstack, top.baseHeight, resCount));
       if (cond.kind === "cmp") {
         curMin = refineMin(curMin, cond.onFalseMin);
@@ -1375,7 +1416,23 @@ function verifyCrossSccCallerBounds(
   cyclicFuncs: Set<number>,
   calleeHasEntryGuard: Set<number>,
   resolveIndirectTargets: (typeIndex: number, tableIndex: number) => number[],
+  maxControlDepth: number,
+  workBudget: { remaining: number } | null,
 ): WasmCallGraphCheckResult | null {
+  const chargeExtBudget = (units: number, insn: WasmInsn | null): WasmCallGraphCheckResult | null => {
+    if (workBudget === null) return null;
+    workBudget.remaining -= units;
+    if (workBudget.remaining < 0) {
+      return failRec(
+        "wasm-verify-budget",
+        `module verification work budget exceeded during caller-bound analysis of function ${String(callerFn)}`,
+        callerFn,
+        insn,
+        "capacity",
+      );
+    }
+    return null;
+  };
   type ExtCtrlFrame = {
     kind: "func" | "block" | "loop" | "if";
     baseHeight: number;
@@ -1456,6 +1513,24 @@ function verifyCrossSccCallerBounds(
       const bt: WasmBlockType = insn.imm.kind === "blocktype" ? insn.imm.blockType : { kind: "empty" };
       const resCount = blockResultCount(bt, modTypes);
       const paramCount = blockParamCount(bt, modTypes);
+      if (paramCount > maxControlDepth || resCount > maxControlDepth) {
+        return failRec(
+          "stack-depth-exceeded",
+          `block signature arity (${String(paramCount)} params, ${String(resCount)} results) exceeds profile cap of ${String(maxControlDepth)} in function ${String(callerFn)}`,
+          callerFn,
+          insn,
+          "capacity",
+        );
+      }
+      if (ctrl.length >= maxControlDepth) {
+        return failRec(
+          "nesting-depth",
+          `control nesting depth exceeds profile cap of ${String(maxControlDepth)} in function ${String(callerFn)}`,
+          callerFn,
+          insn,
+          "capacity",
+        );
+      }
       if (op === 0x04 && !top.dead) popFrameStack(vstack, top.baseHeight);
       const entryParams: MeasVal[] = [];
       for (let pi = 0; pi < paramCount; pi++) entryParams.push(TOP_MEAS);
@@ -1542,21 +1617,56 @@ function verifyCrossSccCallerBounds(
       continue;
     }
     if (op === 0x0c && insn.imm.kind === "u32") {
+      const targetIdx = ctrl.length - 1 - insn.imm.value;
+      const resCount =
+        targetIdx > 0 && targetIdx < ctrl.length && ctrl[targetIdx]!.kind !== "loop"
+          ? ctrl[targetIdx]!.resultCount
+          : 0;
+      const brErr = chargeExtBudget(1 + resCount, insn);
+      if (brErr !== null) return brErr;
       mergePostResults(insn.imm.value, top.baseHeight);
       top.dead = true;
       continue;
     }
     if (op === 0x0d && insn.imm.kind === "u32") {
       popFrameStack(vstack, top.baseHeight);
+      const targetIdx = ctrl.length - 1 - insn.imm.value;
+      const resCount =
+        targetIdx > 0 && targetIdx < ctrl.length && ctrl[targetIdx]!.kind !== "loop"
+          ? ctrl[targetIdx]!.resultCount
+          : 0;
+      const brIfErr = chargeExtBudget(1 + resCount, insn);
+      if (brIfErr !== null) return brIfErr;
       mergePostResults(insn.imm.value, top.baseHeight);
       continue;
     }
     if (op === 0x0e && insn.imm.kind === "br_table") {
       popFrameStack(vstack, top.baseHeight);
+      const seenTargets = new Set<number>();
       for (let ti = 0; ti < insn.imm.targets.length; ti++) {
-        mergePostResults(insn.imm.targets[ti] as number, top.baseHeight);
+        const d = insn.imm.targets[ti] as number;
+        const targetIdx = ctrl.length - 1 - d;
+        const resCount =
+          targetIdx > 0 && targetIdx < ctrl.length && ctrl[targetIdx]!.kind !== "loop"
+            ? ctrl[targetIdx]!.resultCount
+            : 0;
+        const btErr = chargeExtBudget(1 + resCount, insn);
+        if (btErr !== null) return btErr;
+        if (seenTargets.has(d)) continue;
+        seenTargets.add(d);
+        mergePostResults(d, top.baseHeight);
       }
-      mergePostResults(insn.imm.defaultTarget, top.baseHeight);
+      const defD = insn.imm.defaultTarget;
+      const defIdx = ctrl.length - 1 - defD;
+      const defRes =
+        defIdx > 0 && defIdx < ctrl.length && ctrl[defIdx]!.kind !== "loop"
+          ? ctrl[defIdx]!.resultCount
+          : 0;
+      const defErr = chargeExtBudget(1 + defRes, insn);
+      if (defErr !== null) return defErr;
+      if (!seenTargets.has(defD)) {
+        mergePostResults(defD, top.baseHeight);
+      }
       top.dead = true;
       continue;
     }
@@ -1793,6 +1903,43 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
         }
         totalLocals += cnt;
       }
+      if (ft !== undefined && (ft.params.length > maxControlDepth || ft.results.length > maxControlDepth)) {
+        return failRec(
+          "stack-depth-exceeded",
+          `function ${String(fn)} signature arity (${String(ft.params.length)} params, ${String(ft.results.length)} results) exceeds profile cap of ${String(maxControlDepth)}`,
+          fn,
+          null,
+          "capacity",
+        );
+      }
+      for (let ii = 0; ii < body.insns.length; ii++) {
+        const ins = body.insns[ii]!;
+        const iop = ins.opcode;
+        if ((iop === 0x02 || iop === 0x03 || iop === 0x04) && ins.imm.kind === "blocktype") {
+          const pCnt = blockParamCount(ins.imm.blockType, mod.types);
+          const rCnt = blockResultCount(ins.imm.blockType, mod.types);
+          if (pCnt > maxControlDepth || rCnt > maxControlDepth) {
+            return failRec(
+              "stack-depth-exceeded",
+              `block signature arity (${String(pCnt)} params, ${String(rCnt)} results) exceeds profile cap of ${String(maxControlDepth)} in function ${String(fn)}`,
+              fn,
+              ins,
+              "capacity",
+            );
+          }
+        } else if (iop === 0x0e && ins.imm.kind === "br_table" && workBudget !== null) {
+          workBudget.remaining -= ins.imm.targets.length + 1;
+          if (workBudget.remaining < 0) {
+            return failRec(
+              "wasm-verify-budget",
+              `module verification work budget exceeded scanning br_table targets in function ${String(fn)}`,
+              fn,
+              ins,
+              "capacity",
+            );
+          }
+        }
+      }
     }
   }
 
@@ -1983,79 +2130,46 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
     }
   }
 
-  // 3c. Collect functions exposed to the host through exported or imported funcref tables
-  // (or exported funcref globals) so they are treated as public entries needing an entry bound.
-  const hostExposedTables = new Set<number>();
-  let importedTableCount = 0;
-  for (let i = 0; i < mod.imports.length; i++) {
-    if (mod.imports[i]!.desc.kind === "table") {
-      hostExposedTables.add(importedTableCount);
-      importedTableCount += 1;
-    }
-  }
-  for (let i = 0; i < mod.exports.length; i++) {
-    const ex = mod.exports[i]!;
-    if (ex.kind === "table") hostExposedTables.add(ex.index);
-  }
-  const hostExposedTableFuncs = new Set<number>();
-  if (hostExposedTables.size > 0) {
-    for (let i = 0; i < mod.elements.length; i++) {
-      const el = mod.elements[i]!;
-      // Active segments targeting a host-exposed table, plus passive/declarative segments
-      // that could populate one via table.init.
-      if (el.mode === "active" && (el.tableIndex === null || !hostExposedTables.has(el.tableIndex))) continue;
-      if (el.funcIndices !== null) {
-        for (let j = 0; j < el.funcIndices.length; j++) {
-          hostExposedTableFuncs.add(el.funcIndices[j] as number);
-        }
-      }
-      if (el.initExprs !== null) {
-        for (let j = 0; j < el.initExprs.length; j++) {
-          const expr = el.initExprs[j]!;
-          for (let k = 0; k < expr.length; k++) {
-            const ins = expr[k]!;
-            if (ins.opcode === 0xd2 && ins.imm.kind === "u32") {
-              hostExposedTableFuncs.add(ins.imm.value);
-            }
-          }
-        }
+  // 3c. Conservatively collect EVERY function whose funcref can escape (referenced by `ref.func`
+  // anywhere in the module — globals, element init exprs, or function bodies — or declared in ANY
+  // element segment). Treating all such functions as public entries ensures that a funcref escaping
+  // through an exported table, an exported mutable global, or the return value of an exported
+  // function cannot bypass the recursion entry bound.
+  const escapedFuncRefs = new Set<number>();
+  for (let i = 0; i < mod.elements.length; i++) {
+    const el = mod.elements[i]!;
+    if (el.funcIndices !== null) {
+      for (let j = 0; j < el.funcIndices.length; j++) {
+        escapedFuncRefs.add(el.funcIndices[j] as number);
       }
     }
-    for (let i = 0; i < mod.globals.length; i++) {
-      const g = mod.globals[i]!;
-      for (let k = 0; k < g.init.length; k++) {
-        const ins = g.init[k]!;
-        if (ins.opcode === 0xd2 && ins.imm.kind === "u32") {
-          hostExposedTableFuncs.add(ins.imm.value);
-        }
-      }
-    }
-    for (let i = 0; i < codes.length; i++) {
-      const body = codes[i]!;
-      for (let k = 0; k < body.insns.length; k++) {
-        const ins = body.insns[k]!;
-        if (ins.opcode === 0xd2 && ins.imm.kind === "u32") {
-          hostExposedTableFuncs.add(ins.imm.value);
-        }
-      }
-    }
-  }
-  let importedGlobalCount = 0;
-  for (let i = 0; i < mod.imports.length; i++) {
-    if (mod.imports[i]!.desc.kind === "global") importedGlobalCount += 1;
-  }
-  for (let i = 0; i < mod.exports.length; i++) {
-    const ex = mod.exports[i]!;
-    if (ex.kind === "global") {
-      const gi = ex.index - importedGlobalCount;
-      if (gi >= 0 && gi < mod.globals.length) {
-        const g = mod.globals[gi]!;
-        for (let k = 0; k < g.init.length; k++) {
-          const ins = g.init[k]!;
+    if (el.initExprs !== null) {
+      for (let j = 0; j < el.initExprs.length; j++) {
+        const expr = el.initExprs[j]!;
+        for (let k = 0; k < expr.length; k++) {
+          const ins = expr[k]!;
           if (ins.opcode === 0xd2 && ins.imm.kind === "u32") {
-            hostExposedTableFuncs.add(ins.imm.value);
+            escapedFuncRefs.add(ins.imm.value);
           }
         }
+      }
+    }
+  }
+  for (let i = 0; i < mod.globals.length; i++) {
+    const g = mod.globals[i]!;
+    for (let k = 0; k < g.init.length; k++) {
+      const ins = g.init[k]!;
+      if (ins.opcode === 0xd2 && ins.imm.kind === "u32") {
+        escapedFuncRefs.add(ins.imm.value);
+      }
+    }
+  }
+  for (let i = 0; i < codes.length; i++) {
+    const body = codes[i]!;
+    for (let k = 0; k < body.insns.length; k++) {
+      const ins = body.insns[k]!;
+      if (ins.opcode === 0xd2 && ins.imm.kind === "u32") {
+        escapedFuncRefs.add(ins.imm.value);
       }
     }
   }
@@ -2074,10 +2188,10 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
       const ft = allFuncTypes[fn]!;
       const spec = specByFunc.get(fn)!;
 
-      const multErr = checkLinearMultiplicity(fn, body.insns, sccSet, resolveIndirectTargets);
+      const multErr = checkLinearMultiplicity(fn, body.insns, sccSet, resolveIndirectTargets, workBudget);
       if (multErr !== null) return multErr;
 
-      const isPublicEntry = exportedFuncs.has(fn) || startFunc === fn || hostExposedTableFuncs.has(fn);
+      const isPublicEntry = exportedFuncs.has(fn) || startFunc === fn || escapedFuncRefs.has(fn);
       const withGuardErr = verifySccMemberMeasure(
         fn,
         body,
@@ -2149,6 +2263,8 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
           cyclicFuncs,
           calleeHasEntryGuard,
           resolveIndirectTargets,
+          maxControlDepth,
+          workBudget,
         );
         if (callerErr !== null) return callerErr;
       }
