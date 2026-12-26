@@ -12,6 +12,7 @@ import {
   MAX_DEBUG_SLOTS,
   decodeDeltaSteps,
   encodeDeltaSteps,
+  guestDebugArguments,
   guestDebugBinaryPath,
   resolveGuestDebugPolicy,
   runGuestDebug,
@@ -186,6 +187,18 @@ test("P3.2 preflight validation and OS resolveExecutionPolicy parity", () => {
   assert.equal(grantRes.error, "capability-grant-required");
   assert.ok(grantRes.missingGrants?.includes("net"));
   assert.equal(MAX_DEBUG_SLOTS, 4);
+
+  // Offset-based stepFrom emits --step-from-offset (never --step-from as a raw VA)
+  const offArgs = guestDebugArguments(
+    { elf: dummyElf, stepFrom: { kind: "offset", addr: 0x1004, hit: 2 }, maxSteps: 4 },
+    "/tmp/g.elf",
+    "/tmp/in.bin",
+    "exit_group",
+  );
+  const sfIdx = offArgs.indexOf("--step-from-offset");
+  assert.ok(sfIdx >= 0, "offset-based stepFrom must emit --step-from-offset");
+  assert.equal(offArgs[sfIdx + 1], "0x1004@hit2");
+  assert.equal(offArgs.indexOf("--step-from"), -1);
 });
 
 test("P3.2 Astra R2-2 backtrace provenance: verified slot unwinds cleanly, unproven slot marks unverified_frame, foreign ELF marks frame_pointer_unverified", () => {
@@ -497,6 +510,18 @@ test("P3.2 Linux native guest-debug vs guest-exec OS policy-parity (clean exit, 
   assert.ok(dbgRes.steps.length >= 1 && dbgRes.steps.length <= 4);
   assert.equal(dbgRes.peeks.length, 1);
   assert.equal(dbgRes.peeks[0]!.bytesHex, "31ffffc783ff03");
+
+  // 1b. Offset-based stepFrom on static ELF (file offset 0x1004 -> VA 0x401004) starts stepping cleanly!
+  const dbgStepOff = runGuestDebug({
+    elf: x64Elf,
+    targetArch: "linux-x86_64",
+    provedSyscalls: ["exit_group"],
+    stepFrom: { kind: "offset", addr: 0x1004, hit: 2 },
+    maxSteps: 4,
+  });
+  assert.equal(dbgStepOff.ok, true, `offset-based stepFrom must succeed: ${dbgStepOff.error} ${dbgStepOff.detail}`);
+  assert.equal(dbgStepOff.outcome, "returned");
+  assert.ok(dbgStepOff.steps.length >= 1 && dbgStepOff.steps.length <= 4, "offset-based stepFrom must record steps");
 
   // Compare clean exit outcome against guest-exec
   const execClean = runElf({

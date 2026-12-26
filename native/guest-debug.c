@@ -1023,20 +1023,21 @@ int main(int argc, char **argv) {
         nr = (int)raw;
       }
       syscall_breaks[syscall_break_count++] = nr;
-    } else if (strcmp(a, "--step-from") == 0) {
+    } else if (strcmp(a, "--step-from") == 0 || strcmp(a, "--step-from-offset") == 0) {
       if (step_from_set) return fail(2, "usage", "duplicate --step-from");
       uint64_t addr = 0, hit = 1;
       if (parse_break_spec(v, &addr, &hit) != 0) return fail(2, "usage", v);
       if (hw.count >= GUEST_HW_SLOTS) return fail(2, "too-many-debug-slots", a);
+      int is_rel = (strcmp(a, "--step-from-offset") == 0) ? 1 : 0;
       step_from_slot = hw.count++;
       step_from_addr = addr;
       step_from_set = 1;
-      step_from_relative = 0;
+      step_from_relative = is_rel;
       hw.slot[step_from_slot].addr = addr;
       hw.slot[step_from_slot].image_off = addr;
       hw.slot[step_from_slot].kind = 1;
       hw.slot[step_from_slot].len = 1;
-      hw.slot[step_from_slot].relative = 0;
+      hw.slot[step_from_slot].relative = is_rel;
       hw_target_hits[step_from_slot] = hit;
     } else if (strcmp(a, "--max-steps") == 0) {
       if (parse_u64(v, &max_steps) != 0 || max_steps > MAX_DEBUG_STEPS) return fail(2, "usage", v);

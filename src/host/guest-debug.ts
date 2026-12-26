@@ -617,8 +617,9 @@ export function guestDebugArguments(
   }
   if (req.stepFrom !== undefined && req.stepFrom !== null) {
     const sf = req.stepFrom;
+    const flag = sf.kind === "offset" ? "--step-from-offset" : "--step-from";
     const hitSuffix = sf.hit !== undefined && sf.hit > 1 ? `@hit${String(sf.hit)}` : "";
-    args.push("--step-from", "0x" + sf.addr.toString(16) + hitSuffix);
+    args.push(flag, "0x" + sf.addr.toString(16) + hitSuffix);
   }
   if (req.maxSteps !== undefined && req.maxSteps > 0) {
     args.push("--max-steps", String(req.maxSteps));
