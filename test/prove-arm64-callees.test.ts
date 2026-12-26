@@ -23,6 +23,25 @@ function hasZ3(): boolean {
   return r.status === 0;
 }
 
+function assertProveOutcome(
+  res: { status: number | null; stdout: string; stderr: string },
+  solver: "z3" | "none",
+  msg?: string,
+): { ok: boolean; verdict: string; code: string; vcs: { name: string }[] } {
+  const json = JSON.parse(res.stdout) as { ok: boolean; verdict: string; code: string; vcs: { name: string }[] };
+  if (solver === "z3") {
+    assert.equal(res.status, 0, msg ?? res.stdout + res.stderr);
+    assert.equal(json.ok, true);
+    assert.equal(json.verdict, "PROVED");
+  } else {
+    assert.equal(res.status, 1, msg ?? res.stdout + res.stderr);
+    assert.equal(json.ok, false);
+    assert.equal(json.verdict, "UNPROVED");
+    assert.equal(json.code, "prove-no-solver");
+  }
+  return json;
+}
+
 /**
  * AArch64 helper instructions (little-endian 32-bit words):
  * - `add x0, x0, #1`       = 0x91000400 -> 00 04 00 91
@@ -110,10 +129,7 @@ test("ARM64 --callee (bl) and --callee-tail (b) emit sound VCs and prove end-to-
       "--smt-only",
       "--solver", solver,
     ]);
-    assert.equal(blRes.status, 0, blRes.stdout + blRes.stderr);
-    const blJson = JSON.parse(blRes.stdout) as { ok: boolean; verdict: string; vcs: { name: string }[] };
-    assert.equal(blJson.ok, true);
-    assert.equal(blJson.verdict, solver === "z3" ? "PROVED" : "EMITTED");
+    const blJson = assertProveOutcome(blRes, solver);
     assert.ok(blJson.vcs.some((v) => v.name.startsWith("vc_precall_")), "must emit pre-call VC for bl");
     assert.ok(blJson.vcs.some((v) => v.name.startsWith("vc_ret_integrity_")), "must emit ret-integrity VC for bl");
 
@@ -129,10 +145,7 @@ test("ARM64 --callee (bl) and --callee-tail (b) emit sound VCs and prove end-to-
       "--smt-only",
       "--solver", solver,
     ]);
-    assert.equal(tailRes.status, 0, tailRes.stdout + tailRes.stderr);
-    const tailJson = JSON.parse(tailRes.stdout) as { ok: boolean; verdict: string; vcs: { name: string }[] };
-    assert.equal(tailJson.ok, true);
-    assert.equal(tailJson.verdict, solver === "z3" ? "PROVED" : "EMITTED");
+    const tailJson = assertProveOutcome(tailRes, solver);
     assert.ok(tailJson.vcs.some((v) => v.name.startsWith("vc_precall_")), "must emit pre-call VC for tail b");
 
     // 3. `prove-all` DAG integration with `depends_on` + `callees` / `callee_tails` on linux-aarch64
@@ -180,11 +193,28 @@ test("ARM64 --callee (bl) and --callee-tail (b) emit sound VCs and prove end-to-
       "--solver", solver,
       "--no-cache",
     ]);
-    assert.equal(allRes.status, 0, allRes.stdout + allRes.stderr);
-    const allJson = JSON.parse(allRes.stdout) as { ok: boolean; waves: string[][]; total: number; failed: number };
-    assert.equal(allJson.ok, true);
+    const allJson = JSON.parse(allRes.stdout) as {
+      ok: boolean;
+      waves: string[][];
+      total: number;
+      failed: number;
+      results?: { id: string; status: string; code?: string }[];
+    };
+    if (solver === "z3") {
+      assert.equal(allRes.status, 0, allRes.stdout + allRes.stderr);
+      assert.equal(allJson.ok, true);
+      assert.equal(allJson.failed, 0);
+    } else {
+      assert.equal(allRes.status, 1, allRes.stdout + allRes.stderr);
+      assert.equal(allJson.ok, false);
+      assert.ok(
+        (allJson.results ?? []).every(
+          (r) => r.code === "prove-no-solver" || r.code === "prove-all-dependency-failed",
+        ),
+        `without z3, prove-all targets may only fail with prove-no-solver or prove-all-dependency-failed: ${allRes.stdout}`,
+      );
+    }
     assert.equal(allJson.total, 3);
-    assert.equal(allJson.failed, 0);
     assert.deepEqual(allJson.waves[0], ["arm64_inc1"]);
     assert.equal(allJson.waves.length, 2);
   } finally {
@@ -878,10 +908,7 @@ test("ARM64 fold callee with default AAPCS64 bindings, equality precondition, an
       "--smt-only",
       "--solver", solver,
     ]);
-    assert.equal(res.status, 0, res.stdout + res.stderr);
-    const json = JSON.parse(res.stdout) as { ok: boolean; verdict: string };
-    assert.equal(json.ok, true);
-    assert.equal(json.verdict, solver === "z3" ? "PROVED" : "EMITTED");
+    assertProveOutcome(res, solver);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -987,10 +1014,7 @@ test("AArch64 verified BL preserves caller PAC-tracking state across save/restor
       "--smt-only",
       "--solver", solver,
     ]);
-    assert.equal(goodRes.status, 0, goodRes.stdout + goodRes.stderr);
-    const goodJson = JSON.parse(goodRes.stdout) as { ok: boolean; verdict: string };
-    assert.equal(goodJson.ok, true);
-    assert.equal(goodJson.verdict, solver === "z3" ? "PROVED" : "EMITTED");
+    assertProveOutcome(goodRes, solver);
 
     if (solver === "z3") {
       const badRes = runProve([
@@ -1311,10 +1335,7 @@ test("Security Review finding (b): AArch64 interprocedural proof checks callee m
       "--smt-only",
       "--solver", solver,
     ]);
-    assert.equal(disjointRes.status, 0, disjointRes.stdout + disjointRes.stderr);
-    const dJson = JSON.parse(disjointRes.stdout) as { ok: boolean; verdict: string };
-    assert.equal(dJson.ok, true);
-    assert.equal(dJson.verdict, solver === "z3" ? "PROVED" : "EMITTED");
+    assertProveOutcome(disjointRes, solver);
 
     // 3. Review regressions:
     //    (a) pure scalar callee with contract-derived parameter bounds (`min`/`max`) proves when
@@ -1407,10 +1428,7 @@ test("Security Review finding (b): AArch64 interprocedural proof checks callee m
       "--smt-only",
       "--solver", solver,
     ]);
-    assert.equal(boundedScalarRes.status, 0, `in-range bounded scalar callee must prove: ${boundedScalarRes.stdout}${boundedScalarRes.stderr}`);
-    const bsJson = JSON.parse(boundedScalarRes.stdout) as { ok: boolean; verdict: string };
-    assert.equal(bsJson.ok, true);
-    assert.equal(bsJson.verdict, solver === "z3" ? "PROVED" : "EMITTED");
+    assertProveOutcome(boundedScalarRes, solver, `in-range bounded scalar callee must prove: ${boundedScalarRes.stdout}${boundedScalarRes.stderr}`);
 
     // prove-all manifest accepts the 5-field `<target>:<hex>:<spec>::<contract>` callee entry
     const manifestPath = join(dir, "prove-all-contract.json");
@@ -1439,7 +1457,19 @@ test("Security Review finding (b): AArch64 interprocedural proof checks callee m
       "--solver", solver,
       "--no-cache",
     ]);
-    assert.equal(manifestRes.status, 0, `prove-all with 5-field contract callee must pass: ${manifestRes.stdout}${manifestRes.stderr}`);
+    if (solver === "z3") {
+      assert.equal(manifestRes.status, 0, `prove-all with 5-field contract callee must pass: ${manifestRes.stdout}${manifestRes.stderr}`);
+    } else {
+      assert.equal(manifestRes.status, 1, manifestRes.stdout + manifestRes.stderr);
+      const mJson = JSON.parse(manifestRes.stdout) as {
+        ok: boolean;
+        total: number;
+        results?: { id: string; code?: string }[];
+      };
+      assert.equal(mJson.ok, false);
+      assert.equal(mJson.total, 1);
+      assert.equal(mJson.results?.[0]?.code, "prove-no-solver");
+    }
 
     // Security Review regression (LOW): an in-root directory (or symlink to one) whose resolved
     // realpath contains ':' or '|' MUST be refused in `prove-all` callee manifest entries so
