@@ -59,13 +59,24 @@ import {
   WASM32_LEAF_PROFILE,
   wasmProfileById,
 } from "../wasm/targets.ts";
-import { WASM_MAX_MODULE_BYTES, type WasmFuncType, type WasmProfile, type WasmValType } from "../wasm/types.ts";
+import {
+  WASM_MAX_MODULE_BYTES,
+  hasAnyWasmFeature,
+  parseWasmFeaturesFromArgv,
+  type WasmFuncType,
+  type WasmProfile,
+  type WasmValType,
+} from "../wasm/types.ts";
 import {
   MAX_HOST_IMPORTS_FILE_BYTES,
   parseBrowserHostImportsJson,
   type BrowserHostImportSpec,
 } from "../wasm/host-imports.ts";
 import { validateWasmModuleBytes } from "../wasm/validate.ts";
+import {
+  parseWasmOwnershipJson,
+  type WasmOwnershipSpec,
+} from "../wasm/ownership.ts";
 import {
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
   buildWasmModuleVerifyOptions,
@@ -263,8 +274,16 @@ function runScopedLint(args: readonly string[], scopeSpec: ScopeSpec): HexIndexC
     );
   }
 
+  const parsedFeatures = parseWasmFeaturesFromArgv(args);
+  if (parsedFeatures.ok === false) {
+    return usageResult("lint: " + parsedFeatures.message);
+  }
+  if (!isWasm && hasAnyWasmFeature(parsedFeatures.features)) {
+    return usageResult("lint: --wasm-features requires a WebAssembly --target");
+  }
+
   const outcome = isWasm
-    ? lintWasmSource(parsed.map, base, true, isWasm64, isThreads)
+    ? lintWasmSource(parsed.map, base, true, isWasm64, isThreads, parsedFeatures.features)
     : target === "linux-aarch64"
       ? lintArm64Source(parsed.map, base)
       : lintSource(parsed.map, base);
@@ -387,8 +406,16 @@ function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): He
     );
   }
 
+  const parsedFeatures = parseWasmFeaturesFromArgv(args);
+  if (parsedFeatures.ok === false) {
+    return usageResult("lint-offsets: " + parsedFeatures.message);
+  }
+  if (!isWasm && hasAnyWasmFeature(parsedFeatures.features)) {
+    return usageResult("lint-offsets: --wasm-features requires a WebAssembly --target");
+  }
+
   const report = isWasm
-    ? checkWasmOffsets(parsed.map, base, true, isWasm64, isThreads)
+    ? checkWasmOffsets(parsed.map, base, true, isWasm64, isThreads, parsedFeatures.features)
     : target === "linux-aarch64"
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
@@ -944,6 +971,22 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
   if (subRegionsRes.ok === false) return subRegionsRes.result;
   const memorySubRegions = subRegionsRes.regions;
 
+  const checkRaceFreedom = hasFlagToken(args, "--check-race-freedom");
+  const ownershipArg = findFlagValue(args, "--ownership");
+  let ownershipSpec: WasmOwnershipSpec | null = null;
+  if (ownershipArg !== null) {
+    if (ownershipArg.length === 0 || ownershipArg.indexOf("\0") >= 0) {
+      return usageResult("verify-wasm-leaf: invalid --ownership path");
+    }
+    const readOwn = readHexFileBounded(ownershipArg, MAX_WASM_SUB_REGIONS_FILE_BYTES);
+    if (readOwn.ok === false) return usageResult(readOwn.message);
+    const parsedOwn = parseWasmOwnershipJson(readOwn.text);
+    if (parsedOwn.ok === false) return usageResult(parsedOwn.message);
+    ownershipSpec = parsedOwn.spec;
+  } else if (checkRaceFreedom) {
+    return usageResult("verify-wasm-leaf --check-race-freedom requires --ownership <path.json>");
+  }
+
   let hostImports: readonly BrowserHostImportSpec[] | undefined = undefined;
   if (hostImportsFile !== null) {
     const read = readHexFileBounded(hostImportsFile, MAX_HOST_IMPORTS_FILE_BYTES);
@@ -953,6 +996,12 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     hostImports = parsedHi.imports;
   }
 
+  const parsedFeatures = parseWasmFeaturesFromArgv(args);
+  if (parsedFeatures.ok === false) {
+    return usageResult("verify-wasm-leaf: " + parsedFeatures.message);
+  }
+  const wasmFeatures = parsedFeatures.features;
+
   const builtModuleOpts = buildWasmModuleVerifyOptions({
     profile,
     funcSelector: funcArg,
@@ -961,8 +1010,11 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     ptrAlignArg,
     workerOnly,
     recursionArg: findFlagValue(args, "--recursion"),
+    checkRaceFreedom,
+    ownership: ownershipSpec,
     allowBoundedMemoryGrow,
     hostImports,
+    features: wasmFeatures,
   });
   if (builtModuleOpts.ok === false) return usageResult(builtModuleOpts.message);
 
@@ -1046,7 +1098,7 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: resolvedScope.code, message: resolvedScope.message }));
   }
 
-  const result = verifyWasmLeaf(parsed.bytes, { profile, signature, memoryPages, memorySubRegions, callContext, allowBoundedMemoryGrow });
+  const result = verifyWasmLeaf(parsed.bytes, { profile, signature, memoryPages, memorySubRegions, callContext, allowBoundedMemoryGrow, features: wasmFeatures });
   return jsonResult(result.ok ? EXIT_OK : EXIT_REFUSED, buildScopedVerifyWasmLeafPayload(result, resolvedScope.scope));
 }
 
@@ -1150,7 +1202,11 @@ function runScopedValidateWasm(args: readonly string[], scopeSpec: ScopeSpec): H
     if (parsedHi.ok === false) return usageResult(`${hostImportsFile}: ${parsedHi.message}`);
     hostImports = parsedHi.imports;
   }
-  const result = validateWasmModuleBytes(rawBytes, { profile, simd, requirePadded, maxModuleBytes, allowBoundedMemoryGrow, hostImports });
+  const parsedFeatures = parseWasmFeaturesFromArgv(args);
+  if (parsedFeatures.ok === false) {
+    return usageResult("validate-wasm: " + parsedFeatures.message);
+  }
+  const result = validateWasmModuleBytes(rawBytes, { profile, simd, requirePadded, maxModuleBytes, allowBoundedMemoryGrow, hostImports, features: parsedFeatures.features });
   return jsonResult(result.ok ? EXIT_OK : EXIT_REFUSED, buildScopedValidateWasmPayload(result, resolvedScope.scope));
 }
 

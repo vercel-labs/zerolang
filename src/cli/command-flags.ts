@@ -10,11 +10,11 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["verify-leaf", ["hex", "file", "elf", "symbol", "symbol-va", "abi", "signature", "caller-stack-bytes", "calls", "caller-va", "target", "profile", "contract", "rodata-hex", "rodata-va", "code-va", "scope", "compact", "no-compact"]],
   ["infer-contract", ["hex", "file", "elf", "symbol", "symbol-va", "abi", "signature", "caller-stack-bytes", "target", "profile", "id", "overrides", "calls", "caller-va"]],
   ["symbols", ["elf", "match"]],
-  ["verify-wasm-leaf", ["hex", "file", "wasm", "target", "profile", "func", "calls", "params", "results", "memory-pages", "memory-subregions", "memory-subregions-file", "assume-leaf-abi", "ptr-align", "worker-only", "recursion", "allow-bounded-memory-grow", "host-imports-file", "scope"]],
+  ["verify-wasm-leaf", ["hex", "file", "wasm", "target", "profile", "func", "calls", "params", "results", "memory-pages", "memory-subregions", "memory-subregions-file", "assume-leaf-abi", "ptr-align", "worker-only", "recursion", "check-race-freedom", "ownership", "allow-bounded-memory-grow", "host-imports-file", "wasm-features", "scope"]],
   ["verify-elf", ["elf", "project", "layout", "max-bss-bytes", "cet", "bti-pac", "indirect-targets", "require-guard-gaps", "scope"]],
-  ["validate-wasm", ["wasm", "hex", "file", "target", "profile", "require-padded", "no-simd", "allow-bounded-memory-grow", "host-imports-file", "scope"]],
-  ["catalog validate", ["dir", "contract"]],
-  ["catalog verify", ["dir", "contract", "hex"]],
+  ["validate-wasm", ["wasm", "hex", "file", "target", "profile", "require-padded", "no-simd", "allow-bounded-memory-grow", "host-imports-file", "wasm-features", "scope"]],
+  ["catalog validate", ["dir", "contract", "wasm-features"]],
+  ["catalog verify", ["dir", "contract", "hex", "wasm-features"]],
   ["catalog place", ["project", "bundle", "id", "catalog-dir", "range", "compact", "no-compact"]],
   ["catalog search", ["catalog-dir", "target", "profile", "domain", "q", "limit", "compact", "no-compact"]],
   ["catalog show", ["catalog-dir", "id", "target", "hex", "out", "compact", "no-compact"]],
@@ -29,25 +29,31 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
     "project", "range", "max-bss-bytes", "scripts", "dir", "timeout-ms", "coverage", "coverage-dir",
     "threads", "wasm", "hex", "invoke", "arg", "mem-write", "mem-dump",
     "schedule", "schedule-seed", "quantum", "ns-per-step", "fuel", "max-memory",
-    "abort-on-trap", "main-thread-no-wait", "detect-races", "compact", "no-compact",
+    "abort-on-trap", "main-thread-no-wait", "detect-races", "wasm-features", "compact", "no-compact",
   ]],
   ["revisions", ["project", "compact", "no-compact"]],
   ["receipt", ["project", "compact", "no-compact"]],
   ["rollback", ["project", "to", "compact", "no-compact"]],
-  ["lint-offsets", ["file", "base", "target", "scope", "compact", "no-compact"]],
-  ["fmt", ["file", "check", "target", "fix-sizes", "profile", "require-padded", "compact", "no-compact"]],
-  ["lint", ["file", "elf", "symbol", "symbol-va", "base", "target", "scope", "compact", "no-compact"]],
-  ["index", ["file", "target", "base", "limit", "raw", "compact"]],
-  ["search", ["file", "target", "base", "query", "text", "label", "mnemonic", "op", "bytes", "reg", "register", "syscall", "calls", "called-by", "comment", "reads-mem", "writes-mem", "limit", "context", "raw", "compact"]],
-  ["slice", ["file", "target", "base", "routine", "label", "lines", "range", "offset", "bytes", "context", "with-disasm", "raw", "compact"]],
+  ["lint-offsets", ["file", "base", "target", "wasm-features", "scope", "compact", "no-compact"]],
+  ["fmt", ["file", "check", "target", "fix-sizes", "profile", "require-padded", "wasm-features", "compact", "no-compact"]],
+  ["lint", ["file", "elf", "symbol", "symbol-va", "base", "target", "wasm-features", "scope", "compact", "no-compact"]],
+  ["index", ["file", "target", "base", "limit", "wasm-features", "raw", "compact"]],
+  ["search", ["file", "target", "base", "query", "text", "label", "mnemonic", "op", "bytes", "reg", "register", "syscall", "calls", "called-by", "comment", "reads-mem", "writes-mem", "limit", "context", "wasm-features", "raw", "compact"]],
+  ["slice", ["file", "target", "base", "routine", "label", "lines", "range", "offset", "bytes", "context", "with-disasm", "wasm-features", "raw", "compact"]],
   ["lsp", ["target"]],
-  ["profile", ["file", "perf-input", "load-va", "top", "wasm", "invoke", "source", "stdin", "stdin-hex", "fuel", "timeout-ms", "max-memory", "max-depth", "arg", "sched-input", "worker-filter", "stall-threshold-us"]],
+  ["profile", ["file", "perf-input", "load-va", "top", "wasm", "invoke", "source", "stdin", "stdin-hex", "fuel", "timeout-ms", "max-memory", "max-depth", "arg", "wasm-features", "sched-input", "worker-filter", "stall-threshold-us", "layout-check", "layout-input", "layout-offsets", "repeats", "threshold-pct", "target", "no-namespaces"]],
   ["pack", ["file", "out", "executable", "compact", "no-compact"]],
   ["skills", ["all"]],
   ["host-features", []],
   ["project-abi", ["project", "abi", "compact", "no-compact"]],
-  ["offset", ["project", "range", "file", "at", "expected", "new", "target", "compact", "no-compact"]],
+  ["offset", ["project", "range", "file", "at", "expected", "new", "target", "wasm-features", "compact", "no-compact"]],
 ]);
+
+/** Returns the known flags for `command` (without leading `--`), or `null` if self-checked. */
+export function knownFlagsFor(command: string): readonly string[] | null {
+  const known = COMMAND_FLAGS.get(command);
+  return known === undefined ? null : known;
+}
 
 /** The usage message for the first flag in `args` that `command` does not read, or `null`. */
 export function unknownFlagMessage(command: string, args: readonly string[]): string | null {

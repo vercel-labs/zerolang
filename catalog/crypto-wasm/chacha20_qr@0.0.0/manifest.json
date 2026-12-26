@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "crypto-wasm/chacha20_qr",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:303c82df57761dc90382fa8aab9be3f13ad72481360bb43752070abf4388093f",
+    "intent.md": "sha256:1acd0d5e4b54b20025e1495d261134f1abc44c57dc7686d4af1eb6e4b039d0ae",
+    "src/wasm32/chacha20_qr.hex": "sha256:e07b00e166e28aa60dbe9b8664172ee15c62f3d175395231733f7658ab598308",
+    "tests/public.json": "sha256:0e04f09515f7761c21d9785d2e86ec7de6c607a8d8d9dc2542fb5462655f8e51",
+    "wasm32/convention.md": "sha256:033e69a18c7c4cc5143d3e64007b7387239e5cf25c917252d1a6304eed7bb8e6",
+    "wasm32/proof-card.md": "sha256:9e86df71ac28d2cc192ac6436821073487c7948c587a462120528e1b23ce5b4c"
+  },
+  "bundle_digest": "sha256:8383b47b9a6d9666e3ccdab1f803935e2cdc400dcb43e4d7c4f3ddde7f5922a3",
+  "tests_digest": "sha256:05857a8e4a07ba42914631a8e3bfaee8289ed8d6a20cb9b5a813526a7b02358a"
+}

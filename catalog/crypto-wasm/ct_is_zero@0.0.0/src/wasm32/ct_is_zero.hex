@@ -1,0 +1,26 @@
+0000: 00 61 73 6d                            ; magic \0asm
+0004: 01 00 00 00                            ; version 1
+0008: 01 07                                  ; type section
+000a: 01 60 02 7f 7f 01 7f                   ; (i32, i32) -> i32
+0011: 03 02                                  ; function section
+0013: 01 00                                  ; 1 func: type 0
+0015: 05 04                                  ; memory section
+0017: 01 01 01 01                            ; 1 mem: min=1 max=1
+001b: 07 17                                  ; export section
+001d: 02                                     ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00             ; export "memory" mem 0
+0027: 0a 63 74 5f 69 73 5f 7a 65 72 6f 00 00 ; export "ct_is_zero" func 0
+0034: 0a 2d                                  ; code section
+0036: 01                                     ; 1 body
+0037: 2b                                     ; body size
+0038: 01 02 7f                               ; 2 i32 locals: 2=i, 3=acc
+003b: 02 40                                  ; block $done
+003d: 03 40                                  ; loop $scan
+003f: 20 02 20 01 4f 0d 01                   ; i >=u len break $done
+0046: 20 03 20 00 20 02 6a 2d 00 00 72 21 03 ; acc |= buf[i]
+0053: 20 02 41 01 6a 21 02                   ; i += 1
+005a: 0c 00                                  ; br $scan
+005c: 0b                                     ; end loop
+005d: 0b                                     ; end block
+005e: 20 03 45 0f                            ; return acc == 0
+0062: 0b                                     ; end

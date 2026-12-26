@@ -1,0 +1,161 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:0"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "one",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "two",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:2"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "three",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:3"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "four",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:4"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "fifteen",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:15"
+          ],
+          "expected": "i32:3"
+        }
+      ]
+    },
+    {
+      "name": "sixteen",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16"
+          ],
+          "expected": "i32:4"
+        }
+      ]
+    },
+    {
+      "name": "ninety_nine",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:99"
+          ],
+          "expected": "i32:9"
+        }
+      ]
+    },
+    {
+      "name": "hundred",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:100"
+          ],
+          "expected": "i32:10"
+        }
+      ]
+    },
+    {
+      "name": "one_million",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:1000000"
+          ],
+          "expected": "i32:1000"
+        }
+      ]
+    },
+    {
+      "name": "below_65535_sq",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:-131072"
+          ],
+          "expected": "i32:65534"
+        }
+      ]
+    },
+    {
+      "name": "exact_65535_sq",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:-131071"
+          ],
+          "expected": "i32:65535"
+        }
+      ]
+    },
+    {
+      "name": "u32_max",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:-1"
+          ],
+          "expected": "i32:65535"
+        }
+      ]
+    }
+  ]
+}
