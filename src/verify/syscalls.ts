@@ -813,11 +813,27 @@ function writesRegisterValue(arch: ArchDescriptor, canonicalReg: string, insn: D
  * zero syscalls, zero calls, and (on x86-64) zero memory writes, string ops, or `rsp` writes;
  * (on AArch64) zero writes to `x30`. Only plain `ret` encodings are accepted.
  */
-function isPureReturnSafeBody(insns: readonly DecodedInsn[], arch: ArchDescriptor): boolean {
+function isPureReturnSafeBody(
+  insns: readonly DecodedInsn[],
+  arch: ArchDescriptor,
+  isSafeDirectCall?: (relTarget: number) => boolean,
+  forbidIndirectBranch: boolean = false,
+): boolean {
   for (let i = 0; i < insns.length; i++) {
     const insn = insns[i] as DecodedInsn;
-    if (insn.opClass === "syscall" || insn.branchKind === "call") {
+    if (insn.opClass === "syscall") {
       return false;
+    }
+    if (insn.branchKind === "call") {
+      if (
+        arch.id !== "linux-x86_64" ||
+        isSafeDirectCall === undefined ||
+        insn.branchTarget === null ||
+        isSafeDirectCall(insn.branchTarget) === false
+      ) {
+        return false;
+      }
+      continue;
     }
     if (isReturnInsn(insn)) {
       if (arch.id === "linux-x86_64") {
@@ -834,6 +850,13 @@ function isPureReturnSafeBody(insns: readonly DecodedInsn[], arch: ArchDescripto
         return false;
       }
       continue;
+    }
+    if (
+      forbidIndirectBranch &&
+      insn.opClass === "branch" &&
+      insn.branchTarget === null
+    ) {
+      return false;
     }
     if (arch.id === "linux-x86_64") {
       if (insn.opClass === "string" || insn.stackDelta !== 0) {
@@ -1529,6 +1552,21 @@ function analyzeAuthoredSyscalls(
         hasEntryPoint.add(item.span.span_id);
       }
     }
+    const decodedByStartVaddr = new Map<
+      number,
+      { span: SyscallSpan; insns: readonly DecodedInsn[]; firstRetOffset: number | null } | null
+    >();
+    const fallthroughNextBySpan = new Map<string, string>();
+    for (let s = 0; s < allDecoded.length; s++) {
+      const item = allDecoded[s]!;
+      const startVa = item.span.vaddr;
+      if (decodedByStartVaddr.has(startVa)) {
+        // Ambiguous overlapping start VA fails closed.
+        decodedByStartVaddr.set(startVa, null);
+      } else {
+        decodedByStartVaddr.set(startVa, item);
+      }
+    }
     const byVaddr = allDecoded.slice();
     byVaddr.sort((a, b) => a.span.vaddr - b.span.vaddr);
     for (let s = 1; s < byVaddr.length; s++) {
@@ -1541,6 +1579,7 @@ function analyzeAuthoredSyscalls(
         if (stopsFallthrough === false) {
           hasUnsafeReturnEntry.add(curr.span.span_id);
           addNonCallPred(curr.span.span_id, prev.span.span_id);
+          fallthroughNextBySpan.set(prev.span.span_id, curr.span.span_id);
         }
       }
     }
@@ -1570,12 +1609,76 @@ function analyzeAuthoredSyscalls(
       }
     }
     const pureSpanCache = new Map<string, boolean>();
-    const isSpanPureReturnSafe = (spanId: string): boolean => {
-      const cached = pureSpanCache.get(spanId);
+    const pureCalleeCache = new Map<string, boolean>();
+    const pureVisiting = new Set<string>();
+    const isSpanPureReturnSafe = (spanId: string, asCallee: boolean = false): boolean => {
+      const cache = asCallee ? pureCalleeCache : pureSpanCache;
+      const cached = cache.get(spanId);
       if (cached !== undefined) return cached;
+      if (pureVisiting.has(spanId)) return false;
       const rec = decodedById.get(spanId);
-      const ok = rec !== undefined && isPureReturnSafeBody(rec.insns, arch);
-      pureSpanCache.set(spanId, ok);
+      if (rec === undefined) {
+        cache.set(spanId, false);
+        return false;
+      }
+      pureVisiting.add(spanId);
+      let ok = isPureReturnSafeBody(
+        rec.insns,
+        arch,
+        (relTarget: number): boolean => {
+          const targetVa = rec.span.vaddr + relTarget;
+          const dst = decodedByStartVaddr.get(targetVa);
+          if (dst === undefined || dst === null) return false;
+          if (dst.span.span_id === rec.span.span_id) return false;
+          if (isTrustedSpan(dst.span)) return false;
+          const verifiedTarget =
+            (dst.span.kind === "catalog" && dst.span.pinned === true) ||
+            dst.span.kind === "authored";
+          if (!verifiedTarget) return false;
+          return isSpanPureReturnSafe(dst.span.span_id, true);
+        },
+        asCallee,
+      );
+      if (ok && asCallee) {
+        // A callee executed before the caller's `ret` must not escape via an interior,
+        // unmapped, or unsafe cross-span jump, nor fall through into an unsafe/unmapped region.
+        const spanEndVa = rec.span.vaddr + rec.span.bytes.length;
+        for (let i = 0; i < rec.insns.length; i++) {
+          const insn = rec.insns[i] as DecodedInsn;
+          if (insn.branchKind === "call" || insn.branchTarget === null) continue;
+          const targetVa = rec.span.vaddr + insn.branchTarget;
+          if (targetVa >= rec.span.vaddr && targetVa < spanEndVa) continue;
+          const dst = decodedByStartVaddr.get(targetVa);
+          if (
+            dst === undefined ||
+            dst === null ||
+            isTrustedSpan(dst.span) ||
+            !isSpanPureReturnSafe(dst.span.span_id, true)
+          ) {
+            ok = false;
+            break;
+          }
+        }
+        if (ok) {
+          const last = rec.insns.length > 0 ? (rec.insns[rec.insns.length - 1] as DecodedInsn) : null;
+          const stopsFallthrough =
+            last !== null && (last.terminates || last.branchKind === "jmp" || isReturnInsn(last));
+          if (!stopsFallthrough) {
+            const nextId = fallthroughNextBySpan.get(rec.span.span_id);
+            const nextRec = nextId !== undefined ? decodedById.get(nextId) : undefined;
+            if (
+              nextId === undefined ||
+              nextRec === undefined ||
+              isTrustedSpan(nextRec.span) ||
+              !isSpanPureReturnSafe(nextId, true)
+            ) {
+              ok = false;
+            }
+          }
+        }
+      }
+      pureVisiting.delete(spanId);
+      cache.set(spanId, ok);
       return ok;
     };
     const allNonCallPredsPure = (startSpanId: string): string | null => {
