@@ -2575,6 +2575,7 @@ function stepWasmInsn(
       activeQuants: [],
       guardConds: [],
       nextQuantId: { n: callSeq * 1024 },
+      quantPrefix: "call" + String(callSeq) + "_",
       accTerm: null,
       elemTerm: null,
       foldFnNames: new Map<string, string>(),
@@ -2739,6 +2740,13 @@ type WasmLowerCtx = {
   activeQuants: { smtVar: string; smtSort: string; inRange: string }[];
   guardConds: string[];
   nextQuantId: { n: number };
+  /**
+   * Per-context qualifier prefix applied to every quantified/NaN helper symbol this ctx names
+   * (`fa_`, `ma_`, `spec_fpnan_`). Empty for a caller frame; `call<seq>_` for a callee frame so
+   * a callee's FP NaN placeholders (and quant symbols) can never share names with the caller's or
+   * with another callee's once their declarations are merged into the caller SMT query.
+   */
+  quantPrefix: string;
   accTerm: string | null;
   elemTerm: string | null;
   foldFnNames: Map<string, string>;
@@ -3571,7 +3579,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
     }
     case "mem_unchanged_all": {
       if (ctx.conditionalPostHavoc !== null) {
-        const fa = "ma_" + String(ctx.nextQuantId.n);
+        const fa = "ma_" + ctx.quantPrefix + String(ctx.nextQuantId.n);
         ctx.nextQuantId.n += 1;
         const faSort = ctx.isMemory64 ? "(_ BitVec 64)" : "(_ BitVec 32)";
         const postByte = selectPostByte(ctx.curState.mem, fa, ctx.isMemory64, ctx.conditionalPostHavoc);
@@ -3609,7 +3617,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       const wrapped = wrapObligationWithContext(rangePred, ctx);
       if (wrapped === null) return null;
       ctx.divNonZeroObligations.push(wrapped);
-      const fa = "fa_" + String(ctx.nextQuantId.n);
+      const fa = "fa_" + ctx.quantPrefix + String(ctx.nextQuantId.n);
       ctx.nextQuantId.n += 1;
       const faSort = ctx.isMemory64 ? "(_ BitVec 64)" : "(_ BitVec 32)";
       const fa66 = ctx.isMemory64 ? "((_ zero_extend 2) " + fa + ")" : "((_ zero_extend 34) " + fa + ")";
@@ -3634,7 +3642,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
         expr,
         (c) => lowerWasmExpr(c, ctx),
         (fpSort) => {
-          const sym = "spec_fpnan_" + String(ctx.nextQuantId.n);
+          const sym = "spec_fpnan_" + ctx.quantPrefix + String(ctx.nextQuantId.n);
           ctx.nextQuantId.n += 1;
           const decl = "(declare-const " + sym + " (_ BitVec " + (fpSort === "f32" ? "32" : "64") + "))";
           const cstr = fpNanBvConstraint(fpSort, sym);
@@ -4404,6 +4412,7 @@ function emitWasmProofVcsImpl(
     activeQuants: [],
     guardConds: [],
     nextQuantId: { n: 0 },
+    quantPrefix: "",
     accTerm: null,
     elemTerm: null,
     foldFnNames: new Map<string, string>(),
