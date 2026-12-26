@@ -177,6 +177,13 @@ import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
 import { profileWithMap } from "../profile/sample-map.ts";
+import {
+  analyzeSchedEvents,
+  DEFAULT_STALL_THRESHOLD_US,
+  MAX_SCHED_FILE_BYTES,
+  parseSchedTrace,
+} from "../profile/sched-diag.ts";
+import { readHexFileBounded } from "../hex-index/parse.ts";
 import { runLspServer } from "../lsp/server.ts";
 import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
@@ -3832,7 +3839,47 @@ function wasmProfileCommand(args: Args): number {
   return report.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
+function schedProfileCommand(args: Args): number {
+  const schedPath = flagValue(args, "sched-input");
+  if (schedPath === null || schedPath.length === 0) {
+    return usageError("profile --sched-input needs a trace file path");
+  }
+  const workerFilter = flagValue(args, "worker-filter");
+  let stallThresholdUs = DEFAULT_STALL_THRESHOLD_US;
+  const stallRaw = flagValue(args, "stall-threshold-us");
+  if (stallRaw !== null) {
+    const parsed = /^[0-9]{1,9}$/.test(stallRaw) ? Number(stallRaw) : null;
+    if (parsed === null || !Number.isSafeInteger(parsed) || parsed < 1) {
+      return usageError("invalid --stall-threshold-us value: " + stallRaw);
+    }
+    stallThresholdUs = parsed;
+  }
+  const readRes = readHexFileBounded(schedPath, MAX_SCHED_FILE_BYTES);
+  if (readRes.ok === false) {
+    return usageError("cannot read " + schedPath + ": " + readRes.message);
+  }
+  const parsed = parseSchedTrace(readRes.text);
+  if (parsed.ok === false) {
+    emit(JSON.stringify({
+      ok: false,
+      code: parsed.code,
+      message: parsed.message,
+      line: parsed.line ?? null,
+    }, null, 2));
+    return EXIT_REJECTED;
+  }
+  const report = analyzeSchedEvents(parsed.events, parsed.format, {
+    workerFilter,
+    stallThresholdUs,
+  });
+  emit(JSON.stringify(report, null, 2));
+  return EXIT_OK;
+}
+
 function profileCommand(args: Args): number {
+  if (flagValue(args, "sched-input") !== null) {
+    return schedProfileCommand(args);
+  }
   if (flagValue(args, "wasm") !== null) {
     return wasmProfileCommand(args);
   }
