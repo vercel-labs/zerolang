@@ -218,6 +218,33 @@ test("negative controls: code errors after ELF header and non-ELF magic bytes ar
     );
     const armOff = runCli(["lint-offsets", "--target", "linux-aarch64", "--file", armSplitPath]);
     assert.equal(armOff.status, 0, armOff.stdout + armOff.stderr);
+
+    // 6. Review regression (discussion_r5061581437): a source line spanning the boundary between
+    //    the 64-byte ELF header and an immediately following program-header table (bytes 56..72)
+    //    must still be classified as ELF header data and pass both lint and fmt!
+    const boundaryPath = join(dir, "boundary-64.hex");
+    const fullHdr = new Array<number>(120).fill(0);
+    fullHdr[0] = 0x7f; fullHdr[1] = 0x45; fullHdr[2] = 0x4c; fullHdr[3] = 0x46;
+    fullHdr[4] = 2; fullHdr[5] = 1; fullHdr[6] = 1;
+    fullHdr[16] = 2; fullHdr[18] = 62; fullHdr[20] = 1;
+    fullHdr[32] = 64; fullHdr[52] = 64; fullHdr[54] = 56; fullHdr[56] = 1;
+    fullHdr[64] = 1; fullHdr[68] = 5;
+    writeFileSync(
+      boundaryPath,
+      [
+        hexLine(fullHdr.slice(0, 56)),
+        hexLine(fullHdr.slice(56, 72)) + " ; spans byte 64 boundary",
+        hexLine(fullHdr.slice(72, 120)),
+        "0078: 31 c0 ; xor eax, eax",
+        "007a: c3 ; ret",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    const lBound = runCli(["lint", "--file", boundaryPath]);
+    assert.equal(lBound.status, 0, lBound.stdout + lBound.stderr);
+    const fBound = runCli(["fmt", "--file", boundaryPath]);
+    assert.equal(fBound.status, 0, fBound.stdout + fBound.stderr);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

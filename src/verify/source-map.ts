@@ -177,7 +177,13 @@ export function elfHeaderDataRanges(bytes: readonly number[]): ElfHeaderSpan[] {
   if (phOffHi === 0 && phOffLo >= 64 && phEntSize === 56 && phNum >= 1 && phNum <= 64) {
     const end = phOffLo + phEntSize * phNum;
     if (end <= bytes.length) {
-      spans.push({ start: phOffLo, end });
+      if (phOffLo === 64) {
+        // Coalesce contiguous ELF header [0, 64) + program-header table [64, end) into one span
+        // so source lines crossing byte 64 are still classified as ELF header data.
+        spans[0] = { start: 0, end };
+      } else {
+        spans.push({ start: phOffLo, end });
+      }
     }
   }
   return spans;
@@ -191,10 +197,7 @@ export function elfHeaderDataRanges(bytes: readonly number[]): ElfHeaderSpan[] {
 export function elfHeaderPrefixEnd(bytes: readonly number[]): number {
   const spans = elfHeaderDataRanges(bytes);
   if (spans.length === 0) return 0;
-  if (spans.length > 1 && (spans[1] as ElfHeaderSpan).start === 64) {
-    return (spans[1] as ElfHeaderSpan).end;
-  }
-  return 64;
+  return (spans[0] as ElfHeaderSpan).end;
 }
 
 function lineInsideElfHeaderRanges(startByte: number, endByte: number, spans: readonly ElfHeaderSpan[]): boolean {
