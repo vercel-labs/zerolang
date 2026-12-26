@@ -2498,14 +2498,18 @@ int main(void) {
   const tmp = mkdtempSync(join(tmpdir(), "zero-arm64-unwind-test-"));
   try {
     const cPath = join(tmp, "unwind_test.c");
-    const binPath = join(tmp, "unwind_test");
+    const binPath = join(tmp, process.platform === "win32" ? "unwind_test.exe" : "unwind_test");
     writeFileSync(cPath, harness);
     const comp = spawnSync("clang", ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", cPath, "-o", binPath], {
       encoding: "utf8",
     });
     assert.equal(comp.status, 0, `clang compile failed: ${comp.stderr}`);
     const run = spawnSync(binPath, [], { encoding: "utf8" });
-    assert.equal(run.status, 0, `unwind harness failed (exit ${String(run.status)}): ${run.stderr}`);
+    assert.equal(
+      run.status,
+      0,
+      `unwind harness failed (exit ${String(run.status)}): ${run.stderr ?? run.error?.message ?? ""}`,
+    );
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
