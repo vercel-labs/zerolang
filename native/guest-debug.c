@@ -1114,12 +1114,34 @@ int main(int argc, char **argv) {
         running = 0;
         break;
       }
-      /* Resolve relative offsets against load bias & arm hardware debug registers ONLY. */
+      /* Resolve relative ELF file-offset breakpoints against the containing executable PT_LOAD region. */
+      int offset_bad = 0;
       for (int s = 0; s < hw.count; s++) {
         if (hw.slot[s].relative) {
-          hw.slot[s].addr += shared->load_bias;
-          hw.slot[s].relative = 0;
+          uint64_t foff = hw.slot[s].image_off;
+          int found = 0;
+          for (int ri = 0; ri < shared->region_count; ri++) {
+            const debug_region *rg = &shared->regions[ri];
+            if ((rg->prot & PROT_EXEC) == 0) continue;
+            if (foff >= rg->file_offset && foff < rg->file_offset + rg->size) {
+              hw.slot[s].addr = rg->base + (foff - rg->file_offset);
+              hw.slot[s].relative = 0;
+              found = 1;
+              break;
+            }
+          }
+          if (!found) {
+            offset_bad = 1;
+            break;
+          }
         }
+      }
+      if (offset_bad) {
+        (void)kill(-child, SIGKILL);
+        (void)waitpid(child, &status, 0);
+        outcome = "setup";
+        running = 0;
+        break;
       }
       if (hw.count > 0) {
         int armed = 0;

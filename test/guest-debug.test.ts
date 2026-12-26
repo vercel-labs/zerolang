@@ -300,6 +300,82 @@ test("P3.2 ARM64 emulator debug parity: @hitN breakpoint, --step-from, --break-s
   assert.equal(secRes.outcome, "seccomp");
   assert.equal(secRes.signal, 31);
   assert.equal(secRes.seccompSyscall, 172);
+
+  // Review regression 1: ELF file-offset breakpoint (`kind: "offset"`, file offset 0x1004 -> VA 0x401004)
+  const offBp = runGuestDebug({
+    elf: arm64Elf,
+    targetArch: "linux-aarch64",
+    provedSyscalls: ["exit_group"],
+    breakpoints: [{ kind: "offset", addr: 0x1004, hit: 1 }],
+  });
+  assert.equal(offBp.ok, true);
+  assert.ok(offBp.events.some((e) => e.kind === "breakpoint" && e.pc === "0x401004"));
+
+  // Review regression 2: argv populated on stack (argc == 2 when 1 extra arg passed; argv[0] non-null)
+  // AArch64: ldr x0, [sp]; ldr x1, [sp, #8]; mov x8, #94; svc #0
+  const arm64Argv = [
+    0xe0, 0x03, 0x40, 0xf9, // ldr x0, [sp]        -> argc (2)
+    0xe1, 0x07, 0x40, 0xf9, // ldr x1, [sp, #8]    -> argv[0] pointer (non-zero)
+    0xc8, 0x0b, 0x80, 0xd2, // mov x8, #94 (exit_group)
+    0x01, 0x00, 0x00, 0xd4, // svc #0
+  ];
+  const argvRes = runGuestDebug({
+    elf: buildMinimalElf64(183, arm64Argv),
+    targetArch: "linux-aarch64",
+    argv: ["hello"],
+    provedSyscalls: ["exit_group"],
+  });
+  assert.equal(argvRes.ok, true);
+  assert.equal(argvRes.exitCode, 2, "argc must be 1 (image) + 1 (hello) = 2");
+  assert.notEqual(argvRes.regs?.["x1"], "0x0", "argv[0] pointer must be non-null");
+
+  // Review regression 3: full 64-bit register precision (0xfffffffffffffffd == ~2 must not lose low bits!)
+  // AArch64: movn x2, #2 (-> 0xfffffffffffffffd); mov x0, #0; mov x8, #94; svc #0
+  const arm64Hi64 = [
+    0x42, 0x00, 0x80, 0x92, // movn x2, #2 -> 0xfffffffffffffffd
+    0x00, 0x00, 0x80, 0xd2, // mov x0, #0
+    0xc8, 0x0b, 0x80, 0xd2, // mov x8, #94
+    0x01, 0x00, 0x00, 0xd4, // svc #0
+  ];
+  const hi64Res = runGuestDebug({
+    elf: buildMinimalElf64(183, arm64Hi64),
+    targetArch: "linux-aarch64",
+    provedSyscalls: ["exit_group"],
+  });
+  assert.equal(hi64Res.ok, true);
+  assert.equal(hi64Res.regs?.["x2"], "0xfffffffffffffffd");
+
+  // Review regression 4: AArch64 watchpoint fires on write to watched stack address!
+  // First discover sp from argvRes, then watch an aligned stack slot written by `str x0, [sp, #-16]!`
+  // Simpler: store to [sp, #-16], watching a fixed aligned address in stack (stackBase=0x30000000, top=0x30040000).
+  // Use `mov x3, #0x30000000` (movz x3, #0x3000, lsl #16) then `str x0, [x3]`!
+  const arm64Watch = [
+    0x03, 0x00, 0xa6, 0xd2, // movz x3, #0x3000, lsl #16 -> 0x30000000
+    0xa0, 0x00, 0x80, 0xd2, // mov x0, #5
+    0x60, 0x00, 0x00, 0xf9, // str x0, [x3]
+    0xc8, 0x0b, 0x80, 0xd2, // mov x8, #94
+    0x01, 0x00, 0x00, 0xd4, // svc #0
+  ];
+  const watchRes = runGuestDebug({
+    elf: buildMinimalElf64(183, arm64Watch),
+    targetArch: "linux-aarch64",
+    provedSyscalls: ["exit_group"],
+    watchpoints: [{ addr: 0x30000000, len: 8, access: "w" }],
+  });
+  assert.equal(watchRes.ok, true);
+  assert.equal(watchRes.exitCode, 5);
+  assert.ok(watchRes.events.some((e) => e.kind === "watchpoint"), "watchpoint write event must fire on AArch64");
+
+  // Review regression 5: non-exiting infinite loop must report timeout (never ok: true / returned!)
+  const arm64Spin = [0x00, 0x00, 0x00, 0x14]; // b .
+  const spinRes = runGuestDebug({
+    elf: buildMinimalElf64(183, arm64Spin),
+    targetArch: "linux-aarch64",
+    provedSyscalls: ["exit_group"],
+    limits: { timeoutMs: 200 },
+  });
+  assert.equal(spinRes.ok, false);
+  assert.equal(spinRes.outcome, "timeout");
 });
 
 test("P3.2 Linux native guest-debug vs guest-exec OS policy-parity (clean exit, seccomp trap, timeout, HW bp @hitN, --step-from, --break-syscall, --peek)", (t) => {

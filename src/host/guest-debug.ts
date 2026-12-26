@@ -330,6 +330,69 @@ function formatHexAddr(n: number): string {
   return "0x" + Math.max(0, Math.trunc(n)).toString(16);
 }
 
+/** Formats an exact 64-bit unsigned integer from (lo, hi) 32-bit halves without float precision loss. */
+function formatU64WordsHex(lo: number, hi: number): string {
+  const uLo = lo >>> 0;
+  const uHi = hi >>> 0;
+  if (uHi === 0) return "0x" + uLo.toString(16);
+  return "0x" + uHi.toString(16) + uLo.toString(16).padStart(8, "0");
+}
+
+function writeStackU64(mem: EmuMemory, addr: number, val: number): void {
+  const lo = val >>> 0;
+  const hi = Math.floor(val / 4294967296) >>> 0;
+  mem.writeU32(addr, lo);
+  mem.writeU32(addr + 4, hi);
+}
+
+function populateArm64InitialStack(
+  mem: EmuMemory,
+  stackBase: number,
+  stackSize: number,
+  argv: readonly string[],
+): number {
+  const fullArgv: string[] = ["image", ...argv];
+  const enc = new TextEncoder();
+  let sp = stackBase + stackSize;
+  const argAddrs: number[] = [];
+  for (let i = fullArgv.length - 1; i >= 0; i--) {
+    const bytes = enc.encode(fullArgv[i]!);
+    sp -= bytes.length + 1;
+    for (let b = 0; b < bytes.length; b++) mem.writeU8(sp + b, bytes[b]!);
+    mem.writeU8(sp + bytes.length, 0);
+    argAddrs.unshift(sp);
+  }
+  sp = Math.floor(sp / 16) * 16;
+  const words = 1 + fullArgv.length + 1 + 1 + 4; // argc + argv + NULL + envp NULL + AT_PAGESZ + AT_NULL
+  sp -= words * 8;
+  sp = Math.floor(sp / 16) * 16;
+  let cur = sp;
+  writeStackU64(mem, cur, fullArgv.length); cur += 8;
+  for (let i = 0; i < argAddrs.length; i++) {
+    writeStackU64(mem, cur, argAddrs[i]!); cur += 8;
+  }
+  writeStackU64(mem, cur, 0); cur += 8; // argv terminator
+  writeStackU64(mem, cur, 0); cur += 8; // envp terminator
+  writeStackU64(mem, cur, 6); cur += 8; // AT_PAGESZ
+  writeStackU64(mem, cur, EMU_PAGE_SIZE); cur += 8;
+  writeStackU64(mem, cur, 0); cur += 8; // AT_NULL
+  writeStackU64(mem, cur, 0);
+  return sp;
+}
+
+function resolveFileOffsetToExecVa(fileOffset: number, regions: readonly GuestDebugRegion[]): number | null {
+  for (let i = 0; i < regions.length; i++) {
+    const r = regions[i]!;
+    if (!r.exec) continue;
+    const base = parseHexAddr(r.base);
+    if (base === null) continue;
+    if (fileOffset >= r.fileOffset && fileOffset < r.fileOffset + r.size) {
+      return base + (fileOffset - r.fileOffset);
+    }
+  }
+  return null;
+}
+
 function isAddrInExecRegion(addr: number, regions: readonly GuestDebugRegion[]): boolean {
   for (let i = 0; i < regions.length; i++) {
     const r = regions[i]!;
@@ -751,10 +814,7 @@ export function runArm64DebugEmu(
     exec: false,
   });
 
-  // Initial stack: argc = 1, argv[0] = "guest", NULL, envp NULL, auxv AT_NULL
-  const spInit = stackBase + stackSize - 64;
-  mem.writeU32(spInit, 1);
-  mem.writeU32(spInit + 4, 0);
+  const spInit = populateArm64InitialStack(mem, stackBase, stackSize, req.argv ?? []);
 
   const parsedSc = parseDeclaredArm64Syscalls(effectiveSyscalls);
   if (parsedSc.ok === false) {
@@ -780,8 +840,16 @@ export function runArm64DebugEmu(
   if (req.breakpoints !== undefined) {
     for (let i = 0; i < req.breakpoints.length; i++) {
       const b = req.breakpoints[i]!;
+      let resolvedVa = b.addr;
+      if (b.kind === "offset") {
+        const mapped = resolveFileOffsetToExecVa(b.addr, regions);
+        if (mapped === null) {
+          return emptyDebugReply(AARCH64_ARCH.id, "arm64-emu", "breakpoint-offset-unmapped", `file offset 0x${b.addr.toString(16)} is not in an executable PT_LOAD segment`);
+        }
+        resolvedVa = mapped;
+      }
       bpSlots.push({
-        va: b.kind === "offset" ? b.addr + loadBias : b.addr,
+        va: resolvedVa,
         targetHit: b.hit ?? 1,
         seen: 0,
         isStepFrom: false,
@@ -789,12 +857,30 @@ export function runArm64DebugEmu(
     }
   }
   if (req.stepFrom !== undefined && req.stepFrom !== null) {
+    let resolvedVa = req.stepFrom.addr;
+    if (req.stepFrom.kind === "offset") {
+      const mapped = resolveFileOffsetToExecVa(req.stepFrom.addr, regions);
+      if (mapped === null) {
+        return emptyDebugReply(AARCH64_ARCH.id, "arm64-emu", "breakpoint-offset-unmapped", `step-from offset 0x${req.stepFrom.addr.toString(16)} is not in an executable PT_LOAD segment`);
+      }
+      resolvedVa = mapped;
+    }
     bpSlots.push({
-      va: req.stepFrom.kind === "offset" ? req.stepFrom.addr + loadBias : req.stepFrom.addr,
+      va: resolvedVa,
       targetHit: req.stepFrom.hit ?? 1,
       seen: 0,
       isStepFrom: true,
     });
+  }
+  const wpSeenHits = new Map<number, number>();
+  if (req.watchpoints !== undefined) {
+    for (let i = 0; i < req.watchpoints.length; i++) {
+      const w = req.watchpoints[i]!;
+      const slotIdx = bpSlots.length + i;
+      const onRead = w.access === "rw" || w.access === "r";
+      mem.watchSlots.push({ slot: slotIdx, addr: w.addr, len: w.len, onRead });
+      wpSeenHits.set(slotIdx, 0);
+    }
   }
   const scBreaks = new Set<number>();
   if (req.breakSyscalls !== undefined) {
@@ -816,11 +902,9 @@ export function runArm64DebugEmu(
   const captureRegs = (): Record<string, string> => {
     const out: Record<string, string> = {};
     for (let r = 0; r < 31; r++) {
-      const lo = cpu.xLo[r]! >>> 0;
-      const hi = cpu.xHi[r]! >>> 0;
-      out["x" + String(r)] = formatHexAddr(hi * 4294967296 + lo);
+      out["x" + String(r)] = formatU64WordsHex(cpu.xLo[r]!, cpu.xHi[r]!);
     }
-    out["sp"] = formatHexAddr(cpu.getRegAddr(31, true));
+    out["sp"] = formatU64WordsHex(cpu.xLo[31]!, cpu.xHi[31]!);
     return out;
   };
 
@@ -846,11 +930,11 @@ export function runArm64DebugEmu(
       const lo = mem.readU32(sp + w * 8);
       const hi = mem.readU32(sp + w * 8 + 4);
       if (lo === null || hi === null) break;
-      stackWords.push(formatHexAddr(hi * 4294967296 + lo));
+      stackWords.push(formatU64WordsHex(lo, hi));
     }
   };
 
-  let outcome: GuestDebugReply["outcome"] = "returned";
+  let outcome: GuestDebugReply["outcome"] = "timeout";
   let exitCode = 0;
   let signal = 0;
   let seccompSyscall: number | null = null;
@@ -891,12 +975,33 @@ export function runArm64DebugEmu(
     }
 
     const res = stepCpu(cpu, mem);
+    if (mem.pendingWatches.length > 0) {
+      const postPc = cpu.getPc();
+      const postSp = cpu.getRegAddr(31, true);
+      for (let wi = 0; wi < mem.pendingWatches.length; wi++) {
+        const trig = mem.pendingWatches[wi]!;
+        const nextHit = (wpSeenHits.get(trig.slot) ?? 0) + 1;
+        wpSeenHits.set(trig.slot, nextHit);
+        if (events.length < 256) {
+          events.push({
+            kind: "watchpoint",
+            pc: formatHexAddr(postPc),
+            sp: formatHexAddr(postSp),
+            slot: trig.slot,
+            hitCount: nextHit,
+          });
+        }
+        capturePeeks();
+        captureStack();
+      }
+      mem.pendingWatches.length = 0;
+    }
     if (res === STEP_OK) continue;
     if (res === STEP_SVC) {
       const nr = cpu.xLo[8]! >>> 0;
       const args: string[] = [];
       for (let a = 0; a < 6; a++) {
-        args.push(formatHexAddr((cpu.xHi[a]! >>> 0) * 4294967296 + (cpu.xLo[a]! >>> 0)));
+        args.push(formatU64WordsHex(cpu.xLo[a]!, cpu.xHi[a]!));
       }
       const scRes = scEnv.handleSyscall(cpu, mem);
       if (scRes === SYS_RESULT_SECCOMP) {
