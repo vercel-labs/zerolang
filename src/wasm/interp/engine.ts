@@ -7,8 +7,10 @@
  * dependencies.
  */
 import {
+  normalizeRelaxedSimdMode,
   unsupportedWasmFeatureMessage,
   valTypeCode,
+  type RelaxedSimdMode,
   type WasmFuncType,
 } from "../types.ts";
 import type {
@@ -330,6 +332,7 @@ export type WasmInstance = {
   module: WasmModule;
   limits: RuntimeLimits;
   hooks: DebugHooks | null;
+  relaxedSimdMode: RelaxedSimdMode;
   hostFuncs: (HostFunc | null)[];
   moduleTypes: NumericFuncType[];
   funcTypes: NumericFuncType[];
@@ -420,13 +423,32 @@ function funcTypesEqual(a: NumericFuncType, b: NumericFuncType): boolean {
   return true;
 }
 
-function findImport(imports: ImportEntry[] | null, mod: string, name: string): ImportEntry | null {
-  if (imports === null) return null;
+function buildImportIndex(imports: ImportEntry[] | null): Map<string, Map<string, ImportEntry>> | null {
+  if (imports === null || imports.length === 0) return null;
+  const byMod = new Map<string, Map<string, ImportEntry>>();
   for (let i = 0; i < imports.length; i++) {
     const entry = imports[i] as ImportEntry;
-    if (entry.module === mod && entry.name === name) return entry;
+    let modMap = byMod.get(entry.module);
+    if (modMap === undefined) {
+      modMap = new Map<string, ImportEntry>();
+      byMod.set(entry.module, modMap);
+    }
+    if (!modMap.has(entry.name)) {
+      modMap.set(entry.name, entry);
+    }
   }
-  return null;
+  return byMod;
+}
+
+function lookupImport(
+  index: Map<string, Map<string, ImportEntry>> | null,
+  mod: string,
+  name: string,
+): ImportEntry | null {
+  if (index === null) return null;
+  const modMap = index.get(mod);
+  if (modMap === undefined) return null;
+  return modMap.get(name) ?? null;
 }
 
 function evalConstExpr(expr: ConstInsn[], globals: RuntimeGlobal[]): WasmValue | null {
@@ -496,7 +518,7 @@ export function instantiateModule(
       trap: null,
     };
   }
-  const validated = validateWasmModule(mod);
+  const validated = validateWasmModule(mod, options !== null ? options.features : null);
   if (!validated.ok) {
     return {
       ok: false,
@@ -521,10 +543,19 @@ export function instantiateModule(
   const tables: RuntimeTable[] = [];
   let totalTableElements = 0;
 
-  // 1. Resolve imports.
+  // 1. Resolve imports in O(N + M) time and charge import linking against bounded fuel budgets.
+  if (limits.fuel >= 0 && mod.imports.length > limits.fuel) {
+    return {
+      ok: false,
+      error: "fuel-exhausted",
+      detail: `module declares ${String(mod.imports.length)} imports, exceeding fuel budget ${String(limits.fuel)}`,
+      trap: null,
+    };
+  }
+  const importIndex = buildImportIndex(imports);
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i] as WasmModule["imports"][number];
-    const provided = findImport(imports, imp.module, imp.name);
+    const provided = lookupImport(importIndex, imp.module, imp.name);
     if (provided === null) {
       return {
         ok: false,
@@ -920,6 +951,7 @@ export function instantiateModule(
     module: mod,
     limits,
     hooks,
+    relaxedSimdMode: normalizeRelaxedSimdMode(options !== null ? options.relaxedSimdMode : null),
     hostFuncs,
     moduleTypes,
     funcTypes,
@@ -3790,7 +3822,7 @@ function execPrefixFD(inst: WasmInstance, frame: CallFrame, insn: WasmInsn): Tra
     inst.sp = bSlot;
   }
 
-  const resKind = execSimdCoreOp(sub, shift);
+  const resKind = execSimdCoreOp(sub, shift, inst.relaxedSimdMode);
   if (resKind < 0) {
     return { trap: "unreachable", detail: `unhandled SIMD sub-opcode ${sub}` };
   }

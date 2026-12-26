@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "core-wasm/count_byte_simd128",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:0e2cf1cb5c7ef44d887f3780cdac1fd1b29160f307c1cca3bf99ef6b4c025e42",
+    "intent.md": "sha256:445bb5097d8484910063477ecd61b61a71372a92999c06552a094bc4af6fbefb",
+    "src/wasm32/count_byte_simd128.hex": "sha256:16ca860801ff7fe966a22ee34b4ceb78db04b7dc5b4bb0044b3285d16422478d",
+    "tests/public.json": "sha256:c7dc12ea72f434f685e2e52c6aeb155903c5329f1c8786cf57be00a2a927c2bd",
+    "wasm32/convention.md": "sha256:ec186eabb5decf2c50e2613d147151194a8774947493eb33012097af35fd03cc",
+    "wasm32/proof-card.md": "sha256:2b03b36ec5c78a10548e9852e14719f7f29c1bc387be4af96ff4c94b53ab90e3"
+  },
+  "bundle_digest": "sha256:2cb4e3ead772101f4658dda1ae1cac8e7becd3f1c0eccc86868d24c5ea020535",
+  "tests_digest": "sha256:45fecad56dcebec73a08fbfe950c9b2279ffd65f74e07e0be8798f9916ff180e"
+}

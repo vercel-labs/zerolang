@@ -188,10 +188,10 @@ test("zero --experimental=prove prove auto-discovers src/<arch>/, spec.json, con
     if (hasZ3) args.push("--solver", "z3");
     else args.push("--solver", "none");
     const cliDir = runZero(args);
-    assert.equal(cliDir.status, 0, cliDir.stdout + cliDir.stderr);
+    assert.equal(cliDir.status, hasZ3 ? 0 : 1, cliDir.stdout + cliDir.stderr);
     const parsedDir = JSON.parse(cliDir.stdout) as { ok: boolean; verdict: string; vcs: unknown[] };
-    assert.equal(parsedDir.ok, true);
-    assert.equal(parsedDir.verdict, hasZ3 ? "PROVED" : "EMITTED");
+    assert.equal(parsedDir.ok, hasZ3);
+    assert.equal(parsedDir.verdict, hasZ3 ? "PROVED" : "UNPROVED");
     assert.ok(parsedDir.vcs.length >= 4);
 
     // 3. Passing only `--hex <tmp>/src/x86_64/memchr.hex` auto-discovers `spec.json`, `contracts/memchr.json`, and `proof/x86_64/memchr.proof.json`!
@@ -201,8 +201,8 @@ test("zero --experimental=prove prove auto-discovers src/<arch>/, spec.json, con
       "--solver", "none",
     ];
     const cliHex = runZero(argsHex);
-    assert.equal(cliHex.status, 0, cliHex.stdout + cliHex.stderr);
-    assert.equal((JSON.parse(cliHex.stdout) as { verdict: string }).verdict, "EMITTED");
+    assert.equal(cliHex.status, 1, cliHex.stdout + cliHex.stderr);
+    assert.equal((JSON.parse(cliHex.stdout) as { verdict: string }).verdict, "UNPROVED");
 
     // 4. Negative check: symlinked proof hints file is NOT followed / auto-discovered!
     const outsideHint = join(tmpdir(), `zerolang-outside-hint-${String(Date.now())}.json`);

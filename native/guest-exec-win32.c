@@ -600,6 +600,7 @@ static bool validate_arm64_unwind_sequence(
     const bool page_valid[16]) {
   if (start_idx >= code_bytes) return false;
   uint64_t sp = walk->Sp;
+  uint64_t fp = walk->Fp;
   if (!is_local_stack_range_valid(sp, 0, local_lo, local_hi, page_valid)) return false;
 
   size_t i = start_idx;
@@ -616,14 +617,16 @@ static bool validate_arm64_unwind_sequence(
       if (!is_local_stack_range_valid(sp, req, local_lo, local_hi, page_valid)) return false;
       sp += step;
       i += 1;
-    } else if (b0 <= 0x7FU) { /* save_fplr (1 B): [sp + Z*8] (16 B) */
+    } else if (b0 <= 0x7FU) { /* save_fplr (1 B): [sp + Z*8] (16 B), restores x29 at [sp + Z*8] */
       uint64_t off = (uint64_t)(b0 & 0x3FU) * 8ULL;
       if (!is_local_stack_range_valid(sp, off + 16ULL, local_lo, local_hi, page_valid)) return false;
+      memcpy(&fp, (const void *)(uintptr_t)(sp + off), sizeof(fp));
       i += 1;
-    } else if (b0 <= 0xBFU) { /* save_fplr_x (1 B): pre-index -(Z+1)*8 */
+    } else if (b0 <= 0xBFU) { /* save_fplr_x (1 B): pre-index -(Z+1)*8, restores x29 at [sp + 0] */
       uint64_t step = (uint64_t)((b0 & 0x3FU) + 1U) * 8ULL;
       uint64_t req = step > 16ULL ? step : 16ULL;
       if (!is_local_stack_range_valid(sp, req, local_lo, local_hi, page_valid)) return false;
+      memcpy(&fp, (const void *)(uintptr_t)sp, sizeof(fp));
       sp += step;
       i += 1;
     } else if (b0 <= 0xC7U) { /* alloc_m (2 B): 11-bit * 16 */
@@ -632,34 +635,63 @@ static bool validate_arm64_unwind_sequence(
       if (alloc > 0 && !is_local_stack_range_valid(sp, alloc, local_lo, local_hi, page_valid)) return false;
       sp += alloc;
       i += 2;
-    } else if (b0 <= 0xCBU) { /* save_regp (2 B): [sp + Z*8] (16 B) */
+    } else if (b0 <= 0xCBU) { /* save_regp (2 B): [sp + Z*8] (16 B), x(19+X), x(20+X) */
       if (i + 1 >= code_bytes) return false;
-      uint64_t off = (uint64_t)(codes[i + 1] & 0x3FU) * 8ULL;
+      uint8_t b1 = codes[i + 1];
+      uint32_t reg_x = (((uint32_t)(b0 & 0x3U)) << 2) | (uint32_t)(b1 >> 6);
+      uint64_t off = (uint64_t)(b1 & 0x3FU) * 8ULL;
       if (!is_local_stack_range_valid(sp, off + 16ULL, local_lo, local_hi, page_valid)) return false;
+      if (reg_x == 10U) {
+        memcpy(&fp, (const void *)(uintptr_t)(sp + off), sizeof(fp));
+      } else if (reg_x == 9U) {
+        memcpy(&fp, (const void *)(uintptr_t)(sp + off + 8ULL), sizeof(fp));
+      }
       i += 2;
-    } else if (b0 <= 0xCFU) { /* save_regp_x (2 B): pre-index -(Z+1)*8 */
+    } else if (b0 <= 0xCFU) { /* save_regp_x (2 B): pre-index -(Z+1)*8, x(19+X), x(20+X) */
       if (i + 1 >= code_bytes) return false;
-      uint64_t step = (uint64_t)((codes[i + 1] & 0x3FU) + 1U) * 8ULL;
+      uint8_t b1 = codes[i + 1];
+      uint32_t reg_x = (((uint32_t)(b0 & 0x3U)) << 2) | (uint32_t)(b1 >> 6);
+      uint64_t step = (uint64_t)((b1 & 0x3FU) + 1U) * 8ULL;
       uint64_t req = step > 16ULL ? step : 16ULL;
       if (!is_local_stack_range_valid(sp, req, local_lo, local_hi, page_valid)) return false;
+      if (reg_x == 10U) {
+        memcpy(&fp, (const void *)(uintptr_t)sp, sizeof(fp));
+      } else if (reg_x == 9U) {
+        memcpy(&fp, (const void *)(uintptr_t)(sp + 8ULL), sizeof(fp));
+      }
       sp += step;
       i += 2;
-    } else if (b0 <= 0xD3U) { /* save_reg (2 B): [sp + Z*8] (8 B) */
+    } else if (b0 <= 0xD3U) { /* save_reg (2 B): [sp + Z*8] (8 B), x(19+X) */
       if (i + 1 >= code_bytes) return false;
-      uint64_t off = (uint64_t)(codes[i + 1] & 0x3FU) * 8ULL;
+      uint8_t b1 = codes[i + 1];
+      uint32_t reg_x = (((uint32_t)(b0 & 0x3U)) << 2) | (uint32_t)(b1 >> 6);
+      uint64_t off = (uint64_t)(b1 & 0x3FU) * 8ULL;
       if (!is_local_stack_range_valid(sp, off + 8ULL, local_lo, local_hi, page_valid)) return false;
+      if (reg_x == 10U) {
+        memcpy(&fp, (const void *)(uintptr_t)(sp + off), sizeof(fp));
+      }
       i += 2;
-    } else if (b0 <= 0xD5U) { /* save_reg_x (2 B): pre-index -(Z+1)*8 (8 B) */
+    } else if (b0 <= 0xD5U) { /* save_reg_x (2 B): pre-index -(Z+1)*8 (8 B), x(19+X) */
       if (i + 1 >= code_bytes) return false;
-      uint64_t step = (uint64_t)((codes[i + 1] & 0x1FU) + 1U) * 8ULL;
+      uint8_t b1 = codes[i + 1];
+      uint32_t reg_x = (((uint32_t)(b0 & 0x1U)) << 3) | (uint32_t)(b1 >> 5);
+      uint64_t step = (uint64_t)((b1 & 0x1FU) + 1U) * 8ULL;
       uint64_t req = step > 8ULL ? step : 8ULL;
       if (!is_local_stack_range_valid(sp, req, local_lo, local_hi, page_valid)) return false;
+      if (reg_x == 10U) {
+        memcpy(&fp, (const void *)(uintptr_t)sp, sizeof(fp));
+      }
       sp += step;
       i += 2;
-    } else if (b0 <= 0xD7U) { /* save_lrpair (2 B): [sp + Z*8] (16 B) */
+    } else if (b0 <= 0xD7U) { /* save_lrpair (2 B): [sp + Z*8] (16 B), x(19+2*X), x30 */
       if (i + 1 >= code_bytes) return false;
-      uint64_t off = (uint64_t)(codes[i + 1] & 0x3FU) * 8ULL;
+      uint8_t b1 = codes[i + 1];
+      uint32_t reg_x = (((uint32_t)(b0 & 0x1U)) << 2) | (uint32_t)(b1 >> 6);
+      uint64_t off = (uint64_t)(b1 & 0x3FU) * 8ULL;
       if (!is_local_stack_range_valid(sp, off + 16ULL, local_lo, local_hi, page_valid)) return false;
+      if (reg_x == 5U) {
+        memcpy(&fp, (const void *)(uintptr_t)(sp + off), sizeof(fp));
+      }
       i += 2;
     } else if (b0 <= 0xD9U) { /* save_fregp (2 B): [sp + Z*8] (16 B) */
       if (i + 1 >= code_bytes) return false;
@@ -693,14 +725,14 @@ static bool validate_arm64_unwind_sequence(
       sp += alloc;
       i += 4;
     } else if (b0 == 0xE1U) { /* set_fp (1 B): sp = fp */
-      if (!is_local_stack_range_valid(walk->Fp, 0, local_lo, local_hi, page_valid)) return false;
-      sp = walk->Fp;
+      if (!is_local_stack_range_valid(fp, 0, local_lo, local_hi, page_valid)) return false;
+      sp = fp;
       i += 1;
     } else if (b0 == 0xE2U) { /* add_fp (2 B): sp = fp - 8*x */
       if (i + 1 >= code_bytes) return false;
       uint64_t delta = (uint64_t)codes[i + 1] * 8ULL;
-      if (walk->Fp < delta) return false;
-      sp = walk->Fp - delta;
+      if (fp < delta) return false;
+      sp = fp - delta;
       if (!is_local_stack_range_valid(sp, 0, local_lo, local_hi, page_valid)) return false;
       i += 2;
     } else if (b0 == 0xE3U) { /* nop (1 B) */

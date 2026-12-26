@@ -268,6 +268,8 @@ export type GuestRequest = {
   foreignRoFiles?: readonly { va: number; path: string }[];
   /** Optional required host CPU level passed through `--require-isa` to `guest-exec`. */
   requireIsa?: CpuLevel;
+  /** Optional required host CPU feature names/mask passed through `--require-features` to `guest-exec`. */
+  requireFeatures?: readonly string[];
   /** Optional input-size ceiling passed through `--max-input` to `guest-exec`. */
   maxInput?: number;
   /**
@@ -589,6 +591,10 @@ export function guestArguments(req: GuestRequest, codePath: string, stdinPath: s
   if (req.requireIsa !== undefined) {
     args.push("--require-isa");
     args.push(req.requireIsa);
+  }
+  if (req.requireFeatures !== undefined && req.requireFeatures.length > 0) {
+    args.push("--require-features");
+    args.push(req.requireFeatures.join(","));
   }
   if (req.unverified) {
     args.push("--unverified");
@@ -1164,6 +1170,8 @@ export type ElfRequest = {
   watchpoints?: readonly Watchpoint[];
   /** Optional required host CPU level passed through `--require-isa`. */
   requireIsa?: CpuLevel;
+  /** Optional required host CPU feature names passed through `--require-features`. */
+  requireFeatures?: readonly string[];
   /** True for unverified standalone ELF runs. */
   unverified?: boolean;
   /** Optional out-of-band coverage sink (honored by the built-in AArch64 emulator). */
@@ -1282,6 +1290,9 @@ export function elfArguments(req: ElfRequest, elfPath: string, stdinPath: string
   }
   if (req.requireIsa !== undefined) {
     args.push("--require-isa", req.requireIsa);
+  }
+  if (req.requireFeatures !== undefined && req.requireFeatures.length > 0) {
+    args.push("--require-features", req.requireFeatures.join(","));
   }
   if (req.unverified === true) {
     args.push("--unverified");

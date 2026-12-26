@@ -1614,7 +1614,7 @@ function stepTaintInsn(
         insn.opName === "and" ||
         insn.opName === "or" || insn.opName === "xor" || insn.opName === "cmp" ||
         insn.opName === "test" || insn.opName === "inc" || insn.opName === "dec" ||
-        insn.opName === "neg" || insn.opName === "not" || insn.opName === "bswap" ||
+        insn.opName === "neg" || insn.opName === "not" || insn.opName === "bswap" || insn.opName === "crc32" ||
         insn.opName === "bt" || insn.opName === "bts" || insn.opName === "btr" ||
         insn.opName === "btc" || insn.opName === "shl" ||
         insn.opName === "shr" || insn.opName === "sar" || insn.opName === "rol" ||

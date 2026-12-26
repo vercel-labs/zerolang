@@ -1210,6 +1210,12 @@ keeps checking the rest of the range, so a violation the exception does not cove
 reported and fails the range, and a range whose every violation is covered reports
 `waived` with the exceptions that waived them.
 
+`zero verify` also accepts `--jobs <N|auto>` (default `1`; `N` in `1..32` or `auto`) to
+verify independent non-waived authored ranges across worker threads. The parent retains a
+private copy of `app`, checks a post-join SHA-256 of the shared input buffer, and falls back
+to sequential verification on any refusal, worker failure, timeout, or integrity mismatch so
+results match `--jobs 1` byte-for-byte.
+
 A range is analyzed once. The spans its exceptions cover are indexed before that pass and
 looked up as the pass reaches each instruction, so the number of exceptions does not
 multiply the number of analyses. A span waives a violation only when it covers the whole

@@ -4,7 +4,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -646,6 +646,48 @@ test("CLI zero trace --wasm --wasi-grant fs-write --output-dir exports /output s
     assert.equal(rep.wasi.outputInodesCreated, 1);
     assert.deepEqual(rep.wasi.grants, ["fs-write"]);
     assert.equal(readFileSync(join(outDir, "result.txt"), "utf8"), "hello-out\n");
+
+    // 2. TOCTOU ancestor-symlink-swap regression: validate outputDir at host construction,
+    //    then swap an ancestor directory component to a symlink pointing to an attacker directory
+    //    before exportOutputToDir(). Export MUST write via the kept validated dir fd (never the swapped target).
+    const toctouParent = join(scratch, "toctou-parent");
+    const toctouOut = join(toctouParent, "out");
+    const movedParent = join(scratch, "toctou-parent-moved");
+    const victimParent = join(scratch, "victim-parent");
+    const victimOut = join(victimParent, "out");
+    mkdirSync(toctouOut, { recursive: true });
+    mkdirSync(victimOut, { recursive: true });
+
+    const host = new WasiPreview1Host({ grants: ["fs-write"], outputDir: toctouOut });
+    try {
+      const mem = new Uint8Array(4096);
+      const dv = new DataView(mem.buffer);
+      const nameBytes = new TextEncoder().encode("toctou.txt");
+      mem.set(nameBytes, 0);
+      const openFn = host.makeHostFunc("path_open")!;
+      const openRes = openFn.call(
+        [i32Val(WASI_OUTPUT_FD), i32Val(0), i32Val(0), i32Val(nameBytes.length), i32Val(1 | 8), i64Val(0x42, 0), i64Val(0, 0), i32Val(0), i32Val(64)],
+        mem,
+      );
+      assert.equal(openRes.ok, true);
+      const fd = dv.getUint32(64, true);
+      const payload = new TextEncoder().encode("confined");
+      mem.set(payload, 128);
+      dv.setUint32(256, 128, true);
+      dv.setUint32(260, payload.length, true);
+      const writeFn = host.makeHostFunc("fd_write")!;
+      assert.equal(writeFn.call([i32Val(fd), i32Val(256), i32Val(1), i32Val(320)], mem).ok, true);
+
+      // Swap ancestor directory `toctou-parent` to a symlink pointing to `victim-parent` BEFORE export!
+      renameSync(toctouParent, movedParent);
+      symlinkSync(victimParent, toctouParent);
+
+      assert.equal(host.exportOutputToDir(toctouOut), true);
+      assert.equal(existsSync(join(victimOut, "toctou.txt")), false, "export must NOT follow swapped ancestor symlink into victim dir");
+      assert.equal(readFileSync(join(movedParent, "out", "toctou.txt"), "utf8"), "confined");
+    } finally {
+      host.closeAll();
+    }
 
     // 2. Negative: pre-existing colliding file in outDir fails closed on export (O_EXCL, never overwrites!)
     const collide = runCli(["trace", "--wasm", wasmPath, "--wasi-grant", "fs-write", "--output-dir", outDir]);
