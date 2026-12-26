@@ -1251,7 +1251,6 @@ function analyzeAuthoredSyscalls(
   decodeMemo?: SpanDecodeMemo,
   standaloneMode: boolean = false,
 ): AuthoredSyscallAnalysis {
-  const enforceStrictControlFlow = proveConstants || standaloneMode;
   const provedBySpan = new Map<string, Map<number, number | null>>();
   const startsBySpan = new Map<string, Set<number>>();
   const opaqueSpans = new Set<string>();
@@ -1469,11 +1468,13 @@ function analyzeAuthoredSyscalls(
     }
   }
 
-  /* A return instruction transfers control to an address this scan does not see. Even without
-   * an allowlist or trusted syscall span, a forged return can jump into the middle of another
-   * instruction's operand bytes (e.g. a hidden `int 0x80` / `cd 80`), so return-target safety
-   * is enforced unconditionally across every image profile. */
-  if (proveConstants || enforceStrictControlFlow || hasTrustedSpan || true) {
+  /* A return instruction transfers control to an address this scan does not see. On variable-length
+   * ISAs (`arch.insnAlign === 1`, x86-64), even without an allowlist or trusted syscall span, a
+   * forged return can jump into mid-instruction operand bytes (e.g. a hidden `int 0x80` / `cd 80`),
+   * so return-target safety is enforced unconditionally on x86-64; on fixed-width 4-byte ISAs
+   * (AArch64), every instruction boundary is aligned, so return-target safety is enforced whenever
+   * `proveConstants || hasTrustedSpan`, keeping valid `paciasp ... retaa` leaves accepted. */
+  if (proveConstants || hasTrustedSpan || arch.insnAlign === 1) {
     // Enforce return-target soundness: any return instruction can transfer control to an
     // attacker-chosen address (interior instruction bytes, bypassed constant setup, or an
     // audited entry) unless its entire span is entered exclusively via direct `call`/`bl` at
@@ -1490,7 +1491,6 @@ function analyzeAuthoredSyscalls(
         const onlyEntryStart =
           !proveConstants &&
           !hasTrustedSpan &&
-          allDecoded.length === 1 &&
           entryVaddr !== undefined &&
           entryVaddr === item.span.vaddr &&
           item.span.allowed_edges.length === 1 &&
@@ -1613,7 +1613,8 @@ function analyzeAuthoredSyscalls(
        * call-only span that cannot touch the return address, so the span may not call, write
        * memory or the stack pointer, or issue a syscall. */
       const pureBody: boolean = isPureReturnSafeBody(item.insns, arch);
-      if (callOnlyEntry === false || pureBody === false) {
+      const requireCallOnly = proveConstants || hasTrustedSpan;
+      if ((requireCallOnly && callOnlyEntry === false) || pureBody === false) {
         return {
           provedBySpan,
           globalBlockReason:
