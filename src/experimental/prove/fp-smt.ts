@@ -180,25 +180,25 @@ export function fpUnOpToSmt(
 }
 
 /**
- * Exact raw IEEE-754 bit-pattern equality over bit-vector terms (preserving distinct NaN payloads).
+ * Exact raw IEEE-754 bit-pattern equality over bit-vector terms (preserving distinct NaN payloads
+ * as well as identical NaN encodings and `-0.0` vs `+0.0`).
  */
 export function fpBitEqBvToSmt(aBv: string, bBv: string): string {
   return `(= ${aBv} ${bBv})`;
 }
 
 /**
- * Lowers an IEEE-754 comparison to SMT-LIB2 `QF_FPBV` Bool term.
+ * Lowers an IEEE-754 numeric comparison (`fp_eq`, `fp_lt`, `fp_le`, `fp_gt`, `fp_ge`) to an
+ * SMT-LIB2 `QF_FPBV` Bool term.
  *
- * For `fp_bit_eq`: if raw bit-vector operands (`rawBv`) are supplied, compares them directly with
- * `(= aBv bBv)` (preserving distinct NaN payloads). Over abstract SMT `FloatingPoint` terms where
- * all NaNs collapse to a single theory value, guards `(= a b)` with `(not (fp.isNaN ...))` so two
- * NaNs with different payloads can never spuriously compare bit-equal.
+ * Raw IEEE-754 bit-pattern equality (`fp_bit_eq`) requires bit-vector operands and is lowered
+ * exclusively via `fpBitEqBvToSmt(aBv, bBv)` so NaN payload semantics match concrete `fpBitEq`
+ * for both identical and distinct NaN encodings.
  */
 export function fpCmpToSmt(
-  op: "fp_eq" | "fp_lt" | "fp_le" | "fp_gt" | "fp_ge" | "fp_bit_eq",
+  op: "fp_eq" | "fp_lt" | "fp_le" | "fp_gt" | "fp_ge",
   a: string,
   b: string,
-  rawBv?: { readonly aBv: string; readonly bBv: string },
 ): string {
   switch (op) {
     case "fp_eq": return `(fp.eq ${a} ${b})`;
@@ -206,9 +206,6 @@ export function fpCmpToSmt(
     case "fp_le": return `(fp.leq ${a} ${b})`;
     case "fp_gt": return `(fp.gt ${a} ${b})`;
     case "fp_ge": return `(fp.geq ${a} ${b})`;
-    case "fp_bit_eq":
-      if (rawBv !== undefined) return fpBitEqBvToSmt(rawBv.aBv, rawBv.bBv);
-      return `(and (not (fp.isNaN ${a})) (not (fp.isNaN ${b})) (= ${a} ${b}))`;
   }
 }
 

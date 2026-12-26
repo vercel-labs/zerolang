@@ -224,7 +224,7 @@ test("P4.3a fp-smt + solver routing: QF_FPBV is Bitwuzla-eligible, bypasses LIA,
     `(assert (= a ${aLit}))`,
     `(assert (= b ${bLit}))`,
     `(assert (= c ${cLit}))`,
-    `(assert (not ${fpCmpToSmt("fp_bit_eq", fpFmaToSmt("a", "b", "c", "RNE"), expectedLit)}))`,
+    `(assert (not ${fpBitEqBvToSmt(`(fp.to_ieee_bv ${fpFmaToSmt("a", "b", "c", "RNE")})`, "#xa8800000")}))`,
     `(check-sat)`,
   ].join("\n");
   const logic = selectFpSmtLogic(smtBody);
@@ -255,18 +255,15 @@ test("P4.3a fp-smt + solver routing: QF_FPBV is Bitwuzla-eligible, bypasses LIA,
   assert.ok(minExpr.includes("(fp.isNaN a)") && minExpr.includes("(fp.isNegative a)"));
   assert.ok(maxExpr.includes("(fp.isNaN a)") && maxExpr.includes("(fp.isPositive a)"));
 
-  // 3. fp_bit_eq guards FP-sorted equality against NaN payload collapse, and supports exact raw-BV equality
-  const bitEqFp = fpCmpToSmt("fp_bit_eq", "a", "b");
-  assert.equal(bitEqFp, "(and (not (fp.isNaN a)) (not (fp.isNaN b)) (= a b))");
+  // 3. fp_bit_eq lowers exclusively over raw bit-vectors via fpBitEqBvToSmt (true for identical NaNs, false for distinct NaNs)
+  assert.equal(fpCmpToSmt("fp_eq", "a", "b"), "(fp.eq a b)");
   assert.equal(fpBitEqBvToSmt("a_bv", "b_bv"), "(= a_bv b_bv)");
-  assert.equal(fpCmpToSmt("fp_bit_eq", "a", "b", { aBv: "a_bv", bBv: "b_bv" }), "(= a_bv b_bv)");
 
   // Verify all 3 review regressions against a live SMT solver when installed!
   if (avail.ok) {
     const posZero = fpBitsToSmtLit("f32", 0x00000000, 0);
     const negZero = fpBitsToSmtLit("f32", 0x80000000, 0);
     const nan1 = fpBitsToSmtLit("f32", 0x7fc00001, 0);
-    const nan2 = fpBitsToSmtLit("f32", 0x7fc00002, 0);
     const one = fpBitsToSmtLit("f32", 0x3f800000, 0);
     const regSmt = [
       "(set-logic QF_FPBV)",
@@ -282,8 +279,8 @@ test("P4.3a fp-smt + solver routing: QF_FPBV is Bitwuzla-eligible, bypasses LIA,
       // Check fp_min(NaN, 1.0) and fp_max(1.0, NaN) are NaN
       `  (not (fp.isNaN ${fpBinOpToSmt("fp_min", nan1, one)}))`,
       `  (not (fp.isNaN ${fpBinOpToSmt("fp_max", one, nan1)}))`,
-      // Check fp_bit_eq(nan1, nan2) is NOT true over FP terms (and exact false over raw BVs)
-      `  ${fpCmpToSmt("fp_bit_eq", nan1, nan2)}`,
+      // Check raw-BV bit equality: identical NaN bits compare true, distinct NaN bits compare false
+      `  (not ${fpBitEqBvToSmt("#x7fc00001", "#x7fc00001")})`,
       `  ${fpBitEqBvToSmt("#x7fc00001", "#x7fc00002")}`,
       `))`,
       "(check-sat)",
