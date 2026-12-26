@@ -373,6 +373,63 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
     if (!rCallerArgSpill.ok) assert.equal(rCallerArgSpill.code, "win32-arm64-call-may-clobber-frame");
   }
 
+  // 10e. Security Review regression (PR #1015): supplied framed chunks MUST NOT pass a pointer into
+  //      their own saved FP/LR (`stack-saved`), local stack (`stack-local-safe`), or `unknown`
+  //      register to canonical output-writing helpers (`copy_poll_event_out`, `copy_stat_out`,
+  //      `emit_utf16_out`, `copy_poll_events_out`), nor call `copy_poll_events_out` with an
+  //      unchecked `caller-arg` output buffer.
+  {
+    const helperFrameAttackCases: readonly { label: string; slots: readonly string[]; hex: string }[] = [
+      {
+        label: "mov x1, x29 (stack-saved) -> bl copy_poll_event_out",
+        slots: ["host_exit", "host_read", "host_poll_wait"],
+        // +0x00: stp x29,x30,[sp,#-0x20]! ; mov x29,sp ; mov x1,x29 ; bl 0x3bc0 ; mov sp,x29 ; ldp ; ret
+        hex: `fd 7b be a9 fd 03 00 91 e1 03 1d aa ${makeBl(0x148c, 0x3bc0)} bf 03 00 91 fd 7b c2 a8 c0 03 5f d6`,
+      },
+      {
+        label: "add x1, sp, #0x10 (stack-local-safe) -> bl copy_poll_event_out",
+        slots: ["host_exit", "host_read", "host_poll_wait"],
+        // add x1, sp, #0x10 = e1 43 00 91
+        hex: `fd 7b be a9 fd 03 00 91 e1 43 00 91 ${makeBl(0x148c, 0x3bc0)} bf 03 00 91 fd 7b c2 a8 c0 03 5f d6`,
+      },
+      {
+        label: "ldr x1, [x0] (unknown) -> bl copy_poll_event_out",
+        slots: ["host_exit", "host_read", "host_poll_wait"],
+        // ldr x1, [x0, #0] = 01 00 40 f9
+        hex: `fd 7b be a9 fd 03 00 91 01 00 40 f9 ${makeBl(0x148c, 0x3bc0)} bf 03 00 91 fd 7b c2 a8 c0 03 5f d6`,
+      },
+      {
+        label: "mov x1, x29 (stack-saved) -> bl copy_stat_out",
+        slots: ["host_exit", "host_read", "host_stat"],
+        hex: `fd 7b be a9 fd 03 00 91 e1 03 1d aa ${makeBl(0x148c, 0x3100)} bf 03 00 91 fd 7b c2 a8 c0 03 5f d6`,
+      },
+      {
+        label: "mov x1, x29 (stack-saved) -> bl emit_utf16_out",
+        slots: ["host_exit", "host_read", "host_getcwd"],
+        hex: `fd 7b be a9 fd 03 00 91 e1 03 1d aa ${makeBl(0x148c, 0x1f20)} bf 03 00 91 fd 7b c2 a8 c0 03 5f d6`,
+      },
+      {
+        label: "mov x2, x29 (stack-saved) -> bl copy_poll_events_out",
+        slots: ["host_exit", "host_read", "host_poll_wait"],
+        // mov x2, x29 = e2 03 1d aa
+        hex: `fd 7b be a9 fd 03 00 91 e2 03 1d aa ${makeBl(0x148c, 0x3b50)} bf 03 00 91 fd 7b c2 a8 c0 03 5f d6`,
+      },
+      {
+        label: "unchecked caller-arg x2 -> bl copy_poll_events_out",
+        slots: ["host_exit", "host_read", "host_poll_wait"],
+        hex: `fd 7b be a9 fd 03 00 91 ${makeBl(0x1488, 0x3b50)} bf 03 00 91 fd 7b c2 a8 c0 03 5f d6`,
+      },
+    ];
+    for (const ac of helperFrameAttackCases) {
+      const chunks: Win32Arm64ShimChunk[] = WIN32_ARM64_SHIM_CHUNKS.map((c) =>
+        c.name === "slot_1_read" ? { ...c, unwind: "frame-fp-32-ehandler", hex: ac.hex } : c,
+      );
+      const res = verifyWin32Arm64AbiSeam({ allowedHostSlots: ac.slots, chunks });
+      assert.equal(res.ok, false, `expected refusal for ${ac.label}`);
+      if (!res.ok) assert.equal(res.code, "win32-arm64-call-may-clobber-frame", ac.label);
+    }
+  }
+
   // 11. Chunk fallthrough past end without `ret` must be rejected
   const badFall: Win32Arm64ShimChunk[] = [
     { name: "bad_fall", rva: 0x1400, slotIndex: -1, unwind: "leaf", hex: "1f 20 03 d5" },
