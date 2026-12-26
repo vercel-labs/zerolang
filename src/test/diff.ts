@@ -150,9 +150,8 @@ type BoundedReadResult =
   | { readonly ok: true; readonly bytes: Uint8Array }
   | { readonly ok: false; readonly code: string; readonly detail: string };
 
-const DIFF_O_NONBLOCK: number = typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0;
-const DIFF_O_NOFOLLOW: number =
-  process.platform === "win32" || typeof constants.O_NOFOLLOW !== "number" ? 0 : constants.O_NOFOLLOW;
+const DIFF_O_NONBLOCK: number = process.platform === "win32" ? 0 : constants.O_NONBLOCK;
+const DIFF_O_NOFOLLOW: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
 const DIFF_OPEN_FLAGS: number = constants.O_RDONLY | DIFF_O_NONBLOCK | DIFF_O_NOFOLLOW;
 
 export function readFileBounded(path: string, maxBytes: number): BoundedReadResult {
