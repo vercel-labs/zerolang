@@ -59,18 +59,22 @@ import {
   type ElfVerifyResult,
 } from "./elf.ts";
 import { codeVaForRange, extractElfRoRegions, type JumpTableContext, type RoDataRegion } from "./jump-tables.ts";
+import {
+  type JobsSpec,
+  type ParallelAuthoredRangeInput,
+  type ParallelRangeOutcome,
+  type ParallelRoRegionSlice,
+  resolveWorkerCount,
+  runParallelAuthoredRanges,
+} from "./parallel-pool.ts";
 import { parseHexWithMap } from "./source-map.ts";
 import { createSpanDecodeMemo, decodeSpanMemoized, type SpanDecodeMemo } from "./span-decode-memo.ts";
 import {
   allowedSyscallOffsetsByRange,
   deriveAllowedSyscalls,
-  deriveProvedSyscallSummary,
   type AllowedRangeSyscalls,
-  type ProvedSyscallSummary,
-  type SyscallMemoryProofKind,
   type SyscallOffsetRange,
 } from "./syscalls.ts";
-import type { OperatorGrantId } from "./syscall-catalog.ts";
 import { isWasm64Target, isWasmTarget, isWasmThreadsTarget, validateWasmTargetAndAbi } from "../wasm/targets.ts";
 import {
   type WasmLeafVerifyResult,
@@ -123,6 +127,8 @@ export type ProjectVerifyOptions = {
   catalogRegistry?: CatalogSnapshotRegistry;
   /** Optional lazy, digest-verified per-span decode memo shared across `verifyElf` and per-range checks. */
   decodeMemo?: SpanDecodeMemo;
+  /** Worker thread count for independent authored-range verification (`1` default, `2..32`, or `"auto"`). */
+  jobs?: JobsSpec;
 };
 
 export type RangeVerifySummary = {
@@ -154,9 +160,6 @@ export type ProjectVerifyReport = {
   abi: string;
   elf: ElfVerifyResult | null;
   derived_syscalls: string[];
-  proved_syscalls?: string[];
-  required_grants?: OperatorGrantId[];
-  memory_proof?: Record<string, SyscallMemoryProofKind>;
   ranges: RangeVerifySummary[];
   cached_ranges: number;
   verified_ranges: number;
@@ -407,7 +410,6 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
 
   let elfResult: ElfVerifyResult | null = null;
   let derivedSyscalls: string[] = [];
-  let provedSummary: ProvedSyscallSummary | null = null;
   if (!isWasmTarget(project.file.target) && hasElfMagic(project.app)) {
     const authored: AuthoredRange[] = [];
     for (let i = 0; i < project.file.ranges.length; i++) {
@@ -465,7 +467,6 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     });
     if (elfResult.ok) {
       derivedSyscalls = deriveAllowedSyscalls(elfResult.syscalls);
-      provedSummary = deriveProvedSyscallSummary(elfResult.syscalls);
     }
   }
 
@@ -701,6 +702,79 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     }
 
     let cachedRoRegions: RoDataRegion[] | null = null;
+
+    // Optional parallel authored-range verification across worker threads (default jobs=1 stays sequential).
+    // Main thread has already validated project/ELF/placements/syscalls; any refusal, worker failure,
+    // timeout, or post-join SAB integrity mismatch discards parallel outputs and replays sequentially.
+    let parallelOutcomes: Map<string, ParallelRangeOutcome> | null = null;
+    const jobsSpec: JobsSpec = options.jobs ?? 1;
+    if (jobsSpec !== 1) {
+      const parallelEligible: ParallelAuthoredRangeInput[] = [];
+      for (let pi = 0; pi < project.file.ranges.length; pi++) {
+        const range = project.file.ranges[pi]!;
+        if (range.catalog !== undefined) continue;
+        if (range.file_offset + range.used_length > project.app.length) continue;
+        const wlist = waiverWindows.get(range.range_id);
+        if (wlist !== undefined && wlist.length > 0) continue;
+        const bytes = usedBytes(project.app, range);
+        const cachedRec = cachedRecords.get(range.range_id);
+        const canUseCache =
+          cachedRec !== undefined &&
+          !rangesWithExceptions.has(range.range_id) &&
+          cachedRec.file_offset === range.file_offset &&
+          cachedRec.capacity === range.capacity &&
+          cachedRec.used_length === range.used_length &&
+          sameEdges(cachedRec.allowed_edges, range.allowed_edges) &&
+          digestBytes(bytes) === cachedRec.digest &&
+          !rangeDependsOnExternalRoData(arch, range.file_offset, bytes, decodeMemo);
+        if (canUseCache) continue;
+        const codeVa =
+          elfResult !== null && elfResult.elf.segments.length > 0
+            ? codeVaForRange(elfResult.elf.segments, range.file_offset, bytes.length)
+            : null;
+        parallelEligible.push({
+          rangeId: range.range_id,
+          fileOffset: range.file_offset,
+          usedLength: range.used_length,
+          codeVa,
+          allowedSyscalls:
+            allowedSyscallsByRange !== null ? (allowedSyscallsByRange.get(range.range_id) ?? null) : null,
+        });
+      }
+      const workerCount = resolveWorkerCount(jobsSpec, parallelEligible.length, false);
+      if (workerCount > 1) {
+        const roSlices: ParallelRoRegionSlice[] = [];
+        if (elfResult !== null && elfResult.elf.segments.length > 0) {
+          for (let si = 0; si < elfResult.elf.segments.length; si++) {
+            const seg = elfResult.elf.segments[si]!;
+            if (seg.type !== 1) continue;
+            if ((seg.flags & 4) === 0 || (seg.flags & 2) !== 0 || (seg.flags & 1) !== 0) continue;
+            if (seg.file_size <= 0 || seg.file_offset < 0 || seg.file_offset + seg.file_size > project.app.length) {
+              continue;
+            }
+            roSlices.push({ vaddr: seg.vaddr, fileOffset: seg.file_offset, size: seg.file_size });
+          }
+        }
+        const parRes = runParallelAuthoredRanges(
+          project.app,
+          project.file.target,
+          project.file.abi,
+          elfResult !== null && elfResult.elf.type === 3,
+          roSlices,
+          verifiedTargets,
+          parallelEligible,
+          workerCount,
+        );
+        if (parRes.ok) {
+          parallelOutcomes = new Map<string, ParallelRangeOutcome>();
+          for (let oi = 0; oi < parRes.outcomes.length; oi++) {
+            const o = parRes.outcomes[oi]!;
+            parallelOutcomes.set(o.rangeId, o);
+          }
+        }
+      }
+    }
+
     for (let i = 0; i < project.file.ranges.length; i++) {
       const range = project.file.ranges[i]!;
       if (range.catalog !== undefined) {
@@ -794,6 +868,28 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       }
 
       verifiedCount += 1;
+      const parallelHit = parallelOutcomes !== null ? parallelOutcomes.get(range.range_id) : undefined;
+      if (parallelHit !== undefined) {
+        failureFacts.push({
+          range_id: range.range_id,
+          ok: parallelHit.ok,
+          code: parallelHit.code,
+          offset: parallelHit.offset,
+          message: parallelHit.message,
+        });
+        rangeSummaries.push({
+          range_id: range.range_id,
+          kind: "authored",
+          ok: parallelHit.ok,
+          code: parallelHit.ok ? "verified" : parallelHit.code,
+          message: parallelHit.message,
+          cached: false,
+          waived_by: null,
+          bytes: parallelHit.bytes,
+          offset: parallelHit.offset,
+        });
+        continue;
+      }
       const callCtx =
         verifiedTargets.length > 0
           ? { callerRangeId: range.range_id, callerVa: range.file_offset, targets: verifiedTargets }
@@ -934,16 +1030,8 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       lint: lintSummary,
     };
   }
-  const withProvedFields = (report: ProjectVerifyReport): ProjectVerifyReport => {
-    if (provedSummary !== null) {
-      report.proved_syscalls = provedSummary.proved_syscalls;
-      report.required_grants = provedSummary.required_grants;
-      report.memory_proof = provedSummary.memory_proof;
-    }
-    return report;
-  };
   if (audit.ok === false) {
-    return withProvedFields({
+    return {
       ok: false,
       code: audit.code,
       message: audit.message,
@@ -957,7 +1045,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       verified_ranges: verifiedCount,
       audit,
       lint: lintSummary,
-    });
+    };
   }
   let firstFailed: RangeVerifySummary | null = null;
   for (let i = 0; i < rangeSummaries.length; i++) {
@@ -973,7 +1061,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     }
   }
   if (firstFailed !== null) {
-    return withProvedFields({
+    return {
       ok: false,
       code: firstFailed.code,
       message: "range " + firstFailed.range_id + ": " + firstFailed.message,
@@ -987,11 +1075,11 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       verified_ranges: verifiedCount,
       audit,
       lint: lintSummary,
-    });
+    };
   }
   if (lintSummary.ok === false) {
     const first = lintSummary.problems[0];
-    return withProvedFields({
+    return {
       ok: false,
       code: first === undefined ? "lint-failed" : first.code,
       message: first === undefined ? "source lint failed" : first.message,
@@ -1005,10 +1093,10 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       verified_ranges: verifiedCount,
       audit,
       lint: lintSummary,
-    });
+    };
   }
 
-  return withProvedFields({
+  return {
     ok: true,
     code: "verified",
     message:
@@ -1024,5 +1112,5 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     verified_ranges: verifiedCount,
     audit,
     lint: lintSummary,
-  });
+  };
 }
