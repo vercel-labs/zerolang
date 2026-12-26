@@ -2007,11 +2007,12 @@ function prepareProve(
       usageError(`--rely-guarantee is only valid with --concurrency-model rely-guarantee (got '${concurrencyModel}')`),
     );
   }
-  const fpModelRaw = flagValue(flags, "fp-model") ?? "refuse";
-  if (fpModelRaw !== "refuse" && fpModelRaw !== "opaque-bv") {
-    return donePrep(usageError("--fp-model must be 'refuse' or 'opaque-bv'"));
+  const fpModelFlag = flagValue(flags, "fp-model");
+  const fpModelRaw = fpModelFlag ?? "refuse";
+  if (fpModelRaw !== "refuse" && fpModelRaw !== "opaque-bv" && fpModelRaw !== "ieee") {
+    return donePrep(usageError("--fp-model must be 'refuse', 'opaque-bv', or 'ieee'"));
   }
-  const fpModel: "refuse" | "opaque-bv" = fpModelRaw;
+  let fpModel: "refuse" | "opaque-bv" | "ieee" = fpModelRaw;
   if (fpModel === "opaque-bv" && !isWasmTarget) {
     return donePrep(usageError("--fp-model opaque-bv requires a WebAssembly target (--target wasm32|wasm64|wasm32-threads|wasm64-threads)"));
   }
@@ -2182,6 +2183,16 @@ function prepareProve(
     if (resolvedAbi.signatureId !== null) {
       defaultForeignBindings = defaultForeignProveBindings(resolvedAbi.spec.id, target, resolvedAbi.signatureId);
     }
+  }
+
+  if (
+    isWasmTarget &&
+    fpModelFlag === null &&
+    ((parsedSpec.spec.fpEnv !== undefined && parsedSpec.spec.fpEnv !== null) ||
+      parsedSpec.spec.params.some((p) => p.kind === "float") ||
+      parsedSpec.spec.returns.some((r) => r.sort === "f32" || r.sort === "f64"))
+  ) {
+    fpModel = "ieee";
   }
 
   let hints: ProofHints | null = null;
@@ -2942,8 +2953,21 @@ function prepareProve(
     const rodataBytesSc: number | null = rodataObjSc !== null ? rodataObjSc.bytes : null;
     const rodataShaSc: string | null = rodataObjSc !== null ? rodataObjSc.sha256 : null;
     const elfSegmentAlignSc: number | null = rodataObjSc !== null ? Math.max(16, rodataObjSc.align) : null;
-    const scWasmFuncIdx: number | null =
-      isWasmTarget && funcSelector !== null && /^\d+$/.test(funcSelector) ? parseInt(funcSelector, 10) : null;
+    let scWasmFuncIdx: number | null = null;
+    if (isWasmTarget && funcSelector !== null) {
+      const decScWasm = decodeWasmModule(routineBytes, {
+        simd: true,
+        memory64: target === "wasm64" || target === "wasm64-threads",
+        features: wasmFeatures,
+      });
+      if (decScWasm.ok) {
+        const resScFunc = resolveWasmFuncBody(decScWasm.module, funcSelector);
+        if (resScFunc.ok) scWasmFuncIdx = resScFunc.funcIndex;
+      }
+      if (scWasmFuncIdx === null && /^\d+$/.test(funcSelector)) {
+        scWasmFuncIdx = parseInt(funcSelector, 10);
+      }
+    }
     const scSubject = buildProofSubject({
       codeSha256: codeSha,
       linkedImageSha256,
@@ -3250,8 +3274,8 @@ function prepareProve(
                 features: wasmFeatures,
               })
             : target === "linux-aarch64"
-          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx)
-          : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx);
+          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx, fpModel)
+          : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx, fpModel);
   if (!emitted.ok) {
     return donePrep(
       jsonOut(
