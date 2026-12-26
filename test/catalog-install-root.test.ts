@@ -33,6 +33,14 @@ function makeTemp(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
 }
 
+function makeTrustedTemp(prefix: string): string {
+  const dir = mkdtempSync(join(trustedTempBase(), "." + prefix));
+  if (process.platform !== "win32") {
+    chmodSync(dir, 0o755);
+  }
+  return dir;
+}
+
 /**
  * A scratch base whose ancestor chain the executable-adjacent catalog trust check accepts: the
  * home directory or the checkout when either is trusted, `tmpdir()` otherwise (never trusted on
@@ -158,7 +166,7 @@ test("packaged dist/zero binary discovers bundled ../catalog outside checkout, v
     return;
   }
 
-  const tmp = makeTemp("zerolang-cat-pkg-");
+  const tmp = makeTrustedTemp("zerolang-cat-pkg-");
   try {
     const prefix = join(tmp, "prefix");
     const binDir = join(prefix, "bin");
@@ -269,7 +277,7 @@ test("install.sh installs and checksum-verifies catalog.tar.gz so the installed 
     return;
   }
 
-  const tmp = makeTemp("zerolang-install-sh-");
+  const tmp = makeTrustedTemp("zerolang-install-sh-");
   try {
     const dlDir = join(tmp, "releases", "latest", "download");
     const catSrc = join(tmp, "cat-src");
