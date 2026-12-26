@@ -287,6 +287,62 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
     if (!rBad.ok) assert.equal(rBad.code, "win32-arm64-call-may-clobber-frame", bc.label);
   }
 
+  // 10b. Security regression (PR #1015): `ldp xzr, x1, [sp, #0x10]` discards Rt (`xzr`) and loads
+  //      Rt2 (`x1`) from `[sp, #0x18]`. Must map by unfiltered operand position so `x1` does NOT
+  //      inherit `non-stack` provenance from `[sp, #0x10]`!
+  {
+    // slot_1_read at 0x1480:
+    //   +0x00: stp x29,x30,[sp,#-0x20]! (fd 7b be a9)
+    //   +0x04: mov x29,sp               (fd 03 00 91)
+    //   +0x08: adrp x8, +0x24000        (28 01 00 90)  -> non-stack
+    //   +0x0c: str x8, [sp, #0x10]      (e8 0b 00 f9)  -> spill[0x10] = non-stack
+    //   +0x10: mov x9, x29              (e9 03 1d aa)  -> stack-saved
+    //   +0x14: str x9, [sp, #0x18]      (e9 0f 00 f9)  -> spill[0x18] = stack-saved
+    //   +0x18: ldp xzr, x1, [sp, #0x10] (ff 07 41 a9)  -> x1 must get spill[0x18] (stack-saved), NOT spill[0x10]!
+    //   +0x1c: movz x2, #16             (02 02 80 d2)
+    //   +0x20: bl read_file_checked (0x2520)
+    //   +0x24: mov sp, x29; ldp x29,x30,[sp],#0x20; ret
+    const ldpHex =
+      `fd 7b be a9 fd 03 00 91 28 01 00 90 e8 0b 00 f9 e9 03 1d aa e9 0f 00 f9 ff 07 41 a9 02 02 80 d2 ${makeBl(0x14a0, 0x2520)} bf 03 00 91 fd 7b c2 a8 c0 03 5f d6`;
+    const chunks: Win32Arm64ShimChunk[] = WIN32_ARM64_SHIM_CHUNKS.map((c) =>
+      c.name === "slot_1_read" ? { ...c, unwind: "frame-fp-32-ehandler", hex: ldpHex } : c,
+    );
+    const rLdp = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit", "host_read"], chunks });
+    assert.equal(rLdp.ok, false, "ldp xzr, x1 must not match x1 to slot 0 ([sp,#0x10])");
+    if (!rLdp.ok) assert.equal(rLdp.code, "win32-arm64-call-may-clobber-frame");
+  }
+
+  // 10c. Security regression (PR #1015): calling an output-writing helper (`copy_poll_event_out`)
+  //      with a `check_out_buf`-checked pointer carrying `stack-saved` provenance MUST invalidate
+  //      all tracked local spill slots so a subsequent reload cannot retain stale `non-stack`!
+  {
+    // slot_1_read at 0x1480:
+    //   +0x00: stp x29,x30,[sp,#-0x20]! (fd 7b be a9)
+    //   +0x04: mov x29,sp               (fd 03 00 91)
+    //   +0x08: adrp x8, +0x24000        (28 01 00 90)  -> non-stack
+    //   +0x0c: str x8, [sp, #0x10]      (e8 0b 00 f9)  -> spill[0x10] = non-stack
+    //   +0x10: mov x1, x29              (e1 03 1d aa)  -> stack-saved
+    //   +0x14: movz x2, #16             (02 02 80 d2)
+    //   +0x18: bl check_out_buf (0x1740)
+    //   +0x1c: cbnz x0, +0x14 (+5 insns -> epilogue at +0x30) (a0 00 00 b5)
+    //   +0x20: bl copy_poll_event_out (0x3bc0) -> MUST clear spilledOrigins!
+    //   +0x24: ldr x1, [sp, #0x10]      (e1 0b 40 f9)  -> x1 must be unknown, NOT stale non-stack!
+    //   +0x28: movz x2, #16             (02 02 80 d2)
+    //   +0x2c: bl read_file_checked (0x2520) -> MUST fail closed!
+    //   +0x30: mov sp, x29; ldp x29,x30,[sp],#0x20; ret
+    const helperSpillHex =
+      `fd 7b be a9 fd 03 00 91 28 01 00 90 e8 0b 00 f9 e1 03 1d aa 02 02 80 d2 ${makeBl(0x1498, 0x1740)} a0 00 00 b5 ${makeBl(0x14a0, 0x3bc0)} e1 0b 40 f9 02 02 80 d2 ${makeBl(0x14ac, 0x2520)} bf 03 00 91 fd 7b c2 a8 c0 03 5f d6`;
+    const chunks: Win32Arm64ShimChunk[] = WIN32_ARM64_SHIM_CHUNKS.map((c) =>
+      c.name === "slot_1_read" ? { ...c, unwind: "frame-fp-32-ehandler", hex: helperSpillHex } : c,
+    );
+    const rHelperSpill = verifyWin32Arm64AbiSeam({
+      allowedHostSlots: ["host_exit", "host_read", "host_poll_wait"],
+      chunks,
+    });
+    assert.equal(rHelperSpill.ok, false, "copy_poll_event_out with stack-saved ptr must invalidate tracked spills");
+    if (!rHelperSpill.ok) assert.equal(rHelperSpill.code, "win32-arm64-call-may-clobber-frame");
+  }
+
   // 11. Chunk fallthrough past end without `ret` must be rejected
   const badFall: Win32Arm64ShimChunk[] = [
     { name: "bad_fall", rva: 0x1400, slotIndex: -1, unwind: "leaf", hex: "1f 20 03 d5" },

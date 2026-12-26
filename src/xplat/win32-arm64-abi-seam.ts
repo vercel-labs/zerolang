@@ -1428,13 +1428,21 @@ export function verifyWin32Arm64AbiSeam(
             next.smallBoundedRegs.delete(gr);
           }
         }
-        // Direct calls to output-writing helpers (or any helper that receives a stack-local pointer)
-        // may overwrite local spill slots in the caller's frame.
-        if (calleeName === "read_file_checked" || calleeName === "read_sock_checked" || calleeName === "core_main") {
+        // Direct calls to output-writing helpers (when output ptr may alias local stack, i.e.
+        // `stack-local-safe`, `stack-saved`, or `unknown` — even if `check_out_buf`-checked!)
+        // or any helper receiving a stack-pointing argument (`stack-local-safe` / `stack-saved`)
+        // may overwrite local spill slots in the caller's frame -> invalidate all tracked spills.
+        const helperOutReg = HELPER_OUTPUT_PTR_REG[calleeName];
+        const helperOutOrigin = helperOutReg !== undefined ? (curState.regOrigins.get(helperOutReg) ?? "unknown") : "non-stack";
+        if (
+          calleeName === "core_main" ||
+          (helperOutReg !== undefined && helperOutOrigin !== "non-stack" && helperOutOrigin !== "caller-arg")
+        ) {
           next.spilledOrigins.clear();
         } else {
           for (let a = 0; a < 8; a++) {
-            if (curState.regOrigins.get("x" + String(a)) === "stack-local-safe") {
+            const ao = curState.regOrigins.get("x" + String(a));
+            if (ao === "stack-local-safe" || ao === "stack-saved") {
               next.spilledOrigins.clear();
               break;
             }
@@ -1894,17 +1902,35 @@ export function verifyWin32Arm64AbiSeam(
             if (srcOrig !== "unknown") next.regOrigins.set(w, srcOrig);
             else next.regOrigins.delete(w);
           } else if (
-            (ins.opName === "ldr" || ins.opName === "ldp") &&
+            ins.opName === "ldr" &&
+            ins.writeback === "none" &&
             ins.memAccess.length > 0 &&
+            ins.memAccess[0]!.width === 8 &&
             (ins.memAccess[0]!.base === "sp" || ins.memAccess[0]!.base === "x29") &&
             ins.memAccess[0]!.index === null
           ) {
+            const spilled = curState.spilledOrigins.get(ins.memAccess[0]!.disp);
+            if (spilled !== undefined && spilled !== "unknown") next.regOrigins.set(w, spilled);
+            else next.regOrigins.delete(w);
+          } else if (
+            ins.opName === "ldp" &&
+            ins.writeback === "none" &&
+            ins.memAccess.length > 0 &&
+            ins.memAccess[0]!.width === 8 &&
+            (ins.memAccess[0]!.base === "sp" || ins.memAccess[0]!.base === "x29") &&
+            ins.memAccess[0]!.index === null
+          ) {
+            // Map each LDP destination strictly by its unfiltered positional operand slot:
+            // dstReg (Rt) -> [base + disp], srcReg2 (Rt2) -> [base + disp + 8].
+            const rt1Reg = ins.dstReg !== null ? normalizeGpr(ins.dstReg) : null;
+            const rt2Reg = ins.srcReg2 !== null ? normalizeGpr(ins.srcReg2) : null;
             const ma = ins.memAccess[0]!;
-            const slotOff =
-              ins.opName === "ldp" && ins.writesRegs.length >= 2 && w === normalizeGpr(ins.writesRegs[1]!)
-                ? ma.disp + 8
-                : ma.disp;
-            const spilled = curState.spilledOrigins.get(slotOff);
+            let slotOff: number | null = null;
+            if (rt1Reg !== rt2Reg) {
+              if (w === rt1Reg) slotOff = ma.disp;
+              else if (w === rt2Reg) slotOff = ma.disp + 8;
+            }
+            const spilled = slotOff !== null ? curState.spilledOrigins.get(slotOff) : undefined;
             if (spilled !== undefined && spilled !== "unknown") next.regOrigins.set(w, spilled);
             else next.regOrigins.delete(w);
           } else {
@@ -1912,14 +1938,21 @@ export function verifyWin32Arm64AbiSeam(
           }
         } else if (
           ins.opName === "ldp" &&
+          ins.writeback === "none" &&
           ins.memAccess.length > 0 &&
+          ins.memAccess[0]!.width === 8 &&
           (ins.memAccess[0]!.base === "sp" || ins.memAccess[0]!.base === "x29") &&
           ins.memAccess[0]!.index === null
         ) {
+          const rt1Reg = ins.dstReg !== null ? normalizeGpr(ins.dstReg) : null;
+          const rt2Reg = ins.srcReg2 !== null ? normalizeGpr(ins.srcReg2) : null;
           const ma = ins.memAccess[0]!;
-          const slotOff =
-            ins.writesRegs.length >= 2 && w === normalizeGpr(ins.writesRegs[1]!) ? ma.disp + 8 : ma.disp;
-          const spilled = curState.spilledOrigins.get(slotOff);
+          let slotOff: number | null = null;
+          if (rt1Reg !== rt2Reg) {
+            if (w === rt1Reg) slotOff = ma.disp;
+            else if (w === rt2Reg) slotOff = ma.disp + 8;
+          }
+          const spilled = slotOff !== null ? curState.spilledOrigins.get(slotOff) : undefined;
           if (spilled !== undefined && spilled !== "unknown") next.regOrigins.set(w, spilled);
           else next.regOrigins.delete(w);
         } else {
