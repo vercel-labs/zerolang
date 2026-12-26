@@ -11,6 +11,7 @@
 import {
   WASM_PAGE_BYTES,
   valTypeFromCode,
+  type RelaxedSimdMode,
   type WasmFeatureSet,
   type WasmImportKind,
   type WasmProfile,
@@ -181,8 +182,6 @@ export type CallEvent = {
   byteOffset: number;
   isHost: boolean;
   stepIndex: number;
-  /** Emitted only on tail transfers (`return_call` / `return_call_indirect`). */
-  tail?: true;
 };
 
 export type ReturnEvent = {
@@ -366,6 +365,8 @@ export type InstantiateOptions = {
   interference?: InterferenceOptions | null;
   /** Opt-in WebAssembly extension authorizations (default empty). */
   features?: WasmFeatureSet;
+  /** Nondeterminism parameter tuple for opt-in Relaxed SIMD (`0xfd 0x100..0x113`). */
+  relaxedSimdMode?: Partial<RelaxedSimdMode> | null;
   /** When true, do not synchronously execute `mod.startFunc` inside `instantiateModule` (used by `WasmScheduler`). */
   deferStart?: boolean;
 };

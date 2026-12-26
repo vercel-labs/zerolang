@@ -31,7 +31,6 @@ import { discoverJumpTables, type JumpTableContext } from "../../verify/jump-tab
 import { parseHexInput } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import { decodeWasmModule } from "../../wasm/decode.ts";
-import { hasAnyWasmFeature, parseWasmFeaturesFromArgv } from "../../wasm/types.ts";
 import {
   WASM32_SIMD_PROFILE,
   WASM32_THREADS_PROFILE,
@@ -1742,14 +1741,25 @@ function prepareProve(
   if (fpModel === "opaque-bv" && !isWasmTarget) {
     return donePrep(usageError("--fp-model opaque-bv requires a WebAssembly target (--target wasm32|wasm64|wasm32-threads|wasm64-threads)"));
   }
-  const parsedWasmFeatures = parseWasmFeaturesFromArgv(args);
-  if (parsedWasmFeatures.ok === false) {
-    return donePrep(usageError("prove: " + parsedWasmFeatures.message));
+  const wasmFeatureRaw = flagValue(flags, "wasm-feature");
+  let wasmRelaxedSimd = false;
+  if (wasmFeatureRaw !== null) {
+    if (!isWasmTarget) {
+      return donePrep(usageError("--wasm-feature requires a WebAssembly target (--target wasm32|wasm64|wasm32-threads|wasm64-threads)"));
+    }
+    const parts = wasmFeatureRaw.split(",").map((p) => p.trim()).filter((p) => p.length > 0);
+    if (parts.length === 0) {
+      return donePrep(usageError("--wasm-feature requires at least one feature name (e.g., relaxed-simd)"));
+    }
+    for (let i = 0; i < parts.length; i++) {
+      if (parts[i] === "relaxed-simd") {
+        wasmRelaxedSimd = true;
+      } else {
+        return donePrep(usageError(`unsupported --wasm-feature '${parts[i] as string}' (supported: relaxed-simd)`));
+      }
+    }
   }
-  const wasmFeatures = parsedWasmFeatures.features;
-  if (hasAnyWasmFeature(wasmFeatures) && !isWasmTarget) {
-    return donePrep(usageError("--wasm-features requires a WebAssembly target (--target wasm32|wasm64|wasm32-threads|wasm64-threads)"));
-  }
+  const wasmFeatures = wasmRelaxedSimd ? { tailCall: false, relaxedSimd: true } : { tailCall: false, relaxedSimd: false };
   const wasmPath = flagValue(flags, "wasm");
   const funcSelector = flagValue(flags, "func");
   if (isWasmTarget && (funcSelector === null || funcSelector.length === 0)) {
@@ -2207,7 +2217,7 @@ function prepareProve(
         ? (isWasm64 ? WASM64_THREADS_PROFILE : WASM32_THREADS_PROFILE)
         : (isWasm64 ? WASM64_BROWSER_PROFILE : WASM32_SIMD_PROFILE);
       if (!isWasmThreadsTarget) {
-        const decWasm = decodeWasmModule(routineBytes, { simd: true, memory64: isWasm64, features: wasmFeatures });
+        const decWasm = decodeWasmModule(routineBytes, { simd: true, memory64: isWasm64 });
         let resolvedWasmSelector: string | number = funcSelector as string;
         if (decWasm.ok) {
           const resFunc = resolveWasmFuncBody(decWasm.module, funcSelector as string);
@@ -2231,7 +2241,6 @@ function prepareProve(
         const wasmLeafCheck = verifyWasmModuleLeaf(routineBytes, {
           profile: wasmLeafProfile,
           funcSelector: resolvedWasmSelector,
-          features: wasmFeatures,
         });
         if (!wasmLeafCheck.ok) {
           return donePrep(
@@ -2260,7 +2269,6 @@ function prepareProve(
                 parsedSpec.spec,
                 hints,
                 ctModel as WasmThreadsCtModelId,
-                wasmFeatures,
               )
             : verifySideChannelWasm32Threads(
                 routineBytes,
@@ -2268,7 +2276,6 @@ function prepareProve(
                 parsedSpec.spec,
                 hints,
                 ctModel as WasmThreadsCtModelId,
-                wasmFeatures,
               ))
         : isWasm64
           ? verifySideChannelWasm64(
@@ -2277,7 +2284,6 @@ function prepareProve(
               parsedSpec.spec,
               hints,
               ctModel as Wasm64CtModelId,
-              wasmFeatures,
             )
           : verifySideChannelWasm32(
               routineBytes,
@@ -2285,7 +2291,6 @@ function prepareProve(
               parsedSpec.spec,
               hints,
               ctModel as Wasm32CtModelId,
-              wasmFeatures,
             );
       if (!scRes.ok) {
         return donePrep(
@@ -3094,6 +3099,7 @@ function prepareProve(
     timeoutMs,
     rlimit,
     fpModel: isWasmTarget ? fpModel : null,
+    wasmFeatures: isWasmTarget && wasmRelaxedSimd ? ["relaxed-simd"] : null,
     concurrencyModel: threadsReceipt !== null ? threadsReceipt.concurrency_model : null,
     sharedMemory: threadsReceipt !== null ? threadsReceipt.shared_memory : null,
     atomicsCount: threadsReceipt !== null ? threadsReceipt.atomics_count : null,

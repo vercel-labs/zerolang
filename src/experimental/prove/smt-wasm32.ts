@@ -18,7 +18,14 @@ import { createHash } from "node:crypto";
 import { isWasmStructuralDelimiter } from "../../coverage/map.ts";
 import { decodeWasmModule, type WasmDecodedCodeBody, type WasmDecodedModule, type WasmInsn } from "../../wasm/decode.ts";
 import { validateWasmModuleBytes } from "../../wasm/validate.ts";
-import { WASM_PAGE_BYTES, type WasmFeatureSet, type WasmFuncType, type WasmValType } from "../../wasm/types.ts";
+import {
+  EMPTY_WASM_FEATURES,
+  WASM_PAGE_BYTES,
+  normalizeWasmFeatures,
+  type WasmFeatureSet,
+  type WasmFuncType,
+  type WasmValType,
+} from "../../wasm/types.ts";
 import type { ProofPathArm } from "./attestation.ts";
 import { MAX_CUTPOINTS, type HintInvariant, type ProofHints } from "./hints.ts";
 import type { EntryWitnessArmQuery, EntryWitnessPathRecord, EntryWitnessPlan } from "./path-coverage.ts";
@@ -36,7 +43,7 @@ export type WasmSymType = "i32" | "i64" | "f32" | "f64" | "v128";
 export type WasmFpModel = "refuse" | "opaque-bv";
 export type WasmProveOptions = {
   fpModel?: WasmFpModel;
-  features?: WasmFeatureSet;
+  features?: Partial<WasmFeatureSet> | null;
 };
 
 type WasmExecLoc =
@@ -634,7 +641,7 @@ export type WasmThreadsProveOptions = {
   blockingContext?: WasmThreadsBlockingContext;
   concurrencyModel?: WasmThreadsConcurrencyModel;
   fpModel?: WasmFpModel;
-  features?: WasmFeatureSet;
+  features?: Partial<WasmFeatureSet> | null;
 };
 
 function freshOpaqueBv(s: WasmSymState, prefix: string, sort: string): string | null {
@@ -1869,6 +1876,174 @@ function stepWasmInsn(
     return { ok: true, next: [s] };
   }
 
+  // i8x16.abs, i8x16.neg, i8x16.lt_s (needed to model signed-to-unsigned sign-folding cleanly)
+  if (m === "i8x16.abs" || m === "i8x16.neg") {
+    const a = s.stack.pop();
+    if (!a) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const al = lanesOf(a);
+    const out: string[] = [];
+    for (let i = 0; i < 16; i++) {
+      const x = al[i] as string;
+      const expr = m === "i8x16.neg"
+        ? "(bvneg " + x + ")"
+        : "(ite (bvslt " + x + " #x00) (bvneg " + x + ") " + x + ")";
+      const sh = shareBySort(s, "(_ BitVec 8)", expr, prefix);
+      if (sh === null) return { ok: false, code: "prove-term-budget", message: "wasm simd term budget exceeded" };
+      out.push(sh);
+    }
+    s.stack.push(makeV128FromLanes(out));
+    return { ok: true, next: [s] };
+  }
+  if (m === "i8x16.lt_s") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: "i8x16.lt_s underflow" };
+    const al = lanesOf(a); const bl = lanesOf(b);
+    const out: string[] = [];
+    const blOut: string[] = [];
+    for (let i = 0; i < 16; i++) {
+      const cmp = "(bvslt " + (al[i] as string) + " " + (bl[i] as string) + ")";
+      blOut.push(cmp);
+      const sh = shareBySort(s, "(_ BitVec 8)", "(ite " + cmp + " #xff #x00)", prefix);
+      if (sh === null) return { ok: false, code: "prove-term-budget", message: "wasm simd term budget exceeded" };
+      out.push(sh);
+    }
+    s.stack.push(makeV128FromLanes(out, blOut));
+    return { ok: true, next: [s] };
+  }
+
+  // Opt-in integer Relaxed SIMD (W3C Core 3.0, 11 Dec 2026 CRD §§4.3.5.10, 4.3.6.8-4.3.6.9,
+  // post-WebAssembly/spec#2311). Every hardware-dependent corner case is lowered with a fresh
+  // unconstrained SMT Boolean choice variable so `unsat` certifies exact parameter-independence
+  // across ALL permitted W3C hardware implementations.
+  if (m === "i8x16.relaxed_swizzle") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: "i8x16.relaxed_swizzle underflow" };
+    const rSwiz = freshOpaqueBv(s, prefix, "Bool");
+    if (rSwiz === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+    const al = lanesOf(a); const bl = lanesOf(b);
+    const out: string[] = [];
+    for (let i = 0; i < 16; i++) {
+      const idx = bl[i] as string;
+      // Low 4 bits lookup `a[idx & 15]`
+      let maskedLookup = al[15] as string;
+      for (let k = 14; k >= 0; k--) {
+        maskedLookup = "(ite (= ((_ extract 3 0) " + idx + ") #x" + k.toString(16) + ") " + (al[k] as string) + " " + maskedLookup + ")";
+      }
+      // idx < 16 -> exact a[idx]; idx >= 128 -> 0; 16 <= idx < 128 -> ite(rSwiz, a[idx & 15], 0)
+      const fallback = "(ite (bvuge " + idx + " #x80) #x00 (ite " + rSwiz + " " + maskedLookup + " #x00))";
+      let sel = fallback;
+      for (let k = 15; k >= 0; k--) {
+        sel = "(ite (= " + idx + " " + bv8(k) + ") " + (al[k] as string) + " " + sel + ")";
+      }
+      const sh = shareBySort(s, "(_ BitVec 8)", sel, prefix);
+      if (sh === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+      out.push(sh);
+    }
+    s.stack.push(makeV128FromLanes(out));
+    return { ok: true, next: [s] };
+  }
+  if (
+    m === "i8x16.relaxed_laneselect" || m === "i16x8.relaxed_laneselect" ||
+    m === "i32x4.relaxed_laneselect" || m === "i64x2.relaxed_laneselect"
+  ) {
+    const mask = s.stack.pop(); const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b || !mask) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+    const rSel = freshOpaqueBv(s, prefix, "Bool");
+    if (rSel === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+    const laneBytes = m === "i8x16.relaxed_laneselect" ? 1 : m === "i16x8.relaxed_laneselect" ? 2 : m === "i32x4.relaxed_laneselect" ? 4 : 8;
+    const al = lanesOf(a); const bl = lanesOf(b); const ml = lanesOf(mask);
+    const out: string[] = [];
+    for (let lane = 0; lane < 16 / laneBytes; lane++) {
+      const topByte = ml[lane * laneBytes + laneBytes - 1] as string;
+      const msbSet = "(= ((_ extract 7 7) " + topByte + ") #b1)";
+      for (let bi = 0; bi < laneBytes; bi++) {
+        const idx = lane * laneBytes + bi;
+        const ai = al[idx] as string; const biVal = bl[idx] as string; const mi = ml[idx] as string;
+        const bitwise = "(bvor (bvand " + ai + " " + mi + ") (bvand " + biVal + " (bvnot " + mi + ")))";
+        const msb = "(ite " + msbSet + " " + ai + " " + biVal + ")";
+        const sh = shareBySort(s, "(_ BitVec 8)", "(ite " + rSel + " " + msb + " " + bitwise + ")", prefix);
+        if (sh === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+        out.push(sh);
+      }
+    }
+    s.stack.push(makeV128FromLanes(out));
+    return { ok: true, next: [s] };
+  }
+  if (m === "i16x8.relaxed_q15mulr_s") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: "i16x8.relaxed_q15mulr_s underflow" };
+    const rQ15 = freshOpaqueBv(s, prefix, "Bool");
+    if (rQ15 === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+    const a16 = lanes16Of(a); const b16 = lanes16Of(b);
+    const out16: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      const ai = a16[i] as string; const bi = b16[i] as string;
+      const bothMin = "(and (= " + ai + " #x8000) (= " + bi + " #x8000))";
+      const prod = "(bvashr (bvadd (bvmul ((_ sign_extend 16) " + ai + ") ((_ sign_extend 16) " + bi + ")) #x00004000) #x0000000f)";
+      const res = "(ite " + bothMin + " (ite " + rQ15 + " #x8000 #x7fff) ((_ extract 15 0) " + prod + "))";
+      const sh = shareBySort(s, "(_ BitVec 16)", res, prefix);
+      if (sh === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+      out16.push(sh);
+    }
+    s.stack.push(makeV128FromLanes16(out16));
+    return { ok: true, next: [s] };
+  }
+  if (m === "i16x8.relaxed_dot_i8x16_i7x16_s") {
+    const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b) return { ok: false, code: "prove-decode-failed", message: "i16x8.relaxed_dot_i8x16_i7x16_s underflow" };
+    const rIdot = freshOpaqueBv(s, prefix, "Bool");
+    if (rIdot === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+    const al = lanesOf(a); const bl = lanesOf(b);
+    const out16: string[] = [];
+    for (let i = 0; i < 8; i++) {
+      const a0 = "((_ sign_extend 24) " + (al[i * 2] as string) + ")";
+      const a1 = "((_ sign_extend 24) " + (al[i * 2 + 1] as string) + ")";
+      const b0 = "(ite " + rIdot + " ((_ sign_extend 24) " + (bl[i * 2] as string) + ") ((_ zero_extend 24) " + (bl[i * 2] as string) + "))";
+      const b1 = "(ite " + rIdot + " ((_ sign_extend 24) " + (bl[i * 2 + 1] as string) + ") ((_ zero_extend 24) " + (bl[i * 2 + 1] as string) + "))";
+      const sum = "(bvadd (bvmul " + a0 + " " + b0 + ") (bvmul " + a1 + " " + b1 + "))";
+      const sat = "(ite (bvsgt " + sum + " #x00007fff) #x7fff (ite (bvslt " + sum + " #xffff8000) #x8000 ((_ extract 15 0) " + sum + ")))";
+      const sh = shareBySort(s, "(_ BitVec 16)", sat, prefix);
+      if (sh === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+      out16.push(sh);
+    }
+    s.stack.push(makeV128FromLanes16(out16));
+    return { ok: true, next: [s] };
+  }
+  if (m === "i32x4.relaxed_dot_i8x16_i7x16_add_s") {
+    const c = s.stack.pop(); const b = s.stack.pop(); const a = s.stack.pop();
+    if (!a || !b || !c) return { ok: false, code: "prove-decode-failed", message: "i32x4.relaxed_dot_i8x16_i7x16_add_s underflow" };
+    // W3C Core 3.0 (11 Dec 2026 CRD §4.3.6.9, post-WebAssembly/spec#2311):
+    // 4 combinations (rIdot in {unsigned, signed} x rIdotAdd in {exact-32, sat-i16}).
+    const rIdot = freshOpaqueBv(s, prefix, "Bool");
+    const rIdotAdd = freshOpaqueBv(s, prefix, "Bool");
+    if (rIdot === null || rIdotAdd === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+    const al = lanesOf(a); const bl = lanesOf(b); const c32 = lanes32Of(c);
+    const out32: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const k = i * 4;
+      const a0 = "((_ sign_extend 24) " + (al[k] as string) + ")";
+      const a1 = "((_ sign_extend 24) " + (al[k + 1] as string) + ")";
+      const a2 = "((_ sign_extend 24) " + (al[k + 2] as string) + ")";
+      const a3 = "((_ sign_extend 24) " + (al[k + 3] as string) + ")";
+      const b0 = "(ite " + rIdot + " ((_ sign_extend 24) " + (bl[k] as string) + ") ((_ zero_extend 24) " + (bl[k] as string) + "))";
+      const b1 = "(ite " + rIdot + " ((_ sign_extend 24) " + (bl[k + 1] as string) + ") ((_ zero_extend 24) " + (bl[k + 1] as string) + "))";
+      const b2 = "(ite " + rIdot + " ((_ sign_extend 24) " + (bl[k + 2] as string) + ") ((_ zero_extend 24) " + (bl[k + 2] as string) + "))";
+      const b3 = "(ite " + rIdot + " ((_ sign_extend 24) " + (bl[k + 3] as string) + ") ((_ zero_extend 24) " + (bl[k + 3] as string) + "))";
+      const p0Raw = shareWasmExpr(s, "i32", "(bvadd (bvmul " + a0 + " " + b0 + ") (bvmul " + a1 + " " + b1 + "))", prefix);
+      const p1Raw = shareWasmExpr(s, "i32", "(bvadd (bvmul " + a2 + " " + b2 + ") (bvmul " + a3 + " " + b3 + "))", prefix);
+      if (p0Raw === null || p1Raw === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+      const p0Sat = "(ite (bvsgt " + p0Raw + " #x00007fff) #x00007fff (ite (bvslt " + p0Raw + " #xffff8000) #xffff8000 " + p0Raw + "))";
+      const p1Sat = "(ite (bvsgt " + p1Raw + " #x00007fff) #x00007fff (ite (bvslt " + p1Raw + " #xffff8000) #xffff8000 " + p1Raw + "))";
+      const p0 = "(ite " + rIdotAdd + " " + p0Sat + " " + p0Raw + ")";
+      const p1 = "(ite " + rIdotAdd + " " + p1Sat + " " + p1Raw + ")";
+      const lane = shareWasmExpr(s, "i32", "(bvadd " + (c32[i] as string) + " (bvadd " + p0 + " " + p1 + "))", prefix);
+      if (lane === null) return { ok: false, code: "prove-term-budget", message: "wasm relaxed-simd term budget exceeded" };
+      out32.push(lane);
+    }
+    s.stack.push(makeV128FromLanes32(out32));
+    return { ok: true, next: [s] };
+  }
+
   // Opt-in opaque-FP bit-vector mode (`--fp-model opaque-bv`):
   // - Models `f32`/`f64` loads and stores with exact memory bounds and exact byte writes (so
   //   trap-freedom and `frame_outside` span containment hold soundly over all possible FP values).
@@ -2053,7 +2228,9 @@ function stepWasmInsn(
       m === "f32x4.convert_i32x4_s" || m === "f32x4.convert_i32x4_u" ||
       m === "i32x4.trunc_sat_f64x2_s_zero" || m === "i32x4.trunc_sat_f64x2_u_zero" ||
       m === "f64x2.convert_low_i32x4_s" || m === "f64x2.convert_low_i32x4_u" ||
-      m === "f32x4.demote_f64x2_zero" || m === "f64x2.promote_low_f32x4"
+      m === "f32x4.demote_f64x2_zero" || m === "f64x2.promote_low_f32x4" ||
+      m === "i32x4.relaxed_trunc_f32x4_s" || m === "i32x4.relaxed_trunc_f32x4_u" ||
+      m === "i32x4.relaxed_trunc_f64x2_s_zero" || m === "i32x4.relaxed_trunc_f64x2_u_zero"
     ) {
       if (!s.stack.pop()) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
       const ov = makeOpaqueV128(s, prefix);
@@ -2068,10 +2245,23 @@ function stepWasmInsn(
       m === "f32x4.eq" || m === "f32x4.ne" || m === "f32x4.lt" || m === "f32x4.gt" || m === "f32x4.le" || m === "f32x4.ge" ||
       m === "f64x2.add" || m === "f64x2.sub" || m === "f64x2.mul" || m === "f64x2.div" ||
       m === "f64x2.min" || m === "f64x2.max" || m === "f64x2.pmin" || m === "f64x2.pmax" ||
-      m === "f64x2.eq" || m === "f64x2.ne" || m === "f64x2.lt" || m === "f64x2.gt" || m === "f64x2.le" || m === "f64x2.ge"
+      m === "f64x2.eq" || m === "f64x2.ne" || m === "f64x2.lt" || m === "f64x2.gt" || m === "f64x2.le" || m === "f64x2.ge" ||
+      m === "f32x4.relaxed_min" || m === "f32x4.relaxed_max" || m === "f64x2.relaxed_min" || m === "f64x2.relaxed_max"
     ) {
       const b = s.stack.pop(); const a = s.stack.pop();
       if (!a || !b) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+      const ov = makeOpaqueV128(s, prefix);
+      if (ov === null) return { ok: false, code: "prove-term-budget", message: "wasm opaque-fp term budget exceeded" };
+      s.stack.push(ov);
+      return { ok: true, next: [s] };
+    }
+    // Non-trapping FP Relaxed SIMD ternary fused/unfused multiply-add (opaque-bv only)
+    if (
+      m === "f32x4.relaxed_madd" || m === "f32x4.relaxed_nmadd" ||
+      m === "f64x2.relaxed_madd" || m === "f64x2.relaxed_nmadd"
+    ) {
+      const c = s.stack.pop(); const b = s.stack.pop(); const a = s.stack.pop();
+      if (!a || !b || !c) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
       const ov = makeOpaqueV128(s, prefix);
       if (ov === null) return { ok: false, code: "prove-term-budget", message: "wasm opaque-fp term budget exceeded" };
       s.stack.push(ov);
@@ -3238,7 +3428,7 @@ export function emitWasm32ProofVcs(
     "single-thread-atomics",
     "main",
     options?.fpModel ?? "refuse",
-    options?.features,
+    normalizeWasmFeatures(options?.features),
   );
 }
 
@@ -3261,7 +3451,7 @@ export function emitWasm64ProofVcs(
     "single-thread-atomics",
     "main",
     options?.fpModel ?? "refuse",
-    options?.features,
+    normalizeWasmFeatures(options?.features),
   );
 }
 
@@ -3284,7 +3474,7 @@ export function emitWasm32ThreadsProofVcs(
     options?.concurrencyModel ?? "single-thread-atomics",
     options?.blockingContext ?? "main",
     options?.fpModel ?? "refuse",
-    options?.features,
+    normalizeWasmFeatures(options?.features),
   );
 }
 
@@ -3307,7 +3497,7 @@ export function emitWasm64ThreadsProofVcs(
     options?.concurrencyModel ?? "single-thread-atomics",
     options?.blockingContext ?? "main",
     options?.fpModel ?? "refuse",
-    options?.features,
+    normalizeWasmFeatures(options?.features),
   );
 }
 
@@ -3322,7 +3512,7 @@ function emitWasmProofVcsImpl(
   concurrencyModel: WasmThreadsConcurrencyModel = "single-thread-atomics",
   blockingContext: WasmThreadsBlockingContext = "main",
   fpModel: WasmFpModel = "refuse",
-  features?: WasmFeatureSet,
+  wasmFeatures: WasmFeatureSet = EMPTY_WASM_FEATURES,
 ): VcEmitResult {
   const interferenceHavoc = allowThreads && concurrencyModel === "interference-havoc";
   const targetName = allowThreads
@@ -3356,11 +3546,11 @@ function emitWasmProofVcsImpl(
     return { ok: false, code: "hints-unsupported-target", message: `${targetName} prover requires hints.target '${targetName}', got '${hints.target}'` };
   }
 
-  const validated = validateWasmModuleBytes(moduleBytes, { simd: true, memory64: isMemory64, threads: allowThreads, features });
+  const validated = validateWasmModuleBytes(moduleBytes, { simd: true, memory64: isMemory64, threads: allowThreads, features: wasmFeatures });
   if (!validated.ok) {
     return { ok: false, code: "prove-invalid-module", message: `invalid ${targetName} module (${validated.code}): ${validated.message}` };
   }
-  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: allowThreads, features });
+  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: allowThreads, features: wasmFeatures });
   if (!decoded.ok) {
     return { ok: false, code: "prove-decode-failed", message: decoded.message };
   }
@@ -4143,10 +4333,10 @@ function emitWasmProofVcsImpl(
   }
 
   // Build sound entry-witness path coverage plan (disabled under over-approximating modes:
-  // `interference-havoc` and `--fp-model opaque-bv`, where fresh unconstrained symbols are sound
-  // for universal `unsat` obligations but cannot witness existential `sat` reachability).
+  // `interference-havoc`, `--fp-model opaque-bv`, and `--wasm-feature relaxed-simd`, where
+  // fresh unconstrained choice symbols are sound for universal `unsat` obligations only).
   let pathCoveragePlan: EntryWitnessPlan | null = null;
-  if (!interferenceHavoc && fpModel !== "opaque-bv") {
+  if (!interferenceHavoc && fpModel !== "opaque-bv" && !wasmFeatures.relaxedSimd) {
     const allBranchArms: ProofPathArm[] = [];
     for (let i = 0; i < body.insns.length; i++) {
       const pi = body.insns[i] as WasmInsn;
