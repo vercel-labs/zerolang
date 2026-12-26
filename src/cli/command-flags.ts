@@ -30,6 +30,8 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
     "threads", "wasm", "hex", "invoke", "arg", "mem-write", "mem-dump",
     "schedule", "schedule-seed", "quantum", "ns-per-step", "fuel", "max-memory",
     "abort-on-trap", "main-thread-no-wait", "detect-races", "wasm-features", "compact", "no-compact",
+    "diff", "rev-a", "rev-b", "a", "b", "input", "input-file", "cases-file",
+    "unverified", "allow-cmd-oracle", "target", "max-cases",
   ]],
   ["revisions", ["project", "compact", "no-compact"]],
   ["receipt", ["project", "compact", "no-compact"]],
