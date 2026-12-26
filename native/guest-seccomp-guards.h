@@ -189,23 +189,35 @@ static void bpf_emit_u64_reject_mask_guard(
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
 }
 
-/* Emit a 64-bit `socketpair(AF_UNIX, type, 0, sv)` guard. */
+/*
+ * Emit a 64-bit `socketpair(AF_UNIX, SOCK_STREAM[|SOCK_NONBLOCK|SOCK_CLOEXEC], 0, sv)` guard.
+ * Restricting `socketpair` strictly to connected `SOCK_STREAM` pairs prevents creating an
+ * `AF_UNIX` `SOCK_DGRAM` socket that could later `connect()` or `sendto()` a host UNIX datagram
+ * socket exposed inside a read-only fixture.
+ */
 static void bpf_emit_socketpair_guard(size_t *kp, int nr) {
-  /* Require args[0] == AF_UNIX (1) (64-bit) AND args[2] (protocol) == 0 (64-bit).
-   * After JEQ nr: 4 checks * 2 insns = 8 + RET_TRAP (1) + RET_ALLOW (1) = 10 insns. */
-  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)nr, 0, 10));
-  /* args[0] hi == 0 */
+  /* Body after JEQ nr = 15 instructions (indices 1..15, RET_TRAP at 14, RET_ALLOW at 15). */
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)nr, 0, 15));
+  /* 1-2: args[0] hi == 0 */
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4));
-  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 6));
-  /* args[0] lo == AF_UNIX */
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 11));
+  /* 3-4: args[0] lo == AF_UNIX */
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])));
-  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)AF_UNIX, 0, 4));
-  /* args[2] hi == 0 */
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)AF_UNIX, 0, 9));
+  /* 5-6: args[1] hi == 0 */
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]) + 4));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 7));
+  /* 7-9: (args[1] lo & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)) == SOCK_STREAM */
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1])));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_ALU | BPF_AND | BPF_K, ~(uint32_t)(SOCK_NONBLOCK | SOCK_CLOEXEC)));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SOCK_STREAM, 0, 4));
+  /* 10-11: args[2] hi == 0 */
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]) + 4));
   bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 2));
-  /* args[2] lo == 0 */
+  /* 12-13: args[2] lo == 0 */
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2])));
   bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0));
+  /* 14-15 */
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
 }

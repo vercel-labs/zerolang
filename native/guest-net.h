@@ -389,23 +389,31 @@ static void guest_net_relay_main(
   guest_addr6.sin6_addr = in6addr_loopback;
   guest_addr6.sin6_port = htons(guest_port);
 
+  int draining = 0;
+  int drain_ticks = 0;
   for (;;) {
     struct pollfd pfds[2 + 2 * RELAY_MAX_CONNS];
     int map_idx[2 + 2 * RELAY_MAX_CONNS];
     int map_side[2 + 2 * RELAY_MAX_CONNS]; /* 0 = host, 1 = guest */
     nfds_t nfds = 0;
 
-    pfds[nfds].fd = ctl_read_fd;
-    pfds[nfds].events = POLLIN | POLLHUP;
-    pfds[nfds].revents = 0;
-    nfds++;
+    int ctl_slot = -1;
+    if (!draining) {
+      ctl_slot = (int)nfds;
+      pfds[nfds].fd = ctl_read_fd;
+      pfds[nfds].events = POLLIN | POLLHUP;
+      pfds[nfds].revents = 0;
+      nfds++;
+    }
 
     int active = 0;
     for (int i = 0; i < RELAY_MAX_CONNS; i++) {
       if (conns[i].host_fd >= 0) active++;
     }
+    if (draining && active == 0) break;
+
     int listen_slot = -1;
-    if (active < RELAY_MAX_CONNS) {
+    if (!draining && active < RELAY_MAX_CONNS) {
       listen_slot = (int)nfds;
       pfds[nfds].fd = host_listen_fd;
       pfds[nfds].events = POLLIN;
@@ -417,7 +425,7 @@ static void guest_net_relay_main(
       relay_conn *c = &conns[i];
       if (c->host_fd < 0 || c->guest_fd < 0) continue;
       short hev = 0;
-      if (!c->host_eof && c->h2g_len < RELAY_BUF_SIZE) hev |= POLLIN;
+      if (!draining && !c->host_eof && c->h2g_len < RELAY_BUF_SIZE) hev |= POLLIN;
       if (c->g2h_len > 0) hev |= POLLOUT;
       if (hev != 0) {
         map_idx[nfds] = i;
@@ -440,12 +448,22 @@ static void guest_net_relay_main(
       }
     }
 
-    int pr = poll(pfds, nfds, 100);
+    if (draining && nfds == 0) break;
+    int pr = poll(pfds, nfds, draining ? 10 : 100);
     if (pr < 0) {
       if (errno == EINTR) continue;
       break;
     }
-    if (pfds[0].revents & (POLLHUP | POLLERR | POLLIN)) break;
+    if (draining && pr == 0) {
+      if (++drain_ticks >= 20) break;
+      continue;
+    }
+    if (ctl_slot >= 0 && (pfds[ctl_slot].revents & (POLLHUP | POLLERR | POLLIN))) {
+      draining = 1;
+      close(host_listen_fd);
+      host_listen_fd = -1;
+      continue;
+    }
 
     if (listen_slot >= 0 && (pfds[listen_slot].revents & POLLIN)) {
       for (;;) {
@@ -479,7 +497,7 @@ static void guest_net_relay_main(
       }
     }
 
-    nfds_t start = listen_slot >= 0 ? 2 : 1;
+    nfds_t start = (nfds_t)((ctl_slot >= 0 ? 1 : 0) + (listen_slot >= 0 ? 1 : 0));
     for (nfds_t p = start; p < nfds; p++) {
       if (pfds[p].revents == 0) continue;
       relay_conn *c = &conns[map_idx[p]];
@@ -550,7 +568,7 @@ static void guest_net_relay_main(
           }
         }
       }
-      if (c->host_eof && c->guest_eof && c->h2g_len == 0 && c->g2h_len == 0) {
+      if ((c->host_eof || draining) && c->guest_eof && c->h2g_len == 0 && c->g2h_len == 0) {
         relay_conn_close(c);
       }
     }
@@ -620,9 +638,23 @@ static void guest_net_stop_relay(
     *ctl_write_fd = -1;
   }
   if (*relay_pid > 0) {
-    kill(*relay_pid, SIGKILL);
+    /* Give the isolated relay child up to 250 ms to flush pending guest->host response bytes
+     * before forcing termination with SIGKILL. */
+    int reaped = 0;
     int ws = 0;
-    while (waitpid(*relay_pid, &ws, 0) < 0 && errno == EINTR) {}
+    for (int i = 0; i < 50; i++) {
+      pid_t r = waitpid(*relay_pid, &ws, WNOHANG);
+      if (r == *relay_pid || (r < 0 && errno == ECHILD)) {
+        reaped = 1;
+        break;
+      }
+      struct pollfd dummy = {-1, 0, 0};
+      (void)poll(&dummy, 0, 5);
+    }
+    if (!reaped) {
+      kill(*relay_pid, SIGKILL);
+      while (waitpid(*relay_pid, &ws, 0) < 0 && errno == EINTR) {}
+    }
     *relay_pid = -1;
   }
   if (!already_reported && ready_fd >= 0) {

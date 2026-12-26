@@ -152,6 +152,23 @@ test("T5 networking 64-bit seccomp-BPF guards enforce socket/setsockopt allowlis
   assert.equal(badUnix.run.outcome, "seccomp");
   assert.equal(badUnix.run.signal, 31);
 
+  // 3b. `socketpair(AF_UNIX=1, SOCK_DGRAM=2, 0)` trapped with SIGSYS (blocks path-targeted AF_UNIX datagram bypass);
+  //     upper-32-bit spoofed `SOCK_STREAM` trapped with SIGSYS; `SOCK_STREAM | SOCK_NONBLOCK` allowed!
+  {
+    const badDgram = runNet(emitSyscallThenExit0(53n, 1n, 2n, 0n), "socketpair,exit_group", "loopback", true);
+    assert.equal(badDgram.run.outcome, "seccomp", "socketpair(AF_UNIX, SOCK_DGRAM, 0) must trap with SIGSYS");
+    assert.equal(badDgram.run.signal, 31);
+
+    const badTypeHi = runNet(emitSyscallThenExit0(53n, 1n, (1n << 32n) | 1n, 0n), "socketpair,exit_group", "loopback", true);
+    assert.equal(badTypeHi.run.outcome, "seccomp", "upper-32-bit spoofed socketpair type must trap with SIGSYS");
+    assert.equal(badTypeHi.run.signal, 31);
+
+    // SOCK_STREAM (1) | SOCK_NONBLOCK (0x800) allowed by BPF (returns EFAULT on NULL sv -> exits 0)
+    const okStream = runNet(emitSyscallThenExit0(53n, 1n, 0x801n, 0n), "socketpair,exit_group", "loopback", true);
+    assert.equal(okStream.error, "");
+    assert.equal(okStream.run.outcome, "exited");
+  }
+
   // 4. `socket(AF_NETLINK=16, SOCK_RAW=3, 0)` trapped with SIGSYS!
   const badNetlink = runNet(emitSyscallThenExit0(41n, 16n, 3n, 0n), "socket,exit_group", "loopback", true);
   assert.equal(badNetlink.run.outcome, "seccomp");

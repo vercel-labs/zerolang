@@ -5755,13 +5755,13 @@ int main(int argc, char **argv) {
     }
   }
 
-  /* The namespaces are created before the fork, so the guest is PID 1 of its own pid
-   * namespace. A host that cannot provide them is a setup error unless the caller said
-   * the run may go ahead without them. */
+  /* Create user/mount/net/ipc/uts namespaces first. When a loopback-port relay is active,
+   * spawn the isolated relay child BEFORE unshare(CLONE_NEWPID) so the guest stays PID 1 of
+   * its own private PID namespace while guest exit does not trigger kernel SIGKILL on the
+   * draining relay child. */
   uid_t orig_uid = getuid();
   gid_t orig_gid = getgid();
-  long ns = syscall(SYS_unshare, CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC |
-                                    CLONE_NEWUTS | CLONE_NEWPID);
+  long ns = syscall(SYS_unshare, CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS);
   int namespaces = ns == 0;
   if (!namespaces && require_namespaces) {
     if (host_listen_fd >= 0) close(host_listen_fd);
@@ -5774,6 +5774,31 @@ int main(int argc, char **argv) {
       if (host_listen_fd >= 0) close(host_listen_fd);
       cgroup_cleanup(&cg);
       return fail(2, "net-loopback-unavailable", "failed to initialize loopback interface inside guest netns");
+    }
+  }
+  int relay_ctl_fd = -1;
+  int relay_ack_fd = -1;
+  uint64_t eff_timeout_ms_pre = coverage && timeout_ms < 30000 ? 30000 : timeout_ms;
+  if (net_cfg.mode == GUEST_NET_LOOPBACK_PORT) {
+    uint64_t eff_ready_ms = ready_timeout_ms < eff_timeout_ms_pre ? ready_timeout_ms : eff_timeout_ms_pre;
+    if (guest_net_spawn_relay(host_listen_fd, bound_host_port, net_cfg.guest_port, ready_fd, eff_ready_ms,
+                              &relay_ctl_fd, &relay_ack_fd, &g_relay_pid) != 0) {
+      close(host_listen_fd);
+      host_listen_fd = -1;
+      cgroup_cleanup(&cg);
+      return fail(2, "net-loopback-unavailable", "failed to spawn isolated loopback relay child");
+    }
+    close(host_listen_fd);
+    host_listen_fd = -1;
+  }
+  if (namespaces) {
+    if (syscall(SYS_unshare, CLONE_NEWPID) != 0) {
+      guest_net_stop_relay(&g_relay_pid, &relay_ctl_fd, &relay_ack_fd, ready_fd, "setup", "CLONE_NEWPID failed");
+      if (require_namespaces) {
+        cgroup_cleanup(&cg);
+        return fail(2, "namespaces-unavailable", "the guest needs unprivileged PID namespaces");
+      }
+      namespaces = 0;
     }
   }
 
@@ -6088,23 +6113,6 @@ int main(int argc, char **argv) {
   uint64_t start = now_us();
   uint64_t eff_timeout_ms = coverage && timeout_ms < 30000 ? 30000 : timeout_ms;
   uint64_t deadline = start + eff_timeout_ms * 1000;
-
-  int relay_ctl_fd = -1;
-  int relay_ack_fd = -1;
-  if (net_cfg.mode == GUEST_NET_LOOPBACK_PORT) {
-    uint64_t eff_ready_ms = ready_timeout_ms < eff_timeout_ms ? ready_timeout_ms : eff_timeout_ms;
-    if (guest_net_spawn_relay(host_listen_fd, bound_host_port, net_cfg.guest_port, ready_fd, eff_ready_ms,
-                              &relay_ctl_fd, &relay_ack_fd, &g_relay_pid) != 0) {
-      close(host_listen_fd);
-      host_listen_fd = -1;
-      kill_and_reap(pid, &st);
-      cgroup_cleanup(&cg);
-      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
-      return fail(2, "net-loopback-unavailable", "failed to spawn isolated loopback relay child");
-    }
-    close(host_listen_fd);
-    host_listen_fd = -1;
-  }
 
   run_guest(pid, deadline, max_steps, code, code_len, trace || coverage, elf_path != NULL, &st);
   st.wall_us = now_us() - start;
