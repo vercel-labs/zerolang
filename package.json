@@ -1,6 +1,6 @@
 {
   "name": "zerolang",
-  "version": "0.18.0",
+  "version": "0.18.1",
   "private": true,
   "description": "Machine code tools and conventions",
   "license": "Apache-2.0",
@@ -29,6 +29,7 @@
     "test:foreign:node": "node --test test/foreign/*.test.ts",
     "test:foreign:strict": "ZERO_BIN=dist/zero node --test test/foreign/*.test.ts",
     "test:foreign": "pnpm run check:foreign && pnpm run test:foreign:node && pnpm run test:foreign:strict",
+    "test:ax-gate": "node --test test/bench-ax-gate.test.ts",
     "bench:hex": "node bench/hex-regression-check.ts",
     "test:prove:node": "ZERO_REQUIRE_Z3=1 ZERO_REQUIRE_BITWUZLA=1 node scripts/prove-shard.ts",
     "test:prove:strict": "ZERO_REQUIRE_Z3=1 ZERO_REQUIRE_BITWUZLA=1 ZERO_BIN=dist/zero node scripts/prove-shard.ts",
@@ -39,6 +40,9 @@
     "crosscheck:corpus": "node scripts/third-decoder/corpus.ts",
     "crosscheck:fuzz": "node scripts/third-decoder/fuzz.ts --count 200000",
     "crosscheck:fuzz:long": "node scripts/third-decoder/fuzz.ts --count 10000000 --mode mixed --report .third-decoder/fuzz-long.json",
+    "test:arm64-crosscheck": "node --test test/arm64-third-decoder.test.ts",
+    "crosscheck:arm64-corpus": "node scripts/arm64-third-decoder/corpus.ts",
+    "crosscheck:arm64-fuzz": "node scripts/arm64-third-decoder/fuzz.ts --count 50000",
     "test:wasm-crosscheck": "node --test test/wasm-third-decoder.test.ts",
     "crosscheck:wasm-corpus": "node scripts/wasm-third-decoder/corpus.ts",
     "lockstep:wasm": "node scripts/wasm-lockstep/run.ts"

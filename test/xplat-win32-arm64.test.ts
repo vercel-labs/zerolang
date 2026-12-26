@@ -10,13 +10,19 @@ import { EmuMemory, PERM_R, PERM_W, PERM_X } from "../src/arm64/emu/memory.ts";
 import { Arm64Cpu, STEP_OK } from "../src/arm64/emu/state.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import {
+  HOST_ABI_SLOTS,
   IMAGE_FILE_MACHINE_ARM64,
   PORTABLE_CAT_ARM64,
   PORTABLE_ECHO_ARM64,
+  WIN32_ARM64_BCRYPT_IAT_RVA,
   WIN32_ARM64_BRK_WORD,
+  WIN32_ARM64_KERNEL32_IMPORTS,
+  WIN32_ARM64_LAYOUT,
   WIN32_ARM64_MAX_AUDITED_THUNK_BYTES,
   WIN32_ARM64_MAX_TOTAL_AUDITED_SHIM_BYTES,
   WIN32_ARM64_SHIM_CHUNKS,
+  WIN32_ARM64_WS2_32_IAT_RVA,
+  WIN32_ARM64_WS2_32_IMPORTS,
   ensureWin32GuestExecHelper,
   extractWin32Arm64CoreUnwindEntries,
   inspectWin32Arm64PeHeaders,
@@ -67,12 +73,7 @@ const INFINITE_LOOP_CORE_ARM64: number[] = mustHex(`
 
 test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed on all negative fixtures", () => {
   const okAll = verifyWin32Arm64AbiSeam({
-    allowedHostSlots: [
-      "host_exit", "host_read", "host_write", "host_close",
-      "host_mem_alloc", "host_mem_free",
-      "host_clock_mono_ns", "host_clock_wall_ns", "host_sleep_ns",
-      "host_get_random", "host_sys_info", "host_user_name",
-    ],
+    allowedHostSlots: HOST_ABI_SLOTS.map((s) => s.name),
   });
   assert.equal(okAll.ok, true);
   if (okAll.ok) {
@@ -86,6 +87,23 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
     assert.ok(okAll.observedImports.includes("BCryptGenRandom"));
     assert.ok(okAll.observedImports.includes("VirtualAlloc"));
     assert.ok(okAll.observedImports.includes("QueryPerformanceCounter"));
+    assert.ok(okAll.observedImports.includes("CreateFileW"));
+    assert.ok(okAll.observedImports.includes("FindFirstFileW"));
+    assert.ok(okAll.observedImports.includes("SetFilePointerEx"));
+    assert.ok(okAll.observedImports.includes("WSAStartup"));
+    assert.ok(okAll.observedImports.includes("WSAPoll"));
+    assert.ok(okAll.observedImports.includes("recv"));
+    assert.ok(okAll.observedImports.includes("send"));
+  }
+
+  // Every individual slot paired only with host_exit must pass the ABI-seam verifier
+  // (regression for PR #946 review r5056321469: host_tcp_connect alone needs ioctlsocket,
+  // and host_dir_read alone needs GetLastError).
+  for (const slot of HOST_ABI_SLOTS) {
+    const single = verifyWin32Arm64AbiSeam({
+      allowedHostSlots: slot.name === "host_exit" ? ["host_exit"] : ["host_exit", slot.name],
+    });
+    assert.equal(single.ok, true, `slot ${String(slot.index)} (${slot.name}) failed: ${single.ok ? "" : single.message}`);
   }
 
   const okExitOnly = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"] });
@@ -451,7 +469,7 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
         00 00 80 d2 ; mov x0, #0
         43 00 80 52 ; mov w3, #2
         d0 00 00 f0 ; adrp x16, 0x1C000
-        10 52 40 f9 ; ldr x16, [x16, #0xa0] (BCryptGenRandom)
+        10 c2 40 f9 ; ldr x16, [x16, #0x180] (BCryptGenRandom)
         00 02 3f d6 ; blr x16
         bf 03 00 91 ; mov sp, x29
         fd 7b c2 a8 ; ldp x29, x30, [sp], #0x20
@@ -518,6 +536,246 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
   });
   assert.equal(r26.ok, false);
   if (!r26.ok) assert.equal(r26.code, "win32-arm64-unproved-frame-store");
+
+  // 27. `self_verified` chunk invoking an IAT call (`blr x16`) must fail closed!
+  const badSvIat: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_sv_iat",
+      rva: 0x2800,
+      slotIndex: -1,
+      unwind: "frame-fp-16-ehandler",
+      kind: "self_verified",
+      hex: `
+        fd 7b bf a9 ; stp x29, x30, [sp, #-0x10]!
+        fd 03 00 91 ; mov x29, sp
+        d0 00 00 d0 ; adrp x16, +0x1a000 -> 0x1C000
+        10 02 40 f9 ; ldr x16, [x16, #0]  ; ExitProcess
+        00 02 3f d6 ; blr x16
+        bf 03 00 91 ; mov sp, x29
+        fd 7b c1 a8 ; ldp x29, x30, [sp], #0x10
+        c0 03 5f d6 ; ret
+      `,
+    },
+  ];
+  const r27 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit"],
+    chunks: badSvIat,
+  });
+  assert.equal(r27.ok, false);
+  if (!r27.ok) assert.equal(r27.code, "win32-arm64-self-verified-iat-call");
+
+  // 28. Security hardening: check_out_buf on x1, copy x1 -> x4, overwrite x1 with sp, then ReadFile -> MUST FAIL CLOSED
+  const checkOutStub: Win32Arm64ShimChunk = {
+    name: "check_out_buf",
+    rva: 0x1740,
+    slotIndex: -1,
+    unwind: "leaf",
+    kind: "self_verified",
+    hex: "00 00 80 d2  c0 03 5f d6",
+  };
+  const badReadOverwrite: Win32Arm64ShimChunk[] = [
+    checkOutStub,
+    {
+      name: "bad_read_overwrite",
+      rva: 0x1480,
+      slotIndex: 1,
+      unwind: "frame-fp-32-ehandler",
+      hex: `
+        fd 7b be a9 ; 1480: stp x29, x30, [sp, #-0x20]!
+        fd 03 00 91 ; 1484: mov x29, sp
+        af 00 00 94 ; 1488: bl +0x2bc -> 0x1740? exact: 0x1740-0x1488=0x2b8 -> ae 00 00 94
+        00 00 00 00
+      `,
+    },
+  ];
+  // Compute exact bl offset cleanly:
+  badReadOverwrite[1] = {
+    name: "bad_read_overwrite",
+    rva: 0x1480,
+    slotIndex: 1,
+    unwind: "frame-fp-32-ehandler",
+    hex: `
+      fd 7b be a9 ; 1480: stp x29, x30, [sp, #-0x20]!
+      fd 03 00 91 ; 1484: mov x29, sp
+      ae 00 00 94 ; 1488: bl +0x2b8 -> 0x1740 (check_out_buf)
+      60 01 00 b5 ; 148c: cbnz x0, +0x2c -> 0x14b8 (.done)
+      e4 03 01 aa ; 1490: mov x4, x1 (transfers checkedOutPtrReg to x4)
+      e1 03 00 91 ; 1494: mov x1, sp (overwrites x1 with stack pointer!)
+      e3 43 00 91 ; 1498: add x3, sp, #0x10 (stack-local-safe)
+      04 00 80 d2 ; 149c: mov x4, #0 (NULL lpOverlapped)
+      d0 00 00 f0 ; 14a0: adrp x16, +0x1b000 -> 0x1C000
+      10 0e 40 f9 ; 14a4: ldr x16, [x16, #0x18] (ReadFile)
+      00 02 3f d6 ; 14a8: blr x16
+      1f 20 03 d5 ; 14ac: nop
+      1f 20 03 d5 ; 14b0: nop
+      1f 20 03 d5 ; 14b4: nop
+      bf 03 00 91 ; 14b8: mov sp, x29
+      fd 7b c2 a8 ; 14bc: ldp x29, x30, [sp], #0x20
+      c0 03 5f d6 ; 14c0: ret
+    `,
+  };
+  const r28 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_read"],
+    chunks: badReadOverwrite,
+  });
+  assert.equal(r28.ok, false);
+  if (!r28.ok) assert.equal(r28.code, "win32-arm64-call-may-clobber-frame");
+
+  // 29. Security hardening: check_out_buf on x1, copy x1 -> x4, overwrite x1 with sp, then BCryptGenRandom -> MUST FAIL CLOSED
+  const badRngOverwrite: Win32Arm64ShimChunk[] = [
+    checkOutStub,
+    {
+      name: "bad_rng_overwrite",
+      rva: 0x1c40,
+      slotIndex: 9,
+      unwind: "frame-fp-32-ehandler",
+      hex: `
+        fd 7b be a9 ; 1c40: stp x29, x30, [sp, #-0x20]!
+        fd 03 00 91 ; 1c44: mov x29, sp
+        be fe ff 97 ; 1c48: bl -0x508 -> 0x1740 (check_out_buf)
+        40 01 00 b5 ; 1c4c: cbnz x0, +0x28 -> 0x1c74 (.done)
+        e4 03 01 aa ; 1c50: mov x4, x1
+        e1 03 00 91 ; 1c54: mov x1, sp (overwrites x1 with stack pointer!)
+        00 00 80 d2 ; 1c58: mov x0, #0 (NULL hAlgorithm)
+        43 00 80 52 ; 1c5c: mov w3, #2
+        d0 00 00 f0 ; 1c60: adrp x16, +0x1b000 -> 0x1C000
+        10 c2 40 f9 ; 1c64: ldr x16, [x16, #0x180] (BCryptGenRandom)
+        00 02 3f d6 ; 1c68: blr x16
+        1f 20 03 d5 ; 1c6c: nop
+        1f 20 03 d5 ; 1c70: nop
+        bf 03 00 91 ; 1c74: mov sp, x29
+        fd 7b c2 a8 ; 1c78: ldp x29, x30, [sp], #0x20
+        c0 03 5f d6 ; 1c7c: ret
+      `,
+    },
+  ];
+  const r29 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_get_random"],
+    chunks: badRngOverwrite,
+  });
+  assert.equal(r29.ok, false);
+  if (!r29.ok) assert.equal(r29.code, "win32-arm64-call-may-clobber-frame");
+
+  // 30. Security hardening: check_out_buf(x1, 48), copy x1 -> x4, overwrite x1 with sp, then stp [x1, #0] -> MUST FAIL CLOSED
+  const badStoreOverwrite: Win32Arm64ShimChunk[] = [
+    checkOutStub,
+    {
+      name: "bad_store_overwrite",
+      rva: 0x3100,
+      slotIndex: -1,
+      unwind: "frame-fp-16-ehandler",
+      kind: "self_verified",
+      hex: `
+        fd 7b bf a9 ; 3100: stp x29, x30, [sp, #-0x10]!
+        fd 03 00 91 ; 3104: mov x29, sp
+        02 06 80 d2 ; 3108: mov x2, #48
+        8d f9 ff 97 ; 310c: bl -0x19cc -> 0x1740 (check_out_buf)
+        80 00 00 b5 ; 3110: cbnz x0, +0x10 -> 0x3120 (.done)
+        e4 03 01 aa ; 3114: mov x4, x1
+        e1 03 00 91 ; 3118: mov x1, sp (overwrites x1 with stack pointer!)
+        24 14 00 a9 ; 311c: stp x4, x5, [x1, #0] (clobbers saved FP/LR!)
+        bf 03 00 91 ; 3120: mov sp, x29
+        fd 7b c1 a8 ; 3124: ldp x29, x30, [sp], #0x10
+        c0 03 5f d6 ; 3128: ret
+      `,
+    },
+  ];
+  const r30 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit"],
+    chunks: badStoreOverwrite,
+  });
+  assert.equal(r30.ok, false);
+  if (!r30.ok) assert.equal(r30.code, "win32-arm64-unproved-frame-store");
+
+  // 31. Phase 12 Winsock2 security: check_out_buf(x1, x2), copy x1 -> x4, overwrite x1 with sp, then recv(x0, x1, x2, 0) -> MUST FAIL CLOSED
+  const badRecvOverwrite: Win32Arm64ShimChunk[] = [
+    checkOutStub,
+    {
+      name: "bad_recv_overwrite",
+      rva: 0x1580,
+      slotIndex: 1,
+      unwind: "frame-fp-32-ehandler",
+      hex: `
+        fd 7b be a9 ; 1580: stp x29, x30, [sp, #-0x20]!
+        fd 03 00 91 ; 1584: mov x29, sp
+        6e 00 00 94 ; 1588: bl +0x1b8 -> 0x1740 (check_out_buf)
+        00 01 00 b5 ; 158c: cbnz x0, +0x20 -> 0x15ac (.done)
+        e4 03 01 aa ; 1590: mov x4, x1
+        e1 03 00 91 ; 1594: mov x1, sp (overwrites x1 with stack pointer!)
+        03 00 80 52 ; 1598: mov w3, #0
+        d0 00 00 f0 ; 159c: adrp x16, +0x1b000 -> 0x1C000
+        10 f6 40 f9 ; 15a0: ldr x16, [x16, #0x1e8] (recv)
+        00 02 3f d6 ; 15a4: blr x16
+        1f 20 03 d5 ; 15a8: nop
+        bf 03 00 91 ; 15ac: mov sp, x29
+        fd 7b c2 a8 ; 15b0: ldp x29, x30, [sp], #0x20
+        c0 03 5f d6 ; 15b4: ret
+      `,
+    },
+  ];
+  const r31 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_read"],
+    chunks: badRecvOverwrite,
+  });
+  assert.equal(r31.ok, false);
+  if (!r31.ok) assert.equal(r31.code, "win32-arm64-call-may-clobber-frame");
+
+  // 32. Phase 12 Winsock2 security: WSAPoll(sp, 1, 0) with stack pointer x0 -> MUST FAIL CLOSED
+  const badWsaPollStack: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_wsapoll_stack",
+      rva: 0x3360,
+      slotIndex: 32,
+      unwind: "frame-fp-16-ehandler",
+      hex: `
+        fd 7b bf a9 ; 3360: stp x29, x30, [sp, #-0x10]!
+        fd 03 00 91 ; 3364: mov x29, sp
+        e0 03 00 91 ; 3368: mov x0, sp (stack pointer!)
+        21 00 80 52 ; 336c: mov w1, #1
+        02 00 80 52 ; 3370: mov w2, #0
+        d0 00 00 b0 ; 3374: adrp x16, +0x19000 -> 0x1C000
+        10 fe 40 f9 ; 3378: ldr x16, [x16, #0x1f8] (WSAPoll)
+        00 02 3f d6 ; 337c: blr x16
+        bf 03 00 91 ; 3380: mov sp, x29
+        fd 7b c1 a8 ; 3384: ldp x29, x30, [sp], #0x10
+        c0 03 5f d6 ; 3388: ret
+      `,
+    },
+  ];
+  const r32 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_poll_wait"],
+    chunks: badWsaPollStack,
+  });
+  assert.equal(r32.ok, false);
+  if (!r32.ok) assert.equal(r32.code, "win32-arm64-call-may-clobber-frame");
+
+  // 33. Phase 12 Winsock2 security: WSAStartup(0x0202, sp) with stack pointer x1 -> MUST FAIL CLOSED
+  const badWsaStartupStack: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_wsastartup_stack",
+      rva: 0x31e0,
+      slotIndex: 26,
+      unwind: "frame-fp-16-ehandler",
+      hex: `
+        fd 7b bf a9 ; 31e0: stp x29, x30, [sp, #-0x10]!
+        fd 03 00 91 ; 31e4: mov x29, sp
+        40 40 80 52 ; 31e8: mov w0, #0x0202
+        e1 03 00 91 ; 31ec: mov x1, sp (stack pointer!)
+        d0 00 00 b0 ; 31f0: adrp x16, +0x19000 -> 0x1C000
+        10 ca 40 f9 ; 31f4: ldr x16, [x16, #0x190] (WSAStartup)
+        00 02 3f d6 ; 31f8: blr x16
+        bf 03 00 91 ; 31fc: mov sp, x29
+        fd 7b c1 a8 ; 3200: ldp x29, x30, [sp], #0x10
+        c0 03 5f d6 ; 3204: ret
+      `,
+    },
+  ];
+  const r33 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_tcp_listen"],
+    chunks: badWsaStartupStack,
+  });
+  assert.equal(r33.ok, false);
+  if (!r33.ok) assert.equal(r33.code, "win32-arm64-call-may-clobber-frame");
 });
 
 test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64PeRederivation enforce PE32+ ARM64 invariants", () => {
@@ -552,8 +810,8 @@ test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64
       assert.equal(hdr.stackCommit, hdr.stackReserve);
       assert.equal(hdr.sectionCount, 6);
       assert.equal(hdr.relocEntryCount, 1);
-      assert.deepEqual(hdr.importedDlls, ["KERNEL32.dll", "bcrypt.dll"]);
-      assert.equal(hdr.thunkEhandlerCount, spec.allowedHostSlots.length);
+      assert.deepEqual(hdr.importedDlls, ["KERNEL32.dll", "bcrypt.dll", "WS2_32.dll"]);
+      assert.ok(hdr.thunkEhandlerCount >= spec.allowedHostSlots.length);
       assert.equal(hdr.entryPointRva, 0x1000);
     }
 
@@ -598,7 +856,7 @@ test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64
 
     // Disallowed DLL import (e.g. ADVAPI32.dll) must be rejected fail-closed
     const badDll = Uint8Array.from(framed.image);
-    const dllNameRva = new DataView(badDll.buffer).getUint32(0x1c100 + 12, true);
+    const dllNameRva = new DataView(badDll.buffer).getUint32(WIN32_ARM64_LAYOUT.importDirRva + 12, true);
     const badDllName = Buffer.from("ADVAPI32.dll\0", "ascii");
     badDll.set(badDllName, dllNameRva);
     const dllRes = inspectWin32Arm64PeHeaders(badDll);
@@ -607,7 +865,7 @@ test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64
 
     // Disallowed KERNEL32 function import (e.g. WinExec) must be rejected fail-closed
     const badFn = Uint8Array.from(framed.image);
-    const iltRva = new DataView(badFn.buffer).getUint32(0x1c100 + 0, true);
+    const iltRva = new DataView(badFn.buffer).getUint32(WIN32_ARM64_LAYOUT.importDirRva + 0, true);
     const hintRva = new DataView(badFn.buffer).getUint32(iltRva, true);
     const badFnName = Buffer.from("WinExec\0", "ascii");
     badFn.set(badFnName, hintRva + 2);
@@ -617,12 +875,21 @@ test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64
 
     // Disallowed bcrypt.dll function import must be rejected fail-closed
     const badBcrypt = Uint8Array.from(framed.image);
-    const bcIltRva = new DataView(badBcrypt.buffer).getUint32(0x1c100 + 20, true);
+    const bcIltRva = new DataView(badBcrypt.buffer).getUint32(WIN32_ARM64_LAYOUT.importDirRva + 20, true);
     const bcHintRva = new DataView(badBcrypt.buffer).getUint32(bcIltRva, true);
     badBcrypt.set(Buffer.from("BCryptEvil\0", "ascii"), bcHintRva + 2);
     const bcRes = inspectWin32Arm64PeHeaders(badBcrypt);
     assert.equal(bcRes.ok, false);
     if (!bcRes.ok) assert.equal(bcRes.code, "pe-disallowed-import");
+
+    // Disallowed WS2_32.dll function import must be rejected fail-closed
+    const badWs2 = Uint8Array.from(framed.image);
+    const wsIltRva = new DataView(badWs2.buffer).getUint32(WIN32_ARM64_LAYOUT.importDirRva + 40, true);
+    const wsHintRva = new DataView(badWs2.buffer).getUint32(wsIltRva, true);
+    badWs2.set(Buffer.from("WSASocketW\0", "ascii"), wsHintRva + 2);
+    const wsRes = inspectWin32Arm64PeHeaders(badWs2);
+    assert.equal(wsRes.ok, false);
+    if (!wsRes.ok) assert.equal(wsRes.code, "pe-disallowed-import");
   }
 
   // 3b. Multi-function framed ARM64 core with internal `bl` must extract both function unwind entries and pack cleanly
@@ -704,13 +971,13 @@ test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64
   });
   assert.equal(wsRefused.ok, false);
 
-  // 5. Unimplemented Phase 9 slot refusal
+  // 5. Unknown slot refusal (`host_nonexistent`)
   const slotRefused = packWin32Arm64PortablePe({
-    coreBytes: parseArm64PilotBytes(PORTABLE_CAT_ARM64),
-    allowedHostSlots: ["host_exit", "host_open"],
+    coreBytes: parseArm64PilotBytes(PORTABLE_ECHO_ARM64),
+    allowedHostSlots: ["host_exit", "host_write", "host_nonexistent"],
   });
   assert.equal(slotRefused.ok, false);
-  if (!slotRefused.ok) assert.equal(slotRefused.code, "win32-arm64-slot-not-implemented");
+  if (!slotRefused.ok) assert.equal(slotRefused.code, "host-slot-unknown");
 
   // 6. R2 unverified native refusal
   const unv = runWin32Arm64PortableNative({
@@ -745,10 +1012,16 @@ test("packed relocated win32-aarch64 PE32+ echo and cat execute end-to-end in Ar
     mem.loadBytes(BASE + 0x18000, image.subarray(0x18000, 0x1c000));
     mem.mapPages(BASE + 0x1c000, 0x4000, PERM_R | PERM_W);
     mem.loadBytes(BASE + 0x1c000, image.subarray(0x1c000, 0x20000));
-    for (let i = 0; i < 19; i++) {
+    const numK32 = WIN32_ARM64_KERNEL32_IMPORTS.length;
+    for (let i = 0; i < numK32; i++) {
       mem.writeU64(BASE + 0x1c000 + i * 8, (STUB_BASE + i * 16) >>> 0, 0);
     }
-    mem.writeU64(BASE + 0x1c0a0, (STUB_BASE + 20 * 16) >>> 0, 0);
+    const BCRYPT_STUB_IDX = 48;
+    mem.writeU64(BASE + WIN32_ARM64_BCRYPT_IAT_RVA, (STUB_BASE + BCRYPT_STUB_IDX * 16) >>> 0, 0);
+    const WS2_STUB_BASE_IDX = 64;
+    for (let i = 0; i < WIN32_ARM64_WS2_32_IMPORTS.length; i++) {
+      mem.writeU64(BASE + WIN32_ARM64_WS2_32_IAT_RVA + i * 8, (STUB_BASE + (WS2_STUB_BASE_IDX + i) * 16) >>> 0, 0);
+    }
     mem.protectPages(BASE + 0x1c000, 0x4000, PERM_R);
     mem.mapPages(BASE + 0x20000, 0x4000, PERM_R | PERM_W);
     mem.mapPages(BASE + 0x24000, 0x8000, PERM_R | PERM_W);
@@ -784,79 +1057,417 @@ test("packed relocated win32-aarch64 PE32+ echo and cat execute end-to-end in Ar
     let vehRva = 0;
     let ctxProtected = false;
 
-    for (let step = 0; step < 200000; step++) {
+    const readUtf16 = (addr: number): string => {
+      const units: number[] = [];
+      for (let k = 0; k < 260; k++) {
+        const ch = mem.readU16(addr + k * 2);
+        if (ch === 0) break;
+        units.push(ch);
+      }
+      return String.fromCharCode(...units);
+    };
+    const writeUtf16 = (addr: number, s: string): void => {
+      for (let k = 0; k < s.length; k++) mem.writeU16(addr + k * 2, s.charCodeAt(k));
+      mem.writeU16(addr + s.length * 2, 0);
+    };
+    const EPOCH = 0x019db1ded53e8000n;
+    const fsMap = new Map<string, { dir: boolean; data: Uint8Array; attr: number; atime: bigint; mtime: bigint }>();
+    const openFiles = new Map<number, { path: string; pos: number }>();
+    const openFinds = new Map<number, { entries: string[]; idx: number }>();
+    let nextFileH = 0x1000;
+    let lastErr = 0;
+    let wsaLastErr = 0;
+    let nextSockId = 0x5000;
+    type MockSock = {
+      id: number;
+      nonblock: boolean;
+      boundPort: number;
+      listening: boolean;
+      pendingAccepts: number[];
+      peerId: number;
+      rx: number[];
+      peerShutdownWr: boolean;
+    };
+    const socks = new Map<number, MockSock>();
+    const listenByPort = new Map<number, number>();
+
+    for (let step = 0; step < 300000; step++) {
       const pc = getPc();
-      if (pc >= STUB_BASE && pc < STUB_BASE + 24 * 16) {
+      if (pc >= STUB_BASE && pc < STUB_BASE + 128 * 16) {
         const idx = (pc - STUB_BASE) / 16;
-        if (idx === 0) {
+        const apiName =
+          idx === BCRYPT_STUB_IDX
+            ? "BCryptGenRandom"
+            : idx >= WS2_STUB_BASE_IDX && idx < WS2_STUB_BASE_IDX + WIN32_ARM64_WS2_32_IMPORTS.length
+              ? WIN32_ARM64_WS2_32_IMPORTS[idx - WS2_STUB_BASE_IDX]
+              : WIN32_ARM64_KERNEL32_IMPORTS[idx];
+        if (apiName === "ExitProcess") {
           exitCode = cpu.xLo[0]!;
           break;
-        } else if (idx === 2) {
+        } else if (apiName === "GetStdHandle") {
           const id = cpu.xLo[0]! | 0;
           setReg(0, id === -10 ? 0x100 : id === -11 ? 0x200 : 0x300);
-        } else if (idx === 3) {
+        } else if (apiName === "ReadFile") {
+          const h = getReg(0);
           const buf = getReg(1);
           const len = cpu.xLo[2]!;
           const lpRead = getReg(3);
-          const avail = Math.min(len, stdinBytes.length - stdinOff);
-          if (avail > 0) {
-            mem.writeGuestBytes(buf, stdinBytes.subarray(stdinOff, stdinOff + avail), avail);
-            stdinOff += avail;
+          if (h === 0x100) {
+            const avail = Math.min(len, stdinBytes.length - stdinOff);
+            if (avail > 0) {
+              mem.writeGuestBytes(buf, stdinBytes.subarray(stdinOff, stdinOff + avail), avail);
+              stdinOff += avail;
+            }
+            mem.writeU32(lpRead, avail >>> 0);
+            setReg(0, 1);
+          } else {
+            const f = openFiles.get(h);
+            const ent = f ? fsMap.get(f.path) : undefined;
+            if (!f || !ent) { lastErr = 6; setReg(0, 0); }
+            else {
+              const sl = ent.data.subarray(f.pos, f.pos + len);
+              if (sl.length > 0) mem.writeGuestBytes(buf, sl, sl.length);
+              f.pos += sl.length;
+              mem.writeU32(lpRead, sl.length >>> 0);
+              setReg(0, 1);
+            }
           }
-          mem.writeU32(lpRead, avail);
-          setReg(0, 1);
-        } else if (idx === 4) {
+        } else if (apiName === "WriteFile") {
+          const h = getReg(0);
           const buf = getReg(1);
           const len = cpu.xLo[2]!;
           const lpWritten = getReg(3);
-          const out = mem.readGuestBytes(buf, len);
-          assert.ok(out !== null);
-          stdoutChunks.push(out);
-          mem.writeU32(lpWritten, len);
-          setReg(0, 1);
-        } else if (idx === 6) {
+          const ovl = getReg(4);
+          const data = mem.readGuestBytes(buf, len);
+          assert.ok(data !== null);
+          if (h === 0x200 || h === 0x300) {
+            stdoutChunks.push(data);
+            mem.writeU32(lpWritten, len);
+            setReg(0, 1);
+          } else {
+            const f = openFiles.get(h);
+            const ent = f ? fsMap.get(f.path) : undefined;
+            if (!f || !ent) { lastErr = 6; setReg(0, 0); }
+            else {
+              const pos = ovl !== 0 ? ent.data.length : f.pos;
+              const next = new Uint8Array(Math.max(ent.data.length, pos + len));
+              next.set(ent.data);
+              next.set(data, pos);
+              ent.data = next;
+              f.pos = pos + len;
+              mem.writeU32(lpWritten, len);
+              setReg(0, 1);
+            }
+          }
+        } else if (apiName === "GetLastError") {
+          setReg(0, lastErr);
+        } else if (apiName === "VirtualProtect") {
           if (getReg(0) === BASE + 0x20000 && getReg(1) === 0x4000 && cpu.xLo[2] === 2) {
             ctxProtected = true;
             mem.protectPages(BASE + 0x20000, 0x4000, PERM_R);
           }
           setReg(0, 1);
-        } else if (idx === 8) {
+        } else if (apiName === "AddVectoredExceptionHandler") {
           vehRva = getReg(1) - BASE;
           setReg(0, 1);
-        } else if (idx === 9) {
+        } else if (apiName === "GetCommandLineW") {
           setReg(0, WIDE_ADDR);
-        } else if (idx === 10) {
+        } else if (apiName === "WideCharToMultiByte") {
+          assert.equal(cpu.xLo[0], 65001, `WideCharToMultiByte must pass CP_UTF8 (65001), got ${String(cpu.xLo[0])}`);
+          const src = getReg(2);
+          const cch = cpu.xLo[3]!;
           const dst = getReg(4);
-          const utf8 = Buffer.from(cmdlineUtf8 + "\0", "utf8");
-          mem.writeGuestBytes(dst, utf8, utf8.length);
-          setReg(0, utf8.length);
-        } else if (idx === 13) {
+          const dstLen = cpu.xLo[5]!;
+          let str = "";
+          if (cch === 0xffffffff) {
+            str = readUtf16(src) + "\0";
+          } else {
+            for (let k = 0; k < cch; k++) str += String.fromCharCode(mem.readU16(src + k * 2));
+          }
+          const utf8 = Buffer.from(str, "utf8");
+          if (dstLen === 0) {
+            // Real Windows WideCharToMultiByte returns required byte count when cbMultiByte == 0!
+            setReg(0, utf8.length);
+          } else if (utf8.length > dstLen) {
+            lastErr = 122;
+            setReg(0, 0);
+          } else {
+            mem.writeGuestBytes(dst, utf8, utf8.length);
+            setReg(0, utf8.length);
+          }
+        } else if (apiName === "MultiByteToWideChar") {
+          assert.equal(cpu.xLo[0], 65001, `MultiByteToWideChar must pass CP_UTF8 (65001), got ${String(cpu.xLo[0])}`);
+          const src = getReg(2);
+          const cb = cpu.xLo[3]!;
+          const dst = getReg(4);
+          const cch = cpu.xLo[5]!;
+          const raw = mem.readGuestBytes(src, cb);
+          assert.ok(raw !== null);
+          const str = Buffer.from(raw).toString("utf8");
+          if (str.length > cch) { lastErr = 122; setReg(0, 0); }
+          else {
+            for (let k = 0; k < str.length; k++) mem.writeU16(dst + k * 2, str.charCodeAt(k));
+            setReg(0, str.length);
+          }
+        } else if (apiName === "CloseHandle") {
+          openFiles.delete(getReg(0));
+          setReg(0, 1);
+        } else if (apiName === "VirtualAlloc") {
           const sz = getReg(1);
           const addr = nextHeap;
           nextHeap += sz + 0x10000;
           mem.mapPages(addr, sz, PERM_R | PERM_W);
           setReg(0, addr);
-        } else if (idx === 14) {
+        } else if (apiName === "VirtualFree") {
           setReg(0, 1);
-        } else if (idx === 15) {
+        } else if (apiName === "QueryPerformanceCounter") {
           qpcTick += 5000;
           mem.writeU64(getReg(0), qpcTick >>> 0, 0);
           setReg(0, 1);
-        } else if (idx === 16) {
+        } else if (apiName === "QueryPerformanceFrequency") {
           mem.writeU64(getReg(0), 10000000, 0);
           setReg(0, 1);
-        } else if (idx === 17) {
+        } else if (apiName === "GetSystemTimePreciseAsFileTime") {
           mem.writeU64(getReg(0), 0, 0x01dd0000);
           setReg(0, 1);
-        } else if (idx === 18) {
+        } else if (apiName === "Sleep") {
           setReg(0, 0);
-        } else if (idx === 20) {
+        } else if (apiName === "CreateFileW") {
+          const p = readUtf16(getReg(0));
+          const acc = cpu.xLo[1]!;
+          const disp = cpu.xLo[4]!;
+          if (acc === 0x100) {
+            if (!fsMap.has(p)) { lastErr = 2; cpu.xLo[0] = 0xffffffff; cpu.xHi[0] = 0xffffffff; }
+            else { const fh = nextFileH++; openFiles.set(fh, { path: p, pos: 0 }); setReg(0, fh); }
+          } else {
+            if (disp === 2 || (disp === 4 && !fsMap.has(p))) {
+              fsMap.set(p, { dir: false, data: new Uint8Array(0), attr: 0x80, atime: EPOCH, mtime: EPOCH });
+            } else if (!fsMap.has(p)) {
+              lastErr = 2; cpu.xLo[0] = 0xffffffff; cpu.xHi[0] = 0xffffffff;
+              setPc(getReg(30)); continue;
+            }
+            const fh = nextFileH++;
+            openFiles.set(fh, { path: p, pos: 0 });
+            setReg(0, fh);
+          }
+        } else if (apiName === "SetFilePointerEx") {
+          const h = getReg(0);
+          const dist = Number(BigInt.asIntN(64, (BigInt(cpu.xHi[1]! >>> 0) << 32n) | BigInt(cpu.xLo[1]! >>> 0)));
+          const outP = getReg(2);
+          const whence = cpu.xLo[3]!;
+          const f = openFiles.get(h);
+          const ent = f ? fsMap.get(f.path) : undefined;
+          if (!f || !ent) { lastErr = 6; setReg(0, 0); }
+          else {
+            f.pos = (whence === 0 ? 0 : whence === 1 ? f.pos : ent.data.length) + dist;
+            mem.writeU64(outP, f.pos >>> 0, Math.floor(f.pos / 0x100000000) >>> 0);
+            setReg(0, 1);
+          }
+        } else if (apiName === "GetFileInformationByHandle") {
+          const h = getReg(0);
+          const out = getReg(1);
+          const f = openFiles.get(h);
+          const ent = f ? fsMap.get(f.path) : undefined;
+          if (!f || !ent) { lastErr = 6; setReg(0, 0); }
+          else {
+            mem.writeU32(out + 0, ent.attr);
+            mem.writeU64(out + 12, Number(ent.atime & 0xffffffffn), Number(ent.atime >> 32n));
+            mem.writeU64(out + 20, Number(ent.mtime & 0xffffffffn), Number(ent.mtime >> 32n));
+            mem.writeU32(out + 32, 0);
+            mem.writeU32(out + 36, ent.data.length);
+            setReg(0, 1);
+          }
+        } else if (apiName === "GetFileAttributesExW") {
+          const p = readUtf16(getReg(0));
+          const out = getReg(2);
+          const ent = fsMap.get(p);
+          if (!ent) { lastErr = 2; setReg(0, 0); }
+          else {
+            mem.writeU32(out + 0, ent.attr);
+            mem.writeU64(out + 12, Number(ent.atime & 0xffffffffn), Number(ent.atime >> 32n));
+            mem.writeU64(out + 20, Number(ent.mtime & 0xffffffffn), Number(ent.mtime >> 32n));
+            mem.writeU32(out + 28, 0);
+            mem.writeU32(out + 32, ent.data.length);
+            setReg(0, 1);
+          }
+        } else if (apiName === "FindFirstFileW") {
+          const pat = readUtf16(getReg(0));
+          const out = getReg(1);
+          const prefix = pat.replace(/\\\*$/, "") + "/";
+          const names = Array.from(fsMap.keys()).filter((k) => k.startsWith(prefix)).map((k) => k.slice(prefix.length));
+          if (names.length === 0) { lastErr = 2; cpu.xLo[0] = 0xffffffff; cpu.xHi[0] = 0xffffffff; }
+          else {
+            writeUtf16(out + 44, names[0]!);
+            const fh = nextFileH++;
+            openFinds.set(fh, { entries: names, idx: 1 });
+            setReg(0, fh);
+          }
+        } else if (apiName === "FindNextFileW") {
+          const h = getReg(0);
+          const out = getReg(1);
+          const st = openFinds.get(h);
+          if (!st || st.idx >= st.entries.length) { lastErr = 18; setReg(0, 0); }
+          else { writeUtf16(out + 44, st.entries[st.idx++]!); setReg(0, 1); }
+        } else if (apiName === "FindClose") {
+          openFinds.delete(getReg(0));
+          setReg(0, 1);
+        } else if (apiName === "CreateDirectoryW") {
+          const p = readUtf16(getReg(0));
+          if (fsMap.has(p)) { lastErr = 183; setReg(0, 0); }
+          else { fsMap.set(p, { dir: true, data: new Uint8Array(0), attr: 0x10, atime: EPOCH, mtime: EPOCH }); setReg(0, 1); }
+        } else if (apiName === "DeleteFileW" || apiName === "RemoveDirectoryW") {
+          const p = readUtf16(getReg(0));
+          if (!fsMap.has(p)) { lastErr = 2; setReg(0, 0); }
+          else { fsMap.delete(p); setReg(0, 1); }
+        } else if (apiName === "MoveFileExW") {
+          const a = readUtf16(getReg(0));
+          const b = readUtf16(getReg(1));
+          const ent = fsMap.get(a);
+          if (!ent) { lastErr = 2; setReg(0, 0); }
+          else { fsMap.delete(a); fsMap.set(b, ent); setReg(0, 1); }
+        } else if (apiName === "CreateHardLinkW") {
+          const nw = readUtf16(getReg(0));
+          const ex = readUtf16(getReg(1));
+          const ent = fsMap.get(ex);
+          if (!ent) { lastErr = 2; setReg(0, 0); }
+          else { fsMap.set(nw, { ...ent, data: Uint8Array.from(ent.data) }); setReg(0, 1); }
+        } else if (apiName === "SetFileTime") {
+          const h = getReg(0);
+          const pA = getReg(2);
+          const pM = getReg(3);
+          const f = openFiles.get(h);
+          const ent = f ? fsMap.get(f.path) : undefined;
+          if (!f || !ent) { lastErr = 6; setReg(0, 0); }
+          else {
+            ent.atime = BigInt(mem.readU32(pA)) | (BigInt(mem.readU32(pA + 4)) << 32n);
+            ent.mtime = BigInt(mem.readU32(pM)) | (BigInt(mem.readU32(pM + 4)) << 32n);
+            setReg(0, 1);
+          }
+        } else if (apiName === "GetCurrentDirectoryW") {
+          const cwd = "C:\\work";
+          writeUtf16(getReg(1), cwd);
+          setReg(0, cwd.length);
+        } else if (apiName === "SetFileAttributesW") {
+          const p = readUtf16(getReg(0));
+          const attr = cpu.xLo[1]!;
+          const ent = fsMap.get(p);
+          if (!ent) { lastErr = 2; setReg(0, 0); }
+          else { ent.attr = attr; setReg(0, 1); }
+        } else if (apiName === "BCryptGenRandom") {
           const buf = getReg(1);
           const len = cpu.xLo[2]!;
           const rnd = new Uint8Array(len);
           for (let k = 0; k < len; k++) rnd[k] = (k * 37 + 11) & 0xff;
           mem.writeGuestBytes(buf, rnd, len);
           setReg(0, 0);
+        } else if (apiName === "WSAStartup") {
+          setReg(0, 0);
+        } else if (apiName === "WSAGetLastError") {
+          setReg(0, wsaLastErr);
+        } else if (apiName === "socket") {
+          const id = nextSockId++;
+          socks.set(id, { id, nonblock: false, boundPort: 0, listening: false, pendingAccepts: [], peerId: 0, rx: [], peerShutdownWr: false });
+          setReg(0, id);
+        } else if (apiName === "ioctlsocket") {
+          const s = socks.get(getReg(0));
+          const argp = getReg(2);
+          if (!s) { wsaLastErr = 10038; setReg(0, 0xffffffff); }
+          else { s.nonblock = mem.readU32(argp) !== 0; setReg(0, 0); }
+        } else if (apiName === "bind") {
+          const s = socks.get(getReg(0));
+          const sa = getReg(1);
+          const portBe = mem.readU16(sa + 2);
+          const port = ((portBe & 0xff) << 8) | (portBe >>> 8);
+          if (!s) { wsaLastErr = 10038; setReg(0, 0xffffffff); }
+          else if (listenByPort.has(port)) { wsaLastErr = 10048; setReg(0, 0xffffffff); }
+          else { s.boundPort = port; setReg(0, 0); }
+        } else if (apiName === "listen") {
+          const s = socks.get(getReg(0));
+          if (!s || s.boundPort === 0) { wsaLastErr = 10022; setReg(0, 0xffffffff); }
+          else { s.listening = true; listenByPort.set(s.boundPort, s.id); setReg(0, 0); }
+        } else if (apiName === "accept") {
+          const s = socks.get(getReg(0));
+          if (!s || !s.listening) { wsaLastErr = 10022; cpu.xLo[0] = 0xffffffff; cpu.xHi[0] = 0xffffffff; }
+          else if (s.pendingAccepts.length === 0) { wsaLastErr = 10035; cpu.xLo[0] = 0xffffffff; cpu.xHi[0] = 0xffffffff; }
+          else { setReg(0, s.pendingAccepts.shift()!); }
+        } else if (apiName === "connect") {
+          const cli = socks.get(getReg(0));
+          const sa = getReg(1);
+          const portBe = mem.readU16(sa + 2);
+          const port = ((portBe & 0xff) << 8) | (portBe >>> 8);
+          const lid = listenByPort.get(port);
+          const lSock = lid !== undefined ? socks.get(lid) : undefined;
+          if (!cli || !lSock) { wsaLastErr = 10061; setReg(0, 0xffffffff); }
+          else {
+            const srvId = nextSockId++;
+            socks.set(srvId, { id: srvId, nonblock: false, boundPort: 0, listening: false, pendingAccepts: [], peerId: cli.id, rx: [], peerShutdownWr: false });
+            cli.peerId = srvId;
+            lSock.pendingAccepts.push(srvId);
+            setReg(0, 0);
+          }
+        } else if (apiName === "shutdown") {
+          const s = socks.get(getReg(0));
+          const how = cpu.xLo[1]!;
+          if (!s || s.peerId === 0) { wsaLastErr = 10057; setReg(0, 0xffffffff); }
+          else {
+            const peer = socks.get(s.peerId);
+            if (peer && (how === 1 || how === 2)) peer.peerShutdownWr = true;
+            setReg(0, 0);
+          }
+        } else if (apiName === "closesocket") {
+          const id = getReg(0);
+          const s = socks.get(id);
+          if (!s) { wsaLastErr = 10038; setReg(0, 0xffffffff); }
+          else {
+            if (s.listening && listenByPort.get(s.boundPort) === id) listenByPort.delete(s.boundPort);
+            socks.delete(id);
+            setReg(0, 0);
+          }
+        } else if (apiName === "send") {
+          const s = socks.get(getReg(0));
+          const buf = getReg(1);
+          const len = cpu.xLo[2]!;
+          const peer = s ? socks.get(s.peerId) : undefined;
+          if (!s || !peer) { wsaLastErr = 10057; setReg(0, 0xffffffff); }
+          else {
+            for (let k = 0; k < len; k++) peer.rx.push(mem.readU8(buf + k));
+            setReg(0, len);
+          }
+        } else if (apiName === "recv") {
+          const s = socks.get(getReg(0));
+          const buf = getReg(1);
+          const len = cpu.xLo[2]!;
+          if (!s) { wsaLastErr = 10038; setReg(0, 0xffffffff); }
+          else if (s.rx.length > 0) {
+            const take = Math.min(len, s.rx.length);
+            const bytes = new Uint8Array(s.rx.splice(0, take));
+            mem.writeGuestBytes(buf, bytes, take);
+            setReg(0, take);
+          } else if (s.peerShutdownWr) {
+            setReg(0, 0);
+          } else {
+            wsaLastErr = 10035;
+            setReg(0, 0xffffffff);
+          }
+        } else if (apiName === "WSAPoll") {
+          const arr = getReg(0);
+          const nfds = cpu.xLo[1]!;
+          let ready = 0;
+          for (let k = 0; k < nfds; k++) {
+            const entAddr = arr + k * 16;
+            const sid = mem.readU32(entAddr) + mem.readU32(entAddr + 4) * 0x100000000;
+            const ev = mem.readU16(entAddr + 8);
+            const s = socks.get(sid);
+            let rev = 0;
+            if (s) {
+              if ((ev & 0x0100) !== 0 && ((s.listening && s.pendingAccepts.length > 0) || s.rx.length > 0)) rev |= 0x0100;
+              if ((ev & 0x0010) !== 0 && !s.listening) rev |= 0x0010;
+              if (s.peerShutdownWr && s.rx.length === 0) rev |= 0x0002;
+            }
+            mem.writeU16(entAddr + 10, rev);
+            if (rev !== 0) ready++;
+          }
+          setReg(0, ready);
         } else {
           setReg(0, 0);
         }
@@ -919,7 +1530,336 @@ test("packed relocated win32-aarch64 PE32+ echo and cat execute end-to-end in Ar
     assert.equal(rCore.ctxProtected, true);
     assert.equal(rCore.stdout, "win32 aarch64:user\n");
   }
+
+  // Full Phase 11 FS 12..25 conformance program emulated end-to-end on relocated PE32+
+  const fsProg = buildArm64Fs12To25Program("d1");
+  const fs12To25Pack = packWin32Arm64PortablePe({
+    coreBytes: fsProg.coreBytes,
+    rodataBytes: fsProg.rodataBytes,
+    allowedHostSlots: FS_12_TO_25_SLOTS,
+  });
+  assert.equal(fs12To25Pack.ok, true);
+  if (fs12To25Pack.ok) {
+    const rFs = runPeInArm64Emu(fs12To25Pack.image, "fs.exe", new Uint8Array(0));
+    assert.equal(rFs.exitCode, 0);
+    assert.equal(rFs.ctxProtected, true);
+    assert.equal(rFs.stdout, "FS_OK");
+  }
+
+  // Full Phase 12 Net & poll 26..32 conformance program emulated end-to-end on relocated PE32+
+  const netProg = buildArm64Net26To32Program(39443);
+  const net26To32Pack = packWin32Arm64PortablePe({
+    coreBytes: netProg.coreBytes,
+    rodataBytes: netProg.rodataBytes,
+    allowedHostSlots: NET_26_TO_32_SLOTS,
+  });
+  assert.equal(net26To32Pack.ok, true);
+  if (net26To32Pack.ok) {
+    const rNet = runPeInArm64Emu(net26To32Pack.image, "net.exe", new Uint8Array(0));
+    assert.equal(rNet.exitCode, 0);
+    assert.equal(rNet.ctxProtected, true);
+    assert.equal(rNet.stdout, "NET_OK\n");
+  }
+
+  // PR #946 security regression:
+  // (a) Simultaneous poll set (0x2B000+) and directory iteration (0x2A000..0x2AFFF) do not corrupt each other.
+  // (b) Closing exhausted directories (kind=4) 10 consecutive times (> 4 dir slots) via host_close frees dir slots
+  //     instead of colliding with socket handles (now kind=6), and host_read on an exhausted dir returns -EBADF.
+  const dpProg = buildArm64DirPollDisjointProgram(39445);
+  const dpPack = packWin32Arm64PortablePe({
+    coreBytes: dpProg.coreBytes,
+    rodataBytes: dpProg.rodataBytes,
+    allowedHostSlots: [
+      "host_exit", "host_read", "host_write", "host_close",
+      "host_open", "host_mkdir", "host_dir_open", "host_dir_read",
+      "host_tcp_listen", "host_tcp_connect", "host_poll_create", "host_poll_ctl", "host_poll_wait",
+    ],
+  });
+  assert.equal(dpPack.ok, true);
+  if (dpPack.ok) {
+    const rDp = runPeInArm64Emu(dpPack.image, "dirpoll.exe", new Uint8Array(0));
+    assert.equal(rDp.exitCode, 0);
+    assert.equal(rDp.ctxProtected, true);
+    assert.equal(rDp.stdout, "DP_OK\n");
+  }
+
+  // Enabling `host_dir_close` (17) without `host_close` (3) must emit `slot_3_close` body
+  // while leaving slot 3's trampoline trap-stamped (`brk #0xF000`) and run `host_dir_close` cleanly.
+  const dirOnlyInsns = [
+    0xd2800000, // mov x0, #0 (invalid dir handle -> -9 -EBADF via slot_3_close)
+    (0x94000000 | (((slotOffset(17) - 4) >> 2) & 0x03ffffff)) >>> 0, // bl host_dir_close
+    0xb100241f, // cmn x0, #9 (x0 == -9?)
+    0x1a9f07e0, // cset w0, ne (0 if -EBADF, 1 otherwise)
+    (0x94000000 | (((slotOffset(0) - 16) >> 2) & 0x03ffffff)) >>> 0, // bl host_exit
+  ];
+  const dirOnlyCore: number[] = [];
+  for (const w of dirOnlyInsns) dirOnlyCore.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+  const dirOnlyPack = packWin32Arm64PortablePe({
+    coreBytes: dirOnlyCore,
+    allowedHostSlots: ["host_exit", "host_dir_open", "host_dir_close"],
+  });
+  assert.equal(dirOnlyPack.ok, true);
+  if (dirOnlyPack.ok) {
+    const v = new DataView(dirOnlyPack.image.buffer, dirOnlyPack.image.byteOffset, dirOnlyPack.image.byteLength);
+    assert.notEqual(v.getUint32(0x1950, true), WIN32_ARM64_BRK_WORD); // slot_3_close body emitted
+    assert.equal(v.getUint32(0x3fc0, true), WIN32_ARM64_BRK_WORD);    // slot 3 trampoline stays brk #0xF000
+    const rDirOnly = runPeInArm64Emu(dirOnlyPack.image, "dironly.exe", new Uint8Array(0));
+    assert.equal(rDirOnly.exitCode, 0);
+  }
 });
+
+const FS_12_TO_25_SLOTS: readonly string[] = [
+  "host_exit", "host_read", "host_write", "host_close",
+  "host_open", "host_stat", "host_fstat", "host_dir_open", "host_dir_read", "host_dir_close",
+  "host_mkdir", "host_unlink", "host_rename", "host_link", "host_utimes", "host_getcwd", "host_chmod", "host_seek",
+];
+
+const NET_26_TO_32_SLOTS: readonly string[] = [
+  "host_exit", "host_read", "host_write", "host_close",
+  "host_tcp_listen", "host_tcp_accept", "host_tcp_connect", "host_tcp_shutdown",
+  "host_poll_create", "host_poll_ctl", "host_poll_wait",
+];
+
+function buildArm64Net26To32Program(port: number): { coreBytes: number[]; rodataBytes: Uint8Array } {
+  const words: number[] = [];
+  const emit = (...ws: number[]): void => {
+    for (const w of ws) words.push(w >>> 0);
+  };
+  const callSlot = (slot: number): void => {
+    const pc = words.length * 4;
+    const rel = (slotOffset(slot) - pc) >> 2;
+    emit((0x94000000 | (rel & 0x03ffffff)) >>> 0);
+  };
+  const fail = (step: number): void => {
+    emit((0xd2800000 | ((step & 0xffff) << 5)) >>> 0);
+    callSlot(0);
+  };
+  const checkEq = (imm: number, step: number): void => {
+    emit((0xf100001f | ((imm & 0xfff) << 10)) >>> 0, 0x54000060);
+    fail(step);
+  };
+  const checkNeg = (immPos: number, step: number): void => {
+    emit((0xb100001f | ((immPos & 0xfff) << 10)) >>> 0, 0x54000060);
+    fail(step);
+  };
+  const checkGt0 = (step: number): void => {
+    emit(0xf100001f, 0x5400006c);
+    fail(step);
+  };
+  emit(0xa9bb7bfd, 0x910003fd, 0xa90153f3, 0xa9025bf5, 0xa90363f7, 0xf90023f9);
+  emit(0xf9401415, 0x900000b3); // x21 = scratch_ptr, x19 = rodata (0x18000)
+  emit(0x52800fe9, 0x72a02009, 0xb90002a9); // 127.0.0.1
+  emit(0xaa1503e0, (0xd2800001 | ((port & 0xffff) << 5)) >>> 0, 0xd2800202); callSlot(26); checkGt0(1); emit(0xaa0003f6);
+  emit(0xaa1503e0, (0xd2800001 | ((port & 0xffff) << 5)) >>> 0, 0xd2800202); callSlot(26); checkNeg(98, 2);
+  emit(0xaa1603e0); callSlot(27); checkNeg(11, 3);
+  callSlot(30); checkGt0(4); emit(0xaa0003f7);
+  emit(0xaa1703e0, 0xd2800021, 0xaa1603e2, 0xd2800023, 0xd2800c84); callSlot(31); checkEq(0, 5);
+  emit(0xaa1703e0, 0x910102a1, 0xd2800102, 0xd28000a3); callSlot(32); checkEq(0, 6);
+  emit(0xaa1503e0, (0xd2800001 | ((port & 0xffff) << 5)) >>> 0); callSlot(28); checkGt0(7); emit(0xaa0003f8);
+  emit(0xaa1703e0, 0x910102a1, 0xd2800102, 0xd2807d03); callSlot(32); checkGt0(8);
+  emit(0xb94042a0); checkEq(100, 81); emit(0xb94046a0, 0x92400000); checkEq(1, 82);
+  emit(0xaa1603e0); callSlot(27); checkGt0(9); emit(0xaa0003f9);
+  emit(0xaa1703e0, 0xd2800021, 0xaa1903e2, 0xd2800023, 0xd2801904); callSlot(31); checkEq(0, 10);
+  emit(0xaa1803e0, 0xaa1303e1, 0xd2800082); callSlot(2); checkEq(4, 11);
+  emit(0xaa1703e0, 0x910102a1, 0xd2800102, 0xd2807d03); callSlot(32); checkGt0(12);
+  emit(0xb94042a0); checkEq(200, 121); emit(0xb94046a0, 0x92400000); checkEq(1, 122);
+  emit(0xaa1903e0, 0x910402a1, 0xd2800202); callSlot(1); checkEq(4, 13);
+  emit(0xb94102a0, 0xb9400269, 0xeb09001f, 0x54000060); fail(131);
+  emit(0xaa1703e0, 0xd2800061, 0xaa1903e2, 0xd2800083, 0xd2801924); callSlot(31); checkEq(0, 14);
+  emit(0xaa1703e0, 0x910102a1, 0xd2800102, 0xd2807d03); callSlot(32); checkGt0(15);
+  emit(0xb94042a0); checkEq(201, 151); emit(0xb94046a0, 0x927e0000); checkEq(4, 152);
+  emit(0xaa1903e0, 0x91001261, 0xd2800082); callSlot(2); checkEq(4, 16);
+  emit(0xaa1903e0, 0xd2800021); callSlot(29); checkEq(0, 17);
+  emit(0xaa1803e0, 0x910402a1, 0xd2800202); callSlot(1); checkEq(4, 18);
+  emit(0xb94102a0, 0xb9400669, 0xeb09001f, 0x54000060); fail(181);
+  emit(0xaa1803e0, 0x910402a1, 0xd2800202); callSlot(1); checkEq(0, 19);
+  emit(0xaa1703e0, 0xd2800041, 0xaa1903e2, 0xd2800003, 0xd2800004); callSlot(31); checkEq(0, 20);
+  emit(0xaa1703e0, 0xd2800041, 0xaa1603e2, 0xd2800003, 0xd2800004); callSlot(31); checkEq(0, 21);
+  emit(0xaa1903e0); callSlot(3); checkEq(0, 22);
+  emit(0xaa1803e0); callSlot(3); checkEq(0, 221);
+  emit(0xaa1603e0); callSlot(3); checkEq(0, 222);
+  emit(0xaa1703e0); callSlot(3); checkEq(0, 223);
+  emit(0xaa1503e0, (0xd2800001 | ((port & 0xffff) << 5)) >>> 0); callSlot(28); checkNeg(111, 23);
+  emit(0xd284e1e0); callSlot(27); checkNeg(9, 24);
+  emit(0xd284e1e0, 0xd2800021); callSlot(29); checkNeg(9, 241);
+  emit(0xd2800020, 0x91002261, 0xd28000e2); callSlot(2);
+  emit(0xd2800000); callSlot(0);
+  emit(0xf94023f9, 0xa94363f7, 0xa9425bf5, 0xa94153f3, 0xa8c57bfd, 0xd65f03c0);
+  const coreBytes: number[] = [];
+  for (const w of words) coreBytes.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+  return { coreBytes, rodataBytes: Buffer.from("PINGPONGNET_OK\n", "utf8") };
+}
+
+function buildArm64DirPollDisjointProgram(port: number): { coreBytes: number[]; rodataBytes: Uint8Array } {
+  const words: number[] = [];
+  const emit = (...ws: number[]): void => {
+    for (const w of ws) words.push(w >>> 0);
+  };
+  const callSlot = (slot: number): void => {
+    const pc = words.length * 4;
+    const rel = (slotOffset(slot) - pc) >> 2;
+    emit((0x94000000 | (rel & 0x03ffffff)) >>> 0);
+  };
+  const fail = (step: number): void => {
+    emit((0xd2800000 | ((step & 0xffff) << 5)) >>> 0);
+    callSlot(0);
+  };
+  const checkEq = (imm: number, step: number): void => {
+    emit((0xf100001f | ((imm & 0xfff) << 10)) >>> 0, 0x54000060);
+    fail(step);
+  };
+  const checkNeg = (immPos: number, step: number): void => {
+    emit((0xb100001f | ((immPos & 0xfff) << 10)) >>> 0, 0x54000060);
+    fail(step);
+  };
+  const checkGt0 = (step: number): void => {
+    emit(0xf100001f, 0x5400006c);
+    fail(step);
+  };
+  // rodata at 0x18000: "d2/a" (0..3, prefix "d2" is 0..1), "DP_OK\n" (4..9)
+  emit(0xa9bb7bfd, 0x910003fd, 0xa90153f3, 0xa9025bf5, 0xa90363f7, 0xf90023f9);
+  emit(0xf9401415, 0x900000b3); // x21 = scratch, x19 = rodata (0x18000)
+  emit(0x52800fe9, 0x72a02009, 0xb90002a9); // 127.0.0.1
+  // 1. mkdir("d2", 0755) + open("d2/a", CREAT|WRONLY=0x12, 0644) + close
+  emit(0xaa1303e0, 0xd2800041, 0xd2803da2); callSlot(18);
+  emit(0xaa1303e0, 0xd2800081, 0xd2800242, 0xd2803483); callSlot(12); checkGt0(9); callSlot(3); checkEq(0, 91);
+  // 2. listen + poll_create + poll_ctl(ADD listen_h, IN, tag=333)
+  emit(0xaa1503e0, (0xd2800001 | ((port & 0xffff) << 5)) >>> 0, 0xd2800102); callSlot(26); checkGt0(1); emit(0xaa0003f6);
+  callSlot(30); checkGt0(2); emit(0xaa0003f7);
+  emit(0xaa1703e0, 0xd2800021, 0xaa1603e2, 0xd2800023, 0xd28029a4); callSlot(31); checkEq(0, 3);
+  // 3. Connect client so listen_h becomes readable in poll set
+  emit(0xaa1503e0, (0xd2800001 | ((port & 0xffff) << 5)) >>> 0); callSlot(28); checkGt0(4); emit(0xaa0003f8);
+  // 4. Loop 10 times: dir_open("d2") -> drain dir_read until 0 (EOF, kind=4) -> verify host_read(dir_h)==-9 -> host_close(dir_h)==0
+  emit(0xd2800019); // x25 = 0 (loop counter)
+  const loopStart = words.length * 4;
+  emit(0xaa1303e0, 0xd2800041); callSlot(15); checkGt0(10); emit(0xaa0003f4); // x20 = dir_h
+  const drainStart = words.length * 4;
+  emit(0xaa1403e0, 0x910402a1, 0xd2800802); callSlot(16); // dir_read(dir_h, scratch+0x100, 64)
+  emit(0xf100001f); // cmp x0, #0
+  const backDrain = (drainStart - words.length * 4) >> 2;
+  emit((0x5400000c | ((backDrain & 0x7ffff) << 5)) >>> 0); // b.gt drainStart
+  checkEq(0, 11);
+  // Repeated host_dir_read on exhausted dir_h (kind=4) MUST return 0 (EOF), never -EBADF.
+  emit(0xaa1403e0, 0x910402a1, 0xd2800802); callSlot(16); checkEq(0, 14);
+  // Exhausted dir_h (kind=4) MUST return -EBADF (-9) from host_read (not treated as socket!)
+  emit(0xaa1403e0, 0x910402a1, 0xd2800102); callSlot(1); checkNeg(9, 12);
+  // host_close(dir_h) MUST free dir slot and return 0
+  emit(0xaa1403e0); callSlot(3); checkEq(0, 13);
+  emit(0x91000739, 0xf1002b3f); // add x25, x25, #1; cmp x25, #10
+  const backLoop = (loopStart - words.length * 4) >> 2;
+  emit((0x5400000b | ((backLoop & 0x7ffff) << 5)) >>> 0); // b.lt loopStart
+  // Passing poll_h (kind=5) or listen_h (kind=6) to host_dir_read MUST return -EBADF (-9) without corrupting handle kind!
+  emit(0xaa1703e0, 0x910402a1, 0xd2800802); callSlot(16); checkNeg(9, 15);
+  emit(0xaa1603e0, 0x910402a1, 0xd2800802); callSlot(16); checkNeg(9, 16);
+  // 5. Poll set (0x2B000+) MUST still be intact and report listen_h readable with tag=333!
+  emit(0xaa1703e0, 0x910102a1, 0xd2800102, 0xd2807d03); callSlot(32); checkGt0(20);
+  emit(0xb94042a0); checkEq(333, 21);
+  // 6. Close handles + print "DP_OK\n"
+  emit(0xaa1803e0); callSlot(3); checkEq(0, 22);
+  emit(0xaa1603e0); callSlot(3); checkEq(0, 23);
+  emit(0xaa1703e0); callSlot(3); checkEq(0, 24);
+  emit(0xd2800020, 0x91001261, 0xd28000c2); callSlot(2);
+  emit(0xd2800000); callSlot(0);
+  emit(0xf94023f9, 0xa94363f7, 0xa9425bf5, 0xa94153f3, 0xa8c57bfd, 0xd65f03c0);
+  const coreBytes: number[] = [];
+  for (const w of words) coreBytes.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+  return { coreBytes, rodataBytes: Buffer.from("d2/aDP_OK\n", "utf8") };
+}
+
+function buildArm64Fs12To25Program(baseDir: string): { coreBytes: number[]; rodataBytes: Uint8Array } {
+  const insns: number[] = [];
+  const fixups: number[] = [];
+  const emit = (...ws: number[]): void => {
+    for (const w of ws) insns.push(w >>> 0);
+  };
+  const callSlot = (slotIdx: number): void => {
+    const curOff = insns.length * 4;
+    const imm26 = ((slotOffset(slotIdx) - curOff) >> 2) & 0x03ffffff;
+    emit((0x94000000 | imm26) >>> 0);
+  };
+  const fail = (code: number): void => {
+    emit(0xd2800000 | ((code & 0xffff) << 5));
+    fixups.push(insns.length);
+    emit(0x14000000);
+  };
+  const checkEq = (reg: number, imm: number, code: number): void => {
+    emit(0xf100001f | ((imm & 0xfff) << 10) | ((reg & 31) << 5));
+    emit(0x54000060);
+    fail(code);
+  };
+  const checkZero = (code: number): void => { emit(0xb4000060); fail(code); };
+  const checkPos = (code: number): void => { emit(0xf100001f, 0x5400006c); fail(code); };
+  const checkNeg = (code: number): void => { emit(0xb7f80060); fail(code); };
+  const movImm = (reg: number, imm: number): void => emit((0xd2800000 | ((imm & 0xffff) << 5) | (reg & 31)) >>> 0);
+  const rodataBytes = new Uint8Array(512);
+  const enc = new TextEncoder();
+  const putS = (at: number, s: string): { at: number; len: number } => {
+    const b = enc.encode(s);
+    rodataBytes.set(b, at);
+    return { at, len: b.length };
+  };
+  const sD = putS(0, baseDir);
+  const sF1 = putS(96, `${baseDir}/a.txt`);
+  const sF2 = putS(192, `${baseDir}/b.txt`);
+  const sF3 = putS(288, `${baseDir}/c.txt`);
+  const sHi = putS(384, "hello");
+  const sWo = putS(400, "world");
+  const sOk = putS(416, "FS_OK");
+  const loadStr = (regPtr: number, regLen: number, s: { at: number; len: number }): void => {
+    emit((0x91000260 | ((s.at & 0xfff) << 10) | (regPtr & 31)) >>> 0);
+    movImm(regLen, s.len);
+  };
+  emit(0xf9400c13, 0xf9401415); // x19 = rodata_ptr, x21 = scratch_ptr
+  // Zero-length host_getcwd(buf, 0) must return -34 (-ERANGE), never positive required length
+  emit(0xaa1503e0); movImm(1, 0); callSlot(23); emit(0xb100881f, 0x54000060); fail(31); // cmn x0, #34; b.eq +12
+  emit(0xaa1503e0); movImm(1, 128); callSlot(23); checkPos(1);
+  loadStr(0, 1, sD); movImm(2, 0o755); callSlot(18); checkZero(2);
+  loadStr(0, 1, sF1); movImm(2, 0x32); movImm(3, 0o644); callSlot(12); checkPos(3); emit(0xaa0003f4);
+  emit(0xaa1403e0); loadStr(1, 2, sHi); callSlot(2); checkEq(0, 5, 4);
+  emit(0xaa1403e0, 0xaa1503e1); callSlot(14); checkZero(5);
+  emit(0xf94002a0); checkEq(0, 5, 6);
+  emit(0xb9400ea0); checkEq(0, 8, 7);
+  emit(0xaa1403e0); movImm(1, 0); movImm(2, 0); callSlot(25); checkZero(8);
+  emit(0xaa1403e0); callSlot(3); checkZero(9);
+  emit(0xaa1403e0); callSlot(3); checkNeg(10);
+  loadStr(0, 1, sF1); movImm(2, 0x43); movImm(3, 0); callSlot(12); checkPos(11); emit(0xaa0003f4);
+  emit(0xaa1403e0); loadStr(1, 2, sWo); callSlot(2); checkEq(0, 5, 12);
+  emit(0xaa1403e0); movImm(1, 0); movImm(2, 0); callSlot(25); checkZero(13);
+  emit(0xaa1403e0, 0xaa1503e1); movImm(2, 32); callSlot(1); checkEq(0, 10, 14);
+  emit(0xaa1403e0); callSlot(3); checkZero(15);
+  loadStr(0, 1, sF1); emit(0xd29e2002, 0xf2aca7e2, 0x91019043); callSlot(22); checkZero(16);
+  loadStr(0, 1, sF1); emit(0xaa1503e2); movImm(3, 1); callSlot(13); checkZero(17);
+  emit(0xf94002a0); checkEq(0, 10, 18);
+  loadStr(0, 1, sF1); movImm(2, 0o444); callSlot(24); checkZero(19);
+  // Verify stat on read-only file returns mode 0o444 (0x124)
+  loadStr(0, 1, sF1); emit(0xaa1503e2); movImm(3, 1); callSlot(13); checkZero(32);
+  emit(0xb9400aa0); checkEq(0, 0o444, 33); // ldr w0, [x21, #8] == 0o444
+  loadStr(0, 1, sF1); movImm(2, 0o644); callSlot(24); checkZero(20);
+  loadStr(0, 1, sF1); loadStr(2, 3, sF2); callSlot(20); checkZero(21);
+  loadStr(0, 1, sF2); loadStr(2, 3, sF3); movImm(4, 0); callSlot(21); checkZero(22);
+  loadStr(0, 1, sF2); callSlot(15); checkNeg(23);
+  loadStr(0, 1, sD); callSlot(15); checkPos(24); emit(0xaa0003f4);
+  // Zero-length & undersized (1 B) host_dir_read must return -22 (-EINVAL) without consuming the pending entry!
+  emit(0xaa1403e0, 0xaa1503e1); movImm(2, 0); callSlot(16); emit(0xb100581f, 0x54000060); fail(34);
+  emit(0xaa1403e0, 0xaa1503e1); movImm(2, 1); callSlot(16); emit(0xb100581f, 0x54000060); fail(35);
+  // Retrying with 64 B must emit entry #1 ending with '\n' (0x0a), then entry #2 ending with '\n' (0x0a)
+  emit(0xaa1403e0, 0xaa1503e1); movImm(2, 64); callSlot(16); checkPos(25);
+  emit(0xd1000409, 0x38696aa9); checkEq(9, 0x0a, 36); // sub x9, x0, #1; ldrb w9, [x21, x9] == '\n'
+  emit(0xaa1403e0, 0xaa1503e1); movImm(2, 64); callSlot(16); checkPos(37);
+  emit(0xd1000409, 0x38696aa9); checkEq(9, 0x0a, 38); // sub x9, x0, #1; ldrb w9, [x21, x9] == '\n'
+  emit(0xaa1403e0); callSlot(17); checkZero(26);
+  loadStr(0, 1, sF2); movImm(2, 0); callSlot(19); checkZero(27);
+  loadStr(0, 1, sF3); movImm(2, 0); callSlot(19); checkZero(28);
+  loadStr(0, 1, sD); movImm(2, 1); callSlot(19); checkZero(29);
+  movImm(0, 1); loadStr(1, 2, sOk); callSlot(2);
+  movImm(0, 0);
+  const exitIdx = insns.length;
+  for (const idx of fixups) insns[idx] = (0x14000000 | ((exitIdx - idx) & 0x03ffffff)) >>> 0;
+  callSlot(0);
+  const coreBytes: number[] = [];
+  for (const w of insns) coreBytes.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+  return { coreBytes, rodataBytes };
+}
 
 const CORE_0_TO_11_SLOTS: readonly string[] = [
   "host_exit", "host_write", "host_close", "host_mem_alloc", "host_mem_free",
@@ -1039,6 +1979,37 @@ test(
     assert.equal(core0To11Run.outcome, "exited");
     assert.equal(core0To11Run.exit, 0);
     assert.equal(core0To11Run.stdout, "win32 aarch64:user\n");
+
+    // 3d. Phase 12 full Net & poll 26..32 loopback native conformance on win32-aarch64
+    const netProgNative = buildArm64Net26To32Program(39443);
+    const net26To32Run = runWin32Arm64PortableNative({
+      coreBytes: netProgNative.coreBytes,
+      rodataBytes: netProgNative.rodataBytes,
+      allowedHostSlots: NET_26_TO_32_SLOTS,
+      helperPath: helper,
+    });
+    assert.equal(net26To32Run.ok, true, net26To32Run.error);
+    assert.equal(net26To32Run.outcome, "exited");
+    assert.equal(net26To32Run.exit, 0);
+    assert.equal(net26To32Run.stdout, "NET_OK\n");
+
+    // 3c. Phase 11 full FS 12..25 native conformance on win32-aarch64
+    const fsNativeDir = mkdtempSync(join(tmpdir(), "zl-winarm64-fs-"));
+    try {
+      const fsNative = buildArm64Fs12To25Program(join(fsNativeDir, "d1"));
+      const fsRun = runWin32Arm64PortableNative({
+        coreBytes: fsNative.coreBytes,
+        rodataBytes: fsNative.rodataBytes,
+        allowedHostSlots: FS_12_TO_25_SLOTS,
+        helperPath: helper,
+      });
+      assert.equal(fsRun.ok, true, fsRun.error);
+      assert.equal(fsRun.outcome, "exited");
+      assert.equal(fsRun.exit, 0);
+      assert.equal(fsRun.stdout, "FS_OK");
+    } finally {
+      rmSync(fsNativeDir, { recursive: true, force: true });
+    }
 
     // 4. Job Object wall-clock timeout enforcement
     const timeoutRun = runWin32Arm64PortableNative({

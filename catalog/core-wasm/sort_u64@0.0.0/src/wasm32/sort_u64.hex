@@ -1,0 +1,47 @@
+0000: 00 61 73 6d                                                    ; magic \0asm
+0004: 01 00 00 00                                                    ; version 1
+0008: 01 07                                                          ; type section
+000a: 01 60 02 7f 7f 01 7f                                           ; (i32, i32) -> i32
+0011: 03 02                                                          ; function section
+0013: 01 00                                                          ; 1 func: type 0
+0015: 05 04                                                          ; memory section
+0017: 01 01 01 01                                                    ; 1 mem: min=1 max=1
+001b: 07 15                                                          ; export section
+001d: 02                                                             ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                     ; export "memory" mem 0
+0027: 08 73 6f 72 74 5f 75 36 34 00 00                               ; export "sort_u64" func 0
+0032: 0a f2 01                                                       ; code section
+0035: 01                                                             ; 1 body
+0036: ef 01                                                          ; body size
+0038: 02 05 7f 03 7e                                                 ; locals: 2=i, 3=j, 4=minIdx, 5=pa, 6=pb, 7=minVal(i64), 8=cur(i64), 9=tmp(i64)
+003d: 20 01 41 80 20 4b 04 40 41 7f 0f 0b                            ; guard count >u 4096 yield -1
+0049: 20 00 41 80 80 04 20 01 41 03 74 6b 4b 04 40 41 7f 0f 0b       ; guard arr >u 65536 - (count << 3) yield -1
+005c: 20 01 41 02 49 04 40 41 00 0f 0b                               ; if count < 2 return 0
+0067: 02 40                                                          ; block $out_done
+0069: 03 40                                                          ; loop $outer
+006b: 20 02 20 01 4f 0d 01                                           ; i >=u count break $out_done
+0072: 20 02 21 04                                                    ; minIdx = i
+0076: 20 00 20 02 41 03 74 6a 22 05 41 f8 ff 03 4b 04 40 41 7f 0f 0b ; pa = arr + i*8; guard pa >u 65528
+008b: 20 05 29 00 00 21 07                                           ; minVal = arr[i]
+0092: 20 02 41 01 6a 21 03                                           ; j = i + 1
+0099: 02 40                                                          ; block $in_done
+009b: 03 40                                                          ; loop $inner
+009d: 20 03 20 01 4f 0d 01                                           ; j >=u count break $in_done
+00a4: 20 00 20 03 41 03 74 6a 22 06 41 f8 ff 03 4b 04 40 41 7f 0f 0b ; pb = arr + j*8; guard pb >u 65528
+00b9: 20 06 29 00 00 22 08                                           ; cur = arr[j]
+00c0: 20 07 54 04 40 20 08 21 07 20 03 21 04 0b                      ; if cur <u minVal { minVal = cur; minIdx = j }
+00ce: 20 03 41 01 6a 21 03                                           ; j += 1
+00d5: 0c 00                                                          ; br $inner
+00d7: 0b                                                             ; end loop
+00d8: 0b                                                             ; end block
+00d9: 20 00 20 02 41 03 74 6a 22 05 41 f8 ff 03 4b 04 40 41 7f 0f 0b ; pa = arr + i*8
+00ee: 20 00 20 04 41 03 74 6a 22 06 41 f8 ff 03 4b 04 40 41 7f 0f 0b ; pb = arr + minIdx*8
+0103: 20 05 29 00 00 21 09                                           ; tmp = mem[pa]
+010a: 20 05 20 07 37 00 00                                           ; mem[pa] = minVal
+0111: 20 06 20 09 37 00 00                                           ; mem[pb] = tmp
+0118: 20 02 41 01 6a 21 02                                           ; i += 1
+011f: 0c 00                                                          ; br $outer
+0121: 0b                                                             ; end loop
+0122: 0b                                                             ; end block
+0123: 41 00 0f                                                       ; return 0
+0126: 0b                                                             ; end

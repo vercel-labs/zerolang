@@ -33,6 +33,38 @@ import {
 } from "./experimental/registry.ts";
 import type { ExperimentalFeature } from "./experimental/registry.ts";
 
+const XPLAT_COMMANDS: readonly string[] = [
+  "xplat-abi",
+  "xplat-verify",
+  "xplat-pack",
+  "xplat-verify-image",
+  "xplat-run",
+  "xplat-test",
+  "xplat-qualify",
+];
+
+async function runPromotedXplatCommand(command: string, rest: readonly string[]): Promise<number> {
+  const mod = await import("./xplat/cli-xplat.ts");
+  const out =
+    command === "xplat-abi"
+      ? mod.runXplatAbiCommand(rest)
+      : command === "xplat-verify"
+        ? mod.runXplatVerifyCommand(rest)
+        : command === "xplat-pack"
+          ? mod.runXplatPackCommand(rest)
+          : command === "xplat-verify-image"
+            ? mod.runXplatVerifyImageCommand(rest)
+            : command === "xplat-run"
+              ? mod.runXplatRunCommand(rest)
+              : command === "xplat-test"
+                ? mod.runXplatTestCommand(rest)
+                : mod.runXplatQualifyCommand(rest);
+  if (out.json !== null) process.stdout.write(out.json + "\n");
+  else if (out.text !== null) process.stdout.write(out.text);
+  if (out.error.length > 0) process.stderr.write(out.error);
+  return out.status;
+}
+
 async function dispatch(argv: readonly string[], features: readonly ExperimentalFeature[]): Promise<number> {
   const command: string = argv.length > 2 ? (argv[2] as string) : "";
   if (features.length > 0) {
@@ -93,6 +125,9 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
     return serveMcp(VERSION);
   }
   const rest = argv.slice(3);
+  if (XPLAT_COMMANDS.indexOf(command) >= 0) {
+    return runPromotedXplatCommand(command, rest);
+  }
   if (HEX_INDEX_COMMANDS.indexOf(command) >= 0) {
     const unknownFlag = unknownFlagMessage(command, rest);
     if (unknownFlag !== null) {

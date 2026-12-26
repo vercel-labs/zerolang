@@ -90,6 +90,18 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "array span `n * 8` with unbounded `n <= profile.max_tracked` overflows tracked span domain",
   },
   {
+    id: "geom-arm64/mesh_smooth_normals",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 multi-step triangle index walk and dynamic `12 * idx` gather/scatter",
+  },
+  {
+    id: "geom/bvh_build_sah",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "SAH BVH builder uses stack-slot fuel counter and converging two-pointer partition loop",
+  },
+  {
     id: "geom/bvh_traverse",
     irCode: "unreachable-instruction",
     catalogOnlyFeature: "dead-runtime-guard-and-struct-ptr",
@@ -102,10 +114,22 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "DDA traversal loop uses catalog-only event-counter postpass",
   },
   {
+    id: "geom/mesh_smooth_normals",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "multi-step triangle index walk (`stride 12`, `step 3`) and dynamic `12 * idx` gather/scatter",
+  },
+  {
     id: "img/aa_resolve",
     irCode: "contract-unsupported",
     catalogOnlyFeature: "nonlinear-product-span",
     reason: "4-factor supersampled buffer span `(w * ss) * (h * ss) * 16`",
+  },
+  {
+    id: "img/denoise_atrous",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "2D pixel loop bounds x/y against struct-loaded w/h stored on stack with w * h <= n_pixels",
   },
   {
     id: "img/fmt_ppm_header",

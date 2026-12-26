@@ -1,0 +1,31 @@
+0000: a1 03 00 b4  ; cbz x1, ret_zero
+0004: 03 00 40 39  ; ldrb w3, [x0, #0]
+0008: 7f 7c 01 71  ; cmp w3, #0x5f
+000c: e0 00 00 54  ; b.eq first_ok
+0010: 64 04 01 51  ; sub w4, w3, #0x41
+0014: 9f 64 00 71  ; cmp w4, #25
+0018: 89 00 00 54  ; b.ls first_ok
+001c: 64 84 01 51  ; sub w4, w3, #0x61
+0020: 9f 64 00 71  ; cmp w4, #25
+0024: 88 02 00 54  ; b.hi ret_zero
+0028: 22 00 80 d2  ; first_ok: movz x2, #1
+002c: 5f 00 01 eb  ; loop: cmp x2, x1
+0030: e2 01 00 54  ; b.hs ret_one
+0034: 03 68 62 38  ; ldrb w3, [x0, x2]
+0038: 7f 7c 01 71  ; cmp w3, #0x5f
+003c: 40 01 00 54  ; b.eq next
+0040: 64 c0 00 51  ; sub w4, w3, #0x30
+0044: 9f 24 00 71  ; cmp w4, #9
+0048: e9 00 00 54  ; b.ls next
+004c: 64 04 01 51  ; sub w4, w3, #0x41
+0050: 9f 64 00 71  ; cmp w4, #25
+0054: 89 00 00 54  ; b.ls next
+0058: 64 84 01 51  ; sub w4, w3, #0x61
+005c: 9f 64 00 71  ; cmp w4, #25
+0060: a8 00 00 54  ; b.hi ret_zero
+0064: 42 04 00 91  ; next: add x2, x2, #1
+0068: f1 ff ff 17  ; b loop
+006c: 20 00 80 d2  ; ret_one: movz x0, #1
+0070: c0 03 5f d6  ; ret
+0074: 00 00 80 d2  ; ret_zero: movz x0, #0
+0078: c0 03 5f d6  ; ret

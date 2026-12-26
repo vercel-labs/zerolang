@@ -23,6 +23,8 @@ import {
   WIN32_X64_MAX_AUDITED_THUNK_BYTES,
   WIN32_X64_MAX_TOTAL_AUDITED_SHIM_BYTES,
   WIN32_X64_SHIM_CHUNKS,
+  WIN32_X64_WS2_32_IAT_RVA,
+  WIN32_X64_WS2_32_IMPORTS,
   parseWin32ShimChunkBytes,
   type Win32X64ShimChunk,
 } from "./win32-x64-shim.ts";
@@ -57,12 +59,12 @@ export const FIXED_WIN32_X64_STARTUP_IMPORTS: readonly string[] = [
   "WideCharToMultiByte",
 ];
 
-/** Per-slot additional `KERNEL32.dll` / `bcrypt.dll` imports for the Phase 10 Core `0..11` Win32 x64 slice. */
+/** Per-slot additional `KERNEL32.dll` / `bcrypt.dll` / `WS2_32.dll` imports for full Phase 12 Core+FS+Net (`0..32`) Win32 x64 slice. */
 export const WIN32_X64_SLOT_IMPORTS: Readonly<Record<number, readonly string[]>> = {
   0: ["ExitProcess"],
-  1: ["GetLastError", "ReadFile"],
-  2: ["GetLastError", "WriteFile"],
-  3: ["CloseHandle", "GetLastError"],
+  1: ["GetLastError", "ReadFile", "WSAGetLastError", "recv"],
+  2: ["GetLastError", "WSAGetLastError", "WriteFile", "send"],
+  3: ["CloseHandle", "FindClose", "GetLastError", "WSAGetLastError", "closesocket"],
   4: ["VirtualAlloc"],
   5: ["VirtualFree"],
   6: ["QueryPerformanceCounter", "QueryPerformanceFrequency"],
@@ -71,12 +73,34 @@ export const WIN32_X64_SLOT_IMPORTS: Readonly<Record<number, readonly string[]>>
   9: ["BCryptGenRandom"],
   10: [],
   11: [],
+  12: ["CloseHandle", "CreateFileW", "GetLastError", "MultiByteToWideChar"],
+  13: ["GetFileAttributesExW", "GetLastError", "MultiByteToWideChar"],
+  14: ["GetFileInformationByHandle", "GetLastError"],
+  15: ["FindClose", "FindFirstFileW", "GetFileAttributesExW", "GetLastError", "MultiByteToWideChar"],
+  16: ["FindNextFileW", "WideCharToMultiByte"],
+  17: ["CloseHandle", "FindClose", "GetLastError", "WSAGetLastError", "closesocket"],
+  18: ["CreateDirectoryW", "GetLastError", "MultiByteToWideChar"],
+  19: ["DeleteFileW", "GetLastError", "MultiByteToWideChar", "RemoveDirectoryW"],
+  20: ["GetLastError", "MoveFileExW", "MultiByteToWideChar"],
+  21: ["CreateHardLinkW", "CreateSymbolicLinkW", "GetLastError", "MultiByteToWideChar"],
+  22: ["CloseHandle", "CreateFileW", "GetLastError", "MultiByteToWideChar", "SetFileTime"],
+  23: ["GetCurrentDirectoryW", "GetLastError", "WideCharToMultiByte"],
+  24: ["GetFileAttributesExW", "GetLastError", "MultiByteToWideChar", "SetFileAttributesW"],
+  25: ["GetLastError", "SetFilePointerEx"],
+  26: ["WSAGetLastError", "WSAStartup", "bind", "closesocket", "ioctlsocket", "listen", "socket"],
+  27: ["WSAGetLastError", "accept", "closesocket", "ioctlsocket"],
+  28: ["WSAGetLastError", "WSAStartup", "closesocket", "connect", "socket"],
+  29: ["WSAGetLastError", "shutdown"],
+  30: [],
+  31: [],
+  32: ["Sleep", "WSAGetLastError", "WSAPoll"],
 };
 
 export type Win32AbiSeamChunkReport = {
   readonly name: string;
   readonly rva: number;
   readonly slotIndex: number;
+  readonly kind: "audited_os_thunk" | "self_verified";
   readonly bytes: number;
   readonly iatCalls: readonly string[];
 };
@@ -85,6 +109,7 @@ export type VerifyWin32AbiSeamResult =
   | {
       readonly ok: true;
       readonly totalAuditedBytes: number;
+      readonly totalSelfVerifiedBytes: number;
       readonly maxThunkBytes: number;
       readonly chunkCount: number;
       readonly importsObserved: readonly string[];
@@ -171,6 +196,9 @@ export function verifyWin32X64AbiSeam(
   for (let i = 0; i < WIN32_X64_BCRYPT_IMPORTS.length; i++) {
     iatMap.set(WIN32_X64_BCRYPT_IAT_RVA + i * 8, WIN32_X64_BCRYPT_IMPORTS[i]!);
   }
+  for (let i = 0; i < WIN32_X64_WS2_32_IMPORTS.length; i++) {
+    iatMap.set(WIN32_X64_WS2_32_IAT_RVA + i * 8, WIN32_X64_WS2_32_IMPORTS[i]!);
+  }
 
   const chunkEntryRvas = new Set<number>();
   chunkEntryRvas.add(WIN32_X64_LAYOUT.coreRva); // _start -> core_main (0x4000)
@@ -179,14 +207,20 @@ export function verifyWin32X64AbiSeam(
   }
 
   let totalAuditedBytes = 0;
+  let totalSelfVerifiedBytes = 0;
   let maxThunkBytes = 0;
   const allImports = new Set<string>();
   const reports: Win32AbiSeamChunkReport[] = [];
 
   for (let ci = 0; ci < chunks.length; ci++) {
     const ch = chunks[ci]!;
+    const chunkKind = ch.kind ?? "audited_os_thunk";
     const bytes = parseWin32ShimChunkBytes(ch);
-    totalAuditedBytes += bytes.length;
+    if (chunkKind === "self_verified") {
+      totalSelfVerifiedBytes += bytes.length;
+    } else {
+      totalAuditedBytes += bytes.length;
+    }
     if (ch.slotIndex >= 0) {
       if (bytes.length > maxThunkBytes) maxThunkBytes = bytes.length;
       if (bytes.length > WIN32_X64_MAX_AUDITED_THUNK_BYTES) {
@@ -319,6 +353,8 @@ export function verifyWin32X64AbiSeam(
               message: `Direct call in '${ch.name}' targets unknown RVA 0x${absTarget.toString(16)}`,
             };
           }
+        } else if (ins.opName === "jmp" && ch.unwind === "leaf" && chunkEntryRvas.has(absTarget)) {
+          // Tail jump from leaf trampoline/wrapper to another verified shim chunk entry.
         } else if (!insnOffsets.has(absTarget)) {
           return {
             ok: false,
@@ -367,13 +403,21 @@ export function verifyWin32X64AbiSeam(
       const FRAME_ACTIVE = 1;
       const RSP_RESTORED = 2;
       const READY_RET = 3;
+      const prologFrameSize = bytes[11]!;
 
       const stateAt = new Map<number, number>();
+      const aliasAt = new Map<number, Set<string>>();
       const worklist: number[] = [4];
       stateAt.set(4, FRAME_ACTIVE);
+      aliasAt.set(4, new Set<string>());
       let hasReturnOrTrap = false;
 
-      const pushEdge = (targetIdx: number, nextState: number, fromOff: number): VerifyWin32AbiSeamResult | null => {
+      const pushEdge = (
+        targetIdx: number,
+        nextState: number,
+        fromOff: number,
+        nextAliases?: ReadonlySet<string>,
+      ): VerifyWin32AbiSeamResult | null => {
         if (targetIdx < 4 || targetIdx >= items.length) {
           return {
             ok: false,
@@ -384,8 +428,10 @@ export function verifyWin32X64AbiSeam(
           };
         }
         const prev = stateAt.get(targetIdx);
+        const incomingAlias = nextAliases ?? new Set<string>();
         if (prev === undefined) {
           stateAt.set(targetIdx, nextState);
+          aliasAt.set(targetIdx, new Set<string>(incomingAlias));
           worklist.push(targetIdx);
           return null;
         }
@@ -398,12 +444,24 @@ export function verifyWin32X64AbiSeam(
             message: `Inconsistent frame restoration state at join in '${ch.name}' (prev=${String(prev)}, next=${String(nextState)})`,
           };
         }
+        const curAlias = aliasAt.get(targetIdx);
+        if (curAlias !== undefined) {
+          let grew = false;
+          for (const r of incomingAlias) {
+            if (!curAlias.has(r)) {
+              curAlias.add(r);
+              grew = true;
+            }
+          }
+          if (grew) worklist.push(targetIdx);
+        }
         return null;
       };
 
       while (worklist.length > 0) {
         const idx = worklist.pop()!;
         const st = stateAt.get(idx)!;
+        const curAliases = aliasAt.get(idx) ?? new Set<string>();
         const it = items[idx]!;
 
         if (it.kind === "ud2") {
@@ -420,7 +478,9 @@ export function verifyWin32X64AbiSeam(
               message: `IAT call in '${ch.name}' occurs outside FRAME_ACTIVE state`,
             };
           }
-          const e = pushEdge(idx + 1, FRAME_ACTIVE, it.off);
+          const afterCallAliases = new Set<string>(curAliases);
+          for (const vr of ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11"]) afterCallAliases.delete(vr);
+          const e = pushEdge(idx + 1, FRAME_ACTIVE, it.off, afterCallAliases);
           if (e !== null) return e;
           continue;
         }
@@ -491,7 +551,71 @@ export function verifyWin32X64AbiSeam(
           };
         }
 
+        const nextAliases = new Set<string>(curAliases);
         if (ch.name !== "_start") {
+          // Reject any memory store that could overwrite the saved caller rbp ([rbp+0..+7]),
+          // saved return address ([rbp+8..+15]), or caller frame ([rbp+16+]).
+          for (let mi = 0; mi < ins.memAccess.length; mi++) {
+            const ma = ins.memAccess[mi]!;
+            if (ma.kind !== "write" && ma.kind !== "readwrite") continue;
+            const wBytes = ma.width > 0 ? ma.width : 8;
+            if (ma.base === "rbp") {
+              if (ma.index !== null || ma.disp >= 0 || ma.disp + wBytes > 0) {
+                return {
+                  ok: false,
+                  code: "win32-abi-seam-frame-clobber",
+                  chunk: ch.name,
+                  offset: it.off,
+                  message: `Chunk '${ch.name}' writes to caller-frame / saved-rbp slot via [rbp + ${String(ma.disp)}]`,
+                };
+              }
+            } else if (ma.base === "rsp") {
+              if (ins.opName !== "push" && (ma.index !== null || ma.disp < 0 || ma.disp + wBytes > prologFrameSize)) {
+                return {
+                  ok: false,
+                  code: "win32-abi-seam-frame-clobber",
+                  chunk: ch.name,
+                  offset: it.off,
+                  message: `Chunk '${ch.name}' writes outside local prolog frame via [rsp + ${String(ma.disp)}] (frame=${String(prologFrameSize)} B)`,
+                };
+              }
+            } else if (
+              (ma.base !== null && curAliases.has(normX64Reg(ma.base))) ||
+              (ma.index !== null && curAliases.has(normX64Reg(ma.index)))
+            ) {
+              return {
+                ok: false,
+                code: "win32-abi-seam-frame-clobber",
+                chunk: ch.name,
+                offset: it.off,
+                message: `Chunk '${ch.name}' writes through frame-pointer alias register '${ma.base ?? ma.index ?? "?"}'`,
+              };
+            }
+          }
+
+          // Track registers that alias `rbp`, `rsp`, or another frame-alias register
+          // (allowing `lea dst, [rbp - k]` strictly inside local frame when `k > 0` and no index).
+          const isSafeLocalLea =
+            ins.opName === "lea" &&
+            ins.memAccess.length === 1 &&
+            ins.memAccess[0]!.base === "rbp" &&
+            ins.memAccess[0]!.index === null &&
+            ins.memAccess[0]!.disp < 0;
+          const isLoad = ins.opName !== "lea" && ins.memAccess.some((m) => m.kind === "read" || m.kind === "readwrite");
+          const readsFrameAlias =
+            !isSafeLocalLea &&
+            !isLoad &&
+            ins.readsRegs.some((r) => {
+              const nr = normX64Reg(r);
+              return nr === "rbp" || nr === "rsp" || curAliases.has(nr);
+            });
+          for (let wi = 0; wi < ins.writesRegs.length; wi++) {
+            const nr = normX64Reg(ins.writesRegs[wi]!);
+            if (nr === "rsp" || nr === "rbp") continue;
+            if (readsFrameAlias) nextAliases.add(nr);
+            else nextAliases.delete(nr);
+          }
+
           for (let wi = 0; wi < ins.writesRegs.length; wi++) {
             const nr = normX64Reg(ins.writesRegs[wi]!);
             if (PORTABLE_X64_NON_RBP_CALLEE_SAVED.has(nr)) {
@@ -528,7 +652,7 @@ export function verifyWin32X64AbiSeam(
               message: `Jump target 0x${absTarget.toString(16)} not found in '${ch.name}'`,
             };
           }
-          const e = pushEdge(tIdx, FRAME_ACTIVE, it.off);
+          const e = pushEdge(tIdx, FRAME_ACTIVE, it.off, nextAliases);
           if (e !== null) return e;
         } else if (ins.branchTarget !== null && ins.opName !== "call") {
           const relDelta = ins.branchTarget - (ins.offset + ins.length);
@@ -543,12 +667,12 @@ export function verifyWin32X64AbiSeam(
               message: `Branch target 0x${absTarget.toString(16)} not found in '${ch.name}'`,
             };
           }
-          const e1 = pushEdge(tIdx, FRAME_ACTIVE, it.off);
+          const e1 = pushEdge(tIdx, FRAME_ACTIVE, it.off, nextAliases);
           if (e1 !== null) return e1;
-          const e2 = pushEdge(idx + 1, FRAME_ACTIVE, it.off);
+          const e2 = pushEdge(idx + 1, FRAME_ACTIVE, it.off, nextAliases);
           if (e2 !== null) return e2;
         } else {
-          const e = pushEdge(idx + 1, FRAME_ACTIVE, it.off);
+          const e = pushEdge(idx + 1, FRAME_ACTIVE, it.off, nextAliases);
           if (e !== null) return e;
         }
       }
@@ -592,10 +716,21 @@ export function verifyWin32X64AbiSeam(
       }
     }
 
+    if (chunkKind === "self_verified" && chunkIats.size > 0) {
+      return {
+        ok: false,
+        code: "win32-abi-seam-self-verified-iat-call",
+        chunk: ch.name,
+        offset: 0,
+        message: `self_verified chunk '${ch.name}' must not perform OS IAT calls (${Array.from(chunkIats).join(", ")})`,
+      };
+    }
+
     reports.push({
       name: ch.name,
       rva: ch.rva,
       slotIndex: ch.slotIndex,
+      kind: chunkKind,
       bytes: bytes.length,
       iatCalls: Array.from(chunkIats).sort(),
     });
@@ -614,6 +749,7 @@ export function verifyWin32X64AbiSeam(
   return {
     ok: true,
     totalAuditedBytes,
+    totalSelfVerifiedBytes,
     maxThunkBytes,
     chunkCount: chunks.length,
     importsObserved: Array.from(allImports).sort(),

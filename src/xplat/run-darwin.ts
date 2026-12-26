@@ -10,9 +10,10 @@
  *  - Normalized JSON run schema shared across Linux and macOS runners.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { slotOffset } from "./host-abi.ts";
 import {
@@ -329,7 +330,7 @@ export type RunDarwinPortableOptions = {
   readonly rodataBytes?: readonly number[];
   readonly allowedHostSlots: readonly string[];
   readonly argv?: readonly string[];
-  readonly stdin?: string;
+  readonly stdin?: string | Uint8Array;
   readonly cwd?: string;
   readonly timeoutMs?: number;
   readonly cpuSec?: number;
@@ -418,6 +419,58 @@ export function parseDarwinGuestExecJson(raw: string): DarwinRunResult {
     rejectedLabTrace: rec.rejectedLabTrace === true,
     ...(typeof errorVal === "string" ? { error: errorVal } : {}),
   };
+}
+
+const DARWIN_MODULE_URL: string = import.meta.url;
+
+function isRegularFilePath(path: string): boolean {
+  try {
+    const st = lstatSync(path);
+    return st.isFile() && !st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function installRootFromModuleUrl(moduleUrl: string): string | null {
+  try {
+    const filePath = fileURLToPath(moduleUrl);
+    return resolve(dirname(filePath), "..", "..");
+  } catch {
+    return null;
+  }
+}
+
+function isNodeHostBinary(execPath: string): boolean {
+  const name = basename(execPath).toLowerCase();
+  return name === "node" || name === "node.exe" || name === "nodejs";
+}
+
+/**
+ * Resolves `guest-exec-macos` / `guest-exec-darwin-arm64` strictly from the `zero`
+ * installation directory (beside a compiled `zero` binary or `<packageRoot>/dist/`),
+ * never from `process.cwd()` or any workspace path.
+ */
+export function resolveDarwinGuestExecHelper(
+  execPath: string = process.execPath,
+  moduleUrl: string = DARWIN_MODULE_URL,
+): string | null {
+  const candidates: string[] = [];
+  if (execPath.length > 0 && !isNodeHostBinary(execPath)) {
+    const execDir = resolve(dirname(execPath));
+    candidates.push(join(execDir, "guest-exec-darwin-arm64"));
+    candidates.push(join(execDir, "guest-exec-macos"));
+  }
+  const pkgRoot = installRootFromModuleUrl(moduleUrl);
+  if (pkgRoot !== null) {
+    candidates.push(join(pkgRoot, "dist", "guest-exec-darwin-arm64"));
+    candidates.push(join(pkgRoot, "dist", "guest-exec-macos"));
+  }
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i]!;
+    if (isRegularFilePath(c)) return c;
+  }
+  return null;
 }
 
 /**
@@ -536,8 +589,8 @@ export function runDarwinPortableNative(opts: RunDarwinPortableOptions): DarwinR
     };
   }
 
-  const helper = opts.guestExecPath ?? join(process.cwd(), "dist", "guest-exec-macos");
-  if (!existsSync(helper)) {
+  const helper = opts.guestExecPath ?? resolveDarwinGuestExecHelper();
+  if (helper === null || !existsSync(helper)) {
     return {
       ok: false,
       outcome: "exec_error",
@@ -553,7 +606,10 @@ export function runDarwinPortableNative(opts: RunDarwinPortableOptions): DarwinR
       sandbox: sandboxMode,
       rejectedLabTrace: false,
       receipt: packed.receipt,
-      error: `guest-exec-macos helper not found at ${helper}`,
+      error:
+        helper === null
+          ? "darwin-guest-exec-missing: guest-exec-darwin-arm64 / guest-exec-macos not found in zero install directory"
+          : `guest-exec-macos helper not found at ${helper}`,
     };
   }
 
@@ -593,14 +649,20 @@ export function runDarwinPortableNative(opts: RunDarwinPortableOptions): DarwinR
     }
 
     const maxOut = opts.maxOutputBytes ?? 65536;
+    const stdinLatin1 =
+      opts.stdin === undefined
+        ? ""
+        : typeof opts.stdin === "string"
+          ? Buffer.from(opts.stdin, "utf8").toString("latin1")
+          : Buffer.from(opts.stdin).toString("latin1");
     const res = spawnSync(helper, args, {
-      encoding: "utf8",
-      input: opts.stdin ?? "",
+      encoding: "latin1",
+      input: stdinLatin1,
       timeout: (opts.timeoutMs ?? 5000) + 5000,
       // stdout + stderr can each reach maxOutputBytes and expand up to 6x under \u00XX escapes.
       maxBuffer: Math.max(16 * 1024 * 1024, maxOut * 14 + 65536),
     });
-    const stdoutText = typeof res.stdout === "string" ? res.stdout : "";
+    const stdoutText = typeof res.stdout === "string" ? Buffer.from(res.stdout, "latin1").toString("utf8") : "";
     const stderrText = typeof res.stderr === "string" ? res.stderr : "";
     if (res.error !== undefined || stdoutText.trim().length === 0) {
       const errDetail =

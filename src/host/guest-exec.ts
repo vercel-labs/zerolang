@@ -366,12 +366,38 @@ function buildRoot(): string {
 }
 
 /**
- * The places the helper may live, most trusted first: beside the running evaluator, then
- * the build directory of this module. Neither depends on the working directory.
+ * Release asset filename for the Linux `guest-exec` binary on this host architecture,
+ * or `""` when no platform-suffixed release asset applies.
  */
-export function helperCandidates(): string[] {
+export function guestReleaseAssetName(
+  platform: string = process.platform,
+  arch: string = process.arch,
+): string {
+  if (platform !== "linux") return "";
+  if (arch === "x64") return "guest-exec-linux-x64";
+  if (arch === "arm64") return "guest-exec-linux-arm64";
+  return "";
+}
+
+/**
+ * The places the helper may live, most trusted first: beside the running evaluator (under its
+ * canonical name or platform release-asset name), then the build directory of this module.
+ * Neither depends on the working directory.
+ */
+export function helperCandidates(
+  execPath: string = process.execPath,
+  platform: string = process.platform,
+  arch: string = process.arch,
+): string[] {
   const name: string = DEFAULT_ARCH.guestHelperName;
-  return [join(dirname(process.execPath), name), join(buildRoot(), "dist", name)];
+  const execDir: string = dirname(execPath);
+  const out: string[] = [join(execDir, name)];
+  const releaseAsset: string = guestReleaseAssetName(platform, arch);
+  if (releaseAsset !== "" && releaseAsset !== name) {
+    out.push(join(execDir, releaseAsset));
+  }
+  out.push(join(buildRoot(), "dist", name));
+  return out;
 }
 
 /**
@@ -705,6 +731,19 @@ function isArm64Elf(elf: Uint8Array): boolean {
 
 const MAX_GUEST_LEAF_CODE_BYTES = 65536;
 
+export function shouldUseArm64LeafEmu(
+  archId: string,
+  nativeArm64Linux: boolean,
+  hasBinary: boolean,
+  req: Pick<GuestRequest, "regs" | "rwInput" | "dumpInput">,
+): boolean {
+  if (archId !== AARCH64_ARCH.id) return false;
+  if (!nativeArm64Linux || !hasBinary) return true;
+  // The native Linux arm64 C helper explicitly refuses `--regs`; route single-call v2 case
+  // requests to the built-in AArch64 emulator even when native `guest-exec` is installed.
+  return req.regs !== undefined || req.rwInput === true || req.dumpInput === true;
+}
+
 export function runGuest(req: GuestRequest): RunReply {
   const refusal: Failure = debugRefusal(req.breakOffsets, req.watchpoints);
   if (refusal.error !== "") {
@@ -835,21 +874,23 @@ export function runGuest(req: GuestRequest): RunReply {
     };
   }
   const binary: string = guestBinaryPath();
-  if (archId === AARCH64_ARCH.id && (!isNativeArm64Linux() || binary === "")) {
-    /* The emulator runs one buffer through the leaf ABI and has no entry-register table and
-     * no writable data mapping, so case options are refused instead of being dropped: a
-     * reply that looked successful while ignoring them would be a wrong answer. */
+  if (shouldUseArm64LeafEmu(archId, isNativeArm64Linux(), binary !== "", req)) {
+    /* The emulator runs single-call leaves with optional entry registers and writable/dumped
+     * input buffers, while multi-call, syscall, pipe, vector, and fixed-address modes stay
+     * refused fail-closed instead of being silently dropped. */
     if (
-      req.regs !== undefined ||
-      req.rwInput === true ||
-      req.dumpInput === true ||
       (req.calls !== undefined && req.calls.length > 0) ||
-      (req.leafSyscalls !== undefined && req.leafSyscalls.length > 0)
+      (req.leafSyscalls !== undefined && req.leafSyscalls.length > 0) ||
+      (req.vecs !== undefined && Object.keys(req.vecs).length > 0) ||
+      req.readVecs === true ||
+      req.pipeIn !== undefined ||
+      req.pipeOut === true ||
+      req.inputAddr !== undefined
     ) {
       return {
         run: emptyRun(),
         error: "case-mode-unsupported",
-        detail: "the built-in AArch64 emulator has no entry-register, multi-call, syscall or case-data mode",
+        detail: "the built-in AArch64 emulator has no multi-call, syscall, pipe, vector, or fixed-address mode",
         verified: false,
         verification: null,
       };
@@ -883,8 +924,19 @@ export function runGuest(req: GuestRequest): RunReply {
       verified: verification !== null,
       coverage: req.coverage ?? null,
       foreign: emuForeign,
+      regs: req.regs,
+      rwInput: req.rwInput,
+      dumpInput: req.dumpInput,
+      maxInput: req.maxInput,
     });
-    return { run: emu.run, error: emu.error, detail: emu.detail, verified: emu.verified, verification: null };
+    return {
+      run: emu.run,
+      error: emu.error,
+      detail: emu.detail,
+      verified: emu.verified,
+      verification: null,
+      inputAfter: emu.inputAfter ?? null,
+    };
   }
   const wantCov = (req.coverage !== undefined && req.coverage !== null) || req.collectCoverage === true;
   if (wantCov) {

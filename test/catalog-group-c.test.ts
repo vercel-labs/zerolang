@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -77,7 +77,11 @@ test("all 16 Group C bundles pass catalog validate with exact digests, hex parit
     assert.equal(report.id, spec.id);
     assert.equal(report.version, "0.0.0");
     assert.equal(report.codeBytes, spec.expectedBytes);
-    assert.equal(report.checkedFiles, 6);
+    const expectedFiles =
+      6 +
+      (existsSync(join(spec.dir, "spec.json")) ? 1 : 0) +
+      (existsSync(join(spec.dir, "proof", "x86_64", "proof.json")) ? 1 : 0);
+    assert.equal(report.checkedFiles, expectedFiles);
 
     const contract = JSON.parse(readFileSync(join(spec.dir, "contract.json"), "utf8")) as {
       verification_mode: string;

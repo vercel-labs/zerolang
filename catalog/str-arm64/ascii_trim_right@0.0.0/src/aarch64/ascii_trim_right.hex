@@ -1,0 +1,15 @@
+0000: e2 03 01 aa  ; mov x2, x1
+0004: 82 01 00 b4  ; loop: cbz x2, done
+0008: 42 04 00 d1  ; sub x2, x2, #1
+000c: 5f 00 01 eb  ; cmp x2, x1
+0010: 22 01 00 54  ; b.hs done
+0014: 04 68 62 38  ; ldrb w4, [x0, x2]
+0018: 9f 80 00 71  ; cmp w4, #0x20
+001c: 80 00 00 54  ; b.eq next
+0020: 85 24 00 51  ; sub w5, w4, #9
+0024: bf 10 00 71  ; cmp w5, #4
+0028: 48 00 00 54  ; b.hi restore
+002c: f6 ff ff 17  ; next: b loop
+0030: 42 04 00 91  ; restore: add x2, x2, #1
+0034: e0 03 02 aa  ; done: mov x0, x2
+0038: c0 03 5f d6  ; ret

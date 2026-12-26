@@ -96,6 +96,32 @@ const ARM64_CALLER_SAVED: readonly string[] = [
 const VAL_TOP: AbsVal = { kind: "top" };
 const VAL_UNDEF: AbsVal = { kind: "undef" };
 
+const X64_FLAG_WRITING_OPS: ReadonlySet<string> = new Set([
+  "add", "sub", "adc", "sbb", "and", "or", "xor", "inc", "dec", "neg",
+  "cmp", "test", "mul", "imul", "div", "idiv",
+  "shl", "sal", "shr", "sar", "rol", "ror", "rcl", "rcr",
+  "bsf", "bsr", "popcnt", "tzcnt", "lzcnt",
+  "bt", "bts", "btr", "btc", "xadd", "cmpxchg",
+  "clc", "stc", "cmc", "popfq",
+  "andn", "blsi", "blsmsk", "blsr", "bzhi", "bextr",
+  "comiss", "comisd", "ucomiss", "ucomisd",
+  "vptest", "kortestb", "kortestw", "kortestd", "kortestq",
+  "scasb", "scasw", "scasd", "scasq", "cmpsb", "cmpsw", "cmpsq",
+  "syscall", "call",
+]);
+
+const ARM64_FLAG_WRITING_OPS: ReadonlySet<string> = new Set([
+  "adds", "subs", "adcs", "sbcs", "ands", "bics",
+  "cmn", "cmp", "tst", "fcmp", "fcmpe", "ccmp", "ccmn", "negs", "ngcs",
+]);
+
+/** True whenever an instruction can modify condition flags and must kill any prior compare fact. */
+function killsCmpFact(isa: IsaId, insn: DecodedInsn): boolean {
+  if (insn.flagEffect !== "none") return true;
+  if (isa === "x86_64") return X64_FLAG_WRITING_OPS.has(insn.opName);
+  return ARM64_FLAG_WRITING_OPS.has(insn.opName);
+}
+
 function fail(code: string, offset: number, message: string): WriteSafetyFailure {
   return { ok: false, code, offset, message };
 }
@@ -1089,7 +1115,7 @@ export function verifyWriteSafety(opts: VerifyCoreOptions): WriteSafetyResult {
         } else {
           next.cmpFact = null;
         }
-      } else if (insn.flagEffect !== "none") {
+      } else if (killsCmpFact(isa, insn)) {
         next.cmpFact = null;
       }
 
