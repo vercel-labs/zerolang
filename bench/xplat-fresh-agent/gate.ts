@@ -36,10 +36,12 @@ import { fileURLToPath } from "node:url";
 
 import { parseHexInput } from "../../src/verify/parse-hex.ts";
 import {
+  deriveLinuxPortableSyscallAllowlist,
   packDarwinArm64PortableMachO,
   packLinuxPortableElf,
   packWin32Arm64PortablePe,
   packWin32X64PortablePe,
+  resolveLinuxGuestExecHelper,
   runArm64PortableEmulated,
   verifyCore,
   verifyDarwinArm64MachORederivation,
@@ -343,6 +345,8 @@ export function replayCandidateCrossOs(opts: {
   readonly cases: readonly CrossOsReplayCase[];
   /** Optional host override for testing fail-closed behavior on non-linux-x64 hosts. */
   readonly hostOverride?: { readonly platform: string; readonly arch: string };
+  /** Optional Linux guest-exec helper path override (null forces fail-closed missing-helper path in tests). */
+  readonly linuxGuestExecPath?: string | null;
 }): CrossOsReplayResult {
   const parsed = parseHexInput(opts.coreHex);
   if (!parsed.ok) {
@@ -437,24 +441,100 @@ export function replayCandidateCrossOs(opts: {
     }
 
     if (opts.cases.length > 0 && hostPlatform === "linux" && hostArch === "x64") {
+      const helper =
+        opts.linuxGuestExecPath !== undefined ? opts.linuxGuestExecPath : resolveLinuxGuestExecHelper();
+      if (helper === null || !existsSync(helper)) {
+        return {
+          ok: false,
+          code: "guest-exec-missing",
+          message: "guest-exec sandbox helper not found in zero install directory; refusing unsandboxed Linux candidate replay",
+        };
+      }
+      const allow = deriveLinuxPortableSyscallAllowlist(opts.allowedHostSlots);
+      if (!allow.ok) {
+        return { ok: false, code: allow.code, message: allow.message };
+      }
       const tmp = mkdtempSync(join(tmpdir(), "zl-fa-replay-x64-"));
       try {
         const bin = join(tmp, "prog");
+        const stdinPath = join(tmp, "stdin.bin");
         writeFileSync(bin, lin.image);
         chmodSync(bin, 0o755);
         for (let i = 0; i < opts.cases.length; i++) {
           const tc = opts.cases[i]!;
-          const run = spawnSync(bin, [], {
-            input: tc.stdin,
+          const stdinBuf = Buffer.from(tc.stdin, "utf8");
+          writeFileSync(stdinPath, stdinBuf);
+          const geArgs = [
+            "--elf",
+            bin,
+            "--elf-mode",
+            "static-pie",
+            "--stdin",
+            stdinPath,
+            "--timeout-ms",
+            "5000",
+            "--cpu-ms",
+            "5000",
+            "--rss-bytes",
+            String(64 * 1024 * 1024),
+            "--stdout-cap",
+            String(262144),
+            "--stderr-cap",
+            String(65536),
+            "--max-code",
+            String(1024 * 1024),
+            "--max-input",
+            String(Math.max(4096, stdinBuf.length)),
+            "--stack-bytes",
+            String(256 * 1024),
+            "--allow-syscalls",
+            allow.names.join(","),
+            "--require-namespaces",
+          ];
+          const run = spawnSync(helper, geArgs, {
             encoding: "utf8",
-            timeout: 5000,
+            timeout: 10_000,
             env: {},
+            cwd: tmp,
           });
-          if (run.status !== tc.expected_exit || run.stdout !== tc.expected_stdout) {
+          if (run.error !== undefined || typeof run.stdout !== "string" || run.stdout.trim().length === 0) {
             return {
               ok: false,
               code: "replay-case-failed",
-              message: `case '${tc.name}' failed on linux-x86_64 (exit=${String(run.status)})`,
+              message: `case '${tc.name}' failed to execute inside guest-exec on linux-x86_64`,
+            };
+          }
+          const parsedRun = JSON.parse(run.stdout.trim()) as {
+            ok?: boolean;
+            outcome?: string;
+            exit?: number;
+            stdout?: string;
+            stdoutTruncated?: boolean;
+            isolation?: { seccomp?: boolean; namespaces?: boolean };
+          };
+          const isolated = parsedRun.isolation?.seccomp === true && parsedRun.isolation?.namespaces === true;
+          if (!isolated) {
+            return {
+              ok: false,
+              code: "guest-exec-unisolated",
+              message: `case '${tc.name}' did not confirm seccomp + namespace isolation`,
+            };
+          }
+          const outText =
+            typeof parsedRun.stdout === "string" && parsedRun.stdout.length > 0
+              ? Buffer.from(parsedRun.stdout, "hex").toString("utf8")
+              : "";
+          if (
+            parsedRun.ok !== true ||
+            parsedRun.outcome !== "exited" ||
+            parsedRun.exit !== tc.expected_exit ||
+            parsedRun.stdoutTruncated === true ||
+            outText !== tc.expected_stdout
+          ) {
+            return {
+              ok: false,
+              code: "replay-case-failed",
+              message: `case '${tc.name}' failed on linux-x86_64 (outcome=${String(parsedRun.outcome)}, exit=${String(parsedRun.exit)})`,
             };
           }
           localCasesPassed += 1;

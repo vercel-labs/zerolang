@@ -106,8 +106,9 @@ test("replayCandidateCrossOs enforces zero OS bytes, identical core/rodata diges
   ];
 
   // Positive x86_64: packs unchanged for linux-x86_64 + win32-x86_64 with identical core_sha256.
-  // Functional cases run on linux/x64 hosts; non-linux-x64 hosts run static pack-only check (PR #953 review r5056514948).
-  const canRunX64Native = process.platform === "linux" && process.arch === "x64";
+  // Functional cases run on linux/x64 hosts inside mandatory guest-exec (when dist/guest-exec is built).
+  const canRunX64Native =
+    process.platform === "linux" && process.arch === "x64" && existsSync(join(ROOT, "dist", "guest-exec"));
   const x64 = replayCandidateCrossOs({
     isa: "x86_64",
     coreHex: PORTABLE_CAT_X64.hex,
@@ -122,6 +123,18 @@ test("replayCandidateCrossOs enforces zero OS bytes, identical core/rodata diges
     assert.equal(x64.zero_os_bytes, true);
     if (canRunX64Native) assert.equal(x64.local_cases_passed, 2);
   }
+
+  // Missing Linux guest-exec helper MUST fail closed (never fall back to unsandboxed host execution).
+  const missingHelper = replayCandidateCrossOs({
+    isa: "x86_64",
+    coreHex: PORTABLE_CAT_X64.hex,
+    allowedHostSlots: PORTABLE_CAT_X64.allowedHostSlots,
+    cases,
+    hostOverride: { platform: "linux", arch: "x64" },
+    linuxGuestExecPath: null,
+  });
+  assert.equal(missingHelper.ok, false);
+  if (!missingHelper.ok) assert.equal(missingHelper.code, "guest-exec-missing");
 
   // Env isolation regression: candidate executed on linux/x64 MUST see envc === 0 (no inherited host env vars).
   if (canRunX64Native) {

@@ -483,6 +483,39 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
       assert.equal(truncJson.failed, 1);
       assert.equal(truncJson.cases[0]?.stdout_match, false);
       assert.ok((truncJson.cases[0]?.message ?? "").includes("truncated"));
+
+      // Mandatory --require-namespaces isolation: a core calling host_open("escaped.txt", CREAT|WRONLY, 0644)
+      // MUST NOT create any file in the caller's working directory.
+      const openProbeHex = join(workDir, "open-probe-x64.hex");
+      // rodata at +0x14000 holds "escaped.txt" (11 bytes)
+      // 0x00: lea rdi, [rip + 0x13ff9] -> 0x14000 (7 B)
+      // 0x07: mov esi, 11 (5 B)
+      // 0x0c: mov edx, 0x12 (CREAT|WRONLY) (5 B)
+      // 0x11: mov ecx, 0x1a4 (0644) (5 B)
+      // 0x16: call -0xd0 (host_open, rel32 = -0xd0 - 0x1b = -0xeb = 0xffffff15) (5 B)
+      // 0x1b: xor edi, edi (2 B)
+      // 0x1d: call -0x10 (host_exit, rel32 = -0x10 - 0x22 = -0x32 = 0xffffffce) (5 B)
+      writeFileSync(
+        openProbeHex,
+        "48 8d 3d f9 3f 01 00\nbe 0b 00 00 00\nba 12 00 00 00\nb9 a4 01 00 00\ne8 15 ff ff ff\n31 ff\ne8 ce ff ff ff\n",
+        "utf8",
+      );
+      const escapeProbe = runCli([
+        "xplat-run",
+        "--target",
+        "linux-x86_64",
+        "--mode",
+        "native",
+        "--file",
+        openProbeHex,
+        "--rodata-hex",
+        Buffer.from("escaped.txt", "utf8").toString("hex"),
+        "--slots",
+        "host_exit,host_open",
+      ]);
+      assert.equal(escapeProbe.status, 0, escapeProbe.stdout + escapeProbe.stderr);
+      assert.equal(existsSync(join(ROOT, "escaped.txt")), false);
+      assert.equal(existsSync(join(workDir, "escaped.txt")), false);
     }
 
     // Binary --stdin-hex also survives virtual host emulation byte-for-byte.

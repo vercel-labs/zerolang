@@ -907,6 +907,11 @@ type RawLinuxGuestExecJson = {
   stderr?: string;
   stdoutTruncated?: boolean;
   stderrTruncated?: boolean;
+  isolation?: {
+    seccomp?: boolean;
+    namespaces?: boolean;
+    root?: boolean;
+  };
   error?: string;
 };
 
@@ -1198,7 +1203,7 @@ function executePortableCoreOnce(opts: {
         String(256 * 1024),
         "--allow-syscalls",
         allow.names.join(","),
-        "--allow-no-namespaces",
+        "--require-namespaces",
       ];
       for (let ai = 0; ai < opts.argv.length; ai++) {
         geArgs.push("--argv", opts.argv[ai]!);
@@ -1256,7 +1261,27 @@ function executePortableCoreOnce(opts: {
       const stdoutTruncated = parsed.stdoutTruncated === true;
       const stderrTruncated = parsed.stderrTruncated === true;
       const outcome = typeof parsed.outcome === "string" ? parsed.outcome : "error";
-      const okFlag = parsed.ok === true && outcome === "exited";
+      const isolated =
+        parsed.isolation !== undefined &&
+        parsed.isolation.seccomp === true &&
+        parsed.isolation.namespaces === true;
+      if (outcome === "exited" && !isolated) {
+        return {
+          ok: false,
+          target: opts.target,
+          mode: "native",
+          outcome: "refused",
+          exit: null,
+          stdout: "",
+          stdout_hex: "",
+          stderr: "",
+          core_sha256: coreSha,
+          verified_subject_digest: packed.receipt.verified_subject_digest,
+          code: "guest-exec-unisolated",
+          message: "guest-exec did not confirm both seccomp and namespace isolation",
+        };
+      }
+      const okFlag = parsed.ok === true && outcome === "exited" && isolated;
       return {
         ok: okFlag,
         target: opts.target,
