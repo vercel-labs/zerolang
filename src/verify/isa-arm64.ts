@@ -227,6 +227,33 @@ export const LEAF_ARM64_PROFILE: Arm64LeafProfile = {
   callerSaved: ARM64_CALLER_SAVED,
 };
 
+export const FUNC_ARM64_V2_PROFILE: Arm64LeafProfile = {
+  id: "zerolang-func-arm64-v2",
+  target: "linux-aarch64",
+  abi: "zerolang-func-arm64-v2",
+  maxLeafBytes: 4096,
+  maxInputBytes: 4096,
+  maxStackBytes: 512,
+  maxFrameBytes: 512,
+  maxLocalBytes: 512,
+  redZoneBytes: 0,
+  widenCap: 131072,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: ARM64_TRAP_BYTES[0] as number,
+  trapWord: ARM64_TRAP_WORD,
+  trapBytes: ARM64_TRAP_BYTES,
+  stackReg: "sp",
+  linkReg: "x30",
+  frameReg: "x29",
+  inputPointerReg: "x0",
+  inputLengthReg: "x1",
+  resultReg: "x0",
+  forbiddenRegs: ARM64_FORBIDDEN_REGS,
+  calleeSaved: ARM64_CALLEE_SAVED,
+  calleeSavedSimd: ARM64_CALLEE_SAVED_SIMD,
+  callerSaved: ARM64_CALLER_SAVED,
+};
+
 export const NEON_ARM64_PROFILE: Arm64LeafProfile = {
   id: "zerolang-neon-arm64-v1",
   target: "linux-aarch64",
@@ -323,6 +350,7 @@ function touchesForbiddenReg(insn: PolicyInsn, forbidden: readonly string[]): st
 
 function baseArm64ProfileById(baseId: string): Arm64LeafProfile | null {
   if (baseId === LEAF_ARM64_PROFILE.id) return LEAF_ARM64_PROFILE;
+  if (baseId === FUNC_ARM64_V2_PROFILE.id) return FUNC_ARM64_V2_PROFILE;
   if (baseId === NEON_ARM64_PROFILE.id) return NEON_ARM64_PROFILE;
   return null;
 }
@@ -394,6 +422,14 @@ function arm64FormTableVerdict(profileId: string, insn: PolicyInsn): PolicyVerdi
  */
 export function arm64LeafProfileVerdict(insn: PolicyInsn): PolicyVerdict {
   return arm64FormTableVerdict("zerolang-leaf-arm64-v1", insn);
+}
+
+/**
+ * The `zerolang-func-arm64-v2` allowlist policy: baseline A64 scalar plus carry arithmetic
+ * (`adc`, `adcs`, `sbc`, `sbcs`, `ngc`, `ngcs`) for functions up to 4096 B.
+ */
+export function arm64FuncV2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  return arm64FormTableVerdict("zerolang-func-arm64-v2", insn);
 }
 
 /**

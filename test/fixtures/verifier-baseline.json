@@ -4,7 +4,7 @@
     "bundles_total": 193,
     "bundles_catalog_verify_ok": 192,
     "bundles_catalog_verify_refused": 1,
-    "examples_total": 27
+    "examples_total": 28
   },
   "bundles": [
     {
@@ -5120,6 +5120,36 @@
           "ok": false,
           "code": "opcode-not-allowed",
           "offset": 173
+        }
+      }
+    },
+    {
+      "name": "hot-loop",
+      "kind": "leaf",
+      "target": "linux-x86_64",
+      "profile": "zerolang-avx2-v1",
+      "file": "src/x86_64/adler32_avx2.hex",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "fmt_check": {
+          "status": 0,
+          "ok": true,
+          "code": "format-ok"
+        },
+        "lint": {
+          "status": 0,
+          "ok": true,
+          "code": "lint-clean"
+        },
+        "verify_leaf": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
         }
       }
     },
