@@ -34,6 +34,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "movsx", prefixes: ["movsx", "movsxd"] },
   { opClass: "lea", prefixes: ["lea"] },
   { opClass: "alu", prefixes: ["add", "sub", "and", "or", "xor"] },
+  { opClass: "adc", prefixes: ["adc"] },
   { opClass: "sbb", prefixes: ["sbb"] },
   { opClass: "cmp", prefixes: ["cmp"] },
   { opClass: "test", prefixes: ["test"] },

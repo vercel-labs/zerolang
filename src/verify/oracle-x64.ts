@@ -166,6 +166,7 @@ function oneByteMap(): (Form | null)[] {
   const alu: { base: number; mnemonic: string }[] = [
     { base: 0x00, mnemonic: "add" },
     { base: 0x08, mnemonic: "or" },
+    { base: 0x10, mnemonic: "adc" },
     { base: 0x18, mnemonic: "sbb" },
     { base: 0x20, mnemonic: "and" },
     { base: 0x28, mnemonic: "sub" },
@@ -299,7 +300,7 @@ function notInLongMode(): Map<number, string> {
 const NOT_IN_LONG_MODE: Map<number, string> = notInLongMode();
 
 /** The group-1 arithmetic mnemonics, by the ModRM /reg field. */
-const GROUP1_NAMES: readonly string[] = ["add", "or", "", "sbb", "and", "sub", "xor", "cmp"];
+const GROUP1_NAMES: readonly string[] = ["add", "or", "adc", "sbb", "and", "sub", "xor", "cmp"];
 
 /** The group-2 shift mnemonics, by the ModRM /reg field. */
 const GROUP2_NAMES: readonly string[] = ["rol", "ror", "", "", "shl", "shr", "", "sar"];
