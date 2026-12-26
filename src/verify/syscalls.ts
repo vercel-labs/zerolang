@@ -824,7 +824,9 @@ function isPureReturnSafeBody(insns: readonly DecodedInsn[], arch: ArchDescripto
           return false;
         }
       } else if (arch.id === "linux-aarch64") {
-        if (insn.opName !== "ret" || insn.srcReg !== "x30") {
+        const isPlainRet = insn.opName === "ret" && insn.srcReg === "x30";
+        const isPacRet = insn.opName === "retaa" || insn.opName === "retab";
+        if (!isPlainRet && !isPacRet) {
           return false;
         }
       } else {
@@ -846,7 +848,16 @@ function isPureReturnSafeBody(insns: readonly DecodedInsn[], arch: ArchDescripto
         return false;
       }
     } else if (arch.id === "linux-aarch64") {
-      if (writesRegister(arch, "x30", insn)) {
+      // PAC sign/authenticate instructions (`paciasp`/`pacibsp`/`autiasp`/`autibsp`) preserve
+      // entry `x30` identity (verified by strict PAC pairing + stack balance); any other write
+      // to `x30` (including `xpaclri`, `adr x30`, `mov x30`, `ldr x30`, or `bl`) could forge
+      // an arbitrary return target (e.g. a certified switch dispatch instruction).
+      const isPacSignOrAuth =
+        insn.opName === "paciasp" ||
+        insn.opName === "pacibsp" ||
+        insn.opName === "autiasp" ||
+        insn.opName === "autibsp";
+      if (!isPacSignOrAuth && writesRegister(arch, "x30", insn)) {
         return false;
       }
     } else {
@@ -1468,25 +1479,35 @@ function analyzeAuthoredSyscalls(
     }
   }
 
-  /* A return instruction transfers control to an address this scan does not see. On variable-length
-   * ISAs (`arch.insnAlign === 1`, x86-64), even without an allowlist or trusted syscall span, a
-   * forged return can jump into mid-instruction operand bytes (e.g. a hidden `int 0x80` / `cd 80`),
-   * so return-target safety is enforced unconditionally on x86-64; on fixed-width 4-byte ISAs
-   * (AArch64), every instruction boundary is aligned, so return-target safety is enforced whenever
-   * `proveConstants || hasTrustedSpan`, keeping valid `paciasp ... retaa` leaves accepted. */
-  if (proveConstants || hasTrustedSpan || arch.insnAlign === 1) {
-    // Enforce return-target soundness: any return instruction can transfer control to an
-    // attacker-chosen address (interior instruction bytes, bypassed constant setup, or an
-    // audited entry) unless its entire span is entered exclusively via direct `call`/`bl` at
-    // offset 0 and never modifies the return address (`[rsp]` on x86-64, `x30` on AArch64).
+  /* A return instruction transfers control to an address this scan does not see. Enforce
+   * return-target soundness unconditionally on every architecture (both x86-64 and AArch64):
+   * - On x86-64, a forged return can land on mid-instruction operand bytes (e.g. hidden `int 0x80`)
+   *   or a stack-writing span can `jmp`/fall-through into a pure `ret` span.
+   * - On AArch64, overwriting `x30` and executing `ret` can jump directly to any aligned
+   *   instruction, including a certified switch's indirect-dispatch `br xN` (bypassing bounds checks).
+   * Therefore, every span containing a return must preserve the hardware return address (`[rsp]`
+   * on x86-64, `x30` on AArch64), AND every transitive non-call predecessor reaching it via
+   * cross-span jumps or fallthrough must also leave the return address untouched. */
+  {
     const hasCallToStart = new Set<string>();
     const hasUnsafeReturnEntry = new Set<string>();
+    const nonCallPreds = new Map<string, Set<string>>();
+    const decodedById = new Map<string, { span: SyscallSpan; insns: readonly DecodedInsn[]; firstRetOffset: number | null }>();
+    const addNonCallPred = (dstId: string, srcId: string): void => {
+      let set = nonCallPreds.get(dstId);
+      if (set === undefined) {
+        set = new Set<string>();
+        nonCallPreds.set(dstId, set);
+      }
+      set.add(srcId);
+    };
     /* The program entry is recorded apart from an entry some transfer creates: the loader
      * starts it with the initial stack (`argc` on x86-64, `x30` on AArch64), so a pure body
      * keeps whatever that stack holds, which is never an address in this image. */
     const hasEntryPoint = new Set<string>();
     for (let s = 0; s < allDecoded.length; s++) {
       const item = allDecoded[s]!;
+      decodedById.set(item.span.span_id, item);
       if (item.span.allowed_edges !== undefined && item.span.allowed_edges.length > 0) {
         const onlyEntryStart =
           !proveConstants &&
@@ -1518,6 +1539,7 @@ function analyzeAuthoredSyscalls(
           last !== null && (last.terminates || last.branchKind === "jmp" || isReturnInsn(last));
         if (stopsFallthrough === false) {
           hasUnsafeReturnEntry.add(curr.span.span_id);
+          addNonCallPred(curr.span.span_id, prev.span.span_id);
         }
       }
     }
@@ -1541,10 +1563,38 @@ function analyzeAuthoredSyscalls(
             hasCallToStart.add(dst.span.span_id);
           } else {
             hasUnsafeReturnEntry.add(dst.span.span_id);
+            addNonCallPred(dst.span.span_id, src.span.span_id);
           }
         }
       }
     }
+    const pureSpanCache = new Map<string, boolean>();
+    const isSpanPureReturnSafe = (spanId: string): boolean => {
+      const cached = pureSpanCache.get(spanId);
+      if (cached !== undefined) return cached;
+      const rec = decodedById.get(spanId);
+      const ok = rec !== undefined && isPureReturnSafeBody(rec.insns, arch);
+      pureSpanCache.set(spanId, ok);
+      return ok;
+    };
+    const allNonCallPredsPure = (startSpanId: string): string | null => {
+      const visited = new Set<string>([startSpanId]);
+      const queue: string[] = [startSpanId];
+      while (queue.length > 0) {
+        const cur = queue.pop() as string;
+        const preds = nonCallPreds.get(cur);
+        if (preds === undefined) continue;
+        for (const predId of preds) {
+          if (visited.has(predId)) continue;
+          visited.add(predId);
+          if (!isSpanPureReturnSafe(predId)) {
+            return predId;
+          }
+          queue.push(predId);
+        }
+      }
+      return null;
+    };
     for (let s = 0; s < allDecoded.length; s++) {
       const item = allDecoded[s]!;
       if (item.firstRetOffset === null) {
@@ -1609,12 +1659,14 @@ function analyzeAuthoredSyscalls(
           callOnlyEntry = called && reachedByTransfer === false;
         }
       }
-      /* The body rule is the same with and without an allowlist: a return is only sound in a
-       * call-only span that cannot touch the return address, so the span may not call, write
-       * memory or the stack pointer, or issue a syscall. */
-      const pureBody: boolean = isPureReturnSafeBody(item.insns, arch);
+      /* The body rule is the same with and without an allowlist: a return is only sound when
+       * the span cannot touch the return address AND (for syscall-free images) every non-call
+       * cross-span jump/fallthrough predecessor reaching it also leaves the return slot untouched. */
+      const pureBody: boolean = isSpanPureReturnSafe(item.span.span_id);
       const requireCallOnly = proveConstants || hasTrustedSpan;
-      if ((requireCallOnly && callOnlyEntry === false) || pureBody === false) {
+      const unsafePredId = !requireCallOnly ? allNonCallPredsPure(item.span.span_id) : null;
+      const nonCallEntryUnsafe = !requireCallOnly && unsafePredId !== null;
+      if ((requireCallOnly && callOnlyEntry === false) || pureBody === false || nonCallEntryUnsafe) {
         return {
           provedBySpan,
           globalBlockReason:
@@ -1624,7 +1676,9 @@ function analyzeAuthoredSyscalls(
               ? " prevents proving constant syscall numbers"
               : hasTrustedSpan
                 ? " could enter a catalog or envelope syscall site at an interior offset"
-                : " could transfer control to an unverified interior instruction boundary"),
+                : unsafePredId !== null
+                  ? " is reachable via non-call jump/fallthrough from " + unsafePredId + " which may modify the return address"
+                  : " could transfer control to an unverified return target"),
         };
       }
     }

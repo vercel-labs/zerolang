@@ -437,6 +437,87 @@ test("standalone verify-elf fails closed on undeclared syscalls, forbidden sysca
       assert.equal(splitVerdict.report.code, "elf-syscall");
       assert.ok(splitVerdict.report.syscalls.some((s) => s.encoding === "int80" && s.allowed === false));
     }
+
+    // Security Review finding (a): AArch64 return-target soundness must NOT be exempted on
+    // fixed-width ISAs — overwriting `x30` (LR) and returning (`ret`) could jump straight to
+    // any aligned instruction (such as a certified switch's `br xN` dispatch), bypassing guards.
+    // Encode: `mov x30, x0` (0xaa0003fe -> fe 03 00 aa); `ret` (0xd65f03c0 -> c0 03 5f d6)
+    const arm64ForgeLr = buildStandaloneElf64({
+      machine: 183, // EM_AARCH64
+      code: [0xfe, 0x03, 0x00, 0xaa, 0xc0, 0x03, 0x5f, 0xd6],
+    });
+    const arm64ForgeRes = verifyStandaloneElf(arm64ForgeLr, { target: "linux-aarch64" });
+    assert.equal(
+      arm64ForgeRes.status,
+      "refused",
+      "AArch64 standalone ELF that overwrites x30 before ret must fail closed",
+    );
+    if (arm64ForgeRes.status === "refused") {
+      assert.equal(arm64ForgeRes.report.code, "elf-syscall");
+    }
+
+    // Positive AArch64 control: pure leaf preserving entry x30 (`mov x0, #0; ret`) still verifies!
+    const arm64PureRet = buildStandaloneElf64({
+      machine: 183,
+      code: [0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6],
+    });
+    const arm64PureRes = verifyStandaloneElf(arm64PureRet, { target: "linux-aarch64" });
+    assert.equal(
+      arm64PureRes.status,
+      "ok",
+      "AArch64 standalone ELF preserving entry x30 must still verify",
+    );
+
+    // Security Review finding (b): x86-64 syscall-free standalone image where span A writes
+    // the stack (`push rax; jmp ret_span`) and jumps into a pure `ret` span B MUST be refused
+    // because per-span purity of B says nothing about the incoming stack top from A!
+    const buildTwoSpanRetElf = (spanACode: readonly number[]): number[] => {
+      const img = new Array<number>(0x3000).fill(0);
+      img[0] = 0x7f; img[1] = 0x45; img[2] = 0x4c; img[3] = 0x46;
+      img[4] = 2; img[5] = 1; img[6] = 1;
+      const w16 = (off: number, v: number) => { img[off] = v & 0xff; img[off + 1] = (v >>> 8) & 0xff; };
+      const w32 = (off: number, v: number) => {
+        img[off] = v & 0xff; img[off + 1] = (v >>> 8) & 0xff;
+        img[off + 2] = (v >>> 16) & 0xff; img[off + 3] = (v >>> 24) & 0xff;
+      };
+      const w64 = (off: number, v: number) => { w32(off, v >>> 0); w32(off + 4, Math.floor(v / 0x100000000) >>> 0); };
+      w16(16, 2); w16(18, 62); w32(20, 1);
+      w64(24, 0x401000); w64(32, 64); w16(52, 64); w16(54, 56); w16(56, 3);
+      const wp = (idx: number, type: number, flags: number, off: number, va: number, sz: number, align: number) => {
+        const b = 64 + idx * 56;
+        w32(b, type); w32(b + 4, flags); w64(b + 8, off); w64(b + 16, va);
+        w64(b + 24, va); w64(b + 32, sz); w64(b + 40, sz); w64(b + 48, align);
+      };
+      // PT_LOAD 0: span A at file 0x1000 -> VA 0x401000
+      wp(0, 1, 5, 0x1000, 0x401000, spanACode.length, 0x1000);
+      // PT_LOAD 1: pure return span B at file 0x2000 -> VA 0x402000 (`ret` = 0xc3)
+      wp(1, 1, 5, 0x2000, 0x402000, 1, 0x1000);
+      // PT_GNU_STACK NX
+      wp(2, 0x6474e551, 6, 0, 0, 0, 16);
+      for (let i = 0; i < spanACode.length; i++) img[0x1000 + i] = spanACode[i] as number;
+      img[0x2000] = 0xc3; // pure `ret`
+      return img;
+    };
+    // Impure span A: `push rax` (50); `jmp +0x0ffa` (e9 fa 0f 00 00 -> 0x401006 + 0x0ffa = 0x402000)
+    const impureJmpElf = buildTwoSpanRetElf([0x50, 0xe9, 0xfa, 0x0f, 0x00, 0x00]);
+    const impureJmpRes = verifyStandaloneElf(impureJmpElf);
+    assert.equal(
+      impureJmpRes.status,
+      "refused",
+      "x86-64 stack-writing span jumping into a pure ret span must fail closed",
+    );
+    if (impureJmpRes.status === "refused") {
+      assert.equal(impureJmpRes.report.code, "elf-syscall");
+    }
+
+    // Positive x86-64 control: pure span A (`xor eax, eax` = 31 c0; `jmp 0x402000` = e9 f9 0f 00 00) -> pure ret span B!
+    const pureJmpElf = buildTwoSpanRetElf([0x31, 0xc0, 0xe9, 0xf9, 0x0f, 0x00, 0x00]);
+    const pureJmpRes = verifyStandaloneElf(pureJmpElf);
+    assert.equal(
+      pureJmpRes.status,
+      "ok",
+      "x86-64 pure span jumping into a pure ret span must still verify",
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
