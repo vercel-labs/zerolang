@@ -11,7 +11,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
-import { resolveSolver } from "../../src/experimental/prove/index.ts";
+import {
+  computeProofReceiptSeal,
+  resolveSolver,
+  validateProveReportV2,
+  type ProofSealPayload,
+} from "../../src/experimental/prove/index.ts";
 import { runCli } from "../harness.ts";
 
 function uleb(n: number): number[] {
@@ -372,7 +377,7 @@ test("wasm32 prove --callee: verified pure/stateful callees, assumed fallback, a
       assumed_callees?: { func_index: number; spec_sha256: string; hints_sha256: string | null }[];
     };
     assert.equal(jAssume.ok, true);
-    assert.equal(jAssume.verdict, "PROVED");
+    assert.equal(jAssume.verdict, "CONDITIONAL_PROVED");
     assert.equal(jAssume.assumed_callees?.length, 1);
     assert.equal(jAssume.assumed_callees?.[0]?.func_index, 5);
 
@@ -470,6 +475,255 @@ test("wasm32 prove: hash-consed load_u64 lowering and per-VC term budgets on 8-e
     assert.equal(j.ok, true);
     assert.equal(j.verdict, "PROVED");
     assert.equal(j.vcs.length, 9); // 1 non_vacuity + 8 exit VCs
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("security regressions: sealed assumed_callees, callee ret local isolation, pre-before-post, transitive assumes", () => {
+  const solverCheck = resolveSolver("z3");
+  if (!solverCheck.ok) return;
+
+  const dir = mkdtempSync(join(tmpdir(), "zl-wasm-callee-sec-"));
+  try {
+    // Module with:
+    //   func 0 ("leaf_opaque"): (i32) -> i32  => unmodeled f32 op
+    //   func 1 ("mid_wrap"):    (i32) -> i32  => if (x > 10) call 0(x) else x + x
+    //   func 2 ("top_caller"):  (i32) -> i32  => call 1(x)
+    //   func 3 ("bad_pre_call"):(i32) -> i32  => call 0(x) (violates leaf requires x == 42!)
+    //   func 4 ("id_fn"):       (i32) -> i32  => local.get 0
+    //   func 5 ("ret_local_caller"): (i32, i32) -> i32 => drop(call 4(local0)); return local1
+    const types = [
+      2,
+      ...funcType([0x7f], [0x7f]), // type 0: (i32) -> i32
+      ...funcType([0x7f, 0x7f], [0x7f]), // type 1: (i32, i32) -> i32
+    ];
+    const funcs = [6, 0, 0, 0, 0, 0, 1];
+    const mem = [1, 0x01, 1, 1];
+    const exps = [
+      7,
+      ...strBytes("memory"), 0x02, 0x00,
+      ...strBytes("leaf_opaque"), 0x00, 0x00,
+      ...strBytes("mid_wrap"), 0x00, 0x01,
+      ...strBytes("top_caller"), 0x00, 0x02,
+      ...strBytes("bad_pre_call"), 0x00, 0x03,
+      ...strBytes("id_fn"), 0x00, 0x04,
+      ...strBytes("ret_local_caller"), 0x00, 0x05,
+    ];
+    const f0 = [0x00, 0x43, 0x00, 0x00, 0x00, 0x00, 0xbc, 0x0b];
+    const f1 = [
+      0x00,
+      0x20, 0x00, 0x41, 0x0a, 0x4d, // x <=u 10
+      0x04, 0x40,
+      0x20, 0x00, 0x20, 0x00, 0x6a, 0x0f,
+      0x0b,
+      0x20, 0x00, 0x10, 0x00,
+      0x0b,
+    ];
+    const f2 = [0x00, 0x20, 0x00, 0x10, 0x01, 0x0b];
+    const f3 = [0x00, 0x20, 0x00, 0x10, 0x00, 0x0b];
+    const f4 = [0x00, 0x20, 0x00, 0x0b];
+    const f5 = [0x00, 0x20, 0x00, 0x10, 0x04, 0x1a, 0x20, 0x01, 0x0b];
+    const wasmPath = join(dir, "sec.wasm");
+    writeFileSync(
+      wasmPath,
+      Uint8Array.from([
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+        ...sec(1, types),
+        ...sec(3, funcs),
+        ...sec(5, mem),
+        ...sec(7, exps),
+        ...sec(10, [6, ...bodyOf(f0), ...bodyOf(f1), ...bodyOf(f2), ...bodyOf(f3), ...bodyOf(f4), ...bodyOf(f5)]),
+      ]),
+    );
+
+    // Finding 5: assumed callee has contradictory postcondition (0 == 1) and precondition (x == 42).
+    // Calling it with unconstrained x MUST be REFUTED (precondition proved BEFORE assuming postcondition).
+    const contraLeafSpec = writeJson(dir, "contra_leaf.spec.json", {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [{ op: "eq", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 42 } }],
+      ensures: [{ op: "eq", a: { op: "lit", sort: "u32", v: 0 }, b: { op: "lit", sort: "u32", v: 1 } }],
+    });
+    const badPreCallerSpec = writeJson(dir, "bad_pre_caller.spec.json", {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    });
+    const rPre = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--wasm", wasmPath,
+      "--func", "bad_pre_call",
+      "--spec", badPreCallerSpec,
+      "--callee", `assume:0:${contraLeafSpec}`,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(rPre.status, 1, "caller violating callee requires must be REFUTED even if callee ensures is contradictory");
+    assert.equal((JSON.parse(rPre.stdout) as { verdict: string }).verdict, "REFUTED");
+
+    // Finding 4: callee ret_binding referencing `local0` instead of `ret0` must be refused
+    const idSpec = writeJson(dir, "id.spec.json", {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "param", name: "x" } }],
+    });
+    const badRetHints = writeJson(dir, "bad_ret.proof.json", {
+      schema: "zerolang-proof-hints-v1",
+      target: "wasm32",
+      reg_bindings: { x: "local0" },
+      ret_bindings: { r: "local0" },
+      invariants: [],
+    });
+    const callerLocalSpec = writeJson(dir, "ret_local_caller.spec.json", {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "int", sort: "u32" },
+        { name: "b", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "param", name: "b" } }],
+    });
+    const rRetLocal = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--wasm", wasmPath,
+      "--func", "ret_local_caller",
+      "--spec", callerLocalSpec,
+      "--callee", `id_fn:${idSpec}:${badRetHints}`,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(rRetLocal.status, 1, "callee ret_binding referencing a local must be refused");
+
+    // Finding 6 + Finding 3: transitive assumed leaf under verified wrapper MUST appear in assumed_callees,
+    // emit verdict CONDITIONAL_PROVED, be rejected by verify-receipt without --allow-conditional,
+    // pass verify-receipt WITH --allow-conditional, and fail seal verification if assumed_callees is stripped!
+    const leafSpec = writeJson(dir, "leaf.spec.json", {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [{ op: "ugt", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 10 } }],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "param", name: "x" } } }],
+    });
+    const wrapSpec = writeJson(dir, "wrap.spec.json", {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "param", name: "x" } } }],
+    });
+    const rTrans = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--wasm", wasmPath,
+      "--func", "top_caller",
+      "--spec", wrapSpec,
+      "--callee", `mid_wrap:${wrapSpec}|assume:0:${leafSpec}`,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(rTrans.status, 0, rTrans.stdout + rTrans.stderr);
+    const jTrans = JSON.parse(rTrans.stdout) as {
+      ok: boolean;
+      verdict: string;
+      seal: string | null;
+      assumed_callees?: { func_index: number; spec_sha256: string; hints_sha256: string | null }[];
+    };
+    assert.equal(jTrans.ok, true);
+    assert.equal(jTrans.verdict, "CONDITIONAL_PROVED");
+    assert.equal(jTrans.assumed_callees?.length, 1, "nested assumed callee must be tracked transitively");
+    assert.equal(jTrans.assumed_callees?.[0]?.func_index, 0);
+
+    // Seal + schema + verify-receipt checks for Finding 3 (run unconditionally using a temp key if unsealed)
+    const v2Check = validateProveReportV2(rTrans.stdout);
+    assert.equal(v2Check.ok, true, `receipt must pass validateProveReportV2: ${v2Check.ok ? "" : v2Check.message}`);
+
+    const receiptObj = JSON.parse(rTrans.stdout) as Record<string, unknown>;
+    const extraKeyArgs: string[] = [];
+    if (jTrans.seal === null) {
+      const testKey = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+      const keyPath = join(dir, "eval.key");
+      writeFileSync(keyPath, testKey + "\n", "utf8");
+      const sealPayload: ProofSealPayload = {
+        schema: receiptObj.schema as string,
+        lowering: receiptObj.lowering as string,
+        ir_schema: receiptObj.ir_schema as string | null,
+        ok: receiptObj.ok as boolean,
+        verdict: receiptObj.verdict as string,
+        target: receiptObj.target as string,
+        proof_mode: receiptObj.proof_mode as string,
+        profile: receiptObj.profile as string,
+        code_sha256: receiptObj.code_sha256 as string,
+        rodata_sha256: receiptObj.rodata_sha256 as string | null,
+        contract_sha256: receiptObj.contract_sha256 as string | null,
+        spec_sha256: receiptObj.spec_sha256 as string,
+        hints_sha256: receiptObj.hints_sha256 as string | null,
+        vc_set_sha256: receiptObj.vc_set_sha256 as string,
+        solved_query_set_sha256: receiptObj.solved_query_set_sha256 as string | null,
+        solver: receiptObj.solver as string,
+        solver_version: receiptObj.solver_version as string | null,
+        solver_mode: receiptObj.solver_mode as string,
+        solver_binary_sha256: receiptObj.solver_binary_sha256 as string | null,
+        solver_trusted: receiptObj.solver_trusted as boolean,
+        rlimit: receiptObj.rlimit as number | null,
+        side_channel: receiptObj.side_channel as ProofSealPayload["side_channel"],
+        subject: receiptObj.subject as ProofSealPayload["subject"],
+        path_coverage: receiptObj.path_coverage as ProofSealPayload["path_coverage"],
+        threads: null,
+        assumed_callees: jTrans.assumed_callees ?? null,
+      };
+      receiptObj.seal = computeProofReceiptSeal(sealPayload, testKey);
+      extraKeyArgs.push("--key", keyPath);
+    }
+
+    const receiptPath = join(dir, "cond.receipt.json");
+    writeFileSync(receiptPath, JSON.stringify(receiptObj, null, 2) + "\n", "utf8");
+
+    // Default verify-receipt refuses conditional assumed-callee receipt
+    const vrRefused = runCli([
+      "--experimental=prove", "verify-receipt",
+      "--receipt", receiptPath,
+      "--wasm", wasmPath,
+      "--spec", wrapSpec,
+      ...extraKeyArgs,
+    ]);
+    assert.equal(vrRefused.status, 1, "verify-receipt without --allow-conditional must refuse assumed-callee receipt");
+    assert.equal((JSON.parse(vrRefused.stdout) as { code: string }).code, "verify-receipt-conditional-refused");
+
+    // verify-receipt --allow-conditional accepts unmodified sealed receipt
+    const vrOk = runCli([
+      "--experimental=prove", "verify-receipt",
+      "--receipt", receiptPath,
+      "--wasm", wasmPath,
+      "--spec", wrapSpec,
+      "--allow-conditional",
+      ...extraKeyArgs,
+    ]);
+    assert.equal(vrOk.status, 0, vrOk.stdout + vrOk.stderr);
+
+    // Stripping assumed_callees and changing verdict to PROVED must break the HMAC seal
+    const tampered = { ...receiptObj };
+    delete tampered.assumed_callees;
+    tampered.verdict = "PROVED";
+    const tamperedPath = join(dir, "tampered.receipt.json");
+    writeFileSync(tamperedPath, JSON.stringify(tampered, null, 2) + "\n", "utf8");
+    const vrTampered = runCli([
+      "--experimental=prove", "verify-receipt",
+      "--receipt", tamperedPath,
+      "--wasm", wasmPath,
+      "--spec", wrapSpec,
+      ...extraKeyArgs,
+    ]);
+    assert.equal(vrTampered.status, 1, "stripping assumed_callees must fail seal verification");
+    assert.equal((JSON.parse(vrTampered.stdout) as { code: string }).code, "verify-receipt-bad-seal");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

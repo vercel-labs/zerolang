@@ -520,6 +520,23 @@ type AssumedCalleeReceipt = {
  *   - `<funcIdx|export>:<spec>[:<hints>][|<nested-callee>]`  (verified: recursively proved in module)
  *   - `assume:<funcIdx|export>:<spec>[:<hints>]`             (assumed opaque host callee; recorded in receipt)
  */
+function recordAssumedCallee(
+  sink: AssumedCalleeReceipt[],
+  entry: AssumedCalleeReceipt,
+): void {
+  for (let i = 0; i < sink.length; i++) {
+    const cur = sink[i] as AssumedCalleeReceipt;
+    if (
+      cur.func_index === entry.func_index &&
+      cur.spec_sha256 === entry.spec_sha256 &&
+      cur.hints_sha256 === entry.hints_sha256
+    ) {
+      return;
+    }
+  }
+  sink.push(entry);
+}
+
 function proveOrAssumeWasmCallee(
   target: "wasm32" | "wasm64",
   moduleBytes: readonly number[],
@@ -529,6 +546,7 @@ function proveOrAssumeWasmCallee(
   timeoutMs: number,
   depth: number,
   evidenceSink: SolvedQueryRecord[],
+  assumedSink: AssumedCalleeReceipt[],
 ): { ok: true; summary: WasmCalleeSummaryHint } | { ok: false; result: ExperimentalResult } {
   if (depth > 4) {
     return {
@@ -656,8 +674,66 @@ function proveOrAssumeWasmCallee(
       result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: bindRes.code, message: `wasm callee function ${String(resolved.funcIndex)}: ${bindRes.message}` })),
     };
   }
+  // Finding 4: callee result bindings must refer strictly to return slots (`ret0`..`retN`),
+  // never callee/caller locals, and callee param local bindings must stay within `0..paramTypes.length-1`.
+  for (const [resName, loc] of bindRes.retBindings.entries()) {
+    if (!/^ret[0-9]+$/.test(loc)) {
+      return {
+        ok: false,
+        result: jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-unverified-callee",
+            message: `wasm callee function ${String(resolved.funcIndex)} result '${resName}' binding '${loc}' must reference a return slot (ret0..retN), not a local`,
+          }),
+        ),
+      };
+    }
+    const rIdx = Number(loc.slice(3));
+    if (!Number.isSafeInteger(rIdx) || rIdx < 0 || rIdx >= resultTypes.length) {
+      return {
+        ok: false,
+        result: jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-unverified-callee",
+            message: `wasm callee function ${String(resolved.funcIndex)} result '${resName}' binding '${loc}' is out of range for ${String(resultTypes.length)} result(s)`,
+          }),
+        ),
+      };
+    }
+  }
+  for (const [pName, loc] of bindRes.paramBindings.entries()) {
+    if (loc.startsWith("local")) {
+      const lIdx = Number(loc.slice(5));
+      if (!Number.isSafeInteger(lIdx) || lIdx < 0 || lIdx >= paramTypes.length) {
+        return {
+          ok: false,
+          result: jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "ERROR",
+              code: "prove-unverified-callee",
+              message: `wasm callee function ${String(resolved.funcIndex)} param '${pName}' binding '${loc}' exceeds parameter arity ${String(paramTypes.length)}`,
+            }),
+          ),
+        };
+      }
+    }
+  }
 
-  if (!assumed) {
+  if (assumed) {
+    recordAssumedCallee(assumedSink, {
+      func_index: resolved.funcIndex,
+      spec_sha256: cSpecSha256,
+      hints_sha256: cHintsSha256,
+    });
+  } else {
     const nestedCallees: WasmCalleeSummaryHint[] = [];
     for (let i = 1; i < chain.length; i++) {
       const sub = proveOrAssumeWasmCallee(
@@ -669,6 +745,7 @@ function proveOrAssumeWasmCallee(
         timeoutMs,
         depth + 1,
         evidenceSink,
+        assumedSink,
       );
       if (!sub.ok) return sub;
       nestedCallees.push(sub.summary);
@@ -2117,7 +2194,7 @@ function prepareProve(
     cacheMaxMb = parsedMb;
   }
   const cacheMaxBytes = cacheMaxMb * 1024 * 1024;
-  const cacheEnabled = !noCacheFlag;
+  let cacheEnabled = !noCacheFlag;
 
   const elfPath = flagValue(flags, "elf");
   const symbolName = flagValue(flags, "symbol");
@@ -3273,6 +3350,7 @@ function prepareProve(
         timeoutMs,
         0,
         calleeEvidence,
+        assumedCalleesList,
       );
       if (!sub.ok) return donePrep(sub.result);
       if (seenCalleeIdx.has(sub.summary.funcIndex)) {
@@ -3282,13 +3360,6 @@ function prepareProve(
       }
       seenCalleeIdx.add(sub.summary.funcIndex);
       wasmCallees.push(sub.summary);
-      if (sub.summary.assumed) {
-        assumedCalleesList.push({
-          func_index: sub.summary.funcIndex,
-          spec_sha256: sub.summary.specSha256,
-          hints_sha256: sub.summary.hintsSha256,
-        });
-      }
     }
     if (wasmCallees.length > 0) {
       hints =
@@ -3593,6 +3664,9 @@ function prepareProve(
   }
   const assumedCalleesReceipt: readonly AssumedCalleeReceipt[] | null =
     assumedCalleesList.length > 0 ? assumedCalleesList : null;
+  if (assumedCalleesReceipt !== null) {
+    cacheEnabled = false;
+  }
 
   if (solverChoice === "none") {
     const vcSummary = emitted.vcs.map((v) => ({
@@ -3885,6 +3959,9 @@ function computeFinalVerdict(
   if (prep.threadsReceipt !== null && isConditionalConcurrencyModel(prep.threadsReceipt.concurrency_model)) {
     return "CONDITIONAL_PROVED";
   }
+  if (prep.assumedCallees !== null && prep.assumedCallees.length > 0) {
+    return "CONDITIONAL_PROVED";
+  }
   return prep.proofMode === "side-channel"
     ? "SIDE_CHANNEL_PROVED"
     : prep.proofMode === "functional" && prep.hasSecrets
@@ -4010,6 +4087,7 @@ function formatProveBatch(
         subject: prep.subject,
         path_coverage: resolvedPathCoverage,
         threads: prep.threadsReceipt !== null ? { ...prep.threadsReceipt } : null,
+        assumed_callees: prep.assumedCallees,
       })
     : null;
   return jsonOut(
