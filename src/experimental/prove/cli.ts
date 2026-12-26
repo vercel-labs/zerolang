@@ -3319,6 +3319,7 @@ function prepareProve(
       const decScWasm = decodeWasmModule(routineBytes, {
         simd: true,
         memory64: target === "wasm64" || target === "wasm64-threads",
+        threads: isWasmThreadsTarget,
         features: wasmFeatures,
       });
       if (decScWasm.ok) {
