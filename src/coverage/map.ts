@@ -13,7 +13,12 @@ import { createHash } from "node:crypto";
 import { archById, type ArchDescriptor } from "../arch/descriptor.ts";
 import { decodeForArch, defaultProfileForArch, profileForAbiForArch } from "../arch/dispatch.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
-import { placedRangeProblem, placementTargets, resolveBundle } from "../catalog/place.ts";
+import {
+  createCatalogSnapshotRegistry,
+  placedRangeProblem,
+  placementTargets,
+  resolveBundle,
+} from "../catalog/place.ts";
 import { usedBytes, type Project, type RangeSpec } from "../project/project.ts";
 import { digestBytes } from "../receipt/receipt.ts";
 import { buildCfg } from "../verify/cfg.ts";
@@ -582,10 +587,12 @@ export function buildProjectCoverageMap(project: Project, options: ProjectMapOpt
     };
   }
 
+  const catalogRegistry = createCatalogSnapshotRegistry();
   if (hasElfMagic(project.app)) {
     const verdict = verifyElfAgainstProject(project.app, project.dir, {
       layout: options.layout ?? "envelope",
       maxBssBytes: options.maxBssBytes,
+      catalogRegistry,
     });
     if (verdict.status === "refused") {
       return {
@@ -602,7 +609,7 @@ export function buildProjectCoverageMap(project: Project, options: ProjectMapOpt
       return { ok: false, code: "project-invalid", message: verdict.message, offset: null };
     }
   } else {
-    const placed = placementTargets(project.app, project.file.ranges);
+    const placed = placementTargets(project.app, project.file.ranges, catalogRegistry);
     if (placed.ok === false) {
       return { ok: false, code: placed.code, message: placed.message, offset: null };
     }
@@ -641,7 +648,7 @@ export function buildProjectCoverageMap(project: Project, options: ProjectMapOpt
     let catalogPin: CatalogPinInfo | null = null;
 
     if (range.catalog !== undefined) {
-      const resolved = resolveBundle(range.catalog);
+      const resolved = resolveBundle(range.catalog, catalogRegistry);
       if (resolved.ok === false) {
         return { ok: false, code: resolved.code, message: resolved.message, offset: range.file_offset };
       }

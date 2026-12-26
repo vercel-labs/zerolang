@@ -1,0 +1,53 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "core-wasm/memset",
+  "version": "0.0.0",
+  "target": "wasm32-browser",
+  "isa_profile": "zerolang-wasm32-browser-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:d3177eae5c1dec17e66cd459ac19a67ca694806461cec78507c5cf5c581cd31d",
+  "code_bytes": 100,
+  "export": "memset",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "dst",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "byte",
+        "type": "i32"
+      },
+      {
+        "index": 2,
+        "name": "len",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "dst_out",
+        "type": "i32"
+      }
+    ],
+    "entry_preconditions": {
+      "ptr_param": 0,
+      "len_param": 2,
+      "max_len": 4096,
+      "ptr_align": 1
+    }
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "mem_write"
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": 4096
+  }
+}

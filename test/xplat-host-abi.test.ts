@@ -698,9 +698,9 @@ test("verifyCore handles 10,000-NOP cores iteratively, tracks x86-64 partial GPR
   assert.equal(armSubsNgcsOk.ok, true, armSubsNgcsOk.ok ? "" : armSubsNgcsOk.message);
 });
 
-test("read-only Phase 2 audit covers all 26 existing Linux x86-64 examples with zero early decode stops", () => {
+test("read-only Phase 2 audit covers all 27 existing Linux x86-64 examples with zero early decode stops", () => {
   const summary = auditLinuxExamples(join(ROOT, "examples"));
-  assert.equal(summary.examplesAudited, 26);
+  assert.equal(summary.examplesAudited, 27);
   assert.equal(summary.totalRedZoneAccesses, 0);
   assert.equal(summary.totalIndirectBranches, 0);
   assert.ok(summary.totalRawSyscalls >= 190);
