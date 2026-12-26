@@ -3048,7 +3048,7 @@ export function decodeArm64Word(word: number, offset: number, bytes: readonly nu
  * Decodes a byte sequence as fixed 4-byte little-endian AArch64 instructions.
  * Fails closed on unaligned lengths, reserved bits, or unrecognized words.
  */
-export function decodeArm64Leaf(bytes: readonly number[]): DecodeResult {
+export function decodeArm64Leaf(bytes: readonly number[], maxInsns?: number): DecodeResult {
   if ((bytes.length & 3) !== 0) {
     const alignedOffset = bytes.length - (bytes.length & 3);
     return fail(
@@ -3060,6 +3060,14 @@ export function decodeArm64Leaf(bytes: readonly number[]): DecodeResult {
   }
   const insns: DecodedInsn[] = [];
   for (let offset = 0; offset < bytes.length; offset += 4) {
+    if (maxInsns !== undefined && insns.length >= maxInsns) {
+      return fail(
+        "instruction-budget-exceeded",
+        offset,
+        bytes,
+        `instruction count exceeds ${String(maxInsns)}-instruction budget`,
+      );
+    }
     const word = readArm64Word(bytes, offset);
     const result = decodeArm64Word(word, offset, bytes);
     if ("ok" in result && result.ok === false) {
