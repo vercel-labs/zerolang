@@ -358,7 +358,7 @@ function findMissingLoopHeaders(
   return missing;
 }
 
-function extractReceiptMeta(jsonText: string): {
+export function extractReceiptMeta(jsonText: string): {
   ok: boolean;
   verdict: string;
   code: string;
@@ -394,13 +394,46 @@ function extractReceiptMeta(jsonText: string): {
       failingOffset: null,
     };
   }
-  const ok = asBool(objGet(obj, "ok")) === true;
-  const verdict = asString(objGet(obj, "verdict")) ?? (ok ? "PROVED" : "ERROR");
-  const code = asString(objGet(obj, "code")) ?? (ok ? "ok" : "prove-failed");
-  let message = asString(objGet(obj, "message")) ?? "";
+  const rawOk = asBool(objGet(obj, "ok")) === true;
+  const rawVerdict = asString(objGet(obj, "verdict"));
   const solver = asString(objGet(obj, "solver"));
   const profile = asString(objGet(obj, "profile"));
   const vcSetSha256 = asString(objGet(obj, "vc_set_sha256"));
+  if (rawVerdict === null || rawVerdict.length === 0) {
+    return {
+      ok: false,
+      verdict: "ERROR",
+      code: "prove-missing-verdict",
+      message: "proof receipt is missing an explicit verdict",
+      solver,
+      profile,
+      vcSetSha256,
+      failingOffset: null,
+    };
+  }
+  const isPositiveVerdict =
+    rawVerdict === "PROVED" ||
+    rawVerdict === "FUNCTIONAL_PROVED" ||
+    rawVerdict === "SIDE_CHANNEL_PROVED";
+  if (isPositiveVerdict && (solver === "none" || profile === "smt-only")) {
+    return {
+      ok: false,
+      verdict: "UNPROVED",
+      code: profile === "smt-only" ? "prove-smt-only-refused" : "prove-no-solver",
+      message:
+        profile === "smt-only"
+          ? "smt-only receipt is not accepted as proved"
+          : "receipt without an active solver is not accepted as proved",
+      solver,
+      profile,
+      vcSetSha256,
+      failingOffset: null,
+    };
+  }
+  const ok = rawOk && isPositiveVerdict;
+  const verdict = rawVerdict;
+  const code = asString(objGet(obj, "code")) ?? (ok ? "ok" : "prove-failed");
+  let message = asString(objGet(obj, "message")) ?? "";
   const offNode = objGet(obj, "offset");
   let failingOffset: number | null = offNode !== null && offNode.kind === "num" ? offNode.value : null;
 
@@ -538,20 +571,22 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
     const probe = checkProveCacheReadOnly(args, text);
     if (probe.kind === "hit") {
       const meta = extractReceiptMeta(probe.json);
-      lastProvedKeyByUri.set(uri, currentBundleKey);
-      const view: CachedViewResult = {
-        bundle,
-        status: "PROVED",
-        message: "Proof verified (cached)",
-        failingOffset: null,
-        solver: meta.solver,
-        profile: meta.profile,
-        vcSetSha256: meta.vcSetSha256,
-        cached: true,
-        cutpoints,
-      };
-      viewCacheByUri.set(uri, { sig, view });
-      return view;
+      if (meta.ok && (meta.verdict === "PROVED" || meta.verdict === "FUNCTIONAL_PROVED" || meta.verdict === "SIDE_CHANNEL_PROVED")) {
+        lastProvedKeyByUri.set(uri, currentBundleKey);
+        const view: CachedViewResult = {
+          bundle,
+          status: "PROVED",
+          message: "Proof verified (cached)",
+          failingOffset: null,
+          solver: meta.solver,
+          profile: meta.profile,
+          vcSetSha256: meta.vcSetSha256,
+          cached: true,
+          cutpoints,
+        };
+        viewCacheByUri.set(uri, { sig, view });
+        return view;
+      }
     }
 
     // 3. Determine STALE vs UNPROVED: previously proved bundle key changed (hex, spec, contract, or hints)
