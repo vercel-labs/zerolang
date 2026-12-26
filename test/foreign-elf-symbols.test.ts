@@ -444,16 +444,18 @@ test("zero symbols, verify-leaf, infer-contract, and prove work via --elf --symb
       "--solver",
       "none",
     ]);
-    assert.equal(proveRes.status, 0, proveRes.stderr + proveRes.stdout);
+    assert.equal(proveRes.status, 1, proveRes.stderr + proveRes.stdout);
     const proveJson = JSON.parse(proveRes.stdout) as {
       ok: boolean;
       verdict: string;
+      code: string;
       target: string;
       subject: { image_sha256: string; slice_offset: number; slice_length: number };
       elf_symbol: { symbol: string; vaddr: number; file_offset: number; verification_subject_digest: string };
     };
-    assert.equal(proveJson.ok, true);
-    assert.equal(proveJson.verdict, "EMITTED");
+    assert.equal(proveJson.ok, false);
+    assert.equal(proveJson.verdict, "UNPROVED");
+    assert.equal(proveJson.code, "prove-no-solver");
     assert.equal(proveJson.target, "linux-aarch64");
     assert.equal(proveJson.elf_symbol.symbol, "ret42");
     assert.match(proveJson.elf_symbol.verification_subject_digest, /^sha256:[0-9a-f]{64}$/);
@@ -487,13 +489,17 @@ test("zero symbols, verify-leaf, infer-contract, and prove work via --elf --symb
       "--solver",
       "none",
     ]);
-    assert.equal(highVaProve.status, 0, highVaProve.stderr + highVaProve.stdout);
+    assert.equal(highVaProve.status, 1, highVaProve.stderr + highVaProve.stdout);
     const highVaJson = JSON.parse(highVaProve.stdout) as {
       ok: boolean;
+      verdict: string;
+      code: string;
       subject: { slice_offset: number; slice_length: number };
       elf_symbol: { vaddr: number; file_offset: number };
     };
-    assert.equal(highVaJson.ok, true);
+    assert.equal(highVaJson.ok, false);
+    assert.equal(highVaJson.verdict, "UNPROVED");
+    assert.equal(highVaJson.code, "prove-no-solver");
     assert.equal(highVaJson.elf_symbol.vaddr, 0x401000);
     assert.notEqual(highVaJson.elf_symbol.vaddr, highVaJson.elf_symbol.file_offset);
     assert.equal(highVaJson.subject.slice_offset, highVaJson.elf_symbol.file_offset);
@@ -1014,13 +1020,17 @@ test("security: prove --elf --callee translates targets via PT_LOAD virtual mapp
       "--solver",
       "none",
     ]);
-    assert.equal(hiRealRes.status, 0, hiRealRes.stdout + hiRealRes.stderr);
+    assert.equal(hiRealRes.status, 1, hiRealRes.stdout + hiRealRes.stderr);
     const hiRealJson = JSON.parse(hiRealRes.stdout) as {
       ok: boolean;
+      verdict: string;
+      code: string;
       subject: { slice_offset: number; slice_length: number };
       elf_symbol: { vaddr: number; file_offset: number };
     };
-    assert.equal(hiRealJson.ok, true);
+    assert.equal(hiRealJson.ok, false);
+    assert.equal(hiRealJson.verdict, "UNPROVED");
+    assert.equal(hiRealJson.code, "prove-no-solver");
     assert.equal(hiRealJson.elf_symbol.vaddr, 0x401000);
     assert.equal(hiRealJson.elf_symbol.file_offset, 0x1000);
     assert.equal(hiRealJson.subject.slice_offset, 0x1000);
@@ -1068,10 +1078,11 @@ test("security: prove --elf --callee translates targets via PT_LOAD virtual mapp
       "--solver",
       "none",
     ]);
-    assert.equal(goodRes.status, 0, goodRes.stderr + goodRes.stdout);
-    const goodJson = JSON.parse(goodRes.stdout) as { ok: boolean; verdict: string };
-    assert.equal(goodJson.ok, true);
-    assert.equal(goodJson.verdict, "EMITTED");
+    assert.equal(goodRes.status, 1, goodRes.stderr + goodRes.stdout);
+    const goodJson = JSON.parse(goodRes.stdout) as { ok: boolean; verdict: string; code: string };
+    assert.equal(goodJson.ok, false);
+    assert.equal(goodJson.verdict, "UNPROVED");
+    assert.equal(goodJson.code, "prove-no-solver");
   });
 });
 

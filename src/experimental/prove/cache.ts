@@ -106,6 +106,7 @@ export type ProofCacheKeyInputs = {
   timeoutMs: number;
   rlimit?: number | null;
   fpModel?: string | null;
+  wasmFeatures?: readonly string[] | null;
   concurrencyModel?: string | null;
   sharedMemory?: boolean | null;
   atomicsCount?: number | null;
@@ -348,6 +349,14 @@ export function computeProofCacheKey(inputs: ProofCacheKeyInputs): string {
     });
   }
 
+  const sortedWasmFeatures: string[] = [];
+  if (inputs.wasmFeatures !== undefined && inputs.wasmFeatures !== null) {
+    for (let i = 0; i < inputs.wasmFeatures.length; i++) {
+      sortedWasmFeatures.push(inputs.wasmFeatures[i] as string);
+    }
+    sortedWasmFeatures.sort();
+  }
+
   const payload = JSON.stringify({
     schema: PROVE_CACHE_SCHEMA,
     target: inputs.target,
@@ -371,6 +380,9 @@ export function computeProofCacheKey(inputs: ProofCacheKeyInputs): string {
     ir_schema: inputs.irSchema,
     ...(inputs.fpModel !== undefined && inputs.fpModel !== null && inputs.fpModel !== "refuse"
       ? { fp_model: inputs.fpModel }
+      : {}),
+    ...(sortedWasmFeatures.length > 0
+      ? { wasm_features: sortedWasmFeatures }
       : {}),
     ...(inputs.concurrencyModel !== undefined && inputs.concurrencyModel !== null
       ? {

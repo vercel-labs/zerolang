@@ -74,6 +74,10 @@ import {
 } from "../wasm/host-imports.ts";
 import { validateWasmModuleBytes } from "../wasm/validate.ts";
 import {
+  parseWasmOwnershipJson,
+  type WasmOwnershipSpec,
+} from "../wasm/ownership.ts";
+import {
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
   buildWasmModuleVerifyOptions,
   parseWasmMemorySubRegionsJson,
@@ -967,6 +971,22 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
   if (subRegionsRes.ok === false) return subRegionsRes.result;
   const memorySubRegions = subRegionsRes.regions;
 
+  const checkRaceFreedom = hasFlagToken(args, "--check-race-freedom");
+  const ownershipArg = findFlagValue(args, "--ownership");
+  let ownershipSpec: WasmOwnershipSpec | null = null;
+  if (ownershipArg !== null) {
+    if (ownershipArg.length === 0 || ownershipArg.indexOf("\0") >= 0) {
+      return usageResult("verify-wasm-leaf: invalid --ownership path");
+    }
+    const readOwn = readHexFileBounded(ownershipArg, MAX_WASM_SUB_REGIONS_FILE_BYTES);
+    if (readOwn.ok === false) return usageResult(readOwn.message);
+    const parsedOwn = parseWasmOwnershipJson(readOwn.text);
+    if (parsedOwn.ok === false) return usageResult(parsedOwn.message);
+    ownershipSpec = parsedOwn.spec;
+  } else if (checkRaceFreedom) {
+    return usageResult("verify-wasm-leaf --check-race-freedom requires --ownership <path.json>");
+  }
+
   let hostImports: readonly BrowserHostImportSpec[] | undefined = undefined;
   if (hostImportsFile !== null) {
     const read = readHexFileBounded(hostImportsFile, MAX_HOST_IMPORTS_FILE_BYTES);
@@ -989,6 +1009,8 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     assumeLeafAbi,
     ptrAlignArg,
     workerOnly,
+    checkRaceFreedom,
+    ownership: ownershipSpec,
     allowBoundedMemoryGrow,
     hostImports,
     features: wasmFeatures,

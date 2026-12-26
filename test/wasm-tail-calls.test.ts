@@ -96,8 +96,8 @@ test("parseWasmFeaturesArg / parseWasmFeaturesFlags accept tail-call and reject 
   assert.equal(parseWasmFeaturesArg("tail-call,tail-call").ok, false);
   assert.equal(parseWasmFeaturesFlags(["tail-call", "tail-call"]).ok, false);
   const rs = parseWasmFeaturesArg("relaxed-simd");
-  assert.equal(rs.ok, false);
-  if (!rs.ok) assert.equal(rs.code, "wasm-feature-unsupported");
+  assert.deepEqual(rs, { ok: true, features: { tailCall: false, relaxedSimd: true } });
+  assert.equal(parseWasmFeaturesArg("relaxed-simd,relaxed-simd").ok, false);
 });
 
 test("both independent decoders + cross-check accept 0x12/0x13 under tail-call and always refuse 0x14/0x15", () => {
