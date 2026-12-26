@@ -438,6 +438,34 @@ test("packHexWithGaps fast-path edge cases and error precedence match frozen ref
     { doc: "0010:\n", maxBytes: 4096 },
     // Huge comment with tiny binary output (exercises over-allocation trim path)
     { doc: "0000: 31 c0 c3 ; " + "x".repeat(300_000) + "\n", maxBytes: 4096 },
+    // Tight maxTotalBytes forcing mid-line token-by-token buffer growth (must preserve earlier bytes on the same line)
+    {
+      doc: Array.from({ length: 260 }, (_, i) => ((i % 255) + 1).toString(16).padStart(2, "0")).join(" ") + "\n",
+      maxBytes: 300,
+    },
+    {
+      doc:
+        "0000: " +
+        Array.from({ length: 250 }, (_, i) => ((i % 255) + 1).toString(16).padStart(2, "0")).join(" ") +
+        "\n" +
+        Array.from({ length: 15 }, (_, i) => ((i + 0xa0) & 0xff).toString(16).padStart(2, "0")).join("  ") +
+        "\n",
+      maxBytes: 270,
+    },
+    {
+      doc:
+        "# word-order: le32\n" +
+        Array.from({ length: 70 }, (_, i) => (0x01020304 + i).toString(16).padStart(8, "0")).join(" ") +
+        "\n",
+      maxBytes: 300,
+    },
+    {
+      doc:
+        "# word-order: le32\n" +
+        Array.from({ length: 64 }, (_, i) => (0x11223344 + i).toString(16).padStart(8, "0")).join(" ") +
+        " aa bb cc dd\n",
+      maxBytes: 300,
+    },
     // Large multi-doubling buffer growth (> 64 KiB output with gaps)
     {
       doc: Array.from({ length: 5000 }, (_, i) => {

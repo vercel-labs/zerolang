@@ -593,6 +593,27 @@ function scanRemainingWordOrders(
   return { ok: true, wordOrder };
 }
 
+function growPackBuffer(
+  outBuf: Buffer,
+  needed: number,
+  maxTotalBytes: number,
+  copyEnd: number,
+): Buffer {
+  let nextCap = outBuf.length > 0 ? outBuf.length * 2 : 256;
+  while (nextCap < needed) {
+    nextCap *= 2;
+  }
+  if (nextCap > maxTotalBytes) {
+    nextCap = maxTotalBytes;
+  }
+  const next = Buffer.alloc(nextCap);
+  const limit = copyEnd < outBuf.length ? copyEnd : outBuf.length;
+  if (limit > 0) {
+    outBuf.copy(next, 0, 0, limit);
+  }
+  return next;
+}
+
 function packHexPass(
   text: string,
   maxTotalBytes: number,
@@ -751,18 +772,7 @@ function packHexPass(
         if (firstGapError === null && cursor + maxLineBytes <= maxTotalBytes) {
           const needed = cursor + maxLineBytes;
           if (needed > outBuf.length) {
-            let nextCap = outBuf.length > 0 ? outBuf.length * 2 : 256;
-            while (nextCap < needed) {
-              nextCap *= 2;
-            }
-            if (nextCap > maxTotalBytes) {
-              nextCap = maxTotalBytes;
-            }
-            const next = Buffer.alloc(nextCap);
-            if (writtenEnd > 0) {
-              outBuf.copy(next, 0, 0, writtenEnd);
-            }
-            outBuf = next;
+            outBuf = growPackBuffer(outBuf, needed, maxTotalBytes, writtenEnd);
           }
           canFastWrite = true;
         }
@@ -838,18 +848,8 @@ function packHexPass(
             } else if (firstGapError === null && cursor + lineBytes + tokBytes <= maxTotalBytes) {
               const needed = cursor + lineBytes + tokBytes;
               if (needed > outBuf.length) {
-                let nextCap = outBuf.length > 0 ? outBuf.length * 2 : 256;
-                while (nextCap < needed) {
-                  nextCap *= 2;
-                }
-                if (nextCap > maxTotalBytes) {
-                  nextCap = maxTotalBytes;
-                }
-                const next = Buffer.alloc(nextCap);
-                if (writtenEnd > 0) {
-                  outBuf.copy(next, 0, 0, writtenEnd);
-                }
-                outBuf = next;
+                const copyEnd = cursor + lineBytes > writtenEnd ? cursor + lineBytes : writtenEnd;
+                outBuf = growPackBuffer(outBuf, needed, maxTotalBytes, copyEnd);
               }
               let idx = tokStart;
               let dst = cursor + lineBytes;
@@ -892,12 +892,8 @@ function packHexPass(
               if (firstGapError === null && cursor + lineBytes + 1 <= maxTotalBytes) {
                 const needed = cursor + lineBytes + 1;
                 if (needed > outBuf.length) {
-                  let nextCap = outBuf.length > 0 ? outBuf.length * 2 : 256;
-                  while (nextCap < needed) nextCap *= 2;
-                  if (nextCap > maxTotalBytes) nextCap = maxTotalBytes;
-                  const next = Buffer.alloc(nextCap);
-                  if (writtenEnd > 0) outBuf.copy(next, 0, 0, writtenEnd);
-                  outBuf = next;
+                  const copyEnd = cursor + lineBytes > writtenEnd ? cursor + lineBytes : writtenEnd;
+                  outBuf = growPackBuffer(outBuf, needed, maxTotalBytes, copyEnd);
                 }
                 outBuf[cursor + lineBytes] =
                   ((HEX_NIBBLE[text.charCodeAt(tokStart)] as number) << 4) |
@@ -910,12 +906,8 @@ function packHexPass(
               if (firstGapError === null && cursor + lineBytes + 4 <= maxTotalBytes) {
                 const needed = cursor + lineBytes + 4;
                 if (needed > outBuf.length) {
-                  let nextCap = outBuf.length > 0 ? outBuf.length * 2 : 256;
-                  while (nextCap < needed) nextCap *= 2;
-                  if (nextCap > maxTotalBytes) nextCap = maxTotalBytes;
-                  const next = Buffer.alloc(nextCap);
-                  if (writtenEnd > 0) outBuf.copy(next, 0, 0, writtenEnd);
-                  outBuf = next;
+                  const copyEnd = cursor + lineBytes > writtenEnd ? cursor + lineBytes : writtenEnd;
+                  outBuf = growPackBuffer(outBuf, needed, maxTotalBytes, copyEnd);
                 }
                 const dst = cursor + lineBytes;
                 outBuf[dst] =
