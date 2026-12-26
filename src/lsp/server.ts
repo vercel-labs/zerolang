@@ -495,11 +495,13 @@ export function handleMessage(
       }
       const document = state.documents.get(uri);
       const actions: JsonValue[] = [];
-      if (document !== undefined && unsupportedWasmTargetForDocument(document.text) === null) {
-        const docArch = archForDocument(document.text, serverArch(state));
+      if (document !== undefined) {
         const map = documentMap(document);
-        for (const action of codeActionsAtMap(map, uri, range, docArch)) {
-          actions.push(codeActionJson(action));
+        if (unsupportedWasmTargetForDocument(document.text) === null) {
+          const docArch = archForDocument(document.text, serverArch(state));
+          for (const action of codeActionsAtMap(map, uri, range, docArch)) {
+            actions.push(codeActionJson(action));
+          }
         }
         const fixSizes = fixWasmSizesCodeAction(uri, document.text, map);
         if (fixSizes !== null) {
