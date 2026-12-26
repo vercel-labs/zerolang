@@ -1,0 +1,162 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "all_zero",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "00000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "bit_0",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "01"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:1"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "bit_1",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "02"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:1"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "bit_7",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "80"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:1"
+          ],
+          "expected": "i32:7"
+        }
+      ]
+    },
+    {
+      "name": "bit_8",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0001"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:2"
+          ],
+          "expected": "i32:8"
+        }
+      ]
+    },
+    {
+      "name": "bit_12",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "00f0"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:2"
+          ],
+          "expected": "i32:12"
+        }
+      ]
+    },
+    {
+      "name": "bit_22",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "000040"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3"
+          ],
+          "expected": "i32:22"
+        }
+      ]
+    },
+    {
+      "name": "bit_31",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "00000080"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:31"
+        }
+      ]
+    }
+  ]
+}

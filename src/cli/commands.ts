@@ -124,6 +124,7 @@ import {
 } from "../templates/templates.ts";
 import {
   catalogRangesFor,
+  createCatalogSnapshotRegistry,
   envelopeEntryPlacementProblem,
   catalogRoot,
   leafAbiProblem,
@@ -861,7 +862,8 @@ export function verifyRangesScoped(
       }
     }
   }
-  const placed = placementTargets(app, ranges);
+  const catalogRegistry = createCatalogSnapshotRegistry();
+  const placed = placementTargets(app, ranges, catalogRegistry);
   if (placed.ok === false) {
     return {
       refusal: {
@@ -882,7 +884,7 @@ export function verifyRangesScoped(
       if (range.catalog === undefined) {
         continue;
       }
-      const resolved = resolveBundle(range.catalog);
+      const resolved = resolveBundle(range.catalog, catalogRegistry);
       if (resolved.ok === false) {
         return {
           refusal: {
