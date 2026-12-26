@@ -5,7 +5,7 @@
  * also accepts `--json`.
  */
 const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
-  ["verify", ["project", "layout", "max-bss-bytes", "cet", "bti-pac", "indirect-targets", "source", "range", "require-guard-gaps", "full", "memory-subregions", "memory-subregions-file", "compact", "no-compact"]],
+  ["verify", ["project", "layout", "max-bss-bytes", "cet", "bti-pac", "indirect-targets", "source", "range", "require-guard-gaps", "full", "jobs", "memory-subregions", "memory-subregions-file", "compact", "no-compact"]],
   ["audit", ["project", "source", "range", "fuzz-report", "compact", "no-compact"]],
   ["verify-leaf", ["hex", "file", "elf", "symbol", "symbol-va", "abi", "signature", "caller-stack-bytes", "calls", "caller-va", "target", "profile", "contract", "rodata-hex", "rodata-va", "code-va", "scope", "compact", "no-compact"]],
   ["infer-contract", ["hex", "file", "elf", "symbol", "symbol-va", "abi", "signature", "caller-stack-bytes", "target", "profile", "id", "overrides", "calls", "caller-va"]],
@@ -37,6 +37,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["lint-offsets", ["file", "base", "target", "wasm-features", "scope", "compact", "no-compact"]],
   ["fmt", ["file", "check", "target", "fix-sizes", "profile", "require-padded", "wasm-features", "compact", "no-compact"]],
   ["lint", ["file", "elf", "symbol", "symbol-va", "base", "target", "wasm-features", "scope", "compact", "no-compact"]],
+  ["disassemble", ["hex", "file", "elf", "symbol", "symbol-va", "base", "target", "raw", "compact", "no-compact"]],
   ["index", ["file", "target", "base", "limit", "with-disasm", "wasm-features", "raw", "compact"]],
   ["search", ["file", "target", "base", "query", "text", "label", "mnemonic", "op", "bytes", "reg", "register", "syscall", "calls", "called-by", "comment", "reads-mem", "writes-mem", "limit", "context", "wasm-features", "raw", "compact"]],
   ["slice", ["file", "target", "base", "routine", "label", "lines", "range", "offset", "bytes", "context", "with-disasm", "wasm-features", "raw", "compact"]],

@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "core-wasm/memchr_simd128",
+  "version": "0.0.0",
+  "target": "wasm32-core",
+  "isa_profile": "zerolang-wasm32-simd-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:5bbc1d6b842fae170a8de2918a11a7ebc7e9f832cee65a6ea1f6711636ab4c05",
+  "code_bytes": 231,
+  "export": "memchr_simd128",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "buf",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "len",
+        "type": "i32"
+      },
+      {
+        "index": 2,
+        "name": "needle",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "index",
+        "type": "i32"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": 4096
+  }
+}

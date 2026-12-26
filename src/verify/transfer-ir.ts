@@ -43,6 +43,7 @@ import {
   restoreEntry,
   setFrameSpillSlot,
   shiftWalks,
+  shrConstVal,
   topVal,
   type CmpOperand,
   type FlagFact,
@@ -391,6 +392,14 @@ function evalX64IrExpr(
           return topVal();
         }
         case "shr": {
+          if (
+            (expr.width === 32 || expr.width === 64) &&
+            isInt(bv) &&
+            bv.lo === bv.hi &&
+            expr.b.kind === "const"
+          ) {
+            return shrConstVal(av, bv.lo, expr.width === 32 ? 32 : 64);
+          }
           if (isInt(av) && av.lo >= 0 && isInt(bv) && bv.lo === bv.hi && bv.lo >= 0 && bv.lo < expr.width) {
             const div = Math.pow(2, bv.lo);
             return intVal(Math.floor(av.lo / div), Math.floor(av.hi / div), null, null);
@@ -1163,6 +1172,14 @@ function evalArm64IrExpr(
           }
           return topVal();
         case "lsr":
+          if (
+            (expr.width === 32 || expr.width === 64) &&
+            isInt(bv) &&
+            bv.lo === bv.hi &&
+            expr.b.kind === "const"
+          ) {
+            return shrConstVal(av, bv.lo, expr.width === 32 ? 32 : 64);
+          }
           if (isInt(av) && av.lo >= 0 && isInt(bv) && bv.lo === bv.hi && bv.lo >= 0 && bv.lo < expr.width) {
             const d = Math.pow(2, bv.lo);
             return intVal(Math.floor(av.lo / d), Math.floor(av.hi / d), null, null);
