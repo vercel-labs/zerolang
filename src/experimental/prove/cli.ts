@@ -3687,7 +3687,7 @@ function formatProveBatch(
         side_channel: sideChannelReceipt,
         subject: prep.subject,
         path_coverage: resolvedPathCoverage,
-        threads: prep.threadsReceipt,
+        threads: prep.threadsReceipt !== null ? { ...prep.threadsReceipt } : null,
       })
     : null;
   return jsonOut(

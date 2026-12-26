@@ -278,36 +278,29 @@ export function parseThreadsSealFromReceipt(root: JsonObject): ProofThreadsSealF
   if (sm === null || ac === null || ps === null || bc === null || ea === null || pa === null || hm === null) {
     return null;
   }
-  const out: ProofThreadsSealFields = {
-    concurrency_model: cm,
-    shared_memory: sm,
-    atomics_count: ac,
-    proof_scope: ps,
-    blocking_context: bc,
-    entry_abi_granted: ea,
-    ptr_align: pa,
-    host_memory_model_unverified: hm,
-  };
+  let ownSha: string | null | undefined = undefined;
   const rawOwnSha = objGet(root, "ownership_partition_sha256");
   if (rawOwnSha !== null) {
     if (rawOwnSha.kind === "null") {
-      out.ownership_partition_sha256 = null;
+      ownSha = null;
     } else {
       const s = asString(rawOwnSha);
       if (s === null) return null;
-      out.ownership_partition_sha256 = s;
+      ownSha = s;
     }
   }
+  let rgSha: string | null | undefined = undefined;
   const rawRgSha = objGet(root, "rely_guarantee_sha256");
   if (rawRgSha !== null) {
     if (rawRgSha.kind === "null") {
-      out.rely_guarantee_sha256 = null;
+      rgSha = null;
     } else {
       const s = asString(rawRgSha);
       if (s === null) return null;
-      out.rely_guarantee_sha256 = s;
+      rgSha = s;
     }
   }
+  let parsedAssumptions: readonly string[] | undefined = undefined;
   const rawAssumptions = objGet(root, "assumptions");
   if (rawAssumptions !== null) {
     const arr = asArr(rawAssumptions);
@@ -318,9 +311,21 @@ export function parseThreadsSealFromReceipt(root: JsonObject): ProofThreadsSealF
       if (s === null) return null;
       assumptions.push(s);
     }
-    out.assumptions = assumptions;
+    parsedAssumptions = assumptions;
   }
-  return out;
+  return {
+    concurrency_model: cm,
+    shared_memory: sm,
+    atomics_count: ac,
+    proof_scope: ps,
+    blocking_context: bc,
+    entry_abi_granted: ea,
+    ptr_align: pa,
+    host_memory_model_unverified: hm,
+    ...(ownSha !== undefined ? { ownership_partition_sha256: ownSha } : {}),
+    ...(rgSha !== undefined ? { rely_guarantee_sha256: rgSha } : {}),
+    ...(parsedAssumptions !== undefined ? { assumptions: parsedAssumptions } : {}),
+  };
 }
 
 function readBoundedFileBytes(
