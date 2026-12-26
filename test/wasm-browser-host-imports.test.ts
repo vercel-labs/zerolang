@@ -396,6 +396,23 @@ test("CLI validate-wasm and verify-wasm-leaf enforce --host-imports-file", () =>
     const parsed = JSON.parse(verOk.stdout) as { ok: boolean; hostImportAssumptions?: Array<{ name: string }> };
     assert.equal(parsed.ok, true);
     assert.equal(parsed.hostImportAssumptions?.[0]?.name, "render_span");
+
+    // Combined --scope + --host-imports-file also preserves hostImportAssumptions in the report
+    const scopedOk = runCli([
+      "verify-wasm-leaf",
+      "--wasm",
+      wasmPath,
+      "--target",
+      "wasm32-browser",
+      "--host-imports-file",
+      hiPath,
+      "--scope",
+      "0..64",
+    ]);
+    assert.equal(scopedOk.status, 0, scopedOk.stdout + scopedOk.stderr);
+    const scopedParsed = JSON.parse(scopedOk.stdout) as { ok: boolean; hostImportAssumptions?: Array<{ name: string }> };
+    assert.equal(scopedParsed.ok, true);
+    assert.equal(scopedParsed.hostImportAssumptions?.[0]?.name, "render_span");
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }
