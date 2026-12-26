@@ -26,6 +26,8 @@ import {
 } from "../../verify/jump-tables.ts";
 import { buildUnrolledFoldChainParts, type UnrolledFoldInfo } from "./unrolled-fold-split.ts";
 import { parseExtendedParamLoc } from "./hints.ts";
+import { fpNanBvConstraint, lowerFpSpecExprToSmt } from "./fp-smt.ts";
+import { stepArm64FpInsn } from "./smt-fp-native.ts";
 import type { ProveCallerStackWindow } from "./smt-x64.ts";
 import { decodeArm64Bitmask, decodeArm64Leaf, readArm64Word, type DecodedInsn } from "../../verify/decode-arm64.ts";
 import {
@@ -153,8 +155,8 @@ function bvAllOnes(width: number): string {
 
 function u65ToSmt(u: U65, sort: SpecSort): string {
   if (sort === "u8") return bv8Hex(u.lo);
-  if (sort === "u32") return bv32Hex(u.lo);
-  if (sort === "u64") return bv64Hex(u.lo, u.hi);
+  if (sort === "u32" || sort === "f32") return bv32Hex(u.lo);
+  if (sort === "u64" || sort === "f64") return bv64Hex(u.lo, u.hi);
   return "(concat " + (u.bit64 !== 0 ? "#b1" : "#b0") + " " + bv64Hex(u.lo, u.hi) + ")";
 }
 
@@ -486,8 +488,17 @@ function writeGprIdx(st: Arm64SymState, index: number, val: string, is64: boolea
   return true;
 }
 
-/** Reads an AArch64 register by spelling (`xN`/`sp`, `wN`/`wsp`) at the requested spec sort (`u8`/`u32`/`u64`). */
+/** Reads an AArch64 register by spelling (`xN`/`sp`, `wN`/`wsp`, `sN`, `dN`) at the requested spec sort. */
 function readRegForSort(st: Arm64SymState, name: string, sort: SpecSort): string | null {
+  if (sort === "f32" || sort === "f64") {
+    const m = name.match(/^[sdv](\d+)$/);
+    if (m === null || st.vecs === null) return null;
+    const idx = Number(m[1]);
+    if (!Number.isInteger(idx) || idx < 0 || idx > 31) return null;
+    const v = st.vecs.get(ARM64_REG_V[idx] as string);
+    if (v === undefined) return null;
+    return sort === "f32" ? "((_ extract 31 0) " + v + ")" : "((_ extract 63 0) " + v + ")";
+  }
   if (name === "xzr") return sort === "u64" ? bvZero(64) : null;
   if (name === "wzr") return sort === "u32" ? bvZero(32) : sort === "u8" ? bvZero(8) : null;
   const base = canonicalArm64RegBase(name);
@@ -2368,12 +2379,58 @@ function expandNeonModImm(op: number, cmode: number, imm8: number, qBit: number)
   return { kind, val128: bv128Hex(w0, w1, w2, w3) };
 }
 
+const ARM64_COND_NAME_TO_IDX: Record<string, number> = {
+  eq: 0, ne: 1, cs: 2, hs: 2, cc: 3, lo: 3, mi: 4, pl: 5,
+  vs: 6, vc: 7, hi: 8, ls: 9, ge: 10, lt: 11, gt: 12, le: 13, al: 14, nv: 15,
+};
+
 function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutcome {
   const nextOff = ins.offset + 4;
 
-  // Refuse all floating-point instruction classes fail-closed
-  if (ins.opClass === "neon_fp_arith" || ins.opClass === "neon_cvt" || ins.opClass === "neon_cmovcc") {
-    return unmodeled(ins, "floating-point operations are not modeled");
+  // IEEE-754 scalar & NEON vector FP lowering (`P4.3b`, conservative NaN payloads per ISA §4.3)
+  if (
+    ins.opClass === "neon_fp_arith" ||
+    ins.opClass === "neon_cvt" ||
+    ins.opClass === "neon_cmovcc" ||
+    ins.opClass === "neon_cmp" ||
+    (ins.opClass === "neon_mov" && ins.opName === "fmov" && bits(word, 14, 10) === 16)
+  ) {
+    const fpRes = stepArm64FpInsn(ins, word, {
+      readVecIdx: (idx) => readVecIdx(st, idx),
+      writeVecNarrowIdx: (idx, val, width) => writeVecNarrowIdx(st, idx, val, width),
+      readGprIdx: (idx, is64) => readGprIdx(st, idx, is64, false),
+      writeGprIdx: (idx, val, is64) => writeGprIdx(st, idx, val, is64, false),
+      setNzcv: (n, z, c, v) => {
+        st.nf = bindBool(st, n);
+        st.zf = bindBool(st, z);
+        st.cf = bindBool(st, c);
+        st.vf = bindBool(st, v);
+      },
+      evalCond: (cond) => {
+        const ci = ARM64_COND_NAME_TO_IDX[cond.toLowerCase()];
+        return ci === undefined ? null : evalArm64CondIdx(st, ci);
+      },
+      freshBv: (w, constraint) => {
+        const sym = "arm64_fpnan_" + String(st.nextSym.n);
+        st.nextSym.n += 1;
+        const decl = "(declare-const " + sym + " (_ BitVec " + String(w) + "))";
+        const c = constraint(sym);
+        chargeChars(st.termBudget, decl.length + c.length);
+        if (st.termBudget.remaining < 0) return null;
+        st.decls.push(decl);
+        st.path.push(c);
+        return sym;
+      },
+      bindBv: (w, expr) => bindBv(st, w, expr),
+    });
+    if (fpRes.handled) {
+      if (!fpRes.ok) return unmodeled(ins, fpRes.message);
+      st.loc = { kind: "at", offset: nextOff };
+      return { ok: true, next: [st] };
+    }
+    if (ins.opClass === "neon_fp_arith" || ins.opClass === "neon_cvt" || ins.opClass === "neon_cmovcc") {
+      return unmodeled(ins, "floating-point instruction form is not modeled");
+    }
   }
 
   // Scalar FMOV GPR <-> FP/SIMD bitcast (exact bit transfer, no FP arithmetic)
@@ -3348,7 +3405,7 @@ function readParamTerm(st: Arm64SymState, spec: RoutineSpec, paramBindings: Map<
   if (extLoc !== null && extLoc.kind === "stack_u64") {
     return readStackU64Arm64(st.mem, "s0_sp", extLoc.disp);
   }
-  const sort: SpecSort = p.kind === "int" ? p.sort : "u64";
+  const sort: SpecSort = p.kind === "int" || p.kind === "float" ? p.sort : "u64";
   const regTerm = readRegForSort(st, binding.reg, sort);
   if (regTerm === null) return null;
   if (binding.minusReg !== null) {
@@ -3697,13 +3754,32 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
     case "vec_eq":
     case "vec_lane":
     case "vec_lane_sum":
+      return null;
     case "fp_bin":
     case "fp_fma":
     case "fp_un":
     case "fp_cmp":
     case "fp_pred":
-    case "fp_cast":
-      return null;
+    case "fp_cast": {
+      const safeParts: string[] = [];
+      const term = lowerFpSpecExprToSmt(
+        expr,
+        (c) => {
+          const r = lowerExprChecked(c, ctx);
+          if (r === null) return null;
+          if (r.safe !== "true") safeParts.push(r.safe);
+          return r.term;
+        },
+        (fpSort) => {
+          const sym = "arm64_spec_fpnan_" + String(ctx.curState.nextSym.n);
+          ctx.curState.nextSym.n += 1;
+          ctx.curState.decls.push("(declare-const " + sym + " (_ BitVec " + (fpSort === "f32" ? "32" : "64") + "))");
+          ctx.curState.path.push(fpNanBvConstraint(fpSort, sym));
+          return sym;
+        },
+      );
+      return term === null ? null : { term, safe: andSafe(safeParts) };
+    }
     case "flag": {
       const ft = readFlagByName(ctx.curState, expr.name);
       return ft === null ? null : { term: ft, safe: "true" };
@@ -3751,9 +3827,40 @@ function buildBindings(
   const paramBindings = new Map<string, Arm64ParamBinding>();
   const usedParamBases = new Map<string, string>();
   const deltaEdges = new Map<string, string>();
+  let nextFloatParamIdx = 0;
+  let nextGprParamIdx = 0;
   for (let i = 0; i < spec.params.length; i++) {
     const p = spec.params[i] as SpecParam;
+    if (p.kind === "float") {
+      const hintBinding = hintParamMap.get(p.name);
+      const prefix = p.sort === "f32" ? "s" : "d";
+      let chosenReg: string;
+      if (p.abiReg !== undefined) {
+        chosenReg = p.abiReg;
+      } else if (hintBinding !== undefined) {
+        chosenReg = hintBinding.reg;
+      } else if (nextFloatParamIdx < 8) {
+        chosenReg = prefix + String(nextFloatParamIdx);
+        nextFloatParamIdx += 1;
+      } else {
+        return { ok: false, code: "prove-abi-overflow", message: `float param '${p.name}' exceeds 8 AAPCS64 FP argument registers (v0..v7)` };
+      }
+      const fm = chosenReg.match(/^[sdv](\d+)$/);
+      if (fm === null || Number(fm[1]) > 31) {
+        return { ok: false, code: "prove-invalid-bindings", message: `float param '${p.name}': invalid FP register '${chosenReg}'` };
+      }
+      const vBase = "v" + String(Number(fm[1]));
+      const prev = usedParamBases.get(vBase);
+      if (prev !== undefined) {
+        return { ok: false, code: "prove-duplicate-reg-binding", message: `FP register '${vBase}' is bound to multiple parameters ('${prev}' and '${p.name}')` };
+      }
+      usedParamBases.set(vBase, p.name);
+      paramBindings.set(p.name, { reg: chosenReg, minusReg: null });
+      continue;
+    }
     const pSort: SpecSort = p.kind === "int" ? p.sort : "u64";
+    const gprSlot = nextGprParamIdx;
+    nextGprParamIdx += 1;
     const hintBinding = hintParamMap.get(p.name);
     let chosenReg: string;
     let minusReg: string | null = null;
@@ -3782,8 +3889,8 @@ function buildBindings(
     } else if (hintBinding !== undefined) {
       chosenReg = hintBinding.reg;
       minusReg = hintBinding.minusReg;
-    } else if (i < ABI_PARAM_REGS.length) {
-      chosenReg = arm64SubRegForSort(ABI_PARAM_REGS[i] as string, pSort);
+    } else if (gprSlot < ABI_PARAM_REGS.length) {
+      chosenReg = arm64SubRegForSort(ABI_PARAM_REGS[gprSlot] as string, pSort);
     } else {
       return {
         ok: false,
@@ -3848,6 +3955,23 @@ function buildBindings(
   const usedRetLocs = new Map<string, string>();
   for (let i = 0; i < spec.returns.length; i++) {
     const r = spec.returns[i] as SpecResult;
+    if (r.sort === "f32" || r.sort === "f64") {
+      if (retExprs.has(r.name)) continue;
+      const hintBinding = hintRetMap.get(r.name);
+      const chosenLoc = r.abiReg ?? (hintBinding !== undefined ? hintBinding.loc : (r.sort === "f32" ? "s0" : "d0"));
+      const fm = chosenLoc.match(/^[sdv](\d+)$/);
+      if (fm === null || Number(fm[1]) > 31) {
+        return { ok: false, code: "prove-invalid-bindings", message: `float result '${r.name}': invalid FP register '${chosenLoc}'` };
+      }
+      const vBase = "v" + String(Number(fm[1]));
+      const prev = usedRetLocs.get(vBase);
+      if (prev !== undefined) {
+        return { ok: false, code: "prove-duplicate-reg-binding", message: `FP return register '${vBase}' bound to multiple results ('${prev}' and '${r.name}')` };
+      }
+      usedRetLocs.set(vBase, r.name);
+      retBindings.set(r.name, { loc: chosenLoc, minusParam: null });
+      continue;
+    }
     if (retExprs.has(r.name)) {
       if (r.abiReg !== undefined) {
         return { ok: false, code: "prove-contract-reg-conflict", message: `ret_exprs['${r.name}'] conflicts with contract register '${r.abiReg}'` };
@@ -4382,7 +4506,10 @@ export function emitArm64ProofVcs(
   const bindings = buildBindings(spec, hints);
   if (!bindings.ok) return bindings;
   const { paramBindings, retBindings, retExprs } = bindings;
-  const useNeon = routineUsesNeon(decoded.insns);
+  const specHasFloat =
+    spec.params.some((p) => p.kind === "float") ||
+    spec.returns.some((r) => r.sort === "f32" || r.sort === "f64");
+  const useNeon = routineUsesNeon(decoded.insns) || specHasFloat;
   const nextSym = { n: 0 };
   const termBudget = { remaining: MAX_TERM_CHARS };
   const entry = freshState("s0", 0, useNeon, nextSym, termBudget);

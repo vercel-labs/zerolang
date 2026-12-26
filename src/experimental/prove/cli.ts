@@ -2007,11 +2007,12 @@ function prepareProve(
       usageError(`--rely-guarantee is only valid with --concurrency-model rely-guarantee (got '${concurrencyModel}')`),
     );
   }
-  const fpModelRaw = flagValue(flags, "fp-model") ?? "refuse";
-  if (fpModelRaw !== "refuse" && fpModelRaw !== "opaque-bv") {
-    return donePrep(usageError("--fp-model must be 'refuse' or 'opaque-bv'"));
+  const fpModelFlag = flagValue(flags, "fp-model");
+  const fpModelRaw = fpModelFlag ?? "refuse";
+  if (fpModelRaw !== "refuse" && fpModelRaw !== "opaque-bv" && fpModelRaw !== "ieee") {
+    return donePrep(usageError("--fp-model must be 'refuse', 'opaque-bv', or 'ieee'"));
   }
-  const fpModel: "refuse" | "opaque-bv" = fpModelRaw;
+  let fpModel: "refuse" | "opaque-bv" | "ieee" = fpModelRaw;
   if (fpModel === "opaque-bv" && !isWasmTarget) {
     return donePrep(usageError("--fp-model opaque-bv requires a WebAssembly target (--target wasm32|wasm64|wasm32-threads|wasm64-threads)"));
   }
@@ -2182,6 +2183,16 @@ function prepareProve(
     if (resolvedAbi.signatureId !== null) {
       defaultForeignBindings = defaultForeignProveBindings(resolvedAbi.spec.id, target, resolvedAbi.signatureId);
     }
+  }
+
+  if (
+    isWasmTarget &&
+    fpModelFlag === null &&
+    (parsedSpec.spec.fpEnv !== undefined ||
+      parsedSpec.spec.params.some((p) => p.kind === "float") ||
+      parsedSpec.spec.returns.some((r) => r.sort === "f32" || r.sort === "f64"))
+  ) {
+    fpModel = "ieee";
   }
 
   let hints: ProofHints | null = null;
