@@ -554,6 +554,25 @@ function checkHelperCallFrameSafety(
   };
 }
 
+/** Returns true when a validated Win32 IAT call may write into caller local stack slots. */
+function iatCallMayWriteLocalStack(impName: string, state: CfgState): boolean {
+  const originOf = (r: string): RegOrigin => state.regOrigins.get(r) ?? "unknown";
+  if (impName === "ReadFile" || impName === "BCryptGenRandom" || impName === "recv") return true;
+  if (impName === "VirtualProtect" && originOf("x3") !== "non-stack") return true;
+  if (impName === "WideCharToMultiByte" && originOf("x4") !== "non-stack") return true;
+  if (impName === "SetFilePointerEx" && originOf("x2") !== "non-stack") return true;
+  if (impName === "WriteFile" && originOf("x3") !== "non-stack") return true;
+  if (
+    (impName === "QueryPerformanceCounter" ||
+      impName === "QueryPerformanceFrequency" ||
+      impName === "GetSystemTimePreciseAsFileTime") &&
+    originOf("x0") !== "non-stack"
+  ) {
+    return true;
+  }
+  return false;
+}
+
 /**
  * Validates that a pinned KERNEL32 IAT call cannot overwrite the calling chunk's saved
  * stack slots `[0, savedEnd)`.
@@ -790,22 +809,41 @@ export function verifyWin32Arm64AbiSeam(
     return true;
   };
   const allowedCallNameByRva = new Map<number, string>([[WIN32_ARM64_LAYOUT.coreRva, "core_main"]]);
-  const directWritesByChunkName = new Map<string, Set<string>>();
-  const directCalleesByChunkName = new Map<string, Set<string>>();
+  const seenActiveNames = new Set<string>(["core_main"]);
+  const directWritesByRva = new Map<number, Set<string>>();
+  const directCalleesByRva = new Map<number, Set<number>>();
   for (let i = 0; i < chunks.length; i++) {
     const ch = chunks[i]!;
-    if (isChunkActive(ch)) {
-      allowedCallNameByRva.set(ch.rva, ch.name);
+    if (!isChunkActive(ch)) continue;
+    if (allowedCallNameByRva.has(ch.rva)) {
+      return {
+        ok: false,
+        code: "win32-arm64-duplicate-chunk",
+        chunk: ch.name,
+        offset: 0,
+        message: `Duplicate active shim chunk RVA 0x${ch.rva.toString(16)} for '${ch.name}' (already claimed by '${allowedCallNameByRva.get(ch.rva) ?? ""}')`,
+      };
     }
+    if (seenActiveNames.has(ch.name)) {
+      return {
+        ok: false,
+        code: "win32-arm64-duplicate-chunk",
+        chunk: ch.name,
+        offset: 0,
+        message: `Duplicate active shim chunk name '${ch.name}' at RVA 0x${ch.rva.toString(16)}`,
+      };
+    }
+    seenActiveNames.add(ch.name);
+    allowedCallNameByRva.set(ch.rva, ch.name);
   }
-  // Pre-compute transitive GPR writes per active shim helper so callers keep proven
-  // pointer origins on caller-saved registers statically proved untouched by a helper
-  // (e.g. `handle_resolve_rw` preserves `x1` and `x2` for `slot_1_read`).
+  // Pre-compute transitive GPR writes per active shim helper keyed by chunk RVA so callers
+  // keep proven pointer origins on caller-saved registers statically proved untouched by a
+  // helper (e.g. `handle_resolve_rw` preserves `x1` and `x2` for `slot_1_read`).
   for (let i = 0; i < chunks.length; i++) {
     const ch = chunks[i]!;
     if (!isChunkActive(ch)) continue;
     const wset = new Set<string>();
-    const cset = new Set<string>();
+    const cset = new Set<number>();
     let bytes: number[];
     try {
       bytes = parseWin32Arm64ShimChunkBytes(ch);
@@ -827,31 +865,31 @@ export function verifyWin32Arm64AbiSeam(
           if (rn !== null) wset.add(rn);
         }
         if (ins.opName === "bl" && ins.branchTarget !== null) {
-          const tgt = allowedCallNameByRva.get(ch.rva + off + ins.branchTarget);
-          if (tgt !== undefined) cset.add(tgt);
+          const tgtRva = ch.rva + off + ins.branchTarget;
+          if (allowedCallNameByRva.has(tgtRva)) cset.add(tgtRva);
           else {
             for (let r = 0; r < CALLER_SAVED_GPRS.length; r++) wset.add(CALLER_SAVED_GPRS[r]!);
           }
         } else if (ins.opName === "blr") {
           for (let r = 0; r < CALLER_SAVED_GPRS.length; r++) wset.add(CALLER_SAVED_GPRS[r]!);
         } else if (ins.opName === "b" && ins.branchTarget !== null) {
-          const tgt = allowedCallNameByRva.get(ch.rva + off + ins.branchTarget);
-          if (tgt !== undefined) cset.add(tgt);
+          const tgtRva = ch.rva + off + ins.branchTarget;
+          if (allowedCallNameByRva.has(tgtRva)) cset.add(tgtRva);
         }
       } else {
         for (let r = 0; r < CALLER_SAVED_GPRS.length; r++) wset.add(CALLER_SAVED_GPRS[r]!);
       }
     }
-    directWritesByChunkName.set(ch.name, wset);
-    directCalleesByChunkName.set(ch.name, cset);
+    directWritesByRva.set(ch.rva, wset);
+    directCalleesByRva.set(ch.rva, cset);
   }
   let writesChanged = true;
   while (writesChanged) {
     writesChanged = false;
-    for (const [nm, callees] of directCalleesByChunkName.entries()) {
-      const wset = directWritesByChunkName.get(nm)!;
-      for (const callee of callees) {
-        const cw = directWritesByChunkName.get(callee);
+    for (const [rva, callees] of directCalleesByRva.entries()) {
+      const wset = directWritesByRva.get(rva)!;
+      for (const calleeRva of callees) {
+        const cw = directWritesByRva.get(calleeRva);
         if (cw === undefined) {
           for (let r = 0; r < CALLER_SAVED_GPRS.length; r++) {
             const g = CALLER_SAVED_GPRS[r]!;
@@ -1187,6 +1225,9 @@ export function verifyWin32Arm64AbiSeam(
           next.regOrigins.delete(CALLER_SAVED_GPRS[r]!);
           next.smallBoundedRegs.delete(CALLER_SAVED_GPRS[r]!);
         }
+        if (iatCallMayWriteLocalStack(impName, curState)) {
+          next.spilledOrigins.clear();
+        }
         propagate(curNode.idx + 1, curNode.frame, next);
         continue;
       }
@@ -1363,12 +1404,24 @@ export function verifyWin32Arm64AbiSeam(
         next.pendingOutBufLen = calleeName === "check_out_buf" ? curState.x2ConstLen : 0;
         next.x2ConstLen = 0;
         next.x3IsMaxInt32 = false;
-        const calleeWritten = directWritesByChunkName.get(calleeName);
+        const calleeWritten = directWritesByRva.get(targetRva);
         for (let r = 0; r < CALLER_SAVED_GPRS.length; r++) {
           const gr = CALLER_SAVED_GPRS[r]!;
           if (calleeWritten === undefined || calleeWritten.has(gr)) {
             next.regOrigins.delete(gr);
             next.smallBoundedRegs.delete(gr);
+          }
+        }
+        // Direct calls to output-writing helpers (or any helper that receives a stack-local pointer)
+        // may overwrite local spill slots in the caller's frame.
+        if (calleeName === "read_file_checked" || calleeName === "read_sock_checked" || calleeName === "core_main") {
+          next.spilledOrigins.clear();
+        } else {
+          for (let a = 0; a < 8; a++) {
+            if (curState.regOrigins.get("x" + String(a)) === "stack-local-safe") {
+              next.spilledOrigins.clear();
+              break;
+            }
           }
         }
         propagate(curNode.idx + 1, curNode.frame, next);
@@ -1600,6 +1653,19 @@ export function verifyWin32Arm64AbiSeam(
             }
           } else {
             allFrameWrites = false;
+            // Invalidate all tracked spill origins on any store that could alias a local stack
+            // slot (only direct unindexed stores through a proved `non-stack` pointer are disjoint).
+            const baseNorm = ma.base !== null ? normalizeGpr(ma.base) : null;
+            const baseOrigin = baseNorm !== null ? curState.regOrigins.get(baseNorm) : undefined;
+            const provedDisjointFromStack =
+              ma.base !== null &&
+              ma.base !== "sp" &&
+              ma.base !== "x29" &&
+              ma.index === null &&
+              baseOrigin === "non-stack";
+            if (!provedDisjointFromStack) {
+              next.spilledOrigins.clear();
+            }
           }
         }
         if (allFrameWrites && ins.opName === "str" && ins.memAccess[0]!.width === 8 && ins.srcReg !== null) {

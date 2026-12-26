@@ -690,6 +690,67 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
   assert.equal(r29.ok, false);
   if (!r29.ok) assert.equal(r29.code, "win32-arm64-call-may-clobber-frame");
 
+  // 29a. Security Review finding (a): duplicate active helper names must be refused so a later
+  //      same-name no-op cannot overwrite an earlier helper's register-clobber summary.
+  const badDupHelperName: Win32Arm64ShimChunk[] = [
+    {
+      name: "handle_resolve_rw",
+      rva: 0x1600,
+      slotIndex: -1,
+      unwind: "leaf",
+      kind: "self_verified",
+      hex: `
+        e1 03 00 91 ; mov x1, sp (clobbers x1!)
+        c0 03 5f d6 ; ret
+      `,
+    },
+    {
+      name: "handle_resolve_rw",
+      rva: 0x1700,
+      slotIndex: -1,
+      unwind: "leaf",
+      kind: "self_verified",
+      hex: "c0 03 5f d6 ; no-op ret",
+    },
+  ];
+  const rDupName = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit"],
+    chunks: badDupHelperName,
+  });
+  assert.equal(rDupName.ok, false);
+  if (!rDupName.ok) assert.equal(rDupName.code, "win32-arm64-duplicate-chunk");
+
+  // 29b. Security Review finding (b): an aliased store through a stack-local pointer (`add x9, sp, #0x10;
+  //      str x29, [x9]`) must invalidate spilled `non-stack` provenance at `[sp, #0x10]` so reloading `x1`
+  //      and storing through `[x1]` fails closed.
+  const badAliasedSpill: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_aliased_spill",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-32-ehandler",
+      hex: `
+        fd 7b be a9 ; 1400: stp x29, x30, [sp, #-0x20]!
+        fd 03 00 91 ; 1404: mov x29, sp
+        01 01 00 f0 ; 1408: adrp x1, +0x23000 -> 0x24000 (x1 = non-stack)
+        e1 0b 00 f9 ; 140c: str x1, [sp, #0x10] (spill non-stack x1 into local slot)
+        e9 43 00 91 ; 1410: add x9, sp, #0x10 (x9 = stack-local-safe alias of spill slot)
+        3d 01 00 f9 ; 1414: str x29, [x9, #0] (overwrites [sp, #0x10] with frame pointer!)
+        e1 0b 40 f9 ; 1418: ldr x1, [sp, #0x10] (reloads x29, NOT non-stack!)
+        3f 00 00 f9 ; 141c: str xzr, [x1, #0] (would overwrite saved FP/LR!)
+        bf 03 00 91 ; 1420: mov sp, x29
+        fd 7b c2 a8 ; 1424: ldp x29, x30, [sp], #0x20
+        c0 03 5f d6 ; 1428: ret
+      `,
+    },
+  ];
+  const rAliasedSpill = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit"],
+    chunks: badAliasedSpill,
+  });
+  assert.equal(rAliasedSpill.ok, false);
+  if (!rAliasedSpill.ok) assert.equal(rAliasedSpill.code, "win32-arm64-unproved-frame-store");
+
   // 30. Security hardening: check_out_buf(x1, 48), copy x1 -> x4, overwrite x1 with sp, then stp [x1, #0] -> MUST FAIL CLOSED
   const badStoreOverwrite: Win32Arm64ShimChunk[] = [
     checkOutStub,
