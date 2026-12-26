@@ -2007,12 +2007,11 @@ function prepareProve(
       usageError(`--rely-guarantee is only valid with --concurrency-model rely-guarantee (got '${concurrencyModel}')`),
     );
   }
-  const fpModelFlag = flagValue(flags, "fp-model");
-  const fpModelRaw = fpModelFlag ?? "refuse";
-  if (fpModelRaw !== "refuse" && fpModelRaw !== "opaque-bv" && fpModelRaw !== "ieee") {
-    return donePrep(usageError("--fp-model must be 'refuse', 'opaque-bv', or 'ieee'"));
+  const fpModelRaw = flagValue(flags, "fp-model") ?? "refuse";
+  if (fpModelRaw !== "refuse" && fpModelRaw !== "opaque-bv") {
+    return donePrep(usageError("--fp-model must be 'refuse' or 'opaque-bv'"));
   }
-  let fpModel: "refuse" | "opaque-bv" | "ieee" = fpModelRaw;
+  const fpModel: "refuse" | "opaque-bv" = fpModelRaw;
   if (fpModel === "opaque-bv" && !isWasmTarget) {
     return donePrep(usageError("--fp-model opaque-bv requires a WebAssembly target (--target wasm32|wasm64|wasm32-threads|wasm64-threads)"));
   }
@@ -2183,16 +2182,6 @@ function prepareProve(
     if (resolvedAbi.signatureId !== null) {
       defaultForeignBindings = defaultForeignProveBindings(resolvedAbi.spec.id, target, resolvedAbi.signatureId);
     }
-  }
-
-  if (
-    isWasmTarget &&
-    fpModelFlag === null &&
-    ((parsedSpec.spec.fpEnv !== undefined && parsedSpec.spec.fpEnv !== null) ||
-      parsedSpec.spec.params.some((p) => p.kind === "float") ||
-      parsedSpec.spec.returns.some((r) => r.sort === "f32" || r.sort === "f64"))
-  ) {
-    fpModel = "ieee";
   }
 
   let hints: ProofHints | null = null;
@@ -3180,8 +3169,8 @@ function prepareProve(
                 features: wasmFeatures,
               })
             : target === "linux-aarch64"
-          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx, fpModel)
-          : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx, fpModel);
+          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx)
+          : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx);
   if (!emitted.ok) {
     return donePrep(
       jsonOut(
@@ -3678,7 +3667,8 @@ function formatProveBatch(
     key: prep.cacheEnabled ? prep.cacheKey : null,
   };
   const sideChannelReceipt = prep.buildSideChannelReceipt(erasureStatus);
-  const freshSeal = !skipSeal && batchOk
+  // --smt-only bypasses the static verifier gate and must never mint an evaluator HMAC seal.
+  const freshSeal = !skipSeal && !prep.smtOnlyGate && prep.profileId !== "smt-only" && batchOk
     ? trySealProofReceipt({
         schema: PROOF_RECEIPT_SCHEMA,
         lowering: prep.lowering,
