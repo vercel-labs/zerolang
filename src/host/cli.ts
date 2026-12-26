@@ -1242,6 +1242,7 @@ type ElfOutput = {
   hwHits: HitOutput[];
   hwHitsTruncated: boolean;
   verified: boolean;
+  unverified_execution: boolean;
   wallUs: number;
   memoryEnforcement?: MemoryEnforcementMode;
   source: SourceContext | null;
@@ -1260,8 +1261,8 @@ const ELF_USAGE: readonly string[] = [
   "  address its own header names. Nothing is translated or relocated; an image that",
   "  would need that is refused before it runs.",
   "  The image is verified against the project --project names, and an image the verifier",
-  "  refuses never runs. A run with no --project is refused before it starts. --unverified",
-  "  runs an image with no verification, for lab work, and says so in the report.",
+  "  refuses never runs. A run with no --project is refused before it starts. --unsafe-skip-verify",
+  "  (deprecated alias: --unverified) runs an image with no verification, for lab work, and says so in the report.",
   "  --source names a hex source for the image's bytes, so a fault can report the line,",
   "  the label, and the author comment it landed on. --fixture-dir is mounted read-only",
   "  at /fixture and --output-dir is mounted read-write at /output. A break offset and",
@@ -1368,7 +1369,7 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
       options.timings = true;
       continue;
     }
-    if (flag === "--unverified") {
+    if (flag === "--unverified" || flag === "--unsafe-skip-verify") {
       options.unverified = true;
       continue;
     }
@@ -1511,7 +1512,7 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     return {
       options: null,
       error: "usage",
-      detail: "--project verifies the image against a project, and --unverified runs it without verification. Pass one, not both",
+      detail: "--project verifies the image against a project, and --unsafe-skip-verify (--unverified) runs it without verification. Pass one, not both",
     };
   }
   const elfOutMode = resolveOutputModeFromFlags(compactFlag, noCompactFlag);
@@ -1857,6 +1858,7 @@ function runElfCommand(args: readonly string[]): number {
           stderrTruncated: run.stderrTruncated,
           source,
           verified,
+          unverified_execution: !verified,
         }) + "\n",
       );
     }
@@ -1891,8 +1893,9 @@ function runElfCommand(args: readonly string[]): number {
     hwSlots: run.hwSlots,
     hwHits: hitsWithSource(run.hwHits, options.sourcePath),
     hwHitsTruncated: run.hwHitsTruncated,
-    /* Whether the verifier accepted the image before it ran. False under --unverified. */
+    /* Whether the verifier accepted the image before it ran. False under --unsafe-skip-verify / --unverified. */
     verified,
+    unverified_execution: !verified,
     wallUs: options.timings ? run.wallUs : 0,
     source,
   };
