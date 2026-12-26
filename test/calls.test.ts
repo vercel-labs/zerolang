@@ -843,4 +843,24 @@ test("security regression: rodata-return synthetic regions are interned, pruned 
   }
   const finalSynth = capState.regions.filter((r) => r.id.startsWith("rodata#ret_")).length;
   assert.equal(finalSynth, 32, "synthetic rodata region count must stay capped at 32");
+
+  // 3. Review fix (r5059190003): a returned synthetic rodata-return pointer stored ONLY in an
+  //    initialized foreign-ABI caller stack slot (`frame.callerSlots`) MUST NOT be pruned by a
+  //    subsequent call!
+  const csEntry = makeEntry();
+  const rCs1 = applyCallContract(csEntry, callInsn, makeRoTarget(48), LEAF_PROFILE);
+  assert.equal(rCs1.ok, true);
+  if (!rCs1.ok) return;
+  const retPtr = rCs1.state.regs[0]!;
+  assert.equal(retPtr.tag, "ptr");
+  rCs1.state.frame.callerSlots = new Map([[8, { initialized: true, value: retPtr }]]);
+  rCs1.state.regs[0] = { tag: "top" };
+  const rCs2 = applyCallContract(rCs1.state, callInsn, makeRoTarget(16), LEAF_PROFILE);
+  assert.equal(rCs2.ok, true);
+  if (!rCs2.ok) return;
+  assert.equal(
+    rCs2.state.regions.some((r) => r.id === "rodata#ret_48"),
+    true,
+    "synthetic rodata#ret_48 region referenced only by an initialized frame.callerSlots entry must survive pruning",
+  );
 });

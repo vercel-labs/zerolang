@@ -1281,12 +1281,17 @@ function executePortableCoreOnce(opts: {
           message: "guest-exec did not confirm both seccomp and namespace isolation",
         };
       }
-      const okFlag = parsed.ok === true && outcome === "exited" && isolated;
+      // A helper that refuses a syscall the packed contract allows did not run the program:
+      // report it as a fail-closed refusal with the helper's own code rather than as an error.
+      const helperError = typeof parsed.error === "string" ? parsed.error : undefined;
+      const refusedByHelper = helperError === "unknown-syscall" || helperError === "seccomp";
+      const reportedOutcome = refusedByHelper ? "refused" : outcome;
+      const okFlag = parsed.ok === true && reportedOutcome === "exited" && isolated;
       return {
         ok: okFlag,
         target: opts.target,
         mode: "native",
-        outcome,
+        outcome: reportedOutcome,
         exit: typeof parsed.exit === "number" ? parsed.exit : null,
         stdout: outBuf.toString("utf8"),
         stdout_hex: outBuf.toString("hex"),
@@ -1295,8 +1300,10 @@ function executePortableCoreOnce(opts: {
         stderr_truncated: stderrTruncated,
         core_sha256: coreSha,
         verified_subject_digest: packed.receipt.verified_subject_digest,
-        code: typeof parsed.signalName === "string" ? parsed.signalName : undefined,
-        message: typeof parsed.error === "string" ? parsed.error : undefined,
+        code: refusedByHelper
+          ? (helperError as string)
+          : (typeof parsed.signalName === "string" ? parsed.signalName : undefined),
+        message: helperError,
       };
     } finally {
       rmSync(dir, { recursive: true, force: true });

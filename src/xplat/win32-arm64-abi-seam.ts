@@ -524,6 +524,9 @@ function isStoreInsn(ins: DecodedInsn): boolean {
  * Output-writing internal shim helpers that write into a caller-supplied output buffer pointer
  * register. Every call to one of these helpers from a framed chunk must prove that its output
  * pointer register cannot alias the calling chunk's saved FP/LR frame slots `[0, savedEnd)`.
+ *
+ * For `read_file_checked` and `read_sock_checked`, the caller must prove `(x1, x2)` is disjoint
+ * via `check_out_buf` (`checkedOutPtrReg === "x1" && checkedOutLenReg === "x2"`) or `non-stack`.
  */
 const HELPER_OUTPUT_PTR_REG: Readonly<Record<string, string>> = {
   read_file_checked: "x1",
@@ -538,9 +541,22 @@ function checkHelperCallFrameSafety(
   calleeName: string,
   state: CfgState,
   isFramed: boolean,
+  savedEnd: number,
 ): { ok: true } | { ok: false; message: string } {
+  if (!isFramed) return { ok: true };
+  if (calleeName === "read_file_checked" || calleeName === "read_sock_checked") {
+    const x1Origin: RegOrigin = state.regOrigins.get("x1") ?? "unknown";
+    const x1Checked = state.checkedOutPtrReg === "x1" && state.checkedOutLenReg === "x2";
+    if (!x1Checked && x1Origin !== "non-stack") {
+      return {
+        ok: false,
+        message: `${calleeName} output buffer (x1,x2) (origin='${x1Origin}') is not proved disjoint from caller's saved frame slots [0..${String(savedEnd)})`,
+      };
+    }
+    return { ok: true };
+  }
   const outReg = HELPER_OUTPUT_PTR_REG[calleeName];
-  if (outReg === undefined || !isFramed) return { ok: true };
+  if (outReg === undefined) return { ok: true };
   const origin = state.regOrigins.get(outReg) ?? "unknown";
   const isChecked = state.checkedOutPtrReg === outReg;
   if (origin === "non-stack" || origin === "caller-arg" || isChecked) {
@@ -550,7 +566,7 @@ function checkHelperCallFrameSafety(
     ok: false,
     message:
       `Call to output-writing helper '${calleeName}' passes ${outReg} with origin '${origin}', ` +
-      `which is not proved disjoint from the calling chunk's saved frame slots`,
+      `which is not proved disjoint from the calling chunk's saved frame slots [0..${String(savedEnd)})`,
   };
 }
 
@@ -1385,14 +1401,14 @@ export function verifyWin32Arm64AbiSeam(
             message: `Direct call to '${calleeName}' at +0x${item.off.toString(16)} is not proved disjoint from saved frame slots`,
           };
         }
-        const helperSafe = checkHelperCallFrameSafety(calleeName, curState, isFramed);
+        const helperSafe = checkHelperCallFrameSafety(calleeName, curState, isFramed, savedEnd);
         if (!helperSafe.ok) {
           return {
             ok: false,
-            code: "win32-arm64-helper-out-may-clobber-frame",
+            code: "win32-arm64-call-may-clobber-frame",
             chunk: ch.name,
             offset: item.off,
-            message: `${helperSafe.message} in '${ch.name}' at +0x${item.off.toString(16)}`,
+            message: `Direct call to '${calleeName}' in '${ch.name}' at +0x${item.off.toString(16)}: ${helperSafe.message}`,
           };
         }
         const next = cloneCfgState(curState);

@@ -1387,6 +1387,11 @@ function collectLiveRegionIds(state: FlowState): Set<string> {
   for (const slot of state.frame.slots.values()) {
     if (slot.kind === "spill") addVal(slot.value);
   }
+  if (state.frame.callerSlots !== undefined) {
+    for (const cs of state.frame.callerSlots.values()) {
+      if (cs.initialized) addVal(cs.value);
+    }
+  }
   return live;
 }
 
