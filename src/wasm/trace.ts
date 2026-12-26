@@ -407,7 +407,7 @@ function resolveDefaultExport(
  * exceeds `maxMemoryBytes` (or cannot be allocated) is left unsupplied so instantiation
  * fails closed.
  */
-function buildTraceMemoryImports(
+export function buildHostMemoryImports(
   mod: WasmModule,
   maxMemoryBytes: number,
 ): ImportEntry[] | null {
@@ -661,7 +661,7 @@ export function traceWasmModule(
     maxCallDepth,
   };
 
-  const memImports = buildTraceMemoryImports(decoded.module, maxMemoryBytes);
+  const memImports = buildHostMemoryImports(decoded.module, maxMemoryBytes);
   const stdinBytesForWasi =
     options.stdinBytes !== undefined && options.stdinBytes !== null
       ? new Uint8Array(options.stdinBytes)

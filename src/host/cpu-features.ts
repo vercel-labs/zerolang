@@ -156,6 +156,7 @@ export function collectHostFeatures(): HostFeaturesReport {
     { profile: "zerolang-avx2-v1", target: "linux-x86_64", required: "x86-64-v3" },
     { profile: "zerolang-avx512-v1", target: "linux-x86_64", required: "x86-64-v4" },
     { profile: "zerolang-leaf-arm64-v1", target: "linux-aarch64", required: "armv8-a" },
+    { profile: "zerolang-func-arm64-v2", target: "linux-aarch64", required: "armv8-a" },
     { profile: "zerolang-neon-arm64-v1", target: "linux-aarch64", required: "armv8-a" },
   ];
 

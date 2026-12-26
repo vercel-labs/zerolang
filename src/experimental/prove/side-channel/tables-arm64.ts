@@ -336,11 +336,13 @@ export const ARM64_LATENCY_TABLE: readonly Arm64LatencyRow[] = [
  * on `ARM64_LATENCY_TABLE` alone so existing v1 digests and verdicts stay byte-identical.
  */
 export const ARM64_DIT_V2_EXTENSIONS: readonly Arm64LatencyRow[] = [
-  // Add/subtract with carry (DDI 0601 FEAT_DIT: ADC, ADCS, SBC, SBCS)
+  // Add/subtract with carry (DDI 0601 FEAT_DIT: ADC, ADCS, SBC, SBCS; NGC/NGCS are SBC/SBCS aliases with Rn=xzr/wzr)
   { opName: "adc", dit: "fixed_all" },
   { opName: "adcs", dit: "fixed_all" },
   { opName: "sbc", dit: "fixed_all" },
   { opName: "sbcs", dit: "fixed_all" },
+  { opName: "ngc", dit: "fixed_all" },
+  { opName: "ngcs", dit: "fixed_all" },
 
   // Cryptographic AES & polynomial multiply (DDI 0601 FEAT_DIT)
   { opName: "aese", dit: "fixed_all" },
