@@ -252,8 +252,16 @@ type CfgState = {
   outBufCheckedMinLen: number;
   /** Constant small immediate currently held in `x2` (0 if unknown), captured on `bl check_out_buf`. */
   x2ConstLen: number;
+  /** Local 32-bit stack slot `[sp, #disp]` from which `w2` was loaded (for `lsl x2, x2, #4` -> `max * 16`). */
+  x2CountSlot: number | null;
+  /** Local 32-bit stack slot `[sp, #disp]` whose value was shifted `<< 4` into `x2` (`max * 16`). */
+  x2ScaledCountSlot: number | null;
+  /** Local 32-bit stack slot `[sp, #disp]` from which `w1` was loaded (couples `w1=max` to `check_out_buf(out, max*16)`). */
+  w1CountSlot: number | null;
   /** Pending checked length from `bl check_out_buf` before `cbz`/`cbnz x0`. */
   pendingOutBufLen: number;
+  /** Pending count-coupled slot from `bl check_out_buf(x1, max * 16)` before `cbz`/`cbnz x0`. */
+  pendingCheckedCountSlot: number | null;
   /** True immediately after `bl check_out_buf` before `cbz`/`cbnz x0` branches on its return value. */
   pendingOutBufCheck: boolean;
   /** Local spill slot (`< 0x20`) from which `x1` was loaded before `bl check_out_buf`, pending `cbz`/`cbnz x0`. */
@@ -265,8 +273,16 @@ type CfgState = {
   regOrigins: Map<string, RegOrigin>;
   /** Local spill slot (`< 0x20`) from which a `caller-arg` GPR was loaded (invalidated on reg or slot overwrite). */
   regSpillSlot: Map<string, number>;
+  /** Proven constant checked byte length (`> 0`) carried in a GPR from a verified spill reload. */
+  regCheckedMinLen: Map<string, number>;
+  /** Proven `max * 16` count slot carried in a GPR from a verified spill reload. */
+  regCheckedCountSlot: Map<string, number>;
   /** Pointer origins spilled into framed local stack slots `[savedEnd, expectedFrameBytes)`. */
   spilledOrigins: Map<number, RegOrigin>;
+  /** Proven constant checked byte length (`> 0`) associated with a spilled pointer at `[sp, #off]`. */
+  spilledCheckedMinLen: Map<number, number>;
+  /** Proven `max * 16` count slot associated with a spilled pointer at `[sp, #off]`. */
+  spilledCheckedCountSlot: Map<number, number>;
   /** GPRs statically proved to hold an unsigned value `<= 0xfff`, mapped to their upper bound. */
   smallBoundedRegs: Map<string, number>;
   /** Register currently holding the `check_out_buf`-verified pointer (e.g. `"x1"` -> `"x4"` via `mov x4, x1`). */
@@ -280,14 +296,22 @@ function cloneCfgState(s: CfgState): CfgState {
     x16: s.x16,
     outBufCheckedMinLen: s.outBufCheckedMinLen,
     x2ConstLen: s.x2ConstLen,
+    x2CountSlot: s.x2CountSlot,
+    x2ScaledCountSlot: s.x2ScaledCountSlot,
+    w1CountSlot: s.w1CountSlot,
     pendingOutBufLen: s.pendingOutBufLen,
+    pendingCheckedCountSlot: s.pendingCheckedCountSlot,
     pendingOutBufCheck: s.pendingOutBufCheck,
     pendingCheckedSpillSlot: s.pendingCheckedSpillSlot,
     x3IsMaxInt32: s.x3IsMaxInt32,
     flagsCmpX2X3: s.flagsCmpX2X3,
     regOrigins: new Map<string, RegOrigin>(s.regOrigins),
     regSpillSlot: new Map<string, number>(s.regSpillSlot),
+    regCheckedMinLen: new Map<string, number>(s.regCheckedMinLen),
+    regCheckedCountSlot: new Map<string, number>(s.regCheckedCountSlot),
     spilledOrigins: new Map<number, RegOrigin>(s.spilledOrigins),
+    spilledCheckedMinLen: new Map<number, number>(s.spilledCheckedMinLen),
+    spilledCheckedCountSlot: new Map<number, number>(s.spilledCheckedCountSlot),
     smallBoundedRegs: new Map<string, number>(s.smallBoundedRegs),
     checkedOutPtrReg: s.checkedOutPtrReg,
     checkedOutLenReg: s.checkedOutLenReg,
@@ -357,9 +381,65 @@ function mergeCfgState(target: CfgState, incoming: CfgState): boolean {
     target.pendingCheckedSpillSlot = nextPendSlot;
     changed = true;
   }
+  const nextPendCountSlot =
+    nextPend && target.pendingCheckedCountSlot === incoming.pendingCheckedCountSlot
+      ? target.pendingCheckedCountSlot
+      : null;
+  if (nextPendCountSlot !== target.pendingCheckedCountSlot) {
+    target.pendingCheckedCountSlot = nextPendCountSlot;
+    changed = true;
+  }
+  const nextX2CS = target.x2CountSlot === incoming.x2CountSlot ? target.x2CountSlot : null;
+  if (nextX2CS !== target.x2CountSlot) {
+    target.x2CountSlot = nextX2CS;
+    changed = true;
+  }
+  const nextX2SCS =
+    target.x2ScaledCountSlot === incoming.x2ScaledCountSlot ? target.x2ScaledCountSlot : null;
+  if (nextX2SCS !== target.x2ScaledCountSlot) {
+    target.x2ScaledCountSlot = nextX2SCS;
+    changed = true;
+  }
+  const nextW1CS = target.w1CountSlot === incoming.w1CountSlot ? target.w1CountSlot : null;
+  if (nextW1CS !== target.w1CountSlot) {
+    target.w1CountSlot = nextW1CS;
+    changed = true;
+  }
   for (const [r, slot] of Array.from(target.regSpillSlot.entries())) {
     if (incoming.regSpillSlot.get(r) !== slot) {
       target.regSpillSlot.delete(r);
+      changed = true;
+    }
+  }
+  for (const [r, len] of Array.from(target.regCheckedMinLen.entries())) {
+    const inc = incoming.regCheckedMinLen.get(r);
+    if (inc === undefined || inc <= 0) {
+      target.regCheckedMinLen.delete(r);
+      changed = true;
+    } else if (inc < len) {
+      target.regCheckedMinLen.set(r, inc);
+      changed = true;
+    }
+  }
+  for (const [r, cslot] of Array.from(target.regCheckedCountSlot.entries())) {
+    if (incoming.regCheckedCountSlot.get(r) !== cslot) {
+      target.regCheckedCountSlot.delete(r);
+      changed = true;
+    }
+  }
+  for (const [off, len] of Array.from(target.spilledCheckedMinLen.entries())) {
+    const inc = incoming.spilledCheckedMinLen.get(off);
+    if (inc === undefined || inc <= 0) {
+      target.spilledCheckedMinLen.delete(off);
+      changed = true;
+    } else if (inc < len) {
+      target.spilledCheckedMinLen.set(off, inc);
+      changed = true;
+    }
+  }
+  for (const [off, cslot] of Array.from(target.spilledCheckedCountSlot.entries())) {
+    if (incoming.spilledCheckedCountSlot.get(off) !== cslot) {
+      target.spilledCheckedCountSlot.delete(off);
       changed = true;
     }
   }
@@ -640,11 +720,41 @@ const HELPER_MIN_OUTPUT_BYTES: Readonly<Record<string, number>> = {
   emit_utf16_out: 1,
 };
 
+/**
+ * Single source of truth deciding whether `outReg` carries a `check_out_buf` proof sufficient
+ * for `verifiedCalleeName`'s write size — used uniformly for direct registers, spilled/reloaded
+ * pointers, and interprocedural `callerCheckedOutArgByRva` propagation.
+ */
+function isCheckedOutBufSufficient(
+  verifiedCalleeName: string,
+  outReg: string,
+  state: CfgState,
+): boolean {
+  const origin: RegOrigin = state.regOrigins.get(outReg) ?? "unknown";
+  if (origin === "stack-saved") return false;
+  const minBytes = HELPER_MIN_OUTPUT_BYTES[verifiedCalleeName] ?? 1;
+  if (state.checkedOutPtrReg === outReg && state.outBufCheckedMinLen >= minBytes) {
+    return true;
+  }
+  const spilledLen = state.regCheckedMinLen.get(outReg) ?? 0;
+  if (spilledLen >= minBytes) {
+    return true;
+  }
+  if (verifiedCalleeName === "copy_poll_events_out") {
+    const cSlot = state.regCheckedCountSlot.get(outReg);
+    if (cSlot !== undefined && state.w1CountSlot === cSlot) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function checkHelperCallFrameSafety(
   verifiedCalleeName: string,
   state: CfgState,
   isFramed: boolean,
   savedEnd: number,
+  callerArgChecked: boolean,
 ): { ok: true } | { ok: false; message: string } {
   if (!isFramed) return { ok: true };
   if (verifiedCalleeName === "read_file_checked" || verifiedCalleeName === "read_sock_checked") {
@@ -674,11 +784,11 @@ function checkHelperCallFrameSafety(
     };
   }
   const minBytes = HELPER_MIN_OUTPUT_BYTES[verifiedCalleeName] ?? 1;
-  const isChecked =
-    state.checkedOutPtrReg === outReg && state.outBufCheckedMinLen >= minBytes;
+  const isChecked = isCheckedOutBufSufficient(verifiedCalleeName, outReg, state);
+  const callerVerifiedDisjoint = origin === "caller-checked-disjoint" && callerArgChecked;
   if (
     origin === "non-stack" ||
-    origin === "caller-checked-disjoint" ||
+    callerVerifiedDisjoint ||
     origin === "caller-arg" ||
     isChecked
   ) {
@@ -688,7 +798,7 @@ function checkHelperCallFrameSafety(
     ok: false,
     message:
       `Call to output-writing helper '${verifiedCalleeName}' passes ${outReg} with origin '${origin}' ` +
-      `(checkedMinLen=${String(state.outBufCheckedMinLen)} < ${String(minBytes)}), ` +
+      `(checkedMinLen=${String(Math.max(state.outBufCheckedMinLen, state.regCheckedMinLen.get(outReg) ?? 0))} < ${String(minBytes)}), ` +
       `which is not proved disjoint from the calling chunk's saved frame slots [0..${String(savedEnd)})`,
   };
 }
@@ -1320,18 +1430,32 @@ export function verifyWin32Arm64AbiSeam(
         initOrigins.set(callerInfo.reg, "caller-checked-disjoint");
       }
     }
+    const callerArgCheckedForChunk =
+      ch.slotIndex < 0 &&
+      (() => {
+        const ci = callerCheckedOutArgByRva.get(ch.rva);
+        return ci !== undefined && ci.count > 0 && ci.allChecked;
+      })();
     const initState: CfgState = {
       x16: -2,
       outBufCheckedMinLen: 0,
       x2ConstLen: 0,
+      x2CountSlot: null,
+      x2ScaledCountSlot: null,
+      w1CountSlot: null,
       pendingOutBufLen: 0,
+      pendingCheckedCountSlot: null,
       pendingOutBufCheck: false,
       pendingCheckedSpillSlot: null,
       x3IsMaxInt32: false,
       flagsCmpX2X3: false,
       regOrigins: initOrigins,
       regSpillSlot: new Map<string, number>(),
+      regCheckedMinLen: new Map<string, number>(),
+      regCheckedCountSlot: new Map<string, number>(),
       spilledOrigins: new Map<number, RegOrigin>(),
+      spilledCheckedMinLen: new Map<number, number>(),
+      spilledCheckedCountSlot: new Map<number, number>(),
       smallBoundedRegs: new Map<string, number>(),
       checkedOutPtrReg: null,
       checkedOutLenReg: null,
@@ -1413,6 +1537,10 @@ export function verifyWin32Arm64AbiSeam(
         next.pendingOutBufLen = 0;
         next.pendingOutBufCheck = false;
         next.pendingCheckedSpillSlot = null;
+        next.pendingCheckedCountSlot = null;
+        next.x2CountSlot = null;
+        next.x2ScaledCountSlot = null;
+        next.w1CountSlot = null;
         next.x3IsMaxInt32 = false;
         next.flagsCmpX2X3 = false;
         next.checkedOutPtrReg = null;
@@ -1420,10 +1548,14 @@ export function verifyWin32Arm64AbiSeam(
         for (let r = 0; r < CALLER_SAVED_GPRS.length; r++) {
           next.regOrigins.delete(CALLER_SAVED_GPRS[r]!);
           next.regSpillSlot.delete(CALLER_SAVED_GPRS[r]!);
+          next.regCheckedMinLen.delete(CALLER_SAVED_GPRS[r]!);
+          next.regCheckedCountSlot.delete(CALLER_SAVED_GPRS[r]!);
           next.smallBoundedRegs.delete(CALLER_SAVED_GPRS[r]!);
         }
         if (iatCallMayWriteLocalStack(impName, curState)) {
           next.spilledOrigins.clear();
+          next.spilledCheckedMinLen.clear();
+          next.spilledCheckedCountSlot.clear();
           next.regSpillSlot.clear();
         }
         propagate(curNode.idx + 1, curNode.frame, next);
@@ -1584,7 +1716,13 @@ export function verifyWin32Arm64AbiSeam(
             message: `Direct call to '${calleeName}' at 0x${targetRva.toString(16)} from +0x${item.off.toString(16)} is not a verified canonical frame-disjoint helper`,
           };
         }
-        const helperSafe = checkHelperCallFrameSafety(verifiedCalleeName, curState, isFramed, savedEnd);
+        const helperSafe = checkHelperCallFrameSafety(
+          verifiedCalleeName,
+          curState,
+          isFramed,
+          savedEnd,
+          callerArgCheckedForChunk,
+        );
         if (!helperSafe.ok) {
           return {
             ok: false,
@@ -1597,14 +1735,10 @@ export function verifyWin32Arm64AbiSeam(
         const helperOutReg = HELPER_OUTPUT_PTR_REG[verifiedCalleeName];
         if (helperOutReg !== undefined) {
           const outOrigin = curState.regOrigins.get(helperOutReg) ?? "unknown";
-          const minBytes = HELPER_MIN_OUTPUT_BYTES[verifiedCalleeName] ?? 1;
           const passedDisjoint =
             outOrigin === "non-stack" ||
-            outOrigin === "caller-checked-disjoint" ||
-            (ch.slotIndex >= 0 &&
-              outOrigin !== "stack-saved" &&
-              curState.checkedOutPtrReg === helperOutReg &&
-              curState.outBufCheckedMinLen >= minBytes);
+            (outOrigin === "caller-checked-disjoint" && callerArgCheckedForChunk) ||
+            (ch.slotIndex >= 0 && isCheckedOutBufSufficient(verifiedCalleeName, helperOutReg, curState));
           const prevInfo = callerCheckedOutArgByRva.get(targetRva);
           if (prevInfo === undefined) {
             callerCheckedOutArgByRva.set(targetRva, {
@@ -1625,6 +1759,7 @@ export function verifyWin32Arm64AbiSeam(
         const isVerifiedCheckOutBuf = verifiedCalleeName === "check_out_buf";
         next.pendingOutBufCheck = isVerifiedCheckOutBuf;
         next.pendingOutBufLen = isVerifiedCheckOutBuf ? curState.x2ConstLen : 0;
+        next.pendingCheckedCountSlot = isVerifiedCheckOutBuf ? curState.x2ScaledCountSlot : null;
         const x1SpillSlot = curState.regSpillSlot.get("x1");
         const x1Orig = curState.regOrigins.get("x1") ?? "unknown";
         next.pendingCheckedSpillSlot =
@@ -1632,10 +1767,14 @@ export function verifyWin32Arm64AbiSeam(
           ch.slotIndex >= 0 &&
           x1SpillSlot !== undefined &&
           x1SpillSlot < 0x20 &&
-          x1Orig === "caller-arg"
+          x1Orig === "caller-arg" &&
+          (curState.x2ConstLen > 0 || curState.x2ScaledCountSlot !== null)
             ? x1SpillSlot
             : null;
         next.x2ConstLen = 0;
+        next.x2CountSlot = null;
+        next.x2ScaledCountSlot = null;
+        next.w1CountSlot = null;
         next.x3IsMaxInt32 = false;
         next.flagsCmpX2X3 = false;
         const calleeWritten = directWritesByRva.get(targetRva);
@@ -1644,6 +1783,8 @@ export function verifyWin32Arm64AbiSeam(
           if (calleeWritten === undefined || calleeWritten.has(gr)) {
             next.regOrigins.delete(gr);
             next.regSpillSlot.delete(gr);
+            next.regCheckedMinLen.delete(gr);
+            next.regCheckedCountSlot.delete(gr);
             next.smallBoundedRegs.delete(gr);
           }
         }
@@ -1657,19 +1798,19 @@ export function verifyWin32Arm64AbiSeam(
         //    caller proved the output pointer strictly disjoint from the callee's frame is kept.
         if (verifiedCalleeName === "core_main") {
           next.spilledOrigins.clear();
+          next.spilledCheckedMinLen.clear();
+          next.spilledCheckedCountSlot.clear();
           next.regSpillSlot.clear();
         } else if (helperOutReg !== undefined) {
           const outOrigin = curState.regOrigins.get(helperOutReg) ?? "unknown";
           if (outOrigin !== "non-stack") {
-            const callerInfo = ch.slotIndex < 0 ? callerCheckedOutArgByRva.get(ch.rva) : undefined;
             const callerProvedDisjoint =
-              outOrigin === "caller-checked-disjoint" &&
-              callerInfo !== undefined &&
-              callerInfo.count > 0 &&
-              callerInfo.allChecked;
+              outOrigin === "caller-checked-disjoint" && callerArgCheckedForChunk;
             for (const [off, spOrig] of Array.from(next.spilledOrigins.entries())) {
               if (!(callerProvedDisjoint && spOrig === "caller-checked-disjoint" && off < 0x20)) {
                 next.spilledOrigins.delete(off);
+                next.spilledCheckedMinLen.delete(off);
+                next.spilledCheckedCountSlot.delete(off);
               }
             }
             for (const [r, off] of Array.from(next.regSpillSlot.entries())) {
@@ -1689,6 +1830,8 @@ export function verifyWin32Arm64AbiSeam(
             const ao = curState.regOrigins.get("x" + String(a));
             if (ao === "stack-local-safe" || ao === "stack-saved") {
               next.spilledOrigins.clear();
+              next.spilledCheckedMinLen.clear();
+              next.spilledCheckedCountSlot.clear();
               next.regSpillSlot.clear();
               break;
             }
@@ -1732,13 +1875,26 @@ export function verifyWin32Arm64AbiSeam(
         fallState.pendingOutBufLen = 0;
         takenState.pendingCheckedSpillSlot = null;
         fallState.pendingCheckedSpillSlot = null;
+        takenState.pendingCheckedCountSlot = null;
+        fallState.pendingCheckedCountSlot = null;
         // `cbnz x0, .done` right after `bl check_out_buf`: fallthrough proves `x0 === 0` (`buf` is in bounds!).
         if (curState.pendingOutBufCheck && ins.opName === "cbnz" && normalizeGpr(ins.srcReg) === "x0") {
           fallState.outBufCheckedMinLen = curState.pendingOutBufLen;
           fallState.checkedOutPtrReg = "x1";
           fallState.checkedOutLenReg = "x2";
           if (curState.pendingCheckedSpillSlot !== null) {
-            fallState.spilledOrigins.set(curState.pendingCheckedSpillSlot, "caller-checked-disjoint");
+            if (curState.pendingOutBufLen > 0) {
+              fallState.spilledCheckedMinLen.set(
+                curState.pendingCheckedSpillSlot,
+                curState.pendingOutBufLen,
+              );
+            }
+            if (curState.pendingCheckedCountSlot !== null) {
+              fallState.spilledCheckedCountSlot.set(
+                curState.pendingCheckedSpillSlot,
+                curState.pendingCheckedCountSlot,
+              );
+            }
           }
         }
         // `cbz x0, .ok` right after `bl check_out_buf`: taken branch proves `x0 === 0`.
@@ -1747,7 +1903,18 @@ export function verifyWin32Arm64AbiSeam(
           takenState.checkedOutPtrReg = "x1";
           takenState.checkedOutLenReg = "x2";
           if (curState.pendingCheckedSpillSlot !== null) {
-            takenState.spilledOrigins.set(curState.pendingCheckedSpillSlot, "caller-checked-disjoint");
+            if (curState.pendingOutBufLen > 0) {
+              takenState.spilledCheckedMinLen.set(
+                curState.pendingCheckedSpillSlot,
+                curState.pendingOutBufLen,
+              );
+            }
+            if (curState.pendingCheckedCountSlot !== null) {
+              takenState.spilledCheckedCountSlot.set(
+                curState.pendingCheckedSpillSlot,
+                curState.pendingCheckedCountSlot,
+              );
+            }
           }
         }
         propagate(targetIdx, curNode.frame, takenState);
@@ -1913,6 +2080,7 @@ export function verifyWin32Arm64AbiSeam(
       next.pendingOutBufCheck = false;
       next.pendingOutBufLen = 0;
       next.pendingCheckedSpillSlot = null;
+      next.pendingCheckedCountSlot = null;
 
       // Track pointer origins spilled into framed local stack slots `[savedEnd, expectedFrameBytes)`.
       if (isFramed && ins.memAccess.length > 0) {
@@ -1928,7 +2096,32 @@ export function verifyWin32Arm64AbiSeam(
             for (const off of Array.from(next.spilledOrigins.keys())) {
               if (ma.disp < off + 8 && writeEnd > off) {
                 next.spilledOrigins.delete(off);
+                next.spilledCheckedMinLen.delete(off);
+                next.spilledCheckedCountSlot.delete(off);
               }
+            }
+            for (const [off, cslot] of Array.from(next.spilledCheckedCountSlot.entries())) {
+              if (ma.disp < cslot + 4 && writeEnd > cslot) {
+                next.spilledCheckedCountSlot.delete(off);
+              }
+            }
+            for (const [r, cslot] of Array.from(next.regCheckedCountSlot.entries())) {
+              if (ma.disp < cslot + 4 && writeEnd > cslot) {
+                next.regCheckedCountSlot.delete(r);
+              }
+            }
+            if (next.x2CountSlot !== null && ma.disp < next.x2CountSlot + 4 && writeEnd > next.x2CountSlot) {
+              next.x2CountSlot = null;
+            }
+            if (
+              next.x2ScaledCountSlot !== null &&
+              ma.disp < next.x2ScaledCountSlot + 4 &&
+              writeEnd > next.x2ScaledCountSlot
+            ) {
+              next.x2ScaledCountSlot = null;
+            }
+            if (next.w1CountSlot !== null && ma.disp < next.w1CountSlot + 4 && writeEnd > next.w1CountSlot) {
+              next.w1CountSlot = null;
             }
             for (const [r, off] of Array.from(next.regSpillSlot.entries())) {
               if (ma.disp < off + 8 && writeEnd > off) {
@@ -1949,7 +2142,13 @@ export function verifyWin32Arm64AbiSeam(
               baseOrigin === "non-stack";
             if (!provedDisjointFromStack) {
               next.spilledOrigins.clear();
+              next.spilledCheckedMinLen.clear();
+              next.spilledCheckedCountSlot.clear();
               next.regSpillSlot.clear();
+              next.regCheckedCountSlot.clear();
+              next.x2CountSlot = null;
+              next.x2ScaledCountSlot = null;
+              next.w1CountSlot = null;
             }
           }
         }
@@ -1999,7 +2198,8 @@ export function verifyWin32Arm64AbiSeam(
         }
       }
 
-      // Update tracked checked-buffer `(checkedOutPtrReg, checkedOutLenReg, outBufCheckedMinLen)` proof.
+      // Update tracked checked-buffer `(checkedOutPtrReg, checkedOutLenReg, outBufCheckedMinLen)` proof
+      // and count-slot coupling (`ldr w2, [sp, #disp]; lsl x2, x2, #4` <-> `ldr w1, [sp, #disp]`).
       if (ins.writesRegs.includes("x2")) {
         if (
           (ins.opName === "movz" || ins.opName === "mov") &&
@@ -2010,8 +2210,54 @@ export function verifyWin32Arm64AbiSeam(
           ins.immediate <= 0xffff
         ) {
           next.x2ConstLen = ins.immediate;
+          next.x2CountSlot = null;
+          next.x2ScaledCountSlot = null;
+        } else if (
+          isFramed &&
+          ins.opName === "ldr" &&
+          ins.opWidth === 32 &&
+          ins.writeback === "none" &&
+          ins.dstReg === "w2" &&
+          ins.memAccess.length === 1 &&
+          (ins.memAccess[0]!.base === "sp" || ins.memAccess[0]!.base === "x29") &&
+          ins.memAccess[0]!.index === null &&
+          ins.memAccess[0]!.width === 4
+        ) {
+          next.x2ConstLen = 0;
+          next.x2CountSlot = ins.memAccess[0]!.disp;
+          next.x2ScaledCountSlot = null;
+        } else if (
+          ins.opName === "lsl" &&
+          ins.opWidth === 64 &&
+          ins.dstReg === "x2" &&
+          ins.srcReg === "x2" &&
+          ins.immediate === 4 &&
+          curState.x2CountSlot !== null
+        ) {
+          next.x2ConstLen = 0;
+          next.x2CountSlot = null;
+          next.x2ScaledCountSlot = curState.x2CountSlot;
         } else {
           next.x2ConstLen = 0;
+          next.x2CountSlot = null;
+          next.x2ScaledCountSlot = null;
+        }
+      }
+      if (ins.writesRegs.includes("x1")) {
+        if (
+          isFramed &&
+          ins.opName === "ldr" &&
+          ins.opWidth === 32 &&
+          ins.writeback === "none" &&
+          ins.dstReg === "w1" &&
+          ins.memAccess.length === 1 &&
+          (ins.memAccess[0]!.base === "sp" || ins.memAccess[0]!.base === "x29") &&
+          ins.memAccess[0]!.index === null &&
+          ins.memAccess[0]!.width === 4
+        ) {
+          next.w1CountSlot = ins.memAccess[0]!.disp;
+        } else {
+          next.w1CountSlot = null;
         }
       }
       // Track 64-bit register moves (`mov x4, x1` / `mov x5, x2`) and downward clamps (`csel x2, x3, x2, hi`);
@@ -2111,6 +2357,8 @@ export function verifyWin32Arm64AbiSeam(
         } else {
           next.smallBoundedRegs.delete(w);
         }
+        next.regCheckedMinLen.delete(w);
+        next.regCheckedCountSlot.delete(w);
 
         if (w === dstNorm) {
           if (ins.opName === "adrp" || ins.opName === "adr") {
@@ -2191,6 +2439,12 @@ export function verifyWin32Arm64AbiSeam(
             const srcSlot = srcNorm !== null ? curState.regSpillSlot.get(srcNorm) : undefined;
             if (srcSlot !== undefined) next.regSpillSlot.set(w, srcSlot);
             else next.regSpillSlot.delete(w);
+            const srcMinLen = srcNorm !== null ? curState.regCheckedMinLen.get(srcNorm) : undefined;
+            if (srcMinLen !== undefined && srcMinLen > 0) next.regCheckedMinLen.set(w, srcMinLen);
+            else next.regCheckedMinLen.delete(w);
+            const srcCSlot = srcNorm !== null ? curState.regCheckedCountSlot.get(srcNorm) : undefined;
+            if (srcCSlot !== undefined) next.regCheckedCountSlot.set(w, srcCSlot);
+            else next.regCheckedCountSlot.delete(w);
           } else if (
             ins.opName === "ldr" &&
             ins.writeback === "none" &&
@@ -2205,6 +2459,12 @@ export function verifyWin32Arm64AbiSeam(
             else next.regOrigins.delete(w);
             if (spilled === "caller-arg" && disp >= savedEnd && disp < 0x20) next.regSpillSlot.set(w, disp);
             else next.regSpillSlot.delete(w);
+            const spMinLen = curState.spilledCheckedMinLen.get(disp);
+            if (spMinLen !== undefined && spMinLen > 0) next.regCheckedMinLen.set(w, spMinLen);
+            else next.regCheckedMinLen.delete(w);
+            const spCSlot = curState.spilledCheckedCountSlot.get(disp);
+            if (spCSlot !== undefined) next.regCheckedCountSlot.set(w, spCSlot);
+            else next.regCheckedCountSlot.delete(w);
           } else if (
             ins.opName === "ldp" &&
             ins.writeback === "none" &&
@@ -2226,8 +2486,16 @@ export function verifyWin32Arm64AbiSeam(
             const spilled = slotOff !== null ? curState.spilledOrigins.get(slotOff) : undefined;
             if (spilled !== undefined && spilled !== "unknown") next.regOrigins.set(w, spilled);
             else next.regOrigins.delete(w);
+            const spMinLen = slotOff !== null ? curState.spilledCheckedMinLen.get(slotOff) : undefined;
+            if (spMinLen !== undefined && spMinLen > 0) next.regCheckedMinLen.set(w, spMinLen);
+            else next.regCheckedMinLen.delete(w);
+            const spCSlot = slotOff !== null ? curState.spilledCheckedCountSlot.get(slotOff) : undefined;
+            if (spCSlot !== undefined) next.regCheckedCountSlot.set(w, spCSlot);
+            else next.regCheckedCountSlot.delete(w);
           } else {
             next.regOrigins.delete(w);
+            next.regCheckedMinLen.delete(w);
+            next.regCheckedCountSlot.delete(w);
           }
         } else if (
           ins.opName === "ldp" &&
