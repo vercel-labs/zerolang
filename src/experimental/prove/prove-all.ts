@@ -1179,12 +1179,9 @@ function parseSingleProveOutcome(
     explicitVerdict === "SIDE_CHANNEL_PROVED" &&
     proofMode === "side-channel" &&
     sideChannelObj !== null;
-  const isEmittedVerdict =
-    allowEmitted &&
-    explicitVerdict === "EMITTED" &&
-    isSha256DigestStr(vcSetSha) &&
-    vcsArr !== null;
-  const passed = res.status === 0 && okBool && (isFunctionalProved || isSideChannelProved || isEmittedVerdict);
+  // Never count EMITTED or UNPROVED (no solver ran) as a passing proof.
+  void allowEmitted;
+  const passed = res.status === 0 && okBool && (isFunctionalProved || isSideChannelProved);
 
   const out: ProveAllTargetOutcome = {
     id: spec.id,

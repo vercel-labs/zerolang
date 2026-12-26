@@ -179,9 +179,12 @@ test("solver-free prover checks: VC emission, shared-memory refusal, and closed-
     "--solver", "none",
     "--blocking-context", "worker",
   ]);
-  assert.equal(rEmit.status, 0, rEmit.stdout + rEmit.stderr);
+  assert.equal(rEmit.status, 1, rEmit.stdout + rEmit.stderr);
   assert.equal(validateProveReportV2(rEmit.stdout).ok, true);
   const rep = JSON.parse(rEmit.stdout) as Record<string, unknown>;
+  assert.equal(rep.ok, false);
+  assert.equal(rep.verdict, "UNPROVED");
+  assert.equal(rep.code, "prove-no-solver");
   assert.equal(rep.lowering, "wasm32-threads-v1");
   assert.equal(rep.atomics_count, 2);
   assert.equal(rep.blocking_context, "worker");

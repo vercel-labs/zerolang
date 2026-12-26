@@ -230,6 +230,27 @@ export const MODULE_PROFILE: LeafProfile = {
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
+export const SSE4_PROFILE: LeafProfile = {
+  id: "zerolang-sse4-v1",
+  target: X86_64_ARCH.id,
+  abi: "zerolang-sse4-v1",
+  maxLeafBytes: 4096,
+  maxInputBytes: 4096,
+  maxStackBytes: 512,
+  maxFrameBytes: 512,
+  maxLocalBytes: 512,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
+  widenCap: 8192,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
+};
+
 export const AVX2_PROFILE: LeafProfile = {
   id: "zerolang-avx2-v1",
   target: X86_64_ARCH.id,
@@ -365,6 +386,9 @@ function baseX64ProfileById(baseId: string): LeafProfile | null {
   if (baseId === MODULE_PROFILE.id) {
     return MODULE_PROFILE;
   }
+  if (baseId === SSE4_PROFILE.id) {
+    return SSE4_PROFILE;
+  }
   if (baseId === AVX2_PROFILE.id) {
     return AVX2_PROFILE;
   }
@@ -489,6 +513,10 @@ export function funcV3ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
  */
 export function moduleProfileVerdict(insn: PolicyInsn): PolicyVerdict {
   return x64FormTableVerdict("zerolang-module-v1", insn);
+}
+
+export function sse4ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  return x64FormTableVerdict("zerolang-sse4-v1", insn);
 }
 
 export function avx2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {

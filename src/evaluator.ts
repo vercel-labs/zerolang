@@ -5,7 +5,9 @@
  * `scriptc --strict` for the shipped binary. Both must agree exactly on every
  * argument, every byte of output, and every exit code.
  */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 
 import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById } from "./arch/descriptor.ts";
 import { defaultProfileForArch, profileByIdForArch } from "./arch/dispatch.ts";
@@ -13,6 +15,7 @@ import { MAX_JSON_CHARS, asBool } from "./catalog/json.ts";
 import { auditProject } from "./audit/audit.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "./catalog/json.ts";
 import { resolveOutputMode } from "./cli/output-mode.ts";
+import { parseJobsFlag } from "./verify/parallel-pool.ts";
 import { verifyProject } from "./verify/project-verify.ts";
 import { validateContract, type RoutineContract } from "./catalog/schema.ts";
 import { searchCatalog, showCatalogRoutine } from "./catalog/search.ts";
@@ -391,38 +394,369 @@ function resolveForeignSymbolFromFlags(
   return { ok: true, resolved: resolved.resolved };
 }
 
+function sanitizeHexCommentSymbol(symbol: string): string {
+  let out = "";
+  for (let i = 0; i < symbol.length; i++) {
+    const code = symbol.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      out += "\\x" + code.toString(16).padStart(2, "0");
+    } else if (code === 0x2028 || code === 0x2029) {
+      out += "\\u" + code.toString(16).padStart(4, "0");
+    } else {
+      out += symbol[i]!;
+    }
+  }
+  return out;
+}
+
+function formatExtractedSymbolHex(symbol: string, vaddr: number, bytes: readonly number[]): string {
+  const safeSymbol = sanitizeHexCommentSymbol(symbol);
+  const lines: string[] = [
+    `; symbol ${safeSymbol} vaddr=0x${vaddr.toString(16)} size=${String(bytes.length)}`,
+  ];
+  for (let i = 0; i < bytes.length; i += 16) {
+    const end = Math.min(i + 16, bytes.length);
+    const parts: string[] = [];
+    for (let j = i; j < end; j++) {
+      const b = bytes[j]!;
+      parts.push((b < 16 ? "0" : "") + b.toString(16));
+    }
+    lines.push(i.toString(16).padStart(4, "0") + ": " + parts.join(" "));
+  }
+  return lines.join("\n") + "\n";
+}
+
+const EXTRACT_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const EXTRACT_DIRECTORY_FLAG: number = process.platform === "win32" ? 0 : constants.O_DIRECTORY;
+const EXTRACT_DIR_OPEN_FLAGS: number =
+  constants.O_RDONLY | EXTRACT_DIRECTORY_FLAG | EXTRACT_NOFOLLOW_FLAG;
+const EXTRACT_TEMP_WRITE_FLAGS: number =
+  constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | EXTRACT_NOFOLLOW_FLAG;
+
+type InspectTargetResult =
+  | { ok: true; mode: number | null }
+  | { ok: false; code: "symlink-refused"; message: string };
+
+function inspectExtractTarget(targetPath: string, displayDest: string): InspectTargetResult {
+  try {
+    const st = lstatSync(targetPath);
+    if (st.isSymbolicLink() || !st.isFile()) {
+      return {
+        ok: false,
+        code: "symlink-refused",
+        message: `--out refuses symlink or non-file target: ${displayDest}`,
+      };
+    }
+    return { ok: true, mode: st.mode & 0o777 };
+  } catch {
+    return { ok: true, mode: null };
+  }
+}
+
+function openDirStep(nextPath: string): number {
+  try {
+    return openSync(nextPath, EXTRACT_DIR_OPEN_FLAGS);
+  } catch {
+    return -1;
+  }
+}
+
+function isSymlinkOrNonDir(targetPath: string): boolean {
+  try {
+    const lst = lstatSync(targetPath);
+    return lst.isSymbolicLink() || !lst.isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function isFdDirectory(fd: number): boolean {
+  try {
+    return fstatSync(fd).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function safeCloseFd(fd: number): void {
+  if (fd < 0) return;
+  try {
+    closeSync(fd);
+  } catch {
+    // Best-effort cleanup.
+  }
+}
+
+/**
+ * Walks every path component of `absParent` with `O_DIRECTORY | O_NOFOLLOW` via
+ * `/proc/self/fd/<fd>/<seg>` on Linux. Returns the open directory fd (`>= 0`),
+ * `-2` if any ancestor is a symlink/non-directory, or `-1` on other open failure.
+ */
+function openVerifiedParentDirLinux(absParent: string): number {
+  const rawParts: string[] = absParent.split("/");
+  let curFd: number = openDirStep("/");
+  if (curFd < 0) return -1;
+  for (let i = 0; i < rawParts.length; i++) {
+    const seg: string = rawParts[i] as string;
+    if (seg.length === 0 || seg === ".") continue;
+    const nextPath: string = "/proc/self/fd/" + String(curFd) + "/" + seg;
+    const nextFd: number = openDirStep(nextPath);
+    if (nextFd < 0) {
+      const linkOrNonDir: boolean = isSymlinkOrNonDir(nextPath);
+      safeCloseFd(curFd);
+      return linkOrNonDir ? -2 : -1;
+    }
+    if (!isFdDirectory(nextFd)) {
+      safeCloseFd(nextFd);
+      safeCloseFd(curFd);
+      return -2;
+    }
+    safeCloseFd(curFd);
+    curFd = nextFd;
+  }
+  return curFd;
+}
+
+function hasParentTraversalSegment(rawPath: string): boolean {
+  const segs: string[] = rawPath.split("/");
+  for (let i = 0; i < segs.length; i++) {
+    if ((segs[i] as string) === "..") return true;
+  }
+  return false;
+}
+
+/**
+ * Atomically writes extracted `.hex` text to `dest` using Linux `/proc/self/fd`
+ * directory-descriptor confinement (`O_DIRECTORY | O_NOFOLLOW` ancestor walk,
+ * `O_CREAT | O_EXCL | O_NOFOLLOW` `0600` temp file, existing mode preservation,
+ * and fd-relative `rename`). Fails closed on platforms without descriptor-relative
+ * confinement so `--out` never falls back to racy path-based writes.
+ */
+export function writeExtractedHexAtomically(
+  dest: string,
+  text: string,
+  platform: string = process.platform,
+): { ok: true } | { ok: false; code: "symlink-refused" | "unsupported-platform" | "write-failed"; message: string } {
+  if (platform !== "linux") {
+    return {
+      ok: false,
+      code: "unsupported-platform",
+      message: "--out requires Linux /proc/self/fd directory-descriptor confinement; omit --out and redirect stdout instead",
+    };
+  }
+  if (dest.length === 0 || dest.indexOf("\0") >= 0) {
+    return { ok: false, code: "write-failed", message: "invalid --out path" };
+  }
+  if (dest.endsWith("/")) {
+    return { ok: false, code: "symlink-refused", message: `--out refuses directory target: ${dest}` };
+  }
+  if (hasParentTraversalSegment(dest)) {
+    return {
+      ok: false,
+      code: "symlink-refused",
+      message: `--out refuses parent-traversal ('..') path segment: ${dest}`,
+    };
+  }
+  const absDest = resolve(dest);
+  const leafName = basename(absDest);
+  if (leafName.length === 0 || leafName === "." || leafName === "..") {
+    return { ok: false, code: "symlink-refused", message: `--out refuses invalid file target: ${dest}` };
+  }
+  const absParent = dirname(absDest);
+  const tmpName = ".zero-extract-" + String(process.pid) + "-" + randomBytes(6).toString("hex") + ".tmp";
+
+  const walkedFd = openVerifiedParentDirLinux(absParent);
+  if (walkedFd === -2) {
+    return {
+      ok: false,
+      code: "symlink-refused",
+      message: `--out refuses symlink or non-directory ancestor in path: ${dest}`,
+    };
+  }
+  if (walkedFd < 0) {
+    return { ok: false, code: "write-failed", message: `cannot open parent directory for ${dest}` };
+  }
+  const parentFd = walkedFd;
+  const fdDir = "/proc/self/fd/" + String(parentFd);
+  const destPath = fdDir + "/" + leafName;
+  const tmpPath = fdDir + "/" + tmpName;
+
+  let fd = -1;
+  let created = false;
+  try {
+    const existing = inspectExtractTarget(destPath, dest);
+    if (existing.ok === false) return existing;
+
+    fd = openSync(tmpPath, EXTRACT_TEMP_WRITE_FLAGS, 0o600);
+    created = true;
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      return { ok: false, code: "symlink-refused", message: `--out refuses non-file target: ${dest}` };
+    }
+    const buf = Buffer.from(text, "utf8");
+    let offset = 0;
+    while (offset < buf.length) {
+      const n = writeSync(fd, buf, offset, buf.length - offset);
+      if (n <= 0) {
+        return { ok: false, code: "write-failed", message: `short write to ${tmpPath}` };
+      }
+      offset += n;
+    }
+    if (existing.mode !== null) {
+      fchmodSync(fd, existing.mode);
+    }
+    closeSync(fd);
+    fd = -1;
+
+    const recheck = inspectExtractTarget(destPath, dest);
+    if (recheck.ok === false) return recheck;
+    renameSync(tmpPath, destPath);
+    created = false;
+    return { ok: true };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    return { ok: false, code: "write-failed", message: `cannot write ${dest}: ${detail}` };
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Descriptor already closed or unusable.
+      }
+    }
+    if (created) {
+      try {
+        unlinkSync(tmpPath);
+      } catch {
+        // Best-effort temp cleanup.
+      }
+    }
+    safeCloseFd(parentFd);
+  }
+}
+
 function symbolsCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
   const matchArg = flagValue(args, "--match");
+  const extractArg = flagValue(args, "--extract");
+  const symbolVaArg = flagValue(args, "--symbol-va");
+  const outArg = flagValue(args, "--out");
+  const raw = args.indexOf("--raw") >= 0;
+  const mode = resolveOutputMode(args);
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
+
   if (elfArg === null || elfArg.length === 0) {
     return usageError("symbols needs --elf <path>");
   }
+  if (extractArg === null) {
+    if (symbolVaArg !== null || outArg !== null || raw) {
+      return usageError("--symbol-va, --out, and --raw require --extract <name>");
+    }
+  } else {
+    if (extractArg.length === 0) {
+      return usageError("symbols --extract requires a symbol name");
+    }
+    if (matchArg !== null) {
+      return usageError("symbols: pass either --match or --extract, not both");
+    }
+  }
+
+  let symbolVa: number | null = null;
+  if (symbolVaArg !== null) {
+    symbolVa = parseNonNegativeInt(symbolVaArg);
+    if (symbolVa === null) {
+      return usageError(`invalid --symbol-va value: ${symbolVaArg}`);
+    }
+  }
+  if (outArg !== null && outArg.length === 0) {
+    return usageError("symbols --out requires a file path");
+  }
+
   const read = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);
   if (read.ok === false) {
     if (read.kind === "too-large") {
-      process.stdout.write(
-        JSON.stringify(
-          {
-            ok: false,
-            code: "elf-too-large",
-            message: `${elfArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
-          },
-          null,
-          2,
-        ) + "\n",
-      );
+      const obj = {
+        ok: false,
+        code: "elf-too-large",
+        message: `${elfArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
       return EXIT_REJECTED;
     }
     return usageError(read.detail);
   }
   const parsed = parseForeignElf(read.bytes);
   if (parsed.ok === false) {
-    process.stdout.write(
-      JSON.stringify({ ok: false, code: parsed.code, message: parsed.message }, null, 2) + "\n",
-    );
+    const obj = { ok: false, code: parsed.code, message: parsed.message };
+    process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
     return EXIT_REJECTED;
   }
   const elf = parsed.elf;
+
+  if (extractArg !== null) {
+    const resolved = resolveElfSymbol(read.bytes, elf, extractArg, symbolVa);
+    if (resolved.ok === false) {
+      process.stdout.write((compact ? JSON.stringify(resolved) : JSON.stringify(resolved, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    const sym = resolved.resolved;
+    const hexText = formatExtractedSymbolHex(sym.symbol, sym.vaddr, sym.codeBytes);
+    const reparsed = parseHexInput(hexText);
+    if (reparsed.ok === false || reparsed.bytes.length !== sym.codeBytes.length) {
+      const obj = {
+        ok: false,
+        code: "extract-integrity-error",
+        message: "emitted hex did not round-trip to the exact resolved symbol bytes",
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    for (let i = 0; i < reparsed.bytes.length; i++) {
+      if (reparsed.bytes[i] !== sym.codeBytes[i]) {
+        const obj = {
+          ok: false,
+          code: "extract-integrity-error",
+          message: "emitted hex byte mismatch against resolved symbol extent",
+        };
+        process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+        return EXIT_REJECTED;
+      }
+    }
+    const emittedSha256 = "sha256:" + createHash("sha256").update(Buffer.from(reparsed.bytes)).digest("hex");
+    if (outArg !== null) {
+      const written = writeExtractedHexAtomically(outArg, hexText);
+      if (written.ok === false) {
+        const obj = { ok: false, code: written.code, message: written.message };
+        process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+        return EXIT_REJECTED;
+      }
+    }
+    if (raw && outArg === null) {
+      process.stdout.write(hexText);
+      return EXIT_OK;
+    }
+    const payload = {
+      ok: true,
+      code: "extracted",
+      elf_sha256: sym.elfSha256,
+      target: sym.target,
+      elf_type: sym.elfType,
+      symbol: sym.symbol,
+      vaddr: "0x" + sym.vaddr.toString(16),
+      file_offset: sym.fileOffset,
+      size: reparsed.bytes.length,
+      code_sha256: emittedSha256,
+      reloc_count: sym.checkedRelocCount,
+      reloc_audit_digest: sym.relocAuditDigest,
+      out: outArg,
+      hex: hexText,
+    };
+    process.stdout.write((compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2)) + "\n");
+    return EXIT_OK;
+  }
   const intervals: ByteInterval[] = [];
   const listed: {
     name: string;
@@ -2447,6 +2781,8 @@ function projectVerifyCommand(args: readonly string[]): number {
   }
   const subRegionsRes = parseWasmSubRegionsFlags(args);
   if (subRegionsRes.ok === false) return subRegionsRes.status;
+  const jobsRes = parseJobsFlag(flagValue(args, "--jobs"));
+  if (jobsRes.ok === false) return usageError(jobsRes.message);
   const report = verifyProject({
     projectDir: projectArg,
     verifierVersion: VERSION,
@@ -2458,6 +2794,7 @@ function projectVerifyCommand(args: readonly string[]): number {
     indirectTargets,
     memorySubRegions: subRegionsRes.regions,
     full,
+    jobs: jobsRes.jobs,
     sourceText,
     sourceName: sourceArg,
     sourceRangeId: rangeArg,

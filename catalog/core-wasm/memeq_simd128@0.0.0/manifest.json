@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "core-wasm/memeq_simd128",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:7195726b6e50de59a6903e30bf2191f37748d2a0e39644dc7ed3eadb8cfea136",
+    "intent.md": "sha256:b4458a5214d03cad7b247b75f7ae91ed4a4db5bfb6af92c308c4f11475fc1ed0",
+    "src/wasm32/memeq_simd128.hex": "sha256:9631597ec0f4b06a05e0588f8145ffd4f287621ddc9bad9cf17eef8472f694e9",
+    "tests/public.json": "sha256:f59cdc9476680002107ff0688304082c1d2eb89bad9fff7e9a8d72631123209c",
+    "wasm32/convention.md": "sha256:2e293f92a6005e91184b4349092058f88cbeaffa4c3bb1374fc4701ff8d7add4",
+    "wasm32/proof-card.md": "sha256:18c173393ca38d2cc503330f71bc20d6ab4969bf173a7ff9f24cdbb7169557a2"
+  },
+  "bundle_digest": "sha256:b71cec3e6ad7aac033f4a8c2e5799bda150877f8811b01542ac35fe9e0c3db86",
+  "tests_digest": "sha256:81e5d35a2c83bb57c86455d923b8c0627473e3b63744aed81a69f39500489f0e"
+}

@@ -88,12 +88,12 @@ test("step7 catalog shadow mode: 85/95 bundles match (81 accepted + 4 refused), 
 
   // Exact accounting of all 217 catalog bundles:
   //   37 audited_syscall_primitive + 160 self_verified accepted = 197 matched acceptances
-  //   1 self_verified pinned refusal = 1 matched refusal
-  //   19 self_verified documented catalog-only extensions = 19 pinned known gaps
+  //   0 self_verified pinned refusals = 0 matched refusals
+  //   20 self_verified documented catalog-only extensions = 20 pinned known gaps
   assert.equal(auditedSyscallMatched, 37);
   assert.equal(selfVerifiedMatched, 160);
   assert.equal(bothAccepted, 197);
-  assert.equal(bothRefused, 1);
+  assert.equal(bothRefused, 0);
   assert.deepEqual(
     knownGapsSeen.sort(),
     CATALOG_CUTOVER_KNOWN_GAPS.map((g) => g.id).sort(),
