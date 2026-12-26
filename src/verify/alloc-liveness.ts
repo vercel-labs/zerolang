@@ -125,6 +125,7 @@ type BlockState = {
   readonly regs: Map<string, AbsRegVal>;
   readonly spills: Map<string, SpillEntry>;
   readonly live: Set<string>;
+  readonly mayLive: Set<string>;
   readonly unmapped: Set<string>;
   flagProd: FlagProducer | null;
 };
@@ -557,12 +558,15 @@ function cloneState(s: BlockState): BlockState {
   for (const [k, v] of s.spills.entries()) spills.set(k, v);
   const live = new Set<string>();
   for (const id of s.live) live.add(id);
+  const mayLive = new Set<string>();
+  for (const id of s.mayLive) mayLive.add(id);
   const unmapped = new Set<string>();
   for (const id of s.unmapped) unmapped.add(id);
   return {
     regs,
     spills,
     live,
+    mayLive,
     unmapped,
     flagProd: s.flagProd,
   };
@@ -666,6 +670,15 @@ function joinStates(prev: BlockState, incoming: BlockState): { next: BlockState;
     }
   }
 
+  const mayLive = new Set<string>();
+  for (const id of prev.mayLive) mayLive.add(id);
+  for (const id of incoming.mayLive) {
+    if (!mayLive.has(id)) {
+      mayLive.add(id);
+      changed = true;
+    }
+  }
+
   const unmapped = new Set<string>();
   for (const id of prev.unmapped) unmapped.add(id);
   for (const id of incoming.unmapped) {
@@ -711,7 +724,7 @@ function joinStates(prev: BlockState, incoming: BlockState): { next: BlockState;
       : null;
   if (prev.flagProd !== null && fp === null) changed = true;
 
-  return { next: { regs, spills, live, unmapped, flagProd: fp }, changed };
+  return { next: { regs, spills, live, mayLive, unmapped, flagProd: fp }, changed };
 }
 
 function isIndirectTransfer(insn: DecodedInsn): boolean {
@@ -835,6 +848,7 @@ function refineAllocReturnOnEdge(
   };
   state.regs.set(reg, ptr);
   state.live.add(val.siteId);
+  state.mayLive.add(val.siteId);
 }
 
 /**
@@ -846,6 +860,7 @@ function clearAllocResultOnErrorEdge(state: BlockState, reg: string): void {
   const val = state.regs.get(reg);
   if (val === undefined || val.kind !== "alloc_result") return;
   const failedSiteId = val.siteId;
+  state.mayLive.delete(failedSiteId);
   for (const [k, v] of state.regs.entries()) {
     if (v.kind === "alloc_result" && v.siteId === failedSiteId) {
       state.regs.delete(k);
@@ -882,8 +897,13 @@ function invalidatePriorSiteAliases(state: BlockState, siteId: string): void {
  * Marks `siteId` as unmapped and converts every surviving `alloc_result` alias of `siteId`
  * (in registers or spills) to dead/ambiguous so a later check can never resurrect `siteId`.
  */
-function markSiteUnmappedAndKillResultAliases(state: BlockState, siteId: string): void {
+function markSiteUnmappedAndKillResultAliases(
+  state: BlockState,
+  siteId: string,
+  definitelyUnmapped: boolean,
+): void {
   state.live.delete(siteId);
+  if (definitelyUnmapped) state.mayLive.delete(siteId);
   state.unmapped.add(siteId);
   for (const [k, v] of state.regs.entries()) {
     if (v.kind === "alloc_result" && v.siteId === siteId) {
@@ -1334,12 +1354,14 @@ export function verifyAllocLiveness(
       regs: new Map<string, AbsRegVal>(),
       spills: new Map<string, SpillEntry>(),
       live: new Set<string>(),
+      mayLive: new Set<string>(),
       unmapped: new Set<string>(),
       flagProd: null,
     };
     blockIn.set(0, entryState);
     const worklist: number[] = [0];
     const seenSites = new Set<string>();
+    const retChecks = new Map<number, { state: BlockState; offset: number; bytesHex: string }>();
     let fixpointSteps = 0;
 
     const propagateTo = (targetIdx: number, outState: BlockState): void => {
@@ -1469,6 +1491,7 @@ export function verifyAllocLiveness(
               canWrite: (protVal.value & 2) !== 0,
             };
             applyCallClobbers(arch, state, targetVa, writtenByVaddr);
+            state.mayLive.add(siteId);
             state.regs.set(retReg, {
               kind: "alloc_result",
               siteId,
@@ -1527,7 +1550,7 @@ export function verifyAllocLiveness(
                 bytesHex: insn.bytesHex,
               };
             }
-            markSiteUnmappedAndKillResultAliases(state, addrVal.siteId);
+            markSiteUnmappedAndKillResultAliases(state, addrVal.siteId, true);
             applyCallClobbers(arch, state, targetVa, writtenByVaddr, true);
             continue;
           }
@@ -1574,7 +1597,7 @@ export function verifyAllocLiveness(
               if (sp.val.kind === "alloc_ptr" || sp.val.kind === "alloc_result") sitesToKill.add(sp.val.siteId);
             }
             for (const id of sitesToKill) {
-              markSiteUnmappedAndKillResultAliases(state, id);
+              markSiteUnmappedAndKillResultAliases(state, id, false);
             }
             state.live.clear();
           }
@@ -1951,50 +1974,8 @@ export function verifyAllocLiveness(
           insn.opName === "retf" ||
           insn.opName.startsWith("ret");
         if (isRetInsn || insn.terminates) {
-          // Refuse returning a tracked allocation pointer (in return register OR live/unchecked/tainted
-          // in ANY register or stack spill) to an unverified caller on BOTH x86-64 and AArch64.
           if (isRetInsn) {
-            const rv = state.regs.get(retReg);
-            if (rv !== undefined && (rv.kind === "alloc_ptr" || rv.kind === "alloc_result")) {
-              return {
-                ok: false,
-                code: "alloc-pointer-escape",
-                message: "returning tracked allocation pointer from span escapes liveness tracking",
-                offset: absOff,
-                bytesHex: insn.bytesHex,
-              };
-            }
-            for (const [reg, val] of state.regs.entries()) {
-              if (
-                val.kind === "alloc_result" ||
-                (val.kind === "alloc_ptr" && (state.live.has(val.siteId) || val.siteId === "<tainted>"))
-              ) {
-                return {
-                  ok: false,
-                  code: "alloc-pointer-escape",
-                  message:
-                    "returning from span with live or unchecked allocation pointer in " +
-                    reg +
-                    " escapes liveness tracking",
-                  offset: absOff,
-                  bytesHex: insn.bytesHex,
-                };
-              }
-            }
-            for (const sp of state.spills.values()) {
-              if (
-                sp.val.kind === "alloc_result" ||
-                (sp.val.kind === "alloc_ptr" && (state.live.has(sp.val.siteId) || sp.val.siteId === "<tainted>"))
-              ) {
-                return {
-                  ok: false,
-                  code: "alloc-pointer-escape",
-                  message: "returning from span with live or unchecked spilled allocation pointer escapes liveness tracking",
-                  offset: absOff,
-                  bytesHex: insn.bytesHex,
-                };
-              }
-            }
+            retChecks.set(i, { state: cloneState(state), offset: absOff, bytesHex: insn.bytesHex });
           }
           blockTerminated = true;
           break;
@@ -2281,6 +2262,56 @@ export function verifyAllocLiveness(
           offset: item.span.file_offset + lastInsn.offset,
           bytesHex: lastInsn.bytesHex,
         };
+      }
+    }
+
+    // Post-fixpoint return-escape check across every reachable `ret` in its converged state:
+    // refuses any `alloc_ptr` or `alloc_result` in `retReg`, OR any live/maybe-live/unchecked/tainted
+    // allocation pointer in ANY register or tracked stack spill on BOTH x86-64 and AArch64.
+    for (const rc of retChecks.values()) {
+      const rState = rc.state;
+      const rv = rState.regs.get(retReg);
+      if (rv !== undefined && (rv.kind === "alloc_ptr" || rv.kind === "alloc_result")) {
+        return {
+          ok: false,
+          code: "alloc-pointer-escape",
+          message: "returning tracked allocation pointer from span escapes liveness tracking",
+          offset: rc.offset,
+          bytesHex: rc.bytesHex,
+        };
+      }
+      const mayEscapeAlloc = (v: AbsRegVal): boolean =>
+        v.kind === "alloc_result" ||
+        (v.kind === "alloc_ptr" &&
+          (rState.live.has(v.siteId) ||
+            rState.mayLive.has(v.siteId) ||
+            v.siteId === "<tainted>" ||
+            (v.ambiguous && rState.mayLive.size > 0)));
+      for (const [reg, val] of rState.regs.entries()) {
+        if (mayEscapeAlloc(val)) {
+          return {
+            ok: false,
+            code: "alloc-pointer-escape",
+            message:
+              "returning from span with live, maybe-live, or unchecked allocation pointer in " +
+              reg +
+              " escapes liveness tracking",
+            offset: rc.offset,
+            bytesHex: rc.bytesHex,
+          };
+        }
+      }
+      for (const sp of rState.spills.values()) {
+        if (mayEscapeAlloc(sp.val)) {
+          return {
+            ok: false,
+            code: "alloc-pointer-escape",
+            message:
+              "returning from span with live, maybe-live, or unchecked spilled allocation pointer escapes liveness tracking",
+            offset: rc.offset,
+            bytesHex: rc.bytesHex,
+          };
+        }
       }
     }
   }

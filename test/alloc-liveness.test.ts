@@ -1496,4 +1496,42 @@ test("security regressions (round 5, findings 1-6): x86 ret escape, lodsq spill 
     assert.equal(res.ok, false, "x86-64 RET with live allocation pointer in rbx must be refused");
     if (!res.ok) assert.equal(res.code, "alloc-pointer-escape");
   }
+
+  // 1d. Merged mmap success + failure path returning maybe-live allocation pointer in non-return
+  //     register (`rbx`) while `rax` is cleared to 0: MUST fail closed!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0")); // test rax, rax
+    code.push(...hex("7803"));   // js join (skips `mov rbx, rax` on error edge -> merges with success!)
+    code.push(...hex("4889c3")); // mov rbx, rax (success edge: live alloc_ptr in rbx)
+    // join: state.live is empty (intersection), rbx is ambiguous alloc_ptr, state.mayLive has siteId!
+    code.push(...hex("31c0"));   // xor eax, eax (clear return reg rax)
+    code.push(...hex("c3"));     // ret -> MUST refuse escaping maybe-live pointer in rbx!
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false, "merged success+failure RET with maybe-live pointer in rbx must be refused");
+    if (!res.ok) assert.equal(res.code, "alloc-pointer-escape");
+  }
+
+  // 1e. Merged mmap success + failure path returning maybe-live allocation pointer in a stack spill
+  //     (`[rsp+8]`) while all registers are cleared: MUST fail closed!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));     // test rax, rax
+    code.push(...hex("7805"));       // js join (skips spill on error edge -> merges with success!)
+    code.push(...hex("4889442408")); // mov [rsp+8], rax (success edge: live alloc_ptr spilled at [rsp+8])
+    // join: state.live is empty, [rsp+8] holds ambiguous maybe-live alloc_ptr!
+    code.push(...hex("31c0"));       // xor eax, eax (clear rax so only the stack spill holds the pointer)
+    code.push(...hex("c3"));         // ret -> MUST refuse escaping maybe-live spilled pointer!
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false, "merged success+failure RET with maybe-live pointer in stack spill must be refused");
+    if (!res.ok) assert.equal(res.code, "alloc-pointer-escape");
+  }
 });
