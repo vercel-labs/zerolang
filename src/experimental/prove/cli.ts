@@ -523,8 +523,8 @@ function proveVerifiedCallee(
   }
   const chain = rawArg.split("|");
   const headParts = (chain[0] as string).split(":");
-  if (headParts.length < 3 || headParts.length > 4) {
-    return { ok: false, result: usageError("--callee expects <target>:<hex>:<spec>[:<hints>][|<nested-callee>]") };
+  if (headParts.length < 3 || headParts.length > 5) {
+    return { ok: false, result: usageError("--callee expects <target>:<hex>:<spec>[:<hints>[:<contract>]][|<nested-callee>]") };
   }
   const target = parseSignedOffsetStr(headParts[0] as string);
   if (target === null) {
@@ -532,11 +532,18 @@ function proveVerifiedCallee(
   }
   const cHexPath = headParts[1] as string;
   const cSpecPath = headParts[2] as string;
-  const cHintsPath = headParts.length === 4 && (headParts[3] as string).length > 0 ? (headParts[3] as string) : null;
+  const cHintsPath = headParts.length >= 4 && (headParts[3] as string).length > 0 ? (headParts[3] as string) : null;
+  const cContractPath = headParts.length === 5 && (headParts[4] as string).length > 0 ? (headParts[4] as string) : null;
 
   const cSpecFile = readBoundedUtf8(cSpecPath, "callee spec");
   if (!cSpecFile.ok) return { ok: false, result: cSpecFile.result };
-  const cParsedSpec = parseAndValidateSpec(cSpecFile.text, null);
+  let cContractText: string | null = null;
+  if (cContractPath !== null) {
+    const cContractFile = readBoundedUtf8(cContractPath, "callee contract");
+    if (!cContractFile.ok) return { ok: false, result: cContractFile.result };
+    cContractText = cContractFile.text;
+  }
+  const cParsedSpec = parseAndValidateSpec(cSpecFile.text, cContractText);
   if (!cParsedSpec.ok) {
     return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: cParsedSpec.code, message: cParsedSpec.message })) };
   }
@@ -745,6 +752,7 @@ function proveVerifiedCallee(
       }
       implicitParams.push({
         kind: "ptr",
+        name: cp.name,
         reg: bRes.reg,
         access: cp.access,
         nullable: cp.nullable,
@@ -754,6 +762,32 @@ function proveVerifiedCallee(
         fixedSpan: cp.fixedSpan,
       });
     }
+  }
+
+  // Validate callee declared `memory.disjoint_pairs` so every pair is enforced at caller call sites.
+  const calleePtrNames = new Set<string>();
+  for (let i = 0; i < implicitParams.length; i++) {
+    const ip = implicitParams[i]!;
+    if (ip.kind === "ptr" && ip.name !== undefined) calleePtrNames.add(ip.name);
+  }
+  const calleeDisjointPairs: [string, string][] = [];
+  for (let i = 0; i < cParsedSpec.spec.disjointPairs.length; i++) {
+    const pair = cParsedSpec.spec.disjointPairs[i] as [string, string];
+    if (!calleePtrNames.has(pair[0]) || !calleePtrNames.has(pair[1])) {
+      return {
+        ok: false,
+        result: jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "ERROR",
+            code: "prove-callee-binding-mismatch",
+            message: `callee memory.disjoint_pairs references uncheckable parameter '${pair[0]}' or '${pair[1]}'`,
+          }),
+        ),
+      };
+    }
+    calleeDisjointPairs.push([pair[0], pair[1]]);
   }
 
   const cFold = cParsedSpec.spec.folds.length === 1 ? (cParsedSpec.spec.folds[0] as SpecFold) : null;
@@ -865,6 +899,7 @@ function proveVerifiedCallee(
         ensures: scalarEnsures,
         stackBytes: calleeStackBytes,
         implicitParams,
+        disjointPairs: calleeDisjointPairs,
       },
     };
   }
@@ -1088,6 +1123,7 @@ function proveVerifiedCallee(
       ensures,
       stackBytes: calleeStackBytes,
       implicitParams,
+      disjointPairs: calleeDisjointPairs,
     },
   };
 }

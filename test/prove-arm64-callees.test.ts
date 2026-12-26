@@ -886,3 +886,436 @@ test("ARM64 fold callee with default AAPCS64 bindings, equality precondition, an
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("AArch64 verified BL preserves caller PAC-tracking state across save/restore and refutes missing LR restore", () => {
+  const solver = hasZ3() ? "z3" : "none";
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-arm64-callee-pac-"));
+  try {
+    const calleeHex = join(dir, "callee.hex");
+    const calleeSpec = join(dir, "callee.spec.json");
+    const goodHex = join(dir, "caller-pac-good.hex");
+    const badHex = join(dir, "caller-pac-bad.hex");
+    const callerSpec = join(dir, "caller.spec.json");
+
+    // Callee: mov x0, #7; ret
+    writeFileSync(calleeHex, "e0 00 80 d2\nc0 03 5f d6\n", "utf8");
+    writeFileSync(
+      calleeSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [],
+        returns: [{ name: "res", sort: "u64" }],
+        requires: [],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "res" }, b: { op: "lit", sort: "u64", v: "7" } },
+        ],
+      }),
+      "utf8",
+    );
+
+    // Positive caller (32 bytes, callee linked at offset 32):
+    //   0x00: paciasp           -> 3f 23 03 d5
+    //   0x04: sub sp, sp, #16   -> ff 43 00 d1
+    //   0x08: str x30, [sp]     -> fe 03 00 f9
+    //   0x0c: bl +20 (-> 0x20)  -> 05 00 00 94
+    //   0x10: ldr x30, [sp]     -> fe 03 40 f9
+    //   0x14: add sp, sp, #16   -> ff 43 00 91
+    //   0x18: autiasp           -> bf 23 03 d5
+    //   0x1c: ret               -> c0 03 5f d6
+    //   0x20: callee bytes
+    writeFileSync(
+      goodHex,
+      [
+        "3f 23 03 d5",
+        "ff 43 00 d1",
+        "fe 03 00 f9",
+        "05 00 00 94",
+        "fe 03 40 f9",
+        "ff 43 00 91",
+        "bf 23 03 d5",
+        "c0 03 5f d6",
+        "e0 00 80 d2",
+        "c0 03 5f d6",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    // Negative caller: skips `ldr x30, [sp]` (uses `nop`) so `autiasp` sees BL's overwritten LR.
+    writeFileSync(
+      badHex,
+      [
+        "3f 23 03 d5",
+        "ff 43 00 d1",
+        "fe 03 00 f9",
+        "05 00 00 94",
+        "1f 20 03 d5",
+        "ff 43 00 91",
+        "bf 23 03 d5",
+        "c0 03 5f d6",
+        "e0 00 80 d2",
+        "c0 03 5f d6",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+
+    writeFileSync(
+      callerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [],
+        returns: [{ name: "res", sort: "u64" }],
+        requires: [],
+        ensures: [
+          { op: "eq", a: { op: "result", name: "res" }, b: { op: "lit", sort: "u64", v: "7" } },
+        ],
+      }),
+      "utf8",
+    );
+
+    const goodRes = runProve([
+      "prove",
+      "--target", "linux-aarch64",
+      "--hex", goodHex,
+      "--offset", "0",
+      "--length", "32",
+      "--spec", callerSpec,
+      "--callee", `32:${calleeHex}:${calleeSpec}`,
+      "--smt-only",
+      "--solver", solver,
+    ]);
+    assert.equal(goodRes.status, 0, goodRes.stdout + goodRes.stderr);
+    const goodJson = JSON.parse(goodRes.stdout) as { ok: boolean; verdict: string };
+    assert.equal(goodJson.ok, true);
+    assert.equal(goodJson.verdict, solver === "z3" ? "PROVED" : "EMITTED");
+
+    if (solver === "z3") {
+      const badRes = runProve([
+        "prove",
+        "--target", "linux-aarch64",
+        "--hex", badHex,
+        "--offset", "0",
+        "--length", "32",
+        "--spec", callerSpec,
+        "--callee", `32:${calleeHex}:${calleeSpec}`,
+        "--smt-only",
+        "--solver", "z3",
+      ]);
+      assert.notEqual(badRes.status, 0, "missing LR restore before autiasp must be refuted");
+      const badJson = JSON.parse(badRes.stdout) as { ok: boolean; verdict: string };
+      assert.equal(badJson.ok, false);
+      assert.equal(badJson.verdict, "REFUTED");
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Security Review finding (a): x86-64 callee summary refuses lifting post-RSP ret_exprs so no-op callee cannot inject 8 == 0 contradiction", () => {
+  const solver = hasZ3() ? "z3" : "none";
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-x64-callee-rsp-"));
+  try {
+    const calleeHex = join(dir, "noop.hex");
+    const calleeSpec = join(dir, "noop.spec.json");
+    const calleeHints = join(dir, "noop.hints.json");
+    const callerHex = join(dir, "caller.hex");
+    const callerSpec = join(dir, "caller.spec.json");
+
+    // No-op x86-64 callee: `ret` (0xc3)
+    writeFileSync(calleeHex, "c3\n", "utf8");
+    writeFileSync(
+      calleeSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [],
+        returns: [{ name: "delta", sort: "u64" }],
+        requires: [],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "delta" }, b: { op: "lit", sort: "u64", v: "0" } },
+        ],
+      }),
+      "utf8",
+    );
+    writeFileSync(
+      calleeHints,
+      JSON.stringify({
+        schema: "zerolang-proof-hints-v1",
+        target: "linux-x86_64",
+        reg_bindings: {},
+        ret_bindings: {},
+        ret_exprs: {
+          delta: {
+            op: "sub",
+            a: { op: "reg", name: "rsp", sort: "u64" },
+            b: { op: "entry_reg", name: "rsp", sort: "u64" },
+          },
+        },
+        invariants: [],
+      }),
+      "utf8",
+    );
+
+    // Caller (8 bytes, callee at offset 8):
+    //   0x00: xor eax, eax (31 c0)
+    //   0x02: call +1 -> 0x08 (e8 01 00 00 00)
+    //   0x07: ret (c3)
+    //   0x08: ret (c3)
+    writeFileSync(callerHex, "31 c0\ne8 01 00 00 00\nc3\nc3\n", "utf8");
+    writeFileSync(
+      callerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [],
+        returns: [{ name: "res", sort: "u64" }],
+        requires: [],
+        // False postcondition (`0 == 999`) that would falsely prove if callee injected `8 == 0`!
+        ensures: [
+          { op: "eq", a: { op: "result", name: "res" }, b: { op: "lit", sort: "u64", v: "999" } },
+        ],
+      }),
+      "utf8",
+    );
+
+    const res = runProve([
+      "prove",
+      "--target", "linux-x86_64",
+      "--hex", callerHex,
+      "--offset", "0",
+      "--length", "8",
+      "--spec", callerSpec,
+      "--callee", `8:${calleeHex}:${calleeSpec}:${calleeHints}`,
+      "--smt-only",
+      "--solver", solver,
+    ]);
+    assert.notEqual(res.status, 0, "x86-64 callee with RSP ret_expr must fail closed and never certify false postcondition");
+    const json = JSON.parse(res.stdout) as { ok: boolean; code: string; verdict: string };
+    assert.equal(json.ok, false);
+    assert.equal(json.code, "prove-unverified-callee");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Security Review finding (b): AArch64 interprocedural proof checks callee memory.disjoint_pairs at call sites (refutes overlap, proves disjoint)", () => {
+  const solver = hasZ3() ? "z3" : "none";
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-arm64-callee-disjoint-"));
+  try {
+    const calleeHex = join(dir, "helper.hex");
+    const calleeSpec = join(dir, "helper.spec.json");
+    const calleeContract = join(dir, "helper.contract.json");
+    const overlapCallerHex = join(dir, "caller-overlap.hex");
+    const disjointCallerHex = join(dir, "caller-disjoint.hex");
+    const overlapCallerSpec = join(dir, "caller-overlap.spec.json");
+    const disjointCallerSpec = join(dir, "caller-disjoint.spec.json");
+
+    // Callee: ldrb w0, [x0]; ret -> 00 00 40 39 / c0 03 5f d6 (8 bytes)
+    // Contract declares memory.disjoint_pairs: [["x0", "x2"]] (buf vs aux).
+    writeFileSync(calleeHex, "00 00 40 39\nc0 03 5f d6\n", "utf8");
+    const foldDef = {
+      name: "s",
+      ptr: "buf",
+      count: "len",
+      elem: "u8",
+      init: { op: "lit", sort: "u64", v: "0" },
+      step: { op: "add", a: { op: "acc" }, b: { op: "zext", target: "u64", x: { op: "elem" } } },
+    };
+    const makeDisjointContract = (id: string, isaProfile: string, codeBytes: number, stackBytes: number) => ({
+      schema: "zerolang-contract-v1",
+      id,
+      version: "0.0.0",
+      target: "linux-aarch64",
+      isa_profile: isaProfile,
+      verification_mode: "self_verified",
+      code_sha256: "sha256:" + "0".repeat(64),
+      code_bytes: codeBytes,
+      rodata: null,
+      allowed_entry_offsets: [0],
+      abi: {
+        params: [
+          {
+            reg: "x0",
+            name: "buf",
+            kind: "ptr",
+            access: "read",
+            regions: ["buf"],
+            span_bytes: { op: "param", reg: "x1" },
+            align: 1,
+            nullable: false,
+          },
+          {
+            reg: "x1",
+            name: "len",
+            kind: "int",
+            width: 64,
+            signed: false,
+            min: 1,
+            max: 1,
+          },
+          {
+            reg: "x2",
+            name: "aux",
+            kind: "ptr",
+            access: "read",
+            regions: ["buf"],
+            span_bytes: { op: "const", value: 8 },
+            align: 1,
+            nullable: false,
+          },
+        ],
+        returns: [
+          { reg: "x0", name: "res", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" },
+        ],
+        clobbers: ["x0", "flags"],
+        preserves: [
+          "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14",
+          "x15", "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27",
+          "x28", "x29", "x30", "sp",
+        ],
+        stack_bytes: stackBytes,
+        stack_align: 16,
+      },
+      memory: {
+        side_effect_class: "pure",
+        disjoint_pairs: [["x0", "x2"]],
+        writes_only_declared_params: true,
+      },
+      termination: { kind: "straight_line", max_iterations: null },
+    });
+    writeFileSync(calleeContract, JSON.stringify(makeDisjointContract("test/disjoint_helper", "zerolang-leaf-arm64-v1", 8, 0)), "utf8");
+    writeFileSync(
+      calleeSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        folds: [foldDef],
+        requires: [],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "res" }, b: { op: "fold_at", name: "s", index: { op: "param", name: "len" } } },
+        ],
+      }),
+      "utf8",
+    );
+
+    // Overlapping caller (28 bytes, callee at 28): copies x2 = x0 (`mov x2, x0` = e2 03 00 aa) so buf and aux overlap!
+    writeFileSync(
+      overlapCallerHex,
+      [
+        "ff 43 00 d1", // sub sp, sp, #16
+        "fe 03 00 f9", // str x30, [sp]
+        "e2 03 00 aa", // mov x2, x0  (aux = buf -> OVERLAPS!)
+        "04 00 00 94", // bl +16 -> 0x1c
+        "fe 03 40 f9", // ldr x30, [sp]
+        "ff 43 00 91", // add sp, sp, #16
+        "c0 03 5f d6", // ret
+        "00 00 40 39", // callee: ldrb w0, [x0]
+        "c0 03 5f d6", // ret
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      overlapCallerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [
+          { name: "buf", kind: "ptr", access: "read", span_param: "len" },
+          { name: "len", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "res", sort: "u64" }],
+        folds: [foldDef],
+        requires: [
+          { op: "eq", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: "1" } },
+        ],
+        ensures: [
+          { op: "eq", a: { op: "result", name: "res" }, b: { op: "fold_at", name: "s", index: { op: "param", name: "len" } } },
+        ],
+      }),
+      "utf8",
+    );
+
+    if (solver === "z3") {
+      const overlapRes = runProve([
+        "prove",
+        "--target", "linux-aarch64",
+        "--hex", overlapCallerHex,
+        "--offset", "0",
+        "--length", "28",
+        "--spec", overlapCallerSpec,
+        "--callee", `28:${calleeHex}:${calleeSpec}::${calleeContract}`,
+        "--smt-only",
+        "--solver", "z3",
+      ]);
+      assert.notEqual(overlapRes.status, 0, "passing overlapping buf and aux to a callee declaring disjoint_pairs must be REFUTED");
+      const oJson = JSON.parse(overlapRes.stdout) as { ok: boolean; verdict: string; code?: string; message?: string };
+      assert.equal(oJson.ok, false, overlapRes.stdout);
+      assert.equal(oJson.verdict, "REFUTED", overlapRes.stdout);
+    }
+
+    // Disjoint caller (24 bytes, callee at 24): forwards caller's own disjoint (x0=buf, x1=len, x2=aux)
+    writeFileSync(
+      disjointCallerHex,
+      [
+        "ff 43 00 d1", // sub sp, sp, #16
+        "fe 03 00 f9", // str x30, [sp]
+        "04 00 00 94", // bl +16 -> 0x18
+        "fe 03 40 f9", // ldr x30, [sp]
+        "ff 43 00 91", // add sp, sp, #16
+        "c0 03 5f d6", // ret
+        "00 00 40 39", // callee: ldrb w0, [x0]
+        "c0 03 5f d6", // ret
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      disjointCallerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [
+          { name: "buf", kind: "ptr", access: "read", span_param: "len" },
+          { name: "len", kind: "int", sort: "u64" },
+          { name: "aux", kind: "ptr", access: "read", fixed_span: 8 },
+        ],
+        returns: [{ name: "res", sort: "u64" }],
+        folds: [foldDef],
+        requires: [
+          { op: "eq", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: "1" } },
+          {
+            op: "ule",
+            a: { op: "add", a: { op: "param", name: "buf" }, b: { op: "param", name: "len" } },
+            b: { op: "param", name: "aux" },
+          },
+        ],
+        ensures: [
+          { op: "eq", a: { op: "result", name: "res" }, b: { op: "fold_at", name: "s", index: { op: "param", name: "len" } } },
+        ],
+      }),
+      "utf8",
+    );
+
+    const disjointRes = runProve([
+      "prove",
+      "--target", "linux-aarch64",
+      "--hex", disjointCallerHex,
+      "--offset", "0",
+      "--length", "24",
+      "--spec", disjointCallerSpec,
+      "--callee", `24:${calleeHex}:${calleeSpec}::${calleeContract}`,
+      "--smt-only",
+      "--solver", solver,
+    ]);
+    assert.equal(disjointRes.status, 0, disjointRes.stdout + disjointRes.stderr);
+    const dJson = JSON.parse(disjointRes.stdout) as { ok: boolean; verdict: string };
+    assert.equal(dJson.ok, true);
+    assert.equal(dJson.verdict, solver === "z3" ? "PROVED" : "EMITTED");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

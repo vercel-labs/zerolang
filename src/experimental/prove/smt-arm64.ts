@@ -1104,10 +1104,11 @@ function applyArm64CalleeSummary(
   // Non-tail `bl` writes `x30` (LR) with the return address BEFORE entering the callee,
   // so callee preconditions, implicit param checks, and `__pre_x30`/`__pre_w30` snapshots
   // observe BL's new LR rather than the caller's old LR (and omitting LR save/restore is
-  // still caught by `vc_ret_integrity`).
+  // still caught by `vc_ret_integrity`). Preserve `st.pac` across `bl` so a PAC-signed
+  // non-leaf caller that saves and restores its signed LR can still authenticate at `autiasp`
+  // / `retaa`, while returning without restoring or authenticating still fails closed.
   if (isCall) {
     st.regs.set("x30", freshArm64UndefBv(st, 64));
-    st.pac = { key: "none", signedSym: "", origX30: "", origSp: "" };
   }
   const curSp = st.regs.get("sp") as string;
   const curX30 = st.regs.get("x30") as string;
@@ -1173,6 +1174,7 @@ function applyArm64CalleeSummary(
     });
   }
 
+  const ptrIntervals = new Map<string, { base: string; span: string; end: string }>();
   if (summary.implicitParams !== undefined) {
     const readImplicitSpan64 = (
       spanReg: string | null,
@@ -1233,6 +1235,9 @@ function applyArm64CalleeSummary(
         preGoals.push(
           "(or (bvule " + endExpr + " " + calleeStackLo + ") (bvuge " + argTerm + " " + curSp + ") (= " + spanTerm + " " + bv64Int(0) + "))",
         );
+        if (ip.name !== undefined) {
+          ptrIntervals.set(ip.name, { base: argTerm, span: spanTerm, end: endExpr });
+        }
         if (ip.access === "read" || ip.access === "readwrite") {
           st.memAccesses.push({
             addr: argTerm,
@@ -1258,6 +1263,23 @@ function applyArm64CalleeSummary(
           });
         }
       }
+    }
+  }
+  if (summary.disjointPairs !== undefined && summary.disjointPairs.length > 0) {
+    for (let i = 0; i < summary.disjointPairs.length; i++) {
+      const pair = summary.disjointPairs[i] as [string, string];
+      const a = ptrIntervals.get(pair[0]);
+      const b = ptrIntervals.get(pair[1]);
+      if (a === undefined || b === undefined) {
+        return {
+          ok: false,
+          code: "prove-callee-binding-mismatch",
+          message: `callee memory.disjoint_pairs references unbound pointer '${pair[0]}' or '${pair[1]}'`,
+        };
+      }
+      preGoals.push(
+        "(or (= " + a.span + " " + bv64Int(0) + ") (= " + b.span + " " + bv64Int(0) + ") (bvule " + a.end + " " + b.base + ") (bvule " + b.end + " " + a.base + "))",
+      );
     }
   }
 

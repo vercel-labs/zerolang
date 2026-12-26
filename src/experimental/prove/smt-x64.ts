@@ -2252,6 +2252,7 @@ function applyCalleeSummary(
       pathSnapshot: st.path.slice(),
     });
   }
+  const x64PtrIntervals = new Map<string, { base: string; span: string; end: string }>();
   if (summary.implicitParams !== undefined) {
     const readImplicitSpan64 = (
       spanReg: string | null,
@@ -2312,6 +2313,9 @@ function applyCalleeSummary(
         preGoals.push(
           "(or (bvule " + endExpr + " " + calleeStackLo + ") (bvuge " + argTerm + " " + calleeRetHi + ") (= " + spanTerm + " " + bv64Int(0) + "))",
         );
+        if (ip.name !== undefined) {
+          x64PtrIntervals.set(ip.name, { base: argTerm, span: spanTerm, end: endExpr });
+        }
         if (ip.access === "read" || ip.access === "readwrite") {
           st.memAccesses.push({
             addr: argTerm,
@@ -2337,6 +2341,23 @@ function applyCalleeSummary(
           });
         }
       }
+    }
+  }
+  if (summary.disjointPairs !== undefined && summary.disjointPairs.length > 0) {
+    for (let i = 0; i < summary.disjointPairs.length; i++) {
+      const pair = summary.disjointPairs[i] as [string, string];
+      const a = x64PtrIntervals.get(pair[0]);
+      const b = x64PtrIntervals.get(pair[1]);
+      if (a === undefined || b === undefined) {
+        return {
+          ok: false,
+          code: "prove-callee-binding-mismatch",
+          message: `callee memory.disjoint_pairs references unbound pointer '${pair[0]}' or '${pair[1]}'`,
+        };
+      }
+      preGoals.push(
+        "(or (= " + a.span + " " + bv64Int(0) + ") (= " + b.span + " " + bv64Int(0) + ") (bvule " + a.end + " " + b.base + ") (bvule " + b.end + " " + a.base + "))",
+      );
     }
   }
   if (preCallSink !== null) {

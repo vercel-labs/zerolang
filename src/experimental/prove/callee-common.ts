@@ -159,8 +159,11 @@ export function liftPureScalarCalleeExprToCaller(
   mode: "pre" | "post",
 ): SpecExpr | null {
   const abi = calleeAbiForTarget(target);
+  const isForbiddenSpReg = (regName: string): boolean =>
+    abi.retAddrSlotBytes > 0 && canonicalRegBaseForTarget(regName, target) === abi.spReg;
   const preRegExpr = (regName: string, sort: "u8" | "u32" | "u64"): SpecExpr | null => {
     if (!validateGprLocForTarget(regName, sort, target)) return null;
+    if (isForbiddenSpReg(regName)) return null;
     if (mode === "pre") {
       return { op: "reg", name: regName, sort };
     }
@@ -193,9 +196,12 @@ export function liftPureScalarCalleeExprToCaller(
         return paramExpr(e.name);
       case "reg": {
         // Appears inside `ret_exprs`: refers to the callee's post-call register.
+        // Refuse stack-pointer registers on targets with a return-address slot (x86-64 `rsp`),
+        // since callee pre-RET `rsp` differs from caller post-CALL `rsp` by `retAddrSlotBytes`.
         if (mode !== "post" || allowResult) return null;
         if (e.sort !== "u8" && e.sort !== "u32" && e.sort !== "u64") return null;
         if (!validateGprLocForTarget(e.name, e.sort, target)) return null;
+        if (isForbiddenSpReg(e.name)) return null;
         return { op: "reg", name: e.name, sort: e.sort };
       }
       case "entry_reg": {
@@ -226,10 +232,12 @@ export function liftPureScalarCalleeExprToCaller(
           const expectedLoc = subRegForTarget(cBase, r.sort, target);
           if (hb !== undefined && hb.loc !== expectedLoc) return null;
           if (!validateGprLocForTarget(expectedLoc, r.sort, target)) return null;
+          if (isForbiddenSpReg(expectedLoc)) return null;
           return { op: "reg", name: expectedLoc, sort: r.sort };
         }
         if (hb !== undefined) {
           if (!validateGprLocForTarget(hb.loc, r.sort, target)) return null;
+          if (isForbiddenSpReg(hb.loc)) return null;
           const regExpr: SpecExpr = { op: "reg", name: hb.loc, sort: r.sort };
           if (hb.minusParam !== undefined && hb.minusParam !== null) {
             if (r.sort !== "u64") return null;
@@ -242,6 +250,7 @@ export function liftPureScalarCalleeExprToCaller(
         if (rIdx < abi.retRegs.length) {
           const chosenLoc = subRegForTarget(abi.retRegs[rIdx] as string, r.sort, target);
           if (!validateGprLocForTarget(chosenLoc, r.sort, target)) return null;
+          if (isForbiddenSpReg(chosenLoc)) return null;
           return { op: "reg", name: chosenLoc, sort: r.sort };
         }
         return null;
