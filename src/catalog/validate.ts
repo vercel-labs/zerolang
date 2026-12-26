@@ -913,6 +913,27 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
   const digestIdx = mObj.keys.indexOf("bundle_digest");
   const digestVal = digestIdx >= 0 ? mObj.values[digestIdx] : undefined;
   const manifestBundleDigest = digestVal !== undefined && digestVal.kind === "str" ? digestVal.value : null;
+  if (manifestBundleDigest !== null) {
+    const manifestEntries: ManifestFileEntry[] = [];
+    for (let i = 0; i < filesVal.keys.length; i++) {
+      const k = filesVal.keys[i] as string;
+      const v = filesVal.values[i];
+      if (v === undefined || v.kind !== "str") {
+        return { ok: false, code: "contract-violation", message: `invalid manifest.files entry for ${k}` };
+      }
+      manifestEntries.push({ path: k, sha256: v.value });
+    }
+    const recomputedBundleDigest = isV2
+      ? computeBundleDigest(manifestEntries, kind === "program" ? "program" : "routine")
+      : computeBundleDigest(manifestEntries);
+    if (recomputedBundleDigest !== manifestBundleDigest) {
+      return {
+        ok: false,
+        code: "catalog-digest-mismatch",
+        message: `manifest.bundle_digest (${manifestBundleDigest}) disagrees with manifest.files (${recomputedBundleDigest})`,
+      };
+    }
+  }
 
   return {
     ok: true,

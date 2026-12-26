@@ -64,10 +64,10 @@ test("0grep find_lf_sse2 and standalone AVX-512 kernels prove natively on x64-ir
       "--solver", hasZ3 ? "z3" : "none",
       "--timeout-ms", "60000",
     ]);
-    assert.equal(res.status, 0, `${k.name} prove failed: ${res.stdout} ${res.stderr}`);
+    assert.equal(res.status, hasZ3 ? 0 : 1, `${k.name} prove failed: ${res.stdout} ${res.stderr}`);
     const j = JSON.parse(res.stdout) as { ok: boolean; verdict: string; schema: string; lowering: string; ir_schema: string };
-    assert.equal(j.ok, true);
-    assert.equal(j.verdict, hasZ3 ? "PROVED" : "EMITTED");
+    assert.equal(j.ok, hasZ3);
+    assert.equal(j.verdict, hasZ3 ? "PROVED" : "UNPROVED");
     assert.equal(j.schema, PROOF_RECEIPT_SCHEMA);
     assert.equal(j.lowering, "x64-ir-v1");
     assert.equal(j.ir_schema, "zerolang-ir-x64-v1");
@@ -90,10 +90,10 @@ test("0grep-has_nul_256b_avx512 proves with --fragment-exit and refutes missing 
     "--solver", hasZ3 ? "z3" : "none",
     "--timeout-ms", "60000",
   ]);
-  assert.equal(res.status, 0, `0grep-has_nul_256b_avx512 failed: ${res.stdout} ${res.stderr}`);
+  assert.equal(res.status, hasZ3 ? 0 : 1, `0grep-has_nul_256b_avx512 failed: ${res.stdout} ${res.stderr}`);
   const j = JSON.parse(res.stdout) as { ok: boolean; verdict: string; schema: string };
-  assert.equal(j.ok, true);
-  assert.equal(j.verdict, hasZ3 ? "PROVED" : "EMITTED");
+  assert.equal(j.ok, hasZ3);
+  assert.equal(j.verdict, hasZ3 ? "PROVED" : "UNPROVED");
   assert.equal(j.schema, PROOF_RECEIPT_SCHEMA);
 
   // Without `--fragment-exit 0xa5`, out-of-slice branch must fail closed.
@@ -190,10 +190,10 @@ test("0grep-has_nul_avx512 proves with exact repne scasb and refuses bare scasb"
     "--solver", hasZ3 ? "z3" : "none",
     "--timeout-ms", "60000",
   ]);
-  assert.equal(res.status, 0, `0grep-has_nul_avx512 failed: ${res.stdout} ${res.stderr}`);
+  assert.equal(res.status, hasZ3 ? 0 : 1, `0grep-has_nul_avx512 failed: ${res.stdout} ${res.stderr}`);
   const j = JSON.parse(res.stdout) as { ok: boolean; verdict: string; schema: string };
-  assert.equal(j.ok, true);
-  assert.equal(j.verdict, hasZ3 ? "PROVED" : "EMITTED");
+  assert.equal(j.ok, hasZ3);
+  assert.equal(j.verdict, hasZ3 ? "PROVED" : "UNPROVED");
   assert.equal(j.schema, PROOF_RECEIPT_SCHEMA);
 });
 
@@ -214,15 +214,15 @@ test("0grep-single_lit_prefilter_avx512 proves natively on x64-ir-v1 and refutes
     "--timeout-ms", "60000",
     "--no-cache",
   ]);
-  assert.equal(res.status, 0, `0grep-single_lit_prefilter_avx512 failed: ${res.stdout} ${res.stderr}`);
+  assert.equal(res.status, hasZ3 ? 0 : 1, `0grep-single_lit_prefilter_avx512 failed: ${res.stdout} ${res.stderr}`);
   const j = JSON.parse(res.stdout) as {
     ok: boolean;
     verdict: string;
     schema: string;
     vcs: Array<{ name: string; status: string; reduction_status: string; solved_query_digests: string[] }>;
   };
-  assert.equal(j.ok, true);
-  assert.equal(j.verdict, hasZ3 ? "PROVED" : "EMITTED");
+  assert.equal(j.ok, hasZ3);
+  assert.equal(j.verdict, hasZ3 ? "PROVED" : "UNPROVED");
   assert.equal(j.schema, PROOF_RECEIPT_SCHEMA);
   if (hasZ3) {
     assert.equal(j.vcs.length, 23);

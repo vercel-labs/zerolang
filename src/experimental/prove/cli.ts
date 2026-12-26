@@ -128,6 +128,7 @@ import {
   MAX_SOLVER_RLIMIT,
   MIN_SOLVER_RLIMIT,
   resolveSolverPlan,
+  SOLVER_INSTALL_HINT,
   solveVcBatchWithEvidence,
   solveVcBatchWithEvidenceAsync,
   type BatchVcOutcome,
@@ -2636,8 +2637,25 @@ function prepareProve(
     };
   }
 
-  // Side-channel-only mode with zero Tier-2 SMT erasure obligations needs no SMT solver.
+  // Side-channel-only mode with zero Tier-2 SMT erasure obligations needs no SMT solver,
+  // unless the caller explicitly passed `--solver none` (which must never exit 0 as a proof).
   if (proofMode === "side-channel" && sideChannelOk !== null && sideChannelOk.tier2EraseObligations.length === 0) {
+    if (solverChoice === "none") {
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "UNPROVED",
+            code: "prove-no-solver",
+            proof_mode: proofMode,
+            profile: profile.id,
+            message: "no SMT solver ran (--solver none); refusing to emit a passing proof receipt",
+            hint: SOLVER_INSTALL_HINT,
+          }),
+        ),
+      );
+    }
     const codeHashBuf = Buffer.alloc(routineBytes.length);
     for (let i = 0; i < routineBytes.length; i++) codeHashBuf[i] = routineBytes[i] as number;
     const codeSha = "sha256:" + createHash("sha256").update(codeHashBuf).digest("hex");
@@ -2953,6 +2971,21 @@ function prepareProve(
         }).provenance
       : null;
 
+  if (emitted.vcs.length === 0) {
+    return donePrep(
+      jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "UNPROVED",
+          code: "prove-no-vcs-checked",
+          message: "no verification conditions were emitted or checked; refusing to issue a proof receipt",
+          hint: SOLVER_INSTALL_HINT,
+        }),
+      ),
+    );
+  }
+
   if (solverChoice === "none") {
     const vcSummary = emitted.vcs.map((v) => ({
       name: v.name,
@@ -2966,14 +2999,16 @@ function prepareProve(
     }));
     return donePrep(
       jsonOut(
-        EXIT_OK,
+        EXIT_REFUSED,
         JSON.stringify({
           schema: PROOF_RECEIPT_SCHEMA,
           lowering,
           ir_schema: irSchema,
-          ok: true,
-          verdict: "EMITTED",
-          code: "ok",
+          ok: false,
+          verdict: "UNPROVED",
+          code: "prove-no-solver",
+          message: "no SMT solver ran (--solver none); verification conditions were emitted but not proved",
+          hint: SOLVER_INSTALL_HINT,
           target,
           proof_mode: proofMode,
           profile: effectiveProfileId,
@@ -3015,7 +3050,18 @@ function prepareProve(
 
   const plan = resolveSolverPlan(solverChoice, crosscheckSolver);
   if (!plan.ok) {
-    return donePrep(jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: plan.code, message: plan.message })));
+    return donePrep(
+      jsonOut(
+        EXIT_REFUSED,
+        JSON.stringify({
+          ok: false,
+          verdict: "ERROR",
+          code: plan.code,
+          message: plan.message,
+          hint: SOLVER_INSTALL_HINT,
+        }),
+      ),
+    );
   }
   const solverAttest = attestSolverBinary(
     plan.mode === "portfolio" ? "portfolio" : plan.primary,
@@ -3255,11 +3301,19 @@ function formatProveBatch(
     });
   }
 
+  let batchOk = batch.ok;
   let verdict = computeFinalVerdict(prep, batch);
   let resultCode = batch.code;
+  let unprovedMessage: string | null = null;
+  if (batchOk && (vcReports.length === 0 || solvedQueries.length === 0)) {
+    batchOk = false;
+    verdict = "UNPROVED";
+    resultCode = "prove-no-vcs-checked";
+    unprovedMessage = "no verification conditions were checked by a solver; refusing to issue a proof receipt";
+  }
   let emittedCounterexample = verdict === "REFUTED" ? (batch.counterexample ?? null) : null;
   if (
-    !batch.ok &&
+    !batchOk &&
     verdict === "REFUTED" &&
     prep.threadsReceipt !== null &&
     prep.threadsReceipt.concurrency_model === "interference-havoc"
@@ -3276,16 +3330,16 @@ function formatProveBatch(
     }
   }
   const erasureStatus: SecretErasureStatus =
-    batch.ok
+    batchOk
       ? "proved"
       : verdict === "REFUTED"
         ? "failed"
         : prep.hasPendingTier2
           ? "pending"
           : "proved";
-  const solvedQuerySetSha256 = computeQuerySetDigest(solvedQueries);
+  const solvedQuerySetSha256 = solvedQueries.length > 0 ? computeQuerySetDigest(solvedQueries) : null;
   const solverLabel = prep.plan.mode === "portfolio" ? "portfolio" : prep.plan.primary;
-  if (prep.cacheEnabled && batch.ok) {
+  if (prep.cacheEnabled && batchOk && solvedQuerySetSha256 !== null) {
     const cacheRecord: CachedProofRecord = {
       schema: PROVE_CACHE_SCHEMA,
       key: prep.cacheKey,
@@ -3313,12 +3367,12 @@ function formatProveBatch(
     key: prep.cacheEnabled ? prep.cacheKey : null,
   };
   const sideChannelReceipt = prep.buildSideChannelReceipt(erasureStatus);
-  const freshSeal = !skipSeal && batch.ok
+  const freshSeal = !skipSeal && batchOk
     ? trySealProofReceipt({
         schema: PROOF_RECEIPT_SCHEMA,
         lowering: prep.lowering,
         ir_schema: prep.irSchema,
-        ok: batch.ok,
+        ok: batchOk,
         verdict,
         target: prep.target,
         proof_mode: prep.proofMode,
@@ -3343,15 +3397,16 @@ function formatProveBatch(
       })
     : null;
   return jsonOut(
-    batch.ok ? EXIT_OK : EXIT_REFUSED,
+    batchOk ? EXIT_OK : EXIT_REFUSED,
     JSON.stringify({
       schema: PROOF_RECEIPT_SCHEMA,
       lowering: prep.lowering,
       ir_schema: prep.irSchema,
-      ok: batch.ok,
+      ok: batchOk,
       verdict,
       target: prep.target,
       code: resultCode,
+      ...(unprovedMessage !== null ? { message: unprovedMessage, hint: SOLVER_INSTALL_HINT } : {}),
       proof_mode: prep.proofMode,
       profile: prep.profileId,
       code_bytes: prep.codeBytes,

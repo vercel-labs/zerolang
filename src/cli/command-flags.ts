@@ -5,7 +5,7 @@
  * also accepts `--json`.
  */
 const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
-  ["verify", ["project", "layout", "max-bss-bytes", "cet", "bti-pac", "indirect-targets", "source", "range", "require-guard-gaps", "full", "cache-dir", "memory-subregions", "memory-subregions-file", "compact", "no-compact"]],
+  ["verify", ["project", "layout", "max-bss-bytes", "cet", "bti-pac", "indirect-targets", "source", "range", "require-guard-gaps", "full", "jobs", "cache-dir", "memory-subregions", "memory-subregions-file", "compact", "no-compact"]],
   ["audit", ["project", "source", "range", "fuzz-report", "compact", "no-compact"]],
   ["verify-leaf", ["hex", "file", "elf", "symbol", "symbol-va", "abi", "signature", "caller-stack-bytes", "calls", "caller-va", "target", "profile", "contract", "rodata-hex", "rodata-va", "code-va", "cache-dir", "scope", "compact", "no-compact"]],
   ["infer-contract", ["hex", "file", "elf", "symbol", "symbol-va", "abi", "signature", "caller-stack-bytes", "target", "profile", "id", "overrides", "calls", "caller-va"]],
