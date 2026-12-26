@@ -16,7 +16,7 @@ type BvhSpec = {
 };
 
 const PR7_ROUTINES: readonly BvhSpec[] = [
-  { id: "geom/bvh_build_sah", dir: "catalog/geom/bvh_build_sah@0.0.0", expectedBytes: 1490, expectedStack: 144 },
+  { id: "geom/bvh_build_sah", dir: "catalog/geom/bvh_build_sah@0.0.1", expectedBytes: 1490, expectedStack: 144 },
   { id: "geom/bvh_traverse", dir: "catalog/geom/bvh_traverse@0.0.0", expectedBytes: 837, expectedStack: 48 },
   { id: "geom/grid_traverse", dir: "catalog/geom/grid_traverse@0.0.0", expectedBytes: 1171, expectedStack: 112 },
 ];
@@ -86,7 +86,7 @@ def alloc_buf(size):
     p = mmap.mmap(-1, sz, prot=mmap.PROT_READ | mmap.PROT_WRITE)
     return p, ctypes.addressof(ctypes.c_char.from_buffer(p))
 
-p_build, addr_build = load_bin("geom/bvh_build_sah@0.0.0")
+p_build, addr_build = load_bin("geom/bvh_build_sah@0.0.1")
 p_trav, addr_trav = load_bin("geom/bvh_traverse@0.0.0")
 p_grid, addr_grid = load_bin("geom/grid_traverse@0.0.0")
 

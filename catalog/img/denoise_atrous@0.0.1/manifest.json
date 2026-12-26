@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "img/denoise_atrous",
+  "version": "0.0.1",
+  "files": {
+    "contract.json": "sha256:30c98a37cf1ba963c95109be14a23d6dc33ff4adfa5ea3d65eda56bdc860f964",
+    "intent.md": "sha256:5644f82b24919282bdd0da7e2837fe3cc227c948fa5f89fdf57743cab3d81380",
+    "tests/public.json": "sha256:9fd3f250c380e41392de787235fb665e4fba1e127a13b506b5417729dca56e37",
+    "x86_64/code.hex": "sha256:fb078260d67d190bdef7c09ab90a461bb478cd5ed65c25dac48cdaf4dfe5f03a",
+    "x86_64/convention.md": "sha256:1013b7edd0f112d2b6aa553dc5391d7f0020241f492eda35c98bf09320378a5a",
+    "x86_64/proof-card.md": "sha256:e1cf5c668c316bb97fb05f8f9d36bf8a36e2471cd006977356f56830f552d738"
+  },
+  "bundle_digest": "sha256:efc0c151eae2e48fefa52e9aefc31751c80f93a5e928477d921bba0a67a11d55",
+  "tests_digest": "sha256:632c469cfe4c0145ede67677c297a4733bb07f1a4c2bbaab2d9b5900b7eedc8e"
+}
