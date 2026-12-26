@@ -1569,13 +1569,14 @@ function analyzeAuthoredSyscalls(
 function proveTrustedSpanSyscalls(
   ordered: readonly SyscallSpan[],
   arch: ArchDescriptor,
+  decodeMemo?: SpanDecodeMemo,
 ): Map<string, Map<number, number | null>> {
   const provedTrusted = new Map<string, Map<number, number | null>>();
   const syscallReg = arch.id === "linux-aarch64" ? "x8" : "rax";
   for (let s = 0; s < ordered.length; s++) {
     const span = ordered[s]!;
     if (allowsRawSyscall(span) === false) continue;
-    const dec = decodeForArch(arch, span.bytes);
+    const dec = decodeSpanMemoized(decodeMemo, arch, span.file_offset, span.bytes);
     if (dec.ok === false) continue;
     const insns = dec.insns;
     const leaders = new Set<number>();
@@ -1747,7 +1748,7 @@ export function syscallPolicy(
     };
   }
   const syscallRegName = arch.id === "linux-aarch64" ? "x8" : "rax";
-  const provedTrustedBySpan = proveTrustedSpanSyscalls(ordered, arch);
+  const provedTrustedBySpan = proveTrustedSpanSyscalls(ordered, arch, decodeMemo);
 
   // Partition sorted spans into maximal runs that are contiguous in the file and in
   // memory, and scan each run's concatenated bytes while tracking which span owns each

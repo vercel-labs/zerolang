@@ -1,14 +1,21 @@
 /**
  * Preregistered `.hex` startup and verification benchmark harness.
  *
- * Measures three representative default `.hex` workloads (cold startup, leaf verification,
- * and full project verification) under Node and `dist/zero` (`scriptc --strict`). Records
- * raw per-iteration millisecond samples and reports comparisons strictly as "N× faster" or
- * "N× slower" rather than bare ratios.
+ * Measures representative `.hex` workloads under Node and `dist/zero` (`scriptc --strict`).
+ * Records raw per-iteration millisecond samples and reports comparisons strictly as "N× faster"
+ * or "N× slower" rather than bare ratios.
+ *
+ * Suites (`--suite default|full`, default: `default`):
+ *   - `default`: cold startup, leaf verification, and `elf64-pie` project verification (3 workloads,
+ *     used by PR CI latency gating).
+ *   - `full`: all `default` workloads plus a passing 12-range `elf64-pie-simd` ELF project,
+ *     `examples/ocean-wasm`, `0grep-wasm`, and all passing `catalog/` bundles (189 currently,
+ *     skipping only the 2 named audited L2 exceptions).
  *
  * Usage:
- *   node bench/hex-regression-check.ts [--runtime node|strict|both] [--iterations N]
- *     [--warmup N] [--baseline PATH] [--write-baseline PATH] [--max-slowdown FACTOR]
+ *   node bench/hex-regression-check.ts [--suite default|full] [--runtime node|strict|both]
+ *     [--iterations N] [--warmup N] [--baseline PATH] [--write-baseline PATH]
+ *     [--max-slowdown FACTOR]
  *
  * With `--baseline`, the baseline is the preregistered gate: the run must measure exactly the
  * workloads and runtimes the baseline records, on the same platform and CPU architecture. The
@@ -17,19 +24,56 @@
  * run would skip, instead of reporting success without comparing it.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { fileURLToPath } from "node:url";
 
 const ROOT: string = fileURLToPath(new URL("..", import.meta.url));
 const DIST_ZERO: string = join(ROOT, "dist", "zero");
+const CATALOG_DIR: string = join(ROOT, "catalog");
+const OCEAN_WASM_PATH: string = join(ROOT, "examples", "ocean-wasm", "ocean.wasm");
+const ZGREP_WASM_HEX_PATH: string = join(
+  ROOT,
+  "test",
+  "experimental",
+  "fixtures",
+  "prove",
+  "0grep-wasm.hex",
+);
 const SUM_LEAF_X64: string =
   "31 c0 48 85 f6 74 11 31 d2 0f b6 0c 17 48 01 c8 48 ff c2 48 39 f2 72 f1 c3";
+const SUM_LEAF_BYTES: Buffer = Buffer.from(SUM_LEAF_X64.replace(/\s+/g, ""), "hex");
 
+/** Catalog bundles pinned as audited L2 exceptions in `test/safe-default-phase3-catalog.test.ts`. */
+const AUDITED_CATALOG_EXCEPTIONS: ReadonlySet<string> = new Set([
+  "core/fmt_u64_hex@0.0.0",
+  "geom/bvh_build_sah@0.0.0",
+]);
+
+const MULTI_RANGE_CATALOG_BUNDLES: readonly string[] = [
+  "core/memchr@0.0.0",
+  "core/fnv1a_64@0.0.0",
+  "core/adler32@0.0.0",
+  "core/strlen@0.0.0",
+];
+
+type SuiteMode = "default" | "full";
 type RuntimeMode = "node" | "strict" | "both";
 type RuntimeName = "node" | "strict";
+
+type WorkloadSpec =
+  | { kind: "single"; name: string; args: readonly string[] }
+  | { kind: "batch"; name: string; invocations: readonly (readonly string[])[] };
 
 type WorkloadStats = {
   workload: string;
@@ -66,6 +110,7 @@ type BenchReport = {
 };
 
 type CliOptions = {
+  suite: SuiteMode;
   runtime: RuntimeMode;
   iterations: number;
   warmup: number;
@@ -93,6 +138,7 @@ function parsePositiveFloat(raw: string): number | null {
 
 function parseArgs(argv: readonly string[]): CliOptions | null {
   const opts: CliOptions = {
+    suite: "default",
     runtime: existsSync(DIST_ZERO) ? "both" : "node",
     iterations: 15,
     warmup: 3,
@@ -110,7 +156,11 @@ function parseArgs(argv: readonly string[]): CliOptions | null {
       i += 1;
       return next;
     };
-    if (arg === "--runtime" || arg.startsWith("--runtime=")) {
+    if (arg === "--suite" || arg.startsWith("--suite=")) {
+      const val = take();
+      if (val !== "default" && val !== "full") return null;
+      opts.suite = val;
+    } else if (arg === "--runtime" || arg.startsWith("--runtime=")) {
       const val = take();
       if (val !== "node" && val !== "strict" && val !== "both") return null;
       opts.runtime = val;
@@ -165,40 +215,56 @@ function formatSpeedDelta(baselineMs: number, currentMs: number): string {
   return mult.toFixed(2) + "× slower";
 }
 
-function commandFor(runtime: RuntimeName, args: readonly string[]): { file: string; argv: string[] } {  if (runtime === "strict") {
+function commandFor(runtime: RuntimeName, args: readonly string[]): { file: string; argv: string[] } {
+  if (runtime === "strict") {
     return { file: DIST_ZERO, argv: [...args] };
   }
   return { file: process.execPath, argv: ["src/cli.ts", ...args] };
 }
 
-function measureWorkload(
+function runOneInvocation(
   name: string,
   runtime: RuntimeName,
   args: readonly string[],
+  phase: "warmup" | "run",
+  env: NodeJS.ProcessEnv,
+): void {
+  const { file, argv } = commandFor(runtime, args);
+  const res = spawnSync(file, argv, { cwd: ROOT, encoding: "utf8", timeout: 30_000, env });
+  if (res.status !== 0) {
+    throw new Error(
+      `${phase} failed for ${name} (${runtime}): exit ${String(res.status)} ${res.stdout ?? ""}${res.stderr ?? ""}`,
+    );
+  }
+}
+
+function measureWorkload(
+  spec: WorkloadSpec,
+  runtime: RuntimeName,
   warmup: number,
   iterations: number,
   env: NodeJS.ProcessEnv,
 ): WorkloadStats {
-  const { file, argv } = commandFor(runtime, args);
+  const invocations: readonly (readonly string[])[] =
+    spec.kind === "single" ? [spec.args] : spec.invocations;
+
   for (let i = 0; i < warmup; i++) {
-    const warm = spawnSync(file, argv, { cwd: ROOT, encoding: "utf8", timeout: 30_000, env });
-    if (warm.status !== 0) {
-      throw new Error(`warmup failed for ${name} (${runtime}): exit ${String(warm.status)} ${warm.stderr ?? ""}`);
+    for (const args of invocations) {
+      runOneInvocation(spec.name, runtime, args, "warmup", env);
     }
   }
   const samples: number[] = [];
   for (let i = 0; i < iterations; i++) {
     const start = performance.now();
-    const run = spawnSync(file, argv, { cwd: ROOT, encoding: "utf8", timeout: 30_000, env });
-    const elapsed = performance.now() - start;
-    if (run.status !== 0) {
-      throw new Error(`run failed for ${name} (${runtime}): exit ${String(run.status)} ${run.stderr ?? ""}`);
+    for (const args of invocations) {
+      runOneInvocation(spec.name, runtime, args, "run", env);
     }
+    const elapsed = performance.now() - start;
     samples.push(roundMs(elapsed));
   }
   const sorted = [...samples].sort((a, b) => a - b);
   return {
-    workload: name,
+    workload: spec.name,
     runtime,
     iterations,
     warmup,
@@ -208,6 +274,152 @@ function measureWorkload(
     maxMs: sorted[sorted.length - 1] as number,
     samplesMs: samples,
   };
+}
+
+function parseSimpleHexBytes(hexText: string): Buffer {
+  const bytes: number[] = [];
+  for (const rawLine of hexText.split(/\r?\n/)) {
+    const noSemi = rawLine.split(";", 1)[0] ?? "";
+    const noHash = (noSemi.split("#", 1)[0] ?? "").trim();
+    if (noHash.length === 0) continue;
+    const colon = noHash.indexOf(":");
+    const body = (colon >= 0 ? noHash.slice(colon + 1) : noHash).replace(/\s+/g, "");
+    for (let i = 0; i < body.length; i += 2) {
+      bytes.push(Number.parseInt(body.slice(i, i + 2), 16));
+    }
+  }
+  return Buffer.from(bytes);
+}
+
+function setupMultiRangeElfProject(projectDir: string, env: NodeJS.ProcessEnv): void {
+  const setup = spawnSync(
+    process.execPath,
+    ["src/cli.ts", "create", projectDir, "--template", "elf64-pie-simd"],
+    { cwd: ROOT, encoding: "utf8", timeout: 30_000, env },
+  );
+  if (setup.status !== 0) {
+    throw new Error("failed to scaffold multi-range ELF project: " + (setup.stderr ?? ""));
+  }
+
+  const pjsonPath = join(projectDir, "project.json");
+  const pjson = JSON.parse(readFileSync(pjsonPath, "utf8")) as Record<string, unknown>;
+  const appPath = join(projectDir, "app");
+  const app = Buffer.from(readFileSync(appPath));
+  // Standalone multi-range fixture verified via `--full` without store receipts.
+  rmSync(join(projectDir, ".zerolang"), { recursive: true, force: true });
+
+  const ranges: Record<string, unknown>[] = [];
+  for (let i = 0; i < 8; i++) {
+    const off = 0x1100 + i * 256;
+    app.fill(0xcc, off, off + 256);
+    SUM_LEAF_BYTES.copy(app, off);
+    ranges.push({
+      range_id: i === 0 ? "leaf_main" : "leaf_helper_" + String(i),
+      file_offset: off,
+      capacity: 256,
+      used_length: SUM_LEAF_BYTES.length,
+      allowed_edges: [],
+    });
+  }
+
+  const catalogRanges: Record<string, unknown>[] = [];
+  for (let i = 0; i < MULTI_RANGE_CATALOG_BUNDLES.length; i++) {
+    const rel = MULTI_RANGE_CATALOG_BUNDLES[i] as string;
+    const bundleDir = join(CATALOG_DIR, rel);
+    const manifest = JSON.parse(readFileSync(join(bundleDir, "manifest.json"), "utf8")) as {
+      id: string;
+      version: string;
+      bundle_digest: string;
+      files: Record<string, string>;
+    };
+    const contract = JSON.parse(readFileSync(join(bundleDir, "contract.json"), "utf8")) as {
+      verification_mode: string;
+      memory: { side_effect_class: string };
+    };
+    const hexRel = Object.keys(manifest.files).find((f) => f.endsWith(".hex"));
+    if (hexRel === undefined) {
+      throw new Error("missing .hex file in catalog bundle " + rel);
+    }
+    const code = parseSimpleHexBytes(readFileSync(join(bundleDir, hexRel), "utf8"));
+    const off = 0x1900 + i * 256;
+    app.fill(0xcc, off, off + 256);
+    code.copy(app, off);
+    const rangeId = "cat_" + String(i);
+    ranges.push({
+      range_id: rangeId,
+      file_offset: off,
+      capacity: 256,
+      used_length: code.length,
+      allowed_edges: [],
+      catalog: {
+        id: manifest.id,
+        version: manifest.version,
+        bundle_digest: manifest.bundle_digest,
+      },
+    });
+    catalogRanges.push({
+      range_id: rangeId,
+      file_offset: off,
+      capacity: 256,
+      used_length: code.length,
+      verification_mode: contract.verification_mode,
+      side_effect_class: contract.memory.side_effect_class,
+    });
+  }
+
+  pjson["ranges"] = ranges;
+  pjson["catalog_ranges"] = catalogRanges;
+  writeFileSync(appPath, app);
+  writeFileSync(pjsonPath, JSON.stringify(pjson, null, 2) + "\n", "utf8");
+}
+
+function discoverPassingCatalogBundles(): string[] {
+  const all: string[] = [];
+  const walk = (dir: string): void => {
+    for (const ent of readdirSync(dir, { withFileTypes: true })) {
+      if (!ent.isDirectory()) continue;
+      const full = join(dir, ent.name);
+      if (existsSync(join(full, "manifest.json"))) {
+        all.push(full);
+      } else {
+        walk(full);
+      }
+    }
+  };
+  walk(CATALOG_DIR);
+  all.sort();
+
+  const passing: string[] = [];
+  const skipped = new Set<string>();
+  for (const abs of all) {
+    const rel = relative(CATALOG_DIR, abs).replaceAll("\\", "/");
+    if (AUDITED_CATALOG_EXCEPTIONS.has(rel)) {
+      skipped.add(rel);
+      continue;
+    }
+    passing.push(abs);
+  }
+  for (const exc of AUDITED_CATALOG_EXCEPTIONS) {
+    if (!skipped.has(exc)) {
+      throw new Error("audited catalog exception missing from catalog/: " + exc);
+    }
+  }
+  if (passing.length === 0) {
+    throw new Error("no passing catalog bundles discovered under " + CATALOG_DIR);
+  }
+  return passing;
+}
+
+function plannedWorkloadNames(suite: SuiteMode): readonly string[] {
+  const base = ["cold-version", "verify-leaf-sum", "verify-project-pie"];
+  if (suite === "default") return base;
+  return [
+    ...base,
+    "verify-project-multi-range-elf",
+    "verify-ocean-wasm",
+    "verify-0grep-wasm",
+    "verify-catalog-all",
+  ];
 }
 
 function workloadKey(workload: string, runtime: RuntimeName): string {
@@ -300,7 +512,7 @@ function main(): number {
         ok: false,
         error: "usage",
         message:
-          "usage: node bench/hex-regression-check.ts [--runtime node|strict|both] [--iterations N] [--warmup N] [--baseline PATH] [--write-baseline PATH] [--max-slowdown FACTOR]",
+          "usage: node bench/hex-regression-check.ts [--suite default|full] [--runtime node|strict|both] [--iterations N] [--warmup N] [--baseline PATH] [--write-baseline PATH] [--max-slowdown FACTOR]",
       }) + "\n",
     );
     return 2;
@@ -344,6 +556,43 @@ function main(): number {
     }
   }
 
+  // The baseline is the preregistered gate, so it decides which workloads this run must
+  // measure before any fixture setup or iteration is spent: a baseline that does not cover a
+  // workload, or records one this run would skip, fails the run instead of reporting success.
+  const plannedNames = plannedWorkloadNames(opts.suite);
+  const planned: { workload: string; runtime: RuntimeName }[] = [];
+  for (const rt of runtimes) {
+    for (const name of plannedNames) {
+      planned.push({ workload: name, runtime: rt });
+    }
+  }
+  const baselineErrors: string[] = [];
+  if (base !== null) {
+    for (const entry of planned) {
+      if (base.workloads.every((w) => w.workload !== entry.workload || w.runtime !== entry.runtime)) {
+        baselineErrors.push("baseline has no entry for " + workloadKey(entry.workload, entry.runtime));
+      }
+    }
+    for (const entry of base.workloads) {
+      if (planned.every((w) => w.workload !== entry.workload || w.runtime !== entry.runtime)) {
+        baselineErrors.push(
+          "baseline entry " + workloadKey(entry.workload, entry.runtime) + " was not measured in this run",
+        );
+      }
+    }
+  }
+  if (baselineErrors.length > 0) {
+    process.stderr.write(
+      JSON.stringify({
+        ok: false,
+        error: "baseline-coverage",
+        baselineErrors,
+        message: "baseline " + String(opts.baselinePath) + " does not cover this run",
+      }) + "\n",
+    );
+    return 1;
+  }
+
   const tempRoot = mkdtempSync(join(tmpdir(), "zerolang-hex-bench-"));
   const keyFile = join(tempRoot, "key");
   const projectDir = join(tempRoot, "pie-proj");
@@ -359,52 +608,55 @@ function main(): number {
       throw new Error("failed to scaffold benchmark project: " + (setup.stderr ?? ""));
     }
 
-    const specs: readonly { name: string; args: readonly string[] }[] = [
-      { name: "cold-version", args: ["--version", "--json"] },
-      { name: "verify-leaf-sum", args: ["verify-leaf", "--hex", SUM_LEAF_X64] },
-      { name: "verify-project-pie", args: ["verify", "--project", projectDir, "--full"] },
+    const specs: WorkloadSpec[] = [
+      { kind: "single", name: "cold-version", args: ["--version", "--json"] },
+      { kind: "single", name: "verify-leaf-sum", args: ["verify-leaf", "--hex", SUM_LEAF_X64] },
+      { kind: "single", name: "verify-project-pie", args: ["verify", "--project", projectDir, "--full"] },
     ];
 
-    // The baseline is the preregistered gate, so it decides which workloads this run must
-    // measure before any iteration is spent: a baseline that does not cover a workload, or
-    // records one this run would skip, fails the run instead of reporting success.
-    const planned: { workload: string; runtime: RuntimeName }[] = [];
-    for (const rt of runtimes) {
-      for (const spec of specs) {
-        planned.push({ workload: spec.name, runtime: rt });
-      }
-    }
-    const baselineErrors: string[] = [];
-    if (base !== null) {
-      for (const entry of planned) {
-        if (base.workloads.every((w) => w.workload !== entry.workload || w.runtime !== entry.runtime)) {
-          baselineErrors.push("baseline has no entry for " + workloadKey(entry.workload, entry.runtime));
-        }
-      }
-      for (const entry of base.workloads) {
-        if (planned.every((w) => w.workload !== entry.workload || w.runtime !== entry.runtime)) {
-          baselineErrors.push(
-            "baseline entry " + workloadKey(entry.workload, entry.runtime) + " was not measured in this run",
-          );
-        }
-      }
-    }
-    if (baselineErrors.length > 0) {
-      process.stderr.write(
-        JSON.stringify({
-          ok: false,
-          error: "baseline-coverage",
-          baselineErrors,
-          message: "baseline " + String(opts.baselinePath) + " does not cover this run",
-        }) + "\n",
+    if (opts.suite === "full") {
+      const multiElfDir = join(tempRoot, "multi-elf-proj");
+      setupMultiRangeElfProject(multiElfDir, env);
+
+      const zgrepWasmPath = join(tempRoot, "0grep-wasm.wasm");
+      const packWasm = spawnSync(
+        process.execPath,
+        ["src/cli.ts", "pack", "--file", ZGREP_WASM_HEX_PATH, "--out", zgrepWasmPath],
+        { cwd: ROOT, encoding: "utf8", timeout: 30_000, env },
       );
-      return 1;
+      if (packWasm.status !== 0) {
+        throw new Error("failed to pack 0grep-wasm fixture: " + (packWasm.stderr ?? ""));
+      }
+
+      const catalogBundles = discoverPassingCatalogBundles();
+      specs.push(
+        {
+          kind: "single",
+          name: "verify-project-multi-range-elf",
+          args: ["verify", "--project", multiElfDir, "--full"],
+        },
+        {
+          kind: "single",
+          name: "verify-ocean-wasm",
+          args: ["verify-wasm-leaf", "--wasm", OCEAN_WASM_PATH, "--target", "wasm32-browser", "--json"],
+        },
+        {
+          kind: "single",
+          name: "verify-0grep-wasm",
+          args: ["verify-wasm-leaf", "--wasm", zgrepWasmPath, "--target", "wasm32-browser", "--json"],
+        },
+        {
+          kind: "batch",
+          name: "verify-catalog-all",
+          invocations: catalogBundles.map((dir) => ["catalog", "verify", "--dir", dir, "--json"]),
+        },
+      );
     }
 
     const workloads: WorkloadStats[] = [];
     for (const rt of runtimes) {
       for (const spec of specs) {
-        workloads.push(measureWorkload(spec.name, rt, spec.args, opts.warmup, opts.iterations, env));
+        workloads.push(measureWorkload(spec, rt, opts.warmup, opts.iterations, env));
       }
     }
 

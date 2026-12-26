@@ -5,6 +5,7 @@
  * `scriptc --strict`, test Node vs native parity, and drive the CI lockstep harness
  * against Wasmtime 51.0.1 and V8.
  */
+import { parseWasmFeaturesFlags } from "../types.ts";
 import { readWasmFileBounded } from "./io.ts";
 import {
   DEFAULT_LIMITS,
@@ -190,6 +191,7 @@ function main(argv: readonly string[]): number {
   let watchWriteLen = 0;
   let dumpOffset = -1;
   let dumpLen = 0;
+  const wasmFeatureArgs: string[] = [];
 
   for (let i = 2; i < argv.length; i++) {
     const flag = argv[i] as string;
@@ -247,6 +249,9 @@ function main(argv: readonly string[]): number {
       }
       watchWriteAddr = Number.parseInt(spec.slice(0, colon), 10);
       watchWriteLen = Number.parseInt(spec.slice(colon + 1), 10);
+    } else if (flag === "--wasm-features" && i + 1 < argv.length) {
+      i += 1;
+      wasmFeatureArgs.push(argv[i] as string);
     } else if (flag === "--mem-dump" && i + 1 < argv.length) {
       i += 1;
       const spec = argv[i] as string;
@@ -286,7 +291,13 @@ function main(argv: readonly string[]): number {
   }
   const rawBytes = read.bytes;
 
-  const decoded = decodeWasmModule(rawBytes);
+  const parsedFeatures = parseWasmFeaturesFlags(wasmFeatureArgs);
+  if (!parsedFeatures.ok) {
+    process.stderr.write(JSON.stringify({ ok: false, error: parsedFeatures.code, detail: parsedFeatures.message }) + "\n");
+    return parsedFeatures.code === "usage" ? 2 : 1;
+  }
+
+  const decoded = decodeWasmModule(rawBytes, { features: parsedFeatures.features });
   if (!decoded.ok) {
     process.stdout.write(JSON.stringify({ ok: false, status: "decode-error", error: decoded.error, offset: decoded.offset }) + "\n");
     return 1;
