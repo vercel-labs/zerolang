@@ -1,0 +1,48 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "http-wasm/eoh_scan",
+  "version": "0.0.0",
+  "target": "wasm32-core",
+  "isa_profile": "zerolang-wasm32-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:b2bae4926853742fd061319426958179850980aa6e11554ee540248a16e583e7",
+  "code_bytes": 150,
+  "export": "eoh_scan",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "buf",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "len",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "body_offset",
+        "type": "i32"
+      }
+    ],
+    "entry_preconditions": {
+      "ptr_param": 0,
+      "len_param": 1,
+      "max_len": 4096,
+      "ptr_align": 1
+    }
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": 4096
+  }
+}

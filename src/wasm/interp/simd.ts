@@ -6,6 +6,10 @@
  * operations allocate nothing and run identically in Node and `scriptc --strict`.
  */
 import {
+  DEFAULT_RELAXED_SIMD_MODE,
+  type RelaxedSimdMode,
+} from "../types.ts";
+import {
   F64_OUT,
   f32Abs,
   f32Add,
@@ -95,7 +99,15 @@ export const VB_I16: Int16Array = new Int16Array(AB_B);
 export const VB_U32: Uint32Array = new Uint32Array(AB_B);
 export const VB_I32: Int32Array = new Int32Array(AB_B);
 
+export const VC_U8: Uint8Array = new Uint8Array(AB_C);
+export const VC_U16: Uint16Array = new Uint16Array(AB_C);
 export const VC_U32: Uint32Array = new Uint32Array(AB_C);
+export const VC_I32: Int32Array = new Int32Array(AB_C);
+const VA_F32: Float32Array = new Float32Array(AB_A);
+const VB_F32: Float32Array = new Float32Array(AB_B);
+const VC_F32: Float32Array = new Float32Array(AB_C);
+const VR_F32: Float32Array = new Float32Array(AB_R);
+const VA_F64: Float64Array = new Float64Array(AB_A);
 
 export const VR_U8: Uint8Array = new Uint8Array(AB_R);
 export const VR_I8: Int8Array = new Int8Array(AB_R);
@@ -169,7 +181,11 @@ export function simdShuffle(lanes: Uint8Array): void {
  * - `1` when result is an `i32` stored in `VR_U32[0]`.
  * - `-1` if `subOp` is not handled by this dispatcher.
  */
-export function execSimdCoreOp(subOp: number, shift: number): number {
+export function execSimdCoreOp(
+  subOp: number,
+  shift: number,
+  relaxedMode: RelaxedSimdMode = DEFAULT_RELAXED_SIMD_MODE,
+): number {
   switch (subOp) {
     // 14: i8x16.swizzle
     case 14: {
@@ -1089,6 +1105,261 @@ export function execSimdCoreOp(subOp: number, shift: number): number {
       VR_U32[3] = F64_OUT[1] as number;
       return 0;
 
+    // Opt-in Relaxed SIMD (W3C WebAssembly Core 3.0, 11 Dec 2026 CRD, 0xfd 0x100..0x113)
+    case 0x100: { // i8x16.relaxed_swizzle
+      for (let i = 0; i < 16; i++) {
+        const idx = VB_U8[i] as number;
+        if (idx < 16) {
+          VR_U8[i] = VA_U8[idx] as number;
+        } else if (idx >= 128) {
+          VR_U8[i] = 0;
+        } else {
+          VR_U8[i] = relaxedMode.rSwizzle === 0 ? 0 : (VA_U8[idx & 15] as number);
+        }
+      }
+      return 0;
+    }
+    case 0x101: { // i32x4.relaxed_trunc_f32x4_s
+      for (let i = 0; i < 4; i++) {
+        const bits = VA_U32[i] as number;
+        const f = VA_F32[i] as number;
+        if (relaxedMode.rTrunc === 1 && (Number.isNaN(f) || f < -2147483648 || f >= 2147483648)) {
+          VR_U32[i] = 0x80000000;
+        } else {
+          VR_U32[i] = i32TruncSatF32S(bits);
+        }
+      }
+      return 0;
+    }
+    case 0x102: { // i32x4.relaxed_trunc_f32x4_u
+      for (let i = 0; i < 4; i++) {
+        const bits = VA_U32[i] as number;
+        const f = VA_F32[i] as number;
+        if (relaxedMode.rTrunc === 1 && (Number.isNaN(f) || f <= -1 || f >= 4294967296)) {
+          VR_U32[i] = 0xffffffff;
+        } else {
+          VR_U32[i] = i32TruncSatF32U(bits);
+        }
+      }
+      return 0;
+    }
+    case 0x103: { // i32x4.relaxed_trunc_f64x2_s_zero
+      for (let i = 0; i < 2; i++) {
+        const f = VA_F64[i] as number;
+        if (relaxedMode.rTrunc === 1 && (Number.isNaN(f) || f < -2147483648 || f >= 2147483648)) {
+          VR_U32[i] = 0x80000000;
+        } else {
+          VR_U32[i] = i32TruncSatF64S(VA_U32[i * 2] as number, VA_U32[i * 2 + 1] as number);
+        }
+      }
+      VR_U32[2] = 0;
+      VR_U32[3] = 0;
+      return 0;
+    }
+    case 0x104: { // i32x4.relaxed_trunc_f64x2_u_zero
+      for (let i = 0; i < 2; i++) {
+        const f = VA_F64[i] as number;
+        if (relaxedMode.rTrunc === 1 && (Number.isNaN(f) || f <= -1 || f >= 4294967296)) {
+          VR_U32[i] = 0xffffffff;
+        } else {
+          VR_U32[i] = i32TruncSatF64U(VA_U32[i * 2] as number, VA_U32[i * 2 + 1] as number);
+        }
+      }
+      VR_U32[2] = 0;
+      VR_U32[3] = 0;
+      return 0;
+    }
+    case 0x105: { // f32x4.relaxed_madd: a * b + c
+      for (let i = 0; i < 4; i++) {
+        if (relaxedMode.rFmadd === "fused") {
+          const r = Math.fround((VA_F32[i] as number) * (VB_F32[i] as number) + (VC_F32[i] as number));
+          VR_F32[i] = r;
+          if (Number.isNaN(r)) VR_U32[i] = 0x7fc00000;
+        } else {
+          VR_U32[i] = f32Add(f32Mul(VA_U32[i] as number, VB_U32[i] as number), VC_U32[i] as number);
+        }
+      }
+      return 0;
+    }
+    case 0x106: { // f32x4.relaxed_nmadd: -(a * b) + c
+      for (let i = 0; i < 4; i++) {
+        if (relaxedMode.rFmadd === "fused") {
+          const r = Math.fround(-((VA_F32[i] as number) * (VB_F32[i] as number)) + (VC_F32[i] as number));
+          VR_F32[i] = r;
+          if (Number.isNaN(r)) VR_U32[i] = 0x7fc00000;
+        } else {
+          VR_U32[i] = f32Add(f32Neg(f32Mul(VA_U32[i] as number, VB_U32[i] as number)), VC_U32[i] as number);
+        }
+      }
+      return 0;
+    }
+    case 0x107: { // f64x2.relaxed_madd: a * b + c
+      for (let i = 0; i < 2; i++) {
+        const aLo = VA_U32[i * 2] as number;
+        const aHi = VA_U32[i * 2 + 1] as number;
+        const bLo = VB_U32[i * 2] as number;
+        const bHi = VB_U32[i * 2 + 1] as number;
+        const cLo = VC_U32[i * 2] as number;
+        const cHi = VC_U32[i * 2 + 1] as number;
+        f64Mul(aLo, aHi, bLo, bHi);
+        const pLo = F64_OUT[0] as number;
+        const pHi = F64_OUT[1] as number;
+        f64Add(pLo, pHi, cLo, cHi);
+        VR_U32[i * 2] = F64_OUT[0] as number;
+        VR_U32[i * 2 + 1] = F64_OUT[1] as number;
+      }
+      return 0;
+    }
+    case 0x108: { // f64x2.relaxed_nmadd: -(a * b) + c
+      for (let i = 0; i < 2; i++) {
+        const aLo = VA_U32[i * 2] as number;
+        const aHi = VA_U32[i * 2 + 1] as number;
+        const bLo = VB_U32[i * 2] as number;
+        const bHi = VB_U32[i * 2 + 1] as number;
+        const cLo = VC_U32[i * 2] as number;
+        const cHi = VC_U32[i * 2 + 1] as number;
+        f64Mul(aLo, aHi, bLo, bHi);
+        f64Neg(F64_OUT[0] as number, F64_OUT[1] as number);
+        const pLo = F64_OUT[0] as number;
+        const pHi = F64_OUT[1] as number;
+        f64Add(pLo, pHi, cLo, cHi);
+        VR_U32[i * 2] = F64_OUT[0] as number;
+        VR_U32[i * 2 + 1] = F64_OUT[1] as number;
+      }
+      return 0;
+    }
+    case 0x109: { // i8x16.relaxed_laneselect
+      for (let i = 0; i < 16; i++) {
+        const a = VA_U8[i] as number;
+        const b = VB_U8[i] as number;
+        const m = VC_U8[i] as number;
+        VR_U8[i] = relaxedMode.rLaneselect === 0 ? ((a & m) | (b & (~m & 0xff))) : ((m & 0x80) !== 0 ? a : b);
+      }
+      return 0;
+    }
+    case 0x10a: { // i16x8.relaxed_laneselect
+      for (let i = 0; i < 8; i++) {
+        const a = VA_U16[i] as number;
+        const b = VB_U16[i] as number;
+        const m = VC_U16[i] as number;
+        VR_U16[i] = relaxedMode.rLaneselect === 0 ? ((a & m) | (b & (~m & 0xffff))) : ((m & 0x8000) !== 0 ? a : b);
+      }
+      return 0;
+    }
+    case 0x10b: { // i32x4.relaxed_laneselect
+      for (let i = 0; i < 4; i++) {
+        const a = VA_U32[i] as number;
+        const b = VB_U32[i] as number;
+        const m = VC_U32[i] as number;
+        VR_U32[i] = relaxedMode.rLaneselect === 0 ? (((a & m) | (b & ~m)) >>> 0) : ((m & 0x80000000) !== 0 ? a : b);
+      }
+      return 0;
+    }
+    case 0x10c: { // i64x2.relaxed_laneselect
+      for (let i = 0; i < 2; i++) {
+        const aLo = VA_U32[i * 2] as number;
+        const aHi = VA_U32[i * 2 + 1] as number;
+        const bLo = VB_U32[i * 2] as number;
+        const bHi = VB_U32[i * 2 + 1] as number;
+        const mLo = VC_U32[i * 2] as number;
+        const mHi = VC_U32[i * 2 + 1] as number;
+        if (relaxedMode.rLaneselect === 0) {
+          VR_U32[i * 2] = ((aLo & mLo) | (bLo & ~mLo)) >>> 0;
+          VR_U32[i * 2 + 1] = ((aHi & mHi) | (bHi & ~mHi)) >>> 0;
+        } else if ((mHi & 0x80000000) !== 0) {
+          VR_U32[i * 2] = aLo;
+          VR_U32[i * 2 + 1] = aHi;
+        } else {
+          VR_U32[i * 2] = bLo;
+          VR_U32[i * 2 + 1] = bHi;
+        }
+      }
+      return 0;
+    }
+    case 0x10d: { // f32x4.relaxed_min
+      for (let i = 0; i < 4; i++) {
+        VR_U32[i] = relaxedMode.rFminmax === 0
+          ? f32Pmin(VA_U32[i] as number, VB_U32[i] as number)
+          : f32Min(VA_U32[i] as number, VB_U32[i] as number);
+      }
+      return 0;
+    }
+    case 0x10e: { // f32x4.relaxed_max
+      for (let i = 0; i < 4; i++) {
+        VR_U32[i] = relaxedMode.rFminmax === 0
+          ? f32Pmax(VA_U32[i] as number, VB_U32[i] as number)
+          : f32Max(VA_U32[i] as number, VB_U32[i] as number);
+      }
+      return 0;
+    }
+    case 0x10f: { // f64x2.relaxed_min
+      for (let i = 0; i < 2; i++) {
+        if (relaxedMode.rFminmax === 0) {
+          f64Pmin(VA_U32[i * 2] as number, VA_U32[i * 2 + 1] as number, VB_U32[i * 2] as number, VB_U32[i * 2 + 1] as number);
+        } else {
+          f64Min(VA_U32[i * 2] as number, VA_U32[i * 2 + 1] as number, VB_U32[i * 2] as number, VB_U32[i * 2 + 1] as number);
+        }
+        VR_U32[i * 2] = F64_OUT[0] as number;
+        VR_U32[i * 2 + 1] = F64_OUT[1] as number;
+      }
+      return 0;
+    }
+    case 0x110: { // f64x2.relaxed_max
+      for (let i = 0; i < 2; i++) {
+        if (relaxedMode.rFminmax === 0) {
+          f64Pmax(VA_U32[i * 2] as number, VA_U32[i * 2 + 1] as number, VB_U32[i * 2] as number, VB_U32[i * 2 + 1] as number);
+        } else {
+          f64Max(VA_U32[i * 2] as number, VA_U32[i * 2 + 1] as number, VB_U32[i * 2] as number, VB_U32[i * 2 + 1] as number);
+        }
+        VR_U32[i * 2] = F64_OUT[0] as number;
+        VR_U32[i * 2 + 1] = F64_OUT[1] as number;
+      }
+      return 0;
+    }
+    case 0x111: { // i16x8.relaxed_q15mulr_s
+      for (let i = 0; i < 8; i++) {
+        const a = VA_I16[i] as number;
+        const b = VB_I16[i] as number;
+        if (a === -32768 && b === -32768) {
+          VR_I16[i] = relaxedMode.rQ15 === 0 ? 32767 : -32768;
+        } else {
+          VR_I16[i] = (a * b + 16384) >> 15;
+        }
+      }
+      return 0;
+    }
+    case 0x112: { // i16x8.relaxed_dot_i8x16_i7x16_s (W3C Core 3.0 §4.3.6.8)
+      for (let i = 0; i < 8; i++) {
+        const a0 = VA_I8[i * 2] as number;
+        const a1 = VA_I8[i * 2 + 1] as number;
+        const b0 = relaxedMode.rIdot === 0 ? (VB_U8[i * 2] as number) : (VB_I8[i * 2] as number);
+        const b1 = relaxedMode.rIdot === 0 ? (VB_U8[i * 2 + 1] as number) : (VB_I8[i * 2 + 1] as number);
+        VR_I16[i] = satI16(a0 * b0 + a1 * b1);
+      }
+      return 0;
+    }
+    case 0x113: { // i32x4.relaxed_dot_i8x16_i7x16_add_s (W3C Core 3.0 §4.3.6.9, post-spec#2311)
+      for (let i = 0; i < 4; i++) {
+        const k = i * 4;
+        const a0 = VA_I8[k] as number;
+        const a1 = VA_I8[k + 1] as number;
+        const a2 = VA_I8[k + 2] as number;
+        const a3 = VA_I8[k + 3] as number;
+        const b0 = relaxedMode.rIdot === 0 ? (VB_U8[k] as number) : (VB_I8[k] as number);
+        const b1 = relaxedMode.rIdot === 0 ? (VB_U8[k + 1] as number) : (VB_I8[k + 1] as number);
+        const b2 = relaxedMode.rIdot === 0 ? (VB_U8[k + 2] as number) : (VB_I8[k + 2] as number);
+        const b3 = relaxedMode.rIdot === 0 ? (VB_U8[k + 3] as number) : (VB_I8[k + 3] as number);
+        let p0 = a0 * b0 + a1 * b1;
+        let p1 = a2 * b2 + a3 * b3;
+        if (relaxedMode.rIdotAdd === 1) {
+          p0 = satI16(p0);
+          p1 = satI16(p1);
+        }
+        VR_I32[i] = ((VC_I32[i] as number) + p0 + p1) | 0;
+      }
+      return 0;
+    }
+
     default:
       return -1;
   }
@@ -1103,7 +1374,9 @@ export function execSimdCoreOp(subOp: number, shift: number): number {
  * - `4`: ternary `(v128, v128, v128) -> v128` (`v128.bitselect`)
  */
 export function simdCoreArity(subOp: number): number {
-  if (subOp === 82) return 4;
+  if (subOp === 82 || (subOp >= 0x105 && subOp <= 0x10c) || subOp === 0x113) return 4;
+  if (subOp >= 0x101 && subOp <= 0x104) return 1;
+  if (subOp === 0x100 || (subOp >= 0x10d && subOp <= 0x112)) return 2;
   if (
     subOp === 107 ||
     subOp === 108 ||

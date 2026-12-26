@@ -110,6 +110,7 @@ type ValidationCtx = {
   hasDataCount: boolean;
   elemCount: number;
   declaredFuncs: Set<number>;
+  allowRelaxedSimd: boolean;
   workRemaining: number;
   brTableSeen: Uint32Array;
   brTableStamp: number;
@@ -635,6 +636,24 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
       (sub >= 228 && sub <= 235) ||
       (sub >= 240 && sub <= 247)
     ) {
+      popExpect(VAL_V128, off);
+      popExpect(VAL_V128, off);
+      pushVal(VAL_V128);
+      return;
+    }
+    if (ctx.allowRelaxedSimd && sub >= 0x100 && sub <= 0x113) {
+      if (sub >= 0x101 && sub <= 0x104) {
+        popExpect(VAL_V128, off);
+        pushVal(VAL_V128);
+        return;
+      }
+      if (sub === 0x100 || (sub >= 0x10d && sub <= 0x112)) {
+        popExpect(VAL_V128, off);
+        popExpect(VAL_V128, off);
+        pushVal(VAL_V128);
+        return;
+      }
+      popExpect(VAL_V128, off);
       popExpect(VAL_V128, off);
       popExpect(VAL_V128, off);
       pushVal(VAL_V128);
@@ -1401,7 +1420,10 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
  * expressions, exports, start signature, and every function body's operand/control/reference
  * types) before instantiation.
  */
-export function validateWasmModule(mod: WasmModule): ValidationResult {
+export function validateWasmModule(
+  mod: WasmModule,
+  features?: { readonly relaxedSimd?: boolean } | null,
+): ValidationResult {
   let workRemaining = MAX_VALIDATION_WORK;
   const types: FuncSig[] = [];
   const resultsIntern = new Map<string, number>();
@@ -1683,6 +1705,7 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
     hasDataCount: mod.dataCount !== null,
     elemCount: mod.elements.length,
     declaredFuncs,
+    allowRelaxedSimd: features !== undefined && features !== null && features.relaxedSimd === true,
     workRemaining,
     brTableSeen: new Uint32Array(MAX_BLOCK_DEPTH + 1),
     brTableStamp: 0,

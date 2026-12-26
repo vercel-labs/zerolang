@@ -270,12 +270,34 @@ type AffineCap =
   | { kind: "linearLo"; regA: string; coeffA: number; regB: string; coeffB: number; minSum: number }
   | { kind: "digits"; countReg: string; valReg: string; valId: number; maxSum: number; outerReg: string | null; outerCoeff: number; awaitingNonZero: boolean; valClobbered: boolean };
 
+type HighZeroScan = {
+  valReg: string;
+  shiftReg: string;
+  bits: number;
+  /** Proven: every bit of `valReg` at position >= `shiftReg + aboveOffset` is 0. */
+  aboveOffset: number;
+};
+
+type RegAliasFact = { dst: string; src: string };
+type ShrByClFact = { dstReg: string; valReg: string };
+
+type PendingSubImmCap = {
+  regA: string;
+  coeffA: number;
+  regB: string;
+  coeffB: number;
+  preMaxSum: number;
+  target: string;
+  coeff: number;
+};
+
 type CatFlagFact =
   | { kind: "cmp"; width: number; lhsReg: string; lhsSub: string | null; rhsReg: string | null; rhsSub: string | null; rhsImm: number | null; rhsSlotVal: IntRegVal | null }
   | { kind: "testSelf"; width: number; reg: string; sub: string | null }
   | { kind: "zeroFlag"; width: number; reg: string; sub: string | null }
-  | { kind: "subImm"; width: number; reg: string; imm: number; nonNegHi: number | null }
+  | { kind: "subImm"; width: number; reg: string; imm: number; nonNegHi: number | null; nonNegAlign?: number; subFromAlignedNonNeg?: boolean; pendingLinear?: PendingSubImmCap[] }
   | { kind: "testPow2"; maskReg: string; valReg: string; id: number }
+  | { kind: "testShrMask"; valReg: string; shiftReg: string; bits: number }
   | { kind: "carryAdd"; reg: string; isArenaAlign: boolean; isArenaEnd: boolean }
   | { kind: "cmpArenaEnd"; lhsReg: string; arenaStructParam: string }
   | { kind: "ucomiss"; lhsXmm: number; rhsXmm: number };
@@ -303,6 +325,12 @@ type CatState = {
   arenaDescWritten: boolean;
   /** Entry stack residue derived from `contract.abi.stack_align`. */
   entryStackResidue: EntryStackResidue;
+  /** Active 64-bit register copy alias (`mov dst, src`) for leading-zero shift scans. */
+  regAlias: RegAliasFact | null;
+  /** Active `shr dst, cl` result (`dst == valReg >> cl`) for masked-chunk zero scans. */
+  shrByCl: ShrByClFact | null;
+  /** Proven inductive upper-zero-bits invariant on a 64-bit register being chunk-scanned. */
+  highZeroScan: HighZeroScan | null;
 };
 
 type VerifyAux = {
@@ -1014,7 +1042,40 @@ function copyState(s: CatState): CatState {
     affineCaps,
     arenaDescWritten: s.arenaDescWritten,
     entryStackResidue: s.entryStackResidue,
+    regAlias: s.regAlias !== null ? { dst: s.regAlias.dst, src: s.regAlias.src } : null,
+    shrByCl: s.shrByCl !== null ? { dstReg: s.shrByCl.dstReg, valReg: s.shrByCl.valReg } : null,
+    highZeroScan:
+      s.highZeroScan !== null
+        ? {
+            valReg: s.highZeroScan.valReg,
+            shiftReg: s.highZeroScan.shiftReg,
+            bits: s.highZeroScan.bits,
+            aboveOffset: s.highZeroScan.aboveOffset,
+          }
+        : null,
   };
+}
+
+function highZeroScanEqual(a: HighZeroScan | null, b: HighZeroScan | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.valReg === b.valReg && a.shiftReg === b.shiftReg && a.bits === b.bits && a.aboveOffset === b.aboveOffset;
+}
+
+function regAliasEqual(a: RegAliasFact | null, b: RegAliasFact | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.dst === b.dst && a.src === b.src;
+}
+
+function shrByClEqual(a: ShrByClFact | null, b: ShrByClFact | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.dstReg === b.dstReg && a.valReg === b.valReg;
+}
+
+function maskBitWidth(mask: number): number {
+  for (let b = 1; b <= 16; b++) {
+    if (mask === (1 << b) - 1) return b;
+  }
+  return 0;
 }
 
 function flagsEqual(a: CatFlagFact | null, b: CatFlagFact | null): boolean {
@@ -1035,10 +1096,42 @@ function flagsEqual(a: CatFlagFact | null, b: CatFlagFact | null): boolean {
   if (a.kind === "testSelf" && b.kind === "testSelf") return a.width === b.width && a.reg === b.reg && a.sub === b.sub;
   if (a.kind === "zeroFlag" && b.kind === "zeroFlag") return a.width === b.width && a.reg === b.reg && a.sub === b.sub;
   if (a.kind === "subImm" && b.kind === "subImm") {
-    return a.width === b.width && a.reg === b.reg && a.imm === b.imm && a.nonNegHi === b.nonNegHi;
+    if (
+      a.width !== b.width ||
+      a.reg !== b.reg ||
+      a.imm !== b.imm ||
+      a.nonNegHi !== b.nonNegHi ||
+      a.nonNegAlign !== b.nonNegAlign ||
+      a.subFromAlignedNonNeg !== b.subFromAlignedNonNeg
+    ) {
+      return false;
+    }
+    const pa = a.pendingLinear;
+    const pb = b.pendingLinear;
+    if (pa === undefined || pb === undefined) return pa === pb;
+    if (pa.length !== pb.length) return false;
+    for (let i = 0; i < pa.length; i++) {
+      const x = pa[i]!;
+      const y = pb[i]!;
+      if (
+        x.regA !== y.regA ||
+        x.coeffA !== y.coeffA ||
+        x.regB !== y.regB ||
+        x.coeffB !== y.coeffB ||
+        x.preMaxSum !== y.preMaxSum ||
+        x.target !== y.target ||
+        x.coeff !== y.coeff
+      ) {
+        return false;
+      }
+    }
+    return true;
   }
   if (a.kind === "testPow2" && b.kind === "testPow2") {
     return a.maskReg === b.maskReg && a.valReg === b.valReg && a.id === b.id;
+  }
+  if (a.kind === "testShrMask" && b.kind === "testShrMask") {
+    return a.valReg === b.valReg && a.shiftReg === b.shiftReg && a.bits === b.bits;
   }
   if (a.kind === "carryAdd" && b.kind === "carryAdd") {
     return a.reg === b.reg && a.isArenaAlign === b.isArenaAlign && a.isArenaEnd === b.isArenaEnd;
@@ -1058,6 +1151,9 @@ function flagsMentionReg(arch: ArchDescriptor, flags: CatFlagFact | null, reg: s
   if (flags.kind === "testPow2") {
     return flags.maskReg === reg || flags.valReg === reg;
   }
+  if (flags.kind === "testShrMask") {
+    return flags.valReg === reg || flags.shiftReg === reg;
+  }
   if (flags.kind === "cmpArenaEnd") {
     return flags.lhsReg === reg || flags.arenaStructParam === reg;
   }
@@ -1066,6 +1162,42 @@ function flagsMentionReg(arch: ArchDescriptor, flags: CatFlagFact | null, reg: s
     return xIdx >= 0 && (xIdx === flags.lhsXmm || xIdx === flags.rhsXmm);
   }
   return flags.reg === reg;
+}
+
+function invalidateFlagsOnRegWrite(arch: ArchDescriptor, state: CatState, reg: string): void {
+  const flags = state.flags;
+  if (flags === null) return;
+  if (flagsMentionReg(arch, flags, reg)) {
+    state.flags = null;
+    return;
+  }
+  if (flags.kind === "subImm" && flags.pendingLinear !== undefined) {
+    let dropped = false;
+    const kept: PendingSubImmCap[] = [];
+    for (let i = 0; i < flags.pendingLinear.length; i++) {
+      const p = flags.pendingLinear[i]!;
+      if (p.regA === reg || p.regB === reg) {
+        dropped = true;
+      } else {
+        kept.push(p);
+      }
+    }
+    if (dropped) {
+      state.flags = { ...flags, pendingLinear: kept.length > 0 ? kept : undefined };
+    }
+  }
+}
+
+function clearZeroScanFactsForReg(state: CatState, norm: string): void {
+  if (state.regAlias !== null && (state.regAlias.dst === norm || state.regAlias.src === norm)) {
+    state.regAlias = null;
+  }
+  if (state.shrByCl !== null && (state.shrByCl.dstReg === norm || state.shrByCl.valReg === norm || norm === "rcx")) {
+    state.shrByCl = null;
+  }
+  if (state.highZeroScan !== null && (state.highZeroScan.valReg === norm || state.highZeroScan.shiftReg === norm)) {
+    state.highZeroScan = null;
+  }
 }
 
 function ratioEqual(a: RatioBound | null, b: RatioBound | null): boolean {
@@ -1712,6 +1844,28 @@ function joinStates(
   if (!flagsEqual(a.flags, nextFlags)) changed = true;
   const arenaDescWritten = a.arenaDescWritten || b.arenaDescWritten;
   if (arenaDescWritten !== a.arenaDescWritten) changed = true;
+  const regAlias = regAliasEqual(a.regAlias, b.regAlias) ? a.regAlias : null;
+  if (!regAliasEqual(a.regAlias, regAlias)) changed = true;
+  const shrByCl = shrByClEqual(a.shrByCl, b.shrByCl) ? a.shrByCl : null;
+  if (!shrByClEqual(a.shrByCl, shrByCl)) changed = true;
+  let highZeroScan: HighZeroScan | null = null;
+  if (highZeroScanEqual(a.highZeroScan, b.highZeroScan)) {
+    highZeroScan = a.highZeroScan;
+  } else if (a.highZeroScan === null && b.highZeroScan !== null && b.highZeroScan.aboveOffset === b.highZeroScan.bits) {
+    // Entry path vacuously satisfies `bits >= shiftReg + bits (= 64)` when `shiftReg == 64 - bits`.
+    const sIdx = gprIdx(arch, b.highZeroScan.shiftReg);
+    const aShift = sIdx >= 0 ? (a.regs[sIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+    if (aShift.tag === "int" && aShift.lo === 64 - b.highZeroScan.bits && aShift.hi === 64 - b.highZeroScan.bits) {
+      highZeroScan = b.highZeroScan;
+    }
+  } else if (b.highZeroScan === null && a.highZeroScan !== null && a.highZeroScan.aboveOffset === a.highZeroScan.bits) {
+    const sIdx = gprIdx(arch, a.highZeroScan.shiftReg);
+    const bShift = sIdx >= 0 ? (b.regs[sIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+    if (bShift.tag === "int" && bShift.lo === 64 - a.highZeroScan.bits && bShift.hi === 64 - a.highZeroScan.bits) {
+      highZeroScan = a.highZeroScan;
+    }
+  }
+  if (!highZeroScanEqual(a.highZeroScan, highZeroScan)) changed = true;
   return {
     ok: true,
     state: {
@@ -1730,6 +1884,9 @@ function joinStates(
       arenaDescWritten,
       entryStackResidue:
         a.entryStackResidue === b.entryStackResidue ? a.entryStackResidue : "mod8_any",
+      regAlias,
+      shrByCl,
+      highZeroScan,
     },
     changed,
   };
@@ -2342,6 +2499,9 @@ function entryStateFor(contract: RoutineContract, arch: ArchDescriptor): CatStat
     arenaDescWritten: false,
     entryStackResidue:
       contract.abi.stack_align === 16 ? defaultEntryStackResidue(arch.callReturnPushBytes) : "mod8_any",
+    regAlias: null,
+    shrByCl: null,
+    highZeroScan: null,
   };
 }
 
@@ -2924,8 +3084,10 @@ function checkOneReturn(
 }
 
 function writeGpr(arch: ArchDescriptor, state: CatState, reg: string, sub: string | null, val: CatRegVal): void {
-  const idx = gprIdx(arch, archNormalizeReg(arch, reg));
+  const norm = archNormalizeReg(arch, reg);
+  const idx = gprIdx(arch, norm);
   if (idx < 0) return;
+  clearZeroScanFactsForReg(state, norm);
   if (sub === null || sub === "full64") {
     state.regs[idx] = val;
     return;
@@ -3076,8 +3238,16 @@ function catFlagFactFor(arch: ArchDescriptor, state: CatState, insn: DecodedInsn
     }
     return null;
   }
-  if (insn.flagEffect === "test" && insn.memAccess.length === 0 && insn.dstReg !== null && insn.srcReg !== null && insn.dstSubReg !== "high8") {
+  if (insn.flagEffect === "test" && insn.memAccess.length === 0 && insn.dstReg !== null && insn.dstSubReg !== "high8") {
     const dNorm = archNormalizeReg(arch, insn.dstReg);
+    if (insn.srcReg === null && insn.immediate !== null && state.shrByCl !== null && state.shrByCl.dstReg === dNorm) {
+      const bits = maskBitWidth(insn.immediate);
+      if (bits > 0) {
+        return { kind: "testShrMask", valReg: state.shrByCl.valReg, shiftReg: "rcx", bits };
+      }
+      return null;
+    }
+    if (insn.srcReg === null) return null;
     const sNorm = archNormalizeReg(arch, insn.srcReg);
     if (dNorm === sNorm) {
       return { kind: "testSelf", width: insn.opWidth, reg: dNorm, sub: insn.dstSubReg };
@@ -3190,17 +3360,58 @@ function refineCatalogBranch(
     return next;
   }
 
+  if (flags.kind === "testShrMask") {
+    if (cc === "e") {
+      const sIdx = gprIdx(arch, flags.shiftReg);
+      const sVal = sIdx >= 0 ? (next.regs[sIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+      if (sVal.tag === "int") {
+        const isBase = sVal.lo === 64 - flags.bits && sVal.hi === 64 - flags.bits;
+        const isStep =
+          next.highZeroScan !== null &&
+          next.highZeroScan.valReg === flags.valReg &&
+          next.highZeroScan.shiftReg === flags.shiftReg &&
+          next.highZeroScan.bits === flags.bits &&
+          next.highZeroScan.aboveOffset === flags.bits;
+        if (isBase || isStep) {
+          next.highZeroScan = {
+            valReg: flags.valReg,
+            shiftReg: flags.shiftReg,
+            bits: flags.bits,
+            aboveOffset: 0,
+          };
+        }
+      }
+    }
+    return next;
+  }
+
   if (flags.kind === "subImm") {
     const idx = gprIdx(arch, flags.reg);
     if (idx < 0) return next;
     const held = next.regs[idx] as CatRegVal;
     if (held.tag !== "int") return next;
-    const align = Math.min(held.align, exactAlign(flags.imm));
+    const align = flags.nonNegAlign ?? Math.min(held.align, exactAlign(flags.imm));
     if (cc === "ns") {
       if (flags.width === 32 && flags.nonNegHi !== null) {
         const nHi = Math.min(flags.nonNegHi, held.hi);
         const rebuilt = mkInt(0, nHi, null, null, align);
         next.regs[idx] = rebuilt;
+        if (flags.pendingLinear !== undefined) {
+          for (let pi = 0; pi < flags.pendingLinear.length; pi++) {
+            const p = flags.pendingLinear[pi]!;
+            const nextMax = p.preMaxSum - p.coeff * flags.imm;
+            if (nextMax >= 0 && nextMax <= 4096) {
+              addAffineCap(next, {
+                kind: "linear",
+                regA: p.regA,
+                coeffA: p.coeffA,
+                regB: p.regB,
+                coeffB: p.coeffB,
+                maxSum: nextMax,
+              });
+            }
+          }
+        }
         return next;
       }
       if (held.hi > signMax(flags.width)) return next;
@@ -3210,6 +3421,45 @@ function refineCatalogBranch(
       const rebuilt = mkInt(nLo, nHi, null, null, align);
       next.regs[idx] = rebuilt;
     } else if (cc === "s") {
+      // If an inductive upper-zero-bits scan just proved bits >= shift_old (= 0) of `valReg`
+      // are all 0, and `valReg` is proven nonzero (`lo >= 1`), this negative-shift fallthrough
+      // is unreachable (contradicts `valReg != 0`).
+      if (
+        flags.subFromAlignedNonNeg === true &&
+        next.highZeroScan !== null &&
+        next.highZeroScan.shiftReg === flags.reg &&
+        next.highZeroScan.aboveOffset === next.highZeroScan.bits &&
+        flags.imm === next.highZeroScan.bits
+      ) {
+        const vIdx = gprIdx(arch, next.highZeroScan.valReg);
+        const vVal = vIdx >= 0 ? (next.regs[vIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+        if (vVal.tag === "int" && vVal.lo >= 1) {
+          return null;
+        }
+      }
+      // On `s` exit from `sub target, imm`, `target_before >= 0` was proven, so for any pending
+      // linear cap `coeffA * regA + coeffB * regB <= preMaxSum` with positive coefficients,
+      // the non-target register satisfies `otherCoeff * other <= preMaxSum`!
+      if (flags.pendingLinear !== undefined) {
+        for (let pi = 0; pi < flags.pendingLinear.length; pi++) {
+          const p = flags.pendingLinear[pi]!;
+          if (p.coeffA > 0 && p.coeffB > 0) {
+            const otherReg = p.target === p.regA ? p.regB : p.regA;
+            const otherCoeff = p.target === p.regA ? p.coeffB : p.coeffA;
+            const boundHi = Math.floor(p.preMaxSum / otherCoeff);
+            const oIdx = gprIdx(arch, otherReg);
+            if (oIdx >= 0) {
+              const ov = next.regs[oIdx] as CatRegVal;
+              if (ov.tag === "int" && ov.lo >= 0 && boundHi < ov.hi) {
+                if (ov.lo > boundHi) return null;
+                const copy = copyRegVal(ov) as IntRegVal;
+                copy.hi = boundHi;
+                next.regs[oIdx] = copy;
+              }
+            }
+          }
+        }
+      }
       if (flags.width === 32) {
         // 32-bit write zero-extended to u32; never narrow a 64-bit register to negative values.
         return next;
@@ -3854,6 +4104,30 @@ function updateAffineCapsOnStep(
         if (nextMax >= 0 && nextMax <= 4096) {
           kept.push({ ...cap, maxSum: nextMax });
         }
+      } else if (
+        delta !== null &&
+        delta < 0 &&
+        next.flags !== null &&
+        next.flags.kind === "subImm" &&
+        next.flags.reg === target &&
+        next.flags.imm === -delta &&
+        next.flags.nonNegHi !== null
+      ) {
+        const tIdx = gprIdx(arch, target);
+        const pre = tIdx >= 0 ? (state.regs[tIdx] as CatRegVal) : ({ tag: "other" } as CatRegVal);
+        if (pre.tag === "int" && pre.lo >= 0 && isFiniteHi(pre.hi) && pre.hi <= signMax(next.flags.width)) {
+          const pending = next.flags.pendingLinear !== undefined ? next.flags.pendingLinear.slice() : [];
+          pending.push({
+            regA: cap.regA,
+            coeffA: cap.coeffA,
+            regB: cap.regB,
+            coeffB: cap.coeffB,
+            preMaxSum: cap.maxSum,
+            target,
+            coeff,
+          });
+          next.flags = { ...next.flags, pendingLinear: pending };
+        }
       }
     } else if (cap.kind === "linearLo") {
       let mentionsA = false;
@@ -4188,7 +4462,8 @@ function stepCatalogInsn(
       const rv = next.regs[ri] as CatRegVal;
       if (rv.tag === "int" && rv.fromStackDisp !== null) rv.fromStackDisp = null;
     }
-    if (flagsMentionReg(arch, next.flags, reg)) next.flags = null;
+    invalidateFlagsOnRegWrite(arch, next, reg);
+    clearZeroScanFactsForReg(next, reg);
     purgeSymVars(next, "R_" + reg + "_", true);
     clearCandPow2(next, reg);
     clearRatioIdRefs(next, 0x40000 + idx);
@@ -4339,9 +4614,7 @@ function stepCatalogInsn(
 
   // Invalidate flags mentioning written registers before updating flags
   for (const written of insn.writesRegs) {
-    if (flagsMentionReg(arch, next.flags, archNormalizeReg(arch, written))) {
-      next.flags = null;
-    }
+    invalidateFlagsOnRegWrite(arch, next, archNormalizeReg(arch, written));
   }
 
   const finishFlags = (
@@ -4368,6 +4641,7 @@ function stepCatalogInsn(
       const wIdx = gprIdx(arch, wn);
       if (wIdx >= 0) {
         writtenGprs.push(wn);
+        clearZeroScanFactsForReg(next, wn);
         purgeSymVars(next, "R_" + wn + "_", true);
         clearCandPow2(next, wn);
         if (wn !== skipGeomClearReg) {
@@ -4808,6 +5082,19 @@ function stepCatalogInsn(
     }
     writeGpr(arch, next, insn.dstReg, insn.dstSubReg, val);
     finishFlags();
+    if (
+      insn.srcReg !== null &&
+      insn.memAccess.length === 0 &&
+      insn.opWidth === 64 &&
+      (insn.dstSubReg === null || insn.dstSubReg === "full64") &&
+      (insn.srcSubReg === null || insn.srcSubReg === "full64")
+    ) {
+      const dstN = archNormalizeReg(arch, insn.dstReg);
+      const srcN = archNormalizeReg(arch, insn.srcReg);
+      if (dstN !== srcN) {
+        next.regAlias = { dst: dstN, src: srcN };
+      }
+    }
     if (insn.srcReg !== null) {
       // Copy walking-pointer relations when a full-value copy aliases a walk counter.
       const srcNorm = archNormalizeReg(arch, insn.srcReg);
@@ -5514,6 +5801,7 @@ function stepCatalogInsn(
     let res: CatRegVal = { tag: "other" };
     let customFlag: CatFlagFact | null = null;
     let skipGeomClearReg: string | null = null;
+    let preservedHighZeroScan: HighZeroScan | null = null;
 
     if (dv.tag === "ptr") {
       if (dv.nullable && delta !== 0) {
@@ -5709,7 +5997,25 @@ function stepCatalogInsn(
         const symMax = dv.symMax !== null ? polyAddConst(dv.symMax, delta) : symExact;
         res = mkInt(lo, hi, lo >= 0 ? dv.relReg : null, lo >= 0 && dv.relMaxOff !== null ? dv.relMaxOff + delta : null, align, null, symExact, symMax);
         const nonNegHi = dv.lo >= 0 && hi >= 0 ? hi : (dv.lo >= 0 ? 0 : null);
-        customFlag = { kind: "subImm", width: insn.opWidth, reg: dstNorm, imm, nonNegHi };
+        const nonNegAlign = Math.min(dv.align, exactAlign(imm));
+        const alignedScanStep =
+          state.highZeroScan !== null &&
+          state.highZeroScan.shiftReg === dstNorm &&
+          state.highZeroScan.aboveOffset === 0 &&
+          imm === state.highZeroScan.bits &&
+          dv.lo >= 0 &&
+          dv.align >= state.highZeroScan.bits;
+        customFlag = alignedScanStep
+          ? { kind: "subImm", width: insn.opWidth, reg: dstNorm, imm, nonNegHi, nonNegAlign, subFromAlignedNonNeg: true }
+          : { kind: "subImm", width: insn.opWidth, reg: dstNorm, imm, nonNegHi, nonNegAlign };
+        if (alignedScanStep && state.highZeroScan !== null) {
+          preservedHighZeroScan = {
+            valReg: state.highZeroScan.valReg,
+            shiftReg: state.highZeroScan.shiftReg,
+            bits: state.highZeroScan.bits,
+            aboveOffset: state.highZeroScan.bits,
+          };
+        }
       } else if (lo >= -0x80000000 && isFiniteHi(hi) && hi <= wLimit && (lo >= 0 || dv.lo < 0)) {
         const align = lo >= 0 ? Math.min(dv.align, exactAlign(delta)) : 1;
         const symExact = dv.symExact !== null ? polyAddConst(dv.symExact, delta) : null;
@@ -5869,6 +6175,9 @@ function stepCatalogInsn(
     writeGpr(arch, next, insn.dstReg, insn.dstSubReg, res);
     // When `mov ecx, 4` runs while a register has `geomShiftReg === "READY4"`, bind it to `"rcx"`.
     finishFlags(customFlag, skipGeomClearReg);
+    if (preservedHighZeroScan !== null) {
+      next.highZeroScan = preservedHighZeroScan;
+    }
     return { ok: true, state: next };
   }
 
@@ -6023,8 +6332,18 @@ function stepCatalogInsn(
         res = mkInt(0, dv.hi);
       }
     }
+    const prevAlias = state.regAlias;
     writeGpr(arch, next, insn.dstReg, insn.dstSubReg, res);
     finishFlags();
+    if (
+      insn.opWidth === 64 &&
+      insn.immediate === null &&
+      insn.srcReg === null &&
+      prevAlias !== null &&
+      prevAlias.dst === archNormalizeReg(arch, insn.dstReg)
+    ) {
+      next.shrByCl = { dstReg: prevAlias.dst, valReg: prevAlias.src };
+    }
     return { ok: true, state: next };
   }
 

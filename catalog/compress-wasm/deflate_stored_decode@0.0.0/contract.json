@@ -1,0 +1,47 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "compress-wasm/deflate_stored_decode",
+  "version": "0.0.0",
+  "target": "wasm32-browser",
+  "isa_profile": "zerolang-wasm32-browser-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:0933e5512c9227c41abfed39ebf1491ef4aab9478a0d801e54a9683136527adf",
+  "code_bytes": 251,
+  "export": "deflate_stored_decode",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "dst",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "src",
+        "type": "i32"
+      },
+      {
+        "index": 2,
+        "name": "src_len",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "out_len",
+        "type": "i32"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "mem_write"
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": 4096
+  }
+}
