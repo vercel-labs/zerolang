@@ -1,0 +1,60 @@
+0000: 00 61 73 6d                                                                   ; magic \0asm
+0004: 01 00 00 00                                                                   ; version 1
+0008: 01 0b                                                                         ; type section, 11 bytes
+000a: 01 60 06 7f 7f 7f 7f 7f 7f 01 7f                                              ; 1 type: (a, b, c, m, n, k) -> (status)
+0015: 03 02                                                                         ; function section, 2 bytes
+0017: 01 00                                                                         ; 1 function, type 0
+0019: 05 04                                                                         ; memory section, 4 bytes
+001b: 01 01 01 01                                                                   ; 1 memory, min 1, max 1
+001f: 07 15                                                                         ; export section, 21 bytes
+0021: 02 06 6d 65 6d 6f 72 79 02 00                                                 ; export "memory" -> mem 0
+002b: 08 67 65 6d 6d 5f 66 33 32 00 00                                              ; export "gemm_f32" -> func 0
+0036: 0a ee 03                                                                      ; code section, 494 bytes
+0039: 01 eb 03                                                                      ; 1 body, 491 bytes
+003c: 03 0c 7f 01 7d 01 7b                                                          ; locals: 6..17 i32 (ab,bb,cb,k4,i,j,p,ar,ap,bp,cp,rs), 18 f32 (acc), 19 v128 (vacc)
+0043: 20 03 45 20 04 45 72 04 40 41 00 0f 0b                                        ; if m == 0 || n == 0 return 0
+0050: 20 03 41 80 01 4b 04 40 41 01 0f 0b                                           ; if m >u 128 return 1
+005c: 20 04 41 80 01 4b 04 40 41 01 0f 0b                                           ; if n >u 128 return 1
+0068: 20 05 41 80 01 4b 04 40 41 01 0f 0b                                           ; if k >u 128 return 1
+0074: 20 03 20 05 6c 41 02 74 21 06                                                 ; ab = m*k*4 (<= 65536)
+007e: 20 04 20 05 6c 41 02 74 21 07                                                 ; bb = n*k*4 (<= 65536)
+0088: 20 03 20 04 6c 41 02 74 21 08                                                 ; cb = m*n*4 (<= 65536)
+0092: 20 00 41 80 80 04 20 06 6b 4b 04 40 41 01 0f 0b                               ; if a >u 65536 - ab return 1
+00a2: 20 01 41 80 80 04 20 07 6b 4b 04 40 41 01 0f 0b                               ; if b >u 65536 - bb return 1
+00b2: 20 02 41 80 80 04 20 08 6b 4b 04 40 41 01 0f 0b                               ; if c >u 65536 - cb return 1
+00c2: 20 02 20 00 20 06 6a 49 20 00 20 02 20 08 6a 49 71 04 40 41 01 0f 0b          ; reject overlap(c, a)
+00d9: 20 02 20 01 20 07 6a 49 20 01 20 02 20 08 6a 49 71 04 40 41 01 0f 0b          ; reject overlap(c, b)
+00f0: 20 05 41 7c 71 21 09                                                          ; k4 = k & ~3
+00f7: 20 05 41 02 74 21 11                                                          ; rs = k * 4 (row stride bytes)
+00fe: 20 00 21 0d 20 02 21 10                                                       ; ar = a, cp = c
+0106: 03 40                                                                         ; loop i = 0 .. m - 1
+0108: 41 00 21 0b 20 01 21 0f                                                       ; j = 0, bp = b
+0110: 03 40                                                                         ; loop j = 0 .. n - 1
+0112: 20 0d 21 0e 41 00 21 0c                                                       ; ap = ar, p = 0
+011a: fd 0c 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 21 13                   ; vacc = 0
+012e: 20 09 04 40                                                                   ; if k4 != 0 (4-wide SIMD dot)
+0132: 03 40                                                                         ; loop p = 0 .. k4 - 4
+0134: 20 0e 41 f0 ff 03 4b 04 40 41 01 0f 0b                                        ; if ap >u 65520 return 1
+0141: 20 0f 41 f0 ff 03 4b 04 40 41 01 0f 0b                                        ; if bp >u 65520 return 1
+014e: 20 0e fd 00 00 00 20 0f fd 00 00 00 fd e6 01 20 13 fd e4 01 21 13             ; vacc += load(ap) * load(bp)
+0164: 20 0e 41 10 6a 21 0e                                                          ; ap += 16
+016b: 20 0f 41 10 6a 21 0f                                                          ; bp += 16
+0172: 20 0c 41 04 6a 22 0c 20 09 49 0d 00 0b                                        ; p += 4; br_if (p <u k4); end
+017f: 0b                                                                            ; end if
+0180: 20 13 fd 1f 00 20 13 fd 1f 01 92 20 13 fd 1f 02 92 20 13 fd 1f 03 92 21 12    ; acc = hsum(vacc)
+0199: 20 0c 20 05 49 04 40                                                          ; if p <u k (scalar tail)
+01a0: 03 40                                                                         ; loop p = k4 .. k - 1
+01a2: 20 0e 41 fc ff 03 4b 04 40 41 01 0f 0b                                        ; if ap >u 65532 return 1
+01af: 20 0f 41 fc ff 03 4b 04 40 41 01 0f 0b                                        ; if bp >u 65532 return 1
+01bc: 20 0e 2a 02 00 20 0f 2a 02 00 94 20 12 92 21 12                               ; acc += load(ap) * load(bp)
+01cc: 20 0e 41 04 6a 21 0e                                                          ; ap += 4
+01d3: 20 0f 41 04 6a 21 0f                                                          ; bp += 4
+01da: 20 0c 41 01 6a 22 0c 20 05 49 0d 00 0b                                        ; p += 1; br_if (p <u k); end
+01e7: 0b                                                                            ; end if
+01e8: 20 10 41 fc ff 03 4b 04 40 41 01 0f 0b                                        ; if cp >u 65532 return 1
+01f5: 20 10 20 12 38 02 00                                                          ; f32.store(cp, acc)
+01fc: 20 10 41 04 6a 21 10                                                          ; cp += 4
+0203: 20 0b 41 01 6a 22 0b 20 04 49 0d 00 0b                                        ; j += 1; br_if (j <u n); end
+0210: 20 0d 20 11 6a 21 0d                                                          ; ar += k*4
+0217: 20 0a 41 01 6a 22 0a 20 03 49 0d 00 0b                                        ; i += 1; br_if (i <u m); end
+0224: 41 00 0b                                                                      ; return 0, end

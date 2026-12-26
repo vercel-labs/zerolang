@@ -187,6 +187,20 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     );
   }
 
+  const solver = asString(objGet(root, "solver"));
+  const solverMode = asString(objGet(root, "solver_mode"));
+  if (
+    solver === "none" ||
+    solverMode === "none" ||
+    (solver !== null && solver !== "z3" && solver !== "bitwuzla" && solver !== "portfolio") ||
+    (solverMode !== null && solverMode !== "single" && solverMode !== "portfolio")
+  ) {
+    return fail(
+      "verify-receipt-no-solver",
+      `receipt has solver '${solver ?? "(missing)"}' (solver_mode '${solverMode ?? "(missing)"}'); no SMT solver ran, so this receipt is not a valid proof`,
+    );
+  }
+
   const okVal = asBool(objGet(root, "ok"));
   const verdict = asString(objGet(root, "verdict"));
   if (okVal !== true || (verdict !== "PROVED" && verdict !== "FUNCTIONAL_PROVED" && verdict !== "SIDE_CHANNEL_PROVED")) {
@@ -204,8 +218,6 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   const codeSha = asString(objGet(root, "code_sha256"));
   const specSha = asString(objGet(root, "spec_sha256"));
   const vcSetSha = asString(objGet(root, "vc_set_sha256"));
-  const solver = asString(objGet(root, "solver"));
-  const solverMode = asString(objGet(root, "solver_mode"));
   if (
     target === null ||
     proofMode === null ||
@@ -229,6 +241,14 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     if (!redCheck.ok) {
       return fail("verify-receipt-rejected-reduction", redCheck.message);
     }
+  }
+  const solvedQueriesArr = asArr(objGet(root, "solved_queries"));
+  const solvedQSha = asString(objGet(root, "solved_query_set_sha256"));
+  if (solvedQSha === null || solvedQueriesArr === null || solvedQueriesArr.length === 0) {
+    return fail(
+      "verify-receipt-no-solved-queries",
+      "receipt records zero solved solver queries (solved_query_set_sha256 or solved_queries empty); not a valid proof",
+    );
   }
 
   const solverTrusted = asBool(objGet(root, "solver_trusted")) === true;

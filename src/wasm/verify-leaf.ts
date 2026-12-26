@@ -31,6 +31,10 @@ import {
   type WasmInsn,
 } from "./decode.ts";
 import { WASM_ORACLE_NAME } from "./oracle.ts";
+import {
+  verifyWasmThreadsOwnership,
+  type WasmOwnershipSpec,
+} from "./ownership.ts";
 import { decodeU32Leb } from "./slot.ts";
 import {
   buildHostImportAssumptions,
@@ -69,7 +73,7 @@ const I32_MIN = -0x80000000;
 const SAFE_U64_MAX = Number.MAX_SAFE_INTEGER;
 const SAFE_U64_MAX_HI32 = 0x001fffff;
 const MAX_STEP_MAGNITUDE = 4096;
-const MAX_MODULE_VERIFY_WORK = 250_000;
+export const MAX_MODULE_VERIFY_WORK = 250_000;
 const MAX_CTRL_DEPTH = 256;
 const MAX_TABLE_ELEMENTS = 65536;
 export const MAX_WASM_SUB_REGIONS = 256;
@@ -258,7 +262,9 @@ export type WasmLeafVerifyResult = {
   waived?: WasmWaivedSite[];
   assumptions?: WasmLeafAssumptions;
   hostImportAssumptions?: readonly BrowserHostImportAssumption[];
-  race_freedom?: "not-checked";
+  race_freedom?: "not-checked" | "verified-static-conditional";
+  ownership_partition?: WasmOwnershipSpec;
+  race_freedom_assumptions?: readonly string[];
 };
 
 type Failure = {
@@ -3103,6 +3109,7 @@ function verifyFunctionBody(
   workerOnly: boolean = false,
   entryPrecondition: WasmEntryAbiPrecondition | null = null,
   allowBoundedMemoryGrow: boolean = false,
+  allowRelaxedSimd: boolean = false,
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
   const allowSimd = profile.simd;
   const allowThreads = profile.threads === true;
@@ -5557,6 +5564,19 @@ const MAX_LOOP_BACK_EDGES = 256;
           popExpect(VAL_V128, insn);
           popExpect(VAL_V128, insn);
           if (failure === null) push(VAL_V128, makeTop(), insn);
+        } else if (allowRelaxedSimd && sub >= 0x100 && sub <= 0x113) {
+          // Opt-in Relaxed SIMD (W3C Core 3.0, 11 Dec 2026 CRD): all 20 ops are non-trapping.
+          if (sub >= 0x101 && sub <= 0x104) {
+            popExpect(VAL_V128, insn);
+          } else if (sub === 0x100 || (sub >= 0x10d && sub <= 0x112)) {
+            popExpect(VAL_V128, insn);
+            popExpect(VAL_V128, insn);
+          } else {
+            popExpect(VAL_V128, insn);
+            popExpect(VAL_V128, insn);
+            popExpect(VAL_V128, insn);
+          }
+          if (failure === null) push(VAL_V128, makeTop(), insn);
         } else {
           fail("wasm-unknown-opcode", `unknown 0xfd sub-opcode ${String(sub)}`, insn, "decoding");
           break;
@@ -6182,6 +6202,7 @@ export function verifyWasmLeaf(
     false,
     null,
     options.allowBoundedMemoryGrow === true,
+    features.relaxedSimd,
   );
   if (verified.ok === false) {
     return {
@@ -6221,12 +6242,20 @@ export type WasmModuleVerifyOptions = {
   ptrAlign?: 1 | 2 | 4 | 8;
   /** Declares that a `wasm*-browser-threads` module runs exclusively inside a Worker (`[[CanBlock]] = true`). */
   workerOnly?: boolean;
+  /** Opt-in module-wide static data-race freedom verification (`--check-race-freedom`). */
+  checkRaceFreedom?: boolean;
+  /** Declared disjoint linear-memory ownership partition (`--ownership <file.json>`). */
+  ownership?: WasmOwnershipSpec | null;
   /** Opt-in WebAssembly extension authorizations (default empty). */
   features?: WasmFeatureSet;
   /** Opt in to statically bounded `memory.grow` on non-leaf, non-shared module profiles (refused on leaf & shared profiles). */
   allowBoundedMemoryGrow?: boolean;
   /** Optional operator-attested browser host imports (`wasm32-browser` / `wasm64-browser` only). */
   hostImports?: readonly BrowserHostImportSpec[];
+  /** Optional shared verification work budget (defaults to `{ remaining: MAX_MODULE_VERIFY_WORK }`). */
+  workBudget?: { remaining: number };
+  /** Optional out-parameter populated with the decoded module once `decodeWasmModule` succeeds. */
+  decodedModuleOut?: { module: WasmDecodedModule | null };
 };
 
 export type WasmModuleVerifyCliFlags = {
@@ -6236,6 +6265,8 @@ export type WasmModuleVerifyCliFlags = {
   assumeLeafAbi: boolean;
   ptrAlignArg: string | null;
   workerOnly: boolean;
+  checkRaceFreedom?: boolean;
+  ownership?: WasmOwnershipSpec | null;
   allowBoundedMemoryGrow?: boolean;
   hostImports?: readonly BrowserHostImportSpec[];
   features?: WasmFeatureSet;
@@ -6272,6 +6303,8 @@ export function buildWasmModuleVerifyOptions(
       assumeLeafAbi: flags.assumeLeafAbi,
       ptrAlign,
       workerOnly: flags.workerOnly,
+      checkRaceFreedom: flags.checkRaceFreedom === true,
+      ownership: flags.ownership ?? null,
       allowBoundedMemoryGrow: flags.allowBoundedMemoryGrow === true,
       hostImports: flags.hostImports,
       features: flags.features,
@@ -6387,6 +6420,9 @@ export function verifyWasmModuleLeaf(
       bytesHex: decoded.bytesHex,
       violatedInvariant: "decoding",
     };
+  }
+  if (options.decodedModuleOut !== undefined) {
+    options.decodedModuleOut.module = decoded.module;
   }
 
   let oracleInfo: { used: boolean; name: string | null; checked: number } = {
@@ -6709,7 +6745,7 @@ export function verifyWasmModuleLeaf(
     }
   }
 
-  const workBudget = { remaining: MAX_MODULE_VERIFY_WORK };
+  const workBudget = options.workBudget ?? { remaining: MAX_MODULE_VERIFY_WORK };
   const budgetExceeded = (offset: number | null): WasmLeafVerifyResult => ({
     ...base,
     code: "wasm-verify-budget",
@@ -6718,6 +6754,7 @@ export function verifyWasmModuleLeaf(
     violatedInvariant: "capacity",
     oracle: oracleInfo,
   });
+  if (workBudget.remaining < 0) return budgetExceeded(null);
 
   for (let i = 0; i < mod.elements.length; i++) {
     const el = mod.elements[i]!;
@@ -7811,6 +7848,7 @@ export function verifyWasmModuleLeaf(
       workerOnly,
       fnEntryPrecondition,
       options.allowBoundedMemoryGrow === true,
+      features.relaxedSimd,
     );
     if (res.ok === false) {
       return {
@@ -7894,6 +7932,39 @@ export function verifyWasmModuleLeaf(
   }
   combined.maxGrowPages = totalModuleGrowPages;
 
+  let raceFreedomField: "not-checked" | "verified-static-conditional" | undefined = base.race_freedom;
+  let ownershipPartitionField: WasmOwnershipSpec | undefined = undefined;
+  let raceFreedomAssumptionsField: readonly string[] | undefined = undefined;
+  if (options.checkRaceFreedom === true || (options.ownership !== undefined && options.ownership !== null)) {
+    if (options.ownership === undefined || options.ownership === null) {
+      return {
+        ...base,
+        code: "invalid-ownership-spec",
+        message: "--check-race-freedom requires --ownership <path.json>",
+        violatedInvariant: "race-freedom",
+        oracle: oracleInfo,
+      };
+    }
+    const ownRes = verifyWasmThreadsOwnership(mod, options.ownership, profile, {
+      codeIndices: orderedCodeIndices,
+    });
+    if (ownRes.ok === false) {
+      return {
+        ...base,
+        leaf: { ...base.leaf, funcIndex: ownRes.funcIndex },
+        code: ownRes.code,
+        message: ownRes.message,
+        offset: ownRes.offset,
+        violatedInvariant: "race-freedom",
+        oracle: oracleInfo,
+        waived: waivedSites.length > 0 ? waivedSites : undefined,
+      };
+    }
+    raceFreedomField = ownRes.race_freedom;
+    ownershipPartitionField = ownRes.ownership_partition;
+    raceFreedomAssumptionsField = ownRes.assumptions;
+  }
+
   return {
     ...base,
     ok: true,
@@ -7907,5 +7978,8 @@ export function verifyWasmModuleLeaf(
     oracle: oracleInfo,
     waived: waivedSites.length > 0 ? waivedSites : undefined,
     hostImportAssumptions: usedBrowserHosts.length > 0 ? buildHostImportAssumptions(usedBrowserHosts) : undefined,
+    race_freedom: raceFreedomField,
+    ownership_partition: ownershipPartitionField,
+    race_freedom_assumptions: raceFreedomAssumptionsField,
   };
 }

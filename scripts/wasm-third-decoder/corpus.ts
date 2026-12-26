@@ -90,7 +90,15 @@ function walkWasmFiles(dir: string, out: WasmCorpusItem[]): void {
     if (path.endsWith(".wasm")) {
       const bytes: number[] = [];
       for (const byte of readFileSync(path)) bytes.push(byte);
-      out.push({ source: relative(ROOT, path), kind: "module", bytes, validate: true });
+      const rel = relative(ROOT, path);
+      out.push({
+        source: rel,
+        kind: "module",
+        bytes,
+        validate: true,
+        memory64: rel.endsWith("64.wasm") || rel.includes("-wasm64"),
+        threads: rel.endsWith("-threads.wasm") || rel.includes("-threads."),
+      });
     }
   }
 }

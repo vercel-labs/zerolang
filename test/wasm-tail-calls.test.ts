@@ -96,8 +96,8 @@ test("parseWasmFeaturesArg / parseWasmFeaturesFlags accept tail-call and reject 
   assert.equal(parseWasmFeaturesArg("tail-call,tail-call").ok, false);
   assert.equal(parseWasmFeaturesFlags(["tail-call", "tail-call"]).ok, false);
   const rs = parseWasmFeaturesArg("relaxed-simd");
-  assert.equal(rs.ok, false);
-  if (!rs.ok) assert.equal(rs.code, "wasm-feature-unsupported");
+  assert.deepEqual(rs, { ok: true, features: { tailCall: false, relaxedSimd: true } });
+  assert.equal(parseWasmFeaturesArg("relaxed-simd,relaxed-simd").ok, false);
 });
 
 test("both independent decoders + cross-check accept 0x12/0x13 under tail-call and always refuse 0x14/0x15", () => {
@@ -547,7 +547,7 @@ test("CLI tools, hex-index, trace, profile, fuzz, coverage, and prove enforce --
 
     // hex-index API + CLI: tail-call edges populate calls & called-by
     const hexText = toHexLines(mod);
-    const idxRes = buildHexIndex(hexText, hexPath, "wasm32", null, TAIL_FEATURES);
+    const idxRes = buildHexIndex(hexText, hexPath, "wasm32", null, false, TAIL_FEATURES);
     assert.equal(idxRes.ok, true);
     if (idxRes.ok) {
       const entryRoutine = idxRes.routines.find((r) => r.name === "entry");

@@ -785,18 +785,21 @@ function probeBinary(bin: ActiveSolver): string | null {
   return trimmed.length > 0 ? trimmed : bin;
 }
 
+export const SOLVER_INSTALL_HINT =
+  "Install z3 (e.g. `apt install z3`, `brew install z3`, or `pip install z3-solver`) or bitwuzla and ensure it is on PATH, or pass `--solver z3|bitwuzla`.";
+
 export function resolveSolver(choice: SolverChoice): SolverInfo {
   if (choice === "z3") {
     const v = probeBinary("z3");
     if (v === null) {
-      return { ok: false, code: "solver-not-found", message: "z3 executable not found on PATH" };
+      return { ok: false, code: "solver-not-found", message: `z3 executable not found on PATH. ${SOLVER_INSTALL_HINT}` };
     }
     return { ok: true, solver: "z3", version: v };
   }
   if (choice === "bitwuzla") {
     const v = probeBinary("bitwuzla");
     if (v === null) {
-      return { ok: false, code: "solver-not-found", message: "bitwuzla executable not found on PATH" };
+      return { ok: false, code: "solver-not-found", message: `bitwuzla executable not found on PATH. ${SOLVER_INSTALL_HINT}` };
     }
     return { ok: true, solver: "bitwuzla", version: v };
   }
@@ -804,7 +807,11 @@ export function resolveSolver(choice: SolverChoice): SolverInfo {
   if (zv !== null) return { ok: true, solver: "z3", version: zv };
   const bv = probeBinary("bitwuzla");
   if (bv !== null) return { ok: true, solver: "bitwuzla", version: bv };
-  return { ok: false, code: "solver-not-found", message: "no supported SMT solver (z3 or bitwuzla) found on PATH" };
+  return {
+    ok: false,
+    code: "solver-not-found",
+    message: `no supported SMT solver (z3 or bitwuzla) found on PATH. ${SOLVER_INSTALL_HINT}`,
+  };
 }
 
 /**
@@ -830,7 +837,7 @@ export function resolveSolverPlan(
       return {
         ok: false,
         code: "solver-not-found",
-        message: `--solver portfolio requires both z3 and bitwuzla on PATH (missing ${missing})`,
+        message: `--solver portfolio requires both z3 and bitwuzla on PATH (missing ${missing}). ${SOLVER_INSTALL_HINT}`,
       };
     }
     // Only race side by side when 2+ cores are available; on 1 core fall back to single z3 so two solvers never contend.
@@ -860,7 +867,7 @@ export function resolveSolverPlan(
       return {
         ok: false,
         code: "solver-not-found",
-        message: `--crosscheck-solver requires both z3 and bitwuzla on PATH (missing ${missing})`,
+        message: `--crosscheck-solver requires both z3 and bitwuzla on PATH (missing ${missing}). ${SOLVER_INSTALL_HINT}`,
       };
     }
     if (choice === "z3") {
@@ -880,11 +887,15 @@ export function resolveSolverPlan(
   }
 
   if (choice === "z3") {
-    if (zv === null) return { ok: false, code: "solver-not-found", message: "z3 executable not found on PATH" };
+    if (zv === null) {
+      return { ok: false, code: "solver-not-found", message: `z3 executable not found on PATH. ${SOLVER_INSTALL_HINT}` };
+    }
     return { ok: true, mode: "single", primary: "z3", primaryVersion: zv, secondary: null, secondaryVersion: null };
   }
   if (choice === "bitwuzla") {
-    if (bv === null) return { ok: false, code: "solver-not-found", message: "bitwuzla executable not found on PATH" };
+    if (bv === null) {
+      return { ok: false, code: "solver-not-found", message: `bitwuzla executable not found on PATH. ${SOLVER_INSTALL_HINT}` };
+    }
     return { ok: true, mode: "single", primary: "bitwuzla", primaryVersion: bv, secondary: null, secondaryVersion: null };
   }
   if (zv !== null && bv !== null && canRace) {
@@ -896,7 +907,11 @@ export function resolveSolverPlan(
   if (bv !== null) {
     return { ok: true, mode: "single", primary: "bitwuzla", primaryVersion: bv, secondary: null, secondaryVersion: null };
   }
-  return { ok: false, code: "solver-not-found", message: "no supported SMT solver (z3 or bitwuzla) found on PATH" };
+  return {
+    ok: false,
+    code: "solver-not-found",
+    message: `no supported SMT solver (z3 or bitwuzla) found on PATH. ${SOLVER_INSTALL_HINT}`,
+  };
 }
 
 function runSmt2ExactBudget(

@@ -45,6 +45,7 @@ import {
   isLength,
   isPtr,
   isSInt,
+  isSyntheticRoRegionId,
   joinState,
   joinVal,
   markWritten,
@@ -52,6 +53,7 @@ import {
   noWritten,
   sext32To64Val,
   shiftSIntVal,
+  shrConstVal,
   sintMax,
   sintMin,
   sintVal,
@@ -1649,7 +1651,9 @@ function transferInsnArm64(
     const src = readSub(state, insn.srcReg, insn.srcSubReg, arch);
     const count = insn.srcReg2 === null && insn.immediate !== null ? shiftAmount(insn, insn.immediate) : null;
     let value: RegVal = topVal();
-    if (isInt(src)) {
+    if (op === "lsr" && (insn.opWidth === 32 || insn.opWidth === 64) && insn.srcReg2 === null && insn.immediate !== null) {
+      value = shrConstVal(src, insn.immediate, insn.opWidth === 32 ? 32 : 64);
+    } else if (isInt(src)) {
       if (count === null) {
         value = op === "lsr" ? intVal(0, src.hi, null, null) : topVal();
       } else if (count === 0) {
@@ -1977,6 +1981,11 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return null;
   }
 
+  if (op === "crc32" && insn.dstReg !== null) {
+    writeReg(state, insn.dstReg, insn.dstSubReg, intVal(0, 0xffffffff, null, null));
+    return null;
+  }
+
   if (op === "bswap" && insn.dstReg !== null) {
     if (insn.opWidth === 32) {
       const dst = readSub(state, insn.dstReg, insn.dstSubReg);
@@ -2068,7 +2077,10 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
       const dst = readSub(state, insn.dstReg, insn.dstSubReg);
       const count = insn.immediate === null ? null : shiftAmount(insn, insn.immediate);
       let value: RegVal = topVal();
-      if (isInt(dst)) {
+      if (op === "shr" && (insn.opWidth === 32 || insn.opWidth === 64) && insn.immediate !== null && insn.srcReg === null) {
+        const w: 32 | 64 = insn.opWidth === 32 ? 32 : 64;
+        value = shrConstVal(dst, insn.immediate, w);
+      } else if (isInt(dst)) {
         if (count === null) {
           value = op === "shr" ? intVal(0, dst.hi, null, null) : topVal();
         } else if (count === 0) {
@@ -3781,6 +3793,7 @@ export function solveFlow(
   callerContract: RoutineContract | null = null,
   stepInsn: StepInsnFn = applyInsn,
   allowedSyscalls: AllowedRangeSyscalls | null = null,
+  extraEntryIndices: readonly number[] | null = null,
 ): FlowOutcome {
   const states: (FlowState | null)[] = [];
   for (let i = 0; i < cfg.n; i++) {
@@ -3885,6 +3898,15 @@ export function solveFlow(
   };
 
   pushWork(0);
+  if (extraEntryIndices !== null) {
+    for (let ei = 0; ei < extraEntryIndices.length; ei++) {
+      const eIdx = extraEntryIndices[ei] as number;
+      if (eIdx > 0 && eIdx < cfg.n) {
+        states[eIdx] = normalizeState(copyState(initial));
+        pushWork(eIdx);
+      }
+    }
+  }
   let steps = 0;
   const limit = cfg.n * 64 + 64;
 
@@ -3953,7 +3975,16 @@ export function solveFlow(
   };
 
   while (heapSize > 0) {
-    steps += 1;
+    const index = popWork();
+    const state = states[index] ?? null;
+    if (state === null) {
+      continue;
+    }
+    let synthRoCount = 0;
+    for (let ri = 0; ri < state.regions.length; ri++) {
+      if (isSyntheticRoRegionId(state.regions[ri]!.id)) synthRoCount += 1;
+    }
+    steps += 1 + synthRoCount;
     if (steps > limit) {
       return {
         ok: false,
@@ -3964,11 +3995,6 @@ export function solveFlow(
           "the abstract interpretation did not converge, which means a loop changes its facts on every iteration",
         ),
       };
-    }
-    const index = popWork();
-    const state = states[index] ?? null;
-    if (state === null) {
-      continue;
     }
     const insn = insns[index] as DecodedInsn;
     const applied = stepInsn(state, insn, profile, callTargets, callerContract, walkHints, allowedSyscalls);
@@ -4055,6 +4081,7 @@ export function solveFlow(
       walkHints,
       stepInsn,
       allowedSyscalls,
+      extraEntryIndices,
     );
     return { ok: true, states: narrowed };
   }
@@ -4131,14 +4158,24 @@ function narrowFlow(
   walkHints: WalkHintTable | null = null,
   stepInsn: StepInsnFn = applyInsn,
   allowedSyscalls: AllowedRangeSyscalls | null = null,
+  extraEntryIndices: readonly number[] | null = null,
 ): FlowState[] {
   const arch = archById(profile.target) ?? DEFAULT_ARCH;
   let current = widened;
   for (let round = 0; round < 2; round++) {
-    // 1. Collect exact joined incoming states at every node under `current`.
+    // 1. Collect exact joined incoming states at every node under `current`,
+    //    preserving entry seeds at both offset 0 and every external entry index.
     const joined: (FlowState | null)[] = new Array<FlowState | null>(cfg.n);
     for (let i = 0; i < cfg.n; i++) joined[i] = null;
     joined[0] = initial;
+    if (extraEntryIndices !== null) {
+      for (let ei = 0; ei < extraEntryIndices.length; ei++) {
+        const eIdx = extraEntryIndices[ei] as number;
+        if (eIdx > 0 && eIdx < cfg.n) {
+          joined[eIdx] = initial;
+        }
+      }
+    }
 
     let stepOk = true;
     for (let i = 0; i < cfg.n; i++) {
@@ -4173,10 +4210,19 @@ function narrowFlow(
     }
     if (!stepOk) break;
 
-    // 2. Propagate tightened headers forward in RPO.
+    // 2. Propagate tightened headers forward in RPO, keeping every external entry seeded with `initial`.
     const cand: (FlowState | null)[] = new Array<FlowState | null>(cfg.n);
     for (let i = 0; i < cfg.n; i++) cand[i] = null;
     cand[0] = isHeader[0] === 1 && joined[0] !== null ? joined[0] : initial;
+    if (extraEntryIndices !== null) {
+      for (let ei = 0; ei < extraEntryIndices.length; ei++) {
+        const eIdx = extraEntryIndices[ei] as number;
+        if (eIdx > 0 && eIdx < cfg.n) {
+          const jE = joined[eIdx];
+          cand[eIdx] = isHeader[eIdx] === 1 && jE !== null && jE !== undefined ? jE : initial;
+        }
+      }
+    }
 
     for (let k = 0; k < cfg.rpo.length; k++) {
       const idx = cfg.rpo[k] as number;
@@ -4233,8 +4279,21 @@ function narrowFlow(
       finalized[i] = cand[i] ?? (current[i] as FlowState);
     }
 
-    // 3. Verify `F(finalized) <= finalized` on every edge before adopting.
+    // 3. Verify `F(finalized) <= finalized` on every entry and every edge before adopting.
     if (!stateLeq(initial, finalized[0] as FlowState)) {
+      break;
+    }
+    let entriesSound = true;
+    if (extraEntryIndices !== null) {
+      for (let ei = 0; ei < extraEntryIndices.length; ei++) {
+        const eIdx = extraEntryIndices[ei] as number;
+        if (eIdx > 0 && eIdx < cfg.n && !stateLeq(initial, finalized[eIdx] as FlowState)) {
+          entriesSound = false;
+          break;
+        }
+      }
+    }
+    if (!entriesSound) {
       break;
     }
     let sound = true;

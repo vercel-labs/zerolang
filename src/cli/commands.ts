@@ -32,7 +32,12 @@ import {
   trapByteAt,
   type ArchDescriptor,
 } from "../arch/descriptor.ts";
-import { decodeForArch, defaultProfileForArch } from "../arch/dispatch.ts";
+import {
+  crossCheckForArch,
+  decodeForArch,
+  decodeOracleForArch,
+  defaultProfileForArch,
+} from "../arch/dispatch.ts";
 import { resolveOutputModeFromFlags } from "./output-mode.ts";
 import { unknownFlagMessage } from "./command-flags.ts";
 import { runProjectTestScripts } from "../test-runner/scripts.ts";
@@ -178,6 +183,17 @@ import { LEAF_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
 import { profileWithMap } from "../profile/sample-map.ts";
 import {
+  analyzeLayoutSamples,
+  DEFAULT_LAYOUT_OFFSETS,
+  DEFAULT_LAYOUT_REPEATS,
+  DEFAULT_THRESHOLD_PCT,
+  MAX_LAYOUT_FILE_BYTES,
+  MAX_LAYOUT_REPEATS,
+  parseLayoutOffsets,
+  parseLayoutSamplesJson,
+  runLeafLayoutSweep,
+} from "../profile/layout-sensitivity.ts";
+import {
   analyzeSchedEvents,
   DEFAULT_STALL_THRESHOLD_US,
   MAX_SCHED_FILE_BYTES,
@@ -232,6 +248,7 @@ export const ALL_COMMANDS: readonly string[] = [
   "lint-offsets",
   "fmt",
   "lint",
+  "disassemble",
   "index",
   "search",
   "slice",
@@ -299,7 +316,8 @@ export const USAGE = [
   "                                          verify a whole project (ELF, ranges, exceptions, and optional lint)",
   "  zero audit --project <dir> [--source <hex>] [--fuzz-report <json>] [--json]",
   "                                          audit exceptions.json and inline @unsafe markers against app bytes",
-  "  zero verify-leaf --hex \"<hex>\" [--calls <json>] [--json]  verify one leaf from hex bytes",
+  "  zero verify-leaf (--hex \"<hex>\" | --file <path> | --elf <path> --symbol <name>) [--calls <json>] [--json]",
+  "                                          verify one leaf from hex bytes or an ELF64 function symbol",
   "  zero verify-elf --elf <path> --project <dir> [--json]",
   "                                          verify a whole static ELF64 image",
   "  zero lint-offsets --file <path> [--base <hex>] [--scope <spec>] [--json]",
@@ -308,6 +326,8 @@ export const USAGE = [
   "                                          rewrite a hex source in canonical form (with --fix-sizes: recompute wasm sizes, verify, and format)",
   "  zero lint --file <path> [--base <hex>] [--scope <spec>] [--json]",
   "                                          check rulers, branches, comments, and encodings",
+  "  zero disassemble (--file <path> | --hex <hex> | --elf <path> --symbol <name>) [--target <id>] [--base <hex>] [--raw]",
+  "                                          disassemble hex bytes or an ELF64 function symbol with dual-decoder cross-check",
   "  zero index --file <path> [--target <id>] [--base <hex>] [--raw [--limit <n>]]",
   "                                          index routines, spans, call edges, registers, stack, memory, and syscalls",
   "  zero search --file <path> [--target <id>] [--query|--label|--mnemonic|--bytes|--reg|--syscall|--calls|--called-by|--comment ...] [--raw]",
@@ -347,8 +367,8 @@ export const USAGE = [
   "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
   "  zero coverage (report|show|export|merge) --project <dir> --counters <file-or-dir>...",
   "                                          [experimental] report, annotate, export (lcov/json), or merge machine-code counters",
-  "  zero symbols --elf <path> [--match <substring>] [--json]",
-  "                                          list function symbols and audit PT_LOAD and dynamic relocations in an ELF64 binary",
+  "  zero symbols --elf <path> [--match <substring>] [--extract <name> [--symbol-va <va>] [--out <file>] [--raw]] [--json]",
+  "                                          list or extract function symbols and audit PT_LOAD and dynamic relocations in an ELF64 binary",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",
@@ -1988,6 +2008,261 @@ function lintElfSymbolCommand(args: Args): number {
   }
   emit(JSON.stringify(lintReportJson(outcome.report), null, 2));
   return outcome.report.problems.length === 0 ? EXIT_OK : EXIT_REJECTED;
+}
+
+type DisassembleElfSymbolInfo = {
+  name: string;
+  vaddr: string;
+  file_offset: number;
+  size: number;
+  elf_type: string;
+  code_sha256: string;
+  elf_sha256: string;
+};
+
+type DisassembleInsnEntry = {
+  offset: number;
+  address: string;
+  length: number;
+  bytesHex: string;
+  mnemonic: string;
+  operands: string;
+  text: string;
+};
+
+function formatRebasedHex(value: number): string {
+  return value < 0 ? "-0x" + (-value).toString(16) : "0x" + value.toString(16);
+}
+
+function rebaseBranchOperands(operands: string, rebasedTarget: number): string {
+  const targetText = formatRebasedHex(rebasedTarget);
+  const comma = operands.lastIndexOf(", ");
+  if (comma === -1) return targetText;
+  return operands.slice(0, comma + 2) + targetText;
+}
+
+/** `zero disassemble`: read-only disassembly of hex bytes or an ELF64 function symbol. */
+function disassembleCommand(args: Args): number {
+  const mode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
+  const raw = hasFlag(args, "raw");
+
+  const hexArg = flagValue(args, "hex");
+  const fileArg = flagValue(args, "file");
+  const elfArg = flagValue(args, "elf");
+  const symbolArg = flagValue(args, "symbol");
+  const symbolVaRaw = flagValue(args, "symbol-va");
+  const targetArg = flagValue(args, "target");
+  const baseRaw = flagValue(args, "base");
+
+  const inputCount =
+    (hexArg !== null ? 1 : 0) + (fileArg !== null ? 1 : 0) + (elfArg !== null ? 1 : 0);
+  if (inputCount === 0) {
+    return usageError("disassemble needs --hex \"<bytes>\", --file <path>, or --elf <path> --symbol <name>");
+  }
+  if (inputCount > 1) {
+    return usageError("disassemble: pass only one of --hex, --file, or --elf");
+  }
+  if (elfArg === null && (symbolArg !== null || symbolVaRaw !== null)) {
+    return usageError("--symbol and --symbol-va require --elf <path>");
+  }
+
+  let explicitBase: number | null = null;
+  if (baseRaw !== null) {
+    const parsedBase = offsetNumber(baseRaw);
+    if (parsedBase === null) {
+      return usageError(`invalid --base value: ${baseRaw}`);
+    }
+    explicitBase = parsedBase;
+  }
+
+  let bytes: number[] = [];
+  let arch: ArchDescriptor = DEFAULT_ARCH;
+  let baseAddr = 0;
+  let elfSymbol: DisassembleElfSymbolInfo | null = null;
+
+  if (elfArg !== null) {
+    if (elfArg.length === 0) {
+      return usageError("disassemble --elf requires an ELF file path");
+    }
+    if (symbolArg === null || symbolArg.length === 0) {
+      return usageError("disassemble --elf requires --symbol <name>");
+    }
+    let symbolVa: number | null = null;
+    if (symbolVaRaw !== null) {
+      const parsedVa = offsetNumber(symbolVaRaw);
+      if (parsedVa === null) {
+        return usageError(`invalid --symbol-va value: ${symbolVaRaw}`);
+      }
+      symbolVa = parsedVa;
+    }
+    const read = readForeignElfFileBounded(elfArg, MAX_FOREIGN_ELF_BYTES);
+    if (read.ok === false) {
+      if (read.kind === "too-large") {
+        const obj = {
+          ok: false,
+          code: "elf-too-large",
+          message: `${elfArg} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
+        };
+        emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+        return EXIT_REJECTED;
+      }
+      return usageError(read.detail);
+    }
+    const parsedElf = parseForeignElf(read.bytes);
+    if (parsedElf.ok === false) {
+      const obj = { ok: false, code: parsedElf.code, message: parsedElf.message };
+      emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+      return EXIT_REJECTED;
+    }
+    if (targetArg !== null && targetArg !== parsedElf.elf.target) {
+      return usageError(`--target "${targetArg}" conflicts with ELF e_machine target "${parsedElf.elf.target}"`);
+    }
+    const resolved = resolveElfSymbol(read.bytes, parsedElf.elf, symbolArg, symbolVa);
+    if (resolved.ok === false) {
+      emit(compact ? JSON.stringify(resolved) : JSON.stringify(resolved, null, 2));
+      return EXIT_REJECTED;
+    }
+    const sym = resolved.resolved;
+    arch = archById(sym.target) ?? DEFAULT_ARCH;
+    bytes = sym.codeBytes.slice();
+    baseAddr = explicitBase !== null ? explicitBase : sym.vaddr;
+    elfSymbol = {
+      name: sym.symbol,
+      vaddr: "0x" + sym.vaddr.toString(16),
+      file_offset: sym.fileOffset,
+      size: sym.size,
+      elf_type: sym.elfType,
+      code_sha256: sym.codeSha256,
+      elf_sha256: sym.elfSha256,
+    };
+  } else {
+    if (targetArg !== null) {
+      const resolvedArch = archById(targetArg);
+      if (resolvedArch === null) {
+        return usageError("unknown target: " + targetArg + " (supported: linux-x86_64, linux-aarch64)");
+      }
+      arch = resolvedArch;
+    }
+    let text = "";
+    if (hexArg !== null) {
+      text = hexArg;
+    } else if (fileArg !== null) {
+      if (fileArg.length === 0) {
+        return usageError("disassemble --file requires a path");
+      }
+      try {
+        text = readFileSync(fileArg, "utf8");
+      } catch (err) {
+        return usageError("cannot read " + fileArg + ": " + String(err));
+      }
+    }
+    const parsedHex = parseHexInput(text);
+    if (parsedHex.ok === false) {
+      const errObj = {
+        ok: false,
+        code: parsedHex.error.code,
+        message: parsedHex.error.message,
+        line: parsedHex.error.line,
+      };
+      emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
+      return EXIT_REJECTED;
+    }
+    bytes = parsedHex.bytes;
+    baseAddr = explicitBase !== null ? explicitBase : 0;
+  }
+
+  const decoded = decodeForArch(arch, bytes);
+  if (decoded.ok === false) {
+    const errObj = {
+      ok: false,
+      code: decoded.code,
+      message: decoded.message,
+      offset: decoded.offset,
+      bytesHex: decoded.bytesHex,
+      target: arch.id,
+      elf_symbol: elfSymbol,
+    };
+    emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
+    return EXIT_REJECTED;
+  }
+  const cc = crossCheckForArch(arch, bytes, decoded.insns);
+  if (cc.ok === false) {
+    const errObj = {
+      ok: false,
+      code: cc.code,
+      message: cc.message,
+      disagreements: cc.disagreements,
+      target: arch.id,
+      elf_symbol: elfSymbol,
+    };
+    emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
+    return EXIT_REJECTED;
+  }
+  const oracle = decodeOracleForArch(arch, bytes);
+  if (oracle.ok === false) {
+    const errObj = {
+      ok: false,
+      code: "decoder-disagreement",
+      message: oracle.message,
+      offset: oracle.offset,
+      bytesHex: oracle.bytesHex,
+      target: arch.id,
+      elf_symbol: elfSymbol,
+    };
+    emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
+    return EXIT_REJECTED;
+  }
+
+  const instructions: DisassembleInsnEntry[] = [];
+  for (let i = 0; i < oracle.insns.length; i++) {
+    const insn = oracle.insns[i]!;
+    const dec = decoded.insns[i];
+    const addr = baseAddr + insn.offset;
+    const operands =
+      baseAddr !== 0 && dec !== undefined && dec.branchTarget !== null
+        ? rebaseBranchOperands(insn.operands, baseAddr + dec.branchTarget)
+        : insn.operands;
+    const text = operands.length > 0 ? insn.mnemonic + " " + operands : insn.mnemonic;
+    instructions.push({
+      offset: insn.offset,
+      address: "0x" + addr.toString(16),
+      length: insn.length,
+      bytesHex: insn.bytesHex,
+      mnemonic: insn.mnemonic,
+      operands,
+      text,
+    });
+  }
+
+  if (raw) {
+    const lines: string[] = [];
+    for (let i = 0; i < instructions.length; i++) {
+      const entry = instructions[i]!;
+      const addrHex = (baseAddr + entry.offset).toString(16).padStart(4, "0");
+      const bytesPadded = entry.bytesHex.padEnd(24, " ");
+      lines.push("0x" + addrHex + ": " + bytesPadded + " " + entry.text);
+    }
+    emit(lines.join("\n"));
+    return EXIT_OK;
+  }
+
+  const payload = {
+    ok: true,
+    code: "disassembled",
+    target: arch.id,
+    base: "0x" + baseAddr.toString(16),
+    bytes: bytes.length,
+    sha256: digestBytes(bytes),
+    count: instructions.length,
+    instructions,
+    elf_symbol: elfSymbol,
+  };
+  emit(compact ? JSON.stringify(payload) : JSON.stringify(payload, null, 2));
+  return EXIT_OK;
 }
 
 function lspCommand(args: Args): number {
@@ -3776,6 +4051,30 @@ function wasmProfileCommand(args: Args): number {
     argValues.push(parsed);
   }
 
+  const argvValues = flagValues(args, "argv");
+  const fixtureDir = flagValue(args, "fixture-dir");
+  let wasiTestSeed: number | null = null;
+  const seedText = flagValue(args, "wasi-test-seed");
+  if (seedText !== null) {
+    const parsed = offsetNumber(seedText);
+    if (parsed === null) return usageError("invalid --wasi-test-seed value: " + seedText);
+    wasiTestSeed = parsed;
+  }
+  let stdoutCap: number | undefined;
+  const stdoutCapText = flagValue(args, "stdout-cap");
+  if (stdoutCapText !== null) {
+    const parsed = offsetNumber(stdoutCapText);
+    if (parsed === null || parsed > 65536) return usageError("invalid --stdout-cap value (must be 0..65536): " + stdoutCapText);
+    stdoutCap = parsed;
+  }
+  let stderrCap: number | undefined;
+  const stderrCapText = flagValue(args, "stderr-cap");
+  if (stderrCapText !== null) {
+    const parsed = offsetNumber(stderrCapText);
+    if (parsed === null || parsed > 65536) return usageError("invalid --stderr-cap value (must be 0..65536): " + stderrCapText);
+    stderrCap = parsed;
+  }
+
   const read = readWasmFileBounded(wasmPath, MAX_DECODE_MODULE_BYTES);
   if (read.ok === false) {
     if (read.kind === "too-large") {
@@ -3834,9 +4133,111 @@ function wasmProfileCommand(args: Args): number {
     maxMemoryBytes,
     maxCallDepth,
     features: parsedWasmFeatures.features,
+    argv: argvValues,
+    fixtureDir,
+    wasiTestSeed,
+    stdoutCap,
+    stderrCap,
   });
   emit(JSON.stringify(report, null, 2));
   return report.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
+function layoutCheckProfileCommand(args: Args): number {
+  let thresholdPct = DEFAULT_THRESHOLD_PCT;
+  const thresholdRaw = flagValue(args, "threshold-pct");
+  if (thresholdRaw !== null) {
+    if (!/^[0-9]+(?:\.[0-9]+)?$/.test(thresholdRaw)) {
+      return usageError("invalid --threshold-pct value: " + thresholdRaw);
+    }
+    const parsed = Number(thresholdRaw);
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 1000) {
+      return usageError("invalid --threshold-pct value: " + thresholdRaw);
+    }
+    thresholdPct = parsed;
+  }
+
+  const layoutInput = flagValue(args, "layout-input");
+  if (layoutInput !== null) {
+    const readRes = readHexFileBounded(layoutInput, MAX_LAYOUT_FILE_BYTES);
+    if (readRes.ok === false) {
+      return usageError("cannot read " + layoutInput + ": " + readRes.message);
+    }
+    const parsed = parseLayoutSamplesJson(readRes.text);
+    if (parsed.ok === false) {
+      emit(JSON.stringify({ ok: false, code: parsed.code, message: parsed.message }, null, 2));
+      return EXIT_REJECTED;
+    }
+    const report = analyzeLayoutSamples(parsed.groups, { mode: "samples", thresholdPct });
+    emit(JSON.stringify(report, null, 2));
+    return EXIT_OK;
+  }
+
+  const file = flagValue(args, "file");
+  if (file === null || file.length === 0) {
+    return usageError("profile --layout-check needs --layout-input <samples.json> or --file <leaf.hex>");
+  }
+
+  let offsets: readonly number[] = DEFAULT_LAYOUT_OFFSETS;
+  const offsetsRaw = flagValue(args, "layout-offsets");
+  if (offsetsRaw !== null) {
+    const parsedOffsets = parseLayoutOffsets(offsetsRaw);
+    if (parsedOffsets.ok === false) {
+      return usageError("invalid --layout-offsets: " + parsedOffsets.message);
+    }
+    offsets = parsedOffsets.offsets;
+  }
+
+  let repeats = DEFAULT_LAYOUT_REPEATS;
+  const repeatsRaw = flagValue(args, "repeats");
+  if (repeatsRaw !== null) {
+    const parsedRepeats = /^[0-9]{1,4}$/.test(repeatsRaw) ? Number(repeatsRaw) : null;
+    if (parsedRepeats === null || !Number.isSafeInteger(parsedRepeats) || parsedRepeats < 1 || parsedRepeats > MAX_LAYOUT_REPEATS) {
+      return usageError(`invalid --repeats value: ${repeatsRaw} (must be 1..${String(MAX_LAYOUT_REPEATS)})`);
+    }
+    repeats = parsedRepeats;
+  }
+
+  const readHex = readHexFileBounded(file, MAX_LAYOUT_FILE_BYTES);
+  if (readHex.ok === false) {
+    return usageError("cannot read " + file + ": " + readHex.message);
+  }
+  const framed = parseHexWithMap(readHex.text, file);
+  if (framed.ok === false) {
+    emit(JSON.stringify({
+      ok: false,
+      code: framed.error.code,
+      message: framed.error.message,
+      line: framed.error.line,
+    }, null, 2));
+    return EXIT_REJECTED;
+  }
+
+  let stdinBytes = new Uint8Array(0);
+  const stdinHex = flagValue(args, "stdin-hex");
+  const stdinText = flagValue(args, "stdin");
+  if (stdinHex !== null) {
+    const hexParsed = parseWasmHexCompact(stdinHex);
+    if (hexParsed === null) {
+      return usageError("invalid --stdin-hex bytes");
+    }
+    stdinBytes = new Uint8Array(hexParsed);
+  } else if (stdinText !== null) {
+    stdinBytes = new TextEncoder().encode(stdinText);
+  }
+
+  const codeBytes = new Uint8Array(framed.map.bytes);
+  const targetArch = flagValue(args, "target") ?? undefined;
+  const requireNamespaces = !hasFlag(args, "no-namespaces");
+  const sweep = runLeafLayoutSweep(codeBytes, stdinBytes, {
+    offsets,
+    repeats,
+    thresholdPct,
+    targetArch,
+    requireNamespaces,
+  });
+  emit(JSON.stringify(sweep, null, 2));
+  return sweep.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
 function schedProfileCommand(args: Args): number {
@@ -3877,6 +4278,9 @@ function schedProfileCommand(args: Args): number {
 }
 
 function profileCommand(args: Args): number {
+  if (hasFlag(args, "layout-check")) {
+    return layoutCheckProfileCommand(args);
+  }
   if (flagValue(args, "sched-input") !== null) {
     return schedProfileCommand(args);
   }
@@ -4300,6 +4704,7 @@ export function runCli(argv: readonly string[]): number {
     }
     return runLint(args.slice(1));
   }
+  if (command === "disassemble") return disassembleCommand(parsed);
   if (command === "lsp") return lspCommand(parsed);
   if (command === "edit") return editCommand(parsed);
   if (command === "write") return writeCommand(parsed);

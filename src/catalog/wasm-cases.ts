@@ -289,7 +289,8 @@ export function runWasmPublicCases(
     return { ok: false, code: parsedSuite.code, message: parsedSuite.message, report: emptyReport };
   }
 
-  const dec = decodeWasmModule(Uint8Array.from(modBytes), { features: contractWasmFeatures(contract) });
+  const contractFeatures = contractWasmFeatures(contract);
+  const dec = decodeWasmModule(Uint8Array.from(modBytes), { features: contractFeatures });
   if (!dec.ok) {
     return { ok: false, code: "case-failed", message: `module decode failed: ${dec.error}`, report: emptyReport };
   }
@@ -388,6 +389,7 @@ export function runWasmPublicCases(
       limits: { fuel: remainingFuel, timeoutMs: remainingWallMs },
       imports: memImports,
       hooks: null,
+      features: contractFeatures,
     });
     if (!instRes.ok) {
       failed += 1;

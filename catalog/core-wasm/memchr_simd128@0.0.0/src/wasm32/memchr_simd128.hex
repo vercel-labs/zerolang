@@ -1,0 +1,42 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 08                                              ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                            ; (i32, i32, i32) -> i32
+0012: 03 02                                              ; function section
+0014: 01 00                                              ; 1 func: type 0
+0016: 05 04                                              ; memory section
+0018: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001c: 07 1b                                              ; export section
+001e: 02                                                 ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0028: 0e 6d 65 6d 63 68 72 5f 73 69 6d 64 31 32 38 00 00 ; export "memchr_simd128" func 0
+0039: 0a ab 01                                           ; code section
+003c: 01                                                 ; 1 body
+003d: a8 01                                              ; body size
+003f: 02 04 7f 01 7b                                     ; locals: 3=i, 4=limit, 5=mask, 6=pa, 7=vn(v128)
+0044: 20 01 41 80 20 4b 04 40 20 01 0f 0b                ; len > 4096 -> len
+0050: 20 00 41 80 80 04 20 01 6b 4b 04 40 20 01 0f 0b    ; buf OOB -> len
+0060: 20 02 fd 0f 21 07                                  ; vn = i8x16.splat(needle)
+0066: 20 01 41 70 71 21 04                               ; limit = len & -16
+006d: 02 40                                              ; block $tail
+006f: 03 40                                              ; loop $vloop
+0071: 20 03 20 04 4f 0d 01                               ; i >=u limit break $tail
+0078: 20 00 20 03 6a 22 06 41 f0 ff 03 4b 0d 01          ; pa = buf+i > 65520 break
+0086: 20 06 fd 00 00 00 20 07 fd 23 fd 64 22 05          ; mask = bitmask(eq(load(pa), vn))
+0094: 04 40 20 03 20 05 68 6a 0f 0b                      ; if mask != 0 return i + ctz(mask)
+009e: 20 03 41 10 6a 21 03                               ; i += 16
+00a5: 0c 00                                              ; br $vloop
+00a7: 0b                                                 ; end loop
+00a8: 0b                                                 ; end block
+00a9: 20 02 41 ff 01 71 21 02                            ; needle &= 0xff
+00b1: 02 40                                              ; block $done
+00b3: 03 40                                              ; loop $sloop
+00b5: 20 03 20 01 4f 0d 01                               ; i >=u len break $done
+00bc: 20 00 20 03 6a 22 06 41 80 80 04 4f 0d 01          ; pa >= 65536 break
+00ca: 20 06 2d 00 00 20 02 46 04 40 20 03 0f 0b          ; if buf[i] == needle return i
+00d8: 20 03 41 01 6a 21 03                               ; i += 1
+00df: 0c 00                                              ; br $sloop
+00e1: 0b                                                 ; end loop
+00e2: 0b                                                 ; end block
+00e3: 20 01 0f                                           ; return len
+00e6: 0b                                                 ; end

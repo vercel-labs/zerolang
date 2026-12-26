@@ -19,6 +19,8 @@ import {
   F64_OUT,
   I64_OUT,
   WASM_HARD_MAX_MEMORY_BYTES,
+  WasiPreview1Host,
+  buildWasiPreview1Imports,
   decodeWasmModule,
   externRefVal,
   f32BitsVal,
@@ -35,10 +37,12 @@ import {
   v128Val,
   type CallEvent,
   type DebugHooks,
+  type ImportEntry,
   type MemoryAccessEvent,
   type RuntimeLimits,
   type StepTraceEvent,
   type TrapKind,
+  type WasiRunSummary,
   type WasmModule,
   type WasmValue,
 } from "./interp/index.ts";
@@ -54,6 +58,88 @@ export const MAX_WASM_PROFILE_COMMENT_BYTES = 512;
 export const MAX_WASM_PROFILE_CONTEXT_LINE_BYTES = 512;
 /** Maximum aggregate estimated serialized JSON bytes for a single profile report. */
 export const MAX_WASM_PROFILE_REPORT_BYTES = 1_048_576;
+/** Maximum per-stream WASI stdout/stderr capture cap accepted by profileWasmModule. */
+export const MAX_WASM_PROFILE_WASI_STDIO_CAP = 65_536;
+
+function clampProfileWasiCap(requested: number | undefined, maxReportBytes: number): number | undefined {
+  const reportHalf = Math.floor(maxReportBytes / 2);
+  const ceiling = reportHalf < MAX_WASM_PROFILE_WASI_STDIO_CAP ? reportHalf : MAX_WASM_PROFILE_WASI_STDIO_CAP;
+  if (requested === undefined) {
+    return ceiling;
+  }
+  if (!Number.isFinite(requested) || requested < 0) return 0;
+  const floored = Math.floor(requested);
+  return floored > ceiling ? ceiling : floored;
+}
+
+function budgetWasiSummary(
+  summary: WasiRunSummary,
+  budget: { remaining: number; truncated: boolean },
+): WasiRunSummary {
+  let metaCost = 220;
+  for (let i = 0; i < summary.importedFunctions.length; i++) {
+    metaCost += jsonStringByteLength(summary.importedFunctions[i]!) + 2;
+  }
+  if (summary.grants !== undefined) {
+    metaCost += 120;
+    for (let i = 0; i < summary.grants.length; i++) {
+      metaCost += jsonStringByteLength(summary.grants[i]!) + 2;
+    }
+  }
+  if (budget.remaining < metaCost) {
+    budget.remaining = 0;
+    budget.truncated = true;
+  } else {
+    budget.remaining -= metaCost;
+  }
+
+  let stdoutHex = summary.stdoutHex;
+  let stdoutTruncated = summary.stdoutTruncated;
+  const maxStdoutHex = budget.remaining - (budget.remaining % 2);
+  if (stdoutHex.length > maxStdoutHex) {
+    stdoutHex = stdoutHex.slice(0, maxStdoutHex);
+    stdoutTruncated = true;
+    budget.truncated = true;
+  }
+  budget.remaining -= stdoutHex.length;
+
+  let stderrHex = summary.stderrHex;
+  let stderrTruncated = summary.stderrTruncated;
+  const maxStderrHex = budget.remaining - (budget.remaining % 2);
+  if (stderrHex.length > maxStderrHex) {
+    stderrHex = stderrHex.slice(0, maxStderrHex);
+    stderrTruncated = true;
+    budget.truncated = true;
+  }
+  budget.remaining -= stderrHex.length;
+
+  if (summary.grants !== undefined || summary.outputGranted !== undefined) {
+    return {
+      exited: summary.exited,
+      exitCode: summary.exitCode,
+      stdoutHex,
+      stderrHex,
+      stdoutTruncated,
+      stderrTruncated,
+      fixtureGranted: summary.fixtureGranted,
+      outputGranted: summary.outputGranted,
+      outputBytesWritten: summary.outputBytesWritten,
+      outputInodesCreated: summary.outputInodesCreated,
+      grants: summary.grants,
+      importedFunctions: summary.importedFunctions,
+    };
+  }
+  return {
+    exited: summary.exited,
+    exitCode: summary.exitCode,
+    stdoutHex,
+    stderrHex,
+    stdoutTruncated,
+    stderrTruncated,
+    fixtureGranted: summary.fixtureGranted,
+    importedFunctions: summary.importedFunctions,
+  };
+}
 
 /**
  * Exact UTF-8 byte length of `JSON.stringify(text)` (including surrounding quotes and
@@ -278,6 +364,11 @@ export type WasmProfileOptions = {
   timeoutMs?: number;
   maxMemoryBytes?: number;
   maxCallDepth?: number;
+  argv?: readonly string[];
+  fixtureDir?: string | null;
+  wasiTestSeed?: number | null;
+  stdoutCap?: number;
+  stderrCap?: number;
 };
 
 export type WasmHotFunc = {
@@ -335,6 +426,7 @@ export type WasmProfileReport = {
   functions: WasmHotFunc[];
   opcodes: WasmHotOpcode[];
   hotOffsets: WasmHotOffset[];
+  wasi?: WasiRunSummary;
 };
 
 function sharePermille(part: number, total: number): number {
@@ -624,13 +716,74 @@ export function profileWasmModule(
   };
 
   const limits: Partial<RuntimeLimits> = { fuel, timeoutMs, maxMemoryBytes, maxCallDepth };
-  const instRes = instantiateModule(decoded.module, { limits, imports: null, hooks });
+  const stdinBytesForWasi =
+    options.stdinBytes !== undefined && options.stdinBytes !== null
+      ? new Uint8Array(options.stdinBytes)
+      : new Uint8Array(0);
+  const wasiRes = buildWasiPreview1Imports(decoded.module, {
+    argv: options.argv,
+    stdin: stdinBytesForWasi,
+    fixtureDir: options.fixtureDir ?? null,
+    testSeed: options.wasiTestSeed ?? null,
+    stdoutCap: clampProfileWasiCap(options.stdoutCap, maxReportBytes),
+    stderrCap: clampProfileWasiCap(options.stderrCap, maxReportBytes),
+  });
+  if (!wasiRes.ok) {
+    return failReport(wasiRes.code, "instantiate-error", wasiRes.detail);
+  }
+  const wasiHost: WasiPreview1Host | null = wasiRes.host;
+  const imports: ImportEntry[] | null = wasiRes.imports.length > 0 ? wasiRes.imports : null;
+
+  try {
+  const instRes = instantiateModule(decoded.module, { limits, imports, hooks });
   if (!instRes.ok) {
+    const startExportName = options.exportName ?? null;
+    const startOverhead =
+      768 +
+      jsonStringByteLength(fileLabel) +
+      (startExportName !== null ? jsonStringByteLength(startExportName) : 4);
+    const startBudget = {
+      remaining: maxReportBytes > startOverhead ? maxReportBytes - startOverhead : 0,
+      truncated: false,
+    };
+    const startWasi = wasiHost !== null ? budgetWasiSummary(wasiHost.summary(), startBudget) : undefined;
+    if (wasiHost !== null && wasiHost.exited && startWasi !== undefined) {
+      const exitOk = startWasi.exitCode === 0;
+      return {
+        ok: exitOk,
+        code: exitOk ? "profiled" : "wasi-exit",
+        status: "exited",
+        file: fileLabel,
+        exportName: startExportName,
+        trap: null,
+        reason: null,
+        detail: exitOk ? null : `proc_exit(${String(startWasi.exitCode)})`,
+        steps: 0,
+        fuelConsumed: 0,
+        memoryReads,
+        memoryWrites,
+        peakMemoryBytes: 0,
+        limits: limitEcho,
+        hotOffsetsTruncated,
+        droppedHotOffsetSteps,
+        opcodesTruncated,
+        droppedOpcodeSteps,
+        reportTruncated: startBudget.truncated,
+        functions: [],
+        opcodes: [],
+        hotOffsets: [],
+        wasi: startWasi,
+      };
+    }
     return failReport(
       instRes.trap !== null ? "trapped" : "instantiate-error",
       instRes.trap !== null ? "trapped" : "instantiate-error",
       instRes.detail,
-      { trap: instRes.trap },
+      {
+        trap: instRes.trap,
+        reportTruncated: startBudget.truncated,
+        ...(startWasi !== undefined ? { wasi: startWasi } : {}),
+      },
     );
   }
 
@@ -655,8 +808,9 @@ export function profileWasmModule(
     }
   }
 
+  // Write stdin into linear memory 0 for non-WASI modules; WASI modules read stdin via fd_read(0).
   const stdinBytes = options.stdinBytes ?? null;
-  if (stdinBytes !== null && stdinBytes.length > 0) {
+  if (wasiHost === null && stdinBytes !== null && stdinBytes.length > 0) {
     if (inst.memories.length === 0) {
       return failReport("no-memory", "prepare-error", "cannot write --stdin bytes: module defines no linear memory");
     }
@@ -806,6 +960,8 @@ export function profileWasmModule(
     });
   }
 
+  const budgetedWasi = wasiHost !== null ? budgetWasiSummary(wasiHost.summary(), reportBudget) : undefined;
+
   if (res.status === "returned") {
     return {
       ok: true,
@@ -830,10 +986,39 @@ export function profileWasmModule(
       functions: clippedFuncs,
       opcodes: clippedOps,
       hotOffsets: clippedOffs,
+      ...(budgetedWasi !== undefined ? { wasi: budgetedWasi } : {}),
     };
   }
 
   if (res.status === "trapped") {
+    if (wasiHost !== null && wasiHost.exited && budgetedWasi !== undefined) {
+      const exitOk = budgetedWasi.exitCode === 0;
+      return {
+        ok: exitOk,
+        code: exitOk ? "profiled" : "wasi-exit",
+        status: "exited",
+        file: fileLabel,
+        exportName,
+        trap: null,
+        reason: null,
+        detail: exitOk ? null : `proc_exit(${String(budgetedWasi.exitCode)})`,
+        steps: totalSteps,
+        fuelConsumed,
+        memoryReads,
+        memoryWrites,
+        peakMemoryBytes,
+        limits: limitEcho,
+        hotOffsetsTruncated,
+        droppedHotOffsetSteps,
+        opcodesTruncated,
+        droppedOpcodeSteps,
+        reportTruncated: reportBudget.truncated,
+        functions: clippedFuncs,
+        opcodes: clippedOps,
+        hotOffsets: clippedOffs,
+        wasi: budgetedWasi,
+      };
+    }
     return {
       ok: false,
       code: "trapped",
@@ -857,6 +1042,7 @@ export function profileWasmModule(
       functions: clippedFuncs,
       opcodes: clippedOps,
       hotOffsets: clippedOffs,
+      ...(budgetedWasi !== undefined ? { wasi: budgetedWasi } : {}),
     };
   }
 
@@ -884,8 +1070,18 @@ export function profileWasmModule(
       functions: clippedFuncs,
       opcodes: clippedOps,
       hotOffsets: clippedOffs,
+      ...(budgetedWasi !== undefined ? { wasi: budgetedWasi } : {}),
     };
   }
 
-  return failReport("stopped", "stopped", "execution stopped unexpectedly", { exportName });
+  return failReport("stopped", "stopped", "execution stopped unexpectedly", {
+    exportName,
+    reportTruncated: reportBudget.truncated,
+    ...(budgetedWasi !== undefined ? { wasi: budgetedWasi } : {}),
+  });
+  } finally {
+    if (wasiHost !== null) {
+      wasiHost.closeAll();
+    }
+  }
 }

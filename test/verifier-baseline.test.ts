@@ -303,7 +303,7 @@ test("baseline pins all 112 native catalog bundles and verifies wasm catalog bun
     }
   }
 
-  assert.equal(nativeBundles.length, 196, "expected 196 native catalog bundles in tree");
+  assert.equal(nativeBundles.length, 214, "expected 214 native catalog bundles in tree");
   assert.equal(BASELINE.bundles.length, nativeBundles.length);
   assert.deepEqual(
     BASELINE.bundles.map((b) => b.path),
@@ -314,8 +314,24 @@ test("baseline pins all 112 native catalog bundles and verifies wasm catalog bun
   for (const wasmRel of wasmBundles) {
     const val = outcomeOf(["catalog", "validate", "--dir", wasmRel, "--json"]);
     assert.deepEqual(val, { status: 0, ok: true, code: "valid" }, `${wasmRel} catalog validate failed`);
-    const ver = offsetOutcomeOf(["catalog", "verify", "--dir", wasmRel, "--json"]);
-    assert.deepEqual(ver, { status: 0, ok: true, code: "verified", offset: null }, `${wasmRel} catalog verify failed`);
+    const contract = JSON.parse(readFileSync(join(ROOT, wasmRel, "contract.json"), "utf8")) as {
+      wasm_features?: string[];
+    };
+    if (Array.isArray(contract.wasm_features) && contract.wasm_features.length > 0) {
+      const unauth = offsetOutcomeOf(["catalog", "verify", "--dir", wasmRel, "--json"]);
+      assert.deepEqual(
+        unauth,
+        { status: 1, ok: false, code: "wasm-feature-unauthorized", offset: null },
+        `${wasmRel} default catalog verify must fail closed without --wasm-features`,
+      );
+      const ver = offsetOutcomeOf([
+        "catalog", "verify", "--dir", wasmRel, "--wasm-features", contract.wasm_features.join(","), "--json",
+      ]);
+      assert.deepEqual(ver, { status: 0, ok: true, code: "verified", offset: null }, `${wasmRel} opt-in catalog verify failed`);
+    } else {
+      const ver = offsetOutcomeOf(["catalog", "verify", "--dir", wasmRel, "--json"]);
+      assert.deepEqual(ver, { status: 0, ok: true, code: "verified", offset: null }, `${wasmRel} catalog verify failed`);
+    }
   }
 
   let catalogOk = 0;
@@ -352,8 +368,8 @@ test("baseline pins all 112 native catalog bundles and verifies wasm catalog bun
 
   assert.equal(catalogOk, BASELINE.summary.bundles_catalog_verify_ok);
   assert.equal(catalogRefused, BASELINE.summary.bundles_catalog_verify_refused);
-  assert.equal(catalogOk, 195);
-  assert.equal(catalogRefused, 1);
+  assert.equal(catalogOk, 214);
+  assert.equal(catalogRefused, 0);
 });
 
 test("baseline pins all 28 examples by target, profile, and command", () => {

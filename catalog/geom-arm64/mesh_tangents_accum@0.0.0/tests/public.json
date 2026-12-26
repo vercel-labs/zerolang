@@ -1,0 +1,63 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "unit_xy_triangle",
+      "buffers": {
+        "positions": "0000000000000000000000000000803f0000000000000000000000000000803f00000000",
+        "uvs": "00000000000000000000803f00000000000000000000803f",
+        "indices": "000000000100000002000000",
+        "tan_bitan_out": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "positions": { "buffer": "positions", "offset": 0, "len": 36 },
+        "uvs": { "buffer": "uvs", "offset": 0, "len": 24 },
+        "indices": { "buffer": "indices", "offset": 0, "len": 12 },
+        "tan_bitan_out": { "buffer": "tan_bitan_out", "offset": 0, "len": 72 },
+        "n_verts": 3,
+        "n_indices": 3
+      },
+      "returns": { "err": 0 },
+      "post": {
+        "tan_bitan_out": "0000803f0000000000000000000000000000803f000000000000803f0000000000000000000000000000803f000000000000803f0000000000000000000000000000803f00000000"
+      },
+      "post_tolerance": 1e-5
+    },
+    {
+      "name": "oob_index_refused",
+      "buffers": {
+        "positions": "0000000000000000000000000000803f0000000000000000000000000000803f00000000",
+        "uvs": "00000000000000000000803f00000000000000000000803f",
+        "indices": "000000000100000009000000",
+        "tan_bitan_out": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "positions": { "buffer": "positions", "offset": 0, "len": 36 },
+        "uvs": { "buffer": "uvs", "offset": 0, "len": 24 },
+        "indices": { "buffer": "indices", "offset": 0, "len": 12 },
+        "tan_bitan_out": { "buffer": "tan_bitan_out", "offset": 0, "len": 72 },
+        "n_verts": 3,
+        "n_indices": 3
+      },
+      "returns": { "err": 1 }
+    },
+    {
+      "name": "truncated_indices_refused",
+      "buffers": {
+        "positions": "0000000000000000000000000000803f0000000000000000000000000000803f00000000",
+        "uvs": "00000000000000000000803f00000000000000000000803f",
+        "indices": "0000000001000000",
+        "tan_bitan_out": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "positions": { "buffer": "positions", "offset": 0, "len": 36 },
+        "uvs": { "buffer": "uvs", "offset": 0, "len": 24 },
+        "indices": { "buffer": "indices", "offset": 0, "len": 8 },
+        "tan_bitan_out": { "buffer": "tan_bitan_out", "offset": 0, "len": 72 },
+        "n_verts": 3,
+        "n_indices": 2
+      },
+      "returns": { "err": 1 }
+    }
+  ]
+}
