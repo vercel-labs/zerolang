@@ -84,18 +84,56 @@ function isWasmMagic(bytes: readonly number[]): boolean {
   return bytes.length >= 4 && bytes[0] === 0x00 && bytes[1] === 0x61 && bytes[2] === 0x73 && bytes[3] === 0x6d;
 }
 
-function hasWasmTargetDirective(text: string): boolean {
+type WasmTargetDirectives = {
+  readonly isWasm: boolean;
+  readonly memory64: boolean;
+  readonly threads: boolean;
+};
+
+function parseWasmTargetDirectives(text: string): WasmTargetDirectives {
   const lines = text.split("\n");
   const limit = lines.length < 16 ? lines.length : 16;
   for (let i = 0; i < limit; i++) {
     const trimmed = (lines[i] as string).trim();
-    if (/^;\s*target:\s*wasm(?:32|64)/i.test(trimmed)) return true;
+    const m = /^[;#]\s*target:\s*(wasm(?:32|64)(?:-[a-z0-9-]+)?)/i.exec(trimmed);
+    if (m !== null) {
+      const target = (m[1] as string).toLowerCase();
+      return {
+        isWasm: true,
+        memory64: target.startsWith("wasm64"),
+        threads: target.endsWith("-threads"),
+      };
+    }
   }
-  return false;
+  return { isWasm: false, memory64: false, threads: false };
+}
+
+function hasWasmTargetDirective(text: string): boolean {
+  return parseWasmTargetDirectives(text).isWasm;
 }
 
 function formatHex4(offset: number): string {
   return "0x" + offset.toString(16).padStart(4, "0");
+}
+
+function isCompletionTokenChar(ch: number): boolean {
+  return (
+    (ch >= 65 && ch <= 90) || // A-Z
+    (ch >= 97 && ch <= 122) || // a-z
+    (ch >= 48 && ch <= 57) || // 0-9
+    ch === 95 || // _
+    ch === 46 || // .
+    ch === 58 || // :
+    ch === 45 // -
+  );
+}
+
+function trailingCompletionToken(text: string): string {
+  let start = text.length;
+  while (start > 0 && isCompletionTokenChar(text.charCodeAt(start - 1))) {
+    start -= 1;
+  }
+  return text.slice(start);
 }
 
 /**
@@ -127,9 +165,13 @@ export function fixWasmSizesCodeAction(
   text: string,
   map: ByteSourceMap | null,
 ): LspQuickFixAction | null {
-  const isWasm = (map !== null && isWasmMagic(map.bytes)) || hasWasmTargetDirective(text);
+  const directives = parseWasmTargetDirectives(text);
+  const isWasm = (map !== null && isWasmMagic(map.bytes)) || directives.isWasm;
   if (!isWasm) return null;
-  const res = fixWasmSourceSizes(text, uri);
+  const res = fixWasmSourceSizes(text, uri, {
+    memory64: directives.memory64,
+    threads: directives.threads,
+  });
   if (res.ok === false || !res.changed || res.text === text) return null;
   return {
     title: "Fix WebAssembly section/body sizes (--fix-sizes)",
@@ -182,9 +224,8 @@ export function documentSymbolsForMap(
   if (isWasmMagic(map.bytes)) {
     const u8 = new Uint8Array(map.bytes.length);
     for (let i = 0; i < map.bytes.length; i++) u8[i] = (map.bytes[i] as number) & 0xff;
-    const is64 = /;\s*target:\s*wasm64/i.test(text);
-    const isThreads = /;\s*target:\s*wasm(?:32|64)-(?:core|browser)-threads/i.test(text);
-    const decoded = decodeWasmModule(u8, { memory64: is64, threads: isThreads });
+    const directives = parseWasmTargetDirectives(text);
+    const decoded = decodeWasmModule(u8, { memory64: directives.memory64, threads: directives.threads });
     if (decoded.ok) {
       const lineIdx = buildByteLineIndex(map);
       for (let s = 0; s < decoded.module.sections.length; s++) {
@@ -229,8 +270,9 @@ export function completionsAtPosition(
   const before = line.slice(0, col);
   const semiIdx = before.indexOf(";");
   if (semiIdx < 0) {
-    // Outside comments: only offer comment/directive starter when line is blank or whitespace.
-    if (before.trim().length === 0) {
+    // Outside comments: only offer comment/directive starter when the entire line is blank/whitespace,
+    // never in leading whitespace before existing bytes (which would comment out those bytes).
+    if (line.trim().length === 0) {
       return ZERO_DIRECTIVES.map((d) => ({
         label: "; " + d.label,
         kind: COMPLETION_KIND_KEYWORD,
@@ -242,8 +284,7 @@ export function completionsAtPosition(
   }
 
   const afterSemi = before.slice(semiIdx + 1);
-  const tokenMatch = /[A-Za-z0-9_.:-]*$/.exec(afterSemi);
-  const prefix = (tokenMatch !== null ? tokenMatch[0] : "").toLowerCase();
+  const prefix = trailingCompletionToken(afterSemi).toLowerCase();
   const isDirectiveLine = line.slice(0, semiIdx).trim().length === 0;
 
   const out: LspCompletionItem[] = [];

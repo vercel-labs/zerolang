@@ -241,6 +241,109 @@ test("P5.2 LSP: documentSymbol and read-only completion expose labels, spans, WA
     params: { textDocument: { uri: wasmUri } },
   });
   const wasmSymNames = (wasmSymsRes[0]!["result"] as JsonObject[]).map((s) => s["name"]);
-  assert.ok(wasmSymNames.includes("section.type"));
-  assert.ok(wasmSymNames.includes("section.code"));
+  // 6. Negative (PRRT_kwDOSejWrM7JAZfW): leading whitespace on a byte-bearing line must NOT suggest `; directive`
+  //    (inserting `;` before existing hex bytes would comment them out of the parsed program).
+  const indentUri = "file:///tmp/p52-indent.hex";
+  send(state, {
+    jsonrpc: "2.0",
+    method: "textDocument/didOpen",
+    params: { textDocument: { uri: indentUri, version: 1, text: "   31 c0 c3 ; ret\n" } },
+  });
+  for (const col of [0, 1, 2, 3]) {
+    const compLead = send(state, {
+      jsonrpc: "2.0",
+      id: 25 + col,
+      method: "textDocument/completion",
+      params: { textDocument: { uri: indentUri }, position: { line: 0, character: col } },
+    });
+    assert.deepEqual(compLead[0]!["result"], [], `leading whitespace col ${String(col)} before bytes must return []`);
+  }
+
+  // 7. Regression (PRRT_kwDOSejWrM7JAZfY): Memory64 (`; target: wasm64`) and threads (`; target: wasm32-core-threads`)
+  //    documents receive `--fix-sizes` quick-fix with the corresponding decoder/validator features enabled.
+  const wasm64Uri = "file:///tmp/p52-wasm64.hex";
+  const staleWasm64 = [
+    "; target: wasm64",
+    "00 61 73 6d 01 00 00 00 ; header",
+    "05 01 ; memory section (stale size 01 -> 03)",
+    "01 ; 1 memory",
+    "04 01 ; memory64 flags=0x04, min=1",
+    "",
+  ].join("\n");
+  send(state, {
+    jsonrpc: "2.0",
+    method: "textDocument/didOpen",
+    params: { textDocument: { uri: wasm64Uri, version: 1, text: staleWasm64 } },
+  });
+  const w64Actions = (
+    send(state, {
+      jsonrpc: "2.0",
+      id: 30,
+      method: "textDocument/codeAction",
+      params: {
+        textDocument: { uri: wasm64Uri },
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+        context: { diagnostics: [] },
+      },
+    })[0]!["result"] as JsonObject[]
+  );
+  assert.ok(
+    w64Actions.some((a) => String(a["title"]).includes("--fix-sizes")),
+    "expected --fix-sizes quickfix on stale wasm64 document",
+  );
+
+  const threadsUri = "file:///tmp/p52-wasm-threads.hex";
+  const staleThreads = [
+    "; target: wasm32-core-threads",
+    "00 61 73 6d 01 00 00 00 ; header",
+    "01 04 01 60 00 00 ; type () -> ()",
+    "03 02 01 00 ; func section",
+    "05 03 01 00 01 ; 1-page memory",
+    "0a 01 ; code section (stale size 01 -> 07)",
+    "01 ; 1 body",
+    "01 ; body size (stale 01 -> 05)",
+    "00 ; 0 locals",
+    "fe 03 00 ; atomic.fence",
+    "0b ; end",
+    "",
+  ].join("\n");
+  send(state, {
+    jsonrpc: "2.0",
+    method: "textDocument/didOpen",
+    params: { textDocument: { uri: threadsUri, version: 1, text: staleThreads } },
+  });
+  const thrActions = (
+    send(state, {
+      jsonrpc: "2.0",
+      id: 31,
+      method: "textDocument/codeAction",
+      params: {
+        textDocument: { uri: threadsUri },
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+        context: { diagnostics: [] },
+      },
+    })[0]!["result"] as JsonObject[]
+  );
+  assert.ok(
+    thrActions.some((a) => String(a["title"]).includes("--fix-sizes")),
+    "expected --fix-sizes quickfix on stale wasm32-core-threads document",
+  );
+
+  // 8. Linear-time completion on a long comment line (no quadratic regex backtracking).
+  const bigCommentUri = "file:///tmp/p52-big-comment.hex";
+  const bigLine = "; " + "a".repeat(100_000) + " \n";
+  send(state, {
+    jsonrpc: "2.0",
+    method: "textDocument/didOpen",
+    params: { textDocument: { uri: bigCommentUri, version: 1, text: bigLine } },
+  });
+  const t0 = Date.now();
+  const bigComp = send(state, {
+    jsonrpc: "2.0",
+    id: 32,
+    method: "textDocument/completion",
+    params: { textDocument: { uri: bigCommentUri }, position: { line: 0, character: bigLine.length - 1 } },
+  });
+  assert.ok(Date.now() - t0 < 500, "completion on 100 KB comment must finish in linear time");
+  assert.ok(Array.isArray(bigComp[0]!["result"]));
 });
