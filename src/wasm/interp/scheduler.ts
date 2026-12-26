@@ -90,6 +90,12 @@ export type SchedulerOptions = {
   detectRaces?: boolean;
   /** Unified shadow byte cap for race lint (default `64 MiB`). */
   maxRaceShadowBytes?: number;
+  /** Optional deterministic schedule prefix (per decision index) for stateless DPOR replay. */
+  forcedPrefix?: readonly number[];
+  /** Optional callback invoked at each scheduling decision before stepping `chosenTid`. */
+  onDecision?: (decisionIndex: number, chosenTid: number, runnable: readonly number[]) => void;
+  /** Optional callback invoked on every linear-memory access event with the active decision index. */
+  onMemoryEvent?: (decisionIndex: number, tid: number, addr: number, width: number, kind: RaceAccessKind) => void;
   /** Optional non-memory host imports shared across workers. */
   extraImports?: readonly ImportEntry[];
 };
@@ -287,6 +293,10 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
     options.detectRaces === true
       ? new SparseRaceLinter(plan.length, options.maxRaceShadowBytes ?? DEFAULT_MAX_RACE_SHADOW_BYTES)
       : null;
+  const forcedPrefix = options.forcedPrefix ?? null;
+  const onDecision = options.onDecision ?? null;
+  const onMemoryEvent = options.onMemoryEvent ?? null;
+  let currentDecisionIdx = -1;
 
   if (options.initialWrites !== undefined) {
     for (let i = 0; i < options.initialWrites.length; i++) {
@@ -368,10 +378,15 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
     if (raceLinter !== null && tid > 0) {
       raceLinter.recordSpawn(0, tid);
     }
-    if (raceLinter !== null) {
+    if (raceLinter !== null || onMemoryEvent !== null) {
       const capturedTid = tid;
       inst.onRaceEvent = (addr: number, width: number, kind: RaceAccessKind): void => {
-        raceLinter.recordAccess(capturedTid, addr, width, kind);
+        if (raceLinter !== null) {
+          raceLinter.recordAccess(capturedTid, addr, width, kind);
+        }
+        if (onMemoryEvent !== null && currentDecisionIdx >= 0) {
+          onMemoryEvent(currentDecisionIdx, capturedTid, addr, width, kind);
+        }
       };
     }
 
@@ -507,52 +522,68 @@ export function runCooperativeThreads(mod: WasmModule, options: SchedulerOptions
   let finalStatus: SchedulerStatus = "completed";
   const scheduleTrace: number[] = [];
 
-  while (true) {
-    const runnable: number[] = [];
-    let waitingCount = 0;
-    for (let i = 0; i < workers.length; i++) {
-      const st = (workers[i] as WorkerSlot).state;
-      if (st === "runnable") runnable.push(i);
-      else if (st === "waiting") waitingCount += 1;
-    }
+    let decisionCount = 0;
+    while (true) {
+      const runnable: number[] = [];
+      let waitingCount = 0;
+      for (let i = 0; i < workers.length; i++) {
+        const st = (workers[i] as WorkerSlot).state;
+        if (st === "runnable") runnable.push(i);
+        else if (st === "waiting") waitingCount += 1;
+      }
 
-    if (runnable.length === 0) {
-      if (waitingCount === 0) {
-        finalStatus = "completed";
-        break;
-      }
-      // Fast-forward virtual clock ONLY when 0 threads are runnable!
-      const earliest = findEarliestFiniteDeadline();
-      if (earliest === null) {
-        finalStatus = "deadlock";
-        break;
-      }
-      if (clockCmp(earliest, clock) > 0) {
-        clock = earliest;
-      }
-      const woken = expireTimedWaiters();
-      if (woken === 0) {
-        finalStatus = "deadlock";
-        break;
-      }
-      continue;
-    }
-
-    let chosenTid: number;
-    if (schedule === "random") {
-      chosenTid = runnable[nextXorshift32(rngState) % runnable.length] as number;
-    } else {
-      let picked = runnable[0] as number;
-      for (let k = 0; k < workers.length; k++) {
-        const cand = (rrCursor + k) % workers.length;
-        if ((workers[cand] as WorkerSlot).state === "runnable") {
-          picked = cand;
-          rrCursor = (cand + 1) % workers.length;
+      if (runnable.length === 0) {
+        if (waitingCount === 0) {
+          finalStatus = "completed";
           break;
         }
+        // Fast-forward virtual clock ONLY when 0 threads are runnable!
+        const earliest = findEarliestFiniteDeadline();
+        if (earliest === null) {
+          finalStatus = "deadlock";
+          break;
+        }
+        if (clockCmp(earliest, clock) > 0) {
+          clock = earliest;
+        }
+        const woken = expireTimedWaiters();
+        if (woken === 0) {
+          finalStatus = "deadlock";
+          break;
+        }
+        continue;
       }
-      chosenTid = picked;
-    }
+
+      let chosenTid: number;
+      if (forcedPrefix !== null) {
+        if (decisionCount < forcedPrefix.length) {
+          const want = forcedPrefix[decisionCount] as number;
+          chosenTid =
+            want >= 0 && want < workers.length && (workers[want] as WorkerSlot).state === "runnable"
+              ? want
+              : (runnable[0] as number);
+        } else {
+          chosenTid = runnable[0] as number;
+        }
+      } else if (schedule === "random") {
+        chosenTid = runnable[nextXorshift32(rngState) % runnable.length] as number;
+      } else {
+        let picked = runnable[0] as number;
+        for (let k = 0; k < workers.length; k++) {
+          const cand = (rrCursor + k) % workers.length;
+          if ((workers[cand] as WorkerSlot).state === "runnable") {
+            picked = cand;
+            rrCursor = (cand + 1) % workers.length;
+            break;
+          }
+        }
+        chosenTid = picked;
+      }
+      currentDecisionIdx = decisionCount;
+      if (onDecision !== null) {
+        onDecision(decisionCount, chosenTid, runnable);
+      }
+      decisionCount += 1;
 
     const w = workers[chosenTid] as WorkerSlot;
     for (let qStep = 0; qStep < quantum; qStep++) {

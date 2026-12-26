@@ -2595,7 +2595,7 @@ function sortWidth(s: SpecSort): number {
   if (s === "u32" || s === "f32") return 32;
   if (s === "u64" || s === "f64") return 64;
   if (s === "u65") return 65;
-  return 1;
+  throw new Error(`sortWidth: unsupported non-bitvector sort '${String(s)}'`);
 }
 
 function smtSortOf(s: SpecSort): string {
@@ -3592,6 +3592,13 @@ export function buildWasmBindings(
           ok: false,
           code: "prove-invalid-bindings",
           message: `${isMemory64 ? "wasm64" : "wasm32"} pointer parameter '${p.name}' requires an ${expectedPtrType} local, got '${String(localTypes[idx])}'`,
+        };
+      }
+      if ((p.kind === "int" || p.kind === "float") && !wasmTypeMatchesSpecSort(localTypes[idx] as WasmSymType, p.sort)) {
+        return {
+          ok: false,
+          code: "prove-invalid-bindings",
+          message: `parameter '${p.name}' of sort '${p.sort}' cannot bind wasm local 'local${String(idx)}' of type '${String(localTypes[idx])}'`,
         };
       }
       usedLocals.set(idx, p.name);

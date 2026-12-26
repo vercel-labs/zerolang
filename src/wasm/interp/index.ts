@@ -144,6 +144,13 @@ export {
   type WatchpointSpec,
 } from "./types.ts";
 export {
+  DEFAULT_DPOR_MAX_SCHEDULES,
+  HARD_DPOR_MAX_SCHEDULES,
+  exploreWasmThreadsDpor,
+  type DporExploreOptions,
+  type DporExploreReport,
+} from "./dpor.ts";
+export {
   DEFAULT_MAX_RACE_SHADOW_BYTES,
   MAX_REPORTED_CONFLICTS,
   SparseRaceLinter,
