@@ -128,6 +128,96 @@ function withoutCarriageReturn(text: string): string {
 }
 
 /**
+ * Returns the byte end offset of a leading ELF64 little-endian header + program-header
+ * table (`max(64, e_phoff + e_phentsize * e_phnum)`), or `0` when `bytes` does not start
+ * with a valid ELF64 LE header.
+ *
+ * Used by `lint`, `lint-offsets`, and `fmt` so whole-image ELF `.hex` files do not have
+ * their ELF header and program headers decoded as machine instructions when the author did
+ * not wrap them in an explicit `; data:` / `; code:` pair.
+ */
+export function elfHeaderPrefixEnd(bytes: readonly number[]): number {
+  if (bytes.length < 64) return 0;
+  if (
+    (bytes[0] as number) !== 0x7f ||
+    (bytes[1] as number) !== 0x45 ||
+    (bytes[2] as number) !== 0x4c ||
+    (bytes[3] as number) !== 0x46
+  ) {
+    return 0;
+  }
+  // ELFCLASS64 (2), ELFDATA2LSB (1), EV_CURRENT (1)
+  if ((bytes[4] as number) !== 2 || (bytes[5] as number) !== 1 || (bytes[6] as number) !== 1) {
+    return 0;
+  }
+  const phOffLo =
+    ((bytes[32] as number) |
+      ((bytes[33] as number) << 8) |
+      ((bytes[34] as number) << 16) |
+      ((bytes[35] as number) << 24)) >>>
+    0;
+  const phOffHi =
+    ((bytes[36] as number) |
+      ((bytes[37] as number) << 8) |
+      ((bytes[38] as number) << 16) |
+      ((bytes[39] as number) << 24)) >>>
+    0;
+  const phEntSize = (bytes[54] as number) | ((bytes[55] as number) << 8);
+  const phNum = (bytes[56] as number) | ((bytes[57] as number) << 8);
+  if (phOffHi === 0 && phOffLo >= 64 && phEntSize === 56 && phNum >= 1 && phNum <= 64) {
+    const end = phOffLo + phEntSize * phNum;
+    if (end <= bytes.length) return end;
+  }
+  return 64;
+}
+
+/**
+ * Returns a view of `map` in which lines lying wholly inside a leading ELF64 LE header +
+ * program-header table (`[0, elfHeaderPrefixEnd(map.bytes))`) have `spanKind: "data"`.
+ * Lines at or past `headerEnd` (and non-ELF files) are returned completely unchanged.
+ */
+export function withElfHeaderData(map: ByteSourceMap): ByteSourceMap {
+  const headerEnd = elfHeaderPrefixEnd(map.bytes);
+  if (headerEnd === 0) return map;
+  let changed = false;
+  for (let i = 0; i < map.lines.length; i++) {
+    const rec = map.lines[i] as SourceLine;
+    if (rec.spanKind !== "data" && rec.startByte < headerEnd && rec.endByte <= headerEnd) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return map;
+  const lines: SourceLine[] = [];
+  for (let i = 0; i < map.lines.length; i++) {
+    const rec = map.lines[i] as SourceLine;
+    if (rec.spanKind !== "data" && rec.startByte < headerEnd && rec.endByte <= headerEnd) {
+      lines.push({
+        file: rec.file,
+        line: rec.line,
+        startByte: rec.startByte,
+        endByte: rec.endByte,
+        spanKind: "data",
+        rulerOffset: rec.rulerOffset,
+        label: rec.label,
+        comment: rec.comment,
+        rawText: rec.rawText,
+      });
+    } else {
+      lines.push(rec);
+    }
+  }
+  return {
+    file: map.file,
+    bytes: map.bytes,
+    wordOrder: map.wordOrder,
+    wordOrderLine: map.wordOrderLine,
+    lines,
+    sourceLines: map.sourceLines,
+  };
+}
+
+/**
  * Parses a hex source and frames it by line. The bytes are `parseHexInput`'s bytes; a
  * source it refuses is refused here with the same error.
  */

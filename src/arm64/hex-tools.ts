@@ -32,7 +32,7 @@ import {
   ARM64_REG_V,
   arm64NormalizeReg,
 } from "../verify/isa-arm64.ts";
-import { parseHexWithMap, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
+import { parseHexWithMap, withElfHeaderData, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
 
 /** Hard byte cap for AArch64 hex sources, matching the project image ceiling. */
 export const MAX_ARM64_HEX_BYTES = 1_048_576;
@@ -340,10 +340,11 @@ function firstDifference(left: string, right: string): number {
 
 /** Formats an AArch64 hex source with dual-decoder, byte-preservation, and idempotency gates. */
 export function formatArm64Source(
-  map: ByteSourceMap,
+  rawMap: ByteSourceMap,
   source: string,
   maxOutputChars: number = MAX_ARM64_FMT_OUTPUT_CHARS,
 ): FormatResult {
+  const map = withElfHeaderData(rawMap);
   const decoded = decodeArm64Spans(map);
   if (decoded.ok === false) {
     return { ok: false, code: decoded.code, message: decoded.message, line: decoded.line };
@@ -364,19 +365,20 @@ export function formatArm64Source(
       line: reparsed.error.line,
     };
   }
-  if (sameBytes(reparsed.map.bytes, map.bytes) === false) {
+  const reparsedMap = withElfHeaderData(reparsed.map);
+  if (sameBytes(reparsedMap.bytes, map.bytes) === false) {
     return {
       ok: false,
       code: "format-byte-change",
       message:
-        "the formatted source would hold " + String(reparsed.map.bytes.length) + " bytes, not " +
+        "the formatted source would hold " + String(reparsedMap.bytes.length) + " bytes, not " +
         String(map.bytes.length),
       line: null,
     };
   }
 
-  const redecoded = decodeArm64Spans(reparsed.map);
-  const secondRender = redecoded.ok ? renderArm64(redecoded.spans, reparsed.map, maxOutputChars) : null;
+  const redecoded = decodeArm64Spans(reparsedMap);
+  const secondRender = redecoded.ok ? renderArm64(redecoded.spans, reparsedMap, maxOutputChars) : null;
   if (secondRender !== null && secondRender.ok === false) {
     return secondRender;
   }
@@ -3121,11 +3123,12 @@ function checkArm64AlignmentAdvisories(
 
 /** Lints an AArch64 hex source: offset/branch checks, dual-decoder gate, comment claims, register widths, sp/xzr traps, Newton aliasing, call clobbers, and alignment advisories. */
 export function lintArm64Source(
-  map: ByteSourceMap,
+  rawMap: ByteSourceMap,
   base: number | null = null,
   maxCallClobberWork: number = MAX_ARM64_CALL_CLOBBER_WORK,
   suppressVerifierDupes: boolean = false,
 ): LintOutcome {
+  const map = withElfHeaderData(rawMap);
   const decoded = decodeArm64Spans(map);
   if (decoded.ok === false) {
     return { ok: false, code: decoded.code, message: decoded.message, line: decoded.line };
