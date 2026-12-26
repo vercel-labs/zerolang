@@ -217,6 +217,23 @@ This build implements:
   `prove-havoc-inconclusive` unless interference-injector replay reproduces a concrete trap).
   Constant-time checking (`--mode side-channel`) unconditionally refuses all shared-memory modules
   (`ct-shared-memory-unsupported`).
+- Opt-in WebAssembly Tail Calls (`--wasm-features tail-call`): disabled by default across every
+  decoder, validator, verifier, interpreter, catalog verifier, hex tool, and prover entrypoint
+  (refusing `0x12` and `0x13` with `wasm-unknown-opcode` and additive `requiredFeature: "tail-call"`
+  when omitted). When `--wasm-features tail-call` is explicitly supplied, `0x12 return_call` and
+  `0x13 return_call_indirect` are accepted across both independent decoders, all three validators
+  (requiring exact callee-result match against the enclosing function's return types even in
+  unreachable code), the static verifier, the stepping interpreter (performing O(1) in-place frame
+  replacement without consuming `maxCallDepth` and forwarding host tail calls to the predecessor
+  activation), hex tools, index/search/slice, trace/profile/fuzz/coverage, and catalog bundles that
+  declare `"wasm_features": ["tail-call"]`. Typed function references (`0x14 call_ref` and
+  `0x15 return_call_ref`) remain refused unconditionally. In the static leaf/module verifier,
+  tail-call edges participate in the unified call graph (`internallyCalled`, entry ABI eligibility,
+  start-function reachability, cumulative `memory.grow` accounting, and acyclicity), so verified
+  modules accept acyclic sibling/handoff tail calls while refusing cyclic tail recursion and
+  threaded dispatch loops (`call-cycle`). Functional proofs currently refuse tail calls with
+  `prove-unmodeled-insn`, and constant-time proofs (`--mode side-channel` and `--mode full` with
+  secrets) refuse tail calls with `ct-tail-call-unsupported`.
 
 This build does not wire any wasm target into the project commands. `zero new --template wasm32-*` /
 `wasm64-*`, `zero create --target wasm32-*` / `wasm64-*`, `zero write`, `zero edit`, `zero verify --project`,

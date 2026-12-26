@@ -185,7 +185,37 @@ export type WasmLeafFacts = {
   memoryBytes: number;
   /** Statically proved upper bound on cumulative `memory.grow` pages performed by this function/module. */
   maxGrowPages?: number;
+  /** Emitted only when `return_call` or `return_call_indirect` is verified. */
+  usesTailCalls?: true;
 };
+
+type WasmCallEdge =
+  | { readonly kind: "direct"; readonly target: number; readonly isTail: boolean }
+  | { readonly kind: "indirect"; readonly tableIdx: number; readonly typeIdx: number; readonly isTail: boolean };
+
+/** Shared call-edge classifier used by both the module pre-pass and the body verifier. */
+function callEdgesOf(insn: WasmInsn): WasmCallEdge | null {
+  if ((insn.opcode === 0x10 || insn.opcode === 0x12) && insn.imm.kind === "u32") {
+    return { kind: "direct", target: insn.imm.value, isTail: insn.opcode === 0x12 };
+  }
+  if ((insn.opcode === 0x11 || insn.opcode === 0x13) && insn.imm.kind === "call_indirect") {
+    return {
+      kind: "indirect",
+      tableIdx: insn.imm.tableIndex,
+      typeIdx: insn.imm.typeIndex,
+      isTail: insn.opcode === 0x13,
+    };
+  }
+  return null;
+}
+
+function valTypeListEqual(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 export type WasmWaivedSite = {
   funcIndex: number;
@@ -3473,6 +3503,7 @@ function verifyFunctionBody(
     let memOpCount = 0;
     let peakStack = 0;
     let usesSimd = false;
+    let usesTailCalls = false;
     let writesMemory = false;
     let totalGrownPages = 0;
     let failure: Failure | null = null;
@@ -4133,9 +4164,10 @@ const MAX_LOOP_BACK_EDGES = 256;
         popVals(fnResults, insn);
         if (failure !== null) break;
         setUnreachable();
-      } else if (op === 0x10) {
+      } else if (op === 0x10 || op === 0x12) {
+        const isTail = op === 0x12;
         if (insn.imm.kind !== "u32") {
-          fail("wasm-invalid-immediate", "expected func index for call", insn, "decoding");
+          fail("wasm-invalid-immediate", isTail ? "expected func index for return_call" : "expected func index for call", insn, "decoding");
           break;
         }
         const calleeIdx = insn.imm.value;
@@ -4143,9 +4175,22 @@ const MAX_LOOP_BACK_EDGES = 256;
         if (callee === undefined) {
           fail(
             "call-target-unknown",
-            `direct call to unknown function index ${String(calleeIdx)}`,
+            `direct ${isTail ? "tail " : ""}call to unknown function index ${String(calleeIdx)}`,
             insn,
             "acyclic-calls",
+          );
+          break;
+        }
+        const cParams: number[] = [];
+        for (let i = 0; i < callee.params.length; i++) cParams.push(valTypeCode(callee.params[i]!));
+        const cResults: number[] = [];
+        for (let i = 0; i < callee.results.length; i++) cResults.push(valTypeCode(callee.results[i]!));
+        if (isTail && !valTypeListEqual(cResults, fnResults)) {
+          fail(
+            "wasm-type-mismatch",
+            "type mismatch: return_call callee result types do not match caller function return types",
+            insn,
+            "type-safety",
           );
           break;
         }
@@ -4167,10 +4212,6 @@ const MAX_LOOP_BACK_EDGES = 256;
           );
           break;
         }
-        const cParams: number[] = [];
-        for (let i = 0; i < callee.params.length; i++) cParams.push(valTypeCode(callee.params[i]!));
-        const cResults: number[] = [];
-        for (let i = 0; i < callee.results.length; i++) cResults.push(valTypeCode(callee.results[i]!));
         const argVals = popValsWithAbs(cParams, insn);
         if (failure !== null) break;
         if (
@@ -4249,12 +4290,25 @@ const MAX_LOOP_BACK_EDGES = 256;
             }
           }
         }
-        pushValsTop(cResults, insn);
+        if (isTail) {
+          usesTailCalls = true;
+          setUnreachable();
+        } else {
+          pushValsTop(cResults, insn);
+        }
         callCount += 1;
         if (directCalls.indexOf(calleeIdx) < 0) directCalls.push(calleeIdx);
-      } else if (op === 0x11) {
+      } else if (op === 0x11 || op === 0x13) {
+        const isTailIndirect = op === 0x13;
         if (insn.imm.kind !== "call_indirect") {
-          fail("wasm-invalid-immediate", "call_indirect requires (typeIdx, tableIdx) immediate", insn, "decoding");
+          fail(
+            "wasm-invalid-immediate",
+            isTailIndirect
+              ? "return_call_indirect requires (typeIdx, tableIdx) immediate"
+              : "call_indirect requires (typeIdx, tableIdx) immediate",
+            insn,
+            "decoding",
+          );
           break;
         }
         const typeIdx = insn.imm.typeIndex;
@@ -4279,6 +4333,15 @@ const MAX_LOOP_BACK_EDGES = 256;
         for (let i = 0; i < sigType.params.length; i++) cParams.push(valTypeCode(sigType.params[i]!));
         const cResults: number[] = [];
         for (let i = 0; i < sigType.results.length; i++) cResults.push(valTypeCode(sigType.results[i]!));
+        if (isTailIndirect && !valTypeListEqual(cResults, fnResults)) {
+          fail(
+            "wasm-type-mismatch",
+            "type mismatch: return_call_indirect callee result types do not match caller function return types",
+            insn,
+            "type-safety",
+          );
+          break;
+        }
         const argVals = popValsWithAbs(cParams, insn);
         if (failure !== null) break;
 
@@ -4551,7 +4614,12 @@ const MAX_LOOP_BACK_EDGES = 256;
             }
           }
         }
-        pushValsTop(cResults, insn);
+        if (isTailIndirect) {
+          usesTailCalls = true;
+          setUnreachable();
+        } else {
+          pushValsTop(cResults, insn);
+        }
         callCount += 1;
         indirectCallCount += 1;
       } else if (op === 0x1a) {
@@ -5844,6 +5912,7 @@ const MAX_LOOP_BACK_EDGES = 256;
         writesMemory,
         memoryBytes: memories.length > 0 ? memories[0]!.minBytes : 0,
         maxGrowPages: totalGrownPages,
+        ...(usesTailCalls ? { usesTailCalls: true as const } : {}),
       };
     }
   }
@@ -6128,6 +6197,7 @@ export type WasmModuleVerifyCliFlags = {
   workerOnly: boolean;
   allowBoundedMemoryGrow?: boolean;
   hostImports?: readonly BrowserHostImportSpec[];
+  features?: WasmFeatureSet;
 };
 
 export type WasmModuleVerifyOptionsBuildResult =
@@ -6163,6 +6233,7 @@ export function buildWasmModuleVerifyOptions(
       workerOnly: flags.workerOnly,
       allowBoundedMemoryGrow: flags.allowBoundedMemoryGrow === true,
       hostImports: flags.hostImports,
+      features: flags.features,
     },
   };
 }
@@ -6925,22 +6996,25 @@ export function verifyWasmModuleLeaf(
           else if (insn.imm.kind === "u32_pair") mutatedTables.add(sub === 12 ? insn.imm.second : insn.imm.first);
           else mutatedTables.add(-1);
         }
-      } else if (insn.opcode === 0x10 && insn.imm.kind === "u32") {
-        const target = insn.imm.value;
-        if (!seenCalls.has(target)) {
-          seenCalls.add(target);
-          calls.push(target);
-        }
-      } else if (insn.opcode === 0x11 && insn.imm.kind === "call_indirect") {
-        referencedIndirectTables.add(insn.imm.tableIndex);
-        const siteKey = String(insn.imm.tableIndex) + ":" + String(insn.imm.typeIndex);
-        if (!seenIndirect.has(siteKey)) {
-          seenIndirect.add(siteKey);
-          indirectSites.push({
-            tableIdx: insn.imm.tableIndex,
-            typeIdx: insn.imm.typeIndex,
-            offset: insn.offset,
-          });
+      } else {
+        const edge = callEdgesOf(insn);
+        if (edge !== null && edge.kind === "direct") {
+          const target = edge.target;
+          if (!seenCalls.has(target)) {
+            seenCalls.add(target);
+            calls.push(target);
+          }
+        } else if (edge !== null && edge.kind === "indirect") {
+          referencedIndirectTables.add(edge.tableIdx);
+          const siteKey = String(edge.tableIdx) + ":" + String(edge.typeIdx);
+          if (!seenIndirect.has(siteKey)) {
+            seenIndirect.add(siteKey);
+            indirectSites.push({
+              tableIdx: edge.tableIdx,
+              typeIdx: edge.typeIdx,
+              offset: insn.offset,
+            });
+          }
         }
       }
       if (insn.opcode === 0xfc && insn.subOpcode === 15) {
@@ -7750,6 +7824,7 @@ export function verifyWasmModuleLeaf(
     if (res.facts.maxStackDepth > combined.maxStackDepth) combined.maxStackDepth = res.facts.maxStackDepth;
     if (res.facts.usesSimd) combined.usesSimd = true;
     if (res.facts.writesMemory) combined.writesMemory = true;
+    if (res.facts.usesTailCalls) combined.usesTailCalls = true;
   }
 
   const hasEntryOrStart =

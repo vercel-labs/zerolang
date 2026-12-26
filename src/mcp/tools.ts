@@ -190,6 +190,12 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
         description: "Path to a binary .wasm module for target wasm32 or wasm64",
       },
       {
+        flag: "wasm-features",
+        prop: "wasm_features",
+        kind: "string",
+        description: "Comma-separated opt-in WebAssembly features for wasm targets (e.g. tail-call)",
+      },
+      {
         flag: "func",
         prop: "func",
         kind: "string",
@@ -391,6 +397,12 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
         description: "Target architecture (default: linux-x86_64)",
       },
       {
+        flag: "wasm-features",
+        prop: "wasm_features",
+        kind: "string",
+        description: "Comma-separated opt-in WebAssembly features for wasm targets (e.g. tail-call)",
+      },
+      {
         flag: "scope",
         prop: "scope",
         kind: "string",
@@ -453,6 +465,12 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
         enumValues: FULL_TARGET_VALUES,
         description: "Target architecture override for file mode or validation against project target",
       },
+      {
+        flag: "wasm-features",
+        prop: "wasm_features",
+        kind: "string",
+        description: "Comma-separated opt-in WebAssembly features for wasm targets (e.g. tail-call)",
+      },
     ],
   },
   {
@@ -476,6 +494,12 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
         kind: "string",
         enumValues: HEX_INDEX_TARGET_VALUES,
         description: "Target architecture (default: linux-x86_64)",
+      },
+      {
+        flag: "wasm-features",
+        prop: "wasm_features",
+        kind: "string",
+        description: "Comma-separated opt-in WebAssembly features for wasm targets (e.g. tail-call)",
       },
       {
         flag: "base",
@@ -578,6 +602,12 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
         kind: "string",
         enumValues: HEX_INDEX_TARGET_VALUES,
         description: "Target architecture (default: linux-x86_64)",
+      },
+      {
+        flag: "wasm-features",
+        prop: "wasm_features",
+        kind: "string",
+        description: "Comma-separated opt-in WebAssembly features for wasm targets (e.g. tail-call)",
       },
       {
         flag: "base",

@@ -29,6 +29,7 @@ import { LEAF_ARM64_PROFILE, arm64NormalizeReg, arm64ProfileById } from "../../v
 import { parseHexInput } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import { decodeWasmModule } from "../../wasm/decode.ts";
+import { hasAnyWasmFeature, parseWasmFeaturesFromArgv } from "../../wasm/types.ts";
 import {
   WASM32_SIMD_PROFILE,
   WASM32_THREADS_PROFILE,
@@ -1737,6 +1738,14 @@ function prepareProve(
   if (fpModel === "opaque-bv" && !isWasmTarget) {
     return donePrep(usageError("--fp-model opaque-bv requires a WebAssembly target (--target wasm32|wasm64|wasm32-threads|wasm64-threads)"));
   }
+  const parsedWasmFeatures = parseWasmFeaturesFromArgv(args);
+  if (parsedWasmFeatures.ok === false) {
+    return donePrep(usageError("prove: " + parsedWasmFeatures.message));
+  }
+  const wasmFeatures = parsedWasmFeatures.features;
+  if (hasAnyWasmFeature(wasmFeatures) && !isWasmTarget) {
+    return donePrep(usageError("--wasm-features requires a WebAssembly target (--target wasm32|wasm64|wasm32-threads|wasm64-threads)"));
+  }
   const wasmPath = flagValue(flags, "wasm");
   const funcSelector = flagValue(flags, "func");
   if (isWasmTarget && (funcSelector === null || funcSelector.length === 0)) {
@@ -2185,7 +2194,7 @@ function prepareProve(
         ? (isWasm64 ? WASM64_THREADS_PROFILE : WASM32_THREADS_PROFILE)
         : (isWasm64 ? WASM64_BROWSER_PROFILE : WASM32_SIMD_PROFILE);
       if (!isWasmThreadsTarget) {
-        const decWasm = decodeWasmModule(routineBytes, { simd: true, memory64: isWasm64 });
+        const decWasm = decodeWasmModule(routineBytes, { simd: true, memory64: isWasm64, features: wasmFeatures });
         let resolvedWasmSelector: string | number = funcSelector as string;
         if (decWasm.ok) {
           const resFunc = resolveWasmFuncBody(decWasm.module, funcSelector as string);
@@ -2209,6 +2218,7 @@ function prepareProve(
         const wasmLeafCheck = verifyWasmModuleLeaf(routineBytes, {
           profile: wasmLeafProfile,
           funcSelector: resolvedWasmSelector,
+          features: wasmFeatures,
         });
         if (!wasmLeafCheck.ok) {
           return donePrep(
@@ -2237,6 +2247,7 @@ function prepareProve(
                 parsedSpec.spec,
                 hints,
                 ctModel as WasmThreadsCtModelId,
+                wasmFeatures,
               )
             : verifySideChannelWasm32Threads(
                 routineBytes,
@@ -2244,6 +2255,7 @@ function prepareProve(
                 parsedSpec.spec,
                 hints,
                 ctModel as WasmThreadsCtModelId,
+                wasmFeatures,
               ))
         : isWasm64
           ? verifySideChannelWasm64(
@@ -2252,6 +2264,7 @@ function prepareProve(
               parsedSpec.spec,
               hints,
               ctModel as Wasm64CtModelId,
+              wasmFeatures,
             )
           : verifySideChannelWasm32(
               routineBytes,
@@ -2259,6 +2272,7 @@ function prepareProve(
               parsedSpec.spec,
               hints,
               ctModel as Wasm32CtModelId,
+              wasmFeatures,
             );
       if (!scRes.ok) {
         return donePrep(
@@ -2827,20 +2841,24 @@ function prepareProve(
           blockingContext,
           concurrencyModel,
           fpModel,
+          features: wasmFeatures,
         })
       : target === "wasm32-threads"
         ? emitWasm32ThreadsProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel", {
             blockingContext,
             concurrencyModel,
             fpModel,
+            features: wasmFeatures,
           })
         : target === "wasm64"
           ? emitWasm64ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel", {
               fpModel,
+              features: wasmFeatures,
             })
           : target === "wasm32"
             ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel", {
                 fpModel,
+                features: wasmFeatures,
               })
             : target === "linux-aarch64"
           ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow)

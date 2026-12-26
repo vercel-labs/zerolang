@@ -849,6 +849,45 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
       popVals(sig.params, off);
       if (errMsg !== "") break;
       pushVals(sig.results, off);
+    } else if (op === 0x12) {
+      // return_call
+      const callee = ctx.funcs[insn.immA];
+      if (callee === undefined) {
+        failAt(`unknown function index ${insn.immA}`, off);
+        break;
+      }
+      if (!typeListEqual(callee.results, fnSig.results)) {
+        failAt("type mismatch: return_call callee result types do not match caller function return types", off);
+        break;
+      }
+      popVals(callee.params, off);
+      if (errMsg !== "") break;
+      setUnreachable();
+    } else if (op === 0x13) {
+      // return_call_indirect
+      const sig = ctx.types[insn.immA];
+      if (sig === undefined) {
+        failAt(`unknown type index ${insn.immA}`, off);
+        break;
+      }
+      const tbl = ctx.tables[insn.immB];
+      if (tbl === undefined) {
+        failAt(`unknown table index ${insn.immB}`, off);
+        break;
+      }
+      if (tbl.elemType !== VAL_FUNCREF) {
+        failAt("return_call_indirect requires a funcref table", off);
+        break;
+      }
+      if (!typeListEqual(sig.results, fnSig.results)) {
+        failAt("type mismatch: return_call_indirect callee result types do not match caller function return types", off);
+        break;
+      }
+      popExpect(VAL_I32, off);
+      if (errMsg !== "") break;
+      popVals(sig.params, off);
+      if (errMsg !== "") break;
+      setUnreachable();
     } else if (op === 0x1a) {
       // drop
       popVal(off);

@@ -149,6 +149,8 @@ export type WasmModuleFacts = {
   usesSharedMemory: boolean;
   usesAtomics: boolean;
   allPaddedSizes: boolean;
+  /** Emitted only when the module contains `return_call` or `return_call_indirect`. */
+  usesTailCalls?: true;
 };
 
 export type WasmValidateResult = {
@@ -205,6 +207,7 @@ type ValidatorCtx = {
   usesSimd: boolean;
   usesMemoryGrow: boolean;
   usesAtomics: boolean;
+  usesTailCalls: boolean;
 };
 
 function valTypeName(code: number): string {
@@ -1317,6 +1320,53 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
       popVals(sig.params, insn);
       if (failure !== null) break;
       pushVals(sig.results, insn);
+    } else if (op === 0x12) {
+      if (insn.imm.kind !== "u32") {
+        fail("wasm-invalid-immediate", "expected func index for return_call", insn);
+        break;
+      }
+      const callee = ctx.funcs[insn.imm.value];
+      if (callee === undefined) {
+        fail("wasm-unknown-func", `unknown function index ${String(insn.imm.value)}`, insn);
+        break;
+      }
+      if (!typeListEqual(callee.results, fnSig.results)) {
+        fail("wasm-type-mismatch", "type mismatch: return_call callee result types do not match caller function return types", insn);
+        break;
+      }
+      ctx.usesTailCalls = true;
+      popVals(callee.params, insn);
+      if (failure !== null) break;
+      setUnreachable();
+    } else if (op === 0x13) {
+      if (insn.imm.kind !== "call_indirect") {
+        fail("wasm-invalid-immediate", "expected return_call_indirect immediate", insn);
+        break;
+      }
+      const sig = ctx.types[insn.imm.typeIndex];
+      if (sig === undefined) {
+        fail("wasm-unknown-type", `unknown type index ${String(insn.imm.typeIndex)}`, insn);
+        break;
+      }
+      const tbl = ctx.tables[insn.imm.tableIndex];
+      if (tbl === undefined) {
+        fail("wasm-unknown-table", `unknown table index ${String(insn.imm.tableIndex)}`, insn);
+        break;
+      }
+      if (tbl.elemType !== VAL_FUNCREF) {
+        fail("wasm-type-mismatch", "return_call_indirect requires a funcref table", insn);
+        break;
+      }
+      if (!typeListEqual(sig.results, fnSig.results)) {
+        fail("wasm-type-mismatch", "type mismatch: return_call_indirect callee result types do not match caller function return types", insn);
+        break;
+      }
+      ctx.usesTailCalls = true;
+      popExpect(VAL_I32, insn);
+      if (failure !== null) break;
+      popVals(sig.params, insn);
+      if (failure !== null) break;
+      setUnreachable();
     } else if (op === 0x1a) {
       popVal(insn);
     } else if (op === 0x1b) {
@@ -2583,6 +2633,7 @@ export function validateDecodedWasmModule(
     usesSimd,
     usesMemoryGrow: false,
     usesAtomics: false,
+    usesTailCalls: false,
   };
 
   for (let i = 0; i < mod.codes.length; i++) {
@@ -2650,6 +2701,7 @@ export function validateDecodedWasmModule(
       usesSharedMemory,
       usesAtomics: ctx.usesAtomics,
       allPaddedSizes,
+      ...(ctx.usesTailCalls ? { usesTailCalls: true as const } : {}),
     },
     oracle: { used: false, name: null, checked: 0 },
     disagreements: [],
