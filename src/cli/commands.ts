@@ -316,7 +316,8 @@ export const USAGE = [
   "                                          verify a whole project (ELF, ranges, exceptions, and optional lint)",
   "  zero audit --project <dir> [--source <hex>] [--fuzz-report <json>] [--json]",
   "                                          audit exceptions.json and inline @unsafe markers against app bytes",
-  "  zero verify-leaf --hex \"<hex>\" [--calls <json>] [--json]  verify one leaf from hex bytes",
+  "  zero verify-leaf (--hex \"<hex>\" | --file <path> | --elf <path> --symbol <name>) [--calls <json>] [--json]",
+  "                                          verify one leaf from hex bytes or an ELF64 function symbol",
   "  zero verify-elf --elf <path> --project <dir> [--json]",
   "                                          verify a whole static ELF64 image",
   "  zero lint-offsets --file <path> [--base <hex>] [--scope <spec>] [--json]",
@@ -366,8 +367,8 @@ export const USAGE = [
   "                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)",
   "  zero coverage (report|show|export|merge) --project <dir> --counters <file-or-dir>...",
   "                                          [experimental] report, annotate, export (lcov/json), or merge machine-code counters",
-  "  zero symbols --elf <path> [--match <substring>] [--json]",
-  "                                          list function symbols and audit PT_LOAD and dynamic relocations in an ELF64 binary",
+  "  zero symbols --elf <path> [--match <substring>] [--extract <name> [--symbol-va <va>] [--out <file>] [--raw]] [--json]",
+  "                                          list or extract function symbols and audit PT_LOAD and dynamic relocations in an ELF64 binary",
   "",
   "  zero --version [--json]                 version, target profile, and leaf ABI",
   "  zero --help    [--json]                 this message, or the command list as JSON",
@@ -4050,6 +4051,30 @@ function wasmProfileCommand(args: Args): number {
     argValues.push(parsed);
   }
 
+  const argvValues = flagValues(args, "argv");
+  const fixtureDir = flagValue(args, "fixture-dir");
+  let wasiTestSeed: number | null = null;
+  const seedText = flagValue(args, "wasi-test-seed");
+  if (seedText !== null) {
+    const parsed = offsetNumber(seedText);
+    if (parsed === null) return usageError("invalid --wasi-test-seed value: " + seedText);
+    wasiTestSeed = parsed;
+  }
+  let stdoutCap: number | undefined;
+  const stdoutCapText = flagValue(args, "stdout-cap");
+  if (stdoutCapText !== null) {
+    const parsed = offsetNumber(stdoutCapText);
+    if (parsed === null || parsed > 65536) return usageError("invalid --stdout-cap value (must be 0..65536): " + stdoutCapText);
+    stdoutCap = parsed;
+  }
+  let stderrCap: number | undefined;
+  const stderrCapText = flagValue(args, "stderr-cap");
+  if (stderrCapText !== null) {
+    const parsed = offsetNumber(stderrCapText);
+    if (parsed === null || parsed > 65536) return usageError("invalid --stderr-cap value (must be 0..65536): " + stderrCapText);
+    stderrCap = parsed;
+  }
+
   const read = readWasmFileBounded(wasmPath, MAX_DECODE_MODULE_BYTES);
   if (read.ok === false) {
     if (read.kind === "too-large") {
@@ -4108,6 +4133,11 @@ function wasmProfileCommand(args: Args): number {
     maxMemoryBytes,
     maxCallDepth,
     features: parsedWasmFeatures.features,
+    argv: argvValues,
+    fixtureDir,
+    wasiTestSeed,
+    stdoutCap,
+    stderrCap,
   });
   emit(JSON.stringify(report, null, 2));
   return report.ok ? EXIT_OK : EXIT_REJECTED;

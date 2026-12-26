@@ -542,6 +542,52 @@ export const X64_DOITM_V2_EXTENSIONS: readonly X64V2LatencyRow[] = [
   { opClass: "crypto", opName: "sha256rnds2", countForm: "any", doitmV2: "fixed_all" },
   { opClass: "crypto", opName: "sha256msg1", countForm: "any", doitmV2: "fixed_all" },
   { opClass: "crypto", opName: "sha256msg2", countForm: "any", doitmV2: "fixed_all" },
+
+  // SSE3 / SSSE3 / SSE4.1 / SSE4.2 (Intel ID 768547 rev 2026-02-23)
+  { opClass: "sse_mov", opName: "lddqu", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "movddup", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "movsldup", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "movshdup", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "palignr", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_shuffle", opName: "pblendw", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "phaddw", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "phaddd", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "pmaddubsw", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "phsubw", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "phsubd", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "psignb", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "psignw", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "psignd", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "pabsb", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "pabsw", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "pabsd", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "pminsb", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "pminsd", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "pminuw", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "pminud", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "pmaxsb", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "pmaxsd", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "pmaxuw", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "pmaxud", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_arith", opName: "pmulld", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_cmp", opName: "ptest", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_cmp", opName: "pcmpeqq", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_cmp", opName: "pcmpgtq", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_pack", opName: "packusdw", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_cvt", opName: "pmovsxbw", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_cvt", opName: "pmovsxbd", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_cvt", opName: "pmovsxbq", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_cvt", opName: "pmovsxwd", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_cvt", opName: "pmovsxwq", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_cvt", opName: "pmovsxdq", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_cvt", opName: "pmovzxbw", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_cvt", opName: "pmovzxbd", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_cvt", opName: "pmovzxbq", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_cvt", opName: "pmovzxwd", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_cvt", opName: "pmovzxwq", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sse_cvt", opName: "pmovzxdq", countForm: "any", doitmV2: "fixed_all" },
+  // SSE4.2 CRC32 is NOT listed in Intel ID 768547 (rev 2026-02-23): fails closed on Secret operands.
+  { opClass: "crc32", opName: "crc32", countForm: "any", doitmV2: "variable" },
 ];
 
 function assertX64CtModel(model: CtModelId): X64CtModelId {
@@ -765,7 +811,7 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
     cls === "mov" || cls === "movzx" || cls === "movsx" || cls === "lea" ||
     cls === "push" || cls === "pop" || cls === "nop" || cls === "cet_endbr" ||
     cls === "xchg" || cls === "cdq" || cls === "jmp" || cls === "ret" ||
-    cls === "bswap" || cls === "crypto" ||
+    cls === "bswap" || cls === "crypto" || cls === "crc32" ||
     cls === "sse_mov" || cls === "sse_bitwise" || cls === "sse_arith" ||
     cls === "sse_cvt" || cls === "sse_shift" || cls === "sse_shuffle" ||
     cls === "sse_pack" || cls === "sse_bitmask" ||
@@ -786,7 +832,7 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
   }
 
   if (cls === "sse_cmp") {
-    if (op === "ucomiss" || op === "comiss" || op === "ucomisd" || op === "comisd") return FLAGS_ARITH_ALL;
+    if (op === "ucomiss" || op === "comiss" || op === "ucomisd" || op === "comisd" || op === "ptest") return FLAGS_ARITH_ALL;
     return FLAGS_NONE;
   }
 
