@@ -11,8 +11,9 @@ import {
   LAYOUT_SAMPLES_JSON_SCHEMA,
   parseLayoutOffsets,
   parseLayoutSamplesJson,
+  runLeafLayoutSweep,
 } from "../src/profile/layout-sensitivity.ts";
-import { DEFAULT_LIMITS, guestArguments } from "../src/host/guest-exec.ts";
+import { DEFAULT_LIMITS, guestArguments, isArm64EmuBackend } from "../src/host/guest-exec.ts";
 
 test("layout-sensitivity: detects 15% code-layout variance with low within-offset noise", () => {
   const report = analyzeLayoutSamples(
@@ -58,6 +59,29 @@ test("layout-sensitivity: distinguishes layout-stable and noisy-host distributio
   );
   assert.equal(noisy.layout_sensitive, false);
   assert.equal(noisy.diagnosis, "noisy-host");
+
+  // Regression: when spread < threshold (1%) but within-offset noise (20% CV) overwhelms threshold (5%),
+  // the host is noisy and MUST NOT be reported as layout-stable.
+  const noisyLowSpread = analyzeLayoutSamples(
+    [
+      { offset: 0, samples_ns: [700, 1000, 1300, 800, 1200] },
+      { offset: 32, samples_ns: [710, 1010, 1310, 810, 1210] },
+    ],
+    { mode: "samples", thresholdPct: 5 },
+  );
+  assert.equal(noisyLowSpread.layout_sensitive, false);
+  assert.equal(noisyLowSpread.diagnosis, "noisy-host");
+});
+
+test("layout-sensitivity: refuses live sweep when target falls back to AArch64 emulator", () => {
+  if (!isArm64EmuBackend("linux-aarch64")) return;
+  const res = runLeafLayoutSweep(
+    new Uint8Array([0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6]),
+    new Uint8Array(0),
+    { offsets: [0, 16], repeats: 2, targetArch: "linux-aarch64" },
+  );
+  assert.equal(res.ok, false);
+  if (!res.ok) assert.equal(res.code, "layout-emulator-unsupported");
 });
 
 test("layout-sensitivity: guestArguments forwards --code-va for unmodified leaf alignment sweeps", () => {
@@ -125,13 +149,14 @@ test("layout-sensitivity: CLI zero profile --layout-check --layout-input and neg
     );
     assert.notEqual(linkRes.status, 0, "symlinked layout-input must be refused");
 
-    // Negative control 2: unaligned or single offset refused
+    // Negative control 2: unaligned, single, or oversized offset list refused
     assert.equal(parseLayoutOffsets("0,3").ok, false);
     assert.equal(parseLayoutOffsets("0").ok, false);
     assert.equal(parseLayoutOffsets("0,4096").ok, false);
+    assert.equal(parseLayoutOffsets("0,".repeat(600) + "16").ok, false);
     assert.equal(parseLayoutOffsets("0,0x10,32").ok, true);
 
-    // Negative control 3: invalid JSON schema / non-positive sample refused
+    // Negative control 3: invalid JSON schema / non-positive / overflow sample refused
     assert.equal(parseLayoutSamplesJson(JSON.stringify({ schema: "wrong", offsets: [] })).ok, false);
     assert.equal(
       parseLayoutSamplesJson(
@@ -139,6 +164,18 @@ test("layout-sensitivity: CLI zero profile --layout-check --layout-input and neg
           schema: LAYOUT_SAMPLES_JSON_SCHEMA,
           offsets: [
             { offset: 0, samples_ns: [0, 10] },
+            { offset: 16, samples_ns: [10, 10] },
+          ],
+        }),
+      ).ok,
+      false,
+    );
+    assert.equal(
+      parseLayoutSamplesJson(
+        JSON.stringify({
+          schema: LAYOUT_SAMPLES_JSON_SCHEMA,
+          offsets: [
+            { offset: 0, samples_ns: [1e200, 10] },
             { offset: 16, samples_ns: [10, 10] },
           ],
         }),

@@ -13,16 +13,19 @@
  * (`layout-sensitive`, `layout-stable`, or `noisy-host`).
  */
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "../catalog/json.ts";
-import { DEFAULT_LIMITS, runGuest, type GuestLimits } from "../host/guest-exec.ts";
+import { DEFAULT_LIMITS, isArm64EmuBackend, runGuest, type GuestLimits } from "../host/guest-exec.ts";
 
 export const LAYOUT_REPORT_SCHEMA = "zero-layout-sensitivity-v1";
 export const LAYOUT_SAMPLES_JSON_SCHEMA = "zero-layout-samples-v1";
-export const MAX_LAYOUT_FILE_BYTES = 16 * 1024 * 1024;
+export const MAX_LAYOUT_FILE_BYTES = 4 * 1024 * 1024;
 export const MAX_LAYOUT_OFFSETS = 32;
 export const MAX_SAMPLES_PER_OFFSET = 10_000;
+export const MAX_TOTAL_LAYOUT_SAMPLES = 100_000;
+export const MAX_SAMPLE_NS = 1e15;
+export const MAX_LAYOUT_LIVE_RUNS = 256;
 export const DEFAULT_LAYOUT_OFFSETS: readonly number[] = [0, 16, 32, 48, 64, 96, 128, 192];
 export const DEFAULT_LAYOUT_REPEATS = 5;
-export const MAX_LAYOUT_REPEATS = 200;
+export const MAX_LAYOUT_REPEATS = 64;
 export const DEFAULT_THRESHOLD_PCT = 5;
 export const LAYOUT_SWEEP_BASE_VA = 0x10000;
 
@@ -98,7 +101,11 @@ export type LeafLayoutSweepResult =
   | LayoutSensitivityReport
   | {
       readonly ok: false;
-      readonly code: "layout-guest-failed" | "layout-result-mismatch" | "layout-invalid";
+      readonly code:
+        | "layout-guest-failed"
+        | "layout-result-mismatch"
+        | "layout-invalid"
+        | "layout-emulator-unsupported";
       readonly message: string;
       readonly offset?: number;
     };
@@ -110,7 +117,7 @@ function roundTo(val: number, decimals: number): number {
 
 function asPositiveFiniteNum(val: JsonValue | null): number | null {
   if (val === null || val.kind !== "num") return null;
-  return Number.isFinite(val.value) && val.value > 0 ? val.value : null;
+  return Number.isFinite(val.value) && val.value > 0 && val.value <= MAX_SAMPLE_NS ? val.value : null;
 }
 
 /**
@@ -119,6 +126,9 @@ function asPositiveFiniteNum(val: JsonValue | null): number | null {
  * strictly below 4096 (single-page alignment sweep), and at most `MAX_LAYOUT_OFFSETS`.
  */
 export function parseLayoutOffsets(text: string): LayoutOffsetsParseResult {
+  if (text.length > 1024) {
+    return { ok: false, message: "layout offsets string exceeds 1024 character limit" };
+  }
   const parts = text.split(",");
   const offsets: number[] = [];
   const seen = new Set<number>();
@@ -158,6 +168,13 @@ export function parseLayoutOffsets(text: string): LayoutOffsetsParseResult {
  * Parses a `zero-layout-samples-v1` JSON document using the statically compiled JSON parser.
  */
 export function parseLayoutSamplesJson(text: string): LayoutParseResult {
+  if (text.length > MAX_LAYOUT_FILE_BYTES) {
+    return {
+      ok: false,
+      code: "layout-invalid",
+      message: `layout samples JSON exceeds ${String(MAX_LAYOUT_FILE_BYTES)} bytes`,
+    };
+  }
   const parsed = parseJson(text);
   if (parsed.ok === false) {
     return { ok: false, code: "layout-invalid", message: "invalid layout samples JSON: " + parsed.message };
@@ -186,6 +203,7 @@ export function parseLayoutSamplesJson(text: string): LayoutParseResult {
 
   const groups: LayoutOffsetGroup[] = [];
   const seenOffsets = new Set<number>();
+  let totalSampleCount = 0;
   for (let i = 0; i < rawOffsets.length; i++) {
     const entry = asObj(rawOffsets[i] ?? null);
     if (entry === null) {
@@ -209,6 +227,14 @@ export function parseLayoutSamplesJson(text: string): LayoutParseResult {
         ok: false,
         code: "layout-invalid",
         message: `offsets[${String(i)}].samples_ns exceeds ${String(MAX_SAMPLES_PER_OFFSET)} samples`,
+      };
+    }
+    totalSampleCount += rawSamples.length;
+    if (totalSampleCount > MAX_TOTAL_LAYOUT_SAMPLES) {
+      return {
+        ok: false,
+        code: "layout-invalid",
+        message: `layout samples exceeds total cap of ${String(MAX_TOTAL_LAYOUT_SAMPLES)} samples`,
       };
     }
     const samples: number[] = [];
@@ -332,14 +358,13 @@ export function analyzeLayoutSamples(
   const denom = withinMedianCvPermille > 0 ? withinMedianCvPermille : 1;
   const snrPermille = Math.round((betweenCvPermille * 1000) / denom);
 
-  const exceedsThreshold = spreadPermille >= thresholdPermille;
   let diagnosis: LayoutDiagnosis;
-  if (!exceedsThreshold) {
-    diagnosis = "layout-stable";
-  } else if (withinMedianCvPermille > 0 && withinMedianCvPermille >= spreadPermille) {
+  if (withinMedianCvPermille >= thresholdPermille && withinMedianCvPermille >= spreadPermille) {
     diagnosis = "noisy-host";
-  } else {
+  } else if (spreadPermille >= thresholdPermille) {
     diagnosis = "layout-sensitive";
+  } else {
+    diagnosis = "layout-stable";
   }
 
   return {
@@ -382,6 +407,24 @@ export function runLeafLayoutSweep(
   }
   if (!Number.isSafeInteger(options.repeats) || options.repeats < 1 || options.repeats > MAX_LAYOUT_REPEATS) {
     return { ok: false, code: "layout-invalid", message: `repeats must be in [1, ${String(MAX_LAYOUT_REPEATS)}]` };
+  }
+  if (options.offsets.length * options.repeats > MAX_LAYOUT_LIVE_RUNS) {
+    return {
+      ok: false,
+      code: "layout-invalid",
+      message: `offsets * repeats (${String(options.offsets.length * options.repeats)}) exceeds live sweep cap of ${String(MAX_LAYOUT_LIVE_RUNS)} runs`,
+    };
+  }
+  if (code.length === 0 || code.length > 65536) {
+    return { ok: false, code: "layout-invalid", message: "leaf code must be 1..65536 bytes" };
+  }
+  if (options.targetArch !== undefined && isArm64EmuBackend(options.targetArch)) {
+    return {
+      ok: false,
+      code: "layout-emulator-unsupported",
+      message:
+        "live code-layout sensitivity sweeps require native execution; the built-in AArch64 emulator executes at a fixed address and cannot measure hardware layout sensitivity (run on native arm64 Linux or pass recorded timings via --layout-input)",
+    };
   }
 
   const samplesByOffset = new Map<number, number[]>();
