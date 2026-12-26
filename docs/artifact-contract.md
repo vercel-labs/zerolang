@@ -829,9 +829,14 @@ two are different runs with different reports.
   or omitted) before `unshare`, forks a dedicated Landlock-deny-all minimal-seccomp relay child
   that probes `/proc/self/net/tcp{,6}` for real `TCP_LISTEN` readiness on guest port `G`, emits
   `{"event":"ready","hostPort":H,"guestPort":G,"guestListening":true}` to `--ready-file` (or
-  `--ready-fd` when invoking `guest-exec` directly), and relays up to 64 concurrent TCP
-  connections to IPv4 `127.0.0.1:G` or IPv6 `[::1]:G`.
-- `--max-fds N` sets the guest `RLIMIT_NOFILE` ceiling (default `8`, clamped `[8, 1024]`).
+  `--ready-fd` when invoking `guest-exec` directly), and relays up to 16 concurrent TCP
+  connections to IPv4 `127.0.0.1:G` or IPv6 `[::1]:G`. Inside the guest netns, `guest-exec`
+  enforces kernel socket-memory and backlog bounds (`somaxconn = 8`, `tcp_max_syn_backlog = 8`,
+  `tcp_abort_on_overflow = 1`, `tcp_rmem`/`tcp_wmem` capped at 64 KiB, `setsockopt` trapping
+  `SO_RCVBUF`/`SO_SNDBUF`, `RLIMIT_NOFILE` defaulting to `32` and capped at `64`, and
+  best-effort cgroup v2 `memory.max` accounting when delegated).
+- `--max-fds N` sets the guest `RLIMIT_NOFILE` ceiling (default `8`, clamped `[8, 1024]`;
+  under `--net`, defaults to `32` and capped at `64`).
 - `--layout <auto|envelope|standalone>` selects ELF project verification layout for `zero run-elf`.
 - `elf-static` is `read`, `write`, `writev`, `openat`, `close`, `lseek`, `fstat`, `dup`,
   `dup2`, `dup3`, `fcntl`, `newfstatat`, `getdents64`, `readlinkat`, `mmap`, `munmap`,

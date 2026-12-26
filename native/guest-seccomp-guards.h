@@ -324,8 +324,6 @@ static const uint32_t ALLOWED_SOL_SOCKET_OPTS[] = {
     SO_KEEPALIVE,
     SO_RCVTIMEO,
     SO_SNDTIMEO,
-    SO_RCVBUF,
-    SO_SNDBUF,
     SO_LINGER,
     SO_OOBINLINE,
 };
@@ -347,6 +345,22 @@ static const uint32_t ALLOWED_TCP_OPTS[] = {
 #endif
 };
 #define ALLOWED_TCP_COUNT ((sizeof ALLOWED_TCP_OPTS) / sizeof ALLOWED_TCP_OPTS[0])
+
+/*
+ * 64-bit `listen(fd, backlog)` guard:
+ * - hi32(backlog) == 0 && lo32(backlog) <= 4096 (blocks negative / absurd 64-bit values while
+ *   permitting standard SOMAXCONN=4096; the kernel clamps the actual queue to netns somaxconn=8).
+ */
+static void bpf_emit_listen_guard(size_t *kp, int nr) {
+  /* Body after JEQ nr: LD hi (1) + JEQ 0 (1) + LD lo (1) + JGT 4096 (1) + RET_TRAP (1) + RET_ALLOW (1) = 6 */
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)nr, 0, 6));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]) + 4));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 2));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1])));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K, 4096u, 0, 1));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
+}
 
 /*
  * 64-bit `setsockopt(fd, level, optname, ...)` allowlist guard:
@@ -449,6 +463,9 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
 #ifdef SYS_socket
   int guard_socket = 0;
 #endif
+#ifdef SYS_listen
+  int guard_listen = 0;
+#endif
 #ifdef SYS_setsockopt
   int guard_setsockopt = 0;
 #endif
@@ -534,6 +551,12 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
 #ifdef SYS_socket
     if (nr == SYS_socket) {
       guard_socket = 1;
+      continue;
+    }
+#endif
+#ifdef SYS_listen
+    if (nr == SYS_listen) {
+      guard_listen = 1;
       continue;
     }
 #endif
@@ -634,6 +657,11 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
 #ifdef SYS_socket
   if (guard_socket) {
     bpf_emit_socket_guard(&k, SYS_socket);
+  }
+#endif
+#ifdef SYS_listen
+  if (guard_listen) {
+    bpf_emit_listen_guard(&k, SYS_listen);
   }
 #endif
 #ifdef SYS_setsockopt

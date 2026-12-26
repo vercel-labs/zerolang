@@ -5563,6 +5563,7 @@ int main(int argc, char **argv) {
   const char *ready_file_path = NULL;
   uint64_t ready_timeout_ms = 5000;
   uint64_t max_fds = 8;
+  int max_fds_explicit = 0;
 #if GUEST_SUPPORTS_ENTRY_REGS
   uint32_t entry_regs_mask = 0;
   uint32_t entry_regs_relative = 0;
@@ -5686,6 +5687,7 @@ int main(int argc, char **argv) {
     }
     else if (strcmp(a, "--max-fds") == 0) {
       if (parse_u64(v, &max_fds) != 0 || max_fds < 8 || max_fds > 1024) return fail(2, "bad-limit", a);
+      max_fds_explicit = 1;
     }
     else if (strcmp(a, "--allow-syscalls") == 0) syscall_spec = v;
     else if (strcmp(a, "--argv") == 0) {
@@ -5951,6 +5953,13 @@ int main(int argc, char **argv) {
   if (declared_has_fs_mutation_syscall() && output_path == NULL && !g_is_runtime_profile) {
     return fail(2, "output-dir-required", "filesystem mutation syscalls require --output-dir");
   }
+  if (net_cfg.mode != GUEST_NET_NONE) {
+    if (!max_fds_explicit) {
+      max_fds = GUEST_NET_DEFAULT_FDS;
+    } else if (max_fds > GUEST_NET_MAX_FDS) {
+      return fail(2, "bad-limit", "--max-fds must be <= 64 when --net is active");
+    }
+  }
   if (net_cfg.mode != GUEST_NET_NONE && !require_namespaces) {
     return fail(2, "net-requires-namespaces", "--net requires unprivileged namespaces (refused with --allow-no-namespaces)");
   }
@@ -6130,6 +6139,16 @@ int main(int argc, char **argv) {
                cg_reason, probe_landlock_abi() ? "true" : "false");
       return fail(2, "memory-boundary-unavailable", cap_detail);
     }
+  } else if (net_cfg.mode != GUEST_NET_NONE) {
+    /* When delegated cgroup v2 memory control is available, attach networked guests best-effort so
+     * kernel socket/slab memory (kmem) is accounted alongside user RSS under `memory.max`.
+     * When unavailable, per-netns somaxconn=8, tcp_rmem/wmem=64KiB, RLIMIT_NOFILE<=64, and
+     * setsockopt SO_RCVBUF/SO_SNDBUF traps still bound total kernel socket memory. */
+    char cg_reason[192] = {0};
+    if (cgroup_create_and_configure(cgroup_root, rss_bytes, &cg, cg_reason, sizeof cg_reason) == 0) {
+      g_active_cg = &cg;
+      atexit(cgroup_atexit_cleanup);
+    }
   }
 
   /* Before entering the isolated network namespace, bind the optional loopback-port host
@@ -6164,6 +6183,11 @@ int main(int argc, char **argv) {
       if (host_listen_fd >= 0) close(host_listen_fd);
       cgroup_cleanup(&cg);
       return fail(2, "net-loopback-unavailable", "failed to initialize loopback interface inside guest netns");
+    }
+    if (guest_net_apply_netns_limits() != 0) {
+      if (host_listen_fd >= 0) close(host_listen_fd);
+      cgroup_cleanup(&cg);
+      return fail(2, "net-limits-unavailable", "failed to enforce per-netns TCP socket buffer and backlog limits");
     }
   }
   int relay_ctl_fd = -1;

@@ -48,8 +48,12 @@ typedef struct {
   uint16_t host_port;
 } guest_net_cfg;
 
-#define RELAY_MAX_CONNS 64
+#define RELAY_MAX_CONNS 16
 #define RELAY_BUF_SIZE 16384
+#define GUEST_NET_MAX_LISTEN_BACKLOG 8
+#define GUEST_NET_DEFAULT_FDS 32
+#define GUEST_NET_MAX_FDS 64
+#define GUEST_NET_MAX_SOCK_BUF 65536
 
 static int guest_net_parse_port(const char *s, size_t len, int allow_zero, uint16_t *out) {
   if (len == 0 || len > 5) return -1;
@@ -121,6 +125,38 @@ static int guest_net_bind_host_listener(uint16_t host_port, int *fd_out, uint16_
   }
   *fd_out = fd;
   *bound_port_out = ntohs(addr.sin_port);
+  return 0;
+}
+
+static int guest_net_write_sysctl(const char *path, const char *val) {
+  int fd = open(path, O_WRONLY | O_CLOEXEC);
+  if (fd < 0) return -1;
+  size_t len = strlen(val);
+  ssize_t n = write(fd, val, len);
+  int saved = errno;
+  close(fd);
+  errno = saved;
+  return (n == (ssize_t)len) ? 0 : -1;
+}
+
+/*
+ * Enforce hard per-netns kernel socket memory & queue bounds inside the guest's isolated
+ * CLONE_NEWNET namespace so pending unaccepted connections and TCP send/receive buffers cannot
+ * push host kernel memory past budget even when no memory cgroup is delegated:
+ * - somaxconn = 8 (kernel-clamps every listen(fd, backlog) accept queue to <= 8)
+ * - tcp_max_syn_backlog = 8 (caps half-open SYN queue)
+ * - tcp_abort_on_overflow = 1 (immediately RST excess pending connections instead of queuing)
+ * - tcp_rmem / tcp_wmem max = 65536 B (64 KiB cap per IPv4/IPv6 TCP socket buffer)
+ * - tcp_fin_timeout = 5 s (fast FIN_WAIT2 reclaim)
+ * Fails closed if the mandatory backlog or buffer sysctls cannot be written.
+ */
+static int guest_net_apply_netns_limits(void) {
+  if (guest_net_write_sysctl("/proc/sys/net/core/somaxconn", "8\n") != 0) return -1;
+  if (guest_net_write_sysctl("/proc/sys/net/ipv4/tcp_max_syn_backlog", "8\n") != 0) return -1;
+  if (guest_net_write_sysctl("/proc/sys/net/ipv4/tcp_rmem", "4096 16384 65536\n") != 0) return -1;
+  if (guest_net_write_sysctl("/proc/sys/net/ipv4/tcp_wmem", "4096 16384 65536\n") != 0) return -1;
+  (void)guest_net_write_sysctl("/proc/sys/net/ipv4/tcp_abort_on_overflow", "1\n");
+  (void)guest_net_write_sysctl("/proc/sys/net/ipv4/tcp_fin_timeout", "5\n");
   return 0;
 }
 

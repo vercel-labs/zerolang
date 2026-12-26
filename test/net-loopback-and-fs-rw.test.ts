@@ -687,3 +687,215 @@ test("review regression (r5059333502): IPv6-only [::1] guest listener is relayed
   assert.equal(done.run.outcome, "exited");
   assert.equal(done.run.exit, 0);
 });
+
+test("security regression (PR #1036): --net bounds listen backlog, pending queues, live sockets, and SO_RCVBUF/SO_SNDBUF", () => {
+  if (!IS_LINUX_X64) return;
+  ensureGuestBuilt();
+
+  const probe = runElf({
+    elf: buildTinyX64Elf(emitSyscallThenExit0(231n, 0n, 0n, 0n)),
+    argv: [],
+    stdin: new Uint8Array(0),
+    fixtureDir: null,
+    allowSyscalls: "exit_group",
+    net: "loopback",
+    limits: { ...DEFAULT_LIMITS, timeoutMs: 2000, cpuMs: 1000 },
+    maxCode: ELF_DEFAULT_MAX_CODE,
+    maxInput: ELF_DEFAULT_MAX_INPUT,
+    stackBytes: ELF_DEFAULT_STACK,
+    requireNamespaces: true,
+    unverified: true,
+  });
+  if (probe.error === "namespaces-unavailable") return;
+
+  // 1. `--max-fds` > 64 under `--net` is refused closed with `bad-limit`.
+  {
+    const overFd = runElf({
+      elf: buildTinyX64Elf(emitSyscallThenExit0(231n, 0n, 0n, 0n)),
+      argv: [],
+      stdin: new Uint8Array(0),
+      fixtureDir: null,
+      allowSyscalls: "exit_group",
+      net: "loopback",
+      maxFds: 128,
+      limits: { ...DEFAULT_LIMITS, timeoutMs: 2000, cpuMs: 1000 },
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: ELF_DEFAULT_MAX_INPUT,
+      stackBytes: ELF_DEFAULT_STACK,
+      requireNamespaces: true,
+      unverified: true,
+    });
+    assert.equal(overFd.error, "bad-limit", "--max-fds > 64 under --net must fail closed");
+  }
+
+  // 2. `setsockopt(fd, SOL_SOCKET=1, SO_SNDBUF=7 / SO_RCVBUF=8)` and `listen(fd, 8192 / -1)` trap with SIGSYS.
+  for (const [label, nr, a1, a2] of [
+    ["SO_SNDBUF", 54n, 1n, 7n],
+    ["SO_RCVBUF", 54n, 1n, 8n],
+    ["listen backlog > 4096", 50n, 8192n, 0n],
+    ["listen negative backlog", 50n, 0xffffffffffffffffn, 0n],
+  ] as const) {
+    const r = runElf({
+      elf: buildTinyX64Elf(emitSyscallThenExit0(nr, 3n, a1, a2)),
+      argv: [],
+      stdin: new Uint8Array(0),
+      fixtureDir: null,
+      allowSyscalls: "setsockopt,listen,exit_group",
+      net: "loopback",
+      limits: { ...DEFAULT_LIMITS, timeoutMs: 2000, cpuMs: 1000 },
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: ELF_DEFAULT_MAX_INPUT,
+      stackBytes: ELF_DEFAULT_STACK,
+      requireNamespaces: true,
+      unverified: true,
+    });
+    assert.equal(r.run.outcome, "seccomp", `${label} must trap with SIGSYS`);
+  }
+
+  // 3. Pending unaccepted connections flood hits netns somaxconn=8 cap even when the guest
+  //    closes each client FD immediately after connect():
+  //    bind(127.0.0.1:18089), listen(lfd, 4096) (no accept!), loop 24 times:
+  //      s = socket(AF_INET, SOCK_STREAM|SOCK_NONBLOCK, 0);
+  //      connect(s, 127.0.0.1:18089);
+  //      poll({fd:s, events:POLLOUT}, 1, 100); if (ret <= 0) exit(count);
+  //      close(s); count++;
+  //    exit(count)
+  {
+    const code: number[] = [
+      0x48, 0x83, 0xec, 0x40,                                     // sub rsp, 64
+      // lfd = socket(AF_INET=2, SOCK_STREAM=1, 0)
+      ...movImm64(0, 41n), ...movImm64(7, 2n), ...movImm64(6, 1n), ...movImm64(2, 0n), 0x0f, 0x05,
+      0x49, 0x89, 0xc4,                                           // mov r12, rax (lfd)
+      // sockaddr_in at [rsp]: AF_INET=2, port=htons(18089)=0x46a9, 127.0.0.1
+      0x48, 0xb8, 0x02, 0x00, 0x46, 0xa9, 0x7f, 0x00, 0x00, 0x01,
+      0x48, 0x89, 0x04, 0x24,                                     // [rsp+0]
+      0x48, 0xc7, 0x44, 0x24, 0x08, 0x00, 0x00, 0x00, 0x00,       // [rsp+8] = 0
+      // bind(lfd, rsp, 16)
+      ...movImm64(0, 49n), 0x4c, 0x89, 0xe7, 0x48, 0x89, 0xe6, ...movImm64(2, 16n), 0x0f, 0x05,
+      // listen(lfd, 4096) -> allowed by seccomp, clamped by netns somaxconn=8!
+      ...movImm64(0, 50n), 0x4c, 0x89, 0xe7, ...movImm64(6, 4096n), 0x0f, 0x05,
+      // r14 = 0 (count)
+      0x4d, 0x31, 0xf6,                                           // xor r14, r14
+    ];
+    const loopStart = code.length;
+    code.push(
+      // cmp r14, 24; jge done
+      0x49, 0x83, 0xfe, 24,
+      0x0f, 0x8d, 0x00, 0x00, 0x00, 0x00,                         // jge rel32 done
+    );
+    const jgePatch = code.length - 4;
+    code.push(
+      // s = socket(AF_INET=2, SOCK_STREAM|SOCK_NONBLOCK=0x801, 0)
+      ...movImm64(0, 41n), ...movImm64(7, 2n), ...movImm64(6, 0x801n), ...movImm64(2, 0n), 0x0f, 0x05,
+      0x48, 0x85, 0xc0, 0x0f, 0x88, 0x00, 0x00, 0x00, 0x00,       // test rax, rax; js rel32 done
+    );
+    const jsSockPatch = code.length - 4;
+    code.push(
+      0x49, 0x89, 0xc5,                                           // mov r13, rax (s)
+      // connect(s, rsp, 16) -> 0 or -EINPROGRESS
+      ...movImm64(0, 42n), 0x4c, 0x89, 0xef, 0x48, 0x89, 0xe6, ...movImm64(2, 16n), 0x0f, 0x05,
+      // struct pollfd at [rsp+16]: { int fd = r13d; short events = POLLOUT(4); short revents = 0; }
+      0x44, 0x89, 0x6c, 0x24, 0x10,                               // mov dword [rsp+16], r13d
+      0xc7, 0x44, 0x24, 0x14, 0x04, 0x00, 0x00, 0x00,             // mov dword [rsp+20], 4 (POLLOUT)
+      // poll(rsp+16, 1, 100) (nr=7)
+      ...movImm64(0, 7n), 0x48, 0x8d, 0x7c, 0x24, 0x10, ...movImm64(6, 1n), ...movImm64(2, 100n), 0x0f, 0x05,
+      // if (rax <= 0) goto done (accept queue full -> timed out cleanly!)
+      0x48, 0x85, 0xc0, 0x0f, 0x8e, 0x00, 0x00, 0x00, 0x00,       // test rax, rax; jle rel32 done
+    );
+    const jlePollPatch = code.length - 4;
+    code.push(
+      // close(s)
+      ...movImm64(0, 3n), 0x4c, 0x89, 0xef, 0x0f, 0x05,
+      // inc r14; jmp loopStart
+      0x49, 0xff, 0xc6,
+      0xe9, 0x00, 0x00, 0x00, 0x00,                               // jmp rel32
+    );
+    const jmpRel32Pos = code.length - 4;
+    const patchRel32 = (pos: number, target: number) => {
+      const rel = target - (pos + 4);
+      code[pos] = rel & 0xff;
+      code[pos + 1] = (rel >> 8) & 0xff;
+      code[pos + 2] = (rel >> 16) & 0xff;
+      code[pos + 3] = (rel >> 24) & 0xff;
+    };
+    patchRel32(jmpRel32Pos, loopStart);
+
+    const donePos = code.length;
+    patchRel32(jgePatch, donePos);
+    patchRel32(jsSockPatch, donePos);
+    patchRel32(jlePollPatch, donePos);
+    code.push(
+      // exit_group(r14)
+      ...movImm64(0, 231n), 0x4c, 0x89, 0xf7, 0x0f, 0x05,
+    );
+
+    const floodRes = runElf({
+      elf: buildTinyX64Elf(code),
+      argv: [],
+      stdin: new Uint8Array(0),
+      fixtureDir: null,
+      allowSyscalls: "socket,bind,listen,connect,poll,close,exit_group",
+      net: "loopback",
+      limits: { ...DEFAULT_LIMITS, timeoutMs: 4000, cpuMs: 2000 },
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: ELF_DEFAULT_MAX_INPUT,
+      stackBytes: ELF_DEFAULT_STACK,
+      requireNamespaces: true,
+      unverified: true,
+    });
+    assert.equal(floodRes.error, "");
+    assert.equal(floodRes.run.outcome, "exited");
+    assert.ok(
+      floodRes.run.exit > 0 && floodRes.run.exit <= 12,
+      `pending connection flood must hit somaxconn=8 cap cleanly (connected ${floodRes.run.exit} of 24)`,
+    );
+  }
+
+  // 4. Total live sockets cap (`--max-fds 16`): opening sockets without closing hits EMFILE cleanly.
+  {
+    const code: number[] = [
+      0x4d, 0x31, 0xf6,                                           // xor r14, r14 (count)
+    ];
+    const loopStart = code.length;
+    code.push(
+      0x49, 0x83, 0xfe, 32,                                       // cmp r14, 32
+      0x7d, 0x00,                                                 // jge done
+    );
+    const jgePatch = code.length - 1;
+    code.push(
+      ...movImm64(0, 41n), ...movImm64(7, 2n), ...movImm64(6, 1n), ...movImm64(2, 0n), 0x0f, 0x05,
+      0x48, 0x85, 0xc0, 0x78, 0x00,                               // test rax, rax; js done
+    );
+    const jsPatch = code.length - 1;
+    code.push(
+      0x49, 0xff, 0xc6,                                           // inc r14
+      0xeb, (loopStart - (code.length + 5)) & 0xff,               // jmp loopStart
+    );
+    const donePos = code.length;
+    code[jgePatch] = donePos - (jgePatch + 1);
+    code[jsPatch] = donePos - (jsPatch + 1);
+    code.push(...movImm64(0, 231n), 0x4c, 0x89, 0xf7, 0x0f, 0x05);
+
+    const fdCapRes = runElf({
+      elf: buildTinyX64Elf(code),
+      argv: [],
+      stdin: new Uint8Array(0),
+      fixtureDir: null,
+      allowSyscalls: "socket,exit_group",
+      net: "loopback",
+      maxFds: 16,
+      limits: { ...DEFAULT_LIMITS, timeoutMs: 2000, cpuMs: 1000 },
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: ELF_DEFAULT_MAX_INPUT,
+      stackBytes: ELF_DEFAULT_STACK,
+      requireNamespaces: true,
+      unverified: true,
+    });
+    assert.equal(fdCapRes.error, "");
+    assert.equal(fdCapRes.run.outcome, "exited");
+    assert.ok(
+      fdCapRes.run.exit > 0 && fdCapRes.run.exit <= 16,
+      `live sockets must be capped by RLIMIT_NOFILE=16 (opened ${fdCapRes.run.exit} of 32)`,
+    );
+  }
+});

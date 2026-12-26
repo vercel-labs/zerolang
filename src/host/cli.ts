@@ -1606,6 +1606,17 @@ function runElfCommand(args: readonly string[]): number {
     }
   }
 
+  if (options.net !== "none" && options.maxFds !== null && options.maxFds > 64) {
+    process.stderr.write(
+      JSON.stringify({
+        ok: false,
+        error: "bad-limit",
+        detail: "--max-fds must be <= 64 when --net is active",
+        usage: ELF_USAGE,
+      }) + "\n",
+    );
+    return EXIT_USAGE;
+  }
   if (options.net !== "none" && !options.requireNamespaces) {
     process.stderr.write(
       JSON.stringify({
