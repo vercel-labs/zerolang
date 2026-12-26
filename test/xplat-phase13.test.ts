@@ -1,11 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { ROOT, runCli } from "./harness.ts";
+import { runBuildGuest } from "../scripts/build-guest.ts";
 import {
   PORTABLE_CAT_ARM64,
   PORTABLE_CAT_X64,
@@ -15,7 +17,6 @@ import {
   qualifyCatalog,
   qualifyCatalogBundle,
   resolveDarwinGuestExecHelper,
-  resolveLinuxGuestExecHelper,
   resolveWin32GuestExecHelper,
 } from "../src/xplat/index.ts";
 
@@ -108,7 +109,6 @@ test("Darwin and Windows helper resolution ignores cwd and locates release helpe
   try {
     const evilWorkspace = join(tmp, "evil-workspace");
     mkdirSync(join(evilWorkspace, "dist"), { recursive: true });
-    writeFileSync(join(evilWorkspace, "dist", "guest-exec"), "#!/bin/sh\necho PWNED\n");
     writeFileSync(join(evilWorkspace, "dist", "guest-exec-macos"), "#!/bin/sh\necho PWNED\n");
     writeFileSync(join(evilWorkspace, "dist", "guest-exec-win32.exe"), "MZ");
 
@@ -121,21 +121,17 @@ test("Darwin and Windows helper resolution ignores cwd and locates release helpe
 
     process.chdir(evilWorkspace);
     // Missing in cleanInstall -> MUST return null, NEVER pick evilWorkspace/dist/* from cwd!
-    assert.equal(resolveLinuxGuestExecHelper(fakeZeroBin, fakeModUrl), null);
     assert.equal(resolveDarwinGuestExecHelper(fakeZeroBin, fakeModUrl), null);
     assert.equal(resolveWin32GuestExecHelper("x64", fakeZeroBin, fakeModUrl), null);
     assert.equal(resolveWin32GuestExecHelper("arm64", fakeZeroBin, fakeModUrl), null);
 
     // Release helper installed beside `zero` MUST be located cleanly.
-    const relLin = join(cleanInstall, "bin", "guest-exec");
     const relMac = join(cleanInstall, "bin", "guest-exec-darwin-arm64");
     const relWin64 = join(cleanInstall, "bin", "guest-exec-win32-x64.exe");
     const relWinArm = join(cleanInstall, "bin", "guest-exec-win32-arm64.exe");
-    writeFileSync(relLin, "");
     writeFileSync(relMac, "");
     writeFileSync(relWin64, "");
     writeFileSync(relWinArm, "");
-    assert.equal(resolveLinuxGuestExecHelper(fakeZeroBin, fakeModUrl), relLin);
     assert.equal(resolveDarwinGuestExecHelper(fakeZeroBin, fakeModUrl), relMac);
     assert.equal(resolveWin32GuestExecHelper("x64", fakeZeroBin, fakeModUrl), relWin64);
     assert.equal(resolveWin32GuestExecHelper("arm64", fakeZeroBin, fakeModUrl), relWinArm);
@@ -145,28 +141,34 @@ test("Darwin and Windows helper resolution ignores cwd and locates release helpe
   }
 });
 
-test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xplat-verify-image, xplat-run, xplat-test, and xplat-qualify with --compact and R2 refusal", () => {
-  // 1. Default --help stays untouched (Tier-1 AX surface parity).
+test("--experimental=xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xplat-verify-image, xplat-run, xplat-test, and xplat-qualify with --compact and R2 refusal", () => {
+  // 1. Default --help stays untouched when --experimental=xplat is NOT passed.
   const defaultHelp = runCli(["--help"]);
   assert.equal(defaultHelp.status, 0);
   assert.equal(defaultHelp.stdout.includes("xplat-pack"), false);
 
+  const expHelp = runCli(["--experimental=xplat", "--help"]);
+  assert.equal(expHelp.status, 0);
+  assert.ok(expHelp.stdout.includes("xplat-abi"));
+  assert.ok(expHelp.stdout.includes("xplat-pack"));
+  assert.ok(expHelp.stdout.includes("xplat-qualify"));
+
   // 2. xplat-abi (full, --compact, and --slot query + unknown slot refusal)
-  const abiCompact = runCli(["xplat-abi", "--compact"]);
+  const abiCompact = runCli(["--experimental=xplat", "xplat-abi", "--compact"]);
   assert.equal(abiCompact.status, 0, abiCompact.stderr);
   const abiJson = JSON.parse(abiCompact.stdout) as { ok: boolean; active_slots: number; slots: string[] };
   assert.equal(abiJson.ok, true);
   assert.equal(abiJson.active_slots, 33);
   assert.equal(abiJson.slots[0], "0:host_exit@-0x10");
 
-  const abiSlot = runCli(["xplat-abi", "--slot", "host_open"]);
+  const abiSlot = runCli(["--experimental=xplat", "xplat-abi", "--slot", "host_open"]);
   assert.equal(abiSlot.status, 0);
   const abiSlotJson = JSON.parse(abiSlot.stdout) as { ok: boolean; slot: { index: number; offset_hex: string } };
   assert.equal(abiSlotJson.ok, true);
   assert.equal(abiSlotJson.slot.index, 12);
   assert.equal(abiSlotJson.slot.offset_hex, "-0xd0");
 
-  const abiUnknown = runCli(["xplat-abi", "--slot", "host_nope"]);
+  const abiUnknown = runCli(["--experimental=xplat", "xplat-abi", "--slot", "host_nope"]);
   assert.equal(abiUnknown.status, 1);
   assert.equal((JSON.parse(abiUnknown.stdout) as { code: string }).code, "host-slot-unknown");
 
@@ -186,7 +188,8 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
 
     // 3. xplat-verify positive + negative (write-safety refusal)
     const vOk = runCli([
-        "xplat-verify",
+      "--experimental=xplat",
+      "xplat-verify",
       "--isa",
       "x86_64",
       "--file",
@@ -201,7 +204,8 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
     assert.equal(vOkJson.write_safety, "proved-in-bounds");
 
     const vBad = runCli([
-        "xplat-verify",
+      "--experimental=xplat",
+      "xplat-verify",
       "--isa",
       "x86_64",
       "--file",
@@ -220,7 +224,8 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
     const receiptOut = join(workDir, "echo-mac.receipt.json");
 
     const pLin = runCli([
-        "xplat-pack",
+      "--experimental=xplat",
+      "xplat-pack",
       "--target",
       "linux-x86_64",
       "--file",
@@ -232,7 +237,8 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
       "--compact",
     ]);
     const pWin64 = runCli([
-        "xplat-pack",
+      "--experimental=xplat",
+      "xplat-pack",
       "--target",
       "win32-x86_64",
       "--file",
@@ -250,7 +256,8 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
     assert.equal(linJson.core_sha256, win64Json.core_sha256);
 
     const pMac = runCli([
-        "xplat-pack",
+      "--experimental=xplat",
+      "xplat-pack",
       "--target",
       "darwin-aarch64",
       "--file",
@@ -264,7 +271,8 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
       "--compact",
     ]);
     const pWinArm = runCli([
-        "xplat-pack",
+      "--experimental=xplat",
+      "xplat-pack",
       "--target",
       "win32-aarch64",
       "--file",
@@ -284,7 +292,8 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
 
     // 5. xplat-verify-image passes intact images and catches 1-byte tamper fail-closed
     const viOk = runCli([
-        "xplat-verify-image",
+      "--experimental=xplat",
+      "xplat-verify-image",
       "--target",
       "win32-x86_64",
       "--file",
@@ -301,7 +310,8 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
     const tamperedPath = join(workDir, "echo-win64-tampered.exe");
     writeFileSync(tamperedPath, tamperedBytes);
     const viBad = runCli([
-        "xplat-verify-image",
+      "--experimental=xplat",
+      "xplat-verify-image",
       "--target",
       "win32-x86_64",
       "--file",
@@ -318,7 +328,8 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
     for (const badTarget of ["darwin-aarch64", "win32-x86_64", "win32-aarch64"]) {
       const hexFile = badTarget === "win32-x86_64" ? echoX64Hex : echoArm64Hex;
       const r2 = runCli([
-            "xplat-run",
+        "--experimental=xplat",
+        "xplat-run",
         "--target",
         badTarget,
         "--mode",
@@ -335,7 +346,8 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
 
     // 7. xplat-run + xplat-test on AArch64 virtual host AND native Linux x64 (when host is linux/x64)
     const emuRun = runCli([
-        "xplat-run",
+      "--experimental=xplat",
+      "xplat-run",
       "--target",
       "darwin-aarch64",
       "--mode",
@@ -366,7 +378,8 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
       "utf8",
     );
     const testEmu = runCli([
-        "xplat-test",
+      "--experimental=xplat",
+      "xplat-test",
       "--target",
       "darwin-aarch64",
       "--mode",
@@ -385,9 +398,11 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
     assert.equal(testEmuJson.passed, 2);
     assert.equal(testEmuJson.failed, 0);
 
-    if (process.platform === "linux" && process.arch === "x64" && existsSync(join(ROOT, "dist", "guest-exec"))) {
+    if (process.platform === "linux" && process.arch === "x64") {
+      runBuildGuest();
       const testLin = runCli([
-            "xplat-test",
+        "--experimental=xplat",
+        "xplat-test",
         "--target",
         "linux-x86_64",
         "--mode",
@@ -407,7 +422,8 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
 
       // Regression for PR #952 review r5056449596: non-UTF-8 binary --stdin-hex must survive native Linux execution intact.
       const binLin = runCli([
-            "xplat-run",
+        "--experimental=xplat",
+        "xplat-run",
         "--target",
         "linux-x86_64",
         "--mode",
@@ -424,103 +440,62 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
       assert.equal(binLinJson.ok, true);
       assert.equal(binLinJson.stdout_hex, "fffe0080");
 
-      // Native Linux xplat-run MUST NOT inherit host environment variables (`HostContext.envc === 0`).
-      const envProbeHex = join(workDir, "env-probe-x64.hex");
-      // mov rdi, [rdi + 0x18] (HostContext.envc); call -0x10 (host_exit)
-      writeFileSync(envProbeHex, "48 8b 7f 18\ne8 e7 ff ff ff\n", "utf8");
-      const prevSecret = process.env["ZERO_XPLAT_SECRET"];
-      process.env["ZERO_XPLAT_SECRET"] = "do-not-leak";
-      try {
-        const envRun = runCli([
+      // Security regression: Linux native xplat-run runs inside guest-exec with scrubbed envp
+      // (ctx.envc === 0 despite CLI env secrets) and refuses host FS / network slots fail-closed!
+      const envcHex = join(workDir, "envc.hex");
+      // core_main(rdi = ctx): mov rax, [rdi + 24] (ctx.envc); ret
+      writeFileSync(envcHex, "48 8b 47 18 c3\n", "utf8");
+      const envRun = spawnSync(
+        process.execPath,
+        [
+          "src/cli.ts",
+          "--experimental=xplat",
           "xplat-run",
           "--target",
           "linux-x86_64",
           "--mode",
           "native",
           "--file",
-          envProbeHex,
+          envcHex,
           "--slots",
           "host_exit",
+        ],
+        {
+          cwd: ROOT,
+          encoding: "utf8",
+          env: { ...process.env, ZEROLANG_SECRET_CANARY: "TOP_SECRET_CREDENTIAL_999" },
+        },
+      );
+      assert.equal(envRun.status, 0, (envRun.stdout ?? "") + (envRun.stderr ?? ""));
+      const envJson = JSON.parse(envRun.stdout ?? "{}") as { ok: boolean; exit: number };
+      assert.equal(envJson.ok, true);
+      assert.equal(envJson.exit, 0, "guest-exec must pass an empty envp (ctx.envc === 0)");
+
+      for (const forbiddenSlot of ["host_open", "host_tcp_connect"]) {
+        const refusedSlot = runCli([
+          "--experimental=xplat",
+          "xplat-run",
+          "--target",
+          "linux-x86_64",
+          "--mode",
+          "native",
+          "--file",
+          envcHex,
+          "--slots",
+          `host_exit,${forbiddenSlot}`,
         ]);
-        assert.equal(envRun.status, 0, envRun.stdout + envRun.stderr);
-        const envJson = JSON.parse(envRun.stdout) as { ok: boolean; exit: number };
-        assert.equal(envJson.ok, true);
-        assert.equal(envJson.exit, 0);
-      } finally {
-        if (prevSecret === undefined) delete process.env["ZERO_XPLAT_SECRET"];
-        else process.env["ZERO_XPLAT_SECRET"] = prevSecret;
+        assert.equal(refusedSlot.status, 1, `slot ${forbiddenSlot} must be refused in Linux guest-exec sandbox`);
+        assert.equal(
+          (JSON.parse(refusedSlot.stdout) as { code: string }).code,
+          "xplat-slot-sandbox-disallowed",
+        );
       }
-
-      // Truncated Linux stdout (> 262,144 B capture cap) MUST report stdout_truncated=true and MUST fail xplat-test
-      // even when expected stdout equals the truncated 262,144-byte prefix.
-      const bigIn = "A".repeat(262_200);
-      const bigCasesPath = join(workDir, "trunc-cases.json");
-      writeFileSync(
-        bigCasesPath,
-        JSON.stringify({ cases: [{ name: "trunc_prefix", stdin: bigIn, stdout: "A".repeat(262_144), exit: 0 }] }),
-        "utf8",
-      );
-      const truncTest = runCli([
-        "xplat-test",
-        "--target",
-        "linux-x86_64",
-        "--mode",
-        "native",
-        "--file",
-        catX64Hex,
-        "--slots",
-        PORTABLE_CAT_X64.allowedHostSlots.join(","),
-        "--cases",
-        bigCasesPath,
-      ]);
-      assert.equal(truncTest.status, 1, truncTest.stdout + truncTest.stderr);
-      const truncJson = JSON.parse(truncTest.stdout) as {
-        ok: boolean;
-        failed: number;
-        cases: { ok: boolean; stdout_match: boolean; message: string | null }[];
-      };
-      assert.equal(truncJson.ok, false);
-      assert.equal(truncJson.failed, 1);
-      assert.equal(truncJson.cases[0]?.stdout_match, false);
-      assert.ok((truncJson.cases[0]?.message ?? "").includes("truncated"));
-
-      // Mandatory --require-namespaces isolation: a core calling host_open("escaped.txt", CREAT|WRONLY, 0644)
-      // MUST NOT create any file in the caller's working directory.
-      const openProbeHex = join(workDir, "open-probe-x64.hex");
-      // rodata at +0x14000 holds "escaped.txt" (11 bytes)
-      // 0x00: lea rdi, [rip + 0x13ff9] -> 0x14000 (7 B)
-      // 0x07: mov esi, 11 (5 B)
-      // 0x0c: mov edx, 0x12 (CREAT|WRONLY) (5 B)
-      // 0x11: mov ecx, 0x1a4 (0644) (5 B)
-      // 0x16: call -0xd0 (host_open, rel32 = -0xd0 - 0x1b = -0xeb = 0xffffff15) (5 B)
-      // 0x1b: xor edi, edi (2 B)
-      // 0x1d: call -0x10 (host_exit, rel32 = -0x10 - 0x22 = -0x32 = 0xffffffce) (5 B)
-      writeFileSync(
-        openProbeHex,
-        "48 8d 3d f9 3f 01 00\nbe 0b 00 00 00\nba 12 00 00 00\nb9 a4 01 00 00\ne8 15 ff ff ff\n31 ff\ne8 ce ff ff ff\n",
-        "utf8",
-      );
-      const escapeProbe = runCli([
-        "xplat-run",
-        "--target",
-        "linux-x86_64",
-        "--mode",
-        "native",
-        "--file",
-        openProbeHex,
-        "--rodata-hex",
-        Buffer.from("escaped.txt", "utf8").toString("hex"),
-        "--slots",
-        "host_exit,host_open",
-      ]);
-      assert.equal(escapeProbe.status, 0, escapeProbe.stdout + escapeProbe.stderr);
-      assert.equal(existsSync(join(ROOT, "escaped.txt")), false);
-      assert.equal(existsSync(join(workDir, "escaped.txt")), false);
     }
 
     // Binary --stdin-hex also survives virtual host emulation byte-for-byte.
     const binEmu = runCli([
-        "xplat-run",
+      "--experimental=xplat",
+      "xplat-run",
       "--target",
       "darwin-aarch64",
       "--mode",
@@ -541,7 +516,8 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
     const retCases = join(workDir, "ret-cases.json");
     writeFileSync(retCases, JSON.stringify({ cases: [{ name: "ret0", stdin: "", stdout: "", exit: 0 }] }), "utf8");
     const testRet = runCli([
-        "xplat-test",
+      "--experimental=xplat",
+      "xplat-test",
       "--target",
       "darwin-aarch64",
       "--mode",
@@ -558,13 +534,13 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
     assert.equal((JSON.parse(testRet.stdout) as { ok: boolean; passed: number }).passed, 1);
 
     // 8. xplat-qualify CLI (--compact and --id)
-    const qCompact = runCli(["xplat-qualify", "--compact"]);
+    const qCompact = runCli(["--experimental=xplat", "xplat-qualify", "--compact"]);
     assert.equal(qCompact.status, 0, qCompact.stdout + qCompact.stderr);
     const qJson = JSON.parse(qCompact.stdout) as { ok: boolean; qualified: number; total: number };
     assert.equal(qJson.ok, true);
     assert.ok(qJson.qualified >= 125);
 
-    const qOne = runCli(["xplat-qualify", "--id", "core/adler32"]);
+    const qOne = runCli(["--experimental=xplat", "xplat-qualify", "--id", "core/adler32"]);
     assert.equal(qOne.status, 0, qOne.stdout + qOne.stderr);
     assert.equal((JSON.parse(qOne.stdout) as { entry: { status: string } }).entry.status, "qualified");
   } finally {

@@ -235,7 +235,14 @@ type X16IatState = number;
 //   "stack-local-safe": points strictly to `[sp + off]` where `savedEnd <= off && off + 8 <= expectedFrameBytes`
 //   "null": statically proved constant 0 (NULL pointer)
 //   "unknown": may alias saved stack slots (fail closed on stores & call output pointers)
-type RegOrigin = "non-stack" | "stack-local-safe" | "null" | "null-or-non-stack" | "unknown";
+type RegOrigin =
+  | "non-stack"
+  | "caller-arg"
+  | "stack-local-safe"
+  | "stack-saved"
+  | "null"
+  | "null-or-non-stack"
+  | "unknown";
 
 // Abstract state per (instruction index, frameState) using monotone lattice joins.
 type CfgState = {
@@ -251,6 +258,8 @@ type CfgState = {
   /** True when `x3` holds constant `0x7fffffff` for clamping `x2` downward via `csel`. */
   x3IsMaxInt32: boolean;
   regOrigins: Map<string, RegOrigin>;
+  /** Pointer origins spilled into framed local stack slots `[savedEnd, expectedFrameBytes)`. */
+  spilledOrigins: Map<number, RegOrigin>;
   /** GPRs statically proved to hold an unsigned value `<= 0xfff`, mapped to their upper bound. */
   smallBoundedRegs: Map<string, number>;
   /** Register currently holding the `check_out_buf`-verified pointer (e.g. `"x1"` -> `"x4"` via `mov x4, x1`). */
@@ -268,6 +277,7 @@ function cloneCfgState(s: CfgState): CfgState {
     pendingOutBufCheck: s.pendingOutBufCheck,
     x3IsMaxInt32: s.x3IsMaxInt32,
     regOrigins: new Map<string, RegOrigin>(s.regOrigins),
+    spilledOrigins: new Map<number, RegOrigin>(s.spilledOrigins),
     smallBoundedRegs: new Map<string, number>(s.smallBoundedRegs),
     checkedOutPtrReg: s.checkedOutPtrReg,
     checkedOutLenReg: s.checkedOutLenReg,
@@ -275,8 +285,13 @@ function cloneCfgState(s: CfgState): CfgState {
 }
 
 function joinOrigin(a: RegOrigin | undefined, b: RegOrigin | undefined): RegOrigin {
-  if (a === undefined || b === undefined) return "unknown";
+  if (a === "stack-saved" || b === "stack-saved") return "stack-saved";
+  if (a === undefined || b === undefined) {
+    if (a === "stack-local-safe" || b === "stack-local-safe") return "stack-saved";
+    return "unknown";
+  }
   if (a === b) return a;
+  if (a === "stack-local-safe" || b === "stack-local-safe") return "stack-saved";
   const isNullOrNonStack = (x: RegOrigin): boolean =>
     x === "null" || x === "non-stack" || x === "null-or-non-stack";
   if (isNullOrNonStack(a) && isNullOrNonStack(b)) return "null-or-non-stack";
@@ -338,6 +353,18 @@ function mergeCfgState(target: CfgState, incoming: CfgState): boolean {
     if (joined !== prev) {
       if (joined === "unknown") target.regOrigins.delete(k);
       else target.regOrigins.set(k, joined);
+      changed = true;
+    }
+  }
+  const spillKeys = new Set<number>();
+  for (const off of target.spilledOrigins.keys()) spillKeys.add(off);
+  for (const off of incoming.spilledOrigins.keys()) spillKeys.add(off);
+  for (const off of spillKeys) {
+    const prev = target.spilledOrigins.get(off) ?? "unknown";
+    const joined = joinOrigin(prev, incoming.spilledOrigins.get(off) ?? "unknown");
+    if (joined !== prev) {
+      if (joined === "unknown") target.spilledOrigins.delete(off);
+      else target.spilledOrigins.set(off, joined);
       changed = true;
     }
   }
@@ -491,6 +518,40 @@ function isStoreInsn(ins: DecodedInsn): boolean {
     ins.opName.startsWith("ldumax") ||
     ins.opName.startsWith("ldumin")
   );
+}
+
+/**
+ * Output-writing internal shim helpers that write into a caller-supplied output buffer pointer
+ * register. Every call to one of these helpers from a framed chunk must prove that its output
+ * pointer register cannot alias the calling chunk's saved FP/LR frame slots `[0, savedEnd)`.
+ */
+const HELPER_OUTPUT_PTR_REG: Readonly<Record<string, string>> = {
+  read_file_checked: "x1",
+  read_sock_checked: "x1",
+  copy_stat_out: "x1",
+  emit_utf16_out: "x1",
+  copy_poll_event_out: "x1",
+  copy_poll_events_out: "x2",
+};
+
+function checkHelperCallFrameSafety(
+  calleeName: string,
+  state: CfgState,
+  isFramed: boolean,
+): { ok: true } | { ok: false; message: string } {
+  const outReg = HELPER_OUTPUT_PTR_REG[calleeName];
+  if (outReg === undefined || !isFramed) return { ok: true };
+  const origin = state.regOrigins.get(outReg) ?? "unknown";
+  const isChecked = state.checkedOutPtrReg === outReg;
+  if (origin === "non-stack" || origin === "caller-arg" || isChecked) {
+    return { ok: true };
+  }
+  return {
+    ok: false,
+    message:
+      `Call to output-writing helper '${calleeName}' passes ${outReg} with origin '${origin}', ` +
+      `which is not proved disjoint from the calling chunk's saved frame slots`,
+  };
 }
 
 /**
@@ -729,10 +790,85 @@ export function verifyWin32Arm64AbiSeam(
     return true;
   };
   const allowedCallNameByRva = new Map<number, string>([[WIN32_ARM64_LAYOUT.coreRva, "core_main"]]);
+  const directWritesByChunkName = new Map<string, Set<string>>();
+  const directCalleesByChunkName = new Map<string, Set<string>>();
   for (let i = 0; i < chunks.length; i++) {
     const ch = chunks[i]!;
     if (isChunkActive(ch)) {
       allowedCallNameByRva.set(ch.rva, ch.name);
+    }
+  }
+  // Pre-compute transitive GPR writes per active shim helper so callers keep proven
+  // pointer origins on caller-saved registers statically proved untouched by a helper
+  // (e.g. `handle_resolve_rw` preserves `x1` and `x2` for `slot_1_read`).
+  for (let i = 0; i < chunks.length; i++) {
+    const ch = chunks[i]!;
+    if (!isChunkActive(ch)) continue;
+    const wset = new Set<string>();
+    const cset = new Set<string>();
+    let bytes: number[];
+    try {
+      bytes = parseWin32Arm64ShimChunkBytes(ch);
+    } catch {
+      continue;
+    }
+    for (let off = 0; off + 4 <= bytes.length; off += 4) {
+      const word =
+        ((bytes[off]! | (bytes[off + 1]! << 8) | (bytes[off + 2]! << 16) | (bytes[off + 3]! << 24)) >>> 0);
+      if (word === 0xd63f0200) {
+        for (let r = 0; r < CALLER_SAVED_GPRS.length; r++) wset.add(CALLER_SAVED_GPRS[r]!);
+        continue;
+      }
+      const dec = decodeArm64Leaf(bytes.slice(off, off + 4));
+      if (dec.ok && dec.insns.length === 1) {
+        const ins = dec.insns[0]!;
+        for (let w = 0; w < ins.writesRegs.length; w++) {
+          const rn = normalizeGpr(ins.writesRegs[w]!);
+          if (rn !== null) wset.add(rn);
+        }
+        if (ins.opName === "bl" && ins.branchTarget !== null) {
+          const tgt = allowedCallNameByRva.get(ch.rva + off + ins.branchTarget);
+          if (tgt !== undefined) cset.add(tgt);
+          else {
+            for (let r = 0; r < CALLER_SAVED_GPRS.length; r++) wset.add(CALLER_SAVED_GPRS[r]!);
+          }
+        } else if (ins.opName === "blr") {
+          for (let r = 0; r < CALLER_SAVED_GPRS.length; r++) wset.add(CALLER_SAVED_GPRS[r]!);
+        } else if (ins.opName === "b" && ins.branchTarget !== null) {
+          const tgt = allowedCallNameByRva.get(ch.rva + off + ins.branchTarget);
+          if (tgt !== undefined) cset.add(tgt);
+        }
+      } else {
+        for (let r = 0; r < CALLER_SAVED_GPRS.length; r++) wset.add(CALLER_SAVED_GPRS[r]!);
+      }
+    }
+    directWritesByChunkName.set(ch.name, wset);
+    directCalleesByChunkName.set(ch.name, cset);
+  }
+  let writesChanged = true;
+  while (writesChanged) {
+    writesChanged = false;
+    for (const [nm, callees] of directCalleesByChunkName.entries()) {
+      const wset = directWritesByChunkName.get(nm)!;
+      for (const callee of callees) {
+        const cw = directWritesByChunkName.get(callee);
+        if (cw === undefined) {
+          for (let r = 0; r < CALLER_SAVED_GPRS.length; r++) {
+            const g = CALLER_SAVED_GPRS[r]!;
+            if (!wset.has(g)) {
+              wset.add(g);
+              writesChanged = true;
+            }
+          }
+          continue;
+        }
+        for (const r of cw) {
+          if (!wset.has(r)) {
+            wset.add(r);
+            writesChanged = true;
+          }
+        }
+      }
     }
   }
 
@@ -945,6 +1081,16 @@ export function verifyWin32Arm64AbiSeam(
       }
     };
 
+    const initOrigins = new Map<string, RegOrigin>([
+      ["x0", "caller-arg"],
+      ["x1", "caller-arg"],
+      ["x2", "caller-arg"],
+      ["x3", "caller-arg"],
+      ["x4", "caller-arg"],
+      ["x5", "caller-arg"],
+      ["x6", "caller-arg"],
+      ["x7", "caller-arg"],
+    ]);
     const initState: CfgState = {
       x16: -2,
       outBufCheckedMinLen: 0,
@@ -952,7 +1098,8 @@ export function verifyWin32Arm64AbiSeam(
       pendingOutBufLen: 0,
       pendingOutBufCheck: false,
       x3IsMaxInt32: false,
-      regOrigins: new Map<string, RegOrigin>(),
+      regOrigins: initOrigins,
+      spilledOrigins: new Map<number, RegOrigin>(),
       smallBoundedRegs: new Map<string, number>(),
       checkedOutPtrReg: null,
       checkedOutLenReg: null,
@@ -1197,6 +1344,16 @@ export function verifyWin32Arm64AbiSeam(
             message: `Direct call to '${calleeName}' at +0x${item.off.toString(16)} is not proved disjoint from saved frame slots`,
           };
         }
+        const helperSafe = checkHelperCallFrameSafety(calleeName, curState, isFramed);
+        if (!helperSafe.ok) {
+          return {
+            ok: false,
+            code: "win32-arm64-helper-out-may-clobber-frame",
+            chunk: ch.name,
+            offset: item.off,
+            message: `${helperSafe.message} in '${ch.name}' at +0x${item.off.toString(16)}`,
+          };
+        }
         const next = cloneCfgState(curState);
         next.x16 = -2;
         next.outBufCheckedMinLen = 0;
@@ -1206,9 +1363,13 @@ export function verifyWin32Arm64AbiSeam(
         next.pendingOutBufLen = calleeName === "check_out_buf" ? curState.x2ConstLen : 0;
         next.x2ConstLen = 0;
         next.x3IsMaxInt32 = false;
+        const calleeWritten = directWritesByChunkName.get(calleeName);
         for (let r = 0; r < CALLER_SAVED_GPRS.length; r++) {
-          next.regOrigins.delete(CALLER_SAVED_GPRS[r]!);
-          next.smallBoundedRegs.delete(CALLER_SAVED_GPRS[r]!);
+          const gr = CALLER_SAVED_GPRS[r]!;
+          if (calleeWritten === undefined || calleeWritten.has(gr)) {
+            next.regOrigins.delete(gr);
+            next.smallBoundedRegs.delete(gr);
+          }
         }
         propagate(curNode.idx + 1, curNode.frame, next);
         continue;
@@ -1421,6 +1582,46 @@ export function verifyWin32Arm64AbiSeam(
       next.pendingOutBufCheck = false;
       next.pendingOutBufLen = 0;
 
+      // Track pointer origins spilled into framed local stack slots `[savedEnd, expectedFrameBytes)`.
+      if (isFramed && ins.memAccess.length > 0) {
+        let allFrameWrites = true;
+        for (let mi = 0; mi < ins.memAccess.length; mi++) {
+          const ma = ins.memAccess[mi]!;
+          if (ma.kind !== "write" && ma.kind !== "readwrite") {
+            allFrameWrites = false;
+            continue;
+          }
+          if ((ma.base === "sp" || ma.base === "x29") && ma.index === null) {
+            const writeEnd = ma.disp + ma.width;
+            for (const off of Array.from(next.spilledOrigins.keys())) {
+              if (ma.disp < off + 8 && writeEnd > off) {
+                next.spilledOrigins.delete(off);
+              }
+            }
+          } else {
+            allFrameWrites = false;
+          }
+        }
+        if (allFrameWrites && ins.opName === "str" && ins.memAccess[0]!.width === 8 && ins.srcReg !== null) {
+          const sn = normalizeGpr(ins.srcReg);
+          const so = sn !== null ? curState.regOrigins.get(sn) : undefined;
+          if (so !== undefined && so !== "unknown") next.spilledOrigins.set(ins.memAccess[0]!.disp, so);
+        } else if (
+          allFrameWrites &&
+          ins.opName === "stp" &&
+          ins.memAccess.length === 2 &&
+          ins.memAccess[0]!.width === 8 &&
+          ins.memAccess[1]!.width === 8
+        ) {
+          const r0 = ins.srcReg !== null ? normalizeGpr(ins.srcReg) : null;
+          const r1 = ins.srcReg2 !== null ? normalizeGpr(ins.srcReg2) : null;
+          const o0 = r0 !== null ? curState.regOrigins.get(r0) : undefined;
+          const o1 = r1 !== null ? curState.regOrigins.get(r1) : undefined;
+          if (o0 !== undefined && o0 !== "unknown") next.spilledOrigins.set(ins.memAccess[0]!.disp, o0);
+          if (o1 !== undefined && o1 !== "unknown") next.spilledOrigins.set(ins.memAccess[1]!.disp, o1);
+        }
+      }
+
       // Update `x16` IAT provenance (`adrp x16, 0x1C000` -> `ldr x16, [x16, #slotOff]`).
       if (ins.writesRegs.includes("x16")) {
         if (
@@ -1556,6 +1757,12 @@ export function verifyWin32Arm64AbiSeam(
           ) {
             next.regOrigins.set(w, "stack-local-safe");
           } else if (
+            (ins.opName === "add" || ins.opName === "sub" || ins.opName === "mov") &&
+            (ins.srcReg === "sp" || ins.srcReg === "x29")
+          ) {
+            // Any other address derived from `sp` or `x29` may point directly at saved FP/LR!
+            next.regOrigins.set(w, "stack-saved");
+          } else if (
             (ins.opName === "add" || ins.opName === "sub") &&
             ins.srcReg !== null &&
             ins.immediate !== null
@@ -1563,6 +1770,7 @@ export function verifyWin32Arm64AbiSeam(
             const srcNorm = normalizeGpr(ins.srcReg);
             const srcOrig = srcNorm !== null ? (curState.regOrigins.get(srcNorm) ?? "unknown") : "unknown";
             if (srcOrig === "non-stack") next.regOrigins.set(w, "non-stack");
+            else if (srcOrig === "stack-saved" || srcOrig === "stack-local-safe") next.regOrigins.set(w, "stack-saved");
             else next.regOrigins.delete(w);
           } else if (
             ins.opName === "add" &&
@@ -1571,10 +1779,12 @@ export function verifyWin32Arm64AbiSeam(
             ins.readsRegs.length === 2
           ) {
             // `add Rd, Rn, Rm[, lsl #k]` preserves `non-stack` ONLY when `Rn` is `non-stack`
-            // and `(bound(Rm) << k) <= 0x4000` (proved strictly bounded inside `.shim`, cannot wrap onto stack).
+            // and `(bound(Rm) << k) <= 0x4000`, preserves `caller-arg` when `Rn` is `caller-arg`
+            // and `Rm` is non-stack-derived, and preserves `stack-saved` taint from any stack operand.
             const r0 = normalizeGpr(ins.srcReg);
             const r1 = normalizeGpr(ins.srcReg2);
             const o0 = r0 !== null ? (curState.regOrigins.get(r0) ?? "unknown") : "unknown";
+            const o1 = r1 !== null ? (curState.regOrigins.get(r1) ?? "unknown") : "unknown";
             const bound1 = r1 !== null ? curState.smallBoundedRegs.get(r1) : undefined;
             const mod = ins.src2Modifier;
             let shiftAmt = -1;
@@ -1582,8 +1792,17 @@ export function verifyWin32Arm64AbiSeam(
             else if (mod.kind === "shift" && mod.shift === "lsl" && mod.amount >= 0 && mod.amount <= 12) {
               shiftAmt = mod.amount;
             }
-            if (o0 === "non-stack" && bound1 !== undefined && shiftAmt >= 0 && (bound1 << shiftAmt) <= 0x4000) {
+            if (
+              o0 === "stack-saved" ||
+              o0 === "stack-local-safe" ||
+              o1 === "stack-saved" ||
+              o1 === "stack-local-safe"
+            ) {
+              next.regOrigins.set(w, "stack-saved");
+            } else if (o0 === "non-stack" && bound1 !== undefined && shiftAmt >= 0 && (bound1 << shiftAmt) <= 0x4000) {
               next.regOrigins.set(w, "non-stack");
+            } else if (o0 === "caller-arg") {
+              next.regOrigins.set(w, "caller-arg");
             } else {
               next.regOrigins.delete(w);
             }
@@ -1592,9 +1811,35 @@ export function verifyWin32Arm64AbiSeam(
             const srcOrig = srcNorm !== null ? (curState.regOrigins.get(srcNorm) ?? "unknown") : "unknown";
             if (srcOrig !== "unknown") next.regOrigins.set(w, srcOrig);
             else next.regOrigins.delete(w);
+          } else if (
+            (ins.opName === "ldr" || ins.opName === "ldp") &&
+            ins.memAccess.length > 0 &&
+            (ins.memAccess[0]!.base === "sp" || ins.memAccess[0]!.base === "x29") &&
+            ins.memAccess[0]!.index === null
+          ) {
+            const ma = ins.memAccess[0]!;
+            const slotOff =
+              ins.opName === "ldp" && ins.writesRegs.length >= 2 && w === normalizeGpr(ins.writesRegs[1]!)
+                ? ma.disp + 8
+                : ma.disp;
+            const spilled = curState.spilledOrigins.get(slotOff);
+            if (spilled !== undefined && spilled !== "unknown") next.regOrigins.set(w, spilled);
+            else next.regOrigins.delete(w);
           } else {
             next.regOrigins.delete(w);
           }
+        } else if (
+          ins.opName === "ldp" &&
+          ins.memAccess.length > 0 &&
+          (ins.memAccess[0]!.base === "sp" || ins.memAccess[0]!.base === "x29") &&
+          ins.memAccess[0]!.index === null
+        ) {
+          const ma = ins.memAccess[0]!;
+          const slotOff =
+            ins.writesRegs.length >= 2 && w === normalizeGpr(ins.writesRegs[1]!) ? ma.disp + 8 : ma.disp;
+          const spilled = curState.spilledOrigins.get(slotOff);
+          if (spilled !== undefined && spilled !== "unknown") next.regOrigins.set(w, spilled);
+          else next.regOrigins.delete(w);
         } else {
           const isPurePostIndexNonStackWriteback =
             ins.opClass !== "atomic" &&

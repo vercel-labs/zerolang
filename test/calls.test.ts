@@ -5,6 +5,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { runCli } from "./harness.ts";
+import type { RoutineContract } from "../src/catalog/schema.ts";
+import { applyCallContract, type CallTarget } from "../src/verify/calls.ts";
+import { decodeLeaf } from "../src/verify/decode-x64.ts";
+import { emptyFrame, noWritten, topVal, type FlowState, type RegVal } from "../src/verify/domain.ts";
+import { LEAF_PROFILE } from "../src/verify/isa-profile.ts";
 
 type VerifyReport = {
   ok: boolean;
@@ -745,4 +750,97 @@ test("a 64-bit integer return whose maximum exceeds MAX_TRACKED becomes unknown 
   });
   assert.equal(r2.status, 1);
   assert.equal(r2.report.code, "illegal-memory-access");
+});
+
+test("security regression: rodata-return synthetic regions are interned, pruned when dead, and capped at 32", () => {
+  const makeRoTarget = (spanBytes: number): CallTarget => {
+    const contract: RoutineContract = {
+      schema: "zerolang-contract-v1",
+      id: `test/ro_ret_${String(spanBytes)}`,
+      version: "0.0.0",
+      target: "linux-x86_64",
+      isa_profile: LEAF_PROFILE.id,
+      verification_mode: "self_verified",
+      code_sha256: "0".repeat(64),
+      code_bytes: 16,
+      rodata: null,
+      allowed_entry_offsets: [0],
+      abi: {
+        params: [],
+        returns: [
+          {
+            name: "out",
+            reg: "rax",
+            kind: "ptr",
+            region: "rodata",
+            nullable: false,
+            span_bytes: { op: "const", value: spanBytes },
+          },
+        ],
+        clobbers: ["rax", "rcx", "rdx", "rsi", "rdi", "r8", "r9", "r10", "r11"],
+        preserves: ["rbx", "rbp", "r12", "r13", "r14", "r15"],
+        stack_bytes: 0,
+        stack_align: 8,
+      },
+      memory: {
+        side_effect_class: "pure",
+        disjoint_pairs: [],
+        writes_only_declared_params: true,
+      },
+      termination: {
+        kind: "straight_line",
+        max_iterations: null,
+      },
+    };
+    return { rangeId: `cat_ro_${String(spanBytes)}`, entryVa: 0x1100, allowedOffsets: [0], contract, callees: [] };
+  };
+
+  const makeEntry = (): FlowState => {
+    const regs: RegVal[] = [];
+    for (let i = 0; i < 16; i++) regs.push(topVal());
+    return {
+      regs,
+      lenLo: 0,
+      lenHi: 1024,
+      lengthRegion: "buf",
+      regions: [],
+      frame: emptyFrame("mod16_8"),
+      flags: null,
+      written: noWritten(16),
+    };
+  };
+
+  const dec = decodeLeaf([0xe8, 0x00, 0x00, 0x00, 0x00]);
+  assert.equal(dec.ok, true);
+  if (!dec.ok) return;
+  const callInsn = dec.insns[0]!;
+
+  // 1. 120 sequential calls with distinct return lengths prune dead synthetic regions on every step!
+  let st = makeEntry();
+  for (let i = 0; i < 120; i++) {
+    const res = applyCallContract(st, callInsn, makeRoTarget(16 + i), LEAF_PROFILE);
+    assert.equal(res.ok, true);
+    if (!res.ok) return;
+    st = res.state;
+    const synthCount = st.regions.filter((r) => r.id.startsWith("rodata#ret_")).length;
+    assert.ok(synthCount <= 1, `expected <= 1 live synthetic rodata region at step ${i}, got ${synthCount}`);
+  }
+
+  // 2. Simultaneously live distinct synthetic regions are capped at 32 (33rd fails closed to topVal)!
+  let capState = makeEntry();
+  for (let i = 0; i < 35; i++) {
+    const res = applyCallContract(capState, callInsn, makeRoTarget(64 + i), LEAF_PROFILE);
+    assert.equal(res.ok, true);
+    if (!res.ok) return;
+    capState = res.state;
+    const raxVal = capState.regs[0]!;
+    if (i < 32) {
+      assert.equal(raxVal.tag, "ptr", `call ${i} within 32-region cap must return ptr`);
+    } else {
+      assert.equal(raxVal.tag, "top", `call ${i} above 32-region cap must fail closed to top`);
+    }
+    capState.frame.slots.set(-(i + 1) * 8, { kind: "spill", value: raxVal });
+  }
+  const finalSynth = capState.regions.filter((r) => r.id.startsWith("rodata#ret_")).length;
+  assert.equal(finalSynth, 32, "synthetic rodata region count must stay capped at 32");
 });

@@ -253,6 +253,40 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
   assert.equal(r10.ok, false);
   if (!r10.ok) assert.equal(r10.code, "win32-arm64-import-not-allowed");
 
+  // 11. Security regression: directing read_file_checked (x1) at caller's saved frame (`mov x1, sp`,
+  //     `add x1, sp, #0x10`, or spilled+reloaded `x29`) MUST fail closed in the ABI seam audit!
+  // Target RVA of read_file_checked is 0x2520; from slot_1_read at 0x1480:
+  const makeBl = (fromRva: number, toRva: number): string => {
+    const w = (0x94000000 | (((toRva - fromRva) >> 2) & 0x03ffffff)) >>> 0;
+    return [w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff]
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join(" ");
+  };
+  const badHelperCases: readonly { label: string; hex: string }[] = [
+    {
+      label: "mov x1, sp -> bl read_file_checked",
+      hex: `fd 7b be a9 fd 03 00 91 e1 03 00 91 02 02 80 d2 ${makeBl(0x1490, 0x2520)} bf 03 00 91 fd 7b c2 a8 c0 03 5f d6`,
+    },
+    {
+      label: "add x1, sp, #0x10 -> bl read_file_checked",
+      hex: `fd 7b be a9 fd 03 00 91 e1 43 00 91 02 02 80 d2 ${makeBl(0x1490, 0x2520)} bf 03 00 91 fd 7b c2 a8 c0 03 5f d6`,
+    },
+    {
+      label: "mov x1, x29; str x1, [sp, #0x10]; ldr x1, [sp, #0x10] -> bl read_file_checked",
+      hex: `fd 7b be a9 fd 03 00 91 e1 03 1d aa e1 0b 00 f9 e1 0b 40 f9 02 02 80 d2 ${makeBl(0x1498, 0x2520)} bf 03 00 91 fd 7b c2 a8 c0 03 5f d6`,
+    },
+  ];
+  for (const bc of badHelperCases) {
+    const chunks: Win32Arm64ShimChunk[] = WIN32_ARM64_SHIM_CHUNKS.map((c) =>
+      c.name === "slot_1_read"
+        ? { ...c, unwind: "frame-fp-32-ehandler", hex: bc.hex }
+        : c,
+    );
+    const rBad = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit", "host_read"], chunks });
+    assert.equal(rBad.ok, false, `expected refusal for ${bc.label}`);
+    if (!rBad.ok) assert.equal(rBad.code, "win32-arm64-helper-out-may-clobber-frame", bc.label);
+  }
+
   // 11. Chunk fallthrough past end without `ret` must be rejected
   const badFall: Win32Arm64ShimChunk[] = [
     { name: "bad_fall", rva: 0x1400, slotIndex: -1, unwind: "leaf", hex: "1f 20 03 d5" },

@@ -50,6 +50,7 @@ import {
   type FlagFact,
   type FlowState,
   type RegVal,
+  type RegionState,
 } from "./domain.ts";
 import { REG64, type LeafProfile } from "./isa-profile.ts";
 import { recursiveCycleParticipants } from "./recursion.ts";
@@ -1282,9 +1283,6 @@ function applyContractCall(
         }
       }
       if (isStaticRoReturn && span !== null && span.lo >= 0 && !ret.nullable) {
-        // Include `ret.reg` so multi-return callees returning distinct `rodata` pointers
-        // with different guaranteed spans never collide on one region ID.
-        const staticRoId = "rodata#ret@" + String(insn.offset) + "_" + ret.reg;
         // Preserve argument-derived interior offset ranges (`[0, lenHi - span.lo]`):
         // when `sources` exist, give the synthetic read-only candidate length `lenHi`
         // (matching `offHi = lenHi - span.lo`, so `(lenHi - span.lo) + disp + width <= lenHi`
@@ -1292,49 +1290,26 @@ function applyContractCall(
         // offsets for disjointness checks on every argument-derived candidate).
         const baseStaticLen = sources.length > 0 ? lenHi : span.lo;
         if (Number.isFinite(baseStaticLen) && baseStaticLen >= span.lo) {
-          let staticLen = baseStaticLen;
-          let existingIdx = -1;
-          for (let ri = 0; ri < next.regions.length; ri++) {
-            if (next.regions[ri]!.id === staticRoId) {
-              existingIdx = ri;
-              break;
+          // Intern synthetic read-only return regions by exact static length (and cap count)
+          // so repeated calls share one immutable region instead of growing state quadratically.
+          const internedId = internSyntheticRoRegion(next, baseStaticLen);
+          if (internedId !== null) {
+            if (candidateBases.indexOf(internedId) < 0) {
+              candidateBases.unshift(internedId);
             }
-          }
-          if (existingIdx >= 0) {
-            const prev = next.regions[existingIdx]!;
-            staticLen = prev.lenLo < staticLen ? prev.lenLo : staticLen;
-            next.regions[existingIdx] = {
-              id: staticRoId,
-              lenLo: staticLen,
-              lenHi: staticLen,
-              writable: false,
-              related: false,
-              drivers: [],
-              baseAlign: 1,
-            };
+            if (sources.length === 0) {
+              lenHi = baseStaticLen;
+              maxLenHi = baseStaticLen;
+            } else if (baseStaticLen < lenHi) {
+              lenHi = baseStaticLen;
+            }
+            minBaseAlign = 1;
+            allRelated = false;
+            allUnitScale = false;
           } else {
-            next.regions.push({
-              id: staticRoId,
-              lenLo: staticLen,
-              lenHi: staticLen,
-              writable: false,
-              related: false,
-              drivers: [],
-              baseAlign: 1,
-            });
+            // Synthetic region cap exceeded: fail closed on this return pointer.
+            validBounds = false;
           }
-          if (candidateBases.indexOf(staticRoId) < 0) {
-            candidateBases.unshift(staticRoId);
-          }
-          if (sources.length === 0) {
-            lenHi = staticLen;
-            maxLenHi = staticLen;
-          } else if (staticLen < lenHi) {
-            lenHi = staticLen;
-          }
-          minBaseAlign = 1;
-          allRelated = false;
-          allUnitScale = false;
         }
       }
       if (sources.length === 0 && candidateBases.length === 0) {
@@ -1386,6 +1361,8 @@ function applyContractCall(
     }
   }
 
+  pruneDeadSyntheticRoRegions(next);
+
   return {
     ok: true,
     state: normalizeState(next),
@@ -1393,6 +1370,90 @@ function applyContractCall(
   };
 }
 
+
+const SYNTHETIC_RO_RETURN_PREFIX = "rodata#ret_";
+const MAX_SYNTHETIC_RO_REGIONS = 32;
+
+function collectLiveRegionIds(state: FlowState): Set<string> {
+  const live = new Set<string>();
+  const addVal = (v: RegVal | undefined): void => {
+    if (v === undefined || v.tag !== "ptr") return;
+    live.add(v.base);
+    if (v.bases !== undefined) {
+      for (let i = 0; i < v.bases.length; i++) live.add(v.bases[i]!);
+    }
+  };
+  for (let i = 0; i < state.regs.length; i++) addVal(state.regs[i]);
+  for (const slot of state.frame.slots.values()) {
+    if (slot.kind === "spill") addVal(slot.value);
+  }
+  return live;
+}
+
+/**
+ * Drops dead synthetic `rodata#ret_*` regions no longer referenced by any live register or
+ * frame spill slot in `state`, preserving structural sharing when nothing is pruned.
+ */
+function pruneDeadSyntheticRoRegions(state: FlowState): void {
+  let hasSynthetic = false;
+  for (let i = 0; i < state.regions.length; i++) {
+    if (state.regions[i]!.id.startsWith(SYNTHETIC_RO_RETURN_PREFIX)) {
+      hasSynthetic = true;
+      break;
+    }
+  }
+  if (!hasSynthetic) return;
+  const live = collectLiveRegionIds(state);
+  let dropCount = 0;
+  for (let i = 0; i < state.regions.length; i++) {
+    const id = state.regions[i]!.id;
+    if (id.startsWith(SYNTHETIC_RO_RETURN_PREFIX) && !live.has(id)) {
+      dropCount += 1;
+    }
+  }
+  if (dropCount === 0) return;
+  const kept: RegionState[] = [];
+  for (let i = 0; i < state.regions.length; i++) {
+    const r = state.regions[i]!;
+    if (!r.id.startsWith(SYNTHETIC_RO_RETURN_PREFIX) || live.has(r.id)) {
+      kept.push(r);
+    }
+  }
+  state.regions = kept;
+}
+
+function internSyntheticRoRegion(state: FlowState, staticLen: number): string | null {
+  const staticRoId = SYNTHETIC_RO_RETURN_PREFIX + String(staticLen);
+  let syntheticCount = 0;
+  for (let ri = 0; ri < state.regions.length; ri++) {
+    const id = state.regions[ri]!.id;
+    if (id === staticRoId) return staticRoId;
+    if (id.startsWith(SYNTHETIC_RO_RETURN_PREFIX)) syntheticCount += 1;
+  }
+  if (syntheticCount >= MAX_SYNTHETIC_RO_REGIONS) {
+    pruneDeadSyntheticRoRegions(state);
+    syntheticCount = 0;
+    for (let ri = 0; ri < state.regions.length; ri++) {
+      const id = state.regions[ri]!.id;
+      if (id === staticRoId) return staticRoId;
+      if (id.startsWith(SYNTHETIC_RO_RETURN_PREFIX)) syntheticCount += 1;
+    }
+    if (syntheticCount >= MAX_SYNTHETIC_RO_REGIONS) return null;
+  }
+  // Copy-on-write so sibling states sharing `state.regions` stay immutable.
+  const nextRegions = state.regions.slice();
+  nextRegions.push({
+    id: staticRoId,
+    lenLo: staticLen,
+    lenHi: staticLen,
+    writable: false,
+    related: false,
+    drivers: [],
+    baseAlign: 1,
+  });
+  state.regions = nextRegions;
+  return staticRoId;
+}
 
 /**
  * The caller regions a pointer return may actually name, resolved through the arguments

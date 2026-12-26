@@ -596,6 +596,7 @@ export function copyRegions(regions: readonly RegionState[]): RegionState[] {
 
 /** Two declarations of one region agree on the tighter bounds and on write permission. */
 export function joinRegions(a: readonly RegionState[], b: readonly RegionState[]): RegionState[] {
+  if (a === b) return a as RegionState[];
   const out: RegionState[] = [];
   for (const left of a) {
     let seen = false;
@@ -632,6 +633,7 @@ export function joinRegions(a: readonly RegionState[], b: readonly RegionState[]
 }
 
 export function equalRegions(a: readonly RegionState[], b: readonly RegionState[]): boolean {
+  if (a === b) return true;
   if (a.length !== b.length) return false;
   for (const left of a) {
     let found = false;
@@ -1190,7 +1192,7 @@ export function copyState(state: FlowState): FlowState {
     lenLo: state.lenLo,
     lenHi: state.lenHi,
     lengthRegion: state.lengthRegion,
-    regions: state.regions.length === 0 ? [] : copyRegions(state.regions),
+    regions: state.regions,
     frame,
     flags: state.flags,
     written: state.written.slice(),
