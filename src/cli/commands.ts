@@ -1649,6 +1649,12 @@ function observeCommand(args: Args): number {
     }
     acceptedRanges.push(spec);
   }
+  if (isWasmTarget(revision.sealed.receipt.target)) {
+    return refuse(
+      "target-not-implemented",
+      "observe is not supported for WebAssembly target " + revision.sealed.receipt.target,
+    );
+  }
   const receiptArch = archById(revision.sealed.receipt.target);
   const effectiveArch = receiptArch === null ? DEFAULT_ARCH : receiptArch;
   const acceptedProfile = profileForAbi(

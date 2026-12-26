@@ -15,6 +15,7 @@ import { sourceForOffset, type SourceContext } from "../host/source-json.ts";
 import type { ByteSourceMap } from "../verify/source-map.ts";
 import { decodeWasmInstructions } from "./decode.ts";
 import { checkWasmSourceImage } from "./source.ts";
+import { normalizeWasmFeatures, type WasmFeatureSet } from "./types.ts";
 import {
   DEFAULT_LIMITS,
   F64_OUT,
@@ -129,6 +130,7 @@ export type WasmTraceOptions = {
   stdinBytes?: readonly number[] | null;
   memoryWrites?: readonly WasmTraceMemoryWrite[];
   sourceMap?: ByteSourceMap | null;
+  features?: WasmFeatureSet;
   maxSteps?: number;
   /** Maximum aggregate serialized bytes across trace entries and deduplicated instruction bytes. */
   maxTraceBytes?: number;
@@ -530,7 +532,8 @@ export function traceWasmModule(
     }
   }
 
-  const decoded = decodeWasmModule(rawBytes);
+  const features = normalizeWasmFeatures(options.features);
+  const decoded = decodeWasmModule(rawBytes, { features });
   if (!decoded.ok) {
     return failReport("decode-error", "decode-error", decoded.error, {
       byteOffset: decoded.offset,
@@ -1039,6 +1042,7 @@ export type WasmThreadsTraceOptions = {
   exportName?: string | null;
   args?: readonly WasmValue[];
   memoryWrites?: readonly WasmTraceMemoryWrite[];
+  features?: WasmFeatureSet;
   schedule?: SchedulePolicy;
   scheduleSeed?: number;
   quantum?: number;
@@ -1131,7 +1135,8 @@ export function traceWasmThreadsModule(
   rawBytes: Uint8Array,
   options: WasmThreadsTraceOptions = {},
 ): WasmThreadsTraceReport {
-  const dec = decodeWasmModule(rawBytes);
+  const features = normalizeWasmFeatures(options.features);
+  const dec = decodeWasmModule(rawBytes, { features });
   if (!dec.ok) {
     return {
       ok: false,

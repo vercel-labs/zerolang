@@ -38,7 +38,10 @@ import {
   WASM64_SPEC_MAX_PAGES_LO,
   WASM_END_BYTE,
   WASM_MAX_MODULE_BYTES,
+  normalizeWasmFeatures,
+  unsupportedWasmFeatureMessage,
   valTypeCode,
+  type WasmFeatureSet,
   type WasmFuncType,
   type WasmLimits,
   type WasmProfile,
@@ -112,6 +115,8 @@ export type WasmValidateOptions = {
   memory64?: boolean;
   /** Allow WebAssembly threads & atomics (`0x03`/`0x07` shared memory and `0xfe` opcodes). Defaults to profile.threads === true (false when unprofiled). */
   threads?: boolean;
+  /** Opt-in WebAssembly extension authorizations (default empty). */
+  features?: WasmFeatureSet;
   /** Opt in to statically bounded `memory.grow` on non-leaf, non-shared module profiles (refused on leaf & shared profiles). */
   allowBoundedMemoryGrow?: boolean;
   /** Optional operator-attested browser host imports (`wasm32-browser` / `wasm64-browser` only). */
@@ -2660,6 +2665,22 @@ export function validateWasmModuleBytes(
   bytes: readonly number[],
   options: WasmValidateOptions = {},
 ): WasmValidateResult {
+  const features = normalizeWasmFeatures(options.features);
+  const featErr = unsupportedWasmFeatureMessage(features);
+  if (featErr !== null) {
+    return {
+      ok: false,
+      code: "wasm-feature-unsupported",
+      message: featErr,
+      section: null,
+      funcIndex: null,
+      offset: null,
+      bytesHex: null,
+      facts: null,
+      oracle: { used: false, name: null, checked: 0 },
+      disagreements: [],
+    };
+  }
   const profile = options.profile ?? null;
   const allowSimd = options.simd ?? (profile !== null ? profile.simd : true);
   const allowMemory64 = options.memory64 ?? (profile !== null && profile.memory.addressType === "i64");
@@ -2699,7 +2720,7 @@ export function validateWasmModuleBytes(
     };
   }
 
-  const decoded = decodeWasmModule(bytes, { simd: allowSimd, memory64: allowMemory64, threads: allowThreads });
+  const decoded = decodeWasmModule(bytes, { simd: allowSimd, memory64: allowMemory64, threads: allowThreads, features });
   if (decoded.ok === false) {
     return {
       ok: false,
@@ -2721,7 +2742,7 @@ export function validateWasmModuleBytes(
     checked: 0,
   };
   if (!skipOracle) {
-    const check = crossCheckWasmModule(bytes, decoded.module, { simd: allowSimd, memory64: allowMemory64, threads: allowThreads });
+    const check = crossCheckWasmModule(bytes, decoded.module, { simd: allowSimd, memory64: allowMemory64, threads: allowThreads, features });
     if (check.ok === false) {
       const first = check.disagreements.length > 0 ? check.disagreements[0]! : null;
       return {

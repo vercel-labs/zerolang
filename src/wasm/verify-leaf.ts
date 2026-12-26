@@ -50,8 +50,11 @@ import {
   WASM_END_BYTE,
   WASM_MAX_MODULE_BYTES,
   WASM_PAGE_BYTES,
+  normalizeWasmFeatures,
+  unsupportedWasmFeatureMessage,
   valTypeCode,
   valTypeFromCode,
+  type WasmFeatureSet,
   type WasmFuncType,
   type WasmLocalDecl,
   type WasmProfile,
@@ -163,6 +166,8 @@ export type WasmLeafVerifyOptions = {
   allowBoundedMemoryGrow?: boolean;
   /** Skip the second oracle decoder cross-check (defaults to false). */
   skipOracle?: boolean;
+  /** Opt-in WebAssembly extension authorizations (default empty). */
+  features?: WasmFeatureSet;
 };
 
 export type WasmLeafFacts = {
@@ -5866,6 +5871,7 @@ export function verifyWasmLeaf(
   const pages = options.memoryPages ?? defaultPages;
   const memoryBytes = pages * WASM_PAGE_BYTES;
   const skipOracle = options.skipOracle ?? false;
+  const features = normalizeWasmFeatures(options.features);
 
   const base: WasmLeafVerifyResult = {
     ok: false,
@@ -5885,6 +5891,17 @@ export function verifyWasmLeaf(
     violatedInvariant: null,
     disagreements: [],
   };
+
+  const featErr = unsupportedWasmFeatureMessage(features);
+  if (featErr !== null) {
+    return {
+      ...base,
+      code: "wasm-feature-unsupported",
+      message: featErr,
+      offset: 0,
+      violatedInvariant: "allowlist",
+    };
+  }
 
   if (profile.threads === true) {
     return {
@@ -5940,6 +5957,7 @@ export function verifyWasmLeaf(
   const decoded = decodeWasmInstructions(bytes, {
     simd: true,
     memory64: isMemory64,
+    features,
     startOffset: locRes.insnsOffset,
     endOffset: bytes.length,
     requireEnd: false,
@@ -5964,6 +5982,7 @@ export function verifyWasmLeaf(
     const check = crossCheckWasmInstructions(bytes, decoded.insns, {
       simd: true,
       memory64: isMemory64,
+      features,
       startOffset: locRes.insnsOffset,
       endOffset: bytes.length,
       requireEnd: false,
@@ -6092,6 +6111,8 @@ export type WasmModuleVerifyOptions = {
   ptrAlign?: 1 | 2 | 4 | 8;
   /** Declares that a `wasm*-browser-threads` module runs exclusively inside a Worker (`[[CanBlock]] = true`). */
   workerOnly?: boolean;
+  /** Opt-in WebAssembly extension authorizations (default empty). */
+  features?: WasmFeatureSet;
   /** Opt in to statically bounded `memory.grow` on non-leaf, non-shared module profiles (refused on leaf & shared profiles). */
   allowBoundedMemoryGrow?: boolean;
   /** Optional operator-attested browser host imports (`wasm32-browser` / `wasm64-browser` only). */
@@ -6158,6 +6179,7 @@ export function verifyWasmModuleLeaf(
   const isThreads = profile.threads === true;
   const isStrictKernel = profile.strictKernel === true;
   const skipOracle = options.skipOracle ?? false;
+  const features = normalizeWasmFeatures(options.features);
   const waiverChecker = options.waiverChecker ?? null;
   const assumeLeafAbiOpt = options.assumeLeafAbi;
   const assumeLeafAbi = assumeLeafAbiOpt === true;
@@ -6222,6 +6244,17 @@ export function verifyWasmModuleLeaf(
   }
   const ptrAlign: AlignMod = rawPtrAlign;
 
+  const featErr = unsupportedWasmFeatureMessage(features);
+  if (featErr !== null) {
+    return {
+      ...base,
+      code: "wasm-feature-unsupported",
+      message: featErr,
+      offset: 0,
+      violatedInvariant: "allowlist",
+    };
+  }
+
   if (moduleBytes.length > profile.maxModuleBytes || moduleBytes.length > WASM_MAX_MODULE_BYTES) {
     return {
       ...base,
@@ -6232,7 +6265,7 @@ export function verifyWasmModuleLeaf(
     };
   }
 
-  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: isThreads });
+  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: isThreads, features });
   if (decoded.ok === false) {
     return {
       ...base,
@@ -6250,7 +6283,7 @@ export function verifyWasmModuleLeaf(
     checked: 0,
   };
   if (!skipOracle) {
-    const check = crossCheckWasmModule(moduleBytes, decoded.module, { simd: true, memory64: isMemory64, threads: isThreads });
+    const check = crossCheckWasmModule(moduleBytes, decoded.module, { simd: true, memory64: isMemory64, threads: isThreads, features });
     if (check.ok === false) {
       const first = check.disagreements.length > 0 ? check.disagreements[0]! : null;
       return {
