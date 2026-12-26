@@ -22,7 +22,20 @@ zero verify-wasm-leaf --wasm examples/ocean-wasm/ocean.wasm --target wasm32-brow
 zero trace --wasm examples/ocean-wasm/ocean.wasm --invoke buffer_table_ptr --fuel 1000 --max-steps 16 --json
 ```
 
-The packed `ocean.wasm` (`7,197` bytes, `sha256:22b65111d026cea422f0ce2ffb476bfc68ec3444a09cead3cbc2e1f31ad3da97`) is committed next to `index.html`, so the example runs on any static host with no build step and the test fails if `ocean.wasm` and `src/wasm32/ocean.hex` drift. Run `zero pack` only when `src/wasm32/ocean.hex` changes, then commit the regenerated `ocean.wasm` with it.
+The packed `ocean.wasm` (`7,197` bytes, `sha256:22b65111d026cea422f0ce2ffb476bfc68ec3444a09cead3cbc2e1f31ad3da97`) and optional multi-threaded `ocean-threads.wasm` (`8,261` bytes, `sha256:9e3a32b309c7df3e2951d6e4fdf6b944294c4e0cf087d1e9b4d35c97d96ea86a`, target `wasm32-browser-threads`) are committed next to `index.html`, so the example runs on any static host with no build step and the test fails if either binary drifts from its `.hex` source.
+
+When the page is cross-origin isolated (`Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp`, enabling `SharedArrayBuffer`) and `navigator.hardwareConcurrency > 1`, `index.html` loads `ocean-threads.wasm`, spawns persistent `ocean-threads-worker.js` workers, and drives the embedded `tune_threads_step` routine (adapted from `catalog/wasm/tune_threads@0.0.0`) over `[1, 2, 4, ...]` workers to lock onto the fastest worker count (ties favor fewer workers). On single-core hosts, when `SharedArrayBuffer`/COOP-COEP is unavailable, or with `?threads=0`, `index.html` stays on single-threaded `ocean.wasm` (`1` worker, zero headers needed).
+
+Verify the threads module directly:
+
+```sh
+zero fmt --target wasm32-browser-threads --file examples/ocean-wasm/src/wasm32/ocean-threads.hex --check
+zero lint-offsets --target wasm32-browser-threads --file examples/ocean-wasm/src/wasm32/ocean-threads.hex
+zero lint --target wasm32-browser-threads --file examples/ocean-wasm/src/wasm32/ocean-threads.hex
+zero pack --file examples/ocean-wasm/src/wasm32/ocean-threads.hex --out examples/ocean-wasm/ocean-threads.wasm
+zero validate-wasm --wasm examples/ocean-wasm/ocean-threads.wasm --target wasm32-browser-threads --require-padded
+zero verify-wasm-leaf --wasm examples/ocean-wasm/ocean-threads.wasm --target wasm32-browser-threads --worker-only
+```
 
 Run the test:
 
@@ -81,3 +94,9 @@ FFT scratch buffers occupy `0x000000..0x17ffff` (`1.5 MiB`, SoA `re`/`im`) plus 
   - V8 / Node `v24.24.0` on 1 Intel Xeon vCPU @ 2.90 GHz: `2.682` ms median `step_frame` (`1.382× faster` than `3.707` ms, 95% CI `[1.373× faster, 1.391× faster]`)
   - Wasmtime `52.0.1` on 1 Intel Xeon vCPU @ 2.90 GHz: `3.229` ms median `step_frame` (`1.162× faster` than `3.753` ms, 95% CI `[1.160× faster, 1.166× faster]`)
   - V8 / Node `v24.10.0` on AMD EPYC 7R13 (Windows x64): `2.673` ms median `step_frame` (`1.322× faster` than `3.533` ms, 95% CI `[1.314× faster, 1.331× faster]`)
+- Multi-threaded Wasm simulation (`ocean-threads.wasm`, `8,261` bytes / `4,028` bytes `gzip -9`, `19/19` verified functions, `24/24` bounded loops, `zero trace --detect-races` clean, `0` differing bytes across `W = 1, 2, 4` vs `ocean.wasm`, 30 interleaved paired rounds × 25 frames):
+  - Single-thread shared-memory overhead (`W = 1` vs `ocean.wasm`): `1.008× slower` on V8 Linux (`2.706` ms vs `2.685` ms), Wasmtime `52.0.1` (`3.249` ms vs `3.222` ms), and V8 Windows (`2.689` ms vs `2.668` ms)
+  - V8 / Node `v24.10.0` `worker_threads` on AMD EPYC 7R13 (2 physical cores / 4 logical threads, A/A check `1.002× faster`):
+    - `W = 2`: `1.899` ms median (`1.857× faster` than radix-2 baseline `3.526` ms, `1.530× faster` than `W = 1` `2.687` ms)
+    - `W = 4`: `1.550` ms median (`2.282× faster` than radix-2 baseline `3.537` ms, `1.693× faster` than radix-4 single-threaded `2.679` ms, `1.626× faster` than `W = 1` `2.694` ms)
+  - V8 / Node `v24.24.0` on 1 Intel Xeon vCPU (oversubscribed): `W = 2` is `1.058× slower` and `W = 4` is `1.110× slower` than `W = 1`, confirming `tune_threads_step` keeps single-core hosts at `1` worker
