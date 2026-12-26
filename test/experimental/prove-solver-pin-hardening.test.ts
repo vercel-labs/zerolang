@@ -17,9 +17,11 @@ test("solver attestation refuses config files and pinned binaries inside workspa
   const wsDir = mkdtempSync(join(tmpdir(), "zerolang-ws-solver-"));
   const extDir = mkdtempSync(join(tmpdir(), "zerolang-ext-solver-"));
   const prevMcpWs = process.env["ZEROLANG_MCP_WORKSPACE_DIR"];
+  const prevZeroMcpWs = process.env["ZERO_MCP_WORKSPACE_DIR"];
   const prevCfg = process.env[SOLVER_CONFIG_ENV];
   try {
-    process.env["ZEROLANG_MCP_WORKSPACE_DIR"] = wsDir;
+    delete process.env["ZEROLANG_MCP_WORKSPACE_DIR"];
+    process.env["ZERO_MCP_WORKSPACE_DIR"] = wsDir;
 
     // Legitimate external binary + external config (positive control).
     const extSolver = join(extDir, "ext-z3");
@@ -77,9 +79,30 @@ test("solver attestation refuses config files and pinned binaries inside workspa
       null,
       "resolveSolverExecutable must fail closed on pin verification error instead of falling back to PATH",
     );
+
+    // Positive 4: running when cwd == HOME and default ~/.zerolang/solvers.json does NOT exist
+    // must return { ok: true, config: null } rather than failing as workspace-controlled.
+    delete process.env[SOLVER_CONFIG_ENV];
+    const prevCwd = process.cwd();
+    const prevHome = process.env["HOME"];
+    const fakeHome = mkdtempSync(join(tmpdir(), "zerolang-fake-home-"));
+    try {
+      process.env["HOME"] = fakeHome;
+      process.chdir(fakeHome);
+      const homeCfg = loadTrustedSolverConfig();
+      assert.equal(homeCfg.ok, true, "nonexistent default ~/.zerolang/solvers.json from HOME must not fail");
+      if (homeCfg.ok) assert.equal(homeCfg.config, null);
+    } finally {
+      process.chdir(prevCwd);
+      if (prevHome === undefined) delete process.env["HOME"];
+      else process.env["HOME"] = prevHome;
+      rmSync(fakeHome, { recursive: true, force: true });
+    }
   } finally {
     if (prevMcpWs === undefined) delete process.env["ZEROLANG_MCP_WORKSPACE_DIR"];
     else process.env["ZEROLANG_MCP_WORKSPACE_DIR"] = prevMcpWs;
+    if (prevZeroMcpWs === undefined) delete process.env["ZERO_MCP_WORKSPACE_DIR"];
+    else process.env["ZERO_MCP_WORKSPACE_DIR"] = prevZeroMcpWs;
     if (prevCfg === undefined) delete process.env[SOLVER_CONFIG_ENV];
     else process.env[SOLVER_CONFIG_ENV] = prevCfg;
     rmSync(wsDir, { recursive: true, force: true });
