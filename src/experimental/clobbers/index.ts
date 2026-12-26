@@ -12,7 +12,12 @@ import {
   readForeignElfFileBounded,
   resolveElfSymbol,
 } from "../../foreign/elf-symbols.ts";
-import { analyzeClobbers, defaultAbiForArchId, type ClobberAbiId } from "../../verify/clobbers.ts";
+import {
+  MAX_CLOBBER_INSNS,
+  analyzeClobbers,
+  defaultAbiForArchId,
+  type ClobberAbiId,
+} from "../../verify/clobbers.ts";
 import { parseHexInput } from "../../verify/parse-hex.ts";
 import type { ExperimentalFeature, ExperimentalResult } from "../registry.ts";
 
@@ -219,7 +224,7 @@ function runClobbers(args: readonly string[]): ExperimentalResult {
     return usageErr(`--abi "${abi}" is incompatible with target "${arch.id}"`);
   }
 
-  const decoded = decodeForArch(arch, bytes);
+  const decoded = decodeForArch(arch, bytes, MAX_CLOBBER_INSNS);
   if (decoded.ok === false) {
     return jsonReply(EXIT_REFUSED, JSON.stringify({ ok: false, code: decoded.code, message: decoded.message }));
   }

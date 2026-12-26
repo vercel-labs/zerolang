@@ -37,7 +37,7 @@ export type ClobberReport = {
   readonly calls_out: readonly number[];
 };
 
-const MAX_CLOBBER_INSNS = 10_000;
+export const MAX_CLOBBER_INSNS = 10_000;
 const MAX_LIVENESS_ITERS = 200_000;
 
 const ALL_X64_REGS: readonly string[] = [
@@ -151,8 +151,19 @@ function isSelfZeroXorX64(arch: ArchDescriptor, insn: DecodedInsn, reg: string):
   );
 }
 
+function isArm64NonLrRet(arch: ArchDescriptor, insn: DecodedInsn): boolean {
+  if (arch.id !== "linux-aarch64") return false;
+  if (insn.branchKind !== "ret" && insn.opClass !== "ret") return false;
+  if (insn.opName === "retaa" || insn.opName === "retab") return false;
+  return insn.srcReg === null || archNormalizeReg(arch, insn.srcReg) !== "x30";
+}
+
 function collectInsnReads(arch: ArchDescriptor, insn: DecodedInsn): string[] {
-  if (arch.id === "linux-aarch64" && (insn.branchKind === "ret" || insn.opClass === "ret")) {
+  if (
+    arch.id === "linux-aarch64" &&
+    (insn.branchKind === "ret" || insn.opClass === "ret") &&
+    !isArm64NonLrRet(arch, insn)
+  ) {
     return [];
   }
   const out: string[] = [];
@@ -305,7 +316,8 @@ export function analyzeClobbers(
 
     // Control flow & completeness
     const fallthrough = i + 1 < limit ? i + 1 : -1;
-    if (insn.branchKind === "ret" || insn.opClass === "ret") {
+    const isNonLrArm64Ret = isArm64NonLrRet(arch, insn);
+    if ((insn.branchKind === "ret" || insn.opClass === "ret") && !isNonLrArm64Ret) {
       retCount += 1;
       continue;
     }
@@ -314,10 +326,13 @@ export function analyzeClobbers(
       if (fallthrough >= 0) {
         succs[i]!.push(fallthrough);
         preds[fallthrough]!.push(i);
+      } else {
+        addReason("fallthrough-past-end");
       }
       continue;
     }
     const isIndirectControl =
+      isNonLrArm64Ret ||
       insn.opClass === "branch_indirect" ||
       insn.opName === "br" ||
       insn.opName === "blr" ||
@@ -333,6 +348,8 @@ export function analyzeClobbers(
       if (fallthrough >= 0) {
         succs[i]!.push(fallthrough);
         preds[fallthrough]!.push(i);
+      } else {
+        addReason("fallthrough-past-end");
       }
       continue;
     }
@@ -358,6 +375,8 @@ export function analyzeClobbers(
       if (fallthrough >= 0) {
         succs[i]!.push(fallthrough);
         preds[fallthrough]!.push(i);
+      } else {
+        addReason("fallthrough-past-end");
       }
       continue;
     }
@@ -550,38 +569,47 @@ export function analyzeClobbers(
             }
           }
         } else if (insn.opName === "pop") {
-          handledSpInsn = true;
-          const isRegPop =
-            insn.opWidth === 64 &&
-            insn.memAccess.length === 1 &&
-            insn.memAccess[0]!.kind === "read" &&
-            insn.memAccess[0]!.base === "rsp" &&
-            insn.dstReg !== null;
-          if (isRegPop) {
-            const rn = archNormalizeReg(arch, insn.dstReg as string);
-            const slotIdx = findExactSlot(curSpDelta, 8, rn);
-            if (slotIdx >= 0) {
-              restoredRegs.add(rn);
-              dirtyAfterRestore.delete(rn);
-              restoredThisInsn.push(rn);
+          const isPopRsp =
+            (insn.dstReg !== null && isSpName(arch, archNormalizeReg(arch, insn.dstReg))) ||
+            writes.indexOf(spName) >= 0;
+          if (isPopRsp) {
+            spKnown = false;
+            savedSlots.length = 0;
+            addReason("non-constant-stack-pointer");
+          } else {
+            handledSpInsn = true;
+            const isRegPop =
+              insn.opWidth === 64 &&
+              insn.memAccess.length === 1 &&
+              insn.memAccess[0]!.kind === "read" &&
+              insn.memAccess[0]!.base === "rsp" &&
+              insn.dstReg !== null;
+            if (isRegPop) {
+              const rn = archNormalizeReg(arch, insn.dstReg as string);
+              const slotIdx = findExactSlot(curSpDelta, 8, rn);
+              if (slotIdx >= 0) {
+                restoredRegs.add(rn);
+                dirtyAfterRestore.delete(rn);
+                restoredThisInsn.push(rn);
+              }
             }
-          }
-          invalidateOverlapping(curSpDelta, curSpDelta + 8);
-          curSpDelta += 8;
-          if (!isRegPop) {
-            // x86-64 computes an RSP-based POP memory destination AFTER incrementing RSP.
-            for (let m = 0; m < insn.memAccess.length; m++) {
-              const acc = insn.memAccess[m]!;
-              if (
-                (acc.kind === "write" || acc.kind === "readwrite") &&
-                acc.base !== null &&
-                isSpName(arch, archNormalizeReg(arch, acc.base))
-              ) {
-                if (acc.index !== null || acc.width <= 0) {
-                  hasIndirectStoreOrAlias = true;
-                  savedSlots.length = 0;
-                } else {
-                  invalidateOverlapping(curSpDelta + acc.disp, curSpDelta + acc.disp + acc.width);
+            invalidateOverlapping(curSpDelta, curSpDelta + 8);
+            curSpDelta += 8;
+            if (!isRegPop) {
+              // x86-64 computes an RSP-based POP memory destination AFTER incrementing RSP.
+              for (let m = 0; m < insn.memAccess.length; m++) {
+                const acc = insn.memAccess[m]!;
+                if (
+                  (acc.kind === "write" || acc.kind === "readwrite") &&
+                  acc.base !== null &&
+                  isSpName(arch, archNormalizeReg(arch, acc.base))
+                ) {
+                  if (acc.index !== null || acc.width <= 0) {
+                    hasIndirectStoreOrAlias = true;
+                    savedSlots.length = 0;
+                  } else {
+                    invalidateOverlapping(curSpDelta + acc.disp, curSpDelta + acc.disp + acc.width);
+                  }
                 }
               }
             }
@@ -742,7 +770,7 @@ export function analyzeClobbers(
     if (nextSuccs.length === 0) {
       break;
     }
-    if (nextSuccs.length > 1) {
+    if (nextSuccs.length > 1 || insn.branchKind === "jcc") {
       if (touchesStackOrCallee) {
         spKnown = false;
         addReason("non-straight-line-stack-restoration");

@@ -458,4 +458,91 @@ test("clobbers fails closed on all 4 stack-restoration soundness traps (CFG orde
   assert.equal(r8.complete, true);
   assert.ok(r8.live_in.includes("ymm0"), `expected ymm0 in live_in, got ${JSON.stringify(r8.live_in)}`);
   assert.ok(r8.live_in.includes("ymm1"), `expected ymm1 in live_in, got ${JSON.stringify(r8.live_in)}`);
+
+  // (9) AArch64 `ret x1` (`20 00 5f d6`) branches through a non-LR register: must keep `x1` in live_in
+  //     and mark the report incomplete with indirect-control-flow!
+  const armNonLrRet = runCli([
+    "--experimental=clobbers", "clobbers", "--target", "linux-aarch64",
+    "--hex", "20 00 5f d6",
+  ]);
+  assert.equal(armNonLrRet.status, 0, armNonLrRet.stdout + armNonLrRet.stderr);
+  const r9 = JSON.parse(armNonLrRet.stdout) as Rep;
+  assert.equal(r9.complete, false);
+  assert.equal(r9.unknown_clobbers, true);
+  assert.equal(r9.callee_saved_restored, "unknown");
+  assert.ok(r9.live_in.includes("x1"), `expected x1 in live_in for ret x1, got ${JSON.stringify(r9.live_in)}`);
+  assert.ok(
+    r9.incomplete_reasons.some((s) => s.startsWith("indirect-control-flow")),
+    `expected indirect-control-flow reason, got ${JSON.stringify(r9.incomplete_reasons)}`,
+  );
+
+  // (10) Trailing conditional branch (`jcc` as last instruction) whose taken edge stays in-symbol
+  //      still falls through past the end of the symbol -> MUST mark incomplete with `fallthrough-past-end`!
+  //      00: jmp +1 -> 03 (eb 01); 02: ret (c3); 03: test edi, edi (85 ff); 05: je -5 -> 02 (74 fb)
+  const trailingJcc = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "eb 01 c3 85 ff 74 fb",
+  ]);
+  assert.equal(trailingJcc.status, 0, trailingJcc.stdout + trailingJcc.stderr);
+  const r10 = JSON.parse(trailingJcc.stdout) as Rep;
+  assert.equal(r10.complete, false);
+  assert.equal(r10.unknown_clobbers, true);
+  assert.equal(r10.callee_saved_restored, "unknown");
+  assert.ok(
+    r10.incomplete_reasons.includes("fallthrough-past-end"),
+    `expected fallthrough-past-end, got ${JSON.stringify(r10.incomplete_reasons)}`,
+  );
+
+  // (11) `pop rsp` (`5c`) is an unknown stack pivot: must clear stack facts, set stack_bytes null,
+  //      and mark callee-saved restoration unknown (`non-constant-stack-pointer`)!
+  //      push rbx (53); mov ebx, 1 (bb 01 00 00 00); push rax (50); pop rsp (5c); pop rbx (5b); ret (c3)
+  const popRspPivot = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "53 bb 01 00 00 00 50 5c 5b c3",
+  ]);
+  assert.equal(popRspPivot.status, 0, popRspPivot.stdout + popRspPivot.stderr);
+  const r11 = JSON.parse(popRspPivot.stdout) as Rep & { stack_bytes: number | null };
+  assert.equal(r11.complete, false);
+  assert.equal(r11.unknown_clobbers, true);
+  assert.equal(r11.callee_saved_restored, "unknown");
+  assert.deepEqual(r11.callee_saved_clobbered, ["rbx"]);
+  assert.equal(r11.stack_bytes, null);
+  assert.ok(
+    r11.incomplete_reasons.includes("non-constant-stack-pointer"),
+    `expected non-constant-stack-pointer, got ${JSON.stringify(r11.incomplete_reasons)}`,
+  );
+
+  // (12) Decode-time 10,000-instruction budget: 10,001 NOPs followed by an invalid opcode (`06`)
+  //      must fail closed with `instruction-budget-exceeded` during decoding BEFORE reaching byte 10,001!
+  const tmpDir = mkdtempSync(join(tmpdir(), "zerolang-clobbers-budget-"));
+  try {
+    const x64OverHex = join(tmpDir, "over-x64.hex");
+    const lines: string[] = [];
+    for (let off = 0; off < 10_000; off += 16) {
+      const count = Math.min(16, 10_000 - off);
+      lines.push(`${off.toString(16).padStart(4, "0")}: ${new Array<string>(count).fill("90").join(" ")}`);
+    }
+    lines.push("2710: 90 06"); // insn #10,001 (nop) followed by invalid byte 06
+    writeFileSync(x64OverHex, lines.join("\n") + "\n", "utf8");
+    const budgetX64 = runCli(["--experimental=clobbers", "clobbers", "--file", x64OverHex]);
+    assert.equal(budgetX64.status, 1, budgetX64.stdout + budgetX64.stderr);
+    const r12x = JSON.parse(budgetX64.stdout) as { ok: boolean; code: string };
+    assert.equal(r12x.ok, false);
+    assert.equal(r12x.code, "instruction-budget-exceeded");
+
+    const armOverHex = join(tmpDir, "over-arm64.hex");
+    const armLines: string[] = [];
+    for (let i = 0; i < 10_000; i += 4) {
+      armLines.push(`${(i * 4).toString(16).padStart(5, "0")}: 1f 20 03 d5 1f 20 03 d5 1f 20 03 d5 1f 20 03 d5`);
+    }
+    armLines.push("09c40: 1f 20 03 d5 00 00 00 00"); // insn #10,001 + invalid word 00000000
+    writeFileSync(armOverHex, armLines.join("\n") + "\n", "utf8");
+    const budgetArm = runCli(["--experimental=clobbers", "clobbers", "--target", "linux-aarch64", "--file", armOverHex]);
+    assert.equal(budgetArm.status, 1, budgetArm.stdout + budgetArm.stderr);
+    const r12a = JSON.parse(budgetArm.stdout) as { ok: boolean; code: string };
+    assert.equal(r12a.ok, false);
+    assert.equal(r12a.code, "instruction-budget-exceeded");
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
 });
