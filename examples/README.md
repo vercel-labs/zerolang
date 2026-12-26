@@ -41,10 +41,11 @@ node --test examples/*/*.test.ts examples/*/tests/*.test.ts
 | `cat` | 703 | 527 | 176 | GNU coreutils `cat` |
 | `wc` | 1901 | 1725 | 176 | GNU coreutils `wc` |
 | `ls` | 1764 | 1588 | 176 | GNU coreutils `ls` |
+| `kv4` | 567 | 391 | 176 | TypeScript `Map` |
 
 ## Harness checks
 
-`examples/_harness.ts` checks each coreutils example on every test run:
+`examples/_harness.ts` checks the Linux CLI examples on every test run:
 
 1. Parses `src/x86_64/<tool>.hex` verbatim with `parseHexInput`.
 2. Validates the 176-byte static PIE ELF64 header (`ET_DYN`, `EM_X86_64`, `PT_LOAD` `PF_R|PF_X`
@@ -54,3 +55,4 @@ node --test examples/*/*.test.ts examples/*/tests/*.test.ts
    and refusing disallowed instructions (`int`, `hlt`, `ud2`, `sysenter`, `rdtsc`, `lock`).
 4. Executes the raw parsed ELF64 image and compares stdout, stderr, exit codes, and filesystem side
    effects against GNU coreutils (and util-linux for `rev`).
+   The custom `kv4` protocol uses literal cases and a TypeScript `Map` instead of a system utility.
