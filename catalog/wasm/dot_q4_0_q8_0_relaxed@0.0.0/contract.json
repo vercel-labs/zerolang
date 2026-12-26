@@ -1,0 +1,56 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "wasm/dot_q4_0_q8_0_relaxed",
+  "version": "0.0.0",
+  "target": "wasm32-browser",
+  "isa_profile": "zerolang-wasm32-browser-v1",
+  "verification_mode": "self_verified",
+  "worker_only": false,
+  "wasm_features": [
+    "relaxed-simd"
+  ],
+  "code_sha256": "sha256:f808bce70f5ddd5d68bcf8a85f93ac806d5d872f390835f12049a915f7651853",
+  "code_bytes": 474,
+  "export": "dot_row_q4_0_q8_0_relaxed",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "w_ptr",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "x_ptr",
+        "type": "i32"
+      },
+      {
+        "index": 2,
+        "name": "out_ptr",
+        "type": "i32"
+      },
+      {
+        "index": 3,
+        "name": "nb",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "status",
+        "type": "i32"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "mem_write"
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": 1024
+  }
+}

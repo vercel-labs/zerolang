@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "zero_blocks_is_noop",
+      "steps": [
+        { "args": ["i32:0", "i32:0", "i32:0", "i32:0"], "expected": "i32:0" }
+      ]
+    },
+    {
+      "name": "single_block_extreme_neg8_times_neg128_equals_32768",
+      "mem_writes": [
+        { "offset": 0, "hex": "00000000000000000000000000000000" },
+        { "offset": 64, "hex": "8080808080808080808080808080808080808080808080808080808080808080" }
+      ],
+      "steps": [
+        { "args": ["i32:0", "i32:64", "i32:128", "i32:1"], "expected": "i32:0" }
+      ],
+      "mem_checks": [
+        { "offset": 128, "hex": "00800000" }
+      ]
+    },
+    {
+      "name": "rejects_oversized_and_overlap_without_writing",
+      "mem_writes": [
+        { "offset": 0, "hex": "deadbeef" }
+      ],
+      "steps": [
+        { "args": ["i32:0", "i32:256", "i32:1024", "i32:1025"], "expected": "i32:1" },
+        { "args": ["i32:0", "i32:256", "i32:0", "i32:1"], "expected": "i32:1" }
+      ],
+      "mem_checks": [
+        { "offset": 0, "hex": "deadbeef" }
+      ]
+    }
+  ]
+}
