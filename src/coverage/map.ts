@@ -590,7 +590,8 @@ export function buildProjectCoverageMap(project: Project, options: ProjectMapOpt
   }
 
   const catalogRegistry = createCatalogSnapshotRegistry();
-  if (hasElfMagic(project.app)) {
+  const elfProvedDataRanges = hasElfMagic(project.app);
+  if (elfProvedDataRanges) {
     const verdict = verifyElfAgainstProject(project.app, project.dir, {
       layout: options.layout ?? "envelope",
       maxBssBytes: options.maxBssBytes,
@@ -617,7 +618,7 @@ export function buildProjectCoverageMap(project: Project, options: ProjectMapOpt
     }
     for (let i = 0; i < project.file.ranges.length; i++) {
       const range = project.file.ranges[i] as RangeSpec;
-      if (range.catalog !== undefined || range.kind === "data") continue;
+      if (range.catalog !== undefined) continue;
       const bytes = usedBytes(project.app, range);
       if (bytes.length === 0) continue;
       const callerVaRes = resolveProjectRangeVa(project.app, range.file_offset, bytes.length);
@@ -651,7 +652,9 @@ export function buildProjectCoverageMap(project: Project, options: ProjectMapOpt
 
   for (let i = 0; i < project.file.ranges.length; i++) {
     const range = project.file.ranges[i] as RangeSpec;
-    if (range.kind === "data") {
+    // Only exclude `kind: "data"` from coverage when an ELF layout proved the range non-executable;
+    // raw images have no segment permissions, so every range counts as code.
+    if (elfProvedDataRanges && range.kind === "data") {
       continue;
     }
     if (rangeFilter !== null && range.range_id !== rangeFilter) {

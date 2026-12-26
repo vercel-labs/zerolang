@@ -24,6 +24,7 @@ import {
 } from "../project/project.ts";
 import { digestBytes } from "../receipt/receipt.ts";
 import type { AllowedRangeSyscalls } from "../verify/syscalls.ts";
+import { hasElfMagic } from "../verify/elf.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import type { SpanDecodeOptions } from "../verify/span-decode-memo.ts";
 import type { JumpTableContext } from "../verify/jump-tables.ts";
@@ -238,9 +239,10 @@ function emptyByKind(): Record<string, number> {
 }
 
 function totalCodeBytesOf(project: Project): number {
+  const isElf = hasElfMagic(project.app);
   let total = 0;
   for (const range of project.file.ranges) {
-    if (range.kind === "data") continue;
+    if (isElf && range.kind === "data") continue;
     total += range.used_length;
   }
   return total;

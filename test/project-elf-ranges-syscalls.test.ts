@@ -9,6 +9,9 @@ import { readBundle } from "../src/catalog/place.ts";
 import { resolveProjectRangeVa } from "../src/verify/elf.ts";
 import { buildProjectCoverageMap } from "../src/coverage/map.ts";
 import { loadProject } from "../src/project/project.ts";
+import { readEvaluatorKey } from "../src/receipt/key.ts";
+import { digestBytes, digestText, sealReceipt } from "../src/receipt/receipt.ts";
+import { commitRevision } from "../src/store/store.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const CLI = join(ROOT, "src", "cli.ts");
@@ -712,6 +715,173 @@ test("security regression: ELF per-range call verification resolves caller and c
           covMapRes.map.routines.map((r) => r.range_id),
           ["entry"],
           "project coverage map must include only executable code ranges and skip data ranges",
+        );
+      }
+    }
+
+    // Security Review finding (a) [HIGH]: authenticated range cache MUST NOT short-circuit
+    // ELF VA/call-layout validation when PT_LOAD load biases redirect a caller to a different
+    // catalog routine (same caller bytes, file_offset, and digest).
+    const goodElfBuf = buildMultiBiasElf(goodCaller);
+    const swappedBiasElf = Array.from(goodElfBuf);
+    // PT_LOAD 2 (ro_callee) is at phoff + 2*56 = 176; PT_LOAD 3 (rw_callee) is at phoff + 3*56 = 232.
+    // Swap their vaddrs so the SAME `goodCaller` bytes now call `rw_callee` (memset)!
+    const rwVaBytes = u64le(rwVa);
+    const roVaBytes = u64le(roVa);
+    for (let k = 0; k < 8; k++) {
+      swappedBiasElf[64 + 2 * 56 + 16 + k] = rwVaBytes[k] as number;
+      swappedBiasElf[64 + 2 * 56 + 24 + k] = rwVaBytes[k] as number;
+      swappedBiasElf[64 + 3 * 56 + 16 + k] = roVaBytes[k] as number;
+      swappedBiasElf[64 + 3 * 56 + 24 + k] = roVaBytes[k] as number;
+    }
+    const cacheProj = join(dir, "elf-call-cache-bypass");
+    assert.equal(
+      runCli([
+        "create", cacheProj,
+        "--abi", "zerolang-leaf-v1",
+        "--range", `caller:${String(callerOff)}:${String(goodCaller.length)}`,
+        "--range", `ro_callee:${String(roOff)}:${String(roBundle.bytes.length)}`,
+        "--range", `rw_callee:${String(rwOff)}:${String(rwBundle.bytes.length)}`,
+        "--leaf", "31 c0 c3",
+      ]).status,
+      0,
+    );
+    const cachePf = JSON.parse(readFileSync(join(cacheProj, "project.json"), "utf8")) as {
+      ranges: Array<{
+        range_id: string;
+        file_offset: number;
+        capacity: number;
+        used_length: number;
+        allowed_edges: number[];
+        catalog?: { id: string; version: string; bundle_digest: string };
+      }>;
+    };
+    cachePf.ranges[0]!.used_length = goodCaller.length;
+    cachePf.ranges[1]!.used_length = roBundle.bytes.length;
+    cachePf.ranges[1]!.catalog = { id: roBundle.id, version: roBundle.version, bundle_digest: roBundle.bundle_digest };
+    cachePf.ranges[2]!.used_length = rwBundle.bytes.length;
+    cachePf.ranges[2]!.catalog = { id: rwBundle.id, version: rwBundle.version, bundle_digest: rwBundle.bundle_digest };
+    writeFileSync(join(cacheProj, "project.json"), JSON.stringify(cachePf, null, 2) + "\n", "utf8");
+    writeFileSync(join(cacheProj, "app"), goodElfBuf);
+    rmSync(join(cacheProj, "current.json"), { force: true });
+    rmSync(join(cacheProj, "revisions"), { recursive: true, force: true });
+
+    // Seal a real authenticated receipt for `goodCaller` + placed bundles using the real evaluator key!
+    const evalKey = readEvaluatorKey();
+    assert.ok(evalKey !== null, "expected evaluator key");
+    const intentText = "# cache test\n";
+    const testsText = "{\"cases\":[]}\n";
+    const sealedGood = sealReceipt(
+      {
+        schema: "zerolang-receipt-v1",
+        app_digest: digestBytes(Array.from(goodElfBuf)),
+        intent_digest: digestText(intentText),
+        tests_digest: digestText(testsText),
+        parent_digest: null,
+        verifier: { name: "zero", version: "0.0.0", profile: "zerolang-leaf-v1" },
+        target: "linux-x86_64",
+        abi: "zerolang-leaf-v1",
+        envelope_digest: digestText("standalone"),
+        results: { public: [], hidden: [] },
+        ranges: [
+          {
+            range_id: "caller",
+            file_offset: callerOff,
+            image_relative_va: callerOff,
+            capacity: goodCaller.length,
+            used_length: goodCaller.length,
+            digest: digestBytes(goodCaller),
+            allowed_edges: [],
+          },
+          {
+            range_id: "ro_callee",
+            file_offset: roOff,
+            image_relative_va: roOff,
+            capacity: roBundle.bytes.length,
+            used_length: roBundle.bytes.length,
+            digest: digestBytes(roBundle.bytes),
+            allowed_edges: [],
+            bundle: { id: roBundle.id, version: roBundle.version, digest: roBundle.bundle_digest },
+          },
+          {
+            range_id: "rw_callee",
+            file_offset: rwOff,
+            image_relative_va: rwOff,
+            capacity: rwBundle.bytes.length,
+            used_length: rwBundle.bytes.length,
+            digest: digestBytes(rwBundle.bytes),
+            allowed_edges: [],
+            bundle: { id: rwBundle.id, version: rwBundle.version, digest: rwBundle.bundle_digest },
+          },
+        ],
+      },
+      evalKey,
+    );
+    const committed = commitRevision(cacheProj, {
+      expectedBase: null,
+      app: Array.from(goodElfBuf),
+      sealed: sealedGood,
+      intent: intentText,
+      tests: testsText,
+    });
+    assert.equal(committed.ok, true);
+
+    // Overwrite `app` with swapped PT_LOAD biases while leaving the authenticated receipt and
+    // `caller` range bytes/offset/digest completely unchanged -> MUST NOT return a cached PASS!
+    writeFileSync(join(cacheProj, "app"), Buffer.from(swappedBiasElf));
+    const swappedRes = runCli(["verify", "--project", cacheProj, "--layout", "standalone", "--no-compact"]);
+    assert.notEqual(
+      swappedRes.status,
+      0,
+      "swapped ELF PT_LOAD biases redirecting caller to memory-writing catalog routine must NOT get a cached PASS",
+    );
+    const swappedJson = JSON.parse(swappedRes.stdout) as { ok: boolean; ranges: Array<{ range_id: string; cached: boolean; ok: boolean }> };
+    assert.equal(swappedJson.ok, false);
+    const swappedCallerSummary = swappedJson.ranges.find((r) => r.range_id === "caller");
+    assert.ok(swappedCallerSummary !== undefined);
+    assert.equal(swappedCallerSummary.cached, false, "caller must not be served from cache when catalog targets exist");
+    assert.equal(swappedCallerSummary.ok, false);
+
+    // Security Review finding (b) [MEDIUM]: raw (non-ELF) images have no segment permissions proving
+    // a `kind: "data"` range is non-executable, so `buildProjectCoverageMap` MUST count every range as code!
+    const rawCovProj = join(dir, "raw-data-cov");
+    assert.equal(
+      runCli([
+        "create", rawCovProj,
+        "--abi", "zerolang-module-v1",
+        "--range", "entry:0:16",
+        "--leaf", "b8 01 00 00 00 c3",
+      ]).status,
+      0,
+    );
+    const rawPf = JSON.parse(readFileSync(join(rawCovProj, "project.json"), "utf8")) as {
+      ranges: Array<Record<string, unknown>>;
+    };
+    const rawApp = Array.from(readFileSync(join(rawCovProj, "app")));
+    while (rawApp.length < 32) rawApp.push(0xcc);
+    const helperBytes = [0xb8, 0x02, 0x00, 0x00, 0x00, 0xc3]; // mov eax, 2; ret
+    for (let k = 0; k < helperBytes.length; k++) rawApp[16 + k] = helperBytes[k] as number;
+    writeFileSync(join(rawCovProj, "app"), Buffer.from(rawApp));
+    rawPf.ranges.push({
+      range_id: "untested_code_as_data",
+      kind: "data",
+      file_offset: 16,
+      capacity: 16,
+      used_length: helperBytes.length,
+      allowed_edges: [],
+      disallowed_opcodes: [],
+    });
+    writeFileSync(join(rawCovProj, "project.json"), JSON.stringify(rawPf, null, 2) + "\n", "utf8");
+    const rawLoaded = loadProject(rawCovProj);
+    assert.equal(rawLoaded.ok, true);
+    if (rawLoaded.ok) {
+      const rawMapRes = buildProjectCoverageMap(rawLoaded.project);
+      assert.equal(rawMapRes.ok, true, rawMapRes.ok ? "" : `${rawMapRes.code}: ${rawMapRes.message}`);
+      if (rawMapRes.ok) {
+        assert.deepEqual(
+          rawMapRes.map.routines.map((r) => r.range_id),
+          ["entry", "untested_code_as_data"],
+          "raw non-ELF images must count ranges labeled kind:data as code in the coverage map",
         );
       }
     }

@@ -780,7 +780,8 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       const parallelEligible: ParallelAuthoredRangeInput[] = [];
       for (let pi = 0; pi < project.file.ranges.length; pi++) {
         const range = project.file.ranges[pi]!;
-        if (range.catalog !== undefined) continue;
+        if (range.catalog !== undefined || range.kind === "data") continue;
+        if (verifiedTargets.length > 0 && hasElfMagic(project.app)) continue;
         if (range.file_offset + range.used_length > project.app.length) continue;
         const wlist = waiverWindows.get(range.range_id);
         if (wlist !== undefined && wlist.length > 0) continue;
@@ -788,6 +789,8 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         const cachedRec = cachedRecords.get(range.range_id);
         const canUseCache =
           cachedRec !== undefined &&
+          cachedRec.kind !== "data" &&
+          verifiedTargets.length === 0 &&
           !rangesWithExceptions.has(range.range_id) &&
           cachedRec.file_offset === range.file_offset &&
           cachedRec.capacity === range.capacity &&
@@ -1002,9 +1005,13 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
 
       const bytes = usedBytes(project.app, range);
       const cachedRec = cachedRecords.get(range.range_id);
+      // Do not bypass verification via the file-offset-only receipt cache when the project
+      // exposes catalog call targets: ELF PT_LOAD load biases or call-target VAs can shift
+      // resolved call targets without changing the caller range's file offset or byte digest.
       const canUseCache =
         cachedRec !== undefined &&
         cachedRec.kind !== "data" &&
+        verifiedTargets.length === 0 &&
         !rangesWithExceptions.has(range.range_id) &&
         cachedRec.file_offset === range.file_offset &&
         cachedRec.capacity === range.capacity &&
