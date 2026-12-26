@@ -1,0 +1,272 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:32",
+            "i32:0"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "short_eq",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "68656c6c6f"
+        },
+        {
+          "offset": 32,
+          "hex": "68656c6c6f"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:32",
+            "i32:5"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "short_ne",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "68656c6c6f"
+        },
+        {
+          "offset": 32,
+          "hex": "68656c6c70"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:32",
+            "i32:5"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "exact_16_eq",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "41414141414141414141414141414141"
+        },
+        {
+          "offset": 48,
+          "hex": "41414141414141414141414141414141"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:48",
+            "i32:16"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "exact_16_lane0_ne",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "42414141414141414141414141414141"
+        },
+        {
+          "offset": 48,
+          "hex": "41414141414141414141414141414141"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:48",
+            "i32:16"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "exact_16_lane15_ne",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "41414141414141414141414141414142"
+        },
+        {
+          "offset": 48,
+          "hex": "41414141414141414141414141414141"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:48",
+            "i32:16"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "multi_51_eq",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a"
+        },
+        {
+          "offset": 96,
+          "hex": "7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:96",
+            "i32:51"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "multi_51_chunk2_ne",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a797a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a"
+        },
+        {
+          "offset": 96,
+          "hex": "7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:96",
+            "i32:51"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "multi_51_tail_ne",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a79"
+        },
+        {
+          "offset": 96,
+          "hex": "7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a7a"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:96",
+            "i32:51"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "high_addr_65520_eq",
+      "mem_writes": [
+        {
+          "offset": 65520,
+          "hex": "51515151515151515151515151515151"
+        },
+        {
+          "offset": 65488,
+          "hex": "51515151515151515151515151515151"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65520",
+            "i32:65488",
+            "i32:16"
+          ],
+          "expected": "i32:1"
+        }
+      ]
+    },
+    {
+      "name": "high_addr_65520_ne",
+      "mem_writes": [
+        {
+          "offset": 65520,
+          "hex": "51515151515151515151515151515152"
+        },
+        {
+          "offset": 65488,
+          "hex": "51515151515151515151515151515151"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65520",
+            "i32:65488",
+            "i32:16"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    },
+    {
+      "name": "oob_returns_0",
+      "mem_writes": [
+        {
+          "offset": 65520,
+          "hex": "51515151515151515151515151515151"
+        },
+        {
+          "offset": 65488,
+          "hex": "51515151515151515151515151515151"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65524",
+            "i32:65488",
+            "i32:16"
+          ],
+          "expected": "i32:0"
+        }
+      ]
+    }
+  ]
+}
