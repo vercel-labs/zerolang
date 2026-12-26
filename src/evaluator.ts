@@ -5,7 +5,9 @@
  * `scriptc --strict` for the shipped binary. Both must agree exactly on every
  * argument, every byte of output, and every exit code.
  */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes } from "node:crypto";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById } from "./arch/descriptor.ts";
 import { defaultProfileForArch, profileByIdForArch } from "./arch/dispatch.ts";
@@ -387,9 +389,25 @@ function resolveForeignSymbolFromFlags(
   return { ok: true, resolved: resolved.resolved };
 }
 
+function sanitizeHexCommentSymbol(symbol: string): string {
+  let out = "";
+  for (let i = 0; i < symbol.length; i++) {
+    const code = symbol.charCodeAt(i);
+    if (code < 0x20 || code === 0x7f) {
+      out += "\\x" + code.toString(16).padStart(2, "0");
+    } else if (code === 0x2028 || code === 0x2029) {
+      out += "\\u" + code.toString(16).padStart(4, "0");
+    } else {
+      out += symbol[i]!;
+    }
+  }
+  return out;
+}
+
 function formatExtractedSymbolHex(symbol: string, vaddr: number, bytes: readonly number[]): string {
+  const safeSymbol = sanitizeHexCommentSymbol(symbol);
   const lines: string[] = [
-    `; symbol ${symbol} vaddr=0x${vaddr.toString(16)} size=${String(bytes.length)}`,
+    `; symbol ${safeSymbol} vaddr=0x${vaddr.toString(16)} size=${String(bytes.length)}`,
   ];
   for (let i = 0; i < bytes.length; i += 16) {
     const end = Math.min(i + 16, bytes.length);
@@ -401,6 +419,86 @@ function formatExtractedSymbolHex(symbol: string, vaddr: number, bytes: readonly
     lines.push(i.toString(16).padStart(4, "0") + ": " + parts.join(" "));
   }
   return lines.join("\n") + "\n";
+}
+
+const EXTRACT_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
+const EXTRACT_TEMP_WRITE_FLAGS: number =
+  constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | EXTRACT_NOFOLLOW_FLAG;
+
+function isRefusedExtractTarget(fullPath: string): boolean {
+  try {
+    const st = lstatSync(fullPath);
+    return st.isSymbolicLink() || !st.isFile();
+  } catch {
+    return false;
+  }
+}
+
+function writeExtractedHexAtomically(
+  dest: string,
+  text: string,
+): { ok: true } | { ok: false; code: "symlink-refused" | "write-failed"; message: string } {
+  if (isRefusedExtractTarget(dest)) {
+    return {
+      ok: false,
+      code: "symlink-refused",
+      message: `--out refuses symlink or non-file target: ${dest}`,
+    };
+  }
+  const parent = dirname(dest);
+  const tmpPath = join(
+    parent,
+    ".zero-extract-" + String(process.pid) + "-" + randomBytes(6).toString("hex") + ".tmp",
+  );
+  let fd = -1;
+  let created = false;
+  try {
+    fd = openSync(tmpPath, EXTRACT_TEMP_WRITE_FLAGS, 0o644);
+    created = true;
+    const st = fstatSync(fd);
+    if (!st.isFile()) {
+      return { ok: false, code: "symlink-refused", message: `--out refuses non-file target: ${dest}` };
+    }
+    const buf = Buffer.from(text, "utf8");
+    let offset = 0;
+    while (offset < buf.length) {
+      const n = writeSync(fd, buf, offset, buf.length - offset);
+      if (n <= 0) {
+        return { ok: false, code: "write-failed", message: `short write to ${tmpPath}` };
+      }
+      offset += n;
+    }
+    closeSync(fd);
+    fd = -1;
+    if (isRefusedExtractTarget(dest)) {
+      return {
+        ok: false,
+        code: "symlink-refused",
+        message: `--out refuses symlink or non-file target: ${dest}`,
+      };
+    }
+    renameSync(tmpPath, dest);
+    created = false;
+    return { ok: true };
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    return { ok: false, code: "write-failed", message: `cannot write ${dest}: ${detail}` };
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+        // Descriptor already closed or unusable.
+      }
+    }
+    if (created) {
+      try {
+        unlinkSync(tmpPath);
+      } catch {
+        // Best-effort temp cleanup.
+      }
+    }
+  }
 }
 
 function symbolsCommand(args: readonly string[]): number {
@@ -472,11 +570,34 @@ function symbolsCommand(args: readonly string[]): number {
     }
     const sym = resolved.resolved;
     const hexText = formatExtractedSymbolHex(sym.symbol, sym.vaddr, sym.codeBytes);
+    const reparsed = parseHexInput(hexText);
+    if (reparsed.ok === false || reparsed.bytes.length !== sym.codeBytes.length) {
+      const obj = {
+        ok: false,
+        code: "extract-integrity-error",
+        message: "emitted hex did not round-trip to the exact resolved symbol bytes",
+      };
+      process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+      return EXIT_REJECTED;
+    }
+    for (let i = 0; i < reparsed.bytes.length; i++) {
+      if (reparsed.bytes[i] !== sym.codeBytes[i]) {
+        const obj = {
+          ok: false,
+          code: "extract-integrity-error",
+          message: "emitted hex byte mismatch against resolved symbol extent",
+        };
+        process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+        return EXIT_REJECTED;
+      }
+    }
+    const emittedSha256 = "sha256:" + createHash("sha256").update(Buffer.from(reparsed.bytes)).digest("hex");
     if (outArg !== null) {
-      try {
-        writeFileSync(outArg, hexText, "utf8");
-      } catch (err) {
-        return usageError(`cannot write ${outArg}: ${String(err)}`);
+      const written = writeExtractedHexAtomically(outArg, hexText);
+      if (written.ok === false) {
+        const obj = { ok: false, code: written.code, message: written.message };
+        process.stdout.write((compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2)) + "\n");
+        return EXIT_REJECTED;
       }
     }
     if (raw && outArg === null) {
@@ -492,8 +613,8 @@ function symbolsCommand(args: readonly string[]): number {
       symbol: sym.symbol,
       vaddr: "0x" + sym.vaddr.toString(16),
       file_offset: sym.fileOffset,
-      size: sym.size,
-      code_sha256: sym.codeSha256,
+      size: reparsed.bytes.length,
+      code_sha256: emittedSha256,
       reloc_count: sym.checkedRelocCount,
       reloc_audit_digest: sym.relocAuditDigest,
       out: outArg,

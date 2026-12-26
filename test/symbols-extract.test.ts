@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -241,6 +241,55 @@ test("zero symbols --extract: negative and usage checks fail closed", () => {
     const missing = runCli(["symbols", "--elf", elfPath, "--extract", "missing_fn"]);
     assert.equal(missing.status, 1);
     assert.equal((JSON.parse(missing.stdout) as { code: string }).code, "elf-symbol-not-found");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("zero symbols --extract refuses --out symlink targets and sanitizes control chars in symbol names", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zero-sym-extract-sec-"));
+  try {
+    // 1. Planted symlink at --out must be refused and victim file untouched.
+    const elfPath = join(dir, "dyn_x64.elf");
+    writeFileSync(
+      elfPath,
+      buildDynamicElf(62, SUM_LEAF_X64, [{ name: "sum_bytes", vaddr: 0x1000, size: SUM_LEAF_X64.length }], 0x1000),
+    );
+    const victimPath = join(dir, "victim.txt");
+    writeFileSync(victimPath, "do-not-overwrite\n", "utf8");
+    const linkPath = join(dir, "out-link.hex");
+    symlinkSync(victimPath, linkPath);
+
+    const symRes = runCli(["symbols", "--elf", elfPath, "--extract", "sum_bytes", "--out", linkPath]);
+    assert.equal(symRes.status, 1);
+    const symJson = JSON.parse(symRes.stdout) as { ok: boolean; code: string };
+    assert.equal(symJson.ok, false);
+    assert.equal(symJson.code, "symlink-refused");
+    assert.equal(readFileSync(victimPath, "utf8"), "do-not-overwrite\n");
+
+    // 2. ELF symbol name with embedded newline + fake hex bytes cannot inject bytes into emitted .hex.
+    const evilName = "evil\n90 90 ; injected";
+    const evilElf = join(dir, "evil_sym.elf");
+    writeFileSync(
+      evilElf,
+      buildDynamicElf(62, SUM_LEAF_X64, [{ name: evilName, vaddr: 0x1000, size: SUM_LEAF_X64.length }], 0x1000),
+    );
+    const cleanOut = join(dir, "evil.hex");
+    const extRes = runCli(["symbols", "--elf", evilElf, "--extract", evilName, "--out", cleanOut]);
+    assert.equal(extRes.status, 0, extRes.stderr + extRes.stdout);
+    const extJson = JSON.parse(extRes.stdout) as { ok: boolean; size: number; hex: string; code_sha256: string };
+    assert.equal(extJson.ok, true);
+    assert.equal(extJson.size, SUM_LEAF_X64.length);
+    const firstLine = extJson.hex.split("\n")[0] ?? "";
+    assert.ok(firstLine.startsWith("; symbol evil\\x0a90 90 ; injected "), `unexpected header: ${firstLine}`);
+    assert.equal(extJson.hex.includes("\n90 90"), false);
+
+    // Extracted file verifies with exact original byte count (no injected 90 90 bytes).
+    const ver = runCli(["verify-leaf", "--file", cleanOut]);
+    assert.equal(ver.status, 0, ver.stderr + ver.stdout);
+    const verJson = JSON.parse(ver.stdout) as { ok: boolean; leaf?: { bytes: number } };
+    assert.equal(verJson.ok, true);
+    assert.equal(verJson.leaf?.bytes, SUM_LEAF_X64.length);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
