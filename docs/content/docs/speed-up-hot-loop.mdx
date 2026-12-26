@@ -142,7 +142,7 @@ Pass `--quick` (`bash examples/hot-loop/run.sh --quick`) when iterating and run 
 
 Hardware stream prefetchers do not cross virtual page boundaries (`4 KiB` on standard Linux `aarch64`, `16 KiB` on macOS Apple Silicon). In strided 2D scans (images, tile rows, column walks) whose row stride exceeds one page, the hardware prefetcher resets on every row and stalls on cache misses.
 
-Issue software prefetch `N` rows ahead with `prfm pldl1keep, [base, #imm]` (`f9800000 | ((imm >> 3) << 10) | (rn << 5)`) or register-offset `prfm pldl1keep, [base, xoff]` (`f8a06800 | (rm << 16) | (rn << 5)`). Start with `N = 4` or `N = 8` and tune against a paired benchmark so the prefetch covers miss latency without evicting the current row's working set.
+Issue software prefetch `N` rows ahead. Because A64 unsigned-immediate `prfm pldl1keep, [base, #imm]` (`f9800000 | (((imm >> 3) & 0xfff) << 10) | (rn << 5)`) only encodes 8-byte-aligned constants in `0..32,760` bytes (`imm12 * 8`), multi-row offsets for large or runtime-variable row strides should use either register-offset `prfm pldl1keep, [base, xoff]` (`f8a06800 | (rm << 16) | (rn << 5)` with `xoff = N * stride` computed once before the loop) or a rolling prefetch pointer (`pf += stride` each iteration with `prfm pldl1keep, [pf]` = `f9800000 | (rn << 5)`). Start with `N = 4` or `N = 8` and tune against a paired benchmark so the prefetch covers miss latency without evicting the current row's working set.
 
 On an Apple M1 (`16 KiB` pages, 128 MiB buffer, 15 paired trials with a cache-flush sweep between runs), reading 32 bytes per row measured:
 
