@@ -24,7 +24,7 @@
 
 import { createHash } from "node:crypto";
 import { resolveAttestedSolverExecutable } from "./attestation.ts";
-import { smtUsesFloatingPointTheory, upgradeSmtLogicForFp } from "./fp-smt.ts";
+import { smtUsesFloatingPointTheory } from "./fp-smt.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
@@ -357,7 +357,7 @@ export function isBitwuzlaEligible(smt2: string): boolean {
   while (stack.length > 0) {
     const node = stack.pop() as SExpr;
     if (node.kind === "atom") {
-      if (node.text === "Int" || node.text === "Real" || node.text === "fp.to_ieee_bv") return false;
+      if (node.text === "Int" || node.text === "Real") return false;
       continue;
     }
     if (node.items.length > 0) {
@@ -690,6 +690,9 @@ export function resolveSolverExecutable(
 ): string | null {
   if (opts === undefined) {
     const attested = resolveAttestedSolverExecutable(bin);
+    if (attested.error !== null) {
+      return null;
+    }
     if (attested.trusted && attested.path !== null) {
       return attested.path;
     }
@@ -938,12 +941,11 @@ function runSmt2ExactBudget(
   }
   const args = solverArgv(solver, effectiveMs, rlimit);
 
-  const effectiveSmt2 = upgradeSmtLogicForFp(smt2);
   const t0 = Date.now();
   const res = spawnSync(exe, args, {
     cwd: tmpdir(),
     env: solverSpawnEnv(),
-    input: effectiveSmt2,
+    input: smt2,
     encoding: "utf8",
     timeout: effectiveMs + HARD_KILL_GRACE_MS,
     maxBuffer: MAX_SOLVER_OUTPUT_BYTES,
@@ -1099,7 +1101,7 @@ export function startSmt2Async(
       child.stdin.on("error", () => {
         // EPIPE when solver exits early before consuming stdin
       });
-      child.stdin.end(upgradeSmtLogicForFp(smt2));
+      child.stdin.end(smt2);
     }
 
     child.on("error", (err: Error) => {

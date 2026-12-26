@@ -324,6 +324,20 @@ export function loadTrustedSolverConfig(
         ? envVal.trim()
         : join(homedir(), ".zerolang", "solvers.json");
 
+  const cwdAbs = resolve(process.cwd());
+  const cwdReal = safeRealpath(cwdAbs);
+  const exclRaw = process.env[MCP_WORKSPACE_DIR_ENV] ?? null;
+  const exclAbs = exclRaw !== null && exclRaw.length > 0 ? resolve(exclRaw) : null;
+  const exclReal = exclAbs !== null ? safeRealpath(exclAbs) : null;
+  const cfgAbs = resolve(cfgPath);
+  const cfgReal = safeRealpath(cfgAbs);
+  if (isWorkspaceControlledDir(cfgAbs, cfgReal, cwdAbs, cwdReal, exclAbs, exclReal)) {
+    return {
+      ok: false,
+      message: "refusing solver config located inside workspace-controlled directory: " + cfgPath,
+    };
+  }
+
   try {
     const preLst = lstatSync(cfgPath);
     if (!preLst.isFile()) {
@@ -539,6 +553,22 @@ export function resolveAttestedSolverExecutable(
   }
   const pin = cfgRes.config !== null ? (solver === "z3" ? cfgRes.config.z3 : cfgRes.config.bitwuzla) : null;
   if (pin !== null) {
+    const cwdAbs = resolve(process.cwd());
+    const cwdReal = safeRealpath(cwdAbs);
+    const exclRaw = process.env[MCP_WORKSPACE_DIR_ENV] ?? null;
+    const exclAbs = exclRaw !== null && exclRaw.length > 0 ? resolve(exclRaw) : null;
+    const exclReal = exclAbs !== null ? safeRealpath(exclAbs) : null;
+    const pinAbs = resolve(pin.path);
+    const pinReal = safeRealpath(pinAbs);
+    if (isWorkspaceControlledDir(pinAbs, pinReal, cwdAbs, cwdReal, exclAbs, exclReal)) {
+      return {
+        command: solver,
+        path: pin.path,
+        sha256: null,
+        trusted: false,
+        error: "refusing pinned solver binary inside workspace-controlled directory: " + pin.path,
+      };
+    }
     const hashed = hashBinaryFileSha256(pin.path);
     if (hashed.ok === false) {
       return { command: solver, path: pin.path, sha256: null, trusted: false, error: hashed.message };
