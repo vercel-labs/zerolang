@@ -88,6 +88,10 @@ if (process.env.ZEROLANG_KEY_FILE === undefined) {
 if (process.env.ZERO_OUTPUT === undefined) {
   process.env.ZERO_OUTPUT = "full";
 }
+/** Keep disk verify cache off by default across the test suite; cache tests opt in with ZERO_NO_CACHE=0. */
+if (process.env.ZERO_NO_CACHE === undefined) {
+  process.env.ZERO_NO_CACHE = "1";
+}
 
 /** The key file the tests use, created by the first `zero create`. */
 export const KEY_FILE: string = process.env.ZEROLANG_KEY_FILE;
