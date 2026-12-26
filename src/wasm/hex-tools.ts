@@ -963,7 +963,9 @@ function isWasmMnemonicWord(word: string): boolean {
     word === "unreachable" || word === "nop" || word === "block" || word === "loop" ||
     word === "if" || word === "else" || word === "end" || word === "br" ||
     word === "br_if" || word === "br_table" || word === "return" ||
-    word === "call" || word === "call_indirect" || word === "drop" || word === "select"
+    word === "call" || word === "call_indirect" ||
+    word === "return_call" || word === "return_call_indirect" ||
+    word === "drop" || word === "select"
   ) {
     return true;
   }
@@ -1040,9 +1042,9 @@ function expectedAtomicAlign(sub: number): number | null {
 }
 
 function nonMinimalLebReason(insn: WasmInsn): string | null {
-  // Check u32 single-immediate instructions (br, br_if, call, local.*, global.*, table.get/set).
+  // Check u32 single-immediate instructions (br, br_if, call, return_call, local.*, global.*, table.get/set).
   if (
-    (insn.opcode === 0x0c || insn.opcode === 0x0d || insn.opcode === 0x10 ||
+    (insn.opcode === 0x0c || insn.opcode === 0x0d || insn.opcode === 0x10 || insn.opcode === 0x12 ||
       (insn.opcode >= 0x20 && insn.opcode <= 0x26)) &&
     insn.imm.kind === "u32"
   ) {
@@ -1052,6 +1054,23 @@ function nonMinimalLebReason(insn: WasmInsn): string | null {
         insn.mnemonic +
         " " +
         String(insn.imm.value) +
+        " uses " +
+        String(insn.length) +
+        " bytes instead of the minimal " +
+        String(minLen) +
+        "-byte LEB128 form"
+      );
+    }
+  }
+  if ((insn.opcode === 0x11 || insn.opcode === 0x13) && insn.imm.kind === "call_indirect") {
+    const minLen = 1 + minimalU32LebBytes(insn.imm.typeIndex) + minimalU32LebBytes(insn.imm.tableIndex);
+    if (insn.length > minLen) {
+      return (
+        insn.mnemonic +
+        " type=" +
+        String(insn.imm.typeIndex) +
+        " table=" +
+        String(insn.imm.tableIndex) +
         " uses " +
         String(insn.length) +
         " bytes instead of the minimal " +

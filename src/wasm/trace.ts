@@ -366,6 +366,7 @@ function resolveTraceMnemonic(
   opcode: number,
   subOpcode: number,
   cache: Map<number, string>,
+  features: WasmFeatureSet,
 ): string {
   const opKey = (opcode << 16) | (subOpcode < 0 ? 0xffff : subOpcode & 0xffff);
   const hit = cache.get(opKey);
@@ -379,7 +380,7 @@ function resolveTraceMnemonic(
     if (insn !== undefined && insn.length > 0 && insn.length <= 64 && insn.byteOffset + insn.length <= rawBytes.length) {
       const slice: number[] = [];
       for (let i = 0; i < insn.length; i++) slice.push(rawBytes[insn.byteOffset + i] as number);
-      const dec = decodeWasmInstructions(slice, { simd: true, memory64: mod.memory0Is64, threads: true, requireEnd: false });
+      const dec = decodeWasmInstructions(slice, { simd: true, memory64: mod.memory0Is64, threads: true, features, requireEnd: false });
       if (dec.ok && dec.insns.length > 0) {
         mnem = dec.insns[0]!.mnemonic;
       }
@@ -584,6 +585,7 @@ export function traceWasmModule(
           ev.opcode,
           ev.subOpcode,
           mnemonicCache,
+          features,
         );
         const body = decoded.module.codes[ev.funcIndex - decoded.module.importedFuncCount];
         const insn = body !== undefined ? body.insns[ev.pc] : undefined;

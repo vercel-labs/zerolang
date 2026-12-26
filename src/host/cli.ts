@@ -78,6 +78,7 @@ import {
   DEFAULT_WASM_FUZZ_SHOW,
   runWasmFuzz,
 } from "../wasm/fuzz.ts";
+import { parseWasmFeaturesFlags } from "../wasm/types.ts";
 import { parseHexSource } from "../verify/parse-hex.ts";
 import {
   lineAtOffset,
@@ -1770,6 +1771,7 @@ function wasmFuzzCommand(args: readonly string[]): number {
   let maxMemoryBytes = WASM_DEFAULT_LIMITS.maxMemoryBytes;
   let maxCallDepth = WASM_DEFAULT_LIMITS.maxCallDepth;
   const seedPaths: string[] = [];
+  const wasmFeatureArgs: string[] = [];
 
   const failUsage = (detail: string): number => {
     process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail, usage: FUZZ_USAGE }) + "\n");
@@ -1847,10 +1849,20 @@ function wasmFuzzCommand(args: readonly string[]): number {
       const n = v === null ? null : parseNumber(v);
       if (n === null || n < 1) return failUsage("--max-depth must be >= 1");
       maxCallDepth = n;
+    } else if (flag === "--wasm-features") {
+      const v = takeVal();
+      if (v === null) return failUsage("--wasm-features requires a feature list (e.g. tail-call)");
+      wasmFeatureArgs.push(v);
     } else {
       return failUsage("unknown flag " + flag);
     }
   }
+
+  const parsedFeatures = parseWasmFeaturesFlags(wasmFeatureArgs);
+  if (parsedFeatures.ok === false) {
+    return failUsage(parsedFeatures.message);
+  }
+  const wasmFeatures = parsedFeatures.features;
 
   if (wasmPath === "") {
     return failUsage("fuzz --wasm needs a .wasm file path");
@@ -1902,6 +1914,7 @@ function wasmFuzzCommand(args: readonly string[]): number {
     exportName,
     sourcePath,
     sourceMap,
+    features: wasmFeatures,
     seed,
     iterations,
     seeds,
