@@ -1,0 +1,140 @@
+{
+  "schema": "zerolang-ax-verdict-v1",
+  "base_sha": "6d7dbc0baa200f401bfcb4528ccfc25454a5ec14",
+  "head_sha": "0c73407e74ea000b2dea813c6af1fde3a7697421",
+  "base_surface_sha256": "sha256:811b5b605394171b035e5fb196bef7e2dae2ba9a9033280c1b441a33941633fe",
+  "head_surface_sha256": "sha256:6e0475c00b0b710bfa1e67e7ca3540cb7ef05c086085a0539d10988a348436b3",
+  "aa_pass": true,
+  "raw_jsonl_sha256": "sha256:a29531bba18e9d534f24051c416b6a9bcc8dfb1541aba6631ec4e888ac56118d",
+  "score": {
+    "schema": "zerolang-ax-score-v1",
+    "ok": true,
+    "code": "ax-pass",
+    "control_arm": "before",
+    "treatment_arm": "after",
+    "non_inferiority_margin": 1.1,
+    "compare_wall": true,
+    "models_scored": [
+      "google/gemini-4-neon"
+    ],
+    "total_pairs": 105,
+    "comparisons": [
+      {
+        "arm_control": "before",
+        "arm_treatment": "after",
+        "model": "google/gemini-4-neon",
+        "catalog_harness_scorecard": {
+          "ok": false,
+          "code": "gate-fail",
+          "reasons": [
+            "token-ci-not-above-parity: 95% CI low=0.922",
+            "wall-ci-not-above-parity: 95% CI low=0.944"
+          ],
+          "total_pairs": 105,
+          "control_green_rate": 1,
+          "treatment_green_rate": 1,
+          "pass_rate_delta_pp": 0,
+          "hidden_wrong_total": 0,
+          "control_hidden_wrong_total": 0,
+          "executed_adoption_rate": 0,
+          "executed_catalog_byte_share": 0,
+          "token_improvement": {
+            "estimable": true,
+            "point": 1.011360238739823,
+            "ci95_low": 0.9221064538203168,
+            "ci95_high": 1.0789317062262642,
+            "label": "1.01\u00d7 fewer tokens",
+            "tasks_used": 7,
+            "censored_tasks": 0
+          },
+          "wall_improvement": {
+            "estimable": true,
+            "point": 1.017852957107864,
+            "ci95_low": 0.9444270969285451,
+            "ci95_high": 1.0700339518983504,
+            "label": "1.02\u00d7 faster",
+            "tasks_used": 7,
+            "censored_tasks": 0
+          },
+          "control_non_inferiority": {
+            "checked": false,
+            "passed": true,
+            "token_ratio": {
+              "estimable": false,
+              "reason": "no_paired_tasks",
+              "point": null,
+              "ci95_low": null,
+              "ci95_high": null,
+              "label": "not estimable (no paired tasks)",
+              "tasks_used": 0,
+              "censored_tasks": 0
+            },
+            "wall_ratio": {
+              "estimable": false,
+              "reason": "no_paired_tasks",
+              "point": null,
+              "ci95_low": null,
+              "ci95_high": null,
+              "label": "not estimable (no paired tasks)",
+              "tasks_used": 0,
+              "censored_tasks": 0
+            }
+          }
+        },
+        "pass_rate_control": 1,
+        "pass_rate_treatment": 1,
+        "pass_rate_delta_pp": 0,
+        "tokens_total": {
+          "estimable": true,
+          "point": 1.0114,
+          "ci95_low": 0.9221,
+          "ci95_high": 1.0789,
+          "label": "1.01\u00d7 fewer tokens"
+        },
+        "tokens_input": {
+          "estimable": true,
+          "point": 1.0095,
+          "ci95_low": 0.9128,
+          "ci95_high": 1.0872,
+          "label": "1.01\u00d7 fewer tokens"
+        },
+        "tokens_output": {
+          "estimable": true,
+          "point": 0.9992,
+          "ci95_low": 0.9587,
+          "ci95_high": 1.0555,
+          "label": "1.00\u00d7 parity (tokens)"
+        },
+        "cost_usd": {
+          "estimable": true,
+          "point": 1.0006,
+          "ci95_low": 0.9577,
+          "ci95_high": 1.0533,
+          "label": "1.00\u00d7 parity (cost)"
+        },
+        "wall_time": {
+          "estimable": true,
+          "point": 1.0179,
+          "ci95_low": 0.9444,
+          "ci95_high": 1.07,
+          "label": "1.02\u00d7 faster"
+        },
+        "median_control": {
+          "input_tokens": 47824,
+          "output_tokens": 4250,
+          "total_tokens": 52890,
+          "cost_usd": 0.112106,
+          "wall_ms": 43782
+        },
+        "median_treatment": {
+          "input_tokens": 48107,
+          "output_tokens": 4200,
+          "total_tokens": 53133,
+          "cost_usd": 0.11401,
+          "wall_ms": 40934
+        }
+      }
+    ],
+    "failures": []
+  }
+}
