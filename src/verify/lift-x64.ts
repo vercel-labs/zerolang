@@ -1515,7 +1515,6 @@ export function liftX64Insn(insn: DecodedInsn): LiftedInsn {
     insn.opClass === "cpuid" ||
     insn.opClass === "xgetbv" ||
     insn.opClass === "bitscan" ||
-    insn.opClass === "bittest" ||
     insn.opClass === "xadd" ||
     insn.opClass === "cmpxchg" ||
     (insn.opClass === "string" && !(insn.opName === "scasb" && insn.bytesHex.replace(/\s+/g, "").toLowerCase() === "f2ae"))
@@ -1873,34 +1872,35 @@ export function liftX64Insn(insn: DecodedInsn): LiftedInsn {
 
   // Register-only bit test/modify (`bt`, `bts`, `btr`, `btc` `r, r` and `r, imm8`).
   // Memory bit-test forms (`m, r` / `m, imm8`) stay unmodeled/havoc and permanently refused by policy.
-  if (
-    insn.opClass === "bittest" &&
-    mem === null &&
-    insn.dstReg !== null &&
-    (w === 16 || w === 32 || w === 64) &&
-    (insn.opName === "bt" || insn.opName === "bts" || insn.opName === "btr" || insn.opName === "btc")
-  ) {
-    const dst = makePlace(insn.dstReg, w, insn.dstSubReg);
-    const bitExpr: IrExpr | null =
-      insn.srcReg !== null
-        ? { kind: "reg", place: makePlace(insn.srcReg, sw, insn.srcSubReg) }
-        : insn.immediate !== null
-          ? { kind: "const", width: w, value: u64FromLoHi(insn.immediate & 0xff, 0) }
-          : null;
-    if (bitExpr !== null) {
-      const stmts: IrStmt[] = [
-        { kind: "let", id: 0, width: w, expr: { kind: "reg", place: dst } },
-        { kind: "let", id: 1, width: w, expr: bitExpr },
-        { kind: "setFlags", spec: { kind: "bittest", width: w, src: { kind: "tmp", id: 0, width: w }, bit: { kind: "tmp", id: 1, width: w } } },
-      ];
-      if (insn.opName !== "bt") {
-        stmts.push({
-          kind: "writeReg",
-          place: dst,
-          value: { kind: "binop", op: insn.opName, width: w, a: { kind: "tmp", id: 0, width: w }, b: { kind: "tmp", id: 1, width: w } },
-        });
+  if (insn.opClass === "bittest") {
+    if (
+      mem === null &&
+      insn.dstReg !== null &&
+      (w === 16 || w === 32 || w === 64) &&
+      (insn.opName === "bt" || insn.opName === "bts" || insn.opName === "btr" || insn.opName === "btc")
+    ) {
+      const dst = makePlace(insn.dstReg, w, insn.dstSubReg);
+      const bitExpr: IrExpr | null =
+        insn.srcReg !== null
+          ? { kind: "reg", place: makePlace(insn.srcReg, sw, insn.srcSubReg) }
+          : insn.immediate !== null
+            ? { kind: "const", width: w, value: u64FromLoHi(insn.immediate & 0xff, 0) }
+            : null;
+      if (bitExpr !== null) {
+        const stmts: IrStmt[] = [
+          { kind: "let", id: 0, width: w, expr: { kind: "reg", place: dst } },
+          { kind: "let", id: 1, width: w, expr: bitExpr },
+          { kind: "setFlags", spec: { kind: "bittest", width: w, src: { kind: "tmp", id: 0, width: w }, bit: { kind: "tmp", id: 1, width: w } } },
+        ];
+        if (insn.opName !== "bt") {
+          stmts.push({
+            kind: "writeReg",
+            place: dst,
+            value: { kind: "binop", op: insn.opName, width: w, a: { kind: "tmp", id: 0, width: w }, b: { kind: "tmp", id: 1, width: w } },
+          });
+        }
+        return makeExact(insn, stmts);
       }
-      return makeExact(insn, stmts);
     }
     return liftHavoc(insn, `unmodeled:bittest/${insn.opName}`);
   }

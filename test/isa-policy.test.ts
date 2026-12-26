@@ -14,6 +14,8 @@ import { compareWithOracle, crossCheck } from "../src/verify/cross-check.ts";
 import { compareWithArm64Oracle, crossCheckArm64 } from "../src/verify/cross-check-arm64.ts";
 import { verifyLeaf, verifyLeafWithStates } from "../src/verify/index.ts";
 import { verifyLeafIr } from "../src/verify/shadow-ir.ts";
+import { liftX64Insns } from "../src/verify/lift-x64.ts";
+import { createConcreteState, evalX64Program } from "../src/verify/eval-x64-ir.ts";
 import {
   AVX2_PROFILE,
   AVX512_PROFILE,
@@ -892,6 +894,13 @@ test("zerolang-func-v3 admits x86-64 adc/sbb and register-only bt/bts/btr/btc wh
     assert.equal(okLeaf.ok, true, `${s.label} must verify on zerolang-func-v3: ${okLeaf.code}: ${okLeaf.message}`);
     const okIr = verifyLeafIr(bytes, FUNC_V3_PROFILE);
     assert.equal(okIr.ok, true, `${s.label} must verify in shadow IR: ${okIr.code}: ${okIr.message}`);
+    // Confirm EVERY admitted adc/sbb/bt/bts/btr/btc instruction lifts to exact tier (never havoc!).
+    if (dec.ok) {
+      const lifted = liftX64Insns(dec.insns);
+      for (const li of lifted) {
+        assert.equal(li.tier, "exact", `${s.label} (${li.opName}) must lift to exact tier, got ${li.tier} (${li.havocReasons.join(",")})`);
+      }
+    }
   }
 
   // Permanent OOB bit-string negatives (`bt/bts/btr/btc m, r` and `m, imm8`) + LOCK forms:
@@ -960,6 +969,36 @@ test("zerolang-func-v3 admits x86-64 adc/sbb and register-only bt/bts/btr/btc wh
   const btExec = hexBytes("31 c0 b9 41 00 00 00 48 0f ab c8 48 0f a3 c8 48 83 d0 0a c3");
   assert.equal(verifyLeaf(btExec, FUNC_V3_PROFILE).ok, true);
   assert.equal(verifyLeafIr(btExec, FUNC_V3_PROFILE).ok, true);
+  // Concrete IR evaluation proves `bts`/`bt`/`adc` execute at exact tier (no havoc!) and match x86-64 hardware:
+  const btDec = decodeLeaf(btExec);
+  assert.equal(btDec.ok, true);
+  if (btDec.ok) {
+    const btLifted = liftX64Insns(btDec.insns);
+    const ev = evalX64Program(btLifted, createConcreteState());
+    assert.equal(ev.ok, true, ev.ok ? "" : `${ev.code}: ${ev.message}`);
+    if (ev.ok) {
+      assert.equal(ev.state.regs[0]?.lo, 13);
+      assert.equal(ev.state.regs[0]?.hi, 0);
+    }
+  }
+  // Concrete IR evaluation of `btr` + `btc` + `sbb` (`mov eax, 5; btr rax, 0 (->4, CF=1); btc rax, 1 (->6, CF=0); sbb rax, 2 (->4); ret`):
+  const btrBtcSbb = hexBytes("b8 05 00 00 00 48 0f ba f0 00 48 0f ba f8 01 48 83 d8 02 c3");
+  const btrDec = decodeLeaf(btrBtcSbb);
+  assert.equal(btrDec.ok, true);
+  if (btrDec.ok) {
+    const ev2 = evalX64Program(liftX64Insns(btrDec.insns), createConcreteState());
+    assert.equal(ev2.ok, true, ev2.ok ? "" : `${ev2.code}: ${ev2.message}`);
+    if (ev2.ok) {
+      assert.equal(ev2.state.regs[0]?.lo, 4);
+      assert.equal(ev2.state.regs[0]?.hi, 0);
+    }
+  }
+  // Memory bit-test form (`bt [rdi], rsi`) must remain havoc tier in the lifter.
+  const memBtDec = decodeLeaf(hexBytes("48 0f a3 37 c3"));
+  assert.equal(memBtDec.ok, true);
+  if (memBtDec.ok) {
+    assert.equal(liftX64Insns(memBtDec.insns)[0]!.tier, "havoc");
+  }
   const rBt = runGuest({
     code: Uint8Array.from(btExec),
     stdin: new Uint8Array([]),
