@@ -115,6 +115,9 @@ export type ProofCacheKeyInputs = {
   entryAbiGranted?: boolean | null;
   ptrAlign?: 1 | 2 | 4 | 8 | null;
   hostMemoryModelUnverified?: boolean | null;
+  ownershipPartitionSha256?: string | null;
+  relyGuaranteeSha256?: string | null;
+  assumptions?: readonly string[] | null;
   jumpTables?: readonly ProofCacheJumpTableBinding[];
   semanticsVersion?: string;
   proverVersion?: string;
@@ -394,6 +397,15 @@ export function computeProofCacheKey(inputs: ProofCacheKeyInputs): string {
           entry_abi_granted: inputs.entryAbiGranted === true,
           ptr_align: inputs.ptrAlign ?? 1,
           host_memory_model_unverified: inputs.hostMemoryModelUnverified === true,
+          ...(inputs.ownershipPartitionSha256 !== undefined && inputs.ownershipPartitionSha256 !== null
+            ? { ownership_partition_sha256: inputs.ownershipPartitionSha256 }
+            : {}),
+          ...(inputs.relyGuaranteeSha256 !== undefined && inputs.relyGuaranteeSha256 !== null
+            ? { rely_guarantee_sha256: inputs.relyGuaranteeSha256 }
+            : {}),
+          ...(inputs.assumptions !== undefined && inputs.assumptions !== null
+            ? { assumptions: [...inputs.assumptions] }
+            : {}),
         }
       : {}),
     solver_mode: inputs.solverMode,

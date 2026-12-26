@@ -84,7 +84,10 @@ export type VcEmitResult =
       wasmFuncIndex?: number;
       atomicsCount?: number;
       sharedMemory?: boolean;
-      concurrencyModel?: "single-thread-atomics" | "interference-havoc";
+      concurrencyModel?: "single-thread-atomics" | "interference-havoc" | "disjoint-regions" | "rely-guarantee";
+      conditionalAssumptions?: readonly string[];
+      ownershipPartitionSha256?: string | null;
+      relyGuaranteeSha256?: string | null;
       pathCoveragePlan?: EntryWitnessPlan | null;
     }
   | {
