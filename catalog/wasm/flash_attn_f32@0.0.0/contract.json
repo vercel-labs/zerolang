@@ -1,0 +1,73 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "wasm/flash_attn_f32",
+  "version": "0.0.0",
+  "target": "wasm32-browser",
+  "isa_profile": "zerolang-wasm32-browser-v1",
+  "verification_mode": "self_verified",
+  "worker_only": false,
+  "code_sha256": "sha256:19ac0ce006c5d6bf387e83deeab7831d94db218868466318a39340337281518e",
+  "code_bytes": 1494,
+  "export": "flash_attn_f32",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "q_ptr",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "k_ptr",
+        "type": "i32"
+      },
+      {
+        "index": 2,
+        "name": "v_ptr",
+        "type": "i32"
+      },
+      {
+        "index": 3,
+        "name": "mask_ptr",
+        "type": "i32"
+      },
+      {
+        "index": 4,
+        "name": "out_ptr",
+        "type": "i32"
+      },
+      {
+        "index": 5,
+        "name": "seq_len",
+        "type": "i32"
+      },
+      {
+        "index": 6,
+        "name": "head_dim",
+        "type": "i32"
+      },
+      {
+        "index": 7,
+        "name": "scale_bits",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "status",
+        "type": "i32"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "mem_write"
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": 16384
+  }
+}

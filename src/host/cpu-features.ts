@@ -28,6 +28,7 @@ export type HostFeaturesReport = {
   guest_exec_available: boolean;
   probe_source: "guest-exec" | "proc-cpuinfo" | "none";
   supported_isa_levels: CpuLevel[];
+  feature_mask: number;
   features: string[];
   profiles: ProfileHostStatus[];
 };
@@ -63,7 +64,7 @@ function parseLinuxCpuinfoFlags(): string[] {
   return [];
 }
 
-function probeGuestExecFeatures(binary: string): { features: string[]; levels: CpuLevel[] } | null {
+function probeGuestExecFeatures(binary: string): { features: string[]; levels: CpuLevel[]; featureMask: number } | null {
   if (binary === "" || process.platform !== "linux") return null;
   try {
     const out = spawnSync(binary, ["--probe-features"], { encoding: "utf8", timeout: 3000 });
@@ -72,6 +73,7 @@ function probeGuestExecFeatures(binary: string): { features: string[]; levels: C
       ok?: boolean;
       features?: string[];
       levels?: string[];
+      feature_mask?: number;
     };
     if (parsed.ok !== true || !Array.isArray(parsed.features) || !Array.isArray(parsed.levels)) {
       return null;
@@ -89,7 +91,10 @@ function probeGuestExecFeatures(binary: string): { features: string[]; levels: C
         levels.push(lv);
       }
     }
-    return { features: parsed.features.slice().sort(), levels };
+    const featureMask = typeof parsed.feature_mask === "number" && Number.isSafeInteger(parsed.feature_mask)
+      ? parsed.feature_mask
+      : 0;
+    return { features: parsed.features.slice().sort(), levels, featureMask };
   } catch {
     return null;
   }
@@ -126,12 +131,14 @@ export function collectHostFeatures(): HostFeaturesReport {
   let probeSource: "guest-exec" | "proc-cpuinfo" | "none" = "none";
   let features: string[] = [];
   let supportedLevels: CpuLevel[] = [];
+  let featureMask = 0;
 
   const helperProbe = probeGuestExecFeatures(binary);
   if (helperProbe !== null) {
     probeSource = "guest-exec";
     features = helperProbe.features;
     supportedLevels = helperProbe.levels;
+    featureMask = helperProbe.featureMask;
   } else if (process.platform === "linux") {
     features = parseLinuxCpuinfoFlags();
     probeSource = features.length > 0 ? "proc-cpuinfo" : "none";
@@ -200,6 +207,7 @@ export function collectHostFeatures(): HostFeaturesReport {
     guest_exec_available: hasHelper,
     probe_source: probeSource,
     supported_isa_levels: supportedLevels,
+    feature_mask: featureMask,
     features,
     profiles,
   };

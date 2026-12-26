@@ -196,6 +196,7 @@ type ValidatorCtx = {
   elemCount: number;
   declaredFuncs: Set<number>;
   allowSimd: boolean;
+  allowRelaxedSimd: boolean;
   allowThreads: boolean;
   allowMemoryGrow: boolean;
   maxStackDepthLimit: number | null;
@@ -1079,6 +1080,29 @@ function validateCodeBody(ctx: ValidatorCtx, body: WasmDecodedCodeBody, typeInde
 
     // Binary (v128, v128) -> (v128)
     if (isSimdBinaryOp(sub)) {
+      popExpect(VAL_V128, insn);
+      popExpect(VAL_V128, insn);
+      if (failure === null) pushVal(VAL_V128, insn);
+      return;
+    }
+
+    // Opt-in Relaxed SIMD (W3C Core 3.0, 11 Dec 2026 CRD, 0xfd 0x100..0x113)
+    if (ctx.allowRelaxedSimd && sub >= 0x100 && sub <= 0x113) {
+      if (sub >= 0x101 && sub <= 0x104) {
+        // Unary relaxed trunc: (v128) -> (v128)
+        popExpect(VAL_V128, insn);
+        if (failure === null) pushVal(VAL_V128, insn);
+        return;
+      }
+      if (sub === 0x100 || (sub >= 0x10d && sub <= 0x112)) {
+        // Binary relaxed swizzle / min / max / q15mulr / dot_i16x8: (v128, v128) -> (v128)
+        popExpect(VAL_V128, insn);
+        popExpect(VAL_V128, insn);
+        if (failure === null) pushVal(VAL_V128, insn);
+        return;
+      }
+      // Ternary relaxed madd/nmadd (0x105..0x108), laneselect (0x109..0x10c), dot_add (0x113): (v128, v128, v128) -> (v128)
+      popExpect(VAL_V128, insn);
       popExpect(VAL_V128, insn);
       popExpect(VAL_V128, insn);
       if (failure === null) pushVal(VAL_V128, insn);
@@ -2633,6 +2657,7 @@ export function validateDecodedWasmModule(
     elemCount: mod.elements.length,
     declaredFuncs,
     allowSimd,
+    allowRelaxedSimd: options.features?.relaxedSimd === true,
     allowThreads,
     allowMemoryGrow,
     maxStackDepthLimit: profile !== null ? profile.maxStackDepth : null,
