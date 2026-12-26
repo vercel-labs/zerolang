@@ -178,6 +178,17 @@ import { LEAF_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
 import { profileWithMap } from "../profile/sample-map.ts";
 import {
+  analyzeLayoutSamples,
+  DEFAULT_LAYOUT_OFFSETS,
+  DEFAULT_LAYOUT_REPEATS,
+  DEFAULT_THRESHOLD_PCT,
+  MAX_LAYOUT_FILE_BYTES,
+  MAX_LAYOUT_REPEATS,
+  parseLayoutOffsets,
+  parseLayoutSamplesJson,
+  runLeafLayoutSweep,
+} from "../profile/layout-sensitivity.ts";
+import {
   analyzeSchedEvents,
   DEFAULT_STALL_THRESHOLD_US,
   MAX_SCHED_FILE_BYTES,
@@ -3847,6 +3858,103 @@ function wasmProfileCommand(args: Args): number {
   return report.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
+function layoutCheckProfileCommand(args: Args): number {
+  let thresholdPct = DEFAULT_THRESHOLD_PCT;
+  const thresholdRaw = flagValue(args, "threshold-pct");
+  if (thresholdRaw !== null) {
+    if (!/^[0-9]+(?:\.[0-9]+)?$/.test(thresholdRaw)) {
+      return usageError("invalid --threshold-pct value: " + thresholdRaw);
+    }
+    const parsed = Number(thresholdRaw);
+    if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 1000) {
+      return usageError("invalid --threshold-pct value: " + thresholdRaw);
+    }
+    thresholdPct = parsed;
+  }
+
+  const layoutInput = flagValue(args, "layout-input");
+  if (layoutInput !== null) {
+    const readRes = readHexFileBounded(layoutInput, MAX_LAYOUT_FILE_BYTES);
+    if (readRes.ok === false) {
+      return usageError("cannot read " + layoutInput + ": " + readRes.message);
+    }
+    const parsed = parseLayoutSamplesJson(readRes.text);
+    if (parsed.ok === false) {
+      emit(JSON.stringify({ ok: false, code: parsed.code, message: parsed.message }, null, 2));
+      return EXIT_REJECTED;
+    }
+    const report = analyzeLayoutSamples(parsed.groups, { mode: "samples", thresholdPct });
+    emit(JSON.stringify(report, null, 2));
+    return EXIT_OK;
+  }
+
+  const file = flagValue(args, "file");
+  if (file === null || file.length === 0) {
+    return usageError("profile --layout-check needs --layout-input <samples.json> or --file <leaf.hex>");
+  }
+
+  let offsets: readonly number[] = DEFAULT_LAYOUT_OFFSETS;
+  const offsetsRaw = flagValue(args, "layout-offsets");
+  if (offsetsRaw !== null) {
+    const parsedOffsets = parseLayoutOffsets(offsetsRaw);
+    if (parsedOffsets.ok === false) {
+      return usageError("invalid --layout-offsets: " + parsedOffsets.message);
+    }
+    offsets = parsedOffsets.offsets;
+  }
+
+  let repeats = DEFAULT_LAYOUT_REPEATS;
+  const repeatsRaw = flagValue(args, "repeats");
+  if (repeatsRaw !== null) {
+    const parsedRepeats = /^[0-9]{1,4}$/.test(repeatsRaw) ? Number(repeatsRaw) : null;
+    if (parsedRepeats === null || !Number.isSafeInteger(parsedRepeats) || parsedRepeats < 1 || parsedRepeats > MAX_LAYOUT_REPEATS) {
+      return usageError(`invalid --repeats value: ${repeatsRaw} (must be 1..${String(MAX_LAYOUT_REPEATS)})`);
+    }
+    repeats = parsedRepeats;
+  }
+
+  const readHex = readHexFileBounded(file, MAX_LAYOUT_FILE_BYTES);
+  if (readHex.ok === false) {
+    return usageError("cannot read " + file + ": " + readHex.message);
+  }
+  const framed = parseHexWithMap(readHex.text, file);
+  if (framed.ok === false) {
+    emit(JSON.stringify({
+      ok: false,
+      code: framed.error.code,
+      message: framed.error.message,
+      line: framed.error.line,
+    }, null, 2));
+    return EXIT_REJECTED;
+  }
+
+  let stdinBytes = new Uint8Array(0);
+  const stdinHex = flagValue(args, "stdin-hex");
+  const stdinText = flagValue(args, "stdin");
+  if (stdinHex !== null) {
+    const hexParsed = parseWasmHexCompact(stdinHex);
+    if (hexParsed === null) {
+      return usageError("invalid --stdin-hex bytes");
+    }
+    stdinBytes = new Uint8Array(hexParsed);
+  } else if (stdinText !== null) {
+    stdinBytes = new TextEncoder().encode(stdinText);
+  }
+
+  const codeBytes = new Uint8Array(framed.map.bytes);
+  const targetArch = flagValue(args, "target") ?? undefined;
+  const requireNamespaces = !hasFlag(args, "no-namespaces");
+  const sweep = runLeafLayoutSweep(codeBytes, stdinBytes, {
+    offsets,
+    repeats,
+    thresholdPct,
+    targetArch,
+    requireNamespaces,
+  });
+  emit(JSON.stringify(sweep, null, 2));
+  return sweep.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
 function schedProfileCommand(args: Args): number {
   const schedPath = flagValue(args, "sched-input");
   if (schedPath === null || schedPath.length === 0) {
@@ -3885,6 +3993,9 @@ function schedProfileCommand(args: Args): number {
 }
 
 function profileCommand(args: Args): number {
+  if (hasFlag(args, "layout-check")) {
+    return layoutCheckProfileCommand(args);
+  }
   if (flagValue(args, "sched-input") !== null) {
     return schedProfileCommand(args);
   }
