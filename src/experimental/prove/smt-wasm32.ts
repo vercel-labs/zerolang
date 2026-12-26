@@ -2336,11 +2336,20 @@ function stepWasmInsn(
         if (!fpStep.ok) return { ok: false, code: fpStep.code, message: fpStep.message };
         return { ok: true, next: [s] };
       }
-      return {
-        ok: false,
-        code: "prove-unmodeled-insn",
-        message: `unsupported wasm instruction '${m}' under --fp-model ieee at offset 0x${ins.offset.toString(16)}`,
-      };
+      // `stepWasmFpInsn` handles every FP instruction ieee models, so `handled:false`
+      // means the opcode is either (a) a non-FP instruction (call, integer, memory,
+      // control flow, ...) that must fall through to the general dispatch below, or
+      // (b) an FP opcode ieee refuses to model (e.g. relaxed-SIMD fp madd, which is
+      // opaque-bv-only). Detect FP opcodes by their `f32`/`f64` name prefix; only
+      // those get the "unsupported under ieee" error, so `call` still reaches the
+      // callee-summary dispatch below.
+      if (m.includes("f32") || m.includes("f64")) {
+        return {
+          ok: false,
+          code: "prove-unmodeled-insn",
+          message: `unsupported wasm instruction '${m}' under --fp-model ieee at offset 0x${ins.offset.toString(16)}`,
+        };
+      }
     }
     // Non-trapping scalar FP unary & conversions returning f32 / f64 / i32 / i64
     if (

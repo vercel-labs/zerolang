@@ -17,6 +17,8 @@ import {
   validateProveReportV2,
   type ProofSealPayload,
 } from "../../src/experimental/prove/index.ts";
+import { emitWasm32ProofVcs } from "../../src/experimental/prove/smt-wasm32.ts";
+import { parseAndValidateSpec } from "../../src/experimental/prove/schema.ts";
 import { runCli } from "../harness.ts";
 
 function uleb(n: number): number[] {
@@ -243,6 +245,25 @@ test("wasm32 prove --callee: verified pure/stateful callees, assumed fallback, a
     assert.equal(jPure.verdict, "PROVED");
     assert.equal(jPure.assumed_callees, undefined);
     assert.equal(jPure.solved_queries.some((q) => q.callee_target === "func:0"), true);
+
+    // 1b. Same verified pure callee under `--fp-model ieee`: the direct `call` must still
+    // reach callee-summary dispatch (and not be rejected before it as an unmodeled FP
+    // instruction). Regression for the ieee FP block short-circuiting non-FP opcodes.
+    const okPureIeee = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--wasm", wasmPath,
+      "--func", "caller_add",
+      "--spec", callerAddSpec,
+      "--callee", `add1:${add1Spec}`,
+      "--fp-model", "ieee",
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(okPureIeee.status, 0, okPureIeee.stdout + okPureIeee.stderr);
+    const jPureIeee = JSON.parse(okPureIeee.stdout) as { ok: boolean; verdict: string };
+    assert.equal(jPureIeee.ok, true);
+    assert.equal(jPureIeee.verdict, "PROVED");
 
     // 2. Negative: missing --callee fails closed with UNMODELED
     const noCallee = runCli([
@@ -868,5 +889,49 @@ test("review regressions: caller+callee span_param and loop+postcondition repeat
     assert.equal((JSON.parse(rLoop.stdout) as { verdict: string }).verdict, "PROVED");
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/**
+ * Regression for the `--fp-model ieee` FP block short-circuiting non-FP opcodes:
+ * under ieee, a direct `call` must reach callee-summary dispatch rather than being
+ * rejected (before dispatch) as an unmodeled FP instruction. Runs without a solver,
+ * since it inspects VC emission diagnostics only.
+ */
+test("wasm32 ieee: direct call reaches callee dispatch (not 'unsupported under ieee')", () => {
+  // func 0:(i32)->i32, func 1:(i32)->i32; caller(0): local.get 0; call 1; callee(1): local.get 0
+  function buildCallerModule(): Uint8Array {
+    const types = [1, ...funcType([0x7f], [0x7f])];
+    const funcs = [2, 0, 0];
+    const mem = [1, 0x01, 1, 1];
+    const exportsPayload = [2, ...strBytes("caller"), 0x00, 0x00, ...strBytes("callee"), 0x00, 0x01];
+    const callerBody = [0x00, 0x20, 0x00, 0x10, 0x01, 0x0b];
+    const calleeBody = [0x00, 0x20, 0x00, 0x0b];
+    const code = [2, ...bodyOf(callerBody), ...bodyOf(calleeBody)];
+    return Uint8Array.from([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...sec(1, types), ...sec(3, funcs), ...sec(5, mem), ...sec(7, exportsPayload), ...sec(10, code),
+    ]);
+  }
+  const specObj = {
+    schema: "zerolang-spec-v1",
+    params: [{ name: "x", kind: "int", sort: "u32" }],
+    returns: [{ name: "r", sort: "u32" }],
+    requires: [],
+    ensures: [{ op: "mem_unchanged_all" }],
+  };
+  const parsed = parseAndValidateSpec(JSON.stringify(specObj), null);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const wasm = Array.from(buildCallerModule());
+  for (const fpModel of ["refuse", "opaque-bv", "ieee"] as const) {
+    const e = emitWasm32ProofVcs(wasm, "caller", parsed.spec, null, false, { fpModel });
+    // No summary is supplied, so the call must fail at callee dispatch (func 1 has no
+    // --callee summary) in every mode. Before the fix, ieee rejected it earlier with
+    // "unsupported wasm instruction 'call' under --fp-model ieee", never reaching dispatch.
+    assert.equal(e.ok, false);
+    assert.equal(e.code, "prove-unmodeled-insn");
+    assert.match(e.message, /func 1 has no -{2}callee summary/);
+    assert.doesNotMatch(e.message, /unsupported wasm instruction 'call' under --fp-model ieee/);
   }
 });
