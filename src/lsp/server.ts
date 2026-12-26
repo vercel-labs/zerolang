@@ -46,6 +46,16 @@ import {
   type Range,
 } from "./handlers.ts";
 import {
+  completionItemJson,
+  completionsAtPosition,
+  documentSymbolJson,
+  documentSymbolsForMap,
+  fixWasmSizesCodeAction,
+  formatDocumentEdits,
+  quickFixActionJson,
+  textEditJson,
+} from "./editor-features.ts";
+import {
   encodeFrame,
   errorResponse,
   INVALID_PARAMS,
@@ -325,6 +335,9 @@ function initializeResult(version: string, hasProofHook = false): JsonObject {
         definitionProvider: true,
         referencesProvider: true,
         codeActionProvider: true,
+        documentFormattingProvider: true,
+        documentSymbolProvider: true,
+        completionProvider: { triggerCharacters: [";", ":", " "] },
         executeCommandProvider: { commands: [PREVIEW_COMMAND, PROVE_RANGE_COMMAND] },
       },
       serverInfo: { name: SERVER_NAME, version },
@@ -337,6 +350,9 @@ function initializeResult(version: string, hasProofHook = false): JsonObject {
       definitionProvider: true,
       referencesProvider: true,
       codeActionProvider: true,
+      documentFormattingProvider: true,
+      documentSymbolProvider: true,
+      completionProvider: { triggerCharacters: [";", ":", " "] },
       executeCommandProvider: { commands: [PREVIEW_COMMAND] },
     },
     serverInfo: { name: SERVER_NAME, version },
@@ -460,11 +476,64 @@ export function handleMessage(
       const actions: JsonValue[] = [];
       if (document !== undefined) {
         const docArch = archForDocument(document.text, serverArch(state));
-        for (const action of codeActionsAtMap(documentMap(document), uri, range, docArch)) {
+        const map = documentMap(document);
+        for (const action of codeActionsAtMap(map, uri, range, docArch)) {
           actions.push(codeActionJson(action));
+        }
+        const fixSizes = fixWasmSizesCodeAction(uri, document.text, map);
+        if (fixSizes !== null) {
+          actions.push(quickFixActionJson(fixSizes));
         }
       }
       write(JSON.stringify(resultResponse(id, actions)));
+      return null;
+    }
+    if (method === "textDocument/formatting") {
+      const uri = readUri(params);
+      if (uri === null) {
+        return fail(INVALID_PARAMS, "formatting needs a textDocument uri");
+      }
+      const document = state.documents.get(uri);
+      const edits: JsonValue[] = [];
+      if (document !== undefined) {
+        const docArch = archForDocument(document.text, serverArch(state));
+        for (const edit of formatDocumentEdits(document.text, documentMap(document), docArch)) {
+          edits.push(textEditJson(edit));
+        }
+      }
+      write(JSON.stringify(resultResponse(id, edits)));
+      return null;
+    }
+    if (method === "textDocument/documentSymbol") {
+      const uri = readUri(params);
+      if (uri === null) {
+        return fail(INVALID_PARAMS, "documentSymbol needs a textDocument uri");
+      }
+      const document = state.documents.get(uri);
+      const symbols: JsonValue[] = [];
+      if (document !== undefined) {
+        for (const sym of documentSymbolsForMap(document.text, documentMap(document))) {
+          symbols.push(documentSymbolJson(sym));
+        }
+      }
+      write(JSON.stringify(resultResponse(id, symbols)));
+      return null;
+    }
+    if (method === "textDocument/completion") {
+      const uri = readUri(params);
+      const position = readPosition(field(params, "position"));
+      if (uri === null || position === null) {
+        return fail(INVALID_PARAMS, "completion needs a textDocument uri and a position");
+      }
+      const document = state.documents.get(uri);
+      const items: JsonValue[] = [];
+      if (document !== undefined) {
+        const docArch = archForDocument(document.text, serverArch(state));
+        for (const item of completionsAtPosition(document.text, documentMap(document), position, docArch)) {
+          items.push(completionItemJson(item));
+        }
+      }
+      write(JSON.stringify(resultResponse(id, items)));
       return null;
     }
     if (method === "workspace/executeCommand") {
