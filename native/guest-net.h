@@ -54,6 +54,22 @@ typedef struct {
 #define GUEST_NET_DEFAULT_FDS 16
 #define GUEST_NET_MAX_FDS 32
 #define GUEST_NET_MAX_SOCK_BUF 16384
+#define GUEST_NET_MIN_USER_RSS_BYTES (4ULL * 1024ULL * 1024ULL)
+
+/*
+ * Conservative worst-case kernel socket-buffer memory (bytes) when no memory cgroup is attached
+ * to account kernel socket kmem directly under `memory.max`:
+ * - Up to `max_sockets = max_fds - 3` live socket descriptors (each potentially a TCP listener
+ *   holding up to `GUEST_NET_MAX_LISTEN_BACKLOG + 1` pending unaccepted kernel sockets).
+ * - Each kernel TCP socket may hold up to `2 * (tcp_rmem_max + tcp_wmem_max)` accounting for
+ *   Linux `sk_buff` overhead doubling (64 KiB per socket at 16 KiB tcp_rmem/tcp_wmem).
+ */
+static uint64_t guest_net_worst_case_socket_bytes(uint64_t max_fds) {
+  uint64_t max_sockets = max_fds > 3 ? (max_fds - 3) : 0;
+  uint64_t total_kernel_sockets = max_sockets * (uint64_t)(GUEST_NET_MAX_LISTEN_BACKLOG + 2);
+  uint64_t per_socket_bytes = 2ULL * (uint64_t)(GUEST_NET_MAX_SOCK_BUF + GUEST_NET_MAX_SOCK_BUF);
+  return total_kernel_sockets * per_socket_bytes;
+}
 
 static int guest_net_parse_port(const char *s, size_t len, int allow_zero, uint16_t *out) {
   if (len == 0 || len > 5) return -1;

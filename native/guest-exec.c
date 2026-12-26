@@ -6154,6 +6154,21 @@ int main(int argc, char **argv) {
     }
   }
 
+  /* When no memory cgroup v2 leaf is attached for a `--net` guest, deduct the worst-case kernel
+   * TCP socket-buffer memory (`fds * (backlog + 2) * 2 * (rmem_max + wmem_max)`) directly from the
+   * guest's `RLIMIT_AS` budget and reject the run closed if the remaining user budget is below
+   * `GUEST_NET_MIN_USER_RSS_BYTES` (4 MiB). This guarantees `RLIMIT_AS + kernel_socket_kmem <=
+   * rss_bytes` even with zero cgroup delegation. */
+  uint64_t effective_rss_bytes = rss_bytes;
+  if (net_cfg.mode != GUEST_NET_NONE && mem_enforcement != MEM_ENFORCE_CGROUP_V2) {
+    uint64_t net_kmem_reserve = guest_net_worst_case_socket_bytes(max_fds);
+    if (rss_bytes <= net_kmem_reserve || rss_bytes - net_kmem_reserve < GUEST_NET_MIN_USER_RSS_BYTES) {
+      return fail(2, "memory-budget-too-small",
+                  "guest memory budget too small to reserve worst-case kernel socket buffers without a memory cgroup");
+    }
+    effective_rss_bytes = rss_bytes - net_kmem_reserve;
+  }
+
   /* Before entering the isolated network namespace, bind the optional loopback-port host
    * listener socket on 127.0.0.1:<host_port> in the host network namespace. */
   int host_listen_fd = -1;
@@ -6438,8 +6453,13 @@ int main(int argc, char **argv) {
     plan.output_dir = output_staged ? output_stage : NULL;
     plan.max_fds = max_fds;
     plan.cpu_ms = coverage && cpu_ms < 30000 ? 30000 : cpu_ms;
-    plan.rss_bytes = rss_bytes;
-    plan.max_virtual_bytes = max_virtual_bytes_given ? max_virtual_bytes : 0;
+    plan.rss_bytes = effective_rss_bytes;
+    plan.max_virtual_bytes = max_virtual_bytes_given
+        ? (mem_enforcement != MEM_ENFORCE_CGROUP_V2 && net_cfg.mode != GUEST_NET_NONE &&
+                   max_virtual_bytes > effective_rss_bytes
+               ? effective_rss_bytes
+               : max_virtual_bytes)
+        : 0;
     plan.foreign_abi = foreign_abi;
     plan.foreign_sig = foreign_sig;
     plan.caller_stack_bytes = caller_stack_bytes;
@@ -6497,7 +6517,7 @@ int main(int argc, char **argv) {
   run_state st;
   memset(&st, 0, sizeof st);
   st.outcome = OUT_NONE;
-  st.advisory_rss_limit = mem_enforcement == MEM_ENFORCE_ADVISORY ? rss_bytes : 0;
+  st.advisory_rss_limit = mem_enforcement == MEM_ENFORCE_ADVISORY ? effective_rss_bytes : 0;
   st.out.limit = stdout_cap;
   st.err.limit = stderr_cap;
   /* The capture stops one byte past what the case expects, which is enough to tell a longer write

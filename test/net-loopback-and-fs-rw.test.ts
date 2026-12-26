@@ -898,4 +898,113 @@ test("security regression (PR #1036): --net bounds listen backlog, pending queue
       `live sockets must be capped by RLIMIT_NOFILE=16 (opened ${fdCapRes.run.exit} of 32)`,
     );
   }
+
+  // 5. `socket(AF_INET, SOCK_DGRAM, 0)` trapped with SIGSYS (UDP sockets bypass per-netns tcp_rmem/tcp_wmem).
+  {
+    const badUdp = runElf({
+      elf: buildTinyX64Elf(emitSyscallThenExit0(41n, 2n, 2n, 0n)),
+      argv: [],
+      stdin: new Uint8Array(0),
+      fixtureDir: null,
+      allowSyscalls: "socket,exit_group",
+      net: "loopback",
+      limits: { ...DEFAULT_LIMITS, timeoutMs: 2000, cpuMs: 1000 },
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: ELF_DEFAULT_MAX_INPUT,
+      stackBytes: ELF_DEFAULT_STACK,
+      requireNamespaces: true,
+      unverified: true,
+    });
+    assert.equal(badUdp.run.outcome, "seccomp", "socket(AF_INET, SOCK_DGRAM, 0) must trap with SIGSYS");
+  }
+
+  // 6. No-cgroup path: when no memory cgroup is attached (`cgroupRoot` pointing to nonexistent path),
+  //    (a) a `--net` run whose `rssBytes` cannot cover worst-case socket buffer memory + 4 MiB user
+  //        headroom is rejected closed with `memory-budget-too-small`, and
+  //    (b) a `--net` run that fits has worst-case socket buffer memory deducted from its `RLIMIT_AS`
+  //        budget (so an 8 MiB mmap fails with ENOMEM under 18 MiB rssBytes + maxFds=32, whereas
+  //        the exact same 8 MiB mmap succeeds without --net).
+  {
+    const noCgroup = "/sys/fs/cgroup/__zerolang_nonexistent_nocgroup__";
+    const tooSmall = runElf({
+      elf: buildTinyX64Elf(emitSyscallThenExit0(231n, 0n, 0n, 0n)),
+      argv: [],
+      stdin: new Uint8Array(0),
+      fixtureDir: null,
+      allowSyscalls: "exit_group",
+      net: "loopback",
+      maxFds: 32,
+      cgroupRoot: noCgroup,
+      limits: { ...DEFAULT_LIMITS, rssBytes: 8 * 1024 * 1024, timeoutMs: 2000, cpuMs: 1000 },
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: ELF_DEFAULT_MAX_INPUT,
+      stackBytes: ELF_DEFAULT_STACK,
+      requireNamespaces: true,
+      unverified: true,
+    });
+    assert.equal(
+      tooSmall.error,
+      "memory-budget-too-small",
+      "no-cgroup --net run whose rssBytes cannot fit worst-case socket kmem must fail closed",
+    );
+
+    // Guest attempts mmap(0, 8 MiB, PROT_READ|PROT_WRITE=3, MAP_PRIVATE|MAP_ANONYMOUS=0x22, -1, 0):
+    // exits 0 if mmap succeeds (rax >= 0), exits 1 if mmap fails (rax < 0, i.e. -ENOMEM).
+    const mmap8MiBCode: number[] = [
+      ...movImm64(0, 9n),                   // SYS_mmap
+      ...movImm64(7, 0n),                   // rdi = addr = NULL
+      ...movImm64(6, 8n * 1024n * 1024n),   // rsi = len = 8 MiB
+      ...movImm64(2, 3n),                   // rdx = PROT_READ | PROT_WRITE
+      ...movImm64(10, 0x22n),               // r10 = MAP_PRIVATE | MAP_ANONYMOUS
+      ...movImm64(8, 0xffffffffffffffffn),  // r8 = fd = -1
+      ...movImm64(9, 0n),                   // r9 = offset = 0
+      0x0f, 0x05,                           // syscall
+      // rdi = (rax < 0) ? 1 : 0 -> shr rax, 63; mov rdi, rax
+      0x48, 0xc1, 0xe8, 63,
+      0x48, 0x89, 0xc7,
+      ...movImm64(0, 231n),                 // exit_group(rdi)
+      0x0f, 0x05,
+    ];
+    const mmapElf = buildTinyX64Elf(mmap8MiBCode);
+    const withNet = runElf({
+      elf: mmapElf,
+      argv: [],
+      stdin: new Uint8Array(0),
+      fixtureDir: null,
+      allowSyscalls: "mmap,exit_group",
+      net: "loopback",
+      maxFds: 32,
+      cgroupRoot: noCgroup,
+      limits: { ...DEFAULT_LIMITS, rssBytes: 18 * 1024 * 1024, timeoutMs: 2000, cpuMs: 1000 },
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: ELF_DEFAULT_MAX_INPUT,
+      stackBytes: ELF_DEFAULT_STACK,
+      requireNamespaces: true,
+      unverified: true,
+    });
+    assert.equal(withNet.error, "");
+    assert.equal(withNet.run.outcome, "exited");
+    assert.equal(
+      withNet.run.exit,
+      1,
+      "no-cgroup --net run must deduct ~10.9 MiB socket reserve from 18 MiB RLIMIT_AS so 8 MiB mmap returns ENOMEM",
+    );
+
+    const withoutNet = runElf({
+      elf: mmapElf,
+      argv: [],
+      stdin: new Uint8Array(0),
+      fixtureDir: null,
+      allowSyscalls: "mmap,exit_group",
+      limits: { ...DEFAULT_LIMITS, rssBytes: 18 * 1024 * 1024, timeoutMs: 2000, cpuMs: 1000 },
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: ELF_DEFAULT_MAX_INPUT,
+      stackBytes: ELF_DEFAULT_STACK,
+      requireNamespaces: true,
+      unverified: true,
+    });
+    assert.equal(withoutNet.error, "");
+    assert.equal(withoutNet.run.outcome, "exited");
+    assert.equal(withoutNet.run.exit, 0, "control run without --net succeeds 8 MiB mmap under 18 MiB RLIMIT_AS");
+  }
 });

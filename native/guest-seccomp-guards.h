@@ -276,17 +276,19 @@ static void bpf_emit_tgkill_guard(size_t *kp, uint32_t self_pid, int multi_threa
  * - hi32(domain)==0 && lo32(domain) in { AF_INET, AF_INET6 }
  *   (AF_UNIX is excluded under --net so a guest cannot connect() to a host UNIX socket
  *    exposed inside a read-only bind-mounted fixture; anonymous IPC uses socketpair(AF_UNIX).)
- * - hi32(type)==0 && (lo32(type) & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)) in { SOCK_STREAM, SOCK_DGRAM }
- * - hi32(protocol)==0 && lo32(protocol) in { 0, IPPROTO_TCP, IPPROTO_UDP }
- * Blocks AF_UNIX, AF_NETLINK, AF_PACKET, SOCK_RAW, SOCK_PACKET, etc.
+ * - hi32(type)==0 && (lo32(type) & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)) == SOCK_STREAM
+ *   (SOCK_DGRAM/UDP is excluded so every socket created via socket() is bounded by per-netns
+ *    tcp_rmem/tcp_wmem and somaxconn caps rather than global rmem_default/wmem_default.)
+ * - hi32(protocol)==0 && lo32(protocol) in { 0, IPPROTO_TCP }
+ * Blocks AF_UNIX, SOCK_DGRAM, AF_NETLINK, AF_PACKET, SOCK_RAW, SOCK_PACKET, etc.
  */
 static void bpf_emit_socket_guard(size_t *kp, int nr) {
   /* Body after JEQ nr:
    *   a0: LD hi (1) + JEQ 0 (1) + RET_TRAP (1) + LD lo (1) + JEQ AF_INET (1) + JEQ AF_INET6 (1) + RET_TRAP (1) = 7
-   *   a1: LD hi (1) + JEQ 0 (1) + RET_TRAP (1) + LD lo (1) + AND ~flags (1) + JEQ STREAM (1) + JEQ DGRAM (1) + RET_TRAP (1) = 8
-   *   a2: LD hi (1) + JEQ 0 (1) + RET_TRAP (1) + LD lo (1) + JEQ 0 (1) + JEQ TCP (1) + JEQ UDP (1) + RET_TRAP (1) + RET_ALLOW (1) = 9
-   *   Total = 24 instructions! */
-  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)nr, 0, 24));
+   *   a1: LD hi (1) + JEQ 0 (1) + RET_TRAP (1) + LD lo (1) + AND ~flags (1) + JEQ STREAM (1) + RET_TRAP (1) = 7
+   *   a2: LD hi (1) + JEQ 0 (1) + RET_TRAP (1) + LD lo (1) + JEQ 0 (1) + JEQ TCP (1) + RET_TRAP (1) + RET_ALLOW (1) = 8
+   *   Total = 22 instructions! */
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)nr, 0, 22));
   /* domain */
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4));
   bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0));
@@ -301,17 +303,15 @@ static void bpf_emit_socket_guard(size_t *kp, int nr) {
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1])));
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_ALU | BPF_AND | BPF_K, ~(uint32_t)(SOCK_NONBLOCK | SOCK_CLOEXEC)));
-  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SOCK_STREAM, 2, 0));
-  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SOCK_DGRAM, 1, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SOCK_STREAM, 1, 0));
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
   /* protocol */
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]) + 4));
   bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0));
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2])));
-  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 3, 0));
-  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)IPPROTO_TCP, 2, 0));
-  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)IPPROTO_UDP, 1, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 2, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)IPPROTO_TCP, 1, 0));
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
 }
