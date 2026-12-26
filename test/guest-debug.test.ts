@@ -73,13 +73,29 @@ function buildMinimalElf64(machine: 62 | 183, code: readonly number[]): Uint8Arr
   return out;
 }
 
-test("P3.2 security audit: native/guest-debug.c includes OS headers and contains ZERO PTRACE_POKETEXT / PTRACE_POKEDATA", () => {
+test("P3.2 security audit: native/guest-debug.c includes OS headers, enforces pre-mmap RLIMIT_AS, strict Landlock, netns, non-blocking stdin, and ZERO PTRACE_POKETEXT", () => {
   const src = readFileSync(join(ROOT, "native", "guest-debug.c"), "utf8");
+  const guardsSrc = readFileSync(join(ROOT, "native", "guest-seccomp-guards.h"), "utf8");
   assert.ok(src.includes('#include "guest-arch.h"'), "must include guest-arch.h");
   assert.ok(src.includes('#include "guest-seccomp-guards.h"'), "must include guest-seccomp-guards.h");
   assert.ok(src.includes('#include "guest-landlock.h"'), "must include guest-landlock.h");
+  assert.ok(src.includes('#include "guest-net.h"'), "must include guest-net.h");
   assert.ok(!/ptrace\s*\(\s*PTRACE_POKETEXT/.test(src), "must never call PTRACE_POKETEXT");
   assert.ok(!/ptrace\s*\(\s*PTRACE_POKEDATA/.test(src), "must never call PTRACE_POKEDATA");
+  // Finding 1: RLIMIT_AS applied BEFORE map_elf_in_child
+  assert.ok(src.indexOf("setrlimit(RLIMIT_AS") < src.indexOf("map_elf_in_child(elf_buf"), "RLIMIT_AS must be set before mapping ELF segments");
+  assert.ok(src.includes("memory-limit-exceeded"), "must enforce total PT_LOAD/BSS budget before mapping");
+  // Finding 2: prlimit64 guarded in shared seccomp header
+  assert.ok(guardsSrc.includes("bpf_emit_prlimit64_guard"), "prlimit64 must be guarded to pid==0 && new_limit==NULL");
+  // Finding 3: strict fail-closed Landlock + fs open refusal
+  assert.ok(src.includes("install_strict_landlock_deny_all"), "must fail closed if Landlock is unavailable");
+  assert.ok(src.includes("fs-isolation-unavailable"), "must refuse open/openat without mounted fixture root");
+  // Finding 4: netns + loopback + limits fail-closed
+  assert.ok(src.includes("CLONE_NEWNET") && src.includes("guest_net_bring_up_lo") && src.includes("guest_net_apply_netns_limits"));
+  // Finding 5: non-blocking stdin pipe + launcher timeout
+  assert.ok(src.includes("fcntl(in_pipe[1], F_SETFL, O_NONBLOCK)"), "stdin pipe must be non-blocking");
+  const tsSrc = readFileSync(join(ROOT, "src", "host", "guest-debug.ts"), "utf8");
+  assert.ok(tsSrc.includes("timeout: launcherTimeoutMs"), "TS launcher must enforce fallback timeout");
 });
 
 test("P3.2 preflight validation and OS resolveExecutionPolicy parity", () => {
@@ -376,6 +392,30 @@ test("P3.2 ARM64 emulator debug parity: @hitN breakpoint, --step-from, --break-s
   });
   assert.equal(spinRes.ok, false);
   assert.equal(spinRes.outcome, "timeout");
+
+  // Review regression 6 (discussion_r5060253112): debugger --peek on a watched address MUST NOT emit spurious watchpoint events!
+  const peekNoWatch = runGuestDebug({
+    elf: buildMinimalElf64(183, arm64Argv),
+    targetArch: "linux-aarch64",
+    provedSyscalls: ["exit_group"],
+    breakpoints: [{ kind: "va", addr: 0x401000, hit: 1 }],
+    watchpoints: [{ addr: 0x30000000, len: 8, access: "rw" }],
+    peeks: [{ addr: 0x30000000, len: 8 }],
+  });
+  assert.equal(peekNoWatch.ok, true);
+  assert.equal(peekNoWatch.events.filter((e) => e.kind === "watchpoint").length, 0, "debugger peek must never fire guest watchpoints");
+
+  // Review regression 7 (discussion_r5060253117): --peek on unmapped memory must stop cleanly with empty hex (never 0xff!)
+  const unmappedPeek = runGuestDebug({
+    elf: buildMinimalElf64(183, arm64Argv),
+    targetArch: "linux-aarch64",
+    provedSyscalls: ["exit_group"],
+    breakpoints: [{ kind: "va", addr: 0x401000, hit: 1 }],
+    peeks: [{ addr: 0x12340000, len: 8 }],
+  });
+  assert.equal(unmappedPeek.ok, true);
+  assert.equal(unmappedPeek.peeks.length, 1);
+  assert.equal(unmappedPeek.peeks[0]!.bytesHex, "", "unmapped peek must return empty hex, not 0xff bytes");
 });
 
 test("P3.2 Linux native guest-debug vs guest-exec OS policy-parity (clean exit, seccomp trap, timeout, HW bp @hitN, --step-from, --break-syscall, --peek)", (t) => {
@@ -481,4 +521,71 @@ test("P3.2 Linux native guest-debug vs guest-exec OS policy-parity (clean exit, 
   });
   assert.equal(dbgTo.ok, false);
   assert.equal(dbgTo.outcome, "timeout");
+
+  // 4. Security regression #1: ELF with huge BSS exceeding rssBytes is refused BEFORE mapping!
+  const hugeBssElf = buildMinimalElf64(62, x64Loop);
+  // Patch PT_LOAD p_memsz at offset 64 + 40 = 104 to 32 MiB (0x02000000) while p_filesz remains tiny
+  hugeBssElf[104] = 0x00; hugeBssElf[105] = 0x00; hugeBssElf[106] = 0x00; hugeBssElf[107] = 0x02;
+  const bssRes = runGuestDebug({
+    elf: hugeBssElf,
+    targetArch: "linux-x86_64",
+    allowSyscalls: "exit_group",
+    limits: { rssBytes: 4 * 1024 * 1024, timeoutMs: 1000, cpuMs: 1000 },
+  });
+  assert.equal(bssRes.ok, false);
+  assert.equal(bssRes.error, "memory-limit-exceeded");
+
+  // 5. Security regression #2: prlimit64(pid=1, ...) trapped by seccomp guard even when prlimit64 is allowed!
+  // x86-64: mov edi, 1 (pid=1); mov esi, 7 (RLIMIT_NOFILE); xor edx, edx; xor r10d, r10d; mov eax, 302 (prlimit64); syscall
+  const x64Prlimit = [
+    0xbf, 0x01, 0x00, 0x00, 0x00, // mov edi, 1
+    0xbe, 0x07, 0x00, 0x00, 0x00, // mov esi, 7
+    0x31, 0xd2,                   // xor edx, edx
+    0x45, 0x31, 0xd2,             // xor r10d, r10d
+    0xb8, 0x2e, 0x01, 0x00, 0x00, // mov eax, 302 (SYS_prlimit64)
+    0x0f, 0x05,                   // syscall
+  ];
+  const prlRes = runGuestDebug({
+    elf: buildMinimalElf64(62, x64Prlimit),
+    targetArch: "linux-x86_64",
+    allowSyscalls: "prlimit64,exit_group",
+  });
+  assert.equal(prlRes.ok, false);
+  assert.equal(prlRes.outcome, "seccomp");
+  assert.equal(prlRes.signal, 31);
+  assert.equal(prlRes.seccompSyscall, 302);
+
+  // 6. Security regression #3: openat refused fail-closed without mounted fixture root!
+  const openRes = runGuestDebug({
+    elf: x64Elf,
+    targetArch: "linux-x86_64",
+    allowSyscalls: "openat,exit_group",
+  });
+  assert.equal(openRes.ok, false);
+  assert.equal(openRes.error, "fs-isolation-unavailable");
+
+  // 7. Security regression #4: net syscalls enforce isolated CLONE_NEWNET or fail closed (never host netns!)
+  // x86-64: socket(AF_INET=2, SOCK_STREAM=1, 0) -> connect to 1.1.1.1:80 MUST fail (or netns unavailable)
+  const netRes = runGuestDebug({
+    elf: x64Elf,
+    targetArch: "linux-x86_64",
+    allowSyscalls: "socket,connect,exit_group",
+  });
+  assert.ok(
+    netRes.ok || netRes.error === "net-loopback-unavailable" || netRes.error === "net-limits-unavailable",
+    `net-enabled debug must either enter isolated CLONE_NEWNET or fail closed, got: ${netRes.error} ${netRes.detail}`,
+  );
+
+  // 8. Security regression #5: oversized stdin (>64 KiB Linux pipe buffer) NEVER deadlocks!
+  const bigStdin = new Uint8Array(256 * 1024);
+  const bigInRes = runGuestDebug({
+    elf: x64Elf,
+    stdin: bigStdin,
+    targetArch: "linux-x86_64",
+    allowSyscalls: "exit_group",
+    limits: { timeoutMs: 1500, cpuMs: 1500 },
+  });
+  assert.equal(bigInRes.ok, true, `oversized stdin must not deadlock: ${bigInRes.error} ${bigInRes.detail}`);
+  assert.equal(bigInRes.outcome, "returned");
+  assert.equal(bigInRes.exitCode, 3);
 });

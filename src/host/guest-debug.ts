@@ -915,8 +915,8 @@ export function runArm64DebugEmu(
       const p = req.peeks[i]!;
       const bytes: number[] = [];
       for (let b = 0; b < p.len; b++) {
-        const v = mem.readU8(p.addr + b);
-        if (v === null) break;
+        const v = mem.peekByte(p.addr + b);
+        if (v < 0) break;
         bytes.push(v);
       }
       peeksOut.push({ addr: formatHexAddr(p.addr), requested: p.len, bytesHex: bytesToHex(new Uint8Array(bytes)) });
@@ -927,9 +927,21 @@ export function runArm64DebugEmu(
     if (stackWords.length > 0 || stackWordsReq === 0) return;
     const sp = cpu.getRegAddr(31, true);
     for (let w = 0; w < stackWordsReq; w++) {
-      const lo = mem.readU32(sp + w * 8);
-      const hi = mem.readU32(sp + w * 8 + 4);
-      if (lo === null || hi === null) break;
+      let lo = 0;
+      let hi = 0;
+      let okWord = true;
+      for (let b = 0; b < 4; b++) {
+        const bv = mem.peekByte(sp + w * 8 + b);
+        if (bv < 0) { okWord = false; break; }
+        lo = (lo | (bv << (b * 8))) >>> 0;
+      }
+      if (!okWord) break;
+      for (let b = 0; b < 4; b++) {
+        const bv = mem.peekByte(sp + w * 8 + 4 + b);
+        if (bv < 0) { okWord = false; break; }
+        hi = (hi | (bv << (b * 8))) >>> 0;
+      }
+      if (!okWord) break;
       stackWords.push(formatU64WordsHex(lo, hi));
     }
   };
@@ -1323,17 +1335,40 @@ export function runGuestDebug(req: GuestDebugRequest): GuestDebugReply {
     writeFileSync(stdinPath, req.stdin ?? new Uint8Array(0));
     const args = guestDebugArguments(req, elfPath, stdinPath, effectiveSyscalls);
     const launch = helperLaunch(bin, args, runDir);
+    const launcherTimeoutMs =
+      clampLimits({
+        timeoutMs: req.limits?.timeoutMs ?? DEFAULT_LIMITS.timeoutMs,
+        cpuMs: req.limits?.cpuMs ?? DEFAULT_LIMITS.cpuMs,
+        rssBytes: req.limits?.rssBytes ?? DEFAULT_LIMITS.rssBytes,
+        stdoutCap: req.limits?.stdoutCap ?? DEFAULT_LIMITS.stdoutCap,
+        stderrCap: req.limits?.stderrCap ?? DEFAULT_LIMITS.stderrCap,
+      }).timeoutMs + 5000;
     const spawned = spawnSync(launch.command, launch.argv, {
       cwd: launch.cwd,
       env: launch.env,
       encoding: "utf8",
+      timeout: launcherTimeoutMs,
+      killSignal: "SIGKILL",
       maxBuffer: 64 * 1024 * 1024,
     });
     if (spawned.error !== undefined) {
+      const errCode = (spawned.error as NodeJS.ErrnoException).code;
+      if (errCode === "ETIMEDOUT") {
+        return {
+          ...emptyDebugReply(arch, "guest-debug", "timeout", "guest-debug launcher timeout exceeded"),
+          outcome: "timeout",
+        };
+      }
       return emptyDebugReply(arch, "guest-debug", "guest-debug-spawn", spawned.error.message);
     }
     const outText = (spawned.stdout ?? "").trim();
     if (outText.length === 0) {
+      if (spawned.signal === "SIGKILL") {
+        return {
+          ...emptyDebugReply(arch, "guest-debug", "timeout", "guest-debug launcher killed after timeout"),
+          outcome: "timeout",
+        };
+      }
       return emptyDebugReply(
         arch,
         "guest-debug",

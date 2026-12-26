@@ -154,6 +154,15 @@ export class EmuMemory {
     return !this.taintedExecPages.has(idx);
   }
 
+  /** Reads one byte at `addr` without mutating fault state or firing watchpoints, or `-1`. */
+  public peekByte(addr: number): number {
+    if (addr < 0 || !Number.isSafeInteger(addr)) return -1;
+    const idx: number = Math.floor(addr / EMU_PAGE_SIZE);
+    const page = this.pages.get(idx);
+    if (page === undefined || (page.perms & PERM_R) === 0 || page.data.length < EMU_PAGE_SIZE) return -1;
+    return page.data[addr & EMU_PAGE_MASK] as number;
+  }
+
   /** Reads the 4-byte little-endian instruction word at `addr` without mutating fault state, or `-1`. */
   public peekInsnWord(addr: number): number {
     if (addr < 0 || (addr & 3) !== 0) return -1;

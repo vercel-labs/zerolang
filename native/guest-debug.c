@@ -394,6 +394,79 @@ static const uint32_t ALLOWED_PRCTL_OPTIONS[] = {
 
 #include "guest-seccomp-guards.h"
 #include "guest-landlock.h"
+#include "guest-net.h"
+
+/* T5 networking syscalls (exact match to guest-exec.c). */
+static int is_net_syscall(int nr) {
+  switch (nr) {
+    case SYS_socket:
+    case SYS_connect:
+    case SYS_accept:
+    case SYS_sendto:
+    case SYS_recvfrom:
+    case SYS_sendmsg:
+    case SYS_recvmsg:
+    case SYS_shutdown:
+    case SYS_bind:
+    case SYS_listen:
+    case SYS_getsockname:
+    case SYS_getpeername:
+    case SYS_setsockopt:
+    case SYS_getsockopt:
+    case SYS_accept4:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+static int declared_has_net_syscall(void) {
+  for (int i = 0; i < g_declared_count; i++) {
+    if (is_net_syscall(g_declared[i])) return 1;
+  }
+  return 0;
+}
+
+static int is_fs_open_syscall(int nr) {
+  switch (nr) {
+#ifdef SYS_open
+    case SYS_open:
+#endif
+    case SYS_openat:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+static int write_proc_text(const char *path, const char *text) {
+  int fd = open(path, O_WRONLY | O_CLOEXEC);
+  if (fd < 0) return -1;
+  size_t len = strlen(text);
+  ssize_t n = write(fd, text, len);
+  int saved = errno;
+  close(fd);
+  errno = saved;
+  return (n == (ssize_t)len) ? 0 : -1;
+}
+
+static int write_id_map(uid_t uid, gid_t gid) {
+  char line[64];
+  (void)write_proc_text("/proc/self/setgroups", "deny");
+  snprintf(line, sizeof line, "%u %u 1\n", (unsigned)uid, (unsigned)uid);
+  if (write_proc_text("/proc/self/uid_map", line) != 0) return -1;
+  snprintf(line, sizeof line, "%u %u 1\n", (unsigned)gid, (unsigned)gid);
+  if (write_proc_text("/proc/self/gid_map", line) != 0) return -1;
+  return 0;
+}
+
+/* Fail-closed Landlock deny-all: refuses execution if the kernel lacks Landlock (abi < 1)
+ * OR if ruleset creation/restriction fails, matching guest-exec.c's strict isolation rule. */
+static int install_strict_landlock_deny_all(void) {
+  long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
+  if (abi < 1) return -1;
+  return guest_landlock_deny_all();
+}
 
 /* ---- Shared helpers --------------------------------------------------- */
 
@@ -505,6 +578,15 @@ static int declare_syscalls(const char *spec, int allow_path_meta, int allow_cre
     if (add_declared(tok, bad, bad_size) != 0) return -1;
     if (strcmp(tok, "clone") == 0) g_allow_multithread = 1;
   }
+  /* guest-debug mounts no fixture/output directory; refuse open/openat/fs-mutation syscalls fail-closed
+   * so no guest can ever open host paths even on kernels with degraded filesystem isolation. */
+  for (int i = 0; i < g_declared_count; i++) {
+    int nr = g_declared[i];
+    if (is_fs_open_syscall(nr) || is_fs_create_syscall(nr) || is_path_metadata_syscall(nr)) {
+      snprintf(bad, bad_size, "fs-isolation-unavailable:%s", syscall_name_by_nr(nr));
+      return -2;
+    }
+  }
   build_filter(allow_path_meta, allow_create, 0);
   return 0;
 }
@@ -525,9 +607,10 @@ typedef struct {
   uint64_t sp_init;
   debug_region regions[MAX_REGIONS];
   int region_count;
+  char setup_error[64];
 } loaded_elf;
 
-static int map_elf_in_child(const uint8_t *elf, size_t elf_len, size_t stack_size,
+static int map_elf_in_child(const uint8_t *elf, size_t elf_len, size_t stack_size, uint64_t rss_bytes,
                             int guest_argc, const char *const *guest_argv, loaded_elf *out,
                             const char **err_code) {
   memset(out, 0, sizeof *out);
@@ -564,26 +647,53 @@ static int map_elf_in_child(const uint8_t *elf, size_t elf_len, size_t stack_siz
   out->entry = eh->e_entry + load_bias;
 
   const Elf64_Phdr *phdrs = (const Elf64_Phdr *)(elf + eh->e_phoff);
+
+  /* Pass 1: Validate every PT_LOAD segment and enforce total PT_LOAD/BSS + stack memory budget
+   * BEFORE mapping a single page, preventing pre-RLIMIT_AS memory exhaustion. */
+  uint64_t total_mapped_bytes = (uint64_t)stack_size + GUEST_PAGE_BYTES;
+  uint64_t max_budget = (rss_bytes > 0) ? rss_bytes : (256ULL * 1024 * 1024);
   for (uint16_t i = 0; i < eh->e_phnum; i++) {
     const Elf64_Phdr *ph = &phdrs[i];
-    if (ph->p_type != PT_LOAD) continue;
-    if (ph->p_memsz == 0) continue;
+    if (ph->p_type != PT_LOAD || ph->p_memsz == 0) continue;
     if ((ph->p_flags & (PF_W | PF_X)) == (PF_W | PF_X)) {
       *err_code = "elf-wx-segment";
       return -1;
     }
-    if (ph->p_filesz > ph->p_memsz || ph->p_offset + ph->p_filesz > elf_len) {
+    if (ph->p_filesz > ph->p_memsz || ph->p_offset > elf_len || ph->p_filesz > elf_len - ph->p_offset) {
+      *err_code = "elf-bad-segment";
+      return -1;
+    }
+    if (ph->p_vaddr > UINT64_MAX - load_bias) {
       *err_code = "elf-bad-segment";
       return -1;
     }
     uint64_t vaddr = ph->p_vaddr + load_bias;
     uint64_t page_start = vaddr & ~(GUEST_PAGE_BYTES - 1ULL);
     uint64_t page_off = vaddr - page_start;
-    uint64_t map_len = ((page_off + ph->p_memsz + GUEST_PAGE_BYTES - 1ULL) & ~(GUEST_PAGE_BYTES - 1ULL));
-    if (map_len == 0 || map_len > (64ULL * 1024 * 1024)) {
-      *err_code = "elf-segment-too-large";
+    if (ph->p_memsz > UINT64_MAX - page_off - GUEST_PAGE_BYTES) {
+      *err_code = "memory-limit-exceeded";
       return -1;
     }
+    uint64_t map_len = ((page_off + ph->p_memsz + GUEST_PAGE_BYTES - 1ULL) & ~(GUEST_PAGE_BYTES - 1ULL));
+    if (map_len == 0 || map_len > max_budget || total_mapped_bytes > max_budget - map_len) {
+      *err_code = "memory-limit-exceeded";
+      return -1;
+    }
+    total_mapped_bytes += map_len;
+  }
+  if (total_mapped_bytes > max_budget) {
+    *err_code = "memory-limit-exceeded";
+    return -1;
+  }
+
+  /* Pass 2: Map verified segments (RLIMIT_AS is already active before map_elf_in_child is entered). */
+  for (uint16_t i = 0; i < eh->e_phnum; i++) {
+    const Elf64_Phdr *ph = &phdrs[i];
+    if (ph->p_type != PT_LOAD || ph->p_memsz == 0) continue;
+    uint64_t vaddr = ph->p_vaddr + load_bias;
+    uint64_t page_start = vaddr & ~(GUEST_PAGE_BYTES - 1ULL);
+    uint64_t page_off = vaddr - page_start;
+    uint64_t map_len = ((page_off + ph->p_memsz + GUEST_PAGE_BYTES - 1ULL) & ~(GUEST_PAGE_BYTES - 1ULL));
     void *mapped = mmap((void *)(uintptr_t)page_start, (size_t)map_len, PROT_READ | PROT_WRITE,
                         MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
     if (mapped == MAP_FAILED) {
@@ -798,6 +908,12 @@ int main(int argc, char **argv) {
 #endif
   (void)enter_guest;
   (void)guest_landlock_output_rights;
+  (void)guest_net_worst_case_socket_bytes;
+  (void)guest_net_parse_arg;
+  (void)guest_net_bind_host_listener;
+  (void)guest_net_spawn_relay;
+  (void)guest_net_stop_relay;
+  signal(SIGPIPE, SIG_IGN);
 
   const char *elf_path = NULL;
   const char *stdin_path = NULL;
@@ -921,8 +1037,30 @@ int main(int argc, char **argv) {
   (void)step_from_relative;
 
   char bad_sc[128];
-  if (declare_syscalls(syscalls_spec, 0, 0, bad_sc, sizeof bad_sc) != 0) {
+  int sc_rc = declare_syscalls(syscalls_spec, 0, 0, bad_sc, sizeof bad_sc);
+  if (sc_rc == -2) {
+    return fail(2, "fs-isolation-unavailable", bad_sc);
+  }
+  if (sc_rc != 0) {
     return fail(2, "unknown-syscall", bad_sc);
+  }
+
+  /* Enforce namespaces + isolated loopback netns (matching guest-exec.c).
+   * Whenever any network syscall is admitted, CLONE_NEWNET + loopback + netns limits are MANDATORY
+   * and fail closed if unavailable so the guest can never access the host network. */
+  int needs_net = declared_has_net_syscall();
+  uid_t orig_uid = getuid();
+  gid_t orig_gid = getgid();
+  unsigned long ns_flags = CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWPID;
+  int namespaces = (syscall(SYS_unshare, ns_flags) == 0);
+  int id_map_ok = namespaces && (write_id_map(orig_uid, orig_gid) == 0);
+  if (needs_net) {
+    if (!namespaces || !id_map_ok || guest_net_bring_up_lo() != 0) {
+      return fail(2, "net-loopback-unavailable", "net syscalls require isolated CLONE_NEWNET loopback namespace");
+    }
+    if (guest_net_apply_netns_limits() != 0) {
+      return fail(2, "net-limits-unavailable", "failed to enforce per-netns TCP socket buffer and backlog limits");
+    }
   }
 
   uint8_t *elf_buf = NULL;
@@ -967,15 +1105,11 @@ int main(int argc, char **argv) {
     close(out_pipe[0]); close(out_pipe[1]);
     close(err_pipe[0]); close(err_pipe[1]);
 
-    const char *load_err = "elf-load";
-    loaded_elf le;
-    if (map_elf_in_child(elf_buf, elf_len, stack_size, guest_argc, guest_argv, &le, &load_err) != 0) {
-      _exit(121);
-    }
-    memcpy(shared, &le, sizeof le);
-    (void)mprotect(shared, sizeof *shared, PROT_READ);
+    free(stdin_buf);
+    stdin_buf = NULL;
 
-    /* Apply identical resource limits, Landlock deny-all, NO_NEW_PRIVS, and seccomp-BPF filter. */
+    /* Apply RLIMIT_CORE, RLIMIT_CPU, RLIMIT_NOFILE, and RLIMIT_AS BEFORE mapping any ELF segments
+     * so ELF PT_LOAD/BSS mappings are strictly subject to the per-guest virtual memory limit. */
     struct rlimit rl;
     rl.rlim_cur = rl.rlim_max = 0;
     (void)setrlimit(RLIMIT_CORE, &rl);
@@ -984,14 +1118,27 @@ int main(int argc, char **argv) {
     rl.rlim_cur = cpu_secs;
     rl.rlim_max = cpu_secs + 1;
     (void)setrlimit(RLIMIT_CPU, &rl);
+    rl.rlim_cur = rl.rlim_max = 64;
+    (void)setrlimit(RLIMIT_NOFILE, &rl);
     if (rss_bytes > 0) {
       uint64_t as_lim = rss_bytes < (64ULL * 1024 * 1024) ? (64ULL * 1024 * 1024) : rss_bytes;
       rl.rlim_cur = rl.rlim_max = as_lim;
       (void)setrlimit(RLIMIT_AS, &rl);
     }
 
+    const char *load_err = "elf-load";
+    loaded_elf le;
+    if (map_elf_in_child(elf_buf, elf_len, stack_size, rss_bytes, guest_argc, guest_argv, &le, &load_err) != 0) {
+      snprintf(shared->setup_error, sizeof shared->setup_error, "%s", load_err);
+      _exit(121);
+    }
+    free(elf_buf);
+    elf_buf = NULL;
+    memcpy(shared, &le, sizeof le);
+    (void)mprotect(shared, sizeof *shared, PROT_READ);
+
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(122);
-    if (guest_landlock_deny_all() != 0) _exit(123);
+    if (install_strict_landlock_deny_all() != 0) _exit(123);
 
     if (ptrace(PTRACE_TRACEME, 0, NULL, NULL) != 0) _exit(124);
     struct sock_fprog prog = {.len = g_filter_len, .filter = g_filter};
@@ -1000,22 +1147,21 @@ int main(int argc, char **argv) {
     enter_program(le.entry, le.sp_init);
   }
 
-  /* Parent supervisor */
+  /* Parent supervisor: start deadline BEFORE feeding stdin non-blockingly so oversized stdin
+   * (> pipe buffer) can never deadlock before the child is resumed and timed. */
   close(in_pipe[0]);
   close(out_pipe[1]);
   close(err_pipe[1]);
+  (void)fcntl(in_pipe[1], F_SETFL, O_NONBLOCK);
   (void)fcntl(out_pipe[0], F_SETFL, O_NONBLOCK);
   (void)fcntl(err_pipe[0], F_SETFL, O_NONBLOCK);
 
-  if (stdin_len > 0) {
-    size_t sent = 0;
-    while (sent < stdin_len) {
-      ssize_t n = write(in_pipe[1], stdin_buf + sent, stdin_len - sent);
-      if (n <= 0) break;
-      sent += (size_t)n;
-    }
+  int stdin_fd = in_pipe[1];
+  size_t stdin_sent = 0;
+  if (stdin_len == 0) {
+    close(stdin_fd);
+    stdin_fd = -1;
   }
-  close(in_pipe[1]);
 
   uint8_t *out_buf = NULL, *err_buf = NULL;
   size_t out_len = 0, err_len = 0;
@@ -1050,6 +1196,19 @@ int main(int argc, char **argv) {
   int running = 1;
 
   while (running) {
+    if (entered && stdin_fd >= 0 && stdin_sent < stdin_len) {
+      ssize_t wn = write(stdin_fd, stdin_buf + stdin_sent, stdin_len - stdin_sent);
+      if (wn > 0) {
+        stdin_sent += (size_t)wn;
+        if (stdin_sent >= stdin_len) {
+          close(stdin_fd);
+          stdin_fd = -1;
+        }
+      } else if (wn < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+        close(stdin_fd);
+        stdin_fd = -1;
+      }
+    }
     int status = 0;
     pid_t wp = waitpid(child, &status, WNOHANG);
     if (wp == 0) {
@@ -1316,10 +1475,18 @@ int main(int argc, char **argv) {
                  child, NULL, (void *)(uintptr_t)sig);
   }
 
+  if (stdin_fd >= 0) close(stdin_fd);
   drain_fd(out_pipe[0], &out_buf, &out_len, stdout_cap, &out_trunc);
   drain_fd(err_pipe[0], &err_buf, &err_len, stderr_cap, &err_trunc);
   close(out_pipe[0]);
   close(err_pipe[0]);
+
+  if (strcmp(outcome, "setup") == 0 && shared->setup_error[0] != '\0') {
+    int rc = fail(2, shared->setup_error, "guest setup failed");
+    free(events); free(steps); free(out_buf); free(err_buf); free(elf_buf); free(stdin_buf);
+    munmap(shared, sizeof *shared);
+    return rc;
+  }
 
   /* Emit structured JSON result */
   int ok = (strcmp(outcome, "returned") == 0);
