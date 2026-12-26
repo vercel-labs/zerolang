@@ -25,6 +25,8 @@ import type { RaceAccessKind } from "./types.ts";
 export const DEFAULT_DPOR_MAX_SCHEDULES = 64;
 export const HARD_DPOR_MAX_SCHEDULES = 1024;
 const MAX_TRACKED_MEM_EVENTS = 8192;
+const MAX_TRACKED_DECISIONS = 8192;
+const MAX_TOTAL_HISTORY_ENTRIES = 65_536;
 
 export type DporExploreOptions = {
   /** Base scheduler configuration (quantum is forced to 1; detectRaces forced to true). */
@@ -74,14 +76,41 @@ type RecordedMemEvent = {
   readonly isWrite: boolean;
 };
 
-type DporNode = {
-  readonly prefix: number[];
-  readonly backtrack: number[];
-  readonly done: number[];
+type LazyPrefixRef = {
+  /** Shared reference to an earlier explored schedule (never copied during prefix generation). */
+  readonly baseSchedule: readonly number[] | null;
+  readonly prefixLen: number;
+  /** Alternative thread ID appended after `baseSchedule[0..prefixLen)`, or -1 for the initial empty prefix. */
+  readonly altTid: number;
 };
 
+function mixHash32(h: number, v: number): number {
+  const x = (h ^ ((v + 1) | 0)) | 0;
+  return Math.imul(x, 16777619) >>> 0;
+}
+
+function mixHash32Alt(h: number, v: number): number {
+  const x = (h ^ ((v + 0x9e3779b9) | 0)) | 0;
+  return Math.imul(x, 2246822519) >>> 0;
+}
+
+function materializeLazyPrefix(ref: LazyPrefixRef): number[] {
+  if (ref.baseSchedule === null || ref.altTid < 0) return [];
+  const out: number[] = [];
+  for (let i = 0; i < ref.prefixLen; i++) {
+    out.push(ref.baseSchedule[i] as number);
+  }
+  out.push(ref.altTid);
+  return out;
+}
+
 function isWriteKind(kind: RaceAccessKind): boolean {
-  return kind === "plain-write" || kind === "atomic-write" || kind === "atomic-rmw";
+  return (
+    kind === "plain-write" ||
+    kind === "atomic-write" ||
+    kind === "atomic-rmw" ||
+    kind === "atomic-cas-ok"
+  );
 }
 
 function sha256Slice(bytes: Uint8Array): string {
@@ -120,13 +149,15 @@ export function exploreWasmThreadsDpor(
     };
   }
 
-  // Stateless DPOR worklist keyed by deterministic serialized decision prefixes.
-  const visitedPrefixes = new Set<string>();
-  const stack: DporNode[] = [{ prefix: [], backtrack: [], done: [] }];
-  const nodeByPrefix = new Map<string, DporNode>();
-  nodeByPrefix.set("", stack[0] as DporNode);
+  // Stateless DPOR worklist keyed by O(1) rolling hashes over shared schedule prefixes.
+  const visitedPrefixHashes = new Set<string>();
+  const aggregateTimeoutMs = opts.scheduler.timeoutMs ?? 10_000;
+  const wallDeadlineMs = Date.now() + aggregateTimeoutMs;
 
   let explored = 0;
+  let totalHistoryEntries = 0;
+  let historyTruncated = false;
+  let hasMoreSchedules = false;
   let baselineSha: string | null = null;
   let raceFound = false;
   let outputMismatch = false;
@@ -136,30 +167,48 @@ export function exploreWasmThreadsDpor(
   let firstRace: RaceConflict | null = null;
   let workerErrorMsg: string | null = null;
 
-  const prefixKey = (p: readonly number[]): string => p.join(",");
-
   const runWithPrefix = (prefix: readonly number[]): {
     ok: boolean;
     status: SchedulerStatus | null;
     decisions: RecordedDecision[];
     events: RecordedMemEvent[];
+    truncated: boolean;
     outSha: string | null;
     race: RaceConflict | null;
     errorMsg: string | null;
   } => {
+    const remainingMs = wallDeadlineMs - Date.now();
+    if (remainingMs <= 0) {
+      return {
+        ok: false,
+        status: "timeout",
+        decisions: [],
+        events: [],
+        truncated: true,
+        outSha: null,
+        race: null,
+        errorMsg: `DPOR aggregate wall-clock timeout (${String(aggregateTimeoutMs)} ms) exceeded`,
+      };
+    }
     const decisions: RecordedDecision[] = [];
     const events: RecordedMemEvent[] = [];
+    let truncated = false;
     const res = runCooperativeThreads(mod, {
       ...opts.scheduler,
+      timeoutMs: remainingMs,
       quantum: 1,
       detectRaces: true,
       forcedPrefix: prefix,
       onDecision: (decisionIndex: number, chosenTid: number, runnable: readonly number[]): void => {
-        decisions.push({
-          decisionIndex,
-          chosenTid,
-          runnable: runnable.slice(),
-        });
+        if (decisions.length < MAX_TRACKED_DECISIONS) {
+          decisions.push({
+            decisionIndex,
+            chosenTid,
+            runnable: runnable.slice(),
+          });
+        } else {
+          truncated = true;
+        }
       },
       onMemoryEvent: (decisionIndex: number, tid: number, addr: number, width: number, kind: RaceAccessKind): void => {
         if (events.length < MAX_TRACKED_MEM_EVENTS) {
@@ -170,6 +219,8 @@ export function exploreWasmThreadsDpor(
             width,
             isWrite: isWriteKind(kind),
           });
+        } else {
+          truncated = true;
         }
       },
     });
@@ -179,16 +230,59 @@ export function exploreWasmThreadsDpor(
         status: null,
         decisions,
         events,
+        truncated,
         outSha: null,
         race: null,
         errorMsg: res.message,
       };
     }
+    if (res.status === "out-of-fuel" || res.status === "timeout" || res.status === "aborted-on-trap") {
+      return {
+        ok: false,
+        status: res.status,
+        decisions,
+        events,
+        truncated,
+        outSha: null,
+        race: null,
+        errorMsg: `schedule ended abnormally with status "${res.status}"`,
+      };
+    }
+    if (res.status === "completed") {
+      for (let wi = 0; wi < res.workers.length; wi++) {
+        const w = res.workers[wi];
+        if (w !== undefined && (w.trap !== null || w.status !== "returned")) {
+          return {
+            ok: false,
+            status: res.status,
+            decisions,
+            events,
+            truncated,
+            outSha: null,
+            race: null,
+            errorMsg: `worker ${String(w.tid)} did not complete cleanly (status=${w.status}, trap=${w.trapDetail ?? w.trap ?? "unknown"})`,
+          };
+        }
+      }
+    }
     let dumpBytes: Uint8Array;
     if (opts.memDump !== undefined && opts.memDump !== null) {
       const start = opts.memDump.offset;
-      const end = Math.min(res.sharedMemory.bytes.length, start + opts.memDump.len);
-      dumpBytes = start < end ? res.sharedMemory.bytes.subarray(start, end) : new Uint8Array(0);
+      const len = opts.memDump.len;
+      const memLen = res.sharedMemory.bytes.length;
+      if (!Number.isInteger(start) || !Number.isInteger(len) || start < 0 || len < 0 || start + len > memLen) {
+        return {
+          ok: false,
+          status: res.status,
+          decisions,
+          events,
+          truncated,
+          outSha: null,
+          race: null,
+          errorMsg: `--mem-dump range [${String(start)}, ${String(start + len)}) is out of bounds for shared memory (${String(memLen)} bytes)`,
+        };
+      }
+      dumpBytes = res.sharedMemory.bytes.subarray(start, start + len);
     } else {
       dumpBytes = res.sharedMemory.bytes;
     }
@@ -197,29 +291,46 @@ export function exploreWasmThreadsDpor(
       res.raceLint !== null && res.raceLint.conflicts.length > 0
         ? (res.raceLint.conflicts[0] as RaceConflict)
         : null;
+    if (res.raceLint !== null && res.raceLint.status === "incomplete" && race === null) {
+      return {
+        ok: false,
+        status: res.status,
+        decisions,
+        events,
+        truncated,
+        outSha: null,
+        race: null,
+        errorMsg: "race-lint shadow memory budget exhausted; cannot claim dpor-clean",
+      };
+    }
     return {
       ok: true,
       status: res.status,
       decisions,
       events,
+      truncated,
       outSha,
       race,
       errorMsg: null,
     };
   };
 
-  // Seed initial schedule with empty prefix.
-  const pendingPrefixes: number[][] = [[]];
-  visitedPrefixes.add("");
+  // Seed initial schedule with empty prefix (zero-copy ref).
+  const pendingRefs: LazyPrefixRef[] = [{ baseSchedule: null, prefixLen: 0, altTid: -1 }];
+  visitedPrefixHashes.add("empty");
 
-  while (pendingPrefixes.length > 0 && explored < maxSchedules) {
-    const curPrefix = pendingPrefixes.pop() as number[];
+  while (pendingRefs.length > 0 && explored < maxSchedules) {
+    const curRef = pendingRefs.pop() as LazyPrefixRef;
+    const curPrefix = materializeLazyPrefix(curRef);
     explored += 1;
 
     const run = runWithPrefix(curPrefix);
     if (!run.ok) {
       workerErrorMsg = run.errorMsg ?? "worker execution error";
       break;
+    }
+    if (run.truncated) {
+      historyTruncated = true;
     }
 
     const fullSchedule: number[] = [];
@@ -259,15 +370,37 @@ export function exploreWasmThreadsDpor(
       break;
     }
 
-    // DPOR dynamic backtrack computation:
-    // For each dependent pair `(e_i, e_j)` (`i < j`, different threads, overlapping address range,
-    // at least one write), schedule `e_j.tid` at the decision point of `e_i` if `e_j.tid` was
-    // runnable there (or schedule the earliest runnable alternative at `e_i` that can flip the race).
+    // Precompute O(1) rolling prefix hashes over `fullSchedule` once per schedule.
+    const schedLen = fullSchedule.length;
+    const h1 = new Uint32Array(schedLen + 1);
+    const h2 = new Uint32Array(schedLen + 1);
+    h1[0] = 2166136261;
+    h2[0] = 0x811c9dc5;
+    for (let k = 0; k < schedLen; k++) {
+      const tid = fullSchedule[k] as number;
+      h1[k + 1] = mixHash32(h1[k] as number, tid);
+      h2[k + 1] = mixHash32Alt(h2[k] as number, tid);
+    }
+
+    // DPOR dynamic backtrack computation under strict schedule budget, total-history cap, and wall deadline.
+    const remainingBudget = maxSchedules - explored;
+    const canRetainBase =
+      remainingBudget > 0 &&
+      totalHistoryEntries + schedLen <= MAX_TOTAL_HISTORY_ENTRIES;
+    let retainedThisSchedule = false;
+
     const events = run.events;
-    for (let j = 1; j < events.length; j++) {
+    let scanSteps = 0;
+    let timedOutInBacktrack = false;
+    outer: for (let j = 1; j < events.length; j++) {
       const ej = events[j] as RecordedMemEvent;
       // Find the MOST RECENT conflicting access `e_i` by another thread before `e_j`.
       for (let i = j - 1; i >= 0; i--) {
+        scanSteps += 1;
+        if ((scanSteps & 1023) === 0 && Date.now() > wallDeadlineMs) {
+          timedOutInBacktrack = true;
+          break outer;
+        }
         const ei = events[i] as RecordedMemEvent;
         if (ei.tid === ej.tid) continue;
         if (!ei.isWrite && !ej.isWrite) continue;
@@ -280,21 +413,43 @@ export function exploreWasmThreadsDpor(
             ? ej.tid
             : dec.runnable.find((t) => t !== dec.chosenTid);
           if (altTid !== undefined && altTid !== dec.chosenTid) {
-            const nextPrefix = fullSchedule.slice(0, dIdx);
-            nextPrefix.push(altTid);
-            const key = prefixKey(nextPrefix);
-            if (!visitedPrefixes.has(key)) {
-              visitedPrefixes.add(key);
-              pendingPrefixes.push(nextPrefix);
+            const p1 = mixHash32(h1[dIdx] as number, altTid);
+            const p2 = mixHash32Alt(h2[dIdx] as number, altTid);
+            const key = String(dIdx + 1) + ":" + String(p1) + ":" + String(p2);
+            if (!visitedPrefixHashes.has(key)) {
+              if (!canRetainBase || pendingRefs.length >= remainingBudget) {
+                // Budget or history cap reached: record that unexplored schedules exist and stop immediately (zero copies!).
+                hasMoreSchedules = true;
+                break outer;
+              }
+              visitedPrefixHashes.add(key);
+              pendingRefs.push({
+                baseSchedule: fullSchedule,
+                prefixLen: dIdx,
+                altTid,
+              });
+              if (!retainedThisSchedule) {
+                retainedThisSchedule = true;
+                totalHistoryEntries += schedLen;
+              }
             }
           }
         }
         break; // Only need the immediately preceding dependent access per thread pair.
       }
     }
+    if (timedOutInBacktrack) {
+      workerErrorMsg = `DPOR aggregate wall-clock timeout (${String(aggregateTimeoutMs)} ms) exceeded during backtrack generation`;
+      break;
+    }
   }
 
-  const exhausted = pendingPrefixes.length === 0 && workerErrorMsg === null && !(deadlockFound || (raceFound && outputMismatch));
+  const exhausted =
+    pendingRefs.length === 0 &&
+    !hasMoreSchedules &&
+    !historyTruncated &&
+    workerErrorMsg === null &&
+    !(deadlockFound || (raceFound && outputMismatch));
 
   if (workerErrorMsg !== null) {
     return {

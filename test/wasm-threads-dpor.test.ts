@@ -194,3 +194,117 @@ test("P4.6 DPOR: catches non-atomic counter data race & lost-update mismatch, an
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("PR #1058 review & security regressions: trap/fuel/oob-dump fail closed, CAS generates schedules, wasm-features forwarded, and maxSchedules=1 stays bounded", () => {
+  // 1. Trapping worker (`unreachable`) must fail closed (never dpor-clean)
+  const trapMod = buildSharedImportedWorker([0x00]); // unreachable
+  const trapRep = runWasmThreadsDporTest(trapMod, { threadCounts: [2], exportName: "worker", maxSchedules: 8 });
+  assert.equal(trapRep.ok, false);
+  assert.equal(trapRep.code, "dpor-worker-error");
+
+  // 2. Out-of-fuel schedule must fail closed (never dpor-clean)
+  const spinMod = buildSharedImportedWorker([
+    0x03, 0x40, // loop
+    0x0c, 0x00, // br 0
+    0x0b,       // end
+  ]);
+  const oofRep = runWasmThreadsDporTest(spinMod, { threadCounts: [2], exportName: "worker", fuel: 10, maxSchedules: 4 });
+  assert.equal(oofRep.ok, false);
+  assert.equal(oofRep.code, "dpor-worker-error");
+
+  // 3. Out-of-bounds --mem-dump must fail closed (never truncated/empty clean)
+  const disjointMod = buildSharedImportedWorker([0x01]); // nop
+  const oobRep = runWasmThreadsDporTest(disjointMod, {
+    threadCounts: [2],
+    exportName: "worker",
+    memDump: { offset: 65536, len: 4 },
+    maxSchedules: 4,
+  });
+  assert.equal(oobRep.ok, false);
+  assert.equal(oobRep.code, "dpor-worker-error");
+
+  // 4. Successful atomic CAS (`i32.atomic.rmw.cmpxchg`) is treated as a write and explores alternative schedules
+  // Each thread runs: cmpxchg(addr=0, expected=0, replacement=tid + 1); drop
+  // Schedule A: tid 0 wins (mem[0] = 1). Schedule B: tid 1 wins (mem[0] = 2) -> output_mismatch_found!
+  const casMod = buildSharedImportedWorker([
+    0x41, 0x00,             // addr = 0
+    0x41, 0x00,             // expected = 0
+    0x20, 0x00,             // local.get 0 (tid)
+    0x41, 0x01,             // i32.const 1
+    0x6a,                   // i32.add -> tid + 1
+    0xfe, 0x48, 0x02, 0x00, // i32.atomic.rmw.cmpxchg
+    0x1a,                   // drop
+  ]);
+  const casRep = runWasmThreadsDporTest(casMod, {
+    threadCounts: [2],
+    exportName: "worker",
+    memDump: { offset: 0, len: 4 },
+    maxSchedules: 16,
+  });
+  assert.equal(casRep.ok, false);
+  assert.equal(casRep.output_mismatch_found, true, "CAS-only race must explore both winner orders and catch output mismatch");
+  assert.ok(casRep.schedules_explored >= 2);
+
+  // 5. --wasm-features forwarding: opt-in return_call (tailCall) accepted when enabled, rejected when disabled
+  const secTc = (id: number, body: number[]): number[] => [id, body.length, ...body];
+  const tcMod = new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...secTc(1, [2, 0x60, 1, 0x7f, 0, 0x60, 0, 0]),
+    ...secTc(2, [1, 3, 0x65, 0x6e, 0x76, 3, 0x6d, 0x65, 0x6d, 0x02, 0x03, 1, 1]),
+    ...secTc(3, [2, 0, 1]),
+    ...secTc(7, [1, 6, 0x77, 0x6f, 0x72, 0x6b, 0x65, 0x72, 0x00, 0]),
+    ...secTc(10, [2, 4, 0, 0x12, 0x01, 0x0b, 2, 0, 0x0b]), // worker: return_call 1; helper: nop/end
+  ]);
+  const tcOff = runWasmThreadsDporTest(tcMod, { threadCounts: [2], exportName: "worker", maxSchedules: 4 });
+  assert.equal(tcOff.ok, false);
+  const tcOn = runWasmThreadsDporTest(tcMod, {
+    threadCounts: [2],
+    exportName: "worker",
+    maxSchedules: 4,
+    features: { tailCall: true, relaxedSimd: false },
+  });
+  assert.equal(tcOn.ok, true, tcOn.message);
+
+  // 6. Security regression (bounded prefix/history on maxSchedules=1 with many shared-memory writes)
+  // Tiny loop writing shared mem[0] 500 times per thread (1000 cross-thread events).
+  // With maxSchedules=1, exploration must finish rapidly with schedules_explored=1, exhausted=false, and zero prefix bloat.
+  const loopWriteBody: number[] = [
+    // 1 local of i32 (local 1 = counter)
+    0x41, 0xf4, 0x03, // i32.const 500
+    0x21, 0x01,       // local.set 1
+    0x03, 0x40,       // loop
+    0x41, 0x00,       // i32.const 0
+    0x41, 0x01,       // i32.const 1
+    0xfe, 0x1e, 0x02, 0x00, // i32.atomic.rmw.add
+    0x1a,             // drop
+    0x20, 0x01,       // local.get 1
+    0x41, 0x01,       // i32.const 1
+    0x6b,             // i32.sub
+    0x22, 0x01,       // local.tee 1
+    0x0d, 0x00,       // br_if 0
+    0x0b,             // end
+  ];
+  // Build minimal shared-memory module with 1 i32 local
+  const sec = (id: number, body: number[]): number[] => [id, body.length, ...body];
+  const loopMod = new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [1, 0x60, 1, 0x7f, 0]),
+    ...sec(2, [1, 3, 0x65, 0x6e, 0x76, 3, 0x6d, 0x65, 0x6d, 0x02, 0x03, 1, 1]),
+    ...sec(3, [1, 0]),
+    ...sec(7, [1, 6, 0x77, 0x6f, 0x72, 0x6b, 0x65, 0x72, 0x00, 0]),
+    ...sec(10, [1, loopWriteBody.length + 4, 1, 1, 0x7f, ...loopWriteBody, 0x0b]),
+  ]);
+  const t0 = Date.now();
+  const boundedRep = runWasmThreadsDporTest(loopMod, {
+    threadCounts: [2],
+    exportName: "worker",
+    memDump: { offset: 0, len: 4 },
+    maxSchedules: 1,
+    timeoutMs: 5000,
+  });
+  const elapsedMs = Date.now() - t0;
+  assert.equal(boundedRep.ok, true, boundedRep.message);
+  assert.equal(boundedRep.schedules_explored, 1);
+  assert.equal(boundedRep.exhausted, false, "maxSchedules=1 with conflicting atomic writes must not claim exhausted=true");
+  assert.ok(elapsedMs < 3000, `maxSchedules=1 bounded exploration took too long: ${String(elapsedMs)}ms`);
+});

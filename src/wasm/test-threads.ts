@@ -554,7 +554,8 @@ export function runWasmThreadsDporTest(
       message: `--max-schedules must be an integer in [1, ${String(HARD_DPOR_MAX_SCHEDULES)}]`,
     };
   }
-  const dec = decodeWasmModule(raw);
+  const features = normalizeWasmFeatures(options.features);
+  const dec = decodeWasmModule(raw, { features });
   if (!dec.ok) {
     return {
       ok: false,
