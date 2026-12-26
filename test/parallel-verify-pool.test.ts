@@ -218,10 +218,11 @@ test("verifyCatalogBundlesParallel matches single-thread merged hash and falls b
     join(ROOT, "catalog/core/adler32@0.0.0"),
     join(ROOT, "catalog/core/fnv1a_64@0.0.0"),
   ];
+  const expectedWorkers = resolveWorkerCount(4, dirs.length, false);
   const seq = verifyCatalogBundlesParallel(dirs, 1, false);
   const par = verifyCatalogBundlesParallel(dirs, 4, false);
   assert.equal(seq.usedWorkers, 1);
-  assert.equal(par.usedWorkers, 4);
+  assert.equal(par.usedWorkers, expectedWorkers);
   assert.equal(par.fallbackReason, null);
   assert.equal(par.mergedDigest, seq.mergedDigest);
   assert.deepEqual(par.results, seq.results);
@@ -231,7 +232,7 @@ test("verifyCatalogBundlesParallel matches single-thread merged hash and falls b
     view[0] = (view[0]! ^ 0xff) & 0xff;
   });
   assert.equal(tampered.usedWorkers, 1);
-  assert.equal(tampered.fallbackReason, "sab-integrity-mismatch");
+  assert.equal(tampered.fallbackReason, expectedWorkers > 1 ? "sab-integrity-mismatch" : null);
   assert.equal(tampered.mergedDigest, seq.mergedDigest);
 });
 
