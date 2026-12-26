@@ -1539,9 +1539,16 @@ export function parseAndValidateSpec(specText: string, contractText: string | nu
   if (root === null) {
     return fail("spec-invalid", "spec root must be a JSON object");
   }
-  const badRoot = checkAllowedKeys(root, ["schema", "params", "returns", "lets", "folds", "requires", "ensures", "stack_bytes", "secrets", "fp_env"], "spec root");
+  const badRoot = checkAllowedKeys(root, ["schema", "func", "params", "returns", "lets", "folds", "requires", "ensures", "stack_bytes", "secrets", "fp_env"], "spec root");
   if (badRoot !== null) {
     return fail("spec-invalid", badRoot);
+  }
+  const funcVal = objGet(root, "func");
+  if (funcVal !== null) {
+    const funcStr = asString(funcVal);
+    if (funcStr === null || funcStr.length === 0 || funcStr.length > 128) {
+      return fail("spec-invalid", "func must be a non-empty string of at most 128 characters");
+    }
   }
   const schema = asString(objGet(root, "schema"));
   if (schema !== SPEC_SCHEMA) {

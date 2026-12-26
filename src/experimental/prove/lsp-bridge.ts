@@ -20,13 +20,16 @@ import { fileURLToPath } from "node:url";
 
 import { archById, DEFAULT_ARCH, type ArchDescriptor } from "../../arch/descriptor.ts";
 import { asArr, asBool, asObj, asString, objGet, parseJson } from "../../catalog/json.ts";
-import type { Diagnostic, Position, Range } from "../../lsp/handlers.ts";
+import { resolveLspWasmTarget, type Diagnostic, type Position, type Range } from "../../lsp/handlers.ts";
 import type { JsonObject, JsonValue } from "../../lsp/protocol.ts";
 import { PROVE_RANGE_COMMAND, runLspServer, type LspProofHook } from "../../lsp/server.ts";
+import { decodeWasmModule } from "../../wasm/decode.ts";
+import type { WasmTargetId } from "../../wasm/types.ts";
+import { parseLineByteColumns } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps, type ByteSourceMap, type SourceLine } from "../../verify/source-map.ts";
 import { discoverAnatomyProofTarget } from "./anatomy.ts";
 import { defaultProveCacheDir } from "./cache.ts";
-import { checkProveCacheReadOnly, runProveReadOnly } from "./cli.ts";
+import { checkProveCacheReadOnly, parseContiguousWasmHex, runProveReadOnly } from "./cli.ts";
 import { parseProofHints } from "./hints.ts";
 import { buildProofScaffold } from "./scaffold.ts";
 import { parseAndValidateSpec } from "./schema.ts";
@@ -38,12 +41,28 @@ export type LspProofHookOptions = {
   timeoutMs?: number;
 };
 
+type LspProofTarget = "linux-x86_64" | "linux-aarch64" | "wasm32" | "wasm64" | "wasm32-threads" | "wasm64-threads";
+
+export type WasmFuncSelection =
+  | {
+      readonly ok: true;
+      readonly selector: string;
+      readonly funcIndex: number;
+      readonly byteStart: number;
+      readonly byteEnd: number;
+    }
+  | {
+      readonly ok: false;
+      readonly reason: string;
+    };
+
 type DiscoveredProofBundle = {
-  target: "linux-x86_64" | "linux-aarch64";
+  target: LspProofTarget;
   hexPath: string;
   specPath: string;
   contractPath: string | null;
   hintsPath: string | null;
+  wasmFuncSelection?: WasmFuncSelection | null;
 };
 
 type SavedProofEntry = {
@@ -137,13 +156,147 @@ function isRegularNonSymlink(path: string): boolean {
   }
 }
 
-function archToTarget(arch: ArchDescriptor): "linux-x86_64" | "linux-aarch64" {
+function archToTarget(arch: ArchDescriptor, wasmTarget?: WasmTargetId | null): LspProofTarget {
+  if (wasmTarget !== undefined && wasmTarget !== null) {
+    const is64 = wasmTarget.startsWith("wasm64");
+    const isThreads = wasmTarget.endsWith("-threads");
+    if (is64 && isThreads) return "wasm64-threads";
+    if (is64) return "wasm64";
+    if (isThreads) return "wasm32-threads";
+    return "wasm32";
+  }
   return arch.id === "linux-aarch64" ? "linux-aarch64" : "linux-x86_64";
 }
 
-function discoverBundleForHex(hexPath: string, arch: ArchDescriptor): DiscoveredProofBundle | null {
-  const target = archToTarget(arch);
-  const archTag = target === "linux-aarch64" ? "aarch64" : "x86_64";
+function isWasmProofTarget(target: LspProofTarget): boolean {
+  return target === "wasm32" || target === "wasm64" || target === "wasm32-threads" || target === "wasm64-threads";
+}
+
+function wasmDecodeOptionsForTarget(target: LspProofTarget): { memory64: boolean; threads: boolean } {
+  return {
+    memory64: target === "wasm64" || target === "wasm64-threads",
+    threads: target === "wasm32-threads" || target === "wasm64-threads",
+  };
+}
+
+/**
+ * Resolves the exact WebAssembly function to prove and its byte range `[byteStart, byteEnd)`.
+ *
+ * Security invariant: NEVER infers the first export of a multi-export / multi-function module.
+ * Requires an explicit `func` selector in `spec.json` (validated by `parseAndValidateSpec`),
+ * and fails closed (`"not proved: no function selected"`) when none is selected on a multi-export module.
+ */
+export function resolveWasmFuncSelection(
+  specPath: string,
+  hexPath: string,
+  target: LspProofTarget,
+  hexTextOverride?: string | null,
+): WasmFuncSelection {
+  let explicitSelector: string | null = null;
+  const specText = readBoundedCompanionUtf8(specPath, MAX_LSP_COMPANION_BYTES);
+  if (specText !== null) {
+    const parsed = parseJson(specText);
+    if (parsed.ok) {
+      const obj = asObj(parsed.value);
+      if (obj !== null) {
+        const explicitFunc = asString(objGet(obj, "func"));
+        if (explicitFunc !== null && explicitFunc.length > 0) {
+          explicitSelector = explicitFunc;
+        }
+      }
+    }
+  }
+
+  const hexText =
+    hexTextOverride !== undefined && hexTextOverride !== null
+      ? hexTextOverride
+      : readBoundedCompanionUtf8(hexPath, MAX_LSP_COMPANION_BYTES);
+  if (hexText === null || hexText.length > MAX_LSP_COMPANION_BYTES) {
+    return { ok: false, reason: "not proved: unable to read WebAssembly hex module" };
+  }
+  const parsed = parseContiguousWasmHex(hexText);
+  if (!parsed.ok) {
+    return { ok: false, reason: `not proved: invalid WebAssembly hex module (${parsed.error})` };
+  }
+  const decoded = decodeWasmModule(parsed.bytes, wasmDecodeOptionsForTarget(target));
+  if (!decoded.ok) {
+    return { ok: false, reason: `not proved: WebAssembly decode failed (${decoded.message})` };
+  }
+
+  const mod = decoded.module;
+  const funcExports: { name: string; index: number }[] = [];
+  for (let i = 0; i < mod.exports.length; i++) {
+    const exp = mod.exports[i];
+    if (exp !== undefined && exp.kind === "func") {
+      funcExports.push({ name: exp.name, index: exp.index });
+    }
+  }
+
+  const findCodeRange = (funcIndex: number): { start: number; end: number } | null => {
+    for (let i = 0; i < mod.codes.length; i++) {
+      const body = mod.codes[i];
+      if (body !== undefined && body.funcIndex === funcIndex) {
+        return { start: body.sizeOffset, end: body.bodyOffset + body.bodySize };
+      }
+    }
+    return null;
+  };
+
+  // 1. Explicit spec selector (`func` or `export`): resolve by export name or numeric funcIndex
+  if (explicitSelector !== null) {
+    for (let i = 0; i < funcExports.length; i++) {
+      const fe = funcExports[i]!;
+      if (fe.name === explicitSelector) {
+        const range = findCodeRange(fe.index);
+        if (range === null) {
+          return { ok: false, reason: `not proved: exported function "${explicitSelector}" has no defined code body` };
+        }
+        return { ok: true, selector: fe.name, funcIndex: fe.index, byteStart: range.start, byteEnd: range.end };
+      }
+    }
+    if (/^[0-9]+$/.test(explicitSelector)) {
+      const idx = Number(explicitSelector);
+      const range = findCodeRange(idx);
+      if (range !== null) {
+        return { ok: true, selector: explicitSelector, funcIndex: idx, byteStart: range.start, byteEnd: range.end };
+      }
+    }
+    return { ok: false, reason: `not proved: selected function "${explicitSelector}" not found in module` };
+  }
+
+  // 2. Multi-export or multi-function module with no explicit `func` selector: FAIL CLOSED!
+  if (funcExports.length > 1 || mod.codes.length > 1) {
+    return {
+      ok: false,
+      reason: "not proved: no function selected (module has multiple exports/functions; specify func in spec)",
+    };
+  }
+
+  // 4. Single-export, single-body module: bind strictly to that sole function's exact byte range
+  if (funcExports.length === 1 && mod.codes.length === 1) {
+    const fe = funcExports[0]!;
+    const range = findCodeRange(fe.index);
+    if (range !== null) {
+      return { ok: true, selector: fe.name, funcIndex: fe.index, byteStart: range.start, byteEnd: range.end };
+    }
+  }
+
+  return { ok: false, reason: "not proved: no function selected" };
+}
+
+function discoverBundleForHex(
+  hexPath: string,
+  arch: ArchDescriptor,
+  wasmTarget?: WasmTargetId | null,
+  hexTextOverride?: string | null,
+): DiscoveredProofBundle | null {
+  const target = archToTarget(arch, wasmTarget);
+  const archTag =
+    target === "linux-aarch64"
+      ? "aarch64"
+      : target === "linux-x86_64"
+        ? "x86_64"
+        : target;
 
   // 1. Catalog / anatomy bundle layout (`src/<arch>/<routine>.hex` + `spec.json` + `proof.json`)
   const disc = discoverAnatomyProofTarget({
@@ -162,6 +315,9 @@ function discoverBundleForHex(hexPath: string, arch: ArchDescriptor): Discovered
       specPath: disc.specPath,
       contractPath: disc.contractPath,
       hintsPath: disc.hintsPath,
+      wasmFuncSelection: isWasmProofTarget(target)
+        ? resolveWasmFuncSelection(disc.specPath, disc.hexPath, target, hexTextOverride)
+        : null,
     };
   }
 
@@ -197,7 +353,16 @@ function discoverBundleForHex(hexPath: string, arch: ArchDescriptor): Discovered
         ? plainHintsCandidate
         : null;
 
-  return { target, hexPath, specPath, contractPath, hintsPath };
+  return {
+    target,
+    hexPath,
+    specPath,
+    contractPath,
+    hintsPath,
+    wasmFuncSelection: isWasmProofTarget(target)
+      ? resolveWasmFuncSelection(specPath, hexPath, target, hexTextOverride)
+      : null,
+  };
 }
 
 function buildProveCliArgs(
@@ -213,6 +378,12 @@ function buildProveCliArgs(
     "--solver=z3",
     "--timeout-ms=" + String(timeoutMs),
   ];
+  if (isWasmProofTarget(bundle.target)) {
+    const sel = bundle.wasmFuncSelection;
+    if (sel !== undefined && sel !== null && sel.ok) {
+      args.push("--func=" + sel.selector);
+    }
+  }
   if (bundle.contractPath !== null) args.push("--contract=" + bundle.contractPath);
   if (bundle.hintsPath !== null) args.push("--hints=" + bundle.hintsPath);
   if (noCache) {
@@ -257,7 +428,7 @@ function loadBoundedCompanions(bundle: DiscoveredProofBundle): CompanionTexts | 
 }
 
 function computeBundleKey(
-  target: "linux-x86_64" | "linux-aarch64",
+  target: LspProofTarget,
   hexSha: string,
   companions: CompanionTexts,
 ): string {
@@ -303,16 +474,37 @@ function findLineForOffset(map: ByteSourceMap | null, offset: number | null): nu
   return Math.max(0, (map.lines[0] as SourceLine).line - 1);
 }
 
+/**
+ * Resolves the exact byte offset at `position` using `parseLineByteColumns` from the real hex
+ * parser (`parse-hex.ts`), respecting Unicode whitespace and `map.wordOrder` (`bytes` or `le32`).
+ * Fails closed (`null`) for any ambiguous position (whitespace, ruler, comment, or parse mismatch).
+ */
 function offsetAtPosition(map: ByteSourceMap | null, position: Position): number | null {
   if (map === null) return null;
+  if (!Number.isInteger(position.line) || !Number.isInteger(position.character)) return null;
+  if (position.line < 0 || position.character < 0) return null;
   const targetOneBased = position.line + 1;
+  let rec: SourceLine | null = null;
   for (let i = 0; i < map.lines.length; i++) {
     const ln = map.lines[i] as SourceLine;
-    if (ln.line === targetOneBased && ln.endByte > ln.startByte) {
-      return ln.startByte;
+    if (ln.line === targetOneBased) {
+      rec = ln;
+      break;
     }
   }
-  return null;
+  if (rec === null || rec.endByte <= rec.startByte) return null;
+  const cols = parseLineByteColumns(rec.rawText, map.wordOrder);
+  const expectedCount = rec.endByte - rec.startByte;
+  if (cols === null || cols.length !== expectedCount) return null;
+  let matched: number | null = null;
+  for (let k = 0; k < cols.length; k++) {
+    const col = cols[k] as number;
+    if (position.character >= col && position.character < col + 2) {
+      if (matched !== null) return null; // ambiguous
+      matched = rec.startByte + k;
+    }
+  }
+  return matched;
 }
 
 function loadCutpointsFromCompanions(companions: CompanionTexts): CutpointInfo[] {
@@ -338,6 +530,7 @@ function findMissingLoopHeaders(
   text: string,
   cutpoints: readonly CutpointInfo[],
 ): number[] {
+  if (bundle.target !== "linux-x86_64" && bundle.target !== "linux-aarch64") return [];
   if (text.length > MAX_LSP_COMPANION_BYTES) return [];
   const parsed = parseHexWithGaps(text, bundle.hexPath, MAX_LSP_HEX_EXPANDED_BYTES);
   if (!parsed.ok) return [];
@@ -468,11 +661,30 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
     uri: string,
     text: string,
     arch: ArchDescriptor,
+    wasmTarget?: WasmTargetId | null,
   ): CachedViewResult | null {
     const hexPath = uriToSafeFilePath(uri);
     if (hexPath === null) return null;
-    const bundle = discoverBundleForHex(hexPath, arch);
+    const bundle = discoverBundleForHex(hexPath, arch, wasmTarget, text);
     if (bundle === null) return null;
+
+    if (
+      bundle.wasmFuncSelection !== undefined &&
+      bundle.wasmFuncSelection !== null &&
+      bundle.wasmFuncSelection.ok === false
+    ) {
+      return {
+        bundle,
+        status: "UNPROVED",
+        message: bundle.wasmFuncSelection.reason,
+        failingOffset: null,
+        solver: null,
+        profile: null,
+        vcSetSha256: null,
+        cached: false,
+        cutpoints: [],
+      };
+    }
 
     const companions = loadBoundedCompanions(bundle);
     if (companions === null) {
@@ -669,25 +881,42 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
   }
 
   return {
-    diagnosticsForDocument(uri, text, map, arch) {
-      const view = resolveCachedView(uri, text, arch);
+    diagnosticsForDocument(uri, text, map, arch, wasmTarget) {
+      const view = resolveCachedView(uri, text, arch, wasmTarget);
       if (view === null) return [];
       return buildDiagnosticsFromView(text, map, view);
     },
 
-    hoverSummaryForPosition(uri, text, map, position, arch) {
-      const view = resolveCachedView(uri, text, arch);
+    hoverSummaryForPosition(uri, text, map, position, arch, wasmTarget) {
+      const view = resolveCachedView(uri, text, arch, wasmTarget);
       if (view === null) return null;
+
+      const hoveredOff = offsetAtPosition(map, position);
+      const sel = view.bundle.wasmFuncSelection;
+      if (sel !== undefined && sel !== null) {
+        if (sel.ok === false) {
+          return `**Proof:** \`UNPROVED\`\n- detail: ${sel.reason}`;
+        }
+        if (hoveredOff === null || hoveredOff < sel.byteStart || hoveredOff >= sel.byteEnd) {
+          return (
+            `**Proof:** \`UNPROVED\`\n` +
+            `- detail: not proved: cursor is outside proved function \`${sel.selector}\` (func #${String(sel.funcIndex)}, bytes 0x${sel.byteStart.toString(16)}..0x${sel.byteEnd.toString(16)})`
+          );
+        }
+      }
 
       const lines: string[] = [];
       const tag = view.cached ? `${view.status} (cached)` : view.status;
-      lines.push(`**Proof:** \`${tag}\``);
+      if (sel !== undefined && sel !== null && sel.ok) {
+        lines.push(`**Proof:** \`${tag}\` (func \`${sel.selector}\` #${String(sel.funcIndex)})`);
+      } else {
+        lines.push(`**Proof:** \`${tag}\``);
+      }
       if (view.profile !== null) lines.push(`- profile: \`${view.profile}\``);
       if (view.solver !== null) lines.push(`- solver: \`${view.solver}\``);
       if (view.vcSetSha256 !== null) lines.push(`- vc_set: \`${view.vcSetSha256}\``);
       if (view.status !== "PROVED") lines.push(`- detail: ${view.message}`);
 
-      const hoveredOff = offsetAtPosition(map, position);
       if (hoveredOff !== null) {
         for (let i = 0; i < view.cutpoints.length; i++) {
           const cp = view.cutpoints[i]!;
@@ -699,11 +928,29 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
       return lines.join("\n");
     },
 
-    onDidSave(uri, text, map, arch) {
+    onDidSave(uri, text, map, arch, wasmTarget) {
       const hexPath = uriToSafeFilePath(uri);
       if (hexPath === null) return [];
-      const bundle = discoverBundleForHex(hexPath, arch);
+      const bundle = discoverBundleForHex(hexPath, arch, wasmTarget, text);
       if (bundle === null) return [];
+
+      if (
+        bundle.wasmFuncSelection !== undefined &&
+        bundle.wasmFuncSelection !== null &&
+        bundle.wasmFuncSelection.ok === false
+      ) {
+        return buildDiagnosticsFromView(text, map, {
+          bundle,
+          status: "UNPROVED",
+          message: bundle.wasmFuncSelection.reason,
+          failingOffset: null,
+          solver: null,
+          profile: null,
+          vcSetSha256: null,
+          cached: false,
+          cutpoints: [],
+        });
+      }
 
       const companions = loadBoundedCompanions(bundle);
       if (companions === null) {
@@ -782,7 +1029,7 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
       viewCacheByUri.delete(uri);
     },
 
-    proveRange(uri, text, line, arch) {
+    proveRange(uri, text, line, arch, wasmTarget) {
       const hexPath = uriToSafeFilePath(uri);
       if (hexPath === null) {
         return {
@@ -797,7 +1044,7 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
           receipt: null,
         };
       }
-      const bundle = discoverBundleForHex(hexPath, arch);
+      const bundle = discoverBundleForHex(hexPath, arch, wasmTarget, text);
       if (bundle === null) {
         return {
           ok: false,
@@ -808,6 +1055,24 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
           code: "prove-lsp-no-spec",
           message: "no sibling spec.json found for this .hex document",
           verdict: "UNPROVED",
+          receipt: null,
+        };
+      }
+      if (
+        bundle.wasmFuncSelection !== undefined &&
+        bundle.wasmFuncSelection !== null &&
+        bundle.wasmFuncSelection.ok === false
+      ) {
+        return {
+          ok: false,
+          command: PROVE_RANGE_COMMAND,
+          reads_only: true,
+          uri,
+          line,
+          status: "UNPROVED",
+          verdict: "UNPROVED",
+          code: "prove-lsp-no-function-selected",
+          message: bundle.wasmFuncSelection.reason,
           receipt: null,
         };
       }
@@ -881,6 +1146,7 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
  */
 export function runExperimentalProveLsp(args: readonly string[], version: string): number {
   let arch: ArchDescriptor = DEFAULT_ARCH;
+  let wasmTarget: WasmTargetId | null = null;
   let cacheDir: string | undefined = undefined;
   let timeoutMs: number | undefined = undefined;
 
@@ -892,14 +1158,23 @@ export function runExperimentalProveLsp(args: readonly string[], version: string
         process.stderr.write(JSON.stringify({ ok: false, code: "usage", message: "missing value for --target" }) + "\n");
         return 2;
       }
-      const resolved = archById(val);
-      if (resolved === null) {
-        process.stderr.write(
-          JSON.stringify({ ok: false, code: "usage", message: "unknown target: " + val + " (supported: linux-x86_64, linux-aarch64)" }) + "\n",
-        );
-        return 2;
+      const resolvedWasm = resolveLspWasmTarget(val);
+      if (resolvedWasm !== null) {
+        wasmTarget = resolvedWasm;
+      } else {
+        const resolved = archById(val);
+        if (resolved === null) {
+          process.stderr.write(
+            JSON.stringify({
+              ok: false,
+              code: "usage",
+              message: "unknown target: " + val + " (supported: linux-x86_64, linux-aarch64, wasm32, wasm64, wasm32-*, wasm64-*)",
+            }) + "\n",
+          );
+          return 2;
+        }
+        arch = resolved;
       }
-      arch = resolved;
     } else if (tok === "--cache-dir" || tok.startsWith("--cache-dir=")) {
       const val = tok === "--cache-dir" ? args[++i] : tok.slice("--cache-dir=".length);
       if (val === undefined || val.length === 0) {
@@ -925,5 +1200,5 @@ export function runExperimentalProveLsp(args: readonly string[], version: string
   if (cacheDir !== undefined) hookOpts.cacheDir = cacheDir;
   if (timeoutMs !== undefined) hookOpts.timeoutMs = timeoutMs;
   const hook = createExperimentalLspProofHook(hookOpts);
-  return runLspServer(version, arch, hook);
+  return runLspServer(version, arch, hook, wasmTarget);
 }

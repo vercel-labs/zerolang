@@ -292,7 +292,7 @@ test("lint-offsets and CLI tools fail closed on tail-call and relaxed-SIMD opcod
   }
 });
 
-test("LSP emits explicit lsp-target-unsupported diagnostic for WebAssembly target headers instead of x86_64 fallback", () => {
+test("LSP routes WebAssembly target headers through the WebAssembly decoder instead of x86_64 fallback", () => {
   for (const targetHeader of ["; target: wasm32", "; target: wasm64-core", "# target: wasm32-browser"]) {
     const state: ServerState = { documents: new Map<string, Document>(), shutdownRequested: false };
     const sent: Record<string, unknown>[] = [];
@@ -321,7 +321,7 @@ test("LSP emits explicit lsp-target-unsupported diagnostic for WebAssembly targe
     assert.ok(pub !== undefined, `${targetHeader}: must publish diagnostics`);
     const params = pub["params"] as { diagnostics: { code: string; severity: number; message: string }[] };
     assert.equal(params.diagnostics.length, 1);
-    assert.equal(params.diagnostics[0]?.code, "lsp-target-unsupported");
+    assert.equal(params.diagnostics[0]?.code, "wasm-decode");
     assert.equal(params.diagnostics[0]?.severity, 1);
 
     sent.length = 0;
@@ -336,6 +336,6 @@ test("LSP emits explicit lsp-target-unsupported diagnostic for WebAssembly targe
       "0.18.1",
       write,
     );
-    assert.equal(sent[0]?.["result"], null, `${targetHeader}: hover must return null`);
+    assert.equal(sent[0]?.["result"], null, `${targetHeader}: hover on undecodable WASM bytes must return null`);
   }
 });
