@@ -1823,9 +1823,9 @@ function applyIrFlagSpec(
       const bWide = extendCountBv(bitRaw, irExprWidth(spec.bit), w);
       const bitIdx = bindBv(s, w, "(bvand " + bWide + " " + bvLit(w - 1, w) + ")");
       s.cf = bindBool(s, "(= ((_ extract 0 0) (bvlshr " + src + " " + bitIdx + ")) #b1)");
+      // Intel SDM BT/BTS/BTR/BTC: ZF is unaffected; OF, SF, AF, PF are undefined.
       s.of = freshUndefBool(s);
       s.sf = freshUndefBool(s);
-      s.zf = freshUndefBool(s);
       return true;
     }
     case "cmp": {

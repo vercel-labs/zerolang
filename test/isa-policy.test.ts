@@ -999,6 +999,16 @@ test("zerolang-func-v3 admits x86-64 adc/sbb and register-only bt/bts/btr/btc wh
   if (memBtDec.ok) {
     assert.equal(liftX64Insns(memBtDec.insns)[0]!.tier, "havoc");
   }
+  // ZF preservation across `bt`/`bts`/`btr`/`btc` (Intel SDM: ZF is unaffected):
+  // `xor eax, eax; cmp eax, eax (ZF=1); bt rcx, 3; sete al; ret` -> returns 1!
+  const btPreservesZf = hexBytes("31 c0 39 c0 48 0f ba e1 03 0f 94 c0 c3");
+  const zfDec = decodeLeaf(btPreservesZf);
+  assert.equal(zfDec.ok, true);
+  if (zfDec.ok) {
+    const evZf = evalX64Program(liftX64Insns(zfDec.insns), createConcreteState());
+    assert.equal(evZf.ok, true);
+    if (evZf.ok) assert.equal(evZf.state.regs[0]?.lo, 1);
+  }
   const rBt = runGuest({
     code: Uint8Array.from(btExec),
     stdin: new Uint8Array([]),
