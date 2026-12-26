@@ -22,7 +22,10 @@ import {
   ALLOWED_VERIFY_CACHE_COMMANDS,
   computeVerifyCacheKey,
   createVerifyCacheCapability,
+  evictToBudget,
+  type VerifyCacheEntry,
 } from "../src/verify/cache.ts";
+import { verifyProject } from "../src/verify/project-verify.ts";
 import {
   VERIFY_CACHE_FILENAME,
   VERIFY_CACHE_LOCK_FILENAME,
@@ -452,4 +455,186 @@ test("build fingerprint: Node dev stub stays null and scripts/build-zero.ts comp
   assert.equal(r2.status, 0, r2.stderr);
   assert.match(r1.stdout.trim(), /^sha256:[0-9a-f]{64}$/);
   assert.equal(r1.stdout.trim(), r2.stdout.trim());
+});
+
+test("bulk eviction bounds work to one serialization on 4,000 entries and a 1,500-range verifyProject run", () => {
+  const base = makeTempDir("zl-cache-many-ranges-");
+  try {
+    // 1. Direct evictToBudget work bound on 4,000 entries with a 64 KiB cap:
+    //    must serialize at most the newest entries that fit (+1 that trips cap), never all 4,000.
+    const capBytes = 64 * 1024;
+    const synthetic: VerifyCacheEntry[] = [];
+    const payload = '{"ok":true,"code":"verified","pad":"' + "a".repeat(200) + '"}';
+    const fakeMac = "0".repeat(64);
+    for (let i = 0; i < 4000; i++) {
+      synthetic.push({
+        key: String(i).padStart(64, "0"),
+        unit: "leaf-v1",
+        verifier_fp: "sha256:fp1",
+        gen: i + 1,
+        payload,
+        mac: fakeMac,
+      });
+    }
+    const evRes = evictToBudget(synthetic, capBytes);
+    assert.ok(evRes.buf.length <= capBytes, `size ${String(evRes.buf.length)} exceeded cap`);
+    assert.ok(
+      evRes.buf.length <= Math.floor(capBytes * 0.85),
+      `expected eviction <= 85% budget, got ${String(evRes.buf.length)}`,
+    );
+    assert.ok(
+      evRes.serializedEntries <= 250,
+      `expected O(cap) serialized entries, got ${String(evRes.serializedEntries)}`,
+    );
+    assert.ok(evRes.evicted > 3750, `expected > 3750 evicted entries, got ${String(evRes.evicted)}`);
+
+    // 2. VerifyCacheCapability flush on 4,000 pending entries performs exactly 1 full serialization.
+    const unitCacheDir = join(base, "unit-cache");
+    const keyPath = join(base, "keydir", "cache-key");
+    const env = { ZERO_NO_CACHE: "0" };
+    const capBulk = createVerifyCacheCapability({
+      command: "verify",
+      cacheDir: unitCacheDir,
+      keyPathOverride: keyPath,
+      cwd: base,
+      env,
+      maxKbOverride: 64,
+      fingerprintOverride: "sha256:fp1",
+    });
+    assert.notEqual(capBulk, null);
+    let firstKey = "";
+    let lastKey = "";
+    for (let i = 0; i < 4000; i++) {
+      const k = computeVerifyCacheKey({
+        verifierFp: "sha256:fp1",
+        unit: "leaf-v1",
+        toolVersion: "0.18.1",
+        target: "linux-x86_64",
+        optionsDigest: "opt",
+        inputDigest: `in-${String(i)}`,
+      });
+      if (i === 0) firstKey = k;
+      if (i === 3999) lastKey = k;
+      capBulk!.set(k, "leaf-v1", payload);
+    }
+    assert.equal(capBulk!.flush(), true);
+    assert.equal(capBulk!.stats.flushSerializations, 1, "flush must serialize the cache file exactly once");
+    assert.ok(
+      capBulk!.stats.serializedEntries <= 250,
+      `expected bounded serializedEntries, got ${String(capBulk!.stats.serializedEntries)}`,
+    );
+    assert.ok(statSync(join(unitCacheDir, VERIFY_CACHE_FILENAME)).size <= capBytes);
+
+    const capVerifyBulk = createVerifyCacheCapability({
+      command: "verify",
+      cacheDir: unitCacheDir,
+      keyPathOverride: keyPath,
+      cwd: base,
+      env,
+      maxKbOverride: 64,
+      fingerprintOverride: "sha256:fp1",
+    });
+    assert.equal(capVerifyBulk!.get(firstKey, "leaf-v1"), null, "oldest key must be evicted");
+    assert.equal(capVerifyBulk!.get(lastKey, "leaf-v1"), payload, "newest key must survive and pass HMAC");
+
+    // 3. End-to-end many-range project: 1,500 distinct authored leaf ranges verified in one run.
+    const projDir = join(base, "many-range-proj");
+    mkdirSync(join(projDir, "tests"), { recursive: true });
+    const rangeCount = 1500;
+    const stride = 6; // `mov eax, imm32; ret` (`b8 <4 bytes> c3`) — unique bytes per range -> 1,500 distinct keys!
+    const appBuf = Buffer.alloc(rangeCount * stride);
+    const ranges: {
+      range_id: string;
+      file_offset: number;
+      capacity: number;
+      used_length: number;
+      allowed_edges: string[];
+    }[] = [];
+    for (let i = 0; i < rangeCount; i++) {
+      const off = i * stride;
+      appBuf[off] = 0xb8;
+      appBuf.writeUInt32LE(i, off + 1);
+      appBuf[off + 5] = 0xc3;
+      ranges.push({
+        range_id: `r${String(i)}`,
+        file_offset: off,
+        capacity: stride,
+        used_length: stride,
+        allowed_edges: [],
+      });
+    }
+    writeFileSync(join(projDir, "app"), appBuf);
+    writeFileSync(join(projDir, "intent.md"), "# many-range verify cache eviction test\n");
+    writeFileSync(
+      join(projDir, "tests", "public.json"),
+      JSON.stringify({ schema: "zerolang-tests-v1", cases: [] }) + "\n",
+    );
+    writeFileSync(
+      join(projDir, "project.json"),
+      JSON.stringify(
+        {
+          schema: "zerolang-project-v1",
+          target: "linux-x86_64",
+          abi: "zerolang-leaf-v1",
+          ranges,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+
+    const projCacheDir = join(base, "proj-cache");
+    const capProj1 = createVerifyCacheCapability({
+      command: "verify",
+      cacheDir: projCacheDir,
+      projectDir: projDir,
+      keyPathOverride: keyPath,
+      cwd: base,
+      env,
+      maxKbOverride: 64,
+      fingerprintOverride: "sha256:fp1",
+    });
+    assert.notEqual(capProj1, null);
+    const rep1 = verifyProject({
+      projectDir: projDir,
+      verifierVersion: "0.18.1",
+      verifyCache: capProj1,
+    });
+    assert.equal(rep1.ok, true, rep1.message);
+    assert.equal(rep1.ranges.length, rangeCount);
+    assert.equal(capProj1!.flush(), true);
+    assert.equal(capProj1!.stats.flushSerializations, 1, "many-range flush must serialize once");
+    assert.ok(
+      capProj1!.stats.serializedEntries <= 300,
+      `many-range flush serialized too many entries: ${String(capProj1!.stats.serializedEntries)}`,
+    );
+    assert.ok(capProj1!.stats.evictions > 1000, "oldest ranges beyond 64 KiB cap must be evicted");
+    assert.ok(statSync(join(projCacheDir, VERIFY_CACHE_FILENAME)).size <= capBytes);
+
+    // Follow-up verifyProject hits the surviving newest entries and stays bounded.
+    const capProj2 = createVerifyCacheCapability({
+      command: "verify",
+      cacheDir: projCacheDir,
+      projectDir: projDir,
+      keyPathOverride: keyPath,
+      cwd: base,
+      env,
+      maxKbOverride: 64,
+      fingerprintOverride: "sha256:fp1",
+    });
+    assert.notEqual(capProj2, null);
+    const rep2 = verifyProject({
+      projectDir: projDir,
+      verifierVersion: "0.18.1",
+      verifyCache: capProj2,
+    });
+    assert.equal(rep2.ok, true, rep2.message);
+    assert.ok(capProj2!.stats.hits > 50, `expected surviving newest ranges to hit, got ${String(capProj2!.stats.hits)}`);
+    assert.ok(capProj2!.stats.misses > 1000, "evicted oldest ranges must miss and re-verify live");
+    assert.equal(capProj2!.flush(), true);
+    assert.equal(capProj2!.stats.flushSerializations, 1);
+    assert.ok(statSync(join(projCacheDir, VERIFY_CACHE_FILENAME)).size <= capBytes);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });
