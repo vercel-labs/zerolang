@@ -221,6 +221,8 @@ import {
 } from "../profile/sched-diag.ts";
 import { readHexFileBounded } from "../hex-index/parse.ts";
 import { runLspServer } from "../lsp/server.ts";
+import { resolveLspWasmTarget } from "../lsp/handlers.ts";
+import type { WasmTargetId } from "../wasm/types.ts";
 import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
 import { coverageCommand } from "../coverage/cli.ts";
@@ -2509,14 +2511,23 @@ function disassembleCommand(args: Args): number {
 function lspCommand(args: Args): number {
   const target = flagValue(args, "target");
   let arch: ArchDescriptor = DEFAULT_ARCH;
+  let wasmTarget: WasmTargetId | null = null;
   if (target !== null) {
-    const resolved = archById(target);
-    if (resolved === null) {
-      return usageError("unknown target: " + target + " (supported: linux-x86_64, linux-aarch64)");
+    const resolvedWasm = resolveLspWasmTarget(target);
+    if (resolvedWasm !== null) {
+      wasmTarget = resolvedWasm;
+    } else {
+      const resolved = archById(target);
+      if (resolved === null) {
+        return usageError(
+          "unknown target: " + target +
+          " (supported: linux-x86_64, linux-aarch64, wasm32, wasm64, wasm32-core, wasm32-wasi, wasm32-browser, wasm32-threads, wasm32-browser-threads, wasm64-core, wasm64-wasi, wasm64-browser, wasm64-threads, wasm64-browser-threads)",
+        );
+      }
+      arch = resolved;
     }
-    arch = resolved;
   }
-  return runLspServer(VERSION, arch);
+  return runLspServer(VERSION, arch, undefined, wasmTarget);
 }
 
 function editCommand(args: Args): number {

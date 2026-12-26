@@ -82,15 +82,18 @@ import {
   type WasmOwnershipSpec,
 } from "../wasm/ownership.ts";
 import {
+  MAX_WASM_STRUCT_BOUNDS_FILE_BYTES,
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
   buildWasmModuleVerifyOptions,
   parseWasmMemorySubRegionsJson,
   parseWasmMemorySubRegionsSpec,
+  parseWasmStructBoundsJson,
   verifyWasmLeaf,
   verifyWasmModuleLeaf,
   type WasmCallContext,
   type WasmCalleeSpec,
   type WasmMemorySubRegion,
+  type WasmStructBoundsSpec,
 } from "../wasm/verify-leaf.ts";
 export type HexIndexCliResult = { readonly status: number; readonly stdout: string; readonly stderr: string };
 import { parseNonNegativeOffset, readHexFileBounded } from "./parse.ts";
@@ -983,6 +986,48 @@ function loadWasmSubRegionsFlags(
   return { ok: true, regions: undefined };
 }
 
+function findFlagValues(args: readonly string[], flag: string): string[] {
+  const out: string[] = [];
+  const prefix = flag + "=";
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] as string;
+    if (a === flag) {
+      const next = args[i + 1];
+      if (next !== undefined) {
+        out.push(next);
+        i += 1;
+      }
+    } else if (a.startsWith(prefix)) {
+      out.push(a.slice(prefix.length));
+    }
+  }
+  return out;
+}
+
+function loadWasmStructBoundsFlags(
+  args: readonly string[],
+  allow64: boolean,
+): { ok: true; bounds: WasmStructBoundsSpec | null } | { ok: false; result: HexIndexCliResult } {
+  const specArg = findFlagValue(args, "--struct-bounds");
+  const fileArg = findFlagValue(args, "--struct-bounds-file");
+  if (specArg !== null && fileArg !== null) {
+    return { ok: false, result: usageResult("pass only one of --struct-bounds or --struct-bounds-file") };
+  }
+  if (specArg !== null) {
+    const parsed = parseWasmStructBoundsJson(specArg, allow64);
+    if (parsed.ok === false) return { ok: false, result: usageResult(`invalid --struct-bounds: ${parsed.message}`) };
+    return { ok: true, bounds: parsed.bounds };
+  }
+  if (fileArg !== null) {
+    const read = readHexFileBounded(fileArg, MAX_WASM_STRUCT_BOUNDS_FILE_BYTES);
+    if (read.ok === false) return { ok: false, result: usageResult(read.message) };
+    const parsed = parseWasmStructBoundsJson(read.text, allow64);
+    if (parsed.ok === false) return { ok: false, result: usageResult(`${fileArg}: ${parsed.message}`) };
+    return { ok: true, bounds: parsed.bounds };
+  }
+  return { ok: true, bounds: null };
+}
+
 function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec): HexIndexCliResult {
   const hexArg = findFlagValue(args, "--hex");
   const fileArg = findFlagValue(args, "--file");
@@ -999,6 +1044,8 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
   const allowBoundedMemoryGrow = hasFlagToken(args, "--allow-bounded-memory-grow");
   const hostImportsFile = findFlagValue(args, "--host-imports-file");
   const ptrAlignArg = findFlagValue(args, "--ptr-align");
+  const patchMode = hasFlagToken(args, "--patch-mode");
+  const allowedImports = findFlagValues(args, "--allow-import");
 
   let sources = 0;
   if (hexArg !== null) sources += 1;
@@ -1006,6 +1053,9 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
   if (wasmArg !== null) sources += 1;
   if (sources === 0) return usageResult("verify-wasm-leaf needs --hex \"<bytes>\", --file <path>, or --wasm <path>");
   if (sources > 1) return usageResult("pass only one of --hex, --file, or --wasm");
+  if ((patchMode || allowedImports.length > 0) && wasmArg === null) {
+    return usageResult("--patch-mode and --allow-import require --wasm <path>");
+  }
 
   let profile: WasmProfile = WASM32_LEAF_PROFILE;
   if (targetArg !== null) {
@@ -1067,6 +1117,17 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
   }
   const wasmFeatures = parsedFeatures.features;
 
+  const structBoundsRes = loadWasmStructBoundsFlags(args, isWasm64);
+  if (structBoundsRes.ok === false) return structBoundsRes.result;
+  const structBounds = structBoundsRes.bounds;
+
+  let callContext: WasmCallContext | null = null;
+  if (callsArg !== null) {
+    const loaded = loadWasmCallContext(callsArg);
+    if (loaded.ok === false) return loaded.result;
+    callContext = loaded.ctx;
+  }
+
   const builtModuleOpts = buildWasmModuleVerifyOptions({
     profile,
     funcSelector: funcArg,
@@ -1080,6 +1141,10 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     allowBoundedMemoryGrow,
     hostImports,
     features: wasmFeatures,
+    patchMode,
+    allowedImports,
+    callContext: patchMode ? callContext : null,
+    structBounds,
   });
   if (builtModuleOpts.ok === false) return usageResult(builtModuleOpts.message);
 
@@ -1151,19 +1216,12 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     memoryPages = parsedPages;
   }
 
-  let callContext: WasmCallContext | null = null;
-  if (callsArg !== null) {
-    const loaded = loadWasmCallContext(callsArg);
-    if (loaded.ok === false) return loaded.result;
-    callContext = loaded.ctx;
-  }
-
   const resolvedScope = resolveScopeForHexSource(scopeSpec, text, fileArg ?? "<hex>", isWasm64 ? "wasm64" : "wasm32", null);
   if (resolvedScope.ok === false) {
     return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: resolvedScope.code, message: resolvedScope.message }));
   }
 
-  const result = verifyWasmLeaf(parsed.bytes, { profile, signature, memoryPages, memorySubRegions, callContext, allowBoundedMemoryGrow, features: wasmFeatures });
+  const result = verifyWasmLeaf(parsed.bytes, { profile, signature, memoryPages, memorySubRegions, structBounds, callContext, allowBoundedMemoryGrow, features: wasmFeatures });
   return jsonResult(result.ok ? EXIT_OK : EXIT_REFUSED, buildScopedVerifyWasmLeafPayload(result, resolvedScope.scope));
 }
 

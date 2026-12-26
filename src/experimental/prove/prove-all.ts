@@ -1301,6 +1301,9 @@ function parseSingleProveOutcome(
     cacheHit = hitVal !== null && asBool(hitVal) === true;
   }
 
+  const profileVal = objGet(obj, "profile");
+  const receiptProfile = profileVal !== null ? asString(profileVal) : null;
+  const isSmtOnlyProfile = receiptProfile === "smt-only";
   const solverVal = objGet(obj, "solver");
   const receiptSolver = solverVal !== null ? asString(solverVal) : null;
   const solverModeVal = objGet(obj, "solver_mode");
@@ -1316,6 +1319,7 @@ function parseSingleProveOutcome(
   const scMemSpans = scMemSpansVal !== null && scMemSpansVal.kind === "num" ? scMemSpansVal.value : -1;
 
   const isFunctionalProved =
+    !isSmtOnlyProfile &&
     (explicitVerdict === "PROVED" || explicitVerdict === "FUNCTIONAL_PROVED") &&
     receiptSchema === PROOF_RECEIPT_SCHEMA &&
     isSha256DigestStr(vcSetSha) &&
@@ -1323,6 +1327,7 @@ function parseSingleProveOutcome(
     vcsArr !== null &&
     vcsArr.length > 0;
   const isSideChannelProved =
+    !isSmtOnlyProfile &&
     explicitVerdict === "SIDE_CHANNEL_PROVED" &&
     proofMode === "side-channel" &&
     receiptSchema === PROOF_RECEIPT_SCHEMA &&
