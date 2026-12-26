@@ -229,10 +229,10 @@ import { defaultEvaluatorCoverageDir, isWithinRoot } from "../coverage/safe-io.t
 import { buildProjectCoverageMap } from "../coverage/map.ts";
 
 export const NAME = "zero";
-export const VERSION = "0.18.1";
+export const VERSION = "0.18.2";
 export const TARGET = DEFAULT_ARCH_ID;
 export const LEAF_ABI = "zerolang-leaf-v1";
-export const VERIFIER_VERSION = "0.18.1";
+export const VERIFIER_VERSION = "0.18.2";
 
 /**
  * The platform this binary runs on, named the way the targets are named: the OS Node
@@ -332,7 +332,7 @@ export const USAGE = [
   "  zero receipt --project <dir>            check the current receipt against the artifacts",
   "  zero rollback --project <dir> --to <digest>",
   "                                          point the project at an earlier revision",
-  "  zero verify --project <dir> [--source <hex>] [--cet optional|required] [--bti-pac optional|required] [--require-guard-gaps] [--memory-subregions <spec>] [--full] [--trust-local-receipt] [--json]",
+  "  zero verify --project <dir> [--source <hex>] [--cet optional|required] [--bti-pac optional|required] [--require-guard-gaps] [--memory-subregions <spec>] [--full] [--json]",
   "                                          verify a whole project (ELF, ranges, exceptions, and optional lint)",
   "  zero audit --project <dir> [--source <hex>] [--fuzz-report <json>] [--json]",
   "                                          audit exceptions.json and inline @unsafe markers against app bytes",
