@@ -369,7 +369,11 @@ export function deriveStandaloneElfRanges(
   if (phEnd > image.length) return [];
   const headerEnd = phEnd > 64 ? phEnd : 64;
 
-  const ranges: AuthoredRange[] = [];
+  // Pass 1 (structural only, zero decoding): collect executable PT_LOAD slices and reject any
+  // overlapping executable segments BEFORE decoding, so crafted ELFs with up to 64 overlapping
+  // program headers over the same bytes cannot amplify decode work.
+  type RawStandaloneRange = { range_id: string; file_offset: number; capacity: number };
+  const rawRanges: RawStandaloneRange[] = [];
   let entryAssigned = false;
   for (let i = 0; i < phNum; i++) {
     const p = phOff + i * phEntSize;
@@ -392,45 +396,53 @@ export function deriveStandaloneElfRanges(
     if (entryInSeg && entryFileOff > segStart && entryFileOff < segEnd) {
       entryAssigned = true;
       const preLen = entryFileOff - segStart;
-      ranges.push({
+      rawRanges.push({
         range_id: "code_pre_" + String(i),
         file_offset: segStart,
         capacity: preLen,
-        used_length: trimTrailingTrapPadding(image, segStart, preLen, arch),
-        allowed_edges: [],
       });
       const entLen = segEnd - entryFileOff;
-      ranges.push({
+      rawRanges.push({
         range_id: "entry",
         file_offset: entryFileOff,
         capacity: entLen,
-        used_length: trimTrailingTrapPadding(image, entryFileOff, entLen, arch),
-        allowed_edges: [],
       });
     } else {
       if (entryInSeg) entryAssigned = true;
       const len = segEnd - segStart;
-      ranges.push({
+      rawRanges.push({
         range_id: entryInSeg ? "entry" : "code_" + String(i),
         file_offset: segStart,
         capacity: len,
-        used_length: trimTrailingTrapPadding(image, segStart, len, arch),
-        allowed_edges: [],
       });
     }
-    if (ranges.length >= MAX_ELF_RANGES) break;
+    if (rawRanges.length >= MAX_ELF_RANGES) break;
   }
-  // Fail closed if crafted executable segments overlap in file offsets.
-  for (let i = 0; i < ranges.length; i++) {
-    const a = ranges[i]!;
+
+  // Reject overlapping executable segments BEFORE any decoding.
+  for (let i = 0; i < rawRanges.length; i++) {
+    const a = rawRanges[i]!;
     const aEnd = a.file_offset + a.capacity;
-    for (let j = i + 1; j < ranges.length; j++) {
-      const b = ranges[j]!;
+    for (let j = i + 1; j < rawRanges.length; j++) {
+      const b = rawRanges[j]!;
       const bEnd = b.file_offset + b.capacity;
       if (a.file_offset < bEnd && b.file_offset < aEnd) {
         return [];
       }
     }
+  }
+
+  // Pass 2: trim trailing architecture trap padding once per strictly disjoint executable range.
+  const ranges: AuthoredRange[] = [];
+  for (let i = 0; i < rawRanges.length; i++) {
+    const r = rawRanges[i]!;
+    ranges.push({
+      range_id: r.range_id,
+      file_offset: r.file_offset,
+      capacity: r.capacity,
+      used_length: trimTrailingTrapPadding(image, r.file_offset, r.capacity, arch),
+      allowed_edges: [],
+    });
   }
   return ranges;
 }

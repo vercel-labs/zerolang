@@ -41,6 +41,7 @@ function archNormalizeReg(arch: ArchDescriptor, name: string): string {
 
 export const SYSCALL_BYTES_HEX: string = "0f 05";
 export const SYSENTER_BYTES_HEX: string = "0f 34";
+export const INT80_BYTES_HEX: string = "cd 80";
 export const MAX_ALLOWED_SYSCALLS: number = 128;
 
 /**
@@ -53,6 +54,8 @@ export const ENVELOPE_PROVED_SYSCALLS: readonly string[] = ["read", "write", "ex
 const SYSCALL_FIRST: number = 0x0f;
 const SYSCALL_SECOND: number = 0x05;
 const SYSENTER_SECOND: number = 0x34;
+const INT80_FIRST: number = 0xcd;
+const INT80_SECOND: number = 0x80;
 
 /** Where one run of executable bytes came from. */
 export type ImageSpanKind = "envelope" | "authored" | "catalog" | "padding";
@@ -88,7 +91,7 @@ export type SyscallSite = {
   /** File offset of the syscall instruction bytes. */
   file_offset: number;
   bytes_hex: string;
-  encoding: "syscall" | "sysenter" | "svc" | "hvc" | "smc";
+  encoding: "syscall" | "sysenter" | "int80" | "svc" | "hvc" | "smc";
   allowed: boolean;
   side_effect_class: string | null;
   /** Proved constant syscall number when checked against a project `allowed_syscalls` allowlist. */
@@ -1161,7 +1164,9 @@ function analyzeAuthoredSyscalls(
   proveConstants: boolean,
   certifiedIndirectJumpOffsets?: ReadonlySet<number>,
   decodeMemo?: SpanDecodeMemo,
+  standaloneMode: boolean = false,
 ): AuthoredSyscallAnalysis {
+  const enforceStrictControlFlow = proveConstants || standaloneMode;
   const provedBySpan = new Map<string, Map<number, number | null>>();
   const startsBySpan = new Map<string, Set<number>>();
   const opaqueSpans = new Set<string>();
@@ -1251,7 +1256,7 @@ function analyzeAuthoredSyscalls(
    * an allowlist or trusted syscall span, a forged return can jump into the middle of another
    * instruction's operand bytes (e.g. a hidden `int 0x80` / `cd 80`), so return-target safety
    * is enforced unconditionally across every image profile. */
-  {
+  if (enforceStrictControlFlow || hasTrustedSpan || true) {
     // Enforce return-target soundness: any return instruction can transfer control to an
     // attacker-chosen address (interior instruction bytes, bypassed constant setup, or an
     // audited entry) unless its entire span is entered exclusively via direct `call`/`bl` at
@@ -1703,6 +1708,7 @@ export function syscallPolicy(
   entryVaddr?: number,
   certifiedIndirectJumpOffsets?: ReadonlySet<number>,
   decodeMemo?: SpanDecodeMemo,
+  standaloneMode: boolean = false,
 ): SyscallPolicyResult {
   const sites: SyscallSite[] = [];
   let refusal: SyscallPolicyRefusal | null = null;
@@ -1746,6 +1752,7 @@ export function syscallPolicy(
       allowedSet.size > 0,
       certifiedIndirectJumpOffsets,
       decodeMemo,
+      standaloneMode,
     );
   if (analysis.globalBlockReason !== null) {
     return {
@@ -1934,17 +1941,46 @@ export function syscallPolicy(
     }
 
     for (let i = 0; i + 1 < runBytes.length; i++) {
-      if ((runBytes[i] as number) !== SYSCALL_FIRST) {
-        continue;
-      }
+      const first = runBytes[i] as number;
       const second = runBytes[i + 1] as number;
-      if (second !== SYSCALL_SECOND && second !== SYSENTER_SECOND) {
+      const isInt80 = first === INT80_FIRST && second === INT80_SECOND;
+      const isSyscallOrSysenter = first === SYSCALL_FIRST && (second === SYSCALL_SECOND || second === SYSENTER_SECOND);
+      if (!isInt80 && !isSyscallOrSysenter) {
         continue;
       }
       const firstOwner = runOwners[i] as SyscallSpan;
       const secondOwner = runOwners[i + 1] as SyscallSpan;
       const straddles = firstOwner !== secondOwner;
       const fileOffset = runStart + i;
+
+      if (isInt80) {
+        sites.push({
+          span_id: firstOwner.span_id,
+          span_kind: firstOwner.kind,
+          file_offset: fileOffset,
+          bytes_hex: INT80_BYTES_HEX,
+          encoding: "int80",
+          allowed: false,
+          side_effect_class: null,
+        });
+        if (refusal === null) {
+          const where = straddles
+            ? "straddling " + describeSpan(firstOwner) + " and " + describeSpan(secondOwner)
+            : "in " + describeSpan(firstOwner);
+          refusal = {
+            ok: false,
+            code: "elf-syscall",
+            message:
+              "compat syscall interrupt int 0x80 (" + INT80_BYTES_HEX + ") at image offset " +
+              String(fileOffset) + " " + where + "; no zerolang image may contain it",
+            offset: fileOffset,
+            bytesHex: INT80_BYTES_HEX,
+            violatedInvariant: "syscall policy",
+            sites,
+          };
+        }
+        continue;
+      }
 
       if (second === SYSCALL_SECOND) {
         let allowed = straddles === false && allowsRawSyscall(firstOwner);

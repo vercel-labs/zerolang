@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { deriveStandaloneElfRanges, verifyStandaloneElf } from "../src/verify/elf-project.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const CLI = join(ROOT, "src", "cli.ts");
@@ -334,6 +335,62 @@ test("standalone verify-elf fails closed on undeclared syscalls, forbidden sysca
     assert.equal(forgedOverwriteReport.ok, false);
     assert.equal(forgedOverwriteReport.code, "elf-syscall");
     assert.match(forgedOverwriteReport.message, /uncontrolled return/);
+
+    // 13. Security Review finding 1b: standalone ELF with NO --allow-syscalls and NO `int 0x80`
+    //     or `syscall` bytes, but an uncontrolled `ret` in `_start` (`push rax; ret`) -> refused.
+    const forgedRetOnlyCode = [
+      0xb8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1
+      0x50,                         // push rax
+      0xc3,                         // ret (uncontrolled return in entry)
+    ];
+    const forgedRetVerdict = verifyStandaloneElf(buildStandaloneElf64({ machine: 62, code: forgedRetOnlyCode }));
+    assert.equal(forgedRetVerdict.status, "refused", "uncontrolled return in standalone entry must fail closed even with no syscall allowlist");
+    if (forgedRetVerdict.status === "refused") {
+      assert.equal(forgedRetVerdict.report.code, "elf-syscall");
+      assert.match(forgedRetVerdict.report.message, /uncontrolled return/);
+    }
+
+    // 14. Security Review finding 1c: hidden `cd 80` inside immediate even WITHOUT any `ret`
+    //     (pure straight-line `mov eax, 0x000080cd; jmp -2`) must still be caught as `int80`.
+    const pureInt80Imm = [
+      0xb8, 0xcd, 0x80, 0x00, 0x00, // mov eax, 0x000080cd
+      0xeb, 0xfe,                   // jmp .
+    ];
+    const pureInt80Verdict = verifyStandaloneElf(buildStandaloneElf64({ machine: 62, code: pureInt80Imm }));
+    assert.equal(pureInt80Verdict.status, "refused", "raw cd 80 (int 0x80) bytes must be refused anywhere in executable spans");
+    if (pureInt80Verdict.status === "refused") {
+      assert.equal(pureInt80Verdict.report.code, "elf-syscall");
+      assert.ok(pureInt80Verdict.report.syscalls.some((s) => s.encoding === "int80" && s.allowed === false));
+    }
+
+    // 15. Security Review finding 2: crafted ELF with 64 overlapping PT_LOAD (PF_X) headers over
+    //     the same executable bytes must reject overlaps structurally BEFORE any decoding.
+    const phCount = 64;
+    const codeOff = 0x1000;
+    const overlapImg = new Array<number>(codeOff + 4096).fill(0x90); // 4 KiB of NOPs
+    overlapImg[0] = 0x7f; overlapImg[1] = 0x45; overlapImg[2] = 0x4c; overlapImg[3] = 0x46;
+    overlapImg[4] = 2; overlapImg[5] = 1; overlapImg[6] = 1;
+    // e_type = ET_EXEC (2), e_machine = 62 (x86-64), e_version = 1
+    overlapImg[16] = 2; overlapImg[18] = 62; overlapImg[20] = 1;
+    // e_entry = 0x401000
+    overlapImg[24] = 0x00; overlapImg[25] = 0x10; overlapImg[26] = 0x40;
+    // e_phoff = 64, e_ehsize = 64, e_phentsize = 56, e_phnum = 64
+    overlapImg[32] = 64; overlapImg[52] = 64; overlapImg[54] = 56; overlapImg[56] = phCount;
+    for (let i = 0; i < phCount; i++) {
+      const p = 64 + i * 56;
+      // p_type = PT_LOAD (1), p_flags = PF_R | PF_X (5)
+      overlapImg[p] = 1;
+      overlapImg[p + 4] = 5;
+      // p_offset = 0x1000, p_vaddr = 0x401000, p_paddr = 0x401000, p_filesz = 4096, p_memsz = 4096, p_align = 0x1000
+      overlapImg[p + 8] = 0x00; overlapImg[p + 9] = 0x10;
+      overlapImg[p + 16] = 0x00; overlapImg[p + 17] = 0x10; overlapImg[p + 18] = 0x40;
+      overlapImg[p + 24] = 0x00; overlapImg[p + 25] = 0x10; overlapImg[p + 26] = 0x40;
+      overlapImg[p + 32] = 0x00; overlapImg[p + 33] = 0x10;
+      overlapImg[p + 40] = 0x00; overlapImg[p + 41] = 0x10;
+      overlapImg[p + 48] = 0x00; overlapImg[p + 49] = 0x10;
+    }
+    assert.deepEqual(deriveStandaloneElfRanges(overlapImg), []);
+    assert.equal(verifyStandaloneElf(overlapImg).status, "refused");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

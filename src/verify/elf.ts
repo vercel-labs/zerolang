@@ -2843,6 +2843,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
           entry,
           certifiedIndirectJumpOffsets.size > 0 ? certifiedIndirectJumpOffsets : undefined,
           decodeMemo,
+          layout === "standalone",
         )
       : customPolicy(syscallSpans);
   base.syscalls = policy.sites;
