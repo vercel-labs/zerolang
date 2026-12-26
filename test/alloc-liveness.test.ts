@@ -1013,3 +1013,190 @@ test("security regressions (round 3, findings 1-4 + self-audit): nested call pre
     if (!res.ok) assert.equal(res.code, "alloc-use-after-free");
   }
 });
+
+test("security regressions (round 4): aliased RBP/RSP memory-source PUSH and ARM64 writeback spill reload", () => {
+  // 1a. Spill to [rbp - 8], then memory-source `push qword [rsp]` (`ff 34 24`) via aliased RSP!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));
+    const jsIdx = code.length;
+    code.push(0x78, 0x00);
+    code.push(...hex("488945f8 ff3424 59 8b81 00200000")); // mov [rbp-8], rax; push [rsp]; pop rcx; mov eax, [rcx+0x2000]
+    code[jsIdx + 1] = code.length - (jsIdx + 2);
+    code.push(0xc3);
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false, "aliased push [rsp] while alloc is spilled at [rbp - 8] must fail closed");
+    if (!res.ok) assert.equal(res.code, "alloc-pointer-escape");
+  }
+
+  // 1b. Spill to [rsp], alias `mov rbp, rsp`, then `push qword [rbp]` (`ff 75 00`)!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));
+    const jsIdx = code.length;
+    code.push(0x78, 0x00);
+    code.push(...hex("48890424 4889e5 ff7500 59 8b81 00200000")); // mov [rsp], rax; mov rbp, rsp; push [rbp]; pop rcx; mov eax, [rcx+0x2000]
+    code[jsIdx + 1] = code.length - (jsIdx + 2);
+    code.push(0xc3);
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false, "aliased push [rbp] after mov rbp, rsp while alloc is spilled at [rsp] must fail closed");
+    if (!res.ok) assert.equal(res.code, "alloc-pointer-escape");
+  }
+
+  // 1c. Aliased non-push frame load: spill to [rbp - 8], reload via `mov rcx, [rsp]` must taint rcx!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));
+    const jsIdx = code.length;
+    code.push(0x78, 0x00);
+    code.push(...hex("488945f8 488b0c24 8b81 00200000")); // mov [rbp-8], rax; mov rcx, [rsp]; mov eax, [rcx+0x2000]
+    code[jsIdx + 1] = code.length - (jsIdx + 2);
+    code.push(0xc3);
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false, "aliased mov rcx, [rsp] while alloc is spilled at [rbp - 8] must taint rcx");
+    if (!res.ok) assert.equal(res.code, "alloc-ambiguous-base");
+  }
+
+  // 2. ARM64 spill reload with writeback (`ldr x19, [x29], #16`) must attach the allocation proof
+  //    ONLY to the loaded destination (`x19`) and invalidate the writeback base (`x29`) + frame spills.
+  const ARM64 = archById("linux-aarch64")!;
+  const u32le = (w: number): number[] => [w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff];
+  const arm64Bl = (fromVa: number, targetVa: number): number[] => {
+    const imm26 = ((targetVa - fromVa) >> 2) & 0x03ffffff;
+    return u32le((0x94000000 | imm26) >>> 0);
+  };
+  const arm64CatalogSpans = (): AllocLivenessSpan[] => [
+    {
+      span_id: "catalog/sys-arm64/mmap@0.0.0",
+      kind: "catalog",
+      vaddr: MMAP_VA,
+      file_offset: 0x2000,
+      bytes: loadCatalogHex("catalog/sys-arm64/mmap@0.0.0/aarch64/code.hex"),
+      role: "mmap",
+    },
+    {
+      span_id: "catalog/sys-arm64/munmap@0.0.0",
+      kind: "catalog",
+      vaddr: MUNMAP_VA,
+      file_offset: 0x2100,
+      bytes: loadCatalogHex("catalog/sys-arm64/munmap@0.0.0/aarch64/code.hex"),
+      role: "munmap",
+    },
+  ];
+  const emitArm64MmapSetup = (curVa: number): number[] => {
+    const out: number[] = [];
+    out.push(...u32le(0xd2800000)); // movz x0, #0
+    out.push(...u32le(0xd2820001)); // movz x1, #4096
+    out.push(...u32le(0xd2800062)); // movz x2, #3 (RW)
+    out.push(...u32le(0xd2800443)); // movz x3, #0x22
+    out.push(...u32le(0x92800004)); // movn x4, #0 (-1)
+    out.push(...u32le(0xd2800005)); // movz x5, #0
+    out.push(...arm64Bl(curVa + out.length, MMAP_VA));
+    return out;
+  };
+  const patchTbnz = (code: number[], tbnzOff: number, targetOff: number): void => {
+    const imm14 = ((targetOff - tbnzOff) >> 2) & 0x3fff;
+    const w = (0xb7f80000 | (imm14 << 5) | 0) >>> 0;
+    const enc = u32le(w);
+    for (let k = 0; k < 4; k++) code[tbnzOff + k] = enc[k]!;
+  };
+
+  // 2a. Negative: `str x0, [x29, #0]; ldr x19, [x29], #16; mov x0, x29; bl munmap` -> x29 is NOT an alloc_ptr!
+  {
+    const code: number[] = [];
+    code.push(...emitArm64MmapSetup(MAIN_VA));
+    const tbnzOff = code.length;
+    code.push(...u32le(0xb7f80000)); // tbnz x0, #63, err (patched)
+    code.push(...u32le(0xf90003a0)); // str x0, [x29, #0]
+    code.push(...u32le(0xf84107b3)); // ldr x19, [x29], #16 (post-index writeback on x29)
+    code.push(...u32le(0xaa1d03e0)); // mov x0, x29
+    code.push(...u32le(0xd2820001)); // movz x1, #4096
+    code.push(...arm64Bl(MAIN_VA + code.length, MUNMAP_VA));
+    patchTbnz(code, tbnzOff, code.length);
+    code.push(...u32le(0xd2800000)); // movz x0, #0
+    code.push(...u32le(0xd65f03c0)); // ret
+    const res = verifyAllocLiveness(
+      [...arm64CatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      ARM64,
+    );
+    assert.equal(res.ok, false, "ARM64 writeback spill reload must NOT attach alloc proof to writeback base x29");
+    if (!res.ok) assert.equal(res.code, "alloc-unmap-invalid");
+  }
+
+  // 2b. Negative: writeback on x29 invalidates other x29-relative spills (`[x29, #8]`).
+  {
+    const code: number[] = [];
+    code.push(...emitArm64MmapSetup(MAIN_VA));
+    const tbnzOff = code.length;
+    code.push(...u32le(0xb7f80000)); // tbnz x0, #63, err
+    code.push(...u32le(0xf90003a0)); // str x0, [x29, #0]
+    code.push(...u32le(0xf90007a0)); // str x0, [x29, #8]
+    code.push(...u32le(0xf84107b3)); // ldr x19, [x29], #16 (mutates x29!)
+    code.push(...u32le(0xf94007b4)); // ldr x20, [x29, #8] (now shifted by +16!)
+    code.push(...u32le(0xaa1403e0)); // mov x0, x20
+    code.push(...u32le(0xd2820001)); // movz x1, #4096
+    code.push(...arm64Bl(MAIN_VA + code.length, MUNMAP_VA));
+    patchTbnz(code, tbnzOff, code.length);
+    code.push(...u32le(0xd2800000)); // movz x0, #0
+    code.push(...u32le(0xd65f03c0)); // ret
+    const res = verifyAllocLiveness(
+      [...arm64CatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      ARM64,
+    );
+    assert.equal(res.ok, false, "ARM64 writeback on x29 must invalidate stale x29-relative spills");
+    if (!res.ok) assert.equal(res.code, "alloc-unmap-invalid");
+  }
+
+  // 2c. Negative: non-spill writeback load on an alloc_ptr base (`ldr x1, [x19], #240; ldr x2, [x19]`) invalidates x19.
+  {
+    const code: number[] = [];
+    code.push(...emitArm64MmapSetup(MAIN_VA));
+    const tbnzOff = code.length;
+    code.push(...u32le(0xb7f80000)); // tbnz x0, #63, err
+    code.push(...u32le(0xaa0003f3)); // mov x19, x0
+    code.push(...u32le(0xf84f0661)); // ldr x1, [x19], #240 (post-index writeback mutates x19!)
+    code.push(...u32le(0xf9400262)); // ldr x2, [x19, #0] -> x19 offset is no longer proved!
+    patchTbnz(code, tbnzOff, code.length);
+    code.push(...u32le(0xd2800000)); // movz x0, #0
+    code.push(...u32le(0xd65f03c0)); // ret
+    const res = verifyAllocLiveness(
+      [...arm64CatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      ARM64,
+    );
+    assert.equal(res.ok, false, "ARM64 post-index load on alloc_ptr base must invalidate/taint base register");
+    if (!res.ok) assert.equal(res.code, "alloc-ambiguous-base");
+  }
+
+  // 2d. Positive: `str x0, [x29, #0]; ldr x19, [x29], #16; mov x0, x19; bl munmap` still proves loaded dst `x19`!
+  {
+    const code: number[] = [];
+    code.push(...emitArm64MmapSetup(MAIN_VA));
+    const tbnzOff = code.length;
+    code.push(...u32le(0xb7f80000)); // tbnz x0, #63, err
+    code.push(...u32le(0xf90003a0)); // str x0, [x29, #0]
+    code.push(...u32le(0xf84107b3)); // ldr x19, [x29], #16
+    code.push(...u32le(0xaa1303e0)); // mov x0, x19
+    code.push(...u32le(0xd2820001)); // movz x1, #4096
+    code.push(...arm64Bl(MAIN_VA + code.length, MUNMAP_VA));
+    patchTbnz(code, tbnzOff, code.length);
+    code.push(...u32le(0xd2800000)); // movz x0, #0
+    code.push(...u32le(0xd65f03c0)); // ret
+    const res = verifyAllocLiveness(
+      [...arm64CatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      ARM64,
+    );
+    assert.equal(res.ok, true, `expected valid munmap of loaded destination x19, got: ${JSON.stringify(res)}`);
+  }
+});

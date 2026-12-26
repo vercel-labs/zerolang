@@ -918,7 +918,13 @@ function lookupSpillOverlapOnLoad(
   const readEnd = disp + (width > 0 ? width : 8);
   let taintedMatch: AbsRegVal | undefined = undefined;
   for (const sp of spills.values()) {
-    if (sp.frameReg !== frameReg) continue;
+    if (sp.frameReg !== frameReg) {
+      // Another frame register (e.g. rbp vs rsp, or x29 vs sp) may alias this slot.
+      if (sp.val.kind === "alloc_ptr" || sp.val.kind === "alloc_result") {
+        taintedMatch = makeAmbiguousFrom(sp.val);
+      }
+      continue;
+    }
     const slotStart = sp.disp;
     const slotEnd = sp.disp + 8;
     if (disp < slotEnd && readEnd > slotStart) {
@@ -1505,6 +1511,8 @@ export function verifyAllocLiveness(
             const pBaseVal = pBase !== null ? state.regs.get(pBase) : undefined;
             const isCleanFrame =
               pBase !== null &&
+              pacc.base !== null &&
+              isFull64RegName(arch, pacc.base) &&
               isFrameReg(arch, pBase) &&
               pBaseVal === undefined &&
               pacc.index === null &&
@@ -1859,19 +1867,44 @@ export function verifyAllocLiveness(
 
         // 5. Register transfer semantics (const loads, moves, spill reloads, pointer arithmetic)
         const dstNorm = insn.dstReg !== null ? normReg(arch, insn.dstReg) : null;
-        if (
-          insn.stackDelta !== 0 ||
-          (dstNorm !== null && isFrameReg(arch, dstNorm) && insn.writesRegs.length > 0)
-        ) {
+        const wbBaseNorm =
+          (insn.writeback === "pre" || insn.writeback === "post") &&
+          insn.memAccess.length > 0 &&
+          insn.memAccess[0]!.base !== null
+            ? normReg(arch, insn.memAccess[0]!.base)
+            : null;
+        let writesFrameReg = dstNorm !== null && isFrameReg(arch, dstNorm) && insn.writesRegs.length > 0;
+        if (!writesFrameReg) {
+          for (let w = 0; w < insn.writesRegs.length; w++) {
+            if (isFrameReg(arch, normReg(arch, insn.writesRegs[w] as string))) {
+              writesFrameReg = true;
+              break;
+            }
+          }
+        }
+        if (insn.stackDelta !== 0 || writesFrameReg) {
           // Any stack pointer or frame pointer change taints frame-relative spills conservatively.
           taintAllAllocSpills(state.spills);
         }
 
-        if (isLoadFromSpill && loadedSpillVal !== undefined) {
-          if (dstNorm !== null) state.regs.set(dstNorm, loadedSpillVal);
-          for (let w = 0; w < insn.writesRegs.length; w++) {
-            state.regs.set(normReg(arch, insn.writesRegs[w] as string), loadedSpillVal);
+        const invalidateWritebackBase = (): void => {
+          if (wbBaseNorm === null) return;
+          const prevWb = state.regs.get(wbBaseNorm);
+          if (prevWb !== undefined && (prevWb.kind === "alloc_ptr" || prevWb.kind === "alloc_result")) {
+            state.regs.set(wbBaseNorm, makeAmbiguousFrom(prevWb));
+          } else {
+            state.regs.delete(wbBaseNorm);
           }
+        };
+
+        if (isLoadFromSpill && loadedSpillVal !== undefined) {
+          if (dstNorm !== null && dstNorm !== wbBaseNorm) state.regs.set(dstNorm, loadedSpillVal);
+          for (let w = 0; w < insn.writesRegs.length; w++) {
+            const wReg = normReg(arch, insn.writesRegs[w] as string);
+            if (wReg === wbBaseNorm) continue;
+            state.regs.set(wReg, loadedSpillVal);
+          }
+          invalidateWritebackBase();
           continue;
         }
 
@@ -1886,13 +1919,16 @@ export function verifyAllocLiveness(
           (insn.opName === "mov" || insn.opName === "movzx" || insn.opName === "movsx" || insn.opName === "ldr") &&
           (insn.opWidth === 32 || insn.opWidth === 64)
         ) {
-          if (readMemCannotContainAlloc) {
-            state.regs.delete(dstNorm);
-          } else {
-            const spilled = firstTrackedAllocInSpills(state.spills);
-            if (spilled !== null) state.regs.set(dstNorm, makeAmbiguousFrom(spilled));
-            else state.regs.delete(dstNorm);
+          if (dstNorm !== wbBaseNorm) {
+            if (readMemCannotContainAlloc) {
+              state.regs.delete(dstNorm);
+            } else {
+              const spilled = firstTrackedAllocInSpills(state.spills);
+              if (spilled !== null) state.regs.set(dstNorm, makeAmbiguousFrom(spilled));
+              else state.regs.delete(dstNorm);
+            }
           }
+          invalidateWritebackBase();
           continue;
         }
 
@@ -1915,13 +1951,32 @@ export function verifyAllocLiveness(
           dstNorm !== null &&
           insn.memAccess.length === 0 &&
           insn.srcReg === null &&
-          (insn.immediate !== null || insn.immediateU32 !== null) &&
           (insn.opWidth === 32 || insn.opWidth === 64)
         ) {
-          const rawImm = insn.immediate !== null ? insn.immediate : (insn.immediateU32 as number);
-          const val = insn.opName === "movn" ? ~rawImm : rawImm;
-          state.regs.set(dstNorm, { kind: "const", value: val });
-          continue;
+          if (insn.immediate !== null || insn.immediateU32 !== null) {
+            const rawImm = insn.immediate !== null ? insn.immediate : (insn.immediateU32 as number);
+            state.regs.set(dstNorm, { kind: "const", value: rawImm });
+            continue;
+          }
+          // 64-bit ARM64 `movn xD, #0`: decode-arm64 leaves immediate null when sf=1.
+          if (
+            insn.opName === "movn" &&
+            arch.id === "linux-aarch64" &&
+            insn.length === 4 &&
+            insn.offset + 4 <= item.span.bytes.length
+          ) {
+            const word =
+              ((item.span.bytes[insn.offset] as number) |
+                ((item.span.bytes[insn.offset + 1] as number) << 8) |
+                ((item.span.bytes[insn.offset + 2] as number) << 16) |
+                ((item.span.bytes[insn.offset + 3] as number) << 24)) >>> 0;
+            const imm16 = (word >>> 5) & 0xffff;
+            const hw = (word >>> 21) & 3;
+            if (hw === 0 && imm16 === 0) {
+              state.regs.set(dstNorm, { kind: "const", value: -1 });
+              continue;
+            }
+          }
         }
 
         // AArch64 `mov dst, xzr`
