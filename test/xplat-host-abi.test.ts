@@ -1211,4 +1211,48 @@ test("verifyCore leaf nonStackPtrRegs preserves saved slots on caller-buffer sto
   });
   assert.equal(loopAddWrapBad.ok, false);
   if (!loopAddWrapBad.ok) assert.equal(loopAddWrapBad.code, "core-callee-saved-clobbered");
+
+  // Negative 12: three-operand `imul rax, rsi, -8` produces a negative offset even when old `rax == 0` -> MUST invalidate.
+  const imul3NegImmBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    nonStackIntRegs: ["rsi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0x31, 0xc0,                                     // xor eax, eax (old dst bound = 0)
+      0x48, 0x6b, 0xc6, 0xf8,                         // imul rax, rsi, -8 (signed negative immediate!)
+      0x48, 0xc7, 0x04, 0x03, 0x00, 0x00, 0x00, 0x00, // mov qword ptr [rbx + rax], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(imul3NegImmBad.ok, false);
+  if (!imul3NegImmBad.ok) assert.equal(imul3NegImmBad.code, "core-callee-saved-clobbered");
+
+  // Negative 13: `shr rax, 64` masks count by `& 63` to 0 (hardware no-op), so repeated `add rax, rax; shr rax, 64` wraps -> MUST invalidate.
+  const maskedShrLoopBytes: number[] = [];
+  for (let k = 0; k < 33; k++) {
+    maskedShrLoopBytes.push(0x48, 0x01, 0xc0);       // add rax, rax
+    maskedShrLoopBytes.push(0x48, 0xc1, 0xe8, 0x40); // shr rax, 64 (masked to 0 on x86-64!)
+  }
+  const maskedShrWrapBad = verifyCore({
+    isa: "x86_64",
+    entryMode: "leaf",
+    nonStackPtrRegs: ["rdi"],
+    bytes: [
+      0x53,                                           // push rbx
+      0x48, 0x89, 0xfb,                               // mov rbx, rdi
+      0xb8, 0xff, 0xff, 0xff, 0xff,                   // mov eax, 0xffffffff
+      ...maskedShrLoopBytes,
+      0x48, 0xc7, 0x04, 0x03, 0x00, 0x00, 0x00, 0x00, // mov qword ptr [rbx + rax], 0
+      0x5b,                                           // pop rbx
+      0xc3,                                           // ret
+    ],
+    allowedHostSlots: [],
+  });
+  assert.equal(maskedShrWrapBad.ok, false);
+  if (!maskedShrWrapBad.ok) assert.equal(maskedShrWrapBad.code, "core-callee-saved-clobbered");
 });

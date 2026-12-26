@@ -1172,15 +1172,40 @@ function updateNonStackProvenance(
       const dstPtrHi = state.nonStackPtrMaxOff.get(dst);
       const dstIntHi = state.nonStackIntMax.get(dst);
       const srcNorm = insn.srcReg !== null ? normalizeX64Reg(insn.srcReg) : null;
-      const rhsHi: number | undefined =
-        srcNorm !== null
-          ? state.nonStackIntMax.get(srcNorm)
+      const srcIntHi = srcNorm !== null ? state.nonStackIntMax.get(srcNorm) : undefined;
+      const hasBothSrcAndImm = srcNorm !== null && insn.immediate !== null;
+
+      // Three-operand `imul dst, src, imm`: uses sign-extended `imm` and `src` (never old `dst`).
+      // Negative immediates or products exceeding `MAX_NONNEG_OFFSET` drop provenance immediately.
+      if (insn.opName === "imul") {
+        nextPtrs.delete(dst);
+        let computed: number | null = null;
+        if (hasBothSrcAndImm) {
+          if (srcIntHi !== undefined && insn.immediate !== null && insn.immediate >= 0) {
+            computed = boundedNonNeg(srcIntHi * insn.immediate);
+          }
+        } else if (srcNorm !== null) {
+          if (dstIntHi !== undefined && srcIntHi !== undefined) {
+            computed = boundedNonNeg(dstIntHi * srcIntHi);
+          }
+        } else if (insn.immediate !== null && insn.immediate >= 0 && dstIntHi !== undefined) {
+          computed = boundedNonNeg(dstIntHi * insn.immediate);
+        }
+        if (computed !== null) nextInts.set(dst, computed);
+        else nextInts.delete(dst);
+        return;
+      }
+
+      const rhsHi: number | undefined = hasBothSrcAndImm
+        ? undefined
+        : srcNorm !== null
+          ? srcIntHi
           : insn.immediate !== null && insn.immediate >= 0
             ? insn.immediate
             : undefined;
 
       // Forward pointer advance: `add ptr, non_neg_imm` or `add ptr, bounded_non_neg_int` (NEVER `sub`!).
-      if (insn.opName === "add" && dstPtrHi !== undefined && rhsHi !== undefined) {
+      if (insn.opName === "add" && !hasBothSrcAndImm && dstPtrHi !== undefined && rhsHi !== undefined) {
         const nextOff = boundedNonNeg(dstPtrHi + rhsHi);
         nextInts.delete(dst);
         if (nextOff !== null) nextPtrs.set(dst, nextOff);
@@ -1188,20 +1213,36 @@ function updateNonStackProvenance(
         return;
       }
 
-      if (dstIntHi !== undefined) {
+      if (dstIntHi !== undefined && !hasBothSrcAndImm) {
         nextPtrs.delete(dst);
         let computed: number | null = null;
         if (insn.opName === "inc") {
           computed = boundedNonNeg(dstIntHi + 1);
         } else if (insn.opName === "add" && rhsHi !== undefined) {
           computed = boundedNonNeg(dstIntHi + rhsHi);
-        } else if (insn.opName === "imul" && rhsHi !== undefined) {
-          computed = boundedNonNeg(dstIntHi * rhsHi);
-        } else if (insn.opName === "shl" && srcNorm === null && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= 5) {
-          computed = boundedNonNeg(dstIntHi * (1 << insn.immediate));
+        } else if (insn.opName === "shl") {
+          if (srcNorm === null && insn.shiftCountKind === "imm" && insn.immediate !== null) {
+            const masked = (insn.immediate >>> 0) & 63;
+            if (masked === 0) {
+              computed = dstIntHi;
+            } else if (masked <= 5) {
+              computed = boundedNonNeg(dstIntHi * (1 << masked));
+            }
+          }
         } else if (insn.opName === "shr") {
-          const shiftAmt = srcNorm === null && insn.immediate !== null && insn.immediate >= 0 ? Math.min(insn.immediate, 30) : 0;
-          computed = boundedNonNeg(Math.floor(dstIntHi / (1 << shiftAmt)));
+          if (srcNorm === null && insn.shiftCountKind === "imm" && insn.immediate !== null) {
+            const masked = (insn.immediate >>> 0) & 63;
+            if (masked === 0) {
+              computed = dstIntHi;
+            } else if (masked >= 53) {
+              computed = 0;
+            } else {
+              computed = boundedNonNeg(Math.floor(dstIntHi / Math.pow(2, masked)));
+            }
+          } else {
+            // Unknown/variable shift count may mask to 0 at runtime -> identity (no bound reduction).
+            computed = dstIntHi;
+          }
         } else if (insn.opName === "and" && rhsHi !== undefined) {
           computed = boundedNonNeg(Math.min(dstIntHi, rhsHi));
         }
