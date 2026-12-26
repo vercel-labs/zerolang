@@ -80,6 +80,7 @@ import {
   type BrowserHostImportSpec,
 } from "./wasm/host-imports.ts";
 import { validateWasmModuleBytes } from "./wasm/validate.ts";
+import { isWasiCapabilityGrant, type WasiCapabilityGrant } from "./wasm/wasi.ts";
 import {
   MAX_FOREIGN_ELF_BYTES,
   buildSymbolSubjectAndProvenance,
@@ -1410,6 +1411,8 @@ function traceWasmCommand(args: readonly string[]): number {
   let abortOnTrap = false;
   let mainThreadNoWait = false;
   let fixtureDir: string | null = null;
+  let outputDir: string | null = null;
+  const wasiGrants: WasiCapabilityGrant[] = [];
   const wasiArgv: string[] = [];
   let wasiTestSeed: number | null = null;
 
@@ -1589,6 +1592,22 @@ function traceWasmCommand(args: readonly string[]): number {
       const v = takeVal();
       if (v === null) return usageError("trace: --fixture-dir requires a directory path");
       fixtureDir = v;
+    } else if (flag === "--output-dir") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --output-dir requires a directory path");
+      outputDir = v;
+    } else if (flag === "--wasi-grant") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --wasi-grant requires fs-write or poll");
+      const parts = v.split(",");
+      for (let gi = 0; gi < parts.length; gi++) {
+        const g = parts[gi]!.trim();
+        if (g.length === 0) continue;
+        if (!isWasiCapabilityGrant(g)) {
+          return usageError(`trace: unknown --wasi-grant "${g}" (expected fs-write or poll)`);
+        }
+        if (wasiGrants.indexOf(g) < 0) wasiGrants.push(g);
+      }
     } else if (flag === "--argv") {
       const v = takeVal();
       if (v === null) return usageError("trace: --argv requires a string value");
@@ -1742,6 +1761,8 @@ function traceWasmCommand(args: readonly string[]): number {
     recordMemoryEvents,
     stackTop,
     fixtureDir,
+    outputDir,
+    wasiGrants: wasiGrants.length > 0 ? wasiGrants : undefined,
     argv: wasiArgv.length > 0 ? ["program", ...wasiArgv] : undefined,
     wasiTestSeed,
   });
