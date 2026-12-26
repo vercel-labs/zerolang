@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "core-arm64/memcmp_neon",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:744fdd1815419641ef653e8ec0cac15906222fa78d828299e38dd991abfc2067",
+    "aarch64/proof-card.md": "sha256:e45de936420c10c9d0aa301ef9e78ae16d2a851da5a5638a9b0bd11ddb960e9a",
+    "contract.json": "sha256:72d1d86adf69f64e9f16f2a10e6cdb30e717d2ca39c5d5d78e6b731463b32068",
+    "intent.md": "sha256:91c0993c497804f8cbcaf7d2f651b5fde2cbc5ed93ac1423f93ed2ec8a688112",
+    "src/aarch64/memcmp_neon.hex": "sha256:75ebfd9e77ff5b58faf322a0a3579d69e70aea2859c52d0d1d600181dc6f4c38",
+    "tests/public.json": "sha256:5ad97e064f7630b9b5439263ae131d40d03c75424b87084cf45b10da4911bfb8"
+  },
+  "bundle_digest": "sha256:b7020614a06bbb64c731c8b02c4a0ffcd5cc1bd2e266a5011f02c9a1654b9b26",
+  "tests_digest": "sha256:c7767dbee9c9712161c17e89f675a1a9595b68fe28999ff89c09a5336a4596f0"
+}
