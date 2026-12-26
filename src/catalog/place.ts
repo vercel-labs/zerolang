@@ -138,6 +138,138 @@ export type PosixCatalogTrustResult =
   | { readonly ok: false; readonly path: string; readonly reason: string };
 
 const MAX_POSIX_SYMLINK_HOPS = 40;
+const MAX_POSIX_TREE_DEPTH = 32;
+const MAX_POSIX_TREE_ENTRIES = 2048;
+
+/**
+ * On POSIX, verifies via `lstatSync` (without following symlinks) that `entryPath` has the
+ * expected type (`"dir"` or `"file"`), is owned by the current user or root (uid 0), and is
+ * neither group- nor world-writable (`mode & 0o022 === 0`).
+ */
+export function checkTrustedPosixEntry(
+  entryPath: string,
+  expectedKind: "dir" | "file",
+): PosixCatalogTrustResult {
+  if (process.platform === "win32" || typeof process.getuid !== "function") {
+    return { ok: true };
+  }
+  const myUid = process.getuid();
+  let lst: ReturnType<typeof lstatSync>;
+  try {
+    lst = lstatSync(entryPath);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return { ok: false, path: entryPath, reason: "cannot stat entry: " + msg };
+  }
+  if (lst.isSymbolicLink()) {
+    return { ok: false, path: entryPath, reason: "is a symbolic link (refused inside catalog)" };
+  }
+  if (expectedKind === "dir" && !lst.isDirectory()) {
+    return { ok: false, path: entryPath, reason: "is not a directory" };
+  }
+  if (expectedKind === "file" && !lst.isFile()) {
+    return { ok: false, path: entryPath, reason: "is not a regular file" };
+  }
+  if (lst.uid !== myUid && lst.uid !== 0) {
+    return {
+      ok: false,
+      path: entryPath,
+      reason: `owned by uid ${String(lst.uid)} (expected current user ${String(myUid)} or root)`,
+    };
+  }
+  if ((lst.mode & 0o022) !== 0) {
+    return {
+      ok: false,
+      path: entryPath,
+      reason: `is group- or world-writable (mode 0${(lst.mode & 0o7777).toString(8)})`,
+    };
+  }
+  return { ok: true };
+}
+
+/**
+ * On POSIX, recursively verifies every directory between `rootDir` (if provided) and `bundleDir`
+ * plus every subdirectory and regular file inside `bundleDir` via `lstatSync` (no symlinks,
+ * owned by current user or root, neither group- nor world-writable).
+ */
+export function checkTrustedPosixCatalogTree(
+  bundleDir: string,
+  rootDir?: string,
+): PosixCatalogTrustResult {
+  if (process.platform === "win32" || typeof process.getuid !== "function") {
+    return { ok: true };
+  }
+  const absBundle = resolve(bundleDir);
+  if (rootDir !== undefined) {
+    const absRoot = resolve(rootDir);
+    let cur = absBundle;
+    for (let up = 0; up < MAX_POSIX_TREE_DEPTH; up++) {
+      if (cur === absRoot) break;
+      const res = checkTrustedPosixEntry(cur, "dir");
+      if (res.ok === false) return res;
+      const parent = dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+  } else {
+    const selfRes = checkTrustedPosixEntry(absBundle, "dir");
+    if (selfRes.ok === false) return selfRes;
+  }
+
+  let visited = 0;
+  const stack: { readonly dir: string; readonly depth: number }[] = [{ dir: absBundle, depth: 0 }];
+  while (stack.length > 0) {
+    const frame = stack.pop()!;
+    if (frame.depth > MAX_POSIX_TREE_DEPTH) {
+      return { ok: false, path: frame.dir, reason: "exceeded maximum catalog directory depth" };
+    }
+    let names: string[];
+    try {
+      names = readdirSync(frame.dir);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, path: frame.dir, reason: "cannot read directory: " + msg };
+    }
+    for (let i = 0; i < names.length; i++) {
+      visited += 1;
+      if (visited > MAX_POSIX_TREE_ENTRIES) {
+        return { ok: false, path: frame.dir, reason: "exceeded maximum catalog bundle entry count" };
+      }
+      const child = join(frame.dir, names[i] as string);
+      let lst: ReturnType<typeof lstatSync>;
+      try {
+        lst = lstatSync(child);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { ok: false, path: child, reason: "cannot stat entry: " + msg };
+      }
+      if (lst.isSymbolicLink()) {
+        return { ok: false, path: child, reason: "is a symbolic link (refused inside catalog)" };
+      }
+      const myUid = process.getuid();
+      if (lst.uid !== myUid && lst.uid !== 0) {
+        return {
+          ok: false,
+          path: child,
+          reason: `owned by uid ${String(lst.uid)} (expected current user ${String(myUid)} or root)`,
+        };
+      }
+      if ((lst.mode & 0o022) !== 0) {
+        return {
+          ok: false,
+          path: child,
+          reason: `is group- or world-writable (mode 0${(lst.mode & 0o7777).toString(8)})`,
+        };
+      }
+      if (lst.isDirectory()) {
+        stack.push({ dir: child, depth: frame.depth + 1 });
+      } else if (!lst.isFile()) {
+        return { ok: false, path: child, reason: "is neither a regular file nor a directory" };
+      }
+    }
+  }
+  return { ok: true };
+}
 
 /**
  * On POSIX, walks `dirPath` left-to-right from `/` using `lstatSync` and `readlinkSync`,
@@ -448,6 +580,14 @@ export function catalogRoot(): string {
  * run in the isolated guest.
  */
 function readBundleDir(dir: string, runCases: boolean): CatalogBundle | PlacementProblem {
+  const treeTrust = checkTrustedPosixCatalogTree(dir);
+  if (treeTrust.ok === false) {
+    const msg =
+      `warning: refusing untrusted catalog bundle "${dir}" ` +
+      `(${treeTrust.path} ${treeTrust.reason})`;
+    process.stderr.write(msg + "\n");
+    return { ok: false, code: "untrusted-catalog-entry", message: msg };
+  }
   const validated = validateBundleDir(dir);
   if (validated.ok === false) {
     return { ok: false, code: validated.code, message: validated.message };
@@ -509,8 +649,49 @@ export type AuditedSyscallEntry = {
   readonly side_effect_class: string;
 };
 
-function collectBundleDirs(root: string, out: string[]): void {
-  if (existsSync(join(root, "manifest.json"))) {
+function collectBundleDirs(
+  root: string,
+  out: string[],
+  depth: number = 0,
+  onWarning?: (msg: string) => void,
+): void {
+  if (depth > MAX_POSIX_TREE_DEPTH) return;
+  const dirTrust = checkTrustedPosixEntry(root, "dir");
+  if (dirTrust.ok === false) {
+    // Only warn for subdirectories below the root (missing roots are skipped silently).
+    if (depth > 0) {
+      const msg =
+        `warning: skipping untrusted catalog directory "${root}" ` +
+        `(${dirTrust.path} ${dirTrust.reason})`;
+      if (onWarning !== undefined) onWarning(msg);
+      else process.stderr.write(msg + "\n");
+    }
+    return;
+  }
+  const manifestPath = join(root, "manifest.json");
+  let hasManifest = false;
+  try {
+    const mStat = lstatSync(manifestPath);
+    hasManifest = mStat.isFile() && !mStat.isSymbolicLink();
+    if (mStat.isSymbolicLink()) {
+      const msg = `warning: skipping untrusted catalog bundle "${root}" (${manifestPath} is a symbolic link)`;
+      if (onWarning !== undefined) onWarning(msg);
+      else process.stderr.write(msg + "\n");
+      return;
+    }
+  } catch {
+    hasManifest = false;
+  }
+  if (hasManifest) {
+    const treeTrust = checkTrustedPosixCatalogTree(root);
+    if (treeTrust.ok === false) {
+      const msg =
+        `warning: skipping untrusted catalog bundle "${root}" ` +
+        `(${treeTrust.path} ${treeTrust.reason})`;
+      if (onWarning !== undefined) onWarning(msg);
+      else process.stderr.write(msg + "\n");
+      return;
+    }
     out.push(root);
     return;
   }
@@ -522,12 +703,20 @@ function collectBundleDirs(root: string, out: string[]): void {
   }
   for (const name of entries) {
     const child = join(root, name);
+    let lst: ReturnType<typeof lstatSync>;
     try {
-      if (statSync(child).isDirectory()) {
-        collectBundleDirs(child, out);
-      }
+      lst = lstatSync(child);
     } catch {
       continue;
+    }
+    if (lst.isSymbolicLink()) {
+      const msg = `warning: skipping untrusted catalog symlink "${child}" (symlinks refused inside catalog)`;
+      if (onWarning !== undefined) onWarning(msg);
+      else process.stderr.write(msg + "\n");
+      continue;
+    }
+    if (lst.isDirectory()) {
+      collectBundleDirs(child, out, depth + 1, onWarning);
     }
   }
 }
@@ -550,9 +739,17 @@ export function auditedSyscallPrimitives(
   const dirs: string[] = [];
   collectBundleDirs(registry !== undefined ? registry.rootDir : catalogRoot(), dirs);
   for (const dir of dirs) {
+    const contractPath = join(dir, "contract.json");
+    const contractTrust = checkTrustedPosixEntry(contractPath, "file");
+    if (contractTrust.ok === false) {
+      process.stderr.write(
+        `warning: skipping untrusted catalog contract "${contractPath}" (${contractTrust.path} ${contractTrust.reason})\n`,
+      );
+      continue;
+    }
     let contractText: string;
     try {
-      contractText = readFileSync(join(dir, "contract.json"), "utf8");
+      contractText = readFileSync(contractPath, "utf8");
     } catch {
       continue;
     }
@@ -809,6 +1006,14 @@ export function resolveBundle(
 ): CatalogBundle | PlacementProblem {
   const root = registry !== undefined ? registry.rootDir : catalogRoot();
   const dir = join(root, record.id + "@" + record.version);
+  const treeTrust = checkTrustedPosixCatalogTree(dir, root);
+  if (treeTrust.ok === false) {
+    const msg =
+      `warning: refusing untrusted catalog bundle "${dir}" ` +
+      `(${treeTrust.path} ${treeTrust.reason})`;
+    process.stderr.write(msg + "\n");
+    return { ok: false, code: "untrusted-catalog-entry", message: msg };
+  }
   return resolveBundleAtDir(dir, record, registry);
 }
 

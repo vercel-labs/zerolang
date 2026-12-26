@@ -1,12 +1,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { checkTrustedPosixCatalogDir, resolveCatalogRoot } from "../src/catalog/place.ts";
+import {
+  auditedSyscallPrimitives,
+  checkTrustedPosixCatalogDir,
+  checkTrustedPosixCatalogTree,
+  createCatalogSnapshotRegistry,
+  readBundle,
+  resolveCatalogRoot,
+} from "../src/catalog/place.ts";
+import { searchCatalog } from "../src/catalog/search.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const CLI = join(ROOT, "src", "cli.ts");
@@ -241,4 +249,85 @@ test("zero catalog subcommand --help documents --catalog-dir and search/show wor
   const searchObj = JSON.parse(searchRes.stdout) as { ok: boolean; matched: number };
   assert.equal(searchObj.ok, true);
   assert.ok(searchObj.matched >= 1);
+});
+
+test("recursive catalog loading rejects world-writable (0777) bundle dirs, writable bundle files, and symlinks under a trusted root", () => {
+  if (process.platform === "win32") return;
+
+  let trustedBase = ROOT;
+  for (const candidateBase of [homedir(), ROOT]) {
+    if (checkTrustedPosixCatalogDir(candidateBase).ok) {
+      trustedBase = candidateBase;
+      break;
+    }
+  }
+  const catRoot = mkdtempSync(join(trustedBase, ".zerolang-cat-desc-"));
+  const outsideTmp = mkdtempSync(join(tmpdir(), "zerolang-cat-outside-"));
+  try {
+    chmodSync(catRoot, 0o755);
+
+    // 1. Trusted bundle under trusted root (`core/find_byte@0.0.0`, 0755 dirs, 0644 files)
+    const trustedCore = join(catRoot, "core");
+    mkdirSync(trustedCore, { recursive: true, mode: 0o755 });
+    chmodSync(trustedCore, 0o755);
+    const trustedBundle = join(trustedCore, "find_byte@0.0.0");
+    cpSync(join(ROOT, "catalog", "core", "find_byte@0.0.0"), trustedBundle, { recursive: true });
+    chmodSync(trustedBundle, 0o755);
+
+    // 2. World-writable `0777` bundle directory planted under the same trusted root
+    const evilDomain = join(catRoot, "evil");
+    mkdirSync(evilDomain, { recursive: true, mode: 0o755 });
+    chmodSync(evilDomain, 0o755);
+    const writableBundle = join(evilDomain, "find_byte@0.0.0");
+    cpSync(join(ROOT, "catalog", "core", "find_byte@0.0.0"), writableBundle, { recursive: true });
+    chmodSync(writableBundle, 0o777);
+
+    // 3. Bundle with a world-writable (`0666`) file inside a `0755` bundle directory
+    const writableFileBundle = join(evilDomain, "writable_file@0.0.0");
+    cpSync(join(ROOT, "catalog", "core", "find_byte@0.0.0"), writableFileBundle, { recursive: true });
+    chmodSync(writableFileBundle, 0o755);
+    chmodSync(join(writableFileBundle, "contract.json"), 0o666);
+
+    // 4. Symlinked domain directory inside the trusted root pointing out to `/tmp`
+    const symlinkDomain = join(catRoot, "sym_domain");
+    cpSync(join(ROOT, "catalog", "core", "find_byte@0.0.0"), join(outsideTmp, "find_byte@0.0.0"), { recursive: true });
+    symlinkSync(outsideTmp, symlinkDomain);
+
+    // Tree checks must reject all 3 untrusted subtrees and accept the trusted bundle
+    assert.equal(checkTrustedPosixCatalogTree(trustedBundle, catRoot).ok, true);
+    const res777 = checkTrustedPosixCatalogTree(writableBundle, catRoot);
+    assert.equal(res777.ok, false, "0777 bundle dir under trusted root must be rejected");
+    if (res777.ok === false) assert.match(res777.reason, /0777/);
+
+    const res666 = checkTrustedPosixCatalogTree(writableFileBundle, catRoot);
+    assert.equal(res666.ok, false, "bundle containing 0666 file must be rejected");
+    if (res666.ok === false) assert.match(res666.reason, /0666/);
+
+    const resSym = checkTrustedPosixCatalogTree(join(symlinkDomain, "find_byte@0.0.0"), catRoot);
+    assert.equal(resSym.ok, false, "symlinked domain inside catalog root must be rejected");
+    if (resSym.ok === false) assert.match(resSym.reason, /symbolic link/);
+
+    // Direct bundle load refuses the 0777 bundle and the 0666-file bundle
+    const badRead777 = readBundle(writableBundle);
+    assert.equal(badRead777.ok, false);
+    if (badRead777.ok === false) assert.equal(badRead777.code, "untrusted-catalog-entry");
+
+    const badRead666 = readBundle(writableFileBundle);
+    assert.equal(badRead666.ok, false);
+    if (badRead666.ok === false) assert.equal(badRead666.code, "untrusted-catalog-entry");
+
+    // Recursive search skips all 3 untrusted bundles while still returning the trusted bundle
+    const searchRep = searchCatalog({ catalogDir: catRoot, query: "find_byte", limit: 20 });
+    assert.equal(searchRep.ok, true);
+    assert.equal(searchRep.matches.length, 1, `expected only the 1 trusted bundle, got: ${JSON.stringify(searchRep.matches.map((m) => m.id))}`);
+    assert.equal(searchRep.matches[0]?.id, "core/find_byte");
+
+    // Audited syscall table loader recursively skips untrusted bundles without throwing or loading them
+    const reg = createCatalogSnapshotRegistry(catRoot);
+    const audited = auditedSyscallPrimitives(reg);
+    assert.equal(audited.size, 0);
+  } finally {
+    rmSync(catRoot, { recursive: true, force: true });
+    rmSync(outsideTmp, { recursive: true, force: true });
+  }
 });
