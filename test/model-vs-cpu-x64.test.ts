@@ -15,6 +15,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
+import { collectHostFeatures } from "../src/host/cpu-features.ts";
 import { decodeLeaf, type DecodedInsn } from "../src/verify/decode-x64.ts";
 import {
   evalX64Ir,
@@ -1067,7 +1068,7 @@ function buildFormCatalog(): FormSpec[] {
   return forms;
 }
 
-const AVX512_EXACT_CATALOG: readonly { formId: string; hex: string }[] = [
+const AVX512_EXACT_CATALOG: readonly { formId: string; hex: string; requiresVnni?: boolean }[] = [
   { formId: "avx512/kmovb", hex: "c5 f9 92 c8" },
   { formId: "avx512/kmovw", hex: "c5 f8 92 c8" },
   { formId: "avx512/kmovd", hex: "c5 fb 92 c8" },
@@ -1107,6 +1108,7 @@ const AVX512_EXACT_CATALOG: readonly { formId: string; hex: string }[] = [
   { formId: "avx512/vpminub", hex: "62 f1 75 48 da c2" },
   { formId: "avx512/vpmaxub", hex: "62 f1 75 48 de c2" },
   { formId: "avx512/vpmulld", hex: "62 f2 75 48 40 c2" },
+  { formId: "avx512/vpdpbusd", hex: "62 f2 75 48 50 c2", requiresVnni: true },
   { formId: "avx512/vpshufb", hex: "62 f2 75 48 00 c2" },
   { formId: "avx512/vpsrlw", hex: "62 f1 7d 48 71 d1 04" },
   { formId: "avx512/vpsrld", hex: "62 f1 7d 48 72 d1 04" },
@@ -1453,6 +1455,18 @@ test("negative control: skipped AVX-512 forms never enter real-CPU covered set a
   const hostAwareRes = evaluateRealCpuFormCoverage(["alu/add_r64_r64", "evex_cmp/vpcmpeqb"], covered, skipped, false);
   assert.equal(hostAwareRes.ok, true);
   assert.deepEqual(hostAwareRes.skipped, ["evex_cmp/vpcmpeqb"]);
+
+  // On an AVX-512 host without VNNI, only VNNI-gated forms may be skipped; base AVX-512 skips still fail closed.
+  const vnniSkipped = new Set<string>(["avx512/vpdpbusd"]);
+  const baseCovered = new Set<string>(["alu/add_r64_r64", "avx512/vpmulld"]);
+  const avx512NoVnniRes = evaluateRealCpuFormCoverage(
+    ["alu/add_r64_r64", "avx512/vpmulld", "avx512/vpdpbusd"],
+    baseCovered,
+    vnniSkipped,
+    false,
+  );
+  assert.equal(avx512NoVnniRes.ok, true);
+  assert.deepEqual(avx512NoVnniRes.skipped, ["avx512/vpdpbusd"]);
 });
 
 test("step3 model vs real x86-64 CPU: 100% of EXACT_X64_FORM_IDS verified with 0 mismatches (boundary + exhaustive 8-bit)", () => {
@@ -1480,6 +1494,7 @@ test("step3 model vs real x86-64 CPU: 100% of EXACT_X64_FORM_IDS verified with 0
   // Cover 100% of AVX-512 exact forms: verify exact lifting + IR evaluation everywhere, and execute
   // directly on real AVX-512 silicon whenever the host CPU exposes AVX-512 F/BW/CD/DQ/VL + OSXSAVE.
   const canRunAvx512 = hostSupportsAvx512();
+  const canRunAvx512Vnni = canRunAvx512 && collectHostFeatures().features.includes("avx512_vnni");
   for (const entry of AVX512_EXACT_CATALOG) {
     assert.equal(
       covered.has(entry.formId) || skippedByHostCpu.has(entry.formId),
@@ -1511,7 +1526,7 @@ test("step3 model vs real x86-64 CPU: 100% of EXACT_X64_FORM_IDS verified with 0
     };
     const irRes = evalX64Ir(lifted, modelIn);
     assert.equal(irRes.ok, true, irRes.ok ? "" : `${entry.formId}: ${irRes.message}`);
-    if (canRunAvx512 && irRes.ok) {
+    if (canRunAvx512 && (!entry.requiresVnni || canRunAvx512Vnni) && irRes.ok) {
       const tc: Avx512CpuInputCase = { regs, zmm, k, flags: ZERO_FLAGS, mem };
       const cpu = runAvx512BatchOnRealCpu(entry.hex, [tc])[0]!;
       for (let r = 0; r < 16; r++) assert.deepEqual(irRes.state.regs[r], cpu.regs[r], `${entry.formId} GPR ${String(r)}`);
@@ -1529,15 +1544,25 @@ test("step3 model vs real x86-64 CPU: 100% of EXACT_X64_FORM_IDS verified with 0
     }
   }
 
-  const requireAllOnHost = canRunAvx512 || process.env["ZERO_REQUIRE_AVX512"] === "1";
+  const requireAvx512OnHost = canRunAvx512 || process.env["ZERO_REQUIRE_AVX512"] === "1";
+  const requireVnniOnHost = canRunAvx512Vnni || process.env["ZERO_REQUIRE_AVX512_VNNI"] === "1";
+  const expectedSkippedSet = new Set<string>(
+    AVX512_EXACT_CATALOG
+      .filter((entry) => !requireAvx512OnHost || (Boolean(entry.requiresVnni) && !requireVnniOnHost))
+      .map((entry) => entry.formId),
+  );
+  const expectedSkipped = EXACT_X64_FORM_IDS.filter((id) => expectedSkippedSet.has(id));
+  const requireAllOnHost = requireAvx512OnHost && requireVnniOnHost;
   const covRes = evaluateRealCpuFormCoverage(EXACT_X64_FORM_IDS, covered, skippedByHostCpu, requireAllOnHost);
   assert.deepEqual(covRes.untested, [], `untested exact-tier forms: ${covRes.untested.join(", ")}`);
+  assert.deepEqual(
+    covRes.skipped,
+    expectedSkipped,
+    `unexpected skipped AVX-512 exact-tier forms on host: ${covRes.skipped.join(", ")}`,
+  );
+  assert.equal(covered.size + skippedByHostCpu.size, EXACT_X64_FORM_IDS.length);
   if (requireAllOnHost) {
-    assert.deepEqual(covRes.skipped, [], `skipped AVX-512 exact-tier forms on required host: ${covRes.skipped.join(", ")}`);
     assert.equal(covered.size, EXACT_X64_FORM_IDS.length);
-  } else {
-    assert.equal(covered.size + skippedByHostCpu.size, EXACT_X64_FORM_IDS.length);
-    assert.equal(skippedByHostCpu.size, AVX512_EXACT_CATALOG.length);
   }
   assert.ok(totalExecutions >= 500000, `expected >= 500,000 real-CPU executions, got ${String(totalExecutions)}`);
 });

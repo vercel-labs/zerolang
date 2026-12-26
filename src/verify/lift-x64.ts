@@ -1315,8 +1315,13 @@ function liftAvx512OrBzhi(insn: DecodedInsn, nextOffset: number): LiftedInsn | n
     return null;
   }
 
-  // EVEX integer instructions (`evex_gather` intentionally stays havoc)
-  if (!insn.opClass.startsWith("evex_") || insn.opClass === "evex_gather") {
+  // EVEX integer instructions (`evex_gather`, `evex_cvt`, `evex_fp_arith` intentionally stay havoc)
+  if (
+    !insn.opClass.startsWith("evex_") ||
+    insn.opClass === "evex_gather" ||
+    insn.opClass === "evex_cvt" ||
+    insn.opClass === "evex_fp_arith"
+  ) {
     return null;
   }
   const maskReg = insn.evexMask !== undefined && insn.evexMask >= 1 && insn.evexMask <= 7 ? insn.evexMask : undefined;
@@ -1395,6 +1400,38 @@ function liftAvx512OrBzhi(insn: DecodedInsn, nextOffset: number): LiftedInsn | n
       }
     }
     return null;
+  }
+
+  // EVEX VNNI `vpdpbusd dst, src1, src2/m`: 4-way u8*s8 dot-product accumulate into 32-bit lanes of dst.
+  if (insn.opClass === "evex_arith" && insn.opName === "vpdpbusd" && isVecName(insn.dstReg) && isVecName(insn.srcReg)) {
+    const width = evexVecWidthOf(insn.opWidth);
+    if (width === null) return null;
+    const bytes = (width / 8) as 16 | 32 | 64;
+    const rhs: IrVecExpr | null =
+      mem !== null && mem.kind === "read"
+        ? { kind: "vecLoad", addr: memToAddr(mem, nextOffset), bytes, maskReg, zeroing, elemBits: 32 }
+        : isVecName(insn.srcReg2)
+          ? { kind: "vecReg", reg: insn.srcReg2 as string, width }
+          : null;
+    if (rhs === null) return null;
+    return makeExact(insn, [
+      {
+        kind: "writeVec",
+        reg: insn.dstReg as string,
+        width,
+        preserveUpper128: false,
+        value: {
+          kind: "vecDpbusd",
+          width,
+          acc: { kind: "vecReg", reg: insn.dstReg as string, width },
+          a: { kind: "vecReg", reg: insn.srcReg as string, width },
+          b: rhs,
+        },
+        maskReg,
+        zeroing,
+        elemBits: 32,
+      },
+    ]);
   }
 
   // EVEX three-operand bitwise, arith, shuffle, variable shift
@@ -2331,6 +2368,11 @@ function collectVecExprSemantics(expr: IrVecExpr, reads: string[], mems: MemAcce
     case "vecZxwd":
     case "vecExtract128":
       collectVecExprSemantics(expr.a, reads, mems, leaWidthBytes);
+      return;
+    case "vecDpbusd":
+      collectVecExprSemantics(expr.acc, reads, mems, leaWidthBytes);
+      collectVecExprSemantics(expr.a, reads, mems, leaWidthBytes);
+      collectVecExprSemantics(expr.b, reads, mems, leaWidthBytes);
       return;
     case "vecBroadcastGpr":
       collectExprSemantics(expr.val, reads, mems, leaWidthBytes);
@@ -3354,6 +3396,7 @@ export const EXACT_X64_FORM_IDS: readonly string[] = [
   "avx512/vpminub",
   "avx512/vpmaxub",
   "avx512/vpmulld",
+  "avx512/vpdpbusd",
   "avx512/vpshufb",
   "avx512/vpsrlw",
   "avx512/vpsrld",

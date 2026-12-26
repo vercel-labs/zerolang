@@ -1017,6 +1017,11 @@ const VECTOR_FORMS_O: readonly VecFormO[] = [
   { map: 3, opcode: 0x3e, pp: 1, w: 0, mnemonic: "vpcmpub", layout: "vcmp_to_mask", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x29, pp: 2, w: 0, mnemonic: "vpmovb2m", layout: "vmov_to_mask", encoding: "evex", ll: 0 },
   { map: 2, opcode: 0x90, pp: 1, w: 0, mnemonic: "vpgatherdd", layout: "vgather_dd", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x50, pp: 1, w: 0, mnemonic: "vpdpbusd", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0x13, pp: 1, w: 0, mnemonic: "vcvtph2ps", layout: "vpmovzxwd", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x5b, pp: 0, w: 0, mnemonic: "vcvtdq2ps", layout: "vload", encoding: "evex", ll: 0 },
+  { map: 1, opcode: 0x59, pp: 0, w: 0, mnemonic: "vmulps", layout: "vec3", encoding: "evex", ll: 0 },
+  { map: 2, opcode: 0xb8, pp: 1, w: 0, mnemonic: "vfmadd231ps", layout: "vec3", encoding: "evex", ll: 0 },
 ];
 
 /** The 0F 38 three-byte map: SSSE3, SSE4.1, and SSE4.2 (`crc32` under `F2`, packed ops under `66`). */
