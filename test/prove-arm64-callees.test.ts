@@ -1391,7 +1391,6 @@ test("Security Review finding (b): AArch64 interprocedural proof checks callee m
           { op: "ule", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 50 } },
         ],
         ensures: [
-          { op: "mem_unchanged_all" },
           { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 1 } } },
         ],
       }),
