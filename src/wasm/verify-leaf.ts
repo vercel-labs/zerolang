@@ -93,6 +93,11 @@ const MAX_CTRL_DEPTH = 256;
 const MAX_TABLE_ELEMENTS = 65536;
 export const MAX_WASM_SUB_REGIONS = 256;
 export const MAX_WASM_SUB_REGIONS_FILE_BYTES = 256 * 1024;
+export const MAX_WASM_STRUCT_TYPES = 64;
+export const MAX_WASM_STRUCT_FIELDS = 64;
+export const MAX_WASM_STRUCT_PARAMS = 64;
+export const MAX_WASM_STRUCT_BOUNDS_FILE_BYTES = 256 * 1024;
+export const MAX_WASM_ALLOWED_IMPORTS = 128;
 
 const VAL_UNKNOWN = 0;
 const VAL_I32 = 0x7f;
@@ -119,6 +124,8 @@ export type WasmCalleeSpec = {
   browserHostImport?: BrowserHostImportSpec;
   /** Statically proved worst-case cumulative `memory.grow` pages across this callee and its callees. */
   maxGrowPages?: number;
+  /** True when this callee is a foreign host import explicitly allowlisted in patch mode. */
+  allowedForeignImport?: boolean;
 };
 
 export type WasmCallContext = {
@@ -137,6 +144,49 @@ export type WasmMemorySubRegion = {
   access: WasmMemorySubRegionAccess;
 };
 
+export type WasmStructAccess = "read" | "read_write";
+
+export type WasmStructPointerField = {
+  offset: number;
+  target: string;
+};
+
+export type WasmStructIntField = {
+  offset: number;
+  width: 1 | 2 | 4;
+  lo: number;
+  hi: number;
+};
+
+export type WasmStructTypeSpec = {
+  name: string;
+  size: number;
+  access: WasmStructAccess;
+  pointerFields: readonly WasmStructPointerField[];
+  intFields: readonly WasmStructIntField[];
+};
+
+export type WasmParamStructBinding = {
+  param: number;
+  struct: string;
+};
+
+export type WasmStructBoundsSpec = {
+  params: readonly WasmParamStructBinding[];
+  structs: readonly WasmStructTypeSpec[];
+};
+
+export type WasmStructBoundAssumption = {
+  params: readonly { param: number; struct: string }[];
+  structs: readonly {
+    name: string;
+    size: number;
+    access: WasmStructAccess;
+    pointerFields: number;
+    intFields: number;
+  }[];
+};
+
 export type WasmMemoryAccessKind =
   | "read"
   | "write"
@@ -149,6 +199,11 @@ export type WasmLeafAssumptions = {
   entryAbiGranted: boolean;
   ptrAlign: 1 | 2 | 4 | 8;
   workerOnly: boolean;
+  patchMode?: boolean;
+  allowedImports?: readonly string[];
+  assumedCallees?: readonly number[];
+  hostMemoryUnboundedMax?: boolean;
+  structBounds?: WasmStructBoundAssumption;
 };
 
 export type WasmEntryAbiPrecondition =
@@ -180,6 +235,7 @@ export type WasmLeafVerifyOptions = {
   memoryPages?: number;
   memoryMaxPages?: number;
   memorySubRegions?: readonly WasmMemorySubRegion[];
+  structBounds?: WasmStructBoundsSpec | null;
   callContext?: WasmCallContext | null;
   tables?: readonly WasmTableBound[];
   declaredFuncs?: readonly number[];
@@ -366,7 +422,7 @@ type CmpMeta = {
 };
 
 type AbsVal = {
-  kind: "ptr" | "len" | "int" | "ref" | "top";
+  kind: "ptr" | "len" | "int" | "ref" | "struct_ptr" | "top";
   width: 32 | 64;
   lo: number;
   hi: number;
@@ -377,6 +433,9 @@ type AbsVal = {
   alignMod: AlignMod;
   alignMask: AlignMaskMeta | null;
   cmp: CmpMeta | null;
+  structName?: string;
+  structSize?: number;
+  structAccess?: WasmStructAccess;
 };
 
 function makeTop(width: 32 | 64 = 32, alignMod: AlignMod = 1): AbsVal {
@@ -565,8 +624,47 @@ function makeLen(lo: number, hi: number, localIdx = -1, localVersion = -1, width
   };
 }
 
-function cloneAbs(v: AbsVal): AbsVal {
+function makeStructPtr(
+  structName: string,
+  structSize: number,
+  structAccess: WasmStructAccess,
+  offLo: number,
+  offHi: number,
+  localIdx = -1,
+  localVersion = -1,
+  width: 32 | 64 = 32,
+  alignMod: AlignMod = 1,
+): AbsVal {
+  if (
+    !Number.isSafeInteger(offLo) ||
+    !Number.isSafeInteger(offHi) ||
+    offLo < 0 ||
+    offHi < offLo ||
+    offHi > structSize ||
+    (width === 64 && offHi > SAFE_U64_MAX)
+  ) {
+    return makeTop(width, alignMod);
+  }
   return {
+    kind: "struct_ptr",
+    width,
+    lo: offLo,
+    hi: offHi,
+    maxMinusLen: null,
+    localIdx,
+    localVersion,
+    localOffset: 0,
+    alignMod,
+    alignMask: null,
+    cmp: null,
+    structName,
+    structSize,
+    structAccess,
+  };
+}
+
+function cloneAbs(v: AbsVal): AbsVal {
+  const out: AbsVal = {
     kind: v.kind,
     width: v.width,
     lo: v.lo,
@@ -579,6 +677,12 @@ function cloneAbs(v: AbsVal): AbsVal {
     alignMask: v.alignMask,
     cmp: v.cmp,
   };
+  if (v.kind === "struct_ptr") {
+    out.structName = v.structName;
+    out.structSize = v.structSize;
+    out.structAccess = v.structAccess;
+  }
+  return out;
 }
 
 function joinAbs(a: AbsVal, b: AbsVal): AbsVal {
@@ -591,6 +695,29 @@ function joinAbs(a: AbsVal, b: AbsVal): AbsVal {
   const width: 32 | 64 = a.width === 64 || b.width === 64 ? 64 : 32;
   const joinedAlign = a.width === b.width ? minAlign(a.alignMod, b.alignMod) : 1;
   if (a.kind === "top" || b.kind === "top" || a.width !== b.width) return makeTop(width, joinedAlign);
+  if (a.kind === "struct_ptr" && b.kind === "struct_ptr") {
+    if (
+      a.structName !== undefined &&
+      a.structName === b.structName &&
+      a.structSize !== undefined &&
+      a.structSize === b.structSize &&
+      a.structAccess !== undefined &&
+      a.structAccess === b.structAccess
+    ) {
+      return makeStructPtr(
+        a.structName,
+        a.structSize,
+        a.structAccess,
+        a.lo < b.lo ? a.lo : b.lo,
+        a.hi > b.hi ? a.hi : b.hi,
+        a.localIdx === b.localIdx ? a.localIdx : -1,
+        -1,
+        width,
+        joinedAlign,
+      );
+    }
+    return makeTop(width, joinedAlign);
+  }
   const maxMinusLen =
     a.maxMinusLen !== null && b.maxMinusLen !== null
       ? (a.maxMinusLen > b.maxMinusLen ? a.maxMinusLen : b.maxMinusLen)
@@ -1337,6 +1464,291 @@ export function parseWasmMemorySubRegionsJson(
   return validateSubRegionsStructure(parsed, allow64);
 }
 
+export function validateWasmAllowedImports(
+  rawImports: readonly string[] | undefined,
+): { ok: true; imports: string[] } | { ok: false; message: string } {
+  if (rawImports === undefined || rawImports.length === 0) {
+    return { ok: true, imports: [] };
+  }
+  if (rawImports.length > MAX_WASM_ALLOWED_IMPORTS) {
+    return {
+      ok: false,
+      message: `allowed foreign imports exceed cap of ${String(MAX_WASM_ALLOWED_IMPORTS)} entries`,
+    };
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (let i = 0; i < rawImports.length; i++) {
+    const entry = rawImports[i] as string;
+    const dot = entry.indexOf(".");
+    if (dot <= 0 || dot >= entry.length - 1) {
+      return {
+        ok: false,
+        message: `invalid --allow-import "${entry}": expected exact "<module>.<name>"`,
+      };
+    }
+    for (let c = 0; c < entry.length; c++) {
+      const ch = entry.charCodeAt(c);
+      if (ch <= 0x20 || ch === 0x7f || ch === 0x2a) {
+        return {
+          ok: false,
+          message: `invalid --allow-import "${entry}": wildcards and control/whitespace characters are disallowed`,
+        };
+      }
+    }
+    if (seen.has(entry)) {
+      return { ok: false, message: `duplicate --allow-import "${entry}"` };
+    }
+    seen.add(entry);
+    out.push(entry);
+  }
+  out.sort();
+  return { ok: true, imports: out };
+}
+
+function validateWasmStructBoundsStructure(
+  spec: WasmStructBoundsSpec,
+  allow64: boolean,
+): { ok: true; bounds: WasmStructBoundsSpec } | { ok: false; message: string } {
+  const ptrWidth = allow64 ? 8 : 4;
+  const maxStructSize = allow64 ? SAFE_U64_MAX : U32_MAX;
+  if (spec.structs.length === 0) {
+    return { ok: false, message: 'struct-bounds JSON requires at least one entry in "structs"' };
+  }
+  if (spec.structs.length > MAX_WASM_STRUCT_TYPES) {
+    return {
+      ok: false,
+      message: `struct-bounds JSON exceeds cap of ${String(MAX_WASM_STRUCT_TYPES)} struct types`,
+    };
+  }
+  if (spec.params.length === 0) {
+    return { ok: false, message: 'struct-bounds JSON requires at least one entry in "params"' };
+  }
+  if (spec.params.length > MAX_WASM_STRUCT_PARAMS) {
+    return {
+      ok: false,
+      message: `struct-bounds JSON exceeds cap of ${String(MAX_WASM_STRUCT_PARAMS)} param bindings`,
+    };
+  }
+  const byName = new Map<string, WasmStructTypeSpec>();
+  for (let i = 0; i < spec.structs.length; i++) {
+    const s = spec.structs[i]!;
+    if (s.name.length === 0 || s.name.length > 64) {
+      return { ok: false, message: `struct entry ${String(i)} must have a non-empty name (<= 64 chars)` };
+    }
+    if (byName.has(s.name)) {
+      return { ok: false, message: `duplicate struct name "${s.name}" in struct-bounds JSON` };
+    }
+    if (!Number.isSafeInteger(s.size) || s.size < 1 || s.size > maxStructSize) {
+      return { ok: false, message: `struct "${s.name}" size must be in [1, ${String(maxStructSize)}]` };
+    }
+    if (s.access !== "read" && s.access !== "read_write") {
+      return { ok: false, message: `struct "${s.name}" access must be "read" or "read_write"` };
+    }
+    if (s.pointerFields.length > MAX_WASM_STRUCT_FIELDS) {
+      return { ok: false, message: `struct "${s.name}" exceeds cap of ${String(MAX_WASM_STRUCT_FIELDS)} pointerFields` };
+    }
+    if (s.intFields.length > MAX_WASM_STRUCT_FIELDS) {
+      return { ok: false, message: `struct "${s.name}" exceeds cap of ${String(MAX_WASM_STRUCT_FIELDS)} intFields` };
+    }
+    byName.set(s.name, s);
+  }
+  for (let i = 0; i < spec.structs.length; i++) {
+    const s = spec.structs[i]!;
+    const seenPtrOffsets = new Set<number>();
+    for (let j = 0; j < s.pointerFields.length; j++) {
+      const pf = s.pointerFields[j]!;
+      if (!Number.isSafeInteger(pf.offset) || pf.offset < 0 || pf.offset > s.size - ptrWidth) {
+        return {
+          ok: false,
+          message: `struct "${s.name}" pointerField[${String(j)}] offset ${String(pf.offset)} + ${String(ptrWidth)} exceeds size ${String(s.size)}`,
+        };
+      }
+      if (seenPtrOffsets.has(pf.offset)) {
+        return { ok: false, message: `struct "${s.name}" has duplicate pointerField at offset ${String(pf.offset)}` };
+      }
+      if (!byName.has(pf.target)) {
+        return { ok: false, message: `struct "${s.name}" pointerField[${String(j)}] references unknown target struct "${pf.target}"` };
+      }
+      seenPtrOffsets.add(pf.offset);
+    }
+    const seenIntKeys = new Set<string>();
+    for (let j = 0; j < s.intFields.length; j++) {
+      const inf = s.intFields[j]!;
+      if (inf.width !== 1 && inf.width !== 2 && inf.width !== 4) {
+        return { ok: false, message: `struct "${s.name}" intField[${String(j)}] width must be 1, 2, or 4` };
+      }
+      if (!Number.isSafeInteger(inf.offset) || inf.offset < 0 || inf.offset > s.size - inf.width) {
+        return {
+          ok: false,
+          message: `struct "${s.name}" intField[${String(j)}] offset ${String(inf.offset)} + ${String(inf.width)} exceeds size ${String(s.size)}`,
+        };
+      }
+      const maxVal = inf.width === 1 ? 0xff : inf.width === 2 ? 0xffff : U32_MAX;
+      if (
+        !Number.isSafeInteger(inf.lo) ||
+        !Number.isSafeInteger(inf.hi) ||
+        inf.lo < 0 ||
+        inf.hi < inf.lo ||
+        inf.hi > maxVal
+      ) {
+        return {
+          ok: false,
+          message: `struct "${s.name}" intField[${String(j)}] bounds [${String(inf.lo)}, ${String(inf.hi)}] invalid for width ${String(inf.width)}`,
+        };
+      }
+      const key = String(inf.offset) + ":" + String(inf.width);
+      if (seenIntKeys.has(key)) {
+        return { ok: false, message: `struct "${s.name}" has duplicate intField at offset ${String(inf.offset)} width ${String(inf.width)}` };
+      }
+      if (inf.width === ptrWidth && seenPtrOffsets.has(inf.offset)) {
+        return { ok: false, message: `struct "${s.name}" offset ${String(inf.offset)} cannot be both a pointerField and an intField` };
+      }
+      seenIntKeys.add(key);
+    }
+  }
+  const seenParams = new Set<number>();
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i]!;
+    if (!Number.isSafeInteger(p.param) || p.param < 0 || p.param >= 256) {
+      return { ok: false, message: `param binding ${String(i)} has invalid param index ${String(p.param)}` };
+    }
+    if (seenParams.has(p.param)) {
+      return { ok: false, message: `duplicate struct binding for param ${String(p.param)}` };
+    }
+    if (!byName.has(p.struct)) {
+      return { ok: false, message: `param ${String(p.param)} references unknown struct "${p.struct}"` };
+    }
+    seenParams.add(p.param);
+  }
+  return { ok: true, bounds: spec };
+}
+
+export function parseWasmStructBoundsJson(
+  text: string,
+  allow64: boolean = false,
+): { ok: true; bounds: WasmStructBoundsSpec } | { ok: false; message: string } {
+  const doc = parseJson(text);
+  if (doc.ok === false) {
+    return { ok: false, message: `invalid struct-bounds JSON: ${doc.message}` };
+  }
+  const root = asObj(doc.value);
+  if (root === null) {
+    return { ok: false, message: 'struct-bounds JSON must be an object { "params": [...], "structs": [...] }' };
+  }
+  for (let i = 0; i < root.keys.length; i++) {
+    const k = root.keys[i] as string;
+    if (k !== "params" && k !== "structs") {
+      return { ok: false, message: `unexpected key "${k}" in struct-bounds JSON` };
+    }
+  }
+  const rawParams = asArr(objGet(root, "params"));
+  const rawStructs = asArr(objGet(root, "structs"));
+  if (rawParams === null || rawStructs === null) {
+    return { ok: false, message: 'struct-bounds JSON requires "params" and "structs" arrays' };
+  }
+  const params: WasmParamStructBinding[] = [];
+  for (let i = 0; i < rawParams.length; i++) {
+    const entry = asObj(rawParams[i] ?? null);
+    if (entry === null) {
+      return { ok: false, message: `struct-bounds params[${String(i)}] must be an object` };
+    }
+    for (let k = 0; k < entry.keys.length; k++) {
+      const key = entry.keys[k] as string;
+      if (key !== "param" && key !== "struct") {
+        return { ok: false, message: `unexpected key "${key}" in struct-bounds params[${String(i)}]` };
+      }
+    }
+    const paramIdx = asSafeInt(objGet(entry, "param"));
+    const structName = asString(objGet(entry, "struct"));
+    if (paramIdx === null || structName === null) {
+      return { ok: false, message: `struct-bounds params[${String(i)}] requires { param, struct }` };
+    }
+    params.push({ param: paramIdx, struct: structName });
+  }
+  const structs: WasmStructTypeSpec[] = [];
+  for (let i = 0; i < rawStructs.length; i++) {
+    const entry = asObj(rawStructs[i] ?? null);
+    if (entry === null) {
+      return { ok: false, message: `struct-bounds structs[${String(i)}] must be an object` };
+    }
+    for (let k = 0; k < entry.keys.length; k++) {
+      const key = entry.keys[k] as string;
+      if (key !== "name" && key !== "size" && key !== "access" && key !== "pointerFields" && key !== "intFields") {
+        return { ok: false, message: `unexpected key "${key}" in struct-bounds structs[${String(i)}]` };
+      }
+    }
+    const name = asString(objGet(entry, "name"));
+    const size = asSafeInt(objGet(entry, "size"));
+    const hasAccessKey = entry.keys.indexOf("access") >= 0;
+    const rawAccess = objGet(entry, "access");
+    const access = !hasAccessKey ? "read_write" : asString(rawAccess);
+    if (name === null || size === null || (access !== "read" && access !== "read_write")) {
+      return {
+        ok: false,
+        message: `struct-bounds structs[${String(i)}] requires { name, size, access?: "read" | "read_write" }`,
+      };
+    }
+    const pointerFields: WasmStructPointerField[] = [];
+    if (entry.keys.indexOf("pointerFields") >= 0) {
+      const arr = asArr(objGet(entry, "pointerFields"));
+      if (arr === null) {
+        return { ok: false, message: `struct "${name}" pointerFields must be an array` };
+      }
+      for (let j = 0; j < arr.length; j++) {
+        const pf = asObj(arr[j] ?? null);
+        if (pf === null) {
+          return { ok: false, message: `struct "${name}" pointerFields[${String(j)}] must be an object` };
+        }
+        for (let k = 0; k < pf.keys.length; k++) {
+          const key = pf.keys[k] as string;
+          if (key !== "offset" && key !== "target") {
+            return { ok: false, message: `unexpected key "${key}" in struct "${name}" pointerFields[${String(j)}]` };
+          }
+        }
+        const offset = asSafeInt(objGet(pf, "offset"));
+        const target = asString(objGet(pf, "target"));
+        if (offset === null || target === null) {
+          return { ok: false, message: `struct "${name}" pointerFields[${String(j)}] requires { offset, target }` };
+        }
+        pointerFields.push({ offset, target });
+      }
+    }
+    const intFields: WasmStructIntField[] = [];
+    if (entry.keys.indexOf("intFields") >= 0) {
+      const arr = asArr(objGet(entry, "intFields"));
+      if (arr === null) {
+        return { ok: false, message: `struct "${name}" intFields must be an array` };
+      }
+      for (let j = 0; j < arr.length; j++) {
+        const inf = asObj(arr[j] ?? null);
+        if (inf === null) {
+          return { ok: false, message: `struct "${name}" intFields[${String(j)}] must be an object` };
+        }
+        for (let k = 0; k < inf.keys.length; k++) {
+          const key = inf.keys[k] as string;
+          if (key !== "offset" && key !== "width" && key !== "lo" && key !== "hi") {
+            return { ok: false, message: `unexpected key "${key}" in struct "${name}" intFields[${String(j)}]` };
+          }
+        }
+        const offset = asSafeInt(objGet(inf, "offset"));
+        const width = asSafeInt(objGet(inf, "width"));
+        const lo = asSafeInt(objGet(inf, "lo"));
+        const hi = asSafeInt(objGet(inf, "hi"));
+        if (offset === null || (width !== 1 && width !== 2 && width !== 4) || lo === null || hi === null) {
+          return {
+            ok: false,
+            message: `struct "${name}" intFields[${String(j)}] requires { offset, width: 1|2|4, lo, hi }`,
+          };
+        }
+        intFields.push({ offset, width, lo, hi });
+      }
+    }
+    structs.push({ name, size, access, pointerFields, intFields });
+  }
+  return validateWasmStructBoundsStructure({ params, structs }, allow64);
+}
+
 function validateSubRegions(
   regions: readonly WasmMemorySubRegion[] | undefined,
   memBytes: number,
@@ -1478,6 +1890,55 @@ function checkMemoryAccess(
   const addrRoom = memBytes - width - memOffset;
   const maxAddrBound = isMemory64 ? SAFE_U64_MAX : maxEnd32;
 
+  if (addr.kind === "struct_ptr") {
+    const structSize = addr.structSize ?? 0;
+    const structName = addr.structName ?? "<unknown>";
+    const structAccess = addr.structAccess ?? "read";
+    const isWriteAccess =
+      accessKind === "write" ||
+      accessKind === "atomic_write" ||
+      accessKind === "atomic_rmw" ||
+      accessKind === "atomic_wait_notify";
+    if (isWriteAccess && structAccess !== "read_write") {
+      return {
+        code: "memory-region-violation",
+        message: `${insn.mnemonic} writes through read-only struct "${structName}"`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-regions",
+      };
+    }
+    if (!isMemory64 && addr.hi + memOffset + width > U32_MAX) {
+      return {
+        code: "memory-wrap-unsafe",
+        message: `struct "${structName}" access upper bound ${String(addr.hi)} + offset ${String(memOffset)} + width ${String(width)} can wrap 32 bits`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-bounds",
+      };
+    }
+    if (
+      addr.lo >= 0 &&
+      addr.hi >= addr.lo &&
+      width <= structSize &&
+      memOffset <= structSize - width &&
+      addr.hi <= structSize - width - memOffset &&
+      addr.hi <= maxAddrBound - memOffset - width
+    ) {
+      if (subRegions.length > 0) {
+        return checkSubRegionRange(0, memBytes, accessKind, subRegions, insn);
+      }
+      return null;
+    }
+    return {
+      code: "memory-out-of-bounds",
+      message: `memory access ${insn.mnemonic} (width ${String(width)}, offset ${String(memOffset)}, base upper ${String(addr.hi)}) exceeds assumed struct "${structName}" bounds (${String(structSize)} bytes)`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
+
   if (addr.kind === "ptr") {
     const withinByRel = addr.maxMinusLen !== null && addr.maxMinusLen + memOffset + width <= 0;
     const withinByLenLo = lenLo >= memOffset + width && addr.hi <= lenLo - memOffset - width;
@@ -1572,6 +2033,42 @@ function checkBulkMemoryRange(
   }
   const maxEnd32 = U32_MAX + 1;
   const maxAddrBound = isMemory64 ? SAFE_U64_MAX : maxEnd32;
+  if (base.kind === "struct_ptr") {
+    const structSize = base.structSize ?? 0;
+    const structName = base.structName ?? "<unknown>";
+    const structAccess = base.structAccess ?? "read";
+    if (accessKind === "write" && structAccess !== "read_write") {
+      return {
+        code: "memory-region-violation",
+        message: `${insn.mnemonic} writes through read-only struct "${structName}"`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-regions",
+      };
+    }
+    if (!isMemory64 && base.hi + count.hi > U32_MAX) {
+      return {
+        code: "memory-wrap-unsafe",
+        message: `${insn.mnemonic} struct "${structName}" range upper bound (${String(base.hi)} + ${String(count.hi)}) can wrap 32 bits`,
+        offset: insn.offset,
+        bytesHex: insn.bytesHex,
+        invariant: "memory-bounds",
+      };
+    }
+    if (count.hi <= structSize && base.hi <= structSize - count.hi && count.hi <= maxAddrBound - base.hi) {
+      if (subRegions.length > 0) {
+        return checkSubRegionRange(0, memBytes, accessKind, subRegions, insn);
+      }
+      return null;
+    }
+    return {
+      code: "memory-out-of-bounds",
+      message: `${insn.mnemonic} range exceeds assumed struct "${structName}" bounds (${String(structSize)} bytes)`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
   if (base.kind === "ptr") {
     if (base.lo === 0 && base.hi === 0 && count.maxMinusLen !== null && count.maxMinusLen <= 0 && maxInputBytes <= memBytes) {
       if (subRegions.length > 0) {
@@ -1859,6 +2356,16 @@ function evalI32Add(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
   if (a.kind === "int" && b.kind === "int" && a.lo === a.hi && b.lo === b.hi) {
     return makeConst((a.lo + b.lo) >>> 0);
   }
+  if (a.kind === "struct_ptr" && (b.kind === "int" || b.kind === "len")) {
+    const sSize = a.structSize ?? 0;
+    if (a.structName === undefined || a.structAccess === undefined || a.hi + b.hi > U32_MAX || a.hi + b.hi > sSize) {
+      return makeTop(32, al);
+    }
+    return makeStructPtr(a.structName, sSize, a.structAccess, a.lo + b.lo, a.hi + b.hi, -1, -1, 32, al);
+  }
+  if ((a.kind === "int" || a.kind === "len") && b.kind === "struct_ptr") {
+    return evalI32Add(b, a, maxInputBytes);
+  }
   if (a.kind === "ptr" && (b.kind === "int" || b.kind === "len")) {
     if (a.hi + b.hi > U32_MAX) return makeTop(32, al);
     let newMaxMinusLen: number | null = null;
@@ -2011,6 +2518,21 @@ function evalI64Add(a: AbsVal, b: AbsVal, maxInputBytes: number): AbsVal {
       return makeConst64(a.lo + b.lo);
     }
     return makeTop(64, al);
+  }
+  if (a.kind === "struct_ptr" && (b.kind === "int" || b.kind === "len")) {
+    const sSize = a.structSize ?? 0;
+    if (
+      a.structName === undefined ||
+      a.structAccess === undefined ||
+      a.hi > SAFE_U64_MAX - b.hi ||
+      a.hi + b.hi > sSize
+    ) {
+      return makeTop(64, al);
+    }
+    return makeStructPtr(a.structName, sSize, a.structAccess, a.lo + b.lo, a.hi + b.hi, -1, -1, 64, al);
+  }
+  if ((a.kind === "int" || a.kind === "len") && b.kind === "struct_ptr") {
+    return evalI64Add(b, a, maxInputBytes);
   }
   if (a.kind === "ptr" && (b.kind === "int" || b.kind === "len")) {
     if (a.hi > SAFE_U64_MAX - b.hi) return makeTop(64, al);
@@ -3127,6 +3649,7 @@ function verifyFunctionBody(
   entryPrecondition: WasmEntryAbiPrecondition | null = null,
   allowBoundedMemoryGrow: boolean = false,
   allowRelaxedSimd: boolean = false,
+  structBounds: WasmStructBoundsSpec | null = null,
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
   const allowSimd = profile.simd;
   const allowThreads = profile.threads === true;
@@ -3249,6 +3772,56 @@ function verifyFunctionBody(
   // `entryPrecondition` (contract-derived) or `grantLeafAbiBounds` (CLI default on non-catalog leaves).
   // Never infer `(ptr, len <= 4096)` when `entryPrecondition` is `{ kind: "none" }`.
   const abiParamType: WasmValType = isMemory64 ? "i64" : "i32";
+  const structByName = new Map<string, WasmStructTypeSpec>();
+  const paramStructMap = new Map<number, WasmStructTypeSpec>();
+  if (structBounds !== null) {
+    const structCheck = validateWasmStructBoundsStructure(structBounds, isMemory64);
+    if (structCheck.ok === false) {
+      return {
+        ok: false,
+        failure: {
+          code: "invalid-struct-bounds",
+          message: structCheck.message,
+          offset: 0,
+          bytesHex: null,
+          invariant: "memory-bounds",
+        },
+      };
+    }
+    for (let i = 0; i < structBounds.structs.length; i++) {
+      const s = structBounds.structs[i]!;
+      structByName.set(s.name, s);
+    }
+    for (let i = 0; i < structBounds.params.length; i++) {
+      const pb = structBounds.params[i]!;
+      if (pb.param >= sig.params.length) {
+        return {
+          ok: false,
+          failure: {
+            code: "invalid-struct-bounds",
+            message: `struct-bounds param ${String(pb.param)} out of range for function with ${String(sig.params.length)} parameter(s)`,
+            offset: 0,
+            bytesHex: null,
+            invariant: "memory-bounds",
+          },
+        };
+      }
+      if (sig.params[pb.param] !== abiParamType) {
+        return {
+          ok: false,
+          failure: {
+            code: "invalid-struct-bounds",
+            message: `struct-bounds param ${String(pb.param)} requires ${abiParamType} parameter, got ${sig.params[pb.param] as string}`,
+            offset: 0,
+            bytesHex: null,
+            invariant: "memory-bounds",
+          },
+        };
+      }
+      paramStructMap.set(pb.param, structByName.get(pb.struct)!);
+    }
+  }
+
   let ptrParamIdx = -1;
   let lenLocalIdx = -1;
   let effectivePtrAlign: AlignMod = ptrAlign;
@@ -3277,11 +3850,23 @@ function verifyFunctionBody(
           },
         };
       }
+      if (paramStructMap.has(entryPrecondition.ptrParam) || paramStructMap.has(entryPrecondition.lenParam)) {
+        return {
+          ok: false,
+          failure: {
+            code: "invalid-struct-bounds",
+            message: "struct-bounds parameter cannot overlap ptr_len entry precondition",
+            offset: 0,
+            bytesHex: null,
+            invariant: "memory-bounds",
+          },
+        };
+      }
       ptrParamIdx = entryPrecondition.ptrParam;
       lenLocalIdx = entryPrecondition.lenParam;
       effectivePtrAlign = entryPrecondition.ptrAlign;
     }
-  } else {
+  } else if (structBounds === null) {
     const isPtrLenAbi =
       grantLeafAbiBounds &&
       sig.params.length >= 2 &&
@@ -3298,7 +3883,22 @@ function verifyFunctionBody(
     for (let i = 0; i < localTypes.length; i++) {
       const lt = localTypes[i] as number;
       if (i < sig.params.length) {
-        if (i === ptrParamIdx) {
+        const boundStruct = paramStructMap.get(i);
+        if (boundStruct !== undefined) {
+          arr.push(
+            makeStructPtr(
+              boundStruct.name,
+              boundStruct.size,
+              boundStruct.access,
+              0,
+              0,
+              i,
+              0,
+              memAddrWidth,
+              effectivePtrAlign,
+            ),
+          );
+        } else if (i === ptrParamIdx) {
           arr.push(makePtr(0, 0, null, i, 0, memAddrWidth, effectivePtrAlign));
         } else if (i === lenLocalIdx) {
           arr.push(makeLen(0, effectiveMaxInputBytes, i, 0, memAddrWidth));
@@ -4259,7 +4859,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           );
           break;
         }
-        if (callee.isImport === true && !allowWasiCalls && callee.browserHostImport === undefined) {
+        if (callee.isImport === true && !allowWasiCalls && callee.browserHostImport === undefined && callee.allowedForeignImport !== true) {
           fail(
             "side-effect-disallowed",
             `profile ${profile.id} forbids calling host/WASI import function ${String(calleeIdx)}`,
@@ -4895,13 +5495,58 @@ const MAX_LOOP_BACK_EDGES = 256;
         }
         memOpCount += 1;
         if (!spec.isStore) {
-          const loaded =
-            op === 0x2d ? makeInt(0, 0xff) :
-            op === 0x2f ? makeInt(0, 0xffff) :
-            op === 0x31 ? makeInt64(0, 0xff) :
-            op === 0x33 ? makeInt64(0, 0xffff) :
-            op === 0x35 ? makeInt64(0, U32_MAX) :
-            defaultAbsForType(spec.valType);
+          let loaded: AbsVal | null = null;
+          if (
+            addrVal.kind === "struct_ptr" &&
+            addrVal.lo === addrVal.hi &&
+            insn.imm.offsetHi === 0 &&
+            addrVal.structName !== undefined
+          ) {
+            const parentStruct = structByName.get(addrVal.structName);
+            if (parentStruct !== undefined) {
+              const effOff = addrVal.lo + insn.imm.offset;
+              const isPtrLoad = (!isMemory64 && op === 0x28) || (isMemory64 && op === 0x29);
+              if (isPtrLoad) {
+                for (let pi = 0; pi < parentStruct.pointerFields.length; pi++) {
+                  const pf = parentStruct.pointerFields[pi]!;
+                  if (pf.offset === effOff) {
+                    const targetStruct = structByName.get(pf.target);
+                    if (targetStruct !== undefined) {
+                      loaded = makeStructPtr(
+                        targetStruct.name,
+                        targetStruct.size,
+                        targetStruct.access,
+                        0,
+                        0,
+                        -1,
+                        -1,
+                        memAddrWidth,
+                      );
+                    }
+                    break;
+                  }
+                }
+              }
+              if (loaded === null && (op === 0x28 || op === 0x2d || op === 0x2f || op === 0x31 || op === 0x33 || op === 0x35)) {
+                for (let ii = 0; ii < parentStruct.intFields.length; ii++) {
+                  const inf = parentStruct.intFields[ii]!;
+                  if (inf.offset === effOff && inf.width === spec.width) {
+                    loaded = spec.valType === VAL_I64 ? makeInt64(inf.lo, inf.hi) : makeInt(inf.lo, inf.hi);
+                    break;
+                  }
+                }
+              }
+            }
+          }
+          if (loaded === null) {
+            loaded =
+              op === 0x2d ? makeInt(0, 0xff) :
+              op === 0x2f ? makeInt(0, 0xffff) :
+              op === 0x31 ? makeInt64(0, 0xff) :
+              op === 0x33 ? makeInt64(0, 0xffff) :
+              op === 0x35 ? makeInt64(0, U32_MAX) :
+              defaultAbsForType(spec.valType);
+          }
           push(spec.valType, loaded, insn);
         }
       } else if (op === 0x3f) {
@@ -6009,6 +6654,32 @@ const MAX_LOOP_BACK_EDGES = 256;
   return { ok: true, facts: finalFacts! };
 }
 
+function summarizeStructBounds(spec: WasmStructBoundsSpec): WasmStructBoundAssumption {
+  const params: { param: number; struct: string }[] = [];
+  for (let i = 0; i < spec.params.length; i++) {
+    const p = spec.params[i]!;
+    params.push({ param: p.param, struct: p.struct });
+  }
+  const structs: {
+    name: string;
+    size: number;
+    access: WasmStructAccess;
+    pointerFields: number;
+    intFields: number;
+  }[] = [];
+  for (let i = 0; i < spec.structs.length; i++) {
+    const s = spec.structs[i]!;
+    structs.push({
+      name: s.name,
+      size: s.size,
+      access: s.access,
+      pointerFields: s.pointerFields.length,
+      intFields: s.intFields.length,
+    });
+  }
+  return { params, structs };
+}
+
 /**
  * Verifies a standalone raw WebAssembly leaf function body (`vec(locals)` + instructions).
  */
@@ -6201,6 +6872,23 @@ export function verifyWasmLeaf(
     }
   }
 
+  const structBounds = options.structBounds ?? null;
+  let structBoundAssumptions: WasmStructBoundAssumption | undefined = undefined;
+  if (structBounds !== null) {
+    const sbCheck = validateWasmStructBoundsStructure(structBounds, isMemory64);
+    if (sbCheck.ok === false) {
+      return {
+        ...base,
+        code: "invalid-struct-bounds",
+        message: sbCheck.message,
+        offset: 0,
+        violatedInvariant: "memory-bounds",
+        oracle: oracleInfo,
+      };
+    }
+    structBoundAssumptions = summarizeStructBounds(structBounds);
+  }
+
   const verified = verifyFunctionBody(
     decoded.insns,
     bytes.length,
@@ -6212,7 +6900,7 @@ export function verifyWasmLeaf(
     [],
     [],
     true,
-    true,
+    structBounds === null,
     null,
     { remaining: MAX_MODULE_VERIFY_WORK },
     subRegionCheck.regions,
@@ -6228,9 +6916,19 @@ export function verifyWasmLeaf(
     null,
     options.allowBoundedMemoryGrow === true,
     features.relaxedSimd,
+    structBounds,
   );
+  const leafAssumptions: WasmLeafAssumptions | undefined =
+    structBoundAssumptions !== undefined
+      ? {
+          entryAbiGranted: false,
+          ptrAlign: 1,
+          workerOnly: false,
+          structBounds: structBoundAssumptions,
+        }
+      : undefined;
   if (verified.ok === false) {
-    return {
+    const out: WasmLeafVerifyResult = {
       ...base,
       code: verified.failure.code,
       message: verified.failure.message,
@@ -6239,9 +6937,11 @@ export function verifyWasmLeaf(
       violatedInvariant: verified.failure.invariant,
       oracle: oracleInfo,
     };
+    if (leafAssumptions !== undefined) out.assumptions = leafAssumptions;
+    return out;
   }
 
-  return {
+  const okOut: WasmLeafVerifyResult = {
     ...base,
     ok: true,
     code: "verified",
@@ -6249,6 +6949,8 @@ export function verifyWasmLeaf(
     facts: verified.facts,
     oracle: oracleInfo,
   };
+  if (leafAssumptions !== undefined) okOut.assumptions = leafAssumptions;
+  return okOut;
 }
 
 export type WasmModuleVerifyOptions = {
@@ -6287,6 +6989,14 @@ export type WasmModuleVerifyOptions = {
   decodedModuleOut?: { module: WasmDecodedModule | null };
   /** Optional authenticated read-only verify cache capability (`verify` / `verify-wasm-leaf` only). */
   verifyCache?: VerifyCacheCapability | null;
+  /** Opt-in per-function patch mode for verifying a single replaced function inside a third-party host module. Requires `funcSelector`. */
+  patchMode?: boolean;
+  /** Exact `<module>.<name>` foreign host imports allowed when `patchMode` is true. */
+  allowedImports?: readonly string[];
+  /** Explicit callee contracts (`--calls`) trusted as opaque host callees in `patchMode`. */
+  callContext?: WasmCallContext | null;
+  /** Declared struct/pointer-bounds assumptions for entry parameters and nested pointer fields. */
+  structBounds?: WasmStructBoundsSpec | null;
 };
 
 export type WasmModuleVerifyCliFlags = {
@@ -6302,6 +7012,10 @@ export type WasmModuleVerifyCliFlags = {
   allowBoundedMemoryGrow?: boolean;
   hostImports?: readonly BrowserHostImportSpec[];
   features?: WasmFeatureSet;
+  patchMode?: boolean;
+  allowedImports?: readonly string[];
+  callContext?: WasmCallContext | null;
+  structBounds?: WasmStructBoundsSpec | null;
 };
 
 export type WasmModuleVerifyOptionsBuildResult =
@@ -6337,23 +7051,42 @@ export function buildWasmModuleVerifyOptions(
     }
     recursion = parsedRec;
   }
-  return {
-    ok: true,
-    options: {
-      profile: flags.profile,
-      funcSelector: flags.funcSelector,
-      memorySubRegions: flags.memorySubRegions,
-      assumeLeafAbi: flags.assumeLeafAbi,
-      ptrAlign,
-      workerOnly: flags.workerOnly,
-      recursion,
-      checkRaceFreedom: flags.checkRaceFreedom === true,
-      ownership: flags.ownership ?? null,
-      allowBoundedMemoryGrow: flags.allowBoundedMemoryGrow === true,
-      hostImports: flags.hostImports,
-      features: flags.features,
-    },
+  const patchMode = flags.patchMode === true;
+  const rawAllowedImports = flags.allowedImports ?? [];
+  if (rawAllowedImports.length > 0 && !patchMode) {
+    return { ok: false, message: "--allow-import requires --patch-mode" };
+  }
+  if (patchMode) {
+    if (flags.profile.threads === true) {
+      return { ok: false, message: "--patch-mode is not supported on threads profiles" };
+    }
+    if (flags.funcSelector === null || flags.funcSelector === "") {
+      return { ok: false, message: "--patch-mode requires --func <index|export>" };
+    }
+  }
+  const impCheck = validateWasmAllowedImports(rawAllowedImports);
+  if (impCheck.ok === false) {
+    return { ok: false, message: impCheck.message };
+  }
+  const opts: WasmModuleVerifyOptions = {
+    profile: flags.profile,
+    funcSelector: flags.funcSelector,
+    memorySubRegions: flags.memorySubRegions,
+    assumeLeafAbi: flags.assumeLeafAbi,
+    ptrAlign,
+    workerOnly: flags.workerOnly,
+    recursion,
+    checkRaceFreedom: flags.checkRaceFreedom === true,
+    ownership: flags.ownership ?? null,
+    allowBoundedMemoryGrow: flags.allowBoundedMemoryGrow === true,
+    hostImports: flags.hostImports,
+    features: flags.features,
   };
+  if (patchMode) opts.patchMode = true;
+  if (impCheck.imports.length > 0) opts.allowedImports = impCheck.imports;
+  if (flags.callContext !== undefined && flags.callContext !== null) opts.callContext = flags.callContext;
+  if (flags.structBounds !== undefined && flags.structBounds !== null) opts.structBounds = flags.structBounds;
+  return { ok: true, options: opts };
 }
 
 /**
@@ -6376,6 +7109,10 @@ export function verifyWasmModuleLeaf(
   const entryExportName = options.entryExportName ?? null;
   const rawPtrAlign = options.ptrAlign ?? 1;
   const workerOnly = options.workerOnly === true;
+  const patchMode = options.patchMode === true;
+  const rawAllowedImports = options.allowedImports ?? [];
+  const patchCallContext = options.callContext ?? null;
+  const structBounds = options.structBounds ?? null;
   const waivedSites: WasmWaivedSite[] = [];
   const effectiveThreadsEntryAbiGranted =
     entryAbiPrecondition !== null ? entryAbiPrecondition.kind === "ptr_len" : assumeLeafAbi;
@@ -6412,6 +7149,62 @@ export function verifyWasmModuleLeaf(
     disagreements: [],
     ...(isThreads ? { assumptions: threadsAssumptions, race_freedom: "not-checked" as const } : {}),
   };
+
+  if (rawAllowedImports.length > 0 && !patchMode) {
+    return {
+      ...base,
+      code: "invalid-patch-mode",
+      message: "allowedImports requires patchMode: true (--patch-mode)",
+      offset: 0,
+      violatedInvariant: "import-policy",
+    };
+  }
+  if (patchMode) {
+    if (isThreads) {
+      return {
+        ...base,
+        code: "target-not-implemented",
+        message: `patch mode is not supported on threads profile ${profile.id}`,
+        offset: 0,
+        violatedInvariant: "allowlist",
+      };
+    }
+    if (options.funcSelector === undefined || options.funcSelector === null || options.funcSelector === "") {
+      return {
+        ...base,
+        code: "invalid-patch-mode",
+        message: "patch mode requires funcSelector (--func <index|export>)",
+        offset: 0,
+        violatedInvariant: "allowlist",
+      };
+    }
+  }
+  const allowedImpCheck = validateWasmAllowedImports(rawAllowedImports);
+  if (allowedImpCheck.ok === false) {
+    return {
+      ...base,
+      code: "invalid-import-allowlist",
+      message: allowedImpCheck.message,
+      offset: 0,
+      violatedInvariant: "import-policy",
+    };
+  }
+  const allowedImportList = allowedImpCheck.imports;
+  const allowedImportSet = new Set<string>(allowedImportList);
+  let structBoundAssumptions: WasmStructBoundAssumption | undefined = undefined;
+  if (structBounds !== null) {
+    const sbCheck = validateWasmStructBoundsStructure(structBounds, isMemory64);
+    if (sbCheck.ok === false) {
+      return {
+        ...base,
+        code: "invalid-struct-bounds",
+        message: sbCheck.message,
+        offset: 0,
+        violatedInvariant: "memory-bounds",
+      };
+    }
+    structBoundAssumptions = summarizeStructBounds(structBounds);
+  }
 
   if (rawPtrAlign !== 1 && rawPtrAlign !== 2 && rawPtrAlign !== 4 && rawPtrAlign !== 8) {
     return {
@@ -6455,7 +7248,15 @@ export function verifyWasmModuleLeaf(
   }
 
   // Never cache around callers that need `decodedModuleOut` (such as `verifyProject` data-range validation).
-  const verifyCache = options.decodedModuleOut !== undefined ? null : (options.verifyCache ?? null);
+  const bypassCacheForPatchOrBounds =
+    patchMode ||
+    structBounds !== null ||
+    (options.allowedImports !== undefined && options.allowedImports.length > 0) ||
+    (options.callContext !== undefined && options.callContext !== null);
+  const verifyCache =
+    options.decodedModuleOut !== undefined || bypassCacheForPatchOrBounds
+      ? null
+      : (options.verifyCache ?? null);
   let wasmCacheKey: string | null = null;
   if (verifyCache !== null) {
     if (waiverChecker !== null) {
@@ -6514,6 +7315,7 @@ export function verifyWasmModuleLeaf(
 
   const mod: WasmDecodedModule = decoded.module;
   let importedFuncs = 0;
+  let hostMemoryUnboundedMax = false;
   const memories: WasmMemoryBound[] = [];
   const allTables: WasmTableBound[] = [];
   const hostImports = options.hostImports;
@@ -6532,6 +7334,7 @@ export function verifyWasmModuleLeaf(
   const importedBrowserHosts: (BrowserHostImportSpec | undefined)[] = [];
   const usedBrowserHosts: BrowserHostImportSpec[] = [];
   let hasHostTableWriter = false;
+  const importedForeignAllowed: boolean[] = [];
   const importedGlobals: { valType: WasmValType; mutable: boolean }[] = [];
   const allGlobals: { valType: WasmValType; mutable: boolean }[] = [];
   const declaredFuncs = new Set<number>();
@@ -6540,14 +7343,20 @@ export function verifyWasmModuleLeaf(
     const imp = mod.imports[i]!;
     const impFt = imp.desc.kind === "func" ? (mod.types[imp.desc.typeIndex] ?? null) : null;
     const impCheck = validateWasmImportForProfile(imp, impFt, profile, hostImports);
+    const impKey = imp.module + "." + imp.name;
+    let isAllowedForeign = false;
     if (impCheck.ok === false) {
-      return {
-        ...base,
-        code: impCheck.code,
-        message: impCheck.message,
-        violatedInvariant: "import-policy",
-        oracle: oracleInfo,
-      };
+      if (patchMode && allowedImportSet.has(impKey)) {
+        isAllowedForeign = true;
+      } else {
+        return {
+          ...base,
+          code: impCheck.code,
+          message: impCheck.message,
+          violatedInvariant: "import-policy",
+          oracle: oracleInfo,
+        };
+      }
     }
     if (imp.desc.kind === "func") {
       if (impFt === null) {
@@ -6580,6 +7389,7 @@ export function verifyWasmModuleLeaf(
       const wasiSpec = imp.module === WASI_PREVIEW1_MODULE ? findWasiImport(imp.name) : null;
       importedWasiNames.push(wasiSpec !== null ? wasiSpec.name : undefined);
       importedBrowserHosts.push(hostSpec !== null ? hostSpec : undefined);
+      importedForeignAllowed.push(isAllowedForeign);
       importedFuncs += 1;
     } else if (imp.desc.kind === "table") {
       const lim = imp.desc.tableType.limits;
@@ -6590,23 +7400,33 @@ export function verifyWasmModuleLeaf(
         isLocal: false,
       });
     } else if (imp.desc.kind === "memory") {
-      const memCheck = validateWasmMemoryLimits(imp.desc.memoryType.limits, profile);
+      const lim = imp.desc.memoryType.limits;
+      const memCheck = validateWasmMemoryLimits(lim, profile);
       if (memCheck.ok === false) {
-        return {
-          ...base,
-          code: memCheck.code,
-          message: memCheck.message,
-          violatedInvariant: "memory-bounds",
-          oracle: oracleInfo,
-        };
+        const allowHostUnbounded =
+          patchMode &&
+          lim.max === null &&
+          lim.shared !== true &&
+          (lim.memory64 === true) === isMemory64 &&
+          lim.min >= 1 &&
+          lim.min <= profile.memory.maxPages;
+        if (!allowHostUnbounded) {
+          return {
+            ...base,
+            code: memCheck.code,
+            message: memCheck.message,
+            violatedInvariant: "memory-bounds",
+            oracle: oracleInfo,
+          };
+        }
+        hostMemoryUnboundedMax = true;
       }
       memories.push({
-        minBytes: imp.desc.memoryType.limits.min * WASM_PAGE_BYTES,
-        maxPages:
-          imp.desc.memoryType.limits.max !== null ? imp.desc.memoryType.limits.max : profile.memory.maxPages,
-        hasExplicitMax: imp.desc.memoryType.limits.max !== null,
+        minBytes: lim.min * WASM_PAGE_BYTES,
+        maxPages: lim.max !== null ? lim.max : profile.memory.maxPages,
+        hasExplicitMax: lim.max !== null,
         canGrowExternally: true,
-        isShared: imp.desc.memoryType.limits.shared === true,
+        isShared: lim.shared === true,
         isImported: true,
       });
     } else if (imp.desc.kind === "global") {
@@ -6619,13 +7439,23 @@ export function verifyWasmModuleLeaf(
     const lim = mod.memories[i]!.limits;
     const memCheck = validateWasmMemoryLimits(lim, profile);
     if (memCheck.ok === false) {
-      return {
-        ...base,
-        code: memCheck.code,
-        message: memCheck.message,
-        violatedInvariant: "memory-bounds",
-        oracle: oracleInfo,
-      };
+      const allowHostUnbounded =
+        patchMode &&
+        lim.max === null &&
+        lim.shared !== true &&
+        (lim.memory64 === true) === isMemory64 &&
+        lim.min >= 1 &&
+        lim.min <= profile.memory.maxPages;
+      if (!allowHostUnbounded) {
+        return {
+          ...base,
+          code: memCheck.code,
+          message: memCheck.message,
+          violatedInvariant: "memory-bounds",
+          oracle: oracleInfo,
+        };
+      }
+      hostMemoryUnboundedMax = true;
     }
     memories.push({
       minBytes: lim.min * WASM_PAGE_BYTES,
@@ -7101,6 +7931,189 @@ export function verifyWasmModuleLeaf(
         oracle: oracleInfo,
       };
     }
+  }
+
+  if (patchMode) {
+    const sel = options.funcSelector!;
+    let resolved = -1;
+    if (typeof sel === "number") {
+      resolved = sel;
+    } else if (/^[0-9]+$/.test(sel)) {
+      resolved = parseInt(sel, 10);
+    } else {
+      for (let i = 0; i < mod.exports.length; i++) {
+        const exp = mod.exports[i]!;
+        if (exp.kind === "func" && exp.name === sel) {
+          resolved = exp.index;
+          break;
+        }
+      }
+    }
+    if (resolved < importedFuncs || resolved >= importedFuncs + mod.codes.length) {
+      return {
+        ...base,
+        code: "wasm-unknown-func",
+        message: `function "${String(sel)}" is not a defined function in this module`,
+        violatedInvariant: "decoding",
+        oracle: oracleInfo,
+      };
+    }
+    const targetCi = resolved - importedFuncs;
+    const targetBody = mod.codes[targetCi]!;
+    if (targetBody.bodySize > profile.maxSlotBytes) {
+      return {
+        ...base,
+        leaf: { ...base.leaf, funcIndex: resolved },
+        code: "capacity-overflow",
+        message: `function ${String(resolved)} body is ${String(targetBody.bodySize)} bytes, exceeding profile ${profile.id} cap of ${String(profile.maxSlotBytes)} bytes`,
+        offset: targetBody.bodyOffset,
+        violatedInvariant: "capacity",
+        oracle: oracleInfo,
+      };
+    }
+    const patchCalleeMap = new Map<number, WasmCalleeSpec>();
+    for (let i = 0; i < importedFuncs; i++) {
+      const ft = allFuncTypes[i]!;
+      patchCalleeMap.set(i, {
+        index: i,
+        params: ft.params,
+        results: ft.results,
+        calls: [],
+        pure: false,
+        isImport: true,
+        wasiImport: importedWasiNames[i],
+        allowedForeignImport: importedForeignAllowed[i] === true,
+      });
+    }
+    const assumedCallees: number[] = [];
+    if (patchCallContext !== null) {
+      const seenAssumed = new Set<number>();
+      for (let i = 0; i < patchCallContext.callees.length; i++) {
+        const c = patchCallContext.callees[i]!;
+        if (c.index === resolved) {
+          return {
+            ...base,
+            leaf: { ...base.leaf, funcIndex: resolved },
+            code: "call-cycle",
+            message: `patch-mode --calls entry cannot list target function ${String(resolved)} as its own callee`,
+            violatedInvariant: "acyclic-calls",
+            oracle: oracleInfo,
+          };
+        }
+        const actualFt = allFuncTypes[c.index];
+        if (actualFt === undefined) {
+          return {
+            ...base,
+            leaf: { ...base.leaf, funcIndex: resolved },
+            code: "wasm-unknown-func",
+            message: `patch-mode --calls entry references unknown function index ${String(c.index)}`,
+            violatedInvariant: "acyclic-calls",
+            oracle: oracleInfo,
+          };
+        }
+        if (!funcTypesEqual({ params: c.params, results: c.results }, actualFt)) {
+          return {
+            ...base,
+            leaf: { ...base.leaf, funcIndex: resolved },
+            code: "wasm-type-mismatch",
+            message: `patch-mode --calls entry for function ${String(c.index)} does not match module signature`,
+            violatedInvariant: "type-safety",
+            oracle: oracleInfo,
+          };
+        }
+        if (c.index >= importedFuncs) {
+          patchCalleeMap.set(c.index, {
+            index: c.index,
+            params: c.params,
+            results: c.results,
+            calls: c.calls,
+            pure: c.pure,
+          });
+          if (!seenAssumed.has(c.index)) {
+            seenAssumed.add(c.index);
+            assumedCallees.push(c.index);
+          }
+        }
+      }
+      assumedCallees.sort((a, b) => a - b);
+    }
+    const targetFt = allFuncTypes[resolved]!;
+    const grantPatchEntryAbi =
+      entryAbiPrecondition !== null
+        ? entryAbiPrecondition.kind === "ptr_len"
+        : structBounds === null && assumeLeafAbi;
+    const patchEntryPrecond: WasmEntryAbiPrecondition | null =
+      entryAbiPrecondition !== null
+        ? entryAbiPrecondition
+        : grantPatchEntryAbi
+          ? null
+          : { kind: "none" };
+    const patchAssumptions: WasmLeafAssumptions = {
+      entryAbiGranted: grantPatchEntryAbi,
+      ptrAlign: grantPatchEntryAbi ? ptrAlign : 1,
+      workerOnly,
+      patchMode: true,
+      allowedImports: allowedImportList,
+      assumedCallees,
+      hostMemoryUnboundedMax,
+    };
+    if (structBoundAssumptions !== undefined) {
+      patchAssumptions.structBounds = structBoundAssumptions;
+    }
+    const res = verifyFunctionBody(
+      targetBody.insns,
+      targetBody.bodySize,
+      targetBody.locals,
+      targetFt,
+      profile,
+      memories,
+      { selfIndex: resolved, callees: [] },
+      mod.types,
+      allGlobals,
+      false,
+      grantPatchEntryAbi,
+      patchCalleeMap,
+      workBudget,
+      subRegionCheck.regions,
+      null,
+      null,
+      allTables,
+      allFuncTypes.length,
+      declaredFuncs,
+      waiverChecker,
+      waivedSites,
+      grantPatchEntryAbi ? ptrAlign : 1,
+      workerOnly,
+      patchEntryPrecond,
+      options.allowBoundedMemoryGrow === true,
+      features.relaxedSimd,
+      structBounds,
+    );
+    if (res.ok === false) {
+      return {
+        ...base,
+        leaf: { ...base.leaf, funcIndex: resolved },
+        code: res.failure.code,
+        message: res.failure.message,
+        offset: res.failure.offset,
+        bytesHex: res.failure.bytesHex,
+        violatedInvariant: res.failure.invariant,
+        oracle: oracleInfo,
+        waived: waivedSites.length > 0 ? waivedSites : undefined,
+        assumptions: patchAssumptions,
+      };
+    }
+    return {
+      ...base,
+      ok: true,
+      code: "verified",
+      message: `verified ${isMemory64 ? "wasm64" : "wasm32"} patched function ${String(resolved)} under profile ${profile.id}`,
+      leaf: { ...base.leaf, funcIndex: resolved },
+      facts: res.facts,
+      oracle: oracleInfo,
+      waived: waivedSites.length > 0 ? waivedSites : undefined,
+      assumptions: patchAssumptions,
+    };
   }
 
   // Single budgeted pass over all function bodies to detect table mutations, collect direct
@@ -7854,6 +8867,13 @@ export function verifyWasmModuleLeaf(
                 : exportedFuncIndices.size === 1 && exportedFuncIndices.has(fnIdx))
             : !internallyCalled.has(fnIdx);
     const certifiedCyclicScc = sharedCyclicSccByFunc.get(fnIdx);
+    const applyStructBounds =
+      structBounds !== null &&
+      (selectedFuncIndex !== null
+        ? fnIdx === selectedFuncIndex
+        : rootCodeIndices.length === 1 && fnIdx === importedFuncs + (rootCodeIndices[0] as number))
+        ? structBounds
+        : null;
     const res = verifyFunctionBody(
       body.insns,
       body.bodySize,
@@ -7883,6 +8903,7 @@ export function verifyWasmModuleLeaf(
       fnEntryPrecondition,
       options.allowBoundedMemoryGrow === true,
       features.relaxedSimd,
+      applyStructBounds,
     );
     if (res.ok === false) {
       return {
@@ -8028,7 +9049,17 @@ export function verifyWasmModuleLeaf(
     );
   }
 
-  return {
+  let finalAssumptions: WasmLeafAssumptions | undefined = threadsAssumptions;
+  if (structBoundAssumptions !== undefined) {
+    finalAssumptions = {
+      entryAbiGranted: threadsAssumptions !== undefined ? threadsAssumptions.entryAbiGranted : false,
+      ptrAlign: threadsAssumptions !== undefined ? threadsAssumptions.ptrAlign : 1,
+      workerOnly: threadsAssumptions !== undefined ? threadsAssumptions.workerOnly : workerOnly,
+      structBounds: structBoundAssumptions,
+    };
+  }
+
+  const finalOut: WasmLeafVerifyResult = {
     ...base,
     ok: true,
     code: "verified",
@@ -8045,4 +9076,6 @@ export function verifyWasmModuleLeaf(
     ownership_partition: ownershipPartitionField,
     race_freedom_assumptions: raceFreedomAssumptionsField,
   };
+  if (finalAssumptions !== undefined) finalOut.assumptions = finalAssumptions;
+  return finalOut;
 }

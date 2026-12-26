@@ -1,0 +1,504 @@
+/**
+ * Tests for `zero verify-wasm-leaf` per-function patch mode (`--patch-mode`),
+ * foreign-import allowlist (`--allow-import`), and struct/pointer-bounds assumptions
+ * (`--struct-bounds` / `--struct-bounds-file`).
+ */
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import {
+  WASM32_BROWSER_PROFILE,
+  WASM32_SIMD_PROFILE,
+  parseWasmStructBoundsJson,
+  validateWasmAllowedImports,
+  verifyWasmLeaf,
+  verifyWasmModuleLeaf,
+  type WasmStructBoundsSpec,
+} from "../src/wasm/index.ts";
+import { runCli } from "./harness.ts";
+
+function fresh(): string {
+  return mkdtempSync(join(tmpdir(), "zerolang-wasm-patch-mode-"));
+}
+
+function uleb(n: number): number[] {
+  const out: number[] = [];
+  let v = n >>> 0;
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) b |= 0x80;
+    out.push(b);
+  } while (v !== 0);
+  return out;
+}
+
+function strBytes(s: string): number[] {
+  const out: number[] = [s.length];
+  for (let i = 0; i < s.length; i++) out.push(s.charCodeAt(i));
+  return out;
+}
+
+function sec(id: number, payload: readonly number[]): number[] {
+  return [id, ...uleb(payload.length), ...payload];
+}
+
+function funcType(params: readonly number[], results: readonly number[]): number[] {
+  return [0x60, ...uleb(params.length), ...params, ...uleb(results.length), ...results];
+}
+
+function bodyOf(raw: readonly number[]): number[] {
+  return [...uleb(raw.length), ...raw];
+}
+
+/**
+ * Builds a minimal third-party-style host wasm32 module:
+ *   - import func[0]: `env.log : (i32, i32) -> ()`
+ *   - memory[0]: initial=2, max=null (unbounded host memory, unless `explicitMax` is set)
+ *   - defined func[1] ("patched"): `(i32, i32) -> i32` with caller-supplied body
+ *   - defined func[2] ("host_fallback"): `(i32, i32) -> i32` (uses an unverified loop / memory.grow
+ *     or plain body so whole-module verification would reject it if traversed)
+ */
+function buildHostModule(opts: {
+  patchedBody: readonly number[];
+  fallbackBody?: readonly number[];
+  explicitMax?: number | null;
+  extraImport?: { mod: string; name: string } | null;
+}): number[] {
+  const typesPayload = [
+    2,
+    ...funcType([0x7f, 0x7f], []), // type 0: (i32, i32) -> ()
+    ...funcType([0x7f, 0x7f], [0x7f]), // type 1: (i32, i32) -> i32
+  ];
+  const imports: number[][] = [
+    [...strBytes("env"), ...strBytes("log"), 0x00, 0x00],
+  ];
+  if (opts.extraImport !== undefined && opts.extraImport !== null) {
+    imports.push([...strBytes(opts.extraImport.mod), ...strBytes(opts.extraImport.name), 0x00, 0x00]);
+  }
+  const importPayload = [imports.length, ...imports.flat()];
+  const funcOffset = imports.length;
+  const funcSecPayload = [2, 1, 1];
+  const memSecPayload =
+    opts.explicitMax !== undefined && opts.explicitMax !== null
+      ? [1, 0x01, 2, opts.explicitMax]
+      : [1, 0x00, 2];
+  const exportPayload = [
+    3,
+    ...strBytes("memory"), 0x02, 0x00,
+    ...strBytes("patched"), 0x00, ...uleb(funcOffset),
+    ...strBytes("host_fallback"), 0x00, ...uleb(funcOffset + 1),
+  ];
+  // Default untouched host fallback body contains an unbounded loop that whole-module verify refuses.
+  const fallbackBody = opts.fallbackBody ?? [
+    0x00, // 0 locals
+    0x03, 0x40, // loop
+    0x0c, 0x00, //   br 0 (unbounded)
+    0x0b, // end loop
+    0x41, 0x00, // i32.const 0
+    0x0b, // end
+  ];
+  const codePayload = [2, ...bodyOf(opts.patchedBody), ...bodyOf(fallbackBody)];
+
+  return [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, typesPayload),
+    ...sec(2, importPayload),
+    ...sec(3, funcSecPayload),
+    ...sec(5, memSecPayload),
+    ...sec(7, exportPayload),
+    ...sec(10, codePayload),
+  ];
+}
+
+// Hand-authored body for `(param $root i32, $val i32) (result i32)`:
+//   - if ($val >u 255) return call 2 (fallback)
+//   - $child = *(u32*)($root + 24)
+//   - $buf   = *(u32*)($child + 16)
+//   - $off   = *(u32*)($child + 64)
+//   - $idx   = *(u16*)($root + 20)
+//   - *($buf + $off + $idx * 4 + 8) = $val (store8)
+//   - return 0
+const PATCHED_STRUCT_BODY: readonly number[] = [
+  0x01, 0x02, 0x7f, // 2 extra i32 locals: local 2 = $child, local 3 = $addr
+  0x02, 0x40, // block $slow
+  0x20, 0x01, //   local.get $val
+  0x41, 0xff, 0x01, // i32.const 255
+  0x4b, //   i32.gt_u
+  0x0d, 0x00, //   br_if 0
+  0x20, 0x00, //   local.get $root
+  0x28, 0x02, 0x18, // i32.load align=2 offset=24 ($child)
+  0x22, 0x02, //   local.tee $child
+  0x28, 0x02, 0x10, // i32.load align=2 offset=16 ($buf)
+  0x20, 0x02, //   local.get $child
+  0x28, 0x02, 0x40, // i32.load align=2 offset=64 ($off)
+  0x6a, //   i32.add ($buf + $off)
+  0x20, 0x00, //   local.get $root
+  0x2f, 0x01, 0x14, // i32.load16_u align=1 offset=20 ($idx in [0, 65535])
+  0x41, 0x04, //   i32.const 4
+  0x6c, //   i32.mul ($idx * 4 in [0, 262140])
+  0x6a, //   i32.add
+  0x20, 0x01, //   local.get $val
+  0x3a, 0x00, 0x08, // i32.store8 align=0 offset=8
+  0x41, 0x00, //   i32.const 0
+  0x0f, //   return
+  0x0b, // end block
+  0x20, 0x00, // local.get $root
+  0x20, 0x01, // local.get $val
+  0x10, 0x02, // call 2 (host_fallback)
+  0x0b, // end func
+];
+
+const VALID_STRUCT_BOUNDS: WasmStructBoundsSpec = {
+  params: [{ param: 0, struct: "Root" }],
+  structs: [
+    {
+      name: "Root",
+      size: 64,
+      access: "read_write",
+      pointerFields: [{ offset: 24, target: "Child" }],
+      intFields: [],
+    },
+    {
+      name: "Child",
+      size: 80,
+      access: "read",
+      pointerFields: [{ offset: 16, target: "Buf" }],
+      intFields: [{ offset: 64, width: 4, lo: 0, hi: 4096 }],
+    },
+    {
+      name: "Buf",
+      size: 524288,
+      access: "read_write",
+      pointerFields: [],
+      intFields: [],
+    },
+  ],
+};
+
+test("validateWasmAllowedImports and parseWasmStructBoundsJson fail closed on invalid specs", () => {
+  const okImp = validateWasmAllowedImports(["env.log", "host.trace"]);
+  assert.equal(okImp.ok, true);
+  if (okImp.ok) assert.deepEqual(okImp.imports, ["env.log", "host.trace"]);
+
+  assert.equal(validateWasmAllowedImports(["env.*"]).ok, false);
+  assert.equal(validateWasmAllowedImports(["env"]).ok, false);
+  assert.equal(validateWasmAllowedImports([".log"]).ok, false);
+  assert.equal(validateWasmAllowedImports(["env."]).ok, false);
+  assert.equal(validateWasmAllowedImports(["env.log", "env.log"]).ok, false);
+  assert.equal(validateWasmAllowedImports(["env.log bad"]).ok, false);
+
+  // Valid JSON round-trip
+  const okSb = parseWasmStructBoundsJson(JSON.stringify(VALID_STRUCT_BOUNDS));
+  assert.equal(okSb.ok, true);
+
+  // Rejects unknown keys, explicit null, dangling target, OOB pointerField, inverted intField
+  assert.equal(parseWasmStructBoundsJson('{"params":[],"structs":[],"extra":1}').ok, false);
+  assert.equal(
+    parseWasmStructBoundsJson('{"params":[{"param":0,"struct":"A"}],"structs":[{"name":"A","size":16,"pointerFields":null}]}').ok,
+    false,
+  );
+  assert.equal(
+    parseWasmStructBoundsJson('{"params":[{"param":0,"struct":"A"}],"structs":[{"name":"A","size":16,"access":null}]}').ok,
+    false,
+  );
+  assert.equal(
+    parseWasmStructBoundsJson('{"params":[{"param":0,"struct":"A"}],"structs":[{"name":"A","size":16,"pointerFields":[{"offset":0,"target":"Missing"}]}]}').ok,
+    false,
+  );
+  assert.equal(
+    parseWasmStructBoundsJson('{"params":[{"param":0,"struct":"A"}],"structs":[{"name":"A","size":16,"pointerFields":[{"offset":14,"target":"A"}]}]}').ok,
+    false,
+  );
+  assert.equal(
+    parseWasmStructBoundsJson('{"params":[{"param":0,"struct":"A"}],"structs":[{"name":"A","size":16,"intFields":[{"offset":0,"width":2,"lo":100,"hi":50}]}]}').ok,
+    false,
+  );
+});
+
+test("verifyWasmModuleLeaf patch mode: positive verification and fail-closed checks", () => {
+  const modBytes = buildHostModule({ patchedBody: PATCHED_STRUCT_BODY });
+
+  // 1. Positive: patch mode with allowlisted foreign import, matching --calls, and struct bounds
+  const okRes = verifyWasmModuleLeaf(modBytes, {
+    profile: WASM32_BROWSER_PROFILE,
+    funcSelector: "patched",
+    patchMode: true,
+    allowedImports: ["env.log"],
+    callContext: {
+      selfIndex: 1,
+      callees: [{ index: 2, params: ["i32", "i32"], results: ["i32"], calls: [], pure: false }],
+    },
+    structBounds: VALID_STRUCT_BOUNDS,
+  });
+  assert.equal(okRes.ok, true, okRes.message);
+  assert.equal(okRes.code, "verified");
+  assert.equal(okRes.leaf.funcIndex, 1);
+  assert.equal(okRes.assumptions?.patchMode, true);
+  assert.deepEqual(okRes.assumptions?.allowedImports, ["env.log"]);
+  assert.deepEqual(okRes.assumptions?.assumedCallees, [2]);
+  assert.equal(okRes.assumptions?.hostMemoryUnboundedMax, true);
+  assert.equal(okRes.assumptions?.structBounds?.structs.length, 3);
+
+  // 2. Negative: without --patch-mode, foreign import is refused
+  const noPatch = verifyWasmModuleLeaf(modBytes, {
+    profile: WASM32_BROWSER_PROFILE,
+    funcSelector: "patched",
+    structBounds: VALID_STRUCT_BOUNDS,
+  });
+  assert.equal(noPatch.ok, false);
+  assert.equal(noPatch.code, "import-not-allowed");
+
+  // 3. Negative: allowedImports without patchMode fails closed
+  const impWithoutPatch = verifyWasmModuleLeaf(modBytes, {
+    profile: WASM32_BROWSER_PROFILE,
+    funcSelector: "patched",
+    allowedImports: ["env.log"],
+  });
+  assert.equal(impWithoutPatch.ok, false);
+  assert.equal(impWithoutPatch.code, "invalid-patch-mode");
+
+  // 4. Negative: unlisted extra foreign import fails closed even in patch mode
+  const extraImpMod = buildHostModule({
+    patchedBody: PATCHED_STRUCT_BODY,
+    extraImport: { mod: "env", name: "extra" },
+  });
+  const missingImp = verifyWasmModuleLeaf(extraImpMod, {
+    profile: WASM32_BROWSER_PROFILE,
+    funcSelector: "patched",
+    patchMode: true,
+    allowedImports: ["env.log"],
+    structBounds: VALID_STRUCT_BOUNDS,
+  });
+  assert.equal(missingImp.ok, false);
+  assert.equal(missingImp.code, "import-not-allowed");
+
+  // 5. Negative: omitting --calls fails closed on direct call to host_fallback
+  const noCalls = verifyWasmModuleLeaf(modBytes, {
+    profile: WASM32_BROWSER_PROFILE,
+    funcSelector: "patched",
+    patchMode: true,
+    allowedImports: ["env.log"],
+    structBounds: VALID_STRUCT_BOUNDS,
+  });
+  assert.equal(noCalls.ok, false);
+  assert.equal(noCalls.code, "call-target-unknown");
+
+  // 6. Negative: --calls signature mismatch fails closed
+  const badSig = verifyWasmModuleLeaf(modBytes, {
+    profile: WASM32_BROWSER_PROFILE,
+    funcSelector: "patched",
+    patchMode: true,
+    allowedImports: ["env.log"],
+    callContext: {
+      selfIndex: 1,
+      callees: [{ index: 2, params: ["i32"], results: ["i32"], calls: [], pure: false }],
+    },
+    structBounds: VALID_STRUCT_BOUNDS,
+  });
+  assert.equal(badSig.ok, false);
+  assert.equal(badSig.code, "wasm-type-mismatch");
+
+  // 7. Negative: self-recursion in --calls fails closed
+  const selfCycle = verifyWasmModuleLeaf(modBytes, {
+    profile: WASM32_BROWSER_PROFILE,
+    funcSelector: "patched",
+    patchMode: true,
+    allowedImports: ["env.log"],
+    callContext: {
+      selfIndex: 1,
+      callees: [{ index: 1, params: ["i32", "i32"], results: ["i32"], calls: [], pure: false }],
+    },
+    structBounds: VALID_STRUCT_BOUNDS,
+  });
+  assert.equal(selfCycle.ok, false);
+  assert.equal(selfCycle.code, "call-cycle");
+
+  // 8. Negative: memory.grow inside patched function still fails closed even with host unbounded memory
+  const growBody = [
+    0x00,
+    0x41, 0x01, // i32.const 1
+    0x40, 0x00, // memory.grow 0
+    0x0b,
+  ];
+  const growMod = buildHostModule({ patchedBody: growBody });
+  const growRes = verifyWasmModuleLeaf(growMod, {
+    profile: WASM32_BROWSER_PROFILE,
+    funcSelector: "patched",
+    patchMode: true,
+    allowedImports: ["env.log"],
+  });
+  assert.equal(growRes.ok, false);
+  assert.equal(growRes.code, "memory-grow-disallowed");
+});
+
+test("struct-bounds verification enforces exact bounds, read-only access, and declared pointerFields", () => {
+  // 1. Positive in body mode
+  const bodyOk = verifyWasmLeaf(PATCHED_STRUCT_BODY, {
+    profile: WASM32_SIMD_PROFILE,
+    signature: { params: ["i32", "i32"], results: ["i32"] },
+    callContext: {
+      selfIndex: 1,
+      callees: [{ index: 2, params: ["i32", "i32"], results: ["i32"], calls: [], pure: false }],
+    },
+    structBounds: VALID_STRUCT_BOUNDS,
+  });
+  assert.equal(bodyOk.ok, true, bodyOk.message);
+  assert.equal(bodyOk.assumptions?.structBounds?.params.length, 1);
+
+  // 2. Negative: Buf size 1 byte too small (4096 + 65535*4 + 8 + 1 = 266245; set size to 266244)
+  const smallBuf: WasmStructBoundsSpec = {
+    params: VALID_STRUCT_BOUNDS.params,
+    structs: [
+      VALID_STRUCT_BOUNDS.structs[0]!,
+      VALID_STRUCT_BOUNDS.structs[1]!,
+      { name: "Buf", size: 266244, access: "read_write", pointerFields: [], intFields: [] },
+    ],
+  };
+  const oobRes = verifyWasmLeaf(PATCHED_STRUCT_BODY, {
+    profile: WASM32_SIMD_PROFILE,
+    signature: { params: ["i32", "i32"], results: ["i32"] },
+    callContext: {
+      selfIndex: 1,
+      callees: [{ index: 2, params: ["i32", "i32"], results: ["i32"], calls: [], pure: false }],
+    },
+    structBounds: smallBuf,
+  });
+  assert.equal(oobRes.ok, false);
+  assert.equal(oobRes.code, "memory-out-of-bounds");
+
+  // 3. Negative: writing through a read-only struct fails closed
+  const roBuf: WasmStructBoundsSpec = {
+    params: VALID_STRUCT_BOUNDS.params,
+    structs: [
+      VALID_STRUCT_BOUNDS.structs[0]!,
+      VALID_STRUCT_BOUNDS.structs[1]!,
+      { name: "Buf", size: 524288, access: "read", pointerFields: [], intFields: [] },
+    ],
+  };
+  const roRes = verifyWasmLeaf(PATCHED_STRUCT_BODY, {
+    profile: WASM32_SIMD_PROFILE,
+    signature: { params: ["i32", "i32"], results: ["i32"] },
+    callContext: {
+      selfIndex: 1,
+      callees: [{ index: 2, params: ["i32", "i32"], results: ["i32"], calls: [], pure: false }],
+    },
+    structBounds: roBuf,
+  });
+  assert.equal(roRes.ok, false);
+  assert.equal(roRes.code, "memory-region-violation");
+
+  // 4. Negative: undeclared pointerField loses provenance and fails closed
+  const noPtrField: WasmStructBoundsSpec = {
+    params: VALID_STRUCT_BOUNDS.params,
+    structs: [
+      { name: "Root", size: 64, access: "read_write", pointerFields: [], intFields: [] },
+      VALID_STRUCT_BOUNDS.structs[1]!,
+      VALID_STRUCT_BOUNDS.structs[2]!,
+    ],
+  };
+  const noPtrRes = verifyWasmLeaf(PATCHED_STRUCT_BODY, {
+    profile: WASM32_SIMD_PROFILE,
+    signature: { params: ["i32", "i32"], results: ["i32"] },
+    callContext: {
+      selfIndex: 1,
+      callees: [{ index: 2, params: ["i32", "i32"], results: ["i32"], calls: [], pure: false }],
+    },
+    structBounds: noPtrField,
+  });
+  assert.equal(noPtrRes.ok, false);
+  assert.equal(noPtrRes.code, "memory-out-of-bounds");
+});
+
+test("CLI verify-wasm-leaf (unscoped and --scope) handles --patch-mode, --allow-import, and --struct-bounds-file", () => {
+  const dir = fresh();
+  try {
+    const wasmPath = join(dir, "host.wasm");
+    const callsPath = join(dir, "calls.json");
+    const boundsPath = join(dir, "bounds.json");
+    const symPath = join(dir, "bounds-link.json");
+    writeFileSync(wasmPath, Buffer.from(buildHostModule({ patchedBody: PATCHED_STRUCT_BODY })));
+    writeFileSync(
+      callsPath,
+      JSON.stringify({
+        self: 1,
+        callees: [{ index: 2, params: ["i32", "i32"], results: ["i32"], calls: [], pure: false }],
+      }),
+    );
+    writeFileSync(boundsPath, JSON.stringify(VALID_STRUCT_BOUNDS));
+    symlinkSync(boundsPath, symPath);
+
+    // 1. Positive unscoped CLI
+    const okCli = runCli([
+      "verify-wasm-leaf",
+      "--wasm", wasmPath,
+      "--func", "patched",
+      "--target", "wasm32-browser",
+      "--patch-mode",
+      "--allow-import", "env.log",
+      "--calls", callsPath,
+      "--struct-bounds-file", boundsPath,
+    ]);
+    assert.equal(okCli.status, 0, okCli.stdout + okCli.stderr);
+    const okJson = JSON.parse(okCli.stdout) as { ok: boolean; code: string; assumptions?: { patchMode?: boolean } };
+    assert.equal(okJson.ok, true);
+    assert.equal(okJson.code, "verified");
+    assert.equal(okJson.assumptions?.patchMode, true);
+
+    // 2. Positive scoped CLI
+    const okScoped = runCli([
+      "verify-wasm-leaf",
+      "--wasm", wasmPath,
+      "--func", "patched",
+      "--target", "wasm32-browser",
+      "--patch-mode",
+      "--allow-import", "env.log",
+      "--calls", callsPath,
+      "--struct-bounds-file", boundsPath,
+      "--scope", "patched",
+    ]);
+    assert.equal(okScoped.status, 0, okScoped.stdout + okScoped.stderr);
+
+    // 3. Negative: symlink passed to --struct-bounds-file is refused (exit 2)
+    const symCli = runCli([
+      "verify-wasm-leaf",
+      "--wasm", wasmPath,
+      "--func", "patched",
+      "--target", "wasm32-browser",
+      "--patch-mode",
+      "--allow-import", "env.log",
+      "--calls", callsPath,
+      "--struct-bounds-file", symPath,
+    ]);
+    assert.equal(symCli.status, 2);
+
+    // 4. Negative: --patch-mode without --func is a usage error (exit 2)
+    const noFunc = runCli([
+      "verify-wasm-leaf",
+      "--wasm", wasmPath,
+      "--target", "wasm32-browser",
+      "--patch-mode",
+      "--allow-import", "env.log",
+    ]);
+    assert.equal(noFunc.status, 2);
+
+    // 5. Negative: passing both --struct-bounds and --struct-bounds-file is a usage error (exit 2)
+    const bothBounds = runCli([
+      "verify-wasm-leaf",
+      "--wasm", wasmPath,
+      "--func", "patched",
+      "--target", "wasm32-browser",
+      "--patch-mode",
+      "--allow-import", "env.log",
+      "--calls", callsPath,
+      "--struct-bounds", JSON.stringify(VALID_STRUCT_BOUNDS),
+      "--struct-bounds-file", boundsPath,
+    ]);
+    assert.equal(bothBounds.status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
