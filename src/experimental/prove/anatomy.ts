@@ -61,6 +61,10 @@ function normalizeArch(raw: string | null): AnatomyArch | null {
   return null;
 }
 
+function isWasmAnatomyArch(arch: AnatomyArch): boolean {
+  return arch === "wasm32" || arch === "wasm64" || arch === "wasm32-threads" || arch === "wasm64-threads";
+}
+
 function isContainedRegularFile(rootReal: string, candidate: string): boolean {
   if (!existsSync(candidate)) return false;
   let st;
@@ -350,7 +354,9 @@ export function discoverAnatomyProofTarget(input: AnatomyDiscoveryInput): Anatom
 
     const contractPath = input.contractPath !== null && input.contractPath.length > 0
       ? input.contractPath
-      : discoverContractPath(rootReal, routine);
+      : isWasmAnatomyArch(normArch)
+        ? null
+        : discoverContractPath(rootReal, routine);
     const autoHints = input.hintsPath === null || input.hintsPath.length === 0
       ? discoverHintsPath(rootReal, normArch, routine)
       : null;
@@ -392,7 +398,7 @@ export function discoverAnatomyProofTarget(input: AnatomyDiscoveryInput): Anatom
     if (specPath === null || specPath.length === 0) {
       specPath = discoverSpecPath(detected.rootReal, detected.arch, effectiveRoutine);
     }
-    if (contractPath === null || contractPath.length === 0) {
+    if ((contractPath === null || contractPath.length === 0) && !isWasmAnatomyArch(effectiveArch)) {
       contractPath = discoverContractPath(detected.rootReal, effectiveRoutine);
     }
     if (hintsPath === null || hintsPath.length === 0) {
