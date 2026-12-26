@@ -1063,17 +1063,33 @@ function verifyCommand(args: readonly string[]): number {
     effectiveCallerStackBytes = resolvedAbi.callerStackBytes;
   }
 
-  const result: VerifyResult = verifyLeaf(
-    bytesToVerify,
-    profile,
-    callCtx,
-    contract,
-    sourceLines,
-    wordOrder,
-    null,
-    jumpTableCtx,
-    abiCtx,
-  );
+  const leafCacheDirArg = flagValue(args, "--cache-dir");
+  const leafFull = args.indexOf("--full") >= 0;
+  const leafVerifyCache = createVerifyCacheCapability({
+    command: "verify-leaf",
+    full: leafFull,
+    cacheDir: leafCacheDirArg,
+    toolVersion: VERSION,
+  });
+  let result: VerifyResult;
+  try {
+    result = verifyLeaf(
+      bytesToVerify,
+      profile,
+      callCtx,
+      contract,
+      sourceLines,
+      wordOrder,
+      null,
+      jumpTableCtx,
+      abiCtx,
+      null,
+      null,
+      leafVerifyCache,
+    );
+  } finally {
+    leafVerifyCache?.flush();
+  }
   const mode = resolveOutputMode(args);
   if (mode.ok === false) {
     return usageError(mode.detail);
@@ -2826,6 +2842,7 @@ function projectVerifyCommand(args: readonly string[]): number {
       sourceName: sourceArg,
       sourceRangeId: rangeArg,
       catalogRegistry,
+      verifyCache,
     });
   } finally {
     verifyCache?.flush();

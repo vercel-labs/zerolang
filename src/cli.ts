@@ -7,21 +7,8 @@
  * the registry does not hold, and checks the experimental commands before the evaluator
  * and the project tool.
  */
-import { runCli, VERSION } from "./cli/commands.ts";
 import { unknownFlagMessage } from "./cli/command-flags.ts";
 import { maybeRunCommandHelp } from "./cli/command-help.ts";
-import { EVALUATOR_COMMANDS, runEvaluator } from "./evaluator.ts";
-import {
-  HEX_INDEX_COMMANDS,
-  interceptScopedCheck,
-  runHexIndexCommand,
-} from "./hex-index/cli.ts";
-import { serveMcp } from "./mcp/server.ts";
-import {
-  hasProofCoverageFlags,
-  runExperimentalProofCoverage,
-} from "./experimental/prove/coverage-bridge.ts";
-import { runExperimentalProveLsp } from "./experimental/prove/lsp-bridge.ts";
 import {
   EXPERIMENTAL_ENV,
   EXPERIMENTAL_FEATURES,
@@ -32,6 +19,34 @@ import {
   wantsHelp,
 } from "./experimental/registry.ts";
 import type { ExperimentalFeature } from "./experimental/registry.ts";
+
+const VERSION = "0.18.1";
+const NAME = "zero";
+const TARGET = "linux-x86_64";
+const LEAF_ABI = "zerolang-leaf-v1";
+
+function cliHostPlatform(platform: string, arch: string): string {
+  const cpu = arch === "x64" ? "x86_64" : arch === "arm64" ? "aarch64" : arch;
+  return platform + "-" + cpu;
+}
+
+const HEX_INDEX_COMMANDS: readonly string[] = ["index", "search", "slice"];
+const EVALUATOR_COMMANDS: readonly string[] = [
+  "verify",
+  "audit",
+  "verify-leaf",
+  "infer-contract",
+  "symbols",
+  "verify-wasm-leaf",
+  "verify-elf",
+  "validate-wasm",
+  "run-leaf",
+  "trace-leaf",
+  "trace",
+  "run-elf",
+  "fuzz",
+  "catalog",
+];
 
 const XPLAT_COMMANDS: readonly string[] = [
   "xplat-abi",
@@ -80,6 +95,18 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
       return run.status;
     }
   }
+  if (command === "--version" || command === "-v" || command === "version") {
+    const wantsJson = argv.slice(3).includes("--json");
+    const platform = cliHostPlatform(process.platform, process.arch);
+    if (wantsJson) {
+      process.stdout.write(
+        JSON.stringify({ name: NAME, version: VERSION, platform, target: TARGET, leafAbi: LEAF_ABI, contract: "v1" }) + "\n",
+      );
+      return 0;
+    }
+    process.stdout.write(NAME + " " + VERSION + " (" + platform + ")\n");
+    return 0;
+  }
   const cmdHelp = maybeRunCommandHelp(argv);
   if (cmdHelp !== null) {
     process.stdout.write(cmdHelp.stdout);
@@ -87,19 +114,22 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
     return cmdHelp.status;
   }
   if (features.length > 0) {
-    if (command === "coverage" && hasProofCoverageFlags(argv.slice(3))) {
-      let hasProve = false;
-      for (let i = 0; i < features.length; i++) {
-        if (features[i]!.name === "prove") {
-          hasProve = true;
-          break;
+    if (command === "coverage") {
+      const covMod = await import("./experimental/prove/coverage-bridge.ts");
+      if (covMod.hasProofCoverageFlags(argv.slice(3))) {
+        let hasProve = false;
+        for (let i = 0; i < features.length; i++) {
+          if (features[i]!.name === "prove") {
+            hasProve = true;
+            break;
+          }
         }
-      }
-      if (hasProve) {
-        const pRes = runExperimentalProofCoverage(argv.slice(3));
-        process.stdout.write(pRes.stdout);
-        process.stderr.write(pRes.stderr);
-        return pRes.status;
+        if (hasProve) {
+          const pRes = covMod.runExperimentalProofCoverage(argv.slice(3));
+          process.stdout.write(pRes.stdout);
+          process.stderr.write(pRes.stderr);
+          return pRes.status;
+        }
       }
     }
     if (command === "lsp") {
@@ -111,7 +141,8 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
         }
       }
       if (hasProve) {
-        return runExperimentalProveLsp(argv.slice(3), VERSION);
+        const lspMod = await import("./experimental/prove/lsp-bridge.ts");
+        return lspMod.runExperimentalProveLsp(argv.slice(3), VERSION);
       }
     }
   }
@@ -122,7 +153,8 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
       );
       return EXPERIMENTAL_USAGE_STATUS;
     }
-    return serveMcp(VERSION);
+    const mcpMod = await import("./mcp/server.ts");
+    return mcpMod.serveMcp(VERSION);
   }
   const rest = argv.slice(3);
   if (XPLAT_COMMANDS.indexOf(command) >= 0) {
@@ -134,7 +166,8 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
       process.stderr.write(JSON.stringify({ ok: false, code: "usage", message: unknownFlag }) + "\n");
       return EXPERIMENTAL_USAGE_STATUS;
     }
-    const hexRes = runHexIndexCommand(command, rest);
+    const hexMod = await import("./hex-index/cli.ts");
+    const hexRes = hexMod.runHexIndexCommand(command, rest);
     if (hexRes !== null) {
       process.stdout.write(hexRes.stdout);
       process.stderr.write(hexRes.stderr);
@@ -156,7 +189,8 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
       process.stderr.write(JSON.stringify({ ok: false, code: "usage", message: unknownFlag }) + "\n");
       return EXPERIMENTAL_USAGE_STATUS;
     }
-    const scopedRes = interceptScopedCheck(command, rest);
+    const hexMod = await import("./hex-index/cli.ts");
+    const scopedRes = hexMod.interceptScopedCheck(command, rest);
     if (scopedRes !== null) {
       process.stdout.write(scopedRes.stdout);
       process.stderr.write(scopedRes.stderr);
@@ -164,9 +198,11 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
     }
   }
   if (EVALUATOR_COMMANDS.indexOf(command) >= 0) {
-    return runEvaluator(argv);
+    const evalMod = await import("./evaluator.ts");
+    return evalMod.runEvaluator(argv);
   }
-  return runCli(argv);
+  const cmdMod = await import("./cli/commands.ts");
+  return cmdMod.runCli(argv);
 }
 
 async function main(): Promise<void> {
