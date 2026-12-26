@@ -867,6 +867,40 @@ two are different runs with different reports.
   `--unverified` runs it anyway, as lab work on bytes the verifier would refuse, and that report
   carries `verified: false`. `--project` and `--unverified` together are a usage error.
 
+### Cross-platform (`xplat`) capability policy and OS isolation boundaries
+
+Portable cores targeting `linux-x86_64`, `linux-aarch64`, `darwin-aarch64`, `darwin-x86_64`,
+`win32-x86_64`, and `win32-aarch64` map their declared `allowed_host_slots` (33 active Host ABI
+slots) through `resolveXplatCapabilityPolicy` (`src/xplat/capability-policy.ts`):
+
+- **Slot capability tiers:** core slots (`0..7, 9`), extended core (`host_sleep_ns`,
+  `host_sys_info`, `host_user_name` -> `core-ext`), read-only filesystem metadata/listing
+  (`host_stat`, `host_fstat`, `host_dir_open`, `host_dir_read`, `host_dir_close`, `host_getcwd`,
+  `host_seek` -> `fs-ro`), writable filesystem open/mutation (`host_open`, `host_mkdir`,
+  `host_unlink`, `host_rename`, `host_link`, `host_utimes`, `host_chmod` -> `fs-rw`), and
+  networking/multiplexing (`host_tcp_listen`, `host_tcp_accept`, `host_tcp_connect`,
+  `host_tcp_shutdown`, `host_poll_create`, `host_poll_ctl`, `host_poll_wait` -> `net`).
+- **Linux (`seccomp-bpf+landlock+namespaces`):** `deriveLinuxPortableSyscallAllowlist` derives the
+  exact per-slot syscall allowlist, rejects permanently forbidden syscalls, enforces operator
+  grants through `resolveExecutionPolicy` when `enforceGrants` is set, and runs the packed ELF
+  inside `guest-exec` with seccomp-BPF, Landlock, and unprivileged namespaces.
+- **macOS (`hardened-runtime+seatbelt` / `hardened-runtime+rlimits-only`):**
+  `deriveDarwinSeatbeltOptions` and `buildDarwinSeatbeltProfile` derive a least-privilege
+  deny-default Seatbelt profile strictly from `allowed_host_slots` and explicit operator grants:
+  unused directory and loopback network allowances are stripped, read-only filesystem slots
+  receive `(allow file-read* (subpath "..."))` only (never `file-write*`), and ungranted
+  filesystem or network slots under `--sandbox` fail closed with `seatbelt-dir-grant-required`
+  or `seatbelt-net-grant-required`. Native macOS execution requires verified cores with
+  `CS_ADHOC | CS_RUNTIME` Hardened Runtime signatures and rejects lab-trace / entitlements.
+- **Windows (`job-object+acg+force-relocate-no-io-sandbox`):** `guest-exec-win32` enforces a
+  non-admin Job Object (memory/time/process limits), Arbitrary Code Guard (ACG / W^X dynamic code
+  prohibition), and `FORCE_RELOCATE_IMAGES` (ASLR). These are resource, code-integrity, and
+  relocation controls — **not** an OS-level filesystem or network I/O sandbox
+  (`enforcesOsIoSandbox: false`). I/O confinement for Windows portable binaries relies on the
+  verified host-table ABI seam (`verifyWin32X64AbiSeam` / `verifyWin32Arm64AbiSeam`) and static
+  core write-safety (`verifyCore`). Unverified native execution is refused on both macOS and
+  Windows.
+
 ### Crash triage
 
 - Every reply carries a `regions` table: one record per mapping the guest can touch, with

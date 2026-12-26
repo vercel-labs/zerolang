@@ -15,7 +15,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { slotOffset } from "./host-abi.ts";
+import { hostSlotByName, slotOffset } from "./host-abi.ts";
 import {
   packDarwinArm64PortableMachO,
   verifyDarwinArm64MachORederivation,
@@ -259,6 +259,7 @@ export function isSafeSeatbeltPath(path: string): boolean {
 export type DarwinSeatbeltOptions = {
   readonly binaryPath: string;
   readonly allowDir?: string;
+  readonly allowReadOnlyDir?: string;
   readonly allowLoopbackNet?: boolean;
 };
 
@@ -288,6 +289,16 @@ export function buildDarwinSeatbeltProfile(opts: DarwinSeatbeltOptions): BuildSe
     '(allow file-read-data (subpath "/System/Volumes/Preboot"))',
     "(allow sysctl-read)",
   ];
+  if (opts.allowReadOnlyDir !== undefined) {
+    if (!isSafeSeatbeltPath(opts.allowReadOnlyDir)) {
+      return {
+        ok: false,
+        code: "unsafe-seatbelt-path",
+        message: "allowReadOnlyDir contains characters disallowed in Seatbelt profile",
+      };
+    }
+    parts.push(`(allow file-read* (subpath "${opts.allowReadOnlyDir}"))`);
+  }
   if (opts.allowDir !== undefined) {
     if (!isSafeSeatbeltPath(opts.allowDir)) {
       return {
@@ -569,6 +580,85 @@ export function runDarwinPortableNative(opts: RunDarwinPortableOptions): DarwinR
     };
   }
 
+  // Enforce least-privilege Seatbelt grants before host/helper checks so missing or unsafe
+  // Seatbelt capability grants fail closed deterministically on every host platform.
+  let effectiveSandboxAllowDir: string | undefined = undefined;
+  let effectiveSandboxAllowNet = false;
+  if (opts.sandbox === true) {
+    let hasFsSlot = false;
+    let hasNetSlot = false;
+    for (let i = 0; i < opts.allowedHostSlots.length; i++) {
+      const spec = hostSlotByName(opts.allowedHostSlots[i]!);
+      if (spec !== null) {
+        if (spec.tier === "fs") hasFsSlot = true;
+        else if (spec.tier === "net") hasNetSlot = true;
+      }
+    }
+    if (opts.sandboxAllowDir !== undefined && !isSafeSeatbeltPath(opts.sandboxAllowDir)) {
+      return {
+        ok: false,
+        outcome: "exec_error",
+        exit: null,
+        signal: null,
+        signalName: null,
+        stdout: "",
+        stderr: "",
+        stdoutTruncated: false,
+        stderrTruncated: false,
+        elapsedMs: 0,
+        peakRssBytes: 0,
+        sandbox: sandboxMode,
+        rejectedLabTrace: false,
+        receipt: packed.receipt,
+        error: "unsafe-seatbelt-path: sandboxAllowDir contains characters disallowed in Seatbelt profile",
+      };
+    }
+    if (hasFsSlot) {
+      if (opts.sandboxAllowDir === undefined || opts.sandboxAllowDir.length === 0) {
+        return {
+          ok: false,
+          outcome: "exec_error",
+          exit: null,
+          signal: null,
+          signalName: null,
+          stdout: "",
+          stderr: "",
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          elapsedMs: 0,
+          peakRssBytes: 0,
+          sandbox: sandboxMode,
+          rejectedLabTrace: false,
+          receipt: packed.receipt,
+          error: "seatbelt-dir-grant-required: Seatbelt requires sandboxAllowDir for filesystem host slots",
+        };
+      }
+      effectiveSandboxAllowDir = opts.sandboxAllowDir;
+    }
+    if (hasNetSlot) {
+      if (opts.sandboxAllowNet !== true) {
+        return {
+          ok: false,
+          outcome: "exec_error",
+          exit: null,
+          signal: null,
+          signalName: null,
+          stdout: "",
+          stderr: "",
+          stdoutTruncated: false,
+          stderrTruncated: false,
+          elapsedMs: 0,
+          peakRssBytes: 0,
+          sandbox: sandboxMode,
+          rejectedLabTrace: false,
+          receipt: packed.receipt,
+          error: "seatbelt-net-grant-required: Seatbelt requires sandboxAllowNet for networking host slots",
+        };
+      }
+      effectiveSandboxAllowNet = true;
+    }
+  }
+
   if (process.platform !== "darwin" || process.arch !== "arm64") {
     return {
       ok: false,
@@ -636,10 +726,10 @@ export function runDarwinPortableNative(opts: RunDarwinPortableOptions): DarwinR
     }
     if (opts.sandbox === true) {
       args.push("--sandbox");
-      if (opts.sandboxAllowDir !== undefined) {
-        args.push("--sandbox-allow-dir", opts.sandboxAllowDir);
+      if (effectiveSandboxAllowDir !== undefined) {
+        args.push("--sandbox-allow-dir", effectiveSandboxAllowDir);
       }
-      if (opts.sandboxAllowNet === true) {
+      if (effectiveSandboxAllowNet) {
         args.push("--sandbox-allow-net");
       }
     }
