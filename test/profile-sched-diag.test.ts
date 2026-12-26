@@ -229,3 +229,37 @@ test("sched-diag regressions: exact per-slice contention attribution across mult
   assert.equal(col02.contention_ns, 1000);
   assert.equal(col12.contention_ns, 1500);
 });
+
+test("sched-diag regression: runnable migration splits contention accurately between source and destination cores", () => {
+  // Core 1 has worker-A (201) running from t=0..5000.
+  // Core 2 has worker-B (202) running from t=0..4000.
+  // worker-C (203) wakes on core 1 at t=1000, migrates runnable from core 1 -> core 2 at t=2500 (1500 ns on core 1),
+  // and switches in on core 2 at t=4000 (1500 ns on core 2).
+  // Total wait_ns for worker-C = 3000 ns; source core 1 contention (A, C) = 1500 ns; dest core 2 contention (B, C) = 1500 ns.
+  const trace = JSON.stringify({
+    schema: SCHED_TRACE_JSON_SCHEMA,
+    events: [
+      { ts_ns: 0, cpu: 1, event: "switch", prev_pid: 0, prev_comm: "swapper/1", prev_state: "R", next_pid: 201, next_comm: "worker-A" },
+      { ts_ns: 0, cpu: 2, event: "switch", prev_pid: 0, prev_comm: "swapper/2", prev_state: "R", next_pid: 202, next_comm: "worker-B" },
+      { ts_ns: 1000, cpu: 1, event: "wakeup", pid: 203, comm: "worker-C", target_cpu: 1 },
+      { ts_ns: 2500, cpu: 1, event: "migrate", pid: 203, comm: "worker-C", orig_cpu: 1, dest_cpu: 2 },
+      { ts_ns: 4000, cpu: 2, event: "switch", prev_pid: 202, prev_comm: "worker-B", prev_state: "S", next_pid: 203, next_comm: "worker-C" },
+      { ts_ns: 5000, cpu: 1, event: "switch", prev_pid: 201, prev_comm: "worker-A", prev_state: "S", next_pid: 0, next_comm: "swapper/1" },
+      { ts_ns: 5000, cpu: 2, event: "switch", prev_pid: 203, prev_comm: "worker-C", prev_state: "S", next_pid: 0, next_comm: "swapper/2" },
+    ],
+  });
+
+  const parsed = parseSchedTrace(trace);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const rep = analyzeSchedEvents(parsed.events, parsed.format);
+
+  const wc = rep.workers.find((w) => w.tid === 203)!;
+  assert.equal(wc.wait_ns, 3000);
+  const srcCol = rep.core_collisions.find((c) => c.core === 1 && c.worker_a_tid === 201 && c.worker_b_tid === 203);
+  const dstCol = rep.core_collisions.find((c) => c.core === 2 && c.worker_a_tid === 202 && c.worker_b_tid === 203);
+  assert.ok(srcCol !== undefined, "source core 1 pre-migration contention must be recorded");
+  assert.ok(dstCol !== undefined, "destination core 2 post-migration contention must be recorded");
+  assert.equal(srcCol.contention_ns, 1500);
+  assert.equal(dstCol.contention_ns, 1500);
+});

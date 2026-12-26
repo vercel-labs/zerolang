@@ -495,6 +495,7 @@ type WorkerAcc = {
   comm: string;
   state: "unknown" | "running" | "runnable" | "sleeping";
   stateSinceNs: number;
+  waitCpuSinceNs: number;
   currentCpu: number | null;
   waitCpu: number | null;
   lastCpu: number | null;
@@ -592,6 +593,7 @@ export function analyzeSchedEvents(
         comm,
         state: "unknown",
         stateSinceNs: tsNs,
+        waitCpuSinceNs: tsNs,
         currentCpu: null,
         waitCpu: null,
         lastCpu: null,
@@ -660,6 +662,7 @@ export function analyzeSchedEvents(
       if (w.state !== "running") {
         w.state = "runnable";
         w.stateSinceNs = ev.tsNs;
+        w.waitCpuSinceNs = ev.tsNs;
         setWaitCpu(w, ev.targetCpu);
       }
     } else if (ev.kind === "migrate") {
@@ -668,7 +671,19 @@ export function analyzeSchedEvents(
       if (ev.origCpu !== ev.destCpu) {
         w.migrations++;
         if (w.state === "runnable") {
+          // Credit any pre-migration contention on the source core before moving `w` to `destCpu`,
+          // then reset `waitCpuSinceNs` so pre-migration wait is never attributed to `destCpu`.
+          const srcCpu = w.waitCpu !== null ? w.waitCpu : ev.origCpu;
+          const srcCore = cores.get(srcCpu);
+          if (srcCore !== undefined && srcCore.runningTid !== null && srcCore.runningTid !== w.tid) {
+            const overlapStart = w.waitCpuSinceNs > srcCore.runningSinceNs ? w.waitCpuSinceNs : srcCore.runningSinceNs;
+            const overlapNs = ev.tsNs - overlapStart;
+            if (overlapNs > 0) {
+              recordCollision(srcCpu, srcCore.runningTid, w.tid, overlapNs, false);
+            }
+          }
           setWaitCpu(w, ev.destCpu);
+          w.waitCpuSinceNs = ev.tsNs;
         }
         w.lastCpu = ev.destCpu;
       }
@@ -693,13 +708,13 @@ export function analyzeSchedEvents(
             }
           }
         }
-        // Attribute exact per-slice overlap [max(waitStart, prevRunStart), ev.tsNs] to every
+        // Attribute exact per-slice overlap [max(waitCpuSinceNs, prevRunStart), ev.tsNs] to every
         // worker currently waiting on this core's runqueue while `prevW` occupied the core.
         for (const waitTid of coreAcc.runnableWaiters) {
           if (waitTid === prevW.tid) continue;
           const ww = workers.get(waitTid);
           if (ww === undefined || ww.state !== "runnable") continue;
-          const overlapStart = ww.stateSinceNs > prevRunStart ? ww.stateSinceNs : prevRunStart;
+          const overlapStart = ww.waitCpuSinceNs > prevRunStart ? ww.waitCpuSinceNs : prevRunStart;
           const overlapNs = ev.tsNs - overlapStart;
           if (overlapNs > 0) {
             const isPreempt = prevRunnable && nextW !== null && nextW.tid === waitTid;
@@ -714,6 +729,7 @@ export function analyzeSchedEvents(
           prevW.preemptions++;
           prevW.state = "runnable";
           prevW.stateSinceNs = ev.tsNs;
+          prevW.waitCpuSinceNs = ev.tsNs;
           setWaitCpu(prevW, ev.cpu);
         } else {
           prevW.state = "sleeping";
@@ -785,7 +801,7 @@ export function analyzeSchedEvents(
         if (w.waitCpu !== null) {
           const cAcc = cores.get(w.waitCpu);
           if (cAcc !== undefined && cAcc.runningTid !== null && cAcc.runningTid !== w.tid) {
-            const overlapStart = w.stateSinceNs > cAcc.runningSinceNs ? w.stateSinceNs : cAcc.runningSinceNs;
+            const overlapStart = w.waitCpuSinceNs > cAcc.runningSinceNs ? w.waitCpuSinceNs : cAcc.runningSinceNs;
             const overlapNs = lastTs - overlapStart;
             if (overlapNs > 0) {
               recordCollision(w.waitCpu, cAcc.runningTid, w.tid, overlapNs, false);
