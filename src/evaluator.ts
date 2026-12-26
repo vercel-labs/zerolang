@@ -13,6 +13,7 @@ import { MAX_JSON_CHARS, asBool } from "./catalog/json.ts";
 import { auditProject } from "./audit/audit.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonValue } from "./catalog/json.ts";
 import { resolveOutputMode } from "./cli/output-mode.ts";
+import { parseJobsFlag } from "./verify/parallel-pool.ts";
 import { verifyProject } from "./verify/project-verify.ts";
 import { validateContract, type RoutineContract } from "./catalog/schema.ts";
 import { searchCatalog, showCatalogRoutine } from "./catalog/search.ts";
@@ -2447,6 +2448,8 @@ function projectVerifyCommand(args: readonly string[]): number {
   }
   const subRegionsRes = parseWasmSubRegionsFlags(args);
   if (subRegionsRes.ok === false) return subRegionsRes.status;
+  const jobsRes = parseJobsFlag(flagValue(args, "--jobs"));
+  if (jobsRes.ok === false) return usageError(jobsRes.message);
   const report = verifyProject({
     projectDir: projectArg,
     verifierVersion: VERSION,
@@ -2458,6 +2461,7 @@ function projectVerifyCommand(args: readonly string[]): number {
     indirectTargets,
     memorySubRegions: subRegionsRes.regions,
     full,
+    jobs: jobsRes.jobs,
     sourceText,
     sourceName: sourceArg,
     sourceRangeId: rangeArg,
