@@ -67,10 +67,11 @@ test("L3 wasm32 SMT prover: ocean.wasm + 0grep-wasm.hex deterministic VCs, fail-
       "--solver", "none",
       "--emit-smt2", tmpDir,
     ]);
-    assert.equal(emitOcean.status, 0, emitOcean.stdout + emitOcean.stderr);
-    const jEmitOcean = JSON.parse(emitOcean.stdout) as { ok: boolean; verdict: string; vc_set_sha256: string };
-    assert.equal(jEmitOcean.ok, true);
-    assert.equal(jEmitOcean.verdict, "EMITTED");
+    assert.equal(emitOcean.status, 1, emitOcean.stdout + emitOcean.stderr);
+    const jEmitOcean = JSON.parse(emitOcean.stdout) as { ok: boolean; verdict: string; code: string; vc_set_sha256: string };
+    assert.equal(jEmitOcean.ok, false);
+    assert.equal(jEmitOcean.verdict, "UNPROVED");
+    assert.equal(jEmitOcean.code, "prove-no-solver");
 
     // 2. Fail-closed checks (no solver required):
     // 2a. Unmodeled f32 opcode in ocean.wasm F0 sincos -> prove-unmodeled-insn

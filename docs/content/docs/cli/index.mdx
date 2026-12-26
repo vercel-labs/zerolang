@@ -67,6 +67,9 @@ on the built-in interpreter.
 | `zero symbols` | | [Verifier and catalog](/docs/cli/verifier-and-catalog) | Lists function symbols inside an ELF64 binary and audits `PT_LOAD` mapping and dynamic relocations |
 
 `--version` and `--help` also answer to the words `version` and `help`, and to `-v` and `-h`.
+Passing `--help` or `-h` to any command (or running `zero help <command> [<subcommand>]`) prints
+that command's usage lines and accepted flags without executing it; adding `--json` prints a
+single-line `{ ok, command, usage, flags }` report.
 `create` also answers to `init`, and `observe` also answers to `read`.
 
 ### Experimental commands (opt-in)
@@ -143,7 +146,7 @@ $ zero --version --json
 
 ```sh
 $ zero --help --json
-{"name":"zero","version":"0.18.1","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","index","search","slice","lsp","mcp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf","coverage","symbols"]}
+{"name":"zero","version":"0.18.1","commands":["--version","--help","verify","audit","verify-leaf","infer-contract","verify-elf","run-leaf","trace-leaf","run-elf","fuzz","profile","lint-offsets","fmt","lint","disassemble","index","search","slice","lsp","mcp","catalog","new","create","observe","edit","write","test","revisions","receipt","rollback","offset","pack","skills","host-features","project-abi","validate-wasm","trace","verify-wasm-leaf","coverage","symbols"]}
 ```
 
 Without `--json`, `zero --version` prints one line, `zero 0.18.1 (linux-x86_64)`, where the value

@@ -54,7 +54,8 @@ export type CatalogCutoverGap = {
     | "signed-int-param-and-doubling-loop"
     | "nonlinear-product-span"
     | "dead-runtime-guard-and-struct-ptr"
-    | "2d-nested-event-loop";
+    | "2d-nested-event-loop"
+    | "high-zero-nibble-scan";
   reason: string;
 };
 
@@ -78,6 +79,12 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "signed i64 input parameter (min < 0) plus doubling reciprocal-division loop",
   },
   {
+    id: "core-arm64/fmt_i64_dec",
+    irCode: "contract-unsupported",
+    catalogOnlyFeature: "signed-int-param-and-doubling-loop",
+    reason: "signed i64 input parameter (min < 0) is outside the unsigned leaf IR domain",
+  },
+  {
     id: "core/fmt_u64_dec",
     irCode: "non-monotone-back-edge",
     catalogOnlyFeature: "doubling-loop-counter",
@@ -85,6 +92,12 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
   },
   {
     id: "core/sort_u64",
+    irCode: "contract-unsupported",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "array span `n * 8` with unbounded `n <= profile.max_tracked` overflows tracked span domain",
+  },
+  {
+    id: "core-arm64/sort_u64",
     irCode: "contract-unsupported",
     catalogOnlyFeature: "nonlinear-product-span",
     reason: "array span `n * 8` with unbounded `n <= profile.max_tracked` overflows tracked span domain",
@@ -148,6 +161,12 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     irCode: "non-monotone-back-edge",
     catalogOnlyFeature: "doubling-loop-counter",
     reason: "zlib/CRC stored-block encoder uses catalog-only nested loop counter tracking",
+  },
+  {
+    id: "core/fmt_u64_hex",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "high-zero-nibble-scan",
+    reason: "hex formatter uses catalog-only inductive upper-zero-bits shift scan and pending linear cap",
   },
   {
     id: "rast/tri_raster_z",

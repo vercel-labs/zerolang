@@ -1,0 +1,43 @@
+0000: e1 04 00 b4 ; cbz x1, ret_zero
+0004: 02 00 80 d2 ; movz x2, #0
+0008: 03 00 80 d2 ; movz x3, #0
+000c: c1 00 f8 b6 ; tbz x1, #63, positive
+0010: a4 05 80 52 ; movz w4, #0x2d
+0014: 04 00 00 39 ; strb w4, [x0, #0]
+0018: e1 03 01 cb ; neg x1, x1
+001c: 22 00 80 d2 ; movz x2, #1
+0020: 23 00 80 d2 ; movz x3, #1
+0024: 45 01 80 d2 ; positive: movz x5, #10
+0028: 5f 54 00 f1 ; emit: cmp x2, #21
+002c: 22 01 00 54 ; b.hs rev_init
+0030: 01 01 00 b4 ; cbz x1, rev_init
+0034: 26 08 c5 9a ; udiv x6, x1, x5
+0038: c4 84 05 9b ; msub x4, x6, x5, x1
+003c: 84 c0 00 11 ; add w4, w4, #0x30
+0040: 04 68 22 38 ; strb w4, [x0, x2]
+0044: e1 03 06 aa ; mov x1, x6
+0048: 42 04 00 91 ; add x2, x2, #1
+004c: f7 ff ff 17 ; b emit
+0050: 62 02 00 b4 ; rev_init: cbz x2, ret_zero
+0054: 5f 08 00 f1 ; cmp x2, #2
+0058: e3 01 00 54 ; b.lo done
+005c: 44 04 00 d1 ; sub x4, x2, #1
+0060: 7f 00 04 eb ; rev: cmp x3, x4
+0064: 82 01 00 54 ; b.hs done
+0068: 7f 54 00 f1 ; cmp x3, #21
+006c: 42 01 00 54 ; b.hs done
+0070: 9f 54 00 f1 ; cmp x4, #21
+0074: 02 01 00 54 ; b.hs done
+0078: 06 68 63 38 ; ldrb w6, [x0, x3]
+007c: 07 68 64 38 ; ldrb w7, [x0, x4]
+0080: 07 68 23 38 ; strb w7, [x0, x3]
+0084: 06 68 24 38 ; strb w6, [x0, x4]
+0088: 63 04 00 91 ; add x3, x3, #1
+008c: 84 04 00 d1 ; sub x4, x4, #1
+0090: f4 ff ff 17 ; b rev
+0094: e0 03 02 aa ; done: mov x0, x2
+0098: c0 03 5f d6 ; ret
+009c: 04 06 80 52 ; ret_zero: movz w4, #0x30
+00a0: 04 00 00 39 ; strb w4, [x0, #0]
+00a4: 20 00 80 d2 ; movz x0, #1
+00a8: c0 03 5f d6 ; ret

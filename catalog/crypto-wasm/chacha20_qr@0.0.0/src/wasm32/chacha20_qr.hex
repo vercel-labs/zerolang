@@ -1,0 +1,31 @@
+0000: 00 61 73 6d                                        ; magic \0asm
+0004: 01 00 00 00                                        ; version 1
+0008: 01 06                                              ; type section
+000a: 01 60 01 7f 01 7f                                  ; (i32) -> i32
+0010: 03 02                                              ; function section
+0012: 01 00                                              ; 1 func: type 0
+0014: 05 04                                              ; memory section
+0016: 01 01 01 01                                        ; 1 mem: min=1 max=1
+001a: 07 18                                              ; export section
+001c: 02                                                 ; 2 exports
+001d: 06 6d 65 6d 6f 72 79 02 00                         ; export "memory" mem 0
+0026: 0b 63 68 61 63 68 61 32 30 5f 71 72 00 00          ; export "chacha20_qr" func 0
+0034: 0a 93 01                                           ; code section
+0037: 01                                                 ; 1 body
+0038: 90 01                                              ; body size
+003a: 01 04 7f                                           ; 4 i32 locals: 1=a, 2=b, 3=c, 4=d
+003d: 20 00 41 f0 ff 03 4b 04 40 41 7f 0f 0b             ; guard state >u 65520 yield -1
+004a: 20 00 28 00 00 21 01                               ; a = state[0]
+0051: 20 00 28 00 04 21 02                               ; b = state[1]
+0058: 20 00 28 00 08 21 03                               ; c = state[2]
+005f: 20 00 28 00 0c 21 04                               ; d = state[3]
+0066: 20 01 20 02 6a 21 01 20 04 20 01 73 41 10 77 21 04 ; a+=b; d=rotl(d^a,16)
+0077: 20 03 20 04 6a 21 03 20 02 20 03 73 41 0c 77 21 02 ; c+=d; b=rotl(b^c,12)
+0088: 20 01 20 02 6a 21 01 20 04 20 01 73 41 08 77 21 04 ; a+=b; d=rotl(d^a,8)
+0099: 20 03 20 04 6a 21 03 20 02 20 03 73 41 07 77 21 02 ; c+=d; b=rotl(b^c,7)
+00aa: 20 00 20 01 36 00 00                               ; state[0] = a
+00b1: 20 00 20 02 36 00 04                               ; state[1] = b
+00b8: 20 00 20 03 36 00 08                               ; state[2] = c
+00bf: 20 00 20 04 36 00 0c                               ; state[3] = d
+00c6: 41 00 0f                                           ; return 0
+00c9: 0b                                                 ; end

@@ -260,6 +260,7 @@ export {
   resolveSolver,
   resolveSolverExecutable,
   resolveSolverPlan,
+  SOLVER_INSTALL_HINT,
   runSmt2,
   sha256Smt,
   solverSpawnEnv,

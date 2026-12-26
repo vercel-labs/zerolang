@@ -1,0 +1,51 @@
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 06 00 80 d2 ; movz x6, #0
+0008: 01 05 00 b4 ; cbz x1, err_empty
+000c: 04 00 40 39 ; ldrb w4, [x0, #0]
+0010: 9f b4 00 71 ; cmp w4, #0x2d
+0014: 81 00 00 54 ; b.ne chk_plus
+0018: 26 00 80 d2 ; movz x6, #1
+001c: 22 00 80 d2 ; movz x2, #1
+0020: 04 00 00 14 ; b chk_has_dig
+0024: 9f ac 00 71 ; chk_plus: cmp w4, #0x2b
+0028: 81 00 00 54 ; b.ne setup
+002c: 22 00 80 d2 ; movz x2, #1
+0030: 5f 00 01 eb ; chk_has_dig: cmp x2, x1
+0034: a2 03 00 54 ; b.hs err_empty
+0038: 85 99 99 d2 ; setup: movz x5, #0xcccc
+003c: 85 99 b9 f2 ; movk x5, #0xcccc, lsl #16
+0040: 85 99 d9 f2 ; movk x5, #0xcccc, lsl #32
+0044: 85 99 e1 f2 ; movk x5, #0x0ccc, lsl #48
+0048: 47 01 80 d2 ; movz x7, #10
+004c: 03 00 80 d2 ; movz x3, #0
+0050: 5f 00 01 eb ; loop: cmp x2, x1
+0054: e2 01 00 54 ; b.hs ok
+0058: 04 68 62 38 ; ldrb w4, [x0, x2]
+005c: 84 c0 00 51 ; sub w4, w4, #0x30
+0060: 9f 24 00 71 ; cmp w4, #9
+0064: 88 02 00 54 ; b.hi err_invalid
+0068: 7f 00 05 eb ; cmp x3, x5
+006c: a8 02 00 54 ; b.hi err_overflow
+0070: a3 00 00 54 ; b.lo no_ovf
+0074: 9f 20 00 71 ; cmp w4, #8
+0078: 48 02 00 54 ; b.hi err_overflow
+007c: 43 00 00 54 ; b.lo no_ovf
+0080: 06 02 00 b4 ; cbz x6, err_overflow
+0084: 63 10 07 9b ; no_ovf: madd x3, x3, x7, x4
+0088: 42 04 00 91 ; add x2, x2, #1
+008c: f1 ff ff 17 ; b loop
+0090: 46 00 00 b4 ; ok: cbz x6, pos_ok
+0094: e3 03 03 cb ; neg x3, x3
+0098: e0 03 03 aa ; pos_ok: mov x0, x3
+009c: e2 03 01 aa ; mov x2, x1
+00a0: 01 00 80 d2 ; movz x1, #0
+00a4: c0 03 5f d6 ; ret
+00a8: 00 00 80 d2 ; err_empty: movz x0, #0
+00ac: 21 00 80 d2 ; movz x1, #1
+00b0: c0 03 5f d6 ; ret
+00b4: 00 00 80 d2 ; err_invalid: movz x0, #0
+00b8: 41 00 80 d2 ; movz x1, #2
+00bc: c0 03 5f d6 ; ret
+00c0: 00 00 80 d2 ; err_overflow: movz x0, #0
+00c4: 61 00 80 d2 ; movz x1, #3
+00c8: c0 03 5f d6 ; ret

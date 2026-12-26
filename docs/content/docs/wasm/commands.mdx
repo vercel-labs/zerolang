@@ -244,13 +244,18 @@ errors.
 ## `zero profile --wasm`
 
 ```sh
-zero profile --wasm <path> [--invoke <export>] [--arg <type:value>]... [--stdin <path> | --stdin-hex <bytes>] [--source <path>] [--top <n>] [--fuel <n>] [--timeout-ms <n>] [--max-memory <n>] [--max-depth <n>] [--json]
+zero profile --wasm <path> [--invoke <export>] [--arg <type:value>]... [--argv <value>]... [--stdin <path> | --stdin-hex <bytes>] [--fixture-dir <dir>] [--wasi-test-seed <n>] [--stdout-cap <n>] [--stderr-cap <n>] [--source <path>] [--top <n>] [--fuel <n>] [--timeout-ms <n>] [--max-memory <n>] [--max-depth <n>] [--json]
 ```
 
 Runs one export on the built-in interpreter and counts steps per function (`functions`), per opcode
 (`opcodes`), and per module byte offset (`hotOffsets`, mapped to `--source` lines when provided),
-along with `memoryReads`, `memoryWrites`, and `peakMemoryBytes`. Exits `0` (`code: "profiled"`) when
-the export returns cleanly, `1` on a trap or source mismatch, and `2` on usage errors.
+along with `memoryReads`, `memoryWrites`, and `peakMemoryBytes`. Modules importing
+`wasi_snapshot_preview1` automatically bind the sandboxed 18-function read-only WASI preview1 host
+(stdio, `--argv`, empty environment, read-only `--fixture-dir` snapshot, clock, random, and
+`proc_exit`), bounded by `--stdout-cap`, `--stderr-cap`, `--fuel`, `--timeout-ms`, and
+`--max-memory`. Any unlisted WASI import or signature mismatch fails closed before execution. Exits
+`0` (`code: "profiled"`) when the export returns cleanly or exits via `proc_exit(0)`, `1` on a
+non-zero `proc_exit`, trap, or source mismatch, and `2` on usage errors.
 
 ## `zero test --threads`
 
