@@ -70,6 +70,7 @@ import {
 } from "./parallel-pool.ts";
 import { parseHexWithMap } from "./source-map.ts";
 import { createSpanDecodeMemo, decodeSpanMemoized, type SpanDecodeMemo } from "./span-decode-memo.ts";
+import type { VerifyCacheCapability } from "./cache.ts";
 import {
   allowedSyscallOffsetsByRange,
   deriveAllowedSyscalls,
@@ -136,6 +137,8 @@ export type ProjectVerifyOptions = {
   decodeMemo?: SpanDecodeMemo;
   /** Worker thread count for independent authored-range verification (`1` default, `2..32`, or `"auto"`). */
   jobs?: JobsSpec;
+  /** Optional authenticated read-only verify cache capability (allowlisted `verify` command only). */
+  verifyCache?: VerifyCacheCapability | null;
 };
 
 export type RangeVerifySummary = {
@@ -1294,6 +1297,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         jumpTableCtx,
         allowedSyscallsByRange !== null ? (allowedSyscallsByRange.get(range.range_id) ?? null) : null,
         { decodeMemo, spanOffset: range.file_offset },
+        options.verifyCache ?? null,
       );
       const waivers: string[] = [];
       for (let w = 0; w < scan.waived.length; w++) {

@@ -5461,11 +5461,15 @@ function stepCatalogInsn(
     } else if (
       (op === "and" || op === "ands") &&
       insn.srcReg2 === null &&
-      insn.immediate !== null &&
-      left.tag === "int" &&
-      left.lo >= 0
+      insn.immediate !== null
     ) {
-      res = andMaskCatalogInt(left, insn.immediate);
+      if (left.tag === "int" && left.lo >= 0) {
+        res = andMaskCatalogInt(left, insn.immediate);
+      } else if (insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) {
+        // `x & imm` is never greater than `imm`, so a non-negative immediate bounds the
+        // result even when the source's own range is unknown.
+        res = mkInt(0, insn.immediate);
+      }
     } else if (left.tag === "ptr" || right.tag === "ptr") {
       if ((op === "add" || op === "adds") && width === 64) {
         const ptrSide = left.tag === "ptr" ? left : (right.tag === "ptr" ? right : null);

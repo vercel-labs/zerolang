@@ -1,0 +1,26 @@
+0000: 42 1c 00 12 ; and w2, w2, #0xff
+0004: 03 00 80 d2 ; movz x3, #0
+0008: e4 03 01 aa ; mov x4, x1
+000c: 05 00 80 d2 ; movz x5, #0
+0010: bf 44 00 f1 ; loop: cmp x5, #17
+0014: 62 02 00 54 ; b.hs not_found
+0018: 7f 00 04 eb ; cmp x3, x4
+001c: 22 02 00 54 ; b.hs not_found
+0020: 66 00 04 8b ; add x6, x3, x4
+0024: c6 fc 41 d3 ; lsr x6, x6, #1
+0028: c6 3c 40 92 ; and x6, x6, #0xffff
+002c: df 00 01 eb ; cmp x6, x1
+0030: 82 01 00 54 ; b.hs not_found
+0034: 07 68 66 38 ; ldrb w7, [x0, x6]
+0038: ff 00 02 6b ; cmp w7, w2
+003c: e0 00 00 54 ; b.eq found
+0040: 68 00 00 54 ; b.hi go_left
+0044: c3 04 00 91 ; add x3, x6, #1
+0048: 02 00 00 14 ; b step
+004c: e4 03 06 aa ; go_left: mov x4, x6
+0050: a5 04 00 91 ; step: add x5, x5, #1
+0054: ef ff ff 17 ; b loop
+0058: e0 03 06 aa ; found: mov x0, x6
+005c: c0 03 5f d6 ; ret
+0060: 00 00 80 92 ; not_found: movn x0, #0
+0064: c0 03 5f d6 ; ret

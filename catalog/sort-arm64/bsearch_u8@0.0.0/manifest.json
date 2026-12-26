@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "sort-arm64/bsearch_u8",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:335c64130e1c95421df716c8ce87fc5f160db4c89a2a25fca0770979d82230c4",
+    "aarch64/proof-card.md": "sha256:7d7662efd931625876f481bc1c5f58f290dc766de790996ff52ccd538fbf2b30",
+    "contract.json": "sha256:c7e2af038b0cad43673943bff2dd3dfea6659cc143d6b4b2852ddade183a7f8d",
+    "intent.md": "sha256:c4407b301499955ab8badb33d48ea4fd00c31b96f417c27041e08a7d8c4268ff",
+    "src/aarch64/bsearch_u8.hex": "sha256:8682d575cae3a1915a177a69b86530ec8b841751a99d52115fbfd08a52ce9f3e",
+    "tests/public.json": "sha256:b2409310f00160a433d878d76b1cc8e683643fe7608802e8418292117db10922"
+  },
+  "bundle_digest": "sha256:c40289eae0c0bee21c8035b63dba0b251a8e02ee58fa74addef572d779700441",
+  "tests_digest": "sha256:ad668d315b5b74c96c5d16eb4fcce0e2643e6c369de0c19f3807855505a40ec9"
+}
