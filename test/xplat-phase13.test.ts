@@ -21,13 +21,13 @@ import {
   resolveWin32GuestExecHelper,
 } from "../src/xplat/index.ts";
 
-/** Every catalog bundle directory (one that holds a `contract.json`), as a path under `root`. */
-function listBundleDirs(root: string, base: string = root, out: string[] = []): string[] {
+/** Every catalog bundle directory (one that holds a `contract.json`), as a POSIX-style path. */
+function listBundleDirs(root: string, prefix: string = "", out: string[] = []): string[] {
   for (const ent of readdirSync(root, { withFileTypes: true })) {
     if (!ent.isDirectory()) continue;
-    const full = join(root, ent.name);
-    if (existsSync(join(full, "contract.json"))) out.push(full.slice(base.length + 1));
-    else listBundleDirs(full, base, out);
+    const rel = prefix.length === 0 ? ent.name : prefix + "/" + ent.name;
+    if (existsSync(join(root, ent.name, "contract.json"))) out.push(rel);
+    else listBundleDirs(join(root, ent.name), rel, out);
   }
   return out.sort();
 }
