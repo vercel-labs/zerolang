@@ -33,7 +33,14 @@ import {
 import { WASM_ORACLE_NAME } from "./oracle.ts";
 import { decodeU32Leb } from "./slot.ts";
 import {
+  buildHostImportAssumptions,
+  findBrowserHostImport,
+  type BrowserHostImportAssumption,
+  type BrowserHostImportSpec,
+} from "./host-imports.ts";
+import {
   WASM32_LEAF_PROFILE,
+  isBrowserHostImportsProfile,
   resolveEffectiveAllowMemoryGrow,
   validateWasmImportForProfile,
   validateWasmMemoryLimits,
@@ -43,8 +50,11 @@ import {
   WASM_END_BYTE,
   WASM_MAX_MODULE_BYTES,
   WASM_PAGE_BYTES,
+  normalizeWasmFeatures,
+  unsupportedWasmFeatureMessage,
   valTypeCode,
   valTypeFromCode,
+  type WasmFeatureSet,
   type WasmFuncType,
   type WasmLocalDecl,
   type WasmProfile,
@@ -86,6 +96,8 @@ export type WasmCalleeSpec = {
   isImport?: boolean;
   /** Allowlisted WASI preview1 function name when this callee is a `wasi_snapshot_preview1` import. */
   wasiImport?: WasiAllowedFunction;
+  /** Operator-attested browser host import specification when `--host-imports-file` is active. */
+  browserHostImport?: BrowserHostImportSpec;
   /** Statically proved worst-case cumulative `memory.grow` pages across this callee and its callees. */
   maxGrowPages?: number;
 };
@@ -154,6 +166,8 @@ export type WasmLeafVerifyOptions = {
   allowBoundedMemoryGrow?: boolean;
   /** Skip the second oracle decoder cross-check (defaults to false). */
   skipOracle?: boolean;
+  /** Opt-in WebAssembly extension authorizations (default empty). */
+  features?: WasmFeatureSet;
 };
 
 export type WasmLeafFacts = {
@@ -213,6 +227,7 @@ export type WasmLeafVerifyResult = {
   disagreements: WasmDisagreement[];
   waived?: WasmWaivedSite[];
   assumptions?: WasmLeafAssumptions;
+  hostImportAssumptions?: readonly BrowserHostImportAssumption[];
   race_freedom?: "not-checked";
 };
 
@@ -1386,7 +1401,10 @@ function checkMemoryAccess(
     };
   }
   // Overflow-free subtraction check against `memBytes`.
-  if (!isMemory64 && memOffset + width > U32_MAX) {
+  // In 32-bit linear memory (up to 65,536 pages = 2^32 bytes), the exclusive end `ea + width`
+  // may equal `2^32` (`U32_MAX + 1`) while the final accessed byte remains `<= U32_MAX`.
+  const maxEnd32 = U32_MAX + 1;
+  if (!isMemory64 && memOffset + width > maxEnd32) {
     return {
       code: "memory-wrap-unsafe",
       message: `memory offset ${String(memOffset)} + width ${String(width)} exceeds linear memory (${String(memBytes)} bytes) or wraps 32 bits`,
@@ -1405,7 +1423,7 @@ function checkMemoryAccess(
     };
   }
   const addrRoom = memBytes - width - memOffset;
-  const maxAddrBound = isMemory64 ? SAFE_U64_MAX : U32_MAX;
+  const maxAddrBound = isMemory64 ? SAFE_U64_MAX : maxEnd32;
 
   if (addr.kind === "ptr") {
     const withinByRel = addr.maxMinusLen !== null && addr.maxMinusLen + memOffset + width <= 0;
@@ -1430,7 +1448,7 @@ function checkMemoryAccess(
   }
 
   if (addr.kind === "int" || addr.kind === "len") {
-    if (!isMemory64 && addr.hi + memOffset + width > U32_MAX) {
+    if (!isMemory64 && addr.hi + memOffset + width > maxEnd32) {
       return {
         code: "memory-wrap-unsafe",
         message: `address upper bound ${String(addr.hi)} + offset ${String(memOffset)} + width ${String(width)} can wrap 32 bits`,
@@ -1499,7 +1517,8 @@ function checkBulkMemoryRange(
       invariant: "memory-bounds",
     };
   }
-  const maxAddrBound = isMemory64 ? SAFE_U64_MAX : U32_MAX;
+  const maxEnd32 = U32_MAX + 1;
+  const maxAddrBound = isMemory64 ? SAFE_U64_MAX : maxEnd32;
   if (base.kind === "ptr") {
     if (base.lo === 0 && base.hi === 0 && count.maxMinusLen !== null && count.maxMinusLen <= 0 && maxInputBytes <= memBytes) {
       if (subRegions.length > 0) {
@@ -1536,7 +1555,7 @@ function checkBulkMemoryRange(
         invariant: "memory-bounds",
       };
     }
-    if (!isMemory64 && base.hi + count.hi > U32_MAX) {
+    if (!isMemory64 && base.hi + count.hi > maxEnd32) {
       return {
         code: "memory-wrap-unsafe",
         message: `${insn.mnemonic} range upper bound (${String(base.hi)} + ${String(count.hi)}) can wrap 32 bits`,
@@ -1712,6 +1731,43 @@ function checkWasiMemoryAccess(
   }
 }
 
+function checkBrowserHostImportMemory(
+  spec: BrowserHostImportSpec,
+  args: readonly AbsVal[],
+  mem0: WasmMemoryBound | undefined,
+  maxInputBytes: number,
+  insn: WasmInsn,
+  subRegions: readonly WasmMemorySubRegion[],
+): Failure | null {
+  if (spec.memoryEffect === "none") return null;
+  if (mem0 === undefined) {
+    return {
+      code: "wasm-unknown-memory",
+      message: `host import ${spec.module}.${spec.name} declares memory spans but linear memory 0 is absent`,
+      offset: insn.offset,
+      bytesHex: insn.bytesHex,
+      invariant: "memory-bounds",
+    };
+  }
+  const memBytes = mem0.minBytes;
+  for (let i = 0; i < spec.declaredSpans.length; i++) {
+    const sp = spec.declaredSpans[i]!;
+    const ptr = args[sp.ptrParam] ?? makeTop();
+    const len = args[sp.lenParam] ?? makeTop();
+    const err = checkBulkMemoryRange(
+      ptr,
+      len,
+      memBytes,
+      maxInputBytes,
+      insn,
+      sp.access === "write" ? "write" : "read",
+      subRegions,
+    );
+    if (err !== null) return err;
+  }
+  return null;
+}
+
 function checkImportedCalleeMemory(
   callee: WasmCalleeSpec,
   args: readonly AbsVal[],
@@ -1721,7 +1777,18 @@ function checkImportedCalleeMemory(
   insn: WasmInsn,
   subRegions: readonly WasmMemorySubRegion[],
 ): Failure | null {
-  if (subRegions.length === 0 || callee.isImport !== true) return null;
+  if (callee.isImport !== true) return null;
+  if (callee.browserHostImport !== undefined) {
+    return checkBrowserHostImportMemory(
+      callee.browserHostImport,
+      args,
+      mem0,
+      maxInputBytes,
+      insn,
+      subRegions,
+    );
+  }
+  if (subRegions.length === 0) return null;
   if (callee.wasiImport === undefined) {
     return {
       code: "memory-region-violation",
@@ -3009,6 +3076,7 @@ function verifyFunctionBody(
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
   const allowSimd = profile.simd;
   const allowThreads = profile.threads === true;
+  const isStrictKernel = profile.strictKernel === true;
   const allowMemoryGrow = resolveEffectiveAllowMemoryGrow(profile, allowBoundedMemoryGrow);
   const isMemory64 = profile.memory.addressType === "i64";
   const memAddrType = isMemory64 ? VAL_I64 : VAL_I32;
@@ -3638,6 +3706,15 @@ const MAX_LOOP_BACK_EDGES = 256;
       const op = insn.opcode;
 
       if (op === 0x00) {
+        if (isStrictKernel && !topCtrl().unreachable) {
+          fail(
+            "trapping-op-disallowed",
+            `reachable unreachable is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         setUnreachable();
       } else if (op === 0x01) {
         // nop
@@ -4081,7 +4158,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           );
           break;
         }
-        if (callee.isImport === true && !allowWasiCalls) {
+        if (callee.isImport === true && !allowWasiCalls && callee.browserHostImport === undefined) {
           fail(
             "side-effect-disallowed",
             `profile ${profile.id} forbids calling host/WASI import function ${String(calleeIdx)}`,
@@ -4096,10 +4173,16 @@ const MAX_LOOP_BACK_EDGES = 256;
         for (let i = 0; i < callee.results.length; i++) cResults.push(valTypeCode(callee.results[i]!));
         const argVals = popValsWithAbs(cParams, insn);
         if (failure !== null) break;
-        if (callee.isImport === true && callee.wasiImport !== "proc_exit" && callee.wasiImport !== "fd_close") {
+        if (
+          callee.isImport === true &&
+          ((callee.browserHostImport !== undefined && callee.browserHostImport.memoryEffect === "write_declared") ||
+            (callee.browserHostImport === undefined &&
+              callee.wasiImport !== "proc_exit" &&
+              callee.wasiImport !== "fd_close"))
+        ) {
           writesMemory = true;
         }
-        if (pass === 1 && subRegions.length > 0 && callee.isImport === true) {
+        if (pass === 1 && callee.isImport === true && (subRegions.length > 0 || callee.browserHostImport !== undefined)) {
           const impErr = checkImportedCalleeMemory(
             callee,
             argVals,
@@ -4276,7 +4359,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             );
             break;
           }
-          if (callee.isImport === true && !allowWasiCalls) {
+          if (callee.isImport === true && !allowWasiCalls && callee.browserHostImport === undefined) {
             fail(
               "side-effect-disallowed",
               `profile ${profile.id} forbids call_indirect to host/WASI import function ${String(targetFn)}`,
@@ -4285,10 +4368,16 @@ const MAX_LOOP_BACK_EDGES = 256;
             );
             break;
           }
-          if (callee.isImport === true && callee.wasiImport !== "proc_exit" && callee.wasiImport !== "fd_close") {
+          if (
+            callee.isImport === true &&
+            ((callee.browserHostImport !== undefined && callee.browserHostImport.memoryEffect === "write_declared") ||
+              (callee.browserHostImport === undefined &&
+                callee.wasiImport !== "proc_exit" &&
+                callee.wasiImport !== "fd_close"))
+          ) {
             writesMemory = true;
           }
-          if (pass === 1 && subRegions.length > 0 && callee.isImport === true) {
+          if (pass === 1 && callee.isImport === true && (subRegions.length > 0 || callee.browserHostImport !== undefined)) {
             const impErr = checkImportedCalleeMemory(
               callee,
               argVals,
@@ -4361,7 +4450,7 @@ const MAX_LOOP_BACK_EDGES = 256;
                 );
                 break;
               }
-              if (callee.isImport === true && !allowWasiCalls) {
+              if (callee.isImport === true && !allowWasiCalls && callee.browserHostImport === undefined) {
                 fail(
                   "side-effect-disallowed",
                   `profile ${profile.id} forbids call_indirect to host/WASI import function ${String(targetFn)}`,
@@ -4370,10 +4459,16 @@ const MAX_LOOP_BACK_EDGES = 256;
                 );
                 break;
               }
-              if (callee.isImport === true && callee.wasiImport !== "proc_exit" && callee.wasiImport !== "fd_close") {
+              if (
+                callee.isImport === true &&
+                ((callee.browserHostImport !== undefined && callee.browserHostImport.memoryEffect === "write_declared") ||
+                  (callee.browserHostImport === undefined &&
+                    callee.wasiImport !== "proc_exit" &&
+                    callee.wasiImport !== "fd_close"))
+              ) {
                 writesMemory = true;
               }
-              if (pass === 1 && subRegions.length > 0 && callee.isImport === true) {
+              if (pass === 1 && callee.isImport === true && (subRegions.length > 0 || callee.browserHostImport !== undefined)) {
                 const impErr = checkImportedCalleeMemory(
                   callee,
                   argVals,
@@ -4947,6 +5042,15 @@ const MAX_LOOP_BACK_EDGES = 256;
         popExpect(VAL_I32, insn);
         if (failure === null) push(VAL_I32, makeInt(0, 32), insn);
       } else if (op >= 0x6a && op <= 0x78) {
+        if (isStrictKernel && (op === 0x6d || op === 0x6e || op === 0x6f || op === 0x70)) {
+          fail(
+            "trapping-op-disallowed",
+            `trapping scalar instruction ${insn.mnemonic} is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         const rhs = popExpect(VAL_I32, insn);
         const lhs = popExpect(VAL_I32, insn);
         if (failure !== null) break;
@@ -4962,6 +5066,15 @@ const MAX_LOOP_BACK_EDGES = 256;
         popExpect(VAL_I64, insn);
         if (failure === null) push(VAL_I64, makeInt64(0, 64), insn);
       } else if (op >= 0x7c && op <= 0x8a) {
+        if (isStrictKernel && (op === 0x7f || op === 0x80 || op === 0x81 || op === 0x82)) {
+          fail(
+            "trapping-op-disallowed",
+            `trapping scalar instruction ${insn.mnemonic} is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         const rhs = popExpect(VAL_I64, insn);
         const lhs = popExpect(VAL_I64, insn);
         if (failure !== null) break;
@@ -4992,9 +5105,27 @@ const MAX_LOOP_BACK_EDGES = 256;
         const v = popExpect(VAL_I64, insn);
         if (failure === null) push(VAL_I32, makeTop(32, v.alignMod), insn);
       } else if (op === 0xa8 || op === 0xa9 || op === 0xbc) {
+        if (isStrictKernel && (op === 0xa8 || op === 0xa9)) {
+          fail(
+            "trapping-op-disallowed",
+            `trapping float conversion ${insn.mnemonic} is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         popExpect(VAL_F32, insn);
         if (failure === null) push(VAL_I32, makeTop(), insn);
       } else if (op === 0xaa || op === 0xab) {
+        if (isStrictKernel) {
+          fail(
+            "trapping-op-disallowed",
+            `trapping float conversion ${insn.mnemonic} is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         popExpect(VAL_F64, insn);
         if (failure === null) push(VAL_I32, makeTop(), insn);
       } else if (op === 0xac) {
@@ -5010,9 +5141,27 @@ const MAX_LOOP_BACK_EDGES = 256;
           push(VAL_I64, out, insn);
         }
       } else if (op === 0xae || op === 0xaf) {
+        if (isStrictKernel) {
+          fail(
+            "trapping-op-disallowed",
+            `trapping float conversion ${insn.mnemonic} is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         popExpect(VAL_F32, insn);
         if (failure === null) push(VAL_I64, makeTop(), insn);
       } else if (op === 0xb0 || op === 0xb1 || op === 0xbd) {
+        if (isStrictKernel && (op === 0xb0 || op === 0xb1)) {
+          fail(
+            "trapping-op-disallowed",
+            `trapping float conversion ${insn.mnemonic} is disallowed by strict kernel profile ${profile.id}`,
+            insn,
+            "allowlist",
+          );
+          break;
+        }
         popExpect(VAL_F64, insn);
         if (failure === null) push(VAL_I64, makeTop(), insn);
       } else if (op === 0xb2 || op === 0xb3 || op === 0xbe) {
@@ -5722,6 +5871,7 @@ export function verifyWasmLeaf(
   const pages = options.memoryPages ?? defaultPages;
   const memoryBytes = pages * WASM_PAGE_BYTES;
   const skipOracle = options.skipOracle ?? false;
+  const features = normalizeWasmFeatures(options.features);
 
   const base: WasmLeafVerifyResult = {
     ok: false,
@@ -5742,11 +5892,31 @@ export function verifyWasmLeaf(
     disagreements: [],
   };
 
+  const featErr = unsupportedWasmFeatureMessage(features);
+  if (featErr !== null) {
+    return {
+      ...base,
+      code: "wasm-feature-unsupported",
+      message: featErr,
+      offset: 0,
+      violatedInvariant: "allowlist",
+    };
+  }
+
   if (profile.threads === true) {
     return {
       ...base,
       code: "target-not-implemented",
       message: `WebAssembly threads static leaf verification is not yet implemented for profile ${profile.id}`,
+      offset: 0,
+      violatedInvariant: "allowlist",
+    };
+  }
+  if (profile.strictKernel === true) {
+    return {
+      ...base,
+      code: "target-not-implemented",
+      message: `strict kernel profile ${profile.id} requires module verification (--wasm)`,
       offset: 0,
       violatedInvariant: "allowlist",
     };
@@ -5787,6 +5957,7 @@ export function verifyWasmLeaf(
   const decoded = decodeWasmInstructions(bytes, {
     simd: true,
     memory64: isMemory64,
+    features,
     startOffset: locRes.insnsOffset,
     endOffset: bytes.length,
     requireEnd: false,
@@ -5811,6 +5982,7 @@ export function verifyWasmLeaf(
     const check = crossCheckWasmInstructions(bytes, decoded.insns, {
       simd: true,
       memory64: isMemory64,
+      features,
       startOffset: locRes.insnsOffset,
       endOffset: bytes.length,
       requireEnd: false,
@@ -5939,8 +6111,12 @@ export type WasmModuleVerifyOptions = {
   ptrAlign?: 1 | 2 | 4 | 8;
   /** Declares that a `wasm*-browser-threads` module runs exclusively inside a Worker (`[[CanBlock]] = true`). */
   workerOnly?: boolean;
+  /** Opt-in WebAssembly extension authorizations (default empty). */
+  features?: WasmFeatureSet;
   /** Opt in to statically bounded `memory.grow` on non-leaf, non-shared module profiles (refused on leaf & shared profiles). */
   allowBoundedMemoryGrow?: boolean;
+  /** Optional operator-attested browser host imports (`wasm32-browser` / `wasm64-browser` only). */
+  hostImports?: readonly BrowserHostImportSpec[];
 };
 
 export type WasmModuleVerifyCliFlags = {
@@ -5951,6 +6127,7 @@ export type WasmModuleVerifyCliFlags = {
   ptrAlignArg: string | null;
   workerOnly: boolean;
   allowBoundedMemoryGrow?: boolean;
+  hostImports?: readonly BrowserHostImportSpec[];
 };
 
 export type WasmModuleVerifyOptionsBuildResult =
@@ -5985,6 +6162,7 @@ export function buildWasmModuleVerifyOptions(
       ptrAlign,
       workerOnly: flags.workerOnly,
       allowBoundedMemoryGrow: flags.allowBoundedMemoryGrow === true,
+      hostImports: flags.hostImports,
     },
   };
 }
@@ -5999,7 +6177,9 @@ export function verifyWasmModuleLeaf(
   const profile = options.profile ?? WASM32_LEAF_PROFILE;
   const isMemory64 = profile.memory.addressType === "i64";
   const isThreads = profile.threads === true;
+  const isStrictKernel = profile.strictKernel === true;
   const skipOracle = options.skipOracle ?? false;
+  const features = normalizeWasmFeatures(options.features);
   const waiverChecker = options.waiverChecker ?? null;
   const assumeLeafAbiOpt = options.assumeLeafAbi;
   const assumeLeafAbi = assumeLeafAbiOpt === true;
@@ -6064,6 +6244,17 @@ export function verifyWasmModuleLeaf(
   }
   const ptrAlign: AlignMod = rawPtrAlign;
 
+  const featErr = unsupportedWasmFeatureMessage(features);
+  if (featErr !== null) {
+    return {
+      ...base,
+      code: "wasm-feature-unsupported",
+      message: featErr,
+      offset: 0,
+      violatedInvariant: "allowlist",
+    };
+  }
+
   if (moduleBytes.length > profile.maxModuleBytes || moduleBytes.length > WASM_MAX_MODULE_BYTES) {
     return {
       ...base,
@@ -6074,7 +6265,7 @@ export function verifyWasmModuleLeaf(
     };
   }
 
-  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: isThreads });
+  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: isThreads, features });
   if (decoded.ok === false) {
     return {
       ...base,
@@ -6092,7 +6283,7 @@ export function verifyWasmModuleLeaf(
     checked: 0,
   };
   if (!skipOracle) {
-    const check = crossCheckWasmModule(moduleBytes, decoded.module, { simd: true, memory64: isMemory64, threads: isThreads });
+    const check = crossCheckWasmModule(moduleBytes, decoded.module, { simd: true, memory64: isMemory64, threads: isThreads, features });
     if (check.ok === false) {
       const first = check.disagreements.length > 0 ? check.disagreements[0]! : null;
       return {
@@ -6112,9 +6303,22 @@ export function verifyWasmModuleLeaf(
   let importedFuncs = 0;
   const memories: WasmMemoryBound[] = [];
   const allTables: WasmTableBound[] = [];
+  const hostImports = options.hostImports;
+  if (hostImports !== undefined && hostImports.length > 0 && !isBrowserHostImportsProfile(profile)) {
+    return {
+      ...base,
+      code: "host-imports-disallowed",
+      message: `profile ${profile.id} does not support browser --host-imports-file`,
+      violatedInvariant: "import-policy",
+      oracle: oracleInfo,
+    };
+  }
   const allFuncTypes: WasmFuncType[] = [];
   const allFuncTypeIndices: number[] = [];
   const importedWasiNames: (WasiAllowedFunction | undefined)[] = [];
+  const importedBrowserHosts: (BrowserHostImportSpec | undefined)[] = [];
+  const usedBrowserHosts: BrowserHostImportSpec[] = [];
+  let hasHostTableWriter = false;
   const importedGlobals: { valType: WasmValType; mutable: boolean }[] = [];
   const allGlobals: { valType: WasmValType; mutable: boolean }[] = [];
   const declaredFuncs = new Set<number>();
@@ -6122,7 +6326,7 @@ export function verifyWasmModuleLeaf(
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i]!;
     const impFt = imp.desc.kind === "func" ? (mod.types[imp.desc.typeIndex] ?? null) : null;
-    const impCheck = validateWasmImportForProfile(imp, impFt, profile);
+    const impCheck = validateWasmImportForProfile(imp, impFt, profile, hostImports);
     if (impCheck.ok === false) {
       return {
         ...base,
@@ -6142,10 +6346,27 @@ export function verifyWasmModuleLeaf(
           oracle: oracleInfo,
         };
       }
+      const hostSpec = findBrowserHostImport(hostImports, imp.module, imp.name);
+      if (hostSpec !== null) {
+        if (hostSpec.reentry === "may_reenter") {
+          return {
+            ...base,
+            code: "host-import-reentry-disallowed",
+            message: `browser host import ${hostSpec.module}.${hostSpec.name} declares reentry: "may_reenter", which violates acyclic verification`,
+            violatedInvariant: "acyclic-calls",
+            oracle: oracleInfo,
+          };
+        }
+        if (hostSpec.tableEffect === "write") {
+          hasHostTableWriter = true;
+        }
+        usedBrowserHosts.push(hostSpec);
+      }
       allFuncTypes.push(impFt);
       allFuncTypeIndices.push(imp.desc.typeIndex);
       const wasiSpec = imp.module === WASI_PREVIEW1_MODULE ? findWasiImport(imp.name) : null;
       importedWasiNames.push(wasiSpec !== null ? wasiSpec.name : undefined);
+      importedBrowserHosts.push(hostSpec !== null ? hostSpec : undefined);
       importedFuncs += 1;
     } else if (imp.desc.kind === "table") {
       const lim = imp.desc.tableType.limits;
@@ -6269,6 +6490,15 @@ export function verifyWasmModuleLeaf(
 
   for (let i = 0; i < mod.globals.length; i++) {
     const g = mod.globals[i]!;
+    if (isStrictKernel && g.globalType.mutable) {
+      return {
+        ...base,
+        code: "wasm-mutable-global-disallowed",
+        message: `global ${String(i)}: mutable globals are disallowed by strict kernel profile ${profile.id}`,
+        violatedInvariant: "module-policy",
+        oracle: oracleInfo,
+      };
+    }
     if (g.globalType.valType === "v128" && !profile.simd) {
       return {
         ...base,
@@ -6565,6 +6795,17 @@ export function verifyWasmModuleLeaf(
       };
     }
     const mem0 = memories[seg.memoryIndex]!;
+    if (isStrictKernel) {
+      return {
+        ...base,
+        code: "wasm-active-data-disallowed",
+        message: `data ${String(i)}: active data segments are disallowed by strict kernel profile ${profile.id}`,
+        offset: seg.offsetExpr[0]?.offset ?? null,
+        bytesHex: seg.offsetExpr[0]?.bytesHex ?? null,
+        violatedInvariant: "module-policy",
+        oracle: oracleInfo,
+      };
+    }
     if (mem0.isImported === true && mem0.isShared === true) {
       return {
         ...base,
@@ -6618,6 +6859,15 @@ export function verifyWasmModuleLeaf(
     }
   }
   if (mod.start !== null) {
+    if (isStrictKernel) {
+      return {
+        ...base,
+        code: "wasm-start-disallowed",
+        message: `start function ${String(mod.start)} is disallowed by strict kernel profile ${profile.id}`,
+        violatedInvariant: "module-policy",
+        oracle: oracleInfo,
+      };
+    }
     const startFt = allFuncTypes[mod.start];
     if (startFt === undefined) {
       return {
@@ -6727,6 +6977,18 @@ export function verifyWasmModuleLeaf(
   // Only build immutable-table metadata and intern type signatures when the module actually
   // contains `call_indirect`. All work is charged to `workBudget`, table/slot counts are capped,
   // and active element segments are processed in a single pass.
+  if (hasHostTableWriter) {
+    mutatedTables.add(-1);
+    if (referencedIndirectTables.size > 0) {
+      return {
+        ...base,
+        code: "host-import-table-mutation-disallowed",
+        message: "browser host import declares table_effect: \"write\", which is incompatible with immutable-table call_indirect certification",
+        violatedInvariant: "acyclic-calls",
+        oracle: oracleInfo,
+      };
+    }
+  }
   const immutableTables = new Map<number, WasmImmutableTable>();
   let moduleTypeSigIds: number[] | null = null;
   const MAX_IMMUTABLE_TABLES = 64;
@@ -6939,14 +7201,22 @@ export function verifyWasmModuleLeaf(
   for (let i = 0; i < importedFuncs; i++) {
     const ft = allFuncTypes[i]!;
     const wasiName = importedWasiNames[i];
+    const browserHost = importedBrowserHosts[i];
+    const isHostPure =
+      browserHost !== undefined &&
+      browserHost.memoryEffect === "none" &&
+      browserHost.globalEffect !== "write" &&
+      browserHost.tableEffect !== "write" &&
+      browserHost.reentry === "none";
     calleesByIndex.set(i, {
       index: i,
       params: ft.params,
       results: ft.results,
       calls: [],
-      pure: false,
+      pure: isHostPure,
       isImport: true,
       wasiImport: wasiName,
+      browserHostImport: browserHost,
     });
     callAdj.set(i, []);
   }
@@ -7384,7 +7654,7 @@ export function verifyWasmModuleLeaf(
     const grantEntryAbi =
       fnEntryPrecondition !== null
         ? fnEntryPrecondition.kind === "ptr_len"
-        : isThreads
+        : isThreads || isStrictKernel
           ? assumeLeafAbi &&
             !internallyCalled.has(fnIdx) &&
             !tableReferencedFuncs.has(fnIdx) &&
@@ -7520,5 +7790,6 @@ export function verifyWasmModuleLeaf(
     facts: combined,
     oracle: oracleInfo,
     waived: waivedSites.length > 0 ? waivedSites : undefined,
+    hostImportAssumptions: usedBrowserHosts.length > 0 ? buildHostImportAssumptions(usedBrowserHosts) : undefined,
   };
 }

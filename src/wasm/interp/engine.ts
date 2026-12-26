@@ -7,6 +7,7 @@
  * dependencies.
  */
 import {
+  unsupportedWasmFeatureMessage,
   valTypeCode,
   type WasmFuncType,
 } from "../types.ts";
@@ -158,8 +159,11 @@ import {
   type BreakpointSpec,
   type DebugHooks,
   type FrameSnapshot,
+  type HostCallMeter,
   type HostFunc,
+  type HostFuncResult,
   type HostGlobal,
+  type HostMeterResult,
   type ImportEntry,
   type InstantiateOptions,
   type InterferenceOptions,
@@ -483,6 +487,15 @@ export function instantiateModule(
   mod: WasmModule,
   options: InstantiateOptions | null = null,
 ): InstantiateResult {
+  const featErr = unsupportedWasmFeatureMessage(options !== null ? options.features : null);
+  if (featErr !== null) {
+    return {
+      ok: false,
+      error: "wasm-feature-unsupported",
+      detail: featErr,
+      trap: null,
+    };
+  }
   const validated = validateWasmModule(mod);
   if (!validated.ok) {
     return {
@@ -1721,6 +1734,7 @@ export function step(inst: WasmInstance): StepResult {
       case 0x10: // call
       case 0x11: {
         // call_indirect
+        const savedSp = inst.sp;
         let calleeIdx = insn.immA;
         if (op === 0x11) {
           const wantType = inst.moduleTypes[insn.immA] as NumericFuncType;
@@ -1776,8 +1790,37 @@ export function step(inst: WasmInstance): StepResult {
             });
           }
           const mem0 = inst.memories.length > 0 ? (inst.memories[0] as RuntimeMemory).bytes : null;
-          const hostRes = hostFn.call(hostArgs, mem0);
+          const chargeHostFuel: HostCallMeter = (units: number, opName: string): HostMeterResult => {
+            if (inst.deadlineWallMs >= 0 && Date.now() > inst.deadlineWallMs) {
+              return {
+                ok: false,
+                reason: "timeout",
+                detail: `wall-clock timeout (${inst.limits.timeoutMs} ms) exceeded during host call ${opName}`,
+              };
+            }
+            const cost = units > 0 ? Math.ceil(units) : 0;
+            if (cost === 0) return { ok: true };
+            if (inst.fuelRemaining >= 0) {
+              if (cost > inst.fuelRemaining) {
+                inst.fuelConsumed += inst.fuelRemaining;
+                inst.fuelRemaining = 0;
+                return {
+                  ok: false,
+                  reason: "out-of-fuel",
+                  detail: `fuel exhausted during host call ${opName} after ${inst.fuelConsumed} units`,
+                };
+              }
+              inst.fuelRemaining -= cost;
+            }
+            inst.fuelConsumed += cost;
+            return { ok: true };
+          };
+          const hostRes: HostFuncResult = hostFn.call(hostArgs, mem0, chargeHostFuel);
           if (!hostRes.ok) {
+            if (hostRes.stop !== undefined) {
+              inst.sp = savedSp;
+              return makeStop(inst, frame, insn, hostRes.stop, hostRes.detail, null, null);
+            }
             return makeTrap(inst, frame, insn, hostRes.trap, hostRes.detail);
           }
           if (hostRes.values.length !== calleeType.results.length) {

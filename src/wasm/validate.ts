@@ -26,7 +26,9 @@ import {
 } from "./decode.ts";
 import { WASM_ORACLE_NAME } from "./oracle.ts";
 import { wasmSlotSlackProblem } from "./slot.ts";
+import type { BrowserHostImportSpec } from "./host-imports.ts";
 import {
+  isBrowserHostImportsProfile,
   resolveEffectiveAllowMemoryGrow,
   validateWasmImportForProfile,
   validateWasmMemoryLimits,
@@ -36,7 +38,10 @@ import {
   WASM64_SPEC_MAX_PAGES_LO,
   WASM_END_BYTE,
   WASM_MAX_MODULE_BYTES,
+  normalizeWasmFeatures,
+  unsupportedWasmFeatureMessage,
   valTypeCode,
+  type WasmFeatureSet,
   type WasmFuncType,
   type WasmLimits,
   type WasmProfile,
@@ -110,8 +115,12 @@ export type WasmValidateOptions = {
   memory64?: boolean;
   /** Allow WebAssembly threads & atomics (`0x03`/`0x07` shared memory and `0xfe` opcodes). Defaults to profile.threads === true (false when unprofiled). */
   threads?: boolean;
+  /** Opt-in WebAssembly extension authorizations (default empty). */
+  features?: WasmFeatureSet;
   /** Opt in to statically bounded `memory.grow` on non-leaf, non-shared module profiles (refused on leaf & shared profiles). */
   allowBoundedMemoryGrow?: boolean;
+  /** Optional operator-attested browser host imports (`wasm32-browser` / `wasm64-browser` only). */
+  hostImports?: readonly BrowserHostImportSpec[];
   /** Require 5-byte padded LEB128 section and code-body size headers plus 0x00 slot slack. */
   requirePadded?: boolean;
   /** Maximum module byte size. Defaults to profile.maxModuleBytes or WASM_MAX_MODULE_BYTES. */
@@ -1893,6 +1902,24 @@ export function validateDecodedWasmModule(
     };
   }
   const allowThreads = threadsRes.allowThreads;
+  const hostImports = options.hostImports;
+  if (hostImports !== undefined && hostImports.length > 0 && (profile === null || !isBrowserHostImportsProfile(profile))) {
+    return {
+      ok: false,
+      code: "host-imports-disallowed",
+      message:
+        profile === null
+          ? "browser --host-imports-file requires a wasm32-browser or wasm64-browser profile"
+          : `profile ${profile.id} does not support browser --host-imports-file`,
+      section: "import",
+      funcIndex: null,
+      offset: null,
+      bytesHex: null,
+      facts: null,
+      oracle: { used: false, name: null, checked: 0 },
+      disagreements: [],
+    };
+  }
   const allowMemoryGrow =
     profile !== null
       ? resolveEffectiveAllowMemoryGrow(profile, options.allowBoundedMemoryGrow)
@@ -2030,7 +2057,7 @@ export function validateDecodedWasmModule(
     const imp = mod.imports[i]!;
     if (profile !== null) {
       const impFuncType = imp.desc.kind === "func" ? (mod.types[imp.desc.typeIndex] ?? null) : null;
-      const impCheck = validateWasmImportForProfile(imp, impFuncType, profile);
+      const impCheck = validateWasmImportForProfile(imp, impFuncType, profile, hostImports);
       if (impCheck.ok === false) {
         return failRes({
           code: impCheck.code,
@@ -2638,6 +2665,22 @@ export function validateWasmModuleBytes(
   bytes: readonly number[],
   options: WasmValidateOptions = {},
 ): WasmValidateResult {
+  const features = normalizeWasmFeatures(options.features);
+  const featErr = unsupportedWasmFeatureMessage(features);
+  if (featErr !== null) {
+    return {
+      ok: false,
+      code: "wasm-feature-unsupported",
+      message: featErr,
+      section: null,
+      funcIndex: null,
+      offset: null,
+      bytesHex: null,
+      facts: null,
+      oracle: { used: false, name: null, checked: 0 },
+      disagreements: [],
+    };
+  }
   const profile = options.profile ?? null;
   const allowSimd = options.simd ?? (profile !== null ? profile.simd : true);
   const allowMemory64 = options.memory64 ?? (profile !== null && profile.memory.addressType === "i64");
@@ -2677,7 +2720,7 @@ export function validateWasmModuleBytes(
     };
   }
 
-  const decoded = decodeWasmModule(bytes, { simd: allowSimd, memory64: allowMemory64, threads: allowThreads });
+  const decoded = decodeWasmModule(bytes, { simd: allowSimd, memory64: allowMemory64, threads: allowThreads, features });
   if (decoded.ok === false) {
     return {
       ok: false,
@@ -2699,7 +2742,7 @@ export function validateWasmModuleBytes(
     checked: 0,
   };
   if (!skipOracle) {
-    const check = crossCheckWasmModule(bytes, decoded.module, { simd: allowSimd, memory64: allowMemory64, threads: allowThreads });
+    const check = crossCheckWasmModule(bytes, decoded.module, { simd: allowSimd, memory64: allowMemory64, threads: allowThreads, features });
     if (check.ok === false) {
       const first = check.disagreements.length > 0 ? check.disagreements[0]! : null;
       return {

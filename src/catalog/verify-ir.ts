@@ -90,6 +90,12 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "array span `n * 8` with unbounded `n <= profile.max_tracked` overflows tracked span domain",
   },
   {
+    id: "geom-arm64/mesh_smooth_normals",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 multi-step triangle index walk and dynamic `12 * idx` gather/scatter",
+  },
+  {
     id: "geom/bvh_build_sah",
     irCode: "non-monotone-back-edge",
     catalogOnlyFeature: "2d-nested-event-loop",

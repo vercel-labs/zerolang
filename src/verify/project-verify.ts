@@ -30,10 +30,12 @@ import {
   type ExceptionsLedger,
 } from "../audit/exceptions.ts";
 import {
+  createCatalogSnapshotRegistry,
   envelopeEntryPlacementProblem,
   placedRangeProblem,
   resolveBundle,
   type CatalogBundle,
+  type CatalogSnapshotRegistry,
 } from "../catalog/place.ts";
 import { lintSource, type LintFinding } from "../lint/lint.ts";
 import {
@@ -62,9 +64,13 @@ import { createSpanDecodeMemo, decodeSpanMemoized, type SpanDecodeMemo } from ".
 import {
   allowedSyscallOffsetsByRange,
   deriveAllowedSyscalls,
+  deriveProvedSyscallSummary,
   type AllowedRangeSyscalls,
+  type ProvedSyscallSummary,
+  type SyscallMemoryProofKind,
   type SyscallOffsetRange,
 } from "./syscalls.ts";
+import type { OperatorGrantId } from "./syscall-catalog.ts";
 import { isWasm64Target, isWasmTarget, isWasmThreadsTarget, validateWasmTargetAndAbi } from "../wasm/targets.ts";
 import {
   type WasmLeafVerifyResult,
@@ -113,6 +119,8 @@ export type ProjectVerifyOptions = {
   sourceText?: string | null;
   sourceName?: string | null;
   sourceRangeId?: string | null;
+  /** Optional per-invocation catalog snapshot registry. */
+  catalogRegistry?: CatalogSnapshotRegistry;
   /** Optional lazy, digest-verified per-span decode memo shared across `verifyElf` and per-range checks. */
   decodeMemo?: SpanDecodeMemo;
 };
@@ -146,6 +154,9 @@ export type ProjectVerifyReport = {
   abi: string;
   elf: ElfVerifyResult | null;
   derived_syscalls: string[];
+  proved_syscalls?: string[];
+  required_grants?: OperatorGrantId[];
+  memory_proof?: Record<string, SyscallMemoryProofKind>;
   ranges: RangeVerifySummary[];
   cached_ranges: number;
   verified_ranges: number;
@@ -322,6 +333,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
   type CatalogRangeOutcome =
     | { ok: true; bundle: CatalogBundle }
     | { ok: false; code: string; message: string; offset: number | null };
+  const catalogRegistry = options.catalogRegistry ?? createCatalogSnapshotRegistry();
   const catalogOutcomes = new Map<string, CatalogRangeOutcome>();
   const verifiedCatalogRanges: CatalogRange[] = [];
   const verifiedTargets: CallTarget[] = [];
@@ -338,7 +350,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       if (range.catalog === undefined) {
         continue;
       }
-      const resolved = resolveBundle(range.catalog);
+      const resolved = resolveBundle(range.catalog, catalogRegistry);
       if (resolved.ok === false) {
         const outcome: CatalogRangeOutcome = {
           ok: false,
@@ -395,6 +407,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
 
   let elfResult: ElfVerifyResult | null = null;
   let derivedSyscalls: string[] = [];
+  let provedSummary: ProvedSyscallSummary | null = null;
   if (!isWasmTarget(project.file.target) && hasElfMagic(project.app)) {
     const authored: AuthoredRange[] = [];
     for (let i = 0; i < project.file.ranges.length; i++) {
@@ -447,10 +460,12 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       btiPac: options.btiPac ?? "optional",
       indirectTargets: options.indirectTargets,
       allowedSyscalls: project.file.allowed_syscalls,
+      catalogRegistry,
       decodeMemo,
     });
     if (elfResult.ok) {
       derivedSyscalls = deriveAllowedSyscalls(elfResult.syscalls);
+      provedSummary = deriveProvedSyscallSummary(elfResult.syscalls);
     }
   }
 
@@ -919,8 +934,16 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       lint: lintSummary,
     };
   }
+  const withProvedFields = (report: ProjectVerifyReport): ProjectVerifyReport => {
+    if (provedSummary !== null) {
+      report.proved_syscalls = provedSummary.proved_syscalls;
+      report.required_grants = provedSummary.required_grants;
+      report.memory_proof = provedSummary.memory_proof;
+    }
+    return report;
+  };
   if (audit.ok === false) {
-    return {
+    return withProvedFields({
       ok: false,
       code: audit.code,
       message: audit.message,
@@ -934,7 +957,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       verified_ranges: verifiedCount,
       audit,
       lint: lintSummary,
-    };
+    });
   }
   let firstFailed: RangeVerifySummary | null = null;
   for (let i = 0; i < rangeSummaries.length; i++) {
@@ -950,7 +973,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     }
   }
   if (firstFailed !== null) {
-    return {
+    return withProvedFields({
       ok: false,
       code: firstFailed.code,
       message: "range " + firstFailed.range_id + ": " + firstFailed.message,
@@ -964,11 +987,11 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       verified_ranges: verifiedCount,
       audit,
       lint: lintSummary,
-    };
+    });
   }
   if (lintSummary.ok === false) {
     const first = lintSummary.problems[0];
-    return {
+    return withProvedFields({
       ok: false,
       code: first === undefined ? "lint-failed" : first.code,
       message: first === undefined ? "source lint failed" : first.message,
@@ -982,10 +1005,10 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       verified_ranges: verifiedCount,
       audit,
       lint: lintSummary,
-    };
+    });
   }
 
-  return {
+  return withProvedFields({
     ok: true,
     code: "verified",
     message:
@@ -1001,5 +1024,5 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     verified_ranges: verifiedCount,
     audit,
     lint: lintSummary,
-  };
+  });
 }

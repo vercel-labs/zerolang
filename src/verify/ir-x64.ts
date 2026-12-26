@@ -99,9 +99,14 @@ export type IrUnOp = "neg" | "not" | "bswap";
 export type IrBinOp =
   | "add"
   | "sub"
+  | "adc"
+  | "sbb"
   | "and"
   | "or"
   | "xor"
+  | "bts"
+  | "btr"
+  | "btc"
   | "shl"
   | "shr"
   | "sar"
@@ -240,6 +245,8 @@ export type IrFlagSpec =
   | { kind: "kortest"; bits: IrMaskWidth; a: IrMaskExpr; b: IrMaskExpr }
   | { kind: "bzhi"; width: 32 | 64; src: IrExpr; index: IrExpr; result: IrExpr }
   | { kind: "popcnt"; width: 16 | 32 | 64; src: IrExpr }
+  | { kind: "carryAlu"; op: "adc" | "sbb"; width: RegisterWidth; lhs: IrExpr; rhs: IrExpr; result: IrExpr }
+  | { kind: "bittest"; width: 16 | 32 | 64; src: IrExpr; bit: IrExpr }
   | { kind: "setFlag"; flag: "cf" | "df"; value: boolean };
 
 export type IrStmt =

@@ -15,6 +15,8 @@ import { sourceForOffset, type SourceContext } from "../host/source-json.ts";
 import type { ByteSourceMap } from "../verify/source-map.ts";
 import { decodeWasmInstructions } from "./decode.ts";
 import { checkWasmSourceImage } from "./source.ts";
+import { normalizeWasmFeatures, type WasmFeatureSet } from "./types.ts";
+import type { WasiCapabilityGrant } from "./wasi.ts";
 import {
   DEFAULT_LIMITS,
   F64_OUT,
@@ -129,6 +131,7 @@ export type WasmTraceOptions = {
   stdinBytes?: readonly number[] | null;
   memoryWrites?: readonly WasmTraceMemoryWrite[];
   sourceMap?: ByteSourceMap | null;
+  features?: WasmFeatureSet;
   maxSteps?: number;
   /** Maximum aggregate serialized bytes across trace entries and deduplicated instruction bytes. */
   maxTraceBytes?: number;
@@ -144,6 +147,8 @@ export type WasmTraceOptions = {
   stackTop?: number;
   argv?: readonly string[];
   fixtureDir?: string | null;
+  outputDir?: string | null;
+  wasiGrants?: readonly WasiCapabilityGrant[];
   wasiTestSeed?: number | null;
   stdoutCap?: number;
   stderrCap?: number;
@@ -405,7 +410,7 @@ function resolveDefaultExport(
  * exceeds `maxMemoryBytes` (or cannot be allocated) is left unsupplied so instantiation
  * fails closed.
  */
-function buildTraceMemoryImports(
+export function buildHostMemoryImports(
   mod: WasmModule,
   maxMemoryBytes: number,
 ): ImportEntry[] | null {
@@ -530,7 +535,8 @@ export function traceWasmModule(
     }
   }
 
-  const decoded = decodeWasmModule(rawBytes);
+  const features = normalizeWasmFeatures(options.features);
+  const decoded = decodeWasmModule(rawBytes, { features });
   if (!decoded.ok) {
     return failReport("decode-error", "decode-error", decoded.error, {
       byteOffset: decoded.offset,
@@ -658,7 +664,7 @@ export function traceWasmModule(
     maxCallDepth,
   };
 
-  const memImports = buildTraceMemoryImports(decoded.module, maxMemoryBytes);
+  const memImports = buildHostMemoryImports(decoded.module, maxMemoryBytes);
   const stdinBytesForWasi =
     options.stdinBytes !== undefined && options.stdinBytes !== null
       ? new Uint8Array(options.stdinBytes)
@@ -667,6 +673,8 @@ export function traceWasmModule(
     argv: options.argv,
     stdin: stdinBytesForWasi,
     fixtureDir: options.fixtureDir ?? null,
+    outputDir: options.outputDir ?? null,
+    grants: options.wasiGrants,
     testSeed: options.wasiTestSeed ?? null,
     stdoutCap: options.stdoutCap,
     stderrCap: options.stderrCap,
@@ -682,6 +690,21 @@ export function traceWasmModule(
   for (let i = 0; i < wasiRes.imports.length; i++) combinedImports.push(wasiRes.imports[i]!);
   const imports: ImportEntry[] | null = combinedImports.length > 0 ? combinedImports : null;
 
+  const tryExportOutput = (): string | null => {
+    if (
+      wasiHost !== null &&
+      options.outputDir !== undefined &&
+      options.outputDir !== null &&
+      options.outputDir.length > 0 &&
+      wasiHost.summary().outputGranted === true
+    ) {
+      if (!wasiHost.exportOutputToDir(options.outputDir)) {
+        return "failed to export confined /output tree to --output-dir";
+      }
+    }
+    return null;
+  };
+
   try {
   const instRes = instantiateModule(decoded.module, { limits, imports, hooks });
   if (!instRes.ok) {
@@ -690,6 +713,10 @@ export function traceWasmModule(
     if (wasiHost !== null && wasiHost.exited) {
       const wasiSummary = wasiHost.summary();
       const exitOk = wasiSummary.exitCode === 0;
+      const exportErr = exitOk ? tryExportOutput() : null;
+      if (exportErr !== null) {
+        return failReport("output-export-failed", "exited", exportErr, { wasi: wasiSummary });
+      }
       return {
         ok: exitOk,
         code: exitOk ? "exited" : "wasi-exit",
@@ -889,6 +916,13 @@ export function traceWasmModule(
   };
 
   if (res.status === "returned") {
+    const exportErr = tryExportOutput();
+    if (exportErr !== null) {
+      return failReport("output-export-failed", "returned", exportErr, {
+        exportName,
+        ...(wasiHost !== null ? { wasi: wasiHost.summary() } : {}),
+      });
+    }
     return {
       ok: true,
       code: "traced",
@@ -924,6 +958,13 @@ export function traceWasmModule(
     if (wasiHost !== null && wasiHost.exited) {
       const wasiSummary = wasiHost.summary();
       const exitOk = wasiSummary.exitCode === 0;
+      const exportErr = exitOk ? tryExportOutput() : null;
+      if (exportErr !== null) {
+        return failReport("output-export-failed", "exited", exportErr, {
+          exportName,
+          wasi: wasiSummary,
+        });
+      }
       return {
         ok: exitOk,
         code: exitOk ? "exited" : "wasi-exit",
@@ -1039,6 +1080,7 @@ export type WasmThreadsTraceOptions = {
   exportName?: string | null;
   args?: readonly WasmValue[];
   memoryWrites?: readonly WasmTraceMemoryWrite[];
+  features?: WasmFeatureSet;
   schedule?: SchedulePolicy;
   scheduleSeed?: number;
   quantum?: number;
@@ -1131,7 +1173,8 @@ export function traceWasmThreadsModule(
   rawBytes: Uint8Array,
   options: WasmThreadsTraceOptions = {},
 ): WasmThreadsTraceReport {
-  const dec = decodeWasmModule(rawBytes);
+  const features = normalizeWasmFeatures(options.features);
+  const dec = decodeWasmModule(rawBytes, { features });
   if (!dec.ok) {
     return {
       ok: false,
