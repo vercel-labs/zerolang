@@ -62,7 +62,14 @@ import {
   type WasmTraceWatchSpec,
 } from "./wasm/trace.ts";
 import { HARD_MAX_THREADS, type SchedulePolicy, type ThreadPlanEntry } from "./wasm/interp/index.ts";
-import { WASM_MAX_MODULE_BYTES, type WasmFuncType, type WasmProfile, type WasmValType } from "./wasm/types.ts";
+import {
+  WASM_MAX_MODULE_BYTES,
+  parseWasmFeaturesFlags,
+  parseWasmFeaturesFromArgv,
+  type WasmFuncType,
+  type WasmProfile,
+  type WasmValType,
+} from "./wasm/types.ts";
 import {
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
   buildWasmModuleVerifyOptions,
@@ -1204,11 +1211,15 @@ function catalogCommand(args: readonly string[]): number {
     const dirArg = flagValue(rest, "--dir");
     const contractArg = flagValue(rest, "--contract");
     const hexArg = flagValue(rest, "--hex");
+    const parsedFeatures = parseWasmFeaturesFromArgv(rest);
+    if (parsedFeatures.ok === false) {
+      return usageError("catalog verify: " + parsedFeatures.message);
+    }
     if (dirArg !== null && (contractArg !== null || hexArg !== null)) {
       return usageError("pass either --dir, or --contract with --hex");
     }
     if (dirArg !== null) {
-      const report = verifyCatalogBundle(dirArg);
+      const report = verifyCatalogBundle(dirArg, true, parsedFeatures.features);
       process.stdout.write(JSON.stringify(report, null, 2) + "\n");
       return report.ok ? EXIT_OK : EXIT_REJECTED;
     }
@@ -1415,6 +1426,7 @@ function traceWasmCommand(args: readonly string[]): number {
   const wasiGrants: WasiCapabilityGrant[] = [];
   const wasiArgv: string[] = [];
   let wasiTestSeed: number | null = null;
+  const wasmFeatureArgs: string[] = [];
 
   for (let i = 0; i < args.length; i++) {
     const flag = args[i] as string;
@@ -1618,10 +1630,20 @@ function traceWasmCommand(args: readonly string[]): number {
       const n = parseNonNegativeInt(v);
       if (n === null) return usageError(`trace: invalid --wasi-test-seed "${v}"`);
       wasiTestSeed = n >>> 0;
+    } else if (flag === "--wasm-features") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --wasm-features requires a feature list (e.g. tail-call)");
+      wasmFeatureArgs.push(v);
     } else {
       return usageError(`trace: unknown flag "${flag}"`);
     }
   }
+
+  const parsedWasmFeatures = parseWasmFeaturesFlags(wasmFeatureArgs);
+  if (parsedWasmFeatures.ok === false) {
+    return usageError(`trace: ${parsedWasmFeatures.message}`);
+  }
+  const wasmFeatures = parsedWasmFeatures.features;
 
   if (wasmPath === "" && hexInput === null) {
     return usageError("trace needs --wasm <path> or --hex \"<bytes>\"");
@@ -1730,6 +1752,7 @@ function traceWasmCommand(args: readonly string[]): number {
       mainThreadNoWait,
       detectRaces,
       memDump,
+      features: wasmFeatures,
     });
     process.stdout.write(JSON.stringify(multiReport, null, 2) + "\n");
     if (!multiReport.ok || multiReport.status !== "completed") {
@@ -1765,6 +1788,7 @@ function traceWasmCommand(args: readonly string[]): number {
     wasiGrants: wasiGrants.length > 0 ? wasiGrants : undefined,
     argv: wasiArgv.length > 0 ? ["program", ...wasiArgv] : undefined,
     wasiTestSeed,
+    features: wasmFeatures,
   });
   process.stdout.write(JSON.stringify(report, null, 2) + "\n");
   return report.ok ? EXIT_OK : EXIT_REJECTED;
@@ -1900,6 +1924,9 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   const allowBoundedMemoryGrow = args.includes("--allow-bounded-memory-grow");
   const hostImportsFile = flagValue(args, "--host-imports-file");
   const ptrAlignArg = flagValue(args, "--ptr-align");
+  const parsedFeatures = parseWasmFeaturesFromArgv(args);
+  if (parsedFeatures.ok === false) return usageError(parsedFeatures.message);
+  const wasmFeatures = parsedFeatures.features;
 
   let sources = 0;
   if (hexArg !== null) sources += 1;
@@ -1953,6 +1980,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     workerOnly,
     allowBoundedMemoryGrow,
     hostImports,
+    features: wasmFeatures,
   });
   if (builtModuleOpts.ok === false) return usageError(builtModuleOpts.message);
 
@@ -2044,6 +2072,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     memorySubRegions,
     callContext,
     allowBoundedMemoryGrow,
+    features: wasmFeatures,
   });
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   return result.ok ? EXIT_OK : EXIT_REJECTED;
@@ -2059,6 +2088,9 @@ function validateWasmCommand(args: readonly string[]): number {
   const noSimd = args.includes("--no-simd");
   const allowBoundedMemoryGrow = args.includes("--allow-bounded-memory-grow");
   const hostImportsFile = flagValue(args, "--host-imports-file");
+  const parsedFeatures = parseWasmFeaturesFromArgv(args);
+  if (parsedFeatures.ok === false) return usageError(parsedFeatures.message);
+  const wasmFeatures = parsedFeatures.features;
 
   let sources = 0;
   if (wasmArg !== null) sources += 1;
@@ -2170,6 +2202,7 @@ function validateWasmCommand(args: readonly string[]): number {
     maxModuleBytes,
     allowBoundedMemoryGrow,
     hostImports,
+    features: wasmFeatures,
   });
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   return result.ok ? EXIT_OK : EXIT_REJECTED;

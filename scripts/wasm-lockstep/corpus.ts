@@ -61,6 +61,8 @@ export type CorpusCase = {
   /** Allowed trap classes for simultaneous faults where engines differ (e.g., V8 static-offset OOB vs Wasmtime unaligned). */
   expectTrapSet?: readonly string[];
   checkModes?: readonly ValueCheckMode[];
+  /** Optional opt-in WebAssembly feature names required for this case (e.g. `["tail-call"]`). */
+  wasmFeatures?: readonly ("tail-call")[];
   /** Optional linear memory dump range `(offset, length)` to compare across engines (via exported helper or runner). */
   notes?: string;
 };
@@ -1151,6 +1153,91 @@ function makeThreadsAtomicsCases(): CorpusCase[] {
   return cases;
 }
 
+function makeTailCallCases(): CorpusCase[] {
+  const cases: CorpusCase[] = [];
+
+  // Module 1: direct return_call chain, stack-unwind leftovers inside nested block, and depth-2000 tail recursion.
+  const directMod = buildWasm({
+    funcs: [
+      // func 0: helper_mul_add(a: i32, b: i32) -> i32 = a * 3 + b
+      {
+        params: [T_I32, T_I32],
+        results: [T_I32],
+        body: [0x20, 0x00, ...i32Const(3), 0x6c, 0x20, 0x01, 0x6a],
+      },
+      // func 1: direct_chain(x: i32) -> i32 = return_call 0(x + 1, 7)
+      {
+        name: "direct_chain",
+        params: [T_I32],
+        results: [T_I32],
+        body: [0x20, 0x00, ...i32Const(1), 0x6a, ...i32Const(7), 0x12, 0x00],
+      },
+      // func 2: unwind_leftovers(x: i32) -> i32 = block { push garbage 99, 88; return_call 0(x, 5) }
+      {
+        name: "unwind_leftovers",
+        params: [T_I32],
+        results: [T_I32],
+        body: [0x02, T_VOID, ...i32Const(99), ...i32Const(88), 0x20, 0x00, ...i32Const(5), 0x12, 0x00, 0x0b, ...i32Const(0)],
+      },
+      // func 3: sum_tail(n: i32, acc: i32) -> i32 (tail-recursive sum 1..n)
+      {
+        name: "sum_tail",
+        params: [T_I32, T_I32],
+        results: [T_I32],
+        locals: [[2, T_I32]],
+        body: [
+          // if n <= 0 return acc
+          0x20, 0x00, ...i32Const(0), 0x4c, // i32.le_s
+          0x04, T_VOID,
+          0x20, 0x01, 0x0f,
+          0x0b,
+          // local2 = n - 1; local3 = acc + n; return_call 3(local2, local3)
+          0x20, 0x00, ...i32Const(1), 0x6b, 0x21, 0x02,
+          0x20, 0x01, 0x20, 0x00, 0x6a, 0x21, 0x03,
+          0x20, 0x02, 0x20, 0x03, 0x12, 0x03,
+        ],
+      },
+    ],
+  });
+
+  // Module 2: return_call_indirect through funcref table (valid + OOB + null + sig mismatch).
+  const indirectMod = buildWasm({
+    tables: [{ elemType: T_FUNCREF, min: 4, max: 4 }],
+    elems: [
+      { mode: "active", tableIdx: 0, offsetExpr: i32Const(0), funcIndices: [0, 1] },
+      { mode: "active", tableIdx: 0, offsetExpr: i32Const(3), funcIndices: [2] },
+    ],
+    funcs: [
+      // func 0 (type 0: (i32) -> i32): x + 10
+      { params: [T_I32], results: [T_I32], body: [0x20, 0x00, ...i32Const(10), 0x6a] },
+      // func 1 (type 0: (i32) -> i32): x * 2
+      { params: [T_I32], results: [T_I32], body: [0x20, 0x00, ...i32Const(2), 0x6c] },
+      // func 2 (type 1: (i32, i32) -> i32): wrong signature for type 0
+      { params: [T_I32, T_I32], results: [T_I32], body: [0x20, 0x00, 0x20, 0x01, 0x6a] },
+      // func 3 (type 1: (i32, i32) -> i32): dispatch(x, slot) -> return_call_indirect (type 0, table 0)
+      {
+        name: "dispatch",
+        params: [T_I32, T_I32],
+        results: [T_I32],
+        body: [0x20, 0x00, 0x20, 0x01, 0x13, 0x00, 0x00],
+      },
+    ],
+  });
+
+  const tf: readonly ("tail-call")[] = ["tail-call"];
+  cases.push(
+    { id: "tail-call/direct-chain", category: "core", wasm: directMod, exportName: "direct_chain", args: [{ type: "i32", value: 13 }], expectTrap: false, wasmFeatures: tf },
+    { id: "tail-call/unwind-leftovers", category: "core", wasm: directMod, exportName: "unwind_leftovers", args: [{ type: "i32", value: 17 }], expectTrap: false, wasmFeatures: tf },
+    { id: "tail-call/deep-recursion-2000", category: "core", wasm: directMod, exportName: "sum_tail", args: [{ type: "i32", value: 2000 }, { type: "i32", value: 0 }], expectTrap: false, wasmFeatures: tf },
+    { id: "tail-call/indirect-slot0", category: "core", wasm: indirectMod, exportName: "dispatch", args: [{ type: "i32", value: 15 }, { type: "i32", value: 0 }], expectTrap: false, wasmFeatures: tf },
+    { id: "tail-call/indirect-slot1", category: "core", wasm: indirectMod, exportName: "dispatch", args: [{ type: "i32", value: 15 }, { type: "i32", value: 1 }], expectTrap: false, wasmFeatures: tf },
+    { id: "trap/tail-call-indirect-null", category: "trap", wasm: indirectMod, exportName: "dispatch", args: [{ type: "i32", value: 1 }, { type: "i32", value: 2 }], expectTrap: true, wasmFeatures: tf },
+    { id: "trap/tail-call-indirect-sig", category: "trap", wasm: indirectMod, exportName: "dispatch", args: [{ type: "i32", value: 1 }, { type: "i32", value: 3 }], expectTrap: true, wasmFeatures: tf },
+    { id: "trap/tail-call-indirect-oob", category: "trap", wasm: indirectMod, exportName: "dispatch", args: [{ type: "i32", value: 1 }, { type: "i32", value: 9 }], expectTrap: true, wasmFeatures: tf },
+  );
+  return cases;
+}
+
 export function buildLockstepCorpus(): CorpusCase[] {
   return [
     ...makeCoreNumericCases(),
@@ -1159,5 +1246,6 @@ export function buildLockstepCorpus(): CorpusCase[] {
     ...makeTrapCases(),
     ...makeMemory64Cases(),
     ...makeThreadsAtomicsCases(),
+    ...makeTailCallCases(),
   ];
 }
