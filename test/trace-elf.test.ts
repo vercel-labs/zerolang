@@ -10,6 +10,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 import { decodeDeltaSteps } from "../src/host/guest-debug.ts";
+import { parseTraceElfMeta, runTraceElf } from "../src/trace/trace-elf.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 
@@ -287,6 +288,73 @@ test("P3.3 zero trace-elf: sym:<name>[@hitN], --predict pass/fail, delta step co
     assert.equal(pieJson.ok, true);
     assert.notEqual(pieJson.loadBias, "0x0");
     assert.equal(pieJson.predictionsPassed, true);
+
+    // 9. Security regression #1: aliasing section headers cannot multiply symbol allocations!
+    const aliasedShnum = 64;
+    const baseSymElf = buildArm64ElfWithSymbols(arm64Loop, [
+      { name: "_start", vaddr: 0x401000, size: 24 },
+      { name: "loop_body", vaddr: 0x401004, size: 12 },
+    ]);
+    // Clone baseSymElf and append 64 section headers that all alias the same .symtab range
+    const origShoff = baseSymElf[40]! | (baseSymElf[41]! << 8) | (baseSymElf[42]! << 16) | (baseSymElf[43]! << 24);
+    const symShBytes = baseSymElf.subarray(origShoff + 2 * 64, origShoff + 3 * 64);
+    const strShBytes = baseSymElf.subarray(origShoff + 3 * 64, origShoff + 4 * 64);
+    const aliasedElf = new Uint8Array(origShoff + (aliasedShnum + 2) * 64);
+    aliasedElf.set(baseSymElf.subarray(0, origShoff), 0);
+    aliasedElf[60] = aliasedShnum + 2; aliasedElf[61] = 0; // e_shnum
+    aliasedElf.set(strShBytes, origShoff + 1 * 64);
+    for (let k = 0; k < aliasedShnum; k++) {
+      const shCopy = new Uint8Array(symShBytes);
+      shCopy[40] = 1; shCopy[41] = 0; shCopy[42] = 0; shCopy[43] = 0; // sh_link = 1 (.strtab)
+      aliasedElf.set(shCopy, origShoff + (2 + k) * 64);
+    }
+    const aliasedMeta = parseTraceElfMeta(aliasedElf);
+    assert.equal(aliasedMeta.symbols.length, 0, "duplicate/overlapping symtab sections must be rejected fail-closed");
+
+    // 10. Security regression #2 & #3: trace-elf --project verifies ELF BEFORE execution & enforces explicitAllowSyscalls intersection!
+    const projDir = join(dir, "proj");
+    const createRes = runZero(["create", projDir, "--target", "linux-aarch64", "--range", "fn:0:64", "--leaf", "00 00 80 d2 c0 03 5f d6", "--allow-syscalls", "write,exit_group"]);
+    assert.equal(createRes.status, 0, createRes.stdout + createRes.stderr);
+    // Tampered / mismatched ELF passed with --project (without --unverified) MUST be refused by verifyElfAgainstProject before running!
+    const verifyRefused = runTraceElf({
+      elfPath,
+      projectDir: projDir,
+    });
+    assert.equal(verifyRefused.ok, false, "trace-elf --project must refuse an ELF that fails verifyElfAgainstProject");
+    assert.notEqual(verifyRefused.code, "traced");
+
+    // With --project + --unverified (so project allowed_syscalls=["write","exit_group"] applies) AND narrower --allow-syscalls exit_group,
+    // an ELF executing write (nr=64 on arm64) MUST trap with seccomp (proving explicitAllowSyscalls intersection is forwarded!).
+    const writeArm64 = [
+      0x20, 0x00, 0x80, 0xd2, // mov x0, #1 (stdout)
+      0xe1, 0x03, 0x00, 0x91, // mov x1, sp
+      0x22, 0x00, 0x80, 0xd2, // mov x2, #1
+      0x08, 0x08, 0x80, 0xd2, // mov x8, #64 (SYS_write)
+      0x01, 0x00, 0x00, 0xd4, // svc #0
+      0xc8, 0x0b, 0x80, 0xd2, // mov x8, #94 (exit_group)
+      0x01, 0x00, 0x00, 0xd4, // svc #0
+    ];
+    const writeElfPath = join(dir, "write.elf");
+    writeFileSync(writeElfPath, buildArm64ElfWithSymbols(writeArm64, [{ name: "_start", vaddr: 0x401000, size: 28 }]));
+    const narrowRes = runTraceElf({
+      elfPath: writeElfPath,
+      projectDir: projDir,
+      unverified: true,
+      allowSyscalls: "exit_group",
+    });
+    assert.equal(narrowRes.ok, false);
+    assert.equal(narrowRes.outcome, "seccomp", "narrower --allow-syscalls must intersect project allowed_syscalls and trap write");
+    assert.equal(narrowRes.seccompSyscall, 64);
+
+    // Widening beyond project allowed_syscalls must still be refused fail-closed!
+    const widenRes = runTraceElf({
+      elfPath: writeElfPath,
+      projectDir: projDir,
+      unverified: true,
+      allowSyscalls: "read,write,exit_group",
+    });
+    assert.equal(widenRes.ok, false);
+    assert.equal(widenRes.code, "syscall-exceeds-verified");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

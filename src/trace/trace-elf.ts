@@ -6,7 +6,7 @@
  * imports so the foreign-isolation boundary remains intact) for exact Node 24 / `scriptc --strict`
  * parity.
  */
-import { closeSync, constants, fstatSync, openSync, readSync } from "node:fs";
+import { readFileBounded } from "../test/diff.ts";
 
 import { DEFAULT_ARCH } from "../arch/descriptor.ts";
 import {
@@ -24,10 +24,11 @@ import {
 } from "../host/guest-debug.ts";
 import type { Watchpoint } from "../host/guest-exec.ts";
 import { loadProject } from "../project/project.ts";
+import { verifyElfAgainstProject } from "../verify/elf-project.ts";
 
 const MAX_TRACE_ELF_BYTES = 16 * 1024 * 1024;
-const O_NOFOLLOW_FLAG: number = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0;
-const O_NONBLOCK_FLAG: number = typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0;
+const MAX_TRACE_SYMBOLS = 16384;
+const MAX_TRACE_SYMBOL_NAME_BYTES = 1024 * 1024;
 
 export type TraceElfSymbol = {
   readonly name: string;
@@ -168,35 +169,15 @@ function readTraceElfFileBounded(
 ):
   | { readonly ok: true; readonly bytes: Uint8Array }
   | { readonly ok: false; readonly code: string; readonly message: string } {
-  let fd = -1;
-  try {
-    fd = openSync(path, constants.O_RDONLY | O_NOFOLLOW_FLAG | O_NONBLOCK_FLAG);
-    const st = fstatSync(fd);
-    if (!st.isFile()) {
-      return { ok: false, code: "elf-unreadable", message: `${path} is not a regular file` };
-    }
-    if (st.size > MAX_TRACE_ELF_BYTES) {
-      return {
-        ok: false,
-        code: "elf-too-large",
-        message: `ELF image is ${String(st.size)} bytes, past the ${String(MAX_TRACE_ELF_BYTES)}-byte cap`,
-      };
-    }
-    const out = new Uint8Array(st.size);
-    let got = 0;
-    while (got < st.size) {
-      const n = readSync(fd, out, got, st.size - got, null);
-      if (n <= 0) break;
-      got += n;
-    }
-    return { ok: true, bytes: got === st.size ? out : out.subarray(0, got) };
-  } catch (error) {
-    return { ok: false, code: "elf-unreadable", message: `cannot read ${path}: ${(error as Error).message}` };
-  } finally {
-    if (fd >= 0) {
-      try { closeSync(fd); } catch { /* ignore */ }
-    }
+  const res = readFileBounded(path, MAX_TRACE_ELF_BYTES);
+  if (res.ok === false) {
+    return {
+      ok: false,
+      code: res.code === "diff-file-too-large" ? "elf-too-large" : "elf-unreadable",
+      message: res.detail,
+    };
   }
+  return { ok: true, bytes: res.bytes };
 }
 
 function readCStringBounded(buf: Uint8Array, start: number, end: number, maxLen: number = 256): string {
@@ -244,30 +225,70 @@ export function parseTraceElfMeta(bytes: Uint8Array): TraceElfMeta {
   const shentsize = readU16Le(bytes, 58);
   const shnum = readU16Le(bytes, 60);
   if (shentsize === 64 && shnum > 0 && shnum <= 256 && shoff + shnum * shentsize <= bytes.length) {
+    // Reject duplicate or overlapping file-backed section ranges (prevents aliasing amplification),
+    // and pick at most ONE symbol table (prefer SHT_SYMTAB, else SHT_DYNSYM) under strict global caps.
+    const seenRanges: { lo: number; hi: number }[] = [];
+    let sectionsValid = true;
+    let chosenSymSh = -1;
+    let chosenIsSymtab = false;
     for (let s = 0; s < shnum; s++) {
       const sh = shoff + s * 64;
       const shType = readU32Le(bytes, sh + 4);
-      if (shType !== 2 && shType !== 11) continue; // SHT_SYMTAB (2) or SHT_DYNSYM (11)
+      const secOff = readU64LeSafe(bytes, sh + 24);
+      const secSize = readU64LeSafe(bytes, sh + 32);
+      if (shType !== 0 && shType !== 8 && secSize > 0) {
+        const secEnd = secOff + secSize;
+        if (!Number.isSafeInteger(secEnd) || secEnd > bytes.length) {
+          sectionsValid = false;
+          break;
+        }
+        for (let prev = 0; prev < seenRanges.length; prev++) {
+          const r = seenRanges[prev]!;
+          if (secOff < r.hi && r.lo < secEnd) {
+            sectionsValid = false;
+            break;
+          }
+        }
+        if (!sectionsValid) break;
+        seenRanges.push({ lo: secOff, hi: secEnd });
+      }
+      if (shType === 2 && !chosenIsSymtab) {
+        chosenSymSh = s;
+        chosenIsSymtab = true;
+      } else if (shType === 11 && chosenSymSh < 0) {
+        chosenSymSh = s;
+      }
+    }
+
+    if (sectionsValid && chosenSymSh >= 0) {
+      const sh = shoff + chosenSymSh * 64;
       const symOff = readU64LeSafe(bytes, sh + 24);
       const symSize = readU64LeSafe(bytes, sh + 32);
       const strIdx = readU32Le(bytes, sh + 40);
       const entsize = readU64LeSafe(bytes, sh + 56);
-      if (entsize !== 24 || symSize === 0 || symOff + symSize > bytes.length || strIdx >= shnum) continue;
-      const strSh = shoff + strIdx * 64;
-      const strOff = readU64LeSafe(bytes, strSh + 24);
-      const strSize = readU64LeSafe(bytes, strSh + 32);
-      if (strOff + strSize > bytes.length) continue;
-      const count = Math.min(Math.floor(symSize / 24), 16384);
-      for (let i = 0; i < count; i++) {
-        const entry = symOff + i * 24;
-        const stName = readU32Le(bytes, entry);
-        const stShndx = readU16Le(bytes, entry + 6);
-        const stValue = readU64LeSafe(bytes, entry + 8);
-        const stSize = readU64LeSafe(bytes, entry + 16);
-        if (stName === 0 || stShndx === 0 || stValue === 0) continue;
-        const name = readCStringBounded(bytes, strOff + stName, strOff + strSize);
-        if (name.length > 0) {
-          symbols.push({ name, vaddr: stValue, size: stSize });
+      if (entsize === 24 && symSize > 0 && symOff + symSize <= bytes.length && strIdx < shnum && strIdx !== chosenSymSh) {
+        const strSh = shoff + strIdx * 64;
+        const strType = readU32Le(bytes, strSh + 4);
+        const strOff = readU64LeSafe(bytes, strSh + 24);
+        const strSize = readU64LeSafe(bytes, strSh + 32);
+        const noOverlap = symOff + symSize <= strOff || strOff + strSize <= symOff;
+        if (strType === 3 && strSize > 0 && strOff + strSize <= bytes.length && noOverlap) {
+          const count = Math.min(Math.floor(symSize / 24), MAX_TRACE_SYMBOLS);
+          let totalNameBytes = 0;
+          for (let i = 0; i < count && symbols.length < MAX_TRACE_SYMBOLS; i++) {
+            const entry = symOff + i * 24;
+            const stName = readU32Le(bytes, entry);
+            const stShndx = readU16Le(bytes, entry + 6);
+            const stValue = readU64LeSafe(bytes, entry + 8);
+            const stSize = readU64LeSafe(bytes, entry + 16);
+            if (stName === 0 || stShndx === 0 || stValue === 0) continue;
+            const name = readCStringBounded(bytes, strOff + stName, strOff + strSize);
+            if (name.length > 0) {
+              if (totalNameBytes + name.length > MAX_TRACE_SYMBOL_NAME_BYTES) break;
+              totalNameBytes += name.length;
+              symbols.push({ name, vaddr: stValue, size: stSize });
+            }
+          }
         }
       }
     }
@@ -652,6 +673,23 @@ export function runTraceElf(opts: TraceElfOptions): TraceElfReport {
     if (loaded.ok === false) {
       return { ok: false, code: loaded.code, message: loaded.message, usage: false };
     }
+    // Verify the actual ELF image against the project before executing (unless --unverified was explicitly passed).
+    if (opts.unverified !== true) {
+      const imageBytes: number[] = [];
+      for (let i = 0; i < elfBytes.length; i++) imageBytes.push(elfBytes[i]!);
+      const verdict = verifyElfAgainstProject(imageBytes, opts.projectDir!);
+      if (verdict.status === "usage") {
+        return { ok: false, code: "project-invalid", message: verdict.message, usage: true };
+      }
+      if (verdict.status === "project") {
+        return { ok: false, code: verdict.code, message: verdict.message, usage: false };
+      }
+      if (verdict.status === "refused") {
+        const refCode = verdict.report.ok === false ? verdict.report.code : "project-verify-failed";
+        const refMsg = verdict.report.ok === false ? verdict.report.message : "ELF failed project verification";
+        return { ok: false, code: refCode, message: refMsg, usage: false };
+      }
+    }
     if (loaded.project.file.allowed_syscalls !== undefined && loaded.project.file.allowed_syscalls.length > 0) {
       provedSyscalls = loaded.project.file.allowed_syscalls;
     }
@@ -677,13 +715,41 @@ export function runTraceElf(opts: TraceElfOptions): TraceElfReport {
     if (vr.length > 0) verifiedRanges = vr;
   }
 
+  let explicitAllowSyscalls: string[] | null = null;
+  if (opts.allowSyscalls !== undefined && opts.allowSyscalls !== null && opts.allowSyscalls.trim().length > 0 && opts.allowSyscalls.trim() !== "elf-static") {
+    explicitAllowSyscalls = opts.allowSyscalls
+      .trim()
+      .split(/[,\s]+/)
+      .filter((s) => s.length > 0);
+  }
+
+  // When a project declares allowed_syscalls AND the caller passes a narrower --allow-syscalls
+  // subset, narrow provedSyscalls to the exact intersection before passing explicitAllowSyscalls
+  // to resolveExecutionPolicy (widening beyond provedSyscalls still fails closed as syscall-exceeds-verified).
+  let effectiveProvedSyscalls: readonly string[] | undefined = provedSyscalls;
+  if (provedSyscalls !== undefined && explicitAllowSyscalls !== null && explicitAllowSyscalls.length > 0) {
+    const provedSet = new Set<string>(provedSyscalls);
+    let allWithinProved = true;
+    for (let i = 0; i < explicitAllowSyscalls.length; i++) {
+      if (!provedSet.has(explicitAllowSyscalls[i]!)) {
+        allWithinProved = false;
+        break;
+      }
+    }
+    if (allWithinProved) {
+      const explicitSet = new Set<string>(explicitAllowSyscalls);
+      effectiveProvedSyscalls = provedSyscalls.filter((s) => explicitSet.has(s));
+    }
+  }
+
   const reply = runGuestDebug({
     elf: elfBytes,
     argv: opts.argv,
     stdin: opts.stdin,
     targetArch,
     allowSyscalls: opts.allowSyscalls ?? "elf-static",
-    provedSyscalls,
+    provedSyscalls: effectiveProvedSyscalls,
+    explicitAllowSyscalls,
     limits: {
       ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
       ...(opts.rssBytes !== undefined ? { rssBytes: opts.rssBytes } : {}),

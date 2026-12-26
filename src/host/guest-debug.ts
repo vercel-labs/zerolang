@@ -16,7 +16,6 @@ import { spawnSync } from "node:child_process";
 import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 
 import { AARCH64_ARCH, DEFAULT_ARCH } from "../arch/descriptor.ts";
 import { asArr, asBool, asObj, asSafeInt, asString, objGet, parseJson, type JsonObject } from "../catalog/json.ts";
@@ -533,9 +532,11 @@ export function unwindBacktraceWithProvenance(opts: {
   return { frames, complete: false, partial: true };
 }
 
+const MODULE_URL: string = import.meta.url;
+
 function buildRoot(): string {
-  const here = fileURLToPath(import.meta.url);
-  return dirname(dirname(dirname(stripDriveLetterSlash(here, process.platform === "win32"))));
+  const path: string = MODULE_URL.startsWith("file://") ? MODULE_URL.slice("file://".length) : MODULE_URL;
+  return dirname(dirname(dirname(stripDriveLetterSlash(path, process.platform === "win32"))));
 }
 
 export function guestDebugHelperCandidates(
@@ -1396,22 +1397,21 @@ export function runGuestDebug(req: GuestDebugRequest): GuestDebugReply {
       env: launch.env,
       encoding: "utf8",
       timeout: launcherTimeoutMs,
-      killSignal: "SIGKILL",
       maxBuffer: 64 * 1024 * 1024,
     });
     if (spawned.error !== undefined) {
-      const errCode = (spawned.error as NodeJS.ErrnoException).code;
-      if (errCode === "ETIMEDOUT") {
+      const msg: string = spawned.error.message;
+      if (msg.indexOf("ETIMEDOUT") >= 0) {
         return {
           ...emptyDebugReply(arch, "guest-debug", "timeout", "guest-debug launcher timeout exceeded"),
           outcome: "timeout",
         };
       }
-      return emptyDebugReply(arch, "guest-debug", "guest-debug-spawn", spawned.error.message);
+      return emptyDebugReply(arch, "guest-debug", "guest-debug-spawn", msg);
     }
-    const outText = (spawned.stdout ?? "").trim();
+    const outText: string = (spawned.stdout ?? "").trim();
     if (outText.length === 0) {
-      if (spawned.signal === "SIGKILL") {
+      if (spawned.signal === "SIGKILL" || spawned.signal === "SIGTERM") {
         return {
           ...emptyDebugReply(arch, "guest-debug", "timeout", "guest-debug launcher killed after timeout"),
           outcome: "timeout",
