@@ -155,7 +155,7 @@ const DIFF_O_NOFOLLOW: number =
   process.platform === "win32" || typeof constants.O_NOFOLLOW !== "number" ? 0 : constants.O_NOFOLLOW;
 const DIFF_OPEN_FLAGS: number = constants.O_RDONLY | DIFF_O_NONBLOCK | DIFF_O_NOFOLLOW;
 
-function readFileBounded(path: string, maxBytes: number): BoundedReadResult {
+export function readFileBounded(path: string, maxBytes: number): BoundedReadResult {
   if (path.length === 0 || path.indexOf("\0") >= 0) {
     return { ok: false, code: "read-failed", detail: "invalid file path" };
   }
@@ -796,7 +796,7 @@ function runPreparedCase(
       maxCode: MAX_DIFF_ELF_BYTES,
       maxInput: MAX_DIFF_TEXT_BYTES,
       stackBytes: 1024 * 1024,
-      requireNamespaces: !opts.unverified,
+      requireNamespaces: true,
       unverified: opts.unverified,
     });
     if (reply.error !== "") {
@@ -829,7 +829,7 @@ function runPreparedCase(
     trace: false,
     maxSteps: 0,
     unverified: opts.unverified,
-    requireNamespaces: !opts.unverified,
+    requireNamespaces: true,
     targetArch: arch.id,
   });
   if (reply.error !== "") {

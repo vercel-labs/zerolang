@@ -40,6 +40,7 @@ import {
   defaultDiffTimeoutMs,
   diffProjectRevisionRuns,
   parseDiffCasesFile,
+  readFileBounded,
   runDifferentialOracle,
   type DiffCaseInput,
   type ProjectRevCaseOutcome,
@@ -2803,16 +2804,11 @@ function testDiffCommand(args: Args, compact: boolean): number {
       if (inputArg !== null) {
         return usageError("test --diff: pass only one of --input or --input-file");
       }
-      try {
-        const raw = readFileSync(inputFileArg);
-        if (raw.length > 1024 * 1024) {
-          return usageError("test --diff: --input-file exceeds 1 MiB limit");
-        }
-        cases = [{ name: "input-file", stdinHex: raw.toString("hex"), args: [] }];
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        return usageError("test --diff: cannot read --input-file: " + msg);
+      const bounded = readFileBounded(inputFileArg, 1024 * 1024);
+      if (bounded.ok === false) {
+        return usageError("test --diff: --input-file: " + bounded.detail);
       }
+      cases = [{ name: "input-file", stdinHex: Buffer.from(bounded.bytes).toString("hex"), args: [] }];
     } else if (inputArg !== null) {
       const cleanHex = inputArg.startsWith("hex:") ? inputArg.slice(4) : null;
       if (cleanHex !== null) {

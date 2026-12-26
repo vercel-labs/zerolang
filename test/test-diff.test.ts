@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -294,6 +294,44 @@ test("differential oracle preserves full 64-bit i64 arguments/returns and never 
     assert.equal(errRep.code, "execution-error");
     assert.equal(errRep.matched, 0);
     assert.equal(errRep.mismatched, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("test --diff security: --input-file bounds reads (no symlink, >1 MiB, or /dev/zero hang) and --unverified keeps requireNamespaces: true", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-diff-sec-"));
+  try {
+    const wasmA = join(dir, "a.wasm");
+    writeFileSync(wasmA, buildTwoArgI32Wasm("add", [0x20, 0x00, 0x20, 0x01, 0x6a]));
+
+    // 1. Symlinked --input-file must be refused via O_NOFOLLOW
+    const realIn = join(dir, "real.bin");
+    const linkIn = join(dir, "link.bin");
+    writeFileSync(realIn, "hello");
+    symlinkSync(realIn, linkIn);
+    const linkRes = runCli(["test", "--diff", "--a", `wasm:${wasmA}`, "--b", `wasm:${wasmA}`, "--input-file", linkIn]);
+    assert.equal(linkRes.status, 2, "symlinked --input-file must exit 2");
+
+    // 2. Oversized --input-file (> 1 MiB) must fail closed before reading the full file
+    const bigIn = join(dir, "big.bin");
+    writeFileSync(bigIn, Buffer.alloc(1024 * 1024 + 64, 0x41));
+    const bigRes = runCli(["test", "--diff", "--a", `wasm:${wasmA}`, "--b", `wasm:${wasmA}`, "--input-file", bigIn]);
+    assert.equal(bigRes.status, 2, "oversized --input-file must exit 2");
+    assert.match(bigRes.stderr + bigRes.stdout, /exceeds limit/);
+
+    // 3. Endless device (/dev/zero on POSIX) must fail closed immediately as non-regular file (no hang/OOM)
+    if (process.platform !== "win32") {
+      const devRes = runCli(["test", "--diff", "--a", `wasm:${wasmA}`, "--b", `wasm:${wasmA}`, "--input-file", "/dev/zero"]);
+      assert.equal(devRes.status, 2, "/dev/zero --input-file must fail closed immediately");
+      assert.match(devRes.stderr + devRes.stdout, /not a regular file/);
+    }
+
+    // 4. --unverified must NEVER disable namespace isolation in src/test/diff.ts
+    const diffSrc = readFileSync(join(ROOT, "src", "test", "diff.ts"), "utf8");
+    assert.equal(diffSrc.includes("requireNamespaces: !opts.unverified"), false, "--unverified must not drop namespace isolation");
+    const reqNsMatches = diffSrc.match(/requireNamespaces:\s*true/g) ?? [];
+    assert.equal(reqNsMatches.length, 2, "both runElf and runGuest in src/test/diff.ts must enforce requireNamespaces: true");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
