@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                            ; magic \0asm
+0004: 01 00 00 00                            ; version 1
+0008: 01 07                                  ; type section
+000a: 01 60 02 7f 7f 01 7f                   ; (i32, i32) -> i32
+0011: 03 02                                  ; function section
+0013: 01 00                                  ; 1 func: type 0
+0015: 05 04                                  ; memory section
+0017: 01 01 01 01                            ; 1 mem: min=1 max=1
+001b: 07 17                                  ; export section
+001d: 02                                     ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00             ; export "memory" mem 0
+0027: 0a 69 73 5f 6c 69 74 65 72 61 6c 00 00 ; export "is_literal" func 0
+0034: 0a bb 01                               ; code section
+0037: 01                                     ; 1 body
+0038: b8 01                                  ; body size
+003a: 01 04 7f                               ; 4 i32 locals: 2=w, 3=n, 4=k, 5=d
+003d: 20 01 41 04 49 04 40 41 00 0f 0b       ; if len < 4 return 0
+0048: 20 00 28 00 00 22 02                   ; w = u32le(buf[0..4])
+004f: 41 f4 e4 d5 ab 06 46 04 40 41 04 21 03 41 01 21 04 05 20 02 41 ee ea b1 e3 06 46 04 40 41 04 21 03 41 03 21 04 05 20 01 41 05 49 04 40 41 00 0f 0b 20 02 41 e6 c2 b1 9b 07 46 20 00 2d 00 04 41 e5 00 46 71 04 40 41 05 21 03 41 02 21 04 05 41 00 0f 0b 0b 0b ; match true/null/false
+00a4: 20 03 20 01 4f 04 40 20 04 0f 0b       ; if n >= len return k
+00af: 20 00 20 03 6a 2d 00 00 22 05          ; d = buf[n]
+00b9: 41 20 46 20 05 41 09 46 72 20 05 41 0a 46 72 20 05 41 0d 46 72 20 05 41 2c 46 72 20 05 41 fd 00 46 72 20 05 41 dd 00 46 72 20 05 41 3a 46 72 04 40 20 04 0f 0b ; if delim return k
+00ee: 41 00 0f                               ; return 0
+00f1: 0b                                     ; end

@@ -1571,6 +1571,9 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
     if (group !== 0) {
       return fail(cur, offset, "two-byte opcode 0f 1f /" + String(group) + " is not a form this decoder knows");
     }
+    if (cur.pos - offset > 15) {
+      return fail(cur, offset, "instruction exceeds 15-byte x86-64 limit");
+    }
     return finish(cur, offset, "nop", "");
   }
 
@@ -1707,10 +1710,10 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
       if (rex.f2 || rex.present) {
         return fail(cur, offset, "the 66 prefix is repeated or follows REX");
       }
+      if (cur.pos - offset >= 14) {
+        return fail(cur, offset, "instruction exceeds 15-byte x86-64 limit");
+      }
       if (rex.op16) {
-        if (rex.extraOp16) {
-          return fail(cur, offset, "the 66 prefix is repeated or follows REX");
-        }
         rex.extraOp16 = true;
       } else {
         rex.op16 = true;
@@ -1719,8 +1722,11 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
       continue;
     }
     if (byte === 0x2e) {
-      if (rex.csSeg || rex.present || rex.f3 || rex.f2 || rex.lock) {
+      if (rex.present || rex.f3 || rex.f2 || rex.lock) {
         return fail(cur, offset, "segment prefix is not allowed");
+      }
+      if (cur.pos - offset >= 14) {
+        return fail(cur, offset, "instruction exceeds 15-byte x86-64 limit");
       }
       rex.csSeg = true;
       cur.pos += 1;

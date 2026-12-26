@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "net-wasm/ipv4_parse",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:8abf1234fcd3ea0233662e131287c88650c14f7472c44ad1dffcd28eacdde791",
+    "intent.md": "sha256:98c6273db7018fb1ad83c1aaabf3b276224b0a2730da275dcbe1c72c330a814a",
+    "src/wasm32/ipv4_parse.hex": "sha256:2fabea91030c42e1bed5f67ba3f4aa6b847cbc3f38aa1c4754ec16e36221c33b",
+    "tests/public.json": "sha256:257d248bb0e941b57c07418bf219f15f9401c73f47a9af8e34316da8e70df556",
+    "wasm32/convention.md": "sha256:14355cb883a58aa320476006c9b8c06a0e51d4d2a791443cf8797bce34e02edb",
+    "wasm32/proof-card.md": "sha256:1dac7a8f41fd87d83913f4b61551aa25948a5815456049f3f168eff966c83028"
+  },
+  "bundle_digest": "sha256:8f13db2ef8f11ff6a2a9b9f638f62ddaa1ebaf939ca0130046f681d42d5f42bb",
+  "tests_digest": "sha256:646161156978f594c403a9cb5bc453181dcc68622b078a5fd25c01d0912f4117"
+}

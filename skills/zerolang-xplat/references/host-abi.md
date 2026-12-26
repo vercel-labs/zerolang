@@ -70,3 +70,9 @@ Arguments use `rdi, rsi, rdx, rcx, r8` (`x86_64`) or `x0, x1, x2, x3, x4` (`aarc
 - **`HostStat` (48 B):** `+0 size:i64`, `+8 mode:u32`, `+12 file_type:u32` (`4=dir, 8=file, 10=symlink`), `+16 mtime_sec:i64`, `+24 mtime_nsec:i64`, `+32 atime_sec:i64`, `+40 atime_nsec:i64`.
 - **`HostPollEvent` (16 B):** `+0 tag:u32`, `+4 events:u32` (`1=IN, 4=OUT, 8=ERR, 16=HUP`), `+8 reserved:u64`.
 - **Canonical negated errno:** `-2 ENOENT`, `-4 EINTR`, `-9 EBADF`, `-11 EAGAIN`, `-12 ENOMEM`, `-13 EACCES`, `-17 EEXIST`, `-20 ENOTDIR`, `-21 EISDIR`, `-22 EINVAL`, `-24 EMFILE`, `-32 EPIPE`, `-34 ERANGE`, `-36 ENAMETOOLONG`, `-38 ENOSYS`, `-39 ENOTEMPTY`, `-98 EADDRINUSE`, `-104 ECONNRESET`, `-110 ETIMEDOUT`, `-111 ECONNREFUSED`.
+
+## Write-safety proof patterns (for `xplat-verify`)
+
+- **Base pointers:** Load `scratch_ptr` from `[ctx + 40]` into a callee-saved register (`rbx`/`r12..r15` on x86-64; `x19..x28` on AArch64). Never store through a caller-saved register reloaded from memory without re-proving its region.
+- **Indexed scratch stores & `ptr_w` host calls (`host_read`, `host_poll_wait`, etc.):** Keep the base register at `scratch` (or `scratch + const_off`), bound any dynamic offset/index with an explicit unsigned guard (`and idx, 0x3fff` or `cmp idx, N; jae`) immediately before `lea ptr, [scratch + idx]` / `add ptr, scratch, idx`, and pass a constant or bounded length so `off + len <= 65536`.
+- **Stack frames:** Keep fixed constant stack depth at every control-flow join (balanced `sub rsp`/`add rsp`), never write below `rsp` (no red zone), and keep `sp` 16-byte aligned at every call on AArch64.
