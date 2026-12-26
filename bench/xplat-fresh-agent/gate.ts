@@ -80,6 +80,13 @@ export type FreshAgentManifest = {
       readonly host_arch: IsaId;
       readonly workflow: string;
       readonly shell: string;
+      /**
+       * ISAs included in treatment-vs-L1 token/cost/pass-rate non-inferiority comparisons.
+       * Must include `host_arch`. Arms without a local runner/emulator for a foreign ISA
+       * (e.g. Apple Silicon `M` on `x86_64` in v1) restrict non-inferiority to their locally
+       * executable ISAs while still enforcing `Pass@3 >= 0.80` and all hard invariants on every task.
+       */
+      readonly non_inferiority_isas?: readonly IsaId[];
       readonly description: string;
     }
   >;
@@ -169,6 +176,7 @@ export type ArmScoreSummary = {
 export type TreatmentComparison = {
   readonly arm: "M" | "W";
   readonly model: string;
+  readonly compared_isas: readonly IsaId[];
   readonly tokens_ratio_point: number;
   readonly tokens_ratio_ci95_hi: number;
   readonly cost_ratio_point: number;
@@ -266,6 +274,28 @@ export function validateFreshAgentManifest(
   if (!hasTaskAX64 || !hasTaskAArm) errors.push("manifest must cover Task A (FS CLI) on both x86_64 and aarch64");
   if (!hasTaskBX64 || !hasTaskBArmNew) {
     errors.push("manifest must cover Task B (Net Server) on x86_64 and aarch64 (labeled new_authoring)");
+  }
+  const treatmentArms: readonly ("M" | "W")[] = ["M", "W"];
+  for (let i = 0; i < treatmentArms.length; i++) {
+    const armId = treatmentArms[i]!;
+    const spec = manifest.arms[armId];
+    if (spec?.non_inferiority_isas !== undefined) {
+      if (!Array.isArray(spec.non_inferiority_isas) || spec.non_inferiority_isas.length === 0) {
+        errors.push(`arm ${armId} non_inferiority_isas must be a non-empty array when specified`);
+      } else {
+        for (let j = 0; j < spec.non_inferiority_isas.length; j++) {
+          const isa = spec.non_inferiority_isas[j];
+          if (isa !== "x86_64" && isa !== "aarch64") {
+            errors.push(`arm ${armId} non_inferiority_isas contains invalid ISA '${String(isa)}'`);
+          } else if (!manifest.tasks.some((t) => t.isa === isa)) {
+            errors.push(`arm ${armId} non_inferiority_isas ISA '${isa}' matches no task in manifest`);
+          }
+        }
+        if (!spec.non_inferiority_isas.includes(spec.host_arch)) {
+          errors.push(`arm ${armId} non_inferiority_isas must include its native host_arch '${spec.host_arch}'`);
+        }
+      }
+    }
   }
   return errors.length === 0 ? { ok: true } : { ok: false, errors };
 }
@@ -992,18 +1022,35 @@ export function scoreFreshAgentGate(
   for (let mi = 0; mi < modelsList.length; mi++) {
     const model = modelsList[mi]!;
     const l1ModelRecs = byArm.L1.filter((r) => r.model === model);
-    const l1ModelSum = summarizeArm("L1", l1ModelRecs);
 
     for (let ti = 0; ti < treatments.length; ti++) {
       const arm = treatments[ti]!;
       const recs = byArm[arm].filter((r) => r.model === model);
-      const sum = summarizeArm(arm, recs);
+      const armSpec = manifest.arms[arm];
+      const rawIsas = armSpec?.non_inferiority_isas;
+      const comparedIsas: IsaId[] = [];
+      if (Array.isArray(rawIsas) && rawIsas.length > 0) {
+        for (let k = 0; k < rawIsas.length; k++) {
+          const isa = rawIsas[k]!;
+          if ((isa === "x86_64" || isa === "aarch64") && !comparedIsas.includes(isa)) {
+            comparedIsas.push(isa);
+          }
+        }
+      } else {
+        comparedIsas.push("x86_64", "aarch64");
+      }
+      const comparedIsaSet = new Set<IsaId>(comparedIsas);
+      const l1ComparedRecs = l1ModelRecs.filter((r) => comparedIsaSet.has(r.isa));
+      const treatComparedRecs = recs.filter((r) => comparedIsaSet.has(r.isa));
+      const l1ComparedSum = summarizeArm("L1", l1ComparedRecs);
+      const treatComparedSum = summarizeArm(arm, treatComparedRecs);
 
       const tokStrata: StratifiedPair[] = [];
       const costStrata: StratifiedPair[] = [];
       const wallStrata: StratifiedPair[] = [];
       for (let taskIdx = 0; taskIdx < manifest.tasks.length; taskIdx++) {
         const t = manifest.tasks[taskIdx]!;
+        if (!comparedIsaSet.has(t.isa)) continue;
         const cCell = cellRecords.get(`L1|${model}|${t.id}|${t.isa}`) ?? [];
         const tCell = cellRecords.get(`${arm}|${model}|${t.id}|${t.isa}`) ?? [];
         tokStrata.push({
@@ -1022,13 +1069,16 @@ export function scoreFreshAgentGate(
 
       const tokRes = bootstrapStratifiedRatioCi95Hi(tokStrata, resamples, seed + mi * 101 + ti * 31);
       const costRes = bootstrapStratifiedRatioCi95Hi(costStrata, resamples, seed + mi * 101 + ti * 31 + 7);
-      const passDelta = sum.pass_rate - l1ModelSum.pass_rate;
+      const passDelta = treatComparedSum.pass_rate - l1ComparedSum.pass_rate;
 
-      const allSameHw = recs.length > 0 && l1ModelRecs.length > 0 && recs.every((r) => r.same_hardware_as_control === true);
+      const allSameHw =
+        treatComparedRecs.length > 0 &&
+        l1ComparedRecs.length > 0 &&
+        treatComparedRecs.every((r) => r.same_hardware_as_control === true);
       let wallNote = "not compared (different hardware)";
       if (allSameHw) {
         const wallRes = bootstrapStratifiedRatioCi95Hi(wallStrata, resamples, seed + mi * 101 + ti * 31 + 13);
-        wallNote = formatRelativeSpeed(l1ModelSum.mean_wall_ms, sum.mean_wall_ms);
+        wallNote = formatRelativeSpeed(l1ComparedSum.mean_wall_ms, treatComparedSum.mean_wall_ms);
         if (!Number.isFinite(wallRes.ci95Hi) || wallRes.ci95Hi > margin) {
           failures.push({
             code: "fa-regression-wall",
@@ -1039,12 +1089,12 @@ export function scoreFreshAgentGate(
         }
       }
 
-      if (sum.trials > 0 && l1ModelSum.trials > 0 && sum.pass_rate < l1ModelSum.pass_rate) {
+      if (treatComparedSum.trials > 0 && l1ComparedSum.trials > 0 && treatComparedSum.pass_rate < l1ComparedSum.pass_rate) {
         failures.push({
           code: "fa-regression-pass-rate",
           arm,
           task_id: null,
-          message: `arm ${arm} model '${model}' pass_rate ${sum.pass_rate.toFixed(3)} < L1 control ${l1ModelSum.pass_rate.toFixed(3)}`,
+          message: `arm ${arm} model '${model}' (${comparedIsas.join("+")}) pass_rate ${treatComparedSum.pass_rate.toFixed(3)} < L1 control ${l1ComparedSum.pass_rate.toFixed(3)}`,
         });
       }
       if (!Number.isFinite(tokRes.ci95Hi) || tokRes.ci95Hi > margin) {
@@ -1052,7 +1102,7 @@ export function scoreFreshAgentGate(
           code: "fa-regression-tokens",
           arm,
           task_id: null,
-          message: `arm ${arm} model '${model}' token ratio CI95 hi ${String(tokRes.ci95Hi)} exceeds ${margin.toFixed(2)} non-inferiority margin`,
+          message: `arm ${arm} model '${model}' (${comparedIsas.join("+")}) token ratio CI95 hi ${String(tokRes.ci95Hi)} exceeds ${margin.toFixed(2)} non-inferiority margin`,
         });
       }
       if (!Number.isFinite(costRes.ci95Hi) || costRes.ci95Hi > margin) {
@@ -1060,13 +1110,14 @@ export function scoreFreshAgentGate(
           code: "fa-regression-cost",
           arm,
           task_id: null,
-          message: `arm ${arm} model '${model}' USD cost ratio CI95 hi ${String(costRes.ci95Hi)} exceeds ${margin.toFixed(2)} non-inferiority margin`,
+          message: `arm ${arm} model '${model}' (${comparedIsas.join("+")}) USD cost ratio CI95 hi ${String(costRes.ci95Hi)} exceeds ${margin.toFixed(2)} non-inferiority margin`,
         });
       }
 
       comparisons.push({
         arm,
         model,
+        compared_isas: comparedIsas,
         tokens_ratio_point: tokRes.point,
         tokens_ratio_ci95_hi: tokRes.ci95Hi,
         cost_ratio_point: costRes.point,
