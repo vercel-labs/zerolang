@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 
 import { AARCH64_ARCH, X86_64_ARCH } from "../../src/arch/descriptor.ts";
+import { runCli } from "../harness.ts";
 import {
   buildJumpTableCacheBindings,
   computeProofCacheKey,
@@ -326,5 +330,237 @@ test("smt-arm64.ts proves >4 GiB AArch64 adrp+add jump table end-to-end with Z3 
       if (r.status === "sat") refuted = true;
     }
     assert.equal(refuted, true, "Z3 must refute wrong AArch64 jump-table postcondition");
+  }
+});
+
+test("empty writable span pointing inside a jump table is NOT dropped: wrong postcondition MUST be refuted by Z3 (x86-64 + AArch64)", () => {
+  const solver = resolveSolver("auto");
+  if (!solver.ok) return;
+
+  // Portable spec: `out` is a writable pointer of length `len` (`len == 0` allowed).
+  // `ensures`: `r == switch(idx)` for EVERY valid empty pointer `out`, including `out == tableVa + 4`.
+  const lit = (v: number) => ({ op: "lit", sort: "u64", v });
+  const idx = { op: "param", name: "idx" };
+  const expected = {
+    op: "ite",
+    cond: { op: "eq", a: idx, b: lit(0) },
+    then: lit(10),
+    else: {
+      op: "ite",
+      cond: { op: "eq", a: idx, b: lit(1) },
+      then: lit(20),
+      else: {
+        op: "ite",
+        cond: { op: "eq", a: idx, b: lit(2) },
+        then: lit(30),
+        else: {
+          op: "ite",
+          cond: { op: "eq", a: idx, b: lit(3) },
+          then: lit(40),
+          else: lit(255),
+        },
+      },
+    },
+  };
+  const emptySpanSpecJson = JSON.stringify({
+    schema: "zerolang-spec-v1",
+    params: [
+      { name: "out", kind: "ptr", elem: "u8", access: "write", span_param: "len", nullable: false },
+      { name: "idx", kind: "int", sort: "u64" },
+      { name: "len", kind: "int", sort: "u64" },
+    ],
+    returns: [{ name: "r", sort: "u64" }],
+    requires: [{ op: "eq", a: { op: "param", name: "len" }, b: lit(0) }],
+    ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: expected }],
+  });
+  const specRes = parseAndValidateSpec(emptySpanSpecJson, null);
+  assert.equal(specRes.ok, true, specRes.ok ? "" : specRes.message);
+  if (!specRes.ok) return;
+
+  // 1. x86-64: prefix `cmp rdi, 0x400404; jne +6; mov eax, 999; ret` before the certified switch.
+  // If empty writable spans inside `[0x400400, 0x400410)` were dropped as disjoint, Z3 would
+  // falsely PROVE this buggy routine! With the empty-span guard, Z3 MUST refute it (`sat`).
+  const x64TableVa = 0x400400;
+  const x64CodeVa = 0x401000;
+  const x64BugPrefix = [
+    0x48, 0x81, 0xff, ...le32(x64TableVa + 4), // cmp rdi, 0x400404 (7 B)
+    0x75, 0x06, // jne +6 (2 B)
+    0xb8, ...le32(999), // mov eax, 999 (5 B)
+    0xc3, // ret (1 B)
+  ]; // total 15 B
+  const x64Tail = buildX64Switch(x64CodeVa + x64BugPrefix.length, x64TableVa, false);
+  const x64BugCode = [...x64BugPrefix, ...x64Tail.code];
+  const x64BugCtx: JumpTableContext = { codeVa: x64CodeVa, roRegions: x64Tail.ctx.roRegions, isPie: true };
+  const x64Emitted = emitX64ProofVcs(x64BugCode, specRes.spec, null, false, false, [], null, x64BugCtx);
+  assert.equal(x64Emitted.ok, true, x64Emitted.ok ? "" : x64Emitted.message);
+  if (!x64Emitted.ok) return;
+  let x64PostRefuted = false;
+  for (const vc of x64Emitted.vcs) {
+    if (vc.kind !== "proof") continue;
+    if (runSmt2(solver.solver, vc.smt2, 15_000).status === "sat") x64PostRefuted = true;
+  }
+  assert.equal(x64PostRefuted, true, "x86-64 Z3 must refute buggy behavior on empty writable span inside jump table");
+
+  // 2. AArch64: prefix `movz x9, #0x0404; movk x9, #0x0040, lsl #16; cmp x0, x9; b.ne +12; mov x0, #999; ret`
+  // before the certified `adrp + add` switch.
+  const armTableVa = 0x400400;
+  const armCodeVa = 0x401000;
+  const armBugPrefixWords = [
+    0xd2808089, // movz x9, #0x0404
+    0xf2a00809, // movk x9, #0x0040, lsl #16 -> x9 = 0x400404
+    0xeb09001f, // cmp x0, x9
+    0x54000061, // b.ne +12 (skip mov + ret)
+    0xd2807ce0, // mov x0, #999
+    0xd65f03c0, // ret
+  ]; // 6 words = 24 B
+  const armTail = buildArm64AdrpSwitch(armCodeVa + armBugPrefixWords.length * 4, armTableVa, null);
+  const armBugCode = [...arm64Words(armBugPrefixWords), ...armTail.code];
+  const armBugCtx: JumpTableContext = { codeVa: armCodeVa, roRegions: armTail.ctx.roRegions, isPie: true };
+  const armEmitted = emitArm64ProofVcs(armBugCode, specRes.spec, null, false, false, [], null, armBugCtx);
+  assert.equal(armEmitted.ok, true, armEmitted.ok ? "" : armEmitted.message);
+  if (!armEmitted.ok) return;
+  let armPostRefuted = false;
+  for (const vc of armEmitted.vcs) {
+    if (vc.kind !== "proof") continue;
+    if (runSmt2(solver.solver, vc.smt2, 15_000).status === "sat") armPostRefuted = true;
+  }
+  assert.equal(armPostRefuted, true, "ARM64 Z3 must refute buggy behavior on empty writable span inside jump table");
+});
+
+function buildMinimalJumpTableElf(machine: 62 | 183, codeVa: number, code: readonly number[], roVa: number, ro: readonly number[]): Uint8Array {
+  const w16 = (b: Uint8Array, off: number, v: number) => {
+    b[off] = v & 0xff;
+    b[off + 1] = (v >>> 8) & 0xff;
+  };
+  const w32 = (b: Uint8Array, off: number, v: number) => {
+    b[off] = v & 0xff;
+    b[off + 1] = (v >>> 8) & 0xff;
+    b[off + 2] = (v >>> 16) & 0xff;
+    b[off + 3] = (v >>> 24) & 0xff;
+  };
+  const w64 = (b: Uint8Array, off: number, v: number) => {
+    w32(b, off, v >>> 0);
+    w32(b, off + 4, Math.floor(v / 4294967296) >>> 0);
+  };
+  const strtab = Buffer.from("\0dispatch\0", "utf8");
+  const symtab = new Uint8Array(48); // NULL + 1 STT_FUNC global symbol `dispatch`
+  w32(symtab, 24, 1);
+  symtab[28] = (1 << 4) | 2; // STB_GLOBAL | STT_FUNC
+  w16(symtab, 30, 1); // .text
+  w64(symtab, 32, codeVa);
+  w64(symtab, 40, code.length);
+
+  const strtabOff = 0x3000;
+  const symtabOff = 0x3020;
+  const shoff = 0x3080;
+  const buf = new Uint8Array(shoff + 4 * 64);
+  buf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0], 0);
+  w16(buf, 16, 3); // ET_DYN
+  w16(buf, 18, machine);
+  w32(buf, 20, 1);
+  w64(buf, 24, codeVa);
+  w64(buf, 32, 64); // e_phoff
+  w64(buf, 40, shoff);
+  w16(buf, 52, 64);
+  w16(buf, 54, 56);
+  w16(buf, 56, 2); // 2 PT_LOAD segments
+  w16(buf, 58, 64);
+  w16(buf, 60, 4); // NULL, .text, .strtab, .symtab
+  w16(buf, 62, 0);
+
+  // PHDR 0: RX code at file 0x1000 -> vaddr codeVa
+  w32(buf, 64, 1);
+  w32(buf, 68, 5); // PF_R | PF_X
+  w64(buf, 72, 0x1000);
+  w64(buf, 80, codeVa);
+  w64(buf, 88, codeVa);
+  w64(buf, 96, code.length);
+  w64(buf, 104, code.length);
+  w64(buf, 112, 0x1000);
+
+  // PHDR 1: R rodata at file 0x2000 -> vaddr roVa
+  w32(buf, 120, 1);
+  w32(buf, 124, 4); // PF_R
+  w64(buf, 128, 0x2000);
+  w64(buf, 136, roVa);
+  w64(buf, 144, roVa);
+  w64(buf, 152, ro.length);
+  w64(buf, 160, ro.length);
+  w64(buf, 168, 0x1000);
+
+  buf.set(code, 0x1000);
+  buf.set(ro, 0x2000);
+  buf.set(strtab, strtabOff);
+  buf.set(symtab, symtabOff);
+
+  const writeSh = (idx: number, type: number, flags: number, addr: number, off: number, size: number, link: number, entsize: number) => {
+    const p = shoff + idx * 64;
+    w32(buf, p + 4, type);
+    w64(buf, p + 8, flags);
+    w64(buf, p + 16, addr);
+    w64(buf, p + 24, off);
+    w64(buf, p + 32, size);
+    w32(buf, p + 40, link);
+    w64(buf, p + 56, entsize);
+  };
+  writeSh(1, 1, 6, codeVa, 0x1000, code.length, 0, 0);
+  writeSh(2, 3, 0, 0, strtabOff, strtab.length, 0, 0);
+  writeSh(3, 2, 0, 0, symtabOff, symtab.length, 2, 24);
+  return buf;
+}
+
+test("CLI zero --experimental=prove prove --elf --symbol proves certified x86-64 and AArch64 ELF jump tables end-to-end", () => {
+  const solver = resolveSolver("auto");
+  if (!solver.ok) return;
+  const dir = mkdtempSync(join(tmpdir(), "zl-jt-cli-"));
+  try {
+    const specPath = join(dir, "spec.json");
+    writeFileSync(specPath, makeSwitchSpecJson(40));
+
+    // 1. x86-64 ELF jump table via CLI
+    const xSw = buildX64Switch(0x1000, 0x2000, false);
+    const xElfPath = join(dir, "x64.elf");
+    writeFileSync(xElfPath, buildMinimalJumpTableElf(62, 0x1000, xSw.code, 0x2000, xSw.roBytes));
+    const xRes = runCli([
+      "--experimental=prove",
+      "prove",
+      "--elf",
+      xElfPath,
+      "--symbol",
+      "dispatch",
+      "--spec",
+      specPath,
+      "--solver",
+      "auto",
+      "--no-cache",
+    ]);
+    assert.equal(xRes.status, 0, `x86-64 ELF jump-table CLI prove failed: ${xRes.stdout} ${xRes.stderr}`);
+    const xJson = JSON.parse(xRes.stdout) as { ok?: boolean; verdict?: string };
+    assert.equal(xJson.ok, true);
+    assert.equal(xJson.verdict, "PROVED");
+
+    // 2. AArch64 `adrp + add` ELF jump table via CLI
+    const aSw = buildArm64AdrpSwitch(0x1000, 0x2000, null);
+    const aElfPath = join(dir, "arm64.elf");
+    writeFileSync(aElfPath, buildMinimalJumpTableElf(183, 0x1000, aSw.code, 0x2000, aSw.roBytes));
+    const aRes = runCli([
+      "--experimental=prove",
+      "prove",
+      "--elf",
+      aElfPath,
+      "--symbol",
+      "dispatch",
+      "--spec",
+      specPath,
+      "--solver",
+      "auto",
+      "--no-cache",
+    ]);
+    assert.equal(aRes.status, 0, `AArch64 ELF jump-table CLI prove failed: ${aRes.stdout} ${aRes.stderr}`);
+    const aJson = JSON.parse(aRes.stdout) as { ok?: boolean; verdict?: string };
+    assert.equal(aJson.ok, true);
+    assert.equal(aJson.verdict, "PROVED");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

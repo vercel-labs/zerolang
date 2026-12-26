@@ -9260,7 +9260,11 @@ export function emitX64ProofVcs(
     }
     for (let wr = 0; wr < writeRegions.length; wr++) {
       const wReg = writeRegions[wr] as { lo: string; hi: string };
-      preAsserts.push("(or (bvule " + wReg.hi + " " + tLo + ") (bvuge " + wReg.lo + " " + tHi + "))");
+      // Only non-empty writable regions (`lo != hi`) must be disjoint from read-only jump tables;
+      // a zero-length pointer (`lo == hi`) touches nothing and may sit anywhere, including inside a table.
+      preAsserts.push(
+        "(or (= " + wReg.lo + " " + wReg.hi + ") (bvule " + wReg.hi + " " + tLo + ") (bvuge " + wReg.lo + " " + tHi + "))",
+      );
     }
   }
 
