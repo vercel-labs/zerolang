@@ -52,6 +52,7 @@ import { loadProject, testsDigest } from "../../project/project.ts";
 import { readEvaluatorKey } from "../../receipt/key.ts";
 import {
   verifyProofReceiptSeal,
+  type ProofAssumedCalleeSeal,
   type ProofPathArm,
   type ProofPathCoverage,
   type ProofSealPayload,
@@ -328,6 +329,48 @@ export function parseThreadsSealFromReceipt(root: JsonObject): ProofThreadsSealF
   };
 }
 
+/**
+ * Extracts and validates `assumed_callees` from a receipt object for seal verification
+ * and conditional-proof classification. Returns `{ ok: true, callees: null }` when absent,
+ * `{ ok: false }` when malformed or empty.
+ */
+export function parseAssumedCalleesFromReceipt(
+  root: JsonObject,
+): { ok: true; callees: ProofAssumedCalleeSeal[] | null } | { ok: false; message: string } {
+  const node = objGet(root, "assumed_callees");
+  if (node === null) return { ok: true, callees: null };
+  const arr = asArr(node);
+  if (arr === null || arr.length === 0) {
+    return { ok: false, message: "assumed_callees must be a non-empty array when present" };
+  }
+  const out: ProofAssumedCalleeSeal[] = [];
+  for (let i = 0; i < arr.length; i++) {
+    const obj = asObj(arr[i] ?? null);
+    if (obj === null) {
+      return { ok: false, message: `assumed_callees[${String(i)}] must be an object` };
+    }
+    const fi = asNum(objGet(obj, "func_index"));
+    const specSha = asString(objGet(obj, "spec_sha256"));
+    const hintsNode = objGet(obj, "hints_sha256");
+    if (fi === null || !Number.isInteger(fi) || fi < 0) {
+      return { ok: false, message: `assumed_callees[${String(i)}].func_index must be a non-negative integer` };
+    }
+    if (specSha === null || !/^sha256:[0-9a-f]{64}$/.test(specSha)) {
+      return { ok: false, message: `assumed_callees[${String(i)}].spec_sha256 must be a sha256 digest` };
+    }
+    let hintsSha: string | null = null;
+    if (hintsNode === null || hintsNode.kind === "null") {
+      hintsSha = null;
+    } else if (hintsNode.kind === "str" && /^sha256:[0-9a-f]{64}$/.test(hintsNode.value)) {
+      hintsSha = hintsNode.value;
+    } else {
+      return { ok: false, message: `assumed_callees[${String(i)}].hints_sha256 must be null or a sha256 digest` };
+    }
+    out.push({ func_index: fi, spec_sha256: specSha, hints_sha256: hintsSha });
+  }
+  return { ok: true, callees: out };
+}
+
 function readBoundedFileBytes(
   filePath: string,
 ): { ok: true; bytes: Uint8Array; text: string; sha256: string } | { ok: false; message: string } {
@@ -590,7 +633,17 @@ export function buildProofCoverageOverlay(
       continue;
     }
     const receiptConcurrencyModel = asString(objGet(root, "concurrency_model"));
-    if (verdict === "CONDITIONAL_PROVED" || isConditionalConcurrencyModel(receiptConcurrencyModel)) {
+    const parsedAssumed = parseAssumedCalleesFromReceipt(root);
+    if (!parsedAssumed.ok) {
+      audits.push({ path: pPath, status: "rejected", reason: "invalid-assumed-callees", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
+      continue;
+    }
+    const receiptAssumedCallees = parsedAssumed.callees;
+    if (
+      verdict === "CONDITIONAL_PROVED" ||
+      isConditionalConcurrencyModel(receiptConcurrencyModel) ||
+      (receiptAssumedCallees !== null && receiptAssumedCallees.length > 0)
+    ) {
       audits.push({ path: pPath, status: "rejected", reason: "conditional-proof-refused", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
       continue;
     }
@@ -675,6 +728,7 @@ export function buildProofCoverageOverlay(
       subject,
       path_coverage: pathCoverage,
       threads: threadsSeal,
+      assumed_callees: receiptAssumedCallees,
     };
     if (!verifyProofReceiptSeal(sealPayload, sealVal, options.evaluatorKey)) {
       overlay.claimed_only = true;

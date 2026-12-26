@@ -141,9 +141,11 @@ the 151-byte pinned CET PIE envelope beginning with `endbr64` at `0x2000`, `leaf
 with the 160-byte pinned AArch64 PIE startup envelope at `0x1000`, `leaf_main` at `0x1100`,
 RW scratch at `0x2000`, `brk #0` trap padding, and non-executable `PT_GNU_STACK`). Template projects also scaffold a default
 `tests/fuzz.json`. `verify-elf` reports `elf.hardening` (`wx`, `nx_stack`, `guard_gaps`,
-`cet_ibt`, `cet_shstk`, `entry_endbr64`) and accepts `--max-bss-bytes`, `--require-guard-gaps`,
+`cet_ibt`, `cet_shstk`, `cet_marker_present`, `cet_runtime_enforced`, `entry_endbr64`) and accepts `--max-bss-bytes`, `--require-guard-gaps`,
 `--cet optional|required`, and `--indirect-targets`. `cet_ibt` and `cet_shstk` are on only
-when every `GNU_PROPERTY_X86_FEATURE_1_AND` entry in the image sets that bit: the entries are
+when every `GNU_PROPERTY_X86_FEATURE_1_AND` entry in the image sets that bit (`cet_marker_present`
+is true iff both static note bits are set; `cet_runtime_enforced` is `"unverified"` because static
+ELF verification does not attest runtime kernel/CPU activation): the entries are
 ANDed across all notes, so notes that disagree leave the feature off, as a loader reads them.
 With `--cet required`, every executable byte offset is scanned for the
 four-byte `endbr64` pattern, including offsets inside another instruction's immediate or

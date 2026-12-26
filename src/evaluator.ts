@@ -84,15 +84,18 @@ import {
   type WasmOwnershipSpec,
 } from "./wasm/ownership.ts";
 import {
+  MAX_WASM_STRUCT_BOUNDS_FILE_BYTES,
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
   buildWasmModuleVerifyOptions,
   parseWasmMemorySubRegionsJson,
   parseWasmMemorySubRegionsSpec,
+  parseWasmStructBoundsJson,
   verifyWasmLeaf,
   verifyWasmModuleLeaf,
   type WasmCallContext,
   type WasmCalleeSpec,
   type WasmMemorySubRegion,
+  type WasmStructBoundsSpec,
 } from "./wasm/verify-leaf.ts";
 import {
   MAX_HOST_IMPORTS_FILE_BYTES,
@@ -101,6 +104,12 @@ import {
 } from "./wasm/host-imports.ts";
 import { validateWasmModuleBytes } from "./wasm/validate.ts";
 import { isWasiCapabilityGrant, type WasiCapabilityGrant } from "./wasm/wasi.ts";
+import {
+  MAX_WASM_FINGERPRINT_FILE_BYTES,
+  MAX_WASM_REPLACEMENT_BODY_BYTES,
+  checkWasmPatchFingerprint,
+  parseWasmFingerprintJson,
+} from "./wasm/fingerprint.ts";
 import {
   MAX_FOREIGN_ELF_BYTES,
   buildSymbolSubjectAndProvenance,
@@ -133,7 +142,7 @@ const USAGE: string = [
   `  ${NAME} --help    [--json]                  this message, or the command list as JSON`,
   `  ${NAME} verify-leaf --hex "<hex>" [--target <id>] [--profile <id>] [--calls <json>] [--json]  verify one leaf from hex bytes`,
   `  ${NAME} verify-leaf --file <path>  [--target <id>] [--profile <id>] [--calls <json>] [--json]  verify one leaf from a hex file`,
-  `  ${NAME} verify-wasm-leaf (--hex "<hex>" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--func <idx|name>] [--calls <json>] [--params <types>] [--results <types>] [--memory-pages <n>] [--json]`,
+  `  ${NAME} verify-wasm-leaf (--hex "<hex>" | --file <path> | --wasm <path>) [--target <id>] [--profile <id>] [--func <idx|name>] [--calls <json>] [--params <types>] [--results <types>] [--memory-pages <n>] [--patch-mode] [--allow-import <m.n>] [--struct-bounds <json> | --struct-bounds-file <path>] [--json]`,
   `                                          verify a wasm32 leaf or module (allowlist, loops, calls, 32-bit wrap bounds)`,
   `  ${NAME} catalog validate --dir <bundle-dir> [--json]  validate a catalog bundle`,
   `  ${NAME} catalog validate --contract <file>  [--json]  validate one catalog contract`,
@@ -148,6 +157,7 @@ const USAGE: string = [
   `                                          verified against its project first, and --unverified skips that`,
   `  ${NAME} verify-elf --elf <path> --project <dir> [--json]  verify a whole static ELF64 image`,
   `  ${NAME} validate-wasm (--wasm <path> | --hex "<hex>" | --file <path>) [--target <id>] [--profile <id>] [--require-padded] [--no-simd] [--json]`,
+  `  ${NAME} wasm-patch-check --wasm <path> --fingerprint <path> [--replacement <path> --fallback-call-placeholder <idx>] [--target <id>] [--json]`,
   `                                          validate a WebAssembly Core + SIMD module`,
   `  ${NAME} fuzz       --elf <path> [--source <path>] [--iterations N] [--seed N] [--json]`,
   `                                          run a program on generated input, report each crash's line`,
@@ -193,6 +203,24 @@ function flagValue(args: readonly string[], name: string): string | null {
     }
   }
   return null;
+}
+
+function flagValues(args: readonly string[], name: string): string[] {
+  const out: string[] = [];
+  const prefix = name + "=";
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (arg === name) {
+      const next = args[i + 1];
+      if (next !== undefined) {
+        out.push(next);
+        i += 1;
+      }
+    } else if (arg.startsWith(prefix)) {
+      out.push(arg.slice(prefix.length));
+    }
+  }
+  return out;
 }
 
 function parseNonNegativeInt(text: string): number | null {
@@ -1622,6 +1650,8 @@ function verifyElfCommand(args: readonly string[]): number {
             guard_gaps: false,
             cet_ibt: false,
             cet_shstk: false,
+            cet_marker_present: false,
+            cet_runtime_enforced: "unverified",
             entry_endbr64: false,
           },
         },
@@ -2437,6 +2467,43 @@ function parseWasmSubRegionsFlags(
   return { ok: true, regions: undefined };
 }
 
+function parseWasmStructBoundsFlags(
+  args: readonly string[],
+  allow64: boolean,
+): { ok: true; bounds: WasmStructBoundsSpec | null } | { ok: false; status: number } {
+  const specArg = flagValue(args, "--struct-bounds");
+  const fileArg = flagValue(args, "--struct-bounds-file");
+  if (specArg !== null && fileArg !== null) {
+    return { ok: false, status: usageError("pass only one of --struct-bounds or --struct-bounds-file") };
+  }
+  if (specArg !== null) {
+    const parsed = parseWasmStructBoundsJson(specArg, allow64);
+    if (parsed.ok === false) {
+      return { ok: false, status: usageError(`invalid --struct-bounds: ${parsed.message}`) };
+    }
+    return { ok: true, bounds: parsed.bounds };
+  }
+  if (fileArg !== null) {
+    const read = readRegularTextFileBounded(fileArg, MAX_WASM_STRUCT_BOUNDS_FILE_BYTES);
+    if (read.ok === false) {
+      return {
+        ok: false,
+        status: usageError(
+          read.kind === "too-large"
+            ? `${fileArg} exceeds struct-bounds file size cap`
+            : `cannot read --struct-bounds-file ${fileArg}: ${read.detail}`,
+        ),
+      };
+    }
+    const parsed = parseWasmStructBoundsJson(read.text, allow64);
+    if (parsed.ok === false) {
+      return { ok: false, status: usageError(`${fileArg}: ${parsed.message}`) };
+    }
+    return { ok: true, bounds: parsed.bounds };
+  }
+  return { ok: true, bounds: null };
+}
+
 function verifyWasmLeafCommand(args: readonly string[]): number {
   const hexArg = flagValue(args, "--hex");
   const fileArg = flagValue(args, "--file");
@@ -2457,6 +2524,8 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   const parsedFeatures = parseWasmFeaturesFromArgv(args);
   if (parsedFeatures.ok === false) return usageError(parsedFeatures.message);
   const wasmFeatures = parsedFeatures.features;
+  const patchMode = args.includes("--patch-mode");
+  const allowedImports = flagValues(args, "--allow-import");
 
   let sources = 0;
   if (hexArg !== null) sources += 1;
@@ -2467,6 +2536,9 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   }
   if (sources > 1) {
     return usageError("pass only one of --hex, --file, or --wasm");
+  }
+  if ((patchMode || allowedImports.length > 0) && wasmArg === null) {
+    return usageError("--patch-mode and --allow-import require --wasm <path>");
   }
 
   let profile: WasmProfile = WASM32_LEAF_PROFILE;
@@ -2535,6 +2607,17 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     }
   }
 
+  const structBoundsRes = parseWasmStructBoundsFlags(args, isWasm64);
+  if (structBoundsRes.ok === false) return structBoundsRes.status;
+  const structBounds = structBoundsRes.bounds;
+
+  let callContext: WasmCallContext | null = null;
+  if (callsArg !== null) {
+    const cc = parseWasmCallContextFile(callsArg);
+    if (typeof cc === "number") return cc;
+    callContext = cc;
+  }
+
   const builtModuleOpts = buildWasmModuleVerifyOptions({
     profile,
     funcSelector: funcArg,
@@ -2548,6 +2631,10 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     allowBoundedMemoryGrow,
     hostImports,
     features: wasmFeatures,
+    patchMode,
+    allowedImports,
+    callContext: patchMode ? callContext : null,
+    structBounds,
   });
   if (builtModuleOpts.ok === false) return usageError(builtModuleOpts.message);
 
@@ -2641,18 +2728,12 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     memoryPages = parsedPages;
   }
 
-  let callContext: WasmCallContext | null = null;
-  if (callsArg !== null) {
-    const cc = parseWasmCallContextFile(callsArg);
-    if (typeof cc === "number") return cc;
-    callContext = cc;
-  }
-
   const result = verifyWasmLeaf(parsed.bytes, {
     profile,
     signature,
     memoryPages,
     memorySubRegions,
+    structBounds,
     callContext,
     allowBoundedMemoryGrow,
     features: wasmFeatures,
@@ -3039,12 +3120,14 @@ function projectVerifyCommand(args: readonly string[]): number {
         JSON.stringify({
           ok: true,
           code: report.code,
+          verdict: report.verdict,
           project: report.project,
           target: report.target,
           abi: report.abi,
           ranges,
           cached_ranges: report.cached_ranges,
           verified_ranges: report.verified_ranges,
+          waived_ranges: report.waived_ranges ?? 0,
         }) + "\n",
       );
     } else {
@@ -3082,6 +3165,106 @@ function projectVerifyCommand(args: readonly string[]): number {
   return report.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
+function wasmPatchCheckCommand(args: readonly string[]): number {
+  const wasmArg = flagValue(args, "--wasm");
+  const fpArg = flagValue(args, "--fingerprint");
+  const replArg = flagValue(args, "--replacement");
+  const placeholderArg = flagValue(args, "--fallback-call-placeholder");
+  const targetArg = flagValue(args, "--target");
+
+  if (wasmArg === null) {
+    return usageError("wasm-patch-check requires --wasm <path>");
+  }
+  if (fpArg === null) {
+    return usageError("wasm-patch-check requires --fingerprint <path>");
+  }
+  if (placeholderArg !== null && replArg === null) {
+    return usageError("--fallback-call-placeholder requires --replacement <path>");
+  }
+  if (replArg !== null && placeholderArg === null) {
+    return usageError("--replacement requires --fallback-call-placeholder <idx>");
+  }
+
+  let memory64 = false;
+  let threads = false;
+  if (targetArg !== null) {
+    if (!isWasmTarget(targetArg)) {
+      return usageError(`unknown wasm target "${targetArg}"`);
+    }
+    memory64 = targetArg.startsWith("wasm64-");
+    threads = targetArg.endsWith("-threads");
+  }
+
+  let placeholderIdx: number | null = null;
+  if (placeholderArg !== null) {
+    if (!/^[0-9]+$/.test(placeholderArg.trim())) {
+      return usageError(`invalid --fallback-call-placeholder "${placeholderArg}": expected non-negative integer`);
+    }
+    const parsedIdx = Number(placeholderArg.trim());
+    if (!Number.isSafeInteger(parsedIdx) || parsedIdx < 0 || parsedIdx > 0xffffffff) {
+      return usageError(`--fallback-call-placeholder "${placeholderArg}" is out of u32 range`);
+    }
+    placeholderIdx = parsedIdx;
+  }
+
+  const fpRead = readRegularTextFileBounded(fpArg, MAX_WASM_FINGERPRINT_FILE_BYTES);
+  if (fpRead.ok === false) {
+    const detail = fpRead.kind === "too-large" ? `exceeds ${String(MAX_WASM_FINGERPRINT_FILE_BYTES)} bytes` : fpRead.detail;
+    return usageError(`cannot read --fingerprint file "${fpArg}": ${detail}`);
+  }
+  const fpParsed = parseWasmFingerprintJson(fpRead.text);
+  if (fpParsed.ok === false) {
+    process.stdout.write(JSON.stringify({ ok: false, code: fpParsed.code, message: fpParsed.message }, null, 2) + "\n");
+    return EXIT_REJECTED;
+  }
+
+  const wasmRead = readWasmFileBounded(wasmArg, MAX_DECODE_MODULE_BYTES);
+  if (wasmRead.ok === false) {
+    if (wasmRead.kind === "too-large") {
+      process.stdout.write(
+        JSON.stringify(
+          {
+            ok: false,
+            code: "module-size-limit",
+            message: `WebAssembly module (${String(wasmRead.size)} bytes) exceeds limit of ${String(MAX_DECODE_MODULE_BYTES)} bytes`,
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    return usageError(`cannot read --wasm file "${wasmArg}": ${wasmRead.detail}`);
+  }
+
+  let replacementBytes: number[] | null = null;
+  if (replArg !== null) {
+    const replRead = readRegularTextFileBounded(replArg, MAX_WASM_REPLACEMENT_BODY_BYTES * 8);
+    if (replRead.ok === false) {
+      const detail =
+        replRead.kind === "too-large" ? `exceeds ${String(MAX_WASM_REPLACEMENT_BODY_BYTES * 8)} bytes` : replRead.detail;
+      return usageError(`cannot read --replacement file "${replArg}": ${detail}`);
+    }
+    const hexParsed = parseHexInput(replRead.text);
+    if (hexParsed.ok === false) {
+      process.stdout.write(
+        JSON.stringify({ ok: false, code: hexParsed.error.code, message: hexParsed.error.message }, null, 2) + "\n",
+      );
+      return EXIT_REJECTED;
+    }
+    replacementBytes = hexParsed.bytes;
+  }
+
+  const report = checkWasmPatchFingerprint(Array.from(wasmRead.bytes), fpParsed.spec, {
+    memory64,
+    threads,
+    replacementBytes,
+    fallbackCallPlaceholder: placeholderIdx,
+  });
+  process.stdout.write(JSON.stringify(report, null, 2) + "\n");
+  return report.ok ? EXIT_OK : EXIT_REJECTED;
+}
+
 /** The evaluator commands the `zero` entry point forwards to this module. */
 export const EVALUATOR_COMMANDS: readonly string[] = [
   "verify",
@@ -3092,6 +3275,7 @@ export const EVALUATOR_COMMANDS: readonly string[] = [
   "verify-wasm-leaf",
   "verify-elf",
   "validate-wasm",
+  "wasm-patch-check",
   "run-leaf",
   "trace-leaf",
   "trace",
@@ -3154,6 +3338,10 @@ export function runEvaluator(argv: readonly string[]): number {
 
   if (command === "validate-wasm") {
     return validateWasmCommand(args.slice(1));
+  }
+
+  if (command === "wasm-patch-check") {
+    return wasmPatchCheckCommand(args.slice(1));
   }
 
   if (command === "trace") {

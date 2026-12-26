@@ -22,6 +22,7 @@
 import { readSync, writeSync } from "node:fs";
 import { archById, DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import type { ByteSourceMap } from "../verify/source-map.ts";
+import type { WasmTargetId } from "../wasm/types.ts";
 import {
   analyze,
   applyChange,
@@ -35,7 +36,10 @@ import {
   offsetPreviewAtMap,
   PREVIEW_COMMAND,
   referencesAtMap,
-  unsupportedWasmTargetForDocument,
+  resolveLspWasmTarget,
+  wasmDiagnosticsFromMap,
+  wasmHoverAtMap,
+  wasmTargetForDocument,
   type Diagnostic,
   type Document,
   type Hover,
@@ -46,6 +50,7 @@ import {
   type Position,
   type Range,
 } from "./handlers.ts";
+import { parseHexWithMap } from "../verify/source-map.ts";
 import {
   completionItemJson,
   completionsAtPosition,
@@ -83,6 +88,7 @@ export type LspProofHook = {
     text: string,
     map: ByteSourceMap | null,
     arch: ArchDescriptor,
+    wasmTarget?: WasmTargetId | null,
   ): Diagnostic[];
   hoverSummaryForPosition(
     uri: string,
@@ -90,12 +96,14 @@ export type LspProofHook = {
     map: ByteSourceMap | null,
     position: Position,
     arch: ArchDescriptor,
+    wasmTarget?: WasmTargetId | null,
   ): string | null;
   onDidSave(
     uri: string,
     text: string,
     map: ByteSourceMap | null,
     arch: ArchDescriptor,
+    wasmTarget?: WasmTargetId | null,
   ): Diagnostic[];
   onDidClose(uri: string): void;
   proveRange(
@@ -103,6 +111,7 @@ export type LspProofHook = {
     text: string | null,
     line: number | null,
     arch: ArchDescriptor,
+    wasmTarget?: WasmTargetId | null,
   ): JsonObject;
 };
 
@@ -110,6 +119,7 @@ export type ServerState = {
   documents: Map<string, Document>;
   shutdownRequested: boolean;
   arch?: ArchDescriptor;
+  wasmTarget?: WasmTargetId | null;
   proofHook?: LspProofHook;
 };
 
@@ -303,34 +313,25 @@ function publishFor(state: ServerState, uri: string, write: Writer, saved = fals
     })));
     return;
   }
-  const unsupportedWasm = unsupportedWasmTargetForDocument(document.text);
-  if (unsupportedWasm !== null) {
-    document.map = undefined;
-    const unsupportedDiag: Diagnostic = {
-      range: {
-        start: { line: unsupportedWasm.line, character: 0 },
-        end: { line: unsupportedWasm.line, character: unsupportedWasm.lineLength > 0 ? unsupportedWasm.lineLength : 1 },
-      },
-      severity: 1,
-      source: "zero",
-      code: "lsp-target-unsupported",
-      message: `zero lsp does not support WebAssembly target "${unsupportedWasm.target}"`,
-    };
-    write(JSON.stringify(notification("textDocument/publishDiagnostics", {
-      uri,
-      version: document.version,
-      diagnostics: [diagnosticJson(unsupportedDiag)],
-    })));
-    return;
-  }
+  const docWasmTarget = wasmTargetForDocument(document.text, state.wasmTarget ?? null);
   const docArch = archForDocument(document.text, serverArch(state));
-  const analysis = analyze(document.text, uri, docArch);
-  document.map = analysis.map;
-  const allDiags = diagnosticsFromAnalysis(document.text, analysis, docArch);
+  let docMap: ByteSourceMap | null;
+  let allDiags: Diagnostic[];
+  if (docWasmTarget !== null) {
+    const framed = parseHexWithMap(document.text, uri);
+    docMap = framed.ok ? framed.map : null;
+    document.map = docMap;
+    allDiags = wasmDiagnosticsFromMap(document.text, docMap, framed.ok ? null : framed.error, docWasmTarget);
+  } else {
+    const analysis = analyze(document.text, uri, docArch);
+    docMap = analysis.map;
+    document.map = docMap;
+    allDiags = diagnosticsFromAnalysis(document.text, analysis, docArch);
+  }
   if (state.proofHook !== undefined) {
     const proofDiags = saved
-      ? state.proofHook.onDidSave(uri, document.text, analysis.map, docArch)
-      : state.proofHook.diagnosticsForDocument(uri, document.text, analysis.map, docArch);
+      ? state.proofHook.onDidSave(uri, document.text, docMap, docArch, docWasmTarget)
+      : state.proofHook.diagnosticsForDocument(uri, document.text, docMap, docArch, docWasmTarget);
     for (let i = 0; i < proofDiags.length; i++) {
       allDiags.push(proofDiags[i] as Diagnostic);
     }
@@ -412,11 +413,18 @@ export function handleMessage(
       const initOpts = field(params, "initializationOptions");
       const targetName = stringField(initOpts, "target");
       if (targetName !== null) {
-        const resolved = archById(targetName);
-        if (resolved === null) {
-          return fail(INVALID_PARAMS, "unknown target: " + targetName);
+        const resolvedWasm = resolveLspWasmTarget(targetName);
+        if (resolvedWasm !== null) {
+          state.wasmTarget = resolvedWasm;
+          state.arch = DEFAULT_ARCH;
+        } else {
+          const resolved = archById(targetName);
+          if (resolved === null) {
+            return fail(INVALID_PARAMS, "unknown target: " + targetName);
+          }
+          state.arch = resolved;
+          state.wasmTarget = null;
         }
-        state.arch = resolved;
       }
       write(JSON.stringify(resultResponse(id, initializeResult(version, state.proofHook !== undefined))));
       return null;
@@ -434,12 +442,13 @@ export function handleMessage(
       }
       const document = state.documents.get(uri);
       let hover: Hover | null = null;
-      if (document !== undefined && unsupportedWasmTargetForDocument(document.text) === null) {
+      if (document !== undefined) {
+        const docWasmTarget = wasmTargetForDocument(document.text, state.wasmTarget ?? null);
         const docArch = archForDocument(document.text, serverArch(state));
         const map = documentMap(document);
-        hover = hoverAtMap(map, position, docArch);
+        hover = docWasmTarget !== null ? wasmHoverAtMap(map, position, docWasmTarget) : hoverAtMap(map, position, docArch);
         if (state.proofHook !== undefined) {
-          const proofSummary = state.proofHook.hoverSummaryForPosition(uri, document.text, map, position, docArch);
+          const proofSummary = state.proofHook.hoverSummaryForPosition(uri, document.text, map, position, docArch, docWasmTarget);
           if (proofSummary !== null && proofSummary.length > 0) {
             if (hover !== null) {
               hover = {
@@ -497,7 +506,8 @@ export function handleMessage(
       const actions: JsonValue[] = [];
       if (document !== undefined) {
         const map = documentMap(document);
-        if (unsupportedWasmTargetForDocument(document.text) === null) {
+        const docWasmTarget = wasmTargetForDocument(document.text, state.wasmTarget ?? null);
+        if (docWasmTarget === null) {
           const docArch = archForDocument(document.text, serverArch(state));
           for (const action of codeActionsAtMap(map, uri, range, docArch)) {
             actions.push(codeActionJson(action));
@@ -571,8 +581,9 @@ export function handleMessage(
         const line = integerField(first, "line");
         const document = state.documents.get(reqUri);
         const docText = document !== undefined ? document.text : null;
+        const docWasmTarget = document !== undefined ? wasmTargetForDocument(document.text, state.wasmTarget ?? null) : (state.wasmTarget ?? null);
         const docArch = document !== undefined ? archForDocument(document.text, serverArch(state)) : serverArch(state);
-        const payload = state.proofHook.proveRange(reqUri, docText, line, docArch);
+        const payload = state.proofHook.proveRange(reqUri, docText, line, docArch, docWasmTarget);
         write(JSON.stringify(resultResponse(id, payload)));
         return null;
       }
@@ -706,11 +717,13 @@ export function runLspServer(
   version: string,
   arch: ArchDescriptor = DEFAULT_ARCH,
   proofHook?: LspProofHook,
+  wasmTarget: WasmTargetId | null = null,
 ): number {
   const state: ServerState = {
     documents: new Map<string, Document>(),
     shutdownRequested: false,
     arch,
+    wasmTarget,
     ...(proofHook !== undefined ? { proofHook } : {}),
   };
   let buffer: Buffer = Buffer.alloc(0);

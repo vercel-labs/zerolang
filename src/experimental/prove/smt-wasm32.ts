@@ -37,7 +37,7 @@ import {
   type WasmValType,
 } from "../../wasm/types.ts";
 import type { ProofPathArm } from "./attestation.ts";
-import { MAX_CUTPOINTS, type HintInvariant, type ProofHints } from "./hints.ts";
+import { MAX_CUTPOINTS, type HintInvariant, type ProofHints, type WasmCalleeSummaryHint } from "./hints.ts";
 import type { EntryWitnessArmQuery, EntryWitnessPathRecord, EntryWitnessPlan } from "./path-coverage.ts";
 import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 import { stepWasmSimd128IntegerInsn } from "./smt-wasm32-simd.ts";
@@ -100,6 +100,14 @@ type WasmSelectArm = {
   pathSnapshot: string[];
 };
 
+type WasmCallPrecondCheck = {
+  tag: string;
+  decls: string[];
+  asserts: string[];
+  path: string[];
+  reqs: string[];
+};
+
 type WasmSymState = {
   loc: WasmExecLoc;
   locals: StackVal[];
@@ -110,6 +118,7 @@ type WasmSymState = {
   extraDecls: string[];
   extraAsserts: string[];
   trapChecks: string[];
+  callPrecondChecks?: WasmCallPrecondCheck[];
   visitedInsns: number[];
   takenArms: ProofPathArm[];
   armPrefixes: WasmArmPrefix[];
@@ -337,6 +346,7 @@ function cloneState(st: WasmSymState): WasmSymState {
     extraDecls: st.extraDecls.slice(),
     extraAsserts: st.extraAsserts.slice(),
     trapChecks: st.trapChecks.slice(),
+    callPrecondChecks: st.callPrecondChecks !== undefined ? st.callPrecondChecks.slice() : undefined,
     visitedInsns: st.visitedInsns.slice(),
     takenArms: st.takenArms.slice(),
     armPrefixes: st.armPrefixes.slice(),
@@ -864,6 +874,7 @@ function stepWasmInsn(
   fpModel: WasmFpModel = "refuse",
   conditionalMode: boolean = false,
   relyGuarantee: WasmRelyGuaranteeSpec | null = null,
+  wasmCallees: ReadonlyMap<number, WasmCalleeSummaryHint> | null = null,
 ): WasmStepResult {
   const ins = insns[curIdx] as WasmInsn;
   const m = ins.mnemonic;
@@ -2456,6 +2467,237 @@ function stepWasmInsn(
     }
   }
 
+  if (m === "call" && ins.imm.kind === "u32") {
+    const targetIdx = ins.imm.value;
+    const summary = wasmCallees !== null ? wasmCallees.get(targetIdx) : undefined;
+    if (summary === undefined) {
+      return {
+        ok: false,
+        code: "prove-unmodeled-insn",
+        message: `unmodeled wasm32 instruction 'call' (func ${String(targetIdx)} has no --callee summary) at insn index ${String(curIdx)}`,
+      };
+    }
+    const arity = summary.paramTypes.length;
+    if (s.stack.length < arity) {
+      return { ok: false, code: "prove-decode-failed", message: `call ${String(targetIdx)} stack underflow` };
+    }
+    const args: StackVal[] = new Array<StackVal>(arity);
+    for (let ai = arity - 1; ai >= 0; ai--) {
+      const popped = s.stack.pop() as StackVal;
+      if (popped.type !== summary.paramTypes[ai]) {
+        return {
+          ok: false,
+          code: "prove-decode-failed",
+          message: `call ${String(targetIdx)} arg ${String(ai)} type mismatch: expected ${summary.paramTypes[ai] as string}, got ${popped.type}`,
+        };
+      }
+      args[ai] = popped;
+    }
+    const preCallMem = s.mem;
+    const callSeq = s.nextFillId;
+    s.nextFillId += 1;
+    const callTag = prefix + "_call" + String(callSeq);
+
+    const cParamBindings = new Map<string, string>();
+    for (let i = 0; i < summary.paramBindings.length; i++) {
+      const pb = summary.paramBindings[i] as { param: string; loc: string };
+      if (pb.loc.startsWith("local")) {
+        const lIdx = Number(pb.loc.slice(5));
+        if (!Number.isSafeInteger(lIdx) || lIdx < 0 || lIdx >= args.length) {
+          return {
+            ok: false,
+            code: "prove-lower-error",
+            message: `call ${String(targetIdx)} param '${pb.param}' binding '${pb.loc}' exceeds callee arity ${String(args.length)}`,
+          };
+        }
+      }
+      cParamBindings.set(pb.param, pb.loc);
+    }
+    const cRetBindings = new Map<string, string>();
+    for (let i = 0; i < summary.retBindings.length; i++) {
+      const rb = summary.retBindings[i] as { result: string; loc: string };
+      if (!/^ret[0-9]+$/.test(rb.loc)) {
+        return {
+          ok: false,
+          code: "prove-lower-error",
+          message: `call ${String(targetIdx)} result '${rb.result}' binding '${rb.loc}' must reference ret0..retN, not a local`,
+        };
+      }
+      cRetBindings.set(rb.result, rb.loc);
+    }
+
+    // Finding 4: isolate callee frame strictly from caller locals so callee expressions can
+    // never read or alias caller locals.
+    const calleeFrameState: WasmSymState = {
+      loc: { kind: "returned" },
+      locals: args.slice(),
+      stack: [],
+      frames: [],
+      mem: preCallMem,
+      path: [],
+      extraDecls: [],
+      extraAsserts: [],
+      trapChecks: [],
+      visitedInsns: [],
+      takenArms: [],
+      armPrefixes: [],
+      selectArms: [],
+      returned: null,
+      nextFillId: 0,
+      termBudget: s.termBudget,
+      termCache: new Map<string, string>(),
+    };
+
+    const callSpanDecls: string[] = [];
+    const callSpanAsserts: string[] = [];
+    const callPreObls: string[] = [];
+    const callCtx: WasmLowerCtx = {
+      spec: summary.spec,
+      isMemory64,
+      entryLocals: args,
+      entryMem: preCallMem,
+      memBytes,
+      curState: calleeFrameState,
+      paramBindings: cParamBindings,
+      retBindings: cRetBindings,
+      letTerms: new Map<string, string>(),
+      vars: new Map<string, string>(),
+      quantAddrs: new Map<string, string>(),
+      activeQuants: [],
+      guardConds: [],
+      nextQuantId: { n: callSeq * 1024 },
+      accTerm: null,
+      elemTerm: null,
+      foldFnNames: new Map<string, string>(),
+      divNonZeroObligations: callPreObls,
+      termBudget: s.termBudget,
+      spanDecls: callSpanDecls,
+      spanAsserts: callSpanAsserts,
+      spanTermCache: new Map<string, string>(),
+      ptrSpanCache: new Map<string, { term: string; okSym: string | null }>(),
+      nextSpanId: { n: 0 },
+      spanIdPrefix: callTag + "_",
+      conditionalPostHavoc: null,
+    };
+
+    // Lower callee pointer parameter span expressions & lets
+    for (let i = 0; i < summary.spec.params.length; i++) {
+      const p = summary.spec.params[i] as SpecParam;
+      if (p.kind === "ptr" && p.spanExpr !== null) {
+        const memo = resolveMemoizedPtrSpan(p, callCtx);
+        if (memo === null) {
+          return { ok: false, code: "prove-term-budget", message: `term budget exceeded lowering callee ${String(targetIdx)} param '${p.name}'` };
+        }
+      }
+    }
+    for (let i = 0; i < summary.spec.lets.length; i++) {
+      const l = summary.spec.lets[i] as (typeof summary.spec.lets)[number];
+      const lt = lowerWasmExpr(l.expr, callCtx);
+      if (lt === null) {
+        return { ok: false, code: "prove-lower-error", message: `cannot lower callee ${String(targetIdx)} let '${l.name}'` };
+      }
+      const letSym = callTag + "_let_" + String(i);
+      const decl = "(declare-const " + letSym + " " + smtSortOf(l.sort) + ")";
+      const eq = "(= " + letSym + " " + lt + ")";
+      if (!chargeWasmChars(s.termBudget, decl.length + eq.length)) {
+        return { ok: false, code: "prove-term-budget", message: `term budget exceeded lowering callee ${String(targetIdx)} let` };
+      }
+      callSpanDecls.push(decl);
+      callSpanAsserts.push(eq);
+      callCtx.letTerms.set(l.name, letSym);
+    }
+
+    // Finding 5: lower callee requires BEFORE post-call memory/return/ensures and record a
+    // dedicated pre-call VC snapshot containing ONLY pre-call assertions (zero postconditions of this call).
+    const preCallReqs: string[] = [];
+    for (let i = 0; i < summary.spec.requires.length; i++) {
+      const req = lowerWasmExpr(summary.spec.requires[i] as SpecExpr, callCtx);
+      if (req === null) {
+        return { ok: false, code: "prove-lower-error", message: `cannot lower callee ${String(targetIdx)} requires[${String(i)}]` };
+      }
+      if (!chargeWasmChars(s.termBudget, req.length)) {
+        return { ok: false, code: "prove-term-budget", message: `term budget exceeded lowering callee ${String(targetIdx)} requires` };
+      }
+      preCallReqs.push(req);
+    }
+    const allPreReqs = callPreObls.concat(preCallReqs);
+    if (allPreReqs.length > 0) {
+      if (s.callPrecondChecks === undefined) s.callPrecondChecks = [];
+      s.callPrecondChecks.push({
+        tag: "call" + String(callSeq) + "_f" + String(targetIdx),
+        decls: s.extraDecls.concat(callSpanDecls),
+        asserts: s.extraAsserts.concat(callSpanAsserts),
+        path: s.path.slice(),
+        reqs: allPreReqs,
+      });
+    }
+
+    // Determine memory effect & allocate return value symbol
+    let calleePreservesMem = false;
+    for (let i = 0; i < summary.spec.ensures.length; i++) {
+      if ((summary.spec.ensures[i] as SpecExpr).op === "mem_unchanged_all") {
+        calleePreservesMem = true;
+        break;
+      }
+    }
+    const memSort = isMemory64 ? "(Array (_ BitVec 64) (_ BitVec 8))" : "(Array (_ BitVec 32) (_ BitVec 8))";
+    if (!calleePreservesMem) {
+      const postMemSym = callTag + "_mem";
+      const memDecl = "(declare-const " + postMemSym + " " + memSort + ")";
+      if (!chargeWasmChars(s.termBudget, memDecl.length)) {
+        return { ok: false, code: "prove-term-budget", message: `term budget exceeded declaring callee ${String(targetIdx)} post-memory` };
+      }
+      s.extraDecls.push(memDecl);
+      s.mem = postMemSym;
+      calleeFrameState.mem = postMemSym;
+    }
+
+    let retVal: StackVal | null = null;
+    if (summary.resultTypes.length === 1) {
+      const rt = summary.resultTypes[0] as "i32" | "i64";
+      const retSym = callTag + "_ret";
+      const retDecl = "(declare-const " + retSym + " " + smtSortOfWasm(rt) + ")";
+      if (!chargeWasmChars(s.termBudget, retDecl.length)) {
+        return { ok: false, code: "prove-term-budget", message: `term budget exceeded declaring callee ${String(targetIdx)} return` };
+      }
+      s.extraDecls.push(retDecl);
+      retVal = { type: rt, expr: retSym };
+    }
+
+    // Lower callee ensures against isolated post-call callee frame (preMem -> postMem, returned -> retVal)
+    calleeFrameState.returned = retVal;
+    const postObls: string[] = [];
+    callCtx.divNonZeroObligations = postObls;
+    const ensAsserts: string[] = [];
+    for (let i = 0; i < summary.spec.ensures.length; i++) {
+      const ens = lowerWasmExpr(summary.spec.ensures[i] as SpecExpr, callCtx);
+      if (ens === null) {
+        return { ok: false, code: "prove-lower-error", message: `cannot lower callee ${String(targetIdx)} ensures[${String(i)}]` };
+      }
+      if (!chargeWasmChars(s.termBudget, ens.length)) {
+        return { ok: false, code: "prove-term-budget", message: `term budget exceeded lowering callee ${String(targetIdx)} ensures` };
+      }
+      ensAsserts.push(ens);
+    }
+
+    for (let i = 0; i < callSpanDecls.length; i++) s.extraDecls.push(callSpanDecls[i] as string);
+    for (let i = 0; i < callSpanAsserts.length; i++) s.extraAsserts.push(callSpanAsserts[i] as string);
+    for (let i = 0; i < postObls.length; i++) s.trapChecks.push(postObls[i] as string);
+    // Assume callee postconditions ONLY under the call's preconditions.
+    const reqGuard =
+      allPreReqs.length === 0
+        ? null
+        : allPreReqs.length === 1
+          ? (allPreReqs[0] as string)
+          : "(and " + allPreReqs.join(" ") + ")";
+    for (let i = 0; i < ensAsserts.length; i++) {
+      const ea = ensAsserts[i] as string;
+      s.extraAsserts.push(reqGuard !== null ? "(=> " + reqGuard + " " + ea + ")" : ea);
+    }
+    if (retVal !== null) s.stack.push(retVal);
+    return { ok: true, next: [s] };
+  }
+
   return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled wasm32 instruction '${m}' at insn index ${String(curIdx)}` };
 }
 
@@ -2489,8 +2731,10 @@ type WasmLowerCtx = {
   spanDecls: string[];
   spanAsserts: string[];
   spanTermCache: Map<string, string>;
+  seenLoads?: Set<string>;
   ptrSpanCache: Map<string, { term: string; okSym: string | null }>;
   nextSpanId: { n: number };
+  spanIdPrefix?: string;
   conditionalPostHavoc: WasmConditionalPostHavoc | null;
 };
 
@@ -2644,7 +2888,7 @@ function internSpanTerm(ctx: WasmLowerCtx, smtSort: string, expr: string, prefix
   const key = smtSort + ":" + expr;
   const hit = ctx.spanTermCache.get(key);
   if (hit !== undefined) return hit;
-  const sym = prefix + "_" + String(ctx.nextSpanId.n);
+  const sym = (ctx.spanIdPrefix ?? "") + prefix + "_" + String(ctx.nextSpanId.n);
   ctx.nextSpanId.n += 1;
   const decl = "(declare-const " + sym + " " + smtSort + ")";
   const eq = "(= " + sym + " " + expr + ")";
@@ -3115,11 +3359,12 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
           if (!chargeWasmChars(ctx.termBudget, predLen)) return false;
           const checkPred = checks.length === 1 ? (checks[0] as string) : "(and " + checks.join(" ") + ")";
           const wrapped = wrapObligationWithContext(checkPred, ctx);
-          if (wrapped === null) return false;
+          if (wrapped === null) return null !== null;
           ctx.divNonZeroObligations.push(wrapped);
           return true;
         };
 
+        const loadSort64 = expr.width === 1 ? "(_ BitVec 8)" : "(_ BitVec 64)";
         if (expr.off.op === "var") {
           const directAddr = ctx.quantAddrs.get(quantAddrKey(expr.ptr, expr.off.name));
           if (directAddr !== undefined) {
@@ -3131,7 +3376,16 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
         const off64 = lowerWasmExpr(expr.off, ctx);
         if (off64 === null) return null;
         if (!emitLoadDefinedObligation66("((_ zero_extend 2) " + off64 + ")")) return null;
-        return loadMemPostAware(mem, "(bvadd " + base64 + " " + off64 + ")", expr.width, true, postHavoc);
+        const rawLoad64 = loadMemPostAware(mem, "(bvadd " + base64 + " " + off64 + ")", expr.width, true, postHavoc);
+        if (expr.width > 1 && ctx.activeQuants.length === 0) {
+          if (ctx.seenLoads === undefined) ctx.seenLoads = new Set<string>();
+          if ((ctx.seenLoads.has(rawLoad64) && ctx.termBudget.remaining < MAX_TERM_CHARS / 2) || rawLoad64.length > 4096) {
+            return internSpanTerm(ctx, loadSort64, rawLoad64, "wload");
+          }
+          ctx.seenLoads.add(rawLoad64);
+        }
+        if (!chargeWasmChars(ctx.termBudget, rawLoad64.length)) return null;
+        return rawLoad64;
       }
 
       const base32 = readLocalAs(ctx.entryLocals, binding, "u32");
@@ -3157,6 +3411,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
         return true;
       };
 
+      const loadSort32 = expr.width === 1 ? "(_ BitVec 8)" : "(_ BitVec 64)";
       // Fast bijective address variable: if `off` is a shifted address var `addrVar` for this `ptr`,
       // `base32 + (addrVar - base32) == addrVar` directly (enables pure `(select mem a)` E-matching!).
       // Security Review Finding 4: use injective length-prefixed key in dedicated `quantAddrs` map.
@@ -3176,7 +3431,16 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
         off64.startsWith("((_ zero_extend 32) ") && off64.endsWith(")")
           ? off64.slice("((_ zero_extend 32) ".length, off64.length - 1)
           : "((_ extract 31 0) " + off64 + ")";
-      return loadMemPostAware(mem, "(bvadd " + base32 + " " + off32 + ")", expr.width, false, postHavoc);
+      const rawLoad32 = loadMemPostAware(mem, "(bvadd " + base32 + " " + off32 + ")", expr.width, false, postHavoc);
+      if (expr.width > 1 && ctx.activeQuants.length === 0) {
+        if (ctx.seenLoads === undefined) ctx.seenLoads = new Set<string>();
+        if ((ctx.seenLoads.has(rawLoad32) && ctx.termBudget.remaining < MAX_TERM_CHARS / 2) || rawLoad32.length > 4096) {
+          return internSpanTerm(ctx, loadSort32, rawLoad32, "wload");
+        }
+        ctx.seenLoads.add(rawLoad32);
+      }
+      if (!chargeWasmChars(ctx.termBudget, rawLoad32.length)) return null;
+      return rawLoad32;
     }
     case "quant": {
       const lo = lowerWasmExpr(expr.lo, ctx);
@@ -3426,6 +3690,7 @@ function runWasmAcyclic(
   fpModel: WasmFpModel = "refuse",
   conditionalMode: boolean = false,
   relyGuarantee: WasmRelyGuaranteeSpec | null = null,
+  wasmCallees: ReadonlyMap<number, WasmCalleeSummaryHint> | null = null,
 ): { ok: true; exits: WasmSymState[]; unconditionalInsns: number[] } | { ok: false; code: string; message: string } {
   const work: { st: WasmSymState; steps: number; seen: Set<number> }[] = [{ st: start, steps: 0, seen: new Set<number>() }];
   const exits: WasmSymState[] = [];
@@ -3489,6 +3754,7 @@ function runWasmAcyclic(
       fpModel,
       conditionalMode,
       relyGuarantee,
+      wasmCallees,
     );
     if (!stepped.ok) return stepped;
     for (let i = 0; i < stepped.next.length; i++) {
@@ -4150,8 +4416,19 @@ function emitWasmProofVcsImpl(
       }
     }
   }
-  for (let i = 0; i < spanDecls.length; i++) baseHeader.push(spanDecls[i] as string);
-  for (let i = 0; i < spanAsserts.length; i++) preAsserts.push(spanAsserts[i] as string);
+  let flushedSpanDecls = 0;
+  let flushedSpanAsserts = 0;
+  const flushBaseSpanTerms = (): void => {
+    while (flushedSpanDecls < spanDecls.length) {
+      baseHeader.push(spanDecls[flushedSpanDecls] as string);
+      flushedSpanDecls += 1;
+    }
+    while (flushedSpanAsserts < spanAsserts.length) {
+      preAsserts.push(spanAsserts[flushedSpanAsserts] as string);
+      flushedSpanAsserts += 1;
+    }
+  };
+  flushBaseSpanTerms();
   const preOblVcs: { name: string; premises: string[]; goal: string }[] = [];
   // Security Review Finding 2: share `spec.lets` as declared SMT constants (`let_i`) so chained lets stay O(N).
   for (let i = 0; i < spec.lets.length; i++) {
@@ -4163,6 +4440,7 @@ function emitWasmProofVcsImpl(
         ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering let '${l.name}'` }
         : { ok: false, code: "prove-lower-error", message: `cannot lower let '${l.name}'` };
     }
+    flushBaseSpanTerms();
     if (ctxBase.divNonZeroObligations.length > oblsBefore) {
       const added = ctxBase.divNonZeroObligations.slice(oblsBefore);
       preOblVcs.push({
@@ -4184,6 +4462,7 @@ function emitWasmProofVcsImpl(
         ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering requires[${String(i)}]` }
         : { ok: false, code: "prove-lower-error", message: `cannot lower requires[${String(i)}]` };
     }
+    flushBaseSpanTerms();
     if (ctxBase.divNonZeroObligations.length > oblsBefore) {
       const added = ctxBase.divNonZeroObligations.slice(oblsBefore);
       preOblVcs.push({
@@ -4236,9 +4515,18 @@ function emitWasmProofVcsImpl(
     if (!pPush.ok) return pPush;
   }
 
-  function lowerPost(st: WasmSymState): string | null {
-    if (st.loc.kind === "trapped") return "false";
+  type LoweredVcTerm = { expr: string; decls: string[]; asserts: string[] };
+
+  function lowerPost(
+    st: WasmSymState,
+    vcBudget: { remaining: number },
+    spanStartId: number = ctxBase.nextSpanId.n,
+    spanIdPrefix?: string,
+  ): LoweredVcTerm | null {
+    if (st.loc.kind === "trapped") return { expr: "false", decls: [], asserts: [] };
     const divObls: string[] = [];
+    const vcDecls: string[] = [];
+    const vcAsserts: string[] = [];
     const ctx: WasmLowerCtx = {
       ...ctxBase,
       curState: st,
@@ -4247,6 +4535,12 @@ function emitWasmProofVcsImpl(
       activeQuants: [],
       guardConds: [],
       divNonZeroObligations: divObls,
+      termBudget: vcBudget,
+      spanDecls: vcDecls,
+      spanAsserts: vcAsserts,
+      spanTermCache: new Map<string, string>(ctxBase.spanTermCache),
+      nextSpanId: { n: spanStartId },
+      spanIdPrefix,
     };
     const clauses: string[] = [];
     for (let i = 0; i < st.trapChecks.length; i++) clauses.push(st.trapChecks[i] as string);
@@ -4283,11 +4577,19 @@ function emitWasmProofVcsImpl(
       }
     }
     for (let i = 0; i < divObls.length; i++) clauses.push(divObls[i] as string);
-    if (clauses.length === 0) return "true";
-    return clauses.length === 1 ? (clauses[0] as string) : "(and " + clauses.join(" ") + ")";
+    const expr = clauses.length === 0 ? "true" : clauses.length === 1 ? (clauses[0] as string) : "(and " + clauses.join(" ") + ")";
+    return { expr, decls: vcDecls, asserts: vcAsserts };
   }
 
-  function lowerInv(inv: HintInvariant, st: WasmSymState): string | null {
+  function lowerInv(
+    inv: HintInvariant,
+    st: WasmSymState,
+    vcBudget: { remaining: number },
+    vcDecls: string[],
+    vcAsserts: string[],
+    vcCache: Map<string, string>,
+    vcSpanId: { n: number },
+  ): string | null {
     const divObls: string[] = [];
     const ctx: WasmLowerCtx = {
       ...ctxBase,
@@ -4297,6 +4599,11 @@ function emitWasmProofVcsImpl(
       activeQuants: [],
       guardConds: [],
       divNonZeroObligations: divObls,
+      termBudget: vcBudget,
+      spanDecls: vcDecls,
+      spanAsserts: vcAsserts,
+      spanTermCache: vcCache,
+      nextSpanId: vcSpanId,
     };
     const e = lowerWasmExpr(inv.expr, ctx);
     if (e === null) return null;
@@ -4304,7 +4611,15 @@ function emitWasmProofVcsImpl(
     return "(and " + e + " " + divObls.join(" ") + ")";
   }
 
-  function lowerRank(inv: HintInvariant, st: WasmSymState): string | null {
+  function lowerRank(
+    inv: HintInvariant,
+    st: WasmSymState,
+    vcBudget: { remaining: number },
+    vcDecls: string[],
+    vcAsserts: string[],
+    vcCache: Map<string, string>,
+    vcSpanId: { n: number },
+  ): string | null {
     if (inv.ranking === null) return null;
     const divObls: string[] = [];
     const ctx: WasmLowerCtx = {
@@ -4315,11 +4630,25 @@ function emitWasmProofVcsImpl(
       activeQuants: [],
       guardConds: [],
       divNonZeroObligations: divObls,
+      termBudget: vcBudget,
+      spanDecls: vcDecls,
+      spanAsserts: vcAsserts,
+      spanTermCache: vcCache,
+      nextSpanId: vcSpanId,
     };
     const e = lowerWasmExpr(inv.ranking, ctx);
     if (e === null || divObls.length > 0) return null;
     return e;
   }
+
+  const wasmCalleeMap = new Map<number, WasmCalleeSummaryHint>();
+  if (hints !== null && hints.wasmCalleeSummaries !== undefined) {
+    for (let i = 0; i < hints.wasmCalleeSummaries.length; i++) {
+      const cs = hints.wasmCalleeSummaries[i] as WasmCalleeSummaryHint;
+      wasmCalleeMap.set(cs.funcIndex, cs);
+    }
+  }
+  const activeWasmCallees = wasmCalleeMap.size > 0 ? wasmCalleeMap : null;
 
   // Entry VCs: pc 0 -> {cutpoints, return/trap}
   const entryRun = runWasmAcyclic(
@@ -4339,6 +4668,7 @@ function emitWasmProofVcsImpl(
     fpModel,
     conditionalMode,
     relyGuarantee,
+    activeWasmCallees,
   );
   if (!entryRun.ok) return entryRun;
 
@@ -4434,17 +4764,25 @@ function emitWasmProofVcsImpl(
   }
   for (let i = 0; i < entryRun.exits.length; i++) {
     const ex = entryRun.exits[i] as WasmSymState;
+    const vcBudget = { remaining: MAX_TERM_CHARS };
     let goal: string | null = null;
+    let vcDecls: string[] = [];
+    let vcAsserts: string[] = [];
     let tag = ex.loc.kind === "trapped" ? "trap" : "ret";
     if (ex.loc.kind === "returned" || ex.loc.kind === "trapped") {
-      goal = lowerPost(ex);
+      const lowered = lowerPost(ex, vcBudget);
+      if (lowered !== null) {
+        goal = lowered.expr;
+        vcDecls = lowered.decls;
+        vcAsserts = lowered.asserts;
+      }
     } else {
       const dstIdx = ex.loc.idx;
       const inv = invByIdx.get(dstIdx);
       if (inv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at insn ${String(dstIdx)}` };
-      const invTerm = lowerInv(inv, ex);
+      const invTerm = lowerInv(inv, ex, vcBudget, vcDecls, vcAsserts, new Map<string, string>(ctxBase.spanTermCache), { n: ctxBase.nextSpanId.n });
       if (invTerm === null) {
-        return termBudget.remaining < 0
+        return vcBudget.remaining < 0
           ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering invariant at insn ${String(dstIdx)}` }
           : { ok: false, code: "prove-lower-error", message: `cannot lower invariant at insn ${String(dstIdx)}` };
       }
@@ -4453,13 +4791,29 @@ function emitWasmProofVcsImpl(
       tag = "inv_" + String(dstIdx);
     }
     if (goal === null) {
-      return termBudget.remaining < 0
+      return vcBudget.remaining < 0
         ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering entry_${String(i)}_${tag}` }
         : { ok: false, code: "prove-lower-error", message: `cannot lower entry_${String(i)}_${tag}` };
     }
-    const lines: string[] = [...baseHeader, ...ex.extraDecls];
+    // Finding 5: emit dedicated pre-call precondition VCs strictly before post-call exit VCs
+    if (ex.callPrecondChecks !== undefined) {
+      for (let cpi = 0; cpi < ex.callPrecondChecks.length; cpi++) {
+        const cp = ex.callPrecondChecks[cpi] as WasmCallPrecondCheck;
+        const cpGoal = cp.reqs.length === 1 ? (cp.reqs[0] as string) : "(and " + cp.reqs.join(" ") + ")";
+        const cpLines: string[] = [...baseHeader, ...cp.decls];
+        for (let k = 0; k < preAsserts.length; k++) cpLines.push("(assert " + (preAsserts[k] as string) + ")");
+        for (let k = 0; k < cp.asserts.length; k++) cpLines.push("(assert " + (cp.asserts[k] as string) + ")");
+        for (let k = 0; k < cp.path.length; k++) cpLines.push("(assert " + (cp.path[k] as string) + ")");
+        cpLines.push("(assert (not " + cpGoal + "))");
+        cpLines.push("(check-sat)");
+        const cpPushed = pushVc("vc_entry_" + String(i) + "_" + cp.tag + "_precond", "proof", cpLines);
+        if (!cpPushed.ok) return cpPushed;
+      }
+    }
+    const lines: string[] = [...baseHeader, ...ex.extraDecls, ...vcDecls];
     for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
     for (let k = 0; k < ex.extraAsserts.length; k++) lines.push("(assert " + (ex.extraAsserts[k] as string) + ")");
+    for (let k = 0; k < vcAsserts.length; k++) lines.push("(assert " + (vcAsserts[k] as string) + ")");
     for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
     lines.push("(assert (not " + goal + "))");
     lines.push("(check-sat)");
@@ -4492,6 +4846,7 @@ function emitWasmProofVcsImpl(
     cutIdx: number;
     inv: HintInvariant;
     lpDecls: string[];
+    lpAsserts: string[];
     preInv: string;
     preRank: string | null;
     roV128Asserts: string[];
@@ -4567,6 +4922,7 @@ function emitWasmProofVcsImpl(
       }
       const lpMem = pfx + "_mem";
       lpDecls.push("(declare-const " + lpMem + " " + memSort + ")");
+      const cutBudget = { remaining: MAX_TERM_CHARS };
       const lpState: WasmSymState = {
         loc: { kind: "at", idx: cutIdx },
         locals: lpLocals,
@@ -4583,16 +4939,19 @@ function emitWasmProofVcsImpl(
         selectArms: [],
         returned: null,
         nextFillId: 0,
-        termBudget,
+        termBudget: cutBudget,
         termCache: new Map<string, string>(),
       };
-      const preInv = lowerInv(inv, lpState);
+      const lpAsserts: string[] = [];
+      const lpSpanCache = new Map<string, string>(ctxBase.spanTermCache);
+      const lpSpanId = { n: ctxBase.nextSpanId.n };
+      const preInv = lowerInv(inv, lpState, cutBudget, lpDecls, lpAsserts, lpSpanCache, lpSpanId);
       if (preInv === null) {
-        return termBudget.remaining < 0
+        return cutBudget.remaining < 0
           ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded at cutpoint ${String(cutIdx)}` }
           : { ok: false, code: "prove-lower-error", message: `cannot lower invariant at insn ${String(cutIdx)}` };
       }
-      const preRank = lowerRank(inv, lpState);
+      const preRank = lowerRank(inv, lpState, cutBudget, lpDecls, lpAsserts, lpSpanCache, lpSpanId);
 
       const lpRun = runWasmAcyclic(
         body.insns,
@@ -4611,6 +4970,7 @@ function emitWasmProofVcsImpl(
         fpModel,
         conditionalMode,
         relyGuarantee,
+        activeWasmCallees,
       );
       if (!lpRun.ok) return lpRun;
       const targets = new Set<number>();
@@ -4620,7 +4980,7 @@ function emitWasmProofVcsImpl(
       }
       cutNodes.push(cutIdx);
       adj.set(cutIdx, targets);
-      cutRuns.push({ cutIdx, inv, lpDecls, preInv, preRank, roV128Asserts, exits: lpRun.exits });
+      cutRuns.push({ cutIdx, inv, lpDecls, lpAsserts, preInv, preRank, roV128Asserts, exits: lpRun.exits });
     }
 
     // Verify every preserved v128 local at every destination cutpoint agrees on ALL incoming
@@ -4653,26 +5013,36 @@ function emitWasmProofVcsImpl(
     const srcScc = sccOf.get(cutIdx);
     for (let i = 0; i < cr.exits.length; i++) {
       const ex = cr.exits[i] as WasmSymState;
+      const vcBudget = { remaining: MAX_TERM_CHARS };
       let goal: string | null = null;
+      let vcDecls: string[] = [];
+      let vcAsserts: string[] = [];
+      const vcSpanCache = new Map<string, string>(ctxBase.spanTermCache);
+      const vcSpanId = { n: ctxBase.nextSpanId.n + 100_000 };
       let tag = ex.loc.kind === "trapped" ? "trap" : "ret";
       if (ex.loc.kind === "returned" || ex.loc.kind === "trapped") {
-        goal = lowerPost(ex);
+        const lowered = lowerPost(ex, vcBudget, vcSpanId.n, "post_");
+        if (lowered !== null) {
+          goal = lowered.expr;
+          vcDecls = lowered.decls;
+          vcAsserts = lowered.asserts;
+        }
       } else {
         const dstIdx = ex.loc.idx;
         const dstInv = invByIdx.get(dstIdx);
         if (dstInv === undefined) return { ok: false, code: "prove-missing-invariant", message: `missing invariant at insn ${String(dstIdx)}` };
-        const postInv = lowerInv(dstInv, ex);
+        const postInv = lowerInv(dstInv, ex, vcBudget, vcDecls, vcAsserts, vcSpanCache, vcSpanId);
         if (postInv === null) {
-          return termBudget.remaining < 0
+          return vcBudget.remaining < 0
             ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering invariant at insn ${String(dstIdx)}` }
             : { ok: false, code: "prove-lower-error", message: `cannot lower invariant at insn ${String(dstIdx)}` };
         }
         const parts = ex.trapChecks.concat([postInv]);
         const isCyclicEdge = dstIdx === cutIdx || (srcScc !== undefined && sccOf.get(dstIdx) === srcScc);
         if (isCyclicEdge) {
-          const postRank = lowerRank(dstInv, ex);
+          const postRank = lowerRank(dstInv, ex, vcBudget, vcDecls, vcAsserts, vcSpanCache, vcSpanId);
           if (cr.preRank === null || postRank === null) {
-            return termBudget.remaining < 0
+            return vcBudget.remaining < 0
               ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering ranking at insn ${String(dstIdx)}` }
               : {
                   ok: false,
@@ -4686,15 +5056,34 @@ function emitWasmProofVcsImpl(
         tag = "inv_" + String(dstIdx);
       }
       if (goal === null) {
-        return termBudget.remaining < 0
+        return vcBudget.remaining < 0
           ? { ok: false, code: "prove-term-budget", message: `term size budget exceeded while lowering goal for wasm loop ${String(cutIdx)}` }
           : { ok: false, code: "prove-lower-error", message: `cannot lower goal for wasm loop ${String(cutIdx)}` };
       }
-      const lines: string[] = [...baseHeader, ...cr.lpDecls, ...ex.extraDecls];
+      if (ex.callPrecondChecks !== undefined) {
+        for (let cpi = 0; cpi < ex.callPrecondChecks.length; cpi++) {
+          const cp = ex.callPrecondChecks[cpi] as WasmCallPrecondCheck;
+          const cpGoal = cp.reqs.length === 1 ? (cp.reqs[0] as string) : "(and " + cp.reqs.join(" ") + ")";
+          const cpLines: string[] = [...baseHeader, ...cr.lpDecls, ...cp.decls];
+          for (let k = 0; k < preAsserts.length; k++) cpLines.push("(assert " + (preAsserts[k] as string) + ")");
+          for (let k = 0; k < cr.lpAsserts.length; k++) cpLines.push("(assert " + (cr.lpAsserts[k] as string) + ")");
+          cpLines.push("(assert " + cr.preInv + ")");
+          for (let k = 0; k < cr.roV128Asserts.length; k++) cpLines.push("(assert " + (cr.roV128Asserts[k] as string) + ")");
+          for (let k = 0; k < cp.asserts.length; k++) cpLines.push("(assert " + (cp.asserts[k] as string) + ")");
+          for (let k = 0; k < cp.path.length; k++) cpLines.push("(assert " + (cp.path[k] as string) + ")");
+          cpLines.push("(assert (not " + cpGoal + "))");
+          cpLines.push("(check-sat)");
+          const cpPushed = pushVc("vc_loop_" + String(cutIdx) + "_" + String(i) + "_" + cp.tag + "_precond", "proof", cpLines);
+          if (!cpPushed.ok) return cpPushed;
+        }
+      }
+      const lines: string[] = [...baseHeader, ...cr.lpDecls, ...ex.extraDecls, ...vcDecls];
       for (let k = 0; k < preAsserts.length; k++) lines.push("(assert " + (preAsserts[k] as string) + ")");
+      for (let k = 0; k < cr.lpAsserts.length; k++) lines.push("(assert " + (cr.lpAsserts[k] as string) + ")");
       lines.push("(assert " + cr.preInv + ")");
       for (let k = 0; k < cr.roV128Asserts.length; k++) lines.push("(assert " + (cr.roV128Asserts[k] as string) + ")");
       for (let k = 0; k < ex.extraAsserts.length; k++) lines.push("(assert " + (ex.extraAsserts[k] as string) + ")");
+      for (let k = 0; k < vcAsserts.length; k++) lines.push("(assert " + (vcAsserts[k] as string) + ")");
       for (let k = 0; k < ex.path.length; k++) lines.push("(assert " + (ex.path[k] as string) + ")");
       lines.push("(assert (not " + goal + "))");
       lines.push("(check-sat)");

@@ -28,6 +28,7 @@ import {
   checkCompleteVcs,
   extractPathCoverage,
   extractProofSubject,
+  parseAssumedCalleesFromReceipt,
   parseSideChannelFromReceipt,
   parseThreadsSealFromReceipt,
 } from "./coverage-bridge.ts";
@@ -206,18 +207,25 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   const okVal = asBool(objGet(root, "ok"));
   const verdict = asString(objGet(root, "verdict"));
   const concurrencyModel = asString(objGet(root, "concurrency_model"));
-  const isConditional = verdict === "CONDITIONAL_PROVED" || isConditionalConcurrencyModel(concurrencyModel);
+  const parsedAssumed = parseAssumedCalleesFromReceipt(root);
+  if (!parsedAssumed.ok) {
+    return fail("verify-receipt-conditional-incomplete", parsedAssumed.message);
+  }
+  const assumedCallees = parsedAssumed.callees;
+  const hasAssumedCallees = assumedCallees !== null && assumedCallees.length > 0;
+  const isConcurrencyConditional = isConditionalConcurrencyModel(concurrencyModel);
+  const isConditional = verdict === "CONDITIONAL_PROVED" || isConcurrencyConditional || hasAssumedCallees;
   if (isConditional) {
     if (opts.allowConditional !== true) {
       return fail(
         "verify-receipt-conditional-refused",
-        `receipt is conditional (${verdict ?? "(missing)"}, concurrency_model=${concurrencyModel ?? "(missing)"}); pass --allow-conditional to verify conditional concurrency proofs`,
+        `receipt is conditional (${verdict ?? "(missing)"}, concurrency_model=${concurrencyModel ?? "(none)"}, assumed_callees=${String(assumedCallees !== null ? assumedCallees.length : 0)}); pass --allow-conditional to verify conditional proofs`,
       );
     }
-    if (okVal !== true || verdict !== "CONDITIONAL_PROVED" || !isConditionalConcurrencyModel(concurrencyModel)) {
+    if (okVal !== true || verdict !== "CONDITIONAL_PROVED" || (!isConcurrencyConditional && !hasAssumedCallees)) {
       return fail(
         "verify-receipt-conditional-mismatch",
-        `conditional receipt must have ok=true, verdict=CONDITIONAL_PROVED, and concurrency_model disjoint-regions|rely-guarantee`,
+        `conditional receipt must have ok=true, verdict=CONDITIONAL_PROVED, and either a conditional concurrency_model or non-empty assumed_callees`,
       );
     }
   } else if (okVal !== true || (verdict !== "PROVED" && verdict !== "FUNCTIONAL_PROVED" && verdict !== "SIDE_CHANNEL_PROVED")) {
@@ -286,7 +294,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   const sideChannel = parseSideChannelFromReceipt(objGet(root, "side_channel"));
   if (sideChannel === null) return fail("verify-receipt-missing-side-channel", "receipt is missing a valid side_channel object");
   const threadsSeal = parseThreadsSealFromReceipt(root);
-  if (isConditional) {
+  if (isConcurrencyConditional) {
     if (
       threadsSeal === null ||
       threadsSeal.ownership_partition_sha256 === undefined ||
@@ -360,6 +368,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     subject,
     path_coverage: pathCoverage,
     threads: threadsSeal,
+    assumed_callees: assumedCallees,
   };
 
   if (!verifyProofReceiptSeal(sealPayload, sealVal, evaluatorKey)) {
