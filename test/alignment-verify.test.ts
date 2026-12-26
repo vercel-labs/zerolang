@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { ROOT } from "./harness.ts";
+import { discoverCatalogBundles } from "./catalog-discovery.ts";
 import { NON_OVERRIDABLE_CODES } from "../src/audit/exceptions.ts";
 import { parseJson } from "../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../src/catalog/schema.ts";
@@ -354,19 +355,17 @@ test("infer-contract emits stack_align: 16 when a routine performs an aligned 16
   }
 });
 
-test("cross-engine alignment parity holds across all 49 zerolang-simd-v1 catalog bundles", () => {
-  const baseline = JSON.parse(
-    readFileSync(join(ROOT, "test", "fixtures", "verifier-baseline.json"), "utf8"),
-  ) as { bundles: { path: string; target: string; isa_profile: string; commands: { catalog_verify: { ok: boolean; code: string } } }[] };
+test("cross-engine alignment parity holds across all zerolang-simd-v1 catalog bundles", () => {
+  const { native } = discoverCatalogBundles(ROOT);
 
   let simdCount = 0;
   let threeEngineParityCount = 0;
-  for (const b of baseline.bundles) {
+  for (const b of native) {
     if (b.isa_profile !== "zerolang-simd-v1") continue;
     simdCount += 1;
     const dir = join(ROOT, b.path);
     const catRep = verifyCatalogBundle(dir, false);
-    assert.equal(catRep.ok, b.commands.catalog_verify.ok, `${b.path} catalog_verify ok drifted (${catRep.code}: ${catRep.message})`);
+    assert.equal(catRep.ok, true, `${b.path} catalog_verify failed (${catRep.code}: ${catRep.message})`);
     assert.notEqual(catRep.code, "unaligned-memory-access", `${b.path} failed catalog alignment: ${catRep.message}`);
     assert.notEqual(catRep.code, "decoder-missing-align", `${b.path} missing align metadata`);
 
@@ -388,7 +387,7 @@ test("cross-engine alignment parity holds across all 49 zerolang-simd-v1 catalog
       assert.equal(catRep.ok, true, `${b.path}: leaf passed but catalog failed (${catRep.code})`);
     }
   }
-  assert.equal(simdCount, 49);
+  assert.ok(simdCount >= 49, `expected >= 49 zerolang-simd-v1 bundles, checked ${simdCount}`);
   assert.ok(threeEngineParityCount >= 31, `expected >= 31 three-engine parity bundles, got ${threeEngineParityCount}`);
 });
 

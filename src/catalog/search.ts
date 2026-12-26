@@ -36,7 +36,11 @@ import {
   type JsonObject,
   type JsonValue,
 } from "./json.ts";
-import { catalogRoot } from "./place.ts";
+import {
+  catalogRoot,
+  checkTrustedPosixCatalogTree,
+  checkTrustedPosixEntry,
+} from "./place.ts";
 import { MANIFEST_SCHEMA_V2, manifestCodeHexRelPath } from "./schema.ts";
 import { readContainedRegularFile, resolveSealedRoutinePaths, resolveSealedWasmRoutinePaths, validateBundleDir } from "./validate.ts";
 import { verifyCatalogBundleWithSource } from "./verify.ts";
@@ -137,98 +141,100 @@ const STOPWORDS: ReadonlySet<string> = new Set<string>([
 ]);
 
 /**
- * Curated Rosetta aliases from C/Rust/Go/POSIX names to zerolang catalog families.
- * Each key is a normalized alias token; values are canonical routine IDs.
+ * Curated Rosetta aliases from C/Rust/Go/POSIX names to canonical zerolang catalog families.
+ * Each key is a normalized alias token; values are canonical base routine IDs (`domain/name`).
+ * Architecture-suffixed (`domain-arm64/name`, `domain-wasm/name`), legacy `wasm/` names, and
+ * SIMD counterparts (`*_sse2` -> `*_neon` / `*_simd128`) are expanded dynamically at lookup time.
  */
 const ROSETTA_ALIASES: ReadonlyMap<string, readonly string[]> = new Map<string, readonly string[]>([
-  ["from_utf8", ["utf8/validate", "utf8-arm64/validate", "utf8-wasm/validate"]],
-  ["fromutf8", ["utf8/validate", "utf8-arm64/validate", "utf8-wasm/validate"]],
-  ["validutf8", ["utf8/validate", "utf8-arm64/validate", "utf8-wasm/validate"]],
-  ["runecount", ["utf8/count_codepoints", "utf8-arm64/count_codepoints", "utf8-wasm/count_codepoints"]],
-  ["runecountinstring", ["utf8/count_codepoints", "utf8-arm64/count_codepoints", "utf8-wasm/count_codepoints"]],
-  ["decoderune", ["utf8/decode_one", "utf8-arm64/decode_one", "utf8-wasm/decode_one"]],
-  ["encoderune", ["utf8/encode_one", "utf8-arm64/encode_one", "utf8-wasm/encode_one"]],
-  ["is_char_boundary", ["utf8/is_boundary", "utf8-arm64/is_boundary", "utf8-wasm/is_boundary"]],
-  ["strchr", ["core/find_byte", "core/memchr", "core-arm64/find_byte", "core-arm64/memchr", "core-wasm/find_byte", "core-wasm/memchr"]],
-  ["memchr", ["core/memchr", "core/memchr_sse2", "core-arm64/memchr_neon", "core/find_byte", "core-arm64/memchr", "core-arm64/find_byte", "core-wasm/memchr", "core-wasm/memchr_simd128", "core-wasm/find_byte"]],
-  ["indexbyte", ["core/find_byte", "core/memchr", "core-arm64/memchr_neon", "core-arm64/find_byte", "core-arm64/memchr", "core-wasm/find_byte", "core-wasm/memchr", "core-wasm/memchr_simd128"]],
-  ["strlen", ["core/strlen", "core-arm64/strlen", "core-wasm/strlen"]],
-  ["strnlen", ["core/strnlen", "core/strnlen_sse2", "core-arm64/strnlen_neon", "core/strlen", "core-arm64/strlen", "core-wasm/strnlen_simd128", "core-wasm/strlen"]],
-  ["memcpy", ["core/memcpy", "core-arm64/memcpy", "core-wasm/memcpy"]],
-  ["memmove", ["core/memmove", "core-arm64/memmove", "core-wasm/memmove"]],
-  ["memset", ["core/memset", "core-arm64/memset", "core-wasm/memset"]],
-  ["memcmp", ["core/memcmp", "core/memcmp_sse2", "core-arm64/memcmp_neon", "core-arm64/memcmp", "core-wasm/memcmp", "core-wasm/memcmp_simd128"]],
-  ["memeq", ["core/span_eq", "core-arm64/memeq_neon", "core-arm64/span_eq", "core-wasm/span_eq", "core-wasm/memeq_simd128"]],
-  ["count_byte", ["core-arm64/count_byte_neon", "core-wasm/count_byte_simd128"]],
-  ["atoi", ["core/parse_u64_dec", "core/parse_i64_dec", "core-arm64/parse_u64_dec", "core-arm64/parse_i64_dec", "core-wasm/parse_u64_dec", "core-wasm/parse_i64_dec"]],
-  ["strtoull", ["core/parse_u64_dec", "core-arm64/parse_u64_dec", "core-wasm/parse_u64_dec"]],
-  ["parseuint", ["core/parse_u64_dec", "core-arm64/parse_u64_dec", "core-wasm/parse_u64_dec"]],
-  ["formatuint", ["core/fmt_u64_dec", "core-arm64/fmt_u64_dec", "core-wasm/fmt_u64_dec"]],
-  ["itoa", ["core/fmt_i64_dec", "core/fmt_u64_dec", "core-arm64/fmt_i64_dec", "core-arm64/fmt_u64_dec", "core-wasm/fmt_i64_dec", "core-wasm/fmt_u64_dec"]],
-  ["fnv1a", ["core/fnv1a_64", "core-arm64/fnv1a_64", "core-wasm/fnv1a_64"]],
-  ["crc32", ["core/crc32", "core-arm64/crc32", "core-wasm/crc32"]],
-  ["adler32", ["core/adler32", "core-arm64/adler32", "core-wasm/adler32"]],
-  ["getopt", ["cli/opt_classify", "cli/opt_short_has", "cli/opt_split_eq", "cli-arm64/opt_classify", "cli-arm64/opt_short_has", "cli-arm64/opt_split_eq", "cli-wasm/opt_classify", "cli-wasm/opt_short_has", "wasm/opt_split_eq"]],
-  ["getenv", ["cli/env_split_eq", "cli-arm64/env_split_eq", "cli-wasm/env_split_eq"]],
-  ["errno", ["cli/exit_status_from_err", "cli-arm64/exit_status_from_err", "cli-wasm/exit_status_from_err"]],
-  ["strip", ["str/ascii_trim_left", "str/ascii_trim_right", "str-arm64/ascii_trim_left", "str-arm64/ascii_trim_right", "str-wasm/ascii_trim_left", "str-wasm/ascii_trim_right"]],
-  ["ident", ["str/ascii_is_ident", "str-arm64/ascii_is_ident", "str-wasm/ascii_is_ident"]],
-  ["dotdot", ["path/has_dotdot", "path-arm64/has_dotdot", "path-wasm/has_dotdot"]],
-  ["json", ["json/skip_ws", "json/classify_token", "json/is_literal", "json/string_end", "json/number_end", "json-wasm/classify_token", "json-wasm/is_literal", "json-wasm/string_end", "json-wasm/number_end", "wasm/json_skip_ws", "wasm/json_skip_ws64"]],
-  ["json_ws", ["json/skip_ws", "wasm/json_skip_ws", "wasm/json_skip_ws64"]],
-  ["jsonws", ["json/skip_ws", "wasm/json_skip_ws", "wasm/json_skip_ws64"]],
-  ["json_token", ["json/classify_token", "json-wasm/classify_token"]],
-  ["jsontoken", ["json/classify_token", "json-wasm/classify_token"]],
-  ["json_literal", ["json/is_literal", "json-wasm/is_literal"]],
-  ["jsonliteral", ["json/is_literal", "json-wasm/is_literal"]],
-  ["json_string", ["json/string_end", "json-wasm/string_end"]],
-  ["jsonstring", ["json/string_end", "json-wasm/string_end"]],
-  ["json_number", ["json/number_end", "json-wasm/number_end"]],
-  ["jsonnumber", ["json/number_end", "json-wasm/number_end"]],
-  ["base64", ["codec/b64_is_valid", "codec-arm64/b64_is_valid", "codec-wasm/b64_is_valid"]],
-  ["csv", ["codec/csv_next_field_len", "codec-arm64/csv_next_field_len", "codec-wasm/csv_next_field_len"]],
-  ["urlencode", ["codec/url_percent_valid", "codec-arm64/url_percent_valid", "codec-wasm/url_percent_valid"]],
-  ["basename", ["path/basename_off", "path-arm64/basename_off", "path-wasm/basename_off"]],
-  ["dirname", ["path/dirname_len", "path-arm64/dirname_len", "path-wasm/dirname_len"]],
-  ["extname", ["path/ext_off", "path-arm64/ext_off", "path-wasm/ext_off"]],
-  ["trim", ["str/ascii_trim_left", "str/ascii_trim_right", "str-arm64/ascii_trim_left", "str-arm64/ascii_trim_right", "str-wasm/ascii_trim_left", "str-wasm/ascii_trim_right"]],
-  ["bsearch", ["sort/bsearch_u8", "sort-arm64/bsearch_u8", "sort-wasm/bsearch_u8"]],
-  ["is_sorted", ["sort/is_sorted_u8", "sort-arm64/is_sorted_u8", "sort-wasm/is_sorted_u8"]],
-  ["popcount", ["buf/bitset_popcount", "buf-arm64/bitset_popcount", "buf-wasm/bitset_popcount"]],
-  ["ffs", ["buf/bitset_first_set", "buf-arm64/bitset_first_set", "buf-wasm/bitset_first_set"]],
-  ["memrchr", ["mem/memrchr", "mem-arm64/memrchr", "mem-wasm/memrchr"]],
-  ["be64", ["mem/be64_load", "mem-arm64/be64_load", "mem-wasm/be64_load"]],
-  ["explicit_bzero", ["mem/memzero_explicit", "mem-arm64/memzero_explicit", "mem-wasm/memzero_explicit", "crypto/ct_memzero", "crypto-arm64/ct_memzero", "crypto-wasm/ct_memzero"]],
-  ["constanttimecompare", ["crypto/ct_memeq", "crypto-arm64/ct_memeq", "wasm/ct_memeq"]],
-  ["constant_time_compare", ["crypto/ct_memeq", "crypto-arm64/ct_memeq", "wasm/ct_memeq"]],
-  ["chacha20", ["crypto/chacha20_qr", "crypto-arm64/chacha20_qr", "crypto-wasm/chacha20_qr"]],
-  ["http", ["http/req_line_method", "http/eoh_scan", "http/chunk_size_parse", "http-wasm/req_line_method", "http-wasm/eoh_scan", "http-wasm/chunk_size_parse"]],
-  ["http_eoh", ["http/eoh_scan", "http-wasm/eoh_scan"]],
-  ["eoh", ["http/eoh_scan", "http-wasm/eoh_scan"]],
-  ["http_method", ["http/req_line_method", "http-wasm/req_line_method"]],
-  ["chunked", ["http/chunk_size_parse", "http-wasm/chunk_size_parse"]],
-  ["chunk_size", ["http/chunk_size_parse", "http-wasm/chunk_size_parse"]],
-  ["ipv4", ["net/ipv4_parse", "net-wasm/ipv4_parse"]],
-  ["parse_ipv4", ["net/ipv4_parse", "net-wasm/ipv4_parse"]],
-  ["inet_aton", ["net/ipv4_parse", "net-wasm/ipv4_parse"]],
-  ["rfc3339", ["time/rfc3339_date_valid", "time-wasm/rfc3339_date_valid"]],
-  ["iso8601", ["time/rfc3339_date_valid", "time-wasm/rfc3339_date_valid"]],
-  ["leap_year", ["time/is_leap_year", "wasm/is_leap_year"]],
-  ["leapyear", ["time/is_leap_year", "wasm/is_leap_year"]],
-  ["hex", ["codec/hex_is_valid", "wasm/hex_is_valid"]],
-  ["saturating_add", ["math/sat_add_u64", "math-arm64/sat_add_u64", "math-wasm/sat_add_u64"]],
-  ["sat_add", ["math/sat_add_u64", "math-arm64/sat_add_u64", "math-wasm/sat_add_u64"]],
-  ["saturating_sub", ["math/sat_sub_u64", "math-arm64/sat_sub_u64", "math-wasm/sat_sub_u64"]],
-  ["sat_sub", ["math/sat_sub_u64", "math-arm64/sat_sub_u64", "math-wasm/sat_sub_u64"]],
-  ["rotate_left", ["math/rotl_u64", "math-arm64/rotl_u64", "math-wasm/rotl_u64"]],
-  ["rotl", ["math/rotl_u64", "math-arm64/rotl_u64", "math-wasm/rotl_u64"]],
-  ["rotate_right", ["math/rotr_u64", "math-arm64/rotr_u64", "math-wasm/rotr_u64"]],
-  ["rotr", ["math/rotr_u64", "math-arm64/rotr_u64", "math-wasm/rotr_u64"]],
-  ["leading_zeros", ["math/clz_u64", "math-arm64/clz_u64", "math-wasm/clz_u64"]],
-  ["clz", ["math/clz_u64", "math-arm64/clz_u64", "math-wasm/clz_u64"]],
-  ["trailing_zeros", ["math/ctz_u64", "math-arm64/ctz_u64", "math-wasm/ctz_u64"]],
-  ["ctz", ["math/ctz_u64", "math-arm64/ctz_u64", "math-wasm/ctz_u64"]],
-  ["isqrt", ["math/isqrt_u32", "math-arm64/isqrt_u32", "math-wasm/isqrt_u32"]],
+  ["from_utf8", ["utf8/validate"]],
+  ["fromutf8", ["utf8/validate"]],
+  ["validutf8", ["utf8/validate"]],
+  ["runecount", ["utf8/count_codepoints"]],
+  ["runecountinstring", ["utf8/count_codepoints"]],
+  ["decoderune", ["utf8/decode_one"]],
+  ["encoderune", ["utf8/encode_one"]],
+  ["is_char_boundary", ["utf8/is_boundary"]],
+  ["strchr", ["core/find_byte", "core/memchr"]],
+  ["memchr", ["core/memchr", "core/memchr_sse2", "core/find_byte"]],
+  ["indexbyte", ["core/find_byte", "core/memchr", "core/memchr_sse2"]],
+  ["strlen", ["core/strlen"]],
+  ["strnlen", ["core/strnlen", "core/strnlen_sse2", "core/strlen"]],
+  ["memcpy", ["core/memcpy"]],
+  ["memmove", ["core/memmove"]],
+  ["memset", ["core/memset"]],
+  ["memcmp", ["core/memcmp", "core/memcmp_sse2"]],
+  ["memeq", ["core/span_eq", "core/memeq_sse2"]],
+  ["count_byte", ["core/count_byte_sse2"]],
+  ["atoi", ["core/parse_u64_dec", "core/parse_i64_dec"]],
+  ["strtoull", ["core/parse_u64_dec"]],
+  ["parseuint", ["core/parse_u64_dec"]],
+  ["formatuint", ["core/fmt_u64_dec"]],
+  ["itoa", ["core/fmt_i64_dec", "core/fmt_u64_dec"]],
+  ["fnv1a", ["core/fnv1a_64"]],
+  ["crc32", ["core/crc32"]],
+  ["adler32", ["core/adler32"]],
+  ["getopt", ["cli/opt_classify", "cli/opt_short_has", "cli/opt_split_eq"]],
+  ["getenv", ["cli/env_split_eq"]],
+  ["errno", ["cli/exit_status_from_err"]],
+  ["strip", ["str/ascii_trim_left", "str/ascii_trim_right"]],
+  ["ident", ["str/ascii_is_ident"]],
+  ["dotdot", ["path/has_dotdot"]],
+  ["json", ["json/skip_ws", "json/classify_token", "json/is_literal", "json/string_end", "json/number_end"]],
+  ["json_ws", ["json/skip_ws"]],
+  ["jsonws", ["json/skip_ws"]],
+  ["json_token", ["json/classify_token"]],
+  ["jsontoken", ["json/classify_token"]],
+  ["json_literal", ["json/is_literal"]],
+  ["jsonliteral", ["json/is_literal"]],
+  ["json_string", ["json/string_end"]],
+  ["jsonstring", ["json/string_end"]],
+  ["json_number", ["json/number_end"]],
+  ["jsonnumber", ["json/number_end"]],
+  ["base64", ["codec/b64_is_valid"]],
+  ["csv", ["codec/csv_next_field_len"]],
+  ["urlencode", ["codec/url_percent_valid"]],
+  ["basename", ["path/basename_off"]],
+  ["dirname", ["path/dirname_len"]],
+  ["extname", ["path/ext_off"]],
+  ["trim", ["str/ascii_trim_left", "str/ascii_trim_right"]],
+  ["bsearch", ["sort/bsearch_u8"]],
+  ["is_sorted", ["sort/is_sorted_u8"]],
+  ["popcount", ["buf/bitset_popcount"]],
+  ["ffs", ["buf/bitset_first_set"]],
+  ["memrchr", ["mem/memrchr"]],
+  ["be64", ["mem/be64_load"]],
+  ["explicit_bzero", ["mem/memzero_explicit", "crypto/ct_memzero"]],
+  ["constanttimecompare", ["crypto/ct_memeq"]],
+  ["constant_time_compare", ["crypto/ct_memeq"]],
+  ["chacha20", ["crypto/chacha20_qr"]],
+  ["http", ["http/req_line_method", "http/eoh_scan", "http/chunk_size_parse"]],
+  ["http_eoh", ["http/eoh_scan"]],
+  ["eoh", ["http/eoh_scan"]],
+  ["http_method", ["http/req_line_method"]],
+  ["chunked", ["http/chunk_size_parse"]],
+  ["chunk_size", ["http/chunk_size_parse"]],
+  ["ipv4", ["net/ipv4_parse"]],
+  ["parse_ipv4", ["net/ipv4_parse"]],
+  ["inet_aton", ["net/ipv4_parse"]],
+  ["rfc3339", ["time/rfc3339_date_valid"]],
+  ["iso8601", ["time/rfc3339_date_valid"]],
+  ["leap_year", ["time/is_leap_year"]],
+  ["leapyear", ["time/is_leap_year"]],
+  ["hex", ["codec/hex_is_valid"]],
+  ["saturating_add", ["math/sat_add_u64"]],
+  ["sat_add", ["math/sat_add_u64"]],
+  ["saturating_sub", ["math/sat_sub_u64"]],
+  ["sat_sub", ["math/sat_sub_u64"]],
+  ["rotate_left", ["math/rotl_u64"]],
+  ["rotl", ["math/rotl_u64"]],
+  ["rotate_right", ["math/rotr_u64"]],
+  ["rotr", ["math/rotr_u64"]],
+  ["leading_zeros", ["math/clz_u64"]],
+  ["clz", ["math/clz_u64"]],
+  ["trailing_zeros", ["math/ctz_u64"]],
+  ["ctz", ["math/ctz_u64"]],
+  ["isqrt", ["math/isqrt_u32"]],
   ["expf", ["math/exp_f32"]],
   ["logf", ["math/log_f32"]],
   ["smoothstep", ["math/smoothstep_f32"]],
@@ -240,13 +246,37 @@ const ROSETTA_ALIASES: ReadonlyMap<string, readonly string[]> = new Map<string, 
   ["aerial_perspective", ["shade/sky_atmosphere"]],
   ["heightfield", ["geom/ray_heightfield"]],
   ["png_stream", ["img/write_png_stream"]],
-  ["zlib", ["compress/zlib_hdr_valid", "compress-wasm/zlib_hdr_valid", "core/adler32", "core-wasm/adler32"]],
-  ["gzip", ["compress/gzip_hdr_len", "compress-wasm/gzip_hdr_len", "core/crc32", "core-wasm/crc32"]],
-  ["deflate", ["compress/deflate_stored_encode", "compress/deflate_stored_decode", "compress/deflate_stored_hdr_check", "compress-wasm/deflate_stored_encode", "compress-wasm/deflate_stored_decode", "compress-wasm/deflate_stored_hdr_check"]],
-  ["inflate", ["compress/deflate_stored_decode", "compress-wasm/deflate_stored_decode"]],
-  ["lz77", ["compress/lz77_match_len", "compress-wasm/lz77_match_len"]],
-  ["compress", ["compress/deflate_stored_encode", "compress/deflate_stored_decode", "compress/lz77_match_len", "compress-wasm/deflate_stored_encode", "compress-wasm/deflate_stored_decode", "compress-wasm/lz77_match_len"]],
+  ["zlib", ["compress/zlib_hdr_valid", "core/adler32"]],
+  ["gzip", ["compress/gzip_hdr_len", "core/crc32"]],
+  ["deflate", ["compress/deflate_stored_encode", "compress/deflate_stored_decode", "compress/deflate_stored_hdr_check"]],
+  ["inflate", ["compress/deflate_stored_decode"]],
+  ["lz77", ["compress/lz77_match_len"]],
+  ["compress", ["compress/deflate_stored_encode", "compress/deflate_stored_decode", "compress/lz77_match_len"]],
 ]);
+
+/**
+ * Expands a canonical `domain/name` Rosetta alias ID into its architecture-suffixed
+ * (`domain-arm64/name`, `domain-wasm/name`), legacy `wasm/` (`wasm/name`, `wasm/domain_name`,
+ * `wasm/domain_name64`), and SIMD (`*_sse2` -> `*_neon`, `*_simd128`) counterparts.
+ */
+function addExpandedArchAliases(id: string, out: Set<string>): void {
+  out.add(id);
+  const slash = id.indexOf("/");
+  if (slash <= 0) return;
+  const domain = id.slice(0, slash);
+  const name = id.slice(slash + 1);
+  if (domain === "wasm" || domain.indexOf("-") >= 0) return;
+  out.add(`${domain}-arm64/${name}`);
+  out.add(`${domain}-wasm/${name}`);
+  out.add(`wasm/${name}`);
+  out.add(`wasm/${domain}_${name}`);
+  out.add(`wasm/${domain}_${name}64`);
+  if (name.endsWith("_sse2")) {
+    const stem = name.slice(0, name.length - 5);
+    out.add(`${domain}-arm64/${stem}_neon`);
+    out.add(`${domain}-wasm/${stem}_simd128`);
+  }
+}
 
 /** Splits camelCase, snake_case, `::`, `/`, `-`, and punctuation into lowercase tokens. */
 function tokenize(text: string): string[] {
@@ -501,13 +531,20 @@ function scanCatalogBundles(catalogDir: string, validateSeals: boolean = true): 
   for (let di = 0; di < domains.length; di++) {
     const domain = domains[di] as string;
     const domainPath = join(catalogDir, domain);
-    let isDir = false;
+    let lst: ReturnType<typeof lstatSync>;
     try {
-      isDir = statSync(domainPath).isDirectory();
+      lst = lstatSync(domainPath);
     } catch {
-      isDir = false;
+      continue;
     }
-    if (!isDir) continue;
+    if (!lst.isDirectory() && !lst.isSymbolicLink()) continue;
+    const domTrust = checkTrustedPosixEntry(domainPath, "dir");
+    if (domTrust.ok === false) {
+      process.stderr.write(
+        `warning: skipping untrusted catalog directory "${domainPath}" (${domTrust.path} ${domTrust.reason})\n`,
+      );
+      continue;
+    }
 
     let bundleNames: string[];
     try {
@@ -519,7 +556,28 @@ function scanCatalogBundles(catalogDir: string, validateSeals: boolean = true): 
     for (let bi = 0; bi < bundleNames.length; bi++) {
       const bname = bundleNames[bi] as string;
       const bdir = join(domainPath, bname);
-      if (!existsSync(join(bdir, "manifest.json"))) continue;
+      const manifestPath = join(bdir, "manifest.json");
+      let hasManifest = false;
+      try {
+        const mst = lstatSync(manifestPath);
+        hasManifest = mst.isFile() && !mst.isSymbolicLink();
+        if (mst.isSymbolicLink()) {
+          process.stderr.write(
+            `warning: skipping untrusted catalog bundle "${bdir}" (${manifestPath} is a symbolic link)\n`,
+          );
+          continue;
+        }
+      } catch {
+        hasManifest = false;
+      }
+      if (!hasManifest) continue;
+      const treeTrust = checkTrustedPosixCatalogTree(bdir);
+      if (treeTrust.ok === false) {
+        process.stderr.write(
+          `warning: skipping untrusted catalog bundle "${bdir}" (${treeTrust.path} ${treeTrust.reason})\n`,
+        );
+        continue;
+      }
       const loaded = loadValidatedBundle(domain, bname, bdir, validateSeals);
       if (!loaded.ok) continue;
       out.push(loaded.bundle);
@@ -661,7 +719,7 @@ export function searchCatalog(options: CatalogSearchOptions): CatalogSearchRepor
     for (let i = 0; i < aKeys.length; i++) {
       const ids = ROSETTA_ALIASES.get(aKeys[i] as string);
       if (ids !== undefined) {
-        for (let j = 0; j < ids.length; j++) aliasHits.add(ids[j] as string);
+        for (let j = 0; j < ids.length; j++) addExpandedArchAliases(ids[j] as string, aliasHits);
       }
     }
   }
@@ -958,6 +1016,12 @@ export function showCatalogRoutine(
       const name = wantId.slice(slashIdx + 1);
       const domainDir = join(dir, domain);
       if (existsSync(domainDir)) {
+        const domTrust = checkTrustedPosixEntry(domainDir, "dir");
+        if (domTrust.ok === false) {
+          const msg = `untrusted catalog directory "${domainDir}" (${domTrust.path} ${domTrust.reason})`;
+          process.stderr.write(`warning: refusing ${msg}\n`);
+          return { ok: false, code: "untrusted-catalog-entry", message: msg };
+        }
         try {
           const entries = readdirSync(domainDir).sort();
           for (let i = 0; i < entries.length; i++) {
@@ -967,6 +1031,12 @@ export function showCatalogRoutine(
             if (!matchesName) continue;
             const bdir = join(domainDir, bname);
             if (!existsSync(join(bdir, "manifest.json"))) continue;
+            const treeTrust = checkTrustedPosixCatalogTree(bdir);
+            if (treeTrust.ok === false) {
+              const msg = `untrusted catalog bundle "${bdir}" (${treeTrust.path} ${treeTrust.reason})`;
+              process.stderr.write(`warning: refusing ${msg}\n`);
+              return { ok: false, code: "untrusted-catalog-entry", message: msg };
+            }
             const checked = loadValidatedBundle(domain, bname, bdir);
             if (!checked.ok) {
               return { ok: false, code: checked.code, message: checked.message };
