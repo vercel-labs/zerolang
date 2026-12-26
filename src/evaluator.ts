@@ -3046,12 +3046,14 @@ function projectVerifyCommand(args: readonly string[]): number {
         JSON.stringify({
           ok: true,
           code: report.code,
+          verdict: report.verdict,
           project: report.project,
           target: report.target,
           abi: report.abi,
           ranges,
           cached_ranges: report.cached_ranges,
           verified_ranges: report.verified_ranges,
+          waived_ranges: report.waived_ranges ?? 0,
         }) + "\n",
       );
     } else {
