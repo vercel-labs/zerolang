@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -655,6 +655,7 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
   if (!r27.ok) assert.equal(r27.code, "win32-arm64-self-verified-iat-call");
 
   // 28. Security hardening: check_out_buf on x1, copy x1 -> x4, overwrite x1 with sp, then ReadFile -> MUST FAIL CLOSED
+  const realCheckOutBuf = WIN32_ARM64_SHIM_CHUNKS.find((c) => c.name === "check_out_buf")!;
   const checkOutStub: Win32Arm64ShimChunk = {
     name: "check_out_buf",
     rva: 0x1740,
@@ -664,7 +665,7 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
     hex: "00 00 80 d2  c0 03 5f d6",
   };
   const badReadOverwrite: Win32Arm64ShimChunk[] = [
-    checkOutStub,
+    realCheckOutBuf,
     {
       name: "bad_read_overwrite",
       rva: 0x1480,
@@ -713,7 +714,7 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
 
   // 29. Security hardening: check_out_buf on x1, copy x1 -> x4, overwrite x1 with sp, then BCryptGenRandom -> MUST FAIL CLOSED
   const badRngOverwrite: Win32Arm64ShimChunk[] = [
-    checkOutStub,
+    realCheckOutBuf,
     {
       name: "bad_rng_overwrite",
       rva: 0x1c40,
@@ -809,7 +810,7 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
 
   // 30. Security hardening: check_out_buf(x1, 48), copy x1 -> x4, overwrite x1 with sp, then stp [x1, #0] -> MUST FAIL CLOSED
   const badStoreOverwrite: Win32Arm64ShimChunk[] = [
-    checkOutStub,
+    realCheckOutBuf,
     {
       name: "bad_store_overwrite",
       rva: 0x3100,
@@ -840,7 +841,7 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
 
   // 31. Phase 12 Winsock2 security: check_out_buf(x1, x2), copy x1 -> x4, overwrite x1 with sp, then recv(x0, x1, x2, 0) -> MUST FAIL CLOSED
   const badRecvOverwrite: Win32Arm64ShimChunk[] = [
-    checkOutStub,
+    realCheckOutBuf,
     {
       name: "bad_recv_overwrite",
       rva: 0x1580,
@@ -870,6 +871,209 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
   });
   assert.equal(r31.ok, false);
   if (!r31.ok) assert.equal(r31.code, "win32-arm64-call-may-clobber-frame");
+
+  // 31b..31e. ARM64 clamp exemption MUST invalidate output-buffer proof on any `csel` that can increase x2!
+  const makeClampRecvChunk = (name: string, cmpHex: string, cselHex: string): Win32Arm64ShimChunk[] => [
+    realCheckOutBuf,
+    {
+      name,
+      rva: 0x1580,
+      slotIndex: 1,
+      unwind: "frame-fp-32-ehandler",
+      hex: `
+        fd 7b be a9 ; 1580: stp x29, x30, [sp, #-0x20]!
+        fd 03 00 91 ; 1584: mov x29, sp
+        6e 00 00 94 ; 1588: bl +0x1b8 -> 0x1740 (check_out_buf)
+        40 01 00 b5 ; 158c: cbnz x0, +0x28 -> 0x15b4 (.done)
+        e3 7b 00 32 ; 1590: mov w3, #0x7fffffff
+        ${cmpHex}   ; 1594: cmp or nop
+        ${cselHex}  ; 1598: csel
+        03 00 80 52 ; 159c: mov w3, #0
+        d0 00 00 f0 ; 15a0: adrp x16, +0x1b000 -> 0x1C000
+        10 f6 40 f9 ; 15a4: ldr x16, [x16, #0x1e8] (recv)
+        00 02 3f d6 ; 15a8: blr x16
+        1f 20 03 d5 ; 15ac: nop
+        1f 20 03 d5 ; 15b0: nop
+        bf 03 00 91 ; 15b4: mov sp, x29
+        fd 7b c2 a8 ; 15b8: ldp x29, x30, [sp], #0x20
+        c0 03 5f d6 ; 15bc: ret
+      `,
+    },
+  ];
+  // 31b: `csel x2, x3, x2, lo` picks 0x7fffffff when x2 < 0x7fffffff (INCREASES length!)
+  const r31b = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_read"],
+    chunks: makeClampRecvChunk("bad_clamp_lo", "5f 00 03 eb", "62 30 82 9a"),
+  });
+  assert.equal(r31b.ok, false, "csel x2, x3, x2, lo increases length and must fail closed");
+  if (!r31b.ok) assert.equal(r31b.code, "win32-arm64-call-may-clobber-frame");
+
+  // 31c: `csel x2, x2, x3, hi` (swapped operands) picks 0x7fffffff when x2 <= 0x7fffffff!
+  const r31c = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_read"],
+    chunks: makeClampRecvChunk("bad_clamp_swap", "5f 00 03 eb", "42 80 83 9a"),
+  });
+  assert.equal(r31c.ok, false, "csel x2, x2, x3, hi increases length and must fail closed");
+  if (!r31c.ok) assert.equal(r31c.code, "win32-arm64-call-may-clobber-frame");
+
+  // 31d: `csel x2, x3, x2, hi` WITHOUT preceding `cmp x2, x3` (stale flags!)
+  const r31d = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_read"],
+    chunks: makeClampRecvChunk("bad_clamp_nocmp", "1f 20 03 d5", "62 80 82 9a"),
+  });
+  assert.equal(r31d.ok, false, "csel without preceding cmp x2, x3 must fail closed");
+  if (!r31d.ok) assert.equal(r31d.code, "win32-arm64-call-may-clobber-frame");
+
+  // 31e: Positive control: `cmp x2, x3; csel x2, x3, x2, hi` (true downward clamp) MUST PASS!
+  const r31e = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_read"],
+    chunks: makeClampRecvChunk("good_clamp_hi", "5f 00 03 eb", "62 80 82 9a"),
+  });
+  assert.equal(r31e.ok, true, r31e.ok ? "" : `valid downward clamp must pass: ${r31e.code}: ${r31e.message}`);
+
+  // 31f. Negative ADRP page offset (`adrp x16, -0xFFFE5000` from page 0x1000 -> -0xFFFE4000, whose low 32 bits
+  //      truncate to 0x1C000!) MUST NOT pass pinned-IAT verification!
+  const badAdrpWrap: Win32Arm64ShimChunk[] = [
+    {
+      name: "bad_adrp_wrap",
+      rva: 0x1400,
+      slotIndex: 0,
+      unwind: "frame-fp-16-ehandler",
+      hex: `
+        fd 7b bf a9 ; 1400: stp x29, x30, [sp, #-0x10]!
+        fd 03 00 91 ; 1404: mov x29, sp
+        d0 00 80 f0 ; 1408: adrp x16, -0xFFFE5000 (-> -0xFFFE4000, low 32 bits = 0x1C000!)
+        10 02 40 f9 ; 140c: ldr x16, [x16, #0]
+        00 02 3f d6 ; 1410: blr x16
+        bf 03 00 91 ; 1414: mov sp, x29
+        fd 7b c1 a8 ; 1418: ldp x29, x30, [sp], #0x10
+        c0 03 5f d6 ; 141c: ret
+      `,
+    },
+  ];
+  const r31f = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: badAdrpWrap });
+  assert.equal(r31f.ok, false, "signed 33-bit ADRP wrapping mod 2^32 onto 0x1C000 must be rejected");
+  if (!r31f.ok) assert.equal(r31f.code, "win32-arm64-unpinned-indirect-call");
+
+  // 31g. Caller-supplied chunk named `check_out_buf` with forged bytes (`mov x0, #0; ret`) at canonical RVA 0x1740
+  //      MUST NOT forge an output-buffer proof for direct store or `recv`!
+  const forgedCheckOutStore: Win32Arm64ShimChunk[] = [
+    checkOutStub,
+    {
+      name: "forged_store_caller",
+      rva: 0x3100,
+      slotIndex: -1,
+      unwind: "frame-fp-16-ehandler",
+      kind: "self_verified",
+      hex: `
+        fd 7b bf a9 ; 3100: stp x29, x30, [sp, #-0x10]!
+        fd 03 00 91 ; 3104: mov x29, sp
+        02 02 80 d2 ; 3108: mov x2, #16
+        8d f9 ff 97 ; 310c: bl -0x19cc -> 0x1740 (forged check_out_buf!)
+        60 00 00 b5 ; 3110: cbnz x0, +0x0c -> 311c (.done)
+        24 14 00 a9 ; 3114: stp x4, x5, [x1, #0]
+        00 00 80 d2 ; 3118: mov x0, #0
+        bf 03 00 91 ; 311c: mov sp, x29
+        fd 7b c1 a8 ; 3120: ldp x29, x30, [sp], #0x10
+        c0 03 5f d6 ; 3124: ret
+      `,
+    },
+  ];
+  const r31g = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit"], chunks: forgedCheckOutStore });
+  assert.equal(r31g.ok, false, "forged check_out_buf bytes must not establish output-buffer proof");
+
+  // 31h. Caller-supplied chunk named `check_out_buf` placed at a non-canonical RVA (0x1600)
+  //      MUST NOT forge an output-buffer proof even with canonical bytes!
+  const forgedCheckOutAltRva: Win32Arm64ShimChunk[] = [
+    { ...realCheckOutBuf, rva: 0x1600 },
+    {
+      name: "forged_altrva_caller",
+      rva: 0x1580,
+      slotIndex: 1,
+      unwind: "frame-fp-32-ehandler",
+      hex: `
+        fd 7b be a9 ; 1580: stp x29, x30, [sp, #-0x20]!
+        fd 03 00 91 ; 1584: mov x29, sp
+        1e 00 00 94 ; 1588: bl +0x78 -> 0x1600 (non-canonical RVA named check_out_buf!)
+        00 01 00 b5 ; 158c: cbnz x0, +0x20 -> 15ac (.done)
+        03 00 80 52 ; 1590: mov w3, #0
+        d0 00 00 f0 ; 1594: adrp x16, +0x1b000 -> 0x1C000
+        10 f6 40 f9 ; 1598: ldr x16, [x16, #0x1e8] (recv)
+        00 02 3f d6 ; 159c: blr x16
+        1f 20 03 d5 ; 15a0: nop
+        1f 20 03 d5 ; 15a4: nop
+        1f 20 03 d5 ; 15a8: nop
+        bf 03 00 91 ; 15ac: mov sp, x29
+        fd 7b c2 a8 ; 15b0: ldp x29, x30, [sp], #0x20
+        c0 03 5f d6 ; 15b4: ret
+      `,
+    },
+  ];
+  const r31h = verifyWin32Arm64AbiSeam({ allowedHostSlots: ["host_exit", "host_read"], chunks: forgedCheckOutAltRva });
+  assert.equal(r31h.ok, false, "non-canonical RVA named check_out_buf must not establish output-buffer proof");
+
+  // 31i..31n. Strict canonical prologue/epilogue matching in `verifyWin32Arm64AbiSeam` and `extractWin32Arm64CoreUnwindEntries`.
+  const looseFrameCases: readonly { label: string; unwind: "frame-fp-16-ehandler" | "frame-fp-x19x20-32"; hex: string }[] = [
+    {
+      label: "swapped prolog stp x30, x29, [sp, #-16]!",
+      unwind: "frame-fp-16-ehandler",
+      hex: "fe 77 bf a9  fd 03 00 91  bf 03 00 91  fd 7b c1 a8  c0 03 5f d6",
+    },
+    {
+      label: "extended-reg prolog add x29, sp, x0",
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9  fd 63 20 8b  bf 03 00 91  fd 7b c1 a8  c0 03 5f d6",
+    },
+    {
+      label: "extended-reg epilog add sp, x29, x0",
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9  fd 03 00 91  bf 63 20 8b  fd 7b c1 a8  c0 03 5f d6",
+    },
+    {
+      label: "pre-indexed epilog ldp x29, x30, [sp, #+16]!",
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9  fd 03 00 91  bf 03 00 91  fd 7b c1 a9  c0 03 5f d6",
+    },
+    {
+      label: "swapped epilog ldp x30, x29, [sp], #16",
+      unwind: "frame-fp-16-ehandler",
+      hex: "fd 7b bf a9  fd 03 00 91  bf 03 00 91  fe 77 c1 a8  c0 03 5f d6",
+    },
+    {
+      label: "swapped x20/x19 prolog stp x20, x19, [sp, #16]",
+      unwind: "frame-fp-x19x20-32",
+      hex: "fd 7b be a9  f4 4f 01 a9  fd 03 00 91  bf 03 00 91  f3 53 41 a9  fd 7b c2 a8  c0 03 5f d6",
+    },
+    {
+      label: "swapped x20/x19 epilog ldp x20, x19, [sp, #16]",
+      unwind: "frame-fp-x19x20-32",
+      hex: "fd 7b be a9  f3 53 01 a9  fd 03 00 91  bf 03 00 91  f4 4f 41 a9  fd 7b c2 a8  c0 03 5f d6",
+    },
+  ];
+  for (let li = 0; li < looseFrameCases.length; li++) {
+    const tc = looseFrameCases[li]!;
+    const res = verifyWin32Arm64AbiSeam({
+      allowedHostSlots: ["host_exit"],
+      chunks: [{ name: "bad_frame_" + String(li), rva: 0x1400, slotIndex: 0, unwind: tc.unwind, hex: tc.hex }],
+    });
+    assert.equal(res.ok, false, `loose canonical frame (${tc.label}) must be rejected`);
+  }
+
+  // `extractWin32Arm64CoreUnwindEntries` must also reject `add sp, sp, x0` before `ret` and pre-index `ldp x29,x30,[sp,#16]!`.
+  const badCoreAddSpReg = [
+    0xfd, 0x7b, 0xbf, 0xa9, // stp x29, x30, [sp, #-16]!
+    0xfd, 0x03, 0x00, 0x91, // mov x29, sp
+    0xff, 0x63, 0x20, 0x8b, // add sp, sp, x0 (dynamic SP mutation!)
+    0xc0, 0x03, 0x5f, 0xd6, // ret
+  ];
+  assert.equal(extractWin32Arm64CoreUnwindEntries(badCoreAddSpReg).ok, false, "dynamic add sp, sp, x0 must be rejected");
+  const badCorePreLdp = [
+    0xfd, 0x7b, 0xbf, 0xa9, // stp x29, x30, [sp, #-16]!
+    0xfd, 0x03, 0x00, 0x91, // mov x29, sp
+    0xfd, 0x7b, 0xc1, 0xa9, // ldp x29, x30, [sp, #+16]! (pre-index!)
+    0xc0, 0x03, 0x5f, 0xd6, // ret
+  ];
+  assert.equal(extractWin32Arm64CoreUnwindEntries(badCorePreLdp).ok, false, "pre-indexed ldp x29,x30,[sp,#16]! must be rejected");
 
   // 32. Phase 12 Winsock2 security: WSAPoll(sp, 1, 0) with stack pointer x0 -> MUST FAIL CLOSED
   const badWsaPollStack: Win32Arm64ShimChunk[] = [
@@ -928,16 +1132,15 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
   assert.equal(r33.ok, false);
   if (!r33.ok) assert.equal(r33.code, "win32-arm64-call-may-clobber-frame");
 
-  // 34. Calling read_file_checked with x1 pointing at caller's saved FP/LR (`mov x1, sp`) MUST fail closed
-  const readFileHelperStub: Win32Arm64ShimChunk = {
-    name: "read_file_checked",
-    rva: 0x2520,
-    slotIndex: -1,
-    unwind: "leaf",
-    hex: "c0 03 5f d6",
-  };
+  // 34. Calling genuine `read_file_checked` with x1 pointing at caller's saved FP/LR (`mov x1, sp`) MUST fail closed
+  const realReadFileHelper = WIN32_ARM64_SHIM_CHUNKS.find((c) => c.name === "read_file_checked")!;
+  const realMapWin32Err = WIN32_ARM64_SHIM_CHUNKS.find((c) => c.name === "map_win32_err")!;
+  const realMapWin32ErrFs = WIN32_ARM64_SHIM_CHUNKS.find((c) => c.name === "map_win32_err_fs")!;
   const badReadFileHelperSp: Win32Arm64ShimChunk[] = [
-    readFileHelperStub,
+    realCheckOutBuf,
+    realMapWin32Err,
+    realMapWin32ErrFs,
+    realReadFileHelper,
     {
       name: "bad_read_file_helper_sp",
       rva: 0x1480,
@@ -962,16 +1165,15 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
   assert.equal(r34.ok, false);
   if (!r34.ok) assert.equal(r34.code, "win32-arm64-call-may-clobber-frame");
 
-  // 35. Calling read_sock_checked with x1 pointing at caller's saved FP/LR (`mov x1, sp`) MUST fail closed
-  const readSockHelperStub: Win32Arm64ShimChunk = {
-    name: "read_sock_checked",
-    rva: 0x1580,
-    slotIndex: -1,
-    unwind: "leaf",
-    hex: "c0 03 5f d6",
-  };
+  // 35. Calling genuine `read_sock_checked` with x1 pointing at caller's saved FP/LR (`mov x1, sp`) MUST fail closed
+  const realReadSockHelper = WIN32_ARM64_SHIM_CHUNKS.find((c) => c.name === "read_sock_checked")!;
+  const realWsaErrRet = WIN32_ARM64_SHIM_CHUNKS.find((c) => c.name === "wsa_err_ret")!;
+  const realMapWsaErr = WIN32_ARM64_SHIM_CHUNKS.find((c) => c.name === "map_wsa_err")!;
   const badReadSockHelperSp: Win32Arm64ShimChunk[] = [
-    readSockHelperStub,
+    realCheckOutBuf,
+    realMapWsaErr,
+    realWsaErrRet,
+    realReadSockHelper,
     {
       name: "bad_read_sock_helper_sp",
       rva: 0x1480,
@@ -998,8 +1200,10 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
 
   // 36. Calling check_out_buf(x1, x2), then clobbering x1 with sp before bl read_file_checked MUST fail closed
   const badReadFileHelperClobber: Win32Arm64ShimChunk[] = [
-    checkOutStub,
-    readFileHelperStub,
+    realCheckOutBuf,
+    realMapWin32Err,
+    realMapWin32ErrFs,
+    realReadFileHelper,
     {
       name: "bad_read_file_helper_clobber",
       rva: 0x1480,
@@ -2410,3 +2614,152 @@ test(
     }
   },
 );
+
+test("ARM64 unwind sequence validator refreshes FP on register restores before set_fp / add_fp", (t) => {
+  const ccProbe = spawnSync("clang", ["--version"], { encoding: "utf8" });
+  if (ccProbe.status !== 0) {
+    t.skip("clang not available on host");
+    return;
+  }
+  const src = readFileSync("native/guest-exec-win32.c", "utf8");
+  const extractFn = (sig: string): string => {
+    const start = src.indexOf(sig);
+    assert.ok(start >= 0, `could not locate ${sig} in native/guest-exec-win32.c`);
+    const bodyOpen = src.indexOf("{", start);
+    assert.ok(bodyOpen >= 0);
+    let depth = 0;
+    let end = -1;
+    for (let i = bodyOpen; i < src.length; i++) {
+      if (src[i] === "{") depth++;
+      else if (src[i] === "}") {
+        depth--;
+        if (depth === 0) {
+          end = i + 1;
+          break;
+        }
+      }
+    }
+    assert.ok(end > bodyOpen, `unterminated function ${sig}`);
+    return src.slice(start, end);
+  };
+
+  const fnRangeValid = extractFn("static bool is_local_stack_range_valid(");
+  const fnValidateSeq = extractFn("static bool validate_arm64_unwind_sequence(");
+  const harness = `
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+typedef struct {
+  uint64_t Sp;
+  uint64_t Fp;
+} CONTEXT;
+
+${fnRangeValid}
+
+${fnValidateSeq}
+
+int main(void) {
+  static uint8_t local_stack[16 * 4096];
+  memset(local_stack, 0, sizeof(local_stack));
+  bool page_valid[16];
+  for (int i = 0; i < 16; i++) page_valid[i] = true;
+  uint64_t lo = (uint64_t)(uintptr_t)local_stack;
+  uint64_t hi = lo + sizeof(local_stack);
+
+  CONTEXT walk;
+  walk.Sp = lo + 256;
+  walk.Fp = lo + 512; // Valid initial FP inside local_stack
+
+  // Write an out-of-bounds attacker FP at [Sp + 0] and [Sp + 8]
+  uint64_t bad_fp = 0x1000ULL;
+  memcpy(local_stack + 256, &bad_fp, sizeof(bad_fp));
+  memcpy(local_stack + 264, &bad_fp, sizeof(bad_fp));
+
+  // 1. save_fplr [sp+0] (0x40) -> set_fp (0xE1) -> end (0xE4): MUST reject OOB restored FP!
+  const uint8_t c1[] = { 0x40, 0xE1, 0xE4 };
+  if (validate_arm64_unwind_sequence(c1, sizeof(c1), 0, &walk, lo, hi, page_valid)) {
+    fprintf(stderr, "FAIL: save_fplr + set_fp reused stale FP\\n");
+    return 1;
+  }
+
+  // 2. save_fplr_x [sp, #-16]! (0x81) -> add_fp #16 (0xE2, 0x02) -> end (0xE4): MUST reject!
+  const uint8_t c2[] = { 0x81, 0xE2, 0x02, 0xE4 };
+  if (validate_arm64_unwind_sequence(c2, sizeof(c2), 0, &walk, lo, hi, page_valid)) {
+    fprintf(stderr, "FAIL: save_fplr_x + add_fp reused stale FP\\n");
+    return 2;
+  }
+
+  // 3. save_regp x29,x30 [sp+0] (X=10: 0xCA, 0x80) -> set_fp (0xE1) -> end (0xE4): MUST reject!
+  const uint8_t c3[] = { 0xCA, 0x80, 0xE1, 0xE4 };
+  if (validate_arm64_unwind_sequence(c3, sizeof(c3), 0, &walk, lo, hi, page_valid)) {
+    fprintf(stderr, "FAIL: save_regp(x29,x30) + set_fp reused stale FP\\n");
+    return 3;
+  }
+
+  // 4. save_regp x28,x29 [sp+0] (X=9: 0xCA, 0x40 -> x29 at [sp+8]) -> set_fp -> end: MUST reject!
+  const uint8_t c4[] = { 0xCA, 0x40, 0xE1, 0xE4 };
+  if (validate_arm64_unwind_sequence(c4, sizeof(c4), 0, &walk, lo, hi, page_valid)) {
+    fprintf(stderr, "FAIL: save_regp(x28,x29) + set_fp reused stale FP\\n");
+    return 4;
+  }
+
+  // 5. save_reg x29 [sp+0] (X=10: 0xD2, 0x80) -> set_fp -> end: MUST reject!
+  const uint8_t c5[] = { 0xD2, 0x80, 0xE1, 0xE4 };
+  if (validate_arm64_unwind_sequence(c5, sizeof(c5), 0, &walk, lo, hi, page_valid)) {
+    fprintf(stderr, "FAIL: save_reg(x29) + set_fp reused stale FP\\n");
+    return 5;
+  }
+
+  // 6. save_reg_x x29 [sp, #-8]! (X=10: 0xD5, 0x40) -> set_fp -> end: MUST reject!
+  const uint8_t c6[] = { 0xD5, 0x40, 0xE1, 0xE4 };
+  if (validate_arm64_unwind_sequence(c6, sizeof(c6), 0, &walk, lo, hi, page_valid)) {
+    fprintf(stderr, "FAIL: save_reg_x(x29) + set_fp reused stale FP\\n");
+    return 6;
+  }
+
+  // 7. save_lrpair x29,x30 [sp+0] (X=5: 0xD7, 0x40) -> set_fp -> end: MUST reject!
+  const uint8_t c7[] = { 0xD7, 0x40, 0xE1, 0xE4 };
+  if (validate_arm64_unwind_sequence(c7, sizeof(c7), 0, &walk, lo, hi, page_valid)) {
+    fprintf(stderr, "FAIL: save_lrpair(x29,x30) + set_fp reused stale FP\\n");
+    return 7;
+  }
+
+  // 8. Positive control: canonical set_fp BEFORE save_fplr_x (even with unrelocated guest FP on stack) MUST pass!
+  const uint8_t c8[] = { 0xE1, 0x81, 0xE4 };
+  if (!validate_arm64_unwind_sequence(c8, sizeof(c8), 0, &walk, lo, hi, page_valid)) {
+    fprintf(stderr, "FAIL: canonical set_fp + save_fplr_x should pass\\n");
+    return 8;
+  }
+
+  // 9. Positive control: save_fplr restoring a valid in-window FP followed by set_fp MUST pass!
+  uint64_t good_fp = lo + 1024;
+  memcpy(local_stack + 256, &good_fp, sizeof(good_fp));
+  if (!validate_arm64_unwind_sequence(c1, sizeof(c1), 0, &walk, lo, hi, page_valid)) {
+    fprintf(stderr, "FAIL: save_fplr(valid_fp) + set_fp should pass\\n");
+    return 9;
+  }
+
+  return 0;
+}
+`;
+  const tmp = mkdtempSync(join(tmpdir(), "zero-arm64-unwind-test-"));
+  try {
+    const cPath = join(tmp, "unwind_test.c");
+    const binPath = join(tmp, process.platform === "win32" ? "unwind_test.exe" : "unwind_test");
+    writeFileSync(cPath, harness);
+    const comp = spawnSync("clang", ["-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", cPath, "-o", binPath], {
+      encoding: "utf8",
+    });
+    assert.equal(comp.status, 0, `clang compile failed: ${comp.stderr}`);
+    const run = spawnSync(binPath, [], { encoding: "utf8" });
+    assert.equal(
+      run.status,
+      0,
+      `unwind harness failed (exit ${String(run.status)}): ${run.stderr ?? run.error?.message ?? ""}`,
+    );
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

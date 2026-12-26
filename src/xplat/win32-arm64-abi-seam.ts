@@ -257,6 +257,8 @@ type CfgState = {
   pendingOutBufCheck: boolean;
   /** True when `x3` holds constant `0x7fffffff` for clamping `x2` downward via `csel`. */
   x3IsMaxInt32: boolean;
+  /** True when NZCV flags hold the exact 64-bit unsigned comparison `cmp x2, x3` with no intervening mutation. */
+  flagsCmpX2X3: boolean;
   regOrigins: Map<string, RegOrigin>;
   /** Pointer origins spilled into framed local stack slots `[savedEnd, expectedFrameBytes)`. */
   spilledOrigins: Map<number, RegOrigin>;
@@ -276,6 +278,7 @@ function cloneCfgState(s: CfgState): CfgState {
     pendingOutBufLen: s.pendingOutBufLen,
     pendingOutBufCheck: s.pendingOutBufCheck,
     x3IsMaxInt32: s.x3IsMaxInt32,
+    flagsCmpX2X3: s.flagsCmpX2X3,
     regOrigins: new Map<string, RegOrigin>(s.regOrigins),
     spilledOrigins: new Map<number, RegOrigin>(s.spilledOrigins),
     smallBoundedRegs: new Map<string, number>(s.smallBoundedRegs),
@@ -342,6 +345,11 @@ function mergeCfgState(target: CfgState, incoming: CfgState): boolean {
   const nextMax = target.x3IsMaxInt32 && incoming.x3IsMaxInt32;
   if (nextMax !== target.x3IsMaxInt32) {
     target.x3IsMaxInt32 = nextMax;
+    changed = true;
+  }
+  const nextFlagsCmp = target.flagsCmpX2X3 && incoming.flagsCmpX2X3;
+  if (nextFlagsCmp !== target.flagsCmpX2X3) {
+    target.flagsCmpX2X3 = nextFlagsCmp;
     changed = true;
   }
   const keys = new Set<string>();
@@ -418,70 +426,132 @@ function isUnconditionalDirectBranch(opName: string): boolean {
 function isMovSpFromFp(ins: DecodedInsn): boolean {
   return (
     (ins.opName === "mov" || ins.opName === "add") &&
+    ins.opWidth === 64 &&
     ins.dstReg === "sp" &&
     ins.srcReg === "x29" &&
-    (ins.immediate === null || ins.immediate === 0)
+    ins.srcReg2 === null &&
+    (ins.src2Modifier === null || ins.src2Modifier === undefined) &&
+    (ins.immediate === null || ins.immediate === 0) &&
+    ins.readsRegs.length === 1 &&
+    ins.readsRegs[0] === "x29" &&
+    ins.writesRegs.length === 1 &&
+    ins.writesRegs[0] === "sp"
   );
 }
 
 function isMovFpFromSp(ins: DecodedInsn): boolean {
   return (
     (ins.opName === "mov" || ins.opName === "add") &&
+    ins.opWidth === 64 &&
     ins.dstReg === "x29" &&
     ins.srcReg === "sp" &&
-    (ins.immediate === null || ins.immediate === 0)
+    ins.srcReg2 === null &&
+    (ins.src2Modifier === null || ins.src2Modifier === undefined) &&
+    (ins.immediate === null || ins.immediate === 0) &&
+    ins.readsRegs.length === 1 &&
+    ins.readsRegs[0] === "sp" &&
+    ins.writesRegs.length === 1 &&
+    ins.writesRegs[0] === "x29"
   );
 }
 
 function isStpFpLrPre(ins: DecodedInsn, frameBytes: number): boolean {
   return (
     ins.opName === "stp" &&
-    ins.readsRegs.includes("x29") &&
-    ins.readsRegs.includes("x30") &&
-    ins.writesRegs.includes("sp") &&
-    ins.memAccess.length > 0 &&
+    ins.opWidth === 64 &&
+    ins.writeback === "pre" &&
+    ins.immediate === -frameBytes &&
+    ins.srcReg === "x29" &&
+    ins.srcReg2 === "x30" &&
+    ins.readsRegs.length === 3 &&
+    ins.readsRegs[0] === "x29" &&
+    ins.readsRegs[1] === "x30" &&
+    ins.readsRegs[2] === "sp" &&
+    ins.writesRegs.length === 1 &&
+    ins.writesRegs[0] === "sp" &&
+    ins.memAccess.length === 2 &&
     ins.memAccess[0]!.base === "sp" &&
     ins.memAccess[0]!.index === null &&
-    ins.memAccess[0]!.disp === -frameBytes
+    ins.memAccess[0]!.width === 8 &&
+    ins.memAccess[0]!.disp === -frameBytes &&
+    ins.memAccess[1]!.base === "sp" &&
+    ins.memAccess[1]!.index === null &&
+    ins.memAccess[1]!.width === 8 &&
+    ins.memAccess[1]!.disp === -frameBytes + 8
   );
 }
 
 function isLdpFpLrPost(ins: DecodedInsn, frameBytes: number): boolean {
   return (
     ins.opName === "ldp" &&
-    ins.writesRegs.includes("x29") &&
-    ins.writesRegs.includes("x30") &&
-    ins.writesRegs.includes("sp") &&
-    ins.memAccess.length > 0 &&
+    ins.opWidth === 64 &&
+    ins.writeback === "post" &&
+    ins.immediate === frameBytes &&
+    ins.dstReg === "x29" &&
+    ins.srcReg2 === "x30" &&
+    ins.readsRegs.length === 1 &&
+    ins.readsRegs[0] === "sp" &&
+    ins.writesRegs.length === 3 &&
+    ins.writesRegs[0] === "x29" &&
+    ins.writesRegs[1] === "x30" &&
+    ins.writesRegs[2] === "sp" &&
+    ins.memAccess.length === 2 &&
     ins.memAccess[0]!.base === "sp" &&
     ins.memAccess[0]!.index === null &&
-    ins.immediate === frameBytes
+    ins.memAccess[0]!.width === 8 &&
+    ins.memAccess[0]!.disp === 0 &&
+    ins.memAccess[1]!.base === "sp" &&
+    ins.memAccess[1]!.index === null &&
+    ins.memAccess[1]!.width === 8 &&
+    ins.memAccess[1]!.disp === 8
   );
 }
 
 function isStpX19X20At16(ins: DecodedInsn): boolean {
   return (
     ins.opName === "stp" &&
-    ins.readsRegs.includes("x19") &&
-    ins.readsRegs.includes("x20") &&
-    !ins.writesRegs.includes("sp") &&
-    ins.memAccess.length > 0 &&
+    ins.opWidth === 64 &&
+    ins.writeback === "none" &&
+    ins.srcReg === "x19" &&
+    ins.srcReg2 === "x20" &&
+    ins.readsRegs.length === 3 &&
+    ins.readsRegs[0] === "x19" &&
+    ins.readsRegs[1] === "x20" &&
+    ins.readsRegs[2] === "sp" &&
+    ins.writesRegs.length === 0 &&
+    ins.memAccess.length === 2 &&
     ins.memAccess[0]!.base === "sp" &&
     ins.memAccess[0]!.index === null &&
-    ins.memAccess[0]!.disp === 16
+    ins.memAccess[0]!.width === 8 &&
+    ins.memAccess[0]!.disp === 16 &&
+    ins.memAccess[1]!.base === "sp" &&
+    ins.memAccess[1]!.index === null &&
+    ins.memAccess[1]!.width === 8 &&
+    ins.memAccess[1]!.disp === 24
   );
 }
 
 function isLdpX19X20At16(ins: DecodedInsn): boolean {
   return (
     ins.opName === "ldp" &&
-    ins.writesRegs.includes("x19") &&
-    ins.writesRegs.includes("x20") &&
-    !ins.writesRegs.includes("sp") &&
-    ins.memAccess.length > 0 &&
+    ins.opWidth === 64 &&
+    ins.writeback === "none" &&
+    ins.dstReg === "x19" &&
+    ins.srcReg2 === "x20" &&
+    ins.readsRegs.length === 1 &&
+    ins.readsRegs[0] === "sp" &&
+    ins.writesRegs.length === 2 &&
+    ins.writesRegs[0] === "x19" &&
+    ins.writesRegs[1] === "x20" &&
+    ins.memAccess.length === 2 &&
     ins.memAccess[0]!.base === "sp" &&
     ins.memAccess[0]!.index === null &&
-    ins.memAccess[0]!.disp === 16
+    ins.memAccess[0]!.width === 8 &&
+    ins.memAccess[0]!.disp === 16 &&
+    ins.memAccess[1]!.base === "sp" &&
+    ins.memAccess[1]!.index === null &&
+    ins.memAccess[1]!.width === 8 &&
+    ins.memAccess[1]!.disp === 24
   );
 }
 
@@ -797,6 +867,29 @@ function checkIatCallFrameSafety(
   return { ok: true };
 }
 
+function sha256BytesHex(bytes: readonly number[]): string {
+  const buf = new Uint8Array(bytes.length);
+  for (let i = 0; i < bytes.length; i++) buf[i] = bytes[i]! & 0xff;
+  return createHash("sha256").update(buf).digest("hex");
+}
+
+/**
+ * Canonical `(rva -> { name, sha256 })` identity map for every built-in audited Win32 ARM64 shim
+ * chunk. Helper identities (such as `check_out_buf` and `safeCallees`) are bound strictly to
+ * verified `(rva, sha256)` code identity rather than caller-supplied chunk names.
+ */
+function buildCanonicalHelperIdentityMap(): ReadonlyMap<number, { readonly name: string; readonly sha256: string }> {
+  const map = new Map<number, { readonly name: string; readonly sha256: string }>();
+  for (let i = 0; i < WIN32_ARM64_SHIM_CHUNKS.length; i++) {
+    const ch = WIN32_ARM64_SHIM_CHUNKS[i]!;
+    const bytes = parseWin32Arm64ShimChunkBytes(ch);
+    map.set(ch.rva, { name: ch.name, sha256: sha256BytesHex(bytes) });
+  }
+  return map;
+}
+const CANONICAL_HELPER_BY_RVA: ReadonlyMap<number, { readonly name: string; readonly sha256: string }> =
+  buildCanonicalHelperIdentityMap();
+
 /**
  * Statically verifies the Windows ARM64 (`win32-aarch64`) audited host shim under `--abi-seam`.
  */
@@ -811,7 +904,8 @@ export function verifyWin32Arm64AbiSeam(
   const allowedImportSet = new Set<string>(allowRes.importNames);
   const chunks = opts.chunks ?? WIN32_ARM64_SHIM_CHUNKS;
 
-  // Build map of valid internal helper call targets (`bl` targets) and their names.
+  // Build map of valid internal helper call targets (`bl` targets) bound strictly to verified
+  // canonical `(rva, sha256)` code identity (never trusting caller-supplied `ch.name`).
   const isChunkActive = (ch: Win32Arm64ShimChunk): boolean => {
     if (ch.slotIndex >= 0) {
       if (enabledSlots.has(ch.slotIndex)) return true;
@@ -825,6 +919,7 @@ export function verifyWin32Arm64AbiSeam(
     return true;
   };
   const allowedCallNameByRva = new Map<number, string>([[WIN32_ARM64_LAYOUT.coreRva, "core_main"]]);
+  const verifiedHelperNameByRva = new Map<number, string>([[WIN32_ARM64_LAYOUT.coreRva, "core_main"]]);
   const seenActiveNames = new Set<string>(["core_main"]);
   const directWritesByRva = new Map<number, Set<string>>();
   const directCalleesByRva = new Map<number, Set<number>>();
@@ -851,6 +946,17 @@ export function verifyWin32Arm64AbiSeam(
     }
     seenActiveNames.add(ch.name);
     allowedCallNameByRva.set(ch.rva, ch.name);
+    const canon = CANONICAL_HELPER_BY_RVA.get(ch.rva);
+    if (canon !== undefined) {
+      try {
+        const chBytes = parseWin32Arm64ShimChunkBytes(ch);
+        if (sha256BytesHex(chBytes) === canon.sha256) {
+          verifiedHelperNameByRva.set(ch.rva, canon.name);
+        }
+      } catch {
+        // Malformed hex fails closed in the per-chunk verification loop below.
+      }
+    }
   }
   // Pre-compute transitive GPR writes per active shim helper keyed by chunk RVA so callers
   // keep proven pointer origins on caller-saved registers statically proved untouched by a
@@ -1152,6 +1258,7 @@ export function verifyWin32Arm64AbiSeam(
       pendingOutBufLen: 0,
       pendingOutBufCheck: false,
       x3IsMaxInt32: false,
+      flagsCmpX2X3: false,
       regOrigins: initOrigins,
       spilledOrigins: new Map<number, RegOrigin>(),
       smallBoundedRegs: new Map<string, number>(),
@@ -1235,6 +1342,7 @@ export function verifyWin32Arm64AbiSeam(
         next.pendingOutBufLen = 0;
         next.pendingOutBufCheck = false;
         next.x3IsMaxInt32 = false;
+        next.flagsCmpX2X3 = false;
         next.checkedOutPtrReg = null;
         next.checkedOutLenReg = null;
         for (let r = 0; r < CALLER_SAVED_GPRS.length; r++) {
@@ -1313,7 +1421,8 @@ export function verifyWin32Arm64AbiSeam(
             message: `Call target 0x${targetRva.toString(16)} from '${ch.name}' at +0x${item.off.toString(16)} is not an allowed shim helper or core_main`,
           };
         }
-        // Only statically proved frame-disjoint internal callees may be invoked via `bl`.
+        const verifiedCalleeName = verifiedHelperNameByRva.get(targetRva);
+        // Only statically proved frame-disjoint internal callees (bound by canonical RVA + SHA-256) may be invoked via `bl`.
         const safeCallees: ReadonlySet<string> = new Set([
           "check_out_buf",
           "check_in_buf",
@@ -1392,23 +1501,23 @@ export function verifyWin32Arm64AbiSeam(
           "alloc_or_close_sock",
           "core_main",
         ]);
-        if (!safeCallees.has(calleeName)) {
+        if (verifiedCalleeName === undefined || !safeCallees.has(verifiedCalleeName)) {
           return {
             ok: false,
             code: "win32-arm64-call-may-clobber-frame",
             chunk: ch.name,
             offset: item.off,
-            message: `Direct call to '${calleeName}' at +0x${item.off.toString(16)} is not proved disjoint from saved frame slots`,
+            message: `Direct call to '${calleeName}' at 0x${targetRva.toString(16)} from +0x${item.off.toString(16)} is not a verified canonical frame-disjoint helper`,
           };
         }
-        const helperSafe = checkHelperCallFrameSafety(calleeName, curState, isFramed, savedEnd);
+        const helperSafe = checkHelperCallFrameSafety(verifiedCalleeName, curState, isFramed, savedEnd);
         if (!helperSafe.ok) {
           return {
             ok: false,
             code: "win32-arm64-call-may-clobber-frame",
             chunk: ch.name,
             offset: item.off,
-            message: `Direct call to '${calleeName}' in '${ch.name}' at +0x${item.off.toString(16)}: ${helperSafe.message}`,
+            message: `Direct call to '${verifiedCalleeName}' in '${ch.name}' at +0x${item.off.toString(16)}: ${helperSafe.message}`,
           };
         }
         const next = cloneCfgState(curState);
@@ -1416,10 +1525,12 @@ export function verifyWin32Arm64AbiSeam(
         next.outBufCheckedMinLen = 0;
         next.checkedOutPtrReg = null;
         next.checkedOutLenReg = null;
-        next.pendingOutBufCheck = calleeName === "check_out_buf";
-        next.pendingOutBufLen = calleeName === "check_out_buf" ? curState.x2ConstLen : 0;
+        const isVerifiedCheckOutBuf = verifiedCalleeName === "check_out_buf";
+        next.pendingOutBufCheck = isVerifiedCheckOutBuf;
+        next.pendingOutBufLen = isVerifiedCheckOutBuf ? curState.x2ConstLen : 0;
         next.x2ConstLen = 0;
         next.x3IsMaxInt32 = false;
+        next.flagsCmpX2X3 = false;
         const calleeWritten = directWritesByRva.get(targetRva);
         for (let r = 0; r < CALLER_SAVED_GPRS.length; r++) {
           const gr = CALLER_SAVED_GPRS[r]!;
@@ -1713,12 +1824,14 @@ export function verifyWin32Arm64AbiSeam(
       }
 
       // Update `x16` IAT provenance (`adrp x16, 0x1C000` -> `ldr x16, [x16, #slotOff]`).
+      // Compute `ADRP` page base + signed 33-bit page offset at full 64-bit width (no 32-bit `>>> 0` truncation).
       if (ins.writesRegs.includes("x16")) {
         if (
           ins.opName === "adrp" &&
           ins.dstReg === "x16" &&
           ins.immediate !== null &&
-          (((item.rva & ~0xfff) + ins.immediate) >>> 0) === WIN32_ARM64_LAYOUT.iatRva
+          Number.isSafeInteger(ins.immediate) &&
+          (BigInt(item.rva) & ~0xfffn) + BigInt(ins.immediate) === BigInt(WIN32_ARM64_LAYOUT.iatRva)
         ) {
           next.x16 = -1;
         } else if (
@@ -1780,10 +1893,12 @@ export function verifyWin32Arm64AbiSeam(
           const isDownwardClamp =
             w === "x2" &&
             ins.opName === "csel" &&
+            ins.opWidth === 64 &&
             ins.dstReg === "x2" &&
             curState.x3IsMaxInt32 &&
-            ins.readsRegs.includes("x3") &&
-            ins.readsRegs.includes("x2");
+            curState.flagsCmpX2X3 &&
+            ((ins.srcReg === "x3" && ins.srcReg2 === "x2" && (ins.condition === "hi" || ins.condition === "hs")) ||
+              (ins.srcReg === "x2" && ins.srcReg2 === "x3" && (ins.condition === "lo" || ins.condition === "ls")));
           if (w === next.checkedOutPtrReg) {
             next.checkedOutPtrReg = null;
             next.outBufCheckedMinLen = 0;
@@ -1799,6 +1914,24 @@ export function verifyWin32Arm64AbiSeam(
           (ins.opName === "mov" || ins.opName === "orr") &&
           (ins.dstReg === "w3" || ins.dstReg === "x3") &&
           ins.immediate === 0x7fffffff;
+      }
+      if (
+        ins.opName === "cmp" &&
+        ins.opWidth === 64 &&
+        ins.srcReg === "x2" &&
+        ins.srcReg2 === "x3" &&
+        ins.immediate === null &&
+        (ins.src2Modifier === null || ins.src2Modifier === undefined)
+      ) {
+        next.flagsCmpX2X3 = true;
+      } else if (
+        ins.flagEffect !== "none" ||
+        ins.writesRegs.some((r) => {
+          const nr = normalizeGpr(r);
+          return nr === "x2" || nr === "x3";
+        })
+      ) {
+        next.flagsCmpX2X3 = false;
       }
 
       // Update pointer provenance and small-bounded integer mask tracking for written GPRs.

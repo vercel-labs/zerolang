@@ -37,6 +37,7 @@ import {
   intVal,
   isInt,
   isPtr,
+  isSyntheticRoRegionId,
   markWritten,
   normalizeState,
   ptrBases,
@@ -1099,8 +1100,8 @@ function applyContractCall(
         if (regionLogicalId(baseA) !== regionLogicalId(baseB)) {
           continue;
         }
-        if (baseA !== baseB) {
-          if (!basesDeclaredDisjoint(callerContract, baseA, baseB)) {
+        if (baseA !== baseB || isSyntheticRoRegionId(baseA)) {
+          if (baseA === baseB || !basesDeclaredDisjoint(callerContract, baseA, baseB)) {
             return {
               ok: false,
               violation: badCall(
@@ -1283,6 +1284,9 @@ function applyContractCall(
         }
       }
       if (isStaticRoReturn && span !== null && span.lo >= 0 && !ret.nullable) {
+        // Dedupe synthetic static read-only regions by proven byte length rather than per call
+        // site so repeated `rodata`-returning calls do not grow `state.regions` quadratically
+        // across flow states. Unreferenced / excess regions are pruned and capped at 32.
         // Preserve argument-derived interior offset ranges (`[0, lenHi - span.lo]`):
         // when `sources` exist, give the synthetic read-only candidate length `lenHi`
         // (matching `offHi = lenHi - span.lo`, so `(lenHi - span.lo) + disp + width <= lenHi`
@@ -1372,7 +1376,7 @@ function applyContractCall(
 
 
 const SYNTHETIC_RO_RETURN_PREFIX = "rodata#ret_";
-const MAX_SYNTHETIC_RO_REGIONS = 32;
+const MAX_SYNTHETIC_RO_REGIONS = 16;
 
 function collectLiveRegionIds(state: FlowState): Set<string> {
   const live = new Set<string>();

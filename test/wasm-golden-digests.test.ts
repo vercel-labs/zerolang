@@ -274,17 +274,19 @@ test("golden baseline: wasm prove --solver none VC digests match base commit und
       args.push(...entry.extra, "--solver", "none");
 
       const res = runCli(args);
-      assert.equal(res.status, 0, `${id} failed: ${res.stdout}${res.stderr}`);
+      assert.equal(res.status, 1, `${id} expected exit 1 UNPROVED with --solver none: ${res.stdout}${res.stderr}`);
       const report = JSON.parse(res.stdout) as {
         ok: boolean;
         verdict: string;
+        code: string;
         vc_set_sha256: string;
         code_sha256: string;
         spec_sha256: string;
         vcs: { name: string; kind: string; sha256: string }[];
       };
-      assert.equal(report.ok, true, `${id} ok`);
-      assert.equal(report.verdict, "EMITTED", `${id} verdict`);
+      assert.equal(report.ok, false, `${id} ok`);
+      assert.equal(report.verdict, "UNPROVED", `${id} verdict`);
+      assert.equal(report.code, "prove-no-solver", `${id} code`);
       assert.equal(report.code_sha256, entry.code_sha256, `${id} code_sha256`);
       assert.equal(report.spec_sha256, entry.spec_sha256, `${id} spec_sha256`);
       assert.equal(report.vc_set_sha256, entry.vc_set_sha256, `${id} vc_set_sha256`);

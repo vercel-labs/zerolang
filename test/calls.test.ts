@@ -826,23 +826,23 @@ test("security regression: rodata-return synthetic regions are interned, pruned 
     assert.ok(synthCount <= 1, `expected <= 1 live synthetic rodata region at step ${i}, got ${synthCount}`);
   }
 
-  // 2. Simultaneously live distinct synthetic regions are capped at 32 (33rd fails closed to topVal)!
+  // 2. Simultaneously live distinct synthetic regions are capped at 16 (17th fails closed to topVal)!
   let capState = makeEntry();
-  for (let i = 0; i < 35; i++) {
+  for (let i = 0; i < 20; i++) {
     const res = applyCallContract(capState, callInsn, makeRoTarget(64 + i), LEAF_PROFILE);
     assert.equal(res.ok, true);
     if (!res.ok) return;
     capState = res.state;
     const raxVal = capState.regs[0]!;
-    if (i < 32) {
-      assert.equal(raxVal.tag, "ptr", `call ${i} within 32-region cap must return ptr`);
+    if (i < 16) {
+      assert.equal(raxVal.tag, "ptr", `call ${i} within 16-region cap must return ptr`);
     } else {
-      assert.equal(raxVal.tag, "top", `call ${i} above 32-region cap must fail closed to top`);
+      assert.equal(raxVal.tag, "top", `call ${i} above 16-region cap must fail closed to top`);
     }
     capState.frame.slots.set(-(i + 1) * 8, { kind: "spill", value: raxVal });
   }
   const finalSynth = capState.regions.filter((r) => r.id.startsWith("rodata#ret_")).length;
-  assert.equal(finalSynth, 32, "synthetic rodata region count must stay capped at 32");
+  assert.equal(finalSynth, 16, "synthetic rodata region count must stay capped at 16");
 
   // 3. Review fix (r5059190003): a returned synthetic rodata-return pointer stored ONLY in an
   //    initialized foreign-ABI caller stack slot (`frame.callerSlots`) MUST NOT be pruned by a

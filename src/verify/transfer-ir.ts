@@ -43,6 +43,7 @@ import {
   restoreEntry,
   setFrameSpillSlot,
   shiftWalks,
+  shrConstVal,
   topVal,
   type CmpOperand,
   type FlagFact,
@@ -391,6 +392,14 @@ function evalX64IrExpr(
           return topVal();
         }
         case "shr": {
+          if (
+            (expr.width === 32 || expr.width === 64) &&
+            isInt(bv) &&
+            bv.lo === bv.hi &&
+            expr.b.kind === "const"
+          ) {
+            return shrConstVal(av, bv.lo, expr.width === 32 ? 32 : 64);
+          }
           if (isInt(av) && av.lo >= 0 && isInt(bv) && bv.lo === bv.hi && bv.lo >= 0 && bv.lo < expr.width) {
             const div = Math.pow(2, bv.lo);
             return intVal(Math.floor(av.lo / div), Math.floor(av.hi / div), null, null);
@@ -986,6 +995,20 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
           newFlags = null;
           break;
         }
+        case "mulWide":
+        case "divWide": {
+          const raxI = archGprIndex(arch, "rax");
+          if (raxI >= 0) next.regs[raxI] = topVal();
+          writtenRegs.push("rax");
+          if (stmt.width !== 8) {
+            const rdxI = archGprIndex(arch, "rdx");
+            if (rdxI >= 0) next.regs[rdxI] = topVal();
+            writtenRegs.push("rdx");
+          }
+          flagsUpdated = true;
+          newFlags = null;
+          break;
+        }
         case "nop":
           break;
       }
@@ -1149,6 +1172,14 @@ function evalArm64IrExpr(
           }
           return topVal();
         case "lsr":
+          if (
+            (expr.width === 32 || expr.width === 64) &&
+            isInt(bv) &&
+            bv.lo === bv.hi &&
+            expr.b.kind === "const"
+          ) {
+            return shrConstVal(av, bv.lo, expr.width === 32 ? 32 : 64);
+          }
           if (isInt(av) && av.lo >= 0 && isInt(bv) && bv.lo === bv.hi && bv.lo >= 0 && bv.lo < expr.width) {
             const d = Math.pow(2, bv.lo);
             return intVal(Math.floor(av.lo / d), Math.floor(av.hi / d), null, null);
