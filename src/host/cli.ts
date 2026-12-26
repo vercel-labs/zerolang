@@ -19,6 +19,13 @@
  */
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, readSync } from "node:fs";
 
+import {
+  isPermanentlyForbiddenSyscall,
+  resolveExecutionPolicy,
+  type OperatorGrantId,
+  type RunnerBackendKind,
+} from "../verify/syscall-catalog.ts";
+import { deriveProvedSyscallSummary } from "../verify/syscalls.ts";
 import { resolveOutputModeFromFlags } from "../cli/output-mode.ts";
 import { AARCH64_ARCH, DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import { defaultProfileForArch, profileByIdForArch } from "../arch/dispatch.ts";
@@ -1242,7 +1249,8 @@ type ElfOutput = {
 
 const ELF_USAGE: readonly string[] = [
   "  run-elf --elf FILE [--project DIR] [--argv VALUE]... [--stdin FILE | --stdin-hex HEX]",
-  "          [--fixture-dir DIR] [--output-dir DIR] [--allow-syscalls LIST|elf-static] [--source FILE]",
+  "          [--fixture-dir DIR] [--output-dir DIR] [--grant core-ext|ipc|threads]",
+  "          [--allow-syscalls LIST|elf-static] [--source FILE]",
   "          [--max-bss-bytes N] [--max-code N] [--max-input N] [--stack-bytes N]",
   "          [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--stdout-cap N] [--timings] [--json]",
   "          [--break-offset OFF] [--watch-addr ADDR:LEN:RW], up to four slots",
@@ -1265,6 +1273,8 @@ export type ElfOptions = {
   fixtureDir: string | null;
   outputDir: string | null;
   allowSyscalls: string;
+  allowSyscallsExplicit: boolean;
+  grants: OperatorGrantId[];
   limits: GuestLimits;
   maxCode: number;
   maxInput: number;
@@ -1309,6 +1319,8 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     fixtureDir: null,
     outputDir: null,
     allowSyscalls: DEFAULT_SYSCALLS,
+    allowSyscallsExplicit: false,
+    grants: [],
     limits: {
       timeoutMs: DEFAULT_LIMITS.timeoutMs,
       cpuMs: DEFAULT_LIMITS.cpuMs,
@@ -1392,6 +1404,26 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
       options.outputDir = value;
     } else if (flag === "--allow-syscalls") {
       options.allowSyscalls = value;
+      options.allowSyscallsExplicit = true;
+    } else if (flag === "--grant") {
+      const tokens = value.split(/[,\s]+/);
+      let added = 0;
+      for (let ti = 0; ti < tokens.length; ti++) {
+        const tok = tokens[ti]!.trim();
+        if (tok === "") continue;
+        if (tok !== "core-ext" && tok !== "ipc" && tok !== "threads") {
+          return {
+            options: null,
+            error: "usage",
+            detail: "unsupported --grant '" + tok + "' (expected core-ext, ipc, or threads)",
+          };
+        }
+        if (options.grants.indexOf(tok) < 0) options.grants.push(tok);
+        added += 1;
+      }
+      if (added === 0) {
+        return { options: null, error: "usage", detail: "--grant requires one of: core-ext, ipc, threads" };
+      }
     } else if (flag === "--source") {
       if (readText(value) === null) return { options: null, error: "source-unreadable", detail: value };
       options.sourcePath = value;
@@ -1500,6 +1532,36 @@ function runElfCommand(args: readonly string[]): number {
     return image ? EXIT_FAIL : EXIT_USAGE;
   }
   const options: ElfOptions = parsed.options;
+  const NAMED_SYSCALL_PROFILES: readonly string[] = [
+    "elf-static",
+    "leaf",
+    "runtime-libc",
+    "runtime-go",
+    "runtime-rust",
+  ];
+  let effectiveAllowSyscalls: string = options.allowSyscalls;
+  let explicitCustomList: string[] | undefined = undefined;
+  if (options.allowSyscallsExplicit && NAMED_SYSCALL_PROFILES.indexOf(options.allowSyscalls) < 0) {
+    const tokens = options.allowSyscalls.split(/[,\s]+/);
+    explicitCustomList = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const tok = tokens[i]!.trim();
+      if (tok === "") continue;
+      if (isPermanentlyForbiddenSyscall(tok)) {
+        process.stderr.write(
+          JSON.stringify({
+            ok: false,
+            error: "syscall-permanently-forbidden",
+            detail: 'syscall "' + tok + '" is permanently forbidden',
+            usage: ELF_USAGE,
+          }) + "\n",
+        );
+        return EXIT_FAIL;
+      }
+      explicitCustomList.push(tok);
+    }
+  }
+
   let verified: boolean = false;
   const projectDir: string | null = options.projectDir;
   if (!options.unverified) {
@@ -1537,6 +1599,42 @@ function runElfCommand(args: readonly string[]): number {
       return EXIT_FAIL;
     }
     verified = true;
+
+    const loadedForPolicy = loadProject(projectDir);
+    const targetArch: "linux-x86_64" | "linux-aarch64" =
+      loadedForPolicy.ok && loadedForPolicy.project.file.target === "linux-aarch64"
+        ? "linux-aarch64"
+        : "linux-x86_64";
+    const runnerKind: RunnerBackendKind = isArm64EmuBackend(targetArch) ? "arm64-emu" : "guest-exec";
+    const provedSummary = deriveProvedSyscallSummary(verdict.report.syscalls);
+    const operatorGrants: OperatorGrantId[] = options.grants.slice();
+    if (options.fixtureDir !== null && operatorGrants.indexOf("fs-ro") < 0) {
+      operatorGrants.push("fs-ro");
+    }
+    const policy = resolveExecutionPolicy({
+      command: "run-elf",
+      arch: targetArch,
+      runner: runnerKind,
+      provedSyscalls: provedSummary.proved_syscalls,
+      operatorGrants,
+      explicitAllowSyscalls: explicitCustomList ?? null,
+    });
+    if (policy.ok === false) {
+      process.stderr.write(
+        JSON.stringify({
+          ok: false,
+          error: policy.code,
+          detail: policy.message,
+          missingGrants: policy.missingGrants,
+        }) + "\n",
+      );
+      return EXIT_FAIL;
+    }
+    if (explicitCustomList !== undefined) {
+      effectiveAllowSyscalls = policy.effectiveSyscalls.join(",");
+    } else if (!options.allowSyscallsExplicit && options.grants.length > 0 && policy.effectiveSyscalls.length > 0) {
+      effectiveAllowSyscalls = policy.effectiveSyscalls.join(",");
+    }
   }
   const scriptCovDir: string =
     verified && projectDir !== null && process.env["ZERO_COVERAGE_DIR"] !== undefined
@@ -1574,7 +1672,7 @@ function runElfCommand(args: readonly string[]): number {
     fixtureDir: options.fixtureDir,
     outputDir: options.outputDir,
     unverified: !verified,
-    allowSyscalls: options.allowSyscalls,
+    allowSyscalls: effectiveAllowSyscalls,
     limits: options.limits,
     maxCode: options.maxCode,
     maxInput: options.maxInput,

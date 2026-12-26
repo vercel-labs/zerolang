@@ -306,13 +306,25 @@ static const syscall_name SYSCALL_NAMES[] = {
     {"statx", SYS_statx},
 #endif
     {"getdents64", SYS_getdents64},
+#ifdef SYS_getdents
+    {"getdents", SYS_getdents},
+#endif
 #ifdef SYS_readlink
     {"readlink", SYS_readlink},
 #endif
     {"readlinkat", SYS_readlinkat},
+#ifdef SYS_access
+    {"access", SYS_access},
+#endif
     {"faccessat", SYS_faccessat},
 #ifdef SYS_faccessat2
     {"faccessat2", SYS_faccessat2},
+#endif
+#ifdef SYS_statfs
+    {"statfs", SYS_statfs},
+#endif
+#ifdef SYS_fstatfs
+    {"fstatfs", SYS_fstatfs},
 #endif
     {"getcwd", SYS_getcwd},
     {"mmap", SYS_mmap},
@@ -322,6 +334,9 @@ static const syscall_name SYSCALL_NAMES[] = {
     {"madvise", SYS_madvise},
 #ifdef SYS_fadvise64
     {"fadvise64", SYS_fadvise64},
+#endif
+#ifdef SYS_pipe
+    {"pipe", SYS_pipe},
 #endif
     {"pipe2", SYS_pipe2},
     {"brk", SYS_brk},
@@ -347,6 +362,9 @@ static const syscall_name SYSCALL_NAMES[] = {
     {"rt_sigprocmask", SYS_rt_sigprocmask},
     {"sigaltstack", SYS_sigaltstack},
     {"clock_gettime", SYS_clock_gettime},
+#ifdef SYS_clock_getres
+    {"clock_getres", SYS_clock_getres},
+#endif
 #ifdef SYS_clock_nanosleep
     {"clock_nanosleep", SYS_clock_nanosleep},
 #endif
@@ -360,21 +378,63 @@ static const syscall_name SYSCALL_NAMES[] = {
 #ifdef SYS_ppoll
     {"ppoll", SYS_ppoll},
 #endif
+#ifdef SYS_select
+    {"select", SYS_select},
+#endif
+#ifdef SYS_pselect6
+    {"pselect6", SYS_pselect6},
+#endif
     {"clone", SYS_clone},
+#ifdef SYS_epoll_create
+    {"epoll_create", SYS_epoll_create},
+#endif
 #ifdef SYS_epoll_create1
     {"epoll_create1", SYS_epoll_create1},
 #endif
 #ifdef SYS_epoll_ctl
     {"epoll_ctl", SYS_epoll_ctl},
 #endif
+#ifdef SYS_epoll_wait
+    {"epoll_wait", SYS_epoll_wait},
+#endif
 #ifdef SYS_epoll_pwait
     {"epoll_pwait", SYS_epoll_pwait},
 #endif
-#ifdef SYS_pipe2
-    {"pipe2", SYS_pipe2},
+#ifdef SYS_epoll_pwait2
+    {"epoll_pwait2", SYS_epoll_pwait2},
+#endif
+#ifdef SYS_eventfd
+    {"eventfd", SYS_eventfd},
 #endif
 #ifdef SYS_eventfd2
     {"eventfd2", SYS_eventfd2},
+#endif
+#ifdef SYS_timerfd_create
+    {"timerfd_create", SYS_timerfd_create},
+#endif
+#ifdef SYS_timerfd_settime
+    {"timerfd_settime", SYS_timerfd_settime},
+#endif
+#ifdef SYS_timerfd_gettime
+    {"timerfd_gettime", SYS_timerfd_gettime},
+#endif
+#ifdef SYS_signalfd
+    {"signalfd", SYS_signalfd},
+#endif
+#ifdef SYS_signalfd4
+    {"signalfd4", SYS_signalfd4},
+#endif
+#ifdef SYS_socketpair
+    {"socketpair", SYS_socketpair},
+#endif
+#ifdef SYS_splice
+    {"splice", SYS_splice},
+#endif
+#ifdef SYS_sendfile
+    {"sendfile", SYS_sendfile},
+#endif
+#ifdef SYS_copy_file_range
+    {"copy_file_range", SYS_copy_file_range},
 #endif
 #ifdef SYS_getrlimit
     {"getrlimit", SYS_getrlimit},
@@ -395,6 +455,7 @@ static const syscall_name SYSCALL_NAMES[] = {
     {"umask", SYS_umask},
 #endif
     {"getpid", SYS_getpid},
+    {"getppid", SYS_getppid},
     {"gettid", SYS_gettid},
     {"getuid", SYS_getuid},
     {"geteuid", SYS_geteuid},
@@ -635,7 +696,7 @@ static int g_allow_multithread = 0;
 #define MAX_GUEST_THREADS 16
 /* Built from the declared set; the child installs it unchanged (or tightens it when
  * Landlock is the only filesystem boundary). */
-#define MAX_FILTER_INSNS 512
+#define MAX_FILTER_INSNS 1024
 static struct sock_filter g_filter[MAX_FILTER_INSNS];
 static unsigned short g_filter_len;
 
@@ -649,6 +710,12 @@ static int is_path_metadata_syscall(int nr) {
 #endif
 #ifdef SYS_lstat
     case SYS_lstat:
+#endif
+#ifdef SYS_access
+    case SYS_access:
+#endif
+#ifdef SYS_statfs
+    case SYS_statfs:
 #endif
     case SYS_newfstatat:
 #ifdef SYS_statx
@@ -736,23 +803,6 @@ static const uint32_t ALLOWED_PRCTL_OPTIONS[] = {
 };
 #define ALLOWED_PRCTL_COUNT ((sizeof ALLOWED_PRCTL_OPTIONS) / sizeof ALLOWED_PRCTL_OPTIONS[0])
 
-static uint8_t bpf_jmp_off(size_t target, size_t cur) {
-  if (target <= cur || target - cur - 1 > 255) _exit(120);
-  return (uint8_t)(target - cur - 1);
-}
-
-/* Turn a declared set into one filter:
- *   1. Architecture check (mismatch -> SECCOMP_RET_TRAP).
- *   2. Plain declared syscalls -> SECCOMP_RET_ALLOW.
- *   3. Mandatory `clone3` -> SECCOMP_RET_ERRNO | ENOSYS (unconditional, never admitted).
- *   4. Landlock-only path-metadata `EACCES` fallback when `g_is_runtime_profile != 0`.
- *   5. Mandatory argument guards applied to BOTH named profiles AND custom `--allow-syscalls`:
- *      - `mmap` / `mprotect`: trap whenever `(prot & PROT_EXEC) != 0`
- *      - `prctl`: check both 32-bit halves of `args[0]` (`hi == 0` and `lo` in explicit allowlist)
- *      - `tgkill`: check both 32-bit halves of `args[0]` (`tgid`) and `args[1]` (`tid`) equal `self_pid`
- *      - `openat` / `open`: reject `O_PATH` (Landlock-only) and `O_CREAT`/`__O_TMPFILE` (no tmpfs)
- *   6. Default -> SECCOMP_RET_TRAP.
- */
 #ifndef CLONE_NEWCGROUP
 #define CLONE_NEWCGROUP 0x02000000U
 #endif
@@ -765,244 +815,7 @@ static uint8_t bpf_jmp_off(size_t target, size_t cur) {
               CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWNET | CLONE_NEWTIME |           \
               CLONE_VFORK | CLONE_PTRACE | CLONE_UNTRACED))
 
-static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pid) {
-  int plain[MAX_DECLARED];
-  int eacces_meta[MAX_DECLARED];
-  int m = 0;
-  int me = 0;
-  int guard_openat = 0;
-  int guard_open = 0;
-  int guard_mmap = 0;
-  int guard_mprotect = 0;
-  int guard_prctl = 0;
-  int guard_tgkill = 0;
-  int guard_clone = 0;
-  uint32_t open_reject_mask = 0;
-  if (!allow_path_meta) open_reject_mask |= (uint32_t)O_PATH;
-  if (!allow_create) {
-    open_reject_mask |= (uint32_t)O_CREAT;
-#ifdef __O_TMPFILE
-    open_reject_mask |= (uint32_t)__O_TMPFILE;
-#endif
-  }
-  for (int i = 0; i < g_declared_count; i++) {
-    int nr = g_declared[i];
-#ifdef SYS_clone3
-    /* Never allow clone3 to create untraced processes; always handled below as ENOSYS. */
-    if (nr == SYS_clone3) continue;
-#endif
-    if (nr == SYS_clone) {
-      guard_clone = 1;
-      continue;
-    }
-    if (!allow_path_meta && is_path_metadata_syscall(nr)) {
-      if (g_is_runtime_profile) eacces_meta[me++] = nr;
-      continue;
-    }
-    if (!allow_create && is_fs_create_syscall(nr)) continue;
-    if (nr == SYS_mmap) {
-      guard_mmap = 1;
-      continue;
-    }
-    if (nr == SYS_mprotect) {
-      guard_mprotect = 1;
-      continue;
-    }
-#ifdef SYS_prctl
-    if (nr == SYS_prctl) {
-      guard_prctl = 1;
-      continue;
-    }
-#endif
-#ifdef SYS_tgkill
-    if (nr == SYS_tgkill) {
-      guard_tgkill = 1;
-      continue;
-    }
-#endif
-    if (open_reject_mask != 0) {
-      if (nr == SYS_openat) {
-        guard_openat = 1;
-        continue;
-      }
-#ifdef SYS_open
-      if (nr == SYS_open) {
-        guard_open = 1;
-        continue;
-      }
-#endif
-    }
-    plain[m++] = nr;
-  }
-#ifdef SYS_clone3
-  int emit_clone3_enosys = 1;
-#else
-  int emit_clone3_enosys = 0;
-#endif
-  /* Precompute exact instruction counts so every tail return index is known cleanly. */
-  size_t body = 4; /* arch check (3) + load nr (1) */
-  body += (size_t)m;
-  body += (size_t)me;
-  if (emit_clone3_enosys) body += 1;
-  if (guard_openat) body += 3;
-  if (guard_open) body += 3;
-  if (guard_mmap) body += 3;
-  if (guard_mprotect) body += 3;
-  /* prctl guard: JEQ nr (1) + LD hi (1) + JEQ 0 (1) + LD lo (1) + ALLOWED_PRCTL_COUNT JEQs + JA trap (1) */
-  if (guard_prctl) body += 4 + ALLOWED_PRCTL_COUNT + 1;
-  /* clone guard: JEQ nr (1) + LD hi (1) + JEQ 0 (1) + LD lo (1) + AND req (1) + JEQ req (1) + LD lo (1) + JSET forbid (1) = 8 */
-  if (guard_clone) body += 8;
-  /* tgkill guard:
-   * - single-thread: JEQ nr (1) + args[0] hi/lo (4) + args[1] hi/lo (4) = 9 insns
-   * - multi-thread:  JEQ nr (1) + args[0] hi/lo (4) = 5 insns (kernel enforces tid in tgid) */
-  if (guard_tgkill) body += guard_clone ? 5 : 9;
-
-  size_t idx_trap = body;
-  size_t idx_allow = body + 1;
-  size_t idx_enosys = body + 2;
-  size_t idx_eacces = body + 3;
-  if (idx_eacces + 1 > MAX_FILTER_INSNS) _exit(120);
-
-  size_t k = 0;
-  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, arch));
-  g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, GUEST_AUDIT_ARCH, 1, 0);
-  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
-  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr));
-
-  for (int i = 0; i < m; i++) {
-    uint8_t jt = bpf_jmp_off(idx_allow, k);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)plain[i], jt, 0);
-  }
-  for (int i = 0; i < me; i++) {
-    uint8_t jt = bpf_jmp_off(idx_eacces, k);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)eacces_meta[i], jt, 0);
-  }
-#ifdef SYS_clone3
-  if (emit_clone3_enosys) {
-    uint8_t jt = bpf_jmp_off(idx_enosys, k);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_clone3, jt, 0);
-  }
-#endif
-  if (guard_openat) {
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_openat, 0, 2);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]));
-    uint8_t jt_trap = bpf_jmp_off(idx_trap, k);
-    uint8_t jf_allow = bpf_jmp_off(idx_allow, k);
-    g_filter[k++] =
-        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, open_reject_mask, jt_trap, jf_allow);
-  }
-#ifdef SYS_open
-  if (guard_open) {
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_open, 0, 2);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]));
-    uint8_t jt_trap = bpf_jmp_off(idx_trap, k);
-    uint8_t jf_allow = bpf_jmp_off(idx_allow, k);
-    g_filter[k++] =
-        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, open_reject_mask, jt_trap, jf_allow);
-  }
-#endif
-  if (guard_mmap) {
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_mmap, 0, 2);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]));
-    uint8_t jt_trap = bpf_jmp_off(idx_trap, k);
-    uint8_t jf_allow = bpf_jmp_off(idx_allow, k);
-    g_filter[k++] =
-        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, (uint32_t)PROT_EXEC, jt_trap, jf_allow);
-  }
-  if (guard_mprotect) {
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_mprotect, 0, 2);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]));
-    uint8_t jt_trap = bpf_jmp_off(idx_trap, k);
-    uint8_t jf_allow = bpf_jmp_off(idx_allow, k);
-    g_filter[k++] =
-        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, (uint32_t)PROT_EXEC, jt_trap, jf_allow);
-  }
-#ifdef SYS_prctl
-  if (guard_prctl) {
-    uint8_t skip = (uint8_t)(3 + ALLOWED_PRCTL_COUNT + 1);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_prctl, 0, skip);
-    /* Check high 32-bit word of args[0] == 0 (little-endian: offset + 4). */
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4);
-    uint8_t jf_hi_trap = bpf_jmp_off(idx_trap, k);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, jf_hi_trap);
-    /* Load low 32-bit word of args[0] and compare against explicit PR_* allowlist. */
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
-    for (size_t p = 0; p < ALLOWED_PRCTL_COUNT; p++) {
-      uint8_t jt = bpf_jmp_off(idx_allow, k);
-      g_filter[k++] =
-          (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ALLOWED_PRCTL_OPTIONS[p], jt, 0);
-    }
-    uint8_t ja_trap = bpf_jmp_off(idx_trap, k);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JA, ja_trap, 0, 0);
-  }
-#endif
-  if (guard_clone) {
-    /* Closed 64-bit thread-only `clone(flags, ...)`: require high 32-bit word == 0,
-     * require CLONE_THREAD | CLONE_VM | CLONE_SIGHAND, and reject namespace/vfork/ptrace
-     * flags. Applied identically to `runtime-go` and custom `--allow-syscalls` lists. */
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_clone, 0, 7);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4);
-    uint8_t jf_c0 = bpf_jmp_off(idx_trap, k);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, jf_c0);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
-    g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_ALU | BPF_AND | BPF_K, CLONE_REQUIRED_FLAGS);
-    uint8_t jf_c1 = bpf_jmp_off(idx_trap, k);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, CLONE_REQUIRED_FLAGS, 0, jf_c1);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
-    uint8_t jt_c2 = bpf_jmp_off(idx_trap, k);
-    uint8_t jf_c2 = bpf_jmp_off(idx_allow, k);
-    g_filter[k++] =
-        (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, CLONE_FORBIDDEN_FLAGS, jt_c2, jf_c2);
-  }
-#ifdef SYS_tgkill
-  if (guard_tgkill) {
-    /* Restrict tgkill(tgid, tid, sig) strictly to the guest's own thread group (`args[0] == self_pid`).
-     * In single-thread mode also pin `args[1] == self_pid`; in multi-thread mode the Linux kernel
-     * enforces that `tid` belongs to `tgid == self_pid`, allowing `SIGURG` preemption between the
-     * guest's own worker threads while still preventing signaling any other host process. */
-    uint8_t skip_tg = guard_clone ? 4 : 8;
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_tgkill, 0, skip_tg);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4);
-    uint8_t jf_t0 = bpf_jmp_off(idx_trap, k);
-    g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, jf_t0);
-    g_filter[k++] =
-        (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
-    if (guard_clone) {
-      uint8_t jt_ok = bpf_jmp_off(idx_allow, k);
-      uint8_t jf_t1 = bpf_jmp_off(idx_trap, k);
-      g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, self_pid, jt_ok, jf_t1);
-    } else {
-      uint8_t jf_t1 = bpf_jmp_off(idx_trap, k);
-      g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, self_pid, 0, jf_t1);
-      g_filter[k++] =
-          (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]) + 4);
-      uint8_t jf_t2 = bpf_jmp_off(idx_trap, k);
-      g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, jf_t2);
-      g_filter[k++] =
-          (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]));
-      uint8_t jt_ok = bpf_jmp_off(idx_allow, k);
-      uint8_t jf_t3 = bpf_jmp_off(idx_trap, k);
-      g_filter[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, self_pid, jt_ok, jf_t3);
-    }
-  }
-#endif
-  if (k != idx_trap) _exit(120);
-  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
-  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
-  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (ENOSYS & SECCOMP_RET_DATA));
-  g_filter[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EACCES & SECCOMP_RET_DATA));
-  g_filter_len = (unsigned short)k;
-}
+#include "guest-seccomp-guards.h"
 
 /* Parse `--allow-syscalls`: a profile name, or a comma- or space-separated list. */
 /* A leaf case keeps the leaf's own set and adds what it declared: a case that names mmap still
@@ -2611,7 +2424,7 @@ static void child_run(const guest_plan *plan) {
   /* Rebuild seccomp in the child with the child's own PID so `tgkill` is pinned strictly
    * to the child's single-thread `(tgid, tid)`, and Landlock-only / non-tmpfs guards apply. */
   int allow_path_meta = root_ok ? 1 : 0;
-  int allow_create = (root_ok && !fs_ok && !plan->root_tmpfs) ? 0 : 1;
+  int allow_create = (output_mounted && !(root_ok && !fs_ok && !plan->root_tmpfs)) ? 1 : 0;
   build_filter(allow_path_meta, allow_create, (uint32_t)getpid());
 
   /* The shared page carries addresses and the isolation result. Unmap it from the child
