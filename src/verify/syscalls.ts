@@ -23,7 +23,7 @@
  */
 
 import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
-import { decodeForArch } from "../arch/dispatch.ts";
+import { decodeSpanMemoized, type SpanDecodeMemo } from "./span-decode-memo.ts";
 import type { DecodedInsn, MemAccess } from "../arch/insn.ts";
 import { toHex } from "./bytes.ts";
 import { arm64NormalizeReg } from "./isa-arm64.ts";
@@ -1155,6 +1155,7 @@ function analyzeAuthoredSyscalls(
   entryVaddr: number | undefined,
   proveConstants: boolean,
   certifiedIndirectJumpOffsets?: ReadonlySet<number>,
+  decodeMemo?: SpanDecodeMemo,
 ): AuthoredSyscallAnalysis {
   const provedBySpan = new Map<string, Map<number, number | null>>();
   const startsBySpan = new Map<string, Set<number>>();
@@ -1178,7 +1179,7 @@ function analyzeAuthoredSyscalls(
     if (span.kind === "padding") {
       continue;
     }
-    const decoded = decodeForArch(arch, span.bytes);
+    const decoded = decodeSpanMemoized(decodeMemo, arch, span.file_offset, span.bytes);
     if (decoded.ok === false) {
       /* An audit-free image is already refused at the image layer for bytes that do not decode,
        * so the structural pass records the span as opaque and refuses only a branch into it. */
@@ -1564,6 +1565,7 @@ export function syscallPolicy(
   allowedSyscalls?: readonly string[],
   entryVaddr?: number,
   certifiedIndirectJumpOffsets?: ReadonlySet<number>,
+  decodeMemo?: SpanDecodeMemo,
 ): SyscallPolicyResult {
   const sites: SyscallSite[] = [];
   let refusal: SyscallPolicyRefusal | null = null;
@@ -1600,7 +1602,14 @@ export function syscallPolicy(
    * any authored syscall. The constant-number proof only matters when authored syscalls are
    * allowed. */
   const analysis: AuthoredSyscallAnalysis =
-    analyzeAuthoredSyscalls(ordered, arch, entryVaddr, allowedSet.size > 0, certifiedIndirectJumpOffsets);
+    analyzeAuthoredSyscalls(
+      ordered,
+      arch,
+      entryVaddr,
+      allowedSet.size > 0,
+      certifiedIndirectJumpOffsets,
+      decodeMemo,
+    );
   if (analysis.globalBlockReason !== null) {
     return {
       ok: false,

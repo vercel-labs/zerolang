@@ -267,7 +267,7 @@ export function requiredAlignForX64Mem(opClass: string, opName: string, width: n
 function defaultFlagEffect(opName: string): FlagEffect {
   if (opName === "cmp") return "cmp";
   if (opName === "test") return "test";
-  if (opName === "add" || opName === "sub") return "clobber";
+  if (opName === "add" || opName === "sub" || opName === "adc" || opName === "sbb") return "clobber";
   if (opName === "and" || opName === "or" || opName === "xor") return "zero_only";
   if (opName === "inc" || opName === "dec") return "zero_only";
   if (opName === "bsf" || opName === "bsr") return "zero_only";
@@ -476,7 +476,7 @@ function decodeAlu(
     const imm = readImm(cur, immWidth, true);
     if (typeof imm !== "number") return imm;
     const writes = name === "cmp" ? [] : [normalizeReg(accName)];
-    const aluClass = name === "cmp" ? "cmp" : name === "sbb" ? "sbb" : "alu";
+    const aluClass = name === "cmp" ? "cmp" : name === "adc" ? "adc" : name === "sbb" ? "sbb" : "alu";
     return readableInsn(offset, cur, aluClass, {
       opName: name,
       dstReg: accName,
@@ -525,7 +525,7 @@ function decodeAlu(
     }
   }
 
-  const aluClass = name === "cmp" ? "cmp" : name === "sbb" ? "sbb" : "alu";
+  const aluClass = name === "cmp" ? "cmp" : name === "adc" ? "adc" : name === "sbb" ? "sbb" : "alu";
   return readableInsn(offset, cur, aluClass, {
     opName: name,
     dstReg: rmIsDest ? rmOperand : regOperand,
@@ -1236,8 +1236,13 @@ function decodeBitTest(
   for (const r of memRegs(op0.mem)) reads.push(normalizeReg(r));
   return readableInsn(offset, cur, "bittest", {
     opName: name,
+    opWidth: width,
+    srcWidth: width,
     dstReg: dest,
     srcReg: src,
+    dstSubReg: dest !== null ? subRegOf(dest, width) : null,
+    srcSubReg: subRegOf(src, width),
+    flagEffect: "clobber",
     lockPrefix: locked,
     readsRegs: reads,
     writesRegs: writes,
@@ -1284,7 +1289,11 @@ function decodeBitTestImm(
   }
   return readableInsn(offset, cur, "bittest", {
     opName: name,
+    opWidth: width,
+    srcWidth: width,
     dstReg: dest,
+    dstSubReg: dest !== null ? subRegOf(dest, width) : null,
+    flagEffect: "clobber",
     lockPrefix: locked,
     readsRegs: reads,
     writesRegs: writes,
@@ -1409,7 +1418,7 @@ function decodeRepString(
 }
 
 const LOCKED_NAMES: readonly string[] = [
-  "add", "or", "and", "sub", "xor",
+  "add", "or", "adc", "sbb", "and", "sub", "xor",
   "inc", "dec", "not", "neg",
   "bts", "btr", "btc",
   "xadd", "cmpxchg",
@@ -1462,6 +1471,8 @@ function decodeLocked(
   if (form <= 3) {
     if (family === 0x00) return withLock(decodeAlu(cur, offset, pfx, op, "add", true), offset, cur, true);
     if (family === 0x08) return withLock(decodeAlu(cur, offset, pfx, op, "or", true), offset, cur, true);
+    if (family === 0x10) return withLock(decodeAlu(cur, offset, pfx, op, "adc", true), offset, cur, true);
+    if (family === 0x18) return withLock(decodeAlu(cur, offset, pfx, op, "sbb", true), offset, cur, true);
     if (family === 0x20) return withLock(decodeAlu(cur, offset, pfx, op, "and", true), offset, cur, true);
     if (family === 0x28) return withLock(decodeAlu(cur, offset, pfx, op, "sub", true), offset, cur, true);
     if (family === 0x30) return withLock(decodeAlu(cur, offset, pfx, op, "xor", true), offset, cur, true);
@@ -2948,6 +2959,7 @@ function decodeGroup1(
   let name = "";
   if (group === 0) name = "add";
   else if (group === 1) name = "or";
+  else if (group === 2) name = "adc";
   else if (group === 3) name = "sbb";
   else if (group === 4) name = "and";
   else if (group === 5) name = "sub";
@@ -2976,7 +2988,7 @@ function decodeGroup1(
     reads.push(dest);
     if (name !== "cmp") writes.push(dest);
   }
-  return readableInsn(offset, cur, name === "cmp" ? "cmp" : name === "sbb" ? "sbb" : "alu", {
+  return readableInsn(offset, cur, name === "cmp" ? "cmp" : name === "adc" ? "adc" : name === "sbb" ? "sbb" : "alu", {
     opName: name,
     dstReg: op0.mod === 3 ? regName(op0.rm, width, pfx.rexPresent) : null,
     srcReg: null,
@@ -3426,6 +3438,7 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
   if (form <= 5) {
     if (family === 0x00) return decodeAlu(cur, offset, pfx, op, "add");
     if (family === 0x08) return decodeAlu(cur, offset, pfx, op, "or");
+    if (family === 0x10) return decodeAlu(cur, offset, pfx, op, "adc");
     if (family === 0x18) return decodeAlu(cur, offset, pfx, op, "sbb");
     if (family === 0x20) return decodeAlu(cur, offset, pfx, op, "and");
     if (family === 0x28) return decodeAlu(cur, offset, pfx, op, "sub");
@@ -4253,6 +4266,7 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "alu", opName: "and", countForm: "any" },
   { opClass: "alu", opName: "or", countForm: "any" },
   { opClass: "alu", opName: "xor", countForm: "any" },
+  { opClass: "adc", opName: "adc", countForm: "any" },
   { opClass: "sbb", opName: "sbb", countForm: "any" },
   { opClass: "incdec", opName: "inc", countForm: "any" },
   { opClass: "incdec", opName: "dec", countForm: "any" },

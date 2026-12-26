@@ -3,6 +3,9 @@
  */
 export {
   X64_DOITM_LIST_REVISION,
+  X64_DOITM_V2_LIST_REVISION,
+  X64_DOITM_V2_SOURCE,
+  X64_DOITM_V2_EXTENSIONS,
   X64_LATENCY_TABLE,
   assumedCpuFeatureForModel,
   conditionFlagsMask,
@@ -15,8 +18,13 @@ export {
   lookupX64Latency,
   transferTablesSha256,
   type LatencyRow,
+  type X64CtModelId,
+  type X64V2LatencyRow,
 } from "./tables-x64.ts";
 export {
+  ARM64_DIT_V2_EXTENSIONS,
+  ARM64_DIT_V2_LIST_REVISION,
+  ARM64_DIT_V2_SOURCE,
   ARM64_FLAG_C,
   ARM64_FLAG_COUNT,
   ARM64_FLAG_MASK_ALL,
@@ -31,6 +39,7 @@ export {
   ARM64_LATENCY_TABLE,
   arm64ConditionFlagsMask,
   assumedCpuFeatureForArm64Model,
+  ditListRevisionForArm64Model,
   latencyTableArm64Sha256,
   lookupArm64Latency,
   transferTablesArm64Sha256,

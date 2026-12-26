@@ -21,6 +21,7 @@ import {
   clobberBelowRsp,
   effectiveNonZeroWidth,
   normalizeState,
+  normalizeStateInPlace,
   MAX_TRACKED,
   WIDEN_CAP,
   addWalk,
@@ -1531,6 +1532,18 @@ function transferInsnArm64(
     return null;
   }
 
+  // Carry arithmetic (`adc`, `adcs`, `sbc`, `sbcs`, `ngc`, `ngcs`): result depends on PSTATE.C,
+  // so 64-bit writes widen to `top` and 32-bit writes zero-extend to `[0, 0xffffffff]` via `writeReg`.
+  if (insn.opClass === "alu_carry") {
+    if (insn.dstReg !== null) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, topVal(), arch);
+    }
+    if (insn.flagEffect !== "none") {
+      state.flags = null;
+    }
+    return null;
+  }
+
   // Three-address ALU.
   if (
     op === "add" || op === "adds" || op === "sub" || op === "subs" ||
@@ -1827,6 +1840,22 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
     return null;
   }
 
+  if (op === "adc" || op === "sbb") {
+    if (insn.dstReg !== null) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, topVal());
+    }
+    state.flags = null;
+    return null;
+  }
+
+  if (insn.opClass === "bittest") {
+    if (op !== "bt" && insn.dstReg !== null) {
+      writeReg(state, insn.dstReg, insn.dstSubReg, topVal());
+    }
+    state.flags = null;
+    return null;
+  }
+
   // Only the two- and three-operand forms name a destination. The one-operand form
   // writes rax and rdx implicitly, which this branch cannot model, so it falls through
   // to the clearing at the end of the transfer instead of leaving those facts in place.
@@ -1865,6 +1894,23 @@ function transferInsn(state: FlowState, insn: DecodedInsn, profile: LeafProfile,
         insn.dstSubReg,
         narrow ? narrowRange(insn.dstSubReg) : shiftVal(dst, op === "inc" ? 1 : -1),
       );
+    }
+    return null;
+  }
+
+  if (op === "bswap" && insn.dstReg !== null) {
+    if (insn.opWidth === 32) {
+      const dst = readSub(state, insn.dstReg, insn.dstSubReg);
+      let value: RegVal = intVal(0, 0xffffffff, null, null);
+      if (isInt(dst) && dst.lo === dst.hi && dst.lo >= 0 && dst.lo <= 0xffffffff) {
+        const v = dst.lo >>> 0;
+        const swapped =
+          (((v & 0xff) << 24) | ((v & 0xff00) << 8) | ((v >>> 8) & 0xff00) | ((v >>> 24) & 0xff)) >>> 0;
+        value = intVal(swapped, swapped, null, null);
+      }
+      writeReg(state, insn.dstReg, insn.dstSubReg, value);
+    } else {
+      writeReg(state, insn.dstReg, insn.dstSubReg, topVal());
     }
     return null;
   }
@@ -2910,7 +2956,7 @@ export function applyInsn(
   }
   syncWalks(state, next, insn, writtenMask, arch);
   establishWalks(next, profile, arch, walkHints);
-  return { ok: true, state: normalizeState(next) };
+  return { ok: true, state: normalizeStateInPlace(next) };
 }
 
 function widthMax(width: number): number {

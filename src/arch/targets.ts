@@ -31,8 +31,10 @@ export const ANATOMY_ARCHS: readonly AnatomyArch[] = [
 /** Constant-time latency models accepted by `zero prove --ct-model`. */
 export type CtModelId =
   | "x86_64-doitm-v1"
+  | "x86_64-doitm-v2"
   | "x86_64-no-mul-v1"
   | "aarch64-dit-v1"
+  | "aarch64-dit-v2"
   | "wasm32-ct-v1"
   | "wasm32-ct-strict-v1"
   | "wasm64-ct-v1"
@@ -40,10 +42,26 @@ export type CtModelId =
   | "wasm32-threads-ct-v1"
   | "wasm64-threads-ct-v1";
 
+/** Constant-time latency models advertised in the MCP `zero_prove` schema. */
 export const CT_MODEL_IDS: readonly CtModelId[] = [
   "x86_64-doitm-v1",
   "x86_64-no-mul-v1",
   "aarch64-dit-v1",
+  "wasm32-ct-v1",
+  "wasm32-ct-strict-v1",
+  "wasm64-ct-v1",
+  "wasm64-ct-strict-v1",
+  "wasm32-threads-ct-v1",
+  "wasm64-threads-ct-v1",
+];
+
+/** Full set of constant-time latency models accepted by `zero prove --ct-model`. */
+export const PROVE_CT_MODEL_IDS: readonly CtModelId[] = [
+  "x86_64-doitm-v1",
+  "x86_64-doitm-v2",
+  "x86_64-no-mul-v1",
+  "aarch64-dit-v1",
+  "aarch64-dit-v2",
   "wasm32-ct-v1",
   "wasm32-ct-strict-v1",
   "wasm64-ct-v1",
@@ -111,10 +129,10 @@ export function isProofTarget(value: string): value is ProofTarget {
   return false;
 }
 
-/** Type guard for `CT_MODEL_IDS`. */
+/** Type guard for `PROVE_CT_MODEL_IDS`. */
 export function isCtModelId(value: string): value is CtModelId {
-  for (let i = 0; i < CT_MODEL_IDS.length; i += 1) {
-    if (CT_MODEL_IDS[i] === value) {
+  for (let i = 0; i < PROVE_CT_MODEL_IDS.length; i += 1) {
+    if (PROVE_CT_MODEL_IDS[i] === value) {
       return true;
     }
   }

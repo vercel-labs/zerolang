@@ -13,6 +13,7 @@ import { CONTEXT_RADIUS, type SourceContext, type SourceContextLine } from "../h
 import { lineAtOffset, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
 import { decodeWasmInstructions } from "./decode.ts";
 import { checkWasmSourceImage } from "./source.ts";
+import { normalizeWasmFeatures, type WasmFeatureSet } from "./types.ts";
 import {
   DEFAULT_LIMITS,
   F64_OUT,
@@ -270,6 +271,7 @@ export type WasmProfileOptions = {
   stdinBytes?: readonly number[] | null;
   sourceMap?: ByteSourceMap | null;
   top?: number;
+  features?: WasmFeatureSet;
   maxBuckets?: number;
   maxReportBytes?: number;
   fuel?: number;
@@ -551,7 +553,8 @@ export function profileWasmModule(
     }
   }
 
-  const decoded = decodeWasmModule(rawBytes);
+  const features = normalizeWasmFeatures(options.features);
+  const decoded = decodeWasmModule(rawBytes, { features });
   if (!decoded.ok) {
     return failReport("decode-error", "decode-error", decoded.error);
   }

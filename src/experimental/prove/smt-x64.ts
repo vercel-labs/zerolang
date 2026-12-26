@@ -1625,9 +1625,23 @@ function lowerIrExpr(
       if (aRaw === null || bRaw === null) return null;
       if (expr.op === "add") return bindBv(s, w, "(bvadd " + aRaw + " " + bRaw + ")");
       if (expr.op === "sub") return bindBv(s, w, "(bvsub " + aRaw + " " + bRaw + ")");
+      if (expr.op === "adc" || expr.op === "sbb") {
+        const cinBv = "(ite " + preFlags.cf + " " + bvLit(1, w) + " " + bvLit(0, w) + ")";
+        const bvOp = expr.op === "adc" ? "bvadd" : "bvsub";
+        return bindBv(s, w, "(" + bvOp + " (" + bvOp + " " + bindBv(s, w, aRaw) + " " + bindBv(s, w, bRaw) + ") " + cinBv + ")");
+      }
       if (expr.op === "and") return bindBv(s, w, "(bvand " + aRaw + " " + bRaw + ")");
       if (expr.op === "or") return bindBv(s, w, "(bvor " + aRaw + " " + bRaw + ")");
       if (expr.op === "xor") return bindBv(s, w, "(bvxor " + aRaw + " " + bRaw + ")");
+      if (expr.op === "bts" || expr.op === "btr" || expr.op === "btc") {
+        const a = bindBv(s, w, aRaw);
+        const bWide = extendCountBv(bRaw, irExprWidth(expr.b), w);
+        const bitIdx = bindBv(s, w, "(bvand " + bWide + " " + bvLit(w - 1, w) + ")");
+        const bitMask = bindBv(s, w, "(bvshl " + bvLit(1, w) + " " + bitIdx + ")");
+        if (expr.op === "bts") return bindBv(s, w, "(bvor " + a + " " + bitMask + ")");
+        if (expr.op === "btr") return bindBv(s, w, "(bvand " + a + " (bvnot " + bitMask + "))");
+        return bindBv(s, w, "(bvxor " + a + " " + bitMask + ")");
+      }
       if (expr.op === "imul") return bindBv(s, w, "(bvmul " + bindBv(s, w, aRaw) + " " + bindBv(s, w, bRaw) + ")");
       if (expr.op === "shl" || expr.op === "shr" || expr.op === "sar") {
         const mask = w === 64 ? 63 : 31;
@@ -1772,6 +1786,48 @@ function applyIrFlagSpec(
         return true;
       }
       return false;
+    case "carryAlu": {
+      const aRaw = lowerIrExpr(s, preFlags, tmps, spec.lhs);
+      const bRaw = lowerIrExpr(s, preFlags, tmps, spec.rhs);
+      const rRaw = lowerIrExpr(s, preFlags, tmps, spec.result);
+      if (aRaw === null || bRaw === null || rRaw === null) return false;
+      const w = spec.width;
+      const a = bindBv(s, w, aRaw);
+      const b = bindBv(s, w, bRaw);
+      const r = bindBv(s, w, rRaw);
+      const cinExt = "(ite " + preFlags.cf + " " + bvLit(1, w + 1) + " " + bvLit(0, w + 1) + ")";
+      const aExt = "((_ zero_extend 1) " + a + ")";
+      const bExt = "((_ zero_extend 1) " + b + ")";
+      const sa = "((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + a + ")";
+      const sb = "((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + b + ")";
+      const sr = "((_ extract " + String(w - 1) + " " + String(w - 1) + ") " + r + ")";
+      if (spec.op === "adc") {
+        const sumExt = "(bvadd (bvadd " + aExt + " " + bExt + ") " + cinExt + ")";
+        s.cf = bindBool(s, "(= ((_ extract " + String(w) + " " + String(w) + ") " + sumExt + ") #b1)");
+        s.of = bindBool(s, "(and (= " + sa + " " + sb + ") (not (= " + sr + " " + sa + ")))");
+      } else {
+        const subRhs = "(bvadd " + bExt + " " + cinExt + ")";
+        s.cf = bindBool(s, "(bvult " + aExt + " " + subRhs + ")");
+        s.of = bindBool(s, "(and (not (= " + sa + " " + sb + ")) (not (= " + sr + " " + sa + ")))");
+      }
+      s.zf = bindBool(s, "(= " + r + " " + bvLit(0, w) + ")");
+      s.sf = bindBool(s, "(= " + sr + " #b1)");
+      return true;
+    }
+    case "bittest": {
+      const srcRaw = lowerIrExpr(s, preFlags, tmps, spec.src);
+      const bitRaw = lowerIrExpr(s, preFlags, tmps, spec.bit);
+      if (srcRaw === null || bitRaw === null) return false;
+      const w = spec.width;
+      const src = bindBv(s, w, srcRaw);
+      const bWide = extendCountBv(bitRaw, irExprWidth(spec.bit), w);
+      const bitIdx = bindBv(s, w, "(bvand " + bWide + " " + bvLit(w - 1, w) + ")");
+      s.cf = bindBool(s, "(= ((_ extract 0 0) (bvlshr " + src + " " + bitIdx + ")) #b1)");
+      // Intel SDM BT/BTS/BTR/BTC: ZF is unaffected; OF, SF, AF, PF are undefined.
+      s.of = freshUndefBool(s);
+      s.sf = freshUndefBool(s);
+      return true;
+    }
     case "cmp": {
       const a = lowerIrExpr(s, preFlags, tmps, spec.lhs);
       const b = lowerIrExpr(s, preFlags, tmps, spec.rhs);
@@ -3012,7 +3068,8 @@ function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
     case "lit": return expr.sort;
     case "bin": return exprSort(expr.a, ctx);
     case "bitnot": return exprSort(expr.x, ctx);
-    case "zext": return expr.target;
+    case "zext":
+    case "sext": return expr.target;
     case "trunc": return expr.target;
     case "cmp":
     case "and":
@@ -3079,6 +3136,8 @@ function substVar(expr: SpecExpr, name: string, replacement: SpecExpr): SpecExpr
       return { op: "bitnot", x: substVar(expr.x, name, replacement) };
     case "zext":
       return { op: "zext", target: expr.target, x: substVar(expr.x, name, replacement) };
+    case "sext":
+      return { op: "sext", target: expr.target, x: substVar(expr.x, name, replacement) };
     case "trunc":
       return { op: "trunc", target: expr.target, x: substVar(expr.x, name, replacement) };
     case "cmp":
@@ -3242,6 +3301,7 @@ function countPtrOccurrences(expr: SpecExpr, ptrName: string): number {
       return countPtrOccurrences(expr.a, ptrName) + countPtrOccurrences(expr.b, ptrName);
     case "bitnot":
     case "zext":
+    case "sext":
     case "trunc":
       return countPtrOccurrences(expr.x, ptrName);
     case "load":
@@ -3369,6 +3429,16 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       const toW = sortWidth(expr.target);
       return {
         term: fromW === toW ? x.term : "((_ zero_extend " + String(toW - fromW) + ") " + x.term + ")",
+        safe: x.safe,
+      };
+    }
+    case "sext": {
+      const x = lowerExprChecked(expr.x, ctx);
+      if (x === null) return null;
+      const fromW = sortWidth(exprSort(expr.x, ctx));
+      const toW = sortWidth(expr.target);
+      return {
+        term: fromW === toW ? x.term : "((_ sign_extend " + String(toW - fromW) + ") " + x.term + ")",
         safe: x.safe,
       };
     }
@@ -8737,7 +8807,7 @@ export function emitX64ProofVcs(
       const b = hintUsesVec(expr.b);
       return { vec: a.vec || b.vec, ymm: a.ymm || b.ymm };
     }
-    if (expr.op === "bitnot" || expr.op === "zext" || expr.op === "trunc" || expr.op === "not") {
+    if (expr.op === "bitnot" || expr.op === "zext" || expr.op === "sext" || expr.op === "trunc" || expr.op === "not") {
       return hintUsesVec(expr.x);
     }
     if (expr.op === "and" || expr.op === "or") {
