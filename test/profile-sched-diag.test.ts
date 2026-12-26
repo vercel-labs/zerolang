@@ -188,3 +188,44 @@ test("sched-diag: CLI zero profile --sched-input supports JSON trace, worker fil
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("sched-diag regressions: exact per-slice contention attribution across multiple switches and trailing sleep_ns", () => {
+  // Core 2 timeline:
+  //   t=0:    swapper -> worker-0 (101)
+  //   t=1000: worker-2 (103) wakes up on core 2 while worker-0 is running
+  //   t=2000: worker-0 (101) sleeps (prev_state=S) -> worker-1 (102) runs  (worker-2 overlapped worker-0 for 1000 ns)
+  //   t=3500: worker-1 (102) sleeps (prev_state=S) -> worker-2 (103) runs  (worker-2 overlapped worker-1 for 1500 ns)
+  //   t=7000: worker-2 (103) sleeps (prev_state=S) -> swapper
+  //   (worker-0 stayed asleep from t=2000..7000 => 5000 ns trailing sleep_ns!)
+  const trace = JSON.stringify({
+    schema: SCHED_TRACE_JSON_SCHEMA,
+    events: [
+      { ts_ns: 0, cpu: 2, event: "switch", prev_pid: 0, prev_comm: "swapper/2", prev_state: "R", next_pid: 101, next_comm: "worker-0" },
+      { ts_ns: 1000, cpu: 2, event: "wakeup", pid: 103, comm: "worker-2", target_cpu: 2 },
+      { ts_ns: 2000, cpu: 2, event: "switch", prev_pid: 101, prev_comm: "worker-0", prev_state: "S", next_pid: 102, next_comm: "worker-1" },
+      { ts_ns: 3500, cpu: 2, event: "switch", prev_pid: 102, prev_comm: "worker-1", prev_state: "S", next_pid: 103, next_comm: "worker-2" },
+      { ts_ns: 7000, cpu: 2, event: "switch", prev_pid: 103, prev_comm: "worker-2", prev_state: "S", next_pid: 0, next_comm: "swapper/2" },
+    ],
+  });
+
+  const parsed = parseSchedTrace(trace);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const rep = analyzeSchedEvents(parsed.events, parsed.format);
+
+  const w0 = rep.workers.find((w) => w.tid === 101)!;
+  const w1 = rep.workers.find((w) => w.tid === 102)!;
+  const w2 = rep.workers.find((w) => w.tid === 103)!;
+  assert.equal(w2.wait_ns, 2500);
+  // Trailing sleep intervals are preserved up to trace end (lastTs=7000):
+  assert.equal(w0.sleep_ns, 5000);
+  assert.equal(w1.sleep_ns, 3500);
+
+  // Per-pair contention is split cleanly by exact slice overlap (1000 ns with worker-0, 1500 ns with worker-1):
+  const col02 = rep.core_collisions.find((c) => c.worker_a_tid === 101 && c.worker_b_tid === 103);
+  const col12 = rep.core_collisions.find((c) => c.worker_a_tid === 102 && c.worker_b_tid === 103);
+  assert.ok(col02 !== undefined, "expected (worker-0, worker-2) collision");
+  assert.ok(col12 !== undefined, "expected (worker-1, worker-2) collision");
+  assert.equal(col02.contention_ns, 1000);
+  assert.equal(col12.contention_ns, 1500);
+});

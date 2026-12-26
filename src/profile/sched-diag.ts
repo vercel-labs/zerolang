@@ -524,6 +524,7 @@ type CoreAcc = {
   runningTid: number | null;
   runningSinceNs: number;
   workerTids: Set<number>;
+  runnableWaiters: Set<number>;
   contentionEvents: number;
   contentionNs: number;
 };
@@ -572,6 +573,7 @@ export function analyzeSchedEvents(
         runningTid: null,
         runningSinceNs: firstTs,
         workerTids: new Set<number>(),
+        runnableWaiters: new Set<number>(),
         contentionEvents: 0,
         contentionNs: 0,
       };
@@ -631,6 +633,18 @@ export function analyzeSchedEvents(
     }
   };
 
+  const setWaitCpu = (w: WorkerAcc, newCpu: number | null): void => {
+    if (w.waitCpu !== null && w.waitCpu !== newCpu) {
+      const oldC = cores.get(w.waitCpu);
+      if (oldC !== undefined) oldC.runnableWaiters.delete(w.tid);
+    }
+    w.waitCpu = newCpu;
+    if (newCpu !== null) {
+      const newC = getCore(newCpu);
+      if (newC !== null) newC.runnableWaiters.add(w.tid);
+    }
+  };
+
   for (let i = 0; i < events.length; i++) {
     const ev = events[i] as SchedEvent;
     const coreAcc = getCore(ev.cpu);
@@ -641,12 +655,12 @@ export function analyzeSchedEvents(
       if (w === null) continue;
       if (w.state === "sleeping") {
         const dt = ev.tsNs - w.stateSinceNs;
-        if (dt > 0) w.sleepNs += dt;
+        if (dt > 0) w.sleepNs = addSafeInt(w.sleepNs, dt);
       }
       if (w.state !== "running") {
         w.state = "runnable";
         w.stateSinceNs = ev.tsNs;
-        w.waitCpu = ev.targetCpu;
+        setWaitCpu(w, ev.targetCpu);
       }
     } else if (ev.kind === "migrate") {
       const w = getWorker(ev.pid, ev.comm, ev.tsNs);
@@ -654,7 +668,7 @@ export function analyzeSchedEvents(
       if (ev.origCpu !== ev.destCpu) {
         w.migrations++;
         if (w.state === "runnable") {
-          w.waitCpu = ev.destCpu;
+          setWaitCpu(w, ev.destCpu);
         }
         w.lastCpu = ev.destCpu;
       }
@@ -662,19 +676,35 @@ export function analyzeSchedEvents(
       const prevW = getWorker(ev.prevPid, ev.prevComm, ev.tsNs);
       const nextW = getWorker(ev.nextPid, ev.nextComm, ev.tsNs);
       const prevRunnable = isRunnablePrevState(ev.prevState);
+      let nextPreemptionCredited = false;
 
       if (prevW !== null) {
+        const prevRunStart = prevW.state === "running" ? prevW.stateSinceNs : coreAcc.runningSinceNs;
         if (prevW.state === "running") {
           const dt = ev.tsNs - prevW.stateSinceNs;
           if (dt > 0) {
-            prevW.runNs += dt;
-            coreAcc.totalRunNs += dt;
+            prevW.runNs = addSafeInt(prevW.runNs, dt);
+            coreAcc.totalRunNs = addSafeInt(coreAcc.totalRunNs, dt);
             const prevCore = prevW.coreRunNs.get(ev.cpu);
             if (prevCore !== undefined) {
-              prevCore.runNs += dt;
+              prevCore.runNs = addSafeInt(prevCore.runNs, dt);
             } else {
               prevW.coreRunNs.set(ev.cpu, { runNs: dt, switchesIn: 0 });
             }
+          }
+        }
+        // Attribute exact per-slice overlap [max(waitStart, prevRunStart), ev.tsNs] to every
+        // worker currently waiting on this core's runqueue while `prevW` occupied the core.
+        for (const waitTid of coreAcc.runnableWaiters) {
+          if (waitTid === prevW.tid) continue;
+          const ww = workers.get(waitTid);
+          if (ww === undefined || ww.state !== "runnable") continue;
+          const overlapStart = ww.stateSinceNs > prevRunStart ? ww.stateSinceNs : prevRunStart;
+          const overlapNs = ev.tsNs - overlapStart;
+          if (overlapNs > 0) {
+            const isPreempt = prevRunnable && nextW !== null && nextW.tid === waitTid;
+            if (isPreempt) nextPreemptionCredited = true;
+            recordCollision(ev.cpu, prevW.tid, waitTid, overlapNs, isPreempt);
           }
         }
         coreAcc.workerTids.add(prevW.tid);
@@ -684,11 +714,11 @@ export function analyzeSchedEvents(
           prevW.preemptions++;
           prevW.state = "runnable";
           prevW.stateSinceNs = ev.tsNs;
-          prevW.waitCpu = ev.cpu;
+          setWaitCpu(prevW, ev.cpu);
         } else {
           prevW.state = "sleeping";
           prevW.stateSinceNs = ev.tsNs;
-          prevW.waitCpu = null;
+          setWaitCpu(prevW, null);
         }
       }
 
@@ -697,19 +727,17 @@ export function analyzeSchedEvents(
         if (nextW.state === "runnable") {
           waitDelta = ev.tsNs - nextW.stateSinceNs;
           if (waitDelta > 0) {
-            nextW.waitNs += waitDelta;
+            nextW.waitNs = addSafeInt(nextW.waitNs, waitDelta);
             if (waitDelta > nextW.maxWaitNs) nextW.maxWaitNs = waitDelta;
             if (waitDelta >= stallThresholdNs) nextW.stallCount++;
           }
         } else if (nextW.state === "sleeping") {
           const dt = ev.tsNs - nextW.stateSinceNs;
-          if (dt > 0) nextW.sleepNs += dt;
+          if (dt > 0) nextW.sleepNs = addSafeInt(nextW.sleepNs, dt);
         }
 
-        if (prevW !== null && prevW.tid !== nextW.tid) {
-          if (prevRunnable || (waitDelta > 0 && (nextW.waitCpu === ev.cpu || nextW.waitCpu === null))) {
-            recordCollision(ev.cpu, prevW.tid, nextW.tid, waitDelta, prevRunnable);
-          }
+        if (prevW !== null && prevW.tid !== nextW.tid && prevRunnable && !nextPreemptionCredited) {
+          recordCollision(ev.cpu, prevW.tid, nextW.tid, 0, true);
         }
 
         if (nextW.lastCpu !== null && nextW.lastCpu !== ev.cpu) {
@@ -718,7 +746,7 @@ export function analyzeSchedEvents(
         nextW.state = "running";
         nextW.stateSinceNs = ev.tsNs;
         nextW.currentCpu = ev.cpu;
-        nextW.waitCpu = null;
+        setWaitCpu(nextW, null);
         nextW.lastCpu = ev.cpu;
         nextW.switchesIn++;
         coreAcc.workerTids.add(nextW.tid);
@@ -757,9 +785,15 @@ export function analyzeSchedEvents(
         if (w.waitCpu !== null) {
           const cAcc = cores.get(w.waitCpu);
           if (cAcc !== undefined && cAcc.runningTid !== null && cAcc.runningTid !== w.tid) {
-            recordCollision(w.waitCpu, cAcc.runningTid, w.tid, dt, false);
+            const overlapStart = w.stateSinceNs > cAcc.runningSinceNs ? w.stateSinceNs : cAcc.runningSinceNs;
+            const overlapNs = lastTs - overlapStart;
+            if (overlapNs > 0) {
+              recordCollision(w.waitCpu, cAcc.runningTid, w.tid, overlapNs, false);
+            }
           }
         }
+      } else if (w.state === "sleeping") {
+        w.sleepNs = addSafeInt(w.sleepNs, dt);
       }
     }
   }
