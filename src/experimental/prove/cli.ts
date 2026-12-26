@@ -112,10 +112,17 @@ import {
   type WasmThreadsCtModelId,
 } from "./side-channel/index.ts";
 import { emitArm64CalleeSummaryEntailmentVcs, emitArm64ProofVcs } from "./smt-arm64.ts";
+import { parseWasmOwnershipJson, type WasmOwnershipSpec } from "../../wasm/ownership.ts";
+import {
+  isConditionalConcurrencyModel,
+  parseWasmRelyGuaranteeJson,
+  type WasmRelyGuaranteeSpec,
+} from "./wasm-threads-rg.ts";
 import {
   calleeAbiForTarget,
   collectArm64CalleeClobberRegs,
   liftPureScalarCalleeExprToCaller,
+  refuseConditionalCalleeInUnconditionalCaller,
   resolveParamRegBindingForTarget,
   type CalleeTargetArch,
 } from "./callee-common.ts";
@@ -689,6 +696,13 @@ function proveVerifiedCallee(
             message: `callee at ${String(target)} failed proof on VC '${failedName}' (${failedStatus})`,
           }),
         ),
+      };
+    }
+    const condCheck = refuseConditionalCalleeInUnconditionalCaller(cBatch.verdict, false);
+    if (!condCheck.ok) {
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "REFUTED", code: condCheck.code, message: condCheck.message })),
       };
     }
   }
@@ -1599,6 +1613,9 @@ type ThreadsReceiptFields = {
   entry_abi_granted: boolean;
   ptr_align: 1 | 2 | 4 | 8;
   host_memory_model_unverified: true;
+  ownership_partition_sha256?: string;
+  rely_guarantee_sha256?: string;
+  assumptions?: readonly string[];
 };
 
 function parseSmtBv32(raw: string): number | null {
@@ -1924,12 +1941,70 @@ function prepareProve(
   }
   const blockingContext: "main" | "worker" = blockingContextRaw;
   const concurrencyModelRaw = flagValue(flags, "concurrency-model") ?? "single-thread-atomics";
-  if (concurrencyModelRaw !== "single-thread-atomics" && concurrencyModelRaw !== "interference-havoc") {
-    return donePrep(usageError("--concurrency-model must be 'single-thread-atomics' or 'interference-havoc'"));
+  if (
+    concurrencyModelRaw !== "single-thread-atomics" &&
+    concurrencyModelRaw !== "interference-havoc" &&
+    concurrencyModelRaw !== "disjoint-regions" &&
+    concurrencyModelRaw !== "rely-guarantee"
+  ) {
+    return donePrep(
+      usageError(
+        "--concurrency-model must be 'single-thread-atomics', 'interference-havoc', 'disjoint-regions', or 'rely-guarantee'",
+      ),
+    );
   }
   const concurrencyModel: WasmThreadsConcurrencyModel = concurrencyModelRaw;
-  if (concurrencyModel === "interference-havoc" && !isWasmThreadsTarget) {
-    return donePrep(usageError("--concurrency-model interference-havoc requires --target wasm32-threads or wasm64-threads"));
+  if (concurrencyModel !== "single-thread-atomics" && !isWasmThreadsTarget) {
+    return donePrep(
+      usageError(`--concurrency-model ${concurrencyModel} requires --target wasm32-threads or wasm64-threads`),
+    );
+  }
+  const ownershipPath = flagValue(flags, "ownership");
+  const relyGuaranteePath = flagValue(flags, "rely-guarantee");
+  let ownershipSpec: WasmOwnershipSpec | null = null;
+  let ownershipSha256: string | null = null;
+  let relyGuaranteeSpec: WasmRelyGuaranteeSpec | null = null;
+  let relyGuaranteeSha256: string | null = null;
+  if (ownershipPath !== null && ownershipPath.length > 0) {
+    if (!isWasmThreadsTarget) {
+      return donePrep(usageError("--ownership requires --target wasm32-threads or wasm64-threads"));
+    }
+    const ownRead = readBoundedUtf8(ownershipPath, "ownership");
+    if (!ownRead.ok) return donePrep(ownRead.result);
+    const ownParsed = parseWasmOwnershipJson(ownRead.text);
+    if (!ownParsed.ok) {
+      return donePrep(
+        jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "prove-ownership-invalid", message: ownParsed.message })),
+      );
+    }
+    ownershipSpec = ownParsed.spec;
+    ownershipSha256 = "sha256:" + createHash("sha256").update(ownRead.text, "utf8").digest("hex");
+  }
+  if (relyGuaranteePath !== null && relyGuaranteePath.length > 0) {
+    if (!isWasmThreadsTarget) {
+      return donePrep(usageError("--rely-guarantee requires --target wasm32-threads or wasm64-threads"));
+    }
+    const rgRead = readBoundedUtf8(relyGuaranteePath, "rely-guarantee");
+    if (!rgRead.ok) return donePrep(rgRead.result);
+    const rgParsed = parseWasmRelyGuaranteeJson(rgRead.text);
+    if (!rgParsed.ok) {
+      return donePrep(
+        jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, code: "prove-rg-invalid", message: rgParsed.message })),
+      );
+    }
+    relyGuaranteeSpec = rgParsed.spec;
+    relyGuaranteeSha256 = "sha256:" + createHash("sha256").update(rgRead.text, "utf8").digest("hex");
+  }
+  if (isConditionalConcurrencyModel(concurrencyModel) && ownershipSpec === null) {
+    return donePrep(usageError(`--concurrency-model ${concurrencyModel} requires --ownership <path.json>`));
+  }
+  if (concurrencyModel === "rely-guarantee" && relyGuaranteeSpec === null) {
+    return donePrep(usageError("--concurrency-model rely-guarantee requires --rely-guarantee <path.json>"));
+  }
+  if (relyGuaranteeSpec !== null && concurrencyModel !== "rely-guarantee") {
+    return donePrep(
+      usageError(`--rely-guarantee is only valid with --concurrency-model rely-guarantee (got '${concurrencyModel}')`),
+    );
   }
   const fpModelRaw = flagValue(flags, "fp-model") ?? "refuse";
   if (fpModelRaw !== "refuse" && fpModelRaw !== "opaque-bv") {
@@ -3066,6 +3141,10 @@ function prepareProve(
           concurrencyModel,
           fpModel,
           features: wasmFeatures,
+          ownership: ownershipSpec,
+          ownershipSha256,
+          relyGuarantee: relyGuaranteeSpec,
+          relyGuaranteeSha256,
         })
       : target === "wasm32-threads"
         ? emitWasm32ThreadsProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel", {
@@ -3073,6 +3152,10 @@ function prepareProve(
             concurrencyModel,
             fpModel,
             features: wasmFeatures,
+            ownership: ownershipSpec,
+            ownershipSha256,
+            relyGuarantee: relyGuaranteeSpec,
+            relyGuaranteeSha256,
           })
         : target === "wasm64"
           ? emitWasm64ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel", {
@@ -3142,6 +3225,15 @@ function prepareProve(
         entry_abi_granted: false,
         ptr_align: 1,
         host_memory_model_unverified: true,
+        ...(emitted.ownershipPartitionSha256 !== undefined && emitted.ownershipPartitionSha256 !== null
+          ? { ownership_partition_sha256: emitted.ownershipPartitionSha256 }
+          : {}),
+        ...(emitted.relyGuaranteeSha256 !== undefined && emitted.relyGuaranteeSha256 !== null
+          ? { rely_guarantee_sha256: emitted.relyGuaranteeSha256 }
+          : {}),
+        ...(emitted.conditionalAssumptions !== undefined
+          ? { assumptions: emitted.conditionalAssumptions }
+          : {}),
       }
     : null;
   const irSchema =
@@ -3351,6 +3443,9 @@ function prepareProve(
     entryAbiGranted: threadsReceipt !== null ? threadsReceipt.entry_abi_granted : null,
     ptrAlign: threadsReceipt !== null ? threadsReceipt.ptr_align : null,
     hostMemoryModelUnverified: threadsReceipt !== null ? threadsReceipt.host_memory_model_unverified : null,
+    ownershipPartitionSha256: threadsReceipt?.ownership_partition_sha256 ?? null,
+    relyGuaranteeSha256: threadsReceipt?.rely_guarantee_sha256 ?? null,
+    assumptions: threadsReceipt?.assumptions ?? null,
   });
 
   if (cacheEnabled) {
@@ -3469,13 +3564,15 @@ function computeFinalVerdict(
   prep: Extract<PreparedProve, { kind: "solve" }>,
   batch: BatchVcOutcome,
 ): string {
-  return batch.ok
-    ? prep.proofMode === "side-channel"
-      ? "SIDE_CHANNEL_PROVED"
-      : prep.proofMode === "functional" && prep.hasSecrets
-        ? "FUNCTIONAL_PROVED"
-        : "PROVED"
-    : batch.verdict;
+  if (!batch.ok) return batch.verdict;
+  if (prep.threadsReceipt !== null && isConditionalConcurrencyModel(prep.threadsReceipt.concurrency_model)) {
+    return "CONDITIONAL_PROVED";
+  }
+  return prep.proofMode === "side-channel"
+    ? "SIDE_CHANNEL_PROVED"
+    : prep.proofMode === "functional" && prep.hasSecrets
+      ? "FUNCTIONAL_PROVED"
+      : "PROVED";
 }
 
 function formatProveBatch(
@@ -3595,7 +3692,7 @@ function formatProveBatch(
         side_channel: sideChannelReceipt,
         subject: prep.subject,
         path_coverage: resolvedPathCoverage,
-        threads: prep.threadsReceipt,
+        threads: prep.threadsReceipt !== null ? { ...prep.threadsReceipt } : null,
       })
     : null;
   return jsonOut(
@@ -4153,6 +4250,7 @@ function runVerifyReceipt(args: readonly string[]): ExperimentalResult {
     keyPath,
     requireTrustedSolver: flags.some((f) => f.name === "require-trusted-solver"),
     disallowCacheHit: flags.some((f) => f.name === "no-cache-hit"),
+    allowConditional: flags.some((f) => f.name === "allow-conditional"),
   });
   return jsonOut(res.ok ? EXIT_OK : EXIT_REFUSED, JSON.stringify(res));
 }

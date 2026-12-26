@@ -17,6 +17,24 @@ import type { RoutineSpec, SpecExpr, SpecParam, SpecResult, SpecSort } from "./t
 
 export type CalleeTargetArch = "linux-x86_64" | "linux-aarch64";
 
+/**
+ * Enforces strict conditional-proof isolation (`Astra R2-4`): an unconditional caller MUST
+ * NEVER reuse a `CONDITIONAL_PROVED` callee summary (fails closed).
+ */
+export function refuseConditionalCalleeInUnconditionalCaller(
+  calleeVerdict: string,
+  callerIsConditional: boolean,
+): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly message: string } {
+  if (calleeVerdict === "CONDITIONAL_PROVED" && !callerIsConditional) {
+    return {
+      ok: false,
+      code: "prove-conditional-callee-refused",
+      message: "cannot reuse a CONDITIONAL_PROVED callee summary inside an unconditional caller proof",
+    };
+  }
+  return { ok: true };
+}
+
 export type CalleeArchAbi = {
   readonly target: CalleeTargetArch;
   readonly argRegs: readonly string[];

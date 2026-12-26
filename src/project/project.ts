@@ -17,6 +17,12 @@ import type { CatalogRange } from "../verify/elf.ts";
 import { isProjectSupportedProfile } from "../verify/isa-policy.ts";
 import { FUNC_V2_PROFILE, LEAF_PROFILE, MODULE_PROFILE, SIMD_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { MAX_ALLOWED_SYSCALLS, validateAllowedSyscalls } from "../verify/syscalls.ts";
+import {
+  RUN_ELF_DEFAULT_CEILING_ARM64,
+  RUN_ELF_DEFAULT_CEILING_X64,
+  isPermanentlyForbiddenSyscall,
+  lookupSyscallCatalog,
+} from "../verify/syscall-catalog.ts";
 import { isWasmTarget, validateWasmTargetAndAbi, wasmTargetById } from "../wasm/targets.ts";
 import { WASM_TARGETS, WASM_TRAP_BYTE } from "../wasm/types.ts";
 import { validateSubRegionsStructure, type WasmMemorySubRegion } from "../wasm/verify-leaf.ts";
@@ -50,7 +56,10 @@ export type RangeSpec = {
    * cannot loosen what a caller is held to.
    */
   catalog?: CatalogRecord;
-  /** Range kind (`"code"` by default; `"data"` binds a WebAssembly Data section payload). */
+  /**
+   * Range kind (`"code"` by default; `"data"` for non-executable ELF headers/tables/metadata
+   * or a WebAssembly Data section payload).
+   */
   kind?: RangeKind;
   /** 0-based WebAssembly Data section segment index (required when `kind === "data"`). */
   wasm_data_segment?: number;
@@ -196,7 +205,7 @@ export function projectPath(dir: string): string {
  * costs a sort and one pass, not every pair, before the receipt that describes it is
  * authenticated.
  */
-function rangeOverlap(ranges: readonly RangeSpec[]): Problem | null {
+export function rangeOverlap(ranges: readonly RangeSpec[]): Problem | null {
   const seen = new Set<string>();
   for (const range of ranges) {
     if (seen.has(range.range_id)) {
@@ -308,7 +317,7 @@ export function parseRanges(
   }
   const ranges: RangeSpec[] = [];
   for (const text of texts) {
-    // id:offset:capacity[:edge,edge]
+    // id:offset:capacity[:edge,edge|data]
     const parts = text.split(":");
     if (parts.length < 3) {
       return { ok: false, code: "usage", message: `range needs id:offset:capacity, got ${text}` };
@@ -326,11 +335,13 @@ export function parseRanges(
         message: `range id "${range_id}" must start with an ASCII letter or digit and use only letters, digits, ., _, or -`,
       };
     }
-    if (file_offset < 0 || capacity <= 0 || capacity > bounds.maxBytes) {
+    const isDataRange = parts.length === 4 && parts[3] === "data";
+    const maxCap = isDataRange ? MAX_IMAGE_BYTES : bounds.maxBytes;
+    if (file_offset < 0 || capacity <= 0 || capacity > maxCap) {
       return {
         ok: false,
         code: "capacity-overflow",
-        message: `range ${range_id} has an impossible offset or capacity; profile ${bounds.profileId} caps a range at ${bounds.maxBytes} bytes`,
+        message: `range ${range_id} has an impossible offset or capacity; profile ${bounds.profileId} caps a range at ${maxCap} bytes`,
       };
     }
     if (file_offset + capacity > MAX_IMAGE_BYTES) {
@@ -341,7 +352,7 @@ export function parseRanges(
       };
     }
     const edges: number[] = [];
-    if (parts.length > 3) {
+    if (parts.length > 3 && !isDataRange) {
       for (const piece of (parts[3] as string).split(",")) {
         if (piece.length === 0) {
           continue;
@@ -359,13 +370,72 @@ export function parseRanges(
         return { ok: false, code: "edge-out-of-range", message: `range ${range_id} lists edge ${edges[i]} twice` };
       }
     }
-    ranges.push({ range_id, file_offset, capacity, used_length: capacity, allowed_edges: edges });
+    if (isDataRange) {
+      ranges.push({ range_id, file_offset, capacity, used_length: capacity, allowed_edges: [], kind: "data" });
+    } else {
+      ranges.push({ range_id, file_offset, capacity, used_length: capacity, allowed_edges: edges });
+    }
   }
   const overlap = rangeOverlap(ranges);
   if (overlap !== null) {
     return overlap;
   }
   return ranges;
+}
+
+/**
+ * Parses CLI `--allow-syscalls <list|elf-static|none>` for native ELF projects, rejecting
+ * unknown, permanently forbidden, or non-target syscalls fail-closed.
+ */
+export function resolveProjectAllowedSyscallsArg(
+  raw: string,
+  target: string,
+): { ok: true; syscalls: string[] | null } | { ok: false; code: string; message: string } {
+  if (isWasmTarget(target)) {
+    return { ok: false, code: "usage", message: "allowed_syscalls is only supported on native ELF targets" };
+  }
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return { ok: false, code: "usage", message: "--allow-syscalls requires a syscall list, \"elf-static\", or \"none\"" };
+  }
+  if (trimmed === "none") {
+    return { ok: true, syscalls: null };
+  }
+  const arch = archById(target) ?? DEFAULT_ARCH;
+  let names: string[];
+  if (trimmed === "elf-static") {
+    const base = arch.id === "linux-aarch64" ? RUN_ELF_DEFAULT_CEILING_ARM64 : RUN_ELF_DEFAULT_CEILING_X64;
+    names = [];
+    for (let i = 0; i < base.length; i++) names.push(base[i] as string);
+  } else {
+    names = [];
+    const parts = trimmed.split(",");
+    if (parts.length > MAX_ALLOWED_SYSCALLS) {
+      return {
+        ok: false,
+        code: "usage",
+        message: `--allow-syscalls lists ${String(parts.length)} entries, past the ${String(MAX_ALLOWED_SYSCALLS)}-entry bound`,
+      };
+    }
+    for (let i = 0; i < parts.length; i++) {
+      const s = (parts[i] as string).trim();
+      if (s.length === 0) {
+        return { ok: false, code: "usage", message: "empty syscall name in --allow-syscalls" };
+      }
+      if (isPermanentlyForbiddenSyscall(s)) {
+        return { ok: false, code: "usage", message: `syscall "${s}" is permanently forbidden` };
+      }
+      if (lookupSyscallCatalog(s) === null) {
+        return { ok: false, code: "usage", message: `unknown syscall "${s}" in --allow-syscalls` };
+      }
+      if (names.indexOf(s) < 0) names.push(s);
+    }
+  }
+  const checked = validateAllowedSyscalls(names, arch);
+  if (checked.ok === false) {
+    return { ok: false, code: "usage", message: checked.message };
+  }
+  return { ok: true, syscalls: checked.syscalls };
 }
 
 export function loadProject(dir: string): { ok: true; project: Project } | Problem {
@@ -434,7 +504,15 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
     if (Number.isInteger(range.capacity) === false || range.capacity <= 0) {
       return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no usable capacity` };
     }
-    if (range.capacity > bounds.maxBytes) {
+    if (range.kind !== undefined && range.kind !== "code" && range.kind !== "data") {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: `range ${range.range_id} has invalid kind "${String(range.kind)}"; expected "code" or "data"`,
+      };
+    }
+    const isData = range.kind === "data";
+    if (!isData && range.capacity > bounds.maxBytes) {
       return {
         ok: false,
         code: "project-invalid",
@@ -453,6 +531,12 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
     }
     if (Array.isArray(range.allowed_edges) === false) {
       return { ok: false, code: "project-invalid", message: `range ${range.range_id} has no allowed edges list` };
+    }
+    if (isData && range.allowed_edges.length > 0) {
+      return { ok: false, code: "project-invalid", message: `data range ${range.range_id} cannot declare allowed_edges` };
+    }
+    if (isData && range.catalog !== undefined) {
+      return { ok: false, code: "project-invalid", message: `data range ${range.range_id} cannot hold a catalog placement` };
     }
     if (range.catalog !== undefined) {
       const record = range.catalog;
@@ -485,14 +569,7 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
         message: `range ${range.range_id} has invalid kind "${String(kind)}"; expected "code" or "data"`,
       };
     }
-    if (kind === "data") {
-      if (isWasmTarget(parsed.target) === false) {
-        return {
-          ok: false,
-          code: "project-invalid",
-          message: `range ${range.range_id}: data ranges are only supported on WebAssembly targets`,
-        };
-      }
+    if (kind === "data" && isWasmTarget(parsed.target)) {
       if (range.catalog !== undefined) {
         return {
           ok: false,
