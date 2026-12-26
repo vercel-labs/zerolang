@@ -116,7 +116,7 @@ import type { ForeignAbiVerifyContext } from "./verify/domain.ts";
 import { sha256TextHex } from "./foreign/subject.ts";
 
 const NAME: string = "zero";
-const VERSION: string = "0.18.2";
+const VERSION: string = "0.18.1";
 const TARGET: string = DEFAULT_ARCH_ID;
 const LEAF_ABI: string = "zerolang-leaf-v1";
 const CONTRACT: string = "v1";
@@ -2927,6 +2927,7 @@ function projectVerifyCommand(args: readonly string[]): number {
   const rangeArg = flagValue(args, "--range");
   const requireGuardGaps = args.indexOf("--require-guard-gaps") >= 0;
   const full = args.indexOf("--full") >= 0;
+  const trustLocalReceipt = args.indexOf("--trust-local-receipt") >= 0;
   const mode = resolveOutputMode(args);
   if (mode.ok === false) {
     return usageError(mode.detail);
@@ -3012,6 +3013,7 @@ function projectVerifyCommand(args: readonly string[]): number {
       indirectTargets,
       memorySubRegions: subRegionsRes.regions,
       full,
+      trustLocalReceipt,
       jobs: jobsRes.jobs,
       sourceText,
       sourceName: sourceArg,
@@ -3045,6 +3047,7 @@ function projectVerifyCommand(args: readonly string[]): number {
           ranges,
           cached_ranges: report.cached_ranges,
           verified_ranges: report.verified_ranges,
+          receipt_shortcut: report.receipt_shortcut,
         }) + "\n",
       );
     } else {

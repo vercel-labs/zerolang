@@ -1036,18 +1036,19 @@ test("verifyProject bypasses range cache for jump-table ranges so .rodata mutati
     });
     assert.equal(committed.ok, true, committed.ok ? "" : committed.message);
 
-    // Clean run succeeds: `plain_helper` hits cache while `switch_entry` bypasses cache.
+    // Clean run with opt-in `trustLocalReceipt: true`: `plain_helper` hits shortcut while `switch_entry` bypasses it.
     const cleanRes = verifyProject({
       projectDir: dir,
       verifierVersion: "0.18.1",
       layout: "envelope",
       full: false,
+      trustLocalReceipt: true,
     });
     assert.equal(cleanRes.ok, true, `${cleanRes.code}: ${cleanRes.message}`);
     const switchClean = cleanRes.ranges.find((r) => r.range_id === "switch_entry");
     const plainClean = cleanRes.ranges.find((r) => r.range_id === "plain_helper");
     assert.equal(switchClean?.cached, false, "jump-table range must bypass code-only range cache");
-    assert.equal(plainClean?.cached, true, "non-table range should still hit authenticated range cache");
+    assert.equal(plainClean?.cached, true, "non-table range should still hit opt-in local receipt shortcut");
 
     // Tamper with a .rodata jump-table target (mid-instruction +1) while leaving code bytes identical.
     const tamperedImage = elf.image.slice();
@@ -1060,6 +1061,7 @@ test("verifyProject bypasses range cache for jump-table ranges so .rodata mutati
       verifierVersion: "0.18.1",
       layout: "envelope",
       full: false,
+      trustLocalReceipt: true,
     });
     const fullRes = verifyProject({
       projectDir: dir,

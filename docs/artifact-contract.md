@@ -245,7 +245,7 @@ It binds, at minimum:
 | `app_digest` | digest of the exact accepted image |
 | `intent_digest`, `tests_digest` | digests of the spec the image was accepted against |
 | `parent_digest` | digest of the prior accepted image, or `null` for the first |
-| `verifier` | verifier name and version, plus the policy profile it applied |
+| `verifier` | verifier name and version, policy profile it applied, and optional `build_fingerprint` (omitted when absent) |
 | `target` | ISA and OS profile, e.g. `linux-x86_64` |
 | `abi` | leaf ABI identifier, e.g. `zerolang-leaf-v1` |
 | `results` | per-case pass/fail for public and hidden suites |

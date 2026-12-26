@@ -46,7 +46,7 @@ export type Receipt = {
   intent_digest: string;
   tests_digest: string;
   parent_digest: string | null;
-  verifier: { name: string; version: string; profile: string };
+  verifier: { name: string; version: string; profile: string; build_fingerprint?: string };
   target: string;
   abi: string;
   envelope_digest: string;
@@ -167,6 +167,9 @@ export function serializeReceipt(receipt: Receipt): string {
     quoted("name") + ":" + quoted(receipt.verifier.name) + "," +
     quoted("version") + ":" + quoted(receipt.verifier.version) + "," +
     quoted("profile") + ":" + quoted(receipt.verifier.profile) +
+    (receipt.verifier.build_fingerprint === undefined
+      ? ""
+      : "," + quoted("build_fingerprint") + ":" + quoted(receipt.verifier.build_fingerprint)) +
     "}," +
     quoted("target") + ":" + quoted(receipt.target) + "," +
     quoted("abi") + ":" + quoted(receipt.abi) + "," +
