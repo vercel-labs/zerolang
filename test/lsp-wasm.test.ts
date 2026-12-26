@@ -413,6 +413,54 @@ test("PR #1057 security & review regressions: decoy-first multi-export fails clo
     assert.equal(selThr.ok, true, selThr.ok ? "" : selThr.reason);
     assert.equal(selThr.selector, "worker");
     assert.equal(selThr.funcIndex, 1);
+
+    // 4. Security regression (two functions on ONE source line):
+    //    Hover must resolve the exact byte at position.character, NOT the line's first byte,
+    //    so hovering the second (unproved) function on the same line NEVER shows PROVED!
+    const oneLinePath = join(dir, "oneline.hex");
+    const oneLineSpec = join(dir, "oneline.spec.json");
+    const codeLine = "04 00 41 2a 0b 04 00 41 00 0b ; func 0 (good) and func 1 (bad) on one line";
+    const ONE_LINE_TWO_FUNCS_HEX = [
+      "; target: wasm32-core",
+      "00 61 73 6d 01 00 00 00",
+      "01 05 01 60 00 01 7f",
+      "03 03 02 00 00",
+      "07 0e 02 04 67 6f 6f 64 00 00 03 62 61 64 00 01",
+      "0a 0b 02",
+      codeLine,
+      "",
+    ].join("\n");
+    writeFileSync(oneLinePath, ONE_LINE_TWO_FUNCS_HEX);
+    writeFileSync(oneLineSpec, goodSpecText);
+    const oneUri = pathToFileURL(oneLinePath).href;
+    const oneFramed = parseHexWithMap(ONE_LINE_TWO_FUNCS_HEX, oneUri);
+    assert.equal(oneFramed.ok, true);
+    hook.onDidSave(oneUri, ONE_LINE_TWO_FUNCS_HEX, oneFramed.map, DEFAULT_ARCH, "wasm32-core");
+    // Column of `41 2a` (inside func 0 "good") vs column of `41 00` (inside func 1 "bad") on the SAME line (line 6)!
+    const colGood = codeLine.indexOf("41 2a");
+    const colBad = codeLine.indexOf("41 00");
+    assert.ok(colGood >= 0 && colBad > colGood);
+    const hovOneGood = hook.hoverSummaryForPosition(
+      oneUri,
+      ONE_LINE_TWO_FUNCS_HEX,
+      oneFramed.map,
+      { line: 6, character: colGood },
+      DEFAULT_ARCH,
+      "wasm32-core",
+    );
+    const hovOneBad = hook.hoverSummaryForPosition(
+      oneUri,
+      ONE_LINE_TWO_FUNCS_HEX,
+      oneFramed.map,
+      { line: 6, character: colBad },
+      DEFAULT_ARCH,
+      "wasm32-core",
+    );
+    assert.ok(hovOneGood !== null && hovOneGood.includes("func `good` #0"), `hover on func 0 bytes must target func good #0, got: ${String(hovOneGood)}`);
+    assert.ok(
+      hovOneBad !== null && !hovOneBad.includes("`PROVED") && hovOneBad.includes("outside proved function"),
+      `hover on func 1 bytes on the same line must NEVER show PROVED, got: ${String(hovOneBad)}`,
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

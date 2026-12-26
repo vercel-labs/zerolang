@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 
 import { archById, DEFAULT_ARCH, type ArchDescriptor } from "../../arch/descriptor.ts";
 import { asArr, asBool, asObj, asString, objGet, parseJson } from "../../catalog/json.ts";
-import { resolveLspWasmTarget, type Diagnostic, type Position, type Range } from "../../lsp/handlers.ts";
+import { offsetAt, resolveLspWasmTarget, type Diagnostic, type Position, type Range } from "../../lsp/handlers.ts";
 import type { JsonObject, JsonValue } from "../../lsp/protocol.ts";
 import { PROVE_RANGE_COMMAND, runLspServer, type LspProofHook } from "../../lsp/server.ts";
 import { decodeWasmModule } from "../../wasm/decode.ts";
@@ -475,14 +475,7 @@ function findLineForOffset(map: ByteSourceMap | null, offset: number | null): nu
 
 function offsetAtPosition(map: ByteSourceMap | null, position: Position): number | null {
   if (map === null) return null;
-  const targetOneBased = position.line + 1;
-  for (let i = 0; i < map.lines.length; i++) {
-    const ln = map.lines[i] as SourceLine;
-    if (ln.line === targetOneBased && ln.endByte > ln.startByte) {
-      return ln.startByte;
-    }
-  }
-  return null;
+  return offsetAt(map, position);
 }
 
 function loadCutpointsFromCompanions(companions: CompanionTexts): CutpointInfo[] {
