@@ -37,6 +37,7 @@ import {
 } from "../../verify/ir-x64.ts";
 import { liftAndCheckX64 } from "../../verify/lift-x64.ts";
 import { fpNanBvConstraint, lowerFpSpecExprToSmt } from "./fp-smt.ts";
+import type { FpRoundingMode } from "./fp-ieee.ts";
 import { isX64FpMnemonic, stepX64FpInsn } from "./smt-fp-native.ts";
 import { buildUnrolledFoldChainParts } from "./unrolled-fold-split.ts";
 import {
@@ -324,6 +325,7 @@ type SymState = {
   exactSnapshot: ExactPrefixSnapshot | null;
   nextSym: { n: number };
   termBudget: { remaining: number };
+  fpRoundingMode?: FpRoundingMode;
 };
 
 function chargeChars(budget: { remaining: number }, chars: number): boolean {
@@ -432,6 +434,7 @@ function cloneState(st: SymState): SymState {
     exactSnapshot: st.exactSnapshot,
     nextSym: st.nextSym,
     termBudget: st.termBudget,
+    fpRoundingMode: st.fpRoundingMode,
   };
 }
 
@@ -2560,6 +2563,7 @@ function stepIrInsn(
       const insnReqAlign = reqAlignByOffset !== null ? (reqAlignByOffset.get(lifted.offset) ?? 1) : 1;
       const fpRes = stepX64FpInsn(decIns, {
         vecBits: sFp.vecBits,
+        rm: sFp.fpRoundingMode ?? "RNE",
         readXmm: (r) => {
           const base = canonicalVecReg(r);
           return base !== null && sFp.vecs !== null ? (sFp.vecs.get(base) ?? null) : null;
@@ -3383,8 +3387,8 @@ function findResult(spec: RoutineSpec, name: string): SpecResult | null {
 
 function sortWidth(s: SpecSort): number {
   if (s === "u8") return 8;
-  if (s === "u32") return 32;
-  if (s === "u64") return 64;
+  if (s === "u32" || s === "f32") return 32;
+  if (s === "u64" || s === "f64") return 64;
   if (s === "u65") return 65;
   return 1;
 }
@@ -9127,6 +9131,7 @@ export function emitX64ProofVcs(
   fragmentExits: readonly number[] = [],
   callerStackWindow: ProveCallerStackWindow | null = null,
   jumpTableCtx: JumpTableContext | null = null,
+  fpModel: "refuse" | "opaque-bv" | "ieee" = "refuse",
 ): VcEmitResult {
   const seenParams = new Set<string>();
   for (let i = 0; i < spec.params.length; i++) {
@@ -9241,19 +9246,23 @@ export function emitX64ProofVcs(
     const di = decoded.insns[i] as DecodedInsn;
     decodedByOffset.set(di.offset, di);
   }
+  const allowX64Fp =
+    fpModel === "ieee" ||
+    (spec.fpEnv !== undefined && spec.fpEnv !== null) ||
+    spec.params.some((p) => p.kind === "float") ||
+    spec.returns.some((r) => r.sort === "f32" || r.sort === "f64");
+  const fpDecodedByOffset = allowX64Fp ? decodedByOffset : null;
   const insnMap = new Map<number, LiftedInsn>();
   let rspWritten = false;
   let memWritten = false;
-  let usesVector =
-    spec.params.some((p) => p.kind === "float") ||
-    spec.returns.some((r) => r.sort === "f32" || r.sort === "f64");
+  let usesVector = allowX64Fp;
   let needsYmm256 = false;
   let needsZmm512 = false;
   let usesKmask = false;
   for (let i = 0; i < liftedRes.lifted.length; i++) {
     const ins = liftedRes.lifted[i] as LiftedInsn;
     insnMap.set(ins.offset, ins);
-    if (isX64FpMnemonic(ins.opName)) {
+    if (allowX64Fp && isX64FpMnemonic(ins.opName)) {
       usesVector = true;
       const di = decodedByOffset.get(ins.offset);
       if (di !== undefined && di.memAccess.some((m) => m.kind === "write")) memWritten = true;
@@ -10246,7 +10255,8 @@ export function emitX64ProofVcs(
   }
 
   // VC 0: Non-vacuity check (MUST be `sat`; never constrains fold counts to a fixed value)
-  const nvLines: string[] = [...baseHeader];
+  const nvLines: string[] = [...baseHeader, ...entry.st.decls];
+  for (let i = 0; i < entry.st.path.length; i++) nvLines.push("(assert " + (entry.st.path[i] as string) + ")");
   for (let i = 0; i < preAsserts.length; i++) nvLines.push("(assert " + (preAsserts[i] as string) + ")");
   for (let i = 0; i < foldNonVacuityAxioms.length; i++) nvLines.push("(assert " + (foldNonVacuityAxioms[i] as string) + ")");
   nvLines.push("(check-sat)");
@@ -10257,7 +10267,8 @@ export function emitX64ProofVcs(
   for (let i = 0; i < pendingSafetyVcs.length; i++) {
     const sv = pendingSafetyVcs[i]!;
     const asserts = sv.asserts !== null ? sv.asserts : preAsserts;
-    const lines: string[] = [...baseHeader];
+    const lines: string[] = [...baseHeader, ...entry.st.decls];
+    for (let j = 0; j < entry.st.path.length; j++) lines.push("(assert " + (entry.st.path[j] as string) + ")");
     for (let k = 0; k < asserts.length; k++) lines.push("(assert " + (asserts[k] as string) + ")");
     if (sv.includeFolds) {
       for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");
@@ -10383,7 +10394,9 @@ export function emitX64ProofVcs(
     entry.st.codeVa = smtJtCtx.codeVa;
     entry.st.isPie = smtJtCtx.isPie;
   }
-  const entryRun = runAcyclic(insnMap, bytes.length, entry.st, stopOffsets, reqAlignByOffset, fragmentExitSet, calleeCtx, smtJtCtx, decodedByOffset);
+  const activeFpRm: FpRoundingMode = spec.fpEnv !== undefined && spec.fpEnv !== null ? spec.fpEnv.rounding_mode : "RNE";
+  entry.st.fpRoundingMode = activeFpRm;
+  const entryRun = runAcyclic(insnMap, bytes.length, entry.st, stopOffsets, reqAlignByOffset, fragmentExitSet, calleeCtx, smtJtCtx, fpDecodedByOffset);
   if (!entryRun.ok) return entryRun;
   const entryPreRes = emitPreCallVcs("vc_entry", [], null, entryRun.preCalls);
   if (!entryPreRes.ok) return entryPreRes;
@@ -10892,7 +10905,8 @@ export function emitX64ProofVcs(
         lp.st.codeVa = smtJtCtx.codeVa;
         lp.st.isPie = smtJtCtx.isPie;
       }
-      const lpRun = runAcyclic(insnMap, bytes.length, lp.st, stopOffsets, reqAlignByOffset, fragmentExitSet, calleeCtx, smtJtCtx, decodedByOffset);
+      lp.st.fpRoundingMode = activeFpRm;
+      const lpRun = runAcyclic(insnMap, bytes.length, lp.st, stopOffsets, reqAlignByOffset, fragmentExitSet, calleeCtx, smtJtCtx, fpDecodedByOffset);
       if (!lpRun.ok) return lpRun;
       const lpPreRes = emitPreCallVcs(`vc_loop_${inv.offset.toString(16)}`, lp.decls, preInvLowered.term, lpRun.preCalls);
       if (!lpPreRes.ok) return lpPreRes;

@@ -27,6 +27,7 @@ import {
 import { buildUnrolledFoldChainParts, type UnrolledFoldInfo } from "./unrolled-fold-split.ts";
 import { parseExtendedParamLoc } from "./hints.ts";
 import { fpNanBvConstraint, lowerFpSpecExprToSmt } from "./fp-smt.ts";
+import type { FpRoundingMode } from "./fp-ieee.ts";
 import { stepArm64FpInsn } from "./smt-fp-native.ts";
 import type { ProveCallerStackWindow } from "./smt-x64.ts";
 import { decodeArm64Bitmask, decodeArm64Leaf, readArm64Word, type DecodedInsn } from "../../verify/decode-arm64.ts";
@@ -278,6 +279,8 @@ type Arm64SymState = {
   nextSym: { n: number };
   termBudget: { remaining: number };
   termCache: Map<string, string>;
+  allowFp?: boolean;
+  fpRoundingMode?: FpRoundingMode;
 };
 
 function chargeChars(budget: { remaining: number }, chars: number): boolean {
@@ -385,6 +388,8 @@ function cloneState(st: Arm64SymState): Arm64SymState {
     nextSym: st.nextSym,
     termBudget: st.termBudget,
     termCache: new Map<string, string>(st.termCache),
+    allowFp: st.allowFp,
+    fpRoundingMode: st.fpRoundingMode,
   };
 }
 
@@ -2395,7 +2400,13 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
     ins.opClass === "neon_cmp" ||
     (ins.opClass === "neon_mov" && ins.opName === "fmov" && bits(word, 14, 10) === 16)
   ) {
-    const fpRes = stepArm64FpInsn(ins, word, {
+    if (st.allowFp !== true) {
+      if (ins.opClass === "neon_fp_arith" || ins.opClass === "neon_cvt" || ins.opClass === "neon_cmovcc") {
+        return unmodeled(ins, "floating-point operations require --fp-model ieee or float spec");
+      }
+    } else {
+      const fpRes = stepArm64FpInsn(ins, word, {
+      rm: st.fpRoundingMode ?? "RNE",
       readVecIdx: (idx) => readVecIdx(st, idx),
       writeVecNarrowIdx: (idx, val, width) => writeVecNarrowIdx(st, idx, val, width),
       readGprIdx: (idx, is64) => readGprIdx(st, idx, is64, false),
@@ -2423,13 +2434,14 @@ function stepSimdFp(st: Arm64SymState, ins: DecodedInsn, word: number): StepOutc
       },
       bindBv: (w, expr) => bindBv(st, w, expr),
     });
-    if (fpRes.handled) {
-      if (!fpRes.ok) return unmodeled(ins, fpRes.message);
-      st.loc = { kind: "at", offset: nextOff };
-      return { ok: true, next: [st] };
-    }
-    if (ins.opClass === "neon_fp_arith" || ins.opClass === "neon_cvt" || ins.opClass === "neon_cmovcc") {
-      return unmodeled(ins, "floating-point instruction form is not modeled");
+      if (fpRes.handled) {
+        if (!fpRes.ok) return unmodeled(ins, fpRes.message);
+        st.loc = { kind: "at", offset: nextOff };
+        return { ok: true, next: [st] };
+      }
+      if (ins.opClass === "neon_fp_arith" || ins.opClass === "neon_cvt" || ins.opClass === "neon_cmovcc") {
+        return unmodeled(ins, "floating-point instruction form is not modeled");
+      }
     }
   }
 
@@ -3101,8 +3113,8 @@ function findResult(spec: RoutineSpec, name: string): SpecResult | null {
 
 function sortWidth(s: SpecSort): number {
   if (s === "u8") return 8;
-  if (s === "u32") return 32;
-  if (s === "u64") return 64;
+  if (s === "u32" || s === "f32") return 32;
+  if (s === "u64" || s === "f64") return 64;
   if (s === "u65") return 65;
   return 1;
 }
@@ -4341,6 +4353,7 @@ export function emitArm64ProofVcs(
   fragmentExits: readonly number[] = [],
   callerStackWindow: ProveCallerStackWindow | null = null,
   jumpTableCtx: JumpTableContext | null = null,
+  fpModel: "refuse" | "opaque-bv" | "ieee" = "refuse",
 ): VcEmitResult {
   const seenParams = new Set<string>();
   for (let i = 0; i < spec.params.length; i++) {
@@ -4507,12 +4520,17 @@ export function emitArm64ProofVcs(
   if (!bindings.ok) return bindings;
   const { paramBindings, retBindings, retExprs } = bindings;
   const specHasFloat =
+    (spec.fpEnv !== undefined && spec.fpEnv !== null) ||
     spec.params.some((p) => p.kind === "float") ||
     spec.returns.some((r) => r.sort === "f32" || r.sort === "f64");
-  const useNeon = routineUsesNeon(decoded.insns) || specHasFloat;
+  const allowArm64Fp = fpModel === "ieee" || specHasFloat;
+  const useNeon = routineUsesNeon(decoded.insns) || allowArm64Fp;
   const nextSym = { n: 0 };
   const termBudget = { remaining: MAX_TERM_CHARS };
+  const activeFpRm: FpRoundingMode = spec.fpEnv !== undefined && spec.fpEnv !== null ? spec.fpEnv.rounding_mode : "RNE";
   const entry = freshState("s0", 0, useNeon, nextSym, termBudget);
+  entry.st.allowFp = allowArm64Fp;
+  entry.st.fpRoundingMode = activeFpRm;
   const foldFnNames = new Map<string, string>();
   const baseHeader: string[] = [
     "(set-option :produce-models false)",
@@ -4811,7 +4829,8 @@ export function emitArm64ProofVcs(
   }
 
   // VC 0: Non-vacuity check (MUST be `sat`)
-  const nvLines: string[] = [...baseHeader];
+  const nvLines: string[] = [...baseHeader, ...entry.st.decls];
+  for (let i = 0; i < entry.st.path.length; i++) nvLines.push("(assert " + (entry.st.path[i] as string) + ")");
   for (let i = 0; i < preAsserts.length; i++) nvLines.push("(assert " + (preAsserts[i] as string) + ")");
   for (let i = 0; i < foldNonVacuityAxioms.length; i++) nvLines.push("(assert " + (foldNonVacuityAxioms[i] as string) + ")");
   nvLines.push("(check-sat)");
@@ -4822,7 +4841,8 @@ export function emitArm64ProofVcs(
   for (let i = 0; i < pendingSafetyVcs.length; i++) {
     const sv = pendingSafetyVcs[i] as (typeof pendingSafetyVcs)[number];
     const asserts = sv.asserts !== null ? sv.asserts : preAsserts;
-    const lines: string[] = [...baseHeader];
+    const lines: string[] = [...baseHeader, ...entry.st.decls];
+    for (let j = 0; j < entry.st.path.length; j++) lines.push("(assert " + (entry.st.path[j] as string) + ")");
     for (let k = 0; k < asserts.length; k++) lines.push("(assert " + (asserts[k] as string) + ")");
     if (sv.includeFolds) {
       for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");
@@ -5042,6 +5062,8 @@ export function emitArm64ProofVcs(
     for (let h = 0; h < hints.invariants.length; h++) {
       const inv = hints.invariants[h] as HintInvariant;
       const lp = freshState("sl_" + inv.offset.toString(16), inv.offset, useNeon, nextSym, termBudget);
+      lp.st.allowFp = allowArm64Fp;
+      lp.st.fpRoundingMode = activeFpRm;
       const lpPreCalls: Arm64PreCallObligation[] = [];
       const lpCalleeCtx: Arm64CalleeExecCtx | null = hasCallees
         ? { byTarget: calleeByTarget, baseCtx: ctxBase, preCallSink: lpPreCalls, insnMap }

@@ -26,6 +26,7 @@ import {
   fpBitwiseNegSmt,
   fpFromBvSmt,
   fpNanBvConstraint,
+  fpRoundingToSmt,
   fpRoundToIntegralSmt,
   fpToBvSmt,
   fpUnOpToSmt,
@@ -88,7 +89,22 @@ function x86MaxBv(sort: FpSort, aBv: string, bBv: string): string {
   return `(ite (fp.gt ${fpFromBvSmt(sort, aBv)} ${fpFromBvSmt(sort, bBv)}) ${aBv} ${bBv})`;
 }
 
-/** Exact ARM64 `fminnm`: if one operand is NaN and the other is not, returns the non-NaN operand; else `fmin`. */
+function isQuietNaNBv(sort: FpSort, bv: string): string {
+  const qBit = sort === "f32" ? "22" : "51";
+  return `(and (fp.isNaN ${fpFromBvSmt(sort, bv)}) (= ((_ extract ${qBit} ${qBit}) ${bv}) #b1))`;
+}
+
+function isSignalingNaNBv(sort: FpSort, bv: string): string {
+  const qBit = sort === "f32" ? "22" : "51";
+  return `(and (fp.isNaN ${fpFromBvSmt(sort, bv)}) (= ((_ extract ${qBit} ${qBit}) ${bv}) #b0))`;
+}
+
+/**
+ * Exact ARM64 `fminnm` (`FPMinNum`):
+ * - If either operand is a signaling NaN (`qBit == 0`), returns a quieted NaN (`nanSym`).
+ * - Else if one operand is a quiet NaN (`qBit == 1`) and the other is not NaN, returns the non-NaN operand.
+ * - Else evaluates IEEE-754 minimum (`-0.0 < +0.0`, NaN if both are NaN).
+ */
 function arm64MinNmBv(
   sort: FpSort,
   aBv: string,
@@ -99,11 +115,20 @@ function arm64MinNmBv(
   if (nanSym === null) return null;
   const aFp = fpFromBvSmt(sort, aBv);
   const bFp = fpFromBvSmt(sort, bBv);
+  const aSNaN = isSignalingNaNBv(sort, aBv);
+  const bSNaN = isSignalingNaNBv(sort, bBv);
+  const aQNaN = isQuietNaNBv(sort, aBv);
+  const bQNaN = isQuietNaNBv(sort, bBv);
   const normalMin = fpToBvSmt(sort, fpBinOpToSmt("fp_min", aFp, bFp, "RNE"), nanSym);
-  return `(ite (and (fp.isNaN ${aFp}) (not (fp.isNaN ${bFp}))) ${bBv} (ite (and (fp.isNaN ${bFp}) (not (fp.isNaN ${aFp}))) ${aBv} ${normalMin}))`;
+  return `(ite (or ${aSNaN} ${bSNaN}) ${nanSym} (ite (and ${aQNaN} (not (fp.isNaN ${bFp}))) ${bBv} (ite (and ${bQNaN} (not (fp.isNaN ${aFp}))) ${aBv} ${normalMin})))`;
 }
 
-/** Exact ARM64 `fmaxnm`: if one operand is NaN and the other is not, returns the non-NaN operand; else `fmax`. */
+/**
+ * Exact ARM64 `fmaxnm` (`FPMaxNum`):
+ * - If either operand is a signaling NaN (`qBit == 0`), returns a quieted NaN (`nanSym`).
+ * - Else if one operand is a quiet NaN (`qBit == 1`) and the other is not NaN, returns the non-NaN operand.
+ * - Else evaluates IEEE-754 maximum (`-0.0 < +0.0`, NaN if both are NaN).
+ */
 function arm64MaxNmBv(
   sort: FpSort,
   aBv: string,
@@ -114,8 +139,12 @@ function arm64MaxNmBv(
   if (nanSym === null) return null;
   const aFp = fpFromBvSmt(sort, aBv);
   const bFp = fpFromBvSmt(sort, bBv);
+  const aSNaN = isSignalingNaNBv(sort, aBv);
+  const bSNaN = isSignalingNaNBv(sort, bBv);
+  const aQNaN = isQuietNaNBv(sort, aBv);
+  const bQNaN = isQuietNaNBv(sort, bBv);
   const normalMax = fpToBvSmt(sort, fpBinOpToSmt("fp_max", aFp, bFp, "RNE"), nanSym);
-  return `(ite (and (fp.isNaN ${aFp}) (not (fp.isNaN ${bFp}))) ${bBv} (ite (and (fp.isNaN ${bFp}) (not (fp.isNaN ${aFp}))) ${aBv} ${normalMax}))`;
+  return `(ite (or ${aSNaN} ${bSNaN}) ${nanSym} (ite (and ${aQNaN} (not (fp.isNaN ${bFp}))) ${bBv} (ite (and ${bQNaN} (not (fp.isNaN ${aFp}))) ${aBv} ${normalMax})))`;
 }
 
 function bvZeroHex(bits: number): string {
@@ -128,6 +157,8 @@ function bvZeroHex(bits: number): string {
 
 export type X64FpStepContext = {
   readonly vecBits: number;
+  /** Active caller MXCSR rounding mode (`spec.fpEnv.rounding_mode`, default `RNE`). */
+  readonly rm: FpRoundingMode;
   readXmm(regName: string): string | null;
   writeXmm(regName: string, valTerm: string): boolean;
   readGpr(regName: string): string | null;
@@ -323,13 +354,13 @@ export function stepX64FpInsn(ins: X64DecodedInsn, ctx: X64FpStepContext): Nativ
     } else if (stem === "sqrt") {
       const nanSym = freshNan(ctx.freshBv, sort);
       if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
-      resBv = fpToBvSmt(sort, fpUnOpToSmt("fp_sqrt", fpFromBvSmt(sort, bBv), "RNE"), nanSym);
+      resBv = fpToBvSmt(sort, fpUnOpToSmt("fp_sqrt", fpFromBvSmt(sort, bBv), ctx.rm), nanSym);
     } else {
       const nanSym = freshNan(ctx.freshBv, sort);
       if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
       const fpOp =
         stem === "add" ? "fp_add" : stem === "sub" ? "fp_sub" : stem === "mul" ? "fp_mul" : "fp_div";
-      resBv = fpToBvSmt(sort, fpBinOpToSmt(fpOp, fpFromBvSmt(sort, aBv), fpFromBvSmt(sort, bBv), "RNE"), nanSym);
+      resBv = fpToBvSmt(sort, fpBinOpToSmt(fpOp, fpFromBvSmt(sort, aBv), fpFromBvSmt(sort, bBv), ctx.rm), nanSym);
     }
     const bound = ctx.bindBv(bits, resBv);
     return ctx.writeXmm(dstReg, replaceLowBits(dv, ctx.vecBits, bound, bits))
@@ -371,13 +402,13 @@ export function stepX64FpInsn(ins: X64DecodedInsn, ctx: X64FpStepContext): Nativ
       } else if (stem === "sqrt") {
         const nanSym = freshNan(ctx.freshBv, sort);
         if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
-        resBv = fpToBvSmt(sort, fpUnOpToSmt("fp_sqrt", fpFromBvSmt(sort, bBv), "RNE"), nanSym);
+        resBv = fpToBvSmt(sort, fpUnOpToSmt("fp_sqrt", fpFromBvSmt(sort, bBv), ctx.rm), nanSym);
       } else {
         const nanSym = freshNan(ctx.freshBv, sort);
         if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
         const fpOp =
           stem === "add" ? "fp_add" : stem === "sub" ? "fp_sub" : stem === "mul" ? "fp_mul" : "fp_div";
-        resBv = fpToBvSmt(sort, fpBinOpToSmt(fpOp, fpFromBvSmt(sort, aBv), fpFromBvSmt(sort, bBv), "RNE"), nanSym);
+        resBv = fpToBvSmt(sort, fpBinOpToSmt(fpOp, fpFromBvSmt(sort, aBv), fpFromBvSmt(sort, bBv), ctx.rm), nanSym);
       }
       laneParts.push(ctx.bindBv(laneBits, resBv));
     }
@@ -411,7 +442,8 @@ export function stepX64FpInsn(ins: X64DecodedInsn, ctx: X64FpStepContext): Nativ
     const nanSym = freshNan(ctx.freshBv, toSort);
     if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${op} term budget exceeded` };
     const eb = toSort === "f32" ? "8 24" : "11 53";
-    const resBv = ctx.bindBv(dstBits, fpToBvSmt(toSort, `((_ to_fp ${eb}) RNE ${fpFromBvSmt(fromSort, srcBv)})`, nanSym));
+    const smtRm = fpRoundingToSmt(ctx.rm);
+    const resBv = ctx.bindBv(dstBits, fpToBvSmt(toSort, `((_ to_fp ${eb}) ${smtRm} ${fpFromBvSmt(fromSort, srcBv)})`, nanSym));
     return ctx.writeXmm(dstReg, replaceLowBits(dv, ctx.vecBits, resBv, dstBits))
       ? { handled: true, ok: true }
       : { handled: true, ok: false, code: "prove-unmodeled-insn", message: `cannot write ${dstReg}` };
@@ -426,7 +458,8 @@ export function stepX64FpInsn(ins: X64DecodedInsn, ctx: X64FpStepContext): Nativ
     const gv = hasMem ? ctx.loadMemOperand(ins, ins.opWidth === 64 ? 8 : 4) : ctx.readGpr(srcReg);
     if (dv === null || gv === null) return { handled: true, ok: false, code: "prove-unmodeled-insn", message: `cannot read ${op} operands` };
     const eb = toSort === "f32" ? "8 24" : "11 53";
-    const resBv = ctx.bindBv(dstBits, `(fp.to_ieee_bv ((_ to_fp ${eb}) RNE ${gv}))`);
+    const smtRm = fpRoundingToSmt(ctx.rm);
+    const resBv = ctx.bindBv(dstBits, `(fp.to_ieee_bv ((_ to_fp ${eb}) ${smtRm} ${gv}))`);
     return ctx.writeXmm(dstReg, replaceLowBits(dv, ctx.vecBits, resBv, dstBits))
       ? { handled: true, ok: true }
       : { handled: true, ok: false, code: "prove-unmodeled-insn", message: `cannot write ${dstReg}` };
@@ -472,6 +505,8 @@ export function stepX64FpInsn(ins: X64DecodedInsn, ctx: X64FpStepContext): Nativ
 // ---------------------------------------------------------------------------
 
 export type Arm64FpStepContext = {
+  /** Active caller FPCR rounding mode (`spec.fpEnv.rounding_mode`, default `RNE`). */
+  readonly rm: FpRoundingMode;
   readVecIdx(idx: number): string | null;
   writeVecNarrowIdx(idx: number, val: string, width: 32 | 64 | 128): boolean;
   readGprIdx(idx: number, is64: boolean): string | null;
@@ -504,8 +539,9 @@ function evalScalarArm64Bin(
   if (nanSym === null) return null;
   const aFp = fpFromBvSmt(sort, aBv);
   const bFp = fpFromBvSmt(sort, bBv);
+  const smtRm = fpRoundingToSmt(ctx.rm);
   if (op === "fnmul") {
-    return fpToBvSmt(sort, `(fp.neg (fp.mul RNE ${aFp} ${bFp}))`, nanSym);
+    return fpToBvSmt(sort, `(fp.neg (fp.mul ${smtRm} ${aFp} ${bFp}))`, nanSym);
   }
   const fpOp =
     op === "fadd" ? "fp_add"
@@ -514,7 +550,7 @@ function evalScalarArm64Bin(
     : op === "fdiv" ? "fp_div"
     : op === "fmin" ? "fp_min"
     : "fp_max";
-  return fpToBvSmt(sort, fpBinOpToSmt(fpOp, aFp, bFp, "RNE"), nanSym);
+  return fpToBvSmt(sort, fpBinOpToSmt(fpOp, aFp, bFp, ctx.rm), nanSym);
 }
 
 function evalScalarArm64Un(
@@ -529,7 +565,7 @@ function evalScalarArm64Un(
   const nanSym = freshNan(ctx.freshBv, sort);
   if (nanSym === null) return null;
   const aFp = fpFromBvSmt(sort, aBv);
-  if (op === "fsqrt") return fpToBvSmt(sort, fpUnOpToSmt("fp_sqrt", aFp, "RNE"), nanSym);
+  if (op === "fsqrt") return fpToBvSmt(sort, fpUnOpToSmt("fp_sqrt", aFp, ctx.rm), nanSym);
   const rm: FpRoundingMode =
     op === "frintp" ? "RTP" : op === "frintm" ? "RTN" : op === "frintz" ? "RTZ" : "RNE";
   return fpToBvSmt(sort, fpRoundToIntegralSmt(aFp, rm), nanSym);
@@ -576,11 +612,12 @@ export function stepArm64FpInsn(
     //   fmsub:  ra + (-rn * rm)    -> (fp.fma RNE (fp.neg rn) rm ra)
     //   fnmadd: -ra + (-rn * rm)   -> (fp.fma RNE (fp.neg rn) rm (fp.neg ra))
     //   fnmsub: -ra + (rn * rm)    -> (fp.fma RNE rn rm (fp.neg ra))
+    const smtRm = fpRoundingToSmt(ctx.rm);
     const fmaFp =
-      op === "fmadd" ? `(fp.fma RNE ${rnFp} ${rmFp} ${raFp})`
-      : op === "fmsub" ? `(fp.fma RNE (fp.neg ${rnFp}) ${rmFp} ${raFp})`
-      : op === "fnmadd" ? `(fp.fma RNE (fp.neg ${rnFp}) ${rmFp} (fp.neg ${raFp}))`
-      : `(fp.fma RNE ${rnFp} ${rmFp} (fp.neg ${raFp}))`;
+      op === "fmadd" ? `(fp.fma ${smtRm} ${rnFp} ${rmFp} ${raFp})`
+      : op === "fmsub" ? `(fp.fma ${smtRm} (fp.neg ${rnFp}) ${rmFp} ${raFp})`
+      : op === "fnmadd" ? `(fp.fma ${smtRm} (fp.neg ${rnFp}) ${rmFp} (fp.neg ${raFp}))`
+      : `(fp.fma ${smtRm} ${rnFp} ${rmFp} (fp.neg ${raFp}))`;
     const resBv = ctx.bindBv(width, fpToBvSmt(sort, fmaFp, nanSym));
     return ctx.writeVecNarrowIdx(rd, resBv, width)
       ? { handled: true, ok: true }
@@ -637,8 +674,9 @@ export function stepArm64FpInsn(
       const nanSym = freshNan(ctx.freshBv, toSort);
       if (nanSym === null) return { handled: true, ok: false, code: "prove-term-budget", message: "fcvt term budget exceeded" };
       const eb = toSort === "f32" ? "8 24" : "11 53";
+      const smtRm = fpRoundingToSmt(ctx.rm);
       const srcFp = fpFromBvSmt(fromSort, `((_ extract ${String(fromW - 1)} 0) ${vn})`);
-      const resBv = ctx.bindBv(toW, fpToBvSmt(toSort, `((_ to_fp ${eb}) RNE ${srcFp})`, nanSym));
+      const resBv = ctx.bindBv(toW, fpToBvSmt(toSort, `((_ to_fp ${eb}) ${smtRm} ${srcFp})`, nanSym));
       return ctx.writeVecNarrowIdx(rd, resBv, toW)
         ? { handled: true, ok: true }
         : { handled: true, ok: false, code: "prove-unmodeled-insn", message: "cannot write fcvt" };
@@ -746,7 +784,8 @@ export function stepArm64FpInsn(
       const gv = ctx.readGprIdx(rn, sf);
       if (gv === null) return { handled: true, ok: false, code: "prove-unmodeled-insn", message: `cannot read ${op}` };
       const eb = sort === "f32" ? "8 24" : "11 53";
-      const convFp = op === "scvtf" ? `((_ to_fp ${eb}) RNE ${gv})` : `((_ to_fp_unsigned ${eb}) RNE ${gv})`;
+      const smtRm = fpRoundingToSmt(ctx.rm);
+      const convFp = op === "scvtf" ? `((_ to_fp ${eb}) ${smtRm} ${gv})` : `((_ to_fp_unsigned ${eb}) ${smtRm} ${gv})`;
       return ctx.writeVecNarrowIdx(rd, ctx.bindBv(fpW, `(fp.to_ieee_bv ${convFp})`), fpW)
         ? { handled: true, ok: true }
         : { handled: true, ok: false, code: "prove-unmodeled-insn", message: `cannot write ${op}` };
@@ -823,7 +862,8 @@ export function stepArm64FpInsn(
         const aFp = fpFromBvSmt(sort, aBv);
         const bFp = fpFromBvSmt(sort, bBv);
         const dFp = fpFromBvSmt(sort, dBv);
-        const fmaFp = op === "fmla" ? `(fp.fma RNE ${aFp} ${bFp} ${dFp})` : `(fp.fma RNE (fp.neg ${aFp}) ${bFp} ${dFp})`;
+        const smtRm = fpRoundingToSmt(ctx.rm);
+        const fmaFp = op === "fmla" ? `(fp.fma ${smtRm} ${aFp} ${bFp} ${dFp})` : `(fp.fma ${smtRm} (fp.neg ${aFp}) ${bFp} ${dFp})`;
         res = fpToBvSmt(sort, fmaFp, nanSym);
       } else {
         res = evalScalarArm64Bin(op, sort, aBv, bBv, ctx);

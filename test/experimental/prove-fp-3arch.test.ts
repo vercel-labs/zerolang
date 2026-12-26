@@ -30,12 +30,16 @@ function buildWasmSingleFunc(params: number[], results: number[], body: number[]
   ];
 }
 
-function solveAllVcs(vcs: readonly { name: string; smt2: string }[]): { allUnsat: boolean; firstSat: string | null } {
+function solveAllVcs(vcs: readonly { name: string; kind: "non_vacuity" | "proof"; smt2: string }[]): { allUnsat: boolean; firstSat: string | null } {
   const avail = resolveSolver("auto");
   if (!avail.ok) return { allUnsat: true, firstSat: null };
   for (let i = 0; i < vcs.length; i++) {
     const vc = vcs[i]!;
     const res = runSmt2(avail.solver, vc.smt2, 8000);
+    if (vc.kind === "non_vacuity") {
+      assert.equal(res.status, "sat", `non_vacuity VC ${vc.name} must be sat, got ${res.status}: ${res.detail}`);
+      continue;
+    }
     if (res.status === "sat") return { allUnsat: false, firstSat: vc.name };
     assert.equal(res.status, "unsat", `VC ${vc.name} returned ${res.status}: ${res.detail}`);
   }
@@ -177,7 +181,8 @@ test("P4.3b WebAssembly scalar & SIMD128 FP lowering: exact IEEE-754 proofs, neg
     assert.equal(solveAllVcs(simdVcs.vcs).allUnsat, true, "SIMD128 f32x4.add lane 0 must prove equal to fp_add");
   }
 
-  // 5. Trapping i32.trunc_f32_s: emits trap obligation (refused without range guard)
+  // 5. Trapping i32.trunc_f32_s: emits safe predicate (not (or (fp.isNaN ...) ...)) so
+  //    unguarded inputs refute and in-range finite inputs prove trap-free!
   const truncWasm = buildWasmSingleFunc([0x7d], [0x7f], [0x20, 0x00, 0xa8]); // i32.trunc_f32_s
   const truncSpec = parseAndValidateSpec(
     JSON.stringify({
@@ -194,10 +199,34 @@ test("P4.3b WebAssembly scalar & SIMD128 FP lowering: exact IEEE-754 proofs, neg
     const truncVcs = emitWasm32ProofVcs(truncWasm, "f", truncSpec.spec, null, false, { fpModel: "ieee" });
     assert.equal(truncVcs.ok, true, truncVcs.ok ? "" : truncVcs.message);
     if (truncVcs.ok) {
-      assert.ok(truncVcs.vcs.some((v) => v.smt2.includes("fp.isNaN")), "trapping i32.trunc_f32_s must emit NaN/range trap VC");
+      const trapVc = truncVcs.vcs.find((v) => v.name.includes("trap") || v.smt2.includes("fp.isNaN"));
+      assert.ok(trapVc !== undefined, "trapping i32.trunc_f32_s must emit NaN/range trap VC");
+      // Safe predicate is `(not (or (fp.isNaN ...) lo hi))`, then VC checks `(not <safe>)`
+      assert.ok(trapVc.smt2.includes("(not (or (fp.isNaN "), "trap VC must encode the safe in-range predicate (not (or (fp.isNaN ...)))");
       if (avail.ok) {
         assert.equal(solveAllVcs(truncVcs.vcs).allUnsat, false, "unguarded i32.trunc_f32_s must be refuted due to NaN/overflow trap");
       }
+    }
+  }
+  const guardedTruncSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "a", kind: "float", sort: "f32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [
+        { op: "fp_ge", a: { op: "param", name: "a" }, b: { op: "lit", sort: "f32", v: 0x00000000 } }, // >= 0.0
+        { op: "fp_le", a: { op: "param", name: "a" }, b: { op: "lit", sort: "f32", v: 0x42c80000 } }, // <= 100.0
+      ],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "result", name: "r" } }],
+    }),
+    null,
+  );
+  assert.equal(guardedTruncSpec.ok, true);
+  if (guardedTruncSpec.ok && avail.ok) {
+    const guardedVcs = emitWasm32ProofVcs(truncWasm, "f", guardedTruncSpec.spec, null, false, { fpModel: "ieee" });
+    assert.equal(guardedVcs.ok, true, guardedVcs.ok ? "" : guardedVcs.message);
+    if (guardedVcs.ok) {
+      assert.equal(solveAllVcs(guardedVcs.vcs).allUnsat, true, "in-range guarded i32.trunc_f32_s must prove trap-free");
     }
   }
 });
@@ -340,9 +369,9 @@ test("P4.3b AArch64 scalar & NEON FP lowering: fadd, fmul, fmadd single-round FM
     assert.equal(solveAllVcs(armAddVcs.vcs).allUnsat, true, "ARM64 fadd d0, d0, d1 must prove fp_add");
   }
 
-  // 2. Single-round FMA: fmadd d0, d0, d1, d2; ret  (40 08 41 1f c0 03 5f d6)
-  //    Encoding: 0x1f410840 -> ftype=01 (f64), Rm=1 (d1), o0=0, Ra=2 (d2), Rn=0 (d0), Rd=0 (d0)
-  const fmaddD = [0x40, 0x08, 0x41, 0x1f, 0xc0, 0x03, 0x5f, 0xd6];
+  // 2. Single-round FMA: fmadd d0, d0, d1, d2; ret  (00 08 41 1f c0 03 5f d6)
+  //    Encoding: 0x1f410800 -> ftype=01 (f64), Rm=1 (d1), o0=0, Ra=2 (d2), Rn=0 (d0), Rd=0 (d0)
+  const fmaddD = [0x00, 0x08, 0x41, 0x1f, 0xc0, 0x03, 0x5f, 0xd6];
   const fmaSpec = parseAndValidateSpec(
     JSON.stringify({
       schema: "zerolang-spec-v1",
@@ -421,6 +450,205 @@ test("P4.3b AArch64 scalar & NEON FP lowering: fadd, fmul, fmadd single-round FM
     assert.equal(neonVcs.ok, true, neonVcs.ok ? "" : neonVcs.message);
     if (neonVcs.ok && avail.ok) {
       assert.equal(solveAllVcs(neonVcs.vcs).allUnsat, true, "ARM64 NEON fadd v0.4s lane 0 must prove fp_add");
+    }
+  }
+});
+
+test("P4.3b review regressions: float lets emit 32/64-bit sorts and FP arithmetic in requires declares NaN symbols in vc_non_vacuity across all 3 targets", () => {
+  const avail = resolveSolver("auto");
+  const letReqSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f64" },
+        { name: "b", kind: "float", sort: "f64" },
+      ],
+      returns: [{ name: "r", sort: "f64" }],
+      lets: {
+        s: { op: "fp_add", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } },
+      },
+      requires: [
+        { op: "fp_is_finite", x: { op: "let", name: "s" } },
+      ],
+      ensures: [
+        { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "let", name: "s" } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(letReqSpec.ok, true, letReqSpec.ok ? "" : letReqSpec.message);
+  if (!letReqSpec.ok) return;
+
+  const targets: { name: string; res: ReturnType<typeof emitX64ProofVcs> }[] = [
+    { name: "x64", res: emitX64ProofVcs([0xf2, 0x0f, 0x58, 0xc1, 0xc3], letReqSpec.spec, null, false) },
+    { name: "arm64", res: emitArm64ProofVcs([0x00, 0x28, 0x61, 0x1e, 0xc0, 0x03, 0x5f, 0xd6], letReqSpec.spec, null, false) },
+    {
+      name: "wasm32",
+      res: emitWasm32ProofVcs(buildWasmSingleFunc([0x7c, 0x7c], [0x7c], [0x20, 0x00, 0x20, 0x01, 0xa0]), "f", letReqSpec.spec, null, false, { fpModel: "ieee" }),
+    },
+  ];
+  for (const t of targets) {
+    assert.equal(t.res.ok, true, `${t.name}: ${t.res.ok ? "" : t.res.message}`);
+    if (!t.res.ok) continue;
+    const nv = t.res.vcs.find((v) => v.kind === "non_vacuity");
+    assert.ok(nv !== undefined, `${t.name}: must emit non_vacuity VC`);
+    assert.ok(!nv.smt2.includes("(_ BitVec 1)"), `${t.name}: float let must never declare (_ BitVec 1):\n${nv.smt2}`);
+    assert.ok(nv.smt2.includes("(_ BitVec 64)"), `${t.name}: f64 let must declare (_ BitVec 64)`);
+    assert.ok(nv.smt2.includes("declare-const ") && nv.smt2.includes("spec_fpnan_"), `${t.name}: vc_non_vacuity must declare spec_fpnan_* symbols used in requires/lets`);
+    if (avail.ok) {
+      assert.equal(solveAllVcs(t.res.vcs).allUnsat, true, `${t.name}: float let + requires must prove cleanly`);
+    }
+  }
+});
+
+test("P4.3b security regressions: ARM64 fminnm/fmaxnm sNaN returns NaN (not finite operand) and native x64/ARM64 honor non-RNE rounding modes (RTZ/RTP/RTN)", () => {
+  const avail = resolveSolver("auto");
+
+  // 1. ARM64 scalar fminnm/fmaxnm & NEON fminnm.4s/fmaxnm.4s with signaling NaN input:
+  //    Scalar fminnm d0, d0, d1: 0x1e617800 -> [0x00, 0x78, 0x61, 0x1e]
+  //    Scalar fmaxnm d0, d0, d1: 0x1e616800 -> [0x00, 0x68, 0x61, 0x1e]
+  //    NEON   fminnm v0.4s, v0.4s, v1.4s: 0x4ea1c400 -> [0x00, 0xc4, 0xa1, 0x4e]
+  //    NEON   fmaxnm v0.4s, v0.4s, v1.4s: 0x4e21c400 -> [0x00, 0xc4, 0x21, 0x4e]
+  const f64SNaN = "0x7ff0000000000001"; // quiet bit 51 == 0 -> signaling NaN
+  const f32SNaN = 0x7f800001;           // quiet bit 22 == 0 -> signaling NaN
+
+  const snanFiniteF64Spec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f64" },
+        { name: "b", kind: "float", sort: "f64" },
+      ],
+      returns: [{ name: "r", sort: "f64" }],
+      requires: [
+        { op: "fp_bit_eq", a: { op: "param", name: "a" }, b: { op: "lit", sort: "f64", v: f64SNaN } },
+        { op: "fp_is_finite", x: { op: "param", name: "b" } },
+      ],
+      // Negative control: MUST FAIL TO PROVE because sNaN input produces NaN, never a finite result!
+      ensures: [{ op: "fp_is_finite", x: { op: "result", name: "r" } }],
+    }),
+    null,
+  );
+  assert.equal(snanFiniteF64Spec.ok, true, snanFiniteF64Spec.ok ? "" : snanFiniteF64Spec.message);
+  if (snanFiniteF64Spec.ok) {
+    for (const [label, insns] of [
+      ["fminnm.d", [0x00, 0x78, 0x61, 0x1e, 0xc0, 0x03, 0x5f, 0xd6]],
+      ["fmaxnm.d", [0x00, 0x68, 0x61, 0x1e, 0xc0, 0x03, 0x5f, 0xd6]],
+    ] as const) {
+      const vcs = emitArm64ProofVcs(insns, snanFiniteF64Spec.spec, null, false);
+      assert.equal(vcs.ok, true, `${label}: ${vcs.ok ? "" : vcs.message}`);
+      if (vcs.ok) {
+        const proofVc = vcs.vcs.find((v) => v.kind === "proof")!;
+        assert.ok(proofVc.smt2.includes("(_ extract 51 51)"), `${label} must check f64 quiet-NaN bit 51 to distinguish sNaN from qNaN`);
+        if (avail.ok) {
+          assert.equal(solveAllVcs(vcs.vcs).allUnsat, false, `${label}: finite postcondition with sNaN input must be REFUTED`);
+        }
+      }
+    }
+  }
+
+  const snanFiniteF32Spec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f32" },
+        { name: "b", kind: "float", sort: "f32" },
+      ],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [
+        { op: "fp_bit_eq", a: { op: "param", name: "a" }, b: { op: "lit", sort: "f32", v: f32SNaN } },
+        { op: "fp_is_finite", x: { op: "param", name: "b" } },
+      ],
+      ensures: [{ op: "fp_is_finite", x: { op: "result", name: "r" } }],
+    }),
+    null,
+  );
+  assert.equal(snanFiniteF32Spec.ok, true);
+  if (snanFiniteF32Spec.ok) {
+    for (const [label, insns] of [
+      ["fminnm.4s", [0x00, 0xc4, 0xa1, 0x4e, 0xc0, 0x03, 0x5f, 0xd6]],
+      ["fmaxnm.4s", [0x00, 0xc4, 0x21, 0x4e, 0xc0, 0x03, 0x5f, 0xd6]],
+    ] as const) {
+      const vcs = emitArm64ProofVcs(insns, snanFiniteF32Spec.spec, null, false);
+      assert.equal(vcs.ok, true, `${label}: ${vcs.ok ? "" : vcs.message}`);
+      if (vcs.ok) {
+        const proofVc = vcs.vcs.find((v) => v.kind === "proof")!;
+        assert.ok(proofVc.smt2.includes("(_ extract 22 22)"), `${label} must check f32 quiet-NaN bit 22 to distinguish sNaN from qNaN`);
+        if (avail.ok) {
+          assert.equal(solveAllVcs(vcs.vcs).allUnsat, false, `${label}: finite postcondition with sNaN input must be REFUTED`);
+        }
+      }
+    }
+  }
+
+  // 2. Non-RNE rounding modes (RTZ, RTP, RTN) on BOTH x86-64 SSE (addsd) and ARM64 (fadd d0, d0, d1):
+  //    Each mode must emit its declared SMT rounding mode and REFUTE an RNE postcondition while PROVING the matching mode!
+  for (const mode of ["RTZ", "RTP", "RTN"] as const) {
+    const matchSpec = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        fp_env: { rounding_mode: mode, flush_to_zero: false, denormals_are_zero: false },
+        params: [
+          { name: "a", kind: "float", sort: "f64" },
+          { name: "b", kind: "float", sort: "f64" },
+        ],
+        returns: [{ name: "r", sort: "f64" }],
+        requires: [
+          { op: "fp_is_finite", x: { op: "param", name: "a" } },
+          { op: "fp_is_finite", x: { op: "param", name: "b" } },
+        ],
+        ensures: [
+          { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "fp_add", rm: mode, a: { op: "param", name: "a" }, b: { op: "param", name: "b" } } },
+        ],
+      }),
+      null,
+    );
+    const mismatchRneSpec = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        fp_env: { rounding_mode: mode, flush_to_zero: false, denormals_are_zero: false },
+        params: [
+          { name: "a", kind: "float", sort: "f64" },
+          { name: "b", kind: "float", sort: "f64" },
+        ],
+        returns: [{ name: "r", sort: "f64" }],
+        requires: [
+          { op: "fp_is_finite", x: { op: "param", name: "a" } },
+          { op: "fp_is_finite", x: { op: "param", name: "b" } },
+        ],
+        // Negative control: declares fp_env rounding_mode=mode, but asserts RNE postcondition -> MUST BE REFUTED!
+        ensures: [
+          { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "fp_add", rm: "RNE", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } } },
+        ],
+      }),
+      null,
+    );
+    assert.equal(matchSpec.ok, true);
+    assert.equal(mismatchRneSpec.ok, true);
+    if (!matchSpec.ok || !mismatchRneSpec.ok) continue;
+
+    const mSpec = matchSpec.spec;
+    const bSpec = mismatchRneSpec.spec;
+    const emitters: readonly [string, (sp: typeof mSpec) => ReturnType<typeof emitX64ProofVcs>][] = [
+      ["x64", (sp) => emitX64ProofVcs([0xf2, 0x0f, 0x58, 0xc1, 0xc3], sp, null, false)],
+      ["arm64", (sp) => emitArm64ProofVcs([0x00, 0x28, 0x61, 0x1e, 0xc0, 0x03, 0x5f, 0xd6], sp, null, false)],
+    ];
+    for (const [arch, emit] of emitters) {
+      const okVcs = emit(mSpec);
+      assert.equal(okVcs.ok, true, `${arch}/${mode}: ${okVcs.ok ? "" : okVcs.message}`);
+      if (okVcs.ok) {
+        const proofVc = okVcs.vcs.find((v) => v.kind === "proof")!;
+        assert.ok(proofVc.smt2.includes(`(fp.add ${mode} `), `${arch}/${mode}: instruction lowering must emit (fp.add ${mode} ...)`);
+        assert.ok(!proofVc.smt2.includes("(fp.add RNE "), `${arch}/${mode}: must not hardcode RNE when fp_env declares ${mode}`);
+        if (avail.ok) {
+          assert.equal(solveAllVcs(okVcs.vcs).allUnsat, true, `${arch}/${mode}: matching rounding mode must prove`);
+        }
+      }
+      const badVcs = emit(bSpec);
+      assert.equal(badVcs.ok, true, `${arch}/${mode} negative: ${badVcs.ok ? "" : badVcs.message}`);
+      if (badVcs.ok && avail.ok) {
+        assert.equal(solveAllVcs(badVcs.vcs).allUnsat, false, `${arch}/${mode}: RNE postcondition under ${mode} fp_env must be REFUTED`);
+      }
     }
   }
 });

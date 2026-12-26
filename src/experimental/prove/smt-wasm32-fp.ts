@@ -186,7 +186,7 @@ function lowerFloatTruncToInt(
     : `((_ fp.to_ubv ${String(dstBits)}) RTZ ${xFp})`;
 
   if (!saturating) {
-    ctx.pushTrapCheck(`(or (fp.isNaN ${xFp}) ${loCheck} ${hiCheck})`);
+    ctx.pushTrapCheck(`(not (or (fp.isNaN ${xFp}) ${loCheck} ${hiCheck}))`);
     return conv;
   }
   return `(ite (fp.isNaN ${xFp}) ${zeroLit} (ite ${loCheck} ${loSat} (ite ${hiCheck} ${hiSat} ${conv})))`;

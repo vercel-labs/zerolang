@@ -2188,7 +2188,7 @@ function prepareProve(
   if (
     isWasmTarget &&
     fpModelFlag === null &&
-    (parsedSpec.spec.fpEnv !== undefined ||
+    ((parsedSpec.spec.fpEnv !== undefined && parsedSpec.spec.fpEnv !== null) ||
       parsedSpec.spec.params.some((p) => p.kind === "float") ||
       parsedSpec.spec.returns.some((r) => r.sort === "f32" || r.sort === "f64"))
   ) {
@@ -3180,8 +3180,8 @@ function prepareProve(
                 features: wasmFeatures,
               })
             : target === "linux-aarch64"
-          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx)
-          : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx);
+          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx, fpModel)
+          : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx, fpModel);
   if (!emitted.ok) {
     return donePrep(
       jsonOut(

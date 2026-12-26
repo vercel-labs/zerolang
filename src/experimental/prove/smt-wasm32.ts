@@ -2592,8 +2592,8 @@ function findResult(spec: RoutineSpec, name: string): SpecResult | null {
 
 function sortWidth(s: SpecSort): number {
   if (s === "u8") return 8;
-  if (s === "u32") return 32;
-  if (s === "u64") return 64;
+  if (s === "u32" || s === "f32") return 32;
+  if (s === "u64" || s === "f64") return 64;
   if (s === "u65") return 65;
   return 1;
 }
@@ -4211,7 +4211,8 @@ function emitWasmProofVcsImpl(
   }
 
   // VC 0: Non-vacuity check (MUST be `sat`)
-  const nvLines: string[] = [...baseHeader];
+  const nvLines: string[] = [...baseHeader, ...entryState.extraDecls];
+  for (let i = 0; i < entryState.extraAsserts.length; i++) nvLines.push("(assert " + (entryState.extraAsserts[i] as string) + ")");
   for (let i = 0; i < preAsserts.length; i++) nvLines.push("(assert " + (preAsserts[i] as string) + ")");
   nvLines.push("(check-sat)");
   const nvPush = pushVc("vc_non_vacuity", "non_vacuity", nvLines);
@@ -4221,7 +4222,8 @@ function emitWasmProofVcsImpl(
   // appearing in spec.lets / spec.requires is defined under ONLY the prior premises (never assuming itself).
   for (let i = 0; i < preOblVcs.length; i++) {
     const po = preOblVcs[i] as { name: string; premises: string[]; goal: string };
-    const pLines: string[] = [...baseHeader];
+    const pLines: string[] = [...baseHeader, ...entryState.extraDecls];
+    for (let j = 0; j < entryState.extraAsserts.length; j++) pLines.push("(assert " + (entryState.extraAsserts[j] as string) + ")");
     for (let j = 0; j < po.premises.length; j++) pLines.push("(assert " + (po.premises[j] as string) + ")");
     pLines.push("(assert (not " + po.goal + "))");
     pLines.push("(check-sat)");
