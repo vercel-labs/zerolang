@@ -347,6 +347,7 @@ function calleeParamToCallerExpr(
   if (cp === undefined) return { ok: false, message: `callee parameter '${paramName}' not found in spec` };
   const bRes = resolveParamRegBindingForTarget(calleeSpec, calleeHints, paramName, targetArch);
   if (!bRes.ok) return bRes;
+  if (cp.kind === "float") return { ok: false, message: `callee float parameter '${paramName}' is not yet supported in integer callee binding` };
   const sort: "u8" | "u32" | "u64" = cp.kind === "ptr" ? "u64" : cp.sort;
   const isArm64 = targetArch === "linux-aarch64";
   const canonBase = (r: string): string | null => (isArm64 ? canonicalArm64RegBase(r) : canonicalX64RegBase(r));
@@ -742,7 +743,7 @@ function proveVerifiedCallee(
     }
     if (cp.kind === "int") {
       implicitParams.push({ kind: "int", reg: bRes.reg, minusReg: bRes.minusReg, sort: cp.sort, min: cp.min, max: cp.max });
-    } else {
+    } else if (cp.kind === "ptr") {
       let spanReg: string | null = null;
       let spanMinusReg: string | null = null;
       let spanSort: SpecSort | null = null;
@@ -2006,11 +2007,12 @@ function prepareProve(
       usageError(`--rely-guarantee is only valid with --concurrency-model rely-guarantee (got '${concurrencyModel}')`),
     );
   }
-  const fpModelRaw = flagValue(flags, "fp-model") ?? "refuse";
-  if (fpModelRaw !== "refuse" && fpModelRaw !== "opaque-bv") {
-    return donePrep(usageError("--fp-model must be 'refuse' or 'opaque-bv'"));
+  const fpModelFlag = flagValue(flags, "fp-model");
+  const fpModelRaw = fpModelFlag ?? "refuse";
+  if (fpModelRaw !== "refuse" && fpModelRaw !== "opaque-bv" && fpModelRaw !== "ieee") {
+    return donePrep(usageError("--fp-model must be 'refuse', 'opaque-bv', or 'ieee'"));
   }
-  const fpModel: "refuse" | "opaque-bv" = fpModelRaw;
+  let fpModel: "refuse" | "opaque-bv" | "ieee" = fpModelRaw;
   if (fpModel === "opaque-bv" && !isWasmTarget) {
     return donePrep(usageError("--fp-model opaque-bv requires a WebAssembly target (--target wasm32|wasm64|wasm32-threads|wasm64-threads)"));
   }
@@ -2181,6 +2183,16 @@ function prepareProve(
     if (resolvedAbi.signatureId !== null) {
       defaultForeignBindings = defaultForeignProveBindings(resolvedAbi.spec.id, target, resolvedAbi.signatureId);
     }
+  }
+
+  if (
+    isWasmTarget &&
+    fpModelFlag === null &&
+    ((parsedSpec.spec.fpEnv !== undefined && parsedSpec.spec.fpEnv !== null) ||
+      parsedSpec.spec.params.some((p) => p.kind === "float") ||
+      parsedSpec.spec.returns.some((r) => r.sort === "f32" || r.sort === "f64"))
+  ) {
+    fpModel = "ieee";
   }
 
   let hints: ProofHints | null = null;
@@ -3174,8 +3186,8 @@ function prepareProve(
                 features: wasmFeatures,
               })
             : target === "linux-aarch64"
-          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx)
-          : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx);
+          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx, fpModel)
+          : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx, fpModel);
   if (!emitted.ok) {
     return donePrep(
       jsonOut(

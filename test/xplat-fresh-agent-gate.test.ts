@@ -277,12 +277,19 @@ test("scoreFreshAgentGate passes valid L0/L1/M/W control dataset and fails close
 
   // 10. PR #953 review r5056462314: NaN / non-numeric tokens or cost MUST fail closed (never bypass bootstrap CI).
   const nanTokens = base.map((r) =>
-    r.arm === "M" && r.rep === 1 && r.task_id === "XA-CAT-X64" ? { ...r, total_tokens: Number.NaN } : r,
+    r.arm === "M" && r.rep === 1 && r.task_id === "XA-CAT-ARM64" ? { ...r, total_tokens: Number.NaN } : r,
   );
   const r10 = scoreFreshAgentGate(nanTokens);
   assert.equal(r10.ok, false);
   assert.ok(r10.failures.some((f) => f.code === "fa-invalid-metrics"));
   assert.ok(r10.failures.some((f) => f.code === "fa-regression-tokens"));
+  // NaN on a non-paired cross-ISA cell (M / XA-CAT-X64) MUST still fail closed via fa-invalid-metrics.
+  const nanCrossIsa = base.map((r) =>
+    r.arm === "M" && r.rep === 1 && r.task_id === "XA-CAT-X64" ? { ...r, total_tokens: Number.NaN } : r,
+  );
+  const r10b = scoreFreshAgentGate(nanCrossIsa);
+  assert.equal(r10b.ok, false);
+  assert.ok(r10b.failures.some((f) => f.code === "fa-invalid-metrics"));
 
   // 11. PR #953 review r5056462317: passing only on attempt 4 (> 3) MUST fail the Pass@3 >= 0.80 floor.
   const slowAttempts = base.map((r) =>
@@ -341,4 +348,56 @@ test("scoreFreshAgentGate passes valid L0/L1/M/W control dataset and fails close
   assert.equal(r15Bad.ok, false);
   assert.ok(r15Bad.failures.some((f) => f.code === "fa-regression-tokens" && f.arm === "W"));
   assert.ok(r15Bad.failures.some((f) => f.code === "fa-regression-cost" && f.arm === "W"));
+
+  // 16. Native-ISA non-inferiority pairing for arm M (`non_inferiority_isas: ["aarch64"]`):
+  //     - Elevated x86_64 tokens/cost on M (verify-only host, no local x86_64 runner) passes when aarch64 is non-inferior.
+  //     - Any aarch64 token/cost regression on M still fails closed.
+  //     - Cross-ISA x86_64 on M still enforces Pass@3 >= 0.80 and hard invariants.
+  //     - A manifest omitting an arm's native host_arch from non_inferiority_isas fails validation.
+  const mComp = okRes.comparisons.find((c) => c.arm === "M");
+  const wComp = okRes.comparisons.find((c) => c.arm === "W");
+  assert.deepEqual(mComp?.compared_isas, ["aarch64"]);
+  assert.deepEqual(wComp?.compared_isas, ["x86_64", "aarch64"]);
+
+  const mCrossIsaCostOnly = base.map((r) =>
+    r.arm === "M" && r.isa === "x86_64"
+      ? { ...r, total_tokens: r.total_tokens * 2, cost_usd: r.cost_usd * 2 }
+      : r,
+  );
+  const r16Ok = scoreFreshAgentGate(mCrossIsaCostOnly);
+  assert.equal(r16Ok.ok, true, JSON.stringify(r16Ok.failures));
+
+  const mNativeReg = base.map((r) =>
+    r.arm === "M" && r.isa === "aarch64"
+      ? { ...r, total_tokens: Math.round(r.total_tokens * 1.25), cost_usd: r.cost_usd * 1.25 }
+      : r,
+  );
+  const r16NativeBad = scoreFreshAgentGate(mNativeReg);
+  assert.equal(r16NativeBad.ok, false);
+  assert.ok(r16NativeBad.failures.some((f) => f.code === "fa-regression-tokens" && f.arm === "M"));
+  assert.ok(r16NativeBad.failures.some((f) => f.code === "fa-regression-cost" && f.arm === "M"));
+
+  const mCrossIsaPassDrop = base.map((r) =>
+    r.arm === "M" && r.task_id === "XB-PINGPONG-X64" && r.rep <= 2 ? { ...r, passed: false } : r,
+  );
+  const r16FloorBad = scoreFreshAgentGate(mCrossIsaPassDrop);
+  assert.equal(r16FloorBad.ok, false);
+  assert.ok(
+    r16FloorBad.failures.some(
+      (f) => f.code === "fa-pass-floor" && f.arm === "M" && f.task_id === "XB-PINGPONG-X64",
+    ),
+  );
+
+  const manifest = JSON.parse(
+    readFileSync(join(ROOT, "bench", "xplat-fresh-agent", "manifest.json"), "utf8"),
+  ) as FreshAgentManifest;
+  const badManifest: FreshAgentManifest = {
+    ...manifest,
+    arms: {
+      ...manifest.arms,
+      M: { ...manifest.arms.M, non_inferiority_isas: ["x86_64"] },
+    },
+  };
+  const badManifestCheck = validateFreshAgentManifest(badManifest);
+  assert.equal(badManifestCheck.ok, false);
 });

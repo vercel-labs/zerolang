@@ -10,6 +10,7 @@ import { workerData } from "node:worker_threads";
 
 import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import { asArr, asBool, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
+import { createCatalogSnapshotRegistry, resolveBundle } from "../catalog/place.ts";
 import { validateContract } from "../catalog/schema.ts";
 import { verifyCatalogBundle } from "../catalog/verify.ts";
 import { verifyRangeWithWaivers } from "../audit/audit.ts";
@@ -18,7 +19,7 @@ import type { CallTarget } from "./calls.ts";
 import type { JumpTableContext, RoDataRegion } from "./jump-tables.ts";
 import type { AllowedRangeSyscalls } from "./syscalls.ts";
 
-export type VerifyWorkerMode = "authored-ranges" | "catalog-bundles";
+export type VerifyWorkerMode = "authored-ranges" | "catalog-bundles" | "placed-catalog";
 
 export type VerifyWorkerData = {
   readonly mode: VerifyWorkerMode;
@@ -144,6 +145,7 @@ function runAuthoredRangesTask(data: VerifyWorkerData): void {
     const fileOffset = asSafeInt(objGet(rObj, "fileOffset"));
     const usedLength = asSafeInt(objGet(rObj, "usedLength"));
     const codeVa = asSafeInt(objGet(rObj, "codeVa"));
+    const callerVaVal = asSafeInt(objGet(rObj, "callerVa"));
     if (rangeId === null || fileOffset === null || usedLength === null) {
       writeWorkerResponse(data, "", false);
       return;
@@ -191,9 +193,10 @@ function runAuthoredRangesTask(data: VerifyWorkerData): void {
       allowedSyscalls = { offsets, terminatingOffsets, namesByOffset };
     }
 
+    const effectiveCallerVa = callerVaVal !== null ? callerVaVal : fileOffset;
     const callCtx =
       callTargets.length > 0
-        ? { callerRangeId: rangeId, callerVa: fileOffset, targets: callTargets }
+        ? { callerRangeId: rangeId, callerVa: effectiveCallerVa, targets: callTargets }
         : null;
     const jumpTableCtx: JumpTableContext | null =
       codeVa !== null && roRegions.length > 0
@@ -260,6 +263,58 @@ function runCatalogBundlesTask(data: VerifyWorkerData): void {
   writeWorkerResponse(data, '{"ok":true,"results":[' + parts.join(",") + "]}", true);
 }
 
+function runPlacedCatalogTask(data: VerifyWorkerData): void {
+  const parsed = parseJson(data.taskJson);
+  if (!parsed.ok) {
+    writeWorkerResponse(data, "", false);
+    return;
+  }
+  const root = asObj(parsed.value);
+  if (root === null) {
+    writeWorkerResponse(data, "", false);
+    return;
+  }
+  const catalogRootDir = asString(objGet(root, "catalogRoot"));
+  const recordsArr = asArr(objGet(root, "records"));
+  if (catalogRootDir === null || recordsArr === null) {
+    writeWorkerResponse(data, "", false);
+    return;
+  }
+  const reg = createCatalogSnapshotRegistry(catalogRootDir, null);
+  const parts: string[] = [];
+  for (let i = 0; i < recordsArr.length; i++) {
+    const recObj = asObj(recordsArr[i]!);
+    if (recObj === null) {
+      writeWorkerResponse(data, "", false);
+      return;
+    }
+    const id = asString(objGet(recObj, "id"));
+    const version = asString(objGet(recObj, "version"));
+    const bundleDigest = asString(objGet(recObj, "bundleDigest"));
+    if (id === null || version === null || bundleDigest === null) {
+      writeWorkerResponse(data, "", false);
+      return;
+    }
+    const resolved = resolveBundle({ id, version, bundle_digest: bundleDigest }, reg);
+    if (resolved.ok === false) {
+      // Any refusal or trust warning triggers deterministic sequential replay on the parent thread.
+      writeWorkerResponse(data, '{"ok":false,"code":"refusal"}', true);
+      return;
+    }
+    const bytesHex = Buffer.from(resolved.bytes).toString("hex");
+    parts.push(
+      '{"dir":' + JSON.stringify(resolved.dir) +
+      ',"id":' + JSON.stringify(resolved.id) +
+      ',"version":' + JSON.stringify(resolved.version) +
+      ',"bundle_digest":' + JSON.stringify(resolved.bundle_digest) +
+      ',"summary":' + JSON.stringify(resolved.summary) +
+      ',"contract":' + JSON.stringify(resolved.contract) +
+      ',"bytesHex":' + JSON.stringify(bytesHex) + "}",
+    );
+  }
+  writeWorkerResponse(data, '{"ok":true,"bundles":[' + parts.join(",") + "]}", true);
+}
+
 // `@types/node` types `worker_threads.workerData` as `any`; isolate the untyped read here.
 function readWorkerData(): VerifyWorkerData | null { // scriptc-allow SC6107
   const raw = workerData as VerifyWorkerData | null | undefined;
@@ -273,6 +328,8 @@ if (data !== null) {
       runAuthoredRangesTask(data);
     } else if (data.mode === "catalog-bundles") {
       runCatalogBundlesTask(data);
+    } else if (data.mode === "placed-catalog") {
+      runPlacedCatalogTask(data);
     } else {
       writeWorkerResponse(data, "", false);
     }
