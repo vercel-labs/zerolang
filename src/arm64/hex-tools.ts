@@ -1841,8 +1841,14 @@ function checkArm64CallClobbers(
 
   // Build each routine's reachable intra-procedural CFG, following intra-file branches into
   // non-entry blocks while recording calls and tail-calls to other routine entries.
-  const numRoutines = routines.length;
-  for (let r = 0; r < numRoutines; r++) {
+  const isUnknownTailExit = (rec: Arm64FlatInsn): boolean => {
+    if (rec.insn.branchKind !== "jmp" && rec.insn.branchKind !== "jcc") return false;
+    if (rec.absBranchTarget === null) return true;
+    return !offsetToFlatIdx.has(rec.absBranchTarget);
+  };
+
+  const visitedFlat = new Uint8Array(flat.length);
+  const buildRoutineCfg = (r: number): boolean => {
     const routine = routines[r] as RoutineInfo;
     const flatToLocal = new Map<number, number>();
     const nodes: number[] = [];
@@ -1858,6 +1864,7 @@ function checkArm64CallClobbers(
       if (local === undefined) {
         local = nodes.length;
         flatToLocal.set(flatIdx, local);
+        visitedFlat[flatIdx] = 1;
         nodes.push(flatIdx);
         succ.push([]);
         pred.push([]);
@@ -1873,7 +1880,7 @@ function checkArm64CallClobbers(
       workSteps += 1;
       if (workSteps > maxWork) {
         emitBudgetWarning();
-        return;
+        return false;
       }
       const u = qHead;
       qHead += 1;
@@ -1881,7 +1888,7 @@ function checkArm64CallClobbers(
       const rec = flat[flatIdx] as Arm64FlatInsn;
       const bk = rec.insn.branchKind;
 
-      if (rec.insn.opClass === "ret") {
+      if (rec.insn.opClass === "ret" || isUnknownTailExit(rec)) {
         routine.hasRet = true;
       }
 
@@ -1980,7 +1987,41 @@ function checkArm64CallClobbers(
     for (const calleeR of tailCalleeSet) {
       (routines[calleeR] as RoutineInfo).tailCallers.push(r);
     }
+    return true;
+  };
+
+  for (let r = 0; r < routines.length; r++) {
+    if (!buildRoutineCfg(r)) return;
   }
+
+  // Also discover separately exported routines with no in-file `bl` callers (unvisited span starts
+  // or labeled post-terminator blocks) without splitting out-of-line blocks already reached above.
+  for (let i = 1; i < flat.length; i++) {
+    if (visitedFlat[i] !== 0) continue;
+    const cur = flat[i] as Arm64FlatInsn;
+    const prev = flat[i - 1] as Arm64FlatInsn;
+    if (cur.spanIdx !== prev.spanIdx || (prev.insn.terminates && labelsByOffset.has(cur.absolute))) {
+      const r = routines.length;
+      const name = labelsByOffset.get(cur.absolute) ?? at(origin + cur.absolute);
+      entryOffsetToRoutine.set(cur.absolute, r);
+      entryFlatToRoutine.set(i, r);
+      routines.push({
+        entryIdx: i,
+        name,
+        nodes: [],
+        succ: [],
+        pred: [],
+        callTargets: new Int32Array(0),
+        tailTargets: new Int32Array(0),
+        hasRet: false,
+        hasInFileBl: false,
+        callCallers: [],
+        tailCallers: [],
+      });
+      if (!buildRoutineCfg(r)) return;
+    }
+  }
+  const numRoutines = routines.length;
 
   // Determine which routines can return to their caller (`ret`, or tail-call to a returning routine).
   // Routines with `canReturn === 0` (such as `sys_exit` / fatal OOM exits) never return, so paths
@@ -2130,7 +2171,11 @@ function checkArm64CallClobbers(
       }
 
       const tailTarget = routine.tailTargets[u] as number;
-      if (rec.insn.opClass === "ret" || (tailTarget >= 0 && canReturn[tailTarget] === 1)) {
+      if (
+        rec.insn.opClass === "ret" ||
+        isUnknownTailExit(rec) ||
+        (tailTarget >= 0 && canReturn[tailTarget] === 1)
+      ) {
         outClobLo = (outClobLo | dLo) >>> 0;
         outClobHi = (outClobHi | dHi) >>> 0;
         outNotPresBlLo = (outNotPresBlLo | bLo) >>> 0;

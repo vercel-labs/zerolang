@@ -1330,4 +1330,55 @@ test("zero lint --target linux-aarch64 preserves callee-saved stp/ldp across nor
   assert.equal(dirtyRes.status, 1, dirtyRes.stdout + dirtyRes.stderr);
   assert.equal(parseJsonOut(dirtyRes.stdout).code, "call-clobbered-reg");
   assert.match(String(parseJsonOut(dirtyRes.stdout).message), /bl bad_helper clobbers callee-saved x19/);
+
+  // Negative: separately exported routine with no in-file callers is still checked for bl clobbers.
+  const exportedUncalled = writeTemp(
+    dir,
+    "exported-uncalled.hex",
+    [
+      "; first_export:",
+      "0000: 00 00 80 d2 ; movz x0, #0",
+      "0004: c0 03 5f d6 ; ret",
+      "; helper:",
+      "0008: 29 01 80 d2 ; movz x9, #9",
+      "000c: c0 03 5f d6 ; ret",
+      "; second_export:",
+      "0010: fd 7b bf a9 ; stp x29, x30, [sp, #-16]!",
+      "0014: 29 00 80 d2 ; movz x9, #1",
+      "0018: fc ff ff 97 ; bl helper",
+      "001c: e0 03 09 aa ; mov x0, x9",
+      "0020: fd 7b c1 a8 ; ldp x29, x30, [sp], #16",
+      "0024: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const expRes = runCli(["lint", "--target", "linux-aarch64", "--file", exportedUncalled]);
+  assert.equal(expRes.status, 1, expRes.stdout + expRes.stderr);
+  assert.equal(parseJsonOut(expRes.stdout).code, "call-clobbered-reg");
+  assert.match(String(parseJsonOut(expRes.stdout).message), /bl helper clobbers caller-saved x9/);
+
+  // Negative: callee ending in an indirect tail jump (`br x16`) is treated as returning, so clobbers are flagged.
+  const indirectTail = writeTemp(
+    dir,
+    "indirect-tail-br.hex",
+    [
+      "; caller:",
+      "0000: fd 7b be a9 ; stp x29, x30, [sp, #-32]!",
+      "0004: f3 53 01 a9 ; stp x19, x20, [sp, #16]",
+      "0008: 93 00 80 d2 ; movz x19, #4",
+      "000c: 05 00 00 94 ; bl tail_br_callee",
+      "0010: e0 03 13 aa ; mov x0, x19",
+      "0014: f3 53 41 a9 ; ldp x19, x20, [sp, #16]",
+      "0018: fd 7b c2 a8 ; ldp x29, x30, [sp], #32",
+      "001c: c0 03 5f d6 ; ret",
+      "; tail_br_callee:",
+      "0020: 33 01 80 d2 ; movz x19, #9",
+      "0024: 00 02 1f d6 ; br x16",
+      "",
+    ].join("\n"),
+  );
+  const brRes = runCli(["lint", "--target", "linux-aarch64", "--file", indirectTail]);
+  assert.equal(brRes.status, 1, brRes.stdout + brRes.stderr);
+  assert.equal(parseJsonOut(brRes.stdout).code, "call-clobbered-reg");
+  assert.match(String(parseJsonOut(brRes.stdout).message), /bl tail_br_callee clobbers callee-saved x19/);
 });
