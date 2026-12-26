@@ -1534,4 +1534,80 @@ test("security regressions (round 5, findings 1-6): x86 ret escape, lodsq spill 
     assert.equal(res.ok, false, "merged success+failure RET with maybe-live pointer in stack spill must be refused");
     if (!res.ok) assert.equal(res.code, "alloc-pointer-escape");
   }
+
+  // 1f. Loop multi-allocation leak via non-return register: same `mmap` site runs twice in a loop,
+  //     older mapping is saved in `r12`, newest mapping is unmapped via `munmap(rax, 4096)`,
+  //     and helper clears `rax` and returns with the still-mapped older pointer in `r12`!
+  //     MUST keep the summary site in `mayLive` and refuse with `alloc-pointer-escape`.
+  {
+    const code: number[] = [];
+    code.push(...hex("31db"));       // xor ebx, ebx (loop counter = 0)
+    const loopOff = code.length;
+    code.push(...emitMmapSetup(MAIN_VA + code.length, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));     // test rax, rax
+    const jsErr = code.length;
+    code.push(...hex("7800"));       // js err
+    code.push(...hex("4885db"));     // test rbx, rbx
+    const jneUnmap = code.length;
+    code.push(...hex("7500"));       // jne unmap_newest
+    // Iteration 0: save first mapping in r12, set rbx = 1, jump back to loop!
+    code.push(...hex("4989c4"));     // mov r12, rax (older allocation)
+    code.push(...hex("bb01000000")); // mov ebx, 1
+    const jmpBackOff = code.length;
+    const backRel = loopOff - (jmpBackOff + 2);
+    code.push(0xeb, backRel & 0xff); // jmp short loopOff
+    // Iteration 1: unmap ONLY the newest mapping (`rax`), leaving older mapping in `r12` mapped!
+    const unmapOff = code.length;
+    code[jneUnmap + 1] = unmapOff - (jneUnmap + 2);
+    code.push(...hex("4889c7"));         // mov rdi, rax
+    code.push(...hex("48c7c600100000")); // mov rsi, 4096
+    code.push(0xe8, ...rel32(MAIN_VA + code.length, 5, MUNMAP_VA));
+    const errOff = code.length;
+    code[jsErr + 1] = errOff - (jsErr + 2);
+    code.push(...hex("31c0"));       // xor eax, eax
+    code.push(...hex("c3"));         // ret (leaks older mapping in r12!)
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false, "loop mapping twice, unmapping newest, and leaking older pointer in r12 must fail closed");
+    if (!res.ok) assert.equal(res.code, "alloc-pointer-escape");
+  }
+
+  // 1g. Loop multi-allocation leak via stack spill: same `mmap` site runs twice in a loop,
+  //     older mapping is spilled to `[rsp+8]`, newest mapping is unmapped via `munmap(rax, 4096)`,
+  //     and helper returns with the still-mapped older pointer in `[rsp+8]`!
+  {
+    const code: number[] = [];
+    code.push(...hex("31db"));       // xor ebx, ebx
+    const loopOff = code.length;
+    code.push(...emitMmapSetup(MAIN_VA + code.length, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));     // test rax, rax
+    const jsErr = code.length;
+    code.push(...hex("7800"));       // js err
+    code.push(...hex("4885db"));     // test rbx, rbx
+    const jneUnmap = code.length;
+    code.push(...hex("7500"));       // jne unmap_newest
+    // Iteration 0: spill older mapping to [rsp+8], set rbx = 1, jump back to loop!
+    code.push(...hex("4889442408")); // mov [rsp+8], rax
+    code.push(...hex("bb01000000")); // mov ebx, 1
+    const jmpBackOff = code.length;
+    const backRel = loopOff - (jmpBackOff + 2);
+    code.push(0xeb, backRel & 0xff); // jmp short loopOff
+    const unmapOff = code.length;
+    code[jneUnmap + 1] = unmapOff - (jneUnmap + 2);
+    code.push(...hex("4889c7"));         // mov rdi, rax
+    code.push(...hex("48c7c600100000")); // mov rsi, 4096
+    code.push(0xe8, ...rel32(MAIN_VA + code.length, 5, MUNMAP_VA));
+    const errOff = code.length;
+    code[jsErr + 1] = errOff - (jsErr + 2);
+    code.push(...hex("31c0"));       // xor eax, eax
+    code.push(...hex("c3"));         // ret (leaks older mapping in [rsp+8]!)
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false, "loop mapping twice, unmapping newest, and leaking older pointer in spill must fail closed");
+    if (!res.ok) assert.equal(res.code, "alloc-pointer-escape");
+  }
 });

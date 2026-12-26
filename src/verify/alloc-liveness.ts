@@ -126,6 +126,7 @@ type BlockState = {
   readonly spills: Map<string, SpillEntry>;
   readonly live: Set<string>;
   readonly mayLive: Set<string>;
+  readonly multiAlloc: Set<string>;
   readonly unmapped: Set<string>;
   flagProd: FlagProducer | null;
 };
@@ -560,6 +561,8 @@ function cloneState(s: BlockState): BlockState {
   for (const id of s.live) live.add(id);
   const mayLive = new Set<string>();
   for (const id of s.mayLive) mayLive.add(id);
+  const multiAlloc = new Set<string>();
+  for (const id of s.multiAlloc) multiAlloc.add(id);
   const unmapped = new Set<string>();
   for (const id of s.unmapped) unmapped.add(id);
   return {
@@ -567,6 +570,7 @@ function cloneState(s: BlockState): BlockState {
     spills,
     live,
     mayLive,
+    multiAlloc,
     unmapped,
     flagProd: s.flagProd,
   };
@@ -679,6 +683,15 @@ function joinStates(prev: BlockState, incoming: BlockState): { next: BlockState;
     }
   }
 
+  const multiAlloc = new Set<string>();
+  for (const id of prev.multiAlloc) multiAlloc.add(id);
+  for (const id of incoming.multiAlloc) {
+    if (!multiAlloc.has(id)) {
+      multiAlloc.add(id);
+      changed = true;
+    }
+  }
+
   const unmapped = new Set<string>();
   for (const id of prev.unmapped) unmapped.add(id);
   for (const id of incoming.unmapped) {
@@ -724,7 +737,7 @@ function joinStates(prev: BlockState, incoming: BlockState): { next: BlockState;
       : null;
   if (prev.flagProd !== null && fp === null) changed = true;
 
-  return { next: { regs, spills, live, mayLive, unmapped, flagProd: fp }, changed };
+  return { next: { regs, spills, live, mayLive, multiAlloc, unmapped, flagProd: fp }, changed };
 }
 
 function isIndirectTransfer(insn: DecodedInsn): boolean {
@@ -860,7 +873,10 @@ function clearAllocResultOnErrorEdge(state: BlockState, reg: string): void {
   const val = state.regs.get(reg);
   if (val === undefined || val.kind !== "alloc_result") return;
   const failedSiteId = val.siteId;
-  state.mayLive.delete(failedSiteId);
+  // Keep `failedSiteId` in `mayLive` if an earlier iteration from the same summary site may still be mapped!
+  if (!state.multiAlloc.has(failedSiteId)) {
+    state.mayLive.delete(failedSiteId);
+  }
   for (const [k, v] of state.regs.entries()) {
     if (v.kind === "alloc_result" && v.siteId === failedSiteId) {
       state.regs.delete(k);
@@ -879,6 +895,12 @@ function clearAllocResultOnErrorEdge(state: BlockState, reg: string): void {
  * resurrected as live when the same `siteId` is re-added to `live`.
  */
 function invalidatePriorSiteAliases(state: BlockState, siteId: string): void {
+  if (state.mayLive.has(siteId)) {
+    // Re-executing `mmap@siteId` while an earlier mapping from `siteId` may still be live makes
+    // `siteId` a multi-allocation summary site: unmapping one instance cannot prove all older
+    // instances from `siteId` are unmapped.
+    state.multiAlloc.add(siteId);
+  }
   state.live.delete(siteId);
   state.unmapped.delete(siteId);
   for (const [k, v] of state.regs.entries()) {
@@ -903,7 +925,11 @@ function markSiteUnmappedAndKillResultAliases(
   definitelyUnmapped: boolean,
 ): void {
   state.live.delete(siteId);
-  if (definitelyUnmapped) state.mayLive.delete(siteId);
+  // Only drop `siteId` from `mayLive` when this site represents a single live allocation;
+  // if `multiAlloc` contains `siteId`, an older allocation from the same loop site may still be mapped.
+  if (definitelyUnmapped && !state.multiAlloc.has(siteId)) {
+    state.mayLive.delete(siteId);
+  }
   state.unmapped.add(siteId);
   for (const [k, v] of state.regs.entries()) {
     if (v.kind === "alloc_result" && v.siteId === siteId) {
@@ -1355,6 +1381,7 @@ export function verifyAllocLiveness(
       spills: new Map<string, SpillEntry>(),
       live: new Set<string>(),
       mayLive: new Set<string>(),
+      multiAlloc: new Set<string>(),
       unmapped: new Set<string>(),
       flagProd: null,
     };
