@@ -151,6 +151,18 @@ export function formatCompactExpr(expr: SpecExpr): string {
       return "vec_lane(" + expr.reg + ", " + String(expr.laneBits) + ", " + String(expr.index) + ")";
     case "vec_lane_sum":
       return "vec_lane_sum(" + expr.reg + ", " + String(expr.laneBits) + ")";
+    case "fp_bin":
+      return expr.fpOp + "(" + formatCompactExpr(expr.a) + ", " + formatCompactExpr(expr.b) + ")";
+    case "fp_fma":
+      return "fp_fma(" + formatCompactExpr(expr.a) + ", " + formatCompactExpr(expr.b) + ", " + formatCompactExpr(expr.c) + ")";
+    case "fp_un":
+      return expr.fpOp + "(" + formatCompactExpr(expr.x) + ")";
+    case "fp_cmp":
+      return expr.cmpOp + "(" + formatCompactExpr(expr.a) + ", " + formatCompactExpr(expr.b) + ")";
+    case "fp_pred":
+      return "fp_" + expr.pred + "(" + formatCompactExpr(expr.x) + ")";
+    case "fp_cast":
+      return "fp_" + expr.kind + "(" + formatCompactExpr(expr.x) + ")";
   }
 }
 
@@ -267,6 +279,18 @@ export function formatCompactExprInScope(expr: SpecExpr, scope: CompactExprScope
       return "vec_lane(" + expr.reg + ", " + String(expr.laneBits) + ", " + String(expr.index) + ")";
     case "vec_lane_sum":
       return "vec_lane_sum(" + expr.reg + ", " + String(expr.laneBits) + ")";
+    case "fp_bin":
+      return expr.fpOp + "(" + formatCompactExprInScope(expr.a, scope) + ", " + formatCompactExprInScope(expr.b, scope) + ")";
+    case "fp_fma":
+      return "fp_fma(" + formatCompactExprInScope(expr.a, scope) + ", " + formatCompactExprInScope(expr.b, scope) + ", " + formatCompactExprInScope(expr.c, scope) + ")";
+    case "fp_un":
+      return expr.fpOp + "(" + formatCompactExprInScope(expr.x, scope) + ")";
+    case "fp_cmp":
+      return expr.cmpOp + "(" + formatCompactExprInScope(expr.a, scope) + ", " + formatCompactExprInScope(expr.b, scope) + ")";
+    case "fp_pred":
+      return "fp_" + expr.pred + "(" + formatCompactExprInScope(expr.x, scope) + ")";
+    case "fp_cast":
+      return "fp_" + expr.kind + "(" + formatCompactExprInScope(expr.x, scope) + ")";
   }
 }
 
@@ -1046,6 +1070,18 @@ export function specExprToCanonicalJson(expr: SpecExpr): string {
       return `{"op":"vec_lane","reg":${JSON.stringify(expr.reg)},"lane_bits":${String(expr.laneBits)},"index":${String(expr.index)}}`;
     case "vec_lane_sum":
       return `{"op":"vec_lane_sum","reg":${JSON.stringify(expr.reg)},"lane_bits":${String(expr.laneBits)}}`;
+    case "fp_bin":
+      return `{"op":${JSON.stringify(expr.fpOp)},"rm":${JSON.stringify(expr.rm)},"a":${specExprToCanonicalJson(expr.a)},"b":${specExprToCanonicalJson(expr.b)}}`;
+    case "fp_fma":
+      return `{"op":"fp_fma","rm":${JSON.stringify(expr.rm)},"a":${specExprToCanonicalJson(expr.a)},"b":${specExprToCanonicalJson(expr.b)},"c":${specExprToCanonicalJson(expr.c)}}`;
+    case "fp_un":
+      return `{"op":${JSON.stringify(expr.fpOp)},"rm":${JSON.stringify(expr.rm)},"x":${specExprToCanonicalJson(expr.x)}}`;
+    case "fp_cmp":
+      return `{"op":${JSON.stringify(expr.cmpOp)},"a":${specExprToCanonicalJson(expr.a)},"b":${specExprToCanonicalJson(expr.b)}}`;
+    case "fp_pred":
+      return `{"op":${JSON.stringify("fp_" + expr.pred)},"x":${specExprToCanonicalJson(expr.x)}}`;
+    case "fp_cast":
+      return `{"op":${JSON.stringify("fp_" + expr.kind)},"to":${JSON.stringify(expr.toSort)},"rm":${JSON.stringify(expr.rm)},"x":${specExprToCanonicalJson(expr.x)}}`;
   }
 }
 

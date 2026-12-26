@@ -796,6 +796,15 @@ function exprReadsMemory(expr: SpecExpr): boolean {
     case "vec_lane":
     case "vec_lane_sum":
       return false;
+    case "fp_bin":
+    case "fp_cmp":
+      return exprReadsMemory(expr.a) || exprReadsMemory(expr.b);
+    case "fp_fma":
+      return exprReadsMemory(expr.a) || exprReadsMemory(expr.b) || exprReadsMemory(expr.c);
+    case "fp_un":
+    case "fp_pred":
+    case "fp_cast":
+      return exprReadsMemory(expr.x);
   }
 }
 
@@ -2832,6 +2841,15 @@ function exprSort(expr: SpecExpr, spec: RoutineSpec): SpecSort {
       return expr.sort;
     case "vec_lane_sum":
       return "u64";
+    case "fp_bin":
+    case "fp_fma":
+    case "fp_un":
+      return expr.sort;
+    case "fp_cmp":
+    case "fp_pred":
+      return "bool";
+    case "fp_cast":
+      return expr.toSort;
     case "ite": return exprSort(expr.thenExpr, spec);
     case "load": return expr.width === 1 ? "u8" : "u64";
     case "fold_at": {
@@ -3290,6 +3308,12 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
     case "vec_eq":
     case "vec_lane":
     case "vec_lane_sum":
+    case "fp_bin":
+    case "fp_fma":
+    case "fp_un":
+    case "fp_cmp":
+    case "fp_pred":
+    case "fp_cast":
       return null;
   }
 }

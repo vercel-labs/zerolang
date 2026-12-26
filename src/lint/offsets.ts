@@ -25,7 +25,7 @@
  */
 import { archBranchCommentKind, archReadDirectBranch } from "../arch/branch-bytes.ts";
 import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
-import type { ByteSourceMap, SourceLine } from "../verify/source-map.ts";
+import { withElfHeaderData, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
 
 /** One line whose ruler or branch comment disagrees with the bytes. */
 export type OffsetProblem = {
@@ -295,10 +295,11 @@ function resolveOrigin(map: ByteSourceMap, base: number | null): number {
  * branch whose bytes reach another target than its comment names are problems.
  */
 export function checkOffsets(
-  map: ByteSourceMap,
+  rawMap: ByteSourceMap,
   base: number | null = null,
   arch: ArchDescriptor = DEFAULT_ARCH,
 ): OffsetCheck {
+  const map = withElfHeaderData(rawMap);
   const problems: OffsetProblem[] = [];
   const origin = resolveOrigin(map, base);
   let rulers = 0;
