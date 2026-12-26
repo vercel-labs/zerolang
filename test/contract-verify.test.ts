@@ -436,9 +436,13 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "core/strnlen_sse2", code: "opcode-not-allowed" },
   /* The geom bundles declare the SIMD profile, so the v1 leaf profile refuses them.
    * `zero catalog verify` proves them against their own contract. */
+  { id: "geom-arm64/mesh_aabb", code: "non-monotone-back-edge" },
+  { id: "geom-arm64/mesh_smooth_normals", code: "non-monotone-back-edge" },
   { id: "geom/bvh_build_sah", code: "capacity-overflow" },
   { id: "geom/bvh_traverse", code: "capacity-overflow" },
   { id: "geom/grid_traverse", code: "capacity-overflow" },
+  { id: "geom/mesh_aabb", code: "capacity-overflow" },
+  { id: "geom/mesh_smooth_normals", code: "capacity-overflow" },
   { id: "geom/ray_aabb", code: "capacity-overflow" },
   { id: "geom/ray_tri", code: "capacity-overflow" },
   { id: "geom/sdf_round_box", code: "opcode-not-allowed" },

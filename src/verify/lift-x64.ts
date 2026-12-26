@@ -1515,7 +1515,6 @@ export function liftX64Insn(insn: DecodedInsn): LiftedInsn {
     insn.opClass === "cpuid" ||
     insn.opClass === "xgetbv" ||
     insn.opClass === "bitscan" ||
-    insn.opClass === "bittest" ||
     insn.opClass === "xadd" ||
     insn.opClass === "cmpxchg" ||
     (insn.opClass === "string" && !(insn.opName === "scasb" && insn.bytesHex.replace(/\s+/g, "").toLowerCase() === "f2ae"))
@@ -1819,6 +1818,91 @@ export function liftX64Insn(insn: DecodedInsn): LiftedInsn {
       }
     }
     return liftHavoc(insn, `unmodeled:alu/${insn.opName}`);
+  }
+
+  // `adc` / `sbb` (all 5 ALU operand forms: r,r / r,imm / r,m / m,r / m,imm)
+  if (
+    (insn.opClass === "adc" || insn.opClass === "sbb") &&
+    (insn.opName === "adc" || insn.opName === "sbb")
+  ) {
+    const carryOp: "adc" | "sbb" = insn.opName;
+    if (insn.dstReg !== null && mem === null) {
+      const dst = makePlace(insn.dstReg, w, insn.dstSubReg);
+      const rhs: IrExpr | null =
+        insn.srcReg !== null
+          ? { kind: "reg", place: makePlace(insn.srcReg, sw, insn.srcSubReg) }
+          : immExprFor(insn, w);
+      if (rhs !== null) {
+        return makeExact(insn, [
+          { kind: "let", id: 0, width: w, expr: { kind: "reg", place: dst } },
+          { kind: "let", id: 1, width: w, expr: rhs },
+          { kind: "let", id: 2, width: w, expr: { kind: "binop", op: carryOp, width: w, a: { kind: "tmp", id: 0, width: w }, b: { kind: "tmp", id: 1, width: w } } },
+          { kind: "writeReg", place: dst, value: { kind: "tmp", id: 2, width: w } },
+          { kind: "setFlags", spec: { kind: "carryAlu", op: carryOp, width: w, lhs: { kind: "tmp", id: 0, width: w }, rhs: { kind: "tmp", id: 1, width: w }, result: { kind: "tmp", id: 2, width: w } } },
+        ]);
+      }
+    } else if (insn.dstReg !== null && mem !== null && insn.srcReg === null) {
+      const dst = makePlace(insn.dstReg, w, insn.dstSubReg);
+      const addr = memToAddr(mem, nextOffset);
+      return makeExact(insn, [
+        { kind: "let", id: 0, width: w, expr: { kind: "reg", place: dst } },
+        { kind: "let", id: 1, width: w, expr: { kind: "load", addr, width: mem.width } },
+        { kind: "let", id: 2, width: w, expr: { kind: "binop", op: carryOp, width: w, a: { kind: "tmp", id: 0, width: w }, b: { kind: "tmp", id: 1, width: w } } },
+        { kind: "writeReg", place: dst, value: { kind: "tmp", id: 2, width: w } },
+        { kind: "setFlags", spec: { kind: "carryAlu", op: carryOp, width: w, lhs: { kind: "tmp", id: 0, width: w }, rhs: { kind: "tmp", id: 1, width: w }, result: { kind: "tmp", id: 2, width: w } } },
+      ]);
+    } else if (insn.dstReg === null && mem !== null) {
+      const addr = memToAddr(mem, nextOffset);
+      const rhs: IrExpr | null =
+        insn.srcReg !== null
+          ? { kind: "reg", place: makePlace(insn.srcReg, sw, insn.srcSubReg) }
+          : immExprFor(insn, w);
+      if (rhs !== null) {
+        return makeExact(insn, [
+          { kind: "let", id: 0, width: w, expr: { kind: "load", addr, width: mem.width } },
+          { kind: "let", id: 1, width: w, expr: rhs },
+          { kind: "let", id: 2, width: w, expr: { kind: "binop", op: carryOp, width: w, a: { kind: "tmp", id: 0, width: w }, b: { kind: "tmp", id: 1, width: w } } },
+          { kind: "store", addr, width: mem.width, value: { kind: "tmp", id: 2, width: w } },
+          { kind: "setFlags", spec: { kind: "carryAlu", op: carryOp, width: w, lhs: { kind: "tmp", id: 0, width: w }, rhs: { kind: "tmp", id: 1, width: w }, result: { kind: "tmp", id: 2, width: w } } },
+        ]);
+      }
+    }
+    return liftHavoc(insn, `unmodeled:${insn.opClass}/${insn.opName}`);
+  }
+
+  // Register-only bit test/modify (`bt`, `bts`, `btr`, `btc` `r, r` and `r, imm8`).
+  // Memory bit-test forms (`m, r` / `m, imm8`) stay unmodeled/havoc and permanently refused by policy.
+  if (insn.opClass === "bittest") {
+    if (
+      mem === null &&
+      insn.dstReg !== null &&
+      (w === 16 || w === 32 || w === 64) &&
+      (insn.opName === "bt" || insn.opName === "bts" || insn.opName === "btr" || insn.opName === "btc")
+    ) {
+      const dst = makePlace(insn.dstReg, w, insn.dstSubReg);
+      const bitExpr: IrExpr | null =
+        insn.srcReg !== null
+          ? { kind: "reg", place: makePlace(insn.srcReg, sw, insn.srcSubReg) }
+          : insn.immediate !== null
+            ? { kind: "const", width: w, value: u64FromLoHi(insn.immediate & 0xff, 0) }
+            : null;
+      if (bitExpr !== null) {
+        const stmts: IrStmt[] = [
+          { kind: "let", id: 0, width: w, expr: { kind: "reg", place: dst } },
+          { kind: "let", id: 1, width: w, expr: bitExpr },
+          { kind: "setFlags", spec: { kind: "bittest", width: w, src: { kind: "tmp", id: 0, width: w }, bit: { kind: "tmp", id: 1, width: w } } },
+        ];
+        if (insn.opName !== "bt") {
+          stmts.push({
+            kind: "writeReg",
+            place: dst,
+            value: { kind: "binop", op: insn.opName, width: w, a: { kind: "tmp", id: 0, width: w }, b: { kind: "tmp", id: 1, width: w } },
+          });
+        }
+        return makeExact(insn, stmts);
+      }
+    }
+    return liftHavoc(insn, `unmodeled:bittest/${insn.opName}`);
   }
 
   // `inc` / `dec`
@@ -2158,6 +2242,8 @@ function flagEffectOfSpec(spec: IrFlagSpec): FlagEffect {
     case "kortest":
     case "bzhi":
     case "popcnt":
+    case "carryAlu":
+    case "bittest":
     case "setFlag":
       return "clobber";
   }
@@ -2245,10 +2331,13 @@ export function deriveDecodedSemantics(lifted: LiftedInsn): DerivedDecodedSemant
         if (stmt.spec.kind === "cmp" || stmt.spec.kind === "test") {
           collectExprSemantics(stmt.spec.lhs, readsRegs, memAccess, leaWidthBytes);
           collectExprSemantics(stmt.spec.rhs, readsRegs, memAccess, leaWidthBytes);
-        } else if (stmt.spec.kind === "alu" || stmt.spec.kind === "imul") {
+        } else if (stmt.spec.kind === "alu" || stmt.spec.kind === "imul" || stmt.spec.kind === "carryAlu") {
           collectExprSemantics(stmt.spec.lhs, readsRegs, memAccess, leaWidthBytes);
           collectExprSemantics(stmt.spec.rhs, readsRegs, memAccess, leaWidthBytes);
           collectExprSemantics(stmt.spec.result, readsRegs, memAccess, leaWidthBytes);
+        } else if (stmt.spec.kind === "bittest") {
+          collectExprSemantics(stmt.spec.src, readsRegs, memAccess, leaWidthBytes);
+          collectExprSemantics(stmt.spec.bit, readsRegs, memAccess, leaWidthBytes);
         } else if (stmt.spec.kind === "incdec") {
           collectExprSemantics(stmt.spec.before, readsRegs, memAccess, leaWidthBytes);
           collectExprSemantics(stmt.spec.result, readsRegs, memAccess, leaWidthBytes);
@@ -3100,12 +3189,17 @@ export function classifyExactFormId(insn: DecodedInsn, lifted: LiftedInsn): stri
     }
     return `mov/m${String(w)}_imm`;
   }
-  if (insn.opClass === "alu") {
-    if (hasDst && hasSrc && !hasMem) return `alu/${insn.opName}_r${String(w)}_r${String(w)}`;
-    if (hasDst && !hasSrc && !hasMem) return `alu/${insn.opName}_r_imm`;
-    if (hasDst && hasMem) return `alu/${insn.opName}_r_m`;
-    if (!hasDst && hasSrc && hasMem) return `alu/${insn.opName}_m_r`;
-    return `alu/${insn.opName}_m_imm`;
+  if (insn.opClass === "alu" || insn.opClass === "adc" || insn.opClass === "sbb") {
+    if (hasDst && hasSrc && !hasMem) return `${insn.opClass}/${insn.opName}_r${String(w)}_r${String(w)}`;
+    if (hasDst && !hasSrc && !hasMem) return `${insn.opClass}/${insn.opName}_r_imm`;
+    if (hasDst && hasMem) return `${insn.opClass}/${insn.opName}_r_m`;
+    if (!hasDst && hasSrc && hasMem) return `${insn.opClass}/${insn.opName}_m_r`;
+    return `${insn.opClass}/${insn.opName}_m_imm`;
+  }
+  if (insn.opClass === "bittest") {
+    if (hasMem) return `bittest/${insn.opName}_m`;
+    if (hasSrc) return `bittest/${insn.opName}_r${String(w)}_r${String(w)}`;
+    return `bittest/${insn.opName}_r${String(w)}_imm`;
   }
   if (insn.opClass === "cmp") {
     if (hasDst && hasSrc && !hasMem) return `cmp/r${String(w)}_r${String(w)}`;

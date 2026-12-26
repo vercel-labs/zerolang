@@ -26,9 +26,16 @@ import {
   transferTablesArm64Sha256,
   verifySideChannelArm64,
 } from "../../src/experimental/prove/index.ts";
+import {
+  ARM64_DIT_V2_LIST_REVISION,
+  assumedCpuFeatureForArm64Model,
+  ditListRevisionForArm64Model,
+  lookupArm64Latency,
+  type Arm64CtModelId,
+} from "../../src/experimental/prove/side-channel/tables-arm64.ts";
 import { decodeArm64Leaf } from "../../src/verify/decode-arm64.ts";
 import { verifyLeafWithStates } from "../../src/verify/index.ts";
-import { LEAF_ARM64_PROFILE, NEON_ARM64_PROFILE } from "../../src/verify/isa-arm64.ts";
+import { FUNC_ARM64_V2_PROFILE, LEAF_ARM64_PROFILE, NEON_ARM64_PROFILE } from "../../src/verify/isa-arm64.ts";
 import type { LeafProfile } from "../../src/verify/isa-profile.ts";
 import { ROOT, cli } from "../harness.ts";
 
@@ -680,4 +687,160 @@ test("AArch64 return-register exemption covers only declared return width and re
     { params: u8Param, returns: retU8, clobbers: ["x0", "x1", "flags"] },
   );
   assert.equal(rNarrow8.ok, true, rNarrow8.ok ? "" : rNarrow8.message);
+});
+
+test("aarch64-dit-v2 covers DDI 0601 FEAT_DIT extensions while dit-v1 stays frozen and unknown models fail closed", () => {
+  // Frozen v1 excludes v2 carry/crypto/CRC extensions and reports null revision.
+  assert.equal(ditListRevisionForArm64Model("aarch64-dit-v1"), null);
+  assert.equal(ditListRevisionForArm64Model("aarch64-dit-v2"), ARM64_DIT_V2_LIST_REVISION);
+  assert.notEqual(latencyTableArm64Sha256("aarch64-dit-v1"), latencyTableArm64Sha256("aarch64-dit-v2"));
+
+  for (const op of ["adc", "adcs", "sbc", "sbcs", "aese", "aesd", "aesmc", "aesimc", "pmul", "pmull", "pmull2", "sha256h", "sha512h", "crc32b", "crc32cx"]) {
+    assert.equal(lookupArm64Latency(op, "aarch64-dit-v1"), null, `${op} must remain absent from frozen aarch64-dit-v1`);
+    assert.equal(lookupArm64Latency(op, "aarch64-dit-v2"), "fixed_all", `${op} must be fixed_all under aarch64-dit-v2`);
+  }
+  for (const varOp of ["udiv", "sdiv", "fadd", "fmul", "fdiv", "fsqrt"]) {
+    assert.equal(lookupArm64Latency(varOp, "aarch64-dit-v2"), "variable", `${varOp} must remain variable under aarch64-dit-v2`);
+  }
+
+  // Unknown model fails closed (no silent fallback).
+  const bogus = "x86_64-doitm-v1" as unknown as Arm64CtModelId;
+  assert.throws(() => lookupArm64Latency("add", bogus));
+  assert.throws(() => assumedCpuFeatureForArm64Model(bogus));
+  assert.throws(() => ditListRevisionForArm64Model(bogus));
+  assert.throws(() => latencyTableArm64Sha256(bogus));
+
+  // CLI accepts --target linux-aarch64 --ct-model aarch64-dit-v2 on ct_memeq-arm64 and rejects it on x86-64.
+  const okCli = runZero([
+    "--experimental=prove",
+    "prove",
+    "--target", "linux-aarch64",
+    "--hex", join(FIXTURES, "ct_memeq-arm64.hex"),
+    "--contract", join(FIXTURES, "ct_memeq-arm64.contract.json"),
+    "--spec", join(FIXTURES, "ct_memeq.spec.json"),
+    "--hints", join(FIXTURES, "ct_memeq-arm64.proof.json"),
+    "--mode", "side-channel",
+    "--ct-model", "aarch64-dit-v2",
+  ]);
+  assert.equal(okCli.status, 0, okCli.stdout + okCli.stderr);
+  const body = JSON.parse(okCli.stdout) as { ok: boolean; side_channel?: { model?: string; latency_table_sha256?: string } };
+  assert.equal(body.ok, true);
+  assert.equal(body.side_channel?.model, "aarch64-dit-v2");
+  assert.equal(body.side_channel?.latency_table_sha256, latencyTableArm64Sha256("aarch64-dit-v2"));
+
+  const wrongTarget = runZero([
+    "--experimental=prove",
+    "prove",
+    "--target", "linux-x86_64",
+    "--hex", join(FIXTURES, "ct_memeq.hex"),
+    "--contract", join(FIXTURES, "ct_memeq.contract.json"),
+    "--spec", join(FIXTURES, "ct_memeq.spec.json"),
+    "--mode", "side-channel",
+    "--ct-model", "aarch64-dit-v2",
+  ]);
+  assert.equal(wrongTarget.status, 2);
+});
+
+test("AArch64 carry arithmetic (adc/adcs/sbc/sbcs/ngc/ngcs) is fixed_all under aarch64-dit-v2 and propagates PSTATE.C secret taint", () => {
+  for (const op of ["adc", "adcs", "sbc", "sbcs", "ngc", "ngcs"]) {
+    assert.equal(lookupArm64Latency(op, "aarch64-dit-v2"), "fixed_all", `${op} must be fixed_all under dit-v2`);
+    assert.equal(lookupArm64Latency(op, "aarch64-dit-v1"), null, `${op} must remain absent from frozen dit-v1`);
+  }
+
+  const params = [
+    { reg: "x0", name: "sec", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+    { reg: "x1", name: "pub", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+  ];
+  const publicRetSpec = {
+    schema: "zerolang-spec-v1",
+    secrets: {
+      params: [{ name: "sec", scope: "value" }],
+      returns: [{ name: "r", classification: "public" }],
+      erase: {},
+    },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const secretRetSpec = {
+    schema: "zerolang-spec-v1",
+    secrets: {
+      params: [{ name: "sec", scope: "value" }],
+      returns: [{ name: "r", classification: "secret" }],
+      erase: {},
+    },
+    requires: [],
+    ensures: [{ op: "lit", sort: "bool", v: true }],
+  };
+  const cOpts = {
+    params,
+    clobbers: ["x0", "x1", "x2", "x3", "flags"],
+    isaProfile: "zerolang-func-arm64-v2",
+  };
+
+  // Helper calling verifySideChannelArm64 under a chosen CT model.
+  const runCarryCt = (words: readonly number[], spec: Record<string, unknown>, model: Arm64CtModelId) => {
+    const bytes: number[] = [];
+    for (const w of words) bytes.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+    const verified = verifyLeafWithStates(bytes, FUNC_ARM64_V2_PROFILE);
+    assert.equal(verified.ok, true, verified.result.code + ": " + verified.result.message);
+    if (!verified.ok) throw new Error("unreachable");
+    const cText = makeArm64ContractText({ bytes, ...cOpts });
+    const parsedC = parseJson(cText);
+    assert.equal(parsedC.ok, true);
+    if (!parsedC.ok) throw new Error("unreachable");
+    const cVal = validateContract(parsedC.value);
+    assert.equal(cVal.ok, true, cVal.ok ? "" : JSON.stringify(cVal.errors));
+    if (!cVal.ok) throw new Error("unreachable");
+    const sp = parseAndValidateSpec(JSON.stringify(spec), cText);
+    assert.equal(sp.ok, true, sp.ok ? "" : sp.message);
+    if (!sp.ok) throw new Error("unreachable");
+    return verifySideChannelArm64(verified.insns, verified.states, sp.spec, cVal.value, null, FUNC_ARM64_V2_PROFILE, model);
+  };
+
+  // 1. Negative (carry-in secret leak): `adds x2, x0, x1; adc x0, xzr, xzr; mov x2, #0; cmp x1, x1; ret`
+  //    Even though `adc`'s explicit register operands are both `xzr`, PSTATE.C carries secret taint from `adds`!
+  const carryLeak = runCarryCt(
+    [0xab010002, 0x9a1f03e0, 0xd2800002, 0xeb01003f, 0xd65f03c0],
+    publicRetSpec,
+    "aarch64-dit-v2",
+  );
+  assert.equal(carryLeak.ok, false, "adc must propagate secret taint from PSTATE.C into dstReg");
+  if (!carryLeak.ok) assert.equal(carryLeak.code, "ct-secret-return-leak");
+
+  // 2. Negative (`sbc x0, x0, x0` is NOT a self-clear because it reads PSTATE.C!):
+  const sbcSelfLeak = runCarryCt(
+    [0xab010002, 0xda000000, 0xd2800002, 0xeb01003f, 0xd65f03c0],
+    publicRetSpec,
+    "aarch64-dit-v2",
+  );
+  assert.equal(sbcSelfLeak.ok, false, "sbc x0, x0, x0 must NOT clear secret taint");
+  if (!sbcSelfLeak.ok) assert.equal(sbcSelfLeak.code, "ct-secret-return-leak");
+
+  // 3. Negative (chained flag taint via `adcs` -> `b.hs`):
+  //    `adds x2, x0, x1; adcs x3, xzr, xzr; b.hs +8; mov x0, #0; ret; mov x0, #1; ret`
+  const adcsBranch = runCarryCt(
+    [0xab010002, 0xba1f03e3, 0x54000062, 0xd2800000, 0xd65f03c0, 0xd2800020, 0xd65f03c0],
+    publicRetSpec,
+    "aarch64-dit-v2",
+  );
+  assert.equal(adcsBranch.ok, false, "adcs must propagate secret taint into output PSTATE flags");
+  if (!adcsBranch.ok) assert.equal(adcsBranch.code, "ct-secret-branch");
+
+  // 4. Negative (`ngc x0, x1` reads secret PSTATE.C even though explicit source `x1` is public!):
+  const ngcLeak = runCarryCt(
+    [0xab010002, 0xda0103e0, 0xd2800002, 0xeb01003f, 0xd65f03c0],
+    publicRetSpec,
+    "aarch64-dit-v2",
+  );
+  assert.equal(ngcLeak.ok, false, "ngc must propagate secret taint from PSTATE.C");
+  if (!ngcLeak.ok) assert.equal(ngcLeak.code, "ct-secret-return-leak");
+
+  // 5. Positive: secret-return `adds x2, x0, x1; adc x0, x2, x1; mov x2, #0; cmp x1, x1; ret` passes under `aarch64-dit-v2`,
+  //    and stays refused under frozen `aarch64-dit-v1`!
+  const goodCarry = [0xab010002, 0x9a010040, 0xd2800002, 0xeb01003f, 0xd65f03c0];
+  const okV2 = runCarryCt(goodCarry, secretRetSpec, "aarch64-dit-v2");
+  assert.equal(okV2.ok, true, okV2.ok ? "" : `${okV2.code}: ${okV2.message}`);
+  const badV1 = runCarryCt(goodCarry, secretRetSpec, "aarch64-dit-v1");
+  assert.equal(badV1.ok, false, "frozen aarch64-dit-v1 must reject adc");
+  if (!badV1.ok) assert.equal(badV1.code, "ct-unclassified-insn");
 });

@@ -47,7 +47,16 @@ import {
   evaluateTaskDeliverable,
   prepareTaskWorkspace,
   type GateTask,
+  type OracleEvaluation,
 } from "./oracles.ts";
+import {
+  evaluateToolsTaskDeliverable,
+  prepareToolsTaskWorkspace,
+} from "./oracles-tools-eval.ts";
+import {
+  evaluateOsCapTaskDeliverable,
+  prepareOsCapTaskWorkspace,
+} from "./oracles-os-cap.ts";
 import {
   computeApiCost,
   loadPricingTable,
@@ -61,8 +70,16 @@ import {
   type PairedArmSummary,
 } from "./scoring.ts";
 
-type GateManifest = {
+export type EvalSuiteId = "gates1-4" | "tools-eval" | "tools-capability" | "os-cap";
+
+export const EVAL_SUITES: readonly EvalSuiteId[] = ["gates1-4", "tools-eval", "tools-capability", "os-cap"];
+
+export type ScoringPolicy = "non-inferiority" | "capability-only";
+
+export type GateManifest = {
   readonly schema: string;
+  readonly suite?: EvalSuiteId;
+  readonly scoring_policy?: ScoringPolicy;
   readonly status: string;
   readonly models: readonly string[];
   readonly default_effort: string;
@@ -78,6 +95,116 @@ type GateManifest = {
   };
   readonly tasks: readonly GateTask[];
 };
+
+export type CapabilityLiftRow = {
+  readonly task_id: string;
+  readonly control_pass_rate: number;
+  readonly treatment_pass_rate: number;
+  readonly pass_rate_delta: number;
+  readonly control_n: number;
+  readonly treatment_n: number;
+};
+
+export function isEvalSuiteId(raw: string): raw is EvalSuiteId {
+  return raw === "gates1-4" || raw === "tools-eval" || raw === "tools-capability" || raw === "os-cap";
+}
+
+function manifestFileForSuite(suite: EvalSuiteId): string {
+  if (suite === "tools-eval") return "manifest-tools-eval.json";
+  if (suite === "tools-capability") return "manifest-tools-capability.json";
+  if (suite === "os-cap") return "manifest-os-cap.json";
+  return "manifest.json";
+}
+
+export function loadSuiteManifest(suite: EvalSuiteId = "gates1-4"): GateManifest {
+  return JSON.parse(readFileSync(join(THIS_DIR, manifestFileForSuite(suite)), "utf8")) as GateManifest;
+}
+
+const UNSHIPPED_CONTROL_MARKERS: readonly string[] = [
+  "zero test --diff",
+  "zero trace-elf",
+  "zero clobbers",
+];
+
+/** Validates suite manifest integrity and control-arm solvability rules fail-closed. */
+export function validateSuiteManifest(
+  suite: EvalSuiteId,
+  manifest: GateManifest,
+): { readonly ok: true } | { readonly ok: false; readonly errors: readonly string[] } {
+  const errors: string[] = [];
+  if (!Array.isArray(manifest.tasks) || manifest.tasks.length === 0) {
+    errors.push(`suite ${suite} has no tasks`);
+  }
+  const seen = new Set<string>();
+  const policy: ScoringPolicy = manifest.scoring_policy ?? (suite === "tools-capability" ? "capability-only" : "non-inferiority");
+  for (let i = 0; i < manifest.tasks.length; i++) {
+    const t = manifest.tasks[i]!;
+    if (seen.has(t.id)) errors.push(`duplicate task id: ${t.id}`);
+    seen.add(t.id);
+    if (t.intent.trim().length === 0) errors.push(`task ${t.id} has empty intent`);
+    if (t.deliverable.trim().length === 0) errors.push(`task ${t.id} has empty deliverable`);
+    if (policy === "non-inferiority") {
+      const lower = t.intent.toLowerCase();
+      for (let m = 0; m < UNSHIPPED_CONTROL_MARKERS.length; m++) {
+        const marker = UNSHIPPED_CONTROL_MARKERS[m]!;
+        if (lower.includes(marker)) {
+          errors.push(`non-inferiority task ${t.id} mandates unshipped command "${marker}"`);
+        }
+      }
+    }
+  }
+  return errors.length === 0 ? { ok: true } : { ok: false, errors };
+}
+
+export function prepareSuiteTaskWorkspace(suite: EvalSuiteId, task: GateTask, workDir: string): void {
+  if (suite === "gates1-4") {
+    prepareTaskWorkspace(task, workDir);
+    return;
+  }
+  if (suite === "os-cap") {
+    prepareOsCapTaskWorkspace(task, workDir);
+    return;
+  }
+  prepareToolsTaskWorkspace(task, workDir);
+}
+
+export function evaluateSuiteTaskDeliverable(
+  suite: EvalSuiteId,
+  task: GateTask,
+  workDir: string,
+): OracleEvaluation {
+  if (suite === "gates1-4") {
+    return evaluateTaskDeliverable(task, workDir);
+  }
+  if (suite === "os-cap") {
+    return evaluateOsCapTaskDeliverable(task, workDir);
+  }
+  return evaluateToolsTaskDeliverable(task, workDir);
+}
+
+export function summarizeCapabilityLift(
+  control: readonly GateEvalRecord[],
+  treatment: readonly GateEvalRecord[],
+): CapabilityLiftRow[] {
+  const ids = Array.from(new Set([...control.map((r) => r.task_id), ...treatment.map((r) => r.task_id)])).sort();
+  const rows: CapabilityLiftRow[] = [];
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i]!;
+    const c = control.filter((r) => r.task_id === id);
+    const t = treatment.filter((r) => r.task_id === id);
+    const cRate = c.length > 0 ? c.filter((r) => r.status === "green").length / c.length : 0;
+    const tRate = t.length > 0 ? t.filter((r) => r.status === "green").length / t.length : 0;
+    rows.push({
+      task_id: id,
+      control_pass_rate: cRate,
+      treatment_pass_rate: tRate,
+      pass_rate_delta: tRate - cRate,
+      control_n: c.length,
+      treatment_n: t.length,
+    });
+  }
+  return rows;
+}
 
 export type ParsedSessionMetrics = {
   readonly valid: boolean;
@@ -95,10 +222,6 @@ const REPO_ROOT = resolve(THIS_DIR, "..", "..");
 const DEFAULT_CLI_PATH = join(REPO_ROOT, "src", "cli.ts");
 const DEFAULT_SKILL_DIR = join(REPO_ROOT, "skills", "zerolang");
 const SESSION_RUNNER_BIN = process.env["ZEROLANG_SESSION_RUNNER"] ?? "fx";
-
-function loadManifest(): GateManifest {
-  return JSON.parse(readFileSync(join(THIS_DIR, "manifest.json"), "utf8")) as GateManifest;
-}
 
 function gateConfigFrom(manifest: GateManifest): GateConfig {
   return {
@@ -299,6 +422,7 @@ function spawnGatewaySession(
 }
 
 async function runLiveSession(
+  suite: EvalSuiteId,
   task: GateTask,
   arm: ArmConfig,
   assets: BuiltArmAssets,
@@ -312,7 +436,7 @@ async function runLiveSession(
 ): Promise<GateEvalRecord> {
   const workDir = join(outDir, "sessions", runId);
   rmSync(workDir, { recursive: true, force: true });
-  prepareTaskWorkspace(task, workDir);
+  prepareSuiteTaskWorkspace(suite, task, workDir);
 
   const prompt = buildTaskPrompt(task, assets, arm.promptSuffix);
   const res = await spawnGatewaySession(workDir, model, effort, prompt, caps.max_wall_ms);
@@ -343,7 +467,7 @@ async function runLiveSession(
   let detail = res.timedOut ? "timed out" : "failed";
 
   if (!res.timedOut) {
-    const oracle = evaluateTaskDeliverable(task, workDir);
+    const oracle = evaluateSuiteTaskDeliverable(suite, task, workDir);
     authoredBytes = oracle.authoredBytes;
     catalogBytes = oracle.catalogBytes;
     outsideSpanMutations = oracle.outsideSpanMutations;
@@ -508,7 +632,10 @@ function selectTasks(
   });
 }
 
-function verifyFixtures(tasks: readonly GateTask[]): { ok: boolean; checked: { id: string; ok: boolean; detail: string }[] } {
+function verifyFixtures(
+  suite: EvalSuiteId,
+  tasks: readonly GateTask[],
+): { ok: boolean; checked: { id: string; ok: boolean; detail: string }[] } {
   const checked: { id: string; ok: boolean; detail: string }[] = [];
   const tmpBase = mkdtempSync(join(tmpdir(), "zerolang-gate-fixtures-"));
   chmodSync(tmpBase, 0o700);
@@ -518,7 +645,7 @@ function verifyFixtures(tasks: readonly GateTask[]): { ok: boolean; checked: { i
       const t = tasks[i]!;
       const dir = join(tmpBase, t.id);
       try {
-        prepareTaskWorkspace(t, dir);
+        prepareSuiteTaskWorkspace(suite, t, dir);
         checked.push({ id: t.id, ok: true, detail: "prepared" });
       } catch (err) {
         allOk = false;
@@ -535,6 +662,7 @@ async function main(): Promise<void> {
   const args = process.argv.slice(2);
   let mode = "aa";
   let provider = "mock";
+  let suiteArg = "gates1-4";
   let outDir: string | null = null;
   let modelsArg: string | null = null;
   let gatesArg: string | null = null;
@@ -563,6 +691,7 @@ async function main(): Promise<void> {
     const a = args[i];
     if (a === "--mode" && i + 1 < args.length) mode = args[++i] as string;
     else if (a === "--provider" && i + 1 < args.length) provider = args[++i] as string;
+    else if (a === "--suite" && i + 1 < args.length) suiteArg = args[++i] as string;
     else if (a === "--out-dir" && i + 1 < args.length) outDir = args[++i] as string;
     else if (a === "--models" && i + 1 < args.length) modelsArg = args[++i] as string;
     else if (a === "--model" && i + 1 < args.length) modelsArg = args[++i] as string;
@@ -590,6 +719,18 @@ async function main(): Promise<void> {
     }
   }
 
+  if (!isEvalSuiteId(suiteArg)) {
+    process.stderr.write(
+      JSON.stringify({
+        ok: false,
+        code: "usage",
+        message: `unknown --suite "${suiteArg}"; expected one of ${EVAL_SUITES.join(", ")}`,
+      }) + "\n",
+    );
+    process.exit(2);
+  }
+  const suite: EvalSuiteId = suiteArg;
+
   if (shorthandAblateSkill.length > 0 || shorthandAblateTool.length > 0) {
     if (armAName === "control") armAName = "without_ablation_target";
     if (armBName === "treatment") armBName = "with_ablation_target";
@@ -597,7 +738,16 @@ async function main(): Promise<void> {
     for (const t of shorthandAblateTool) armAAblateTool.push(t);
   }
 
-  const manifest = loadManifest();
+  const manifest = loadSuiteManifest(suite);
+  const manifestCheck = validateSuiteManifest(suite, manifest);
+  if (!manifestCheck.ok) {
+    process.stderr.write(
+      JSON.stringify({ ok: false, code: "invalid-manifest", suite, errors: manifestCheck.errors }) + "\n",
+    );
+    process.exit(2);
+  }
+  const scoringPolicy: ScoringPolicy =
+    manifest.scoring_policy ?? (suite === "tools-capability" ? "capability-only" : "non-inferiority");
   const pricingTable = loadPricingTable(pricingFile);
   const gatesFilter =
     gatesArg === null
@@ -615,8 +765,8 @@ async function main(): Promise<void> {
   }
 
   if (mode === "verify-fixtures") {
-    const res = verifyFixtures(tasks);
-    process.stdout.write(JSON.stringify({ mode, ...res }, null, 2) + "\n");
+    const res = verifyFixtures(suite, tasks);
+    process.stdout.write(JSON.stringify({ mode, suite, ...res }, null, 2) + "\n");
     process.exit(res.ok ? 0 : 1);
   }
 
@@ -656,6 +806,8 @@ async function main(): Promise<void> {
         JSON.stringify(
           {
             mode,
+            suite,
+            scoring_policy: scoringPolicy,
             provider,
             live_agent_status: "not_measured",
             models,
@@ -673,6 +825,7 @@ async function main(): Promise<void> {
 
     if (mode === "ablate" || mode === "eval") {
       const comparisons: PairedArmSummary[] = [];
+      const capabilityLiftByModel: Record<string, CapabilityLiftRow[]> = {};
       const allRecords: GateEvalRecord[] = [];
       for (let mi = 0; mi < models.length; mi++) {
         const model = models[mi]!;
@@ -682,7 +835,10 @@ async function main(): Promise<void> {
           const task = tasks[ti]!;
           for (let rep = 1; rep <= reps; rep++) {
             const seed = mi * 1000 + ti * 31 + rep;
-            ctrl.push(buildMockRecord(task, armAName, model, rep, seed, 1.0, 1.0, pricingTable));
+            const ctrlRec = buildMockRecord(task, armAName, model, rep, seed, 1.0, 1.0, pricingTable);
+            ctrl.push(
+              scoringPolicy === "capability-only" ? { ...ctrlRec, status: "failed", detail: "capability_absent" } : ctrlRec,
+            );
             if (mode === "ablate") {
               treat.push(buildMockRecord(task, armBName, model, rep, seed, 0.72, 0.78, pricingTable));
             }
@@ -690,13 +846,19 @@ async function main(): Promise<void> {
         }
         allRecords.push(...ctrl, ...treat);
         if (mode === "ablate") {
-          comparisons.push(compareGateArms(ctrl, treat, cfg, "gate"));
+          if (scoringPolicy === "capability-only") {
+            capabilityLiftByModel[model] = summarizeCapabilityLift(ctrl, treat);
+          } else {
+            comparisons.push(compareGateArms(ctrl, treat, cfg, "gate"));
+          }
         }
       }
       process.stdout.write(
         JSON.stringify(
           {
             mode,
+            suite,
+            scoring_policy: scoringPolicy,
             provider,
             live_agent_status: "not_measured",
             models,
@@ -704,6 +866,9 @@ async function main(): Promise<void> {
             arm_a: { name: armAName, ablate_skill: armAAblateSkill, ablate_tool: armAAblateTool },
             arm_b: mode === "ablate" ? { name: armBName, ablate_skill: armBAblateSkill, ablate_tool: armBAblateTool } : null,
             comparisons,
+            ...(scoringPolicy === "capability-only" && mode === "ablate"
+              ? { capability_lift: capabilityLiftByModel }
+              : {}),
             per_task: summarizeByTask(allRecords),
             token_sinks: rankTokenSinks(allRecords),
           },
@@ -788,6 +953,7 @@ async function main(): Promise<void> {
       const armSlug = j.arm.name.replace(/[^a-zA-Z0-9._-]/g, "_");
       const runId = `${mode}-${armSlug}-${modelSlug}-${j.task.id}-r${String(j.rep)}`;
       return runLiveSession(
+        suite,
         j.task,
         j.arm,
         j.assets,
@@ -802,17 +968,24 @@ async function main(): Promise<void> {
     });
 
     const comparisons: PairedArmSummary[] = [];
+    const capabilityLiftByModel: Record<string, CapabilityLiftRow[]> = {};
     if (mode === "aa" || mode === "ablate") {
       for (let mi = 0; mi < models.length; mi++) {
         const model = models[mi]!;
         const ctrl = records.filter((r) => r.model === model && r.arm === armA.name);
         const treat = records.filter((r) => r.model === model && r.arm === armB.name);
-        comparisons.push(compareGateArms(ctrl, treat, cfg, mode === "aa" ? "aa" : "gate"));
+        if (scoringPolicy === "capability-only" && mode === "ablate") {
+          capabilityLiftByModel[model] = summarizeCapabilityLift(ctrl, treat);
+        } else {
+          comparisons.push(compareGateArms(ctrl, treat, cfg, mode === "aa" ? "aa" : "gate"));
+        }
       }
     }
 
     const out = {
       schema: manifest.schema,
+      suite,
+      scoring_policy: scoringPolicy,
       mode,
       provider,
       live_agent_status: "measured",
@@ -843,6 +1016,9 @@ async function main(): Promise<void> {
               ablate_tool: armB.ablateTool,
             },
       comparisons,
+      ...(scoringPolicy === "capability-only" && mode === "ablate"
+        ? { capability_lift: capabilityLiftByModel }
+        : {}),
       per_task: summarizeByTask(records),
       token_sinks_overall: rankTokenSinks(records),
       token_sinks_by_arm: {
@@ -864,6 +1040,9 @@ async function main(): Promise<void> {
       "utf8",
     );
     process.stdout.write(JSON.stringify(out, null, 2) + "\n");
+    if (scoringPolicy === "capability-only" && mode === "ablate") {
+      process.exit(0);
+    }
     process.exit(gatewayExitCode(mode, comparisons));
   }
 

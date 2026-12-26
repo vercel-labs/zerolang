@@ -442,6 +442,28 @@ test("verifyCore enforces balanced stack, callee-saved preservation, recursion b
   assert.equal(nonSpLdrX30.ok, false);
   if (!nonSpLdrX30.ok) assert.equal(nonSpLdrX30.code, "core-callee-saved-clobbered");
 
+  // Internal wrapper calling a `ptr_w` host slot (`host_read`) MUST invalidate caller's saved callee-saved stack slots.
+  // main (0x0): push rbx; mov ebx, 1; mov rsi, rsp; mov edx, 8; call wrapper (0x16); pop rbx; ret
+  // wrapper (0x16): call -0x20 (host_read -> rel32 = -0x20 - 0x1b = -0x3b = 0xffffffc5); ret
+  const wrapperPtrW = verifyCore({
+    isa: "x86_64",
+    bytes: [
+      0x53,                         // 0x00: push rbx
+      0xbb, 0x01, 0x00, 0x00, 0x00, // 0x01: mov ebx, 1
+      0x48, 0x89, 0xe6,             // 0x06: mov rsi, rsp
+      0xba, 0x08, 0x00, 0x00, 0x00, // 0x09: mov edx, 8
+      0xe8, 0x03, 0x00, 0x00, 0x00, // 0x0e: call +3 -> 0x16 (wrapper)
+      0x5b,                         // 0x13: pop rbx
+      0xc3,                         // 0x14: ret
+      0x90,                         // 0x15: nop
+      0xe8, 0xc5, 0xff, 0xff, 0xff, // 0x16: call -0x3b -> -0x20 (host_read)
+      0xc3,                         // 0x1b: ret
+    ],
+    allowedHostSlots: ["host_read"],
+  });
+  assert.equal(wrapperPtrW.ok, false);
+  if (!wrapperPtrW.ok) assert.equal(wrapperPtrW.code, "core-callee-saved-clobbered");
+
   // Security Review (3b): AArch64 non-SP aliased `str x0, [x0]` must clear saved stack slots so ldp cannot forge preserved x30.
   const aliasedStrArm = verifyCore({
     isa: "aarch64",
@@ -698,9 +720,9 @@ test("verifyCore handles 10,000-NOP cores iteratively, tracks x86-64 partial GPR
   assert.equal(armSubsNgcsOk.ok, true, armSubsNgcsOk.ok ? "" : armSubsNgcsOk.message);
 });
 
-test("read-only Phase 2 audit covers all 26 existing Linux x86-64 examples with zero early decode stops", () => {
+test("read-only Phase 2 audit covers all 27 existing Linux x86-64 examples with zero early decode stops", () => {
   const summary = auditLinuxExamples(join(ROOT, "examples"));
-  assert.equal(summary.examplesAudited, 26);
+  assert.equal(summary.examplesAudited, 27);
   assert.equal(summary.totalRedZoneAccesses, 0);
   assert.equal(summary.totalIndirectBranches, 0);
   assert.ok(summary.totalRawSyscalls >= 190);

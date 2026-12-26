@@ -366,12 +366,38 @@ function buildRoot(): string {
 }
 
 /**
- * The places the helper may live, most trusted first: beside the running evaluator, then
- * the build directory of this module. Neither depends on the working directory.
+ * Release asset filename for the Linux `guest-exec` binary on this host architecture,
+ * or `""` when no platform-suffixed release asset applies.
  */
-export function helperCandidates(): string[] {
+export function guestReleaseAssetName(
+  platform: string = process.platform,
+  arch: string = process.arch,
+): string {
+  if (platform !== "linux") return "";
+  if (arch === "x64") return "guest-exec-linux-x64";
+  if (arch === "arm64") return "guest-exec-linux-arm64";
+  return "";
+}
+
+/**
+ * The places the helper may live, most trusted first: beside the running evaluator (under its
+ * canonical name or platform release-asset name), then the build directory of this module.
+ * Neither depends on the working directory.
+ */
+export function helperCandidates(
+  execPath: string = process.execPath,
+  platform: string = process.platform,
+  arch: string = process.arch,
+): string[] {
   const name: string = DEFAULT_ARCH.guestHelperName;
-  return [join(dirname(process.execPath), name), join(buildRoot(), "dist", name)];
+  const execDir: string = dirname(execPath);
+  const out: string[] = [join(execDir, name)];
+  const releaseAsset: string = guestReleaseAssetName(platform, arch);
+  if (releaseAsset !== "" && releaseAsset !== name) {
+    out.push(join(execDir, releaseAsset));
+  }
+  out.push(join(buildRoot(), "dist", name));
+  return out;
 }
 
 /**

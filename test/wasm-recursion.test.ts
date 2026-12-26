@@ -60,6 +60,7 @@ function strBytes(s: string): number[] {
 type FnDef = {
   typeIdx: number;
   exportName?: string;
+  locals?: { count: number; type: number }[];
   body: number[];
 };
 
@@ -98,7 +99,11 @@ function buildWasm(opts: {
 
   const codePayload: number[] = [...uleb(opts.funcs.length)];
   for (const f of opts.funcs) {
-    const full = [0x00, ...f.body, 0x0b]; // 0 local decls + body + end
+    const localDecls: number[] =
+      f.locals !== undefined && f.locals.length > 0
+        ? [...uleb(f.locals.length), ...f.locals.flatMap((l) => [...uleb(l.count), l.type])]
+        : [0x00];
+    const full = [...localDecls, ...f.body, 0x0b];
     codePayload.push(...uleb(full.length), ...full);
   }
 
@@ -696,4 +701,314 @@ test("security review regressions: cross-SCC entry bounds, caller loads, signed 
   });
   assert.equal(rOvConst.ok, false);
   assert.equal(rOvConst.code, "recursion-entry-unbounded");
+});
+
+test("security review regression 1: unmodeled opcode stack reset must not pop below nested frame base", () => {
+  // 1a. Unmodeled opcode (`i32.trunc_sat_f32_s`, 0xfc 0x00) resets abstract stack to nested frame's
+  // baseHeight; subsequent call arg pop must NOT read outer trusted constant from below baseHeight.
+  const unmodeledUnderflowCaller = buildWasm({
+    types: [
+      { params: [F32], results: [I32] },
+      { params: [I32], results: [I32] },
+    ],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "entry",
+        body: [
+          0x41, 0x01,             // i32.const 1 (outer trusted constant below block base)
+          0x02, 0x7f,             // block (result i32)  [baseHeight = 1]
+            0x20, 0x00,           // local.get 0 (unbounded f32)
+            0xfc, 0x00,           // i32.trunc_sat_f32_s (unmodeled -> wipes stack to baseHeight=1)
+            0x10, 0x01,           // call inner(arg) -> MUST NOT pop outer const 1!
+          0x0b,
+          0x6a,                   // i32.add
+        ],
+      },
+      {
+        typeIdx: 1,
+        body: [
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x01,
+        ],
+      },
+    ],
+  });
+  const rUnderflowCaller = verifyWasmModuleLeaf(unmodeledUnderflowCaller, {
+    profile: WASM32_LEAF_PROFILE,
+    recursionByFunc: new Map<number, WasmRecursionSpec>([[1, { measureParam: 0, maxDepth: 8 }]]),
+  });
+  assert.equal(rUnderflowCaller.ok, false);
+  assert.equal(rUnderflowCaller.code, "recursion-entry-unbounded");
+
+  // 1b. Same frame-base underflow inside a recursive SCC member (`verifySccMemberMeasure`).
+  const unmodeledUnderflowRec = buildWasm({
+    types: [{ params: [I32, F32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "rec",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n >u 8) return 0
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,             // if (n == 0) return 0
+          0x20, 0x00, 0x41, 0x01, 0x6b,                                     // n - 1 on outer stack (below block base)
+          0x02, 0x7f,                                                       // block (result i32) [baseHeight = 1]
+            0x20, 0x01,                                                     // local.get 1 (f32)
+            0xfc, 0x00,                                                     // i32.trunc_sat_f32_s -> wipes to baseHeight
+            0x20, 0x01,                                                     // arg 1 (f32)
+            0x10, 0x00,                                                     // call rec(trunc(x), x) -> MUST NOT pop outer n - 1!
+          0x0b,
+          0x6a,
+        ],
+      },
+    ],
+  });
+  const rUnderflowRec = verifyWasmModuleLeaf(unmodeledUnderflowRec, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rUnderflowRec.ok, false);
+  assert.equal(rUnderflowRec.code, "recursion-measure-not-decreasing");
+});
+
+test("security review regression 2: loop analysis must not keep first-iteration constants across back edges", () => {
+  // 2a. Loop back-edge swaps in unbounded input on iteration 2 (cross-SCC caller calling inside loop).
+  const loopBackEdgeCaller = buildWasm({
+    types: [
+      { params: [I32], results: [I32] },
+    ],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "entry",
+        locals: [{ count: 1, type: I32 }], // local 1 = counter (starts at 0)
+        body: [
+          0x41, 0x01,             // first-iteration loop param = 1 (<= maxDepth)
+          0x03, 0x00,             // loop (type 0: param i32 -> result i32)
+            0x10, 0x01,           //   call inner(loop_param) -> iter 1: 1, iter 2: unbounded param 0!
+            0x1a,                 //   drop
+            0x20, 0x00,           //   push unbounded param 0 as back-edge loop param (and result)
+            0x20, 0x01, 0x41, 0x01, 0x6a, 0x22, 0x01, // counter = counter + 1 (tee)
+            0x41, 0x02, 0x49,     //   counter <u 2
+            0x0d, 0x00,           //   br_if 0 (back edge to loop!)
+          0x0b,
+        ],
+      },
+      {
+        typeIdx: 0,
+        body: [
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x01,
+        ],
+      },
+    ],
+  });
+  const rLoopCaller = verifyWasmModuleLeaf(loopBackEdgeCaller, {
+    profile: WASM32_LEAF_PROFILE,
+    recursionByFunc: new Map<number, WasmRecursionSpec>([[1, { measureParam: 0, maxDepth: 8 }]]),
+  });
+  assert.equal(rLoopCaller.ok, false);
+  assert.equal(rLoopCaller.code, "recursion-entry-unbounded");
+
+  // 2b. Loop back-edge swaps `n - 1` for non-decreasing `n` on iteration 2, then exits to recursive call.
+  const loopBackEdgeRec = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "rec",
+        locals: [{ count: 1, type: I32 }], // local 1 = counter (starts at 0)
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n >u 8) return 0
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,             // if (n == 0) return 0
+          0x02, 0x7f,                                                       // block (result i32)
+            0x20, 0x00, 0x41, 0x01, 0x6b,                                   //   first-iter loop param = n - 1
+            0x03, 0x00,                                                     //   loop (param i32 -> result i32)
+              0x20, 0x01, 0x41, 0x01, 0x4f,                                 //     counter >=u 1
+              0x0d, 0x01,                                                   //     br_if 1 (exits block with loop_param!)
+              0x20, 0x01, 0x41, 0x01, 0x6a, 0x21, 0x01,                     //     counter += 1
+              0x1a,                                                         //     drop iter-1 param
+              0x20, 0x00,                                                   //     push non-decreasing n!
+              0x0c, 0x00,                                                   //     br 0 (back edge!)
+            0x0b,
+          0x0b,
+          0x10, 0x00,                                                       // call rec(n) -> MUST refuse!
+        ],
+      },
+    ],
+  });
+  const rLoopRec = verifyWasmModuleLeaf(loopBackEdgeRec, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rLoopRec.ok, false);
+  assert.equal(rLoopRec.code, "recursion-measure-not-decreasing");
+});
+
+test("security review regression 3: typed if must restore its input params at else", () => {
+  // 3a. Typed `if (param i32) (result i32)` must restore its input parameter at `else`
+  // instead of discarding it and popping an outer constant (cross-SCC caller).
+  const typedIfElseCaller = buildWasm({
+    types: [
+      { params: [I32, I32], results: [I32] },
+      { params: [I32], results: [I32] },
+    ],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "entry",
+        body: [
+          0x41, 0x01,             // outer trusted constant 1
+          0x20, 0x00,             // unbounded input param for typed `if`
+          0x20, 0x01,             // cond
+          0x04, 0x01,             // if (type 1: param i32 -> result i32)
+            0x1a,                 //   drop param
+            0x41, 0x00,           //   return 0
+          0x05,                   // else (param i32 MUST be restored to unbounded!)
+            0x10, 0x01,           //   call inner(if_param) -> MUST NOT pop outer const 1!
+          0x0b,
+          0x6a,                   // i32.add
+        ],
+      },
+      {
+        typeIdx: 1,
+        body: [
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x01,
+        ],
+      },
+    ],
+  });
+  const rTypedIfCaller = verifyWasmModuleLeaf(typedIfElseCaller, {
+    profile: WASM32_LEAF_PROFILE,
+    recursionByFunc: new Map<number, WasmRecursionSpec>([[1, { measureParam: 0, maxDepth: 8 }]]),
+  });
+  assert.equal(rTypedIfCaller.ok, false);
+  assert.equal(rTypedIfCaller.code, "recursion-entry-unbounded");
+
+  // 3b. Same typed `if/else` param restoration inside a recursive SCC member.
+  const typedIfElseRec = buildWasm({
+    types: [
+      { params: [I32, I32], results: [I32] },
+      { params: [I32], results: [I32] },
+    ],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "rec",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n >u 8) return 0
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,             // if (n == 0) return 0
+          0x20, 0x00, 0x41, 0x01, 0x6b,                                     // outer n - 1
+          0x20, 0x00,                                                       // typed `if` param = non-decreasing n
+          0x20, 0x01,                                                       // cond
+          0x04, 0x01,                                                       // if (param i32 -> result i32)
+            0x1a, 0x41, 0x00,
+          0x05,                                                             // else: param MUST be restored to n!
+            0x20, 0x01,                                                     // arg 1 (cond)
+            0x10, 0x00,                                                     // call rec(n, cond) -> MUST refuse!
+          0x0b,
+          0x6a,
+        ],
+      },
+    ],
+  });
+  const rTypedIfRec = verifyWasmModuleLeaf(typedIfElseRec, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rTypedIfRec.ok, false);
+  assert.equal(rTypedIfRec.code, "recursion-measure-not-decreasing");
+});
+
+test("security review regression 4: measure join tracks [minDelta, maxDelta] range and never fabricates exact M_0 equality", () => {
+  // 4a. Conditional-result join mixing `M_0` (delta 0) and `M_0 - 10` (delta -10) must NOT read as
+  // exact `M_0` (`delta == 0`) and fabricate an entry cap when compared against `maxDepth`.
+  const fabricatedCapSelect = buildWasm({
+    types: [{ params: [I32, I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "bad_cap",
+        body: [
+          // Only lower bound: if (n <u 10) return 0  -> curMin = 10, NO upper bound!
+          0x20, 0x00, 0x41, 0x0a, 0x49, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          // v = select(n, n - 10, cond) -> runtime value is n - 10 when cond == 0!
+          0x20, 0x00,
+          0x20, 0x00, 0x41, 0x0a, 0x6b,
+          0x20, 0x01,
+          0x1b,
+          // if (v >u 4) return 0  -> does NOT bound n <= 4 (allows n = 14 when cond == 0)!
+          0x41, 0x04, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          // recurse on n - 1
+          0x20, 0x00, 0x41, 0x01, 0x6b,
+          0x20, 0x01,
+          0x10, 0x00,
+        ],
+      },
+    ],
+  });
+  const rFabCap = verifyWasmModuleLeaf(fabricatedCapSelect, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 4 },
+  });
+  assert.equal(rFabCap.ok, false);
+  assert.equal(rFabCap.code, "recursion-entry-unbounded");
+
+  // 4b. Subtracting 1 from joined `select(n, n - 10, cond)` when `curMin == 10` can underflow on
+  // the `n - 10` arm (`(10 - 10) - 1 = 0xffffffff`) -> MUST refuse!
+  const joinedUnderflow = buildWasm({
+    types: [{ params: [I32, I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "bad_sub",
+        body: [
+          0x20, 0x00, 0x41, 0x0c, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n >u 12) return 0
+          0x20, 0x00, 0x41, 0x0a, 0x49, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n <u 10) return 0 -> curMin = 10
+          // v = select(n, n - 10, cond) -> range [n - 10, n]
+          0x20, 0x00,
+          0x20, 0x00, 0x41, 0x0a, 0x6b,
+          0x20, 0x01,
+          0x1b,
+          // v - 1 -> on the n - 10 arm with n = 10, wraps to 0xffffffff!
+          0x41, 0x01, 0x6b,
+          0x20, 0x01,
+          0x10, 0x00,
+        ],
+      },
+    ],
+  });
+  const rJoinUnderflow = verifyWasmModuleLeaf(joinedUnderflow, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 12 },
+  });
+  assert.equal(rJoinUnderflow.ok, false);
+  assert.equal(rJoinUnderflow.code, "recursion-measure-not-decreasing");
+
+  // 4c. Positive control: joining `n - 1` and `n - 2` when `n >= 2` soundly proves `0 <= arg <= n - 1`!
+  const soundRangeJoinOk = buildWasm({
+    types: [{ params: [I32, I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "good_join",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n >u 8) return 0
+          0x20, 0x00, 0x41, 0x02, 0x49, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n <u 2) return 0
+          0x20, 0x00, 0x41, 0x01, 0x6b,                                     // n - 1
+          0x20, 0x00, 0x41, 0x02, 0x6b,                                     // n - 2
+          0x20, 0x01,
+          0x1b,                                                             // select -> [n - 2, n - 1], nonNeg
+          0x20, 0x01,
+          0x10, 0x00,
+        ],
+      },
+    ],
+  });
+  const rSoundJoin = verifyWasmModuleLeaf(soundRangeJoinOk, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rSoundJoin.ok, true, `${rSoundJoin.code}: ${rSoundJoin.message}`);
 });

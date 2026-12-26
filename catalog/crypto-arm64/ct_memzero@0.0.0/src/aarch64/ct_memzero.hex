@@ -1,0 +1,9 @@
+0000: 02 00 80 d2 ; movz x2, #0
+0004: 5f 00 01 eb ; loop: cmp x2, x1
+0008: 82 00 00 54 ; b.hs done
+000c: 1f 68 22 38 ; strb wzr, [x0, x2]
+0010: 42 04 00 91 ; add x2, x2, #1
+0014: fc ff ff 17 ; b loop
+0018: e0 03 01 aa ; done: mov x0, x1
+001c: ff 03 1f eb ; cmp xzr, xzr
+0020: c0 03 5f d6 ; ret

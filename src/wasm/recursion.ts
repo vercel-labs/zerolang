@@ -387,7 +387,19 @@ function checkLinearMultiplicity(
 type MeasVal =
   | { readonly kind: "top" }
   | { readonly kind: "const"; readonly value: number }
-  | { readonly kind: "measure"; readonly delta: number; readonly nonNeg: boolean }
+  | {
+      /**
+       * Bounds a value relative to entry measure `M_0`:
+       *   - upper bound: `val <= M_0 + maxDelta` (always `maxDelta <= 0`)
+       *   - lower bound: when `minDelta !== null`, `M_0 + minDelta <= val`
+       *   - `nonNeg`: `val >= 0` is proven along all reaching paths
+       * Exact equality `val === M_0` holds ONLY when `minDelta === 0 && maxDelta === 0`.
+       */
+      readonly kind: "measure";
+      readonly minDelta: number | null;
+      readonly maxDelta: number;
+      readonly nonNeg: boolean;
+    }
   | {
       /** Comparison predicate on entry measure `M_0`: models unsigned AND signed ordering distinctly. */
       readonly kind: "cmp";
@@ -404,9 +416,15 @@ const TOP_MEAS: MeasVal = { kind: "top" };
 function joinMeas(a: MeasVal, b: MeasVal): MeasVal {
   if (a.kind === "const" && b.kind === "const" && a.value === b.value) return a;
   if (a.kind === "measure" && b.kind === "measure") {
+    const minDelta =
+      a.minDelta !== null && b.minDelta !== null
+        ? (a.minDelta <= b.minDelta ? a.minDelta : b.minDelta)
+        : null;
+    const maxDelta = a.maxDelta >= b.maxDelta ? a.maxDelta : b.maxDelta;
     return {
       kind: "measure",
-      delta: a.delta >= b.delta ? a.delta : b.delta,
+      minDelta,
+      maxDelta,
       nonNeg: a.nonNeg && b.nonNeg,
     };
   }
@@ -451,7 +469,7 @@ function cmpPredicate(
 ): MeasVal {
   // Unary eqz: i32.eqz (0x45), i64.eqz (0x50)
   if (op === 0x45 || op === 0x50) {
-    if (lhs.kind === "measure" && lhs.delta === 0) {
+    if (lhs.kind === "measure" && lhs.minDelta === 0 && lhs.maxDelta === 0) {
       return {
         kind: "cmp",
         onTrueMin: 0,
@@ -468,10 +486,22 @@ function cmpPredicate(
   let swapped = false;
   let cVal = -1;
   let hasC = false;
-  if (lhs.kind === "measure" && lhs.delta === 0 && rhs.kind === "const" && rhs.value >= 0) {
+  if (
+    lhs.kind === "measure" &&
+    lhs.minDelta === 0 &&
+    lhs.maxDelta === 0 &&
+    rhs.kind === "const" &&
+    rhs.value >= 0
+  ) {
     cVal = rhs.value;
     hasC = true;
-  } else if (rhs.kind === "measure" && rhs.delta === 0 && lhs.kind === "const" && lhs.value >= 0) {
+  } else if (
+    rhs.kind === "measure" &&
+    rhs.minDelta === 0 &&
+    rhs.maxDelta === 0 &&
+    lhs.kind === "const" &&
+    lhs.value >= 0
+  ) {
     cVal = lhs.value;
     hasC = true;
     swapped = true;
@@ -609,8 +639,12 @@ function cmpPredicate(
   };
 }
 
-function popStack(st: MeasVal[]): MeasVal {
-  return st.length > 0 ? st.pop()! : TOP_MEAS;
+/**
+ * Pops one abstract value from the current control frame, failing closed to `TOP_MEAS`
+ * without ever reading or removing values below `baseHeight`.
+ */
+function popFrameStack(st: MeasVal[], baseHeight: number): MeasVal {
+  return st.length > baseHeight ? st.pop()! : TOP_MEAS;
 }
 
 function refineMin(a: number, b: number | null): number {
@@ -659,6 +693,7 @@ function verifySccMemberMeasure(
     kind: "func" | "block" | "loop" | "if";
     baseHeight: number;
     resultCount: number;
+    entryParams: MeasVal[];
     entryDead: boolean;
     savedLocals: MeasVal[];
     elseMin: number;
@@ -683,7 +718,7 @@ function verifySccMemberMeasure(
   const locals: MeasVal[] = [];
   for (let i = 0; i < totalLocals; i++) {
     if (i === spec.measureParam) {
-      locals.push({ kind: "measure", delta: 0, nonNeg: true });
+      locals.push({ kind: "measure", minDelta: 0, maxDelta: 0, nonNeg: true });
     } else if (i < numParams) {
       locals.push(TOP_MEAS);
     } else {
@@ -712,6 +747,7 @@ function verifySccMemberMeasure(
       kind: "func",
       baseHeight: 0,
       resultCount: ft.results.length,
+      entryParams: [],
       entryDead: false,
       savedLocals: locals.slice(),
       elseMin: 0,
@@ -798,7 +834,7 @@ function verifySccMemberMeasure(
       );
     }
     const arg = args[targetSpec.measureParam] ?? TOP_MEAS;
-    if (arg.kind !== "measure" || arg.delta > -1 || !arg.nonNeg) {
+    if (arg.kind !== "measure" || arg.maxDelta > -1 || !arg.nonNeg) {
       return failRec(
         "recursion-measure-not-decreasing",
         `recursive call from function ${String(fnIdx)} to ${String(targetFn)} does not prove 0 <= measure_arg <= entry_measure - 1`,
@@ -822,9 +858,16 @@ function verifySccMemberMeasure(
       const paramCount = blockParamCount(bt, modTypes);
       let cond: MeasVal = TOP_MEAS;
       if (op === 0x04) {
-        cond = top.dead ? TOP_MEAS : popStack(vstack);
+        cond = top.dead ? TOP_MEAS : popFrameStack(vstack, top.baseHeight);
       }
-      const baseHeight = vstack.length >= paramCount ? vstack.length - paramCount : 0;
+      const entryParams: MeasVal[] = [];
+      for (let pi = 0; pi < paramCount; pi++) entryParams.push(TOP_MEAS);
+      if (!top.dead) {
+        for (let pi = paramCount - 1; pi >= 0; pi--) {
+          entryParams[pi] = popFrameStack(vstack, top.baseHeight);
+        }
+      }
+      const baseHeight = vstack.length >= top.baseHeight ? vstack.length : top.baseHeight;
       const curMax = getCurMax();
       const nextMin: number =
         op === 0x04 && cond.kind === "cmp" ? refineMin(curMin, cond.onTrueMin) : curMin;
@@ -847,12 +890,17 @@ function verifySccMemberMeasure(
         for (let li = 0; li < locals.length; li++) {
           if (li !== spec.measureParam || measureParamMutated) locals[li] = TOP_MEAS;
         }
+        // Loop-carried parameters may be replaced on any back edge: treat as unknown.
+        for (let pi = 0; pi < paramCount; pi++) vstack.push(TOP_MEAS);
+      } else {
+        for (let pi = 0; pi < paramCount; pi++) vstack.push(entryParams[pi]!);
       }
 
       ctrl.push({
         kind: op === 0x02 ? "block" : op === 0x03 ? "loop" : "if",
         baseHeight,
         resultCount: resCount,
+        entryParams,
         entryDead: top.dead,
         savedLocals: locals.slice(),
         elseMin,
@@ -890,6 +938,9 @@ function verifySccMemberMeasure(
         top.hasElse = true;
         top.dead = top.entryDead;
         vstack.length = top.baseHeight;
+        for (let pi = 0; pi < top.entryParams.length; pi++) {
+          vstack.push(top.entryParams[pi]!);
+        }
         for (let li = 0; li < locals.length; li++) {
           locals[li] = top.savedLocals[li] ?? TOP_MEAS;
         }
@@ -968,7 +1019,7 @@ function verifySccMemberMeasure(
             );
           }
           if (!fin.entryDead) {
-            addArm(fin.elseMin, fin.elseMax, fin.elseSignedNonNeg, fin.savedLocals, []);
+            addArm(fin.elseMin, fin.elseMax, fin.elseSignedNonNeg, fin.savedLocals, fin.entryParams);
           }
         }
       } else {
@@ -1025,13 +1076,13 @@ function verifySccMemberMeasure(
         targetIdx > 0 && targetIdx < ctrl.length && ctrl[targetIdx]!.kind !== "loop"
           ? ctrl[targetIdx]!.resultCount
           : 0;
-      const brVals = sliceStackResults(vstack, 0, resCount);
+      const brVals = sliceStackResults(vstack, top.baseHeight, resCount);
       mergeJumpIntoLabel(depth, curMin, getCurMax(), curSignedNonNeg, locals, brVals);
       top.dead = true;
       continue;
     }
     if (op === 0x0e && insn.imm.kind === "br_table") {
-      popStack(vstack);
+      popFrameStack(vstack, top.baseHeight);
       for (let ti = 0; ti < insn.imm.targets.length; ti++) {
         const d = insn.imm.targets[ti] as number;
         const targetIdx = ctrl.length - 1 - d;
@@ -1039,7 +1090,7 @@ function verifySccMemberMeasure(
           targetIdx > 0 && targetIdx < ctrl.length && ctrl[targetIdx]!.kind !== "loop"
             ? ctrl[targetIdx]!.resultCount
             : 0;
-        mergeJumpIntoLabel(d, curMin, getCurMax(), curSignedNonNeg, locals, sliceStackResults(vstack, 0, resCount));
+        mergeJumpIntoLabel(d, curMin, getCurMax(), curSignedNonNeg, locals, sliceStackResults(vstack, top.baseHeight, resCount));
       }
       const defD = insn.imm.defaultTarget;
       const defIdx = ctrl.length - 1 - defD;
@@ -1047,12 +1098,12 @@ function verifySccMemberMeasure(
         defIdx > 0 && defIdx < ctrl.length && ctrl[defIdx]!.kind !== "loop"
           ? ctrl[defIdx]!.resultCount
           : 0;
-      mergeJumpIntoLabel(defD, curMin, getCurMax(), curSignedNonNeg, locals, sliceStackResults(vstack, 0, defRes));
+      mergeJumpIntoLabel(defD, curMin, getCurMax(), curSignedNonNeg, locals, sliceStackResults(vstack, top.baseHeight, defRes));
       top.dead = true;
       continue;
     }
     if (op === 0x0d && insn.imm.kind === "u32") {
-      const cond = popStack(vstack);
+      const cond = popFrameStack(vstack, top.baseHeight);
       const depth = insn.imm.value;
       const curMax = getCurMax();
       const tMin = cond.kind === "cmp" ? refineMin(curMin, cond.onTrueMin) : curMin;
@@ -1064,7 +1115,7 @@ function verifySccMemberMeasure(
         targetIdx > 0 && targetIdx < ctrl.length && ctrl[targetIdx]!.kind !== "loop"
           ? ctrl[targetIdx]!.resultCount
           : 0;
-      mergeJumpIntoLabel(depth, tMin, tMax, tSignedNonNeg, locals, sliceStackResults(vstack, 0, resCount));
+      mergeJumpIntoLabel(depth, tMin, tMax, tSignedNonNeg, locals, sliceStackResults(vstack, top.baseHeight, resCount));
       if (cond.kind === "cmp") {
         curMin = refineMin(curMin, cond.onFalseMin);
         setCurMax(refineMax(curMax, cond.onFalseMax));
@@ -1073,11 +1124,11 @@ function verifySccMemberMeasure(
       continue;
     }
     if (op === 0x01) continue;
-    if (op === 0x1a) { popStack(vstack); continue; }
+    if (op === 0x1a) { popFrameStack(vstack, top.baseHeight); continue; }
     if (op === 0x1b || op === 0x1c) {
-      popStack(vstack);
-      const b = popStack(vstack);
-      const a = popStack(vstack);
+      popFrameStack(vstack, top.baseHeight);
+      const b = popFrameStack(vstack, top.baseHeight);
+      const a = popFrameStack(vstack, top.baseHeight);
       vstack.push(joinMeas(a, b));
       continue;
     }
@@ -1097,54 +1148,56 @@ function verifySccMemberMeasure(
       continue;
     }
     if (op === 0x21 && insn.imm.kind === "u32") {
-      const v = popStack(vstack);
+      const v = popFrameStack(vstack, top.baseHeight);
       if (insn.imm.value < locals.length) locals[insn.imm.value] = v;
       continue;
     }
     if (op === 0x22 && insn.imm.kind === "u32") {
-      const v = vstack.length > 0 ? vstack[vstack.length - 1]! : TOP_MEAS;
+      const v = vstack.length > top.baseHeight ? vstack[vstack.length - 1]! : TOP_MEAS;
       if (insn.imm.value < locals.length) locals[insn.imm.value] = v;
       continue;
     }
 
     if (op === 0x23) { vstack.push(TOP_MEAS); continue; }
-    if (op === 0x24) { popStack(vstack); continue; }
-    if (op >= 0x28 && op <= 0x35) { popStack(vstack); vstack.push(TOP_MEAS); continue; }
-    if (op >= 0x36 && op <= 0x3e) { popStack(vstack); popStack(vstack); continue; }
+    if (op === 0x24) { popFrameStack(vstack, top.baseHeight); continue; }
+    if (op >= 0x28 && op <= 0x35) { popFrameStack(vstack, top.baseHeight); vstack.push(TOP_MEAS); continue; }
+    if (op >= 0x36 && op <= 0x3e) { popFrameStack(vstack, top.baseHeight); popFrameStack(vstack, top.baseHeight); continue; }
     if (op === 0x3f) { vstack.push(TOP_MEAS); continue; }
-    if (op === 0x40) { popStack(vstack); vstack.push(TOP_MEAS); continue; }
+    if (op === 0x40) { popFrameStack(vstack, top.baseHeight); vstack.push(TOP_MEAS); continue; }
 
     if (op === 0x45 || op === 0x50) {
-      const a = popStack(vstack);
+      const a = popFrameStack(vstack, top.baseHeight);
       vstack.push(cmpPredicate(op, a, TOP_MEAS, curSignedNonNeg));
       continue;
     }
     if ((op >= 0x46 && op <= 0x4f) || (op >= 0x51 && op <= 0x5a)) {
-      const b = popStack(vstack);
-      const a = popStack(vstack);
+      const b = popFrameStack(vstack, top.baseHeight);
+      const a = popFrameStack(vstack, top.baseHeight);
       vstack.push(cmpPredicate(op, a, b, curSignedNonNeg));
       continue;
     }
     if (op >= 0x5b && op <= 0x66) {
-      popStack(vstack);
-      popStack(vstack);
+      popFrameStack(vstack, top.baseHeight);
+      popFrameStack(vstack, top.baseHeight);
       vstack.push(TOP_MEAS);
       continue;
     }
 
     if (op === 0x6b || op === 0x7d) {
-      const b = popStack(vstack);
-      const a = popStack(vstack);
+      const b = popFrameStack(vstack, top.baseHeight);
+      const a = popFrameStack(vstack, top.baseHeight);
       if (
         a.kind === "measure" &&
+        a.minDelta !== null &&
         b.kind === "const" &&
         b.value >= 1 &&
         b.value <= 0x7fffffff &&
-        a.delta - b.value >= -0x7fffffff
+        a.minDelta - b.value >= -0x7fffffff
       ) {
-        const nextDelta = a.delta - b.value;
-        const nonNeg = curMin + nextDelta >= 0;
-        vstack.push({ kind: "measure", delta: nextDelta, nonNeg });
+        const nextMinDelta = a.minDelta - b.value;
+        const nextMaxDelta = a.maxDelta - b.value;
+        const nonNeg = curMin + nextMinDelta >= 0;
+        vstack.push({ kind: "measure", minDelta: nextMinDelta, maxDelta: nextMaxDelta, nonNeg });
       } else {
         // Fail closed on constant-constant arithmetic so integer wraparound can never forge a bound.
         vstack.push(TOP_MEAS);
@@ -1152,18 +1205,20 @@ function verifySccMemberMeasure(
       continue;
     }
     if (op === 0x6a || op === 0x7c) {
-      const b = popStack(vstack);
-      const a = popStack(vstack);
+      const b = popFrameStack(vstack, top.baseHeight);
+      const a = popFrameStack(vstack, top.baseHeight);
       if (
         a.kind === "measure" &&
+        a.minDelta !== null &&
         b.kind === "const" &&
         b.value <= -1 &&
         b.value >= -0x7fffffff &&
-        a.delta + b.value >= -0x7fffffff
+        a.minDelta + b.value >= -0x7fffffff
       ) {
-        const nextDelta = a.delta + b.value;
-        const nonNeg = curMin + nextDelta >= 0;
-        vstack.push({ kind: "measure", delta: nextDelta, nonNeg });
+        const nextMinDelta = a.minDelta + b.value;
+        const nextMaxDelta = a.maxDelta + b.value;
+        const nonNeg = curMin + nextMinDelta >= 0;
+        vstack.push({ kind: "measure", minDelta: nextMinDelta, maxDelta: nextMaxDelta, nonNeg });
       } else {
         // Fail closed on constant-constant arithmetic so integer wraparound can never forge a bound.
         vstack.push(TOP_MEAS);
@@ -1171,11 +1226,11 @@ function verifySccMemberMeasure(
       continue;
     }
     if (op === 0x76 || op === 0x88) {
-      const b = popStack(vstack);
-      const a = popStack(vstack);
+      const b = popFrameStack(vstack, top.baseHeight);
+      const a = popFrameStack(vstack, top.baseHeight);
       const eff = b.kind === "const" ? (op === 0x76 ? b.value & 31 : b.value & 63) : 0;
-      if (a.kind === "measure" && a.delta === 0 && eff > 0 && curMin >= 1) {
-        vstack.push({ kind: "measure", delta: -1, nonNeg: true });
+      if (a.kind === "measure" && a.nonNeg && a.maxDelta <= 0 && eff > 0 && curMin >= 1) {
+        vstack.push({ kind: "measure", minDelta: null, maxDelta: -1, nonNeg: true });
       } else {
         vstack.push(TOP_MEAS);
       }
@@ -1188,7 +1243,7 @@ function verifySccMemberMeasure(
       const nArgs = calleeFt !== undefined ? calleeFt.params.length : 0;
       const args: MeasVal[] = [];
       for (let a = 0; a < nArgs; a++) args.push(TOP_MEAS);
-      for (let a = nArgs - 1; a >= 0; a--) args[a] = popStack(vstack);
+      for (let a = nArgs - 1; a >= 0; a--) args[a] = popFrameStack(vstack, top.baseHeight);
       if (sccSet.has(targetFn)) {
         const err = checkRecursiveCallArgs(targetFn, args, insn);
         if (err !== null) return err;
@@ -1198,13 +1253,13 @@ function verifySccMemberMeasure(
       continue;
     }
     if (op === 0x11 && insn.imm.kind === "call_indirect") {
-      popStack(vstack);
+      popFrameStack(vstack, top.baseHeight);
       const targets = resolveIndirectTargets(insn.imm.typeIndex, insn.imm.tableIndex);
       const firstFt = targets.length > 0 ? allFuncTypes[targets[0]!] : undefined;
       const nArgs = firstFt !== undefined ? firstFt.params.length : 0;
       const args: MeasVal[] = [];
       for (let a = 0; a < nArgs; a++) args.push(TOP_MEAS);
-      for (let a = nArgs - 1; a >= 0; a--) args[a] = popStack(vstack);
+      for (let a = nArgs - 1; a >= 0; a--) args[a] = popFrameStack(vstack, top.baseHeight);
       for (let ti = 0; ti < targets.length; ti++) {
         const targetFn = targets[ti] as number;
         if (sccSet.has(targetFn)) {
@@ -1224,7 +1279,7 @@ function verifySccMemberMeasure(
       (op >= 0x99 && op <= 0x9f) ||
       (op >= 0xa7 && op <= 0xc4)
     ) {
-      popStack(vstack);
+      popFrameStack(vstack, top.baseHeight);
       vstack.push(TOP_MEAS);
       continue;
     }
@@ -1234,8 +1289,8 @@ function verifySccMemberMeasure(
       (op >= 0x92 && op <= 0x98) ||
       (op >= 0xa0 && op <= 0xa6)
     ) {
-      popStack(vstack);
-      popStack(vstack);
+      popFrameStack(vstack, top.baseHeight);
+      popFrameStack(vstack, top.baseHeight);
       vstack.push(TOP_MEAS);
       continue;
     }
@@ -1266,6 +1321,7 @@ function verifyCrossSccCallerBounds(
     kind: "func" | "block" | "loop" | "if";
     baseHeight: number;
     resultCount: number;
+    entryParams: MeasVal[];
     entryDead: boolean;
     hasElse: boolean;
     thenDead: boolean;
@@ -1282,6 +1338,7 @@ function verifyCrossSccCallerBounds(
       kind: "func",
       baseHeight: 0,
       resultCount: callerFt !== undefined ? callerFt.results.length : 0,
+      entryParams: [],
       entryDead: false,
       hasElse: false,
       thenDead: false,
@@ -1292,12 +1349,12 @@ function verifyCrossSccCallerBounds(
     },
   ];
 
-  const mergePostResults = (depth: number): void => {
+  const mergePostResults = (depth: number, srcBaseHeight: number): void => {
     const targetIdx = ctrl.length - 1 - depth;
     if (targetIdx <= 0 || targetIdx >= ctrl.length) return;
     const tf = ctrl[targetIdx]!;
     if (tf.kind === "loop") return;
-    const vals = sliceStackResults(vstack, 0, tf.resultCount);
+    const vals = sliceStackResults(vstack, srcBaseHeight, tf.resultCount);
     if (!tf.hasPost) {
       tf.hasPost = true;
       tf.postResults = vals;
@@ -1340,12 +1397,26 @@ function verifyCrossSccCallerBounds(
       const bt: WasmBlockType = insn.imm.kind === "blocktype" ? insn.imm.blockType : { kind: "empty" };
       const resCount = blockResultCount(bt, modTypes);
       const paramCount = blockParamCount(bt, modTypes);
-      if (op === 0x04 && !top.dead) popStack(vstack);
-      const baseHeight = vstack.length >= paramCount ? vstack.length - paramCount : 0;
+      if (op === 0x04 && !top.dead) popFrameStack(vstack, top.baseHeight);
+      const entryParams: MeasVal[] = [];
+      for (let pi = 0; pi < paramCount; pi++) entryParams.push(TOP_MEAS);
+      if (!top.dead) {
+        for (let pi = paramCount - 1; pi >= 0; pi--) {
+          entryParams[pi] = popFrameStack(vstack, top.baseHeight);
+        }
+      }
+      const baseHeight = vstack.length >= top.baseHeight ? vstack.length : top.baseHeight;
+      if (op === 0x03) {
+        // Loop-carried parameters may be replaced on any back edge: treat as unknown.
+        for (let pi = 0; pi < paramCount; pi++) vstack.push(TOP_MEAS);
+      } else {
+        for (let pi = 0; pi < paramCount; pi++) vstack.push(entryParams[pi]!);
+      }
       ctrl.push({
         kind: op === 0x02 ? "block" : op === 0x03 ? "loop" : "if",
         baseHeight,
         resultCount: resCount,
+        entryParams,
         entryDead: top.dead,
         hasElse: false,
         thenDead: false,
@@ -1364,6 +1435,9 @@ function verifyCrossSccCallerBounds(
         top.hasElse = true;
         top.dead = top.entryDead;
         vstack.length = top.baseHeight;
+        for (let pi = 0; pi < top.entryParams.length; pi++) {
+          vstack.push(top.entryParams[pi]!);
+        }
       }
       continue;
     }
@@ -1387,7 +1461,7 @@ function verifyCrossSccCallerBounds(
         if (!fin.dead) addRes(sliceStackResults(vstack, fin.baseHeight, fin.resultCount));
       } else {
         if (!fin.dead) addRes(sliceStackResults(vstack, fin.baseHeight, fin.resultCount));
-        if (fin.kind === "if" && !fin.entryDead) addRes([]);
+        if (fin.kind === "if" && !fin.entryDead) addRes(fin.entryParams);
       }
       if (fin.hasPost) addRes(fin.postResults ?? []);
 
@@ -1409,30 +1483,30 @@ function verifyCrossSccCallerBounds(
       continue;
     }
     if (op === 0x0c && insn.imm.kind === "u32") {
-      mergePostResults(insn.imm.value);
+      mergePostResults(insn.imm.value, top.baseHeight);
       top.dead = true;
       continue;
     }
     if (op === 0x0d && insn.imm.kind === "u32") {
-      popStack(vstack);
-      mergePostResults(insn.imm.value);
+      popFrameStack(vstack, top.baseHeight);
+      mergePostResults(insn.imm.value, top.baseHeight);
       continue;
     }
     if (op === 0x0e && insn.imm.kind === "br_table") {
-      popStack(vstack);
+      popFrameStack(vstack, top.baseHeight);
       for (let ti = 0; ti < insn.imm.targets.length; ti++) {
-        mergePostResults(insn.imm.targets[ti] as number);
+        mergePostResults(insn.imm.targets[ti] as number, top.baseHeight);
       }
-      mergePostResults(insn.imm.defaultTarget);
+      mergePostResults(insn.imm.defaultTarget, top.baseHeight);
       top.dead = true;
       continue;
     }
     if (op === 0x01) continue;
-    if (op === 0x1a) { popStack(vstack); continue; }
+    if (op === 0x1a) { popFrameStack(vstack, top.baseHeight); continue; }
     if (op === 0x1b || op === 0x1c) {
-      popStack(vstack);
-      const b = popStack(vstack);
-      const a = popStack(vstack);
+      popFrameStack(vstack, top.baseHeight);
+      const b = popFrameStack(vstack, top.baseHeight);
+      const a = popFrameStack(vstack, top.baseHeight);
       vstack.push(joinMeas(a, b));
       continue;
     }
@@ -1443,20 +1517,20 @@ function verifyCrossSccCallerBounds(
     }
     if (op === 0x43 || op === 0x44) { vstack.push(TOP_MEAS); continue; }
     if (op === 0x20 || op === 0x23 || op === 0x3f) { vstack.push(TOP_MEAS); continue; }
-    if (op === 0x21 || op === 0x24) { popStack(vstack); continue; }
+    if (op === 0x21 || op === 0x24) { popFrameStack(vstack, top.baseHeight); continue; }
     if (op === 0x22) {
-      const v = popStack(vstack);
+      const v = popFrameStack(vstack, top.baseHeight);
       vstack.push(v);
       continue;
     }
     if ((op >= 0x28 && op <= 0x35) || op === 0x40) {
-      popStack(vstack);
+      popFrameStack(vstack, top.baseHeight);
       vstack.push(TOP_MEAS);
       continue;
     }
     if (op >= 0x36 && op <= 0x3e) {
-      popStack(vstack);
-      popStack(vstack);
+      popFrameStack(vstack, top.baseHeight);
+      popFrameStack(vstack, top.baseHeight);
       continue;
     }
     if (
@@ -1468,7 +1542,7 @@ function verifyCrossSccCallerBounds(
       (op >= 0x99 && op <= 0x9f) ||
       (op >= 0xa7 && op <= 0xc4)
     ) {
-      popStack(vstack);
+      popFrameStack(vstack, top.baseHeight);
       vstack.push(TOP_MEAS);
       continue;
     }
@@ -1480,8 +1554,8 @@ function verifyCrossSccCallerBounds(
       (op >= 0x92 && op <= 0x98) ||
       (op >= 0xa0 && op <= 0xa6)
     ) {
-      popStack(vstack);
-      popStack(vstack);
+      popFrameStack(vstack, top.baseHeight);
+      popFrameStack(vstack, top.baseHeight);
       vstack.push(TOP_MEAS);
       continue;
     }
@@ -1491,7 +1565,7 @@ function verifyCrossSccCallerBounds(
       const nArgs = ft !== undefined ? ft.params.length : 0;
       const args: MeasVal[] = [];
       for (let a = 0; a < nArgs; a++) args.push(TOP_MEAS);
-      for (let a = nArgs - 1; a >= 0; a--) args[a] = popStack(vstack);
+      for (let a = nArgs - 1; a >= 0; a--) args[a] = popFrameStack(vstack, top.baseHeight);
       const err = checkTarget(targetFn, args, insn, false);
       if (err !== null) return err;
       const nRes = ft !== undefined ? ft.results.length : 0;
@@ -1499,13 +1573,13 @@ function verifyCrossSccCallerBounds(
       continue;
     }
     if (op === 0x11 && insn.imm.kind === "call_indirect") {
-      popStack(vstack);
+      popFrameStack(vstack, top.baseHeight);
       const targets = resolveIndirectTargets(insn.imm.typeIndex, insn.imm.tableIndex);
       const firstFt = targets.length > 0 ? allFuncTypes[targets[0]!] : undefined;
       const nArgs = firstFt !== undefined ? firstFt.params.length : 0;
       const args: MeasVal[] = [];
       for (let a = 0; a < nArgs; a++) args.push(TOP_MEAS);
-      for (let a = nArgs - 1; a >= 0; a--) args[a] = popStack(vstack);
+      for (let a = nArgs - 1; a >= 0; a--) args[a] = popFrameStack(vstack, top.baseHeight);
       for (let ti = 0; ti < targets.length; ti++) {
         const err = checkTarget(targets[ti] as number, args, insn, true);
         if (err !== null) return err;

@@ -15,9 +15,11 @@ import { join } from "node:path";
 import { after, test } from "node:test";
 
 import type { RoutineContract } from "../src/catalog/schema.ts";
+import { crossCheckArm64 } from "../src/verify/cross-check-arm64.ts";
 import { decodeArm64Leaf } from "../src/verify/decode-arm64.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { LEAF_ARM64_PROFILE, NEON_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
+import { decodeArm64WithOracle } from "../src/verify/oracle-arm64.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
 import { ROOT, runCli } from "./harness.ts";
 import { COUNT_NEWLINES_LEAF, LENGTH_LEAF, SPIN_LEAF, SVC_LEAF, WRITE_HELLO_LEAF } from "./emu/arm64-fixture.ts";
@@ -1630,4 +1632,65 @@ test("strict arm64 return bounds measure the length variable the span analysis c
   ];
   const verified = verifyLeaf(bytes, NEON_ARM64_PROFILE, null, bounded);
   assert.equal(verified.ok, true, verified.code + ": " + verified.message);
+});
+
+test("arm64 primary and oracle decoders refuse CONSTRAINED UNPREDICTABLE exclusive stores and accept valid forms", () => {
+  const stxr = (size: number, o0: number, rs: number, rt: number, rn: number): number =>
+    (((size & 3) << 30) | 0x08007c00 | ((rs & 31) << 16) | ((o0 & 1) << 15) | ((rn & 31) << 5) | (rt & 31)) >>> 0;
+  const stxp = (size: number, o0: number, rs: number, rt: number, rt2: number, rn: number): number =>
+    (((size & 3) << 30) | 0x08200000 | ((rs & 31) << 16) | ((o0 & 1) << 15) | ((rt2 & 31) << 10) | ((rn & 31) << 5) | (rt & 31)) >>> 0;
+
+  // Positive cases: disjoint registers, `Rs === 31` (`wzr`) exemptions, `Rn === 31` (`sp`), and `stxp` with `Rt === Rt2`.
+  const validCases: readonly { label: string; word: number; op: string }[] = [
+    { label: "stxr w0, x1, [x2]", word: stxr(3, 0, 0, 1, 2), op: "stxr" },
+    { label: "stlxr w0, w1, [x2]", word: stxr(2, 1, 0, 1, 2), op: "stlxr" },
+    { label: "stxrb w0, w1, [x2]", word: stxr(0, 0, 0, 1, 2), op: "stxrb" },
+    { label: "stlxrb w0, w1, [x2]", word: stxr(0, 1, 0, 1, 2), op: "stlxrb" },
+    { label: "stxrh w0, w1, [x2]", word: stxr(1, 0, 0, 1, 2), op: "stxrh" },
+    { label: "stlxrh w0, w1, [x2]", word: stxr(1, 1, 0, 1, 2), op: "stlxrh" },
+    { label: "stxr wzr, xzr, [x2] (Rs=31 legal)", word: stxr(3, 0, 31, 31, 2), op: "stxr" },
+    { label: "stxr wzr, x1, [sp] (Rs=31, Rn=sp legal)", word: stxr(3, 0, 31, 1, 31), op: "stxr" },
+    { label: "stxr w0, x1, [sp] (Rn=sp legal)", word: stxr(3, 0, 0, 1, 31), op: "stxr" },
+    { label: "stxp w0, x1, x2, [x3]", word: stxp(3, 0, 0, 1, 2, 3), op: "stxp" },
+    { label: "stlxp w0, w1, w2, [x3]", word: stxp(2, 1, 0, 1, 2, 3), op: "stlxp" },
+    { label: "stxp w0, x1, x1, [x3] (Rt==Rt2 legal)", word: stxp(3, 0, 0, 1, 1, 3), op: "stxp" },
+    { label: "stxp wzr, xzr, xzr, [sp] (Rs=31 legal)", word: stxp(3, 0, 31, 31, 31, 31), op: "stxp" },
+  ];
+  for (const vc of validCases) {
+    const bytes = wordsToBytes([vc.word]);
+    const dec = decodeArm64Leaf(bytes);
+    assert.equal(dec.ok, true, `${vc.label}: primary decoder must accept`);
+    if (dec.ok) {
+      assert.equal(dec.insns[0]!.opName, vc.op);
+      const cc = crossCheckArm64(bytes, dec.insns);
+      assert.equal(cc.ok, true, `${vc.label}: cross-check must agree: ${cc.ok ? "" : cc.message}`);
+    }
+    const ora = decodeArm64WithOracle(bytes);
+    assert.equal(ora.ok, true, `${vc.label}: oracle decoder must accept`);
+  }
+
+  // Negative cases: CONSTRAINED UNPREDICTABLE when Rs !== 31 and Rs overlaps Rt, Rt2, or Rn.
+  const invalidCases: readonly { label: string; word: number }[] = [
+    { label: "stxr w0, x0, [x2] (Rs==Rt)", word: stxr(3, 0, 0, 0, 2) },
+    { label: "stxr w0, x1, [x0] (Rs==Rn)", word: stxr(3, 0, 0, 1, 0) },
+    { label: "stlxr w2, w2, [x1] (Rs==Rt, 32-bit)", word: stxr(2, 1, 2, 2, 1) },
+    { label: "stlxr w2, w0, [x2] (Rs==Rn, 32-bit)", word: stxr(2, 1, 2, 0, 2) },
+    { label: "stxrb w3, w3, [x1] (Rs==Rt, byte)", word: stxr(0, 0, 3, 3, 1) },
+    { label: "stlxrb w3, w0, [x3] (Rs==Rn, byte)", word: stxr(0, 1, 3, 0, 3) },
+    { label: "stxrh w4, w4, [x1] (Rs==Rt, half)", word: stxr(1, 0, 4, 4, 1) },
+    { label: "stlxrh w4, w0, [x4] (Rs==Rn, half)", word: stxr(1, 1, 4, 0, 4) },
+    { label: "stxp w0, x0, x2, [x3] (Rs==Rt)", word: stxp(3, 0, 0, 0, 2, 3) },
+    { label: "stxp w0, x1, x0, [x3] (Rs==Rt2)", word: stxp(3, 0, 0, 1, 0, 3) },
+    { label: "stxp w0, x1, x2, [x0] (Rs==Rn)", word: stxp(3, 0, 0, 1, 2, 0) },
+    { label: "stlxp w5, w5, w2, [x3] (Rs==Rt, 32-bit)", word: stxp(2, 1, 5, 5, 2, 3) },
+    { label: "stlxp w5, w1, w5, [x3] (Rs==Rt2, 32-bit)", word: stxp(2, 1, 5, 1, 5, 3) },
+    { label: "stlxp w5, w1, w2, [x5] (Rs==Rn, 32-bit)", word: stxp(2, 1, 5, 1, 2, 5) },
+  ];
+  for (const ic of invalidCases) {
+    const bytes = wordsToBytes([ic.word]);
+    const dec = decodeArm64Leaf(bytes);
+    assert.equal(dec.ok, false, `${ic.label}: primary decoder must refuse`);
+    const ora = decodeArm64WithOracle(bytes);
+    assert.equal(ora.ok, false, `${ic.label}: oracle decoder must refuse`);
+  }
 });

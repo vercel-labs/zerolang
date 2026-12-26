@@ -1,0 +1,35 @@
+0000: 00 61 73 6d                                  ; magic \0asm
+0004: 01 00 00 00                                  ; version 1
+0008: 01 08                                        ; type section
+000a: 01 60 03 7f 7f 7f 01 7f                      ; (i32, i32, i32) -> i32
+0012: 03 02                                        ; function section
+0014: 01 00                                        ; 1 func: type 0
+0016: 05 04                                        ; memory section
+0018: 01 01 01 01                                  ; 1 mem: min=1 max=1
+001c: 07 17                                        ; export section
+001e: 02                                           ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00                   ; export "memory" mem 0
+0028: 0a 62 73 65 61 72 63 68 5f 75 38 00 00       ; export "bsearch_u8" func 0
+0035: 0a 68                                        ; code section
+0037: 01                                           ; 1 body
+0038: 66                                           ; body size
+0039: 01 05 7f                                     ; 5 i32 locals: 3=lo, 4=hi, 5=step, 6=mid, 7=v
+003c: 20 02 41 ff 01 71 21 02                      ; target &= 0xff
+0044: 20 01 21 04                                  ; hi = len
+0048: 02 40                                        ; block $done
+004a: 03 40                                        ; loop $search
+004c: 20 05 41 11 4f 0d 01                         ; step >=u 17 break $done
+0053: 20 03 20 04 4f 0d 01                         ; lo >=u hi break $done
+005a: 20 03 20 04 6a 41 01 76 22 06                ; mid = (lo + hi) >>u 1
+0064: 20 01 4f 0d 01                               ; mid >=u len break $done
+0069: 20 00 20 06 6a 2d 00 00 22 07                ; v = buf[mid]
+0073: 20 02 46                                     ; v == target
+0076: 04 40 20 06 0f 0b                            ; found return mid
+007c: 20 07 20 02 4b                               ; v >u target
+0081: 04 40 20 06 21 04 05 20 06 41 01 6a 21 03 0b ; if v >u target hi = mid else lo = mid + 1
+0090: 20 05 41 01 6a 21 05                         ; step += 1
+0097: 0c 00                                        ; br $search
+0099: 0b                                           ; end loop
+009a: 0b                                           ; end block
+009b: 41 7f 0f                                     ; return -1
+009e: 0b                                           ; end
