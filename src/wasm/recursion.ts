@@ -73,7 +73,7 @@ export type WasmCallGraphCheckInput = {
   readonly exportedFuncs: Set<number>;
   readonly startFunc: number | null;
   /** For `call_indirect`, resolves `(typeIndex, tableIndex)` -> candidate target function indices. */
-  readonly resolveIndirectTargets: (typeIndex: number, tableIndex: number) => number[];
+  readonly resolveIndirectTargets: (typeIndex: number, tableIndex: number) => readonly number[];
   readonly recursion: WasmRecursionSpec | null;
   readonly recursionByFunc: Map<number, WasmRecursionSpec> | null;
   readonly workBudget: { remaining: number } | null;
@@ -153,7 +153,7 @@ function blockParamCount(bt: WasmBlockType, modTypes: WasmFuncType[]): number {
   return 0;
 }
 
-function isTargetInList(targets: number[], sccSet: Set<number>): boolean {
+function isTargetInList(targets: readonly number[], sccSet: Set<number>): boolean {
   for (let i = 0; i < targets.length; i++) {
     if (sccSet.has(targets[i] as number)) return true;
   }
@@ -170,7 +170,8 @@ function checkLinearMultiplicity(
   fnIdx: number,
   insns: WasmInsn[],
   sccSet: Set<number>,
-  resolveIndirectTargets: (typeIndex: number, tableIndex: number) => number[],
+  resolveIndirectTargets: (typeIndex: number, tableIndex: number) => readonly number[],
+  sccIndirectHitMemo: Map<string, boolean>,
   workBudget: { remaining: number } | null,
 ): WasmCallGraphCheckResult | null {
   type Frame = {
@@ -398,8 +399,37 @@ function checkLinearMultiplicity(
       continue;
     }
     if ((op === 0x11 || op === 0x13) && insn.imm.kind === "call_indirect") {
-      const targets = resolveIndirectTargets(insn.imm.typeIndex, insn.imm.tableIndex);
-      if (isTargetInList(targets, sccSet)) {
+      const slotKey = String(insn.imm.typeIndex) + ":" + String(insn.imm.tableIndex);
+      let hitsScc = sccIndirectHitMemo.get(slotKey);
+      if (hitsScc === undefined) {
+        const targets = resolveIndirectTargets(insn.imm.typeIndex, insn.imm.tableIndex);
+        if (workBudget !== null) {
+          workBudget.remaining -= targets.length + 1;
+          if (workBudget.remaining < 0) {
+            return failRec(
+              "wasm-verify-budget",
+              `module verification work budget exceeded expanding call_indirect targets in function ${String(fnIdx)}`,
+              fnIdx,
+              insn,
+              "capacity",
+            );
+          }
+        }
+        hitsScc = isTargetInList(targets, sccSet);
+        sccIndirectHitMemo.set(slotKey, hitsScc);
+      } else if (workBudget !== null) {
+        workBudget.remaining -= 1;
+        if (workBudget.remaining < 0) {
+          return failRec(
+            "wasm-verify-budget",
+            `module verification work budget exceeded during call_indirect multiplicity check in function ${String(fnIdx)}`,
+            fnIdx,
+            insn,
+            "capacity",
+          );
+        }
+      }
+      if (hitsScc) {
         const err = recordRecCall(insn);
         if (err !== null) return err;
       }
@@ -699,7 +729,8 @@ function verifySccMemberMeasure(
   sccSet: Set<number>,
   allFuncTypes: WasmFuncType[],
   specByFunc: Map<number, WasmRecursionSpec>,
-  resolveIndirectTargets: (typeIndex: number, tableIndex: number) => number[],
+  resolveIndirectTargets: (typeIndex: number, tableIndex: number) => readonly number[],
+  sccIndirectTargetsMemo: Map<string, readonly number[]>,
   requireEntryUpperBound: boolean,
   maxLocals: number,
   maxControlDepth: number,
@@ -1350,18 +1381,30 @@ function verifySccMemberMeasure(
     }
     if ((op === 0x11 || op === 0x13) && insn.imm.kind === "call_indirect") {
       popFrameStack(vstack, top.baseHeight);
+      const slotKey = String(insn.imm.typeIndex) + ":" + String(insn.imm.tableIndex);
       const targets = resolveIndirectTargets(insn.imm.typeIndex, insn.imm.tableIndex);
+      let sccTargets = sccIndirectTargetsMemo.get(slotKey);
+      if (sccTargets === undefined) {
+        const expErr = chargeBudget(targets.length + 1, insn);
+        if (expErr !== null) return expErr;
+        const filtered: number[] = [];
+        for (let ti = 0; ti < targets.length; ti++) {
+          const targetFn = targets[ti] as number;
+          if (sccSet.has(targetFn)) filtered.push(targetFn);
+        }
+        sccTargets = filtered;
+        sccIndirectTargetsMemo.set(slotKey, sccTargets);
+      }
       const firstFt = targets.length > 0 ? allFuncTypes[targets[0]!] : undefined;
       const nArgs = firstFt !== undefined ? firstFt.params.length : 0;
+      const visitErr = chargeBudget(sccTargets.length + nArgs + 1, insn);
+      if (visitErr !== null) return visitErr;
       const args: MeasVal[] = [];
       for (let a = 0; a < nArgs; a++) args.push(TOP_MEAS);
       for (let a = nArgs - 1; a >= 0; a--) args[a] = popFrameStack(vstack, top.baseHeight);
-      for (let ti = 0; ti < targets.length; ti++) {
-        const targetFn = targets[ti] as number;
-        if (sccSet.has(targetFn)) {
-          const err = checkRecursiveCallArgs(targetFn, args, insn);
-          if (err !== null) return err;
-        }
+      for (let ti = 0; ti < sccTargets.length; ti++) {
+        const err = checkRecursiveCallArgs(sccTargets[ti] as number, args, insn);
+        if (err !== null) return err;
       }
       if (op === 0x13) {
         top.dead = true;
@@ -1415,7 +1458,8 @@ function verifyCrossSccCallerBounds(
   specByFunc: Map<number, WasmRecursionSpec>,
   cyclicFuncs: Set<number>,
   calleeHasEntryGuard: Set<number>,
-  resolveIndirectTargets: (typeIndex: number, tableIndex: number) => number[],
+  resolveIndirectTargets: (typeIndex: number, tableIndex: number) => readonly number[],
+  cyclicIndirectTargetsMemo: Map<string, readonly number[]>,
   maxControlDepth: number,
   workBudget: { remaining: number } | null,
 ): WasmCallGraphCheckResult | null {
@@ -1747,14 +1791,29 @@ function verifyCrossSccCallerBounds(
     }
     if ((op === 0x11 || op === 0x13) && insn.imm.kind === "call_indirect") {
       popFrameStack(vstack, top.baseHeight);
+      const slotKey = String(insn.imm.typeIndex) + ":" + String(insn.imm.tableIndex);
       const targets = resolveIndirectTargets(insn.imm.typeIndex, insn.imm.tableIndex);
+      let cyclicTargets = cyclicIndirectTargetsMemo.get(slotKey);
+      if (cyclicTargets === undefined) {
+        const expErr = chargeExtBudget(targets.length + 1, insn);
+        if (expErr !== null) return expErr;
+        const filtered: number[] = [];
+        for (let ti = 0; ti < targets.length; ti++) {
+          const targetFn = targets[ti] as number;
+          if (cyclicFuncs.has(targetFn)) filtered.push(targetFn);
+        }
+        cyclicTargets = filtered;
+        cyclicIndirectTargetsMemo.set(slotKey, cyclicTargets);
+      }
       const firstFt = targets.length > 0 ? allFuncTypes[targets[0]!] : undefined;
       const nArgs = firstFt !== undefined ? firstFt.params.length : 0;
+      const visitErr = chargeExtBudget(cyclicTargets.length + nArgs + 1, insn);
+      if (visitErr !== null) return visitErr;
       const args: MeasVal[] = [];
       for (let a = 0; a < nArgs; a++) args.push(TOP_MEAS);
       for (let a = nArgs - 1; a >= 0; a--) args[a] = popFrameStack(vstack, top.baseHeight);
-      for (let ti = 0; ti < targets.length; ti++) {
-        const err = checkTarget(targets[ti] as number, args, insn, true);
+      for (let ti = 0; ti < cyclicTargets.length; ti++) {
+        const err = checkTarget(cyclicTargets[ti] as number, args, insn, true);
         if (err !== null) return err;
       }
       if (op === 0x13) {
@@ -1794,6 +1853,16 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
   const maxSlotBytes = input.maxSlotBytes !== undefined ? input.maxSlotBytes : 16_384;
   const maxControlDepth = input.maxControlDepth !== undefined ? input.maxControlDepth : 128;
   const codes = mod.codes;
+
+  const indirectTargetsMemo = new Map<string, readonly number[]>();
+  const memoizedResolveIndirectTargets = (typeIndex: number, tableIndex: number): readonly number[] => {
+    const key = String(typeIndex) + ":" + String(tableIndex);
+    const cached = indirectTargetsMemo.get(key);
+    if (cached !== undefined) return cached;
+    const resolved = resolveIndirectTargets(typeIndex, tableIndex);
+    indirectTargetsMemo.set(key, resolved);
+    return resolved;
+  };
 
   // 1. Iterative Tarjan SCC decomposition over all nodes reachable from `roots`.
   let nextIndex = 0;
@@ -2241,6 +2310,8 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
     }
     const sccSet = new Set<number>();
     for (let mi = 0; mi < scc.length; mi++) sccSet.add(scc[mi]!);
+    const sccIndirectHitMemo = new Map<string, boolean>();
+    const sccIndirectTargetsMemo = new Map<string, readonly number[]>();
 
     for (let mi = 0; mi < scc.length; mi++) {
       const fn = scc[mi]!;
@@ -2248,7 +2319,14 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
       const ft = allFuncTypes[fn]!;
       const spec = specByFunc.get(fn)!;
 
-      const multErr = checkLinearMultiplicity(fn, body.insns, sccSet, resolveIndirectTargets, workBudget);
+      const multErr = checkLinearMultiplicity(
+        fn,
+        body.insns,
+        sccSet,
+        memoizedResolveIndirectTargets,
+        sccIndirectHitMemo,
+        workBudget,
+      );
       if (multErr !== null) return multErr;
 
       const isPublicEntry = exportedFuncs.has(fn) || startFunc === fn || escapedFuncRefs.has(fn);
@@ -2261,7 +2339,8 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
         sccSet,
         allFuncTypes,
         specByFunc,
-        resolveIndirectTargets,
+        memoizedResolveIndirectTargets,
+        sccIndirectTargetsMemo,
         true,
         maxLocals,
         maxControlDepth,
@@ -2281,7 +2360,8 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
           sccSet,
           allFuncTypes,
           specByFunc,
-          resolveIndirectTargets,
+          memoizedResolveIndirectTargets,
+          sccIndirectTargetsMemo,
           false,
           maxLocals,
           maxControlDepth,
@@ -2295,6 +2375,7 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
   // 5. Verify EVERY cross-SCC caller (acyclic OR from a different cyclic SCC) entering an
   // unguarded cyclic SCC member.
   if (cyclicSccCount > 0) {
+    const cyclicIndirectTargetsMemo = new Map<string, readonly number[]>();
     for (let si = 0; si < sccs.length; si++) {
       const scc = sccs[si]!;
       for (let mi = 0; mi < scc.length; mi++) {
@@ -2322,7 +2403,8 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
           specByFunc,
           cyclicFuncs,
           calleeHasEntryGuard,
-          resolveIndirectTargets,
+          memoizedResolveIndirectTargets,
+          cyclicIndirectTargetsMemo,
           maxControlDepth,
           workBudget,
         );

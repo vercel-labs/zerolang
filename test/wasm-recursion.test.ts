@@ -1368,3 +1368,60 @@ test("security review regression: many tiny acyclic functions sharing a wide res
   assert.equal(res.code, "wasm-verify-budget", `expected wasm-verify-budget, got ${res.code}: ${res.message}`);
   assert.ok(elapsedMs < 2000, `wide shared-signature acyclic refusal took too long (${String(elapsedMs)}ms)`);
 });
+
+test("security review regression: repeated constant-slot call_indirect with dead self-edges charges shared budget and memoizes target sets", () => {
+  // Build a module with:
+  //   - 200 tiny cyclic functions (each has a dead self-call `return 0; call self`), all placed in
+  //     an immutable funcref table under shared signature `(i32) -> i32`.
+  //   - 10 caller functions that each perform 300 repeated constant-slot `call_indirect` calls
+  //     (passing `0` as measure) after a guard, totaling 3,000 indirect sites * 200 targets = 600,000
+  //     target visits (> MAX_MODULE_VERIFY_WORK = 250,000).
+  // Without target-set memoization + budget charging in recursion analysis, this explodes before
+  // body verification runs; with the fix, it must fail closed with `wasm-verify-budget` quickly.
+  const cyclicCount = 200;
+  const funcs: FnDef[] = [];
+  const tableIndices: number[] = [];
+  for (let i = 0; i < cyclicCount; i++) {
+    tableIndices.push(i);
+    funcs.push({
+      typeIdx: 0,
+      // Unguarded helper with a dead self-call so it forms a cyclic SCC without an entry guard.
+      body: [
+        0x41, 0x00, 0x0f,                // i32.const 0; return
+        0x20, 0x00, 0x10, ...uleb(i),    // dead self-call
+      ],
+    });
+  }
+  // Each caller invokes `call_indirect (type 0, table 0)` 300 times in a sequence (passing i32.const 0).
+  const callerBody: number[] = [];
+  for (let r = 0; r < 300; r++) {
+    callerBody.push(
+      0x41, 0x00,           // arg0 = 0 (within [0, 8])
+      0x41, 0x00,           // table slot = 0
+      0x11, 0x00, 0x00,     // call_indirect type=0 table=0
+      0x1a,                 // drop
+    );
+  }
+  callerBody.push(0x41, 0x00); // return 0
+  for (let c = 0; c < 10; c++) {
+    funcs.push({
+      typeIdx: 0,
+      exportName: `caller_${String(c)}`,
+      body: callerBody,
+    });
+  }
+  const indirectSpamWasm = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    tableFuncs: tableIndices,
+    funcs,
+  });
+  const t0 = Date.now();
+  const res = verifyWasmModuleLeaf(indirectSpamWasm, {
+    profile: WASM32_WASI_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  const elapsedMs = Date.now() - t0;
+  assert.equal(res.ok, false, "repeated call_indirect over 200 cyclic table targets MUST hit shared work budget");
+  assert.equal(res.code, "wasm-verify-budget", `expected wasm-verify-budget, got ${res.code}: ${res.message}`);
+  assert.ok(elapsedMs < 2000, `indirect recursion budget refusal took too long (${String(elapsedMs)}ms)`);
+});

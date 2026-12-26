@@ -7558,13 +7558,14 @@ export function verifyWasmModuleLeaf(
   for (let ri = 0; ri < rootCodeIndices.length; ri++) {
     orderedRoots.push(importedFuncs + (rootCodeIndices[ri] as number));
   }
-  const resolveIndirectTargets = (typeIndex: number, tableIndex: number): number[] => {
+  const EMPTY_INDIRECT_TARGETS: readonly number[] = [];
+  const resolveIndirectTargets = (typeIndex: number, tableIndex: number): readonly number[] => {
     const immTable = immutableTables.get(tableIndex);
-    if (immTable === undefined || moduleTypeSigIds === null) return [];
+    if (immTable === undefined || moduleTypeSigIds === null) return EMPTY_INDIRECT_TARGETS;
     const wantSigId = moduleTypeSigIds[typeIndex];
-    if (wantSigId === undefined) return [];
+    if (wantSigId === undefined) return EMPTY_INDIRECT_TARGETS;
     const list = immTable.targetsBySigId.get(wantSigId);
-    return list !== undefined ? list.slice() : [];
+    return list !== undefined ? list : EMPTY_INDIRECT_TARGETS;
   };
   const callGraphPublicEntries = new Set<number>(exportedFuncIndices);
   if (selectedFuncIndex !== null) {
