@@ -137,7 +137,7 @@ export type ProjectVerifyOptions = {
   decodeMemo?: SpanDecodeMemo;
   /** Worker thread count for independent authored-range verification (`1` default, `2..32`, or `"auto"`). */
   jobs?: JobsSpec;
-  /** Optional authenticated read-only verify cache capability (`verify` command only). */
+  /** Optional authenticated read-only verify cache capability (allowlisted `verify` command only). */
   verifyCache?: VerifyCacheCapability | null;
 };
 
@@ -1300,6 +1300,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         jumpTableCtx,
         allowedSyscallsByRange !== null ? (allowedSyscallsByRange.get(range.range_id) ?? null) : null,
         { decodeMemo, spanOffset: range.file_offset },
+        options.verifyCache ?? null,
       );
       const waivers: string[] = [];
       for (let w = 0; w < scan.waived.length; w++) {
