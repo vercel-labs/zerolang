@@ -308,3 +308,38 @@ test("PR #1058 review & security regressions: trap/fuel/oob-dump fail closed, CA
   assert.equal(boundedRep.exhausted, false, "maxSchedules=1 with conflicting atomic writes must not claim exhausted=true");
   assert.ok(elapsedMs < 3000, `maxSchedules=1 bounded exploration took too long: ${String(elapsedMs)}ms`);
 });
+
+test("P4.6 DPOR: timeoutMs < 0 disables scheduler timeout while timeoutMs === 0 fails closed with timeout", () => {
+  const disjointMod = buildSharedImportedWorker([
+    0x20, 0x00,       // local.get 0 (tid)
+    0x41, 0x04,       // i32.const 4
+    0x6c,             // i32.mul -> tid * 4
+    0x20, 0x00,       // local.get 0
+    0x41, 0x01,       // i32.const 1
+    0x6a,             // i32.add
+    0x36, 0x02, 0x00, // i32.store align=2 offset=0
+  ]);
+
+  const noTimeoutRep = runWasmThreadsDporTest(disjointMod, {
+    threadCounts: [2],
+    exportName: "worker",
+    memDump: { offset: 0, len: 16 },
+    maxSchedules: 32,
+    timeoutMs: -1,
+  });
+  assert.equal(noTimeoutRep.ok, true, noTimeoutRep.message);
+  assert.equal(noTimeoutRep.code, "dpor-clean");
+  assert.equal(noTimeoutRep.schedules_explored, 1);
+  assert.equal(noTimeoutRep.exhausted, true);
+
+  const zeroTimeoutRep = runWasmThreadsDporTest(disjointMod, {
+    threadCounts: [2],
+    exportName: "worker",
+    memDump: { offset: 0, len: 16 },
+    maxSchedules: 32,
+    timeoutMs: 0,
+  });
+  assert.equal(zeroTimeoutRep.ok, false);
+  assert.equal(zeroTimeoutRep.code, "dpor-worker-error");
+  assert.match(zeroTimeoutRep.message, /timeout/i);
+});

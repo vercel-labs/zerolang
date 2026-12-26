@@ -152,7 +152,7 @@ export function exploreWasmThreadsDpor(
   // Stateless DPOR worklist keyed by O(1) rolling hashes over shared schedule prefixes.
   const visitedPrefixHashes = new Set<string>();
   const aggregateTimeoutMs = opts.scheduler.timeoutMs ?? 10_000;
-  const wallDeadlineMs = Date.now() + aggregateTimeoutMs;
+  const wallDeadlineMs = aggregateTimeoutMs >= 0 ? Date.now() + aggregateTimeoutMs : -1;
 
   let explored = 0;
   let totalHistoryEntries = 0;
@@ -177,25 +177,29 @@ export function exploreWasmThreadsDpor(
     race: RaceConflict | null;
     errorMsg: string | null;
   } => {
-    const remainingMs = wallDeadlineMs - Date.now();
-    if (remainingMs <= 0) {
-      return {
-        ok: false,
-        status: "timeout",
-        decisions: [],
-        events: [],
-        truncated: true,
-        outSha: null,
-        race: null,
-        errorMsg: `DPOR aggregate wall-clock timeout (${String(aggregateTimeoutMs)} ms) exceeded`,
-      };
+    let runTimeoutMs = -1;
+    if (wallDeadlineMs >= 0) {
+      const remainingMs = wallDeadlineMs - Date.now();
+      if (remainingMs <= 0) {
+        return {
+          ok: false,
+          status: "timeout",
+          decisions: [],
+          events: [],
+          truncated: true,
+          outSha: null,
+          race: null,
+          errorMsg: `DPOR aggregate wall-clock timeout (${String(aggregateTimeoutMs)} ms) exceeded`,
+        };
+      }
+      runTimeoutMs = remainingMs;
     }
     const decisions: RecordedDecision[] = [];
     const events: RecordedMemEvent[] = [];
     let truncated = false;
     const res = runCooperativeThreads(mod, {
       ...opts.scheduler,
-      timeoutMs: remainingMs,
+      timeoutMs: runTimeoutMs,
       quantum: 1,
       detectRaces: true,
       forcedPrefix: prefix,
