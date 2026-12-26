@@ -491,8 +491,8 @@ export const X64_DOITM_V2_EXTENSIONS: readonly X64V2LatencyRow[] = [
   { opClass: "bswap", opName: "bswap", countForm: "any", doitmV2: "fixed_all" },
 
   // Carry-chain integer arithmetic (Intel ID 768547: ADC 0x10..15/0x80..83, SBB 0x18..1d/0x80..83)
-  { opClass: "alu", opName: "adc", countForm: "any", doitmV2: "fixed_all" },
-  { opClass: "alu", opName: "sbb", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "adc", opName: "adc", countForm: "any", doitmV2: "fixed_all" },
+  { opClass: "sbb", opName: "sbb", countForm: "any", doitmV2: "fixed_all" },
 
   // ADX multi-precision carry arithmetic (Intel ID 768547: ADCX 0xf6, ADOX 0xf6)
   { opClass: "adx", opName: "adcx", countForm: "any", doitmV2: "fixed_all" },
@@ -507,18 +507,18 @@ export const X64_DOITM_V2_EXTENSIONS: readonly X64V2LatencyRow[] = [
   { opClass: "bmi", opName: "pext", countForm: "any", doitmV2: "variable" },
 
   // Bit test/modify (Intel ID 768547: BT/BTS/BTR/BTC register/imm forms; memory forms stay variable)
-  { opClass: "bitops", opName: "bt", countForm: "imm", doitmV2: "fixed_all" },
-  { opClass: "bitops", opName: "bt", countForm: "reg", doitmV2: "fixed_all" },
-  { opClass: "bitops", opName: "bt", countForm: "mem", doitmV2: "variable" },
-  { opClass: "bitops", opName: "bts", countForm: "imm", doitmV2: "fixed_all" },
-  { opClass: "bitops", opName: "bts", countForm: "reg", doitmV2: "fixed_all" },
-  { opClass: "bitops", opName: "bts", countForm: "mem", doitmV2: "variable" },
-  { opClass: "bitops", opName: "btr", countForm: "imm", doitmV2: "fixed_all" },
-  { opClass: "bitops", opName: "btr", countForm: "reg", doitmV2: "fixed_all" },
-  { opClass: "bitops", opName: "btr", countForm: "mem", doitmV2: "variable" },
-  { opClass: "bitops", opName: "btc", countForm: "imm", doitmV2: "fixed_all" },
-  { opClass: "bitops", opName: "btc", countForm: "reg", doitmV2: "fixed_all" },
-  { opClass: "bitops", opName: "btc", countForm: "mem", doitmV2: "variable" },
+  { opClass: "bittest", opName: "bt", countForm: "imm", doitmV2: "fixed_all" },
+  { opClass: "bittest", opName: "bt", countForm: "reg", doitmV2: "fixed_all" },
+  { opClass: "bittest", opName: "bt", countForm: "mem", doitmV2: "variable" },
+  { opClass: "bittest", opName: "bts", countForm: "imm", doitmV2: "fixed_all" },
+  { opClass: "bittest", opName: "bts", countForm: "reg", doitmV2: "fixed_all" },
+  { opClass: "bittest", opName: "bts", countForm: "mem", doitmV2: "variable" },
+  { opClass: "bittest", opName: "btr", countForm: "imm", doitmV2: "fixed_all" },
+  { opClass: "bittest", opName: "btr", countForm: "reg", doitmV2: "fixed_all" },
+  { opClass: "bittest", opName: "btr", countForm: "mem", doitmV2: "variable" },
+  { opClass: "bittest", opName: "btc", countForm: "imm", doitmV2: "fixed_all" },
+  { opClass: "bittest", opName: "btc", countForm: "reg", doitmV2: "fixed_all" },
+  { opClass: "bittest", opName: "btc", countForm: "mem", doitmV2: "variable" },
 
   // AES-NI, VAES, PCLMULQDQ, VPCLMULQDQ, SHA-NI (all listed in Intel ID 768547 rev 2026-02-23)
   { opClass: "crypto", opName: "aesenc", countForm: "any", doitmV2: "fixed_all" },

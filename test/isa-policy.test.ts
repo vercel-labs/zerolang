@@ -850,3 +850,132 @@ test("zerolang-func-arm64-v2 branches cleanly above leaf-arm64-v1 and admits 32/
     assert.equal(run.run.resultDec, want);
   }
 });
+
+test("zerolang-func-v3 admits x86-64 adc/sbb and register-only bt/bts/btr/btc while permanently refusing memory bt* and LOCK forms", () => {
+  const positiveSamples: readonly { label: string; hex: string }[] = [
+    { label: "adc r64, r64", hex: "48 11 f0 c3" },
+    { label: "adc r32, r32", hex: "11 f0 c3" },
+    { label: "adc r64, imm8", hex: "48 83 d0 01 c3" },
+    { label: "adc eax, imm32", hex: "15 78 56 34 12 c3" },
+    { label: "adc r64, m64", hex: "48 83 fe 08 72 03 48 13 07 c3" },
+    { label: "sbb r64, r64", hex: "48 19 f0 c3" },
+    { label: "sbb r32, r32", hex: "19 f0 c3" },
+    { label: "sbb r64, imm8", hex: "48 83 d8 01 c3" },
+    { label: "sbb eax, imm32", hex: "1d 78 56 34 12 c3" },
+    { label: "sbb r64, m64", hex: "48 83 fe 08 72 03 48 1b 07 c3" },
+    { label: "bt r64, r64", hex: "48 0f a3 f0 c3" },
+    { label: "bt r32, r32", hex: "0f a3 f0 c3" },
+    { label: "bt r64, imm8", hex: "48 0f ba e0 07 c3" },
+    { label: "bts r64, r64", hex: "48 0f ab f0 c3" },
+    { label: "bts r32, imm8", hex: "0f ba e8 05 c3" },
+    { label: "btr r64, r64", hex: "48 0f b3 f0 c3" },
+    { label: "btr r64, imm8", hex: "48 0f ba f0 03 c3" },
+    { label: "btc r64, r64", hex: "48 0f bb f0 c3" },
+    { label: "btc r16, imm8", hex: "66 0f ba f8 02 c3" },
+  ];
+
+  for (const s of positiveSamples) {
+    const bytes = hexBytes(s.hex);
+    const dec = decodeLeaf(bytes);
+    assert.equal(dec.ok, true, `${s.label} must decode`);
+    if (dec.ok) {
+      assert.equal(crossCheck(bytes, dec.insns).ok, true, `${s.label} oracle cross-check failed`);
+    }
+    // Frozen v1/v2 profiles MUST continue to refuse all adc/sbb/bt* forms.
+    for (const frozen of [LEAF_PROFILE, FUNC_V2_PROFILE, SIMD_PROFILE, AVX2_PROFILE, AVX512_PROFILE]) {
+      const ref = verifyLeaf(bytes, frozen);
+      assert.equal(ref.ok, false, `${s.label} must stay refused on ${frozen.id}`);
+      assert.equal(ref.code, "opcode-not-allowed");
+    }
+    // `zerolang-func-v3` admits all of them in BOTH primary and shadow-IR verifiers!
+    const okLeaf = verifyLeaf(bytes, FUNC_V3_PROFILE);
+    assert.equal(okLeaf.ok, true, `${s.label} must verify on zerolang-func-v3: ${okLeaf.code}: ${okLeaf.message}`);
+    const okIr = verifyLeafIr(bytes, FUNC_V3_PROFILE);
+    assert.equal(okIr.ok, true, `${s.label} must verify in shadow IR: ${okIr.code}: ${okIr.message}`);
+  }
+
+  // Permanent OOB bit-string negatives (`bt/bts/btr/btc m, r` and `m, imm8`) + LOCK forms:
+  // MUST fail closed with `requiredProfile === null` even under `zerolang-func-v3`!
+  const permanentRefusals: readonly { label: string; hex: string }[] = [
+    { label: "bt [rdi], rsi (OOB bit-string)", hex: "48 83 fe 08 72 04 48 0f a3 37 c3" },
+    { label: "bts [rdi], rsi (OOB bit-string)", hex: "48 83 fe 08 72 04 48 0f ab 37 c3" },
+    { label: "btr [rdi], rsi (OOB bit-string)", hex: "48 83 fe 08 72 04 48 0f b3 37 c3" },
+    { label: "btc [rdi], rsi (OOB bit-string)", hex: "48 83 fe 08 72 04 48 0f bb 37 c3" },
+    { label: "bt [rdi], 5 (mem imm8)", hex: "48 83 fe 08 72 05 48 0f ba 27 05 c3" },
+    { label: "bts [rdi], 5 (mem imm8)", hex: "48 83 fe 08 72 05 48 0f ba 2f 05 c3" },
+    { label: "lock adc [rdi], eax", hex: "48 83 fe 08 72 03 f0 11 07 c3" },
+    { label: "lock sbb [rdi], eax", hex: "48 83 fe 08 72 03 f0 19 07 c3" },
+    { label: "lock bts [rdi], rsi", hex: "48 83 fe 08 72 05 f0 48 0f ab 37 c3" },
+  ];
+  for (const neg of permanentRefusals) {
+    const bytes = hexBytes(neg.hex);
+    const dec = decodeLeaf(bytes);
+    assert.equal(dec.ok, true, `${neg.label} must decode cleanly so policy refuses it`);
+    if (dec.ok) {
+      const targetInsn = dec.insns[dec.insns.length - 2]!;
+      const v = profileVerdictFor("zerolang-func-v3", targetInsn);
+      assert.equal(v.ok, false, `${neg.label} must be refused under zerolang-func-v3`);
+      if (!v.ok) assert.equal(v.requiredProfile ?? null, null, `${neg.label} must not advertise a profile upgrade`);
+    }
+    const res = verifyLeaf(bytes, FUNC_V3_PROFILE);
+    assert.equal(res.ok, false, `${neg.label} must fail closed`);
+    assert.equal(res.code, "opcode-not-allowed");
+  }
+
+  // Real x86-64 hardware execution via `runGuest`:
+  // 1. 128-bit add with `add` + `adc` returning `(hi0 + hi1 + carry(lo0 + lo1))`:
+  //    cmp rsi, 32; jb zero; mov rdx, [rdi]; mov rax, [rdi+8]; add rdx, [rdi+16]; adc rax, [rdi+24]; ret; zero: xor eax,eax; ret
+  const u128AddX64 = hexBytes(
+    "48 83 fe 20 72 10 48 8b 17 48 8b 47 08 48 03 57 10 48 13 47 18 c3 31 c0 c3",
+  );
+  assert.equal(verifyLeaf(u128AddX64, FUNC_V3_PROFILE).ok, true);
+  assert.equal(verifyLeafIr(u128AddX64, FUNC_V3_PROFILE).ok, true);
+  const x64Carry = Uint8Array.from([
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+  ]);
+  const rCarry = runGuest({
+    code: Uint8Array.from(u128AddX64),
+    stdin: x64Carry,
+    targetArch: "linux-x86_64",
+    profileId: "zerolang-func-v3",
+    limits: DEFAULT_LIMITS,
+    trace: false,
+    maxSteps: 0,
+    requireNamespaces: false,
+    unverified: false,
+    breakOffsets: [],
+    watchpoints: [],
+  });
+  if (rCarry.error !== "guest-exec-missing") {
+    assert.equal(rCarry.error, "");
+    assert.equal(rCarry.run.ok, true);
+    assert.equal(rCarry.run.resultDec, "13");
+  }
+
+  // 2. Register-only `bts` + `bt` + `adc` (with modulo-64 index wraparound: idx = 65 -> bit 1!):
+  //    mov eax, 0; mov ecx, 65; bts rax, rcx (rax=2); bt rax, rcx (CF=1); adc rax, 10 (rax=13); ret
+  const btExec = hexBytes("31 c0 b9 41 00 00 00 48 0f ab c8 48 0f a3 c8 48 83 d0 0a c3");
+  assert.equal(verifyLeaf(btExec, FUNC_V3_PROFILE).ok, true);
+  assert.equal(verifyLeafIr(btExec, FUNC_V3_PROFILE).ok, true);
+  const rBt = runGuest({
+    code: Uint8Array.from(btExec),
+    stdin: new Uint8Array([]),
+    targetArch: "linux-x86_64",
+    profileId: "zerolang-func-v3",
+    limits: DEFAULT_LIMITS,
+    trace: false,
+    maxSteps: 0,
+    requireNamespaces: false,
+    unverified: false,
+    breakOffsets: [],
+    watchpoints: [],
+  });
+  if (rBt.error !== "guest-exec-missing") {
+    assert.equal(rBt.error, "");
+    assert.equal(rBt.run.ok, true);
+    assert.equal(rBt.run.resultDec, "13");
+  }
+});

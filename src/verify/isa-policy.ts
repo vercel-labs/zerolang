@@ -853,14 +853,18 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
   };
   addForms(m, "base", ["syscall", "cpuid", "xgetbv", "pause", "cld", "std", "cmc", "pushf", "popf"], ["none"], alwaysRefusedV1);
   addForms(m, "base", ["movsb", "movsq", "stosb", "stosq", "cmpsb", "lodsb", "scasb"], ["none"], alwaysRefusedV1);
-  addForms(m, "base", ["sbb", "bt", "bts", "btr", "btc", "xadd", "cmpxchg"], ["reg", "mem"], alwaysRefusedV1);
-  addForms(m, "base", ["bswap"], ["mem"], alwaysRefusedV1);
-  addForms(m, "base", ["bswap"], ["reg"], {
+  addForms(m, "base", ["xadd", "cmpxchg"], ["reg", "mem"], alwaysRefusedV1);
+  // Memory bit-test forms (`bt* m, r` / `bt* m, imm8`) are permanently refused: `bt m, r`
+  // indexes `base + floor(sext(r) / 8)` outside ModRM width.
+  addForms(m, "base", ["bt", "bts", "btr", "btc", "bswap"], ["mem"], alwaysRefusedV1);
+  const funcV3Exact: FormPolicyEntry = {
     verifyProfileMin: "zerolang-func-v3",
     requiredCpuLevel: "x86-64-v1",
     proveExact: true,
     ctEligible: true,
-  });
+  };
+  addForms(m, "base", ["bswap", "bt", "bts", "btr", "btc"], ["reg"], funcV3Exact);
+  addForms(m, "base", ["adc", "sbb"], ["reg", "mem"], funcV3Exact);
   addForms(m, "base", ["push", "pop"], ["imm", "mem"], alwaysRefusedV1);
   // Locked RMW forms live in the closed policy table rather than a hardcoded profile branch.
   // They remain refused (`verifyProfileMin: null`) until atomic memory/alignment rules ship.
@@ -873,7 +877,7 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
   };
   addLockedForms(
     m,
-    ["add", "or", "and", "sub", "xor", "inc", "dec", "not", "neg", "bts", "btr", "btc", "xadd", "cmpxchg"],
+    ["add", "or", "adc", "sbb", "and", "sub", "xor", "inc", "dec", "not", "neg", "bts", "btr", "btc", "xadd", "cmpxchg"],
     lockedRefusedV1,
   );
   addForms(m, "evex", ["vpgatherdd"], ["mem"], {
