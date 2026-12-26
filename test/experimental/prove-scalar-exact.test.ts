@@ -173,9 +173,24 @@ test("concrete IR evaluator matches real x86-64 hardware CPU on mul, 1-op imul, 
     }
   }
 
-  // 7. Differential check against real x86-64 host CPU via `runGuest` (`mov eax, edi; cdq; idiv esi; imul eax, 100; add eax, edx; ret`)!
-  const code = hexBytes("89 f8 99 f7 fe 6b c0 64 01 d0 c3");
-  const { lifted } = liftOrFail("89 f8 99 f7 fe 6b c0 64 01 d0 c3");
+  // 7. Differential check against real x86-64 host CPU via `runGuest` (`zerolang-func-v2`):
+  //    Reads two i32s `(a, d)` from `stdin` (`[rdi]` / `[rdi+4]`), runs `cdq; idiv ecx; imul eax, 100; add eax, edx; ret`.
+  //    00: 48 83 fe 08          cmp rsi, 8
+  //    04: 72 17                jb bail (0x1d)
+  //    06: 8b 07                mov eax, dword ptr [rdi]
+  //    08: 8b 4f 04             mov ecx, dword ptr [rdi + 4]
+  //    0b: 85 c9                test ecx, ecx
+  //    0d: 74 0e                jz bail (0x1d)
+  //    0f: 99                   cdq
+  //    10: f7 f9                idiv ecx
+  //    12: 6b c0 64             imul eax, eax, 100
+  //    15: 01 d0                add eax, edx
+  //    17: c3                   ret
+  //    18: 31 c0                xor eax, eax
+  //    1a: c3                   ret
+  const diffHex = "48 83 fe 08 72 12 8b 07 8b 4f 04 85 c9 74 09 99 f7 f9 6b c0 64 01 d0 c3 31 c0 c3";
+  const code = hexBytes(diffHex);
+  const { lifted } = liftOrFail(diffHex);
   const testPairs: readonly [number, number][] = [
     [-129, 2],
     [129, -2],
@@ -184,20 +199,37 @@ test("concrete IR evaluator matches real x86-64 hardware CPU on mul, 1-op imul, 
     [-2147483648, 2],
   ];
   for (const [a, d] of testPairs) {
+    const buf = new Uint8Array(8);
+    const dv = new DataView(buf.buffer);
+    dv.setInt32(0, a, true);
+    dv.setInt32(4, d, true);
     const st = createConcreteState();
-    st.regs[7] = u64FromLoHi(a >>> 0, 0); // rdi
-    st.regs[6] = u64FromLoHi(d >>> 0, 0); // rsi
+    const baseAddr = 0x10000;
+    st.mem.set(buf, 0);
+    st.regs[7] = u64FromLoHi(baseAddr, 0); // rdi
+    st.regs[6] = u64FromLoHi(8, 0); // rsi
     const ev = evalX64Program(lifted, st);
     assert.equal(ev.ok, true);
     if (!ev.ok) return;
     const guest = runGuest({
       code: Uint8Array.from(code),
-      args: [a >>> 0, d >>> 0],
-      buffers: [],
+      stdin: buf,
+      targetArch: "linux-x86_64",
+      profileId: "zerolang-func-v2",
       limits: DEFAULT_LIMITS,
+      trace: false,
+      maxSteps: 0,
+      unverified: false,
+      requireNamespaces: false,
     });
-    if (guest.error === "" && guest.run.ok) {
-      assert.equal(ev.state.regs[0]!.lo, Number(BigInt(guest.run.rax) & 0xffffffffn), `IR eval vs CPU mismatch for (${String(a)}, ${String(d)})`);
+    if (guest.error !== "guest-exec-missing") {
+      assert.equal(guest.error, "");
+      assert.equal(guest.run.ok, true);
+      assert.equal(
+        String(ev.state.regs[0]!.lo >>> 0),
+        guest.run.resultDec,
+        `IR eval vs CPU mismatch for (${String(a)}, ${String(d)})`,
+      );
     }
   }
 });
