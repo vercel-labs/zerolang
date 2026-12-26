@@ -137,6 +137,38 @@ jobs:
       - name: Fuzz the decoder against Zydis
         run: pnpm run crosscheck:fuzz
 
+  arm64-crosscheck:
+    name: Verify (AArch64 llvm-mc third decoder cross-check)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install llvm-mc
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends llvm
+          llvm-mc --version
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Cross-check AArch64 decoders against llvm-mc
+        run: pnpm run test:arm64-crosscheck
+
+      - name: Cross-check the AArch64 corpus against llvm-mc
+        run: pnpm run crosscheck:arm64-corpus
+
   wasm-crosscheck:
     name: Verify (wasm-tools 1.264.0 decode check)
     runs-on: ubuntu-latest
@@ -186,10 +218,12 @@ jobs:
           clang --version
           ld.lld --version
 
-      - name: Install Wasmtime 51.0.1
+      - name: Install pinned Wasmtime 51.0.1 (Linux x86_64)
         run: |
-          curl -fsSL https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.1/wasmtime-v51.0.1-x86_64-linux.tar.xz \
-            | sudo tar -xJ -C /usr/local/bin --strip-components=1 wasmtime-v51.0.1-x86_64-linux/wasmtime
+          set -euo pipefail
+          curl -fsSL "https://github.com/bytecodealliance/wasmtime/releases/download/v51.0.1/wasmtime-v51.0.1-x86_64-linux.tar.xz" -o /tmp/wasmtime.tar.xz
+          echo "8c811009ab8a6eb455848db88de26b4f907fda6369327eb8f836e2c1c05f48f8  /tmp/wasmtime.tar.xz" | sha256sum -c -
+          sudo tar -xJf /tmp/wasmtime.tar.xz -C /usr/local/bin --strip-components=1 wasmtime-v51.0.1-x86_64-linux/wasmtime
           wasmtime --version
 
       - uses: pnpm/action-setup@v4

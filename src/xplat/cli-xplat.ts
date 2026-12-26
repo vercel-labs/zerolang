@@ -424,7 +424,7 @@ export function runXplatAbiCommand(args: readonly string[]): XplatCliOutcome {
 export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome {
   if (hasHelpFlag(args)) {
     return helpOutcome(
-      "Usage: zero xplat-verify --isa x86_64|aarch64 --file <core.hex> [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--entry core-program|leaf] [--compact]",
+      "Usage: zero xplat-verify --isa x86_64|aarch64 --file <core.hex> [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--entry core-program|leaf] [--cpu-level <level>] [--compact]",
       [
         "--isa x86_64|aarch64      Target ISA",
         "--file <core.hex>         OS-free portable hex core file",
@@ -432,6 +432,7 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
         "--rodata <file>           Optional raw binary rodata file (mapped at core_base + 0x14000, <= 16 KiB)",
         "--rodata-hex <hex>        Optional inline hex rodata bytes",
         "--entry core-program|leaf Entry mode (default: core-program)",
+        "--cpu-level <level>       Declared CPU level (x86-64-v1..v4 on x86_64, armv8.0-a on aarch64)",
         "--compact / --no-compact  Toggle compact JSON",
         "--help, -h                Show this help",
       ],
@@ -442,6 +443,7 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
     "--file",
     "--slots",
     "--entry",
+    "--cpu-level",
     "--rodata",
     "--rodata-hex",
     "--compact",
@@ -479,11 +481,13 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
     }));
   }
 
+  const cpuLevelRaw = lastFlag(p.parsed, "--cpu-level");
   const coreRes = verifyCore({
     isa,
     bytes: coreParsed.bytes,
     allowedHostSlots: slots,
     entryMode,
+    cpuLevel: cpuLevelRaw !== null ? cpuLevelRaw : (isa === "x86_64" ? "x86-64-v1" : "armv8.0-a"),
   });
   if (!coreRes.ok) {
     return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
@@ -502,6 +506,7 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
       isa,
       bytes: coreParsed.bytes,
       allowedHostSlots: slots,
+      cpuLevel: coreRes.cpuLevel,
     });
     if (!ws.ok) {
       return jsonOutcome(XPLAT_CLI_EXIT_REFUSED, JSON.stringify({
@@ -520,7 +525,7 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
   const rodataSha = sha256Prefixed(rodataRes.bytes);
   const subjectDigest = computeVerifiedSubjectDigest({
     isa,
-    cpu_level: isa === "x86_64" ? "x86-64-v1" : "armv8.0-a",
+    cpu_level: coreRes.cpuLevel,
     entry_mode: entryMode,
     core_sha256: coreSha,
     rodata_sha256: rodataSha,
@@ -531,13 +536,19 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
     verifier_version: XPLAT_VERIFIER_VERSION,
   });
 
+  const loadSafetyStatus = "unchecked";
+  const memorySpatialScope = writeSafetyStatus === "proved-in-bounds" ? "stores-only" : "none";
+
   if (wantsCompact(p.parsed)) {
     return jsonOutcome(XPLAT_CLI_EXIT_OK, JSON.stringify({
       ok: true,
       isa,
+      cpu_level: coreRes.cpuLevel,
       entry_mode: entryMode,
       core_bytes: coreParsed.bytes.length,
       write_safety: writeSafetyStatus,
+      load_safety: loadSafetyStatus,
+      memory_spatial: memorySpatialScope,
       core_sha256: coreSha,
       verified_subject_digest: subjectDigest,
     }));
@@ -546,6 +557,7 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
   return jsonOutcome(XPLAT_CLI_EXIT_OK, JSON.stringify({
     ok: true,
     isa,
+    cpu_level: coreRes.cpuLevel,
     entry_mode: entryMode,
     core_bytes: coreParsed.bytes.length,
     rodata_bytes: rodataRes.bytes.length,
@@ -553,6 +565,8 @@ export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome 
     max_stack_bytes: coreRes.maxStackBytes,
     called_host_slots: coreRes.calledHostSlots,
     write_safety: writeSafetyStatus,
+    load_safety: loadSafetyStatus,
+    memory_spatial: memorySpatialScope,
     core_sha256: coreSha,
     rodata_sha256: rodataSha,
     verified_subject_digest: subjectDigest,

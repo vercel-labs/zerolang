@@ -11,6 +11,7 @@ import {
   AX_SURFACE_SCHEMA,
   compareLinuxAgentSurface,
   computeLinuxAgentSurface,
+  normalizeSurfaceVersion,
   parseRunJsonl,
   scoreAxGateRecords,
   verifyTier2CiVerdict,
@@ -527,6 +528,77 @@ test("Tier-2 CI verdict verification accepts valid passing verdicts and fails cl
       { cwd: ROOT, encoding: "utf8", timeout: 30_000 },
     );
     assert.equal(wrongBase.status, 1, wrongBase.stdout + wrongBase.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AX Tier-1 surface ignores the tool version so a version-only release bump is not a surface change", () => {
+  // The surface snapshot runs the CLI for --help, --help --json, and mcp tools/list. A stable
+  // fake CLI that prints whatever `package.json` says lets us change only the version.
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-ax-version-"));
+  try {
+    const root = join(dir, "root");
+    mkdirSync(join(root, "skills", "zerolang", "references"), { recursive: true });
+    mkdirSync(join(root, "bench", "gate-eval"), { recursive: true });
+    writeFileSync(join(root, "skills", "zerolang", "SKILL.md"), "# skill\n", "utf8");
+    writeFileSync(join(root, "skills", "zerolang", "references", "a.md"), "# ref\n", "utf8");
+    writeFileSync(join(root, "bench", "gate-eval", "manifest.json"), JSON.stringify({ tasks: [] }), "utf8");
+
+    const fakeCli = join(dir, "fake-zero.mjs");
+    const writeFakeCli = (usageNote: string): void => {
+      writeFileSync(
+        fakeCli,
+        `
+import { readFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const v = JSON.parse(readFileSync("package.json", "utf8")).version;
+const has = (a) => args.includes(a);
+if (args[0] === "mcp") {
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 1, result: { protocolVersion: "2025-03-26", serverInfo: { name: "zero", version: v } } }) + "\\n");
+  process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: 2, result: { tools: [{ name: "verify", description: "run" }] } }) + "\\n");
+} else if (has("--json")) {
+  process.stdout.write(JSON.stringify({ name: "zero", version: v, commands: ["verify", "run-leaf"] }) + "\\n");
+} else if (has("--help")) {
+  process.stdout.write("zero " + v + ": build and change programs written as hex bytes\\n" + ${JSON.stringify(usageNote)} + "\\n");
+} else {
+  process.stdout.write(JSON.stringify({ ok: true, version: v }) + "\\n");
+}
+`,
+        "utf8",
+      );
+    };
+    const surfaceFor = (version: string, usageNote: string): LinuxAgentSurfaceSnapshot => {
+      writeFileSync(join(root, "package.json"), JSON.stringify({ name: "zerolang", version }), "utf8");
+      writeFakeCli(usageNote);
+      return computeLinuxAgentSurface({ rootDir: root, zeroCmd: [process.execPath, fakeCli] });
+    };
+
+    const a = surfaceFor("0.18.1", "usage: zero verify");
+    const b = surfaceFor("0.18.2", "usage: zero verify");
+    const bumped = compareLinuxAgentSurface(a, b);
+    assert.equal(bumped.ok, true, `version-only bump must be identical: ${JSON.stringify(bumped.changed_fields)}`);
+    assert.equal(bumped.code, "tier1-identical");
+    assert.equal(bumped.requires_tier2_live, false);
+    assert.equal(a.overall_sha256, b.overall_sha256);
+
+    // A version of a different length (patch rollover to a two-digit patch) is neutral too.
+    const c = surfaceFor("0.18.10", "usage: zero verify");
+    assert.equal(a.overall_sha256, c.overall_sha256);
+
+    // A real surface change still trips the gate.
+    const d = surfaceFor("0.18.2", "usage: zero verify --verbose");
+    const changed = compareLinuxAgentSurface(a, d);
+    assert.equal(changed.ok, false);
+    assert.equal(changed.code, "tier1-surface-changed");
+    assert.equal(changed.requires_tier2_live, true);
+    assert.ok(changed.changed_fields.includes("zero --help"));
+
+    // The normalization is version-scoped: a version that is part of a longer dotted number
+    // is left alone, and other text is untouched.
+    assert.equal(normalizeSurfaceVersion("0.18.10 and 0.18.1", "0.18.1"), "0.18.10 and @VERSION@");
+    assert.equal(normalizeSurfaceVersion("no version here", "0.18.1"), "no version here");
+    assert.equal(normalizeSurfaceVersion("0.18.1", null), "0.18.1");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

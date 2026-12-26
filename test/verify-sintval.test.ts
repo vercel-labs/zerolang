@@ -187,8 +187,8 @@ test("x86-64 verifier enforces 64-bit use of sint(32), ptr + sint(32) refusal, m
   assert.equal(rPartial.code, "non-monotone-back-edge");
 });
 
-test("img/denoise_atrous@0.0.0 verifies cleanly with zero exceptions", () => {
-  const rep = verifyCatalogBundle(join(ROOT, "catalog", "img", "denoise_atrous@0.0.0"));
+test("img/denoise_atrous@0.0.1 verifies cleanly with zero exceptions", () => {
+  const rep = verifyCatalogBundle(join(ROOT, "catalog", "img", "denoise_atrous@0.0.1"));
   assert.equal(rep.ok, true, `${rep.code}: ${rep.message}`);
   assert.equal(rep.code, "verified");
   assert.equal(rep.facts?.loops, 4);

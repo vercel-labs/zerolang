@@ -67,10 +67,14 @@ import { codeVaForRange, extractElfRoRegions, type JumpTableContext, type RoData
 import {
   type JobsSpec,
   type ParallelAuthoredRangeInput,
+  type ParallelCatalogPlacementInput,
   type ParallelRangeOutcome,
   type ParallelRoRegionSlice,
+  catalogPlacementKey,
+  isCompiledVerifyRuntime,
   resolveWorkerCount,
   runParallelAuthoredRanges,
+  runParallelCatalogPlacements,
 } from "./parallel-pool.ts";
 import { parseHexWithMap } from "./source-map.ts";
 import { createSpanDecodeMemo, decodeSpanMemoized, type SpanDecodeMemo } from "./span-decode-memo.ts";
@@ -130,8 +134,15 @@ export type ProjectVerifyOptions = {
   indirectTargets?: readonly number[];
   /** Optional wasm32 linear-memory sub-regions (must not conflict with project.json memory_subregions). */
   memorySubRegions?: readonly WasmMemorySubRegion[];
-  /** Force full re-verification of every range even when an authenticated receipt matches. */
+  /** Force full re-verification of every range even when `--trust-local-receipt` is supplied. */
   full?: boolean;
+  /**
+   * Opt-in shortcut permitting `verifyProject` to skip unchanged ranges covered by a local
+   * revision receipt. Defaults to `false` so every range is verified fresh on disk.
+   */
+  trustLocalReceipt?: boolean;
+  /** Optional verifier build fingerprint required on receipts when `trustLocalReceipt` is enabled. */
+  buildFingerprint?: string | null;
   sourceText?: string | null;
   sourceName?: string | null;
   sourceRangeId?: string | null;
@@ -168,6 +179,7 @@ export type ProjectLintSummary = {
 export type ProjectVerifyReport = {
   ok: boolean;
   code: string;
+  verdict?: "verified" | "verified_with_waivers" | "rejected";
   message: string;
   project: string;
   target: string;
@@ -177,9 +189,12 @@ export type ProjectVerifyReport = {
   proved_syscalls?: string[];
   required_grants?: OperatorGrantId[];
   memory_proof?: Record<string, SyscallMemoryProofKind>;
+  native_threads_unmodeled?: boolean;
   ranges: RangeVerifySummary[];
   cached_ranges: number;
   verified_ranges: number;
+  waived_ranges?: number;
+  receipt_shortcut?: "local_self_signed";
   audit: AuditReport | null;
   lint: ProjectLintSummary;
 };
@@ -202,9 +217,11 @@ function authenticatedRangeRecords(
   verifierVersion: string,
   exceptionsText: string | null,
   full: boolean,
+  trustLocalReceipt: boolean,
+  buildFingerprint: string | null,
 ): Map<string, RangeRecord> {
   const cached = new Map<string, RangeRecord>();
-  if (full) return cached;
+  if (full || trustLocalReceipt !== true) return cached;
   const key = readEvaluatorKey();
   if (key === null) return cached;
   const current = currentDigest(project.dir);
@@ -216,6 +233,12 @@ function authenticatedRangeRecords(
     receipt.verifier.version !== verifierVersion ||
     receipt.target !== project.file.target ||
     receipt.abi !== project.file.abi
+  ) {
+    return cached;
+  }
+  if (
+    buildFingerprint !== null &&
+    (receipt.verifier.build_fingerprint ?? null) !== buildFingerprint
   ) {
     return cached;
   }
@@ -647,6 +670,8 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     options.verifierVersion,
     exceptionsText,
     options.full === true,
+    options.trustLocalReceipt === true,
+    options.buildFingerprint !== undefined ? options.buildFingerprint : null,
   );
 
   // Resolve and statically verify every placed catalog bundle once up front, checking its
@@ -657,6 +682,8 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     | { ok: false; code: string; message: string; offset: number | null };
   const catalogRegistry = options.catalogRegistry ?? createCatalogSnapshotRegistry();
   const catalogOutcomes = new Map<string, CatalogRangeOutcome>();
+  const jobsSpec: JobsSpec = options.jobs ?? 1;
+  const isCompiledRuntime = isCompiledVerifyRuntime();
   const verifiedCatalogRanges: CatalogRange[] = [];
   const verifiedTargets: CallTarget[] = [];
   let firstCatalogError: { code: string; message: string } | null = null;
@@ -686,13 +713,51 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         }
       }
     } else {
+      let parallelResolvedBundles: Map<string, CatalogBundle> | null = null;
+      if (jobsSpec !== 1 && catalogCount > 1 && catalogRegistry.verifyCache === null) {
+        const uniqueRecords: ParallelCatalogPlacementInput[] = [];
+        const seenKeys = new Set<string>();
+        for (let i = 0; i < project.file.ranges.length; i++) {
+          const cat = project.file.ranges[i]!.catalog;
+          if (cat === undefined) continue;
+          const key = catalogPlacementKey(cat.id, cat.version, cat.bundle_digest);
+          if (seenKeys.has(key)) continue;
+          seenKeys.add(key);
+          uniqueRecords.push({ id: cat.id, version: cat.version, bundleDigest: cat.bundle_digest });
+        }
+        const catWorkers = resolveWorkerCount(jobsSpec, uniqueRecords.length, isCompiledRuntime);
+        if (catWorkers > 1) {
+          const catPar = runParallelCatalogPlacements(
+            catalogRegistry.rootDir,
+            uniqueRecords,
+            catWorkers,
+          );
+          if (catPar.ok) {
+            parallelResolvedBundles = new Map<string, CatalogBundle>();
+            for (let bi = 0; bi < catPar.bundles.length; bi++) {
+              const b = catPar.bundles[bi]!;
+              parallelResolvedBundles.set(catalogPlacementKey(b.id, b.version, b.bundle_digest), b);
+            }
+          }
+        }
+      }
       const candidateTargetOffsets: number[] = [];
       for (let i = 0; i < project.file.ranges.length; i++) {
         const range = project.file.ranges[i]!;
         if (range.catalog === undefined) {
           continue;
         }
-        const resolved = resolveBundle(range.catalog, catalogRegistry);
+        const parallelBundle =
+          parallelResolvedBundles !== null
+            ? parallelResolvedBundles.get(
+                catalogPlacementKey(
+                  range.catalog.id,
+                  range.catalog.version,
+                  range.catalog.bundle_digest,
+                ),
+              )
+            : undefined;
+        const resolved = parallelBundle !== undefined ? parallelBundle : resolveBundle(range.catalog, catalogRegistry);
         if (resolved.ok === false) {
           const outcome: CatalogRangeOutcome = {
             ok: false,
@@ -1177,13 +1242,12 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     // Main thread has already validated project/ELF/placements/syscalls; any refusal, worker failure,
     // timeout, or post-join SAB integrity mismatch discards parallel outputs and replays sequentially.
     let parallelOutcomes: Map<string, ParallelRangeOutcome> | null = null;
-    const jobsSpec: JobsSpec = options.jobs ?? 1;
     if (jobsSpec !== 1) {
       const parallelEligible: ParallelAuthoredRangeInput[] = [];
+      let totalAuthoredBytes = 0;
       for (let pi = 0; pi < project.file.ranges.length; pi++) {
         const range = project.file.ranges[pi]!;
         if (range.catalog !== undefined || range.kind === "data") continue;
-        if (verifiedTargets.length > 0 && hasElfMagic(project.app)) continue;
         if (range.file_offset + range.used_length > project.app.length) continue;
         const wlist = waiverWindows.get(range.range_id);
         if (wlist !== undefined && wlist.length > 0) continue;
@@ -1201,20 +1265,32 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
           digestBytes(bytes) === cachedRec.digest &&
           !rangeDependsOnExternalRoData(arch, range.file_offset, bytes, decodeMemo);
         if (canUseCache) continue;
+        let callerVa = range.file_offset;
+        if (verifiedTargets.length > 0) {
+          const callerVaRes = resolveProjectRangeVa(project.app, range.file_offset, bytes.length);
+          if (callerVaRes.ok === false) continue;
+          callerVa = callerVaRes.vaddr;
+        }
         const codeVa =
           elfResult !== null && elfResult.elf.segments.length > 0
             ? codeVaForRange(elfResult.elf.segments, range.file_offset, bytes.length)
             : null;
+        totalAuthoredBytes += bytes.length;
         parallelEligible.push({
           rangeId: range.range_id,
           fileOffset: range.file_offset,
           usedLength: range.used_length,
           codeVa,
+          callerVa,
           allowedSyscalls:
             allowedSyscallsByRange !== null ? (allowedSyscallsByRange.get(range.range_id) ?? null) : null,
         });
       }
-      const workerCount = resolveWorkerCount(jobsSpec, parallelEligible.length, false);
+      const skipSmallAuthoredWithLargeTargetTable =
+        verifiedTargets.length > 0 && totalAuthoredBytes < verifiedTargets.length * 64;
+      const workerCount = skipSmallAuthoredWithLargeTargetTable
+        ? 1
+        : resolveWorkerCount(jobsSpec, parallelEligible.length, isCompiledRuntime);
       if (workerCount > 1) {
         const roSlices: ParallelRoRegionSlice[] = [];
         if (elfResult !== null && elfResult.elf.segments.length > 0) {
@@ -1640,6 +1716,12 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       report.proved_syscalls = provedSummary.proved_syscalls;
       report.required_grants = provedSummary.required_grants;
       report.memory_proof = provedSummary.memory_proof;
+      if (provedSummary.native_threads_unmodeled === true) {
+        report.native_threads_unmodeled = true;
+      }
+    }
+    if (cachedCount > 0) {
+      report.receipt_shortcut = "local_self_signed";
     }
     return report;
   };
@@ -1709,11 +1791,21 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     });
   }
 
+  let waivedRangesCount = 0;
+  for (let i = 0; i < rangeSummaries.length; i++) {
+    const rs = rangeSummaries[i]!;
+    if (rs.waived_by !== null || (rs.waivers !== undefined && rs.waivers.length > 0)) {
+      waivedRangesCount += 1;
+    }
+  }
+  const hasWaivers = waivedRangesCount > 0 || waivedFacts.length > 0;
   return withProvedFields({
     ok: true,
-    code: "verified",
+    code: hasWaivers ? "verified-with-waivers" : "verified",
+    verdict: hasWaivers ? "verified_with_waivers" : "verified",
     message:
-      "project verified (" + String(verifiedCount) + " verified, " +
+      (hasWaivers ? "project verified with waivers (" : "project verified (") +
+      String(verifiedCount) + " verified, " +
       String(cachedCount) + " cached, " + String(audit.total_exceptions) + " exception(s))",
     project: project.dir,
     target: project.file.target,
@@ -1723,6 +1815,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     ranges: rangeSummaries,
     cached_ranges: cachedCount,
     verified_ranges: verifiedCount,
+    waived_ranges: waivedRangesCount,
     audit,
     lint: lintSummary,
   });

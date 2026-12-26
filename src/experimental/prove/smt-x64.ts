@@ -36,6 +36,9 @@ import {
   type U64Word,
 } from "../../verify/ir-x64.ts";
 import { liftAndCheckX64 } from "../../verify/lift-x64.ts";
+import { fpNanBvConstraint, lowerFpSpecExprToSmt } from "./fp-smt.ts";
+import type { FpRoundingMode } from "./fp-ieee.ts";
+import { isX64FpMnemonic, stepX64FpInsn } from "./smt-fp-native.ts";
 import { buildUnrolledFoldChainParts } from "./unrolled-fold-split.ts";
 import {
   MAX_CUTPOINTS,
@@ -193,8 +196,8 @@ function bvLit(n: number, width: number): string {
 
 function u65ToSmt(u: U65, sort: SpecSort): string {
   if (sort === "u8") return "#x" + hexPad(u.lo & 0xff, 2);
-  if (sort === "u32") return "#x" + hexPad(u.lo >>> 0, 8);
-  if (sort === "u64") return bv64Hex(u.lo, u.hi);
+  if (sort === "u32" || sort === "f32") return "#x" + hexPad(u.lo >>> 0, 8);
+  if (sort === "u64" || sort === "f64") return bv64Hex(u.lo, u.hi);
   // u65: concat 1-bit + 64-bit
   return "(concat " + (u.bit64 !== 0 ? "#b1" : "#b0") + " " + bv64Hex(u.lo, u.hi) + ")";
 }
@@ -322,6 +325,7 @@ type SymState = {
   exactSnapshot: ExactPrefixSnapshot | null;
   nextSym: { n: number };
   termBudget: { remaining: number };
+  fpRoundingMode?: FpRoundingMode;
 };
 
 function chargeChars(budget: { remaining: number }, chars: number): boolean {
@@ -430,6 +434,7 @@ function cloneState(st: SymState): SymState {
     exactSnapshot: st.exactSnapshot,
     nextSym: st.nextSym,
     termBudget: st.termBudget,
+    fpRoundingMode: st.fpRoundingMode,
   };
 }
 
@@ -533,6 +538,15 @@ function readReg(st: SymState, name: string): string | null {
         const vSym = st.vecs.get("xmm" + String(vIdx));
         if (vSym !== undefined && lane >= 0 && (lane + 1) * 64 <= st.vecBits) {
           return "((_ extract " + String(lane * 64 + 63) + " " + String(lane * 64) + ") " + vSym + ")";
+        }
+      }
+      const md = name.match(/^(?:xmm|ymm|zmm)(\d+)_d(\d+)$/);
+      if (md !== null) {
+        const vIdx = Number(md[1]);
+        const lane = Number(md[2]);
+        const vSym = st.vecs.get("xmm" + String(vIdx));
+        if (vSym !== undefined && lane >= 0 && (lane + 1) * 32 <= st.vecBits) {
+          return "((_ extract " + String(lane * 32 + 31) + " " + String(lane * 32) + ") " + vSym + ")";
         }
       }
     }
@@ -2507,6 +2521,30 @@ function applyCalleeSummary(
   return { ok: true };
 }
 
+function evalDecodedX64MemAddr(st: SymState, ins: DecodedInsn): string | null {
+  const m = ins.memAccess[0];
+  if (m === undefined || m.ripRelative) return null;
+  let addr: string | null = null;
+  if (m.base !== null) {
+    const b = readReg(st, m.base);
+    if (b === null) return null;
+    addr = b;
+  }
+  if (m.index !== null) {
+    const idx = readReg(st, m.index);
+    if (idx === null) return null;
+    const scaled = m.scale === 1 ? idx : "(bvmul " + idx + " " + bv64Int(m.scale) + ")";
+    addr = addr === null ? scaled : "(bvadd " + addr + " " + scaled + ")";
+  }
+  if (m.disp !== 0 || addr === null) {
+    const d = m.disp >= 0
+      ? bv64Int(m.disp)
+      : "(bvneg " + bv64Int(-m.disp) + ")";
+    addr = addr === null ? d : "(bvadd " + addr + " " + d + ")";
+  }
+  return bindBv(st, 64, addr);
+}
+
 function stepIrInsn(
   st: SymState,
   lifted: LiftedInsn,
@@ -2515,7 +2553,91 @@ function stepIrInsn(
   fragmentExitSet: ReadonlySet<number> | null = null,
   calleeCtx: CalleeExecCtx | null = null,
   jtCtx: X64SmtJumpTableCtx | null = null,
+  decodedByOffset: ReadonlyMap<number, DecodedInsn> | null = null,
 ): StepResult {
+  if (isX64FpMnemonic(lifted.opName) && decodedByOffset !== null) {
+    const decIns = decodedByOffset.get(lifted.offset);
+    if (decIns !== undefined) {
+      const sFp = cloneState(st);
+      sFp.loc = { kind: "at", offset: lifted.offset + lifted.length };
+      const insnReqAlign = reqAlignByOffset !== null ? (reqAlignByOffset.get(lifted.offset) ?? 1) : 1;
+      const fpRes = stepX64FpInsn(decIns, {
+        vecBits: sFp.vecBits,
+        rm: sFp.fpRoundingMode ?? "RNE",
+        readXmm: (r) => {
+          const base = canonicalVecReg(r);
+          return base !== null && sFp.vecs !== null ? (sFp.vecs.get(base) ?? null) : null;
+        },
+        writeXmm: (r, val) => {
+          const base = canonicalVecReg(r);
+          if (base === null || sFp.vecs === null || !sFp.vecs.has(base)) return false;
+          sFp.vecs.set(base, bindBv(sFp, sFp.vecBits, val));
+          return true;
+        },
+        readGpr: (r) => readReg(sFp, r),
+        writeGpr: (r, val) => writeReg(sFp, r, val),
+        loadMemOperand: (di, bw) => {
+          const addr = evalDecodedX64MemAddr(sFp, di);
+          if (addr === null) return null;
+          sFp.memAccesses.push({
+            addr,
+            width: bw,
+            requiredAlign: insnReqAlign,
+            write: false,
+            declCount: sFp.decls.length,
+            defCount: sFp.defs.length,
+            pathSnapshot: sFp.path.slice(),
+          });
+          return loadMemBytesLe(sFp.mem, addr, bw);
+        },
+        storeMemOperand: (di, val, bw) => {
+          const addr = evalDecodedX64MemAddr(sFp, di);
+          if (addr === null) return false;
+          sFp.memAccesses.push({
+            addr,
+            width: bw,
+            requiredAlign: insnReqAlign,
+            write: true,
+            declCount: sFp.decls.length,
+            defCount: sFp.defs.length,
+            pathSnapshot: sFp.path.slice(),
+          });
+          const nextMem = "x64_fpm_" + String(sFp.nextSym.n);
+          sFp.nextSym.n += 1;
+          sFp.decls.push("(declare-const " + nextMem + " (Array (_ BitVec 64) (_ BitVec 8)))");
+          const stored = storeMemBytesLe(sFp.mem, addr, val, bw);
+          sFp.defs.push("(= " + nextMem + " " + stored + ")");
+          sFp.mem = nextMem;
+          return true;
+        },
+        setFlags: (zf, cf, _pf, sf, of) => {
+          sFp.zf = bindBool(sFp, zf);
+          sFp.cf = bindBool(sFp, cf);
+          sFp.sf = bindBool(sFp, sf);
+          sFp.of = bindBool(sFp, of);
+        },
+        freshBv: (bits, constraint) => {
+          const sym = "x64_fpnan_" + String(sFp.nextSym.n);
+          sFp.nextSym.n += 1;
+          const decl = "(declare-const " + sym + " (_ BitVec " + String(bits) + "))";
+          const c = constraint(sym);
+          chargeChars(sFp.termBudget, decl.length + c.length);
+          if (sFp.termBudget.remaining < 0) return null;
+          sFp.decls.push(decl);
+          sFp.path.push(c);
+          return sym;
+        },
+        bindBv: (bits, expr) => bindBv(sFp, bits, expr),
+      });
+      if (fpRes.handled) {
+        if (!fpRes.ok) {
+          return { ok: false, code: fpRes.code, message: `${fpRes.message} at offset 0x${lifted.offset.toString(16)}` };
+        }
+        return { ok: true, next: [sFp] };
+      }
+    }
+  }
+
   const tierCheck = requireTierForConsumer(lifted, "prover");
   if (!tierCheck.ok) {
     return {
@@ -3265,8 +3387,8 @@ function findResult(spec: RoutineSpec, name: string): SpecResult | null {
 
 function sortWidth(s: SpecSort): number {
   if (s === "u8") return 8;
-  if (s === "u32") return 32;
-  if (s === "u64") return 64;
+  if (s === "u32" || s === "f32") return 32;
+  if (s === "u64" || s === "f64") return 64;
   if (s === "u65") return 65;
   return 1;
 }
@@ -3319,6 +3441,15 @@ function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
       return expr.sort;
     case "vec_lane_sum":
       return "u64";
+    case "fp_bin":
+    case "fp_fma":
+    case "fp_un":
+      return expr.sort;
+    case "fp_cmp":
+    case "fp_pred":
+      return "bool";
+    case "fp_cast":
+      return expr.toSort;
     case "ite": return exprSort(expr.thenExpr, ctx);
     case "load": return expr.width === 1 ? "u8" : "u64";
     case "fold_at": {
@@ -3363,6 +3494,18 @@ function substVar(expr: SpecExpr, name: string, replacement: SpecExpr): SpecExpr
     case "vec_lane":
     case "vec_lane_sum":
       return expr;
+    case "fp_bin":
+      return { op: "fp_bin", fpOp: expr.fpOp, sort: expr.sort, rm: expr.rm, a: substVar(expr.a, name, replacement), b: substVar(expr.b, name, replacement) };
+    case "fp_fma":
+      return { op: "fp_fma", sort: expr.sort, rm: expr.rm, a: substVar(expr.a, name, replacement), b: substVar(expr.b, name, replacement), c: substVar(expr.c, name, replacement) };
+    case "fp_un":
+      return { op: "fp_un", fpOp: expr.fpOp, sort: expr.sort, rm: expr.rm, x: substVar(expr.x, name, replacement) };
+    case "fp_cmp":
+      return { op: "fp_cmp", cmpOp: expr.cmpOp, sort: expr.sort, a: substVar(expr.a, name, replacement), b: substVar(expr.b, name, replacement) };
+    case "fp_pred":
+      return { op: "fp_pred", pred: expr.pred, sort: expr.sort, x: substVar(expr.x, name, replacement) };
+    case "fp_cast":
+      return { op: "fp_cast", kind: expr.kind, fromSort: expr.fromSort, toSort: expr.toSort, rm: expr.rm, x: substVar(expr.x, name, replacement) };
     case "bin":
       return { op: "bin", binOp: expr.binOp, a: substVar(expr.a, name, replacement), b: substVar(expr.b, name, replacement) };
     case "bitnot":
@@ -3952,6 +4095,31 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       }
       return { term: sum, safe: "true" };
     }
+    case "fp_bin":
+    case "fp_fma":
+    case "fp_un":
+    case "fp_cmp":
+    case "fp_pred":
+    case "fp_cast": {
+      const safeParts: string[] = [];
+      const term = lowerFpSpecExprToSmt(
+        expr,
+        (c) => {
+          const r = lowerExprChecked(c, ctx);
+          if (r === null) return null;
+          if (r.safe !== "true") safeParts.push(r.safe);
+          return r.term;
+        },
+        (fpSort) => {
+          const sym = "x64_spec_fpnan_" + String(ctx.curState.nextSym.n);
+          ctx.curState.nextSym.n += 1;
+          ctx.curState.decls.push("(declare-const " + sym + " (_ BitVec " + (fpSort === "f32" ? "32" : "64") + "))");
+          ctx.curState.path.push(fpNanBvConstraint(fpSort, sym));
+          return sym;
+        },
+      );
+      return term === null ? null : { term, safe: andSafe(safeParts) };
+    }
   }
 }
 
@@ -4016,9 +4184,40 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
 
   const paramBindings = new Map<string, string>();
   const usedParamBases = new Map<string, string>();
+  let nextXmmParamIdx = 0;
+  let nextGprParamIdx = 0;
   for (let i = 0; i < spec.params.length; i++) {
     const p = spec.params[i] as SpecParam;
+    if (p.kind === "float") {
+      const hintReg = hintParamMap.get(p.name);
+      const laneTag = p.sort === "f32" ? "_d0" : "_q0";
+      let rawReg: string;
+      if (p.abiReg !== undefined) {
+        rawReg = p.abiReg;
+      } else if (hintReg !== undefined) {
+        rawReg = hintReg;
+      } else if (nextXmmParamIdx < 8) {
+        rawReg = "xmm" + String(nextXmmParamIdx);
+        nextXmmParamIdx += 1;
+      } else {
+        return { ok: false, code: "prove-abi-overflow", message: `float param '${p.name}' exceeds 8 SysV AMD64 XMM argument registers (xmm0..xmm7)` };
+      }
+      const xm = rawReg.match(/^xmm(\d+)(?:_[dq]0)?$/);
+      if (xm === null || Number(xm[1]) > 15) {
+        return { ok: false, code: "prove-invalid-bindings", message: `float param '${p.name}': invalid XMM register '${rawReg}'` };
+      }
+      const xmmBase = "xmm" + String(Number(xm[1]));
+      const prev = usedParamBases.get(xmmBase);
+      if (prev !== undefined) {
+        return { ok: false, code: "prove-duplicate-reg-binding", message: `XMM register '${xmmBase}' bound to multiple parameters ('${prev}' and '${p.name}')` };
+      }
+      usedParamBases.set(xmmBase, p.name);
+      paramBindings.set(p.name, xmmBase + laneTag);
+      continue;
+    }
     const pSort: SpecSort = p.kind === "int" ? p.sort : "u64";
+    const gprSlot = nextGprParamIdx;
+    nextGprParamIdx += 1;
     const hintReg = hintParamMap.get(p.name);
     let chosenReg: string;
 
@@ -4050,8 +4249,8 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
       }
     } else if (hintReg !== undefined) {
       chosenReg = hintReg;
-    } else if (i < ABI_PARAM_REGS.length) {
-      chosenReg = subRegForSort(ABI_PARAM_REGS[i] as string, pSort);
+    } else if (gprSlot < ABI_PARAM_REGS.length) {
+      chosenReg = subRegForSort(ABI_PARAM_REGS[gprSlot] as string, pSort);
     } else {
       return {
         ok: false,
@@ -4124,6 +4323,24 @@ function buildBindings(spec: RoutineSpec, hints: ProofHints | null): BindingsRes
   const usedRetLocs = new Map<string, string>();
   for (let i = 0; i < spec.returns.length; i++) {
     const r = spec.returns[i] as SpecResult;
+    if (r.sort === "f32" || r.sort === "f64") {
+      if (retExprs.has(r.name)) continue;
+      const hintLoc = hintRetMap.get(r.name);
+      const laneTag = r.sort === "f32" ? "_d0" : "_q0";
+      const rawLoc = r.abiReg ?? hintLoc ?? "xmm0";
+      const xm = rawLoc.match(/^xmm(\d+)(?:_[dq]0)?$/);
+      if (xm === null || Number(xm[1]) > 15) {
+        return { ok: false, code: "prove-invalid-bindings", message: `float result '${r.name}': invalid XMM register '${rawLoc}'` };
+      }
+      const xmmBase = "xmm" + String(Number(xm[1]));
+      const prev = usedRetLocs.get(xmmBase);
+      if (prev !== undefined) {
+        return { ok: false, code: "prove-duplicate-reg-binding", message: `XMM return register '${xmmBase}' bound to multiple results ('${prev}' and '${r.name}')` };
+      }
+      usedRetLocs.set(xmmBase, r.name);
+      retBindings.set(r.name, xmmBase + laneTag);
+      continue;
+    }
     if (retExprs.has(r.name)) {
       if (r.abiReg !== undefined) {
         return {
@@ -4304,6 +4521,7 @@ function runAcyclic(
   fragmentExitSet: ReadonlySet<number> | null = null,
   calleeCtx: CalleeExecCtx | null = null,
   jtCtx: X64SmtJumpTableCtx | null = null,
+  decodedByOffset: ReadonlyMap<number, DecodedInsn> | null = null,
 ):
   | { ok: true; exits: SymState[]; preCalls: PreCallObligation[]; unconditionalInsns: number[] }
   | { ok: false; code: string; message: string } {
@@ -4369,7 +4587,7 @@ function runAcyclic(
     }
     const nextSeen = new Set<number>(item.seen);
     nextSeen.add(off);
-    const stepped = stepIrInsn(st, lifted, codeLen, reqAlignByOffset, fragmentExitSet, activeCalleeCtx, jtCtx);
+    const stepped = stepIrInsn(st, lifted, codeLen, reqAlignByOffset, fragmentExitSet, activeCalleeCtx, jtCtx, decodedByOffset);
     if (!stepped.ok) return stepped;
     if (st.termBudget.remaining < 0) {
       return {
@@ -8913,6 +9131,7 @@ export function emitX64ProofVcs(
   fragmentExits: readonly number[] = [],
   callerStackWindow: ProveCallerStackWindow | null = null,
   jumpTableCtx: JumpTableContext | null = null,
+  fpModel: "refuse" | "opaque-bv" | "ieee" = "refuse",
 ): VcEmitResult {
   const seenParams = new Set<string>();
   for (let i = 0; i < spec.params.length; i++) {
@@ -9022,16 +9241,32 @@ export function emitX64ProofVcs(
       message: `x64 IR lifter disagreed with decoder at 0x${liftedRes.offset.toString(16)} (${liftedRes.opName}): ${liftedRes.mismatches.join("; ")}`,
     };
   }
+  const decodedByOffset = new Map<number, DecodedInsn>();
+  for (let i = 0; i < decoded.insns.length; i++) {
+    const di = decoded.insns[i] as DecodedInsn;
+    decodedByOffset.set(di.offset, di);
+  }
+  const allowX64Fp =
+    fpModel === "ieee" ||
+    (spec.fpEnv !== undefined && spec.fpEnv !== null) ||
+    spec.params.some((p) => p.kind === "float") ||
+    spec.returns.some((r) => r.sort === "f32" || r.sort === "f64");
+  const fpDecodedByOffset = allowX64Fp ? decodedByOffset : null;
   const insnMap = new Map<number, LiftedInsn>();
   let rspWritten = false;
   let memWritten = false;
-  let usesVector = false;
+  let usesVector = allowX64Fp;
   let needsYmm256 = false;
   let needsZmm512 = false;
   let usesKmask = false;
   for (let i = 0; i < liftedRes.lifted.length; i++) {
     const ins = liftedRes.lifted[i] as LiftedInsn;
     insnMap.set(ins.offset, ins);
+    if (allowX64Fp && isX64FpMnemonic(ins.opName)) {
+      usesVector = true;
+      const di = decodedByOffset.get(ins.offset);
+      if (di !== undefined && di.memAccess.some((m) => m.kind === "write")) memWritten = true;
+    }
     if (ins.opName !== "ret") {
       if (ins.opName === "push" || ins.opName === "pop" || ins.opName === "call" || ins.opName === "leave") {
         rspWritten = true;
@@ -9363,7 +9598,7 @@ export function emitX64ProofVcs(
     if (p.kind === "int") {
       if (p.min !== null) preAsserts.push("(bvuge " + pTerm + " " + u65ToSmt(p.min, p.sort) + ")");
       if (p.max !== null) preAsserts.push("(bvule " + pTerm + " " + u65ToSmt(p.max, p.sort) + ")");
-    } else {
+    } else if (p.kind === "ptr") {
       ptrBases.push(pTerm);
       if (!p.nullable) preAsserts.push("(not (= " + pTerm + " " + bv64Int(0) + "))");
       let spTerm: string | null = null;
@@ -10019,6 +10254,13 @@ export function emitX64ProofVcs(
     return { ok: true };
   }
 
+  // Promote any FP NaN declarations/constraints created while lowering spec `lets` and `requires`
+  // directly into `baseHeader` / `preAsserts` so every VC (non-vacuity, safety, entry, AND cutpoint) inherits them.
+  for (let i = 0; i < entry.st.decls.length; i++) baseHeader.push(entry.st.decls[i] as string);
+  for (let i = 0; i < entry.st.path.length; i++) preAsserts.push(entry.st.path[i] as string);
+  entry.st.decls.length = 0;
+  entry.st.path.length = 0;
+
   // VC 0: Non-vacuity check (MUST be `sat`; never constrains fold counts to a fixed value)
   const nvLines: string[] = [...baseHeader];
   for (let i = 0; i < preAsserts.length; i++) nvLines.push("(assert " + (preAsserts[i] as string) + ")");
@@ -10157,7 +10399,9 @@ export function emitX64ProofVcs(
     entry.st.codeVa = smtJtCtx.codeVa;
     entry.st.isPie = smtJtCtx.isPie;
   }
-  const entryRun = runAcyclic(insnMap, bytes.length, entry.st, stopOffsets, reqAlignByOffset, fragmentExitSet, calleeCtx, smtJtCtx);
+  const activeFpRm: FpRoundingMode = spec.fpEnv !== undefined && spec.fpEnv !== null ? spec.fpEnv.rounding_mode : "RNE";
+  entry.st.fpRoundingMode = activeFpRm;
+  const entryRun = runAcyclic(insnMap, bytes.length, entry.st, stopOffsets, reqAlignByOffset, fragmentExitSet, calleeCtx, smtJtCtx, fpDecodedByOffset);
   if (!entryRun.ok) return entryRun;
   const entryPreRes = emitPreCallVcs("vc_entry", [], null, entryRun.preCalls);
   if (!entryPreRes.ok) return entryPreRes;
@@ -10666,7 +10910,8 @@ export function emitX64ProofVcs(
         lp.st.codeVa = smtJtCtx.codeVa;
         lp.st.isPie = smtJtCtx.isPie;
       }
-      const lpRun = runAcyclic(insnMap, bytes.length, lp.st, stopOffsets, reqAlignByOffset, fragmentExitSet, calleeCtx, smtJtCtx);
+      lp.st.fpRoundingMode = activeFpRm;
+      const lpRun = runAcyclic(insnMap, bytes.length, lp.st, stopOffsets, reqAlignByOffset, fragmentExitSet, calleeCtx, smtJtCtx, fpDecodedByOffset);
       if (!lpRun.ok) return lpRun;
       const lpPreRes = emitPreCallVcs(`vc_loop_${inv.offset.toString(16)}`, lp.decls, preInvLowered.term, lpRun.preCalls);
       if (!lpPreRes.ok) return lpPreRes;
@@ -11145,6 +11390,7 @@ export function emitCalleeSummaryEntailmentVcs(
         if (p.max !== null) hypLines.push("(assert (bvule " + pt + " " + u65ToSmt(p.max, p.sort) + "))");
         continue;
       }
+      if (p.kind !== "ptr") continue;
       if (!p.nullable) hypLines.push("(assert (not (= " + pt + " " + bv64Int(0) + ")))");
       if (p.spanParam !== null) {
         const sp = rParamTerms.get(p.spanParam);

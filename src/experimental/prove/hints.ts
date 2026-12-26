@@ -76,6 +76,19 @@ export type CalleeSummaryHint = {
   disjointPairs?: readonly [string, string][];
 };
 
+/** Verified or assumed callee summary bound to a wasm function index. */
+export type WasmCalleeSummaryHint = {
+  funcIndex: number;
+  assumed: boolean;
+  spec: RoutineSpec;
+  specSha256: string;
+  hintsSha256: string | null;
+  paramTypes: ("i32" | "i64")[];
+  resultTypes: ("i32" | "i64")[];
+  paramBindings: { param: string; loc: string }[];
+  retBindings: { result: string; loc: string }[];
+};
+
 export type ProofHints = {
   schema: "zerolang-proof-hints-v1";
   target: ProofTarget;
@@ -85,6 +98,8 @@ export type ProofHints = {
   invariants: HintInvariant[];
   /** Verified callee summaries attached programmatically after recursively proving `--callee`/`--callee-tail`. */
   calleeSummaries?: CalleeSummaryHint[];
+  /** Verified or assumed wasm callee summaries attached programmatically from `--callee`. */
+  wasmCalleeSummaries?: WasmCalleeSummaryHint[];
   /** Opt-in sound fixed-point loop auto-framing (default false). */
   autoFrame?: boolean;
   /**
@@ -726,6 +741,44 @@ function inlineHintLetsWithBudget(
       const value = inlineHintLetsWithBudget(expr.value, letMap, budget);
       if (!value.ok) return value;
       return { ok: true, expr: { op: "vec_broadcast_eq", reg: expr.reg, value: value.expr } };
+    }
+    case "fp_bin": {
+      const a = inlineHintLetsWithBudget(expr.a, letMap, budget);
+      if (!a.ok) return a;
+      const b = inlineHintLetsWithBudget(expr.b, letMap, budget);
+      if (!b.ok) return b;
+      return { ok: true, expr: { op: "fp_bin", fpOp: expr.fpOp, sort: expr.sort, rm: expr.rm, a: a.expr, b: b.expr } };
+    }
+    case "fp_fma": {
+      const a = inlineHintLetsWithBudget(expr.a, letMap, budget);
+      if (!a.ok) return a;
+      const b = inlineHintLetsWithBudget(expr.b, letMap, budget);
+      if (!b.ok) return b;
+      const c = inlineHintLetsWithBudget(expr.c, letMap, budget);
+      if (!c.ok) return c;
+      return { ok: true, expr: { op: "fp_fma", sort: expr.sort, rm: expr.rm, a: a.expr, b: b.expr, c: c.expr } };
+    }
+    case "fp_un": {
+      const x = inlineHintLetsWithBudget(expr.x, letMap, budget);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "fp_un", fpOp: expr.fpOp, sort: expr.sort, rm: expr.rm, x: x.expr } };
+    }
+    case "fp_cmp": {
+      const a = inlineHintLetsWithBudget(expr.a, letMap, budget);
+      if (!a.ok) return a;
+      const b = inlineHintLetsWithBudget(expr.b, letMap, budget);
+      if (!b.ok) return b;
+      return { ok: true, expr: { op: "fp_cmp", cmpOp: expr.cmpOp, sort: expr.sort, a: a.expr, b: b.expr } };
+    }
+    case "fp_pred": {
+      const x = inlineHintLetsWithBudget(expr.x, letMap, budget);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "fp_pred", pred: expr.pred, sort: expr.sort, x: x.expr } };
+    }
+    case "fp_cast": {
+      const x = inlineHintLetsWithBudget(expr.x, letMap, budget);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "fp_cast", kind: expr.kind, fromSort: expr.fromSort, toSort: expr.toSort, rm: expr.rm, x: x.expr } };
     }
   }
 }

@@ -141,9 +141,11 @@ the 151-byte pinned CET PIE envelope beginning with `endbr64` at `0x2000`, `leaf
 with the 160-byte pinned AArch64 PIE startup envelope at `0x1000`, `leaf_main` at `0x1100`,
 RW scratch at `0x2000`, `brk #0` trap padding, and non-executable `PT_GNU_STACK`). Template projects also scaffold a default
 `tests/fuzz.json`. `verify-elf` reports `elf.hardening` (`wx`, `nx_stack`, `guard_gaps`,
-`cet_ibt`, `cet_shstk`, `entry_endbr64`) and accepts `--max-bss-bytes`, `--require-guard-gaps`,
+`cet_ibt`, `cet_shstk`, `cet_marker_present`, `cet_runtime_enforced`, `entry_endbr64`) and accepts `--max-bss-bytes`, `--require-guard-gaps`,
 `--cet optional|required`, and `--indirect-targets`. `cet_ibt` and `cet_shstk` are on only
-when every `GNU_PROPERTY_X86_FEATURE_1_AND` entry in the image sets that bit: the entries are
+when every `GNU_PROPERTY_X86_FEATURE_1_AND` entry in the image sets that bit (`cet_marker_present`
+is true iff both static note bits are set; `cet_runtime_enforced` is `"unverified"` because static
+ELF verification does not attest runtime kernel/CPU activation): the entries are
 ANDed across all notes, so notes that disagree leave the feature off, as a loader reads them.
 With `--cet required`, every executable byte offset is scanned for the
 four-byte `endbr64` pattern, including offsets inside another instruction's immediate or
@@ -245,7 +247,7 @@ It binds, at minimum:
 | `app_digest` | digest of the exact accepted image |
 | `intent_digest`, `tests_digest` | digests of the spec the image was accepted against |
 | `parent_digest` | digest of the prior accepted image, or `null` for the first |
-| `verifier` | verifier name and version, plus the policy profile it applied |
+| `verifier` | verifier name and version, policy profile it applied, and optional `build_fingerprint` (omitted when absent) |
 | `target` | ISA and OS profile, e.g. `linux-x86_64` |
 | `abi` | leaf ABI identifier, e.g. `zerolang-leaf-v1` |
 | `results` | per-case pass/fail for public and hidden suites |
@@ -840,13 +842,12 @@ two are different runs with different reports.
   `--ready-fd` when invoking `guest-exec` directly), and relays up to 16 concurrent TCP
   connections to IPv4 `127.0.0.1:G` or IPv6 `[::1]:G`. Inside the guest netns, `guest-exec`
   enforces kernel socket-memory and backlog bounds (`somaxconn = 4`, `tcp_max_syn_backlog = 4`,
-  `tcp_abort_on_overflow = 1`, `tcp_rmem`/`tcp_wmem` capped at 8 KiB, `tcp_max_tw_buckets = 16`,
-  `tcp_fin_timeout = 1`, `socket` restricted to `AF_INET`/`AF_INET6` `SOCK_STREAM`, `setsockopt`
-  trapping `SO_RCVBUF`/`SO_SNDBUF`, `RLIMIT_NOFILE` defaulting to `16` and capped at `32`, and
-  delegated cgroup v2 `memory.max` accounting when available; when no memory cgroup is attached,
-  the worst-case kernel socket buffer memory — including live sockets, queued unaccepted sockets,
-  paired closed closing/orphan buffers, relay sockets, and `TIME_WAIT` buckets — is deducted from
-  the guest's `RLIMIT_AS` budget and runs whose `--rss-bytes` cannot fit it fail closed with
+  `tcp_abort_on_overflow = 1`, `tcp_rmem`/`tcp_wmem` capped at 16 KiB, `socket` restricted to
+  `AF_INET`/`AF_INET6` `SOCK_STREAM`, `setsockopt` trapping `SO_RCVBUF`/`SO_SNDBUF`,
+  `RLIMIT_NOFILE` defaulting to `16` and capped at `32`, and delegated cgroup v2 `memory.max`
+  accounting when available; when no memory cgroup is attached, the worst-case kernel socket
+  buffer memory `fds * (backlog + 2) * 2 * (rmem_max + wmem_max)` is deducted from the guest's
+  `RLIMIT_AS` budget and runs whose `--rss-bytes` cannot fit it fail closed with
   `memory-budget-too-small`).
 - `--max-fds N` sets the guest `RLIMIT_NOFILE` ceiling (default `8`, clamped `[8, 1024]`;
   under `--net`, defaults to `16` and capped at `32`).
@@ -1265,10 +1266,11 @@ reported and fails the range, and a range whose every violation is covered repor
 `waived` with the exceptions that waived them.
 
 `zero verify` also accepts `--jobs <N|auto>` (default `1`; `N` in `1..32` or `auto`) to
-verify independent non-waived authored ranges across worker threads. The parent retains a
-private copy of `app`, checks a post-join SHA-256 of the shared input buffer, and falls back
-to sequential verification on any refusal, worker failure, timeout, or integrity mismatch so
-results match `--jobs 1` byte-for-byte.
+verify independent non-waived authored ranges and placed catalog bundles across worker
+threads (clamping to `1` thread on single-core hosts). The parent retains a private copy of
+`app`, checks a post-join SHA-256 of the shared input buffer, and falls back to sequential
+verification on any refusal, worker failure, timeout, or integrity mismatch so results match
+`--jobs 1` byte-for-byte.
 
 A range is analyzed once. The spans its exceptions cover are indexed before that pass and
 looked up as the pass reaches each instruction, so the number of exceptions does not

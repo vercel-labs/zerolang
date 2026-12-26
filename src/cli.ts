@@ -20,7 +20,7 @@ import {
 } from "./experimental/registry.ts";
 import type { ExperimentalFeature } from "./experimental/registry.ts";
 
-const VERSION = "0.18.1";
+const VERSION = "0.18.2";
 const NAME = "zero";
 const TARGET = "linux-x86_64";
 const LEAF_ABI = "zerolang-leaf-v1";
@@ -40,6 +40,7 @@ const EVALUATOR_COMMANDS: readonly string[] = [
   "verify-wasm-leaf",
   "verify-elf",
   "validate-wasm",
+  "wasm-patch-check",
   "run-leaf",
   "trace-leaf",
   "trace",
