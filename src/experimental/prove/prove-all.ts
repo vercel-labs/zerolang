@@ -1304,6 +1304,19 @@ function parseSingleProveOutcome(
   const profileVal = objGet(obj, "profile");
   const receiptProfile = profileVal !== null ? asString(profileVal) : null;
   const isSmtOnlyProfile = receiptProfile === "smt-only";
+  const solverVal = objGet(obj, "solver");
+  const receiptSolver = solverVal !== null ? asString(solverVal) : null;
+  const solverModeVal = objGet(obj, "solver_mode");
+  const receiptSolverMode = solverModeVal !== null ? asString(solverModeVal) : null;
+  const sealVal = objGet(obj, "seal");
+  const receiptSeal = sealVal !== null ? asString(sealVal) : null;
+  const hasSeal = receiptSeal !== null && /^hmac-sha256:[0-9a-f]{64}$/.test(receiptSeal);
+  const subjectVal = objGet(obj, "subject");
+  const subjectObj = subjectVal !== null ? asObj(subjectVal) : null;
+  const subjectImgVal = subjectObj !== null ? objGet(subjectObj, "image_sha256") : null;
+  const hasSubject = subjectImgVal !== null && isSha256DigestStr(asString(subjectImgVal));
+  const scMemSpansVal = sideChannelObj !== null ? objGet(sideChannelObj, "erased_memory_spans") : null;
+  const scMemSpans = scMemSpansVal !== null && scMemSpansVal.kind === "num" ? scMemSpansVal.value : -1;
 
   const isFunctionalProved =
     !isSmtOnlyProfile &&
@@ -1317,7 +1330,18 @@ function parseSingleProveOutcome(
     !isSmtOnlyProfile &&
     explicitVerdict === "SIDE_CHANNEL_PROVED" &&
     proofMode === "side-channel" &&
-    sideChannelObj !== null;
+    receiptSchema === PROOF_RECEIPT_SCHEMA &&
+    hasSeal &&
+    hasSubject &&
+    sideChannelObj !== null &&
+    receiptSolver !== "none" &&
+    receiptSolverMode !== "none" &&
+    ((receiptSolver === "not_applicable" && receiptSolverMode === "not_applicable" && scMemSpans === 0) ||
+      ((receiptSolver === "z3" || receiptSolver === "bitwuzla" || receiptSolver === "portfolio") &&
+        isSha256DigestStr(vcSetSha) &&
+        isSha256DigestStr(querySetSha) &&
+        vcsArr !== null &&
+        vcsArr.length > 0));
   // Never count EMITTED or UNPROVED (no solver ran) as a passing proof.
   void allowEmitted;
   const passed = res.status === 0 && okBool && (isFunctionalProved || isSideChannelProved);
