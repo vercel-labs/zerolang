@@ -131,3 +131,28 @@ test("Phase 15 release-build.yml builds all 4 native guest-exec helpers (Linux x
     assert.ok(wf.includes(asset), `release-build.yml missing ${asset}`);
   }
 });
+
+test("All 7 promoted xplat-* commands answer --help and -h with exit 0 while keeping default --help untouched", () => {
+  const cmds = [
+    "xplat-abi",
+    "xplat-verify",
+    "xplat-pack",
+    "xplat-verify-image",
+    "xplat-run",
+    "xplat-test",
+    "xplat-qualify",
+  ];
+  for (const cmd of cmds) {
+    const h1 = runCli([cmd, "--help"]);
+    assert.equal(h1.status, 0, `${cmd} --help failed: ${h1.stderr}`);
+    assert.ok(h1.stdout.includes(`Usage: zero ${cmd}`), `${cmd} --help missing usage line`);
+    assert.equal(h1.stderr, "");
+    const h2 = runCli([cmd, "-h"]);
+    assert.equal(h2.status, 0, `${cmd} -h failed: ${h2.stderr}`);
+    assert.equal(h2.stdout, h1.stdout);
+  }
+  const packHelp = runCli(["xplat-pack", "--help"]);
+  assert.ok(packHelp.stdout.includes("--rodata <file>"));
+  assert.ok(packHelp.stdout.includes("--rodata-hex <hex>"));
+  assert.ok(packHelp.stdout.includes("--slots <csv>"));
+});

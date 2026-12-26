@@ -125,6 +125,25 @@ function jsonOutcome(status: number, jsonText: string): XplatCliOutcome {
   };
 }
 
+function helpOutcome(usageLine: string, flags: readonly string[]): XplatCliOutcome {
+  const lines = [usageLine, "", "Flags:"];
+  for (let i = 0; i < flags.length; i++) lines.push("  " + flags[i]!);
+  lines.push("", "Exit codes: 0 pass, 1 refusal/failure, 2 usage error.");
+  return {
+    status: XPLAT_CLI_EXIT_OK,
+    json: null,
+    text: lines.join("\n") + "\n",
+    error: "",
+  };
+}
+
+function hasHelpFlag(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--help" || args[i] === "-h") return true;
+  }
+  return false;
+}
+
 type ParsedXplatFlags = {
   readonly values: Map<string, string[]>;
   readonly booleans: Set<string>;
@@ -313,6 +332,14 @@ function parseStdinBytes(
 
 /** `xplat-abi`: read-only host-ABI slot, offset, flag, errno, and HostContext reference helper. */
 export function runXplatAbiCommand(args: readonly string[]): XplatCliOutcome {
+  if (hasHelpFlag(args)) {
+    return helpOutcome("Usage: zero xplat-abi [--slot <name|index>] [--compact]", [
+      "--slot <name|index>   Print one host slot's exact negative offset and signature",
+      "--compact             Single-line compact JSON output (or ZERO_OUTPUT=compact)",
+      "--no-compact          Full JSON output",
+      "--help, -h            Show this help",
+    ]);
+  }
   const allowed = new Set(["--slot", "--compact", "--no-compact", "--json"]);
   const p = parseXplatArgs(args, allowed);
   if (!p.ok) return usageErr(p.error);
@@ -390,6 +417,21 @@ export function runXplatAbiCommand(args: readonly string[]): XplatCliOutcome {
 
 /** `xplat-verify`: verifies an OS-free portable `.hex` core (`verifyCore` + `verifyWriteSafety`). */
 export function runXplatVerifyCommand(args: readonly string[]): XplatCliOutcome {
+  if (hasHelpFlag(args)) {
+    return helpOutcome(
+      "Usage: zero xplat-verify --isa x86_64|aarch64 --file <core.hex> [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--entry core-program|leaf] [--compact]",
+      [
+        "--isa x86_64|aarch64      Target ISA",
+        "--file <core.hex>         OS-free portable hex core file",
+        "--slots <csv>             Comma-separated allowed host slot names (e.g. host_exit,host_read,host_write)",
+        "--rodata <file>           Optional raw binary rodata file (mapped at core_base + 0x14000, <= 16 KiB)",
+        "--rodata-hex <hex>        Optional inline hex rodata bytes",
+        "--entry core-program|leaf Entry mode (default: core-program)",
+        "--compact / --no-compact  Toggle compact JSON",
+        "--help, -h                Show this help",
+      ],
+    );
+  }
   const allowed = new Set([
     "--isa",
     "--file",
@@ -615,6 +657,22 @@ function packForNativeTarget(
 
 /** `xplat-pack`: packs an OS-free core into an ELF64 PIE, Mach-O 64 PIE, or PE32+ executable. */
 export function runXplatPackCommand(args: readonly string[]): XplatCliOutcome {
+  if (hasHelpFlag(args)) {
+    return helpOutcome(
+      "Usage: zero xplat-pack --target <id> --file <core.hex> --out <path> [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--receipt <path>] [--compact]",
+      [
+        "--target <id>             linux-x86_64 | darwin-aarch64 | win32-x86_64 | win32-aarch64",
+        "--file <core.hex>         OS-free portable hex core file",
+        "--out <path>              Output executable path (written atomically)",
+        "--slots <csv>             Comma-separated allowed host slot names",
+        "--rodata <file>           Optional raw binary rodata file (mapped at core_base + 0x14000, <= 16 KiB)",
+        "--rodata-hex <hex>        Optional inline hex rodata bytes",
+        "--receipt <path>          Optional output path for portable JSON receipt",
+        "--compact / --no-compact  Toggle compact JSON",
+        "--help, -h                Show this help",
+      ],
+    );
+  }
   const allowed = new Set([
     "--target",
     "--file",
@@ -713,6 +771,21 @@ export function runXplatPackCommand(args: readonly string[]): XplatCliOutcome {
 
 /** `xplat-verify-image`: exact byte-for-byte re-derivation verification for a packed container. */
 export function runXplatVerifyImageCommand(args: readonly string[]): XplatCliOutcome {
+  if (hasHelpFlag(args)) {
+    return helpOutcome(
+      "Usage: zero xplat-verify-image --target <id> --file <core.hex> --image <path> [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--compact]",
+      [
+        "--target <id>             linux-x86_64 | darwin-aarch64 | win32-x86_64 | win32-aarch64",
+        "--file <core.hex>         OS-free portable hex core file",
+        "--image <path>            Packed binary to verify by exact byte-for-byte re-derivation",
+        "--slots <csv>             Comma-separated allowed host slot names",
+        "--rodata <file>           Optional raw binary rodata file",
+        "--rodata-hex <hex>        Optional inline hex rodata bytes",
+        "--compact / --no-compact  Toggle compact JSON",
+        "--help, -h                Show this help",
+      ],
+    );
+  }
   const allowed = new Set([
     "--target",
     "--file",
@@ -1320,6 +1393,27 @@ function executePortableCoreOnce(opts: {
 
 /** `xplat-run`: runs a verified portable `.hex` core natively or in the virtual host emulator. */
 export function runXplatRunCommand(args: readonly string[]): XplatCliOutcome {
+  if (hasHelpFlag(args)) {
+    return helpOutcome(
+      "Usage: zero xplat-run --target <id> --file <core.hex> [--mode auto|native|emu] [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--stdin <str>|--stdin-hex <hex>] [--arg <val>...] [--timeout-ms <ms>]",
+      [
+        "--target <id>             linux-x86_64 | darwin-aarch64 | win32-x86_64 | win32-aarch64",
+        "--file <core.hex>         OS-free portable hex core file",
+        "--mode auto|native|emu    Execution mode (emu supports aarch64 virtual host)",
+        "--slots <csv>             Comma-separated allowed host slot names",
+        "--rodata <file>           Optional raw binary rodata file",
+        "--rodata-hex <hex>        Optional inline hex rodata bytes",
+        "--stdin <str>             Optional UTF-8 stdin text",
+        "--stdin-hex <hex>         Optional binary stdin bytes (hex)",
+        "--arg <val>               Repeatable argv[1..] argument",
+        "--timeout-ms <ms>         Execution timeout in milliseconds (default: 5000)",
+        "--seatbelt                Enable macOS Seatbelt profile (darwin-aarch64)",
+        "--unverified              Allow unverified execution in --mode emu only (refused natively on macOS/Windows)",
+        "--compact / --no-compact  Toggle compact JSON",
+        "--help, -h                Show this help",
+      ],
+    );
+  }
   const allowed = new Set([
     "--file",
     "--target",
@@ -1416,6 +1510,24 @@ type PortableTestCaseVerdict = {
 
 /** `xplat-test`: executes a `tests/public.json`-style case suite against a portable `.hex` core. */
 export function runXplatTestCommand(args: readonly string[]): XplatCliOutcome {
+  if (hasHelpFlag(args)) {
+    return helpOutcome(
+      "Usage: zero xplat-test --target <id> --file <core.hex> --cases <cases.json> [--mode auto|native|emu] [--slots <csv>] [--rodata <file>|--rodata-hex <hex>] [--timeout-ms <ms>]",
+      [
+        "--target <id>             linux-x86_64 | darwin-aarch64 | win32-x86_64 | win32-aarch64",
+        "--file <core.hex>         OS-free portable hex core file",
+        "--cases <cases.json>      JSON file with { \"cases\": [{ name, argv?, stdin?|stdin_hex?, stdout?, exit? }] }",
+        "--mode auto|native|emu    Execution mode (emu supports aarch64 virtual host)",
+        "--slots <csv>             Comma-separated allowed host slot names",
+        "--rodata <file>           Optional raw binary rodata file",
+        "--rodata-hex <hex>        Optional inline hex rodata bytes",
+        "--timeout-ms <ms>         Per-case timeout in milliseconds (default: 5000)",
+        "--seatbelt                Enable macOS Seatbelt profile (darwin-aarch64)",
+        "--compact / --no-compact  Toggle compact JSON",
+        "--help, -h                Show this help",
+      ],
+    );
+  }
   const allowed = new Set([
     "--file",
     "--cases",
@@ -1604,6 +1716,14 @@ export function runXplatTestCommand(args: readonly string[]): XplatCliOutcome {
 
 /** `xplat-qualify`: qualifies native `self_verified` catalog bundles under `verify-core`. */
 export function runXplatQualifyCommand(args: readonly string[]): XplatCliOutcome {
+  if (hasHelpFlag(args)) {
+    return helpOutcome("Usage: zero xplat-qualify [--catalog <dir>] [--id <prefix>] [--compact]", [
+      "--catalog <dir>           Catalog root directory (default: catalog)",
+      "--id <prefix>             Optional bundle ID filter",
+      "--compact / --no-compact  Toggle compact JSON",
+      "--help, -h                Show this help",
+    ]);
+  }
   const allowed = new Set(["--catalog", "--id", "--compact", "--no-compact", "--json"]);
   const p = parseXplatArgs(args, allowed);
   if (!p.ok) return usageErr(p.error);
