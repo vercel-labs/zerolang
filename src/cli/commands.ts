@@ -2029,6 +2029,17 @@ type DisassembleInsnEntry = {
   text: string;
 };
 
+function formatRebasedHex(value: number): string {
+  return value < 0 ? "-0x" + (-value).toString(16) : "0x" + value.toString(16);
+}
+
+function rebaseBranchOperands(operands: string, rebasedTarget: number): string {
+  const targetText = formatRebasedHex(rebasedTarget);
+  const comma = operands.lastIndexOf(", ");
+  if (comma === -1) return targetText;
+  return operands.slice(0, comma + 2) + targetText;
+}
+
 /** `zero disassemble`: read-only disassembly of hex bytes or an ELF64 function symbol. */
 function disassembleCommand(args: Args): number {
   const mode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
@@ -2208,15 +2219,20 @@ function disassembleCommand(args: Args): number {
   const instructions: DisassembleInsnEntry[] = [];
   for (let i = 0; i < oracle.insns.length; i++) {
     const insn = oracle.insns[i]!;
+    const dec = decoded.insns[i];
     const addr = baseAddr + insn.offset;
-    const text = insn.operands.length > 0 ? insn.mnemonic + " " + insn.operands : insn.mnemonic;
+    const operands =
+      baseAddr !== 0 && dec !== undefined && dec.branchTarget !== null
+        ? rebaseBranchOperands(insn.operands, baseAddr + dec.branchTarget)
+        : insn.operands;
+    const text = operands.length > 0 ? insn.mnemonic + " " + operands : insn.mnemonic;
     instructions.push({
       offset: insn.offset,
       address: "0x" + addr.toString(16),
       length: insn.length,
       bytesHex: insn.bytesHex,
       mnemonic: insn.mnemonic,
-      operands: insn.operands,
+      operands,
       text,
     });
   }

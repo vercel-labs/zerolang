@@ -237,3 +237,64 @@ test("zero disassemble: usage errors and fail-closed undecodable bytes", () => {
   assert.equal(bad.status, 1);
   assert.equal((JSON.parse(bad.stdout) as { ok: boolean }).ok, false);
 });
+
+test("zero disassemble rebases direct branch operands when base address is nonzero", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zero-disasm-rebase-"));
+  try {
+    // x86-64: 0x0: eb 02 (jmp +2 -> 0x4); 0x2: 31 c0 (xor eax, eax); 0x4: c3 (ret)
+    const x64Base = runCli(["disassemble", "--hex", "eb 02 31 c0 c3", "--base", "0x401000"]);
+    assert.equal(x64Base.status, 0, x64Base.stderr + x64Base.stdout);
+    const x64Json = JSON.parse(x64Base.stdout) as {
+      ok: boolean;
+      instructions: Array<{ address: string; operands: string; text: string }>;
+    };
+    assert.equal(x64Json.ok, true);
+    assert.equal(x64Json.instructions[0]?.address, "0x401000");
+    assert.equal(x64Json.instructions[0]?.operands, "0x401004");
+    assert.equal(x64Json.instructions[0]?.text, "jmp 0x401004");
+    assert.equal(x64Json.instructions[2]?.address, "0x401004");
+
+    // AArch64: 0x0: cbz x0, +8 (-> 0x8); 0x4: mov x0, #1; 0x8: ret
+    // cbz x0, #8 = 0xb4000040 -> 40 00 00 b4
+    // mov x0, #1 = 0xd2800020 -> 20 00 80 d2
+    // ret        = 0xd65f03c0 -> c0 03 5f d6
+    const armBase = runCli([
+      "disassemble",
+      "--target",
+      "linux-aarch64",
+      "--hex",
+      "40 00 00 b4 20 00 80 d2 c0 03 5f d6",
+      "--base",
+      "0x2000",
+    ]);
+    assert.equal(armBase.status, 0, armBase.stderr + armBase.stdout);
+    const armJson = JSON.parse(armBase.stdout) as {
+      ok: boolean;
+      instructions: Array<{ address: string; operands: string; text: string }>;
+    };
+    assert.equal(armJson.ok, true);
+    assert.equal(armJson.instructions[0]?.address, "0x2000");
+    assert.equal(armJson.instructions[0]?.operands, "x0, 0x2008");
+    assert.equal(armJson.instructions[0]?.text, "cbz x0, 0x2008");
+    assert.equal(armJson.instructions[2]?.address, "0x2008");
+
+    // Dynamic ELF64 x86-64 symbol at vaddr 0x1000 with direct jcc:
+    // 0x1000: 85 ff (test edi, edi); 0x1002: 74 02 (je +2 -> 0x1006); 0x1004: 31 c0 (xor eax, eax); 0x1006: c3 (ret)
+    const elfCode = [0x85, 0xff, 0x74, 0x02, 0x31, 0xc0, 0xc3];
+    const elfPath = join(dir, "branch_x64.elf");
+    writeFileSync(elfPath, buildDynamicElf(62, elfCode, [{ name: "branch_fn", vaddr: 0x1000, size: elfCode.length }], 0x1000));
+    const elfRes = runCli(["disassemble", "--elf", elfPath, "--symbol", "branch_fn"]);
+    assert.equal(elfRes.status, 0, elfRes.stderr + elfRes.stdout);
+    const elfJson = JSON.parse(elfRes.stdout) as {
+      ok: boolean;
+      instructions: Array<{ address: string; operands: string; text: string }>;
+    };
+    assert.equal(elfJson.ok, true);
+    assert.equal(elfJson.instructions[1]?.address, "0x1002");
+    assert.equal(elfJson.instructions[1]?.operands, "0x1006");
+    assert.equal(elfJson.instructions[1]?.text, "je 0x1006");
+    assert.equal(elfJson.instructions[3]?.address, "0x1006");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
