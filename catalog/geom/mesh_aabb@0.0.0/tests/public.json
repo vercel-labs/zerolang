@@ -1,0 +1,53 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty_mesh",
+      "buffers": {
+        "positions": "000000000000000000000000",
+        "aabb_out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "positions": { "buffer": "positions", "offset": 0, "len": 0 },
+        "n_verts": 0,
+        "aabb_out": { "buffer": "aabb_out", "offset": 0, "len": 24 }
+      },
+      "returns": { "ok": 0 },
+      "post": {
+        "aabb_out": "000000000000000000000000000000000000000000000000"
+      }
+    },
+    {
+      "name": "single_vertex",
+      "buffers": {
+        "positions": "0000803f000000c000004040",
+        "aabb_out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "positions": { "buffer": "positions", "offset": 0, "len": 12 },
+        "n_verts": 1,
+        "aabb_out": { "buffer": "aabb_out", "offset": 0, "len": 24 }
+      },
+      "returns": { "ok": 1 },
+      "post": {
+        "aabb_out": "0000803f000000c0000040400000803f000000c000004040"
+      }
+    },
+    {
+      "name": "seven_vertices_unrolled_and_tail",
+      "buffers": {
+        "positions": "0000803f0000004000004040000080bf0000a040000000c000000040000040c00000803f0000c040000000000000a0c0000080c00000803f0000c040000000000000e0400000000000004040000080c000000040",
+        "aabb_out": "000000000000000000000000000000000000000000000000"
+      },
+      "params": {
+        "positions": { "buffer": "positions", "offset": 0, "len": 84 },
+        "n_verts": 7,
+        "aabb_out": { "buffer": "aabb_out", "offset": 0, "len": 24 }
+      },
+      "returns": { "ok": 1 },
+      "post": {
+        "aabb_out": "000080c0000080c00000a0c00000c0400000e0400000c040"
+      }
+    }
+  ]
+}
