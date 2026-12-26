@@ -617,7 +617,7 @@ export function buildProjectCoverageMap(project: Project, options: ProjectMapOpt
     }
     for (let i = 0; i < project.file.ranges.length; i++) {
       const range = project.file.ranges[i] as RangeSpec;
-      if (range.catalog !== undefined) continue;
+      if (range.catalog !== undefined || range.kind === "data") continue;
       const bytes = usedBytes(project.app, range);
       if (bytes.length === 0) continue;
       const callerVaRes = resolveProjectRangeVa(project.app, range.file_offset, bytes.length);
@@ -651,6 +651,9 @@ export function buildProjectCoverageMap(project: Project, options: ProjectMapOpt
 
   for (let i = 0; i < project.file.ranges.length; i++) {
     const range = project.file.ranges[i] as RangeSpec;
+    if (range.kind === "data") {
+      continue;
+    }
     if (rangeFilter !== null && range.range_id !== rangeFilter) {
       continue;
     }

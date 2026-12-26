@@ -7,6 +7,8 @@ import { join } from "node:path";
 
 import { readBundle } from "../src/catalog/place.ts";
 import { resolveProjectRangeVa } from "../src/verify/elf.ts";
+import { buildProjectCoverageMap } from "../src/coverage/map.ts";
+import { loadProject } from "../src/project/project.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const CLI = join(ROOT, "src", "cli.ts");
@@ -650,6 +652,69 @@ test("security regression: ELF per-range call verification resolves caller and c
     const ambig = resolveProjectRangeVa(overlapElf, callerOff, goodCaller.length);
     assert.equal(ambig.ok, false);
     if (ambig.ok === false) assert.equal(ambig.code, "elf-range-ambiguous");
+
+    // Review regression (`src/coverage/map.ts`): a valid ELF project with a `data` range
+    // maps cleanly under `zero coverage` without attempting to decode the data range as code.
+    const covProj = join(dir, "elf-data-cov");
+    const covCode = [0xb8, 0x2a, 0x00, 0x00, 0x00, 0xc3]; // mov eax, 42; ret
+    const covData = [0xde, 0xad, 0xbe, 0xef, 0xff, 0xff, 0x06, 0x07]; // non-instruction data bytes
+    const covCodeOff = 0x1000;
+    const covDataOff = 0x2000;
+    const covHdr = 64 + 56 * 3;
+    const covElf = new Array<number>(covDataOff + covData.length).fill(0);
+    const covHeaderBytes = [
+      0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0, 0, 0, 0, 0, 0, 0, 0,
+      ...u16le(2), ...u16le(62), ...u32le(1),
+      ...u64le(0x401000), ...u64le(64), ...u64le(0), ...u32le(0),
+      ...u16le(64), ...u16le(56), ...u16le(3), ...u16le(0), ...u16le(0), ...u16le(0),
+      ...u32le(1), ...u32le(5), ...u64le(covCodeOff), ...u64le(0x401000), ...u64le(0x401000),
+      ...u64le(covCode.length), ...u64le(covCode.length), ...u64le(0x1000),
+      ...u32le(1), ...u32le(4), ...u64le(covDataOff), ...u64le(0x402000), ...u64le(0x402000),
+      ...u64le(covData.length), ...u64le(covData.length), ...u64le(0x1000),
+      ...u32le(0x6474e551), ...u32le(6), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(16),
+    ];
+    for (let k = 0; k < covHeaderBytes.length; k++) covElf[k] = covHeaderBytes[k] as number;
+    for (let k = 0; k < covCode.length; k++) covElf[covCodeOff + k] = covCode[k] as number;
+    for (let k = 0; k < covData.length; k++) covElf[covDataOff + k] = covData[k] as number;
+    assert.equal(covHdr, covHeaderBytes.length);
+    assert.equal(
+      runCli([
+        "create", covProj,
+        "--abi", "zerolang-module-v1",
+        "--range", `entry:${String(covCodeOff)}:${String(covCode.length)}`,
+        "--leaf", "b8 2a 00 00 00 c3",
+      ]).status,
+      0,
+    );
+    writeFileSync(join(covProj, "app"), Buffer.from(covElf));
+    const covPf = JSON.parse(readFileSync(join(covProj, "project.json"), "utf8")) as {
+      ranges: Array<Record<string, unknown>>;
+    };
+    covPf.ranges.push({
+      range_id: "rodata_tbl",
+      kind: "data",
+      file_offset: covDataOff,
+      capacity: covData.length,
+      used_length: covData.length,
+      allowed_edges: [],
+      disallowed_opcodes: [],
+    });
+    writeFileSync(join(covProj, "project.json"), JSON.stringify(covPf, null, 2) + "\n", "utf8");
+    rmSync(join(covProj, "current.json"), { force: true });
+    rmSync(join(covProj, "revisions"), { recursive: true, force: true });
+    const covLoaded = loadProject(covProj);
+    assert.equal(covLoaded.ok, true);
+    if (covLoaded.ok) {
+      const covMapRes = buildProjectCoverageMap(covLoaded.project, { layout: "standalone" });
+      assert.equal(covMapRes.ok, true, covMapRes.ok ? "" : `${covMapRes.code}: ${covMapRes.message}`);
+      if (covMapRes.ok) {
+        assert.deepEqual(
+          covMapRes.map.routines.map((r) => r.range_id),
+          ["entry"],
+          "project coverage map must include only executable code ranges and skip data ranges",
+        );
+      }
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
