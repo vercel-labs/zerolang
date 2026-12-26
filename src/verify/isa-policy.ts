@@ -437,6 +437,17 @@ const SSE_MNEMONICS: ReadonlySet<string> = new Set([
   "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
   "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd",
   "packsswb", "packssdw", "packuswb",
+  // SSE3 / SSSE3 / SSE4.1 / SSE4.2
+  "lddqu", "movddup", "movsldup", "movshdup",
+  "phaddw", "phaddd", "phsubw", "phsubd", "pmaddubsw",
+  "psignb", "psignw", "psignd", "pabsb", "pabsw", "pabsd",
+  "palignr", "pblendw", "ptest",
+  "pcmpeqq", "pcmpgtq", "packusdw",
+  "pminsb", "pminsd", "pminuw", "pminud",
+  "pmaxsb", "pmaxsd", "pmaxuw", "pmaxud",
+  "pmulld",
+  "pmovsxbw", "pmovsxbd", "pmovsxbq", "pmovsxwd", "pmovsxwq", "pmovsxdq",
+  "pmovzxbw", "pmovzxbd", "pmovzxbq", "pmovzxwd", "pmovzxwq", "pmovzxdq",
 ]);
 
 function splitTopLevelCommas(text: string): string[] {
@@ -732,14 +743,47 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
     "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd",
   ], ["reg", "mem"], simdFpHavoc);
 
-  // SSSE3 pshufb: stays admitted in zerolang-simd-v1 / zerolang-module-v1 until zerolang-sse4-v1 ships,
-  // while already tagged with its true requiredCpuLevel ("x86-64-v2").
+  // SSSE3 pshufb: stays admitted in zerolang-simd-v1 / zerolang-module-v1 for backward
+  // compatibility while tagged with its true requiredCpuLevel ("x86-64-v2") and lifted
+  // to the exact 128-bit IR / QF_BV tier.
   addForms(m, "sse", ["pshufb"], ["reg", "mem"], {
     verifyProfileMin: "zerolang-simd-v1",
     requiredCpuLevel: "x86-64-v2",
-    proveExact: false,
+    proveExact: true,
     ctEligible: true,
   });
+
+  // SSE3 / SSSE3 / SSE4.1 / SSE4.2 (`zerolang-sse4-v1`, requires x86-64-v2).
+  const sse4Exact: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-sse4-v1",
+    requiredCpuLevel: "x86-64-v2",
+    proveExact: true,
+    ctEligible: true,
+  };
+  const sse4Havoc: FormPolicyEntry = {
+    verifyProfileMin: "zerolang-sse4-v1",
+    requiredCpuLevel: "x86-64-v2",
+    proveExact: false,
+    ctEligible: true,
+  };
+  addForms(m, "sse", ["lddqu"], ["mem"], sse4Exact);
+  addForms(m, "sse", [
+    "palignr", "ptest",
+    "pminsb", "pminsd", "pminuw", "pminud",
+    "pmaxsb", "pmaxsd", "pmaxuw", "pmaxud",
+    "pmulld", "pcmpeqq", "pcmpgtq", "packusdw",
+    "pmovzxwd",
+  ], ["reg", "mem"], sse4Exact);
+  addForms(m, "sse", [
+    "movddup", "movsldup", "movshdup",
+    "phaddw", "phaddd", "phsubw", "phsubd", "pmaddubsw",
+    "psignb", "psignw", "psignd", "pabsb", "pabsw", "pabsd",
+    "pmovsxbw", "pmovsxbd", "pmovsxbq", "pmovsxwd", "pmovsxwq", "pmovsxdq",
+    "pmovzxbw", "pmovzxbd", "pmovzxbq", "pmovzxwq", "pmovzxdq",
+    "pblendw",
+  ], ["reg", "mem"], sse4Havoc);
+  // SSE4.2 CRC32 (GPR instruction; absent from Intel ID 768547 so variable-time in CT tables)
+  addForms(m, "base", ["crc32"], ["reg", "mem"], sse4Exact);
 
   // Scalar bitscan bsf/bsr promoted to exact tier under zerolang-simd-v1 (baseline x86-64-v1)
   addForms(m, "base", ["bsf", "bsr"], ["reg", "mem"], {
@@ -749,7 +793,7 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
     ctEligible: true,
   });
   addForms(m, "base", ["popcnt"], ["reg", "mem"], {
-    verifyProfileMin: "zerolang-avx2-v1",
+    verifyProfileMin: "zerolang-sse4-v1",
     requiredCpuLevel: "x86-64-v2",
     proveExact: true,
     ctEligible: true,

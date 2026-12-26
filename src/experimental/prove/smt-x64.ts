@@ -750,6 +750,7 @@ function irExprWidth(expr: IrExpr): number {
       return expr.gprWidth;
     case "bzhi":
     case "popcnt":
+    case "crc32":
     case "bitscan":
     case "bmiUnary":
       return expr.width;
@@ -1810,6 +1811,23 @@ function lowerIrExpr(
         terms = next;
       }
       return terms[0] as string;
+    }
+    case "crc32": {
+      const accRaw = lowerIrExpr(s, preFlags, tmps, expr.acc);
+      const srcRaw = lowerIrExpr(s, preFlags, tmps, expr.src);
+      if (accRaw === null || srcRaw === null) return null;
+      const accFull = bindBv(s, expr.width, accRaw);
+      let crc = expr.width === 64 ? bindBv(s, 32, "((_ extract 31 0) " + accFull + ")") : accFull;
+      const src = bindBv(s, expr.srcWidth, srcRaw);
+      // Exact IEEE CRC-32C (Castagnoli, reflected polynomial 0x82f63b78), LSB-first over srcWidth bits.
+      for (let i = 0; i < expr.srcWidth; i++) {
+        const sBit = "((_ extract " + String(i) + " " + String(i) + ") " + src + ")";
+        const cBit = "((_ extract 0 0) " + crc + ")";
+        const shifted = "(bvlshr " + crc + " #x00000001)";
+        const feedback = "(ite (= (bvxor " + cBit + " " + sBit + ") #b1) #x82f63b78 #x00000000)";
+        crc = bindBv(s, 32, "(bvxor " + shifted + " " + feedback + ")");
+      }
+      return expr.width === 64 ? "((_ zero_extend 32) " + crc + ")" : crc;
     }
   }
 }
