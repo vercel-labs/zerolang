@@ -99,6 +99,45 @@ export type ParseResult =
     }
   | { ok: false; error: ParseError };
 
+/** Lookup table mapping ASCII code units to 0..15 for hex digits and -1 otherwise. */
+const HEX_NIBBLE: Int8Array = buildHexNibbleTable();
+
+function buildHexNibbleTable(): Int8Array {
+  const table = new Int8Array(128);
+  for (let i = 0; i < 128; i++) {
+    table[i] = -1;
+  }
+  for (let i = 0; i <= 9; i++) {
+    table[0x30 + i] = i;
+  }
+  for (let i = 0; i < 6; i++) {
+    table[0x41 + i] = 10 + i;
+    table[0x61 + i] = 10 + i;
+  }
+  return table;
+}
+
+/** Matches ECMAScript `/\s/` and `String.prototype.trim()` for every UTF-16 code unit. */
+function isWhitespace(cc: number): boolean {
+  if (cc === 0x20 || cc === 0x09 || cc === 0x0d || cc === 0x0a || cc === 0x0b || cc === 0x0c) {
+    return true;
+  }
+  if (cc < 0x80) {
+    return false;
+  }
+  return (
+    cc === 0xa0 ||
+    cc === 0xfeff ||
+    cc === 0x1680 ||
+    (cc >= 0x2000 && cc <= 0x200a) ||
+    cc === 0x2028 ||
+    cc === 0x2029 ||
+    cc === 0x202f ||
+    cc === 0x205f ||
+    cc === 0x3000
+  );
+}
+
 function makeLineError(code: ParseErrorCode, line: number, text: string, detail: string): ParseError {
   return { code, line, text, message: code + " on line " + String(line) + ": " + detail };
 }
@@ -108,15 +147,14 @@ function makeLineError(code: ParseErrorCode, line: number, text: string, detail:
  * -1 when the line has none. `#` is a comment introducer like `;` and carries no bytes.
  */
 export function commentIndex(line: string): number {
-  const semicolon = line.indexOf(";");
-  const hash = line.indexOf("#");
-  if (semicolon < 0) {
-    return hash;
+  const len = line.length;
+  for (let i = 0; i < len; i++) {
+    const cc = line.charCodeAt(i);
+    if (cc === 0x3b || cc === 0x23) {
+      return i;
+    }
   }
-  if (hash < 0) {
-    return semicolon;
-  }
-  return semicolon < hash ? semicolon : hash;
+  return -1;
 }
 
 /** A line split at its first comment character. `comment` is trimmed and has no marker. */
@@ -136,6 +174,13 @@ type WordOrderRead = { kind: "none" } | { kind: "set"; value: WordOrder } | { ki
 
 /** Reads one annotation as a `word-order:` declaration, or reports that it is not one. */
 function readWordOrder(comment: string): WordOrderRead {
+  if (comment.length < 10) {
+    return { kind: "none" };
+  }
+  const first = comment.charCodeAt(0);
+  if (first !== 0x77 && first !== 0x57) {
+    return { kind: "none" };
+  }
   const colon = comment.indexOf(":");
   const head = (colon < 0 ? comment : comment.slice(0, colon)).trim().toLowerCase();
   if (head !== "word-order") {
@@ -148,38 +193,67 @@ function readWordOrder(comment: string): WordOrderRead {
   return { kind: "bad", value };
 }
 
-function appendWord(out: number[], token: string): void {
-  let index = token.length - 2;
-  while (index >= 0) {
-    out.push(parseInt(token.slice(index, index + 2), 16));
-    index -= 2;
-  }
-}
-
-function parseTokens(
-  text: string,
+function parseTokensSlice(
+  line: string,
+  start: number,
+  end: number,
   lineNumber: number,
   wordOrder: WordOrder,
   out: number[],
 ): ParseError | null {
-  const tokens = text.split(/\s+/);
-  for (let t = 0; t < tokens.length; t++) {
-    const token = tokens[t] as string;
-    if (token.length === 0) {
-      continue;
+  let pos = start;
+  while (pos < end) {
+    while (pos < end && isWhitespace(line.charCodeAt(pos))) {
+      pos += 1;
     }
-    if (/^[0-9a-fA-F]+$/.test(token) === false) {
+    if (pos >= end) {
+      break;
+    }
+    const tokStart = pos;
+    let validHex = true;
+    while (pos < end) {
+      const cc = line.charCodeAt(pos);
+      if (isWhitespace(cc)) {
+        break;
+      }
+      if (cc >= 128 || (HEX_NIBBLE[cc] as number) < 0) {
+        validHex = false;
+      }
+      pos += 1;
+    }
+    const tokLen = pos - tokStart;
+    if (!validHex) {
+      const token = line.slice(tokStart, pos);
       return makeLineError("bad-hex", lineNumber, token, token);
     }
     if (wordOrder === "le32") {
-      if (token.length === 2) {
-        out.push(parseInt(token, 16));
+      if (tokLen === 2) {
+        const b =
+          ((HEX_NIBBLE[line.charCodeAt(tokStart)] as number) << 4) |
+          (HEX_NIBBLE[line.charCodeAt(tokStart + 1)] as number);
+        out.push(b);
         continue;
       }
-      if (token.length === 8) {
-        appendWord(out, token);
+      if (tokLen === 8) {
+        const b0 =
+          ((HEX_NIBBLE[line.charCodeAt(tokStart + 6)] as number) << 4) |
+          (HEX_NIBBLE[line.charCodeAt(tokStart + 7)] as number);
+        const b1 =
+          ((HEX_NIBBLE[line.charCodeAt(tokStart + 4)] as number) << 4) |
+          (HEX_NIBBLE[line.charCodeAt(tokStart + 5)] as number);
+        const b2 =
+          ((HEX_NIBBLE[line.charCodeAt(tokStart + 2)] as number) << 4) |
+          (HEX_NIBBLE[line.charCodeAt(tokStart + 3)] as number);
+        const b3 =
+          ((HEX_NIBBLE[line.charCodeAt(tokStart)] as number) << 4) |
+          (HEX_NIBBLE[line.charCodeAt(tokStart + 1)] as number);
+        out.push(b0);
+        out.push(b1);
+        out.push(b2);
+        out.push(b3);
         continue;
       }
+      const token = line.slice(tokStart, pos);
       return makeLineError(
         "bad-word",
         lineNumber,
@@ -188,13 +262,17 @@ function parseTokens(
           'declares "# word-order: le32", so write 8 hex digits per word or 2 per byte',
       );
     }
-    if (token.length % 2 !== 0) {
+    if ((tokLen & 1) !== 0) {
+      const token = line.slice(tokStart, pos);
       return makeLineError("odd-digit", lineNumber, token, token);
     }
-    let index = 0;
-    while (index < token.length) {
-      out.push(parseInt(token.slice(index, index + 2), 16));
-      index += 2;
+    let idx = tokStart;
+    while (idx < pos) {
+      const byte =
+        ((HEX_NIBBLE[line.charCodeAt(idx)] as number) << 4) |
+        (HEX_NIBBLE[line.charCodeAt(idx + 1)] as number);
+      out.push(byte);
+      idx += 2;
     }
   }
   return null;
@@ -206,16 +284,23 @@ function parseTokens(
  */
 export function parseHexSource(text: string): ParseSourceResult {
   const sourceLines = text.split("\n");
-  const bodies: string[] = [];
-  const annotations: string[] = [];
+  const lineCount = sourceLines.length;
+  const commentPositions = new Int32Array(lineCount);
+  const annotations: string[] = new Array<string>(lineCount);
   let wordOrder: WordOrder = "bytes";
   let wordOrderLine = 0;
 
-  for (let i = 0; i < sourceLines.length; i++) {
-    const split = splitComment(sourceLines[i] as string);
-    bodies.push(split.body);
-    annotations.push(split.comment);
-    const read = readWordOrder(split.comment);
+  for (let i = 0; i < lineCount; i++) {
+    const raw = sourceLines[i] as string;
+    const at = commentIndex(raw);
+    commentPositions[i] = at;
+    if (at < 0) {
+      annotations[i] = "";
+      continue;
+    }
+    const comment = raw.slice(at + 1).trim();
+    annotations[i] = comment;
+    const read = readWordOrder(comment);
     if (read.kind === "none") {
       continue;
     }
@@ -255,45 +340,85 @@ export function parseHexSource(text: string): ParseSourceResult {
   }
 
   const bytes: number[] = [];
-  const parsedLines: ParsedHexLine[] = [];
-  for (let i = 0; i < sourceLines.length; i++) {
+  const parsedLines: ParsedHexLine[] = new Array<ParsedHexLine>(lineCount);
+  for (let i = 0; i < lineCount; i++) {
     const lineNumber = i + 1;
+    const raw = sourceLines[i] as string;
     const annotation = annotations[i] as string;
-    let body = (bodies[i] as string).trim();
-    if (body.length === 0) {
-      parsedLines.push({ line: lineNumber, rulerOffset: null, byteCount: 0, annotation });
+    const commentAt = commentPositions[i] as number;
+    let end = commentAt < 0 ? raw.length : commentAt;
+    let start = 0;
+    while (start < end && isWhitespace(raw.charCodeAt(start))) {
+      start += 1;
+    }
+    while (end > start && isWhitespace(raw.charCodeAt(end - 1))) {
+      end -= 1;
+    }
+    if (start >= end) {
+      parsedLines[i] = { line: lineNumber, rulerOffset: null, byteCount: 0, annotation };
       continue;
     }
 
     // Strip a byte-offset ruler such as `0000:` or `0x10:` at the start of a line.
     let rulerOffset: number | null = null;
-    const colon = body.indexOf(":");
-    if (colon >= 0 && colon <= 8) {
-      const head = body.slice(0, colon).trim();
-      const digits = head.startsWith("0x") ? head.slice(2) : head;
-      if (digits.length === 0 || /^[0-9a-fA-F]+$/.test(digits) === false) {
+    const colonLimit = start + 9 < end ? start + 9 : end;
+    let colon = -1;
+    for (let k = start; k < colonLimit; k++) {
+      if (raw.charCodeAt(k) === 0x3a) {
+        colon = k;
+        break;
+      }
+    }
+    if (colon >= 0) {
+      let headEnd = colon;
+      while (headEnd > start && isWhitespace(raw.charCodeAt(headEnd - 1))) {
+        headEnd -= 1;
+      }
+      let dStart = start;
+      if (
+        headEnd - dStart >= 2 &&
+        raw.charCodeAt(dStart) === 0x30 &&
+        raw.charCodeAt(dStart + 1) === 0x78
+      ) {
+        dStart += 2;
+      }
+      if (dStart >= headEnd) {
+        const head = raw.slice(start, headEnd);
         return { ok: false, error: makeLineError("bad-offset", lineNumber, head, head) };
       }
-      rulerOffset = parseInt(digits, 16);
-      body = body.slice(colon + 1).trim();
+      let offsetVal = 0;
+      for (let k = dStart; k < headEnd; k++) {
+        const cc = raw.charCodeAt(k);
+        const nib = cc < 128 ? (HEX_NIBBLE[cc] as number) : -1;
+        if (nib < 0) {
+          const head = raw.slice(start, headEnd);
+          return { ok: false, error: makeLineError("bad-offset", lineNumber, head, head) };
+        }
+        offsetVal = offsetVal * 16 + nib;
+      }
+      rulerOffset = offsetVal;
+      start = colon + 1;
+      while (start < end && isWhitespace(raw.charCodeAt(start))) {
+        start += 1;
+      }
     }
 
-    if (body.length === 0) {
-      parsedLines.push({ line: lineNumber, rulerOffset, byteCount: 0, annotation });
+    if (start >= end) {
+      parsedLines[i] = { line: lineNumber, rulerOffset, byteCount: 0, annotation };
       continue;
     }
 
     const before = bytes.length;
-    const error = parseTokens(body, lineNumber, wordOrder, bytes);
+    const error = parseTokensSlice(raw, start, end, lineNumber, wordOrder, bytes);
     if (error !== null) {
       return { ok: false, error };
     }
-    parsedLines.push({
+    parsedLines[i] = {
       line: lineNumber,
       rulerOffset,
       byteCount: bytes.length - before,
       annotation,
-    });
+    };
   }
 
   if (bytes.length === 0) {

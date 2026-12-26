@@ -1133,8 +1133,27 @@ function applyContractCall(
             ),
           };
         }
+        // For a multi-base pointer (`bases.length > 1`), `val.offHi` is bounded using the
+        // smallest candidate allocation (`minLenHi - span.lo`), which under-approximates
+        // possible interior offsets inside any larger candidate allocation `baseA`/`baseB`.
+        // Bound each multi-base pointer by that candidate allocation's own full span so an
+        // interior pointer into a larger allocation can never wrongly pass `disjoint_pairs`.
+        let effOffLoA = valA.offLo;
+        let effOffHiA = valA.offHi;
+        if (basesA.length > 1) {
+          const regA = regionLength(state, baseA, arch);
+          effOffLoA = 0;
+          effOffHiA = regA === null ? Infinity : Math.max(valA.offHi, regA.lenHi);
+        }
+        let effOffLoB = valB.offLo;
+        let effOffHiB = valB.offHi;
+        if (basesB.length > 1) {
+          const regB = regionLength(state, baseB, arch);
+          effOffLoB = 0;
+          effOffHiB = regB === null ? Infinity : Math.max(valB.offHi, regB.lenHi);
+        }
         const disjoint =
-          valA.offHi + spanA.hi <= valB.offLo || valB.offHi + spanB.hi <= valA.offLo;
+          effOffHiA + spanA.hi <= effOffLoB || effOffHiB + spanB.hi <= effOffLoA;
         if (!disjoint) {
           return {
             ok: false,
@@ -1142,10 +1161,10 @@ function applyContractCall(
               "aliasing-unproven",
               insn,
               "pointer disjointness",
-              `${label} to ${contract.id}@${contract.version}: ${regA} [${String(valA.offLo)}, ${String(valA.offHi + spanA.hi)}) may overlap ${regB} [${String(valB.offLo)}, ${String(valB.offHi + spanB.hi)})`,
+              `${label} to ${contract.id}@${contract.version}: ${regA} [${String(effOffLoA)}, ${String(effOffHiA + spanA.hi)}) may overlap ${regB} [${String(effOffLoB)}, ${String(effOffHiB + spanB.hi)})`,
               target,
               `non-overlapping spans for (${regA}, ${regB})`,
-              `${regA}=[${String(valA.offLo)}, ${String(valA.offHi + spanA.hi)}), ${regB}=[${String(valB.offLo)}, ${String(valB.offHi + spanB.hi)})`,
+              `${regA}=[${String(effOffLoA)}, ${String(effOffHiA + spanA.hi)}), ${regB}=[${String(effOffLoB)}, ${String(effOffHiB + spanB.hi)})`,
               `separate the offsets of ${regA} and ${regB} so their spans do not overlap, use distinct regions, or call an overlap-safe routine such as memmove`,
             ),
           };
@@ -1220,6 +1239,12 @@ function applyContractCall(
       // accesses, call preconditions, disjointness checks, and return postconditions check
       // every candidate allocation's own permissions and bounds instead of collapsing them
       // onto one base.
+      //
+      // A `region: "rodata"` return may point into a static read-only segment (for example
+      // an AArch64 `adr`/`adrp+add` constant), even when a read parameter admits both
+      // `"rodata"` and a writable caller region such as `"scratch"`. Always include a
+      // dedicated read-only static region for `"rodata"` returns so argument provenance
+      // can never make a returned read-only constant appear writable.
       const sources = pointerReturnSources(state, contract, ret.region, arch);
       let retBase: string | null = null;
       let retBases: string[] | undefined = undefined;
@@ -1229,7 +1254,90 @@ function applyContractCall(
       let lenHi = Infinity;
       let maxLenHi = 0;
       let minBaseAlign = Infinity;
-      if (sources.length === 0) {
+      const isStaticRoReturn = ret.region === "rodata";
+      const candidateBases: string[] = [];
+      let allRelated = true;
+      let allUnitScale = true;
+      for (const source of sources) {
+        if (source.lenLo > source.lenHi) {
+          validBounds = false;
+        }
+        if (source.lenHi < lenHi) {
+          lenHi = source.lenHi;
+        }
+        if (source.lenHi > maxLenHi) {
+          maxLenHi = source.lenHi;
+        }
+        if (source.baseAlign < minBaseAlign) {
+          minBaseAlign = source.baseAlign;
+        }
+        if (!source.related) {
+          allRelated = false;
+        }
+        if (source.scale !== 1 || source.bias !== 0) {
+          allUnitScale = false;
+        }
+        if (candidateBases.indexOf(source.base) < 0) {
+          candidateBases.push(source.base);
+        }
+      }
+      if (isStaticRoReturn && span !== null && span.lo >= 0 && !ret.nullable) {
+        // Include `ret.reg` so multi-return callees returning distinct `rodata` pointers
+        // with different guaranteed spans never collide on one region ID.
+        const staticRoId = "rodata#ret@" + String(insn.offset) + "_" + ret.reg;
+        // Preserve argument-derived interior offset ranges (`[0, lenHi - span.lo]`):
+        // when `sources` exist, give the synthetic read-only candidate length `lenHi`
+        // (matching `offHi = lenHi - span.lo`, so `(lenHi - span.lo) + disp + width <= lenHi`
+        // still enforces `disp + width <= span.lo` while keeping full unknown interior
+        // offsets for disjointness checks on every argument-derived candidate).
+        const baseStaticLen = sources.length > 0 ? lenHi : span.lo;
+        if (Number.isFinite(baseStaticLen) && baseStaticLen >= span.lo) {
+          let staticLen = baseStaticLen;
+          let existingIdx = -1;
+          for (let ri = 0; ri < next.regions.length; ri++) {
+            if (next.regions[ri]!.id === staticRoId) {
+              existingIdx = ri;
+              break;
+            }
+          }
+          if (existingIdx >= 0) {
+            const prev = next.regions[existingIdx]!;
+            staticLen = prev.lenLo < staticLen ? prev.lenLo : staticLen;
+            next.regions[existingIdx] = {
+              id: staticRoId,
+              lenLo: staticLen,
+              lenHi: staticLen,
+              writable: false,
+              related: false,
+              drivers: [],
+              baseAlign: 1,
+            };
+          } else {
+            next.regions.push({
+              id: staticRoId,
+              lenLo: staticLen,
+              lenHi: staticLen,
+              writable: false,
+              related: false,
+              drivers: [],
+              baseAlign: 1,
+            });
+          }
+          if (candidateBases.indexOf(staticRoId) < 0) {
+            candidateBases.unshift(staticRoId);
+          }
+          if (sources.length === 0) {
+            lenHi = staticLen;
+            maxLenHi = staticLen;
+          } else if (staticLen < lenHi) {
+            lenHi = staticLen;
+          }
+          minBaseAlign = 1;
+          allRelated = false;
+          allUnitScale = false;
+        }
+      }
+      if (sources.length === 0 && candidateBases.length === 0) {
         const own = regionLength(state, ret.region, arch);
         if (own !== null) {
           retBase = ret.region;
@@ -1240,31 +1348,7 @@ function applyContractCall(
           maxLenHi = own.lenHi;
           minBaseAlign = regionBaseAlign(state, ret.region);
         }
-      } else {
-        const candidateBases: string[] = [];
-        let allRelated = true;
-        let allUnitScale = true;
-        for (const source of sources) {
-          if (source.lenLo > source.lenHi) {
-            validBounds = false;
-          }
-          if (source.lenHi < lenHi) {
-            lenHi = source.lenHi;
-          }
-          if (source.lenHi > maxLenHi) {
-            maxLenHi = source.lenHi;
-          }
-          if (source.baseAlign < minBaseAlign) {
-            minBaseAlign = source.baseAlign;
-          }
-          if (!source.related) {
-            allRelated = false;
-          }
-          if (source.scale !== 1 || source.bias !== 0) {
-            allUnitScale = false;
-          }
-          candidateBases.push(source.base);
-        }
+      } else if (candidateBases.length > 0) {
         retBase = candidateBases[0] as string;
         retBases = candidateBases.length > 1 ? candidateBases : undefined;
         retRelated = allRelated;

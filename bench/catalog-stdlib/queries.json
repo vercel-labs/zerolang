@@ -14,8 +14,8 @@
     { "id": "Q10", "query": "parse decimal unsigned 64 bit integer", "target": "linux-x86_64", "profile": "zerolang-leaf-v1", "kind": "natural_language", "expected_families": ["core/parse_u64_dec"], "abstain": false },
     { "id": "Q11", "query": "alternating signed byte sum", "target": "linux-x86_64", "profile": "zerolang-leaf-v1", "kind": "absent_match", "expected_families": [], "abstain": true },
     { "id": "Q12", "query": "tls x509 certificate chain verify", "target": "linux-x86_64", "profile": "zerolang-leaf-v1", "kind": "absent_match", "expected_families": [], "abstain": true },
-    { "id": "Q13", "query": "utf8 validate", "target": "linux-aarch64", "profile": "zerolang-leaf-arm64-v1", "kind": "incompatible_target", "expected_families": [], "abstain": true },
+    { "id": "Q13", "query": "sky nishita atmosphere", "target": "linux-aarch64", "profile": "zerolang-leaf-arm64-v1", "kind": "incompatible_target", "expected_families": [], "abstain": true },
     { "id": "Q14", "query": "memchr sse2", "target": "linux-x86_64", "profile": "zerolang-leaf-v1", "kind": "incompatible_profile", "expected_families": ["core/memchr", "core/find_byte"], "forbidden_families": ["core/memchr_sse2"], "abstain": false },
-    { "id": "Q15", "query": "utf8 decode one", "target": "wasm32-core", "profile": "zerolang-wasm32-leaf-v1", "kind": "incompatible_target", "expected_families": [], "abstain": true }
+    { "id": "Q15", "query": "bvh sah ray triangle", "target": "wasm32-core", "profile": "zerolang-wasm32-leaf-v1", "kind": "incompatible_target", "expected_families": [], "abstain": true }
   ]
 }
