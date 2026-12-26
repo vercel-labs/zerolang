@@ -16,6 +16,7 @@ import { test } from "node:test";
 
 import { computeBundleDigest } from "../src/catalog/validate.ts";
 import { parseHexInput } from "../src/verify/parse-hex.ts";
+import { discoverCatalogBundles, expectedCatalogVerifyCode } from "./catalog-discovery.ts";
 
 import {
   CATALOG_CUTOVER_KNOWN_GAPS,
@@ -24,42 +25,34 @@ import {
   type CatalogShadowDiff,
 } from "../src/catalog/verify-ir.ts";
 
-type BaselineBundle = {
-  path: string;
-  target: string;
-  verification_mode: string;
-  commands: {
-    catalog_verify: { ok: boolean; code: string };
-  };
-};
-
-type BaselineDoc = {
-  bundles: BaselineBundle[];
-};
-
 const ROOT = process.cwd();
-const BASELINE = JSON.parse(
-  readFileSync(join(ROOT, "test/fixtures/verifier-baseline.json"), "utf8"),
-) as BaselineDoc;
 
-test("step7 catalog shadow mode: 85/95 bundles match (81 accepted + 4 refused), 0 false acceptances, 10 documented gaps pinned", () => {
+test("step7 catalog shadow mode: every discovered native bundle matches legacy vs IR with 0 false acceptances and pinned known gaps", () => {
+  const { native: liveNative } = discoverCatalogBundles(ROOT);
+  assert.ok(liveNative.length >= 200, `expected >= 200 native catalog bundles, found ${liveNative.length}`);
+
   const unexpected: CatalogShadowDiff[] = [];
   const knownGapsSeen: string[] = [];
   let bothAccepted = 0;
   let bothRefused = 0;
   let auditedSyscallMatched = 0;
   let selfVerifiedMatched = 0;
+  let expectedAudited = 0;
+  let expectedSelfVerified = 0;
   let falseAcceptances = 0;
   let totalExactInsns = 0;
   let totalHavocInsns = 0;
 
-  for (const b of BASELINE.bundles) {
+  for (const b of liveNative) {
+    if (b.verification_mode === "audited_syscall_primitive") expectedAudited += 1;
+    else expectedSelfVerified += 1;
+
     const dir = join(ROOT, b.path);
     const res = verifyCatalogBundleShadow(dir);
 
-    // Baseline integrity check on legacy `verifyCatalogBundle`
-    assert.equal(res.oldResult.ok, b.commands.catalog_verify.ok, `${b.path}: legacy ok drifted`);
-    assert.equal(res.oldResult.code, b.commands.catalog_verify.code, `${b.path}: legacy code drifted`);
+    // Every live catalog bundle must pass legacy `verifyCatalogBundle`.
+    assert.equal(res.oldResult.ok, true, `${b.path}: legacy catalog verify failed (${res.oldResult.code}: ${res.oldResult.message})`);
+    assert.equal(res.oldResult.code, expectedCatalogVerifyCode(b), `${b.path}: legacy code drifted`);
 
     totalExactInsns += res.irResult.exactCount;
     totalHavocInsns += res.irResult.havocCount;
@@ -86,19 +79,15 @@ test("step7 catalog shadow mode: 85/95 bundles match (81 accepted + 4 refused), 
   assert.equal(falseAcceptances, 0, "IR catalog verifier must never accept a bundle refused by legacy catalog verifier");
   assert.equal(unexpected.length, 0, `Unexpected catalog shadow diffs:\n${formatCatalogShadowDiffs(unexpected)}`);
 
-  // Exact accounting of all 238 catalog bundles:
-  //   37 audited_syscall_primitive + 181 self_verified accepted = 218 matched acceptances
-  //   0 self_verified pinned refusals = 0 matched refusals
-  //   20 self_verified documented catalog-only extensions = 20 pinned known gaps
-  assert.equal(auditedSyscallMatched, 37);
-  assert.equal(selfVerifiedMatched, 181);
-  assert.equal(bothAccepted, 218);
+  assert.equal(auditedSyscallMatched, expectedAudited);
+  assert.equal(selfVerifiedMatched, expectedSelfVerified - knownGapsSeen.length);
+  assert.equal(bothAccepted, liveNative.length - bothRefused - knownGapsSeen.length);
   assert.equal(bothRefused, 0);
   assert.deepEqual(
     knownGapsSeen.sort(),
     CATALOG_CUTOVER_KNOWN_GAPS.map((g) => g.id).sort(),
   );
-  assert.equal(bothAccepted + bothRefused + knownGapsSeen.length, BASELINE.bundles.length);
+  assert.equal(bothAccepted + bothRefused + knownGapsSeen.length, liveNative.length);
   assert.ok(totalExactInsns > 2000 && totalHavocInsns > 1500);
 });
 

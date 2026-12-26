@@ -526,3 +526,34 @@ test("catalog show --out verifies and writes one in-memory buffer even if the on
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test("Rosetta aliases auto-expand canonical domain/name entries across arm64, wasm32, legacy wasm/, and SIMD variants", () => {
+  // Positive: canonical base aliases expand across all architectures and SIMD variants without static per-arch rows.
+  for (const [query, target, profile, expectedId] of [
+    ["basename", "linux-x86_64", undefined, "path/basename_off"],
+    ["basename", "linux-aarch64", undefined, "path-arm64/basename_off"],
+    ["basename", "wasm32-core", undefined, "path-wasm/basename_off"],
+    ["json_ws", "wasm32-core", undefined, "wasm/json_skip_ws"],
+    ["json_ws", "wasm64-core", undefined, "wasm/json_skip_ws64"],
+    ["constant_time_compare", "linux-aarch64", undefined, "crypto-arm64/ct_memeq"],
+    ["constant_time_compare", "wasm32-core", undefined, "wasm/ct_memeq"],
+    ["memchr", "wasm32-core", "zerolang-wasm32-simd-v1", "core-wasm/memchr_simd128"],
+    ["count_byte", "wasm32-core", "zerolang-wasm32-simd-v1", "core-wasm/count_byte_simd128"],
+  ] as const) {
+    const res = searchCatalog({ query, target, profile });
+    assert.equal(res.ok, true, `${query} (${target}): ${JSON.stringify(res)}`);
+    if (res.ok) {
+      assert.ok(
+        res.matches.some((m) => m.id === expectedId),
+        `${query} (${target}) expected ${expectedId} in ${JSON.stringify(res.matches.map((m) => m.id))}`,
+      );
+    }
+  }
+
+  // Negative: auto-expanded IDs never bypass target compatibility or invent missing bundles.
+  const wrongTarget = searchCatalog({ query: "basename", target: "wasm64-core" });
+  assert.equal(wrongTarget.ok, true);
+  if (wrongTarget.ok) {
+    assert.equal(wrongTarget.matches.length, 0, "wasm64-core must not match x86-64/arm64/wasm32 path bundles");
+  }
+});
