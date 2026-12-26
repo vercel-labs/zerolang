@@ -7,7 +7,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync, readFileSync, readSync, renameSync, unlinkSync, writeSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, resolve } from "node:path";
 
 import { DEFAULT_ARCH, DEFAULT_ARCH_ID, SUPPORTED_ARCHS, archById } from "./arch/descriptor.ts";
 import { defaultProfileForArch, profileByIdForArch } from "./arch/dispatch.ts";
@@ -516,48 +516,45 @@ function openVerifiedParentDirLinux(absParent: string): number {
   return curFd;
 }
 
-/** Verifies every ancestor component on non-Linux hosts refuses symlinks. */
-function verifyParentAncestorsNonLinux(
-  absParent: string,
-  displayDest: string,
-): { ok: true } | { ok: false; code: "symlink-refused" | "write-failed"; message: string } {
-  const rawParts = absParent.split(/[\\/]/);
-  let cur = process.platform === "win32" ? "" : "/";
-  let depth = 0;
-  for (let i = 0; i < rawParts.length; i++) {
-    const seg = rawParts[i] as string;
-    if (seg.length === 0 || seg === ".") continue;
-    cur = cur === "" ? seg + "\\" : cur === "/" ? "/" + seg : join(cur, seg);
-    const curDepth = depth;
-    depth += 1;
-    if (process.platform === "darwin" && curDepth === 0 && (cur === "/tmp" || cur === "/var")) {
-      continue;
-    }
-    try {
-      const st = lstatSync(cur);
-      if (st.isSymbolicLink() || !st.isDirectory()) {
-        return {
-          ok: false,
-          code: "symlink-refused",
-          message: `--out refuses symlink or non-directory ancestor in path: ${displayDest}`,
-        };
-      }
-    } catch {
-      return { ok: false, code: "write-failed", message: `cannot inspect parent directory for ${displayDest}` };
-    }
+function hasParentTraversalSegment(rawPath: string): boolean {
+  const segs: string[] = rawPath.split("/");
+  for (let i = 0; i < segs.length; i++) {
+    if ((segs[i] as string) === "..") return true;
   }
-  return { ok: true };
+  return false;
 }
 
-function writeExtractedHexAtomically(
+/**
+ * Atomically writes extracted `.hex` text to `dest` using Linux `/proc/self/fd`
+ * directory-descriptor confinement (`O_DIRECTORY | O_NOFOLLOW` ancestor walk,
+ * `O_CREAT | O_EXCL | O_NOFOLLOW` `0600` temp file, existing mode preservation,
+ * and fd-relative `rename`). Fails closed on platforms without descriptor-relative
+ * confinement so `--out` never falls back to racy path-based writes.
+ */
+export function writeExtractedHexAtomically(
   dest: string,
   text: string,
-): { ok: true } | { ok: false; code: "symlink-refused" | "write-failed"; message: string } {
+  platform: string = process.platform,
+): { ok: true } | { ok: false; code: "symlink-refused" | "unsupported-platform" | "write-failed"; message: string } {
+  if (platform !== "linux") {
+    return {
+      ok: false,
+      code: "unsupported-platform",
+      message: "--out requires Linux /proc/self/fd directory-descriptor confinement; omit --out and redirect stdout instead",
+    };
+  }
   if (dest.length === 0 || dest.indexOf("\0") >= 0) {
     return { ok: false, code: "write-failed", message: "invalid --out path" };
   }
-  if (dest.endsWith("/") || dest.endsWith("\\")) {
+  if (dest.endsWith("/")) {
     return { ok: false, code: "symlink-refused", message: `--out refuses directory target: ${dest}` };
+  }
+  if (hasParentTraversalSegment(dest)) {
+    return {
+      ok: false,
+      code: "symlink-refused",
+      message: `--out refuses parent-traversal ('..') path segment: ${dest}`,
+    };
   }
   const absDest = resolve(dest);
   const leafName = basename(absDest);
@@ -567,31 +564,21 @@ function writeExtractedHexAtomically(
   const absParent = dirname(absDest);
   const tmpName = ".zero-extract-" + String(process.pid) + "-" + randomBytes(6).toString("hex") + ".tmp";
 
-  let parentFd = -1;
-  let destPath: string;
-  let tmpPath: string;
-  if (process.platform === "linux") {
-    const walkedFd = openVerifiedParentDirLinux(absParent);
-    if (walkedFd === -2) {
-      return {
-        ok: false,
-        code: "symlink-refused",
-        message: `--out refuses symlink or non-directory ancestor in path: ${dest}`,
-      };
-    }
-    if (walkedFd < 0) {
-      return { ok: false, code: "write-failed", message: `cannot open parent directory for ${dest}` };
-    }
-    parentFd = walkedFd;
-    const fdDir = "/proc/self/fd/" + String(parentFd);
-    destPath = fdDir + "/" + leafName;
-    tmpPath = fdDir + "/" + tmpName;
-  } else {
-    const check = verifyParentAncestorsNonLinux(absParent, dest);
-    if (check.ok === false) return check;
-    destPath = absDest;
-    tmpPath = join(absParent, tmpName);
+  const walkedFd = openVerifiedParentDirLinux(absParent);
+  if (walkedFd === -2) {
+    return {
+      ok: false,
+      code: "symlink-refused",
+      message: `--out refuses symlink or non-directory ancestor in path: ${dest}`,
+    };
   }
+  if (walkedFd < 0) {
+    return { ok: false, code: "write-failed", message: `cannot open parent directory for ${dest}` };
+  }
+  const parentFd = walkedFd;
+  const fdDir = "/proc/self/fd/" + String(parentFd);
+  const destPath = fdDir + "/" + leafName;
+  const tmpPath = fdDir + "/" + tmpName;
 
   let fd = -1;
   let created = false;
@@ -614,7 +601,7 @@ function writeExtractedHexAtomically(
       }
       offset += n;
     }
-    if (existing.mode !== null && process.platform !== "win32") {
+    if (existing.mode !== null) {
       fchmodSync(fd, existing.mode);
     }
     closeSync(fd);
@@ -643,13 +630,7 @@ function writeExtractedHexAtomically(
         // Best-effort temp cleanup.
       }
     }
-    if (parentFd >= 0) {
-      try {
-        closeSync(parentFd);
-      } catch {
-        // Best-effort parent dir fd cleanup.
-      }
-    }
+    safeCloseFd(parentFd);
   }
 }
 

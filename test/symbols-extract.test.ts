@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { writeExtractedHexAtomically } from "../src/evaluator.ts";
 import { runCli } from "./harness.ts";
 
 function w16(b: Uint8Array, off: number, v: number): void {
@@ -136,7 +137,11 @@ test("zero symbols --extract pulls a verified leaf from a dynamic x86-64 ELF and
     );
 
     const outPath = join(dir, "sum_bytes.hex");
-    const ext = runCli(["symbols", "--elf", elfPath, "--extract", "sum_bytes", "--out", outPath]);
+    const extArgs =
+      process.platform === "linux"
+        ? ["symbols", "--elf", elfPath, "--extract", "sum_bytes", "--out", outPath]
+        : ["symbols", "--elf", elfPath, "--extract", "sum_bytes"];
+    const ext = runCli(extArgs);
     assert.equal(ext.status, 0, ext.stderr + ext.stdout);
     const extJson = JSON.parse(ext.stdout) as {
       ok: boolean;
@@ -147,7 +152,7 @@ test("zero symbols --extract pulls a verified leaf from a dynamic x86-64 ELF and
       vaddr: string;
       size: number;
       code_sha256: string;
-      out: string;
+      out: string | null;
       hex: string;
     };
     assert.equal(extJson.ok, true);
@@ -157,13 +162,17 @@ test("zero symbols --extract pulls a verified leaf from a dynamic x86-64 ELF and
     assert.equal(extJson.symbol, "sum_bytes");
     assert.equal(extJson.vaddr, "0x1000");
     assert.equal(extJson.size, SUM_LEAF_X64.length);
-    assert.equal(extJson.out, outPath);
-    assert.equal(readFileSync(outPath, "utf8"), extJson.hex);
+    if (process.platform === "linux") {
+      assert.equal(extJson.out, outPath);
+      assert.equal(readFileSync(outPath, "utf8"), extJson.hex);
 
-    // Extracted .hex verifies cleanly with verify-leaf --file.
-    const verFile = runCli(["verify-leaf", "--file", outPath]);
-    assert.equal(verFile.status, 0, verFile.stderr + verFile.stdout);
-    assert.equal((JSON.parse(verFile.stdout) as { ok: boolean }).ok, true);
+      // Extracted .hex verifies cleanly with verify-leaf --file.
+      const verFile = runCli(["verify-leaf", "--file", outPath]);
+      assert.equal(verFile.status, 0, verFile.stderr + verFile.stdout);
+      assert.equal((JSON.parse(verFile.stdout) as { ok: boolean }).ok, true);
+    } else {
+      assert.equal(extJson.out, null);
+    }
 
     // Direct verify-leaf --elf --symbol verifies the same symbol with matching code_sha256.
     const verDirect = runCli(["verify-leaf", "--elf", elfPath, "--symbol", "sum_bytes"]);
@@ -209,16 +218,22 @@ test("zero symbols --extract handles AArch64 dynamic ELF and --symbol-va disambi
 
     // Disambiguated with --symbol-va succeeds and verifies under linux-aarch64.
     const outPath = join(dir, "dup_fn.hex");
-    const ext = runCli(["symbols", "--elf", elfPath, "--extract", "dup_fn", "--symbol-va", "0x2008", "--out", outPath]);
+    const extArgs =
+      process.platform === "linux"
+        ? ["symbols", "--elf", elfPath, "--extract", "dup_fn", "--symbol-va", "0x2008", "--out", outPath]
+        : ["symbols", "--elf", elfPath, "--extract", "dup_fn", "--symbol-va", "0x2008"];
+    const ext = runCli(extArgs);
     assert.equal(ext.status, 0, ext.stderr + ext.stdout);
     const extJson = JSON.parse(ext.stdout) as { ok: boolean; target: string; vaddr: string };
     assert.equal(extJson.ok, true);
     assert.equal(extJson.target, "linux-aarch64");
     assert.equal(extJson.vaddr, "0x2008");
 
-    const ver = runCli(["verify-leaf", "--target", "linux-aarch64", "--file", outPath]);
-    assert.equal(ver.status, 0, ver.stderr + ver.stdout);
-    assert.equal((JSON.parse(ver.stdout) as { ok: boolean }).ok, true);
+    if (process.platform === "linux") {
+      const ver = runCli(["verify-leaf", "--target", "linux-aarch64", "--file", outPath]);
+      assert.equal(ver.status, 0, ver.stderr + ver.stdout);
+      assert.equal((JSON.parse(ver.stdout) as { ok: boolean }).ok, true);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -249,12 +264,59 @@ test("zero symbols --extract: negative and usage checks fail closed", () => {
 test("zero symbols --extract refuses --out symlink targets and sanitizes control chars in symbol names", () => {
   const dir = mkdtempSync(join(tmpdir(), "zero-sym-extract-sec-"));
   try {
-    // 1. Planted symlink at --out must be refused and victim file untouched.
     const elfPath = join(dir, "dyn_x64.elf");
     writeFileSync(
       elfPath,
       buildDynamicElf(62, SUM_LEAF_X64, [{ name: "sum_bytes", vaddr: 0x1000, size: SUM_LEAF_X64.length }], 0x1000),
     );
+
+    // 1. Non-Linux hosts without /proc/self/fd confinement fail closed rather than falling back to path writes.
+    const nonLinuxTarget = join(dir, "nonlinux.hex");
+    const darwinRes = writeExtractedHexAtomically(nonLinuxTarget, "90\n", "darwin");
+    assert.equal(darwinRes.ok, false);
+    if (darwinRes.ok === false) assert.equal(darwinRes.code, "unsupported-platform");
+    const winRes = writeExtractedHexAtomically(nonLinuxTarget, "90\n", "win32");
+    assert.equal(winRes.ok, false);
+    if (winRes.ok === false) assert.equal(winRes.code, "unsupported-platform");
+    assert.equal(existsSync(nonLinuxTarget), false);
+
+    // 2. ELF symbol name with embedded newline + fake hex bytes cannot inject bytes into emitted .hex.
+    const evilName = "evil\n90 90 ; injected";
+    const evilElf = join(dir, "evil_sym.elf");
+    writeFileSync(
+      evilElf,
+      buildDynamicElf(62, SUM_LEAF_X64, [{ name: evilName, vaddr: 0x1000, size: SUM_LEAF_X64.length }], 0x1000),
+    );
+    const cleanOut = join(dir, "evil.hex");
+    const extRes = runCli(
+      process.platform === "linux"
+        ? ["symbols", "--elf", evilElf, "--extract", evilName, "--out", cleanOut]
+        : ["symbols", "--elf", evilElf, "--extract", evilName],
+    );
+    assert.equal(extRes.status, 0, extRes.stderr + extRes.stdout);
+    const extJson = JSON.parse(extRes.stdout) as { ok: boolean; size: number; hex: string; code_sha256: string };
+    assert.equal(extJson.ok, true);
+    assert.equal(extJson.size, SUM_LEAF_X64.length);
+    const firstLine = extJson.hex.split("\n")[0] ?? "";
+    assert.ok(firstLine.startsWith("; symbol evil\\x0a90 90 ; injected "), `unexpected header: ${firstLine}`);
+    assert.equal(extJson.hex.includes("\n90 90"), false);
+
+    if (process.platform !== "linux") {
+      // On non-Linux, CLI --out fails closed with unsupported-platform.
+      const nonLinuxCli = runCli(["symbols", "--elf", elfPath, "--extract", "sum_bytes", "--out", nonLinuxTarget]);
+      assert.equal(nonLinuxCli.status, 1);
+      assert.equal((JSON.parse(nonLinuxCli.stdout) as { code: string }).code, "unsupported-platform");
+      return;
+    }
+
+    // Extracted file verifies with exact original byte count (no injected 90 90 bytes).
+    const ver = runCli(["verify-leaf", "--file", cleanOut]);
+    assert.equal(ver.status, 0, ver.stderr + ver.stdout);
+    const verJson = JSON.parse(ver.stdout) as { ok: boolean; leaf?: { bytes: number } };
+    assert.equal(verJson.ok, true);
+    assert.equal(verJson.leaf?.bytes, SUM_LEAF_X64.length);
+
+    // 3. Planted symlink at --out must be refused and victim file untouched.
     const victimPath = join(dir, "victim.txt");
     writeFileSync(victimPath, "do-not-overwrite\n", "utf8");
     const linkPath = join(dir, "out-link.hex");
@@ -267,31 +329,7 @@ test("zero symbols --extract refuses --out symlink targets and sanitizes control
     assert.equal(symJson.code, "symlink-refused");
     assert.equal(readFileSync(victimPath, "utf8"), "do-not-overwrite\n");
 
-    // 2. ELF symbol name with embedded newline + fake hex bytes cannot inject bytes into emitted .hex.
-    const evilName = "evil\n90 90 ; injected";
-    const evilElf = join(dir, "evil_sym.elf");
-    writeFileSync(
-      evilElf,
-      buildDynamicElf(62, SUM_LEAF_X64, [{ name: evilName, vaddr: 0x1000, size: SUM_LEAF_X64.length }], 0x1000),
-    );
-    const cleanOut = join(dir, "evil.hex");
-    const extRes = runCli(["symbols", "--elf", evilElf, "--extract", evilName, "--out", cleanOut]);
-    assert.equal(extRes.status, 0, extRes.stderr + extRes.stdout);
-    const extJson = JSON.parse(extRes.stdout) as { ok: boolean; size: number; hex: string; code_sha256: string };
-    assert.equal(extJson.ok, true);
-    assert.equal(extJson.size, SUM_LEAF_X64.length);
-    const firstLine = extJson.hex.split("\n")[0] ?? "";
-    assert.ok(firstLine.startsWith("; symbol evil\\x0a90 90 ; injected "), `unexpected header: ${firstLine}`);
-    assert.equal(extJson.hex.includes("\n90 90"), false);
-
-    // Extracted file verifies with exact original byte count (no injected 90 90 bytes).
-    const ver = runCli(["verify-leaf", "--file", cleanOut]);
-    assert.equal(ver.status, 0, ver.stderr + ver.stdout);
-    const verJson = JSON.parse(ver.stdout) as { ok: boolean; leaf?: { bytes: number } };
-    assert.equal(verJson.ok, true);
-    assert.equal(verJson.leaf?.bytes, SUM_LEAF_X64.length);
-
-    // 3. Symlinked parent directory in --out must be refused and victim outside dir untouched.
+    // 4. Symlinked parent directory in --out must be refused and victim outside dir untouched.
     const outsideDir = join(dir, "outside");
     mkdirSync(outsideDir);
     const outsideVictim = join(outsideDir, "escaped.hex");
@@ -313,7 +351,25 @@ test("zero symbols --extract refuses --out symlink targets and sanitizes control
     assert.equal(parentEscapeJson.code, "symlink-refused");
     assert.equal(readFileSync(outsideVictim, "utf8"), "untouched-outside\n");
 
-    // 4. Temp/new files default to 0600 and overwriting an existing 0600 file never widens mode.
+    // 4b. Symlink followed by '..' must be refused before lexical normalization (no silent overwrite).
+    const dotDotVictim = join(dir, "dotdot-victim.hex");
+    writeFileSync(dotDotVictim, "untouched-dotdot\n", "utf8");
+    const dotDotRes = runCli([
+      "symbols",
+      "--elf",
+      elfPath,
+      "--extract",
+      "sum_bytes",
+      "--out",
+      parentLink + "/../dotdot-victim.hex",
+    ]);
+    assert.equal(dotDotRes.status, 1);
+    const dotDotJson = JSON.parse(dotDotRes.stdout) as { ok: boolean; code: string };
+    assert.equal(dotDotJson.ok, false);
+    assert.equal(dotDotJson.code, "symlink-refused");
+    assert.equal(readFileSync(dotDotVictim, "utf8"), "untouched-dotdot\n");
+
+    // 5. Temp/new files default to 0600 and overwriting an existing 0600 file never widens mode.
     const freshOut = join(dir, "fresh.hex");
     const freshRes = runCli(["symbols", "--elf", elfPath, "--extract", "sum_bytes", "--out", freshOut]);
     assert.equal(freshRes.status, 0, freshRes.stderr + freshRes.stdout);
@@ -325,6 +381,22 @@ test("zero symbols --extract refuses --out symlink targets and sanitizes control
     const overwriteRes = runCli(["symbols", "--elf", elfPath, "--extract", "sum_bytes", "--out", restrictedOut]);
     assert.equal(overwriteRes.status, 0, overwriteRes.stderr + overwriteRes.stdout);
     assert.equal(statSync(restrictedOut).mode & 0o777, 0o600);
+
+    // 6. Backslash-named directory symlink is treated as a single POSIX component and refused.
+    const backslashLink = join(dir, "sub\\link");
+    symlinkSync(outsideDir, backslashLink);
+    const bsRes = runCli([
+      "symbols",
+      "--elf",
+      elfPath,
+      "--extract",
+      "sum_bytes",
+      "--out",
+      join(backslashLink, "escaped.hex"),
+    ]);
+    assert.equal(bsRes.status, 1);
+    assert.equal((JSON.parse(bsRes.stdout) as { code: string }).code, "symlink-refused");
+    assert.equal(readFileSync(outsideVictim, "utf8"), "untouched-outside\n");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
