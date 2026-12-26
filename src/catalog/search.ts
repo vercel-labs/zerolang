@@ -36,7 +36,11 @@ import {
   type JsonObject,
   type JsonValue,
 } from "./json.ts";
-import { catalogRoot } from "./place.ts";
+import {
+  catalogRoot,
+  checkTrustedPosixCatalogTree,
+  checkTrustedPosixEntry,
+} from "./place.ts";
 import { MANIFEST_SCHEMA_V2, manifestCodeHexRelPath } from "./schema.ts";
 import { readContainedRegularFile, resolveSealedRoutinePaths, resolveSealedWasmRoutinePaths, validateBundleDir } from "./validate.ts";
 import { verifyCatalogBundleWithSource } from "./verify.ts";
@@ -527,13 +531,20 @@ function scanCatalogBundles(catalogDir: string, validateSeals: boolean = true): 
   for (let di = 0; di < domains.length; di++) {
     const domain = domains[di] as string;
     const domainPath = join(catalogDir, domain);
-    let isDir = false;
+    let lst: ReturnType<typeof lstatSync>;
     try {
-      isDir = statSync(domainPath).isDirectory();
+      lst = lstatSync(domainPath);
     } catch {
-      isDir = false;
+      continue;
     }
-    if (!isDir) continue;
+    if (!lst.isDirectory() && !lst.isSymbolicLink()) continue;
+    const domTrust = checkTrustedPosixEntry(domainPath, "dir");
+    if (domTrust.ok === false) {
+      process.stderr.write(
+        `warning: skipping untrusted catalog directory "${domainPath}" (${domTrust.path} ${domTrust.reason})\n`,
+      );
+      continue;
+    }
 
     let bundleNames: string[];
     try {
@@ -545,7 +556,28 @@ function scanCatalogBundles(catalogDir: string, validateSeals: boolean = true): 
     for (let bi = 0; bi < bundleNames.length; bi++) {
       const bname = bundleNames[bi] as string;
       const bdir = join(domainPath, bname);
-      if (!existsSync(join(bdir, "manifest.json"))) continue;
+      const manifestPath = join(bdir, "manifest.json");
+      let hasManifest = false;
+      try {
+        const mst = lstatSync(manifestPath);
+        hasManifest = mst.isFile() && !mst.isSymbolicLink();
+        if (mst.isSymbolicLink()) {
+          process.stderr.write(
+            `warning: skipping untrusted catalog bundle "${bdir}" (${manifestPath} is a symbolic link)\n`,
+          );
+          continue;
+        }
+      } catch {
+        hasManifest = false;
+      }
+      if (!hasManifest) continue;
+      const treeTrust = checkTrustedPosixCatalogTree(bdir);
+      if (treeTrust.ok === false) {
+        process.stderr.write(
+          `warning: skipping untrusted catalog bundle "${bdir}" (${treeTrust.path} ${treeTrust.reason})\n`,
+        );
+        continue;
+      }
       const loaded = loadValidatedBundle(domain, bname, bdir, validateSeals);
       if (!loaded.ok) continue;
       out.push(loaded.bundle);
@@ -984,6 +1016,12 @@ export function showCatalogRoutine(
       const name = wantId.slice(slashIdx + 1);
       const domainDir = join(dir, domain);
       if (existsSync(domainDir)) {
+        const domTrust = checkTrustedPosixEntry(domainDir, "dir");
+        if (domTrust.ok === false) {
+          const msg = `untrusted catalog directory "${domainDir}" (${domTrust.path} ${domTrust.reason})`;
+          process.stderr.write(`warning: refusing ${msg}\n`);
+          return { ok: false, code: "untrusted-catalog-entry", message: msg };
+        }
         try {
           const entries = readdirSync(domainDir).sort();
           for (let i = 0; i < entries.length; i++) {
@@ -993,6 +1031,12 @@ export function showCatalogRoutine(
             if (!matchesName) continue;
             const bdir = join(domainDir, bname);
             if (!existsSync(join(bdir, "manifest.json"))) continue;
+            const treeTrust = checkTrustedPosixCatalogTree(bdir);
+            if (treeTrust.ok === false) {
+              const msg = `untrusted catalog bundle "${bdir}" (${treeTrust.path} ${treeTrust.reason})`;
+              process.stderr.write(`warning: refusing ${msg}\n`);
+              return { ok: false, code: "untrusted-catalog-entry", message: msg };
+            }
             const checked = loadValidatedBundle(domain, bname, bdir);
             if (!checked.ok) {
               return { ok: false, code: checked.code, message: checked.message };

@@ -17,22 +17,24 @@ curl -fsSL https://zerolang.ai/install.sh | sh
 ```
 
 `install.sh` detects the OS, CPU architecture, and Linux C library (glibc or musl), downloads the
-matching `zero-*` binary and `CHECKSUMS.txt` from GitHub Releases, verifies the SHA-256 digest, and
-installs `zero` into `$HOME/.zerolang/bin`. On Linux `x86_64`, it also downloads and verifies the
-static `guest-exec` helper and installs it next to `zero`.
+matching `zero-*` binary, `catalog.tar.gz`, and `CHECKSUMS.txt` from GitHub Releases, verifies every
+SHA-256 digest, installs `zero` into `$HOME/.zerolang/bin`, and unpacks the verified routine catalog
+into `$HOME/.zerolang/catalog`. On Linux `x86_64`, it also downloads and verifies the static
+`guest-exec` helper and installs it next to `zero`.
 
 | Environment variable | Default | Effect |
 | --- | --- | --- |
 | `ZEROLANG_VERSION` | latest release | Installs a specific release version without a leading `v` prefix (for example, `0.18.1`). |
-| `ZEROLANG_PREFIX` | `$HOME/.zerolang` | Installs binaries into `$ZEROLANG_PREFIX/bin`. |
+| `ZEROLANG_PREFIX` | `$HOME/.zerolang` | Installs binaries into `$ZEROLANG_PREFIX/bin` and the routine catalog into `$ZEROLANG_PREFIX/catalog`. |
+| `ZERO_CATALOG_DIR` | unset | Runtime override for `zero`: resolves catalog bundles exclusively from this directory (never searches the current working directory). |
 | `ZEROLANG_REF` | unset | Clones the repository at that git ref and builds `dist/zero` from source instead of downloading a release. |
 | `ZEROLANG_REPO` | `vercel-labs/zerolang` | Overrides the GitHub repository slug. |
 | `ZEROLANG_RELEASES` | `https://github.com/$repo/releases` | Overrides the release base URL. |
 
 ## Platform assets and support matrix
 
-Every release publishes seven `zero` binaries, the static Linux `x86_64` guest helper, and
-`CHECKSUMS.txt`.
+Every release publishes seven `zero` binaries, the static Linux `x86_64` guest helper, the verified
+routine catalog archive (`catalog.tar.gz`), and `CHECKSUMS.txt`.
 
 | Platform | Binary asset | Guest helper asset | Supported execution |
 | --- | --- | --- | --- |

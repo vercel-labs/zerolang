@@ -4306,6 +4306,14 @@ function rollbackCommand(args: Args): number {
  * version, and digest on the range. A refused placement puts the project file back.
  */
 export function catalogPlaceCommand(args: readonly string[]): number {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--help" || args[i] === "-h") {
+      process.stdout.write(
+        "Usage: zero catalog place --project <dir> (--bundle <dir> | --id <domain/name[@ver]>) --range <id> [--catalog-dir <dir>] [--compact | --no-compact | --json]\n",
+      );
+      return EXIT_OK;
+    }
+  }
   const unknownFlag = unknownFlagMessage("catalog place", args);
   if (unknownFlag !== null) return usageError(unknownFlag);
   const parsed = parseArgs(args);

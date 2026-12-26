@@ -258,6 +258,16 @@ function formatCommandHelp(displayKey: string, lookupKey: string, wantsJson: boo
   if (flags.length > 0) {
     outLines.push("Flags: " + flags.join(", "));
   }
+  if (
+    lookupKey === "catalog" ||
+    lookupKey === "catalog search" ||
+    lookupKey === "catalog show" ||
+    lookupKey === "catalog place"
+  ) {
+    outLines.push(
+      "Catalog discovery (when --catalog-dir is omitted): ZERO_CATALOG_DIR, beside binary, checkout catalog/, or ~/.zerolang/catalog.",
+    );
+  }
   return {
     status: EXIT_OK,
     stdout: outLines.join("\n") + "\n",
