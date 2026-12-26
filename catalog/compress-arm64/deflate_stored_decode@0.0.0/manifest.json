@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "compress-arm64/deflate_stored_decode",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:f764912f214581ad3c8ab68cfae5b5e8e673a91ea13c024b4e69043031d95f9d",
+    "aarch64/proof-card.md": "sha256:1eaaaafcb63ac345b687822eb443b9ff0d369cb588027d4a03f9b720323c8285",
+    "contract.json": "sha256:580b2bfbc1ca4529bd57fdca971d564c59d3917ec8cf37e3c1ef5525e0cda54f",
+    "intent.md": "sha256:c9b51bdfc0d0f898ddc55dd31a95042a4c15ad55ad293ea169cac910291a6ec9",
+    "src/aarch64/deflate_stored_decode.hex": "sha256:7a2013b6ee412c9b3794387272e5067b93d1a5d296e9e1d8b177bbee9b3d2c94",
+    "tests/public.json": "sha256:e3d26f5042e46fc2552cea5401ee887d6bd25ef86eb8236f32e4318305836edd"
+  },
+  "bundle_digest": "sha256:9f65dae699115898c7cd49b4ad6a0a89906caadce3aeb79e8aef422c41e1c574",
+  "tests_digest": "sha256:976a286c278018dc6cb52204128cd8ce697a8e38a8fb21898d6572d2a58b5cda"
+}

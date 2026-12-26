@@ -1,0 +1,95 @@
+0000: 21 0b 00 b4 ; cbz x1, fail
+0004: 02 00 80 d2 ; movz x2, #0
+0008: 03 00 40 39 ; ldrb w3, [x0, #0]
+000c: 7f b4 00 71 ; cmp w3, #0x2d
+0010: 81 00 00 54 ; b.ne int_start
+0014: 22 00 80 d2 ; movz x2, #1
+0018: 5f 00 01 eb ; cmp x2, x1
+001c: 42 0a 00 54 ; b.hs fail
+0020: 03 68 62 38 ; int_start: ldrb w3, [x0, x2]
+0024: 7f c0 00 71 ; cmp w3, #0x30
+0028: 61 00 00 54 ; b.ne nonzero_start
+002c: 42 04 00 91 ; add x2, x2, #1
+0030: 0d 00 00 14 ; b after_int
+0034: 64 c4 00 51 ; nonzero_start: sub w4, w3, #0x31
+0038: 9f 20 00 71 ; cmp w4, #8
+003c: 48 09 00 54 ; b.hi fail
+0040: 42 04 00 91 ; add x2, x2, #1
+0044: 5f 00 01 eb ; int_loop: cmp x2, x1
+0048: e2 00 00 54 ; b.hs after_int
+004c: 03 68 62 38 ; ldrb w3, [x0, x2]
+0050: 64 c0 00 51 ; sub w4, w3, #0x30
+0054: 9f 24 00 71 ; cmp w4, #9
+0058: 68 00 00 54 ; b.hi after_int
+005c: 42 04 00 91 ; add x2, x2, #1
+0060: f9 ff ff 17 ; b int_loop
+0064: 5f 00 01 eb ; after_int: cmp x2, x1
+0068: 62 08 00 54 ; b.hs ret_len
+006c: 03 68 62 38 ; ldrb w3, [x0, x2]
+0070: 7f b8 00 71 ; cmp w3, #0x2e
+0074: 21 02 00 54 ; b.ne chk_exp
+0078: 42 04 00 91 ; add x2, x2, #1
+007c: 5f 00 01 eb ; cmp x2, x1
+0080: 22 07 00 54 ; b.hs fail
+0084: 03 68 62 38 ; ldrb w3, [x0, x2]
+0088: 64 c0 00 51 ; sub w4, w3, #0x30
+008c: 9f 24 00 71 ; cmp w4, #9
+0090: a8 06 00 54 ; b.hi fail
+0094: 42 04 00 91 ; add x2, x2, #1
+0098: 5f 00 01 eb ; frac_loop: cmp x2, x1
+009c: c2 06 00 54 ; b.hs ret_len
+00a0: 03 68 62 38 ; ldrb w3, [x0, x2]
+00a4: 64 c0 00 51 ; sub w4, w3, #0x30
+00a8: 9f 24 00 71 ; cmp w4, #9
+00ac: 68 00 00 54 ; b.hi chk_exp
+00b0: 42 04 00 91 ; add x2, x2, #1
+00b4: f9 ff ff 17 ; b frac_loop
+00b8: 64 00 1b 32 ; chk_exp: orr w4, w3, #0x20
+00bc: 9f 94 01 71 ; cmp w4, #0x65
+00c0: 21 03 00 54 ; b.ne chk_delim
+00c4: 42 04 00 91 ; add x2, x2, #1
+00c8: 5f 00 01 eb ; cmp x2, x1
+00cc: c2 04 00 54 ; b.hs fail
+00d0: 03 68 62 38 ; ldrb w3, [x0, x2]
+00d4: 7f ac 00 71 ; cmp w3, #0x2b
+00d8: 60 00 00 54 ; b.eq exp_sign
+00dc: 7f b4 00 71 ; cmp w3, #0x2d
+00e0: 81 00 00 54 ; b.ne exp_d1
+00e4: 42 04 00 91 ; exp_sign: add x2, x2, #1
+00e8: 5f 00 01 eb ; cmp x2, x1
+00ec: c2 03 00 54 ; b.hs fail
+00f0: 03 68 62 38 ; exp_d1: ldrb w3, [x0, x2]
+00f4: 64 c0 00 51 ; sub w4, w3, #0x30
+00f8: 9f 24 00 71 ; cmp w4, #9
+00fc: 48 03 00 54 ; b.hi fail
+0100: 42 04 00 91 ; add x2, x2, #1
+0104: 5f 00 01 eb ; exp_loop: cmp x2, x1
+0108: 62 03 00 54 ; b.hs ret_len
+010c: 03 68 62 38 ; ldrb w3, [x0, x2]
+0110: 64 c0 00 51 ; sub w4, w3, #0x30
+0114: 9f 24 00 71 ; cmp w4, #9
+0118: 68 00 00 54 ; b.hi chk_delim
+011c: 42 04 00 91 ; add x2, x2, #1
+0120: f9 ff ff 17 ; b exp_loop
+0124: 7f 80 00 71 ; chk_delim: cmp w3, #0x20
+0128: 20 02 00 54 ; b.eq ret_ok
+012c: 7f 24 00 71 ; cmp w3, #0x09
+0130: e0 01 00 54 ; b.eq ret_ok
+0134: 7f 28 00 71 ; cmp w3, #0x0a
+0138: a0 01 00 54 ; b.eq ret_ok
+013c: 7f 34 00 71 ; cmp w3, #0x0d
+0140: 60 01 00 54 ; b.eq ret_ok
+0144: 7f b0 00 71 ; cmp w3, #0x2c
+0148: 20 01 00 54 ; b.eq ret_ok
+014c: 7f f4 01 71 ; cmp w3, #0x7d
+0150: e0 00 00 54 ; b.eq ret_ok
+0154: 7f 74 01 71 ; cmp w3, #0x5d
+0158: a0 00 00 54 ; b.eq ret_ok
+015c: 7f e8 00 71 ; cmp w3, #0x3a
+0160: 60 00 00 54 ; b.eq ret_ok
+0164: 00 00 80 92 ; fail: movn x0, #0
+0168: c0 03 5f d6 ; ret
+016c: e0 03 02 aa ; ret_ok: mov x0, x2
+0170: c0 03 5f d6 ; ret
+0174: e0 03 01 aa ; ret_len: mov x0, x1
+0178: c0 03 5f d6 ; ret

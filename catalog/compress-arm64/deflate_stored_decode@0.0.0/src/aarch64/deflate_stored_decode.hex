@@ -1,0 +1,34 @@
+0000: 5f 14 00 f1 ; cmp x2, #5
+0004: e3 03 00 54 ; b.lo fail
+0008: 23 00 40 39 ; ldrb w3, [x1, #0]
+000c: 7f 18 1f 72 ; tst w3, #0xfe
+0010: 81 03 00 54 ; b.ne fail
+0014: 23 04 40 39 ; ldrb w3, [x1, #1]
+0018: 24 08 40 39 ; ldrb w4, [x1, #2]
+001c: 63 20 04 2a ; orr w3, w3, w4, lsl #8
+0020: 24 0c 40 39 ; ldrb w4, [x1, #3]
+0024: 25 10 40 39 ; ldrb w5, [x1, #4]
+0028: 84 20 05 2a ; orr w4, w4, w5, lsl #8
+002c: 65 00 04 4a ; eor w5, w3, w4
+0030: e6 ff 9f 52 ; movz w6, #0xffff
+0034: bf 00 06 6b ; cmp w5, w6
+0038: 41 02 00 54 ; b.ne fail
+003c: 66 14 00 91 ; add x6, x3, #5
+0040: df 00 02 eb ; cmp x6, x2
+0044: e8 01 00 54 ; b.hi fail
+0048: 04 00 80 d2 ; movz x4, #0
+004c: 9f 00 03 eb ; loop: cmp x4, x3
+0050: 42 01 00 54 ; b.hs done
+0054: 86 14 00 91 ; add x6, x4, #5
+0058: df 00 02 eb ; cmp x6, x2
+005c: e2 00 00 54 ; b.hs done
+0060: 25 68 66 38 ; ldrb w5, [x1, x6]
+0064: 9f 00 02 eb ; cmp x4, x2
+0068: 82 00 00 54 ; b.hs done
+006c: 05 68 24 38 ; strb w5, [x0, x4]
+0070: 84 04 00 91 ; add x4, x4, #1
+0074: f6 ff ff 17 ; b loop
+0078: e0 03 03 aa ; done: mov x0, x3
+007c: c0 03 5f d6 ; ret
+0080: 00 00 80 92 ; fail: movn x0, #0
+0084: c0 03 5f d6 ; ret
