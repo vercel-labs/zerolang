@@ -181,6 +181,7 @@ export type ProjectVerifyReport = {
   proved_syscalls?: string[];
   required_grants?: OperatorGrantId[];
   memory_proof?: Record<string, SyscallMemoryProofKind>;
+  native_threads_unmodeled?: boolean;
   ranges: RangeVerifySummary[];
   cached_ranges: number;
   verified_ranges: number;
@@ -1695,6 +1696,9 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       report.proved_syscalls = provedSummary.proved_syscalls;
       report.required_grants = provedSummary.required_grants;
       report.memory_proof = provedSummary.memory_proof;
+      if (provedSummary.native_threads_unmodeled === true) {
+        report.native_threads_unmodeled = true;
+      }
     }
     return report;
   };
