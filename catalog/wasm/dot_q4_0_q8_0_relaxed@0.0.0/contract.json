@@ -9,7 +9,7 @@
   "wasm_features": [
     "relaxed-simd"
   ],
-  "code_sha256": "sha256:f808bce70f5ddd5d68bcf8a85f93ac806d5d872f390835f12049a915f7651853",
+  "code_sha256": "sha256:79473d89293d0e9593e3e6d5d8ce0064081957dafdb4a591ebfb53444d62f091",
   "code_bytes": 474,
   "export": "dot_row_q4_0_q8_0_relaxed",
   "abi": {

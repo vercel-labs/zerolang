@@ -25,6 +25,7 @@ const WASM_API = (globalThis as unknown as { WebAssembly: WasmApi }).WebAssembly
 const RELAXED: WasmFeatureSet = { tailCall: false, relaxedSimd: true };
 const Q4_RELAXED_DIR = join(ROOT, "catalog/wasm/dot_q4_0_q8_0_relaxed@0.0.0");
 const Q4K_RELAXED_DIR = join(ROOT, "catalog/wasm/dot_q4_k_q8_k_relaxed@0.0.0");
+const Q4_FIXED_HEX = join(ROOT, "catalog/wasm/dot_q4_0_q8_0@0.0.0/src/wasm32/dot_q4_0_q8_0.hex");
 const Q4K_FIXED_HEX = join(ROOT, "catalog/wasm/dot_q4_k_q8_k@0.0.0/src/wasm32/dot_q4_k_q8_k.hex");
 
 function loadBytes(hexPath: string): Uint8Array {
@@ -124,12 +125,18 @@ test("dot_q4_0_q8_0_relaxed and dot_q4_k_q8_k_relaxed validate, refuse default v
   }
 });
 
-test("dot_q4_0_q8_0_relaxed matches exact 0-ULP scalar integer oracle and V8 bit-for-bit across all 8 W3C (rSwizzle, rIdot, rIdotAdd) tuples", () => {
+test("dot_q4_0_q8_0_relaxed is a drop-in 0-ULP match to Fixed SIMD128 wasm/dot_q4_0_q8_0 and V8 on identical 18B/34B buffers across all 8 W3C tuples", () => {
   const relBytes = loadBytes(join(Q4_RELAXED_DIR, "src/wasm32/dot_q4_0_q8_0_relaxed.hex"));
+  const fixBytes = loadBytes(Q4_FIXED_HEX);
   const v8Rel = new WASM_API.Instance(new WASM_API.Module(relBytes));
   const v8RelMem = new Uint8Array((v8Rel.exports.memory as { buffer: ArrayBuffer }).buffer);
   const v8RelView = new DataView(v8RelMem.buffer);
   const v8RelFn = v8Rel.exports.dot_row_q4_0_q8_0_relaxed as (w: number, x: number, o: number, nb: number) => number;
+
+  const v8Fix = new WASM_API.Instance(new WASM_API.Module(fixBytes));
+  const v8FixMem = new Uint8Array((v8Fix.exports.memory as { buffer: ArrayBuffer }).buffer);
+  const v8FixView = new DataView(v8FixMem.buffer);
+  const v8FixFn = v8Fix.exports.dot_row_q4_0_q8_0 as (w: number, x: number, o: number, nb: number) => number;
 
   const dec = decodeWasmModule(relBytes, { features: RELAXED });
   assert.equal(dec.ok, true);
@@ -140,18 +147,21 @@ test("dot_q4_0_q8_0_relaxed matches exact 0-ULP scalar integer oracle and V8 bit
   const xPtr = 2048;
   const outPtr = 8192;
   const rng = { s: 0x12345678 };
-  const wData = new Uint8Array(nb * 16);
-  const xData = new Uint8Array(nb * 32);
+  const wData = new Uint8Array(nb * 18);
+  const xData = new Uint8Array(nb * 34);
   const expected = new Int32Array(nb);
   for (let b = 0; b < nb; b++) {
+    // 2-byte f16 scale header (arbitrary non-zero bytes to prove header is skipped identically)
+    wData[b * 18] = 0x00; wData[b * 18 + 1] = 0x3c;
+    xData[b * 34] = 0x55; xData[b * 34 + 1] = 0x3c;
     let sum = 0;
     for (let j = 0; j < 16; j++) {
       const wb = b === 0 ? 0x00 : b === 1 ? 0xff : (xorshift32(rng) & 0xff);
-      wData[b * 16 + j] = wb;
+      wData[b * 18 + 2 + j] = wb;
       const xl = b <= 1 ? 0x80 : (xorshift32(rng) & 0xff);
       const xh = b <= 1 ? 0x80 : (xorshift32(rng) & 0xff);
-      xData[b * 32 + j] = xl;
-      xData[b * 32 + 16 + j] = xh;
+      xData[b * 34 + 2 + j] = xl;
+      xData[b * 34 + 18 + j] = xh;
       sum += ((wb & 0x0f) - 8) * ((xl << 24) >> 24);
       sum += (((wb >>> 4) & 0x0f) - 8) * ((xh << 24) >> 24);
     }
@@ -160,6 +170,11 @@ test("dot_q4_0_q8_0_relaxed matches exact 0-ULP scalar integer oracle and V8 bit
   assert.equal(expected[0], 32768);
   assert.equal(expected[1], -28672);
 
+  // Drop-in comparison: identical raw ggml Q4_0/Q8_0 buffers fed to Fixed SIMD128 dot_q4_0_q8_0
+  v8FixMem.set(wData, wPtr);
+  v8FixMem.set(xData, xPtr);
+  assert.equal(v8FixFn(wPtr, xPtr, outPtr, nb), 0);
+
   v8RelMem.set(wData, wPtr);
   v8RelMem.set(xData, xPtr);
   v8RelView.setUint32(outPtr - 4, 0xdeadbeef, true);
@@ -167,7 +182,8 @@ test("dot_q4_0_q8_0_relaxed matches exact 0-ULP scalar integer oracle and V8 bit
   assert.equal(v8RelFn(wPtr, xPtr, outPtr, nb), 0);
 
   for (let b = 0; b < nb; b++) {
-    assert.equal(v8RelView.getInt32(outPtr + b * 4, true), expected[b], `V8 block ${b}`);
+    assert.equal(v8FixView.getInt32(outPtr + b * 4, true), expected[b], `Fixed block ${b}`);
+    assert.equal(v8RelView.getInt32(outPtr + b * 4, true), expected[b], `Relaxed V8 block ${b}`);
   }
   assert.equal(v8RelView.getUint32(outPtr - 4, true), 0xdeadbeef);
   assert.equal(v8RelView.getUint32(outPtr + nb * 4, true), 0xcafebabe);
