@@ -39,6 +39,18 @@ test("check-policy-sinks negative controls fail closed on fail-open defaults and
     assert.equal(r1.ok, false, "must reject fail-open ?? \"PROVED\" default");
     assert.ok(r1.violations.some((v) => v.rule === "fail-open-verdict-default"));
 
+    // 1b. Multi-line fail-open fallback (`raw ??\n  "PROVED"`) MUST also fail.
+    const root1b = join(work, "fail-open-multiline");
+    mkdirSync(join(root1b, "src", "experimental", "prove"), { recursive: true });
+    writeFileSync(
+      join(root1b, "src", "experimental", "prove", "lsp-bridge.ts"),
+      'export function parseVerdict(raw: string | null): string {\n  return raw ??\n    "PROVED";\n}\n',
+      "utf8",
+    );
+    const r1b = checkPolicySinks(root1b);
+    assert.equal(r1b.ok, false, "must reject multi-line fail-open ?? \"PROVED\" default");
+    assert.ok(r1b.violations.some((v) => v.rule === "fail-open-verdict-default" && v.line === 2));
+
     // 2. Fail-open `|| "verified"` default MUST fail.
     const root2 = join(work, "fail-open-verified");
     mkdirSync(join(root2, "src", "verify"), { recursive: true });
@@ -63,16 +75,16 @@ test("check-policy-sinks negative controls fail closed on fail-open defaults and
     assert.equal(r3.ok, false, "must reject unallowlisted module referencing PROVED verdict");
     assert.ok(r3.violations.some((v) => v.rule === "unallowlisted-verdict-sink"));
 
-    // 4. Unallowlisted module calling `verifyProofReceipt` MUST fail.
+    // 4. Unallowlisted module calling `verifyProofReceipt` or `verifyProofReceiptFile` MUST fail.
     const root4 = join(work, "rogue-seal-sink");
     mkdirSync(join(root4, "src", "cli"), { recursive: true });
     writeFileSync(
       join(root4, "src", "cli", "rogue-seal.ts"),
-      'export function check(x: unknown): unknown { return verifyProofReceipt(x); }\n',
+      'export function check(x: unknown): unknown { return verifyProofReceiptFile(x); }\n',
       "utf8",
     );
     const r4 = checkPolicySinks(root4);
-    assert.equal(r4.ok, false, "must reject unallowlisted module calling verifyProofReceipt");
+    assert.equal(r4.ok, false, "must reject unallowlisted module calling verifyProofReceiptFile");
     assert.ok(r4.violations.some((v) => v.rule === "unallowlisted-seal-sink"));
 
     // 5. Unallowlisted module touching `receipt_shortcut` MUST fail.

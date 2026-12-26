@@ -63,9 +63,9 @@ export type PolicySinkReport = {
 };
 
 const FAIL_OPEN_DEFAULT_RE =
-  /(?:\?\?|\|\|)\s*["'](PROVED|FUNCTIONAL_PROVED|SIDE_CHANNEL_PROVED|verified)["']/;
+  /(?:\?\?|\|\|)\s*["'](PROVED|FUNCTIONAL_PROVED|SIDE_CHANNEL_PROVED|verified)["']/g;
 const PROVE_VERDICT_RE = /["'](PROVED|FUNCTIONAL_PROVED|SIDE_CHANNEL_PROVED)["']/;
-const PROOF_SEAL_RE = /\bverifyProofReceipt(?:Seal)?\b/;
+const PROOF_SEAL_RE = /\bverifyProofReceipt[A-Za-z0-9_]*\b/;
 const RECEIPT_SHORTCUT_RE = /\b(?:receipt_shortcut|trustLocalReceipt)\b/;
 
 function collectSources(dir: string, out: string[]): void {
@@ -150,6 +150,23 @@ export function checkPolicySinks(root: string = DEFAULT_ROOT): PolicySinkReport 
     const rel = relative(root, file).replace(/\\/g, "/");
     const raw = readFileSync(file, "utf8");
     const stripped = stripCommentsPreserveLines(raw);
+
+    // Whole-file scan catches multi-line fail-open fallbacks such as `raw ??\n  "PROVED"`.
+    FAIL_OPEN_DEFAULT_RE.lastIndex = 0;
+    let failOpen: RegExpExecArray | null;
+    while ((failOpen = FAIL_OPEN_DEFAULT_RE.exec(stripped)) !== null) {
+      let lineNo = 1;
+      for (let k = 0; k < failOpen.index; k++) {
+        if (stripped.charCodeAt(k) === 10) lineNo += 1;
+      }
+      violations.push({
+        where: rel,
+        line: lineNo,
+        rule: "fail-open-verdict-default",
+        message: `defaults missing/falsy value to accepting verdict '${failOpen[1]}'`,
+      });
+    }
+
     const lines = stripped.split("\n");
 
     let reportedVerdict = false;
@@ -159,16 +176,6 @@ export function checkPolicySinks(root: string = DEFAULT_ROOT): PolicySinkReport 
     for (let ln = 0; ln < lines.length; ln++) {
       const line = lines[ln]!;
       const lineNo = ln + 1;
-
-      const failOpen = FAIL_OPEN_DEFAULT_RE.exec(line);
-      if (failOpen !== null) {
-        violations.push({
-          where: rel,
-          line: lineNo,
-          rule: "fail-open-verdict-default",
-          message: `defaults missing/falsy value to accepting verdict '${failOpen[1]}'`,
-        });
-      }
 
       if (!reportedVerdict && !ALLOWED_PROVE_VERDICT_FILES.has(rel)) {
         const vm = PROVE_VERDICT_RE.exec(line);
