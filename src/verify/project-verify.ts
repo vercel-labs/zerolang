@@ -134,8 +134,15 @@ export type ProjectVerifyOptions = {
   indirectTargets?: readonly number[];
   /** Optional wasm32 linear-memory sub-regions (must not conflict with project.json memory_subregions). */
   memorySubRegions?: readonly WasmMemorySubRegion[];
-  /** Force full re-verification of every range even when an authenticated receipt matches. */
+  /** Force full re-verification of every range even when `--trust-local-receipt` is supplied. */
   full?: boolean;
+  /**
+   * Opt-in shortcut permitting `verifyProject` to skip unchanged ranges covered by a local
+   * revision receipt. Defaults to `false` so every range is verified fresh on disk.
+   */
+  trustLocalReceipt?: boolean;
+  /** Optional verifier build fingerprint required on receipts when `trustLocalReceipt` is enabled. */
+  buildFingerprint?: string | null;
   sourceText?: string | null;
   sourceName?: string | null;
   sourceRangeId?: string | null;
@@ -187,6 +194,7 @@ export type ProjectVerifyReport = {
   cached_ranges: number;
   verified_ranges: number;
   waived_ranges?: number;
+  receipt_shortcut?: "local_self_signed";
   audit: AuditReport | null;
   lint: ProjectLintSummary;
 };
@@ -209,9 +217,11 @@ function authenticatedRangeRecords(
   verifierVersion: string,
   exceptionsText: string | null,
   full: boolean,
+  trustLocalReceipt: boolean,
+  buildFingerprint: string | null,
 ): Map<string, RangeRecord> {
   const cached = new Map<string, RangeRecord>();
-  if (full) return cached;
+  if (full || trustLocalReceipt !== true) return cached;
   const key = readEvaluatorKey();
   if (key === null) return cached;
   const current = currentDigest(project.dir);
@@ -223,6 +233,12 @@ function authenticatedRangeRecords(
     receipt.verifier.version !== verifierVersion ||
     receipt.target !== project.file.target ||
     receipt.abi !== project.file.abi
+  ) {
+    return cached;
+  }
+  if (
+    buildFingerprint !== null &&
+    (receipt.verifier.build_fingerprint ?? null) !== buildFingerprint
   ) {
     return cached;
   }
@@ -654,6 +670,8 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     options.verifierVersion,
     exceptionsText,
     options.full === true,
+    options.trustLocalReceipt === true,
+    options.buildFingerprint !== undefined ? options.buildFingerprint : null,
   );
 
   // Resolve and statically verify every placed catalog bundle once up front, checking its
@@ -1701,6 +1719,9 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
       if (provedSummary.native_threads_unmodeled === true) {
         report.native_threads_unmodeled = true;
       }
+    }
+    if (cachedCount > 0) {
+      report.receipt_shortcut = "local_self_signed";
     }
     return report;
   };
