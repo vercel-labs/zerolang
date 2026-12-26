@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { AARCH64_ARCH } from "../src/arch/descriptor.ts";
+import { AARCH64_ARCH, DEFAULT_ARCH } from "../src/arch/descriptor.ts";
 import type { RoutineContract } from "../src/catalog/schema.ts";
 import { PROJECT_SCHEMA } from "../src/project/project.ts";
 import {
@@ -13,6 +13,7 @@ import {
   verifyElf,
   type AuthoredRange,
 } from "../src/verify/elf.ts";
+import { syscallPolicy, type SyscallSpan } from "../src/verify/syscalls.ts";
 import { verifyLeaf } from "../src/verify/index.ts";
 import { verifyProject } from "../src/verify/project-verify.ts";
 import { verifyLeafIr } from "../src/verify/shadow-ir.ts";
@@ -2443,4 +2444,111 @@ test("verifyElf refuses cross-span interior branches landing on, before, or reac
   });
   assert.equal(armRes.ok, false, "AArch64 cross-span branch onto certified br x4 must fail closed");
   assert.equal(armRes.code, "elf-syscall");
+});
+
+test("syscallPolicy jump-table interior-entry guard scales linearly across thousands of entries and incoming branches", () => {
+  const entryCount = 4000;
+  const envFileOff = 0x1000;
+  const envVa = 0x401000;
+  const jtFileOff = 0x2000;
+  const jtVa = 0x402000;
+  const callerFileOff = 0x10000;
+  const callerVa = 0x410000;
+
+  // Certified jump-table span: `jmp rax` (2 B) at +0, followed by `entryCount` 1-byte `nop`s
+  // (+2 .. +(2 + entryCount - 1)), terminated by `jmp .` (`eb fe`). None of the trailing `nop`s
+  // can reach `+0`, so every trailing interior entry is valid.
+  const jtBytes: number[] = [0xff, 0xe0];
+  const allowedEdges: number[] = [];
+  for (let i = 0; i < entryCount; i++) {
+    allowedEdges.push(jtBytes.length);
+    jtBytes.push(0x90);
+  }
+  jtBytes.push(0xeb, 0xfe);
+
+  // Caller span with `entryCount` direct `jmp rel32` instructions, each targeting one trailing `nop`.
+  const callerBytes: number[] = [];
+  for (let i = 0; i < entryCount; i++) {
+    const insnVa = callerVa + callerBytes.length;
+    const targetVa = jtVa + allowedEdges[i]!;
+    const rel = targetVa - (insnVa + 5);
+    callerBytes.push(0xe9, ...le32(rel));
+  }
+
+  const envelopeSpan: SyscallSpan = {
+    span_id: "envelope",
+    kind: "envelope",
+    file_offset: envFileOff,
+    vaddr: envVa,
+    bytes: ENVELOPE_BYTES,
+    audited: true,
+    side_effect_class: "syscall:exit",
+  };
+  const jtSpan: SyscallSpan = {
+    span_id: "large_switch",
+    kind: "authored",
+    file_offset: jtFileOff,
+    vaddr: jtVa,
+    bytes: jtBytes,
+    audited: false,
+    side_effect_class: "pure",
+    allowed_edges: allowedEdges,
+  };
+  const callerSpan: SyscallSpan = {
+    span_id: "many_callers",
+    kind: "authored",
+    file_offset: callerFileOff,
+    vaddr: callerVa,
+    bytes: callerBytes,
+    audited: false,
+    side_effect_class: "pure",
+  };
+  const certifiedOffsets = new Set<number>([jtFileOff]);
+
+  const t0 = performance.now();
+  const okRes = syscallPolicy(
+    [envelopeSpan, jtSpan, callerSpan],
+    DEFAULT_ARCH,
+    undefined,
+    envVa,
+    certifiedOffsets,
+  );
+  const elapsedMs = performance.now() - t0;
+  assert.equal(okRes.ok, true, `valid trailing interior entries must pass: ${okRes.ok ? "" : okRes.message}`);
+  assert.ok(
+    elapsedMs < 1500,
+    `jump-table interior-entry guard must stay linear for ${String(entryCount)} entries + branches (took ${elapsedMs.toFixed(1)} ms)`,
+  );
+
+  // Negative check: replace the final `jmp .` with a backward `jmp rel32` back to `jmp rax` (+0).
+  // Reverse reachability must still catch the backward path from the last interior entry in linear time.
+  const backBytes = jtBytes.slice(0, jtBytes.length - 2);
+  const backRel = 0 - (backBytes.length + 5);
+  backBytes.push(0xe9, ...le32(backRel));
+  const lastEdge = allowedEdges[allowedEdges.length - 1]!;
+  const backSpan: SyscallSpan = {
+    span_id: "large_switch_back",
+    kind: "authored",
+    file_offset: jtFileOff,
+    vaddr: jtVa,
+    bytes: backBytes,
+    audited: false,
+    side_effect_class: "pure",
+    allowed_edges: [lastEdge],
+  };
+  const t1 = performance.now();
+  const badRes = syscallPolicy(
+    [envelopeSpan, backSpan],
+    DEFAULT_ARCH,
+    undefined,
+    envVa,
+    certifiedOffsets,
+  );
+  const badElapsedMs = performance.now() - t1;
+  assert.equal(badRes.ok, false, "backward jump from trailing interior entry to certified jmp rax must fail closed");
+  assert.equal(badRes.code, "elf-syscall");
+  assert.ok(
+    badElapsedMs < 1500,
+    `negative backward-reachability check must stay linear (took ${badElapsedMs.toFixed(1)} ms)`,
+  );
 });
