@@ -4081,8 +4081,23 @@ function verifyFunctionBody(
     return entry;
   };
 
+  const loopInvalidatedFields: Set<string>[] = [];
+  const loopInvalidatedStructs: Set<string>[] = [];
+  const loopInvalidatesAllWritable: boolean[] = [];
+  const loopInvalidatesAllStructs: boolean[] = [];
+  for (let li = 0; li < loopRanges.length; li++) {
+    loopInvalidatedFields.push(new Set<string>());
+    loopInvalidatedStructs.push(new Set<string>());
+    loopInvalidatesAllWritable.push(false);
+    loopInvalidatesAllStructs.push(false);
+  }
+
   for (let pass = 0; pass < 2; pass++) {
     const activeAlignFacts = new Map<number, AlignFact>();
+    const invalidatedStructFields = new Set<string>();
+    const invalidatedStructNames = new Set<string>();
+    let allWritableStructsInvalidated = false;
+    let allStructsInvalidated = false;
     bodyWorkBudget.remaining -= insns.length;
     if (bodyWorkBudget.remaining < 0) {
       return {
@@ -4124,6 +4139,86 @@ function verifyFunctionBody(
       if (idx >= 0 && idx < localVersions.length) {
         localVersions[idx] = (localVersions[idx] as number) + 1;
       }
+    };
+
+    const recordLoopInvalidation = (
+      fieldKey: string | null,
+      structName: string | null,
+      allWritable: boolean,
+      allStructs: boolean,
+    ): void => {
+      if (pass !== 0) return;
+      for (let ci = 0; ci < ctrlStack.length; ci++) {
+        const lIdx = ctrlStack[ci]!.loopIdx;
+        if (lIdx < 0) continue;
+        if (fieldKey !== null) loopInvalidatedFields[lIdx]!.add(fieldKey);
+        if (structName !== null) loopInvalidatedStructs[lIdx]!.add(structName);
+        if (allWritable) loopInvalidatesAllWritable[lIdx] = true;
+        if (allStructs) loopInvalidatesAllStructs[lIdx] = true;
+      }
+    };
+
+    const invalidateAllWritableStructs = (): void => {
+      if (structByName.size === 0) return;
+      allWritableStructsInvalidated = true;
+      recordLoopInvalidation(null, null, true, false);
+    };
+
+    const invalidateAllStructs = (): void => {
+      if (structByName.size === 0) return;
+      allStructsInvalidated = true;
+      allWritableStructsInvalidated = true;
+      recordLoopInvalidation(null, null, true, true);
+    };
+
+    const recordStructStore = (
+      addr: AbsVal,
+      memOffset: number,
+      memOffsetHi: number,
+      storeWidth: number,
+    ): void => {
+      if (structByName.size === 0) return;
+      if (addr.kind === "struct_ptr" && addr.structName !== undefined) {
+        const st = structByName.get(addr.structName);
+        if (st === undefined) {
+          invalidateAllWritableStructs();
+          return;
+        }
+        if (addr.lo === addr.hi && memOffsetHi === 0) {
+          const wStart = addr.lo + memOffset;
+          const wEnd = wStart + storeWidth;
+          const ptrWidth = isMemory64 ? 8 : 4;
+          for (let pi = 0; pi < st.pointerFields.length; pi++) {
+            const pf = st.pointerFields[pi]!;
+            if (wStart < pf.offset + ptrWidth && wEnd > pf.offset) {
+              const key = st.name + "@" + String(pf.offset);
+              invalidatedStructFields.add(key);
+              recordLoopInvalidation(key, null, false, false);
+            }
+          }
+          for (let ii = 0; ii < st.intFields.length; ii++) {
+            const inf = st.intFields[ii]!;
+            if (wStart < inf.offset + inf.width && wEnd > inf.offset) {
+              const key = st.name + "@" + String(inf.offset);
+              invalidatedStructFields.add(key);
+              recordLoopInvalidation(key, null, false, false);
+            }
+          }
+          return;
+        }
+        invalidatedStructNames.add(st.name);
+        recordLoopInvalidation(null, st.name, false, false);
+        return;
+      }
+      invalidateAllWritableStructs();
+    };
+
+    const isStructFieldTrusted = (st: WasmStructTypeSpec, fieldOffset: number): boolean => {
+      if (allStructsInvalidated) return false;
+      if (st.access === "read") return true;
+      if (allWritableStructsInvalidated) return false;
+      if (invalidatedStructNames.has(st.name)) return false;
+      return !invalidatedStructFields.has(st.name + "@" + String(fieldOffset));
     };
 
     const joinIntoBlockExit = (target: FrameEntry, state: readonly AbsVal[]): void => {
@@ -4456,6 +4551,12 @@ const MAX_LOOP_BACK_EDGES = 256;
             activeAlignFacts.clear();
             loopIdx = loopHeaderToIdx.get(pc) ?? -1;
             if (loopIdx >= 0) {
+              if (pass === 1 && structByName.size > 0) {
+                loopInvalidatedFields[loopIdx]!.forEach((k) => invalidatedStructFields.add(k));
+                loopInvalidatedStructs[loopIdx]!.forEach((n) => invalidatedStructNames.add(n));
+                if (loopInvalidatesAllWritable[loopIdx]) allWritableStructsInvalidated = true;
+                if (loopInvalidatesAllStructs[loopIdx]) allStructsInvalidated = true;
+              }
               if (pass === 0) {
                 loopEntrySnapshots.set(loopIdx, locals.map(cloneAbs));
               }
@@ -4879,6 +4980,9 @@ const MAX_LOOP_BACK_EDGES = 256;
         ) {
           writesMemory = true;
         }
+        if (!callee.pure || callee.isImport === true) {
+          invalidateAllStructs();
+        }
         if (pass === 1 && callee.isImport === true && (subRegions.length > 0 || callee.browserHostImport !== undefined)) {
           const impErr = checkImportedCalleeMemory(
             callee,
@@ -5108,6 +5212,9 @@ const MAX_LOOP_BACK_EDGES = 256;
                 callee.wasiImport !== "fd_close"))
           ) {
             writesMemory = true;
+          }
+          if (!callee.pure || callee.isImport === true) {
+            invalidateAllStructs();
           }
           if (pass === 1 && callee.isImport === true && (subRegions.length > 0 || callee.browserHostImport !== undefined)) {
             const impErr = checkImportedCalleeMemory(
@@ -5494,6 +5601,9 @@ const MAX_LOOP_BACK_EDGES = 256;
           break;
         }
         memOpCount += 1;
+        if (spec.isStore) {
+          recordStructStore(addrVal, insn.imm.offset, insn.imm.offsetHi, spec.width);
+        }
         if (!spec.isStore) {
           let loaded: AbsVal | null = null;
           if (
@@ -5505,34 +5615,36 @@ const MAX_LOOP_BACK_EDGES = 256;
             const parentStruct = structByName.get(addrVal.structName);
             if (parentStruct !== undefined) {
               const effOff = addrVal.lo + insn.imm.offset;
-              const isPtrLoad = (!isMemory64 && op === 0x28) || (isMemory64 && op === 0x29);
-              if (isPtrLoad) {
-                for (let pi = 0; pi < parentStruct.pointerFields.length; pi++) {
-                  const pf = parentStruct.pointerFields[pi]!;
-                  if (pf.offset === effOff) {
-                    const targetStruct = structByName.get(pf.target);
-                    if (targetStruct !== undefined) {
-                      loaded = makeStructPtr(
-                        targetStruct.name,
-                        targetStruct.size,
-                        targetStruct.access,
-                        0,
-                        0,
-                        -1,
-                        -1,
-                        memAddrWidth,
-                      );
+              if (isStructFieldTrusted(parentStruct, effOff)) {
+                const isPtrLoad = (!isMemory64 && op === 0x28) || (isMemory64 && op === 0x29);
+                if (isPtrLoad) {
+                  for (let pi = 0; pi < parentStruct.pointerFields.length; pi++) {
+                    const pf = parentStruct.pointerFields[pi]!;
+                    if (pf.offset === effOff) {
+                      const targetStruct = structByName.get(pf.target);
+                      if (targetStruct !== undefined) {
+                        loaded = makeStructPtr(
+                          targetStruct.name,
+                          targetStruct.size,
+                          targetStruct.access,
+                          0,
+                          0,
+                          -1,
+                          -1,
+                          memAddrWidth,
+                        );
+                      }
+                      break;
                     }
-                    break;
                   }
                 }
-              }
-              if (loaded === null && (op === 0x28 || op === 0x2d || op === 0x2f || op === 0x31 || op === 0x33 || op === 0x35)) {
-                for (let ii = 0; ii < parentStruct.intFields.length; ii++) {
-                  const inf = parentStruct.intFields[ii]!;
-                  if (inf.offset === effOff && inf.width === spec.width) {
-                    loaded = spec.valType === VAL_I64 ? makeInt64(inf.lo, inf.hi) : makeInt(inf.lo, inf.hi);
-                    break;
+                if (loaded === null && (op === 0x28 || op === 0x2d || op === 0x2f || op === 0x31 || op === 0x33 || op === 0x35)) {
+                  for (let ii = 0; ii < parentStruct.intFields.length; ii++) {
+                    const inf = parentStruct.intFields[ii]!;
+                    if (inf.offset === effOff && inf.width === spec.width) {
+                      loaded = spec.valType === VAL_I64 ? makeInt64(inf.lo, inf.hi) : makeInt(inf.lo, inf.hi);
+                      break;
+                    }
                   }
                 }
               }
@@ -5556,7 +5668,15 @@ const MAX_LOOP_BACK_EDGES = 256;
           break;
         }
         const minPages = Math.floor(mem0.minBytes / WASM_PAGE_BYTES);
-        if (allowMemoryGrow || mem0.canGrowExternally === true) {
+        if (!mem0.hasExplicitMax) {
+          // A memory without an explicit declared maximum can be grown by the host up to the
+          // architectural WebAssembly limit (65536 pages on wasm32, unbounded on wasm64).
+          push(
+            memAddrType,
+            isMemory64 ? makeTop(64) : makeInt(minPages, 65536),
+            insn,
+          );
+        } else if (allowMemoryGrow || mem0.canGrowExternally === true) {
           const maxPages = mem0.maxPages > minPages ? mem0.maxPages : minPages;
           push(
             memAddrType,
@@ -6027,6 +6147,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           const dstVal = popExpect(memAddrType, insn);
           if (failure !== null) break;
           writesMemory = true;
+          invalidateAllWritableStructs();
           memOpCount += 1;
           const mem0 = memories[0];
           if (mem0 === undefined) {
@@ -6055,6 +6176,7 @@ const MAX_LOOP_BACK_EDGES = 256;
           const dstVal = popExpect(memAddrType, insn);
           if (failure !== null) break;
           writesMemory = true;
+          invalidateAllWritableStructs();
           memOpCount += 1;
           const mem0 = memories[0];
           if (mem0 === undefined) {
@@ -6124,6 +6246,9 @@ const MAX_LOOP_BACK_EDGES = 256;
             if (memInfo.isStore) writesMemory = true;
             popExpect(VAL_V128, insn);
             addrVal = popExpect(memAddrType, insn);
+            if (memInfo.isStore && failure === null) {
+              recordStructStore(addrVal, memOffset, memOffsetHi, memInfo.width);
+            }
           } else {
             addrVal = popExpect(memAddrType, insn);
           }
@@ -6402,7 +6527,10 @@ const MAX_LOOP_BACK_EDGES = 256;
             fail("side-effect-disallowed", `pure profile ${profile.id} forbids ${insn.mnemonic}`, insn, "allowlist");
             break;
           }
-          if (!isLoad) writesMemory = true;
+          if (!isLoad) {
+            writesMemory = true;
+            invalidateAllStructs();
+          }
           if (isCmpxchg) {
             popExpect(valType, insn); // replacement
             popExpect(valType, insn); // expected
@@ -7423,7 +7551,7 @@ export function verifyWasmModuleLeaf(
       }
       memories.push({
         minBytes: lim.min * WASM_PAGE_BYTES,
-        maxPages: lim.max !== null ? lim.max : profile.memory.maxPages,
+        maxPages: lim.max !== null ? lim.max : (isMemory64 ? SAFE_U64_MAX : 65536),
         hasExplicitMax: lim.max !== null,
         canGrowExternally: true,
         isShared: lim.shared === true,
@@ -7459,9 +7587,9 @@ export function verifyWasmModuleLeaf(
     }
     memories.push({
       minBytes: lim.min * WASM_PAGE_BYTES,
-      maxPages: lim.max !== null ? lim.max : profile.memory.maxPages,
+      maxPages: lim.max !== null ? lim.max : (isMemory64 ? SAFE_U64_MAX : 65536),
       hasExplicitMax: lim.max !== null,
-      canGrowExternally: lim.shared === true,
+      canGrowExternally: lim.shared === true || lim.max === null || patchMode,
       isShared: lim.shared === true,
       isImported: false,
     });

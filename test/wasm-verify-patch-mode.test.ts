@@ -502,3 +502,155 @@ test("CLI verify-wasm-leaf (unscoped and --scope) handles --patch-mode, --allow-
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("patch-mode unbounded memory: memory.size cannot be assumed <= profile.maxPages", () => {
+  // Module with min=1, max=null (unbounded). Function computes `addr = memory.size * 16`
+  // and loads `i32.load(addr)`. Under wasm32-browser (maxPages=256), assuming
+  // `memory.size <= 256` falsely proves `addr <= 4096 < 65536`, even though the host can
+  // grow a no-max memory to 65536 pages (where 65536 * 16 = 1,048,576 > 65536).
+  const body = [
+    0x00, // 0 locals
+    0x3f, 0x00, // memory.size 0
+    0x41, 0x10, // i32.const 16
+    0x6c, // i32.mul
+    0x28, 0x02, 0x00, // i32.load align=2 offset=0
+    0x0f, // return
+    0x0b, // end
+  ];
+  const types = [1, 0x60, 0x00, 0x01, 0x7f];
+  const funcs = [1, 0x00];
+  const mem = [1, 0x00, 0x01]; // flags=0x00 => min=1, NO max
+  const exps = [2, ...strBytes("memory"), 0x02, 0x00, ...strBytes("read_sz"), 0x00, 0x00];
+  const code = [1, ...uleb(body.length), ...body];
+  const mod = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, types),
+    ...sec(3, funcs),
+    ...sec(5, mem),
+    ...sec(7, exps),
+    ...sec(10, code),
+  ];
+
+  const res = verifyWasmModuleLeaf(mod, {
+    profile: WASM32_BROWSER_PROFILE,
+    funcSelector: "read_sz",
+    patchMode: true,
+  });
+  assert.equal(res.ok, false, "unbounded memory.size * 16 load must fail closed");
+  assert.equal(res.code, "memory-out-of-bounds");
+});
+
+test("struct-bounds store invalidation: writing to a writable pointerField or intField invalidates reloads", () => {
+  const bounds: WasmStructBoundsSpec = {
+    params: [{ param: 0, struct: "Root" }],
+    structs: [
+      {
+        name: "Root",
+        size: 32,
+        access: "read_write",
+        pointerFields: [{ offset: 0, target: "Child" }],
+        intFields: [{ offset: 4, width: 1, lo: 0, hi: 3 }],
+      },
+      {
+        name: "Child",
+        size: 16,
+        access: "read_write",
+        pointerFields: [],
+        intFields: [],
+      },
+    ],
+  };
+
+  // 1. Overwrite Root.pointerField(0) with untrusted local 1, then reload and dereference it.
+  const ptrClobberBody = [
+    0x00,
+    0x20, 0x00, // local.get 0 (Root*)
+    0x20, 0x01, // local.get 1 (untrusted i32)
+    0x36, 0x02, 0x00, // i32.store offset=0 (overwrites pointerField!)
+    0x20, 0x00, // local.get 0
+    0x28, 0x02, 0x00, // i32.load offset=0 (reloads clobbered pointerField)
+    0x28, 0x02, 0x00, // i32.load offset=0 (dereferences untrusted pointer!)
+    0x0f,
+    0x0b,
+  ];
+  const rPtr = verifyWasmLeaf(ptrClobberBody, {
+    profile: WASM32_BROWSER_PROFILE,
+    signature: { params: ["i32", "i32"], results: ["i32"] },
+    memoryPages: 1,
+    structBounds: bounds,
+  });
+  assert.equal(rPtr.ok, false, "reload of overwritten pointerField must not keep struct_ptr bounds");
+  assert.equal(rPtr.code, "memory-out-of-bounds");
+
+  // 2. Overwrite Root.intField(4, [0..3]) with untrusted local 1, reload, scale by 4, index Child (16 B).
+  const intClobberBody = [
+    0x00,
+    0x20, 0x00, // Root*
+    0x20, 0x01, // untrusted i32
+    0x3a, 0x00, 0x04, // i32.store8 offset=4 (overwrites intField!)
+    0x20, 0x00, // Root*
+    0x28, 0x02, 0x00, // Child* (still valid at offset 0!)
+    0x20, 0x00, // Root*
+    0x2d, 0x00, 0x04, // i32.load8_u offset=4 (reloads clobbered intField -> [0..255])
+    0x41, 0x04, // i32.const 4
+    0x6c, // i32.mul -> [0..1020]
+    0x6a, // i32.add -> Child* + [0..1020] (OOB!)
+    0x28, 0x02, 0x00, // i32.load offset=0
+    0x0f,
+    0x0b,
+  ];
+  const rInt = verifyWasmLeaf(intClobberBody, {
+    profile: WASM32_BROWSER_PROFILE,
+    signature: { params: ["i32", "i32"], results: ["i32"] },
+    memoryPages: 1,
+    structBounds: bounds,
+  });
+  assert.equal(rInt.ok, false, "reload of overwritten intField must not keep [0, 3] bounds");
+  assert.equal(rInt.code, "memory-out-of-bounds");
+
+  // 3. Partial overlapping byte write (store8 at offset 3 overlaps 4-byte pointerField at offset 0..3).
+  const partialOverlapBody = [
+    0x00,
+    0x20, 0x00,
+    0x20, 0x01,
+    0x3a, 0x00, 0x03, // i32.store8 offset=3 (overlaps bytes 0..3!)
+    0x20, 0x00,
+    0x28, 0x02, 0x00, // reload pointerField(0)
+    0x28, 0x02, 0x00, // dereference
+    0x0f,
+    0x0b,
+  ];
+  const rPartial = verifyWasmLeaf(partialOverlapBody, {
+    profile: WASM32_BROWSER_PROFILE,
+    signature: { params: ["i32", "i32"], results: ["i32"] },
+    memoryPages: 1,
+    structBounds: bounds,
+  });
+  assert.equal(rPartial.ok, false, "partial overlapping store8 must invalidate pointerField");
+  assert.equal(rPartial.code, "memory-out-of-bounds");
+
+  // 4. Positive control: writing to a non-overlapping offset (offset 16) preserves pointerField(0) & intField(4).
+  const unrelatedStoreBody = [
+    0x00,
+    0x20, 0x00,
+    0x20, 0x01,
+    0x36, 0x02, 0x10, // i32.store offset=16 (does not overlap offset 0..3 or offset 4)
+    0x20, 0x00,
+    0x28, 0x02, 0x00, // Child*
+    0x20, 0x00,
+    0x2d, 0x00, 0x04, // intField(4) in [0..3]
+    0x41, 0x04,
+    0x6c, // [0..12]
+    0x6a, // Child* + [0..12] (within 16 B!)
+    0x28, 0x02, 0x00, // i32.load
+    0x0f,
+    0x0b,
+  ];
+  const rOk = verifyWasmLeaf(unrelatedStoreBody, {
+    profile: WASM32_BROWSER_PROFILE,
+    signature: { params: ["i32", "i32"], results: ["i32"] },
+    memoryPages: 1,
+    structBounds: bounds,
+  });
+  assert.equal(rOk.ok, true, `non-overlapping store should preserve unrelated fields: ${rOk.message}`);
+});
