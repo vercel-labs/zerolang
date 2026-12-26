@@ -855,7 +855,7 @@ test("security regression: rodata-return synthetic regions are interned, pruned 
   assert.equal(retPtr.tag, "ptr");
   rCs1.state.frame.callerSlots = new Map([[8, { initialized: true, value: retPtr }]]);
   rCs1.state.regs[0] = { tag: "top" };
-  const rCs2 = applyCallContract(rCs1.state, callInsn, makeRoTarget(16), LEAF_PROFILE);
+    const rCs2 = applyCallContract(rCs1.state, callInsn, makeRoTarget(16), LEAF_PROFILE);
   assert.equal(rCs2.ok, true);
   if (!rCs2.ok) return;
   assert.equal(
@@ -863,4 +863,33 @@ test("security regression: rodata-return synthetic regions are interned, pruned 
     true,
     "synthetic rodata#ret_48 region referenced only by an initialized frame.callerSlots entry must survive pruning",
   );
+
+  // 4. Security regression (PR #1015): when the 16-region synthetic rodata cap is hit AND the
+  //    caller already has its own `"rodata"` region parameter, a 17th zero-arg static rodata
+  //    return MUST stay `top` (NEVER fall back to the caller's `"rodata"` region identity!).
+  let roCapState = makeEntry();
+  roCapState = {
+    ...roCapState,
+    regions: [
+      ...roCapState.regions,
+      { id: "rodata", lenLo: 128, lenHi: 128, writable: false, related: false, drivers: [], baseAlign: 8 },
+    ],
+  };
+  for (let i = 0; i < 17; i++) {
+    const res = applyCallContract(roCapState, callInsn, makeRoTarget(128 + i), LEAF_PROFILE);
+    assert.equal(res.ok, true);
+    if (!res.ok) return;
+    roCapState = res.state;
+    const raxVal = roCapState.regs[0]!;
+    if (i < 16) {
+      assert.equal(raxVal.tag, "ptr");
+      roCapState.frame.slots.set(-(i + 1) * 8, { kind: "spill", value: raxVal });
+    } else {
+      assert.equal(
+        raxVal.tag,
+        "top",
+        "17th static rodata return past 16-region cap must remain top and NOT inherit caller's 'rodata' region",
+      );
+    }
+  }
 });

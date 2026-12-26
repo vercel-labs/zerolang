@@ -1283,10 +1283,11 @@ function applyContractCall(
           candidateBases.push(source.base);
         }
       }
+      let syntheticCapExceeded = false;
       if (isStaticRoReturn && span !== null && span.lo >= 0 && !ret.nullable) {
         // Dedupe synthetic static read-only regions by proven byte length rather than per call
         // site so repeated `rodata`-returning calls do not grow `state.regions` quadratically
-        // across flow states. Unreferenced / excess regions are pruned and capped at 32.
+        // across flow states. Unreferenced / excess regions are pruned and capped at 16.
         // Preserve argument-derived interior offset ranges (`[0, lenHi - span.lo]`):
         // when `sources` exist, give the synthetic read-only candidate length `lenHi`
         // (matching `offHi = lenHi - span.lo`, so `(lenHi - span.lo) + disp + width <= lenHi`
@@ -1311,12 +1312,14 @@ function applyContractCall(
             allRelated = false;
             allUnitScale = false;
           } else {
-            // Synthetic region cap exceeded: fail closed on this return pointer.
+            // Synthetic region cap exceeded: fail closed to unknown (`topVal`) without falling
+            // back to any caller region identity (such as a caller `rodata` parameter).
+            syntheticCapExceeded = true;
             validBounds = false;
           }
         }
       }
-      if (sources.length === 0 && candidateBases.length === 0) {
+      if (!syntheticCapExceeded && sources.length === 0 && candidateBases.length === 0) {
         const own = regionLength(state, ret.region, arch);
         if (own !== null) {
           retBase = ret.region;
@@ -1327,13 +1330,14 @@ function applyContractCall(
           maxLenHi = own.lenHi;
           minBaseAlign = regionBaseAlign(state, ret.region);
         }
-      } else if (candidateBases.length > 0) {
+      } else if (!syntheticCapExceeded && candidateBases.length > 0) {
         retBase = candidateBases[0] as string;
         retBases = candidateBases.length > 1 ? candidateBases : undefined;
         retRelated = allRelated;
         retUnitScale = allUnitScale;
       }
       if (
+        !syntheticCapExceeded &&
         retBase !== null &&
         validBounds &&
         !ret.nullable &&

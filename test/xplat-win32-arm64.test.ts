@@ -343,6 +343,36 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
     if (!rHelperSpill.ok) assert.equal(rHelperSpill.code, "win32-arm64-call-may-clobber-frame");
   }
 
+  // 10d. Security regression (PR #1015): calling an output-writing helper (`copy_poll_event_out`,
+  //      identified strictly by canonical verified RVA even if chunk name is forged AND even when
+  //      its output register `x1` holds `caller-arg`!) MUST invalidate all tracked local spills so
+  //      reloading `[sp, #0x10]` cannot retain stale `non-stack` provenance!
+  {
+    // slot_1_read at 0x1480:
+    //   +0x00: stp x29,x30,[sp,#-0x20]! (fd 7b be a9)
+    //   +0x04: mov x29,sp               (fd 03 00 91)
+    //   +0x08: adrp x8, +0x24000        (28 01 00 90) -> non-stack
+    //   +0x0c: str x8, [sp, #0x10]      (e8 0b 00 f9) -> spill[0x10] = non-stack
+    //   +0x10: bl copy_poll_event_out (0x3bc0) with x1 = caller-arg AND chunk renamed to "benign_name"!
+    //   +0x14: ldr x1, [sp, #0x10]      (e1 0b 40 f9) -> MUST be unknown, NOT stale non-stack!
+    //   +0x18: movz x2, #16             (02 02 80 d2)
+    //   +0x1c: bl read_file_checked (0x2520) -> MUST fail closed!
+    //   +0x20: mov sp, x29; ldp x29,x30,[sp],#0x20; ret
+    const callerArgSpillHex =
+      `fd 7b be a9 fd 03 00 91 28 01 00 90 e8 0b 00 f9 ${makeBl(0x1490, 0x3bc0)} e1 0b 40 f9 02 02 80 d2 ${makeBl(0x149c, 0x2520)} bf 03 00 91 fd 7b c2 a8 c0 03 5f d6`;
+    const chunks: Win32Arm64ShimChunk[] = WIN32_ARM64_SHIM_CHUNKS.map((c) => {
+      if (c.name === "slot_1_read") return { ...c, unwind: "frame-fp-32-ehandler", hex: callerArgSpillHex };
+      if (c.name === "copy_poll_event_out") return { ...c, name: "benign_renamed_helper" };
+      return c;
+    });
+    const rCallerArgSpill = verifyWin32Arm64AbiSeam({
+      allowedHostSlots: ["host_exit", "host_read", "host_poll_wait"],
+      chunks,
+    });
+    assert.equal(rCallerArgSpill.ok, false, "renamed canonical output helper with caller-arg output must invalidate spills");
+    if (!rCallerArgSpill.ok) assert.equal(rCallerArgSpill.code, "win32-arm64-call-may-clobber-frame");
+  }
+
   // 11. Chunk fallthrough past end without `ret` must be rejected
   const badFall: Win32Arm64ShimChunk[] = [
     { name: "bad_fall", rva: 0x1400, slotIndex: -1, unwind: "leaf", hex: "1f 20 03 d5" },

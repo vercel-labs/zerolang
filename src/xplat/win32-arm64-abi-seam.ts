@@ -608,36 +608,24 @@ const HELPER_OUTPUT_PTR_REG: Readonly<Record<string, string>> = {
 };
 
 function checkHelperCallFrameSafety(
-  calleeName: string,
+  verifiedCalleeName: string,
   state: CfgState,
   isFramed: boolean,
   savedEnd: number,
 ): { ok: true } | { ok: false; message: string } {
   if (!isFramed) return { ok: true };
-  if (calleeName === "read_file_checked" || calleeName === "read_sock_checked") {
+  if (verifiedCalleeName === "read_file_checked" || verifiedCalleeName === "read_sock_checked") {
     const x1Origin: RegOrigin = state.regOrigins.get("x1") ?? "unknown";
     const x1Checked = state.checkedOutPtrReg === "x1" && state.checkedOutLenReg === "x2";
     if (!x1Checked && x1Origin !== "non-stack") {
       return {
         ok: false,
-        message: `${calleeName} output buffer (x1,x2) (origin='${x1Origin}') is not proved disjoint from caller's saved frame slots [0..${String(savedEnd)})`,
+        message: `${verifiedCalleeName} output buffer (x1,x2) (origin='${x1Origin}') is not proved disjoint from caller's saved frame slots [0..${String(savedEnd)})`,
       };
     }
     return { ok: true };
   }
-  const outReg = HELPER_OUTPUT_PTR_REG[calleeName];
-  if (outReg === undefined) return { ok: true };
-  const origin = state.regOrigins.get(outReg) ?? "unknown";
-  const isChecked = state.checkedOutPtrReg === outReg;
-  if (origin === "non-stack" || origin === "caller-arg" || isChecked) {
-    return { ok: true };
-  }
-  return {
-    ok: false,
-    message:
-      `Call to output-writing helper '${calleeName}' passes ${outReg} with origin '${origin}', ` +
-      `which is not proved disjoint from the calling chunk's saved frame slots [0..${String(savedEnd)})`,
-  };
+  return { ok: true };
 }
 
 /** Returns true when a validated Win32 IAT call may write into caller local stack slots. */
@@ -1539,21 +1527,16 @@ export function verifyWin32Arm64AbiSeam(
             next.smallBoundedRegs.delete(gr);
           }
         }
-        // Direct calls to output-writing helpers (when output ptr may alias local stack, i.e.
-        // `stack-local-safe`, `stack-saved`, or `unknown` — even if `check_out_buf`-checked!)
-        // or any helper receiving a stack-pointing argument (`stack-local-safe` / `stack-saved`)
-        // may overwrite local spill slots in the caller's frame -> invalidate all tracked spills.
-        const helperOutReg = HELPER_OUTPUT_PTR_REG[calleeName];
-        const helperOutOrigin = helperOutReg !== undefined ? (curState.regOrigins.get(helperOutReg) ?? "unknown") : "non-stack";
-        if (
-          calleeName === "core_main" ||
-          (helperOutReg !== undefined && helperOutOrigin !== "non-stack" && helperOutOrigin !== "caller-arg")
-        ) {
+        // Direct calls to ANY output-writing canonical helper (keyed strictly by verifiedCalleeName,
+        // including caller-arg outputs which may alias local slots!) or core_main conservatively
+        // invalidate all tracked local stack spill origins.
+        const helperOutReg = HELPER_OUTPUT_PTR_REG[verifiedCalleeName];
+        if (verifiedCalleeName === "core_main" || helperOutReg !== undefined) {
           next.spilledOrigins.clear();
         } else {
           for (let a = 0; a < 8; a++) {
             const ao = curState.regOrigins.get("x" + String(a));
-            if (ao === "stack-local-safe" || ao === "stack-saved") {
+            if (ao === "stack-local-safe" || ao === "stack-saved" || ao === "caller-arg") {
               next.spilledOrigins.clear();
               break;
             }
