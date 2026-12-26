@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
 import { createVerifyCacheCapability } from "../src/verify/cache.ts";
+import { verifyProject } from "../src/verify/project-verify.ts";
 import { VERIFY_CACHE_FILENAME } from "../src/verify/safe-cache-io.ts";
 import {
   WASM32_BROWSER_PROFILE,
@@ -339,5 +340,211 @@ test("wasm-mod-v1 CLI equivalence: verify-wasm-leaf --wasm with cache ON matches
       assert.equal(oceanOnWarm.status, 0, oceanOnWarm.stdout + oceanOnWarm.stderr);
       assert.equal(oceanOnWarm.stdout, oceanOff.stdout);
     }
+  });
+});
+
+// Wasm32 module with 1 function `add` (code section) AND 1 active data segment (index 0)
+// writing 4 bytes [0xde, 0xad, 0xbe, 0xef] at linear memory offset 64 (0x40).
+const ADD_WITH_DATA_WASM_MODULE: number[] = [
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  // Type section (id=1): 1 func (i32, i32) -> i32
+  0x01, 0x07, 0x01, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f,
+  // Function section (id=3): func 0 -> type 0
+  0x03, 0x02, 0x01, 0x00,
+  // Memory section (id=5): 1 memory, min=1, max=1
+  0x05, 0x04, 0x01, 0x01, 0x01, 0x01,
+  // Export section (id=7): "add" -> func 0
+  0x07, 0x07, 0x01, 0x03, 0x61, 0x64, 0x64, 0x00, 0x00,
+  // Code section (id=10, offset=36): 1 body, len=7 (sizeOffset=39, bodyOffset=40..47)
+  0x0a, 0x09, 0x01, 0x07, 0x00, 0x20, 0x00, 0x20, 0x01, 0x6a, 0x0b,
+  // Data section (id=11, offset=47): 1 active segment, mem=0, offset=i32.const 32 (0x41 0x20 0x0b),
+  // payload len=4 (offset=54), payload bytes at file offsets [55, 59)
+  0x0b, 0x0a, 0x01, 0x00, 0x41, 0x20, 0x0b, 0x04, 0xde, 0xad, 0xbe, 0xef,
+];
+
+test("wasm-mod-v1 security regression: all 5 verifyWasmDataRange checks run live even when wasm-mod-v1 cache is warm", () => {
+  withTempDir("zl-wasm-forged-data-", (root) => {
+    const cacheDir = join(root, "cache");
+    const keyPath = join(root, "cache-key");
+    const fp = "sha256:test-wasm-forged-data-fp";
+    const env = { ZERO_NO_CACHE: "0" };
+
+    // 1. Warm the wasm-mod-v1 cache for ADD_WITH_DATA_WASM_MODULE so any cache bypass of
+    //    verifyWasmDataRange would erroneously return a cached PASS.
+    const capPrime = createVerifyCacheCapability({
+      command: "verify",
+      cacheDir,
+      keyPathOverride: keyPath,
+      fingerprintOverride: fp,
+      platform: "linux",
+      env,
+    });
+    assert.ok(capPrime !== null);
+    const warmRes = verifyWasmModuleLeaf(ADD_WITH_DATA_WASM_MODULE, {
+      profile: WASM32_LEAF_PROFILE,
+      verifyCache: capPrime,
+    });
+    assert.equal(warmRes.ok, true, warmRes.message);
+    assert.equal(capPrime.flush(), true);
+
+    const runDataCase = (
+      name: string,
+      dataRange: Record<string, unknown>,
+      memorySubRegions?: { name: string; base: number; size: number; access: "read" | "read_write" }[],
+    ) => {
+      const projDir = join(root, name);
+      mkdirSync(join(projDir, "tests"), { recursive: true });
+      writeFileSync(join(projDir, "app"), Uint8Array.from(ADD_WITH_DATA_WASM_MODULE));
+      writeFileSync(join(projDir, "intent.md"), `# ${name}\n`);
+      writeFileSync(
+        join(projDir, "tests", "public.json"),
+        JSON.stringify({ schema: "zerolang-tests-v1", cases: [] }) + "\n",
+      );
+      writeFileSync(
+        join(projDir, "project.json"),
+        JSON.stringify(
+          {
+            schema: "zerolang-project-v1",
+            target: "wasm32-core",
+            abi: "zerolang-wasm32-leaf-v1",
+            ranges: [dataRange],
+          },
+          null,
+          2,
+        ) + "\n",
+      );
+      const cap = createVerifyCacheCapability({
+        command: "verify",
+        cacheDir,
+        projectDir: projDir,
+        keyPathOverride: keyPath,
+        fingerprintOverride: fp,
+        platform: "linux",
+        env,
+      });
+      assert.ok(cap !== null);
+      const report = verifyProject({
+        projectDir: projDir,
+        verifierVersion: "0.18.1",
+        memorySubRegions,
+        verifyCache: cap,
+      });
+      return { report, cap };
+    };
+
+    // Case 1: nonexistent data segment index
+    const missingSeg = runDataCase("missing-seg", {
+      range_id: "d_missing",
+      kind: "data",
+      file_offset: 55,
+      capacity: 4,
+      used_length: 4,
+      allowed_edges: [],
+      wasm_data_segment: 1,
+      segment_mode: "active",
+      memory_index: 0,
+      memory_offset: 32,
+      access: "read",
+    });
+    assert.equal(missingSeg.report.ok, false);
+    assert.equal(missingSeg.report.ranges[0]?.code, "wasm-data-segment-missing");
+    assert.equal(missingSeg.cap.stats.hits, 0);
+
+    // Case 2: data range overlaps executable code body ([39, 47))
+    const overlapCode = runDataCase("overlap-code", {
+      range_id: "d_code",
+      kind: "data",
+      file_offset: 40,
+      capacity: 4,
+      used_length: 4,
+      allowed_edges: [],
+      wasm_data_segment: 0,
+      segment_mode: "active",
+      memory_index: 0,
+      memory_offset: 32,
+      access: "read",
+    });
+    assert.equal(overlapCode.report.ok, false);
+    assert.equal(overlapCode.report.ranges[0]?.code, "data-range-covers-code");
+    assert.equal(overlapCode.cap.stats.hits, 0);
+
+    // Case 3: data range capacity lies outside segment 0 payload ([55, 59))
+    const outOfSeg = runDataCase("out-of-seg", {
+      range_id: "d_oos",
+      kind: "data",
+      file_offset: 53,
+      capacity: 6,
+      used_length: 6,
+      allowed_edges: [],
+      wasm_data_segment: 0,
+      segment_mode: "active",
+      memory_index: 0,
+      memory_offset: 32,
+      access: "read",
+    });
+    assert.equal(outOfSeg.report.ok, false);
+    assert.equal(outOfSeg.report.ranges[0]?.code, "wasm-data-range-out-of-segment");
+    assert.equal(outOfSeg.cap.stats.hits, 0);
+
+    // Case 4: active memory_offset mismatch (declared 128 vs decoded 32)
+    const badOffset = runDataCase("bad-offset", {
+      range_id: "d_off",
+      kind: "data",
+      file_offset: 55,
+      capacity: 4,
+      used_length: 4,
+      allowed_edges: [],
+      wasm_data_segment: 0,
+      segment_mode: "active",
+      memory_index: 0,
+      memory_offset: 128,
+      access: "read",
+    });
+    assert.equal(badOffset.report.ok, false);
+    assert.equal(badOffset.report.ranges[0]?.code, "wasm-data-memory-offset-mismatch");
+    assert.equal(badOffset.cap.stats.hits, 0);
+
+    // Case 5: subregion incompatibility (range requires read_write, subregion only grants read)
+    const badSubRegion = runDataCase(
+      "bad-subregion",
+      {
+        range_id: "d_sr",
+        kind: "data",
+        file_offset: 55,
+        capacity: 4,
+        used_length: 4,
+        allowed_edges: [],
+        wasm_data_segment: 0,
+        segment_mode: "active",
+        memory_index: 0,
+        memory_offset: 32,
+        access: "read_write",
+      },
+      [{ name: "ro_table", base: 32, size: 16, access: "read" }],
+    );
+    assert.equal(badSubRegion.report.ok, false);
+    assert.equal(badSubRegion.report.ranges[0]?.code, "wasm-data-subregion-mismatch");
+    assert.equal(badSubRegion.cap.stats.hits, 0);
+
+    // Positive control: genuine active data range covered by a compatible subregion passes!
+    const validData = runDataCase(
+      "valid-data",
+      {
+        range_id: "d_ok",
+        kind: "data",
+        file_offset: 55,
+        capacity: 4,
+        used_length: 4,
+        allowed_edges: [],
+        wasm_data_segment: 0,
+        segment_mode: "active",
+        memory_index: 0,
+        memory_offset: 32,
+        access: "read",
+      },
+      [{ name: "ro_table", base: 32, size: 16, access: "read" }],
+    );
+    assert.equal(validData.report.ok, true, validData.report.message);
+    assert.equal(validData.cap.stats.hits, 0);
   });
 });

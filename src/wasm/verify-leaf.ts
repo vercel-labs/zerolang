@@ -80,7 +80,7 @@ const I32_MIN = -0x80000000;
 const SAFE_U64_MAX = Number.MAX_SAFE_INTEGER;
 const SAFE_U64_MAX_HI32 = 0x001fffff;
 const MAX_STEP_MAGNITUDE = 4096;
-const MAX_MODULE_VERIFY_WORK = 250_000;
+export const MAX_MODULE_VERIFY_WORK = 250_000;
 const MAX_CTRL_DEPTH = 256;
 const MAX_TABLE_ELEMENTS = 65536;
 export const MAX_WASM_SUB_REGIONS = 256;
@@ -6259,6 +6259,10 @@ export type WasmModuleVerifyOptions = {
   allowBoundedMemoryGrow?: boolean;
   /** Optional operator-attested browser host imports (`wasm32-browser` / `wasm64-browser` only). */
   hostImports?: readonly BrowserHostImportSpec[];
+  /** Optional shared verification work budget (defaults to `{ remaining: MAX_MODULE_VERIFY_WORK }`). */
+  workBudget?: { remaining: number };
+  /** Optional out-parameter populated with the decoded module once `decodeWasmModule` succeeds. */
+  decodedModuleOut?: { module: WasmDecodedModule | null };
   /** Optional authenticated read-only verify cache capability (`verify` / `verify-wasm-leaf` only). */
   verifyCache?: VerifyCacheCapability | null;
 };
@@ -6415,7 +6419,8 @@ export function verifyWasmModuleLeaf(
     };
   }
 
-  const verifyCache = options.verifyCache ?? null;
+  // Never cache around callers that need `decodedModuleOut` (such as `verifyProject` data-range validation).
+  const verifyCache = options.decodedModuleOut !== undefined ? null : (options.verifyCache ?? null);
   let wasmCacheKey: string | null = null;
   if (verifyCache !== null) {
     if (waiverChecker !== null) {
@@ -6445,6 +6450,9 @@ export function verifyWasmModuleLeaf(
       bytesHex: decoded.bytesHex,
       violatedInvariant: "decoding",
     };
+  }
+  if (options.decodedModuleOut !== undefined) {
+    options.decodedModuleOut.module = decoded.module;
   }
 
   let oracleInfo: { used: boolean; name: string | null; checked: number } = {
@@ -6767,7 +6775,7 @@ export function verifyWasmModuleLeaf(
     }
   }
 
-  const workBudget = { remaining: MAX_MODULE_VERIFY_WORK };
+  const workBudget = options.workBudget ?? { remaining: MAX_MODULE_VERIFY_WORK };
   const budgetExceeded = (offset: number | null): WasmLeafVerifyResult => ({
     ...base,
     code: "wasm-verify-budget",
@@ -6776,6 +6784,7 @@ export function verifyWasmModuleLeaf(
     violatedInvariant: "capacity",
     oracle: oracleInfo,
   });
+  if (workBudget.remaining < 0) return budgetExceeded(null);
 
   for (let i = 0; i < mod.elements.length; i++) {
     const el = mod.elements[i]!;
