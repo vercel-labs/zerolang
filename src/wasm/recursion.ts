@@ -1870,9 +1870,29 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
     }
   }
 
-  // 1b. Enforce body-size and declared-local profile caps on every reachable defined function
-  // BEFORE any recursion pass expands locals or snapshots block state.
-  for (let si = 0; si < sccs.length; si++) {
+  // 1b. Enforce body-size, declared-local, and signature-arity profile caps on every reachable
+  // defined function BEFORE any recursion pass expands locals or snapshots block state.
+  // Acyclic modules and modules without opt-in recursion never enter the recursion passes;
+  // they are checked directly by verifyWasmModuleLeaf (or rejected with call-cycle below).
+  let hasAnyCyclicScc = false;
+  if (recursion !== null || recursionByFunc !== null) {
+    for (let si = 0; si < sccs.length; si++) {
+      const scc = sccs[si]!;
+      if (scc.length > 1) {
+        hasAnyCyclicScc = true;
+        break;
+      }
+      if (scc.length === 1) {
+        const fn = scc[0]!;
+        const edges = adjacency.get(fn);
+        if (edges !== undefined && edges.indexOf(fn) >= 0) {
+          hasAnyCyclicScc = true;
+          break;
+        }
+      }
+    }
+  }
+  if (hasAnyCyclicScc) for (let si = 0; si < sccs.length; si++) {
     const scc = sccs[si]!;
     for (let mi = 0; mi < scc.length; mi++) {
       const fn = scc[mi]!;
