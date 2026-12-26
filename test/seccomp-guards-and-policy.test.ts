@@ -193,6 +193,12 @@ test("64-bit seccomp-BPF argument guards allow safe args and trap forbidden args
     assert.equal(ok.run.outcome, "exited");
     assert.equal(ok.run.exit, 14, "O_RDONLY must pass BPF and hit VFS EFAULT (14)");
 
+    // O_RDONLY | O_DIRECTORY (0x10000) also passes BPF (not conflated with __O_TMPFILE)!
+    const okDir = runGuarded(emitOpenatExitNegRet(0x10000n), "openat,exit_group");
+    assert.equal(okDir.error, "");
+    assert.equal(okDir.run.outcome, "exited");
+    assert.equal(okDir.run.exit, 14, "O_RDONLY|O_DIRECTORY must pass BPF and hit VFS EFAULT (14)");
+
     // O_WRONLY is rejected directly by BPF before VFS with EROFS (30)!
     const badWr = runGuarded(emitOpenatExitNegRet(1n), "openat,exit_group");
     assert.equal(badWr.error, "");

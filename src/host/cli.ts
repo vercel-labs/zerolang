@@ -1632,7 +1632,7 @@ function runElfCommand(args: readonly string[]): number {
     }
     if (explicitCustomList !== undefined) {
       effectiveAllowSyscalls = policy.effectiveSyscalls.join(",");
-    } else if (!options.allowSyscallsExplicit && options.grants.length > 0 && policy.effectiveSyscalls.length > 0) {
+    } else if (!options.allowSyscallsExplicit && operatorGrants.length > 0 && policy.effectiveSyscalls.length > 0) {
       effectiveAllowSyscalls = policy.effectiveSyscalls.join(",");
     }
   }

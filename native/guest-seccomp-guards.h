@@ -135,31 +135,58 @@ static void bpf_emit_u64_allowlist_guard(
 }
 
 /*
- * Emit a 64-bit reject-mask guard for `nr` on `args[arg_idx]`:
- *   return `reject_action` whenever hi32(args[arg_idx]) != 0 OR (lo32(args[arg_idx]) & reject_mask) != 0.
+ * Emit a 64-bit guard for `open`/`openat` flags (`args[arg_idx]`):
+ *   - hi32(flags) != 0 -> SECCOMP_RET_TRAP
+ *   - if `reject_opath` and (lo32 & O_PATH) != 0 -> SECCOMP_RET_TRAP (Landlock-only boundary)
+ *   - if `write_reject_mask != 0` and (lo32 & write_reject_mask) != 0 -> SECCOMP_RET_ERRNO | EROFS
+ *   - otherwise -> SECCOMP_RET_ALLOW
  */
-static void bpf_emit_u64_reject_mask_action(
+static void bpf_emit_open_guard(
     size_t *kp,
     int nr,
     uint32_t arg_offset,
-    uint32_t reject_mask,
-    uint32_t reject_action) {
-  /* After JEQ nr: LD hi (1) + JEQ 0 (1) + LD lo (1) + JSET mask (1) + RET_REJECT (1) + RET_ALLOW (1) = 6 */
-  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)nr, 0, 6));
+    int reject_opath,
+    uint32_t write_reject_mask) {
+  /* Body after JEQ nr:
+   *   LD hi (1) + JEQ 0 (1) + RET_TRAP (1) + LD lo (1)
+   *   + [if reject_opath: JSET O_PATH (1) + RET_TRAP (1)]
+   *   + [if write_reject_mask: JSET mask (1) + RET_EROFS (1)]
+   *   + RET_ALLOW (1)
+   */
+  uint8_t body = (uint8_t)(4 + (reject_opath ? 2 : 0) + (write_reject_mask != 0 ? 2 : 0) + 1);
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)nr, 0, body));
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, arg_offset + 4));
-  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 2));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, arg_offset));
-  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, reject_mask, 0, 1));
-  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, reject_action));
+  if (reject_opath) {
+    bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, (uint32_t)O_PATH, 0, 1));
+    bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
+  }
+  if (write_reject_mask != 0) {
+    bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, write_reject_mask, 0, 1));
+    bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EROFS & SECCOMP_RET_DATA)));
+  }
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
 }
 
+/*
+ * Emit a 64-bit reject-mask guard for `nr` on `args[arg_idx]`:
+ *   trap whenever hi32(args[arg_idx]) != 0 OR (lo32(args[arg_idx]) & reject_mask) != 0.
+ */
 static void bpf_emit_u64_reject_mask_guard(
     size_t *kp,
     int nr,
     uint32_t arg_offset,
     uint32_t reject_mask) {
-  bpf_emit_u64_reject_mask_action(kp, nr, arg_offset, reject_mask, SECCOMP_RET_TRAP);
+  /* After JEQ nr: LD hi (1) + JEQ 0 (1) + LD lo (1) + JSET mask (1) + RET_TRAP (1) + RET_ALLOW (1) = 6 */
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)nr, 0, 6));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, arg_offset + 4));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 2));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, arg_offset));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, reject_mask, 0, 1));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
 }
 
 /* Emit a 64-bit `socketpair(AF_UNIX, type, 0, sv)` guard. */
@@ -234,29 +261,41 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
   int m = 0;
   int me = 0;
   int guard_openat = 0;
+#ifdef SYS_open
   int guard_open = 0;
+#endif
   int guard_mmap = 0;
   int guard_mprotect = 0;
+#ifdef SYS_prctl
   int guard_prctl = 0;
+#endif
+#ifdef SYS_tgkill
   int guard_tgkill = 0;
+#endif
   int guard_clone = 0;
   int guard_fcntl = 0;
   int guard_ioctl = 0;
   int guard_madvise = 0;
+#ifdef SYS_socketpair
   int guard_socketpair = 0;
+#endif
+#ifdef SYS_arch_prctl
   int guard_arch_prctl = 0;
+#endif
 
-  uint32_t open_reject_mask = 0;
-  if (!allow_path_meta) open_reject_mask |= (uint32_t)O_PATH;
+  int open_reject_opath = !allow_path_meta ? 1 : 0;
+  uint32_t open_write_reject_mask = 0;
   if (!allow_create) {
-    open_reject_mask |= (uint32_t)(O_CREAT | O_TRUNC | O_APPEND);
+    open_write_reject_mask |= (uint32_t)(O_CREAT | O_TRUNC | O_APPEND);
     if (!g_is_runtime_profile) {
-      open_reject_mask |= (uint32_t)(O_WRONLY | O_RDWR);
+      open_write_reject_mask |= (uint32_t)(O_WRONLY | O_RDWR);
     }
 #ifdef __O_TMPFILE
-    open_reject_mask |= (uint32_t)__O_TMPFILE;
+    /* Mask off O_DIRECTORY so read-only O_DIRECTORY opens (e.g. open(file, O_DIRECTORY)) are not rejected. */
+    open_write_reject_mask |= ((uint32_t)__O_TMPFILE & ~(uint32_t)O_DIRECTORY);
 #endif
   }
+  uint32_t open_reject_mask = (open_reject_opath ? (uint32_t)O_PATH : 0U) | open_write_reject_mask;
 
   for (int i = 0; i < g_declared_count; i++) {
     int nr = g_declared[i];
@@ -354,16 +393,14 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
 #endif
 
   /* 5. Mandatory 64-bit argument guards (applied identically to profiles AND custom lists). */
-  uint32_t open_reject_action =
-      (!allow_create) ? (uint32_t)(SECCOMP_RET_ERRNO | (EROFS & SECCOMP_RET_DATA)) : (uint32_t)SECCOMP_RET_TRAP;
   if (guard_openat) {
-    bpf_emit_u64_reject_mask_action(
-        &k, SYS_openat, offsetof(struct seccomp_data, args[2]), open_reject_mask, open_reject_action);
+    bpf_emit_open_guard(
+        &k, SYS_openat, offsetof(struct seccomp_data, args[2]), open_reject_opath, open_write_reject_mask);
   }
 #ifdef SYS_open
   if (guard_open) {
-    bpf_emit_u64_reject_mask_action(
-        &k, SYS_open, offsetof(struct seccomp_data, args[1]), open_reject_mask, open_reject_action);
+    bpf_emit_open_guard(
+        &k, SYS_open, offsetof(struct seccomp_data, args[1]), open_reject_opath, open_write_reject_mask);
   }
 #endif
   if (guard_mmap) {
