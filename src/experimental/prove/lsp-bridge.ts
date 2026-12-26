@@ -20,9 +20,10 @@ import { fileURLToPath } from "node:url";
 
 import { archById, DEFAULT_ARCH, type ArchDescriptor } from "../../arch/descriptor.ts";
 import { asArr, asBool, asObj, asString, objGet, parseJson } from "../../catalog/json.ts";
-import type { Diagnostic, Position, Range } from "../../lsp/handlers.ts";
+import { resolveLspWasmTarget, type Diagnostic, type Position, type Range } from "../../lsp/handlers.ts";
 import type { JsonObject, JsonValue } from "../../lsp/protocol.ts";
 import { PROVE_RANGE_COMMAND, runLspServer, type LspProofHook } from "../../lsp/server.ts";
+import type { WasmTargetId } from "../../wasm/types.ts";
 import { parseHexWithGaps, type ByteSourceMap, type SourceLine } from "../../verify/source-map.ts";
 import { discoverAnatomyProofTarget } from "./anatomy.ts";
 import { defaultProveCacheDir } from "./cache.ts";
@@ -38,8 +39,10 @@ export type LspProofHookOptions = {
   timeoutMs?: number;
 };
 
+type LspProofTarget = "linux-x86_64" | "linux-aarch64" | "wasm32" | "wasm64" | "wasm32-threads" | "wasm64-threads";
+
 type DiscoveredProofBundle = {
-  target: "linux-x86_64" | "linux-aarch64";
+  target: LspProofTarget;
   hexPath: string;
   specPath: string;
   contractPath: string | null;
@@ -137,13 +140,30 @@ function isRegularNonSymlink(path: string): boolean {
   }
 }
 
-function archToTarget(arch: ArchDescriptor): "linux-x86_64" | "linux-aarch64" {
+function archToTarget(arch: ArchDescriptor, wasmTarget?: WasmTargetId | null): LspProofTarget {
+  if (wasmTarget !== undefined && wasmTarget !== null) {
+    const is64 = wasmTarget.startsWith("wasm64");
+    const isThreads = wasmTarget.endsWith("-threads");
+    if (is64 && isThreads) return "wasm64-threads";
+    if (is64) return "wasm64";
+    if (isThreads) return "wasm32-threads";
+    return "wasm32";
+  }
   return arch.id === "linux-aarch64" ? "linux-aarch64" : "linux-x86_64";
 }
 
-function discoverBundleForHex(hexPath: string, arch: ArchDescriptor): DiscoveredProofBundle | null {
-  const target = archToTarget(arch);
-  const archTag = target === "linux-aarch64" ? "aarch64" : "x86_64";
+function discoverBundleForHex(
+  hexPath: string,
+  arch: ArchDescriptor,
+  wasmTarget?: WasmTargetId | null,
+): DiscoveredProofBundle | null {
+  const target = archToTarget(arch, wasmTarget);
+  const archTag =
+    target === "linux-aarch64"
+      ? "aarch64"
+      : target === "linux-x86_64"
+        ? "x86_64"
+        : target;
 
   // 1. Catalog / anatomy bundle layout (`src/<arch>/<routine>.hex` + `spec.json` + `proof.json`)
   const disc = discoverAnatomyProofTarget({
@@ -257,7 +277,7 @@ function loadBoundedCompanions(bundle: DiscoveredProofBundle): CompanionTexts | 
 }
 
 function computeBundleKey(
-  target: "linux-x86_64" | "linux-aarch64",
+  target: LspProofTarget,
   hexSha: string,
   companions: CompanionTexts,
 ): string {
@@ -338,6 +358,7 @@ function findMissingLoopHeaders(
   text: string,
   cutpoints: readonly CutpointInfo[],
 ): number[] {
+  if (bundle.target !== "linux-x86_64" && bundle.target !== "linux-aarch64") return [];
   if (text.length > MAX_LSP_COMPANION_BYTES) return [];
   const parsed = parseHexWithGaps(text, bundle.hexPath, MAX_LSP_HEX_EXPANDED_BYTES);
   if (!parsed.ok) return [];
@@ -468,10 +489,11 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
     uri: string,
     text: string,
     arch: ArchDescriptor,
+    wasmTarget?: WasmTargetId | null,
   ): CachedViewResult | null {
     const hexPath = uriToSafeFilePath(uri);
     if (hexPath === null) return null;
-    const bundle = discoverBundleForHex(hexPath, arch);
+    const bundle = discoverBundleForHex(hexPath, arch, wasmTarget);
     if (bundle === null) return null;
 
     const companions = loadBoundedCompanions(bundle);
@@ -669,14 +691,14 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
   }
 
   return {
-    diagnosticsForDocument(uri, text, map, arch) {
-      const view = resolveCachedView(uri, text, arch);
+    diagnosticsForDocument(uri, text, map, arch, wasmTarget) {
+      const view = resolveCachedView(uri, text, arch, wasmTarget);
       if (view === null) return [];
       return buildDiagnosticsFromView(text, map, view);
     },
 
-    hoverSummaryForPosition(uri, text, map, position, arch) {
-      const view = resolveCachedView(uri, text, arch);
+    hoverSummaryForPosition(uri, text, map, position, arch, wasmTarget) {
+      const view = resolveCachedView(uri, text, arch, wasmTarget);
       if (view === null) return null;
 
       const lines: string[] = [];
@@ -699,10 +721,10 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
       return lines.join("\n");
     },
 
-    onDidSave(uri, text, map, arch) {
+    onDidSave(uri, text, map, arch, wasmTarget) {
       const hexPath = uriToSafeFilePath(uri);
       if (hexPath === null) return [];
-      const bundle = discoverBundleForHex(hexPath, arch);
+      const bundle = discoverBundleForHex(hexPath, arch, wasmTarget);
       if (bundle === null) return [];
 
       const companions = loadBoundedCompanions(bundle);
@@ -782,7 +804,7 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
       viewCacheByUri.delete(uri);
     },
 
-    proveRange(uri, text, line, arch) {
+    proveRange(uri, text, line, arch, wasmTarget) {
       const hexPath = uriToSafeFilePath(uri);
       if (hexPath === null) {
         return {
@@ -797,7 +819,7 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
           receipt: null,
         };
       }
-      const bundle = discoverBundleForHex(hexPath, arch);
+      const bundle = discoverBundleForHex(hexPath, arch, wasmTarget);
       if (bundle === null) {
         return {
           ok: false,
@@ -881,6 +903,7 @@ export function createExperimentalLspProofHook(opts?: LspProofHookOptions): LspP
  */
 export function runExperimentalProveLsp(args: readonly string[], version: string): number {
   let arch: ArchDescriptor = DEFAULT_ARCH;
+  let wasmTarget: WasmTargetId | null = null;
   let cacheDir: string | undefined = undefined;
   let timeoutMs: number | undefined = undefined;
 
@@ -892,14 +915,23 @@ export function runExperimentalProveLsp(args: readonly string[], version: string
         process.stderr.write(JSON.stringify({ ok: false, code: "usage", message: "missing value for --target" }) + "\n");
         return 2;
       }
-      const resolved = archById(val);
-      if (resolved === null) {
-        process.stderr.write(
-          JSON.stringify({ ok: false, code: "usage", message: "unknown target: " + val + " (supported: linux-x86_64, linux-aarch64)" }) + "\n",
-        );
-        return 2;
+      const resolvedWasm = resolveLspWasmTarget(val);
+      if (resolvedWasm !== null) {
+        wasmTarget = resolvedWasm;
+      } else {
+        const resolved = archById(val);
+        if (resolved === null) {
+          process.stderr.write(
+            JSON.stringify({
+              ok: false,
+              code: "usage",
+              message: "unknown target: " + val + " (supported: linux-x86_64, linux-aarch64, wasm32, wasm64, wasm32-*, wasm64-*)",
+            }) + "\n",
+          );
+          return 2;
+        }
+        arch = resolved;
       }
-      arch = resolved;
     } else if (tok === "--cache-dir" || tok.startsWith("--cache-dir=")) {
       const val = tok === "--cache-dir" ? args[++i] : tok.slice("--cache-dir=".length);
       if (val === undefined || val.length === 0) {
@@ -925,5 +957,5 @@ export function runExperimentalProveLsp(args: readonly string[], version: string
   if (cacheDir !== undefined) hookOpts.cacheDir = cacheDir;
   if (timeoutMs !== undefined) hookOpts.timeoutMs = timeoutMs;
   const hook = createExperimentalLspProofHook(hookOpts);
-  return runLspServer(version, arch, hook);
+  return runLspServer(version, arch, hook, wasmTarget);
 }
