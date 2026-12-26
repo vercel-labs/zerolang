@@ -113,16 +113,14 @@ function readBundleDir(dir: string, runCases: boolean): CatalogBundle | Placemen
 
 /** One verified audited syscall primitive from the local catalog, keyed by its code digest. */
 export type AuditedSyscallEntry = {
-  id: string;
-  version: string;
-  target: ArchId;
-  bundle_digest: string;
-  code_sha256: string;
-  code_bytes: number;
-  side_effect_class: string;
+  readonly id: string;
+  readonly version: string;
+  readonly target: ArchId;
+  readonly bundle_digest: string;
+  readonly code_sha256: string;
+  readonly code_bytes: number;
+  readonly side_effect_class: string;
 };
-
-let cachedAuditedPrimitives: Map<string, AuditedSyscallEntry> | null = null;
 
 function collectBundleDirs(root: string, out: string[]): void {
   if (existsSync(join(root, "manifest.json"))) {
@@ -151,14 +149,19 @@ function collectBundleDirs(root: string, out: string[]): void {
  * Every verified `audited_syscall_primitive` bundle in the checkout's catalog, indexed by
  * its verified `code_sha256`. Bundles that fail validation or verification are excluded so
  * syscall exceptions are tied strictly to verified catalog digests.
+ *
+ * When a per-invocation `CatalogSnapshotRegistry` is supplied, the immutable snapshot map is
+ * built lazily at most once per invocation; no module-global cache is retained across calls.
  */
-export function auditedSyscallPrimitives(): Map<string, AuditedSyscallEntry> {
-  if (cachedAuditedPrimitives !== null) {
-    return cachedAuditedPrimitives;
+export function auditedSyscallPrimitives(
+  registry?: CatalogSnapshotRegistry,
+): ReadonlyMap<string, AuditedSyscallEntry> {
+  if (registry !== undefined && registry.auditedPrimitives !== null) {
+    return registry.auditedPrimitives;
   }
   const map = new Map<string, AuditedSyscallEntry>();
   const dirs: string[] = [];
-  collectBundleDirs(catalogRoot(), dirs);
+  collectBundleDirs(registry !== undefined ? registry.rootDir : catalogRoot(), dirs);
   for (const dir of dirs) {
     let contractText: string;
     try {
@@ -189,7 +192,9 @@ export function auditedSyscallPrimitives(): Map<string, AuditedSyscallEntry> {
       side_effect_class: bundle.contract.memory.side_effect_class,
     });
   }
-  cachedAuditedPrimitives = map;
+  if (registry !== undefined) {
+    registry.auditedPrimitives = map;
+  }
   return map;
 }
 
@@ -199,37 +204,62 @@ export function readBundle(dir: string): CatalogBundle | PlacementProblem {
 }
 
 type SealedFileStat = {
-  path: string;
-  ino: number;
-  size: number;
-  mtimeMs: number;
-  ctimeMs: number;
+  readonly path: string;
+  readonly ino: number;
+  readonly size: number;
+  readonly mtimeMs: number;
+  readonly ctimeMs: number;
 };
 
 type ResolvedBundleCacheEntry = {
-  bundle: CatalogBundle;
-  sealedStats: readonly SealedFileStat[];
-  absentPaths: readonly string[];
+  readonly bundle: CatalogBundle;
+  readonly sealedStats: readonly SealedFileStat[];
+  readonly absentPaths: readonly string[];
 };
 
 const MAX_RESOLVED_BUNDLE_CACHE = 512;
-const resolvedBundleCache = new Map<string, ResolvedBundleCacheEntry>();
-let resolvedBundleCacheHits = 0;
-let resolvedBundleCacheMisses = 0;
 
-/** Resets the in-process `resolveBundle` cache and hit/miss counters (for tests). */
-export function clearResolvedBundleCache(): void {
-  resolvedBundleCache.clear();
-  resolvedBundleCacheHits = 0;
-  resolvedBundleCacheMisses = 0;
+export type CatalogSnapshotStats = {
+  readonly hits: number;
+  readonly misses: number;
+  readonly size: number;
+  readonly auditedPrimitivesLoaded: boolean;
+  readonly auditedPrimitivesSize: number;
+};
+
+/**
+ * Per-invocation catalog snapshot registry replacing module-global bundle and audited-primitive
+ * caches. Repeated resolutions within one verification invocation share verified bundle entries
+ * (still validating non-symlink `lstat` metadata and digest pins fail-closed) and an immutable
+ * `auditedPrimitives` map without leaking state across separate invocations or tests.
+ */
+export type CatalogSnapshotRegistry = {
+  readonly rootDir: string;
+  readonly bundles: Map<string, ResolvedBundleCacheEntry>;
+  auditedPrimitives: ReadonlyMap<string, AuditedSyscallEntry> | null;
+  hits: number;
+  misses: number;
+};
+
+/** Creates a fresh per-invocation catalog snapshot registry rooted at `rootDir` (default: checkout catalog). */
+export function createCatalogSnapshotRegistry(rootDir: string = catalogRoot()): CatalogSnapshotRegistry {
+  return {
+    rootDir,
+    bundles: new Map<string, ResolvedBundleCacheEntry>(),
+    auditedPrimitives: null,
+    hits: 0,
+    misses: 0,
+  };
 }
 
-/** Snapshot of in-process `resolveBundle` cache statistics. */
-export function resolvedBundleCacheStats(): { hits: number; misses: number; size: number } {
+/** Snapshot of one per-invocation `CatalogSnapshotRegistry`'s hit/miss and entry statistics. */
+export function catalogSnapshotStats(registry: CatalogSnapshotRegistry): CatalogSnapshotStats {
   return {
-    hits: resolvedBundleCacheHits,
-    misses: resolvedBundleCacheMisses,
-    size: resolvedBundleCache.size,
+    hits: registry.hits,
+    misses: registry.misses,
+    size: registry.bundles.size,
+    auditedPrimitivesLoaded: registry.auditedPrimitives !== null,
+    auditedPrimitivesSize: registry.auditedPrimitives === null ? 0 : registry.auditedPrimitives.size,
   };
 }
 
@@ -332,7 +362,11 @@ function snapshotUnchanged(entry: ResolvedBundleCacheEntry): boolean {
  * `size`, `mtimeMs`, `ctimeMs`) or remain absent. Any mutation or newly introduced legacy
  * binary evicts the entry and re-runs full validation and verification fail-closed.
  */
-export function resolveBundleAtDir(dir: string, record: CatalogRecord): CatalogBundle | PlacementProblem {
+export function resolveBundleAtDir(
+  dir: string,
+  record: CatalogRecord,
+  registry?: CatalogSnapshotRegistry,
+): CatalogBundle | PlacementProblem {
   const manifestPath = join(dir, "manifest.json");
   if (existsSync(manifestPath) === false) {
     return {
@@ -341,6 +375,9 @@ export function resolveBundleAtDir(dir: string, record: CatalogRecord): CatalogB
       message: `the catalog holds no ${record.id}@${record.version}`,
     };
   }
+  if (registry === undefined) {
+    return readBundleDir(dir, false);
+  }
   let dirReal: string;
   try {
     dirReal = realpathSync(dir);
@@ -348,27 +385,27 @@ export function resolveBundleAtDir(dir: string, record: CatalogRecord): CatalogB
     return readBundleDir(dir, false);
   }
   const cacheKey = dirReal + "\0" + record.id + "\0" + record.version + "\0" + record.bundle_digest;
-  const cached = resolvedBundleCache.get(cacheKey);
+  const cached = registry.bundles.get(cacheKey);
   if (cached !== undefined) {
     if (
       cached.bundle.bundle_digest === record.bundle_digest &&
       snapshotUnchanged(cached)
     ) {
-      resolvedBundleCacheHits += 1;
+      registry.hits += 1;
       return cached.bundle;
     }
-    resolvedBundleCache.delete(cacheKey);
+    registry.bundles.delete(cacheKey);
   }
-  resolvedBundleCacheMisses += 1;
+  registry.misses += 1;
   const resolved = readBundleDir(dir, false);
   if (resolved.ok === true && resolved.bundle_digest === record.bundle_digest) {
     const arch = archById(resolved.contract.target) ?? DEFAULT_ARCH;
     const snap = captureBundleCacheSnapshot(dirReal, arch);
     if (snap !== null) {
-      if (resolvedBundleCache.size >= MAX_RESOLVED_BUNDLE_CACHE) {
-        resolvedBundleCache.clear();
+      if (registry.bundles.size >= MAX_RESOLVED_BUNDLE_CACHE) {
+        registry.bundles.clear();
       }
-      resolvedBundleCache.set(cacheKey, {
+      registry.bundles.set(cacheKey, {
         bundle: resolved,
         sealedStats: snap.sealedStats,
         absentPaths: snap.absentPaths,
@@ -379,9 +416,13 @@ export function resolveBundleAtDir(dir: string, record: CatalogRecord): CatalogB
 }
 
 /** The bundle a placement record names, re-digested and statically verified, or a refusal. */
-export function resolveBundle(record: CatalogRecord): CatalogBundle | PlacementProblem {
-  const dir = join(catalogRoot(), record.id + "@" + record.version);
-  return resolveBundleAtDir(dir, record);
+export function resolveBundle(
+  record: CatalogRecord,
+  registry?: CatalogSnapshotRegistry,
+): CatalogBundle | PlacementProblem {
+  const root = registry !== undefined ? registry.rootDir : catalogRoot();
+  const dir = join(root, record.id + "@" + record.version);
+  return resolveBundleAtDir(dir, record, registry);
 }
 
 /** The record a project range keeps for the bundle placed into it. */
@@ -451,13 +492,15 @@ export function placedRangeProblem(
 export function placementTargets(
   app: readonly number[],
   ranges: readonly RangeSpec[],
+  registry?: CatalogSnapshotRegistry,
 ): { ok: true; targets: CallTarget[] } | PlacementProblem {
+  const reg = registry ?? createCatalogSnapshotRegistry();
   const targets: CallTarget[] = [];
   for (const range of ranges) {
     if (range.catalog === undefined) {
       continue;
     }
-    const resolved = resolveBundle(range.catalog);
+    const resolved = resolveBundle(range.catalog, reg);
     if (resolved.ok === false) {
       return resolved;
     }
@@ -487,13 +530,15 @@ export function placementTargets(
  */
 export function catalogRangesFor(
   ranges: readonly RangeSpec[],
+  registry?: CatalogSnapshotRegistry,
 ): { ok: true; list: CatalogRange[] } | PlacementProblem {
+  const reg = registry ?? createCatalogSnapshotRegistry();
   const list: CatalogRange[] = [];
   for (const range of ranges) {
     if (range.catalog === undefined) {
       continue;
     }
-    const resolved = resolveBundle(range.catalog);
+    const resolved = resolveBundle(range.catalog, reg);
     if (resolved.ok === false) {
       return resolved;
     }
