@@ -13,7 +13,8 @@ Include the test diff and the results in the pull request for a behavior change.
 
 These commands build `zero` and its Linux helper, not the programs they check.
 
-Requirements: Node.js 24, `pnpm`, `clang`, and `lld` (Debian/Ubuntu: `apt-get install clang lld`).
+Requirements: Node.js 24, `pnpm`, and `clang`. On macOS, use the Xcode Command Line Tools.
+On Linux, also install `lld` (Debian/Ubuntu: `apt-get install clang lld`).
 
 ```sh
 git clone https://github.com/vercel-labs/zerolang

@@ -11,7 +11,7 @@
 # The command lands in $ZEROLANG_PREFIX/bin as `zero`. On Linux the static `guest-exec`
 # helper from the same release is installed next to it, because the commands that run a
 # leaf need it. A release install needs curl plus sha256sum or shasum. Building from
-# source needs git, Node.js 24 or newer, pnpm, clang, and lld.
+# source needs git, Node.js 24 or newer, pnpm, clang, and (except on macOS) ld.lld.
 set -eu
 
 repo="${ZEROLANG_REPO:-vercel-labs/zerolang}"
@@ -56,7 +56,10 @@ build_from_source() {
   need_cmd node
   need_cmd pnpm
   need_cmd clang
-  need_cmd ld.lld
+  need_cmd uname
+  if [ "$(uname -s)" != Darwin ]; then
+    need_cmd ld.lld
+  fi
 
   node_major="$(node -p 'process.versions.node.split(".")[0]')"
   case "$node_major" in
@@ -80,7 +83,7 @@ build_from_source() {
     fail 'pnpm could not install the build dependencies'
   fi
   if ! pnpm run build >/dev/null; then
-    fail 'the build failed; clang and lld must be on PATH'
+    fail 'pnpm run build failed'
   fi
 
   # The command line is dist/zero once the project tool is in the tree; before that the
