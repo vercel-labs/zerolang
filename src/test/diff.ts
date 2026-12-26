@@ -534,7 +534,7 @@ export function diffProjectRevisionRuns(opts: {
 }
 
 type PreparedOperand =
-  | { readonly kind: "wasm"; readonly bytes: Uint8Array; readonly exportName: string }
+  | { readonly kind: "wasm"; readonly bytes: Uint8Array; readonly exportName: string; readonly funcIdx: number }
   | { readonly kind: "leaf"; readonly bytes: Uint8Array }
   | { readonly kind: "elf"; readonly bytes: Uint8Array }
   | { readonly kind: "cmd"; readonly argv: string[] };
@@ -598,35 +598,62 @@ function prepareOperand(
     if (read.ok === false) {
       return { status: "usage", code: read.code, message: read.detail };
     }
-    if (!opts.unverified) {
-      const list: number[] = [];
-      for (let i = 0; i < read.bytes.length; i++) list.push(read.bytes[i] as number);
-      const ver = verifyWasmModuleLeaf(list, {
-        profile: WASM32_LEAF_PROFILE,
-        funcSelector: parsed.exportName,
-      });
-      if (ver.ok === false) {
-        return { status: "refused", code: ver.code, message: ver.message };
-      }
-    }
     const dec = decodeWasmModule(read.bytes);
     if (dec.ok === false) {
       return { status: "refused", code: "wasm-decode-failed", message: dec.error };
     }
-    let expName = parsed.exportName;
+    let expName: string | null = parsed.exportName;
+    let expFuncIdx: number | null = null;
     if (expName === null) {
       for (let i = 0; i < dec.module.exports.length; i++) {
         const ex = dec.module.exports[i]!;
         if (ex.kind === "func") {
           expName = ex.name;
+          expFuncIdx = ex.index;
           break;
         }
       }
+      if (expName === null || expFuncIdx === null) {
+        return { status: "usage", code: "wasm-no-export", message: parsed.path + " exports no function" };
+      }
+    } else {
+      let matchCount = 0;
+      for (let i = 0; i < dec.module.exports.length; i++) {
+        const ex = dec.module.exports[i]!;
+        if (ex.kind === "func" && ex.name === expName) {
+          expFuncIdx = ex.index;
+          matchCount += 1;
+        }
+      }
+      if (matchCount === 0 || expFuncIdx === null) {
+        return {
+          status: "refused",
+          code: "wasm-export-not-found",
+          message: parsed.path + " has no exported function named '" + expName + "'",
+        };
+      }
+      if (matchCount > 1) {
+        return {
+          status: "refused",
+          code: "wasm-duplicate-export",
+          message: parsed.path + " has duplicate function exports named '" + expName + "'",
+        };
+      }
     }
-    if (expName === null) {
-      return { status: "usage", code: "wasm-no-export", message: parsed.path + " exports no function" };
+    if (!opts.unverified) {
+      const list: number[] = [];
+      for (let i = 0; i < read.bytes.length; i++) list.push(read.bytes[i] as number);
+      // Pass the exact function index resolved from the export section (never the raw string,
+      // which verifyWasmModuleLeaf would parse as a numeric index when exportName is digits).
+      const ver = verifyWasmModuleLeaf(list, {
+        profile: WASM32_LEAF_PROFILE,
+        funcSelector: expFuncIdx,
+      });
+      if (ver.ok === false) {
+        return { status: "refused", code: ver.code, message: ver.message };
+      }
     }
-    return { status: "ok", prepared: { kind: "wasm", bytes: read.bytes, exportName: expName } };
+    return { status: "ok", prepared: { kind: "wasm", bytes: read.bytes, exportName: expName, funcIdx: expFuncIdx } };
   }
 
   if (parsed.scheme === "hex") {
@@ -706,6 +733,16 @@ function runPreparedCase(
         fnIdx = ex.index;
         break;
       }
+    }
+    if (fnIdx !== prepared.funcIdx) {
+      return {
+        ok: false,
+        status: "call-error",
+        exitCode: null,
+        resultDec: null,
+        stdoutHex: "",
+        detail: "exported function index mismatch for '" + prepared.exportName + "'",
+      };
     }
     if (fnIdx < 0) {
       return {

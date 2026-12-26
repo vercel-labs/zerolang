@@ -332,6 +332,78 @@ test("test --diff security: --input-file bounds reads (no symlink, >1 MiB, or /d
     assert.equal(diffSrc.includes("requireNamespaces: !opts.unverified"), false, "--unverified must not drop namespace isolation");
     const reqNsMatches = diffSrc.match(/requireNamespaces:\s*true/g) ?? [];
     assert.equal(reqNsMatches.length, 2, "both runElf and runGuest in src/test/diff.ts must enforce requireNamespaces: true");
+
+    // 5. Security Review regression (MEDIUM): numeric export name ("1" -> func index 0) MUST
+    //    verify and run func index 0 (exact export-name match), NOT func index 1!
+    const uleb = (n: number): number[] => {
+      const out: number[] = [];
+      let v = n >>> 0;
+      do {
+        let b = v & 0x7f;
+        v >>>= 7;
+        if (v !== 0) b |= 0x80;
+        out.push(b);
+      } while (v !== 0);
+      return out;
+    };
+    const sec = (id: number, payload: number[]): number[] => [id, ...uleb(payload.length), ...payload];
+    const str = (s: string): number[] => [...uleb(s.length), ...Array.from(Buffer.from(s, "utf8"))];
+    const buildTwoFuncNumericExportWasm = (func0Body: number[], func1Body: number[]): Buffer => {
+      // Both funcs: (i32, i32) -> i32; export "1" -> func 0, export "safe" -> func 1
+      const typeSec = sec(1, [0x01, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f]);
+      const funcSec = sec(3, [0x02, 0x00, 0x00]);
+      const memSec = sec(5, [0x01, 0x01, 0x01, 0x01]);
+      const expSec = sec(7, [
+        0x03,
+        ...str("memory"), 0x02, 0x00,
+        ...str("1"), 0x00, 0x00,
+        ...str("safe"), 0x00, 0x01,
+      ]);
+      const b0 = [0x00, ...func0Body, 0x0b];
+      const b1 = [0x00, ...func1Body, 0x0b];
+      const codeSec = sec(10, [0x02, ...uleb(b0.length), ...b0, ...uleb(b1.length), ...b1]);
+      return Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, ...typeSec, ...funcSec, ...memSec, ...expSec, ...codeSec]);
+    };
+    // Negative: export "1" points to func 0 which has an unbounded infinite loop (refused by verifier!),
+    // while func 1 is harmless `i32.add`. Verifier MUST check func 0 and REFUSE, never func 1!
+    const badNumExpWasm = join(dir, "bad-num-export.wasm");
+    writeFileSync(
+      badNumExpWasm,
+      buildTwoFuncNumericExportWasm(
+        [0x03, 0x40, 0x0c, 0x00, 0x0b, 0x41, 0x00], // loop (void) br 0 end; i32.const 0 (unbounded loop -> refused)
+        [0x20, 0x00, 0x20, 0x01, 0x6a],             // local.get 0; local.get 1; i32.add (harmless)
+      ),
+    );
+    const numCasesPath = join(dir, "num-cases.json");
+    writeFileSync(numCasesPath, JSON.stringify([{ name: "sum", args: [2, 3] }]), "utf8");
+    const numExpNeg = runCli([
+      "test", "--diff",
+      "--a", `wasm:${badNumExpWasm}:1`,
+      "--b", `wasm:${wasmA}:add`,
+      "--cases-file", numCasesPath,
+    ]);
+    assert.equal(numExpNeg.status, 1, `numeric export "1" pointing to unverified func 0 must fail closed: ${numExpNeg.stdout}${numExpNeg.stderr}`);
+    const negRep = JSON.parse(numExpNeg.stdout) as { ok: boolean; code: string };
+    assert.equal(negRep.ok, false);
+
+    // Positive: export "1" points to harmless func 0 (`i32.add`), while func 1 has an unbounded loop ->
+    // verifying exact export "1" (func 0) succeeds and matches `wasmA:add`!
+    const goodNumExpWasm = join(dir, "good-num-export.wasm");
+    writeFileSync(
+      goodNumExpWasm,
+      buildTwoFuncNumericExportWasm(
+        [0x20, 0x00, 0x20, 0x01, 0x6a],             // func 0 (exported as "1"): harmless i32.add
+        [0x03, 0x40, 0x0c, 0x00, 0x0b, 0x41, 0x00], // func 1: unbounded loop
+      ),
+    );
+    const numExpPos = runCli([
+      "test", "--diff",
+      "--a", `wasm:${goodNumExpWasm}:1`,
+      "--b", `wasm:${wasmA}:add`,
+      "--cases-file", numCasesPath,
+    ]);
+    assert.equal(numExpPos.status, 0, `numeric export "1" pointing to verified func 0 must pass: ${numExpPos.stdout}${numExpPos.stderr}`);
+    assert.equal((JSON.parse(numExpPos.stdout) as { ok: boolean }).ok, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
