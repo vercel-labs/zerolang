@@ -422,6 +422,13 @@ test("examples/ocean-wasm passes fmt, lint-offsets, lint, pack, validate-wasm, v
       selectThreadCandidates({ crossOriginIsolated: true, SharedArrayBuffer, Worker: fakeWorker, hardwareConcurrency: 4 }),
       [1, 2, 4],
     );
+    // Regression: single-load waitForCounter avoids Atomics.waitAsync lost wakeups, and
+    // createThreadedRunner rejects on async worker load/init errors so fallback can run.
+    assert.ok(
+      !html.includes("Atomics.waitAsync(ctrl, 6, Atomics.load(ctrl, 6))"),
+      "index.html does not double-load ctrl[6] before Atomics.waitAsync",
+    );
+    assert.ok(html.includes("w.onerror =") && html.includes("w.onmessageerror =") && html.includes("terminateWorkers()"));
     const workerJs = readFileSync(WORKER_JS_PATH, "utf8");
     assert.ok(workerJs.includes("step_frame_worker") && workerJs.includes("Atomics.wait"));
   } finally {
@@ -558,6 +565,31 @@ test("examples/ocean-wasm ocean-threads passes fmt, lint, validate-wasm, verify-
     assert.equal(tuneExp.tune_threads_step(TUNE_OFF + 4, 100n), 0, "misaligned state_ptr returns 0");
     assert.equal(tuneExp.tune_threads_step(16_777_000, 100n), 0, "out-of-bounds state_ptr returns 0");
 
+    // Behavioral test of waitForCounter from index.html: resolves on notify and rejects on worker error
+    const htmlSrc = readFileSync(HTML_PATH, "utf8");
+    const waitMatch = /async function waitForCounter\([\s\S]*?\n\}/.exec(htmlSrc);
+    assert.ok(waitMatch, "waitForCounter helper present in index.html");
+    const waitForCounter = new Function(`"use strict"; ${waitMatch[0]}; return waitForCounter;`)() as (
+      ctrl: Int32Array,
+      index: number,
+      target: number,
+      abortPromise?: Promise<never>,
+      pollMs?: number,
+    ) => Promise<void>;
+    const testCtrl = new Int32Array(new SharedArrayBuffer(16));
+    setTimeout(() => {
+      Atomics.store(testCtrl, 0, 2);
+      Atomics.notify(testCtrl, 0, 1);
+    }, 5);
+    await waitForCounter(testCtrl, 0, 2);
+    assert.equal(Atomics.load(testCtrl, 0), 2);
+    Atomics.store(testCtrl, 0, 0);
+    await assert.rejects(
+      () => waitForCounter(testCtrl, 0, 2, Promise.reject(new Error("worker load failed"))),
+      /worker load failed/,
+      "waitForCounter rejects immediately when abortPromise rejects",
+    );
+
     // Multi-worker determinism in real Node worker_threads (W=1, 2, 4) vs single-thread ocean.wasm
     const refBytes = readFileSync(join(EXAMPLE_DIR, "ocean.wasm"));
     const refExp = new WebAssembly.Instance(new WebAssembly.Module(refBytes)).exports as {
@@ -599,20 +631,20 @@ test("examples/ocean-wasm ocean-threads passes fmt, lint, validate-wasm, verify-
       const workers = Array.from({ length: W }, (_, tid) =>
         new Worker(nodeWorkerPath, { workerData: { mod, mem, ctrlSab, tid, W } }),
       );
-      while (Atomics.load(ctrl, 3) < W) {
-        const wr = Atomics.waitAsync(ctrl, 3, Atomics.load(ctrl, 3));
-        if (wr.async) await wr.value;
-      }
+      const waitCtrl3 = async (target: number): Promise<void> => {
+        for (let cur = Atomics.load(ctrl, 3); cur < target; cur = Atomics.load(ctrl, 3)) {
+          const wr = Atomics.waitAsync(ctrl, 3, cur);
+          if (wr.async) await wr.value;
+        }
+      };
+      await waitCtrl3(W);
       const runFrame = async (tMs: number): Promise<void> => {
         Atomics.store(ctrl, 3, 0);
         Atomics.store(ctrl, 1, tMs);
         Atomics.store(ctrl, 2, 0);
         Atomics.add(ctrl, 0, 1);
         Atomics.notify(ctrl, 0, W);
-        while (Atomics.load(ctrl, 3) < W) {
-          const wr = Atomics.waitAsync(ctrl, 3, Atomics.load(ctrl, 3));
-          if (wr.async) await wr.value;
-        }
+        await waitCtrl3(W);
       };
       await runFrame(0);
       const snap0 = Array.from({ length: 9 }, (_, i) =>

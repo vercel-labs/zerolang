@@ -8,8 +8,8 @@
     "specs/buffer_table_ptr.spec.json": "sha256:325420aad242e6d8d7fa5248a222518b51eb040ba58833145c6a39c140be9eee",
     "src/wasm32/ocean-threads.hex": "sha256:a91aee5cd8ca6e22ef256fdd367557bbfa95762e65e9e9224140393697d58bed",
     "src/wasm32/ocean.hex": "sha256:909aefd0221f550ab76f67f9b33085e733c6197f6cae7b8e41de1ee48b9d03fb",
-    "tests/ocean-wasm.test.ts": "sha256:8e89563f89a2eeed78a8d2e5b0a5ddb12d0ecf30b3f3dd3d42abdebbbf099ea2"
+    "tests/ocean-wasm.test.ts": "sha256:a2ba5e5ce2d461884c1afc59ab40e22c59497e7e52e9a8bd2258a5d7f117a7fc"
   },
   "bundle_digest": "sha256:082bc27decc23018bd589114784a58496dfc833e854742e9c730e4c5ab6820ab",
-  "tests_digest": "sha256:ca9ca92755033ac3f05f90c9e1595b2c3c1b78d00fe9d6fdc087bc184f014c6d"
+  "tests_digest": "sha256:5e8145f1c3c82d9d408376666fb97e9c3671d11c66b352de61bc5d9b5371954a"
 }

@@ -197,6 +197,19 @@ function selectThreadCandidates(env) {
   return out;
 }
 
+async function waitForCounter(ctrl, index, target, abortPromise, pollMs = 0) {
+  for (let cur = Atomics.load(ctrl, index); cur < target; cur = Atomics.load(ctrl, index)) {
+    if (typeof Atomics.waitAsync === "function") {
+      const waitRes = Atomics.waitAsync(ctrl, index, cur);
+      if (!waitRes.async) continue;
+      await (abortPromise ? Promise.race([waitRes.value, abortPromise]) : waitRes.value);
+    } else {
+      const stepP = new Promise((r) => setTimeout(r, pollMs));
+      await (abortPromise ? Promise.race([stepP, abortPromise]) : stepP);
+    }
+  }
+}
+
 async function createThreadedRunner(wasmBytes, candidates) {
   const maxW = candidates[candidates.length - 1] || 1;
   const module = await WebAssembly.compile(wasmBytes);
@@ -207,17 +220,47 @@ async function createThreadedRunner(wasmBytes, candidates) {
   const ctrlSab = new SharedArrayBuffer(32);
   const ctrl = new Int32Array(ctrlSab);
   const workers = [];
-  for (let tid = 0; tid < maxW; tid++) {
-    const w = new Worker("./ocean-threads-worker.js");
-    workers.push(w);
-    w.postMessage({ module, memory, ctrlSab, tid });
-  }
-  while (Atomics.load(ctrl, 6) < maxW) {
-    const waitRes = typeof Atomics.waitAsync === "function"
-      ? Atomics.waitAsync(ctrl, 6, Atomics.load(ctrl, 6))
-      : { async: false };
-    if (waitRes.async) await waitRes.value;
-    else await new Promise((r) => setTimeout(r, 1));
+  const terminateWorkers = () => {
+    Atomics.store(ctrl, 7, 1);
+    Atomics.add(ctrl, 0, 1);
+    Atomics.notify(ctrl, 0, maxW);
+    for (const w of workers) {
+      try {
+        w.terminate();
+      } catch {}
+    }
+    workers.length = 0;
+  };
+  let failWorker;
+  const workerFailP = new Promise((_, reject) => {
+    failWorker = reject;
+  });
+  workerFailP.catch(() => {});
+  let initTimer = 0;
+  const initTimeoutP = new Promise((_, reject) => {
+    initTimer = setTimeout(() => reject(new Error("ocean-threads worker initialization timed out")), 5000);
+  });
+  initTimeoutP.catch(() => {});
+  const initAbortP = Promise.race([workerFailP, initTimeoutP]);
+  initAbortP.catch(() => {});
+  try {
+    for (let tid = 0; tid < maxW; tid++) {
+      const w = new Worker("./ocean-threads-worker.js");
+      w.onerror = (ev) => {
+        failWorker(new Error(`ocean-threads worker ${tid} failed: ${(ev && ev.message) || "load or init error"}`));
+      };
+      w.onmessageerror = () => {
+        failWorker(new Error(`ocean-threads worker ${tid} message deserialization failed`));
+      };
+      workers.push(w);
+      w.postMessage({ module, memory, ctrlSab, tid });
+    }
+    await waitForCounter(ctrl, 6, maxW, initAbortP, 1);
+  } catch (err) {
+    terminateWorkers();
+    throw err;
+  } finally {
+    clearTimeout(initTimer);
   }
   // Initialize tune_threads_step state at TUNE_STATE_OFFSET (8-byte aligned)
   const tuneU32 = new Uint32Array(memory.buffer, TUNE_STATE_OFFSET, 6 + candidates.length);
@@ -241,13 +284,7 @@ async function createThreadedRunner(wasmBytes, candidates) {
     Atomics.store(ctrl, 5, f);
     Atomics.add(ctrl, 0, 1);
     Atomics.notify(ctrl, 0, maxW);
-    while (Atomics.load(ctrl, 6) < wCount) {
-      const waitRes = typeof Atomics.waitAsync === "function"
-        ? Atomics.waitAsync(ctrl, 6, Atomics.load(ctrl, 6))
-        : { async: false };
-      if (waitRes.async) await waitRes.value;
-      else await new Promise((r) => setTimeout(r, 0));
-    }
+    await waitForCounter(ctrl, 6, wCount, workerFailP, 0);
   }
 
   async function stepFrame(targetW, targetH, ms, f) {
@@ -262,11 +299,7 @@ async function createThreadedRunner(wasmBytes, candidates) {
         activeW = exp.tune_threads_step(TUNE_STATE_OFFSET, elapsedNs);
         tuneDone = tuneU32[3] !== 0;
         if (tuneDone && activeW <= 1) {
-          Atomics.store(ctrl, 7, 1);
-          Atomics.add(ctrl, 0, 1);
-          Atomics.notify(ctrl, 0, maxW);
-          for (const w of workers) w.terminate();
-          workers.length = 0;
+          terminateWorkers();
         }
       }
     }
