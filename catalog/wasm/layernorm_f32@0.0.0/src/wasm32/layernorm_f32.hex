@@ -1,0 +1,100 @@
+0000: 00 61 73 6d                                                                                  ; magic \0asm
+0004: 01 00 00 00                                                                                  ; version 1
+0008: 01 0b                                                                                        ; type section, 11 bytes
+000a: 01 60 06 7f 7f 7f 7f 7f 7f 01 7f                                                             ; 1 type: (src, gamma, beta, dst, n, eps_bits) -> (status)
+0015: 03 02                                                                                        ; function section, 2 bytes
+0017: 01 00                                                                                        ; 1 function, type 0
+0019: 05 04                                                                                        ; memory section, 4 bytes
+001b: 01 01 01 01                                                                                  ; 1 memory, min 1, max 1
+001f: 07 1a                                                                                        ; export section, 26 bytes
+0021: 02 06 6d 65 6d 6f 72 79 02 00                                                                ; export "memory" -> mem 0
+002b: 0d 6c 61 79 65 72 6e 6f 72 6d 5f 66 33 32 00 00                                              ; export "layernorm_f32" -> func 0
+003b: 0a b6 07                                                                                     ; code section, 950 bytes
+003e: 01 b3 07                                                                                     ; 1 body, 947 bytes
+0041: 04 0a 7f 03 7d 04 7c 06 7b                                                                   ; locals: 6..15 i32, 16..18 f32 (mean32,inv32,tmp32), 19..22 f64 (sum64,mean64,var64,tmp64), 23..28 v128 (vsum,vvar,vm32,vinv32,vm64,vtmp)
+004a: 20 04 45 04 40 41 00 0f 0b                                                                   ; if n == 0 return 0
+0053: 20 04 41 80 c0 00 4b 04 40 41 01 0f 0b                                                       ; if n >u 8192 return 1
+0060: 20 05 45 04 40 41 01 0f 0b                                                                   ; if eps_bits == 0 return 1
+0069: 20 05 41 00 48 04 40 41 01 0f 0b                                                             ; if eps_bits <s 0 return 1
+0074: 20 05 41 80 80 80 fc 07 71 41 80 80 80 fc 07 46 04 40 41 01 0f 0b                            ; if (eps_bits & 0x7f800000) == 0x7f800000 return 1
+008a: 20 00 41 80 80 04 20 04 41 02 74 6b 4b 04 40 41 01 0f 0b                                     ; if src >u 65536 - n*4 return 1
+009d: 20 01 41 80 80 04 20 04 41 02 74 6b 4b 04 40 41 01 0f 0b                                     ; if gamma >u 65536 - n*4 return 1
+00b0: 20 02 41 80 80 04 20 04 41 02 74 6b 4b 04 40 41 01 0f 0b                                     ; if beta >u 65536 - n*4 return 1
+00c3: 20 03 41 80 80 04 20 04 41 02 74 6b 4b 04 40 41 01 0f 0b                                     ; if dst >u 65536 - n*4 return 1
+00d6: 20 00 20 04 41 02 74 6a 21 0c                                                                ; se = src + n*4
+00e0: 20 01 20 04 41 02 74 6a 21 0d                                                                ; ge = gamma + n*4
+00ea: 20 02 20 04 41 02 74 6a 21 0e                                                                ; be = beta + n*4
+00f4: 20 03 20 04 41 02 74 6a 21 0f                                                                ; de = dst + n*4
+00fe: 20 00 20 03 47 20 03 20 0c 49 71 20 00 20 0f 49 71 04 40 41 01 0f 0b                         ; reject partial overlap(dst, src)
+0115: 20 03 20 0d 49 20 01 20 0f 49 71 04 40 41 01 0f 0b                                           ; reject any overlap(dst, gamma)
+0126: 20 03 20 0e 49 20 02 20 0f 49 71 04 40 41 01 0f 0b                                           ; reject any overlap(dst, beta)
+0137: 20 04 41 7c 71 21 07                                                                         ; n4 = n & ~3
+013e: 20 00 21 08                                                                                  ; sp = src
+0142: 20 07 04 40                                                                                  ; Pass 1: f64x2 SIMD mean sum
+0146: 03 40                                                                                        ; loop
+0148: 20 08 41 f0 ff 03 4b 04 40 41 01 0f 0b                                                       ; if sp >u 65520 return 1
+0155: 20 08 fd 00 00 00 22 1c                                                                      ; vtmp = v128.load(sp)
+015d: fd 5f 20 17 fd f0 01                                                                         ; vsum + promote_low(vtmp)
+0164: 20 1c 20 1c fd 0d 08 09 0a 0b 0c 0d 0e 0f 00 01 02 03 04 05 06 07 fd 5f fd f0 01 21 17       ; vsum += promote_high(vtmp)
+0181: 20 08 41 10 6a 21 08                                                                         ; sp += 16
+0188: 20 06 41 04 6a 22 06 20 07 49 0d 00 0b                                                       ; i += 4; br_if loop (i <u n4); end
+0195: 0b                                                                                           ; end if
+0196: 20 17 fd 21 00 20 17 fd 21 01 a0 21 13                                                       ; sum64 = vsum[0] + vsum[1]
+01a3: 20 06 20 04 49 04 40                                                                         ; Pass 1 f64 scalar tail
+01aa: 03 40                                                                                        ; loop
+01ac: 20 08 41 fc ff 03 4b 04 40 41 01 0f 0b                                                       ; if sp >u 65532 return 1
+01b9: 20 13 20 08 2a 02 00 bb a0 21 13                                                             ; sum64 += f64(f32.load(sp))
+01c4: 20 08 41 04 6a 21 08                                                                         ; sp += 4
+01cb: 20 06 41 01 6a 22 06 20 04 49 0d 00 0b                                                       ; i += 1; br_if loop (i <u n); end
+01d8: 0b                                                                                           ; end if
+01d9: 20 13 20 04 b8 a3 22 14 fd 14 21 1b                                                          ; mean64 = sum64 / f64(n), vm64 = f64x2.splat(mean64)
+01e5: 20 14 b6 22 10 fd 13 21 19                                                                   ; mean32 = f32(mean64), vm32 = f32x4.splat(mean32)
+01ee: 41 00 21 06 20 00 21 08                                                                      ; i = 0, sp = src
+01f6: 20 07 04 40                                                                                  ; Pass 2: f64x2 SIMD variance sum((x - mean64)^2)
+01fa: 03 40                                                                                        ; loop
+01fc: 20 08 41 f0 ff 03 4b 04 40 41 01 0f 0b                                                       ; if sp >u 65520 return 1
+0209: 20 08 fd 00 00 00 22 1c                                                                      ; vtmp = v128.load(sp)
+0211: fd 5f 20 1b fd f1 01 22 17                                                                   ; d_lo = promote_low(x) - vm64 (reuse v23 as temp? NO! save v24=vvar)
+021a: 20 17 fd f2 01 20 18 fd f0 01 21 18                                                          ; vvar += d_lo * d_lo
+0226: 20 1c 20 1c fd 0d 08 09 0a 0b 0c 0d 0e 0f 00 01 02 03 04 05 06 07 fd 5f 20 1b fd f1 01 22 17 ; d_hi = promote_high(x) - vm64
+0245: 20 17 fd f2 01 20 18 fd f0 01 21 18                                                          ; vvar += d_hi * d_hi
+0251: 20 08 41 10 6a 21 08                                                                         ; sp += 16
+0258: 20 06 41 04 6a 22 06 20 07 49 0d 00 0b                                                       ; i += 4; br_if loop (i <u n4); end
+0265: 0b                                                                                           ; end if
+0266: 20 18 fd 21 00 20 18 fd 21 01 a0 21 15                                                       ; var64 = vvar[0] + vvar[1]
+0273: 20 06 20 04 49 04 40                                                                         ; Pass 2 f64 scalar tail
+027a: 03 40                                                                                        ; loop
+027c: 20 08 41 fc ff 03 4b 04 40 41 01 0f 0b                                                       ; if sp >u 65532 return 1
+0289: 20 08 2a 02 00 bb 20 14 a1 22 16 20 16 a2 20 15 a0 21 15                                     ; var64 += (f64(x) - mean64)^2
+029c: 20 08 41 04 6a 21 08                                                                         ; sp += 4
+02a3: 20 06 41 01 6a 22 06 20 04 49 0d 00 0b                                                       ; i += 1; br_if loop (i <u n); end
+02b0: 0b                                                                                           ; end if
+02b1: 44 00 00 00 00 00 00 f0 3f 20 15 20 04 b8 a3 20 05 be bb a0 9f a3 b6 22 11 fd 13 21 1a       ; inv32 = f32(1/sqrt(var64/n + f64(eps))), vinv32 = splat(inv32)
+02ce: 41 00 21 06 20 00 21 08 20 01 21 09 20 02 21 0a 20 03 21 0b                                  ; i=0, sp=src, gp=gamma, bp=beta, dp=dst
+02e2: 20 07 04 40                                                                                  ; Pass 3: SIMD normalize + affine
+02e6: 03 40                                                                                        ; loop
+02e8: 20 08 41 f0 ff 03 4b 04 40 41 01 0f 0b                                                       ; if sp >u 65520 return 1
+02f5: 20 09 41 f0 ff 03 4b 04 40 41 01 0f 0b                                                       ; if gp >u 65520 return 1
+0302: 20 0a 41 f0 ff 03 4b 04 40 41 01 0f 0b                                                       ; if bp >u 65520 return 1
+030f: 20 0b 41 f0 ff 03 4b 04 40 41 01 0f 0b                                                       ; if dp >u 65520 return 1
+031c: 20 0b 20 08 fd 00 00 00 20 19 fd e5 01 20 1a fd e6 01 20 09 fd 00 00 00 fd e6 01 20 0a fd 00 00 00 fd e4 01 fd 0b 00 00 ; store((x-mean32)*inv32*gamma+beta)
+0344: 20 08 41 10 6a 21 08                                                                         ; sp += 16
+034b: 20 09 41 10 6a 21 09                                                                         ; gp += 16
+0352: 20 0a 41 10 6a 21 0a                                                                         ; bp += 16
+0359: 20 0b 41 10 6a 21 0b                                                                         ; dp += 16
+0360: 20 06 41 04 6a 22 06 20 07 49 0d 00 0b                                                       ; i += 4; br_if loop (i <u n4); end
+036d: 0b                                                                                           ; end if
+036e: 20 06 20 04 49 04 40                                                                         ; Pass 3 scalar tail
+0375: 03 40                                                                                        ; loop
+0377: 20 08 41 fc ff 03 4b 04 40 41 01 0f 0b                                                       ; if sp >u 65532 return 1
+0384: 20 09 41 fc ff 03 4b 04 40 41 01 0f 0b                                                       ; if gp >u 65532 return 1
+0391: 20 0a 41 fc ff 03 4b 04 40 41 01 0f 0b                                                       ; if bp >u 65532 return 1
+039e: 20 0b 41 fc ff 03 4b 04 40 41 01 0f 0b                                                       ; if dp >u 65532 return 1
+03ab: 20 0b 20 08 2a 02 00 20 10 93 20 11 94 20 09 2a 02 00 94 20 0a 2a 02 00 92 38 02 00          ; store scalar
+03c7: 20 08 41 04 6a 21 08                                                                         ; sp += 4
+03ce: 20 09 41 04 6a 21 09                                                                         ; gp += 4
+03d5: 20 0a 41 04 6a 21 0a                                                                         ; bp += 4
+03dc: 20 0b 41 04 6a 21 0b                                                                         ; dp += 4
+03e3: 20 06 41 01 6a 22 06 20 04 49 0d 00 0b                                                       ; i += 1; br_if loop (i <u n); end
+03f0: 0b                                                                                           ; end if
+03f1: 41 00 0b                                                                                     ; return 0, end

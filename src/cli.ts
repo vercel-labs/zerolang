@@ -9,6 +9,7 @@
  */
 import { runCli, VERSION } from "./cli/commands.ts";
 import { unknownFlagMessage } from "./cli/command-flags.ts";
+import { maybeRunCommandHelp } from "./cli/command-help.ts";
 import { EVALUATOR_COMMANDS, runEvaluator } from "./evaluator.ts";
 import {
   HEX_INDEX_COMMANDS,
@@ -78,6 +79,14 @@ async function dispatch(argv: readonly string[], features: readonly Experimental
       process.stderr.write(run.stderr);
       return run.status;
     }
+  }
+  const cmdHelp = maybeRunCommandHelp(argv);
+  if (cmdHelp !== null) {
+    process.stdout.write(cmdHelp.stdout);
+    process.stderr.write(cmdHelp.stderr);
+    return cmdHelp.status;
+  }
+  if (features.length > 0) {
     if (command === "coverage" && hasProofCoverageFlags(argv.slice(3))) {
       let hasProve = false;
       for (let i = 0; i < features.length; i++) {

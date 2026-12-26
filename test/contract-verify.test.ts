@@ -428,11 +428,13 @@ test("a span with no bound in the tracked domain is refused", () => {
 const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "arena/alloc", code: "return-value" },
   { id: "core/fmt_i64_dec", code: "capacity-overflow" },
+  { id: "core-arm64/fmt_i64_dec", code: "contract-unsupported" },
   { id: "core/fmt_u64_dec", code: "non-monotone-back-edge" },
   { id: "core/fmt_u64_hex", code: "non-monotone-back-edge" },
   { id: "core/memchr_sse2", code: "opcode-not-allowed" },
   { id: "core/memcmp_sse2", code: "opcode-not-allowed" },
   { id: "core/sort_u64", code: "contract-unsupported" },
+  { id: "core-arm64/sort_u64", code: "contract-unsupported" },
   { id: "core/strnlen_sse2", code: "opcode-not-allowed" },
   /* The geom bundles declare the SIMD profile, so the v1 leaf profile refuses them.
    * `zero catalog verify` proves them against their own contract. */

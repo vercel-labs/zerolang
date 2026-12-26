@@ -4260,10 +4260,19 @@ export function decodeOneX64(bytes: readonly number[], offset: number = 0): Deco
   return { ok: true, insn };
 }
 
-export function decodeLeaf(bytes: readonly number[]): DecodeResult {
+export function decodeLeaf(bytes: readonly number[], maxInsns?: number): DecodeResult {
   const insns: DecodedInsn[] = [];
   let offset = 0;
   while (offset < bytes.length) {
+    if (maxInsns !== undefined && insns.length >= maxInsns) {
+      return {
+        ok: false,
+        code: "instruction-budget-exceeded",
+        offset,
+        bytesHex: "",
+        message: `instruction count exceeds ${String(maxInsns)}-instruction budget`,
+      };
+    }
     const one = decodeOneX64(bytes, offset);
     if (one.ok === false) {
       return one;
