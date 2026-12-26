@@ -1,0 +1,145 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "rot_0",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "81985529216486895"
+        },
+        "k": 0
+      },
+      "returns": {
+        "rotated": {
+          "u64": "81985529216486895"
+        }
+      }
+    },
+    {
+      "name": "rot_64",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "81985529216486895"
+        },
+        "k": 64
+      },
+      "returns": {
+        "rotated": {
+          "u64": "81985529216486895"
+        }
+      }
+    },
+    {
+      "name": "rot_4",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "81985529216486895"
+        },
+        "k": 4
+      },
+      "returns": {
+        "rotated": {
+          "u64": "1311768467463790320"
+        }
+      }
+    },
+    {
+      "name": "rot_8",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "81985529216486895"
+        },
+        "k": 8
+      },
+      "returns": {
+        "rotated": {
+          "u64": "2541551405711093505"
+        }
+      }
+    },
+    {
+      "name": "rot_32",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "81985529216486895"
+        },
+        "k": 32
+      },
+      "returns": {
+        "rotated": {
+          "u64": "9920249030613615975"
+        }
+      }
+    },
+    {
+      "name": "rot_63",
+      "buffers": {},
+      "params": {
+        "x": 1,
+        "k": 63
+      },
+      "returns": {
+        "rotated": {
+          "u64": "9223372036854775808"
+        }
+      }
+    },
+    {
+      "name": "rot_1_msb",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "9223372036854775808"
+        },
+        "k": 1
+      },
+      "returns": {
+        "rotated": 1
+      }
+    },
+    {
+      "name": "rot_65_mod64",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "9223372036854775808"
+        },
+        "k": 65
+      },
+      "returns": {
+        "rotated": 1
+      }
+    },
+    {
+      "name": "rot_zero_val",
+      "buffers": {},
+      "params": {
+        "x": 0,
+        "k": 17
+      },
+      "returns": {
+        "rotated": 0
+      }
+    },
+    {
+      "name": "rot_all_ones",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "18446744073709551615"
+        },
+        "k": 29
+      },
+      "returns": {
+        "rotated": {
+          "u64": "18446744073709551615"
+        }
+      }
+    }
+  ]
+}
