@@ -4664,7 +4664,10 @@ function projectRangeCommand(parsed: Args): number {
   if (unsafeImg !== null) return refuse(unsafeImg.code, unsafeImg.message);
 
   // Build the updated app image: extend if needed, and zero-initialize new data ranges so
-  // non-executable data slots never start with trap-instruction padding (`0xCC`).
+  // non-executable data slots never start with trap-instruction padding (`0xCC`). On an
+  // existing ELF image, preserve existing bytes (e.g. ELF header / program headers / rodata)
+  // so adding a data range never zeroes out the ELF header or bypasses `verifyElf`.
+  const isElf = hasElfMagic(project.app);
   const needed = fileOffset + capacity;
   const nextApp: number[] = project.app.slice();
   if (needed > project.app.length) {
@@ -4675,7 +4678,7 @@ function projectRangeCommand(parsed: Args): number {
       nextApp.push(inData ? 0 : arch !== null ? trapByteAt(arch, i) : trapByte);
     }
   }
-  if (kindRaw === "data") {
+  if (kindRaw === "data" && !isElf) {
     for (let i = fileOffset; i < needed; i++) {
       nextApp[i] = 0;
     }
@@ -4792,7 +4795,7 @@ function projectRangeCommand(parsed: Args): number {
       emit(formatRangeRefusal(verifyRefusal));
       return EXIT_REJECTED;
     }
-    if (needed > project.app.length) {
+    if (needed > project.app.length || (kindRaw === "data" && !isElf)) {
       const appWritten = writeWorkingImage(dir, nextApp);
       if (appWritten !== null) return refuse(appWritten.code, appWritten.message);
     }

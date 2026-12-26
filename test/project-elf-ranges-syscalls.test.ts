@@ -396,6 +396,122 @@ test("security regression: data ranges must be proven non-executable and relabel
     const pOnlyData = join(dir, "only-data");
     const cOnlyData = runCli(["create", pOnlyData, "--range", "blob:0:64:data", "--leaf", "31 c0 c3"]);
     assert.notEqual(cOnlyData.status, 0, "create with no code range must be refused");
+
+    // 2f. Adding a data range over an existing ELF header must NOT zero the header bytes:
+    //     - on an authenticated `elf64-pie` project, header bytes are preserved so the image cannot be
+    //       corrupted into a non-ELF revision (refused cleanly without modifying `app` or `project.json`);
+    //     - on a standalone single-segment ELF where page 0 is PF_X, verifyElf refuses `data-range-executable`
+    //       and leaves the ELF header untouched on disk;
+    //     - on a standalone RO-header ELF (page 0 PF_R, code at 0x1000, no revision store), project-range
+    //       succeeds and keeps `\x7fELF` intact.
+    const pElfPie = join(dir, "elf-hdr-pie");
+    assert.equal(runCli(["new", pElfPie, "--template", "elf64-pie"]).status, 0);
+    const beforePieBytes = readFileSync(join(pElfPie, "app"));
+    const beforePieJson = readFileSync(join(pElfPie, "project.json"), "utf8");
+    assert.equal(beforePieBytes[0], 0x7f);
+    assert.equal(beforePieBytes[1], 0x45);
+    const addHdrPie = runCli([
+      "project-range", "--project", pElfPie,
+      "--add", "elf_hdr", "--offset", "0", "--capacity", "64", "--kind", "data", "--no-compact",
+    ]);
+    assert.equal(addHdrPie.status, 1, "adding a data range over an authenticated ELF header must not corrupt or republish it");
+    const afterPieBytes = readFileSync(join(pElfPie, "app"));
+    assert.deepEqual(afterPieBytes, beforePieBytes, "project-range --kind data must preserve existing ELF header bytes");
+    assert.equal(readFileSync(join(pElfPie, "project.json"), "utf8"), beforePieJson, "project.json must roll back cleanly");
+    const verPie = runCli(["verify-elf", "--elf", join(pElfPie, "app"), "--project", pElfPie]);
+    assert.equal(verPie.status, 0, verPie.stdout + verPie.stderr);
+
+    const pElfHdrRo = join(dir, "elf-hdr-ro");
+    const roCode = [0xb8, 0xe7, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05];
+    const roCodeOff = 0x1000;
+    const roVaddr = 0x400000;
+    const roHdrBytes = 64 + 56 * 3;
+    const roElf = [
+      0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0, 0, 0, 0, 0, 0, 0, 0,
+      ...u16le(2), ...u16le(62), ...u32le(1),
+      ...u64le(roVaddr + roCodeOff), ...u64le(64), ...u64le(0), ...u32le(0),
+      ...u16le(64), ...u16le(56), ...u16le(3), ...u16le(0), ...u16le(0), ...u16le(0),
+      ...u32le(1), ...u32le(4), ...u64le(0), ...u64le(roVaddr), ...u64le(roVaddr),
+      ...u64le(roHdrBytes), ...u64le(roHdrBytes), ...u64le(0x1000),
+      ...u32le(1), ...u32le(5), ...u64le(roCodeOff), ...u64le(roVaddr + roCodeOff), ...u64le(roVaddr + roCodeOff),
+      ...u64le(roCode.length), ...u64le(roCode.length), ...u64le(0x1000),
+      ...u32le(0x6474e551), ...u32le(6), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(16),
+      ...new Array<number>(roCodeOff - roHdrBytes).fill(0),
+      ...roCode,
+    ];
+    assert.equal(
+      runCli([
+        "create", pElfHdrRo,
+        "--abi", "zerolang-module-v1",
+        "--range", `entry:${String(roCodeOff)}:${String(roCode.length)}`,
+        "--leaf", "31 c0 c3",
+        "--allow-syscalls", "exit_group",
+      ]).status,
+      0,
+    );
+    const pfRo = JSON.parse(readFileSync(join(pElfHdrRo, "project.json"), "utf8")) as {
+      ranges: Array<{ range_id: string; used_length: number }>;
+    };
+    pfRo.ranges[0]!.used_length = roCode.length;
+    writeFileSync(join(pElfHdrRo, "project.json"), JSON.stringify(pfRo, null, 2) + "\n", "utf8");
+    writeFileSync(join(pElfHdrRo, "app"), Buffer.from(roElf));
+    rmSync(join(pElfHdrRo, "current.json"), { force: true });
+    rmSync(join(pElfHdrRo, "revisions"), { recursive: true, force: true });
+    const addHdrRo = runCli([
+      "project-range", "--project", pElfHdrRo,
+      "--add", "elf_hdr", "--offset", "0", "--capacity", String(roHdrBytes), "--kind", "data", "--no-compact",
+    ]);
+    assert.equal(addHdrRo.status, 0, addHdrRo.stdout + addHdrRo.stderr);
+    const afterRoBytes = readFileSync(join(pElfHdrRo, "app"));
+    assert.equal(afterRoBytes[0], 0x7f, "ELF magic byte 0 must be preserved");
+    assert.equal(afterRoBytes[1], 0x45, "ELF magic byte 1 must be preserved");
+    assert.equal(afterRoBytes[2], 0x4c, "ELF magic byte 2 must be preserved");
+    assert.equal(afterRoBytes[3], 0x46, "ELF magic byte 3 must be preserved");
+
+    const pElfHdrExec = join(dir, "elf-hdr-exec");
+    const execCode = [0xb8, 0xe7, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05];
+    const execCodeOff = 0x100;
+    const execVaddr = 0x400000;
+    const execHdrBytes = 64 + 56 * 2;
+    const execElf = [
+      0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0, 0, 0, 0, 0, 0, 0, 0,
+      ...u16le(2), ...u16le(62), ...u32le(1),
+      ...u64le(execVaddr + execCodeOff), ...u64le(64), ...u64le(0), ...u32le(0),
+      ...u16le(64), ...u16le(56), ...u16le(2), ...u16le(0), ...u16le(0), ...u16le(0),
+      // Single PT_LOAD PF_R|PF_X covering [0, execCodeOff + execCode.length)
+      ...u32le(1), ...u32le(5), ...u64le(0), ...u64le(execVaddr), ...u64le(execVaddr),
+      ...u64le(execCodeOff + execCode.length), ...u64le(execCodeOff + execCode.length), ...u64le(0x1000),
+      ...u32le(0x6474e551), ...u32le(6), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(16),
+      ...new Array<number>(execCodeOff - execHdrBytes).fill(0),
+      ...execCode,
+    ];
+    assert.equal(
+      runCli([
+        "create", pElfHdrExec,
+        "--abi", "zerolang-module-v1",
+        "--range", `entry:${String(execCodeOff)}:${String(execCode.length)}`,
+        "--leaf", "31 c0 c3",
+        "--allow-syscalls", "exit_group",
+      ]).status,
+      0,
+    );
+    const pfExecHdr = JSON.parse(readFileSync(join(pElfHdrExec, "project.json"), "utf8")) as {
+      ranges: Array<{ range_id: string; used_length: number }>;
+    };
+    pfExecHdr.ranges[0]!.used_length = execCode.length;
+    writeFileSync(join(pElfHdrExec, "project.json"), JSON.stringify(pfExecHdr, null, 2) + "\n", "utf8");
+    writeFileSync(join(pElfHdrExec, "app"), Buffer.from(execElf));
+    rmSync(join(pElfHdrExec, "current.json"), { force: true });
+    rmSync(join(pElfHdrExec, "revisions"), { recursive: true, force: true });
+    const addHdrExec = runCli([
+      "project-range", "--project", pElfHdrExec,
+      "--add", "elf_hdr", "--offset", "0", "--capacity", "64", "--kind", "data", "--no-compact",
+    ]);
+    assert.equal(addHdrExec.status, 1, "adding a data range over an executable ELF header page must be refused");
+    assert.equal((JSON.parse(addHdrExec.stdout) as { code: string }).code, "data-range-executable");
+    const afterExecBytes = readFileSync(join(pElfHdrExec, "app"));
+    assert.equal(afterExecBytes[0], 0x7f, "ELF magic byte 0 must remain intact");
+    assert.equal(afterExecBytes[1], 0x45, "ELF magic byte 1 must remain intact");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
