@@ -993,24 +993,26 @@ export function discoverJumpTables(
  * the converged abstract state at `loadIndex` proves `0 <= indexReg <= maxIndex` along
  * EVERY path reaching the jump table.
  */
-function reachesWithoutNode(cfg: Cfg, start: number, target: number, blocked: number): boolean {
-  if (start === blocked) return false;
-  if (start === target) return true;
-  const seen = new Uint8Array(cfg.n);
-  seen[start] = 1;
-  const q: number[] = [start];
+/**
+ * Computes reverse reachability to `target` in `cfg` without traversing `blocked` via a single
+ * O(N) reverse-CFG BFS so any number of external entry indices can be tested in O(1) each.
+ */
+function reverseReachableWithout(cfg: Cfg, target: number, blocked: number): Uint8Array {
+  const canReach = new Uint8Array(cfg.n);
+  if (target === blocked || target < 0 || target >= cfg.n) return canReach;
+  canReach[target] = 1;
+  const q: number[] = [target];
   for (let qi = 0; qi < q.length; qi++) {
     const cur = q[qi] as number;
-    const succs = cfg.succ[cur] as number[];
-    for (let si = 0; si < succs.length; si++) {
-      const next = succs[si] as number;
-      if (next === blocked || seen[next] !== 0) continue;
-      if (next === target) return true;
-      seen[next] = 1;
-      q.push(next);
+    const preds = cfg.pred[cur] as number[];
+    for (let pi = 0; pi < preds.length; pi++) {
+      const prev = preds[pi] as number;
+      if (prev === blocked || canReach[prev] !== 0) continue;
+      canReach[prev] = 1;
+      q.push(prev);
     }
   }
-  return false;
+  return canReach;
 }
 
 export function verifyJumpTablesPostFlow(
@@ -1047,7 +1049,9 @@ export function verifyJumpTablesPostFlow(
         );
       }
     }
-    if (extraEntryIndices !== null) {
+    if (extraEntryIndices !== null && extraEntryIndices.length > 0) {
+      const canReachLoadWithoutLea = reverseReachableWithout(cfg, t.loadIndex, t.leaIndex);
+      const canReachJmpWithoutLoad = reverseReachableWithout(cfg, t.jmpIndex, t.loadIndex);
       for (let ei = 0; ei < extraEntryIndices.length; ei++) {
         const entryIdx = extraEntryIndices[ei] as number;
         if (entryIdx > t.leaIndex && entryIdx <= t.jmpIndex) {
@@ -1058,10 +1062,7 @@ export function verifyJumpTablesPostFlow(
             "external control flow enters the middle of a jump table dispatch sequence",
           );
         }
-        if (
-          reachesWithoutNode(cfg, entryIdx, t.loadIndex, t.leaIndex) ||
-          reachesWithoutNode(cfg, entryIdx, t.jmpIndex, t.loadIndex)
-        ) {
+        if (canReachLoadWithoutLea[entryIdx] === 1 || canReachJmpWithoutLoad[entryIdx] === 1) {
           return bad(
             "unproven-indirect-jump",
             jmpInsn,

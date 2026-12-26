@@ -776,8 +776,16 @@ export function verifyDarwinAbiSeam(
         if (transitiveWritesX16.has(absTarget)) {
           nextX16Set = new Set<number>([X16_UNKNOWN]);
         }
+        let passedSpDerivedToCallee = false;
         for (const r of Array.from(nextSpDerived)) {
-          if (!isArm64CalleeSaved(r)) nextSpDerived.delete(r);
+          if (!isArm64CalleeSaved(r)) {
+            passedSpDerivedToCallee = true;
+            nextSpDerived.delete(r);
+          }
+        }
+        if (passedSpDerivedToCallee) {
+          nextSpDerivedEscaped = true;
+          nextSpDerived.add("x0");
         }
       }
 

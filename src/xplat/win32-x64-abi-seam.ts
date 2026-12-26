@@ -411,9 +411,11 @@ export function verifyWin32X64AbiSeam(
 
       const stateAt = new Map<number, number>();
       const aliasAt = new Map<number, Map<string, number>>();
+      const aliasSpilledAt = new Map<number, boolean>();
       const worklist: number[] = [4];
       stateAt.set(4, FRAME_ACTIVE);
       aliasAt.set(4, new Map<string, number>());
+      aliasSpilledAt.set(4, false);
       let hasReturnOrTrap = false;
 
       const pushEdge = (
@@ -421,6 +423,7 @@ export function verifyWin32X64AbiSeam(
         nextState: number,
         fromOff: number,
         nextAliases?: ReadonlyMap<string, number>,
+        nextAliasSpilled: boolean = false,
       ): VerifyWin32AbiSeamResult | null => {
         if (targetIdx < 4 || targetIdx >= items.length) {
           return {
@@ -436,6 +439,7 @@ export function verifyWin32X64AbiSeam(
         if (prev === undefined) {
           stateAt.set(targetIdx, nextState);
           aliasAt.set(targetIdx, new Map<string, number>(incomingAlias));
+          aliasSpilledAt.set(targetIdx, nextAliasSpilled);
           worklist.push(targetIdx);
           return null;
         }
@@ -449,8 +453,8 @@ export function verifyWin32X64AbiSeam(
           };
         }
         const curAlias = aliasAt.get(targetIdx);
+        let grew = false;
         if (curAlias !== undefined) {
-          let grew = false;
           for (const [r, incOff] of incomingAlias) {
             const curOff = curAlias.get(r);
             if (curOff === undefined) {
@@ -461,8 +465,12 @@ export function verifyWin32X64AbiSeam(
               grew = true;
             }
           }
-          if (grew) worklist.push(targetIdx);
         }
+        if (nextAliasSpilled && !(aliasSpilledAt.get(targetIdx) ?? false)) {
+          aliasSpilledAt.set(targetIdx, true);
+          grew = true;
+        }
+        if (grew) worklist.push(targetIdx);
         return null;
       };
 
@@ -470,6 +478,7 @@ export function verifyWin32X64AbiSeam(
         const idx = worklist.pop()!;
         const st = stateAt.get(idx)!;
         const curAliases = aliasAt.get(idx) ?? new Map<string, number>();
+        const curAliasSpilled = aliasSpilledAt.get(idx) ?? false;
         const it = items[idx]!;
 
         if (it.kind === "ud2") {
@@ -488,7 +497,7 @@ export function verifyWin32X64AbiSeam(
           }
           const afterCallAliases = new Map<string, number>(curAliases);
           for (const vr of ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11"]) afterCallAliases.delete(vr);
-          const e = pushEdge(idx + 1, FRAME_ACTIVE, it.off, afterCallAliases);
+          const e = pushEdge(idx + 1, FRAME_ACTIVE, it.off, afterCallAliases, curAliasSpilled);
           if (e !== null) return e;
           continue;
         }
@@ -560,12 +569,28 @@ export function verifyWin32X64AbiSeam(
         }
 
         const nextAliases = new Map<string, number>(curAliases);
+        let nextAliasSpilled = curAliasSpilled;
         if (ch.name !== "_start") {
           // Reject any memory store that could overwrite the saved caller rbp ([rbp+0..+7]),
-          // saved return address ([rbp+8..+15]), or caller frame ([rbp+16+]).
+          // saved return address ([rbp+8..+15]), or caller frame ([rbp+16+]), and track when
+          // a frame-alias value (or rbp/rsp) is spilled to memory so reloads cannot drop provenance.
           for (let mi = 0; mi < ins.memAccess.length; mi++) {
             const ma = ins.memAccess[mi]!;
             if (ma.kind !== "write" && ma.kind !== "readwrite") continue;
+            const srcDataAliased =
+              (ins.srcReg !== null &&
+                (normX64Reg(ins.srcReg) === "rbp" ||
+                  normX64Reg(ins.srcReg) === "rsp" ||
+                  curAliases.has(normX64Reg(ins.srcReg)))) ||
+              (ins.opName === "push" &&
+                ins.readsRegs.some((r) => {
+                  const nr = normX64Reg(r);
+                  return nr === "rbp" || nr === "rsp" || curAliases.has(nr);
+                })) ||
+              ins.readsRegs.some((r) => curAliases.has(normX64Reg(r)));
+            if (srcDataAliased) {
+              nextAliasSpilled = true;
+            }
             const wBytes = ma.width > 0 ? ma.width : 8;
             if (ma.base === "rbp") {
               if (ma.index !== null || ma.disp >= 0 || ma.disp + wBytes > 0) {
@@ -689,11 +714,12 @@ export function verifyWin32X64AbiSeam(
 
           if (!handledAliasUpdate) {
             const readsFrameAlias =
-              !isLoad &&
-              ins.readsRegs.some((r) => {
-                const nr = normX64Reg(r);
-                return nr === "rbp" || nr === "rsp" || curAliases.has(nr);
-              });
+              (!isLoad &&
+                ins.readsRegs.some((r) => {
+                  const nr = normX64Reg(r);
+                  return nr === "rbp" || nr === "rsp" || curAliases.has(nr);
+                })) ||
+              (isLoad && curAliasSpilled);
             for (let wi = 0; wi < ins.writesRegs.length; wi++) {
               const nr = normX64Reg(ins.writesRegs[wi]!);
               if (nr === "rsp" || nr === "rbp") continue;
@@ -738,7 +764,7 @@ export function verifyWin32X64AbiSeam(
               message: `Jump target 0x${absTarget.toString(16)} not found in '${ch.name}'`,
             };
           }
-          const e = pushEdge(tIdx, FRAME_ACTIVE, it.off, nextAliases);
+          const e = pushEdge(tIdx, FRAME_ACTIVE, it.off, nextAliases, nextAliasSpilled);
           if (e !== null) return e;
         } else if (ins.branchTarget !== null && ins.opName !== "call") {
           const relDelta = ins.branchTarget - (ins.offset + ins.length);
@@ -753,12 +779,12 @@ export function verifyWin32X64AbiSeam(
               message: `Branch target 0x${absTarget.toString(16)} not found in '${ch.name}'`,
             };
           }
-          const e1 = pushEdge(tIdx, FRAME_ACTIVE, it.off, nextAliases);
+          const e1 = pushEdge(tIdx, FRAME_ACTIVE, it.off, nextAliases, nextAliasSpilled);
           if (e1 !== null) return e1;
-          const e2 = pushEdge(idx + 1, FRAME_ACTIVE, it.off, nextAliases);
+          const e2 = pushEdge(idx + 1, FRAME_ACTIVE, it.off, nextAliases, nextAliasSpilled);
           if (e2 !== null) return e2;
         } else {
-          const e = pushEdge(idx + 1, FRAME_ACTIVE, it.off, nextAliases);
+          const e = pushEdge(idx + 1, FRAME_ACTIVE, it.off, nextAliases, nextAliasSpilled);
           if (e !== null) return e;
         }
       }

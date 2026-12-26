@@ -4,15 +4,17 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { AARCH64_ARCH } from "../src/arch/descriptor.ts";
+import { AARCH64_ARCH, DEFAULT_ARCH } from "../src/arch/descriptor.ts";
 import type { RoutineContract } from "../src/catalog/schema.ts";
 import { PROJECT_SCHEMA } from "../src/project/project.ts";
+import { certifyJumpTablesSelfContained } from "../src/verify/bounds.ts";
 import {
   ENVELOPE_BYTES,
   ENVELOPE_SHA256,
   verifyElf,
   type AuthoredRange,
 } from "../src/verify/elf.ts";
+import { syscallPolicy, type SyscallSpan } from "../src/verify/syscalls.ts";
 import { verifyLeaf, verifyLeafWithStates } from "../src/verify/index.ts";
 import { verifyProject } from "../src/verify/project-verify.ts";
 import { verifyLeafIr } from "../src/verify/shadow-ir.ts";
@@ -2503,4 +2505,311 @@ test("cross-span interior entries cannot bypass jump-table certification, AArch6
     profile: LEAF_ARM64_PROFILE,
   });
   assert.equal(armMidPairRes.ok, false, "AArch64 cross-span branch landing mid-adrp+add pair must fail closed");
+
+  // 5. Loop-narrowing regression: adding a reachable loop (`default: jmp .`) in the jump-table span
+  //    MUST NOT let `narrowFlow` drop external interior entry seeds (`+0x06`, bypassing `cmp rsi, 4; jae`)!
+  const loopCodeVa = 0x401200;
+  const loopLeaDisp = tableVa - (loopCodeVa + 0x0d);
+  const loopSwitchCode = [
+    0x48, 0x83, 0xfe, 0x04,       // 00: cmp rsi, 4
+    0x73, 0x10,                   // 04: jae 0x16 (default)
+    0x48, 0x8d, 0x0d, ...le32(loopLeaDisp), // 06: lea rcx, [rip + disp]
+    0x48, 0x63, 0x04, 0xb1,       // 0d: movsxd rax, dword ptr [rcx + rsi*4]
+    0x48, 0x01, 0xc8,             // 11: add rax, rcx
+    0xff, 0xe0,                   // 14: jmp rax
+    0xeb, 0xfe,                   // 16: default: jmp . (reachable loop triggers narrowFlow!)
+    0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3, // 18: case 0
+    0xb8, 0x02, 0x00, 0x00, 0x00, 0xc3, // 1e: case 1
+    0xb8, 0x03, 0x00, 0x00, 0x00, 0xc3, // 24: case 2
+    0xb8, 0x04, 0x00, 0x00, 0x00, 0xc3, // 2a: case 3
+  ];
+  const loopRoBytes = [0x18, 0x1e, 0x24, 0x2a].flatMap((o) => le32((loopCodeVa + o) - tableVa));
+  const loopDec = decodeLeaf(loopSwitchCode);
+  assert.equal(loopDec.ok, true);
+  if (loopDec.ok) {
+    const loopCert = certifyJumpTablesSelfContained(
+      loopDec.insns,
+      loopSwitchCode.length,
+      FUNC_V2_PROFILE,
+      { codeVa: loopCodeVa, roRegions: [{ va: tableVa, bytes: loopRoBytes }] },
+      [0x06],
+    );
+    assert.equal(loopCert.ok, false, "external interior entry skipping bounds guard must survive loop narrowing");
+    if (!loopCert.ok) assert.equal(loopCert.code, "jump-table-unbounded");
+  }
+});
+
+test("verifyElf refuses cross-span interior branches landing on, before, or reaching certified jump-table indirect jumps", () => {
+  const tableVa = 0x400400;
+  const callerOff = 0x1100;
+  const calleeOff = 0x1200;
+  const calleeVa = 0x400000 + calleeOff;
+
+  const leaDisp = tableVa - (calleeVa + 0x0d);
+  const switchCode = [
+    0x48, 0x83, 0xfe, 0x04,
+    0x73, 0x10,
+    0x48, 0x8d, 0x0d, ...le32(leaDisp),
+    0x48, 0x63, 0x04, 0xb1,
+    0x48, 0x01, 0xc8,
+    0xff, 0xe0,
+    0xeb, 0xfe, // 0x16: default
+    0xeb, 0xfe, // 0x18: case 0
+    0xeb, 0xfe, // 0x1a: case 1
+    0xeb, 0xfe, // 0x1c: case 2
+    0xeb, 0xfe, // 0x1e: case 3
+  ];
+  const roBytes: number[] = [];
+  for (const off of [0x18, 0x1a, 0x1c, 0x1e]) {
+    roBytes.push(...le32((calleeVa + off) - tableVa));
+  }
+
+  const runEnvelopeAttack = (targetRel: number, layout: "envelope" | "standalone" = "envelope") => {
+    const jmpRel = (calleeOff + targetRel) - (callerOff + 10 + 5);
+    const callerCode = [
+      0x48, 0xb8, ...le32(0x401000), 0x00, 0x00, 0x00, 0x00,
+      0xe9, ...le32(jmpRel),
+    ];
+    const elf = buildStandaloneJumpTableElf({
+      arch: "x86_64",
+      code: layout === "envelope" ? ENVELOPE_BYTES : [0xeb, 0xfe],
+      roBytes,
+    });
+    for (let i = 0; i < callerCode.length; i++) elf.image[callerOff + i] = callerCode[i]!;
+    for (let i = 0; i < switchCode.length; i++) elf.image[calleeOff + i] = switchCode[i]!;
+    const ranges: AuthoredRange[] =
+      layout === "envelope"
+        ? [
+            { range_id: "caller", file_offset: callerOff, capacity: 0x80, used_length: callerCode.length, allowed_edges: [] },
+            { range_id: "safe_switch", file_offset: calleeOff, capacity: 0x80, used_length: switchCode.length, allowed_edges: [] },
+          ]
+        : [
+            { range_id: "entry_stub", file_offset: 0x1000, capacity: 0x80, used_length: 2, allowed_edges: [] },
+            { range_id: "caller", file_offset: callerOff, capacity: 0x80, used_length: callerCode.length, allowed_edges: [] },
+            { range_id: "safe_switch", file_offset: calleeOff, capacity: 0x80, used_length: switchCode.length, allowed_edges: [] },
+          ];
+    return verifyElf(elf.image, {
+      layout,
+      ranges,
+      profile: FUNC_V2_PROFILE,
+    });
+  };
+
+  // Positive control 1: cross-span branch to span start (+0x00) MUST pass.
+  const okStart = runEnvelopeAttack(0x00, "envelope");
+  assert.equal(okStart.ok, true, `branch to span start must pass: ${okStart.code}: ${okStart.message}`);
+
+  // Positive control 2: cross-span branch to +0x16 (strictly after jmp rax with no path back to jmp rax) MUST pass.
+  const okAfter = runEnvelopeAttack(0x16, "envelope");
+  assert.equal(okAfter.ok, true, `branch after jmp rax with no path back must pass: ${okAfter.code}: ${okAfter.message}`);
+
+  // Negative 1: cross-span branch landing directly ON certified `jmp rax` (+0x14) in envelope ELF MUST fail closed.
+  const hitJmp = runEnvelopeAttack(0x14, "envelope");
+  assert.equal(hitJmp.ok, false, "cross-span branch directly to certified jmp rax must fail closed");
+  assert.equal(hitJmp.code, "elf-syscall");
+
+  // Negative 2: cross-span branch landing BEFORE certified `jmp rax` (+0x06, bypassing cmp/jae) MUST fail closed.
+  const hitBefore = runEnvelopeAttack(0x06, "envelope");
+  assert.equal(hitBefore.ok, false, "cross-span branch bypassing jump-table bounds check must fail closed");
+  assert.equal(hitBefore.code, "elf-syscall");
+
+  // Negative 3: `allowed_edges` pointing to interior offset +0x14 (certified jmp rax) MUST fail closed.
+  const elfEdge = buildStandaloneJumpTableElf({
+    arch: "x86_64",
+    code: ENVELOPE_BYTES,
+    roBytes,
+  });
+  for (let i = 0; i < switchCode.length; i++) elfEdge.image[calleeOff + i] = switchCode[i]!;
+  const hitEdge = verifyElf(elfEdge.image, {
+    layout: "envelope",
+    ranges: [
+      { range_id: "safe_switch", file_offset: calleeOff, capacity: 0x80, used_length: switchCode.length, allowed_edges: [0x14] },
+    ],
+    profile: FUNC_V2_PROFILE,
+  });
+  assert.equal(hitEdge.ok, false, "allowed_edges interior entry onto certified jmp rax must fail closed");
+  assert.equal(hitEdge.code, "elf-syscall");
+
+  // Negative 4: standalone ELF (no trusted envelope span) MUST also refuse cross-span interior branch onto/before certified jmp rax.
+  const hitStandalone = runEnvelopeAttack(0x14, "standalone");
+  assert.equal(hitStandalone.ok, false, "standalone cross-span branch onto certified jmp rax must fail closed");
+
+  // Negative 5: AArch64 cross-span branch landing directly ON certified `br x4` MUST fail closed.
+  const armSwitch = buildArm64Rel32Switch(calleeVa, tableVa);
+  const armNoRetCode = armSwitch.code.slice();
+  for (let off = 0; off < armNoRetCode.length; off += 4) {
+    if (
+      armNoRetCode[off] === 0xc0 &&
+      armNoRetCode[off + 1] === 0x03 &&
+      armNoRetCode[off + 2] === 0x5f &&
+      armNoRetCode[off + 3] === 0xd6
+    ) {
+      armNoRetCode[off] = 0x00;
+      armNoRetCode[off + 1] = 0x00;
+      armNoRetCode[off + 2] = 0x00;
+      armNoRetCode[off + 3] = 0x14;
+    }
+  }
+  const armBrRel = 0x14;
+  const armBranchDelta = (calleeOff + armBrRel) - (callerOff + 4);
+  const armCaller = arm64Words([
+    0xd2800004,
+    (0x14000000 | ((armBranchDelta >> 2) & 0x03ffffff)) >>> 0,
+  ]);
+  const armElf = buildStandaloneJumpTableElf({
+    arch: "aarch64",
+    code: arm64Words([0x14000000]),
+    roBytes: armSwitch.roBytes,
+  });
+  for (let i = 0; i < armCaller.length; i++) armElf.image[callerOff + i] = armCaller[i]!;
+  for (let i = 0; i < armNoRetCode.length; i++) armElf.image[calleeOff + i] = armNoRetCode[i]!;
+  const armRes = verifyElf(armElf.image, {
+    layout: "standalone",
+    arch: AARCH64_ARCH,
+    ranges: [
+      { range_id: "entry_stub", file_offset: 0x1000, capacity: 0x80, used_length: 4, allowed_edges: [] },
+      { range_id: "caller", file_offset: callerOff, capacity: 0x80, used_length: armCaller.length, allowed_edges: [] },
+      { range_id: "safe_switch", file_offset: calleeOff, capacity: 0x80, used_length: armNoRetCode.length, allowed_edges: [] },
+    ],
+    profile: LEAF_ARM64_PROFILE,
+  });
+  assert.equal(armRes.ok, false, "AArch64 cross-span branch onto certified br x4 must fail closed");
+});
+
+test("syscallPolicy and certifyJumpTablesSelfContained interior-entry guards scale linearly across thousands of entries", () => {
+  const entryCount = 4000;
+  const envFileOff = 0x1000;
+  const envVa = 0x401000;
+  const jtFileOff = 0x2000;
+  const jtVa = 0x402000;
+  const callerFileOff = 0x10000;
+  const callerVa = 0x410000;
+
+  const jtBytes: number[] = [0xff, 0xe0];
+  const allowedEdges: number[] = [];
+  for (let i = 0; i < entryCount; i++) {
+    allowedEdges.push(jtBytes.length);
+    jtBytes.push(0x90);
+  }
+  jtBytes.push(0xeb, 0xfe);
+
+  const callerBytes: number[] = [];
+  for (let i = 0; i < entryCount; i++) {
+    const insnVa = callerVa + callerBytes.length;
+    const targetVa = jtVa + allowedEdges[i]!;
+    const rel = targetVa - (insnVa + 5);
+    callerBytes.push(0xe9, ...le32(rel));
+  }
+
+  const envelopeSpan: SyscallSpan = {
+    span_id: "envelope",
+    kind: "envelope",
+    file_offset: envFileOff,
+    vaddr: envVa,
+    bytes: ENVELOPE_BYTES,
+    audited: true,
+    side_effect_class: "syscall:exit",
+  };
+  const jtSpan: SyscallSpan = {
+    span_id: "large_switch",
+    kind: "authored",
+    file_offset: jtFileOff,
+    vaddr: jtVa,
+    bytes: jtBytes,
+    audited: false,
+    side_effect_class: "pure",
+    allowed_edges: allowedEdges,
+  };
+  const callerSpan: SyscallSpan = {
+    span_id: "many_callers",
+    kind: "authored",
+    file_offset: callerFileOff,
+    vaddr: callerVa,
+    bytes: callerBytes,
+    audited: false,
+    side_effect_class: "pure",
+  };
+  const certifiedOffsets = new Set<number>([jtFileOff]);
+
+  const t0 = performance.now();
+  const okRes = syscallPolicy(
+    [envelopeSpan, jtSpan, callerSpan],
+    DEFAULT_ARCH,
+    undefined,
+    envVa,
+    certifiedOffsets,
+  );
+  const elapsedMs = performance.now() - t0;
+  assert.equal(okRes.ok, true, `valid trailing interior entries must pass: ${okRes.ok ? "" : okRes.message}`);
+  assert.ok(
+    elapsedMs < 1500,
+    `jump-table interior-entry guard must stay linear for ${String(entryCount)} entries + branches (took ${elapsedMs.toFixed(1)} ms)`,
+  );
+
+  const backBytes = jtBytes.slice(0, jtBytes.length - 2);
+  const backRel = 0 - (backBytes.length + 5);
+  backBytes.push(0xe9, ...le32(backRel));
+  const lastEdge = allowedEdges[allowedEdges.length - 1]!;
+  const backSpan: SyscallSpan = {
+    span_id: "large_switch_back",
+    kind: "authored",
+    file_offset: jtFileOff,
+    vaddr: jtVa,
+    bytes: backBytes,
+    audited: false,
+    side_effect_class: "pure",
+    allowed_edges: [lastEdge],
+  };
+  const t1 = performance.now();
+  const badRes = syscallPolicy(
+    [envelopeSpan, backSpan],
+    DEFAULT_ARCH,
+    undefined,
+    envVa,
+    certifiedOffsets,
+  );
+  const badElapsedMs = performance.now() - t1;
+  assert.equal(badRes.ok, false, "backward jump from trailing interior entry to certified jmp rax must fail closed");
+  assert.equal(badRes.code, "elf-syscall");
+  assert.ok(
+    badElapsedMs < 1500,
+    `negative backward-reachability check must stay linear (took ${badElapsedMs.toFixed(1)} ms)`,
+  );
+
+  // Also check `certifyJumpTablesSelfContained` reverse-CFG dominance scales linearly across 4000 trailing entries.
+  const scaleCodeVa = 0x401000;
+  const scaleTableVa = 0x400400;
+  const baseSw = buildRel32Switch(scaleCodeVa, scaleTableVa);
+  // Replace default's `mov eax, 0xff; ret` at 0x16..0x1b with `jmp rel32` into a 4000-NOP trailing sled ending in `ret`.
+  const sledStart = baseSw.code.length;
+  const scaleCode = baseSw.code.slice();
+  const toSled = sledStart - (0x17 + 5);
+  scaleCode[0x16] = 0x90;
+  scaleCode[0x17] = 0xe9;
+  const toSledBytes = le32(toSled);
+  scaleCode[0x18] = toSledBytes[0]!;
+  scaleCode[0x19] = toSledBytes[1]!;
+  scaleCode[0x1a] = toSledBytes[2]!;
+  scaleCode[0x1b] = toSledBytes[3]!;
+  const sledEntries: number[] = [];
+  for (let i = 0; i < 4000; i++) {
+    sledEntries.push(scaleCode.length);
+    scaleCode.push(0x90);
+  }
+  scaleCode.push(0xc3);
+  const scaleDec = decodeLeaf(scaleCode);
+  assert.equal(scaleDec.ok, true);
+  if (scaleDec.ok) {
+    const t2 = performance.now();
+    const scaleCert = certifyJumpTablesSelfContained(
+      scaleDec.insns,
+      scaleCode.length,
+      FUNC_V2_PROFILE,
+      { codeVa: scaleCodeVa, roRegions: [{ va: scaleTableVa, bytes: baseSw.roBytes }] },
+      sledEntries,
+    );
+    const scaleMs = performance.now() - t2;
+    assert.equal(scaleCert.ok, true, scaleCert.ok ? "" : `linear scale cert failed: ${scaleCert.code}: ${scaleCert.message}`);
+    assert.ok(scaleMs < 3000, `certifyJumpTablesSelfContained must stay linear for 4000 entries (took ${scaleMs.toFixed(1)} ms)`);
+  }
 });

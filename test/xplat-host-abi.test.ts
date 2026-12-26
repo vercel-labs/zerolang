@@ -592,6 +592,26 @@ test("verifyCore enforces balanced stack, callee-saved preservation, recursion b
     allowedHostSlots: [],
   });
   assert.equal(arm64HelperSpLocalOk.ok, true, arm64HelperSpLocalOk.ok ? "" : arm64HelperSpLocalOk.message);
+
+  // Many staggered internal entries sharing a long NOP suffix must fail closed on work budget
+  // without quadratic memory retention across entries.
+  const entryCount = 400;
+  const sharedNops = 1500;
+  const mainBytes: number[] = [];
+  const callAreaLen = entryCount * 5 + 1; // 400 * `call rel32` (5 B each) + `ret` (1 B)
+  for (let i = 0; i < entryCount; i++) {
+    const callOff = i * 5;
+    const targetOff = callAreaLen + i;
+    mainBytes.push(...x64Call(callOff, targetOff));
+  }
+  mainBytes.push(0xc3);
+  for (let i = 0; i < entryCount + sharedNops; i++) {
+    mainBytes.push(0x90);
+  }
+  mainBytes.push(0xc3);
+  const budgetRes = verifyCore({ isa: "x86_64", bytes: mainBytes, allowedHostSlots: [] });
+  assert.equal(budgetRes.ok, false, "quadratic shared-suffix entries must fail closed on work budget");
+  if (!budgetRes.ok) assert.equal(budgetRes.code, "core-work-budget-exceeded");
 });
 
 test("verifyCore handles 10,000-NOP cores iteratively, tracks x86-64 partial GPR writes, enforces AArch64 d8-d15 preservation, and defines arithmetic flags", () => {

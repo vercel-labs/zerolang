@@ -344,6 +344,20 @@ test("verifyWin32X64AbiSeam fails closed on adversarial shim violations", () => 
   const r9i = verifyWin32X64AbiSeam(safeNegLeaAdd);
   assert.equal(r9i.ok, true, r9i.ok ? "" : r9i.message);
 
+  // 9j. Spilling a negative-RBP LEA to stack and reloading it (`lea rax, [rbp-8]; mov [rbp-16], rax; mov rcx, [rbp-16]; mov qword [rcx+8], 0`)
+  const clobberNegLeaSpillReload: Win32X64ShimChunk[] = [
+    {
+      name: "bad_neg_lea_spill",
+      rva: 0x1420,
+      slotIndex: 0,
+      unwind: "frame-rbp-ehandler",
+      hex: "55 48 89 e5 48 83 e4 f0 48 83 ec 20  48 8d 45 f8  48 89 45 f0  48 8b 4d f0  48 c7 41 08 00 00 00 00  48 89 ec 5d c3",
+    },
+  ];
+  const r9j = verifyWin32X64AbiSeam(clobberNegLeaSpillReload);
+  assert.equal(r9j.ok, false);
+  if (!r9j.ok) assert.equal(r9j.code, "win32-abi-seam-frame-clobber");
+
   // 10. `self_verified` chunk invoking an OS IAT call must fail closed!
   const badSvIat: Win32X64ShimChunk[] = [
     {

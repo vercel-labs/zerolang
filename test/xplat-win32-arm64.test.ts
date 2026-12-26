@@ -980,6 +980,104 @@ test("verifyWin32Arm64AbiSeam passes audited Win32 ARM64 shim and fails closed o
   });
   assert.equal(r33.ok, false);
   if (!r33.ok) assert.equal(r33.code, "win32-arm64-call-may-clobber-frame");
+
+  // 34. Calling genuine `read_file_checked` with x1 pointing at caller's saved FP/LR (`mov x1, sp`) MUST fail closed
+  const realReadFileHelper = WIN32_ARM64_SHIM_CHUNKS.find((c) => c.name === "read_file_checked")!;
+  const realMapWin32Err = WIN32_ARM64_SHIM_CHUNKS.find((c) => c.name === "map_win32_err")!;
+  const realMapWin32ErrFs = WIN32_ARM64_SHIM_CHUNKS.find((c) => c.name === "map_win32_err_fs")!;
+  const badReadFileHelperSp: Win32Arm64ShimChunk[] = [
+    realCheckOutBuf,
+    realMapWin32Err,
+    realMapWin32ErrFs,
+    realReadFileHelper,
+    {
+      name: "bad_read_file_helper_sp",
+      rva: 0x1480,
+      slotIndex: 1,
+      unwind: "frame-fp-16-ehandler",
+      hex: `
+        fd 7b bf a9 ; 1480: stp x29, x30, [sp, #-0x10]!
+        fd 03 00 91 ; 1484: mov x29, sp
+        e1 03 00 91 ; 1488: mov x1, sp (points at caller's saved FP/LR!)
+        02 02 80 d2 ; 148c: mov x2, #16
+        24 04 00 94 ; 1490: bl +0x1090 -> 0x2520 (read_file_checked)
+        bf 03 00 91 ; 1494: mov sp, x29
+        fd 7b c1 a8 ; 1498: ldp x29, x30, [sp], #0x10
+        c0 03 5f d6 ; 149c: ret
+      `,
+    },
+  ];
+  const r34 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_read"],
+    chunks: badReadFileHelperSp,
+  });
+  assert.equal(r34.ok, false);
+  if (!r34.ok) assert.equal(r34.code, "win32-arm64-call-may-clobber-frame");
+
+  // 35. Calling genuine `read_sock_checked` with x1 pointing at caller's saved FP/LR (`mov x1, sp`) MUST fail closed
+  const realReadSockHelper = WIN32_ARM64_SHIM_CHUNKS.find((c) => c.name === "read_sock_checked")!;
+  const realWsaErrRet = WIN32_ARM64_SHIM_CHUNKS.find((c) => c.name === "wsa_err_ret")!;
+  const realMapWsaErr = WIN32_ARM64_SHIM_CHUNKS.find((c) => c.name === "map_wsa_err")!;
+  const badReadSockHelperSp: Win32Arm64ShimChunk[] = [
+    realCheckOutBuf,
+    realMapWsaErr,
+    realWsaErrRet,
+    realReadSockHelper,
+    {
+      name: "bad_read_sock_helper_sp",
+      rva: 0x1480,
+      slotIndex: 1,
+      unwind: "frame-fp-16-ehandler",
+      hex: `
+        fd 7b bf a9 ; 1480: stp x29, x30, [sp, #-0x10]!
+        fd 03 00 91 ; 1484: mov x29, sp
+        e1 03 00 91 ; 1488: mov x1, sp (points at caller's saved FP/LR!)
+        02 02 80 d2 ; 148c: mov x2, #16
+        3c 00 00 94 ; 1490: bl +0xf0 -> 0x1580 (read_sock_checked)
+        bf 03 00 91 ; 1494: mov sp, x29
+        fd 7b c1 a8 ; 1498: ldp x29, x30, [sp], #0x10
+        c0 03 5f d6 ; 149c: ret
+      `,
+    },
+  ];
+  const r35 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_read"],
+    chunks: badReadSockHelperSp,
+  });
+  assert.equal(r35.ok, false);
+  if (!r35.ok) assert.equal(r35.code, "win32-arm64-call-may-clobber-frame");
+
+  // 36. Calling check_out_buf(x1, x2), then clobbering x1 with sp before bl read_file_checked MUST fail closed
+  const badReadFileHelperClobber: Win32Arm64ShimChunk[] = [
+    realCheckOutBuf,
+    realMapWin32Err,
+    realMapWin32ErrFs,
+    realReadFileHelper,
+    {
+      name: "bad_read_file_helper_clobber",
+      rva: 0x1480,
+      slotIndex: 1,
+      unwind: "frame-fp-32-ehandler",
+      hex: `
+        fd 7b be a9 ; 1480: stp x29, x30, [sp, #-0x20]!
+        fd 03 00 91 ; 1484: mov x29, sp
+        ae 00 00 94 ; 1488: bl +0x2b8 -> 0x1740 (check_out_buf)
+        80 00 00 b5 ; 148c: cbnz x0, +0x10 -> 0x149c (.done)
+        e1 03 00 91 ; 1490: mov x1, sp (overwrites checked x1 with saved FP/LR!)
+        23 04 00 94 ; 1494: bl +0x108c -> 0x2520 (read_file_checked)
+        1f 20 03 d5 ; 1498: nop
+        bf 03 00 91 ; 149c: mov sp, x29
+        fd 7b c2 a8 ; 14a0: ldp x29, x30, [sp], #0x20
+        c0 03 5f d6 ; 14a4: ret
+      `,
+    },
+  ];
+  const r36 = verifyWin32Arm64AbiSeam({
+    allowedHostSlots: ["host_exit", "host_read"],
+    chunks: badReadFileHelperClobber,
+  });
+  assert.equal(r36.ok, false);
+  if (!r36.ok) assert.equal(r36.code, "win32-arm64-call-may-clobber-frame");
 });
 
 test("packWin32Arm64PortablePe, inspectWin32Arm64PeHeaders, and verifyWin32Arm64PeRederivation enforce PE32+ ARM64 invariants", () => {

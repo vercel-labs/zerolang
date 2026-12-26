@@ -3840,6 +3840,7 @@ export function solveFlow(
       walkHints,
       stepInsn,
       allowedSyscalls,
+      extraEntryIndices,
     );
     return { ok: true, states: narrowed };
   }
@@ -3916,14 +3917,24 @@ function narrowFlow(
   walkHints: WalkHintTable | null = null,
   stepInsn: StepInsnFn = applyInsn,
   allowedSyscalls: AllowedRangeSyscalls | null = null,
+  extraEntryIndices: readonly number[] | null = null,
 ): FlowState[] {
   const arch = archById(profile.target) ?? DEFAULT_ARCH;
   let current = widened;
   for (let round = 0; round < 2; round++) {
-    // 1. Collect exact joined incoming states at every node under `current`.
+    // 1. Collect exact joined incoming states at every node under `current`,
+    //    preserving entry seeds at both offset 0 and every external entry index.
     const joined: (FlowState | null)[] = new Array<FlowState | null>(cfg.n);
     for (let i = 0; i < cfg.n; i++) joined[i] = null;
     joined[0] = initial;
+    if (extraEntryIndices !== null) {
+      for (let ei = 0; ei < extraEntryIndices.length; ei++) {
+        const eIdx = extraEntryIndices[ei] as number;
+        if (eIdx > 0 && eIdx < cfg.n) {
+          joined[eIdx] = initial;
+        }
+      }
+    }
 
     let stepOk = true;
     for (let i = 0; i < cfg.n; i++) {
@@ -3958,10 +3969,19 @@ function narrowFlow(
     }
     if (!stepOk) break;
 
-    // 2. Propagate tightened headers forward in RPO.
+    // 2. Propagate tightened headers forward in RPO, keeping every external entry seeded with `initial`.
     const cand: (FlowState | null)[] = new Array<FlowState | null>(cfg.n);
     for (let i = 0; i < cfg.n; i++) cand[i] = null;
     cand[0] = isHeader[0] === 1 && joined[0] !== null ? joined[0] : initial;
+    if (extraEntryIndices !== null) {
+      for (let ei = 0; ei < extraEntryIndices.length; ei++) {
+        const eIdx = extraEntryIndices[ei] as number;
+        if (eIdx > 0 && eIdx < cfg.n) {
+          const jE = joined[eIdx];
+          cand[eIdx] = isHeader[eIdx] === 1 && jE !== null && jE !== undefined ? jE : initial;
+        }
+      }
+    }
 
     for (let k = 0; k < cfg.rpo.length; k++) {
       const idx = cfg.rpo[k] as number;
@@ -4018,8 +4038,21 @@ function narrowFlow(
       finalized[i] = cand[i] ?? (current[i] as FlowState);
     }
 
-    // 3. Verify `F(finalized) <= finalized` on every edge before adopting.
+    // 3. Verify `F(finalized) <= finalized` on every entry and every edge before adopting.
     if (!stateLeq(initial, finalized[0] as FlowState)) {
+      break;
+    }
+    let entriesSound = true;
+    if (extraEntryIndices !== null) {
+      for (let ei = 0; ei < extraEntryIndices.length; ei++) {
+        const eIdx = extraEntryIndices[ei] as number;
+        if (eIdx > 0 && eIdx < cfg.n && !stateLeq(initial, finalized[eIdx] as FlowState)) {
+          entriesSound = false;
+          break;
+        }
+      }
+    }
+    if (!entriesSound) {
       break;
     }
     let sound = true;

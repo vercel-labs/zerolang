@@ -941,30 +941,44 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
   }
 
   // Pass 2: Per-function CFG, constant stack depth, alignment, callee-saved, and post-call clobber verification.
+  // Stream one entry at a time using reusable O(N) buffers (never retaining per-entry CFG maps
+  // simultaneously across functions) and enforce a fail-closed total work budget across all entries.
   const entryOffsets = Array.from(internalEntrySet).sort((a, b) => a - b);
+  const MAX_TOTAL_CFG_VISITS = Math.max(insns.length * 16, 262_144);
+  const MAX_TOTAL_FLOW_STEPS = Math.max(insns.length * 64, 524_288);
+  let totalCfgVisits = 0;
+  let totalFlowSteps = 0;
 
-  type FnCfgPass = {
-    readonly entryOff: number;
-    readonly entryIdx: number;
-    readonly depthAtEntry: Map<number, number>;
-    readonly succMap: Map<number, number[]>;
-    readonly internalCalls: InternalCallEdge[];
-    readonly localMaxStack: number;
-    readonly hasRet: boolean;
-  };
-  const fnCfgPasses: FnCfgPass[] = [];
+  const depthBuf = new Int32Array(insns.length);
+  depthBuf.fill(-1);
+  const activeBuf = new Uint8Array(insns.length);
 
-  for (let fi = 0; fi < entryOffsets.length; fi++) {
-    const entryOff = entryOffsets[fi]!;
-    const entryIdx = indexByOffset.get(entryOff);
-    if (entryIdx === undefined) {
-      return fail("core-branch-mid-insn", entryOff, `function entry 0x${entryOff.toString(16)} is not an instruction boundary`);
+  type SingleEntryCfgResult =
+    | {
+        readonly ok: true;
+        readonly visited: number[];
+        readonly succMap: Map<number, number[]> | null;
+        readonly internalCalls: InternalCallEdge[];
+        readonly localMaxStack: number;
+        readonly hasRet: boolean;
+      }
+    | VerifyCoreFailure;
+
+  const resetDepthBuf = (visited: readonly number[]): void => {
+    for (let vi = 0; vi < visited.length; vi++) {
+      const idx = visited[vi]!;
+      depthBuf[idx] = -1;
+      activeBuf[idx] = 0;
     }
+  };
 
-    // 2a: Discover reachable intra-procedural instruction indices and enforce constant stack depth at every join/loop (iterative DFS).
-    const depthAtEntry = new Map<number, number>();
-    const activeStack = new Set<number>();
-    const succMap = new Map<number, number[]>();
+  const analyzeSingleEntryCfg = (
+    entryOff: number,
+    entryIdx: number,
+    collectSuccs: boolean,
+  ): SingleEntryCfgResult => {
+    const visited: number[] = [];
+    const succMap = collectSuccs ? new Map<number, number[]>() : null;
     const internalCalls: InternalCallEdge[] = [];
     let localMaxStack = 0;
     let hasRet = false;
@@ -977,11 +991,11 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
     };
 
     const enterNode = (idx: number, curDepth: number): DfsFrame | VerifyCoreFailure | null => {
-      const existing = depthAtEntry.get(idx);
-      if (existing !== undefined) {
+      const existing = depthBuf[idx]!;
+      if (existing >= 0) {
         if (existing !== curDepth) {
           const insnOff = insns[idx]!.offset;
-          if (activeStack.has(idx)) {
+          if (activeBuf[idx] === 1) {
             return fail(
               "core-loop-stack-drift",
               insnOff,
@@ -997,9 +1011,19 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         return null;
       }
 
-      depthAtEntry.set(idx, curDepth);
+      totalCfgVisits += 1;
+      if (totalCfgVisits > MAX_TOTAL_CFG_VISITS) {
+        return fail(
+          "core-work-budget-exceeded",
+          entryOff,
+          `CFG analysis across ${String(entryOffsets.length)} internal entries exceeded ${String(MAX_TOTAL_CFG_VISITS)}-visit work budget`,
+        );
+      }
+
+      depthBuf[idx] = curDepth;
+      visited.push(idx);
       if (curDepth > localMaxStack) localMaxStack = curDepth;
-      activeStack.add(idx);
+      activeBuf[idx] = 1;
 
       const insn = insns[idx]!;
       const nextDepth = curDepth + stackDeltas[idx]!;
@@ -1071,47 +1095,65 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         succs.push(idx + 1);
       }
 
-      succMap.set(idx, succs);
+      if (succMap !== null) {
+        succMap.set(idx, succs);
+      }
       return { idx, nextDepth, succs, succPos: 0 };
     };
 
     const firstFrame = enterNode(entryIdx, 0);
-    if (firstFrame !== null && "ok" in firstFrame) return firstFrame;
+    if (firstFrame !== null && "ok" in firstFrame) {
+      resetDepthBuf(visited);
+      return firstFrame;
+    }
     const dfsFrames: DfsFrame[] = firstFrame !== null ? [firstFrame] : [];
     while (dfsFrames.length > 0) {
       const top = dfsFrames[dfsFrames.length - 1]!;
       if (top.succPos >= top.succs.length) {
-        activeStack.delete(top.idx);
+        activeBuf[top.idx] = 0;
         dfsFrames.pop();
         continue;
       }
       const nextIdx = top.succs[top.succPos]!;
       top.succPos += 1;
       const entered = enterNode(nextIdx, top.nextDepth);
-      if (entered !== null && "ok" in entered) return entered;
+      if (entered !== null && "ok" in entered) {
+        resetDepthBuf(visited);
+        return entered;
+      }
       if (entered !== null) {
         dfsFrames.push(entered);
       }
     }
 
-    fnCfgPasses.push({ entryOff, entryIdx, depthAtEntry, succMap, internalCalls, localMaxStack, hasRet });
-  }
+    return { ok: true, visited, succMap, internalCalls, localMaxStack, hasRet };
+  };
 
-  // Precompute which internal functions may write caller-reachable memory: directly via a `ptr_w`
-  // host slot, via any non-SP memory store, via an SP-relative store at or above entry SP (or
-  // indexed / unbounded), or transitively through another internal wrapper.
+  // Pass 2a: Stream one entry at a time to verify constant stack depths and compute
+  // `fnMayWriteCallerMemory` (freeing each entry's depth buffer immediately after summarizing).
   const fnMayWriteCallerMemory = new Set<number>();
   const fnCalleeEdges = new Map<number, Set<number>>();
+  const fnAnalysisByOffset = new Map<number, FunctionAnalysis>();
   const spName = isa === "x86_64" ? "rsp" : "sp";
-  for (let fi = 0; fi < fnCfgPasses.length; fi++) {
-    const pass = fnCfgPasses[fi]!;
-    const entryOff = pass.entryOff;
+
+  for (let fi = 0; fi < entryOffsets.length; fi++) {
+    const entryOff = entryOffsets[fi]!;
+    const entryIdx = indexByOffset.get(entryOff);
+    if (entryIdx === undefined) {
+      return fail("core-branch-mid-insn", entryOff, `function entry 0x${entryOff.toString(16)} is not an instruction boundary`);
+    }
+    const cfgRes = analyzeSingleEntryCfg(entryOff, entryIdx, false);
+    if (!cfgRes.ok) return cfgRes;
+
     const callees = new Set<number>();
     fnCalleeEdges.set(entryOff, callees);
-    for (let ci = 0; ci < pass.internalCalls.length; ci++) {
-      callees.add(pass.internalCalls[ci]!.calleeOffset);
+    for (let ci = 0; ci < cfgRes.internalCalls.length; ci++) {
+      callees.add(cfgRes.internalCalls[ci]!.calleeOffset);
     }
-    for (const [idx, curDepth] of pass.depthAtEntry) {
+
+    for (let vi = 0; vi < cfgRes.visited.length; vi++) {
+      const idx = cfgRes.visited[vi]!;
+      const curDepth = depthBuf[idx]!;
       const insn = insns[idx]!;
       if (insn.opClass === "string") {
         fnMayWriteCallerMemory.add(entryOff);
@@ -1145,7 +1187,16 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
         }
       }
     }
+
+    fnAnalysisByOffset.set(entryOff, {
+      entryOffset: entryOff,
+      localMaxStackBytes: cfgRes.localMaxStack,
+      hasRet: cfgRes.hasRet,
+      internalCalls: cfgRes.internalCalls,
+    });
+    resetDepthBuf(cfgRes.visited);
   }
+
   let propChanged = true;
   while (propChanged) {
     propChanged = false;
@@ -1161,12 +1212,14 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
     }
   }
 
-  const fnAnalysisByOffset = new Map<number, FunctionAnalysis>();
+  // Pass 2b: Stream forward dataflow one entry at a time (freeing each entry's maps immediately).
+  for (let fi = 0; fi < entryOffsets.length; fi++) {
+    const entryOff = entryOffsets[fi]!;
+    const entryIdx = indexByOffset.get(entryOff)!;
+    const cfgRes = analyzeSingleEntryCfg(entryOff, entryIdx, true);
+    if (!cfgRes.ok) return cfgRes;
+    const succMap = cfgRes.succMap!;
 
-  for (let fi = 0; fi < fnCfgPasses.length; fi++) {
-    const { entryOff, entryIdx, depthAtEntry, succMap, internalCalls, localMaxStack, hasRet } = fnCfgPasses[fi]!;
-
-    // 2b: Forward dataflow over defined registers & callee-saved preservation.
     const inState = new Map<number, FlowState>();
     const isMain = entryOff === 0 && opts.entryMode !== "leaf";
     inState.set(entryIdx, {
@@ -1180,7 +1233,7 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
 
     const stepInsn = (idx: number, state: FlowState): { readonly next: FlowState } | VerifyCoreFailure => {
       const insn = insns[idx]!;
-      const curDepth = depthAtEntry.get(idx) as number;
+      const curDepth = depthBuf[idx]!;
       const nextDepth = curDepth + stackDeltas[idx]!;
 
       // Check register reads against currently defined set.
@@ -1454,12 +1507,24 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
 
     let wlHead = 0;
     while (wlHead < worklist.length) {
+      totalFlowSteps += 1;
+      if (totalFlowSteps > MAX_TOTAL_FLOW_STEPS) {
+        resetDepthBuf(cfgRes.visited);
+        return fail(
+          "core-work-budget-exceeded",
+          entryOff,
+          `dataflow analysis across ${String(entryOffsets.length)} internal entries exceeded ${String(MAX_TOTAL_FLOW_STEPS)}-step work budget`,
+        );
+      }
       const idx = worklist[wlHead]!;
       wlHead += 1;
       inQueue.delete(idx);
       const state = inState.get(idx)!;
       const stepRes = stepInsn(idx, state);
-      if ("ok" in stepRes) return stepRes;
+      if ("ok" in stepRes) {
+        resetDepthBuf(cfgRes.visited);
+        return stepRes;
+      }
       const outState = stepRes.next;
 
       const succs = succMap.get(idx) ?? [];
@@ -1502,15 +1567,13 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
     // Re-check every reachable instruction at its converged fixpoint state.
     for (const [idx, state] of inState) {
       const checkRes = stepInsn(idx, state);
-      if ("ok" in checkRes) return checkRes;
+      if ("ok" in checkRes) {
+        resetDepthBuf(cfgRes.visited);
+        return checkRes;
+      }
     }
 
-    fnAnalysisByOffset.set(entryOff, {
-      entryOffset: entryOff,
-      localMaxStackBytes: localMaxStack,
-      hasRet,
-      internalCalls,
-    });
+    resetDepthBuf(cfgRes.visited);
   }
 
   // Pass 3: Static call-graph cycle refusal & total worst-case stack ceiling check.

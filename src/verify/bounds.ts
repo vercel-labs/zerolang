@@ -1347,6 +1347,10 @@ export function certifyJumpTablesSelfContained(
   const extraEntryIndices: number[] = [];
   const extraEntrySet = new Set<number>();
   if (extraEntryOffsets !== null && extraEntryOffsets.length > 0) {
+    const inRpo = new Uint8Array(cfg.n);
+    for (let k = 0; k < cfg.rpo.length; k++) {
+      inRpo[cfg.rpo[k] as number] = 1;
+    }
     for (let ei = 0; ei < extraEntryOffsets.length; ei++) {
       const off = extraEntryOffsets[ei] as number;
       if (off <= 0) continue;
@@ -1361,7 +1365,7 @@ export function certifyJumpTablesSelfContained(
           message: "external interior entry at offset +" + String(off) + " does not land on an instruction boundary",
         };
       }
-      if (cfg.rpo.indexOf(idx) < 0) {
+      if (inRpo[idx] === 0) {
         const insn = insns[idx] as DecodedInsn;
         return {
           ok: false,
