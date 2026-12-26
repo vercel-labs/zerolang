@@ -1,4 +1,4 @@
-# img/denoise_atrous@0.0.0 proof card
+# img/denoise_atrous@0.0.1 proof card
 
 - Code size: 709 bytes (190 instructions, 4 loops, 96 stack bytes), no `rodata.bin`.
 - Static verification: passes `zero catalog validate --dir` and `zero catalog verify --dir`.
