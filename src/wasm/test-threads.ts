@@ -24,7 +24,7 @@ import {
   type WasmValue,
 } from "./interp/index.ts";
 import { parseWasmTypedArg, type WasmTraceMemoryWrite } from "./trace.ts";
-import type { WasmExport, WasmFuncType } from "./types.ts";
+import { normalizeWasmFeatures, type WasmExport, type WasmFeatureSet, type WasmFuncType } from "./types.ts";
 
 export type WasmThreadArgSpec =
   | { kind: "value"; value: WasmValue }
@@ -48,6 +48,7 @@ export type WasmThreadsTestOptions = {
   mainThreadNoWait?: boolean;
   detectRaces?: boolean;
   maxRaceShadowBytes?: number;
+  features?: WasmFeatureSet;
 };
 
 export type WasmThreadsTestRunSummary = {
@@ -293,7 +294,8 @@ export function runWasmThreadsDeterminismTest(
     };
   }
 
-  const dec = decodeWasmModule(rawBytes);
+  const features = normalizeWasmFeatures(options.features);
+  const dec = decodeWasmModule(rawBytes, { features });
   if (!dec.ok) {
     return {
       ok: false,

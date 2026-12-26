@@ -464,7 +464,7 @@ function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget): strin
   if (expr.op === "bin" || expr.op === "cmp") {
     return validateHintExprMachineRefs(expr.a, target) ?? validateHintExprMachineRefs(expr.b, target);
   }
-  if (expr.op === "bitnot" || expr.op === "zext" || expr.op === "trunc" || expr.op === "not") {
+  if (expr.op === "bitnot" || expr.op === "zext" || expr.op === "sext" || expr.op === "trunc" || expr.op === "not") {
     return validateHintExprMachineRefs(expr.x, target);
   }
   if (expr.op === "and" || expr.op === "or") {
@@ -651,6 +651,10 @@ function inlineHintLetsWithBudget(
     case "zext": {
       const x = inlineHintLetsWithBudget(expr.x, letMap, budget);
       return x.ok ? { ok: true, expr: { op: "zext", target: expr.target, x: x.expr } } : x;
+    }
+    case "sext": {
+      const x = inlineHintLetsWithBudget(expr.x, letMap, budget);
+      return x.ok ? { ok: true, expr: { op: "sext", target: expr.target, x: x.expr } } : x;
     }
     case "trunc": {
       const x = inlineHintLetsWithBudget(expr.x, letMap, budget);

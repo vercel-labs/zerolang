@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "codec-arm64/csv_next_field_len",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:eb5ba4d42dfc60a5c6286a72995da3e2b434101c11aa013d4f349361d0b21ca7",
+    "aarch64/proof-card.md": "sha256:4b5829fab091a2490b400e353ad27c800807c2a692c7c34151685ebbe5a0736c",
+    "contract.json": "sha256:dbef720f3bad2dc9e9f175e694087fbc4d5f6f8969e82ade891f0998187458ea",
+    "intent.md": "sha256:76d3337593b2b7491495b1317d2797e3a7ff2813bb55ab7b1d8c31b8b0992271",
+    "src/aarch64/csv_next_field_len.hex": "sha256:c68b89826d2625a0a8bcb09c4e0ee22f976233151fef7f882730cdadd91c0e65",
+    "tests/public.json": "sha256:f7c1666068d1f1e4a1d27bfef4d01496d38ac6016594a3458d84298c83f44e54"
+  },
+  "bundle_digest": "sha256:e6f583f158b193bbfe2e41a8b311ce4622e4d370780a83d4f2b6cb3976d21e15",
+  "tests_digest": "sha256:1f7dda84ad03a3956a8b49433d0db0b3c57678d88254b64a0d104bfc3615173d"
+}
