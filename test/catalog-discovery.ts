@@ -13,6 +13,7 @@ export type DiscoveredCatalogBundle = {
   target: string;
   isa_profile: string;
   verification_mode: string;
+  wasm_features: string[];
   isWasm: boolean;
 };
 
@@ -52,6 +53,7 @@ export function discoverCatalogBundles(root: string): {
       target?: string;
       isa_profile?: string;
       verification_mode?: string;
+      wasm_features?: string[];
     };
     const isWasm = raw.schema === "zerolang-wasm-contract-v1";
     const item: DiscoveredCatalogBundle = {
@@ -60,6 +62,7 @@ export function discoverCatalogBundles(root: string): {
       target: raw.target ?? "",
       isa_profile: raw.isa_profile ?? "",
       verification_mode: raw.verification_mode ?? "self_verified",
+      wasm_features: Array.isArray(raw.wasm_features) ? raw.wasm_features : [],
       isWasm,
     };
     all.push(item);

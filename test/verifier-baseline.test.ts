@@ -293,8 +293,27 @@ test("baseline validates and verifies all live native and wasm catalog bundles",
   for (const wasmBundle of wasmBundles) {
     const val = outcomeOf(["catalog", "validate", "--dir", wasmBundle.path, "--json"]);
     assert.deepEqual(val, { status: 0, ok: true, code: "valid" }, `${wasmBundle.path} catalog validate failed`);
-    const ver = offsetOutcomeOf(["catalog", "verify", "--dir", wasmBundle.path, "--json"]);
-    assert.deepEqual(ver, { status: 0, ok: true, code: "verified", offset: null }, `${wasmBundle.path} catalog verify failed`);
+    if (wasmBundle.wasm_features.length > 0) {
+      const unauth = offsetOutcomeOf(["catalog", "verify", "--dir", wasmBundle.path, "--json"]);
+      assert.deepEqual(
+        unauth,
+        { status: 1, ok: false, code: "wasm-feature-unauthorized", offset: null },
+        `${wasmBundle.path} default catalog verify must fail closed without --wasm-features`,
+      );
+      const ver = offsetOutcomeOf([
+        "catalog",
+        "verify",
+        "--dir",
+        wasmBundle.path,
+        "--wasm-features",
+        wasmBundle.wasm_features.join(","),
+        "--json",
+      ]);
+      assert.deepEqual(ver, { status: 0, ok: true, code: "verified", offset: null }, `${wasmBundle.path} opt-in catalog verify failed`);
+    } else {
+      const ver = offsetOutcomeOf(["catalog", "verify", "--dir", wasmBundle.path, "--json"]);
+      assert.deepEqual(ver, { status: 0, ok: true, code: "verified", offset: null }, `${wasmBundle.path} catalog verify failed`);
+    }
   }
 
   let catalogOk = 0;
