@@ -405,3 +405,50 @@ export function computeHostAbiSummaryDigest(): string {
   });
   return "sha256:" + createHash("sha256").update(payload, "utf8").digest("hex");
 }
+
+export type HostAbiSealReadinessResult =
+  | { readonly ok: true; readonly readyToSeal: true; readonly message: string }
+  | { readonly ok: false; readonly readyToSeal: false; readonly code: string; readonly message: string };
+
+/**
+ * Plan v3 §9.2 seal gate: `host-abi-v1` remains unsealed (`HOST_ABI_SEALED === false`,
+ * `HOST_ABI_VERSION === "host-abi-v1-draft"`) until live `L0`/`L1`/`M`/`W` Fresh-Agent Gate
+ * trials are measured (`status === "measured"`), pass with zero failures, and all 5 v1
+ * native CI cells are green.
+ */
+export function evaluateHostAbiSealReadiness(input: {
+  readonly manifestStatus: "not_measured" | "measured";
+  readonly scoreOk: boolean;
+  readonly failureCount: number;
+  readonly allNativeCellsGreen: boolean;
+}): HostAbiSealReadinessResult {
+  if (input.manifestStatus !== "measured") {
+    return {
+      ok: false,
+      readyToSeal: false,
+      code: "fresh-agent-gate-unmeasured",
+      message: "cannot seal host-abi-v1 until live L0/L1/M/W Fresh-Agent Gate trials are measured",
+    };
+  }
+  if (!input.scoreOk || input.failureCount > 0) {
+    return {
+      ok: false,
+      readyToSeal: false,
+      code: "fresh-agent-gate-failed",
+      message: `cannot seal host-abi-v1: Fresh-Agent Gate has ${String(input.failureCount)} failure(s)`,
+    };
+  }
+  if (!input.allNativeCellsGreen) {
+    return {
+      ok: false,
+      readyToSeal: false,
+      code: "native-ci-cells-not-green",
+      message: "cannot seal host-abi-v1 until all 5 v1 native CI cells are green",
+    };
+  }
+  return {
+    ok: true,
+    readyToSeal: true,
+    message: "all Plan v3 §9.2 seal prerequisites satisfied",
+  };
+}

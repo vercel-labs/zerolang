@@ -244,6 +244,109 @@ jobs:
           retention-days: ${{ inputs.retention_days }}
           if-no-files-found: error
 
+  # Native portable execution helpers for macOS Apple Silicon and Windows (x64 & ARM64).
+  # Note: release.yml's `pattern: guest-exec-*` automatically collects and SHA-256 checksums
+  # all guest-exec-* artifacts. `zero-win32-arm64.exe` awaits upstream `@scriptc/runtime-win32-arm64-msvc`;
+  # on Windows ARM64, `zero-win32-x64.exe` runs under Prism alongside native `guest-exec-win32-arm64.exe`.
+  guest-darwin-arm64:
+    name: Build guest-exec-darwin-arm64
+    runs-on: macos-15
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Build guest-exec-darwin-arm64
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cc -O2 -Wall -Wextra -Werror -o dist/guest-exec-darwin-arm64 native/guest-exec-macos.c
+          chmod 755 dist/guest-exec-darwin-arm64
+          test -s dist/guest-exec-darwin-arm64
+          file dist/guest-exec-darwin-arm64 | grep -qi "arm64"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guest-exec-darwin-arm64
+          path: dist/guest-exec-darwin-arm64
+          retention-days: ${{ inputs.retention_days }}
+          if-no-files-found: error
+
+  guest-win32-x64:
+    name: Build guest-exec-win32-x64.exe
+    runs-on: windows-2025
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Build guest-exec-win32-x64.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = if (Test-Path $vswhere) { & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath } else { "" }
+          if ($vsPath -and (Test-Path "$vsPath\VC\Auxiliary\Build\vcvars64.bat")) {
+            cmd /c "`"$vsPath\VC\Auxiliary\Build\vcvars64.bat`" && cl /nologo /O2 /W4 /WX native\guest-exec-win32.c /Fe:dist\guest-exec-win32-x64.exe kernel32.lib"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gcc -O2 -Wall -Wextra -Werror native/guest-exec-win32.c -o dist/guest-exec-win32-x64.exe
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $bytes = [System.IO.File]::ReadAllBytes("dist\guest-exec-win32-x64.exe")
+          $peOff = [System.BitConverter]::ToUInt32($bytes, 0x3c)
+          $machine = [System.BitConverter]::ToUInt16($bytes, $peOff + 4)
+          if ($machine -ne 0x8664) { throw "Expected AMD64 machine 0x8664, got 0x$($machine.ToString('X4'))" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guest-exec-win32-x64.exe
+          path: dist/guest-exec-win32-x64.exe
+          retention-days: ${{ inputs.retention_days }}
+          if-no-files-found: error
+
+  guest-win32-arm64:
+    name: Build guest-exec-win32-arm64.exe
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Build guest-exec-win32-arm64.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = if (Test-Path $vswhere) { & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath } else { "" }
+          if (-not $vsPath) { throw "MSVC ARM64 toolchain not found on windows-11-arm" }
+          $vcvars = Join-Path $vsPath "VC\Auxiliary\Build\vcvarsall.bat"
+          cmd /c "`"$vcvars`" arm64 && cl /nologo /O2 /W4 /WX native\guest-exec-win32.c /Fe:dist\guest-exec-win32-arm64.exe kernel32.lib"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bytes = [System.IO.File]::ReadAllBytes("dist\guest-exec-win32-arm64.exe")
+          $peOff = [System.BitConverter]::ToUInt32($bytes, 0x3c)
+          $machine = [System.BitConverter]::ToUInt16($bytes, $peOff + 4)
+          if ($machine -ne 0xAA64) { throw "Expected ARM64 machine 0xAA64, got 0x$($machine.ToString('X4'))" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: guest-exec-win32-arm64.exe
+          path: dist/guest-exec-win32-arm64.exe
+          retention-days: ${{ inputs.retention_days }}
+          if-no-files-found: error
+
   smoke-windows:
     name: Smoke zero-win32-x64.exe on Windows
     needs: build

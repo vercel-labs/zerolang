@@ -456,9 +456,7 @@ test("verify-leaf --profile selects zerolang-func-v2 and refuses unknown profile
  * Bundles waiting on prover (proofs L2) with audited entries in `catalog/exceptions.json`.
  * Without an exception, the catalog verifier fails closed on each of them.
  */
-const SELF_VERIFIED_REFUSALS: ReadonlyMap<string, string> = new Map([
-  ["geom/bvh_build_sah", "analysis-limit"],
-]);
+const SELF_VERIFIED_REFUSALS: ReadonlyMap<string, string> = new Map([]);
 
 test("all self_verified catalog routines pass static verification or fail closed at the audited exception boundary", () => {
   const catalogRoot = join(ROOT, "catalog");

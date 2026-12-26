@@ -1,0 +1,144 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "single",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "2a00000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:1"
+          ],
+          "expected": "i64:42"
+        }
+      ]
+    },
+    {
+      "name": "ascending",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "010000000000000002000000000000006400000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3"
+          ],
+          "expected": "i64:100"
+        }
+      ]
+    },
+    {
+      "name": "descending",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "e70300000000000032000000000000000100000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3"
+          ],
+          "expected": "i64:999"
+        }
+      ]
+    },
+    {
+      "name": "peak_middle",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0a000000000000008813000000000000c800000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3"
+          ],
+          "expected": "i64:5000"
+        }
+      ]
+    },
+    {
+      "name": "u64_max",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "00000000000000000000000000000080ffffffffffffffff0500000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "high_addr_near_page_end",
+      "mem_writes": [
+        {
+          "offset": 65520,
+          "hex": "0100000000000000ffffffffffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65520",
+            "i32:2"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "oob_returns_zero",
+      "mem_writes": [
+        {
+          "offset": 65528,
+          "hex": "0700000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:65528",
+            "i32:2"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    }
+  ]
+}

@@ -448,9 +448,7 @@ test("SIMD catalog routines pass verifyLeaf under SIMD_PROFILE and all self_veri
 
   // Gate check: every self_verified catalog routine either passes verification or fails
   // closed at the audited exception boundary (waiting on prover proofs L2).
-  const expectedRefusals: ReadonlyMap<string, string> = new Map([
-    ["geom/bvh_build_sah", "analysis-limit"],
-  ]);
+  const expectedRefusals: ReadonlyMap<string, string> = new Map([]);
   const catalogRoot = join(ROOT, "catalog");
   let selfVerifiedCount = 0;
   let refusedCount = 0;

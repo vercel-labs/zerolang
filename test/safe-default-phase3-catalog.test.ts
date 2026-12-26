@@ -17,6 +17,7 @@ const PREVIOUSLY_FAILING_NOW_VERIFIED: readonly string[] = [
   "core/fmt_i64_dec@0.0.0",
   "core/fmt_u64_dec@0.0.0",
   "core/sort_u64@0.0.0",
+  "geom/bvh_build_sah@0.0.0",
   "geom/bvh_traverse@0.0.0",
   "geom/grid_traverse@0.0.0",
   "img/aa_resolve@0.0.0",
@@ -27,9 +28,7 @@ const PREVIOUSLY_FAILING_NOW_VERIFIED: readonly string[] = [
   "rast/tri_raster_z@0.0.0",
 ];
 
-const AUDITED_L2_EXCEPTIONS: ReadonlyMap<string, string> = new Map([
-  ["geom/bvh_build_sah@0.0.0", "analysis-limit"],
-]);
+const AUDITED_L2_EXCEPTIONS: ReadonlyMap<string, string> = new Map([]);
 
 function loadBundle(rel: string): { contract: RoutineContract; code: number[] } {
   const dir = join(ROOT, "catalog", rel);
@@ -108,24 +107,13 @@ test("catalog bundles pass verifyCatalogBundle and CLI catalog verify except pin
     assert.equal(parsed.code, expectedCode, `${rel}: expected ${expectedCode}, got ${parsed.code}`);
   }
 
-  // Validate catalog/exceptions.json covers exactly the 1 refused bundle with live SHA-256 digests.
+  // Validate catalog/exceptions.json records 0 active exceptions.
   const ledgerText = readFileSync(join(ROOT, "catalog", "exceptions.json"), "utf8");
   const ledgerRes = parseExceptionsJson(ledgerText);
   assert.equal(ledgerRes.ok, true, ledgerRes.ok ? "" : `${ledgerRes.code}: ${ledgerRes.message}`);
   if (ledgerRes.ok) {
-    assert.equal(ledgerRes.ledger.max_exceptions, 1);
-    assert.equal(ledgerRes.ledger.exceptions.length, 1);
-    const seen = new Set<string>();
-    for (const ex of ledgerRes.ledger.exceptions) {
-      assert.equal(AUDITED_L2_EXCEPTIONS.has(ex.range_id), true, `unexpected catalog exception ${ex.range_id}`);
-      assert.ok(ex.mitigation.includes("proofs L2"), `${ex.id} mitigation must note proofs L2`);
-      const codeBin = readHexFile(join(ROOT, "catalog", ex.range_id, "x86_64", "code.hex"));
-      const slice = codeBin.subarray(ex.offset, ex.offset + ex.length);
-      const actualSha = "sha256:" + createHash("sha256").update(slice).digest("hex");
-      assert.equal(ex.bytes_sha256, actualSha, `${ex.id} digest must match live code.hex bytes`);
-      seen.add(ex.range_id);
-    }
-    assert.equal(seen.size, 1);
+    assert.equal(ledgerRes.ledger.max_exceptions, 0);
+    assert.equal(ledgerRes.ledger.exceptions.length, 0);
   }
 });
 
@@ -223,11 +211,29 @@ test("negative: bvh_traverse fails closed when DFS stack push limit exceeds scra
   assert.equal(res.code, "illegal-memory-access", `expected illegal-memory-access, got ${res.code}: ${res.message}`);
 });
 
-test("negative: geom/bvh_build_sah fails closed without audited exception", () => {
+test("negative: geom/bvh_build_sah fails closed when worklist guards or nodes_out span are violated", () => {
   const { contract, code } = loadBundle("geom/bvh_build_sah@0.0.0");
-  const res = verifyContractBytes(contract, code);
-  assert.equal(res.ok, false, "bvh_build_sah must fail closed without exception");
-  assert.equal(res.code, "analysis-limit");
+  assert.equal(verifyContractBytes(contract, code).ok, true);
+  // NOP out both `cmp r13d, 0x40; jae` (0x87..0x91) and `cmp r13d, 0x3e; ja` (0x53a..0x544)
+  // so worklist index r13d can exceed the 2048 B scratch buffer.
+  assert.deepEqual(code.slice(0x87, 0x8b), [0x41, 0x83, 0xfd, 0x40]);
+  assert.deepEqual(code.slice(0x53a, 0x53e), [0x41, 0x83, 0xfd, 0x3e]);
+  const bad = nopOut(nopOut(code, 0x87, 10), 0x53a, 10);
+  const pushRes = verifyContractBytes(withCodeDigest(contract, bad), bad);
+  assert.equal(pushRes.ok, false, "bvh_build_sah without worklist bounds guards must fail closed");
+  assert.equal(pushRes.code, "illegal-memory-access");
+  // Shrink nodes_out span from n_tris*64 to n_tris*32 -> child writes must fail closed.
+  const shrunk: RoutineContract = structuredClone(contract);
+  const nodesParam = shrunk.abi.params.find((p) => p.name === "nodes_out");
+  assert.ok(nodesParam !== undefined && nodesParam.kind === "ptr");
+  nodesParam.span_bytes = {
+    op: "mul",
+    a: { op: "param", reg: "rsi" },
+    b: { op: "const", value: 32 },
+  };
+  const shrunkRes = verifyContractBytes(shrunk, code);
+  assert.equal(shrunkRes.ok, false, "bvh_build_sah with n_tris*32 nodes_out span must fail closed");
+  assert.equal(shrunkRes.code, "illegal-memory-access");
 });
 
 test("negative: 2D and polynomial span routines fail closed when declared span shrinks", () => {
@@ -525,13 +531,13 @@ test("negative: loopMaxTrips refuses conditional inc that does not dominate loop
   assert.equal(resB.code, "illegal-memory-access");
 });
 
-test("negative: geom/bvh_build_sah is refused without audited exception and tampered clip_tri_frustum fails closed", () => {
-  // bvh_build_sah fails closed under verifyCatalogBundle and verifyContractBytes (no special-case
-  // certificate bypass), and tampered clip_tri_frustum bytes fail closed.
+test("negative: tampered geom/bvh_build_sah and rast/clip_tri_frustum fail closed", () => {
   const bvh = loadBundle("geom/bvh_build_sah@0.0.0");
-  const bvhRes = verifyContractBytes(bvh.contract, bvh.code);
-  assert.equal(bvhRes.ok, false, "geom/bvh_build_sah must fail closed without audited exception");
-  assert.equal(bvhRes.code, "analysis-limit");
+  assert.equal(verifyContractBytes(bvh.contract, bvh.code).ok, true);
+  // Removing the outer fuel decrement (`dec r10d` at 0x7f..0x82) must fail closed.
+  assert.deepEqual(bvh.code.slice(0x7f, 0x82), [0x41, 0xff, 0xca]);
+  const noFuel = nopOut(bvh.code, 0x7f, 3);
+  assert.equal(verifyContractBytes(withSha(bvh.contract, noFuel), noFuel).ok, false);
 
   const clip = loadBundle("rast/clip_tri_frustum@0.0.0");
   assert.equal(verifyContractBytes(clip.contract, clip.code).ok, true);

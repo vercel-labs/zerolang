@@ -164,4 +164,47 @@ test("core/fmt_u64_hex@0.0.0 verifies cleanly without exceptions and fails close
   mutBadStep[0x23] = 0x08;
   const rBadStep = verifyContractBytes(withCodeDigest(contract, mutBadStep), mutBadStep);
   assert.equal(rBadStep.ok, false, "stepping shift by 8 while testing 4-bit mask must fail closed");
+
+  // Security regression 1: unmodeled GPR write (`ror rdx, 4` = `48 c1 ca 04`) between `shr rdx, cl`
+  // and `test edx, 0xf` MUST drop `shrByCl` / zero-scan facts so the live `jns` fallthrough OOB write is NOT pruned!
+  const unmodeledWriteCode = [
+    0x48, 0x85, 0xf6,                         // 00: test rsi, rsi
+    0x75, 0x09,                               // 03: jne +9 (-> 0e)
+    0xc6, 0x07, 0x30,                         // 05: mov byte [rdi], 0x30
+    0xb8, 0x01, 0x00, 0x00, 0x00,             // 08: mov eax, 1
+    0xc3,                                     // 0d: ret
+    0xb9, 0x3c, 0x00, 0x00, 0x00,             // 0e: mov ecx, 60
+    0x48, 0x89, 0xf2,                         // 13: mov rdx, rsi
+    0x48, 0xd3, 0xea,                         // 16: shr rdx, cl
+    0x48, 0xc1, 0xca, 0x04,                   // 19: ror rdx, 4  (unmodeled write to rdx!)
+    0xf7, 0xc2, 0x0f, 0x00, 0x00, 0x00,       // 1d: test edx, 0xf
+    0x75, 0x0c,                               // 23: jne +12 (-> 31)
+    0x83, 0xe9, 0x04,                         // 25: sub ecx, 4
+    0x79, 0xe9,                               // 28: jns -23 (-> 13)
+    // Live fallthrough when rsi=1: ror(1>>cl, 4) has low nibble 0 for all cl=60..0!
+    0xc6, 0x87, 0x00, 0x00, 0x01, 0x00, 0x30, // 2a: mov byte [rdi + 0x10000], 0x30 (OOB!)
+    0xb8, 0x01, 0x00, 0x00, 0x00,             // 31: mov eax, 1
+    0xc3,                                     // 36: ret
+  ];
+  const funcV2Contract: RoutineContract = { ...contract, isa_profile: "zerolang-func-v2" };
+  const rUnmodeled = verifyContractBytes(withCodeDigest(funcV2Contract, unmodeledWriteCode), unmodeledWriteCode);
+  assert.equal(rUnmodeled.ok, false, "unmodeled GPR write (ror rdx, 4) must drop zero-scan proofs and catch live OOB fallthrough");
+  assert.equal(rUnmodeled.code, "illegal-memory-access");
+
+  // Security regression 2: pending subtraction bound (`pendingLinear` on `subImm`) MUST be killed
+  // when its OTHER operand register (`rax`) is modified by a flag-preserving instruction (`mov eax, 100`)
+  // before `jns`, so the live `s` fallthrough OOB write is NOT falsely pruned!
+  const stalePendingCode = [
+    0xb9, 0x04, 0x00, 0x00, 0x00,             // 00: mov ecx, 4    (rcx = [4, 4])
+    0x31, 0xc0,                               // 05: xor eax, eax  (rax = [0, 0], installs 4*rax + rcx <= 4)
+    0x83, 0xe9, 0x08,                         // 07: sub ecx, 8    (SF=1, records pendingLinear 4*rax + rcx <= 4)
+    0xb8, 0x64, 0x00, 0x00, 0x00,             // 0a: mov eax, 100  (flag-preserving write to other operand reg rax!)
+    0x79, 0x07,                               // 0f: jns +7 (-> 18) (never taken; live s fallthrough!)
+    0xc6, 0x87, 0x00, 0x00, 0x01, 0x00, 0x30, // 11: mov byte [rdi + 0x10000], 0x30 (OOB!)
+    0xb8, 0x01, 0x00, 0x00, 0x00,             // 18: mov eax, 1
+    0xc3,                                     // 1d: ret
+  ];
+  const rPending = verifyContractBytes(withCodeDigest(contract, stalePendingCode), stalePendingCode);
+  assert.equal(rPending.ok, false, "changing other operand reg (rax) must kill pending subtraction bound and catch live OOB fallthrough");
+  assert.equal(rPending.code, "illegal-memory-access");
 });

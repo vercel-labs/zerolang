@@ -54,7 +54,8 @@ export type CatalogCutoverGap = {
     | "signed-int-param-and-doubling-loop"
     | "nonlinear-product-span"
     | "dead-runtime-guard-and-struct-ptr"
-    | "2d-nested-event-loop";
+    | "2d-nested-event-loop"
+    | "high-zero-nibble-scan";
   reason: string;
 };
 
@@ -90,6 +91,18 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "array span `n * 8` with unbounded `n <= profile.max_tracked` overflows tracked span domain",
   },
   {
+    id: "geom-arm64/mesh_smooth_normals",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "AArch64 multi-step triangle index walk and dynamic `12 * idx` gather/scatter",
+  },
+  {
+    id: "geom/bvh_build_sah",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "2d-nested-event-loop",
+    reason: "SAH BVH builder uses stack-slot fuel counter and converging two-pointer partition loop",
+  },
+  {
     id: "geom/bvh_traverse",
     irCode: "unreachable-instruction",
     catalogOnlyFeature: "dead-runtime-guard-and-struct-ptr",
@@ -100,6 +113,12 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     irCode: "non-monotone-back-edge",
     catalogOnlyFeature: "2d-nested-event-loop",
     reason: "DDA traversal loop uses catalog-only event-counter postpass",
+  },
+  {
+    id: "geom/mesh_smooth_normals",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "multi-step triangle index walk (`stride 12`, `step 3`) and dynamic `12 * idx` gather/scatter",
   },
   {
     id: "img/aa_resolve",
@@ -124,6 +143,12 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     irCode: "non-monotone-back-edge",
     catalogOnlyFeature: "doubling-loop-counter",
     reason: "zlib/CRC stored-block encoder uses catalog-only nested loop counter tracking",
+  },
+  {
+    id: "core/fmt_u64_hex",
+    irCode: "non-monotone-back-edge",
+    catalogOnlyFeature: "high-zero-nibble-scan",
+    reason: "hex formatter uses catalog-only inductive upper-zero-bits shift scan and pending linear cap",
   },
   {
     id: "rast/tri_raster_z",

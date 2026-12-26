@@ -918,6 +918,12 @@ function stepArm64Insn(
   if (readsCondFlags) {
     tIn |= readFlagsByMask(pre, arm64ConditionFlagsMask(insn.condition));
   }
+  if (
+    insn.opClass === "alu_carry" ||
+    op === "adc" || op === "adcs" || op === "sbc" || op === "sbcs" || op === "ngc" || op === "ngcs"
+  ) {
+    tIn |= pre.flags[ARM64_FLAG_C] as number;
+  }
 
   const selfClear = isArm64SelfClear(insn);
 
@@ -998,7 +1004,8 @@ function stepArm64Insn(
     next.flags[ARM64_FLAG_C] = 0;
     next.flags[ARM64_FLAG_V] = 0;
   } else if (
-    op === "adds" || op === "subs" || op === "cmp" || op === "cmn" ||
+    op === "adds" || op === "subs" || op === "adcs" || op === "sbcs" || op === "ngcs" ||
+    op === "cmp" || op === "cmn" ||
     op === "negs" || op === "ccmp" || op === "ccmn" || op === "fcmp" || op === "fcmpe"
   ) {
     next.flags[ARM64_FLAG_N] = tOut;

@@ -208,9 +208,7 @@ test("zerolang-contract-v2 accepts valid f32/vec4f XMM contracts and refuses inv
  * Bundles waiting on prover (proofs L2) with audited entries in `catalog/exceptions.json`.
  * Without an exception, the catalog verifier fails closed on each of them.
  */
-const CATALOG_VERIFY_REFUSALS: ReadonlyMap<string, string> = new Map([
-  ["geom/bvh_build_sah@0.0.0", "analysis-limit"],
-]);
+const CATALOG_VERIFY_REFUSALS: ReadonlyMap<string, string> = new Map([]);
 
 test("zero catalog verify --dir verifies every catalog bundle and fails closed on the audited exceptions", () => {
   const root = join(ROOT, "catalog");

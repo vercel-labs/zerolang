@@ -10,7 +10,11 @@
 import { createHash } from "node:crypto";
 import type { LatencyVerdict } from "./types.ts";
 
-export type Arm64CtModelId = "aarch64-dit-v1";
+export type Arm64CtModelId = "aarch64-dit-v1" | "aarch64-dit-v2";
+
+export const ARM64_DIT_V2_LIST_REVISION: string = "2026-09";
+export const ARM64_DIT_V2_SOURCE: string =
+  "Arm A-profile Architecture Registers DDI 0601 FEAT_DIT (rev 2026-09)";
 
 /** Bit indices for AArch64 PSTATE condition flags: N=0, Z=1, C=2, V=3. */
 export const ARM64_FLAG_N = 0;
@@ -326,18 +330,100 @@ export const ARM64_LATENCY_TABLE: readonly Arm64LatencyRow[] = [
   { opName: "fcvtmu", dit: "variable" },
 ];
 
+/**
+ * Additional AArch64 latency entries active only under `aarch64-dit-v2` (Arm A-profile
+ * Architecture Registers DDI 0601 FEAT_DIT, rev 2026-09). `aarch64-dit-v1` remains frozen
+ * on `ARM64_LATENCY_TABLE` alone so existing v1 digests and verdicts stay byte-identical.
+ */
+export const ARM64_DIT_V2_EXTENSIONS: readonly Arm64LatencyRow[] = [
+  // Add/subtract with carry (DDI 0601 FEAT_DIT: ADC, ADCS, SBC, SBCS; NGC/NGCS are SBC/SBCS aliases with Rn=xzr/wzr)
+  { opName: "adc", dit: "fixed_all" },
+  { opName: "adcs", dit: "fixed_all" },
+  { opName: "sbc", dit: "fixed_all" },
+  { opName: "sbcs", dit: "fixed_all" },
+  { opName: "ngc", dit: "fixed_all" },
+  { opName: "ngcs", dit: "fixed_all" },
+
+  // Cryptographic AES & polynomial multiply (DDI 0601 FEAT_DIT)
+  { opName: "aese", dit: "fixed_all" },
+  { opName: "aesd", dit: "fixed_all" },
+  { opName: "aesmc", dit: "fixed_all" },
+  { opName: "aesimc", dit: "fixed_all" },
+  { opName: "pmul", dit: "fixed_all" },
+  { opName: "pmull", dit: "fixed_all" },
+  { opName: "pmull2", dit: "fixed_all" },
+
+  // Cryptographic SHA-1, SHA-256, SHA-512, SHA-3 (DDI 0601 FEAT_DIT)
+  { opName: "sha1c", dit: "fixed_all" },
+  { opName: "sha1h", dit: "fixed_all" },
+  { opName: "sha1m", dit: "fixed_all" },
+  { opName: "sha1p", dit: "fixed_all" },
+  { opName: "sha1su0", dit: "fixed_all" },
+  { opName: "sha1su1", dit: "fixed_all" },
+  { opName: "sha256h", dit: "fixed_all" },
+  { opName: "sha256h2", dit: "fixed_all" },
+  { opName: "sha256su0", dit: "fixed_all" },
+  { opName: "sha256su1", dit: "fixed_all" },
+  { opName: "sha512h", dit: "fixed_all" },
+  { opName: "sha512h2", dit: "fixed_all" },
+  { opName: "sha512su0", dit: "fixed_all" },
+  { opName: "sha512su1", dit: "fixed_all" },
+  { opName: "eor3", dit: "fixed_all" },
+  { opName: "bcax", dit: "fixed_all" },
+  { opName: "rax1", dit: "fixed_all" },
+  { opName: "xar", dit: "fixed_all" },
+
+  // CRC32 / CRC32C (DDI 0601 FEAT_DIT: Data-processing 2-source)
+  { opName: "crc32b", dit: "fixed_all" },
+  { opName: "crc32h", dit: "fixed_all" },
+  { opName: "crc32w", dit: "fixed_all" },
+  { opName: "crc32x", dit: "fixed_all" },
+  { opName: "crc32cb", dit: "fixed_all" },
+  { opName: "crc32ch", dit: "fixed_all" },
+  { opName: "crc32cw", dit: "fixed_all" },
+  { opName: "crc32cx", dit: "fixed_all" },
+];
+
+function assertArm64CtModel(model: Arm64CtModelId): Arm64CtModelId {
+  switch (model) {
+    case "aarch64-dit-v1":
+    case "aarch64-dit-v2":
+      return model;
+    default:
+      throw new Error("unsupported AArch64 CT model: " + String(model));
+  }
+}
+
 export function lookupArm64Latency(opName: string, model: Arm64CtModelId): LatencyVerdict | null {
-  void model;
+  const armModel = assertArm64CtModel(model);
   for (let i = 0; i < ARM64_LATENCY_TABLE.length; i++) {
     const r = ARM64_LATENCY_TABLE[i] as Arm64LatencyRow;
     if (r.opName === opName) return r.dit;
+  }
+  if (armModel === "aarch64-dit-v2") {
+    for (let i = 0; i < ARM64_DIT_V2_EXTENSIONS.length; i++) {
+      const r = ARM64_DIT_V2_EXTENSIONS[i] as Arm64LatencyRow;
+      if (r.opName === opName) return r.dit;
+    }
   }
   return null;
 }
 
 export function assumedCpuFeatureForArm64Model(model: Arm64CtModelId): string {
-  void model;
-  return "aarch64_dit";
+  switch (assertArm64CtModel(model)) {
+    case "aarch64-dit-v1":
+    case "aarch64-dit-v2":
+      return "aarch64_dit";
+  }
+}
+
+export function ditListRevisionForArm64Model(model: Arm64CtModelId): string | null {
+  switch (assertArm64CtModel(model)) {
+    case "aarch64-dit-v1":
+      return null;
+    case "aarch64-dit-v2":
+      return ARM64_DIT_V2_LIST_REVISION;
+  }
 }
 
 function sha256Text(s: string): string {
@@ -345,10 +431,19 @@ function sha256Text(s: string): string {
 }
 
 export function latencyTableArm64Sha256(model: Arm64CtModelId): string {
-  const lines: string[] = ["model:" + model];
+  const armModel = assertArm64CtModel(model);
+  const lines: string[] = ["model:" + armModel];
+  const rev = ditListRevisionForArm64Model(armModel);
+  if (rev !== null) lines.push("dit_list_revision:" + rev);
   for (let i = 0; i < ARM64_LATENCY_TABLE.length; i++) {
     const r = ARM64_LATENCY_TABLE[i] as Arm64LatencyRow;
     lines.push(r.opName + ":" + r.dit);
+  }
+  if (armModel === "aarch64-dit-v2") {
+    for (let i = 0; i < ARM64_DIT_V2_EXTENSIONS.length; i++) {
+      const r = ARM64_DIT_V2_EXTENSIONS[i] as Arm64LatencyRow;
+      lines.push(r.opName + ":" + r.dit);
+    }
   }
   return sha256Text(lines.join("\n"));
 }

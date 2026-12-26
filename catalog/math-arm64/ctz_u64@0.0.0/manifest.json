@@ -1,0 +1,18 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "math-arm64/ctz_u64",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:20bd0c6e3739ee5be273f197438e37dd01f3e915a56b14599239e5e75f706cdd",
+    "aarch64/proof-card.md": "sha256:d1f042cfe01ccb52edd45fea72f1d0ea6ef29bd03ebe45d3be67112e8accc1f9",
+    "contract.json": "sha256:82aeb1a7b9665c91bece39cdd94f3c21af3c27792c364d7f3db6f52d1ede29f2",
+    "intent.md": "sha256:ebaf8c28a8b3b361e5256f935dc4f0c1f2a94da6cb4ef32dbb35bd54084be339",
+    "proof/aarch64/proof.json": "sha256:489154c35a941507d6ac63ad20e1c90dd485ca9342ee6c4411a03b13afa862dd",
+    "spec.json": "sha256:2c5545f0a90d2b35a88876dff04b2a8a60aa09523f98a646548b5bd835cd34f4",
+    "src/aarch64/ctz_u64.hex": "sha256:a87eb2651fd2cd983aac242a58b341e9906b91db2f84c26df1a7d919e9969cc9",
+    "tests/public.json": "sha256:337c84289aaa2871ab0fae78d0a9ecb3153806c2f6322890a55749861315b320"
+  },
+  "bundle_digest": "sha256:ed545a391e563cd96d83f80ae516701369f98657cb0e914a7ff15191e3cfb593",
+  "tests_digest": "sha256:d7e3482b0dd91d125be170f1a5a0947b38c555147668d167129db44c38c86b92"
+}

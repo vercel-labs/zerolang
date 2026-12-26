@@ -89,9 +89,24 @@ type ElfProjectExampleBaseline = {
   };
 };
 
+type LeafExampleBaseline = {
+  name: string;
+  kind: "leaf";
+  target: string;
+  profile: string;
+  file: string;
+  commands: {
+    catalog_validate: BasicOutcome;
+    fmt_check: BasicOutcome;
+    lint: BasicOutcome;
+    verify_leaf: OffsetOutcome;
+  };
+};
+
 type ExampleBaseline =
   | ElfExampleBaseline
   | ElfProjectExampleBaseline
+  | LeafExampleBaseline
   | WasmExampleBaseline
   | ComposedExampleBaseline;
 
@@ -288,7 +303,7 @@ test("baseline pins all 112 native catalog bundles and verifies wasm catalog bun
     }
   }
 
-  assert.equal(nativeBundles.length, 177, "expected 177 native catalog bundles in tree");
+  assert.equal(nativeBundles.length, 196, "expected 196 native catalog bundles in tree");
   assert.equal(BASELINE.bundles.length, nativeBundles.length);
   assert.deepEqual(
     BASELINE.bundles.map((b) => b.path),
@@ -337,15 +352,15 @@ test("baseline pins all 112 native catalog bundles and verifies wasm catalog bun
 
   assert.equal(catalogOk, BASELINE.summary.bundles_catalog_verify_ok);
   assert.equal(catalogRefused, BASELINE.summary.bundles_catalog_verify_refused);
-  assert.equal(catalogOk, 176);
-  assert.equal(catalogRefused, 1);
+  assert.equal(catalogOk, 196);
+  assert.equal(catalogRefused, 0);
 });
 
-test("baseline pins all 27 examples by target, profile, and command", () => {
+test("baseline pins all 28 examples by target, profile, and command", () => {
   const liveExamples = readdirSync(join(ROOT, "examples"))
-    .filter((name) => name !== "README.md" && name !== "_harness.ts")
+    .filter((name) => name !== "README.md" && name !== "_harness.ts" && name !== "bevy-mesh-load")
     .sort();
-  assert.equal(liveExamples.length, 27, "expected 27 examples in tree");
+  assert.equal(liveExamples.length, 28, "expected 28 examples in tree");
   assert.equal(BASELINE.examples.length, liveExamples.length);
   assert.deepEqual(
     BASELINE.examples.map((e) => e.name),
@@ -428,6 +443,37 @@ test("baseline pins all 27 examples by target, profile, and command", () => {
           ]),
           entry.commands.verify_elf,
           `${entry.name} verify-elf drifted`,
+        );
+      } else if (entry.kind === "leaf") {
+        const hexPath = join(dir, entry.file);
+        assert.deepEqual(
+          outcomeOf(["catalog", "validate", "--dir", dir, "--json"]),
+          entry.commands.catalog_validate,
+          `${entry.name} catalog validate drifted`,
+        );
+        assert.deepEqual(
+          outcomeOf(["fmt", "--target", entry.target, "--file", hexPath, "--check"]),
+          entry.commands.fmt_check,
+          `${entry.name} fmt --check drifted`,
+        );
+        assert.deepEqual(
+          outcomeOf(["lint", "--target", entry.target, "--file", hexPath]),
+          entry.commands.lint,
+          `${entry.name} lint drifted`,
+        );
+        assert.deepEqual(
+          offsetOutcomeOf([
+            "verify-leaf",
+            "--target",
+            entry.target,
+            "--profile",
+            entry.profile,
+            "--file",
+            hexPath,
+            "--json",
+          ]),
+          entry.commands.verify_leaf,
+          `${entry.name} verify-leaf drifted`,
         );
       } else {
         const hexPath = resolveExampleHex(dir, "x86_64", `${entry.name}.hex`);

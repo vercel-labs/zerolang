@@ -88,9 +88,9 @@ export function extractElfRoRegions(
   const regions: RoDataRegion[] = [];
   for (let i = 0; i < segments.length; i++) {
     const seg = segments[i] as SegmentFacts;
-    // PT_LOAD = 1, PF_R = 4, PF_W = 2. Must be readable and must NOT be writable.
+    // PT_LOAD = 1, PF_R = 4, PF_W = 2, PF_X = 1. Must be readable, non-writable, and non-executable.
     if (seg.type !== 1) continue;
-    if ((seg.flags & 4) === 0 || (seg.flags & 2) !== 0) continue;
+    if ((seg.flags & 4) === 0 || (seg.flags & 2) !== 0 || (seg.flags & 1) !== 0) continue;
     if (seg.file_size <= 0) continue;
     const end = seg.file_offset + seg.file_size;
     if (seg.file_offset < 0 || end > elfBytes.length) continue;
@@ -316,13 +316,146 @@ type MatchedDispatch = {
   encoding: JumpTableEncoding;
 };
 
+/**
+ * Computes the AArch64 `adrp` page base `((pc & ~0xfff) + delta)` using safe floating-point
+ * integer math (`Math.floor(va / 4096) * 4096`) instead of bitwise `& ~0xfff`, which
+ * truncates virtual addresses >= 2 GiB to 32-bit signed integers in JavaScript.
+ */
+export function arm64AdrpPageVa(insnVa: number, immediate: number): number {
+  return Math.floor(insnVa / 4096) * 4096 + immediate;
+}
+
+/**
+ * True when `insn` is an AArch64 64-bit page-offset `add xBase, xBase, #imm12`
+ * (`0 <= imm12 <= 0xfff`, no shift/extend modifier, same base and destination register).
+ */
+export function isArm64AdrpPageOffsetAdd(
+  arch: ArchDescriptor,
+  insn: DecodedInsn,
+  baseReg: string,
+): boolean {
+  return (
+    insn.opClass === "alu" &&
+    insn.opName === "add" &&
+    isFull64Def(insn) &&
+    insn.dstReg !== null &&
+    insn.srcReg !== null &&
+    insn.srcReg2 === null &&
+    insn.memAccess.length === 0 &&
+    insn.operandModifier === false &&
+    insn.immediate !== null &&
+    insn.immediate >= 0 &&
+    insn.immediate <= 0xfff &&
+    archNormalizeReg(arch, insn.dstReg) === baseReg &&
+    archNormalizeReg(arch, insn.srcReg) === baseReg
+  );
+}
+
+export type Arm64RoDataTarget =
+  | {
+      ok: true;
+      regionIndex: number;
+      offset: number;
+      defOffset: number;
+      targetVa: number;
+      pairedAddOffset: number | null;
+    }
+  | {
+      ok: false;
+      reason: "no-rodata" | "mid-pair-branch" | "outside-rodata" | "invalid-form";
+      message: string;
+    };
+
+/**
+ * Resolves a standalone AArch64 `adr` or `adrp [+ add #imm12]` instruction against verified
+ * read-only regions (`jumpTableCtx.roRegions`). For `adrp + add`, requires single-entry
+ * control flow (`cfg.pred[index + 1]` is strictly `[index]`) so no branch can jump onto
+ * the `add` bypassing `adrp`.
+ */
+export function findArm64RoDataTarget(
+  insns: readonly DecodedInsn[],
+  cfg: Cfg,
+  index: number,
+  ctx: JumpTableContext | null,
+  arch: ArchDescriptor,
+): Arm64RoDataTarget {
+  const insn = insns[index] as DecodedInsn;
+  if (
+    insn.opClass !== "adr" ||
+    (insn.opName !== "adr" && insn.opName !== "adrp") ||
+    insn.dstReg === null ||
+    insn.dstReg === "x18" ||
+    !isFull64Def(insn) ||
+    insn.immediate === null
+  ) {
+    return {
+      ok: false,
+      reason: "invalid-form",
+      message: `${insn.opName}: invalid PC-relative address formation`,
+    };
+  }
+  if (ctx === null || ctx.roRegions.length === 0) {
+    return {
+      ok: false,
+      reason: "no-rodata",
+      message: `${insn.opName}: PC-relative address formation requires verified read-only regions`,
+    };
+  }
+
+  const baseReg = archNormalizeReg(arch, insn.dstReg);
+  let targetVa: number;
+  let defOffset = insn.offset;
+  let pairedAddOffset: number | null = null;
+
+  if (insn.opName === "adr") {
+    targetVa = ctx.codeVa + insn.offset + insn.immediate;
+  } else {
+    const pageVa = arm64AdrpPageVa(ctx.codeVa + insn.offset, insn.immediate);
+    const next = index + 1 < insns.length ? (insns[index + 1] as DecodedInsn) : null;
+    if (next !== null && isArm64AdrpPageOffsetAdd(arch, next, baseReg)) {
+      const preds = cfg.pred[index + 1] as number[];
+      if (preds.length !== 1 || preds[0] !== index) {
+        return {
+          ok: false,
+          reason: "mid-pair-branch",
+          message: "control flow enters the middle of an adrp+add read-only address pair",
+        };
+      }
+      targetVa = pageVa + (next.immediate as number);
+      defOffset = next.offset;
+      pairedAddOffset = next.offset;
+    } else {
+      targetVa = pageVa;
+    }
+  }
+
+  for (let r = 0; r < ctx.roRegions.length; r++) {
+    const region = ctx.roRegions[r] as RoDataRegion;
+    if (targetVa >= region.va && targetVa <= region.va + region.bytes.length) {
+      return {
+        ok: true,
+        regionIndex: r,
+        offset: targetVa - region.va,
+        defOffset,
+        targetVa,
+        pairedAddOffset,
+      };
+    }
+  }
+  return {
+    ok: false,
+    reason: "outside-rodata",
+    message: `${insn.opName}: target address 0x${targetVa.toString(16)} leaves every verified read-only segment`,
+  };
+}
+
 function findRipLeaBackwards(
   arch: ArchDescriptor,
   insns: readonly DecodedInsn[],
   beforeIndex: number,
   reg: string,
   codeVa: number,
-): { leaIndex: number; va: number } | null {
+): { leaIndex: number; baseDefIndex: number; va: number } | null {
   const minScan = Math.max(0, beforeIndex - 12);
   for (let i = beforeIndex - 1; i >= minScan; i--) {
     const insn = insns[i] as DecodedInsn;
@@ -338,7 +471,38 @@ function findRipLeaBackwards(
         archNormalizeReg(arch, insn.dstReg) === reg &&
         insn.immediate !== null
       ) {
-        return { leaIndex: i, va: codeVa + insn.offset + insn.immediate };
+        return { leaIndex: i, baseDefIndex: i, va: codeVa + insn.offset + insn.immediate };
+      }
+      if (
+        insn.opClass === "adr" &&
+        insn.opName === "adrp" &&
+        insn.dstReg !== null &&
+        isFull64Def(insn) &&
+        archNormalizeReg(arch, insn.dstReg) === reg &&
+        insn.immediate !== null
+      ) {
+        return { leaIndex: i, baseDefIndex: i, va: arm64AdrpPageVa(codeVa + insn.offset, insn.immediate) };
+      }
+      if (isArm64AdrpPageOffsetAdd(arch, insn, reg) && i > 0) {
+        const prev = insns[i - 1] as DecodedInsn;
+        if (
+          prev.opClass === "adr" &&
+          prev.opName === "adrp" &&
+          prev.dstReg !== null &&
+          isFull64Def(prev) &&
+          archNormalizeReg(arch, prev.dstReg) === reg &&
+          prev.immediate !== null
+        ) {
+          // Record `leaIndex = i - 1` (the `adrp` instruction) so `verifyJumpTablesPostFlow`
+          // enforces dominance and single-entry linear control flow across `[adrp, add, ..., jmp]`,
+          // while `baseDefIndex = i` marks where `reg` finishes being defined.
+          return {
+            leaIndex: i - 1,
+            baseDefIndex: i,
+            va: arm64AdrpPageVa(codeVa + prev.offset, prev.immediate) + (insn.immediate as number),
+          };
+        }
+        return null;
       }
     } else if (
       insn.opName === "lea" &&
@@ -349,7 +513,7 @@ function findRipLeaBackwards(
     ) {
       const m = insn.memAccess[0]!;
       if (m.ripRelative && m.index === null) {
-        return { leaIndex: i, va: codeVa + insn.offset + insn.length + m.disp };
+        return { leaIndex: i, baseDefIndex: i, va: codeVa + insn.offset + insn.length + m.disp };
       }
       return null;
     }
@@ -369,6 +533,7 @@ function matchTableLoad(
   codeVa: number,
 ): {
   leaIndex: number;
+  baseDefIndex: number;
   baseReg: string;
   indexReg: string;
   baseVa: number;
@@ -430,6 +595,7 @@ function matchTableLoad(
   if (lea === null) return null;
   return {
     leaIndex: lea.leaIndex,
+    baseDefIndex: lea.baseDefIndex,
     baseReg,
     indexReg,
     baseVa: lea.va,
@@ -596,9 +762,9 @@ function matchDispatch(
           if (baseClobbered) break;
           const m = matchTableLoad(arch, insns, j, offCand, baseCand, codeVa);
           if (m !== null && m.encoding !== "abs64") {
-            // Confirm `baseCand` was not overwritten between `m.leaIndex` and `i`.
+            // Confirm `baseCand` was not overwritten between `m.baseDefIndex` and `i`.
             let intact = true;
-            for (let k = m.leaIndex + 1; k < i; k++) {
+            for (let k = m.baseDefIndex + 1; k < i; k++) {
               if (writesReg(arch, insns[k] as DecodedInsn, baseCand)) {
                 intact = false;
                 break;

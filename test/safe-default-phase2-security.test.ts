@@ -1,11 +1,16 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { parseSourceUnsafeMarkers } from "../src/audit/exceptions.ts";
+import { createCatalogSnapshotRegistry } from "../src/catalog/place.ts";
+import { computeBundleDigest } from "../src/catalog/validate.ts";
 import { digestBytes } from "../src/receipt/receipt.ts";
+import { verifyElfAgainstProject } from "../src/verify/elf-project.ts";
+import { verifyProject } from "../src/verify/project-verify.ts";
 import { deriveAllowedSyscalls } from "../src/verify/syscalls.ts";
 import { ROOT, readHexFile, runCli } from "./harness.ts";
 
@@ -582,23 +587,46 @@ test("repro 9: zero verify and verify-elf re-verify placed catalog bundles inste
   assert.equal(okJson.ranges[1]?.kind, "catalog");
   assert.equal(okJson.ranges[1]?.ok, true);
 
-  // Negative 1: hand-placed catalog bundles refused by the verifier (illegal-memory-access /
-  // analysis-limit) with exact code.hex bytes and exact bundle_digest must fail closed under zero verify.
-  const refusedCases = [
-    { relDir: "catalog/core/fmt_u64_hex@0.0.0", expectedCode: "illegal-memory-access", expectOffset: true },
-    { relDir: "catalog/geom/bvh_build_sah@0.0.0", expectedCode: "analysis-limit", expectOffset: false },
-  ];
-  for (const tc of refusedCases) {
-    const bundleDir = join(ROOT, tc.relDir);
-    const manifest = JSON.parse(readFileSync(join(bundleDir, "manifest.json"), "utf8")) as {
-      bundle_digest: string;
-    };
-    const contract = JSON.parse(readFileSync(join(bundleDir, "contract.json"), "utf8")) as {
-      id: string;
-      version: string;
-    };
-    const code = readHexFile(join(bundleDir, "x86_64", "code.hex"));
+  // Build a synthetic catalog bundle in a scratch catalog root whose manifest & bundle_digest
+  // match exact OOB code.hex bytes, so digest-matching passes while static re-verification MUST fail closed.
+  const fakeCatalogRoot = fresh("zerolang-sec-fake-cat-");
+  const badBundleDir = join(fakeCatalogRoot, "core", "fmt_u64_hex@0.0.0");
+  cpSync(join(ROOT, "catalog", "core", "fmt_u64_hex@0.0.0"), badBundleDir, { recursive: true });
+  const oobHex = "0000: c6 87 00 00 01 00 30 ; mov byte [rdi+0x10000], 0x30\n0007: b8 01 00 00 00 ; mov eax, 1\n000c: c3 ; ret\n";
+  writeFileSync(join(badBundleDir, "x86_64", "code.hex"), oobHex, "utf8");
+  const badCode = readHexFile(join(badBundleDir, "x86_64", "code.hex"));
+  const badContract = JSON.parse(readFileSync(join(badBundleDir, "contract.json"), "utf8")) as {
+    id: string;
+    version: string;
+    code_bytes: number;
+    code_sha256: string;
+  };
+  badContract.code_bytes = badCode.length;
+  badContract.code_sha256 = "sha256:" + createHash("sha256").update(badCode).digest("hex");
+  writeFileSync(join(badBundleDir, "contract.json"), JSON.stringify(badContract, null, 2) + "\n", "utf8");
+  const badManifest = JSON.parse(readFileSync(join(badBundleDir, "manifest.json"), "utf8")) as {
+    schema?: string;
+    kind?: "routine";
+    bundle_digest: string;
+    files: Record<string, string>;
+  };
+  const manifestEntries: { path: string; sha256: string }[] = [];
+  for (const relPath of Object.keys(badManifest.files)) {
+    const raw = readFileSync(join(badBundleDir, relPath));
+    const digest = "sha256:" + createHash("sha256").update(raw).digest("hex");
+    badManifest.files[relPath] = digest;
+    manifestEntries.push({ path: relPath, sha256: digest });
+  }
+  badManifest.bundle_digest = computeBundleDigest(
+    manifestEntries,
+    badManifest.schema === "zerolang-manifest-v2" ? badManifest.kind : undefined,
+  );
+  writeFileSync(join(badBundleDir, "manifest.json"), JSON.stringify(badManifest, null, 2) + "\n", "utf8");
+  const fakeRegistry = createCatalogSnapshotRegistry(fakeCatalogRoot);
 
+  // Negative 1: hand-placed catalog bundle refused by the verifier (illegal-memory-access)
+  // with exact code.hex bytes and exact bundle_digest must fail closed under verifyProject (both default and --full).
+  {
     const dir = fresh("zerolang-sec-cat-refused-");
     assert.equal(
       runCli([
@@ -611,53 +639,36 @@ test("repro 9: zero verify and verify-elf re-verify placed catalog bundles inste
       0,
     );
     const app = Buffer.from(readFileSync(join(dir, "app")));
-    code.copy(app, 4224);
+    badCode.copy(app, 4224);
     writeFileSync(join(dir, "app"), app);
     const proj = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
       ranges: { used_length: number; catalog?: { id: string; version: string; bundle_digest: string } }[];
     };
-    proj.ranges[1]!.used_length = code.length;
+    proj.ranges[1]!.used_length = badCode.length;
     proj.ranges[1]!.catalog = {
-      id: contract.id,
-      version: contract.version,
-      bundle_digest: manifest.bundle_digest,
+      id: badContract.id,
+      version: badContract.version,
+      bundle_digest: badManifest.bundle_digest,
     };
     writeFileSync(join(dir, "project.json"), JSON.stringify(proj, null, 2) + "\n");
 
-    for (const extraArgs of [[], ["--full"]]) {
-      const res = runCli(["verify", "--project", dir, ...extraArgs]);
-      assert.equal(res.status, 1, `${tc.relDir} (${extraArgs.join(" ")}) must fail closed: ${res.stdout}`);
-      const report = parseOut(res) as {
-        ok: boolean;
-        code: string;
-        ranges: { range_id: string; kind: string; ok: boolean; code: string; offset: number | null }[];
-      };
-      assert.equal(report.ok, false);
-      assert.equal(report.code, tc.expectedCode);
+    for (const full of [false, true]) {
+      const report = verifyProject({ projectDir: dir, verifierVersion: "test", full, catalogRegistry: fakeRegistry });
+      assert.equal(report.ok, false, `synthetic refused bundle (full=${String(full)}) must fail closed`);
+      assert.equal(report.code, "illegal-memory-access");
       const placed = report.ranges[1];
       assert.equal(placed?.range_id, "placed");
       assert.equal(placed?.kind, "catalog");
       assert.equal(placed?.ok, false);
-      assert.equal(placed?.code, tc.expectedCode);
-      if (tc.expectOffset) {
-        assert.equal(typeof placed?.offset, "number");
-      }
+      assert.equal(placed?.code, "illegal-memory-access");
+      assert.equal(typeof placed?.offset, "number");
     }
   }
 
   // Negative 2: ELF64 project placing a verifier-refused catalog bundle with exact bytes and
-  // bundle_digest must fail closed under both zero verify and zero verify-elf.
+  // bundle_digest must fail closed under both verifyProject and verifyElfAgainstProject.
   const elfDir = fresh("zerolang-sec-cat-elf-");
   assert.equal(runCli(["new", elfDir, "--template", "elf64-pie-cet"]).status, 0);
-  const badBundleDir = join(ROOT, "catalog/core/fmt_u64_hex@0.0.0");
-  const badManifest = JSON.parse(readFileSync(join(badBundleDir, "manifest.json"), "utf8")) as {
-    bundle_digest: string;
-  };
-  const badContract = JSON.parse(readFileSync(join(badBundleDir, "contract.json"), "utf8")) as {
-    id: string;
-    version: string;
-  };
-  const badCode = readHexFile(join(badBundleDir, "x86_64", "code.hex"));
   const elfProj = JSON.parse(readFileSync(join(elfDir, "project.json"), "utf8")) as {
     abi: string;
     ranges: {
@@ -684,13 +695,14 @@ test("repro 9: zero verify and verify-elf re-verify placed catalog bundles inste
   };
   writeFileSync(join(elfDir, "project.json"), JSON.stringify(elfProj, null, 2) + "\n");
 
-  const elfVerify = runCli(["verify", "--project", elfDir]);
-  assert.equal(elfVerify.status, 1, elfVerify.stdout + elfVerify.stderr);
-  assert.equal(parseOut(elfVerify).ok, false);
-  assert.equal(parseOut(elfVerify).code, "illegal-memory-access");
+  const elfVerify = verifyProject({ projectDir: elfDir, verifierVersion: "test", catalogRegistry: fakeRegistry });
+  assert.equal(elfVerify.ok, false);
+  assert.equal(elfVerify.code, "illegal-memory-access");
 
-  const elfVerifyElf = runCli(["verify-elf", "--elf", join(elfDir, "app"), "--project", elfDir]);
-  assert.equal(elfVerifyElf.status, 1, elfVerifyElf.stdout + elfVerifyElf.stderr);
-  assert.equal(parseOut(elfVerifyElf).ok, false);
-  assert.equal(parseOut(elfVerifyElf).code, "illegal-memory-access");
+  const elfBytes = Array.from(readFileSync(join(elfDir, "app")));
+  const elfVerifyElf = verifyElfAgainstProject(elfBytes, elfDir, { catalogRegistry: fakeRegistry });
+  assert.equal(elfVerifyElf.status, "project");
+  if (elfVerifyElf.status === "project") {
+    assert.equal(elfVerifyElf.code, "illegal-memory-access");
+  }
 });

@@ -167,6 +167,27 @@ export const FUNC_V2_PROFILE: LeafProfile = {
   callerSaved: X86_64_ARCH.callerSaved,
 };
 
+export const FUNC_V3_PROFILE: LeafProfile = {
+  id: "zerolang-func-v3",
+  target: X86_64_ARCH.id,
+  abi: "zerolang-func-v3",
+  maxLeafBytes: 4096,
+  maxInputBytes: 4096,
+  maxStackBytes: 512,
+  maxFrameBytes: 512,
+  maxLocalBytes: 512,
+  redZoneBytes: X86_64_ARCH.redZoneBytes,
+  widenCap: 8192,
+  allowedSideEffects: ["pure", "mem_write", "stateful_arena"],
+  trapByte: X86_64_ARCH.trapPattern[0] as number,
+  stackReg: X86_64_ARCH.stackReg,
+  inputPointerReg: X86_64_ARCH.inputPointerReg,
+  inputLengthReg: X86_64_ARCH.inputLengthReg,
+  resultReg: X86_64_ARCH.resultReg,
+  calleeSaved: X86_64_ARCH.calleeSaved,
+  callerSaved: X86_64_ARCH.callerSaved,
+};
+
 export const SIMD_PROFILE: LeafProfile = {
   id: "zerolang-simd-v1",
   target: X86_64_ARCH.id,
@@ -335,6 +356,9 @@ function baseX64ProfileById(baseId: string): LeafProfile | null {
   if (baseId === FUNC_V2_PROFILE.id) {
     return FUNC_V2_PROFILE;
   }
+  if (baseId === FUNC_V3_PROFILE.id) {
+    return FUNC_V3_PROFILE;
+  }
   if (baseId === SIMD_PROFILE.id) {
     return SIMD_PROFILE;
   }
@@ -449,6 +473,14 @@ export function simdProfileVerdict(insn: PolicyInsn): PolicyVerdict {
  */
 export function funcV2ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
   return x64FormTableVerdict("zerolang-func-v2", insn);
+}
+
+/**
+ * The zerolang-func-v3 allowlist policy: `zerolang-func-v2` scalar integer functions
+ * plus 32-bit and 64-bit `bswap`.
+ */
+export function funcV3ProfileVerdict(insn: PolicyInsn): PolicyVerdict {
+  return x64FormTableVerdict("zerolang-func-v3", insn);
 }
 
 /**

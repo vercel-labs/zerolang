@@ -10,9 +10,10 @@
  *  - Typed JSON parsing and helper execution compatible with both Node 24 and `scriptc build --strict`.
  */
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   inspectWin32X64PeHeaders,
@@ -61,7 +62,7 @@ export type RunWin32PortableOptions = {
   readonly rodataBytes?: readonly number[] | Uint8Array;
   readonly allowedHostSlots: readonly string[];
   readonly args?: readonly string[];
-  readonly stdin?: string;
+  readonly stdin?: string | Uint8Array;
   readonly timeoutMs?: number;
   readonly memoryMb?: number;
   readonly maxOutputBytes?: number;
@@ -186,6 +187,60 @@ export function parseWin32GuestExecJson(raw: string): Win32GuestExecResult {
   };
 }
 
+const WIN32_MODULE_URL: string = import.meta.url;
+
+function isRegularWin32File(path: string): boolean {
+  try {
+    const st = lstatSync(path);
+    return st.isFile() && !st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function win32InstallRootFromModuleUrl(moduleUrl: string): string | null {
+  try {
+    const filePath = fileURLToPath(moduleUrl);
+    return resolve(dirname(filePath), "..", "..");
+  } catch {
+    return null;
+  }
+}
+
+function isNodeBinary(execPath: string): boolean {
+  const name = basename(execPath).toLowerCase();
+  return name === "node" || name === "node.exe" || name === "nodejs";
+}
+
+/**
+ * Resolves `guest-exec-win32-{x64,arm64}.exe` / `guest-exec-win32.exe` strictly from the
+ * `zero` installation directory (beside a compiled `zero` binary or `<packageRoot>/dist/`),
+ * never from `process.cwd()` or any workspace path.
+ */
+export function resolveWin32GuestExecHelper(
+  arch: "x64" | "arm64",
+  execPath: string = process.execPath,
+  moduleUrl: string = WIN32_MODULE_URL,
+): string | null {
+  const archAsset = arch === "arm64" ? "guest-exec-win32-arm64.exe" : "guest-exec-win32-x64.exe";
+  const candidates: string[] = [];
+  if (execPath.length > 0 && !isNodeBinary(execPath)) {
+    const execDir = resolve(dirname(execPath));
+    candidates.push(join(execDir, archAsset));
+    candidates.push(join(execDir, "guest-exec-win32.exe"));
+  }
+  const pkgRoot = win32InstallRootFromModuleUrl(moduleUrl);
+  if (pkgRoot !== null) {
+    candidates.push(join(pkgRoot, "dist", archAsset));
+    candidates.push(join(pkgRoot, "dist", "guest-exec-win32.exe"));
+  }
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i]!;
+    if (isRegularWin32File(c)) return c;
+  }
+  return null;
+}
+
 /**
  * Ensures `dist/guest-exec-win32.exe` is built on native Windows (`win32`) without admin rights.
  */
@@ -279,7 +334,23 @@ export function runWin32PortableNative(opts: RunWin32PortableOptions): Win32Gues
     };
   }
 
-  const helper = opts.helperPath ?? ensureWin32GuestExecHelper();
+  const helper = opts.helperPath ?? resolveWin32GuestExecHelper("x64");
+  if (helper === null || !existsSync(helper)) {
+    return {
+      ok: false,
+      outcome: "exec_error",
+      exit: -1,
+      code: "win32-guest-exec-missing",
+      stdout: "",
+      stderr: "",
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      error:
+        helper === null
+          ? "guest-exec-win32-x64.exe / guest-exec-win32.exe not found in zero install directory"
+          : `guest-exec-win32 helper not found at ${helper}`,
+    };
+  }
   const stageDir = mkdtempSync(join(tmpdir(), "zero-win32-run-"));
   const exePath = join(stageDir, "program.exe");
 
@@ -339,19 +410,27 @@ export function runWin32PortableNative(opts: RunWin32PortableOptions): Win32Gues
     }
 
     const maxBuffer = Math.max(4 * 1024 * 1024, maxOutput * 12 + 65536);
+    const stdinLatin1 =
+      opts.stdin === undefined
+        ? ""
+        : typeof opts.stdin === "string"
+          ? Buffer.from(opts.stdin, "utf8").toString("latin1")
+          : Buffer.from(opts.stdin).toString("latin1");
     const res = spawnSync(helper, args, {
-      encoding: "utf8",
-      input: opts.stdin ?? "",
+      encoding: "latin1",
+      input: stdinLatin1,
       timeout: (opts.timeoutMs ?? 5000) + 5000,
       maxBuffer,
     });
-    if (res.error !== undefined || typeof res.stdout !== "string") {
+    const stdoutText = typeof res.stdout === "string" ? Buffer.from(res.stdout, "latin1").toString("utf8") : "";
+    const stderrText = typeof res.stderr === "string" ? Buffer.from(res.stderr, "latin1").toString("utf8") : "";
+    if (res.error !== undefined || stdoutText.length === 0) {
       return {
         ok: false,
         outcome: "exec_error",
         exit: -1,
         stdout: "",
-        stderr: typeof res.stderr === "string" ? res.stderr : "",
+        stderr: stderrText,
         stdoutTruncated: false,
         stderrTruncated: false,
         error:
@@ -361,7 +440,7 @@ export function runWin32PortableNative(opts: RunWin32PortableOptions): Win32Gues
       };
     }
 
-    const parsed = parseWin32GuestExecJson(res.stdout);
+    const parsed = parseWin32GuestExecJson(stdoutText);
     const receipt: PortableReceipt = {
       ...packed.receipt,
       launcher_policy: "win32-job-acg",
@@ -427,7 +506,23 @@ export function runWin32Arm64PortableNative(opts: RunWin32PortableOptions): Win3
     };
   }
 
-  const helper = opts.helperPath ?? ensureWin32GuestExecHelper();
+  const helper = opts.helperPath ?? resolveWin32GuestExecHelper("arm64");
+  if (helper === null || !existsSync(helper)) {
+    return {
+      ok: false,
+      outcome: "exec_error",
+      exit: -1,
+      code: "win32-guest-exec-missing",
+      stdout: "",
+      stderr: "",
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      error:
+        helper === null
+          ? "guest-exec-win32-arm64.exe / guest-exec-win32.exe not found in zero install directory"
+          : `guest-exec-win32 helper not found at ${helper}`,
+    };
+  }
   const stageDir = mkdtempSync(join(tmpdir(), "zero-win32-arm64-run-"));
   const exePath = join(stageDir, "program.exe");
 
@@ -487,19 +582,27 @@ export function runWin32Arm64PortableNative(opts: RunWin32PortableOptions): Win3
     }
 
     const maxBuffer = Math.max(4 * 1024 * 1024, maxOutput * 12 + 65536);
+    const stdinLatin1 =
+      opts.stdin === undefined
+        ? ""
+        : typeof opts.stdin === "string"
+          ? Buffer.from(opts.stdin, "utf8").toString("latin1")
+          : Buffer.from(opts.stdin).toString("latin1");
     const res = spawnSync(helper, args, {
-      encoding: "utf8",
-      input: opts.stdin ?? "",
+      encoding: "latin1",
+      input: stdinLatin1,
       timeout: (opts.timeoutMs ?? 5000) + 5000,
       maxBuffer,
     });
-    if (res.error !== undefined || typeof res.stdout !== "string") {
+    const stdoutText = typeof res.stdout === "string" ? Buffer.from(res.stdout, "latin1").toString("utf8") : "";
+    const stderrText = typeof res.stderr === "string" ? Buffer.from(res.stderr, "latin1").toString("utf8") : "";
+    if (res.error !== undefined || stdoutText.length === 0) {
       return {
         ok: false,
         outcome: "exec_error",
         exit: -1,
         stdout: "",
-        stderr: typeof res.stderr === "string" ? res.stderr : "",
+        stderr: stderrText,
         stdoutTruncated: false,
         stderrTruncated: false,
         error:
@@ -509,7 +612,7 @@ export function runWin32Arm64PortableNative(opts: RunWin32PortableOptions): Win3
       };
     }
 
-    const parsed = parseWin32GuestExecJson(res.stdout);
+    const parsed = parseWin32GuestExecJson(stdoutText);
     const receipt: PortableReceipt = {
       ...packed.receipt,
       launcher_policy: "win32-job-acg",
