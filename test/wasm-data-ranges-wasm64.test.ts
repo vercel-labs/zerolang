@@ -65,17 +65,21 @@ function buildModule(opts: {
   maxPages?: number;
   exportName?: string;
   bodyBytes?: number[];
+  funcCount?: number;
   segments: BuiltSeg[];
 }): Uint8Array {
   const valType = opts.memory64 ? 0x7e : 0x7f; // i64 vs i32
   const pages = opts.pages ?? 1;
   const maxPages = opts.maxPages ?? pages;
   const expName = opts.exportName ?? "leaf_main";
+  const funcCount = opts.funcCount ?? 1;
   // Default safe leaf: return param 1 (`local.get 1; end`)
   const body = opts.bodyBytes ?? [0x00, 0x20, 0x01, 0x0b];
 
   const typeSec = section(1, [0x01, 0x60, 0x02, valType, valType, 0x01, valType]);
-  const funcSec = section(3, [0x01, 0x00]);
+  const funcPayload: number[] = [...uleb(funcCount)];
+  for (let i = 0; i < funcCount; i++) funcPayload.push(0x00);
+  const funcSec = section(3, funcPayload);
   const memFlags = opts.memory64 ? 0x05 : 0x01; // bounded memory64 vs bounded memory32
   const memSec = section(5, [0x01, memFlags, ...uleb(pages), ...uleb(maxPages)]);
   const exportSec = section(7, [
@@ -85,7 +89,11 @@ function buildModule(opts: {
   ]);
   const hasPassive = opts.segments.some((s) => s.mode === "passive");
   const dataCountSec = hasPassive ? section(12, uleb(opts.segments.length)) : [];
-  const codeSec = section(10, [0x01, ...uleb(body.length), ...body]);
+  const codePayload: number[] = [...uleb(funcCount)];
+  for (let i = 0; i < funcCount; i++) {
+    codePayload.push(...uleb(body.length), ...body);
+  }
+  const codeSec = section(10, codePayload);
 
   const dataPayload: number[] = [...uleb(opts.segments.length)];
   for (const seg of opts.segments) {
@@ -576,5 +584,204 @@ test("wasm data ranges fail closed on capacity overflow, offset/mode/subregion m
     const lNat = loadProject(pNative);
     assert.equal(lNat.ok, false);
     if (!lNat.ok) assert.equal(lNat.code, "project-invalid");
+  });
+});
+
+test("wasm data-range validation enforces module work budget, stops after failure, and uses sorted interval checks", () => {
+  withTempDir((dir) => {
+    // 1. Stop after whole-module failure: when verifyWasmModuleLeaf fails, data-range
+    // validation must not run or overwrite the module failure code on data ranges.
+    const badCodeWasm = buildModule({
+      memory64: false,
+      bodyBytes: [0x00, 0x20, 0x00, 0x28, 0x00, 0x00, 0x0b],
+      segments: [{ mode: "active", offset: 64, bytes: [1, 2, 3, 4] }],
+    });
+    const decBad = decodeWasmModule(badCodeWasm, { simd: false, memory64: false });
+    assert.equal(decBad.ok, true);
+    if (!decBad.ok) return;
+    const pFailStop = join(dir, "stop-after-mod-fail");
+    writeWasmProject(pFailStop, {
+      target: "wasm32-core",
+      abi: "zerolang-wasm32-leaf-v1",
+      wasm: badCodeWasm,
+      ranges: [
+        {
+          range_id: "bad_data_ignored_after_mod_fail",
+          kind: "data",
+          file_offset: decBad.module.data[0]!.dataOffset,
+          capacity: 4,
+          used_length: 4,
+          allowed_edges: [],
+          wasm_data_segment: 99,
+          segment_mode: "active",
+          memory_offset: 64,
+        },
+      ],
+    });
+    const rFailStop = verifyProject({ projectDir: pFailStop, verifierVersion: "test" });
+    assert.equal(rFailStop.ok, false);
+    assert.equal(rFailStop.code, "memory-out-of-bounds");
+    assert.equal(rFailStop.ranges.length, 1);
+    assert.equal(rFailStop.ranges[0]!.code, "memory-out-of-bounds");
+
+    // 2. Stop after first data-range failure: once one data range fails, later data ranges
+    // must not continue burning validation work.
+    const okSmall = buildModule({
+      memory64: false,
+      segments: [{ mode: "active", offset: 64, bytes: [1, 2, 3, 4, 5, 6, 7, 8] }],
+    });
+    const decSmall = decodeWasmModule(okSmall, { simd: false, memory64: false });
+    assert.equal(decSmall.ok, true);
+    if (!decSmall.ok) return;
+    const pDataStop = join(dir, "stop-after-data-fail");
+    writeWasmProject(pDataStop, {
+      target: "wasm32-core",
+      abi: "zerolang-wasm32-leaf-v1",
+      wasm: okSmall,
+      ranges: [
+        {
+          range_id: "first_bad",
+          kind: "data",
+          file_offset: decSmall.module.data[0]!.dataOffset,
+          capacity: 4,
+          used_length: 4,
+          allowed_edges: [],
+          wasm_data_segment: 99,
+          segment_mode: "active",
+          memory_offset: 64,
+        },
+        {
+          range_id: "second_not_checked",
+          kind: "data",
+          file_offset: decSmall.module.data[0]!.dataOffset + 4,
+          capacity: 4,
+          used_length: 4,
+          allowed_edges: [],
+          wasm_data_segment: 0,
+          segment_mode: "passive",
+        },
+      ],
+    });
+    const rDataStop = verifyProject({ projectDir: pDataStop, verifierVersion: "test" });
+    assert.equal(rDataStop.ok, false);
+    assert.equal(rDataStop.code, "wasm-data-segment-missing");
+    assert.equal(rDataStop.ranges.length, 1);
+    assert.equal(rDataStop.ranges[0]!.range_id, "first_bad");
+
+    // 3. Sorted interval checks across many functions & sub-regions: positive + overlap at first/mid/last code body.
+    const manyFuncWasm = buildModule({
+      memory64: false,
+      funcCount: 128,
+      segments: [{ mode: "active", offset: 128, bytes: new Array<number>(256).fill(0x5a) }],
+    });
+    const decMany = decodeWasmModule(manyFuncWasm, { simd: false, memory64: false });
+    assert.equal(decMany.ok, true);
+    if (!decMany.ok) return;
+    const segMany = decMany.module.data[0]!;
+    const subRegions: WasmMemorySubRegion[] = [
+      { name: "s2", base: 256, size: 128, access: "read_write" },
+      { name: "s0", base: 128, size: 64, access: "read" },
+      { name: "s1", base: 192, size: 64, access: "read" },
+    ];
+    const pSortedOk = join(dir, "sorted-ok");
+    writeWasmProject(pSortedOk, {
+      target: "wasm32-core",
+      abi: "zerolang-wasm32-leaf-v1",
+      wasm: manyFuncWasm,
+      ranges: [
+        {
+          range_id: "d_s0",
+          kind: "data",
+          file_offset: segMany.dataOffset,
+          capacity: 64,
+          used_length: 64,
+          allowed_edges: [],
+          wasm_data_segment: 0,
+          segment_mode: "active",
+          memory_offset: 128,
+          access: "read",
+        },
+        {
+          range_id: "d_s2",
+          kind: "data",
+          file_offset: segMany.dataOffset + 128,
+          capacity: 128,
+          used_length: 128,
+          allowed_edges: [],
+          wasm_data_segment: 0,
+          segment_mode: "active",
+          memory_offset: 256,
+          access: "read_write",
+        },
+      ],
+      memory_subregions: subRegions,
+    });
+    const rSortedOk = verifyProject({ projectDir: pSortedOk, verifierVersion: "test" });
+    assert.equal(rSortedOk.ok, true, rSortedOk.message);
+
+    for (const ci of [0, 64, 127]) {
+      const code = decMany.module.codes[ci]!;
+      const pOverlap = join(dir, `overlap-${String(ci)}`);
+      writeWasmProject(pOverlap, {
+        target: "wasm32-core",
+        abi: "zerolang-wasm32-leaf-v1",
+        wasm: manyFuncWasm,
+        ranges: [
+          {
+            range_id: `ov_${String(ci)}`,
+            kind: "data",
+            file_offset: code.sizeOffset,
+            capacity: 2,
+            used_length: 2,
+            allowed_edges: [],
+            wasm_data_segment: 0,
+            segment_mode: "active",
+            memory_offset: 128,
+          },
+        ],
+      });
+      const rOv = verifyProject({ projectDir: pOverlap, verifierVersion: "test" });
+      assert.equal(rOv.ok, false);
+      assert.equal(rOv.code, "data-range-covers-code");
+    }
+
+    // 4. Module work budget enforcement: many data ranges against a multi-function module must
+    // charge the shared module work budget and fail closed with wasm-verify-budget.
+    const budgetDataLen = 30000;
+    const budgetWasm = buildModule({
+      memory64: false,
+      pages: 1,
+      maxPages: 1,
+      funcCount: 256,
+      segments: [{ mode: "active", offset: 0, bytes: new Array<number>(budgetDataLen).fill(0x11) }],
+    });
+    const decBudget = decodeWasmModule(budgetWasm, { simd: false, memory64: false });
+    assert.equal(decBudget.ok, true);
+    if (!decBudget.ok) return;
+    const bSeg = decBudget.module.data[0]!;
+    const manyRanges: RangeSpec[] = [];
+    for (let i = 0; i < budgetDataLen; i++) {
+      manyRanges.push({
+        range_id: `d${String(i)}`,
+        kind: "data",
+        file_offset: bSeg.dataOffset + i,
+        capacity: 1,
+        used_length: 1,
+        allowed_edges: [],
+        wasm_data_segment: 0,
+        segment_mode: "active",
+        memory_offset: i,
+      });
+    }
+    const pBudget = join(dir, "budget-exceeded");
+    writeWasmProject(pBudget, {
+      target: "wasm32-core",
+      abi: "zerolang-wasm32-leaf-v1",
+      wasm: budgetWasm,
+      ranges: manyRanges,
+    });
+    const rBudget = verifyProject({ projectDir: pBudget, verifierVersion: "test" });
+    assert.equal(rBudget.ok, false);
+    assert.equal(rBudget.code, "wasm-verify-budget");
   });
 });

@@ -71,10 +71,11 @@ import {
   type SyscallMemoryProofKind,
   type SyscallOffsetRange,
 } from "./syscalls.ts";
-import { decodeWasmModule, type WasmDecodedModule, type WasmInsn } from "../wasm/decode.ts";
+import type { WasmDecodedModule, WasmInsn } from "../wasm/decode.ts";
 import type { OperatorGrantId } from "./syscall-catalog.ts";
 import { isWasm64Target, isWasmTarget, isWasmThreadsTarget, validateWasmTargetAndAbi } from "../wasm/targets.ts";
 import {
+  MAX_MODULE_VERIFY_WORK,
   type WasmLeafVerifyResult,
   type WasmMemorySubRegion,
   verifyWasmModuleLeaf,
@@ -249,6 +250,152 @@ type WasmDataRangeCheckResult =
   | { ok: true }
   | { ok: false; code: string; message: string; offset: number | null };
 
+type WasmWorkBudget = { remaining: number };
+
+type WasmCodeInterval = {
+  start: number;
+  end: number;
+  funcIndex: number;
+};
+
+type WasmCodeIntervalIndex = {
+  intervals: WasmCodeInterval[];
+  maxEnd: number[];
+  maxEndIdx: number[];
+};
+
+function wasmBudgetMessage(): string {
+  return `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded during data-range verification`;
+}
+
+function buildWasmCodeIntervalIndex(
+  mod: WasmDecodedModule,
+  workBudget: WasmWorkBudget,
+): WasmCodeIntervalIndex | null {
+  const n = mod.codes.length;
+  const intervals: WasmCodeInterval[] = [];
+  let isSorted = true;
+  let prevStart = -1;
+  for (let i = 0; i < n; i++) {
+    workBudget.remaining -= 1;
+    if (workBudget.remaining < 0) return null;
+    const code = mod.codes[i]!;
+    const start = code.sizeOffset;
+    const end = code.bodyOffset + code.bodySize;
+    if (i > 0 && start < prevStart) {
+      isSorted = false;
+    }
+    prevStart = start;
+    intervals.push({ start, end, funcIndex: code.funcIndex });
+  }
+  if (!isSorted && n > 1) {
+    workBudget.remaining -= n * Math.ceil(Math.log2(n + 1));
+    if (workBudget.remaining < 0) return null;
+    intervals.sort((a, b) => a.start - b.start);
+  }
+  const maxEnd: number[] = [];
+  const maxEndIdx: number[] = [];
+  let runningEnd = -1;
+  let runningIdx = -1;
+  for (let i = 0; i < intervals.length; i++) {
+    const iv = intervals[i]!;
+    if (iv.end > runningEnd) {
+      runningEnd = iv.end;
+      runningIdx = i;
+    }
+    maxEnd.push(runningEnd);
+    maxEndIdx.push(runningIdx);
+  }
+  return { intervals, maxEnd, maxEndIdx };
+}
+
+function findOverlappingCodeInterval(
+  index: WasmCodeIntervalIndex,
+  rangeStart: number,
+  rangeEnd: number,
+  workBudget: WasmWorkBudget,
+): { kind: "none" } | { kind: "budget" } | { kind: "overlap"; interval: WasmCodeInterval } {
+  const intervals = index.intervals;
+  if (intervals.length === 0) return { kind: "none" };
+  let lo = 0;
+  let hi = intervals.length - 1;
+  let idx = -1;
+  while (lo <= hi) {
+    workBudget.remaining -= 1;
+    if (workBudget.remaining < 0) return { kind: "budget" };
+    const mid = (lo + hi) >>> 1;
+    if (intervals[mid]!.start < rangeEnd) {
+      idx = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (idx < 0) return { kind: "none" };
+  if (index.maxEnd[idx]! > rangeStart) {
+    return { kind: "overlap", interval: intervals[index.maxEndIdx[idx]!]! };
+  }
+  return { kind: "none" };
+}
+
+function buildSortedSubRegions(
+  subRegions: readonly WasmMemorySubRegion[] | undefined,
+  workBudget: WasmWorkBudget,
+): WasmMemorySubRegion[] | null {
+  if (subRegions === undefined || subRegions.length === 0) return [];
+  const n = subRegions.length;
+  const out: WasmMemorySubRegion[] = [];
+  let isSorted = true;
+  let prevBase = -1;
+  for (let i = 0; i < n; i++) {
+    workBudget.remaining -= 1;
+    if (workBudget.remaining < 0) return null;
+    const sr = subRegions[i]!;
+    if (i > 0 && sr.base < prevBase) {
+      isSorted = false;
+    }
+    prevBase = sr.base;
+    out.push(sr);
+  }
+  if (!isSorted && n > 1) {
+    workBudget.remaining -= n * Math.ceil(Math.log2(n + 1));
+    if (workBudget.remaining < 0) return null;
+    out.sort((a, b) => a.base - b.base);
+  }
+  return out;
+}
+
+function findCoveringSubRegion(
+  sortedSubRegions: readonly WasmMemorySubRegion[],
+  memStart: number,
+  memEnd: number,
+  needWrite: boolean,
+  workBudget: WasmWorkBudget,
+): { kind: "matched" } | { kind: "unmatched" } | { kind: "budget" } {
+  let lo = 0;
+  let hi = sortedSubRegions.length - 1;
+  let idx = -1;
+  while (lo <= hi) {
+    workBudget.remaining -= 1;
+    if (workBudget.remaining < 0) return { kind: "budget" };
+    const mid = (lo + hi) >>> 1;
+    if (sortedSubRegions[mid]!.base <= memStart) {
+      idx = mid;
+      lo = mid + 1;
+    } else {
+      hi = mid - 1;
+    }
+  }
+  if (idx < 0) return { kind: "unmatched" };
+  const sr = sortedSubRegions[idx]!;
+  if (memStart >= sr.base && memEnd <= sr.base + sr.size) {
+    if (!needWrite || sr.access === "read_write") {
+      return { kind: "matched" };
+    }
+  }
+  return { kind: "unmatched" };
+}
+
 function extractActiveDataOffset(
   offsetExpr: readonly WasmInsn[] | null,
   isMemory64: boolean,
@@ -271,7 +418,9 @@ function verifyWasmDataRange(
   range: RangeSpec,
   mod: WasmDecodedModule,
   isMemory64: boolean,
-  subRegions: readonly WasmMemorySubRegion[] | undefined,
+  codeIndex: WasmCodeIntervalIndex,
+  sortedSubRegions: readonly WasmMemorySubRegion[],
+  workBudget: WasmWorkBudget,
 ): WasmDataRangeCheckResult {
   const segIndex = range.wasm_data_segment ?? -1;
   if (segIndex < 0 || segIndex >= mod.data.length) {
@@ -293,18 +442,23 @@ function verifyWasmDataRange(
   }
   const rangeStart = range.file_offset;
   const rangeEnd = range.file_offset + range.capacity;
-  for (let ci = 0; ci < mod.codes.length; ci++) {
-    const code = mod.codes[ci]!;
-    const codeStart = code.sizeOffset;
-    const codeEnd = code.bodyOffset + code.bodySize;
-    if (rangeStart < codeEnd && codeStart < rangeEnd) {
-      return {
-        ok: false,
-        code: "data-range-covers-code",
-        message: `range ${range.range_id}: capacity [${String(rangeStart)}, ${String(rangeEnd)}) overlaps code body ${String(code.funcIndex)} [${String(codeStart)}, ${String(codeEnd)})`,
-        offset: rangeStart,
-      };
-    }
+  const codeOverlap = findOverlappingCodeInterval(codeIndex, rangeStart, rangeEnd, workBudget);
+  if (codeOverlap.kind === "budget") {
+    return {
+      ok: false,
+      code: "wasm-verify-budget",
+      message: wasmBudgetMessage(),
+      offset: rangeStart,
+    };
+  }
+  if (codeOverlap.kind === "overlap") {
+    const code = codeOverlap.interval;
+    return {
+      ok: false,
+      code: "data-range-covers-code",
+      message: `range ${range.range_id}: capacity [${String(rangeStart)}, ${String(rangeEnd)}) overlaps code body ${String(code.funcIndex)} [${String(code.start)}, ${String(code.end)})`,
+      offset: rangeStart,
+    };
   }
   const segStart = seg.dataOffset;
   const segEnd = seg.dataOffset + seg.dataLength;
@@ -345,21 +499,20 @@ function verifyWasmDataRange(
         offset: rangeStart,
       };
     }
-    if (subRegions !== undefined && subRegions.length > 0) {
+    if (sortedSubRegions.length > 0) {
       const memStart = expectedMemOffset;
       const memEnd = expectedMemOffset + range.capacity;
       const needWrite = range.access === "read_write";
-      let matched = false;
-      for (let si = 0; si < subRegions.length; si++) {
-        const sr = subRegions[si]!;
-        if (memStart >= sr.base && memEnd <= sr.base + sr.size) {
-          if (!needWrite || sr.access === "read_write") {
-            matched = true;
-            break;
-          }
-        }
+      const srCheck = findCoveringSubRegion(sortedSubRegions, memStart, memEnd, needWrite, workBudget);
+      if (srCheck.kind === "budget") {
+        return {
+          ok: false,
+          code: "wasm-verify-budget",
+          message: wasmBudgetMessage(),
+          offset: rangeStart,
+        };
       }
-      if (!matched) {
+      if (srCheck.kind === "unmatched") {
         return {
           ok: false,
           code: "wasm-data-subregion-mismatch",
@@ -733,49 +886,91 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
             }
             return null;
           };
+    const wasmWorkBudget: WasmWorkBudget = { remaining: MAX_MODULE_VERIFY_WORK };
+    const decodedModuleOut: { module: WasmDecodedModule | null } = { module: null };
     const wasmRes = verifyWasmModuleLeaf(project.app, {
       profile: checked.profile,
       waiverChecker: wasmWaiverChecker,
       memorySubRegions: effectiveSubRegions,
+      workBudget: wasmWorkBudget,
+      decodedModuleOut,
     });
     if (wasmRes.ok === false) {
       wasmFailure = wasmRes;
     }
-    let hasDataRanges = false;
-    for (let i = 0; i < project.file.ranges.length; i++) {
-      if (project.file.ranges[i]!.kind === "data") {
-        hasDataRanges = true;
-        break;
-      }
-    }
-    const decodedWasm = hasDataRanges
-      ? decodeWasmModule(project.app, {
-          simd: checked.profile.simd,
-          memory64: isMemory64,
-          skipBytesHex: true,
-        })
-      : null;
-    verifiedCount = project.file.ranges.length;
+    let codeIndex: WasmCodeIntervalIndex | null = null;
+    let sortedSubRegions: WasmMemorySubRegion[] | null = null;
     for (let i = 0; i < project.file.ranges.length; i++) {
       const r = project.file.ranges[i]!;
       const rangeWaivers = wasmWaiversByRange.get(r.range_id) ?? [];
       if (r.kind === "data") {
-        let dataOk = wasmRes.ok;
-        let dataCode = wasmRes.ok ? "verified" : wasmRes.code;
+        // When whole-module verification has already failed, stop without decoding or
+        // validating data ranges against the module.
+        if (wasmRes.ok === false) {
+          failureFacts.push({
+            range_id: r.range_id,
+            ok: false,
+            code: wasmRes.code,
+            offset: wasmRes.offset,
+            message: wasmRes.message,
+            bytesHex: wasmRes.bytesHex,
+          });
+          rangeSummaries.push({
+            range_id: r.range_id,
+            kind: "data",
+            ok: false,
+            code: wasmRes.code,
+            message: wasmRes.message,
+            cached: false,
+            waived_by: null,
+            waivers: rangeWaivers.length === 0 ? undefined : rangeWaivers,
+            bytes: r.used_length,
+            offset: wasmRes.offset,
+          });
+          continue;
+        }
+        wasmWorkBudget.remaining -= 1;
+        let dataOk = true;
+        let dataCode = "verified";
         let dataMsg = wasmRes.message;
         let dataOffset: number | null = wasmRes.offset;
-        if (decodedWasm === null || decodedWasm.ok === false) {
+        if (wasmWorkBudget.remaining < 0) {
           dataOk = false;
-          dataCode = decodedWasm !== null ? decodedWasm.code : "wasm-decode-failed";
-          dataMsg = decodedWasm !== null ? decodedWasm.message : "failed to decode WebAssembly module";
-          dataOffset = decodedWasm !== null ? decodedWasm.offset : r.file_offset;
+          dataCode = "wasm-verify-budget";
+          dataMsg = wasmBudgetMessage();
+          dataOffset = r.file_offset;
+        } else if (decodedModuleOut.module === null) {
+          dataOk = false;
+          dataCode = "wasm-decode-failed";
+          dataMsg = "failed to decode WebAssembly module";
+          dataOffset = r.file_offset;
         } else {
-          const dCheck = verifyWasmDataRange(r, decodedWasm.module, isMemory64, effectiveSubRegions);
-          if (dCheck.ok === false) {
+          if (codeIndex === null) {
+            codeIndex = buildWasmCodeIntervalIndex(decodedModuleOut.module, wasmWorkBudget);
+            if (codeIndex !== null) {
+              sortedSubRegions = buildSortedSubRegions(effectiveSubRegions, wasmWorkBudget);
+            }
+          }
+          if (codeIndex === null || sortedSubRegions === null) {
             dataOk = false;
-            dataCode = dCheck.code;
-            dataMsg = dCheck.message;
-            dataOffset = dCheck.offset;
+            dataCode = "wasm-verify-budget";
+            dataMsg = wasmBudgetMessage();
+            dataOffset = r.file_offset;
+          } else {
+            const dCheck = verifyWasmDataRange(
+              r,
+              decodedModuleOut.module,
+              isMemory64,
+              codeIndex,
+              sortedSubRegions,
+              wasmWorkBudget,
+            );
+            if (dCheck.ok === false) {
+              dataOk = false;
+              dataCode = dCheck.code;
+              dataMsg = dCheck.message;
+              dataOffset = dCheck.offset;
+            }
           }
         }
         failureFacts.push({
@@ -798,6 +993,9 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
           bytes: r.used_length,
           offset: dataOffset,
         });
+        if (dataOk === false) {
+          break;
+        }
         continue;
       }
       const failureInRange =
@@ -830,6 +1028,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
         offset: relFailOffset,
       });
     }
+    verifiedCount = rangeSummaries.length;
   } else {
     if (options.memorySubRegions !== undefined && options.memorySubRegions.length > 0) {
       return {
