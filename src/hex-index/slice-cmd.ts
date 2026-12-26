@@ -275,9 +275,9 @@ export function sliceHexText(
       if (insn.line < effectiveStart || insn.line > effectiveEnd) continue;
       const list = disasmByLine.get(insn.line);
       if (list === undefined) {
-        disasmByLine.set(insn.line, [insn.mnemonic]);
+        disasmByLine.set(insn.line, [insn.disasm]);
       } else {
-        list.push(insn.mnemonic);
+        list.push(insn.disasm);
       }
     }
   }
