@@ -1,0 +1,42 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "core-wasm/strnlen_simd128",
+  "version": "0.0.0",
+  "target": "wasm32-core",
+  "isa_profile": "zerolang-wasm32-simd-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:5c8c48d7ca4271d00fc4adae8242cc2df23b62dcd995e70c882fe4ad0215bc51",
+  "code_bytes": 235,
+  "export": "strnlen_simd128",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "buf",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "max_len",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "len",
+        "type": "i32"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": 4096
+  }
+}

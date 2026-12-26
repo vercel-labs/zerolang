@@ -62,7 +62,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
     prefixes: [
       "movaps", "movups", "movapd", "movupd", "movss", "movsd",
       "movlps", "movhps", "movlpd", "movhpd", "movhlps", "movlhps",
-      "movmskps", "movdqa", "movdqu", "movd", "movq",
+      "movmskps", "movdqa", "movdqu", "movd", "movq", "lddqu",
     ],
   },
   {
@@ -74,6 +74,9 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
       "paddusb", "paddusw", "paddsb", "paddsw", "paddb", "paddw", "paddd", "paddq",
       "psubusb", "psubusw", "psubsb", "psubsw", "psubb", "psubw", "psubd", "psubq",
       "pminub", "pmaxub", "pminsw", "pmaxsw", "pmullw", "pmuludq", "psadbw",
+      "phaddw", "phaddd", "pmaddubsw", "phsubw", "phsubd", "psignb", "psignw", "psignd",
+      "pabsb", "pabsw", "pabsd",
+      "pminsb", "pminsd", "pminuw", "pminud", "pmaxsb", "pmaxsd", "pmaxuw", "pmaxud", "pmulld",
     ],
   },
   {
@@ -82,7 +85,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   },
   {
     opClass: "sse_cmp",
-    prefixes: ["comiss", "ucomiss", "comisd", "ucomisd", "cmpps", "cmpss", "cmpsd", "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpgtb", "pcmpgtw", "pcmpgtd"],
+    prefixes: ["comiss", "ucomiss", "comisd", "ucomisd", "cmpps", "cmpss", "cmpsd", "pcmpeqb", "pcmpeqw", "pcmpeqd", "pcmpeqq", "pcmpgtb", "pcmpgtw", "pcmpgtd", "pcmpgtq", "ptest"],
   },
   {
     opClass: "sse_shuffle",
@@ -90,6 +93,7 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
       "shufps", "unpcklps", "unpckhps",
       "punpcklbw", "punpckhbw", "punpcklwd", "punpckhwd", "punpckldq", "punpckhdq", "punpcklqdq", "punpckhqdq",
       "pshufd", "pshuflw", "pshufhw", "pshufb",
+      "movddup", "movsldup", "movshdup", "palignr", "pblendw",
     ],
   },
   {
@@ -102,9 +106,12 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
     prefixes: [
       "cvtsi2ss", "cvttss2si", "cvtss2si", "cvtdq2ps", "cvtps2dq", "cvttps2dq",
       "cvtsi2sd", "cvttsd2si", "cvtsd2si", "cvtsd2ss", "cvtss2sd",
+      "pmovsxbw", "pmovsxbd", "pmovsxbq", "pmovsxwd", "pmovsxwq", "pmovsxdq",
+      "pmovzxbw", "pmovzxbd", "pmovzxbq", "pmovzxwd", "pmovzxwq", "pmovzxdq",
     ],
   },
-  { opClass: "sse_pack", prefixes: ["packsswb", "packssdw", "packuswb"] },
+  { opClass: "sse_pack", prefixes: ["packsswb", "packssdw", "packuswb", "packusdw"] },
+  { opClass: "crc32", prefixes: ["crc32"] },
   { opClass: "rotate", prefixes: ["rol", "ror"] },
   { opClass: "bitscan", prefixes: ["bsf", "bsr", "tzcnt", "lzcnt"] },
   { opClass: "popcnt", prefixes: ["popcnt"] },

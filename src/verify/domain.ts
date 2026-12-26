@@ -15,6 +15,8 @@ export const MAX_TRACKED = 0xffffffff;
 export const MAX_STACK_SLOTS = 6;
 /** Maximum tracked non-callee-saved spill slots per FrameState (prevents state blowup on large module frames). */
 export const MAX_TRACKED_SPILL_SLOTS = 32;
+/** Maximum live synthetic `rodata#ret` regions per FlowState (prevents per-call region state blowup). */
+export const MAX_SYNTHETIC_RODATA_REGIONS = 16;
 export const WIDEN_CAP = 8192;
 export const MAX_WALKS = 6;
 export const WALK_CAP = 16777216;
@@ -567,6 +569,95 @@ export function regionBaseAlign(state: FlowState, id: string): number {
 export function regionLogicalId(id: string): string {
   const hash = id.indexOf("#");
   return hash < 0 ? id : id.slice(0, hash);
+}
+
+/** True for synthetic anonymous read-only regions synthesized for `region: "rodata"` call returns. */
+export function isSyntheticRoRegionId(id: string): boolean {
+  return id.startsWith("rodata#ret");
+}
+
+/**
+ * Prunes unreferenced synthetic `rodata#ret` regions from `next.regions` and enforces
+ * `MAX_SYNTHETIC_RODATA_REGIONS`, soundly demoting any pointer referencing an evicted
+ * synthetic region to `top` so verifier state stays strictly bounded.
+ */
+export function pruneAndCapSyntheticRoRegions(next: FlowState): void {
+  let hasSynthetic = false;
+  for (let i = 0; i < next.regions.length; i++) {
+    if (isSyntheticRoRegionId(next.regions[i]!.id)) {
+      hasSynthetic = true;
+      break;
+    }
+  }
+  if (!hasSynthetic) {
+    return;
+  }
+  const referenced = new Set<string>();
+  const markPtr = (v: RegVal): void => {
+    if (v.tag !== "ptr") return;
+    if (v.bases !== undefined) {
+      for (let i = 0; i < v.bases.length; i++) {
+        const b = v.bases[i] as string;
+        if (isSyntheticRoRegionId(b)) referenced.add(b);
+      }
+    } else if (isSyntheticRoRegionId(v.base)) {
+      referenced.add(v.base);
+    }
+  };
+  for (let i = 0; i < next.regs.length; i++) {
+    markPtr(next.regs[i] as RegVal);
+  }
+  for (const slot of next.frame.slots.values()) {
+    if (slot.kind === "spill") {
+      markPtr(slot.value);
+    }
+  }
+
+  const kept: RegionState[] = [];
+  let syntheticKept = 0;
+  let evicted: Set<string> | null = null;
+  for (let i = 0; i < next.regions.length; i++) {
+    const reg = next.regions[i] as RegionState;
+    if (!isSyntheticRoRegionId(reg.id)) {
+      kept.push(reg);
+      continue;
+    }
+    if (!referenced.has(reg.id)) {
+      continue;
+    }
+    if (syntheticKept < MAX_SYNTHETIC_RODATA_REGIONS) {
+      kept.push(reg);
+      syntheticKept += 1;
+    } else {
+      if (evicted === null) evicted = new Set<string>();
+      evicted.add(reg.id);
+    }
+  }
+  if (kept.length !== next.regions.length) {
+    next.regions = kept;
+  }
+  if (evicted !== null) {
+    const hasEvicted = (v: RegVal): boolean => {
+      if (v.tag !== "ptr") return false;
+      if (v.bases !== undefined) {
+        for (let i = 0; i < v.bases.length; i++) {
+          if (evicted.has(v.bases[i] as string)) return true;
+        }
+        return false;
+      }
+      return evicted.has(v.base);
+    };
+    for (let i = 0; i < next.regs.length; i++) {
+      if (hasEvicted(next.regs[i] as RegVal)) {
+        next.regs[i] = topVal();
+      }
+    }
+    for (const [depth, slot] of next.frame.slots) {
+      if (slot.kind === "spill" && hasEvicted(slot.value)) {
+        next.frame.slots.set(depth, { kind: "local" });
+      }
+    }
+  }
 }
 
 function equalDrivers(a: readonly string[], b: readonly string[]): boolean {
@@ -1254,6 +1345,7 @@ export function normalizeStateInPlace(next: FlowState): FlowState {
       );
     }
   }
+  pruneAndCapSyntheticRoRegions(next);
   return next;
 }
 
