@@ -491,9 +491,27 @@ function evalExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: IrE
       switch (expr.op) {
         case "add": return u64MaskWidth(addU64(a, b), expr.width);
         case "sub": return u64MaskWidth(subU64(a, b), expr.width);
+        case "adc": {
+          const cin: U64Word = { lo: state.flags.cf ? 1 : 0, hi: 0 };
+          return u64MaskWidth(addU64(addU64(a, b), cin), expr.width);
+        }
+        case "sbb": {
+          const cin: U64Word = { lo: state.flags.cf ? 1 : 0, hi: 0 };
+          return u64MaskWidth(subU64(subU64(a, b), cin), expr.width);
+        }
         case "and": return u64MaskWidth({ lo: (a.lo & b.lo) >>> 0, hi: (a.hi & b.hi) >>> 0 }, expr.width);
         case "or": return u64MaskWidth({ lo: (a.lo | b.lo) >>> 0, hi: (a.hi | b.hi) >>> 0 }, expr.width);
         case "xor": return u64MaskWidth({ lo: (a.lo ^ b.lo) >>> 0, hi: (a.hi ^ b.hi) >>> 0 }, expr.width);
+        case "bts":
+        case "btr":
+        case "btc": {
+          const k = (b.lo >>> 0) & (expr.width - 1);
+          const bitLo = k < 32 ? (1 << k) >>> 0 : 0;
+          const bitHi = k >= 32 ? (1 << (k - 32)) >>> 0 : 0;
+          if (expr.op === "bts") return u64MaskWidth({ lo: (a.lo | bitLo) >>> 0, hi: (a.hi | bitHi) >>> 0 }, expr.width);
+          if (expr.op === "btr") return u64MaskWidth({ lo: (a.lo & ~bitLo) >>> 0, hi: (a.hi & ~bitHi) >>> 0 }, expr.width);
+          return u64MaskWidth({ lo: (a.lo ^ bitLo) >>> 0, hi: (a.hi ^ bitHi) >>> 0 }, expr.width);
+        }
         case "shl": return shlWidth(a, b.lo, expr.width);
         case "shr": return shrWidth(a, b.lo, expr.width);
         case "sar": return sarWidth(a, b.lo, expr.width);
@@ -1629,6 +1647,45 @@ function applyFlags(state: X64ConcreteState, tmps: Map<number, U64Word>, spec: I
   if (spec.kind === "setFlag") {
     if (spec.flag === "cf") state.flags.cf = spec.value;
     else state.flags.df = spec.value;
+    return true;
+  }
+  if (spec.kind === "carryAlu") {
+    const l = evalExpr(state, tmps, spec.lhs);
+    const r = evalExpr(state, tmps, spec.rhs);
+    const res = evalExpr(state, tmps, spec.result);
+    if (l === null || r === null || res === null) return false;
+    const cin = state.flags.cf ? 1 : 0;
+    const mL = u64MaskWidth(l, spec.width);
+    const mR = u64MaskWidth(r, spec.width);
+    const mRes = u64MaskWidth(res, spec.width);
+    const sL = signBit(mL, spec.width);
+    const sR = signBit(mR, spec.width);
+    const sRes = signBit(mRes, spec.width);
+    if (spec.op === "adc") {
+      const sum1 = u64MaskWidth(addU64(mL, mR), spec.width);
+      const c1 = unsignedLess(sum1, mL, spec.width);
+      const c2 = cin !== 0 && unsignedLess(mRes, sum1, spec.width);
+      state.flags.cf = c1 || c2;
+      state.flags.of = sL === sR && sRes !== sL;
+    } else {
+      const d1 = u64MaskWidth(subU64(mL, mR), spec.width);
+      const b1 = unsignedLess(mL, mR, spec.width);
+      const b2 = cin !== 0 && unsignedLess(d1, { lo: 1, hi: 0 }, spec.width);
+      state.flags.cf = b1 || b2;
+      state.flags.of = sL !== sR && sRes !== sL;
+    }
+    state.flags.zf = isZeroWidth(mRes, spec.width);
+    state.flags.sf = sRes;
+    state.flags.pf = parityEven8(mRes.lo);
+    return true;
+  }
+  if (spec.kind === "bittest") {
+    const src = evalExpr(state, tmps, spec.src);
+    const bit = evalExpr(state, tmps, spec.bit);
+    if (src === null || bit === null) return false;
+    const k = (bit.lo >>> 0) & (spec.width - 1);
+    const bitVal = k < 32 ? ((src.lo >>> k) & 1) : ((src.hi >>> (k - 32)) & 1);
+    state.flags.cf = bitVal !== 0;
     return true;
   }
   if (spec.kind === "cmp") {

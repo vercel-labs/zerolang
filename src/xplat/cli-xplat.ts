@@ -18,6 +18,7 @@ import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -26,7 +27,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { parseHexInput } from "../verify/parse-hex.ts";
 
@@ -49,6 +51,7 @@ import {
   hostSlotByName,
   slotOffset,
 } from "./host-abi.ts";
+import { deriveLinuxPortableSyscallAllowlist } from "./host-summaries.ts";
 import {
   packDarwinArm64PortableMachO,
   verifyDarwinArm64MachORederivation,
@@ -843,10 +846,73 @@ type SinglePortableRun = {
   readonly stdout: string;
   readonly stdout_hex?: string;
   readonly stderr: string;
+  readonly stdout_truncated?: boolean;
+  readonly stderr_truncated?: boolean;
   readonly core_sha256: string;
   readonly verified_subject_digest: string | null;
   readonly code?: string;
   readonly message?: string;
+};
+
+const LINUX_CLI_MODULE_URL: string = import.meta.url;
+
+function isRegularLinuxHelper(path: string): boolean {
+  try {
+    const st = lstatSync(path);
+    return st.isFile() && !st.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+function isNodeHostBinary(execPath: string): boolean {
+  const name = basename(execPath).toLowerCase();
+  return name === "node" || name === "node.exe" || name === "nodejs";
+}
+
+/**
+ * Resolves the Linux `guest-exec` sandbox helper strictly from `zero`'s own installation
+ * directory (beside a compiled `zero` binary or `<packageRoot>/dist/guest-exec`), never from
+ * `process.cwd()` or any workspace path.
+ */
+export function resolveLinuxGuestExecHelper(
+  execPath: string = process.execPath,
+  moduleUrl: string = LINUX_CLI_MODULE_URL,
+): string | null {
+  const candidates: string[] = [];
+  if (execPath.length > 0 && !isNodeHostBinary(execPath)) {
+    const execDir = resolve(dirname(execPath));
+    candidates.push(join(execDir, "guest-exec"));
+  }
+  try {
+    const filePath = fileURLToPath(moduleUrl);
+    const pkgRoot = resolve(dirname(filePath), "..", "..");
+    candidates.push(join(pkgRoot, "dist", "guest-exec"));
+  } catch {
+    // ignore invalid URL
+  }
+  for (let i = 0; i < candidates.length; i++) {
+    const c = candidates[i]!;
+    if (isRegularLinuxHelper(c)) return c;
+  }
+  return null;
+}
+
+type RawLinuxGuestExecJson = {
+  ok?: boolean;
+  outcome?: string;
+  exit?: number;
+  signalName?: string | null;
+  stdout?: string;
+  stderr?: string;
+  stdoutTruncated?: boolean;
+  stderrTruncated?: boolean;
+  isolation?: {
+    seccomp?: boolean;
+    namespaces?: boolean;
+    root?: boolean;
+  };
+  error?: string;
 };
 
 function executePortableCoreOnce(opts: {
@@ -1018,6 +1084,8 @@ function executePortableCoreOnce(opts: {
       exit: r.exit,
       stdout: r.stdout,
       stderr: r.stderr,
+      stdout_truncated: r.stdoutTruncated,
+      stderr_truncated: r.stderrTruncated,
       core_sha256: coreSha,
       verified_subject_digest: r.receipt ? r.receipt.verified_subject_digest : null,
       ...(r.ok ? {} : { code: r.outcome, message: r.error ?? r.outcome }),
@@ -1043,6 +1111,8 @@ function executePortableCoreOnce(opts: {
       exit: r.exit,
       stdout: r.stdout,
       stderr: r.stderr,
+      stdout_truncated: r.stdoutTruncated,
+      stderr_truncated: r.stderrTruncated,
       core_sha256: coreSha,
       verified_subject_digest: r.receipt ? r.receipt.verified_subject_digest : null,
       ...(r.ok ? {} : { code: r.code ?? r.outcome, message: r.error ?? r.outcome }),
@@ -1050,6 +1120,38 @@ function executePortableCoreOnce(opts: {
   }
 
   if (opts.target === "linux-x86_64") {
+    const helper = resolveLinuxGuestExecHelper();
+    if (helper === null) {
+      return {
+        ok: false,
+        target: opts.target,
+        mode: "native",
+        outcome: "refused",
+        exit: null,
+        stdout: "",
+        stderr: "",
+        core_sha256: coreSha,
+        verified_subject_digest: null,
+        code: "guest-exec-missing",
+        message: "guest-exec sandbox helper not found in zero install directory (build dist/guest-exec before native Linux xplat execution)",
+      };
+    }
+    const allow = deriveLinuxPortableSyscallAllowlist(opts.slots);
+    if (!allow.ok) {
+      return {
+        ok: false,
+        target: opts.target,
+        mode: "native",
+        outcome: "refused",
+        exit: null,
+        stdout: "",
+        stderr: "",
+        core_sha256: coreSha,
+        verified_subject_digest: null,
+        code: allow.code,
+        message: allow.message,
+      };
+    }
     const packed = packLinuxPortableElf({
       coreBytes: opts.coreBytes,
       rodataBytes: rodataArr,
@@ -1073,14 +1175,45 @@ function executePortableCoreOnce(opts: {
     const dir = mkdtempSync(join(tmpdir(), "zl-xplat-run-"));
     try {
       const binPath = join(dir, "prog");
+      const stdinPath = join(dir, "stdin.bin");
       writeAtomicFile(binPath, packed.image, true);
-      const child = spawnSync(binPath, opts.argv.slice(), {
-        encoding: "latin1",
-        input: Buffer.from(opts.stdin).toString("latin1"),
-        timeout: opts.timeoutMs,
+      writeFileSync(stdinPath, opts.stdin);
+      const geArgs: string[] = [
+        "--elf",
+        binPath,
+        "--elf-mode",
+        "static-pie",
+        "--stdin",
+        stdinPath,
+        "--timeout-ms",
+        String(opts.timeoutMs),
+        "--cpu-ms",
+        String(Math.max(1000, opts.timeoutMs)),
+        "--rss-bytes",
+        String(64 * 1024 * 1024),
+        "--stdout-cap",
+        String(262144),
+        "--stderr-cap",
+        String(65536),
+        "--max-code",
+        String(1024 * 1024),
+        "--max-input",
+        String(Math.max(4096, opts.stdin.length)),
+        "--stack-bytes",
+        String(256 * 1024),
+        "--allow-syscalls",
+        allow.names.join(","),
+        "--require-namespaces",
+      ];
+      for (let ai = 0; ai < opts.argv.length; ai++) {
+        geArgs.push("--argv", opts.argv[ai]!);
+      }
+      const child = spawnSync(helper, geArgs, {
+        encoding: "utf8",
+        env: {},
+        cwd: dir,
+        timeout: opts.timeoutMs + 5000,
       });
-      const outBuf = typeof child.stdout === "string" ? Buffer.from(child.stdout, "latin1") : Buffer.alloc(0);
-      const errBuf = typeof child.stderr === "string" ? Buffer.from(child.stderr, "latin1") : Buffer.alloc(0);
       if (child.error !== undefined) {
         const isTimeout = child.error.message.includes("ETIMEDOUT");
         return {
@@ -1089,41 +1222,81 @@ function executePortableCoreOnce(opts: {
           mode: "native",
           outcome: isTimeout ? "timeout" : "error",
           exit: null,
-          stdout: outBuf.toString("utf8"),
-          stdout_hex: outBuf.toString("hex"),
-          stderr: errBuf.toString("utf8"),
+          stdout: "",
+          stdout_hex: "",
+          stderr: "",
           core_sha256: coreSha,
           verified_subject_digest: packed.receipt.verified_subject_digest,
           code: isTimeout ? "timeout" : "exec-error",
           message: child.error.message,
         };
       }
-      if (child.signal !== null) {
+      const rawStdout = typeof child.stdout === "string" ? child.stdout.trim() : "";
+      let parsed: RawLinuxGuestExecJson | null = null;
+      try {
+        if (rawStdout.length > 0) parsed = JSON.parse(rawStdout) as RawLinuxGuestExecJson;
+      } catch {
+        parsed = null;
+      }
+      if (parsed === null) {
         return {
-          ok: true,
+          ok: false,
           target: opts.target,
           mode: "native",
-          outcome: "trapped",
+          outcome: "error",
           exit: null,
-          stdout: outBuf.toString("utf8"),
-          stdout_hex: outBuf.toString("hex"),
-          stderr: errBuf.toString("utf8"),
+          stdout: "",
+          stdout_hex: "",
+          stderr: typeof child.stderr === "string" ? child.stderr : "",
           core_sha256: coreSha,
           verified_subject_digest: packed.receipt.verified_subject_digest,
-          code: child.signal,
+          code: "guest-exec-protocol-error",
+          message: "guest-exec did not return valid JSON",
         };
       }
+      const outHex = typeof parsed.stdout === "string" ? parsed.stdout : "";
+      const errHex = typeof parsed.stderr === "string" ? parsed.stderr : "";
+      const outBuf = outHex.length > 0 ? Buffer.from(outHex, "hex") : Buffer.alloc(0);
+      const errBuf = errHex.length > 0 ? Buffer.from(errHex, "hex") : Buffer.alloc(0);
+      const stdoutTruncated = parsed.stdoutTruncated === true;
+      const stderrTruncated = parsed.stderrTruncated === true;
+      const outcome = typeof parsed.outcome === "string" ? parsed.outcome : "error";
+      const isolated =
+        parsed.isolation !== undefined &&
+        parsed.isolation.seccomp === true &&
+        parsed.isolation.namespaces === true;
+      if (outcome === "exited" && !isolated) {
+        return {
+          ok: false,
+          target: opts.target,
+          mode: "native",
+          outcome: "refused",
+          exit: null,
+          stdout: "",
+          stdout_hex: "",
+          stderr: "",
+          core_sha256: coreSha,
+          verified_subject_digest: packed.receipt.verified_subject_digest,
+          code: "guest-exec-unisolated",
+          message: "guest-exec did not confirm both seccomp and namespace isolation",
+        };
+      }
+      const okFlag = parsed.ok === true && outcome === "exited" && isolated;
       return {
-        ok: true,
+        ok: okFlag,
         target: opts.target,
         mode: "native",
-        outcome: "exited",
-        exit: child.status ?? 0,
+        outcome,
+        exit: typeof parsed.exit === "number" ? parsed.exit : null,
         stdout: outBuf.toString("utf8"),
         stdout_hex: outBuf.toString("hex"),
         stderr: errBuf.toString("utf8"),
+        stdout_truncated: stdoutTruncated,
+        stderr_truncated: stderrTruncated,
         core_sha256: coreSha,
         verified_subject_digest: packed.receipt.verified_subject_digest,
+        code: typeof parsed.signalName === "string" ? parsed.signalName : undefined,
+        message: typeof parsed.error === "string" ? parsed.error : undefined,
       };
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -1383,7 +1556,8 @@ export function runXplatTestCommand(args: readonly string[]): XplatCliOutcome {
     const expExit = tc.exit ?? 0;
     const normalOutcome = runRes.outcome === "exited" || runRes.outcome === "returned";
     const exitOk = runRes.ok && normalOutcome && runRes.exit === expExit;
-    const stdoutOk = tc.stdout === undefined || runRes.stdout === tc.stdout;
+    const stdoutTrunc = runRes.stdout_truncated === true;
+    const stdoutOk = tc.stdout === undefined || (!stdoutTrunc && runRes.stdout === tc.stdout);
     const caseOk = exitOk && stdoutOk;
     if (caseOk) passed += 1;
     else failed += 1;
@@ -1399,7 +1573,9 @@ export function runXplatTestCommand(args: readonly string[]): XplatCliOutcome {
         : runRes.message ??
           (!exitOk
             ? `exit ${String(runRes.exit)} != expected ${String(expExit)}`
-            : `stdout mismatch`),
+            : stdoutTrunc
+              ? "stdout truncated at capture cap"
+              : "stdout mismatch"),
     });
   }
 

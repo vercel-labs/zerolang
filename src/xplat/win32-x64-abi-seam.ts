@@ -403,13 +403,21 @@ export function verifyWin32X64AbiSeam(
       const FRAME_ACTIVE = 1;
       const RSP_RESTORED = 2;
       const READY_RET = 3;
+      const prologFrameSize = bytes[11]!;
 
       const stateAt = new Map<number, number>();
+      const aliasAt = new Map<number, Set<string>>();
       const worklist: number[] = [4];
       stateAt.set(4, FRAME_ACTIVE);
+      aliasAt.set(4, new Set<string>());
       let hasReturnOrTrap = false;
 
-      const pushEdge = (targetIdx: number, nextState: number, fromOff: number): VerifyWin32AbiSeamResult | null => {
+      const pushEdge = (
+        targetIdx: number,
+        nextState: number,
+        fromOff: number,
+        nextAliases?: ReadonlySet<string>,
+      ): VerifyWin32AbiSeamResult | null => {
         if (targetIdx < 4 || targetIdx >= items.length) {
           return {
             ok: false,
@@ -420,8 +428,10 @@ export function verifyWin32X64AbiSeam(
           };
         }
         const prev = stateAt.get(targetIdx);
+        const incomingAlias = nextAliases ?? new Set<string>();
         if (prev === undefined) {
           stateAt.set(targetIdx, nextState);
+          aliasAt.set(targetIdx, new Set<string>(incomingAlias));
           worklist.push(targetIdx);
           return null;
         }
@@ -434,12 +444,24 @@ export function verifyWin32X64AbiSeam(
             message: `Inconsistent frame restoration state at join in '${ch.name}' (prev=${String(prev)}, next=${String(nextState)})`,
           };
         }
+        const curAlias = aliasAt.get(targetIdx);
+        if (curAlias !== undefined) {
+          let grew = false;
+          for (const r of incomingAlias) {
+            if (!curAlias.has(r)) {
+              curAlias.add(r);
+              grew = true;
+            }
+          }
+          if (grew) worklist.push(targetIdx);
+        }
         return null;
       };
 
       while (worklist.length > 0) {
         const idx = worklist.pop()!;
         const st = stateAt.get(idx)!;
+        const curAliases = aliasAt.get(idx) ?? new Set<string>();
         const it = items[idx]!;
 
         if (it.kind === "ud2") {
@@ -456,7 +478,9 @@ export function verifyWin32X64AbiSeam(
               message: `IAT call in '${ch.name}' occurs outside FRAME_ACTIVE state`,
             };
           }
-          const e = pushEdge(idx + 1, FRAME_ACTIVE, it.off);
+          const afterCallAliases = new Set<string>(curAliases);
+          for (const vr of ["rax", "rcx", "rdx", "r8", "r9", "r10", "r11"]) afterCallAliases.delete(vr);
+          const e = pushEdge(idx + 1, FRAME_ACTIVE, it.off, afterCallAliases);
           if (e !== null) return e;
           continue;
         }
@@ -527,7 +551,71 @@ export function verifyWin32X64AbiSeam(
           };
         }
 
+        const nextAliases = new Set<string>(curAliases);
         if (ch.name !== "_start") {
+          // Reject any memory store that could overwrite the saved caller rbp ([rbp+0..+7]),
+          // saved return address ([rbp+8..+15]), or caller frame ([rbp+16+]).
+          for (let mi = 0; mi < ins.memAccess.length; mi++) {
+            const ma = ins.memAccess[mi]!;
+            if (ma.kind !== "write" && ma.kind !== "readwrite") continue;
+            const wBytes = ma.width > 0 ? ma.width : 8;
+            if (ma.base === "rbp") {
+              if (ma.index !== null || ma.disp >= 0 || ma.disp + wBytes > 0) {
+                return {
+                  ok: false,
+                  code: "win32-abi-seam-frame-clobber",
+                  chunk: ch.name,
+                  offset: it.off,
+                  message: `Chunk '${ch.name}' writes to caller-frame / saved-rbp slot via [rbp + ${String(ma.disp)}]`,
+                };
+              }
+            } else if (ma.base === "rsp") {
+              if (ins.opName !== "push" && (ma.index !== null || ma.disp < 0 || ma.disp + wBytes > prologFrameSize)) {
+                return {
+                  ok: false,
+                  code: "win32-abi-seam-frame-clobber",
+                  chunk: ch.name,
+                  offset: it.off,
+                  message: `Chunk '${ch.name}' writes outside local prolog frame via [rsp + ${String(ma.disp)}] (frame=${String(prologFrameSize)} B)`,
+                };
+              }
+            } else if (
+              (ma.base !== null && curAliases.has(normX64Reg(ma.base))) ||
+              (ma.index !== null && curAliases.has(normX64Reg(ma.index)))
+            ) {
+              return {
+                ok: false,
+                code: "win32-abi-seam-frame-clobber",
+                chunk: ch.name,
+                offset: it.off,
+                message: `Chunk '${ch.name}' writes through frame-pointer alias register '${ma.base ?? ma.index ?? "?"}'`,
+              };
+            }
+          }
+
+          // Track registers that alias `rbp`, `rsp`, or another frame-alias register
+          // (allowing `lea dst, [rbp - k]` strictly inside local frame when `k > 0` and no index).
+          const isSafeLocalLea =
+            ins.opName === "lea" &&
+            ins.memAccess.length === 1 &&
+            ins.memAccess[0]!.base === "rbp" &&
+            ins.memAccess[0]!.index === null &&
+            ins.memAccess[0]!.disp < 0;
+          const isLoad = ins.opName !== "lea" && ins.memAccess.some((m) => m.kind === "read" || m.kind === "readwrite");
+          const readsFrameAlias =
+            !isSafeLocalLea &&
+            !isLoad &&
+            ins.readsRegs.some((r) => {
+              const nr = normX64Reg(r);
+              return nr === "rbp" || nr === "rsp" || curAliases.has(nr);
+            });
+          for (let wi = 0; wi < ins.writesRegs.length; wi++) {
+            const nr = normX64Reg(ins.writesRegs[wi]!);
+            if (nr === "rsp" || nr === "rbp") continue;
+            if (readsFrameAlias) nextAliases.add(nr);
+            else nextAliases.delete(nr);
+          }
+
           for (let wi = 0; wi < ins.writesRegs.length; wi++) {
             const nr = normX64Reg(ins.writesRegs[wi]!);
             if (PORTABLE_X64_NON_RBP_CALLEE_SAVED.has(nr)) {
@@ -564,7 +652,7 @@ export function verifyWin32X64AbiSeam(
               message: `Jump target 0x${absTarget.toString(16)} not found in '${ch.name}'`,
             };
           }
-          const e = pushEdge(tIdx, FRAME_ACTIVE, it.off);
+          const e = pushEdge(tIdx, FRAME_ACTIVE, it.off, nextAliases);
           if (e !== null) return e;
         } else if (ins.branchTarget !== null && ins.opName !== "call") {
           const relDelta = ins.branchTarget - (ins.offset + ins.length);
@@ -579,12 +667,12 @@ export function verifyWin32X64AbiSeam(
               message: `Branch target 0x${absTarget.toString(16)} not found in '${ch.name}'`,
             };
           }
-          const e1 = pushEdge(tIdx, FRAME_ACTIVE, it.off);
+          const e1 = pushEdge(tIdx, FRAME_ACTIVE, it.off, nextAliases);
           if (e1 !== null) return e1;
-          const e2 = pushEdge(idx + 1, FRAME_ACTIVE, it.off);
+          const e2 = pushEdge(idx + 1, FRAME_ACTIVE, it.off, nextAliases);
           if (e2 !== null) return e2;
         } else {
-          const e = pushEdge(idx + 1, FRAME_ACTIVE, it.off);
+          const e = pushEdge(idx + 1, FRAME_ACTIVE, it.off, nextAliases);
           if (e !== null) return e;
         }
       }
