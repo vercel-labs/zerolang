@@ -1223,3 +1223,215 @@ test("security regressions (round 4): aliased RBP/RSP memory-source PUSH and ARM
     if (!res.ok) assert.equal(res.code, "alloc-ambiguous-base");
   }
 });
+
+test("security regressions (round 5, findings 1-6): x86 ret escape, lodsq spill reload, span fallthrough, interior call, post-munmap alias resurrection, and ARM64 in-place sub", () => {
+  // 1a. Finding 1 (x86-64): returning a fresh allocation pointer (`call mmap; test rax,rax; js err; ret`) escapes!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0")); // test rax, rax
+    code.push(...hex("7801"));   // js +1 -> ret (error path)
+    code.push(...hex("c3"));     // ret (returns live alloc_ptr in rax -> MUST refuse!)
+    code.push(...hex("c3"));     // err: ret
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false, "x86-64 RET returning live allocation pointer must be refused");
+    if (!res.ok) assert.equal(res.code, "alloc-pointer-escape");
+  }
+
+  // 1b. Finding 1 (x86-64): returning an unchecked mmap result (`call mmap; ret`) escapes!
+  {
+    const code: number[] = [...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }), ...hex("c3")];
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false, "x86-64 RET returning unchecked mmap result must be refused");
+    if (!res.ok) assert.equal(res.code, "alloc-pointer-escape");
+  }
+
+  // 2. Finding 2: implicit string load (`lodsq`) while a tracked allocation is spilled on the stack
+  //    must be refused instead of clearing `rax` provenance!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));     // test rax, rax
+    const jsIdx = code.length;
+    code.push(...hex("7800"));       // js err
+    code.push(...hex("4889442408")); // mov [rsp+8], rax (spill tracked allocation)
+    code.push(...hex("488d742408")); // lea rsi, [rsp+8]
+    code.push(...hex("48ad"));       // lodsq (implicit load from [rsi] into rax!)
+    code.push(...hex("8b8800200000")); // mov ecx, [rax+0x2000] (OOB if provenance cleared!)
+    const errOff = code.length;
+    code[jsIdx + 1] = errOff - (jsIdx + 2);
+    code.push(...hex("31c0"));       // xor eax, eax
+    code.push(...hex("c3"));         // ret
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false, "lodsq with live stack spills must be refused");
+    if (!res.ok) assert.equal(res.code, "alloc-ambiguous-base");
+  }
+
+  // 3. Finding 3: authored span that falls through past its end without an explicit terminator MUST fail closed!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));     // test rax, rax
+    code.push(...hex("7801"));       // js +1 -> nop (falls off end!)
+    code.push(...hex("90"));         // nop (no ret/jmp terminator!)
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false, "authored span falling through without terminator must fail closed");
+    if (!res.ok) assert.equal(res.code, "alloc-indirect-control-flow");
+  }
+
+  // 4. Finding 4: direct call into an authored span's interior offset MUST fail closed!
+  {
+    const helperVa = 0x401200;
+    // Helper: nop; ret (entry at 0x401200, interior at 0x401201)
+    const helperCode = hex("90c3");
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));
+    const jsIdx = code.length;
+    code.push(...hex("7800"));
+    code.push(...hex("4889c3"));     // mov rbx, rax
+    code.push(0xe8, ...rel32(MAIN_VA + code.length, 5, helperVa + 1)); // call INTERIOR 0x401201!
+    code.push(...hex("4889df"));
+    code.push(...hex("48c7c600100000"));
+    code.push(0xe8, ...rel32(MAIN_VA + code.length, 5, MUNMAP_VA));
+    const errOff = code.length;
+    code[jsIdx + 1] = errOff - (jsIdx + 2);
+    code.push(...hex("31c0c3"));
+    const res = verifyAllocLiveness(
+      [
+        ...baseCatalogSpans(),
+        { span_id: "helper", kind: "authored", vaddr: helperVa, file_offset: 0x1200, bytes: helperCode },
+        { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code },
+      ],
+      X64,
+    );
+    assert.equal(res.ok, false, "direct call into interior of authored span must be refused");
+    if (!res.ok) assert.equal(res.code, "alloc-indirect-control-flow");
+  }
+
+  // 5. Finding 5: unchecked copy of mmap result (`r12 = rax`) survives `munmap(rbx, 4096)` —
+  //    checking `test r12, r12; js err` afterward MUST NOT resurrect the unmapped allocation!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4989c4"));     // mov r12, rax (unchecked copy!)
+    code.push(...hex("4885c0"));     // test rax, rax
+    const js1 = code.length;
+    code.push(...hex("7800"));       // js err
+    code.push(...hex("4889c7"));     // mov rdi, rax
+    code.push(...hex("48c7c600100000")); // mov rsi, 4096
+    code.push(0xe8, ...rel32(MAIN_VA + code.length, 5, MUNMAP_VA)); // munmap frees site!
+    code.push(...hex("4d85e4"));     // test r12, r12 (try to resurrect dead site via unchecked copy!)
+    const js2 = code.length;
+    code.push(...hex("7800"));       // js err
+    code.push(...hex("418b0424"));   // mov eax, [r12] (USE-AFTER-FREE if resurrected!)
+    const errOff = code.length;
+    code[js1 + 1] = errOff - (js1 + 2);
+    code[js2 + 1] = errOff - (js2 + 2);
+    code.push(...hex("31c0c3"));
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false, "checking unchecked copy after munmap must NOT resurrect freed allocation");
+    if (!res.ok) assert.ok(res.code === "alloc-use-after-free" || res.code === "alloc-ambiguous-base");
+  }
+
+  // 6. Finding 6: AArch64 in-place `sub x0, x0, x1` and `sub x0, x0, #16` MUST NOT be mistaken
+  //    for x86 self-subtraction zeroing `x0` and dropping its allocation tag!
+  {
+    const ARM64 = archById("linux-aarch64")!;
+    const u32le = (w: number): number[] => [w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff];
+    const arm64Bl = (fromVa: number, toVa: number): number[] => {
+      const disp = (toVa - fromVa) >> 2;
+      return u32le((0x94000000 | (disp & 0x03ffffff)) >>> 0);
+    };
+    const patchTbnz = (buf: number[], insnOff: number, targetOff: number): void => {
+      const disp = (targetOff - insnOff) >> 2;
+      const w = (0xb7f80000 | ((disp & 0x3fff) << 5)) >>> 0;
+      const b = u32le(w);
+      buf[insnOff] = b[0]!;
+      buf[insnOff + 1] = b[1]!;
+      buf[insnOff + 2] = b[2]!;
+      buf[insnOff + 3] = b[3]!;
+    };
+    const arm64CatalogSpans = (): AllocLivenessSpan[] => [
+      {
+        span_id: "catalog/sys/mmap@0.0.0",
+        kind: "catalog",
+        vaddr: MMAP_VA,
+        file_offset: 0x2000,
+        bytes: [...u32le(0xd2801bc8), ...u32le(0xd4000001), ...u32le(0xd65f03c0)],
+      },
+      {
+        span_id: "catalog/sys/munmap@0.0.0",
+        kind: "catalog",
+        vaddr: MUNMAP_VA,
+        file_offset: 0x2100,
+        bytes: [...u32le(0xd2801ae8), ...u32le(0xd4000001), ...u32le(0xd65f03c0)],
+      },
+    ];
+    const emitArm64MmapSetup = (startVa: number): number[] => {
+      const out: number[] = [];
+      out.push(...u32le(0xd2800000)); // movz x0, #0
+      out.push(...u32le(0xd2820001)); // movz x1, #4096
+      out.push(...u32le(0xd2800062)); // movz x2, #3
+      out.push(...u32le(0xd2800443)); // movz x3, #0x22
+      out.push(...u32le(0x92800004)); // movn x4, #0 (-1)
+      out.push(...u32le(0xd2800005)); // movz x5, #0
+      out.push(...arm64Bl(startVa + out.length, MMAP_VA));
+      return out;
+    };
+
+    // 6a. `sub x0, x0, x1` (in-place reg-reg subtraction where src1 != src2) must preserve taint!
+    {
+      const code: number[] = [];
+      code.push(...emitArm64MmapSetup(MAIN_VA));
+      const tbnzOff = code.length;
+      code.push(...u32le(0xb7f80000)); // tbnz x0, #63, err
+      code.push(...u32le(0xd2800201)); // movz x1, #16
+      code.push(...u32le(0xcb010000)); // sub x0, x0, x1  <-- MUST NOT zero x0!
+      code.push(...u32le(0xf9400002)); // ldr x2, [x0, #0] <-- OOB read before base!
+      patchTbnz(code, tbnzOff, code.length);
+      code.push(...u32le(0xd2800000));
+      code.push(...u32le(0xd65f03c0));
+      const res = verifyAllocLiveness(
+        [...arm64CatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+        ARM64,
+      );
+      assert.equal(res.ok, false, "ARM64 `sub x0, x0, x1` must NOT be treated as self-zeroing");
+      if (!res.ok) assert.equal(res.code, "alloc-ambiguous-base");
+    }
+
+    // 6b. `sub x0, x0, #16` (in-place immediate subtraction) must preserve pointer / refuse OOB!
+    {
+      const code: number[] = [];
+      code.push(...emitArm64MmapSetup(MAIN_VA));
+      const tbnzOff = code.length;
+      code.push(...u32le(0xb7f80000)); // tbnz x0, #63, err
+      code.push(...u32le(0xd1004000)); // sub x0, x0, #16 <-- MUST NOT zero x0!
+      code.push(...u32le(0xf9400002)); // ldr x2, [x0, #0] <-- OOB read at offset -16!
+      patchTbnz(code, tbnzOff, code.length);
+      code.push(...u32le(0xd2800000));
+      code.push(...u32le(0xd65f03c0));
+      const res = verifyAllocLiveness(
+        [...arm64CatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+        ARM64,
+      );
+      assert.equal(res.ok, false, "ARM64 `sub x0, x0, #16` must NOT be treated as self-zeroing");
+      if (!res.ok) assert.ok(res.code === "alloc-out-of-bounds" || res.code === "alloc-ambiguous-base");
+    }
+  }
+});

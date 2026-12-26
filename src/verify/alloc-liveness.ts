@@ -125,6 +125,7 @@ type BlockState = {
   readonly regs: Map<string, AbsRegVal>;
   readonly spills: Map<string, SpillEntry>;
   readonly live: Set<string>;
+  readonly unmapped: Set<string>;
   flagProd: FlagProducer | null;
 };
 
@@ -556,10 +557,13 @@ function cloneState(s: BlockState): BlockState {
   for (const [k, v] of s.spills.entries()) spills.set(k, v);
   const live = new Set<string>();
   for (const id of s.live) live.add(id);
+  const unmapped = new Set<string>();
+  for (const id of s.unmapped) unmapped.add(id);
   return {
     regs,
     spills,
     live,
+    unmapped,
     flagProd: s.flagProd,
   };
 }
@@ -662,6 +666,15 @@ function joinStates(prev: BlockState, incoming: BlockState): { next: BlockState;
     }
   }
 
+  const unmapped = new Set<string>();
+  for (const id of prev.unmapped) unmapped.add(id);
+  for (const id of incoming.unmapped) {
+    if (!unmapped.has(id)) {
+      unmapped.add(id);
+      changed = true;
+    }
+  }
+
   const allRegKeys = new Set<string>();
   for (const k of prev.regs.keys()) allRegKeys.add(k);
   for (const k of incoming.regs.keys()) allRegKeys.add(k);
@@ -698,7 +711,7 @@ function joinStates(prev: BlockState, incoming: BlockState): { next: BlockState;
       : null;
   if (prev.flagProd !== null && fp === null) changed = true;
 
-  return { next: { regs, spills, live, flagProd: fp }, changed };
+  return { next: { regs, spills, live, unmapped, flagProd: fp }, changed };
 }
 
 function isIndirectTransfer(insn: DecodedInsn): boolean {
@@ -805,6 +818,12 @@ function refineAllocReturnOnEdge(
 ): void {
   const val = state.regs.get(reg);
   if (val === undefined || val.kind !== "alloc_result") return;
+  if (state.unmapped.has(val.siteId)) {
+    // Once a site has been unmapped (or potentially unmapped by a callee), a surviving unchecked
+    // copy MUST NOT resurrect the allocation into `state.live`.
+    state.regs.set(reg, makeAmbiguousFrom(val));
+    return;
+  }
   const ptr: AbsRegVal = {
     kind: "alloc_ptr",
     siteId: val.siteId,
@@ -819,12 +838,34 @@ function refineAllocReturnOnEdge(
 }
 
 /**
+ * On the proved syscall-failure branch (e.g. `js err`, `jae err` after `cmp r, -4095`, or
+ * `tbnz x0, #63, err`), `mmap` returned `-errno` rather than a mapping, so `alloc_result`
+ * aliases of that failed `siteId` are scalar error codes (not allocation pointers).
+ */
+function clearAllocResultOnErrorEdge(state: BlockState, reg: string): void {
+  const val = state.regs.get(reg);
+  if (val === undefined || val.kind !== "alloc_result") return;
+  const failedSiteId = val.siteId;
+  for (const [k, v] of state.regs.entries()) {
+    if (v.kind === "alloc_result" && v.siteId === failedSiteId) {
+      state.regs.delete(k);
+    }
+  }
+  for (const [k, sp] of state.spills.entries()) {
+    if (sp.val.kind === "alloc_result" && sp.val.siteId === failedSiteId) {
+      state.spills.delete(k);
+    }
+  }
+}
+
+/**
  * Invalidates all existing aliases of `siteId` across registers and spills when `mmap@siteId`
  * re-executes (e.g., in a loop), preventing a prior iteration's dangling pointer from being
  * resurrected as live when the same `siteId` is re-added to `live`.
  */
 function invalidatePriorSiteAliases(state: BlockState, siteId: string): void {
   state.live.delete(siteId);
+  state.unmapped.delete(siteId);
   for (const [k, v] of state.regs.entries()) {
     if ((v.kind === "alloc_ptr" || v.kind === "alloc_result") && v.siteId === siteId) {
       state.regs.set(k, makeAmbiguousFrom(v));
@@ -832,6 +873,25 @@ function invalidatePriorSiteAliases(state: BlockState, siteId: string): void {
   }
   for (const [k, sp] of state.spills.entries()) {
     if ((sp.val.kind === "alloc_ptr" || sp.val.kind === "alloc_result") && sp.val.siteId === siteId) {
+      state.spills.set(k, { frameReg: sp.frameReg, disp: sp.disp, val: makeAmbiguousFrom(sp.val) });
+    }
+  }
+}
+
+/**
+ * Marks `siteId` as unmapped and converts every surviving `alloc_result` alias of `siteId`
+ * (in registers or spills) to dead/ambiguous so a later check can never resurrect `siteId`.
+ */
+function markSiteUnmappedAndKillResultAliases(state: BlockState, siteId: string): void {
+  state.live.delete(siteId);
+  state.unmapped.add(siteId);
+  for (const [k, v] of state.regs.entries()) {
+    if (v.kind === "alloc_result" && v.siteId === siteId) {
+      state.regs.set(k, makeAmbiguousFrom(v));
+    }
+  }
+  for (const [k, sp] of state.spills.entries()) {
+    if (sp.val.kind === "alloc_result" && sp.val.siteId === siteId) {
       state.spills.set(k, { frameReg: sp.frameReg, disp: sp.disp, val: makeAmbiguousFrom(sp.val) });
     }
   }
@@ -1200,6 +1260,19 @@ export function verifyAllocLiveness(
           bytesHex: insn.bytesHex,
         };
       }
+      if (insn.branchKind === "call" && insn.branchTarget !== null) {
+        const targetVa = item.span.vaddr + insn.branchTarget;
+        if (!spanByVaddr.has(targetVa)) {
+          return {
+            ok: false,
+            code: "alloc-indirect-control-flow",
+            message:
+              "alloc-liveness refuses direct call to interior or unknown target in " + item.span.span_id,
+            offset: item.span.file_offset + insn.offset,
+            bytesHex: insn.bytesHex,
+          };
+        }
+      }
     }
   }
 
@@ -1261,6 +1334,7 @@ export function verifyAllocLiveness(
       regs: new Map<string, AbsRegVal>(),
       spills: new Map<string, SpillEntry>(),
       live: new Set<string>(),
+      unmapped: new Set<string>(),
       flagProd: null,
     };
     blockIn.set(0, entryState);
@@ -1295,10 +1369,12 @@ export function verifyAllocLiveness(
       }
       const startIdx = worklist.shift() as number;
       const state = cloneState(blockIn.get(startIdx)!);
+      let blockTerminated = false;
 
       for (let i = startIdx; i < item.insns.length; i++) {
         if (i > startIdx && leaders.has(i)) {
           propagateTo(i, state);
+          blockTerminated = true;
           break;
         }
         const insn = item.insns[i]!;
@@ -1451,7 +1527,7 @@ export function verifyAllocLiveness(
                 bytesHex: insn.bytesHex,
               };
             }
-            state.live.delete(addrVal.siteId);
+            markSiteUnmappedAndKillResultAliases(state, addrVal.siteId);
             applyCallClobbers(arch, state, targetVa, writtenByVaddr, true);
             continue;
           }
@@ -1489,6 +1565,17 @@ export function verifyAllocLiveness(
             }
           }
           if (!noMunmapSet.has(targetVa)) {
+            const sitesToKill = new Set<string>();
+            for (const id of state.live) sitesToKill.add(id);
+            for (const rv of state.regs.values()) {
+              if (rv.kind === "alloc_ptr" || rv.kind === "alloc_result") sitesToKill.add(rv.siteId);
+            }
+            for (const sp of state.spills.values()) {
+              if (sp.val.kind === "alloc_ptr" || sp.val.kind === "alloc_result") sitesToKill.add(sp.val.siteId);
+            }
+            for (const id of sitesToKill) {
+              markSiteUnmappedAndKillResultAliases(state, id);
+            }
             state.live.clear();
           }
           taintAllAllocSpills(state.spills);
@@ -1497,7 +1584,8 @@ export function verifyAllocLiveness(
         }
 
         // 1b. Implicit-memory string instructions (`movs`/`stos`/`lods`/`cmps`/`scas`):
-        //     never allow touching a tracked allocation (and taint spills since writes may alias stack).
+        //     never allow touching a tracked allocation OR running while tracked stack spills
+        //     exist (since `lods`/`movs`/`cmps`/`scas` can reload spilled pointers and clear taint).
         if (isStringInstruction(insn)) {
           const strAlloc = insnReadsTrackedAlloc(arch, insn, state);
           if (strAlloc !== null) {
@@ -1505,6 +1593,18 @@ export function verifyAllocLiveness(
               ok: false,
               code: strAlloc.kind === "alloc_result" ? "alloc-unchecked-return" : "alloc-out-of-bounds",
               message: "string instruction " + insn.opName + " on tracked allocation is not bounded",
+              offset: absOff,
+              bytesHex: insn.bytesHex,
+            };
+          }
+          if (firstTrackedAllocInSpills(state.spills) !== null) {
+            return {
+              ok: false,
+              code: "alloc-ambiguous-base",
+              message:
+                "string instruction " +
+                insn.opName +
+                " while allocation spills exist may reload a spilled pointer without provenance",
               offset: absOff,
               bytesHex: insn.bytesHex,
             };
@@ -1786,6 +1886,7 @@ export function verifyAllocLiveness(
         if (insn.branchKind === "jmp" && insn.branchTarget !== null) {
           const tgtIdx = offsetToIdx.get(insn.branchTarget)!;
           propagateTo(tgtIdx, state);
+          blockTerminated = true;
           break;
         }
         if (insn.branchKind === "jcc" && insn.branchTarget !== null) {
@@ -1799,9 +1900,11 @@ export function verifyAllocLiveness(
             const testedReg = insn.srcReg !== null ? normReg(arch, insn.srcReg) : null;
             if (bit === 63 && testedReg !== null) {
               if (insn.opName === "tbnz") {
+                clearAllocResultOnErrorEdge(takenState, testedReg);
                 refineAllocReturnOnEdge(fallState, testedReg);
               } else {
                 refineAllocReturnOnEdge(takenState, testedReg);
+                clearAllocResultOnErrorEdge(fallState, testedReg);
               }
             }
           } else if (state.flagProd !== null) {
@@ -1809,27 +1912,43 @@ export function verifyAllocLiveness(
             if (fp.kind === "cmp_err") {
               // Unsigned comparisons ONLY against -4095 (0xfffffffffffff001): `jae` = error, `jb` = ok.
               if (cond === "ae" || cond === "nb" || cond === "nc" || cond === "hs" || cond === "cs" || cond === "hi") {
+                clearAllocResultOnErrorEdge(takenState, fp.reg);
                 refineAllocReturnOnEdge(fallState, fp.reg);
               } else if (cond === "b" || cond === "nae" || cond === "c" || cond === "lo" || cond === "cc" || cond === "ls") {
                 refineAllocReturnOnEdge(takenState, fp.reg);
+                clearAllocResultOnErrorEdge(fallState, fp.reg);
               }
             } else if (fp.kind === "test_self") {
               // 64-bit sign check (`test r64, r64` or `cmp r64, 0`): bit 63 set = error (`js`/`jl`).
               if (cond === "s" || cond === "l" || cond === "lt") {
+                clearAllocResultOnErrorEdge(takenState, fp.reg);
                 refineAllocReturnOnEdge(fallState, fp.reg);
               } else if (cond === "ns" || cond === "ge") {
                 refineAllocReturnOnEdge(takenState, fp.reg);
+                clearAllocResultOnErrorEdge(fallState, fp.reg);
               }
             }
           }
 
+          if (i + 1 >= item.insns.length) {
+            return {
+              ok: false,
+              code: "alloc-indirect-control-flow",
+              message: "conditional branch at end of authored span " + item.span.span_id + " falls through past span end",
+              offset: absOff,
+              bytesHex: insn.bytesHex,
+            };
+          }
+          propagateTo(i + 1, fallState);
           propagateTo(tgtIdx, takenState);
-          if (i + 1 < item.insns.length) propagateTo(i + 1, fallState);
+          blockTerminated = true;
           break;
         }
-        if (insn.branchKind === "ret" || insn.terminates) {
-          // Refuse returning a live or unchecked allocation pointer directly to an unverified caller.
-          if (insn.branchKind === "ret") {
+        const isRetInsn = insn.branchKind === "ret" || insn.opClass === "ret" || insn.opName === "ret";
+        if (isRetInsn || insn.terminates) {
+          // Refuse returning a tracked allocation pointer (in return register OR live/unchecked in
+          // any register/spill) to an unverified caller on BOTH x86-64 and AArch64.
+          if (isRetInsn) {
             const rv = state.regs.get(retReg);
             if (rv !== undefined && (rv.kind === "alloc_ptr" || rv.kind === "alloc_result")) {
               return {
@@ -1840,7 +1959,22 @@ export function verifyAllocLiveness(
                 bytesHex: insn.bytesHex,
               };
             }
+            for (const [reg, val] of state.regs.entries()) {
+              if (val.kind === "alloc_result" || (val.kind === "alloc_ptr" && state.live.has(val.siteId))) {
+                return {
+                  ok: false,
+                  code: "alloc-pointer-escape",
+                  message:
+                    "returning from span with live or unchecked allocation pointer in " +
+                    reg +
+                    " escapes liveness tracking",
+                  offset: absOff,
+                  bytesHex: insn.bytesHex,
+                };
+              }
+            }
           }
+          blockTerminated = true;
           break;
         }
 
@@ -1954,15 +2088,22 @@ export function verifyAllocLiveness(
           continue;
         }
 
-        // Self-zeroing: xor reg, reg / sub reg, reg
-        if (
-          (insn.opName === "xor" || insn.opName === "sub") &&
+        // Self-zeroing: ONLY genuine same-register reg-reg subtraction / XOR (zero immediate!):
+        // - x86-64: 2-operand `xor reg, reg` / `sub reg, reg` (`srcReg2 === null`, `srcReg === dstReg`)
+        // - AArch64: 3-operand `eor xD, xS, xS` / `sub xD, xS, xS` (`srcReg2 !== null`, `srcReg === srcReg2`)
+        // Never treat AArch64 `sub xN, xN, #imm` or `sub xN, xN, xM` as zeroing!
+        const isSelfZeroingOp =
+          (insn.opName === "xor" || insn.opName === "eor" || insn.opName === "sub") &&
           dstNorm !== null &&
           insn.srcReg !== null &&
-          normReg(arch, insn.srcReg) === dstNorm &&
+          insn.immediate === null &&
+          insn.immediateU32 === null &&
           insn.memAccess.length === 0 &&
-          (insn.opWidth === 32 || insn.opWidth === 64)
-        ) {
+          (insn.opWidth === 32 || insn.opWidth === 64) &&
+          (arch.id === "linux-aarch64"
+            ? insn.srcReg2 !== null && normReg(arch, insn.srcReg) === normReg(arch, insn.srcReg2)
+            : insn.srcReg2 === null && normReg(arch, insn.srcReg) === dstNorm);
+        if (isSelfZeroingOp) {
           state.regs.set(dstNorm, { kind: "const", value: 0 });
           continue;
         }
@@ -2103,6 +2244,16 @@ export function verifyAllocLiveness(
             state.regs.delete(normReg(arch, insn.writesRegs[w] as string));
           }
         }
+      }
+      if (!blockTerminated) {
+        const lastInsn = item.insns[item.insns.length - 1]!;
+        return {
+          ok: false,
+          code: "alloc-indirect-control-flow",
+          message: "authored span " + item.span.span_id + " falls through past its end without an explicit terminator",
+          offset: item.span.file_offset + lastInsn.offset,
+          bytesHex: lastInsn.bytesHex,
+        };
       }
     }
   }
