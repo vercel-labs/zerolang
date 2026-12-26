@@ -355,6 +355,36 @@ test("P3.3 zero trace-elf: sym:<name>[@hitN], --predict pass/fail, delta step co
     });
     assert.equal(widenRes.ok, false);
     assert.equal(widenRes.code, "syscall-exceeds-verified");
+
+    // 11. Review regression (PRRT_kwDOSejWrM7JH9EX / discussion_r5061223684):
+    // standalone zerolang-func-v2 project uses layout="standalone" (never fails with "elf-envelope"!).
+    const standProjDir = join(dir, "stand-proj");
+    const standElfPath = join(dir, "stand.elf");
+    const x64ExitCode = [0xb8, 0xe7, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05]; // mov eax, 231; xor edi, edi; syscall
+    const standElf = new Uint8Array(0x1040);
+    standElf.set([
+      0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+      ...u16(2), ...u16(62), ...u32(1), ...u64(0x401000), ...u64(64), ...u64(0),
+      ...u32(0), ...u16(64), ...u16(56), ...u16(1), ...u16(64), ...u16(0), ...u16(0),
+    ], 0);
+    standElf.set([...u32(1), ...u32(5), ...u64(0), ...u64(0x400000), ...u64(0x400000), ...u64(0x1040), ...u64(0x1040), ...u64(0x1000)], 64);
+    standElf.set(x64ExitCode, 0x1000);
+    writeFileSync(standElfPath, standElf);
+    const standCreate = runZero([
+      "create",
+      standProjDir,
+      "--target", "linux-x86_64",
+      "--abi", "zerolang-func-v2",
+      "--range", "entry:0:64",
+      "--leaf", "31 c0 c3",
+      "--allow-syscalls", "exit_group",
+    ]);
+    assert.equal(standCreate.status, 0, standCreate.stdout + standCreate.stderr);
+    const standRes = runTraceElf({
+      elfPath: standElfPath,
+      projectDir: standProjDir,
+    });
+    assert.notEqual(standRes.code, "elf-envelope", "zerolang-func-v2 project must use layout=standalone, never elf-envelope");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

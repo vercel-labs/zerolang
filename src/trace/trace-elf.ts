@@ -677,7 +677,13 @@ export function runTraceElf(opts: TraceElfOptions): TraceElfReport {
     if (opts.unverified !== true) {
       const imageBytes: number[] = [];
       for (let i = 0; i < elfBytes.length; i++) imageBytes.push(elfBytes[i]!);
-      const verdict = verifyElfAgainstProject(imageBytes, opts.projectDir!);
+      const resolvedLayout =
+        loaded.project.file.abi === "zerolang-func-v2" && loaded.project.file.ranges.length > 0
+          ? "standalone"
+          : undefined;
+      const verdict = verifyElfAgainstProject(imageBytes, opts.projectDir!, {
+        layout: resolvedLayout,
+      });
       if (verdict.status === "usage") {
         return { ok: false, code: "project-invalid", message: verdict.message, usage: true };
       }
