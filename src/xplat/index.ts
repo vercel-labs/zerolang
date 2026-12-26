@@ -351,6 +351,26 @@ export {
   type CatalogQualificationStatus,
 } from "./qualify-catalog.ts";
 export {
+  DARWIN_NO_SEATBELT_ISOLATION_BOUNDARY,
+  DARWIN_SEATBELT_ISOLATION_BOUNDARY,
+  LINUX_ISOLATION_BOUNDARY,
+  WIN32_ISOLATION_BOUNDARY,
+  classifyHostSlotCapability,
+  deriveDarwinSeatbeltOptions,
+  resolveXplatCapabilityPolicy,
+  summarizeHostSlotCapabilities,
+  type DeriveDarwinSeatbeltInput,
+  type DeriveDarwinSeatbeltResult,
+  type HostSlotCapabilityKind,
+  type XplatCapabilityPolicyFail,
+  type XplatCapabilityPolicyInput,
+  type XplatCapabilityPolicyOk,
+  type XplatCapabilityPolicyResult,
+  type XplatIsolationBoundaryAttestation,
+  type XplatIsolationBoundaryId,
+  type XplatSlotCapabilitySummary,
+} from "./capability-policy.ts";
+export {
   XPLAT_CLI_EXIT_OK,
   XPLAT_CLI_EXIT_REFUSED,
   XPLAT_CLI_EXIT_USAGE,

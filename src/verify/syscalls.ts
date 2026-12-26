@@ -42,6 +42,7 @@ function archNormalizeReg(arch: ArchDescriptor, name: string): string {
 
 export const SYSCALL_BYTES_HEX: string = "0f 05";
 export const SYSENTER_BYTES_HEX: string = "0f 34";
+export const INT80_BYTES_HEX: string = "cd 80";
 export const MAX_ALLOWED_SYSCALLS: number = 128;
 
 /**
@@ -54,6 +55,8 @@ export const ENVELOPE_PROVED_SYSCALLS: readonly string[] = ["read", "write", "ex
 const SYSCALL_FIRST: number = 0x0f;
 const SYSCALL_SECOND: number = 0x05;
 const SYSENTER_SECOND: number = 0x34;
+const INT80_FIRST: number = 0xcd;
+const INT80_SECOND: number = 0x80;
 
 /** Where one run of executable bytes came from. */
 export type ImageSpanKind = "envelope" | "authored" | "catalog" | "padding";
@@ -89,7 +92,7 @@ export type SyscallSite = {
   /** File offset of the syscall instruction bytes. */
   file_offset: number;
   bytes_hex: string;
-  encoding: "syscall" | "sysenter" | "svc" | "hvc" | "smc";
+  encoding: "syscall" | "sysenter" | "int80" | "svc" | "hvc" | "smc";
   allowed: boolean;
   side_effect_class: string | null;
   /** Proved constant syscall number when checked against a project `allowed_syscalls` allowlist. */
@@ -822,7 +825,9 @@ function isPureReturnSafeBody(insns: readonly DecodedInsn[], arch: ArchDescripto
           return false;
         }
       } else if (arch.id === "linux-aarch64") {
-        if (insn.opName !== "ret" || insn.srcReg !== "x30") {
+        const isPlainRet = insn.opName === "ret" && insn.srcReg === "x30";
+        const isPacRet = insn.opName === "retaa" || insn.opName === "retab";
+        if (!isPlainRet && !isPacRet) {
           return false;
         }
       } else {
@@ -844,7 +849,16 @@ function isPureReturnSafeBody(insns: readonly DecodedInsn[], arch: ArchDescripto
         return false;
       }
     } else if (arch.id === "linux-aarch64") {
-      if (writesRegister(arch, "x30", insn)) {
+      // PAC sign/authenticate instructions (`paciasp`/`pacibsp`/`autiasp`/`autibsp`) preserve
+      // entry `x30` identity (verified by strict PAC pairing + stack balance); any other write
+      // to `x30` (including `xpaclri`, `adr x30`, `mov x30`, `ldr x30`, or `bl`) could forge
+      // an arbitrary return target (e.g. a certified switch dispatch instruction).
+      const isPacSignOrAuth =
+        insn.opName === "paciasp" ||
+        insn.opName === "pacibsp" ||
+        insn.opName === "autiasp" ||
+        insn.opName === "autibsp";
+      if (!isPacSignOrAuth && writesRegister(arch, "x30", insn)) {
         return false;
       }
     } else {
@@ -1247,6 +1261,7 @@ function analyzeAuthoredSyscalls(
   proveConstants: boolean,
   certifiedIndirectJumpOffsets?: ReadonlySet<number>,
   decodeMemo?: SpanDecodeMemo,
+  standaloneMode: boolean = false,
 ): AuthoredSyscallAnalysis {
   const provedBySpan = new Map<string, Map<number, number | null>>();
   const startsBySpan = new Map<string, Set<number>>();
@@ -1465,25 +1480,46 @@ function analyzeAuthoredSyscalls(
     }
   }
 
-  /* A return instruction transfers control to an address this scan does not see. The risk
-   * exists whenever there is an authored syscall a return could enter with a bypassed constant,
-   * and whenever a trusted span holds an audited syscall site a return could enter with
-   * registers the audit never described. Only an image with neither can skip the check. */
-  if (proveConstants || hasTrustedSpan) {
-    // Enforce return-target soundness: any return instruction can transfer control to an
-    // attacker-chosen syscall site (bypassing constant setup, or the audited entry) unless its
-    // entire span is entered exclusively via direct `call`/`bl` at offset 0 and never modifies
-    // the return address (`[rsp]` on x86-64, `x30` on AArch64).
+  /* A return instruction transfers control to an address this scan does not see. Enforce
+   * return-target soundness unconditionally on every architecture (both x86-64 and AArch64):
+   * - On x86-64, a forged return can land on mid-instruction operand bytes (e.g. hidden `int 0x80`)
+   *   or a stack-writing span can `jmp`/fall-through into a pure `ret` span.
+   * - On AArch64, overwriting `x30` and executing `ret` can jump directly to any aligned
+   *   instruction, including a certified switch's indirect-dispatch `br xN` (bypassing bounds checks).
+   * Therefore, every span containing a return must preserve the hardware return address (`[rsp]`
+   * on x86-64, `x30` on AArch64), AND every transitive non-call predecessor reaching it via
+   * cross-span jumps or fallthrough must also leave the return address untouched. */
+  {
     const hasCallToStart = new Set<string>();
     const hasUnsafeReturnEntry = new Set<string>();
+    const nonCallPreds = new Map<string, Set<string>>();
+    const decodedById = new Map<string, { span: SyscallSpan; insns: readonly DecodedInsn[]; firstRetOffset: number | null }>();
+    const addNonCallPred = (dstId: string, srcId: string): void => {
+      let set = nonCallPreds.get(dstId);
+      if (set === undefined) {
+        set = new Set<string>();
+        nonCallPreds.set(dstId, set);
+      }
+      set.add(srcId);
+    };
     /* The program entry is recorded apart from an entry some transfer creates: the loader
      * starts it with the initial stack (`argc` on x86-64, `x30` on AArch64), so a pure body
      * keeps whatever that stack holds, which is never an address in this image. */
     const hasEntryPoint = new Set<string>();
     for (let s = 0; s < allDecoded.length; s++) {
       const item = allDecoded[s]!;
+      decodedById.set(item.span.span_id, item);
       if (item.span.allowed_edges !== undefined && item.span.allowed_edges.length > 0) {
-        hasUnsafeReturnEntry.add(item.span.span_id);
+        const onlyEntryStart =
+          !proveConstants &&
+          !hasTrustedSpan &&
+          entryVaddr !== undefined &&
+          entryVaddr === item.span.vaddr &&
+          item.span.allowed_edges.length === 1 &&
+          item.span.allowed_edges[0] === 0;
+        if (!onlyEntryStart) {
+          hasUnsafeReturnEntry.add(item.span.span_id);
+        }
       }
       if (
         entryVaddr !== undefined &&
@@ -1504,6 +1540,7 @@ function analyzeAuthoredSyscalls(
           last !== null && (last.terminates || last.branchKind === "jmp" || isReturnInsn(last));
         if (stopsFallthrough === false) {
           hasUnsafeReturnEntry.add(curr.span.span_id);
+          addNonCallPred(curr.span.span_id, prev.span.span_id);
         }
       }
     }
@@ -1527,10 +1564,38 @@ function analyzeAuthoredSyscalls(
             hasCallToStart.add(dst.span.span_id);
           } else {
             hasUnsafeReturnEntry.add(dst.span.span_id);
+            addNonCallPred(dst.span.span_id, src.span.span_id);
           }
         }
       }
     }
+    const pureSpanCache = new Map<string, boolean>();
+    const isSpanPureReturnSafe = (spanId: string): boolean => {
+      const cached = pureSpanCache.get(spanId);
+      if (cached !== undefined) return cached;
+      const rec = decodedById.get(spanId);
+      const ok = rec !== undefined && isPureReturnSafeBody(rec.insns, arch);
+      pureSpanCache.set(spanId, ok);
+      return ok;
+    };
+    const allNonCallPredsPure = (startSpanId: string): string | null => {
+      const visited = new Set<string>([startSpanId]);
+      const queue: string[] = [startSpanId];
+      while (queue.length > 0) {
+        const cur = queue.pop() as string;
+        const preds = nonCallPreds.get(cur);
+        if (preds === undefined) continue;
+        for (const predId of preds) {
+          if (visited.has(predId)) continue;
+          visited.add(predId);
+          if (!isSpanPureReturnSafe(predId)) {
+            return predId;
+          }
+          queue.push(predId);
+        }
+      }
+      return null;
+    };
     for (let s = 0; s < allDecoded.length; s++) {
       const item = allDecoded[s]!;
       if (item.firstRetOffset === null) {
@@ -1595,11 +1660,14 @@ function analyzeAuthoredSyscalls(
           callOnlyEntry = called && reachedByTransfer === false;
         }
       }
-      /* The body rule is the same with and without an allowlist: a return is only sound in a
-       * call-only span that cannot touch the return address, so the span may not call, write
-       * memory or the stack pointer, or issue a syscall. */
-      const pureBody: boolean = isPureReturnSafeBody(item.insns, arch);
-      if (callOnlyEntry === false || pureBody === false) {
+      /* The body rule is the same with and without an allowlist: a return is only sound when
+       * the span cannot touch the return address AND (for syscall-free images) every non-call
+       * cross-span jump/fallthrough predecessor reaching it also leaves the return slot untouched. */
+      const pureBody: boolean = isSpanPureReturnSafe(item.span.span_id);
+      const requireCallOnly = proveConstants || hasTrustedSpan;
+      const unsafePredId = !requireCallOnly ? allNonCallPredsPure(item.span.span_id) : null;
+      const nonCallEntryUnsafe = !requireCallOnly && unsafePredId !== null;
+      if ((requireCallOnly && callOnlyEntry === false) || pureBody === false || nonCallEntryUnsafe) {
         return {
           provedBySpan,
           globalBlockReason:
@@ -1607,7 +1675,11 @@ function analyzeAuthoredSyscalls(
             " in " + item.span.kind + " " + item.span.span_id +
             (proveConstants
               ? " prevents proving constant syscall numbers"
-              : " could enter a catalog or envelope syscall site at an interior offset"),
+              : hasTrustedSpan
+                ? " could enter a catalog or envelope syscall site at an interior offset"
+                : unsafePredId !== null
+                  ? " is reachable via non-call jump/fallthrough from " + unsafePredId + " which may modify the return address"
+                  : " could transfer control to an unverified return target"),
         };
       }
     }
@@ -1933,6 +2005,7 @@ export function syscallPolicy(
   entryVaddr?: number,
   certifiedIndirectJumpOffsets?: ReadonlySet<number>,
   decodeMemo?: SpanDecodeMemo,
+  standaloneMode: boolean = false,
 ): SyscallPolicyResult {
   const sites: SyscallSite[] = [];
   let refusal: SyscallPolicyRefusal | null = null;
@@ -1976,6 +2049,7 @@ export function syscallPolicy(
       allowedSet.size > 0,
       certifiedIndirectJumpOffsets,
       decodeMemo,
+      standaloneMode,
     );
   if (analysis.globalBlockReason !== null) {
     return {
@@ -1991,35 +2065,37 @@ export function syscallPolicy(
   const syscallRegName = arch.id === "linux-aarch64" ? "x8" : "rax";
   const provedTrustedBySpan = proveTrustedSpanSyscalls(ordered, arch, decodeMemo);
 
-  // Partition sorted spans into maximal runs that are contiguous in the file and in
-  // memory, and scan each run's concatenated bytes while tracking which span owns each
-  // byte. Two ranges that touch in the file but sit in different load segments are not
-  // adjacent when the image runs, so a pair split across them is not an encoding.
+  // Partition spans sorted by virtual address into maximal runs that are contiguous in
+  // virtual memory, and scan each run's concatenated bytes while tracking which span and
+  // file offset own each byte. Two executable segments that sit at non-adjacent file offsets
+  // still execute back-to-back when mapped adjacently in virtual memory, so scanning in
+  // virtual-address order catches any `syscall`, `sysenter`, `int 0x80`, or `svc` split
+  // across segment boundaries.
+  const vaddrOrdered = ordered.slice().sort((a, b) => a.vaddr - b.vaddr || a.file_offset - b.file_offset);
   let idx = 0;
-  while (idx < ordered.length) {
-    const firstSpan = ordered[idx] as SyscallSpan;
-    const runStart = firstSpan.file_offset;
+  while (idx < vaddrOrdered.length) {
+    const firstSpan = vaddrOrdered[idx] as SyscallSpan;
     const runBytes: number[] = [];
     const runOwners: SyscallSpan[] = [];
-    let runEnd = runStart;
+    const runFileOffsets: number[] = [];
     let runEndVaddr = firstSpan.vaddr;
 
-    while (idx < ordered.length) {
-      const span = ordered[idx] as SyscallSpan;
-      if (runBytes.length > 0 && (span.file_offset !== runEnd || span.vaddr !== runEndVaddr)) {
+    while (idx < vaddrOrdered.length) {
+      const span = vaddrOrdered[idx] as SyscallSpan;
+      if (runBytes.length > 0 && span.vaddr !== runEndVaddr) {
         break;
       }
       for (let b = 0; b < span.bytes.length; b++) {
         runBytes.push(span.bytes[b] as number);
         runOwners.push(span);
+        runFileOffsets.push(span.file_offset + b);
       }
-      runEnd = span.file_offset + span.bytes.length;
       runEndVaddr = span.vaddr + span.bytes.length;
       idx++;
     }
 
     if (arch.id === "linux-aarch64") {
-      const step = firstSpan.vaddr % 4 === 0 && runStart % 4 === 0 ? 4 : 1;
+      const step = firstSpan.vaddr % 4 === 0 ? 4 : 1;
       for (let i = 0; i + 3 < runBytes.length; i += step) {
         const b0 = runBytes[i] as number;
         const b1 = runBytes[i + 1] as number;
@@ -2036,7 +2112,7 @@ export function syscallPolicy(
           firstOwner !== (runOwners[i + 1] as SyscallSpan) ||
           firstOwner !== (runOwners[i + 2] as SyscallSpan) ||
           firstOwner !== lastOwner;
-        const fileOffset = runStart + i;
+        const fileOffset = runFileOffsets[i] as number;
         const hex = toHex([b0, b1, b2, b3]);
         const encoding: "svc" | "hvc" | "smc" =
           masked === 0xd4000001 ? "svc" : masked === 0xd4000002 ? "hvc" : "smc";
@@ -2164,17 +2240,46 @@ export function syscallPolicy(
     }
 
     for (let i = 0; i + 1 < runBytes.length; i++) {
-      if ((runBytes[i] as number) !== SYSCALL_FIRST) {
-        continue;
-      }
+      const first = runBytes[i] as number;
       const second = runBytes[i + 1] as number;
-      if (second !== SYSCALL_SECOND && second !== SYSENTER_SECOND) {
+      const isInt80 = first === INT80_FIRST && second === INT80_SECOND;
+      const isSyscallOrSysenter = first === SYSCALL_FIRST && (second === SYSCALL_SECOND || second === SYSENTER_SECOND);
+      if (!isInt80 && !isSyscallOrSysenter) {
         continue;
       }
       const firstOwner = runOwners[i] as SyscallSpan;
       const secondOwner = runOwners[i + 1] as SyscallSpan;
       const straddles = firstOwner !== secondOwner;
-      const fileOffset = runStart + i;
+      const fileOffset = runFileOffsets[i] as number;
+
+      if (isInt80) {
+        sites.push({
+          span_id: firstOwner.span_id,
+          span_kind: firstOwner.kind,
+          file_offset: fileOffset,
+          bytes_hex: INT80_BYTES_HEX,
+          encoding: "int80",
+          allowed: false,
+          side_effect_class: null,
+        });
+        if (refusal === null) {
+          const where = straddles
+            ? "straddling " + describeSpan(firstOwner) + " and " + describeSpan(secondOwner)
+            : "in " + describeSpan(firstOwner);
+          refusal = {
+            ok: false,
+            code: "elf-syscall",
+            message:
+              "compat syscall interrupt int 0x80 (" + INT80_BYTES_HEX + ") at image offset " +
+              String(fileOffset) + " " + where + "; no zerolang image may contain it",
+            offset: fileOffset,
+            bytesHex: INT80_BYTES_HEX,
+            violatedInvariant: "syscall policy",
+            sites,
+          };
+        }
+        continue;
+      }
 
       if (second === SYSCALL_SECOND) {
         let allowed = straddles === false && allowsRawSyscall(firstOwner);
