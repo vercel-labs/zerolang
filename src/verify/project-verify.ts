@@ -172,6 +172,7 @@ export type ProjectLintSummary = {
 export type ProjectVerifyReport = {
   ok: boolean;
   code: string;
+  verdict?: "verified" | "verified_with_waivers" | "rejected";
   message: string;
   project: string;
   target: string;
@@ -184,6 +185,7 @@ export type ProjectVerifyReport = {
   ranges: RangeVerifySummary[];
   cached_ranges: number;
   verified_ranges: number;
+  waived_ranges?: number;
   audit: AuditReport | null;
   lint: ProjectLintSummary;
 };
@@ -1764,11 +1766,21 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     });
   }
 
+  let waivedRangesCount = 0;
+  for (let i = 0; i < rangeSummaries.length; i++) {
+    const rs = rangeSummaries[i]!;
+    if (rs.waived_by !== null || (rs.waivers !== undefined && rs.waivers.length > 0)) {
+      waivedRangesCount += 1;
+    }
+  }
+  const hasWaivers = waivedRangesCount > 0 || waivedFacts.length > 0;
   return withProvedFields({
     ok: true,
-    code: "verified",
+    code: hasWaivers ? "verified-with-waivers" : "verified",
+    verdict: hasWaivers ? "verified_with_waivers" : "verified",
     message:
-      "project verified (" + String(verifiedCount) + " verified, " +
+      (hasWaivers ? "project verified with waivers (" : "project verified (") +
+      String(verifiedCount) + " verified, " +
       String(cachedCount) + " cached, " + String(audit.total_exceptions) + " exception(s))",
     project: project.dir,
     target: project.file.target,
@@ -1778,6 +1790,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     ranges: rangeSummaries,
     cached_ranges: cachedCount,
     verified_ranges: verifiedCount,
+    waived_ranges: waivedRangesCount,
     audit,
     lint: lintSummary,
   });
