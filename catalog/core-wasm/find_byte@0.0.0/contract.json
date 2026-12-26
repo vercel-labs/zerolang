@@ -1,0 +1,53 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "core-wasm/find_byte",
+  "version": "0.0.0",
+  "target": "wasm32-core",
+  "isa_profile": "zerolang-wasm32-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:238bbd16b727a8075c48503a1062568ca23a4c3f79d9d25db4afc5f0ca6c7e69",
+  "code_bytes": 110,
+  "export": "find_byte",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "buf",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "len",
+        "type": "i32"
+      },
+      {
+        "index": 2,
+        "name": "needle",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "index",
+        "type": "i32"
+      }
+    ],
+    "entry_preconditions": {
+      "ptr_param": 0,
+      "len_param": 1,
+      "max_len": 4096,
+      "ptr_align": 1
+    }
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": 4096
+  }
+}

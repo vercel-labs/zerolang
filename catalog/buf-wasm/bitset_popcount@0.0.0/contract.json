@@ -1,0 +1,48 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "buf-wasm/bitset_popcount",
+  "version": "0.0.0",
+  "target": "wasm32-core",
+  "isa_profile": "zerolang-wasm32-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:30b6256194b449b8c6e36f6a9fe8ed37c7c81e4b26081d0f3add21dc2a52fcd4",
+  "code_bytes": 104,
+  "export": "bitset_popcount",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "buf",
+        "type": "i32"
+      },
+      {
+        "index": 1,
+        "name": "len",
+        "type": "i32"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "bits",
+        "type": "i32"
+      }
+    ],
+    "entry_preconditions": {
+      "ptr_param": 0,
+      "len_param": 1,
+      "max_len": 4096,
+      "ptr_align": 1
+    }
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": 4096
+  }
+}

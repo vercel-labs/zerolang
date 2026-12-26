@@ -1057,12 +1057,15 @@ export function flagsMention(flags: FlagFact | null, reg: number): boolean {
 }
 
 /**
- * Tightens every interval against the state's own length bounds, and records the
- * length-relative bounds a value carries. A value provably no larger than lenLo - 1
- * is recorded as at most L - 1, which is what lets a scan stay inside the input.
+ * Tightens every interval against the state's own length bounds in place on a caller-owned
+ * private `FlowState` copy, and records the length-relative bounds a value carries.
+ *
+ * Note: `normalizeState` is NOT idempotent (e.g., clamping `lo`/`hi` to a constant or rounding
+ * by `align` in pass 1 can unlock a tighter `pow2AlignOfConst` or `maxMinusLen` in pass 2).
+ * Only callers that own a fresh private copy (such as `applyInsn`'s `next`) may call this
+ * directly; shared edges such as `deliver()` must keep calling `normalizeState`.
  */
-export function normalizeState(state: FlowState): FlowState {
-  const next = copyState(state);
+export function normalizeStateInPlace(next: FlowState): FlowState {
   if (next.lenLo > next.lenHi) {
     return next;
   }
@@ -1164,6 +1167,15 @@ export function normalizeState(state: FlowState): FlowState {
     }
   }
   return next;
+}
+
+/**
+ * Tightens every interval against the state's own length bounds, and records the
+ * length-relative bounds a value carries. A value provably no larger than lenLo - 1
+ * is recorded as at most L - 1, which is what lets a scan stay inside the input.
+ */
+export function normalizeState(state: FlowState): FlowState {
+  return normalizeStateInPlace(copyState(state));
 }
 
 export function copyState(state: FlowState): FlowState {

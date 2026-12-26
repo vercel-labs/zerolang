@@ -1,0 +1,50 @@
+0000: 00 61 73 6d                                                                      ; magic \0asm
+0004: 01 00 00 00                                                                      ; version 1
+0008: 01 09                                                                            ; type section, 9 bytes
+000a: 01 60 04 7f 7f 7f 7f 01 7f                                                       ; 1 type: (i32, i32, i32, i32) -> (i32)
+0013: 03 02                                                                            ; function section, 2 bytes
+0015: 01 00                                                                            ; 1 function, type 0
+0017: 05 04                                                                            ; memory section, 4 bytes
+0019: 01 01 01 01                                                                      ; 1 memory, min 1, max 1
+001d: 07 1e                                                                            ; export section, 30 bytes
+001f: 02 06 6d 65 6d 6f 72 79 02 00                                                    ; export "memory" -> mem 0
+0029: 11 64 6f 74 5f 72 6f 77 5f 71 34 5f 30 5f 71 38 5f 30 00 00                      ; export "dot_row_q4_0_q8_0" -> func 0
+003d: 0a b4 03                                                                         ; code section, 436 bytes
+0040: 01 b1 03                                                                         ; 1 body, 433 bytes
+0043: 02 07 7f 07 7b                                                                   ; locals: 4..10 i32 (i,wp,xp,op,we,xe,oe), 11..17 v128
+0048: 20 03 45 04 40 41 00 0f 0b                                                       ; if nb == 0 return 0
+0051: 20 03 41 80 08 4b 04 40 41 01 0f 0b                                              ; if nb >u 1024 return 1
+005d: 20 00 41 80 80 04 20 03 41 12 6c 6b 4b 04 40 41 01 0f 0b                         ; if w_ptr >u 65536 - nb*18 return 1
+0070: 20 01 41 80 80 04 20 03 41 22 6c 6b 4b 04 40 41 01 0f 0b                         ; if x_ptr >u 65536 - nb*34 return 1
+0083: 20 02 41 80 80 04 20 03 41 04 6c 6b 4b 04 40 41 01 0f 0b                         ; if out_ptr >u 65536 - nb*4 return 1
+0096: 20 00 20 03 41 12 6c 6a 21 08                                                    ; w_end = w_ptr + nb*18
+00a0: 20 01 20 03 41 22 6c 6a 21 09                                                    ; x_end = x_ptr + nb*34
+00aa: 20 02 20 03 41 04 6c 6a 21 0a                                                    ; out_end = out_ptr + nb*4
+00b4: 20 02 20 08 49 20 00 20 0a 49 71 04 40 41 01 0f 0b                               ; if out_ptr <u w_end & w_ptr <u out_end return 1
+00c5: 20 02 20 09 49 20 01 20 0a 49 71 04 40 41 01 0f 0b                               ; if out_ptr <u x_end & x_ptr <u out_end return 1
+00d6: 20 00 21 05 20 01 21 06 20 02 21 07                                              ; wp = w_ptr, xp = x_ptr, op = out_ptr
+00e2: 03 40                                                                            ; loop
+00e4: 20 05 41 ee ff 03 4b 04 40 41 01 0f 0b                                           ; if wp >u 65518 return 1
+00f1: 20 06 41 de ff 03 4b 04 40 41 01 0f 0b                                           ; if xp >u 65502 return 1
+00fe: 20 07 41 fc ff 03 4b 04 40 41 01 0f 0b                                           ; if op >u 65532 return 1
+010b: 20 05 fd 00 00 02 22 0b                                                          ; qs = v128.load(wp + 2)
+0113: 41 0f fd 0f fd 4e 21 0c                                                          ; qlo = qs & splat(0x0f)
+011b: 20 0b 41 04 fd 6d 21 0d                                                          ; qhi = i8x16.shr_u(qs, 4)
+0123: 20 06 fd 00 00 02 21 0e                                                          ; xlo = v128.load(xp + 2)
+012b: 20 06 fd 00 00 12 21 0f                                                          ; xhi = v128.load(xp + 18)
+0133: 20 0c fd 89 01 20 0e fd 87 01 fd ba 01                                           ; d0 = dot(ext_lo_u(qlo), ext_lo_s(xlo))
+0140: 20 0c fd 8a 01 20 0e fd 88 01 fd ba 01 fd ae 01                                  ; d0 += dot(ext_hi_u(qlo), ext_hi_s(xlo))
+0150: 20 0d fd 89 01 20 0f fd 87 01 fd ba 01 fd ae 01                                  ; d0 += dot(ext_lo_u(qhi), ext_lo_s(xhi))
+0160: 20 0d fd 8a 01 20 0f fd 88 01 fd ba 01 fd ae 01 21 10                            ; acc = d0 + dot(ext_hi_u(qhi), ext_hi_s(xhi))
+0172: 20 0e fd 7c 20 0f fd 7c fd 8e 01 fd 7e 41 03 fd ab 01 21 11                      ; xsum8 = (extadd_s(extadd_s(xlo)+extadd_s(xhi))) << 3
+0186: 20 10 20 11 fd b1 01 22 10                                                       ; acc = acc - xsum8
+018f: 20 10 20 10 fd 0d 04 05 06 07 00 01 02 03 0c 0d 0e 0f 08 09 0a 0b fd ae 01 22 10 ; swap pairs & add
+01aa: 20 10 20 10 fd 0d 08 09 0a 0b 0c 0d 0e 0f 00 01 02 03 04 05 06 07 fd ae 01       ; swap halves & add
+01c3: fd 1b 00                                                                         ; lane0 = i32x4.extract_lane 0
+01c6: 21 08                                                                            ; save dot in local 8
+01c8: 20 07 20 08 36 02 00                                                             ; i32.store(op, dot)
+01cf: 20 05 41 12 6a 21 05                                                             ; wp += 18
+01d6: 20 06 41 22 6a 21 06                                                             ; xp += 34
+01dd: 20 07 41 04 6a 21 07                                                             ; op += 4
+01e4: 20 04 41 01 6a 22 04 20 03 49 0d 00 0b                                           ; i += 1; br_if loop (i <u nb); end
+01f1: 41 00 0b                                                                         ; return 0, end

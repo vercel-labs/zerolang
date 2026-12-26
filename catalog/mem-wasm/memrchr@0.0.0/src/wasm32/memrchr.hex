@@ -1,0 +1,31 @@
+0000: 00 61 73 6d                   ; magic \0asm
+0004: 01 00 00 00                   ; version 1
+0008: 01 08                         ; type section
+000a: 01 60 03 7f 7f 7f 01 7f       ; (i32, i32, i32) -> i32
+0012: 03 02                         ; function section
+0014: 01 00                         ; 1 func: type 0
+0016: 05 04                         ; memory section
+0018: 01 01 01 01                   ; 1 mem: min=1 max=1
+001c: 07 14                         ; export section
+001e: 02                            ; 2 exports
+001f: 06 6d 65 6d 6f 72 79 02 00    ; export "memory" mem 0
+0028: 07 6d 65 6d 72 63 68 72 00 00 ; export "memrchr" func 0
+0032: 0a 47                         ; code section
+0034: 01                            ; 1 body
+0035: 45                            ; body size
+0036: 01 02 7f                      ; 2 i32 locals: 3=i, 4=idx
+0039: 20 02 41 ff 01 71 21 02       ; needle &= 0xff
+0041: 02 40                         ; block $done
+0043: 03 40                         ; loop $scan
+0045: 20 03 20 01 4f 0d 01          ; i >=u len break $done
+004c: 20 01 41 01 6b 20 03 6b 22 04 ; idx = len - 1 - i
+0056: 20 01 4f 0d 01                ; idx >=u len break $done
+005b: 20 00 20 04 6a 2d 00 00       ; buf[idx]
+0063: 20 02 46                      ; == needle
+0066: 04 40 20 04 0f 0b             ; found yield idx
+006c: 20 03 41 01 6a 21 03          ; i += 1
+0073: 0c 00                         ; br $scan
+0075: 0b                            ; end loop
+0076: 0b                            ; end block
+0077: 41 7f 0f                      ; yield -1
+007a: 0b                            ; end

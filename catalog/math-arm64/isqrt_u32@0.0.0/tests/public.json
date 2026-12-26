@@ -1,0 +1,135 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {},
+      "params": {
+        "n": 0
+      },
+      "returns": {
+        "root": 0
+      }
+    },
+    {
+      "name": "one",
+      "buffers": {},
+      "params": {
+        "n": 1
+      },
+      "returns": {
+        "root": 1
+      }
+    },
+    {
+      "name": "two",
+      "buffers": {},
+      "params": {
+        "n": 2
+      },
+      "returns": {
+        "root": 1
+      }
+    },
+    {
+      "name": "three",
+      "buffers": {},
+      "params": {
+        "n": 3
+      },
+      "returns": {
+        "root": 1
+      }
+    },
+    {
+      "name": "four",
+      "buffers": {},
+      "params": {
+        "n": 4
+      },
+      "returns": {
+        "root": 2
+      }
+    },
+    {
+      "name": "fifteen",
+      "buffers": {},
+      "params": {
+        "n": 15
+      },
+      "returns": {
+        "root": 3
+      }
+    },
+    {
+      "name": "sixteen",
+      "buffers": {},
+      "params": {
+        "n": 16
+      },
+      "returns": {
+        "root": 4
+      }
+    },
+    {
+      "name": "ninety_nine",
+      "buffers": {},
+      "params": {
+        "n": 99
+      },
+      "returns": {
+        "root": 9
+      }
+    },
+    {
+      "name": "hundred",
+      "buffers": {},
+      "params": {
+        "n": 100
+      },
+      "returns": {
+        "root": 10
+      }
+    },
+    {
+      "name": "one_million",
+      "buffers": {},
+      "params": {
+        "n": 1000000
+      },
+      "returns": {
+        "root": 1000
+      }
+    },
+    {
+      "name": "below_65535_sq",
+      "buffers": {},
+      "params": {
+        "n": 4294836224
+      },
+      "returns": {
+        "root": 65534
+      }
+    },
+    {
+      "name": "exact_65535_sq",
+      "buffers": {},
+      "params": {
+        "n": 4294836225
+      },
+      "returns": {
+        "root": 65535
+      }
+    },
+    {
+      "name": "u32_max",
+      "buffers": {},
+      "params": {
+        "n": 4294967295
+      },
+      "returns": {
+        "root": 65535
+      }
+    }
+  ]
+}
