@@ -218,15 +218,17 @@ test("P5.2 LSP: documentSymbol and read-only completion expose labels, spans, WA
   });
   assert.deepEqual(compHex[0]!["result"], []);
 
-  // 5. WASM documentSymbol exposes decoded section symbols
+  // 5. WASM documentSymbol exposes decoded section symbols AND user labels, and label completion works on `; target: wasm32`
   const wasmUri = "file:///tmp/p52-wasm-sym.hex";
   const wasmSrc = [
     "; target: wasm32",
+    "; wasm_entry:",
     "00 61 73 6d 01 00 00 00",
     "01 05 01 60 00 01 7f",
     "03 02 01 00",
     "07 05 01 01 66 00 00",
     "0a 06 01 04 00 41 2a 0b",
+    "; call wa",
     "",
   ].join("\n");
   send(state, {
@@ -241,6 +243,17 @@ test("P5.2 LSP: documentSymbol and read-only completion expose labels, spans, WA
     params: { textDocument: { uri: wasmUri } },
   });
   const wasmSymNames = (wasmSymsRes[0]!["result"] as JsonObject[]).map((s) => s["name"]);
+  assert.ok(wasmSymNames.includes("wasm_entry"), `expected label symbol 'wasm_entry' in ${JSON.stringify(wasmSymNames)}`);
+  assert.ok(wasmSymNames.includes("section.type"), `expected 'section.type' section symbol in ${JSON.stringify(wasmSymNames)}`);
+  assert.ok(wasmSymNames.includes("section.code"), `expected 'section.code' section symbol in ${JSON.stringify(wasmSymNames)}`);
+  const wasmCompRes = send(state, {
+    jsonrpc: "2.0",
+    id: 240,
+    method: "textDocument/completion",
+    params: { textDocument: { uri: wasmUri }, position: { line: 7, character: 9 } },
+  });
+  const wasmCompLabels = (wasmCompRes[0]!["result"] as JsonObject[]).map((i) => i["label"]);
+  assert.ok(wasmCompLabels.includes("wasm_entry"), `expected label completion 'wasm_entry' on wasm32 doc, got ${JSON.stringify(wasmCompLabels)}`);
   // 6. Negative (PRRT_kwDOSejWrM7JAZfW): leading whitespace on a byte-bearing line must NOT suggest `; directive`
   //    (inserting `;` before existing hex bytes would comment them out of the parsed program).
   const indentUri = "file:///tmp/p52-indent.hex";

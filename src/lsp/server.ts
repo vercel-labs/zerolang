@@ -305,7 +305,7 @@ function publishFor(state: ServerState, uri: string, write: Writer, saved = fals
   }
   const unsupportedWasm = unsupportedWasmTargetForDocument(document.text);
   if (unsupportedWasm !== null) {
-    document.map = null;
+    document.map = undefined;
     const unsupportedDiag: Diagnostic = {
       range: {
         start: { line: unsupportedWasm.line, character: 0 },
