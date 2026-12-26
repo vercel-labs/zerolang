@@ -3103,6 +3103,7 @@ function verifyFunctionBody(
   workerOnly: boolean = false,
   entryPrecondition: WasmEntryAbiPrecondition | null = null,
   allowBoundedMemoryGrow: boolean = false,
+  allowRelaxedSimd: boolean = false,
 ): { ok: true; facts: WasmLeafFacts } | { ok: false; failure: Failure } {
   const allowSimd = profile.simd;
   const allowThreads = profile.threads === true;
@@ -5557,6 +5558,19 @@ const MAX_LOOP_BACK_EDGES = 256;
           popExpect(VAL_V128, insn);
           popExpect(VAL_V128, insn);
           if (failure === null) push(VAL_V128, makeTop(), insn);
+        } else if (allowRelaxedSimd && sub >= 0x100 && sub <= 0x113) {
+          // Opt-in Relaxed SIMD (W3C Core 3.0, 11 Dec 2026 CRD): all 20 ops are non-trapping.
+          if (sub >= 0x101 && sub <= 0x104) {
+            popExpect(VAL_V128, insn);
+          } else if (sub === 0x100 || (sub >= 0x10d && sub <= 0x112)) {
+            popExpect(VAL_V128, insn);
+            popExpect(VAL_V128, insn);
+          } else {
+            popExpect(VAL_V128, insn);
+            popExpect(VAL_V128, insn);
+            popExpect(VAL_V128, insn);
+          }
+          if (failure === null) push(VAL_V128, makeTop(), insn);
         } else {
           fail("wasm-unknown-opcode", `unknown 0xfd sub-opcode ${String(sub)}`, insn, "decoding");
           break;
@@ -6182,6 +6196,7 @@ export function verifyWasmLeaf(
     false,
     null,
     options.allowBoundedMemoryGrow === true,
+    features.relaxedSimd,
   );
   if (verified.ok === false) {
     return {
@@ -7811,6 +7826,7 @@ export function verifyWasmModuleLeaf(
       workerOnly,
       fnEntryPrecondition,
       options.allowBoundedMemoryGrow === true,
+      features.relaxedSimd,
     );
     if (res.ok === false) {
       return {

@@ -1,0 +1,24 @@
+0000: 00 61 73 6d                                                                                                       ; magic \0asm
+0004: 01 00 00 00                                                                                                       ; version 1
+0008: 01 07                                                                                                             ; type section
+000a: 01 60 02 7f 7f 01 7f                                                                                              ; (i32, i32) -> i32
+0011: 03 02                                                                                                             ; function section
+0013: 01 00                                                                                                             ; 1 func: type 0
+0015: 05 04                                                                                                             ; memory section
+0017: 01 01 01 01                                                                                                       ; 1 mem: min=1 max=1
+001b: 07 19                                                                                                             ; export section
+001d: 02                                                                                                                ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                                                        ; export "memory" mem 0
+0027: 0c 67 7a 69 70 5f 68 64 72 5f 6c 65 6e 00 00                                                                      ; export "gzip_hdr_len" func 0
+0036: 0a 89 01                                                                                                          ; code section
+0039: 01                                                                                                                ; 1 body
+003a: 86 01                                                                                                             ; body size
+003c: 01 02 7f                                                                                                          ; 2 i32 locals: 2=flg, 3=off
+003f: 20 01 41 0a 49 04 40 41 7f 0f 0b                                                                                  ; len < 10 -> -1
+004a: 20 00 2d 00 00 41 1f 47 20 00 2d 00 01 41 8b 01 47 72 20 00 2d 00 02 41 08 47 72 04 40 41 7f 0f 0b                ; magic 1f 8b 08
+006b: 20 00 2d 00 03 22 02 41 f8 01 71 04 40 41 7f 0f 0b                                                                ; unsupported flags -> -1
+007c: 41 0a 21 03                                                                                                       ; off = 10
+0080: 20 02 41 04 71 04 40 20 01 41 0c 49 04 40 41 7f 0f 0b 20 00 2f 00 0a 41 0c 6a 22 03 20 01 4b 04 40 41 7f 0f 0b 0b ; FEXTRA
+00a6: 20 02 41 02 71 04 40 20 03 41 02 6a 22 03 20 01 4b 04 40 41 7f 0f 0b 0b                                           ; FHCRC
+00be: 20 03 0f                                                                                                          ; return off
+00c1: 0b                                                                                                                ; end

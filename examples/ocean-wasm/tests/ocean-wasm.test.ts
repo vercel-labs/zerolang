@@ -8,18 +8,21 @@
  * GPU upload buffers, and WGSL/HTML companion files.
  */
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
 import { runCli } from "../../../test/harness.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const EXAMPLE_DIR = dirname(HERE);
 const HEX_PATH = join(EXAMPLE_DIR, "src", "wasm32", "ocean.hex");
+const THREADS_HEX_PATH = join(EXAMPLE_DIR, "src", "wasm32", "ocean-threads.hex");
 const WGSL_PATH = join(EXAMPLE_DIR, "ocean.wgsl");
 const HTML_PATH = join(EXAMPLE_DIR, "index.html");
+const WORKER_JS_PATH = join(EXAMPLE_DIR, "ocean-threads-worker.js");
 
 test("examples/ocean-wasm passes fmt, lint-offsets, lint, pack, validate-wasm, verify-wasm-leaf, trace, and V8 SIMD simulation", () => {
   const dir = mkdtempSync(join(tmpdir(), "zero-ocean-wasm-"));
@@ -371,6 +374,303 @@ test("examples/ocean-wasm passes fmt, lint-offsets, lint, pack, validate-wasm, v
     assert.ok(redrawCamMatch[0].includes("encodeAndSubmitPass()"), "submits one render pass");
     assert.ok(!redrawCamMatch[0].includes("step_frame"), "does not recompute wave field in Wasm");
     assert.ok(html.includes("if (paused && wavesUploaded) redrawAtNewCamera()"), "redraws once on paused camera change");
+
+    // Regression: COOP/COEP, SharedArrayBuffer, and single-core fallback helpers in index.html
+    const canThreadsMatch = /function canUseWasmThreads\(env\)\s*\{[\s\S]*?\n\}/.exec(html);
+    const candMatch = /function selectThreadCandidates\(env\)\s*\{[\s\S]*?\n\}/.exec(html);
+    assert.ok(canThreadsMatch && candMatch, "canUseWasmThreads and selectThreadCandidates present in index.html");
+    const { canUseWasmThreads, selectThreadCandidates } = new Function(
+      `"use strict"; ${canThreadsMatch[0]}; ${candMatch[0]}; return { canUseWasmThreads, selectThreadCandidates };`,
+    )() as {
+      canUseWasmThreads: (env: Record<string, unknown>) => boolean;
+      selectThreadCandidates: (env: Record<string, unknown>) => number[];
+    };
+    const fakeWorker = function () {};
+    assert.equal(
+      canUseWasmThreads({ crossOriginIsolated: false, SharedArrayBuffer, Worker: fakeWorker, hardwareConcurrency: 8 }),
+      false,
+      "stays single-worker without COOP/COEP crossOriginIsolated",
+    );
+    assert.deepEqual(
+      selectThreadCandidates({ crossOriginIsolated: false, SharedArrayBuffer, Worker: fakeWorker, hardwareConcurrency: 8 }),
+      [1],
+    );
+    assert.equal(
+      canUseWasmThreads({ crossOriginIsolated: true, SharedArrayBuffer: undefined, Worker: fakeWorker, hardwareConcurrency: 8 }),
+      false,
+      "stays single-worker without SharedArrayBuffer",
+    );
+    assert.equal(
+      canUseWasmThreads({ crossOriginIsolated: true, SharedArrayBuffer, Worker: fakeWorker, hardwareConcurrency: 1 }),
+      false,
+      "stays single-worker on single-core hosts",
+    );
+    assert.deepEqual(
+      selectThreadCandidates({ crossOriginIsolated: true, SharedArrayBuffer, Worker: fakeWorker, hardwareConcurrency: 1 }),
+      [1],
+    );
+    assert.equal(
+      canUseWasmThreads({ crossOriginIsolated: true, SharedArrayBuffer, Worker: fakeWorker, hardwareConcurrency: 4, threadsParam: "0" }),
+      false,
+      "honors ?threads=0 opt-out",
+    );
+    assert.equal(
+      canUseWasmThreads({ crossOriginIsolated: true, SharedArrayBuffer, Worker: fakeWorker, hardwareConcurrency: 4 }),
+      true,
+    );
+    assert.deepEqual(
+      selectThreadCandidates({ crossOriginIsolated: true, SharedArrayBuffer, Worker: fakeWorker, hardwareConcurrency: 4 }),
+      [1, 2, 4],
+    );
+    // Regression: single-load waitForCounter avoids Atomics.waitAsync lost wakeups, and
+    // createThreadedRunner rejects on async worker load/init errors so fallback can run.
+    assert.ok(
+      !html.includes("Atomics.waitAsync(ctrl, 6, Atomics.load(ctrl, 6))"),
+      "index.html does not double-load ctrl[6] before Atomics.waitAsync",
+    );
+    assert.ok(html.includes("w.onerror =") && html.includes("w.onmessageerror =") && html.includes("terminateWorkers()"));
+    const workerJs = readFileSync(WORKER_JS_PATH, "utf8");
+    assert.ok(workerJs.includes("step_frame_worker") && workerJs.includes("Atomics.wait"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("examples/ocean-wasm ocean-threads passes fmt, lint, validate-wasm, verify-wasm-leaf, race-lint, tune_threads, and multi-worker determinism", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "zero-ocean-threads-"));
+  const wasmPath = join(dir, "ocean-threads.wasm");
+  try {
+    const fmt = runCli(["fmt", "--target", "wasm32-browser-threads", "--file", THREADS_HEX_PATH, "--check"]);
+    assert.equal(fmt.status, 0, fmt.stdout + fmt.stderr);
+
+    const lo = runCli(["lint-offsets", "--target", "wasm32-browser-threads", "--file", THREADS_HEX_PATH]);
+    assert.equal(lo.status, 0, lo.stdout + lo.stderr);
+
+    const lint = runCli(["lint", "--target", "wasm32-browser-threads", "--file", THREADS_HEX_PATH]);
+    assert.equal(lint.status, 0, lint.stdout + lint.stderr);
+
+    const pack = runCli(["pack", "--file", THREADS_HEX_PATH, "--out", wasmPath]);
+    assert.equal(pack.status, 0, pack.stdout + pack.stderr);
+
+    const val = runCli([
+      "validate-wasm",
+      "--wasm",
+      wasmPath,
+      "--target",
+      "wasm32-browser-threads",
+      "--require-padded",
+      "--json",
+    ]);
+    assert.equal(val.status, 0, val.stdout + val.stderr);
+    const valJson = JSON.parse(val.stdout) as {
+      ok: boolean;
+      facts?: { definedFuncs: number; usesSimd: boolean; usesSharedMemory: boolean; usesAtomics: boolean; dataSegments: number };
+    };
+    assert.equal(valJson.ok, true);
+    assert.equal(valJson.facts?.definedFuncs, 19);
+    assert.equal(valJson.facts?.usesSimd, true);
+    assert.equal(valJson.facts?.usesSharedMemory, true);
+    assert.equal(valJson.facts?.usesAtomics, true);
+    assert.equal(valJson.facts?.dataSegments, 0);
+
+    const ver = runCli([
+      "verify-wasm-leaf",
+      "--wasm",
+      wasmPath,
+      "--target",
+      "wasm32-browser-threads",
+      "--worker-only",
+      "--json",
+    ]);
+    assert.equal(ver.status, 0, ver.stdout + ver.stderr);
+    const verJson = JSON.parse(ver.stdout) as { ok: boolean; code: string; message: string };
+    assert.equal(verJson.ok, true);
+    assert.equal(verJson.code, "verified");
+    assert.ok(verJson.message.includes("verified 19 wasm32 function(s)"));
+
+    // Cooperative multi-thread race lint on steady-state concurrent worker execution (clean, 0 conflicts).
+    // Pre-seed twiddles_ready=1, spec_ready=[1,1], and cascade L constants so both workers immediately
+    // run parallel Loop 1b, atomic barriers, and FFT passes concurrently under --detect-races.
+    const planPath = join(dir, "plan2.json");
+    writeFileSync(
+      planPath,
+      JSON.stringify([
+        { export: "step_frame_worker", args: ["i32:0", "i32:2", "i32:1080", "i32:1080", "i32:3500", "i32:0"] },
+        { export: "step_frame_worker", args: ["i32:1", "i32:2", "i32:1080", "i32:1080", "i32:3500", "i32:0"] },
+      ]),
+    );
+    const rl = runCli([
+      "trace",
+      "--wasm",
+      wasmPath,
+      "--thread-plan",
+      planPath,
+      "--mem-write",
+      "0x48506c:01000000",
+      "--mem-write",
+      "0x485074:0100000001000000",
+      "--mem-write",
+      "0x485980:00003443",
+      "--mem-write",
+      "0x4859a0:0000b841",
+      "--detect-races",
+      "--fuel",
+      "500000",
+      "--max-steps",
+      "2",
+      "--json",
+    ]);
+    const rlJson = JSON.parse(rl.stdout) as {
+      ok: boolean;
+      status: string;
+      workers?: { tid: number; steps: number; trap: string | null }[];
+      raceLint?: { status: string; conflicts: unknown[] };
+    };
+    assert.equal(rlJson.ok, true, rl.stdout + rl.stderr);
+    assert.ok(rlJson.status === "completed" || rlJson.status === "out-of-fuel", `unexpected status: ${rlJson.status}`);
+    assert.equal(rlJson.workers?.length, 2);
+    assert.equal(rlJson.workers?.[0]?.trap, null);
+    assert.equal(rlJson.workers?.[1]?.trap, null);
+    assert.ok((rlJson.workers?.[0]?.steps ?? 0) > 100_000, "worker 0 executed parallel work");
+    assert.ok((rlJson.workers?.[1]?.steps ?? 0) > 100_000, "worker 1 executed parallel work");
+    assert.equal(rlJson.raceLint?.status, "clean");
+    assert.equal(rlJson.raceLint?.conflicts.length, 0);
+
+    // Committed ocean-threads.wasm matches zero pack of src/wasm32/ocean-threads.hex
+    const wasmBytes = readFileSync(wasmPath);
+    assert.equal(wasmBytes.length, 8261);
+    const committedThr = readFileSync(join(EXAMPLE_DIR, "ocean-threads.wasm"));
+    assert.deepEqual(committedThr, wasmBytes, "committed ocean-threads.wasm matches zero pack");
+
+    // Test tune_threads_step: stays at 1 on single-core timings & ties, selects fastest on multi-core
+    const mod = new WebAssembly.Module(wasmBytes);
+    const tuneMem = new WebAssembly.Memory({ initial: 256, maximum: 256, shared: true });
+    const tuneInst = new WebAssembly.Instance(mod, { env: { memory: tuneMem } });
+    const tuneExp = tuneInst.exports as {
+      tune_threads_step: (statePtr: number, elapsedNs: bigint) => number;
+    };
+    const TUNE_OFF = 0x4858c0;
+    const runTune = (cands: readonly number[], timingsNs: readonly bigint[]): { best: number; done: number } => {
+      const u32 = new Uint32Array(tuneMem.buffer, TUNE_OFF, 6 + cands.length);
+      u32.fill(0);
+      u32[0] = cands.length;
+      for (let i = 0; i < cands.length; i++) u32[6 + i] = cands[i]!;
+      let last = cands[0]!;
+      for (const ns of timingsNs) last = tuneExp.tune_threads_step(TUNE_OFF, ns);
+      return { best: last, done: u32[3]! };
+    };
+    assert.deepEqual(runTune([1, 2, 4], [2_700_000n, 2_860_000n, 3_000_000n]), { best: 1, done: 1 }, "single-core timings pick 1 worker");
+    assert.deepEqual(runTune([1, 2, 4], [2_690_000n, 1_760_000n, 1_550_000n]), { best: 4, done: 1 }, "multi-core timings pick 4 workers");
+    assert.deepEqual(runTune([1, 2, 4], [2_500_000n, 2_500_000n, 2_500_000n]), { best: 1, done: 1 }, "ties keep fewer workers");
+    assert.equal(tuneExp.tune_threads_step(TUNE_OFF + 4, 100n), 0, "misaligned state_ptr returns 0");
+    assert.equal(tuneExp.tune_threads_step(16_777_000, 100n), 0, "out-of-bounds state_ptr returns 0");
+
+    // Behavioral test of waitForCounter from index.html: resolves on notify and rejects on worker error
+    const htmlSrc = readFileSync(HTML_PATH, "utf8");
+    const waitMatch = /async function waitForCounter\([\s\S]*?\n\}/.exec(htmlSrc);
+    assert.ok(waitMatch, "waitForCounter helper present in index.html");
+    const waitForCounter = new Function(`"use strict"; ${waitMatch[0]}; return waitForCounter;`)() as (
+      ctrl: Int32Array,
+      index: number,
+      target: number,
+      abortPromise?: Promise<never>,
+      pollMs?: number,
+    ) => Promise<void>;
+    const testCtrl = new Int32Array(new SharedArrayBuffer(16));
+    setTimeout(() => {
+      Atomics.store(testCtrl, 0, 2);
+      Atomics.notify(testCtrl, 0, 1);
+    }, 5);
+    await waitForCounter(testCtrl, 0, 2);
+    assert.equal(Atomics.load(testCtrl, 0), 2);
+    Atomics.store(testCtrl, 0, 0);
+    await assert.rejects(
+      () => waitForCounter(testCtrl, 0, 2, Promise.reject(new Error("worker load failed"))),
+      /worker load failed/,
+      "waitForCounter rejects immediately when abortPromise rejects",
+    );
+
+    // Multi-worker determinism in real Node worker_threads (W=1, 2, 4) vs single-thread ocean.wasm
+    const refBytes = readFileSync(join(EXAMPLE_DIR, "ocean.wasm"));
+    const refExp = new WebAssembly.Instance(new WebAssembly.Module(refBytes)).exports as {
+      memory: WebAssembly.Memory;
+      step_frame: (w: number, h: number, timeMs: number, flags: number) => number;
+      buffer_table_ptr: () => number;
+    };
+    refExp.step_frame(1080, 1080, 3500, 0);
+    const refTbl = new Uint32Array(refExp.memory.buffer, refExp.buffer_table_ptr(), 18);
+    const refSnaps = Array.from({ length: 9 }, (_, i) =>
+      new Uint8Array(refExp.memory.buffer, refTbl[i * 2]!, refTbl[i * 2 + 1]!).slice(),
+    );
+
+    const nodeWorkerPath = join(dir, "node-worker.mjs");
+    writeFileSync(
+      nodeWorkerPath,
+      [
+        `import { workerData } from "node:worker_threads";`,
+        `const { mod, mem, ctrlSab, tid, W } = workerData;`,
+        `const { step_frame_worker } = new WebAssembly.Instance(mod, { env: { memory: mem } }).exports;`,
+        `const ctrl = new Int32Array(ctrlSab);`,
+        `Atomics.add(ctrl, 3, 1); Atomics.notify(ctrl, 3, 1);`,
+        `let lastGen = 0;`,
+        `while (true) {`,
+        `  Atomics.wait(ctrl, 0, lastGen);`,
+        `  const g = Atomics.load(ctrl, 0);`,
+        `  if (Atomics.load(ctrl, 4) !== 0) break;`,
+        `  lastGen = g;`,
+        `  step_frame_worker(tid, W, 1080, 1080, Atomics.load(ctrl, 1), Atomics.load(ctrl, 2));`,
+        `  if (Atomics.add(ctrl, 3, 1) + 1 === W) Atomics.notify(ctrl, 3, 1);`,
+        `}`,
+      ].join("\n"),
+    );
+
+    for (const W of [1, 2, 4]) {
+      const mem = new WebAssembly.Memory({ initial: 256, maximum: 256, shared: true });
+      const ctrlSab = new SharedArrayBuffer(32);
+      const ctrl = new Int32Array(ctrlSab);
+      const workers = Array.from({ length: W }, (_, tid) =>
+        new Worker(nodeWorkerPath, { workerData: { mod, mem, ctrlSab, tid, W } }),
+      );
+      const waitCtrl3 = async (target: number): Promise<void> => {
+        for (let cur = Atomics.load(ctrl, 3); cur < target; cur = Atomics.load(ctrl, 3)) {
+          const wr = Atomics.waitAsync(ctrl, 3, cur);
+          if (wr.async) await wr.value;
+        }
+      };
+      await waitCtrl3(W);
+      const runFrame = async (tMs: number): Promise<void> => {
+        Atomics.store(ctrl, 3, 0);
+        Atomics.store(ctrl, 1, tMs);
+        Atomics.store(ctrl, 2, 0);
+        Atomics.add(ctrl, 0, 1);
+        Atomics.notify(ctrl, 0, W);
+        await waitCtrl3(W);
+      };
+      await runFrame(0);
+      const snap0 = Array.from({ length: 9 }, (_, i) =>
+        new Uint8Array(mem.buffer, refTbl[i * 2]!, refTbl[i * 2 + 1]!).slice(),
+      );
+      await runFrame(10000);
+      let wrapDiff = 0;
+      for (let i = 0; i < 9; i++) {
+        const cur = new Uint8Array(mem.buffer, refTbl[i * 2]!, refTbl[i * 2 + 1]!);
+        for (let k = 0; k < cur.length; k++) if (cur[k] !== snap0[i]![k]) wrapDiff++;
+      }
+      assert.equal(wrapDiff, 0, `W=${W} 10s loop wrap is bit-exact`);
+
+      await runFrame(3500);
+      let refDiff = 0;
+      for (let i = 0; i < 9; i++) {
+        const cur = new Uint8Array(mem.buffer, refTbl[i * 2]!, refTbl[i * 2 + 1]!);
+        for (let k = 0; k < cur.length; k++) if (cur[k] !== refSnaps[i]![k]) refDiff++;
+      }
+      assert.equal(refDiff, 0, `W=${W} matches single-threaded ocean.wasm bit-exactly across all 9 GPU buffers`);
+
+      Atomics.store(ctrl, 4, 1);
+      Atomics.add(ctrl, 0, 1);
+      Atomics.notify(ctrl, 0, W);
+      await Promise.all(workers.map((w) => new Promise((res) => w.on("exit", res))));
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

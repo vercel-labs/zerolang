@@ -1,0 +1,64 @@
+{
+  "schema": "zerolang-spec-v1",
+  "params": [
+    {
+      "name": "a",
+      "kind": "int",
+      "sort": "u64"
+    },
+    {
+      "name": "b",
+      "kind": "int",
+      "sort": "u64"
+    }
+  ],
+  "returns": [
+    {
+      "name": "diff",
+      "sort": "u64"
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "diff"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "ult",
+          "a": {
+            "op": "param",
+            "name": "a"
+          },
+          "b": {
+            "op": "param",
+            "name": "b"
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        },
+        "else": {
+          "op": "sub",
+          "a": {
+            "op": "param",
+            "name": "a"
+          },
+          "b": {
+            "op": "param",
+            "name": "b"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,288 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty_buf",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "no_open_quote",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "61626322"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "empty_string",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "2222"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:2"
+          ],
+          "expected": "i32:2"
+        }
+      ]
+    },
+    {
+      "name": "simple_trailing",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "2268656c6c6f222c20313233"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:12"
+          ],
+          "expected": "i32:7"
+        }
+      ]
+    },
+    {
+      "name": "escaped_quote",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "22615c22622278"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:7"
+          ],
+          "expected": "i32:6"
+        }
+      ]
+    },
+    {
+      "name": "escaped_backslash_before_close",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "22615c5c2278"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:6"
+          ],
+          "expected": "i32:5"
+        }
+      ]
+    },
+    {
+      "name": "all_simple_escapes",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "225c225c5c5c2f5c625c665c6e5c725c7422"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:18"
+          ],
+          "expected": "i32:18"
+        }
+      ]
+    },
+    {
+      "name": "unicode_escape_valid",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "225c75303034315c753961426622"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:14"
+          ],
+          "expected": "i32:14"
+        }
+      ]
+    },
+    {
+      "name": "unicode_escape_bad_hex",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "225c753030346722"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "unicode_escape_short",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "225c7530303422"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:7"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "bad_escape_x",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "225c78343122"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:6"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "unterminated",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "22616263"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:4"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "unterminated_escape",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "226162635c"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "unescaped_lf_control",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "22610a6222"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:5"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "unescaped_nul_control",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "220022"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    },
+    {
+      "name": "unescaped_0x1f_control",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "221f22"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:3"
+          ],
+          "expected": "i32:-1"
+        }
+      ]
+    }
+  ]
+}

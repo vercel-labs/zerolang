@@ -811,10 +811,16 @@ two are different runs with different reports.
   is refused with `fixture-unavailable`.
 - `--allow-syscalls` names the set the guest may issue, either a profile (`elf-static`,
   `leaf`) or a comma- or space-separated list of names. A name the helper does not know is
-  `unknown-syscall`, never a silently dropped entry. With `--elf` the default is the
-  `elf-static` profile, and `leaf` is the four syscalls a leaf may use. This is a declared
-  list, not a proof of what the image calls. Deriving the set from the image belongs to a
-  later phase.
+  `unknown-syscall`, never a silently dropped entry. Permanently forbidden syscalls are
+  always refused fail-closed with `syscall-permanently-forbidden`. With `--elf` the default
+  is the `elf-static` profile, and `leaf` is the four syscalls a leaf may use.
+- `--grant <core-ext|ipc|threads>` opts into extended Linux syscall tiers for verified
+  `zero run-elf --project` runs through `resolveExecutionPolicy`, intersecting proved image
+  syscalls with the operator-granted tier allowlists. On Linux, `guest-exec` enforces 64-bit
+  seccomp-BPF argument guards (`native/guest-seccomp-guards.h`) across both named profiles
+  and custom lists: non-exec `mmap`/`mprotect`, read-only `open`/`openat` when no
+  `--output-dir` is active, safe `fcntl`/`ioctl`/`prctl`/`madvise`/`arch_prctl` allowlists,
+  `AF_UNIX`-only `socketpair`, thread-only `clone`, and self-process `tgkill`.
 - `elf-static` is `read`, `write`, `writev`, `openat`, `close`, `lseek`, `fstat`, `dup`,
   `dup2`, `dup3`, `fcntl`, `newfstatat`, `getdents64`, `readlinkat`, `mmap`, `munmap`,
   `mprotect`, `brk`, `arch_prctl`, `set_tid_address`, `set_robust_list`, `rseq`,

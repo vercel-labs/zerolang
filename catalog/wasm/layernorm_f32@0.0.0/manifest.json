@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "wasm/layernorm_f32",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:65d4d06e09babd770e4da02ae9dbdf44af6ab6bd3f686eb218a4a34f7aacb339",
+    "intent.md": "sha256:04a55b7ff864bf2d0de87ca9018add38b24f4e3d31879322a6dc5d8082b67b81",
+    "src/wasm32/layernorm_f32.hex": "sha256:822ffb66f2cb82d6496784127eb3dccc79f5aa818f62b50d51d9c6712aae6641",
+    "tests/public.json": "sha256:2cfe35270dbcc5ae779c865e7fbf1dcb67d207b16869bc559e9a531009fba674",
+    "wasm32/convention.md": "sha256:7ec2d14ae96a9906d199baca9083e59151feab82e55cd5d76e50549b5e9f5908",
+    "wasm32/proof-card.md": "sha256:df424c23b3d7b96a4cbf3dfec0359344374572890c2499d2731f8fb4d4fe144b"
+  },
+  "bundle_digest": "sha256:40eeb6814786de0291b6e0b4a9a014393c24b8fc357dc8c34bfd1b75002cc758",
+  "tests_digest": "sha256:d65457d4a0d8518fcc944f5732bf3e0e2c738f36ff5e06244b401af5da797f34"
+}

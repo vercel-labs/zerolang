@@ -31,7 +31,7 @@ import { discoverJumpTables, type JumpTableContext } from "../../verify/jump-tab
 import { parseHexInput } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import { decodeWasmModule } from "../../wasm/decode.ts";
-import { hasAnyWasmFeature, parseWasmFeaturesFromArgv } from "../../wasm/types.ts";
+import { hasAnyWasmFeature, parseWasmFeaturesFromArgv, wasmFeatureList } from "../../wasm/types.ts";
 import {
   WASM32_SIMD_PROFILE,
   WASM32_THREADS_PROFILE,
@@ -3094,6 +3094,7 @@ function prepareProve(
     timeoutMs,
     rlimit,
     fpModel: isWasmTarget ? fpModel : null,
+    wasmFeatures: isWasmTarget && hasAnyWasmFeature(wasmFeatures) ? wasmFeatureList(wasmFeatures) : null,
     concurrencyModel: threadsReceipt !== null ? threadsReceipt.concurrency_model : null,
     sharedMemory: threadsReceipt !== null ? threadsReceipt.shared_memory : null,
     atomicsCount: threadsReceipt !== null ? threadsReceipt.atomics_count : null,

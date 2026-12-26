@@ -1,0 +1,22 @@
+0000: 00 61 73 6d                                                                      ; magic \0asm
+0004: 01 00 00 00                                                                      ; version 1
+0008: 01 07                                                                            ; type section
+000a: 01 60 02 7f 7f 01 7f                                                             ; (i32, i32) -> i32
+0011: 03 02                                                                            ; function section
+0013: 01 00                                                                            ; 1 func: type 0
+0015: 05 04                                                                            ; memory section
+0017: 01 01 01 01                                                                      ; 1 mem: min=1 max=1
+001b: 07 25                                                                            ; export section
+001d: 02                                                                               ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                                       ; export "memory" mem 0
+0027: 18 64 65 66 6c 61 74 65 5f 73 74 6f 72 65 64 5f 68 64 72 5f 63 68 65 63 6b 00 00 ; export "deflate_stored_hdr_check" func 0
+0042: 0a 49                                                                            ; code section
+0044: 01                                                                               ; 1 body
+0045: 47                                                                               ; body size
+0046: 01 01 7f                                                                         ; 1 i32 local: 2=plen
+0049: 20 01 41 05 49 04 40 41 7f 0f 0b                                                 ; len < 5 -> -1
+0054: 20 00 2d 00 00 41 fe 01 71 04 40 41 7f 0f 0b                                     ; (b0 & 0xfe) != 0 -> -1
+0063: 20 00 2f 00 01 22 02 20 00 2f 00 03 73 41 ff ff 03 47 04 40 41 7f 0f 0b          ; (plen ^ nlen) != 0xffff -> -1
+007b: 20 02 41 05 6a 20 01 4b 04 40 41 7f 0f 0b                                        ; plen + 5 >u len -> -1
+0089: 20 02 0f                                                                         ; return plen
+008c: 0b                                                                               ; end
