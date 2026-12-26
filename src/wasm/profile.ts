@@ -13,6 +13,7 @@ import { CONTEXT_RADIUS, type SourceContext, type SourceContextLine } from "../h
 import { lineAtOffset, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
 import { decodeWasmInstructions } from "./decode.ts";
 import { checkWasmSourceImage } from "./source.ts";
+import { normalizeWasmFeatures, type WasmFeatureSet } from "./types.ts";
 import {
   DEFAULT_LIMITS,
   F64_OUT,
@@ -270,6 +271,7 @@ export type WasmProfileOptions = {
   stdinBytes?: readonly number[] | null;
   sourceMap?: ByteSourceMap | null;
   top?: number;
+  features?: WasmFeatureSet;
   maxBuckets?: number;
   maxReportBytes?: number;
   fuel?: number;
@@ -440,6 +442,7 @@ function resolveInsnMnemonic(
   opcode: number,
   subOpcode: number,
   cache: Map<number, string>,
+  features: WasmFeatureSet,
 ): string {
   const opKey = (opcode << 16) | (subOpcode < 0 ? 0xffff : subOpcode & 0xffff);
   const hit = cache.get(opKey);
@@ -453,7 +456,7 @@ function resolveInsnMnemonic(
     if (insn !== undefined && insn.length > 0 && insn.length <= 64 && insn.byteOffset + insn.length <= rawBytes.length) {
       const slice: number[] = [];
       for (let i = 0; i < insn.length; i++) slice.push(rawBytes[insn.byteOffset + i] as number);
-      const dec = decodeWasmInstructions(slice, { simd: true, memory64: mod.memory0Is64, threads: true, requireEnd: false });
+      const dec = decodeWasmInstructions(slice, { simd: true, memory64: mod.memory0Is64, threads: true, features, requireEnd: false });
       if (dec.ok && dec.insns.length > 0) {
         mnem = dec.insns[0]!.mnemonic;
       }
@@ -551,7 +554,8 @@ export function profileWasmModule(
     }
   }
 
-  const decoded = decodeWasmModule(rawBytes);
+  const features = normalizeWasmFeatures(options.features);
+  const decoded = decodeWasmModule(rawBytes, { features });
   if (!decoded.ok) {
     return failReport("decode-error", "decode-error", decoded.error);
   }
@@ -587,6 +591,7 @@ export function profileWasmModule(
         ev.opcode,
         ev.subOpcode,
         mnemonicCache,
+        features,
       );
       const opKey = (ev.opcode << 16) | (ev.subOpcode < 0 ? 0xffff : ev.subOpcode & 0xffff);
       const existingOp = opCounts.get(opKey);

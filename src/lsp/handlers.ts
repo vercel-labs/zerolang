@@ -20,6 +20,8 @@
  * edit: the bytes belong to the author.
  */
 import { archById, DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
+import { WASM_ARCHS } from "../arch/targets.ts";
+import { isWasmTarget } from "../wasm/targets.ts";
 import {
   decodeOracleForArch,
   defaultProfileForArch,
@@ -87,6 +89,49 @@ export const PREVIEW_COMMAND = "zero.offsetPreview";
 const HOVER_DELTAS: readonly number[] = [-1, 1];
 const HOVER_DELTAS_ARM64: readonly number[] = [-4, 4];
 const PREVIEW_DELTAS_ARM64: readonly number[] = [-8, -4, 4, 8];
+
+export type UnsupportedDocumentTarget = {
+  target: string;
+  line: number;
+  lineLength: number;
+};
+
+/**
+ * Returns the declared target and 0-based header line when a document declares a WebAssembly
+ * `; target: <id>` or `# target: <id>` header (which `zero lsp` does not support), or null.
+ */
+export function unsupportedWasmTargetForDocument(text: string): UnsupportedDocumentTarget | null {
+  let start = 0;
+  let lineIdx = 0;
+  while (start <= text.length) {
+    const nl = text.indexOf("\n", start);
+    const end = nl < 0 ? text.length : nl;
+    const rawLine = text.slice(start, end).replace(/\r$/, "");
+    const trimmed = rawLine.trim();
+    if (trimmed !== "") {
+      if (trimmed.startsWith(";") || trimmed.startsWith("#")) {
+        const body = trimmed.slice(1).trim();
+        const lower = body.toLowerCase();
+        if (lower.startsWith("target:")) {
+          const value = body.slice("target:".length).trim();
+          const isWasmArch = (WASM_ARCHS as readonly string[]).indexOf(value) >= 0;
+          if (isWasmArch || isWasmTarget(value)) {
+            return { target: value, line: lineIdx, lineLength: rawLine.length };
+          }
+          return null;
+        }
+      } else {
+        break;
+      }
+    }
+    if (nl < 0) {
+      break;
+    }
+    start = nl + 1;
+    lineIdx += 1;
+  }
+  return null;
+}
 
 /**
  * Resolves the target architecture for a document from a leading `; target: <id>` or

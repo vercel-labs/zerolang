@@ -59,7 +59,19 @@ import {
   WASM32_LEAF_PROFILE,
   wasmProfileById,
 } from "../wasm/targets.ts";
-import { WASM_MAX_MODULE_BYTES, type WasmFuncType, type WasmProfile, type WasmValType } from "../wasm/types.ts";
+import {
+  WASM_MAX_MODULE_BYTES,
+  hasAnyWasmFeature,
+  parseWasmFeaturesFromArgv,
+  type WasmFuncType,
+  type WasmProfile,
+  type WasmValType,
+} from "../wasm/types.ts";
+import {
+  MAX_HOST_IMPORTS_FILE_BYTES,
+  parseBrowserHostImportsJson,
+  type BrowserHostImportSpec,
+} from "../wasm/host-imports.ts";
 import { validateWasmModuleBytes } from "../wasm/validate.ts";
 import {
   parseWasmOwnershipJson,
@@ -262,8 +274,16 @@ function runScopedLint(args: readonly string[], scopeSpec: ScopeSpec): HexIndexC
     );
   }
 
+  const parsedFeatures = parseWasmFeaturesFromArgv(args);
+  if (parsedFeatures.ok === false) {
+    return usageResult("lint: " + parsedFeatures.message);
+  }
+  if (!isWasm && hasAnyWasmFeature(parsedFeatures.features)) {
+    return usageResult("lint: --wasm-features requires a WebAssembly --target");
+  }
+
   const outcome = isWasm
-    ? lintWasmSource(parsed.map, base, true, isWasm64, isThreads)
+    ? lintWasmSource(parsed.map, base, true, isWasm64, isThreads, parsedFeatures.features)
     : target === "linux-aarch64"
       ? lintArm64Source(parsed.map, base)
       : lintSource(parsed.map, base);
@@ -386,8 +406,16 @@ function runScopedLintOffsets(args: readonly string[], scopeSpec: ScopeSpec): He
     );
   }
 
+  const parsedFeatures = parseWasmFeaturesFromArgv(args);
+  if (parsedFeatures.ok === false) {
+    return usageResult("lint-offsets: " + parsedFeatures.message);
+  }
+  if (!isWasm && hasAnyWasmFeature(parsedFeatures.features)) {
+    return usageResult("lint-offsets: --wasm-features requires a WebAssembly --target");
+  }
+
   const report = isWasm
-    ? checkWasmOffsets(parsed.map, base, true, isWasm64, isThreads)
+    ? checkWasmOffsets(parsed.map, base, true, isWasm64, isThreads, parsedFeatures.features)
     : target === "linux-aarch64"
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
@@ -903,6 +931,8 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
   const memPagesArg = findFlagValue(args, "--memory-pages");
   const assumeLeafAbi = hasFlagToken(args, "--assume-leaf-abi");
   const workerOnly = hasFlagToken(args, "--worker-only");
+  const allowBoundedMemoryGrow = hasFlagToken(args, "--allow-bounded-memory-grow");
+  const hostImportsFile = findFlagValue(args, "--host-imports-file");
   const ptrAlignArg = findFlagValue(args, "--ptr-align");
 
   let sources = 0;
@@ -957,6 +987,21 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     return usageResult("verify-wasm-leaf --check-race-freedom requires --ownership <path.json>");
   }
 
+  let hostImports: readonly BrowserHostImportSpec[] | undefined = undefined;
+  if (hostImportsFile !== null) {
+    const read = readHexFileBounded(hostImportsFile, MAX_HOST_IMPORTS_FILE_BYTES);
+    if (read.ok === false) return usageResult(read.message);
+    const parsedHi = parseBrowserHostImportsJson(read.text, isWasm64);
+    if (parsedHi.ok === false) return usageResult(`${hostImportsFile}: ${parsedHi.message}`);
+    hostImports = parsedHi.imports;
+  }
+
+  const parsedFeatures = parseWasmFeaturesFromArgv(args);
+  if (parsedFeatures.ok === false) {
+    return usageResult("verify-wasm-leaf: " + parsedFeatures.message);
+  }
+  const wasmFeatures = parsedFeatures.features;
+
   const builtModuleOpts = buildWasmModuleVerifyOptions({
     profile,
     funcSelector: funcArg,
@@ -966,6 +1011,9 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     workerOnly,
     checkRaceFreedom,
     ownership: ownershipSpec,
+    allowBoundedMemoryGrow,
+    hostImports,
+    features: wasmFeatures,
   });
   if (builtModuleOpts.ok === false) return usageResult(builtModuleOpts.message);
 
@@ -1049,7 +1097,7 @@ function runScopedVerifyWasmLeaf(args: readonly string[], scopeSpec: ScopeSpec):
     return jsonResult(EXIT_REFUSED, JSON.stringify({ ok: false, code: resolvedScope.code, message: resolvedScope.message }));
   }
 
-  const result = verifyWasmLeaf(parsed.bytes, { profile, signature, memoryPages, memorySubRegions, callContext });
+  const result = verifyWasmLeaf(parsed.bytes, { profile, signature, memoryPages, memorySubRegions, callContext, allowBoundedMemoryGrow, features: wasmFeatures });
   return jsonResult(result.ok ? EXIT_OK : EXIT_REFUSED, buildScopedVerifyWasmLeafPayload(result, resolvedScope.scope));
 }
 
@@ -1061,6 +1109,8 @@ function runScopedValidateWasm(args: readonly string[], scopeSpec: ScopeSpec): H
   const profileArg = findFlagValue(args, "--profile");
   const requirePadded = hasFlagToken(args, "--require-padded");
   const noSimd = hasFlagToken(args, "--no-simd");
+  const allowBoundedMemoryGrow = hasFlagToken(args, "--allow-bounded-memory-grow");
+  const hostImportsFile = findFlagValue(args, "--host-imports-file");
 
   let sources = 0;
   if (wasmArg !== null) sources += 1;
@@ -1143,7 +1193,19 @@ function runScopedValidateWasm(args: readonly string[], scopeSpec: ScopeSpec): H
   }
 
   const simd = noSimd ? false : (profile !== null ? profile.simd : true);
-  const result = validateWasmModuleBytes(rawBytes, { profile, simd, requirePadded, maxModuleBytes });
+  let hostImports: readonly BrowserHostImportSpec[] | undefined = undefined;
+  if (hostImportsFile !== null) {
+    const read = readHexFileBounded(hostImportsFile, MAX_HOST_IMPORTS_FILE_BYTES);
+    if (read.ok === false) return usageResult(read.message);
+    const parsedHi = parseBrowserHostImportsJson(read.text, isWasm64);
+    if (parsedHi.ok === false) return usageResult(`${hostImportsFile}: ${parsedHi.message}`);
+    hostImports = parsedHi.imports;
+  }
+  const parsedFeatures = parseWasmFeaturesFromArgv(args);
+  if (parsedFeatures.ok === false) {
+    return usageResult("validate-wasm: " + parsedFeatures.message);
+  }
+  const result = validateWasmModuleBytes(rawBytes, { profile, simd, requirePadded, maxModuleBytes, allowBoundedMemoryGrow, hostImports, features: parsedFeatures.features });
   return jsonResult(result.ok ? EXIT_OK : EXIT_REFUSED, buildScopedValidateWasmPayload(result, resolvedScope.scope));
 }
 

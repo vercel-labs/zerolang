@@ -21,7 +21,13 @@ import { parseHexWithMap, type ByteSourceMap, type SourceLine } from "../verify/
 import { crossCheckWasmInstructions, crossCheckWasmModule } from "./cross-check.ts";
 import { decodeWasmInstructions, decodeWasmModule, type WasmInsn } from "./decode.ts";
 import { isWasm64Target, isWasmThreadsTarget } from "./targets.ts";
-import { WASM_MAGIC, WASM_VERSION } from "./types.ts";
+import {
+  EMPTY_WASM_FEATURES,
+  WASM_MAGIC,
+  WASM_VERSION,
+  normalizeWasmFeatures,
+  type WasmFeatureSet,
+} from "./types.ts";
 
 /** Maximum aligned comment column so one packed line cannot pad thousands of short lines. */
 export const MAX_WASM_FMT_COMMENT_COLUMN = 120;
@@ -125,14 +131,16 @@ function decodeWasmSpans(
   allowSimd: boolean = true,
   memory64: boolean = false,
   threads: boolean = false,
+  features: WasmFeatureSet = EMPTY_WASM_FEATURES,
 ): { ok: true; spans: WasmDecodedSpan[] } | { ok: false; code: string; message: string; line: number | null } {
+  const normFeatures = normalizeWasmFeatures(features);
   const spans: WasmDecodedSpan[] = [];
   const rawSpans = codeSpans(map);
   for (let i = 0; i < rawSpans.length; i++) {
     const span = rawSpans[i]!;
     const bytes = map.bytes.slice(span.startByte, span.endByte);
     if (hasWasmHeader(bytes)) {
-      const modRes = decodeWasmModule(bytes, { simd: allowSimd, memory64, threads });
+      const modRes = decodeWasmModule(bytes, { simd: allowSimd, memory64, threads, features: normFeatures });
       if (modRes.ok === false) {
         return {
           ok: false,
@@ -141,7 +149,7 @@ function decodeWasmSpans(
           line: lineOfOffset(span, modRes.offset),
         };
       }
-      const check = crossCheckWasmModule(bytes, modRes.module, { simd: allowSimd, memory64, threads });
+      const check = crossCheckWasmModule(bytes, modRes.module, { simd: allowSimd, memory64, threads, features: normFeatures });
       if (check.ok === false) {
         const first = check.disagreements.length > 0 ? check.disagreements[0]! : null;
         return {
@@ -160,7 +168,7 @@ function decodeWasmSpans(
       }
       spans.push({ span, mode: "module", insns: allInsns });
     } else {
-      const decRes = decodeWasmInstructions(bytes, { simd: allowSimd, memory64, threads, requireEnd: false });
+      const decRes = decodeWasmInstructions(bytes, { simd: allowSimd, memory64, threads, features: normFeatures, requireEnd: false });
       if (decRes.ok === false) {
         return {
           ok: false,
@@ -173,6 +181,7 @@ function decodeWasmSpans(
         simd: allowSimd,
         memory64,
         threads,
+        features: normFeatures,
         requireEnd: false,
       });
       if (check.ok === false) {
@@ -351,8 +360,10 @@ export function formatWasmSource(
   memory64: boolean = false,
   threads: boolean = false,
   forcedOrigin: number | null = null,
+  features: WasmFeatureSet = EMPTY_WASM_FEATURES,
 ): FormatResult {
-  const decoded = decodeWasmSpans(map, allowSimd, memory64, threads);
+  const normFeatures = normalizeWasmFeatures(features);
+  const decoded = decodeWasmSpans(map, allowSimd, memory64, threads, normFeatures);
   if (decoded.ok === false) {
     return { ok: false, code: decoded.code, message: decoded.message, line: decoded.line };
   }
@@ -385,7 +396,7 @@ export function formatWasmSource(
     };
   }
 
-  const redecoded = decodeWasmSpans(reparsed.map, allowSimd, memory64, threads);
+  const redecoded = decodeWasmSpans(reparsed.map, allowSimd, memory64, threads, normFeatures);
   const secondRes = redecoded.ok ? renderWasm(redecoded.spans, reparsed.map, maxOutputChars, forcedOrigin) : null;
   if (secondRes !== null && secondRes.ok === false) {
     return secondRes;
@@ -483,7 +494,9 @@ export function checkWasmOffsets(
   allowSimd: boolean = true,
   memory64: boolean = false,
   threads: boolean = false,
+  features: WasmFeatureSet = EMPTY_WASM_FEATURES,
 ): OffsetCheck {
+  const normFeatures = normalizeWasmFeatures(features);
   const origin = originOf(map, base);
   const problems: OffsetProblem[] = [];
   let problemChars = 0;
@@ -580,9 +593,39 @@ export function checkWasmOffsets(
     let baseRelOffset = span.startByte;
     const workBudget = { remaining: MAX_WASM_HEX_WORK };
 
+    const reportDecodeRefusal = (
+      code: string,
+      message: string,
+      relOffset: number,
+    ): void => {
+      const hitLine = lineOfOffset(span, relOffset) ?? (span.lines.length > 0 ? span.lines[0]!.line : 1);
+      const absOff = origin + span.startByte + relOffset;
+      pushProblem({
+        code,
+        message,
+        line: hitLine,
+        offset: absOff,
+        ruler: null,
+        expectedOffset: absOff,
+        intendedLabel: null,
+        intendedOffset: null,
+        actualTarget: null,
+        authorComment: "",
+      });
+    };
+
     if (hasWasmHeader(bytes)) {
-      const modRes = decodeWasmModule(bytes, { simd: allowSimd, memory64, threads });
-      if (modRes.ok === false) continue;
+      const modRes = decodeWasmModule(bytes, { simd: allowSimd, memory64, threads, features: normFeatures });
+      if (modRes.ok === false) {
+        if (
+          modRes.code === "wasm-feature-unsupported" ||
+          modRes.code === "wasm-unknown-opcode" ||
+          modRes.requiredFeature !== undefined
+        ) {
+          reportDecodeRefusal(modRes.code, modRes.message, modRes.offset);
+        }
+        continue;
+      }
       for (let ci = 0; ci < modRes.module.codes.length; ci++) {
         if (workBudget.remaining < 0 || problemsCapped) break;
         const body = modRes.module.codes[ci]!;
@@ -600,8 +643,17 @@ export function checkWasmOffsets(
       continue;
     }
 
-    const decRes = decodeWasmInstructions(bytes, { simd: allowSimd, memory64, threads, requireEnd: false });
-    if (decRes.ok === false) continue;
+    const decRes = decodeWasmInstructions(bytes, { simd: allowSimd, memory64, threads, features: normFeatures, requireEnd: false });
+    if (decRes.ok === false) {
+      if (
+        decRes.code === "wasm-feature-unsupported" ||
+        decRes.code === "wasm-unknown-opcode" ||
+        decRes.requiredFeature !== undefined
+      ) {
+        reportDecodeRefusal(decRes.code, decRes.message, decRes.offset);
+      }
+      continue;
+    }
     insns = decRes.insns;
     checkBodyBranches(
       insns,
@@ -911,7 +963,9 @@ function isWasmMnemonicWord(word: string): boolean {
     word === "unreachable" || word === "nop" || word === "block" || word === "loop" ||
     word === "if" || word === "else" || word === "end" || word === "br" ||
     word === "br_if" || word === "br_table" || word === "return" ||
-    word === "call" || word === "call_indirect" || word === "drop" || word === "select"
+    word === "call" || word === "call_indirect" ||
+    word === "return_call" || word === "return_call_indirect" ||
+    word === "drop" || word === "select"
   ) {
     return true;
   }
@@ -988,9 +1042,9 @@ function expectedAtomicAlign(sub: number): number | null {
 }
 
 function nonMinimalLebReason(insn: WasmInsn): string | null {
-  // Check u32 single-immediate instructions (br, br_if, call, local.*, global.*, table.get/set).
+  // Check u32 single-immediate instructions (br, br_if, call, return_call, local.*, global.*, table.get/set).
   if (
-    (insn.opcode === 0x0c || insn.opcode === 0x0d || insn.opcode === 0x10 ||
+    (insn.opcode === 0x0c || insn.opcode === 0x0d || insn.opcode === 0x10 || insn.opcode === 0x12 ||
       (insn.opcode >= 0x20 && insn.opcode <= 0x26)) &&
     insn.imm.kind === "u32"
   ) {
@@ -1000,6 +1054,23 @@ function nonMinimalLebReason(insn: WasmInsn): string | null {
         insn.mnemonic +
         " " +
         String(insn.imm.value) +
+        " uses " +
+        String(insn.length) +
+        " bytes instead of the minimal " +
+        String(minLen) +
+        "-byte LEB128 form"
+      );
+    }
+  }
+  if ((insn.opcode === 0x11 || insn.opcode === 0x13) && insn.imm.kind === "call_indirect") {
+    const minLen = 1 + minimalU32LebBytes(insn.imm.typeIndex) + minimalU32LebBytes(insn.imm.tableIndex);
+    if (insn.length > minLen) {
+      return (
+        insn.mnemonic +
+        " type=" +
+        String(insn.imm.typeIndex) +
+        " table=" +
+        String(insn.imm.tableIndex) +
         " uses " +
         String(insn.length) +
         " bytes instead of the minimal " +
@@ -1069,13 +1140,15 @@ export function lintWasmSource(
   allowSimd: boolean = true,
   memory64: boolean = false,
   threads: boolean = false,
+  features: WasmFeatureSet = EMPTY_WASM_FEATURES,
 ): LintOutcome {
-  const decoded = decodeWasmSpans(map, allowSimd, memory64, threads);
+  const normFeatures = normalizeWasmFeatures(features);
+  const decoded = decodeWasmSpans(map, allowSimd, memory64, threads, normFeatures);
   if (decoded.ok === false) {
     return { ok: false, code: decoded.code, message: decoded.message, line: decoded.line };
   }
 
-  const offsets = checkWasmOffsets(map, base, allowSimd, memory64, threads);
+  const offsets = checkWasmOffsets(map, base, allowSimd, memory64, threads, normFeatures);
   const origin = offsets.base;
   const problems: LintFinding[] = [];
   const advisories: LintFinding[] = [];
@@ -1377,7 +1450,9 @@ export function proposeWasmOffsets(
   replacement: readonly number[],
   target: string,
   allowSimd: boolean = true,
+  features: WasmFeatureSet = EMPTY_WASM_FEATURES,
 ): WasmOffsetProposal {
+  const normFeatures = normalizeWasmFeatures(features);
   const memory64 = target === "wasm64" || target === "wasm64-threads" || isWasm64Target(target);
   const threads = target === "wasm32-threads" || target === "wasm64-threads" || isWasmThreadsTarget(target);
   if (atOffset < 0 || atOffset > bytes.length || atOffset + expected.length > bytes.length) {
@@ -1399,7 +1474,7 @@ export function proposeWasmOffsets(
     }
   }
 
-  const origDec = decodeWasmInstructions(bytes, { simd: allowSimd, memory64, threads, requireEnd: false });
+  const origDec = decodeWasmInstructions(bytes, { simd: allowSimd, memory64, threads, features: normFeatures, requireEnd: false });
   if (origDec.ok === false) {
     return { ok: false, code: origDec.code, message: origDec.message, offset: origDec.offset };
   }
@@ -1407,6 +1482,7 @@ export function proposeWasmOffsets(
     simd: allowSimd,
     memory64,
     threads,
+    features: normFeatures,
     requireEnd: false,
   });
   if (origCheck.ok === false) {
@@ -1439,8 +1515,8 @@ export function proposeWasmOffsets(
   }
 
   // Check control-depth balance between expected and replacement spans.
-  const expDec = decodeWasmInstructions(expected, { simd: allowSimd, memory64, threads, requireEnd: false });
-  const repDec = decodeWasmInstructions(replacement, { simd: allowSimd, memory64, threads, requireEnd: false });
+  const expDec = decodeWasmInstructions(expected, { simd: allowSimd, memory64, threads, features: normFeatures, requireEnd: false });
+  const repDec = decodeWasmInstructions(replacement, { simd: allowSimd, memory64, threads, features: normFeatures, requireEnd: false });
   if (expDec.ok === false) {
     return { ok: false, code: expDec.code, message: expDec.message, offset: atOffset + expDec.offset };
   }
@@ -1461,7 +1537,7 @@ export function proposeWasmOffsets(
   for (let i = 0; i < replacement.length; i++) proposed.push(replacement[i] as number);
   for (let i = atOffset + expected.length; i < bytes.length; i++) proposed.push(bytes[i] as number);
 
-  const propDec = decodeWasmInstructions(proposed, { simd: allowSimd, memory64, threads, requireEnd: false });
+  const propDec = decodeWasmInstructions(proposed, { simd: allowSimd, memory64, threads, features: normFeatures, requireEnd: false });
   if (propDec.ok === false) {
     return { ok: false, code: propDec.code, message: propDec.message, offset: propDec.offset };
   }
@@ -1469,6 +1545,7 @@ export function proposeWasmOffsets(
     simd: allowSimd,
     memory64,
     threads,
+    features: normFeatures,
     requireEnd: false,
   });
   if (propCheck.ok === false) {

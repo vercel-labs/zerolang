@@ -305,4 +305,35 @@ test("P4.4 negative controls: fail closed on shared_ro writes/atomics, atomic_on
     assert.equal(rNonThr.ok, false);
     if (!rNonThr.ok) assert.equal(rNonThr.code, "invalid-ownership-spec");
   }
+
+  // 10. Stride mismatch (`tid * 4 + 1024` on stride-256 region overlaps adjacent threads) -> refused
+  const rBadStride = check([
+    0x20, 0x00,
+    0x41, ...lebS32(4),
+    0x6c,
+    0x41, ...lebS32(1024),
+    0x6a,
+    0x41, 0x01,
+    0x36, 0x02, 0x00,
+    0x41, 0x00,
+  ]);
+  assert.equal(rBadStride.ok, false);
+  if (!rBadStride.ok) assert.match(rBadStride.message, /matches no declared thread_private region/);
+
+  // 11. Tail call (`return_call`) not forwarding immutable tid -> refused
+  const tailModBytes = buildSharedWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcTypes: [0, 0],
+    bodies: [
+      [0x41, 0x00, 0x12, 0x01],
+      [0x41, 0x00],
+    ],
+  });
+  const tailDec = decodeWasmModule(Uint8Array.from(tailModBytes), { threads: true, features: { tailCall: true, relaxedSimd: false } });
+  assert.equal(tailDec.ok, true);
+  if (tailDec.ok) {
+    const rBadTail = verifyWasmThreadsOwnership(tailDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(rBadTail.ok, false);
+    if (!rBadTail.ok) assert.match(rBadTail.message, /does not forward immutable worker tid/);
+  }
 });

@@ -111,7 +111,11 @@ export function parseWasmOwnershipJson(
       if (stride === null || stride <= 0) {
         return { ok: false, message: `thread_private region "${name}" requires positive integer stride` };
       }
-      if (maxThreads * stride > size) {
+      if (
+        !Number.isSafeInteger(maxThreads * stride) ||
+        maxThreads * stride > size ||
+        !Number.isSafeInteger(base + size)
+      ) {
         return {
           ok: false,
           message: `thread_private region "${name}" size (${String(size)}) < max_threads * stride (${String(maxThreads * stride)})`,
@@ -119,6 +123,9 @@ export function parseWasmOwnershipJson(
       }
       regions.push({ name, kind, base, size, stride });
     } else {
+      if (!Number.isSafeInteger(base + size)) {
+        return { ok: false, message: `ownership.regions[${String(i)}] base + size exceeds safe integer range` };
+      }
       regions.push({ name, kind, base, size });
     }
   }
@@ -266,7 +273,7 @@ function checkMemAccessOwnership(
       const r = spec.regions[i]!;
       if (r.kind !== "thread_private") continue;
       const stride = r.stride ?? 0;
-      if (addrVal.base < r.base || stride !== r.stride) continue;
+      if (addrVal.base < r.base || addrVal.base >= r.base + r.size || addrVal.stride !== stride) continue;
       const relBase = addrVal.base - r.base;
       const sliceMin = relBase + effMin;
       const sliceEnd = relBase + effEnd;
@@ -276,6 +283,7 @@ function checkMemAccessOwnership(
       if (
         sliceMin >= 0 &&
         sliceEnd <= stride &&
+        Number.isSafeInteger(worstHi) &&
         worstHi <= r.base + r.size &&
         worstHi <= memLimit
       ) {
@@ -433,23 +441,31 @@ export function verifyWasmThreadsOwnership(
     }
   }
 
-  // Determine bounded linear-memory ceiling (must have shared memory).
+  // Determine bounded linear-memory ceiling (must have exactly one shared memory with bounded max).
+  let memCount = 0;
   let memPages = 0;
   let hasSharedMem = false;
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i]!;
     if (imp.desc.kind === "memory") {
-      hasSharedMem = imp.desc.memoryType.limits.shared === true;
-      memPages = imp.desc.memoryType.limits.max ?? imp.desc.memoryType.limits.min;
-      break;
+      memCount += 1;
+      const impMax = imp.desc.memoryType.limits.max;
+      if (memCount === 1 && imp.desc.memoryType.limits.shared === true && impMax !== null) {
+        hasSharedMem = true;
+        memPages = impMax;
+      }
     }
   }
-  if (!hasSharedMem && mod.memories.length > 0) {
-    const m0 = mod.memories[0]!;
-    hasSharedMem = m0.limits.shared === true;
-    memPages = m0.limits.max ?? m0.limits.min;
+  for (let i = 0; i < mod.memories.length; i++) {
+    const m = mod.memories[i]!;
+    memCount += 1;
+    const mMax = m.limits.max;
+    if (memCount === 1 && m.limits.shared === true && mMax !== null) {
+      hasSharedMem = true;
+      memPages = mMax;
+    }
   }
-  if (!hasSharedMem || memPages <= 0) {
+  if (memCount !== 1 || !hasSharedMem || memPages <= 0) {
     return {
       ok: false,
       code: "invalid-ownership-spec",
@@ -620,7 +636,7 @@ export function verifyWasmThreadsOwnership(
         if (top !== undefined && top.op === 0x04) {
           top.thenLocals = locals.slice();
           for (let li = 0; li < locals.length; li++) locals[li] = top.savedLocals[li] as OwnershipVal;
-          vstack.length = top.stackDepth;
+          vstack.length = 0;
         }
         continue;
       }
@@ -635,7 +651,7 @@ export function verifyWasmThreadsOwnership(
             }
             locals[li] = joined;
           }
-          vstack.length = frame.stackDepth;
+          vstack.length = 0;
         }
         continue;
       }
@@ -663,8 +679,8 @@ export function verifyWasmThreadsOwnership(
         continue;
       }
 
-      // Calls: require immutable `tid` forwarded verbatim in `spec.tidParam`, refuse `call_indirect`.
-      if (op === 0x10 && insn.imm.kind === "u32") {
+      // Calls and tail calls: require immutable `tid` forwarded verbatim in `spec.tidParam`, refuse indirect calls.
+      if ((op === 0x10 || op === 0x12) && insn.imm.kind === "u32") {
         const calleeIdx = insn.imm.value;
         const calleeTypeIdx = mod.functions[calleeIdx];
         const calleeFt = calleeTypeIdx !== undefined ? mod.types[calleeTypeIdx] : undefined;
@@ -672,7 +688,7 @@ export function verifyWasmThreadsOwnership(
           return {
             ok: false,
             code: "ownership-violation",
-            message: `call to func ${String(calleeIdx)} lacks tid_param ${String(spec.tidParam)}`,
+            message: `${insn.mnemonic} to func ${String(calleeIdx)} lacks tid_param ${String(spec.tidParam)}`,
             funcIndex: body.funcIndex,
             offset: insn.offset,
           };
@@ -685,19 +701,23 @@ export function verifyWasmThreadsOwnership(
           return {
             ok: false,
             code: "ownership-violation",
-            message: `call to func ${String(calleeIdx)} does not forward immutable worker tid in parameter ${String(spec.tidParam)}`,
+            message: `${insn.mnemonic} to func ${String(calleeIdx)} does not forward immutable worker tid in parameter ${String(spec.tidParam)}`,
             funcIndex: body.funcIndex,
             offset: insn.offset,
           };
         }
-        for (let ri = 0; ri < calleeFt.results.length; ri++) vstack.push(TOP_VAL);
+        if (op === 0x12) {
+          vstack.length = 0;
+        } else {
+          for (let ri = 0; ri < calleeFt.results.length; ri++) vstack.push(TOP_VAL);
+        }
         continue;
       }
-      if (op === 0x11) {
+      if (op === 0x11 || op === 0x13) {
         return {
           ok: false,
           code: "ownership-violation",
-          message: "call_indirect is disallowed under static race-freedom verification",
+          message: `${insn.mnemonic} is disallowed under static race-freedom verification`,
           funcIndex: body.funcIndex,
           offset: insn.offset,
         };
@@ -765,7 +785,7 @@ export function verifyWasmThreadsOwnership(
           vstack.push({ kind: "private_addr", base: b.min, stride: a.scale, offMin: 0, offMax: 0 });
         } else if (b.kind === "tid_scaled" && a.kind === "const" && a.min === a.max) {
           vstack.push({ kind: "private_addr", base: a.min, stride: b.scale, offMin: 0, offMax: 0 });
-        } else if (a.kind === "private_addr" && b.kind === "const") {
+        } else if (a.kind === "private_addr" && b.kind === "const" && a.offMax + b.max < addrLimit) {
           vstack.push({
             kind: "private_addr",
             base: a.base,
@@ -773,7 +793,7 @@ export function verifyWasmThreadsOwnership(
             offMin: a.offMin + b.min,
             offMax: a.offMax + b.max,
           });
-        } else if (b.kind === "private_addr" && a.kind === "const") {
+        } else if (b.kind === "private_addr" && a.kind === "const" && b.offMax + a.max < addrLimit) {
           vstack.push({
             kind: "private_addr",
             base: b.base,

@@ -1,0 +1,100 @@
+{
+  "schema": "zerolang-spec-v1",
+  "secrets": {
+    "params": [
+      {
+        "name": "a",
+        "scope": "pointee"
+      },
+      {
+        "name": "b",
+        "scope": "pointee"
+      }
+    ],
+    "returns": [
+      {
+        "name": "equal",
+        "classification": "secret"
+      }
+    ],
+    "outputs": [],
+    "erase": {
+      "memory": []
+    }
+  },
+  "folds": [
+    {
+      "name": "diff_or",
+      "elem": "u8",
+      "ptr": "a",
+      "ptr2": "b",
+      "count": "len",
+      "init": {
+        "op": "lit",
+        "sort": "u32",
+        "v": 0
+      },
+      "step": {
+        "op": "bitor",
+        "a": {
+          "op": "acc"
+        },
+        "b": {
+          "op": "zext",
+          "target": "u32",
+          "x": {
+            "op": "bitxor",
+            "a": {
+              "op": "elem"
+            },
+            "b": {
+              "op": "elem2"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "requires": [],
+  "ensures": [
+    {
+      "op": "mem_unchanged_all"
+    },
+    {
+      "op": "eq",
+      "a": {
+        "op": "result",
+        "name": "equal"
+      },
+      "b": {
+        "op": "ite",
+        "cond": {
+          "op": "eq",
+          "a": {
+            "op": "fold_at",
+            "name": "diff_or",
+            "index": {
+              "op": "param",
+              "name": "len"
+            }
+          },
+          "b": {
+            "op": "lit",
+            "sort": "u32",
+            "v": 0
+          }
+        },
+        "then": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 1
+        },
+        "else": {
+          "op": "lit",
+          "sort": "u64",
+          "v": 0
+        }
+      }
+    }
+  ]
+}

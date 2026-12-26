@@ -32,6 +32,7 @@ import {
   findRegionState,
   frameAccessRange,
   frameSlotDepth,
+  intVal,
   isInt,
   isLength,
   isPtr,
@@ -40,6 +41,7 @@ import {
   ptrAbsAlign,
   ptrBases,
   ptrOffAlign,
+  ptrVal,
   regionLength,
   regionWritable,
   regIndex,
@@ -58,6 +60,7 @@ import { certifyLoops } from "./loops.ts";
 import { recursiveCycleParticipants, verifyBoundedRecursion } from "./recursion.ts";
 import {
   discoverJumpTables,
+  findArm64RoDataTarget,
   verifyJumpTablesPostFlow,
   type CertifiedJumpTable,
   type JumpTableContext,
@@ -1042,7 +1045,101 @@ export function structureStates(
   }
   const cfg = built.cfg;
 
-  const flow = solveFlow(insns, cfg, profile, callTargets, entry, null, tailSet, contract, stepInsn, allowedSyscalls);
+  // On AArch64, certify any standalone `adr` or `adrp [+ add #imm12]` that is not already a
+  // jump-table base strictly against verified read-only regions (`jumpTableCtx.roRegions`)
+  // with single-entry dominance, and bind its result as a read-only `ptrVal`.
+  const arm64RoDataDefs = new Map<number, { regionId: string; offset: number; align: number }>();
+  if (arch.id === "linux-aarch64") {
+    const usedRoIndices = new Set<number>();
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i] as DecodedInsn;
+      if (insn.opClass !== "adr" || certifiedLeaOffsets.has(insn.offset)) continue;
+      const roTarget = findArm64RoDataTarget(insns, cfg, i, jumpTableCtx, arch);
+      if (roTarget.ok === false) {
+        return violation(
+          roTarget.reason === "mid-pair-branch" ? "illegal-memory-access" : "opcode-not-allowed",
+          insn,
+          "PC-relative address formation",
+          roTarget.message,
+        );
+      }
+      certifiedLeaOffsets.add(insn.offset);
+      usedRoIndices.add(roTarget.regionIndex);
+      const region = jumpTableCtx!.roRegions[roTarget.regionIndex]!;
+      const regionId = "rodata#seg" + String(roTarget.regionIndex);
+      const align = gcdAlign(clampAlign(gcdAlign(4096, region.va)), roTarget.offset);
+      arm64RoDataDefs.set(roTarget.defOffset, { regionId, offset: roTarget.offset, align });
+    }
+    if (arm64RoDataDefs.size > 0 && jumpTableCtx !== null) {
+      let activeEntry: FlowState;
+      if (entry === null) {
+        const defaultRegs: RegVal[] = new Array<RegVal>(arch.gprCount);
+        for (let r = 0; r < arch.gprCount; r++) defaultRegs[r] = topVal();
+        for (const name of profile.calleeSaved) {
+          const idx = archGprIndex(arch, name);
+          if (idx >= 0) defaultRegs[idx] = { tag: "saved", origReg: idx };
+        }
+        defaultRegs[archGprIndex(arch, profile.inputPointerReg)] = ptrVal(0, 0, null);
+        defaultRegs[archGprIndex(arch, profile.inputLengthReg)] = intVal(0, profile.maxInputBytes, 0, 0);
+        activeEntry = {
+          regs: defaultRegs,
+          lenLo: 0,
+          lenHi: profile.maxInputBytes,
+          lengthRegion: "buf",
+          regions: [
+            {
+              id: "buf",
+              lenLo: 0,
+              lenHi: profile.maxInputBytes,
+              writable: false,
+              related: true,
+              drivers: [],
+              baseAlign: 1,
+            },
+          ],
+          frame: emptyFrame(defaultEntryStackResidue(arch.callReturnPushBytes)),
+          flags: null,
+          written: noWritten(arch.gprCount),
+        };
+        entry = activeEntry;
+      } else {
+        activeEntry = entry;
+      }
+      for (const rIdx of usedRoIndices) {
+        const region = jumpTableCtx.roRegions[rIdx]!;
+        const regionId = "rodata#seg" + String(rIdx);
+        if (findRegionState(activeEntry, regionId) === null) {
+          activeEntry.regions.push({
+            id: regionId,
+            lenLo: region.bytes.length,
+            lenHi: region.bytes.length,
+            writable: false,
+            related: false,
+            drivers: [],
+            baseAlign: clampAlign(gcdAlign(4096, region.va)),
+          });
+        }
+      }
+    }
+  }
+
+  const effectiveStep: StepInsnFn =
+    arm64RoDataDefs.size === 0
+      ? stepInsn
+      : (state, insn, prof, ct, cc, wh, as) => {
+          const res = stepInsn(state, insn, prof, ct, cc, wh, as);
+          if (res.ok === false) return res;
+          const def = arm64RoDataDefs.get(insn.offset);
+          if (def !== undefined && insn.dstReg !== null) {
+            const idx = archGprIndex(arch, insn.dstReg);
+            if (idx >= 0) {
+              res.state.regs[idx] = ptrVal(def.offset, def.offset, null, def.regionId, false, undefined, def.align);
+            }
+          }
+          return res;
+        };
+
+  const flow = solveFlow(insns, cfg, profile, callTargets, entry, null, tailSet, contract, effectiveStep, allowedSyscalls);
   if (flow.ok === false) {
     return flow.violation;
   }
@@ -1237,28 +1334,32 @@ export function certifyJumpTablesSelfContained(
     certifiedLeaOffsets.add((insns[tbl.leaIndex] as DecodedInsn).offset);
   }
 
-  // On AArch64, refuse any `adr` not paired with a certified constant jump table.
-  if (arch.id === "linux-aarch64") {
-    for (let i = 0; i < insns.length; i++) {
-      const insn = insns[i] as DecodedInsn;
-      if (insn.opClass === "adr" && !certifiedLeaOffsets.has(insn.offset)) {
-        return {
-          ok: false,
-          code: "opcode-not-allowed",
-          offset: insn.offset,
-          bytesHex: insn.bytesHex,
-          violatedInvariant: "ISA profile",
-          message: "adr is only allowed as the table base of a certified constant jump table",
-        };
-      }
-    }
-  }
-
   const built = buildCfg(insns, indexOf, byteLength, null, jtMap, null);
   if (built.ok === false) {
     return built.violation;
   }
   const cfg = built.cfg;
+
+  // On AArch64, every `adr`/`adrp` not paired with a certified constant jump table must
+  // resolve strictly inside a verified read-only region with single-entry `adrp+add` dominance.
+  if (arch.id === "linux-aarch64") {
+    for (let i = 0; i < insns.length; i++) {
+      const insn = insns[i] as DecodedInsn;
+      if (insn.opClass === "adr" && !certifiedLeaOffsets.has(insn.offset)) {
+        const roTarget = findArm64RoDataTarget(insns, cfg, i, jumpTableCtx, arch);
+        if (roTarget.ok === false) {
+          return {
+            ok: false,
+            code: roTarget.reason === "mid-pair-branch" ? "illegal-memory-access" : "opcode-not-allowed",
+            offset: insn.offset,
+            bytesHex: insn.bytesHex,
+            violatedInvariant: "PC-relative address formation",
+            message: roTarget.message,
+          };
+        }
+      }
+    }
+  }
 
   // Unconstrained caller entry state: every argument/scratch GPR starts at `top` (arbitrary
   // 64-bit value, zero leaf-ABI assumptions on `rdi`/`rsi` or `x0`/`x1`); callee-saved
