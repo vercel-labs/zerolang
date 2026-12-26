@@ -4106,7 +4106,8 @@ function formatProveBatch(
     key: prep.cacheEnabled ? prep.cacheKey : null,
   };
   const sideChannelReceipt = prep.buildSideChannelReceipt(erasureStatus);
-  const freshSeal = !skipSeal && batchOk
+  // --smt-only bypasses the static verifier gate and must never mint an evaluator HMAC seal.
+  const freshSeal = !skipSeal && !prep.smtOnlyGate && prep.profileId !== "smt-only" && batchOk
     ? trySealProofReceipt({
         schema: PROOF_RECEIPT_SCHEMA,
         lowering: prep.lowering,
