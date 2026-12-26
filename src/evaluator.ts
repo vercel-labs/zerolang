@@ -40,6 +40,8 @@ import {
   type ElfVerifyResult,
 } from "./verify/elf.ts";
 import { verifyElfAgainstProject, type ElfProjectVerdict } from "./verify/elf-project.ts";
+import { createVerifyCacheCapability } from "./verify/cache.ts";
+import { catalogRoot, createCatalogSnapshotRegistry } from "./catalog/place.ts";
 import { defaultAbiForTarget, isKnownTarget, KNOWN_TARGETS, loadProject } from "./project/project.ts";
 import { catalogPlaceCommand } from "./cli/commands.ts";
 import { readWasmFileBounded } from "./wasm/interp/io.ts";
@@ -1523,14 +1525,30 @@ function verifyElfCommand(args: readonly string[]): number {
     return EXIT_REJECTED;
   }
 
-  const verdict: ElfProjectVerdict = verifyElfAgainstProject(read.bytes, projectArg, {
-    layout,
-    maxBssBytes,
-    cet,
-    btiPac,
-    requireGuardGaps,
-    indirectTargets,
+  const cacheDirArg = flagValue(args, "--cache-dir");
+  const full = args.indexOf("--full") >= 0;
+  const verifyCache = createVerifyCacheCapability({
+    command: "verify-elf",
+    full,
+    cacheDir: cacheDirArg,
+    projectDir: projectArg,
+    toolVersion: VERSION,
   });
+  const catalogRegistry = createCatalogSnapshotRegistry(catalogRoot(), verifyCache);
+  let verdict: ElfProjectVerdict;
+  try {
+    verdict = verifyElfAgainstProject(read.bytes, projectArg, {
+      layout,
+      maxBssBytes,
+      cet,
+      btiPac,
+      requireGuardGaps,
+      indirectTargets,
+      catalogRegistry,
+    });
+  } finally {
+    verifyCache?.flush();
+  }
   if (verdict.status === "usage") {
     return usageError(verdict.message);
   }
@@ -2294,6 +2312,21 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   if (subRegionsRes.ok === false) return subRegionsRes.status;
   const memorySubRegions = subRegionsRes.regions;
 
+  let hostImports: readonly BrowserHostImportSpec[] | undefined = undefined;
+  if (hostImportsFile !== null) {
+    const read = readRegularTextFileBounded(hostImportsFile, MAX_HOST_IMPORTS_FILE_BYTES);
+    if (read.ok === false) {
+      return usageError(
+        read.kind === "too-large"
+          ? `${hostImportsFile} exceeds host-imports file size cap`
+          : `cannot read --host-imports-file ${hostImportsFile}: ${read.detail}`,
+      );
+    }
+    const parsedHi = parseBrowserHostImportsJson(read.text, isWasm64);
+    if (parsedHi.ok === false) return usageError(`${hostImportsFile}: ${parsedHi.message}`);
+    hostImports = parsedHi.imports;
+  }
+
   const checkRaceFreedom = args.includes("--check-race-freedom");
   const ownershipArg = flagValue(args, "--ownership");
   let ownershipSpec: WasmOwnershipSpec | null = null;
@@ -2305,14 +2338,12 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     if (readOwn.ok === false) {
       return usageError(
         readOwn.kind === "too-large"
-          ? `${ownershipArg} exceeds ownership file size cap`
+          ? `${ownershipArg} exceeds size cap`
           : `cannot read --ownership ${ownershipArg}: ${readOwn.detail}`,
       );
     }
     const parsedOwn = parseWasmOwnershipJson(readOwn.text);
-    if (parsedOwn.ok === false) {
-      return usageError(parsedOwn.message);
-    }
+    if (parsedOwn.ok === false) return usageError(parsedOwn.message);
     ownershipSpec = parsedOwn.spec;
   } else if (checkRaceFreedom) {
     return usageError("verify-wasm-leaf --check-race-freedom requires --ownership <path.json>");
@@ -2328,21 +2359,6 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
         "verify-wasm-leaf --check-race-freedom and --ownership require --wasm <module.wasm>",
       );
     }
-  }
-
-  let hostImports: readonly BrowserHostImportSpec[] | undefined = undefined;
-  if (hostImportsFile !== null) {
-    const read = readRegularTextFileBounded(hostImportsFile, MAX_HOST_IMPORTS_FILE_BYTES);
-    if (read.ok === false) {
-      return usageError(
-        read.kind === "too-large"
-          ? `${hostImportsFile} exceeds host-imports file size cap`
-          : `cannot read --host-imports-file ${hostImportsFile}: ${read.detail}`,
-      );
-    }
-    const parsedHi = parseBrowserHostImportsJson(read.text, isWasm64);
-    if (parsedHi.ok === false) return usageError(`${hostImportsFile}: ${parsedHi.message}`);
-    hostImports = parsedHi.imports;
   }
 
   const builtModuleOpts = buildWasmModuleVerifyOptions({
@@ -2783,22 +2799,37 @@ function projectVerifyCommand(args: readonly string[]): number {
   if (subRegionsRes.ok === false) return subRegionsRes.status;
   const jobsRes = parseJobsFlag(flagValue(args, "--jobs"));
   if (jobsRes.ok === false) return usageError(jobsRes.message);
-  const report = verifyProject({
-    projectDir: projectArg,
-    verifierVersion: VERSION,
-    layout,
-    maxBssBytes,
-    requireGuardGaps,
-    cet,
-    btiPac,
-    indirectTargets,
-    memorySubRegions: subRegionsRes.regions,
+  const cacheDirArg = flagValue(args, "--cache-dir");
+  const verifyCache = createVerifyCacheCapability({
+    command: "verify",
     full,
-    jobs: jobsRes.jobs,
-    sourceText,
-    sourceName: sourceArg,
-    sourceRangeId: rangeArg,
+    cacheDir: cacheDirArg,
+    projectDir: projectArg,
+    toolVersion: VERSION,
   });
+  const catalogRegistry = createCatalogSnapshotRegistry(catalogRoot(), verifyCache);
+  let report: ReturnType<typeof verifyProject>;
+  try {
+    report = verifyProject({
+      projectDir: projectArg,
+      verifierVersion: VERSION,
+      layout,
+      maxBssBytes,
+      requireGuardGaps,
+      cet,
+      btiPac,
+      indirectTargets,
+      memorySubRegions: subRegionsRes.regions,
+      full,
+      jobs: jobsRes.jobs,
+      sourceText,
+      sourceName: sourceArg,
+      sourceRangeId: rangeArg,
+      catalogRegistry,
+    });
+  } finally {
+    verifyCache?.flush();
+  }
   if (compact) {
     if (report.ok) {
       const ranges: { range_id: string; kind: "authored" | "catalog" | "data"; ok: boolean; bytes: number; cached: boolean }[] = [];
