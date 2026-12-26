@@ -49,6 +49,7 @@ export type ValidationResult =
 type FuncSig = {
   readonly params: readonly number[];
   readonly results: readonly number[];
+  readonly resultsSigId: number;
 };
 
 const EMPTY_TYPES: readonly number[] = [];
@@ -60,14 +61,14 @@ const SINGLE_V128: readonly number[] = [VAL_V128];
 const SINGLE_FUNCREF: readonly number[] = [VAL_FUNCREF];
 const SINGLE_EXTERNREF: readonly number[] = [VAL_EXTERNREF];
 
-const EMPTY_SIG: FuncSig = { params: EMPTY_TYPES, results: EMPTY_TYPES };
-const SINGLE_I32_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_I32 };
-const SINGLE_I64_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_I64 };
-const SINGLE_F32_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_F32 };
-const SINGLE_F64_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_F64 };
-const SINGLE_V128_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_V128 };
-const SINGLE_FUNCREF_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_FUNCREF };
-const SINGLE_EXTERNREF_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_EXTERNREF };
+const EMPTY_SIG: FuncSig = { params: EMPTY_TYPES, results: EMPTY_TYPES, resultsSigId: -1 };
+const SINGLE_I32_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_I32, resultsSigId: -1 };
+const SINGLE_I64_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_I64, resultsSigId: -1 };
+const SINGLE_F32_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_F32, resultsSigId: -1 };
+const SINGLE_F64_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_F64, resultsSigId: -1 };
+const SINGLE_V128_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_V128, resultsSigId: -1 };
+const SINGLE_FUNCREF_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_FUNCREF, resultsSigId: -1 };
+const SINGLE_EXTERNREF_SIG: FuncSig = { params: EMPTY_TYPES, results: SINGLE_EXTERNREF, resultsSigId: -1 };
 
 function singleResultSig(valType: number): FuncSig | null {
   if (valType === VAL_I32) return SINGLE_I32_SIG;
@@ -128,7 +129,7 @@ function isNumOrVecType(t: number): boolean {
   );
 }
 
-function toFuncSig(ft: WasmFuncType): FuncSig {
+function toFuncSig(ft: WasmFuncType, resultsIntern: Map<string, number>): FuncSig {
   let params: readonly number[] = EMPTY_TYPES;
   if (ft.params.length > 0) {
     const arr: number[] = [];
@@ -138,14 +139,21 @@ function toFuncSig(ft: WasmFuncType): FuncSig {
     params = arr;
   }
   let results: readonly number[] = EMPTY_TYPES;
+  let resultsKey = "";
   if (ft.results.length > 0) {
     const arr: number[] = [];
     for (let i = 0; i < ft.results.length; i++) {
       arr.push(valTypeCode(ft.results[i]!));
     }
     results = arr;
+    resultsKey = arr.join(",");
   }
-  return { params, results };
+  let resultsSigId = resultsIntern.get(resultsKey);
+  if (resultsSigId === undefined) {
+    resultsSigId = resultsIntern.size;
+    resultsIntern.set(resultsKey, resultsSigId);
+  }
+  return { params, results, resultsSigId };
 }
 
 function typeListEqual(a: readonly number[], b: readonly number[]): boolean {
@@ -849,6 +857,47 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
       popVals(sig.params, off);
       if (errMsg !== "") break;
       pushVals(sig.results, off);
+    } else if (op === 0x12) {
+      // return_call
+      const callee = ctx.funcs[insn.immA];
+      if (callee === undefined) {
+        failAt(`unknown function index ${insn.immA}`, off);
+        break;
+      }
+      if (!chargeWork(1 + callee.results.length, off)) break;
+      if (callee.resultsSigId !== fnSig.resultsSigId) {
+        failAt("type mismatch: return_call callee result types do not match caller function return types", off);
+        break;
+      }
+      popVals(callee.params, off);
+      if (errMsg !== "") break;
+      setUnreachable();
+    } else if (op === 0x13) {
+      // return_call_indirect
+      const sig = ctx.types[insn.immA];
+      if (sig === undefined) {
+        failAt(`unknown type index ${insn.immA}`, off);
+        break;
+      }
+      const tbl = ctx.tables[insn.immB];
+      if (tbl === undefined) {
+        failAt(`unknown table index ${insn.immB}`, off);
+        break;
+      }
+      if (tbl.elemType !== VAL_FUNCREF) {
+        failAt("return_call_indirect requires a funcref table", off);
+        break;
+      }
+      if (!chargeWork(1 + sig.results.length, off)) break;
+      if (sig.resultsSigId !== fnSig.resultsSigId) {
+        failAt("type mismatch: return_call_indirect callee result types do not match caller function return types", off);
+        break;
+      }
+      popExpect(VAL_I32, off);
+      if (errMsg !== "") break;
+      popVals(sig.params, off);
+      if (errMsg !== "") break;
+      setUnreachable();
     } else if (op === 0x1a) {
       // drop
       popVal(off);
@@ -1355,6 +1404,7 @@ function validateFuncBody(ctx: ValidationCtx, body: WasmFuncBody): ValidationRes
 export function validateWasmModule(mod: WasmModule): ValidationResult {
   let workRemaining = MAX_VALIDATION_WORK;
   const types: FuncSig[] = [];
+  const resultsIntern = new Map<string, number>();
   for (let i = 0; i < mod.types.length; i++) {
     const ft = mod.types[i] as WasmFuncType;
     workRemaining -= 1 + ft.params.length + ft.results.length;
@@ -1366,7 +1416,7 @@ export function validateWasmModule(mod: WasmModule): ValidationResult {
         byteOffset: 0,
       };
     }
-    types.push(toFuncSig(ft));
+    types.push(toFuncSig(ft, resultsIntern));
   }
 
   const funcs: FuncSig[] = [];

@@ -856,7 +856,7 @@ test("verifyElf post-flow jump-table certification: AArch64 and x86-64 positive,
   assert.equal(armAdrRes.ok, false);
   assert.equal(armAdrRes.code, "opcode-not-allowed");
 
-  // 4. AArch64 negative: hardened BTI/PAC required still refuses jump-table dispatch until landing-pad verification lands.
+  // 4. AArch64 negative: hardened BTI/PAC required refuses jump-table targets lacking `bti j` landing pads.
   const armHardenedCode = [
     ...arm64Words([0xd503233f]), // paciasp entry pad
     ...buildArm64Rel32Switch(codeVa + 4, tableVa).code,
@@ -875,7 +875,7 @@ test("verifyElf post-flow jump-table certification: AArch64 and x86-64 positive,
     btiPac: "required",
   });
   assert.equal(armHardenedRes.ok, false);
-  assert.equal(armHardenedRes.code, "elf-isa-profile-violation");
+  assert.equal(armHardenedRes.code, "elf-bti-pac");
 
   // 5. x86-64 positive: valid rel32s jump table passes verifyElf under FUNC_V2_PROFILE.
   const x64Good = buildRel32Switch(codeVa, tableVa);
@@ -913,7 +913,7 @@ test("verifyElf post-flow jump-table certification: AArch64 and x86-64 positive,
   assert.equal(x64Bad.ok, false);
   assert.equal(x64Bad.code, "jump-table-unbounded");
 
-  // 7. x86-64 negative: CET required refuses jump-table dispatch until landing-pad verification lands.
+  // 7. x86-64 negative: CET required refuses jump-table targets lacking `endbr64` landing pads.
   const x64CetBase = buildRel32Switch(codeVa + 4, tableVa);
   const x64CetElf = buildStandaloneJumpTableElf({
     arch: "x86_64",
@@ -928,7 +928,7 @@ test("verifyElf post-flow jump-table certification: AArch64 and x86-64 positive,
     cet: "required",
   });
   assert.equal(x64CetRes.ok, false);
-  assert.equal(x64CetRes.code, "elf-isa-profile-violation");
+  assert.equal(x64CetRes.code, "elf-cet");
 });
 
 test("verifyProject bypasses range cache for jump-table ranges so .rodata mutations cannot pass via stale receipt", () => {
@@ -1481,7 +1481,7 @@ test("arm64 adrp+add jump tables: safe >4 GiB page math, single-entry dominance,
   assert.equal(midPairRes.ok, false, "mid-pair branch onto `add` must fail closed");
   assert.equal(midPairRes.code, "unproven-indirect-jump");
 
-  // 5. Negative: hardened BTI/PAC required still refuses `adrp + add` jump table until landing-pad ordering lands.
+  // 5. Negative: hardened BTI/PAC required refuses `adrp + add` jump table whose targets lack `bti j`.
   const hardSw = buildAdrpSwitch(0x401004, 0x400400);
   const hardElf = buildStandaloneJumpTableElf({
     arch: "aarch64",
@@ -1497,7 +1497,7 @@ test("arm64 adrp+add jump tables: safe >4 GiB page math, single-entry dominance,
     btiPac: "required",
   });
   assert.equal(hardRes.ok, false);
-  assert.equal(hardRes.code, "elf-isa-profile-violation");
+  assert.equal(hardRes.code, "elf-bti-pac");
 });
 
 test("arm64 standalone .rodata adr and adrp+add: read-only loads verify in leaf, shadow IR, and ELF; writes, OOB, and mid-pair fail closed", () => {
@@ -2134,4 +2134,159 @@ test("arm64 standalone .rodata adr and adrp+add: read-only loads verify in leaf,
     true,
     `disjoint single-base slices must still pass: ${disjointSingleRes.code}: ${disjointSingleRes.message}`,
   );
+});
+
+test("hardened CET and BTI/PAC ELF jump tables: exact endbr64 / {PAD_CALL, PAD_JUMP} bitmask enforcement", () => {
+  const codeVa = 0x401000;
+  const tableVa = 0x400400;
+  const ENDBR64 = [0xf3, 0x0f, 0x1e, 0xfa];
+
+  // --- x86-64 CET (`cet: "required"`) ---
+  const buildCetSwitch = (opts: {
+    padCase?: readonly boolean[];
+    strayDefaultPad?: boolean;
+    unbounded?: boolean;
+  } = {}): { code: number[]; roBytes: number[] } => {
+    const pads = opts.padCase ?? [true, true, true, true];
+    const prefix: number[] = [...ENDBR64];
+    if (!opts.unbounded) {
+      prefix.push(0x48, 0x83, 0xfe, 0x04); // cmp rsi, 4
+      prefix.push(0x73, 0x00);             // jae default (patched below)
+    }
+    const leaOff = prefix.length;
+    const leaDisp = tableVa - (codeVa + leaOff + 7);
+    prefix.push(0x48, 0x8d, 0x0d, ...le32(leaDisp)); // lea rcx, [rip + disp]
+    prefix.push(0x48, 0x63, 0x04, 0xb1);             // movsxd rax, dword ptr [rcx + rsi*4]
+    prefix.push(0x48, 0x01, 0xc8);                   // add rax, rcx
+    prefix.push(0xff, 0xe0);                         // jmp rax
+    const defaultOff = prefix.length;
+    if (!opts.unbounded) {
+      prefix[9] = defaultOff - 10;
+    }
+    if (opts.strayDefaultPad) prefix.push(...ENDBR64);
+    prefix.push(0xb8, 0xff, 0x00, 0x00, 0x00, 0xc3); // mov eax, 0xff; ret
+    const caseOffsets: number[] = [];
+    for (let c = 0; c < 4; c++) {
+      caseOffsets.push(prefix.length);
+      if (pads[c]) prefix.push(...ENDBR64);
+      prefix.push(0xb8, (c + 1) * 10, 0x00, 0x00, 0x00, 0xc3);
+    }
+    const roBytes: number[] = [];
+    for (const off of caseOffsets) roBytes.push(...le32((codeVa + off) - tableVa));
+    return { code: prefix, roBytes };
+  };
+
+  // 1. x86-64 CET positive: every certified jump-table target begins with `endbr64`.
+  const cetGood = buildCetSwitch();
+  const cetGoodElf = buildStandaloneJumpTableElf({ arch: "x86_64", code: cetGood.code, roBytes: cetGood.roBytes, withHardeningNote: true });
+  const cetGoodRes = verifyElf(cetGoodElf.image, { layout: "standalone", ranges: cetGoodElf.ranges, profile: FUNC_V2_PROFILE, cet: "required" });
+  assert.equal(cetGoodRes.ok, true, `CET jump table with endbr64 targets must verify: ${cetGoodRes.code}: ${cetGoodRes.message}`);
+
+  // 2. x86-64 CET negative: missing `endbr64` on case 2 fails closed with `elf-cet`.
+  const cetMissing = buildCetSwitch({ padCase: [true, true, false, true] });
+  const cetMissingElf = buildStandaloneJumpTableElf({ arch: "x86_64", code: cetMissing.code, roBytes: cetMissing.roBytes, withHardeningNote: true });
+  const cetMissingRes = verifyElf(cetMissingElf.image, { layout: "standalone", ranges: cetMissingElf.ranges, profile: FUNC_V2_PROFILE, cet: "required" });
+  assert.equal(cetMissingRes.ok, false);
+  assert.equal(cetMissingRes.code, "elf-cet");
+
+  // 3. x86-64 CET negative: stray `endbr64` on non-target default branch fails closed with `elf-cet`.
+  const cetStray = buildCetSwitch({ strayDefaultPad: true });
+  const cetStrayElf = buildStandaloneJumpTableElf({ arch: "x86_64", code: cetStray.code, roBytes: cetStray.roBytes, withHardeningNote: true });
+  const cetStrayRes = verifyElf(cetStrayElf.image, { layout: "standalone", ranges: cetStrayElf.ranges, profile: FUNC_V2_PROFILE, cet: "required" });
+  assert.equal(cetStrayRes.ok, false);
+  assert.equal(cetStrayRes.code, "elf-cet");
+
+  // 4. x86-64 CET negative: unbounded jump table whose targets carry `endbr64` is NOT added to declaredLanding -> `elf-cet`.
+  const cetUnbounded = buildCetSwitch({ unbounded: true });
+  const cetUnbElf = buildStandaloneJumpTableElf({ arch: "x86_64", code: cetUnbounded.code, roBytes: cetUnbounded.roBytes, withHardeningNote: true });
+  const cetUnbRes = verifyElf(cetUnbElf.image, { layout: "standalone", ranges: cetUnbElf.ranges, profile: FUNC_V2_PROFILE, cet: "required" });
+  assert.equal(cetUnbRes.ok, false);
+  assert.equal(cetUnbRes.code, "elf-cet");
+
+  // --- AArch64 BTI/PAC (`btiPac: "required"`) with `{PAD_CALL, PAD_JUMP}` bitmask ---
+  const W_BTI_NONE = 0xd503241f;
+  const W_BTI_C = 0xd503245f;
+  const W_BTI_J = 0xd503249f;
+  const W_BTI_JC = 0xd50324df;
+  const W_PACIASP = 0xd503233f;
+  const W_RETAA = 0xd65f0bff;
+
+  const buildBtiSwitch = (opts: {
+    useAdrp?: boolean;
+    entryPad?: number;
+    casePads?: readonly (number | null)[];
+    strayDefaultPad?: number | null;
+  } = {}): { code: number[]; roBytes: number[]; caseOffsets: number[] } => {
+    const entryPad = opts.entryPad ?? W_PACIASP;
+    const casePads = opts.casePads ?? [W_BTI_J, W_BTI_J, W_BTI_J, W_BTI_J];
+    const ws: number[] = [
+      entryPad,            // 00: paciasp (or bti c / test override)
+      0xf100103f,          // 04: cmp x1, #4
+      0x54000002,          // 08: b.hs default (patched below)
+    ];
+    if (opts.useAdrp) {
+      ws.push(arm64AdrpWord(3, -1));         // 0c: adrp x3, #-4096 (-> 0x400000)
+      ws.push(arm64AddImmWord(3, 3, 0x400)); // 10: add x3, x3, #0x400 (-> 0x400400)
+    } else {
+      const adrVa = codeVa + ws.length * 4;
+      ws.push(arm64AdrWord(3, tableVa - adrVa)); // 0c: adr x3, #disp
+    }
+    ws.push(0xb8a17864);   // ldrsw x4, [x3, x1, lsl #2]
+    ws.push(0x8b040064);   // add x4, x3, x4
+    ws.push(0xd61f0080);   // br x4
+    const defaultWordIdx = ws.length;
+    ws[2] = (0x54000002 | (((defaultWordIdx - 2) & 0x7ffff) << 5)) >>> 0;
+    if (opts.strayDefaultPad !== undefined && opts.strayDefaultPad !== null) {
+      ws.push(opts.strayDefaultPad);
+    }
+    ws.push(0xd2801fe0, entryPad === W_PACIASP ? W_RETAA : 0xd65f03c0);
+    const caseOffsets: number[] = [];
+    for (let c = 0; c < 4; c++) {
+      caseOffsets.push(ws.length * 4);
+      const pad = casePads[c];
+      if (pad !== undefined && pad !== null) ws.push(pad);
+      ws.push((0xd2800000 | ((((c + 1) * 10) & 0xffff) << 5)) >>> 0);
+      ws.push(entryPad === W_PACIASP ? W_RETAA : 0xd65f03c0);
+    }
+    const roBytes: number[] = [];
+    for (const off of caseOffsets) roBytes.push(...le32((codeVa + off) - tableVa));
+    return { code: arm64Words(ws), roBytes, caseOffsets };
+  };
+
+  // 5. AArch64 BTI/PAC positive (`adr` + `bti j`): verifies end-to-end!
+  const btiAdrGood = buildBtiSwitch({ useAdrp: false });
+  const btiAdrElf = buildStandaloneJumpTableElf({ arch: "aarch64", code: btiAdrGood.code, roBytes: btiAdrGood.roBytes, withHardeningNote: true });
+  const btiAdrRes = verifyElf(btiAdrElf.image, { layout: "standalone", arch: AARCH64_ARCH, ranges: btiAdrElf.ranges, profile: LEAF_ARM64_PROFILE, btiPac: "required" });
+  assert.equal(btiAdrRes.ok, true, `BTI/PAC adr + bti j jump table must verify: ${btiAdrRes.code}: ${btiAdrRes.message}`);
+
+  // 6. AArch64 BTI/PAC positive (`adrp + add` + `bti j`): verifies end-to-end!
+  const btiAdrpGood = buildBtiSwitch({ useAdrp: true });
+  const btiAdrpElf = buildStandaloneJumpTableElf({ arch: "aarch64", code: btiAdrpGood.code, roBytes: btiAdrpGood.roBytes, withHardeningNote: true });
+  const btiAdrpRes = verifyElf(btiAdrpElf.image, { layout: "standalone", arch: AARCH64_ARCH, ranges: btiAdrpElf.ranges, profile: LEAF_ARM64_PROFILE, btiPac: "required" });
+  assert.equal(btiAdrpRes.ok, true, `BTI/PAC adrp+add + bti j jump table must verify: ${btiAdrpRes.code}: ${btiAdrpRes.message}`);
+
+  // 7. AArch64 BTI/PAC positive (`bti jc` ONLY when BOTH call-authorized via `allowed_edges` AND jump-authorized):
+  const btiJcDual = buildBtiSwitch({ casePads: [W_BTI_JC, W_BTI_J, W_BTI_J, W_BTI_J] });
+  const btiJcDualElf = buildStandaloneJumpTableElf({ arch: "aarch64", code: btiJcDual.code, roBytes: btiJcDual.roBytes, withHardeningNote: true });
+  btiJcDualElf.ranges[0]!.allowed_edges = [btiJcDual.caseOffsets[0]!];
+  const btiJcDualRes = verifyElf(btiJcDualElf.image, { layout: "standalone", arch: AARCH64_ARCH, ranges: btiJcDualElf.ranges, profile: LEAF_ARM64_PROFILE, btiPac: "required" });
+  assert.equal(btiJcDualRes.ok, true, `bti jc at dual call+jump target must verify: ${btiJcDualRes.code}: ${btiJcDualRes.message}`);
+
+  // 8. AArch64 BTI/PAC negatives: every pad-kind mismatch & stray/missing pad fails closed with `elf-bti-pac`!
+  const btiNegatives: readonly { label: string; opts: Parameters<typeof buildBtiSwitch>[0] }[] = [
+    { label: "missing pad on case 1", opts: { casePads: [W_BTI_J, null, W_BTI_J, W_BTI_J] } },
+    { label: "bti c (PAD_CALL) at jump-only target", opts: { casePads: [W_BTI_C, W_BTI_J, W_BTI_J, W_BTI_J] } },
+    { label: "paciasp (PAD_CALL) at jump-only target", opts: { casePads: [W_PACIASP, W_BTI_J, W_BTI_J, W_BTI_J] } },
+    { label: "bti jc (PAD_CALL|PAD_JUMP) at jump-only target", opts: { casePads: [W_BTI_JC, W_BTI_J, W_BTI_J, W_BTI_J] } },
+    { label: "bare bti (no target) at jump target", opts: { casePads: [W_BTI_NONE, W_BTI_J, W_BTI_J, W_BTI_J] } },
+    { label: "bti jc (PAD_CALL|PAD_JUMP) at call-only entry", opts: { entryPad: W_BTI_JC } },
+    { label: "stray bti j on non-target default branch", opts: { strayDefaultPad: W_BTI_J } },
+  ];
+  for (const neg of btiNegatives) {
+    const sw = buildBtiSwitch(neg.opts);
+    const elf = buildStandaloneJumpTableElf({ arch: "aarch64", code: sw.code, roBytes: sw.roBytes, withHardeningNote: true });
+    const res = verifyElf(elf.image, { layout: "standalone", arch: AARCH64_ARCH, ranges: elf.ranges, profile: LEAF_ARM64_PROFILE, btiPac: "required" });
+    assert.equal(res.ok, false, `BTI negative (${neg.label}) must fail closed`);
+    assert.equal(res.code, "elf-bti-pac", `BTI negative (${neg.label}) must fail with elf-bti-pac, got ${res.code}`);
+  }
 });

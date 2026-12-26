@@ -43,7 +43,11 @@ import {
 } from "./isa-policy.ts";
 import type { LeafProfile } from "./isa-profile.ts";
 import { extractElfRoRegions, type JumpTableContext, type RoDataRegion } from "./jump-tables.ts";
-import { auditedSyscallPrimitives, type AuditedSyscallEntry } from "../catalog/place.ts";
+import {
+  auditedSyscallPrimitives,
+  type AuditedSyscallEntry,
+  type CatalogSnapshotRegistry,
+} from "../catalog/place.ts";
 import {
   ENVELOPE_PROVED_SYSCALLS,
   syscallPolicy,
@@ -543,6 +547,8 @@ export type ElfVerifyOptions = {
    * a decoded syscall instruction with a statically proved constant syscall number in this list.
    */
   allowedSyscalls?: readonly string[];
+  /** Optional per-invocation immutable catalog snapshot registry. */
+  catalogRegistry?: CatalogSnapshotRegistry;
   /** Optional lazy, digest-verified per-span decode memo shared with `verifyProject`. */
   decodeMemo?: SpanDecodeMemo;
   /**
@@ -926,25 +932,35 @@ type GnuPropertyResult =
   | { ok: true; ibt: boolean; shstk: boolean; arm64Bti: boolean; arm64Pac: boolean; isa1Needed: number }
   | { ok: false; offset: number; message: string };
 
+const ARM64_PAD_CALL = 1;
+const ARM64_PAD_JUMP = 2;
+
+/**
+ * Classifies the 4-byte A64 word at `at` into `{ ARM64_PAD_CALL, ARM64_PAD_JUMP }` bits:
+ * - `bti c` (`0xd503245f`), `paciasp` (`0xd503233f`), `pacibsp` (`0xd503237f`) -> `ARM64_PAD_CALL`
+ * - `bti j` (`0xd503249f`) -> `ARM64_PAD_JUMP`
+ * - `bti jc` (`0xd50324df`) -> `ARM64_PAD_CALL | ARM64_PAD_JUMP`
+ * - bare `bti` (`0xd503241f`) or any other word -> `0`
+ */
+function arm64LandingPadKindAt(image: readonly number[], at: number): number {
+  if (at < 0 || at + 4 > image.length) return 0;
+  const word = readU32(image, at);
+  if (word === 0xd503245f || word === 0xd503233f || word === 0xd503237f) return ARM64_PAD_CALL;
+  if (word === 0xd503249f) return ARM64_PAD_JUMP;
+  if (word === 0xd50324df) return ARM64_PAD_CALL | ARM64_PAD_JUMP;
+  return 0;
+}
+
 /** True when the 4-byte A64 word at `at` is a valid BTI call landing pad (`bti c`/`bti jc`/`paciasp`/`pacibsp`). */
 function hasArm64CallLandingAt(image: readonly number[], at: number): boolean {
-  if (at < 0 || at + 4 > image.length) return false;
-  const word = readU32(image, at);
-  return word === 0xd503245f || word === 0xd50324df || word === 0xd503233f || word === 0xd503237f;
+  return (arm64LandingPadKindAt(image, at) & ARM64_PAD_CALL) !== 0;
 }
 
 /** True when the 4-byte A64 word at `at` is any BTI landing pad (`bti*` or implicit `paciasp`/`pacibsp`). */
 function hasArm64LandingPadAt(image: readonly number[], at: number): boolean {
   if (at < 0 || at + 4 > image.length) return false;
   const word = readU32(image, at);
-  return (
-    word === 0xd503241f ||
-    word === 0xd503245f ||
-    word === 0xd503249f ||
-    word === 0xd50324df ||
-    word === 0xd503233f ||
-    word === 0xd503237f
-  );
+  return word === 0xd503241f || arm64LandingPadKindAt(image, at) !== 0;
 }
 
 /**
@@ -2256,7 +2272,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   // Only hash catalog spans AFTER all spans are proven disjoint, bounding total hashed bytes
   // to the executable image size and avoiding hashing non-audited catalog placements.
   if (pendingAuditedCatalog.length > 0) {
-    const auditedPrimitives = auditedSyscallPrimitives();
+    const auditedPrimitives = auditedSyscallPrimitives(options.catalogRegistry);
     for (let i = 0; i < pendingAuditedCatalog.length; i++) {
       const item = pendingAuditedCatalog[i]!;
       const range = item.range;
@@ -2296,6 +2312,62 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
 
   const cetPolicy: ElfCetPolicy = options.cet ?? "optional";
   const btiPacPolicy: ElfCetPolicy = options.btiPac ?? "optional";
+  const decodeMemo = options.decodeMemo ?? createSpanDecodeMemo();
+  const activeProfile = options.profile ?? null;
+  let elfRoRegions: RoDataRegion[] | null = null;
+  const certifiedJumpTableSpans = new Set<string>();
+  const certifiedIndirectJumpOffsets = new Set<number>();
+  const certifiedJumpTableTargetVas = new Set<number>();
+
+  // Certify read-only constant jump tables BEFORE the CET and BTI landing-pad scans so
+  // every certified jump-table target VA is registered as an authorized jump landing site
+  // (requiring `endbr64` under CET or `bti j`/`bti jc` under BTI/PAC) while any uncertified
+  // or stray landing pad still fails closed.
+  if (activeProfile !== null && isProjectSupportedProfile(activeProfile.id)) {
+    for (const span of spans) {
+      if ((span.kind !== "authored" && span.kind !== "catalog") || span.used === 0) {
+        continue;
+      }
+      const spanBytes: number[] = [];
+      for (let i = span.offset; i < span.offset + span.used; i++) {
+        spanBytes.push(image[i] as number);
+      }
+      const dec = decodeSpanMemoized(decodeMemo, arch, span.offset, spanBytes);
+      if (dec.ok === false) continue;
+      const indirectOffsets: number[] = [];
+      for (let i = 0; i < dec.insns.length; i++) {
+        const insn = dec.insns[i]!;
+        if (insn.opClass === "jmp_indirect") {
+          indirectOffsets.push(span.offset + insn.offset);
+        }
+      }
+      if (indirectOffsets.length === 0) continue;
+      if (elfRoRegions === null) {
+        elfRoRegions = extractElfRoRegions(image, segments);
+      }
+      if (elfRoRegions.length === 0) continue;
+      const jtCtx: JumpTableContext = {
+        codeVa: span.vaddr,
+        roRegions: elfRoRegions,
+        isPie: type === ET_DYN,
+      };
+      const cert = certifyJumpTablesSelfContained(
+        dec.insns,
+        spanBytes.length,
+        activeProfile,
+        jtCtx,
+      );
+      if (cert.ok && cert.jumpTables > 0) {
+        certifiedJumpTableSpans.add(span.id);
+        for (let k = 0; k < indirectOffsets.length; k++) {
+          certifiedIndirectJumpOffsets.add(indirectOffsets[k] as number);
+        }
+        for (let t = 0; t < cert.jumpTableTargets.length; t++) {
+          certifiedJumpTableTargetVas.add(span.vaddr + (cert.jumpTableTargets[t] as number));
+        }
+      }
+    }
+  }
   /* Every declared indirect target is looked up per decoded `endbr64`, so the list is held
    * as a set, and a list longer than the image's byte count (the most distinct addresses an
    * image can hold) is refused before the lookup table is built. */
@@ -2351,6 +2423,24 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     }
     for (const target of indirectTargets) {
       declaredLanding.add(target);
+    }
+    for (const jtVa of certifiedJumpTableTargetVas) {
+      declaredLanding.add(jtVa);
+      let jtOff: number | null = null;
+      for (const seg of executable) {
+        if (jtVa >= seg.vaddr && jtVa + 4 <= seg.vaddr + seg.fileSize) {
+          jtOff = seg.fileOffset + (jtVa - seg.vaddr);
+          break;
+        }
+      }
+      if (jtOff === null || !hasEndbr64At(image, jtOff)) {
+        return refuse(
+          "elf-cet",
+          "CET required: certified jump-table target 0x" + jtVa.toString(16) + " lacks endbr64 landing pad (f3 0f 1e fa)",
+          jtOff,
+          "CET indirect targets",
+        );
+      }
     }
     const execByVa = executable.slice().sort((a, b) => a.vaddr - b.vaddr);
     const readExecByteAtVa = (va: number): { byte: number; fileOffset: number } | null => {
@@ -2429,18 +2519,21 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "AArch64 BTI entry",
       );
     }
-    const declaredLanding = new Set<number>();
-    declaredLanding.add(entry);
+    const allowedPadMaskByVa = new Map<number, number>();
+    const addAllowedPad = (va: number, bit: number): void => {
+      allowedPadMaskByVa.set(va, (allowedPadMaskByVa.get(va) ?? 0) | bit);
+    };
+    addAllowedPad(entry, ARM64_PAD_CALL);
     for (const span of spans) {
       if (span.used === 0) continue;
-      declaredLanding.add(span.vaddr);
+      addAllowedPad(span.vaddr, ARM64_PAD_CALL);
       const spanEdges = allowedEdgesBySpan.get(span.id);
       if (spanEdges !== undefined) {
-        for (const edge of spanEdges) declaredLanding.add(span.vaddr + edge);
+        for (const edge of spanEdges) addAllowedPad(span.vaddr + edge, ARM64_PAD_CALL);
       }
     }
     for (const target of indirectTargets) {
-      declaredLanding.add(target);
+      addAllowedPad(target, ARM64_PAD_CALL);
       let targetOff: number | null = null;
       for (const seg of executable) {
         if (target >= seg.vaddr && target + 4 <= seg.vaddr + seg.fileSize) {
@@ -2451,8 +2544,26 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       if (targetOff === null || !hasArm64CallLandingAt(image, targetOff)) {
         return refuse(
           "elf-bti-pac",
-          "BTI/PAC required: declared indirect target 0x" + target.toString(16) + " lacks a valid BTI landing pad",
+          "BTI/PAC required: declared indirect target 0x" + target.toString(16) + " lacks a valid BTI call landing pad",
           targetOff,
+          "AArch64 BTI indirect targets",
+        );
+      }
+    }
+    for (const jtVa of certifiedJumpTableTargetVas) {
+      addAllowedPad(jtVa, ARM64_PAD_JUMP);
+      let jtOff: number | null = null;
+      for (const seg of executable) {
+        if (jtVa >= seg.vaddr && jtVa + 4 <= seg.vaddr + seg.fileSize) {
+          jtOff = seg.fileOffset + (jtVa - seg.vaddr);
+          break;
+        }
+      }
+      if (jtOff === null || (arm64LandingPadKindAt(image, jtOff) & ARM64_PAD_JUMP) === 0) {
+        return refuse(
+          "elf-bti-pac",
+          "BTI/PAC required: certified jump-table target 0x" + jtVa.toString(16) + " lacks a valid BTI jump landing pad (bti j/jc)",
+          jtOff,
           "AArch64 BTI indirect targets",
         );
       }
@@ -2463,21 +2574,32 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       for (let at = segStart; at + 4 <= segEnd; at += 4) {
         if (!hasArm64LandingPadAt(image, at)) continue;
         const landingVa = seg.vaddr + (at - segStart);
-        if (declaredLanding.has(landingVa)) continue;
-        return refuse(
-          "elf-bti-pac",
-          "BTI/PAC required: undeclared bti/pac landing pad at image offset " + String(at) +
-            " (address 0x" + landingVa.toString(16) + ")",
-          at,
-          "AArch64 BTI indirect targets",
-        );
+        const allowedMask = allowedPadMaskByVa.get(landingVa) ?? 0;
+        if (allowedMask === 0) {
+          return refuse(
+            "elf-bti-pac",
+            "BTI/PAC required: undeclared bti/pac landing pad at image offset " + String(at) +
+              " (address 0x" + landingVa.toString(16) + ")",
+            at,
+            "AArch64 BTI indirect targets",
+          );
+        }
+        const actualMask = arm64LandingPadKindAt(image, at);
+        if (actualMask === 0 || (actualMask & ~allowedMask) !== 0) {
+          return refuse(
+            "elf-bti-pac",
+            "BTI/PAC required: landing pad kind mismatch at image offset " + String(at) +
+              " (address 0x" + landingVa.toString(16) + "): pad grants unexpected indirect target class",
+            at,
+            "AArch64 BTI indirect targets",
+          );
+        }
       }
     }
   }
 
   // An authored range holds instructions and then trap padding. Inline data would decode
   // as something, so the sweep has to end exactly at the declared used length.
-  const decodeMemo = options.decodeMemo ?? createSpanDecodeMemo();
   const decodedStartsByVa = new Map<number, string>();
   for (const span of spans) {
     if (span.kind !== "authored" || span.used === 0) {
@@ -2505,7 +2627,8 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         const isAllowedStart =
           insn.offset === 0 ||
           spanEdges.has(insn.offset) ||
-          indirectTargets.has(va);
+          indirectTargets.has(va) ||
+          certifiedJumpTableTargetVas.has(va);
         if (!isAllowedStart) {
           return refuse(
             "elf-cet",
@@ -2714,59 +2837,6 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       allowed_edges: spanEdges.length > 0 ? spanEdges : undefined,
     });
   }
-  const activeProfile = options.profile ?? null;
-  let elfRoRegions: RoDataRegion[] | null = null;
-  const requireLandingPads = cetPolicy === "required" || btiPacPolicy === "required";
-  const certifiedJumpTableSpans = new Set<string>();
-  const certifiedIndirectJumpOffsets = new Set<number>();
-  if (
-    options.syscallPolicy === undefined &&
-    activeProfile !== null &&
-    isProjectSupportedProfile(activeProfile.id) &&
-    !requireLandingPads
-  ) {
-    for (const span of spans) {
-      if ((span.kind !== "authored" && span.kind !== "catalog") || span.used === 0) {
-        continue;
-      }
-      const spanBytes: number[] = [];
-      for (let i = span.offset; i < span.offset + span.used; i++) {
-        spanBytes.push(image[i] as number);
-      }
-      const dec = decodeSpanMemoized(decodeMemo, arch, span.offset, spanBytes);
-      if (dec.ok === false) continue;
-      const indirectOffsets: number[] = [];
-      for (let i = 0; i < dec.insns.length; i++) {
-        const insn = dec.insns[i]!;
-        if (insn.opClass === "jmp_indirect") {
-          indirectOffsets.push(span.offset + insn.offset);
-        }
-      }
-      if (indirectOffsets.length === 0) continue;
-      if (elfRoRegions === null) {
-        elfRoRegions = extractElfRoRegions(image, segments);
-      }
-      if (elfRoRegions.length === 0) continue;
-      const jtCtx: JumpTableContext = {
-        codeVa: span.vaddr,
-        roRegions: elfRoRegions,
-        isPie: type === ET_DYN,
-      };
-      const cert = certifyJumpTablesSelfContained(
-        dec.insns,
-        spanBytes.length,
-        activeProfile,
-        jtCtx,
-      );
-      if (cert.ok && cert.jumpTables > 0) {
-        certifiedJumpTableSpans.add(span.id);
-        for (let k = 0; k < indirectOffsets.length; k++) {
-          certifiedIndirectJumpOffsets.add(indirectOffsets[k] as number);
-        }
-      }
-    }
-  }
-
   // A caller may supply its own policy over the same verified spans, so a layer such as a
   // derived seccomp filter reads the spans without parsing the image again.
   const customPolicy: SyscallPolicyEvaluator | undefined = options.syscallPolicy;
@@ -2853,9 +2923,9 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       if (activeProfile !== null && insn.opClass !== "syscall") {
         const verdict = profileVerdictForArch(arch, activeProfile.id, insn);
         if (verdict.ok === false) {
-          // Standalone read-only `adr`/`adrp` does not perform indirect control transfer,
-          // so it is deferred even under required BTI/PAC hardening; `br` jump-table
-          // dispatch stays refused under required hardening until landing-pad ordering lands.
+          // Defer AArch64 `adr`/`adrp` and `br` to post-flow self-contained certification;
+          // hardened images (`btiPac: "required"`) already enforced `{PAD_CALL, PAD_JUMP}`
+          // landing pads on every certified jump-table target above.
           const deferArm64RoAdr =
             arch.id === AARCH64_ARCH.id &&
             insn.opClass === "adr" &&
@@ -2863,7 +2933,6 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
             insn.dstReg !== "x18";
           const deferArm64JumpTableBr =
             arch.id === AARCH64_ARCH.id &&
-            !requireLandingPads &&
             insn.opClass === "jmp_indirect" &&
             insn.opName === "br" &&
             insn.srcReg !== "x18";
@@ -2878,15 +2947,6 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
             );
           }
         } else if (insn.opClass === "jmp_indirect") {
-          if (requireLandingPads) {
-            return refuse(
-              "elf-isa-profile-violation",
-              "range " + span.id + " at offset +" + String(insn.offset) +
-                ": indirect jump-table dispatch is refused under required CET/BTI hardening",
-              span.offset + insn.offset,
-              "ISA profile",
-            );
-          }
           spanNeedsJumpTableCert = true;
         }
       }

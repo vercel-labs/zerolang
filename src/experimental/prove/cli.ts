@@ -13,6 +13,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, renameS
 import { availableParallelism } from "node:os";
 import { join } from "node:path";
 
+import { AARCH64_ARCH, X86_64_ARCH } from "../../arch/descriptor.ts";
 import {
   PROVE_CT_MODEL_IDS,
   isCtModelId,
@@ -26,9 +27,11 @@ import { isProveFunctionalSupportedProfile, profileScope } from "../../verify/is
 import { commonProfileRefusal } from "../../verify/isa-profile.ts";
 import { FUNC_V2_PROFILE, profileById, verifyLeafWithStates, type LeafProfile } from "../../verify/index.ts";
 import { LEAF_ARM64_PROFILE, arm64NormalizeReg, arm64ProfileById } from "../../verify/isa-arm64.ts";
+import { discoverJumpTables, type JumpTableContext } from "../../verify/jump-tables.ts";
 import { parseHexInput } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps } from "../../verify/source-map.ts";
 import { decodeWasmModule } from "../../wasm/decode.ts";
+import { hasAnyWasmFeature, parseWasmFeaturesFromArgv } from "../../wasm/types.ts";
 import {
   WASM32_SIMD_PROFILE,
   WASM32_THREADS_PROFILE,
@@ -54,6 +57,7 @@ import {
 import type { ProofCounterexample } from "./counterexample.ts";
 import { discoverAnatomyProofTarget } from "./anatomy.ts";
 import {
+  buildJumpTableCacheBindings,
   clearProofCache,
   computeProofCacheKey,
   defaultProveCacheDir,
@@ -63,6 +67,7 @@ import {
   writeProofCacheEntry,
   type CachedProofRecord,
   type CachedVcReport,
+  type ProofCacheJumpTableBinding,
   type ProofCacheReceipt,
 } from "./cache.ts";
 import {
@@ -1737,6 +1742,14 @@ function prepareProve(
   if (fpModel === "opaque-bv" && !isWasmTarget) {
     return donePrep(usageError("--fp-model opaque-bv requires a WebAssembly target (--target wasm32|wasm64|wasm32-threads|wasm64-threads)"));
   }
+  const parsedWasmFeatures = parseWasmFeaturesFromArgv(args);
+  if (parsedWasmFeatures.ok === false) {
+    return donePrep(usageError("prove: " + parsedWasmFeatures.message));
+  }
+  const wasmFeatures = parsedWasmFeatures.features;
+  if (hasAnyWasmFeature(wasmFeatures) && !isWasmTarget) {
+    return donePrep(usageError("--wasm-features requires a WebAssembly target (--target wasm32|wasm64|wasm32-threads|wasm64-threads)"));
+  }
   const wasmPath = flagValue(flags, "wasm");
   const funcSelector = flagValue(flags, "func");
   if (isWasmTarget && (funcSelector === null || funcSelector.length === 0)) {
@@ -2177,6 +2190,15 @@ function prepareProve(
     }
   }
 
+  const elfJumpTableCtx: JumpTableContext | null =
+    resolvedElfSymbol !== null
+      ? {
+          codeVa: resolvedElfSymbol.vaddr,
+          roRegions: resolvedElfSymbol.roRegions,
+          isPie: resolvedElfSymbol.elfType === "ET_DYN",
+        }
+      : null;
+
   let sideChannelOk: SideChannelSuccess | null = null;
   if (isWasmTarget) {
     if (hasSecrets && proofMode !== "functional") {
@@ -2185,7 +2207,7 @@ function prepareProve(
         ? (isWasm64 ? WASM64_THREADS_PROFILE : WASM32_THREADS_PROFILE)
         : (isWasm64 ? WASM64_BROWSER_PROFILE : WASM32_SIMD_PROFILE);
       if (!isWasmThreadsTarget) {
-        const decWasm = decodeWasmModule(routineBytes, { simd: true, memory64: isWasm64 });
+        const decWasm = decodeWasmModule(routineBytes, { simd: true, memory64: isWasm64, features: wasmFeatures });
         let resolvedWasmSelector: string | number = funcSelector as string;
         if (decWasm.ok) {
           const resFunc = resolveWasmFuncBody(decWasm.module, funcSelector as string);
@@ -2209,6 +2231,7 @@ function prepareProve(
         const wasmLeafCheck = verifyWasmModuleLeaf(routineBytes, {
           profile: wasmLeafProfile,
           funcSelector: resolvedWasmSelector,
+          features: wasmFeatures,
         });
         if (!wasmLeafCheck.ok) {
           return donePrep(
@@ -2237,6 +2260,7 @@ function prepareProve(
                 parsedSpec.spec,
                 hints,
                 ctModel as WasmThreadsCtModelId,
+                wasmFeatures,
               )
             : verifySideChannelWasm32Threads(
                 routineBytes,
@@ -2244,6 +2268,7 @@ function prepareProve(
                 parsedSpec.spec,
                 hints,
                 ctModel as WasmThreadsCtModelId,
+                wasmFeatures,
               ))
         : isWasm64
           ? verifySideChannelWasm64(
@@ -2252,6 +2277,7 @@ function prepareProve(
               parsedSpec.spec,
               hints,
               ctModel as Wasm64CtModelId,
+              wasmFeatures,
             )
           : verifySideChannelWasm32(
               routineBytes,
@@ -2259,6 +2285,7 @@ function prepareProve(
               parsedSpec.spec,
               hints,
               ctModel as Wasm32CtModelId,
+              wasmFeatures,
             );
       if (!scRes.ok) {
         return donePrep(
@@ -2292,14 +2319,6 @@ function prepareProve(
     }
   } else {
     if (!smtOnlyGate) {
-      const elfJumpTableCtx =
-        resolvedElfSymbol !== null
-          ? {
-              codeVa: resolvedElfSymbol.vaddr,
-              roRegions: resolvedElfSymbol.roRegions,
-              isPie: resolvedElfSymbol.elfType === "ET_DYN",
-            }
-          : null;
       const leafCheck = verifyLeafWithStates(
         routineBytes,
         profile,
@@ -2439,8 +2458,7 @@ function prepareProve(
           di.opClass === "syscall" ||
           di.opClass === "atomic" ||
           di.opClass === "sysreg" ||
-          di.opClass === "adr" ||
-          di.opClass === "jmp_indirect"
+          ((di.opClass === "adr" || di.opClass === "jmp_indirect") && elfJumpTableCtx === null)
         ) {
           return donePrep(
             jsonOut(
@@ -2827,24 +2845,28 @@ function prepareProve(
           blockingContext,
           concurrencyModel,
           fpModel,
+          features: wasmFeatures,
         })
       : target === "wasm32-threads"
         ? emitWasm32ThreadsProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel", {
             blockingContext,
             concurrencyModel,
             fpModel,
+            features: wasmFeatures,
           })
         : target === "wasm64"
           ? emitWasm64ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel", {
               fpModel,
+              features: wasmFeatures,
             })
           : target === "wasm32"
             ? emitWasm32ProofVcs(routineBytes, funcSelector as string, parsedSpec.spec, hints, proofMode === "side-channel", {
                 fpModel,
+                features: wasmFeatures,
               })
             : target === "linux-aarch64"
-          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow)
-          : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow);
+          ? emitArm64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx)
+          : emitX64ProofVcs(routineBytes, parsedSpec.spec, hints, proofMode === "side-channel", smtOnlyGate, fragmentExits, proveCallerStackWindow, elfJumpTableCtx);
   if (!emitted.ok) {
     return donePrep(
       jsonOut(
@@ -3001,6 +3023,35 @@ function prepareProve(
     plan.secondary,
   );
 
+  const jumpTableCacheBindings: ProofCacheJumpTableBinding[] = [];
+  if (elfJumpTableCtx !== null && (target === "linux-x86_64" || target === "linux-aarch64")) {
+    const decInsns =
+      target === "linux-aarch64"
+        ? (() => {
+            const d = decodeArm64Leaf(routineBytes);
+            return d.ok ? d.insns : null;
+          })()
+        : (() => {
+            const d = decodeReachableX64(routineBytes);
+            return d.ok ? d.insns : null;
+          })();
+    if (decInsns !== null) {
+      const idxMap = new Map<number, number>();
+      for (let i = 0; i < decInsns.length; i++) idxMap.set(decInsns[i]!.offset, i);
+      const disc = discoverJumpTables(
+        decInsns,
+        idxMap,
+        routineBytes.length,
+        elfJumpTableCtx,
+        target === "linux-aarch64" ? AARCH64_ARCH : X86_64_ARCH,
+      );
+      if (disc.ok && disc.tables.length > 0) {
+        const built = buildJumpTableCacheBindings(routineBytes, decInsns, disc.tables, elfJumpTableCtx, target);
+        for (let i = 0; i < built.length; i++) jumpTableCacheBindings.push(built[i]!);
+      }
+    }
+  }
+
   const cacheKey = computeProofCacheKey({
     target,
     profileId: effectiveProfileId,
@@ -3016,6 +3067,7 @@ function prepareProve(
     hintsSha256,
     contractSha256,
     fragmentExits,
+    jumpTables: jumpTableCacheBindings,
     callees: [
       ...calleeArgs.map((arg) => ({
         targetOffset: 0,

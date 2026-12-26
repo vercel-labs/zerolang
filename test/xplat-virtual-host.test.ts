@@ -107,7 +107,7 @@ test("check-xplat-isolation confirms src/arm64/emu/ has zero imports from src/xp
   const report = checkXplatIsolation(process.cwd());
   assert.equal(report.ok, true, JSON.stringify(report));
   assert.equal(report.violations.length, 0);
-  assert.deepEqual(report.xplatImporters, ["src/experimental/xplat/index.ts"]);
+  assert.deepEqual(report.xplatImporters, ["src/cli.ts"]);
 });
 
 test("OS-free portable arch-aarch64 pilots (cat, echo) pass write safety, match Linux x86-64 outputs, and replay deterministically", () => {
