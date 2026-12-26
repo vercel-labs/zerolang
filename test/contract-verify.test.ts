@@ -446,6 +446,7 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "geom/mesh_aabb", code: "capacity-overflow" },
   { id: "geom/mesh_smooth_normals", code: "capacity-overflow" },
   { id: "geom/ray_aabb", code: "capacity-overflow" },
+  { id: "geom/ray_heightfield", code: "capacity-overflow" },
   { id: "geom/ray_tri", code: "capacity-overflow" },
   { id: "geom/sdf_round_box", code: "opcode-not-allowed" },
   /* The SIMD img bundles declare zerolang-simd-v1, so the v1 leaf profile refuses them.
@@ -457,9 +458,12 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "img/tonemap_aces", code: "opcode-not-allowed" },
   { id: "img/tonemap_agx", code: "capacity-overflow" },
   { id: "img/write_png_stored", code: "capacity-overflow" },
+  { id: "img/write_png_stream", code: "capacity-overflow" },
   // The math routines declare zerolang-simd-v1. The v1 leaf profile refuses the ones over
   // its leaf maximum for their size, and the rest by instruction class. The SIMD profile
   // proves them in catalog-3d-math.test.ts.
+  { id: "math/exp_f32", code: "capacity-overflow" },
+  { id: "math/log_f32", code: "capacity-overflow" },
   { id: "math/mat4_lookat", code: "capacity-overflow" },
   { id: "math/mat4_mul", code: "opcode-not-allowed" },
   { id: "math/mat4_mul_vec4", code: "opcode-not-allowed" },
@@ -467,6 +471,7 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "math/onb_frisvad", code: "capacity-overflow" },
   { id: "math/pow_f32", code: "capacity-overflow" },
   { id: "math/sincos_f32", code: "capacity-overflow" },
+  { id: "math/smoothstep_f32", code: "opcode-not-allowed" },
   { id: "math/vec3_cross", code: "opcode-not-allowed" },
   { id: "math/vec3_dot", code: "opcode-not-allowed" },
   { id: "math/vec3_norm", code: "opcode-not-allowed" },
@@ -489,9 +494,12 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   { id: "shade/brdf_ggx_sample", code: "capacity-overflow" },
   { id: "shade/brdf_lambert", code: "opcode-not-allowed" },
   { id: "shade/bump_perturb", code: "opcode-not-allowed" },
+  { id: "shade/fbm_ridged_2d", code: "capacity-overflow" },
   { id: "shade/fresnel_schlick", code: "opcode-not-allowed" },
   { id: "shade/mis_power", code: "opcode-not-allowed" },
+  { id: "shade/noise_grad_2d", code: "capacity-overflow" },
   { id: "shade/noise_grad_3d", code: "capacity-overflow" },
+  { id: "shade/sky_atmosphere", code: "capacity-overflow" },
   { id: "shade/sky_nishita", code: "capacity-overflow" },
   { id: "sys/close", code: "opcode-not-allowed" },
   { id: "sys/exit", code: "opcode-not-allowed" },

@@ -1,8 +1,8 @@
 {
   "schema": "zerolang-verifier-baseline-v1",
   "summary": {
-    "bundles_total": 198,
-    "bundles_catalog_verify_ok": 197,
+    "bundles_total": 206,
+    "bundles_catalog_verify_ok": 205,
     "bundles_catalog_verify_refused": 1,
     "examples_total": 28
   },
@@ -1899,6 +1899,32 @@
       }
     },
     {
+      "path": "catalog/geom/ray_heightfield@0.0.0",
+      "target": "linux-x86_64",
+      "isa_profile": "zerolang-simd-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-simd-v1",
+          "status": 1,
+          "ok": false,
+          "code": "non-monotone-back-edge",
+          "offset": 324
+        }
+      }
+    },
+    {
       "path": "catalog/geom/ray_tri@0.0.0",
       "target": "linux-x86_64",
       "isa_profile": "zerolang-simd-v1",
@@ -2233,6 +2259,32 @@
           "ok": false,
           "code": "capacity-overflow",
           "offset": 0
+        }
+      }
+    },
+    {
+      "path": "catalog/img/write_png_stream@0.0.0",
+      "target": "linux-x86_64",
+      "isa_profile": "zerolang-func-v2",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-func-v2",
+          "status": 1,
+          "ok": false,
+          "code": "non-monotone-back-edge",
+          "offset": 587
         }
       }
     },
@@ -2601,6 +2653,32 @@
       }
     },
     {
+      "path": "catalog/math/exp_f32@0.0.0",
+      "target": "linux-x86_64",
+      "isa_profile": "zerolang-simd-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-simd-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        }
+      }
+    },
+    {
       "path": "catalog/math/isqrt_u32@0.0.0",
       "target": "linux-x86_64",
       "isa_profile": "zerolang-leaf-v1",
@@ -2619,6 +2697,32 @@
         },
         "verify_leaf": {
           "profile": "zerolang-leaf-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        }
+      }
+    },
+    {
+      "path": "catalog/math/log_f32@0.0.0",
+      "target": "linux-x86_64",
+      "isa_profile": "zerolang-simd-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-simd-v1",
           "status": 0,
           "ok": true,
           "code": "verified",
@@ -2909,6 +3013,32 @@
           "ok": false,
           "code": "illegal-memory-access",
           "offset": 0
+        }
+      }
+    },
+    {
+      "path": "catalog/math/smoothstep_f32@0.0.0",
+      "target": "linux-x86_64",
+      "isa_profile": "zerolang-simd-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-simd-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
         }
       }
     },
@@ -3615,6 +3745,32 @@
       }
     },
     {
+      "path": "catalog/shade/fbm_ridged_2d@0.0.0",
+      "target": "linux-x86_64",
+      "isa_profile": "zerolang-simd-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-simd-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        }
+      }
+    },
+    {
       "path": "catalog/shade/fresnel_schlick@0.0.0",
       "target": "linux-x86_64",
       "isa_profile": "zerolang-simd-v1",
@@ -3667,7 +3823,59 @@
       }
     },
     {
+      "path": "catalog/shade/noise_grad_2d@0.0.0",
+      "target": "linux-x86_64",
+      "isa_profile": "zerolang-simd-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-simd-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        }
+      }
+    },
+    {
       "path": "catalog/shade/noise_grad_3d@0.0.0",
+      "target": "linux-x86_64",
+      "isa_profile": "zerolang-simd-v1",
+      "verification_mode": "self_verified",
+      "commands": {
+        "catalog_validate": {
+          "status": 0,
+          "ok": true,
+          "code": "valid"
+        },
+        "catalog_verify": {
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        },
+        "verify_leaf": {
+          "profile": "zerolang-simd-v1",
+          "status": 0,
+          "ok": true,
+          "code": "verified",
+          "offset": null
+        }
+      }
+    },
+    {
+      "path": "catalog/shade/sky_atmosphere@0.0.0",
       "target": "linux-x86_64",
       "isa_profile": "zerolang-simd-v1",
       "verification_mode": "self_verified",
