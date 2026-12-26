@@ -38,6 +38,11 @@ export const MAX_WASM_FINGERPRINT_FILE_BYTES = 64 * 1024;
 export const MAX_WASM_FINGERPRINT_CONSTS = 64;
 export const MAX_WASM_FINGERPRINT_MEM_OPS = 256;
 export const MAX_WASM_REPLACEMENT_BODY_BYTES = 64 * 1024;
+export const MAX_FINGERPRINT_NEAR_MISSES = 5;
+export const MAX_FINGERPRINT_DIAG_ITEMS = 16;
+export const MAX_FINGERPRINT_SCAN_FUNCS = 65_536;
+export const MAX_FINGERPRINT_SCAN_INSNS = 1_000_000;
+export const MAX_FINGERPRINT_AMBIGUOUS_MATCHES = 16;
 
 export type WasmConstFingerprint = {
   type: "i32" | "i64";
@@ -94,6 +99,8 @@ export type WasmPatchCheckOptions = {
   threads?: boolean;
   replacementBytes?: readonly number[] | null;
   fallbackCallPlaceholder?: number | null;
+  maxScanInsns?: number;
+  maxScanFuncs?: number;
 };
 
 export type WasmPatchCheckResult =
@@ -743,10 +750,67 @@ export function checkWasmPatchFingerprint(
     insnCount: number;
     loopCount: number;
   };
+  const maxScanInsns =
+    options.maxScanInsns !== undefined && Number.isInteger(options.maxScanInsns) && options.maxScanInsns > 0
+      ? options.maxScanInsns
+      : MAX_FINGERPRINT_SCAN_INSNS;
+  const maxScanFuncs =
+    options.maxScanFuncs !== undefined && Number.isInteger(options.maxScanFuncs) && options.maxScanFuncs > 0
+      ? options.maxScanFuncs
+      : MAX_FINGERPRINT_SCAN_FUNCS;
+
+  // Pre-index only the constants and memory-access keys referenced by the fingerprint
+  // so per-function tracking stays strictly bounded to the fingerprint size.
+  const wantedI32 = new Set<number>();
+  const wantedI64 = new Set<string>();
+  for (let i = 0; i < spec.requiredConsts.length; i++) {
+    const rc = spec.requiredConsts[i] as WasmConstFingerprint;
+    if (rc.type === "i32") wantedI32.add(rc.lo >>> 0);
+    else wantedI64.add(String(rc.lo >>> 0) + ":" + String(rc.hi >>> 0));
+  }
+  const wantedMemKeys = new Set<string>();
+  for (let i = 0; i < spec.requiredMemOffsets.length; i++) {
+    const rm = spec.requiredMemOffsets[i] as WasmMemOpFingerprint;
+    wantedMemKeys.add(memOpKey(rm.mnemonic, rm.offset, rm.offsetHi));
+  }
+
   const matches: MatchedCandidate[] = [];
-  const nearMisses: { score: number; miss: WasmFingerprintNearMiss }[] = [];
+  // Maintain a bounded top-K (<= MAX_FINGERPRINT_NEAR_MISSES) inline while scanning so
+  // modules with thousands of tiny partial matches cannot accumulate unbounded diagnostics.
+  const topNearMisses: { score: number; miss: WasmFingerprintNearMiss }[] = [];
+  const totalChecks = spec.requiredConsts.length + spec.requiredMemOffsets.length;
+
+  const isBetterNearMiss = (scoreA: number, fnA: number, scoreB: number, fnB: number): boolean =>
+    scoreA > scoreB || (scoreA === scoreB && fnA < fnB);
+
+  const findWorstTopIdx = (): number => {
+    let worstIdx = 0;
+    for (let j = 1; j < topNearMisses.length; j++) {
+      const w = topNearMisses[worstIdx]!;
+      const cur = topNearMisses[j]!;
+      if (isBetterNearMiss(w.score, w.miss.funcIndex, cur.score, cur.miss.funcIndex)) {
+        worstIdx = j;
+      }
+    }
+    return worstIdx;
+  };
+
+  let scannedFuncs = 0;
+  let scannedInsns = 0;
 
   for (let codeIdx = 0; codeIdx < mod.codes.length; codeIdx++) {
+    scannedFuncs += 1;
+    if (scannedFuncs > maxScanFuncs) {
+      return {
+        ok: false,
+        code: "fingerprint-work-limit",
+        message: `host module function scan exceeded work limit (${String(maxScanFuncs)} functions)`,
+        importedFuncs,
+        definedFuncs,
+        matchedFuncIndices: [],
+        nearMisses: [],
+      };
+    }
     const body = mod.codes[codeIdx];
     const typeIdx = mod.functions[codeIdx];
     if (body === undefined || typeIdx === undefined) continue;
@@ -760,6 +824,19 @@ export function checkWasmPatchFingerprint(
     }
 
     const insnCount = body.insns.length;
+    scannedInsns += insnCount;
+    if (scannedInsns > maxScanInsns) {
+      return {
+        ok: false,
+        code: "fingerprint-work-limit",
+        message: `host module instruction scan exceeded work limit (${String(maxScanInsns)} instructions)`,
+        importedFuncs,
+        definedFuncs,
+        matchedFuncIndices: [],
+        nearMisses: [],
+      };
+    }
+
     let loopCount = 0;
     const i32Consts = new Set<number>();
     const i64Consts = new Set<string>();
@@ -771,12 +848,16 @@ export function checkWasmPatchFingerprint(
       if (ins.mnemonic === "loop") {
         loopCount += 1;
       } else if (ins.mnemonic === "i32.const" && ins.imm.kind === "i32") {
-        i32Consts.add(ins.imm.value >>> 0);
+        const v = ins.imm.value >>> 0;
+        if (wantedI32.has(v)) i32Consts.add(v);
       } else if (ins.mnemonic === "i64.const" && ins.imm.kind === "i64") {
-        i64Consts.add(String(ins.imm.lo >>> 0) + ":" + String(ins.imm.hi >>> 0));
+        const k = String(ins.imm.lo >>> 0) + ":" + String(ins.imm.hi >>> 0);
+        if (wantedI64.has(k)) i64Consts.add(k);
       } else if (ins.imm.kind === "memarg" || ins.imm.kind === "memarg_lane") {
         const key = memOpKey(ins.mnemonic, ins.imm.offset, ins.imm.offsetHi);
-        memCounts.set(key, (memCounts.get(key) ?? 0) + 1);
+        if (wantedMemKeys.has(key)) {
+          memCounts.set(key, (memCounts.get(key) ?? 0) + 1);
+        }
       }
     }
 
@@ -786,54 +867,81 @@ export function checkWasmPatchFingerprint(
       (spec.minLoops === null || loopCount >= spec.minLoops) &&
       (spec.maxLoops === null || loopCount <= spec.maxLoops);
 
-    const missingConsts: string[] = [];
+    let missingConstCount = 0;
     for (let i = 0; i < spec.requiredConsts.length; i++) {
       const rc = spec.requiredConsts[i] as WasmConstFingerprint;
       if (rc.type === "i32") {
-        if (!i32Consts.has(rc.lo >>> 0)) {
-          missingConsts.push(`i32.const ${rc.value}`);
-        }
+        if (!i32Consts.has(rc.lo >>> 0)) missingConstCount += 1;
       } else {
-        if (!i64Consts.has(String(rc.lo >>> 0) + ":" + String(rc.hi >>> 0))) {
-          missingConsts.push(`i64.const ${rc.value}`);
-        }
+        if (!i64Consts.has(String(rc.lo >>> 0) + ":" + String(rc.hi >>> 0))) missingConstCount += 1;
       }
     }
 
-    const missingMemOffsets: string[] = [];
+    let missingMemCount = 0;
     for (let i = 0; i < spec.requiredMemOffsets.length; i++) {
       const rm = spec.requiredMemOffsets[i] as WasmMemOpFingerprint;
       const got = memCounts.get(memOpKey(rm.mnemonic, rm.offset, rm.offsetHi)) ?? 0;
-      if (got < rm.minCount) {
-        missingMemOffsets.push(formatMemOp(rm));
-      }
+      if (got < rm.minCount) missingMemCount += 1;
     }
 
-    if (boundsOk && missingConsts.length === 0 && missingMemOffsets.length === 0) {
-      matches.push({ funcIndex, body, typeIndex: typeIdx, insnCount, loopCount });
-    } else {
-      const totalChecks = spec.requiredConsts.length + spec.requiredMemOffsets.length;
-      const matchedChecks = totalChecks - missingConsts.length - missingMemOffsets.length;
+    if (boundsOk && missingConstCount === 0 && missingMemCount === 0) {
+      if (matches.length < MAX_FINGERPRINT_AMBIGUOUS_MATCHES) {
+        matches.push({ funcIndex, body, typeIndex: typeIdx, insnCount, loopCount });
+      }
+      if (matches.length >= MAX_FINGERPRINT_AMBIGUOUS_MATCHES) {
+        break;
+      }
+    } else if (matches.length === 0) {
+      const matchedChecks = totalChecks - missingConstCount - missingMemCount;
       if (matchedChecks > 0 || requiredExportFuncIdx === funcIndex) {
-        nearMisses.push({
-          score: matchedChecks,
-          miss: {
-            funcIndex,
-            insnCount,
-            loopCount,
-            missingConsts,
-            missingMemOffsets,
-          },
-        });
+        let replaceIdx = -1;
+        if (topNearMisses.length < MAX_FINGERPRINT_NEAR_MISSES) {
+          replaceIdx = topNearMisses.length;
+        } else {
+          const worstIdx = findWorstTopIdx();
+          const worst = topNearMisses[worstIdx]!;
+          if (isBetterNearMiss(matchedChecks, funcIndex, worst.score, worst.miss.funcIndex)) {
+            replaceIdx = worstIdx;
+          }
+        }
+        if (replaceIdx >= 0) {
+          const missingConsts: string[] = [];
+          for (let i = 0; i < spec.requiredConsts.length && missingConsts.length < MAX_FINGERPRINT_DIAG_ITEMS; i++) {
+            const rc = spec.requiredConsts[i] as WasmConstFingerprint;
+            if (rc.type === "i32") {
+              if (!i32Consts.has(rc.lo >>> 0)) missingConsts.push(`i32.const ${rc.value}`);
+            } else {
+              if (!i64Consts.has(String(rc.lo >>> 0) + ":" + String(rc.hi >>> 0))) missingConsts.push(`i64.const ${rc.value}`);
+            }
+          }
+          const missingMemOffsets: string[] = [];
+          for (let i = 0; i < spec.requiredMemOffsets.length && missingMemOffsets.length < MAX_FINGERPRINT_DIAG_ITEMS; i++) {
+            const rm = spec.requiredMemOffsets[i] as WasmMemOpFingerprint;
+            const got = memCounts.get(memOpKey(rm.mnemonic, rm.offset, rm.offsetHi)) ?? 0;
+            if (got < rm.minCount) missingMemOffsets.push(formatMemOp(rm));
+          }
+          const entry = {
+            score: matchedChecks,
+            miss: {
+              funcIndex,
+              insnCount,
+              loopCount,
+              missingConsts,
+              missingMemOffsets,
+            },
+          };
+          if (replaceIdx === topNearMisses.length) topNearMisses.push(entry);
+          else topNearMisses[replaceIdx] = entry;
+        }
       }
     }
   }
 
   if (matches.length === 0) {
-    nearMisses.sort((a, b) => b.score - a.score || a.miss.funcIndex - b.miss.funcIndex);
+    topNearMisses.sort((a, b) => b.score - a.score || a.miss.funcIndex - b.miss.funcIndex);
     const topMisses: WasmFingerprintNearMiss[] = [];
-    for (let i = 0; i < nearMisses.length && i < 5; i++) {
-      const item = nearMisses[i];
+    for (let i = 0; i < topNearMisses.length; i++) {
+      const item = topNearMisses[i];
       if (item !== undefined) topMisses.push(item.miss);
     }
     return {

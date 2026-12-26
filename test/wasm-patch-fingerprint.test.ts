@@ -316,3 +316,61 @@ test("zero wasm-patch-check CLI: end-to-end positive, negative, usage errors, an
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("wasm-patch-check: bounded top-K near misses and work cap fail closed", () => {
+  // Build a module with 200 tiny partial-match functions (func 0..199):
+  //   funcs 0..194 match 1 mem offset (offset=24)
+  //   funcs 195..199 match 2 checks (offset=24 + i32.const 77)
+  // None satisfy the third check (offset=208).
+  const numFuncs = 200;
+  const types = [1, ...funcType([0x7f], [0x7f])];
+  const funcs = [...uleb(numFuncs), ...new Array<number>(numFuncs).fill(0)];
+  const mem = [1, 0x01, 1, 1];
+  const body1 = [0x00, 0x20, 0x00, 0x28, 0x02, ...uleb(24), 0x0b];
+  const body2 = [0x00, 0x20, 0x00, 0x28, 0x02, ...uleb(24), 0x41, 0x2a, 0x6a, 0x0b];
+  const codePayload: number[] = [...uleb(numFuncs)];
+  for (let i = 0; i < numFuncs; i++) {
+    codePayload.push(...bodyOf(i >= 195 ? body2 : body1));
+  }
+  const bigMod = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, types),
+    ...sec(3, funcs),
+    ...sec(5, mem),
+    ...sec(10, codePayload),
+  ];
+
+  const parsed = parseWasmFingerprintJson(
+    JSON.stringify({
+      schema: "zerolang-wasm-fingerprint-v1",
+      params: ["i32"],
+      results: ["i32"],
+      requiredConsts: [{ type: "i32", value: 42 }],
+      requiredMemOffsets: [
+        { mnemonic: "i32.load", offset: 24 },
+        { mnemonic: "i32.load16_u", offset: 208 },
+      ],
+    }),
+  );
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+
+  // 1. Bounded top-5 near misses picks the exact 5 highest-scoring partial matches (195..199)
+  const rTop = checkWasmPatchFingerprint(bigMod, parsed.spec);
+  assert.equal(rTop.ok, false);
+  if (!rTop.ok) {
+    assert.equal(rTop.code, "fingerprint-no-match");
+    assert.equal(rTop.nearMisses.length, 5);
+    assert.deepEqual(
+      rTop.nearMisses.map((m) => m.funcIndex),
+      [195, 196, 197, 198, 199],
+    );
+  }
+
+  // 2. Scan work cap fails closed with fingerprint-work-limit
+  const rCap = checkWasmPatchFingerprint(bigMod, parsed.spec, { maxScanInsns: 50 });
+  assert.equal(rCap.ok, false);
+  if (!rCap.ok) {
+    assert.equal(rCap.code, "fingerprint-work-limit");
+  }
+});
