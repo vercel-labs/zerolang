@@ -178,11 +178,11 @@ const CLASS_MNEMONICS: { opClass: string; prefixes: string[] }[] = [
   { opClass: "evex_gather", prefixes: ["vpgatherdd"] },
 ];
 
-export function classOfMnemonic(mnemonic: string, opClass: string): string {
-  const lower = mnemonic.toLowerCase();
-  if (lower.length === 0) {
-    return opClass;
-  }
+const CLASS_OF_MNEMONIC_MEMO: Map<string, Map<string, string>> = new Map();
+const MAX_MNEMONIC_MEMO_ENTRIES = 4096;
+let classOfMnemonicMemoSize = 0;
+
+function computeClassOfMnemonic(lower: string, opClass: string): string {
   let bestClass = lower;
   let bestLength = 0;
   for (const entry of CLASS_MNEMONICS) {
@@ -206,6 +206,29 @@ export function classOfMnemonic(mnemonic: string, opClass: string): string {
     }
   }
   return bestClass;
+}
+
+export function classOfMnemonic(mnemonic: string, opClass: string): string {
+  if (mnemonic.length === 0) {
+    return opClass;
+  }
+  let byOpClass = CLASS_OF_MNEMONIC_MEMO.get(mnemonic);
+  if (byOpClass !== undefined) {
+    const cached = byOpClass.get(opClass);
+    if (cached !== undefined) {
+      return cached;
+    }
+  }
+  const result = computeClassOfMnemonic(mnemonic.toLowerCase(), opClass);
+  if (classOfMnemonicMemoSize < MAX_MNEMONIC_MEMO_ENTRIES) {
+    if (byOpClass === undefined) {
+      byOpClass = new Map<string, string>();
+      CLASS_OF_MNEMONIC_MEMO.set(mnemonic, byOpClass);
+    }
+    byOpClass.set(opClass, result);
+    classOfMnemonicMemoSize += 1;
+  }
+  return result;
 }
 
 type RegSpelling = { name: string; canonical: string; byte: boolean };
