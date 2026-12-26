@@ -305,4 +305,40 @@ test("scoreFreshAgentGate passes valid L0/L1/M/W control dataset and fails close
   const r13 = scoreFreshAgentGate(pooledModels);
   assert.equal(r13.ok, false);
   assert.ok(r13.failures.some((f) => f.code === "fa-insufficient-trials"));
+
+  // 14. Failed trial (`passed: false`) with hidden_wrong_answers > 0 already reduces Pass@3 and MUST NOT
+  //     trigger fa-hidden-wrong-answer (which enforces 0 hidden wrong answers among accepted candidates).
+  const failedWithHiddenWrong = base.map((r) =>
+    r.task_id === "XB-PINGPONG-X64" && r.rep === 5 && r.arm !== "L0"
+      ? { ...r, passed: false, hidden_wrong_answers: 2 }
+      : r,
+  );
+  const r14 = scoreFreshAgentGate(failedWithHiddenWrong);
+  assert.equal(r14.ok, true, JSON.stringify(r14.failures));
+  assert.equal(r14.arms.L1.hidden_wrong_answers, 0);
+  assert.equal(r14.arms.M.hidden_wrong_answers, 0);
+  assert.equal(r14.arms.W.hidden_wrong_answers, 0);
+
+  // 15. Task-stratified bootstrap: heterogeneous Task A (~10k tok / $0.05) + Task B (~1M tok / $1.80)
+  //     with identical M/W vs L1 scales MUST pass (no artificial task-mix variance), while a genuine
+  //     1.20x regression on Task B MUST still fail closed with fa-regression-tokens and fa-regression-cost.
+  const hetero = base.map((r) => {
+    const isTaskB = r.task_id.startsWith("XB-");
+    return {
+      ...r,
+      total_tokens: isTaskB ? 1_000_000 + r.rep * 5_000 : 10_000 + r.rep * 100,
+      cost_usd: isTaskB ? 1.8 + r.rep * 0.01 : 0.05 + r.rep * 0.001,
+    };
+  });
+  const r15Ok = scoreFreshAgentGate(hetero);
+  assert.equal(r15Ok.ok, true, JSON.stringify(r15Ok.failures));
+  const heteroRegressed = hetero.map((r) =>
+    r.arm === "W" && r.task_id.startsWith("XB-")
+      ? { ...r, total_tokens: Math.round(r.total_tokens * 1.2), cost_usd: r.cost_usd * 1.2 }
+      : r,
+  );
+  const r15Bad = scoreFreshAgentGate(heteroRegressed);
+  assert.equal(r15Bad.ok, false);
+  assert.ok(r15Bad.failures.some((f) => f.code === "fa-regression-tokens" && f.arm === "W"));
+  assert.ok(r15Bad.failures.some((f) => f.code === "fa-regression-cost" && f.arm === "W"));
 });
