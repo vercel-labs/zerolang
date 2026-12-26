@@ -18,6 +18,7 @@ import type { ByteSourceMap } from "../verify/source-map.ts";
 import { decodeWasmInstructions } from "./decode.ts";
 import { truncateUtf8 } from "./profile.ts";
 import { checkWasmSourceImage } from "./source.ts";
+import { buildHostMemoryImports } from "./trace.ts";
 import {
   DEFAULT_LIMITS,
   WASM_HARD_MAX_MEMORY_BYTES,
@@ -38,7 +39,7 @@ import {
   type WasmModule,
   type WasmValue,
 } from "./interp/index.ts";
-import type { WasmFuncType } from "./types.ts";
+import { normalizeWasmFeatures, type WasmFeatureSet, type WasmFuncType } from "./types.ts";
 
 export const DEFAULT_WASM_FUZZ_ITERATIONS = 100;
 export const DEFAULT_WASM_FUZZ_SEED = 1;
@@ -89,6 +90,8 @@ export type WasmFuzzOptions = {
   coverageHooksFactory?: (() => DebugHooks | null) | null;
   /** Optional callback after each main iteration finishes with its outcome kind. */
   onCaseComplete?: ((outcome: string) => void) | null;
+  /** Opt-in WebAssembly extension authorizations (default empty). */
+  features?: WasmFeatureSet;
 };
 
 export type WasmFuzzFault = {
@@ -349,7 +352,9 @@ function runOneFuzzCase(
   limits: Partial<RuntimeLimits>,
   hooks: DebugHooks | null = null,
 ): SingleCaseOutcome {
-  const instRes = instantiateModule(mod, { limits, imports: null, hooks });
+  const maxMemBytes = limits.maxMemoryBytes ?? DEFAULT_LIMITS.maxMemoryBytes;
+  const memImports = buildHostMemoryImports(mod, maxMemBytes);
+  const instRes = instantiateModule(mod, { limits, imports: memImports, hooks });
   if (!instRes.ok) {
     if (instRes.trap !== null) {
       return { kind: "trapped", trap: instRes.trap, detail: instRes.detail, funcIndex: -1, pc: -1, byteOffset: 0 };
@@ -436,7 +441,8 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
     }
   }
 
-  const decoded = decodeWasmModule(options.wasmBytes);
+  const features = normalizeWasmFeatures(options.features);
+  const decoded = decodeWasmModule(options.wasmBytes, { features });
   if (!decoded.ok) {
     return { kind: "refusal", code: "decode-error", detail: decoded.error, status: 1 };
   }
@@ -481,7 +487,8 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
   const limits: Partial<RuntimeLimits> = { fuel, timeoutMs, maxMemoryBytes, maxCallDepth };
 
   // Probe instantiation once up-front so memory-cap / validation / missing-import errors fail closed immediately.
-  const probe = instantiateModule(mod, { limits, imports: null, hooks: null });
+  const probeImports = buildHostMemoryImports(mod, maxMemoryBytes);
+  const probe = instantiateModule(mod, { limits, imports: probeImports, hooks: null });
   if (!probe.ok) {
     return {
       kind: "refusal",

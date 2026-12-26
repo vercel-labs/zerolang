@@ -12,8 +12,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
 
-import { WasiPreview1Host, buildWasiPreview1Imports, i32Val, i64Val } from "../src/wasm/interp/index.ts";
-import { MAX_FIXTURE_ENTRIES } from "../src/wasm/interp/wasi-host.ts";
+import {
+  WasiPreview1Host,
+  buildWasiPreview1Imports,
+  i32Val,
+  i64Val,
+  instantiateModule,
+  prepareCall,
+  readMemory,
+  refuel,
+  run,
+} from "../src/wasm/interp/index.ts";
+import { MAX_FIXTURE_ENTRIES, MAX_WASI_IO_BYTES, MAX_WASI_RANDOM_BYTES } from "../src/wasm/interp/wasi-host.ts";
 import { decodeWasmModule } from "../src/wasm/interp/decode.ts";
 import { findWasmTemplate, materializeWasmTemplate } from "../src/wasm/templates.ts";
 import { traceWasmModule } from "../src/wasm/trace.ts";
@@ -551,5 +561,281 @@ test("CLOCKID_MONOTONIC does not go backwards when wall clock Date.now jumps bac
   } finally {
     Date.now = origNow;
     host.closeAll();
+  }
+});
+
+test("security regression: WASI bulk host calls meter fuel per byte before doing work and enforce per-call size caps", () => {
+  const encodeS32Leb = (n: number): number[] => {
+    const out: number[] = [];
+    let v = n | 0;
+    for (;;) {
+      const byte = v & 0x7f;
+      v >>= 7;
+      if ((v === 0 && (byte & 0x40) === 0) || (v === -1 && (byte & 0x40) !== 0)) {
+        out.push(byte);
+        break;
+      }
+      out.push(byte | 0x80);
+    }
+    return out;
+  };
+
+  /** Builds a minimal WASI module calling `random_get(0, reqLen)` and returning errno. */
+  const makeRandomGetModule = (reqLen: number, memPages: number): Uint8Array => {
+    const code = [
+      0x00, // 0 locals
+      0x41, 0x00, // ptr = 0
+      0x41, ...encodeS32Leb(reqLen), // len = reqLen
+      0x10, 0x00, // call 0 (random_get)
+      0x0b, // end
+    ];
+    return new Uint8Array([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...wasmSection(1, [0x02, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f, 0x60, 0x00, 0x01, 0x7f]),
+      ...wasmSection(2, [0x01, ...wasmStr("wasi_snapshot_preview1"), ...wasmStr("random_get"), 0x00, 0x00]),
+      ...wasmSection(3, [0x01, 0x01]),
+      ...wasmSection(5, [0x01, 0x01, memPages, memPages]),
+      ...wasmSection(7, [0x02, ...wasmStr("memory"), 0x02, 0x00, ...wasmStr("run"), 0x00, 0x01]),
+      ...wasmSection(10, [0x01, code.length, ...code]),
+    ]);
+  };
+
+  // 1. Tiny fuel budget + big random_get (64 KiB) with wall-clock timeout disabled traps out-of-fuel
+  //    before writing any bytes to guest linear memory.
+  const bigRandMod = makeRandomGetModule(MAX_WASI_RANDOM_BYTES, 2);
+  const lowFuelRep = traceWasmModule(bigRandMod, {
+    exportName: "run",
+    fuel: 100,
+    timeoutMs: -1,
+    wasiTestSeed: 7,
+    memDump: { offset: 0, len: 16 },
+  });
+  assert.equal(lowFuelRep.ok, false);
+  assert.equal(lowFuelRep.status, "stopped");
+  assert.equal(lowFuelRep.code, "out-of-fuel");
+  assert.equal(lowFuelRep.reason, "out-of-fuel");
+  assert.equal(lowFuelRep.memDumpHex, "00".repeat(16));
+
+  // 2. With sufficient fuel for the byte cost, the exact same 64 KiB random_get succeeds.
+  const okFuelRep = traceWasmModule(bigRandMod, {
+    exportName: "run",
+    fuel: MAX_WASI_RANDOM_BYTES + 100,
+    timeoutMs: -1,
+    wasiTestSeed: 7,
+  });
+  assert.equal(okFuelRep.ok, true, okFuelRep.detail ?? undefined);
+  assert.equal(okFuelRep.values[0]?.dec, "0");
+  assert.ok(okFuelRep.fuelConsumed >= MAX_WASI_RANDOM_BYTES);
+
+  // 3. Per-call size cap rejects random_get > MAX_WASI_RANDOM_BYTES with WASI_EINVAL (28).
+  const overCapRandMod = makeRandomGetModule(MAX_WASI_RANDOM_BYTES + 1, 2);
+  const overCapRep = traceWasmModule(overCapRandMod, {
+    exportName: "run",
+    fuel: 200_000,
+    timeoutMs: -1,
+    wasiTestSeed: 7,
+  });
+  assert.equal(overCapRep.ok, true);
+  assert.equal(overCapRep.values[0]?.dec, "28"); // WASI_EINVAL
+
+  // 4. Tiny fuel budget + bulk fd_write (32 KiB) stops out-of-fuel before copying stdout.
+  const makeBulkWriteModule = (writeLen: number): Uint8Array => {
+    const code = [
+      0x00,
+      0x41, 0x01, // fd = stdout
+      0x41, 0x00, // iovs = 0
+      0x41, 0x01, // iovs_len = 1
+      0x41, 0x10, // nwritten = 16
+      0x10, 0x00, // call fd_write
+      0x0b,
+    ];
+    const lenBytes = [
+      writeLen & 0xff,
+      (writeLen >>> 8) & 0xff,
+      (writeLen >>> 16) & 0xff,
+      (writeLen >>> 24) & 0xff,
+    ];
+    return new Uint8Array([
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...wasmSection(1, [0x02, 0x60, 0x04, 0x7f, 0x7f, 0x7f, 0x7f, 0x01, 0x7f, 0x60, 0x00, 0x01, 0x7f]),
+      ...wasmSection(2, [0x01, ...wasmStr("wasi_snapshot_preview1"), ...wasmStr("fd_write"), 0x00, 0x00]),
+      ...wasmSection(3, [0x01, 0x01]),
+      ...wasmSection(5, [0x01, 0x01, 2, 2]),
+      ...wasmSection(7, [0x02, ...wasmStr("memory"), 0x02, 0x00, ...wasmStr("run"), 0x00, 0x01]),
+      ...wasmSection(10, [0x01, code.length, ...code]),
+      ...wasmSection(11, [0x01, 0x00, 0x41, 0x00, 0x0b, 0x08, 0x20, 0x00, 0x00, 0x00, ...lenBytes]),
+    ]);
+  };
+
+  const writeLowFuel = traceWasmModule(makeBulkWriteModule(32 * 1024), {
+    exportName: "run",
+    fuel: 100,
+    timeoutMs: -1,
+  });
+  assert.equal(writeLowFuel.ok, false);
+  assert.equal(writeLowFuel.status, "stopped");
+  assert.equal(writeLowFuel.code, "out-of-fuel");
+  assert.equal(writeLowFuel.wasi?.stdoutHex, "");
+
+  // 5. Per-call size cap rejects fd_write, fd_read, and fd_readdir > MAX_WASI_IO_BYTES with WASI_EINVAL (28).
+  const overCapWrite = traceWasmModule(makeBulkWriteModule(MAX_WASI_IO_BYTES + 1), {
+    exportName: "run",
+    fuel: 200_000,
+    timeoutMs: -1,
+  });
+  assert.equal(overCapWrite.ok, true);
+  assert.equal(overCapWrite.values[0]?.dec, "28"); // WASI_EINVAL
+
+  const host = new WasiPreview1Host({ stdin: new Uint8Array(MAX_WASI_IO_BYTES + 16) });
+  try {
+    const mem = new Uint8Array(MAX_WASI_IO_BYTES + 64);
+    const dv = new DataView(mem.buffer);
+    dv.setUint32(0, 32, true);
+    dv.setUint32(4, MAX_WASI_IO_BYTES + 1, true);
+    const readRes = host.makeHostFunc("fd_read")!.call([i32Val(0), i32Val(0), i32Val(1), i32Val(16)], mem);
+    assert.equal(readRes.ok, true);
+    if (readRes.ok) assert.equal(readRes.values[0]?.a, 28); // WASI_EINVAL
+
+    const readdirRes = host.makeHostFunc("fd_readdir")!.call([i32Val(3), i32Val(32), i32Val(MAX_WASI_IO_BYTES + 1), i64Val(0, 0), i32Val(16)], mem);
+    assert.equal(readdirRes.ok, true);
+    if (readdirRes.ok) assert.equal(readdirRes.values[0]?.a, 28); // WASI_EINVAL
+  } finally {
+    host.closeAll();
+  }
+});
+
+test("security regression: faulting args_get calls with many args charge fuel first and exhaust tiny fuel", () => {
+  const manyArgs: string[] = [];
+  for (let i = 0; i < 256; i++) {
+    manyArgs.push("arg_" + String(i).padStart(3, "0") + "_payload");
+  }
+
+  // Module looping 100 times calling args_get(0x7fff0000, 0x7fff0000) (invalid pointers -> EFAULT).
+  const code = [
+    0x01, 0x01, 0x7f, // 1 local i32 (counter = 0)
+    0x03, 0x40, // loop
+    0x41, 0x80, 0x80, 0xfc, 0xff, 0x07, // i32.const 0x7fff0000 (OOB argv ptr)
+    0x41, 0x80, 0x80, 0xfc, 0xff, 0x07, // i32.const 0x7fff0000 (OOB buf ptr)
+    0x10, 0x00, // call 0 (args_get)
+    0x1a, // drop errno
+    0x20, 0x00, 0x41, 0x01, 0x6a, 0x22, 0x00, // local.tee 0 = local 0 + 1
+    0x41, 0xe4, 0x00, 0x49, // i32.lt_u 100
+    0x0d, 0x00, // br_if 0
+    0x0b, // end loop
+    0x20, 0x00, // return counter
+    0x0b, // end func
+  ];
+  const modBytes = new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...wasmSection(1, [0x02, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f, 0x60, 0x00, 0x01, 0x7f]),
+    ...wasmSection(2, [0x01, ...wasmStr("wasi_snapshot_preview1"), ...wasmStr("args_get"), 0x00, 0x00]),
+    ...wasmSection(3, [0x01, 0x01]),
+    ...wasmSection(5, [0x01, 0x01, 0x01, 0x01]),
+    ...wasmSection(7, [0x02, ...wasmStr("memory"), 0x02, 0x00, ...wasmStr("run"), 0x00, 0x01]),
+    ...wasmSection(10, [0x01, code.length, ...code]),
+  ]);
+
+  const dec = decodeWasmModule(modBytes);
+  assert.equal(dec.ok, true);
+  if (!dec.ok) return;
+  const built = buildWasiPreview1Imports(dec.module, { argv: manyArgs });
+  assert.equal(built.ok, true);
+  if (!built.ok) return;
+  try {
+    const instRes = instantiateModule(dec.module, {
+      limits: { fuel: 500, timeoutMs: -1 },
+      imports: built.imports,
+      hooks: null,
+    });
+    assert.equal(instRes.ok, true);
+    if (!instRes.ok) return;
+    const prep = prepareCall(instRes.instance, "run", []);
+    assert.equal(prep.ok, true);
+    if (!prep.ok) return;
+    const res = run(instRes.instance);
+    assert.equal(res.status, "stopped");
+    if (res.status === "stopped") {
+      assert.equal(res.reason, "out-of-fuel");
+      assert.ok(res.steps < 20, `expected early out-of-fuel stop, got ${String(res.steps)} steps`);
+    }
+  } finally {
+    built.host?.closeAll();
+  }
+});
+
+test("host-call stop restores popped operands so refuel and resume complete both call and call_indirect", () => {
+  const encodeS32Leb = (n: number): number[] => {
+    const out: number[] = [];
+    let v = n | 0;
+    for (;;) {
+      const byte = v & 0x7f;
+      v >>= 7;
+      if ((v === 0 && (byte & 0x40) === 0) || (v === -1 && (byte & 0x40) !== 0)) {
+        out.push(byte);
+        break;
+      }
+      out.push(byte | 0x80);
+    }
+    return out;
+  };
+
+  // Module exporting `direct()` (call 0) and `indirect()` (call_indirect type 0 table 0 slot 0 -> func 0)
+  // both invoking `random_get(0, 4096)`.
+  const directCode = [0x00, 0x41, 0x00, 0x41, ...encodeS32Leb(4096), 0x10, 0x00, 0x0b];
+  const indirectCode = [0x00, 0x41, 0x00, 0x41, ...encodeS32Leb(4096), 0x41, 0x00, 0x11, 0x00, 0x00, 0x0b];
+  const modBytes = new Uint8Array([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...wasmSection(1, [0x02, 0x60, 0x02, 0x7f, 0x7f, 0x01, 0x7f, 0x60, 0x00, 0x01, 0x7f]),
+    ...wasmSection(2, [0x01, ...wasmStr("wasi_snapshot_preview1"), ...wasmStr("random_get"), 0x00, 0x00]),
+    ...wasmSection(3, [0x02, 0x01, 0x01]),
+    ...wasmSection(4, [0x01, 0x70, 0x01, 0x01, 0x01]), // table 0: funcref min=1 max=1
+    ...wasmSection(5, [0x01, 0x01, 0x01, 0x01]), // memory 0: 1 page
+    ...wasmSection(7, [
+      0x03,
+      ...wasmStr("memory"), 0x02, 0x00,
+      ...wasmStr("direct"), 0x00, 0x01,
+      ...wasmStr("indirect"), 0x00, 0x02,
+    ]),
+    ...wasmSection(9, [0x01, 0x00, 0x41, 0x00, 0x0b, 0x01, 0x00]), // elem table 0[0] = func 0
+    ...wasmSection(10, [0x02, directCode.length, ...directCode, indirectCode.length, ...indirectCode]),
+  ]);
+
+  const dec = decodeWasmModule(modBytes);
+  assert.equal(dec.ok, true);
+  if (!dec.ok) return;
+
+  for (const exportName of ["direct", "indirect"]) {
+    const built = buildWasiPreview1Imports(dec.module, { testSeed: 99 });
+    assert.equal(built.ok, true);
+    if (!built.ok) return;
+    try {
+      const instRes = instantiateModule(dec.module, {
+        limits: { fuel: 50, timeoutMs: -1 },
+        imports: built.imports,
+        hooks: null,
+      });
+      assert.equal(instRes.ok, true);
+      if (!instRes.ok) return;
+      const prep = prepareCall(instRes.instance, exportName, []);
+      assert.equal(prep.ok, true);
+      if (!prep.ok) return;
+
+      const r1 = run(instRes.instance);
+      assert.equal(r1.status, "stopped", `${exportName}: expected stop`);
+      if (r1.status === "stopped") assert.equal(r1.reason, "out-of-fuel");
+      const before = readMemory(instRes.instance, 0, 0, 16);
+      assert.ok(before !== null && before.every((b) => b === 0), `${exportName}: memory untouched before refuel`);
+
+      refuel(instRes.instance, 10_000);
+      const r2 = run(instRes.instance);
+      assert.equal(r2.status, "returned", `${exportName}: expected return after refuel`);
+      if (r2.status === "returned") {
+        assert.equal(r2.values[0]?.a, 0, `${exportName}: expected WASI_ESUCCESS`);
+      }
+      const after = readMemory(instRes.instance, 0, 0, 16);
+      assert.ok(after !== null && after.some((b) => b !== 0), `${exportName}: memory filled after refuel`);
+    } finally {
+      built.host?.closeAll();
+    }
   }
 });
