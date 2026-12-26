@@ -22,6 +22,7 @@
  */
 import { createHash } from "node:crypto";
 
+import { verifyAllocLiveness, type AllocLivenessSpan } from "./alloc-liveness.ts";
 import {
   AARCH64_ARCH,
   DEFAULT_ARCH,
@@ -680,6 +681,11 @@ export type ElfVerifyOptions = {
   catalogRegistry?: CatalogSnapshotRegistry;
   /** Optional lazy, digest-verified per-span decode memo shared with `verifyProject`. */
   decodeMemo?: SpanDecodeMemo;
+  /**
+   * Opt-in scoped mapping-liveness pass (`src/verify/alloc-liveness.ts`) for single-threaded
+   * images using audited `catalog/sys/mmap*` and `catalog/sys/munmap` primitives.
+   */
+  checkAllocLiveness?: boolean;
 };
 
 export type SegmentFacts = {
@@ -3108,6 +3114,32 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       bytesHex: policy.bytesHex,
       violatedInvariant: policy.violatedInvariant,
     };
+  }
+
+  if (options.checkAllocLiveness === true) {
+    const allocSpans: AllocLivenessSpan[] = [];
+    for (let i = 0; i < syscallSpans.length; i++) {
+      const sp = syscallSpans[i]!;
+      if (sp.kind === "padding") continue;
+      allocSpans.push({
+        span_id: sp.span_id,
+        kind: sp.kind,
+        vaddr: sp.vaddr,
+        file_offset: sp.file_offset,
+        bytes: sp.bytes,
+      });
+    }
+    const allocRes = verifyAllocLiveness(allocSpans, arch, policy.sites);
+    if (allocRes.ok === false) {
+      return {
+        ...base,
+        code: allocRes.code,
+        message: allocRes.message,
+        offset: allocRes.offset,
+        bytesHex: allocRes.bytesHex,
+        violatedInvariant: "alloc liveness",
+      };
+    }
   }
 
   // Whole-image ISA policy, CPU level, and final virtual-address alignment sweep across
