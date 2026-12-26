@@ -1380,11 +1380,10 @@ refused as `cov-empty-target`.
   `cov-target-unsupported`, `cov-backend-unavailable`, `cov-raw-invalid`,
   `cov-raw-unreadable`, `cov-merge-empty`, `cov-merge-incompatible`, `cov-merge-conflict`,
   `cov-stale-tests`, `cov-untrusted-evidence`, `cov-write-failed`.
-- Opt-in portable cross-OS CLI (`--experimental=xplat` / `ZERO_EXPERIMENTAL=xplat`, skill
-  `skills/zerolang-xplat/SKILL.md` with `skills/zerolang/SKILL.md` unchanged):
+- Portable cross-OS CLI (`zero xplat-*`, lazy-loaded in `src/cli.ts` with zero cold-start impact on default Linux commands; skill `skills/zerolang-xplat/SKILL.md` with `skills/zerolang/SKILL.md` unchanged; `host-abi-v1-draft` remains unsealed until live `L0`/`L1`/`M`/`W` Fresh-Agent Gate trials pass):
   - `xplat-abi`, `xplat-verify`, `xplat-pack`, `xplat-verify-image`, `xplat-run`, `xplat-test`,
     and `xplat-qualify` share one uniform command, exit-code (`0` pass, `1` refusal, `2` usage),
-    and JSON/`--compact` surface across Linux, macOS, and Windows.
+    and JSON/`--compact` surface across Linux, macOS, and Windows (promoted out of `--experimental=xplat`).
   - `xplat-pack` enforces `verifyCore` + `verifyWriteSafety` (`proved-in-bounds`), writes packed
     containers atomically (temp file + rename), and binds receipts to `verified_subject_digest`.
   - `xplat-run --unverified` refuses native execution (`unverified-native-forbidden`) on macOS
