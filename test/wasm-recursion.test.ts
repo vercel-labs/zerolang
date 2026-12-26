@@ -1280,4 +1280,33 @@ test("security review rescan regressions (2 medium findings): block-arity / br_t
   });
   assert.equal(rRefEscape.ok, false, "unexported recursive helper escaping via ref.func without entry bound MUST fail closed");
   assert.equal(rRefEscape.code, "recursion-entry-unbounded");
+
+  // Review regression (`discussion_r5059633100`): selecting an unexported recursive helper directly
+  // by function index (`funcSelector: 1`) MUST enforce its entry-bound requirement as a public entry!
+  const unexportedByIdxWasm = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "wrapper",
+        body: [0x41, 0x04, 0x10, 0x01],
+      },
+      {
+        // Unexported recursive helper with NO self-contained upper bound (n <= 8)
+        typeIdx: 0,
+        body: [
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,
+          0x20, 0x00, 0x41, 0x01, 0x6b,
+          0x10, 0x01,
+        ],
+      },
+    ],
+  });
+  const rByIdx = verifyWasmModuleLeaf(unexportedByIdxWasm, {
+    profile: WASM32_LEAF_PROFILE,
+    funcSelector: 1,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rByIdx.ok, false, "selecting unexported recursive func by index without entry bound MUST fail closed");
+  assert.equal(rByIdx.code, "recursion-entry-unbounded");
 });

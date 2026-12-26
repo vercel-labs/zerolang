@@ -7528,6 +7528,10 @@ export function verifyWasmModuleLeaf(
     const list = immTable.targetsBySigId.get(wantSigId);
     return list !== undefined ? list.slice() : [];
   };
+  const callGraphPublicEntries = new Set<number>(exportedFuncIndices);
+  if (selectedFuncIndex !== null) {
+    callGraphPublicEntries.add(selectedFuncIndex);
+  }
   const cgRes = certifyWasmCallGraph({
     roots: orderedRoots,
     adjacency: callAdj,
@@ -7538,7 +7542,7 @@ export function verifyWasmModuleLeaf(
     importedFuncs,
     mod,
     allFuncTypes,
-    exportedFuncs: exportedFuncIndices,
+    exportedFuncs: callGraphPublicEntries,
     startFunc: mod.start,
     resolveIndirectTargets,
     recursion: options.recursion ?? null,
