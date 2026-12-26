@@ -11,6 +11,10 @@
  * tables with `decode.ts`. Anything it does not recognize fails closed.
  */
 import { sliceHex } from "../verify/bytes.ts";
+import {
+  unsupportedWasmFeatureMessage,
+  type WasmFeatureSet,
+} from "./types.ts";
 
 export const WASM_ORACLE_NAME = "builtin-wasm32";
 
@@ -82,6 +86,7 @@ export type WasmOracleOptions = {
   simd?: boolean;
   memory64?: boolean;
   threads?: boolean;
+  features?: WasmFeatureSet;
   startOffset?: number;
   endOffset?: number;
   requireEnd?: boolean;
@@ -1029,6 +1034,10 @@ export function decodeWasmInstructionsWithOracle(
   bytes: readonly number[],
   options: WasmOracleOptions = {},
 ): WasmOracleInsnResult {
+  const featErr = unsupportedWasmFeatureMessage(options.features);
+  if (featErr !== null) {
+    return err(bytes, "wasm-feature-unsupported", 0, featErr, 0);
+  }
   const allowSimd = options.simd ?? true;
   const isMemory64 = options.memory64 ?? false;
   const allowThreads = options.threads ?? false;
@@ -1066,8 +1075,12 @@ export function decodeWasmInstructionsWithOracle(
 /** Independently decodes a complete `.wasm` binary module. */
 export function decodeWasmModuleWithOracle(
   bytes: readonly number[],
-  options: { simd?: boolean; memory64?: boolean; threads?: boolean } = {},
+  options: { simd?: boolean; memory64?: boolean; threads?: boolean; features?: WasmFeatureSet } = {},
 ): WasmOracleModuleResult {
+  const featErr = unsupportedWasmFeatureMessage(options.features);
+  if (featErr !== null) {
+    return err(bytes, "wasm-feature-unsupported", 0, featErr, 0);
+  }
   const allowSimd = options.simd ?? true;
   const allowMemory64 = options.memory64 ?? false;
   const allowThreads = options.threads ?? false;

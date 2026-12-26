@@ -20,6 +20,8 @@ import { encodeMinimalU32Leb, encodePaddedU32Leb } from "./slot.ts";
 import {
   WASM_MAX_MODULE_BYTES,
   WASM_PADDED_U32_LEB_BYTES,
+  normalizeWasmFeatures,
+  type WasmFeatureSet,
   type WasmProfile,
 } from "./types.ts";
 import { validateWasmModuleBytes } from "./validate.ts";
@@ -29,6 +31,7 @@ export type FixWasmSizesOptions = {
   simd?: boolean;
   memory64?: boolean;
   threads?: boolean;
+  features?: WasmFeatureSet;
   requirePadded?: boolean;
   maxModuleBytes?: number;
   maxOutputChars?: number;
@@ -434,6 +437,7 @@ export function fixWasmSourceSizes(
   const allowSimd = options.simd ?? (profile !== null ? profile.simd : true);
   const allowMemory64 = options.memory64 ?? (profile !== null ? profile.memory.addressType === "i64" : false);
   const allowThreads = options.threads ?? (profile !== null ? profile.threads === true : false);
+  const features = normalizeWasmFeatures(options.features);
   const requirePadded = options.requirePadded ?? false;
   const maxModuleBytes =
     options.maxModuleBytes ?? (profile !== null ? profile.maxModuleBytes : WASM_MAX_MODULE_BYTES);
@@ -454,6 +458,7 @@ export function fixWasmSourceSizes(
     simd: allowSimd,
     memory64: allowMemory64,
     threads: allowThreads,
+    features,
   });
   if (scanned.ok === false) {
     return {
@@ -604,6 +609,7 @@ export function fixWasmSourceSizes(
     simd: allowSimd,
     memory64: allowMemory64,
     threads: allowThreads,
+    features,
     requirePadded,
     maxModuleBytes,
   });
@@ -652,6 +658,7 @@ export function fixWasmSourceSizes(
     allowMemory64,
     allowThreads,
     0,
+    features,
   );
   if (formatted.ok === false) {
     return {
