@@ -232,10 +232,11 @@ test("zerolang-avx512-v1 full scope works for verify-leaf, projects, create, and
       "--mode", "functional",
       "--solver", "none",
     ]);
-    assert.equal(proveRes.status, 0, proveRes.stdout + proveRes.stderr);
-    const proveJson = JSON.parse(proveRes.stdout) as { ok: boolean; verdict: string };
-    assert.equal(proveJson.ok, true);
-    assert.equal(proveJson.verdict, "EMITTED");
+    assert.equal(proveRes.status, 1, proveRes.stdout + proveRes.stderr);
+    const proveJson = JSON.parse(proveRes.stdout) as { ok: boolean; verdict: string; code: string };
+    assert.equal(proveJson.ok, false);
+    assert.equal(proveJson.verdict, "UNPROVED");
+    assert.equal(proveJson.code, "prove-no-solver");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

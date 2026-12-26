@@ -1735,6 +1735,8 @@ const FROZEN_PROOF_RECEIPT_V2_KEYS: readonly string[] = [
   "subject",
   "path_coverage",
   "seal",
+  "message",
+  "hint",
   "experimental",
   "concurrency_model",
   "shared_memory",
@@ -1852,13 +1854,24 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
   if (proofMode !== "full" && proofMode !== "functional" && proofMode !== "side-channel") {
     return { ok: false, code: "receipt-invalid", message: `invalid proof_mode '${String(proofMode)}'` };
   }
-  const okVerdicts = new Set<string>(["PROVED", "FUNCTIONAL_PROVED", "SIDE_CHANNEL_PROVED", "EMITTED"]);
-  const failVerdicts = new Set<string>(["REFUTED", "VACUOUS", "UNKNOWN", "ERROR"]);
+  const okVerdicts = new Set<string>(["PROVED", "FUNCTIONAL_PROVED", "SIDE_CHANNEL_PROVED"]);
+  const failVerdicts = new Set<string>(["UNPROVED", "EMITTED", "REFUTED", "VACUOUS", "UNKNOWN", "ERROR"]);
   if (okVal && !okVerdicts.has(verdict)) {
     return { ok: false, code: "receipt-invalid", message: `ok=true incompatible with verdict '${verdict}'` };
   }
   if (!okVal && !failVerdicts.has(verdict)) {
     return { ok: false, code: "receipt-invalid", message: `ok=false incompatible with verdict '${verdict}'` };
+  }
+  if (okVal && (verdict === "PROVED" || verdict === "FUNCTIONAL_PROVED") && (solver === "none" || solverMode === "none")) {
+    return { ok: false, code: "receipt-invalid", message: `verdict '${verdict}' requires an active solver, not 'none'` };
+  }
+  const msgVal = objGet(root, "message");
+  if (msgVal !== null && msgVal.kind !== "str") {
+    return { ok: false, code: "receipt-invalid", message: "message must be a string" };
+  }
+  const hintVal = objGet(root, "hint");
+  if (hintVal !== null && hintVal.kind !== "str") {
+    return { ok: false, code: "receipt-invalid", message: "hint must be a string" };
   }
   if (!isNonNegInt(objGet(root, "code_bytes"), 1)) {
     return { ok: false, code: "receipt-invalid", message: "code_bytes must be an integer >= 1" };

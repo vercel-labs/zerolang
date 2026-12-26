@@ -433,10 +433,11 @@ test("the AVX2 32-byte compare kernel emits VCs, infers zerolang-avx2-v1, and pr
     "--contract", join(FIXTURES, "avx2-memeq32.contract.json"),
   ];
   const emitted = runZero([...baseArgs, "--solver", "none"]);
-  assert.equal(emitted.status, 0, `emit failed: ${emitted.stdout}${emitted.stderr}`);
+  assert.equal(emitted.status, 1, `emit failed: ${emitted.stdout}${emitted.stderr}`);
   const rec = JSON.parse(emitted.stdout) as Record<string, unknown>;
-  assert.equal(rec["ok"], true);
-  assert.equal(rec["verdict"], "EMITTED");
+  assert.equal(rec["ok"], false);
+  assert.equal(rec["verdict"], "UNPROVED");
+  assert.equal(rec["code"], "prove-no-solver");
   assert.equal(rec["profile"], "zerolang-avx2-v1");
   const vcs = rec["vcs"] as { name: string; kind: string }[];
   assert.equal(vcs.filter((v) => v.kind === "proof").length, 1, "the straight-line kernel needs one proof VC");
@@ -734,10 +735,11 @@ test("AVX2 32-byte search (memchr32) and vpmovmskb + tzcnt + blsr drain kernels 
       "--contract", join(FIXTURES, `${name}.contract.json`),
     ];
     const emitted = runZero([...baseArgs, "--solver", "none"]);
-    assert.equal(emitted.status, 0, `${name} emit failed: ${emitted.stdout}${emitted.stderr}`);
-    const eRec = JSON.parse(emitted.stdout) as { ok: boolean; verdict: string; profile: string };
-    assert.equal(eRec.ok, true);
-    assert.equal(eRec.verdict, "EMITTED");
+    assert.equal(emitted.status, 1, `${name} emit failed: ${emitted.stdout}${emitted.stderr}`);
+    const eRec = JSON.parse(emitted.stdout) as { ok: boolean; verdict: string; code: string; profile: string };
+    assert.equal(eRec.ok, false);
+    assert.equal(eRec.verdict, "UNPROVED");
+    assert.equal(eRec.code, "prove-no-solver");
     assert.equal(eRec.profile, "zerolang-avx2-v1");
 
     if (HAS_Z3) {

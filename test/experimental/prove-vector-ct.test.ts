@@ -184,7 +184,7 @@ function proveCase(opts: {
   ];
   const res = runZero(args);
   const json = JSON.parse(res.stdout) as Record<string, unknown>;
-  if (opts.mode === "full" && (json.verdict === "PROVED" || json.verdict === "EMITTED")) {
+  if (opts.mode === "full" && (json.verdict === "PROVED" || json.verdict === "UNPROVED")) {
     const smtFiles = readdirSync(emitDir).filter((f) => f.endsWith(".smt2"));
     assert.ok(smtFiles.length >= 2, `${opts.name}: expected at least 2 emitted .smt2 files`);
     for (const f of smtFiles) {
@@ -256,7 +256,7 @@ test("SSE2 ct_memeq16 proves functional + CT + erasure end-to-end with DOITM rec
       secrets: MEMEQ_SECRETS,
       mode: "full",
     });
-    assert.equal(fullRes.json.verdict, HAS_Z3 ? "PROVED" : "EMITTED", fullRes.stdout);
+    assert.equal(fullRes.json.verdict, HAS_Z3 ? "PROVED" : "UNPROVED", fullRes.stdout);
     assertDoitmReceipt(fullRes.json.side_channel as Record<string, unknown>);
 
     // Negative 1: missing xmm1 erasure must fail closed.
@@ -332,7 +332,7 @@ test("AVX2 ct_memeq32 proves end-to-end and refuses legacy pxor xmm0 partial wip
       secrets: MEMEQ_SECRETS,
       mode: "full",
     });
-    assert.equal(fullRes.json.verdict, HAS_Z3 ? "PROVED" : "EMITTED", fullRes.stdout);
+    assert.equal(fullRes.json.verdict, HAS_Z3 ? "PROVED" : "UNPROVED", fullRes.stdout);
     assertDoitmReceipt(fullRes.json.side_channel as Record<string, unknown>);
 
     // Negative: legacy SSE `pxor xmm0, xmm0` clears only bits 0..127, leaving upper 128..255 of ymm0 secret.
@@ -425,7 +425,7 @@ test("AVX-512 ct_memeq64 proves end-to-end and enforces explicit zmm16..zmm31 an
       secrets: MEMEQ_SECRETS,
       mode: "full",
     });
-    assert.equal(fullRes.json.verdict, HAS_Z3 ? "PROVED" : "EMITTED", fullRes.stdout);
+    assert.equal(fullRes.json.verdict, HAS_Z3 ? "PROVED" : "UNPROVED", fullRes.stdout);
     assertDoitmReceipt(fullRes.json.side_channel as Record<string, unknown>);
 
     // Negative 1: omitting zmm16 wipe while keeping vzeroupper MUST fail because vzeroupper preserves zmm16..zmm31.

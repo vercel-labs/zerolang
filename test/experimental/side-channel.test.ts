@@ -934,11 +934,13 @@ test("Tier-2 SMT memory erasure VC: --solver none reports pending, full wipe pro
     writeFileSync(badCon, makeWipeContract(badBytes));
     writeFileSync(specPath, JSON.stringify(spec, null, 2));
 
-    // --solver none -> EMITTED + secret_erasure: "pending"
+    // --solver none -> UNPROVED (exit 1) + secret_erasure: "pending"
     const rEmit = runZero(["--experimental=prove", "prove", "--hex", goodHex, "--contract", goodCon, "--spec", specPath, "--solver", "none"]);
-    assert.equal(rEmit.status, 0, rEmit.stdout + rEmit.stderr);
+    assert.equal(rEmit.status, 1, rEmit.stdout + rEmit.stderr);
     const emitObj = JSON.parse(rEmit.stdout);
-    assert.equal(emitObj.verdict, "EMITTED");
+    assert.equal(emitObj.ok, false);
+    assert.equal(emitObj.verdict, "UNPROVED");
+    assert.equal(emitObj.code, "prove-no-solver");
     assert.equal(emitObj.side_channel.secret_erasure, "pending");
 
     // Full wipe -> PROVED + secret_erasure: "proved"
