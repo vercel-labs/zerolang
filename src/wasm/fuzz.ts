@@ -235,6 +235,7 @@ function resolveFuzzFaultMnemonic(
   funcIndex: number,
   pc: number,
   cache: Map<number, string>,
+  features: WasmFeatureSet,
 ): string {
   const body = mod.codes[funcIndex - mod.importedFuncCount];
   const insn = body !== undefined ? body.insns[pc] : undefined;
@@ -248,7 +249,7 @@ function resolveFuzzFaultMnemonic(
   } else if (insn.length > 0 && insn.length <= 64 && insn.byteOffset + insn.length <= rawBytes.length) {
     const slice: number[] = [];
     for (let i = 0; i < insn.length; i++) slice.push(rawBytes[insn.byteOffset + i] as number);
-    const dec = decodeWasmInstructions(slice, { simd: true, memory64: mod.memory0Is64, threads: true, requireEnd: false });
+    const dec = decodeWasmInstructions(slice, { simd: true, memory64: mod.memory0Is64, threads: true, features, requireEnd: false });
     if (dec.ok && dec.insns.length > 0) {
       mnem = dec.insns[0]!.mnemonic;
     }
@@ -590,7 +591,7 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
       funcIndex: res.funcIndex,
       pc: res.pc,
       byteOffset: res.byteOffset,
-      mnemonic: resolveFuzzFaultMnemonic(options.wasmBytes, mod, res.funcIndex, res.pc, mnemonicCache),
+      mnemonic: resolveFuzzFaultMnemonic(options.wasmBytes, mod, res.funcIndex, res.pc, mnemonicCache, features),
       source: sourceMap !== null ? boundFuzzSource(sourceForOffset(sourceMap, res.byteOffset), seenCommentLines, seenContextLines) : null,
       sourceTruncated: false,
       input: inputHex(minimal, show),
