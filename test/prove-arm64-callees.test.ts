@@ -1445,7 +1445,8 @@ test("Security Review finding (b): AArch64 interprocedural proof checks callee m
     // realpath contains ':' or '|' MUST be refused in `prove-all` callee manifest entries so
     // delimiter injection cannot smuggle an outside hints/contract path past root containment.
     if (process.platform !== "win32") {
-      const outsideHints = join(tmpdir(), `zerolang-outside-hints-${String(process.pid)}.json`);
+      const outsideDir = mkdtempSync(join(tmpdir(), "zerolang-outside-hints-"));
+      const outsideHints = join(outsideDir, "hints.json");
       const colonSub = join(dir, `0:${outsideHints.replace(/\//g, "_")}`);
       const pipeSub = join(dir, "0|pipe_inject");
       const linkColon = join(dir, "safe_link_colon");
@@ -1541,7 +1542,7 @@ test("Security Review finding (b): AArch64 interprocedural proof checks callee m
           rmSync(colonRootDir, { recursive: true, force: true });
         }
       } finally {
-        rmSync(outsideHints, { force: true });
+        rmSync(outsideDir, { recursive: true, force: true });
       }
     }
   } finally {
