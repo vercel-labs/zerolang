@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { DEFAULT_LIMITS, decodeWasmModule, i32Val, instantiateModule, prepareCall, run } from "../src/wasm/interp/index.ts";
-import { WASM32_LEAF_PROFILE, WASM64_LEAF_PROFILE } from "../src/wasm/targets.ts";
+import { WASM32_LEAF_PROFILE, WASM32_WASI_PROFILE, WASM64_LEAF_PROFILE } from "../src/wasm/targets.ts";
 import { verifyWasmModuleLeaf, type WasmRecursionSpec } from "../src/wasm/verify-leaf.ts";
 
 const ROOT = join(import.meta.dirname, "..");
@@ -66,9 +66,11 @@ type FnDef = {
 
 function buildWasm(opts: {
   memory64?: boolean;
+  maxMemPages?: number;
   types: { params: number[]; results: number[] }[];
   funcs: FnDef[];
   tableFuncs?: number[];
+  exportTable?: boolean;
 }): number[] {
   const typePayload: number[] = [...uleb(opts.types.length)];
   for (const t of opts.types) {
@@ -82,9 +84,13 @@ function buildWasm(opts: {
       ? section(4, [0x01, 0x70, 0x01, ...uleb(opts.tableFuncs.length), ...uleb(opts.tableFuncs.length)])
       : [];
   const memFlags = opts.memory64 ? 0x05 : 0x01;
-  const memSec = section(5, [0x01, memFlags, 0x01, 0x01]);
+  const maxPages = opts.maxMemPages ?? 1;
+  const memSec = section(5, [0x01, memFlags, 0x01, ...uleb(maxPages)]);
 
   const exports: { name: string; kind: number; idx: number }[] = [{ name: "memory", kind: 0x02, idx: 0 }];
+  if (opts.exportTable === true && opts.tableFuncs !== undefined) {
+    exports.push({ name: "tbl", kind: 0x01, idx: 0 });
+  }
   for (let i = 0; i < opts.funcs.length; i++) {
     const f = opts.funcs[i]!;
     if (f.exportName !== undefined) exports.push({ name: f.exportName, kind: 0x00, idx: i });
@@ -1011,4 +1017,161 @@ test("security review regression 4: measure join tracks [minDelta, maxDelta] ran
     recursion: { measureParam: 0, maxDepth: 8 },
   });
   assert.equal(rSoundJoin.ok, true, `${rSoundJoin.code}: ${rSoundJoin.message}`);
+});
+
+test("security review regressions (4 findings): tail calls in recursion, memory.grow in recursive SCC, local-count DoS, and exported funcref table entries", () => {
+  // Finding 1a: mixed normal `call` + `return_call` cycle where `return_call` undoes the decreasing measure
+  //   f(n): if (n > 8 || n == 0) return 0; return g(n - 1)   (normal call 0x10)
+  //   g(n): if (n > 8) return 0; return_call f(n + 1)        (tail call 0x12 — increases n!)
+  const mixedTailCycle = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "f",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n >u 8) return 0
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,             // if (n == 0) return 0
+          0x20, 0x00, 0x41, 0x01, 0x6b,                                     // n - 1
+          0x10, 0x01,                                                       // call g(n - 1)
+        ],
+      },
+      {
+        typeIdx: 0,
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n >u 8) return 0
+          0x20, 0x00, 0x41, 0x01, 0x6a,                                     // n + 1 (undoes decrease!)
+          0x12, 0x00,                                                       // return_call f(n + 1)
+        ],
+      },
+    ],
+  });
+  const rTailCycle = verifyWasmModuleLeaf(mixedTailCycle, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+    features: { tailCall: true, relaxedSimd: false },
+  });
+  assert.equal(rTailCycle.ok, false, "mixed call + return_call cycle undoing measure decrease MUST fail closed");
+  assert.equal(rTailCycle.code, "recursion-measure-not-decreasing");
+
+  // Finding 1b: external caller using `return_call` to invoke an unguarded recursive helper without entry bound
+  const tailExtCaller = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "entry",
+        body: [
+          0x20, 0x00, // unbounded n
+          0x12, 0x01, // return_call helper(n)
+        ],
+      },
+      {
+        typeIdx: 0,
+        body: [
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n == 0) return 0
+          0x20, 0x00, 0x41, 0x01, 0x6b,
+          0x10, 0x01,                                           // call helper(n - 1)
+        ],
+      },
+    ],
+  });
+  const rTailExt = verifyWasmModuleLeaf(tailExtCaller, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+    features: { tailCall: true, relaxedSimd: false },
+  });
+  assert.equal(rTailExt.ok, false, "external return_call into unguarded recursive helper MUST fail closed");
+  assert.equal(rTailExt.code, "recursion-entry-unbounded");
+
+  // Finding 2: `memory.grow` inside a recursive SCC (or a callee called from a recursive SCC) MUST fail closed
+  // even when `--allow-bounded-memory-grow` is enabled on a WASI profile.
+  const recMemGrow = buildWasm({
+    maxMemPages: 4,
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "rec_grow",
+        body: [
+          0x20, 0x00, 0x41, 0x08, 0x4b, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n >u 8) return 0
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b,             // if (n == 0) return 0
+          0x41, 0x01, 0x40, 0x00, 0x1a,                                     // memory.grow 1; drop
+          0x20, 0x00, 0x41, 0x01, 0x6b,
+          0x10, 0x00,                                                       // call rec_grow(n - 1)
+        ],
+      },
+    ],
+  });
+  const rRecGrow = verifyWasmModuleLeaf(recMemGrow, {
+    profile: WASM32_WASI_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+    allowBoundedMemoryGrow: true,
+  });
+  assert.equal(rRecGrow.ok, false, "memory.grow inside recursive SCC MUST be refused");
+  assert.equal(rRecGrow.code, "memory-grow-disallowed");
+
+  // Finding 3: verifier memory DoS — declared local count exceeding `profile.maxLocals` (1,000 locals,
+  // which passes the binary decoder's limit) + 40 nested blocks in a tiny body MUST fail closed
+  // immediately on `capacity-overflow` inside `certifyWasmCallGraph` before expanding locals.
+  const nestedBlocks: number[] = [];
+  for (let i = 0; i < 40; i++) nestedBlocks.push(0x02, 0x40);
+  nestedBlocks.push(0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b);
+  nestedBlocks.push(0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x00, 0x1a);
+  for (let i = 0; i < 40; i++) nestedBlocks.push(0x0b);
+  nestedBlocks.push(0x41, 0x00);
+  const dosLocalsWasm = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "dos",
+        locals: [{ count: 1_000, type: I32 }],
+        body: nestedBlocks,
+      },
+    ],
+  });
+  const t0 = Date.now();
+  const rDosLocals = verifyWasmModuleLeaf(dosLocalsWasm, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  const elapsedMs = Date.now() - t0;
+  assert.equal(rDosLocals.ok, false, "1,000 declared locals (> profile.maxLocals) MUST fail closed before expansion");
+  assert.equal(rDosLocals.code, "capacity-overflow");
+  assert.ok(elapsedMs < 2000, `local-count capacity refusal took too long: ${String(elapsedMs)}ms`);
+
+  // Finding 4: unexported recursive helper reachable through an exported funcref table MUST require an
+  // internal entry bound (cannot rely on only internal callers passing small constants).
+  const exportedTableRec = buildWasm({
+    types: [{ params: [I32], results: [I32] }],
+    tableFuncs: [1],
+    exportTable: true,
+    funcs: [
+      {
+        typeIdx: 0,
+        exportName: "wrapper",
+        body: [
+          0x41, 0x04, // internal caller passes bounded constant 4
+          0x10, 0x01, // call unexported helper(4)
+        ],
+      },
+      {
+        // Unexported recursive helper with NO self-contained entry upper bound (`n <= 8`),
+        // exposed to the host via exported table `tbl`!
+        typeIdx: 0,
+        body: [
+          0x20, 0x00, 0x45, 0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if (n == 0) return 0
+          0x20, 0x00, 0x41, 0x01, 0x6b,
+          0x10, 0x01,                                           // call helper(n - 1)
+        ],
+      },
+    ],
+  });
+  const rTableRec = verifyWasmModuleLeaf(exportedTableRec, {
+    profile: WASM32_LEAF_PROFILE,
+    recursion: { measureParam: 0, maxDepth: 8 },
+  });
+  assert.equal(rTableRec.ok, false, "unexported recursive helper in exported funcref table without entry bound MUST fail closed");
+  assert.equal(rTableRec.code, "recursion-entry-unbounded");
 });

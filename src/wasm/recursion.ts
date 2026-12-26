@@ -64,6 +64,9 @@ export type WasmCallGraphCheckInput = {
   readonly roots: number[];
   readonly adjacency: Map<number, number[]>;
   readonly maxCallDepth: number;
+  readonly maxLocals?: number;
+  readonly maxSlotBytes?: number;
+  readonly maxControlDepth?: number;
   readonly importedFuncs: number;
   readonly mod: WasmDecodedModule;
   readonly allFuncTypes: WasmFuncType[];
@@ -365,18 +368,24 @@ function checkLinearMultiplicity(
       top.unreachable = true;
       continue;
     }
-    if (op === 0x10 && insn.imm.kind === "u32") {
+    if ((op === 0x10 || op === 0x12) && insn.imm.kind === "u32") {
       if (sccSet.has(insn.imm.value)) {
         const err = recordRecCall(insn);
         if (err !== null) return err;
       }
+      if (op === 0x12) {
+        top.unreachable = true;
+      }
       continue;
     }
-    if (op === 0x11 && insn.imm.kind === "call_indirect") {
+    if ((op === 0x11 || op === 0x13) && insn.imm.kind === "call_indirect") {
       const targets = resolveIndirectTargets(insn.imm.typeIndex, insn.imm.tableIndex);
       if (isTargetInList(targets, sccSet)) {
         const err = recordRecCall(insn);
         if (err !== null) return err;
+      }
+      if (op === 0x13) {
+        top.unreachable = true;
       }
     }
   }
@@ -673,12 +682,41 @@ function verifySccMemberMeasure(
   specByFunc: Map<number, WasmRecursionSpec>,
   resolveIndirectTargets: (typeIndex: number, tableIndex: number) => number[],
   requireEntryUpperBound: boolean,
+  maxLocals: number,
+  maxControlDepth: number,
+  workBudget: { remaining: number } | null,
 ): WasmCallGraphCheckResult | null {
   const numParams = ft.params.length;
   let totalLocals = numParams;
   for (let i = 0; i < body.locals.length; i++) {
-    totalLocals += body.locals[i]!.count;
+    const cnt = body.locals[i]!.count;
+    if (cnt < 0 || totalLocals + cnt > maxLocals) {
+      return failRec(
+        "capacity-overflow",
+        `function ${String(fnIdx)} declares more than profile limit of ${String(maxLocals)} locals`,
+        fnIdx,
+        null,
+        "capacity",
+      );
+    }
+    totalLocals += cnt;
   }
+  const chargeBudget = (units: number, insn: WasmInsn | null): WasmCallGraphCheckResult | null => {
+    if (workBudget === null) return null;
+    workBudget.remaining -= units;
+    if (workBudget.remaining < 0) {
+      return failRec(
+        "wasm-verify-budget",
+        `module verification work budget exceeded during recursion analysis of function ${String(fnIdx)}`,
+        fnIdx,
+        insn,
+        "capacity",
+      );
+    }
+    return null;
+  };
+  const initBudgetErr = chargeBudget(totalLocals + 1, null);
+  if (initBudgetErr !== null) return initBudgetErr;
 
   let measureParamMutated = false;
   for (let i = 0; i < body.insns.length; i++) {
@@ -896,6 +934,17 @@ function verifySccMemberMeasure(
         for (let pi = 0; pi < paramCount; pi++) vstack.push(entryParams[pi]!);
       }
 
+      if (ctrl.length >= maxControlDepth) {
+        return failRec(
+          "nesting-depth",
+          `control nesting depth exceeds profile cap of ${String(maxControlDepth)} in function ${String(fnIdx)}`,
+          fnIdx,
+          insn,
+          "capacity",
+        );
+      }
+      const snapErr = chargeBudget(locals.length + 1, insn);
+      if (snapErr !== null) return snapErr;
       ctrl.push({
         kind: op === 0x02 ? "block" : op === 0x03 ? "loop" : "if",
         baseHeight,
@@ -929,6 +978,8 @@ function verifySccMemberMeasure(
 
     if (op === 0x05) {
       if (top.kind === "if") {
+        const elseSnapErr = chargeBudget(locals.length + 1, insn);
+        if (elseSnapErr !== null) return elseSnapErr;
         top.thenLocals = locals.slice();
         top.thenResults = !top.dead ? sliceStackResults(vstack, top.baseHeight, top.resultCount) : null;
         top.thenDead = top.dead;
@@ -1237,7 +1288,7 @@ function verifySccMemberMeasure(
       continue;
     }
 
-    if (op === 0x10 && insn.imm.kind === "u32") {
+    if ((op === 0x10 || op === 0x12) && insn.imm.kind === "u32") {
       const targetFn = insn.imm.value;
       const calleeFt = allFuncTypes[targetFn];
       const nArgs = calleeFt !== undefined ? calleeFt.params.length : 0;
@@ -1248,11 +1299,15 @@ function verifySccMemberMeasure(
         const err = checkRecursiveCallArgs(targetFn, args, insn);
         if (err !== null) return err;
       }
-      const nRes = calleeFt !== undefined ? calleeFt.results.length : 0;
-      for (let r = 0; r < nRes; r++) vstack.push(TOP_MEAS);
+      if (op === 0x12) {
+        top.dead = true;
+      } else {
+        const nRes = calleeFt !== undefined ? calleeFt.results.length : 0;
+        for (let r = 0; r < nRes; r++) vstack.push(TOP_MEAS);
+      }
       continue;
     }
-    if (op === 0x11 && insn.imm.kind === "call_indirect") {
+    if ((op === 0x11 || op === 0x13) && insn.imm.kind === "call_indirect") {
       popFrameStack(vstack, top.baseHeight);
       const targets = resolveIndirectTargets(insn.imm.typeIndex, insn.imm.tableIndex);
       const firstFt = targets.length > 0 ? allFuncTypes[targets[0]!] : undefined;
@@ -1267,8 +1322,12 @@ function verifySccMemberMeasure(
           if (err !== null) return err;
         }
       }
-      const nRes = firstFt !== undefined ? firstFt.results.length : 0;
-      for (let r = 0; r < nRes; r++) vstack.push(TOP_MEAS);
+      if (op === 0x13) {
+        top.dead = true;
+      } else {
+        const nRes = firstFt !== undefined ? firstFt.results.length : 0;
+        for (let r = 0; r < nRes; r++) vstack.push(TOP_MEAS);
+      }
       continue;
     }
 
@@ -1559,7 +1618,7 @@ function verifyCrossSccCallerBounds(
       vstack.push(TOP_MEAS);
       continue;
     }
-    if (op === 0x10 && insn.imm.kind === "u32") {
+    if ((op === 0x10 || op === 0x12) && insn.imm.kind === "u32") {
       const targetFn = insn.imm.value;
       const ft = allFuncTypes[targetFn];
       const nArgs = ft !== undefined ? ft.params.length : 0;
@@ -1568,11 +1627,15 @@ function verifyCrossSccCallerBounds(
       for (let a = nArgs - 1; a >= 0; a--) args[a] = popFrameStack(vstack, top.baseHeight);
       const err = checkTarget(targetFn, args, insn, false);
       if (err !== null) return err;
-      const nRes = ft !== undefined ? ft.results.length : 0;
-      for (let r = 0; r < nRes; r++) vstack.push(TOP_MEAS);
+      if (op === 0x12) {
+        top.dead = true;
+      } else {
+        const nRes = ft !== undefined ? ft.results.length : 0;
+        for (let r = 0; r < nRes; r++) vstack.push(TOP_MEAS);
+      }
       continue;
     }
-    if (op === 0x11 && insn.imm.kind === "call_indirect") {
+    if ((op === 0x11 || op === 0x13) && insn.imm.kind === "call_indirect") {
       popFrameStack(vstack, top.baseHeight);
       const targets = resolveIndirectTargets(insn.imm.typeIndex, insn.imm.tableIndex);
       const firstFt = targets.length > 0 ? allFuncTypes[targets[0]!] : undefined;
@@ -1584,8 +1647,12 @@ function verifyCrossSccCallerBounds(
         const err = checkTarget(targets[ti] as number, args, insn, true);
         if (err !== null) return err;
       }
-      const nRes = firstFt !== undefined ? firstFt.results.length : 0;
-      for (let r = 0; r < nRes; r++) vstack.push(TOP_MEAS);
+      if (op === 0x13) {
+        top.dead = true;
+      } else {
+        const nRes = firstFt !== undefined ? firstFt.results.length : 0;
+        for (let r = 0; r < nRes; r++) vstack.push(TOP_MEAS);
+      }
       continue;
     }
 
@@ -1613,6 +1680,9 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
     recursionByFunc,
     workBudget,
   } = input;
+  const maxLocals = input.maxLocals !== undefined ? input.maxLocals : 64;
+  const maxSlotBytes = input.maxSlotBytes !== undefined ? input.maxSlotBytes : 16_384;
+  const maxControlDepth = input.maxControlDepth !== undefined ? input.maxControlDepth : 128;
   const codes = mod.codes;
 
   // 1. Iterative Tarjan SCC decomposition over all nodes reachable from `roots`.
@@ -1686,6 +1756,42 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
           if (w === frame.node) break;
         }
         sccs.push(scc);
+      }
+    }
+  }
+
+  // 1b. Enforce body-size and declared-local profile caps on every reachable defined function
+  // BEFORE any recursion pass expands locals or snapshots block state.
+  for (let si = 0; si < sccs.length; si++) {
+    const scc = sccs[si]!;
+    for (let mi = 0; mi < scc.length; mi++) {
+      const fn = scc[mi]!;
+      const codeIdx = fn - importedFuncs;
+      if (codeIdx < 0 || codeIdx >= codes.length) continue;
+      const body = codes[codeIdx]!;
+      if (body.bodySize > maxSlotBytes) {
+        return failRec(
+          "capacity-overflow",
+          `function ${String(fn)} body is ${String(body.bodySize)} bytes, exceeding cap of ${String(maxSlotBytes)} bytes`,
+          fn,
+          null,
+          "capacity",
+        );
+      }
+      const ft = allFuncTypes[fn];
+      let totalLocals = ft !== undefined ? ft.params.length : 0;
+      for (let li = 0; li < body.locals.length; li++) {
+        const cnt = body.locals[li]!.count;
+        if (cnt < 0 || totalLocals + cnt > maxLocals) {
+          return failRec(
+            "capacity-overflow",
+            `function ${String(fn)} declares more than profile limit of ${String(maxLocals)} locals`,
+            fn,
+            null,
+            "capacity",
+          );
+        }
+        totalLocals += cnt;
       }
     }
   }
@@ -1838,6 +1944,122 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
     }
   }
 
+  // 3b. Refuse `memory.grow` (0x40) anywhere inside a cyclic SCC or any transitive callee
+  // reachable from a cyclic SCC, since cyclic callees do not multiply per-activation growth.
+  if (cyclicFuncs.size > 0) {
+    const reachableFromCyclic = new Set<number>();
+    const q: number[] = [];
+    for (const fn of cyclicFuncs) {
+      reachableFromCyclic.add(fn);
+      q.push(fn);
+    }
+    for (let qi = 0; qi < q.length; qi++) {
+      const cur = q[qi] as number;
+      const edges = adjacency.get(cur);
+      if (edges !== undefined) {
+        for (let ei = 0; ei < edges.length; ei++) {
+          const nxt = edges[ei] as number;
+          if (!reachableFromCyclic.has(nxt)) {
+            reachableFromCyclic.add(nxt);
+            q.push(nxt);
+          }
+        }
+      }
+      const ci = cur - importedFuncs;
+      if (ci < 0 || ci >= codes.length) continue;
+      const body = codes[ci]!;
+      for (let ii = 0; ii < body.insns.length; ii++) {
+        const insn = body.insns[ii]!;
+        if (insn.opcode === 0x40) {
+          return failRec(
+            "memory-grow-disallowed",
+            `memory.grow is disallowed inside recursive SCC or its callees (function ${String(cur)})`,
+            cur,
+            insn,
+            "allowlist",
+          );
+        }
+      }
+    }
+  }
+
+  // 3c. Collect functions exposed to the host through exported or imported funcref tables
+  // (or exported funcref globals) so they are treated as public entries needing an entry bound.
+  const hostExposedTables = new Set<number>();
+  let importedTableCount = 0;
+  for (let i = 0; i < mod.imports.length; i++) {
+    if (mod.imports[i]!.desc.kind === "table") {
+      hostExposedTables.add(importedTableCount);
+      importedTableCount += 1;
+    }
+  }
+  for (let i = 0; i < mod.exports.length; i++) {
+    const ex = mod.exports[i]!;
+    if (ex.kind === "table") hostExposedTables.add(ex.index);
+  }
+  const hostExposedTableFuncs = new Set<number>();
+  if (hostExposedTables.size > 0) {
+    for (let i = 0; i < mod.elements.length; i++) {
+      const el = mod.elements[i]!;
+      // Active segments targeting a host-exposed table, plus passive/declarative segments
+      // that could populate one via table.init.
+      if (el.mode === "active" && (el.tableIndex === null || !hostExposedTables.has(el.tableIndex))) continue;
+      if (el.funcIndices !== null) {
+        for (let j = 0; j < el.funcIndices.length; j++) {
+          hostExposedTableFuncs.add(el.funcIndices[j] as number);
+        }
+      }
+      if (el.initExprs !== null) {
+        for (let j = 0; j < el.initExprs.length; j++) {
+          const expr = el.initExprs[j]!;
+          for (let k = 0; k < expr.length; k++) {
+            const ins = expr[k]!;
+            if (ins.opcode === 0xd2 && ins.imm.kind === "u32") {
+              hostExposedTableFuncs.add(ins.imm.value);
+            }
+          }
+        }
+      }
+    }
+    for (let i = 0; i < mod.globals.length; i++) {
+      const g = mod.globals[i]!;
+      for (let k = 0; k < g.init.length; k++) {
+        const ins = g.init[k]!;
+        if (ins.opcode === 0xd2 && ins.imm.kind === "u32") {
+          hostExposedTableFuncs.add(ins.imm.value);
+        }
+      }
+    }
+    for (let i = 0; i < codes.length; i++) {
+      const body = codes[i]!;
+      for (let k = 0; k < body.insns.length; k++) {
+        const ins = body.insns[k]!;
+        if (ins.opcode === 0xd2 && ins.imm.kind === "u32") {
+          hostExposedTableFuncs.add(ins.imm.value);
+        }
+      }
+    }
+  }
+  let importedGlobalCount = 0;
+  for (let i = 0; i < mod.imports.length; i++) {
+    if (mod.imports[i]!.desc.kind === "global") importedGlobalCount += 1;
+  }
+  for (let i = 0; i < mod.exports.length; i++) {
+    const ex = mod.exports[i]!;
+    if (ex.kind === "global") {
+      const gi = ex.index - importedGlobalCount;
+      if (gi >= 0 && gi < mod.globals.length) {
+        const g = mod.globals[gi]!;
+        for (let k = 0; k < g.init.length; k++) {
+          const ins = g.init[k]!;
+          if (ins.opcode === 0xd2 && ins.imm.kind === "u32") {
+            hostExposedTableFuncs.add(ins.imm.value);
+          }
+        }
+      }
+    }
+  }
+
   // 4. Certify linear call multiplicity, strict measure decrease, and entry bounds for every cyclic SCC.
   const calleeHasEntryGuard = new Set<number>();
   for (let si = 0; si < sccs.length; si++) {
@@ -1855,7 +2077,7 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
       const multErr = checkLinearMultiplicity(fn, body.insns, sccSet, resolveIndirectTargets);
       if (multErr !== null) return multErr;
 
-      const isPublicEntry = exportedFuncs.has(fn) || startFunc === fn;
+      const isPublicEntry = exportedFuncs.has(fn) || startFunc === fn || hostExposedTableFuncs.has(fn);
       const withGuardErr = verifySccMemberMeasure(
         fn,
         body,
@@ -1867,6 +2089,9 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
         specByFunc,
         resolveIndirectTargets,
         true,
+        maxLocals,
+        maxControlDepth,
+        workBudget,
       );
       if (withGuardErr === null) {
         calleeHasEntryGuard.add(fn);
@@ -1884,6 +2109,9 @@ export function certifyWasmCallGraph(input: WasmCallGraphCheckInput): WasmCallGr
           specByFunc,
           resolveIndirectTargets,
           false,
+          maxLocals,
+          maxControlDepth,
+          workBudget,
         );
         if (withoutGuardErr !== null) return withoutGuardErr;
       }
