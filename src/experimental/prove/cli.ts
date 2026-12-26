@@ -321,17 +321,26 @@ function resolveParamRegBinding(
   return { ok: false, message: `parameter '${paramName}' has no x86-64 register binding` };
 }
 
+function canonicalArm64RegBase(reg: string): string | null {
+  const m = /^[xw]([0-9]|[12][0-9]|30)$/.exec(reg);
+  if (m === null) return null;
+  return "x" + (m[1] as string);
+}
+
 function calleeParamToCallerExpr(
   calleeSpec: RoutineSpec,
   calleeHints: ProofHints | null,
   paramName: string,
   usePreVars: boolean,
+  targetArch: CalleeTargetArch = "linux-x86_64",
 ): { ok: true; expr: SpecExpr } | { ok: false; message: string } {
   const cp = calleeSpec.params.find((p) => p.name === paramName);
   if (cp === undefined) return { ok: false, message: `callee parameter '${paramName}' not found in spec` };
-  const bRes = resolveParamRegBinding(calleeSpec, calleeHints, paramName);
+  const bRes = resolveParamRegBindingForTarget(calleeSpec, calleeHints, paramName, targetArch);
   if (!bRes.ok) return bRes;
   const sort: "u8" | "u32" | "u64" = cp.kind === "ptr" ? "u64" : cp.sort;
+  const isArm64 = targetArch === "linux-aarch64";
+  const canonBase = (r: string): string | null => (isArm64 ? canonicalArm64RegBase(r) : canonicalX64RegBase(r));
   if (bRes.minusReg !== null) {
     if (sort !== "u64") {
       return { ok: false, message: `callee parameter '${paramName}' minus_reg requires u64 sort` };
@@ -347,8 +356,8 @@ function calleeParamToCallerExpr(
         },
       };
     }
-    const base = canonicalX64RegBase(bRes.reg);
-    const minusBase = canonicalX64RegBase(bRes.minusReg);
+    const base = canonBase(bRes.reg);
+    const minusBase = canonBase(bRes.minusReg);
     if (base === null || minusBase === null || base !== bRes.reg || minusBase !== bRes.minusReg) {
       return { ok: false, message: `callee parameter '${paramName}' minus_reg requires 64-bit GPRs` };
     }
@@ -365,13 +374,20 @@ function calleeParamToCallerExpr(
   if (!usePreVars) {
     return { ok: true, expr: { op: "reg", name: bRes.reg, sort } };
   }
-  const base = canonicalX64RegBase(bRes.reg);
+  const base = canonBase(bRes.reg);
   if (base === null) {
     return { ok: false, message: `callee parameter '${paramName}' register '${bRes.reg}' has no 64-bit base` };
   }
-  const expectedSub = subRegForSort(base, sort);
-  if (expectedSub !== bRes.reg) {
-    return { ok: false, message: `callee parameter '${paramName}' register '${bRes.reg}' is unsupported in pre-call snapshot` };
+  if (isArm64) {
+    const validArmReg = bRes.reg === base || (sort !== "u64" && bRes.reg === "w" + base.slice(1));
+    if (!validArmReg) {
+      return { ok: false, message: `callee parameter '${paramName}' register '${bRes.reg}' is unsupported in pre-call snapshot` };
+    }
+  } else {
+    const expectedSub = subRegForSort(base, sort);
+    if (expectedSub !== bRes.reg) {
+      return { ok: false, message: `callee parameter '${paramName}' register '${bRes.reg}' is unsupported in pre-call snapshot` };
+    }
   }
   const preVar: SpecExpr = { op: "var", name: "__pre_" + base };
   if (sort === "u64") return { ok: true, expr: preVar };
@@ -383,43 +399,44 @@ function substCalleeParamsForCaller(
   calleeSpec: RoutineSpec,
   calleeHints: ProofHints | null,
   usePreVars: boolean,
+  targetArch: CalleeTargetArch = "linux-x86_64",
 ): { ok: true; expr: SpecExpr } | { ok: false; message: string } {
   switch (expr.op) {
     case "lit":
       return { ok: true, expr };
     case "param":
-      return calleeParamToCallerExpr(calleeSpec, calleeHints, expr.name, usePreVars);
+      return calleeParamToCallerExpr(calleeSpec, calleeHints, expr.name, usePreVars, targetArch);
     case "bin": {
-      const a = substCalleeParamsForCaller(expr.a, calleeSpec, calleeHints, usePreVars);
+      const a = substCalleeParamsForCaller(expr.a, calleeSpec, calleeHints, usePreVars, targetArch);
       if (!a.ok) return a;
-      const b = substCalleeParamsForCaller(expr.b, calleeSpec, calleeHints, usePreVars);
+      const b = substCalleeParamsForCaller(expr.b, calleeSpec, calleeHints, usePreVars, targetArch);
       if (!b.ok) return b;
       return { ok: true, expr: { op: "bin", binOp: expr.binOp, a: a.expr, b: b.expr } };
     }
     case "bitnot": {
-      const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars);
+      const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars, targetArch);
       if (!x.ok) return x;
       return { ok: true, expr: { op: "bitnot", x: x.expr } };
     }
     case "zext": {
-      const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars);
+      const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars, targetArch);
       if (!x.ok) return x;
       return { ok: true, expr: { op: "zext", target: expr.target, x: x.expr } };
     }
     case "sext": {
-      const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars);
+      const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars, targetArch);
       if (!x.ok) return x;
       return { ok: true, expr: { op: "sext", target: expr.target, x: x.expr } };
     }
     case "trunc": {
-      const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars);
+      const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars, targetArch);
       if (!x.ok) return x;
       return { ok: true, expr: { op: "trunc", target: expr.target, x: x.expr } };
     }
     case "cmp": {
-      const a = substCalleeParamsForCaller(expr.a, calleeSpec, calleeHints, usePreVars);
+      const a = substCalleeParamsForCaller(expr.a, calleeSpec, calleeHints, usePreVars, targetArch);
       if (!a.ok) return a;
-      const b = substCalleeParamsForCaller(expr.b, calleeSpec, calleeHints, usePreVars);
+      const b = substCalleeParamsForCaller(expr.b, calleeSpec, calleeHints, usePreVars, targetArch);
       if (!b.ok) return b;
       return { ok: true, expr: { op: "cmp", cmpOp: expr.cmpOp, a: a.expr, b: b.expr } };
     }
@@ -427,23 +444,23 @@ function substCalleeParamsForCaller(
     case "or": {
       const args: SpecExpr[] = [];
       for (let i = 0; i < expr.args.length; i++) {
-        const sub = substCalleeParamsForCaller(expr.args[i] as SpecExpr, calleeSpec, calleeHints, usePreVars);
+        const sub = substCalleeParamsForCaller(expr.args[i] as SpecExpr, calleeSpec, calleeHints, usePreVars, targetArch);
         if (!sub.ok) return sub;
         args.push(sub.expr);
       }
       return { ok: true, expr: { op: expr.op, args } };
     }
     case "not": {
-      const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars);
+      const x = substCalleeParamsForCaller(expr.x, calleeSpec, calleeHints, usePreVars, targetArch);
       if (!x.ok) return x;
       return { ok: true, expr: { op: "not", x: x.expr } };
     }
     case "ite": {
-      const cond = substCalleeParamsForCaller(expr.cond, calleeSpec, calleeHints, usePreVars);
+      const cond = substCalleeParamsForCaller(expr.cond, calleeSpec, calleeHints, usePreVars, targetArch);
       if (!cond.ok) return cond;
-      const thenExpr = substCalleeParamsForCaller(expr.thenExpr, calleeSpec, calleeHints, usePreVars);
+      const thenExpr = substCalleeParamsForCaller(expr.thenExpr, calleeSpec, calleeHints, usePreVars, targetArch);
       if (!thenExpr.ok) return thenExpr;
-      const elseExpr = substCalleeParamsForCaller(expr.elseExpr, calleeSpec, calleeHints, usePreVars);
+      const elseExpr = substCalleeParamsForCaller(expr.elseExpr, calleeSpec, calleeHints, usePreVars, targetArch);
       if (!elseExpr.ok) return elseExpr;
       return { ok: true, expr: { op: "ite", cond: cond.expr, thenExpr: thenExpr.expr, elseExpr: elseExpr.expr } };
     }
@@ -455,12 +472,13 @@ function substCalleeParamsForCaller(
 function buildCalleeScalarBoundObligations(
   calleeSpec: RoutineSpec,
   calleeHints: ProofHints | null,
+  targetArch: CalleeTargetArch = "linux-x86_64",
 ): { ok: true; obligations: SpecExpr[] } | { ok: false; code: string; message: string } {
   const obligations: SpecExpr[] = [];
   for (let i = 0; i < calleeSpec.params.length; i++) {
     const cp = calleeSpec.params[i] as SpecParam;
     if (cp.kind !== "int" || (cp.min === null && cp.max === null)) continue;
-    const exprRes = calleeParamToCallerExpr(calleeSpec, calleeHints, cp.name, false);
+    const exprRes = calleeParamToCallerExpr(calleeSpec, calleeHints, cp.name, false, targetArch);
     if (!exprRes.ok) return { ok: false, code: "prove-callee-binding-mismatch", message: exprRes.message };
     const regExpr = exprRes.expr;
     if (cp.min !== null) {
@@ -902,14 +920,14 @@ function proveVerifiedCallee(
     const rq = cParsedSpec.spec.requires[i] as SpecExpr;
     if (rq.op === "cmp" && rq.cmpOp === "eq" && rq.a.op === "param" && rq.b.op === "lit") {
       const pNameRq = rq.a.name;
-      const exprRes = calleeParamToCallerExpr(cParsedSpec.spec, cHints, pNameRq, false);
+      const exprRes = calleeParamToCallerExpr(cParsedSpec.spec, cHints, pNameRq, false, calleeTargetArch);
       if (exprRes.ok && (rq.b.sort === "u8" || rq.b.sort === "u32" || rq.b.sort === "u64")) {
         requires.push({ op: "cmp", cmpOp: "eq", a: exprRes.expr, b: rq.b });
       }
     }
   }
 
-  const scalarBoundsRes = buildCalleeScalarBoundObligations(cParsedSpec.spec, cHints);
+  const scalarBoundsRes = buildCalleeScalarBoundObligations(cParsedSpec.spec, cHints, calleeTargetArch);
   if (!scalarBoundsRes.ok) {
     return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: scalarBoundsRes.code, message: scalarBoundsRes.message })) };
   }
@@ -955,10 +973,10 @@ function proveVerifiedCallee(
         ),
       };
     }
-    const offPreRes = substCalleeParamsForCaller(stateFrame.off, cParsedSpec.spec, cHints, false);
-    const lenPreRes = substCalleeParamsForCaller(stateFrame.len, cParsedSpec.spec, cHints, false);
-    const offPostRes = substCalleeParamsForCaller(stateFrame.off, cParsedSpec.spec, cHints, true);
-    const lenPostRes = substCalleeParamsForCaller(stateFrame.len, cParsedSpec.spec, cHints, true);
+    const offPreRes = substCalleeParamsForCaller(stateFrame.off, cParsedSpec.spec, cHints, false, calleeTargetArch);
+    const lenPreRes = substCalleeParamsForCaller(stateFrame.len, cParsedSpec.spec, cHints, false, calleeTargetArch);
+    const offPostRes = substCalleeParamsForCaller(stateFrame.off, cParsedSpec.spec, cHints, true, calleeTargetArch);
+    const lenPostRes = substCalleeParamsForCaller(stateFrame.len, cParsedSpec.spec, cHints, true, calleeTargetArch);
     if (!offPreRes.ok || !lenPreRes.ok || !offPostRes.ok || !lenPostRes.ok) {
       const msg = !offPreRes.ok ? offPreRes.message : !lenPreRes.ok ? lenPreRes.message : !offPostRes.ok ? offPostRes.message : (lenPostRes as { ok: false; message: string }).message;
       return {

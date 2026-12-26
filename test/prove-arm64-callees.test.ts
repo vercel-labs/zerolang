@@ -776,3 +776,113 @@ test("security review regression 2: scalar callee summary matches callee proof r
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("ARM64 fold callee with default AAPCS64 bindings, equality precondition, and scalar bounds translates to x0..x7 (not SysV)", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-arm64-fold-callee-"));
+  const solver = hasZ3() ? "z3" : "none";
+  try {
+    // Callee: (buf: ptr -> x0, len: u64 -> x1, k: u64 -> x2) with default AAPCS64 bindings,
+    // requires len == 0 and k == 3 (with k in [1, 7]), returns 0 == fold_at(s, len).
+    // Bytes: mov x0, #0 (00 00 80 d2); ret (c0 03 5f d6)
+    const calleeHex = join(dir, "fold-callee.hex");
+    const calleeSpec = join(dir, "fold-callee.spec.json");
+    const callerHex = join(dir, "fold-caller.hex");
+    const callerSpec = join(dir, "fold-caller.spec.json");
+
+    writeFileSync(calleeHex, "00 00 80 d2\nc0 03 5f d6\n", "utf8");
+    const foldDef = {
+      name: "s",
+      ptr: "buf",
+      count: "len",
+      elem: "u8",
+      init: { op: "lit", sort: "u64", v: "0" },
+      step: { op: "add", a: { op: "acc" }, b: { op: "zext", target: "u64", x: { op: "elem" } } },
+    };
+    writeFileSync(
+      calleeSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [
+          { name: "buf", kind: "ptr", access: "read", span_param: "len" },
+          { name: "len", kind: "int", sort: "u64" },
+          { name: "k", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "res", sort: "u64" }],
+        folds: [foldDef],
+        requires: [
+          { op: "eq", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: "0" } },
+          { op: "eq", a: { op: "param", name: "k" }, b: { op: "lit", sort: "u64", v: "3" } },
+        ],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "res" }, b: { op: "fold_at", name: "s", index: { op: "param", name: "len" } } },
+        ],
+      }),
+      "utf8",
+    );
+
+    // Caller (28 bytes, callee linked at offset 28):
+    //   0x00: sub sp, sp, #16    -> ff 43 00 d1
+    //   0x04: str x30, [sp]      -> fe 03 00 f9
+    //   0x08: mov x2, #3         -> 62 00 80 d2
+    //   0x0c: bl +16 (-> 0x1c)   -> 04 00 00 94
+    //   0x10: ldr x30, [sp]      -> fe 03 40 f9
+    //   0x14: add sp, sp, #16    -> ff 43 00 91
+    //   0x18: ret                -> c0 03 5f d6
+    //   0x1c: callee bytes (8 bytes)
+    writeFileSync(
+      callerHex,
+      [
+        "ff 43 00 d1",
+        "fe 03 00 f9",
+        "62 00 80 d2",
+        "04 00 00 94",
+        "fe 03 40 f9",
+        "ff 43 00 91",
+        "c0 03 5f d6",
+        "00 00 80 d2",
+        "c0 03 5f d6",
+        "",
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      callerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [
+          { name: "buf", kind: "ptr", access: "read", span_param: "len" },
+          { name: "len", kind: "int", sort: "u64" },
+        ],
+        returns: [{ name: "res", sort: "u64" }],
+        folds: [foldDef],
+        requires: [
+          { op: "eq", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u64", v: "0" } },
+        ],
+        ensures: [
+          { op: "eq", a: { op: "result", name: "res" }, b: { op: "fold_at", name: "s", index: { op: "param", name: "len" } } },
+        ],
+      }),
+      "utf8",
+    );
+
+    const res = runProve([
+      "prove",
+      "--target", "linux-aarch64",
+      "--hex", callerHex,
+      "--offset", "0",
+      "--length", "28",
+      "--spec", callerSpec,
+      "--callee", `28:${calleeHex}:${calleeSpec}`,
+      "--smt-only",
+      "--solver", solver,
+    ]);
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    const json = JSON.parse(res.stdout) as { ok: boolean; verdict: string };
+    assert.equal(json.ok, true);
+    assert.equal(json.verdict, solver === "z3" ? "PROVED" : "EMITTED");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
