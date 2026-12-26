@@ -18,7 +18,7 @@ import { createHash } from "node:crypto";
 import { isWasmStructuralDelimiter } from "../../coverage/map.ts";
 import { decodeWasmModule, type WasmDecodedCodeBody, type WasmDecodedModule, type WasmInsn } from "../../wasm/decode.ts";
 import { validateWasmModuleBytes } from "../../wasm/validate.ts";
-import { WASM_PAGE_BYTES, type WasmFuncType, type WasmValType } from "../../wasm/types.ts";
+import { WASM_PAGE_BYTES, type WasmFeatureSet, type WasmFuncType, type WasmValType } from "../../wasm/types.ts";
 import type { ProofPathArm } from "./attestation.ts";
 import { MAX_CUTPOINTS, type HintInvariant, type ProofHints } from "./hints.ts";
 import type { EntryWitnessArmQuery, EntryWitnessPathRecord, EntryWitnessPlan } from "./path-coverage.ts";
@@ -36,6 +36,7 @@ export type WasmSymType = "i32" | "i64" | "f32" | "f64" | "v128";
 export type WasmFpModel = "refuse" | "opaque-bv";
 export type WasmProveOptions = {
   fpModel?: WasmFpModel;
+  features?: WasmFeatureSet;
 };
 
 type WasmExecLoc =
@@ -633,6 +634,7 @@ export type WasmThreadsProveOptions = {
   blockingContext?: WasmThreadsBlockingContext;
   concurrencyModel?: WasmThreadsConcurrencyModel;
   fpModel?: WasmFpModel;
+  features?: WasmFeatureSet;
 };
 
 function freshOpaqueBv(s: WasmSymState, prefix: string, sort: string): string | null {
@@ -3236,6 +3238,7 @@ export function emitWasm32ProofVcs(
     "single-thread-atomics",
     "main",
     options?.fpModel ?? "refuse",
+    options?.features,
   );
 }
 
@@ -3258,6 +3261,7 @@ export function emitWasm64ProofVcs(
     "single-thread-atomics",
     "main",
     options?.fpModel ?? "refuse",
+    options?.features,
   );
 }
 
@@ -3280,6 +3284,7 @@ export function emitWasm32ThreadsProofVcs(
     options?.concurrencyModel ?? "single-thread-atomics",
     options?.blockingContext ?? "main",
     options?.fpModel ?? "refuse",
+    options?.features,
   );
 }
 
@@ -3302,6 +3307,7 @@ export function emitWasm64ThreadsProofVcs(
     options?.concurrencyModel ?? "single-thread-atomics",
     options?.blockingContext ?? "main",
     options?.fpModel ?? "refuse",
+    options?.features,
   );
 }
 
@@ -3316,6 +3322,7 @@ function emitWasmProofVcsImpl(
   concurrencyModel: WasmThreadsConcurrencyModel = "single-thread-atomics",
   blockingContext: WasmThreadsBlockingContext = "main",
   fpModel: WasmFpModel = "refuse",
+  features?: WasmFeatureSet,
 ): VcEmitResult {
   const interferenceHavoc = allowThreads && concurrencyModel === "interference-havoc";
   const targetName = allowThreads
@@ -3349,11 +3356,11 @@ function emitWasmProofVcsImpl(
     return { ok: false, code: "hints-unsupported-target", message: `${targetName} prover requires hints.target '${targetName}', got '${hints.target}'` };
   }
 
-  const validated = validateWasmModuleBytes(moduleBytes, { simd: true, memory64: isMemory64, threads: allowThreads });
+  const validated = validateWasmModuleBytes(moduleBytes, { simd: true, memory64: isMemory64, threads: allowThreads, features });
   if (!validated.ok) {
     return { ok: false, code: "prove-invalid-module", message: `invalid ${targetName} module (${validated.code}): ${validated.message}` };
   }
-  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: allowThreads });
+  const decoded = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64, threads: allowThreads, features });
   if (!decoded.ok) {
     return { ok: false, code: "prove-decode-failed", message: decoded.message };
   }

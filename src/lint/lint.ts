@@ -66,6 +66,7 @@ import { lintArm64DecodedBytes, lintArm64Source } from "../arm64/hex-tools.ts";
 import { checkOffsets, type OffsetProblem } from "./offsets.ts";
 import { lintWasmSource } from "../wasm/hex-tools.ts";
 import { isWasm64Target, isWasmTarget, isWasmThreadsTarget } from "../wasm/targets.ts";
+import { hasAnyWasmFeature, parseWasmFeaturesFromArgv } from "../wasm/types.ts";
 
 /** One finding. Problems exit 1; advisories are printed and exit 0. */
 export type LintFinding = {
@@ -947,8 +948,15 @@ export function runLint(argv: readonly string[]): number {
     target === "wasm32-threads" || target === "wasm64-threads" || (target !== null && isWasmThreadsTarget(target));
   const isWasm64 = target === "wasm64" || target === "wasm64-threads" || (target !== null && isWasm64Target(target));
   const isWasm = target === "wasm32" || target === "wasm32-threads" || isWasm64 || (target !== null && isWasmTarget(target));
+  const parsedFeatures = parseWasmFeaturesFromArgv(argv);
+  if (parsedFeatures.ok === false) {
+    return usageError("lint: " + parsedFeatures.message);
+  }
+  if (!isWasm && hasAnyWasmFeature(parsedFeatures.features)) {
+    return usageError("lint: --wasm-features requires a WebAssembly --target");
+  }
   const outcome = isWasm
-    ? lintWasmSource(parsed.map, base, true, isWasm64, isThreads)
+    ? lintWasmSource(parsed.map, base, true, isWasm64, isThreads, parsedFeatures.features)
     : target === "linux-aarch64"
       ? lintArm64Source(parsed.map, base)
       : lintSource(parsed.map, base);
