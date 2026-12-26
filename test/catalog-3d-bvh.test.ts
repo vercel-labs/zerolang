@@ -16,7 +16,7 @@ type BvhSpec = {
 };
 
 const PR7_ROUTINES: readonly BvhSpec[] = [
-  { id: "geom/bvh_build_sah", dir: "catalog/geom/bvh_build_sah@0.0.0", expectedBytes: 1341, expectedStack: 144 },
+  { id: "geom/bvh_build_sah", dir: "catalog/geom/bvh_build_sah@0.0.0", expectedBytes: 1490, expectedStack: 144 },
   { id: "geom/bvh_traverse", dir: "catalog/geom/bvh_traverse@0.0.0", expectedBytes: 837, expectedStack: 48 },
   { id: "geom/grid_traverse", dir: "catalog/geom/grid_traverse@0.0.0", expectedBytes: 1171, expectedStack: 112 },
 ];
@@ -32,15 +32,9 @@ test("PR 7: all 3 geom acceleration bundles pass catalog validate and catalog ve
     assert.equal(vRep.checkedFiles, 6, spec.id);
 
     const verRep = verifyCatalogBundle(abs);
-    if (spec.id === "geom/bvh_build_sah") {
-      // Waiting on prover (proofs L2) with audited entry in catalog/exceptions.json.
-      assert.equal(verRep.ok, false, `${spec.id} must fail closed without exception`);
-      assert.equal(verRep.code, "analysis-limit", spec.id);
-    } else {
-      assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);
-      assert.equal(verRep.code, "verified", spec.id);
-      assert.equal(verRep.facts?.stackBytes, spec.expectedStack, spec.id);
-    }
+    assert.equal(verRep.ok, true, `${spec.id} verify: ${verRep.code}: ${verRep.message}`);
+    assert.equal(verRep.code, "verified", spec.id);
+    assert.equal(verRep.facts?.stackBytes, spec.expectedStack, spec.id);
   }
 });
 

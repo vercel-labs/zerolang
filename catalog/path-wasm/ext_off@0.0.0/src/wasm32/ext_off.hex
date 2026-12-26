@@ -1,0 +1,42 @@
+0000: 00 61 73 6d                      ; magic \0asm
+0004: 01 00 00 00                      ; version 1
+0008: 01 07                            ; type section
+000a: 01 60 02 7f 7f 01 7f             ; (i32, i32) -> i32
+0011: 03 02                            ; func section
+0013: 01 00                            ; func 0 -> type 0
+0015: 05 04                            ; memory section
+0017: 01 01 01 01                      ; 1 memory, min=1 max=1
+001b: 07 14                            ; export section
+001d: 02                               ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00       ; export "memory"
+0027: 07 65 78 74 5f 6f 66 66 00 00    ; export "ext_off"
+0031: 0a 7c                            ; code section
+0033: 01                               ; 1 body
+0034: 7a                               ; body size
+0035: 01 03 7f                         ; 3 extra locals: i (local 2), idx (local 3), b (local 4)
+0038: 02 40                            ; block $done
+003a: 03 40                            ; loop $scan
+003c: 20 02 20 01 4f                   ; i >=u len
+0041: 0d 01                            ; exit $done
+0043: 20 01 41 01 6b 20 02 6b 22 03    ; idx = len - 1 - i
+004d: 20 01 4f 0d 01                   ; idx >=u len exit $done
+0052: 20 00 20 03 6a 2d 00 00 22 04    ; b = path[idx]
+005c: 41 2f 46                         ; b == '/'
+005f: 04 40 41 7f 0f 0b                ; guard == '/' yield -1
+0065: 20 04 41 2e 46                   ; b == '.'
+006a: 0d 01                            ; exit $done
+006c: 20 02 41 01 6a 21 02             ; i += 1
+0073: 0c 00                            ; next $scan
+0075: 0b                               ; end loop
+0076: 0b                               ; end block
+0077: 20 02 20 01 4f                   ; i >=u len
+007c: 04 40 41 7f 0f 0b                ; guard no dot yield -1
+0082: 20 03 45                         ; idx == 0
+0085: 04 40 41 7f 0f 0b                ; guard idx == 0 yield -1
+008b: 20 03 41 01 6b 22 02             ; prev = idx - 1
+0092: 20 01 4f                         ; prev >=u len
+0095: 04 40 41 7f 0f 0b                ; guard prev >=u len yield -1
+009b: 20 00 20 02 6a 2d 00 00 41 2f 46 ; path[prev] == '/'
+00a6: 04 40 41 7f 0f 0b                ; guard == '/' yield -1
+00ac: 20 03                            ; yield idx
+00ae: 0b                               ; end

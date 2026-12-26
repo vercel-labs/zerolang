@@ -438,9 +438,35 @@ export function buildDarwinNetConformanceCore(port: number): { readonly bytes: n
   fails.push(code.length);
   code.push(...armBcond(COND_NE, 0));
 
-  // write(cli_h, "PING", 4) -> read(srv_h, scratch+32, 4) -> stdout
+  // write(cli_h, "PING", 4), poll srv_h for IN (srv_h is non-blocking per host-abi-v1),
+  // then read(srv_h, scratch+32, 4) -> stdout
+  code.push(
+    ...armMovReg(0, 22),
+    ...armMovZ(1, HOST_POLL_OP.DEL),
+    ...armMovReg(2, 21),
+    ...armMovZ(3, HOST_POLL_EVENTS.OUT),
+    ...armMovZ(4, 888),
+  );
+  code.push(...armBl(code.length, slotOffset(31)));
+  code.push(
+    ...armMovReg(0, 22),
+    ...armMovZ(1, HOST_POLL_OP.ADD),
+    ...armMovReg(2, 23),
+    ...armMovZ(3, HOST_POLL_EVENTS.IN),
+    ...armMovZ(4, 999),
+  );
+  code.push(...armBl(code.length, slotOffset(31)));
   code.push(...armMovReg(0, 21), ...armMovReg(1, 19), ...armMovZ(2, 4));
   code.push(...armBl(code.length, slotOffset(2)));
+  code.push(...armMovReg(0, 22), ...armAddImm(1, 19, 128), ...armMovZ(2, 4), ...armMovZ(3, 1000));
+  code.push(...armBl(code.length, slotOffset(32)));
+  code.push(...armCmpImm(0, 1));
+  fails.push(code.length);
+  code.push(...armBcond(COND_NE, 0));
+  code.push(...armLdrU32(1, 19, 128)); // tag == 999
+  code.push(...armCmpImm(1, 999));
+  fails.push(code.length);
+  code.push(...armBcond(COND_NE, 0));
   code.push(...armMovReg(0, 23), ...armAddImm(1, 19, 32), ...armMovZ(2, 4));
   code.push(...armBl(code.length, slotOffset(1)));
   code.push(...armCmpImm(0, 4));

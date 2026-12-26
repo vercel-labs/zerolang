@@ -179,6 +179,7 @@ const BOOLEAN_FLAGS: readonly string[] = [
   "--gate-require-passing-tests",
   "--only-uncovered",
   "--allow-script-counters",
+  "--seatbelt",
   "--compact",
   "--no-compact",
 ];

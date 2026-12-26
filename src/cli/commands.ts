@@ -105,6 +105,7 @@ import {
   runWasmThreadsDeterminismTest,
   type WasmThreadArgSpec,
 } from "../wasm/test-threads.ts";
+import { hasAnyWasmFeature, parseWasmFeaturesFlags, type ParseWasmFeaturesResult } from "../wasm/types.ts";
 import type { WasmTraceMemoryWrite } from "../wasm/trace.ts";
 import {
   WASM_TEMPLATES,
@@ -124,6 +125,7 @@ import {
 } from "../templates/templates.ts";
 import {
   catalogRangesFor,
+  createCatalogSnapshotRegistry,
   envelopeEntryPlacementProblem,
   catalogRoot,
   leafAbiProblem,
@@ -145,8 +147,14 @@ import {
   type TestCase,
 } from "../host/runner.ts";
 import { runFmt } from "../fmt/cli.ts";
-import { runLint } from "../lint/lint.ts";
+import { lintDecodedBytes, reportJson as lintReportJson, runLint } from "../lint/lint.ts";
 import { checkOffsets } from "../lint/offsets.ts";
+import {
+  MAX_FOREIGN_ELF_BYTES,
+  parseForeignElf,
+  readForeignElfFileBounded,
+  resolveElfSymbol,
+} from "../foreign/elf-symbols.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import type { CallDiagnostic } from "../verify/cfg.ts";
 import { leafFlow, type FlowSummary } from "../verify/flow.ts";
@@ -169,6 +177,13 @@ import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
 import { profileWithMap } from "../profile/sample-map.ts";
+import {
+  analyzeSchedEvents,
+  DEFAULT_STALL_THRESHOLD_US,
+  MAX_SCHED_FILE_BYTES,
+  parseSchedTrace,
+} from "../profile/sched-diag.ts";
+import { readHexFileBounded } from "../hex-index/parse.ts";
 import { runLspServer } from "../lsp/server.ts";
 import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
@@ -401,6 +416,23 @@ function flagValues(args: Args, name: string): string[] {
     }
   }
   return out;
+}
+
+function parseWasmFeaturesFromArgs(args: Args): ParseWasmFeaturesResult {
+  const values: string[] = [];
+  for (const flag of args.flags) {
+    if (flag.name === "wasm-features") {
+      if (flag.value === null) {
+        return {
+          ok: false,
+          code: "usage",
+          message: "--wasm-features requires a feature list (e.g. tail-call)",
+        };
+      }
+      values.push(flag.value);
+    }
+  }
+  return parseWasmFeaturesFlags(values);
 }
 
 /** Absorbs a stdout write error: a consumer that closed the pipe is not a failure here. */
@@ -855,7 +887,8 @@ export function verifyRangesScoped(
       }
     }
   }
-  const placed = placementTargets(app, ranges);
+  const catalogRegistry = createCatalogSnapshotRegistry();
+  const placed = placementTargets(app, ranges, catalogRegistry);
   if (placed.ok === false) {
     return {
       refusal: {
@@ -876,7 +909,7 @@ export function verifyRangesScoped(
       if (range.catalog === undefined) {
         continue;
       }
-      const resolved = resolveBundle(range.catalog);
+      const resolved = resolveBundle(range.catalog, catalogRegistry);
       if (resolved.ok === false) {
         return {
           refusal: {
@@ -1177,7 +1210,7 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
         return { ok: false, status: EXIT_REJECTED };
       }
       if (target === TARGET) {
-        usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1");
+        usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-func-v3, zerolang-simd-v1, zerolang-module-v1");
       } else {
         usageError(bounds.message);
       }
@@ -1629,6 +1662,12 @@ function observeCommand(args: Args): number {
     }
     acceptedRanges.push(spec);
   }
+  if (isWasmTarget(revision.sealed.receipt.target)) {
+    return refuse(
+      "target-not-implemented",
+      "observe is not supported for WebAssembly target " + revision.sealed.receipt.target,
+    );
+  }
   const receiptArch = archById(revision.sealed.receipt.target);
   const effectiveArch = receiptArch === null ? DEFAULT_ARCH : receiptArch;
   const acceptedProfile = profileForAbi(
@@ -1803,8 +1842,15 @@ function lintOffsetsCommand(args: Args): number {
     target === "wasm32-threads" || target === "wasm64-threads" || (target !== null && isWasmThreadsTarget(target));
   const isWasm64 = target === "wasm64" || target === "wasm64-threads" || (target !== null && isWasm64Target(target));
   const isWasm = target === "wasm32" || target === "wasm32-threads" || isWasm64 || (target !== null && isWasmTarget(target));
+  const parsedWasmFeatures = parseWasmFeaturesFromArgs(args);
+  if (parsedWasmFeatures.ok === false) {
+    return usageError("lint-offsets: " + parsedWasmFeatures.message);
+  }
+  if (!isWasm && hasAnyWasmFeature(parsedWasmFeatures.features)) {
+    return usageError("lint-offsets: --wasm-features requires a WebAssembly --target");
+  }
   const report = isWasm
-    ? checkWasmOffsets(parsed.map, base, true, isWasm64, isThreads)
+    ? checkWasmOffsets(parsed.map, base, true, isWasm64, isThreads, parsedWasmFeatures.features)
     : target === "linux-aarch64"
       ? checkArm64Offsets(parsed.map, base)
       : checkOffsets(parsed.map, base);
@@ -1852,6 +1898,98 @@ function offsetNumber(text: string): number | null {
 }
 
 /** `zero lsp`: the stdio server runs until its client sends `exit` or closes the input. */
+function lintElfSymbolCommand(args: Args): number {
+  const mode = resolveOutputModeFromFlags(hasFlag(args, "compact"), hasFlag(args, "no-compact"));
+  if (mode.ok === false) {
+    return usageError(mode.detail);
+  }
+  const compact = mode.compact;
+  if (hasFlag(args, "file")) {
+    return usageError("lint: pass either --file or --elf, not both");
+  }
+  const elfPath = flagValue(args, "elf");
+  if (elfPath === null || elfPath.length === 0) {
+    return usageError("lint --elf requires an ELF file path");
+  }
+  const symbolArg = flagValue(args, "symbol");
+  if (symbolArg === null || symbolArg.length === 0) {
+    return usageError("lint --elf requires --symbol <name>");
+  }
+  let symbolVa: number | null = null;
+  const vaRaw = flagValue(args, "symbol-va");
+  if (vaRaw !== null) {
+    const parsedVa = /^0x[0-9a-fA-F]+$/.test(vaRaw)
+      ? parseInt(vaRaw.slice(2), 16)
+      : /^[0-9]+$/.test(vaRaw)
+        ? parseInt(vaRaw, 10)
+        : NaN;
+    if (!Number.isSafeInteger(parsedVa) || parsedVa < 0) {
+      return usageError(`invalid --symbol-va value: ${vaRaw}`);
+    }
+    symbolVa = parsedVa;
+  }
+  const read = readForeignElfFileBounded(elfPath, MAX_FOREIGN_ELF_BYTES);
+  if (read.ok === false) {
+    if (read.kind === "too-large") {
+      const obj = {
+        ok: false,
+        code: "elf-too-large",
+        message: `${elfPath} is ${String(read.size)} bytes, past the ${String(MAX_FOREIGN_ELF_BYTES)}-byte limit`,
+      };
+      emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+      return EXIT_REJECTED;
+    }
+    return usageError(read.detail);
+  }
+  const parsedElf = parseForeignElf(read.bytes);
+  if (parsedElf.ok === false) {
+    const obj = { ok: false, code: parsedElf.code, message: parsedElf.message };
+    emit(compact ? JSON.stringify(obj) : JSON.stringify(obj, null, 2));
+    return EXIT_REJECTED;
+  }
+  const targetArg = flagValue(args, "target");
+  if (targetArg !== null && targetArg !== parsedElf.elf.target) {
+    return usageError(`--target "${targetArg}" conflicts with ELF e_machine target "${parsedElf.elf.target}"`);
+  }
+  const resolved = resolveElfSymbol(read.bytes, parsedElf.elf, symbolArg, symbolVa);
+  if (resolved.ok === false) {
+    emit(compact ? JSON.stringify(resolved) : JSON.stringify(resolved, null, 2));
+    return EXIT_REJECTED;
+  }
+  const sym = resolved.resolved;
+  const arch = archById(sym.target) ?? DEFAULT_ARCH;
+  const outcome = lintDecodedBytes(sym.codeBytes, arch, sym.vaddr, `${elfPath}#${sym.symbol}`, sym.symbol);
+  if (outcome.ok === false) {
+    const errObj = { ok: false, code: outcome.code, message: outcome.message, line: outcome.line, file: `${elfPath}#${sym.symbol}` };
+    emit(compact ? JSON.stringify(errObj) : JSON.stringify(errObj, null, 2));
+    return EXIT_REJECTED;
+  }
+  if (compact) {
+    const first = outcome.report.problems[0] ?? null;
+    if (first === null) {
+      emit(JSON.stringify({
+        ok: true,
+        code: "lint-clean",
+        file: outcome.report.file,
+        problems: [],
+        advisories: outcome.report.advisories.length,
+      }));
+      return EXIT_OK;
+    }
+    emit(JSON.stringify({
+      ok: false,
+      code: first.code,
+      message: first.message,
+      file: outcome.report.file,
+      problem_count: outcome.report.problems.length,
+      problems: outcome.report.problems.slice(0, 10),
+    }));
+    return EXIT_REJECTED;
+  }
+  emit(JSON.stringify(lintReportJson(outcome.report), null, 2));
+  return outcome.report.problems.length === 0 ? EXIT_OK : EXIT_REJECTED;
+}
+
 function lspCommand(args: Args): number {
   const target = flagValue(args, "target");
   let arch: ArchDescriptor = DEFAULT_ARCH;
@@ -2748,6 +2886,11 @@ function testWasmThreadsCommand(args: Args): number {
     maxMemoryBytes = parsedMem;
   }
 
+  const parsedWasmFeatures = parseWasmFeaturesFromArgs(args);
+  if (parsedWasmFeatures.ok === false) {
+    return usageError("test --threads: " + parsedWasmFeatures.message);
+  }
+
   const report = runWasmThreadsDeterminismTest(rawBytes, {
     threadCounts: parsedCounts.counts,
     exportName,
@@ -2764,6 +2907,7 @@ function testWasmThreadsCommand(args: Args): number {
     abortOnTrap: hasFlag(args, "abort-on-trap"),
     mainThreadNoWait: hasFlag(args, "main-thread-no-wait"),
     detectRaces: hasFlag(args, "detect-races"),
+    features: parsedWasmFeatures.features,
   });
   emit(JSON.stringify(report, null, 2));
   return report.ok ? EXIT_OK : EXIT_REJECTED;
@@ -3674,6 +3818,11 @@ function wasmProfileCommand(args: Args): number {
     sourceMap = framed.map;
   }
 
+  const parsedWasmFeatures = parseWasmFeaturesFromArgs(args);
+  if (parsedWasmFeatures.ok === false) {
+    return usageError("profile --wasm: " + parsedWasmFeatures.message);
+  }
+
   const report = profileWasmModule(read.bytes, wasmPath, {
     exportName,
     args: argValues,
@@ -3684,12 +3833,53 @@ function wasmProfileCommand(args: Args): number {
     timeoutMs,
     maxMemoryBytes,
     maxCallDepth,
+    features: parsedWasmFeatures.features,
   });
   emit(JSON.stringify(report, null, 2));
   return report.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
+function schedProfileCommand(args: Args): number {
+  const schedPath = flagValue(args, "sched-input");
+  if (schedPath === null || schedPath.length === 0) {
+    return usageError("profile --sched-input needs a trace file path");
+  }
+  const workerFilter = flagValue(args, "worker-filter");
+  let stallThresholdUs = DEFAULT_STALL_THRESHOLD_US;
+  const stallRaw = flagValue(args, "stall-threshold-us");
+  if (stallRaw !== null) {
+    const parsed = /^[0-9]{1,9}$/.test(stallRaw) ? Number(stallRaw) : null;
+    if (parsed === null || !Number.isSafeInteger(parsed) || parsed < 1) {
+      return usageError("invalid --stall-threshold-us value: " + stallRaw);
+    }
+    stallThresholdUs = parsed;
+  }
+  const readRes = readHexFileBounded(schedPath, MAX_SCHED_FILE_BYTES);
+  if (readRes.ok === false) {
+    return usageError("cannot read " + schedPath + ": " + readRes.message);
+  }
+  const parsed = parseSchedTrace(readRes.text);
+  if (parsed.ok === false) {
+    emit(JSON.stringify({
+      ok: false,
+      code: parsed.code,
+      message: parsed.message,
+      line: parsed.line ?? null,
+    }, null, 2));
+    return EXIT_REJECTED;
+  }
+  const report = analyzeSchedEvents(parsed.events, parsed.format, {
+    workerFilter,
+    stallThresholdUs,
+  });
+  emit(JSON.stringify(report, null, 2));
+  return EXIT_OK;
+}
+
 function profileCommand(args: Args): number {
+  if (flagValue(args, "sched-input") !== null) {
+    return schedProfileCommand(args);
+  }
   if (flagValue(args, "wasm") !== null) {
     return wasmProfileCommand(args);
   }
@@ -4104,7 +4294,12 @@ export function runCli(argv: readonly string[]): number {
   if (command === "observe" || command === "read") return observeCommand(parsed);
   if (command === "lint-offsets") return lintOffsetsCommand(parsed);
   if (command === "fmt") return runFmt(args.slice(1));
-  if (command === "lint") return runLint(args.slice(1));
+  if (command === "lint") {
+    if (hasFlag(parsed, "elf") || hasFlag(parsed, "symbol") || hasFlag(parsed, "symbol-va")) {
+      return lintElfSymbolCommand(parsed);
+    }
+    return runLint(args.slice(1));
+  }
   if (command === "lsp") return lspCommand(parsed);
   if (command === "edit") return editCommand(parsed);
   if (command === "write") return writeCommand(parsed);

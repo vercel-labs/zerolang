@@ -98,8 +98,8 @@ export const DARWIN_SLOT_SYSCALLS: readonly (readonly number[])[] = [
   [5, 6, 92], // 23 host_getcwd
   [15], // 24 host_chmod
   [199], // 25 host_seek
-  [6, 97, 104, 105, 106], // 26 host_tcp_listen
-  [6, 30, 105], // 27 host_tcp_accept
+  [6, 92, 97, 104, 105, 106], // 26 host_tcp_listen
+  [6, 30, 92, 105], // 27 host_tcp_accept
   [6, 97, 98, 105], // 28 host_tcp_connect
   [134], // 29 host_tcp_shutdown
   [6, 362], // 30 host_poll_create
@@ -496,8 +496,14 @@ export function verifyDarwinAbiSeam(
         }
       }
 
-      // Track stack-derived pointer registers (e.g. `add x1, sp, #16`).
-      if (insn.opName === "add" && insn.readsRegs.includes("sp")) {
+      // Track stack-derived pointer registers conservatively across `add`/`sub`/`mov`/`orr`/ALU copies
+      // from `sp` or any already-`spDerived` register (never allowing register copies to bypass invalidation).
+      const isMemLoad = insn.memAccess.some((m) => m.kind === "read" || m.kind === "readwrite");
+      const readsSpOrDerived = insn.readsRegs.some((r) => {
+        const nr = normArm64Gpr(r);
+        return nr === "sp" || curSpDerived.has(nr);
+      });
+      if (!isMemLoad && readsSpOrDerived) {
         for (let wi = 0; wi < insn.writesRegs.length; wi++) {
           const wr = normArm64Gpr(insn.writesRegs[wi]!);
           if (wr !== "sp" && wr !== "xzr") nextSpDerived.add(wr);
@@ -508,7 +514,7 @@ export function verifyDarwinAbiSeam(
       // NEON `str q` / `stp q, q`, partial stores, indexed SP stores, and SP-derived pointer stores).
       for (let mi = 0; mi < insn.memAccess.length; mi++) {
         const ma = insn.memAccess[mi]!;
-        if (ma.kind !== "write") continue;
+        if (ma.kind !== "write" && ma.kind !== "readwrite") continue;
         if (ma.base === "sp") {
           if (ma.index !== null) {
             nextSaved.clear();
@@ -523,7 +529,10 @@ export function verifyDarwinAbiSeam(
               }
             }
           }
-        } else if (ma.base !== null && nextSpDerived.has(normArm64Gpr(ma.base))) {
+        } else if (
+          (ma.base !== null && nextSpDerived.has(normArm64Gpr(ma.base))) ||
+          (ma.index !== null && nextSpDerived.has(normArm64Gpr(ma.index)))
+        ) {
           nextSaved.clear();
         }
       }
@@ -591,13 +600,13 @@ export function verifyDarwinAbiSeam(
       }
 
       // Any non-restore write to a callee-saved register drops its preserved status.
-      // Any write to a register also drops its spDerived status (unless `add dst, sp, #imm` above).
-      const isAddSp = insn.opName === "add" && insn.readsRegs.includes("sp");
+      // Any write to a register also drops its spDerived status unless this instruction propagated spDerived into it.
+      const propagatedSpDerived = !isMemLoad && readsSpOrDerived;
       for (let wi = 0; wi < insn.writesRegs.length; wi++) {
         const raw = insn.writesRegs[wi]!;
         const r = normArm64Gpr(raw);
         if (r === "sp" || r === "xzr") continue;
-        if (!isAddSp) nextSpDerived.delete(r);
+        if (!propagatedSpDerived) nextSpDerived.delete(r);
         if (isArm64CalleeSaved(r) && !restoredRegs.has(r)) {
           nextPres.delete(r);
         }

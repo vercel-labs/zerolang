@@ -646,8 +646,53 @@ function buildSelfModifyingMprotectArm64Elf(): Uint8Array {
   return buf;
 }
 
-test("security regression: ELF rewriting an executable page via mprotect gets zero coverage credit and fails closed with cov-code-modified", () => {
-  const elf = buildSelfModifyingMprotectArm64Elf();
+/** Builds a minimal 2-page static AArch64 ET_EXEC ELF whose page 1 calls mprotect(RW) on page 2, rewrites page 2, and exits 0 (without requesting PROT_EXEC). */
+function buildRewriteOnlyMprotectArm64Elf(): Uint8Array {
+  const buf = new Uint8Array(0x3000);
+  const dv = new DataView(buf.buffer);
+  buf.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0], 0);
+  dv.setUint16(16, 2, true); // ET_EXEC
+  dv.setUint16(18, 183, true); // EM_AARCH64
+  dv.setUint32(20, 1, true);
+  dv.setBigUint64(24, 0x400000n, true);
+  dv.setBigUint64(32, 64n, true);
+  dv.setUint16(52, 64, true);
+  dv.setUint16(54, 56, true);
+  dv.setUint16(56, 1, true);
+  dv.setUint32(64 + 0, 1, true);
+  dv.setUint32(64 + 4, 5, true);
+  dv.setBigUint64(64 + 8, 0x1000n, true);
+  dv.setBigUint64(64 + 16, 0x400000n, true);
+  dv.setBigUint64(64 + 24, 0x400000n, true);
+  dv.setBigUint64(64 + 32, 0x2000n, true);
+  dv.setBigUint64(64 + 40, 0x2000n, true);
+  dv.setBigUint64(64 + 48, 0x1000n, true);
+
+  const page1Words = [
+    0xd2a00809, // movz x9, #0x40, lsl #16
+    0xf2820009, // movk x9, #0x1000        -> x9 = 0x401000
+    0xaa0903e0, // mov x0, x9
+    0xd2820001, // movz x1, #0x1000
+    0xd2800062, // movz x2, #3 (PROT_READ|PROT_WRITE)
+    0xd2801c48, // movz x8, #226 (mprotect)
+    0xd4000001, // svc #0
+    0x5280000a, // movz w10, #0x0000
+    0xb900012a, // str w10, [x9]
+    0xd2800000, // movz x0, #0
+    0xd2800bc8, // movz x8, #94 (exit_group)
+    0xd4000001, // svc #0
+  ];
+  for (let i = 0; i < page1Words.length; i++) {
+    dv.setUint32(0x1000 + i * 4, page1Words[i]! >>> 0, true);
+  }
+  dv.setUint32(0x2000, 0xd4200000, true);
+  dv.setUint32(0x2004, 0xd4200000, true);
+  return buf;
+}
+
+test("security regression: ELF requesting mprotect(PROT_EXEC) traps with seccomp, and rewriting an executable page via mprotect(RW) fails closed with cov-code-modified", () => {
+  const execElf = buildSelfModifyingMprotectArm64Elf();
+  const rwElf = buildRewriteOnlyMprotectArm64Elf();
   const limits = {
     timeoutMs: 2000,
     cpuMs: 1000,
@@ -656,9 +701,27 @@ test("security regression: ELF rewriting an executable page via mprotect gets ze
     stderrCap: 4096,
   };
 
-  // Sanity: without coverage sink, the self-modifying ELF executes cleanly and exits 0
+  // Attempting mprotect(PROT_READ | PROT_EXEC) must trap with seccomp / SIGSYS even without a coverage sink.
+  const execRes = runArm64ElfEmu({
+    elf: execElf,
+    argv: [],
+    stdin: new Uint8Array(0),
+    fixtureDir: null,
+    allowSyscalls: "elf-static",
+    limits,
+    maxCode: 0x10000,
+    maxInput: 4096,
+    stackBytes: 65536,
+    requireNamespaces: false,
+  });
+  assert.equal(execRes.error, "", execRes.detail);
+  assert.equal(execRes.run.outcome, "seccomp");
+  assert.equal(execRes.run.signal, 31);
+  assert.equal(execRes.run.signalName, "SIGSYS");
+
+  // Re-protecting an executable page to RW (without PROT_EXEC) still exits 0 without coverage...
   const plain = runArm64ElfEmu({
-    elf,
+    elf: rwElf,
     argv: [],
     stdin: new Uint8Array(0),
     fixtureDir: null,
@@ -673,13 +736,13 @@ test("security regression: ELF rewriting an executable page via mprotect gets ze
   assert.equal(plain.run.outcome, "exited");
   assert.equal(plain.run.exit, 0);
 
-  // With coverage sink: rewritten page 2 (file offsets 0x2000, 0x2004) MUST receive ZERO hits,
-  // onCodeTampered MUST fire, and the emulator MUST fail closed with cov-code-modified!
+  // ...and with a coverage sink, tampering with an executable page MUST fire onCodeTampered
+  // and fail closed with cov-code-modified!
   const hitOffsets = new Set<number>();
   const entryOffsets = new Set<number>();
   let tamperedCalled = false;
   const withCov = runArm64ElfEmu({
-    elf,
+    elf: rwElf,
     argv: [],
     stdin: new Uint8Array(0),
     fixtureDir: null,

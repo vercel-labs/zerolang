@@ -29,6 +29,7 @@ export {
   type ConstInsn,
   type DataMode,
   type DecodeResult,
+  type DecodeWasmOptions,
   type ElemMode,
   type WasmDataSegment,
   type WasmElemSegment,
@@ -116,10 +117,12 @@ export {
   type CallEvent,
   type DebugHooks,
   type FrameSnapshot,
+  type HostCallMeter,
   type HostFunc,
   type HostFuncResult,
   type HostGlobal,
   type HostMemory,
+  type HostMeterResult,
   type HostTable,
   type ImportEntry,
   type InstantiateOptions,
@@ -166,3 +169,11 @@ export {
   type WorkerState,
   type WorkerSummary,
 } from "./scheduler.ts";
+export {
+  WASI_PROC_EXIT_PREFIX,
+  WasiPreview1Host,
+  buildWasiPreview1Imports,
+  type BuildWasiImportsResult,
+  type WasiHostOptions,
+  type WasiRunSummary,
+} from "./wasi-host.ts";
