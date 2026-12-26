@@ -840,12 +840,13 @@ two are different runs with different reports.
   `--ready-fd` when invoking `guest-exec` directly), and relays up to 16 concurrent TCP
   connections to IPv4 `127.0.0.1:G` or IPv6 `[::1]:G`. Inside the guest netns, `guest-exec`
   enforces kernel socket-memory and backlog bounds (`somaxconn = 4`, `tcp_max_syn_backlog = 4`,
-  `tcp_abort_on_overflow = 1`, `tcp_rmem`/`tcp_wmem` capped at 16 KiB, `socket` restricted to
-  `AF_INET`/`AF_INET6` `SOCK_STREAM`, `setsockopt` trapping `SO_RCVBUF`/`SO_SNDBUF`,
-  `RLIMIT_NOFILE` defaulting to `16` and capped at `32`, and delegated cgroup v2 `memory.max`
-  accounting when available; when no memory cgroup is attached, the worst-case kernel socket
-  buffer memory `fds * (backlog + 2) * 2 * (rmem_max + wmem_max)` is deducted from the guest's
-  `RLIMIT_AS` budget and runs whose `--rss-bytes` cannot fit it fail closed with
+  `tcp_abort_on_overflow = 1`, `tcp_rmem`/`tcp_wmem` capped at 8 KiB, `tcp_max_tw_buckets = 16`,
+  `tcp_fin_timeout = 1`, `socket` restricted to `AF_INET`/`AF_INET6` `SOCK_STREAM`, `setsockopt`
+  trapping `SO_RCVBUF`/`SO_SNDBUF`, `RLIMIT_NOFILE` defaulting to `16` and capped at `32`, and
+  delegated cgroup v2 `memory.max` accounting when available; when no memory cgroup is attached,
+  the worst-case kernel socket buffer memory — including live sockets, queued unaccepted sockets,
+  paired closed closing/orphan buffers, relay sockets, and `TIME_WAIT` buckets — is deducted from
+  the guest's `RLIMIT_AS` budget and runs whose `--rss-bytes` cannot fit it fail closed with
   `memory-budget-too-small`).
 - `--max-fds N` sets the guest `RLIMIT_NOFILE` ceiling (default `8`, clamped `[8, 1024]`;
   under `--net`, defaults to `16` and capped at `32`).

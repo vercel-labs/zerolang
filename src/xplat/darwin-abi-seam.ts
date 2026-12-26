@@ -504,13 +504,12 @@ export function verifyDarwinAbiSeam(
         }
       }
 
-      // If stack shrank, drop saved slots and spilled stack-pointer slots freed below SP.
+      // If stack shrank, drop saved callee-saved slots freed below SP (they may be clobbered),
+      // while RETAINING spilled stack-pointer provenance in `nextSpDerivedSlots` because the
+      // spilled pointer bytes remain in stack memory and can be reloaded if the slot is recycled.
       if (nextDepth < curDepth) {
         for (const [slotDepth] of nextSaved) {
           if (slotDepth > nextDepth) nextSaved.delete(slotDepth);
-        }
-        for (const d of Array.from(nextSpDerivedSlots)) {
-          if (d > nextDepth) nextSpDerivedSlots.delete(d);
         }
       }
 
@@ -594,7 +593,12 @@ export function verifyDarwinAbiSeam(
               } else {
                 nextSpDerivedEscaped = true;
               }
-            } else if (ma.kind === "write") {
+            } else if (
+              ma.kind === "write" &&
+              ma.width > 0 &&
+              !insn.opName.startsWith("stx") &&
+              !insn.opName.startsWith("stlx")
+            ) {
               for (let d = lo; d <= hi; d++) nextSpDerivedSlots.delete(d);
             }
           }

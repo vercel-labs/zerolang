@@ -931,7 +931,6 @@ int main(int argc, char **argv) {
 #endif
   (void)enter_guest;
   (void)guest_landlock_output_rights;
-  (void)guest_net_worst_case_socket_bytes;
   (void)guest_net_parse_arg;
   (void)guest_net_bind_host_listener;
   (void)guest_net_spawn_relay;
@@ -1076,6 +1075,17 @@ int main(int argc, char **argv) {
    * Whenever any network syscall is admitted, CLONE_NEWNET + loopback + netns limits are MANDATORY
    * and fail closed if unavailable so the guest can never access the host network. */
   int needs_net = declared_has_net_syscall();
+  uint64_t nofile_limit = needs_net ? (uint64_t)GUEST_NET_DEFAULT_FDS : 64ULL;
+  uint64_t effective_rss_bytes = (rss_bytes > 0) ? rss_bytes : (256ULL * 1024 * 1024);
+  if (needs_net) {
+    uint64_t net_kmem_reserve = guest_net_worst_case_socket_bytes(nofile_limit);
+    if (effective_rss_bytes <= net_kmem_reserve ||
+        effective_rss_bytes - net_kmem_reserve < GUEST_NET_MIN_USER_RSS_BYTES) {
+      return fail(2, "memory-budget-too-small",
+                  "guest memory budget too small to reserve worst-case kernel socket buffers without a memory cgroup");
+    }
+    effective_rss_bytes -= net_kmem_reserve;
+  }
   uid_t orig_uid = getuid();
   gid_t orig_gid = getgid();
   unsigned long ns_flags = CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWPID;
@@ -1145,10 +1155,13 @@ int main(int argc, char **argv) {
     rl.rlim_cur = cpu_secs;
     rl.rlim_max = cpu_secs + 1;
     (void)setrlimit(RLIMIT_CPU, &rl);
-    rl.rlim_cur = rl.rlim_max = 64;
-    (void)setrlimit(RLIMIT_NOFILE, &rl);
+    rl.rlim_cur = rl.rlim_max = nofile_limit;
+    if (setrlimit(RLIMIT_NOFILE, &rl) != 0) {
+      snprintf(shared->setup_error, sizeof shared->setup_error, "nofile-limit-unavailable");
+      _exit(121);
+    }
 
-    uint64_t guest_budget = (rss_bytes > 0) ? rss_bytes : (256ULL * 1024 * 1024);
+    uint64_t guest_budget = effective_rss_bytes;
     uint64_t min_budget = (uint64_t)stack_size + 2ULL * GUEST_PAGE_BYTES;
     if (guest_budget < min_budget) {
       snprintf(shared->setup_error, sizeof shared->setup_error, "memory-limit-exceeded");

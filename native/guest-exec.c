@@ -2216,6 +2216,183 @@ static void cleanup_root_dir(const char *root_dir, int made_root, int root_tmpfs
 
 /* ---- the child ------------------------------------------------------- */
 
+#ifndef SYS_mount_setattr
+#define SYS_mount_setattr 442
+#endif
+#ifndef GUEST_AT_RECURSIVE
+#define GUEST_AT_RECURSIVE 0x8000
+#endif
+#ifndef GUEST_MOUNT_ATTR_RDONLY
+#define GUEST_MOUNT_ATTR_RDONLY 0x00000001ULL
+#endif
+
+struct guest_mount_attr {
+  uint64_t attr_set;
+  uint64_t attr_clr;
+  uint64_t propagation;
+  uint64_t userns_fd;
+};
+
+static size_t unescape_mountinfo_path(const char *src, size_t src_len, char *dst, size_t dst_cap) {
+  size_t out = 0;
+  for (size_t i = 0; i < src_len && out + 1 < dst_cap; i++) {
+    if (src[i] == '\\' && i + 3 < src_len &&
+        src[i + 1] >= '0' && src[i + 1] <= '7' &&
+        src[i + 2] >= '0' && src[i + 2] <= '7' &&
+        src[i + 3] >= '0' && src[i + 3] <= '7') {
+      unsigned v = (unsigned)(src[i + 1] - '0') * 64u +
+                   (unsigned)(src[i + 2] - '0') * 8u +
+                   (unsigned)(src[i + 3] - '0');
+      dst[out++] = (char)v;
+      i += 3;
+    } else {
+      dst[out++] = src[i];
+    }
+  }
+  dst[out] = '\0';
+  return out;
+}
+
+static unsigned long mountinfo_vfs_flags(const char *opts, size_t len, int *is_ro_out) {
+  unsigned long flags = 0;
+  int is_ro = 0;
+  size_t i = 0;
+  while (i < len) {
+    size_t start = i;
+    while (i < len && opts[i] != ',') i++;
+    size_t tok_len = i - start;
+    const char *tok = opts + start;
+    if (tok_len == 2 && memcmp(tok, "ro", 2) == 0) is_ro = 1;
+    else if (tok_len == 6 && memcmp(tok, "nosuid", 6) == 0) flags |= MS_NOSUID;
+    else if (tok_len == 5 && memcmp(tok, "nodev", 5) == 0) flags |= MS_NODEV;
+    else if (tok_len == 6 && memcmp(tok, "noexec", 6) == 0) flags |= MS_NOEXEC;
+    else if (tok_len == 7 && memcmp(tok, "noatime", 7) == 0) flags |= MS_NOATIME;
+    else if (tok_len == 10 && memcmp(tok, "nodiratime", 10) == 0) flags |= MS_NODIRATIME;
+    else if (tok_len == 8 && memcmp(tok, "relatime", 8) == 0) flags |= MS_RELATIME;
+    if (i < len && opts[i] == ',') i++;
+  }
+  if (is_ro_out != NULL) *is_ro_out = is_ro;
+  return flags;
+}
+
+static int mount_path_in_tree(const char *mp, const char *target, size_t target_len) {
+  if (strncmp(mp, target, target_len) != 0) return 0;
+  return mp[target_len] == '\0' || mp[target_len] == '/';
+}
+
+/* Walk `/proc/self/mountinfo` for every mount at or under `target`.
+ * When `do_remount` is non-zero, remounts every non-ro matching mount with MS_BIND|MS_REMOUNT|MS_RDONLY
+ * preserving locked VFS flags. When `do_remount` is zero, verifies every matching mount is already `ro`.
+ * Returns 0 on success (with at least `target` itself matched), -1 on any failure (fail closed). */
+static int scan_fixture_mountinfo(const char *target, int do_remount) {
+  size_t target_len = strlen(target);
+  while (target_len > 1 && target[target_len - 1] == '/') target_len--;
+  int fd = open("/proc/self/mountinfo", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return -1;
+  size_t cap = 65536;
+  char *buf = (char *)malloc(cap);
+  if (buf == NULL) {
+    close(fd);
+    return -1;
+  }
+  size_t total = 0;
+  for (;;) {
+    if (total + 4096 >= cap) {
+      if (cap >= 4 * 1024 * 1024) {
+        free(buf);
+        close(fd);
+        return -1;
+      }
+      cap *= 2;
+      char *nb = (char *)realloc(buf, cap);
+      if (nb == NULL) {
+        free(buf);
+        close(fd);
+        return -1;
+      }
+      buf = nb;
+    }
+    ssize_t n = read(fd, buf + total, cap - 1 - total);
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      free(buf);
+      close(fd);
+      return -1;
+    }
+    if (n == 0) break;
+    total += (size_t)n;
+  }
+  close(fd);
+  buf[total] = '\0';
+
+  int saw_root = 0;
+  int ok = 1;
+  const char *p = buf;
+  while (*p != '\0') {
+    const char *nl = strchr(p, '\n');
+    size_t line_len = nl != NULL ? (size_t)(nl - p) : strlen(p);
+    /* mountinfo fields: 0=id 1=parent 2=maj:min 3=root 4=mountpoint 5=vfs_opts ... */
+    const char *fields[6] = {NULL};
+    size_t flens[6] = {0};
+    size_t pos = 0;
+    int nf = 0;
+    while (pos < line_len && nf < 6) {
+      while (pos < line_len && p[pos] == ' ') pos++;
+      size_t start = pos;
+      while (pos < line_len && p[pos] != ' ') pos++;
+      if (pos > start) {
+        fields[nf] = p + start;
+        flens[nf] = pos - start;
+        nf++;
+      }
+    }
+    if (nf >= 6) {
+      char mp[4096];
+      unescape_mountinfo_path(fields[4], flens[4], mp, sizeof mp);
+      if (mount_path_in_tree(mp, target, target_len)) {
+        if (strlen(mp) == target_len && memcmp(mp, target, target_len) == 0) saw_root = 1;
+        int is_ro = 0;
+        unsigned long vfs_flags = mountinfo_vfs_flags(fields[5], flens[5], &is_ro);
+        if (!is_ro) {
+          if (!do_remount) {
+            ok = 0;
+            break;
+          }
+          if (mount(NULL, mp, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY | vfs_flags, NULL) != 0) {
+            ok = 0;
+            break;
+          }
+        }
+      }
+    }
+    if (nl == NULL) break;
+    p = nl + 1;
+  }
+  free(buf);
+  return (ok && saw_root) ? 0 : -1;
+}
+
+/* Recursively make `target` and every submount imported by `MS_BIND | MS_REC` read-only.
+ * Uses atomic `mount_setattr(AT_RECURSIVE, MOUNT_ATTR_RDONLY)` on Linux 5.12+, falls back
+ * to remounting every mount in `/proc/self/mountinfo` under `target` on older kernels, and
+ * verifies fail-closed that no mount in the fixture subtree remains writable. */
+static int remount_fixture_tree_ro(const char *target) {
+  struct guest_mount_attr attr;
+  memset(&attr, 0, sizeof attr);
+  attr.attr_set = GUEST_MOUNT_ATTR_RDONLY;
+  if (syscall(SYS_mount_setattr, AT_FDCWD, target, GUEST_AT_RECURSIVE, &attr, sizeof attr) == 0) {
+    /* Confirm every mount under `target` is read-only when `/proc/self/mountinfo` is accessible;
+     * if mountinfo itself is unavailable, `mount_setattr(AT_RECURSIVE, MOUNT_ATTR_RDONLY)` already
+     * atomically applied `MOUNT_ATTR_RDONLY` across the entire mount subtree in-kernel. */
+    if (access("/proc/self/mountinfo", R_OK) == 0) {
+      return scan_fixture_mountinfo(target, 0);
+    }
+    return 0;
+  }
+  if (scan_fixture_mountinfo(target, 1) != 0) return -1;
+  return scan_fixture_mountinfo(target, 0);
+}
+
 /* Everything the guest is allowed to see is built here, under ptrace, before the first
  * guest instruction. A failure is a setup error: the child leaves with 120 plus a step. */
 static void child_run(const guest_plan *plan) {
@@ -2236,13 +2413,11 @@ static void child_run(const guest_plan *plan) {
   if (read_fd >= 0 && plan->root != NULL) {
     char target[4096];
     if (snprintf(target, sizeof target, "%s/fixture", plan->root) > 0 && mkdir(target, 0555) == 0) {
-      /* A bind mount takes its source's flags, so the read-only flag has to be set by a second
-       * call; asking for it on the bind itself is ignored by the kernel and would leave a writable
-       * fixture in the guest's root. Where that second call is refused, the mount is taken down
-       * again: the guest then has no fixture, and the run says so instead of running against a
-       * directory it can write to. */
+      /* A recursive bind mount takes its source's flags AND imports every submount under it,
+       * while a plain `MS_BIND | MS_REMOUNT | MS_RDONLY` only covers `target` itself. Make
+       * `target` AND every imported submount read-only (fail-closed) or tear the mount down. */
       if (mount(plan->fixture_dir, target, NULL, MS_BIND | MS_REC, NULL) == 0) {
-        if (mount(NULL, target, NULL, MS_BIND | MS_REMOUNT | MS_RDONLY, NULL) == 0) fixture_mounted = 1;
+        if (remount_fixture_tree_ro(target) == 0) fixture_mounted = 1;
         else umount2(target, MNT_DETACH);
       }
     }
@@ -6155,13 +6330,15 @@ int main(int argc, char **argv) {
   }
 
   /* When no memory cgroup v2 leaf is attached for a `--net` guest, deduct the worst-case kernel
-   * TCP socket-buffer memory (`fds * (backlog + 2) * 2 * (rmem_max + wmem_max)`) directly from the
-   * guest's `RLIMIT_AS` budget and reject the run closed if the remaining user budget is below
+   * TCP socket-buffer memory (live sockets, queued unaccepted sockets, paired closed-client
+   * closing/orphan buffers, relay sockets, and TIME_WAIT buckets) directly from the guest's
+   * `RLIMIT_AS` budget and reject the run closed if the remaining user budget is below
    * `GUEST_NET_MIN_USER_RSS_BYTES` (4 MiB). This guarantees `RLIMIT_AS + kernel_socket_kmem <=
    * rss_bytes` even with zero cgroup delegation. */
   uint64_t effective_rss_bytes = rss_bytes;
   if (net_cfg.mode != GUEST_NET_NONE && mem_enforcement != MEM_ENFORCE_CGROUP_V2) {
-    uint64_t net_kmem_reserve = guest_net_worst_case_socket_bytes(max_fds);
+    int has_relay = (net_cfg.mode == GUEST_NET_LOOPBACK_PORT);
+    uint64_t net_kmem_reserve = guest_net_worst_case_socket_bytes_ex(max_fds, has_relay);
     if (rss_bytes <= net_kmem_reserve || rss_bytes - net_kmem_reserve < GUEST_NET_MIN_USER_RSS_BYTES) {
       return fail(2, "memory-budget-too-small",
                   "guest memory budget too small to reserve worst-case kernel socket buffers without a memory cgroup");

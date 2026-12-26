@@ -546,3 +546,103 @@ test("clobbers fails closed on all 4 stack-restoration soundness traps (CFG orde
     rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test("security regression: clobbers reports memory_effects for implicit x86-64 string ops (rep movs/stos/cmps/scas/lods)", () => {
+  type MemRep = { complete: boolean; memory_effects: string };
+  const cases: readonly { label: string; hex: string; expected: string }[] = [
+    { label: "rep movsb", hex: "f3 a4 c3", expected: "readwrite" },
+    { label: "movsq", hex: "48 a5 c3", expected: "readwrite" },
+    { label: "rep stosb", hex: "f3 aa c3", expected: "write" },
+    { label: "stosq", hex: "48 ab c3", expected: "write" },
+    { label: "repe cmpsb", hex: "f3 a6 c3", expected: "read" },
+    { label: "repne scasb", hex: "f2 ae c3", expected: "read" },
+    { label: "lodsb", hex: "ac c3", expected: "read" },
+  ];
+  for (const c of cases) {
+    const res = runCli(["--experimental=clobbers", "clobbers", "--hex", c.hex]);
+    assert.equal(res.status, 0, `${c.label}: ${res.stdout}${res.stderr}`);
+    const rep = JSON.parse(res.stdout) as MemRep;
+    assert.equal(
+      rep.memory_effects,
+      c.expected,
+      `${c.label} must report memory_effects=${c.expected}, got ${rep.memory_effects}`,
+    );
+  }
+});
+
+test("security regression: non-SP-based stores cannot forge complete callee-saved restoration summaries", () => {
+  type Rep = {
+    complete: boolean;
+    unknown_clobbers: boolean;
+    incomplete_reasons: string[];
+    callee_saved_restored: string[] | "unknown";
+    callee_saved_clobbered: string[];
+  };
+
+  // 1. x86-64 `push rbx; mov ebx, 1; mov [rdi], rax; pop rbx; ret`
+  const x64NonSpStore = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "53 bb 01 00 00 00 48 89 07 5b c3",
+  ]);
+  assert.equal(x64NonSpStore.status, 0, x64NonSpStore.stdout + x64NonSpStore.stderr);
+  const r1 = JSON.parse(x64NonSpStore.stdout) as Rep;
+  assert.equal(r1.complete, false, "non-SP store [rdi] while rbx is saved must fail closed as incomplete");
+  assert.equal(r1.unknown_clobbers, true);
+  assert.equal(r1.callee_saved_restored, "unknown");
+  assert.deepEqual(r1.callee_saved_clobbered, ["rbx"]);
+  assert.ok(r1.incomplete_reasons.includes("stack-slot-aliasing-possible"));
+
+  // 2. x86-64 `push rbx; push rax; mov ebx, 1; pop qword [rdi]; pop rbx; ret`
+  const x64PopNonSp = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "53 50 bb 01 00 00 00 8f 07 5b c3",
+  ]);
+  assert.equal(x64PopNonSp.status, 0, x64PopNonSp.stdout + x64PopNonSp.stderr);
+  const r2 = JSON.parse(x64PopNonSp.stdout) as Rep;
+  assert.equal(r2.complete, false, "pop [rdi] while rbx is saved must fail closed as incomplete");
+  assert.equal(r2.callee_saved_restored, "unknown");
+  assert.ok(r2.incomplete_reasons.includes("stack-slot-aliasing-possible"));
+
+  // 3. x86-64 `push rbx; mov ebx, 1; rep stosb; pop rbx; ret`
+  const x64RepStos = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "53 bb 01 00 00 00 f3 aa 5b c3",
+  ]);
+  assert.equal(x64RepStos.status, 0, x64RepStos.stdout + x64RepStos.stderr);
+  const r3 = JSON.parse(x64RepStos.stdout) as Rep;
+  assert.equal(r3.complete, false, "rep stosb while rbx is saved must fail closed as incomplete");
+  assert.equal(r3.callee_saved_restored, "unknown");
+  assert.ok(r3.incomplete_reasons.includes("stack-slot-aliasing-possible"));
+
+  // 4. x86-64 register-indexed `push rbx; sub rsp, 8; mov ebx, 1; bts [rsp], rax; add rsp, 8; pop rbx; ret`
+  const x64BtsReg = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "53 48 83 ec 08 bb 01 00 00 00 48 0f ab 04 24 48 83 c4 08 5b c3",
+  ]);
+  assert.equal(x64BtsReg.status, 0, x64BtsReg.stdout + x64BtsReg.stderr);
+  const r4 = JSON.parse(x64BtsReg.stdout) as Rep;
+  assert.equal(r4.complete, false, "register-indexed bts [rsp], rax while rbx is saved must fail closed as incomplete");
+  assert.equal(r4.callee_saved_restored, "unknown");
+  assert.ok(r4.incomplete_reasons.includes("stack-slot-aliasing-possible"));
+
+  // 5. AArch64 `stp x19, x30, [sp, #-16]!; mov x19, #1; str xzr, [x0]; ldp x19, x30, [sp], #16; ret`
+  const armNonSpStore = runCli([
+    "--experimental=clobbers", "clobbers", "--target", "linux-aarch64",
+    "--hex", "f3 7b bf a9 33 00 80 d2 1f 00 00 f9 f3 7b c1 a8 c0 03 5f d6",
+  ]);
+  assert.equal(armNonSpStore.status, 0, armNonSpStore.stdout + armNonSpStore.stderr);
+  const r5 = JSON.parse(armNonSpStore.stdout) as Rep;
+  assert.equal(r5.complete, false, "AArch64 non-SP store [x0] while x19/x30 are saved must fail closed as incomplete");
+  assert.equal(r5.callee_saved_restored, "unknown");
+  assert.ok(r5.incomplete_reasons.includes("stack-slot-aliasing-possible"));
+
+  // 6. Positive control: non-SP store with NO saved callee-saved slots (`mov [rdi], rax; ret`) remains complete!
+  const leafStore = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "48 89 07 c3",
+  ]);
+  assert.equal(leafStore.status, 0, leafStore.stdout + leafStore.stderr);
+  const r6 = JSON.parse(leafStore.stdout) as Rep;
+  assert.equal(r6.complete, true);
+  assert.deepEqual(r6.callee_saved_restored, []);
+});

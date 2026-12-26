@@ -128,6 +128,8 @@ type BlockState = {
   readonly mayLive: Set<string>;
   readonly multiAlloc: Set<string>;
   readonly unmapped: Set<string>;
+  readonly stackPtrs: Set<string>;
+  readonly stackPtrSpills: Set<string>;
   flagProd: FlagProducer | null;
 };
 
@@ -565,6 +567,10 @@ function cloneState(s: BlockState): BlockState {
   for (const id of s.multiAlloc) multiAlloc.add(id);
   const unmapped = new Set<string>();
   for (const id of s.unmapped) unmapped.add(id);
+  const stackPtrs = new Set<string>();
+  for (const r of s.stackPtrs) stackPtrs.add(r);
+  const stackPtrSpills = new Set<string>();
+  for (const k of s.stackPtrSpills) stackPtrSpills.add(k);
   return {
     regs,
     spills,
@@ -572,6 +578,8 @@ function cloneState(s: BlockState): BlockState {
     mayLive,
     multiAlloc,
     unmapped,
+    stackPtrs,
+    stackPtrSpills,
     flagProd: s.flagProd,
   };
 }
@@ -728,6 +736,24 @@ function joinStates(prev: BlockState, incoming: BlockState): { next: BlockState;
     if (!sameVal(ps !== undefined ? ps.val : undefined, jv)) changed = true;
   }
 
+  const stackPtrs = new Set<string>();
+  for (const r of prev.stackPtrs) stackPtrs.add(r);
+  for (const r of incoming.stackPtrs) {
+    if (!stackPtrs.has(r)) {
+      stackPtrs.add(r);
+      changed = true;
+    }
+  }
+
+  const stackPtrSpills = new Set<string>();
+  for (const k of prev.stackPtrSpills) stackPtrSpills.add(k);
+  for (const k of incoming.stackPtrSpills) {
+    if (!stackPtrSpills.has(k)) {
+      stackPtrSpills.add(k);
+      changed = true;
+    }
+  }
+
   const fp =
     prev.flagProd !== null &&
     incoming.flagProd !== null &&
@@ -737,7 +763,7 @@ function joinStates(prev: BlockState, incoming: BlockState): { next: BlockState;
       : null;
   if (prev.flagProd !== null && fp === null) changed = true;
 
-  return { next: { regs, spills, live, mayLive, multiAlloc, unmapped, flagProd: fp }, changed };
+  return { next: { regs, spills, live, mayLive, multiAlloc, unmapped, stackPtrs, stackPtrSpills, flagProd: fp }, changed };
 }
 
 function isIndirectTransfer(insn: DecodedInsn): boolean {
@@ -1163,7 +1189,195 @@ function applyCallClobbers(
       state.regs.delete(reg);
     }
   }
+  const spKeys: string[] = [];
+  for (const r of state.stackPtrs) spKeys.push(r);
+  for (let i = 0; i < spKeys.length; i++) {
+    const reg = spKeys[i]!;
+    const touched = calleeWritten === undefined || calleeWritten.has(reg);
+    if (touched || callerSet.has(reg) || (overwriteRetScalar && reg === retReg)) {
+      state.stackPtrs.delete(reg);
+    }
+  }
   state.flagProd = null;
+}
+
+function updateStackPtrTracking(arch: ArchDescriptor, insn: DecodedInsn, state: BlockState): void {
+  const spReg = arch.id === "linux-aarch64" ? "sp" : "rsp";
+  const dstNorm = insn.dstReg !== null ? normReg(arch, insn.dstReg) : null;
+  const writtenNonFrame: string[] = [];
+  const addWritten = (r: string): void => {
+    if (!isFrameReg(arch, r) && writtenNonFrame.indexOf(r) < 0) writtenNonFrame.push(r);
+  };
+  if (dstNorm !== null && insn.writesRegs.length === 0 && insn.memAccess.every((a) => a.kind === "read")) {
+    addWritten(dstNorm);
+  }
+  for (let w = 0; w < insn.writesRegs.length; w++) {
+    addWritten(normReg(arch, insn.writesRegs[w] as string));
+  }
+  let writesFrameReg = false;
+  for (let w = 0; w < insn.writesRegs.length; w++) {
+    if (isFrameReg(arch, normReg(arch, insn.writesRegs[w] as string))) {
+      writesFrameReg = true;
+      break;
+    }
+  }
+
+  if (insn.opClass === "push" || insn.opName === "push") {
+    for (let ri = 0; ri < insn.readsRegs.length; ri++) {
+      const rr = normReg(arch, insn.readsRegs[ri] as string);
+      if (rr === spReg || state.stackPtrs.has(rr)) {
+        state.stackPtrSpills.add("*");
+        break;
+      }
+    }
+    if (state.stackPtrSpills.size > 0) {
+      state.stackPtrSpills.clear();
+      state.stackPtrSpills.add("*");
+    }
+    return;
+  }
+
+  if (insn.opClass === "pop" || insn.opName === "pop") {
+    const hasSpill = state.stackPtrSpills.size > 0;
+    for (let i = 0; i < writtenNonFrame.length; i++) {
+      const w = writtenNonFrame[i]!;
+      if (hasSpill) state.stackPtrs.add(w);
+      else state.stackPtrs.delete(w);
+    }
+    if (state.stackPtrSpills.size > 0) {
+      state.stackPtrSpills.clear();
+      state.stackPtrSpills.add("*");
+    }
+    return;
+  }
+
+  if (insn.opName === "lea" && insn.memAccess.length === 1) {
+    const ma = insn.memAccess[0]!;
+    const bNorm = ma.base !== null ? normReg(arch, ma.base) : null;
+    const iNorm = ma.index !== null ? normReg(arch, ma.index) : null;
+    const derivesStack =
+      (bNorm !== null && (isFrameReg(arch, bNorm) || state.stackPtrs.has(bNorm))) ||
+      (iNorm !== null && (isFrameReg(arch, iNorm) || state.stackPtrs.has(iNorm)));
+    if (dstNorm !== null && !isFrameReg(arch, dstNorm)) {
+      if (derivesStack) state.stackPtrs.add(dstNorm);
+      else state.stackPtrs.delete(dstNorm);
+    }
+    return;
+  }
+
+  let hasMemRead = false;
+  let mayLoadStackPtr = false;
+  for (let m = 0; m < insn.memAccess.length; m++) {
+    const acc = insn.memAccess[m]!;
+    const baseNorm = acc.base !== null ? normReg(arch, acc.base) : null;
+    const indexNorm = acc.index !== null ? normReg(arch, acc.index) : null;
+    const baseVal = baseNorm !== null ? state.regs.get(baseNorm) : undefined;
+    const isKnownSlot =
+      baseNorm !== null &&
+      acc.base !== null &&
+      isFull64RegName(arch, acc.base) &&
+      isFrameReg(arch, baseNorm) &&
+      baseVal === undefined &&
+      acc.index === null &&
+      !acc.ripRelative;
+    const slotKey = isKnownSlot ? baseNorm + ":" + String(acc.disp) : null;
+
+    if (acc.kind === "read" || acc.kind === "readwrite") {
+      hasMemRead = true;
+      if (state.stackPtrSpills.has("*")) {
+        mayLoadStackPtr = true;
+      } else if (slotKey !== null) {
+        if (state.stackPtrSpills.has(slotKey)) mayLoadStackPtr = true;
+      } else if (state.stackPtrSpills.size > 0 && (baseVal === undefined || baseVal.kind !== "alloc_ptr")) {
+        mayLoadStackPtr = true;
+      }
+    }
+    if (acc.kind === "write" || acc.kind === "readwrite") {
+      const srcNorm = insn.srcReg !== null ? normReg(arch, insn.srcReg) : null;
+      let storesStackPtr = srcNorm !== null && (srcNorm === spReg || state.stackPtrs.has(srcNorm));
+      if (!storesStackPtr) {
+        for (let ri = 0; ri < insn.readsRegs.length; ri++) {
+          const rr = normReg(arch, insn.readsRegs[ri] as string);
+          if (rr === baseNorm || rr === indexNorm) continue;
+          if (rr === spReg || state.stackPtrs.has(rr)) {
+            storesStackPtr = true;
+            break;
+          }
+        }
+      }
+      if (slotKey !== null) {
+        if (storesStackPtr) state.stackPtrSpills.add(slotKey);
+        else if (acc.kind === "write") state.stackPtrSpills.delete(slotKey);
+      } else if (storesStackPtr) {
+        state.stackPtrSpills.add("*");
+      }
+    }
+  }
+
+  if ((insn.stackDelta !== 0 || writesFrameReg) && state.stackPtrSpills.size > 0) {
+    state.stackPtrSpills.clear();
+    state.stackPtrSpills.add("*");
+  }
+
+  if (hasMemRead) {
+    for (let i = 0; i < writtenNonFrame.length; i++) {
+      const w = writtenNonFrame[i]!;
+      if (mayLoadStackPtr) state.stackPtrs.add(w);
+      else state.stackPtrs.delete(w);
+    }
+    return;
+  }
+
+  const hasNoShiftOrExtend =
+    !insn.operandModifier && (insn.src2Modifier === undefined || insn.src2Modifier === null);
+  const isSelfZero =
+    (insn.opName === "xor" || insn.opName === "eor" || insn.opName === "sub") &&
+    dstNorm !== null &&
+    insn.srcReg !== null &&
+    insn.immediate === null &&
+    insn.immediateU32 === null &&
+    insn.memAccess.length === 0 &&
+    hasNoShiftOrExtend &&
+    (insn.opWidth === 32 || insn.opWidth === 64) &&
+    (arch.id === "linux-aarch64"
+      ? insn.srcReg2 !== null && insn.srcReg === insn.srcReg2
+      : insn.srcReg2 === null && insn.srcReg === insn.dstReg);
+  const isConstLoad =
+    ((insn.opName === "mov" || insn.opName === "movz" || insn.opName === "movn") &&
+      insn.memAccess.length === 0 &&
+      insn.srcReg === null) ||
+    (insn.opName === "mov" && insn.srcReg !== null && isZeroReg(arch, insn.srcReg));
+
+  if (isSelfZero || isConstLoad) {
+    for (let i = 0; i < writtenNonFrame.length; i++) {
+      state.stackPtrs.delete(writtenNonFrame[i]!);
+    }
+    return;
+  }
+
+  let readsStack = false;
+  if (insn.srcReg !== null) {
+    const sr = normReg(arch, insn.srcReg);
+    if (isFrameReg(arch, sr) || state.stackPtrs.has(sr)) readsStack = true;
+  }
+  if (!readsStack && insn.srcReg2 !== null) {
+    const sr2 = normReg(arch, insn.srcReg2);
+    if (isFrameReg(arch, sr2) || state.stackPtrs.has(sr2)) readsStack = true;
+  }
+  if (!readsStack) {
+    for (let ri = 0; ri < insn.readsRegs.length; ri++) {
+      const rr = normReg(arch, insn.readsRegs[ri] as string);
+      if (isFrameReg(arch, rr) || state.stackPtrs.has(rr)) {
+        readsStack = true;
+        break;
+      }
+    }
+  }
+  for (let i = 0; i < writtenNonFrame.length; i++) {
+    const w = writtenNonFrame[i]!;
+    if (readsStack) state.stackPtrs.add(w);
+    else state.stackPtrs.delete(w);
+  }
 }
 
 function firstTrackedAllocInSpills(spills: ReadonlyMap<string, SpillEntry>): AbsRegVal | null {
@@ -1357,48 +1571,69 @@ export function verifyAllocLiveness(
   let trackedSites = 0;
   let checkedAccesses = 0;
 
+  // Interprocedural dangling-pointer summaries per authored span VA:
+  // tracks registers and stack spills that still hold a freed allocation pointer or local stack
+  // pointer at any reachable `ret`, and propagates them into every caller at `call targetVa`.
+  const calleeDanglingRegs = new Map<number, Set<string>>();
+  const calleeDanglingSpills = new Set<number>();
+  let authoredCount = 0;
   for (let s = 0; s < decodedSpans.length; s++) {
-    const item = decodedSpans[s]!;
-    if (item.span.kind !== "authored" || item.insns.length === 0) continue;
-
-    // Partition authored span into basic blocks by instruction index.
-    const offsetToIdx = new Map<number, number>();
-    for (let i = 0; i < item.insns.length; i++) {
-      offsetToIdx.set(item.insns[i]!.offset, i);
+    if (decodedSpans[s]!.span.kind === "authored" && decodedSpans[s]!.insns.length > 0) {
+      authoredCount += 1;
     }
-    const leaders = new Set<number>();
-    leaders.add(0);
-    for (let i = 0; i < item.insns.length; i++) {
-      const insn = item.insns[i]!;
-      if ((insn.branchKind === "jmp" || insn.branchKind === "jcc") && insn.branchTarget !== null) {
-        const tgtIdx = offsetToIdx.get(insn.branchTarget);
-        if (tgtIdx === undefined) {
-          // Cross-span jump / tail-call (e.g., `jmp munmap`) cannot bypass call checks.
-          return {
-            ok: false,
-            code: "alloc-indirect-control-flow",
-            message: "alloc-liveness refuses cross-span branch in " + item.span.span_id,
-            offset: item.span.file_offset + insn.offset,
-            bytesHex: insn.bytesHex,
-          };
-        }
-        leaders.add(tgtIdx);
-        if (i + 1 < item.insns.length) leaders.add(i + 1);
-      } else if (insn.branchKind === "ret" || insn.terminates) {
-        if (i + 1 < item.insns.length) leaders.add(i + 1);
+  }
+  const maxOuterPasses = authoredCount + 2;
+  let outerConverged = false;
+
+  for (let outerPass = 0; outerPass < maxOuterPasses; outerPass++) {
+    trackedSites = 0;
+    checkedAccesses = 0;
+    let summaryChanged = false;
+
+    for (let s = 0; s < decodedSpans.length; s++) {
+      const item = decodedSpans[s]!;
+      if (item.span.kind !== "authored" || item.insns.length === 0) continue;
+
+      // Partition authored span into basic blocks by instruction index.
+      const offsetToIdx = new Map<number, number>();
+      for (let i = 0; i < item.insns.length; i++) {
+        offsetToIdx.set(item.insns[i]!.offset, i);
       }
-    }
+      const leaders = new Set<number>();
+      leaders.add(0);
+      for (let i = 0; i < item.insns.length; i++) {
+        const insn = item.insns[i]!;
+        if ((insn.branchKind === "jmp" || insn.branchKind === "jcc") && insn.branchTarget !== null) {
+          const tgtIdx = offsetToIdx.get(insn.branchTarget);
+          if (tgtIdx === undefined) {
+            // Cross-span jump / tail-call (e.g., `jmp munmap`) cannot bypass call checks.
+            return {
+              ok: false,
+              code: "alloc-indirect-control-flow",
+              message: "alloc-liveness refuses cross-span branch in " + item.span.span_id,
+              offset: item.span.file_offset + insn.offset,
+              bytesHex: insn.bytesHex,
+            };
+          }
+          leaders.add(tgtIdx);
+          if (i + 1 < item.insns.length) leaders.add(i + 1);
+        } else if (insn.branchKind === "ret" || insn.terminates) {
+          if (i + 1 < item.insns.length) leaders.add(i + 1);
+        }
+      }
 
-    const blockIn = new Map<number, BlockState>();
-    const entryState: BlockState = {
-      regs: new Map<string, AbsRegVal>(),
-      spills: new Map<string, SpillEntry>(),
-      live: new Set<string>(),
-      mayLive: new Set<string>(),
-      multiAlloc: new Set<string>(),
-      unmapped: new Set<string>(),
-      flagProd: null,
-    };
+      const blockIn = new Map<number, BlockState>();
+      const entryState: BlockState = {
+        regs: new Map<string, AbsRegVal>(),
+        spills: new Map<string, SpillEntry>(),
+        live: new Set<string>(),
+        mayLive: new Set<string>(),
+        multiAlloc: new Set<string>(),
+        unmapped: new Set<string>(),
+        stackPtrs: new Set<string>(),
+        stackPtrSpills: new Set<string>(),
+        flagProd: null,
+      };
     blockIn.set(0, entryState);
     const worklist: number[] = [0];
     const seenSites = new Set<string>();
@@ -1644,6 +1879,44 @@ export function verifyAllocLiveness(
           }
           taintAllAllocSpills(state.spills);
           applyCallClobbers(arch, state, targetVa, writtenByVaddr);
+          const dRegs = calleeDanglingRegs.get(targetVa);
+          if (dRegs !== undefined) {
+            const dSite = "<dangling@" + String(targetVa) + ">";
+            state.unmapped.add(dSite);
+            state.live.delete(dSite);
+            const dVal: AbsRegVal = {
+              kind: "alloc_ptr",
+              siteId: dSite,
+              offLo: 0,
+              offHi: 0,
+              exactLen: 0,
+              perms: { canRead: false, canWrite: false },
+              ambiguous: false,
+            };
+            for (const dr of dRegs) {
+              state.regs.set(dr, dVal);
+            }
+          }
+          if (calleeDanglingSpills.has(targetVa)) {
+            const dSite = "<dangling@" + String(targetVa) + ">";
+            state.unmapped.add(dSite);
+            state.live.delete(dSite);
+            const dVal: AbsRegVal = {
+              kind: "alloc_ptr",
+              siteId: dSite,
+              offLo: 0,
+              offHi: 0,
+              exactLen: 0,
+              perms: { canRead: false, canWrite: false },
+              ambiguous: false,
+            };
+            const prevStar = state.spills.get("*");
+            state.spills.set("*", {
+              frameReg: "*",
+              disp: 0,
+              val: prevStar !== undefined ? (joinVal(prevStar.val, dVal) ?? dVal) : dVal,
+            });
+          }
           continue;
         }
 
@@ -1717,6 +1990,49 @@ export function verifyAllocLiveness(
                 ok: false,
                 code: "alloc-pointer-escape",
                 message: "memory-source push while allocation pointers are spilled escapes spill tracking",
+                offset: absOff,
+                bytesHex: insn.bytesHex,
+              };
+            }
+          }
+        }
+
+        // 1d. `pop` to a memory destination (`pop [mem]`) reads `[rsp]` and writes directly to
+        //     memory, which can launder a spilled allocation pointer into mapped memory or an
+        //     untracked stack slot. Refuse fail-closed whenever the popped slot may hold a spill.
+        if (
+          (insn.opClass === "pop" || insn.opName === "pop") &&
+          insn.memAccess.some((a) => a.kind === "write" || a.kind === "readwrite")
+        ) {
+          for (let pm = 0; pm < insn.memAccess.length; pm++) {
+            const pacc = insn.memAccess[pm]!;
+            if (pacc.kind !== "read" && pacc.kind !== "readwrite") continue;
+            const pBase = pacc.base !== null ? normReg(arch, pacc.base) : null;
+            const pBaseVal = pBase !== null ? state.regs.get(pBase) : undefined;
+            const isCleanFrame =
+              pBase !== null &&
+              pacc.base !== null &&
+              isFull64RegName(arch, pacc.base) &&
+              isFrameReg(arch, pBase) &&
+              pBaseVal === undefined &&
+              pacc.index === null &&
+              !pacc.ripRelative;
+            if (isCleanFrame) {
+              const hit = lookupSpillOverlapOnLoad(state.spills, pBase, pacc.disp, pacc.width, false);
+              if (hit !== undefined && (hit.kind === "alloc_ptr" || hit.kind === "alloc_result")) {
+                return {
+                  ok: false,
+                  code: "alloc-pointer-escape",
+                  message: "memory-destination pop of spilled allocation pointer launders pointer through memory",
+                  offset: absOff,
+                  bytesHex: insn.bytesHex,
+                };
+              }
+            } else if (firstTrackedAllocInSpills(state.spills) !== null) {
+              return {
+                ok: false,
+                code: "alloc-pointer-escape",
+                message: "memory-destination pop while allocation pointers are spilled launders pointer through memory",
                 offset: absOff,
                 bytesHex: insn.bytesHex,
               };
@@ -2069,6 +2385,9 @@ export function verifyAllocLiveness(
         }
         clearFlagProdIfRegWritten(arch, insn, state);
 
+        // Update local stack-pointer provenance before step 5 early-continues.
+        updateStackPtrTracking(arch, insn, state);
+
         // 5. Register transfer semantics (const loads, moves, spill reloads, pointer arithmetic)
         const dstNorm = insn.dstReg !== null ? normReg(arch, insn.dstReg) : null;
         const wbBaseNorm =
@@ -2317,8 +2636,10 @@ export function verifyAllocLiveness(
     }
 
     // Post-fixpoint return-escape check across every reachable `ret` in its converged state:
-    // refuses any `alloc_ptr` or `alloc_result` in `retReg`, OR any live/maybe-live/unchecked/tainted
-    // allocation pointer in ANY register or tracked stack spill on BOTH x86-64 and AArch64.
+    // refuses any `alloc_ptr`, `alloc_result`, or local stack pointer in `retReg`, refuses any
+    // live/maybe-live/unchecked/tainted allocation pointer in ANY register or tracked stack spill,
+    // and records remaining freed/dangling or stack pointers into the interprocedural callee summary
+    // so callers retain liveness tracking across calls.
     for (const rc of retChecks.values()) {
       const rState = rc.state;
       const rv = rState.regs.get(retReg);
@@ -2327,6 +2648,15 @@ export function verifyAllocLiveness(
           ok: false,
           code: "alloc-pointer-escape",
           message: "returning tracked allocation pointer from span escapes liveness tracking",
+          offset: rc.offset,
+          bytesHex: rc.bytesHex,
+        };
+      }
+      if (rState.stackPtrs.has(retReg)) {
+        return {
+          ok: false,
+          code: "alloc-pointer-escape",
+          message: "returning stack pointer from span escapes frame lifetime",
           offset: rc.offset,
           bytesHex: rc.bytesHex,
         };
@@ -2351,6 +2681,28 @@ export function verifyAllocLiveness(
             bytesHex: rc.bytesHex,
           };
         }
+        if (val.kind === "alloc_ptr") {
+          let dSet = calleeDanglingRegs.get(item.span.vaddr);
+          if (dSet === undefined) {
+            dSet = new Set<string>();
+            calleeDanglingRegs.set(item.span.vaddr, dSet);
+          }
+          if (!dSet.has(reg)) {
+            dSet.add(reg);
+            summaryChanged = true;
+          }
+        }
+      }
+      for (const reg of rState.stackPtrs) {
+        let dSet = calleeDanglingRegs.get(item.span.vaddr);
+        if (dSet === undefined) {
+          dSet = new Set<string>();
+          calleeDanglingRegs.set(item.span.vaddr, dSet);
+        }
+        if (!dSet.has(reg)) {
+          dSet.add(reg);
+          summaryChanged = true;
+        }
       }
       for (const sp of rState.spills.values()) {
         if (mayEscapeAlloc(sp.val)) {
@@ -2363,8 +2715,31 @@ export function verifyAllocLiveness(
             bytesHex: rc.bytesHex,
           };
         }
+        if (sp.val.kind === "alloc_ptr" && !calleeDanglingSpills.has(item.span.vaddr)) {
+          calleeDanglingSpills.add(item.span.vaddr);
+          summaryChanged = true;
+        }
+      }
+      if (rState.stackPtrSpills.size > 0 && !calleeDanglingSpills.has(item.span.vaddr)) {
+        calleeDanglingSpills.add(item.span.vaddr);
+        summaryChanged = true;
       }
     }
+    }
+    if (!summaryChanged) {
+      outerConverged = true;
+      break;
+    }
+  }
+
+  if (!outerConverged) {
+    return {
+      ok: false,
+      code: "alloc-budget-exceeded",
+      message: "alloc-liveness interprocedural summary propagation did not converge",
+      offset: null,
+      bytesHex: null,
+    };
   }
 
   return {

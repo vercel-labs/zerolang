@@ -966,6 +966,32 @@ test("security regression (PR #1036): --net bounds listen backlog, pending queue
       0x0f, 0x05,
     ];
     const mmapElf = buildTinyX64Elf(mmap8MiBCode);
+    // With closed TCP connections (paired FIN_WAIT1/FIN_WAIT2 closing orphans + TIME_WAIT buckets)
+    // counted, maxFds=16 reserves ~4.97 MiB, so 8.9 MiB rssBytes (< 4.97 + 4 MiB) must fail closed.
+    const tooSmallClosed = runElf({
+      elf: mmapElf,
+      argv: [],
+      stdin: new Uint8Array(0),
+      fixtureDir: null,
+      allowSyscalls: "mmap,exit_group",
+      net: "loopback",
+      maxFds: 16,
+      cgroupRoot: noCgroup,
+      limits: { ...DEFAULT_LIMITS, rssBytes: 9_350_000, timeoutMs: 2000, cpuMs: 1000 },
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: ELF_DEFAULT_MAX_INPUT,
+      stackBytes: ELF_DEFAULT_STACK,
+      requireNamespaces: true,
+      unverified: true,
+    });
+    assert.equal(
+      tooSmallClosed.error,
+      "memory-budget-too-small",
+      "no-cgroup --net run with maxFds=16 and 9.35 MB rssBytes must fail closed once closed/orphan sockets and TIME_WAIT are counted",
+    );
+
+    // With maxFds=32, worst-case socket + closing-orphan + TIME_WAIT reserve is ~10.47 MiB, so under
+    // 18 MiB rssBytes only ~7.53 MiB remains for RLIMIT_AS and an 8 MiB mmap must return ENOMEM.
     const withNet = runElf({
       elf: mmapElf,
       argv: [],
@@ -987,7 +1013,7 @@ test("security regression (PR #1036): --net bounds listen backlog, pending queue
     assert.equal(
       withNet.run.exit,
       1,
-      "no-cgroup --net run must deduct ~10.9 MiB socket reserve from 18 MiB RLIMIT_AS so 8 MiB mmap returns ENOMEM",
+      "no-cgroup --net run must deduct ~10.47 MiB socket+closing-orphan+TIME_WAIT reserve from 18 MiB RLIMIT_AS so 8 MiB mmap returns ENOMEM",
     );
 
     const withoutNet = runElf({
@@ -1006,6 +1032,13 @@ test("security regression (PR #1036): --net bounds listen backlog, pending queue
     assert.equal(withoutNet.error, "");
     assert.equal(withoutNet.run.outcome, "exited");
     assert.equal(withoutNet.run.exit, 0, "control run without --net succeeds 8 MiB mmap under 18 MiB RLIMIT_AS");
+
+    // Verify tcp_max_tw_buckets is capped fail-closed in native/guest-net.h.
+    const netHeader = readFileSync(join(import.meta.dirname, "..", "native", "guest-net.h"), "utf8");
+    assert.ok(
+      netHeader.includes('"/proc/sys/net/ipv4/tcp_max_tw_buckets"'),
+      "guest-net.h must cap tcp_max_tw_buckets per netns fail-closed",
+    );
   }
 
   // 7. Thread `clone()` without `CLONE_FILES` traps with SIGSYS under `--net`, ensuring every
@@ -1032,5 +1065,97 @@ test("security regression (PR #1036): --net bounds listen backlog, pending queue
       "seccomp",
       "clone() without CLONE_FILES must trap with SIGSYS under --net",
     );
+  }
+});
+
+test("security regression: fixture submounts are remounted read-only so fchmod/chmod cannot mutate host files", (t) => {
+  if (process.platform !== "linux" || process.arch !== "x64") {
+    t.skip("Linux x86-64 namespace mount test");
+    return;
+  }
+  ensureGuestBuilt();
+  const guestBin = guestBinaryPath();
+  assert.ok(guestBin.length > 0);
+
+  // Verify nested unshare -Urm + tmpfs mount is available in this environment.
+  const probe = spawnSync("unshare", ["-Urm", "sh", "-c", "true"], { encoding: "utf8" });
+  if (probe.status !== 0) {
+    t.skip("unshare -Urm unavailable");
+    return;
+  }
+
+  const workDir = mkdtempSync(join(tmpdir(), "zero-submount-fix-"));
+  try {
+    // Build a tiny x86-64 ELF that:
+    //   1. openat(AT_FDCWD=-100, "/fixture/sub/host.txt", O_RDONLY=0, 0) -> rax (fd)
+    //   2. fchmod(fd, 0o777) -> rax (0 on success, -EROFS on read-only mount)
+    //   3. exit_group(rax == 0 ? 0 : 1)
+    const pathStr = "/fixture/sub/host.txt\0";
+    const pathBytes = Array.from(Buffer.from(pathStr, "ascii"));
+    const code: number[] = [];
+    // lea rsi, [rip + disp32] -> pathBytes placed right after code
+    code.push(...movImm64(0, 257n));                     // rax = SYS_openat
+    code.push(...movImm64(7, 0xffffffffffffff9cn));      // rdi = AT_FDCWD (-100)
+    code.push(0x48, 0x8d, 0x35, 0x00, 0x00, 0x00, 0x00); // lea rsi, [rip + disp32]
+    const leaDispPos = code.length - 4;
+    code.push(...movImm64(2, 0n));                       // rdx = O_RDONLY
+    code.push(...movImm64(10, 0n));                      // r10 = 0
+    code.push(0x0f, 0x05);                               // syscall -> fd in rax
+    // mov rdi, rax; mov eax, 91 (SYS_fchmod); mov esi, 0o777; syscall
+    code.push(0x48, 0x89, 0xc7);                         // mov rdi, rax
+    code.push(...movImm64(0, 91n));                      // rax = SYS_fchmod
+    code.push(...movImm64(6, 0o777n));                   // rsi = 0777
+    code.push(0x0f, 0x05);                               // syscall -> 0 if mutated, <0 if EROFS
+    // rdi = (rax == 0) ? 0 : 1 -> test rax, rax; setne dil; movzx edi, dil
+    code.push(0x48, 0x85, 0xc0, 0x40, 0x0f, 0x95, 0xc7, 0x40, 0x0f, 0xb6, 0xff);
+    code.push(...movImm64(0, 231n));                     // SYS_exit_group
+    code.push(0x0f, 0x05);
+    const strOff = code.length;
+    const disp = strOff - (leaDispPos + 4);
+    code[leaDispPos] = disp & 0xff;
+    code[leaDispPos + 1] = (disp >> 8) & 0xff;
+    code[leaDispPos + 2] = (disp >> 16) & 0xff;
+    code[leaDispPos + 3] = (disp >> 24) & 0xff;
+    code.push(...pathBytes);
+
+    const elfPath = join(workDir, "fchmod-submount.elf");
+    const stdinPath = join(workDir, "empty.in");
+    writeFileSync(elfPath, buildTinyX64Elf(code));
+    writeFileSync(stdinPath, new Uint8Array(0));
+
+    // Inside an outer unprivileged mount namespace, mount a writable tmpfs submount at
+    // `<workDir>/fixture/sub`, create `host.txt` with mode 0600, run `guest-exec` with
+    // `--fixture <workDir>/fixture --output-dir <workDir>/out`, and report both guest-exec
+    // JSON and the post-run mode of `host.txt`.
+    const script = `
+set -eu
+mkdir -p "$1/fixture/sub" "$1/out"
+mount -t tmpfs -o size=1m tmpfs "$1/fixture/sub"
+printf 'secret' > "$1/fixture/sub/host.txt"
+chmod 0600 "$1/fixture/sub/host.txt"
+OUT=$("$2" --elf "$3" --stdin "$4" --fixture-dir "$1/fixture" --output-dir "$1/out" --allow-syscalls openat,fchmod,close,exit_group --require-namespaces --unverified --timeout-ms 3000 --cpu-ms 2000 || true)
+MODE=$(stat -c '%a' "$1/fixture/sub/host.txt")
+printf '%s\\nMODE=%s\\n' "$OUT" "$MODE"
+`;
+    const res = spawnSync("unshare", ["-Urm", "sh", "-c", script, "_", workDir, guestBin, elfPath, stdinPath], {
+      encoding: "utf8",
+    });
+    assert.equal(res.status, 0, `unshare harness failed: ${res.stderr}`);
+    const lines = res.stdout.trim().split("\n");
+    const modeLine = lines.find((l) => l.startsWith("MODE="));
+    const jsonLine = lines.find((l) => l.startsWith("{"));
+    assert.ok(modeLine !== undefined, `missing MODE line in output: ${res.stdout}`);
+    assert.ok(jsonLine !== undefined, `missing guest-exec JSON reply: ${res.stdout}`);
+    const reply = JSON.parse(jsonLine) as { ok?: boolean; error?: string; outcome?: string; exit?: number };
+    assert.notEqual(reply.error, "usage", `guest-exec invocation failed with usage error: ${jsonLine}`);
+    assert.equal(modeLine, "MODE=600", `fchmod inside guest must NEVER mutate host file under fixture submount (got ${modeLine}, reply=${jsonLine})`);
+    if (reply.ok) {
+      assert.equal(reply.outcome, "exited");
+      assert.equal(reply.exit, 1, `fchmod on /fixture/sub/host.txt must fail with EROFS (exit 1), got ${jsonLine}`);
+    } else {
+      assert.equal(reply.error, "fixture-unavailable", `unexpected guest-exec error: ${jsonLine}`);
+    }
+  } finally {
+    rmSync(workDir, { recursive: true, force: true });
   }
 });

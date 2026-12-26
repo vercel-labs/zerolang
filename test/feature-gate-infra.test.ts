@@ -334,6 +334,30 @@ test("four pinned table-driven gated envelopes verify .rodata masks, reject miss
     ranges: armRange(hexBytes(armBtiLeaf).length),
   });
   assert.equal(armBtiVer.ok, true, `${armBtiVer.code}: ${armBtiVer.message}`);
+
+  // Security regression (Finding 10): AArch64 gated envelopes (`elf64-pie-gated-arm64` and
+  // `elf64-pie-bti-gated-arm64`) must NOT bypass return-target syscall checks when `leaf_main`
+  // overwrites `x30` and executes `ret` (which could jump directly to the envelope's `svc #0`).
+  const armForgeRetLeaf = "fe 03 00 aa c0 03 5f d6"; // mov x30, x0; ret
+  const armForgeImg = buildTemplateImage("elf64-pie-gated-arm64", armForgeRetLeaf, ARM64_FEAT_SVE, 0, 0x0003);
+  const armForgeVer = verifyElf(armForgeImg, {
+    arch: AARCH64_ARCH,
+    profile: LEAF_ARM64_PROFILE,
+    ranges: armRange(hexBytes(armForgeRetLeaf).length),
+  });
+  assert.equal(armForgeVer.ok, false, "AArch64 gated envelope must reject leaf_main that overwrites x30 before ret");
+  assert.equal(armForgeVer.code, "elf-syscall");
+
+  const armBtiForgeLeaf = "3f 23 03 d5 fe 03 00 aa bf 23 03 d5 c0 03 5f d6"; // paciasp; mov x30, x0; autiasp; ret
+  const armBtiForgeImg = buildTemplateImage("elf64-pie-bti-gated-arm64", armBtiForgeLeaf, ARM64_FEAT_CRC32, 0, 0);
+  const armBtiForgeVer = verifyElf(armBtiForgeImg, {
+    arch: AARCH64_ARCH,
+    profile: LEAF_ARM64_PROFILE,
+    btiPac: "required",
+    ranges: armRange(hexBytes(armBtiForgeLeaf).length),
+  });
+  assert.equal(armBtiForgeVer.ok, false, "AArch64 BTI gated envelope must reject leaf_main that overwrites x30 before ret");
+  assert.equal(armBtiForgeVer.code, "elf-syscall");
 });
 
 test("native/guest-exec.c pins exact AArch64 gated envelope bytes to skip conditional RDVL on non-SVE hosts", () => {

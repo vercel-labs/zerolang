@@ -1723,3 +1723,250 @@ test("security regressions (round 5, findings 1-6): x86 ret escape, lodsq spill 
     if (!resBad.ok) assert.equal(resBad.code, "alloc-ambiguous-base");
   }
 });
+
+test("security regression (Finding 9): POP to memory destination cannot launder spilled allocation pointers through mapped memory", () => {
+  // Allocate buf1 (r12), allocate buf2 (rbx), spill buf1 to [rsp], execute `pop qword [rbx]`
+  // (laundering buf1 into mapped memory buf2), munmap(buf1), reload `mov rcx, [rbx]`, deref `[rcx]` (UAF)!
+  const code: number[] = [];
+  // buf1 = mmap(4096, RW) -> r12
+  code.push(...emitMmapSetup(MAIN_VA + code.length, { len: 4096, prot: 3 }));
+  code.push(...hex("4885c0"));         // test rax, rax
+  const jsErr1 = code.length;
+  code.push(...hex("7800"));           // js err
+  code.push(...hex("4989c4"));         // mov r12, rax
+  // buf2 = mmap(4096, RW) -> rbx
+  code.push(...emitMmapSetup(MAIN_VA + code.length, { len: 4096, prot: 3 }));
+  code.push(...hex("4885c0"));         // test rax, rax
+  const jsErr2 = code.length;
+  code.push(...hex("7800"));           // js err2 (unmaps buf1 cleanly)
+  code.push(...hex("4889c3"));         // mov rbx, rax
+  // Spill buf1 to [rsp] and launder into mapped buf2 via `pop qword [rbx]` (8f 03)
+  code.push(...hex("4c892424"));       // mov [rsp], r12
+  const popAbsOff = 0x1000 + code.length;
+  code.push(...hex("8f03"));           // pop qword [rbx] (launders buf1 into [rbx]!)
+  // Free buf1
+  code.push(...hex("4c89e7"));         // mov rdi, r12
+  code.push(...hex("48c7c600100000")); // mov rsi, 4096
+  code.push(0xe8, ...rel32(MAIN_VA + code.length, 5, MUNMAP_VA));
+  // Reload laundered freed buf1 from [rbx] and dereference -> UAF!
+  code.push(...hex("488b0b"));         // mov rcx, [rbx]
+  code.push(...hex("8b01"));           // mov eax, [rcx]
+  // Free buf2
+  code.push(...emitMunmapCall(MAIN_VA + code.length, "rbx", 4096));
+  const jmpDone = code.length;
+  code.push(...hex("eb00"));           // jmp done
+  const err2Off = code.length;
+  code[jsErr2 + 1] = err2Off - (jsErr2 + 2);
+  code.push(...hex("4c89e7"));         // mov rdi, r12
+  code.push(...hex("48c7c600100000")); // mov rsi, 4096
+  code.push(0xe8, ...rel32(MAIN_VA + code.length, 5, MUNMAP_VA));
+  const errOff = code.length;
+  code[jsErr1 + 1] = errOff - (jsErr1 + 2);
+  code[jmpDone + 1] = errOff - (jmpDone + 2);
+  code.push(...hex("31c0c3"));         // xor eax, eax; ret
+
+  const res = verifyAllocLiveness(
+    [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+    X64,
+  );
+  assert.equal(res.ok, false, "pop qword [rbx] laundering spilled allocation pointer into mapped memory must fail closed");
+  if (!res.ok) {
+    assert.equal(res.code, "alloc-pointer-escape", `expected alloc-pointer-escape, got ${res.code}: ${res.message}`);
+    assert.equal(res.offset, popAbsOff, `expected failure at pop qword [rbx] (0x${popAbsOff.toString(16)}), got 0x${String(res.offset?.toString(16))} (${res.message})`);
+  }
+});
+
+test("security regression (Finding 8): refuse returning freed/stack pointers and propagate dangling liveness to callers", () => {
+  const HELPER_VA = 0x401500;
+
+  // 1. Helper frees an allocation while leaving the freed pointer in `rdx` and returning 0 in `rax`;
+  //    caller calls helper and dereferences `[rdx]` -> MUST fail closed via propagated dangling liveness!
+  {
+    const helperCode: number[] = [];
+    helperCode.push(...emitMmapSetup(HELPER_VA, { len: 4096, prot: 3 }));
+    helperCode.push(...hex("4885c0"));         // test rax, rax
+    const jsErr = helperCode.length;
+    helperCode.push(...hex("7800"));           // js err
+    helperCode.push(...hex("4889c2"));         // mov rdx, rax (dangling pointer left in rdx!)
+    helperCode.push(...emitMunmapCall(HELPER_VA + helperCode.length, "rax", 4096));
+    const errOff = helperCode.length;
+    helperCode[jsErr + 1] = errOff - (jsErr + 2);
+    helperCode.push(...hex("31c0c3"));         // xor eax, eax; ret
+
+    // Caller placed BEFORE helper in spans list to also verify order-independent propagation!
+    const callerCode: number[] = [];
+    callerCode.push(0xe8, ...rel32(MAIN_VA + callerCode.length, 5, HELPER_VA)); // call helper
+    callerCode.push(...hex("8b02"));           // mov eax, [rdx] (UAF on freed pointer from helper!)
+    callerCode.push(...hex("31c0c3"));         // xor eax, eax; ret
+
+    const res = verifyAllocLiveness(
+      [
+        ...baseCatalogSpans(),
+        { span_id: "caller", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: callerCode },
+        { span_id: "helper", kind: "authored", vaddr: HELPER_VA, file_offset: 0x1500, bytes: helperCode },
+      ],
+      X64,
+    );
+    assert.equal(res.ok, false, "caller dereferencing freed pointer returned in rdx from helper must fail closed");
+    if (!res.ok) {
+      assert.ok(
+        res.code === "alloc-use-after-free" || res.code === "alloc-pointer-escape",
+        `unexpected error code: ${res.code} (${res.message})`,
+      );
+    }
+
+    // Positive control: caller calls the exact same helper but does NOT dereference rdx/rdi -> passes!
+    const safeCaller: number[] = [];
+    safeCaller.push(0xe8, ...rel32(MAIN_VA + safeCaller.length, 5, HELPER_VA));
+    safeCaller.push(...hex("31c0c3"));
+    const resSafe = verifyAllocLiveness(
+      [
+        ...baseCatalogSpans(),
+        { span_id: "caller", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: safeCaller },
+        { span_id: "helper", kind: "authored", vaddr: HELPER_VA, file_offset: 0x1500, bytes: helperCode },
+      ],
+      X64,
+    );
+    assert.equal(resSafe.ok, true, `caller ignoring dead scratch regs after helper must still pass, got: ${JSON.stringify(resSafe)}`);
+  }
+
+  // 2. Helper leaves a freed pointer in a stack spill `[rsp+8]` and returns 0 in `rax`;
+  //    caller reloads from stack `[rsp]` and dereferences -> MUST fail closed!
+  {
+    const helperCode: number[] = [];
+    helperCode.push(...emitMmapSetup(HELPER_VA, { len: 4096, prot: 3 }));
+    helperCode.push(...hex("4885c0"));         // test rax, rax
+    const jsErr = helperCode.length;
+    helperCode.push(...hex("7800"));           // js err
+    helperCode.push(...hex("4889442408"));     // mov [rsp+8], rax (freed pointer left on stack!)
+    helperCode.push(...emitMunmapCall(HELPER_VA + helperCode.length, "rax", 4096));
+    const errOff = helperCode.length;
+    helperCode[jsErr + 1] = errOff - (jsErr + 2);
+    helperCode.push(...hex("31c0c3"));         // xor eax, eax; ret
+
+    const callerCode: number[] = [];
+    callerCode.push(0xe8, ...rel32(MAIN_VA + callerCode.length, 5, HELPER_VA));
+    callerCode.push(...hex("488b1424"));       // mov rdx, [rsp] (reloads freed pointer left by helper!)
+    callerCode.push(...hex("8b02"));           // mov eax, [rdx] (UAF!)
+    callerCode.push(...hex("31c0c3"));
+
+    const res = verifyAllocLiveness(
+      [
+        ...baseCatalogSpans(),
+        { span_id: "caller", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: callerCode },
+        { span_id: "helper", kind: "authored", vaddr: HELPER_VA, file_offset: 0x1500, bytes: helperCode },
+      ],
+      X64,
+    );
+    assert.equal(res.ok, false, "caller reloading freed pointer left on stack by helper must fail closed");
+    if (!res.ok) {
+      assert.ok(
+        res.code === "alloc-use-after-free" || res.code === "alloc-ambiguous-base" || res.code === "alloc-pointer-escape",
+        `unexpected error code: ${res.code} (${res.message})`,
+      );
+    }
+  }
+
+  // 3. Returning a stack pointer in `rax` (x86-64: `lea rax, [rsp-16]; ret`) MUST fail closed!
+  {
+    const retStackX64: number[] = [];
+    retStackX64.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    retStackX64.push(...hex("4885c0"));
+    const jsErr = retStackX64.length;
+    retStackX64.push(...hex("7800"));
+    retStackX64.push(...emitMunmapCall(MAIN_VA + retStackX64.length, "rax", 4096));
+    const errOff = retStackX64.length;
+    retStackX64[jsErr + 1] = errOff - (jsErr + 2);
+    retStackX64.push(...hex("488d4424f0 c3")); // lea rax, [rsp-16]; ret
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "ret_stack", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: retStackX64 }],
+      X64,
+    );
+    assert.equal(res.ok, false, "returning x86-64 stack pointer in rax must fail closed");
+    if (!res.ok) assert.equal(res.code, "alloc-pointer-escape");
+  }
+
+  // 4. Returning a stack pointer in `x0` (AArch64: `add x0, sp, #0; ret`) MUST fail closed!
+  {
+    const ARM64 = archById("linux-aarch64")!;
+    const u32le = (w: number): number[] => [w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff];
+    const arm64Bl = (fromVa: number, targetVa: number): number[] => {
+      const imm26 = ((targetVa - fromVa) >> 2) & 0x03ffffff;
+      return u32le((0x94000000 | imm26) >>> 0);
+    };
+    const retStackArm64: number[] = [];
+    retStackArm64.push(...u32le(0xd2800000)); // movz x0, #0
+    retStackArm64.push(...u32le(0xd2820001)); // movz x1, #4096
+    retStackArm64.push(...u32le(0xd2800062)); // movz x2, #3
+    retStackArm64.push(...u32le(0xd2800443)); // movz x3, #0x22
+    retStackArm64.push(...u32le(0x92800004)); // movn x4, #0 (-1)
+    retStackArm64.push(...u32le(0xd2800005)); // movz x5, #0
+    retStackArm64.push(...arm64Bl(MAIN_VA + retStackArm64.length, MMAP_VA));
+    const tbnzOff = retStackArm64.length;
+    retStackArm64.push(...u32le(0xb7f80000)); // tbnz x0, #63, err
+    retStackArm64.push(...u32le(0xd2820001)); // movz x1, #4096
+    retStackArm64.push(...arm64Bl(MAIN_VA + retStackArm64.length, MUNMAP_VA));
+    const errOff = retStackArm64.length;
+    const imm14 = ((errOff - tbnzOff) >> 2) & 0x3fff;
+    const patched = u32le((0xb7f80000 | (imm14 << 5)) >>> 0);
+    for (let k = 0; k < 4; k++) retStackArm64[tbnzOff + k] = patched[k]!;
+    retStackArm64.push(...hex("e0030091 c0035fd6")); // mov x0, sp; ret
+    const armSpans: AllocLivenessSpan[] = [
+      {
+        span_id: "catalog/sys-arm64/mmap@0.0.0",
+        kind: "catalog",
+        vaddr: MMAP_VA,
+        file_offset: 0x2000,
+        bytes: loadCatalogHex("catalog/sys-arm64/mmap@0.0.0/aarch64/code.hex"),
+        role: "mmap",
+      },
+      {
+        span_id: "catalog/sys-arm64/munmap@0.0.0",
+        kind: "catalog",
+        vaddr: MUNMAP_VA,
+        file_offset: 0x2100,
+        bytes: loadCatalogHex("catalog/sys-arm64/munmap@0.0.0/aarch64/code.hex"),
+        role: "munmap",
+      },
+      { span_id: "ret_stack_arm", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: retStackArm64 },
+    ];
+    const res = verifyAllocLiveness(armSpans, ARM64);
+    assert.equal(res.ok, false, "returning AArch64 stack pointer in x0 must fail closed");
+    if (!res.ok) assert.equal(res.code, "alloc-pointer-escape");
+  }
+
+  // 5. Helper leaves a stack pointer in `rdx` (`lea rdx, [rsp-16]; xor eax, eax; ret`);
+  //    caller calls helper and dereferences `[rdx]` -> MUST fail closed!
+  {
+    const helperCode: number[] = [];
+    helperCode.push(...emitMmapSetup(HELPER_VA, { len: 4096, prot: 3 }));
+    helperCode.push(...hex("4885c0"));
+    const jsErr = helperCode.length;
+    helperCode.push(...hex("7800"));
+    helperCode.push(...emitMunmapCall(HELPER_VA + helperCode.length, "rax", 4096));
+    const errOff = helperCode.length;
+    helperCode[jsErr + 1] = errOff - (jsErr + 2);
+    helperCode.push(...hex("488d5424f0 31c0 c3")); // lea rdx, [rsp-16]; xor eax, eax; ret
+
+    const callerCode: number[] = [];
+    callerCode.push(0xe8, ...rel32(MAIN_VA + callerCode.length, 5, HELPER_VA));
+    callerCode.push(...hex("8b02"));              // mov eax, [rdx] (dangling stack pointer deref!)
+    callerCode.push(...hex("31c0c3"));
+
+    const res = verifyAllocLiveness(
+      [
+        ...baseCatalogSpans(),
+        { span_id: "caller", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: callerCode },
+        { span_id: "helper", kind: "authored", vaddr: HELPER_VA, file_offset: 0x1500, bytes: helperCode },
+      ],
+      X64,
+    );
+    assert.equal(res.ok, false, "caller dereferencing stack pointer returned in rdx from helper must fail closed");
+    if (!res.ok) {
+      assert.ok(
+        res.code === "alloc-use-after-free" || res.code === "alloc-pointer-escape",
+        `unexpected error code: ${res.code} (${res.message})`,
+      );
+    }
+  }
+});

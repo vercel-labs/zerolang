@@ -592,24 +592,35 @@ export function verifyWin32X64AbiSeam(
               nextAliasSpilled = true;
             }
             const wBytes = ma.width > 0 ? ma.width : 8;
+            const isRegIndexedBitStore =
+              ins.opClass === "bittest" &&
+              (ins.opName === "bts" || ins.opName === "btr" || ins.opName === "btc") &&
+              ins.srcReg !== null;
             if (ma.base === "rbp") {
-              if (ma.index !== null || ma.disp >= 0 || ma.disp + wBytes > 0) {
+              if (isRegIndexedBitStore || ma.index !== null || ma.disp >= 0 || ma.disp + wBytes > 0) {
                 return {
                   ok: false,
                   code: "win32-abi-seam-frame-clobber",
                   chunk: ch.name,
                   offset: it.off,
-                  message: `Chunk '${ch.name}' writes to caller-frame / saved-rbp slot via [rbp + ${String(ma.disp)}]`,
+                  message: isRegIndexedBitStore
+                    ? `Chunk '${ch.name}' performs unbounded register-indexed bit store '${ins.opName}' via [rbp + ${String(ma.disp)}]`
+                    : `Chunk '${ch.name}' writes to caller-frame / saved-rbp slot via [rbp + ${String(ma.disp)}]`,
                 };
               }
             } else if (ma.base === "rsp") {
-              if (ins.opName !== "push" && (ma.index !== null || ma.disp < 0 || ma.disp + wBytes > prologFrameSize)) {
+              if (
+                isRegIndexedBitStore ||
+                (ins.opName !== "push" && (ma.index !== null || ma.disp < 0 || ma.disp + wBytes > prologFrameSize))
+              ) {
                 return {
                   ok: false,
                   code: "win32-abi-seam-frame-clobber",
                   chunk: ch.name,
                   offset: it.off,
-                  message: `Chunk '${ch.name}' writes outside local prolog frame via [rsp + ${String(ma.disp)}] (frame=${String(prologFrameSize)} B)`,
+                  message: isRegIndexedBitStore
+                    ? `Chunk '${ch.name}' performs unbounded register-indexed bit store '${ins.opName}' via [rsp + ${String(ma.disp)}]`
+                    : `Chunk '${ch.name}' writes outside local prolog frame via [rsp + ${String(ma.disp)}] (frame=${String(prologFrameSize)} B)`,
                 };
               }
             } else {
@@ -626,6 +637,7 @@ export function verifyWin32X64AbiSeam(
               }
               if (baseAlias !== undefined) {
                 if (
+                  isRegIndexedBitStore ||
                   baseAlias >= 0 ||
                   ma.index !== null ||
                   baseAlias + ma.disp >= 0 ||
@@ -636,7 +648,9 @@ export function verifyWin32X64AbiSeam(
                     code: "win32-abi-seam-frame-clobber",
                     chunk: ch.name,
                     offset: it.off,
-                    message: `Chunk '${ch.name}' writes through frame-pointer alias register '${ma.base ?? "?"}' (rbp${String(baseAlias)}+${String(ma.disp)}, width=${String(wBytes)})`,
+                    message: isRegIndexedBitStore
+                      ? `Chunk '${ch.name}' performs unbounded register-indexed bit store '${ins.opName}' through frame-pointer alias '${ma.base ?? "?"}'`
+                      : `Chunk '${ch.name}' writes through frame-pointer alias register '${ma.base ?? "?"}' (rbp${String(baseAlias)}+${String(ma.disp)}, width=${String(wBytes)})`,
                   };
                 }
               }

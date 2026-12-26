@@ -358,6 +358,63 @@ test("verifyWin32X64AbiSeam fails closed on adversarial shim violations", () => 
   assert.equal(r9j.ok, false);
   if (!r9j.ok) assert.equal(r9j.code, "win32-abi-seam-frame-clobber");
 
+  // 9k. Register-indexed bit stores (`bts/btr/btc mem, reg`) add signed floor(reg / opWidth) * (opWidth / 8)
+  //     to the base address and can overwrite saved rbp / return address from `[rbp-8]`, `[rsp]`, or an rbp alias.
+  const btsRbp: Win32X64ShimChunk[] = [
+    {
+      name: "bad_bts_rbp_reg",
+      rva: 0x1420,
+      slotIndex: 0,
+      unwind: "frame-rbp-ehandler",
+      // prolog + `mov eax, 128; bts qword [rbp-8], rax` + epilog
+      hex: "55 48 89 e5 48 83 e4 f0 48 83 ec 20  b8 80 00 00 00  48 0f ab 45 f8  48 89 ec 5d c3",
+    },
+  ];
+  const r9k1 = verifyWin32X64AbiSeam(btsRbp);
+  assert.equal(r9k1.ok, false, "register-indexed bts [rbp-8], rax must fail closed");
+  if (!r9k1.ok) assert.equal(r9k1.code, "win32-abi-seam-frame-clobber");
+
+  const btrRsp: Win32X64ShimChunk[] = [
+    {
+      name: "bad_btr_rsp_reg",
+      rva: 0x1420,
+      slotIndex: 0,
+      unwind: "frame-rbp-ehandler",
+      // prolog + `btr qword [rsp], rax` + epilog
+      hex: "55 48 89 e5 48 83 e4 f0 48 83 ec 20  48 0f b3 04 24  48 89 ec 5d c3",
+    },
+  ];
+  const r9k2 = verifyWin32X64AbiSeam(btrRsp);
+  assert.equal(r9k2.ok, false, "register-indexed btr [rsp], rax must fail closed");
+  if (!r9k2.ok) assert.equal(r9k2.code, "win32-abi-seam-frame-clobber");
+
+  const btcAlias: Win32X64ShimChunk[] = [
+    {
+      name: "bad_btc_alias_reg",
+      rva: 0x1420,
+      slotIndex: 0,
+      unwind: "frame-rbp-ehandler",
+      // prolog + `lea rcx, [rbp-8]; btc qword [rcx], rax` + epilog
+      hex: "55 48 89 e5 48 83 e4 f0 48 83 ec 20  48 8d 4d f8  48 0f bb 01  48 89 ec 5d c3",
+    },
+  ];
+  const r9k3 = verifyWin32X64AbiSeam(btcAlias);
+  assert.equal(r9k3.ok, false, "register-indexed btc [rbp-alias], rax must fail closed");
+  if (!r9k3.ok) assert.equal(r9k3.code, "win32-abi-seam-frame-clobber");
+
+  // Positive control: immediate `bts qword [rbp-8], 5` masks imm8 mod 64 so it stays strictly inside [rbp-8..rbp-1].
+  const btsImmOk: Win32X64ShimChunk[] = [
+    {
+      name: "safe_bts_rbp_imm",
+      rva: 0x1420,
+      slotIndex: 0,
+      unwind: "frame-rbp-ehandler",
+      hex: "55 48 89 e5 48 83 e4 f0 48 83 ec 20  48 0f ba 6d f8 05  48 89 ec 5d c3",
+    },
+  ];
+  const r9kOk = verifyWin32X64AbiSeam(btsImmOk);
+  assert.equal(r9kOk.ok, true, r9kOk.ok ? "" : r9kOk.message);
+
   // 10. `self_verified` chunk invoking an OS IAT call must fail closed!
   const badSvIat: Win32X64ShimChunk[] = [
     {

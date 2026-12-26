@@ -53,22 +53,39 @@ typedef struct {
 #define GUEST_NET_MAX_LISTEN_BACKLOG 4
 #define GUEST_NET_DEFAULT_FDS 16
 #define GUEST_NET_MAX_FDS 32
-#define GUEST_NET_MAX_SOCK_BUF 16384
+#define GUEST_NET_MAX_SOCK_BUF 8192
+#define GUEST_NET_MAX_TW_BUCKETS 16
 #define GUEST_NET_MIN_USER_RSS_BYTES (4ULL * 1024ULL * 1024ULL)
 
 /*
  * Conservative worst-case kernel socket-buffer memory (bytes) when no memory cgroup is attached
  * to account kernel socket kmem directly under `memory.max`:
- * - Up to `max_sockets = max_fds - 3` live socket descriptors (each potentially a TCP listener
- *   holding up to `GUEST_NET_MAX_LISTEN_BACKLOG + 1` pending unaccepted kernel sockets).
+ * - Up to `max_sockets = max_fds - 3` live socket descriptors; each may be a TCP listener holding
+ *   up to `GUEST_NET_MAX_LISTEN_BACKLOG + 1` pending unaccepted server sockets PLUS up to
+ *   `GUEST_NET_MAX_LISTEN_BACKLOG + 1` paired closed client-side closing/orphan sockets
+ *   (`FIN_WAIT1`/`FIN_WAIT2`) that retain kernel send/receive buffers after `close(fd)`
+ *   (`1 + 2 * (backlog + 1)` kernel sockets per live FD).
+ * - When the `loopback-port` relay is active, up to `RELAY_MAX_CONNS` relay-owned kernel TCP
+ *   sockets PLUS up to `RELAY_MAX_CONNS` paired closed guest-side orphan sockets live in the
+ *   guest netns.
+ * - Up to `GUEST_NET_MAX_TW_BUCKETS` closed `TIME_WAIT` sockets (hard-capped via per-netns
+ *   `tcp_max_tw_buckets`), conservatively budgeted at full socket size.
  * - Each kernel TCP socket may hold up to `2 * (tcp_rmem_max + tcp_wmem_max)` accounting for
- *   Linux `sk_buff` overhead doubling (64 KiB per socket at 16 KiB tcp_rmem/tcp_wmem).
+ *   Linux `sk_buff` overhead doubling (32 KiB per socket at 8 KiB tcp_rmem/tcp_wmem).
  */
-static uint64_t guest_net_worst_case_socket_bytes(uint64_t max_fds) {
+static inline uint64_t guest_net_worst_case_socket_bytes_ex(uint64_t max_fds, int has_relay) {
   uint64_t max_sockets = max_fds > 3 ? (max_fds - 3) : 0;
-  uint64_t total_kernel_sockets = max_sockets * (uint64_t)(GUEST_NET_MAX_LISTEN_BACKLOG + 2);
+  uint64_t per_fd_sockets = 1ULL + 2ULL * (uint64_t)(GUEST_NET_MAX_LISTEN_BACKLOG + 1);
+  uint64_t total_kernel_sockets = max_sockets * per_fd_sockets + (uint64_t)GUEST_NET_MAX_TW_BUCKETS;
+  if (has_relay) {
+    total_kernel_sockets += 2ULL * (uint64_t)RELAY_MAX_CONNS;
+  }
   uint64_t per_socket_bytes = 2ULL * (uint64_t)(GUEST_NET_MAX_SOCK_BUF + GUEST_NET_MAX_SOCK_BUF);
   return total_kernel_sockets * per_socket_bytes;
+}
+
+static inline uint64_t guest_net_worst_case_socket_bytes(uint64_t max_fds) {
+  return guest_net_worst_case_socket_bytes_ex(max_fds, 0);
 }
 
 static int guest_net_parse_port(const char *s, size_t len, int allow_zero, uint16_t *out) {
@@ -157,22 +174,26 @@ static int guest_net_write_sysctl(const char *path, const char *val) {
 
 /*
  * Enforce hard per-netns kernel socket memory & queue bounds inside the guest's isolated
- * CLONE_NEWNET namespace so pending unaccepted connections and TCP send/receive buffers cannot
- * push host kernel memory past budget even when no memory cgroup is delegated:
+ * CLONE_NEWNET namespace so pending unaccepted connections, closed TIME_WAIT/orphan sockets,
+ * and TCP send/receive buffers cannot push host kernel memory past budget even when no memory
+ * cgroup is delegated:
  * - somaxconn = 4 (kernel-clamps every listen(fd, backlog) accept queue to <= 4)
  * - tcp_max_syn_backlog = 4 (caps half-open SYN queue)
  * - tcp_abort_on_overflow = 1 (immediately RST excess pending connections instead of queuing)
- * - tcp_rmem / tcp_wmem max = 16384 B (16 KiB cap per IPv4/IPv6 TCP socket buffer)
- * - tcp_fin_timeout = 5 s (fast FIN_WAIT2 reclaim)
- * Fails closed if the mandatory backlog or buffer sysctls cannot be written.
+ * - tcp_rmem / tcp_wmem max = 8192 B (8 KiB cap per IPv4/IPv6 TCP socket buffer)
+ * - tcp_max_tw_buckets = 16 (caps closed TIME_WAIT sockets across IPv4 and IPv6)
+ * - tcp_fin_timeout = 1 s & tcp_orphan_retries = 1 (fast orphan/FIN_WAIT2 reclaim)
+ * Fails closed if any mandatory backlog, TIME_WAIT, or buffer sysctl cannot be written.
  */
 static int guest_net_apply_netns_limits(void) {
   if (guest_net_write_sysctl("/proc/sys/net/core/somaxconn", "4\n") != 0) return -1;
   if (guest_net_write_sysctl("/proc/sys/net/ipv4/tcp_max_syn_backlog", "4\n") != 0) return -1;
-  if (guest_net_write_sysctl("/proc/sys/net/ipv4/tcp_rmem", "4096 8192 16384\n") != 0) return -1;
-  if (guest_net_write_sysctl("/proc/sys/net/ipv4/tcp_wmem", "4096 8192 16384\n") != 0) return -1;
+  if (guest_net_write_sysctl("/proc/sys/net/ipv4/tcp_rmem", "4096 4096 8192\n") != 0) return -1;
+  if (guest_net_write_sysctl("/proc/sys/net/ipv4/tcp_wmem", "4096 4096 8192\n") != 0) return -1;
+  if (guest_net_write_sysctl("/proc/sys/net/ipv4/tcp_max_tw_buckets", "16\n") != 0) return -1;
+  if (guest_net_write_sysctl("/proc/sys/net/ipv4/tcp_fin_timeout", "1\n") != 0) return -1;
   (void)guest_net_write_sysctl("/proc/sys/net/ipv4/tcp_abort_on_overflow", "1\n");
-  (void)guest_net_write_sysctl("/proc/sys/net/ipv4/tcp_fin_timeout", "5\n");
+  (void)guest_net_write_sysctl("/proc/sys/net/ipv4/tcp_orphan_retries", "1\n");
   return 0;
 }
 

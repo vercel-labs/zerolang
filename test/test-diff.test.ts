@@ -425,3 +425,76 @@ test("test --diff security: --input-file bounds reads (no symlink, >1 MiB, or /d
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("security regression: wasm differential oracle enforces verified (ptr=0, len<=4096) assumptions on case args", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-diff-wasm-precond-"));
+  try {
+    // load_at(ptr: i32, len: i32) -> i32 { if (len <u 4) return 0; return i32.load(ptr); }
+    // Verifies ONLY under the implicit leaf ABI (ptr == 0, 0 <= len <= 4096) precondition!
+    const loadWasm = join(dir, "load.wasm");
+    writeFileSync(
+      loadWasm,
+      buildTwoArgI32Wasm("f", [
+        0x20, 0x01,       // local.get 1 (len)
+        0x41, 0x04,       // i32.const 4
+        0x49,             // i32.lt_u
+        0x04, 0x7f,       // if (result i32)
+        0x41, 0x00,       //   i32.const 0
+        0x05,             // else
+        0x20, 0x00,       //   local.get 0 (ptr)
+        0x28, 0x02, 0x00, //   i32.load align=2 offset=0
+        0x0b,             // end
+      ]),
+    );
+
+    // Positive: args within verified (ptr=0, len<=4096) assumptions pass cleanly.
+    const okCases = join(dir, "ok.json");
+    writeFileSync(okCases, JSON.stringify([{ name: "in_bounds", args: [0, 4] }]), "utf8");
+    const okRes = runCli([
+      "test", "--diff",
+      "--a", `wasm:${loadWasm}:f`,
+      "--b", `wasm:${loadWasm}:f`,
+      "--cases-file", okCases,
+    ]);
+    assert.equal(okRes.status, 0, `in-assumption case must pass: ${okRes.stdout}${okRes.stderr}`);
+    assert.equal((JSON.parse(okRes.stdout) as { ok: boolean }).ok, true);
+
+    // Negative cases violating ptr=0 or 0<=len<=4096 MUST be refused before execution!
+    const badArgCases: readonly { label: string; args: number[] }[] = [
+      { label: "nonzero-ptr", args: [4, 4] },
+      { label: "oob-ptr", args: [65536, 4] },
+      { label: "len-over-4096", args: [0, 4097] },
+      { label: "negative-len", args: [0, -1] },
+    ];
+    for (const c of badArgCases) {
+      const p = join(dir, `${c.label}.json`);
+      writeFileSync(p, JSON.stringify([{ name: c.label, args: c.args }]), "utf8");
+      const res = runCli([
+        "test", "--diff",
+        "--a", `wasm:${loadWasm}:f`,
+        "--b", `wasm:${loadWasm}:f`,
+        "--cases-file", p,
+      ]);
+      assert.equal(res.status, 1, `case '${c.label}' outside verified assumptions must be refused: ${res.stdout}${res.stderr}`);
+      const rep = JSON.parse(res.stdout) as { ok: boolean; code: string };
+      assert.equal(rep.ok, false);
+      assert.equal(rep.code, "wasm-args-outside-verified-assumptions", `unexpected code for '${c.label}': ${res.stdout}`);
+    }
+
+    // Negative: stdin > 4096 bytes also violates verified len<=4096 leaf ABI assumption!
+    const bigStdin = join(dir, "stdin-4097.bin");
+    writeFileSync(bigStdin, Buffer.alloc(4097, 0x41));
+    const stdinRes = runCli([
+      "test", "--diff",
+      "--a", `wasm:${loadWasm}:f`,
+      "--b", `wasm:${loadWasm}:f`,
+      "--input-file", bigStdin,
+    ]);
+    assert.equal(stdinRes.status, 1, `stdin > 4096 must be refused for leaf-ABI-verified wasm: ${stdinRes.stdout}${stdinRes.stderr}`);
+    const stdinRep = JSON.parse(stdinRes.stdout) as { ok: boolean; code: string };
+    assert.equal(stdinRep.ok, false);
+    assert.equal(stdinRep.code, "wasm-args-outside-verified-assumptions");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
