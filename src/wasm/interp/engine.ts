@@ -1152,10 +1152,13 @@ function makeCallFrame(
   body: WasmFuncBody,
   fnType: NumericFuncType,
   argStackStart: number,
+  stackBase: number = argStackStart,
+  freedLocals: number = 0,
 ): CallFrame | null {
   const paramCount = fnType.params.length;
   const totalLocals = paramCount + body.localCount;
-  if (totalLocals > inst.limits.maxValueStack || inst.activeLocals + totalLocals > inst.limits.maxValueStack) {
+  const netActiveLocals = Math.max(0, inst.activeLocals - freedLocals);
+  if (totalLocals > inst.limits.maxValueStack || netActiveLocals + totalLocals > inst.limits.maxValueStack) {
     return null;
   }
   const localTag = new Uint8Array(totalLocals);
@@ -1184,7 +1187,7 @@ function makeCallFrame(
     body,
     pc: 0,
     returnArity: fnType.results.length,
-    stackBase: argStackStart,
+    stackBase,
     localTag,
     localA,
     localB,
@@ -1195,7 +1198,7 @@ function makeCallFrame(
         kind: 2,
         targetPc: body.insns.length,
         arity: fnType.results.length,
-        stackHeight: argStackStart,
+        stackHeight: stackBase,
       },
     ],
   };
@@ -1732,25 +1735,29 @@ export function step(inst: WasmInstance): StepResult {
         break;
 
       case 0x10: // call
-      case 0x11: {
-        // call_indirect
+      case 0x11: // call_indirect
+      case 0x12: // return_call
+      case 0x13: {
+        // return_call_indirect
+        const isTail = op === 0x12 || op === 0x13;
+        const isIndirect = op === 0x11 || op === 0x13;
         const savedSp = inst.sp;
         let calleeIdx = insn.immA;
-        if (op === 0x11) {
+        if (isIndirect) {
           const wantType = inst.moduleTypes[insn.immA] as NumericFuncType;
           const tbl = inst.tables[insn.immB];
           inst.sp -= 1;
           const elemIdx = inst.valA[inst.sp] as number;
           if (tbl === undefined || elemIdx >= tbl.len) {
-            return makeTrap(inst, frame, insn, "out-of-bounds-table-access", `call_indirect index ${elemIdx} out of bounds`);
+            return makeTrap(inst, frame, insn, "out-of-bounds-table-access", `${isTail ? "return_call_indirect" : "call_indirect"} index ${elemIdx} out of bounds`);
           }
           if ((tbl.b[elemIdx] as number) === 0) {
-            return makeTrap(inst, frame, insn, "undefined-element", `call_indirect table slot ${elemIdx} is null`);
+            return makeTrap(inst, frame, insn, "undefined-element", `${isTail ? "return_call_indirect" : "call_indirect"} table slot ${elemIdx} is null`);
           }
           calleeIdx = tbl.a[elemIdx] as number;
           const gotType = inst.funcTypes[calleeIdx];
           if (gotType === undefined || !funcTypesEqual(wantType, gotType)) {
-            return makeTrap(inst, frame, insn, "indirect-call-type-mismatch", `call_indirect signature mismatch at slot ${elemIdx}`);
+            return makeTrap(inst, frame, insn, "indirect-call-type-mismatch", `${isTail ? "return_call_indirect" : "call_indirect"} signature mismatch at slot ${elemIdx}`);
           }
         }
 
@@ -1783,10 +1790,11 @@ export function step(inst: WasmInstance): StepResult {
             inst.hooks.onCall({
               callerFunc: frame.funcIndex,
               calleeFunc: calleeIdx,
-              callDepth: inst.frames.length + 1,
+              callDepth: isTail ? inst.frames.length : inst.frames.length + 1,
               byteOffset: insn.byteOffset,
               isHost: true,
               stepIndex,
+              ...(isTail ? { tail: true as const } : {}),
             });
           }
           const mem0 = inst.memories.length > 0 ? (inst.memories[0] as RuntimeMemory).bytes : null;
@@ -1831,6 +1839,12 @@ export function step(inst: WasmInstance): StepResult {
             if (v.tag !== calleeType.results[i]) {
               return makeTrap(inst, frame, insn, "host-trap", `host call return ${i} type mismatch`);
             }
+          }
+          if (isTail) {
+            inst.sp = frame.stackBase;
+          }
+          for (let i = 0; i < hostRes.values.length; i++) {
+            const v = hostRes.values[i] as WasmValue;
             if (!pushVal(inst, v.tag, v.a, v.b, v.c, v.d)) {
               return makeTrap(inst, frame, insn, "call-stack-exhausted", "value stack exhausted");
             }
@@ -1843,7 +1857,50 @@ export function step(inst: WasmInstance): StepResult {
               stepIndex,
             });
           }
-          frame.pc += 1;
+          if (isTail) {
+            returnedVals = returnFromFrame(inst, frame);
+          } else {
+            frame.pc += 1;
+          }
+        } else if (isTail) {
+          const localIdx = calleeIdx - inst.module.importedFuncCount;
+          const calleeBody = inst.module.codes[localIdx] as WasmFuncBody;
+          const pCount = calleeType.params.length;
+          const argStart = inst.sp - pCount;
+          const calleeFrame = makeCallFrame(
+            inst,
+            calleeIdx,
+            calleeBody,
+            calleeType,
+            argStart,
+            frame.stackBase,
+            frame.localTag.length,
+          );
+          if (calleeFrame === null) {
+            return makeTrap(inst, frame, insn, "call-stack-exhausted", "callee local count exceeds frame allocation budget");
+          }
+          if (inst.hooks !== null && inst.hooks.onReturn !== null) {
+            inst.hooks.onReturn({
+              funcIndex: frame.funcIndex,
+              callDepth: inst.frames.length - 1,
+              fuelConsumed: inst.fuelConsumed,
+              stepIndex,
+            });
+          }
+          inst.activeLocals = Math.max(0, inst.activeLocals - frame.localTag.length) + calleeFrame.localTag.length;
+          inst.sp = frame.stackBase;
+          inst.frames[inst.frames.length - 1] = calleeFrame;
+          if (inst.hooks !== null && inst.hooks.onCall !== null) {
+            inst.hooks.onCall({
+              callerFunc: execFunc,
+              calleeFunc: calleeIdx,
+              callDepth: inst.frames.length,
+              byteOffset: calleeBody.codeOffset,
+              isHost: false,
+              stepIndex,
+              tail: true,
+            });
+          }
         } else {
           if (inst.frames.length >= inst.limits.maxCallDepth) {
             return makeTrap(inst, frame, insn, "call-stack-exhausted", `call depth limit (${inst.limits.maxCallDepth}) reached`);

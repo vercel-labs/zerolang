@@ -22,9 +22,11 @@ Preregistered evaluation harness covering Gate 1 (leaf authoring), Gate 2 (targe
 node bench/gate-eval/runner.ts --mode verify-fixtures
 node bench/gate-eval/runner.ts --suite tools-eval --mode verify-fixtures
 node bench/gate-eval/runner.ts --suite tools-capability --mode verify-fixtures
+node bench/gate-eval/runner.ts --suite os-cap --mode verify-fixtures
 node bench/gate-eval/runner.ts --mode aa --provider mock
 node bench/gate-eval/runner.ts --suite tools-eval --mode aa --provider mock
 node bench/gate-eval/runner.ts --suite tools-capability --mode ablate --provider mock
+node bench/gate-eval/runner.ts --suite os-cap --mode aa --provider mock
 node bench/gate-eval/runner.ts --mode ablate --provider mock --ablate-tool cmd:slice
 
 # Live Gate 1-4 evaluation across AI Gateway models
