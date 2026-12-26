@@ -41,6 +41,8 @@ import { MAX_CUTPOINTS, type HintInvariant, type ProofHints } from "./hints.ts";
 import type { EntryWitnessArmQuery, EntryWitnessPathRecord, EntryWitnessPlan } from "./path-coverage.ts";
 import { computeCutpointSccs, type SmtVc, type SmtVcKind, type VcEmitResult } from "./smt-x64.ts";
 import { stepWasmSimd128IntegerInsn } from "./smt-wasm32-simd.ts";
+import { packBytesLeCompact, stepWasmFpInsn } from "./smt-wasm32-fp.ts";
+import { fpNanBvConstraint, lowerFpSpecExprToSmt } from "./fp-smt.ts";
 import type { RoutineSpec, SpecByteSpanRef, SpecExpr, SpecFold, SpecParam, SpecResult, SpecSort, SpecSpanExpr, U65 } from "./types.ts";
 
 const MAX_ACYCLIC_STEPS = 512;
@@ -51,7 +53,7 @@ const MAX_VC_CHARS = 2_097_152;
 const MAX_TOTAL_SMT_CHARS = 16_777_216;
 
 export type WasmSymType = "i32" | "i64" | "f32" | "f64" | "v128";
-export type WasmFpModel = "refuse" | "opaque-bv";
+export type WasmFpModel = "refuse" | "opaque-bv" | "ieee";
 export type WasmProveOptions = {
   fpModel?: WasmFpModel;
   features?: Partial<WasmFeatureSet> | null;
@@ -287,8 +289,8 @@ function bv8(n: number): string {
 
 function u65ToSmt(u: U65, sort: SpecSort): string {
   if (sort === "u8") return bv8(u.lo);
-  if (sort === "u32") return bv32(u.lo);
-  if (sort === "u64") return bv64Hex(u.lo, u.hi);
+  if (sort === "u32" || sort === "f32") return bv32(u.lo);
+  if (sort === "u64" || sort === "f64") return bv64Hex(u.lo, u.hi);
   return "(concat " + (u.bit64 !== 0 ? "#b1" : "#b0") + " " + bv64Hex(u.lo, u.hi) + ")";
 }
 
@@ -306,7 +308,7 @@ export function wasmTypeToSym(vt: WasmValType, fpModel: WasmFpModel = "refuse"):
   if (vt === "i32") return "i32";
   if (vt === "i64") return "i64";
   if (vt === "v128") return "v128";
-  if (fpModel === "opaque-bv" && (vt === "f32" || vt === "f64")) return vt;
+  if ((fpModel === "opaque-bv" || fpModel === "ieee") && (vt === "f32" || vt === "f64")) return vt;
   return null;
 }
 
@@ -2208,7 +2210,7 @@ function stepWasmInsn(
   //   unconstrained symbolic bit-vectors (sound for universal `unsat` obligations; refutes any spec
   //   asserting a concrete FP value).
   // - Trapping scalar float-to-int conversions (`i32.trunc_f*`, `i64.trunc_f*`) remain refused.
-  if (fpModel === "opaque-bv") {
+  if (fpModel === "opaque-bv" || fpModel === "ieee") {
     if (m === "f32.const" && ins.imm.kind === "f32") {
       s.stack.push({ type: "f32", expr: bv32(ins.imm.bits) });
       return { ok: true, next: [s] };
@@ -2264,11 +2266,7 @@ function stepWasmInsn(
     }
     if (m === "f32x4.splat") {
       const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "f32x4.splat underflow" };
-      const b0 = "((_ extract 7 0) " + a.expr + ")";
-      const b1 = "((_ extract 15 8) " + a.expr + ")";
-      const b2 = "((_ extract 23 16) " + a.expr + ")";
-      const b3 = "((_ extract 31 24) " + a.expr + ")";
-      s.stack.push(makeV128FromLanes([b0, b1, b2, b3, b0, b1, b2, b3, b0, b1, b2, b3, b0, b1, b2, b3]));
+      s.stack.push(makeV128FromLanes32([a.expr, a.expr, a.expr, a.expr]));
       return { ok: true, next: [s] };
     }
     if (m === "f64x2.splat") {
@@ -2280,11 +2278,14 @@ function stepWasmInsn(
     }
     if ((m === "f32x4.extract_lane" || m === "f64x2.extract_lane") && ins.imm.kind === "lane") {
       const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+      if (m === "f32x4.extract_lane" && a.lanes32 !== undefined && a.lanes32.length === 4) {
+        s.stack.push({ type: "f32", expr: a.lanes32[ins.imm.lane] as string });
+        return { ok: true, next: [s] };
+      }
       const la = lanesOf(a);
       const nb = m === "f32x4.extract_lane" ? 4 : 8;
       const base = ins.imm.lane * nb;
-      let acc = la[base + nb - 1] as string;
-      for (let i = nb - 2; i >= 0; i--) acc = "(concat " + acc + " " + (la[base + i] as string) + ")";
+      const acc = packBytesLeCompact(la, base, nb);
       s.stack.push({ type: nb === 4 ? "f32" : "f64", expr: acc });
       return { ok: true, next: [s] };
     }
@@ -2299,6 +2300,36 @@ function stepWasmInsn(
       }
       s.stack.push(makeV128FromLanes(la));
       return { ok: true, next: [s] };
+    }
+    if (fpModel === "ieee") {
+      const fpStep = stepWasmFpInsn(ins, {
+        stack: s.stack,
+        freshBv: (width, constraint) => {
+          const sym = freshOpaqueBv(s, prefix, width === 32 ? "(_ BitVec 32)" : "(_ BitVec 64)");
+          if (sym === null) return null;
+          if (constraint !== undefined) {
+            const c = constraint(sym);
+            if (!chargeWasmChars(s.termBudget, c.length)) return null;
+            s.extraAsserts.push(c);
+          }
+          return sym;
+        },
+        pushTrapCheck: (cond) => {
+          s.trapChecks.push(cond);
+        },
+        lanesOf,
+        makeV128FromLanes,
+        makeV128FromLanes32,
+      });
+      if (fpStep.handled) {
+        if (!fpStep.ok) return { ok: false, code: fpStep.code, message: fpStep.message };
+        return { ok: true, next: [s] };
+      }
+      return {
+        ok: false,
+        code: "prove-unmodeled-insn",
+        message: `unsupported wasm instruction '${m}' under --fp-model ieee at offset 0x${ins.offset.toString(16)}`,
+      };
     }
     // Non-trapping scalar FP unary & conversions returning f32 / f64 / i32 / i64
     if (
@@ -2561,8 +2592,8 @@ function findResult(spec: RoutineSpec, name: string): SpecResult | null {
 
 function sortWidth(s: SpecSort): number {
   if (s === "u8") return 8;
-  if (s === "u32") return 32;
-  if (s === "u64") return 64;
+  if (s === "u32" || s === "f32") return 32;
+  if (s === "u64" || s === "f64") return 64;
   if (s === "u65") return 65;
   return 1;
 }
@@ -2789,6 +2820,9 @@ function readLocalAs(
   if (v === undefined) return null;
   // Security Review Finding 2 (at 41ae2c52): never silently narrow a wider i64/v128 local to u32 or read v128 as scalar!
   if (v.type === "v128") return null;
+  if (targetSort === "f32") return v.type === "f32" ? v.expr : null;
+  if (targetSort === "f64") return v.type === "f64" ? v.expr : null;
+  if (v.type === "f32" || v.type === "f64") return null;
   if (targetSort === "u32" && v.type !== "i32") return null;
   const fromW = v.type === "i32" ? 32 : 64;
   if (targetSort === "bool") return "(not (= " + v.expr + " " + (v.type === "i32" ? bv32(0) : bv64Int(0)) + "))";
@@ -2802,7 +2836,7 @@ function exprSort(expr: SpecExpr, spec: RoutineSpec): SpecSort {
       return "u64";
     case "param": {
       const p = findParam(spec, expr.name);
-      return p !== null && p.kind === "int" ? p.sort : "u64";
+      return p !== null && (p.kind === "int" || p.kind === "float") ? p.sort : "u64";
     }
     case "result": {
       const r = findResult(spec, expr.name);
@@ -2927,7 +2961,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       const p = findParam(ctx.spec, expr.name);
       const binding = ctx.paramBindings.get(expr.name);
       if (p === null || binding === undefined) return null;
-      return readLocalAs(ctx.entryLocals, binding, p.kind === "int" ? p.sort : "u64", ctx.isMemory64);
+      return readLocalAs(ctx.entryLocals, binding, p.kind === "int" || p.kind === "float" ? p.sort : "u64", ctx.isMemory64);
     }
     case "result": {
       const r = findResult(ctx.spec, expr.name);
@@ -2937,6 +2971,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
         if (ctx.curState.returned === null) return null;
         const rv = ctx.curState.returned;
         if (!wasmTypeMatchesSpecSort(rv.type, r.sort)) return null;
+        if (r.sort === "f32" || r.sort === "f64") return rv.expr;
         const fromW = rv.type === "i32" ? 32 : 64;
         if (r.sort === "bool") return "(not (= " + rv.expr + " " + bv32(0) + "))";
         return coerceBv(rv.expr, fromW, sortWidth(r.sort));
@@ -3308,13 +3343,26 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
     case "vec_eq":
     case "vec_lane":
     case "vec_lane_sum":
+      return null;
     case "fp_bin":
     case "fp_fma":
     case "fp_un":
     case "fp_cmp":
     case "fp_pred":
     case "fp_cast":
-      return null;
+      return lowerFpSpecExprToSmt(
+        expr,
+        (c) => lowerWasmExpr(c, ctx),
+        (fpSort) => {
+          const sym = "spec_fpnan_" + String(ctx.nextQuantId.n);
+          ctx.nextQuantId.n += 1;
+          const decl = "(declare-const " + sym + " (_ BitVec " + (fpSort === "f32" ? "32" : "64") + "))";
+          const cstr = fpNanBvConstraint(fpSort, sym);
+          ctx.curState.extraDecls.push(decl);
+          ctx.curState.extraAsserts.push(cstr);
+          return sym;
+        },
+      );
   }
 }
 
@@ -3458,7 +3506,10 @@ function runWasmAcyclic(
 }
 
 function wasmTypeMatchesSpecSort(wasmType: WasmSymType, sort: SpecSort): boolean {
-  if (wasmType === "v128" || wasmType === "f32" || wasmType === "f64") return false;
+  if (wasmType === "v128") return false;
+  if (sort === "f32") return wasmType === "f32";
+  if (sort === "f64") return wasmType === "f64";
+  if (wasmType === "f32" || wasmType === "f64") return false;
   if (sort === "u64") return wasmType === "i64";
   // u8, u16, u32, bool must bind an i32 wasm value (never silently narrow i64 or v128).
   return wasmType === "i32";
@@ -4158,6 +4209,13 @@ function emitWasmProofVcsImpl(
     vcs.push(vc);
     return { ok: true };
   }
+
+  // Promote any FP NaN declarations/constraints created while lowering spec `lets` and `requires`
+  // directly into `baseHeader` / `preAsserts` so every VC (non-vacuity, pre-obligations, entry, AND cutpoint) inherits them.
+  for (let i = 0; i < entryState.extraDecls.length; i++) baseHeader.push(entryState.extraDecls[i] as string);
+  for (let i = 0; i < entryState.extraAsserts.length; i++) preAsserts.push(entryState.extraAsserts[i] as string);
+  entryState.extraDecls.length = 0;
+  entryState.extraAsserts.length = 0;
 
   // VC 0: Non-vacuity check (MUST be `sat`)
   const nvLines: string[] = [...baseHeader];

@@ -6,6 +6,7 @@
  * shared foundation for ISA `PR 3.5` and Tools `P4.3b` per-target FP wiring.
  */
 import type { FpRoundingMode, FpSort } from "./fp-ieee.ts";
+import type { SpecExpr, SpecSort } from "./types.ts";
 
 export type FpEnvRegister = "MXCSR" | "FPCR" | "wasm-canonical";
 
@@ -249,4 +250,167 @@ export function selectFpSmtLogic(smt2: string): "QF_FPBV" | "QF_ABVFP" | "QF_AUF
   if (hasArray && hasUf) return "QF_AUFBVFP";
   if (hasArray) return "QF_ABVFP";
   return "QF_FPBV";
+}
+
+/**
+ * Upgrades an SMT-LIB2 script's `(set-logic ...)` declaration to the narrowest FP-capable logic
+ * whenever the script references IEEE-754 floating-point theory symbols. Non-FP scripts are
+ * returned completely unchanged.
+ */
+export function upgradeSmtLogicForFp(smt2: string): string {
+  if (!smtUsesFloatingPointTheory(smt2)) return smt2;
+  const targetLogic = selectFpSmtLogic(smt2);
+  const idx = smt2.indexOf("(set-logic ");
+  if (idx < 0) return `(set-logic ${targetLogic})\n${smt2}`;
+  const closeIdx = smt2.indexOf(")", idx);
+  if (closeIdx < 0) return smt2;
+  const existing = smt2.slice(idx + "(set-logic ".length, closeIdx).trim();
+  if (
+    existing === "QF_FPBV" ||
+    existing === "QF_ABVFP" ||
+    existing === "QF_AUFBVFP" ||
+    existing === "ALL"
+  ) {
+    return smt2;
+  }
+  return smt2.slice(0, idx) + `(set-logic ${targetLogic})` + smt2.slice(closeIdx + 1);
+}
+
+/** Bit width of an IEEE-754 sort (`f32` -> 32, `f64` -> 64). */
+export function fpSortBits(sort: FpSort): 32 | 64 {
+  return sort === "f32" ? 32 : 64;
+}
+
+/** Constraint forcing a conservative fresh NaN bit-vector symbol to represent a valid IEEE-754 NaN. */
+export function fpNanBvConstraint(sort: FpSort, nanBvSym: string): string {
+  return `(fp.isNaN ${fpFromBvSmt(sort, nanBvSym)})`;
+}
+
+/** Bit-exact IEEE-754 `abs` over raw bit-vectors (clears sign bit, preserving all NaN payload bits). */
+export function fpBitwiseAbsSmt(sort: FpSort, bv: string): string {
+  return sort === "f32"
+    ? `(bvand ${bv} #x7fffffff)`
+    : `(bvand ${bv} #x7fffffffffffffff)`;
+}
+
+/** Bit-exact IEEE-754 `neg` over raw bit-vectors (flips sign bit, preserving all NaN payload bits). */
+export function fpBitwiseNegSmt(sort: FpSort, bv: string): string {
+  return sort === "f32"
+    ? `(bvxor ${bv} #x80000000)`
+    : `(bvxor ${bv} #x8000000000000000)`;
+}
+
+/** Bit-exact IEEE-754 `copysign(a, b)` over raw bit-vectors (preserving all NaN payload bits). */
+export function fpBitwiseCopysignSmt(sort: FpSort, aBv: string, bBv: string): string {
+  return sort === "f32"
+    ? `(bvor (bvand ${aBv} #x7fffffff) (bvand ${bBv} #x80000000))`
+    : `(bvor (bvand ${aBv} #x7fffffffffffffff) (bvand ${bBv} #x8000000000000000))`;
+}
+
+/** IEEE-754 round-to-integral (`ceil`=RTP, `floor`=RTN, `trunc`=RTZ, `nearest`=RNE). */
+export function fpRoundToIntegralSmt(fpTerm: string, rm: FpRoundingMode): string {
+  return `(fp.roundToIntegral ${fpRoundingToSmt(rm)} ${fpTerm})`;
+}
+
+/**
+ * Lowers an IEEE-754 float-to-float or int-to-float conversion returning an SMT `FloatingPoint` term.
+ */
+export function fpCastToFpTermSmt(
+  fromSort: SpecSort,
+  toSort: FpSort,
+  srcBv: string,
+  rm: FpRoundingMode,
+  signedInt: boolean = true,
+): string | null {
+  const eb = toSort === "f32" ? 8 : 11;
+  const sb = toSort === "f32" ? 24 : 53;
+  const r = fpRoundingToSmt(rm);
+  if (fromSort === "f32" || fromSort === "f64") {
+    const srcFp = fpFromBvSmt(fromSort, srcBv);
+    if (fromSort === toSort) return srcFp;
+    return `((_ to_fp ${String(eb)} ${String(sb)}) ${r} ${srcFp})`;
+  }
+  if (fromSort === "u8" || fromSort === "u32" || fromSort === "u64") {
+    return signedInt
+      ? `((_ to_fp ${String(eb)} ${String(sb)}) ${r} ${srcBv})`
+      : `((_ to_fp_unsigned ${String(eb)} ${String(sb)}) ${r} ${srcBv})`;
+  }
+  return null;
+}
+
+/**
+ * Shared lowering of all 6 FP `SpecExpr` nodes (`fp_bin`, `fp_fma`, `fp_un`, `fp_cmp`, `fp_pred`,
+ * `fp_cast`) over raw IEEE-754 bit-vector representations (`(_ BitVec 32)` for `f32`,
+ * `(_ BitVec 64)` for `f64`), used uniformly across WASM, x86-64, and AArch64 provers.
+ *
+ * Uses `freshNanBv(sort)` whenever an IEEE-754 arithmetic result may be NaN so proofs stay
+ * conservative on NaN payloads per ISA §4.3.
+ */
+export function lowerFpSpecExprToSmt(
+  expr: SpecExpr,
+  lowerChild: (child: SpecExpr) => string | null,
+  freshNanBv: (sort: FpSort) => string,
+): string | null {
+  switch (expr.op) {
+    case "fp_bin": {
+      const aBv = lowerChild(expr.a);
+      const bBv = lowerChild(expr.b);
+      if (aBv === null || bBv === null) return null;
+      const aFp = fpFromBvSmt(expr.sort, aBv);
+      const bFp = fpFromBvSmt(expr.sort, bBv);
+      const resFp = fpBinOpToSmt(expr.fpOp, aFp, bFp, expr.rm);
+      return fpToBvSmt(expr.sort, resFp, freshNanBv(expr.sort));
+    }
+    case "fp_fma": {
+      const aBv = lowerChild(expr.a);
+      const bBv = lowerChild(expr.b);
+      const cBv = lowerChild(expr.c);
+      if (aBv === null || bBv === null || cBv === null) return null;
+      const resFp = fpFmaToSmt(
+        fpFromBvSmt(expr.sort, aBv),
+        fpFromBvSmt(expr.sort, bBv),
+        fpFromBvSmt(expr.sort, cBv),
+        expr.rm,
+      );
+      return fpToBvSmt(expr.sort, resFp, freshNanBv(expr.sort));
+    }
+    case "fp_un": {
+      const xBv = lowerChild(expr.x);
+      if (xBv === null) return null;
+      if (expr.fpOp === "fp_abs") return fpBitwiseAbsSmt(expr.sort, xBv);
+      if (expr.fpOp === "fp_neg") return fpBitwiseNegSmt(expr.sort, xBv);
+      const resFp = fpUnOpToSmt(expr.fpOp, fpFromBvSmt(expr.sort, xBv), expr.rm);
+      return fpToBvSmt(expr.sort, resFp, freshNanBv(expr.sort));
+    }
+    case "fp_cmp": {
+      const aBv = lowerChild(expr.a);
+      const bBv = lowerChild(expr.b);
+      if (aBv === null || bBv === null) return null;
+      if (expr.cmpOp === "fp_bit_eq") {
+        return fpBitEqBvToSmt(aBv, bBv);
+      }
+      return fpCmpToSmt(expr.cmpOp, fpFromBvSmt(expr.sort, aBv), fpFromBvSmt(expr.sort, bBv));
+    }
+    case "fp_pred": {
+      const xBv = lowerChild(expr.x);
+      if (xBv === null) return null;
+      return fpPredToSmt(expr.pred, fpFromBvSmt(expr.sort, xBv));
+    }
+    case "fp_cast": {
+      const xBv = lowerChild(expr.x);
+      if (xBv === null) return null;
+      if (expr.kind === "from_bv" || expr.kind === "to_bv") {
+        // Bit-reinterpretation between u32<->f32 or u64<->f64 is an identity on raw IEEE-754 BVs.
+        return xBv;
+      }
+      if (expr.toSort === "f32" || expr.toSort === "f64") {
+        const resFp = fpCastToFpTermSmt(expr.fromSort, expr.toSort, xBv, expr.rm, false);
+        if (resFp === null) return null;
+        return fpToBvSmt(expr.toSort, resFp, freshNanBv(expr.toSort));
+      }
+      return null;
+    }
+    default:
+      return null;
+  }
 }
