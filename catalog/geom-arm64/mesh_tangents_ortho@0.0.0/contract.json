@@ -1,0 +1,207 @@
+{
+  "schema": "zerolang-contract-v2",
+  "id": "geom-arm64/mesh_tangents_ortho",
+  "version": "0.0.0",
+  "target": "linux-aarch64",
+  "isa_profile": "zerolang-neon-arm64-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:f370b1f38a8a670393eebd785d5942c8a78aa54a5772b1e5b216a4d7f5fad70a",
+  "code_bytes": 608,
+  "rodata": null,
+  "allowed_entry_offsets": [
+    0
+  ],
+  "abi": {
+    "params": [
+      {
+        "reg": "x0",
+        "name": "normals",
+        "kind": "ptr",
+        "access": "read",
+        "regions": [
+          "buf",
+          "rodata",
+          "scratch",
+          "stack",
+          "arena"
+        ],
+        "span_bytes": {
+          "op": "mul",
+          "a": {
+            "op": "param",
+            "reg": "x3"
+          },
+          "b": {
+            "op": "const",
+            "value": 12
+          }
+        },
+        "align": 4,
+        "nullable": false
+      },
+      {
+        "reg": "x1",
+        "name": "tan_bitan",
+        "kind": "ptr",
+        "access": "read",
+        "regions": [
+          "buf",
+          "rodata",
+          "scratch",
+          "stack",
+          "arena"
+        ],
+        "span_bytes": {
+          "op": "mul",
+          "a": {
+            "op": "param",
+            "reg": "x3"
+          },
+          "b": {
+            "op": "const",
+            "value": 24
+          }
+        },
+        "align": 4,
+        "nullable": false
+      },
+      {
+        "reg": "x2",
+        "name": "tangents_out",
+        "kind": "ptr",
+        "access": "write",
+        "regions": [
+          "buf",
+          "scratch",
+          "stack",
+          "arena"
+        ],
+        "span_bytes": {
+          "op": "mul",
+          "a": {
+            "op": "param",
+            "reg": "x3"
+          },
+          "b": {
+            "op": "const",
+            "value": 16
+          }
+        },
+        "align": 4,
+        "nullable": false
+      },
+      {
+        "reg": "x3",
+        "name": "n_verts",
+        "kind": "int",
+        "width": 64,
+        "signed": false,
+        "min": 0,
+        "max": 1048576
+      }
+    ],
+    "returns": [
+      {
+        "reg": "x0",
+        "name": "err",
+        "kind": "int",
+        "width": 32,
+        "signed": false,
+        "min": 0,
+        "max": 0
+      }
+    ],
+    "clobbers": [
+      "x0",
+      "x4",
+      "x5",
+      "x6",
+      "x7",
+      "v0",
+      "v1",
+      "v2",
+      "v3",
+      "v4",
+      "v5",
+      "v6",
+      "v7",
+      "v16",
+      "v17",
+      "v18",
+      "v19",
+      "v20",
+      "v21",
+      "v22",
+      "v23",
+      "v24",
+      "v25",
+      "v26",
+      "v27",
+      "v28",
+      "v29",
+      "v30",
+      "v31",
+      "flags"
+    ],
+    "preserves": [
+      "x1",
+      "x2",
+      "x3",
+      "x8",
+      "x9",
+      "x10",
+      "x11",
+      "x12",
+      "x13",
+      "x14",
+      "x15",
+      "x16",
+      "x17",
+      "x18",
+      "x19",
+      "x20",
+      "x21",
+      "x22",
+      "x23",
+      "x24",
+      "x25",
+      "x26",
+      "x27",
+      "x28",
+      "x29",
+      "x30",
+      "v8",
+      "v9",
+      "v10",
+      "v11",
+      "v12",
+      "v13",
+      "v14",
+      "v15",
+      "sp"
+    ],
+    "stack_bytes": 0,
+    "stack_align": 16
+  },
+  "memory": {
+    "side_effect_class": "mem_write",
+    "disjoint_pairs": [
+      [
+        "x2",
+        "x0"
+      ],
+      [
+        "x2",
+        "x1"
+      ]
+    ],
+    "writes_only_declared_params": true
+  },
+  "termination": {
+    "kind": "bounded_loop",
+    "max_iterations": {
+      "op": "param",
+      "reg": "x3"
+    }
+  }
+}
