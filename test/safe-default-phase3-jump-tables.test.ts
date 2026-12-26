@@ -2441,6 +2441,50 @@ test("hardened CET and BTI/PAC ELF jump tables: exact endbr64 / {PAD_CALL, PAD_J
   }
 });
 
+test("security regression: cross-span or allowed_edges interior entry into a certified jump-table dispatch is refused", () => {
+  // Trusted envelope span with a raw syscall (`mov eax, 60; syscall` = b8 3c 00 00 00 0f 05)
+  const envBytes = [0xb8, 0x3c, 0x00, 0x00, 0x00, 0x0f, 0x05];
+  // Authored certified jump-table span at 0x401000 (terminating via `jmp envelope` at 0x400800, no `ret`):
+  //   +0x00: cmp rdi, 1 (48 83 ff 01); +0x04: ja +4 (77 04); +0x06: jmp rax (ff e0);
+  //   +0x08: xor eax, eax (31 c0); +0x0a: jmp 0x400800 (e9 f1 f7 ff ff; next=0x40100f -> 0x400800 = -0x80f)
+  const jtSpanBytes = [0x48, 0x83, 0xff, 0x01, 0x77, 0x04, 0xff, 0xe0, 0x31, 0xc0, 0xe9, 0xf1, 0xf7, 0xff, 0xff];
+  const jtDispatchFileOff = 0x1000 + 6;
+  const certified = new Set<number>([jtDispatchFileOff]);
+
+  // 1. Cross-span attacker at 0x402000 preloads rax and jumps directly into jt_span + 6 (`jmp rax`),
+  //    skipping jt_span's entry bounds check!
+  //    jmp rel32 from 0x402000 (next=0x402005) to 0x401006 => rel32 = -0xfff = 0xfffff001
+  const attackerBytes = [0xe9, 0x01, 0xf0, 0xff, 0xff];
+  const spansBypass: SyscallSpan[] = [
+    { span_id: "envelope", kind: "envelope", file_offset: 0x0800, vaddr: 0x400800, bytes: envBytes, audited: true, side_effect_class: "syscall:exit_group" },
+    { span_id: "jt_span", kind: "authored", file_offset: 0x1000, vaddr: 0x401000, bytes: jtSpanBytes, audited: false, side_effect_class: null },
+    { span_id: "attacker", kind: "authored", file_offset: 0x2000, vaddr: 0x402000, bytes: attackerBytes, audited: false, side_effect_class: null },
+  ];
+  const resBypass = syscallPolicy(spansBypass, DEFAULT_ARCH, undefined, 0x400800, certified);
+  assert.equal(resBypass.ok, false, "cross-span interior jump into certified dispatch must fail closed");
+  if (!resBypass.ok) assert.match(resBypass.message, /interior offset/);
+
+  // 2. Non-zero allowed_edges targeting the interior dispatch offset (+6) also fails closed!
+  const spansEdge: SyscallSpan[] = [
+    { span_id: "envelope", kind: "envelope", file_offset: 0x0800, vaddr: 0x400800, bytes: envBytes, audited: true, side_effect_class: "syscall:exit_group" },
+    { span_id: "jt_span", kind: "authored", file_offset: 0x1000, vaddr: 0x401000, bytes: jtSpanBytes, audited: false, side_effect_class: null, allowed_edges: [6] },
+  ];
+  const resEdge = syscallPolicy(spansEdge, DEFAULT_ARCH, undefined, 0x400800, certified);
+  assert.equal(resEdge.ok, false, "allowed_edges into certified dispatch must fail closed");
+  if (!resEdge.ok) assert.match(resEdge.message, /interior offset/);
+
+  // 3. Control: legitimate jump to jt_span entry (+0) still passes!
+  //    jmp rel32 from 0x402000 (next=0x402005) to 0x401000 => rel32 = -0x1005 = 0xffffeffb
+  const legitCallerBytes = [0xe9, 0xfb, 0xef, 0xff, 0xff];
+  const spansLegit: SyscallSpan[] = [
+    { span_id: "envelope", kind: "envelope", file_offset: 0x0800, vaddr: 0x400800, bytes: envBytes, audited: true, side_effect_class: "syscall:exit_group" },
+    { span_id: "jt_span", kind: "authored", file_offset: 0x1000, vaddr: 0x401000, bytes: jtSpanBytes, audited: false, side_effect_class: null },
+    { span_id: "caller", kind: "authored", file_offset: 0x2000, vaddr: 0x402000, bytes: legitCallerBytes, audited: false, side_effect_class: null },
+  ];
+  const resLegit = syscallPolicy(spansLegit, DEFAULT_ARCH, undefined, 0x400800, certified);
+  assert.equal(resLegit.ok, true, resLegit.ok ? "" : `legitimate entry (+0) must verify: ${resLegit.message}`);
+});
+
 test("cross-span interior entries cannot bypass jump-table certification, AArch64 adrp+add pairs, or syscall policy", () => {
   // Build an x86-64 ELF with two authored spans:
   //   - `switch_span` at 0x401000: guarded PIC jump table (`cmp rsi, 4; jae default; lea rcx, ...; movsxd; add; jmp rax; ...`)
