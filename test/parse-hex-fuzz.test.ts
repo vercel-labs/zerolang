@@ -466,6 +466,9 @@ test("packHexWithGaps fast-path edge cases and error precedence match frozen ref
         " aa bb cc dd\n",
       maxBytes: 300,
     },
+    // Late word-order: le32 after a 4-digit token and a malformed ruler must report earlier bad-word, not bad-offset
+    { doc: "0000: 1122\n00g0: 90\n# word-order: le32\n", maxBytes: 4096 },
+    { doc: "0000: 112233\nzz: 90\n# word-order: le32\n", maxBytes: 4096 },
     // Large multi-doubling buffer growth (> 64 KiB output with gaps)
     {
       doc: Array.from({ length: 5000 }, (_, i) => {

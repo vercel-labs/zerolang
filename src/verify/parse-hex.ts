@@ -796,6 +796,9 @@ function packHexPass(
             if (rem.ok === false) {
               return { ok: false, error: rem.error };
             }
+            if (rem.wordOrder !== wordOrder && authoredBytes > 0) {
+              return packHexPass(text, maxTotalBytes, maxGapFill, rem.wordOrder, true);
+            }
           }
           const head = text.slice(start, headEnd);
           return { ok: false, error: makeLineError("bad-offset", lineNumber, head, head) };
