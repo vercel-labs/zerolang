@@ -173,7 +173,6 @@ static const syscall_entry SYSCALL_NAMES[] = {
     {"getpeername", SYS_getpeername},
     {"setsockopt", SYS_setsockopt},
     {"getsockopt", SYS_getsockopt},
-    {"clone", SYS_clone},
     {"prctl", SYS_prctl},
 #ifdef SYS_open
     {"open", SYS_open},
@@ -575,8 +574,11 @@ static int declare_syscalls(const char *spec, int allow_path_meta, int allow_cre
   snprintf(copy, sizeof copy, "%s", spec);
   char *save = NULL;
   for (char *tok = strtok_r(copy, ", \t", &save); tok != NULL; tok = strtok_r(NULL, ", \t", &save)) {
+    if (strcmp(tok, "clone") == 0 || strcmp(tok, "clone3") == 0) {
+      snprintf(bad, bad_size, "multithread-unsupported:%s", tok);
+      return -3;
+    }
     if (add_declared(tok, bad, bad_size) != 0) return -1;
-    if (strcmp(tok, "clone") == 0) g_allow_multithread = 1;
   }
   /* guest-debug mounts no fixture/output directory; refuse open/openat/fs-mutation syscalls fail-closed
    * so no guest can ever open host paths even on kernels with degraded filesystem isolation. */
@@ -1062,6 +1064,9 @@ int main(int argc, char **argv) {
   if (sc_rc == -2) {
     return fail(2, "fs-isolation-unavailable", bad_sc);
   }
+  if (sc_rc == -3) {
+    return fail(2, "multithread-unsupported", bad_sc);
+  }
   if (sc_rc != 0) {
     return fail(2, "unknown-syscall", bad_sc);
   }
@@ -1231,6 +1236,8 @@ int main(int argc, char **argv) {
   int seccomp_nr = -1;
   int stepping = (max_steps > 0 && !step_from_set) ? 1 : 0;
   int entered = 0;
+  loaded_elf priv_meta;
+  memset(&priv_meta, 0, sizeof priv_meta);
   int in_syscall = 0;
   int pending_sc_nr = -1;
   uint64_t pending_sc_args[6] = {0};
@@ -1309,6 +1316,21 @@ int main(int argc, char **argv) {
 
     if (!entered && sig == SIGTRAP) {
       entered = 1;
+      /* Snapshot and validate setup metadata into supervisor-private memory BEFORE resuming the guest,
+       * then unmap the shared page in the supervisor so post-entry mprotect/writes by the guest can
+       * never corrupt supervisor reads. */
+      if (shared != NULL) {
+        memcpy(&priv_meta, shared, sizeof priv_meta);
+        munmap(shared, sizeof *shared);
+        shared = NULL;
+      }
+      if (priv_meta.region_count < 0) priv_meta.region_count = 0;
+      if (priv_meta.region_count > MAX_REGIONS) priv_meta.region_count = MAX_REGIONS;
+      priv_meta.setup_error[sizeof priv_meta.setup_error - 1] = '\0';
+      for (int ri = 0; ri < priv_meta.region_count; ri++) {
+        priv_meta.regions[ri].name[sizeof priv_meta.regions[ri].name - 1] = '\0';
+      }
+
       (void)ptrace(PTRACE_SETOPTIONS, child, NULL,
                    (void *)(uintptr_t)(PTRACE_O_TRACESYSGOOD | PTRACE_O_EXITKILL));
       if (guest_advance_past_stub_trap(child, &regs) != 0) {
@@ -1324,8 +1346,8 @@ int main(int argc, char **argv) {
         if (hw.slot[s].relative) {
           uint64_t foff = hw.slot[s].image_off;
           int found = 0;
-          for (int ri = 0; ri < shared->region_count; ri++) {
-            const debug_region *rg = &shared->regions[ri];
+          for (int ri = 0; ri < priv_meta.region_count; ri++) {
+            const debug_region *rg = &priv_meta.regions[ri];
             if ((rg->prot & PROT_EXEC) == 0) continue;
             if (foff >= rg->file_offset && foff < rg->file_offset + rg->size) {
               hw.slot[s].addr = rg->base + (foff - rg->file_offset);
@@ -1526,10 +1548,22 @@ int main(int argc, char **argv) {
   close(out_pipe[0]);
   close(err_pipe[0]);
 
-  if (strcmp(outcome, "setup") == 0 && shared->setup_error[0] != '\0') {
-    int rc = fail(2, shared->setup_error, "guest setup failed");
-    free(events); free(steps); free(out_buf); free(err_buf); free(elf_buf); free(stdin_buf);
+  if (shared != NULL) {
+    /* Child exited before reaching entry trap; snapshot setup_error safely and unmap. */
+    memcpy(&priv_meta, shared, sizeof priv_meta);
     munmap(shared, sizeof *shared);
+    shared = NULL;
+    if (priv_meta.region_count < 0) priv_meta.region_count = 0;
+    if (priv_meta.region_count > MAX_REGIONS) priv_meta.region_count = MAX_REGIONS;
+    priv_meta.setup_error[sizeof priv_meta.setup_error - 1] = '\0';
+    for (int ri = 0; ri < priv_meta.region_count; ri++) {
+      priv_meta.regions[ri].name[sizeof priv_meta.regions[ri].name - 1] = '\0';
+    }
+  }
+
+  if (strcmp(outcome, "setup") == 0 && priv_meta.setup_error[0] != '\0') {
+    int rc = fail(2, priv_meta.setup_error, "guest setup failed");
+    free(events); free(steps); free(out_buf); free(err_buf); free(elf_buf); free(stdin_buf);
     return rc;
   }
 
@@ -1543,14 +1577,14 @@ int main(int argc, char **argv) {
   } else {
     fputs(",\"seccompSyscall\":null,\"seccompSyscallName\":null", stdout);
   }
-  printf(",\"loadBias\":\"0x%" PRIx64 "\",\"entry\":\"0x%" PRIx64 "\"", shared->load_bias, shared->entry);
+  printf(",\"loadBias\":\"0x%" PRIx64 "\",\"entry\":\"0x%" PRIx64 "\"", priv_meta.load_bias, priv_meta.entry);
   fputs(",\"stdoutHex\":", stdout); json_hex(out_buf, out_len);
   fputs(",\"stderrHex\":", stdout); json_hex(err_buf, err_len);
   printf(",\"stdoutTruncated\":%s,\"stderrTruncated\":%s", out_trunc ? "true" : "false", err_trunc ? "true" : "false");
 
   fputs(",\"regions\":[", stdout);
-  for (int i = 0; i < shared->region_count; i++) {
-    const debug_region *r = &shared->regions[i];
+  for (int i = 0; i < priv_meta.region_count; i++) {
+    const debug_region *r = &priv_meta.regions[i];
     if (i > 0) putchar(',');
     printf("{\"name\":");
     json_str(r->name);
@@ -1624,6 +1658,5 @@ int main(int argc, char **argv) {
   free(err_buf);
   free(elf_buf);
   free(stdin_buf);
-  munmap(shared, sizeof *shared);
   return ok ? 0 : 1;
 }

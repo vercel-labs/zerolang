@@ -751,7 +751,7 @@ export function runArm64DebugEmu(
   const phoff = readU64LeSafe(elf, 32);
   const phentsize = readU16Le(elf, 54);
   const phnum = readU16Le(elf, 56);
-  if (phentsize !== 56 || phoff + phnum * phentsize > elf.length) {
+  if (phentsize !== 56 || phnum === 0 || phnum > 32 || phoff + phnum * phentsize > elf.length) {
     return emptyDebugReply(AARCH64_ARCH.id, "arm64-emu", "elf-bad-phdr", "invalid program header table");
   }
 
@@ -762,9 +762,23 @@ export function runArm64DebugEmu(
     stdoutCap: req.limits?.stdoutCap ?? DEFAULT_LIMITS.stdoutCap,
     stderrCap: req.limits?.stderrCap ?? DEFAULT_LIMITS.stderrCap,
   });
+  const deadline = Date.now() + limits.timeoutMs;
   const mem = new EmuMemory(limits.rssBytes);
-  const regions: GuestDebugRegion[] = [];
+  mem.deadlineMs = deadline;
+
+  const stackSize = req.stackBytes ?? 256 * 1024;
+  const stackBase = 0x30000000;
+  const maxCopyBytes = Math.min(limits.rssBytes, 16 * 1024 * 1024);
+
+  // Pass 1: validate every PT_LOAD segment, reject overlapping/duplicate page ranges,
+  // and bound total mapped bytes and total copy work BEFORE mapping or copying any bytes.
+  const plannedSpans: { start: number; end: number; pOffset: number; pVaddr: number; pFilesz: number; pFlags: number; idx: number }[] = [];
+  let totalMappedBytes = stackSize;
+  let totalCopyBytes = 0;
   for (let i = 0; i < phnum; i++) {
+    if (Date.now() >= deadline) {
+      return { ...emptyDebugReply(AARCH64_ARCH.id, "arm64-emu", "timeout", "deadline exceeded while parsing ELF segments"), outcome: "timeout" };
+    }
     const off = phoff + i * 56;
     const pType = readU32Le(elf, off);
     if (pType !== 1) continue; // PT_LOAD
@@ -783,27 +797,62 @@ export function runArm64DebugEmu(
     const pageStart = Math.floor(pVaddr / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
     const pageOff = pVaddr - pageStart;
     const mapSize = Math.ceil((pageOff + pMemsz) / EMU_PAGE_SIZE) * EMU_PAGE_SIZE;
-    const perm = ((pFlags & 4) !== 0 ? PERM_R : 0) | ((pFlags & 2) !== 0 ? PERM_W : 0) | ((pFlags & 1) !== 0 ? PERM_X : 0);
-    if (!mem.mapPages(pageStart, mapSize, perm, true)) {
+    const pageEnd = pageStart + mapSize;
+    if (mapSize <= 0 || !Number.isSafeInteger(pageEnd)) {
+      return emptyDebugReply(AARCH64_ARCH.id, "arm64-emu", "elf-bad-segment", "segment size overflow");
+    }
+    for (let j = 0; j < plannedSpans.length; j++) {
+      const prev = plannedSpans[j]!;
+      if (pageStart < prev.end && prev.start < pageEnd) {
+        return emptyDebugReply(
+          AARCH64_ARCH.id,
+          "arm64-emu",
+          "elf-overlapping-segment",
+          `PT_LOAD segment ${String(i)} overlaps segment ${String(prev.idx)}`,
+        );
+      }
+    }
+    if (pageStart < stackBase + stackSize && stackBase < pageEnd) {
+      return emptyDebugReply(AARCH64_ARCH.id, "arm64-emu", "elf-overlapping-segment", "PT_LOAD segment overlaps stack region");
+    }
+    totalMappedBytes += mapSize;
+    totalCopyBytes += pFilesz;
+    if (totalMappedBytes > limits.rssBytes || totalCopyBytes > maxCopyBytes) {
       return emptyDebugReply(AARCH64_ARCH.id, "arm64-emu", "rss-limit-exceeded", "ELF segments exceed --rss-bytes");
     }
-    if (pFilesz > 0) {
-      mem.loadBytes(pVaddr, elf, pOffset, pFilesz);
+    plannedSpans.push({ start: pageStart, end: pageEnd, pOffset, pVaddr, pFilesz, pFlags, idx: i });
+  }
+
+  // Pass 2: map non-overlapping verified segments within the active deadline.
+  const regions: GuestDebugRegion[] = [];
+  for (let i = 0; i < plannedSpans.length; i++) {
+    if (Date.now() >= deadline) {
+      return { ...emptyDebugReply(AARCH64_ARCH.id, "arm64-emu", "timeout", "deadline exceeded while loading ELF segments"), outcome: "timeout" };
+    }
+    const seg = plannedSpans[i]!;
+    const mapSize = seg.end - seg.start;
+    const pageOff = seg.pVaddr - seg.start;
+    const perm = ((seg.pFlags & 4) !== 0 ? PERM_R : 0) | ((seg.pFlags & 2) !== 0 ? PERM_W : 0) | ((seg.pFlags & 1) !== 0 ? PERM_X : 0);
+    if (!mem.mapPages(seg.start, mapSize, perm, true)) {
+      return emptyDebugReply(AARCH64_ARCH.id, "arm64-emu", "rss-limit-exceeded", "ELF segments exceed --rss-bytes");
+    }
+    if (seg.pFilesz > 0) {
+      mem.loadBytes(seg.pVaddr, elf, seg.pOffset, seg.pFilesz);
     }
     regions.push({
-      name: `load${String(i)}`,
-      base: formatHexAddr(pageStart),
+      name: `load${String(seg.idx)}`,
+      base: formatHexAddr(seg.start),
       size: mapSize,
-      fileOffset: pOffset >= pageOff ? pOffset - pageOff : 0,
-      read: (pFlags & 4) !== 0,
-      write: (pFlags & 2) !== 0,
-      exec: (pFlags & 1) !== 0,
+      fileOffset: seg.pOffset >= pageOff ? seg.pOffset - pageOff : 0,
+      read: (seg.pFlags & 4) !== 0,
+      write: (seg.pFlags & 2) !== 0,
+      exec: (seg.pFlags & 1) !== 0,
     });
   }
 
-  const stackSize = req.stackBytes ?? 256 * 1024;
-  const stackBase = 0x30000000;
-  mem.mapPages(stackBase, stackSize, PERM_R | PERM_W, true);
+  if (!mem.mapPages(stackBase, stackSize, PERM_R | PERM_W, true)) {
+    return emptyDebugReply(AARCH64_ARCH.id, "arm64-emu", "rss-limit-exceeded", "stack exceeds --rss-bytes");
+  }
   regions.push({
     name: "stack",
     base: formatHexAddr(stackBase),
@@ -828,9 +877,7 @@ export function runArm64DebugEmu(
     null,
     null,
   );
-  const deadline = Date.now() + limits.timeoutMs;
   scEnv.wallDeadlineMs = deadline;
-  mem.deadlineMs = deadline;
 
   const cpu = new Arm64Cpu();
   cpu.setPc(entry);

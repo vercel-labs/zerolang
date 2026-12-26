@@ -96,8 +96,14 @@ test("P3.2 security audit: native/guest-debug.c includes OS headers, enforces pr
   assert.ok(src.includes("CLONE_NEWNET") && src.includes("guest_net_bring_up_lo") && src.includes("guest_net_apply_netns_limits"));
   // Finding 5: non-blocking stdin pipe + launcher timeout
   assert.ok(src.includes("fcntl(in_pipe[1], F_SETFL, O_NONBLOCK)"), "stdin pipe must be non-blocking");
+  // Sec3 findings: clone denied; shared metadata copied into supervisor-private memory + validated + unmapped before guest runs
+  assert.ok(!src.includes('{"clone", SYS_clone}'), "clone must not be admitted in single-threaded guest-debug");
+  assert.ok(src.includes("multithread-unsupported"), "clone request must fail closed with multithread-unsupported");
+  assert.ok(src.includes("memcpy(&priv_meta, shared, sizeof priv_meta)"), "supervisor must copy shared metadata to private memory before resuming guest");
+  assert.ok(src.includes("priv_meta.region_count > MAX_REGIONS"), "supervisor must clamp region_count to MAX_REGIONS");
   const tsSrc = readFileSync(join(ROOT, "src", "host", "guest-debug.ts"), "utf8");
   assert.ok(tsSrc.includes("timeout: launcherTimeoutMs"), "TS launcher must enforce fallback timeout");
+  assert.ok(tsSrc.includes("elf-overlapping-segment"), "ARM64 loader must reject overlapping PT_LOAD segments");
 });
 
 test("P3.2 preflight validation and OS resolveExecutionPolicy parity", () => {
@@ -418,6 +424,36 @@ test("P3.2 ARM64 emulator debug parity: @hitN breakpoint, --step-from, --break-s
   assert.equal(unmappedPeek.ok, true);
   assert.equal(unmappedPeek.peeks.length, 1);
   assert.equal(unmappedPeek.peeks[0]!.bytesHex, "", "unmapped peek must return empty hex, not 0xff bytes");
+
+  // Sec3 regression 1: ARM64 loader rejects overlapping PT_LOAD segments & phnum > 32 before mapping/copying!
+  const overlapElf = new Uint8Array(0x2000);
+  const ehdrOverlap = [
+    0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    ...u16(2), ...u16(183), ...u32(1), ...u64(0x401000), ...u64(64), ...u64(0),
+    ...u32(0), ...u16(64), ...u16(56), ...u16(2), ...u16(64), ...u16(0), ...u16(0),
+  ];
+  const ph1 = [...u32(1), ...u32(5), ...u64(0), ...u64(0x400000), ...u64(0x400000), ...u64(0x1100), ...u64(0x1100), ...u64(0x1000)];
+  const ph2 = [...u32(1), ...u32(5), ...u64(0), ...u64(0x401000), ...u64(0x401000), ...u64(0x1000), ...u64(0x1000), ...u64(0x1000)];
+  overlapElf.set(ehdrOverlap, 0);
+  overlapElf.set(ph1, 64);
+  overlapElf.set(ph2, 120);
+  const ovRes = runGuestDebug({
+    elf: overlapElf,
+    targetArch: "linux-aarch64",
+    allowSyscalls: "exit_group",
+  });
+  assert.equal(ovRes.ok, false);
+  assert.equal(ovRes.error, "elf-overlapping-segment");
+
+  const manyPhdrElf = buildMinimalElf64(183, arm64Loop);
+  manyPhdrElf[56] = 33; manyPhdrElf[57] = 0; // phnum = 33 > 32
+  const manyRes = runGuestDebug({
+    elf: manyPhdrElf,
+    targetArch: "linux-aarch64",
+    allowSyscalls: "exit_group",
+  });
+  assert.equal(manyRes.ok, false);
+  assert.equal(manyRes.error, "elf-bad-phdr");
 });
 
 test("P3.2 Linux native guest-debug vs guest-exec OS policy-parity (clean exit, seccomp trap, timeout, HW bp @hitN, --step-from, --break-syscall, --peek)", (t) => {
@@ -615,4 +651,30 @@ test("P3.2 Linux native guest-debug vs guest-exec OS policy-parity (clean exit, 
   assert.equal(bigInRes.ok, true, `oversized stdin must not deadlock: ${bigInRes.error} ${bigInRes.detail}`);
   assert.equal(bigInRes.outcome, "returned");
   assert.equal(bigInRes.exitCode, 3);
+
+  // 9. Sec3 regression #2: clone is refused fail-closed in allowlist AND trapped by seccomp if called directly!
+  const cloneAllowRes = runGuestDebug({
+    elf: x64Elf,
+    targetArch: "linux-x86_64",
+    allowSyscalls: "clone,exit_group",
+  });
+  assert.equal(cloneAllowRes.ok, false);
+  assert.equal(cloneAllowRes.error, "multithread-unsupported");
+
+  // x86-64 direct SYS_clone (nr=56) -> must trap SIGSYS (31)
+  const x64Clone = [
+    0x31, 0xff,                   // xor edi, edi
+    0x31, 0xf6,                   // xor esi, esi
+    0xb8, 0x38, 0x00, 0x00, 0x00, // mov eax, 56 (SYS_clone)
+    0x0f, 0x05,                   // syscall
+  ];
+  const cloneTrapRes = runGuestDebug({
+    elf: buildMinimalElf64(62, x64Clone),
+    targetArch: "linux-x86_64",
+    allowSyscalls: "exit_group",
+  });
+  assert.equal(cloneTrapRes.ok, false);
+  assert.equal(cloneTrapRes.outcome, "seccomp");
+  assert.equal(cloneTrapRes.signal, 31);
+  assert.equal(cloneTrapRes.seccompSyscall, 56);
 });
