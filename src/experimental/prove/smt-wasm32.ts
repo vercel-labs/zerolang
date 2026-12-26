@@ -2266,11 +2266,7 @@ function stepWasmInsn(
     }
     if (m === "f32x4.splat") {
       const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: "f32x4.splat underflow" };
-      const b0 = "((_ extract 7 0) " + a.expr + ")";
-      const b1 = "((_ extract 15 8) " + a.expr + ")";
-      const b2 = "((_ extract 23 16) " + a.expr + ")";
-      const b3 = "((_ extract 31 24) " + a.expr + ")";
-      s.stack.push(makeV128FromLanes([b0, b1, b2, b3, b0, b1, b2, b3, b0, b1, b2, b3, b0, b1, b2, b3]));
+      s.stack.push(makeV128FromLanes32([a.expr, a.expr, a.expr, a.expr]));
       return { ok: true, next: [s] };
     }
     if (m === "f64x2.splat") {
@@ -2282,6 +2278,10 @@ function stepWasmInsn(
     }
     if ((m === "f32x4.extract_lane" || m === "f64x2.extract_lane") && ins.imm.kind === "lane") {
       const a = s.stack.pop(); if (!a) return { ok: false, code: "prove-decode-failed", message: `${m} underflow` };
+      if (m === "f32x4.extract_lane" && a.lanes32 !== undefined && a.lanes32.length === 4) {
+        s.stack.push({ type: "f32", expr: a.lanes32[ins.imm.lane] as string });
+        return { ok: true, next: [s] };
+      }
       const la = lanesOf(a);
       const nb = m === "f32x4.extract_lane" ? 4 : 8;
       const base = ins.imm.lane * nb;
@@ -2319,6 +2319,7 @@ function stepWasmInsn(
         },
         lanesOf,
         makeV128FromLanes,
+        makeV128FromLanes32,
       });
       if (fpStep.handled) {
         if (!fpStep.ok) return { ok: false, code: fpStep.code, message: fpStep.message };

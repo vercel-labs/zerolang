@@ -83,6 +83,8 @@ export type WasmFpStepContext = {
   lanesOf(v: WasmSimdStackVal): string[];
   /** Builds a `v128` stack value from 16 8-bit lane terms. */
   makeV128FromLanes(lanes: string[]): WasmSimdStackVal;
+  /** Builds a `v128` stack value preserving 4 32-bit lane terms without 8-bit shattering. */
+  makeV128FromLanes32?(lanes32: string[]): WasmSimdStackVal;
 };
 
 function freshNanBv(ctx: WasmFpStepContext, sort: FpSort): string | null {
@@ -427,6 +429,18 @@ export function stepWasmFpInsn(ins: WasmInsn, ctx: WasmFpStepContext): WasmSimdS
     const laneBytes = is32 ? 4 : 8;
     const laneCount = is32 ? 4 : 2;
     const kind = m.slice(6) as "abs" | "neg" | "sqrt" | "ceil" | "floor" | "trunc" | "nearest";
+    if (is32 && ctx.makeV128FromLanes32 !== undefined) {
+      const la = a.lanes32 !== undefined && a.lanes32.length === 4 ? null : ctx.lanesOf(a);
+      const out32: string[] = [];
+      for (let i = 0; i < 4; i++) {
+        const lBv = la === null ? (a.lanes32![i] as string) : packBytesLe(la, i * 4, 4);
+        const res = lowerScalarFpUnary("f32", kind, lBv, ctx);
+        if (res === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${m} term budget exceeded` };
+        out32.push(res);
+      }
+      ctx.stack.push(ctx.makeV128FromLanes32(out32));
+      return { handled: true, ok: true };
+    }
     const la = ctx.lanesOf(a);
     const outBytes: string[] = [];
     for (let i = 0; i < laneCount; i++) {
@@ -454,6 +468,20 @@ export function stepWasmFpInsn(ins: WasmInsn, ctx: WasmFpStepContext): WasmSimdS
     const laneBytes = is32 ? 4 : 8;
     const laneCount = is32 ? 4 : 2;
     const kind = m.slice(6) as "add" | "sub" | "mul" | "div" | "min" | "max" | "pmin" | "pmax";
+    if (is32 && ctx.makeV128FromLanes32 !== undefined) {
+      const la = a.lanes32 !== undefined && a.lanes32.length === 4 ? null : ctx.lanesOf(a);
+      const lb = b.lanes32 !== undefined && b.lanes32.length === 4 ? null : ctx.lanesOf(b);
+      const out32: string[] = [];
+      for (let i = 0; i < 4; i++) {
+        const aBv = la === null ? (a.lanes32![i] as string) : packBytesLe(la, i * 4, 4);
+        const bBv = lb === null ? (b.lanes32![i] as string) : packBytesLe(lb, i * 4, 4);
+        const res = lowerScalarFpOp("f32", kind, aBv, bBv, ctx);
+        if (res === null) return { handled: true, ok: false, code: "prove-term-budget", message: `${m} term budget exceeded` };
+        out32.push(res);
+      }
+      ctx.stack.push(ctx.makeV128FromLanes32(out32));
+      return { handled: true, ok: true };
+    }
     const la = ctx.lanesOf(a);
     const lb = ctx.lanesOf(b);
     const outBytes: string[] = [];

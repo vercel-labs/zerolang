@@ -357,7 +357,7 @@ export function isBitwuzlaEligible(smt2: string): boolean {
   while (stack.length > 0) {
     const node = stack.pop() as SExpr;
     if (node.kind === "atom") {
-      if (node.text === "Int" || node.text === "Real") return false;
+      if (node.text === "Int" || node.text === "Real" || node.text === "fp.to_ieee_bv") return false;
       continue;
     }
     if (node.items.length > 0) {

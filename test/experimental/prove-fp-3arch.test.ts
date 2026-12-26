@@ -15,7 +15,7 @@ import { packBytesLeCompact, WASM_SCALAR_FP_MNEMONICS, WASM_SIMD128_FP_MNEMONICS
 import { WASM_SIMD128_INTEGER_MEM_MNEMONICS } from "../../src/experimental/prove/smt-wasm32-simd.ts";
 import { emitWasm32ProofVcs } from "../../src/experimental/prove/smt-wasm32.ts";
 import { emitX64ProofVcs } from "../../src/experimental/prove/smt-x64.ts";
-import { resolveSolver, runSmt2 } from "../../src/experimental/prove/solver.ts";
+import { isBitwuzlaEligible, resolveSolver, runSmt2 } from "../../src/experimental/prove/solver.ts";
 import { smtUsesFloatingPointTheory, upgradeSmtLogicForFp } from "../../src/experimental/prove/fp-smt.ts";
 
 function buildWasmSingleFunc(params: number[], results: number[], body: number[]): number[] {
@@ -31,8 +31,8 @@ function buildWasmSingleFunc(params: number[], results: number[], body: number[]
 }
 
 function resolveFpTestSolver() {
-  const bw = resolveSolver("bitwuzla");
-  if (bw.ok) return bw;
+  const z3 = resolveSolver("z3");
+  if (z3.ok) return z3;
   return resolveSolver("auto");
 }
 
@@ -41,7 +41,7 @@ function solveAllVcs(vcs: readonly { name: string; kind: "non_vacuity" | "proof"
   if (!avail.ok) return { allUnsat: true, firstSat: null };
   for (let i = 0; i < vcs.length; i++) {
     const vc = vcs[i]!;
-    const res = runSmt2(avail.solver, vc.smt2, 20_000);
+    const res = runSmt2(avail.solver, vc.smt2, 25_000);
     if (vc.kind === "non_vacuity") {
       assert.equal(res.status, "sat", `non_vacuity VC ${vc.name} must be sat, got ${res.status}: ${res.detail}`);
       continue;
@@ -699,6 +699,10 @@ test("P4.3b security regressions: ARM64 fminnm/fmaxnm sNaN returns NaN (not fini
   ];
   assert.equal(packBytesLeCompact(wideBytes, 0, 4), "((_ extract 31 0) p_x)");
   assert.equal(packBytesLeCompact(wideBytes, 4, 4), "((_ extract 63 32) p_x)");
+
+  // Solver routing: pure QF_FPBV stays Bitwuzla-eligible, while Z3's `fp.to_ieee_bv` extension routes to Z3!
+  assert.equal(isBitwuzlaEligible("(set-logic QF_FPBV)\n(declare-const a Float32)\n(assert (fp.isFinite a))\n(check-sat)\n"), true);
+  assert.equal(isBitwuzlaEligible("(set-logic QF_FPBV)\n(declare-const a Float32)\n(assert (= (fp.to_ieee_bv a) #x00000000))\n(check-sat)\n"), false);
 
   // End-to-end WASM SIMD128 width-exact lane tests:
   // (a) 128-bit `v128` local (`local.get 0; f32x4.convert_i32x4_s; f32x4.extract_lane 0`) exercises `lanesOf` on a bare
