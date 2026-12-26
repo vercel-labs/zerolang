@@ -36,11 +36,13 @@ export type WasmProfileId =
   | "zerolang-wasm32-simd-v1"
   | "zerolang-wasm32-wasi-v1"
   | "zerolang-wasm32-browser-v1"
+  | "zerolang-wasm32-kernel-v1"
   | "zerolang-wasm64-leaf-v1"
   | "zerolang-wasm64-simd-v1"
   | "zerolang-wasm64-browser-v1"
   | "zerolang-wasm32-threads-v1"
   | "zerolang-wasm32-browser-threads-v1"
+  | "zerolang-wasm32-kernel-threads-v1"
   | "zerolang-wasm64-threads-v1"
   | "zerolang-wasm64-browser-threads-v1";
 
@@ -49,11 +51,13 @@ export const WASM_PROFILE_IDS: readonly WasmProfileId[] = [
   "zerolang-wasm32-simd-v1",
   "zerolang-wasm32-wasi-v1",
   "zerolang-wasm32-browser-v1",
+  "zerolang-wasm32-kernel-v1",
   "zerolang-wasm64-leaf-v1",
   "zerolang-wasm64-simd-v1",
   "zerolang-wasm64-browser-v1",
   "zerolang-wasm32-threads-v1",
   "zerolang-wasm32-browser-threads-v1",
+  "zerolang-wasm32-kernel-threads-v1",
   "zerolang-wasm64-threads-v1",
   "zerolang-wasm64-browser-threads-v1",
 ];
@@ -93,6 +97,9 @@ export const WASM_MODULE_SLOT_MAX_BYTES = 8192;
 
 /** Default bounded linear memory ceiling in pages for WASI and wasm32 browser modules (16 MiB). */
 export const WASM_DEFAULT_MAX_MEMORY_PAGES = 256;
+
+/** Bounded linear memory ceiling in pages for opt-in wasm32 kernel modules (4 GiB). */
+export const WASM32_KERNEL_MAX_MEMORY_PAGES = 65536;
 
 /** Portable bounded linear memory ceiling in pages for wasm64 browser modules (4 GiB). */
 export const WASM64_BROWSER_MAX_MEMORY_PAGES = 65536;
@@ -258,7 +265,9 @@ export type WasmImportPolicy = {
   kind: WasmImportPolicyKind;
   allowWasi: boolean;
   allowedModules: readonly string[];
-  /** True when importing shared `env.memory` is permitted. */
+  /** True when importing unshared `env.memory` (`0x01`) is permitted. */
+  allowUnsharedMemoryImport?: boolean;
+  /** True when importing shared `env.memory` (`0x03`/`0x07`) is permitted. */
   allowSharedMemoryImport?: boolean;
 };
 
@@ -280,6 +289,8 @@ export type WasmProfile = {
   simd: boolean;
   /** True when WebAssembly threads & atomics (`0xfe` + shared memory) are enabled. */
   threads?: boolean;
+  /** True for strict host-heap kernel profiles: forbids start, active data, mutable globals, and unproved trapping scalar ops. */
+  strictKernel?: boolean;
   memory: WasmMemoryPolicy;
   imports: WasmImportPolicy;
   allowedSideEffects: readonly string[];

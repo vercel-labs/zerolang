@@ -33,6 +33,7 @@ import {
   type Dirent,
   type Stats,
 } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 
 import type { WasmFuncType } from "../types.ts";
 import {
@@ -215,6 +216,8 @@ type SnapshotFileNode = {
   readonly kind: "file";
   readonly ino: number;
   bytes: Uint8Array;
+  openFds: number;
+  unlinked: boolean;
   readonly atimeNs: bigint;
   mtimeNs: bigint;
   readonly ctimeNs: bigint;
@@ -376,6 +379,8 @@ function readRegularFileFromDirFd(
       kind: "file",
       ino,
       bytes: merged,
+      openFds: 0,
+      unlinked: false,
       atimeNs: statTimeNs(st.atimeMs),
       mtimeNs: statTimeNs(st.mtimeMs),
       ctimeNs: statTimeNs(st.ctimeMs),
@@ -504,33 +509,67 @@ function snapshotOpenDirFd(
 }
 
 /**
- * Opens `fixtureDir` once as a directory descriptor (refusing a symlink root via `O_NOFOLLOW`)
- * and snapshots its contents strictly through descriptor-relative Linux `/proc/self/fd/<fd>`
- * opens. Fails closed on platforms or environments where `/proc/self/fd` descriptor-relative
- * confinement is unavailable.
+ * Normalizes `rawDir` (stripping trailing separators and `.` components so a symlink root
+ * can never become an intermediate path component), opens its parent directory descriptor,
+ * and opens the final component strictly via `/proc/self/fd/<parentFd>/<base>` with
+ * `O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK` plus `fstat` / procfs inode verification.
+ * Returns the opened root directory descriptor (caller must close it) or `-1` on failure.
  */
-export function snapshotFixtureRoot(fixtureDir: string): SnapshotDirNode | null {
-  if (process.platform !== "linux") {
-    return null;
+function openConfinedRootDirFd(rawDir: string): number {
+  if (process.platform !== "linux" || rawDir.length === 0 || rawDir.indexOf("\0") >= 0) {
+    return -1;
   }
+  const normalized = resolve(rawDir);
+  if (normalized === "/" || normalized.length === 0) {
+    return -1;
+  }
+  const parentPath = dirname(normalized);
+  const baseName = basename(normalized);
+  if (!isSingleSafeEntryName(baseName)) {
+    return -1;
+  }
+  let parentFd = -1;
   let rootFd = -1;
   try {
-    rootFd = openSync(fixtureDir, HOST_O_RDONLY | HOST_O_DIRECTORY | HOST_O_NOFOLLOW | HOST_O_NONBLOCK);
+    parentFd = openSync(parentPath, HOST_O_RDONLY | HOST_O_DIRECTORY | HOST_O_NONBLOCK);
+    const parentStat = fstatSync(parentFd);
+    if (!parentStat.isDirectory()) return -1;
+    const parentProcStat = statSync("/proc/self/fd/" + String(parentFd));
+    if (parentProcStat.dev !== parentStat.dev || parentProcStat.ino !== parentStat.ino) {
+      return -1;
+    }
+    rootFd = openSync(
+      fdRelativePath(parentFd, baseName),
+      HOST_O_RDONLY | HOST_O_DIRECTORY | HOST_O_NOFOLLOW | HOST_O_NONBLOCK,
+    );
     const fdStat = fstatSync(rootFd);
-    if (!fdStat.isDirectory()) return null;
-    // Verify procfs magic-link resolution points to the exact opened descriptor inode.
+    if (!fdStat.isDirectory()) {
+      closeSync(rootFd);
+      rootFd = -1;
+      return -1;
+    }
     const procStat = statSync("/proc/self/fd/" + String(rootFd));
     if (procStat.dev !== fdStat.dev || procStat.ino !== fdStat.ino) {
-      return null;
+      closeSync(rootFd);
+      rootFd = -1;
+      return -1;
     }
-    const budget: SnapshotBudget = { nextIno: 1, entries: 1, totalBytes: 0 };
-    return snapshotOpenDirFd(rootFd, 0, budget);
+    const out = rootFd;
+    rootFd = -1;
+    return out;
   } catch {
-    return null;
+    return -1;
   } finally {
     if (rootFd >= 0) {
       try {
         closeSync(rootFd);
+      } catch {
+        // ignore close errors
+      }
+    }
+    if (parentFd >= 0) {
+      try {
+        closeSync(parentFd);
       } catch {
         // ignore close errors
       }
@@ -539,30 +578,42 @@ export function snapshotFixtureRoot(fixtureDir: string): SnapshotDirNode | null 
 }
 
 /**
- * Validates that `outputDir` is an existing, non-symlink Linux directory backed by procfs
- * `/proc/self/fd` descriptor-relative confinement, then immediately closes the descriptor so
- * no live host fd or pathname is held during guest execution.
+ * Opens `fixtureDir` once as a directory descriptor (normalizing trailing slashes/dots and
+ * refusing a symlink root via parent-fd-relative `O_NOFOLLOW`) and snapshots its contents
+ * strictly through descriptor-relative Linux `/proc/self/fd/<fd>` opens. Fails closed on
+ * platforms or environments where `/proc/self/fd` descriptor-relative confinement is unavailable.
  */
-function validateOutputRootDir(outputDir: string): boolean {
-  if (process.platform !== "linux") return false;
-  let rootFd = -1;
+export function snapshotFixtureRoot(fixtureDir: string): SnapshotDirNode | null {
+  const rootFd = openConfinedRootDirFd(fixtureDir);
+  if (rootFd < 0) return null;
   try {
-    rootFd = openSync(outputDir, HOST_O_RDONLY | HOST_O_DIRECTORY | HOST_O_NOFOLLOW | HOST_O_NONBLOCK);
-    const fdStat = fstatSync(rootFd);
-    if (!fdStat.isDirectory()) return false;
-    const procStat = statSync("/proc/self/fd/" + String(rootFd));
-    return procStat.dev === fdStat.dev && procStat.ino === fdStat.ino;
+    const budget: SnapshotBudget = { nextIno: 1, entries: 1, totalBytes: 0 };
+    return snapshotOpenDirFd(rootFd, 0, budget);
   } catch {
-    return false;
+    return null;
   } finally {
-    if (rootFd >= 0) {
-      try {
-        closeSync(rootFd);
-      } catch {
-        // ignore close errors
-      }
+    try {
+      closeSync(rootFd);
+    } catch {
+      // ignore close errors
     }
   }
+}
+
+/**
+ * Validates that `outputDir` is an existing, non-symlink Linux directory backed by procfs
+ * `/proc/self/fd` descriptor-relative confinement (even with trailing `/` or `/.`), then
+ * immediately closes the descriptor so no live host fd or pathname is held during guest execution.
+ */
+function validateOutputRootDir(outputDir: string): boolean {
+  const rootFd = openConfinedRootDirFd(outputDir);
+  if (rootFd < 0) return false;
+  try {
+    closeSync(rootFd);
+  } catch {
+    // ignore close errors
+  }
+  return true;
 }
 
 function exportTreeToOpenDirFd(dirFd: number, dirNode: SnapshotDirNode, depth: number): boolean {
@@ -744,25 +795,30 @@ export class WasiPreview1Host {
    * refusing symlink roots or pre-existing colliding files fail-closed.
    */
   public exportOutputToDir(hostOutputDir: string): boolean {
-    if (this.outputRoot === null || process.platform !== "linux") return false;
-    let rootFd = -1;
+    if (this.outputRoot === null) return false;
+    const rootFd = openConfinedRootDirFd(hostOutputDir);
+    if (rootFd < 0) return false;
     try {
-      rootFd = openSync(hostOutputDir, HOST_O_RDONLY | HOST_O_DIRECTORY | HOST_O_NOFOLLOW | HOST_O_NONBLOCK);
-      const fdStat = fstatSync(rootFd);
-      if (!fdStat.isDirectory()) return false;
-      const procStat = statSync("/proc/self/fd/" + String(rootFd));
-      if (procStat.dev !== fdStat.dev || procStat.ino !== fdStat.ino) return false;
       return exportTreeToOpenDirFd(rootFd, this.outputRoot, 0);
     } catch {
       return false;
     } finally {
-      if (rootFd >= 0) {
-        try {
-          closeSync(rootFd);
-        } catch {
-          // ignore close errors
-        }
+      try {
+        closeSync(rootFd);
+      } catch {
+        // ignore close errors
       }
+    }
+  }
+
+  private reclaimFileNodeIfFinal(node: SnapshotFileNode): void {
+    if (node.unlinked && node.openFds <= 0) {
+      if (node.bytes.length > 0) {
+        this.outputTotalBytes -= node.bytes.length;
+        if (this.outputTotalBytes < 0) this.outputTotalBytes = 0;
+        node.bytes = new Uint8Array(0);
+      }
+      if (this.outputInodes > 0) this.outputInodes -= 1;
     }
   }
 
@@ -1044,6 +1100,10 @@ export class WasiPreview1Host {
           const entry = this.fds.get(fd);
           if (entry === undefined) return okErrno(WASI_EBADF);
           this.fds.delete(fd);
+          if (entry.kind === "file" && entry.writable) {
+            if (entry.node.openFds > 0) entry.node.openFds -= 1;
+            this.reclaimFileNodeIfFinal(entry.node);
+          }
           return okErrno(WASI_ESUCCESS);
         },
       };
@@ -1423,6 +1483,7 @@ export class WasiPreview1Host {
                 this.outputTotalBytes -= existing.bytes.length;
                 existing.bytes = new Uint8Array(0);
               }
+              existing.openFds += 1;
               const fd = this.nextFd++;
               this.fds.set(fd, {
                 kind: "file",
@@ -1440,6 +1501,8 @@ export class WasiPreview1Host {
               kind: "file",
               ino: this.outputNextIno++,
               bytes: new Uint8Array(0),
+              openFds: 1,
+              unlinked: false,
               atimeNs: 0n,
               mtimeNs: 0n,
               ctimeNs: 0n,
@@ -1468,6 +1531,9 @@ export class WasiPreview1Host {
             return okErrno(WASI_ESUCCESS);
           }
           if ((oflags & OFLAG_DIRECTORY) !== 0) return okErrno(WASI_ENOTDIR);
+          if (resolved.writable) {
+            resolved.node.openFds += 1;
+          }
           const fd = this.nextFd++;
           this.fds.set(fd, {
             kind: "file",
@@ -1570,12 +1636,14 @@ export class WasiPreview1Host {
           const existing = parentRes.parent.entries.get(parentRes.leaf);
           if (existing === undefined) return okErrno(WASI_ENOENT);
           if (existing.kind === "dir") return okErrno(WASI_EISDIR);
-          if (existing.kind === "file") {
-            this.outputTotalBytes -= existing.bytes.length;
-          }
           parentRes.parent.entries.delete(parentRes.leaf);
           refreshSortedNames(parentRes.parent);
-          if (this.outputInodes > 0) this.outputInodes -= 1;
+          if (existing.kind === "file") {
+            existing.unlinked = true;
+            this.reclaimFileNodeIfFinal(existing);
+          } else {
+            if (this.outputInodes > 0) this.outputInodes -= 1;
+          }
           return okErrno(WASI_ESUCCESS);
         },
       };
@@ -1630,6 +1698,10 @@ export class WasiPreview1Host {
           if (!newParent.ok) return okErrno(newParent.errno);
           const srcNode = oldParent.parent.entries.get(oldParent.leaf);
           if (srcNode === undefined) return okErrno(WASI_ENOENT);
+          if (oldParent.parent === newParent.parent && oldParent.leaf === newParent.leaf) {
+            // Self-rename is a no-op; never adjust byte or inode quotas.
+            return okErrno(WASI_ESUCCESS);
+          }
           if (srcNode.kind === "dir" && isDirAncestor(srcNode, newParent.parent)) {
             return okErrno(WASI_EINVAL);
           }
@@ -1639,9 +1711,11 @@ export class WasiPreview1Host {
             if (dstNode.kind !== "dir" && srcNode.kind === "dir") return okErrno(WASI_ENOTDIR);
             if (dstNode.kind === "dir" && dstNode.entries.size > 0) return okErrno(WASI_ENOTEMPTY);
             if (dstNode.kind === "file") {
-              this.outputTotalBytes -= dstNode.bytes.length;
+              dstNode.unlinked = true;
+              this.reclaimFileNodeIfFinal(dstNode);
+            } else {
+              if (this.outputInodes > 0) this.outputInodes -= 1;
             }
-            if (this.outputInodes > 0) this.outputInodes -= 1;
           }
           oldParent.parent.entries.delete(oldParent.leaf);
           refreshSortedNames(oldParent.parent);

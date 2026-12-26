@@ -1,0 +1,137 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "zero",
+      "buffers": {},
+      "params": {
+        "x": 0
+      },
+      "returns": {
+        "count": 64
+      }
+    },
+    {
+      "name": "one",
+      "buffers": {},
+      "params": {
+        "x": 1
+      },
+      "returns": {
+        "count": 0
+      }
+    },
+    {
+      "name": "odd_max",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "18446744073709551615"
+        }
+      },
+      "returns": {
+        "count": 0
+      }
+    },
+    {
+      "name": "two",
+      "buffers": {},
+      "params": {
+        "x": 2
+      },
+      "returns": {
+        "count": 1
+      }
+    },
+    {
+      "name": "twelve",
+      "buffers": {},
+      "params": {
+        "x": 12
+      },
+      "returns": {
+        "count": 2
+      }
+    },
+    {
+      "name": "bit8",
+      "buffers": {},
+      "params": {
+        "x": 768
+      },
+      "returns": {
+        "count": 8
+      }
+    },
+    {
+      "name": "bit16",
+      "buffers": {},
+      "params": {
+        "x": 327680
+      },
+      "returns": {
+        "count": 16
+      }
+    },
+    {
+      "name": "bit31",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "2147483648"
+        }
+      },
+      "returns": {
+        "count": 31
+      }
+    },
+    {
+      "name": "bit32",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "4294967296"
+        }
+      },
+      "returns": {
+        "count": 32
+      }
+    },
+    {
+      "name": "bit48",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "281474976710656"
+        }
+      },
+      "returns": {
+        "count": 48
+      }
+    },
+    {
+      "name": "bit62",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "4611686018427387904"
+        }
+      },
+      "returns": {
+        "count": 62
+      }
+    },
+    {
+      "name": "bit63",
+      "buffers": {},
+      "params": {
+        "x": {
+          "u64": "9223372036854775808"
+        }
+      },
+      "returns": {
+        "count": 63
+      }
+    }
+  ]
+}

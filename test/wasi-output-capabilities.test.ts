@@ -340,6 +340,106 @@ test("fs-write preopens /output at fd 4, enforces 64 MiB / 256 inode quotas, and
   }
 });
 
+test("security regressions: open-file unlink keeps byte/inode quota until close, and self-rename does not refund quota", () => {
+  const host = new WasiPreview1Host({ grants: ["fs-write"] });
+  const mem = new Uint8Array(65536);
+  const putStr = (off: number, s: string): number => {
+    const b = Buffer.from(s, "utf8");
+    mem.set(b, off);
+    return b.length;
+  };
+  const call = (fn: string, args: ReturnType<typeof i32Val>[]): number => {
+    const hf = host.makeHostFunc(fn);
+    assert.ok(hf !== null);
+    const r = hf.call(args, mem);
+    assert.equal(r.ok, true);
+    return r.ok ? (r.values[0]!.a >>> 0) : -1;
+  };
+
+  try {
+    // 1. Create a 40 MiB file, self-rename it repeatedly: quota must NOT drop or allow exceeding 64 MiB!
+    const aLen = putStr(0, "big.bin");
+    assert.equal(
+      call("path_open", [
+        i32Val(WASI_OUTPUT_FD),
+        i32Val(0),
+        i32Val(0),
+        i32Val(aLen),
+        i32Val(1 | 8),
+        i64Val(0x42, 0),
+        i64Val(0, 0),
+        i32Val(0),
+        i32Val(64),
+      ]),
+      0,
+    );
+    const fd1 = new DataView(mem.buffer).getUint32(64, true);
+    const fortyMiB = 40 * 1024 * 1024;
+    assert.equal(call("fd_filestat_set_size", [i32Val(fd1), i64Val(fortyMiB, 0)]), 0);
+    assert.equal(host.summary().outputBytesWritten, fortyMiB);
+    assert.equal(host.summary().outputInodesCreated, 1);
+
+    // Self-rename big.bin -> big.bin must be a no-op for accounting
+    for (let i = 0; i < 5; i++) {
+      assert.equal(
+        call("path_rename", [
+          i32Val(WASI_OUTPUT_FD),
+          i32Val(0),
+          i32Val(aLen),
+          i32Val(WASI_OUTPUT_FD),
+          i32Val(0),
+          i32Val(aLen),
+        ]),
+        0,
+      );
+    }
+    assert.equal(host.summary().outputBytesWritten, fortyMiB);
+    assert.equal(host.summary().outputInodesCreated, 1);
+
+    // 2. Unlink big.bin while fd1 is STILL open: 40 MiB and 1 inode remain charged until fd_close(fd1)!
+    assert.equal(call("path_unlink_file", [i32Val(WASI_OUTPUT_FD), i32Val(0), i32Val(aLen)]), 0);
+    assert.equal(host.summary().outputBytesWritten, fortyMiB);
+    assert.equal(host.summary().outputInodesCreated, 1);
+
+    // Creating a second file and trying to grow it to 30 MiB (40 + 30 > 64 MiB) MUST fail with WASI_EFBIG (22)!
+    const bLen = putStr(32, "second.bin");
+    assert.equal(
+      call("path_open", [
+        i32Val(WASI_OUTPUT_FD),
+        i32Val(0),
+        i32Val(32),
+        i32Val(bLen),
+        i32Val(1 | 8),
+        i64Val(0x42, 0),
+        i64Val(0, 0),
+        i32Val(0),
+        i32Val(68),
+      ]),
+      0,
+    );
+    const fd2 = new DataView(mem.buffer).getUint32(68, true);
+    assert.equal(call("fd_filestat_set_size", [i32Val(fd2), i64Val(30 * 1024 * 1024, 0)]), 22);
+
+    // While fd1 (unlinked) and fd2 (linked) are alive (2 inodes used), creating 255 more dirs must hit MAX_OUTPUT_INODES (256)
+    for (let i = 0; i < MAX_OUTPUT_INODES - 2; i++) {
+      const nLen = putStr(100, "x" + String(i));
+      assert.equal(call("path_create_directory", [i32Val(WASI_OUTPUT_FD), i32Val(100), i32Val(nLen)]), 0);
+    }
+    const extraLen = putStr(100, "x_over");
+    assert.equal(call("path_create_directory", [i32Val(WASI_OUTPUT_FD), i32Val(100), i32Val(extraLen)]), 51);
+
+    // Closing fd1 now reclaims BOTH its 40 MiB and its 1 inode!
+    assert.equal(call("fd_close", [i32Val(fd1)]), 0);
+    assert.equal(host.summary().outputBytesWritten, 0);
+    assert.equal(host.summary().outputInodesCreated, MAX_OUTPUT_INODES - 1);
+    assert.equal(call("fd_filestat_set_size", [i32Val(fd2), i64Val(30 * 1024 * 1024, 0)]), 0);
+    assert.equal(call("path_create_directory", [i32Val(WASI_OUTPUT_FD), i32Val(100), i32Val(extraLen)]), 0);
+    assert.equal(call("fd_close", [i32Val(fd2)]), 0);
+  } finally {
+    host.closeAll();
+  }
+});
+
 test("CLI zero trace --wasm --wasi-grant fs-write --output-dir exports /output safely and refuses symlinks or collisions", () => {
   if (process.platform !== "linux") return;
   const scratch = mkdtempSync(join(tmpdir(), "zero-wasi-pr6b-cli-"));
@@ -379,10 +479,19 @@ test("CLI zero trace --wasm --wasi-grant fs-write --output-dir exports /output s
     assert.equal(collide.status, 1);
     assert.equal((JSON.parse(collide.stdout) as { code: string }).code, "output-export-failed");
 
-    // 3. Negative: symlinked --output-dir fails closed before guest execution!
-    const symRes = runCli(["trace", "--wasm", wasmPath, "--wasi-grant", "fs-write", "--output-dir", symOut]);
-    assert.equal(symRes.status, 1);
-    assert.equal((JSON.parse(symRes.stdout) as { code: string }).code, "output-unavailable");
+    // 3. Negative: symlinked --output-dir (bare, with trailing '/', and with '/.') all fail closed!
+    for (const badOut of [symOut, symOut + "/", symOut + "/.", symOut + "///.//"]) {
+      const symRes = runCli(["trace", "--wasm", wasmPath, "--wasi-grant", "fs-write", "--output-dir", badOut]);
+      assert.equal(symRes.status, 1, `symlinked output dir "${badOut}" must be refused`);
+      assert.equal((JSON.parse(symRes.stdout) as { code: string }).code, "output-unavailable");
+    }
+
+    // 4. Negative: symlinked --fixture-dir with trailing '/' or '/.' also fails closed!
+    for (const badFix of [symOut + "/", symOut + "/."]) {
+      const symFix = runCli(["trace", "--wasm", wasmPath, "--wasi-grant", "fs-write", "--fixture-dir", badFix]);
+      assert.equal(symFix.status, 1, `symlinked fixture dir "${badFix}" must be refused`);
+      assert.equal((JSON.parse(symFix.stdout) as { code: string }).code, "fixture-unavailable");
+    }
   } finally {
     rmSync(scratch, { recursive: true, force: true });
   }

@@ -205,6 +205,7 @@ export {
   inspectMachoSignatureFlags,
   isSafeSeatbeltPath,
   parseDarwinGuestExecJson,
+  resolveDarwinGuestExecHelper,
   runDarwinPortableNative,
   type BuildSeatbeltResult,
   type DarwinRunOutcome,
@@ -251,6 +252,8 @@ export {
 export {
   WIN32_X64_BCRYPT_IAT_RVA,
   WIN32_X64_BCRYPT_IMPORTS,
+  WIN32_X64_WS2_32_IAT_RVA,
+  WIN32_X64_WS2_32_IMPORTS,
   WIN32_X64_KERNEL32_IMPORTS,
   WIN32_X64_LAYOUT,
   WIN32_X64_MAX_AUDITED_THUNK_BYTES,
@@ -286,6 +289,7 @@ export {
 export {
   ensureWin32GuestExecHelper,
   parseWin32GuestExecJson,
+  resolveWin32GuestExecHelper,
   runWin32Arm64PortableNative,
   runWin32PortableNative,
   type RunWin32PortableOptions,
@@ -295,6 +299,8 @@ export {
 export {
   WIN32_ARM64_BCRYPT_IAT_RVA,
   WIN32_ARM64_BCRYPT_IMPORTS,
+  WIN32_ARM64_WS2_32_IAT_RVA,
+  WIN32_ARM64_WS2_32_IMPORTS,
   WIN32_ARM64_BRK_WORD,
   WIN32_ARM64_KERNEL32_IMPORTS,
   WIN32_ARM64_LAYOUT,
@@ -332,3 +338,26 @@ export {
   type VerifyWin32Arm64AbiSeamResult,
   type Win32Arm64ChunkAudit,
 } from "./win32-arm64-abi-seam.ts";
+export {
+  QUALIFY_CATALOG_RELATIVE_LAYOUT_ID,
+  QUALIFY_CATALOG_SCHEMA,
+  QUALIFY_CATALOG_VERIFIER_VERSION,
+  qualifyCatalog,
+  qualifyCatalogBundle,
+  type CatalogBundleQualification,
+  type CatalogQualificationReport,
+  type CatalogQualificationStatus,
+} from "./qualify-catalog.ts";
+export {
+  XPLAT_CLI_EXIT_OK,
+  XPLAT_CLI_EXIT_REFUSED,
+  XPLAT_CLI_EXIT_USAGE,
+  runXplatAbiCommand,
+  runXplatPackCommand,
+  runXplatQualifyCommand,
+  runXplatRunCommand,
+  runXplatTestCommand,
+  runXplatVerifyCommand,
+  runXplatVerifyImageCommand,
+  type XplatCliOutcome,
+} from "./cli-xplat.ts";
