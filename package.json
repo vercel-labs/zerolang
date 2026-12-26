@@ -1,6 +1,6 @@
 {
   "name": "zerolang",
-  "version": "0.18.1",
+  "version": "0.18.2",
   "private": true,
   "description": "Machine code tools and conventions",
   "license": "Apache-2.0",
@@ -33,6 +33,8 @@
     "bench:hex": "node bench/hex-regression-check.ts",
     "test:prove:node": "ZERO_REQUIRE_Z3=1 ZERO_REQUIRE_BITWUZLA=1 node scripts/prove-shard.ts",
     "test:prove:strict": "ZERO_REQUIRE_Z3=1 ZERO_REQUIRE_BITWUZLA=1 ZERO_BIN=dist/zero node scripts/prove-shard.ts",
+    "test:prove:catalog:node": "ZERO_REQUIRE_Z3=1 node scripts/catalog-prove-shard.ts",
+    "test:prove:catalog:strict": "ZERO_REQUIRE_Z3=1 ZERO_BIN=dist/zero node scripts/catalog-prove-shard.ts",
     "test:prove": "pnpm run test:prove:node && pnpm run test:prove:strict",
     "test:prove:stability": "node scripts/prove-stability-gate.ts",
     "test:verify": "pnpm run build && node --test test/verify.test.ts && ZERO_BIN=dist/zero node --test test/verify.test.ts",
