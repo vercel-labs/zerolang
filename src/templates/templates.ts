@@ -45,6 +45,8 @@ export type Template = {
    * container: an ELF64 header and its program headers, never an instruction.
    */
   header_hex: string;
+  /** Optional zero-padded header length (e.g. `0x1000` to zero-initialize a `.rodata` descriptor at `0x0f00`). */
+  header_pad_bytes?: number;
   /** File offset where the pinned startup envelope is copied, or null when unpinned. */
   envelope_offset: number | null;
   /** The pinned startup envelope bytes in hex, copied verbatim, or null when unpinned. */
@@ -944,6 +946,12 @@ const ELF64_ARM64_BTI_GATED_HEADER = ELF64_ARM64_NEON_BTI_HEADER.replace(
   "0060: 00 10 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; filesz 0x1000, memsz 0x1000 (includes 0x0f00 feature table)",
 );
 
+const ELF64_GATED_CET_LEAF = [
+  "0000: f3 0f 1e fa          ; endbr64",
+  "0004: 48 89 f0             ; mov rax, rsi",
+  "0007: c3                   ; ret",
+].join("\n");
+
 const ELF64_PIE_GATED_ENVELOPE = formatHexLines(PIE_GATED_ENVELOPE_HEX);
 const ELF64_PIE_GATED_CET_ENVELOPE = formatHexLines(PIE_GATED_CET_ENVELOPE_HEX);
 const ELF64_ARM64_PIE_GATED_ENVELOPE = formatHexLines(ARM64_PIE_GATED_ENVELOPE_HEX);
@@ -1152,11 +1160,12 @@ export const TEMPLATES: readonly Template[] = [
     name: "elf64-pie-gated",
     target: X86_64_ARCH.id,
     summary: "a table-driven CPUID/XGETBV-gated static PIE ELF64 image reading pinned required_features_mask from .rodata at 0x0f00 with leaf_main at 0x1300",
-    abi: "zerolang-leaf-v1",
+    abi: "zerolang-simd-v1",
     range_id: "leaf_main",
     file_offset: 0x1300,
     capacity: 3328,
     header_hex: ELF64_GATED_HEADER,
+    header_pad_bytes: 0x1000,
     envelope_offset: 0x1000,
     envelope_hex: ELF64_PIE_GATED_ENVELOPE,
     image_size: 0x2000,
@@ -1170,15 +1179,16 @@ export const TEMPLATES: readonly Template[] = [
     name: "elf64-pie-gated-cet",
     target: X86_64_ARCH.id,
     summary: "a CET-hardened table-driven CPUID/XGETBV-gated static PIE ELF64 image reading required_features_mask from .rodata at 0x0f00 with leaf_main at 0x1300",
-    abi: "zerolang-leaf-v1",
+    abi: "zerolang-simd-v1",
     range_id: "leaf_main",
     file_offset: 0x1300,
     capacity: 3328,
     header_hex: ELF64_GATED_CET_HEADER,
+    header_pad_bytes: 0x1000,
     envelope_offset: 0x1000,
     envelope_hex: ELF64_PIE_GATED_CET_ENVELOPE,
     image_size: 0x2000,
-    leaf_hex: ELF64_AVX2_CET_LEAF,
+    leaf_hex: ELF64_GATED_CET_LEAF,
     starter: "returns the input length",
     intent: ELF64_INTENT,
     tests: ELF64_TESTS,
@@ -1188,11 +1198,12 @@ export const TEMPLATES: readonly Template[] = [
     name: "elf64-pie-gated-arm64",
     target: AARCH64_ARCH.id,
     summary: "a table-driven AT_HWCAP/SVE-VL-gated Linux AArch64 static PIE ELF64 image reading pinned feature/VL masks from .rodata at 0x0f00 with leaf_main at 0x1200",
-    abi: "zerolang-leaf-arm64-v1",
+    abi: "zerolang-neon-arm64-v1",
     range_id: "leaf_main",
     file_offset: 0x1200,
     capacity: 3584,
     header_hex: ELF64_ARM64_GATED_HEADER,
+    header_pad_bytes: 0x1000,
     envelope_offset: 0x1000,
     envelope_hex: ELF64_ARM64_PIE_GATED_ENVELOPE,
     image_size: 0x2000,
@@ -1206,11 +1217,12 @@ export const TEMPLATES: readonly Template[] = [
     name: "elf64-pie-bti-gated-arm64",
     target: AARCH64_ARCH.id,
     summary: "a BTI/PAC-hardened table-driven AT_HWCAP/SVE-VL-gated Linux AArch64 static PIE ELF64 image reading pinned feature/VL masks from .rodata at 0x0f00 with leaf_main at 0x1200",
-    abi: "zerolang-leaf-arm64-v1",
+    abi: "zerolang-neon-arm64-v1",
     range_id: "leaf_main",
     file_offset: 0x1200,
     capacity: 3584,
     header_hex: ELF64_ARM64_BTI_GATED_HEADER,
+    header_pad_bytes: 0x1000,
     envelope_offset: 0x1000,
     envelope_hex: ELF64_ARM64_PIE_BTI_GATED_ENVELOPE,
     image_size: 0x2000,
@@ -1247,7 +1259,13 @@ export function templateHeader(template: Template): number[] | null {
   if (parsed.ok === false) {
     return null;
   }
-  return parsed.bytes;
+  const bytes = parsed.bytes;
+  if (template.header_pad_bytes !== undefined && bytes.length < template.header_pad_bytes) {
+    const padded = bytes.slice();
+    while (padded.length < template.header_pad_bytes) padded.push(0);
+    return padded;
+  }
+  return bytes;
 }
 
 /** The pinned startup envelope bytes a template copies, or null when absent or invalid hex. */

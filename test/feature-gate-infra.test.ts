@@ -8,18 +8,21 @@ import { test } from "node:test";
 import { AARCH64_ARCH, X86_64_ARCH } from "../src/arch/descriptor.ts";
 import { collectHostFeatures } from "../src/host/cpu-features.ts";
 import { DEFAULT_LIMITS, guestBinaryPath, runGuest } from "../src/host/guest-exec.ts";
-import { TEMPLATES } from "../src/templates/templates.ts";
+import { TEMPLATES, templateHeader } from "../src/templates/templates.ts";
 import { profileById } from "../src/verify/index.ts";
 import { LEAF_ARM64_PROFILE } from "../src/verify/isa-arm64.ts";
+import { runCli } from "./harness.ts";
 
 const AVX2_PROFILE = profileById("zerolang-avx2-v1")!;
 import {
+  ARM64_PIE_BTI_GATED_ENVELOPE_BYTES,
+  ARM64_PIE_BTI_GATED_ENVELOPE_SHA256,
+  ARM64_PIE_GATED_ENVELOPE_BYTES,
+  ARM64_PIE_GATED_ENVELOPE_SHA256,
   GATED_ENVELOPE_DESCRIPTOR_VA,
   isPinnedEnvelopeDigest,
   PIE_GATED_CET_ENVELOPE_SHA256,
   PIE_GATED_ENVELOPE_SHA256,
-  ARM64_PIE_GATED_ENVELOPE_SHA256,
-  ARM64_PIE_BTI_GATED_ENVELOPE_SHA256,
   verifyElf,
 } from "../src/verify/elf.ts";
 import {
@@ -331,4 +334,86 @@ test("four pinned table-driven gated envelopes verify .rodata masks, reject miss
     ranges: armRange(hexBytes(armBtiLeaf).length),
   });
   assert.equal(armBtiVer.ok, true, `${armBtiVer.code}: ${armBtiVer.message}`);
+});
+
+test("AArch64 gated envelopes branch to fail_126 on missing feature and shift RDVL x17 (not x9) for SVE VL check", () => {
+  const readWord = (bs: readonly number[], wordIdx: number): number =>
+    ((bs[wordIdx * 4]! | (bs[wordIdx * 4 + 1]! << 8) | (bs[wordIdx * 4 + 2]! << 16) | (bs[wordIdx * 4 + 3]! << 24)) >>> 0);
+
+  for (const [label, bytes, btiOffset] of [
+    ["elf64-pie-gated-arm64", ARM64_PIE_GATED_ENVELOPE_BYTES, 0],
+    ["elf64-pie-bti-gated-arm64", ARM64_PIE_BTI_GATED_ENVELOPE_BYTES, 1],
+  ] as const) {
+    const bneFailIdx = 46 + btiOffset;
+    const beqOkIdx = 49 + btiOffset;
+    const rdvlIdx = 50 + btiOffset;
+    const lsrIdx = 51 + btiOffset;
+    const bneOkIdx = 56 + btiOffset;
+    const failIdx = 57 + btiOffset;
+    const okIdx = 60 + btiOffset;
+
+    // 1. `b.ne fail_126` MUST land directly on `mov x0, #126` (`0xd2800fc0`), NOT `b.ne ok_body`!
+    const bneFailWord = readWord(bytes, bneFailIdx);
+    assert.equal(bneFailWord & 0xff00001f, 0x54000001, `${label}: expected b.ne at w[${String(bneFailIdx)}]`);
+    const bneFailDelta = (bneFailWord >>> 5) & 0x7ffff;
+    assert.equal(bneFailIdx + bneFailDelta, failIdx, `${label}: missing-feature b.ne must target fail_126`);
+    assert.equal(readWord(bytes, failIdx), 0xd2800fc0, `${label}: fail_126 must start with mov x0, #126`);
+
+    // 2. `b.eq ok_body` (no SVE required) and `b.ne ok_body` (SVE VL matched) MUST land on `mov x0, #0` (`ok_body`)!
+    const beqOkWord = readWord(bytes, beqOkIdx);
+    assert.equal(beqOkIdx + ((beqOkWord >>> 5) & 0x7ffff), okIdx, `${label}: non-SVE b.eq must target ok_body`);
+    const bneOkWord = readWord(bytes, bneOkIdx);
+    assert.equal(bneOkIdx + ((bneOkWord >>> 5) & 0x7ffff), okIdx, `${label}: SVE-matched b.ne must target ok_body`);
+    assert.equal(readWord(bytes, okIdx), 0xd2800000, `${label}: ok_body must start with mov x0, #0`);
+
+    // 3. SVE `rdvl x17, #1` (`0x04bf5031`) followed by `lsr x17, x17, #4` (`0xd344fe31`: Rn=17, Rd=17, NOT Rn=9)!
+    assert.equal(readWord(bytes, rdvlIdx), 0x04bf5031, `${label}: expected rdvl x17, #1`);
+    const lsrWord = readWord(bytes, lsrIdx);
+    assert.equal(lsrWord, 0xd344fe31, `${label}: expected lsr x17, x17, #4`);
+    assert.equal((lsrWord >>> 5) & 31, 17, `${label}: lsr source register must be x17`);
+    assert.equal(lsrWord & 31, 17, `${label}: lsr destination register must be x17`);
+  }
+});
+
+test("zero create --template initializes 0x0f00 descriptor to zeros and produces immediately verifiable gated images", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zl-create-gated-"));
+  try {
+    const bin = guestBinaryPath();
+    const inPath = join(dir, "in.bin");
+    writeFileSync(inPath, Uint8Array.from([1, 2, 3, 4, 5, 6, 7]));
+
+    for (const [name, target, isX64] of [
+      ["elf64-pie-gated", X86_64_ARCH.id, true],
+      ["elf64-pie-gated-cet", X86_64_ARCH.id, true],
+      ["elf64-pie-gated-arm64", AARCH64_ARCH.id, false],
+      ["elf64-pie-bti-gated-arm64", AARCH64_ARCH.id, false],
+    ] as const) {
+      const tpl = TEMPLATES.find((t) => t.name === name);
+      assert.ok(tpl !== undefined);
+      const hdr = templateHeader(tpl);
+      assert.ok(hdr !== null && hdr.length === 0x1000, `${name}: templateHeader must zero-pad through 0x1000`);
+      for (let i = 0; i < 16; i++) {
+        assert.equal(hdr[GATED_ENVELOPE_DESCRIPTOR_VA + i], 0, `${name}: descriptor byte ${String(i)} must be 0`);
+      }
+
+      const projDir = join(dir, name);
+      const cr = runCli(["create", projDir, "--template", name, "--target", target]);
+      assert.equal(cr.status, 0, `zero create ${name} failed: ${cr.stdout} ${cr.stderr}`);
+      const vr = runCli(["verify", "--project", projDir]);
+      assert.equal(vr.status, 0, `zero verify ${name} failed: ${vr.stdout} ${vr.stderr}`);
+
+      if (isX64 && bin !== "" && process.platform === "linux" && process.arch === "x64") {
+        const runOut = spawnSync(bin, ["--elf", join(projDir, "app"), "--stdin", inPath, "--allow-no-namespaces"], {
+          encoding: "utf8",
+        });
+        assert.equal(runOut.status, 0, `${name} live run failed: ${runOut.stdout} ${runOut.stderr}`);
+        const parsed = JSON.parse(runOut.stdout.trim()) as { ok: boolean; exit: number; stdout: string };
+        assert.equal(parsed.ok, true);
+        assert.equal(parsed.exit, 0, `${name} freshly created image must exit 0 (not 126)`);
+        assert.equal(parsed.stdout, "370a");
+      }
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
