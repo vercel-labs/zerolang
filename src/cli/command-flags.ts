@@ -53,6 +53,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["project-range", ["project", "add", "offset", "capacity", "kind", "compact", "no-compact"]],
   ["project-syscalls", ["project", "allow-syscalls", "compact", "no-compact"]],
   ["offset", ["project", "range", "file", "at", "expected", "new", "target", "wasm-features", "compact", "no-compact"]],
+  ["wasm-patch-check", ["wasm", "fingerprint", "replacement", "fallback-call-placeholder", "target"]],
 ]);
 
 /** Returns the known flags for `command` (without leading `--`), or `null` if self-checked. */

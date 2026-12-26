@@ -40,6 +40,7 @@ const EVALUATOR_COMMANDS: readonly string[] = [
   "verify-wasm-leaf",
   "verify-elf",
   "validate-wasm",
+  "wasm-patch-check",
   "run-leaf",
   "trace-leaf",
   "trace",
