@@ -241,14 +241,14 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
     if (!redCheck.ok) {
       return fail("verify-receipt-rejected-reduction", redCheck.message);
     }
-    const solvedQueriesArr = asArr(objGet(root, "solved_queries"));
-    const solvedQSha = asString(objGet(root, "solved_query_set_sha256"));
-    if (solvedQSha === null || solvedQueriesArr === null || solvedQueriesArr.length === 0) {
-      return fail(
-        "verify-receipt-no-solved-queries",
-        "receipt records zero solved solver queries (solved_query_set_sha256 or solved_queries empty); not a valid proof",
-      );
-    }
+  }
+  const solvedQueriesArr = asArr(objGet(root, "solved_queries"));
+  const solvedQSha = asString(objGet(root, "solved_query_set_sha256"));
+  if (solvedQSha === null || solvedQueriesArr === null || solvedQueriesArr.length === 0) {
+    return fail(
+      "verify-receipt-no-solved-queries",
+      "receipt records zero solved solver queries (solved_query_set_sha256 or solved_queries empty); not a valid proof",
+    );
   }
 
   const solverTrusted = asBool(objGet(root, "solver_trusted")) === true;

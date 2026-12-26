@@ -629,6 +629,53 @@ test("prove never issues a proof-like receipt without a solver and verify-receip
     );
     assert.equal(vZeroQueries.status, 1);
     assert.equal((JSON.parse(vZeroQueries.stdout) as { code: string }).code, "verify-receipt-no-solved-queries");
+
+    // 9. Negative: a validly HMAC-sealed SIDE_CHANNEL_PROVED receipt with zero solved queries is also rejected.
+    const scZeroQueries = makeSealedReceipt({
+      proof_mode: "side-channel",
+      verdict: "SIDE_CHANNEL_PROVED",
+      solved_query_set_sha256: null,
+      solved_queries: [],
+    });
+    const scZeroQueriesPath = join(tmpDir, "sc-zero-queries.receipt.json");
+    writeFileSync(scZeroQueriesPath, JSON.stringify(scZeroQueries), "utf8");
+    const vScZeroQueries = runZeroCli(
+      [
+        "--experimental=prove",
+        "verify-receipt",
+        "--receipt=" + scZeroQueriesPath,
+        "--hex=" + hexPath,
+        "--spec=" + specPath,
+      ],
+      envWithKey,
+    );
+    assert.equal(vScZeroQueries.status, 1);
+    assert.equal((JSON.parse(vScZeroQueries.stdout) as { code: string }).code, "verify-receipt-no-solved-queries");
+
+    // 10. Negative: `--mode side-channel --solver none` (even with zero Tier-2 obligations) must exit 1 UNPROVED.
+    const ctHex = join(FIXTURES, "ct_memeq.hex");
+    const ctSpec = join(FIXTURES, "ct_memeq.spec.json");
+    const ctHints = join(FIXTURES, "ct_memeq.x86_64.proof.json");
+    const ctContract = join(FIXTURES, "ct_memeq.contract.json");
+    const rScNone = runZeroCli(
+      [
+        "--experimental=prove",
+        "prove",
+        "--hex=" + ctHex,
+        "--spec=" + ctSpec,
+        "--hints=" + ctHints,
+        "--contract=" + ctContract,
+        "--mode=side-channel",
+        "--solver=none",
+      ],
+      envWithKey,
+    );
+    assert.equal(rScNone.status, 1, rScNone.stdout + rScNone.stderr);
+    const scNoneObj = JSON.parse(rScNone.stdout) as { ok: boolean; verdict: string; code: string; hint?: string };
+    assert.equal(scNoneObj.ok, false);
+    assert.equal(scNoneObj.verdict, "UNPROVED");
+    assert.equal(scNoneObj.code, "prove-no-solver");
+    assert.match(String(scNoneObj.hint), /z3/i);
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }

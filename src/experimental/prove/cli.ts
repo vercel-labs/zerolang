@@ -2619,8 +2619,25 @@ function prepareProve(
     };
   }
 
-  // Side-channel-only mode with zero Tier-2 SMT erasure obligations needs no SMT solver.
+  // Side-channel-only mode with zero Tier-2 SMT erasure obligations needs no SMT solver,
+  // unless the caller explicitly passed `--solver none` (which must never exit 0 as a proof).
   if (proofMode === "side-channel" && sideChannelOk !== null && sideChannelOk.tier2EraseObligations.length === 0) {
+    if (solverChoice === "none") {
+      return donePrep(
+        jsonOut(
+          EXIT_REFUSED,
+          JSON.stringify({
+            ok: false,
+            verdict: "UNPROVED",
+            code: "prove-no-solver",
+            proof_mode: proofMode,
+            profile: profile.id,
+            message: "no SMT solver ran (--solver none); refusing to emit a passing proof receipt",
+            hint: SOLVER_INSTALL_HINT,
+          }),
+        ),
+      );
+    }
     const codeHashBuf = Buffer.alloc(routineBytes.length);
     for (let i = 0; i < routineBytes.length; i++) codeHashBuf[i] = routineBytes[i] as number;
     const codeSha = "sha256:" + createHash("sha256").update(codeHashBuf).digest("hex");

@@ -887,7 +887,11 @@ test("linux-aarch64 disjoint_pairs: an empty span may alias inside the other spa
       "--experimental=prove", "prove", "--target", "linux-aarch64",
       "--hex", hexPath, "--spec", conditionalSpec, "--contract", contractPath, "--solver", "none",
     ]);
-    assert.equal(emitted.status, 0, emitted.stdout + emitted.stderr);
+    assert.equal(emitted.status, 1, emitted.stdout + emitted.stderr);
+    const emittedObj = JSON.parse(emitted.stdout) as { ok: boolean; verdict: string; code: string };
+    assert.equal(emittedObj.ok, false);
+    assert.equal(emittedObj.verdict, "UNPROVED");
+    assert.equal(emittedObj.code, "prove-no-solver");
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
   }
