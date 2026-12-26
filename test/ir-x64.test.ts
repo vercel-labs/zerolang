@@ -178,6 +178,15 @@ test("step2 exact vs havoc tier classification across scalar, partial-reg, contr
     { name: "ret", hex: "c3" },
     { name: "div rcx", hex: "48 f7 f1" },
     { name: "bt rax, 3", hex: "48 0f ba e0 03" },
+    { name: "mul rcx", hex: "48 f7 e1" },
+    { name: "imul rcx (1-op)", hex: "48 f7 e9" },
+    { name: "div ecx", hex: "f7 f1" },
+    { name: "div [rdi] (m64)", hex: "48 f7 37" },
+    { name: "idiv ecx", hex: "f7 f9" },
+    { name: "cdq", hex: "99" },
+    { name: "cqo", hex: "48 99" },
+    { name: "cwd", hex: "66 99" },
+    { name: "shlx rax, rcx, rdx", hex: "c4 e2 e9 f7 c1" },
   ];
 
   for (const fx of exactFixtures) {
@@ -197,8 +206,6 @@ test("step2 exact vs havoc tier classification across scalar, partial-reg, contr
     { name: "ucomiss xmm0, xmm1", hex: "0f 2e c1" },
     { name: "syscall", hex: "0f 05" },
     { name: "cpuid", hex: "0f a2" },
-    { name: "mul rcx", hex: "48 f7 e1" },
-    { name: "idiv ecx", hex: "f7 f9" },
     { name: "vpmaddubsw ymm0, ymm1, ymm2", hex: "c4 e2 75 04 c2" },
     { name: "bextr rax, rcx, rdx", hex: "c4 e2 e8 f7 c1" },
     { name: "bt [rdi], rsi", hex: "48 0f a3 37" },
