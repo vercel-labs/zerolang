@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { ROOT, runCli } from "./harness.ts";
@@ -8,6 +9,7 @@ import {
   HOST_ABI_SEALED,
   HOST_ABI_SLOTS,
   HOST_ABI_VERSION,
+  PORTABLE_CAT_ARM64,
   PORTABLE_ECHO_ARM64,
   PORTABLE_ECHO_X64,
   auditDarwinShimBudget,
@@ -155,4 +157,33 @@ test("All 7 promoted xplat-* commands answer --help and -h with exit 0 while kee
   assert.ok(packHelp.stdout.includes("--rodata <file>"));
   assert.ok(packHelp.stdout.includes("--rodata-hex <hex>"));
   assert.ok(packHelp.stdout.includes("--slots <csv>"));
+
+  // Regression (PR #1028 r5058780446): `--help` / `-h` passed as values to `--stdin` or `--arg`
+  // MUST execute the portable core rather than printing CLI help.
+  const tmp = mkdtempSync(join(tmpdir(), "zl-p15-help-val-"));
+  try {
+    const catHex = join(tmp, "cat-arm64.hex");
+    writeFileSync(catHex, PORTABLE_CAT_ARM64.hex, "utf8");
+    const runStdinHelp = runCli([
+      "xplat-run",
+      "--target",
+      "darwin-aarch64",
+      "--mode",
+      "emu",
+      "--file",
+      catHex,
+      "--slots",
+      PORTABLE_CAT_ARM64.allowedHostSlots.join(","),
+      "--stdin",
+      "--help",
+      "--arg",
+      "-h",
+    ]);
+    assert.equal(runStdinHelp.status, 0, runStdinHelp.stdout + runStdinHelp.stderr);
+    const parsed = JSON.parse(runStdinHelp.stdout) as { ok: boolean; stdout: string };
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.stdout, "--help");
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

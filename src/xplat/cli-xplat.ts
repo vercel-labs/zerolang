@@ -139,7 +139,12 @@ function helpOutcome(usageLine: string, flags: readonly string[]): XplatCliOutco
 
 function hasHelpFlag(args: readonly string[]): boolean {
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === "--help" || args[i] === "-h") return true;
+    const a = args[i]!;
+    if (a === "--") break;
+    if (a === "--help" || a === "-h") return true;
+    if (a.startsWith("--") && !XPLAT_BOOL_FLAGS.has(a) && !a.includes("=")) {
+      i += 1;
+    }
   }
   return false;
 }
