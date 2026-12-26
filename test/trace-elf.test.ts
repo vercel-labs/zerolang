@@ -389,3 +389,42 @@ test("P3.3 zero trace-elf: sym:<name>[@hitN], --predict pass/fail, delta step co
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("P3.3 zero trace-elf: tight AArch64 infinite loop stops on the CPU budget, not wall/instruction cap", () => {
+  const spinArm64 = [0x00, 0x00, 0x00, 0x14]; // b . (branch to self, infinite loop)
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-p33-cpu-"));
+  try {
+    const elfPath = join(dir, "spin.elf");
+    writeFileSync(elfPath, buildArm64ElfWithSymbols(spinArm64, [{ name: "_start", vaddr: 0x401000, size: 4 }]));
+
+    for (let i = 0; i < 3; i++) {
+      const start = Date.now();
+      const res = runZero([
+        "trace-elf",
+        "--elf", elfPath,
+        "--unverified",
+        "--cpu-ms", "50",
+        "--timeout-ms", "10000",
+      ]);
+      const wallMs = Date.now() - start;
+      assert.equal(res.status, 1, res.stdout + res.stderr);
+      const parsed = JSON.parse(res.stdout) as { code: string; outcome: string };
+      assert.equal(parsed.code, "trace-cpu-limit", "infinite loop must stop on the CPU limit, not wall/instruction cap");
+      assert.equal(parsed.outcome, "cpu-exceeded");
+      assert.ok(wallMs < 8000, `CPU limit must stop a spin far before the 10 s wall timeout (took ${String(wallMs)} ms)`);
+    }
+
+    // Direct API: a caller-supplied small cpuMs stops the debugger with outcome cpu-exceeded.
+    const direct = runTraceElf({
+      elfPath,
+      unverified: true,
+      cpuMs: 50,
+      timeoutMs: 10_000,
+    });
+    assert.equal(direct.ok, false);
+    assert.equal(direct.outcome, "cpu-exceeded");
+    assert.equal(direct.code, "trace-cpu-limit");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

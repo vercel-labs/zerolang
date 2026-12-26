@@ -169,7 +169,7 @@ export type GuestDebugReply = {
   readonly missingGrants?: readonly OperatorGrantId[];
   readonly arch: string;
   readonly backend: "guest-debug" | "arm64-emu";
-  readonly outcome: "returned" | "seccomp" | "timeout" | "fault" | "setup";
+  readonly outcome: "returned" | "seccomp" | "timeout" | "fault" | "setup" | "cpu-exceeded";
   readonly exitCode: number;
   readonly signal: number;
   readonly seccompSyscall: number | null;
@@ -1111,10 +1111,27 @@ export function runArm64DebugEmu(
   let seccompSyscallName: string | null = null;
   const MAX_INSNS = 2_000_000;
 
+  // Enforce the CPU budget with real process CPU time (process.cpuUsage), not wall clock,
+  // so a tight loop that stays under the wall timeout but burns CPU past the budget is
+  // still stopped. Sampled every few hundred instructions so the check itself is cheap.
+  const cpuBudgetUs = limits.cpuMs * 1000;
+  const cpuStart = process.cpuUsage();
+  let cpuExceeded = false;
+
   for (let iter = 0; iter < MAX_INSNS; iter++) {
-    if ((iter & 0x3ff) === 0 && Date.now() >= deadline) {
-      outcome = "timeout";
-      break;
+    if ((iter & 0x3ff) === 0) {
+      if (Date.now() >= deadline) {
+        outcome = "timeout";
+        break;
+      }
+      if (cpuBudgetUs > 0) {
+        const spent = process.cpuUsage(cpuStart);
+        if (spent.user + spent.system >= cpuBudgetUs) {
+          outcome = "cpu-exceeded";
+          cpuExceeded = true;
+          break;
+        }
+      }
     }
     const curPc = cpu.getPc();
     const curSp = cpu.getRegAddr(31, true);
