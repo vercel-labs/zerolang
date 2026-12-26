@@ -547,7 +547,7 @@ test("CLI tools, hex-index, trace, profile, fuzz, coverage, and prove enforce --
 
     // hex-index API + CLI: tail-call edges populate calls & called-by
     const hexText = toHexLines(mod);
-    const idxRes = buildHexIndex(hexText, hexPath, "wasm32", null, TAIL_FEATURES);
+    const idxRes = buildHexIndex(hexText, hexPath, "wasm32", null, false, TAIL_FEATURES);
     assert.equal(idxRes.ok, true);
     if (idxRes.ok) {
       const entryRoutine = idxRes.routines.find((r) => r.name === "entry");

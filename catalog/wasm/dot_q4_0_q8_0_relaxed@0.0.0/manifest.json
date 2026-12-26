@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "wasm/dot_q4_0_q8_0_relaxed",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:b15d27b496867a3b770b9982946ef5b941b71119be8b5163f03e9e27699ea085",
+    "intent.md": "sha256:8ce79985aa5fb7a97997f1665f06b263bba7ec8ed44f2112cc21929e95aa7975",
+    "src/wasm32/dot_q4_0_q8_0_relaxed.hex": "sha256:097eb8d97bb1e9c56b48a4b905aeb557216066a317f4c37cd837ab351d744266",
+    "tests/public.json": "sha256:5b8b2903870ea14c41a5ba481409ed360dc61edc8e6f81f334ecd8d337f3f1d9",
+    "wasm32/convention.md": "sha256:c39e13ee8908fc2060cdc1793f4339b64f9070a1edf9a48af056c63854fe01a1",
+    "wasm32/proof-card.md": "sha256:5ab6e4a56f4f3414972d6db20f692f5ea9fedfcb8c1c8a29c2d241d66511bf4e"
+  },
+  "bundle_digest": "sha256:72c21bb42090dc7c1b5bbd520210b3132fc717871f7ac5b2ff19794a9eaee179",
+  "tests_digest": "sha256:e63dc66fe833f7881f6c0fb35956bd89349fb26fd8b7c677b7421a10276ce235"
+}
