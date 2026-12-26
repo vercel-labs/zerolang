@@ -37,6 +37,7 @@ import {
   intVal,
   isInt,
   isPtr,
+  isSyntheticRoRegionId,
   markWritten,
   normalizeState,
   ptrBases,
@@ -1098,8 +1099,8 @@ function applyContractCall(
         if (regionLogicalId(baseA) !== regionLogicalId(baseB)) {
           continue;
         }
-        if (baseA !== baseB) {
-          if (!basesDeclaredDisjoint(callerContract, baseA, baseB)) {
+        if (baseA !== baseB || isSyntheticRoRegionId(baseA)) {
+          if (baseA === baseB || !basesDeclaredDisjoint(callerContract, baseA, baseB)) {
             return {
               ok: false,
               violation: badCall(
@@ -1282,9 +1283,11 @@ function applyContractCall(
         }
       }
       if (isStaticRoReturn && span !== null && span.lo >= 0 && !ret.nullable) {
-        // Include `ret.reg` so multi-return callees returning distinct `rodata` pointers
-        // with different guaranteed spans never collide on one region ID.
-        const staticRoId = "rodata#ret@" + String(insn.offset) + "_" + ret.reg;
+        // Dedupe synthetic static read-only regions by proven byte length rather than per call
+        // site so repeated `rodata`-returning calls do not grow `state.regions` quadratically
+        // across flow states. Distinct anonymous `rodata#ret` values are never proved disjoint by
+        // offset comparison, and unreferenced / excess regions are pruned and capped in
+        // `normalizeStateInPlace`.
         // Preserve argument-derived interior offset ranges (`[0, lenHi - span.lo]`):
         // when `sources` exist, give the synthetic read-only candidate length `lenHi`
         // (matching `offHi = lenHi - span.lo`, so `(lenHi - span.lo) + disp + width <= lenHi`
@@ -1292,7 +1295,8 @@ function applyContractCall(
         // offsets for disjointness checks on every argument-derived candidate).
         const baseStaticLen = sources.length > 0 ? lenHi : span.lo;
         if (Number.isFinite(baseStaticLen) && baseStaticLen >= span.lo) {
-          let staticLen = baseStaticLen;
+          const staticLen = baseStaticLen;
+          const staticRoId = "rodata#ret:" + String(staticLen);
           let existingIdx = -1;
           for (let ri = 0; ri < next.regions.length; ri++) {
             if (next.regions[ri]!.id === staticRoId) {
@@ -1300,19 +1304,7 @@ function applyContractCall(
               break;
             }
           }
-          if (existingIdx >= 0) {
-            const prev = next.regions[existingIdx]!;
-            staticLen = prev.lenLo < staticLen ? prev.lenLo : staticLen;
-            next.regions[existingIdx] = {
-              id: staticRoId,
-              lenLo: staticLen,
-              lenHi: staticLen,
-              writable: false,
-              related: false,
-              drivers: [],
-              baseAlign: 1,
-            };
-          } else {
+          if (existingIdx < 0) {
             next.regions.push({
               id: staticRoId,
               lenLo: staticLen,

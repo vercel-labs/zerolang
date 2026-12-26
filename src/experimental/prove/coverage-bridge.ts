@@ -538,8 +538,14 @@ export function buildProofCoverageOverlay(
     }
     const overlay = routineOverlays.get(matchedRoutine.range_id)!;
 
-    // Rule 3: profile !== smt-only and valid verdict check (SIDE_CHANNEL_PROVED still must pass
+    // Rule 3: profile !== smt-only, active solver ran, and valid verdict check (SIDE_CHANNEL_PROVED still must pass
     // spec binding, solver trust, non-cached check, and HMAC seal verification below!)
+    const receiptSolver = asString(objGet(root, "solver"));
+    const receiptSolverMode = asString(objGet(root, "solver_mode"));
+    if (receiptSolver === "none" || receiptSolverMode === "none") {
+      audits.push({ path: pPath, status: "rejected", reason: "no-solver-ran", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
+      continue;
+    }
     if (profile === "smt-only") {
       audits.push({ path: pPath, status: "rejected", reason: "smt-only-refused", matched_range_id: matchedRoutine.range_id, verdict, side_channel_proved: false });
       continue;

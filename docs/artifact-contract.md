@@ -106,6 +106,14 @@ There is no parallel source tree, no per-module hex directory, and no build step
 - A project's ranges are disjoint slots. Two ranges that overlap, or two ranges with the
   same name, are refused: a write through one range may not change a byte another
   range's receipt covers.
+- On WebAssembly targets (`wasm32-*`, `wasm64-*`), a range may declare `"kind": "data"`
+  alongside `"wasm_data_segment"` (0-based Data section index), `"segment_mode"` (`"active"`
+  or `"passive"`), optional `"access"` (`"read"` or `"read_write"`), and for active segments
+  `"memory_offset"` (and optional `"memory_index"`, default `0`). Passive segments omit or set
+  `"memory_offset": null`. `verifyProject` proves that the full `[file_offset, file_offset +
+  capacity)` span lies inside the decoded Data segment payload, never overlaps any decoded code
+  body, matches the segment mode and active constant initializer offset, respects declared
+  `memory_subregions`, and still runs whole-module `verifyWasmModuleLeaf`.
 - A range's capacity is bounded by the profile the project's `abi` names: the leaf
   profile (`zerolang-leaf-v1`) reserves a 128-byte slot, the v2 function profile
   (`zerolang-func-v2`) reserves 4096 bytes, the SIMD profile
@@ -1197,6 +1205,12 @@ An approved exception waives only the violation at the instruction it covers. `z
 keeps checking the rest of the range, so a violation the exception does not cover is
 reported and fails the range, and a range whose every violation is covered reports
 `waived` with the exceptions that waived them.
+
+`zero verify` also accepts `--jobs <N|auto>` (default `1`; `N` in `1..32` or `auto`) to
+verify independent non-waived authored ranges across worker threads. The parent retains a
+private copy of `app`, checks a post-join SHA-256 of the shared input buffer, and falls back
+to sequential verification on any refusal, worker failure, timeout, or integrity mismatch so
+results match `--jobs 1` byte-for-byte.
 
 A range is analyzed once. The spans its exceptions cover are indexed before that pass and
 looked up as the pass reaches each instruction, so the number of exceptions does not

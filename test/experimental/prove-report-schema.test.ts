@@ -320,15 +320,17 @@ test("frozen JSON Schema and validateProveReportV2 accept all live CLI report va
     return obj;
   };
 
-  // 1. EMITTED (--solver none)
+  // 1. UNPROVED (--solver none: emits VCs, explicitly unproved with nonzero exit)
   const emitted = runCli([
     "--experimental=prove", "prove",
     "--hex", wordHex, "--spec", wordSpec, "--hints", wordHints,
     "--solver", "none",
   ]);
-  assert.equal(emitted.status, 0);
-  const emittedObj = assertConforms("EMITTED", emitted.stdout);
-  assert.equal(emittedObj["verdict"], "EMITTED");
+  assert.equal(emitted.status, 1);
+  const emittedObj = assertConforms("UNPROVED", emitted.stdout);
+  assert.equal(emittedObj["ok"], false);
+  assert.equal(emittedObj["verdict"], "UNPROVED");
+  assert.equal(emittedObj["code"], "prove-no-solver");
   assert.equal(emittedObj["counterexample"], null);
 
   // 2. SIDE_CHANNEL_PROVED (side-channel-only without Tier-2 SMT)
@@ -562,8 +564,11 @@ test("JSON Schema and validateProveReportV2 accept full-mode v2 CT model receipt
       "--solver", "none",
       "--no-cache",
     ]);
-    assert.equal(r.status, 0, `${c.label}: ${r.stdout}\n${r.stderr}`);
+    assert.equal(r.status, 1, `${c.label}: ${r.stdout}\n${r.stderr}`);
     const parsed = JSON.parse(r.stdout) as Record<string, unknown>;
+    assert.equal(parsed["ok"], false);
+    assert.equal(parsed["verdict"], "UNPROVED");
+    assert.equal(parsed["code"], "prove-no-solver");
     assert.equal((parsed["side_channel"] as Record<string, unknown>)?.["model"], c.ctModel);
     const schemaErr = validateAgainstSchema(schema, schema, parsed, c.label);
     assert.equal(schemaErr, null, `${c.label} JSON Schema rejected valid v2 CT receipt: ${String(schemaErr)}`);

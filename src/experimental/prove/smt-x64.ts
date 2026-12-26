@@ -750,6 +750,7 @@ function irExprWidth(expr: IrExpr): number {
       return expr.gprWidth;
     case "bzhi":
     case "popcnt":
+    case "crc32":
     case "bitscan":
     case "bmiUnary":
       return expr.width;
@@ -1811,6 +1812,23 @@ function lowerIrExpr(
       }
       return terms[0] as string;
     }
+    case "crc32": {
+      const accRaw = lowerIrExpr(s, preFlags, tmps, expr.acc);
+      const srcRaw = lowerIrExpr(s, preFlags, tmps, expr.src);
+      if (accRaw === null || srcRaw === null) return null;
+      const accFull = bindBv(s, expr.width, accRaw);
+      let crc = expr.width === 64 ? bindBv(s, 32, "((_ extract 31 0) " + accFull + ")") : accFull;
+      const src = bindBv(s, expr.srcWidth, srcRaw);
+      // Exact IEEE CRC-32C (Castagnoli, reflected polynomial 0x82f63b78), LSB-first over srcWidth bits.
+      for (let i = 0; i < expr.srcWidth; i++) {
+        const sBit = "((_ extract " + String(i) + " " + String(i) + ") " + src + ")";
+        const cBit = "((_ extract 0 0) " + crc + ")";
+        const shifted = "(bvlshr " + crc + " #x00000001)";
+        const feedback = "(ite (= (bvxor " + cBit + " " + sBit + ") #b1) #x82f63b78 #x00000000)";
+        crc = bindBv(s, 32, "(bvxor " + shifted + " " + feedback + ")");
+      }
+      return expr.width === 64 ? "((_ zero_extend 32) " + crc + ")" : crc;
+    }
   }
 }
 
@@ -2252,6 +2270,7 @@ function applyCalleeSummary(
       pathSnapshot: st.path.slice(),
     });
   }
+  const x64PtrIntervals = new Map<string, { base: string; span: string; end: string }>();
   if (summary.implicitParams !== undefined) {
     const readImplicitSpan64 = (
       spanReg: string | null,
@@ -2312,6 +2331,9 @@ function applyCalleeSummary(
         preGoals.push(
           "(or (bvule " + endExpr + " " + calleeStackLo + ") (bvuge " + argTerm + " " + calleeRetHi + ") (= " + spanTerm + " " + bv64Int(0) + "))",
         );
+        if (ip.name !== undefined) {
+          x64PtrIntervals.set(ip.name, { base: argTerm, span: spanTerm, end: endExpr });
+        }
         if (ip.access === "read" || ip.access === "readwrite") {
           st.memAccesses.push({
             addr: argTerm,
@@ -2337,6 +2359,23 @@ function applyCalleeSummary(
           });
         }
       }
+    }
+  }
+  if (summary.disjointPairs !== undefined && summary.disjointPairs.length > 0) {
+    for (let i = 0; i < summary.disjointPairs.length; i++) {
+      const pair = summary.disjointPairs[i] as [string, string];
+      const a = x64PtrIntervals.get(pair[0]);
+      const b = x64PtrIntervals.get(pair[1]);
+      if (a === undefined || b === undefined) {
+        return {
+          ok: false,
+          code: "prove-callee-binding-mismatch",
+          message: `callee memory.disjoint_pairs references unbound pointer '${pair[0]}' or '${pair[1]}'`,
+        };
+      }
+      preGoals.push(
+        "(or (= " + a.span + " " + bv64Int(0) + ") (= " + b.span + " " + bv64Int(0) + ") (bvule " + a.end + " " + b.base + ") (bvule " + b.end + " " + a.base + "))",
+      );
     }
   }
   if (preCallSink !== null) {
@@ -11015,6 +11054,11 @@ export function emitCalleeSummaryEntailmentVcs(
     termBudget,
   };
   const cCtxPost: LowerCtx = { ...cCtxPre, curState: cPost.st, vars: new Map<string, string>() };
+  const cPreVars = new Map<string, string>();
+  for (const [rName, rVal] of cEntry.st.regs) {
+    cPreVars.set("__pre_" + rName, rVal);
+  }
+  const cCtxClaim: LowerCtx = { ...cCtxPre, curState: cPost.st, vars: cPreVars };
   const cPreLines: string[] = [];
   for (let i = 0; i < calleeSpec.requires.length; i++) {
     const rq = lowerExprChecked(calleeSpec.requires[i] as SpecExpr, cCtxPre);
@@ -11029,7 +11073,7 @@ export function emitCalleeSummaryEntailmentVcs(
   }
   const claimedParts: string[] = [];
   for (let i = 0; i < claimedCalleeEnsures.length; i++) {
-    const cl = lowerExprChecked(claimedCalleeEnsures[i] as SpecExpr, cCtxPost);
+    const cl = lowerExprChecked(claimedCalleeEnsures[i] as SpecExpr, cCtxClaim);
     if (cl === null) return { ok: false, code: "prove-callee-summary-unentailed", message: "cannot lower claimed callee summary ensures" };
     claimedParts.push(cl.term);
   }
