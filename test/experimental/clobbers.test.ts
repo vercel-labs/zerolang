@@ -377,4 +377,45 @@ test("clobbers fails closed on all 4 stack-restoration soundness traps (CFG orde
   assert.equal(r4bOk.complete, true);
   assert.deepEqual(r4bOk.callee_saved_restored, ["x19"]);
   assert.deepEqual(r4bOk.callee_saved_clobbered, []);
+
+  // (5a) ARM64 post-index `strb wzr, [sp], #16` invalidates saved x19 at [sp+0..sp+8) while leaving x20 at [sp+8..sp+16) intact.
+  const armStrbPost = runCli([
+    "--experimental=clobbers", "clobbers", "--target", "linux-aarch64",
+    "--hex", "f3 53 bf a9 33 00 80 d2 ff 07 01 38 ff 43 00 d1 f3 53 c1 a8 c0 03 5f d6",
+  ]);
+  assert.equal(armStrbPost.status, 0, armStrbPost.stdout + armStrbPost.stderr);
+  const r5a = JSON.parse(armStrbPost.stdout) as Rep;
+  assert.deepEqual(r5a.callee_saved_restored, ["x20"]);
+  assert.deepEqual(r5a.callee_saved_clobbered, ["x19"]);
+
+  // (5b) ARM64 post-index `strh wzr, [sp], #16` invalidates saved x19 at [sp+0..sp+8).
+  const armStrhPost = runCli([
+    "--experimental=clobbers", "clobbers", "--target", "linux-aarch64",
+    "--hex", "f3 53 bf a9 33 00 80 d2 ff 07 01 78 ff 43 00 d1 f3 53 c1 a8 c0 03 5f d6",
+  ]);
+  assert.equal(armStrhPost.status, 0, armStrhPost.stdout + armStrhPost.stderr);
+  const r5b = JSON.parse(armStrhPost.stdout) as Rep;
+  assert.deepEqual(r5b.callee_saved_restored, ["x20"]);
+  assert.deepEqual(r5b.callee_saved_clobbered, ["x19"]);
+
+  // (5c) ARM64 post-index `st1 {v0.16b}, [sp], #16` invalidates both x19 and x20 in [sp+0..sp+16).
+  const armSt1Post = runCli([
+    "--experimental=clobbers", "clobbers", "--target", "linux-aarch64",
+    "--hex", "f3 53 bf a9 33 00 80 d2 34 00 80 d2 e0 73 9f 4c ff 43 00 d1 f3 53 c1 a8 c0 03 5f d6",
+  ]);
+  assert.equal(armSt1Post.status, 0, armSt1Post.stdout + armSt1Post.stderr);
+  const r5c = JSON.parse(armSt1Post.stdout) as Rep;
+  assert.deepEqual(r5c.callee_saved_restored, []);
+  assert.deepEqual(r5c.callee_saved_clobbered, ["x19", "x20"]);
+
+  // (6) x86-64 memory POP `pop qword [rsp + 0]` (`8f 04 24`) computes destination AFTER incrementing RSP,
+  //     so it overwrites the saved `rbx` slot at `[-8, 0)`!
+  const x64PopMemPostInc = runCli([
+    "--experimental=clobbers", "clobbers",
+    "--hex", "53 50 bb 01 00 00 00 8f 04 24 5b c3",
+  ]);
+  assert.equal(x64PopMemPostInc.status, 0, x64PopMemPostInc.stdout + x64PopMemPostInc.stderr);
+  const r6 = JSON.parse(x64PopMemPostInc.stdout) as Rep;
+  assert.deepEqual(r6.callee_saved_restored, []);
+  assert.deepEqual(r6.callee_saved_clobbered, ["rbx"]);
 });

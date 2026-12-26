@@ -553,7 +553,11 @@ export function analyzeClobbers(
               dirtyAfterRestore.delete(rn);
               restoredThisInsn.push(rn);
             }
-          } else {
+          }
+          invalidateOverlapping(curSpDelta, curSpDelta + 8);
+          curSpDelta += 8;
+          if (!isRegPop) {
+            // x86-64 computes an RSP-based POP memory destination AFTER incrementing RSP.
             for (let m = 0; m < insn.memAccess.length; m++) {
               const acc = insn.memAccess[m]!;
               if (
@@ -570,8 +574,6 @@ export function analyzeClobbers(
               }
             }
           }
-          invalidateOverlapping(curSpDelta, curSpDelta + 8);
-          curSpDelta += 8;
         } else if (
           (insn.opName === "sub" || insn.opName === "add") &&
           insn.dstReg === "rsp" &&
@@ -655,6 +657,24 @@ export function analyzeClobbers(
               modifiedBeforeSave.add(rn);
               restoredRegs.delete(rn);
               dirtyAfterRestore.add(rn);
+            }
+          } else {
+            // Invalidate saved slots overlapped by any other store with SP writeback (e.g. strb/strh/st1).
+            for (let m = 0; m < insn.memAccess.length; m++) {
+              const acc = insn.memAccess[m]!;
+              if (
+                (acc.kind === "write" || acc.kind === "readwrite") &&
+                acc.base !== null &&
+                isSpName(arch, archNormalizeReg(arch, acc.base))
+              ) {
+                if (acc.index !== null || acc.width <= 0) {
+                  hasIndirectStoreOrAlias = true;
+                  savedSlots.length = 0;
+                } else {
+                  const wStart = isPre ? curSpDelta + (acc.disp - insn.immediate) : curSpDelta + acc.disp;
+                  invalidateOverlapping(wStart, wStart + acc.width);
+                }
+              }
             }
           }
           if (!isPre) {
