@@ -4210,9 +4210,15 @@ function emitWasmProofVcsImpl(
     return { ok: true };
   }
 
+  // Promote any FP NaN declarations/constraints created while lowering spec `lets` and `requires`
+  // directly into `baseHeader` / `preAsserts` so every VC (non-vacuity, pre-obligations, entry, AND cutpoint) inherits them.
+  for (let i = 0; i < entryState.extraDecls.length; i++) baseHeader.push(entryState.extraDecls[i] as string);
+  for (let i = 0; i < entryState.extraAsserts.length; i++) preAsserts.push(entryState.extraAsserts[i] as string);
+  entryState.extraDecls.length = 0;
+  entryState.extraAsserts.length = 0;
+
   // VC 0: Non-vacuity check (MUST be `sat`)
-  const nvLines: string[] = [...baseHeader, ...entryState.extraDecls];
-  for (let i = 0; i < entryState.extraAsserts.length; i++) nvLines.push("(assert " + (entryState.extraAsserts[i] as string) + ")");
+  const nvLines: string[] = [...baseHeader];
   for (let i = 0; i < preAsserts.length; i++) nvLines.push("(assert " + (preAsserts[i] as string) + ")");
   nvLines.push("(check-sat)");
   const nvPush = pushVc("vc_non_vacuity", "non_vacuity", nvLines);
@@ -4222,8 +4228,7 @@ function emitWasmProofVcsImpl(
   // appearing in spec.lets / spec.requires is defined under ONLY the prior premises (never assuming itself).
   for (let i = 0; i < preOblVcs.length; i++) {
     const po = preOblVcs[i] as { name: string; premises: string[]; goal: string };
-    const pLines: string[] = [...baseHeader, ...entryState.extraDecls];
-    for (let j = 0; j < entryState.extraAsserts.length; j++) pLines.push("(assert " + (entryState.extraAsserts[j] as string) + ")");
+    const pLines: string[] = [...baseHeader];
     for (let j = 0; j < po.premises.length; j++) pLines.push("(assert " + (po.premises[j] as string) + ")");
     pLines.push("(assert (not " + po.goal + "))");
     pLines.push("(check-sat)");

@@ -10254,9 +10254,15 @@ export function emitX64ProofVcs(
     return { ok: true };
   }
 
+  // Promote any FP NaN declarations/constraints created while lowering spec `lets` and `requires`
+  // directly into `baseHeader` / `preAsserts` so every VC (non-vacuity, safety, entry, AND cutpoint) inherits them.
+  for (let i = 0; i < entry.st.decls.length; i++) baseHeader.push(entry.st.decls[i] as string);
+  for (let i = 0; i < entry.st.path.length; i++) preAsserts.push(entry.st.path[i] as string);
+  entry.st.decls.length = 0;
+  entry.st.path.length = 0;
+
   // VC 0: Non-vacuity check (MUST be `sat`; never constrains fold counts to a fixed value)
-  const nvLines: string[] = [...baseHeader, ...entry.st.decls];
-  for (let i = 0; i < entry.st.path.length; i++) nvLines.push("(assert " + (entry.st.path[i] as string) + ")");
+  const nvLines: string[] = [...baseHeader];
   for (let i = 0; i < preAsserts.length; i++) nvLines.push("(assert " + (preAsserts[i] as string) + ")");
   for (let i = 0; i < foldNonVacuityAxioms.length; i++) nvLines.push("(assert " + (foldNonVacuityAxioms[i] as string) + ")");
   nvLines.push("(check-sat)");
@@ -10267,8 +10273,7 @@ export function emitX64ProofVcs(
   for (let i = 0; i < pendingSafetyVcs.length; i++) {
     const sv = pendingSafetyVcs[i]!;
     const asserts = sv.asserts !== null ? sv.asserts : preAsserts;
-    const lines: string[] = [...baseHeader, ...entry.st.decls];
-    for (let j = 0; j < entry.st.path.length; j++) lines.push("(assert " + (entry.st.path[j] as string) + ")");
+    const lines: string[] = [...baseHeader];
     for (let k = 0; k < asserts.length; k++) lines.push("(assert " + (asserts[k] as string) + ")");
     if (sv.includeFolds) {
       for (let k = 0; k < foldAxioms.length; k++) lines.push("(assert " + (foldAxioms[k] as string) + ")");

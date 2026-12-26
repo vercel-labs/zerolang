@@ -127,7 +127,7 @@ test("P4.3b WebAssembly scalar & SIMD128 FP lowering: exact IEEE-754 proofs, neg
       returns: [{ name: "r", sort: "f32" }],
       requires: [{ op: "fp_is_nan", x: { op: "param", name: "a" } }],
       ensures: [
-        { op: "fp_bit_eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "f32", v: 0x7fc00000 } },
+        { op: "fp_bit_eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "f32", v: "0x7fc00000" } },
       ],
     }),
     null,
@@ -214,8 +214,8 @@ test("P4.3b WebAssembly scalar & SIMD128 FP lowering: exact IEEE-754 proofs, neg
       params: [{ name: "a", kind: "float", sort: "f32" }],
       returns: [{ name: "r", sort: "u32" }],
       requires: [
-        { op: "fp_ge", a: { op: "param", name: "a" }, b: { op: "lit", sort: "f32", v: 0x00000000 } }, // >= 0.0
-        { op: "fp_le", a: { op: "param", name: "a" }, b: { op: "lit", sort: "f32", v: 0x42c80000 } }, // <= 100.0
+        { op: "fp_ge", a: { op: "param", name: "a" }, b: { op: "lit", sort: "f32", v: "0x00000000" } }, // >= 0.0
+        { op: "fp_le", a: { op: "param", name: "a" }, b: { op: "lit", sort: "f32", v: "0x42c80000" } }, // <= 100.0
       ],
       ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "result", name: "r" } }],
     }),
@@ -510,7 +510,7 @@ test("P4.3b security regressions: ARM64 fminnm/fmaxnm sNaN returns NaN (not fini
   //    NEON   fminnm v0.4s, v0.4s, v1.4s: 0x4ea1c400 -> [0x00, 0xc4, 0xa1, 0x4e]
   //    NEON   fmaxnm v0.4s, v0.4s, v1.4s: 0x4e21c400 -> [0x00, 0xc4, 0x21, 0x4e]
   const f64SNaN = "0x7ff0000000000001"; // quiet bit 51 == 0 -> signaling NaN
-  const f32SNaN = 0x7f800001;           // quiet bit 22 == 0 -> signaling NaN
+  const f32SNaN = "0x7f800001";         // quiet bit 22 == 0 -> signaling NaN (hex string = raw IEEE-754 bits)
 
   const snanFiniteF64Spec = parseAndValidateSpec(
     JSON.stringify({
