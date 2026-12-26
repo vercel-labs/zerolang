@@ -42,7 +42,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["search", ["file", "target", "base", "query", "text", "label", "mnemonic", "op", "bytes", "reg", "register", "syscall", "calls", "called-by", "comment", "reads-mem", "writes-mem", "limit", "context", "wasm-features", "raw", "compact"]],
   ["slice", ["file", "target", "base", "routine", "label", "lines", "range", "offset", "bytes", "context", "with-disasm", "wasm-features", "raw", "compact"]],
   ["lsp", ["target"]],
-  ["profile", ["file", "perf-input", "load-va", "top", "wasm", "invoke", "source", "stdin", "stdin-hex", "fuel", "timeout-ms", "max-memory", "max-depth", "arg", "wasm-features", "sched-input", "worker-filter", "stall-threshold-us", "layout-check", "layout-input", "layout-offsets", "repeats", "threshold-pct", "target", "no-namespaces"]],
+  ["profile", ["file", "perf-input", "load-va", "top", "wasm", "invoke", "source", "stdin", "stdin-hex", "fuel", "timeout-ms", "max-memory", "max-depth", "arg", "argv", "fixture-dir", "wasi-test-seed", "stdout-cap", "stderr-cap", "wasm-features", "sched-input", "worker-filter", "stall-threshold-us", "layout-check", "layout-input", "layout-offsets", "repeats", "threshold-pct", "target", "no-namespaces"]],
   ["pack", ["file", "out", "executable", "compact", "no-compact"]],
   ["skills", ["all"]],
   ["host-features", []],
