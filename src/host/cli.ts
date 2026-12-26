@@ -1248,9 +1248,11 @@ type ElfOutput = {
 };
 
 const ELF_USAGE: readonly string[] = [
-  "  run-elf --elf FILE [--project DIR] [--argv VALUE]... [--stdin FILE | --stdin-hex HEX]",
-  "          [--fixture-dir DIR] [--output-dir DIR] [--grant core-ext|ipc|threads]",
-  "          [--allow-syscalls LIST|elf-static] [--source FILE]",
+  "  run-elf --elf FILE [--project DIR] [--layout auto|envelope|standalone]",
+  "          [--argv VALUE]... [--stdin FILE | --stdin-hex HEX]",
+  "          [--fixture-dir DIR] [--output-dir DIR]",
+  "          [--net none|loopback|loopback-port=G[:H]] [--max-fds N] [--ready-file FILE] [--ready-timeout-ms N]",
+  "          [--grant core-ext|ipc|threads|fs-rw|net] [--allow-syscalls LIST|elf-static] [--source FILE]",
   "          [--max-bss-bytes N] [--max-code N] [--max-input N] [--stack-bytes N]",
   "          [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--stdout-cap N] [--timings] [--json]",
   "          [--break-offset OFF] [--watch-addr ADDR:LEN:RW], up to four slots",
@@ -1272,6 +1274,11 @@ export type ElfOptions = {
   stdin: Uint8Array;
   fixtureDir: string | null;
   outputDir: string | null;
+  net: string;
+  maxFds: number | null;
+  readyFile: string | null;
+  readyTimeoutMs: number | null;
+  layout: "auto" | "envelope" | "standalone";
   allowSyscalls: string;
   allowSyscallsExplicit: boolean;
   grants: OperatorGrantId[];
@@ -1318,6 +1325,11 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     stdin: new Uint8Array(0),
     fixtureDir: null,
     outputDir: null,
+    net: "none",
+    maxFds: null,
+    readyFile: null,
+    readyTimeoutMs: null,
+    layout: "auto",
     allowSyscalls: DEFAULT_SYSCALLS,
     allowSyscallsExplicit: false,
     grants: [],
@@ -1402,6 +1414,38 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
       options.fixtureDir = value;
     } else if (flag === "--output-dir") {
       options.outputDir = value;
+    } else if (flag === "--net") {
+      const okNet =
+        value === "none" ||
+        value === "loopback" ||
+        /^loopback-port=[1-9][0-9]{0,4}(:[0-9]{1,5})?$/.test(value);
+      if (!okNet) {
+        return {
+          options: null,
+          error: "usage",
+          detail: "--net must be none, loopback, or loopback-port=<guest_port>[:<host_port>]",
+        };
+      }
+      options.net = value;
+    } else if (flag === "--max-fds") {
+      const parsedFds = Number(value);
+      if (!Number.isInteger(parsedFds) || parsedFds < 8 || parsedFds > 1024) {
+        return { options: null, error: "usage", detail: "--max-fds must be an integer in [8, 1024]" };
+      }
+      options.maxFds = parsedFds;
+    } else if (flag === "--ready-file") {
+      options.readyFile = value;
+    } else if (flag === "--ready-timeout-ms") {
+      const parsedMs = Number(value);
+      if (!Number.isInteger(parsedMs) || parsedMs < 50 || parsedMs > 120_000) {
+        return { options: null, error: "usage", detail: "--ready-timeout-ms must be an integer in [50, 120000]" };
+      }
+      options.readyTimeoutMs = parsedMs;
+    } else if (flag === "--layout") {
+      if (value !== "auto" && value !== "envelope" && value !== "standalone") {
+        return { options: null, error: "usage", detail: "--layout must be auto, envelope, or standalone" };
+      }
+      options.layout = value;
     } else if (flag === "--allow-syscalls") {
       options.allowSyscalls = value;
       options.allowSyscallsExplicit = true;
@@ -1411,18 +1455,18 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
       for (let ti = 0; ti < tokens.length; ti++) {
         const tok = tokens[ti]!.trim();
         if (tok === "") continue;
-        if (tok !== "core-ext" && tok !== "ipc" && tok !== "threads") {
+        if (tok !== "core-ext" && tok !== "ipc" && tok !== "threads" && tok !== "fs-rw" && tok !== "net") {
           return {
             options: null,
             error: "usage",
-            detail: "unsupported --grant '" + tok + "' (expected core-ext, ipc, or threads)",
+            detail: "unsupported --grant '" + tok + "' (expected core-ext, ipc, threads, fs-rw, or net)",
           };
         }
         if (options.grants.indexOf(tok) < 0) options.grants.push(tok);
         added += 1;
       }
       if (added === 0) {
-        return { options: null, error: "usage", detail: "--grant requires one of: core-ext, ipc, threads" };
+        return { options: null, error: "usage", detail: "--grant requires one of: core-ext, ipc, threads, fs-rw, net" };
       }
     } else if (flag === "--source") {
       if (readText(value) === null) return { options: null, error: "source-unreadable", detail: value };
@@ -1562,6 +1606,29 @@ function runElfCommand(args: readonly string[]): number {
     }
   }
 
+  if (options.net !== "none" && options.maxFds !== null && options.maxFds > 32) {
+    process.stderr.write(
+      JSON.stringify({
+        ok: false,
+        error: "bad-limit",
+        detail: "--max-fds must be <= 32 when --net is active",
+        usage: ELF_USAGE,
+      }) + "\n",
+    );
+    return EXIT_USAGE;
+  }
+  if (options.net !== "none" && !options.requireNamespaces) {
+    process.stderr.write(
+      JSON.stringify({
+        ok: false,
+        error: "net-requires-namespaces",
+        detail: "--net requires unprivileged namespaces and cannot be combined with --allow-no-namespaces",
+        usage: ELF_USAGE,
+      }) + "\n",
+    );
+    return EXIT_USAGE;
+  }
+
   let verified: boolean = false;
   const projectDir: string | null = options.projectDir;
   if (!options.unverified) {
@@ -1583,8 +1650,18 @@ function runElfCommand(args: readonly string[]): number {
      * project is named by the caller and never read from beside the image: an image must
      * not supply the ranges that decide whether it passes. */
     const image: number[] = Array.from(options.elf as Uint8Array);
+    const loadedPre = loadProject(projectDir);
+    const resolvedLayout: "envelope" | "standalone" | undefined =
+      options.layout !== "auto"
+        ? options.layout
+        : loadedPre.ok &&
+            loadedPre.project.file.abi === "zerolang-func-v2" &&
+            loadedPre.project.file.ranges.length > 0
+          ? "standalone"
+          : undefined;
     const verdict: ElfProjectVerdict = verifyElfAgainstProject(image, projectDir, {
       maxBssBytes: options.maxBssBytes,
+      layout: resolvedLayout,
     });
     if (verdict.status === "usage") {
       process.stderr.write(JSON.stringify({ ok: false, error: "usage", detail: verdict.message, usage: ELF_USAGE }) + "\n");
@@ -1610,6 +1687,12 @@ function runElfCommand(args: readonly string[]): number {
     const operatorGrants: OperatorGrantId[] = options.grants.slice();
     if (options.fixtureDir !== null && operatorGrants.indexOf("fs-ro") < 0) {
       operatorGrants.push("fs-ro");
+    }
+    if (options.outputDir !== null && operatorGrants.indexOf("fs-rw") < 0) {
+      operatorGrants.push("fs-rw");
+    }
+    if (options.net !== "none" && operatorGrants.indexOf("net") < 0) {
+      operatorGrants.push("net");
     }
     const policy = resolveExecutionPolicy({
       command: "run-elf",
@@ -1671,6 +1754,10 @@ function runElfCommand(args: readonly string[]): number {
     stdin: options.stdin,
     fixtureDir: options.fixtureDir,
     outputDir: options.outputDir,
+    net: options.net !== "none" ? options.net : undefined,
+    maxFds: options.maxFds ?? undefined,
+    readyFile: options.readyFile ?? undefined,
+    readyTimeoutMs: options.readyTimeoutMs ?? undefined,
     unverified: !verified,
     allowSyscalls: effectiveAllowSyscalls,
     limits: options.limits,
