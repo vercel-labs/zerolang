@@ -450,6 +450,39 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
         if (prevSecret === undefined) delete process.env["ZERO_XPLAT_SECRET"];
         else process.env["ZERO_XPLAT_SECRET"] = prevSecret;
       }
+
+      // Truncated Linux stdout (> 262,144 B capture cap) MUST report stdout_truncated=true and MUST fail xplat-test
+      // even when expected stdout equals the truncated 262,144-byte prefix.
+      const bigIn = "A".repeat(262_200);
+      const bigCasesPath = join(workDir, "trunc-cases.json");
+      writeFileSync(
+        bigCasesPath,
+        JSON.stringify({ cases: [{ name: "trunc_prefix", stdin: bigIn, stdout: "A".repeat(262_144), exit: 0 }] }),
+        "utf8",
+      );
+      const truncTest = runCli([
+        "xplat-test",
+        "--target",
+        "linux-x86_64",
+        "--mode",
+        "native",
+        "--file",
+        catX64Hex,
+        "--slots",
+        PORTABLE_CAT_X64.allowedHostSlots.join(","),
+        "--cases",
+        bigCasesPath,
+      ]);
+      assert.equal(truncTest.status, 1, truncTest.stdout + truncTest.stderr);
+      const truncJson = JSON.parse(truncTest.stdout) as {
+        ok: boolean;
+        failed: number;
+        cases: { ok: boolean; stdout_match: boolean; message: string | null }[];
+      };
+      assert.equal(truncJson.ok, false);
+      assert.equal(truncJson.failed, 1);
+      assert.equal(truncJson.cases[0]?.stdout_match, false);
+      assert.ok((truncJson.cases[0]?.message ?? "").includes("truncated"));
     }
 
     // Binary --stdin-hex also survives virtual host emulation byte-for-byte.

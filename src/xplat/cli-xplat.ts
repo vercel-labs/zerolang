@@ -846,6 +846,8 @@ type SinglePortableRun = {
   readonly stdout: string;
   readonly stdout_hex?: string;
   readonly stderr: string;
+  readonly stdout_truncated?: boolean;
+  readonly stderr_truncated?: boolean;
   readonly core_sha256: string;
   readonly verified_subject_digest: string | null;
   readonly code?: string;
@@ -903,6 +905,8 @@ type RawLinuxGuestExecJson = {
   signalName?: string | null;
   stdout?: string;
   stderr?: string;
+  stdoutTruncated?: boolean;
+  stderrTruncated?: boolean;
   error?: string;
 };
 
@@ -1075,6 +1079,8 @@ function executePortableCoreOnce(opts: {
       exit: r.exit,
       stdout: r.stdout,
       stderr: r.stderr,
+      stdout_truncated: r.stdoutTruncated,
+      stderr_truncated: r.stderrTruncated,
       core_sha256: coreSha,
       verified_subject_digest: r.receipt ? r.receipt.verified_subject_digest : null,
       ...(r.ok ? {} : { code: r.outcome, message: r.error ?? r.outcome }),
@@ -1100,6 +1106,8 @@ function executePortableCoreOnce(opts: {
       exit: r.exit,
       stdout: r.stdout,
       stderr: r.stderr,
+      stdout_truncated: r.stdoutTruncated,
+      stderr_truncated: r.stderrTruncated,
       core_sha256: coreSha,
       verified_subject_digest: r.receipt ? r.receipt.verified_subject_digest : null,
       ...(r.ok ? {} : { code: r.code ?? r.outcome, message: r.error ?? r.outcome }),
@@ -1245,6 +1253,8 @@ function executePortableCoreOnce(opts: {
       const errHex = typeof parsed.stderr === "string" ? parsed.stderr : "";
       const outBuf = outHex.length > 0 ? Buffer.from(outHex, "hex") : Buffer.alloc(0);
       const errBuf = errHex.length > 0 ? Buffer.from(errHex, "hex") : Buffer.alloc(0);
+      const stdoutTruncated = parsed.stdoutTruncated === true;
+      const stderrTruncated = parsed.stderrTruncated === true;
       const outcome = typeof parsed.outcome === "string" ? parsed.outcome : "error";
       const okFlag = parsed.ok === true && outcome === "exited";
       return {
@@ -1256,6 +1266,8 @@ function executePortableCoreOnce(opts: {
         stdout: outBuf.toString("utf8"),
         stdout_hex: outBuf.toString("hex"),
         stderr: errBuf.toString("utf8"),
+        stdout_truncated: stdoutTruncated,
+        stderr_truncated: stderrTruncated,
         core_sha256: coreSha,
         verified_subject_digest: packed.receipt.verified_subject_digest,
         code: typeof parsed.signalName === "string" ? parsed.signalName : undefined,
@@ -1519,7 +1531,8 @@ export function runXplatTestCommand(args: readonly string[]): XplatCliOutcome {
     const expExit = tc.exit ?? 0;
     const normalOutcome = runRes.outcome === "exited" || runRes.outcome === "returned";
     const exitOk = runRes.ok && normalOutcome && runRes.exit === expExit;
-    const stdoutOk = tc.stdout === undefined || runRes.stdout === tc.stdout;
+    const stdoutTrunc = runRes.stdout_truncated === true;
+    const stdoutOk = tc.stdout === undefined || (!stdoutTrunc && runRes.stdout === tc.stdout);
     const caseOk = exitOk && stdoutOk;
     if (caseOk) passed += 1;
     else failed += 1;
@@ -1535,7 +1548,9 @@ export function runXplatTestCommand(args: readonly string[]): XplatCliOutcome {
         : runRes.message ??
           (!exitOk
             ? `exit ${String(runRes.exit)} != expected ${String(expExit)}`
-            : `stdout mismatch`),
+            : stdoutTrunc
+              ? "stdout truncated at capture cap"
+              : "stdout mismatch"),
     });
   }
 
