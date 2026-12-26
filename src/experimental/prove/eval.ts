@@ -39,6 +39,24 @@ import {
 } from "../../wasm/interp/i64.ts";
 import { fitsSort, parseU65String, u65FromSafeInt, u65Zero } from "./schema.ts";
 import {
+  f32BitsFromNumber,
+  f64BitsFromNumber,
+  fpAbs,
+  fpAdd,
+  fpCmp,
+  fpConvertSort,
+  fpDiv,
+  fpFma,
+  fpMax,
+  fpMin,
+  fpMul,
+  fpNeg,
+  fpPred,
+  fpSqrt,
+  fpSub,
+  type FpBits,
+} from "./fp-ieee.ts";
+import {
   DEFAULT_QUANTIFIER_CAP,
   type CaseEvalOutcome,
   type ClauseOutcome,
@@ -628,6 +646,92 @@ function evalExpr(expr: SpecExpr, env: RuntimeEnv): EvalResult {
       }
       return okBool(true);
     }
+    case "fp_bin": {
+      const a = evalExpr(expr.a, env);
+      if (!a.ok) return a;
+      const b = evalExpr(expr.b, env);
+      if (!b.ok) return b;
+      const ab: FpBits = { lo: a.val.u.lo >>> 0, hi: a.val.u.hi >>> 0 };
+      const bb: FpBits = { lo: b.val.u.lo >>> 0, hi: b.val.u.hi >>> 0 };
+      let res: FpBits;
+      switch (expr.fpOp) {
+        case "fp_add": res = fpAdd(expr.sort, ab, bb, expr.rm); break;
+        case "fp_sub": res = fpSub(expr.sort, ab, bb, expr.rm); break;
+        case "fp_mul": res = fpMul(expr.sort, ab, bb, expr.rm); break;
+        case "fp_div": res = fpDiv(expr.sort, ab, bb, expr.rm); break;
+        case "fp_min": res = fpMin(expr.sort, ab, bb); break;
+        case "fp_max": res = fpMax(expr.sort, ab, bb); break;
+      }
+      return { ok: true, val: { sort: expr.sort, u: { lo: res.lo >>> 0, hi: res.hi >>> 0, bit64: 0 }, b: false } };
+    }
+    case "fp_fma": {
+      const a = evalExpr(expr.a, env);
+      if (!a.ok) return a;
+      const b = evalExpr(expr.b, env);
+      if (!b.ok) return b;
+      const c = evalExpr(expr.c, env);
+      if (!c.ok) return c;
+      const res = fpFma(
+        expr.sort,
+        { lo: a.val.u.lo >>> 0, hi: a.val.u.hi >>> 0 },
+        { lo: b.val.u.lo >>> 0, hi: b.val.u.hi >>> 0 },
+        { lo: c.val.u.lo >>> 0, hi: c.val.u.hi >>> 0 },
+        expr.rm,
+      );
+      return { ok: true, val: { sort: expr.sort, u: { lo: res.lo >>> 0, hi: res.hi >>> 0, bit64: 0 }, b: false } };
+    }
+    case "fp_un": {
+      const x = evalExpr(expr.x, env);
+      if (!x.ok) return x;
+      const xb: FpBits = { lo: x.val.u.lo >>> 0, hi: x.val.u.hi >>> 0 };
+      let res: FpBits;
+      switch (expr.fpOp) {
+        case "fp_neg": res = fpNeg(expr.sort, xb); break;
+        case "fp_abs": res = fpAbs(expr.sort, xb); break;
+        case "fp_sqrt": res = fpSqrt(expr.sort, xb, expr.rm); break;
+      }
+      return { ok: true, val: { sort: expr.sort, u: { lo: res.lo >>> 0, hi: res.hi >>> 0, bit64: 0 }, b: false } };
+    }
+    case "fp_cmp": {
+      const a = evalExpr(expr.a, env);
+      if (!a.ok) return a;
+      const b = evalExpr(expr.b, env);
+      if (!b.ok) return b;
+      const res = fpCmp(
+        expr.sort,
+        { lo: a.val.u.lo >>> 0, hi: a.val.u.hi >>> 0 },
+        { lo: b.val.u.lo >>> 0, hi: b.val.u.hi >>> 0 },
+        expr.cmpOp,
+      );
+      return { ok: true, val: { sort: "bool", u: u65Zero(), b: res } };
+    }
+    case "fp_pred": {
+      const x = evalExpr(expr.x, env);
+      if (!x.ok) return x;
+      const res = fpPred(
+        expr.sort,
+        { lo: x.val.u.lo >>> 0, hi: x.val.u.hi >>> 0 },
+        expr.pred,
+      );
+      return { ok: true, val: { sort: "bool", u: u65Zero(), b: res } };
+    }
+    case "fp_cast": {
+      const x = evalExpr(expr.x, env);
+      if (!x.ok) return x;
+      if (expr.kind === "from_bv" || expr.kind === "to_bv") {
+        const hi = expr.toSort === "u32" || expr.toSort === "f32" ? 0 : (x.val.u.hi >>> 0);
+        return { ok: true, val: { sort: expr.toSort, u: { lo: x.val.u.lo >>> 0, hi, bit64: 0 }, b: false } };
+      }
+      const fromSort = expr.fromSort === "f32" ? "f32" : "f64";
+      const toSort = expr.toSort === "f32" ? "f32" : "f64";
+      const res = fpConvertSort(
+        fromSort,
+        toSort,
+        { lo: x.val.u.lo >>> 0, hi: x.val.u.hi >>> 0 },
+        expr.rm,
+      );
+      return { ok: true, val: { sort: toSort, u: { lo: res.lo >>> 0, hi: res.hi >>> 0, bit64: 0 }, b: false } };
+    }
     case "reg":
     case "flag":
     case "vec_broadcast_eq":
@@ -655,6 +759,11 @@ function checkContractBounds(
       }
       if (p.max !== null && cmpU65(sc.value, p.max) > 0) {
         return { ok: false, fail: { kind: "requires", index: -1, ok: false, code: "contract-precondition-failed", message: `parameter '${p.name}' above contract max` } };
+      }
+    } else if (p.kind === "float") {
+      const sc = findScalar(c.scalars, p.name);
+      if (sc === null) {
+        return { ok: false, fail: { kind: "requires", index: -1, ok: false, code: "eval-missing-input", message: `missing float parameter '${p.name}'` } };
       }
     } else {
       const buf = findBuffer(c.buffers, p.name);
@@ -881,6 +990,37 @@ function parseScalarJson(vNode: JsonValue, sort: SpecSort): { ok: true; u: U65; 
     if (b === null) return { ok: false, message: "expected boolean value" };
     return { ok: true, u: u65Zero(), b };
   }
+  if (sort === "f32" || sort === "f64") {
+    if (vNode.kind === "num") {
+      const bits = sort === "f32" ? f32BitsFromNumber(vNode.value) : f64BitsFromNumber(vNode.value);
+      return { ok: true, u: { lo: bits.lo, hi: bits.hi, bit64: 0 }, b: false };
+    }
+    if (vNode.kind === "str") {
+      const s = vNode.value.trim();
+      if (s.startsWith("0x") || s.startsWith("0X")) {
+        const u = parseU65String(s);
+        if (u === null || !fitsSort(u, sort)) return { ok: false, message: `hex '${s}' does not fit ${sort}` };
+        return { ok: true, u, b: false };
+      }
+      if (s === "-0" || s === "-0.0") {
+        return { ok: true, u: sort === "f32" ? { lo: 0x80000000, hi: 0, bit64: 0 } : { lo: 0, hi: 0x80000000, bit64: 0 }, b: false };
+      }
+      if (s === "Inf" || s === "+Inf" || s === "Infinity" || s === "+Infinity") {
+        return { ok: true, u: sort === "f32" ? { lo: 0x7f800000, hi: 0, bit64: 0 } : { lo: 0, hi: 0x7ff00000, bit64: 0 }, b: false };
+      }
+      if (s === "-Inf" || s === "-Infinity") {
+        return { ok: true, u: sort === "f32" ? { lo: 0xff800000, hi: 0, bit64: 0 } : { lo: 0, hi: 0xfff00000, bit64: 0 }, b: false };
+      }
+      if (s === "NaN" || s === "+NaN" || s === "-NaN") {
+        return { ok: true, u: sort === "f32" ? { lo: 0x7fc00000, hi: 0, bit64: 0 } : { lo: 0, hi: 0x7ff80000, bit64: 0 }, b: false };
+      }
+      const n = Number(s);
+      if (!Number.isFinite(n)) return { ok: false, message: `invalid ${sort} value '${s}'` };
+      const bits = sort === "f32" ? f32BitsFromNumber(n) : f64BitsFromNumber(n);
+      return { ok: true, u: { lo: bits.lo, hi: bits.hi, bit64: 0 }, b: false };
+    }
+    return { ok: false, message: `expected ${sort} number or 0x... hex bit pattern` };
+  }
   let u: U65 | null = null;
   if (vNode.kind === "num") {
     const n = asSafeInt(vNode);
@@ -909,7 +1049,7 @@ function parseOneCase(spec: RoutineSpec, obj: JsonObject, index: number): { ok: 
 
   for (let i = 0; i < spec.params.length; i++) {
     const p = spec.params[i] as SpecParam;
-    if (p.kind === "int") {
+    if (p.kind === "int" || p.kind === "float") {
       const vNode = objGet(inputsObj, p.name);
       if (vNode === null) return { ok: false, message: `case '${name}' missing input '${p.name}'` };
       const parsed = parseScalarJson(vNode, p.sort);

@@ -114,6 +114,18 @@ export function formatExpr(expr: SpecExpr): string {
       return "vec_lane(" + expr.reg + ", " + String(expr.laneBits) + ", " + String(expr.index) + ")";
     case "vec_lane_sum":
       return "vec_lane_sum(" + expr.reg + ", " + String(expr.laneBits) + ")";
+    case "fp_bin":
+      return expr.fpOp + "(" + formatExpr(expr.a) + ", " + formatExpr(expr.b) + ", " + expr.rm + ")";
+    case "fp_fma":
+      return "fp_fma(" + formatExpr(expr.a) + ", " + formatExpr(expr.b) + ", " + formatExpr(expr.c) + ", " + expr.rm + ")";
+    case "fp_un":
+      return expr.fpOp + "(" + formatExpr(expr.x) + ", " + expr.rm + ")";
+    case "fp_cmp":
+      return expr.cmpOp + "(" + formatExpr(expr.a) + ", " + formatExpr(expr.b) + ")";
+    case "fp_pred":
+      return "fp_" + expr.pred + "(" + formatExpr(expr.x) + ")";
+    case "fp_cast":
+      return "fp_" + expr.kind + "<" + expr.toSort + ">(" + formatExpr(expr.x) + ")";
   }
 }
 
@@ -131,6 +143,9 @@ function formatParam(p: SpecParam): string {
       bounds = " in [" + formatU65(p.min) + ", " + formatU65(p.max) + "]";
     }
     return p.name + ": " + p.sort + bounds;
+  }
+  if (p.kind === "float") {
+    return p.name + ": " + p.sort;
   }
   const span = p.spanExpr !== null ? formatSpanExpr(p.spanExpr) : "?";
   const nullTag = p.nullable ? " nullable" : " nonnull";

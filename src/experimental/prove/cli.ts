@@ -347,6 +347,7 @@ function calleeParamToCallerExpr(
   if (cp === undefined) return { ok: false, message: `callee parameter '${paramName}' not found in spec` };
   const bRes = resolveParamRegBindingForTarget(calleeSpec, calleeHints, paramName, targetArch);
   if (!bRes.ok) return bRes;
+  if (cp.kind === "float") return { ok: false, message: `callee float parameter '${paramName}' is not yet supported in integer callee binding` };
   const sort: "u8" | "u32" | "u64" = cp.kind === "ptr" ? "u64" : cp.sort;
   const isArm64 = targetArch === "linux-aarch64";
   const canonBase = (r: string): string | null => (isArm64 ? canonicalArm64RegBase(r) : canonicalX64RegBase(r));
@@ -742,7 +743,7 @@ function proveVerifiedCallee(
     }
     if (cp.kind === "int") {
       implicitParams.push({ kind: "int", reg: bRes.reg, minusReg: bRes.minusReg, sort: cp.sort, min: cp.min, max: cp.max });
-    } else {
+    } else if (cp.kind === "ptr") {
       let spanReg: string | null = null;
       let spanMinusReg: string | null = null;
       let spanSort: SpecSort | null = null;
