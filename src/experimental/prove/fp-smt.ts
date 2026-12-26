@@ -124,16 +124,24 @@ export function fpFromBvSmt(sort: FpSort, bvTerm: string): string {
   return sort === "f32" ? `((_ to_fp 8 24) ${bvTerm})` : `((_ to_fp 11 53) ${bvTerm})`;
 }
 
-/** Floating-point -> bit-vector reinterpretation for non-NaN values (conservative NaN payload per ISA §4.3). */
-export function fpToBvSmt(sort: FpSort, fpTerm: string, nanBvSym: string): string {
-  // For finite/zero/infinity values, the IEEE-754 bit pattern is uniquely determined by
-  // `(fp.to_ieee_bv x)` in solvers supporting it, or constrained via `(= ((_ to_fp eb sb) bv) x)`.
-  // Using an existential/symbolic bit-vector constrained when non-NaN avoids universal NaN canonicalization.
-  const toFp = sort === "f32" ? "(_ to_fp 8 24)" : "(_ to_fp 11 53)";
-  return `(ite (fp.isNaN ${fpTerm}) ${nanBvSym} (ite (= (${toFp} ${nanBvSym}) ${fpTerm}) ${nanBvSym} ${nanBvSym}))`;
+/**
+ * Floating-point -> bit-vector reinterpretation for non-NaN values (conservative NaN payload per ISA §4.3).
+ *
+ * For every non-NaN value (finite, signed zeros, infinities), the IEEE-754 bit encoding is uniquely
+ * determined by `(fp.to_ieee_bv x)`. For NaN, returns the caller-supplied NaN bit-vector placeholder
+ * so proofs never assume a single canonical NaN payload.
+ */
+export function fpToBvSmt(_sort: FpSort, fpTerm: string, nanBvSym: string): string {
+  return `(ite (fp.isNaN ${fpTerm}) ${nanBvSym} (fp.to_ieee_bv ${fpTerm}))`;
 }
 
-/** Lowers an IEEE-754 binary FP operation to SMT-LIB2 `QF_FPBV`. */
+/**
+ * Lowers an IEEE-754 binary FP operation to SMT-LIB2 `QF_FPBV`.
+ *
+ * `fp_min` and `fp_max` lower explicitly to match `fpMin` / `fpMax` IEEE-754-2019 minimum/maximum
+ * semantics (propagating NaN if either operand is NaN, and ordering `-0.0 < +0.0` deterministically
+ * instead of leaving opposite signed zeros solver-unspecified as SMT-LIB2 `fp.min`/`fp.max` do).
+ */
 export function fpBinOpToSmt(
   op: "fp_add" | "fp_sub" | "fp_mul" | "fp_div" | "fp_min" | "fp_max",
   a: string,
@@ -146,8 +154,10 @@ export function fpBinOpToSmt(
     case "fp_sub": return `(fp.sub ${r} ${a} ${b})`;
     case "fp_mul": return `(fp.mul ${r} ${a} ${b})`;
     case "fp_div": return `(fp.div ${r} ${a} ${b})`;
-    case "fp_min": return `(fp.min ${a} ${b})`;
-    case "fp_max": return `(fp.max ${a} ${b})`;
+    case "fp_min":
+      return `(ite (fp.isNaN ${a}) ${a} (ite (fp.isNaN ${b}) ${b} (ite (and (fp.isZero ${a}) (fp.isZero ${b})) (ite (fp.isNegative ${a}) ${a} ${b}) (ite (fp.leq ${a} ${b}) ${a} ${b}))))`;
+    case "fp_max":
+      return `(ite (fp.isNaN ${a}) ${a} (ite (fp.isNaN ${b}) ${b} (ite (and (fp.isZero ${a}) (fp.isZero ${b})) (ite (fp.isPositive ${a}) ${a} ${b}) (ite (fp.geq ${a} ${b}) ${a} ${b}))))`;
   }
 }
 
@@ -169,11 +179,26 @@ export function fpUnOpToSmt(
   }
 }
 
-/** Lowers an IEEE-754 comparison to SMT-LIB2 `QF_FPBV` Bool term. */
+/**
+ * Exact raw IEEE-754 bit-pattern equality over bit-vector terms (preserving distinct NaN payloads).
+ */
+export function fpBitEqBvToSmt(aBv: string, bBv: string): string {
+  return `(= ${aBv} ${bBv})`;
+}
+
+/**
+ * Lowers an IEEE-754 comparison to SMT-LIB2 `QF_FPBV` Bool term.
+ *
+ * For `fp_bit_eq`: if raw bit-vector operands (`rawBv`) are supplied, compares them directly with
+ * `(= aBv bBv)` (preserving distinct NaN payloads). Over abstract SMT `FloatingPoint` terms where
+ * all NaNs collapse to a single theory value, guards `(= a b)` with `(not (fp.isNaN ...))` so two
+ * NaNs with different payloads can never spuriously compare bit-equal.
+ */
 export function fpCmpToSmt(
   op: "fp_eq" | "fp_lt" | "fp_le" | "fp_gt" | "fp_ge" | "fp_bit_eq",
   a: string,
   b: string,
+  rawBv?: { readonly aBv: string; readonly bBv: string },
 ): string {
   switch (op) {
     case "fp_eq": return `(fp.eq ${a} ${b})`;
@@ -181,7 +206,9 @@ export function fpCmpToSmt(
     case "fp_le": return `(fp.leq ${a} ${b})`;
     case "fp_gt": return `(fp.gt ${a} ${b})`;
     case "fp_ge": return `(fp.geq ${a} ${b})`;
-    case "fp_bit_eq": return `(= ${a} ${b})`;
+    case "fp_bit_eq":
+      if (rawBv !== undefined) return fpBitEqBvToSmt(rawBv.aBv, rawBv.bBv);
+      return `(and (not (fp.isNaN ${a})) (not (fp.isNaN ${b})) (= ${a} ${b}))`;
   }
 }
 

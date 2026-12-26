@@ -31,12 +31,14 @@ import {
   formatFpEnvAssumptions,
   fpBitsToSmtLit,
   fpBinOpToSmt,
+  fpBitEqBvToSmt,
   fpCmpToSmt,
   fpEnvCacheTag,
   fpFmaToSmt,
   fpFromBvSmt,
   fpPredToSmt,
   fpSortToSmt,
+  fpToBvSmt,
   selectFpSmtLogic,
   smtUsesFloatingPointTheory,
 } from "../../src/experimental/prove/fp-smt.ts";
@@ -240,5 +242,53 @@ test("P4.3a fp-smt + solver routing: QF_FPBV is Bitwuzla-eligible, bypasses LIA,
   if (avail.ok) {
     const res = runSmt2(avail.solver, smt2, 5000);
     assert.equal(res.status, "unsat", `expected unsat proving exact single-round FMA, got ${res.status}: ${res.detail}`);
+  }
+
+  // PR #1060 review regressions:
+  // 1. fpToBvSmt returns (fp.to_ieee_bv x) on non-NaN inputs, never the unconstrained nanBvSym placeholder
+  const toBvExpr = fpToBvSmt("f32", "x", "nan_bv");
+  assert.equal(toBvExpr, "(ite (fp.isNaN x) nan_bv (fp.to_ieee_bv x))");
+
+  // 2. fp_min / fp_max propagate NaN and order -0.0 < +0.0 identically to fpMin / fpMax
+  const minExpr = fpBinOpToSmt("fp_min", "a", "b");
+  const maxExpr = fpBinOpToSmt("fp_max", "a", "b");
+  assert.ok(minExpr.includes("(fp.isNaN a)") && minExpr.includes("(fp.isNegative a)"));
+  assert.ok(maxExpr.includes("(fp.isNaN a)") && maxExpr.includes("(fp.isPositive a)"));
+
+  // 3. fp_bit_eq guards FP-sorted equality against NaN payload collapse, and supports exact raw-BV equality
+  const bitEqFp = fpCmpToSmt("fp_bit_eq", "a", "b");
+  assert.equal(bitEqFp, "(and (not (fp.isNaN a)) (not (fp.isNaN b)) (= a b))");
+  assert.equal(fpBitEqBvToSmt("a_bv", "b_bv"), "(= a_bv b_bv)");
+  assert.equal(fpCmpToSmt("fp_bit_eq", "a", "b", { aBv: "a_bv", bBv: "b_bv" }), "(= a_bv b_bv)");
+
+  // Verify all 3 review regressions against a live SMT solver when installed!
+  if (avail.ok) {
+    const posZero = fpBitsToSmtLit("f32", 0x00000000, 0);
+    const negZero = fpBitsToSmtLit("f32", 0x80000000, 0);
+    const nan1 = fpBitsToSmtLit("f32", 0x7fc00001, 0);
+    const nan2 = fpBitsToSmtLit("f32", 0x7fc00002, 0);
+    const one = fpBitsToSmtLit("f32", 0x3f800000, 0);
+    const regSmt = [
+      "(set-logic QF_FPBV)",
+      "(declare-const nan_bv (_ BitVec 32))",
+      `(declare-const x ${fpSortToSmt("f32")})`,
+      `(assert (= x ${one}))`,
+      // Check non-NaN fpToBvSmt equals #x3f800000 regardless of unconstrained nan_bv
+      `(assert (or`,
+      `  (not (= ${fpToBvSmt("f32", "x", "nan_bv")} #x3f800000))`,
+      // Check fp_min(+0.0, -0.0) is -0.0 and fp_max(+0.0, -0.0) is +0.0
+      `  (not (= ${fpBinOpToSmt("fp_min", posZero, negZero)} ${negZero}))`,
+      `  (not (= ${fpBinOpToSmt("fp_max", posZero, negZero)} ${posZero}))`,
+      // Check fp_min(NaN, 1.0) and fp_max(1.0, NaN) are NaN
+      `  (not (fp.isNaN ${fpBinOpToSmt("fp_min", nan1, one)}))`,
+      `  (not (fp.isNaN ${fpBinOpToSmt("fp_max", one, nan1)}))`,
+      // Check fp_bit_eq(nan1, nan2) is NOT true over FP terms (and exact false over raw BVs)
+      `  ${fpCmpToSmt("fp_bit_eq", nan1, nan2)}`,
+      `  ${fpBitEqBvToSmt("#x7fc00001", "#x7fc00002")}`,
+      `))`,
+      "(check-sat)",
+    ].join("\n");
+    const r = runSmt2(avail.solver, regSmt, 5000);
+    assert.equal(r.status, "unsat", `PR #1060 SMT review regressions failed: ${r.status} ${r.detail}`);
   }
 });
