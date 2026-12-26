@@ -191,11 +191,19 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
 
   const solver = asString(objGet(root, "solver"));
   const solverMode = asString(objGet(root, "solver_mode"));
+  const rawProofMode = asString(objGet(root, "proof_mode"));
+  const rawVerdict = asString(objGet(root, "verdict"));
+  const isStaticTaintOnly =
+    rawProofMode === "side-channel" &&
+    rawVerdict === "SIDE_CHANNEL_PROVED" &&
+    solver === "not_applicable" &&
+    solverMode === "not_applicable";
   if (
-    solver === "none" ||
-    solverMode === "none" ||
-    (solver !== null && solver !== "z3" && solver !== "bitwuzla" && solver !== "portfolio") ||
-    (solverMode !== null && solverMode !== "single" && solverMode !== "portfolio")
+    !isStaticTaintOnly &&
+    (solver === "none" ||
+      solverMode === "none" ||
+      (solver !== null && solver !== "z3" && solver !== "bitwuzla" && solver !== "portfolio") ||
+      (solverMode !== null && solverMode !== "single" && solverMode !== "portfolio"))
   ) {
     return fail(
       "verify-receipt-no-solver",
@@ -261,7 +269,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   }
   const solvedQueriesArr = asArr(objGet(root, "solved_queries"));
   const solvedQSha = asString(objGet(root, "solved_query_set_sha256"));
-  if (solvedQSha === null || solvedQueriesArr === null || solvedQueriesArr.length === 0) {
+  if (!isStaticTaintOnly && (solvedQSha === null || solvedQueriesArr === null || solvedQueriesArr.length === 0)) {
     return fail(
       "verify-receipt-no-solved-queries",
       "receipt records zero solved solver queries (solved_query_set_sha256 or solved_queries empty); not a valid proof",
@@ -270,7 +278,7 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
 
   const solverTrusted = asBool(objGet(root, "solver_trusted")) === true;
   const solverBinSha = asString(objGet(root, "solver_binary_sha256"));
-  if (opts.requireTrustedSolver && (!solverTrusted || solverBinSha === null)) {
+  if (!isStaticTaintOnly && opts.requireTrustedSolver && (!solverTrusted || solverBinSha === null)) {
     return fail("verify-receipt-untrusted-solver", "receipt was not produced by an attested trusted solver binary");
   }
 
@@ -285,6 +293,18 @@ export function verifyProofReceiptFile(opts: VerifyReceiptOptions): VerifyReceip
   if (pathCoverage === null) return fail("verify-receipt-missing-coverage", "receipt is missing a valid path_coverage object");
   const sideChannel = parseSideChannelFromReceipt(objGet(root, "side_channel"));
   if (sideChannel === null) return fail("verify-receipt-missing-side-channel", "receipt is missing a valid side_channel object");
+  if (isStaticTaintOnly) {
+    if (
+      sideChannel.checked !== true ||
+      sideChannel.constant_time !== true ||
+      sideChannel.erased_memory_spans !== 0
+    ) {
+      return fail(
+        "verify-receipt-side-channel-incomplete",
+        "static side-channel receipt requires constant_time=true and erased_memory_spans=0",
+      );
+    }
+  }
   const threadsSeal = parseThreadsSealFromReceipt(root);
   if (isConditional) {
     if (

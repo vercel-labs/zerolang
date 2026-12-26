@@ -1899,7 +1899,14 @@ export function parseAndValidateProofReceipt(jsonText: string): ProofReceiptVali
   }
 
   const lowering = asString(objGet(root, "lowering"));
+  const vForLowering = asString(objGet(root, "verdict"));
+  const pmForLowering = asString(objGet(root, "proof_mode"));
+  const isStaticTaintLowering =
+    lowering === "static-taint-v1" &&
+    vForLowering === "SIDE_CHANNEL_PROVED" &&
+    pmForLowering === "side-channel";
   if (
+    !isStaticTaintLowering &&
     lowering !== "x64-ir-v1" &&
     lowering !== "arm64-v1" &&
     lowering !== "wasm32-v1" &&
@@ -2125,8 +2132,17 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
   if (!okVal && !failVerdicts.has(verdict)) {
     return { ok: false, code: "receipt-invalid", message: `ok=false incompatible with verdict '${verdict}'` };
   }
-  if (okVal && (verdict === "PROVED" || verdict === "FUNCTIONAL_PROVED" || verdict === "CONDITIONAL_PROVED") && (solver === "none" || solverMode === "none")) {
-    return { ok: false, code: "receipt-invalid", message: `verdict '${verdict}' requires an active solver, not 'none'` };
+  const isStaticTaintReceipt =
+    proofMode === "side-channel" &&
+    verdict === "SIDE_CHANNEL_PROVED" &&
+    solver === "not_applicable" &&
+    solverMode === "not_applicable";
+  if (
+    okVal &&
+    (verdict === "PROVED" || verdict === "FUNCTIONAL_PROVED" || verdict === "CONDITIONAL_PROVED") &&
+    (solver === "none" || solverMode === "none" || solver === "not_applicable" || solverMode === "not_applicable")
+  ) {
+    return { ok: false, code: "receipt-invalid", message: `verdict '${verdict}' requires an active solver, not '${String(solver)}'` };
   }
   const msgVal = objGet(root, "message");
   if (msgVal !== null && msgVal.kind !== "str") {
@@ -2162,13 +2178,24 @@ export function validateProveReportV2(jsonText: string): ProveReportV2Validation
   ) {
     return { ok: false, code: "receipt-invalid", message: "missing or invalid nullable digest field" };
   }
-  if (solver !== "none" && solver !== "z3" && solver !== "bitwuzla" && solver !== "portfolio") {
+  if (
+    !isStaticTaintReceipt &&
+    solver !== "none" &&
+    solver !== "z3" &&
+    solver !== "bitwuzla" &&
+    solver !== "portfolio"
+  ) {
     return { ok: false, code: "receipt-invalid", message: `invalid solver '${String(solver)}'` };
   }
   if (!isNullableString(objGet(root, "solver_version"))) {
     return { ok: false, code: "receipt-invalid", message: "solver_version must be a string or null" };
   }
-  if (solverMode !== "none" && solverMode !== "single" && solverMode !== "portfolio") {
+  if (
+    !isStaticTaintReceipt &&
+    solverMode !== "none" &&
+    solverMode !== "single" &&
+    solverMode !== "portfolio"
+  ) {
     return { ok: false, code: "receipt-invalid", message: `invalid solver_mode '${String(solverMode)}'` };
   }
   const secSolverVal = objGet(root, "secondary_solver");
