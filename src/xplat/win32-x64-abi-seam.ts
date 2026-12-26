@@ -23,6 +23,8 @@ import {
   WIN32_X64_MAX_AUDITED_THUNK_BYTES,
   WIN32_X64_MAX_TOTAL_AUDITED_SHIM_BYTES,
   WIN32_X64_SHIM_CHUNKS,
+  WIN32_X64_WS2_32_IAT_RVA,
+  WIN32_X64_WS2_32_IMPORTS,
   parseWin32ShimChunkBytes,
   type Win32X64ShimChunk,
 } from "./win32-x64-shim.ts";
@@ -57,12 +59,12 @@ export const FIXED_WIN32_X64_STARTUP_IMPORTS: readonly string[] = [
   "WideCharToMultiByte",
 ];
 
-/** Per-slot additional `KERNEL32.dll` / `bcrypt.dll` imports for Phase 11 Core+FS (`0..25`) Win32 x64 slice. */
+/** Per-slot additional `KERNEL32.dll` / `bcrypt.dll` / `WS2_32.dll` imports for full Phase 12 Core+FS+Net (`0..32`) Win32 x64 slice. */
 export const WIN32_X64_SLOT_IMPORTS: Readonly<Record<number, readonly string[]>> = {
   0: ["ExitProcess"],
-  1: ["GetLastError", "ReadFile"],
-  2: ["GetLastError", "WriteFile"],
-  3: ["CloseHandle", "FindClose", "GetLastError"],
+  1: ["GetLastError", "ReadFile", "WSAGetLastError", "recv"],
+  2: ["GetLastError", "WSAGetLastError", "WriteFile", "send"],
+  3: ["CloseHandle", "FindClose", "GetLastError", "WSAGetLastError", "closesocket"],
   4: ["VirtualAlloc"],
   5: ["VirtualFree"],
   6: ["QueryPerformanceCounter", "QueryPerformanceFrequency"],
@@ -76,7 +78,7 @@ export const WIN32_X64_SLOT_IMPORTS: Readonly<Record<number, readonly string[]>>
   14: ["GetFileInformationByHandle", "GetLastError"],
   15: ["FindClose", "FindFirstFileW", "GetFileAttributesExW", "GetLastError", "MultiByteToWideChar"],
   16: ["FindNextFileW", "WideCharToMultiByte"],
-  17: ["CloseHandle", "FindClose", "GetLastError"],
+  17: ["CloseHandle", "FindClose", "GetLastError", "WSAGetLastError", "closesocket"],
   18: ["CreateDirectoryW", "GetLastError", "MultiByteToWideChar"],
   19: ["DeleteFileW", "GetLastError", "MultiByteToWideChar", "RemoveDirectoryW"],
   20: ["GetLastError", "MoveFileExW", "MultiByteToWideChar"],
@@ -85,6 +87,13 @@ export const WIN32_X64_SLOT_IMPORTS: Readonly<Record<number, readonly string[]>>
   23: ["GetCurrentDirectoryW", "GetLastError", "WideCharToMultiByte"],
   24: ["GetFileAttributesExW", "GetLastError", "MultiByteToWideChar", "SetFileAttributesW"],
   25: ["GetLastError", "SetFilePointerEx"],
+  26: ["WSAGetLastError", "WSAStartup", "bind", "closesocket", "ioctlsocket", "listen", "socket"],
+  27: ["WSAGetLastError", "accept", "closesocket", "ioctlsocket"],
+  28: ["WSAGetLastError", "WSAStartup", "closesocket", "connect", "socket"],
+  29: ["WSAGetLastError", "shutdown"],
+  30: [],
+  31: [],
+  32: ["Sleep", "WSAGetLastError", "WSAPoll"],
 };
 
 export type Win32AbiSeamChunkReport = {
@@ -186,6 +195,9 @@ export function verifyWin32X64AbiSeam(
   }
   for (let i = 0; i < WIN32_X64_BCRYPT_IMPORTS.length; i++) {
     iatMap.set(WIN32_X64_BCRYPT_IAT_RVA + i * 8, WIN32_X64_BCRYPT_IMPORTS[i]!);
+  }
+  for (let i = 0; i < WIN32_X64_WS2_32_IMPORTS.length; i++) {
+    iatMap.set(WIN32_X64_WS2_32_IAT_RVA + i * 8, WIN32_X64_WS2_32_IMPORTS[i]!);
   }
 
   const chunkEntryRvas = new Set<number>();

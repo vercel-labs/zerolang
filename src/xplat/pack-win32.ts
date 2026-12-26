@@ -30,6 +30,8 @@ import {
   WIN32_X64_KERNEL32_IMPORTS,
   WIN32_X64_LAYOUT,
   WIN32_X64_SHIM_CHUNKS,
+  WIN32_X64_WS2_32_IAT_RVA,
+  WIN32_X64_WS2_32_IMPORTS,
   buildWin32X64Trampolines,
   parseWin32ShimChunkBytes,
 } from "./win32-x64-shim.ts";
@@ -83,10 +85,11 @@ const X64_UNWIND_REG_NUM: Readonly<Record<string, number>> = {
   r15: 15,
 };
 
-/** Phase 11 implemented Win32 x86-64 Core+FS slots (`0..25`). */
+/** Phase 12 implemented Win32 x86-64 Core+FS+Net slots (`0..32`). */
 export const WIN32_X64_IMPLEMENTED_SLOTS: ReadonlySet<number> = new Set([
   0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11,
   12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+  26, 27, 28, 29, 30, 31, 32,
 ]);
 
 export type Win32UnwindFunctionEntry = {
@@ -586,18 +589,22 @@ function populateRdataSection(
   const view = new DataView(image.buffer, image.byteOffset, image.byteLength);
   const k32Count = WIN32_X64_KERNEL32_IMPORTS.length;
   const bcCount = WIN32_X64_BCRYPT_IMPORTS.length;
+  const wsCount = WIN32_X64_WS2_32_IMPORTS.length;
   const iatRva = WIN32_X64_LAYOUT.iatRva;
   const k32IatBytes = (k32Count + 1) * 8;
   const bcIatRva = WIN32_X64_BCRYPT_IAT_RVA;
   const bcIatBytes = (bcCount + 1) * 8;
-  const iatSize = (bcIatRva + bcIatBytes) - iatRva;
+  const wsIatRva = WIN32_X64_WS2_32_IAT_RVA;
+  const wsIatBytes = (wsCount + 1) * 8;
+  const iatSize = (wsIatRva + wsIatBytes) - iatRva;
 
-  // Import Directory Table: 2 entries (KERNEL32.dll, bcrypt.dll) + 1 NULL terminator = 60 B at 0x1C100.
+  // Import Directory Table: 3 entries (KERNEL32.dll, bcrypt.dll, WS2_32.dll) + 1 NULL terminator = 80 B at 0x1C210.
   const idtRva = WIN32_X64_LAYOUT.importDirRva;
-  const importDirSize = 60;
-  const k32IltRva = idtRva + 0x40; // 0x1C140
-  const bcIltRva = k32IltRva + k32IatBytes; // 0x1C1E0
-  const k32NameRva = bcIltRva + bcIatBytes; // 0x1C1F0
+  const importDirSize = 80;
+  const k32IltRva = idtRva + 0x50;
+  const bcIltRva = k32IltRva + k32IatBytes;
+  const wsIltRva = bcIltRva + bcIatBytes;
+  const k32NameRva = wsIltRva + wsIatBytes;
   const k32Name = "KERNEL32.dll";
   for (let i = 0; i < k32Name.length; i++) image[k32NameRva + i] = k32Name.charCodeAt(i);
   image[k32NameRva + k32Name.length] = 0;
@@ -607,7 +614,12 @@ function populateRdataSection(
   for (let i = 0; i < bcName.length; i++) image[bcNameRva + i] = bcName.charCodeAt(i);
   image[bcNameRva + bcName.length] = 0;
 
-  let hintNamePos = alignUp(bcNameRva + bcName.length + 1, 2);
+  const wsNameRva = alignUp(bcNameRva + bcName.length + 1, 2);
+  const wsName = "WS2_32.dll";
+  for (let i = 0; i < wsName.length; i++) image[wsNameRva + i] = wsName.charCodeAt(i);
+  image[wsNameRva + wsName.length] = 0;
+
+  let hintNamePos = alignUp(wsNameRva + wsName.length + 1, 2);
   for (let i = 0; i < k32Count; i++) {
     const fnName = WIN32_X64_KERNEL32_IMPORTS[i]!;
     const entryRva = hintNamePos;
@@ -642,6 +654,23 @@ function populateRdataSection(
   writeU64LE(view, bcIltRva + bcCount * 8, 0);
   writeU64LE(view, bcIatRva + bcCount * 8, 0);
 
+  for (let i = 0; i < wsCount; i++) {
+    const fnName = WIN32_X64_WS2_32_IMPORTS[i]!;
+    const entryRva = hintNamePos;
+    view.setUint16(hintNamePos, 0, true);
+    hintNamePos += 2;
+    for (let c = 0; c < fnName.length; c++) {
+      image[hintNamePos + c] = fnName.charCodeAt(c);
+    }
+    image[hintNamePos + fnName.length] = 0;
+    hintNamePos = alignUp(hintNamePos + fnName.length + 1, 2);
+
+    writeU64LE(view, wsIltRva + i * 8, entryRva);
+    writeU64LE(view, wsIatRva + i * 8, entryRva);
+  }
+  writeU64LE(view, wsIltRva + wsCount * 8, 0);
+  writeU64LE(view, wsIatRva + wsCount * 8, 0);
+
   // IMAGE_IMPORT_DESCRIPTOR[0]: KERNEL32.dll
   view.setUint32(idtRva + 0, k32IltRva, true);
   view.setUint32(idtRva + 4, 0, true);
@@ -655,6 +684,13 @@ function populateRdataSection(
   view.setUint32(idtRva + 28, 0, true);
   view.setUint32(idtRva + 32, bcNameRva, true);
   view.setUint32(idtRva + 36, bcIatRva, true);
+
+  // IMAGE_IMPORT_DESCRIPTOR[2]: WS2_32.dll
+  view.setUint32(idtRva + 40, wsIltRva, true);
+  view.setUint32(idtRva + 44, 0, true);
+  view.setUint32(idtRva + 48, 0, true);
+  view.setUint32(idtRva + 52, wsNameRva, true);
+  view.setUint32(idtRva + 56, wsIatRva, true);
 
   // `.pdata` (0x1C800) + `.xdata` (0x1D800)
   const sorted = [...unwindEntries].sort((a, b) => a.beginRva - b.beginRva);
@@ -1236,12 +1272,13 @@ export function inspectWin32X64PeHeaders(imageBytes: Uint8Array): InspectWin32Pe
     prevEnd = end;
   }
 
-  // Validate Import Directory (`KERNEL32.dll` + `bcrypt.dll` allowlists only)
+  // Validate Import Directory (`KERNEL32.dll` + `bcrypt.dll` + `WS2_32.dll` allowlists only)
   if (importRva === 0 || importSize < 20 || importRva + importSize > imageBytes.length) {
     return { ok: false, code: "pe-missing-imports", message: "Missing Import Directory" };
   }
   const allowedK32Imports = new Set<string>(WIN32_X64_KERNEL32_IMPORTS);
   const allowedBcryptImports = new Set<string>(WIN32_X64_BCRYPT_IMPORTS);
+  const allowedWs2Imports = new Set<string>(WIN32_X64_WS2_32_IMPORTS);
   const importedDlls: string[] = [];
   const importedFunctions: string[] = [];
   for (let dpos = importRva; dpos + 20 <= importRva + importSize; dpos += 20) {
@@ -1256,7 +1293,9 @@ export function inspectWin32X64PeHeaders(imageBytes: Uint8Array): InspectWin32Pe
         ? allowedK32Imports
         : dllUpper === "BCRYPT.DLL"
           ? allowedBcryptImports
-          : null;
+          : dllUpper === "WS2_32.DLL"
+            ? allowedWs2Imports
+            : null;
     if (dll === null || dllAllow === null) {
       return { ok: false, code: "pe-disallowed-dll", message: `Disallowed DLL import '${String(dll)}'` };
     }
