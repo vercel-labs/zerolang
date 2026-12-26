@@ -18,7 +18,6 @@
  */
 import { ALL_COMMANDS, NAME, USAGE, VERSION } from "../cli/commands.ts";
 import { PROVE_FEATURE } from "./prove/index.ts";
-import { XPLAT_FEATURE } from "./xplat/index.ts";
 
 /** Exit status for a usage error, the same one the stable commands use. */
 const EXIT_USAGE = 2;
@@ -101,7 +100,6 @@ export type ExperimentalFeature = {
  */
 export const EXPERIMENTAL_FEATURES: readonly ExperimentalFeature[] = [
   PROVE_FEATURE,
-  XPLAT_FEATURE,
 ];
 
 function usageLine(message: string): string {

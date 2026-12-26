@@ -17,6 +17,7 @@ import {
   type WasmDecodedModule,
   type WasmInsn,
 } from "../wasm/decode.ts";
+import { normalizeWasmFeatures, type WasmFeatureSet } from "../wasm/types.ts";
 import { WASM_MAGIC, WASM_VERSION } from "../wasm/types.ts";
 import {
   buildByteLineIndex,
@@ -1411,7 +1412,7 @@ function analyzeWasmModuleHex(
       let isCall = false;
       let syscallNumber: number | null = null;
       let syscallName: string | null = null;
-      if (insn.mnemonic === "call" && insn.imm.kind === "u32") {
+      if ((insn.opcode === 0x10 || insn.opcode === 0x12) && insn.imm.kind === "u32") {
         isCall = true;
         const targetFuncIdx = insn.imm.value;
         if (targetFuncIdx < importedFuncCount) {
@@ -1423,7 +1424,7 @@ function analyzeWasmModuleHex(
             syscalls.push({
               offset: origin + absOffset,
               line: insnLine,
-              instruction: "call",
+              instruction: insn.mnemonic,
               number: targetFuncIdx,
               name: imp.fullName,
             });
@@ -1438,7 +1439,7 @@ function analyzeWasmModuleHex(
             (calleesSets[i] as Set<string>).add("func_" + String(targetFuncIdx));
           }
         }
-      } else if (insn.mnemonic === "call_indirect") {
+      } else if (insn.opcode === 0x11 || insn.opcode === 0x13) {
         isCall = true;
         (calleesSets[i] as Set<string>).add("indirect");
       }
@@ -1557,14 +1558,16 @@ function analyzeWasmHex(
   map: ByteSourceMap,
   base: number | null,
   target: HexIndexWasmTarget,
+  features?: WasmFeatureSet,
 ): AnalyzeResult {
   const origin = resolveOrigin(map, base);
   const lineIndex = buildByteLineIndex(map);
   const memory64 = target === "wasm64" || target === "wasm64-threads";
   const threads = target === "wasm32-threads" || target === "wasm64-threads";
+  const normFeatures = normalizeWasmFeatures(features);
 
   if (hasWasmHeader(map.bytes)) {
-    const decoded = decodeWasmModule(map.bytes, { simd: true, memory64, threads });
+    const decoded = decodeWasmModule(map.bytes, { simd: true, memory64, threads, features: normFeatures });
     if (decoded.ok === false) {
       return {
         ok: false,
@@ -1574,7 +1577,7 @@ function analyzeWasmHex(
         offset: origin + decoded.offset,
       };
     }
-    const checked = crossCheckWasmModule(map.bytes, decoded.module, { simd: true, memory64, threads });
+    const checked = crossCheckWasmModule(map.bytes, decoded.module, { simd: true, memory64, threads, features: normFeatures });
     if (checked.ok === false) {
       const firstOff =
         checked.disagreements.length > 0
@@ -1603,7 +1606,7 @@ function analyzeWasmHex(
     const spanBytes = map.bytes.slice(span.startByte, span.endByte);
     codeBytes += spanBytes.length;
 
-    const decoded = decodeWasmInstructions(spanBytes, { simd: true, memory64, threads, requireEnd: false });
+    const decoded = decodeWasmInstructions(spanBytes, { simd: true, memory64, threads, features: normFeatures, requireEnd: false });
     if (decoded.ok === false) {
       const failAbs = span.startByte + decoded.offset;
       return {
@@ -1618,6 +1621,7 @@ function analyzeWasmHex(
       simd: true,
       memory64,
       threads,
+      features: normFeatures,
       requireEnd: false,
     });
     if (checked.ok === false) {
@@ -1720,10 +1724,10 @@ function analyzeWasmHex(
       }
 
       let isCall = false;
-      if (insn.mnemonic === "call" && insn.imm.kind === "u32") {
+      if ((insn.opcode === 0x10 || insn.opcode === 0x12) && insn.imm.kind === "u32") {
         isCall = true;
         addUnique(callees, "func_" + String(insn.imm.value));
-      } else if (insn.mnemonic === "call_indirect") {
+      } else if (insn.opcode === 0x11 || insn.opcode === 0x13) {
         isCall = true;
         addUnique(callees, "indirect");
       }
@@ -1841,6 +1845,7 @@ export function analyzeHexText(
   target: HexIndexArchId,
   base: number | null = null,
   maxClobberSteps: number = MAX_CLOBBER_PROPAGATION_STEPS,
+  wasmFeatures?: WasmFeatureSet,
 ): AnalyzeResult {
   const parsed = parseHexSource(text, file);
   if (parsed.ok === false) {
@@ -1858,7 +1863,7 @@ export function analyzeHexText(
     target === "wasm32-threads" ||
     target === "wasm64-threads"
   ) {
-    return analyzeWasmHex(parsed.map, base, target);
+    return analyzeWasmHex(parsed.map, base, target, wasmFeatures);
   }
   const arch = archById(target);
   if (arch === null) {

@@ -51,7 +51,18 @@ import {
   verifyElf,
   type AuthoredRange,
 } from "../verify/elf.ts";
-import { deriveAllowedSyscalls } from "../verify/syscalls.ts";
+import {
+  deriveAllowedSyscalls,
+  deriveProvedSyscallSummary,
+  type ProvedSyscallSummary,
+  type SyscallMemoryProofKind,
+} from "../verify/syscalls.ts";
+import {
+  isPermanentlyForbiddenSyscall,
+  resolveExecutionPolicy,
+  type OperatorGrantId,
+  type RunnerBackendKind,
+} from "../verify/syscall-catalog.ts";
 import { DEFAULT_LIMITS as WASM_DEFAULT_LIMITS } from "../wasm/interp/index.ts";
 import { isWasmTarget } from "../wasm/targets.ts";
 import { runWasmFuzz, type WasmFuzzReport } from "../wasm/fuzz.ts";
@@ -100,6 +111,9 @@ export type ProjectFuzzReport = {
   target: string;
   mode: "elf" | "wasm-interp";
   derived_syscalls: string[];
+  proved_syscalls?: string[];
+  required_grants?: OperatorGrantId[];
+  memory_proof?: Record<string, SyscallMemoryProofKind>;
   allow_syscalls: string | null;
   exception_coverage: ExceptionCoverage;
   fuzz: FuzzReport | WasmFuzzReport;
@@ -599,14 +613,39 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
     allowedSyscalls: project.file.allowed_syscalls,
   });
   const derivedSyscalls = elfCheck.ok ? deriveAllowedSyscalls(elfCheck.syscalls) : [];
+  const provedSummary: ProvedSyscallSummary | null = elfCheck.ok
+    ? deriveProvedSyscallSummary(elfCheck.syscalls)
+    : null;
+  const catalogArch: "linux-x86_64" | "linux-aarch64" =
+    project.file.target === "linux-aarch64" ? "linux-aarch64" : "linux-x86_64";
+  const catalogRunner: RunnerBackendKind = isArm64EmuBackend(project.file.target)
+    ? "arm64-emu"
+    : "guest-exec";
   let chosenSyscalls: string;
   if (options.allowSyscalls !== undefined && options.allowSyscalls !== null) {
-    // Explicit CLI `--allow-syscalls` supplied by the trusted caller.
+    // Explicit CLI `--allow-syscalls` supplied by the trusted caller; permanently forbidden
+    // syscalls are still refused fail-closed regardless of caller flags.
+    const cliParts = options.allowSyscalls.split(",");
+    for (let i = 0; i < cliParts.length; i++) {
+      const name = (cliParts[i] as string).trim();
+      if (name.length > 0 && isPermanentlyForbiddenSyscall(name)) {
+        return {
+          kind: "refusal",
+          code: "syscall-permanently-forbidden",
+          detail: 'syscall "' + name + '" is permanently forbidden',
+          status: 1,
+        };
+      }
+    }
     chosenSyscalls = options.allowSyscalls;
   } else {
     // Without an explicit caller override, fail closed on unverified ELF images rather than
     // silently falling back to a broader seccomp allowlist.
-    if (elfCheck.ok === false || derivedSyscalls.length === 0) {
+    if (
+      elfCheck.ok === false ||
+      provedSummary === null ||
+      provedSummary.proved_syscalls.length === 0
+    ) {
       return {
         kind: "refusal",
         code: elfCheck.ok ? "elf-syscall" : elfCheck.code,
@@ -616,28 +655,41 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
         status: 1,
       };
     }
-    // Untrusted `tests/fuzz.json` may only request "derived" or a strict subset of
-    // `derivedSyscalls`; widening beyond the verified span syscalls is refused.
+    // Untrusted `tests/fuzz.json` may only request "derived" or an explicit subset that
+    // satisfies `resolveExecutionPolicy` against the image's proved syscalls and the `fuzz` ceiling.
     if (cfg.allowSyscalls === null || cfg.allowSyscalls === "derived") {
-      chosenSyscalls = derivedSyscalls.join(",");
+      const policy = resolveExecutionPolicy({
+        command: "fuzz",
+        arch: catalogArch,
+        runner: catalogRunner,
+        provedSyscalls: provedSummary.proved_syscalls,
+        operatorGrants: [],
+        explicitAllowSyscalls: null,
+      });
+      if (policy.ok === false) {
+        return {
+          kind: "refusal",
+          code: policy.code,
+          detail: policy.message,
+          status: 1,
+        };
+      }
+      chosenSyscalls = policy.effectiveSyscalls.join(",");
     } else {
       const requested =
         cfg.allowSyscalls === "leaf"
-          ? ["read", "write", "exit_group", "rt_sigreturn"]
+          ? catalogRunner === "arm64-emu"
+            ? ["read", "write", "exit_group"]
+            : ["read", "write", "exit_group", "rt_sigreturn"]
           : cfg.allowSyscalls.split(",");
       const narrowed: string[] = [];
       for (let i = 0; i < requested.length; i++) {
         const name = (requested[i] as string).trim();
-        if (name.length === 0 || derivedSyscalls.indexOf(name) < 0) {
+        if (name.length === 0) {
           return {
             kind: "refusal",
             code: "fuzz-config-invalid",
-            detail:
-              'tests/fuzz.json allow_syscalls entry "' +
-              name +
-              '" is not in the verified derived syscall set (' +
-              derivedSyscalls.join(",") +
-              ")",
+            detail: "tests/fuzz.json allow_syscalls contains an empty entry",
             status: 1,
           };
         }
@@ -651,7 +703,23 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
           status: 1,
         };
       }
-      chosenSyscalls = narrowed.join(",");
+      const policy = resolveExecutionPolicy({
+        command: "fuzz",
+        arch: catalogArch,
+        runner: catalogRunner,
+        provedSyscalls: provedSummary.proved_syscalls,
+        operatorGrants: [],
+        explicitAllowSyscalls: narrowed,
+      });
+      if (policy.ok === false) {
+        return {
+          kind: "refusal",
+          code: "fuzz-config-invalid",
+          detail: "tests/fuzz.json allow_syscalls rejected: " + policy.message,
+          status: 1,
+        };
+      }
+      chosenSyscalls = policy.effectiveSyscalls.join(",");
     }
   }
 
@@ -826,6 +894,11 @@ export function runProjectFuzz(options: ProjectFuzzOptions): ProjectFuzzResult {
           exception_coverage: coverage,
           fuzz: fuzzRes.report,
         };
+  if (provedSummary !== null) {
+    report.proved_syscalls = provedSummary.proved_syscalls;
+    report.required_grants = provedSummary.required_grants;
+    report.memory_proof = provedSummary.memory_proof;
+  }
   if (fuzzRes.report.message !== undefined) {
     report.message = fuzzRes.report.message;
   }

@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "core-wasm/fmt_u64_dec",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:2c908ba82d0e3b1ef41ff7bd73730b40edbddd8c084bd06451c1509d105166de",
+    "intent.md": "sha256:bb7cd71f745fbff2c8161d271ad4c7ec48013d35ebc02e9b24200a85164e1216",
+    "src/wasm32/fmt_u64_dec.hex": "sha256:829bf0f95280630849b8d20d9126e6d2c20535b3dd2ec90751febe35fee827fa",
+    "tests/public.json": "sha256:524107554280b3ba8b2a4de3826622cc1f5c62a32082424c08d7f77de2a0322e",
+    "wasm32/convention.md": "sha256:9d510e5740f0ae45c2e1800b972a756eadd1bb89c0adbff4c09b94b0b6fa77ee",
+    "wasm32/proof-card.md": "sha256:9e86df71ac28d2cc192ac6436821073487c7948c587a462120528e1b23ce5b4c"
+  },
+  "bundle_digest": "sha256:1787355058714c4efab66b4ed211018341a318d7dea02c2b2f444e7fec1287f6",
+  "tests_digest": "sha256:13bdd3df67e5a3b0cf9a2ce052fc368b56dc98b41005a8d52977273f640ba84d"
+}
