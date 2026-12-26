@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -21,8 +21,24 @@ import {
   resolveWin32GuestExecHelper,
 } from "../src/xplat/index.ts";
 
-test("qualifyCatalog qualifies native self_verified catalog bundles in-place with zero @0.0.1 duplication and fails closed on digest tamper", () => {
+/** Every catalog bundle directory (one that holds a `contract.json`), as a path under `root`. */
+function listBundleDirs(root: string, base: string = root, out: string[] = []): string[] {
+  for (const ent of readdirSync(root, { withFileTypes: true })) {
+    if (!ent.isDirectory()) continue;
+    const full = join(root, ent.name);
+    if (existsSync(join(full, "contract.json"))) out.push(full.slice(base.length + 1));
+    else listBundleDirs(full, base, out);
+  }
+  return out.sort();
+}
+
+test("qualifyCatalog qualifies native self_verified catalog bundles in-place with no bundle duplication and fails closed on digest tamper", () => {
+  // Qualification rewrites bundles in place: it may not add a duplicate directory (the
+  // historical anti-pattern was a `@0.0.1` copy). Snapshot the bundle directories so any new
+  // one fails the test, and check that each reported entry is a bundle that is on disk.
+  const bundleDirs = listBundleDirs(join(ROOT, "catalog"));
   const report = qualifyCatalog(join(ROOT, "catalog"));
+  assert.deepEqual(listBundleDirs(join(ROOT, "catalog")), bundleDirs, "qualifyCatalog must not duplicate bundle directories");
   assert.equal(report.schema, QUALIFY_CATALOG_SCHEMA);
   assert.equal(report.ok, true);
   assert.ok(report.total >= 180);
@@ -33,9 +49,15 @@ test("qualifyCatalog qualifies native self_verified catalog bundles in-place wit
   assert.equal(report.qualified + report.unqualified, report.eligible);
   assert.equal(report.eligible + report.ineligible, report.total);
 
-  // Every qualified entry binds verified_subject_digest and portable targets with zero @0.0.1 duplication.
+  // Every entry names a bundle that exists on disk, and every qualified entry binds
+  // verified_subject_digest and portable targets.
   for (const e of report.entries) {
-    assert.notEqual(e.version, "0.0.1", `unexpected @0.0.1 duplication for ${e.id}`);
+    if (e.id.length > 0 && e.version.length > 0) {
+      assert.ok(
+        bundleDirs.includes(`${e.id}@${e.version}`),
+        `qualification reported ${e.id}@${e.version}, which is not a bundle on disk`,
+      );
+    }
     if (e.status === "qualified") {
       assert.match(e.verified_subject_digest ?? "", /^sha256:[0-9a-f]{64}$/);
       assert.match(e.code_sha256 ?? "", /^sha256:[0-9a-f]{64}$/);
