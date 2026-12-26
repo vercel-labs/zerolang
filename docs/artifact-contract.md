@@ -828,8 +828,9 @@ two are different runs with different reports.
   with `net-requires-namespaces`). `loopback-port=G[:H]` binds `127.0.0.1:H` (ephemeral when `H=0`
   or omitted) before `unshare`, forks a dedicated Landlock-deny-all minimal-seccomp relay child
   that probes `/proc/self/net/tcp{,6}` for real `TCP_LISTEN` readiness on guest port `G`, emits
-  `{"event":"ready","hostPort":H,"guestPort":G,"guestListening":true}` on `--ready-fd`, and
-  relays up to 64 concurrent TCP connections.
+  `{"event":"ready","hostPort":H,"guestPort":G,"guestListening":true}` to `--ready-file` (or
+  `--ready-fd` when invoking `guest-exec` directly), and relays up to 64 concurrent TCP
+  connections to IPv4 `127.0.0.1:G` or IPv6 `[::1]:G`.
 - `--max-fds N` sets the guest `RLIMIT_NOFILE` ceiling (default `8`, clamped `[8, 1024]`).
 - `--layout <auto|envelope|standalone>` selects ELF project verification layout for `zero run-elf`.
 - `elf-static` is `read`, `write`, `writev`, `openat`, `close`, `lseek`, `fstat`, `dup`,

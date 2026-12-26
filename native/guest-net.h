@@ -215,14 +215,15 @@ static int guest_net_install_relay_seccomp(void) {
   f[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
   f[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr));
 
-  /* socket guard: body = 20 instructions after JEQ SYS_socket */
-  f[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_socket, 0, 20);
-  /* args[0] == AF_INET (hi == 0, lo == AF_INET) */
+  /* socket guard: body = 21 instructions after JEQ SYS_socket (allows AF_INET or AF_INET6 loopback) */
+  f[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SYS_socket, 0, 21);
+  /* args[0] in { AF_INET, AF_INET6 } (hi == 0) */
   f[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4);
   f[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0);
   f[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
   f[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]));
-  f[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)AF_INET, 1, 0);
+  f[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)AF_INET, 2, 0);
+  f[k++] = (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)AF_INET6, 1, 0);
   f[k++] = (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP);
   /* args[1] == SOCK_STREAM | optional NONBLOCK/CLOEXEC (hi == 0) */
   f[k++] = (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]) + 4);
@@ -320,10 +321,16 @@ static void guest_net_relay_main(
   /* Phase 1: Wait until the guest actually enters TCP_LISTEN (0A) on `guest_port` inside the guest netns. */
   uint64_t waited_ms = 0;
   int listening = 0;
+  int listen_v6 = 0;
   for (;;) {
-    if (guest_net_proc_has_listener(proc_tcp_fd, guest_port) ||
-        guest_net_proc_has_listener(proc_tcp6_fd, guest_port)) {
+    if (guest_net_proc_has_listener(proc_tcp_fd, guest_port)) {
       listening = 1;
+      listen_v6 = 0;
+      break;
+    }
+    if (guest_net_proc_has_listener(proc_tcp6_fd, guest_port)) {
+      listening = 1;
+      listen_v6 = 1;
       break;
     }
     if (waited_ms >= ready_timeout_ms) break;
@@ -363,17 +370,24 @@ static void guest_net_relay_main(
     }
   }
 
-  /* Phase 2: Bounded non-blocking TCP relay between host_listen_fd (host netns) and 127.0.0.1:guest_port (guest netns). */
+  /* Phase 2: Bounded non-blocking TCP relay between host_listen_fd (host netns) and guest loopback
+   * (`127.0.0.1:guest_port` for IPv4 listeners, `[::1]:guest_port` for IPv6-only listeners). */
   static relay_conn conns[RELAY_MAX_CONNS];
   for (int i = 0; i < RELAY_MAX_CONNS; i++) {
     conns[i].host_fd = -1;
     conns[i].guest_fd = -1;
   }
-  struct sockaddr_in guest_addr;
-  memset(&guest_addr, 0, sizeof guest_addr);
-  guest_addr.sin_family = AF_INET;
-  guest_addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-  guest_addr.sin_port = htons(guest_port);
+  struct sockaddr_in guest_addr4;
+  memset(&guest_addr4, 0, sizeof guest_addr4);
+  guest_addr4.sin_family = AF_INET;
+  guest_addr4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  guest_addr4.sin_port = htons(guest_port);
+
+  struct sockaddr_in6 guest_addr6;
+  memset(&guest_addr6, 0, sizeof guest_addr6);
+  guest_addr6.sin6_family = AF_INET6;
+  guest_addr6.sin6_addr = in6addr_loopback;
+  guest_addr6.sin6_port = htons(guest_port);
 
   for (;;) {
     struct pollfd pfds[2 + 2 * RELAY_MAX_CONNS];
@@ -445,12 +459,14 @@ static void guest_net_relay_main(
         if (slot < 0) break;
         int hfd = accept4(host_listen_fd, NULL, NULL, SOCK_NONBLOCK | SOCK_CLOEXEC);
         if (hfd < 0) break;
-        int gfd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        int gfd = socket(listen_v6 ? AF_INET6 : AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
         if (gfd < 0) {
           close(hfd);
           continue;
         }
-        int cr = connect(gfd, (struct sockaddr *)&guest_addr, sizeof guest_addr);
+        int cr = listen_v6
+                     ? connect(gfd, (struct sockaddr *)&guest_addr6, sizeof guest_addr6)
+                     : connect(gfd, (struct sockaddr *)&guest_addr4, sizeof guest_addr4);
         if (cr != 0 && errno != EINPROGRESS) {
           close(gfd);
           close(hfd);

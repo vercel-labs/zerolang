@@ -5119,6 +5119,67 @@ static int run_safe_flush_cov(
   return 0;
 }
 
+/* Create an isolated read-only stdin descriptor (anonymous pipe for <= 4096 B, or a sealed
+ * anonymous memfd for larger inputs) so the guest never inherits a host file descriptor or
+ * host inode as fd 0 (preventing fchmod/ftruncate/utimensat on host files). */
+static int open_isolated_stdin_fd(const uint8_t *input, uint64_t input_len) {
+  if (input_len <= 4096) {
+    int p[2] = {-1, -1};
+    if (pipe2(p, O_CLOEXEC) != 0) return -1;
+    uint64_t off = 0;
+    while (off < input_len) {
+      ssize_t n = write(p[1], input + off, (size_t)(input_len - off));
+      if (n <= 0) {
+        if (n < 0 && errno == EINTR) continue;
+        close(p[0]);
+        close(p[1]);
+        return -1;
+      }
+      off += (uint64_t)n;
+    }
+    close(p[1]);
+    return p[0];
+  }
+#ifdef SYS_memfd_create
+#ifndef MFD_CLOEXEC
+#define MFD_CLOEXEC 0x0001U
+#endif
+#ifndef MFD_ALLOW_SEALING
+#define MFD_ALLOW_SEALING 0x0002U
+#endif
+#ifndef F_ADD_SEALS
+#define F_ADD_SEALS 1033
+#endif
+#ifndef F_SEAL_SEAL
+#define F_SEAL_SEAL 0x0001
+#define F_SEAL_SHRINK 0x0002
+#define F_SEAL_GROW 0x0004
+#define F_SEAL_WRITE 0x0008
+#endif
+  int mfd = (int)syscall(SYS_memfd_create, "zerolang-stdin", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+  if (mfd >= 0) {
+    uint64_t off = 0;
+    while (off < input_len) {
+      size_t chunk = (input_len - off) > (1u << 20) ? (1u << 20) : (size_t)(input_len - off);
+      ssize_t n = write(mfd, input + off, chunk);
+      if (n <= 0) {
+        if (n < 0 && errno == EINTR) continue;
+        close(mfd);
+        return -1;
+      }
+      off += (uint64_t)n;
+    }
+    if (lseek(mfd, 0, SEEK_SET) != 0) {
+      close(mfd);
+      return -1;
+    }
+    (void)fcntl(mfd, F_ADD_SEALS, F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL);
+    return mfd;
+  }
+#endif
+  return -1;
+}
+
 int main(int argc, char **argv) {
   const char *code_path = NULL, *stdin_path = NULL, *root_path = NULL;
   const char *elf_path = NULL, *fixture_path = NULL, *output_path = NULL, *syscall_spec = NULL;
@@ -5648,7 +5709,7 @@ int main(int argc, char **argv) {
     if (probe < 0) return fail(2, "output-unreadable", output_path);
     close(probe);
   }
-  int in_fd = open(stdin_path != NULL ? stdin_path : "/dev/null", O_RDONLY);
+  int in_fd = open_isolated_stdin_fd(input, input_len);
   if (in_fd < 0) return fail(2, "setup", "stdin");
 
   void *shared = mmap((void *)(uintptr_t)SHARE_BASE, PAGE, PROT_READ | PROT_WRITE,

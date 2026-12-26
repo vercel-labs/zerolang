@@ -261,24 +261,25 @@ static void bpf_emit_tgkill_guard(size_t *kp, uint32_t self_pid, int multi_threa
 
 /*
  * 64-bit `socket(domain, type, protocol)` guard:
- * - hi32(domain)==0 && lo32(domain) in { AF_UNIX, AF_INET, AF_INET6 }
+ * - hi32(domain)==0 && lo32(domain) in { AF_INET, AF_INET6 }
+ *   (AF_UNIX is excluded under --net so a guest cannot connect() to a host UNIX socket
+ *    exposed inside a read-only bind-mounted fixture; anonymous IPC uses socketpair(AF_UNIX).)
  * - hi32(type)==0 && (lo32(type) & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)) in { SOCK_STREAM, SOCK_DGRAM }
  * - hi32(protocol)==0 && lo32(protocol) in { 0, IPPROTO_TCP, IPPROTO_UDP }
- * Blocks AF_NETLINK, AF_PACKET, SOCK_RAW, SOCK_PACKET, etc.
+ * Blocks AF_UNIX, AF_NETLINK, AF_PACKET, SOCK_RAW, SOCK_PACKET, etc.
  */
 static void bpf_emit_socket_guard(size_t *kp, int nr) {
   /* Body after JEQ nr:
-   *   a0: LD hi (1) + JEQ 0 (1) + RET_TRAP (1) + LD lo (1) + JEQ AF_UNIX (1) + JEQ AF_INET (1) + JEQ AF_INET6 (1) + RET_TRAP (1) = 8
+   *   a0: LD hi (1) + JEQ 0 (1) + RET_TRAP (1) + LD lo (1) + JEQ AF_INET (1) + JEQ AF_INET6 (1) + RET_TRAP (1) = 7
    *   a1: LD hi (1) + JEQ 0 (1) + RET_TRAP (1) + LD lo (1) + AND ~flags (1) + JEQ STREAM (1) + JEQ DGRAM (1) + RET_TRAP (1) = 8
    *   a2: LD hi (1) + JEQ 0 (1) + RET_TRAP (1) + LD lo (1) + JEQ 0 (1) + JEQ TCP (1) + JEQ UDP (1) + RET_TRAP (1) + RET_ALLOW (1) = 9
-   *   Total = 25 instructions! */
-  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)nr, 0, 25));
+   *   Total = 24 instructions! */
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)nr, 0, 24));
   /* domain */
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4));
   bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0));
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])));
-  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)AF_UNIX, 3, 0));
   bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)AF_INET, 2, 0));
   bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)AF_INET6, 1, 0));
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
@@ -390,6 +391,23 @@ static void bpf_emit_setsockopt_guard(size_t *kp, int nr) {
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
 }
 
+/*
+ * 64-bit descriptor guard for fd-based metadata/size mutation syscalls (`fchmod`, `ftruncate`):
+ * require hi32(fd) == 0 && lo32(fd) >= 3 so inherited stdio descriptors (0, 1, 2) can never be
+ * modified even if T2 FS-mutation is granted.
+ */
+static void bpf_emit_fd_ge_3_guard(size_t *kp, int nr) {
+  /* After JEQ nr: LD a0+4 (1) + JEQ 0 (1) + TRAP (1) + LD a0 (1) + JGE 3 (1) + TRAP (1) + ALLOW (1) = 7 */
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)nr, 0, 7));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, 3u, 1, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
+}
+
 static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pid) {
   int plain[MAX_DECLARED];
   int eacces_meta[MAX_DECLARED];
@@ -411,6 +429,8 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
   int guard_fcntl = 0;
   int guard_ioctl = 0;
   int guard_madvise = 0;
+  int guard_fchmod = 0;
+  int guard_ftruncate = 0;
 #ifdef SYS_socketpair
   int guard_socketpair = 0;
 #endif
@@ -483,6 +503,14 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
     }
     if (nr == SYS_madvise) {
       guard_madvise = 1;
+      continue;
+    }
+    if (nr == SYS_fchmod) {
+      guard_fchmod = 1;
+      continue;
+    }
+    if (nr == SYS_ftruncate) {
+      guard_ftruncate = 1;
       continue;
     }
 #ifdef SYS_socketpair
@@ -579,6 +607,12 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
   if (guard_madvise) {
     bpf_emit_u64_allowlist_guard(
         &k, SYS_madvise, offsetof(struct seccomp_data, args[2]), ALLOWED_MADVISE_ADVICES, ALLOWED_MADVISE_COUNT);
+  }
+  if (guard_fchmod) {
+    bpf_emit_fd_ge_3_guard(&k, SYS_fchmod);
+  }
+  if (guard_ftruncate) {
+    bpf_emit_fd_ge_3_guard(&k, SYS_ftruncate);
   }
 #ifdef SYS_socketpair
   if (guard_socketpair) {

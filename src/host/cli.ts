@@ -1251,7 +1251,7 @@ const ELF_USAGE: readonly string[] = [
   "  run-elf --elf FILE [--project DIR] [--layout auto|envelope|standalone]",
   "          [--argv VALUE]... [--stdin FILE | --stdin-hex HEX]",
   "          [--fixture-dir DIR] [--output-dir DIR]",
-  "          [--net none|loopback|loopback-port=G[:H]] [--max-fds N] [--ready-fd N] [--ready-timeout-ms N]",
+  "          [--net none|loopback|loopback-port=G[:H]] [--max-fds N] [--ready-file FILE] [--ready-timeout-ms N]",
   "          [--grant core-ext|ipc|threads|fs-rw|net] [--allow-syscalls LIST|elf-static] [--source FILE]",
   "          [--max-bss-bytes N] [--max-code N] [--max-input N] [--stack-bytes N]",
   "          [--timeout-ms N] [--cpu-ms N] [--rss-bytes N] [--stdout-cap N] [--timings] [--json]",
@@ -1276,7 +1276,6 @@ export type ElfOptions = {
   outputDir: string | null;
   net: string;
   maxFds: number | null;
-  readyFd: number | null;
   readyFile: string | null;
   readyTimeoutMs: number | null;
   layout: "auto" | "envelope" | "standalone";
@@ -1328,7 +1327,6 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
     outputDir: null,
     net: "none",
     maxFds: null,
-    readyFd: null,
     readyFile: null,
     readyTimeoutMs: null,
     layout: "auto",
@@ -1435,12 +1433,6 @@ export function parseElfArgs(args: readonly string[]): ElfOptionsReply {
         return { options: null, error: "usage", detail: "--max-fds must be an integer in [8, 1024]" };
       }
       options.maxFds = parsedFds;
-    } else if (flag === "--ready-fd") {
-      const parsedFd = Number(value);
-      if (!Number.isInteger(parsedFd) || parsedFd < 3 || parsedFd > 1023) {
-        return { options: null, error: "usage", detail: "--ready-fd must be an integer in [3, 1023]" };
-      }
-      options.readyFd = parsedFd;
     } else if (flag === "--ready-file") {
       options.readyFile = value;
     } else if (flag === "--ready-timeout-ms") {
@@ -1753,7 +1745,6 @@ function runElfCommand(args: readonly string[]): number {
     outputDir: options.outputDir,
     net: options.net !== "none" ? options.net : undefined,
     maxFds: options.maxFds ?? undefined,
-    readyFd: options.readyFd ?? undefined,
     readyFile: options.readyFile ?? undefined,
     readyTimeoutMs: options.readyTimeoutMs ?? undefined,
     unverified: !verified,

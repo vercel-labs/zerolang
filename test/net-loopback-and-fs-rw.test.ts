@@ -147,7 +147,12 @@ test("T5 networking 64-bit seccomp-BPF guards enforce socket/setsockopt allowlis
   assert.equal(okSock.run.outcome, "exited");
   assert.equal(okSock.run.exit, 0);
 
-  // 3. `socket(AF_NETLINK=16, SOCK_RAW=3, 0)` trapped with SIGSYS!
+  // 3. `socket(AF_UNIX=1, SOCK_STREAM=1, 0)` under `--net` trapped with SIGSYS (prevents connecting to host UNIX sockets in fixtures)!
+  const badUnix = runNet(emitSyscallThenExit0(41n, 1n, 1n, 0n), "socket,exit_group", "loopback", true);
+  assert.equal(badUnix.run.outcome, "seccomp");
+  assert.equal(badUnix.run.signal, 31);
+
+  // 4. `socket(AF_NETLINK=16, SOCK_RAW=3, 0)` trapped with SIGSYS!
   const badNetlink = runNet(emitSyscallThenExit0(41n, 16n, 3n, 0n), "socket,exit_group", "loopback", true);
   assert.equal(badNetlink.run.outcome, "seccomp");
   assert.equal(badNetlink.run.signal, 31);
@@ -542,8 +547,118 @@ test("T2 /output FS mutations and real hand-authored examples (mkdir, rm, touch,
       } finally {
         rmSync(outLn, { recursive: true, force: true });
       }
+
+      // 6. Security regression (PR #1036 Finding 1): `fchmod(0, 0777)` and `ftruncate(0, 0)` on
+      //    inherited stdin MUST trap with SIGSYS AND never modify a host stdin file's permissions!
+      {
+        const outFchmod = mkdtempSync(join(tmpdir(), "zero-pr3-fchmod-"));
+        const stdinFile = join(outFchmod, "host-stdin.txt");
+        writeFileSync(stdinFile, "hello-host-stdin", { mode: 0o600 });
+        try {
+          const rFchmod = runElf({
+            elf: buildTinyX64Elf(emitSyscallThenExit0(91n, 0n, 0o777n, 0n)), // SYS_fchmod(0, 0777)
+            argv: [],
+            stdin: readFileSync(stdinFile),
+            fixtureDir: null,
+            outputDir: outFchmod,
+            allowSyscalls: "fchmod,exit_group",
+            limits: { ...DEFAULT_LIMITS, timeoutMs: 3000, cpuMs: 2000 },
+            maxCode: ELF_DEFAULT_MAX_CODE,
+            maxInput: ELF_DEFAULT_MAX_INPUT,
+            stackBytes: ELF_DEFAULT_STACK,
+            requireNamespaces: true,
+            unverified: true,
+          });
+          assert.equal(rFchmod.run.outcome, "seccomp", "fchmod(0, 0777) on stdin must trap with SIGSYS");
+          assert.equal(rFchmod.run.signal, 31);
+          assert.equal(statSync(stdinFile).mode & 0o777, 0o600, "host stdin file permissions must remain 0600");
+        } finally {
+          rmSync(outFchmod, { recursive: true, force: true });
+        }
+      }
+
+      // 7. Review regression (r5059333502): IPv6-only `[::1]:18082` listener inside guest netns
+      //    MUST be detected via /proc/self/net/tcp6 and relayed to IPv6 loopback `[::1]:18082`!
+      //    (Verified in async test below via IPv6 server.)
     } finally {
       rmSync(outDir, { recursive: true, force: true });
     }
   }
+});
+
+test("review regression (r5059333502): IPv6-only [::1] guest listener is relayed cleanly over loopback-port", async () => {
+  if (!IS_LINUX_X64) return;
+  runBuildGuest();
+
+  const probe = runElf({
+    elf: buildTinyX64Elf(emitSyscallThenExit0(231n, 0n, 0n, 0n)),
+    argv: [],
+    stdin: new Uint8Array(0),
+    fixtureDir: null,
+    allowSyscalls: "exit_group",
+    net: "loopback",
+    limits: { ...DEFAULT_LIMITS, timeoutMs: 2000, cpuMs: 1000 },
+    maxCode: ELF_DEFAULT_MAX_CODE,
+    maxInput: ELF_DEFAULT_MAX_INPUT,
+    stackBytes: ELF_DEFAULT_STACK,
+    requireNamespaces: true,
+    unverified: true,
+  });
+  if (probe.error === "namespaces-unavailable") return;
+
+  // x86-64 IPv6-only server on [::1]:18082 (0x46a2):
+  //   sub rsp, 64
+  //   s = socket(AF_INET6=10, SOCK_STREAM=1, 0)
+  //   sockaddr_in6 (28 bytes at [rsp]):
+  //     [rsp+0]:  0a 00 46 a2 00 00 00 00 (AF_INET6=10, port=htons(18082)=0x46a2, flowinfo=0)
+  //     [rsp+8]:  00 00 00 00 00 00 00 00 (addr hi = 0)
+  //     [rsp+16]: 00 00 00 00 00 00 00 01 (addr lo = ::1)
+  //     [rsp+24]: 00 00 00 00             (scope_id = 0)
+  //   bind(s, rsp, 28); listen(s, 4);
+  //   c = accept(s, 0, 0);
+  //   write(c, "v6ok", 4); close(c); close(s); exit_group(0)
+  const code: number[] = [
+    0x48, 0x83, 0xec, 0x40,                                     // sub rsp, 64
+    ...movImm64(0, 41n), ...movImm64(7, 10n), ...movImm64(6, 1n), ...movImm64(2, 0n), 0x0f, 0x05, // socket(AF_INET6, SOCK_STREAM, 0)
+    0x49, 0x89, 0xc4,                                           // mov r12, rax
+    0x48, 0xb8, 0x0a, 0x00, 0x46, 0xa2, 0x00, 0x00, 0x00, 0x00, // AF_INET6 + port 18082 + flowinfo=0
+    0x48, 0x89, 0x04, 0x24,                                     // [rsp+0]
+    0x48, 0xc7, 0x44, 0x24, 0x08, 0x00, 0x00, 0x00, 0x00,       // [rsp+8] = 0
+    0x48, 0xb8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, // ::1
+    0x48, 0x89, 0x44, 0x24, 0x10,                               // [rsp+16]
+    0x48, 0xc7, 0x44, 0x24, 0x18, 0x00, 0x00, 0x00, 0x00,       // [rsp+24] = 0
+    ...movImm64(0, 49n), 0x4c, 0x89, 0xe7, 0x48, 0x89, 0xe6, ...movImm64(2, 28n), 0x0f, 0x05, // bind(s, rsp, 28)
+    ...movImm64(0, 50n), 0x4c, 0x89, 0xe7, ...movImm64(6, 4n), 0x0f, 0x05,                    // listen(s, 4)
+    ...movImm64(0, 43n), 0x4c, 0x89, 0xe7, 0x31, 0xf6, 0x31, 0xd2, 0x0f, 0x05,                // accept(s, 0, 0)
+    0x49, 0x89, 0xc5,                                           // mov r13, rax (client fd)
+    0xc7, 0x44, 0x24, 0x20, 0x76, 0x36, 0x6f, 0x6b,             // mov dword [rsp+32], "v6ok"
+    ...movImm64(0, 1n), 0x4c, 0x89, 0xef, 0x48, 0x8d, 0x74, 0x24, 0x20, ...movImm64(2, 4n), 0x0f, 0x05, // write(c, rsp+32, 4)
+    ...movImm64(0, 3n), 0x4c, 0x89, 0xef, 0x0f, 0x05,           // close(c)
+    ...movImm64(0, 3n), 0x4c, 0x89, 0xe7, 0x0f, 0x05,           // close(s)
+    ...movImm64(0, 231n), ...movImm64(7, 0n), 0x0f, 0x05,       // exit_group(0)
+  ];
+  const sess = spawnElfSession({
+    elf: buildTinyX64Elf(code),
+    argv: [],
+    stdin: new Uint8Array(0),
+    fixtureDir: null,
+    allowSyscalls: "socket,bind,listen,accept,write,close,exit_group",
+    net: "loopback-port=18082:0",
+    readyTimeoutMs: 4000,
+    limits: { ...DEFAULT_LIMITS, timeoutMs: 5000, cpuMs: 2000 },
+    maxCode: ELF_DEFAULT_MAX_CODE,
+    maxInput: ELF_DEFAULT_MAX_INPUT,
+    stackBytes: ELF_DEFAULT_STACK,
+    requireNamespaces: true,
+    unverified: true,
+  });
+  const ev = await sess.ready;
+  assert.equal(ev.event, "ready", `IPv6-only listener must become ready, got ${JSON.stringify(ev)}`);
+  if (ev.event === "ready") {
+    const resp = await httpGetOnce(ev.hostPort, "");
+    assert.equal(resp, "v6ok", "relay must forward IPv4 host connection to IPv6-only [::1] guest listener");
+  }
+  const done = await sess.done;
+  assert.equal(done.run.outcome, "exited");
+  assert.equal(done.run.exit, 0);
 });
