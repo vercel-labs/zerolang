@@ -44,6 +44,7 @@ import {
 import { renderHexView } from "./hex-view.ts";
 import { emitLcovTested, type LcovEmitResult } from "./lcov.ts";
 import { buildProjectCoverageMap, buildWasmCoverageMap } from "./map.ts";
+import { parseWasmFeaturesFlags } from "../wasm/types.ts";
 import { mergeCovRawFiles } from "./merge.ts";
 import { createEvaluatorScratchDir, isWithinRoot, writeFileSafeNoFollow } from "./safe-io.ts";
 import { formatSummaryTable, summarizeCoverage } from "./summary.ts";
@@ -1321,6 +1322,7 @@ function runWasmCoverageCommand(args: readonly string[]): number {
   let minBranchesBp: number | null = null;
   let minRoutinesBp: number | null = null;
   let minLinesBp: number | null = null;
+  const wasmFeatureArgs: string[] = [];
 
   let i = 0;
   while (i < args.length) {
@@ -1417,6 +1419,13 @@ function runWasmCoverageCommand(args: readonly string[]): number {
       i += 1;
     } else if (tok === "--unverified") {
       return usageErr("--unverified is not supported on zero coverage");
+    } else if (tok === "--wasm-features") {
+      const val = i < args.length ? (args[i] as string) : null;
+      if (val === null) return usageErr("--wasm-features requires a feature list (e.g. tail-call)");
+      wasmFeatureArgs.push(val);
+      i += 1;
+    } else if (tok.startsWith("--wasm-features=")) {
+      wasmFeatureArgs.push(tok.slice("--wasm-features=".length));
     } else if (tok === "--json") {
       format = "json";
     } else {
@@ -1435,11 +1444,15 @@ function runWasmCoverageCommand(args: readonly string[]): number {
   const rawCases = readBoundedRegularFile(casesPath);
   if (rawCases.ok === false) return refuse(rawCases.code, rawCases.message);
 
-  const built = buildWasmCoverageMap(rawWasm.bytes, targetId, wasmPath);
+  const parsedFeatures = parseWasmFeaturesFlags(wasmFeatureArgs);
+  if (parsedFeatures.ok === false) return usageErr(parsedFeatures.message);
+  const wasmFeatures = parsedFeatures.features;
+
+  const built = buildWasmCoverageMap(rawWasm.bytes, targetId, wasmPath, null, wasmFeatures);
   if (built.ok === false) return refuse(built.code, built.message);
   const map = built.map;
 
-  const ran = runWasmCasesWithCoverage(rawWasm.bytes, rawCases.text, map, TOOL_VERSION);
+  const ran = runWasmCasesWithCoverage(rawWasm.bytes, rawCases.text, map, TOOL_VERSION, wasmFeatures);
   if (ran.ok === false) return refuse(ran.code, ran.message);
 
   if (coverageDir !== null) {

@@ -35,6 +35,7 @@ import {
   offsetPreviewAtMap,
   PREVIEW_COMMAND,
   referencesAtMap,
+  unsupportedWasmTargetForDocument,
   type Diagnostic,
   type Document,
   type Hover,
@@ -302,6 +303,26 @@ function publishFor(state: ServerState, uri: string, write: Writer, saved = fals
     })));
     return;
   }
+  const unsupportedWasm = unsupportedWasmTargetForDocument(document.text);
+  if (unsupportedWasm !== null) {
+    document.map = null;
+    const unsupportedDiag: Diagnostic = {
+      range: {
+        start: { line: unsupportedWasm.line, character: 0 },
+        end: { line: unsupportedWasm.line, character: unsupportedWasm.lineLength > 0 ? unsupportedWasm.lineLength : 1 },
+      },
+      severity: 1,
+      source: "zero",
+      code: "lsp-target-unsupported",
+      message: `zero lsp does not support WebAssembly target "${unsupportedWasm.target}"`,
+    };
+    write(JSON.stringify(notification("textDocument/publishDiagnostics", {
+      uri,
+      version: document.version,
+      diagnostics: [diagnosticJson(unsupportedDiag)],
+    })));
+    return;
+  }
   const docArch = archForDocument(document.text, serverArch(state));
   const analysis = analyze(document.text, uri, docArch);
   document.map = analysis.map;
@@ -413,7 +434,7 @@ export function handleMessage(
       }
       const document = state.documents.get(uri);
       let hover: Hover | null = null;
-      if (document !== undefined) {
+      if (document !== undefined && unsupportedWasmTargetForDocument(document.text) === null) {
         const docArch = archForDocument(document.text, serverArch(state));
         const map = documentMap(document);
         hover = hoverAtMap(map, position, docArch);
@@ -474,7 +495,7 @@ export function handleMessage(
       }
       const document = state.documents.get(uri);
       const actions: JsonValue[] = [];
-      if (document !== undefined) {
+      if (document !== undefined && unsupportedWasmTargetForDocument(document.text) === null) {
         const docArch = archForDocument(document.text, serverArch(state));
         const map = documentMap(document);
         for (const action of codeActionsAtMap(map, uri, range, docArch)) {

@@ -1,24 +1,24 @@
 ---
 name: zerolang-xplat
-description: Author, verify, pack, run, and test OS-free portable zerolang `.hex` cores across linux-x86_64, darwin-aarch64, win32-x86_64, and win32-aarch64 using `--experimental=xplat` and `host-abi-v1-draft`. Use only when targeting macOS, Windows, or cross-OS portable cores.
+description: Author, verify, pack, run, and test OS-free portable zerolang `.hex` cores across linux-x86_64, darwin-aarch64, win32-x86_64, and win32-aarch64 using `zero xplat-*` and `host-abi-v1-draft`. Use only when targeting macOS, Windows, or cross-OS portable cores.
 ---
 
 # zerolang-xplat
 
 Author **one OS-free `.hex` core per ISA** (`x86_64` or `aarch64`): zero ELF/Mach-O/PE headers, zero raw `syscall`/`svc`, zero OS bytes in user `.hex`. The packer wraps the exact same verified core bytes into a native Linux ELF64 PIE, macOS Apple Silicon Mach-O 64 PIE (ad-hoc Hardened Runtime signed), or Windows PE32+ executable (`win32-x86_64` / `win32-aarch64`).
 
-Opt in with `--experimental=xplat` (or `ZERO_EXPERIMENTAL=xplat`). Exit codes match the stable CLI: `0` pass, `1` refusal/failure, `2` usage error on `stderr`. Pass `--compact` (or `ZERO_OUTPUT=compact`) for minimal single-line JSON.
+Exit codes match the stable CLI: `0` pass, `1` refusal/failure, `2` usage error on `stderr`. Pass `--compact` (or `ZERO_OUTPUT=compact`) for minimal single-line JSON.
 
 ## Core loop
 
 ```sh
-zero --experimental=xplat xplat-abi [--slot <name|index>] [--compact]
-zero --experimental=xplat xplat-verify --isa x86_64|aarch64 --file core.hex --slots host_exit,host_read,host_write [--rodata-hex "<hex>"]
-zero --experimental=xplat xplat-pack --target linux-x86_64|darwin-aarch64|win32-x86_64|win32-aarch64 --file core.hex --slots host_exit,host_read,host_write --out prog [--receipt receipt.json]
-zero --experimental=xplat xplat-verify-image --target <id> --file core.hex --slots <list> --image prog
-zero --experimental=xplat xplat-run --file core.hex --target <id> [--mode auto|native|emu] --slots <list> [--stdin "hi"] [--arg foo]
-zero --experimental=xplat xplat-test --file core.hex --cases tests/public.json --target <id> --slots <list>
-zero --experimental=xplat xplat-qualify [--catalog catalog] [--id core/adler32] [--compact]
+zero xplat-abi [--slot <name|index>] [--compact]
+zero xplat-verify --isa x86_64|aarch64 --file core.hex --slots host_exit,host_read,host_write [--rodata-hex "<hex>"]
+zero xplat-pack --target linux-x86_64|darwin-aarch64|win32-x86_64|win32-aarch64 --file core.hex --slots host_exit,host_read,host_write --out prog [--receipt receipt.json]
+zero xplat-verify-image --target <id> --file core.hex --slots <list> --image prog
+zero xplat-run --file core.hex --target <id> [--mode auto|native|emu] --slots <list> [--stdin "hi"] [--arg foo]
+zero xplat-test --file core.hex --cases tests/public.json --target <id> --slots <list>
+zero xplat-qualify [--catalog catalog] [--id core/adler32] [--compact]
 ```
 
 ## Portable core rules (enforced statically by `xplat-verify`)
@@ -32,4 +32,4 @@ zero --experimental=xplat xplat-qualify [--catalog catalog] [--id core/adler32] 
 
 ## Reference
 
-Read [references/host-abi.md](references/host-abi.md) (or run `zero --experimental=xplat xplat-abi`) for the full 33-slot table, `HostContext` byte offsets, pinned `host_open` flags, `HostStat`/`HostPollEvent` wire layouts, and canonical negated errno values.
+Read [references/host-abi.md](references/host-abi.md) (or run `zero xplat-abi`) for the full 33-slot table, `HostContext` byte offsets, pinned `host_open` flags, `HostStat`/`HostPollEvent` wire layouts, and canonical negated errno values.
