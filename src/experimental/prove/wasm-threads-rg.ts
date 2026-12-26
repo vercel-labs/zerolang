@@ -192,21 +192,54 @@ function bvConstHex(v: number, bits: 32 | 64): string {
   return "#x" + hi.toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
 }
 
-function addrInInvariantCond(
+/**
+ * Exact non-wrapping address constant: 64-bit for wasm32 (so exclusive end `2^32` is
+ * `#x0000000100000000` and never wraps to 0), 65-bit for wasm64 (`(concat #b0 #x...)`).
+ */
+function bvConstWide(v: number, isMemory64: boolean): string {
+  const hex64 = bvConstHex(v, 64);
+  return isMemory64 ? `(concat #b0 ${hex64})` : hex64;
+}
+
+/** Zero-extends a 32-bit wasm32 address to 64 bits, or a 64-bit wasm64 address to 65 bits. */
+function zextAddrWide(addrExpr: string, isMemory64: boolean): string {
+  return isMemory64 ? `(concat #b0 ${addrExpr})` : `((_ zero_extend 32) ${addrExpr})`;
+}
+
+/** Exact non-wrapping byte-range overlap predicate: `[addr, addr + nb) ∩ [base, base + len) ≠ ∅`. */
+function rangesOverlapCond(
   addrExpr: string,
-  inv: WasmAtomicInvariant,
+  nb: number,
+  base: number,
+  len: number,
   isMemory64: boolean,
 ): string {
-  const addrBits: 32 | 64 = isMemory64 ? 64 : 32;
-  const loHex = bvConstHex(inv.base, addrBits);
-  const hiHex = bvConstHex(inv.base + inv.len, addrBits);
-  return `(and (bvuge ${addrExpr} ${loHex}) (bvult ${addrExpr} ${hiHex}))`;
+  const aStart = zextAddrWide(addrExpr, isMemory64);
+  const aEnd = `(bvadd ${aStart} ${bvConstWide(nb, isMemory64)})`;
+  const rStart = bvConstWide(base, isMemory64);
+  const rEnd = bvConstWide(base + len, isMemory64);
+  return `(and (bvult ${aStart} ${rEnd}) (bvult ${rStart} ${aEnd}))`;
+}
+
+/** Exact non-wrapping byte-range containment predicate: `[addr, addr + nb) ⊆ [base, base + len)`. */
+function rangeContainedCond(
+  addrExpr: string,
+  nb: number,
+  base: number,
+  len: number,
+  isMemory64: boolean,
+): string {
+  const aStart = zextAddrWide(addrExpr, isMemory64);
+  const aEnd = `(bvadd ${aStart} ${bvConstWide(nb, isMemory64)})`;
+  const rStart = bvConstWide(base, isMemory64);
+  const rEnd = bvConstWide(base + len, isMemory64);
+  return `(and (bvuge ${aStart} ${rStart}) (bvule ${aEnd} ${rEnd}))`;
 }
 
 /**
  * Builds the SMT rely assumption on a freshly read atomic value `valExpr` of byte width `nb`:
- * for every invariant matching `nb`, if `addrExpr` falls inside `[base, base + len)`, `valExpr`
- * satisfies `[min, max]`.
+ * for every invariant matching `nb`, if `[addr, addr + nb) ⊆ [base, base + len)` (checked in
+ * exact non-wrapping 64/65-bit arithmetic), `valExpr` satisfies `[min, max]`.
  */
 export function buildRgRelyAssumption(
   addrExpr: string,
@@ -226,19 +259,19 @@ export function buildRgRelyAssumption(
     if (inv.max !== null) conds.push(`(bvule ${valExpr} ${bvConstHex(inv.max, bits)})`);
     if (conds.length === 0) continue;
     const pred = conds.length === 1 ? conds[0]! : `(and ${conds.join(" ")})`;
-    clauses.push(`(=> ${addrInInvariantCond(addrExpr, inv, isMemory64)} ${pred})`);
+    clauses.push(`(=> ${rangeContainedCond(addrExpr, nb, inv.base, inv.len, isMemory64)} ${pred})`);
   }
   if (clauses.length === 0) return null;
   return clauses.length === 1 ? clauses[0]! : `(and ${clauses.join(" ")})`;
 }
 
 /**
- * Builds the SMT guarantee obligation that an atomic write / RMW / cmpxchg must prove:
- * for every matching invariant whose `[base, base + len)` contains `addrExpr`, `newValExpr`
- * satisfies `[min, max]` and any monotonicity constraint relative to `oldValExpr`.
- *
- * Returns `{ ok: false }` if a plain `atomic.store` (no `oldValExpr`) targets a monotonic
- * invariant, failing closed rather than assuming monotonicity.
+ * Builds the SMT guarantee obligation that an atomic write / RMW / cmpxchg of byte width `nb`
+ * at `addrExpr` must prove against EVERY rely-guarantee invariant using exact non-wrapping
+ * byte-range overlap (`[addr, addr + nb) ∩ [inv.base, inv.base + inv.len) ≠ ∅`):
+ * - Any overlapping write of mismatched width (narrower OR wider) is forbidden (`(not overlap)`).
+ * - Any overlapping matching-width write must lie completely inside `[inv.base, inv.base + inv.len)`
+ *   (no boundary-straddling writes) and preserve `[min, max]` and monotonicity.
  */
 export function buildRgGuaranteeObligation(
   addrExpr: string,
@@ -248,51 +281,85 @@ export function buildRgGuaranteeObligation(
   rg: WasmRelyGuaranteeSpec,
   isMemory64: boolean,
 ): { readonly ok: true; readonly formula: string | null } | { readonly ok: false; readonly message: string } {
-  if (nb !== 4 && nb !== 8) {
-    // Reject narrow atomic writes (1-byte / 2-byte) if ANY invariant covers an atomic_only region
-    // so sub-word writes cannot silently corrupt a 32/64-bit invariant.
-    if (rg.invariants.length > 0) {
-      return {
-        ok: false,
-        message: `narrow ${String(nb)}-byte atomic write cannot preserve 32/64-bit rely-guarantee invariants`,
-      };
-    }
-    return { ok: true, formula: null };
-  }
-  const bits: 32 | 64 = nb === 8 ? 64 : 32;
+  if (rg.invariants.length === 0) return { ok: true, formula: null };
   const clauses: string[] = [];
   for (let i = 0; i < rg.invariants.length; i++) {
     const inv = rg.invariants[i]!;
+    const overlaps = rangesOverlapCond(addrExpr, nb, inv.base, inv.len, isMemory64);
     if (inv.width !== nb) {
-      // Mismatched width write into an invariant region is unsafe: require addr outside the invariant!
-      clauses.push(`(not ${addrInInvariantCond(addrExpr, inv, isMemory64)})`);
+      // Any narrower OR wider atomic write whose byte range overlaps this invariant is unsafe!
+      clauses.push(`(not ${overlaps})`);
       continue;
     }
-    const inReg = addrInInvariantCond(addrExpr, inv, isMemory64);
-    const conds: string[] = [];
+    const bits: 32 | 64 = nb === 8 ? 64 : 32;
+    const contained = rangeContainedCond(addrExpr, nb, inv.base, inv.len, isMemory64);
+    const conds: string[] = [contained];
     if (inv.min !== null) conds.push(`(bvuge ${newValExpr} ${bvConstHex(inv.min, bits)})`);
     if (inv.max !== null) conds.push(`(bvule ${newValExpr} ${bvConstHex(inv.max, bits)})`);
     if (inv.monotonic === "nondecreasing") {
       if (oldValExpr === null) {
-        // Plain atomic.store has no observed prior value: can only preserve nondecreasing if outside region!
-        clauses.push(`(not ${inReg})`);
+        clauses.push(`(not ${overlaps})`);
         continue;
       }
       conds.push(`(bvuge ${newValExpr} ${oldValExpr})`);
     } else if (inv.monotonic === "nonincreasing") {
       if (oldValExpr === null) {
-        clauses.push(`(not ${inReg})`);
+        clauses.push(`(not ${overlaps})`);
         continue;
       }
       conds.push(`(bvule ${newValExpr} ${oldValExpr})`);
     }
-    if (conds.length > 0) {
-      const pred = conds.length === 1 ? conds[0]! : `(and ${conds.join(" ")})`;
-      clauses.push(`(=> ${inReg} ${pred})`);
-    }
+    const pred = conds.length === 1 ? conds[0]! : `(and ${conds.join(" ")})`;
+    clauses.push(`(=> ${overlaps} ${pred})`);
   }
   if (clauses.length === 0) return { ok: true, formula: null };
   return { ok: true, formula: clauses.length === 1 ? clauses[0]! : `(and ${clauses.join(" ")})` };
+}
+
+/**
+ * Exact non-wrapping SMT predicate that is `true` iff single byte address `byteAddrExpr`
+ * belongs either to a `shared_ro` region or to THIS thread's own `thread_private` slice
+ * `[base + tid * stride, base + (tid + 1) * stride)` (and is therefore guaranteed not written
+ * by any concurrent thread under the ownership assumptions).
+ *
+ * Every byte for which this predicate is `false` (all `atomic_only` cells, all peer threads'
+ * `thread_private` slices, and all unowned memory) is havoced in post-state assertions.
+ */
+export function buildOwnedOrReadOnlyByteCond(
+  byteAddrExpr: string,
+  ownership: WasmOwnershipSpec,
+  tidExpr: string | null,
+  tidIsI64: boolean,
+  isMemory64: boolean,
+): string {
+  const aWide = zextAddrWide(byteAddrExpr, isMemory64);
+  const tidWide =
+    tidExpr === null
+      ? null
+      : isMemory64
+        ? (tidIsI64 ? `(concat #b0 ${tidExpr})` : `((_ zero_extend 33) ${tidExpr})`)
+        : (tidIsI64 ? tidExpr : `((_ zero_extend 32) ${tidExpr})`);
+  const disjuncts: string[] = [];
+  for (let i = 0; i < ownership.regions.length; i++) {
+    const reg = ownership.regions[i]!;
+    if (reg.kind === "shared_ro") {
+      const rStart = bvConstWide(reg.base, isMemory64);
+      const rEnd = bvConstWide(reg.base + reg.size, isMemory64);
+      disjuncts.push(`(and (bvuge ${aWide} ${rStart}) (bvult ${aWide} ${rEnd}))`);
+    } else if (reg.kind === "thread_private" && tidWide !== null && reg.stride !== undefined && reg.stride > 0) {
+      const strideWide = bvConstWide(reg.stride, isMemory64);
+      const baseWide = bvConstWide(reg.base, isMemory64);
+      const regEndWide = bvConstWide(reg.base + reg.size, isMemory64);
+      const maxT = bvConstWide(ownership.maxThreads, isMemory64);
+      const sliceLo = `(bvadd ${baseWide} (bvmul ${tidWide} ${strideWide}))`;
+      const sliceHi = `(bvadd ${sliceLo} ${strideWide})`;
+      disjuncts.push(
+        `(and (bvult ${tidWide} ${maxT}) (bvuge ${aWide} ${sliceLo}) (bvult ${aWide} ${sliceHi}) (bvult ${aWide} ${regEndWide}))`,
+      );
+    }
+  }
+  if (disjuncts.length === 0) return "false";
+  return disjuncts.length === 1 ? disjuncts[0]! : `(or ${disjuncts.join(" ")})`;
 }
 
 /** True when a concurrency model produces a conditional (premise-dependent) proof verdict. */

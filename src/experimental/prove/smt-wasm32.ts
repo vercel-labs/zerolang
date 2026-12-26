@@ -21,6 +21,7 @@ import { verifyWasmThreadsOwnership, type WasmOwnershipSpec } from "../../wasm/o
 import { WASM32_THREADS_PROFILE, WASM64_THREADS_PROFILE } from "../../wasm/targets.ts";
 import { validateWasmModuleBytes } from "../../wasm/validate.ts";
 import {
+  buildOwnedOrReadOnlyByteCond,
   buildRgGuaranteeObligation,
   buildRgRelyAssumption,
   isConditionalConcurrencyModel,
@@ -2418,6 +2419,13 @@ function stepWasmInsn(
   return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled wasm32 instruction '${m}' at insn index ${String(curIdx)}` };
 }
 
+type WasmConditionalPostHavoc = {
+  readonly ownership: WasmOwnershipSpec;
+  readonly tidExpr: string | null;
+  readonly tidIsI64: boolean;
+  readonly havocMem: string;
+};
+
 type WasmLowerCtx = {
   spec: RoutineSpec;
   isMemory64: boolean;
@@ -2443,7 +2451,48 @@ type WasmLowerCtx = {
   spanTermCache: Map<string, string>;
   ptrSpanCache: Map<string, { term: string; okSym: string | null }>;
   nextSpanId: { n: number };
+  conditionalPostHavoc: WasmConditionalPostHavoc | null;
 };
+
+function selectPostByte(
+  mem: string,
+  byteAddr: string,
+  isMemory64: boolean,
+  postHavoc: WasmConditionalPostHavoc | null,
+): string {
+  if (postHavoc === null) return `(select ${mem} ${byteAddr})`;
+  const keepCond = buildOwnedOrReadOnlyByteCond(
+    byteAddr,
+    postHavoc.ownership,
+    postHavoc.tidExpr,
+    postHavoc.tidIsI64,
+    isMemory64,
+  );
+  if (keepCond === "false") return `(select ${postHavoc.havocMem} ${byteAddr})`;
+  return `(ite ${keepCond} (select ${mem} ${byteAddr}) (select ${postHavoc.havocMem} ${byteAddr}))`;
+}
+
+function loadMemPostAware(
+  mem: string,
+  addr: string,
+  width: number,
+  isMemory64: boolean,
+  postHavoc: WasmConditionalPostHavoc | null,
+): string {
+  if (postHavoc === null) return loadMem(mem, addr, width, isMemory64);
+  if (width === 1) return selectPostByte(mem, addr, isMemory64, postHavoc);
+  const parts: string[] = [];
+  for (let i = width - 1; i >= 0; i--) {
+    const byteAddr =
+      i === 0
+        ? addr
+        : isMemory64
+          ? `(bvadd ${addr} ${bv64Hex(i, 0)})`
+          : `(bvadd ${addr} ${bv32(i)})`;
+    parts.push(selectPostByte(mem, byteAddr, isMemory64, postHavoc));
+  }
+  return `(concat ${parts.join(" ")})`;
+}
 
 export function parseCanonicalWasmLocalIndex(locName: string): number | null {
   if (!locName.startsWith("local")) return null;
@@ -2990,6 +3039,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       const binding = ctx.paramBindings.get(expr.ptr);
       if (binding === undefined) return null;
       const mem = expr.mem === "pre" ? ctx.entryMem : ctx.curState.mem;
+      const postHavoc = expr.mem === "post" ? ctx.conditionalPostHavoc : null;
       const ptrParam = findParam(ctx.spec, expr.ptr);
 
       if (ctx.isMemory64) {
@@ -3022,13 +3072,13 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
           if (directAddr !== undefined) {
             const off66 = "((_ zero_extend 2) (bvsub " + directAddr + " " + base64 + "))";
             if (!emitLoadDefinedObligation66(off66)) return null;
-            return loadMem(mem, directAddr, expr.width, true);
+            return loadMemPostAware(mem, directAddr, expr.width, true, postHavoc);
           }
         }
         const off64 = lowerWasmExpr(expr.off, ctx);
         if (off64 === null) return null;
         if (!emitLoadDefinedObligation66("((_ zero_extend 2) " + off64 + ")")) return null;
-        return loadMem(mem, "(bvadd " + base64 + " " + off64 + ")", expr.width, true);
+        return loadMemPostAware(mem, "(bvadd " + base64 + " " + off64 + ")", expr.width, true, postHavoc);
       }
 
       const base32 = readLocalAs(ctx.entryLocals, binding, "u32");
@@ -3062,7 +3112,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
         if (directAddr !== undefined) {
           const off65 = "((_ zero_extend 33) (bvsub " + directAddr + " " + base32 + "))";
           if (!emitLoadDefinedObligation(off65)) return null;
-          return loadMem(mem, directAddr, expr.width, false);
+          return loadMemPostAware(mem, directAddr, expr.width, false, postHavoc);
         }
       }
       const off64 = lowerWasmExpr(expr.off, ctx);
@@ -3073,7 +3123,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
         off64.startsWith("((_ zero_extend 32) ") && off64.endsWith(")")
           ? off64.slice("((_ zero_extend 32) ".length, off64.length - 1)
           : "((_ extract 31 0) " + off64 + ")";
-      return loadMem(mem, "(bvadd " + base32 + " " + off32 + ")", expr.width, false);
+      return loadMemPostAware(mem, "(bvadd " + base32 + " " + off32 + ")", expr.width, false, postHavoc);
     }
     case "quant": {
       const lo = lowerWasmExpr(expr.lo, ctx);
@@ -3186,8 +3236,16 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       if (fnName === undefined || idx === null) return null;
       return "(" + fnName + " " + idx + ")";
     }
-    case "mem_unchanged_all":
+    case "mem_unchanged_all": {
+      if (ctx.conditionalPostHavoc !== null) {
+        const fa = "ma_" + String(ctx.nextQuantId.n);
+        ctx.nextQuantId.n += 1;
+        const faSort = ctx.isMemory64 ? "(_ BitVec 64)" : "(_ BitVec 32)";
+        const postByte = selectPostByte(ctx.curState.mem, fa, ctx.isMemory64, ctx.conditionalPostHavoc);
+        return "(forall ((" + fa + " " + faSort + ")) (= " + postByte + " (select " + ctx.entryMem + " " + fa + ")))";
+      }
       return "(= " + ctx.curState.mem + " " + ctx.entryMem + ")";
+    }
     case "frame_outside": {
       const binding = ctx.paramBindings.get(expr.ptr);
       if (binding === undefined) return null;
@@ -3222,7 +3280,8 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       ctx.nextQuantId.n += 1;
       const faSort = ctx.isMemory64 ? "(_ BitVec 64)" : "(_ BitVec 32)";
       const fa66 = ctx.isMemory64 ? "((_ zero_extend 2) " + fa + ")" : "((_ zero_extend 34) " + fa + ")";
-      return "(forall ((" + fa + " " + faSort + ")) (=> (or (bvult " + fa66 + " " + wLo66 + ") (bvuge " + fa66 + " " + wHi66 + ")) (= (select " + ctx.curState.mem + " " + fa + ") (select " + ctx.entryMem + " " + fa + "))))";
+      const postByte = selectPostByte(ctx.curState.mem, fa, ctx.isMemory64, ctx.conditionalPostHavoc);
+      return "(forall ((" + fa + " " + faSort + ")) (=> (or (bvult " + fa66 + " " + wLo66 + ") (bvuge " + fa66 + " " + wHi66 + ")) (= " + postByte + " (select " + ctx.entryMem + " " + fa + "))))";
     }
     case "reg":
       return readLocalAs(ctx.curState.locals, expr.name, expr.sort);
@@ -3770,6 +3829,13 @@ function emitWasmProofVcsImpl(
       return { ok: false, code: "prove-unsupported-target", message: "wasm64 (memory64) modules are not supported by the wasm32 prover" };
     }
   }
+  if (relyGuarantee !== null && concurrencyModel !== "rely-guarantee") {
+    return {
+      ok: false,
+      code: "prove-rg-model-mismatch",
+      message: `relyGuarantee option is only valid with concurrencyModel 'rely-guarantee' (got '${concurrencyModel}')`,
+    };
+  }
   let conditionalAssumptions: string[] | null = null;
   if (conditionalMode) {
     if (ownership === null) {
@@ -3885,6 +3951,17 @@ function emitWasmProofVcsImpl(
     }
   }
   baseHeader.push("(declare-const w0_mem " + memSort + ")");
+  let conditionalPostHavoc: WasmConditionalPostHavoc | null = null;
+  if (conditionalMode && ownership !== null) {
+    baseHeader.push("(declare-const w_other_mem " + memSort + ")");
+    const tidLoc = ownership.tidParam < funcType.params.length ? entryLocals[ownership.tidParam] : undefined;
+    conditionalPostHavoc = {
+      ownership,
+      tidExpr: tidLoc !== undefined && (tidLoc.type === "i32" || tidLoc.type === "i64") ? tidLoc.expr : null,
+      tidIsI64: tidLoc !== undefined && tidLoc.type === "i64",
+      havocMem: "w_other_mem",
+    };
+  }
 
   const resultTypes: WasmSymType[] = [];
   for (let i = 0; i < funcType.results.length; i++) {
@@ -3978,6 +4055,7 @@ function emitWasmProofVcsImpl(
     spanTermCache: new Map<string, string>(),
     ptrSpanCache: new Map<string, { term: string; okSym: string | null }>(),
     nextSpanId: { n: 0 },
+    conditionalPostHavoc,
   };
 
   const preAsserts: string[] = [];

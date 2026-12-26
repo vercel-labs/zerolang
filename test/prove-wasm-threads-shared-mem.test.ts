@@ -13,7 +13,11 @@ import { buildProofCoverageOverlay } from "../src/experimental/prove/coverage-br
 import { parseAndValidateSpec } from "../src/experimental/prove/schema.ts";
 import { emitWasm32ThreadsProofVcs } from "../src/experimental/prove/smt-wasm32.ts";
 import { verifyProofReceiptFile } from "../src/experimental/prove/verify-receipt.ts";
-import { parseWasmRelyGuaranteeJson } from "../src/experimental/prove/wasm-threads-rg.ts";
+import {
+  buildRgGuaranteeObligation,
+  buildRgRelyAssumption,
+  parseWasmRelyGuaranteeJson,
+} from "../src/experimental/prove/wasm-threads-rg.ts";
 import { parseWasmOwnershipJson } from "../src/wasm/ownership.ts";
 import { buildProjectCoverageMap } from "../src/coverage/map.ts";
 import { loadProject } from "../src/project/project.ts";
@@ -889,6 +893,174 @@ test("P4.5 strict conditional-proof isolation: cache key partitioning, callee re
     assert.equal(overlaid.overlay.proved_bytes, 0, "CONDITIONAL_PROVED MUST grant 0 unconditional proved bytes");
     assert.equal(overlaid.overlay.audits[0]?.status, "rejected");
     assert.equal(overlaid.overlay.audits[0]?.reason, "conditional-proof-refused");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("P4.5 Security Review regressions (4 findings): wide-write overlap, disjoint+RG mismatch, untouched atomic_only post havoc, and 2^32 exclusive end", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-p45-sec-"));
+  try {
+    const ownership = {
+      schema: "zerolang-wasm-ownership-v1",
+      tid_param: 1,
+      max_threads: 4,
+      regions: [
+        { name: "ro", kind: "shared_ro", base: 0, size: 64 },
+        { name: "atomics", kind: "atomic_only", base: 64, size: 64 },
+        { name: "priv", kind: "thread_private", base: 256, size: 64, stride: 16 },
+      ],
+    };
+    const ownParsed = parseWasmOwnershipJson(JSON.stringify(ownership));
+    assert.equal(ownParsed.ok, true);
+    if (!ownParsed.ok) return;
+    const ownPath = join(dir, "own.json");
+    writeFileSync(ownPath, JSON.stringify(ownership));
+
+    const rg = {
+      schema: "zerolang-wasm-rg-v1",
+      invariants: [
+        { name: "ctr4", base: 64, len: 4, width: 4, min: 0, max: 100, monotonic: "none" },
+      ],
+    };
+    const rgParsed = parseWasmRelyGuaranteeJson(JSON.stringify(rg));
+    assert.equal(rgParsed.ok, true);
+    if (!rgParsed.ok) return;
+    const rgPath = join(dir, "rg.json");
+    writeFileSync(rgPath, JSON.stringify(rg));
+
+    // Finding 1 (Medium): 8-byte wide atomic write starting at 60 ([60, 68)) overlaps 4-byte invariant [64, 68)
+    const wideOverlapG = buildRgGuaranteeObligation(
+      "#x0000003c",
+      8,
+      null,
+      "#x0000000000000000",
+      rgParsed.spec,
+      false,
+    );
+    assert.equal(wideOverlapG.ok, true);
+    if (wideOverlapG.ok) {
+      assert.ok(wideOverlapG.formula !== null, "wide overlapping write must emit non-null guarantee obligation");
+      // Must check byte-range overlap against [0x40, 0x44) using widened 64-bit bounds (60 + 8 = 68 > 64)
+      assert.ok(wideOverlapG.formula!.includes("(not (and (bvult"), wideOverlapG.formula!);
+      assert.ok(wideOverlapG.formula!.includes("#x0000000000000008"), wideOverlapG.formula!);
+      assert.ok(wideOverlapG.formula!.includes("#x0000000000000044"), wideOverlapG.formula!);
+    }
+
+    // Finding 2 (Medium): disjoint-regions + --rely-guarantee MUST be rejected on both API and CLI
+    const noopWasm = buildSharedThreadsWasm({
+      params: [I32, I32],
+      results: [I32],
+      body: [0x41, 0],
+    });
+    const noopWasmPath = join(dir, "noop.wasm");
+    writeFileSync(noopWasmPath, noopWasm);
+    const untouchedSpec = {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "p", kind: "ptr", access: "readwrite", fixed_span: 128 },
+        { name: "tid", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [
+        { op: "eq", a: { op: "param", name: "p" }, b: { op: "lit", sort: "u64", v: "0" } },
+        { op: "ult", a: { op: "param", name: "tid" }, b: { op: "lit", sort: "u32", v: "4" } },
+      ],
+      ensures: [
+        {
+          op: "eq",
+          a: { op: "load_u8", mem: "post", ptr: "p", off: { op: "lit", sort: "u64", v: "64" } },
+          b: { op: "load_u8", mem: "pre", ptr: "p", off: { op: "lit", sort: "u64", v: "64" } },
+        },
+      ],
+    };
+    const untouchedSpecPath = join(dir, "untouched.spec.json");
+    writeFileSync(untouchedSpecPath, JSON.stringify(untouchedSpec));
+    const untouchedParsed = parseAndValidateSpec(JSON.stringify(untouchedSpec), null);
+    assert.equal(untouchedParsed.ok, true);
+    if (!untouchedParsed.ok) return;
+
+    const apiMismatch = emitWasm32ThreadsProofVcs([...noopWasm], "worker", untouchedParsed.spec, null, false, {
+      concurrencyModel: "disjoint-regions",
+      ownership: ownParsed.spec,
+      relyGuarantee: rgParsed.spec,
+    });
+    assert.equal(apiMismatch.ok, false);
+    if (!apiMismatch.ok) assert.equal(apiMismatch.code, "prove-rg-model-mismatch");
+
+    const cliMismatch = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32-threads", "--wasm", noopWasmPath, "--func", "worker",
+      "--spec", untouchedSpecPath, "--no-cache", "--solver", "none",
+      "--concurrency-model", "disjoint-regions", "--ownership", ownPath, "--rely-guarantee", rgPath,
+    ]);
+    assert.equal(cliMismatch.status, 2, `CLI must reject --rely-guarantee under disjoint-regions: ${cliMismatch.stdout}${cliMismatch.stderr}`);
+
+    // Finding 3 (Medium): untouched atomic_only cell MUST be havoced via `w_other_mem` in post-state
+    // assertions so `load_u8(post, p, 64) == load_u8(pre, p, 64)` and `mem_unchanged_all` CANNOT hold!
+    const untouchedEmit = emitWasm32ThreadsProofVcs([...noopWasm], "worker", untouchedParsed.spec, null, false, {
+      concurrencyModel: "disjoint-regions",
+      ownership: ownParsed.spec,
+    });
+    assert.equal(untouchedEmit.ok, true);
+    if (untouchedEmit.ok) {
+      const smtAll = untouchedEmit.vcs.map((v) => v.smt2).join("\n");
+      assert.ok(smtAll.includes("(declare-const w_other_mem"), "conditional VCs must declare w_other_mem");
+      assert.ok(smtAll.includes("(select w_other_mem"), "post-state load must havoc non-owned/atomic_only bytes via w_other_mem");
+    }
+    const unchangedAllSpec = parseAndValidateSpec(
+      JSON.stringify({
+        ...untouchedSpec,
+        ensures: [{ op: "mem_unchanged_all" }],
+      }),
+      null,
+    );
+    assert.equal(unchangedAllSpec.ok, true);
+    if (unchangedAllSpec.ok) {
+      const unchangedEmit = emitWasm32ThreadsProofVcs([...noopWasm], "worker", unchangedAllSpec.spec, null, false, {
+        concurrencyModel: "disjoint-regions",
+        ownership: ownParsed.spec,
+      });
+      assert.equal(unchangedEmit.ok, true);
+      if (unchangedEmit.ok) {
+        const smtAll = unchangedEmit.vcs.map((v) => v.smt2).join("\n");
+        assert.ok(smtAll.includes("(select w_other_mem"), "mem_unchanged_all must check against w_other_mem on other-thread-writable bytes");
+      }
+    }
+
+    // Finding 4 (Low): invariant ending at 2^32 (0x100000000) MUST NOT wrap to 0 in 32-bit!
+    const end4gRg = parseWasmRelyGuaranteeJson(
+      JSON.stringify({
+        schema: "zerolang-wasm-rg-v1",
+        invariants: [
+          { name: "end4g", base: 0xfffffffc, len: 4, width: 4, min: 0, max: 100, monotonic: "none" },
+        ],
+      }),
+    );
+    assert.equal(end4gRg.ok, true);
+    if (end4gRg.ok) {
+      const rely4g = buildRgRelyAssumption("a32", 4, "v32", end4gRg.spec, false);
+      assert.ok(rely4g !== null);
+      assert.ok(rely4g!.includes("#x0000000100000000"), `exclusive end 2^32 must be exact 64-bit #x0000000100000000, got: ${rely4g!}`);
+      assert.ok(!rely4g!.includes("(bvult a32 #x00000000)"), "must never wrap 2^32 exclusive end to 32-bit 0");
+      const guar4g = buildRgGuaranteeObligation("a32", 4, null, "v32", end4gRg.spec, false);
+      assert.equal(guar4g.ok, true);
+      if (guar4g.ok) {
+        assert.ok(guar4g.formula !== null && guar4g.formula.includes("#x0000000100000000"));
+      }
+    }
+
+    if (hasZ3()) {
+      // Live Z3 confirmation of Finding 3: untouched atomic_only cell equality MUST be REFUTED
+      const untouchedZ3 = runCli([
+        "--experimental=prove", "prove",
+        "--target", "wasm32-threads", "--wasm", noopWasmPath, "--func", "worker",
+        "--spec", untouchedSpecPath, "--no-cache", "--solver", "z3",
+        "--concurrency-model", "disjoint-regions", "--ownership", ownPath,
+      ]);
+      assert.notEqual(untouchedZ3.status, 0, "untouched atomic_only pre==post MUST be refuted by Z3");
+      assert.equal(JSON.parse(untouchedZ3.stdout).verdict, "REFUTED");
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -2001,6 +2001,11 @@ function prepareProve(
   if (concurrencyModel === "rely-guarantee" && relyGuaranteeSpec === null) {
     return donePrep(usageError("--concurrency-model rely-guarantee requires --rely-guarantee <path.json>"));
   }
+  if (relyGuaranteeSpec !== null && concurrencyModel !== "rely-guarantee") {
+    return donePrep(
+      usageError(`--rely-guarantee is only valid with --concurrency-model rely-guarantee (got '${concurrencyModel}')`),
+    );
+  }
   const fpModelRaw = flagValue(flags, "fp-model") ?? "refuse";
   if (fpModelRaw !== "refuse" && fpModelRaw !== "opaque-bv") {
     return donePrep(usageError("--fp-model must be 'refuse' or 'opaque-bv'"));
