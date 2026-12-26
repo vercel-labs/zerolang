@@ -4039,10 +4039,40 @@ static uint64_t host_xgetbv0(void) {
   return ((uint64_t)hi << 32) | (uint64_t)lo;
 }
 
+/* Canonical cross-arch CPU feature gate bit positions (lockstep with src/verify/isa-policy.ts). */
+#define X64_FEAT_V2         (1ULL << 0)
+#define X64_FEAT_V3         (1ULL << 1)
+#define X64_FEAT_V4         (1ULL << 2)
+#define X64_FEAT_ADX        (1ULL << 3)
+#define X64_FEAT_AES        (1ULL << 4)
+#define X64_FEAT_PCLMUL     (1ULL << 5)
+#define X64_FEAT_SHA        (1ULL << 6)
+#define X64_FEAT_VNNI       (1ULL << 7)
+#define X64_FEAT_VBMI       (1ULL << 8)
+#define X64_FEAT_VPOPCNTDQ  (1ULL << 9)
+#define X64_FEAT_BITALG     (1ULL << 10)
+#define X64_FEAT_CX16       (1ULL << 11)
+#define X64_FEAT_FSGSBASE   (1ULL << 12)
+
+#define ARM64_FEAT_ASIMD    (1ULL << 0)
+#define ARM64_FEAT_AES      (1ULL << 1)
+#define ARM64_FEAT_PMULL    (1ULL << 2)
+#define ARM64_FEAT_SHA1     (1ULL << 3)
+#define ARM64_FEAT_SHA256   (1ULL << 4)
+#define ARM64_FEAT_CRC32    (1ULL << 5)
+#define ARM64_FEAT_LSE      (1ULL << 6)
+#define ARM64_FEAT_FP16     (1ULL << 7)
+#define ARM64_FEAT_DOTPROD  (1ULL << 8)
+#define ARM64_FEAT_SVE      (1ULL << 9)
+#define ARM64_FEAT_BF16     (1ULL << 10)
+#define ARM64_FEAT_I8MM     (1ULL << 11)
+#define ARM64_FEAT_SVE2     (1ULL << 12)
+
 typedef struct {
   int cmov, cx16, lahf_lm, popcnt, sse3, ssse3, sse4_1, sse4_2;
   int avx, avx2, bmi1, bmi2, f16c, fma, lzcnt, movbe, osxsave, xcr0_ymm;
   int avx512f, avx512bw, avx512cd, avx512dq, avx512vl, xcr0_zmm;
+  int adx, aes, pclmul, sha, vnni, vbmi, vpopcntdq, bitalg, fsgsbase;
 } x64_cpu_caps;
 
 static void probe_x64_caps(x64_cpu_caps *c) {
@@ -4053,6 +4083,7 @@ static void probe_x64_caps(x64_cpu_caps *c) {
     host_cpuid(1, 0, &eax, &ebx, &ecx, &edx);
     c->cmov = (edx & (1u << 15)) != 0;
     c->sse3 = (ecx & (1u << 0)) != 0;
+    c->pclmul = (ecx & (1u << 1)) != 0;
     c->ssse3 = (ecx & (1u << 9)) != 0;
     c->fma = (ecx & (1u << 12)) != 0;
     c->cx16 = (ecx & (1u << 13)) != 0;
@@ -4060,6 +4091,7 @@ static void probe_x64_caps(x64_cpu_caps *c) {
     c->sse4_2 = (ecx & (1u << 20)) != 0;
     c->movbe = (ecx & (1u << 22)) != 0;
     c->popcnt = (ecx & (1u << 23)) != 0;
+    c->aes = (ecx & (1u << 25)) != 0;
     c->osxsave = (ecx & (1u << 27)) != 0;
     c->avx = (ecx & (1u << 28)) != 0;
     c->f16c = (ecx & (1u << 29)) != 0;
@@ -4072,14 +4104,21 @@ static void probe_x64_caps(x64_cpu_caps *c) {
   }
   if (max_basic >= 7) {
     host_cpuid(7, 0, &eax, &ebx, &ecx, &edx);
+    c->fsgsbase = (ebx & (1u << 0)) != 0;
     c->bmi1 = (ebx & (1u << 3)) != 0;
     c->avx2 = (ebx & (1u << 5)) != 0;
     c->bmi2 = (ebx & (1u << 8)) != 0;
     c->avx512f = (ebx & (1u << 16)) != 0;
     c->avx512dq = (ebx & (1u << 17)) != 0;
+    c->adx = (ebx & (1u << 19)) != 0;
     c->avx512cd = (ebx & (1u << 28)) != 0;
+    c->sha = (ebx & (1u << 29)) != 0;
     c->avx512bw = (ebx & (1u << 30)) != 0;
     c->avx512vl = (ebx & (1u << 31)) != 0;
+    c->vbmi = (ecx & (1u << 1)) != 0;
+    c->vnni = (ecx & (1u << 11)) != 0;
+    c->bitalg = (ecx & (1u << 12)) != 0;
+    c->vpopcntdq = (ecx & (1u << 14)) != 0;
   }
   host_cpuid(0x80000000u, 0, &max_ext, &ebx, &ecx, &edx);
   if (max_ext >= 0x80000001u) {
@@ -4087,6 +4126,27 @@ static void probe_x64_caps(x64_cpu_caps *c) {
     c->lahf_lm = (ecx & (1u << 0)) != 0;
     c->lzcnt = (ecx & (1u << 5)) != 0;
   }
+}
+
+static uint64_t x64_caps_to_feature_mask(const x64_cpu_caps *c) {
+  uint64_t m = 0;
+  int v2 = c->cmov && c->cx16 && c->lahf_lm && c->popcnt && c->sse3 && c->ssse3 && c->sse4_1 && c->sse4_2;
+  int v3 = v2 && c->avx && c->avx2 && c->bmi1 && c->bmi2 && c->f16c && c->fma && c->lzcnt && c->movbe && c->osxsave && c->xcr0_ymm;
+  int v4 = v3 && c->avx512f && c->avx512bw && c->avx512cd && c->avx512dq && c->avx512vl && c->xcr0_zmm;
+  if (v2) m |= X64_FEAT_V2;
+  if (v3) m |= X64_FEAT_V3;
+  if (v4) m |= X64_FEAT_V4;
+  if (c->adx) m |= X64_FEAT_ADX;
+  if (c->aes) m |= X64_FEAT_AES;
+  if (c->pclmul) m |= X64_FEAT_PCLMUL;
+  if (c->sha) m |= X64_FEAT_SHA;
+  if (c->vnni && c->osxsave && c->xcr0_zmm) m |= X64_FEAT_VNNI;
+  if (c->vbmi && c->osxsave && c->xcr0_zmm) m |= X64_FEAT_VBMI;
+  if (c->vpopcntdq && c->osxsave && c->xcr0_zmm) m |= X64_FEAT_VPOPCNTDQ;
+  if (c->bitalg && c->osxsave && c->xcr0_zmm) m |= X64_FEAT_BITALG;
+  if (c->cx16) m |= X64_FEAT_CX16;
+  if (c->fsgsbase) m |= X64_FEAT_FSGSBASE;
+  return m;
 }
 
 static void append_missing(char *buf, size_t cap, int *count, const char *name) {
@@ -4145,6 +4205,69 @@ static int check_host_isa(int required_level, char *detail, size_t detail_cap) {
   return -1;
 }
 
+static int check_host_features(uint64_t required_mask, char *detail, size_t detail_cap) {
+  if (required_mask == 0) return 0;
+  x64_cpu_caps c;
+  probe_x64_caps(&c);
+  uint64_t have = x64_caps_to_feature_mask(&c);
+  uint64_t miss = required_mask & ~have;
+  if (miss == 0) return 0;
+  char missing[256];
+  missing[0] = 0;
+  int n = 0;
+  const struct { uint64_t bit; const char *name; } defs[] = {
+    {X64_FEAT_V2, "v2"}, {X64_FEAT_V3, "v3"}, {X64_FEAT_V4, "v4"},
+    {X64_FEAT_ADX, "adx"}, {X64_FEAT_AES, "aes"}, {X64_FEAT_PCLMUL, "pclmul"},
+    {X64_FEAT_SHA, "sha"}, {X64_FEAT_VNNI, "vnni"}, {X64_FEAT_VBMI, "vbmi"},
+    {X64_FEAT_VPOPCNTDQ, "vpopcntdq"}, {X64_FEAT_BITALG, "bitalg"},
+    {X64_FEAT_CX16, "cx16"}, {X64_FEAT_FSGSBASE, "fsgsbase"},
+  };
+  for (size_t i = 0; i < sizeof(defs) / sizeof(defs[0]); i++) {
+    if ((miss & defs[i].bit) != 0) append_missing(missing, sizeof missing, &n, defs[i].name);
+  }
+  if (n == 0) {
+    snprintf(missing, sizeof missing, "0x%llx", (unsigned long long)miss);
+  }
+  snprintf(detail, detail_cap, "missing required CPU features: %s", missing);
+  return -1;
+}
+
+static int parse_required_features(const char *arg, uint64_t *out_mask) {
+  if (arg == NULL || *arg == '\0') { *out_mask = 0; return 0; }
+  if (arg[0] == '0' && (arg[1] == 'x' || arg[1] == 'X')) {
+    char *end = NULL;
+    unsigned long long val = strtoull(arg, &end, 16);
+    if (end == NULL || *end != '\0') return -1;
+    *out_mask = (uint64_t)val;
+    return 0;
+  }
+  uint64_t mask = 0;
+  const char *p = arg;
+  while (*p != '\0') {
+    while (*p == ',' || *p == ' ') p++;
+    if (*p == '\0') break;
+    const char *s = p;
+    while (*p != '\0' && *p != ',' && *p != ' ') p++;
+    size_t len = (size_t)(p - s);
+    if (len == 2 && strncmp(s, "v2", 2) == 0) mask |= X64_FEAT_V2;
+    else if (len == 2 && strncmp(s, "v3", 2) == 0) mask |= X64_FEAT_V3;
+    else if (len == 2 && strncmp(s, "v4", 2) == 0) mask |= X64_FEAT_V4;
+    else if (len == 3 && strncmp(s, "adx", 3) == 0) mask |= X64_FEAT_ADX;
+    else if (len == 3 && strncmp(s, "aes", 3) == 0) mask |= X64_FEAT_AES;
+    else if (len == 6 && strncmp(s, "pclmul", 6) == 0) mask |= X64_FEAT_PCLMUL;
+    else if (len == 3 && strncmp(s, "sha", 3) == 0) mask |= X64_FEAT_SHA;
+    else if (len == 4 && strncmp(s, "vnni", 4) == 0) mask |= X64_FEAT_VNNI;
+    else if (len == 4 && strncmp(s, "vbmi", 4) == 0) mask |= X64_FEAT_VBMI;
+    else if (len == 9 && strncmp(s, "vpopcntdq", 9) == 0) mask |= X64_FEAT_VPOPCNTDQ;
+    else if (len == 6 && strncmp(s, "bitalg", 6) == 0) mask |= X64_FEAT_BITALG;
+    else if (len == 4 && strncmp(s, "cx16", 4) == 0) mask |= X64_FEAT_CX16;
+    else if (len == 8 && strncmp(s, "fsgsbase", 8) == 0) mask |= X64_FEAT_FSGSBASE;
+    else return -1;
+  }
+  *out_mask = mask;
+  return 0;
+}
+
 static int x64_modrm_extra_bytes(const uint8_t *bytes, uint64_t len, uint64_t pos) {
   if (pos >= len) return -1;
   uint8_t modrm = bytes[pos];
@@ -4178,18 +4301,21 @@ static int scan_x64_required_isa(
     uint64_t len,
     int strict,
     int *out_level,
+    uint64_t *out_feat_mask,
     char *err,
     size_t err_cap) {
   uint64_t pos = 0;
   int level = ISA_LEVEL_V1;
+  uint64_t feat_mask = 0;
   while (pos < len) {
     uint64_t start = pos;
-    int has66 = 0, hasF3 = 0, rexW = 0, pfx_count = 0;
+    int has66 = 0, hasF3 = 0, hasF2 = 0, rexW = 0, pfx_count = 0;
     while (pos < len && pfx_count < 15) {
       uint8_t b = bytes[pos];
       if (b == 0x66) { has66 = 1; pos++; pfx_count++; continue; }
       if (b == 0xf3) { hasF3 = 1; pos++; pfx_count++; continue; }
-      if (b == 0xf2 || b == 0x2e || b == 0x3e || b == 0x26 || b == 0x64 || b == 0x65 || b == 0xf0 || b == 0x67) {
+      if (b == 0xf2) { hasF2 = 1; pos++; pfx_count++; continue; }
+      if (b == 0x2e || b == 0x3e || b == 0x26 || b == 0x64 || b == 0x65 || b == 0xf0 || b == 0x67) {
         pos++; pfx_count++; continue;
       }
       break;
@@ -4205,9 +4331,19 @@ static int scan_x64_required_isa(
         level = ISA_LEVEL_V4;
         break;
       }
-      uint8_t map = (uint8_t)(bytes[pos + 1] & 7u);
+      uint8_t p1 = bytes[pos + 1];
+      uint8_t p2 = bytes[pos + 2];
+      uint8_t map = (uint8_t)(p1 & 7u);
+      uint8_t pp = (uint8_t)(p2 & 3u);
+      int evexW = (p2 & 0x80u) != 0;
       uint8_t op = bytes[pos + 4];
       level = ISA_LEVEL_V4;
+      if (map == 2 && pp == 1) {
+        if (op >= 0x50 && op <= 0x53) feat_mask |= X64_FEAT_VNNI;
+        if (!evexW && (op == 0x8d || op == 0x75 || op == 0x7d)) feat_mask |= X64_FEAT_VBMI;
+        if (op == 0x55) feat_mask |= X64_FEAT_VPOPCNTDQ;
+        if (op == 0x54 || op == 0x8f) feat_mask |= X64_FEAT_BITALG;
+      }
       pos += 5;
       int extra = x64_modrm_extra_bytes(bytes, len, pos);
       if (extra < 0) {
@@ -4223,13 +4359,14 @@ static int scan_x64_required_isa(
       continue;
     }
     if (lead == 0xc5 || lead == 0xc4) {
-      uint8_t map = 1, op = 0;
+      uint8_t map = 1, pp = 0, op = 0;
       if (lead == 0xc5) {
         if (pos + 3 > len) {
           if (strict) { snprintf(err, err_cap, "truncated VEX2 at 0x%llx", (unsigned long long)start); return -1; }
           if (level < ISA_LEVEL_V3) level = ISA_LEVEL_V3;
           break;
         }
+        pp = (uint8_t)(bytes[pos + 1] & 3u);
         op = bytes[pos + 2];
         pos += 3;
       } else {
@@ -4239,11 +4376,15 @@ static int scan_x64_required_isa(
           break;
         }
         map = (uint8_t)(bytes[pos + 1] & 0x1fu);
+        pp = (uint8_t)(bytes[pos + 2] & 3u);
         op = bytes[pos + 3];
         pos += 4;
       }
       int req = is_vex_kmask_opcode(map, op) ? ISA_LEVEL_V4 : ISA_LEVEL_V3;
       if (req > level) level = req;
+      if (map == 2 && pp == 1 && op >= 0xdb && op <= 0xdf) feat_mask |= X64_FEAT_AES;
+      else if (map == 3 && pp == 1 && op == 0xdf) feat_mask |= X64_FEAT_AES;
+      else if (map == 3 && pp == 1 && op == 0x44) feat_mask |= X64_FEAT_PCLMUL;
       if (map == 1 && op == 0x77) continue;
       int extra = x64_modrm_extra_bytes(bytes, len, pos);
       if (extra < 0) {
@@ -4278,8 +4419,21 @@ static int scan_x64_required_isa(
           if (strict) { snprintf(err, err_cap, "truncated 0F 38/3A at 0x%llx", (unsigned long long)start); return -1; }
           break;
         }
-        pos++;
-        if (level < ISA_LEVEL_V2) level = ISA_LEVEL_V2;
+        uint8_t op3 = bytes[pos++];
+        if (op2 == 0x38 && op3 == 0xf6 && (has66 || hasF3)) {
+          feat_mask |= X64_FEAT_ADX;
+        } else if (op2 == 0x38 && has66 && op3 >= 0xdb && op3 <= 0xdf) {
+          feat_mask |= X64_FEAT_AES;
+        } else if (op2 == 0x3a && has66 && op3 == 0xdf) {
+          feat_mask |= X64_FEAT_AES;
+        } else if (op2 == 0x3a && has66 && op3 == 0x44) {
+          feat_mask |= X64_FEAT_PCLMUL;
+        } else if ((op2 == 0x38 && !has66 && !hasF2 && !hasF3 && op3 >= 0xc8 && op3 <= 0xcd) ||
+                   (op2 == 0x3a && !has66 && !hasF2 && !hasF3 && op3 == 0xcc)) {
+          feat_mask |= X64_FEAT_SHA;
+        } else {
+          if (level < ISA_LEVEL_V2) level = ISA_LEVEL_V2;
+        }
         int extra = x64_modrm_extra_bytes(bytes, len, pos);
         if (extra < 0) {
           if (strict) { snprintf(err, err_cap, "truncated 0F 38/3A ModRM at 0x%llx", (unsigned long long)start); return -1; }
@@ -4296,6 +4450,10 @@ static int scan_x64_required_isa(
         if (level < ISA_LEVEL_V3) level = ISA_LEVEL_V3;
       } else if (hasF3 && op2 == 0xb8) {
         if (level < ISA_LEVEL_V2) level = ISA_LEVEL_V2;
+      } else if (op2 == 0xc7 && rexW && pos < len && (((bytes[pos] >> 3) & 7u) == 1u)) {
+        feat_mask |= X64_FEAT_CX16;
+      } else if (hasF3 && op2 == 0xae && pos < len && (((bytes[pos] >> 3) & 7u) <= 3u)) {
+        feat_mask |= X64_FEAT_FSGSBASE;
       }
       if (op2 >= 0x80 && op2 <= 0x8f) {
         pos += 4;
@@ -4396,29 +4554,44 @@ static int scan_x64_required_isa(
     break;
   }
   *out_level = level;
+  if (out_feat_mask != NULL) {
+    if (level >= ISA_LEVEL_V2) feat_mask |= X64_FEAT_V2;
+    if (level >= ISA_LEVEL_V3) feat_mask |= X64_FEAT_V3;
+    if (level >= ISA_LEVEL_V4) feat_mask |= X64_FEAT_V4;
+    *out_feat_mask = feat_mask;
+  }
+  return 0;
+}
+
+static uint64_t arm64_pinned_gated_envelope_len(const uint8_t *bytes, uint64_t len) {
+  (void)bytes;
+  (void)len;
   return 0;
 }
 
 static int print_probe_features(void) {
   x64_cpu_caps c;
   probe_x64_caps(&c);
+  uint64_t fmask = x64_caps_to_feature_mask(&c);
   char d[128];
   int has_v2 = check_host_isa(ISA_LEVEL_V2, d, sizeof d) == 0;
   int has_v3 = check_host_isa(ISA_LEVEL_V3, d, sizeof d) == 0;
   int has_v4 = check_host_isa(ISA_LEVEL_V4, d, sizeof d) == 0;
-  printf("{\"ok\":true,\"arch\":\"linux-x86_64\",\"levels\":[\"x86-64-v1\"");
+  printf("{\"ok\":true,\"arch\":\"linux-x86_64\",\"feature_mask\":%llu,\"levels\":[\"x86-64-v1\"",
+         (unsigned long long)fmask);
   if (has_v2) printf(",\"x86-64-v2\"");
   if (has_v3) printf(",\"x86-64-v3\"");
   if (has_v4) printf(",\"x86-64-v4\"");
   printf("],\"features\":[");
   const struct { const char *name; int on; } list[] = {
-    {"abm", c.lzcnt}, {"avx", c.avx}, {"avx2", c.avx2},
+    {"abm", c.lzcnt}, {"adx", c.adx}, {"aes", c.aes}, {"avx", c.avx}, {"avx2", c.avx2},
+    {"avx512_bitalg", c.bitalg}, {"avx512_vbmi", c.vbmi}, {"avx512_vnni", c.vnni}, {"avx512_vpopcntdq", c.vpopcntdq},
     {"avx512bw", c.avx512bw}, {"avx512cd", c.avx512cd}, {"avx512dq", c.avx512dq},
     {"avx512f", c.avx512f}, {"avx512vl", c.avx512vl},
     {"bmi1", c.bmi1}, {"bmi2", c.bmi2}, {"cmov", c.cmov}, {"cx16", c.cx16},
-    {"f16c", c.f16c}, {"fma", c.fma}, {"lahf_lm", c.lahf_lm}, {"lzcnt", c.lzcnt},
-    {"movbe", c.movbe}, {"osxsave", c.osxsave}, {"popcnt", c.popcnt},
-    {"sse3", c.sse3}, {"sse4_1", c.sse4_1}, {"sse4_2", c.sse4_2}, {"ssse3", c.ssse3},
+    {"f16c", c.f16c}, {"fma", c.fma}, {"fsgsbase", c.fsgsbase}, {"lahf_lm", c.lahf_lm}, {"lzcnt", c.lzcnt},
+    {"movbe", c.movbe}, {"osxsave", c.osxsave}, {"pclmul", c.pclmul}, {"popcnt", c.popcnt},
+    {"sha", c.sha}, {"sse3", c.sse3}, {"sse4_1", c.sse4_1}, {"sse4_2", c.sse4_2}, {"ssse3", c.ssse3},
     {"xcr0_ymm", c.xcr0_ymm}, {"xcr0_zmm", c.xcr0_zmm}
   };
   int first = 1;
@@ -4431,6 +4604,45 @@ static int print_probe_features(void) {
   return 0;
 }
 #else
+#define ARM64_FEAT_ASIMD    (1ULL << 0)
+#define ARM64_FEAT_AES      (1ULL << 1)
+#define ARM64_FEAT_PMULL    (1ULL << 2)
+#define ARM64_FEAT_SHA1     (1ULL << 3)
+#define ARM64_FEAT_SHA256   (1ULL << 4)
+#define ARM64_FEAT_CRC32    (1ULL << 5)
+#define ARM64_FEAT_LSE      (1ULL << 6)
+#define ARM64_FEAT_FP16     (1ULL << 7)
+#define ARM64_FEAT_DOTPROD  (1ULL << 8)
+#define ARM64_FEAT_SVE      (1ULL << 9)
+#define ARM64_FEAT_BF16     (1ULL << 10)
+#define ARM64_FEAT_I8MM     (1ULL << 11)
+#define ARM64_FEAT_SVE2     (1ULL << 12)
+
+static uint64_t probe_arm64_feature_mask(void) {
+  uint64_t m = 0;
+#if defined(__aarch64__)
+  unsigned long h1 = getauxval(AT_HWCAP);
+  unsigned long h2 = 0;
+#ifdef AT_HWCAP2
+  h2 = getauxval(AT_HWCAP2);
+#endif
+  if (h1 & (1UL << 1)) m |= ARM64_FEAT_ASIMD;
+  if (h1 & (1UL << 3)) m |= ARM64_FEAT_AES;
+  if (h1 & (1UL << 4)) m |= ARM64_FEAT_PMULL;
+  if (h1 & (1UL << 5)) m |= ARM64_FEAT_SHA1;
+  if (h1 & (1UL << 6)) m |= ARM64_FEAT_SHA256;
+  if (h1 & (1UL << 7)) m |= ARM64_FEAT_CRC32;
+  if (h1 & (1UL << 8)) m |= ARM64_FEAT_LSE;
+  if (h1 & (1UL << 10)) m |= ARM64_FEAT_FP16;
+  if (h1 & (1UL << 20)) m |= ARM64_FEAT_DOTPROD;
+  if (h1 & (1UL << 22)) m |= ARM64_FEAT_SVE;
+  if (h2 & (1UL << 1)) m |= ARM64_FEAT_SVE2;
+  if (h2 & (1UL << 13)) m |= ARM64_FEAT_I8MM;
+  if (h2 & (1UL << 14)) m |= ARM64_FEAT_BF16;
+#endif
+  return m;
+}
+
 static int check_host_isa(int required_level, char *detail, size_t detail_cap) {
   (void)required_level;
 #if defined(__aarch64__)
@@ -4446,29 +4658,176 @@ static int check_host_isa(int required_level, char *detail, size_t detail_cap) {
   return 0;
 }
 
+static int check_host_features(uint64_t required_mask, char *detail, size_t detail_cap) {
+  if (required_mask == 0) return 0;
+  uint64_t have = probe_arm64_feature_mask();
+  uint64_t miss = required_mask & ~have;
+  if (miss == 0) return 0;
+  snprintf(detail, detail_cap, "missing required AArch64 CPU features (mask 0x%llx)", (unsigned long long)miss);
+  return -1;
+}
+
+static int parse_required_features(const char *arg, uint64_t *out_mask) {
+  if (arg == NULL || *arg == '\0') { *out_mask = 0; return 0; }
+  if (arg[0] == '0' && (arg[1] == 'x' || arg[1] == 'X')) {
+    char *end = NULL;
+    unsigned long long val = strtoull(arg, &end, 16);
+    if (end == NULL || *end != '\0') return -1;
+    *out_mask = (uint64_t)val;
+    return 0;
+  }
+  uint64_t mask = 0;
+  const char *p = arg;
+  while (*p != '\0') {
+    while (*p == ',' || *p == ' ') p++;
+    if (*p == '\0') break;
+    const char *s = p;
+    while (*p != '\0' && *p != ',' && *p != ' ') p++;
+    size_t len = (size_t)(p - s);
+    if (len == 5 && strncmp(s, "asimd", 5) == 0) mask |= ARM64_FEAT_ASIMD;
+    else if (len == 3 && strncmp(s, "aes", 3) == 0) mask |= ARM64_FEAT_AES;
+    else if (len == 5 && strncmp(s, "pmull", 5) == 0) mask |= ARM64_FEAT_PMULL;
+    else if (len == 4 && strncmp(s, "sha1", 4) == 0) mask |= ARM64_FEAT_SHA1;
+    else if (len == 6 && strncmp(s, "sha256", 6) == 0) mask |= ARM64_FEAT_SHA256;
+    else if (len == 5 && strncmp(s, "crc32", 5) == 0) mask |= ARM64_FEAT_CRC32;
+    else if (len == 3 && strncmp(s, "lse", 3) == 0) mask |= ARM64_FEAT_LSE;
+    else if (len == 4 && strncmp(s, "fp16", 4) == 0) mask |= ARM64_FEAT_FP16;
+    else if (len == 7 && strncmp(s, "dotprod", 7) == 0) mask |= ARM64_FEAT_DOTPROD;
+    else if (len == 3 && strncmp(s, "sve", 3) == 0) mask |= ARM64_FEAT_SVE;
+    else if (len == 4 && strncmp(s, "bf16", 4) == 0) mask |= ARM64_FEAT_BF16;
+    else if (len == 4 && strncmp(s, "i8mm", 4) == 0) mask |= ARM64_FEAT_I8MM;
+    else if (len == 4 && strncmp(s, "sve2", 4) == 0) mask |= ARM64_FEAT_SVE2;
+    else return -1;
+  }
+  *out_mask = mask;
+  return 0;
+}
+
 static int scan_x64_required_isa(
     const uint8_t *bytes,
     uint64_t len,
     int strict,
     int *out_level,
+    uint64_t *out_feat_mask,
     char *err,
     size_t err_cap) {
-  (void)bytes;
-  (void)len;
-  (void)strict;
-  (void)err;
-  (void)err_cap;
+  if (strict && (len & 3u) != 0) {
+    snprintf(err, err_cap, "AArch64 code length is not a multiple of 4");
+    return -1;
+  }
+  uint64_t mask = 0;
+  uint64_t limit = len & ~3ULL;
+  for (uint64_t off = 0; off < limit; off += 4) {
+    uint32_t w = (uint32_t)bytes[off] | ((uint32_t)bytes[off + 1] << 8) |
+                 ((uint32_t)bytes[off + 2] << 16) | ((uint32_t)bytes[off + 3] << 24);
+    if (((w >> 25) & 0xfu) == 0x2u) { mask |= ARM64_FEAT_SVE; continue; }
+    if ((w & 0x7fe0e000u) == 0x1ac04000u) { mask |= ARM64_FEAT_CRC32; continue; }
+    if ((w & 0xffffcc00u) == 0x4e284800u) { mask |= ARM64_FEAT_AES; continue; }
+    if ((w & 0xbfe0fc00u) == 0x0ee0e000u) { mask |= ARM64_FEAT_PMULL; continue; }
+    if ((w & 0xff208c00u) == 0x5e000000u || (w & 0xffffec00u) == 0x5e280800u) { mask |= ARM64_FEAT_SHA1; continue; }
+    if ((w & 0xff208c00u) == 0x5e004000u || (w & 0xfffffc00u) == 0x5e282800u) { mask |= ARM64_FEAT_SHA256; continue; }
+    if ((w & 0x3b200c00u) == 0x38200000u || (w & 0x3fa07c00u) == 0x08a07c00u || (w & 0xbfe07c00u) == 0x08207c00u) {
+      mask |= ARM64_FEAT_LSE; continue;
+    }
+    if ((w & 0x9fa0fc00u) == 0x0e809400u || (w & 0x9f80f400u) == 0x0f80e000u) { mask |= ARM64_FEAT_DOTPROD; continue; }
+    if ((w & 0xdfa0f400u) == 0x4e80a400u || (w & 0xbfa0fc00u) == 0x0e809c00u) { mask |= ARM64_FEAT_I8MM; continue; }
+    if ((w & 0xbf60fc00u) == 0x2e40fc00u || (w & 0xbf60fc00u) == 0x2e40ec00u) { mask |= ARM64_FEAT_BF16; continue; }
+    if ((w & 0x5fe0fc00u) == 0x1ee02800u || (w & 0xbf60fc00u) == 0x0e401400u) { mask |= ARM64_FEAT_FP16; continue; }
+  }
   *out_level = ISA_LEVEL_V1;
+  if (out_feat_mask != NULL) *out_feat_mask = mask;
+  return 0;
+}
+
+static const uint8_t ARM64_PIE_GATED_ENVELOPE_PIN[400] = {
+  0xe9, 0x03, 0x40, 0xf9, 0xea, 0x63, 0x29, 0x8b, 0x4a, 0x41, 0x00, 0x91, 0x4b, 0x85, 0x40, 0xf8,
+  0xeb, 0xff, 0xff, 0xb5, 0x0c, 0x00, 0x80, 0xd2, 0x0d, 0x00, 0x80, 0xd2, 0x4e, 0x3d, 0xc1, 0xa8,
+  0xce, 0x00, 0x00, 0xb4, 0xdf, 0x41, 0x00, 0xf1, 0xec, 0x01, 0x8c, 0x9a, 0xdf, 0x69, 0x00, 0xf1,
+  0xed, 0x01, 0x8d, 0x9a, 0xfa, 0xff, 0xff, 0x17, 0x0e, 0x00, 0x80, 0xd2, 0x4c, 0x00, 0x08, 0x36,
+  0xce, 0x01, 0x40, 0xb2, 0x4c, 0x00, 0x18, 0x36, 0xce, 0x01, 0x7f, 0xb2, 0x4c, 0x00, 0x20, 0x36,
+  0xce, 0x01, 0x7e, 0xb2, 0x4c, 0x00, 0x28, 0x36, 0xce, 0x01, 0x7d, 0xb2, 0x4c, 0x00, 0x30, 0x36,
+  0xce, 0x01, 0x7c, 0xb2, 0x4c, 0x00, 0x38, 0x36, 0xce, 0x01, 0x7b, 0xb2, 0x4c, 0x00, 0x40, 0x36,
+  0xce, 0x01, 0x7a, 0xb2, 0x4c, 0x00, 0x50, 0x36, 0xce, 0x01, 0x79, 0xb2, 0x4c, 0x00, 0xa0, 0x36,
+  0xce, 0x01, 0x78, 0xb2, 0x4c, 0x00, 0xb0, 0x36, 0xce, 0x01, 0x77, 0xb2, 0x4d, 0x00, 0x70, 0x36,
+  0xce, 0x01, 0x76, 0xb2, 0x4d, 0x00, 0x68, 0x36, 0xce, 0x01, 0x75, 0xb2, 0x4d, 0x00, 0x08, 0x36,
+  0xce, 0x01, 0x74, 0xb2, 0xe9, 0xff, 0xff, 0xf0, 0x29, 0x01, 0x3c, 0x91, 0x2f, 0x41, 0x40, 0xa9,
+  0xc9, 0x01, 0x0f, 0x8a, 0x3f, 0x01, 0x0f, 0xeb, 0x61, 0x01, 0x00, 0x54, 0x09, 0x40, 0x82, 0xd2,
+  0xff, 0x01, 0x09, 0xea, 0x60, 0x01, 0x00, 0x54, 0x31, 0x50, 0xbf, 0x04, 0x31, 0xfe, 0x44, 0xd3,
+  0x31, 0x06, 0x00, 0xd1, 0x29, 0x00, 0x80, 0xd2, 0x29, 0x21, 0xd1, 0x9a, 0x1f, 0x02, 0x09, 0xea,
+  0x81, 0x00, 0x00, 0x54, 0xc0, 0x0f, 0x80, 0xd2, 0xc8, 0x0b, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4,
+  0x00, 0x00, 0x80, 0xd2, 0x61, 0x78, 0x00, 0x10, 0x02, 0x00, 0x82, 0xd2, 0xe8, 0x07, 0x80, 0xd2,
+  0x01, 0x00, 0x00, 0xd4, 0xe1, 0x03, 0x00, 0xaa, 0x1f, 0x00, 0x00, 0xf1, 0x4a, 0x00, 0x00, 0x54,
+  0x01, 0x00, 0x80, 0xd2, 0x60, 0x77, 0x00, 0x10, 0x3a, 0x00, 0x00, 0x94, 0xf3, 0x03, 0x00, 0xaa,
+  0x14, 0x00, 0x80, 0xd2, 0x7f, 0x02, 0x00, 0xf1, 0x6a, 0x00, 0x00, 0x54, 0xf3, 0x03, 0x13, 0xcb,
+  0x34, 0x00, 0x80, 0xd2, 0x75, 0x36, 0x01, 0x10, 0x49, 0x01, 0x80, 0x52, 0xa9, 0x02, 0x00, 0x39,
+  0xf6, 0x03, 0x15, 0xaa, 0x4a, 0x01, 0x80, 0xd2, 0x6b, 0x0a, 0xca, 0x9a, 0x6c, 0xcd, 0x0a, 0x9b,
+  0x8c, 0xc1, 0x00, 0x11, 0xac, 0xfe, 0x1f, 0x38, 0xf3, 0x03, 0x0b, 0xaa, 0x73, 0xff, 0xff, 0xb5,
+  0x74, 0x00, 0x00, 0xb4, 0xa9, 0x05, 0x80, 0x52, 0xa9, 0xfe, 0x1f, 0x38, 0x20, 0x00, 0x80, 0xd2,
+  0xe1, 0x03, 0x15, 0xaa, 0xc2, 0x02, 0x15, 0xcb, 0x42, 0x04, 0x00, 0x91, 0x08, 0x08, 0x80, 0xd2,
+  0x01, 0x00, 0x00, 0xd4, 0x00, 0x00, 0x80, 0xd2, 0xc8, 0x0b, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4,
+};
+
+static const uint8_t ARM64_PIE_BTI_GATED_ENVELOPE_PIN[404] = {
+  0x5f, 0x24, 0x03, 0xd5, 0xe9, 0x03, 0x40, 0xf9, 0xea, 0x63, 0x29, 0x8b, 0x4a, 0x41, 0x00, 0x91,
+  0x4b, 0x85, 0x40, 0xf8, 0xeb, 0xff, 0xff, 0xb5, 0x0c, 0x00, 0x80, 0xd2, 0x0d, 0x00, 0x80, 0xd2,
+  0x4e, 0x3d, 0xc1, 0xa8, 0xce, 0x00, 0x00, 0xb4, 0xdf, 0x41, 0x00, 0xf1, 0xec, 0x01, 0x8c, 0x9a,
+  0xdf, 0x69, 0x00, 0xf1, 0xed, 0x01, 0x8d, 0x9a, 0xfa, 0xff, 0xff, 0x17, 0x0e, 0x00, 0x80, 0xd2,
+  0x4c, 0x00, 0x08, 0x36, 0xce, 0x01, 0x40, 0xb2, 0x4c, 0x00, 0x18, 0x36, 0xce, 0x01, 0x7f, 0xb2,
+  0x4c, 0x00, 0x20, 0x36, 0xce, 0x01, 0x7e, 0xb2, 0x4c, 0x00, 0x28, 0x36, 0xce, 0x01, 0x7d, 0xb2,
+  0x4c, 0x00, 0x30, 0x36, 0xce, 0x01, 0x7c, 0xb2, 0x4c, 0x00, 0x38, 0x36, 0xce, 0x01, 0x7b, 0xb2,
+  0x4c, 0x00, 0x40, 0x36, 0xce, 0x01, 0x7a, 0xb2, 0x4c, 0x00, 0x50, 0x36, 0xce, 0x01, 0x79, 0xb2,
+  0x4c, 0x00, 0xa0, 0x36, 0xce, 0x01, 0x78, 0xb2, 0x4c, 0x00, 0xb0, 0x36, 0xce, 0x01, 0x77, 0xb2,
+  0x4d, 0x00, 0x70, 0x36, 0xce, 0x01, 0x76, 0xb2, 0x4d, 0x00, 0x68, 0x36, 0xce, 0x01, 0x75, 0xb2,
+  0x4d, 0x00, 0x08, 0x36, 0xce, 0x01, 0x74, 0xb2, 0x09, 0xff, 0xff, 0x90, 0x29, 0x01, 0x3c, 0x91,
+  0x2f, 0x41, 0x40, 0xa9, 0xc9, 0x01, 0x0f, 0x8a, 0x3f, 0x01, 0x0f, 0xeb, 0x61, 0x01, 0x00, 0x54,
+  0x09, 0x40, 0x82, 0xd2, 0xff, 0x01, 0x09, 0xea, 0x60, 0x01, 0x00, 0x54, 0x31, 0x50, 0xbf, 0x04,
+  0x31, 0xfe, 0x44, 0xd3, 0x31, 0x06, 0x00, 0xd1, 0x29, 0x00, 0x80, 0xd2, 0x29, 0x21, 0xd1, 0x9a,
+  0x1f, 0x02, 0x09, 0xea, 0x81, 0x00, 0x00, 0x54, 0xc0, 0x0f, 0x80, 0xd2, 0xc8, 0x0b, 0x80, 0xd2,
+  0x01, 0x00, 0x00, 0xd4, 0x00, 0x00, 0x80, 0xd2, 0x41, 0xf8, 0x0f, 0x10, 0x02, 0x00, 0x82, 0xd2,
+  0xe8, 0x07, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4, 0xe1, 0x03, 0x00, 0xaa, 0x1f, 0x00, 0x00, 0xf1,
+  0x4a, 0x00, 0x00, 0x54, 0x01, 0x00, 0x80, 0xd2, 0x40, 0xf7, 0x0f, 0x10, 0x39, 0x00, 0x00, 0x94,
+  0xf3, 0x03, 0x00, 0xaa, 0x14, 0x00, 0x80, 0xd2, 0x7f, 0x02, 0x00, 0xf1, 0x6a, 0x00, 0x00, 0x54,
+  0xf3, 0x03, 0x13, 0xcb, 0x34, 0x00, 0x80, 0xd2, 0x55, 0xb6, 0x10, 0x10, 0x49, 0x01, 0x80, 0x52,
+  0xa9, 0x02, 0x00, 0x39, 0xf6, 0x03, 0x15, 0xaa, 0x4a, 0x01, 0x80, 0xd2, 0x6b, 0x0a, 0xca, 0x9a,
+  0x6c, 0xcd, 0x0a, 0x9b, 0x8c, 0xc1, 0x00, 0x11, 0xac, 0xfe, 0x1f, 0x38, 0xf3, 0x03, 0x0b, 0xaa,
+  0x73, 0xff, 0xff, 0xb5, 0x74, 0x00, 0x00, 0xb4, 0xa9, 0x05, 0x80, 0x52, 0xa9, 0xfe, 0x1f, 0x38,
+  0x20, 0x00, 0x80, 0xd2, 0xe1, 0x03, 0x15, 0xaa, 0xc2, 0x02, 0x15, 0xcb, 0x42, 0x04, 0x00, 0x91,
+  0x08, 0x08, 0x80, 0xd2, 0x01, 0x00, 0x00, 0xd4, 0x00, 0x00, 0x80, 0xd2, 0xc8, 0x0b, 0x80, 0xd2,
+  0x01, 0x00, 0x00, 0xd4,
+};
+
+/* Skip scanning the exact pinned AArch64 gated startup envelope (whose conditional `rdvl`
+ * only runs after `AT_HWCAP` confirms SVE), while still scanning all code after it. */
+static uint64_t arm64_pinned_gated_envelope_len(const uint8_t *bytes, uint64_t len) {
+  if (len >= sizeof(ARM64_PIE_GATED_ENVELOPE_PIN) &&
+      memcmp(bytes, ARM64_PIE_GATED_ENVELOPE_PIN, sizeof(ARM64_PIE_GATED_ENVELOPE_PIN)) == 0) {
+    return (uint64_t)sizeof(ARM64_PIE_GATED_ENVELOPE_PIN);
+  }
+  if (len >= sizeof(ARM64_PIE_BTI_GATED_ENVELOPE_PIN) &&
+      memcmp(bytes, ARM64_PIE_BTI_GATED_ENVELOPE_PIN, sizeof(ARM64_PIE_BTI_GATED_ENVELOPE_PIN)) == 0) {
+    return (uint64_t)sizeof(ARM64_PIE_BTI_GATED_ENVELOPE_PIN);
+  }
   return 0;
 }
 
 static int print_probe_features(void) {
-  int asimd = 1;
-#if defined(__aarch64__)
-  asimd = (getauxval(AT_HWCAP) & (1UL << 1)) != 0;
-#endif
-  printf("{\"ok\":true,\"arch\":\"%s\",\"levels\":[\"armv8-a\"],\"features\":[%s]}\n",
-         GUEST_ARCH_NAME, asimd ? "\"asimd\"" : "");
+  uint64_t fmask = probe_arm64_feature_mask();
+  printf("{\"ok\":true,\"arch\":\"%s\",\"feature_mask\":%llu,\"levels\":[\"armv8-a\"],\"features\":[",
+         GUEST_ARCH_NAME, (unsigned long long)fmask);
+  const struct { const char *name; uint64_t bit; } list[] = {
+    {"aes", ARM64_FEAT_AES}, {"asimd", ARM64_FEAT_ASIMD}, {"bf16", ARM64_FEAT_BF16},
+    {"crc32", ARM64_FEAT_CRC32}, {"dotprod", ARM64_FEAT_DOTPROD}, {"fp16", ARM64_FEAT_FP16},
+    {"i8mm", ARM64_FEAT_I8MM}, {"lse", ARM64_FEAT_LSE}, {"pmull", ARM64_FEAT_PMULL},
+    {"sha1", ARM64_FEAT_SHA1}, {"sha256", ARM64_FEAT_SHA256}, {"sve", ARM64_FEAT_SVE},
+    {"sve2", ARM64_FEAT_SVE2},
+  };
+  int first = 1;
+  for (size_t i = 0; i < sizeof(list) / sizeof(list[0]); i++) {
+    if ((fmask & list[i].bit) == 0) continue;
+    printf("%s\"%s\"", first ? "" : ",", list[i].name);
+    first = 0;
+  }
+  printf("]}\n");
   return 0;
 }
 #endif
@@ -4982,6 +5341,7 @@ int main(int argc, char **argv) {
   const char *elf_path = NULL, *fixture_path = NULL, *output_path = NULL, *syscall_spec = NULL;
   const char *expected_arch = NULL;
   const char *require_isa_arg = NULL;
+  const char *require_features_arg = NULL;
   const char *safe_write_target = NULL, *safe_write_root = NULL, *safe_mkdir_target = NULL;
   const char *safe_flush_stage = NULL, *safe_flush_dest = NULL;
   const char *safe_flush_stage_id = NULL, *safe_flush_dest_id = NULL;
@@ -5090,6 +5450,7 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--safe-flush-dest-id") == 0) safe_flush_dest_id = v;
     else if (strcmp(a, "--safe-write-root") == 0) safe_write_root = v;
     else if (strcmp(a, "--require-isa") == 0) require_isa_arg = v;
+    else if (strcmp(a, "--require-features") == 0) require_features_arg = v;
     else if (strcmp(a, "--fixture-dir") == 0) fixture_path = v;
     else if (strcmp(a, "--output-dir") == 0) output_path = v;
     else if (strcmp(a, "--allow-syscalls") == 0) syscall_spec = v;
@@ -5310,6 +5671,10 @@ int main(int argc, char **argv) {
   if (require_isa_arg != NULL && parse_isa_level(require_isa_arg, &flag_isa_level) != 0) {
     return fail(2, "usage", require_isa_arg);
   }
+  uint64_t flag_feat_mask = 0;
+  if (require_features_arg != NULL && parse_required_features(require_features_arg, &flag_feat_mask) != 0) {
+    return fail(2, "usage", require_features_arg);
+  }
   if (elf_path != NULL && code_path != NULL) return fail(2, "usage", "pass either --elf or --code, not both");
   if (elf_path == NULL && code_path == NULL) return fail(2, "usage", "--code FILE or --elf FILE is required");
   if (expected_arch != NULL && strcmp(expected_arch, GUEST_ARCH_NAME) != 0) {
@@ -5410,11 +5775,12 @@ int main(int argc, char **argv) {
       return fail(2, "rss-limit-exceeded", detail);
     }
   }
-  /* Enforce host CPU ISA capability gate: max(flag_isa_level, scanned_level). */
+  /* Enforce host CPU ISA + optional feature capability gate. */
   int scanned_level = ISA_LEVEL_V1;
+  uint64_t scanned_feat_mask = 0;
   char scan_err[160] = {0};
   if (elf_path == NULL) {
-    if (scan_x64_required_isa(code, code_len, !unverified, &scanned_level, scan_err, sizeof scan_err) != 0) {
+    if (scan_x64_required_isa(code, code_len, !unverified, &scanned_level, &scanned_feat_mask, scan_err, sizeof scan_err) != 0) {
       return fail(2, "cpu-scan-undecodable", scan_err);
     }
   } else {
@@ -5429,19 +5795,31 @@ int main(int argc, char **argv) {
       }
       uint64_t seg_end = seg->file_off + seg->file_size;
       if (start_off < seg_end && seg_end <= code_len) {
-        int seg_level = ISA_LEVEL_V1;
-        scan_x64_required_isa(code + start_off, seg_end - start_off, 0, &seg_level, scan_err, sizeof scan_err);
-        if (seg_level > scanned_level) scanned_level = seg_level;
+        if (image.entry >= seg->base && image.entry < seg->base + seg->file_size) {
+          start_off += arm64_pinned_gated_envelope_len(code + start_off, seg_end - start_off);
+        }
+        if (start_off < seg_end) {
+          int seg_level = ISA_LEVEL_V1;
+          uint64_t seg_mask = 0;
+          scan_x64_required_isa(code + start_off, seg_end - start_off, 0, &seg_level, &seg_mask, scan_err, sizeof scan_err);
+          if (seg_level > scanned_level) scanned_level = seg_level;
+          scanned_feat_mask |= seg_mask;
+        }
       }
     }
   }
   int required_level = flag_isa_level > scanned_level ? flag_isa_level : scanned_level;
+  uint64_t required_feat_mask = flag_feat_mask | scanned_feat_mask;
   if (scan_isa_only) {
-    printf("{\"ok\":true,\"isa\":\"%s\"}\n", isa_level_name(required_level));
+    printf("{\"ok\":true,\"isa\":\"%s\",\"features_mask\":%llu}\n",
+           isa_level_name(required_level), (unsigned long long)required_feat_mask);
     return 0;
   }
   char cpu_detail[320] = {0};
   if (check_host_isa(required_level, cpu_detail, sizeof cpu_detail) != 0) {
+    return fail(2, "cpu-feature-missing", cpu_detail);
+  }
+  if (check_host_features(required_feat_mask, cpu_detail, sizeof cpu_detail) != 0) {
     return fail(2, "cpu-feature-missing", cpu_detail);
   }
   /* A breakpoint the caller named has to land on a byte the guest can execute, and that is

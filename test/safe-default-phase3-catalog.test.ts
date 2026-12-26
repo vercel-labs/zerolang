@@ -28,9 +28,7 @@ const PREVIOUSLY_FAILING_NOW_VERIFIED: readonly string[] = [
   "rast/tri_raster_z@0.0.0",
 ];
 
-const AUDITED_L2_EXCEPTIONS: ReadonlyMap<string, string> = new Map([
-  ["core/fmt_u64_hex@0.0.0", "illegal-memory-access"],
-]);
+const AUDITED_L2_EXCEPTIONS: ReadonlyMap<string, string> = new Map([]);
 
 function loadBundle(rel: string): { contract: RoutineContract; code: number[] } {
   const dir = join(ROOT, "catalog", rel);
@@ -109,24 +107,13 @@ test("catalog bundles pass verifyCatalogBundle and CLI catalog verify except pin
     assert.equal(parsed.code, expectedCode, `${rel}: expected ${expectedCode}, got ${parsed.code}`);
   }
 
-  // Validate catalog/exceptions.json covers exactly the 1 refused bundle with live SHA-256 digest.
+  // Validate catalog/exceptions.json records 0 active exceptions.
   const ledgerText = readFileSync(join(ROOT, "catalog", "exceptions.json"), "utf8");
   const ledgerRes = parseExceptionsJson(ledgerText);
   assert.equal(ledgerRes.ok, true, ledgerRes.ok ? "" : `${ledgerRes.code}: ${ledgerRes.message}`);
   if (ledgerRes.ok) {
-    assert.equal(ledgerRes.ledger.max_exceptions, 1);
-    assert.equal(ledgerRes.ledger.exceptions.length, 1);
-    const seen = new Set<string>();
-    for (const ex of ledgerRes.ledger.exceptions) {
-      assert.equal(AUDITED_L2_EXCEPTIONS.has(ex.range_id), true, `unexpected catalog exception ${ex.range_id}`);
-      assert.ok(ex.mitigation.includes("proofs L2"), `${ex.id} mitigation must note proofs L2`);
-      const codeBin = readHexFile(join(ROOT, "catalog", ex.range_id, "x86_64", "code.hex"));
-      const slice = codeBin.subarray(ex.offset, ex.offset + ex.length);
-      const actualSha = "sha256:" + createHash("sha256").update(slice).digest("hex");
-      assert.equal(ex.bytes_sha256, actualSha, `${ex.id} digest must match live code.hex bytes`);
-      seen.add(ex.range_id);
-    }
-    assert.equal(seen.size, 1);
+    assert.equal(ledgerRes.ledger.max_exceptions, 0);
+    assert.equal(ledgerRes.ledger.exceptions.length, 0);
   }
 });
 

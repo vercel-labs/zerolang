@@ -23,6 +23,7 @@ import {
   FUNC_V3_PROFILE,
   LEAF_PROFILE,
   SIMD_PROFILE,
+  SSE4_PROFILE,
   profileById,
   profileVerdictFor,
 } from "../src/verify/isa-profile.ts";
@@ -234,10 +235,11 @@ test("zerolang-avx512-v1 full scope works for verify-leaf, projects, create, and
       "--mode", "functional",
       "--solver", "none",
     ]);
-    assert.equal(proveRes.status, 0, proveRes.stdout + proveRes.stderr);
-    const proveJson = JSON.parse(proveRes.stdout) as { ok: boolean; verdict: string };
-    assert.equal(proveJson.ok, true);
-    assert.equal(proveJson.verdict, "EMITTED");
+    assert.equal(proveRes.status, 1, proveRes.stdout + proveRes.stderr);
+    const proveJson = JSON.parse(proveRes.stdout) as { ok: boolean; verdict: string; code: string };
+    assert.equal(proveJson.ok, false);
+    assert.equal(proveJson.verdict, "UNPROVED");
+    assert.equal(proveJson.code, "prove-no-solver");
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
@@ -465,7 +467,7 @@ test("capability lattice parses, canonicalizes, and refuses unknown, duplicate, 
 
   // Derived profile objects preserve exact base singletons when no features are attached.
   assert.equal(profileById("zerolang-avx2-v1"), AVX2_PROFILE);
-  assert.equal(profileById("zerolang-sse4-v1"), null);
+  assert.equal(profileById("zerolang-sse4-v1"), SSE4_PROFILE);
   assert.equal(arm64ProfileById("zerolang-neon-arm64-v1"), NEON_ARM64_PROFILE);
   const derivedX64 = profileById("zerolang-avx2-v1+aes+atomic");
   assert.notEqual(derivedX64, null);

@@ -22,6 +22,7 @@
  */
 import { createHash } from "node:crypto";
 
+import { verifyAllocLiveness, type AllocLivenessSpan } from "./alloc-liveness.ts";
 import {
   AARCH64_ARCH,
   DEFAULT_ARCH,
@@ -35,9 +36,18 @@ import { createSpanDecodeMemo, decodeSpanMemoized, type SpanDecodeMemo } from ".
 import { certifyJumpTablesSelfContained } from "./bounds.ts";
 import { toHex } from "./bytes.ts";
 import {
+  ARM64_FEAT_SVE,
+  ARM64_FEAT_SVE2,
+  X64_FEAT_V2,
+  X64_FEAT_V3,
+  X64_FEAT_V4,
+  formatFeatureMask,
   isProjectSupportedProfile,
   lookupX64FormPolicy,
   maxCpuLevel,
+  scanArm64RequiredFeatures,
+  scanX64RequiredIsaBytes,
+  x64LevelToFeatureMask,
   type CpuLevel,
 } from "./isa-policy.ts";
 import type { LeafProfile } from "./isa-profile.ts";
@@ -421,6 +431,127 @@ export const ARM64_PIE_BTI_ENVELOPE_HEX: string =
 export const ARM64_PIE_BTI_ENVELOPE_SHA256: string =
   "sha256:f87b0eebc7fc56c338b3b10c9fddc2086b54fb5b426cbfca2ba47bdf571775d7";
 
+/**
+ * Virtual address of the 16-byte pinned read-only feature-gate descriptor in all four
+ * table-driven gated PIE startup envelopes:
+ *   - `+0x00` (u64 LE): `required_features_mask` (`X64_FEAT_*` or `ARM64_FEAT_*`)
+ *   - `+0x08` (u64 LE): `proved_sve_vl_mask` on AArch64 (bit `k-1` => `VL = 128*k` bits); `0` on x86-64.
+ */
+export const GATED_ENVELOPE_DESCRIPTOR_VA: number = 0x0f00;
+
+/**
+ * Pinned table-driven static PIE startup envelope (`elf64-pie-gated`, 526 bytes at `0x1000`,
+ * `leaf_main` at `0x1300`). Reads `required_features_mask` from `.rodata` at `0x0f00`,
+ * checks every CPUID bit plus mandatory `XGETBV(0)` (`0x06` for AVX/v3, `0xe6` for AVX-512),
+ * and exits `126` if any required feature is missing.
+ */
+export const PIE_GATED_ENVELOPE_HEX: string =
+  "4c8b1df9feffff4531d24531ed31c00fa24189c44183fc010f8246010000" +
+  "b8010000000fa24189c84189d1" +
+  "410fbae00d73074181ca00080000410fbae01973044183ca10410fbae00173044183ca20" +
+  "4489c025012298003d01229800750b410fbae10f73044183ca01" +
+  "410fbae01b730831c90f01d04189c5" +
+  "b8000000800fa23d010000804531c9720ab8010000800fa24189c9" +
+  "41f6c10175044183e2fe" +
+  "4183fc070f82bd000000b80700000031c90fa2" +
+  "0fbae31373044183ca080fbae31d73044183ca400fbae30073074181ca00100000" +
+  "41f6c20174324489e883e00683f80675274489c025001040383d001040387518" +
+  "89d825280100003d28010000750a41f6c12074044183ca02" +
+  "4489e825e60000003de6000000754c41f6c202741289d825000003d03d000003d075044183ca04" +
+  "0fbae10b73074181ca800000000fbae10173074181ca00010000" +
+  "0fbae10e73074181ca000200000fbae10c73074181ca00040000" +
+  "4c89d84c21d04c39d8740cbf7e000000b8e70000000f05" +
+  "31c031ff488d357a0e0000ba001000000f054889c64885c0790231f6" +
+  "488d3d620e0000e85d010000" +
+  "4889c34531c04885db790948f7db41b801000000488d3d42260000" +
+  "c6070a4989fa41b90a0000004889d831d249f7f1" +
+  "80c23048ffcf88174889c34885db75e84585c07406" +
+  "48ffcfc6072d4889fe4c89d24829fa48ffc2" +
+  "bf01000000b8010000000f0531ffb8e70000000f05";
+export const PIE_GATED_ENVELOPE_SHA256: string =
+  "sha256:b88143e5f59f879c0acce58ee8dbc42e46e88a7d2011874f37fa227d855c0da3";
+
+/**
+ * CET-hardened table-driven static PIE startup envelope (`elf64-pie-gated-cet`, 530 bytes
+ * at `0x2000`, leading `endbr64`, `leaf_main` at `0x2300`, `.rodata` descriptor at `0x0f00`).
+ */
+export const PIE_GATED_CET_ENVELOPE_HEX: string =
+  "f30f1efa" +
+  "4c8b1df5eeffff4531d24531ed31c00fa24189c44183fc010f8246010000" +
+  "b8010000000fa24189c84189d1" +
+  "410fbae00d73074181ca00080000410fbae01973044183ca10410fbae00173044183ca20" +
+  "4489c025012298003d01229800750b410fbae10f73044183ca01" +
+  "410fbae01b730831c90f01d04189c5" +
+  "b8000000800fa23d010000804531c9720ab8010000800fa24189c9" +
+  "41f6c10175044183e2fe" +
+  "4183fc070f82bd000000b80700000031c90fa2" +
+  "0fbae31373044183ca080fbae31d73044183ca400fbae30073074181ca00100000" +
+  "41f6c20174324489e883e00683f80675274489c025001040383d001040387518" +
+  "89d825280100003d28010000750a41f6c12074044183ca02" +
+  "4489e825e60000003de6000000754c41f6c202741289d825000003d03d000003d075044183ca04" +
+  "0fbae10b73074181ca800000000fbae10173074181ca00010000" +
+  "0fbae10e73074181ca000200000fbae10c73074181ca00040000" +
+  "4c89d84c21d04c39d8740cbf7e000000b8e70000000f05" +
+  "31c031ff488d35761e0000ba001000000f054889c64885c0790231f6" +
+  "488d3d5e1e0000e859010000" +
+  "4889c34531c04885db790948f7db41b801000000488d3d3e360000" +
+  "c6070a4989fa41b90a0000004889d831d249f7f1" +
+  "80c23048ffcf88174889c34885db75e84585c07406" +
+  "48ffcfc6072d4889fe4c89d24829fa48ffc2" +
+  "bf01000000b8010000000f0531ffb8e70000000f05";
+export const PIE_GATED_CET_ENVELOPE_SHA256: string =
+  "sha256:e049f6202dcb8bd47b258dc5cd7e37f7fe76c5a198fdc736c35b76c04a06aed8";
+
+/**
+ * Pinned table-driven Linux AArch64 static PIE startup envelope (`elf64-pie-gated-arm64`,
+ * 400 bytes at `0x1000`, `leaf_main` at `0x1200`). Walks Linux `auxv` (`AT_HWCAP`/`AT_HWCAP2`),
+ * checks pinned `.rodata` `required_features_mask` (`0x0f00`) and mandatory SVE `rdvl` against
+ * `proved_sve_vl_mask` (`0x0f08`), and exits `126` on any mismatch.
+ */
+export const ARM64_PIE_GATED_ENVELOPE_HEX: string =
+  "e90340f9ea63298b4a4100914b8540f8ebffffb50c0080d20d0080d2" +
+  "4e3dc1a8ce0000b4df4100f1ec018c9adf6900f1ed018d9afaffff17" +
+  "0e0080d2" +
+  "4c000836ce0140b24c001836ce017fb24c002036ce017eb24c002836ce017db2" +
+  "4c003036ce017cb24c003836ce017bb24c004036ce017ab24c005036ce0179b2" +
+  "4c00a036ce0178b24c00b036ce0177b24d007036ce0176b24d006836ce0175b2" +
+  "4d000836ce0174b2" +
+  "e9fffff029013c912f4140a9c9010f8a3f010feb61010054" +
+  "094082d2ff0109ea600100543150bf0431fe44d3310600d1290080d22921d19a1f0209ea81000054" +
+  "c00f80d2c80b80d2010000d4" +
+  "000080d261780010020082d2e80780d2010000d4e10300aa1f0000f14a000054010080d2" +
+  "607700103a000094f30300aa140080d27f0200f16a000054f30313cb340080d275360110" +
+  "49018052a9020039f60315aa4a0180d26b0aca9a6ccd0a9b8cc10011acfe1f38f3030baa" +
+  "73ffffb5740000b4a9058052a9fe1f38200080d2e10315aac20215cb42040091080880d2" +
+  "010000d4000080d2c80b80d2010000d4";
+export const ARM64_PIE_GATED_ENVELOPE_SHA256: string =
+  "sha256:830de246c939a0e35d19e8b8edf2ad3f7c11a9f06f95838838cde19043b861d2";
+
+/**
+ * BTI-hardened table-driven Linux AArch64 static PIE startup envelope
+ * (`elf64-pie-bti-gated-arm64`, 404 bytes at `0x20000`, leading `bti c`,
+ * `leaf_main` at `0x20200`, `.rodata` descriptor at `0x0f00`).
+ */
+export const ARM64_PIE_BTI_GATED_ENVELOPE_HEX: string =
+  "5f2403d5" +
+  "e90340f9ea63298b4a4100914b8540f8ebffffb50c0080d20d0080d2" +
+  "4e3dc1a8ce0000b4df4100f1ec018c9adf6900f1ed018d9afaffff17" +
+  "0e0080d2" +
+  "4c000836ce0140b24c001836ce017fb24c002036ce017eb24c002836ce017db2" +
+  "4c003036ce017cb24c003836ce017bb24c004036ce017ab24c005036ce0179b2" +
+  "4c00a036ce0178b24c00b036ce0177b24d007036ce0176b24d006836ce0175b2" +
+  "4d000836ce0174b2" +
+  "09ffff9029013c912f4140a9c9010f8a3f010feb61010054" +
+  "094082d2ff0109ea600100543150bf0431fe44d3310600d1290080d22921d19a1f0209ea81000054" +
+  "c00f80d2c80b80d2010000d4" +
+  "000080d241f80f10020082d2e80780d2010000d4e10300aa1f0000f14a000054010080d2" +
+  "40f70f1039000094f30300aa140080d27f0200f16a000054f30313cb340080d255b61010" +
+  "49018052a9020039f60315aa4a0180d26b0aca9a6ccd0a9b8cc10011acfe1f38f3030baa" +
+  "73ffffb5740000b4a9058052a9fe1f38200080d2e10315aac20215cb42040091080880d2" +
+  "010000d4000080d2c80b80d2010000d4";
+export const ARM64_PIE_BTI_GATED_ENVELOPE_SHA256: string =
+  "sha256:354e2d4e4b2c953b77780990f43ee7f4a2b6ca35484ed43379c91ea710704ce9";
+
 /** Sentinel recorded on raw-range project receipts that carry no ELF64 startup envelope. */
 export const NONE_ENVELOPE_DIGEST: string = "none:unpinned";
 
@@ -550,6 +681,11 @@ export type ElfVerifyOptions = {
   catalogRegistry?: CatalogSnapshotRegistry;
   /** Optional lazy, digest-verified per-span decode memo shared with `verifyProject`. */
   decodeMemo?: SpanDecodeMemo;
+  /**
+   * Opt-in scoped mapping-liveness pass (`src/verify/alloc-liveness.ts`) for single-threaded
+   * images using audited `catalog/sys/mmap*` and `catalog/sys/munmap` primitives.
+   */
+  checkAllocLiveness?: boolean;
 };
 
 export type SegmentFacts = {
@@ -652,6 +788,10 @@ export const PIE_AVX512_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_AV
 export const PIE_AVX512_CET_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_AVX512_CET_ENVELOPE_HEX);
 export const ARM64_PIE_ENVELOPE_BYTES: readonly number[] = parseHexBytes(ARM64_PIE_ENVELOPE_HEX);
 export const ARM64_PIE_BTI_ENVELOPE_BYTES: readonly number[] = parseHexBytes(ARM64_PIE_BTI_ENVELOPE_HEX);
+export const PIE_GATED_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_GATED_ENVELOPE_HEX);
+export const PIE_GATED_CET_ENVELOPE_BYTES: readonly number[] = parseHexBytes(PIE_GATED_CET_ENVELOPE_HEX);
+export const ARM64_PIE_GATED_ENVELOPE_BYTES: readonly number[] = parseHexBytes(ARM64_PIE_GATED_ENVELOPE_HEX);
+export const ARM64_PIE_BTI_GATED_ENVELOPE_BYTES: readonly number[] = parseHexBytes(ARM64_PIE_BTI_GATED_ENVELOPE_HEX);
 
 export function isPinnedEnvelopeDigest(value: string): boolean {
   return (
@@ -662,8 +802,12 @@ export function isPinnedEnvelopeDigest(value: string): boolean {
     value === PIE_AVX2_CET_ENVELOPE_SHA256 ||
     value === PIE_AVX512_ENVELOPE_SHA256 ||
     value === PIE_AVX512_CET_ENVELOPE_SHA256 ||
+    value === PIE_GATED_ENVELOPE_SHA256 ||
+    value === PIE_GATED_CET_ENVELOPE_SHA256 ||
     value === ARM64_PIE_ENVELOPE_SHA256 ||
-    value === ARM64_PIE_BTI_ENVELOPE_SHA256
+    value === ARM64_PIE_BTI_ENVELOPE_SHA256 ||
+    value === ARM64_PIE_GATED_ENVELOPE_SHA256 ||
+    value === ARM64_PIE_BTI_GATED_ENVELOPE_SHA256
   );
 }
 
@@ -753,7 +897,23 @@ type EnvelopePin = {
   sha256: string;
   hasCpuGate?: boolean;
   cpuGateLevel?: "x86-64-v3" | "x86-64-v4";
+  tableDrivenGate?: boolean;
 };
+
+function hasTableDrivenX64GatePrefix(image: readonly number[] | null, offset: number): boolean {
+  if (image === null || offset < 0 || offset + 3 > image.length) return false;
+  return image[offset] === 0x4c && image[offset + 1] === 0x8b && image[offset + 2] === 0x1d;
+}
+
+function hasTableDrivenArm64GatePrefix(image: readonly number[] | null, offset: number): boolean {
+  if (image === null || offset < 0 || offset + 4 > image.length) return false;
+  return (
+    image[offset] === 0xe9 &&
+    image[offset + 1] === 0x03 &&
+    image[offset + 2] === 0x40 &&
+    image[offset + 3] === 0xf9
+  );
+}
 
 function hasCpuidGatePrefix(image: readonly number[] | null, offset: number): boolean {
   if (image === null || offset < 0 || offset + 4 > image.length) return false;
@@ -816,6 +976,16 @@ function envelopePinFor(
     }
     if (elfType === ET_DYN) {
       if (entry === PIE_CET_ENVELOPE_VA) {
+        if (hasTableDrivenX64GatePrefix(image, envelopeFileOffset + 4)) {
+          return {
+            vaddr: PIE_CET_ENVELOPE_VA,
+            scratchOffset: 0x2000,
+            bytes: PIE_GATED_CET_ENVELOPE_BYTES,
+            sha256: PIE_GATED_CET_ENVELOPE_SHA256,
+            hasCpuGate: true,
+            tableDrivenGate: true,
+          };
+        }
         if (hasAvx512GatePrefix(image, envelopeFileOffset + 4)) {
           return {
             vaddr: PIE_CET_ENVELOPE_VA,
@@ -841,6 +1011,16 @@ function envelopePinFor(
           scratchOffset: 0x2000,
           bytes: PIE_CET_ENVELOPE_BYTES,
           sha256: PIE_CET_ENVELOPE_SHA256,
+        };
+      }
+      if (hasTableDrivenX64GatePrefix(image, envelopeFileOffset)) {
+        return {
+          vaddr: PIE_ENVELOPE_VA,
+          scratchOffset: 0x1000,
+          bytes: PIE_GATED_ENVELOPE_BYTES,
+          sha256: PIE_GATED_ENVELOPE_SHA256,
+          hasCpuGate: true,
+          tableDrivenGate: true,
         };
       }
       if (hasAvx512GatePrefix(image, envelopeFileOffset)) {
@@ -878,11 +1058,31 @@ function envelopePinFor(
     }
     if (elfType === ET_DYN) {
       if (entry === ARM64_PIE_BTI_ENVELOPE_VA) {
+        if (hasTableDrivenArm64GatePrefix(image, envelopeFileOffset + 4)) {
+          return {
+            vaddr: ARM64_PIE_BTI_ENVELOPE_VA,
+            scratchOffset: 0x20000,
+            bytes: ARM64_PIE_BTI_GATED_ENVELOPE_BYTES,
+            sha256: ARM64_PIE_BTI_GATED_ENVELOPE_SHA256,
+            hasCpuGate: true,
+            tableDrivenGate: true,
+          };
+        }
         return {
           vaddr: ARM64_PIE_BTI_ENVELOPE_VA,
           scratchOffset: 0x20000,
           bytes: ARM64_PIE_BTI_ENVELOPE_BYTES,
           sha256: ARM64_PIE_BTI_ENVELOPE_SHA256,
+        };
+      }
+      if (hasTableDrivenArm64GatePrefix(image, envelopeFileOffset)) {
+        return {
+          vaddr: ARM64_PIE_ENVELOPE_VA,
+          scratchOffset: 0x1000,
+          bytes: ARM64_PIE_GATED_ENVELOPE_BYTES,
+          sha256: ARM64_PIE_GATED_ENVELOPE_SHA256,
+          hasCpuGate: true,
+          tableDrivenGate: true,
         };
       }
       return {
@@ -906,8 +1106,12 @@ function envelopePinsConsistent(): boolean {
     digest(PIE_AVX2_CET_ENVELOPE_BYTES) === PIE_AVX2_CET_ENVELOPE_SHA256 &&
     digest(PIE_AVX512_ENVELOPE_BYTES) === PIE_AVX512_ENVELOPE_SHA256 &&
     digest(PIE_AVX512_CET_ENVELOPE_BYTES) === PIE_AVX512_CET_ENVELOPE_SHA256 &&
+    digest(PIE_GATED_ENVELOPE_BYTES) === PIE_GATED_ENVELOPE_SHA256 &&
+    digest(PIE_GATED_CET_ENVELOPE_BYTES) === PIE_GATED_CET_ENVELOPE_SHA256 &&
     digest(ARM64_PIE_ENVELOPE_BYTES) === ARM64_PIE_ENVELOPE_SHA256 &&
-    digest(ARM64_PIE_BTI_ENVELOPE_BYTES) === ARM64_PIE_BTI_ENVELOPE_SHA256
+    digest(ARM64_PIE_BTI_ENVELOPE_BYTES) === ARM64_PIE_BTI_ENVELOPE_SHA256 &&
+    digest(ARM64_PIE_GATED_ENVELOPE_BYTES) === ARM64_PIE_GATED_ENVELOPE_SHA256 &&
+    digest(ARM64_PIE_BTI_GATED_ENVELOPE_BYTES) === ARM64_PIE_BTI_GATED_ENVELOPE_SHA256
   );
 }
 
@@ -1801,6 +2005,8 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   let envelopeLen = 0;
   let pinnedHasCpuGate = false;
   let pinnedCpuGateLevel: "x86-64-v3" | "x86-64-v4" | null = null;
+  let pinnedTableDrivenGate = false;
+  let pinnedGateFeatureMask = 0;
   let standaloneGateSpan: { seg: LoadSegment; offset: number; vaddr: number; len: number } | null = null;
   if (layout === "envelope") {
     const basePin = envelopePinFor(arch, type, entry);
@@ -1830,6 +2036,59 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     const pin = envelopePinFor(arch, type, entry, image, envelopeSeg.fileOffset) ?? basePin;
     pinnedHasCpuGate = pin.hasCpuGate === true;
     pinnedCpuGateLevel = pin.cpuGateLevel ?? null;
+    pinnedTableDrivenGate = pin.tableDrivenGate === true;
+    if (pinnedTableDrivenGate) {
+      let descFileOff = -1;
+      for (const seg of loads) {
+        if (
+          GATED_ENVELOPE_DESCRIPTOR_VA >= seg.vaddr &&
+          GATED_ENVELOPE_DESCRIPTOR_VA + 16 <= seg.vaddr + seg.fileSize
+        ) {
+          if ((seg.flags & PF_R) === 0 || (seg.flags & PF_W) !== 0 || (seg.flags & PF_X) !== 0) {
+            return refuse(
+              "elf-missing-cpu-gate",
+              "gated startup envelope feature descriptor at 0x0f00 must reside in a read-only non-executable PT_LOAD segment",
+              null,
+              "CPU feature gate",
+            );
+          }
+          descFileOff = seg.fileOffset + (GATED_ENVELOPE_DESCRIPTOR_VA - seg.vaddr);
+          break;
+        }
+      }
+      if (descFileOff < 0 || descFileOff + 16 > image.length) {
+        return refuse(
+          "elf-missing-cpu-gate",
+          "gated startup envelope is missing its 16-byte read-only feature descriptor at VA 0x0f00",
+          null,
+          "CPU feature gate",
+        );
+      }
+      const reqLo = readU32(image, descFileOff);
+      const sveVlLo = readU32(image, descFileOff + 8);
+      const sveVlHi = readU32(image, descFileOff + 12);
+      if (arch.id === X86_64_ARCH.id && (sveVlLo !== 0 || sveVlHi !== 0)) {
+        return refuse(
+          "elf-missing-cpu-gate",
+          "x86-64 gated envelope reserved descriptor word at 0x0f08 must be zero",
+          descFileOff + 8,
+          "CPU feature gate",
+        );
+      }
+      if (
+        arch.id === AARCH64_ARCH.id &&
+        (reqLo & (ARM64_FEAT_SVE | ARM64_FEAT_SVE2)) !== 0 &&
+        ((sveVlLo & 0xffff) === 0 || (sveVlLo >>> 16) !== 0 || sveVlHi !== 0)
+      ) {
+        return refuse(
+          "elf-missing-cpu-gate",
+          "AArch64 SVE gated envelope must declare a valid non-empty 16-bit proved_sve_vl_mask at VA 0x0f08",
+          descFileOff + 8,
+          "CPU feature gate",
+        );
+      }
+      pinnedGateFeatureMask = reqLo >>> 0;
+    }
     base.elf.envelope = {
       vaddr: pin.vaddr,
       file_offset: envelopeSeg.fileOffset,
@@ -2313,6 +2572,94 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
   const certifiedIndirectJumpOffsets = new Set<number>();
   const certifiedJumpTableTargetVas = new Set<number>();
 
+  /* Every declared indirect target is looked up per decoded `endbr64`, so the list is held
+   * as a set, and a list longer than the image's byte count (the most distinct addresses an
+   * image can hold) is refused before the lookup table is built. */
+  const declaredTargets: readonly number[] = options.indirectTargets ?? [];
+  if (declaredTargets.length > image.length) {
+    return refuse(
+      "elf-cet",
+      "the declared indirect targets are more than the image has bytes (" + String(image.length) + ")",
+      null,
+      "CET indirect targets",
+    );
+  }
+  const indirectTargets = new Set<number>(declaredTargets);
+
+  // Collect every external interior entry (`rel > 0`) into each span — from cross-span direct
+  // branches/calls, `e_entry`, declared `indirectTargets`, and `allowed_edges` — BEFORE jump-table
+  // certification using O(log S) span lookup so no cross-span branch can bypass a span's bounds
+  // guard, dispatch setup, AArch64 `adrp+add` pair, or syscall policy.
+  const interiorEntriesBySpan = new Map<string, Set<number>>();
+  const addInteriorEntry = (spanId: string, rel: number): void => {
+    if (rel <= 0) return;
+    let set = interiorEntriesBySpan.get(spanId);
+    if (set === undefined) {
+      set = new Set<number>();
+      interiorEntriesBySpan.set(spanId, set);
+    }
+    set.add(rel);
+  };
+  const nonEmptySpansByVa = spans.filter((sp) => sp.used > 0).sort((a, b) => a.vaddr - b.vaddr);
+  const findSpanContainingVa = (va: number): (typeof nonEmptySpansByVa)[number] | null => {
+    let lo = 0;
+    let hi = nonEmptySpansByVa.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >>> 1;
+      const cand = nonEmptySpansByVa[mid]!;
+      if (va < cand.vaddr) {
+        hi = mid - 1;
+      } else if (va >= cand.vaddr + cand.used) {
+        lo = mid + 1;
+      } else {
+        return cand;
+      }
+    }
+    return null;
+  };
+  const entrySpan = findSpanContainingVa(entry);
+  if (entrySpan !== null && entry > entrySpan.vaddr) {
+    addInteriorEntry(entrySpan.id, entry - entrySpan.vaddr);
+  }
+  for (const target of indirectTargets) {
+    const tSpan = findSpanContainingVa(target);
+    if (tSpan !== null && target > tSpan.vaddr) {
+      addInteriorEntry(tSpan.id, target - tSpan.vaddr);
+    }
+  }
+  for (let si = 0; si < nonEmptySpansByVa.length; si++) {
+    const span = nonEmptySpansByVa[si]!;
+    const edges = allowedEdgesBySpan.get(span.id);
+    if (edges !== undefined) {
+      for (const edge of edges) {
+        if (edge > 0 && edge < span.used) addInteriorEntry(span.id, edge);
+      }
+    }
+  }
+  for (let si = 0; si < nonEmptySpansByVa.length; si++) {
+    const srcSpan = nonEmptySpansByVa[si]!;
+    const srcBytes: number[] = [];
+    for (let i = srcSpan.offset; i < srcSpan.offset + srcSpan.used; i++) {
+      srcBytes.push(image[i] as number);
+    }
+    const srcDec = decodeSpanMemoized(decodeMemo, arch, srcSpan.offset, srcBytes);
+    if (srcDec.ok === false) continue;
+    for (let i = 0; i < srcDec.insns.length; i++) {
+      const insn = srcDec.insns[i]!;
+      if (insn.branchTarget === null) continue;
+      const targetVa = srcSpan.vaddr + insn.branchTarget;
+      const dstSpan = findSpanContainingVa(targetVa);
+      if (dstSpan !== null && dstSpan.id !== srcSpan.id && targetVa > dstSpan.vaddr) {
+        addInteriorEntry(dstSpan.id, targetVa - dstSpan.vaddr);
+      }
+    }
+  }
+  const extraEntriesForSpan = (spanId: string): number[] | null => {
+    const set = interiorEntriesBySpan.get(spanId);
+    if (set === undefined || set.size === 0) return null;
+    return Array.from(set).sort((a, b) => a - b);
+  };
+
   // Certify read-only constant jump tables BEFORE the CET and BTI landing-pad scans so
   // every certified jump-table target VA is registered as an authorized jump landing site
   // (requiring `endbr64` under CET or `bti j`/`bti jc` under BTI/PAC) while any uncertified
@@ -2350,6 +2697,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         spanBytes.length,
         activeProfile,
         jtCtx,
+        extraEntriesForSpan(span.id),
       );
       if (cert.ok && cert.jumpTables > 0) {
         certifiedJumpTableSpans.add(span.id);
@@ -2362,19 +2710,6 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       }
     }
   }
-  /* Every declared indirect target is looked up per decoded `endbr64`, so the list is held
-   * as a set, and a list longer than the image's byte count (the most distinct addresses an
-   * image can hold) is refused before the lookup table is built. */
-  const declaredTargets: readonly number[] = options.indirectTargets ?? [];
-  if (declaredTargets.length > image.length) {
-    return refuse(
-      "elf-cet",
-      "the declared indirect targets are more than the image has bytes (" + String(image.length) + ")",
-      null,
-      "CET indirect targets",
-    );
-  }
-  const indirectTargets = new Set<number>(declaredTargets);
   if (cetPolicy === "required") {
     if (base.elf.hardening.cet_ibt === false || base.elf.hardening.cet_shstk === false) {
       return refuse(
@@ -2858,6 +3193,32 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     };
   }
 
+  if (options.checkAllocLiveness === true) {
+    const allocSpans: AllocLivenessSpan[] = [];
+    for (let i = 0; i < syscallSpans.length; i++) {
+      const sp = syscallSpans[i]!;
+      if (sp.kind === "padding") continue;
+      allocSpans.push({
+        span_id: sp.span_id,
+        kind: sp.kind,
+        vaddr: sp.vaddr,
+        file_offset: sp.file_offset,
+        bytes: sp.bytes,
+      });
+    }
+    const allocRes = verifyAllocLiveness(allocSpans, arch, policy.sites);
+    if (allocRes.ok === false) {
+      return {
+        ...base,
+        code: allocRes.code,
+        message: allocRes.message,
+        offset: allocRes.offset,
+        bytesHex: allocRes.bytesHex,
+        violatedInvariant: "alloc liveness",
+      };
+    }
+  }
+
   // Whole-image ISA policy, CPU level, and final virtual-address alignment sweep across
   // all authored and catalog executable spans.
   if (activeProfile !== null && !isProjectSupportedProfile(activeProfile.id)) {
@@ -2869,9 +3230,18 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     );
   }
   let elfMaxCpuLevel: CpuLevel = arch.id === AARCH64_ARCH.id ? "armv8-a" : "x86-64-v1";
+  let elfRequiredFeatureMask = 0;
   for (const span of spans) {
     if ((span.kind !== "authored" && span.kind !== "catalog") || span.used === 0) {
       continue;
+    }
+    const spanRawBytes = image.slice(span.offset, span.offset + span.used);
+    if (arch.id === X86_64_ARCH.id) {
+      const scanFeat = scanX64RequiredIsaBytes(spanRawBytes, false);
+      if (scanFeat.ok) elfRequiredFeatureMask = (elfRequiredFeatureMask | scanFeat.featuresMask) >>> 0;
+    } else if (arch.id === AARCH64_ARCH.id) {
+      const scanFeat = scanArm64RequiredFeatures(spanRawBytes, false);
+      if (scanFeat.ok) elfRequiredFeatureMask = (elfRequiredFeatureMask | scanFeat.featuresMask) >>> 0;
     }
     const bytes: number[] = [];
     for (let i = span.offset; i < span.offset + span.used; i++) {
@@ -2981,6 +3351,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         bytes.length,
         activeProfile,
         jtCtx,
+        extraEntriesForSpan(span.id),
       );
       if (cert.ok === false) {
         return refuse(
@@ -2992,6 +3363,19 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       }
     }
   }
+  if (arch.id === X86_64_ARCH.id) {
+    elfRequiredFeatureMask = (elfRequiredFeatureMask | x64LevelToFeatureMask(elfMaxCpuLevel)) >>> 0;
+  }
+  const legacyGateMask =
+    arch.id === X86_64_ARCH.id
+      ? pinnedCpuGateLevel === "x86-64-v4"
+        ? X64_FEAT_V2 | X64_FEAT_V3 | X64_FEAT_V4
+        : pinnedHasCpuGate && !pinnedTableDrivenGate
+          ? X64_FEAT_V2 | X64_FEAT_V3
+          : 0
+      : 0;
+  const effectiveGateMask = pinnedTableDrivenGate ? pinnedGateFeatureMask : legacyGateMask;
+
   if (
     arch.id === X86_64_ARCH.id &&
     (elfMaxCpuLevel === "x86-64-v2" || elfMaxCpuLevel === "x86-64-v3" || elfMaxCpuLevel === "x86-64-v4")
@@ -3013,7 +3397,7 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     }
     const gateSuffices =
       options.hasCpuGate === true ||
-      (elfMaxCpuLevel === "x86-64-v4" ? pinnedCpuGateLevel === "x86-64-v4" : pinnedHasCpuGate);
+      (effectiveGateMask & x64LevelToFeatureMask(elfMaxCpuLevel)) === x64LevelToFeatureMask(elfMaxCpuLevel);
     if (!gateSuffices) {
       return refuse(
         "elf-missing-cpu-gate",
@@ -3022,6 +3406,23 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
         "CPU feature gate",
       );
     }
+  }
+  if (
+    options.hasCpuGate !== true &&
+    elfRequiredFeatureMask !== 0 &&
+    (effectiveGateMask & elfRequiredFeatureMask) !== elfRequiredFeatureMask
+  ) {
+    const missingBits = (elfRequiredFeatureMask & ~effectiveGateMask) >>> 0;
+    const archKey: "linux-x86_64" | "linux-aarch64" = arch.id === AARCH64_ARCH.id ? "linux-aarch64" : "linux-x86_64";
+    const missingNames = formatFeatureMask(archKey, missingBits);
+    return refuse(
+      "elf-missing-cpu-gate",
+      "ELF requires CPU features [" +
+        (missingNames.length > 0 ? missingNames.join(", ") : "0x" + missingBits.toString(16)) +
+        "] not covered by its pinned startup feature gate",
+      null,
+      "CPU feature gate",
+    );
   }
 
   return {

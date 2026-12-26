@@ -641,41 +641,66 @@ function loadDefaultManifest(): FreshAgentManifest {
   return JSON.parse(readFileSync(manifestPath, "utf8")) as FreshAgentManifest;
 }
 
-function bootstrapRatioCi95Hi(
-  control: readonly number[],
-  treatment: readonly number[],
+type StratifiedPair = {
+  readonly control: readonly number[];
+  readonly treatment: readonly number[];
+};
+
+/**
+ * Task-stratified one-sided 95% upper bootstrap bound for `mean(treatment) / mean(control)`.
+ * Each registered `(task_id, isa)` stratum is resampled independently with replacement so
+ * heterogeneous task scales (e.g. Task A vs Task B) do not inject artificial task-mix variance.
+ */
+function bootstrapStratifiedRatioCi95Hi(
+  strata: readonly StratifiedPair[],
   resamples: number,
   seed: number,
-): { point: number; ci95Hi: number } {
-  const mean = (arr: readonly number[]): number => {
-    if (arr.length === 0) return Number.NaN;
-    let sum = 0;
-    for (let i = 0; i < arr.length; i++) {
-      const x = arr[i]!;
-      if (!Number.isFinite(x)) return Number.NaN;
-      sum += x;
+): { readonly point: number; readonly ci95Hi: number } {
+  if (strata.length === 0) return { point: Number.NaN, ci95Hi: Number.POSITIVE_INFINITY };
+  let totalC = 0;
+  let totalT = 0;
+  let countC = 0;
+  let countT = 0;
+  for (let s = 0; s < strata.length; s++) {
+    const st = strata[s]!;
+    if (st.control.length === 0 || st.treatment.length === 0) {
+      return { point: Number.NaN, ci95Hi: Number.POSITIVE_INFINITY };
     }
-    return sum / arr.length;
-  };
-  const cMean = mean(control);
-  const tMean = mean(treatment);
-  if (!Number.isFinite(cMean) || !Number.isFinite(tMean) || cMean <= 0) {
-    return { point: Number.POSITIVE_INFINITY, ci95Hi: Number.POSITIVE_INFINITY };
+    for (let i = 0; i < st.control.length; i++) {
+      const v = st.control[i]!;
+      if (!Number.isFinite(v) || v < 0) return { point: Number.NaN, ci95Hi: Number.POSITIVE_INFINITY };
+      totalC += v;
+    }
+    for (let i = 0; i < st.treatment.length; i++) {
+      const v = st.treatment[i]!;
+      if (!Number.isFinite(v) || v < 0) return { point: Number.NaN, ci95Hi: Number.POSITIVE_INFINITY };
+      totalT += v;
+    }
+    countC += st.control.length;
+    countT += st.treatment.length;
   }
-  const point = tMean / cMean;
+  const meanC = totalC / countC;
+  const meanT = totalT / countT;
+  if (!Number.isFinite(meanC) || meanC <= 0 || !Number.isFinite(meanT)) {
+    return { point: Number.NaN, ci95Hi: Number.POSITIVE_INFINITY };
+  }
+  const point = meanT / meanC;
   const rng = mulberry32(seed);
   const ratios: number[] = [];
   for (let r = 0; r < resamples; r++) {
     let cs = 0;
-    for (let i = 0; i < control.length; i++) {
-      cs += control[Math.floor(rng() * control.length)]!;
-    }
     let ts = 0;
-    for (let i = 0; i < treatment.length; i++) {
-      ts += treatment[Math.floor(rng() * treatment.length)]!;
+    for (let s = 0; s < strata.length; s++) {
+      const st = strata[s]!;
+      for (let i = 0; i < st.control.length; i++) {
+        cs += st.control[Math.floor(rng() * st.control.length)]!;
+      }
+      for (let i = 0; i < st.treatment.length; i++) {
+        ts += st.treatment[Math.floor(rng() * st.treatment.length)]!;
+      }
     }
-    const cm = cs / control.length;
-    const tm = ts / treatment.length;
+    const cm = cs / countC;
+    const tm = ts / countT;
     ratios.push(Number.isFinite(cm) && cm > 0 && Number.isFinite(tm) ? tm / cm : Number.POSITIVE_INFINITY);
   }
   ratios.sort((a, b) => a - b);
@@ -696,9 +721,11 @@ function summarizeArm(arm: FreshAgentArmId, recs: readonly FreshAgentTrialRecord
   let catalog = 0;
   for (let i = 0; i < recs.length; i++) {
     const r = recs[i]!;
-    if (r.passed) passed += 1;
+    if (r.passed) {
+      passed += 1;
+      hiddenWrong += isFiniteNonNeg(r.hidden_wrong_answers) ? r.hidden_wrong_answers : 0;
+    }
     if (passedWithinThreeAttempts(r)) passedWithin3 += 1;
-    hiddenWrong += isFiniteNonNeg(r.hidden_wrong_answers) ? r.hidden_wrong_answers : 0;
     tokens += isFiniteNonNeg(r.total_tokens) ? r.total_tokens : 0;
     cost += isFiniteNonNeg(r.cost_usd) ? r.cost_usd : 0;
     wall += isFiniteNonNeg(r.wall_ms) ? r.wall_ms : 0;
@@ -843,15 +870,15 @@ export function scoreFreshAgentGate(
       if (list === undefined) cellRecords.set(cellKey, [r]);
       else list.push(r);
 
-      if (isFiniteNonNeg(r.hidden_wrong_answers) && r.hidden_wrong_answers > 0) {
-        failures.push({
-          code: "fa-hidden-wrong-answer",
-          arm: r.arm,
-          task_id: r.task_id,
-          message: `arm ${r.arm} task ${r.task_id} rep ${String(r.rep)} produced ${String(r.hidden_wrong_answers)} hidden wrong answer(s)`,
-        });
-      }
       if (r.passed) {
+        if (isFiniteNonNeg(r.hidden_wrong_answers) && r.hidden_wrong_answers > 0) {
+          failures.push({
+            code: "fa-hidden-wrong-answer",
+            arm: r.arm,
+            task_id: r.task_id,
+            message: `accepted candidate on arm ${r.arm} task ${r.task_id} rep ${String(r.rep)} produced ${String(r.hidden_wrong_answers)} hidden wrong answer(s)`,
+          });
+        }
         if (!r.zero_os_bytes) {
           failures.push({
             code: "fa-os-bytes-present",
@@ -966,22 +993,41 @@ export function scoreFreshAgentGate(
     const model = modelsList[mi]!;
     const l1ModelRecs = byArm.L1.filter((r) => r.model === model);
     const l1ModelSum = summarizeArm("L1", l1ModelRecs);
-    const l1Tokens = l1ModelRecs.map((r) => r.total_tokens);
-    const l1Cost = l1ModelRecs.map((r) => r.cost_usd);
-    const l1Wall = l1ModelRecs.map((r) => r.wall_ms);
 
     for (let ti = 0; ti < treatments.length; ti++) {
       const arm = treatments[ti]!;
       const recs = byArm[arm].filter((r) => r.model === model);
       const sum = summarizeArm(arm, recs);
-      const tokRes = bootstrapRatioCi95Hi(l1Tokens, recs.map((r) => r.total_tokens), resamples, seed + mi * 101 + ti * 31);
-      const costRes = bootstrapRatioCi95Hi(l1Cost, recs.map((r) => r.cost_usd), resamples, seed + mi * 101 + ti * 31 + 7);
+
+      const tokStrata: StratifiedPair[] = [];
+      const costStrata: StratifiedPair[] = [];
+      const wallStrata: StratifiedPair[] = [];
+      for (let taskIdx = 0; taskIdx < manifest.tasks.length; taskIdx++) {
+        const t = manifest.tasks[taskIdx]!;
+        const cCell = cellRecords.get(`L1|${model}|${t.id}|${t.isa}`) ?? [];
+        const tCell = cellRecords.get(`${arm}|${model}|${t.id}|${t.isa}`) ?? [];
+        tokStrata.push({
+          control: cCell.map((r) => r.total_tokens),
+          treatment: tCell.map((r) => r.total_tokens),
+        });
+        costStrata.push({
+          control: cCell.map((r) => r.cost_usd),
+          treatment: tCell.map((r) => r.cost_usd),
+        });
+        wallStrata.push({
+          control: cCell.map((r) => r.wall_ms),
+          treatment: tCell.map((r) => r.wall_ms),
+        });
+      }
+
+      const tokRes = bootstrapStratifiedRatioCi95Hi(tokStrata, resamples, seed + mi * 101 + ti * 31);
+      const costRes = bootstrapStratifiedRatioCi95Hi(costStrata, resamples, seed + mi * 101 + ti * 31 + 7);
       const passDelta = sum.pass_rate - l1ModelSum.pass_rate;
 
       const allSameHw = recs.length > 0 && l1ModelRecs.length > 0 && recs.every((r) => r.same_hardware_as_control === true);
       let wallNote = "not compared (different hardware)";
       if (allSameHw) {
-        const wallRes = bootstrapRatioCi95Hi(l1Wall, recs.map((r) => r.wall_ms), resamples, seed + mi * 101 + ti * 31 + 13);
+        const wallRes = bootstrapStratifiedRatioCi95Hi(wallStrata, resamples, seed + mi * 101 + ti * 31 + 13);
         wallNote = formatRelativeSpeed(l1ModelSum.mean_wall_ms, sum.mean_wall_ms);
         if (!Number.isFinite(wallRes.ci95Hi) || wallRes.ci95Hi > margin) {
           failures.push({

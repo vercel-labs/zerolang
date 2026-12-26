@@ -22,6 +22,8 @@ import { join, resolve } from "node:path";
 import { test } from "node:test";
 
 import { ROOT } from "../harness.ts";
+import { computeProofReceiptSeal, type ProofSealPayload } from "../../src/experimental/prove/attestation.ts";
+import { validateProveReportV2 } from "../../src/experimental/prove/index.ts";
 
 const FIXTURES = join(ROOT, "test/experimental/fixtures/prove");
 const HAS_Z3 = spawnSync("z3", ["--version"], { encoding: "utf8" }).status === 0;
@@ -362,3 +364,319 @@ test(
     }
   },
 );
+
+test("prove never issues a proof-like receipt without a solver and verify-receipt rejects solver: none", () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), "zero-prove-no-solver-"));
+  try {
+    const hexPath = join(tmpDir, "id.hex");
+    const specPath = join(tmpDir, "id.spec.json");
+    const smtDir = join(tmpDir, "smt-out");
+    mkdirSync(smtDir, { recursive: true });
+    const keyPath = join(tmpDir, "eval.key");
+    const keyHex = "a".repeat(64);
+    writeFileSync(keyPath, keyHex + "\n", "utf8");
+    // `mov rax, rdi; ret`
+    writeFileSync(hexPath, "0000: 48 89 f8 c3\n", "utf8");
+    writeFileSync(
+      specPath,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "res", sort: "u64" }],
+        requires: [],
+        ensures: [{ op: "eq", a: { op: "result", name: "res" }, b: { op: "param", name: "x" } }],
+      }),
+      "utf8",
+    );
+    const envWithKey = { ZEROLANG_KEY_FILE: keyPath };
+
+    // 1. `--solver none` emits VCs (and .smt2 files when requested) but exits nonzero with explicit UNPROVED receipt.
+    const rNone = runZeroCli(
+      [
+        "--experimental=prove",
+        "prove",
+        "--target=linux-x86_64",
+        "--hex=" + hexPath,
+        "--spec=" + specPath,
+        "--solver=none",
+        "--emit-smt2=" + smtDir,
+      ],
+      envWithKey,
+    );
+    assert.equal(rNone.status, 1, rNone.stdout + rNone.stderr);
+    const noneObj = JSON.parse(rNone.stdout) as Record<string, unknown>;
+    assert.equal(noneObj["ok"], false);
+    assert.equal(noneObj["verdict"], "UNPROVED");
+    assert.equal(noneObj["code"], "prove-no-solver");
+    assert.equal(noneObj["solver"], "none");
+    assert.equal(noneObj["solver_mode"], "none");
+    assert.equal(noneObj["seal"], null);
+    assert.equal(typeof noneObj["message"], "string");
+    assert.equal(typeof noneObj["hint"], "string");
+    assert.match(String(noneObj["hint"]), /z3/i);
+    assert.ok(readdirSync(smtDir).some((f) => f.endsWith(".smt2")), "--emit-smt2 must still write .smt2 files");
+    assert.equal(validateProveReportV2(rNone.stdout).ok, true);
+
+    // 2. Missing solver on PATH fails with solver-not-found and an actionable install/enable hint.
+    const emptyBin = join(tmpDir, "empty-path");
+    mkdirSync(emptyBin, { recursive: true });
+    const rMissingSolver = runZeroCli(
+      [
+        "--experimental=prove",
+        "prove",
+        "--target=linux-x86_64",
+        "--hex=" + hexPath,
+        "--spec=" + specPath,
+        "--solver=auto",
+      ],
+      { ...envWithKey, PATH: emptyBin },
+    );
+    assert.equal(rMissingSolver.status, 1, rMissingSolver.stdout + rMissingSolver.stderr);
+    const missingObj = JSON.parse(rMissingSolver.stdout) as Record<string, unknown>;
+    assert.equal(missingObj["ok"], false);
+    assert.equal(missingObj["verdict"], "ERROR");
+    assert.equal(missingObj["code"], "solver-not-found");
+    assert.match(String(missingObj["message"]), /install z3/i);
+    assert.match(String(missingObj["hint"]), /z3/i);
+
+    // 3. verify-receipt rejects the live `--solver none` UNPROVED receipt.
+    const noneReceiptPath = join(tmpDir, "none-unproved.receipt.json");
+    writeFileSync(noneReceiptPath, rNone.stdout, "utf8");
+    const vNone = runZeroCli(
+      [
+        "--experimental=prove",
+        "verify-receipt",
+        "--receipt=" + noneReceiptPath,
+        "--hex=" + hexPath,
+        "--spec=" + specPath,
+      ],
+      envWithKey,
+    );
+    assert.equal(vNone.status, 1, vNone.stdout + vNone.stderr);
+    assert.equal((JSON.parse(vNone.stdout) as { code: string }).code, "verify-receipt-no-solver");
+
+    // 4. verify-receipt rejects a legacy `ok: true, verdict: "EMITTED", solver: "none"` receipt,
+    //    and validateProveReportV2 rejects it too.
+    const legacyEmitted: Record<string, unknown> = {
+      ...noneObj,
+      ok: true,
+      verdict: "EMITTED",
+      code: "ok",
+    };
+    delete legacyEmitted["message"];
+    delete legacyEmitted["hint"];
+    const legacyText = JSON.stringify(legacyEmitted);
+    assert.equal(validateProveReportV2(legacyText).ok, false);
+    const legacyPath = join(tmpDir, "legacy-emitted.receipt.json");
+    writeFileSync(legacyPath, legacyText, "utf8");
+    const vLegacy = runZeroCli(
+      [
+        "--experimental=prove",
+        "verify-receipt",
+        "--receipt=" + legacyPath,
+        "--hex=" + hexPath,
+        "--spec=" + specPath,
+      ],
+      envWithKey,
+    );
+    assert.equal(vLegacy.status, 1);
+    assert.equal((JSON.parse(vLegacy.stdout) as { code: string }).code, "verify-receipt-no-solver");
+
+    // Helper to build a validly HMAC-sealed v2 receipt for synthetic verify-receipt tests.
+    const querySha = "sha256:" + "11".repeat(32);
+    const vcsTemplate = [
+      {
+        name: "vc_non_vacuity",
+        kind: "non_vacuity",
+        status: "sat",
+        ms: 1,
+        sha256: "sha256:" + "22".repeat(32),
+        reduction_checked: false,
+        reduction_status: "none",
+        solved_query_digests: [querySha],
+      },
+      {
+        name: "vc_entry_0_ret",
+        kind: "proof",
+        status: "unsat",
+        ms: 1,
+        sha256: "sha256:" + "33".repeat(32),
+        reduction_checked: false,
+        reduction_status: "none",
+        solved_query_digests: [querySha],
+      },
+    ];
+    const makeSealedReceipt = (overrides: Record<string, unknown>): Record<string, unknown> => {
+      const base: Record<string, unknown> = {
+        ...noneObj,
+        ok: true,
+        verdict: "PROVED",
+        code: "ok",
+        solver: "z3",
+        solver_version: "Z3 version 4.13.0",
+        solver_mode: "single",
+        solved_query_set_sha256: querySha,
+        vcs: vcsTemplate,
+        solved_queries: [{ vc: "vc_entry_0_ret", role: "original", solver: "z3", sha256: querySha, status: "unsat", ms: 1 }],
+        ...overrides,
+      };
+      delete base["message"];
+      delete base["hint"];
+      const payload: ProofSealPayload = {
+        schema: String(base["schema"]),
+        lowering: String(base["lowering"]),
+        ir_schema: (base["ir_schema"] as string | null) ?? null,
+        ok: Boolean(base["ok"]),
+        verdict: String(base["verdict"]),
+        target: String(base["target"]),
+        proof_mode: String(base["proof_mode"]),
+        profile: String(base["profile"]),
+        code_sha256: String(base["code_sha256"]),
+        rodata_sha256: (base["rodata_sha256"] as string | null) ?? null,
+        contract_sha256: (base["contract_sha256"] as string | null) ?? null,
+        spec_sha256: String(base["spec_sha256"]),
+        hints_sha256: (base["hints_sha256"] as string | null) ?? null,
+        vc_set_sha256: String(base["vc_set_sha256"]),
+        solved_query_set_sha256: (base["solved_query_set_sha256"] as string | null) ?? null,
+        solver: String(base["solver"]),
+        solver_version: (base["solver_version"] as string | null) ?? null,
+        solver_mode: String(base["solver_mode"]),
+        solver_binary_sha256: (base["solver_binary_sha256"] as string | null) ?? null,
+        solver_trusted: Boolean(base["solver_trusted"]),
+        rlimit: (base["rlimit"] as number | null) ?? null,
+        side_channel: base["side_channel"] as ProofSealPayload["side_channel"],
+        subject: base["subject"] as ProofSealPayload["subject"],
+        path_coverage: base["path_coverage"] as ProofSealPayload["path_coverage"],
+        threads: null,
+      };
+      base["seal"] = computeProofReceiptSeal(payload, keyHex);
+      return base;
+    };
+
+    // 5. Positive control: validly sealed PROVED receipt with solver="z3" and solved_queries verifies cleanly.
+    const validSealedPath = join(tmpDir, "valid-sealed.receipt.json");
+    writeFileSync(validSealedPath, JSON.stringify(makeSealedReceipt({})), "utf8");
+    const vGood = runZeroCli(
+      [
+        "--experimental=prove",
+        "verify-receipt",
+        "--receipt=" + validSealedPath,
+        "--hex=" + hexPath,
+        "--spec=" + specPath,
+      ],
+      envWithKey,
+    );
+    assert.equal(vGood.status, 0, vGood.stdout + vGood.stderr);
+    assert.equal((JSON.parse(vGood.stdout) as { ok: boolean; seal_verified: boolean }).seal_verified, true);
+
+    // 6. Negative: even a validly HMAC-sealed PROVED receipt with solver="none" is rejected.
+    const forgedNone = makeSealedReceipt({ solver: "none", solver_mode: "none", solver_version: null });
+    assert.equal(validateProveReportV2(JSON.stringify(forgedNone)).ok, false);
+    const forgedNonePath = join(tmpDir, "forged-none.receipt.json");
+    writeFileSync(forgedNonePath, JSON.stringify(forgedNone), "utf8");
+    const vForgedNone = runZeroCli(
+      [
+        "--experimental=prove",
+        "verify-receipt",
+        "--receipt=" + forgedNonePath,
+        "--hex=" + hexPath,
+        "--spec=" + specPath,
+      ],
+      envWithKey,
+    );
+    assert.equal(vForgedNone.status, 1);
+    assert.equal((JSON.parse(vForgedNone.stdout) as { code: string }).code, "verify-receipt-no-solver");
+
+    // 7. Negative: even a validly HMAC-sealed SIDE_CHANNEL_PROVED receipt with solver="none" is rejected.
+    const forgedScNone = makeSealedReceipt({
+      proof_mode: "side-channel",
+      verdict: "SIDE_CHANNEL_PROVED",
+      solver: "none",
+      solver_mode: "none",
+      solver_version: null,
+    });
+    const forgedScNonePath = join(tmpDir, "forged-sc-none.receipt.json");
+    writeFileSync(forgedScNonePath, JSON.stringify(forgedScNone), "utf8");
+    const vForgedScNone = runZeroCli(
+      [
+        "--experimental=prove",
+        "verify-receipt",
+        "--receipt=" + forgedScNonePath,
+        "--hex=" + hexPath,
+        "--spec=" + specPath,
+      ],
+      envWithKey,
+    );
+    assert.equal(vForgedScNone.status, 1);
+    assert.equal((JSON.parse(vForgedScNone.stdout) as { code: string }).code, "verify-receipt-no-solver");
+
+    // 8. Negative: a validly HMAC-sealed PROVED receipt with zero solved queries is rejected.
+    const zeroQueries = makeSealedReceipt({
+      solved_query_set_sha256: null,
+      solved_queries: [],
+    });
+    const zeroQueriesPath = join(tmpDir, "zero-queries.receipt.json");
+    writeFileSync(zeroQueriesPath, JSON.stringify(zeroQueries), "utf8");
+    const vZeroQueries = runZeroCli(
+      [
+        "--experimental=prove",
+        "verify-receipt",
+        "--receipt=" + zeroQueriesPath,
+        "--hex=" + hexPath,
+        "--spec=" + specPath,
+      ],
+      envWithKey,
+    );
+    assert.equal(vZeroQueries.status, 1);
+    assert.equal((JSON.parse(vZeroQueries.stdout) as { code: string }).code, "verify-receipt-no-solved-queries");
+
+    // 9. Negative: a validly HMAC-sealed SIDE_CHANNEL_PROVED receipt with zero solved queries is also rejected.
+    const scZeroQueries = makeSealedReceipt({
+      proof_mode: "side-channel",
+      verdict: "SIDE_CHANNEL_PROVED",
+      solved_query_set_sha256: null,
+      solved_queries: [],
+    });
+    const scZeroQueriesPath = join(tmpDir, "sc-zero-queries.receipt.json");
+    writeFileSync(scZeroQueriesPath, JSON.stringify(scZeroQueries), "utf8");
+    const vScZeroQueries = runZeroCli(
+      [
+        "--experimental=prove",
+        "verify-receipt",
+        "--receipt=" + scZeroQueriesPath,
+        "--hex=" + hexPath,
+        "--spec=" + specPath,
+      ],
+      envWithKey,
+    );
+    assert.equal(vScZeroQueries.status, 1);
+    assert.equal((JSON.parse(vScZeroQueries.stdout) as { code: string }).code, "verify-receipt-no-solved-queries");
+
+    // 10. Negative: `--mode side-channel --solver none` (even with zero Tier-2 obligations) must exit 1 UNPROVED.
+    const ctHex = join(FIXTURES, "ct_memeq.hex");
+    const ctSpec = join(FIXTURES, "ct_memeq.spec.json");
+    const ctHints = join(FIXTURES, "ct_memeq.x86_64.proof.json");
+    const ctContract = join(FIXTURES, "ct_memeq.contract.json");
+    const rScNone = runZeroCli(
+      [
+        "--experimental=prove",
+        "prove",
+        "--hex=" + ctHex,
+        "--spec=" + ctSpec,
+        "--hints=" + ctHints,
+        "--contract=" + ctContract,
+        "--mode=side-channel",
+        "--solver=none",
+      ],
+      envWithKey,
+    );
+    assert.equal(rScNone.status, 1, rScNone.stdout + rScNone.stderr);
+    const scNoneObj = JSON.parse(rScNone.stdout) as { ok: boolean; verdict: string; code: string; hint?: string };
+    assert.equal(scNoneObj.ok, false);
+    assert.equal(scNoneObj.verdict, "UNPROVED");
+    assert.equal(scNoneObj.code, "prove-no-solver");
+    assert.match(String(scNoneObj.hint), /z3/i);
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

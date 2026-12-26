@@ -1660,6 +1660,17 @@ function analyzeAuthoredSyscalls(
         leaders.add(edge);
       }
     }
+    if (entryVaddr !== undefined && entryVaddr > item.span.vaddr && entryVaddr < item.span.vaddr + item.span.bytes.length) {
+      const entryRel = entryVaddr - item.span.vaddr;
+      if (item.starts.has(entryRel) === false) {
+        return {
+          provedBySpan,
+          globalBlockReason:
+            "e_entry targets interior offset +" + String(entryRel) + " of authored " + item.span.span_id,
+        };
+      }
+      leaders.add(entryRel);
+    }
     leadersBySpan.set(item.span.span_id, leaders);
   }
 
@@ -1715,6 +1726,19 @@ function analyzeAuthoredSyscalls(
 
   for (let s = 0; s < decodedExternal.length; s++) {
     const ext = decodedExternal[s]!;
+    if (
+      isTrustedSpan(ext.span) &&
+      entryVaddr !== undefined &&
+      entryVaddr > ext.span.vaddr &&
+      entryVaddr < ext.span.vaddr + ext.span.bytes.length
+    ) {
+      return {
+        provedBySpan,
+        globalBlockReason:
+          "e_entry enters " + ext.span.kind + " " + ext.span.span_id +
+          " at +" + String(entryVaddr - ext.span.vaddr) + " instead of its entry",
+      };
+    }
     const err = recordBranchTargets(ext.span, ext.insns);
     if (err !== null) {
       return { provedBySpan, globalBlockReason: err };

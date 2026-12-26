@@ -58,6 +58,8 @@ export type ProveAllTargetSpec = {
   offset: string | null;
   length: string | null;
   smtOnly: boolean;
+  callees?: string[];
+  calleeTails?: string[];
 };
 
 export type ProveAllDagResult =
@@ -370,6 +372,8 @@ const ALLOWED_MANIFEST_TARGET_KEYS = new Set<string>([
   "offset",
   "length",
   "smt_only",
+  "callees",
+  "callee_tails",
 ]);
 const ALLOWED_PROVE_TARGETS = new Set<string>([
   "linux-x86_64",
@@ -780,6 +784,123 @@ export function loadProveAllManifest(
       }
     }
 
+    const parseCalleeList = (
+      fieldName: "callees" | "callee_tails",
+    ): { ok: true; values: string[] } | { ok: false; code: string; message: string } => {
+      const raw = objGet(item, fieldName);
+      if (raw === null) return { ok: true, values: [] };
+      const arr = asArr(raw);
+      if (arr === null || arr.length > 32) {
+        return {
+          ok: false,
+          code: "prove-all-manifest-invalid",
+          message: `targets[${String(i)}].${fieldName} must be an array of at most 32 callee specs`,
+        };
+      }
+      const out: string[] = [];
+      for (let ci = 0; ci < arr.length; ci++) {
+        const s = asString(arr[ci]!);
+        if (s === null || s.length === 0 || s.length > 2048 || hasControlOrDashPrefix(s)) {
+          return {
+            ok: false,
+            code: "prove-all-manifest-invalid",
+            message: `targets[${String(i)}].${fieldName}[${String(ci)}] is invalid`,
+          };
+        }
+        const chainParts = s.split("|");
+        if (chainParts.length > 5) {
+          return {
+            ok: false,
+            code: "prove-all-manifest-invalid",
+            message: `targets[${String(i)}].${fieldName}[${String(ci)}] exceeds max callee nesting depth 4`,
+          };
+        }
+        const checkCalleeDelimSafe = (
+          absPath: string,
+          label: string,
+        ): { ok: true } | { ok: false; code: string; message: string } => {
+          const tail =
+            process.platform === "win32" && /^[A-Za-z]:[\\/]/.test(absPath)
+              ? absPath.slice(2)
+              : absPath;
+          if (
+            tail.indexOf(":") >= 0 ||
+            tail.indexOf("|") >= 0 ||
+            tail.indexOf("\0") >= 0 ||
+            tail.indexOf("\r") >= 0 ||
+            tail.indexOf("\n") >= 0
+          ) {
+            return {
+              ok: false,
+              code: "prove-all-manifest-invalid",
+              message: `${label} resolved path contains forbidden delimiter ':' or '|'`,
+            };
+          }
+          if (!isWithinRoot(absPath, rootReal)) {
+            return {
+              ok: false,
+              code: "prove-all-path-escape",
+              message: `${label} escapes manifest root after resolution`,
+            };
+          }
+          return { ok: true };
+        };
+        const resolvedChain: string[] = [];
+        for (let k = 0; k < chainParts.length; k++) {
+          const seg = (chainParts[k] as string).split(":");
+          if (seg.length < 3 || seg.length > 5) {
+            return {
+              ok: false,
+              code: "prove-all-manifest-invalid",
+              message: `targets[${String(i)}].${fieldName}[${String(ci)}] expects <target>:<hex>:<spec>[:<hints>[:<contract>]]`,
+            };
+          }
+          const offToken = seg[0] as string;
+          if (!/^-?(?:0x[0-9a-fA-F]+|[0-9]+)$/.test(offToken)) {
+            return {
+              ok: false,
+              code: "prove-all-manifest-invalid",
+              message: `targets[${String(i)}].${fieldName}[${String(ci)}] has invalid target offset '${offToken}'`,
+            };
+          }
+          const cHex = resolveContainedPath(rootReal, seg[1] as string, `targets[${String(i)}].${fieldName}[${String(ci)}].hex`);
+          if (!cHex.ok) return cHex;
+          const hexSafe = checkCalleeDelimSafe(cHex.absPath, `targets[${String(i)}].${fieldName}[${String(ci)}].hex`);
+          if (!hexSafe.ok) return hexSafe;
+          const cSpec = resolveContainedPath(rootReal, seg[2] as string, `targets[${String(i)}].${fieldName}[${String(ci)}].spec`);
+          if (!cSpec.ok) return cSpec;
+          const specSafe = checkCalleeDelimSafe(cSpec.absPath, `targets[${String(i)}].${fieldName}[${String(ci)}].spec`);
+          if (!specSafe.ok) return specSafe;
+          let resolvedHints = "";
+          if (seg.length >= 4 && (seg[3] as string).length > 0) {
+            const cHints = resolveContainedPath(rootReal, seg[3] as string, `targets[${String(i)}].${fieldName}[${String(ci)}].hints`);
+            if (!cHints.ok) return cHints;
+            const hintsSafe = checkCalleeDelimSafe(cHints.absPath, `targets[${String(i)}].${fieldName}[${String(ci)}].hints`);
+            if (!hintsSafe.ok) return hintsSafe;
+            resolvedHints = cHints.absPath;
+          }
+          if (seg.length === 5 && (seg[4] as string).length > 0) {
+            const cContract = resolveContainedPath(rootReal, seg[4] as string, `targets[${String(i)}].${fieldName}[${String(ci)}].contract`);
+            if (!cContract.ok) return cContract;
+            const contractSafe = checkCalleeDelimSafe(cContract.absPath, `targets[${String(i)}].${fieldName}[${String(ci)}].contract`);
+            if (!contractSafe.ok) return contractSafe;
+            resolvedChain.push(`${offToken}:${cHex.absPath}:${cSpec.absPath}:${resolvedHints}:${cContract.absPath}`);
+          } else if (resolvedHints.length > 0) {
+            resolvedChain.push(`${offToken}:${cHex.absPath}:${cSpec.absPath}:${resolvedHints}`);
+          } else {
+            resolvedChain.push(`${offToken}:${cHex.absPath}:${cSpec.absPath}`);
+          }
+        }
+        out.push(resolvedChain.join("|"));
+      }
+      return { ok: true, values: out };
+    };
+
+    const parsedCallees = parseCalleeList("callees");
+    if (!parsedCallees.ok) return parsedCallees;
+    const parsedCalleeTails = parseCalleeList("callee_tails");
+    if (!parsedCalleeTails.ok) return parsedCalleeTails;
+
     targets.push({
       id,
       dependsOn,
@@ -798,6 +919,8 @@ export function loadProveAllManifest(
       offset: offsetF.ok ? offsetF.value : null,
       length: lengthF.ok ? lengthF.value : null,
       smtOnly,
+      callees: parsedCallees.values.length > 0 ? parsedCallees.values : undefined,
+      calleeTails: parsedCalleeTails.values.length > 0 ? parsedCalleeTails.values : undefined,
     });
   }
 
@@ -1059,6 +1182,16 @@ export function buildTargetProveArgs(
   pushFlag("mode", spec.mode);
   pushFlag("offset", spec.offset);
   pushFlag("length", spec.length);
+  if (spec.callees !== undefined) {
+    for (let i = 0; i < spec.callees.length; i++) {
+      args.push(`--callee=${spec.callees[i] as string}`);
+    }
+  }
+  if (spec.calleeTails !== undefined) {
+    for (let i = 0; i < spec.calleeTails.length; i++) {
+      args.push(`--callee-tail=${spec.calleeTails[i] as string}`);
+    }
+  }
   if (spec.smtOnly) args.push("--smt-only");
 
   if (shared.solver !== null) args.push(`--solver=${shared.solver}`);
@@ -1179,12 +1312,9 @@ function parseSingleProveOutcome(
     explicitVerdict === "SIDE_CHANNEL_PROVED" &&
     proofMode === "side-channel" &&
     sideChannelObj !== null;
-  const isEmittedVerdict =
-    allowEmitted &&
-    explicitVerdict === "EMITTED" &&
-    isSha256DigestStr(vcSetSha) &&
-    vcsArr !== null;
-  const passed = res.status === 0 && okBool && (isFunctionalProved || isSideChannelProved || isEmittedVerdict);
+  // Never count EMITTED or UNPROVED (no solver ran) as a passing proof.
+  void allowEmitted;
+  const passed = res.status === 0 && okBool && (isFunctionalProved || isSideChannelProved);
 
   const out: ProveAllTargetOutcome = {
     id: spec.id,
