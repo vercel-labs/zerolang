@@ -12,7 +12,8 @@ import {
   readBundle,
 } from "../src/catalog/place.ts";
 import { verifyProject } from "../src/verify/project-verify.ts";
-import { resolveProjectRangeVa } from "../src/verify/elf.ts";
+import { archById } from "../src/arch/descriptor.ts";
+import { resolveProjectRangeVa, verifyElf } from "../src/verify/elf.ts";
 import { buildProjectCoverageMap } from "../src/coverage/map.ts";
 import { loadProject } from "../src/project/project.ts";
 import { readEvaluatorKey } from "../src/receipt/key.ts";
@@ -977,4 +978,168 @@ test("security regression: placementTargets and verifyProject bound catalog plac
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("return-safety check accepts direct calls to verified pure ranges by PT_LOAD vaddr and refuses unsafe, interior, memory-writing, recursive, unpinned, and AArch64 bl calls", () => {
+  const roBundle = readBundle(join(ROOT, "catalog", "core", "find_byte@0.0.0"));
+  const rwBundle = readBundle(join(ROOT, "catalog", "core", "memset@0.0.0"));
+  assert.equal(roBundle.ok, true);
+  assert.equal(rwBundle.ok, true);
+  if (!roBundle.ok || !rwBundle.ok) return;
+
+  const callerOff = 0x1000;
+  const calleeOff = 0x2000;
+  const callerVa = 0x401000;
+  const calleeVa = 0x403000; // distinct PT_LOAD load bias from caller (0x401000 vs 0x400000)
+
+  const buildTwoSegElf = (machine: number, callerBytes: number[], calleeBytes: number[]): number[] => {
+    const phnum = 4; // RO hdrs + RX caller + RX callee + PT_GNU_STACK
+    const hdrBytes = 64 + 56 * phnum;
+    const buf = Buffer.alloc(calleeOff + calleeBytes.length, 0);
+    const hdr = [
+      0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0, 0, 0, 0, 0, 0, 0, 0,
+      ...u16le(2), ...u16le(machine), ...u32le(1),
+      ...u64le(callerVa), ...u64le(64), ...u64le(0), ...u32le(0),
+      ...u16le(64), ...u16le(56), ...u16le(phnum), ...u16le(0), ...u16le(0), ...u16le(0),
+      // PT_LOAD 0: PF_R headers
+      ...u32le(1), ...u32le(4), ...u64le(0), ...u64le(0x400000), ...u64le(0x400000),
+      ...u64le(hdrBytes), ...u64le(hdrBytes), ...u64le(0x1000),
+      // PT_LOAD 1: PF_R|X caller (bias 0x400000)
+      ...u32le(1), ...u32le(5), ...u64le(callerOff), ...u64le(callerVa), ...u64le(callerVa),
+      ...u64le(callerBytes.length), ...u64le(callerBytes.length), ...u64le(0x1000),
+      // PT_LOAD 2: PF_R|X callee (bias 0x401000)
+      ...u32le(1), ...u32le(5), ...u64le(calleeOff), ...u64le(calleeVa), ...u64le(calleeVa),
+      ...u64le(calleeBytes.length), ...u64le(calleeBytes.length), ...u64le(0x1000),
+      // PT_GNU_STACK (NX)
+      ...u32le(0x6474e551), ...u32le(6), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(16),
+    ];
+    Buffer.from(hdr).copy(buf, 0);
+    Buffer.from(callerBytes).copy(buf, callerOff);
+    Buffer.from(calleeBytes).copy(buf, calleeOff);
+    return Array.from(buf);
+  };
+
+  // x86-64 `call rel32; ret` from callerVa (0x401000, nextIp = +5):
+  const callTo = (targetVa: number): number[] => {
+    const rel = (targetVa - (callerVa + 5)) | 0;
+    return [0xe8, rel & 0xff, (rel >>> 8) & 0xff, (rel >>> 16) & 0xff, (rel >>> 24) & 0xff, 0xc3];
+  };
+
+  // 1. Positive: direct call to a verified pure authored helper span at its PT_LOAD vaddr, then ret.
+  const pureAuthoredHelper = [0x31, 0xc0, 0xc3]; // xor eax, eax; ret
+  const okAuthored = verifyElf(buildTwoSegElf(62, callTo(calleeVa), pureAuthoredHelper), {
+    layout: "standalone",
+    ranges: [
+      { range_id: "caller", file_offset: callerOff, capacity: 6, used_length: 6, allowed_edges: [] },
+      { range_id: "helper", file_offset: calleeOff, capacity: 3, used_length: 3, allowed_edges: [] },
+    ],
+    catalog: [],
+  });
+  assert.equal(okAuthored.ok, true, okAuthored.message);
+
+  // 2. Negative: direct call into an interior offset (+2) of a pinned catalog bundle, then ret -> refused.
+  const badInterior = verifyElf(buildTwoSegElf(62, callTo(calleeVa + 2), roBundle.bytes), {
+    layout: "standalone",
+    ranges: [{ range_id: "caller", file_offset: callerOff, capacity: 6, used_length: 6, allowed_edges: [] }],
+    catalog: [
+      {
+        range_id: "ro_callee",
+        file_offset: calleeOff,
+        capacity: roBundle.bytes.length,
+        used_length: roBundle.bytes.length,
+        verification_mode: "self_verified",
+        side_effect_class: "pure",
+      },
+    ],
+    pinnedCatalog: ["ro_callee"],
+  });
+  assert.equal(badInterior.ok, false);
+  assert.equal(badInterior.code, "elf-syscall");
+  assert.match(badInterior.message, /uncontrolled return/);
+
+  // 3. Negative: direct call to an unpinned catalog span, then ret -> refused.
+  const badUnpinned = verifyElf(buildTwoSegElf(62, callTo(calleeVa), roBundle.bytes), {
+    layout: "standalone",
+    ranges: [{ range_id: "caller", file_offset: callerOff, capacity: 6, used_length: 6, allowed_edges: [] }],
+    catalog: [
+      {
+        range_id: "unpinned_callee",
+        file_offset: calleeOff,
+        capacity: roBundle.bytes.length,
+        used_length: roBundle.bytes.length,
+        verification_mode: "self_verified",
+        side_effect_class: "pure",
+      },
+    ],
+  });
+  assert.equal(badUnpinned.ok, false);
+  assert.equal(badUnpinned.code, "elf-syscall");
+  assert.match(badUnpinned.message, /uncontrolled return/);
+
+  // 4. Negative: direct call to a memory-writing pinned catalog span (core/memset), then ret -> refused.
+  const badRwCatalog = verifyElf(buildTwoSegElf(62, callTo(calleeVa), rwBundle.bytes), {
+    layout: "standalone",
+    ranges: [{ range_id: "caller", file_offset: callerOff, capacity: 6, used_length: 6, allowed_edges: [] }],
+    catalog: [
+      {
+        range_id: "rw_callee",
+        file_offset: calleeOff,
+        capacity: rwBundle.bytes.length,
+        used_length: rwBundle.bytes.length,
+        verification_mode: "self_verified",
+        side_effect_class: "mem_write",
+      },
+    ],
+    pinnedCatalog: ["rw_callee"],
+  });
+  assert.equal(badRwCatalog.ok, false);
+  assert.equal(badRwCatalog.code, "elf-syscall");
+  assert.match(badRwCatalog.message, /uncontrolled return/);
+
+  // 5. Negative: direct call to an authored helper that writes [rsp] (`mov [rsp], rax; ret`), then ret -> refused.
+  const stackWriteHelper = [0x48, 0x89, 0x04, 0x24, 0xc3];
+  const badAuthoredWrite = verifyElf(buildTwoSegElf(62, callTo(calleeVa), stackWriteHelper), {
+    layout: "standalone",
+    ranges: [
+      { range_id: "caller", file_offset: callerOff, capacity: 6, used_length: 6, allowed_edges: [] },
+      { range_id: "helper", file_offset: calleeOff, capacity: 5, used_length: 5, allowed_edges: [] },
+    ],
+    catalog: [],
+  });
+  assert.equal(badAuthoredWrite.ok, false);
+  assert.equal(badAuthoredWrite.code, "elf-syscall");
+  assert.match(badAuthoredWrite.message, /uncontrolled return/);
+
+  // 6. Negative: mutually recursive returning spans (caller -> helper -> caller) -> refused.
+  const relBack = (callerVa - (calleeVa + 5)) | 0;
+  const recursiveHelper = [0xe8, relBack & 0xff, (relBack >>> 8) & 0xff, (relBack >>> 16) & 0xff, (relBack >>> 24) & 0xff, 0xc3];
+  const badCycle = verifyElf(buildTwoSegElf(62, callTo(calleeVa), recursiveHelper), {
+    layout: "standalone",
+    ranges: [
+      { range_id: "caller", file_offset: callerOff, capacity: 6, used_length: 6, allowed_edges: [] },
+      { range_id: "helper", file_offset: calleeOff, capacity: 6, used_length: 6, allowed_edges: [] },
+    ],
+    catalog: [],
+  });
+  assert.equal(badCycle.ok, false);
+  assert.equal(badCycle.code, "elf-syscall");
+  assert.match(badCycle.message, /uncontrolled return/);
+
+  // 7. Negative: AArch64 `bl +0x2000; ret` clobbers x30 -> must remain refused.
+  //    bl +0x2000: imm26 = 0x2000 >> 2 = 0x800 -> 0x94000800 -> LE: 00 08 00 94
+  //    ret: c0 03 5f d6
+  const armCaller = [0x00, 0x08, 0x00, 0x94, 0xc0, 0x03, 0x5f, 0xd6];
+  const armPureHelper = [0x00, 0x00, 0x80, 0xd2, 0xc0, 0x03, 0x5f, 0xd6]; // mov x0, #0; ret
+  const badArmBl = verifyElf(buildTwoSegElf(183, armCaller, armPureHelper), {
+    arch: archById("linux-aarch64")!,
+    layout: "standalone",
+    ranges: [
+      { range_id: "caller", file_offset: callerOff, capacity: 8, used_length: 8, allowed_edges: [] },
+      { range_id: "helper", file_offset: calleeOff, capacity: 8, used_length: 8, allowed_edges: [] },
+    ],
+    catalog: [],
+  });
+  assert.equal(badArmBl.ok, false);
+  assert.equal(badArmBl.code, "elf-syscall");
+  assert.match(badArmBl.message, /uncontrolled return/);
 });
