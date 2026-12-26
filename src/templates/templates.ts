@@ -905,6 +905,50 @@ const ELF64_ARM64_PIE_ENVELOPE = [
   "009c: 01 00 00 d4 ; svc #0",
 ].join("\n");
 
+import {
+  ARM64_PIE_BTI_GATED_ENVELOPE_HEX,
+  ARM64_PIE_GATED_ENVELOPE_HEX,
+  PIE_GATED_CET_ENVELOPE_HEX,
+  PIE_GATED_ENVELOPE_HEX,
+} from "../verify/elf.ts";
+
+function formatHexLines(hex: string): string {
+  const lines: string[] = [];
+  for (let i = 0; i < hex.length; i += 32) {
+    const off = (i / 2).toString(16).padStart(4, "0");
+    const chunk = hex.slice(i, i + 32);
+    const pairs: string[] = [];
+    for (let j = 0; j < chunk.length; j += 2) pairs.push(chunk.slice(j, j + 2));
+    lines.push(`${off}: ${pairs.join(" ")}`);
+  }
+  return lines.join("\n");
+}
+
+const ELF64_GATED_HEADER = ELF64_AVX2_HEADER.replace(
+  "0060: 78 01 00 00 00 00 00 00 78 01 00 00 00 00 00 00  ; filesz 0x178, memsz 0x178",
+  "0060: 00 10 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; filesz 0x1000, memsz 0x1000 (includes 0x0f00 feature table)",
+);
+
+const ELF64_GATED_CET_HEADER = ELF64_AVX2_CET_HEADER.replace(
+  "0060: 88 01 00 00 00 00 00 00 88 01 00 00 00 00 00 00  ; filesz 0x188, memsz 0x188",
+  "0060: 00 10 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; filesz 0x1000, memsz 0x1000 (includes 0x0f00 feature table)",
+);
+
+const ELF64_ARM64_GATED_HEADER = ELF64_ARM64_NEON_HEADER.replace(
+  "0060: 20 01 00 00 00 00 00 00 20 01 00 00 00 00 00 00  ; filesz 0x120, memsz 0x120",
+  "0060: 00 10 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; filesz 0x1000, memsz 0x1000 (includes 0x0f00 feature table)",
+);
+
+const ELF64_ARM64_BTI_GATED_HEADER = ELF64_ARM64_NEON_BTI_HEADER.replace(
+  "0060: 78 01 00 00 00 00 00 00 78 01 00 00 00 00 00 00  ; filesz 0x178, memsz 0x178",
+  "0060: 00 10 00 00 00 00 00 00 00 10 00 00 00 00 00 00  ; filesz 0x1000, memsz 0x1000 (includes 0x0f00 feature table)",
+);
+
+const ELF64_PIE_GATED_ENVELOPE = formatHexLines(PIE_GATED_ENVELOPE_HEX);
+const ELF64_PIE_GATED_CET_ENVELOPE = formatHexLines(PIE_GATED_CET_ENVELOPE_HEX);
+const ELF64_ARM64_PIE_GATED_ENVELOPE = formatHexLines(ARM64_PIE_GATED_ENVELOPE_HEX);
+const ELF64_ARM64_PIE_BTI_GATED_ENVELOPE = formatHexLines(ARM64_PIE_BTI_GATED_ENVELOPE_HEX);
+
 export const TEMPLATES: readonly Template[] = [
   {
     name: "elf64-pie",
@@ -1100,6 +1144,78 @@ export const TEMPLATES: readonly Template[] = [
     image_size: 0x2000,
     leaf_hex: ELF64_ARM64_BTI_LEAF,
     starter: "lands on bti c and returns the input length",
+    intent: ELF64_INTENT,
+    tests: ELF64_TESTS,
+    fuzz: ELF64_FUZZ,
+  },
+  {
+    name: "elf64-pie-gated",
+    target: X86_64_ARCH.id,
+    summary: "a table-driven CPUID/XGETBV-gated static PIE ELF64 image reading pinned required_features_mask from .rodata at 0x0f00 with leaf_main at 0x1300",
+    abi: "zerolang-leaf-v1",
+    range_id: "leaf_main",
+    file_offset: 0x1300,
+    capacity: 3328,
+    header_hex: ELF64_GATED_HEADER,
+    envelope_offset: 0x1000,
+    envelope_hex: ELF64_PIE_GATED_ENVELOPE,
+    image_size: 0x2000,
+    leaf_hex: ELF64_LEAF,
+    starter: "returns the input length",
+    intent: ELF64_INTENT,
+    tests: ELF64_TESTS,
+    fuzz: ELF64_FUZZ,
+  },
+  {
+    name: "elf64-pie-gated-cet",
+    target: X86_64_ARCH.id,
+    summary: "a CET-hardened table-driven CPUID/XGETBV-gated static PIE ELF64 image reading required_features_mask from .rodata at 0x0f00 with leaf_main at 0x1300",
+    abi: "zerolang-leaf-v1",
+    range_id: "leaf_main",
+    file_offset: 0x1300,
+    capacity: 3328,
+    header_hex: ELF64_GATED_CET_HEADER,
+    envelope_offset: 0x1000,
+    envelope_hex: ELF64_PIE_GATED_CET_ENVELOPE,
+    image_size: 0x2000,
+    leaf_hex: ELF64_AVX2_CET_LEAF,
+    starter: "returns the input length",
+    intent: ELF64_INTENT,
+    tests: ELF64_TESTS,
+    fuzz: ELF64_FUZZ,
+  },
+  {
+    name: "elf64-pie-gated-arm64",
+    target: AARCH64_ARCH.id,
+    summary: "a table-driven AT_HWCAP/SVE-VL-gated Linux AArch64 static PIE ELF64 image reading pinned feature/VL masks from .rodata at 0x0f00 with leaf_main at 0x1200",
+    abi: "zerolang-leaf-arm64-v1",
+    range_id: "leaf_main",
+    file_offset: 0x1200,
+    capacity: 3584,
+    header_hex: ELF64_ARM64_GATED_HEADER,
+    envelope_offset: 0x1000,
+    envelope_hex: ELF64_ARM64_PIE_GATED_ENVELOPE,
+    image_size: 0x2000,
+    leaf_hex: ELF64_ARM64_LEAF,
+    starter: "returns the input length",
+    intent: ELF64_INTENT,
+    tests: ELF64_TESTS,
+    fuzz: ELF64_FUZZ,
+  },
+  {
+    name: "elf64-pie-bti-gated-arm64",
+    target: AARCH64_ARCH.id,
+    summary: "a BTI/PAC-hardened table-driven AT_HWCAP/SVE-VL-gated Linux AArch64 static PIE ELF64 image reading pinned feature/VL masks from .rodata at 0x0f00 with leaf_main at 0x1200",
+    abi: "zerolang-leaf-arm64-v1",
+    range_id: "leaf_main",
+    file_offset: 0x1200,
+    capacity: 3584,
+    header_hex: ELF64_ARM64_BTI_GATED_HEADER,
+    envelope_offset: 0x1000,
+    envelope_hex: ELF64_ARM64_PIE_BTI_GATED_ENVELOPE,
+    image_size: 0x2000,
+    leaf_hex: ELF64_ARM64_BTI_LEAF,
+    starter: "returns the input length",
     intent: ELF64_INTENT,
     tests: ELF64_TESTS,
     fuzz: ELF64_FUZZ,
