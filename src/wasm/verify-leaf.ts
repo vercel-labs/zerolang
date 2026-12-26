@@ -185,7 +185,37 @@ export type WasmLeafFacts = {
   memoryBytes: number;
   /** Statically proved upper bound on cumulative `memory.grow` pages performed by this function/module. */
   maxGrowPages?: number;
+  /** Emitted only when `return_call` or `return_call_indirect` is verified. */
+  usesTailCalls?: true;
 };
+
+type WasmCallEdge =
+  | { readonly kind: "direct"; readonly target: number; readonly isTail: boolean }
+  | { readonly kind: "indirect"; readonly tableIdx: number; readonly typeIdx: number; readonly isTail: boolean };
+
+/** Shared call-edge classifier used by both the module pre-pass and the body verifier. */
+function callEdgesOf(insn: WasmInsn): WasmCallEdge | null {
+  if ((insn.opcode === 0x10 || insn.opcode === 0x12) && insn.imm.kind === "u32") {
+    return { kind: "direct", target: insn.imm.value, isTail: insn.opcode === 0x12 };
+  }
+  if ((insn.opcode === 0x11 || insn.opcode === 0x13) && insn.imm.kind === "call_indirect") {
+    return {
+      kind: "indirect",
+      tableIdx: insn.imm.tableIndex,
+      typeIdx: insn.imm.typeIndex,
+      isTail: insn.opcode === 0x13,
+    };
+  }
+  return null;
+}
+
+function valTypeListEqual(a: readonly number[], b: readonly number[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
 
 export type WasmWaivedSite = {
   funcIndex: number;
@@ -3402,22 +3432,45 @@ function verifyFunctionBody(
     }
   }
 
+  type CachedCallSig = {
+    readonly params: readonly number[];
+    readonly results: readonly number[];
+    readonly resultsMatchFn: boolean;
+  };
+  const bodyWorkBudget = workBudget ?? { remaining: MAX_MODULE_VERIFY_WORK };
+  const calleeSigCache = new Map<number, CachedCallSig>();
+  const typeSigCache = new Map<number, CachedCallSig>();
+  const getCachedSig = (
+    cache: Map<number, CachedCallSig>,
+    key: number,
+    rawParams: readonly WasmValType[],
+    rawResults: readonly WasmValType[],
+  ): CachedCallSig => {
+    const hit = cache.get(key);
+    if (hit !== undefined) return hit;
+    const params: number[] = [];
+    for (let i = 0; i < rawParams.length; i++) params.push(valTypeCode(rawParams[i]!));
+    const results: number[] = [];
+    for (let i = 0; i < rawResults.length; i++) results.push(valTypeCode(rawResults[i]!));
+    const entry: CachedCallSig = { params, results, resultsMatchFn: valTypeListEqual(results, fnResults) };
+    cache.set(key, entry);
+    return entry;
+  };
+
   for (let pass = 0; pass < 2; pass++) {
     const activeAlignFacts = new Map<number, AlignFact>();
-    if (workBudget !== null) {
-      workBudget.remaining -= insns.length;
-      if (workBudget.remaining < 0) {
-        return {
-          ok: false,
-          failure: {
-            code: "wasm-verify-budget",
-            message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
-            offset: 0,
-            bytesHex: null,
-            invariant: "capacity",
-          },
-        };
-      }
+    bodyWorkBudget.remaining -= insns.length;
+    if (bodyWorkBudget.remaining < 0) {
+      return {
+        ok: false,
+        failure: {
+          code: "wasm-verify-budget",
+          message: `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+          offset: 0,
+          bytesHex: null,
+          invariant: "capacity",
+        },
+      };
     }
     const valTypes: number[] = [];
     const valAbs: AbsVal[] = [];
@@ -3473,6 +3526,7 @@ function verifyFunctionBody(
     let memOpCount = 0;
     let peakStack = 0;
     let usesSimd = false;
+    let usesTailCalls = false;
     let writesMemory = false;
     let totalGrownPages = 0;
     let failure: Failure | null = null;
@@ -4133,9 +4187,10 @@ const MAX_LOOP_BACK_EDGES = 256;
         popVals(fnResults, insn);
         if (failure !== null) break;
         setUnreachable();
-      } else if (op === 0x10) {
+      } else if (op === 0x10 || op === 0x12) {
+        const isTail = op === 0x12;
         if (insn.imm.kind !== "u32") {
-          fail("wasm-invalid-immediate", "expected func index for call", insn, "decoding");
+          fail("wasm-invalid-immediate", isTail ? "expected func index for return_call" : "expected func index for call", insn, "decoding");
           break;
         }
         const calleeIdx = insn.imm.value;
@@ -4143,9 +4198,31 @@ const MAX_LOOP_BACK_EDGES = 256;
         if (callee === undefined) {
           fail(
             "call-target-unknown",
-            `direct call to unknown function index ${String(calleeIdx)}`,
+            `direct ${isTail ? "tail " : ""}call to unknown function index ${String(calleeIdx)}`,
             insn,
             "acyclic-calls",
+          );
+          break;
+        }
+        bodyWorkBudget.remaining -= 1 + callee.params.length + callee.results.length;
+        if (bodyWorkBudget.remaining < 0) {
+          fail(
+            "wasm-verify-budget",
+            `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+            insn,
+            "capacity",
+          );
+          break;
+        }
+        const cachedSig = getCachedSig(calleeSigCache, calleeIdx, callee.params, callee.results);
+        const cParams = cachedSig.params;
+        const cResults = cachedSig.results;
+        if (isTail && !cachedSig.resultsMatchFn) {
+          fail(
+            "wasm-type-mismatch",
+            "type mismatch: return_call callee result types do not match caller function return types",
+            insn,
+            "type-safety",
           );
           break;
         }
@@ -4167,10 +4244,6 @@ const MAX_LOOP_BACK_EDGES = 256;
           );
           break;
         }
-        const cParams: number[] = [];
-        for (let i = 0; i < callee.params.length; i++) cParams.push(valTypeCode(callee.params[i]!));
-        const cResults: number[] = [];
-        for (let i = 0; i < callee.results.length; i++) cResults.push(valTypeCode(callee.results[i]!));
         const argVals = popValsWithAbs(cParams, insn);
         if (failure !== null) break;
         if (
@@ -4249,12 +4322,25 @@ const MAX_LOOP_BACK_EDGES = 256;
             }
           }
         }
-        pushValsTop(cResults, insn);
+        if (isTail) {
+          usesTailCalls = true;
+          setUnreachable();
+        } else {
+          pushValsTop(cResults, insn);
+        }
         callCount += 1;
         if (directCalls.indexOf(calleeIdx) < 0) directCalls.push(calleeIdx);
-      } else if (op === 0x11) {
+      } else if (op === 0x11 || op === 0x13) {
+        const isTailIndirect = op === 0x13;
         if (insn.imm.kind !== "call_indirect") {
-          fail("wasm-invalid-immediate", "call_indirect requires (typeIdx, tableIdx) immediate", insn, "decoding");
+          fail(
+            "wasm-invalid-immediate",
+            isTailIndirect
+              ? "return_call_indirect requires (typeIdx, tableIdx) immediate"
+              : "call_indirect requires (typeIdx, tableIdx) immediate",
+            insn,
+            "decoding",
+          );
           break;
         }
         const typeIdx = insn.imm.typeIndex;
@@ -4274,11 +4360,29 @@ const MAX_LOOP_BACK_EDGES = 256;
           fail("wasm-unknown-type", `call_indirect references unknown type index ${String(typeIdx)}`, insn, "type-safety");
           break;
         }
+        bodyWorkBudget.remaining -= 1 + sigType.params.length + sigType.results.length;
+        if (bodyWorkBudget.remaining < 0) {
+          fail(
+            "wasm-verify-budget",
+            `module verification work budget (${String(MAX_MODULE_VERIFY_WORK)}) exceeded`,
+            insn,
+            "capacity",
+          );
+          break;
+        }
         const idxVal = popExpect(VAL_I32, insn);
-        const cParams: number[] = [];
-        for (let i = 0; i < sigType.params.length; i++) cParams.push(valTypeCode(sigType.params[i]!));
-        const cResults: number[] = [];
-        for (let i = 0; i < sigType.results.length; i++) cResults.push(valTypeCode(sigType.results[i]!));
+        const cachedSig = getCachedSig(typeSigCache, typeIdx, sigType.params, sigType.results);
+        const cParams = cachedSig.params;
+        const cResults = cachedSig.results;
+        if (isTailIndirect && !cachedSig.resultsMatchFn) {
+          fail(
+            "wasm-type-mismatch",
+            "type mismatch: return_call_indirect callee result types do not match caller function return types",
+            insn,
+            "type-safety",
+          );
+          break;
+        }
         const argVals = popValsWithAbs(cParams, insn);
         if (failure !== null) break;
 
@@ -4551,7 +4655,12 @@ const MAX_LOOP_BACK_EDGES = 256;
             }
           }
         }
-        pushValsTop(cResults, insn);
+        if (isTailIndirect) {
+          usesTailCalls = true;
+          setUnreachable();
+        } else {
+          pushValsTop(cResults, insn);
+        }
         callCount += 1;
         indirectCallCount += 1;
       } else if (op === 0x1a) {
@@ -5844,6 +5953,7 @@ const MAX_LOOP_BACK_EDGES = 256;
         writesMemory,
         memoryBytes: memories.length > 0 ? memories[0]!.minBytes : 0,
         maxGrowPages: totalGrownPages,
+        ...(usesTailCalls ? { usesTailCalls: true as const } : {}),
       };
     }
   }
@@ -6128,6 +6238,7 @@ export type WasmModuleVerifyCliFlags = {
   workerOnly: boolean;
   allowBoundedMemoryGrow?: boolean;
   hostImports?: readonly BrowserHostImportSpec[];
+  features?: WasmFeatureSet;
 };
 
 export type WasmModuleVerifyOptionsBuildResult =
@@ -6163,6 +6274,7 @@ export function buildWasmModuleVerifyOptions(
       workerOnly: flags.workerOnly,
       allowBoundedMemoryGrow: flags.allowBoundedMemoryGrow === true,
       hostImports: flags.hostImports,
+      features: flags.features,
     },
   };
 }
@@ -6925,22 +7037,25 @@ export function verifyWasmModuleLeaf(
           else if (insn.imm.kind === "u32_pair") mutatedTables.add(sub === 12 ? insn.imm.second : insn.imm.first);
           else mutatedTables.add(-1);
         }
-      } else if (insn.opcode === 0x10 && insn.imm.kind === "u32") {
-        const target = insn.imm.value;
-        if (!seenCalls.has(target)) {
-          seenCalls.add(target);
-          calls.push(target);
-        }
-      } else if (insn.opcode === 0x11 && insn.imm.kind === "call_indirect") {
-        referencedIndirectTables.add(insn.imm.tableIndex);
-        const siteKey = String(insn.imm.tableIndex) + ":" + String(insn.imm.typeIndex);
-        if (!seenIndirect.has(siteKey)) {
-          seenIndirect.add(siteKey);
-          indirectSites.push({
-            tableIdx: insn.imm.tableIndex,
-            typeIdx: insn.imm.typeIndex,
-            offset: insn.offset,
-          });
+      } else {
+        const edge = callEdgesOf(insn);
+        if (edge !== null && edge.kind === "direct") {
+          const target = edge.target;
+          if (!seenCalls.has(target)) {
+            seenCalls.add(target);
+            calls.push(target);
+          }
+        } else if (edge !== null && edge.kind === "indirect") {
+          referencedIndirectTables.add(edge.tableIdx);
+          const siteKey = String(edge.tableIdx) + ":" + String(edge.typeIdx);
+          if (!seenIndirect.has(siteKey)) {
+            seenIndirect.add(siteKey);
+            indirectSites.push({
+              tableIdx: edge.tableIdx,
+              typeIdx: edge.typeIdx,
+              offset: insn.offset,
+            });
+          }
         }
       }
       if (insn.opcode === 0xfc && insn.subOpcode === 15) {
@@ -7750,6 +7865,7 @@ export function verifyWasmModuleLeaf(
     if (res.facts.maxStackDepth > combined.maxStackDepth) combined.maxStackDepth = res.facts.maxStackDepth;
     if (res.facts.usesSimd) combined.usesSimd = true;
     if (res.facts.writesMemory) combined.writesMemory = true;
+    if (res.facts.usesTailCalls) combined.usesTailCalls = true;
   }
 
   const hasEntryOrStart =

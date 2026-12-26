@@ -16,6 +16,7 @@ import {
   parseJson,
 } from "../catalog/json.ts";
 import { openEvaluatorKey } from "../receipt/key.ts";
+import type { WasmFeatureSet } from "../wasm/types.ts";
 import {
   VAL_F32,
   VAL_F64,
@@ -208,13 +209,14 @@ export function runWasmCasesWithCoverage(
   casesText: string,
   map: CoverageMap,
   toolVersion: string,
+  features?: WasmFeatureSet,
 ): WasmCaseCoverageResult {
   const parsedCases = parseWasmLiteralCases(casesText);
   if (parsedCases.ok === false) {
     return { ok: false, code: parsedCases.code, message: parsedCases.message, results: [] };
   }
 
-  const dec = decodeWasmModule(wasmBytes);
+  const dec = decodeWasmModule(wasmBytes, { features });
   if (!dec.ok) {
     return { ok: false, code: "wasm-invalid", message: dec.error, results: [] };
   }

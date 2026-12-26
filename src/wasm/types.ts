@@ -365,9 +365,111 @@ export function wasmFeatureList(features?: Partial<WasmFeatureSet> | null): Wasm
  * enabled in this build, or null when the requested feature set is supported.
  */
 export function unsupportedWasmFeatureMessage(features?: Partial<WasmFeatureSet> | null): string | null {
-  const list = wasmFeatureList(features);
-  if (list.length === 0) return null;
-  return `WebAssembly feature(s) not supported in this build: ${list.join(", ")}`;
+  if (features === undefined || features === null) return null;
+  if (features.relaxedSimd === true) {
+    return "WebAssembly feature(s) not supported in this build: relaxed-simd";
+  }
+  return null;
+}
+
+export type ParseWasmFeaturesResult =
+  | { readonly ok: true; readonly features: WasmFeatureSet }
+  | { readonly ok: false; readonly code: "usage" | "wasm-feature-unsupported"; readonly message: string };
+
+/**
+ * Parses one or more `--wasm-features <csv>` flag values into a canonical `WasmFeatureSet`.
+ * Rejects empty lists, unknown feature names, duplicate names, and features not yet enabled.
+ */
+export function parseWasmFeaturesFlags(values: readonly string[]): ParseWasmFeaturesResult {
+  if (values.length === 0) {
+    return { ok: true, features: EMPTY_WASM_FEATURES };
+  }
+  let tailCall = false;
+  let relaxedSimd = false;
+  for (let i = 0; i < values.length; i++) {
+    const raw = (values[i] as string).trim();
+    if (raw.length === 0) {
+      return {
+        ok: false,
+        code: "usage",
+        message: "--wasm-features requires a non-empty comma-separated list of WebAssembly feature names (e.g. tail-call)",
+      };
+    }
+    const parts = raw.split(",");
+    for (let j = 0; j < parts.length; j++) {
+      const tok = (parts[j] as string).trim();
+      if (tok.length === 0) {
+        return {
+          ok: false,
+          code: "usage",
+          message: `--wasm-features contains an empty entry in "${raw}"`,
+        };
+      }
+      if (tok === "tail-call") {
+        if (tailCall) {
+          return {
+            ok: false,
+            code: "usage",
+            message: 'duplicate WebAssembly feature "tail-call" in --wasm-features',
+          };
+        }
+        tailCall = true;
+      } else if (tok === "relaxed-simd") {
+        if (relaxedSimd) {
+          return {
+            ok: false,
+            code: "usage",
+            message: 'duplicate WebAssembly feature "relaxed-simd" in --wasm-features',
+          };
+        }
+        relaxedSimd = true;
+      } else {
+        return {
+          ok: false,
+          code: "usage",
+          message: `unknown WebAssembly feature "${tok}" (expected: ${WASM_FEATURE_NAMES.join(", ")})`,
+        };
+      }
+    }
+  }
+  const features = normalizeWasmFeatures({ tailCall, relaxedSimd });
+  const unsupported = unsupportedWasmFeatureMessage(features);
+  if (unsupported !== null) {
+    return { ok: false, code: "wasm-feature-unsupported", message: unsupported };
+  }
+  return { ok: true, features };
+}
+
+export function parseWasmFeaturesArg(raw: string | null | undefined): ParseWasmFeaturesResult {
+  if (raw === null || raw === undefined) {
+    return { ok: true, features: EMPTY_WASM_FEATURES };
+  }
+  return parseWasmFeaturesFlags([raw]);
+}
+
+/**
+ * Extracts and parses all `--wasm-features <csv>` / `--wasm-features=<csv>` occurrences from a CLI argv slice.
+ * Rejects missing values, empty values, unknown names, duplicate names, and unsupported features.
+ */
+export function parseWasmFeaturesFromArgv(args: readonly string[]): ParseWasmFeaturesResult {
+  const values: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i] as string;
+    if (a === "--wasm-features") {
+      if (i + 1 >= args.length) {
+        return {
+          ok: false,
+          code: "usage",
+          message: "--wasm-features requires a feature list (e.g. tail-call)",
+        };
+      }
+      i += 1;
+      values.push(args[i] as string);
+    } else if (a.startsWith("--wasm-features=")) {
+      values.push(a.slice("--wasm-features=".length));
+    }
+  }
+  return parseWasmFeaturesFlags(values);
 }
 
 /**
