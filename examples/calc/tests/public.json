@@ -1,0 +1,13 @@
+{
+  "cases": [
+    { "name": "empty", "stdin_hex": "", "stdout": "0\n", "exit": 0, "limits": { "wall_ms": 2000, "rss_bytes": 16777216 } },
+    { "name": "precedence", "stdin_hex": "322b332a34", "stdout": "14\n", "exit": 0, "limits": { "wall_ms": 2000, "rss_bytes": 16777216 } },
+    { "name": "parens", "stdin_hex": "28322b33292a34", "stdout": "20\n", "exit": 0, "limits": { "wall_ms": 2000, "rss_bytes": 16777216 } },
+    { "name": "division", "stdin_hex": "32302d31322f33", "stdout": "16\n", "exit": 0, "limits": { "wall_ms": 2000, "rss_bytes": 16777216 } },
+    { "name": "div_zero_safe", "stdin_hex": "31302f30", "stdout": "0\n", "exit": 0, "limits": { "wall_ms": 2000, "rss_bytes": 16777216 } },
+    { "name": "modulo", "stdin_hex": "313725352b322a33", "stdout": "8\n", "exit": 0, "limits": { "wall_ms": 2000, "rss_bytes": 16777216 } },
+    { "name": "nested_parens", "stdin_hex": "282831302b32292a28352d3229292f36", "stdout": "6\n", "exit": 0, "limits": { "wall_ms": 2000, "rss_bytes": 16777216 } },
+    { "name": "unary_minus_group", "stdin_hex": "2d28322b3329", "stdout": "-5\n", "exit": 0, "limits": { "wall_ms": 2000, "rss_bytes": 16777216 } },
+    { "name": "mul_neg", "stdin_hex": "332a2d32", "stdout": "-6\n", "exit": 0, "limits": { "wall_ms": 2000, "rss_bytes": 16777216 } }
+  ]
+}
