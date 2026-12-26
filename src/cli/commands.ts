@@ -41,6 +41,7 @@ import {
 import { resolveOutputModeFromFlags } from "./output-mode.ts";
 import { unknownFlagMessage } from "./command-flags.ts";
 import { runProjectTestScripts } from "../test-runner/scripts.ts";
+import { runTraceElf } from "../trace/trace-elf.ts";
 import { aggregateHotIps, runGuestProf } from "../host/guest-prof.ts";
 import {
   defaultDiffTimeoutMs,
@@ -4822,6 +4823,100 @@ function schedProfileCommand(args: Args): number {
   return EXIT_OK;
 }
 
+function traceElfCommand(args: Args): number {
+  const elfPath = flagValue(args, "elf");
+  if (elfPath === null || elfPath.length === 0) {
+    return usageError("trace-elf needs --elf <path>");
+  }
+  const targetRaw = flagValue(args, "target");
+  let targetArch: "linux-x86_64" | "linux-aarch64" | null = null;
+  if (targetRaw !== null) {
+    if (targetRaw === "linux-x86_64" || targetRaw === "linux-aarch64") {
+      targetArch = targetRaw;
+    } else {
+      return usageError("trace-elf supports --target linux-x86_64 or linux-aarch64");
+    }
+  }
+  let maxSteps: number | undefined = undefined;
+  const msText = flagValue(args, "max-steps");
+  if (msText !== null) {
+    const n = /^[0-9]+$/.test(msText) ? Number(msText) : NaN;
+    if (!Number.isSafeInteger(n) || n < 0) return usageError("invalid --max-steps value: " + msText);
+    maxSteps = n;
+  }
+  let stackWords: number | undefined = undefined;
+  const swText = flagValue(args, "stack-words");
+  if (swText !== null) {
+    const n = /^[0-9]+$/.test(swText) ? Number(swText) : NaN;
+    if (!Number.isSafeInteger(n) || n < 0) return usageError("invalid --stack-words value: " + swText);
+    stackWords = n;
+  }
+  let timeoutMs: number | undefined = undefined;
+  const toText = flagValue(args, "timeout-ms");
+  if (toText !== null) {
+    const n = /^[0-9]+$/.test(toText) ? Number(toText) : NaN;
+    if (!Number.isSafeInteger(n) || n < 1) return usageError("invalid --timeout-ms value: " + toText);
+    timeoutMs = n;
+  }
+  let rssBytes: number | undefined = undefined;
+  const rssText = flagValue(args, "rss-bytes");
+  if (rssText !== null) {
+    const n = /^[0-9]+$/.test(rssText) ? Number(rssText) : NaN;
+    if (!Number.isSafeInteger(n) || n < 1) return usageError("invalid --rss-bytes value: " + rssText);
+    rssBytes = n;
+  }
+  let stdinBytes: Uint8Array | undefined = undefined;
+  const stdinFile = flagValue(args, "stdin");
+  const stdinHex = flagValue(args, "stdin-hex");
+  if (stdinFile !== null && stdinHex !== null) {
+    return usageError("pass at most one of --stdin and --stdin-hex");
+  }
+  if (stdinFile !== null) {
+    try {
+      stdinBytes = readFileSync(stdinFile);
+    } catch (error) {
+      return usageError("cannot read --stdin " + stdinFile + ": " + (error as Error).message);
+    }
+  } else if (stdinHex !== null) {
+    const cleaned = stdinHex.replace(/\s+/g, "").toLowerCase();
+    if (!/^[0-9a-f]*$/.test(cleaned) || (cleaned.length & 1) !== 0) {
+      return usageError("invalid --stdin-hex value");
+    }
+    const buf = new Uint8Array(cleaned.length / 2);
+    for (let i = 0; i < buf.length; i++) {
+      buf[i] = parseInt(cleaned.slice(i * 2, i * 2 + 2), 16);
+    }
+    stdinBytes = buf;
+  }
+
+  const report = runTraceElf({
+    elfPath,
+    projectDir: flagValue(args, "project"),
+    unverified: hasFlag(args, "unverified"),
+    targetArch,
+    allowSyscalls: flagValue(args, "allow-syscalls"),
+    argv: flagValues(args, "arg"),
+    stdin: stdinBytes,
+    breaks: flagValues(args, "break"),
+    watches: flagValues(args, "watch"),
+    breakSyscalls: flagValues(args, "break-syscall"),
+    stepFrom: flagValue(args, "step-from"),
+    maxSteps,
+    peeks: flagValues(args, "peek"),
+    stackWords,
+    timeoutMs,
+    rssBytes,
+    fullSteps: hasFlag(args, "full-steps"),
+    predictions: flagValues(args, "predict"),
+  });
+
+  emit(JSON.stringify(report, null, 2));
+  if (report.ok === false) {
+    return report.usage === true ? EXIT_USAGE : EXIT_REJECTED;
+  }
+  return report.predictionsPassed ? EXIT_OK : EXIT_REJECTED;
+}
+
 function elfProfileCommand(args: Args): number {
   const elfPath = flagValue(args, "elf");
   if (elfPath === null || elfPath.length === 0) {
@@ -5670,6 +5765,7 @@ export function runCli(argv: readonly string[]): number {
   if (command === "receipt") return receiptCommand(parsed);
   if (command === "rollback") return rollbackCommand(parsed);
   if (command === "profile") return profileCommand(parsed);
+  if (command === "trace-elf") return traceElfCommand(parsed);
   if (command === "pack") return packCommand(parsed);
   if (command === "skills") {
     return skillsCommand({ positionals: parsed.positionals, flags: parsed.flags, json: wantsJson });

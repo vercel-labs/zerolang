@@ -3,7 +3,8 @@
  * `arm64-emu` parity) tests, including mandatory OS policy-parity checks against `guest-exec`.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 
@@ -11,9 +12,12 @@ import {
   MAX_DEBUG_PEEK_BYTES,
   MAX_DEBUG_SLOTS,
   decodeDeltaSteps,
+  decodeModuleFileUrlPath,
   encodeDeltaSteps,
   guestDebugArguments,
   guestDebugBinaryPath,
+  guestDebugHelperCandidates,
+  isTrustedHelperBinary,
   resolveGuestDebugPolicy,
   runGuestDebug,
   unwindBacktraceWithProvenance,
@@ -199,6 +203,65 @@ test("P3.2 preflight validation and OS resolveExecutionPolicy parity", () => {
   assert.ok(sfIdx >= 0, "offset-based stepFrom must emit --step-from-offset");
   assert.equal(offArgs[sfIdx + 1], "0x1004@hit2");
   assert.equal(offArgs.indexOf("--step-from"), -1);
+
+  // Security regression (percent-escaped module URL + trusted checkout helper validation):
+  assert.equal(
+    decodeModuleFileUrlPath("file:///opt/my%20checkout/src/host/guest-debug.ts", false),
+    "/opt/my checkout/src/host/guest-debug.ts",
+  );
+  assert.equal(decodeModuleFileUrlPath("file:///opt/bad%2Fsep/src/host/guest-debug.ts", false), null);
+  assert.equal(decodeModuleFileUrlPath("file:///opt/bad%00nul/src/host/guest-debug.ts", false), null);
+  assert.equal(decodeModuleFileUrlPath("file:///opt/bad%ZZ/src/host/guest-debug.ts", false), null);
+  assert.equal(decodeModuleFileUrlPath("file://evil.example/share/src/host/guest-debug.ts", false), null);
+
+  const cands = guestDebugHelperCandidates(
+    "/usr/local/bin/zero",
+    "linux",
+    "x64",
+    "file:///opt/my%20checkout/src/host/guest-debug.ts",
+  );
+  assert.equal(cands[cands.length - 1], "/opt/my checkout/dist/guest-debug");
+
+  if (process.platform !== "win32") {
+    // Use a private directory under homedir (not world-writable /tmp) so ancestor ownership/mode checks pass.
+    const privBase = mkdtempSync(join(homedir(), ".zerolang-dbg-trust-"));
+    try {
+      chmodSync(privBase, 0o700);
+      const checkout = join(privBase, "my checkout");
+      const distDir = join(checkout, "dist");
+      mkdirSync(distDir, { recursive: true });
+      chmodSync(checkout, 0o700);
+      chmodSync(distDir, 0o700);
+      const goodBin = join(distDir, "guest-debug");
+      writeFileSync(goodBin, "bin");
+      chmodSync(goodBin, 0o755);
+      assert.equal(isTrustedHelperBinary(goodBin, checkout), true, "owner-only regular file inside trusted checkout must be accepted");
+
+      // Symlink must be refused
+      const symBin = join(distDir, "guest-debug-sym");
+      symlinkSync(goodBin, symBin);
+      assert.equal(isTrustedHelperBinary(symBin, checkout), false, "symlinked helper must be refused");
+
+      // World-writable helper must be refused
+      chmodSync(goodBin, 0o777);
+      assert.equal(isTrustedHelperBinary(goodBin, checkout), false, "world-writable helper must be refused");
+      chmodSync(goodBin, 0o755);
+
+      // Helper outside expected checkout root must be refused
+      const outside = join(privBase, "other", "guest-debug");
+      mkdirSync(join(privBase, "other"), { recursive: true });
+      chmodSync(join(privBase, "other"), 0o700);
+      writeFileSync(outside, "bin");
+      chmodSync(outside, 0o755);
+      assert.equal(isTrustedHelperBinary(outside, checkout), false, "helper outside expected checkout must be refused");
+
+      // Helper inside world-writable directory must be refused
+      chmodSync(distDir, 0o777);
+      assert.equal(isTrustedHelperBinary(goodBin, checkout), false, "helper in world-writable dir must be refused");
+    } finally {
+      rmSync(privBase, { recursive: true, force: true });
+    }
+  }
 });
 
 test("P3.2 Astra R2-2 backtrace provenance: verified slot unwinds cleanly, unproven slot marks unverified_frame, foreign ELF marks frame_pointer_unverified", () => {

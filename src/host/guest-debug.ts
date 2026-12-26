@@ -13,10 +13,9 @@
  *   for exact Node 24 / `scriptc --strict` parity.
  */
 import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, join, resolve } from "node:path";
 
 import { AARCH64_ARCH, DEFAULT_ARCH } from "../arch/descriptor.ts";
 import { asArr, asBool, asObj, asSafeInt, asString, objGet, parseJson, type JsonObject } from "../catalog/json.ts";
@@ -533,34 +532,145 @@ export function unwindBacktraceWithProvenance(opts: {
   return { frames, complete: false, partial: true };
 }
 
-function buildRoot(): string {
-  const here = fileURLToPath(import.meta.url);
-  return dirname(dirname(dirname(stripDriveLetterSlash(here, process.platform === "win32"))));
+const MODULE_URL: string = import.meta.url;
+
+/**
+ * Decodes a `file://` module URL (or plain filesystem path) into an OS path without
+ * leaving percent-encoded characters encoded. Rejects non-local authorities and encoded
+ * path separators (`%2f`, `%5c`) or NUL (`%00`) fail-closed.
+ */
+export function decodeModuleFileUrlPath(url: string, windows: boolean = process.platform === "win32"): string | null {
+  if (url.length === 0) return null;
+  if (!url.startsWith("file://")) {
+    return url;
+  }
+  const rest: string = url.slice("file://".length);
+  let rawPath: string;
+  if (rest.startsWith("/")) {
+    rawPath = rest;
+  } else if (rest.startsWith("localhost/")) {
+    rawPath = rest.slice("localhost".length);
+  } else {
+    return null;
+  }
+  const lower: string = rawPath.toLowerCase();
+  if (lower.indexOf("%2f") >= 0 || lower.indexOf("%5c") >= 0 || lower.indexOf("%00") >= 0) {
+    return null;
+  }
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(rawPath);
+  } catch {
+    return null;
+  }
+  if (decoded.indexOf("\0") >= 0) return null;
+  return stripDriveLetterSlash(decoded, windows);
+}
+
+/**
+ * Verifies a helper binary candidate is a trusted regular file (never a symlink) whose file
+ * and ancestor directories on POSIX are owned by the current user or root and not group- or
+ * world-writable. When `expectedRoot` is provided, also requires the candidate's resolved real
+ * parent directory to sit inside `realpathSync(expectedRoot)`.
+ */
+export function isTrustedHelperBinary(
+  candidate: string,
+  expectedRoot: string | null = null,
+  platform: string = process.platform,
+): boolean {
+  let st;
+  try {
+    st = lstatSync(candidate);
+  } catch {
+    return false;
+  }
+  if (!st.isFile() || st.isSymbolicLink()) return false;
+  const absCandidate: string = resolve(candidate);
+  let realParent: string;
+  try {
+    realParent = realpathSync(dirname(absCandidate));
+  } catch {
+    return false;
+  }
+  if (expectedRoot !== null) {
+    let realRoot: string;
+    try {
+      realRoot = realpathSync(expectedRoot);
+    } catch {
+      return false;
+    }
+    const prefix: string = realRoot.endsWith("/") || realRoot.endsWith("\\") ? realRoot : realRoot + (platform === "win32" ? "\\" : "/");
+    if (realParent !== realRoot && !realParent.startsWith(prefix)) {
+      return false;
+    }
+  }
+  if (platform !== "win32" && typeof process.getuid === "function") {
+    const myUid: number = process.getuid();
+    if ((st.uid !== myUid && st.uid !== 0) || (st.mode & 0o022) !== 0) {
+      return false;
+    }
+    let cur: string = realParent;
+    for (let depth = 0; depth < 128; depth++) {
+      let dst;
+      try {
+        dst = lstatSync(cur);
+      } catch {
+        return false;
+      }
+      if ((dst.uid !== myUid && dst.uid !== 0) || (dst.mode & 0o022) !== 0) {
+        return false;
+      }
+      const parent: string = dirname(cur);
+      if (parent === cur) break;
+      cur = parent;
+    }
+  }
+  return true;
+}
+
+function buildRoot(moduleUrl: string = MODULE_URL, windows: boolean = process.platform === "win32"): string | null {
+  const decoded: string | null = decodeModuleFileUrlPath(moduleUrl, windows);
+  if (decoded === null) return null;
+  const candidateRoot: string = resolve(dirname(dirname(dirname(decoded))));
+  try {
+    return realpathSync(candidateRoot);
+  } catch {
+    return candidateRoot;
+  }
 }
 
 export function guestDebugHelperCandidates(
   execPath: string = process.execPath,
   platform: string = process.platform,
   arch: string = process.arch,
+  moduleUrl: string = MODULE_URL,
 ): string[] {
   const baseDir = dirname(execPath);
   const out: string[] = [join(baseDir, "guest-debug")];
   if (platform === "linux" && (arch === "x64" || arch === "arm64")) {
     out.push(join(baseDir, `guest-debug-linux-${arch}`));
   }
-  out.push(join(buildRoot(), "dist", "guest-debug"));
+  const root: string | null = buildRoot(moduleUrl, platform === "win32");
+  if (root !== null) {
+    out.push(join(root, "dist", "guest-debug"));
+  }
   return out;
 }
 
 export function guestDebugBinaryPath(): string {
-  const candidates = guestDebugHelperCandidates();
-  for (let i = 0; i < candidates.length; i++) {
-    const c = candidates[i]!;
-    try {
-      if (lstatSync(c).isFile()) return c;
-    } catch {
-      // ignore missing
-    }
+  const baseDir = dirname(process.execPath);
+  const execCandidates: string[] = [join(baseDir, "guest-debug")];
+  if (process.platform === "linux" && (process.arch === "x64" || process.arch === "arm64")) {
+    execCandidates.push(join(baseDir, `guest-debug-linux-${process.arch}`));
+  }
+  for (let i = 0; i < execCandidates.length; i++) {
+    const c = execCandidates[i]!;
+    if (isTrustedHelperBinary(c, null)) return c;
+  }
+  const root: string | null = buildRoot(MODULE_URL, process.platform === "win32");
+  if (root !== null) {
+    const checkoutCandidate: string = join(root, "dist", "guest-debug");
+    if (isTrustedHelperBinary(checkoutCandidate, root)) return checkoutCandidate;
   }
   return "";
 }
@@ -1396,22 +1506,21 @@ export function runGuestDebug(req: GuestDebugRequest): GuestDebugReply {
       env: launch.env,
       encoding: "utf8",
       timeout: launcherTimeoutMs,
-      killSignal: "SIGKILL",
       maxBuffer: 64 * 1024 * 1024,
     });
     if (spawned.error !== undefined) {
-      const errCode = (spawned.error as NodeJS.ErrnoException).code;
-      if (errCode === "ETIMEDOUT") {
+      const msg: string = spawned.error.message;
+      if (msg.indexOf("ETIMEDOUT") >= 0) {
         return {
           ...emptyDebugReply(arch, "guest-debug", "timeout", "guest-debug launcher timeout exceeded"),
           outcome: "timeout",
         };
       }
-      return emptyDebugReply(arch, "guest-debug", "guest-debug-spawn", spawned.error.message);
+      return emptyDebugReply(arch, "guest-debug", "guest-debug-spawn", msg);
     }
-    const outText = (spawned.stdout ?? "").trim();
+    const outText: string = (spawned.stdout ?? "").trim();
     if (outText.length === 0) {
-      if (spawned.signal === "SIGKILL") {
+      if (spawned.signal === "SIGKILL" || spawned.signal === "SIGTERM") {
         return {
           ...emptyDebugReply(arch, "guest-debug", "timeout", "guest-debug launcher killed after timeout"),
           outcome: "timeout",

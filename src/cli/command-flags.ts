@@ -45,6 +45,7 @@ const COMMAND_FLAGS: ReadonlyMap<string, readonly string[]> = new Map<string, re
   ["slice", ["file", "target", "base", "routine", "label", "lines", "range", "offset", "bytes", "context", "with-disasm", "wasm-features", "raw", "compact"]],
   ["lsp", ["target"]],
   ["profile", ["file", "perf-input", "load-va", "top", "wasm", "invoke", "source", "stdin", "stdin-hex", "fuel", "timeout-ms", "max-memory", "max-depth", "arg", "argv", "fixture-dir", "wasi-test-seed", "stdout-cap", "stderr-cap", "wasm-features", "sched-input", "worker-filter", "stall-threshold-us", "layout-check", "layout-input", "layout-offsets", "repeats", "threshold-pct", "target", "no-namespaces", "elf", "sample-hz", "sample-every", "max-samples", "allow-syscalls"]],
+  ["trace-elf", ["elf", "project", "unverified", "target", "allow-syscalls", "arg", "stdin", "stdin-hex", "break", "watch", "break-syscall", "step-from", "max-steps", "peek", "stack-words", "timeout-ms", "rss-bytes", "full-steps", "predict"]],
   ["pack", ["file", "out", "executable", "compact", "no-compact"]],
   ["skills", ["all"]],
   ["host-features", []],
