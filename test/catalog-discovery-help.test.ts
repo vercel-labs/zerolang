@@ -73,7 +73,7 @@ test("resolveCatalogRoot discovers catalog via ZERO_CATALOG_DIR and trusted exec
       chmodSync(join(binRoot, "share", "zerolang"), 0o755);
       chmodSync(shareCat, 0o755);
     }
-    if (process.platform === "win32" || checkTrustedPosixCatalogDir(shareCat).ok) {
+    if (process.platform !== "win32" && checkTrustedPosixCatalogDir(shareCat).ok) {
       assert.equal(
         resolveCatalogRoot({
           moduleUrl: fakeModuleUrl,
@@ -91,7 +91,7 @@ test("resolveCatalogRoot discovers catalog via ZERO_CATALOG_DIR and trusted exec
     if (process.platform !== "win32") {
       chmodSync(prefixCat, 0o755);
     }
-    if (process.platform === "win32" || checkTrustedPosixCatalogDir(prefixCat).ok) {
+    if (process.platform !== "win32" && checkTrustedPosixCatalogDir(prefixCat).ok) {
       assert.equal(
         resolveCatalogRoot({
           moduleUrl: fakeModuleUrl,
@@ -104,12 +104,24 @@ test("resolveCatalogRoot discovers catalog via ZERO_CATALOG_DIR and trusted exec
 
     // 4. Negative control: an unrelated empty `./catalog` dir is NOT mistaken for a zerolang catalog root
     mkdirSync(join(emptyDir, "catalog"), { recursive: true, mode: 0o755 });
-    const fallback = resolveCatalogRoot({
-      moduleUrl: fakeModuleUrl,
-      execPath: join(emptyDir, "zero"),
-      envDir: null,
-    });
-    assert.notEqual(fallback, resolve(join(emptyDir, "catalog")));
+    if (process.platform !== "win32") {
+      const fallback = resolveCatalogRoot({
+        moduleUrl: fakeModuleUrl,
+        execPath: join(emptyDir, "zero"),
+        envDir: null,
+      });
+      assert.notEqual(fallback, resolve(join(emptyDir, "catalog")));
+    } else {
+      assert.throws(
+        () =>
+          resolveCatalogRoot({
+            moduleUrl: fakeModuleUrl,
+            execPath: join(emptyDir, "zero"),
+            envDir: null,
+          }),
+        /automatic catalog discovery is disabled on Windows/,
+      );
+    }
 
     // 5. Security regression (POSIX): executable-adjacent catalogs under shared/world-writable dirs
     //    (e.g. /tmp or a group/world-writable directory) MUST be ignored with a clear warning,
@@ -245,8 +257,12 @@ test("zero catalog subcommand --help documents --catalog-dir and search/show wor
     assert.ok(res.stdout.includes("--catalog-dir"), `${args.join(" ")} missing --catalog-dir:\n${res.stdout}`);
   }
 
-  // `zero catalog search` & `show` work from checkout root and nested subdir without `--catalog-dir`
-  const searchRes = runCli(["catalog", "search", "--q", "crc32", "--limit", "3"], join(ROOT, "src"));
+  // `zero catalog search` & `show` work from checkout root and nested subdir (auto-discovered on POSIX; explicit on Windows)
+  const searchArgs =
+    process.platform === "win32"
+      ? ["catalog", "search", "--catalog-dir", join(ROOT, "catalog"), "--q", "crc32", "--limit", "3"]
+      : ["catalog", "search", "--q", "crc32", "--limit", "3"];
+  const searchRes = runCli(searchArgs, join(ROOT, "src"));
   assert.equal(searchRes.status, 0, searchRes.stdout + searchRes.stderr);
   const searchObj = JSON.parse(searchRes.stdout) as { ok: boolean; matched: number };
   assert.equal(searchObj.ok, true);
