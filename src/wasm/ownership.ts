@@ -220,10 +220,36 @@ function computeReachableCodeIndices(mod: WasmDecodedModule): number[] {
       roots.push(ci);
     }
   };
+  const scanRefFuncs = (insns: readonly WasmInsn[]): void => {
+    for (let i = 0; i < insns.length; i++) {
+      const ins = insns[i] as WasmInsn;
+      if (ins.opcode === 0xd2 && ins.imm.kind === "u32") {
+        addDef(ins.imm.value);
+      }
+    }
+  };
   if (mod.start !== null) addDef(mod.start);
   for (let i = 0; i < mod.exports.length; i++) {
     const ex = mod.exports[i]!;
     if (ex.kind === "func") addDef(ex.index);
+  }
+  // Include all functions referenced in element segments (exported/active/passive funcref tables)
+  for (let i = 0; i < mod.elements.length; i++) {
+    const el = mod.elements[i]!;
+    if (el.funcIndices !== null) {
+      for (let j = 0; j < el.funcIndices.length; j++) {
+        addDef(el.funcIndices[j] as number);
+      }
+    }
+    if (el.initExprs !== null) {
+      for (let j = 0; j < el.initExprs.length; j++) {
+        scanRefFuncs(el.initExprs[j] as WasmInsn[]);
+      }
+    }
+  }
+  // Include any functions referenced in global initializers (`ref.func`)
+  for (let i = 0; i < mod.globals.length; i++) {
+    scanRefFuncs(mod.globals[i]!.init);
   }
   if (roots.length === 0) {
     for (let ci = 0; ci < definedCount; ci++) {
@@ -242,7 +268,7 @@ function computeReachableCodeIndices(mod: WasmDecodedModule): number[] {
     if (body === undefined) continue;
     for (let ii = 0; ii < body.insns.length; ii++) {
       const ins = body.insns[ii] as WasmInsn;
-      if ((ins.opcode === 0x10 || ins.opcode === 0x12) && ins.imm.kind === "u32") {
+      if ((ins.opcode === 0x10 || ins.opcode === 0x12 || ins.opcode === 0xd2) && ins.imm.kind === "u32") {
         const calleeCi = ins.imm.value - importedFuncs;
         if (calleeCi >= 0 && calleeCi < definedCount && !seen.has(calleeCi)) {
           seen.add(calleeCi);

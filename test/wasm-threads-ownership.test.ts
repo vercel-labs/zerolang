@@ -463,4 +463,39 @@ test("P4.4 security & review regressions: typed loop param widening, reachable-o
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+
+  // 5. Security Finding (exported funcref table): a racy non-exported worker reachable ONLY through an exported funcref
+  //    table (active element segment) must be checked and refused by default (never silently skipped!).
+  //    func 0 ("worker", exported): clean (`i32.const 0`)
+  //    func 1 (table-only, NOT exported): plain write to shared_ro (`i32.const 0; i32.const 1; i32.store; i32.const 0`)
+  const tblTypeSec = section(1, [1, 0x60, 1, I32, 1, I32]);
+  const tblFuncSec = section(3, [2, 0, 0]);
+  // table 0: funcref (0x70), limits min=1 max=1 (0x01, 1, 1)
+  const tblSec = section(4, [1, 0x70, 0x01, 1, 1]);
+  const tblMemSec = section(5, [1, 0x03, ...lebU32(1), ...lebU32(1)]);
+  // export "worker" -> func 0, export "tbl" -> table 0 (kind=0x01)
+  const tblExpSec = section(7, [
+    2,
+    6, 0x77, 0x6f, 0x72, 0x6b, 0x65, 0x72, 0x00, 0,
+    3, 0x74, 0x62, 0x6c, 0x01, 0,
+  ]);
+  // element segment: flags=0 (active table 0), offset=i32.const 0 end, 1 func index = [1]
+  const tblElemSec = section(9, [1, 0x00, 0x41, 0x00, 0x0b, 1, 1]);
+  const cleanBody = [0, 0x41, 0x00, 0x0b];
+  const racyBody = [0, 0x41, 0x00, 0x41, 0x01, 0x36, 0x02, 0x00, 0x41, 0x00, 0x0b];
+  const tblCodeSec = section(10, [2, ...lebU32(cleanBody.length), ...cleanBody, ...lebU32(racyBody.length), ...racyBody]);
+  const tblMod = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...tblTypeSec, ...tblFuncSec, ...tblSec, ...tblMemSec, ...tblExpSec, ...tblElemSec, ...tblCodeSec,
+  ];
+  const tblDec = decodeWasmModule(Uint8Array.from(tblMod), { threads: true });
+  assert.equal(tblDec.ok, true, tblDec.ok ? "" : tblDec.message);
+  if (tblDec.ok) {
+    const rTbl = verifyWasmThreadsOwnership(tblDec.module, BASE_OWNERSHIP, WASM32_THREADS_PROFILE);
+    assert.equal(rTbl.ok, false, "racy worker reachable through exported funcref table must be refused");
+    if (!rTbl.ok) {
+      assert.equal(rTbl.code, "ownership-violation");
+      assert.equal(rTbl.funcIndex, 1);
+    }
+  }
 });
