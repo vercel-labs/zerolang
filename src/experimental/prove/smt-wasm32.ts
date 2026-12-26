@@ -2544,7 +2544,8 @@ function stepWasmInsn(
       spanAsserts: callSpanAsserts,
       spanTermCache: new Map<string, string>(),
       ptrSpanCache: new Map<string, { term: string; okSym: string | null }>(),
-      nextSpanId: { n: callSeq * 1024 },
+      nextSpanId: { n: 0 },
+      spanIdPrefix: callTag + "_",
       conditionalPostHavoc: null,
     };
 
@@ -2702,6 +2703,7 @@ type WasmLowerCtx = {
   seenLoads?: Set<string>;
   ptrSpanCache: Map<string, { term: string; okSym: string | null }>;
   nextSpanId: { n: number };
+  spanIdPrefix?: string;
   conditionalPostHavoc: WasmConditionalPostHavoc | null;
 };
 
@@ -2855,7 +2857,7 @@ function internSpanTerm(ctx: WasmLowerCtx, smtSort: string, expr: string, prefix
   const key = smtSort + ":" + expr;
   const hit = ctx.spanTermCache.get(key);
   if (hit !== undefined) return hit;
-  const sym = prefix + "_" + String(ctx.nextSpanId.n);
+  const sym = (ctx.spanIdPrefix ?? "") + prefix + "_" + String(ctx.nextSpanId.n);
   ctx.nextSpanId.n += 1;
   const decl = "(declare-const " + sym + " " + smtSort + ")";
   const eq = "(= " + sym + " " + expr + ")";
@@ -3342,7 +3344,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
         const rawLoad64 = loadMemPostAware(mem, "(bvadd " + base64 + " " + off64 + ")", expr.width, true, postHavoc);
         if (expr.width > 1 && ctx.activeQuants.length === 0) {
           if (ctx.seenLoads === undefined) ctx.seenLoads = new Set<string>();
-          if (ctx.seenLoads.has(rawLoad64) || rawLoad64.length > 512) {
+          if ((ctx.seenLoads.has(rawLoad64) && ctx.termBudget.remaining < MAX_TERM_CHARS / 2) || rawLoad64.length > 4096) {
             return internSpanTerm(ctx, loadSort64, rawLoad64, "wload");
           }
           ctx.seenLoads.add(rawLoad64);
@@ -3397,7 +3399,7 @@ function lowerWasmExprInner(expr: SpecExpr, ctx: WasmLowerCtx): string | null {
       const rawLoad32 = loadMemPostAware(mem, "(bvadd " + base32 + " " + off32 + ")", expr.width, false, postHavoc);
       if (expr.width > 1 && ctx.activeQuants.length === 0) {
         if (ctx.seenLoads === undefined) ctx.seenLoads = new Set<string>();
-        if (ctx.seenLoads.has(rawLoad32) || rawLoad32.length > 512) {
+        if ((ctx.seenLoads.has(rawLoad32) && ctx.termBudget.remaining < MAX_TERM_CHARS / 2) || rawLoad32.length > 4096) {
           return internSpanTerm(ctx, loadSort32, rawLoad32, "wload");
         }
         ctx.seenLoads.add(rawLoad32);
@@ -4457,7 +4459,12 @@ function emitWasmProofVcsImpl(
 
   type LoweredVcTerm = { expr: string; decls: string[]; asserts: string[] };
 
-  function lowerPost(st: WasmSymState, vcBudget: { remaining: number }): LoweredVcTerm | null {
+  function lowerPost(
+    st: WasmSymState,
+    vcBudget: { remaining: number },
+    spanStartId: number = ctxBase.nextSpanId.n,
+    spanIdPrefix?: string,
+  ): LoweredVcTerm | null {
     if (st.loc.kind === "trapped") return { expr: "false", decls: [], asserts: [] };
     const divObls: string[] = [];
     const vcDecls: string[] = [];
@@ -4474,7 +4481,8 @@ function emitWasmProofVcsImpl(
       spanDecls: vcDecls,
       spanAsserts: vcAsserts,
       spanTermCache: new Map<string, string>(ctxBase.spanTermCache),
-      nextSpanId: { n: ctxBase.nextSpanId.n },
+      nextSpanId: { n: spanStartId },
+      spanIdPrefix,
     };
     const clauses: string[] = [];
     for (let i = 0; i < st.trapChecks.length; i++) clauses.push(st.trapChecks[i] as string);
@@ -4955,7 +4963,7 @@ function emitWasmProofVcsImpl(
       const vcSpanId = { n: ctxBase.nextSpanId.n + 100_000 };
       let tag = ex.loc.kind === "trapped" ? "trap" : "ret";
       if (ex.loc.kind === "returned" || ex.loc.kind === "trapped") {
-        const lowered = lowerPost(ex, vcBudget);
+        const lowered = lowerPost(ex, vcBudget, vcSpanId.n, "post_");
         if (lowered !== null) {
           goal = lowered.expr;
           vcDecls = lowered.decls;

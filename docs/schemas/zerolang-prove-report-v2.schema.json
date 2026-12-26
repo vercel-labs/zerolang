@@ -367,6 +367,7 @@
             "PROVED",
             "FUNCTIONAL_PROVED",
             "SIDE_CHANNEL_PROVED",
+            "CONDITIONAL_PROVED",
             "UNPROVED",
             "EMITTED",
             "REFUTED",

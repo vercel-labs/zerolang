@@ -728,3 +728,145 @@ test("security regressions: sealed assumed_callees, callee ret local isolation, 
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("review regressions: caller+callee span_param and loop+postcondition repeated load_u64 avoid SMT redeclaration", () => {
+  const solverCheck = resolveSolver("z3");
+  if (!solverCheck.ok) return;
+
+  const dir = mkdtempSync(join(tmpdir(), "zl-wasm-smt-disjoint-"));
+  try {
+    // 1. Caller + callee both using `span_param`: must not redeclare `wspan_0`
+    //   func 0 ("read_first"): (ptr, len) -> i32 => i32.load8_u(ptr)
+    //   func 1 ("call_first"): (ptr, len) -> i32 => call 0(ptr, len)
+    const types = [1, ...funcType([0x7f, 0x7f], [0x7f])];
+    const funcs = [2, 0, 0];
+    const mem = [1, 0x01, 1, 1];
+    const exps = [
+      3,
+      ...strBytes("memory"), 0x02, 0x00,
+      ...strBytes("read_first"), 0x00, 0x00,
+      ...strBytes("call_first"), 0x00, 0x01,
+    ];
+    const f0 = [0x00, 0x20, 0x00, 0x2d, 0x00, 0x00, 0x0b];
+    const f1 = [0x00, 0x20, 0x00, 0x20, 0x01, 0x10, 0x00, 0x0b];
+    const spanWasm = join(dir, "span_call.wasm");
+    writeFileSync(
+      spanWasm,
+      Uint8Array.from([
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+        ...sec(1, types),
+        ...sec(3, funcs),
+        ...sec(5, mem),
+        ...sec(7, exps),
+        ...sec(10, [2, ...bodyOf(f0), ...bodyOf(f1)]),
+      ]),
+    );
+    const spanSpec = writeJson(dir, "span.spec.json", {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "buf", kind: "ptr", elem: "u8", access: "read", span_param: "len" },
+        { name: "len", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [
+        { op: "uge", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u32", v: 1 } },
+        { op: "ule", a: { op: "param", name: "len" }, b: { op: "lit", sort: "u32", v: 1024 } },
+        { op: "ule", a: { op: "param", name: "buf" }, b: { op: "lit", sort: "u64", v: 4096 } },
+      ],
+      ensures: [
+        { op: "mem_unchanged_all" },
+        {
+          op: "eq",
+          a: { op: "result", name: "r" },
+          b: { op: "zext", target: "u32", x: { op: "load_u8", mem: "pre", ptr: "buf", off: { op: "lit", sort: "u64", v: 0 } } },
+        },
+      ],
+    });
+    const rSpan = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--wasm", spanWasm,
+      "--func", "call_first",
+      "--spec", spanSpec,
+      "--callee", `read_first:${spanSpec}`,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(rSpan.status, 0, rSpan.stdout + rSpan.stderr);
+    assert.equal((JSON.parse(rSpan.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // 2. Loop invariant + postcondition both referencing repeated `load_u64` (triggers `wload_0` in both lpDecls & vcDecls)
+    //   func 0 ("spin_eq"): (ptr, n) -> i32 => while (n > 0) n--; return 0
+    const loopBody = [
+      0x00,
+      0x03, 0x40, // loop (insn 0, offset 0)
+      0x20, 0x01, 0x45, // local.get 1; i32.eqz
+      0x04, 0x40, 0x41, 0x00, 0x0f, 0x0b, // if return 0 end
+      0x20, 0x01, 0x41, 0x01, 0x6b, 0x21, 0x01, // local1 = local1 - 1
+      0x0c, 0x00, // br 0
+      0x0b, // end loop
+      0x41, 0x00, // i32.const 0
+      0x0b,
+    ];
+    const loopWasm = join(dir, "loop_load64.wasm");
+    writeFileSync(
+      loopWasm,
+      Uint8Array.from([
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+        ...sec(1, types),
+        ...sec(3, [1, 0]),
+        ...sec(5, mem),
+        ...sec(7, [2, ...strBytes("memory"), 0x02, 0x00, ...strBytes("spin_eq"), 0x00, 0x00]),
+        ...sec(10, [1, ...bodyOf(loopBody)]),
+      ]),
+    );
+    const load64Expr = { op: "load_u64", mem: "post", ptr: "buf", off: { op: "lit", sort: "u64", v: 0 } };
+    const loopSpec = writeJson(dir, "loop_load64.spec.json", {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "buf", kind: "ptr", elem: "u8", access: "read", fixed_span: 8 },
+        { name: "n", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [{ op: "ule", a: { op: "param", name: "buf" }, b: { op: "lit", sort: "u64", v: 4096 } }],
+      ensures: [
+        { op: "mem_unchanged_all" },
+        { op: "eq", a: load64Expr, b: load64Expr },
+        { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 0 } },
+      ],
+    });
+    const loopHints = writeJson(dir, "loop_load64.proof.json", {
+      schema: "zerolang-proof-hints-v1",
+      target: "wasm32",
+      reg_bindings: { buf: "local0", n: "local1" },
+      ret_bindings: { r: "ret0" },
+      invariants: [
+        {
+          offset: 1,
+          expr: {
+            op: "and",
+            args: [
+              { op: "mem_unchanged_all" },
+              { op: "eq", a: load64Expr, b: load64Expr },
+            ],
+          },
+          ranking: { op: "reg", name: "local1" },
+        },
+      ],
+    });
+    const rLoop = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--wasm", loopWasm,
+      "--func", "spin_eq",
+      "--spec", loopSpec,
+      "--hints", loopHints,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(rLoop.status, 0, rLoop.stdout + rLoop.stderr);
+    assert.equal((JSON.parse(rLoop.stdout) as { verdict: string }).verdict, "PROVED");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
