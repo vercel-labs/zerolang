@@ -263,9 +263,9 @@ export function checkTrustedPosixCatalogTree(
       }
       if (lst.isDirectory()) {
         stack.push({ dir: child, depth: frame.depth + 1 });
-      } else if (!lst.isFile()) {
-        return { ok: false, path: child, reason: "is neither a regular file nor a directory" };
       }
+      // Unmanifested special files (e.g. FIFOs) are never opened by `readContainedRegularFile`;
+      // if one is listed in `manifest.files`, `readContainedRegularFile` rejects it fail-closed.
     }
   }
   return { ok: true };
