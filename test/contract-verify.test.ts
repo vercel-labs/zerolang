@@ -440,6 +440,8 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
    * `zero catalog verify` proves them against their own contract. */
   { id: "geom-arm64/mesh_aabb", code: "non-monotone-back-edge" },
   { id: "geom-arm64/mesh_smooth_normals", code: "non-monotone-back-edge" },
+  { id: "geom-arm64/mesh_tangents_accum", code: "non-monotone-back-edge" },
+  { id: "geom-arm64/mesh_tangents_ortho", code: "non-monotone-back-edge" },
   { id: "geom/bvh_build_sah", code: "capacity-overflow" },
   { id: "geom/bvh_traverse", code: "capacity-overflow" },
   { id: "geom/grid_traverse", code: "capacity-overflow" },
