@@ -901,12 +901,15 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
           };
     const wasmWorkBudget: WasmWorkBudget = { remaining: MAX_MODULE_VERIFY_WORK };
     const decodedModuleOut: { module: WasmDecodedModule | null } = { module: null };
+    const hasWasmDataRanges = project.file.ranges.some((r) => r.kind === "data");
     const wasmRes = verifyWasmModuleLeaf(project.app, {
       profile: checked.profile,
       waiverChecker: wasmWaiverChecker,
       memorySubRegions: effectiveSubRegions,
       workBudget: wasmWorkBudget,
-      decodedModuleOut,
+      decodedModuleOut: hasWasmDataRanges ? decodedModuleOut : undefined,
+      // Never cache around data-range validation (`verifyWasmDataRange` must run live with `decodedModuleOut`).
+      verifyCache: hasWasmDataRanges ? null : (options.verifyCache ?? null),
     });
     if (wasmRes.ok === false) {
       wasmFailure = wasmRes;

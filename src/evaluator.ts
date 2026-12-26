@@ -2415,7 +2415,23 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     }
     const bytes: number[] = [];
     for (let i = 0; i < read.bytes.length; i++) bytes.push(read.bytes[i] as number);
-    const result = verifyWasmModuleLeaf(bytes, builtModuleOpts.options);
+    const wasmCacheDirArg = flagValue(args, "--cache-dir");
+    const wasmFull = args.indexOf("--full") >= 0;
+    const wasmVerifyCache = createVerifyCacheCapability({
+      command: "verify-wasm-leaf",
+      full: wasmFull,
+      cacheDir: wasmCacheDirArg,
+      toolVersion: VERSION,
+    });
+    let result: ReturnType<typeof verifyWasmModuleLeaf>;
+    try {
+      result = verifyWasmModuleLeaf(bytes, {
+        ...builtModuleOpts.options,
+        verifyCache: wasmVerifyCache,
+      });
+    } finally {
+      wasmVerifyCache?.flush();
+    }
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     return result.ok ? EXIT_OK : EXIT_REJECTED;
   }
