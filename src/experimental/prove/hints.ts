@@ -727,6 +727,44 @@ function inlineHintLetsWithBudget(
       if (!value.ok) return value;
       return { ok: true, expr: { op: "vec_broadcast_eq", reg: expr.reg, value: value.expr } };
     }
+    case "fp_bin": {
+      const a = inlineHintLetsWithBudget(expr.a, letMap, budget);
+      if (!a.ok) return a;
+      const b = inlineHintLetsWithBudget(expr.b, letMap, budget);
+      if (!b.ok) return b;
+      return { ok: true, expr: { op: "fp_bin", fpOp: expr.fpOp, sort: expr.sort, rm: expr.rm, a: a.expr, b: b.expr } };
+    }
+    case "fp_fma": {
+      const a = inlineHintLetsWithBudget(expr.a, letMap, budget);
+      if (!a.ok) return a;
+      const b = inlineHintLetsWithBudget(expr.b, letMap, budget);
+      if (!b.ok) return b;
+      const c = inlineHintLetsWithBudget(expr.c, letMap, budget);
+      if (!c.ok) return c;
+      return { ok: true, expr: { op: "fp_fma", sort: expr.sort, rm: expr.rm, a: a.expr, b: b.expr, c: c.expr } };
+    }
+    case "fp_un": {
+      const x = inlineHintLetsWithBudget(expr.x, letMap, budget);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "fp_un", fpOp: expr.fpOp, sort: expr.sort, rm: expr.rm, x: x.expr } };
+    }
+    case "fp_cmp": {
+      const a = inlineHintLetsWithBudget(expr.a, letMap, budget);
+      if (!a.ok) return a;
+      const b = inlineHintLetsWithBudget(expr.b, letMap, budget);
+      if (!b.ok) return b;
+      return { ok: true, expr: { op: "fp_cmp", cmpOp: expr.cmpOp, sort: expr.sort, a: a.expr, b: b.expr } };
+    }
+    case "fp_pred": {
+      const x = inlineHintLetsWithBudget(expr.x, letMap, budget);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "fp_pred", pred: expr.pred, sort: expr.sort, x: x.expr } };
+    }
+    case "fp_cast": {
+      const x = inlineHintLetsWithBudget(expr.x, letMap, budget);
+      if (!x.ok) return x;
+      return { ok: true, expr: { op: "fp_cast", kind: expr.kind, fromSort: expr.fromSort, toSort: expr.toSort, rm: expr.rm, x: x.expr } };
+    }
   }
 }
 

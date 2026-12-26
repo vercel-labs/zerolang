@@ -26,6 +26,7 @@
  * prints the annotation as `authorComment`, separate from anything a decoder says.
  */
 import {
+  commentIndex,
   parseHexSource,
   type ParseError,
   type ParsedHexLine,
@@ -125,6 +126,164 @@ function readAnnotation(annotation: string): Annotation {
 
 function withoutCarriageReturn(text: string): string {
   return text.endsWith("\r") ? text.slice(0, text.length - 1) : text;
+}
+
+/**
+ * Returns the byte end offset of a leading ELF64 little-endian header + program-header
+ * table (`max(64, e_phoff + e_phentsize * e_phnum)`), or `0` when `bytes` does not start
+ * with a valid ELF64 LE header.
+ *
+ * Used by `lint`, `lint-offsets`, and `fmt` so whole-image ELF `.hex` files do not have
+ * their ELF header and program headers decoded as machine instructions when the author did
+ * not wrap them in an explicit `; data:` / `; code:` pair.
+ */
+type ElfHeaderSpan = { readonly start: number; readonly end: number };
+
+/**
+ * Returns the exact byte ranges of a leading ELF64 little-endian file header (`[0, 64)`) and,
+ * if valid and within `bytes.length`, its program-header table (`[e_phoff, e_phoff + e_phentsize * e_phnum)`).
+ * Unlike a single `[0, phdrEnd)` prefix, executable code placed between byte 64 and a later
+ * program-header table is NEVER swallowed.
+ */
+export function elfHeaderDataRanges(bytes: readonly number[]): ElfHeaderSpan[] {
+  if (bytes.length < 64) return [];
+  if (
+    (bytes[0] as number) !== 0x7f ||
+    (bytes[1] as number) !== 0x45 ||
+    (bytes[2] as number) !== 0x4c ||
+    (bytes[3] as number) !== 0x46
+  ) {
+    return [];
+  }
+  // ELFCLASS64 (2), ELFDATA2LSB (1), EV_CURRENT (1)
+  if ((bytes[4] as number) !== 2 || (bytes[5] as number) !== 1 || (bytes[6] as number) !== 1) {
+    return [];
+  }
+  const spans: ElfHeaderSpan[] = [{ start: 0, end: 64 }];
+  const phOffLo =
+    ((bytes[32] as number) |
+      ((bytes[33] as number) << 8) |
+      ((bytes[34] as number) << 16) |
+      ((bytes[35] as number) << 24)) >>>
+    0;
+  const phOffHi =
+    ((bytes[36] as number) |
+      ((bytes[37] as number) << 8) |
+      ((bytes[38] as number) << 16) |
+      ((bytes[39] as number) << 24)) >>>
+    0;
+  const phEntSize = (bytes[54] as number) | ((bytes[55] as number) << 8);
+  const phNum = (bytes[56] as number) | ((bytes[57] as number) << 8);
+  if (phOffHi === 0 && phOffLo >= 64 && phEntSize === 56 && phNum >= 1 && phNum <= 64) {
+    const end = phOffLo + phEntSize * phNum;
+    if (end <= bytes.length) {
+      if (phOffLo === 64) {
+        // Coalesce contiguous ELF header [0, 64) + program-header table [64, end) into one span
+        // so source lines crossing byte 64 are still classified as ELF header data.
+        spans[0] = { start: 0, end };
+      } else {
+        spans.push({ start: phOffLo, end });
+      }
+    }
+  }
+  return spans;
+}
+
+/**
+ * Returns the end offset of a contiguous leading ELF64 little-endian header + immediately
+ * following program-header table (`e_phoff === 64`), or `64` for a valid ELF64 header whose
+ * program headers sit later, or `0` for non-ELF files.
+ */
+export function elfHeaderPrefixEnd(bytes: readonly number[]): number {
+  const spans = elfHeaderDataRanges(bytes);
+  if (spans.length === 0) return 0;
+  return (spans[0] as ElfHeaderSpan).end;
+}
+
+function lineInsideElfHeaderRanges(startByte: number, endByte: number, spans: readonly ElfHeaderSpan[]): boolean {
+  for (let i = 0; i < spans.length; i++) {
+    const sp = spans[i] as ElfHeaderSpan;
+    if (startByte >= sp.start && endByte <= sp.end) return true;
+  }
+  return false;
+}
+
+/**
+ * Computes for each 1-based source line whether the author has placed an explicit `; code:`
+ * marker currently in effect (not superseded by a subsequent `; data:` marker).
+ */
+function explicitCodeLinesOf(sourceLines: readonly string[]): boolean[] {
+  const out: boolean[] = new Array<boolean>(sourceLines.length + 1);
+  let explicitCode = false;
+  for (let i = 0; i < sourceLines.length; i++) {
+    const raw = sourceLines[i] as string;
+    const ci = commentIndex(raw);
+    const comment = ci >= 0 ? raw.slice(ci + 1).trim() : "";
+    if (comment.length > 0) {
+      const ann = readAnnotation(comment);
+      if (ann.marker === "code") explicitCode = true;
+      else if (ann.marker === "data") explicitCode = false;
+    }
+    out[i + 1] = explicitCode;
+  }
+  return out;
+}
+
+/**
+ * Returns a view of `map` in which lines lying wholly inside an ELF64 LE file header (`[0, 64)`)
+ * or program-header table (`[e_phoff, e_phoff + e_phentsize * e_phnum)`) have `spanKind: "data"`,
+ * unless the author explicitly marked them with `; code:`.
+ * Lines outside those exact structures (including code placed before a trailing program-header
+ * table, and non-ELF files) are returned completely unchanged.
+ */
+export function withElfHeaderData(map: ByteSourceMap): ByteSourceMap {
+  const spans = elfHeaderDataRanges(map.bytes);
+  if (spans.length === 0) return map;
+  const explicitCode = explicitCodeLinesOf(map.sourceLines);
+  let changed = false;
+  for (let i = 0; i < map.lines.length; i++) {
+    const rec = map.lines[i] as SourceLine;
+    if (
+      rec.spanKind !== "data" &&
+      explicitCode[rec.line] !== true &&
+      lineInsideElfHeaderRanges(rec.startByte, rec.endByte, spans)
+    ) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return map;
+  const lines: SourceLine[] = [];
+  for (let i = 0; i < map.lines.length; i++) {
+    const rec = map.lines[i] as SourceLine;
+    if (
+      rec.spanKind !== "data" &&
+      explicitCode[rec.line] !== true &&
+      lineInsideElfHeaderRanges(rec.startByte, rec.endByte, spans)
+    ) {
+      lines.push({
+        file: rec.file,
+        line: rec.line,
+        startByte: rec.startByte,
+        endByte: rec.endByte,
+        spanKind: "data",
+        rulerOffset: rec.rulerOffset,
+        label: rec.label,
+        comment: rec.comment,
+        rawText: rec.rawText,
+      });
+    } else {
+      lines.push(rec);
+    }
+  }
+  return {
+    file: map.file,
+    bytes: map.bytes,
+    wordOrder: map.wordOrder,
+    wordOrderLine: map.wordOrderLine,
+    lines,
+    sourceLines: map.sourceLines,
+  };
 }
 
 /**

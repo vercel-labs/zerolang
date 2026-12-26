@@ -24,7 +24,8 @@
       "host_arch": "aarch64",
       "workflow": "portable-host-abi",
       "shell": "bash",
-      "description": "Portable host-abi workflow hosted on macOS Apple Silicon (treatment arm)"
+      "non_inferiority_isas": ["aarch64"],
+      "description": "Portable host-abi workflow hosted on macOS Apple Silicon (treatment arm; native-ISA non-inferiority over aarch64 while x86_64 still enforces Pass@3 >= 0.80 and all hard invariants)"
     },
     "W": {
       "role": "treatment",
@@ -32,6 +33,7 @@
       "host_arch": "x86_64",
       "workflow": "portable-host-abi",
       "shell": "posix-bash",
+      "non_inferiority_isas": ["x86_64", "aarch64"],
       "description": "Portable host-abi workflow hosted on Windows x64 with pinned POSIX-compatible shell supporting && (treatment arm)"
     }
   },
