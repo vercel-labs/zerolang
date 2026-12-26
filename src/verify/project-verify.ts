@@ -52,6 +52,7 @@ import {
   verifyElf,
   type AuthoredRange,
   type CatalogRange,
+  type DataRange,
   type ElfCetPolicy,
   type ElfLayout,
   type ElfVerifyResult,
@@ -215,6 +216,29 @@ function authenticatedRangeRecords(
   }
   if (projectCatalogCount !== receiptCatalogById.size) {
     return new Map<string, RangeRecord>();
+  }
+
+  // Treat any range label (`kind`) change or range-table structural change as an edit that
+  // invalidates cached verdicts so every range is re-checked from scratch.
+  const receiptById = new Map<string, RangeRecord>();
+  for (let i = 0; i < receipt.ranges.length; i++) {
+    const rr = receipt.ranges[i]!;
+    receiptById.set(rr.range_id, rr);
+  }
+  if (project.file.ranges.length !== receipt.ranges.length) {
+    return new Map<string, RangeRecord>();
+  }
+  for (let i = 0; i < project.file.ranges.length; i++) {
+    const range = project.file.ranges[i]!;
+    const rr = receiptById.get(range.range_id);
+    if (rr === undefined) {
+      return new Map<string, RangeRecord>();
+    }
+    const projectKind = range.kind === "data" ? "data" : "code";
+    const receiptKind = rr.kind === "data" ? "data" : "code";
+    if (projectKind !== receiptKind) {
+      return new Map<string, RangeRecord>();
+    }
   }
 
   for (let i = 0; i < receipt.ranges.length; i++) {
@@ -385,9 +409,18 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
   let derivedSyscalls: string[] = [];
   if (!isWasmTarget(project.file.target) && hasElfMagic(project.app)) {
     const authored: AuthoredRange[] = [];
+    const dataRanges: DataRange[] = [];
     for (let i = 0; i < project.file.ranges.length; i++) {
       const r = project.file.ranges[i]!;
-      if (r.kind === "data") continue;
+      if (r.kind === "data") {
+        dataRanges.push({
+          range_id: r.range_id,
+          file_offset: r.file_offset,
+          capacity: r.capacity,
+          used_length: r.used_length,
+        });
+        continue;
+      }
       authored.push({
         range_id: r.range_id,
         file_offset: r.file_offset,
@@ -426,6 +459,7 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     elfResult = verifyElf(project.app, {
       ranges: authored,
       catalog: verifiedCatalogRanges,
+      dataRanges,
       pinnedCatalog,
       layout: effectiveLayout,
       arch,
@@ -677,12 +711,97 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     for (let i = 0; i < project.file.ranges.length; i++) {
       const range = project.file.ranges[i]!;
       if (range.kind === "data") {
+        // A native data range is excluded from instruction decoding only when a verified ELF64
+        // image proves its full capacity lies strictly outside every executable PT_LOAD page
+        // and unreachable by e_entry or any control flow.
+        if (!hasElfMagic(project.app)) {
+          const msg = "data ranges require a verified ELF64 image proving they lie outside all executable segments";
+          failureFacts.push({
+            range_id: range.range_id,
+            ok: false,
+            code: "data-range-unproved",
+            offset: range.file_offset,
+            message: msg,
+          });
+          rangeSummaries.push({
+            range_id: range.range_id,
+            kind: "data",
+            ok: false,
+            code: "data-range-unproved",
+            message: msg,
+            cached: false,
+            waived_by: null,
+            bytes: range.used_length,
+            offset: range.file_offset,
+          });
+          verifiedCount += 1;
+          continue;
+        }
+        if (elfResult === null || elfResult.ok === false) {
+          const code = elfResult !== null ? elfResult.code : "data-range-unproved";
+          const msg = elfResult !== null ? elfResult.message : "data range could not be proven non-executable";
+          const off = elfResult !== null ? elfResult.offset : range.file_offset;
+          failureFacts.push({
+            range_id: range.range_id,
+            ok: false,
+            code,
+            offset: off,
+            message: msg,
+          });
+          rangeSummaries.push({
+            range_id: range.range_id,
+            kind: "data",
+            ok: false,
+            code,
+            message: msg,
+            cached: false,
+            waived_by: null,
+            bytes: range.used_length,
+            offset: off,
+          });
+          verifiedCount += 1;
+          continue;
+        }
+        const dataEnd = range.file_offset + range.capacity;
+        if (dataEnd > project.app.length) {
+          const msg =
+            "declares " + String(range.capacity) + " bytes at offset " +
+            String(range.file_offset) + ", ending at " + String(dataEnd) +
+            ", past the image's " + String(project.app.length) + " bytes";
+          failureFacts.push({
+            range_id: range.range_id,
+            ok: false,
+            code: "image-truncated",
+            offset: range.file_offset,
+            message: msg,
+          });
+          rangeSummaries.push({
+            range_id: range.range_id,
+            kind: "data",
+            ok: false,
+            code: "image-truncated",
+            message: msg,
+            cached: false,
+            waived_by: null,
+            bytes: project.app.length > range.file_offset ? project.app.length - range.file_offset : 0,
+            offset: range.file_offset,
+          });
+          verifiedCount += 1;
+          continue;
+        }
+        failureFacts.push({
+          range_id: range.range_id,
+          ok: true,
+          code: "verified",
+          offset: null,
+          message: "proven non-executable ELF data range",
+        });
         rangeSummaries.push({
           range_id: range.range_id,
           kind: "data",
           ok: true,
           code: "verified",
-          message: "non-executable data range",
+          message: "proven non-executable ELF data range",
           cached: false,
           waived_by: null,
           bytes: range.used_length,

@@ -9,10 +9,11 @@ const ROOT = join(import.meta.dirname, "..");
 const CLI = join(ROOT, "src", "cli.ts");
 
 function runCli(args: readonly string[]): { status: number; stdout: string; stderr: string } {
-  const res = spawnSync(process.execPath, [CLI, ...args], {
-    cwd: ROOT,
-    encoding: "utf8",
-  });
+  const zeroBin = process.env.ZERO_BIN;
+  const res =
+    zeroBin !== undefined && zeroBin.length > 0
+      ? spawnSync(zeroBin, args, { cwd: ROOT, encoding: "utf8" })
+      : spawnSync(process.execPath, [CLI, ...args], { cwd: ROOT, encoding: "utf8" });
   return { status: res.status ?? 1, stdout: res.stdout ?? "", stderr: res.stderr ?? "" };
 }
 
@@ -234,6 +235,167 @@ test("project-range publishes revisions for subsequent writes and receipts bind 
     assert.ok(blob !== undefined);
     assert.equal(blob.cached, false, "recorded data range must never be served from verification cache as code");
     assert.equal(blob.ok, false, "unverified zero bytes flipped from data to code must fail verification");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("security regression: project-range checks accepted base bytes/metadata and statically verifies before publishing", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-proj-sec1-"));
+  try {
+    // 1a. Tampering with live `app` bytes (injecting unverified syscall `0f 05`) must be refused with stale-base
+    const pApp = join(dir, "tamper-app");
+    assert.equal(
+      runCli(["create", pApp, "--range", "main:0:64", "--leaf", "b8 01 00 00 00 c3"]).status,
+      0,
+    );
+    const badApp = Buffer.from(readFileSync(join(pApp, "app")));
+    badApp[0] = 0x0f;
+    badApp[1] = 0x05;
+    badApp[2] = 0xc3;
+    writeFileSync(join(pApp, "app"), badApp);
+    const rApp = runCli([
+      "project-range", "--project", pApp,
+      "--add", "pad", "--offset", "64", "--capacity", "32", "--kind", "data", "--no-compact",
+    ]);
+    assert.equal(rApp.status, 1, "tampered app must not be published by project-range");
+    assert.equal((JSON.parse(rApp.stdout) as { code: string }).code, "stale-base");
+
+    // 1b. Tampering with project.json range metadata (relabelling main to data) must be refused with receipt-untrusted
+    const pMeta = join(dir, "tamper-meta");
+    assert.equal(
+      runCli(["create", pMeta, "--range", "main:0:64", "--leaf", "b8 01 00 00 00 c3"]).status,
+      0,
+    );
+    const pf = JSON.parse(readFileSync(join(pMeta, "project.json"), "utf8")) as {
+      ranges: Array<{ range_id: string; kind?: string }>;
+    };
+    pf.ranges[0]!.kind = "data";
+    writeFileSync(join(pMeta, "project.json"), JSON.stringify(pf, null, 2) + "\n", "utf8");
+    const rMeta = runCli([
+      "project-range", "--project", pMeta,
+      "--add", "pad", "--offset", "64", "--capacity", "32", "--kind", "data", "--no-compact",
+    ]);
+    assert.equal(rMeta.status, 1, "tampered project.json metadata must not be published by project-range");
+    assert.equal((JSON.parse(rMeta.stdout) as { code: string }).code, "receipt-untrusted");
+
+    // 1c. Tampering with intent.md must be refused with receipt-untrusted
+    const pIntent = join(dir, "tamper-intent");
+    assert.equal(
+      runCli(["create", pIntent, "--range", "main:0:64", "--leaf", "b8 01 00 00 00 c3"]).status,
+      0,
+    );
+    writeFileSync(join(pIntent, "intent.md"), "# Tampered intent\n", "utf8");
+    const rIntent = runCli([
+      "project-range", "--project", pIntent,
+      "--add", "pad", "--offset", "64", "--capacity", "32", "--kind", "data", "--no-compact",
+    ]);
+    assert.equal(rIntent.status, 1, "tampered intent.md must not be published by project-range");
+    assert.equal((JSON.parse(rIntent.stdout) as { code: string }).code, "receipt-untrusted");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("security regression: data ranges must be proven non-executable and relabelling is checked as an edit", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-proj-sec2-"));
+  try {
+    // 2a. ELF64 data range overlapping a PF_X segment (or its executable page) must fail closed in verify and verify-elf
+    const code = [0xb8, 0xe7, 0x00, 0x00, 0x00, 0x31, 0xff, 0x0f, 0x05]; // mov eax, 231; xor edi, edi; syscall
+    const codeOff = 0x1000;
+    const vaddrBase = 0x400000;
+    const headerBytes = 64 + 56 * 3;
+    const execSegSize = 32; // [0x1000, 0x1020): 9 bytes code + 23 bytes 0xCC trap padding
+    const elfBytes = [
+      0x7f, 0x45, 0x4c, 0x46, 0x02, 0x01, 0x01, 0x00, 0, 0, 0, 0, 0, 0, 0, 0,
+      ...u16le(2), ...u16le(62), ...u32le(1),
+      ...u64le(vaddrBase + codeOff), ...u64le(64), ...u64le(0), ...u32le(0),
+      ...u16le(64), ...u16le(56), ...u16le(3), ...u16le(0), ...u16le(0), ...u16le(0),
+      // PT_LOAD 0: PF_R header
+      ...u32le(1), ...u32le(4), ...u64le(0), ...u64le(vaddrBase), ...u64le(vaddrBase),
+      ...u64le(headerBytes), ...u64le(headerBytes), ...u64le(0x1000),
+      // PT_LOAD 1: PF_R|PF_X code
+      ...u32le(1), ...u32le(5), ...u64le(codeOff), ...u64le(vaddrBase + codeOff), ...u64le(vaddrBase + codeOff),
+      ...u64le(execSegSize), ...u64le(execSegSize), ...u64le(0x1000),
+      // PT_GNU_STACK (NX)
+      ...u32le(0x6474e551), ...u32le(6), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(0), ...u64le(16),
+      ...new Array<number>(codeOff - headerBytes).fill(0),
+      ...code,
+      ...new Array<number>(execSegSize - code.length).fill(0xcc),
+    ];
+    const pExecData = join(dir, "elf-exec-data");
+    assert.equal(
+      runCli([
+        "create", pExecData,
+        "--abi", "zerolang-module-v1",
+        "--range", `elf_hdr:0:${String(headerBytes)}:data`,
+        "--range", `entry:${String(codeOff)}:${String(code.length)}`,
+        "--range", `hidden_in_rx:${String(codeOff + 16)}:16:data`,
+        "--leaf", "31 c0 c3",
+        "--allow-syscalls", "exit_group",
+      ]).status,
+      0,
+    );
+    const pfExec = JSON.parse(readFileSync(join(pExecData, "project.json"), "utf8")) as {
+      ranges: Array<{ range_id: string; used_length: number }>;
+    };
+    pfExec.ranges[1]!.used_length = code.length;
+    writeFileSync(join(pExecData, "project.json"), JSON.stringify(pfExec, null, 2) + "\n", "utf8");
+    writeFileSync(join(pExecData, "app"), Buffer.from(elfBytes));
+
+    const vExec = runCli(["verify", "--project", pExecData, "--layout", "standalone", "--no-compact"]);
+    assert.equal(vExec.status, 1, "data range overlapping PF_X segment must fail verify");
+    assert.equal((JSON.parse(vExec.stdout) as { code: string }).code, "data-range-executable");
+
+    const vElfExec = runCli(["verify-elf", "--elf", join(pExecData, "app"), "--project", pExecData, "--layout", "standalone"]);
+    assert.equal(vElfExec.status, 1, "data range overlapping PF_X segment must fail verify-elf");
+    assert.equal((JSON.parse(vElfExec.stdout) as { code: string }).code, "data-range-executable");
+
+    // 2b. Non-ELF raw image cannot exclude bytes via kind: "data" in verify
+    const pRaw = join(dir, "raw-data");
+    assert.equal(
+      runCli(["create", pRaw, "--range", "main:0:64", "--leaf", "b8 01 00 00 00 c3"]).status,
+      0,
+    );
+    assert.equal(
+      runCli(["project-range", "--project", pRaw, "--add", "blob", "--offset", "64", "--capacity", "32", "--kind", "data"]).status,
+      0,
+    );
+    const vRaw = runCli(["verify", "--project", pRaw, "--no-compact"]);
+    assert.equal(vRaw.status, 1, "non-ELF image with data range must fail closed in verify");
+    assert.equal((JSON.parse(vRaw.stdout) as { code: string }).code, "data-range-unproved");
+
+    // 2c. Editing a non-ELF data range to hold unverified non-zero bytes (0f 05) must fail closed
+    const eRaw = runCli([
+      "edit", "--project", pRaw,
+      "--range", "blob", "--offset", "0",
+      "--expected", "00 00", "--new", "0f 05",
+      "--no-compact",
+    ]);
+    assert.equal(eRaw.status, 1, "editing non-zero bytes into non-ELF data range must fail closed");
+    assert.equal((JSON.parse(eRaw.stdout) as { code: string }).code, "data-range-unproved");
+
+    // 2d. Relabelling an executable range to data must invalidate cache and fail verify + edit
+    const pRelabel = join(dir, "relabel-exec");
+    assert.equal(
+      runCli(["create", pRelabel, "--range", "main:0:64", "--range", "helper:64:64", "--leaf", "b8 01 00 00 00 c3"]).status,
+      0,
+    );
+    const pfRel = JSON.parse(readFileSync(join(pRelabel, "project.json"), "utf8")) as {
+      ranges: Array<{ range_id: string; kind?: string }>;
+    };
+    pfRel.ranges[0]!.kind = "data";
+    writeFileSync(join(pRelabel, "project.json"), JSON.stringify(pfRel, null, 2) + "\n", "utf8");
+    const vRel = runCli(["verify", "--project", pRelabel, "--no-compact"]);
+    assert.equal(vRel.status, 1, "relabelling executable range to data must fail verify");
+    const vRelObj = JSON.parse(vRel.stdout) as { ok: boolean; ranges: Array<{ range_id: string; ok: boolean; cached: boolean }> };
+    assert.equal(vRelObj.ok, false);
+    assert.equal(vRelObj.ranges.find((r) => r.range_id === "helper")?.cached, false, "relabelling must invalidate verification cache");
+
+    // 2e. Creating a project with only data ranges must fail closed
+    const pOnlyData = join(dir, "only-data");
+    const cOnlyData = runCli(["create", pOnlyData, "--range", "blob:0:64:data", "--leaf", "31 c0 c3"]);
+    assert.notEqual(cOnlyData.status, 0, "create with no code range must be refused");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

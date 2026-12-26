@@ -481,12 +481,22 @@ export type CatalogRange = {
   side_effect_class: string;
 };
 
+/** One declared non-executable data range (ELF header, rodata, etc.) proven outside all PF_X segments. */
+export type DataRange = {
+  range_id: string;
+  file_offset: number;
+  capacity: number;
+  used_length: number;
+};
+
 export type ElfLayout = "envelope" | "standalone";
 export type ElfCetPolicy = "optional" | "required";
 
 export type ElfVerifyOptions = {
   ranges?: readonly AuthoredRange[];
   catalog?: readonly CatalogRange[];
+  /** Declared non-executable data ranges that must lie strictly outside every executable PT_LOAD page. */
+  dataRanges?: readonly DataRange[];
   /**
    * `envelope` (default) requires the pinned v1 startup envelope (`ENVELOPE_VA` for `ET_EXEC`,
    * `PIE_ENVELOPE_VA` or `PIE_CET_ENVELOPE_VA` for static PIE `ET_DYN`) and `e_entry` at that
@@ -2201,6 +2211,49 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
       null,
       "range layout",
     );
+  }
+
+  const dataRanges = options.dataRanges ?? [];
+  if (dataRanges.length > MAX_ELF_RANGES) {
+    return refuse(
+      "elf-region",
+      "declared data range count exceeds the " + String(MAX_ELF_RANGES) + "-range bound",
+      null,
+      "range layout",
+    );
+  }
+  for (const dr of dataRanges) {
+    if (seenIds.has(dr.range_id)) {
+      return refuse("elf-region", "range id " + dr.range_id + " is declared twice", null, "range layout");
+    }
+    seenIds.add(dr.range_id);
+    if (dr.file_offset < 0 || dr.capacity <= 0 || dr.used_length < 0 || dr.used_length > dr.capacity) {
+      return refuse("elf-region", "data range " + dr.range_id + " has invalid bounds", null, "range layout");
+    }
+    const drStart = dr.file_offset;
+    const drEnd = dr.file_offset + dr.capacity;
+    if (drEnd > image.length) {
+      return refuse(
+        "image-truncated",
+        "data range " + dr.range_id + " ends at " + String(drEnd) + ", past the image's " + String(image.length) + " bytes",
+        drStart,
+        "range layout",
+      );
+    }
+    for (const seg of executable) {
+      const segPageStart = Math.floor(seg.fileOffset / arch.pageBytes) * arch.pageBytes;
+      const segPageEnd = Math.ceil((seg.fileOffset + seg.fileSize) / arch.pageBytes) * arch.pageBytes;
+      if (drStart < segPageEnd && segPageStart < drEnd) {
+        return refuse(
+          "data-range-executable",
+          "data range " + dr.range_id + " [" + String(drStart) + ", " + String(drEnd) +
+            ") overlaps executable PT_LOAD segment " + String(seg.index) +
+            " page range [" + String(segPageStart) + ", " + String(segPageEnd) + ")",
+          drStart,
+          "data range non-executability",
+        );
+      }
+    }
   }
 
   if (layout === "standalone") {
