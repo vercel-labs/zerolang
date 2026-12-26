@@ -22,6 +22,8 @@ export const MAX_SCHED_WORKERS = 4096;
 export const MAX_SCHED_CORES = 1024;
 export const MAX_SCHED_CPU_ID = 4095;
 export const MAX_SCHED_COLLISIONS = 4096;
+export const MAX_RUNNABLE_WAITERS_PER_CORE = 64;
+export const MAX_OVERLAP_CHECKS = 500_000;
 export const MAX_SCHED_WARNINGS = 256;
 export const MAX_COMM_LEN = 64;
 export const DEFAULT_STALL_THRESHOLD_US = 1000;
@@ -643,9 +645,13 @@ export function analyzeSchedEvents(
     w.waitCpu = newCpu;
     if (newCpu !== null) {
       const newC = getCore(newCpu);
-      if (newC !== null) newC.runnableWaiters.add(w.tid);
+      if (newC !== null && (newC.runnableWaiters.has(w.tid) || newC.runnableWaiters.size < MAX_RUNNABLE_WAITERS_PER_CORE)) {
+        newC.runnableWaiters.add(w.tid);
+      }
     }
   };
+
+  let overlapChecks = 0;
 
   for (let i = 0; i < events.length; i++) {
     const ev = events[i] as SchedEvent;
@@ -709,17 +715,22 @@ export function analyzeSchedEvents(
           }
         }
         // Attribute exact per-slice overlap [max(waitCpuSinceNs, prevRunStart), ev.tsNs] to every
-        // worker currently waiting on this core's runqueue while `prevW` occupied the core.
-        for (const waitTid of coreAcc.runnableWaiters) {
-          if (waitTid === prevW.tid) continue;
-          const ww = workers.get(waitTid);
-          if (ww === undefined || ww.state !== "runnable") continue;
-          const overlapStart = ww.waitCpuSinceNs > prevRunStart ? ww.waitCpuSinceNs : prevRunStart;
-          const overlapNs = ev.tsNs - overlapStart;
-          if (overlapNs > 0) {
-            const isPreempt = prevRunnable && nextW !== null && nextW.tid === waitTid;
-            if (isPreempt) nextPreemptionCredited = true;
-            recordCollision(ev.cpu, prevW.tid, waitTid, overlapNs, isPreempt);
+        // worker currently waiting on this core's runqueue while `prevW` occupied the core,
+        // bounded by MAX_RUNNABLE_WAITERS_PER_CORE and MAX_OVERLAP_CHECKS to prevent O(N*W) DoS.
+        if (overlapChecks < MAX_OVERLAP_CHECKS) {
+          for (const waitTid of coreAcc.runnableWaiters) {
+            overlapChecks++;
+            if (overlapChecks > MAX_OVERLAP_CHECKS) break;
+            if (waitTid === prevW.tid) continue;
+            const ww = workers.get(waitTid);
+            if (ww === undefined || ww.state !== "runnable") continue;
+            const overlapStart = ww.waitCpuSinceNs > prevRunStart ? ww.waitCpuSinceNs : prevRunStart;
+            const overlapNs = ev.tsNs - overlapStart;
+            if (overlapNs > 0) {
+              const isPreempt = prevRunnable && nextW !== null && nextW.tid === waitTid;
+              if (isPreempt) nextPreemptionCredited = true;
+              recordCollision(ev.cpu, prevW.tid, waitTid, overlapNs, isPreempt);
+            }
           }
         }
         coreAcc.workerTids.add(prevW.tid);

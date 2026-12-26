@@ -263,3 +263,32 @@ test("sched-diag regression: runnable migration splits contention accurately bet
   assert.equal(srcCol.contention_ns, 1500);
   assert.equal(dstCol.contention_ns, 1500);
 });
+
+test("sched-diag security: bounded waiter-overlap work prevents O(N*W) blowup under adversarial traces", () => {
+  const events: Array<Record<string, unknown>> = [
+    { ts_ns: 0, cpu: 0, event: "switch", prev_pid: 0, prev_comm: "swapper/0", prev_state: "R", next_pid: 1, next_comm: "w-1" },
+  ];
+  for (let tid = 3; tid <= 300; tid++) {
+    events.push({ ts_ns: tid, cpu: 0, event: "wakeup", pid: tid, comm: "w-" + String(tid), target_cpu: 0 });
+  }
+  for (let s = 0; s < 500; s++) {
+    const prev = s % 2 === 0 ? 1 : 2;
+    const next = s % 2 === 0 ? 2 : 1;
+    events.push({
+      ts_ns: 1000 + s * 100,
+      cpu: 0,
+      event: "switch",
+      prev_pid: prev,
+      prev_comm: "w-" + String(prev),
+      prev_state: "R",
+      next_pid: next,
+      next_comm: "w-" + String(next),
+    });
+  }
+  const parsed = parseSchedTrace(JSON.stringify({ schema: SCHED_TRACE_JSON_SCHEMA, events }));
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  const rep = analyzeSchedEvents(parsed.events, parsed.format);
+  assert.equal(rep.has_same_core_collision, true);
+  assert.ok(rep.core_collisions.length <= 4096);
+});
