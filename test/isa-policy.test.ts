@@ -13,20 +13,25 @@ import { decodeArm64WithOracle } from "../src/verify/oracle-arm64.ts";
 import { compareWithOracle, crossCheck } from "../src/verify/cross-check.ts";
 import { compareWithArm64Oracle, crossCheckArm64 } from "../src/verify/cross-check-arm64.ts";
 import { verifyLeaf, verifyLeafWithStates } from "../src/verify/index.ts";
+import { verifyLeafIr } from "../src/verify/shadow-ir.ts";
 import {
   AVX2_PROFILE,
   AVX512_PROFILE,
+  FUNC_V2_PROFILE,
+  FUNC_V3_PROFILE,
   LEAF_PROFILE,
   SIMD_PROFILE,
   profileById,
   profileVerdictFor,
 } from "../src/verify/isa-profile.ts";
 import {
+  FUNC_ARM64_V2_PROFILE,
   LEAF_ARM64_PROFILE,
   NEON_ARM64_PROFILE,
   arm64ProfileById,
   arm64ProfileVerdictFor,
 } from "../src/verify/isa-arm64.ts";
+import { DEFAULT_LIMITS, runGuest } from "../src/host/guest-exec.ts";
 import { AARCH64_ARCH, X86_64_ARCH } from "../src/arch/descriptor.ts";
 import { profileForAbiForArch } from "../src/arch/dispatch.ts";
 import {
@@ -333,14 +338,24 @@ test("side-channel DOITM fix refuses secret popcnt/bextr/bzhi and allows public 
     assert.equal(publicDoitm.ok, true, `${op.name} on public under doitm must pass: ${publicDoitm.ok ? "" : publicDoitm.message}`);
   }
 
-  // Pre-lookup ctEligible gate rejects non-eligible forms (e.g. bswap)
+  // Pre-lookup ctEligible gate rejects non-eligible forms (e.g. xadd), while bswap is now
+  // admitted in zerolang-func-v3 and CT-eligible under x86_64-doitm-v2.
+  const xaddDec = decodeLeaf(hexBytes("48 0f c1 c0 c3"));
+  assert.equal(xaddDec.ok, true);
+  if (xaddDec.ok) {
+    const xaddForm = xaddDec.insns[0]!;
+    assert.equal(deriveX64FormKeyFromDecoded(xaddForm), "base:xadd:reg");
+    assert.equal(lookupX64FormPolicy(xaddForm)?.ctEligible, false);
+    assert.equal(isX64FormCtEligible(xaddForm), false);
+  }
   const bswapDec = decodeLeaf(hexBytes("48 0f c8 c3"));
   assert.equal(bswapDec.ok, true);
   if (bswapDec.ok) {
     const bswapForm = bswapDec.insns[0]!;
     assert.equal(deriveX64FormKeyFromDecoded(bswapForm), "base:bswap:reg");
-    assert.equal(lookupX64FormPolicy(bswapForm)?.ctEligible, false);
-    assert.equal(isX64FormCtEligible(bswapForm), false);
+    assert.equal(lookupX64FormPolicy(bswapForm)?.verifyProfileMin, "zerolang-func-v3");
+    assert.equal(lookupX64FormPolicy(bswapForm)?.ctEligible, true);
+    assert.equal(isX64FormCtEligible(bswapForm), true);
   }
 });
 
@@ -651,5 +666,187 @@ test("inter-routine calls enforce feature-set containment and CLI/contract valid
     assert.equal(okCli.status, 0, okCli.stdout + okCli.stderr);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("zerolang-func-v3 branches cleanly above func-v2 and admits 32/64-bit bswap without altering frozen v1/v2 profiles", () => {
+  // Non-linear lattice order: func-v3 dominates leaf-v1 and func-v2, is incomparable with simd-v1..avx512-v1.
+  assert.equal(profileAdmits("zerolang-func-v3", "zerolang-func-v3"), true);
+  assert.equal(profileAdmits("zerolang-func-v3", "zerolang-func-v2"), true);
+  assert.equal(profileAdmits("zerolang-func-v3", "zerolang-leaf-v1"), true);
+  assert.equal(profileAdmits("zerolang-func-v2", "zerolang-func-v3"), false);
+  assert.equal(profileAdmits("zerolang-simd-v1", "zerolang-func-v3"), false);
+  assert.equal(profileAdmits("zerolang-avx2-v1", "zerolang-func-v3"), false);
+  assert.equal(profileAdmits("zerolang-avx512-v1", "zerolang-func-v3"), false);
+  assert.equal(profileAdmits("zerolang-func-v3", "zerolang-simd-v1"), false);
+  assert.equal(profileById("zerolang-func-v3")?.id, "zerolang-func-v3");
+  assert.equal(profileForAbiForArch(X86_64_ARCH, "zerolang-func-v3")?.id, "zerolang-func-v3");
+
+  // 32-bit `bswap eax; ret` (`0f c8 c3`) and 64-bit `bswap rax; ret` (`48 0f c8 c3`):
+  // refused by every frozen v1/v2 profile, accepted by FUNC_V3_PROFILE in both verifyLeaf and verifyLeafIr.
+  for (const hex of ["0f c8 c3", "48 0f c8 c3"]) {
+    const bytes = hexBytes(hex);
+    for (const frozen of [LEAF_PROFILE, FUNC_V2_PROFILE, SIMD_PROFILE, AVX2_PROFILE, AVX512_PROFILE]) {
+      const ref = verifyLeaf(bytes, frozen);
+      assert.equal(ref.ok, false, `${hex} must stay refused on frozen ${frozen.id}`);
+      assert.equal(ref.code, "opcode-not-allowed");
+    }
+    const okLeaf = verifyLeaf(bytes, FUNC_V3_PROFILE);
+    assert.equal(okLeaf.ok, true, `${hex} must verify on zerolang-func-v3: ${okLeaf.code}: ${okLeaf.message}`);
+    const okIr = verifyLeafIr(bytes, FUNC_V3_PROFILE);
+    assert.equal(okIr.ok, true, `${hex} must verify in shadow IR: ${okIr.code}: ${okIr.message}`);
+  }
+
+  // Constant 32-bit `mov eax, 0x12345678; bswap eax; ret` folds to exact 0x78563412 in both verifiers.
+  const constBswap = hexBytes("b8 78 56 34 12 0f c8 c3");
+  const cState = verifyLeafWithStates(constBswap, FUNC_V3_PROFILE);
+  assert.equal(cState.ok, true, cState.result.message);
+  if (!cState.ok) return;
+  const retState = cState.states[cState.states.length - 1]!;
+  assert.deepEqual(retState.regs[0]?.tag, "int");
+  if (retState.regs[0]?.tag === "int") {
+    assert.equal(retState.regs[0].lo, 0x78563412);
+    assert.equal(retState.regs[0].hi, 0x78563412);
+  }
+  const cIr = verifyLeafIr(constBswap, FUNC_V3_PROFILE);
+  assert.equal(cIr.ok, true, cIr.message);
+
+  // 16-bit `66 0f c8 c3` (`bswap ax`) stays refused even under zerolang-func-v3.
+  const bad16 = verifyLeaf(hexBytes("66 0f c8 c3"), FUNC_V3_PROFILE);
+  assert.equal(bad16.ok, false);
+  assert.equal(bad16.code, "opcode-not-allowed");
+});
+
+test("zerolang-func-arm64-v2 branches cleanly above leaf-arm64-v1 and admits 32/64-bit adc/adcs/sbc/sbcs/ngc/ngcs with exact execution", () => {
+  const words = (ws: readonly number[]): number[] => {
+    const out: number[] = [];
+    for (const w of ws) out.push(w & 0xff, (w >>> 8) & 0xff, (w >>> 16) & 0xff, (w >>> 24) & 0xff);
+    return out;
+  };
+
+  // Non-linear AArch64 lattice: func-arm64-v2 dominates leaf-arm64-v1 without altering frozen v1 profiles.
+  assert.equal(profileAdmits("zerolang-func-arm64-v2", "zerolang-leaf-arm64-v1"), true);
+  assert.equal(profileAdmits("zerolang-func-arm64-v2", "zerolang-func-arm64-v2"), true);
+  assert.equal(profileAdmits("zerolang-func-arm64-v2", "zerolang-neon-arm64-v1"), false);
+  assert.equal(profileAdmits("zerolang-leaf-arm64-v1", "zerolang-func-arm64-v2"), false);
+  assert.equal(profileAdmits("zerolang-neon-arm64-v1", "zerolang-func-arm64-v2"), false);
+  assert.equal(arm64ProfileById("zerolang-func-arm64-v2")?.id, "zerolang-func-arm64-v2");
+  assert.equal(profileForAbiForArch(AARCH64_ARCH, "zerolang-func-arm64-v2")?.id, "zerolang-func-arm64-v2");
+  assert.equal(profileAllowsVector("zerolang-func-arm64-v2"), false);
+  assert.equal(minCpuLevelForProfile("zerolang-func-arm64-v2"), "armv8-a");
+
+  // All 6 carry ops (both 64-bit and 32-bit encodings):
+  //   adc x0, x1, x2  (0x9a020020) | adc w0, w1, w2  (0x1a020020)
+  //   adcs x0, x1, x2 (0xba020020) | adcs w0, w1, w2 (0x3a020020)
+  //   sbc x0, x1, x2  (0xda020020) | sbc w0, w1, w2  (0x5a020020)
+  //   sbcs x0, x1, x2 (0xfa020020) | sbcs w0, w1, w2 (0x7a020020)
+  //   ngc x0, x2      (0xda0203e0) | ngc w0, w2      (0x5a0203e0)
+  //   ngcs x0, x2     (0xfa0203e0) | ngcs w0, w2     (0x7a0203e0)
+  const carrySamples: readonly { name: string; word: number; is32: boolean }[] = [
+    { name: "adc64", word: 0x9a020020, is32: false },
+    { name: "adc32", word: 0x1a020020, is32: true },
+    { name: "adcs64", word: 0xba020020, is32: false },
+    { name: "adcs32", word: 0x3a020020, is32: true },
+    { name: "sbc64", word: 0xda020020, is32: false },
+    { name: "sbc32", word: 0x5a020020, is32: true },
+    { name: "sbcs64", word: 0xfa020020, is32: false },
+    { name: "sbcs32", word: 0x7a020020, is32: true },
+    { name: "ngc64", word: 0xda0203e0, is32: false },
+    { name: "ngc32", word: 0x5a0203e0, is32: true },
+    { name: "ngcs64", word: 0xfa0203e0, is32: false },
+    { name: "ngcs32", word: 0x7a0203e0, is32: true },
+  ];
+
+  for (const sample of carrySamples) {
+    // Establish flags (`cmp x1, x2`), run carry op, `ret`.
+    const bytes = words([0xeb02003f, sample.word, 0xd65f03c0]);
+    const dec = decodeArm64Leaf(bytes);
+    assert.equal(dec.ok, true, `${sample.name} must decode`);
+    if (dec.ok) {
+      assert.equal(crossCheckArm64(bytes, dec.insns).ok, true, `${sample.name} oracle cross-check failed`);
+      const pol = lookupArm64FormPolicy(dec.insns[1]!);
+      assert.ok(pol !== null && pol.verifyProfileMin === "zerolang-func-arm64-v2" && pol.proveExact && pol.ctEligible);
+      const vLeaf = arm64ProfileVerdictFor("zerolang-leaf-arm64-v1", dec.insns[1]!);
+      assert.equal(vLeaf.ok, false);
+      if (!vLeaf.ok) assert.equal(vLeaf.requiredProfile, "zerolang-func-arm64-v2");
+      const vNeon = arm64ProfileVerdictFor("zerolang-neon-arm64-v1", dec.insns[1]!);
+      assert.equal(vNeon.ok, false);
+      if (!vNeon.ok) assert.equal(vNeon.requiredProfile, "zerolang-func-arm64-v2");
+    }
+    // Frozen v1 profiles MUST still refuse all 6 carry ops.
+    for (const frozen of [LEAF_ARM64_PROFILE, NEON_ARM64_PROFILE]) {
+      const ref = verifyLeaf(bytes, frozen);
+      assert.equal(ref.ok, false, `${sample.name} must stay refused on ${frozen.id}`);
+      assert.equal(ref.code, "opcode-not-allowed");
+    }
+    // `zerolang-func-arm64-v2` admits all 6 in both primary and shadow-IR verifiers.
+    const okLeaf = verifyLeafWithStates(bytes, FUNC_ARM64_V2_PROFILE);
+    assert.equal(okLeaf.ok, true, `${sample.name} must verify on zerolang-func-arm64-v2: ${okLeaf.result.code}: ${okLeaf.result.message}`);
+    if (okLeaf.ok) {
+      const retX0 = okLeaf.states[okLeaf.states.length - 1]!.regs[0]!;
+      assert.equal(retX0.tag, sample.is32 ? "int" : "top");
+    }
+    const okIr = verifyLeafIr(bytes, FUNC_ARM64_V2_PROFILE);
+    assert.equal(okIr.ok, true, `${sample.name} must verify in shadow IR: ${okIr.code}: ${okIr.message}`);
+  }
+
+  // Negative: forbidden platform register `x18` in `adc x18, x0, x1` (0x9a010012) still fails closed.
+  const x18Adc = words([0xeb01001f, 0x9a010012, 0xd65f03c0]);
+  const x18Res = verifyLeaf(x18Adc, FUNC_ARM64_V2_PROFILE);
+  assert.equal(x18Res.ok, false);
+  assert.equal(x18Res.code, "opcode-not-allowed");
+
+  // Negative: NEON instruction (`fadd d0, d0, d1`) stays refused under `zerolang-func-arm64-v2`.
+  const neonInFunc = words([0x1e612800, 0xd65f03c0]);
+  const neonRes = verifyLeaf(neonInFunc, FUNC_ARM64_V2_PROFILE);
+  assert.equal(neonRes.ok, false);
+  assert.equal(neonRes.code, "opcode-not-allowed");
+
+  // End-to-end 128-bit add-with-carry (`adds` + `adc`) execution via AArch64 emulator:
+  // computes `(hi0 + hi1 + carry(lo0 + lo1)) mod 2^64` from 32-byte input `[x0, x0 + 32)`.
+  const u128AddHi = words([
+    0xf100803f, // cmp x1, #32
+    0x54000103, // b.lo zero (-> +32 = 0x24)
+    0xf9400002, // ldr x2, [x0, #0]   (lo0)
+    0xf9400403, // ldr x3, [x0, #8]   (hi0)
+    0xf9400804, // ldr x4, [x0, #16]  (lo1)
+    0xf9400c05, // ldr x5, [x0, #24]  (hi1)
+    0xab040046, // adds x6, x2, x4    (sets PSTATE.C on carry!)
+    0x9a050060, // adc x0, x3, x5     (hi0 + hi1 + C)
+    0xd65f03c0, // ret
+    0xd2800000, // zero: mov x0, #0
+    0xd65f03c0, // ret
+  ]);
+  const vU128 = verifyLeaf(u128AddHi, FUNC_ARM64_V2_PROFILE);
+  assert.equal(vU128.ok, true, `u128 adds+adc must verify: ${vU128.code}: ${vU128.message}`);
+  const carryInput = Uint8Array.from([
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, // lo0 = 2^64 - 1
+    0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // hi0 = 5
+    0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // lo1 = 1 (carries!)
+    0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // hi1 = 7 -> expected 5 + 7 + 1 = 13
+  ]);
+  const noCarryInput = Uint8Array.from([
+    0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // lo0 = 16
+    0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // hi0 = 5
+    0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // lo1 = 32 (no carry)
+    0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // hi1 = 7 -> expected 12
+  ]);
+  for (const [inp, want] of [[carryInput, "13"], [noCarryInput, "12"]] as const) {
+    const run = runGuest({
+      code: Uint8Array.from(u128AddHi),
+      stdin: inp,
+      targetArch: "linux-aarch64",
+      profileId: "zerolang-func-arm64-v2",
+      limits: DEFAULT_LIMITS,
+      trace: false,
+      maxSteps: 0,
+      requireNamespaces: false,
+      unverified: false,
+      breakOffsets: [],
+      watchpoints: [],
+    });
+    assert.equal(run.error, "");
+    assert.equal(run.run.ok, true);
+    assert.equal(run.run.resultDec, want);
   }
 });

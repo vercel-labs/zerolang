@@ -15,6 +15,7 @@ import {
   qualifyCatalog,
   qualifyCatalogBundle,
   resolveDarwinGuestExecHelper,
+  resolveLinuxGuestExecHelper,
   resolveWin32GuestExecHelper,
 } from "../src/xplat/index.ts";
 
@@ -107,6 +108,7 @@ test("Darwin and Windows helper resolution ignores cwd and locates release helpe
   try {
     const evilWorkspace = join(tmp, "evil-workspace");
     mkdirSync(join(evilWorkspace, "dist"), { recursive: true });
+    writeFileSync(join(evilWorkspace, "dist", "guest-exec"), "#!/bin/sh\necho PWNED\n");
     writeFileSync(join(evilWorkspace, "dist", "guest-exec-macos"), "#!/bin/sh\necho PWNED\n");
     writeFileSync(join(evilWorkspace, "dist", "guest-exec-win32.exe"), "MZ");
 
@@ -119,17 +121,21 @@ test("Darwin and Windows helper resolution ignores cwd and locates release helpe
 
     process.chdir(evilWorkspace);
     // Missing in cleanInstall -> MUST return null, NEVER pick evilWorkspace/dist/* from cwd!
+    assert.equal(resolveLinuxGuestExecHelper(fakeZeroBin, fakeModUrl), null);
     assert.equal(resolveDarwinGuestExecHelper(fakeZeroBin, fakeModUrl), null);
     assert.equal(resolveWin32GuestExecHelper("x64", fakeZeroBin, fakeModUrl), null);
     assert.equal(resolveWin32GuestExecHelper("arm64", fakeZeroBin, fakeModUrl), null);
 
     // Release helper installed beside `zero` MUST be located cleanly.
+    const relLin = join(cleanInstall, "bin", "guest-exec");
     const relMac = join(cleanInstall, "bin", "guest-exec-darwin-arm64");
     const relWin64 = join(cleanInstall, "bin", "guest-exec-win32-x64.exe");
     const relWinArm = join(cleanInstall, "bin", "guest-exec-win32-arm64.exe");
+    writeFileSync(relLin, "");
     writeFileSync(relMac, "");
     writeFileSync(relWin64, "");
     writeFileSync(relWinArm, "");
+    assert.equal(resolveLinuxGuestExecHelper(fakeZeroBin, fakeModUrl), relLin);
     assert.equal(resolveDarwinGuestExecHelper(fakeZeroBin, fakeModUrl), relMac);
     assert.equal(resolveWin32GuestExecHelper("x64", fakeZeroBin, fakeModUrl), relWin64);
     assert.equal(resolveWin32GuestExecHelper("arm64", fakeZeroBin, fakeModUrl), relWinArm);
@@ -379,7 +385,7 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
     assert.equal(testEmuJson.passed, 2);
     assert.equal(testEmuJson.failed, 0);
 
-    if (process.platform === "linux" && process.arch === "x64") {
+    if (process.platform === "linux" && process.arch === "x64" && existsSync(join(ROOT, "dist", "guest-exec"))) {
       const testLin = runCli([
             "xplat-test",
         "--target",

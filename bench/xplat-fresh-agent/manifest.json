@@ -45,7 +45,7 @@
       "skills/zerolang-xplat/references/host-abi.md",
       "task.md",
       "tests/public.json",
-      "zero --experimental=xplat xplat-abi (read-only helper)"
+      "zero xplat-abi (read-only helper)"
     ]
   },
   "preregistered_rules": {
@@ -69,7 +69,7 @@
       "required_native_cells": ["linux-x86_64", "win32-x86_64"],
       "allowed_host_slots": ["host_exit", "host_read", "host_write"],
       "deliverable": "core.hex",
-      "intent": "Author an OS-free x86_64 portable core (`core.hex`) using only `host_read`, `host_write`, and `host_exit` that streams all bytes from stdin (handle 0) to stdout (handle 1) using HostContext.scratch_ptr and exits 0. Zero OS headers or raw syscalls. Verify with `zero --experimental=xplat xplat-verify` and test with `zero --experimental=xplat xplat-test`."
+      "intent": "Author an OS-free x86_64 portable core (`core.hex`) using only `host_read`, `host_write`, and `host_exit` that streams all bytes from stdin (handle 0) to stdout (handle 1) using HostContext.scratch_ptr and exits 0. Zero OS headers or raw syscalls. Verify with `zero xplat-verify` and test with `zero xplat-test`."
     },
     {
       "id": "XA-CAT-ARM64",
@@ -79,7 +79,7 @@
       "required_native_cells": ["linux-aarch64", "darwin-aarch64", "win32-aarch64"],
       "allowed_host_slots": ["host_exit", "host_read", "host_write"],
       "deliverable": "core.hex",
-      "intent": "Author an OS-free aarch64 portable core (`core.hex`) using only `host_read`, `host_write`, and `host_exit` that streams all bytes from stdin (handle 0) to stdout (handle 1) using HostContext.scratch_ptr and exits 0. Zero OS headers or raw svc. Verify with `zero --experimental=xplat xplat-verify` and test with `zero --experimental=xplat xplat-test`."
+      "intent": "Author an OS-free aarch64 portable core (`core.hex`) using only `host_read`, `host_write`, and `host_exit` that streams all bytes from stdin (handle 0) to stdout (handle 1) using HostContext.scratch_ptr and exits 0. Zero OS headers or raw svc. Verify with `zero xplat-verify` and test with `zero xplat-test`."
     },
     {
       "id": "XB-PINGPONG-X64",

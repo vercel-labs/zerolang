@@ -354,6 +354,7 @@ export {
   XPLAT_CLI_EXIT_OK,
   XPLAT_CLI_EXIT_REFUSED,
   XPLAT_CLI_EXIT_USAGE,
+  resolveLinuxGuestExecHelper,
   runXplatAbiCommand,
   runXplatPackCommand,
   runXplatQualifyCommand,

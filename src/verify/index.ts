@@ -13,7 +13,8 @@
 import { createHash } from "node:crypto";
 
 import { DEFAULT_ARCH, archById, type ArchDescriptor } from "../arch/descriptor.ts";
-import { crossCheckForArch, decodeForArch, profileVerdictForArch } from "../arch/dispatch.ts";
+import { crossCheckForArch, profileVerdictForArch } from "../arch/dispatch.ts";
+import { decodeSpanMemoized, type SpanDecodeOptions } from "./span-decode-memo.ts";
 import type { DecodedInsn } from "../arch/insn.ts";
 import type { RoutineContract } from "../catalog/schema.ts";
 import { toHex } from "./bytes.ts";
@@ -24,7 +25,7 @@ import type { FlowState, ForeignAbiVerifyContext } from "./domain.ts";
 import type { CallContext, CallTarget } from "./calls.ts";
 import type { Disagreement } from "./cross-check.ts";
 import type { JumpTableContext } from "./jump-tables.ts";
-import { FUNC_V2_PROFILE, LEAF_PROFILE, SIMD_PROFILE, profileById, type LeafProfile } from "./isa-profile.ts";
+import { FUNC_V2_PROFILE, FUNC_V3_PROFILE, LEAF_PROFILE, SIMD_PROFILE, profileById, type LeafProfile } from "./isa-profile.ts";
 import { profileScope, type ProfileScope } from "./isa-policy.ts";
 import type { HexLine, WordOrder } from "./parse-hex.ts";
 import { byteReversedWord, wordOrderMessage } from "./decode-arm64.ts";
@@ -135,6 +136,7 @@ export function verifyLeafWithStates(
    * in standalone layout. Any syscall outside this set (or when null) is refused fail-closed.
    */
   allowedSyscalls: AllowedRangeSyscalls | null = null,
+  decodeOptions: SpanDecodeOptions | null = null,
 ): VerifyLeafWithStatesResult {
   // The profile's size limit is checked before anything else: an oversized buffer is
   // refused without hashing it, decoding it, or walking it against the allowlist.
@@ -200,7 +202,13 @@ export function verifyLeafWithStates(
 
   const arch: ArchDescriptor = archById(profile.target) ?? DEFAULT_ARCH;
 
-  const decoded = decodeForArch(arch, bytes);
+  const decoded = decodeSpanMemoized(
+    decodeOptions?.decodeMemo,
+    arch,
+    decodeOptions?.spanOffset ?? null,
+    bytes,
+    base.leaf.sha256,
+  );
   if (decoded.ok === false) {
     if (arch.id === "linux-aarch64") {
       const reversed = byteReversedWord(bytes, decoded.offset);
@@ -240,13 +248,14 @@ export function verifyLeafWithStates(
   for (const insn of decoded.insns) {
     const verdict = profileVerdictForArch(arch, profile.id, insn);
     if (verdict.ok === false) {
-      // AArch64 `adr` and `br` are admitted ONLY when a JumpTableContext is present and
-      // `verifyStructure` certifies every `br` (and its backing `adr`) as a read-only
-      // constant jump table; `x18` references are still refused immediately.
+      // AArch64 `adr`/`adrp` and `br` are admitted ONLY when a JumpTableContext is present and
+      // `verifyStructure` certifies every `br` (and its backing `adr`/`adrp+add`) as a read-only
+      // constant jump table or every standalone `adr`/`adrp+add` into a verified read-only region;
+      // `x18` references are still refused immediately.
       const deferArm64JumpTable =
         arch.id === "linux-aarch64" &&
         jumpTableCtx !== null &&
-        ((insn.opClass === "adr" && insn.opName === "adr" && insn.dstReg !== "x18") ||
+        ((insn.opClass === "adr" && (insn.opName === "adr" || insn.opName === "adrp") && insn.dstReg !== "x18") ||
           (insn.opClass === "jmp_indirect" && insn.opName === "br" && insn.srcReg !== "x18"));
       if (deferArm64JumpTable) {
         continue;
@@ -414,6 +423,7 @@ export function verifyLeaf(
   jumpTableCtx: JumpTableContext | null = null,
   abiCtx: ForeignAbiVerifyContext | null = null,
   allowedSyscalls: AllowedRangeSyscalls | null = null,
+  decodeOptions: SpanDecodeOptions | null = null,
 ): VerifyResult {
   return verifyLeafWithStates(
     bytes,
@@ -426,9 +436,10 @@ export function verifyLeaf(
     jumpTableCtx,
     abiCtx,
     allowedSyscalls,
+    decodeOptions,
   ).result;
 }
 
-export { LEAF_PROFILE, FUNC_V2_PROFILE, SIMD_PROFILE, profileById };
+export { LEAF_PROFILE, FUNC_V2_PROFILE, FUNC_V3_PROFILE, SIMD_PROFILE, profileById };
 export { contractEntryState, spanInterval, limitValue, MAX_LENGTH_VARS } from "./contract-check.ts";
 export type { LeafProfile, LeafFacts, DecodedInsn, Disagreement, CallContext, CallTarget, HexLine, SourceTargets };

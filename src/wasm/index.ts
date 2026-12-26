@@ -1,5 +1,6 @@
 /** Public exports for the wasm32 target, profile, slot, and WASI preview1 definitions. */
 export {
+  WASM32_KERNEL_MAX_MEMORY_PAGES,
   WASM64_BROWSER_MAX_MEMORY_PAGES,
   WASM64_SPEC_MAX_PAGES_HI,
   WASM64_SPEC_MAX_PAGES_LO,
@@ -50,6 +51,28 @@ export {
 } from "./types.ts";
 
 export {
+  BROWSER_HOST_IMPORTS_SCHEMA,
+  MAX_BROWSER_HOST_IMPORTS,
+  MAX_DECLARED_HOST_SPANS,
+  MAX_HOST_IMPORTS_FILE_BYTES,
+  browserHostImportMatchesSignature,
+  buildHostImportAssumptions,
+  findBrowserHostImport,
+  parseBrowserHostImportsJson,
+  wrapBoundedBrowserHostCallback,
+  type BoundedBrowserCallback,
+  type BoundedHostSpanView,
+  type BrowserHostImportAssumption,
+  type BrowserHostImportSpec,
+  type BrowserHostMemorySpan,
+  type HostMemoryEffect,
+  type HostReentryEffect,
+  type HostSpanAccess,
+  type HostStateEffect,
+  type ParseHostImportsResult,
+} from "./host-imports.ts";
+
+export {
   WASI_FIXTURE_FD,
   WASI_FIXTURE_PATH,
   WASI_PREVIEW1_ALLOWED_NAMES,
@@ -87,6 +110,8 @@ export {
   WASM32_BROWSER_THREADS_TARGET,
   WASM32_CORE_TARGET,
   WASM32_CORE_THREADS_TARGET,
+  WASM32_KERNEL_PROFILE,
+  WASM32_KERNEL_THREADS_PROFILE,
   WASM32_LEAF_PROFILE,
   WASM32_SIMD_PROFILE,
   WASM32_THREADS_PROFILE,
@@ -104,12 +129,14 @@ export {
   WASM_ARCH_ENTRIES,
   WASM_PROFILES,
   WASM_TARGET_DESCRIPTORS,
+  isBrowserHostImportsProfile,
   isWasm32Target,
   isWasm64Profile,
   isWasm64Target,
   isWasmTarget,
   isWasmThreadsProfile,
   isWasmThreadsTarget,
+  resolveEffectiveAllowMemoryGrow,
   validateWasmImportForProfile,
   validateWasmMemoryLimits,
   validateWasmTargetAndAbi,

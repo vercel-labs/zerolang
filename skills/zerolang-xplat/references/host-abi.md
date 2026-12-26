@@ -14,8 +14,7 @@ Run `zero xplat-abi` (or `xplat-abi --slot <name|index>`) to print live offsets 
 | `+32` | `envp_ptr` | `u64` | Pointer to `envc` `KEY=VAL` UTF-8 string pointers |
 | `+40` | `scratch_ptr` | `u64` | Base of writable 64 KiB core scratch buffer |
 | `+48` | `scratch_len` | `u64` | `65536` (`0x10000`) |
-| `+56` | `os_id` | `u32` | `1=linux`, `2=darwin`, `3=win32` |
-| `+60` | `isa_id` | `u32` | `1=x86_64`, `2=aarch64` |
+| `+56` | `reserved` | `u64` | Reserved (`0` in v1) |
 
 ## Relative 112 KiB VM map
 

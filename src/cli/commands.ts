@@ -124,6 +124,7 @@ import {
 } from "../templates/templates.ts";
 import {
   catalogRangesFor,
+  createCatalogSnapshotRegistry,
   envelopeEntryPlacementProblem,
   catalogRoot,
   leafAbiProblem,
@@ -861,7 +862,8 @@ export function verifyRangesScoped(
       }
     }
   }
-  const placed = placementTargets(app, ranges);
+  const catalogRegistry = createCatalogSnapshotRegistry();
+  const placed = placementTargets(app, ranges, catalogRegistry);
   if (placed.ok === false) {
     return {
       refusal: {
@@ -882,7 +884,7 @@ export function verifyRangesScoped(
       if (range.catalog === undefined) {
         continue;
       }
-      const resolved = resolveBundle(range.catalog);
+      const resolved = resolveBundle(range.catalog, catalogRegistry);
       if (resolved.ok === false) {
         return {
           refusal: {
@@ -1183,7 +1185,7 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
         return { ok: false, status: EXIT_REJECTED };
       }
       if (target === TARGET) {
-        usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1");
+        usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-func-v3, zerolang-simd-v1, zerolang-module-v1");
       } else {
         usageError(bounds.message);
       }
