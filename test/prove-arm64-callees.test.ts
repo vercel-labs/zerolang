@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseAndValidateSpec } from "../src/experimental/prove/schema.ts";
@@ -1440,6 +1440,110 @@ test("Security Review finding (b): AArch64 interprocedural proof checks callee m
       "--no-cache",
     ]);
     assert.equal(manifestRes.status, 0, `prove-all with 5-field contract callee must pass: ${manifestRes.stdout}${manifestRes.stderr}`);
+
+    // Security Review regression (LOW): an in-root directory (or symlink to one) whose resolved
+    // realpath contains ':' or '|' MUST be refused in `prove-all` callee manifest entries so
+    // delimiter injection cannot smuggle an outside hints/contract path past root containment.
+    if (process.platform !== "win32") {
+      const outsideHints = join(tmpdir(), `zerolang-outside-hints-${String(process.pid)}.json`);
+      const colonSub = join(dir, `0:${outsideHints.replace(/\//g, "_")}`);
+      const pipeSub = join(dir, "0|pipe_inject");
+      const linkColon = join(dir, "safe_link_colon");
+      const linkPipe = join(dir, "safe_link_pipe");
+      try {
+        writeFileSync(outsideHints, JSON.stringify({ schema: "zerolang-hints-v1" }), "utf8");
+        const stubSpec = JSON.stringify({
+          schema: "zerolang-spec-v1",
+          stack_bytes: 0,
+          params: [{ name: "x", kind: "int", sort: "u64" }],
+          returns: [{ name: "r", sort: "u64" }],
+          requires: [],
+          ensures: [
+            { op: "mem_unchanged_all" },
+            { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 1 } } },
+          ],
+        });
+        for (const sub of [colonSub, pipeSub]) {
+          mkdirSync(sub, { recursive: true });
+          writeFileSync(join(sub, "c.hex"), "00 04 00 91\nc0 03 5f d6\n", "utf8");
+          writeFileSync(join(sub, "c.spec.json"), stubSpec, "utf8");
+        }
+        symlinkSync(colonSub, linkColon);
+        symlinkSync(pipeSub, linkPipe);
+        for (const [label, linkName, expectedCode] of [
+          ["colon", "safe_link_colon", "prove-all-path-escape"],
+          ["pipe", "safe_link_pipe", "prove-all-manifest-invalid"],
+        ] as const) {
+          const evilManifest = join(dir, `prove-all-${label}-inject.json`);
+          writeFileSync(
+            evilManifest,
+            JSON.stringify({
+              schema: "zerolang-prove-all-manifest-v1",
+              targets: [
+                {
+                  id: `${label}_inject`,
+                  target: "linux-aarch64",
+                  hex: "bounded-caller.hex",
+                  offset: "0",
+                  length: "16",
+                  spec: "bounded-caller.spec.json",
+                  smt_only: true,
+                  callees: [`16:${linkName}/c.hex:${linkName}/c.spec.json`],
+                },
+              ],
+            }),
+            "utf8",
+          );
+          const evilRes = runProve(["prove-all", "--manifest", evilManifest, "--solver", solver, "--no-cache"]);
+          assert.notEqual(evilRes.status, 0, `callee resolved path containing ${label} must be refused`);
+          const evilJson = JSON.parse(evilRes.stdout) as { ok: boolean; code: string; message: string };
+          assert.equal(evilJson.ok, false);
+          assert.equal(evilJson.code, expectedCode);
+          if (expectedCode === "prove-all-manifest-invalid") {
+            assert.match(evilJson.message, /forbidden delimiter/);
+          }
+        }
+        // Also verify a manifest root whose own directory name contains ':' fails closed in checkCalleeDelimSafe
+        const colonRootDir = mkdtempSync(join(tmpdir(), "zerolang-colon:root-"));
+        try {
+          writeFileSync(join(colonRootDir, "caller.hex"), "fd 7b bf a9\n03 00 00 94\nfd 7b c1 a8\nc0 03 5f d6\n00 04 00 91\nc0 03 5f d6\n", "utf8");
+          writeFileSync(join(colonRootDir, "caller.spec.json"), JSON.stringify({
+            schema: "zerolang-spec-v1",
+            stack_bytes: 16,
+            params: [{ name: "x", kind: "int", sort: "u64" }],
+            returns: [{ name: "r", sort: "u64" }],
+            requires: [],
+            ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 1 } } }],
+          }), "utf8");
+          writeFileSync(join(colonRootDir, "c.hex"), "00 04 00 91\nc0 03 5f d6\n", "utf8");
+          writeFileSync(join(colonRootDir, "c.spec.json"), stubSpec, "utf8");
+          const colonRootManifest = join(colonRootDir, "m.json");
+          writeFileSync(colonRootManifest, JSON.stringify({
+            schema: "zerolang-prove-all-manifest-v1",
+            targets: [{
+              id: "colon_root",
+              target: "linux-aarch64",
+              hex: "caller.hex",
+              offset: "0",
+              length: "16",
+              spec: "caller.spec.json",
+              smt_only: true,
+              callees: ["16:c.hex:c.spec.json"],
+            }],
+          }), "utf8");
+          const crRes = runProve(["prove-all", "--manifest", colonRootManifest, "--solver", solver, "--no-cache"]);
+          assert.notEqual(crRes.status, 0, "callee under ':'-containing manifest root must be refused");
+          const crJson = JSON.parse(crRes.stdout) as { ok: boolean; code: string; message: string };
+          assert.equal(crJson.ok, false);
+          assert.equal(crJson.code, "prove-all-manifest-invalid");
+          assert.match(crJson.message, /forbidden delimiter/);
+        } finally {
+          rmSync(colonRootDir, { recursive: true, force: true });
+        }
+      } finally {
+        rmSync(outsideHints, { force: true });
+      }
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
