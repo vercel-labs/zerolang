@@ -92,7 +92,7 @@ import {
   type ProveAllStreamEvent,
   type ProveAllTargetSpec,
 } from "./prove-all.ts";
-import { canonicalX64RegBase, parseProofHints, subRegForSort, type CalleeImplicitParam, type CalleeSummaryHint, type ProofHints } from "./hints.ts";
+import { canonicalX64RegBase, parseProofHints, subRegForSort, type CalleeImplicitParam, type CalleeSummaryHint, type ProofHints, type WasmCalleeSummaryHint } from "./hints.ts";
 import { parseAndValidateSpec } from "./schema.ts";
 import { buildProofScaffold } from "./scaffold.ts";
 import {
@@ -127,6 +127,7 @@ import {
   type CalleeTargetArch,
 } from "./callee-common.ts";
 import {
+  buildWasmBindings,
   emitWasm32ProofVcs,
   emitWasm32ThreadsProofVcs,
   emitWasm64ProofVcs,
@@ -505,6 +506,253 @@ type ElfCalleeContext = {
   bytes: Uint8Array;
   elf: ParsedForeignElf;
 };
+
+type AssumedCalleeReceipt = {
+  func_index: number;
+  spec_sha256: string;
+  hints_sha256: string | null;
+};
+
+/**
+ * Parse and optionally recursively prove a `--callee` summary for `--target wasm32` / `--target wasm64`.
+ *
+ * Forms:
+ *   - `<funcIdx|export>:<spec>[:<hints>][|<nested-callee>]`  (verified: recursively proved in module)
+ *   - `assume:<funcIdx|export>:<spec>[:<hints>]`             (assumed opaque host callee; recorded in receipt)
+ */
+function proveOrAssumeWasmCallee(
+  target: "wasm32" | "wasm64",
+  moduleBytes: readonly number[],
+  callerFuncIndex: number,
+  rawArg: string,
+  solverChoice: SolverChoice,
+  timeoutMs: number,
+  depth: number,
+  evidenceSink: SolvedQueryRecord[],
+): { ok: true; summary: WasmCalleeSummaryHint } | { ok: false; result: ExperimentalResult } {
+  if (depth > 4) {
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: "wasm callee verification nesting exceeded max depth 4" })),
+    };
+  }
+  const isMemory64 = target === "wasm64";
+  const chain = rawArg.split("|");
+  const head = chain[0] as string;
+  let assumed = false;
+  let specBody = head;
+  if (head.startsWith("assume:")) {
+    assumed = true;
+    specBody = head.slice("assume:".length);
+    if (chain.length > 1) {
+      return { ok: false, result: usageError("assumed wasm --callee cannot carry nested |<callee> chains") };
+    }
+  }
+  const parts = specBody.split(":");
+  if (parts.length < 2 || parts.length > 3) {
+    return {
+      ok: false,
+      result: usageError("wasm --callee expects [assume:]<funcIdx|export>:<spec>[:<hints>][|<nested-callee>]"),
+    };
+  }
+  const cFuncSelector = parts[0] as string;
+  const cSpecPath = parts[1] as string;
+  const cHintsPath = parts.length === 3 && (parts[2] as string).length > 0 ? (parts[2] as string) : null;
+  if (cFuncSelector.length === 0 || cSpecPath.length === 0) {
+    return {
+      ok: false,
+      result: usageError("wasm --callee expects [assume:]<funcIdx|export>:<spec>[:<hints>]"),
+    };
+  }
+
+  const dec = decodeWasmModule(moduleBytes, { simd: true, memory64: isMemory64 });
+  if (!dec.ok) {
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-decode-failed", message: dec.message })),
+    };
+  }
+  const resolved = resolveWasmFuncBody(dec.module, cFuncSelector);
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: resolved.message })),
+    };
+  }
+  if (resolved.funcIndex === callerFuncIndex) {
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `wasm callee function ${String(resolved.funcIndex)} cannot recursively call itself` })),
+    };
+  }
+  if (resolved.funcType.results.length > 1) {
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `wasm callee function ${String(resolved.funcIndex)} has ${String(resolved.funcType.results.length)} results (max 1 supported)` })),
+    };
+  }
+  const paramTypes: ("i32" | "i64")[] = [];
+  for (let i = 0; i < resolved.funcType.params.length; i++) {
+    const pt = resolved.funcType.params[i] as string;
+    if (pt !== "i32" && pt !== "i64") {
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `wasm callee function ${String(resolved.funcIndex)} has unmodeled param type '${pt}'` })),
+      };
+    }
+    paramTypes.push(pt);
+  }
+  const resultTypes: ("i32" | "i64")[] = [];
+  for (let i = 0; i < resolved.funcType.results.length; i++) {
+    const rt = resolved.funcType.results[i] as string;
+    if (rt !== "i32" && rt !== "i64") {
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `wasm callee function ${String(resolved.funcIndex)} has unmodeled result type '${rt}'` })),
+      };
+    }
+    resultTypes.push(rt);
+  }
+
+  const cSpecFile = readBoundedUtf8(cSpecPath, "wasm callee spec");
+  if (!cSpecFile.ok) return { ok: false, result: cSpecFile.result };
+  const cSpecSha256 = sha256Utf8(cSpecFile.text);
+  const cParsedSpec = parseAndValidateSpec(cSpecFile.text, null);
+  if (!cParsedSpec.ok) {
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: cParsedSpec.code, message: cParsedSpec.message })),
+    };
+  }
+
+  let cHints: ProofHints | null = null;
+  let cHintsSha256: string | null = null;
+  if (cHintsPath !== null) {
+    const cHintsFile = readBoundedUtf8(cHintsPath, "wasm callee hints");
+    if (!cHintsFile.ok) return { ok: false, result: cHintsFile.result };
+    cHintsSha256 = sha256Utf8(cHintsFile.text);
+    const hRes = parseProofHints(cHintsFile.text, cParsedSpec.spec);
+    if (!hRes.ok) {
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: hRes.code, message: hRes.message })),
+      };
+    }
+    cHints = hRes.hints;
+  }
+
+  const localTypes: ("i32" | "i64" | "v128")[] = paramTypes.slice();
+  const bindRes = buildWasmBindings(
+    cParsedSpec.spec,
+    cHints,
+    paramTypes.length,
+    resultTypes,
+    localTypes,
+    isMemory64,
+  );
+  if (!bindRes.ok) {
+    return {
+      ok: false,
+      result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: bindRes.code, message: `wasm callee function ${String(resolved.funcIndex)}: ${bindRes.message}` })),
+    };
+  }
+
+  if (!assumed) {
+    const nestedCallees: WasmCalleeSummaryHint[] = [];
+    for (let i = 1; i < chain.length; i++) {
+      const sub = proveOrAssumeWasmCallee(
+        target,
+        moduleBytes,
+        resolved.funcIndex,
+        chain[i] as string,
+        solverChoice,
+        timeoutMs,
+        depth + 1,
+        evidenceSink,
+      );
+      if (!sub.ok) return sub;
+      nestedCallees.push(sub.summary);
+    }
+    const cHintsWithNested: ProofHints | null =
+      nestedCallees.length > 0
+        ? cHints !== null
+          ? { ...cHints, wasmCalleeSummaries: nestedCallees }
+          : {
+              schema: "zerolang-proof-hints-v1",
+              target,
+              regBindings: [],
+              retBindings: [],
+              invariants: [],
+              wasmCalleeSummaries: nestedCallees,
+            }
+        : cHints;
+
+    const cEmitted = isMemory64
+      ? emitWasm64ProofVcs(moduleBytes, String(resolved.funcIndex), cParsedSpec.spec, cHintsWithNested, false)
+      : emitWasm32ProofVcs(moduleBytes, String(resolved.funcIndex), cParsedSpec.spec, cHintsWithNested, false);
+    if (!cEmitted.ok) {
+      return {
+        ok: false,
+        result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-unverified-callee", message: `wasm callee func ${String(resolved.funcIndex)} failed VC emission: ${cEmitted.message}` })),
+      };
+    }
+    if (solverChoice !== "none") {
+      const plan = resolveSolverPlan(solverChoice, false);
+      if (!plan.ok) {
+        return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: plan.code, message: plan.message })) };
+      }
+      const cBatch = solveVcBatchWithEvidence({
+        solver: plan.primary,
+        vcs: cEmitted.vcs,
+        timeoutMs,
+        roleScope: "callee",
+        calleeTarget: "func:" + String(resolved.funcIndex),
+        evidenceSink,
+      });
+      if (!cBatch.ok) {
+        const failed = cBatch.vcResults[cBatch.vcResults.length - 1];
+        const failedName = failed !== undefined ? failed.name : "unknown";
+        const failedStatus = failed !== undefined ? failed.result.status : "error";
+        return {
+          ok: false,
+          result: jsonOut(
+            EXIT_REFUSED,
+            JSON.stringify({
+              ok: false,
+              verdict: "REFUTED",
+              code: "prove-unverified-callee",
+              message: `wasm callee func ${String(resolved.funcIndex)} failed proof on VC '${failedName}' (${failedStatus})`,
+            }),
+          ),
+        };
+      }
+    }
+  }
+
+  const paramBindingsList: { param: string; loc: string }[] = [];
+  bindRes.paramBindings.forEach((loc, param) => {
+    paramBindingsList.push({ param, loc });
+  });
+  const retBindingsList: { result: string; loc: string }[] = [];
+  bindRes.retBindings.forEach((loc, result) => {
+    retBindingsList.push({ result, loc });
+  });
+
+  return {
+    ok: true,
+    summary: {
+      funcIndex: resolved.funcIndex,
+      assumed,
+      spec: cParsedSpec.spec,
+      specSha256: cSpecSha256,
+      hintsSha256: cHintsSha256,
+      paramTypes,
+      resultTypes,
+      paramBindings: paramBindingsList,
+      retBindings: retBindingsList,
+    },
+  };
+}
 
 /**
  * Recursively prove a callee routine from `--callee` / `--callee-tail` and derive a sound
@@ -1807,6 +2055,7 @@ type PreparedProve =
       solverTrusted: boolean;
       buildSideChannelReceipt: (erasureStatus: SecretErasureStatus) => SideChannelReceipt;
       elfSymbol: ElfSymbolProvenance | null;
+      assumedCallees: readonly AssumedCalleeReceipt[] | null;
     };
 
 function donePrep(result: ExperimentalResult): PreparedProve {
@@ -2992,9 +3241,71 @@ function prepareProve(
   const calleeTailArgs = flagValues(flags, "callee-tail");
   const calleeBaseOffset = resolvedElfSymbol !== null ? resolvedElfSymbol.vaddr : sliceOffset;
   const calleeEvidence: SolvedQueryRecord[] = [];
-  if (calleeArgs.length > 0 || calleeTailArgs.length > 0) {
+  const assumedCalleesList: AssumedCalleeReceipt[] = [];
+  if (calleeTailArgs.length > 0 && isWasmTarget) {
+    return donePrep(usageError("--callee-tail is not supported for WebAssembly targets"));
+  }
+  if (calleeArgs.length > 0 && isWasmThreadsTarget) {
+    return donePrep(usageError("--callee is not supported for WebAssembly threads targets"));
+  }
+  if (calleeArgs.length > 0 && (target === "wasm32" || target === "wasm64")) {
+    const decCaller = decodeWasmModule(routineBytes, { simd: true, memory64: target === "wasm64" });
+    if (!decCaller.ok) {
+      return donePrep(
+        jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-decode-failed", message: decCaller.message })),
+      );
+    }
+    const callerResolved = resolveWasmFuncBody(decCaller.module, funcSelector as string);
+    if (!callerResolved.ok) {
+      return donePrep(
+        jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: "prove-func-not-found", message: callerResolved.message })),
+      );
+    }
+    const wasmCallees: WasmCalleeSummaryHint[] = [];
+    const seenCalleeIdx = new Set<number>();
+    for (let i = 0; i < calleeArgs.length; i++) {
+      const sub = proveOrAssumeWasmCallee(
+        target,
+        routineBytes,
+        callerResolved.funcIndex,
+        calleeArgs[i] as string,
+        solverChoice,
+        timeoutMs,
+        0,
+        calleeEvidence,
+      );
+      if (!sub.ok) return donePrep(sub.result);
+      if (seenCalleeIdx.has(sub.summary.funcIndex)) {
+        return donePrep(
+          usageError(`duplicate --callee summary for wasm function ${String(sub.summary.funcIndex)}`),
+        );
+      }
+      seenCalleeIdx.add(sub.summary.funcIndex);
+      wasmCallees.push(sub.summary);
+      if (sub.summary.assumed) {
+        assumedCalleesList.push({
+          func_index: sub.summary.funcIndex,
+          spec_sha256: sub.summary.specSha256,
+          hints_sha256: sub.summary.hintsSha256,
+        });
+      }
+    }
+    if (wasmCallees.length > 0) {
+      hints =
+        hints !== null
+          ? { ...hints, wasmCalleeSummaries: wasmCallees }
+          : {
+              schema: "zerolang-proof-hints-v1",
+              target,
+              regBindings: [],
+              retBindings: [],
+              invariants: [],
+              wasmCalleeSummaries: wasmCallees,
+            };
+    }
+  } else if (calleeArgs.length > 0 || calleeTailArgs.length > 0) {
     if (target !== "linux-x86_64" && target !== "linux-aarch64") {
-      return donePrep(usageError(`--callee and --callee-tail are supported only on linux-x86_64 and linux-aarch64 (got ${target})`));
+      return donePrep(usageError(`--callee and --callee-tail are supported only on linux-x86_64, linux-aarch64, wasm32, and wasm64 (got ${target})`));
     }
     const calleeArch: CalleeTargetArch = target;
     const verifiedCallees: CalleeSummaryHint[] = [];
@@ -3280,6 +3591,8 @@ function prepareProve(
       ),
     );
   }
+  const assumedCalleesReceipt: readonly AssumedCalleeReceipt[] | null =
+    assumedCalleesList.length > 0 ? assumedCalleesList : null;
 
   if (solverChoice === "none") {
     const vcSummary = emitted.vcs.map((v) => ({
@@ -3338,6 +3651,7 @@ function prepareProve(
           seal: null,
           ...(threadsReceipt !== null ? threadsReceipt : {}),
           ...(elfSymbolProvenance !== null ? { elf_symbol: elfSymbolProvenance } : {}),
+          ...(assumedCalleesReceipt !== null ? { assumed_callees: assumedCalleesReceipt } : {}),
         }),
       ),
     );
@@ -3506,6 +3820,7 @@ function prepareProve(
             seal: null,
             ...(threadsReceipt !== null ? threadsReceipt : {}),
             ...(elfSymbolProvenance !== null ? { elf_symbol: elfSymbolProvenance } : {}),
+            ...(assumedCalleesReceipt !== null ? { assumed_callees: assumedCalleesReceipt } : {}),
           }),
         ),
       );
@@ -3558,6 +3873,7 @@ function prepareProve(
     solverTrusted: solverAttest.trusted,
     buildSideChannelReceipt,
     elfSymbol: elfSymbolProvenance,
+    assumedCallees: assumedCalleesReceipt,
   };
 }
 
@@ -3742,6 +4058,7 @@ function formatProveBatch(
       seal: freshSeal,
       ...(prep.threadsReceipt !== null ? prep.threadsReceipt : {}),
       ...(prep.elfSymbol !== null ? { elf_symbol: prep.elfSymbol } : {}),
+      ...(prep.assumedCallees !== null ? { assumed_callees: prep.assumedCallees } : {}),
     }),
   );
 }

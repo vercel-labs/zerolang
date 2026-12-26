@@ -1,0 +1,476 @@
+/**
+ * Tests for `zero --experimental=prove prove --target wasm32`:
+ *   - Verified recursive `--callee <func>:<spec>[:<hints>]` summaries (pure & stateful)
+ *   - Assumed opaque `--callee assume:<func>:<spec>[:<hints>]` summaries recorded in `assumed_callees`
+ *   - Fail-closed checks: missing `--callee`, refuted callee, violated callee precondition, self-call, `--callee-tail`
+ *   - Hash-consed `load` lowering (`wload_*`) and per-VC term budgets on multi-exit functions
+ */
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { resolveSolver } from "../../src/experimental/prove/index.ts";
+import { runCli } from "../harness.ts";
+
+function uleb(n: number): number[] {
+  const out: number[] = [];
+  let v = n >>> 0;
+  do {
+    let b = v & 0x7f;
+    v >>>= 7;
+    if (v !== 0) b |= 0x80;
+    out.push(b);
+  } while (v !== 0);
+  return out;
+}
+
+function strBytes(s: string): number[] {
+  const out: number[] = [s.length];
+  for (let i = 0; i < s.length; i++) out.push(s.charCodeAt(i));
+  return out;
+}
+
+function sec(id: number, payload: readonly number[]): number[] {
+  return [id, ...uleb(payload.length), ...payload];
+}
+
+function funcType(params: readonly number[], results: readonly number[]): number[] {
+  return [0x60, ...uleb(params.length), ...params, ...uleb(results.length), ...results];
+}
+
+function bodyOf(raw: readonly number[]): number[] {
+  return [...uleb(raw.length), ...raw];
+}
+
+function writeJson(dir: string, name: string, obj: unknown): string {
+  const p = join(dir, name);
+  writeFileSync(p, JSON.stringify(obj, null, 2) + "\n", "utf8");
+  return p;
+}
+
+/**
+ * Module with 4 functions and 1 page of memory:
+ *   func 0 ("add1"):       (i32) -> i32  => x + 1
+ *   func 1 ("caller_add"): (i32) -> i32  => if (x < 100) add1(x) + 1 else 0
+ *   func 2 ("bad_caller"): (i32) -> i32  => add1(x) (no guard on x!)
+ *   func 3 ("write_b"):    (i32, i32) -> i32 => mem[ptr] = val; return val & 0xff
+ *   func 4 ("call_write"): (i32, i32) -> i32 => drop(write_b(ptr, val)); return mem[ptr]
+ *   func 5 ("opaque_f32"): (i32) -> i32  => uses unmodeled f32.const + i32.reinterpret_f32
+ *   func 6 ("fast_wrap"):  (i32) -> i32  => if (x <= 10) return x * 2; else return opaque_f32(x)
+ */
+function buildCalleeTestModule(): Uint8Array {
+  const types = [
+    2,
+    ...funcType([0x7f], [0x7f]), // type 0: (i32) -> i32
+    ...funcType([0x7f, 0x7f], [0x7f]), // type 1: (i32, i32) -> i32
+  ];
+  const funcs = [7, 0, 0, 0, 1, 1, 0, 0];
+  const mem = [1, 0x01, 1, 1];
+  const exportsPayload = [
+    8,
+    ...strBytes("memory"), 0x02, 0x00,
+    ...strBytes("add1"), 0x00, 0x00,
+    ...strBytes("caller_add"), 0x00, 0x01,
+    ...strBytes("bad_caller"), 0x00, 0x02,
+    ...strBytes("write_b"), 0x00, 0x03,
+    ...strBytes("call_write"), 0x00, 0x04,
+    ...strBytes("opaque_f32"), 0x00, 0x05,
+    ...strBytes("fast_wrap"), 0x00, 0x06,
+  ];
+  // func 0: local.get 0; i32.const 1; i32.add; end
+  const f0 = [0x00, 0x20, 0x00, 0x41, 0x01, 0x6a, 0x0b];
+  // func 1: if (local0 <u 100) return call 0 (local0) + 1; return 0
+  const f1 = [
+    0x00,
+    0x20, 0x00, 0x41, 0xe4, 0x00, 0x49, // local.get 0; i32.const 100; i32.lt_u
+    0x04, 0x40,
+    0x20, 0x00, 0x10, 0x00, 0x41, 0x01, 0x6a, 0x0f, // return add1(x) + 1
+    0x0b,
+    0x41, 0x00,
+    0x0b,
+  ];
+  // func 2: call 0 (local0) unconditionally
+  const f2 = [0x00, 0x20, 0x00, 0x10, 0x00, 0x0b];
+  // func 3: mem[local0] = local1 (store8); return local1 & 0xff
+  const f3 = [
+    0x00,
+    0x20, 0x00, 0x20, 0x01, 0x3a, 0x00, 0x00,
+    0x20, 0x01, 0x41, 0xff, 0x01, 0x71,
+    0x0b,
+  ];
+  // func 4: drop(call 3(local0, local1)); return i32.load8_u(local0)
+  const f4 = [
+    0x00,
+    0x20, 0x00, 0x20, 0x01, 0x10, 0x03, 0x1a,
+    0x20, 0x00, 0x2d, 0x00, 0x00,
+    0x0b,
+  ];
+  // func 5: f32.const 0.0; i32.reinterpret_f32 (unmodeled by smt-wasm32)
+  const f5 = [0x00, 0x43, 0x00, 0x00, 0x00, 0x00, 0xbc, 0x0b];
+  // func 6: if (x <=u 10) return x + x; else return call 5(x)
+  const f6 = [
+    0x00,
+    0x20, 0x00, 0x41, 0x0a, 0x4d, // local.get 0; i32.const 10; i32.le_u
+    0x04, 0x40,
+    0x20, 0x00, 0x20, 0x00, 0x6a, 0x0f,
+    0x0b,
+    0x20, 0x00, 0x10, 0x05,
+    0x0b,
+  ];
+
+  const code = [7, ...bodyOf(f0), ...bodyOf(f1), ...bodyOf(f2), ...bodyOf(f3), ...bodyOf(f4), ...bodyOf(f5), ...bodyOf(f6)];
+  return Uint8Array.from([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, types),
+    ...sec(3, funcs),
+    ...sec(5, mem),
+    ...sec(7, exportsPayload),
+    ...sec(10, code),
+  ]);
+}
+
+/**
+ * 8-exit function exercising multiple `load_u64` requires + ensures so per-VC term budgets
+ * and hash-consed `wload_*` lowering are stressed end-to-end.
+ */
+function buildMultiExitLoadModule(): Uint8Array {
+  const types = [1, ...funcType([0x7f], [0x7f])];
+  const funcs = [1, 0];
+  const mem = [1, 0x01, 1, 1];
+  const exportsPayload = [
+    2,
+    ...strBytes("memory"), 0x02, 0x00,
+    ...strBytes("multi_exit"), 0x00, 0x00,
+  ];
+  // 8 branches on x == 0..6 plus default: on default writes (mem64[0x100] | 1) to mem64[0x108] and returns 0, else returns 1
+  const body: number[] = [0x00, 0x02, 0x40];
+  for (let c = 0; c < 7; c++) {
+    body.push(0x20, 0x00, 0x41, c, 0x46, 0x0d, 0x00); // local.get 0; i32.const c; i32.eq; br_if 0
+  }
+  // commit path: mem64[0x108] = mem64[0x100] | 1; return 0
+  body.push(
+    0x41, 0x88, 0x02, // i32.const 0x108 (264)
+    0x41, 0x80, 0x02, // i32.const 0x100 (256)
+    0x29, 0x03, 0x00, // i64.load
+    0x42, 0x01, // i64.const 1
+    0x84, // i64.or
+    0x37, 0x03, 0x00, // i64.store
+    0x41, 0x00, 0x0f, // return 0
+    0x0b, // end block
+    0x41, 0x01, // return 1
+    0x0b, // end func
+  );
+  return Uint8Array.from([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, types),
+    ...sec(3, funcs),
+    ...sec(5, mem),
+    ...sec(7, exportsPayload),
+    ...sec(10, [1, ...bodyOf(body)]),
+  ]);
+}
+
+test("wasm32 prove --callee: verified pure/stateful callees, assumed fallback, and fail-closed checks", () => {
+  const solverCheck = resolveSolver("z3");
+  if (!solverCheck.ok) return;
+
+  const dir = mkdtempSync(join(tmpdir(), "zl-wasm-callee-"));
+  try {
+    const wasmPath = join(dir, "callees.wasm");
+    writeFileSync(wasmPath, buildCalleeTestModule());
+
+    const add1Spec = writeJson(dir, "add1.spec.json", {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [{ op: "ult", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 100 } }],
+      ensures: [
+        { op: "mem_unchanged_all" },
+        { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 1 } } },
+      ],
+    });
+    const add1WrongSpec = writeJson(dir, "add1-wrong.spec.json", {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [{ op: "ult", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 100 } }],
+      ensures: [
+        { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 2 } } },
+      ],
+    });
+    const callerAddSpec = writeJson(dir, "caller_add.spec.json", {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [
+        { op: "mem_unchanged_all" },
+        {
+          op: "ite",
+          cond: { op: "ult", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 100 } },
+          then: { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 2 } } },
+          else: { op: "eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "u32", v: 0 } },
+        },
+      ],
+    });
+
+    // 1. Positive: verified recursive pure callee `add1`
+    const okPure = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--wasm", wasmPath,
+      "--func", "caller_add",
+      "--spec", callerAddSpec,
+      "--callee", `add1:${add1Spec}`,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(okPure.status, 0, okPure.stdout + okPure.stderr);
+    const jPure = JSON.parse(okPure.stdout) as {
+      ok: boolean;
+      verdict: string;
+      assumed_callees?: unknown;
+      solved_queries: { callee_target: string | null }[];
+    };
+    assert.equal(jPure.ok, true);
+    assert.equal(jPure.verdict, "PROVED");
+    assert.equal(jPure.assumed_callees, undefined);
+    assert.equal(jPure.solved_queries.some((q) => q.callee_target === "func:0"), true);
+
+    // 2. Negative: missing --callee fails closed with UNMODELED
+    const noCallee = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--wasm", wasmPath,
+      "--func", "caller_add",
+      "--spec", callerAddSpec,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(noCallee.status, 1);
+    const jNoCallee = JSON.parse(noCallee.stdout) as { ok: boolean; verdict: string; code: string };
+    assert.equal(jNoCallee.ok, false);
+    assert.equal(jNoCallee.verdict, "UNMODELED");
+    assert.equal(jNoCallee.code, "prove-unmodeled-insn");
+
+    // 3. Negative: false callee spec fails closed with prove-unverified-callee
+    const badCallee = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--wasm", wasmPath,
+      "--func", "caller_add",
+      "--spec", callerAddSpec,
+      "--callee", `add1:${add1WrongSpec}`,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(badCallee.status, 1);
+    const jBadCallee = JSON.parse(badCallee.stdout) as { ok: boolean; code: string };
+    assert.equal(jBadCallee.ok, false);
+    assert.equal(jBadCallee.code, "prove-unverified-callee");
+
+    // 4. Negative: caller violating callee `requires` (bad_caller does not guard x < 100) -> REFUTED
+    const badCallerSpec = writeJson(dir, "bad_caller.spec.json", {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    });
+    const violatedReq = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--wasm", wasmPath,
+      "--func", "bad_caller",
+      "--spec", badCallerSpec,
+      "--callee", `add1:${add1Spec}`,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(violatedReq.status, 1);
+    const jViolated = JSON.parse(violatedReq.stdout) as { ok: boolean; verdict: string };
+    assert.equal(jViolated.ok, false);
+    assert.equal(jViolated.verdict, "REFUTED");
+
+    // 5. Positive: verified stateful callee `write_b` mutating linear memory
+    const writeBSpec = writeJson(dir, "write_b.spec.json", {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "ptr", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 16 },
+        { name: "val", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [{ op: "ule", a: { op: "param", name: "ptr" }, b: { op: "lit", sort: "u64", v: 4096 } }],
+      ensures: [
+        {
+          op: "eq",
+          a: { op: "load_u8", mem: "post", ptr: "ptr", off: { op: "lit", sort: "u64", v: 0 } },
+          b: { op: "trunc", target: "u8", x: { op: "param", name: "val" } },
+        },
+      ],
+    });
+    const callWriteSpec = writeJson(dir, "call_write.spec.json", {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "ptr", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 16 },
+        { name: "val", kind: "int", sort: "u32" },
+      ],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [{ op: "ule", a: { op: "param", name: "ptr" }, b: { op: "lit", sort: "u64", v: 4096 } }],
+      ensures: [
+        {
+          op: "eq",
+          a: { op: "result", name: "r" },
+          b: { op: "bitand", a: { op: "param", name: "val" }, b: { op: "lit", sort: "u32", v: 255 } },
+        },
+      ],
+    });
+    const okStateful = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--wasm", wasmPath,
+      "--func", "call_write",
+      "--spec", callWriteSpec,
+      "--callee", `write_b:${writeBSpec}`,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(okStateful.status, 0, okStateful.stdout + okStateful.stderr);
+    assert.equal((JSON.parse(okStateful.stdout) as { verdict: string }).verdict, "PROVED");
+
+    // 6. Positive: assumed opaque fallback callee (`assume:5:...`) recorded in `assumed_callees`
+    const opaqueSpec = writeJson(dir, "opaque.spec.json", {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [{ op: "ugt", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u32", v: 10 } }],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "param", name: "x" } } }],
+    });
+    const fastWrapSpec = writeJson(dir, "fast_wrap.spec.json", {
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "param", name: "x" } } }],
+    });
+    const okAssume = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--wasm", wasmPath,
+      "--func", "fast_wrap",
+      "--spec", fastWrapSpec,
+      "--callee", `assume:5:${opaqueSpec}`,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(okAssume.status, 0, okAssume.stdout + okAssume.stderr);
+    const jAssume = JSON.parse(okAssume.stdout) as {
+      ok: boolean;
+      verdict: string;
+      assumed_callees?: { func_index: number; spec_sha256: string; hints_sha256: string | null }[];
+    };
+    assert.equal(jAssume.ok, true);
+    assert.equal(jAssume.verdict, "PROVED");
+    assert.equal(jAssume.assumed_callees?.length, 1);
+    assert.equal(jAssume.assumed_callees?.[0]?.func_index, 5);
+
+    // 7. Negative: self-recursion and --callee-tail rejected
+    const selfCall = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--wasm", wasmPath,
+      "--func", "add1",
+      "--spec", add1Spec,
+      "--callee", `add1:${add1Spec}`,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(selfCall.status, 1);
+    assert.equal((JSON.parse(selfCall.stdout) as { code: string }).code, "prove-unverified-callee");
+
+    const tailErr = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--wasm", wasmPath,
+      "--func", "caller_add",
+      "--spec", callerAddSpec,
+      "--callee-tail", `add1:${add1Spec}`,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(tailErr.status, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("wasm32 prove: hash-consed load_u64 lowering and per-VC term budgets on 8-exit function", () => {
+  const solverCheck = resolveSolver("z3");
+  if (!solverCheck.ok) return;
+
+  const dir = mkdtempSync(join(tmpdir(), "zl-wasm-load-budget-"));
+  try {
+    const wasmPath = join(dir, "multi_exit.wasm");
+    writeFileSync(wasmPath, buildMultiExitLoadModule());
+
+    const specPath = writeJson(dir, "multi_exit.spec.json", {
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "x", kind: "int", sort: "u32" },
+        { name: "src", kind: "ptr", elem: "u8", access: "read", fixed_span: 8 },
+        { name: "dst", kind: "ptr", elem: "u8", access: "readwrite", fixed_span: 8 },
+      ],
+      returns: [{ name: "rc", sort: "u32" }],
+      requires: [],
+      ensures: [
+        {
+          op: "ite",
+          cond: { op: "eq", a: { op: "result", name: "rc" }, b: { op: "lit", sort: "u32", v: 1 } },
+          then: { op: "mem_unchanged_all" },
+          else: {
+            op: "and",
+            args: [
+              { op: "eq", a: { op: "result", name: "rc" }, b: { op: "lit", sort: "u32", v: 0 } },
+              {
+                op: "eq",
+                a: { op: "load_u64", mem: "post", ptr: "dst", off: { op: "lit", sort: "u64", v: 0 } },
+                b: {
+                  op: "bitor",
+                  a: { op: "load_u64", mem: "pre", ptr: "src", off: { op: "lit", sort: "u64", v: 0 } },
+                  b: { op: "lit", sort: "u64", v: 1 },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    });
+    const hintsPath = writeJson(dir, "multi_exit.proof.json", {
+      schema: "zerolang-proof-hints-v1",
+      target: "wasm32",
+      reg_bindings: { x: "local0", src: "0x100", dst: "0x108" },
+      ret_bindings: { rc: "ret0" },
+      invariants: [],
+    });
+
+    const res = runCli([
+      "--experimental=prove", "prove",
+      "--target", "wasm32",
+      "--wasm", wasmPath,
+      "--func", "multi_exit",
+      "--spec", specPath,
+      "--hints", hintsPath,
+      "--solver", "z3",
+      "--no-cache",
+    ]);
+    assert.equal(res.status, 0, res.stdout + res.stderr);
+    const j = JSON.parse(res.stdout) as { ok: boolean; verdict: string; vcs: { status: string }[] };
+    assert.equal(j.ok, true);
+    assert.equal(j.verdict, "PROVED");
+    assert.equal(j.vcs.length, 9); // 1 non_vacuity + 8 exit VCs
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
