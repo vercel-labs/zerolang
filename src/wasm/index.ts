@@ -274,13 +274,20 @@ export {
 } from "./fuzz.ts";
 
 export {
+  MAX_WASM_ALLOWED_IMPORTS,
+  MAX_WASM_STRUCT_BOUNDS_FILE_BYTES,
+  MAX_WASM_STRUCT_FIELDS,
+  MAX_WASM_STRUCT_PARAMS,
+  MAX_WASM_STRUCT_TYPES,
   MAX_WASM_SUB_REGIONS,
   MAX_WASM_SUB_REGIONS_FILE_BYTES,
   buildWasmModuleVerifyOptions,
   checkWasmCallGraphAcyclic,
   parseWasmMemorySubRegionsJson,
   parseWasmMemorySubRegionsSpec,
+  parseWasmStructBoundsJson,
   validateSubRegionsStructure,
+  validateWasmAllowedImports,
   verifyWasmLeaf,
   verifyWasmModuleLeaf,
   type WasmCallContext,
@@ -295,6 +302,13 @@ export {
   type WasmModuleVerifyOptionsBuildResult,
   type WasmMemorySubRegion,
   type WasmMemorySubRegionAccess,
+  type WasmParamStructBinding,
+  type WasmStructAccess,
+  type WasmStructBoundAssumption,
+  type WasmStructBoundsSpec,
+  type WasmStructIntField,
+  type WasmStructPointerField,
+  type WasmStructTypeSpec,
   type WasmTableBound,
 } from "./verify-leaf.ts";
 
@@ -370,3 +384,21 @@ export {
   type WasmThreadsTestRunSummary,
   type WasmThreadsTestWorkerFailure,
 } from "./test-threads.ts";
+
+export {
+  MAX_WASM_FINGERPRINT_CONSTS,
+  MAX_WASM_FINGERPRINT_FILE_BYTES,
+  MAX_WASM_FINGERPRINT_MEM_OPS,
+  MAX_WASM_REPLACEMENT_BODY_BYTES,
+  WASM_FINGERPRINT_SCHEMA,
+  checkWasmPatchFingerprint,
+  parseWasmFingerprintJson,
+  type WasmConstFingerprint,
+  type WasmFallbackCallRelocation,
+  type WasmFingerprintNearMiss,
+  type WasmFingerprintParseResult,
+  type WasmFingerprintSpec,
+  type WasmMemOpFingerprint,
+  type WasmPatchCheckOptions,
+  type WasmPatchCheckResult,
+} from "./fingerprint.ts";

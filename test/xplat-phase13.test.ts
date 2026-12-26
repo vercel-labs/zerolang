@@ -42,10 +42,13 @@ test("qualifyCatalog qualifies native self_verified catalog bundles in-place wit
   assert.equal(report.schema, QUALIFY_CATALOG_SCHEMA);
   assert.equal(report.ok, true);
   assert.ok(report.total >= 180);
-  assert.ok(report.qualified >= 125);
+  assert.ok(report.qualified >= 219);
+  assert.equal(report.unqualified, 0);
   assert.equal(report.by_isa.aarch64.unqualified, 0);
-  assert.ok(report.by_isa.aarch64.qualified >= 13);
-  assert.ok(report.by_isa.x86_64.qualified >= 110);
+  assert.equal(report.by_isa.x86_64.unqualified, 0);
+  assert.ok(report.by_isa.aarch64.qualified >= 87);
+  assert.ok(report.by_isa.x86_64.qualified >= 132);
+  assert.equal(report.qualified, report.eligible);
   assert.equal(report.qualified + report.unqualified, report.eligible);
   assert.equal(report.eligible + report.ineligible, report.total);
 
@@ -83,6 +86,15 @@ test("qualifyCatalog qualifies native self_verified catalog bundles in-place wit
     assert.equal(tampered.status, "unqualified");
     assert.equal(tampered.reason_code, "catalog-code-digest-mismatch");
     assert.equal(tampered.verified_subject_digest, null);
+
+    // Whole-catalog qualifyCatalog MUST fail closed (`ok: false`) whenever any eligible bundle is unqualified.
+    const badCat = join(tmp, "bad-catalog");
+    mkdirSync(join(badCat, "core"), { recursive: true });
+    cpSync(copyDir, join(badCat, "core", "adler32@0.0.0"), { recursive: true });
+    const badCatReport = qualifyCatalog(badCat);
+    assert.equal(badCatReport.ok, false);
+    assert.equal(badCatReport.unqualified, 1);
+    assert.equal(badCatReport.qualified, 0);
 
     const rodataOrig = qualifyCatalogBundle(join(ROOT, "catalog", "img", "linear_to_srgb@0.0.0"), join(ROOT, "catalog"));
     assert.equal(rodataOrig.status, "qualified");

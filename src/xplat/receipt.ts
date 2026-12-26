@@ -21,6 +21,8 @@ export const PORTABLE_RECEIPT_SCHEMA = "zerolang-portable-receipt-v1";
 export type CoreEntryMode = "leaf" | "core-program";
 
 export type WriteSafetyStatus = "proved-in-bounds" | "not-checked";
+export type LoadSafetyStatus = "unchecked";
+export type MemorySpatialScope = "stores-only" | "none";
 
 export type LauncherPolicyKind =
   | "not-run"
@@ -58,6 +60,8 @@ export type PortableReceipt = {
   readonly core_sha256: string;
   readonly rodata_sha256: string;
   readonly write_safety: WriteSafetyStatus;
+  readonly load_safety?: LoadSafetyStatus;
+  readonly memory_spatial?: MemorySpatialScope;
   readonly os_boundary: OsBoundaryKind;
   readonly launcher_policy: LauncherPolicyKind;
   readonly template_digest: string;
@@ -221,6 +225,24 @@ export function validatePortableReceipt(
       code: "receipt-invalid-write-safety",
       message: `unknown or missing write_safety: ${String(receipt.write_safety)}`,
     };
+  }
+  if (receipt.load_safety !== undefined && receipt.load_safety !== "unchecked") {
+    return {
+      ok: false,
+      code: "receipt-invalid-load-safety",
+      message: `unsupported load_safety claim: ${String(receipt.load_safety)}`,
+    };
+  }
+  if (receipt.memory_spatial !== undefined) {
+    const expectedSpatial: MemorySpatialScope =
+      receipt.write_safety === "proved-in-bounds" ? "stores-only" : "none";
+    if (receipt.memory_spatial !== expectedSpatial) {
+      return {
+        ok: false,
+        code: "receipt-invalid-memory-spatial",
+        message: `memory_spatial '${String(receipt.memory_spatial)}' does not match write_safety '${receipt.write_safety}' (expected '${expectedSpatial}')`,
+      };
+    }
   }
   if (!isOsBoundaryKind(receipt.os_boundary)) {
     return {

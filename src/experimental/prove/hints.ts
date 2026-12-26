@@ -76,6 +76,19 @@ export type CalleeSummaryHint = {
   disjointPairs?: readonly [string, string][];
 };
 
+/** Verified or assumed callee summary bound to a wasm function index. */
+export type WasmCalleeSummaryHint = {
+  funcIndex: number;
+  assumed: boolean;
+  spec: RoutineSpec;
+  specSha256: string;
+  hintsSha256: string | null;
+  paramTypes: ("i32" | "i64")[];
+  resultTypes: ("i32" | "i64")[];
+  paramBindings: { param: string; loc: string }[];
+  retBindings: { result: string; loc: string }[];
+};
+
 export type ProofHints = {
   schema: "zerolang-proof-hints-v1";
   target: ProofTarget;
@@ -85,6 +98,8 @@ export type ProofHints = {
   invariants: HintInvariant[];
   /** Verified callee summaries attached programmatically after recursively proving `--callee`/`--callee-tail`. */
   calleeSummaries?: CalleeSummaryHint[];
+  /** Verified or assumed wasm callee summaries attached programmatically from `--callee`. */
+  wasmCalleeSummaries?: WasmCalleeSummaryHint[];
   /** Opt-in sound fixed-point loop auto-framing (default false). */
   autoFrame?: boolean;
   /**

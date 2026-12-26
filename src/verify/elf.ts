@@ -3427,7 +3427,18 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     };
   }
 
-  if (options.checkAllocLiveness === true) {
+  let hasAllocSyscallSite = false;
+  for (let i = 0; i < policy.sites.length; i++) {
+    const sName = policy.sites[i]!.syscall_name ?? null;
+    if (sName === "mmap" || sName === "munmap") {
+      hasAllocSyscallSite = true;
+      break;
+    }
+  }
+  const runAllocLiveness =
+    options.checkAllocLiveness === true ||
+    (options.checkAllocLiveness !== false && hasAllocSyscallSite);
+  if (runAllocLiveness) {
     const allocSpans: AllocLivenessSpan[] = [];
     for (let i = 0; i < syscallSpans.length; i++) {
       const sp = syscallSpans[i]!;
@@ -3442,14 +3453,18 @@ export function verifyElf(image: readonly number[], options: ElfVerifyOptions = 
     }
     const allocRes = verifyAllocLiveness(allocSpans, arch, policy.sites);
     if (allocRes.ok === false) {
-      return {
-        ...base,
-        code: allocRes.code,
-        message: allocRes.message,
-        offset: allocRes.offset,
-        bytesHex: allocRes.bytesHex,
-        violatedInvariant: "alloc liveness",
-      };
+      // When auto-triggered by a linked catalog mmap/munmap span that is unreachable from authored code,
+      // only fail on `alloc-no-sites-resolved` when the caller explicitly requested checkAllocLiveness.
+      if (options.checkAllocLiveness === true || allocRes.code !== "alloc-no-sites-resolved") {
+        return {
+          ...base,
+          code: allocRes.code,
+          message: allocRes.message,
+          offset: allocRes.offset,
+          bytesHex: allocRes.bytesHex,
+          violatedInvariant: "alloc liveness",
+        };
+      }
     }
   }
 
