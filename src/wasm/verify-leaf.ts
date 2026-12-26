@@ -2150,9 +2150,10 @@ function checkWasiMemoryAccess(
     };
   }
   const memBytes = mem0.minBytes;
-  const maxMemBytes = allowMemoryGrow
-    ? Math.max(memBytes, mem0.maxPages * WASM_PAGE_BYTES)
-    : memBytes;
+  const maxMemBytes =
+    allowMemoryGrow || mem0.canGrowExternally === true
+      ? Math.max(memBytes, mem0.maxPages * WASM_PAGE_BYTES)
+      : memBytes;
 
   const checkFixed = (ptrIdx: number, width: number, isWrite: boolean): Failure | null => {
     const ptr = args[ptrIdx] ?? makeTop();
@@ -4081,22 +4082,23 @@ function verifyFunctionBody(
     return entry;
   };
 
-  const loopInvalidatedFields: Set<string>[] = [];
-  const loopInvalidatedStructs: Set<string>[] = [];
-  const loopInvalidatesAllWritable: boolean[] = [];
+  type StructStoreEvent = {
+    structName: string;
+    baseLocalIdx: number;
+    baseLocalVer: number;
+    wStart: number;
+    wEnd: number;
+  };
+  const loopStructStores: StructStoreEvent[][] = [];
   const loopInvalidatesAllStructs: boolean[] = [];
   for (let li = 0; li < loopRanges.length; li++) {
-    loopInvalidatedFields.push(new Set<string>());
-    loopInvalidatedStructs.push(new Set<string>());
-    loopInvalidatesAllWritable.push(false);
+    loopStructStores.push([]);
     loopInvalidatesAllStructs.push(false);
   }
 
   for (let pass = 0; pass < 2; pass++) {
     const activeAlignFacts = new Map<number, AlignFact>();
-    const invalidatedStructFields = new Set<string>();
-    const invalidatedStructNames = new Set<string>();
-    let allWritableStructsInvalidated = false;
+    const activeStructStores: StructStoreEvent[] = [];
     let allStructsInvalidated = false;
     bodyWorkBudget.remaining -= insns.length;
     if (bodyWorkBudget.remaining < 0) {
@@ -4141,34 +4143,39 @@ function verifyFunctionBody(
       }
     };
 
-    const recordLoopInvalidation = (
-      fieldKey: string | null,
-      structName: string | null,
-      allWritable: boolean,
-      allStructs: boolean,
+    const recordLoopStoreInvalidation = (
+      ev: StructStoreEvent | null,
+      invalidateAll: boolean,
     ): void => {
       if (pass !== 0) return;
       for (let ci = 0; ci < ctrlStack.length; ci++) {
         const lIdx = ctrlStack[ci]!.loopIdx;
         if (lIdx < 0) continue;
-        if (fieldKey !== null) loopInvalidatedFields[lIdx]!.add(fieldKey);
-        if (structName !== null) loopInvalidatedStructs[lIdx]!.add(structName);
-        if (allWritable) loopInvalidatesAllWritable[lIdx] = true;
-        if (allStructs) loopInvalidatesAllStructs[lIdx] = true;
+        if (invalidateAll) {
+          loopInvalidatesAllStructs[lIdx] = true;
+        } else if (ev !== null) {
+          // Inside a loop, local versions may differ across iterations unless loop-invariant;
+          // invalidate all structs conservatively if the base local is mutated in this loop.
+          const mutated = loopMutatedLocals[lIdx];
+          if (mutated !== undefined && mutated.has(ev.baseLocalIdx)) {
+            loopInvalidatesAllStructs[lIdx] = true;
+          } else {
+            loopStructStores[lIdx]!.push(ev);
+          }
+        }
       }
     };
 
     const invalidateAllWritableStructs = (): void => {
       if (structByName.size === 0) return;
-      allWritableStructsInvalidated = true;
-      recordLoopInvalidation(null, null, true, false);
+      allStructsInvalidated = true;
+      recordLoopStoreInvalidation(null, true);
     };
 
     const invalidateAllStructs = (): void => {
       if (structByName.size === 0) return;
       allStructsInvalidated = true;
-      allWritableStructsInvalidated = true;
-      recordLoopInvalidation(null, null, true, true);
+      recordLoopStoreInvalidation(null, true);
     };
 
     const recordStructStore = (
@@ -4178,47 +4185,54 @@ function verifyFunctionBody(
       storeWidth: number,
     ): void => {
       if (structByName.size === 0) return;
-      if (addr.kind === "struct_ptr" && addr.structName !== undefined) {
+      if (
+        addr.kind === "struct_ptr" &&
+        addr.structName !== undefined &&
+        addr.localIdx >= 0 &&
+        addr.lo === addr.hi &&
+        memOffsetHi === 0
+      ) {
         const st = structByName.get(addr.structName);
-        if (st === undefined) {
-          invalidateAllWritableStructs();
+        if (st !== undefined) {
+          const ev: StructStoreEvent = {
+            structName: st.name,
+            baseLocalIdx: addr.localIdx,
+            baseLocalVer: addr.localVersion,
+            wStart: addr.lo + memOffset,
+            wEnd: addr.lo + memOffset + storeWidth,
+          };
+          activeStructStores.push(ev);
+          recordLoopStoreInvalidation(ev, false);
           return;
         }
-        if (addr.lo === addr.hi && memOffsetHi === 0) {
-          const wStart = addr.lo + memOffset;
-          const wEnd = wStart + storeWidth;
-          const ptrWidth = isMemory64 ? 8 : 4;
-          for (let pi = 0; pi < st.pointerFields.length; pi++) {
-            const pf = st.pointerFields[pi]!;
-            if (wStart < pf.offset + ptrWidth && wEnd > pf.offset) {
-              const key = st.name + "@" + String(pf.offset);
-              invalidatedStructFields.add(key);
-              recordLoopInvalidation(key, null, false, false);
-            }
-          }
-          for (let ii = 0; ii < st.intFields.length; ii++) {
-            const inf = st.intFields[ii]!;
-            if (wStart < inf.offset + inf.width && wEnd > inf.offset) {
-              const key = st.name + "@" + String(inf.offset);
-              invalidatedStructFields.add(key);
-              recordLoopInvalidation(key, null, false, false);
-            }
-          }
-          return;
-        }
-        invalidatedStructNames.add(st.name);
-        recordLoopInvalidation(null, st.name, false, false);
-        return;
       }
-      invalidateAllWritableStructs();
+      invalidateAllStructs();
     };
 
-    const isStructFieldTrusted = (st: WasmStructTypeSpec, fieldOffset: number): boolean => {
+    const isStructFieldTrusted = (
+      loadAddr: AbsVal,
+      st: WasmStructTypeSpec,
+      fieldOffset: number,
+      fieldWidth: number,
+    ): boolean => {
       if (allStructsInvalidated) return false;
-      if (st.access === "read") return true;
-      if (allWritableStructsInvalidated) return false;
-      if (invalidatedStructNames.has(st.name)) return false;
-      return !invalidatedStructFields.has(st.name + "@" + String(fieldOffset));
+      for (let i = 0; i < activeStructStores.length; i++) {
+        const sw = activeStructStores[i]!;
+        if (
+          loadAddr.localIdx >= 0 &&
+          loadAddr.localIdx === sw.baseLocalIdx &&
+          loadAddr.localVersion === sw.baseLocalVer &&
+          st.name === sw.structName
+        ) {
+          if (sw.wStart < fieldOffset + fieldWidth && sw.wEnd > fieldOffset) {
+            return false;
+          }
+        } else {
+          // Different base pointer or different struct view: may alias linear memory.
+          return false;
+        }
+      }
+      return true;
     };
 
     const joinIntoBlockExit = (target: FrameEntry, state: readonly AbsVal[]): void => {
@@ -4552,9 +4566,10 @@ const MAX_LOOP_BACK_EDGES = 256;
             loopIdx = loopHeaderToIdx.get(pc) ?? -1;
             if (loopIdx >= 0) {
               if (pass === 1 && structByName.size > 0) {
-                loopInvalidatedFields[loopIdx]!.forEach((k) => invalidatedStructFields.add(k));
-                loopInvalidatedStructs[loopIdx]!.forEach((n) => invalidatedStructNames.add(n));
-                if (loopInvalidatesAllWritable[loopIdx]) allWritableStructsInvalidated = true;
+                const lStores = loopStructStores[loopIdx]!;
+                for (let si = 0; si < lStores.length; si++) {
+                  activeStructStores.push(lStores[si]!);
+                }
                 if (loopInvalidatesAllStructs[loopIdx]) allStructsInvalidated = true;
               }
               if (pass === 0) {
@@ -5615,7 +5630,7 @@ const MAX_LOOP_BACK_EDGES = 256;
             const parentStruct = structByName.get(addrVal.structName);
             if (parentStruct !== undefined) {
               const effOff = addrVal.lo + insn.imm.offset;
-              if (isStructFieldTrusted(parentStruct, effOff)) {
+              if (isStructFieldTrusted(addrVal, parentStruct, effOff, spec.width)) {
                 const isPtrLoad = (!isMemory64 && op === 0x28) || (isMemory64 && op === 0x29);
                 if (isPtrLoad) {
                   for (let pi = 0; pi < parentStruct.pointerFields.length; pi++) {
@@ -8165,6 +8180,82 @@ export function verifyWasmModuleLeaf(
       }
       assumedCallees.sort((a, b) => a - b);
     }
+
+    // Finding 3: enforce acyclic call graph and maxCallDepth across the replacement's own
+    // direct calls plus all transitive edges declared in --calls before returning.
+    const patchAdj = new Map<number, readonly number[]>();
+    const targetDirectSet = new Set<number>();
+    const targetDirectList: number[] = [];
+    for (let i = 0; i < targetBody.insns.length; i++) {
+      const ins = targetBody.insns[i]!;
+      if ((ins.opcode === 0x10 || ins.opcode === 0x12) && ins.imm.kind === "u32") {
+        if (!targetDirectSet.has(ins.imm.value)) {
+          targetDirectSet.add(ins.imm.value);
+          targetDirectList.push(ins.imm.value);
+        }
+      }
+    }
+    patchAdj.set(resolved, targetDirectList);
+    patchCalleeMap.forEach((spec, idx) => {
+      patchAdj.set(idx, spec.calls);
+    });
+    const patchDepthMemo = new Map<number, number>();
+    const patchVisiting = new Set<number>();
+    const checkPatchCallGraph = (node: number): { ok: true; depth: number } | { ok: false; code: string; message: string } => {
+      const cached = patchDepthMemo.get(node);
+      if (cached !== undefined) return { ok: true, depth: cached };
+      if (patchVisiting.has(node)) {
+        return {
+          ok: false,
+          code: "call-cycle",
+          message: `patch-mode call graph contains a cycle involving function ${String(node)}`,
+        };
+      }
+      patchVisiting.add(node);
+      const edges = patchAdj.get(node) ?? [];
+      let maxSub = 0;
+      for (let ei = 0; ei < edges.length; ei++) {
+        const next = edges[ei] as number;
+        if (next < 0 || next >= allFuncTypes.length) {
+          patchVisiting.delete(node);
+          return {
+            ok: false,
+            code: "wasm-unknown-func",
+            message: `patch-mode call edge references unknown function index ${String(next)}`,
+          };
+        }
+        const sub = checkPatchCallGraph(next);
+        if (!sub.ok) {
+          patchVisiting.delete(node);
+          return sub;
+        }
+        const d = 1 + sub.depth;
+        if (d > maxSub) maxSub = d;
+        if (d > profile.maxCallDepth) {
+          patchVisiting.delete(node);
+          return {
+            ok: false,
+            code: "call-depth-exceeded",
+            message: `patch-mode call depth ${String(d)} exceeds profile ${profile.id} cap of ${String(profile.maxCallDepth)}`,
+          };
+        }
+      }
+      patchVisiting.delete(node);
+      patchDepthMemo.set(node, maxSub);
+      return { ok: true, depth: maxSub };
+    };
+    const cgRes = checkPatchCallGraph(resolved);
+    if (!cgRes.ok) {
+      return {
+        ...base,
+        leaf: { ...base.leaf, funcIndex: resolved },
+        code: cgRes.code,
+        message: cgRes.message,
+        violatedInvariant: "acyclic-calls",
+        oracle: oracleInfo,
+      };
+    }
+
     const targetFt = allFuncTypes[resolved]!;
     const grantPatchEntryAbi =
       entryAbiPrecondition !== null
@@ -8943,6 +9034,38 @@ export function verifyWasmModuleLeaf(
         builtSccSets.set(sccMembers, sharedSet);
       }
       sharedCyclicSccByFunc.set(memberFn, sharedSet);
+    }
+  }
+
+  if (structBounds !== null) {
+    const sbTargetIdx =
+      selectedFuncIndex !== null
+        ? selectedFuncIndex
+        : rootCodeIndices.length === 1
+          ? importedFuncs + (rootCodeIndices[0] as number)
+          : null;
+    if (sbTargetIdx === null) {
+      return {
+        ...base,
+        code: "invalid-struct-bounds",
+        message: "struct-bounds outside --patch-mode requires a single entry function (pass --func <index|export>)",
+        violatedInvariant: "memory-bounds",
+        oracle: oracleInfo,
+      };
+    }
+    if (
+      internallyCalled.has(sbTargetIdx) ||
+      tableReferencedFuncs.has(sbTargetIdx) ||
+      sbTargetIdx === mod.start
+    ) {
+      return {
+        ...base,
+        leaf: { ...base.leaf, funcIndex: sbTargetIdx },
+        code: "invalid-struct-bounds",
+        message: `struct-bounds cannot be assumed on function ${String(sbTargetIdx)} because it has internal callers, table references, or is the start function`,
+        violatedInvariant: "memory-bounds",
+        oracle: oracleInfo,
+      };
     }
   }
 

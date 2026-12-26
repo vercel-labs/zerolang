@@ -654,3 +654,174 @@ test("struct-bounds store invalidation: writing to a writable pointerField or in
   });
   assert.equal(rOk.ok, true, `non-overlapping store should preserve unrelated fields: ${rOk.message}`);
 });
+
+test("security review follow-ups: explicit-max local mem, internal callers, patch call-graph, cross-view stores", () => {
+  // 1. Unexported local memory with explicit max (min=1, max=4) in patch mode must NOT be pinned to min=1
+  {
+    const body = [
+      0x00,
+      0x3f, 0x00, // memory.size 0 -> [1..4]
+      0x41, 0x40, // i32.const 64
+      0x6c, // i32.mul -> [64..256]
+      0x41, 0x00, // i32.const 0
+      0x36, 0x02, 0x00, // i32.store offset=0 (exceeds subregion size 128 when memory grows > 1 page!)
+      0x41, 0x00,
+      0x0f,
+      0x0b,
+    ];
+    const mod = [
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...sec(1, [1, 0x60, 0x00, 0x01, 0x7f]),
+      ...sec(3, [1, 0x00]),
+      ...sec(5, [1, 0x01, 0x01, 0x04]), // UNEXPORTED local memory min=1, max=4
+      ...sec(7, [1, ...strBytes("patch_fn"), 0x00, 0x00]),
+      ...sec(10, [1, ...uleb(body.length), ...body]),
+    ];
+    const r = verifyWasmModuleLeaf(mod, {
+      profile: WASM32_BROWSER_PROFILE,
+      funcSelector: "patch_fn",
+      patchMode: true,
+      memorySubRegions: [{ name: "buf", base: 0, size: 128, access: "read_write" }],
+    });
+    assert.equal(r.ok, false, "unexported local memory with explicit max=4 must not be pinned to min=1");
+  }
+
+  // 2. Non-patch-mode struct-bounds on an export called internally by `start` must be refused
+  {
+    const bounds: WasmStructBoundsSpec = {
+      params: [{ param: 0, struct: "Node" }],
+      structs: [{ name: "Node", size: 16, access: "read", pointerFields: [], intFields: [] }],
+    };
+    const startBody = [0x00, 0x41, 0xff, 0xff, 0x3f, 0x10, 0x01, 0x1a, 0x0b]; // call 1 (bad ptr); drop
+    const expBody = [0x00, 0x20, 0x00, 0x28, 0x02, 0x00, 0x0f, 0x0b]; // i32.load(param0)
+    const mod = [
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...sec(1, [2, 0x60, 0x00, 0x00, 0x60, 0x01, 0x7f, 0x01, 0x7f]),
+      ...sec(3, [2, 0x00, 0x01]),
+      ...sec(5, [1, 0x01, 0x01, 0x01]),
+      ...sec(7, [2, ...strBytes("memory"), 0x02, 0x00, ...strBytes("entry"), 0x00, 0x01]),
+      ...sec(8, [0x00]), // start = func 0
+      ...sec(10, [2, ...uleb(startBody.length), ...startBody, ...uleb(expBody.length), ...expBody]),
+    ];
+    const r = verifyWasmModuleLeaf(mod, {
+      profile: WASM32_BROWSER_PROFILE,
+      funcSelector: "entry",
+      structBounds: bounds,
+    });
+    assert.equal(r.ok, false, "struct-bounds must not be granted to a function with internal callers (start)");
+    assert.equal(r.code, "invalid-struct-bounds");
+  }
+
+  // 3. Patch-mode call-graph cycle (mutual recursion via --calls) and depth overflow must fail closed
+  {
+    const targetBody = [0x00, 0x20, 0x00, 0x10, 0x01, 0x0f, 0x0b]; // call 1
+    const helperBody = [0x00, 0x20, 0x00, 0x0f, 0x0b];
+    const mod = [
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...sec(1, [1, 0x60, 0x01, 0x7f, 0x01, 0x7f]),
+      ...sec(3, [2, 0x00, 0x00]),
+      ...sec(5, [1, 0x01, 0x01, 0x01]),
+      ...sec(7, [2, ...strBytes("memory"), 0x02, 0x00, ...strBytes("patched"), 0x00, 0x00]),
+      ...sec(10, [2, ...uleb(targetBody.length), ...targetBody, ...uleb(helperBody.length), ...helperBody]),
+    ];
+    // 3a: mutual recursion 0 -> 1 -> 0
+    const rCycle = verifyWasmModuleLeaf(mod, {
+      profile: WASM32_BROWSER_PROFILE,
+      funcSelector: "patched",
+      patchMode: true,
+      callContext: {
+        selfIndex: 0,
+        callees: [{ index: 1, params: ["i32"], results: ["i32"], calls: [0], pure: false }],
+      },
+    });
+    assert.equal(rCycle.ok, false, "patch-mode mutual recursion via --calls must fail closed");
+    assert.equal(rCycle.code, "call-cycle");
+
+    // 3b: depth overflow exceeding profile.maxCallDepth
+    const chainFuncs = WASM32_BROWSER_PROFILE.maxCallDepth + 2;
+    const chainTypes = [1, 0x60, 0x01, 0x7f, 0x01, 0x7f];
+    const chainFuncSec = [...uleb(chainFuncs), ...new Array<number>(chainFuncs).fill(0)];
+    const chainBodies: number[] = [...uleb(chainFuncs), ...uleb(targetBody.length), ...targetBody];
+    for (let i = 1; i < chainFuncs; i++) {
+      chainBodies.push(...uleb(helperBody.length), ...helperBody);
+    }
+    const chainMod = [
+      0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+      ...sec(1, chainTypes),
+      ...sec(3, chainFuncSec),
+      ...sec(5, [1, 0x01, 0x01, 0x01]),
+      ...sec(7, [2, ...strBytes("memory"), 0x02, 0x00, ...strBytes("patched"), 0x00, 0x00]),
+      ...sec(10, chainBodies),
+    ];
+    const callees = [];
+    for (let i = 1; i < chainFuncs; i++) {
+      callees.push({
+        index: i,
+        params: ["i32"] as const,
+        results: ["i32"] as const,
+        calls: i + 1 < chainFuncs ? [i + 1] : [],
+        pure: false,
+      });
+    }
+    const rDepth = verifyWasmModuleLeaf(chainMod, {
+      profile: WASM32_BROWSER_PROFILE,
+      funcSelector: "patched",
+      patchMode: true,
+      callContext: { selfIndex: 0, callees },
+    });
+    assert.equal(rDepth.ok, false, "patch-mode call chain exceeding maxCallDepth must fail closed");
+    assert.equal(rDepth.code, "call-depth-exceeded");
+  }
+
+  // 4. Cross-view overlapping store: writing via AliasView (param 1) must invalidate Parent (param 0) pointerField
+  {
+    const bounds: WasmStructBoundsSpec = {
+      params: [
+        { param: 0, struct: "Parent" },
+        { param: 1, struct: "AliasView" },
+      ],
+      structs: [
+        {
+          name: "Parent",
+          size: 32,
+          access: "read_write",
+          pointerFields: [{ offset: 0, target: "Child" }],
+          intFields: [],
+        },
+        {
+          name: "AliasView",
+          size: 32,
+          access: "read_write",
+          pointerFields: [],
+          intFields: [],
+        },
+        {
+          name: "Child",
+          size: 16,
+          access: "read_write",
+          pointerFields: [],
+          intFields: [],
+        },
+      ],
+    };
+    const body = [
+      0x00,
+      0x20, 0x01, // AliasView* (could alias Parent*!)
+      0x20, 0x02, // untrusted i32
+      0x36, 0x02, 0x00, // i32.store offset=0 through AliasView*
+      0x20, 0x00, // Parent*
+      0x28, 0x02, 0x00, // reload Parent.pointerField(0)
+      0x28, 0x02, 0x00, // dereference reloaded pointer
+      0x0f,
+      0x0b,
+    ];
+    const rAlias = verifyWasmLeaf(body, {
+      profile: WASM32_BROWSER_PROFILE,
+      signature: { params: ["i32", "i32", "i32"], results: ["i32"] },
+      memoryPages: 1,
+      structBounds: bounds,
+    });
+    assert.equal(rAlias.ok, false, "store through overlapping AliasView must invalidate Parent pointerField");
+    assert.equal(rAlias.code, "memory-out-of-bounds");
+  }
+});
