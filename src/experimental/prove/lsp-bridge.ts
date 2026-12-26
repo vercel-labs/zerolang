@@ -20,11 +20,12 @@ import { fileURLToPath } from "node:url";
 
 import { archById, DEFAULT_ARCH, type ArchDescriptor } from "../../arch/descriptor.ts";
 import { asArr, asBool, asObj, asString, objGet, parseJson } from "../../catalog/json.ts";
-import { offsetAt, resolveLspWasmTarget, type Diagnostic, type Position, type Range } from "../../lsp/handlers.ts";
+import { resolveLspWasmTarget, type Diagnostic, type Position, type Range } from "../../lsp/handlers.ts";
 import type { JsonObject, JsonValue } from "../../lsp/protocol.ts";
 import { PROVE_RANGE_COMMAND, runLspServer, type LspProofHook } from "../../lsp/server.ts";
 import { decodeWasmModule } from "../../wasm/decode.ts";
 import type { WasmTargetId } from "../../wasm/types.ts";
+import { parseLineByteColumns } from "../../verify/parse-hex.ts";
 import { parseHexWithGaps, type ByteSourceMap, type SourceLine } from "../../verify/source-map.ts";
 import { discoverAnatomyProofTarget } from "./anatomy.ts";
 import { defaultProveCacheDir } from "./cache.ts";
@@ -473,9 +474,37 @@ function findLineForOffset(map: ByteSourceMap | null, offset: number | null): nu
   return Math.max(0, (map.lines[0] as SourceLine).line - 1);
 }
 
+/**
+ * Resolves the exact byte offset at `position` using `parseLineByteColumns` from the real hex
+ * parser (`parse-hex.ts`), respecting Unicode whitespace and `map.wordOrder` (`bytes` or `le32`).
+ * Fails closed (`null`) for any ambiguous position (whitespace, ruler, comment, or parse mismatch).
+ */
 function offsetAtPosition(map: ByteSourceMap | null, position: Position): number | null {
   if (map === null) return null;
-  return offsetAt(map, position);
+  if (!Number.isInteger(position.line) || !Number.isInteger(position.character)) return null;
+  if (position.line < 0 || position.character < 0) return null;
+  const targetOneBased = position.line + 1;
+  let rec: SourceLine | null = null;
+  for (let i = 0; i < map.lines.length; i++) {
+    const ln = map.lines[i] as SourceLine;
+    if (ln.line === targetOneBased) {
+      rec = ln;
+      break;
+    }
+  }
+  if (rec === null || rec.endByte <= rec.startByte) return null;
+  const cols = parseLineByteColumns(rec.rawText, map.wordOrder);
+  const expectedCount = rec.endByte - rec.startByte;
+  if (cols === null || cols.length !== expectedCount) return null;
+  let matched: number | null = null;
+  for (let k = 0; k < cols.length; k++) {
+    const col = cols[k] as number;
+    if (position.character >= col && position.character < col + 2) {
+      if (matched !== null) return null; // ambiguous
+      matched = rec.startByte + k;
+    }
+  }
+  return matched;
 }
 
 function loadCutpointsFromCompanions(companions: CompanionTexts): CutpointInfo[] {

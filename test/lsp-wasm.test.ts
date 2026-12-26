@@ -461,6 +461,80 @@ test("PR #1057 security & review regressions: decoy-first multi-export fails clo
       hovOneBad !== null && !hovOneBad.includes("`PROVED") && hovOneBad.includes("outside proved function"),
       `hover on func 1 bytes on the same line must NEVER show PROVED, got: ${String(hovOneBad)}`,
     );
+
+    // 5. Security regression (Unicode whitespace + le32 word-order + ambiguous whitespace/comment hover):
+    // 5a. Unicode whitespace (\u00a0 NBSP and \u3000 ideographic space) between bytes on one line
+    const uniPath = join(dir, "unicode-ws.hex");
+    const uniSpec = join(dir, "unicode-ws.spec.json");
+    const uniCodeLine = "04\u00a000\u300041\u00a02a\u00a00b\u300004\u00a000\u00a041\u00a000\u00a00b ; comment";
+    const UNI_HEX = [
+      "; target: wasm32-core",
+      "00 61 73 6d 01 00 00 00",
+      "01 05 01 60 00 01 7f",
+      "03 03 02 00 00",
+      "07 0e 02 04 67 6f 6f 64 00 00 03 62 61 64 00 01",
+      "0a 0b 02",
+      uniCodeLine,
+      "",
+    ].join("\n");
+    writeFileSync(uniPath, UNI_HEX);
+    writeFileSync(uniSpec, goodSpecText);
+    const uniUri = pathToFileURL(uniPath).href;
+    const uniFramed = parseHexWithMap(UNI_HEX, uniUri);
+    assert.equal(uniFramed.ok, true);
+    hook.onDidSave(uniUri, UNI_HEX, uniFramed.map, DEFAULT_ARCH, "wasm32-core");
+    const uniColGood = uniCodeLine.indexOf("2a");
+    const uniColBad = uniCodeLine.lastIndexOf("41");
+    const uniColWs = uniCodeLine.indexOf("\u00a0");
+    const uniColComment = uniCodeLine.indexOf("comment");
+    const hovUniGood = hook.hoverSummaryForPosition(uniUri, UNI_HEX, uniFramed.map, { line: 6, character: uniColGood }, DEFAULT_ARCH, "wasm32-core");
+    const hovUniBad = hook.hoverSummaryForPosition(uniUri, UNI_HEX, uniFramed.map, { line: 6, character: uniColBad }, DEFAULT_ARCH, "wasm32-core");
+    const hovUniWs = hook.hoverSummaryForPosition(uniUri, UNI_HEX, uniFramed.map, { line: 6, character: uniColWs }, DEFAULT_ARCH, "wasm32-core");
+    const hovUniComment = hook.hoverSummaryForPosition(uniUri, UNI_HEX, uniFramed.map, { line: 6, character: uniColComment }, DEFAULT_ARCH, "wasm32-core");
+    assert.ok(hovUniGood !== null && hovUniGood.includes("func `good` #0"), `Unicode-ws func 0 byte must match func good #0, got: ${String(hovUniGood)}`);
+    assert.ok(hovUniBad !== null && !hovUniBad.includes("`PROVED") && hovUniBad.includes("outside proved function"), `Unicode-ws func 1 byte must NEVER show PROVED, got: ${String(hovUniBad)}`);
+    assert.ok(hovUniWs !== null && !hovUniWs.includes("`PROVED"), `ambiguous whitespace position must NEVER show PROVED, got: ${String(hovUniWs)}`);
+    assert.ok(hovUniComment !== null && !hovUniComment.includes("`PROVED"), `comment position must NEVER show PROVED, got: ${String(hovUniComment)}`);
+
+    // 5b. # word-order: le32 where an 8-digit word `00410004` straddles or reverses byte order:
+    //     Bytes of func 0 (good): 04 00 41 2a 0b
+    //     Bytes of func 1 (bad):  04 00 41 00 0b
+    //     Packed with le32 words on one line:
+    //       word 1: 2a410004 -> emits [04, 00, 41, 2a] (all inside func 0)
+    //       word 2: 4100040b -> emits [0b (func 0 end!), 04 (func 1!), 00 (func 1!), 41 (func 1!)]
+    //       bytes:  00 0b    -> emits [00, 0b] (func 1!)
+    //     Inside word 2 (`4100040b`):
+    //       - digits 6..7 (`0b`) are func 0's last byte -> inside func 0!
+    //       - digits 0..1 (`41`) are func 1's 3rd byte -> OUTSIDE func 0 (must NEVER show PROVED)!
+    const le32Path = join(dir, "le32-two.hex");
+    const le32Spec = join(dir, "le32-two.spec.json");
+    const le32Line = "2a410004 4100040b 00 0b";
+    const LE32_HEX = [
+      "; target: wasm32-core",
+      "# word-order: le32",
+      "00 61 73 6d 01 00 00 00",
+      "01 05 01 60 00 01 7f",
+      "03 03 02 00 00",
+      "07 0e 02 04 67 6f 6f 64 00 00 03 62 61 64 00 01",
+      "0a 0b 02",
+      le32Line,
+      "",
+    ].join("\n");
+    writeFileSync(le32Path, LE32_HEX);
+    writeFileSync(le32Spec, goodSpecText);
+    const le32Uri = pathToFileURL(le32Path).href;
+    const le32Framed = parseHexWithMap(LE32_HEX, le32Uri);
+    assert.equal(le32Framed.ok, true);
+    assert.equal(le32Framed.map.wordOrder, "le32");
+    hook.onDidSave(le32Uri, LE32_HEX, le32Framed.map, DEFAULT_ARCH, "wasm32-core");
+    const w2Start = le32Line.indexOf("4100040b");
+    assert.ok(w2Start > 0);
+    // High byte of word 2 (at w2Start + 0, "41") is emitted as byte 3 of word 2 -> func 1 (unproved!)
+    const hovLe32Bad = hook.hoverSummaryForPosition(le32Uri, LE32_HEX, le32Framed.map, { line: 7, character: w2Start }, DEFAULT_ARCH, "wasm32-core");
+    // Low byte of word 2 (at w2Start + 6, "0b") is emitted as byte 0 of word 2 -> func 0 (proved!)
+    const hovLe32Good = hook.hoverSummaryForPosition(le32Uri, LE32_HEX, le32Framed.map, { line: 7, character: w2Start + 6 }, DEFAULT_ARCH, "wasm32-core");
+    assert.ok(hovLe32Bad !== null && !hovLe32Bad.includes("`PROVED") && hovLe32Bad.includes("outside proved function"), `le32 high byte belonging to func 1 must NEVER show PROVED, got: ${String(hovLe32Bad)}`);
+    assert.ok(hovLe32Good !== null && hovLe32Good.includes("func `good` #0"), `le32 low byte belonging to func 0 must match func good #0, got: ${String(hovLe32Good)}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
