@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "core-wasm/find_byte",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:49408af2edfe5027e13ca3b86bc03aeb6496f0ad366eb0c337089f0db4680c68",
+    "intent.md": "sha256:8a2e0ea3affca1e330de5b394d62b48cbc3c118d1f169f3dec0b2f2402ae99ac",
+    "src/wasm32/find_byte.hex": "sha256:6c1650dfeaa158b3fd68699c18b152e637f14b9cc72a082c6d8de9d308f213cb",
+    "tests/public.json": "sha256:537221b5520f1745b3ab33a09bd44c89381b5f968da33557dffae44d80731edb",
+    "wasm32/convention.md": "sha256:1eb821f668243b0525d754245afc1c1ec7f6d5cadec11c74aea9e2fd8f87a544",
+    "wasm32/proof-card.md": "sha256:f22b00dc6919d3bb7cfb8ef8deaf52989c9d8a8526af69986c855649fb7aa3b9"
+  },
+  "bundle_digest": "sha256:d6b3667e6febae9b169a5f071fce06872cd9b906e39890d6d94334343a46f633",
+  "tests_digest": "sha256:71f9a62a1c6e28612c4f08c791d68e63be7cc987af977cb7e146543202a4b902"
+}

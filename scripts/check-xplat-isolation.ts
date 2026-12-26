@@ -20,10 +20,12 @@ const SPECIFIER = /(?:\bfrom\s+|\bimport\s*\(\s*|\bimport\s+)["']([^"']+)["']/g;
 
 /**
  * Shipped modules outside `src/xplat/` allowed to import opt-in adapters from `src/xplat/`.
- * Empty in Phase 1 (foundation only); later opt-in CLI wiring adds only explicit adapter entries,
- * and `src/arm64/emu/` is permanently forbidden from importing `src/xplat/`.
+ * Strictly limited to the opt-in `--experimental=xplat` CLI adapter (`src/experimental/xplat/index.ts`).
+ * `src/arm64/emu/` and all default Linux core modules are permanently forbidden from importing `src/xplat/`.
  */
-export const ALLOWED_XPLAT_IMPORTERS: ReadonlySet<string> = new Set([]);
+export const ALLOWED_XPLAT_IMPORTERS: ReadonlySet<string> = new Set([
+  "src/experimental/xplat/index.ts",
+]);
 
 export type XplatIsolationViolation = {
   readonly where: string;

@@ -509,6 +509,7 @@ function stripHostFunctionImports(profile: WasmProfile): WasmProfile {
       kind: profile.imports.kind === "browser-none" ? "browser-none" : "none",
       allowWasi: false,
       allowedModules: [],
+      ...(profile.imports.allowUnsharedMemoryImport === true ? { allowUnsharedMemoryImport: true } : {}),
       ...(profile.imports.allowSharedMemoryImport === true ? { allowSharedMemoryImport: true } : {}),
     },
   };

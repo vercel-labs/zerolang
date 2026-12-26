@@ -1,0 +1,49 @@
+0000: 00 61 73 6d                                                       ; magic \0asm
+0004: 01 00 00 00                                                       ; version 1
+0008: 01 07                                                             ; type section
+000a: 01 60 02 7f 7e 01 7f                                              ; (i32, i64) -> i32
+0011: 03 02                                                             ; function section
+0013: 01 00                                                             ; 1 func: type 0
+0015: 05 04                                                             ; memory section
+0017: 01 01 01 01                                                       ; 1 mem: min=1 max=1
+001b: 07 18                                                             ; export section
+001d: 02                                                                ; 2 exports
+001e: 06 6d 65 6d 6f 72 79 02 00                                        ; export "memory" mem 0
+0027: 0b 66 6d 74 5f 75 36 34 5f 68 65 78 00 00                         ; export "fmt_u64_hex" func 0
+0035: 0a f0 01                                                          ; code section
+0038: 01                                                                ; 1 body
+0039: ed 01                                                             ; body size
+003b: 01 08 7f                                                          ; 8 i32 locals: 2=n, 3=d, 4=i, 5=j, 6=pa, 7=pb, 8=a, 9=b
+003e: 20 00 41 f0 ff 03 4b 04 40 41 00 0f 0b                            ; guard dst >u 65520 yield 0
+004b: 20 01 50 04 40 20 00 41 30 3a 00 00 41 01 0f 0b                   ; if val == 0 write '0' return 1
+005b: 02 40                                                             ; block $emit_done
+005d: 03 40                                                             ; loop $emit
+005f: 20 02 41 10 4f 0d 01                                              ; n >=u 16 break
+0066: 20 01 50 0d 01                                                    ; val == 0 break
+006b: 20 01 42 0f 83 a7 22 03                                           ; d = (i32)(val & 0xf)
+0073: 41 0a 49 04 40 20 03 41 30 6a 21 03 05 20 03 41 d7 00 6a 21 03 0b ; ascii hex
+0089: 20 00 20 02 6a 22 06 41 80 80 04 4f 04 40 41 00 0f 0b             ; pa = dst + n; guard pa >=u 65536
+009b: 20 06 20 03 3a 00 00                                              ; mem[pa] = d
+00a2: 20 01 42 04 88 21 01                                              ; val >>= 4
+00a9: 20 02 41 01 6a 21 02                                              ; n += 1
+00b0: 0c 00                                                             ; br $emit
+00b2: 0b                                                                ; end loop
+00b3: 0b                                                                ; end block
+00b4: 20 02 41 02 49 04 40 20 02 0f 0b                                  ; if n < 2 return n
+00bf: 02 40                                                             ; block $rev_done
+00c1: 03 40                                                             ; loop $rev
+00c3: 20 04 41 10 4f 0d 01                                              ; i >=u 16 break
+00ca: 20 02 41 01 6b 20 04 6b 22 05                                     ; j = n - 1 - i
+00d4: 20 04 4d 0d 01                                                    ; j <=u i break
+00d9: 20 00 20 04 6a 22 06 41 80 80 04 4f 04 40 41 00 0f 0b             ; pa = dst + i
+00eb: 20 00 20 05 6a 22 07 41 80 80 04 4f 04 40 41 00 0f 0b             ; pb = dst + j
+00fd: 20 06 2d 00 00 21 08                                              ; a = mem[pa]
+0104: 20 07 2d 00 00 21 09                                              ; b = mem[pb]
+010b: 20 06 20 09 3a 00 00                                              ; mem[pa] = b
+0112: 20 07 20 08 3a 00 00                                              ; mem[pb] = a
+0119: 20 04 41 01 6a 21 04                                              ; i += 1
+0120: 0c 00                                                             ; br $rev
+0122: 0b                                                                ; end loop
+0123: 0b                                                                ; end block
+0124: 20 02 0f                                                          ; return n
+0127: 0b                                                                ; end
