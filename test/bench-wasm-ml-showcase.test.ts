@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -80,4 +81,16 @@ test("end-to-end 4-thread LLM + Image showcase harness runs A/B and A/A with 0 f
 
   assert.equal(formatSpeedDelta(20, 10), "2.00× faster");
   assert.equal(formatSpeedDelta(10, 20), "2.00× slower");
+
+  // Negative validation regressions: non-numeric / out-of-range --threads must fail closed instead of hanging
+  await assert.rejects(() => runShowcase({ preset: "smoke", threads: Number.NaN }), /threads must be an integer/);
+  await assert.rejects(() => runShowcase({ preset: "smoke", threads: 0 }), /threads must be an integer/);
+  await assert.rejects(() => runShowcase({ preset: "smoke", iters: Number.NaN }), /iters must be an integer/);
+  const badCli = spawnSync(
+    process.execPath,
+    [join(ROOT, "bench/wasm-ml-showcase/harness.ts"), "--threads", "abc"],
+    { encoding: "utf8" },
+  );
+  assert.equal(badCli.status, 2);
+  assert.match(badCli.stderr, /--threads must be an integer/);
 });

@@ -182,7 +182,9 @@ function summarizePairs(
   for (let i = 0; i < n; i++) {
     ratios.push((baseSamples[i] as number) / (candSamples[i] as number));
   }
-  // Deterministic paired bootstrap 95% CI (2000 resamples)
+  // Use the exact same paired statistic (median of paired interleaved ratios) for both the
+  // point estimate and its paired bootstrap 95% CI so the interval bounds the reported speedup.
+  const pairedMedRatio = median(ratios);
   const rng = { s: 0x243f6a88 };
   const boot: number[] = [];
   const resamp: number[] = new Array<number>(n);
@@ -202,10 +204,10 @@ function summarizePairs(
     pairs: n,
     baselineMedianMs: Number(baseMed.toFixed(4)),
     candidateMedianMs: Number(candMed.toFixed(4)),
-    speedDelta: formatSpeedDelta(baseMed, candMed),
+    speedDelta: fmtR(pairedMedRatio),
     ci95Low: fmtR(loR),
     ci95High: fmtR(hiR),
-    medianRatio: Number((baseMed / candMed).toFixed(4)),
+    medianRatio: Number(pairedMedRatio.toFixed(4)),
   };
 }
 
@@ -448,12 +450,21 @@ function runTsConv2d3x3(
   }
 }
 
+function parsePositiveIntOption(name: string, val: number | undefined, fallback: number, min: number, max: number): number {
+  if (val === undefined) return fallback;
+  if (!Number.isInteger(val) || val < min || val > max) {
+    throw new Error(`${name} must be an integer in [${min}, ${max}], got ${String(val)}`);
+  }
+  return val;
+}
+
 export async function runShowcase(options: ShowcaseOptions = {}): Promise<ShowcaseManifest> {
   const preset: ShowcasePreset = options.preset ?? "smoke";
   const mode: ShowcaseMode = options.mode ?? "ab";
-  const threads = Math.max(1, Math.min(8, options.threads ?? Math.min(8, Math.max(4, availableParallelism()))));
-  const iters = Math.max(2, options.iters ?? (preset === "smoke" ? 6 : 24));
-  const warmup = Math.max(1, options.warmup ?? (preset === "smoke" ? 2 : 5));
+  const defaultThreads = Math.min(8, Math.max(4, availableParallelism()));
+  const threads = parsePositiveIntOption("threads", options.threads, defaultThreads, 1, 8);
+  const iters = parsePositiveIntOption("iters", options.iters, preset === "smoke" ? 6 : 24, 2, 1000);
+  const warmup = parsePositiveIntOption("warmup", options.warmup, preset === "smoke" ? 2 : 5, 1, 200);
   const outJsonl = options.outJsonl ?? null;
 
   // 1. Fail-closed startup verification gate across all 11 landed catalog bundles
@@ -975,17 +986,30 @@ if (process.argv[1] !== undefined && resolve(process.argv[1]) === resolve(fileUR
     console.error("--mode must be 'ab' or 'aa'");
     process.exit(2);
   }
-  const threadsRaw = getArg("--threads");
-  const itersRaw = getArg("--iters");
-  const warmupRaw = getArg("--warmup");
+  const parseCliInt = (flag: string, raw: string | null, min: number, max: number): number | undefined => {
+    if (raw === null) return undefined;
+    if (!/^[0-9]+$/.test(raw)) {
+      console.error(`${flag} must be an integer in [${min}, ${max}], got '${raw}'`);
+      process.exit(2);
+    }
+    const n = Number(raw);
+    if (!Number.isSafeInteger(n) || n < min || n > max) {
+      console.error(`${flag} must be an integer in [${min}, ${max}], got '${raw}'`);
+      process.exit(2);
+    }
+    return n;
+  };
+  const threads = parseCliInt("--threads", getArg("--threads"), 1, 8);
+  const iters = parseCliInt("--iters", getArg("--iters"), 2, 1000);
+  const warmup = parseCliInt("--warmup", getArg("--warmup"), 1, 200);
   const outJsonl = getArg("--out");
 
   runShowcase({
     preset: presetRaw,
     mode: modeRaw,
-    threads: threadsRaw !== null ? Number(threadsRaw) : undefined,
-    iters: itersRaw !== null ? Number(itersRaw) : undefined,
-    warmup: warmupRaw !== null ? Number(warmupRaw) : undefined,
+    threads,
+    iters,
+    warmup,
     outJsonl,
   })
     .then((manifest) => {
