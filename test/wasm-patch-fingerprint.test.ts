@@ -312,6 +312,24 @@ test("zero wasm-patch-check CLI: end-to-end positive, negative, usage errors, an
     // Symlink --fingerprint refused with exit 2
     const symRes = runCli(["wasm-patch-check", "--wasm", wasmPath, "--fingerprint", linkFp]);
     assert.equal(symRes.status, 2);
+
+    // Focused per-command help works via --help, -h, help <cmd>, and --help --json
+    for (const argv of [
+      ["wasm-patch-check", "--help"],
+      ["wasm-patch-check", "-h"],
+      ["help", "wasm-patch-check"],
+    ]) {
+      const hRes = runCli(argv);
+      assert.equal(hRes.status, 0, `${argv.join(" ")} failed: ${hRes.stdout} ${hRes.stderr}`);
+      assert.match(hRes.stdout, /zero wasm-patch-check/);
+      assert.match(hRes.stdout, /--fingerprint/);
+    }
+    const hJson = runCli(["wasm-patch-check", "--help", "--json"]);
+    assert.equal(hJson.status, 0, hJson.stdout + hJson.stderr);
+    const hj = JSON.parse(hJson.stdout) as { ok: boolean; command: string; flags: string[] };
+    assert.equal(hj.ok, true);
+    assert.equal(hj.command, "wasm-patch-check");
+    assert.equal(hj.flags.includes("--fingerprint"), true);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
