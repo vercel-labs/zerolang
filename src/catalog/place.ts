@@ -580,7 +580,30 @@ export function catalogRoot(): string {
  * run in the isolated guest.
  */
 function readBundleDir(dir: string, runCases: boolean): CatalogBundle | PlacementProblem {
-  const treeTrust = checkTrustedPosixCatalogTree(dir);
+  // Explicit bundle paths (such as `resolveBundleAtDir(linkDir, ...)`) may themselves be
+  // user/root-owned symlinks pointing to a bundle directory; resolve the top-level bundle
+  // path first, then verify the resolved bundle directory and every descendant entry without
+  // allowing any symlinks or group/world-writable paths inside the bundle.
+  let targetDir = dir;
+  if (process.platform !== "win32" && typeof process.getuid === "function") {
+    try {
+      const lst = lstatSync(dir);
+      if (lst.isSymbolicLink()) {
+        const myUid = process.getuid();
+        if (lst.uid !== myUid && lst.uid !== 0) {
+          const msg =
+            `warning: refusing untrusted catalog bundle "${dir}" ` +
+            `(${dir} owned by uid ${String(lst.uid)}, expected current user ${String(myUid)} or root)`;
+          process.stderr.write(msg + "\n");
+          return { ok: false, code: "untrusted-catalog-entry", message: msg };
+        }
+        targetDir = realpathSync(dir);
+      }
+    } catch {
+      // Fall through so validateBundleDir / checkTrustedPosixCatalogTree reports the error.
+    }
+  }
+  const treeTrust = checkTrustedPosixCatalogTree(targetDir);
   if (treeTrust.ok === false) {
     const msg =
       `warning: refusing untrusted catalog bundle "${dir}" ` +
@@ -656,25 +679,60 @@ function collectBundleDirs(
   onWarning?: (msg: string) => void,
 ): void {
   if (depth > MAX_POSIX_TREE_DEPTH) return;
-  const dirTrust = checkTrustedPosixEntry(root, "dir");
-  if (dirTrust.ok === false) {
-    // Only warn for subdirectories below the root (missing roots are skipped silently).
-    if (depth > 0) {
+  let walkRoot = root;
+  if (depth === 0) {
+    let rootLst: ReturnType<typeof lstatSync>;
+    try {
+      rootLst = lstatSync(root);
+    } catch {
+      return;
+    }
+    if (rootLst.isSymbolicLink()) {
+      // A trusted symlink may be used as the catalog root itself; validate all symlink hops
+      // via `checkTrustedPosixCatalogDir` before resolving and walking descendants.
+      const rootTrust = checkTrustedPosixCatalogDir(root);
+      if (rootTrust.ok === false) {
+        const msg =
+          `warning: skipping untrusted catalog root "${root}" ` +
+          `(${rootTrust.path} ${rootTrust.reason})`;
+        if (onWarning !== undefined) onWarning(msg);
+        else process.stderr.write(msg + "\n");
+        return;
+      }
+      try {
+        walkRoot = realpathSync(root);
+      } catch {
+        return;
+      }
+    } else {
+      const dirTrust = checkTrustedPosixEntry(root, "dir");
+      if (dirTrust.ok === false) {
+        const msg =
+          `warning: skipping untrusted catalog root "${root}" ` +
+          `(${dirTrust.path} ${dirTrust.reason})`;
+        if (onWarning !== undefined) onWarning(msg);
+        else process.stderr.write(msg + "\n");
+        return;
+      }
+    }
+  } else {
+    const dirTrust = checkTrustedPosixEntry(root, "dir");
+    if (dirTrust.ok === false) {
       const msg =
         `warning: skipping untrusted catalog directory "${root}" ` +
         `(${dirTrust.path} ${dirTrust.reason})`;
       if (onWarning !== undefined) onWarning(msg);
       else process.stderr.write(msg + "\n");
+      return;
     }
-    return;
   }
-  const manifestPath = join(root, "manifest.json");
+  const manifestPath = join(walkRoot, "manifest.json");
   let hasManifest = false;
   try {
     const mStat = lstatSync(manifestPath);
     hasManifest = mStat.isFile() && !mStat.isSymbolicLink();
     if (mStat.isSymbolicLink()) {
-      const msg = `warning: skipping untrusted catalog bundle "${root}" (${manifestPath} is a symbolic link)`;
+      const msg = `warning: skipping untrusted catalog bundle "${walkRoot}" (${manifestPath} is a symbolic link)`;
       if (onWarning !== undefined) onWarning(msg);
       else process.stderr.write(msg + "\n");
       return;
@@ -683,26 +741,26 @@ function collectBundleDirs(
     hasManifest = false;
   }
   if (hasManifest) {
-    const treeTrust = checkTrustedPosixCatalogTree(root);
+    const treeTrust = checkTrustedPosixCatalogTree(walkRoot);
     if (treeTrust.ok === false) {
       const msg =
-        `warning: skipping untrusted catalog bundle "${root}" ` +
+        `warning: skipping untrusted catalog bundle "${walkRoot}" ` +
         `(${treeTrust.path} ${treeTrust.reason})`;
       if (onWarning !== undefined) onWarning(msg);
       else process.stderr.write(msg + "\n");
       return;
     }
-    out.push(root);
+    out.push(walkRoot);
     return;
   }
   let entries: string[];
   try {
-    entries = readdirSync(root);
+    entries = readdirSync(walkRoot);
   } catch {
     return;
   }
   for (const name of entries) {
-    const child = join(root, name);
+    const child = join(walkRoot, name);
     let lst: ReturnType<typeof lstatSync>;
     try {
       lst = lstatSync(child);
@@ -1005,8 +1063,38 @@ export function resolveBundle(
   registry?: CatalogSnapshotRegistry,
 ): CatalogBundle | PlacementProblem {
   const root = registry !== undefined ? registry.rootDir : catalogRoot();
-  const dir = join(root, record.id + "@" + record.version);
-  const treeTrust = checkTrustedPosixCatalogTree(dir, root);
+  let realRoot = root;
+  try {
+    if (lstatSync(root).isSymbolicLink()) {
+      const rootTrust = checkTrustedPosixCatalogDir(root);
+      if (rootTrust.ok === false) {
+        const msg =
+          `warning: refusing untrusted catalog root "${root}" ` +
+          `(${rootTrust.path} ${rootTrust.reason})`;
+        process.stderr.write(msg + "\n");
+        return { ok: false, code: "untrusted-catalog-entry", message: msg };
+      }
+      realRoot = realpathSync(root);
+    }
+  } catch {
+    // Missing root falls through to bundle-unknown below.
+  }
+  const dir = join(realRoot, record.id + "@" + record.version);
+  let dirExists = false;
+  try {
+    lstatSync(dir);
+    dirExists = true;
+  } catch {
+    dirExists = false;
+  }
+  if (!dirExists) {
+    return {
+      ok: false,
+      code: "bundle-unknown",
+      message: `the catalog holds no ${record.id}@${record.version}`,
+    };
+  }
+  const treeTrust = checkTrustedPosixCatalogTree(dir, realRoot);
   if (treeTrust.ok === false) {
     const msg =
       `warning: refusing untrusted catalog bundle "${dir}" ` +

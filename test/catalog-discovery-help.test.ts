@@ -12,6 +12,7 @@ import {
   checkTrustedPosixCatalogTree,
   createCatalogSnapshotRegistry,
   readBundle,
+  resolveBundle,
   resolveCatalogRoot,
 } from "../src/catalog/place.ts";
 import { searchCatalog } from "../src/catalog/search.ts";
@@ -326,6 +327,28 @@ test("recursive catalog loading rejects world-writable (0777) bundle dirs, writa
     const reg = createCatalogSnapshotRegistry(catRoot);
     const audited = auditedSyscallPrimitives(reg);
     assert.equal(audited.size, 0);
+
+    // Nonexistent bundle still returns `bundle-unknown` (never `untrusted-catalog-entry`)
+    const missingRes = resolveBundle(
+      { id: "core/no_such_bundle", version: "0.0.0", bundle_digest: "sha256:0000" },
+      reg,
+    );
+    assert.equal(missingRes.ok, false);
+    if (missingRes.ok === false) assert.equal(missingRes.code, "bundle-unknown");
+
+    // Trusted symlink used as the catalog root itself still loads audited syscall primitives
+    const realCatalogLink = join(catRoot, "..", `.zerolang-cat-rootlink-${String(process.pid)}`);
+    try {
+      symlinkSync(join(ROOT, "catalog"), realCatalogLink);
+      if (checkTrustedPosixCatalogDir(realCatalogLink).ok) {
+        const directPrims = auditedSyscallPrimitives(createCatalogSnapshotRegistry(join(ROOT, "catalog")));
+        const linkPrims = auditedSyscallPrimitives(createCatalogSnapshotRegistry(realCatalogLink));
+        assert.equal(linkPrims.size, directPrims.size, "trusted symlinked catalog root must populate auditedSyscallPrimitives");
+        assert.ok(linkPrims.size > 0, "expected audited syscall primitives from repo catalog");
+      }
+    } finally {
+      rmSync(realCatalogLink, { force: true });
+    }
   } finally {
     rmSync(catRoot, { recursive: true, force: true });
     rmSync(outsideTmp, { recursive: true, force: true });
