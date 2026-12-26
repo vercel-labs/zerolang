@@ -478,31 +478,35 @@ c0 03 5f d6                    ; 141c: ret
 `,
   },
 
-  // === 8. slot_1_read at 0x1480 (64 B <= 128 B, self_verified; dispatches to read_file_checked / read_sock_checked) ===
+  // === 8. slot_1_read at 0x1480 (72 B <= 128 B, self_verified; checks output buffer against own 32 B frame, then dispatches to read_file_checked / read_sock_checked) ===
   {
     name: "slot_1_read",
     rva: 0x1480,
     slotIndex: 1,
-    unwind: "frame-fp-16-ehandler",
+    unwind: "frame-fp-32-ehandler",
     kind: "self_verified",
     hex: `
-fd 7b bf a9                    ; 1480: stp x29, x30, [sp, #-0x10]!
+fd 7b be a9                    ; 1480: stp x29, x30, [sp, #-0x20]!
 fd 03 00 91                    ; 1484: mov x29, sp
 06 00 80 52                    ; 1488: mov w6, #0                     ; mode = 0 (read)
 19 05 00 94                    ; 148c: bl +0x1464                     -> 0x28f0 (handle_resolve_rw -> x0, w7)
-c0 00 00 b4                    ; 1490: cbz x0, +0x18                  -> 0x14a8 (.ebadf)
-67 00 38 37                    ; 1494: tbnz w7, #7, +0x0c             -> 0x14a0 (.sock)
-22 04 00 94                    ; 1498: bl +0x1088                     -> 0x2520 (read_file_checked)
-04 00 00 14                    ; 149c: b +0x10                        -> 0x14ac (.done)
-; .sock (14a0):
-38 00 00 94                    ; 14a0: bl +0xe0                       -> 0x1580 (read_sock_checked)
-02 00 00 14                    ; 14a4: b +0x08                        -> 0x14ac (.done)
-; .ebadf (14a8):
-00 01 80 92                    ; 14a8: mov x0, #-9
-; .done (14ac):
-bf 03 00 91                    ; 14ac: mov sp, x29
-fd 7b c1 a8                    ; 14b0: ldp x29, x30, [sp], #0x10
-c0 03 5f d6                    ; 14b4: ret
+40 01 00 b4                    ; 1490: cbz x0, +0x28                  -> 0x14b8 (.ebadf)
+e0 0b 00 f9                    ; 1494: str x0, [sp, #0x10]            ; save resolved HANDLE/SOCKET
+aa 00 00 94                    ; 1498: bl +0x2a8                      -> 0x1740 (check_out_buf; preserves x1, x2, x7)
+00 01 00 b5                    ; 149c: cbnz x0, +0x20                 -> 0x14bc (.done)
+e0 0b 40 f9                    ; 14a0: ldr x0, [sp, #0x10]            ; restore HANDLE/SOCKET
+67 00 38 37                    ; 14a4: tbnz w7, #7, +0x0c             -> 0x14b0 (.sock)
+1e 04 00 94                    ; 14a8: bl +0x1078                     -> 0x2520 (read_file_checked)
+04 00 00 14                    ; 14ac: b +0x10                        -> 0x14bc (.done)
+; .sock (14b0):
+34 00 00 94                    ; 14b0: bl +0xd0                       -> 0x1580 (read_sock_checked)
+02 00 00 14                    ; 14b4: b +0x08                        -> 0x14bc (.done)
+; .ebadf (14b8):
+00 01 80 92                    ; 14b8: mov x0, #-9
+; .done (14bc):
+bf 03 00 91                    ; 14bc: mov sp, x29
+fd 7b c2 a8                    ; 14c0: ldp x29, x30, [sp], #0x20
+c0 03 5f d6                    ; 14c4: ret
 `,
   },
 
