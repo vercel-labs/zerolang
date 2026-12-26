@@ -2659,6 +2659,98 @@ function stepIrInsn(
         s.of = freshUndefBool(s);
         break;
       }
+      case "mulWide": {
+        const rhsTerm = lowerIrExpr(s, st, tmps, stmt.rhs);
+        if (rhsTerm === null) {
+          return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled mulWide operand at 0x${lifted.offset.toString(16)}` };
+        }
+        const rax0 = s.regs.get("rax") as string;
+        const rdx0 = s.regs.get("rdx") as string;
+        const w = stmt.width;
+        const w2 = w * 2;
+        const ext = stmt.signed ? "sign_extend" : "zero_extend";
+        const aTerm = w === 64 ? rax0 : "((_ extract " + String(w - 1) + " 0) " + rax0 + ")";
+        const prod = bindBv(s, w2, "(bvmul ((_ " + ext + " " + String(w) + ") " + aTerm + ") ((_ " + ext + " " + String(w) + ") " + rhsTerm + "))");
+        const lo = bindBv(s, w, "((_ extract " + String(w - 1) + " 0) " + prod + ")");
+        const hi = bindBv(s, w, "((_ extract " + String(w2 - 1) + " " + String(w) + ") " + prod + ")");
+        if (w === 8) {
+          s.regs.set("rax", bindBv(s, 64, "(concat ((_ extract 63 16) " + rax0 + ") " + prod + ")"));
+        } else if (w === 16) {
+          s.regs.set("rax", bindBv(s, 64, "(concat ((_ extract 63 16) " + rax0 + ") " + lo + ")"));
+          s.regs.set("rdx", bindBv(s, 64, "(concat ((_ extract 63 16) " + rdx0 + ") " + hi + ")"));
+        } else if (w === 32) {
+          s.regs.set("rax", bindBv(s, 64, "((_ zero_extend 32) " + lo + ")"));
+          s.regs.set("rdx", bindBv(s, 64, "((_ zero_extend 32) " + hi + ")"));
+        } else {
+          s.regs.set("rax", lo);
+          s.regs.set("rdx", hi);
+        }
+        const ofCf = stmt.signed
+          ? bindBool(s, "(not (= ((_ sign_extend " + String(w) + ") " + lo + ") " + prod + "))")
+          : bindBool(s, "(not (= " + hi + " " + bvLit(0, w) + "))");
+        s.cf = ofCf;
+        s.of = ofCf;
+        s.zf = freshUndefBool(s);
+        s.sf = freshUndefBool(s);
+        break;
+      }
+      case "divWide": {
+        const denTerm = lowerIrExpr(s, st, tmps, stmt.divisor);
+        if (denTerm === null) {
+          return { ok: false, code: "prove-unmodeled-insn", message: `unmodeled divWide divisor at 0x${lifted.offset.toString(16)}` };
+        }
+        const rax0 = s.regs.get("rax") as string;
+        const rdx0 = s.regs.get("rdx") as string;
+        const w = stmt.width;
+        const w2 = w * 2;
+        const num =
+          w === 8
+            ? bindBv(s, 16, "((_ extract 15 0) " + rax0 + ")")
+            : w === 64
+              ? bindBv(s, 128, "(concat " + rdx0 + " " + rax0 + ")")
+              : bindBv(
+                  s,
+                  w2,
+                  "(concat ((_ extract " + String(w - 1) + " 0) " + rdx0 + ") ((_ extract " + String(w - 1) + " 0) " + rax0 + "))",
+                );
+        // Intel SDM Vol. 2A `DIV` / `IDIV`: #DE on divisor == 0 or quotient out of representable width.
+        s.safetyObligations.push("(not (= " + denTerm + " " + bvLit(0, w) + "))");
+        let q: string;
+        let r: string;
+        if (!stmt.signed) {
+          const numHi = "((_ extract " + String(w2 - 1) + " " + String(w) + ") " + num + ")";
+          s.safetyObligations.push("(bvult " + numHi + " " + denTerm + ")");
+          const den2 = "((_ zero_extend " + String(w) + ") " + denTerm + ")";
+          q = bindBv(s, w, "((_ extract " + String(w - 1) + " 0) (bvudiv " + num + " " + den2 + "))");
+          r = bindBv(s, w, "((_ extract " + String(w - 1) + " 0) (bvurem " + num + " " + den2 + "))");
+        } else {
+          const min2wHex = "#x8" + "0".repeat(w2 / 4 - 1);
+          const negOneHex = "#x" + "f".repeat(w / 4);
+          s.safetyObligations.push("(not (and (= " + num + " " + min2wHex + ") (= " + denTerm + " " + negOneHex + ")))");
+          const den2 = "((_ sign_extend " + String(w) + ") " + denTerm + ")";
+          const q2 = bindBv(s, w2, "(bvsdiv " + num + " " + den2 + ")");
+          q = bindBv(s, w, "((_ extract " + String(w - 1) + " 0) " + q2 + ")");
+          r = bindBv(s, w, "((_ extract " + String(w - 1) + " 0) (bvsrem " + num + " " + den2 + "))");
+          s.safetyObligations.push("(= ((_ sign_extend " + String(w) + ") " + q + ") " + q2 + ")");
+        }
+        if (w === 8) {
+          s.regs.set("rax", bindBv(s, 64, "(concat ((_ extract 63 16) " + rax0 + ") (concat " + r + " " + q + "))"));
+        } else if (w === 16) {
+          s.regs.set("rax", bindBv(s, 64, "(concat ((_ extract 63 16) " + rax0 + ") " + q + ")"));
+          s.regs.set("rdx", bindBv(s, 64, "(concat ((_ extract 63 16) " + rdx0 + ") " + r + ")"));
+        } else if (w === 32) {
+          s.regs.set("rax", bindBv(s, 64, "((_ zero_extend 32) " + q + ")"));
+          s.regs.set("rdx", bindBv(s, 64, "((_ zero_extend 32) " + r + ")"));
+        } else {
+          s.regs.set("rax", q);
+          s.regs.set("rdx", r);
+        }
+        s.cf = freshUndefBool(s);
+        s.zf = freshUndefBool(s);
+        s.sf = freshUndefBool(s);
+        s.of = freshUndefBool(s);
+        break;
+      }
       case "branch": {
         if (calleeCtx !== null) {
           const sum = calleeCtx.byTarget.get(stmt.target);
@@ -10156,6 +10248,9 @@ export function emitX64ProofVcs(
           } else if (st.kind === "divU64") {
             gprs.add("rax");
             gprs.add("rdx");
+          } else if (st.kind === "mulWide" || st.kind === "divWide") {
+            gprs.add("rax");
+            if (st.width !== 8) gprs.add("rdx");
           } else if (st.kind === "repneScasb") {
             gprs.add("rdi");
             gprs.add("rcx");

@@ -699,9 +699,10 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
   };
   addForms(m, "base", ["clc", "stc"], ["none"], funcScalarExact);
   addForms(m, "base", ["rol", "ror"], ["reg", "mem"], funcScalarExact);
-  addForms(m, "base", ["cdq", "cqo", "cwd"], ["none"], funcScalarHavoc);
-  addForms(m, "base", ["imul"], ["implicit"], funcScalarHavoc);
-  addForms(m, "base", ["mul", "div", "idiv", "xchg"], ["reg", "mem"], funcScalarHavoc);
+  addForms(m, "base", ["cdq", "cqo", "cwd"], ["none"], funcScalarExact);
+  addForms(m, "base", ["imul"], ["implicit"], funcScalarExact);
+  addForms(m, "base", ["mul", "div", "idiv"], ["reg", "mem"], funcScalarExact);
+  addForms(m, "base", ["xchg"], ["reg", "mem"], funcScalarHavoc);
 
   // SSE2 integer forms promoted to exact tier under zerolang-simd-v1 (x86-64-v1); FP stays havoc.
   const simdIntExact: FormPolicyEntry = {
@@ -855,7 +856,12 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
     proveExact: true,
     ctEligible: true,
   });
-  addForms(m, "vex", ["vpmaddubsw", "bextr", "shlx"], ["reg", "mem"], avx2Havoc);
+  addForms(m, "vex", ["shlx"], ["reg", "mem"], {
+    ...avx2Havoc,
+    proveExact: true,
+    ctEligible: true,
+  });
+  addForms(m, "vex", ["vpmaddubsw", "bextr"], ["reg", "mem"], avx2Havoc);
 
   // AVX-512 exact forms: VEX-encoded kmask AND EVEX integer forms require x86-64-v4
   const avx512Exact: FormPolicyEntry = {
@@ -1151,8 +1157,141 @@ export function maxRequiredCpuLevel(insns: readonly DecodedInsn[], archId: strin
  * `native/guest-exec.c`. Skips ModRM, SIB, displacements, and immediates so non-opcode
  * bytes (such as `48 89 c5` `mov rbp, rax`) never trigger false VEX/EVEX detections.
  */
+/** Canonical x86-64 CPU feature gate bit positions (shared lockstep with `native/guest-exec.c` and gated ELF `.rodata`). */
+export const X64_FEAT_V2 = 1 << 0;
+export const X64_FEAT_V3 = 1 << 1;
+export const X64_FEAT_V4 = 1 << 2;
+export const X64_FEAT_ADX = 1 << 3;
+export const X64_FEAT_AES = 1 << 4;
+export const X64_FEAT_PCLMUL = 1 << 5;
+export const X64_FEAT_SHA = 1 << 6;
+export const X64_FEAT_VNNI = 1 << 7;
+export const X64_FEAT_VBMI = 1 << 8;
+export const X64_FEAT_VPOPCNTDQ = 1 << 9;
+export const X64_FEAT_BITALG = 1 << 10;
+export const X64_FEAT_CX16 = 1 << 11;
+export const X64_FEAT_FSGSBASE = 1 << 12;
+export const X64_FEAT_ALL_KNOWN =
+  X64_FEAT_V2 |
+  X64_FEAT_V3 |
+  X64_FEAT_V4 |
+  X64_FEAT_ADX |
+  X64_FEAT_AES |
+  X64_FEAT_PCLMUL |
+  X64_FEAT_SHA |
+  X64_FEAT_VNNI |
+  X64_FEAT_VBMI |
+  X64_FEAT_VPOPCNTDQ |
+  X64_FEAT_BITALG |
+  X64_FEAT_CX16 |
+  X64_FEAT_FSGSBASE;
+
+/** Canonical AArch64 CPU feature gate bit positions (shared lockstep with `native/guest-exec.c` and gated ELF `.rodata`). */
+export const ARM64_FEAT_ASIMD = 1 << 0;
+export const ARM64_FEAT_AES = 1 << 1;
+export const ARM64_FEAT_PMULL = 1 << 2;
+export const ARM64_FEAT_SHA1 = 1 << 3;
+export const ARM64_FEAT_SHA256 = 1 << 4;
+export const ARM64_FEAT_CRC32 = 1 << 5;
+export const ARM64_FEAT_LSE = 1 << 6;
+export const ARM64_FEAT_FP16 = 1 << 7;
+export const ARM64_FEAT_DOTPROD = 1 << 8;
+export const ARM64_FEAT_SVE = 1 << 9;
+export const ARM64_FEAT_BF16 = 1 << 10;
+export const ARM64_FEAT_I8MM = 1 << 11;
+export const ARM64_FEAT_SVE2 = 1 << 12;
+export const ARM64_FEAT_ALL_KNOWN =
+  ARM64_FEAT_ASIMD |
+  ARM64_FEAT_AES |
+  ARM64_FEAT_PMULL |
+  ARM64_FEAT_SHA1 |
+  ARM64_FEAT_SHA256 |
+  ARM64_FEAT_CRC32 |
+  ARM64_FEAT_LSE |
+  ARM64_FEAT_FP16 |
+  ARM64_FEAT_DOTPROD |
+  ARM64_FEAT_SVE |
+  ARM64_FEAT_BF16 |
+  ARM64_FEAT_I8MM |
+  ARM64_FEAT_SVE2;
+
+export const X64_FEATURE_BIT_TABLE: readonly { bit: number; name: string }[] = [
+  { bit: X64_FEAT_V2, name: "v2" },
+  { bit: X64_FEAT_V3, name: "v3" },
+  { bit: X64_FEAT_V4, name: "v4" },
+  { bit: X64_FEAT_ADX, name: "adx" },
+  { bit: X64_FEAT_AES, name: "aes" },
+  { bit: X64_FEAT_PCLMUL, name: "pclmul" },
+  { bit: X64_FEAT_SHA, name: "sha" },
+  { bit: X64_FEAT_VNNI, name: "vnni" },
+  { bit: X64_FEAT_VBMI, name: "vbmi" },
+  { bit: X64_FEAT_VPOPCNTDQ, name: "vpopcntdq" },
+  { bit: X64_FEAT_BITALG, name: "bitalg" },
+  { bit: X64_FEAT_CX16, name: "cx16" },
+  { bit: X64_FEAT_FSGSBASE, name: "fsgsbase" },
+];
+
+export const ARM64_FEATURE_BIT_TABLE: readonly { bit: number; name: string }[] = [
+  { bit: ARM64_FEAT_ASIMD, name: "asimd" },
+  { bit: ARM64_FEAT_AES, name: "aes" },
+  { bit: ARM64_FEAT_PMULL, name: "pmull" },
+  { bit: ARM64_FEAT_SHA1, name: "sha1" },
+  { bit: ARM64_FEAT_SHA256, name: "sha256" },
+  { bit: ARM64_FEAT_CRC32, name: "crc32" },
+  { bit: ARM64_FEAT_LSE, name: "lse" },
+  { bit: ARM64_FEAT_FP16, name: "fp16" },
+  { bit: ARM64_FEAT_DOTPROD, name: "dotprod" },
+  { bit: ARM64_FEAT_SVE, name: "sve" },
+  { bit: ARM64_FEAT_BF16, name: "bf16" },
+  { bit: ARM64_FEAT_I8MM, name: "i8mm" },
+  { bit: ARM64_FEAT_SVE2, name: "sve2" },
+];
+
+export function x64LevelToFeatureMask(level: CpuLevel): number {
+  if (level === "x86-64-v4") return X64_FEAT_V2 | X64_FEAT_V3 | X64_FEAT_V4;
+  if (level === "x86-64-v3") return X64_FEAT_V2 | X64_FEAT_V3;
+  if (level === "x86-64-v2") return X64_FEAT_V2;
+  return 0;
+}
+
+export function formatFeatureMask(arch: "linux-x86_64" | "linux-aarch64", mask: number): string[] {
+  const tbl = arch === "linux-aarch64" ? ARM64_FEATURE_BIT_TABLE : X64_FEATURE_BIT_TABLE;
+  const out: string[] = [];
+  for (let i = 0; i < tbl.length; i++) {
+    const entry = tbl[i]!;
+    if ((mask & entry.bit) !== 0) out.push(entry.name);
+  }
+  return out;
+}
+
+export function parseFeatureMask(
+  arch: "linux-x86_64" | "linux-aarch64",
+  names: readonly string[],
+): { ok: true; mask: number } | { ok: false; unknown: string } {
+  const tbl = arch === "linux-aarch64" ? ARM64_FEATURE_BIT_TABLE : X64_FEATURE_BIT_TABLE;
+  let mask = 0;
+  for (let i = 0; i < names.length; i++) {
+    const raw = (names[i] as string).trim().toLowerCase();
+    if (raw.length === 0) continue;
+    let found = 0;
+    for (let j = 0; j < tbl.length; j++) {
+      if (tbl[j]!.name === raw) {
+        found = tbl[j]!.bit;
+        break;
+      }
+    }
+    if (found === 0) return { ok: false, unknown: raw };
+    mask = (mask | found) >>> 0;
+  }
+  return { ok: true, mask };
+}
+
 export type X64ScanResult =
-  | { ok: true; level: CpuLevel }
+  | { ok: true; level: CpuLevel; featuresMask: number }
+  | { ok: false; offset: number; message: string };
+
+export type Arm64FeatureScanResult =
+  | { ok: true; featuresMask: number }
   | { ok: false; offset: number; message: string };
 
 function x64ModrmExtraBytes(bytes: readonly number[], pos: number): number {
@@ -1191,6 +1330,12 @@ function isVexKmaskOpcode(map: number, op: number): boolean {
 export function scanX64RequiredIsaBytes(bytes: readonly number[], strict: boolean): X64ScanResult {
   let pos = 0;
   let level: CpuLevel = "x86-64-v1";
+  let featuresMask = 0;
+  const finish = (): X64ScanResult => ({
+    ok: true,
+    level,
+    featuresMask: (featuresMask | x64LevelToFeatureMask(level)) >>> 0,
+  });
   while (pos < bytes.length) {
     const start = pos;
     let has66 = false;
@@ -1210,45 +1355,60 @@ export function scanX64RequiredIsaBytes(bytes: readonly number[], strict: boolea
       break;
     }
     if (pos >= bytes.length) {
-      return strict ? { ok: false, offset: start, message: "truncated prefix" } : { ok: true, level };
+      return strict ? { ok: false, offset: start, message: "truncated prefix" } : finish();
     }
     const lead = bytes[pos] as number;
 
-    // EVEX (0x62): requires x86-64-v4
+    // EVEX (0x62): requires x86-64-v4 + optional AVX-512 sub-extension bits
     if (lead === 0x62) {
       if (pos + 5 > bytes.length) {
-        return strict ? { ok: false, offset: start, message: "truncated EVEX" } : { ok: true, level: "x86-64-v4" };
+        level = maxCpuLevel(level, "x86-64-v4");
+        return strict ? { ok: false, offset: start, message: "truncated EVEX" } : finish();
       }
       const p1 = bytes[pos + 1] as number;
+      const p2 = bytes[pos + 2] as number;
       const map = p1 & 0x07;
+      const pp = p2 & 0x03;
+      const evexW = (p2 & 0x80) !== 0;
       const op = bytes[pos + 4] as number;
       level = maxCpuLevel(level, "x86-64-v4");
+      if (map === 2 && pp === 1) {
+        if (op >= 0x50 && op <= 0x53) featuresMask = (featuresMask | X64_FEAT_VNNI) >>> 0;
+        if (!evexW && (op === 0x8d || op === 0x75 || op === 0x7d)) featuresMask = (featuresMask | X64_FEAT_VBMI) >>> 0;
+        if (op === 0x55) featuresMask = (featuresMask | X64_FEAT_VPOPCNTDQ) >>> 0;
+        if (op === 0x54 || op === 0x8f) featuresMask = (featuresMask | X64_FEAT_BITALG) >>> 0;
+      }
       pos += 5;
       const modrmLen = x64ModrmExtraBytes(bytes, pos);
-      if (modrmLen < 0) return strict ? { ok: false, offset: start, message: "truncated EVEX ModRM" } : { ok: true, level };
+      if (modrmLen < 0) return strict ? { ok: false, offset: start, message: "truncated EVEX ModRM" } : finish();
       pos += modrmLen;
       if (map === 3 || (map === 1 && (op === 0x70 || op === 0x71 || op === 0x72 || op === 0x73 || op === 0xc2))) {
         pos += 1;
       }
-      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated EVEX imm" } : { ok: true, level };
+      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated EVEX imm" } : finish();
       continue;
     }
 
-    // VEX2 (0xC5) or VEX3 (0xC4): requires x86-64-v3, or x86-64-v4 for kmask opcodes
+    // VEX2 (0xC5) or VEX3 (0xC4): requires x86-64-v3, or x86-64-v4 for kmask opcodes, plus VAES/VPCLMULQDQ
     if (lead === 0xc5 || lead === 0xc4) {
       let map = 1;
+      let pp = 0;
       let op = 0;
       if (lead === 0xc5) {
         if (pos + 3 > bytes.length) {
-          return strict ? { ok: false, offset: start, message: "truncated VEX2" } : { ok: true, level: maxCpuLevel(level, "x86-64-v3") };
+          level = maxCpuLevel(level, "x86-64-v3");
+          return strict ? { ok: false, offset: start, message: "truncated VEX2" } : finish();
         }
+        pp = (bytes[pos + 1] as number) & 0x03;
         op = bytes[pos + 2] as number;
         pos += 3;
       } else {
         if (pos + 4 > bytes.length) {
-          return strict ? { ok: false, offset: start, message: "truncated VEX3" } : { ok: true, level: maxCpuLevel(level, "x86-64-v3") };
+          level = maxCpuLevel(level, "x86-64-v3");
+          return strict ? { ok: false, offset: start, message: "truncated VEX3" } : finish();
         }
         map = (bytes[pos + 1] as number) & 0x1f;
+        pp = (bytes[pos + 2] as number) & 0x03;
         op = bytes[pos + 3] as number;
         pos += 4;
       }
@@ -1257,15 +1417,22 @@ export function scanX64RequiredIsaBytes(bytes: readonly number[], strict: boolea
       } else {
         level = maxCpuLevel(level, "x86-64-v3");
       }
+      if (map === 2 && pp === 1 && op >= 0xdb && op <= 0xdf) {
+        featuresMask = (featuresMask | X64_FEAT_AES) >>> 0;
+      } else if (map === 3 && pp === 1 && op === 0xdf) {
+        featuresMask = (featuresMask | X64_FEAT_AES) >>> 0;
+      } else if (map === 3 && pp === 1 && op === 0x44) {
+        featuresMask = (featuresMask | X64_FEAT_PCLMUL) >>> 0;
+      }
       // vzeroupper / vzeroall (map 1, op 0x77) have no ModRM byte
       if (map === 1 && op === 0x77) continue;
       const modrmLen = x64ModrmExtraBytes(bytes, pos);
-      if (modrmLen < 0) return strict ? { ok: false, offset: start, message: "truncated VEX ModRM" } : { ok: true, level };
+      if (modrmLen < 0) return strict ? { ok: false, offset: start, message: "truncated VEX ModRM" } : finish();
       pos += modrmLen;
       if (map === 3 || (map === 1 && (op === 0x70 || op === 0x71 || op === 0x72 || op === 0x73 || op === 0xc2 || op === 0xc6))) {
         pos += 1;
       }
-      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated VEX imm" } : { ok: true, level };
+      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated VEX imm" } : finish();
       continue;
     }
 
@@ -1274,7 +1441,7 @@ export function scanX64RequiredIsaBytes(bytes: readonly number[], strict: boolea
       rexW = (lead & 0x08) !== 0;
       pos += 1;
       if (pos >= bytes.length) {
-        return strict ? { ok: false, offset: start, message: "truncated REX" } : { ok: true, level };
+        return strict ? { ok: false, offset: start, message: "truncated REX" } : finish();
       }
     }
 
@@ -1283,30 +1450,53 @@ export function scanX64RequiredIsaBytes(bytes: readonly number[], strict: boolea
 
     // Two-byte opcode escape 0x0F
     if (op === 0x0f) {
-      if (pos >= bytes.length) return strict ? { ok: false, offset: start, message: "truncated 0F" } : { ok: true, level };
+      if (pos >= bytes.length) return strict ? { ok: false, offset: start, message: "truncated 0F" } : finish();
       const op2 = bytes[pos] as number;
       pos += 1;
 
       if (op2 === 0x38 || op2 === 0x3a) {
-        if (pos >= bytes.length) return strict ? { ok: false, offset: start, message: "truncated 0F 38/3A" } : { ok: true, level };
+        if (pos >= bytes.length) return strict ? { ok: false, offset: start, message: "truncated 0F 38/3A" } : finish();
+        const op3 = bytes[pos] as number;
         pos += 1;
-        level = maxCpuLevel(level, "x86-64-v2");
+        if (op2 === 0x38 && op3 === 0xf6 && (has66 || hasF3)) {
+          // ADCX (66 0F 38 F6) / ADOX (F3 0F 38 F6): ADX CPUID feature bit (independent of v2)
+          featuresMask = (featuresMask | X64_FEAT_ADX) >>> 0;
+        } else if (op2 === 0x38 && has66 && op3 >= 0xdb && op3 <= 0xdf) {
+          featuresMask = (featuresMask | X64_FEAT_AES) >>> 0;
+        } else if (op2 === 0x3a && has66 && op3 === 0xdf) {
+          featuresMask = (featuresMask | X64_FEAT_AES) >>> 0;
+        } else if (op2 === 0x3a && has66 && op3 === 0x44) {
+          featuresMask = (featuresMask | X64_FEAT_PCLMUL) >>> 0;
+        } else if (
+          (op2 === 0x38 && !has66 && !hasF2 && !hasF3 && op3 >= 0xc8 && op3 <= 0xcd) ||
+          (op2 === 0x3a && !has66 && !hasF2 && !hasF3 && op3 === 0xcc)
+        ) {
+          featuresMask = (featuresMask | X64_FEAT_SHA) >>> 0;
+        } else {
+          level = maxCpuLevel(level, "x86-64-v2");
+        }
         const modrmLen = x64ModrmExtraBytes(bytes, pos);
-        if (modrmLen < 0) return strict ? { ok: false, offset: start, message: "truncated 0F 38/3A ModRM" } : { ok: true, level };
+        if (modrmLen < 0) return strict ? { ok: false, offset: start, message: "truncated 0F 38/3A ModRM" } : finish();
         pos += modrmLen;
         if (op2 === 0x3a) pos += 1;
-        if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated 0F 3A imm" } : { ok: true, level };
+        if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated 0F 3A imm" } : finish();
         continue;
       }
       if (hasF3 && (op2 === 0xbc || op2 === 0xbd)) {
         level = maxCpuLevel(level, "x86-64-v3");
       } else if (hasF3 && op2 === 0xb8) {
         level = maxCpuLevel(level, "x86-64-v2");
+      } else if (op2 === 0xc7 && rexW && pos < bytes.length && (((bytes[pos] as number) >>> 3) & 7) === 1) {
+        // CMPXCHG16B (REX.W + 0F C7 /1)
+        featuresMask = (featuresMask | X64_FEAT_CX16) >>> 0;
+      } else if (hasF3 && op2 === 0xae && pos < bytes.length) {
+        const regF = ((bytes[pos] as number) >>> 3) & 7;
+        if (regF <= 3) featuresMask = (featuresMask | X64_FEAT_FSGSBASE) >>> 0;
       }
       // 0F 80..8F rel32 Jcc
       if (op2 >= 0x80 && op2 <= 0x8f) {
         pos += 4;
-        if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated jcc rel32" } : { ok: true, level };
+        if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated jcc rel32" } : finish();
         continue;
       }
       // 0F 05 syscall, 0F A2 cpuid, 0F 0B ud2, 0F 31 rdtsc, 0F C8..CF bswap
@@ -1315,13 +1505,13 @@ export function scanX64RequiredIsaBytes(bytes: readonly number[], strict: boolea
       }
       // 0F 01 D0 xgetbv / 0F 1E FA endbr64 / ModRM instructions
       const modrmLen = x64ModrmExtraBytes(bytes, pos);
-      if (modrmLen < 0) return strict ? { ok: false, offset: start, message: "truncated 0F ModRM" } : { ok: true, level };
+      if (modrmLen < 0) return strict ? { ok: false, offset: start, message: "truncated 0F ModRM" } : finish();
       pos += modrmLen;
       if (op2 === 0x70 || op2 === 0x71 || op2 === 0x72 || op2 === 0x73 || op2 === 0xa4 || op2 === 0xac ||
           op2 === 0xba || op2 === 0xc2 || op2 === 0xc4 || op2 === 0xc5 || op2 === 0xc6) {
         pos += 1;
       }
-      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated 0F imm" } : { ok: true, level };
+      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated 0F imm" } : finish();
       continue;
     }
 
@@ -1337,23 +1527,23 @@ export function scanX64RequiredIsaBytes(bytes: readonly number[], strict: boolea
         op === 0x04 || op === 0x0c || op === 0x14 || op === 0x1c || op === 0x24 || op === 0x2c ||
         op === 0x34 || op === 0x3c || op === 0xa8 || (op >= 0xb0 && op <= 0xb7)) {
       pos += 1;
-      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated imm8" } : { ok: true, level };
+      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated imm8" } : finish();
       continue;
     }
     if (op === 0x05 || op === 0x0d || op === 0x15 || op === 0x1d || op === 0x25 || op === 0x2d ||
         op === 0x35 || op === 0x3d || op === 0xa9 || op === 0x68) {
       pos += immWidth;
-      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated imm" } : { ok: true, level };
+      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated imm" } : finish();
       continue;
     }
     if (op === 0xe8 || op === 0xe9) {
       pos += 4;
-      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated rel32" } : { ok: true, level };
+      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated rel32" } : finish();
       continue;
     }
     if (op >= 0xb8 && op <= 0xbf) {
       pos += rexW ? 8 : immWidth;
-      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated mov imm" } : { ok: true, level };
+      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated mov imm" } : finish();
       continue;
     }
     // Standard ModRM one-byte ops
@@ -1361,10 +1551,10 @@ export function scanX64RequiredIsaBytes(bytes: readonly number[], strict: boolea
         (op >= 0x80 && op <= 0x8f && op !== 0x82) || op === 0xc0 || op === 0xc1 ||
         op === 0xc6 || op === 0xc7 || op === 0xd0 || op === 0xd1 || op === 0xd2 || op === 0xd3 ||
         op === 0xf6 || op === 0xf7 || op === 0xfe || op === 0xff) {
-      if (pos >= bytes.length) return strict ? { ok: false, offset: start, message: "truncated ModRM" } : { ok: true, level };
+      if (pos >= bytes.length) return strict ? { ok: false, offset: start, message: "truncated ModRM" } : finish();
       const regField = ((bytes[pos] as number) >>> 3) & 7;
       const modrmLen = x64ModrmExtraBytes(bytes, pos);
-      if (modrmLen < 0) return strict ? { ok: false, offset: start, message: "truncated ModRM" } : { ok: true, level };
+      if (modrmLen < 0) return strict ? { ok: false, offset: start, message: "truncated ModRM" } : finish();
       pos += modrmLen;
       if (op === 0x80 || op === 0x83 || op === 0x6b || op === 0xc0 || op === 0xc1 || op === 0xc6) {
         pos += 1;
@@ -1375,7 +1565,7 @@ export function scanX64RequiredIsaBytes(bytes: readonly number[], strict: boolea
       } else if (op === 0xf7 && (regField === 0 || regField === 1)) {
         pos += immWidth;
       }
-      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated ModRM imm" } : { ok: true, level };
+      if (pos > bytes.length) return strict ? { ok: false, offset: start, message: "truncated ModRM imm" } : finish();
       continue;
     }
 
@@ -1383,7 +1573,88 @@ export function scanX64RequiredIsaBytes(bytes: readonly number[], strict: boolea
     if (strict) {
       return { ok: false, offset: start, message: `undecodable opcode 0x${op.toString(16)}` };
     }
-    return { ok: true, level };
+    return finish();
   }
-  return { ok: true, level };
+  return finish();
+}
+
+/**
+ * Lockstep AArch64 raw-word feature scanner (mirrors `scan_arm64_required_features` in
+ * `native/guest-exec.c`). Detects optional `AT_HWCAP`/`AT_HWCAP2` instructions from fixed-width
+ * 32-bit A64 words so both the native helper and `verify-elf` require matching startup gates.
+ */
+export function scanArm64RequiredFeatures(bytes: readonly number[], strict: boolean): Arm64FeatureScanResult {
+  if (strict && (bytes.length & 3) !== 0) {
+    return { ok: false, offset: bytes.length & ~3, message: "AArch64 code length is not a multiple of 4" };
+  }
+  let mask = 0;
+  const limit = bytes.length & ~3;
+  for (let off = 0; off < limit; off += 4) {
+    const w =
+      ((bytes[off] as number) |
+        ((bytes[off + 1] as number) << 8) |
+        ((bytes[off + 2] as number) << 16) |
+        ((bytes[off + 3] as number) << 24)) >>>
+      0;
+    // SVE encodings (`op0 = 0010`, bits [28:25] == 2)
+    if (((w >>> 25) & 0xf) === 0x2) {
+      mask = (mask | ARM64_FEAT_SVE) >>> 0;
+      continue;
+    }
+    // CRC32 / CRC32C (`crc32{b,h,w,x}` / `crc32c{b,h,w,x}`: 0x1ac04000..0x1ac05fff / 0x9ac04000..0x9ac05fff)
+    if (((w & 0x7fe0e000) >>> 0) === 0x1ac04000) {
+      mask = (mask | ARM64_FEAT_CRC32) >>> 0;
+      continue;
+    }
+    // AES (`aese`/`aesd`/`aesmc`/`aesimc`: 0x4e284800 / 5800 / 6800 / 7800)
+    if (((w & 0xffffcc00) >>> 0) === 0x4e284800) {
+      mask = (mask | ARM64_FEAT_AES) >>> 0;
+      continue;
+    }
+    // PMULL / PMULL2 (`0x0ee0e000` / `0x4ee0e000`)
+    if (((w & 0xbfe0fc00) >>> 0) === 0x0ee0e000) {
+      mask = (mask | ARM64_FEAT_PMULL) >>> 0;
+      continue;
+    }
+    // SHA1 (3-reg `0x5e000000..0x5e003fff` with bit 12..14 in 0..3, or 2-reg `sha1h`/`sha1su1` `0x5e280800`/`0x5e281800`)
+    if (((w & 0xff208c00) >>> 0) === 0x5e000000 || ((w & 0xffffec00) >>> 0) === 0x5e280800) {
+      mask = (mask | ARM64_FEAT_SHA1) >>> 0;
+      continue;
+    }
+    // SHA256 (3-reg `sha256h`/`sha256h2`/`sha256su1` `0x5e004000..0x5e006c00` or 2-reg `sha256su0` `0x5e282800`)
+    if (((w & 0xff208c00) >>> 0) === 0x5e004000 || ((w & 0xfffffc00) >>> 0) === 0x5e282800) {
+      mask = (mask | ARM64_FEAT_SHA256) >>> 0;
+      continue;
+    }
+    // LSE atomics (`ldadd*`/`swp*`/`ldclr*`/`ldeor*`/`ldset*`/`ldsmax*`/`ldsmin*`/`ldumax*`/`ldumin*`, `cas*`, `casp*`)
+    if (
+      ((w & 0x3b200c00) >>> 0) === 0x38200000 ||
+      ((w & 0x3fa07c00) >>> 0) === 0x08a07c00 ||
+      ((w & 0xbfe07c00) >>> 0) === 0x08207c00
+    ) {
+      mask = (mask | ARM64_FEAT_LSE) >>> 0;
+      continue;
+    }
+    // DotProd (`sdot`/`udot` vector `0x0e809400` / `0x2e809400` / `0x4e809400` / `0x6e809400`, or indexed `0x0f80e000`)
+    if (((w & 0x9fa0fc00) >>> 0) === 0x0e809400 || ((w & 0x9f80f400) >>> 0) === 0x0f80e000) {
+      mask = (mask | ARM64_FEAT_DOTPROD) >>> 0;
+      continue;
+    }
+    // I8MM (`smmla`/`ummla`/`usmmla` `0x4e80a400` / `0x6e80a400` / `0x4e80ac00`, `usdot` `0x0e809c00`)
+    if (((w & 0xdfa0f400) >>> 0) === 0x4e80a400 || ((w & 0xbfa0fc00) >>> 0) === 0x0e809c00) {
+      mask = (mask | ARM64_FEAT_I8MM) >>> 0;
+      continue;
+    }
+    // BF16 (`bfdot` `0x2e40fc00`, `bfmmla` `0x6e40ec00`, `bfmlalb`/`bfmlalt` `0x2e40ec00`)
+    if (((w & 0xbf60fc00) >>> 0) === 0x2e40fc00 || ((w & 0xbf60fc00) >>> 0) === 0x2e40ec00) {
+      mask = (mask | ARM64_FEAT_BF16) >>> 0;
+      continue;
+    }
+    // FP16 (`fadd`/`fsub`/`fmul`/`fmla` scalar/vector with type/size = 11 for half-precision)
+    if (((w & 0x5fe0fc00) >>> 0) === 0x1ee02800 || ((w & 0xbf60fc00) >>> 0) === 0x0e401400) {
+      mask = (mask | ARM64_FEAT_FP16) >>> 0;
+      continue;
+    }
+  }
+  return { ok: true, featuresMask: mask };
 }

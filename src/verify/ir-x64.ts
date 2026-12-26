@@ -285,6 +285,8 @@ export type IrStmt =
   | { kind: "ret" }
   | { kind: "repneScasb" }
   | { kind: "divU64"; divisor: IrExpr }
+  | { kind: "mulWide"; signed: boolean; width: RegisterWidth; rhs: IrExpr }
+  | { kind: "divWide"; signed: boolean; width: RegisterWidth; divisor: IrExpr }
   | { kind: "nop" }
   | { kind: "touch"; reads: readonly string[]; memReads: readonly MemAccess[] }
   | { kind: "havocReg"; place: IrRegPlace; reason: string }
