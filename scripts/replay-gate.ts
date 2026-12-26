@@ -175,13 +175,11 @@ export const HISTORIC_FIXES: readonly HistoricFixPatch[] = [
     category: "span-bounds",
     description: "pointer arithmetic on nullable pointer retains region provenance across subsequent null check",
     file: "src/verify/transfer.ts",
-    find: `  if (value.tag === "ptr") {
-    // Pointer arithmetic on a nullable pointer can turn NULL into a non-zero address,
-    // so a subsequent null check cannot restore region provenance.
-    if (value.nullable && delta !== 0) {
-      return topVal();
-    }`,
-    replace: `  if (value.tag === "ptr") {`,
+    find: `    case "ptr": {
+      if (value.nullable && delta !== 0) {
+        return topVal();
+      }`,
+    replace: `    case "ptr": {`,
   },
   {
     id: "558-pop-ignores-pushed-depth",

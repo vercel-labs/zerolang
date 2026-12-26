@@ -126,6 +126,33 @@ function canonicalBases(base: string, bases?: readonly string[]): { base: string
 }
 
 export type NonZeroWidth = 8 | 16 | 32 | 64;
+export type SIntWidth = 32 | 64;
+
+export const SINT32_MIN = -2147483648;
+export const SINT32_MAX = 2147483647;
+export const SINT64_MIN = -MAX_TRACKED;
+export const SINT64_MAX = MAX_TRACKED;
+
+export function sintMin(width: SIntWidth): number {
+  return width === 32 ? SINT32_MIN : SINT64_MIN;
+}
+
+export function sintMax(width: SIntWidth): number {
+  return width === 32 ? SINT32_MAX : SINT64_MAX;
+}
+
+/**
+ * Signed machine-width integer interval (`width: 32 | 64`) strictly separate from unsigned `IntVal`.
+ * Invariant: `lo < 0`, `sintMin(width) <= lo <= hi <= sintMax(width)`. Non-negative ranges
+ * normalize directly to unsigned `IntVal` via `sintVal()`.
+ */
+export type SIntVal = {
+  tag: "sint";
+  width: SIntWidth;
+  lo: number;
+  hi: number;
+  align: number;
+};
 
 export type IntVal = {
   tag: "int";
@@ -152,8 +179,14 @@ export type IntVal = {
 export type RegVal =
   | PtrVal
   | IntVal
+  | SIntVal
   | { tag: "saved"; origReg: number }
   | { tag: "top"; nonZeroWidth?: NonZeroWidth; maxBitWidth?: number };
+
+/** Compile-time exhaustiveness guard for `switch (v.tag)` over `RegVal`. */
+export function assertNever(x: never): never {
+  throw new Error(`unexpected RegVal variant: ${String(x)}`);
+}
 
 /**
  * What an eight-byte stack slot holds. A slot that saved a callee-saved register keeps
@@ -892,24 +925,29 @@ export function topVal(nonZeroWidth?: NonZeroWidth, maxBitWidth?: number): RegVa
 
 /** Narrowest low slice width proven non-zero for `v`, or `undefined` when zero is possible. */
 export function effectiveNonZeroWidth(v: RegVal): NonZeroWidth | undefined {
-  if (v.tag === "int") {
-    let best: NonZeroWidth | undefined = v.nonZeroWidth;
-    if (v.lo >= 1) {
-      const fromRange: NonZeroWidth =
-        v.hi <= 0xff ? 8 : v.hi <= 0xffff ? 16 : v.hi <= 0xffffffff ? 32 : 64;
-      if (best === undefined || fromRange < best) {
-        best = fromRange;
+  switch (v.tag) {
+    case "int": {
+      let best: NonZeroWidth | undefined = v.nonZeroWidth;
+      if (v.lo >= 1) {
+        const fromRange: NonZeroWidth =
+          v.hi <= 0xff ? 8 : v.hi <= 0xffff ? 16 : v.hi <= 0xffffffff ? 32 : 64;
+        if (best === undefined || fromRange < best) {
+          best = fromRange;
+        }
       }
+      return best;
     }
-    return best;
+    case "sint":
+      return v.hi < 0 ? v.width : undefined;
+    case "top":
+      return v.nonZeroWidth;
+    case "ptr":
+      return !v.nullable ? 64 : undefined;
+    case "saved":
+      return undefined;
+    default:
+      return assertNever(v);
   }
-  if (v.tag === "top") {
-    return v.nonZeroWidth;
-  }
-  if (v.tag === "ptr" && !v.nullable) {
-    return 64;
-  }
-  return undefined;
 }
 
 /** Joins two optional `nonZeroWidth` facts: keeps the wider (weaker) width only when both paths prove non-zero. */
@@ -923,17 +961,191 @@ export function joinNonZeroWidth(
 
 /** Refines `v` with a proven non-zero slice of width `width` (`min(old, width)`). */
 export function withNonZeroWidth(v: RegVal, width: NonZeroWidth): RegVal {
-  if (v.tag === "int") {
-    const nextNz: NonZeroWidth =
-      v.nonZeroWidth !== undefined && v.nonZeroWidth < width ? v.nonZeroWidth : width;
-    return intVal(v.lo, v.hi, v.minMinusLen, v.maxMinusLen, v.align, nextNz, v.maxBitWidth);
+  switch (v.tag) {
+    case "int": {
+      const nextNz: NonZeroWidth =
+        v.nonZeroWidth !== undefined && v.nonZeroWidth < width ? v.nonZeroWidth : width;
+      return intVal(v.lo, v.hi, v.minMinusLen, v.maxMinusLen, v.align, nextNz, v.maxBitWidth);
+    }
+    case "top": {
+      const nextNz: NonZeroWidth =
+        v.nonZeroWidth !== undefined && v.nonZeroWidth < width ? v.nonZeroWidth : width;
+      return topVal(nextNz, v.maxBitWidth);
+    }
+    case "sint":
+    case "ptr":
+    case "saved":
+      return v;
+    default:
+      return assertNever(v);
   }
-  if (v.tag === "top") {
-    const nextNz: NonZeroWidth =
-      v.nonZeroWidth !== undefined && v.nonZeroWidth < width ? v.nonZeroWidth : width;
-    return topVal(nextNz, v.maxBitWidth);
+}
+
+/** Constructs a signed interval (`lo < 0`), normalizing non-negative intervals to unsigned `IntVal`. */
+export function sintVal(
+  width: SIntWidth,
+  lo: number,
+  hi: number,
+  align?: number,
+): RegVal {
+  if (lo > hi || lo < sintMin(width) || hi > sintMax(width)) {
+    return topVal();
   }
-  return v;
+  const resolvedAlign = align ?? (lo === hi ? pow2AlignOfConst(Math.abs(lo)) : 1);
+  if (lo >= 0) {
+    return intVal(lo, hi, null, null, resolvedAlign);
+  }
+  return { tag: "sint", width, lo, hi, align: resolvedAlign };
+}
+
+/** Shifts a signed interval by a constant delta without signed wrap or overflow. */
+export function shiftSIntVal(value: SIntVal, delta: number): RegVal {
+  const lo = value.lo + delta;
+  const hi = value.hi + delta;
+  if (lo < sintMin(value.width) || hi > sintMax(value.width)) {
+    return topVal();
+  }
+  return sintVal(value.width, lo, hi, gcdAlign(value.align, delta));
+}
+
+/**
+ * Adds or subtracts mixed signed/unsigned intervals or `ptr + sint(64)`.
+ * - `ptr + sint(64)` is allowed iff `!ptr.nullable && ptr.offLo + s.lo >= 0 && ptr.offHi + s.hi <= MAX_TRACKED`.
+ * - `ptr + sint(32)` with `lo < 0` always fails closed to `top`.
+ * - Mixed `sint(w) ± int` yields `sint(w)` iff `int.hi <= sintMax(w)` and result stays within `[sintMin(w), sintMax(w)]`.
+ */
+export function addSignedVals(
+  a: RegVal,
+  b: RegVal,
+  subtract: boolean,
+  width: SIntWidth,
+): RegVal {
+  // Pointer + signed offset: ONLY 64-bit operation with 64-bit signed offset and proven non-negative result.
+  if (a.tag === "ptr" && b.tag === "sint") {
+    if (width !== 64 || a.nullable || b.width !== 64) {
+      return topVal();
+    }
+    const offLo = subtract ? a.offLo - b.hi : a.offLo + b.lo;
+    const offHi = subtract ? a.offHi - b.lo : a.offHi + b.hi;
+    if (offLo < 0 || offHi > MAX_TRACKED) {
+      return topVal();
+    }
+    const maxRel =
+      a.maxOffMinusLen === null
+        ? null
+        : subtract
+          ? a.maxOffMinusLen - b.lo
+          : a.maxOffMinusLen + b.hi;
+    return ptrVal(
+      offLo,
+      offHi,
+      maxRel,
+      a.base,
+      false,
+      a.bases,
+      a.align,
+      gcdAlign(ptrOffAlign(a), b.align),
+      gcdAlign(ptrAbsAlign(a), b.align),
+    );
+  }
+  if (!subtract && a.tag === "sint" && b.tag === "ptr") {
+    return addSignedVals(b, a, false, width);
+  }
+
+  let aLo: number;
+  let aHi: number;
+  let aAlign: number;
+  let bLo: number;
+  let bHi: number;
+  let bAlign: number;
+  const sMax = sintMax(width);
+  const sMin = sintMin(width);
+
+  switch (a.tag) {
+    case "sint":
+      if (a.width !== width) return topVal();
+      aLo = a.lo;
+      aHi = a.hi;
+      aAlign = a.align;
+      break;
+    case "int":
+      if (a.hi > sMax) return topVal();
+      aLo = a.lo;
+      aHi = a.hi;
+      aAlign = a.align;
+      break;
+    case "ptr":
+    case "saved":
+    case "top":
+      return topVal();
+    default:
+      return assertNever(a);
+  }
+
+  switch (b.tag) {
+    case "sint":
+      if (b.width !== width) return topVal();
+      bLo = b.lo;
+      bHi = b.hi;
+      bAlign = b.align;
+      break;
+    case "int":
+      if (b.hi > sMax) return topVal();
+      bLo = b.lo;
+      bHi = b.hi;
+      bAlign = b.align;
+      break;
+    case "ptr":
+    case "saved":
+    case "top":
+      return topVal();
+    default:
+      return assertNever(b);
+  }
+
+  const lo = subtract ? aLo - bHi : aLo + bLo;
+  const hi = subtract ? aHi - bLo : aHi + bHi;
+  if (lo < sMin || hi > sMax) {
+    return topVal();
+  }
+  return sintVal(width, lo, hi, gcdAlign(aAlign, bAlign));
+}
+
+/** Negates a signed or small non-negative integer at width `32 | 64`, failing closed on `INT_MIN`. */
+export function negSignedVal(v: RegVal, width: SIntWidth): RegVal {
+  const sMin = sintMin(width);
+  const sMax = sintMax(width);
+  switch (v.tag) {
+    case "sint":
+      if (v.width !== width || v.lo <= sMin) return topVal();
+      return sintVal(width, -v.hi, -v.lo, v.align);
+    case "int":
+      if (v.lo === 0 && v.hi === 0) return intVal(0, 0, null, null, MAX_ALIGN);
+      if (v.hi <= sMax && -v.hi >= sMin) return sintVal(width, -v.hi, -v.lo, v.align);
+      return topVal();
+    case "ptr":
+    case "saved":
+    case "top":
+      return topVal();
+    default:
+      return assertNever(v);
+  }
+}
+
+/** Sign-extends a 32-bit value (`movsxd` / `sxtw`) into a 64-bit value. */
+export function sext32To64Val(v: RegVal): RegVal {
+  switch (v.tag) {
+    case "sint":
+      return v.width === 32 ? sintVal(64, v.lo, v.hi, v.align) : topVal();
+    case "int":
+      return v.hi <= SINT32_MAX ? intVal(v.lo, v.hi, v.minMinusLen, v.maxMinusLen, v.align, v.nonZeroWidth) : topVal();
+    case "ptr":
+    case "saved":
+    case "top":
+      return topVal();
+    default:
+      return assertNever(v);
+  }
 }
 
 /** Proven offset alignment (`ptr - base`) in `[1, MAX_ALIGN]`. */
@@ -1190,6 +1402,10 @@ export function equalWalks(a: readonly Walk[], b: readonly Walk[]): boolean {
 
 export function isInt(value: RegVal): value is IntVal {
   return value.tag === "int";
+}
+
+export function isSInt(value: RegVal): value is SIntVal {
+  return value.tag === "sint";
 }
 
 export function isPtr(value: RegVal): value is PtrVal {
@@ -1470,38 +1686,48 @@ const LOCAL_SLOT: FrameSlot = { kind: "local" };
 /** Two values carry the same facts when every tracked component agrees. */
 export function equalVal(x: RegVal, y: RegVal): boolean {
   if (x.tag !== y.tag) return false;
-  if (x.tag === "int" && y.tag === "int") {
-    return (
-      x.lo === y.lo &&
-      x.hi === y.hi &&
-      x.minMinusLen === y.minMinusLen &&
-      x.maxMinusLen === y.maxMinusLen &&
-      x.align === y.align &&
-      x.nonZeroWidth === y.nonZeroWidth &&
-      x.maxBitWidth === y.maxBitWidth
-    );
+  switch (x.tag) {
+    case "int": {
+      const yi = y as IntVal;
+      return (
+        x.lo === yi.lo &&
+        x.hi === yi.hi &&
+        x.minMinusLen === yi.minMinusLen &&
+        x.maxMinusLen === yi.maxMinusLen &&
+        x.align === yi.align &&
+        x.nonZeroWidth === yi.nonZeroWidth &&
+        x.maxBitWidth === yi.maxBitWidth
+      );
+    }
+    case "sint": {
+      const ys = y as SIntVal;
+      return x.width === ys.width && x.lo === ys.lo && x.hi === ys.hi && x.align === ys.align;
+    }
+    case "top": {
+      const yt = y as { tag: "top"; nonZeroWidth?: NonZeroWidth; maxBitWidth?: number };
+      return x.nonZeroWidth === yt.nonZeroWidth && x.maxBitWidth === yt.maxBitWidth;
+    }
+    case "ptr": {
+      const yp = y as PtrVal;
+      return (
+        equalPtrBases(x, yp) &&
+        x.nullable === yp.nullable &&
+        x.align === yp.align &&
+        ptrOffAlign(x) === ptrOffAlign(yp) &&
+        ptrAbsAlign(x) === ptrAbsAlign(yp) &&
+        x.offLo === yp.offLo &&
+        x.offHi === yp.offHi &&
+        x.maxOffMinusLen === yp.maxOffMinusLen &&
+        equalWalks(x.walks, yp.walks)
+      );
+    }
+    case "saved":
+      return x.origReg === (y as { tag: "saved"; origReg: number }).origReg;
+    default:
+      return assertNever(x);
   }
-  if (x.tag === "top" && y.tag === "top") {
-    return x.nonZeroWidth === y.nonZeroWidth && x.maxBitWidth === y.maxBitWidth;
-  }
-  if (x.tag === "ptr" && y.tag === "ptr") {
-    return (
-      equalPtrBases(x, y) &&
-      x.nullable === y.nullable &&
-      x.align === y.align &&
-      ptrOffAlign(x) === ptrOffAlign(y) &&
-      ptrAbsAlign(x) === ptrAbsAlign(y) &&
-      x.offLo === y.offLo &&
-      x.offHi === y.offHi &&
-      x.maxOffMinusLen === y.maxOffMinusLen &&
-      equalWalks(x.walks, y.walks)
-    );
-  }
-  if (x.tag === "saved" && y.tag === "saved") {
-    return x.origReg === y.origReg;
-  }
-  return true;
 }
+
 export function joinVal(a: RegVal, b: RegVal): RegVal {
   // A path that ends with the null pointer and a path that ends with a proven pointer
   // join to a pointer that may be null: the offsets stay true of the non-null case.
@@ -1511,51 +1737,82 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
   if (a.tag === "ptr" && b.tag === "int" && b.lo === 0 && b.hi === 0) {
     return ptrWalking(a.offLo, a.offHi, a.maxOffMinusLen, a.walks, a.base, true, a.bases, a.align, ptrOffAlign(a), ptrAbsAlign(a));
   }
+  // Signed + non-negative unsigned join when unsigned upper bound fits signed width.
+  if (a.tag === "sint" && b.tag === "int") {
+    if (b.hi <= sintMax(a.width)) {
+      return sintVal(a.width, Math.min(a.lo, b.lo), Math.max(a.hi, b.hi), a.align < b.align ? a.align : b.align);
+    }
+    return topVal(joinNonZeroWidth(effectiveNonZeroWidth(a), effectiveNonZeroWidth(b)));
+  }
+  if (a.tag === "int" && b.tag === "sint") {
+    if (a.hi <= sintMax(b.width)) {
+      return sintVal(b.width, Math.min(a.lo, b.lo), Math.max(a.hi, b.hi), a.align < b.align ? a.align : b.align);
+    }
+    return topVal(joinNonZeroWidth(effectiveNonZeroWidth(a), effectiveNonZeroWidth(b)));
+  }
   if (a.tag !== b.tag) {
     return topVal(
       joinNonZeroWidth(effectiveNonZeroWidth(a), effectiveNonZeroWidth(b)),
       joinMaxBitWidth(effectiveMaxBitWidth(a), effectiveMaxBitWidth(b)),
     );
   }
-  if (a.tag === "top" && b.tag === "top") {
-    return topVal(
-      joinNonZeroWidth(a.nonZeroWidth, b.nonZeroWidth),
-      joinMaxBitWidth(effectiveMaxBitWidth(a), effectiveMaxBitWidth(b)),
-    );
-  }
-  if (a.tag === "saved" && b.tag === "saved") {
-    return a.origReg === b.origReg ? a : topVal();
-  }
-  if (a.tag === "ptr" && b.tag === "ptr") {
-    // A pointer that one path places in a different region set than the other has no
-    // region set the analysis can keep here, so it stops being a pointer at all.
-    if (!equalPtrBases(a, b)) {
-      return topVal();
+  switch (a.tag) {
+    case "top": {
+      const bt = b as { tag: "top"; nonZeroWidth?: NonZeroWidth; maxBitWidth?: number };
+      return topVal(
+        joinNonZeroWidth(a.nonZeroWidth, bt.nonZeroWidth),
+        joinMaxBitWidth(effectiveMaxBitWidth(a), effectiveMaxBitWidth(bt)),
+      );
     }
-    return ptrWalking(
-      Math.min(a.offLo, b.offLo),
-      Math.max(a.offHi, b.offHi),
-      maxNull(a.maxOffMinusLen, b.maxOffMinusLen),
-      commonWalks(a.walks, b.walks),
-      a.base,
-      a.nullable || b.nullable,
-      a.bases,
-      joinPtrAlign(a.align, b.align),
-      Math.min(ptrOffAlign(a), ptrOffAlign(b)),
-      Math.min(ptrAbsAlign(a), ptrAbsAlign(b)),
-    );
+    case "saved": {
+      const bs = b as { tag: "saved"; origReg: number };
+      return a.origReg === bs.origReg ? a : topVal();
+    }
+    case "ptr": {
+      const bp = b as PtrVal;
+      if (!equalPtrBases(a, bp)) {
+        return topVal();
+      }
+      return ptrWalking(
+        Math.min(a.offLo, bp.offLo),
+        Math.max(a.offHi, bp.offHi),
+        maxNull(a.maxOffMinusLen, bp.maxOffMinusLen),
+        commonWalks(a.walks, bp.walks),
+        a.base,
+        a.nullable || bp.nullable,
+        a.bases,
+        joinPtrAlign(a.align, bp.align),
+        Math.min(ptrOffAlign(a), ptrOffAlign(bp)),
+        Math.min(ptrAbsAlign(a), ptrAbsAlign(bp)),
+      );
+    }
+    case "int": {
+      const bi = b as IntVal;
+      return intVal(
+        Math.min(a.lo, bi.lo),
+        Math.max(a.hi, bi.hi),
+        minNull(a.minMinusLen, bi.minMinusLen),
+        maxNull(a.maxMinusLen, bi.maxMinusLen),
+        a.align < bi.align ? a.align : bi.align,
+        joinNonZeroWidth(a.nonZeroWidth, bi.nonZeroWidth),
+        joinMaxBitWidth(effectiveMaxBitWidth(a), effectiveMaxBitWidth(bi)),
+      );
+    }
+    case "sint": {
+      const bs = b as SIntVal;
+      if (a.width !== bs.width) {
+        return topVal(joinNonZeroWidth(effectiveNonZeroWidth(a), effectiveNonZeroWidth(bs)));
+      }
+      return sintVal(
+        a.width,
+        Math.min(a.lo, bs.lo),
+        Math.max(a.hi, bs.hi),
+        a.align < bs.align ? a.align : bs.align,
+      );
+    }
+    default:
+      return assertNever(a);
   }
-  if (a.tag === "int" && b.tag === "int") {
-    return intVal(
-      Math.min(a.lo, b.lo),
-      Math.max(a.hi, b.hi),
-      minNull(a.minMinusLen, b.minMinusLen),
-      maxNull(a.maxMinusLen, b.maxMinusLen),
-      a.align < b.align ? a.align : b.align,
-      joinNonZeroWidth(a.nonZeroWidth, b.nonZeroWidth),
-    );
-  }
-  return topVal();
 }
 
 /** Joins two paths. Null means the stacks disagree, which is a rejection. */
@@ -1692,6 +1949,55 @@ function widenInt(
   return intVal(lo, hi, minMinusLen, maxMinusLen, align, joinNonZeroWidth(oldV.nonZeroWidth, newV.nonZeroWidth));
 }
 
+function widenSInt(
+  oldLo: number,
+  oldHi: number,
+  oldAlign: number,
+  newV: SIntVal,
+  limit: number,
+  thresholds: WidenThresholds | null = null,
+): RegVal {
+  const minLimit = -limit < sintMin(newV.width) ? sintMin(newV.width) : -limit;
+  const maxLimit = limit > sintMax(newV.width) ? sintMax(newV.width) : limit;
+  let lo: number;
+  if (newV.lo >= oldLo) {
+    lo = oldLo;
+  } else if (newV.lo >= minLimit) {
+    lo = minLimit;
+    if (thresholds !== null) {
+      for (let i = thresholds.lo.length - 1; i >= 0; i--) {
+        const t = thresholds.lo[i] as number;
+        if (t <= newV.lo && t >= minLimit) {
+          lo = t;
+          break;
+        }
+      }
+    }
+  } else {
+    return topVal();
+  }
+  let hi: number;
+  if (newV.hi <= oldHi) {
+    hi = oldHi;
+  } else if (newV.hi <= maxLimit) {
+    hi = maxLimit;
+    if (thresholds !== null) {
+      for (let i = 0; i < thresholds.hi.length; i++) {
+        const t = thresholds.hi[i] as number;
+        if (t >= newV.hi && t <= maxLimit) {
+          hi = t;
+          break;
+        }
+      }
+    }
+  } else {
+    return topVal();
+  }
+  if (hi < lo) return topVal();
+  const align = oldAlign < newV.align ? oldAlign : newV.align;
+  return sintVal(newV.width, lo, hi, align);
+}
+
 /**
  * A bound a loop header holds for one register, proven from the loop's own trip count.
  * Clamping a widened header state to it is what keeps a counter that is never compared
@@ -1700,34 +2006,48 @@ function widenInt(
 export type RegCap = { reg: number; lo: number; hi: number };
 
 function clampReg(value: RegVal, cap: RegCap): RegVal | null {
-  if (value.tag === "ptr") {
-    const lo = value.offLo < cap.lo ? cap.lo : value.offLo;
-    const hi = value.offHi > cap.hi ? cap.hi : value.offHi;
-    if (lo > hi) {
-      return null;
+  switch (value.tag) {
+    case "ptr": {
+      const lo = value.offLo < cap.lo ? cap.lo : value.offLo;
+      const hi = value.offHi > cap.hi ? cap.hi : value.offHi;
+      if (lo > hi) {
+        return null;
+      }
+      return ptrWalking(
+        lo,
+        hi,
+        value.maxOffMinusLen,
+        value.walks,
+        value.base,
+        value.nullable,
+        value.bases,
+        value.align,
+        ptrOffAlign(value),
+        ptrAbsAlign(value),
+      );
     }
-    return ptrWalking(
-      lo,
-      hi,
-      value.maxOffMinusLen,
-      value.walks,
-      value.base,
-      value.nullable,
-      value.bases,
-      value.align,
-      ptrOffAlign(value),
-      ptrAbsAlign(value),
-    );
-  }
-  if (value.tag === "int") {
-    const lo = value.lo < cap.lo ? cap.lo : value.lo;
-    const hi = value.hi > cap.hi ? cap.hi : value.hi;
-    if (lo > hi) {
-      return null;
+    case "int": {
+      const lo = value.lo < cap.lo ? cap.lo : value.lo;
+      const hi = value.hi > cap.hi ? cap.hi : value.hi;
+      if (lo > hi) {
+        return null;
+      }
+      return intVal(lo, hi, value.minMinusLen, value.maxMinusLen, value.align, value.nonZeroWidth);
     }
-    return intVal(lo, hi, value.minMinusLen, value.maxMinusLen, value.align, value.nonZeroWidth);
+    case "sint": {
+      const lo = value.lo < cap.lo ? cap.lo : value.lo;
+      const hi = value.hi > cap.hi ? cap.hi : value.hi;
+      if (lo > hi) {
+        return null;
+      }
+      return sintVal(value.width, lo, hi, value.align);
+    }
+    case "saved":
+    case "top":
+      return value;
+    default:
+      return assertNever(value);
   }
-  return value;
 }
 
 /** Upper bound on a pointer's offset proven by its surviving walks under `regs` and `lenHi`. */
@@ -1753,6 +2073,9 @@ function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
   const newV = joinVal(oldV, incomingV);
   if (oldV.tag === "int" && newV.tag === "int") {
     return widenInt(oldV, newV, limit);
+  }
+  if ((oldV.tag === "sint" || oldV.tag === "int") && newV.tag === "sint") {
+    return widenSInt(oldV.lo, oldV.hi, oldV.align, newV, limit);
   }
   if (newV.tag === "top" && newV.maxBitWidth !== undefined && effectiveMaxBitWidth(newV) > effectiveMaxBitWidth(oldV)) {
     return topVal(newV.nonZeroWidth);
@@ -1896,6 +2219,9 @@ export function widenState(
     if (oldV.tag === "int" && newV.tag === "int") {
       const regThresholds = thresholdsByReg === null ? null : (thresholdsByReg.get(i) ?? null);
       regs[i] = widenInt(oldV, newV, limit, regThresholds);
+    } else if ((oldV.tag === "sint" || oldV.tag === "int") && newV.tag === "sint") {
+      const regThresholds = thresholdsByReg === null ? null : (thresholdsByReg.get(i) ?? null);
+      regs[i] = widenSInt(oldV.lo, oldV.hi, oldV.align, newV, limit, regThresholds);
     } else if (newV.tag === "top" && newV.maxBitWidth !== undefined && effectiveMaxBitWidth(newV) > effectiveMaxBitWidth(oldV)) {
       regs[i] = topVal(newV.nonZeroWidth);
     } else if (oldV.tag === "ptr" && newV.tag === "ptr" && equalPtrBases(oldV, newV)) {
@@ -1992,9 +2318,15 @@ export function valLeq(a: RegVal, b: RegVal): boolean {
   if (a.tag === "int" && b.tag === "ptr") {
     return a.lo === 0 && a.hi === 0 && b.nullable;
   }
+  if (a.tag === "int" && b.tag === "sint") {
+    return a.lo >= b.lo && a.hi <= b.hi && a.hi <= sintMax(b.width) && a.align >= b.align;
+  }
   if (a.tag !== b.tag) return false;
   if (a.tag === "saved" && b.tag === "saved") {
     return a.origReg === b.origReg;
+  }
+  if (a.tag === "sint" && b.tag === "sint") {
+    return a.width === b.width && a.lo >= b.lo && a.hi <= b.hi && a.align >= b.align;
   }
   if (a.tag === "int" && b.tag === "int") {
     if (a.lo < b.lo || a.hi > b.hi) return false;

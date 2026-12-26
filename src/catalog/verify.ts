@@ -3579,7 +3579,7 @@ function refineCatalogBranch(
     }
     if (held.tag === "int" && (flags.width === 64 || (held.lo >= 0 && held.hi <= widthMax(flags.width)))) {
       if (cc === "e") {
-        if (held.lo > 0) return null;
+        if (held.lo > 0 || held.hi < 0) return null;
         const zero = mkInt(0, 0, held.relReg, held.relMaxOff, MAX_ALIGN, held.exactParam);
         zero.maxDigits10 = 0;
         zero.ratioId = held.ratioId;
@@ -3605,6 +3605,15 @@ function refineCatalogBranch(
               maxSum: cap.maxSum - 1,
             });
           }
+        }
+      } else if (held.lo < 0) {
+        // Signed 64-bit nonzero refinement: negative values are already nonzero, so
+        // nonzero does not imply positive and must never clamp `lo` to `1` or prune.
+        if (held.hi === 0) {
+          const copy = copyRegVal(held) as IntRegVal;
+          copy.hi = -1;
+          if (copy.align > 1) copy.align = 1;
+          next.regs[idx] = copy;
         }
       } else {
         let nextLo = Math.max(held.lo, 1);

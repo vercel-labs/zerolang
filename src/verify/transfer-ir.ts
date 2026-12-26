@@ -23,6 +23,10 @@ import {
   MAX_ALIGN,
   MAX_STACK_SLOTS,
   MAX_TRACKED,
+  SINT32_MIN,
+  SINT64_MIN,
+  addSignedVals,
+  assertNever,
   clobberBelowRsp,
   copyState,
   effectiveNonZeroWidth,
@@ -33,8 +37,10 @@ import {
   intVal,
   isInt,
   isPtr,
+  isSInt,
   joinVal,
   markWritten,
+  negSignedVal,
   normalizeState,
   ptrAbsAlign,
   ptrOffAlign,
@@ -42,8 +48,12 @@ import {
   ptrWalking,
   restoreEntry,
   setFrameSpillSlot,
+  sext32To64Val,
+  shiftSIntVal,
   shiftWalks,
   shrConstVal,
+  sintVal,
+  type SIntWidth,
   topVal,
   type CmpOperand,
   type FlagFact,
@@ -109,38 +119,51 @@ function bitCeilMask(n: number): number {
 }
 
 function shiftRegVal(value: RegVal, delta: number): RegVal {
-  if (value.tag === "ptr") {
-    if (value.nullable && delta !== 0) return topVal();
-    const offLo = value.offLo + delta;
-    const offHi = value.offHi + delta;
-    if (offLo < -MAX_TRACKED || offHi > MAX_TRACKED) return topVal();
-    return ptrWalking(
-      offLo,
-      offHi,
-      value.maxOffMinusLen === null ? null : value.maxOffMinusLen + delta,
-      shiftWalks(value.walks, delta),
-      value.base,
-      value.nullable,
-      value.bases,
-      value.align,
-      gcdAlign(ptrOffAlign(value), delta),
-      gcdAlign(ptrAbsAlign(value), delta),
-    );
+  switch (value.tag) {
+    case "ptr": {
+      if (value.nullable && delta !== 0) return topVal();
+      const offLo = value.offLo + delta;
+      const offHi = value.offHi + delta;
+      if (offLo < -MAX_TRACKED || offHi > MAX_TRACKED) return topVal();
+      return ptrWalking(
+        offLo,
+        offHi,
+        value.maxOffMinusLen === null ? null : value.maxOffMinusLen + delta,
+        shiftWalks(value.walks, delta),
+        value.base,
+        value.nullable,
+        value.bases,
+        value.align,
+        gcdAlign(ptrOffAlign(value), delta),
+        gcdAlign(ptrAbsAlign(value), delta),
+      );
+    }
+    case "sint":
+      return shiftSIntVal(value, delta);
+    case "int": {
+      const lo = value.lo + delta;
+      const hi = value.hi + delta;
+      if (lo < 0 || hi > MAX_TRACKED) return topVal();
+      const minMinusLen = value.minMinusLen === null ? null : value.minMinusLen + delta;
+      const maxMinusLen = value.maxMinusLen === null ? null : value.maxMinusLen + delta;
+      const align =
+        value.align !== undefined && delta !== 0
+          ? gcdAlign(value.align, pow2AlignOfConst(Math.abs(delta)))
+          : value.align;
+      return intVal(lo, hi, minMinusLen, maxMinusLen, align);
+    }
+    case "saved":
+    case "top":
+      return topVal();
+    default:
+      return assertNever(value);
   }
-  if (!isInt(value)) return topVal();
-  const lo = value.lo + delta;
-  const hi = value.hi + delta;
-  if (lo < 0 || hi > MAX_TRACKED) return topVal();
-  const minMinusLen = value.minMinusLen === null ? null : value.minMinusLen + delta;
-  const maxMinusLen = value.maxMinusLen === null ? null : value.maxMinusLen + delta;
-  const align =
-    value.align !== undefined && delta !== 0
-      ? gcdAlign(value.align, pow2AlignOfConst(Math.abs(delta)))
-      : value.align;
-  return intVal(lo, hi, minMinusLen, maxMinusLen, align);
 }
 
-function addIntVals(a: RegVal, b: RegVal, subtract: boolean): RegVal {
+function addIntVals(a: RegVal, b: RegVal, subtract: boolean, width: SIntWidth = 64): RegVal {
+  if (isSInt(a) || isSInt(b)) {
+    return addSignedVals(a, b, subtract, width);
+  }
   if (!isInt(a) || !isInt(b)) return topVal();
   if (!subtract) {
     const lo = a.lo + b.lo;
@@ -176,14 +199,18 @@ function readX64SubVal(state: FlowState, reg: string, sub: SubRegKind | null, ar
   const idx = archGprIndex(arch, reg);
   if (idx < 0) return topVal();
   const held = state.regs[idx] as RegVal;
-  if (sub === null || sub === "full64") return held;
+  if (sub === null || sub === "full64") {
+    if (isSInt(held) && held.width === 32) return topVal();
+    return held;
+  }
   if (sub === "high8") return intVal(0, 255, null, null);
   const limit = sub === "low8" ? 255 : sub === "low16" ? 65535 : 0xffffffff;
-  if (isInt(held) && held.lo >= 0 && held.hi <= limit) return held;
   if (sub === "low32") {
+    if (isSInt(held) && held.width === 32) return held;
     if (isInt(held) && held.lo >= 0 && held.hi <= MAX_TRACKED) return held;
     return topVal();
   }
+  if (isInt(held) && held.lo >= 0 && held.hi <= limit) return held;
   return intVal(0, limit, null, null);
 }
 
@@ -231,7 +258,13 @@ function evalX64IrExpr(
   switch (expr.kind) {
     case "const": {
       const v = u64ToTrackedNonNeg(expr.value);
-      return v !== null ? intVal(v, v, null, null, pow2AlignOfConst(v) ?? undefined) : topVal();
+      if (v !== null) return intVal(v, v, null, null, pow2AlignOfConst(v) ?? undefined);
+      const sv = u64ToSafeSigned(expr.value);
+      if (sv !== null && sv < 0) {
+        if (expr.width === 32 && sv >= SINT32_MIN) return sintVal(32, sv, sv);
+        if (expr.width === 64 && sv >= SINT64_MIN) return sintVal(64, sv, sv);
+      }
+      return topVal();
     }
     case "reg":
       return readX64SubVal(state, expr.place.reg, expr.place.sub, arch);
@@ -249,15 +282,16 @@ function evalX64IrExpr(
       if (a.ripRelative) return topVal();
       if (a.base !== null && a.index === null) {
         const bv = readX64SubVal(state, a.base, "full64", arch);
+        if (isPtr(bv) && expr.width !== 64) return topVal();
         return shiftRegVal(bv, a.disp);
       }
       if (a.base !== null && a.index !== null) {
         const bv = readX64SubVal(state, a.base, "full64", arch);
         const iv = readX64SubVal(state, a.index, "full64", arch);
-        if (isPtr(bv) && !bv.nullable && isInt(iv) && a.scale === 1 && bv.offLo === 0 && bv.offHi === 0) {
+        if (expr.width === 64 && isPtr(bv) && !bv.nullable && isInt(iv) && a.scale === 1 && bv.offLo === 0 && bv.offHi === 0) {
           const offLo = iv.lo + a.disp;
           const offHi = iv.hi + a.disp;
-          if (offLo >= -MAX_TRACKED && offHi <= MAX_TRACKED) {
+          if (Number.isSafeInteger(offLo) && Number.isSafeInteger(offHi) && offLo >= -MAX_TRACKED && offHi <= MAX_TRACKED) {
             return ptrVal(
               offLo,
               offHi,
@@ -271,6 +305,23 @@ function evalX64IrExpr(
             );
           }
         }
+        if (expr.width === 64 && isPtr(bv) && !bv.nullable && isSInt(iv) && iv.width === 64 && a.scale === 1) {
+          const offLo = bv.offLo + iv.lo + a.disp;
+          const offHi = bv.offHi + iv.hi + a.disp;
+          if (Number.isSafeInteger(offLo) && Number.isSafeInteger(offHi) && offLo >= 0 && offHi <= MAX_TRACKED) {
+            return ptrVal(
+              offLo,
+              offHi,
+              bv.maxOffMinusLen === null ? null : bv.maxOffMinusLen + iv.hi + a.disp,
+              bv.base,
+              false,
+              bv.bases,
+              bv.align,
+              gcdAlign(gcdAlign(ptrOffAlign(bv), iv.align), a.disp),
+              gcdAlign(gcdAlign(ptrAbsAlign(bv), iv.align), a.disp),
+            );
+          }
+        }
         if (isInt(bv) && isInt(iv)) {
           const sLo = bv.lo + iv.lo * a.scale + a.disp;
           const sHi = bv.hi + iv.hi * a.scale + a.disp;
@@ -280,6 +331,10 @@ function evalX64IrExpr(
       return topVal();
     }
     case "unop": {
+      if (expr.op === "neg" && (expr.width === 32 || expr.width === 64)) {
+        const xv = evalX64IrExpr(state, tmps, tmpSrc, expr.x, profile, arch);
+        return negSignedVal(xv, expr.width === 32 ? 32 : 64);
+      }
       if (expr.op === "bswap" && expr.width === 32) {
         const xv = evalX64IrExpr(state, tmps, tmpSrc, expr.x, profile, arch);
         if (isInt(xv) && xv.lo === xv.hi && xv.lo >= 0 && xv.lo <= 0xffffffff) {
@@ -304,10 +359,11 @@ function evalX64IrExpr(
       }
       const av = evalX64IrExpr(state, tmps, tmpSrc, expr.a, profile, arch);
       const bv = evalX64IrExpr(state, tmps, tmpSrc, expr.b, profile, arch);
+      const bw: SIntWidth = expr.width === 32 ? 32 : 64;
       switch (expr.op) {
         case "add":
-          if (isPtr(av) && isInt(bv) && bv.lo === bv.hi) return shiftRegVal(av, bv.lo);
-          if (isPtr(av) && !av.nullable && isInt(bv) && av.offLo === 0 && av.offHi === 0) {
+          if (expr.width === 64 && isPtr(av) && isInt(bv) && bv.lo === bv.hi) return shiftRegVal(av, bv.lo);
+          if (expr.width === 64 && isPtr(av) && !av.nullable && isInt(bv) && av.offLo === 0 && av.offHi === 0) {
             return ptrVal(
               bv.lo,
               bv.hi,
@@ -320,13 +376,13 @@ function evalX64IrExpr(
               gcdAlign(ptrAbsAlign(av), bv.align),
             );
           }
-          return addIntVals(av, bv, false);
+          return addIntVals(av, bv, false, bw);
         case "sub":
-          if (isPtr(av) && isInt(bv) && bv.lo === bv.hi) return shiftRegVal(av, -bv.lo);
+          if (expr.width === 64 && isPtr(av) && isInt(bv) && bv.lo === bv.hi) return shiftRegVal(av, -bv.lo);
           if (isInt(av) && isInt(bv) && av.lo === av.hi && bv.lo === bv.hi && av.lo === bv.lo) {
             return intVal(0, 0, null, null, MAX_ALIGN);
           }
-          return addIntVals(av, bv, true);
+          return addIntVals(av, bv, true, bw);
         case "and": {
           const srcB = expr.b.kind === "tmp" ? (tmpSrc.get(expr.b.id) ?? expr.b) : expr.b;
           const rawB = srcB.kind === "const" ? u64ToSafeSigned(srcB.value) : null;
@@ -447,6 +503,9 @@ function evalX64IrExpr(
     }
     case "sext": {
       const xv = evalX64IrExpr(state, tmps, tmpSrc, expr.x, profile, arch);
+      if (expr.fromWidth === 32 && expr.toWidth === 64) {
+        return sext32To64Val(xv);
+      }
       const sMax = expr.fromWidth === 8 ? 127 : expr.fromWidth === 16 ? 32767 : 0x7fffffff;
       if (isInt(xv) && xv.lo >= 0 && xv.hi <= sMax) return xv;
       return topVal();
@@ -1054,7 +1113,13 @@ function evalArm64IrExpr(
   switch (expr.kind) {
     case "const": {
       const v = u64ToTrackedNonNeg(expr.value);
-      return v !== null ? intVal(v, v, null, null, pow2AlignOfConst(v) ?? undefined) : topVal();
+      if (v !== null) return intVal(v, v, null, null, pow2AlignOfConst(v) ?? undefined);
+      const sv = u64ToSafeSigned(expr.value);
+      if (sv !== null && sv < 0) {
+        if (expr.width === 32 && sv >= SINT32_MIN) return sintVal(32, sv, sv);
+        if (expr.width === 64 && sv >= SINT64_MIN) return sintVal(64, sv, sv);
+      }
+      return topVal();
     }
     case "reg": {
       const norm = archNormalizeReg(arch, expr.place.reg);
@@ -1063,10 +1128,13 @@ function evalArm64IrExpr(
       if (idx < 0) return topVal();
       const held = state.regs[idx] as RegVal;
       if (expr.place.width === 32) {
+        if (isSInt(held) && held.width === 32) return held;
         const nz = effectiveNonZeroWidth(held);
         const nz32: NonZeroWidth | undefined = nz !== undefined && nz <= 32 ? nz : undefined;
         if (isInt(held) && held.hi > 0xffffffff) return topVal(nz32);
         if (held.tag === "top") return topVal(nz32);
+      } else if (isSInt(held) && held.width === 32) {
+        return topVal();
       }
       return held;
     }
@@ -1235,8 +1303,13 @@ function evalArm64IrExpr(
       if (isInt(xv) && xv.lo >= 0 && xv.hi <= lim) return xv;
       return lim <= MAX_TRACKED ? intVal(0, lim, null, null) : topVal();
     }
-    case "sext":
+    case "sext": {
+      const xv = evalArm64IrExpr(state, tmps, tmpSrc, expr.x, insn, profile, arch);
+      if (expr.fromWidth === 32 && expr.toWidth === 64) {
+        return sext32To64Val(xv);
+      }
       return topVal();
+    }
     case "bitfield": {
       if (expr.op === "ubfm" && expr.imms >= expr.immr) {
         const bits = expr.imms - expr.immr + 1;
