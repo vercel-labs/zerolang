@@ -82,8 +82,10 @@ test("P3.2 security audit: native/guest-debug.c includes OS headers, enforces pr
   assert.ok(src.includes('#include "guest-net.h"'), "must include guest-net.h");
   assert.ok(!/ptrace\s*\(\s*PTRACE_POKETEXT/.test(src), "must never call PTRACE_POKETEXT");
   assert.ok(!/ptrace\s*\(\s*PTRACE_POKEDATA/.test(src), "must never call PTRACE_POKEDATA");
-  // Finding 1: RLIMIT_AS applied BEFORE map_elf_in_child
+  // Finding 1: RLIMIT_AS applied BEFORE map_elf_in_child using measured /proc/self/statm baseline (no 64 MiB floor!)
   assert.ok(src.indexOf("setrlimit(RLIMIT_AS") < src.indexOf("map_elf_in_child(elf_buf"), "RLIMIT_AS must be set before mapping ELF segments");
+  assert.ok(src.includes("read_self_vm_bytes"), "must measure helper baseline via /proc/self/statm");
+  assert.ok(!src.includes("rss_bytes < (64ULL * 1024 * 1024)"), "must not clamp RLIMIT_AS to a fixed 64 MiB floor");
   assert.ok(src.includes("memory-limit-exceeded"), "must enforce total PT_LOAD/BSS budget before mapping");
   // Finding 2: prlimit64 guarded in shared seccomp header
   assert.ok(guardsSrc.includes("bpf_emit_prlimit64_guard"), "prlimit64 must be guarded to pid==0 && new_limit==NULL");
@@ -534,6 +536,31 @@ test("P3.2 Linux native guest-debug vs guest-exec OS policy-parity (clean exit, 
   });
   assert.equal(bssRes.ok, false);
   assert.equal(bssRes.error, "memory-limit-exceeded");
+
+  // 4b. Security regression #1b (no 64 MiB floor): under a 4 MiB budget, a runtime 8 MiB mmap MUST fail (-ENOMEM -> exitCode 1)!
+  const x64BigMmap = [
+    0x31, 0xff,                               // xor edi, edi (addr=0)
+    0xbe, 0x00, 0x00, 0x80, 0x00,             // mov esi, 0x800000 (8 MiB)
+    0xba, 0x03, 0x00, 0x00, 0x00,             // mov edx, 3 (PROT_READ|PROT_WRITE)
+    0x41, 0xba, 0x22, 0x00, 0x00, 0x00,       // mov r10d, 0x22 (MAP_PRIVATE|MAP_ANONYMOUS)
+    0x49, 0xc7, 0xc0, 0xff, 0xff, 0xff, 0xff, // mov r8, -1
+    0x45, 0x31, 0xc9,                         // xor r9d, r9d
+    0xb8, 0x09, 0x00, 0x00, 0x00,             // mov eax, 9 (SYS_mmap)
+    0x0f, 0x05,                               // syscall
+    0x48, 0xc1, 0xe8, 0x3f,                   // shr rax, 63 (1 if negative -ENOMEM, 0 if mapped)
+    0x89, 0xc7,                               // mov edi, eax
+    0xb8, 0xe7, 0x00, 0x00, 0x00,             // mov eax, 231 (SYS_exit_group)
+    0x0f, 0x05,                               // syscall
+  ];
+  const mmapCapRes = runGuestDebug({
+    elf: buildMinimalElf64(62, x64BigMmap),
+    targetArch: "linux-x86_64",
+    allowSyscalls: "mmap,exit_group",
+    stackBytes: 256 * 1024,
+    limits: { rssBytes: 4 * 1024 * 1024, timeoutMs: 1000, cpuMs: 1000 },
+  });
+  assert.equal(mmapCapRes.ok, true, `guest should handle -ENOMEM cleanly: ${mmapCapRes.error} ${mmapCapRes.detail}`);
+  assert.equal(mmapCapRes.exitCode, 1, "8 MiB runtime mmap under 4 MiB budget MUST fail with -ENOMEM (no 64 MiB floor!)");
 
   // 5. Security regression #2: prlimit64(pid=1, ...) trapped by seccomp guard even when prlimit64 is allowed!
   // x86-64: mov edi, 1 (pid=1); mov esi, 7 (RLIMIT_NOFILE); xor edx, edx; xor r10d, r10d; mov eax, 302 (prlimit64); syscall

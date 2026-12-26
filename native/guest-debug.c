@@ -601,10 +601,30 @@ typedef struct {
   char name[32];
 } debug_region;
 
+/* Read the current process's exact virtual memory size (bytes) from /proc/self/statm. */
+static int read_self_vm_bytes(uint64_t *vm_bytes_out) {
+  int fd = open("/proc/self/statm", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return -1;
+  char buf[128];
+  ssize_t n = read(fd, buf, sizeof buf - 1);
+  close(fd);
+  if (n <= 0) return -1;
+  buf[n] = '\0';
+  char *end = NULL;
+  errno = 0;
+  unsigned long long pages = strtoull(buf, &end, 10);
+  if (errno != 0 || end == buf || pages == 0) return -1;
+  uint64_t pg = GUEST_PAGE_BYTES;
+  if (pages > UINT64_MAX / pg) return -1;
+  *vm_bytes_out = (uint64_t)pages * pg;
+  return 0;
+}
+
 typedef struct {
   uint64_t entry;
   uint64_t load_bias;
   uint64_t sp_init;
+  uint64_t total_mapped_bytes;
   debug_region regions[MAX_REGIONS];
   int region_count;
   char setup_error[64];
@@ -685,6 +705,7 @@ static int map_elf_in_child(const uint8_t *elf, size_t elf_len, size_t stack_siz
     *err_code = "memory-limit-exceeded";
     return -1;
   }
+  out->total_mapped_bytes = total_mapped_bytes;
 
   /* Pass 2: Map verified segments (RLIMIT_AS is already active before map_elf_in_child is entered). */
   for (uint16_t i = 0; i < eh->e_phnum; i++) {
@@ -1108,8 +1129,8 @@ int main(int argc, char **argv) {
     free(stdin_buf);
     stdin_buf = NULL;
 
-    /* Apply RLIMIT_CORE, RLIMIT_CPU, RLIMIT_NOFILE, and RLIMIT_AS BEFORE mapping any ELF segments
-     * so ELF PT_LOAD/BSS mappings are strictly subject to the per-guest virtual memory limit. */
+    /* Apply RLIMIT_CORE, RLIMIT_CPU, RLIMIT_NOFILE, and exact RLIMIT_AS = measured_baseline + budget
+     * BEFORE mapping any ELF segments (no fixed floor), and tighten again after freeing elf_buf. */
     struct rlimit rl;
     rl.rlim_cur = rl.rlim_max = 0;
     (void)setrlimit(RLIMIT_CORE, &rl);
@@ -1120,15 +1141,28 @@ int main(int argc, char **argv) {
     (void)setrlimit(RLIMIT_CPU, &rl);
     rl.rlim_cur = rl.rlim_max = 64;
     (void)setrlimit(RLIMIT_NOFILE, &rl);
-    if (rss_bytes > 0) {
-      uint64_t as_lim = rss_bytes < (64ULL * 1024 * 1024) ? (64ULL * 1024 * 1024) : rss_bytes;
-      rl.rlim_cur = rl.rlim_max = as_lim;
-      (void)setrlimit(RLIMIT_AS, &rl);
+
+    uint64_t guest_budget = (rss_bytes > 0) ? rss_bytes : (256ULL * 1024 * 1024);
+    uint64_t min_budget = (uint64_t)stack_size + 2ULL * GUEST_PAGE_BYTES;
+    if (guest_budget < min_budget) {
+      snprintf(shared->setup_error, sizeof shared->setup_error, "memory-limit-exceeded");
+      _exit(121);
+    }
+    uint64_t baseline_vm = 0;
+    if (read_self_vm_bytes(&baseline_vm) != 0 || baseline_vm > UINT64_MAX - guest_budget) {
+      snprintf(shared->setup_error, sizeof shared->setup_error, "memory-limit-unavailable");
+      _exit(121);
+    }
+    uint64_t pre_as_lim = baseline_vm + guest_budget;
+    rl.rlim_cur = rl.rlim_max = pre_as_lim;
+    if (setrlimit(RLIMIT_AS, &rl) != 0) {
+      snprintf(shared->setup_error, sizeof shared->setup_error, "memory-limit-unavailable");
+      _exit(121);
     }
 
     const char *load_err = "elf-load";
     loaded_elf le;
-    if (map_elf_in_child(elf_buf, elf_len, stack_size, rss_bytes, guest_argc, guest_argv, &le, &load_err) != 0) {
+    if (map_elf_in_child(elf_buf, elf_len, stack_size, guest_budget, guest_argc, guest_argv, &le, &load_err) != 0) {
       snprintf(shared->setup_error, sizeof shared->setup_error, "%s", load_err);
       _exit(121);
     }
@@ -1136,6 +1170,17 @@ int main(int argc, char **argv) {
     elf_buf = NULL;
     memcpy(shared, &le, sizeof le);
     (void)mprotect(shared, sizeof *shared, PROT_READ);
+
+    /* Tighten RLIMIT_AS to current VmSize + remaining guest budget (never exceeding pre_as_lim). */
+    uint64_t post_vm = 0;
+    if (read_self_vm_bytes(&post_vm) == 0) {
+      uint64_t remaining = guest_budget > le.total_mapped_bytes ? (guest_budget - le.total_mapped_bytes) : 0;
+      uint64_t tight_lim = (post_vm <= UINT64_MAX - remaining) ? (post_vm + remaining) : pre_as_lim;
+      if (tight_lim < pre_as_lim) {
+        rl.rlim_cur = rl.rlim_max = tight_lim;
+        (void)setrlimit(RLIMIT_AS, &rl);
+      }
+    }
 
     if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(122);
     if (install_strict_landlock_deny_all() != 0) _exit(123);
