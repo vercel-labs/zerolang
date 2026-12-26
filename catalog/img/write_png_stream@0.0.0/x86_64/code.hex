@@ -1,0 +1,283 @@
+; img/write_png_stream@0.0.0 — Zero-.bss streaming RFC 2083 stored-DEFLATE RGB8 PNG encoder
+; ABI:
+; rdi = state   (ptr, 32 B read_write: [0]=W, [4]=H, [8]=rows, [12]=idat_crc, [16]=s1, [20]=s2)
+; rsi = rgb_row (ptr, 3*W B read; one packed RGB8 scanline, used in mode 1)
+; rdx = out_buf (ptr, 43 + 3*W B write; receives encoded chunk bytes)
+; rcx = mode    (u32: 0=header [43 B], 1=row [6+3*W B], 2=trailer [20 B])
+; r8  = width   (u32, 1..16384)
+; r9  = height  (u32, 1..16384)
+; -> rax = bytes written into out_buf (43, 6+3*width, or 20)
+; Profile: zerolang-leaf-v1 (pure integer x86-64, no SSE, no bswap), 16 B stack, 0 rodata.
+
+0000: 48 83 ec 10          ; sub rsp, 16
+0004: 83 f9 01             ; cmp ecx, 1
+0007: 0f 84 44 01 00 00    ; je mode_row
+000d: 0f 87 53 02 00 00    ; ja mode_trailer
+
+; ==================== MODE 0: HEADER (43 bytes) ====================
+; init state: W, H, rows=0, s1=1, s2=0
+0013: 44 89 07             ; mov dword [rdi], r8d
+0016: 44 89 4f 04          ; mov dword [rdi+4], r9d
+001a: c7 47 08 00 00 00 00 ; mov dword [rdi+8], 0
+0021: c7 47 10 01 00 00 00 ; mov dword [rdi+16], 1
+0028: c7 47 14 00 00 00 00 ; mov dword [rdi+20], 0
+
+; PNG signature (8 B) at [rdx+0..7]: 89 50 4e 47 0d 0a 1a 0a
+002f: c7 02 89 50 4e 47    ; mov dword [rdx], 0x474e5089
+0035: c7 42 04 0d 0a 1a 0a ; mov dword [rdx+4], 0x0a1a0a0d
+; IHDR length=13 (BE) + "IHDR" at [rdx+8..15]
+003c: c7 42 08 00 00 00 0d ; mov dword [rdx+8], 0x0d000000
+0043: c7 42 0c 49 48 44 52 ; mov dword [rdx+12], 0x52444849
+; BE32(width) at [rdx+16..19]
+004a: 44 89 c0             ; mov eax, r8d
+004d: 88 42 13             ; mov byte [rdx+19], al
+0050: c1 e8 08             ; shr eax, 8
+0053: 88 42 12             ; mov byte [rdx+18], al
+0056: c1 e8 08             ; shr eax, 8
+0059: 88 42 11             ; mov byte [rdx+17], al
+005c: c1 e8 08             ; shr eax, 8
+005f: 88 42 10             ; mov byte [rdx+16], al
+; BE32(height) at [rdx+20..23]
+0062: 44 89 c8             ; mov eax, r9d
+0065: 88 42 17             ; mov byte [rdx+23], al
+0068: c1 e8 08             ; shr eax, 8
+006b: 88 42 16             ; mov byte [rdx+22], al
+006e: c1 e8 08             ; shr eax, 8
+0071: 88 42 15             ; mov byte [rdx+21], al
+0074: c1 e8 08             ; shr eax, 8
+0077: 88 42 14             ; mov byte [rdx+20], al
+; IHDR fields: bitdepth=8, colortype=2 (RGB), comp=0, filter=0, interlace=0 at [rdx+24..28]
+007a: c7 42 18 08 02 00 00 ; mov dword [rdx+24], 0x00000208
+0081: c6 42 1c 00          ; mov byte [rdx+28], 0
+
+; CRC-32 of IHDR bytes [rdx+12..28] (17 bytes, r10 = 12..28)
+0085: b8 ff ff ff ff       ; mov eax, 0xffffffff ; crc
+008a: 41 ba 0c 00 00 00    ; mov r10d, 12
+0090: 49 83 fa 1d          ; ihdr_crc_byte: cmp r10, 29
+0094: 73 2b                ; jae ihdr_crc_done
+0096: 46 0f b6 1c 12       ; movzx r11d, byte [rdx+r10]
+009b: 44 31 d8             ; xor eax, r11d
+009e: 31 c9                ; xor ecx, ecx
+00a0: 83 f9 08             ; ihdr_crc_bit: cmp ecx, 8
+00a3: 73 17                ; jae ihdr_crc_next
+00a5: 41 89 c3             ; mov r11d, eax
+00a8: 41 83 e3 01          ; and r11d, 1
+00ac: d1 e8                ; shr eax, 1
+00ae: 45 85 db             ; test r11d, r11d
+00b1: 74 05                ; je ihdr_crc_no_poly
+00b3: 35 20 83 b8 ed       ; xor eax, 0xedb88320
+00b8: ff c1                ; ihdr_crc_no_poly: inc ecx
+00ba: eb e4                ; jmp ihdr_crc_bit
+00bc: 49 ff c2             ; ihdr_crc_next: inc r10
+00bf: eb cf                ; jmp ihdr_crc_byte
+
+; store BE32(~crc) at [rdx+29..32]
+00c1: f7 d0                ; ihdr_crc_done: not eax
+00c3: 88 42 20             ; mov byte [rdx+32], al
+00c6: c1 e8 08             ; shr eax, 8
+00c9: 88 42 1f             ; mov byte [rdx+31], al
+00cc: c1 e8 08             ; shr eax, 8
+00cf: 88 42 1e             ; mov byte [rdx+30], al
+00d2: c1 e8 08             ; shr eax, 8
+00d5: 88 42 1d             ; mov byte [rdx+29], al
+
+; IDAT length = 6 + height * (6 + 3 * width) -> BE32 at [rdx+33..36]
+00d8: 43 8d 44 40 06       ; lea eax, [r8 + r8*2 + 6] ; 6 + 3*W
+00dd: 41 0f af c1          ; imul eax, r9d ; H * (6 + 3*W)
+00e1: 83 c0 06             ; add eax, 6 ; + 2 (zlib hdr) + 4 (adler32)
+00e4: 88 42 24             ; mov byte [rdx+36], al
+00e7: c1 e8 08             ; shr eax, 8
+00ea: 88 42 23             ; mov byte [rdx+35], al
+00ed: c1 e8 08             ; shr eax, 8
+00f0: 88 42 22             ; mov byte [rdx+34], al
+00f3: c1 e8 08             ; shr eax, 8
+00f6: 88 42 21             ; mov byte [rdx+33], al
+
+; "IDAT" + zlib header 78 01 at [rdx+37..42]
+00f9: c7 42 25 49 44 41 54 ; mov dword [rdx+37], 0x54414449
+0100: c6 42 29 78          ; mov byte [rdx+41], 0x78
+0104: c6 42 2a 01          ; mov byte [rdx+42], 0x01
+
+; seed state.idat_crc with CRC-32 over [rdx+37..42] (6 bytes, r10 = 37..42)
+0108: b8 ff ff ff ff       ; mov eax, 0xffffffff
+010d: 41 ba 25 00 00 00    ; mov r10d, 37
+0113: 49 83 fa 2b          ; idat_hdr_byte: cmp r10, 43
+0117: 73 2b                ; jae idat_hdr_done
+0119: 46 0f b6 1c 12       ; movzx r11d, byte [rdx+r10]
+011e: 44 31 d8             ; xor eax, r11d
+0121: 31 c9                ; xor ecx, ecx
+0123: 83 f9 08             ; idat_hdr_bit: cmp ecx, 8
+0126: 73 17                ; jae idat_hdr_next
+0128: 41 89 c3             ; mov r11d, eax
+012b: 41 83 e3 01          ; and r11d, 1
+012f: d1 e8                ; shr eax, 1
+0131: 45 85 db             ; test r11d, r11d
+0134: 74 05                ; je idat_hdr_np
+0136: 35 20 83 b8 ed       ; xor eax, 0xedb88320
+013b: ff c1                ; idat_hdr_np: inc ecx
+013d: eb e4                ; jmp idat_hdr_bit
+013f: 49 ff c2             ; idat_hdr_next: inc r10
+0142: eb cf                ; jmp idat_hdr_byte
+
+0144: 89 47 0c             ; idat_hdr_done: mov dword [rdi+12], eax
+0147: b8 2b 00 00 00       ; mov eax, 43
+014c: 48 83 c4 10          ; add rsp, 16
+0150: c3                   ; ret
+
+; ==================== MODE 1: ROW (6 + 3*W bytes) ====================
+; compute bfinal = (state.rows + 1 == height) ? 1 : 0 -> [rdx+0]
+0151: 8b 47 08             ; mode_row: mov eax, dword [rdi+8] ; rows_written
+0154: ff c0                ; inc eax ; rows + 1
+0156: 89 47 08             ; mov dword [rdi+8], eax ; store incremented rows
+0159: 44 39 c8             ; cmp eax, r9d
+015c: 0f 94 c0             ; sete al
+015f: 88 02                ; mov byte [rdx], al ; bfinal
+
+; block_len = 1 + 3*W (16-bit LE at [rdx+1..2], ~block_len at [rdx+3..4], filter 0x00 at [rdx+5])
+0161: 43 8d 44 40 01       ; lea eax, [r8 + r8*2 + 1]
+0166: 88 42 01             ; mov byte [rdx+1], al
+0169: 89 c1                ; mov ecx, eax
+016b: c1 e9 08             ; shr ecx, 8
+016e: 88 4a 02             ; mov byte [rdx+2], cl
+0171: f7 d0                ; not eax
+0173: 88 42 03             ; mov byte [rdx+3], al
+0176: c1 e8 08             ; shr eax, 8
+0179: 88 42 04             ; mov byte [rdx+4], al
+017c: c6 42 05 00          ; mov byte [rdx+5], 0 ; PNG filter type 0
+
+; update adler32 for the filter byte (0x00): s2 = (s2 + s1) % 65521
+0180: 8b 47 10             ; mov eax, dword [rdi+16] ; s1
+0183: 8b 4f 14             ; mov ecx, dword [rdi+20] ; s2
+0186: 01 c1                ; add ecx, eax
+0188: 81 f9 f1 ff 00 00    ; cmp ecx, 65521
+018e: 72 06                ; jb filt_s2_ok
+0190: 81 e9 f1 ff 00 00    ; sub ecx, 65521
+0196: 89 44 24 00          ; filt_s2_ok: mov dword [rsp], eax ; save s1
+019a: 89 4c 24 04          ; mov dword [rsp+4], ecx ; save s2
+
+; update idat_crc over the 6-byte prefix [rdx+0..5]
+019e: 8b 47 0c             ; mov eax, dword [rdi+12] ; idat_crc
+01a1: 45 31 d2             ; xor r10d, r10d
+01a4: 49 83 fa 06          ; pfx_byte: cmp r10, 6
+01a8: 73 2b                ; jae pfx_done
+01aa: 46 0f b6 1c 12       ; movzx r11d, byte [rdx+r10]
+01af: 44 31 d8             ; xor eax, r11d
+01b2: 31 c9                ; xor ecx, ecx
+01b4: 83 f9 08             ; pfx_bit: cmp ecx, 8
+01b7: 73 17                ; jae pfx_next
+01b9: 41 89 c3             ; mov r11d, eax
+01bc: 41 83 e3 01          ; and r11d, 1
+01c0: d1 e8                ; shr eax, 1
+01c2: 45 85 db             ; test r11d, r11d
+01c5: 74 05                ; je pfx_np
+01c7: 35 20 83 b8 ed       ; xor eax, 0xedb88320
+01cc: ff c1                ; pfx_np: inc ecx
+01ce: eb e4                ; jmp pfx_bit
+01d0: 49 ff c2             ; pfx_next: inc r10
+01d3: eb cf                ; jmp pfx_byte
+
+; Copy 3*W bytes from [rsi+r10] -> [rdx+r10+6], updating idat_crc (eax) and adler (stack)
+; Save row_bytes = 3*r8 in [rsp+8]? No, use r9 as 64-bit bound (height is no longer needed!)
+01d5: 4f 8d 0c 40          ; pfx_done: lea r9, [r8 + r8*2] ; row_bytes = 3*W (64-bit!)
+01d9: 49 81 f9 00 c0 00 00 ; cmp r9, 49152
+01e0: 76 06                ; jbe rb_ok
+01e2: 41 b9 00 c0 00 00    ; mov r9d, 49152
+01e8: 45 31 d2             ; rb_ok: xor r10d, r10d ; i = 0
+
+01eb: 4d 39 ca             ; row_byte: cmp r10, r9
+01ee: 73 5d                ; jae row_done
+01f0: 46 0f b6 1c 16       ; movzx r11d, byte [rsi+r10] ; b = rgb_row[i]
+01f5: 46 88 5c 12 06       ; mov byte [rdx+r10+6], r11b ; out_buf[i+6] = b
+
+; update adler32 with r11d: s1 = (s1 + b) % 65521, s2 = (s2 + s1) % 65521
+01fa: 8b 0c 24             ; mov ecx, dword [rsp] ; s1
+01fd: 44 01 d9             ; add ecx, r11d
+0200: 81 f9 f1 ff 00 00    ; cmp ecx, 65521
+0206: 72 06                ; jb ad_s1_ok
+0208: 81 e9 f1 ff 00 00    ; sub ecx, 65521
+020e: 89 0c 24             ; ad_s1_ok: mov dword [rsp], ecx
+0211: 03 4c 24 04          ; add ecx, dword [rsp+4] ; s2 + s1
+0215: 81 f9 f1 ff 00 00    ; cmp ecx, 65521
+021b: 72 06                ; jb ad_s2_ok
+021d: 81 e9 f1 ff 00 00    ; sub ecx, 65521
+0223: 89 4c 24 04          ; ad_s2_ok: mov dword [rsp+4], ecx
+
+; update crc (eax) with r11d
+0227: 44 31 d8             ; xor eax, r11d
+022a: 31 c9                ; xor ecx, ecx
+022c: 83 f9 08             ; row_crc_bit: cmp ecx, 8
+022f: 73 17                ; jae row_crc_next
+0231: 41 89 c3             ; mov r11d, eax
+0234: 41 83 e3 01          ; and r11d, 1
+0238: d1 e8                ; shr eax, 1
+023a: 45 85 db             ; test r11d, r11d
+023d: 74 05                ; je row_crc_np
+023f: 35 20 83 b8 ed       ; xor eax, 0xedb88320
+0244: ff c1                ; row_crc_np: inc ecx
+0246: eb e4                ; jmp row_crc_bit
+
+0248: 49 ff c2             ; row_crc_next: inc r10
+024b: eb 9e                ; jmp row_byte
+
+; store updated state & return 6 + 3*W
+024d: 89 47 0c             ; row_done: mov dword [rdi+12], eax ; idat_crc
+0250: 8b 0c 24             ; mov ecx, dword [rsp]
+0253: 89 4f 10             ; mov dword [rdi+16], ecx ; s1
+0256: 8b 4c 24 04          ; mov ecx, dword [rsp+4]
+025a: 89 4f 14             ; mov dword [rdi+20], ecx ; s2
+025d: 49 8d 41 06          ; lea rax, [r9 + 6] ; 6 + 3*W
+0261: 48 83 c4 10          ; add rsp, 16
+0265: c3                   ; ret
+
+; ==================== MODE 2: TRAILER (20 bytes) ====================
+; adler = (s2 << 16) | s1 -> BE32 at [rdx+0..3]
+0266: 8b 47 14             ; mode_trailer: mov eax, dword [rdi+20] ; s2
+0269: c1 e0 10             ; shl eax, 16
+026c: 0b 47 10             ; or eax, dword [rdi+16] ; | s1
+026f: 88 42 03             ; mov byte [rdx+3], al
+0272: c1 e8 08             ; shr eax, 8
+0275: 88 42 02             ; mov byte [rdx+2], al
+0278: c1 e8 08             ; shr eax, 8
+027b: 88 42 01             ; mov byte [rdx+1], al
+027e: c1 e8 08             ; shr eax, 8
+0281: 88 02                ; mov byte [rdx], al
+
+; update idat_crc over [rdx+0..3]
+0283: 8b 47 0c             ; mov eax, dword [rdi+12]
+0286: 45 31 d2             ; xor r10d, r10d
+0289: 49 83 fa 04          ; tr_byte: cmp r10, 4
+028d: 73 2b                ; jae tr_done
+028f: 46 0f b6 1c 12       ; movzx r11d, byte [rdx+r10]
+0294: 44 31 d8             ; xor eax, r11d
+0297: 31 c9                ; xor ecx, ecx
+0299: 83 f9 08             ; tr_bit: cmp ecx, 8
+029c: 73 17                ; jae tr_next
+029e: 41 89 c3             ; mov r11d, eax
+02a1: 41 83 e3 01          ; and r11d, 1
+02a5: d1 e8                ; shr eax, 1
+02a7: 45 85 db             ; test r11d, r11d
+02aa: 74 05                ; je tr_np
+02ac: 35 20 83 b8 ed       ; xor eax, 0xedb88320
+02b1: ff c1                ; tr_np: inc ecx
+02b3: eb e4                ; jmp tr_bit
+02b5: 49 ff c2             ; tr_next: inc r10
+02b8: eb cf                ; jmp tr_byte
+
+; store BE32(~idat_crc) at [rdx+4..7]
+02ba: f7 d0                ; tr_done: not eax
+02bc: 88 42 07             ; mov byte [rdx+7], al
+02bf: c1 e8 08             ; shr eax, 8
+02c2: 88 42 06             ; mov byte [rdx+6], al
+02c5: c1 e8 08             ; shr eax, 8
+02c8: 88 42 05             ; mov byte [rdx+5], al
+02cb: c1 e8 08             ; shr eax, 8
+02ce: 88 42 04             ; mov byte [rdx+4], al
+
+; IEND chunk (12 B) at [rdx+8..19]: 00 00 00 00 49 45 4e 44 ae 42 60 82
+02d1: c7 42 08 00 00 00 00 ; mov dword [rdx+8], 0
+02d8: c7 42 0c 49 45 4e 44 ; mov dword [rdx+12], 0x444e4549
+02df: c7 42 10 ae 42 60 82 ; mov dword [rdx+16], 0x826042ae
+
+02e6: b8 14 00 00 00       ; mov eax, 20
+02eb: 48 83 c4 10          ; add rsp, 16
+02ef: c3                   ; ret
