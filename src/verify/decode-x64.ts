@@ -3097,6 +3097,7 @@ function decodeGroup3(
       opName,
       dstReg: null,
       srcReg: source,
+      srcSubReg: source !== null ? subRegOf(source, width) : null,
       opWidth: width,
       srcWidth: width,
       readsRegs: reads,

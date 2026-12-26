@@ -688,9 +688,10 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
   };
   addForms(m, "base", ["clc", "stc"], ["none"], funcScalarExact);
   addForms(m, "base", ["rol", "ror"], ["reg", "mem"], funcScalarExact);
-  addForms(m, "base", ["cdq", "cqo", "cwd"], ["none"], funcScalarHavoc);
-  addForms(m, "base", ["imul"], ["implicit"], funcScalarHavoc);
-  addForms(m, "base", ["mul", "div", "idiv", "xchg"], ["reg", "mem"], funcScalarHavoc);
+  addForms(m, "base", ["cdq", "cqo", "cwd"], ["none"], funcScalarExact);
+  addForms(m, "base", ["imul"], ["implicit"], funcScalarExact);
+  addForms(m, "base", ["mul", "div", "idiv"], ["reg", "mem"], funcScalarExact);
+  addForms(m, "base", ["xchg"], ["reg", "mem"], funcScalarHavoc);
 
   // SSE2 integer forms promoted to exact tier under zerolang-simd-v1 (x86-64-v1); FP stays havoc.
   const simdIntExact: FormPolicyEntry = {
@@ -811,7 +812,12 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
     proveExact: true,
     ctEligible: true,
   });
-  addForms(m, "vex", ["vpmaddubsw", "bextr", "shlx"], ["reg", "mem"], avx2Havoc);
+  addForms(m, "vex", ["shlx"], ["reg", "mem"], {
+    ...avx2Havoc,
+    proveExact: true,
+    ctEligible: true,
+  });
+  addForms(m, "vex", ["vpmaddubsw", "bextr"], ["reg", "mem"], avx2Havoc);
 
   // AVX-512 exact forms: VEX-encoded kmask AND EVEX integer forms require x86-64-v4
   const avx512Exact: FormPolicyEntry = {
