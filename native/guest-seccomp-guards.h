@@ -255,6 +255,141 @@ static void bpf_emit_tgkill_guard(size_t *kp, uint32_t self_pid, int multi_threa
 }
 #endif
 
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+
+/*
+ * 64-bit `socket(domain, type, protocol)` guard:
+ * - hi32(domain)==0 && lo32(domain) in { AF_UNIX, AF_INET, AF_INET6 }
+ * - hi32(type)==0 && (lo32(type) & ~(SOCK_NONBLOCK | SOCK_CLOEXEC)) in { SOCK_STREAM, SOCK_DGRAM }
+ * - hi32(protocol)==0 && lo32(protocol) in { 0, IPPROTO_TCP, IPPROTO_UDP }
+ * Blocks AF_NETLINK, AF_PACKET, SOCK_RAW, SOCK_PACKET, etc.
+ */
+static void bpf_emit_socket_guard(size_t *kp, int nr) {
+  /* Body after JEQ nr:
+   *   a0: LD hi (1) + JEQ 0 (1) + RET_TRAP (1) + LD lo (1) + JEQ AF_UNIX (1) + JEQ AF_INET (1) + JEQ AF_INET6 (1) + RET_TRAP (1) = 8
+   *   a1: LD hi (1) + JEQ 0 (1) + RET_TRAP (1) + LD lo (1) + AND ~flags (1) + JEQ STREAM (1) + JEQ DGRAM (1) + RET_TRAP (1) = 8
+   *   a2: LD hi (1) + JEQ 0 (1) + RET_TRAP (1) + LD lo (1) + JEQ 0 (1) + JEQ TCP (1) + JEQ UDP (1) + RET_TRAP (1) + RET_ALLOW (1) = 9
+   *   Total = 25 instructions! */
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)nr, 0, 25));
+  /* domain */
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)AF_UNIX, 3, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)AF_INET, 2, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)AF_INET6, 1, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
+  /* type */
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]) + 4));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1])));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_ALU | BPF_AND | BPF_K, ~(uint32_t)(SOCK_NONBLOCK | SOCK_CLOEXEC)));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SOCK_STREAM, 2, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SOCK_DGRAM, 1, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
+  /* protocol */
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]) + 4));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2])));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 3, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)IPPROTO_TCP, 2, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)IPPROTO_UDP, 1, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
+}
+
+static const uint32_t ALLOWED_SOL_SOCKET_OPTS[] = {
+    SO_REUSEADDR,
+#ifdef SO_REUSEPORT
+    SO_REUSEPORT,
+#endif
+    SO_KEEPALIVE,
+    SO_RCVTIMEO,
+    SO_SNDTIMEO,
+    SO_RCVBUF,
+    SO_SNDBUF,
+    SO_LINGER,
+    SO_OOBINLINE,
+};
+#define ALLOWED_SOL_SOCKET_COUNT ((sizeof ALLOWED_SOL_SOCKET_OPTS) / sizeof ALLOWED_SOL_SOCKET_OPTS[0])
+
+static const uint32_t ALLOWED_TCP_OPTS[] = {
+    TCP_NODELAY,
+#ifdef TCP_KEEPIDLE
+    TCP_KEEPIDLE,
+#endif
+#ifdef TCP_KEEPINTVL
+    TCP_KEEPINTVL,
+#endif
+#ifdef TCP_KEEPCNT
+    TCP_KEEPCNT,
+#endif
+#ifdef TCP_QUICKACK
+    TCP_QUICKACK,
+#endif
+};
+#define ALLOWED_TCP_COUNT ((sizeof ALLOWED_TCP_OPTS) / sizeof ALLOWED_TCP_OPTS[0])
+
+/*
+ * 64-bit `setsockopt(fd, level, optname, ...)` allowlist guard:
+ * - hi32(level)==0 && hi32(optname)==0
+ * - (SOL_SOCKET, ALLOWED_SOL_SOCKET_OPTS) | (IPPROTO_TCP, ALLOWED_TCP_OPTS) | (IPPROTO_IPV6, IPV6_V6ONLY)
+ * Blocks SO_ATTACH_BPF, SO_ATTACH_FILTER, SO_BINDTODEVICE, and all unlisted options.
+ */
+static void bpf_emit_setsockopt_guard(size_t *kp, int nr) {
+  /* Precompute exact instruction count after JEQ nr:
+   *   header: LD a1+4 (1) + JEQ 0 (1) + TRAP (1) + LD a2+4 (1) + JEQ 0 (1) + TRAP (1) + LD a1 (1) = 7
+   *   SOL_SOCKET block: JEQ SOL_SOCKET (1) + LD a2 (1) + ALLOWED_SOL_SOCKET_COUNT JEQs + TRAP (1) + ALLOW (1) = 4 + ALLOWED_SOL_SOCKET_COUNT
+   *   TCP block:        JEQ IPPROTO_TCP (1) + LD a2 (1) + ALLOWED_TCP_COUNT JEQs + TRAP (1) + ALLOW (1) = 4 + ALLOWED_TCP_COUNT
+   *   IPV6 block:       JEQ IPPROTO_IPV6 (1) + LD a2 (1) + JEQ IPV6_V6ONLY (1) + TRAP (1) + ALLOW (1) = 5
+   *   default:          TRAP (1)
+   */
+  uint8_t sol_body = (uint8_t)(1 + ALLOWED_SOL_SOCKET_COUNT + 2);
+  uint8_t tcp_body = (uint8_t)(1 + ALLOWED_TCP_COUNT + 2);
+  uint8_t v6_body = 4;
+  uint8_t total = (uint8_t)(7 + (1 + sol_body) + (1 + tcp_body) + (1 + v6_body) + 1);
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)nr, 0, total));
+  /* Check hi32(level) == 0 && hi32(optname) == 0 */
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1]) + 4));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]) + 4));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 1, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[1])));
+  /* SOL_SOCKET */
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)SOL_SOCKET, 0, sol_body));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2])));
+  for (size_t i = 0; i < ALLOWED_SOL_SOCKET_COUNT; i++) {
+    uint8_t jt = (uint8_t)(ALLOWED_SOL_SOCKET_COUNT - 1 - i + 1);
+    bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ALLOWED_SOL_SOCKET_OPTS[i], jt, 0));
+  }
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
+  /* IPPROTO_TCP */
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)IPPROTO_TCP, 0, tcp_body));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2])));
+  for (size_t i = 0; i < ALLOWED_TCP_COUNT; i++) {
+    uint8_t jt = (uint8_t)(ALLOWED_TCP_COUNT - 1 - i + 1);
+    bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ALLOWED_TCP_OPTS[i], jt, 0));
+  }
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
+  /* IPPROTO_IPV6 */
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)IPPROTO_IPV6, 0, v6_body));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2])));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)IPV6_V6ONLY, 1, 0));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
+  /* Unlisted level -> trap */
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
+}
+
 static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pid) {
   int plain[MAX_DECLARED];
   int eacces_meta[MAX_DECLARED];
@@ -278,6 +413,12 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
   int guard_madvise = 0;
 #ifdef SYS_socketpair
   int guard_socketpair = 0;
+#endif
+#ifdef SYS_socket
+  int guard_socket = 0;
+#endif
+#ifdef SYS_setsockopt
+  int guard_setsockopt = 0;
 #endif
 #ifdef SYS_arch_prctl
   int guard_arch_prctl = 0;
@@ -347,6 +488,18 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
 #ifdef SYS_socketpair
     if (nr == SYS_socketpair) {
       guard_socketpair = 1;
+      continue;
+    }
+#endif
+#ifdef SYS_socket
+    if (nr == SYS_socket) {
+      guard_socket = 1;
+      continue;
+    }
+#endif
+#ifdef SYS_setsockopt
+    if (nr == SYS_setsockopt) {
+      guard_setsockopt = 1;
       continue;
     }
 #endif
@@ -430,6 +583,16 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
 #ifdef SYS_socketpair
   if (guard_socketpair) {
     bpf_emit_socketpair_guard(&k, SYS_socketpair);
+  }
+#endif
+#ifdef SYS_socket
+  if (guard_socket) {
+    bpf_emit_socket_guard(&k, SYS_socket);
+  }
+#endif
+#ifdef SYS_setsockopt
+  if (guard_setsockopt) {
+    bpf_emit_setsockopt_guard(&k, SYS_setsockopt);
   }
 #endif
 #ifdef SYS_arch_prctl

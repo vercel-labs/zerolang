@@ -206,12 +206,14 @@ test("64-bit seccomp-BPF argument guards allow safe args and trap forbidden args
     assert.equal(badWr.run.exit, 30, "openat(O_WRONLY) without --output-dir must be rejected by BPF with EROFS (30)");
   }
 
-  // 7. T5 networking (`socket`) and T2 FS-mutation (`unlink`) stay unavailable in PR 2!
+  // 7. T5 networking (`socket`) requires --net (net-grant-required), and T2 FS-mutation (`unlink`)
+  //    without --output-dir is omitted from seccomp and traps with SIGSYS!
   {
     const noSocket = runGuarded(emitSyscallThenExit0(231n, 0n, 0n, 0n), "socket,exit_group");
-    assert.equal(noSocket.error, "unknown-syscall");
-    const noUnlink = runGuarded(emitSyscallThenExit0(231n, 0n, 0n, 0n), "unlink,exit_group");
-    assert.equal(noUnlink.error, "unknown-syscall");
+    assert.equal(noSocket.error, "net-grant-required");
+    const badUnlink = runGuarded(emitSyscallThenExit0(87n, 0n, 0n, 0n), "unlink,exit_group");
+    assert.equal(badUnlink.run.outcome, "seccomp");
+    assert.equal(badUnlink.run.signal, 31, "unlink without --output-dir must trap with SIGSYS");
   }
 });
 

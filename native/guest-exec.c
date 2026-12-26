@@ -468,6 +468,69 @@ static const syscall_name SYSCALL_NAMES[] = {
     {"exit_group", SYS_exit_group},
     {"tgkill", SYS_tgkill},
     {"sched_yield", SYS_sched_yield},
+    /* T2: FS mutation (admitted strictly inside mounted quota-enforced /output tmpfs + Landlock). */
+    {"fsync", SYS_fsync},
+    {"fdatasync", SYS_fdatasync},
+    {"truncate", SYS_truncate},
+    {"ftruncate", SYS_ftruncate},
+    {"chdir", SYS_chdir},
+#ifdef SYS_rename
+    {"rename", SYS_rename},
+#endif
+#ifdef SYS_mkdir
+    {"mkdir", SYS_mkdir},
+#endif
+#ifdef SYS_rmdir
+    {"rmdir", SYS_rmdir},
+#endif
+#ifdef SYS_creat
+    {"creat", SYS_creat},
+#endif
+#ifdef SYS_link
+    {"link", SYS_link},
+#endif
+#ifdef SYS_unlink
+    {"unlink", SYS_unlink},
+#endif
+#ifdef SYS_symlink
+    {"symlink", SYS_symlink},
+#endif
+#ifdef SYS_chmod
+    {"chmod", SYS_chmod},
+#endif
+    {"fchmod", SYS_fchmod},
+    {"mkdirat", SYS_mkdirat},
+    {"unlinkat", SYS_unlinkat},
+    {"renameat", SYS_renameat},
+    {"linkat", SYS_linkat},
+    {"symlinkat", SYS_symlinkat},
+    {"fchmodat", SYS_fchmodat},
+    {"utimensat", SYS_utimensat},
+#ifdef SYS_renameat2
+    {"renameat2", SYS_renameat2},
+#endif
+    /* T5: Networking (admitted strictly with --net loopback / loopback-port and mandatory CLONE_NEWNET). */
+    {"socket", SYS_socket},
+    {"connect", SYS_connect},
+    {"accept", SYS_accept},
+    {"sendto", SYS_sendto},
+    {"recvfrom", SYS_recvfrom},
+    {"sendmsg", SYS_sendmsg},
+    {"recvmsg", SYS_recvmsg},
+    {"shutdown", SYS_shutdown},
+    {"bind", SYS_bind},
+    {"listen", SYS_listen},
+    {"getsockname", SYS_getsockname},
+    {"getpeername", SYS_getpeername},
+    {"setsockopt", SYS_setsockopt},
+    {"getsockopt", SYS_getsockopt},
+    {"accept4", SYS_accept4},
+#ifdef SYS_recvmmsg
+    {"recvmmsg", SYS_recvmmsg},
+#endif
+#ifdef SYS_sendmmsg
+    {"sendmmsg", SYS_sendmmsg},
+#endif
 };
 
 /* The leaf ABI's set: what a single verified leaf may use, and nothing else. */
@@ -758,10 +821,18 @@ static int add_declared(const char *name, char *bad, size_t bad_size) {
   return 0;
 }
 
-/* Syscalls that create filesystem entries directly. Omitted when chroot runs on a
- * host-backed directory without tmpfs or Landlock so a guest cannot exhaust host inodes. */
+/* T2 filesystem mutation syscalls. Omitted from seccomp whenever no quota-enforced writable
+ * `/output` directory is mounted so guests can never mutate host or root filesystems. */
 static int is_fs_create_syscall(int nr) {
   switch (nr) {
+    case SYS_fsync:
+    case SYS_fdatasync:
+    case SYS_truncate:
+    case SYS_ftruncate:
+    case SYS_chdir:
+    case SYS_fchmod:
+    case SYS_fchmodat:
+    case SYS_utimensat:
 #ifdef SYS_creat
     case SYS_creat:
 #endif
@@ -769,6 +840,20 @@ static int is_fs_create_syscall(int nr) {
     case SYS_mkdir:
 #endif
     case SYS_mkdirat:
+#ifdef SYS_rmdir
+    case SYS_rmdir:
+#endif
+#ifdef SYS_unlink
+    case SYS_unlink:
+#endif
+    case SYS_unlinkat:
+#ifdef SYS_rename
+    case SYS_rename:
+#endif
+    case SYS_renameat:
+#ifdef SYS_renameat2
+    case SYS_renameat2:
+#endif
 #ifdef SYS_mknod
     case SYS_mknod:
 #endif
@@ -781,10 +866,50 @@ static int is_fs_create_syscall(int nr) {
     case SYS_link:
 #endif
     case SYS_linkat:
+#ifdef SYS_chmod
+    case SYS_chmod:
+#endif
       return 1;
     default:
       return 0;
   }
+}
+
+/* T5 networking syscalls. Always require --net != none and mandatory CLONE_NEWNET. */
+static int is_net_syscall(int nr) {
+  switch (nr) {
+    case SYS_socket:
+    case SYS_connect:
+    case SYS_accept:
+    case SYS_sendto:
+    case SYS_recvfrom:
+    case SYS_sendmsg:
+    case SYS_recvmsg:
+    case SYS_shutdown:
+    case SYS_bind:
+    case SYS_listen:
+    case SYS_getsockname:
+    case SYS_getpeername:
+    case SYS_setsockopt:
+    case SYS_getsockopt:
+    case SYS_accept4:
+#ifdef SYS_recvmmsg
+    case SYS_recvmmsg:
+#endif
+#ifdef SYS_sendmmsg
+    case SYS_sendmmsg:
+#endif
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+static int declared_has_net_syscall(void) {
+  for (int i = 0; i < g_declared_count; i++) {
+    if (is_net_syscall(g_declared[i])) return 1;
+  }
+  return 0;
 }
 
 /* Allowed `prctl(option, ...)` option constants (applied to both named profiles and custom lists). */
@@ -816,6 +941,10 @@ static const uint32_t ALLOWED_PRCTL_OPTIONS[] = {
               CLONE_VFORK | CLONE_PTRACE | CLONE_UNTRACED))
 
 #include "guest-seccomp-guards.h"
+#include "guest-landlock.h"
+#include "guest-net.h"
+
+static pid_t g_relay_pid = -1;
 
 /* Parse `--allow-syscalls`: a profile name, or a comma- or space-separated list. */
 /* A leaf case keeps the leaf's own set and adds what it declared: a case that names mmap still
@@ -955,10 +1084,7 @@ static int install_landlock(int read_fd, int write_fd, long *abi_out) {
   }
   /* The writable output directory allowance, when the caller named one. */
   if (write_fd >= 0) {
-    uint64_t allowed = LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR |
-                       LANDLOCK_ACCESS_FS_WRITE_FILE | LANDLOCK_ACCESS_FS_MAKE_REG |
-                       LANDLOCK_ACCESS_FS_REMOVE_FILE;
-    if (abi >= 3) allowed |= LANDLOCK_ACCESS_FS_TRUNCATE;
+    uint64_t allowed = guest_landlock_output_rights(abi);
     if (open_path_beneath(fd, write_fd, allowed) != 0) {
       close(fd);
       return -2;
@@ -1035,6 +1161,7 @@ typedef struct {
   int root_tmpfs;
   const char *fixture_dir;
   const char *output_dir;
+  uint64_t max_fds;
   uint64_t cpu_ms, rss_bytes, max_virtual_bytes;
   /* Opt-in foreign leaf ABI + relative-VA RODATA layout (zero/NONE for default .hex leaves). */
   int foreign_abi;
@@ -2268,7 +2395,8 @@ static void child_run(const guest_plan *plan) {
   set_limit(RLIMIT_CPU, cpu_s, cpu_s + 1);
   set_limit(RLIMIT_AS, as_limit, as_limit);
   set_limit(RLIMIT_FSIZE, fsize_limit, fsize_limit);
-  set_limit(RLIMIT_NOFILE, 8, 8);
+  uint64_t nofile_limit = plan->max_fds >= 8 && plan->max_fds <= 1024 ? plan->max_fds : 8;
+  set_limit(RLIMIT_NOFILE, nofile_limit, nofile_limit);
   set_limit(RLIMIT_STACK, stack_bytes, stack_bytes);
   if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(120);
 
@@ -2578,12 +2706,17 @@ static int cov_edge_cmp(const void *a, const void *b) {
  * The child leads its own process group (see the fork below), so the group kill also ends
  * anything the guest forked for itself. */
 static void kill_and_reap(int pid, run_state *st) {
+  if (g_relay_pid > 0) kill(g_relay_pid, SIGKILL);
   kill(pid, SIGKILL);
   kill(-pid, SIGKILL);
   for (;;) {
     int ws = 0;
     pid_t got = waitpid(-1, &ws, __WALL);
     if (got > 0) {
+      if (g_relay_pid > 0 && got == g_relay_pid) {
+        if (WIFEXITED(ws) || WIFSIGNALED(ws)) g_relay_pid = -1;
+        continue;
+      }
       if (WIFEXITED(ws) || WIFSIGNALED(ws)) {
         if (got == pid) st->status = ws;
         continue;
@@ -3055,6 +3188,7 @@ static int is_single_step_trap(pid_t tid) {
 static void kill_and_reap_threads(thread_table *tt, run_state *st) {
   kill(tt->leader, SIGKILL);
   kill(-tt->leader, SIGKILL);
+  if (g_relay_pid > 0) kill(g_relay_pid, SIGKILL);
   for (int i = 0; i < tt->count; i++) {
     if (tt->tids[i] > 1) kill(tt->tids[i], SIGKILL);
   }
@@ -3062,6 +3196,10 @@ static void kill_and_reap_threads(thread_table *tt, run_state *st) {
     int ws = 0;
     pid_t got = waitpid(-1, &ws, __WALL);
     if (got > 0) {
+      if (g_relay_pid > 0 && got == g_relay_pid) {
+        if (WIFEXITED(ws) || WIFSIGNALED(ws)) g_relay_pid = -1;
+        continue;
+      }
       if (WIFEXITED(ws) || WIFSIGNALED(ws)) {
         if (got == tt->leader && !tt->leader_exited) {
           tt->leader_exited = 1;
@@ -3115,6 +3253,10 @@ static int wait_stop(int leader, const thread_table *tt, int any_tid, pid_t *out
     }
     pid_t r = waitpid(any_tid ? -1 : leader, status, WNOHANG | __WALL);
     if (r > 0) {
+      if (g_relay_pid > 0 && r == g_relay_pid) {
+        if (WIFEXITED(*status) || WIFSIGNALED(*status)) g_relay_pid = -1;
+        continue;
+      }
       if (out_tid != NULL) *out_tid = r;
       return 1;
     }
@@ -4987,6 +5129,12 @@ int main(int argc, char **argv) {
   const char *safe_flush_stage_id = NULL, *safe_flush_dest_id = NULL;
   const char *dump_input_path = NULL;
   int rw_input = 0;
+  guest_net_cfg net_cfg;
+  memset(&net_cfg, 0, sizeof net_cfg);
+  int ready_fd = -1;
+  const char *ready_file_path = NULL;
+  uint64_t ready_timeout_ms = 5000;
+  uint64_t max_fds = 8;
 #if GUEST_SUPPORTS_ENTRY_REGS
   uint32_t entry_regs_mask = 0;
   uint32_t entry_regs_relative = 0;
@@ -5092,6 +5240,24 @@ int main(int argc, char **argv) {
     else if (strcmp(a, "--require-isa") == 0) require_isa_arg = v;
     else if (strcmp(a, "--fixture-dir") == 0) fixture_path = v;
     else if (strcmp(a, "--output-dir") == 0) output_path = v;
+    else if (strcmp(a, "--net") == 0) {
+      if (guest_net_parse_arg(v, &net_cfg) != 0) return fail(2, "usage", v);
+    }
+    else if (strcmp(a, "--ready-fd") == 0) {
+      uint64_t rfd = 0;
+      if (parse_u64(v, &rfd) != 0 || rfd < 3 || rfd > 1023) return fail(2, "usage", v);
+      ready_fd = (int)rfd;
+    }
+    else if (strcmp(a, "--ready-file") == 0) {
+      ready_file_path = v;
+    }
+    else if (strcmp(a, "--ready-timeout-ms") == 0) {
+      if (parse_u64(v, &ready_timeout_ms) != 0 || ready_timeout_ms < 50 || ready_timeout_ms > 120000)
+        return fail(2, "bad-limit", a);
+    }
+    else if (strcmp(a, "--max-fds") == 0) {
+      if (parse_u64(v, &max_fds) != 0 || max_fds < 8 || max_fds > 1024) return fail(2, "bad-limit", a);
+    }
     else if (strcmp(a, "--allow-syscalls") == 0) syscall_spec = v;
     else if (strcmp(a, "--argv") == 0) {
       if (extra_argc >= MAX_ARGV - 1) return fail(2, "too-many-arguments", "--argv");
@@ -5346,6 +5512,16 @@ int main(int argc, char **argv) {
   } else if (declare_syscalls(elf_path != NULL ? syscall_spec : "leaf", bad_syscall, sizeof bad_syscall) != 0) {
     return fail(2, "unknown-syscall", bad_syscall);
   }
+  if (declared_has_net_syscall() && net_cfg.mode == GUEST_NET_NONE) {
+    return fail(2, "net-grant-required", "networking syscalls require --net loopback or --net loopback-port=<g>[:<h>]");
+  }
+  if (net_cfg.mode != GUEST_NET_NONE && !require_namespaces) {
+    return fail(2, "net-requires-namespaces", "--net requires unprivileged namespaces (refused with --allow-no-namespaces)");
+  }
+  if (ready_file_path != NULL && ready_fd < 0) {
+    ready_fd = open(ready_file_path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+    if (ready_fd < 0) return fail(2, "setup", "cannot open --ready-file");
+  }
   if (elf_path == NULL) {
     /* A leaf keeps the ceilings it has always had, except in case mode: a catalog case
      * image holds every named buffer, so two 4 KiB spans already exceed the leaf's 4 KiB
@@ -5507,6 +5683,17 @@ int main(int argc, char **argv) {
     }
   }
 
+  /* Before entering the isolated network namespace, bind the optional loopback-port host
+   * listener socket on 127.0.0.1:<host_port> in the host network namespace. */
+  int host_listen_fd = -1;
+  uint16_t bound_host_port = 0;
+  if (net_cfg.mode == GUEST_NET_LOOPBACK_PORT) {
+    if (guest_net_bind_host_listener(net_cfg.host_port, &host_listen_fd, &bound_host_port) != 0) {
+      cgroup_cleanup(&cg);
+      return fail(2, "net-loopback-unavailable", "cannot bind loopback host listener port");
+    }
+  }
+
   /* The namespaces are created before the fork, so the guest is PID 1 of its own pid
    * namespace. A host that cannot provide them is a setup error unless the caller said
    * the run may go ahead without them. */
@@ -5516,10 +5703,18 @@ int main(int argc, char **argv) {
                                     CLONE_NEWUTS | CLONE_NEWPID);
   int namespaces = ns == 0;
   if (!namespaces && require_namespaces) {
+    if (host_listen_fd >= 0) close(host_listen_fd);
     cgroup_cleanup(&cg);
     return fail(2, "namespaces-unavailable", "the guest needs unprivileged namespaces");
   }
   int id_map_ok = namespaces && write_id_map(orig_uid, orig_gid) == 0;
+  if (net_cfg.mode != GUEST_NET_NONE) {
+    if (!namespaces || !id_map_ok || guest_net_bring_up_lo() != 0) {
+      if (host_listen_fd >= 0) close(host_listen_fd);
+      cgroup_cleanup(&cg);
+      return fail(2, "net-loopback-unavailable", "failed to initialize loopback interface inside guest netns");
+    }
+  }
 
   /* An empty root for this run, created after the namespaces so it belongs to them. Back it
    * with a private size- and inode-limited tmpfs when the namespace allows mounting so a
@@ -5702,6 +5897,14 @@ int main(int argc, char **argv) {
       if (read(cg_sync[0], &go, 1) != 1 || go != 'G') _exit(125);
       close(cg_sync[0]);
     }
+    if (host_listen_fd >= 0) {
+      close(host_listen_fd);
+      host_listen_fd = -1;
+    }
+    if (ready_fd >= 0) {
+      close(ready_fd);
+      ready_fd = -1;
+    }
     dup2(in_fd, 0);
     dup2(out_pipe[1], 1);
     dup2(err_pipe[1], 2);
@@ -5735,6 +5938,7 @@ int main(int argc, char **argv) {
     plan.root_tmpfs = root_tmpfs;
     plan.fixture_dir = fixture_path;
     plan.output_dir = output_staged ? output_stage : NULL;
+    plan.max_fds = max_fds;
     plan.cpu_ms = coverage && cpu_ms < 30000 ? 30000 : cpu_ms;
     plan.rss_bytes = rss_bytes;
     plan.max_virtual_bytes = max_virtual_bytes_given ? max_virtual_bytes : 0;
@@ -5824,10 +6028,38 @@ int main(int argc, char **argv) {
   uint64_t eff_timeout_ms = coverage && timeout_ms < 30000 ? 30000 : timeout_ms;
   uint64_t deadline = start + eff_timeout_ms * 1000;
 
+  int relay_ctl_fd = -1;
+  int relay_ack_fd = -1;
+  if (net_cfg.mode == GUEST_NET_LOOPBACK_PORT) {
+    uint64_t eff_ready_ms = ready_timeout_ms < eff_timeout_ms ? ready_timeout_ms : eff_timeout_ms;
+    if (guest_net_spawn_relay(host_listen_fd, bound_host_port, net_cfg.guest_port, ready_fd, eff_ready_ms,
+                              &relay_ctl_fd, &relay_ack_fd, &g_relay_pid) != 0) {
+      close(host_listen_fd);
+      host_listen_fd = -1;
+      kill_and_reap(pid, &st);
+      cgroup_cleanup(&cg);
+      cleanup_root_dir(root_dir, made_root, root_tmpfs, output_staged, output_stage);
+      return fail(2, "net-loopback-unavailable", "failed to spawn isolated loopback relay child");
+    }
+    close(host_listen_fd);
+    host_listen_fd = -1;
+  }
+
   run_guest(pid, deadline, max_steps, code, code_len, trace || coverage, elf_path != NULL, &st);
   st.wall_us = now_us() - start;
   if (!st.reaped) kill_and_reap(pid, &st);
   kill(-pid, SIGKILL);
+  guest_net_stop_relay(
+      &g_relay_pid,
+      &relay_ctl_fd,
+      &relay_ack_fd,
+      ready_fd,
+      st.timed_out ? "timeout" : OUTCOMES[st.outcome],
+      "guest stopped before listening");
+  if (ready_fd >= 0) {
+    close(ready_fd);
+    ready_fd = -1;
+  }
   /* Read cgroup v2 `memory.events` BEFORE tearing down the transient leaf so OOM attribution
    * is strictly event-based (`oom_kill > 0 || oom_group_kill > 0`) rather than guessed from
    * `SIGKILL` alone. Always remove the transient cgroup before returning on any path. */

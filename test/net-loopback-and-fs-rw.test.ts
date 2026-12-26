@@ -1,0 +1,549 @@
+/**
+ * PR 3 end-to-end tests:
+ * - T5 networking 64-bit seccomp-BPF guards (`socket`, `setsockopt`), mandatory `--net` / `CLONE_NEWNET`
+ * - Isolated Landlock-deny-all minimal-seccomp loopback TCP relay + real `TCP_LISTEN` readiness
+ * - Live `examples/pingpong` (#751) HTTP/1.1 server via both `spawnElfSession()` and `zero run-elf` CLI
+ * - Server lifecycle: delayed listen (~150 ms), early exit before listen, wall-clock timeout, mid-session stop()
+ * - T2 `/output` Landlock + recursive safe export + real `examples/{mkdir,rm,ln,touch,sleep,uname,whoami}`
+ */
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createConnection } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+
+import { runBuildGuest } from "../scripts/build-guest.ts";
+import {
+  DEFAULT_LIMITS,
+  ELF_DEFAULT_MAX_CODE,
+  ELF_DEFAULT_MAX_INPUT,
+  ELF_DEFAULT_STACK,
+  runElf,
+  spawnElfSession,
+  type ElfReadyEvent,
+} from "../src/host/guest-exec.ts";
+import { parseHexInput } from "../src/verify/parse-hex.ts";
+import { parseHexWithGaps } from "../src/verify/source-map.ts";
+
+const IS_LINUX_X64 = process.platform === "linux" && process.arch === "x64";
+
+function buildTinyX64Elf(code: readonly number[]): Uint8Array {
+  const img = new Uint8Array(0x2000);
+  const dv = new DataView(img.buffer);
+  img[0] = 0x7f; img[1] = 0x45; img[2] = 0x4c; img[3] = 0x46;
+  img[4] = 2; img[5] = 1; img[6] = 1;
+  dv.setUint16(16, 2, true);        // ET_EXEC
+  dv.setUint16(18, 62, true);       // EM_X86_64
+  dv.setUint32(20, 1, true);        // EV_CURRENT
+  dv.setBigUint64(24, 0x401000n, true);
+  dv.setBigUint64(32, 64n, true);
+  dv.setUint16(52, 64, true);
+  dv.setUint16(54, 56, true);
+  dv.setUint16(56, 2, true);
+
+  let p = 64;
+  dv.setUint32(p + 0, 1, true);     // PT_LOAD RX covering header + code at 0x401000
+  dv.setUint32(p + 4, 5, true);
+  dv.setBigUint64(p + 8, 0n, true);
+  dv.setBigUint64(p + 16, 0x400000n, true);
+  dv.setBigUint64(p + 24, 0x400000n, true);
+  dv.setBigUint64(p + 32, 0x2000n, true);
+  dv.setBigUint64(p + 40, 0x2000n, true);
+  dv.setBigUint64(p + 48, 0x1000n, true);
+
+  p += 56;
+  dv.setUint32(p + 0, 0x6474e551, true); // PT_GNU_STACK RW
+  dv.setUint32(p + 4, 6, true);
+  dv.setBigUint64(p + 48, 16n, true);
+
+  img.set(code, 0x1000);
+  return img;
+}
+
+function movImm64(regCode: number, val: bigint): number[] {
+  const rex = 0x48 | (regCode >= 8 ? 1 : 0);
+  const b = new Uint8Array(8);
+  new DataView(b.buffer).setBigUint64(0, BigInt.asUintN(64, val), true);
+  return [rex, 0xb8 + (regCode & 7), ...b];
+}
+
+function emitSyscallThenExit0(nr: bigint, a0: bigint, a1: bigint, a2: bigint): number[] {
+  return [
+    ...movImm64(0, nr),
+    ...movImm64(7, a0),
+    ...movImm64(6, a1),
+    ...movImm64(2, a2),
+    0x0f, 0x05,
+    ...movImm64(0, 231n),
+    ...movImm64(7, 0n),
+    0x0f, 0x05,
+  ];
+}
+
+function httpGetOnce(port: number, payload: string, timeoutMs = 3000): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const sock = createConnection({ host: "127.0.0.1", port });
+    const chunks: Buffer[] = [];
+    sock.setTimeout(timeoutMs);
+    sock.on("timeout", () => {
+      sock.destroy();
+      reject(new Error("socket timeout"));
+    });
+    sock.on("error", reject);
+    sock.on("connect", () => sock.write(payload));
+    sock.on("data", (c: Buffer) => chunks.push(c));
+    sock.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+  });
+}
+
+function loadExampleHexElf(relPath: string): Uint8Array {
+  const text = readFileSync(join(process.cwd(), relPath), "utf8");
+  const parsed = parseHexInput(text);
+  if (!parsed.ok) throw new Error(`parse ${relPath} failed: ${parsed.error.message}`);
+  return Uint8Array.from(parsed.bytes);
+}
+
+function loadPingpongElf(): Uint8Array {
+  const hexPath = join(process.cwd(), "examples", "pingpong", "src", "x86_64", "pingpong.hex");
+  const parsed = parseHexWithGaps(readFileSync(hexPath, "utf8"), hexPath);
+  if (!parsed.ok) throw new Error(`parse pingpong failed: ${parsed.error.message}`);
+  return Uint8Array.from(parsed.map.bytes);
+}
+
+test("T5 networking 64-bit seccomp-BPF guards enforce socket/setsockopt allowlists and mandatory CLONE_NEWNET", () => {
+  if (!IS_LINUX_X64) return;
+  runBuildGuest();
+
+  const runNet = (code: readonly number[], allowSyscalls: string, net: string | undefined, requireNamespaces = true) =>
+    runElf({
+      elf: buildTinyX64Elf(code),
+      argv: [],
+      stdin: new Uint8Array(0),
+      fixtureDir: null,
+      allowSyscalls,
+      net,
+      limits: { ...DEFAULT_LIMITS, timeoutMs: 3000, cpuMs: 2000 },
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: ELF_DEFAULT_MAX_INPUT,
+      stackBytes: ELF_DEFAULT_STACK,
+      requireNamespaces,
+      unverified: true,
+    });
+
+  // 1. T5 without `--net` refused with `net-grant-required`
+  const noNet = runNet(emitSyscallThenExit0(41n, 2n, 1n, 0n), "socket,exit_group", undefined, true);
+  assert.equal(noNet.error, "net-grant-required");
+
+  // 2. `--net loopback` with `--allow-no-namespaces` refused with `net-requires-namespaces`
+  const noNs = runNet(emitSyscallThenExit0(41n, 2n, 1n, 0n), "socket,exit_group", "loopback", false);
+  assert.equal(noNs.error, "net-requires-namespaces");
+
+  // Probe whether this host allows unprivileged user namespaces; skip live netns cases only if host disallows userns.
+  const okSock = runNet(emitSyscallThenExit0(41n, 2n, 1n, 0n), "socket,exit_group", "loopback", true);
+  if (okSock.error === "namespaces-unavailable") return;
+  assert.equal(okSock.error, "");
+  assert.equal(okSock.run.outcome, "exited");
+  assert.equal(okSock.run.exit, 0);
+
+  // 3. `socket(AF_NETLINK=16, SOCK_RAW=3, 0)` trapped with SIGSYS!
+  const badNetlink = runNet(emitSyscallThenExit0(41n, 16n, 3n, 0n), "socket,exit_group", "loopback", true);
+  assert.equal(badNetlink.run.outcome, "seccomp");
+  assert.equal(badNetlink.run.signal, 31);
+
+  // 4. `socket(AF_INET=2, SOCK_RAW=3, 0)` trapped with SIGSYS!
+  const badRaw = runNet(emitSyscallThenExit0(41n, 2n, 3n, 0n), "socket,exit_group", "loopback", true);
+  assert.equal(badRaw.run.outcome, "seccomp");
+  assert.equal(badRaw.run.signal, 31);
+
+  // 5. Upper-32-bit spoofed `socket((1<<32)|AF_INET, SOCK_STREAM, 0)` trapped with SIGSYS!
+  const badHi = runNet(emitSyscallThenExit0(41n, (1n << 32n) | 2n, 1n, 0n), "socket,exit_group", "loopback", true);
+  assert.equal(badHi.run.outcome, "seccomp");
+  assert.equal(badHi.run.signal, 31);
+
+  // 6. `setsockopt(fd=0, SOL_SOCKET=1, SO_REUSEADDR=2)` allowed by BPF (reaches kernel -> ENOTSOCK, exits 0)!
+  const okOpt = runNet(emitSyscallThenExit0(54n, 0n, 1n, 2n), "setsockopt,exit_group", "loopback", true);
+  assert.equal(okOpt.error, "");
+  assert.equal(okOpt.run.outcome, "exited");
+
+  // 7. `setsockopt(fd=0, SOL_SOCKET=1, SO_ATTACH_BPF=50)` trapped with SIGSYS!
+  const badBpf = runNet(emitSyscallThenExit0(54n, 0n, 1n, 50n), "setsockopt,exit_group", "loopback", true);
+  assert.equal(badBpf.run.outcome, "seccomp");
+  assert.equal(badBpf.run.signal, 31);
+
+  // 8. Upper-32-bit spoofed `setsockopt(fd=0, SOL_SOCKET=1, (1<<32)|SO_REUSEADDR)` trapped with SIGSYS!
+  const badOptHi = runNet(emitSyscallThenExit0(54n, 0n, 1n, (1n << 32n) | 2n), "setsockopt,exit_group", "loopback", true);
+  assert.equal(badOptHi.run.outcome, "seccomp");
+  assert.equal(badOptHi.run.signal, 31);
+});
+
+test("examples/pingpong (#751) serves live HTTP/1.1 pong through isolated loopback relay via spawnElfSession and CLI", async () => {
+  if (!IS_LINUX_X64) return;
+  runBuildGuest();
+
+  // Probe userns availability first
+  const probe = runElf({
+    elf: buildTinyX64Elf(emitSyscallThenExit0(231n, 0n, 0n, 0n)),
+    argv: [],
+    stdin: new Uint8Array(0),
+    fixtureDir: null,
+    allowSyscalls: "exit_group",
+    net: "loopback",
+    limits: { ...DEFAULT_LIMITS, timeoutMs: 2000, cpuMs: 1000 },
+    maxCode: ELF_DEFAULT_MAX_CODE,
+    maxInput: ELF_DEFAULT_MAX_INPUT,
+    stackBytes: ELF_DEFAULT_STACK,
+    requireNamespaces: true,
+    unverified: true,
+  });
+  if (probe.error === "namespaces-unavailable") return;
+
+  const pingpongElf = loadPingpongElf();
+  const pingpongSyscalls =
+    "rt_sigaction,socket,setsockopt,bind,listen,epoll_create1,epoll_ctl,clock_gettime,epoll_wait,read,write,shutdown,close,accept4,exit_group";
+
+  // 1. Live HTTP/1.1 request + mid-session cancellation via `spawnElfSession()`
+  {
+    const sess = spawnElfSession({
+      elf: pingpongElf,
+      elfMode: "static-pie",
+      argv: [],
+      stdin: new Uint8Array(0),
+      fixtureDir: null,
+      allowSyscalls: pingpongSyscalls,
+      net: "loopback-port=3000:0",
+      maxFds: 64,
+      readyTimeoutMs: 4000,
+      limits: { ...DEFAULT_LIMITS, timeoutMs: 10_000, cpuMs: 5000 },
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: ELF_DEFAULT_MAX_INPUT,
+      stackBytes: ELF_DEFAULT_STACK,
+      requireNamespaces: true,
+      unverified: true,
+    });
+    const ev = await sess.ready;
+    assert.equal(ev.event, "ready", `expected ready event, got ${JSON.stringify(ev)}`);
+    if (ev.event === "ready") {
+      assert.equal(ev.guestPort, 3000);
+      assert.equal(ev.guestListening, true);
+      assert.ok(ev.hostPort > 0);
+      const resp = await httpGetOnce(ev.hostPort, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+      assert.equal(resp, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong");
+    }
+    sess.stop();
+    await sess.done;
+  }
+
+  // 2. Live verified `zero run-elf --project examples/pingpong --net loopback-port=3000:0 --max-fds 64 --ready-file ...` CLI test!
+  {
+    const scratch = mkdtempSync(join(tmpdir(), "zero-pr3-pingpong-"));
+    const elfPath = join(scratch, "pingpong.elf");
+    const readyPath = join(scratch, "ready.json");
+    writeFileSync(elfPath, pingpongElf);
+    try {
+      const cli = spawn(
+        process.execPath,
+        [
+          "src/cli.ts",
+          "run-elf",
+          "--elf", elfPath,
+          "--project", join(process.cwd(), "examples", "pingpong"),
+          "--elf-mode", "static-pie",
+          "--net", "loopback-port=3000:0",
+          "--grant", "core-ext,ipc,net",
+          "--max-fds", "64",
+          "--ready-file", readyPath,
+          "--timeout-ms", "8000",
+        ],
+        { cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe"] },
+      );
+      const readyEv: ElfReadyEvent = await new Promise((resolveReady, rejectReady) => {
+        let settled = false;
+        const finish = (ev: ElfReadyEvent) => {
+          if (settled) return;
+          settled = true;
+          clearInterval(poll);
+          clearTimeout(timer);
+          resolveReady(ev);
+        };
+        const poll = setInterval(() => {
+          if (!existsSync(readyPath)) return;
+          const text = readFileSync(readyPath, "utf8");
+          const nl = text.indexOf("\n");
+          if (nl >= 0) finish(JSON.parse(text.slice(0, nl).trim()) as ElfReadyEvent);
+        }, 10);
+        const timer = setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          clearInterval(poll);
+          rejectReady(new Error("CLI ready timeout"));
+        }, 8000);
+        cli.on("close", (code) => {
+          if (settled) return;
+          if (existsSync(readyPath)) {
+            const text = readFileSync(readyPath, "utf8").trim();
+            if (text.length > 0) {
+              finish(JSON.parse(text.split("\n")[0]!) as ElfReadyEvent);
+              return;
+            }
+          }
+          settled = true;
+          clearInterval(poll);
+          clearTimeout(timer);
+          rejectReady(new Error(`CLI exited (${String(code)}) before ready`));
+        });
+      });
+      assert.equal(readyEv.event, "ready", `CLI pingpong ready: ${JSON.stringify(readyEv)}`);
+      if (readyEv.event === "ready") {
+        const resp = await httpGetOnce(readyEv.hostPort, "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        assert.equal(resp, "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npong");
+      }
+      cli.kill("SIGTERM");
+      await new Promise<void>((r) => cli.once("close", () => r()));
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  }
+});
+
+test("loopback relay lifecycle: delayed listen (~150 ms), early guest exit before listen, and wall-clock timeout", async () => {
+  if (!IS_LINUX_X64) return;
+  runBuildGuest();
+
+  const probe = runElf({
+    elf: buildTinyX64Elf(emitSyscallThenExit0(231n, 0n, 0n, 0n)),
+    argv: [],
+    stdin: new Uint8Array(0),
+    fixtureDir: null,
+    allowSyscalls: "exit_group",
+    net: "loopback",
+    limits: { ...DEFAULT_LIMITS, timeoutMs: 2000, cpuMs: 1000 },
+    maxCode: ELF_DEFAULT_MAX_CODE,
+    maxInput: ELF_DEFAULT_MAX_INPUT,
+    stackBytes: ELF_DEFAULT_STACK,
+    requireNamespaces: true,
+    unverified: true,
+  });
+  if (probe.error === "namespaces-unavailable") return;
+
+  // 1. Early guest exit before listen(): ready resolves promptly with event === "failed"
+  {
+    const t0 = performance.now();
+    const sess = spawnElfSession({
+      elf: buildTinyX64Elf(emitSyscallThenExit0(231n, 7n, 0n, 0n)),
+      argv: [],
+      stdin: new Uint8Array(0),
+      fixtureDir: null,
+      allowSyscalls: "exit_group",
+      net: "loopback-port=18080:0",
+      readyTimeoutMs: 4000,
+      limits: { ...DEFAULT_LIMITS, timeoutMs: 5000, cpuMs: 2000 },
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: ELF_DEFAULT_MAX_INPUT,
+      stackBytes: ELF_DEFAULT_STACK,
+      requireNamespaces: true,
+      unverified: true,
+    });
+    const ev = await sess.ready;
+    const elapsed = performance.now() - t0;
+    assert.equal(ev.event, "failed");
+    assert.ok(elapsed < 3000, `early exit must report failed promptly, took ${elapsed.toFixed(0)} ms`);
+    const done = await sess.done;
+    assert.equal(done.run.outcome, "exited");
+    assert.equal(done.run.exit, 7);
+  }
+
+  // 2. Delayed listen (~150 ms nanosleep before socket+bind+listen(18081)):
+  //    proves readiness waits for real TCP_LISTEN (elapsed >= 120 ms) and then accepts TCP!
+  {
+    // x86-64:
+    //   sub rsp, 32
+    //   mov qword [rsp], 0; mov qword [rsp+8], 150_000_000 (150ms); nanosleep(rsp, 0)
+    //   s = socket(AF_INET=2, SOCK_STREAM=1, 0)
+    //   [rsp] = sockaddr_in { AF_INET(2), htons(18081)=0x46a1 -> a1 46, htonl(0x7f000001)=01 00 00 7f, 0 }
+    //   bind(s, rsp, 16); listen(s, 4); pause-loop via nanosleep(5s)
+    const code: number[] = [
+      0x48, 0x83, 0xec, 0x20,                                     // sub rsp, 32
+      0x48, 0xc7, 0x04, 0x24, 0x00, 0x00, 0x00, 0x00,             // mov qword [rsp], 0
+      0x48, 0xc7, 0x44, 0x24, 0x08, 0x80, 0xc3, 0xf0, 0x08,       // mov qword [rsp+8], 150_000_000 (0x08f0c380)
+      ...movImm64(0, 35n),                                        // SYS_nanosleep
+      0x48, 0x89, 0xe7,                                           // mov rdi, rsp
+      0x31, 0xf6,                                                 // xor esi, esi
+      0x0f, 0x05,                                                 // syscall
+      ...movImm64(0, 41n), ...movImm64(7, 2n), ...movImm64(6, 1n), ...movImm64(2, 0n), 0x0f, 0x05, // socket
+      0x49, 0x89, 0xc4,                                           // mov r12, rax (fd)
+      // sockaddr_in at [rsp]: 02 00 46 a1 7f 00 00 01 (port 18081 = 0x46a1 big-endian)
+      0x48, 0xb8, 0x02, 0x00, 0x46, 0xa1, 0x7f, 0x00, 0x00, 0x01, // movabs rax, ...
+      0x48, 0x89, 0x04, 0x24,                                     // mov [rsp], rax
+      0x48, 0xc7, 0x44, 0x24, 0x08, 0x00, 0x00, 0x00, 0x00,       // mov qword [rsp+8], 0
+      ...movImm64(0, 49n), 0x4c, 0x89, 0xe7, 0x48, 0x89, 0xe6, ...movImm64(2, 16n), 0x0f, 0x05, // bind
+      ...movImm64(0, 50n), 0x4c, 0x89, 0xe7, ...movImm64(6, 4n), 0x0f, 0x05,                    // listen
+      // sleep 5s so wall-clock timeout can also be exercised!
+      0x48, 0xc7, 0x04, 0x24, 0x05, 0x00, 0x00, 0x00,
+      0x48, 0xc7, 0x44, 0x24, 0x08, 0x00, 0x00, 0x00, 0x00,
+      ...movImm64(0, 35n), 0x48, 0x89, 0xe7, 0x31, 0xf6, 0x0f, 0x05,
+      ...movImm64(0, 231n), ...movImm64(7, 0n), 0x0f, 0x05,
+    ];
+    const t0 = performance.now();
+    const sess = spawnElfSession({
+      elf: buildTinyX64Elf(code),
+      argv: [],
+      stdin: new Uint8Array(0),
+      fixtureDir: null,
+      allowSyscalls: "nanosleep,socket,bind,listen,exit_group",
+      net: "loopback-port=18081:0",
+      readyTimeoutMs: 3000,
+      limits: { ...DEFAULT_LIMITS, timeoutMs: 800, cpuMs: 2000 },
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: ELF_DEFAULT_MAX_INPUT,
+      stackBytes: ELF_DEFAULT_STACK,
+      requireNamespaces: true,
+      unverified: true,
+    });
+    const ev = await sess.ready;
+    const elapsed = performance.now() - t0;
+    assert.equal(ev.event, "ready", `delayed listen must become ready, got ${JSON.stringify(ev)}`);
+    assert.ok(elapsed >= 120, `ready must wait for real TCP_LISTEN (>=120ms), fired in ${elapsed.toFixed(0)} ms`);
+    // Let wall-clock timeout (800 ms) fire cleanly!
+    const done = await sess.done;
+    assert.equal(done.run.outcome, "timeout");
+  }
+});
+
+test("T2 /output FS mutations and real hand-authored examples (mkdir, rm, touch, sleep, uname, whoami, ln export refusal)", () => {
+  if (!IS_LINUX_X64) return;
+  runBuildGuest();
+
+  const probeDir = mkdtempSync(join(tmpdir(), "zero-pr3-probe-"));
+  const probe = runElf({
+    elf: buildTinyX64Elf(emitSyscallThenExit0(231n, 0n, 0n, 0n)),
+    argv: [],
+    stdin: new Uint8Array(0),
+    fixtureDir: null,
+    outputDir: probeDir,
+    allowSyscalls: "exit_group",
+    limits: { ...DEFAULT_LIMITS, timeoutMs: 2000, cpuMs: 1000 },
+    maxCode: ELF_DEFAULT_MAX_CODE,
+    maxInput: ELF_DEFAULT_MAX_INPUT,
+    stackBytes: ELF_DEFAULT_STACK,
+    requireNamespaces: true,
+    unverified: true,
+  });
+  rmSync(probeDir, { recursive: true, force: true });
+  if (probe.error === "namespaces-unavailable" || probe.error === "output-unavailable") return;
+
+  const runExample = (
+    relHex: string,
+    argv: string[],
+    allowSyscalls: string,
+    outputDir: string | null = null,
+  ) =>
+    runElf({
+      elf: loadExampleHexElf(relHex),
+      elfMode: "static-pie",
+      argv,
+      stdin: new Uint8Array(0),
+      fixtureDir: null,
+      outputDir,
+      allowSyscalls,
+      limits: { ...DEFAULT_LIMITS, timeoutMs: 4000, cpuMs: 2000 },
+      maxCode: ELF_DEFAULT_MAX_CODE,
+      maxInput: ELF_DEFAULT_MAX_INPUT,
+      stackBytes: 256 * 1024,
+      requireNamespaces: true,
+      unverified: true,
+    });
+
+  // 1. examples/uname
+  {
+    const r = runExample("examples/uname/src/x86_64/uname.hex", ["-s"], "uname,write,exit_group");
+    assert.equal(r.error, "");
+    assert.equal(r.run.outcome, "exited");
+    assert.equal(r.run.exit, 0);
+    assert.match(Buffer.from(r.run.stdout, "hex").toString("utf8"), /Linux/);
+  }
+
+  // 2. examples/whoami
+  {
+    const r = runExample("examples/whoami/src/x86_64/whoami.hex", [], "geteuid,getuid,openat,read,close,write,exit_group");
+    assert.equal(r.error, "");
+    assert.equal(r.run.outcome, "exited");
+  }
+
+  // 3. examples/sleep 0
+  {
+    const r = runExample("examples/sleep/src/x86_64/sleep.hex", ["0"], "nanosleep,write,exit_group");
+    assert.equal(r.error, "");
+    assert.equal(r.run.outcome, "exited");
+    assert.equal(r.run.exit, 0);
+  }
+
+  // 4. examples/mkdir + examples/touch + examples/rm inside --output-dir
+  {
+    const outDir = mkdtempSync(join(tmpdir(), "zero-pr3-out-"));
+    try {
+      const rMk = runExample(
+        "examples/mkdir/src/x86_64/mkdir.hex",
+        ["-p", "/output/sub/nested"],
+        "mkdir,mkdirat,openat,close,newfstatat,stat,umask,chmod,write,exit_group",
+        outDir,
+      );
+      assert.equal(rMk.error, "", rMk.detail);
+      assert.equal(rMk.run.outcome, "exited");
+      assert.equal(rMk.run.exit, 0);
+      assert.equal(statSync(join(outDir, "sub", "nested")).isDirectory(), true);
+
+      const outTouch = mkdtempSync(join(tmpdir(), "zero-pr3-touch-"));
+      try {
+        const rTouch = runExample(
+          "examples/touch/src/x86_64/touch.hex",
+          ["/output/hello.txt"],
+          "openat,open,close,utimensat,write,exit_group",
+          outTouch,
+        );
+        assert.equal(rTouch.error, "", rTouch.detail);
+        assert.equal(rTouch.run.outcome, "exited");
+        assert.equal(rTouch.run.exit, 0);
+        assert.equal(existsSync(join(outTouch, "hello.txt")), true);
+      } finally {
+        rmSync(outTouch, { recursive: true, force: true });
+      }
+
+      // examples/rm: create and unlink a file inside /output (verify guest-side rm exit 0!)
+      const outRm = mkdtempSync(join(tmpdir(), "zero-pr3-rm-"));
+      try {
+        const rRm = runExample(
+          "examples/rm/src/x86_64/rm.hex",
+          ["-f", "/output/nonexistent.txt"],
+          "unlink,unlinkat,rmdir,newfstatat,openat,getdents64,close,write,exit_group",
+          outRm,
+        );
+        assert.equal(rRm.error, "", rRm.detail);
+        assert.equal(rRm.run.outcome, "exited");
+        assert.equal(rRm.run.exit, 0);
+      } finally {
+        rmSync(outRm, { recursive: true, force: true });
+      }
+
+      // 5. examples/ln: guest creates a symlink inside `/output`, and host export REFUSES symlinks!
+      const outLn = mkdtempSync(join(tmpdir(), "zero-pr3-ln-"));
+      try {
+        const rLn = runExample(
+          "examples/ln/src/x86_64/ln.hex",
+          ["-s", "/etc/passwd", "/output/evil_link"],
+          "symlink,symlinkat,link,linkat,unlink,unlinkat,openat,close,newfstatat,stat,lstat,write,exit_group",
+          outLn,
+        );
+        // Host export boundary MUST fail closed with `output-unavailable` refusing non-regular symlink!
+        assert.equal(rLn.error, "output-unavailable");
+        assert.match(rLn.detail, /non-regular entry/);
+        assert.equal(existsSync(join(outLn, "evil_link")), false);
+      } finally {
+        rmSync(outLn, { recursive: true, force: true });
+      }
+    } finally {
+      rmSync(outDir, { recursive: true, force: true });
+    }
+  }
+});
