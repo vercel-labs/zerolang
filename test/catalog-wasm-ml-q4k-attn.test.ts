@@ -72,7 +72,7 @@ function resealTempBundle(dir: string): void {
 test("dot_q4_k_q8_k and flash_attn_f32 validate, verify, pass fmt/lint, and fail closed on tamper", () => {
   const bundles = [
     { dir: Q4K_DIR, hex: join(Q4K_DIR, "src/wasm32/dot_q4_k_q8_k.hex"), bytes: 693, loops: 2, cases: 2 },
-    { dir: ATTN_DIR, hex: join(ATTN_DIR, "src/wasm32/flash_attn_f32.hex"), bytes: 1344, loops: 8, cases: 4 },
+    { dir: ATTN_DIR, hex: join(ATTN_DIR, "src/wasm32/flash_attn_f32.hex"), bytes: 1494, loops: 8, cases: 4 },
   ];
   for (const b of bundles) {
     const val = runCli(["catalog", "validate", "--dir", b.dir, "--json"]);
@@ -292,6 +292,58 @@ test("flash_attn_f32 matches f64 naive attention within 1e-4 across masked-prefi
   }
   assert.equal(v8View.getUint32(oPtr - 4, true), 0xdeadbeef);
   assert.equal(v8View.getUint32(oPtr + headDim * 4, true), 0xcafebabe);
+
+  // Review regression: 128 gradually increasing scores (worst-case repeated online rescaling)
+  const incLen = 128;
+  const incDim = 8;
+  const incScale = Math.fround(1.0);
+  const incScaleBits = f32Bits(incScale);
+  const iqPtr = 0;
+  const ikPtr = 1024;
+  const ivPtr = 8192;
+  const imPtr = 16384;
+  const ioPtr = 20480;
+  for (let d = 0; d < incDim; d++) {
+    const qv = d === 0 ? 1.0 : 0.0;
+    v8View.setFloat32(iqPtr + d * 4, qv, true);
+    zView.setFloat32(iqPtr + d * 4, qv, true);
+  }
+  const incScores: number[] = [];
+  const incVals = new Float32Array(incLen * incDim);
+  for (let t = 0; t < incLen; t++) {
+    const st = Math.fround(0.1 * t);
+    incScores.push(st);
+    v8View.setFloat32(imPtr + t * 4, 0.0, true);
+    zView.setFloat32(imPtr + t * 4, 0.0, true);
+    for (let d = 0; d < incDim; d++) {
+      const kv = d === 0 ? st : 0.0;
+      const vv = Math.fround((((t * 17 + d * 7 + 3) % 29) - 14) * 0.25);
+      incVals[t * incDim + d] = vv;
+      v8View.setFloat32(ikPtr + (t * incDim + d) * 4, kv, true);
+      zView.setFloat32(ikPtr + (t * incDim + d) * 4, kv, true);
+      v8View.setFloat32(ivPtr + (t * incDim + d) * 4, vv, true);
+      zView.setFloat32(ivPtr + (t * incDim + d) * 4, vv, true);
+    }
+  }
+  assert.equal(v8Fn(iqPtr, ikPtr, ivPtr, imPtr, ioPtr, incLen, incDim, incScaleBits), 0);
+  const zrInc = callExport(zInst, "flash_attn_f32", [
+    i32Val(iqPtr), i32Val(ikPtr), i32Val(ivPtr), i32Val(imPtr), i32Val(ioPtr),
+    i32Val(incLen), i32Val(incDim), i32Val(incScaleBits),
+  ]);
+  assert.equal(zrInc.status, "returned");
+  assert.equal((zrInc.values[0] as { a: number }).a, 0);
+  const incMax = Math.max(...incScores);
+  const incWs = incScores.map((s) => Math.exp(s - incMax));
+  const incDen = incWs.reduce((a, b) => a + b, 0);
+  for (let d = 0; d < incDim; d++) {
+    let ref = 0;
+    for (let t = 0; t < incLen; t++) ref += (incWs[t]! / incDen) * incVals[t * incDim + d]!;
+    const gotV8 = v8View.getFloat32(ioPtr + d * 4, true);
+    const gotZ = zView.getFloat32(ioPtr + d * 4, true);
+    const tol = 1e-4 * (1 + Math.abs(ref));
+    assert.ok(Math.abs(gotV8 - ref) <= tol, `V8 128-inc[${d}]: got=${gotV8} ref=${ref}`);
+    assert.ok(Math.abs(gotZ - ref) <= tol, `interp 128-inc[${d}]: got=${gotZ} ref=${ref}`);
+  }
 });
 
 test("security regression: oversized and wrapping args leave all 64 KiB memory untouched for dot_q4_k_q8_k and flash_attn_f32", () => {
