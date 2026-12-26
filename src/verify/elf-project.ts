@@ -29,6 +29,7 @@ import {
   verifyElf,
   type AuthoredRange,
   type CatalogRange,
+  type DataRange,
   type ElfCetPolicy,
   type ElfLayout,
   type ElfVerifyResult,
@@ -141,7 +142,17 @@ export function verifyElfAgainstProject(
     return { status: "project", code: loaded.code, message: loaded.message };
   }
   const ranges: AuthoredRange[] = [];
+  const dataRanges: DataRange[] = [];
   for (const range of loaded.project.file.ranges) {
+    if (range.kind === "data") {
+      dataRanges.push({
+        range_id: range.range_id,
+        file_offset: range.file_offset,
+        capacity: range.capacity,
+        used_length: range.used_length,
+      });
+      continue;
+    }
     ranges.push({
       range_id: range.range_id,
       file_offset: range.file_offset,
@@ -213,6 +224,7 @@ export function verifyElfAgainstProject(
   const report: ElfVerifyResult = verifyElf(image, {
     ranges,
     catalog: catalog.ranges === null ? [] : catalog.ranges,
+    dataRanges,
     layout,
     arch,
     profile: elfProfile ?? undefined,
