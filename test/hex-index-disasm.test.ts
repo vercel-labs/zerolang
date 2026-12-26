@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { buildHexIndex } from "../src/hex-index/index-cmd.ts";
 
 const ROOT = join(import.meta.dirname, "..");
 const CLI = join(ROOT, "src", "cli.ts");
@@ -236,6 +237,78 @@ test("review regressions: push rsp, cmp [rdi]/vpxor mem, AArch64 post-index/ubfx
     assert.equal(sDec[2], "i8x16.shuffle 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15");
     assert.equal(sDec[3], "i32x4.extract_lane 2");
     assert.equal(sDec[5], "v128.load32_lane offset=4 align=2 lane=1");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("security regression: index --with-disasm keys disassembly by span (no quadratic blowup on repeated labels), honors --limit before output, and caps total disasm", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-disasm-dos-"));
+  try {
+    // 250 distinct wasm code spans all sharing the exact same routine label `dup` (separated by data: lines),
+    // 3 instructions per span = 750 total instructions (would be 250 * 750 = 187,500 if merged by name).
+    const lines: string[] = [];
+    let off = 0;
+    const spanCount = 250;
+    for (let i = 0; i < spanCount; i++) {
+      lines.push("; code:");
+      lines.push("; dup:");
+      lines.push(`${off.toString(16).padStart(4, "0")}: 41 ${(i & 0x3f).toString(16).padStart(2, "0")} 1a 0b ; i32.const; drop; end`);
+      off += 4;
+      lines.push(`${off.toString(16).padStart(4, "0")}: 00 ; data: sep`);
+      off += 1;
+    }
+    const text = lines.join("\n") + "\n";
+    const dupPath = join(dir, "dup-wasm.hex");
+    writeFileSync(dupPath, text, "utf8");
+
+    // 1. JSON index --with-disasm attaches each span's 3 instructions strictly once (linear, 750 total).
+    const idxRes = runCli(["index", "--target", "wasm32", "--file", dupPath, "--with-disasm"]);
+    assert.equal(idxRes.status, 0, idxRes.stdout + idxRes.stderr);
+    const idxObj = JSON.parse(idxRes.stdout) as {
+      ok: boolean;
+      routines: Array<{ name: string; span: { startOffset: number }; disasm?: string[] }>;
+    };
+    assert.equal(idxObj.ok, true);
+    assert.equal(idxObj.routines.length, spanCount);
+    let totalDisasmLines = 0;
+    for (let i = 0; i < idxObj.routines.length; i++) {
+      const r = idxObj.routines[i]!;
+      assert.equal(r.name, "dup");
+      assert.equal(r.disasm?.length, 3, `span ${String(i)} must only receive its own 3 instructions`);
+      assert.ok(
+        r.disasm[0]!.startsWith(`0x${r.span.startOffset.toString(16)}: `),
+        `span ${String(i)} disasm must start at its own offset 0x${r.span.startOffset.toString(16)}, got ${r.disasm[0]}`,
+      );
+      totalDisasmLines += r.disasm.length;
+    }
+    assert.equal(totalDisasmLines, spanCount * 3);
+
+    // 2. --raw --limit 5 honors --limit before building disasm (only first 5 routines carry disasm).
+    const rawLimited = runCli(["index", "--target", "wasm32", "--file", dupPath, "--with-disasm", "--raw", "--limit", "5"]);
+    assert.equal(rawLimited.status, 0, rawLimited.stdout + rawLimited.stderr);
+    assert.ok(rawLimited.stdout.includes("5/250 routines"));
+    const disasmIndentLines = rawLimited.stdout.split("\n").filter((l) => l.startsWith("  0x"));
+    assert.equal(disasmIndentLines.length, 15, "only 5 * 3 = 15 disasm lines should be emitted for --limit 5");
+
+    // 3. Direct buildHexIndex honors disasmRoutineLimit and caps total disasm instructions with disasmTruncated.
+    const limBuilt = buildHexIndex(text, dupPath, "wasm32", null, true, undefined, 5);
+    assert.equal(limBuilt.ok, true);
+    if (limBuilt.ok) {
+      for (let i = 0; i < 5; i++) assert.equal(limBuilt.routines[i]!.disasm?.length, 3);
+      for (let i = 5; i < spanCount; i++) assert.equal(limBuilt.routines[i]!.disasm, undefined);
+    }
+
+    const capBuilt = buildHexIndex(text, dupPath, "wasm32", null, true, undefined, undefined, 20);
+    assert.equal(capBuilt.ok, true);
+    if (capBuilt.ok) {
+      assert.equal(capBuilt.disasmTruncated, true);
+      let emitted = 0;
+      for (let i = 0; i < capBuilt.routines.length; i++) {
+        emitted += capBuilt.routines[i]!.disasm?.length ?? 0;
+      }
+      assert.equal(emitted, 20);
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

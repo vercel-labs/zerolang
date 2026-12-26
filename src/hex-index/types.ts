@@ -73,6 +73,7 @@ export type IndexedInstruction = {
   opClass: string;
   bytesHex: string;
   routineName: string;
+  routineIndex: number;
   readsRegs: string[];
   writesRegs: string[];
   stackDelta: number;

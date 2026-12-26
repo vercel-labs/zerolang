@@ -171,7 +171,15 @@ function runIndexCommand(argv: readonly string[]): HexIndexCliResult {
     return usageResult("index: --wasm-features requires a WebAssembly --target");
   }
 
-  const result = buildHexIndex(read.text, file, target, base, withDisasm, parsedFeatures.features);
+  const result = buildHexIndex(
+    read.text,
+    file,
+    target,
+    base,
+    withDisasm,
+    parsedFeatures.features,
+    rawOutput ? rawLimit : undefined,
+  );
   if (result.ok === false) {
     return jsonResult(
       EXIT_REFUSED,
