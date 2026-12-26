@@ -434,6 +434,26 @@ static void bpf_emit_fd_ge_3_guard(size_t *kp, int nr) {
   bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
 }
 
+/*
+ * 64-bit `prlimit64(pid, resource, new_limit, old_limit)` guard:
+ * - Require pid == 0 (self only: hi32(args[0]) == 0 && lo32(args[0]) == 0)
+ * - Require new_limit == NULL (read-only: hi32(args[2]) == 0 && lo32(args[2]) == 0)
+ * Prevents a guest from inspecting or lowering limits of any other process sharing the host UID.
+ */
+static void bpf_emit_prlimit64_guard(size_t *kp, int nr) {
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, (uint32_t)nr, 0, 10));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0]) + 4));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 7));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[0])));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 5));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2]) + 4));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 3));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, args[2])));
+  bpf_emit(kp, (struct sock_filter)BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
+  bpf_emit(kp, (struct sock_filter)BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP));
+}
+
 static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pid) {
   int plain[MAX_DECLARED];
   int eacces_meta[MAX_DECLARED];
@@ -447,6 +467,9 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
   int guard_mprotect = 0;
 #ifdef SYS_prctl
   int guard_prctl = 0;
+#endif
+#ifdef SYS_prlimit64
+  int guard_prlimit64 = 0;
 #endif
 #ifdef SYS_tgkill
   int guard_tgkill = 0;
@@ -513,6 +536,12 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
 #ifdef SYS_prctl
     if (nr == SYS_prctl) {
       guard_prctl = 1;
+      continue;
+    }
+#endif
+#ifdef SYS_prlimit64
+    if (nr == SYS_prlimit64) {
+      guard_prlimit64 = 1;
       continue;
     }
 #endif
@@ -629,6 +658,11 @@ static void build_filter(int allow_path_meta, int allow_create, uint32_t self_pi
   if (guard_prctl) {
     bpf_emit_u64_allowlist_guard(
         &k, SYS_prctl, offsetof(struct seccomp_data, args[0]), ALLOWED_PRCTL_OPTIONS, ALLOWED_PRCTL_COUNT);
+  }
+#endif
+#ifdef SYS_prlimit64
+  if (guard_prlimit64) {
+    bpf_emit_prlimit64_guard(&k, SYS_prlimit64);
   }
 #endif
   if (guard_fcntl) {

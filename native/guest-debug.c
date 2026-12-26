@@ -1,0 +1,1663 @@
+/*
+ * Linux companion debug helper for zerolang (`P3.2`, `dist/guest-debug`).
+ *
+ * Built strictly on the audited OS headers extracted from `native/guest-exec.c`:
+ * - `guest-arch.h` (`guest-arch-x64.h` / `guest-arch-arm64.h`) for register access,
+ *   ELF entry stub (`enter_program`), and hardware debug registers (`DR0`-`DR3` /
+ *   `NT_ARM_HW_BREAK` / `NT_ARM_HW_WATCH`).
+ * - `guest-seccomp-guards.h` for the exact 64-bit seccomp-BPF filter (`build_filter`).
+ * - `guest-landlock.h` for Landlock filesystem restriction (`guest_landlock_deny_all`
+ *   and `guest_landlock_output_rights`).
+ *
+ * Hard security invariants:
+ * - Zero software breakpoint patching (ZERO `PTRACE_POKETEXT` / `PTRACE_POKEDATA` calls).
+ * - Hardware debug registers only (strictly refuses >4 total slots with `too-many-debug-slots`
+ *   and unaligned watch windows with `watch-address-unaligned`).
+ * - Bounded read-only memory peeks (`<= 256` bytes per peek, max 16 peeks) and bounded
+ *   read-only stack snapshots (`<= 64` 64-bit words) via `PTRACE_PEEKDATA`.
+ * - Enforces W^X (`PF_W | PF_X` refused), `PR_SET_NO_NEW_PRIVS`, identical seccomp-BPF
+ *   argument guards, Landlock, `RLIMIT_*`, wall-clock timeout, and process-group `SIGKILL`.
+ */
+#define _GNU_SOURCE
+#include <elf.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <inttypes.h>
+#include <linux/audit.h>
+#include <linux/filter.h>
+#include <linux/landlock.h>
+#include <linux/seccomp.h>
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <sched.h>
+#include <signal.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/mman.h>
+#include <sys/prctl.h>
+#include <sys/ptrace.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <sys/types.h>
+#include <sys/uio.h>
+#include <sys/user.h>
+#include <sys/wait.h>
+#include <termios.h>
+#include <time.h>
+#include <unistd.h>
+
+#include "guest-arch.h"
+
+#define MAX_ELF_BYTES ((size_t)16 * 1024 * 1024)
+#define MAX_STDIN_BYTES ((size_t)16 * 1024 * 1024)
+#define MAX_ARGV 128
+#define MAX_REGIONS 64
+#define MAX_DECLARED 128
+#define MAX_FILTER_INSNS 1024
+#define MAX_SYSCALL_BREAKS 16
+#define MAX_PEEKS 16
+#define MAX_PEEK_BYTES 256
+#define MAX_STACK_WORDS 64
+#define MAX_DEBUG_EVENTS 256
+#define MAX_DEBUG_STEPS 65536
+#define DEFAULT_STACK_SIZE ((size_t)1024 * 1024)
+#define PIE_LOAD_BASE ((uint64_t)0x555555554000ULL)
+
+/* ---- Seccomp filter state expected by guest-seccomp-guards.h ---------- */
+
+static struct sock_filter g_filter[MAX_FILTER_INSNS];
+static unsigned short g_filter_len = 0;
+static int g_declared[MAX_DECLARED];
+static int g_declared_count = 0;
+static int g_is_runtime_profile = 0;
+static int g_allow_multithread = 0;
+
+typedef struct {
+  const char *name;
+  int nr;
+} syscall_entry;
+
+static const syscall_entry SYSCALL_NAMES[] = {
+    {"read", SYS_read},
+    {"write", SYS_write},
+    {"close", SYS_close},
+    {"fstat", SYS_fstat},
+    {"lseek", SYS_lseek},
+    {"mmap", SYS_mmap},
+    {"mprotect", SYS_mprotect},
+    {"munmap", SYS_munmap},
+    {"brk", SYS_brk},
+    {"rt_sigaction", SYS_rt_sigaction},
+    {"rt_sigprocmask", SYS_rt_sigprocmask},
+    {"rt_sigreturn", SYS_rt_sigreturn},
+    {"ioctl", SYS_ioctl},
+    {"pread64", SYS_pread64},
+    {"pwrite64", SYS_pwrite64},
+    {"readv", SYS_readv},
+    {"writev", SYS_writev},
+    {"sched_yield", SYS_sched_yield},
+    {"mremap", SYS_mremap},
+    {"madvise", SYS_madvise},
+    {"dup", SYS_dup},
+    {"nanosleep", SYS_nanosleep},
+    {"clock_nanosleep", SYS_clock_nanosleep},
+    {"getpid", SYS_getpid},
+    {"gettid", SYS_gettid},
+    {"getuid", SYS_getuid},
+    {"getgid", SYS_getgid},
+    {"geteuid", SYS_geteuid},
+    {"getegid", SYS_getegid},
+    {"exit", SYS_exit},
+    {"exit_group", SYS_exit_group},
+    {"fcntl", SYS_fcntl},
+    {"fsync", SYS_fsync},
+    {"fdatasync", SYS_fdatasync},
+    {"truncate", SYS_truncate},
+    {"ftruncate", SYS_ftruncate},
+    {"getdents64", SYS_getdents64},
+    {"getcwd", SYS_getcwd},
+    {"chdir", SYS_chdir},
+    {"fchmod", SYS_fchmod},
+    {"fchmodat", SYS_fchmodat},
+    {"umask", SYS_umask},
+#ifdef SYS_gettimeofday
+    {"gettimeofday", SYS_gettimeofday},
+#endif
+#ifdef SYS_getrlimit
+    {"getrlimit", SYS_getrlimit},
+#endif
+    {"prlimit64", SYS_prlimit64},
+    {"uname", SYS_uname},
+    {"clock_gettime", SYS_clock_gettime},
+    {"clock_getres", SYS_clock_getres},
+    {"futex", SYS_futex},
+    {"set_tid_address", SYS_set_tid_address},
+    {"set_robust_list", SYS_set_robust_list},
+    {"tgkill", SYS_tgkill},
+    {"openat", SYS_openat},
+    {"newfstatat", SYS_newfstatat},
+    {"readlinkat", SYS_readlinkat},
+    {"faccessat", SYS_faccessat},
+    {"utimensat", SYS_utimensat},
+    {"mkdirat", SYS_mkdirat},
+    {"unlinkat", SYS_unlinkat},
+    {"renameat", SYS_renameat},
+    {"symlinkat", SYS_symlinkat},
+    {"linkat", SYS_linkat},
+    {"mknodat", SYS_mknodat},
+    {"pipe2", SYS_pipe2},
+    {"dup3", SYS_dup3},
+    {"epoll_create1", SYS_epoll_create1},
+    {"epoll_ctl", SYS_epoll_ctl},
+    {"epoll_pwait", SYS_epoll_pwait},
+    {"ppoll", SYS_ppoll},
+    {"getrandom", SYS_getrandom},
+    {"socket", SYS_socket},
+    {"socketpair", SYS_socketpair},
+    {"connect", SYS_connect},
+    {"accept", SYS_accept},
+    {"accept4", SYS_accept4},
+    {"sendto", SYS_sendto},
+    {"recvfrom", SYS_recvfrom},
+    {"sendmsg", SYS_sendmsg},
+    {"recvmsg", SYS_recvmsg},
+    {"shutdown", SYS_shutdown},
+    {"bind", SYS_bind},
+    {"listen", SYS_listen},
+    {"getsockname", SYS_getsockname},
+    {"getpeername", SYS_getpeername},
+    {"setsockopt", SYS_setsockopt},
+    {"getsockopt", SYS_getsockopt},
+    {"prctl", SYS_prctl},
+#ifdef SYS_open
+    {"open", SYS_open},
+#endif
+#ifdef SYS_stat
+    {"stat", SYS_stat},
+#endif
+#ifdef SYS_lstat
+    {"lstat", SYS_lstat},
+#endif
+#ifdef SYS_access
+    {"access", SYS_access},
+#endif
+#ifdef SYS_poll
+    {"poll", SYS_poll},
+#endif
+#ifdef SYS_dup2
+    {"dup2", SYS_dup2},
+#endif
+#ifdef SYS_pipe
+    {"pipe", SYS_pipe},
+#endif
+#ifdef SYS_arch_prctl
+    {"arch_prctl", SYS_arch_prctl},
+#endif
+#ifdef SYS_statx
+    {"statx", SYS_statx},
+#endif
+#ifdef SYS_faccessat2
+    {"faccessat2", SYS_faccessat2},
+#endif
+#ifdef SYS_renameat2
+    {"renameat2", SYS_renameat2},
+#endif
+#ifdef SYS_mkdir
+    {"mkdir", SYS_mkdir},
+#endif
+#ifdef SYS_rmdir
+    {"rmdir", SYS_rmdir},
+#endif
+#ifdef SYS_unlink
+    {"unlink", SYS_unlink},
+#endif
+#ifdef SYS_rename
+    {"rename", SYS_rename},
+#endif
+#ifdef SYS_creat
+    {"creat", SYS_creat},
+#endif
+#ifdef SYS_chmod
+    {"chmod", SYS_chmod},
+#endif
+#ifdef SYS_symlink
+    {"symlink", SYS_symlink},
+#endif
+#ifdef SYS_link
+    {"link", SYS_link},
+#endif
+#ifdef SYS_mknod
+    {"mknod", SYS_mknod},
+#endif
+#ifdef SYS_readlink
+    {"readlink", SYS_readlink},
+#endif
+};
+
+static const char *const ELF_STATIC_SYSCALLS[] = {
+    "read", "write", "readv", "writev", "close", "fstat", "lseek", "brk", "mmap", "munmap",
+    "mprotect", "exit", "exit_group", "clock_gettime", "getrandom", "futex", "set_tid_address",
+#ifdef SYS_arch_prctl
+    "arch_prctl",
+#endif
+};
+
+static const char *const LEAF_SYSCALLS[] = {
+    "read", "write", "exit", "exit_group",
+};
+
+static int syscall_number(const char *name) {
+  for (size_t i = 0; i < sizeof SYSCALL_NAMES / sizeof SYSCALL_NAMES[0]; i++) {
+    if (strcmp(SYSCALL_NAMES[i].name, name) == 0) return SYSCALL_NAMES[i].nr;
+  }
+  return -1;
+}
+
+static const char *syscall_name_by_nr(int nr) {
+  for (size_t i = 0; i < sizeof SYSCALL_NAMES / sizeof SYSCALL_NAMES[0]; i++) {
+    if (SYSCALL_NAMES[i].nr == nr) return SYSCALL_NAMES[i].name;
+  }
+  return "unknown";
+}
+
+static int add_declared(const char *name, char *bad, size_t bad_size) {
+  int nr = syscall_number(name);
+  if (nr < 0) {
+    snprintf(bad, bad_size, "%s", name);
+    return -1;
+  }
+  for (int i = 0; i < g_declared_count; i++) {
+    if (g_declared[i] == nr) return 0;
+  }
+  if (g_declared_count >= MAX_DECLARED) {
+    snprintf(bad, bad_size, "list exceeds %d syscalls", MAX_DECLARED);
+    return -1;
+  }
+  g_declared[g_declared_count++] = nr;
+  return 0;
+}
+
+static int is_path_metadata_syscall(int nr) {
+  switch (nr) {
+#ifdef SYS_stat
+    case SYS_stat:
+#endif
+#ifdef SYS_lstat
+    case SYS_lstat:
+#endif
+#ifdef SYS_access
+    case SYS_access:
+#endif
+    case SYS_newfstatat:
+#ifdef SYS_statx
+    case SYS_statx:
+#endif
+#ifdef SYS_readlink
+    case SYS_readlink:
+#endif
+    case SYS_readlinkat:
+    case SYS_faccessat:
+#ifdef SYS_faccessat2
+    case SYS_faccessat2:
+#endif
+    case SYS_getcwd:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+static int is_fs_create_syscall(int nr) {
+  switch (nr) {
+    case SYS_fsync:
+    case SYS_fdatasync:
+    case SYS_truncate:
+    case SYS_ftruncate:
+    case SYS_chdir:
+    case SYS_fchmod:
+    case SYS_fchmodat:
+    case SYS_utimensat:
+#ifdef SYS_creat
+    case SYS_creat:
+#endif
+#ifdef SYS_mkdir
+    case SYS_mkdir:
+#endif
+    case SYS_mkdirat:
+#ifdef SYS_rmdir
+    case SYS_rmdir:
+#endif
+#ifdef SYS_unlink
+    case SYS_unlink:
+#endif
+    case SYS_unlinkat:
+#ifdef SYS_rename
+    case SYS_rename:
+#endif
+    case SYS_renameat:
+#ifdef SYS_renameat2
+    case SYS_renameat2:
+#endif
+#ifdef SYS_mknod
+    case SYS_mknod:
+#endif
+    case SYS_mknodat:
+#ifdef SYS_symlink
+    case SYS_symlink:
+#endif
+    case SYS_symlinkat:
+#ifdef SYS_link
+    case SYS_link:
+#endif
+    case SYS_linkat:
+#ifdef SYS_chmod
+    case SYS_chmod:
+#endif
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+#ifndef PR_SET_VMA
+#define PR_SET_VMA 0x53564d41U
+#endif
+static const uint32_t ALLOWED_PRCTL_OPTIONS[] = {
+    PR_GET_NAME,
+    PR_SET_NAME,
+    PR_GET_DUMPABLE,
+    PR_GET_NO_NEW_PRIVS,
+    PR_GET_TIMERSLACK,
+    PR_CAPBSET_READ,
+    PR_GET_SECCOMP,
+    PR_SET_VMA,
+};
+#define ALLOWED_PRCTL_COUNT ((sizeof ALLOWED_PRCTL_OPTIONS) / sizeof ALLOWED_PRCTL_OPTIONS[0])
+
+#ifndef CLONE_NEWCGROUP
+#define CLONE_NEWCGROUP 0x02000000U
+#endif
+#ifndef CLONE_NEWTIME
+#define CLONE_NEWTIME 0x00000080U
+#endif
+#define CLONE_REQUIRED_FLAGS ((uint32_t)(CLONE_THREAD | CLONE_VM | CLONE_SIGHAND | CLONE_FILES))
+#define CLONE_FORBIDDEN_FLAGS                                                         \
+  ((uint32_t)(CLONE_NEWNS | CLONE_NEWCGROUP | CLONE_NEWUTS | CLONE_NEWIPC |           \
+              CLONE_NEWUSER | CLONE_NEWPID | CLONE_NEWNET | CLONE_NEWTIME |           \
+              CLONE_VFORK | CLONE_PTRACE | CLONE_UNTRACED))
+
+#include "guest-seccomp-guards.h"
+#include "guest-landlock.h"
+#include "guest-net.h"
+
+/* T5 networking syscalls (exact match to guest-exec.c). */
+static int is_net_syscall(int nr) {
+  switch (nr) {
+    case SYS_socket:
+    case SYS_connect:
+    case SYS_accept:
+    case SYS_sendto:
+    case SYS_recvfrom:
+    case SYS_sendmsg:
+    case SYS_recvmsg:
+    case SYS_shutdown:
+    case SYS_bind:
+    case SYS_listen:
+    case SYS_getsockname:
+    case SYS_getpeername:
+    case SYS_setsockopt:
+    case SYS_getsockopt:
+    case SYS_accept4:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+static int declared_has_net_syscall(void) {
+  for (int i = 0; i < g_declared_count; i++) {
+    if (is_net_syscall(g_declared[i])) return 1;
+  }
+  return 0;
+}
+
+static int is_fs_open_syscall(int nr) {
+  switch (nr) {
+#ifdef SYS_open
+    case SYS_open:
+#endif
+    case SYS_openat:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+static int write_proc_text(const char *path, const char *text) {
+  int fd = open(path, O_WRONLY | O_CLOEXEC);
+  if (fd < 0) return -1;
+  size_t len = strlen(text);
+  ssize_t n = write(fd, text, len);
+  int saved = errno;
+  close(fd);
+  errno = saved;
+  return (n == (ssize_t)len) ? 0 : -1;
+}
+
+static int write_id_map(uid_t uid, gid_t gid) {
+  char line[64];
+  (void)write_proc_text("/proc/self/setgroups", "deny");
+  snprintf(line, sizeof line, "%u %u 1\n", (unsigned)uid, (unsigned)uid);
+  if (write_proc_text("/proc/self/uid_map", line) != 0) return -1;
+  snprintf(line, sizeof line, "%u %u 1\n", (unsigned)gid, (unsigned)gid);
+  if (write_proc_text("/proc/self/gid_map", line) != 0) return -1;
+  return 0;
+}
+
+/* Fail-closed Landlock deny-all: refuses execution if the kernel lacks Landlock (abi < 1)
+ * OR if ruleset creation/restriction fails, matching guest-exec.c's strict isolation rule. */
+static int install_strict_landlock_deny_all(void) {
+  long abi = syscall(SYS_landlock_create_ruleset, NULL, 0, LANDLOCK_CREATE_RULESET_VERSION);
+  if (abi < 1) return -1;
+  return guest_landlock_deny_all();
+}
+
+/* ---- Shared helpers --------------------------------------------------- */
+
+static int parse_u64(const char *s, uint64_t *out) {
+  if (s == NULL || *s == '\0') return -1;
+  char *end = NULL;
+  errno = 0;
+  int base = (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) ? 16 : 10;
+  unsigned long long v = strtoull(s, &end, base);
+  if (errno != 0 || end == s || *end != '\0') return -1;
+  *out = (uint64_t)v;
+  return 0;
+}
+
+static void json_str(const char *s) {
+  putchar('"');
+  for (const unsigned char *p = (const unsigned char *)s; p != NULL && *p != '\0'; p++) {
+    unsigned char c = *p;
+    if (c == '"') fputs("\\\"", stdout);
+    else if (c == '\\') fputs("\\\\", stdout);
+    else if (c == '\n') fputs("\\n", stdout);
+    else if (c == '\r') fputs("\\r", stdout);
+    else if (c == '\t') fputs("\\t", stdout);
+    else if (c < 0x20) printf("\\u%04x", (unsigned)c);
+    else putchar((int)c);
+  }
+  putchar('"');
+}
+
+static void json_hex(const uint8_t *buf, size_t len) {
+  putchar('"');
+  for (size_t i = 0; i < len; i++) printf("%02x", (unsigned)buf[i]);
+  putchar('"');
+}
+
+static int fail(int exit_code, const char *err, const char *detail) {
+  fputs("{\"ok\":false,\"error\":", stdout);
+  json_str(err);
+  fputs(",\"detail\":", stdout);
+  json_str(detail != NULL ? detail : "");
+  fputs("}\n", stdout);
+  return exit_code;
+}
+
+static uint64_t now_ms(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000L);
+}
+
+static int read_regular_file_bounded(const char *path, size_t max_bytes, uint8_t **buf_out, size_t *len_out) {
+  int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0) return -1;
+  struct stat st;
+  if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0 || (size_t)st.st_size > max_bytes) {
+    close(fd);
+    return -1;
+  }
+  size_t cap = (size_t)st.st_size;
+  uint8_t *buf = (uint8_t *)malloc(cap > 0 ? cap : 1);
+  if (buf == NULL) {
+    close(fd);
+    return -1;
+  }
+  size_t got = 0;
+  while (got < cap) {
+    ssize_t n = read(fd, buf + got, cap - got);
+    if (n < 0) {
+      if (errno == EINTR) continue;
+      free(buf);
+      close(fd);
+      return -1;
+    }
+    if (n == 0) break;
+    got += (size_t)n;
+  }
+  close(fd);
+  *buf_out = buf;
+  *len_out = got;
+  return 0;
+}
+
+static int declare_syscalls(const char *spec, int allow_path_meta, int allow_create, char *bad, size_t bad_size) {
+  g_declared_count = 0;
+  g_is_runtime_profile = 0;
+  g_allow_multithread = 0;
+  if (spec == NULL || strcmp(spec, "elf-static") == 0) {
+    for (size_t i = 0; i < sizeof ELF_STATIC_SYSCALLS / sizeof ELF_STATIC_SYSCALLS[0]; i++) {
+      if (add_declared(ELF_STATIC_SYSCALLS[i], bad, bad_size) != 0) return -1;
+    }
+    build_filter(allow_path_meta, allow_create, 0);
+    return 0;
+  }
+  if (strcmp(spec, "leaf") == 0 || strcmp(spec, "leaf-v1") == 0) {
+    for (size_t i = 0; i < sizeof LEAF_SYSCALLS / sizeof LEAF_SYSCALLS[0]; i++) {
+      if (add_declared(LEAF_SYSCALLS[i], bad, bad_size) != 0) return -1;
+    }
+    build_filter(allow_path_meta, allow_create, 0);
+    return 0;
+  }
+  char copy[2048];
+  if (strlen(spec) >= sizeof copy) {
+    snprintf(bad, bad_size, "syscall list too long");
+    return -1;
+  }
+  snprintf(copy, sizeof copy, "%s", spec);
+  char *save = NULL;
+  for (char *tok = strtok_r(copy, ", \t", &save); tok != NULL; tok = strtok_r(NULL, ", \t", &save)) {
+    if (strcmp(tok, "clone") == 0 || strcmp(tok, "clone3") == 0) {
+      snprintf(bad, bad_size, "multithread-unsupported:%s", tok);
+      return -3;
+    }
+    if (add_declared(tok, bad, bad_size) != 0) return -1;
+  }
+  /* guest-debug mounts no fixture/output directory; refuse open/openat/fs-mutation syscalls fail-closed
+   * so no guest can ever open host paths even on kernels with degraded filesystem isolation. */
+  for (int i = 0; i < g_declared_count; i++) {
+    int nr = g_declared[i];
+    if (is_fs_open_syscall(nr) || is_fs_create_syscall(nr) || is_path_metadata_syscall(nr)) {
+      snprintf(bad, bad_size, "fs-isolation-unavailable:%s", syscall_name_by_nr(nr));
+      return -2;
+    }
+  }
+  build_filter(allow_path_meta, allow_create, 0);
+  return 0;
+}
+
+/* ---- ELF64 static/PIE loader ------------------------------------------ */
+
+typedef struct {
+  uint64_t base;
+  uint64_t size;
+  uint64_t file_offset;
+  int prot;
+  char name[32];
+} debug_region;
+
+/* Read the current process's exact virtual memory size (bytes) from /proc/self/statm. */
+static int read_self_vm_bytes(uint64_t *vm_bytes_out) {
+  int fd = open("/proc/self/statm", O_RDONLY | O_CLOEXEC);
+  if (fd < 0) return -1;
+  char buf[128];
+  ssize_t n = read(fd, buf, sizeof buf - 1);
+  close(fd);
+  if (n <= 0) return -1;
+  buf[n] = '\0';
+  char *end = NULL;
+  errno = 0;
+  unsigned long long pages = strtoull(buf, &end, 10);
+  if (errno != 0 || end == buf || pages == 0) return -1;
+  uint64_t pg = GUEST_PAGE_BYTES;
+  if (pages > UINT64_MAX / pg) return -1;
+  *vm_bytes_out = (uint64_t)pages * pg;
+  return 0;
+}
+
+typedef struct {
+  uint64_t entry;
+  uint64_t load_bias;
+  uint64_t sp_init;
+  uint64_t total_mapped_bytes;
+  debug_region regions[MAX_REGIONS];
+  int region_count;
+  char setup_error[64];
+} loaded_elf;
+
+static int map_elf_in_child(const uint8_t *elf, size_t elf_len, size_t stack_size, uint64_t rss_bytes,
+                            int guest_argc, const char *const *guest_argv, loaded_elf *out,
+                            const char **err_code) {
+  memset(out, 0, sizeof *out);
+  if (elf_len < sizeof(Elf64_Ehdr)) {
+    *err_code = "elf-truncated";
+    return -1;
+  }
+  const Elf64_Ehdr *eh = (const Elf64_Ehdr *)elf;
+  if (memcmp(eh->e_ident, ELFMAG, SELFMAG) != 0 || eh->e_ident[EI_CLASS] != ELFCLASS64 ||
+      eh->e_ident[EI_DATA] != ELFDATA2LSB) {
+    *err_code = "elf-bad-header";
+    return -1;
+  }
+  if (eh->e_machine != GUEST_ELF_MACHINE) {
+    *err_code = "elf-wrong-arch";
+    return -1;
+  }
+  if (eh->e_type != ET_EXEC && eh->e_type != ET_DYN) {
+    *err_code = "elf-unsupported-type";
+    return -1;
+  }
+  if (eh->e_phentsize != sizeof(Elf64_Phdr) || eh->e_phnum == 0 || eh->e_phnum > 32) {
+    *err_code = "elf-bad-phdr";
+    return -1;
+  }
+  uint64_t ph_end = eh->e_phoff + (uint64_t)eh->e_phnum * (uint64_t)eh->e_phentsize;
+  if (ph_end > elf_len) {
+    *err_code = "elf-truncated";
+    return -1;
+  }
+
+  uint64_t load_bias = (eh->e_type == ET_DYN) ? PIE_LOAD_BASE : 0;
+  out->load_bias = load_bias;
+  out->entry = eh->e_entry + load_bias;
+
+  const Elf64_Phdr *phdrs = (const Elf64_Phdr *)(elf + eh->e_phoff);
+
+  /* Pass 1: Validate every PT_LOAD segment and enforce total PT_LOAD/BSS + stack memory budget
+   * BEFORE mapping a single page, preventing pre-RLIMIT_AS memory exhaustion. */
+  uint64_t total_mapped_bytes = (uint64_t)stack_size + GUEST_PAGE_BYTES;
+  uint64_t max_budget = (rss_bytes > 0) ? rss_bytes : (256ULL * 1024 * 1024);
+  for (uint16_t i = 0; i < eh->e_phnum; i++) {
+    const Elf64_Phdr *ph = &phdrs[i];
+    if (ph->p_type != PT_LOAD || ph->p_memsz == 0) continue;
+    if ((ph->p_flags & (PF_W | PF_X)) == (PF_W | PF_X)) {
+      *err_code = "elf-wx-segment";
+      return -1;
+    }
+    if (ph->p_filesz > ph->p_memsz || ph->p_offset > elf_len || ph->p_filesz > elf_len - ph->p_offset) {
+      *err_code = "elf-bad-segment";
+      return -1;
+    }
+    if (ph->p_vaddr > UINT64_MAX - load_bias) {
+      *err_code = "elf-bad-segment";
+      return -1;
+    }
+    uint64_t vaddr = ph->p_vaddr + load_bias;
+    uint64_t page_start = vaddr & ~(GUEST_PAGE_BYTES - 1ULL);
+    uint64_t page_off = vaddr - page_start;
+    if (ph->p_memsz > UINT64_MAX - page_off - GUEST_PAGE_BYTES) {
+      *err_code = "memory-limit-exceeded";
+      return -1;
+    }
+    uint64_t map_len = ((page_off + ph->p_memsz + GUEST_PAGE_BYTES - 1ULL) & ~(GUEST_PAGE_BYTES - 1ULL));
+    if (map_len == 0 || map_len > max_budget || total_mapped_bytes > max_budget - map_len) {
+      *err_code = "memory-limit-exceeded";
+      return -1;
+    }
+    total_mapped_bytes += map_len;
+  }
+  if (total_mapped_bytes > max_budget) {
+    *err_code = "memory-limit-exceeded";
+    return -1;
+  }
+  out->total_mapped_bytes = total_mapped_bytes;
+
+  /* Pass 2: Map verified segments (RLIMIT_AS is already active before map_elf_in_child is entered). */
+  for (uint16_t i = 0; i < eh->e_phnum; i++) {
+    const Elf64_Phdr *ph = &phdrs[i];
+    if (ph->p_type != PT_LOAD || ph->p_memsz == 0) continue;
+    uint64_t vaddr = ph->p_vaddr + load_bias;
+    uint64_t page_start = vaddr & ~(GUEST_PAGE_BYTES - 1ULL);
+    uint64_t page_off = vaddr - page_start;
+    uint64_t map_len = ((page_off + ph->p_memsz + GUEST_PAGE_BYTES - 1ULL) & ~(GUEST_PAGE_BYTES - 1ULL));
+    void *mapped = mmap((void *)(uintptr_t)page_start, (size_t)map_len, PROT_READ | PROT_WRITE,
+                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    if (mapped == MAP_FAILED) {
+      *err_code = "elf-mmap-failed";
+      return -1;
+    }
+    if (ph->p_filesz > 0) {
+      memcpy((uint8_t *)mapped + page_off, elf + ph->p_offset, (size_t)ph->p_filesz);
+    }
+    int prot = 0;
+    if (ph->p_flags & PF_R) prot |= PROT_READ;
+    if (ph->p_flags & PF_W) prot |= PROT_WRITE;
+    if (ph->p_flags & PF_X) prot |= PROT_EXEC;
+    if (mprotect(mapped, (size_t)map_len, prot) != 0) {
+      *err_code = "elf-mprotect-failed";
+      return -1;
+    }
+    if (out->region_count < MAX_REGIONS) {
+      debug_region *r = &out->regions[out->region_count++];
+      r->base = page_start;
+      r->size = map_len;
+      r->file_offset = ph->p_offset >= page_off ? ph->p_offset - page_off : 0;
+      r->prot = prot;
+      snprintf(r->name, sizeof r->name, "load%u", (unsigned)i);
+    }
+  }
+
+  /* Map guarded stack with bottom guard page. */
+  size_t total_stack = stack_size + (size_t)GUEST_PAGE_BYTES;
+  void *stack_map = mmap(NULL, total_stack, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  if (stack_map == MAP_FAILED) {
+    *err_code = "stack-mmap-failed";
+    return -1;
+  }
+  (void)mprotect(stack_map, (size_t)GUEST_PAGE_BYTES, PROT_NONE);
+  uint8_t *stack_top = (uint8_t *)stack_map + total_stack;
+  if (out->region_count < MAX_REGIONS) {
+    debug_region *r = &out->regions[out->region_count++];
+    r->base = (uint64_t)(uintptr_t)stack_map + GUEST_PAGE_BYTES;
+    r->size = (uint64_t)stack_size;
+    r->file_offset = 0;
+    r->prot = PROT_READ | PROT_WRITE;
+    snprintf(r->name, sizeof r->name, "stack");
+  }
+
+  /* Populate SysV/AAPCS64 initial stack: argc, argv[], NULL, envp(NULL), auxv(AT_NULL). */
+  uint64_t arg_addrs[MAX_ARGV];
+  int argc = guest_argc > 0 ? guest_argc : 1;
+  if (argc > MAX_ARGV) argc = MAX_ARGV;
+  uint8_t *sp = stack_top;
+  for (int i = argc - 1; i >= 0; i--) {
+    const char *s = (guest_argc > 0) ? guest_argv[i] : "guest";
+    size_t slen = strlen(s) + 1;
+    sp -= slen;
+    memcpy(sp, s, slen);
+    arg_addrs[i] = (uint64_t)(uintptr_t)sp;
+  }
+  sp = (uint8_t *)((uintptr_t)sp & ~(uintptr_t)15);
+  size_t words = 1 + (size_t)argc + 1 + 1 + 2; /* argc + argv + NULL + envp NULL + AT_NULL(0,0) */
+  if ((words & 1) != 0) {
+    sp -= 8;
+    *(uint64_t *)sp = 0;
+  }
+  sp -= 8; *(uint64_t *)sp = 0; /* AT_NULL val */
+  sp -= 8; *(uint64_t *)sp = AT_NULL;
+  sp -= 8; *(uint64_t *)sp = 0; /* envp terminator */
+  sp -= 8; *(uint64_t *)sp = 0; /* argv terminator */
+  for (int i = argc - 1; i >= 0; i--) {
+    sp -= 8;
+    *(uint64_t *)sp = arg_addrs[i];
+  }
+  sp -= 8;
+  *(uint64_t *)sp = (uint64_t)argc;
+  out->sp_init = (uint64_t)(uintptr_t)sp;
+  return 0;
+}
+
+/* ---- Read-only PTRACE_PEEKDATA helper (NEVER writes guest memory!) ---- */
+
+static size_t peek_guest_bytes(pid_t pid, uint64_t addr, uint8_t *dst, size_t len) {
+  if (len == 0) return 0;
+  size_t done = 0;
+  while (done < len) {
+    uint64_t cur = addr + done;
+    uint64_t aligned = cur & ~7ULL;
+    size_t off = (size_t)(cur - aligned);
+    errno = 0;
+    long word = ptrace(PTRACE_PEEKDATA, pid, (void *)(uintptr_t)aligned, NULL);
+    if (word == -1 && errno != 0) break;
+    uint8_t tmp[8];
+    memcpy(tmp, &word, 8);
+    size_t take = 8 - off;
+    if (take > len - done) take = len - done;
+    memcpy(dst + done, tmp + off, take);
+    done += take;
+  }
+  return done;
+}
+
+/* ---- Debug configuration & recording ---------------------------------- */
+
+typedef struct {
+  uint64_t addr;
+  size_t len;
+  uint8_t data[MAX_PEEK_BYTES];
+  size_t read_len;
+} peek_req;
+
+typedef struct {
+  char kind[24];
+  uint64_t pc;
+  uint64_t sp;
+  int slot;
+  uint64_t hit_count;
+  int syscall_nr;
+  uint64_t args[6];
+  int64_t ret_val;
+} debug_event;
+
+typedef struct {
+  uint64_t pc;
+  uint64_t regs[GUEST_NGREGS];
+} debug_step;
+
+static int parse_break_spec(const char *v, uint64_t *addr_out, uint64_t *hit_out) {
+  const char *at = strchr(v, '@');
+  char addr_buf[64];
+  *hit_out = 1;
+  if (at != NULL) {
+    size_t alen = (size_t)(at - v);
+    if (alen == 0 || alen >= sizeof addr_buf) return -1;
+    memcpy(addr_buf, v, alen);
+    addr_buf[alen] = '\0';
+    const char *h = at + 1;
+    if (strncmp(h, "hit", 3) == 0) h += 3;
+    if (parse_u64(h, hit_out) != 0 || *hit_out < 1) return -1;
+    return parse_u64(addr_buf, addr_out);
+  }
+  return parse_u64(v, addr_out);
+}
+
+static int parse_watch_spec(const char *v, hw_slot *slot) {
+  const char *c1 = strchr(v, ':');
+  if (c1 == NULL) return -1;
+  const char *c2 = strchr(c1 + 1, ':');
+  if (c2 == NULL) return -1;
+  char a_buf[64], l_buf[32];
+  size_t al = (size_t)(c1 - v);
+  size_t ll = (size_t)(c2 - (c1 + 1));
+  if (al == 0 || al >= sizeof a_buf || ll == 0 || ll >= sizeof l_buf) return -1;
+  memcpy(a_buf, v, al); a_buf[al] = '\0';
+  memcpy(l_buf, c1 + 1, ll); l_buf[ll] = '\0';
+  uint64_t addr = 0, len = 0;
+  if (parse_u64(a_buf, &addr) != 0 || parse_u64(l_buf, &len) != 0) return -1;
+  if (len != 1 && len != 2 && len != 4 && len != 8) return -1;
+  const char *acc = c2 + 1;
+  int kind = 0;
+  if (strcmp(acc, "w") == 0) kind = 2;
+  else if (strcmp(acc, "rw") == 0 || strcmp(acc, "r") == 0) kind = 3;
+  else return -1;
+  slot->addr = addr;
+  slot->image_off = 0;
+  slot->kind = kind;
+  slot->len = (int)len;
+  slot->relative = 0;
+  return 0;
+}
+
+static int parse_peek_spec(const char *v, peek_req *req) {
+  const char *c = strchr(v, ':');
+  if (c == NULL) return -1;
+  char a_buf[64];
+  size_t al = (size_t)(c - v);
+  if (al == 0 || al >= sizeof a_buf) return -1;
+  memcpy(a_buf, v, al); a_buf[al] = '\0';
+  uint64_t addr = 0, len = 0;
+  if (parse_u64(a_buf, &addr) != 0 || parse_u64(c + 1, &len) != 0 || len < 1) return -1;
+  if (len > MAX_PEEK_BYTES) return -2;
+  req->addr = addr;
+  req->len = (size_t)len;
+  req->read_len = 0;
+  return 0;
+}
+
+static void drain_fd(int fd, uint8_t **buf, size_t *len, size_t cap, int *trunc) {
+  if (fd < 0) return;
+  uint8_t tmp[4096];
+  for (;;) {
+    ssize_t n = read(fd, tmp, sizeof tmp);
+    if (n <= 0) break;
+    size_t want = (size_t)n;
+    if (*len < cap) {
+      size_t take = cap - *len;
+      if (take > want) take = want;
+      uint8_t *nb = (uint8_t *)realloc(*buf, *len + take);
+      if (nb != NULL) {
+        *buf = nb;
+        memcpy(*buf + *len, tmp, take);
+        *len += take;
+      }
+      if (take < want) *trunc = 1;
+    } else {
+      *trunc = 1;
+    }
+  }
+}
+
+int main(int argc, char **argv) {
+  (void)STEP_NAMES;
+#if GUEST_SUPPORTS_ENTRY_REGS
+  (void)GUEST_ENTRY_REG_NAMES;
+#endif
+  (void)enter_guest;
+  (void)guest_landlock_output_rights;
+  (void)guest_net_worst_case_socket_bytes;
+  (void)guest_net_parse_arg;
+  (void)guest_net_bind_host_listener;
+  (void)guest_net_spawn_relay;
+  (void)guest_net_stop_relay;
+  signal(SIGPIPE, SIG_IGN);
+
+  const char *elf_path = NULL;
+  const char *stdin_path = NULL;
+  const char *syscalls_spec = "elf-static";
+  const char *guest_argv[MAX_ARGV];
+  int guest_argc = 0;
+
+  uint64_t timeout_ms = 5000;
+  uint64_t cpu_ms = 5000;
+  uint64_t rss_bytes = 256ULL * 1024 * 1024;
+  size_t stdout_cap = 1024 * 1024;
+  size_t stderr_cap = 262144;
+  size_t stack_size = DEFAULT_STACK_SIZE;
+  uint64_t max_steps = 0;
+  uint64_t step_from_addr = 0;
+  int step_from_set = 0;
+  int step_from_relative = 0;
+  int step_from_slot = -1;
+  size_t stack_words_req = 16;
+
+  hw_config hw;
+  memset(&hw, 0, sizeof hw);
+  uint64_t hw_target_hits[GUEST_HW_SLOTS] = {1, 1, 1, 1};
+  uint64_t hw_seen_hits[GUEST_HW_SLOTS] = {0, 0, 0, 0};
+
+  int syscall_breaks[MAX_SYSCALL_BREAKS];
+  int syscall_break_count = 0;
+
+  peek_req peeks[MAX_PEEKS];
+  int peek_count = 0;
+
+  for (int i = 1; i < argc; i++) {
+    const char *a = argv[i];
+    if (i + 1 >= argc) return fail(2, "usage", a);
+    const char *v = argv[++i];
+    if (strcmp(a, "--elf") == 0) elf_path = v;
+    else if (strcmp(a, "--stdin") == 0) stdin_path = v;
+    else if (strcmp(a, "--allow-syscalls") == 0) syscalls_spec = v;
+    else if (strcmp(a, "--arg") == 0) {
+      if (guest_argc >= MAX_ARGV) return fail(2, "usage", "too many --arg values");
+      guest_argv[guest_argc++] = v;
+    } else if (strcmp(a, "--timeout-ms") == 0) {
+      if (parse_u64(v, &timeout_ms) != 0 || timeout_ms < 1) return fail(2, "usage", v);
+    } else if (strcmp(a, "--cpu-ms") == 0) {
+      if (parse_u64(v, &cpu_ms) != 0 || cpu_ms < 1) return fail(2, "usage", v);
+    } else if (strcmp(a, "--rss-bytes") == 0) {
+      if (parse_u64(v, &rss_bytes) != 0) return fail(2, "usage", v);
+    } else if (strcmp(a, "--stdout-cap") == 0) {
+      uint64_t c = 0;
+      if (parse_u64(v, &c) != 0) return fail(2, "usage", v);
+      stdout_cap = (size_t)c;
+    } else if (strcmp(a, "--stderr-cap") == 0) {
+      uint64_t c = 0;
+      if (parse_u64(v, &c) != 0) return fail(2, "usage", v);
+      stderr_cap = (size_t)c;
+    } else if (strcmp(a, "--stack-bytes") == 0) {
+      uint64_t s = 0;
+      if (parse_u64(v, &s) != 0 || s < 4096 || s > 64ULL * 1024 * 1024) return fail(2, "usage", v);
+      stack_size = (size_t)s;
+    } else if (strcmp(a, "--break-va") == 0 || strcmp(a, "--break-offset") == 0) {
+      if (hw.count >= GUEST_HW_SLOTS) return fail(2, "too-many-debug-slots", a);
+      uint64_t addr = 0, hit = 1;
+      if (parse_break_spec(v, &addr, &hit) != 0) return fail(2, "usage", v);
+      int idx = hw.count++;
+      hw.slot[idx].addr = addr;
+      hw.slot[idx].image_off = addr;
+      hw.slot[idx].kind = 1;
+      hw.slot[idx].len = 1;
+      hw.slot[idx].relative = (strcmp(a, "--break-offset") == 0) ? 1 : 0;
+      hw_target_hits[idx] = hit;
+    } else if (strcmp(a, "--watch-addr") == 0) {
+      if (hw.count >= GUEST_HW_SLOTS) return fail(2, "too-many-debug-slots", a);
+      hw_slot slot;
+      memset(&slot, 0, sizeof slot);
+      if (parse_watch_spec(v, &slot) != 0) return fail(2, "usage", v);
+      if (slot.addr % (uint64_t)slot.len != 0) return fail(2, "watch-address-unaligned", v);
+      hw.slot[hw.count++] = slot;
+    } else if (strcmp(a, "--break-syscall") == 0) {
+      if (syscall_break_count >= MAX_SYSCALL_BREAKS) return fail(2, "usage", "too many --break-syscall");
+      int nr = syscall_number(v);
+      if (nr < 0) {
+        uint64_t raw = 0;
+        if (parse_u64(v, &raw) != 0 || raw > 1024) return fail(2, "unknown-syscall", v);
+        nr = (int)raw;
+      }
+      syscall_breaks[syscall_break_count++] = nr;
+    } else if (strcmp(a, "--step-from") == 0 || strcmp(a, "--step-from-offset") == 0) {
+      if (step_from_set) return fail(2, "usage", "duplicate --step-from");
+      uint64_t addr = 0, hit = 1;
+      if (parse_break_spec(v, &addr, &hit) != 0) return fail(2, "usage", v);
+      if (hw.count >= GUEST_HW_SLOTS) return fail(2, "too-many-debug-slots", a);
+      int is_rel = (strcmp(a, "--step-from-offset") == 0) ? 1 : 0;
+      step_from_slot = hw.count++;
+      step_from_addr = addr;
+      step_from_set = 1;
+      step_from_relative = is_rel;
+      hw.slot[step_from_slot].addr = addr;
+      hw.slot[step_from_slot].image_off = addr;
+      hw.slot[step_from_slot].kind = 1;
+      hw.slot[step_from_slot].len = 1;
+      hw.slot[step_from_slot].relative = is_rel;
+      hw_target_hits[step_from_slot] = hit;
+    } else if (strcmp(a, "--max-steps") == 0) {
+      if (parse_u64(v, &max_steps) != 0 || max_steps > MAX_DEBUG_STEPS) return fail(2, "usage", v);
+    } else if (strcmp(a, "--peek") == 0) {
+      if (peek_count >= MAX_PEEKS) return fail(2, "usage", "too many --peek specs");
+      int rc = parse_peek_spec(v, &peeks[peek_count]);
+      if (rc == -2) return fail(2, "peek-too-large", v);
+      if (rc != 0) return fail(2, "usage", v);
+      peek_count++;
+    } else if (strcmp(a, "--stack-words") == 0) {
+      uint64_t w = 0;
+      if (parse_u64(v, &w) != 0 || w > MAX_STACK_WORDS) return fail(2, "usage", v);
+      stack_words_req = (size_t)w;
+    } else {
+      return fail(2, "usage", a);
+    }
+  }
+
+  if (elf_path == NULL) return fail(2, "usage", "--elf is required");
+  (void)step_from_addr;
+  (void)step_from_relative;
+
+  char bad_sc[128];
+  int sc_rc = declare_syscalls(syscalls_spec, 0, 0, bad_sc, sizeof bad_sc);
+  if (sc_rc == -2) {
+    return fail(2, "fs-isolation-unavailable", bad_sc);
+  }
+  if (sc_rc == -3) {
+    return fail(2, "multithread-unsupported", bad_sc);
+  }
+  if (sc_rc != 0) {
+    return fail(2, "unknown-syscall", bad_sc);
+  }
+
+  /* Enforce namespaces + isolated loopback netns (matching guest-exec.c).
+   * Whenever any network syscall is admitted, CLONE_NEWNET + loopback + netns limits are MANDATORY
+   * and fail closed if unavailable so the guest can never access the host network. */
+  int needs_net = declared_has_net_syscall();
+  uid_t orig_uid = getuid();
+  gid_t orig_gid = getgid();
+  unsigned long ns_flags = CLONE_NEWUSER | CLONE_NEWNS | CLONE_NEWNET | CLONE_NEWIPC | CLONE_NEWUTS | CLONE_NEWPID;
+  int namespaces = (syscall(SYS_unshare, ns_flags) == 0);
+  int id_map_ok = namespaces && (write_id_map(orig_uid, orig_gid) == 0);
+  if (needs_net) {
+    if (!namespaces || !id_map_ok || guest_net_bring_up_lo() != 0) {
+      return fail(2, "net-loopback-unavailable", "net syscalls require isolated CLONE_NEWNET loopback namespace");
+    }
+    if (guest_net_apply_netns_limits() != 0) {
+      return fail(2, "net-limits-unavailable", "failed to enforce per-netns TCP socket buffer and backlog limits");
+    }
+  }
+
+  uint8_t *elf_buf = NULL;
+  size_t elf_len = 0;
+  if (read_regular_file_bounded(elf_path, MAX_ELF_BYTES, &elf_buf, &elf_len) != 0) {
+    return fail(2, "elf-unreadable", elf_path);
+  }
+
+  uint8_t *stdin_buf = NULL;
+  size_t stdin_len = 0;
+  if (stdin_path != NULL && stdin_path[0] != '\0') {
+    if (read_regular_file_bounded(stdin_path, MAX_STDIN_BYTES, &stdin_buf, &stdin_len) != 0) {
+      free(elf_buf);
+      return fail(2, "stdin-unreadable", stdin_path);
+    }
+  }
+
+  /* Shared metadata page so child reports ELF load bias & region table before going read-only. */
+  loaded_elf *shared = (loaded_elf *)mmap(NULL, sizeof(loaded_elf), PROT_READ | PROT_WRITE,
+                                          MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+  if (shared == MAP_FAILED) {
+    free(elf_buf);
+    free(stdin_buf);
+    return fail(2, "setup", "mmap shared failed");
+  }
+  memset(shared, 0, sizeof *shared);
+
+  int in_pipe[2] = {-1, -1}, out_pipe[2] = {-1, -1}, err_pipe[2] = {-1, -1};
+  if (pipe2(in_pipe, O_CLOEXEC) != 0 || pipe2(out_pipe, O_CLOEXEC) != 0 || pipe2(err_pipe, O_CLOEXEC) != 0) {
+    return fail(2, "setup", "pipe2 failed");
+  }
+
+  pid_t child = fork();
+  if (child < 0) return fail(2, "setup", "fork failed");
+
+  if (child == 0) {
+    (void)setpgid(0, 0);
+    dup2(in_pipe[0], STDIN_FILENO);
+    dup2(out_pipe[1], STDOUT_FILENO);
+    dup2(err_pipe[1], STDERR_FILENO);
+    close(in_pipe[0]); close(in_pipe[1]);
+    close(out_pipe[0]); close(out_pipe[1]);
+    close(err_pipe[0]); close(err_pipe[1]);
+
+    free(stdin_buf);
+    stdin_buf = NULL;
+
+    /* Apply RLIMIT_CORE, RLIMIT_CPU, RLIMIT_NOFILE, and exact RLIMIT_AS = measured_baseline + budget
+     * BEFORE mapping any ELF segments (no fixed floor), and tighten again after freeing elf_buf. */
+    struct rlimit rl;
+    rl.rlim_cur = rl.rlim_max = 0;
+    (void)setrlimit(RLIMIT_CORE, &rl);
+    uint64_t cpu_secs = (cpu_ms + 999ULL) / 1000ULL;
+    if (cpu_secs < 1) cpu_secs = 1;
+    rl.rlim_cur = cpu_secs;
+    rl.rlim_max = cpu_secs + 1;
+    (void)setrlimit(RLIMIT_CPU, &rl);
+    rl.rlim_cur = rl.rlim_max = 64;
+    (void)setrlimit(RLIMIT_NOFILE, &rl);
+
+    uint64_t guest_budget = (rss_bytes > 0) ? rss_bytes : (256ULL * 1024 * 1024);
+    uint64_t min_budget = (uint64_t)stack_size + 2ULL * GUEST_PAGE_BYTES;
+    if (guest_budget < min_budget) {
+      snprintf(shared->setup_error, sizeof shared->setup_error, "memory-limit-exceeded");
+      _exit(121);
+    }
+    uint64_t baseline_vm = 0;
+    if (read_self_vm_bytes(&baseline_vm) != 0 || baseline_vm > UINT64_MAX - guest_budget) {
+      snprintf(shared->setup_error, sizeof shared->setup_error, "memory-limit-unavailable");
+      _exit(121);
+    }
+    uint64_t pre_as_lim = baseline_vm + guest_budget;
+    rl.rlim_cur = rl.rlim_max = pre_as_lim;
+    if (setrlimit(RLIMIT_AS, &rl) != 0) {
+      snprintf(shared->setup_error, sizeof shared->setup_error, "memory-limit-unavailable");
+      _exit(121);
+    }
+
+    const char *load_err = "elf-load";
+    loaded_elf le;
+    if (map_elf_in_child(elf_buf, elf_len, stack_size, guest_budget, guest_argc, guest_argv, &le, &load_err) != 0) {
+      snprintf(shared->setup_error, sizeof shared->setup_error, "%s", load_err);
+      _exit(121);
+    }
+    free(elf_buf);
+    elf_buf = NULL;
+    memcpy(shared, &le, sizeof le);
+    (void)mprotect(shared, sizeof *shared, PROT_READ);
+
+    /* Tighten RLIMIT_AS to current VmSize + remaining guest budget (never exceeding pre_as_lim). */
+    uint64_t post_vm = 0;
+    if (read_self_vm_bytes(&post_vm) == 0) {
+      uint64_t remaining = guest_budget > le.total_mapped_bytes ? (guest_budget - le.total_mapped_bytes) : 0;
+      uint64_t tight_lim = (post_vm <= UINT64_MAX - remaining) ? (post_vm + remaining) : pre_as_lim;
+      if (tight_lim < pre_as_lim) {
+        rl.rlim_cur = rl.rlim_max = tight_lim;
+        (void)setrlimit(RLIMIT_AS, &rl);
+      }
+    }
+
+    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0) _exit(122);
+    if (install_strict_landlock_deny_all() != 0) _exit(123);
+
+    if (ptrace(PTRACE_TRACEME, 0, NULL, NULL) != 0) _exit(124);
+    struct sock_fprog prog = {.len = g_filter_len, .filter = g_filter};
+    if (prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &prog) != 0) _exit(125);
+
+    enter_program(le.entry, le.sp_init);
+  }
+
+  /* Parent supervisor: start deadline BEFORE feeding stdin non-blockingly so oversized stdin
+   * (> pipe buffer) can never deadlock before the child is resumed and timed. */
+  close(in_pipe[0]);
+  close(out_pipe[1]);
+  close(err_pipe[1]);
+  (void)fcntl(in_pipe[1], F_SETFL, O_NONBLOCK);
+  (void)fcntl(out_pipe[0], F_SETFL, O_NONBLOCK);
+  (void)fcntl(err_pipe[0], F_SETFL, O_NONBLOCK);
+
+  int stdin_fd = in_pipe[1];
+  size_t stdin_sent = 0;
+  if (stdin_len == 0) {
+    close(stdin_fd);
+    stdin_fd = -1;
+  }
+
+  uint8_t *out_buf = NULL, *err_buf = NULL;
+  size_t out_len = 0, err_len = 0;
+  int out_trunc = 0, err_trunc = 0;
+
+  debug_event *events = (debug_event *)calloc(MAX_DEBUG_EVENTS, sizeof(debug_event));
+  int event_count = 0;
+  debug_step *steps = (max_steps > 0) ? (debug_step *)calloc((size_t)max_steps, sizeof(debug_step)) : NULL;
+  uint64_t step_count = 0;
+
+  uint64_t stack_words[MAX_STACK_WORDS];
+  size_t stack_words_read = 0;
+  uint64_t final_regs[GUEST_NGREGS];
+  memset(final_regs, 0, sizeof final_regs);
+  uint64_t final_pc = 0;
+  uint64_t final_sp = 0;
+  int have_regs = 0;
+
+  const char *outcome = "setup";
+  int exit_code = 0;
+  int term_sig = 0;
+  int seccomp_nr = -1;
+  int stepping = (max_steps > 0 && !step_from_set) ? 1 : 0;
+  int entered = 0;
+  loaded_elf priv_meta;
+  memset(&priv_meta, 0, sizeof priv_meta);
+  int in_syscall = 0;
+  int pending_sc_nr = -1;
+  uint64_t pending_sc_args[6] = {0};
+  int peeks_captured = 0;
+  uint64_t deadline = now_ms() + timeout_ms;
+
+  int use_syscall_trace = (syscall_break_count > 0);
+  int running = 1;
+
+  while (running) {
+    if (entered && stdin_fd >= 0 && stdin_sent < stdin_len) {
+      ssize_t wn = write(stdin_fd, stdin_buf + stdin_sent, stdin_len - stdin_sent);
+      if (wn > 0) {
+        stdin_sent += (size_t)wn;
+        if (stdin_sent >= stdin_len) {
+          close(stdin_fd);
+          stdin_fd = -1;
+        }
+      } else if (wn < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+        close(stdin_fd);
+        stdin_fd = -1;
+      }
+    }
+    int status = 0;
+    pid_t wp = waitpid(child, &status, WNOHANG);
+    if (wp == 0) {
+      drain_fd(out_pipe[0], &out_buf, &out_len, stdout_cap, &out_trunc);
+      drain_fd(err_pipe[0], &err_buf, &err_len, stderr_cap, &err_trunc);
+      if (now_ms() >= deadline) {
+        (void)kill(-child, SIGKILL);
+        (void)kill(child, SIGKILL);
+        (void)waitpid(child, &status, 0);
+        outcome = "timeout";
+        running = 0;
+        break;
+      }
+      struct timespec nap = {.tv_sec = 0, .tv_nsec = 1000000L};
+      nanosleep(&nap, NULL);
+      continue;
+    }
+    if (wp < 0) {
+      if (errno == EINTR) continue;
+      outcome = "setup";
+      break;
+    }
+
+    drain_fd(out_pipe[0], &out_buf, &out_len, stdout_cap, &out_trunc);
+    drain_fd(err_pipe[0], &err_buf, &err_len, stderr_cap, &err_trunc);
+
+    if (WIFEXITED(status)) {
+      exit_code = WEXITSTATUS(status);
+      if (!entered && exit_code >= 121 && exit_code <= 125) {
+        outcome = "setup";
+      } else {
+        outcome = "returned";
+      }
+      running = 0;
+      break;
+    }
+    if (WIFSIGNALED(status)) {
+      term_sig = WTERMSIG(status);
+      outcome = (term_sig == SIGSYS) ? "seccomp" : (term_sig == SIGXCPU ? "timeout" : "fault");
+      running = 0;
+      break;
+    }
+    if (!WIFSTOPPED(status)) continue;
+
+    int sig = WSTOPSIG(status);
+    guest_regs_t regs;
+    if (guest_get_regs(child, &regs) == 0) {
+      guest_regs_from_ptrace(&regs, final_regs);
+      final_pc = guest_reg_pc(&regs);
+      final_sp = guest_reg_sp(&regs);
+      have_regs = 1;
+    }
+
+    if (!entered && sig == SIGTRAP) {
+      entered = 1;
+      /* Snapshot and validate setup metadata into supervisor-private memory BEFORE resuming the guest,
+       * then unmap the shared page in the supervisor so post-entry mprotect/writes by the guest can
+       * never corrupt supervisor reads. */
+      if (shared != NULL) {
+        memcpy(&priv_meta, shared, sizeof priv_meta);
+        munmap(shared, sizeof *shared);
+        shared = NULL;
+      }
+      if (priv_meta.region_count < 0) priv_meta.region_count = 0;
+      if (priv_meta.region_count > MAX_REGIONS) priv_meta.region_count = MAX_REGIONS;
+      priv_meta.setup_error[sizeof priv_meta.setup_error - 1] = '\0';
+      for (int ri = 0; ri < priv_meta.region_count; ri++) {
+        priv_meta.regions[ri].name[sizeof priv_meta.regions[ri].name - 1] = '\0';
+      }
+
+      (void)ptrace(PTRACE_SETOPTIONS, child, NULL,
+                   (void *)(uintptr_t)(PTRACE_O_TRACESYSGOOD | PTRACE_O_EXITKILL));
+      if (guest_advance_past_stub_trap(child, &regs) != 0) {
+        (void)kill(-child, SIGKILL);
+        (void)waitpid(child, &status, 0);
+        outcome = "setup";
+        running = 0;
+        break;
+      }
+      /* Resolve relative ELF file-offset breakpoints against the containing executable PT_LOAD region. */
+      int offset_bad = 0;
+      for (int s = 0; s < hw.count; s++) {
+        if (hw.slot[s].relative) {
+          uint64_t foff = hw.slot[s].image_off;
+          int found = 0;
+          for (int ri = 0; ri < priv_meta.region_count; ri++) {
+            const debug_region *rg = &priv_meta.regions[ri];
+            if ((rg->prot & PROT_EXEC) == 0) continue;
+            if (foff >= rg->file_offset && foff < rg->file_offset + rg->size) {
+              hw.slot[s].addr = rg->base + (foff - rg->file_offset);
+              hw.slot[s].relative = 0;
+              found = 1;
+              break;
+            }
+          }
+          if (!found) {
+            offset_bad = 1;
+            break;
+          }
+        }
+      }
+      if (offset_bad) {
+        (void)kill(-child, SIGKILL);
+        (void)waitpid(child, &status, 0);
+        outcome = "setup";
+        running = 0;
+        break;
+      }
+      if (hw.count > 0) {
+        int armed = 0;
+        if (guest_arm_debug_regs(child, &hw, &armed) != 0) {
+          (void)kill(-child, SIGKILL);
+          (void)waitpid(child, &status, 0);
+          outcome = "setup";
+          running = 0;
+          break;
+        }
+      }
+      /* Step past stub jump into actual guest entry. */
+      (void)ptrace(stepping ? PTRACE_SINGLESTEP : (use_syscall_trace ? PTRACE_SYSCALL : PTRACE_CONT),
+                   child, NULL, NULL);
+      continue;
+    }
+
+    if (sig == (SIGTRAP | 0x80)) {
+      /* Syscall entry / exit stop */
+      if (!in_syscall) {
+        in_syscall = 1;
+        pending_sc_nr = (int)guest_reg_syscall_nr(&regs);
+#ifdef __x86_64__
+        pending_sc_args[0] = (uint64_t)regs.rdi;
+        pending_sc_args[1] = (uint64_t)regs.rsi;
+        pending_sc_args[2] = (uint64_t)regs.rdx;
+        pending_sc_args[3] = (uint64_t)regs.r10;
+        pending_sc_args[4] = (uint64_t)regs.r8;
+        pending_sc_args[5] = (uint64_t)regs.r9;
+#elif defined(__aarch64__)
+        for (int k = 0; k < 6; k++) pending_sc_args[k] = (uint64_t)regs.regs[k];
+#endif
+      } else {
+        in_syscall = 0;
+        int matched = 0;
+        for (int k = 0; k < syscall_break_count; k++) {
+          if (syscall_breaks[k] == pending_sc_nr) { matched = 1; break; }
+        }
+        if (matched && event_count < MAX_DEBUG_EVENTS) {
+          debug_event *ev = &events[event_count++];
+          snprintf(ev->kind, sizeof ev->kind, "syscall");
+          ev->pc = final_pc;
+          ev->sp = final_sp;
+          ev->slot = -1;
+          ev->hit_count = 1;
+          ev->syscall_nr = pending_sc_nr;
+          memcpy(ev->args, pending_sc_args, sizeof pending_sc_args);
+          ev->ret_val = (int64_t)guest_reg_ret(&regs);
+          if (!peeks_captured && peek_count > 0) {
+            for (int p = 0; p < peek_count; p++) {
+              peeks[p].read_len = peek_guest_bytes(child, peeks[p].addr, peeks[p].data, peeks[p].len);
+            }
+            peeks_captured = 1;
+          }
+        }
+      }
+      (void)ptrace(stepping ? PTRACE_SINGLESTEP : PTRACE_SYSCALL, child, NULL, NULL);
+      continue;
+    }
+
+    if (sig == SIGSYS) {
+      seccomp_nr = (int)guest_reg_syscall_nr(&regs);
+      term_sig = SIGSYS;
+      outcome = "seccomp";
+      if (stack_words_req > 0 && final_sp != 0) {
+        size_t got = peek_guest_bytes(child, final_sp, (uint8_t *)stack_words, stack_words_req * 8);
+        stack_words_read = got / 8;
+      }
+      (void)kill(-child, SIGKILL);
+      (void)waitpid(child, &status, 0);
+      running = 0;
+      break;
+    }
+
+    if (sig == SIGTRAP) {
+      uint64_t hw_status = 0;
+      int any_hw = 0;
+      if (hw.count > 0 && guest_read_and_clear_hw_status(child, &hw, final_pc, &hw_status) &&
+          guest_hw_status_has_hit(hw_status)) {
+        int any_exec_hit = 0;
+        for (int s = 0; s < hw.count; s++) {
+          if (!guest_hw_slot_hit(hw_status, s)) continue;
+          any_hw = 1;
+          hw_seen_hits[s]++;
+          if (hw.slot[s].kind == 1) any_exec_hit = 1;
+          if (hw_seen_hits[s] >= hw_target_hits[s]) {
+            if (event_count < MAX_DEBUG_EVENTS) {
+              debug_event *ev = &events[event_count++];
+              snprintf(ev->kind, sizeof ev->kind, hw.slot[s].kind == 1 ? "breakpoint" : "watchpoint");
+              ev->pc = final_pc;
+              ev->sp = final_sp;
+              ev->slot = s;
+              ev->hit_count = hw_seen_hits[s];
+              ev->syscall_nr = -1;
+            }
+            if (!peeks_captured && peek_count > 0) {
+              for (int p = 0; p < peek_count; p++) {
+                peeks[p].read_len = peek_guest_bytes(child, peeks[p].addr, peeks[p].data, peeks[p].len);
+              }
+              peeks_captured = 1;
+            }
+            if (stack_words_req > 0 && final_sp != 0 && stack_words_read == 0) {
+              size_t got = peek_guest_bytes(child, final_sp, (uint8_t *)stack_words, stack_words_req * 8);
+              stack_words_read = got / 8;
+            }
+            if (s == step_from_slot && max_steps > 0) {
+              stepping = 1;
+            }
+          }
+        }
+        if (any_exec_hit) {
+#if GUEST_HW_NEEDS_STEP_REARM
+          (void)guest_disarm_debug_regs(child, &hw, 0);
+          if (ptrace(PTRACE_SINGLESTEP, child, NULL, NULL) == 0) {
+            int st2 = 0;
+            if (waitpid(child, &st2, 0) > 0 && WIFSTOPPED(st2)) {
+              int rearmed = 0;
+              (void)guest_arm_debug_regs(child, &hw, &rearmed);
+            }
+          }
+#else
+          guest_resume_after_hw_bp(child, &regs);
+#endif
+        }
+      }
+
+      if (stepping && (!any_hw || step_from_slot >= 0)) {
+        if (steps != NULL && step_count < max_steps) {
+          steps[step_count].pc = final_pc;
+          memcpy(steps[step_count].regs, final_regs, sizeof final_regs);
+          step_count++;
+        }
+        if (step_count >= max_steps) {
+          stepping = 0;
+        }
+      }
+
+      (void)ptrace(stepping ? PTRACE_SINGLESTEP : (use_syscall_trace ? PTRACE_SYSCALL : PTRACE_CONT),
+                   child, NULL, NULL);
+      continue;
+    }
+
+    if (sig == SIGSEGV || sig == SIGBUS || sig == SIGILL || sig == SIGFPE || sig == SIGABRT) {
+      term_sig = sig;
+      outcome = "fault";
+      if (!peeks_captured && peek_count > 0) {
+        for (int p = 0; p < peek_count; p++) {
+          peeks[p].read_len = peek_guest_bytes(child, peeks[p].addr, peeks[p].data, peeks[p].len);
+        }
+        peeks_captured = 1;
+      }
+      if (stack_words_req > 0 && final_sp != 0) {
+        size_t got = peek_guest_bytes(child, final_sp, (uint8_t *)stack_words, stack_words_req * 8);
+        stack_words_read = got / 8;
+      }
+      (void)kill(-child, SIGKILL);
+      (void)waitpid(child, &status, 0);
+      running = 0;
+      break;
+    }
+
+    if (sig == SIGXCPU) {
+      term_sig = sig;
+      outcome = "timeout";
+      (void)kill(-child, SIGKILL);
+      (void)waitpid(child, &status, 0);
+      running = 0;
+      break;
+    }
+
+    (void)ptrace(stepping ? PTRACE_SINGLESTEP : (use_syscall_trace ? PTRACE_SYSCALL : PTRACE_CONT),
+                 child, NULL, (void *)(uintptr_t)sig);
+  }
+
+  if (stdin_fd >= 0) close(stdin_fd);
+  drain_fd(out_pipe[0], &out_buf, &out_len, stdout_cap, &out_trunc);
+  drain_fd(err_pipe[0], &err_buf, &err_len, stderr_cap, &err_trunc);
+  close(out_pipe[0]);
+  close(err_pipe[0]);
+
+  if (shared != NULL) {
+    /* Child exited before reaching entry trap; snapshot setup_error safely and unmap. */
+    memcpy(&priv_meta, shared, sizeof priv_meta);
+    munmap(shared, sizeof *shared);
+    shared = NULL;
+    if (priv_meta.region_count < 0) priv_meta.region_count = 0;
+    if (priv_meta.region_count > MAX_REGIONS) priv_meta.region_count = MAX_REGIONS;
+    priv_meta.setup_error[sizeof priv_meta.setup_error - 1] = '\0';
+    for (int ri = 0; ri < priv_meta.region_count; ri++) {
+      priv_meta.regions[ri].name[sizeof priv_meta.regions[ri].name - 1] = '\0';
+    }
+  }
+
+  if (strcmp(outcome, "setup") == 0 && priv_meta.setup_error[0] != '\0') {
+    int rc = fail(2, priv_meta.setup_error, "guest setup failed");
+    free(events); free(steps); free(out_buf); free(err_buf); free(elf_buf); free(stdin_buf);
+    return rc;
+  }
+
+  /* Emit structured JSON result */
+  int ok = (strcmp(outcome, "returned") == 0);
+  printf("{\"ok\":%s,\"arch\":\"%s\",\"outcome\":\"%s\",\"exitCode\":%d,\"signal\":%d",
+         ok ? "true" : "false", GUEST_ARCH_NAME, outcome, exit_code, term_sig);
+  if (seccomp_nr >= 0) {
+    printf(",\"seccompSyscall\":%d,\"seccompSyscallName\":", seccomp_nr);
+    json_str(syscall_name_by_nr(seccomp_nr));
+  } else {
+    fputs(",\"seccompSyscall\":null,\"seccompSyscallName\":null", stdout);
+  }
+  printf(",\"loadBias\":\"0x%" PRIx64 "\",\"entry\":\"0x%" PRIx64 "\"", priv_meta.load_bias, priv_meta.entry);
+  fputs(",\"stdoutHex\":", stdout); json_hex(out_buf, out_len);
+  fputs(",\"stderrHex\":", stdout); json_hex(err_buf, err_len);
+  printf(",\"stdoutTruncated\":%s,\"stderrTruncated\":%s", out_trunc ? "true" : "false", err_trunc ? "true" : "false");
+
+  fputs(",\"regions\":[", stdout);
+  for (int i = 0; i < priv_meta.region_count; i++) {
+    const debug_region *r = &priv_meta.regions[i];
+    if (i > 0) putchar(',');
+    printf("{\"name\":");
+    json_str(r->name);
+    printf(",\"base\":\"0x%" PRIx64 "\",\"size\":%" PRIu64 ",\"fileOffset\":%" PRIu64 ",\"read\":%s,\"write\":%s,\"exec\":%s}",
+           r->base, r->size, r->file_offset,
+           (r->prot & PROT_READ) ? "true" : "false",
+           (r->prot & PROT_WRITE) ? "true" : "false",
+           (r->prot & PROT_EXEC) ? "true" : "false");
+  }
+  fputs("]", stdout);
+
+  if (have_regs) {
+    printf(",\"pc\":\"0x%" PRIx64 "\",\"sp\":\"0x%" PRIx64 "\",\"regs\":{", final_pc, final_sp);
+    for (int i = 0; i < GUEST_NGREGS; i++) {
+      if (i > 0) putchar(',');
+      printf("\"%s\":\"0x%" PRIx64 "\"", REG_NAMES[i], final_regs[i]);
+    }
+    putchar('}');
+  } else {
+    fputs(",\"pc\":null,\"sp\":null,\"regs\":null", stdout);
+  }
+
+  fputs(",\"events\":[", stdout);
+  for (int i = 0; i < event_count; i++) {
+    const debug_event *ev = &events[i];
+    if (i > 0) putchar(',');
+    printf("{\"kind\":");
+    json_str(ev->kind);
+    printf(",\"pc\":\"0x%" PRIx64 "\",\"sp\":\"0x%" PRIx64 "\",\"slot\":%d,\"hitCount\":%" PRIu64,
+           ev->pc, ev->sp, ev->slot, ev->hit_count);
+    if (ev->syscall_nr >= 0) {
+      printf(",\"syscall\":%d,\"syscallName\":", ev->syscall_nr);
+      json_str(syscall_name_by_nr(ev->syscall_nr));
+      printf(",\"args\":[\"0x%" PRIx64 "\",\"0x%" PRIx64 "\",\"0x%" PRIx64 "\",\"0x%" PRIx64 "\",\"0x%" PRIx64 "\",\"0x%" PRIx64 "\"],\"ret\":%" PRId64,
+             ev->args[0], ev->args[1], ev->args[2], ev->args[3], ev->args[4], ev->args[5], ev->ret_val);
+    }
+    putchar('}');
+  }
+  fputs("]", stdout);
+
+  fputs(",\"peeks\":[", stdout);
+  for (int i = 0; i < peek_count; i++) {
+    if (i > 0) putchar(',');
+    printf("{\"addr\":\"0x%" PRIx64 "\",\"requested\":%zu,\"bytesHex\":", peeks[i].addr, peeks[i].len);
+    json_hex(peeks[i].data, peeks[i].read_len);
+    putchar('}');
+  }
+  fputs("]", stdout);
+
+  fputs(",\"stackWords\":[", stdout);
+  for (size_t i = 0; i < stack_words_read; i++) {
+    if (i > 0) putchar(',');
+    printf("\"0x%" PRIx64 "\"", stack_words[i]);
+  }
+  fputs("]", stdout);
+
+  fputs(",\"steps\":[", stdout);
+  for (uint64_t i = 0; i < step_count; i++) {
+    if (i > 0) putchar(',');
+    printf("{\"pc\":\"0x%" PRIx64 "\"", steps[i].pc);
+    for (int r = 0; r < GUEST_NGREGS; r++) {
+      printf(",\"%s\":\"0x%" PRIx64 "\"", REG_NAMES[r], steps[i].regs[r]);
+    }
+    putchar('}');
+  }
+  fputs("]}\n", stdout);
+
+  free(events);
+  free(steps);
+  free(out_buf);
+  free(err_buf);
+  free(elf_buf);
+  free(stdin_buf);
+  return ok ? 0 : 1;
+}
