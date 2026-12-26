@@ -8,6 +8,7 @@
 import { sliceHex } from "../verify/bytes.ts";
 import { splitComment } from "../verify/parse-hex.ts";
 import { analyzeHexText } from "./analyze.ts";
+import type { WasmFeatureSet } from "../wasm/types.ts";
 import { parseNonNegativeOffset } from "./parse.ts";
 import { estimateTokens } from "./tokens.ts";
 import type {
@@ -108,8 +109,9 @@ export function sliceHexText(
   file: string,
   target: HexIndexArchId,
   options: SliceOptions,
+  wasmFeatures?: WasmFeatureSet,
 ): SliceResult {
-  const analyzedRes = analyzeHexText(text, file, target, options.base);
+  const analyzedRes = analyzeHexText(text, file, target, options.base, undefined, wasmFeatures);
   if (analyzedRes.ok === false) {
     return analyzedRes;
   }

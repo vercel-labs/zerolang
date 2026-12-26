@@ -79,9 +79,11 @@ import {
 } from "./validate.ts";
 import {
   checkWasmModuleMatchesContract,
+  contractWasmFeatures,
   deriveWasmEntryPrecondition,
   intersectWasmProfileWithContract,
 } from "./wasm-contract.ts";
+import { normalizeWasmFeatures, wasmFeatureList, type WasmFeatureSet } from "../wasm/types.ts";
 import { runWasmPublicCases } from "./wasm-cases.ts";
 import { decodeWasmModule } from "../wasm/decode.ts";
 import { wasmProfileById } from "../wasm/targets.ts";
@@ -7305,6 +7307,7 @@ export type CatalogVerifyWithSourceResult = {
 export function verifyCatalogBundleWithSource(
   dirPath: string,
   runCases: boolean = true,
+  authorizedWasmFeatures?: WasmFeatureSet,
 ): CatalogVerifyWithSourceResult {
   const validated = validateBundleDir(dirPath);
   if (validated.ok === false) {
@@ -7355,7 +7358,23 @@ export function verifyCatalogBundleWithSource(
       return { report: fail("contract-violation", effProfileRes.message, wc.id, wc.version), source: null };
     }
     const effectiveProfile = effProfileRes.profile;
-    const modVal = validateWasmModuleBytes(bytes, { profile: effectiveProfile });
+    const contractFeatures = contractWasmFeatures(wc);
+    const callerFeatures = normalizeWasmFeatures(authorizedWasmFeatures);
+    const missingFeatures: string[] = [];
+    if (contractFeatures.tailCall && !callerFeatures.tailCall) missingFeatures.push("tail-call");
+    if (contractFeatures.relaxedSimd && !callerFeatures.relaxedSimd) missingFeatures.push("relaxed-simd");
+    if (missingFeatures.length > 0) {
+      return {
+        report: fail(
+          "wasm-feature-unauthorized",
+          `catalog routine ${wc.id}@${wc.version} requires --wasm-features ${missingFeatures.join(",")} (declared in contract.wasm_features)`,
+          wc.id,
+          wc.version,
+        ),
+        source: null,
+      };
+    }
+    const modVal = validateWasmModuleBytes(bytes, { profile: effectiveProfile, features: contractFeatures });
     if (modVal.ok === false) {
       return { report: fail(modVal.code, modVal.message, wc.id, wc.version), source: null };
     }
@@ -7363,6 +7382,7 @@ export function verifyCatalogBundleWithSource(
       simd: effectiveProfile.simd,
       memory64: effectiveProfile.memory.addressType === "i64",
       threads: effectiveProfile.threads === true,
+      features: contractFeatures,
       skipBytesHex: true,
     });
     if (decodedMod.ok === false) {
@@ -7374,9 +7394,25 @@ export function verifyCatalogBundleWithSource(
       workerOnly: wc.worker_only,
       entryAbiPrecondition,
       entryExportName: wc.export,
+      features: contractFeatures,
     });
     if (leafVer.ok === false) {
       return { report: fail(leafVer.code, leafVer.message, wc.id, wc.version), source: null };
+    }
+    if (
+      wasmFeatureList(contractFeatures).length > 0 &&
+      contractFeatures.tailCall &&
+      leafVer.facts?.usesTailCalls !== true
+    ) {
+      return {
+        report: fail(
+          "contract-violation",
+          `contract declares wasm_features ["tail-call"] but module contains no tail-call instructions`,
+          wc.id,
+          wc.version,
+        ),
+        source: null,
+      };
     }
     const contractMatch = checkWasmModuleMatchesContract(decodedMod.module, wc, leafVer.facts);
     if (contractMatch.ok === false) {
@@ -7479,8 +7515,12 @@ export function verifyCatalogBundleWithSource(
 }
 
 /** Runs full fail-closed static verification of a catalog bundle directory against its contract. */
-export function verifyCatalogBundle(dirPath: string, runCases: boolean = true): CatalogVerifyReport {
-  return verifyCatalogBundleWithSource(dirPath, runCases).report;
+export function verifyCatalogBundle(
+  dirPath: string,
+  runCases: boolean = true,
+  authorizedWasmFeatures?: WasmFeatureSet,
+): CatalogVerifyReport {
+  return verifyCatalogBundleWithSource(dirPath, runCases, authorizedWasmFeatures).report;
 }
 
 /**
