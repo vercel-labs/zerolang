@@ -437,6 +437,7 @@ const CATALOG_REFUSALS: { id: string; code: string }[] = [
   /* The geom bundles declare the SIMD profile, so the v1 leaf profile refuses them.
    * `zero catalog verify` proves them against their own contract. */
   { id: "geom-arm64/mesh_aabb", code: "non-monotone-back-edge" },
+  { id: "geom-arm64/mesh_smooth_normals", code: "non-monotone-back-edge" },
   { id: "geom-arm64/mesh_tangents_accum", code: "non-monotone-back-edge" },
   { id: "geom-arm64/mesh_tangents_ortho", code: "non-monotone-back-edge" },
   { id: "geom/bvh_build_sah", code: "capacity-overflow" },

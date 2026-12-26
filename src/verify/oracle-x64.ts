@@ -2035,20 +2035,33 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
   return fail(cur, offset, "form " + layout + " is not implemented");
 }
 
+export type OracleDecodeOneResult = { ok: true; insn: OracleInsn } | OracleDecodeFailure;
+
+/** Decodes a single x86-64 instruction at `offset` inside `bytes` using the independent oracle decoder. */
+export function decodeOneWithOracle(bytes: readonly number[], offset: number = 0): OracleDecodeOneResult {
+  if (!Number.isInteger(offset) || offset < 0 || offset >= bytes.length) {
+    return { ok: false, offset, bytesHex: "", message: "offset out of range" };
+  }
+  const result = decodeAt(bytes, offset);
+  if (result.ok === false) {
+    return result;
+  }
+  if (result.insn.length <= 0) {
+    return { ok: false, offset, bytesHex: sliceHex(bytes, offset, offset + 8), message: "zero-length instruction" };
+  }
+  return result;
+}
+
 export function decodeWithOracle(bytes: readonly number[]): OracleDecodeResult {
   const insns: OracleInsn[] = [];
   let offset = 0;
   while (offset < bytes.length) {
-    const result = decodeAt(bytes, offset);
+    const result = decodeOneWithOracle(bytes, offset);
     if (result.ok === false) {
       return result;
     }
-    const insn = result.insn;
-    if (insn.length <= 0) {
-      return { ok: false, offset, bytesHex: sliceHex(bytes, offset, offset + 8), message: "zero-length instruction" };
-    }
-    insns.push(insn);
-    offset += insn.length;
+    insns.push(result.insn);
+    offset += result.insn.length;
   }
   return { ok: true, insns };
 }

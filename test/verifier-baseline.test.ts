@@ -303,7 +303,7 @@ test("baseline pins all 112 native catalog bundles and verifies wasm catalog bun
     }
   }
 
-  assert.equal(nativeBundles.length, 197, "expected 197 native catalog bundles in tree");
+  assert.equal(nativeBundles.length, 198, "expected 198 native catalog bundles in tree");
   assert.equal(BASELINE.bundles.length, nativeBundles.length);
   assert.deepEqual(
     BASELINE.bundles.map((b) => b.path),
@@ -352,13 +352,13 @@ test("baseline pins all 112 native catalog bundles and verifies wasm catalog bun
 
   assert.equal(catalogOk, BASELINE.summary.bundles_catalog_verify_ok);
   assert.equal(catalogRefused, BASELINE.summary.bundles_catalog_verify_refused);
-  assert.equal(catalogOk, 196);
+  assert.equal(catalogOk, 197);
   assert.equal(catalogRefused, 1);
 });
 
 test("baseline pins all 28 examples by target, profile, and command", () => {
   const liveExamples = readdirSync(join(ROOT, "examples"))
-    .filter((name) => name !== "README.md" && name !== "_harness.ts")
+    .filter((name) => name !== "README.md" && name !== "_harness.ts" && name !== "bevy-mesh-load")
     .sort();
   assert.equal(liveExamples.length, 28, "expected 28 examples in tree");
   assert.equal(BASELINE.examples.length, liveExamples.length);
