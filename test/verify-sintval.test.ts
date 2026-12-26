@@ -277,4 +277,37 @@ test("catalog verifier never prunes live 64-bit cmp/test branches on negative or
   const rTest = verifyContractBytes(mkContract(test64NeNegative), test64NeNegative);
   assert.equal(rTest.ok, false, "64-bit test ne on negative interval must not clamp lo=1 and prune live OOB path");
   assert.equal(rTest.code, "illegal-memory-access");
+
+  // 4. Tracked negative 64-bit interval `[-2, -2]` via `xor eax, eax; sub rax, 2; test rax, rax; je done; <OOB>`.
+  //    On `ne`, `rax` is guaranteed nonzero (-2), so the fallthrough MUST stay live and catch the OOB read.
+  const test64NeTrackedNegative = [
+    0x31, 0xc0,                               // 00: xor eax, eax
+    0x48, 0x83, 0xe8, 0x02,                   // 02: sub rax, 2  -> [-2, -2]
+    0x48, 0x85, 0xc0,                         // 06: test rax, rax
+    0x74, 0x07,                               // 09: je +7 (-> 12)
+    0x0f, 0xb6, 0x87, 0x00, 0x00, 0x01, 0x00, // 0b: movzx eax, byte [rdi + 0x10000] (OOB!)
+    0xc3,                                     // 12: ret
+  ];
+  const rTrackedNeg = verifyContractBytes(mkContract(test64NeTrackedNegative), test64NeTrackedNegative);
+  assert.equal(rTrackedNeg.ok, false, "64-bit nonzero refinement must not prune live negative [-2, -2] path");
+  assert.equal(rTrackedNeg.code, "illegal-memory-access");
+
+  // 5. Tracked signed 64-bit interval `[-2, 2]` spanning zero: `test rax, rax; je done` must NOT
+  //    refine `ne` to `[1, 2]` (nonzero does not imply positive), or `[rdi + rax]` would miss the rax=-2 underflow!
+  const test64NeSpanningZero = [
+    0x48, 0x83, 0xfe, 0x10,                   // 00: cmp rsi, 16
+    0x72, 0x1a,                               // 04: jb +26 (-> 20)
+    0x31, 0xc0,                               // 06: xor eax, eax
+    0x48, 0x83, 0xe8, 0x02,                   // 08: sub rax, 2  -> [-2, -2]
+    0x48, 0x83, 0xfe, 0x20,                   // 0c: cmp rsi, 32
+    0x72, 0x05,                               // 10: jb +5 (-> 17)
+    0xb8, 0x02, 0x00, 0x00, 0x00,             // 12: mov eax, 2  -> [2, 2]
+    0x48, 0x85, 0xc0,                         // 17: test rax, rax (rax in [-2, 2])
+    0x74, 0x04,                               // 1a: je +4 (-> 20)
+    0x0f, 0xb6, 0x04, 0x07,                   // 1c: movzx eax, byte [rdi + rax] (OOB underflow when rax=-2!)
+    0xc3,                                     // 20: ret
+  ];
+  const rSpanning = verifyContractBytes(mkContract(test64NeSpanningZero), test64NeSpanningZero);
+  assert.equal(rSpanning.ok, false, "64-bit nonzero refinement on [-2, 2] must not imply positive [1, 2]");
+  assert.equal(rSpanning.code, "illegal-memory-access");
 });
