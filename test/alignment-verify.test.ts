@@ -387,7 +387,7 @@ test("cross-engine alignment parity holds across all zerolang-simd-v1 catalog bu
       assert.equal(catRep.ok, true, `${b.path}: leaf passed but catalog failed (${catRep.code})`);
     }
   }
-  assert.ok(simdCount >= 42, `expected >= 42 zerolang-simd-v1 bundles, checked ${simdCount}`);
+  assert.ok(simdCount >= 49, `expected >= 49 zerolang-simd-v1 bundles, checked ${simdCount}`);
   assert.ok(threeEngineParityCount >= 31, `expected >= 31 three-engine parity bundles, got ${threeEngineParityCount}`);
 });
 
