@@ -1,0 +1,157 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+
+import {
+  analyzeSchedEvents,
+  parseSchedTrace,
+  SCHED_PROFILE_SCHEMA,
+  SCHED_TRACE_JSON_SCHEMA,
+} from "../src/profile/sched-diag.ts";
+
+test("sched-diag: catches two workers contending on one core in perf script trace", () => {
+  // worker-0 (tid 2001) and worker-1 (tid 2002) both land on core 2:
+  //   t=10.000000s: swapper -> worker-0 on [002]
+  //   t=10.000500s: worker-1 wakes up targeting core 2
+  //   t=10.003000s: worker-0 is preempted (prev_state=R) by worker-1 on [002] -> 2.5 ms wait stall for worker-1!
+  //   t=10.005000s: worker-1 sleeps (prev_state=S), worker-0 resumes on [002] -> 2.0 ms wait stall for worker-0!
+  //   t=10.006000s: worker-0 sleeps (prev_state=S) -> swapper
+  const trace = [
+    "# captured with perf sched record && perf script",
+    "swapper     0 [002] 10.000000: sched:sched_switch: prev_comm=swapper/2 prev_pid=0 prev_prio=120 prev_state=R ==> next_comm=worker-0 next_pid=2001 next_prio=120",
+    "worker-0 2001 [002] 10.000500: sched:sched_wakeup: comm=worker-1 pid=2002 prio=120 success=1 target_cpu=002",
+    "worker-0 2001 [002] 10.003000: sched:sched_switch: prev_comm=worker-0 prev_pid=2001 prev_prio=120 prev_state=R ==> next_comm=worker-1 next_pid=2002 next_prio=120",
+    "worker-1 2002 [002] 10.005000: sched:sched_switch: prev_comm=worker-1 prev_pid=2002 prev_prio=120 prev_state=S ==> next_comm=worker-0 next_pid=2001 next_prio=120",
+    "worker-0 2001 [002] 10.006000: sched:sched_switch: prev_comm=worker-0 prev_pid=2001 prev_prio=120 prev_state=S ==> next_comm=swapper/2 next_pid=0 next_prio=120",
+    "",
+  ].join("\n");
+
+  const parsed = parseSchedTrace(trace);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+  assert.equal(parsed.format, "perf-script");
+
+  const report = analyzeSchedEvents(parsed.events, parsed.format, { stallThresholdUs: 1000 });
+  assert.equal(report.schema, SCHED_PROFILE_SCHEMA);
+  assert.equal(report.has_same_core_collision, true);
+  assert.equal(report.worker_count, 2);
+  assert.equal(report.core_count, 1);
+
+  const w0 = report.workers.find((w) => w.tid === 2001);
+  const w1 = report.workers.find((w) => w.tid === 2002);
+  assert.ok(w0 !== undefined && w1 !== undefined);
+  assert.equal(w0.run_ns, 4_000_000);
+  assert.equal(w0.wait_ns, 2_000_000);
+  assert.equal(w0.preemptions, 1);
+  assert.equal(w0.primary_core, 2);
+
+  assert.equal(w1.run_ns, 2_000_000);
+  assert.equal(w1.wait_ns, 2_500_000);
+  assert.equal(w1.max_wait_ns, 2_500_000);
+  assert.equal(w1.stall_count, 1);
+  assert.equal(w1.primary_core, 2);
+
+  assert.equal(report.core_collisions.length, 1);
+  const col = report.core_collisions[0]!;
+  assert.equal(col.core, 2);
+  assert.equal(col.worker_a_tid, 2001);
+  assert.equal(col.worker_b_tid, 2002);
+  assert.equal(col.collisions, 2);
+  assert.equal(col.preemptions, 1);
+  assert.equal(col.contention_ns, 4_500_000);
+  assert.ok(report.warnings.some((w) => w.code === "two-workers-same-core" && w.core === 2));
+  assert.ok(report.warnings.some((w) => w.code === "runqueue-stall"));
+});
+
+test("sched-diag: pinned multi-core workers on separate cores report zero collisions", () => {
+  const trace = [
+    "swapper     0 [000] 20.000000: sched:sched_wakeup: comm=worker-0 pid=3001 prio=120 target_cpu=000",
+    "swapper     0 [001] 20.000000: sched:sched_wakeup: comm=worker-1 pid=3002 prio=120 target_cpu=001",
+    "swapper     0 [000] 20.000010: sched:sched_switch: prev_comm=swapper/0 prev_pid=0 prev_state=R ==> next_comm=worker-0 next_pid=3001",
+    "swapper     0 [001] 20.000010: sched:sched_switch: prev_comm=swapper/1 prev_pid=0 prev_state=R ==> next_comm=worker-1 next_pid=3002",
+    "worker-0 3001 [000] 20.004010: sched:sched_switch: prev_comm=worker-0 prev_pid=3001 prev_state=S ==> next_comm=swapper/0 next_pid=0",
+    "worker-1 3002 [001] 20.004010: sched:sched_switch: prev_comm=worker-1 prev_pid=3002 prev_state=S ==> next_comm=swapper/1 next_pid=0",
+  ].join("\n");
+
+  const parsed = parseSchedTrace(trace);
+  assert.equal(parsed.ok, true);
+  if (!parsed.ok) return;
+
+  const report = analyzeSchedEvents(parsed.events, parsed.format);
+  assert.equal(report.has_same_core_collision, false);
+  assert.equal(report.core_collisions.length, 0);
+  assert.equal(report.warnings.length, 0);
+  assert.equal(report.cores.length, 2);
+  const w0 = report.workers.find((w) => w.tid === 3001)!;
+  const w1 = report.workers.find((w) => w.tid === 3002)!;
+  assert.equal(w0.primary_core, 0);
+  assert.equal(w1.primary_core, 1);
+  assert.equal(w0.run_ns, 4_000_000);
+  assert.equal(w1.run_ns, 4_000_000);
+});
+
+test("sched-diag: CLI zero profile --sched-input supports JSON trace, worker filter, migrations, and negative controls", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zero-sched-"));
+  try {
+    const tracePath = join(dir, "sched.json");
+    const jsonTrace = {
+      schema: SCHED_TRACE_JSON_SCHEMA,
+      events: [
+        { ts_ns: 1000, cpu: 1, event: "wakeup", pid: 4001, comm: "render-w0", target_cpu: 1 },
+        { ts_ns: 1100, cpu: 1, event: "switch", prev_pid: 0, prev_comm: "swapper/1", prev_state: "R", next_pid: 4001, next_comm: "render-w0" },
+        { ts_ns: 5100, cpu: 1, event: "switch", prev_pid: 4001, prev_comm: "render-w0", prev_state: "S", next_pid: 0, next_comm: "swapper/1" },
+        { ts_ns: 6000, cpu: 1, event: "migrate", pid: 4001, comm: "render-w0", orig_cpu: 1, dest_cpu: 3 },
+        { ts_ns: 6100, cpu: 3, event: "wakeup", pid: 4001, comm: "render-w0", target_cpu: 3 },
+        { ts_ns: 6200, cpu: 3, event: "switch", prev_pid: 0, prev_comm: "swapper/3", prev_state: "R", next_pid: 4001, next_comm: "render-w0" },
+        { ts_ns: 9200, cpu: 3, event: "switch", prev_pid: 4001, prev_comm: "render-w0", prev_state: "S", next_pid: 0, next_comm: "swapper/3" },
+        { ts_ns: 9300, cpu: 0, event: "switch", prev_pid: 0, prev_comm: "swapper/0", prev_state: "R", next_pid: 9999, next_comm: "bg-noise" },
+      ],
+    };
+    writeFileSync(tracePath, JSON.stringify(jsonTrace));
+
+    const res = spawnSync(
+      process.execPath,
+      ["src/cli.ts", "profile", "--sched-input", tracePath, "--worker-filter", "render", "--stall-threshold-us", "50", "--json"],
+      { encoding: "utf8" },
+    );
+    assert.equal(res.status, 0, res.stderr);
+    const out = JSON.parse(res.stdout) as {
+      ok: boolean;
+      worker_count: number;
+      workers: Array<{ tid: number; run_ns: number; migrations: number; cores_used: Array<{ core: number }> }>;
+    };
+    assert.equal(out.ok, true);
+    assert.equal(out.worker_count, 1, "worker-filter should exclude bg-noise");
+    assert.equal(out.workers[0]!.tid, 4001);
+    assert.equal(out.workers[0]!.run_ns, 7000);
+    assert.equal(out.workers[0]!.migrations, 1);
+    assert.deepEqual(out.workers[0]!.cores_used.map((c) => c.core), [1, 3]);
+
+    // Negative control 1: symlink rejected
+    const linkPath = join(dir, "sched-link.json");
+    symlinkSync(tracePath, linkPath);
+    const linkRes = spawnSync(process.execPath, ["src/cli.ts", "profile", "--sched-input", linkPath, "--json"], {
+      encoding: "utf8",
+    });
+    assert.notEqual(linkRes.status, 0, "symlinked trace path must be rejected");
+
+    // Negative control 2: empty trace rejected
+    const emptyPath = join(dir, "empty.txt");
+    writeFileSync(emptyPath, "# comment only\n");
+    const emptyRes = spawnSync(process.execPath, ["src/cli.ts", "profile", "--sched-input", emptyPath, "--json"], {
+      encoding: "utf8",
+    });
+    assert.equal(emptyRes.status, 1);
+    assert.equal((JSON.parse(emptyRes.stdout) as { code: string }).code, "sched-empty");
+
+    // Negative control 3: malformed sched_switch rejected
+    const badParsed = parseSchedTrace("w 1 [000] 1.000: sched:sched_switch: prev_comm=a next_comm=b\n");
+    assert.equal(badParsed.ok, false);
+    if (!badParsed.ok) assert.equal(badParsed.code, "sched-invalid");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
