@@ -1,0 +1,790 @@
+/**
+ * P4.3b 3-architecture floating-point SMT lowering tests:
+ *  - WebAssembly 2.0 scalar FP (68 core + 8 saturating trunc) & Fixed-Width SIMD128 FP (58 ops -> 236/236 total)
+ *  - x86-64 SSE/SSE2 scalar & packed FP (addss/addsd/mulsd/minsd/addps, exact x86 minsd semantics, MXCSR assumptions)
+ *  - AArch64 scalar & NEON FP (fadd/fmul/fmin/fabs/fmadd single-round FMA/NEON 4s, FPCR assumptions)
+ *  - Conservative NaN payload semantics (ISA §4.3: no universal canonical NaN assumption on arithmetic ops)
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { parseAndValidateSpec } from "../../src/experimental/prove/schema.ts";
+import { emitArm64ProofVcs } from "../../src/experimental/prove/smt-arm64.ts";
+import { ARM64_FP_MNEMONICS, X64_SSE_FP_MNEMONICS } from "../../src/experimental/prove/smt-fp-native.ts";
+import { packBytesLeCompact, WASM_SCALAR_FP_MNEMONICS, WASM_SIMD128_FP_MNEMONICS } from "../../src/experimental/prove/smt-wasm32-fp.ts";
+import { WASM_SIMD128_INTEGER_MEM_MNEMONICS } from "../../src/experimental/prove/smt-wasm32-simd.ts";
+import { emitWasm32ProofVcs } from "../../src/experimental/prove/smt-wasm32.ts";
+import { emitX64ProofVcs } from "../../src/experimental/prove/smt-x64.ts";
+import { isBitwuzlaEligible, resolveSolver, runSmt2 } from "../../src/experimental/prove/solver.ts";
+import { smtUsesFloatingPointTheory, upgradeSmtLogicForFp } from "../../src/experimental/prove/fp-smt.ts";
+
+function buildWasmSingleFunc(params: number[], results: number[], body: number[]): number[] {
+  const sec = (id: number, payload: number[]): number[] => [id, payload.length, ...payload];
+  const fnBody = [0, ...body, 0x0b];
+  return [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...sec(1, [1, 0x60, params.length, ...params, results.length, ...results]),
+    ...sec(3, [1, 0]),
+    ...sec(7, [1, 1, 0x66, 0x00, 0]), // export "f" -> func 0
+    ...sec(10, [1, fnBody.length, ...fnBody]),
+  ];
+}
+
+function resolveFpTestSolver() {
+  const z3 = resolveSolver("z3");
+  if (z3.ok) return z3;
+  return resolveSolver("auto");
+}
+
+function solveAllVcs(vcs: readonly { name: string; kind: "non_vacuity" | "proof"; smt2: string }[]): { allUnsat: boolean; firstSat: string | null } {
+  const avail = resolveFpTestSolver();
+  if (!avail.ok) return { allUnsat: true, firstSat: null };
+  for (let i = 0; i < vcs.length; i++) {
+    const vc = vcs[i]!;
+    const res = runSmt2(avail.solver, vc.smt2, 25_000);
+    if (vc.kind === "non_vacuity") {
+      assert.equal(res.status, "sat", `non_vacuity VC ${vc.name} must be sat, got ${res.status}: ${res.detail}`);
+      continue;
+    }
+    if (res.status === "sat") return { allUnsat: false, firstSat: vc.name };
+    assert.equal(res.status, "unsat", `VC ${vc.name} returned ${res.status}: ${res.detail}`);
+  }
+  return { allUnsat: true, firstSat: null };
+}
+
+test("P4.3b coverage catalog: WebAssembly SIMD128 reaches 236/236 with zero duplicates, plus x64 & ARM64 FP tables", () => {
+  assert.equal(WASM_SIMD128_INTEGER_MEM_MNEMONICS.length, 178);
+  assert.equal(WASM_SIMD128_FP_MNEMONICS.length, 58);
+  const combined = new Set<string>([...WASM_SIMD128_INTEGER_MEM_MNEMONICS, ...WASM_SIMD128_FP_MNEMONICS]);
+  assert.equal(combined.size, 236, "WASM 2.0 Fixed-Width SIMD128 coverage must be exactly 236 unique opcodes");
+  assert.equal(WASM_SCALAR_FP_MNEMONICS.length, 76);
+  assert.ok(X64_SSE_FP_MNEMONICS.length >= 35);
+  assert.ok(ARM64_FP_MNEMONICS.length >= 25);
+});
+
+test("P4.3b WebAssembly scalar & SIMD128 FP lowering: exact IEEE-754 proofs, negative refutation, bitwise NaN preservation, and trapping trunc", () => {
+  const avail = resolveFpTestSolver();
+
+  // 1. f32.add: (f32, f32) -> f32
+  const f32AddWasm = buildWasmSingleFunc([0x7d, 0x7d], [0x7d], [0x20, 0x00, 0x20, 0x01, 0x92]);
+  const addSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f32" },
+        { name: "b", kind: "float", sort: "f32" },
+      ],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [
+        { op: "fp_is_finite", x: { op: "param", name: "a" } },
+        { op: "fp_is_finite", x: { op: "param", name: "b" } },
+      ],
+      ensures: [
+        { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "fp_add", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(addSpec.ok, true, addSpec.ok ? "" : addSpec.message);
+  if (!addSpec.ok) return;
+  const addVcs = emitWasm32ProofVcs(f32AddWasm, "f", addSpec.spec, null, false, { fpModel: "ieee" });
+  assert.equal(addVcs.ok, true, addVcs.ok ? "" : addVcs.message);
+  if (!addVcs.ok) return;
+  assert.ok(addVcs.vcs.length > 0);
+  assert.equal(smtUsesFloatingPointTheory(addVcs.vcs[0]!.smt2), true);
+  assert.ok(upgradeSmtLogicForFp(addVcs.vcs[0]!.smt2).includes("QF_FP") || upgradeSmtLogicForFp(addVcs.vcs[0]!.smt2).includes("QF_ABVFP"));
+  if (avail.ok) {
+    assert.equal(solveAllVcs(addVcs.vcs).allUnsat, true);
+  }
+
+  // Negative control: f32.add does NOT satisfy fp_sub!
+  const wrongSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f32" },
+        { name: "b", kind: "float", sort: "f32" },
+      ],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [],
+      ensures: [
+        { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "fp_sub", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(wrongSpec.ok, true);
+  if (wrongSpec.ok && avail.ok) {
+    const wrongVcs = emitWasm32ProofVcs(f32AddWasm, "f", wrongSpec.spec, null, false, { fpModel: "ieee" });
+    assert.equal(wrongVcs.ok, true);
+    if (wrongVcs.ok) {
+      assert.equal(solveAllVcs(wrongVcs.vcs).allUnsat, false, "f32.add must refute fp_sub spec");
+    }
+  }
+
+  // 2. Conservative NaN payload check (ISA §4.3): f32.add(NaN, 1.0) must NOT prove bit-equality with a single fixed NaN payload!
+  const nanCanonSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f32" },
+        { name: "b", kind: "float", sort: "f32" },
+      ],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [{ op: "fp_is_nan", x: { op: "param", name: "a" } }],
+      ensures: [
+        { op: "fp_bit_eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "f32", v: "0x7fc00000" } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(nanCanonSpec.ok, true);
+  if (nanCanonSpec.ok && avail.ok) {
+    const nanVcs = emitWasm32ProofVcs(f32AddWasm, "f", nanCanonSpec.spec, null, false, { fpModel: "ieee" });
+    assert.equal(nanVcs.ok, true);
+    if (nanVcs.ok) {
+      assert.equal(solveAllVcs(nanVcs.vcs).allUnsat, false, "f32.add must NOT assume universal canonical NaN payload");
+    }
+  }
+
+  // 3. Bitwise f32.neg preserves exact NaN payload bits!
+  const f32NegWasm = buildWasmSingleFunc([0x7d], [0x7d], [0x20, 0x00, 0x8c]); // local.get 0; f32.neg
+  const negSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "a", kind: "float", sort: "f32" }],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [],
+      ensures: [
+        { op: "fp_bit_eq", a: { op: "result", name: "r" }, b: { op: "fp_neg", x: { op: "param", name: "a" } } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(negSpec.ok, true);
+  if (negSpec.ok) {
+    const negVcs = emitWasm32ProofVcs(f32NegWasm, "f", negSpec.spec, null, false, { fpModel: "ieee" });
+    assert.equal(negVcs.ok, true, negVcs.ok ? "" : negVcs.message);
+    if (negVcs.ok && avail.ok) {
+      assert.equal(solveAllVcs(negVcs.vcs).allUnsat, true, "f32.neg must prove exact bit-equality including all NaN payloads");
+    }
+  }
+
+  // 4. SIMD128 f32x4.add: splat(a) + splat(b) -> extract_lane 0 == fp_add(a, b)
+  const simdAddWasm = buildWasmSingleFunc(
+    [0x7d, 0x7d],
+    [0x7d],
+    [
+      0x20, 0x00, 0xfd, 0x13,       // local.get 0; f32x4.splat
+      0x20, 0x01, 0xfd, 0x13,       // local.get 1; f32x4.splat
+      0xfd, 0xe4, 0x01,             // f32x4.add (0xfd 0xe4 0x01 = 228)
+      0xfd, 0x1f, 0x00,             // f32x4.extract_lane 0
+    ],
+  );
+  const simdVcs = emitWasm32ProofVcs(simdAddWasm, "f", addSpec.spec, null, false, { fpModel: "ieee" });
+  assert.equal(simdVcs.ok, true, simdVcs.ok ? "" : simdVcs.message);
+  if (simdVcs.ok && avail.ok) {
+    assert.equal(solveAllVcs(simdVcs.vcs).allUnsat, true, "SIMD128 f32x4.add lane 0 must prove equal to fp_add");
+  }
+
+  // 5. Trapping i32.trunc_f32_s: emits safe predicate (not (or (fp.isNaN ...) ...)) so
+  //    unguarded inputs refute and in-range finite inputs prove trap-free!
+  const truncWasm = buildWasmSingleFunc([0x7d], [0x7f], [0x20, 0x00, 0xa8]); // i32.trunc_f32_s
+  const truncSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "a", kind: "float", sort: "f32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "result", name: "r" } }],
+    }),
+    null,
+  );
+  assert.equal(truncSpec.ok, true);
+  if (truncSpec.ok) {
+    const truncVcs = emitWasm32ProofVcs(truncWasm, "f", truncSpec.spec, null, false, { fpModel: "ieee" });
+    assert.equal(truncVcs.ok, true, truncVcs.ok ? "" : truncVcs.message);
+    if (truncVcs.ok) {
+      const trapVc = truncVcs.vcs.find((v) => v.name.includes("trap") || v.smt2.includes("fp.isNaN"));
+      assert.ok(trapVc !== undefined, "trapping i32.trunc_f32_s must emit NaN/range trap VC");
+      // Safe predicate is `(not (or (fp.isNaN ...) lo hi))`, then VC checks `(not <safe>)`
+      assert.ok(trapVc.smt2.includes("(not (or (fp.isNaN "), "trap VC must encode the safe in-range predicate (not (or (fp.isNaN ...)))");
+      if (avail.ok) {
+        assert.equal(solveAllVcs(truncVcs.vcs).allUnsat, false, "unguarded i32.trunc_f32_s must be refuted due to NaN/overflow trap");
+      }
+    }
+  }
+  const guardedTruncSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "a", kind: "float", sort: "f32" }],
+      returns: [{ name: "r", sort: "u32" }],
+      requires: [
+        { op: "fp_ge", a: { op: "param", name: "a" }, b: { op: "lit", sort: "f32", v: "0x00000000" } }, // >= 0.0
+        { op: "fp_le", a: { op: "param", name: "a" }, b: { op: "lit", sort: "f32", v: "0x42c80000" } }, // <= 100.0
+      ],
+      ensures: [{ op: "eq", a: { op: "result", name: "r" }, b: { op: "result", name: "r" } }],
+    }),
+    null,
+  );
+  assert.equal(guardedTruncSpec.ok, true);
+  if (guardedTruncSpec.ok && avail.ok) {
+    const guardedVcs = emitWasm32ProofVcs(truncWasm, "f", guardedTruncSpec.spec, null, false, { fpModel: "ieee" });
+    assert.equal(guardedVcs.ok, true, guardedVcs.ok ? "" : guardedVcs.message);
+    if (guardedVcs.ok) {
+      assert.equal(solveAllVcs(guardedVcs.vcs).allUnsat, true, "in-range guarded i32.trunc_f32_s must prove trap-free");
+    }
+  }
+});
+
+test("P4.3b x86-64 SSE/SSE2 scalar & packed FP lowering: addsd, addss, minsd, addps, and double-rounding refutation", () => {
+  const avail = resolveFpTestSolver();
+
+  // 1. addsd xmm0, xmm1; ret  (f2 0f 58 c1 c3)
+  const addsdBytes = [0xf2, 0x0f, 0x58, 0xc1, 0xc3];
+  const f64AddSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f64" },
+        { name: "b", kind: "float", sort: "f64" },
+      ],
+      returns: [{ name: "r", sort: "f64" }],
+      requires: [
+        { op: "fp_is_finite", x: { op: "param", name: "a" } },
+        { op: "fp_is_finite", x: { op: "param", name: "b" } },
+      ],
+      ensures: [
+        { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "fp_add", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(f64AddSpec.ok, true, f64AddSpec.ok ? "" : f64AddSpec.message);
+  if (!f64AddSpec.ok) return;
+  const x64AddVcs = emitX64ProofVcs(addsdBytes, f64AddSpec.spec, null, false);
+  assert.equal(x64AddVcs.ok, true, x64AddVcs.ok ? "" : x64AddVcs.message);
+  if (!x64AddVcs.ok) return;
+  assert.ok(x64AddVcs.vcs.length > 0);
+  assert.equal(smtUsesFloatingPointTheory(x64AddVcs.vcs[0]!.smt2), true);
+  if (avail.ok) {
+    assert.equal(solveAllVcs(x64AddVcs.vcs).allUnsat, true, "x64 addsd must prove fp_add");
+  }
+
+  // 2. addss xmm0, xmm1; ret  (f3 0f 58 c1 c3)
+  const addssBytes = [0xf3, 0x0f, 0x58, 0xc1, 0xc3];
+  const f32AddSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f32" },
+        { name: "b", kind: "float", sort: "f32" },
+      ],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [
+        { op: "fp_is_finite", x: { op: "param", name: "a" } },
+        { op: "fp_is_finite", x: { op: "param", name: "b" } },
+      ],
+      ensures: [
+        { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "fp_add", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(f32AddSpec.ok, true);
+  if (f32AddSpec.ok) {
+    const ssVcs = emitX64ProofVcs(addssBytes, f32AddSpec.spec, null, false);
+    assert.equal(ssVcs.ok, true, ssVcs.ok ? "" : ssVcs.message);
+    if (ssVcs.ok && avail.ok) {
+      assert.equal(solveAllVcs(ssVcs.vcs).allUnsat, true, "x64 addss must prove fp_add");
+    }
+  }
+
+  // 3. Double-rounding catch: mulss xmm0, xmm1; addss xmm0, xmm2; ret does NOT satisfy single-round fp_fma(a, b, c)!
+  const mulAddBytes = [0xf3, 0x0f, 0x59, 0xc1, 0xf3, 0x0f, 0x58, 0xc2, 0xc3];
+  const fmaSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f32" },
+        { name: "b", kind: "float", sort: "f32" },
+        { name: "c", kind: "float", sort: "f32" },
+      ],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [
+        { op: "fp_is_finite", x: { op: "param", name: "a" } },
+        { op: "fp_is_finite", x: { op: "param", name: "b" } },
+        { op: "fp_is_finite", x: { op: "param", name: "c" } },
+      ],
+      ensures: [
+        { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "fp_fma", a: { op: "param", name: "a" }, b: { op: "param", name: "b" }, c: { op: "param", name: "c" } } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(fmaSpec.ok, true);
+  if (fmaSpec.ok) {
+    const maVcs = emitX64ProofVcs(mulAddBytes, fmaSpec.spec, null, false);
+    assert.equal(maVcs.ok, true, maVcs.ok ? "" : maVcs.message);
+    if (maVcs.ok && avail.ok) {
+      assert.equal(solveAllVcs(maVcs.vcs).allUnsat, false, "unfused mulss+addss must be refuted against single-round fp_fma");
+    }
+  }
+
+  // 4. Packed SSE addps xmm0, xmm1; ret (0f 58 c1 c3) lowers lane 0 identically to fp_add
+  const addpsBytes = [0x0f, 0x58, 0xc1, 0xc3];
+  if (f32AddSpec.ok) {
+    const psVcs = emitX64ProofVcs(addpsBytes, f32AddSpec.spec, null, false);
+    assert.equal(psVcs.ok, true, psVcs.ok ? "" : psVcs.message);
+    if (psVcs.ok && avail.ok) {
+      assert.equal(solveAllVcs(psVcs.vcs).allUnsat, true, "x64 addps lane 0 must prove fp_add");
+    }
+  }
+});
+
+test("P4.3b AArch64 scalar & NEON FP lowering: fadd, fmul, fmadd single-round FMA, fmin, fabs, and NEON fadd.4s", () => {
+  const avail = resolveFpTestSolver();
+
+  // 1. fadd d0, d0, d1; ret  (00 28 61 1e c0 03 5f d6)
+  const faddD = [0x00, 0x28, 0x61, 0x1e, 0xc0, 0x03, 0x5f, 0xd6];
+  const f64AddSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f64" },
+        { name: "b", kind: "float", sort: "f64" },
+      ],
+      returns: [{ name: "r", sort: "f64" }],
+      requires: [
+        { op: "fp_is_finite", x: { op: "param", name: "a" } },
+        { op: "fp_is_finite", x: { op: "param", name: "b" } },
+      ],
+      ensures: [
+        { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "fp_add", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(f64AddSpec.ok, true);
+  if (!f64AddSpec.ok) return;
+  const armAddVcs = emitArm64ProofVcs(faddD, f64AddSpec.spec, null, false);
+  assert.equal(armAddVcs.ok, true, armAddVcs.ok ? "" : armAddVcs.message);
+  if (!armAddVcs.ok) return;
+  assert.equal(smtUsesFloatingPointTheory(armAddVcs.vcs[0]!.smt2), true);
+  if (avail.ok) {
+    assert.equal(solveAllVcs(armAddVcs.vcs).allUnsat, true, "ARM64 fadd d0, d0, d1 must prove fp_add");
+  }
+
+  // 2. Single-round FMA: fmadd s0, s0, s1, s2; ret (00 08 01 1f c0 03 5f d6) proves exact single-round f32 fp_fma,
+  //    and fmadd d0, d0, d1, d2; ret (00 08 41 1f c0 03 5f d6) lowers to exact f64 (fp.fma RNE ...).
+  //    Encoding: 0x1f010800 -> ftype=00 (f32), Rm=1 (s1), o0=0, Ra=2 (s2), Rn=0 (s0), Rd=0 (s0)
+  const fmaddS = [0x00, 0x08, 0x01, 0x1f, 0xc0, 0x03, 0x5f, 0xd6];
+  const fmaSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f32" },
+        { name: "b", kind: "float", sort: "f32" },
+        { name: "c", kind: "float", sort: "f32" },
+      ],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [
+        { op: "fp_is_finite", x: { op: "param", name: "a" } },
+        { op: "fp_is_finite", x: { op: "param", name: "b" } },
+        { op: "fp_is_finite", x: { op: "param", name: "c" } },
+      ],
+      ensures: [
+        { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "fp_fma", a: { op: "param", name: "a" }, b: { op: "param", name: "b" }, c: { op: "param", name: "c" } } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(fmaSpec.ok, true);
+  if (fmaSpec.ok) {
+    const fmaVcs = emitArm64ProofVcs(fmaddS, fmaSpec.spec, null, false);
+    assert.equal(fmaVcs.ok, true, fmaVcs.ok ? "" : fmaVcs.message);
+    if (fmaVcs.ok && avail.ok) {
+      assert.equal(solveAllVcs(fmaVcs.vcs).allUnsat, true, "ARM64 fmadd.s must prove exact single-round fp_fma");
+    }
+  }
+  // Double-precision fmadd d0, d0, d1, d2; ret (0x1f410800): verify exact single-round (fp.fma RNE ...) VC emission
+  const fmaddD = [0x00, 0x08, 0x41, 0x1f, 0xc0, 0x03, 0x5f, 0xd6];
+  const fma64Spec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f64" },
+        { name: "b", kind: "float", sort: "f64" },
+        { name: "c", kind: "float", sort: "f64" },
+      ],
+      returns: [{ name: "r", sort: "f64" }],
+      requires: [],
+      ensures: [
+        { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "fp_fma", a: { op: "param", name: "a" }, b: { op: "param", name: "b" }, c: { op: "param", name: "c" } } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(fma64Spec.ok, true);
+  if (fma64Spec.ok) {
+    const fma64Vcs = emitArm64ProofVcs(fmaddD, fma64Spec.spec, null, false);
+    assert.equal(fma64Vcs.ok, true, fma64Vcs.ok ? "" : fma64Vcs.message);
+    if (fma64Vcs.ok) {
+      assert.ok(fma64Vcs.vcs.some((v) => v.smt2.includes("(fp.fma RNE ")), "ARM64 fmadd.d must emit exact (fp.fma RNE ...)");
+    }
+  }
+
+  // 3. Bitwise fabs d0, d0; ret (00 c0 60 1e c0 03 5f d6) preserves all NaN payload bits!
+  const fabsD = [0x00, 0xc0, 0x60, 0x1e, 0xc0, 0x03, 0x5f, 0xd6];
+  const fabsSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "a", kind: "float", sort: "f64" }],
+      returns: [{ name: "r", sort: "f64" }],
+      requires: [],
+      ensures: [
+        { op: "fp_bit_eq", a: { op: "result", name: "r" }, b: { op: "fp_abs", x: { op: "param", name: "a" } } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(fabsSpec.ok, true);
+  if (fabsSpec.ok) {
+    const fabsVcs = emitArm64ProofVcs(fabsD, fabsSpec.spec, null, false);
+    assert.equal(fabsVcs.ok, true, fabsVcs.ok ? "" : fabsVcs.message);
+    if (fabsVcs.ok && avail.ok) {
+      assert.equal(solveAllVcs(fabsVcs.vcs).allUnsat, true, "ARM64 fabs must prove bit-exact fp_abs");
+    }
+  }
+
+  // 4. NEON vector fadd v0.4s, v0.4s, v1.4s; ret (00 d4 21 4e c0 03 5f d6)
+  const neonFadd4s = [0x00, 0xd4, 0x21, 0x4e, 0xc0, 0x03, 0x5f, 0xd6];
+  const f32AddSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f32" },
+        { name: "b", kind: "float", sort: "f32" },
+      ],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [
+        { op: "fp_is_finite", x: { op: "param", name: "a" } },
+        { op: "fp_is_finite", x: { op: "param", name: "b" } },
+      ],
+      ensures: [
+        { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "fp_add", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(f32AddSpec.ok, true);
+  if (f32AddSpec.ok) {
+    const neonVcs = emitArm64ProofVcs(neonFadd4s, f32AddSpec.spec, null, false);
+    assert.equal(neonVcs.ok, true, neonVcs.ok ? "" : neonVcs.message);
+    if (neonVcs.ok && avail.ok) {
+      assert.equal(solveAllVcs(neonVcs.vcs).allUnsat, true, "ARM64 NEON fadd v0.4s lane 0 must prove fp_add");
+    }
+  }
+});
+
+test("P4.3b review regressions: float lets emit 32/64-bit sorts and FP arithmetic in requires declares NaN symbols in vc_non_vacuity across all 3 targets", () => {
+  const avail = resolveFpTestSolver();
+  const letReqSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f64" },
+        { name: "b", kind: "float", sort: "f64" },
+      ],
+      returns: [{ name: "r", sort: "f64" }],
+      lets: {
+        s: { op: "fp_add", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } },
+      },
+      requires: [
+        { op: "fp_is_finite", x: { op: "let", name: "s" } },
+      ],
+      ensures: [
+        { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "let", name: "s" } },
+      ],
+    }),
+    null,
+  );
+  assert.equal(letReqSpec.ok, true, letReqSpec.ok ? "" : letReqSpec.message);
+  if (!letReqSpec.ok) return;
+
+  const targets: { name: string; res: ReturnType<typeof emitX64ProofVcs> }[] = [
+    { name: "x64", res: emitX64ProofVcs([0xf2, 0x0f, 0x58, 0xc1, 0xc3], letReqSpec.spec, null, false) },
+    { name: "arm64", res: emitArm64ProofVcs([0x00, 0x28, 0x61, 0x1e, 0xc0, 0x03, 0x5f, 0xd6], letReqSpec.spec, null, false) },
+    {
+      name: "wasm32",
+      res: emitWasm32ProofVcs(buildWasmSingleFunc([0x7c, 0x7c], [0x7c], [0x20, 0x00, 0x20, 0x01, 0xa0]), "f", letReqSpec.spec, null, false, { fpModel: "ieee" }),
+    },
+  ];
+  for (const t of targets) {
+    assert.equal(t.res.ok, true, `${t.name}: ${t.res.ok ? "" : t.res.message}`);
+    if (!t.res.ok) continue;
+    const nv = t.res.vcs.find((v) => v.kind === "non_vacuity");
+    assert.ok(nv !== undefined, `${t.name}: must emit non_vacuity VC`);
+    assert.ok(!nv.smt2.includes("(_ BitVec 1)"), `${t.name}: float let must never declare (_ BitVec 1):\n${nv.smt2}`);
+    assert.ok(nv.smt2.includes("(_ BitVec 64)"), `${t.name}: f64 let must declare (_ BitVec 64)`);
+    assert.ok(nv.smt2.includes("declare-const ") && nv.smt2.includes("spec_fpnan_"), `${t.name}: vc_non_vacuity must declare spec_fpnan_* symbols used in requires/lets`);
+    if (avail.ok) {
+      assert.equal(solveAllVcs(t.res.vcs).allUnsat, true, `${t.name}: float let + requires must prove cleanly`);
+    }
+  }
+});
+
+test("P4.3b security regressions: ARM64 fminnm/fmaxnm sNaN returns NaN (not finite operand) and native x64/ARM64 honor non-RNE rounding modes (RTZ/RTP/RTN)", () => {
+  const avail = resolveFpTestSolver();
+
+  // 1. ARM64 scalar fminnm/fmaxnm & NEON fminnm.4s/fmaxnm.4s with signaling NaN input:
+  //    Scalar fminnm d0, d0, d1: 0x1e617800 -> [0x00, 0x78, 0x61, 0x1e]
+  //    Scalar fmaxnm d0, d0, d1: 0x1e616800 -> [0x00, 0x68, 0x61, 0x1e]
+  //    NEON   fminnm v0.4s, v0.4s, v1.4s: 0x4ea1c400 -> [0x00, 0xc4, 0xa1, 0x4e]
+  //    NEON   fmaxnm v0.4s, v0.4s, v1.4s: 0x4e21c400 -> [0x00, 0xc4, 0x21, 0x4e]
+  const f64SNaN = "0x7ff0000000000001"; // quiet bit 51 == 0 -> signaling NaN
+  const f32SNaN = "0x7f800001";         // quiet bit 22 == 0 -> signaling NaN (hex string = raw IEEE-754 bits)
+
+  const snanFiniteF64Spec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f64" },
+        { name: "b", kind: "float", sort: "f64" },
+      ],
+      returns: [{ name: "r", sort: "f64" }],
+      requires: [
+        { op: "fp_bit_eq", a: { op: "param", name: "a" }, b: { op: "lit", sort: "f64", v: f64SNaN } },
+        { op: "fp_is_finite", x: { op: "param", name: "b" } },
+      ],
+      // Negative control: MUST FAIL TO PROVE because sNaN input produces NaN, never a finite result!
+      ensures: [{ op: "fp_is_finite", x: { op: "result", name: "r" } }],
+    }),
+    null,
+  );
+  assert.equal(snanFiniteF64Spec.ok, true, snanFiniteF64Spec.ok ? "" : snanFiniteF64Spec.message);
+  if (snanFiniteF64Spec.ok) {
+    for (const [label, insns] of [
+      ["fminnm.d", [0x00, 0x78, 0x61, 0x1e, 0xc0, 0x03, 0x5f, 0xd6]],
+      ["fmaxnm.d", [0x00, 0x68, 0x61, 0x1e, 0xc0, 0x03, 0x5f, 0xd6]],
+    ] as const) {
+      const vcs = emitArm64ProofVcs(insns, snanFiniteF64Spec.spec, null, false);
+      assert.equal(vcs.ok, true, `${label}: ${vcs.ok ? "" : vcs.message}`);
+      if (vcs.ok) {
+        const proofVc = vcs.vcs.find((v) => v.kind === "proof")!;
+        assert.ok(proofVc.smt2.includes("(_ extract 51 51)"), `${label} must check f64 quiet-NaN bit 51 to distinguish sNaN from qNaN`);
+        if (avail.ok) {
+          assert.equal(solveAllVcs(vcs.vcs).allUnsat, false, `${label}: finite postcondition with sNaN input must be REFUTED`);
+        }
+      }
+    }
+  }
+
+  const snanFiniteF32Spec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [
+        { name: "a", kind: "float", sort: "f32" },
+        { name: "b", kind: "float", sort: "f32" },
+      ],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [
+        { op: "fp_bit_eq", a: { op: "param", name: "a" }, b: { op: "lit", sort: "f32", v: f32SNaN } },
+        { op: "fp_is_finite", x: { op: "param", name: "b" } },
+      ],
+      ensures: [{ op: "fp_is_finite", x: { op: "result", name: "r" } }],
+    }),
+    null,
+  );
+  assert.equal(snanFiniteF32Spec.ok, true);
+  if (snanFiniteF32Spec.ok) {
+    for (const [label, insns] of [
+      ["fminnm.4s", [0x00, 0xc4, 0xa1, 0x4e, 0xc0, 0x03, 0x5f, 0xd6]],
+      ["fmaxnm.4s", [0x00, 0xc4, 0x21, 0x4e, 0xc0, 0x03, 0x5f, 0xd6]],
+    ] as const) {
+      const vcs = emitArm64ProofVcs(insns, snanFiniteF32Spec.spec, null, false);
+      assert.equal(vcs.ok, true, `${label}: ${vcs.ok ? "" : vcs.message}`);
+      if (vcs.ok) {
+        const proofVc = vcs.vcs.find((v) => v.kind === "proof")!;
+        assert.ok(proofVc.smt2.includes("(_ extract 22 22)"), `${label} must check f32 quiet-NaN bit 22 to distinguish sNaN from qNaN`);
+        if (avail.ok) {
+          assert.equal(solveAllVcs(vcs.vcs).allUnsat, false, `${label}: finite postcondition with sNaN input must be REFUTED`);
+        }
+      }
+    }
+  }
+
+  // 2. Non-RNE rounding modes (RTZ, RTP, RTN) on BOTH x86-64 SSE (addsd) and ARM64 (fadd d0, d0, d1):
+  //    Each mode must emit its declared SMT rounding mode and REFUTE an RNE postcondition while PROVING the matching mode!
+  for (const mode of ["RTZ", "RTP", "RTN"] as const) {
+    const matchSpec = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        fp_env: { rounding_mode: mode, flush_to_zero: false, denormals_are_zero: false },
+        params: [
+          { name: "a", kind: "float", sort: "f64" },
+          { name: "b", kind: "float", sort: "f64" },
+        ],
+        returns: [{ name: "r", sort: "f64" }],
+        requires: [
+          { op: "fp_is_finite", x: { op: "param", name: "a" } },
+          { op: "fp_is_finite", x: { op: "param", name: "b" } },
+        ],
+        ensures: [
+          { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "fp_add", rm: mode, a: { op: "param", name: "a" }, b: { op: "param", name: "b" } } },
+        ],
+      }),
+      null,
+    );
+    const mismatchRneSpec = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        fp_env: { rounding_mode: mode, flush_to_zero: false, denormals_are_zero: false },
+        params: [
+          { name: "a", kind: "float", sort: "f64" },
+          { name: "b", kind: "float", sort: "f64" },
+        ],
+        returns: [{ name: "r", sort: "f64" }],
+        requires: [
+          { op: "fp_is_finite", x: { op: "param", name: "a" } },
+          { op: "fp_is_finite", x: { op: "param", name: "b" } },
+        ],
+        // Negative control: declares fp_env rounding_mode=mode, but asserts RNE postcondition -> MUST BE REFUTED!
+        ensures: [
+          { op: "fp_eq", a: { op: "result", name: "r" }, b: { op: "fp_add", rm: "RNE", a: { op: "param", name: "a" }, b: { op: "param", name: "b" } } },
+        ],
+      }),
+      null,
+    );
+    assert.equal(matchSpec.ok, true);
+    assert.equal(mismatchRneSpec.ok, true);
+    if (!matchSpec.ok || !mismatchRneSpec.ok) continue;
+
+    const mSpec = matchSpec.spec;
+    const bSpec = mismatchRneSpec.spec;
+    const emitters: readonly [string, (sp: typeof mSpec) => ReturnType<typeof emitX64ProofVcs>][] = [
+      ["x64", (sp) => emitX64ProofVcs([0xf2, 0x0f, 0x58, 0xc1, 0xc3], sp, null, false)],
+      ["arm64", (sp) => emitArm64ProofVcs([0x00, 0x28, 0x61, 0x1e, 0xc0, 0x03, 0x5f, 0xd6], sp, null, false)],
+    ];
+    for (const [arch, emit] of emitters) {
+      const okVcs = emit(mSpec);
+      assert.equal(okVcs.ok, true, `${arch}/${mode}: ${okVcs.ok ? "" : okVcs.message}`);
+      if (okVcs.ok) {
+        const proofVc = okVcs.vcs.find((v) => v.kind === "proof")!;
+        assert.ok(proofVc.smt2.includes(`(fp.add ${mode} `), `${arch}/${mode}: instruction lowering must emit (fp.add ${mode} ...)`);
+        assert.ok(!proofVc.smt2.includes("(fp.add RNE "), `${arch}/${mode}: must not hardcode RNE when fp_env declares ${mode}`);
+        if (avail.ok) {
+          assert.equal(solveAllVcs(okVcs.vcs).allUnsat, true, `${arch}/${mode}: matching rounding mode must prove`);
+        }
+      }
+      const badVcs = emit(bSpec);
+      assert.equal(badVcs.ok, true, `${arch}/${mode} negative: ${badVcs.ok ? "" : badVcs.message}`);
+      if (badVcs.ok && avail.ok) {
+        assert.equal(solveAllVcs(badVcs.vcs).allUnsat, false, `${arch}/${mode}: RNE postcondition under ${mode} fp_env must be REFUTED`);
+      }
+    }
+  }
+
+  // 3. Width-exact lane packing: packBytesLeCompact must ALWAYS emit a width-exact extract,
+  //    never returning a wider 64/128-bit source term directly when only 32 low bits are read!
+  const wideBytes = [
+    "((_ extract 7 0) p_x)",
+    "((_ extract 15 8) p_x)",
+    "((_ extract 23 16) p_x)",
+    "((_ extract 31 24) p_x)",
+    "((_ extract 39 32) p_x)",
+    "((_ extract 47 40) p_x)",
+    "((_ extract 55 48) p_x)",
+    "((_ extract 63 56) p_x)",
+  ];
+  assert.equal(packBytesLeCompact(wideBytes, 0, 4), "((_ extract 31 0) p_x)");
+  assert.equal(packBytesLeCompact(wideBytes, 4, 4), "((_ extract 63 32) p_x)");
+
+  // Solver routing: pure QF_FPBV stays Bitwuzla-eligible, while Z3's `fp.to_ieee_bv` extension routes to Z3!
+  assert.equal(isBitwuzlaEligible("(set-logic QF_FPBV)\n(declare-const a Float32)\n(assert (fp.isFinite a))\n(check-sat)\n"), true);
+  assert.equal(isBitwuzlaEligible("(set-logic QF_FPBV)\n(declare-const a Float32)\n(assert (= (fp.to_ieee_bv a) #x00000000))\n(check-sat)\n"), false);
+
+  // End-to-end WASM SIMD128 width-exact lane tests:
+  // (a) 128-bit `v128` local (`local.get 0; f32x4.convert_i32x4_s; f32x4.extract_lane 0`) exercises `lanesOf` on a bare
+  //     128-bit `(_ BitVec 128)` term: every lane must emit an exact 32-bit `(_ extract hi lo)` slice, NEVER the 128-bit term!
+  const v128LocalBody = [0x01, 0x01, 0x7b, 0x20, 0x00, 0xfd, 0xfa, 0x01, 0xfd, 0x1f, 0x00, 0x0b];
+  const v128LocalWasm = [
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7d,
+    0x03, 0x02, 0x01, 0x00,
+    0x07, 0x05, 0x01, 0x01, 0x66, 0x00, 0x00,
+    0x0a, v128LocalBody.length + 2, 0x01, v128LocalBody.length, ...v128LocalBody,
+  ];
+  const v128ZeroSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [],
+      ensures: [{ op: "fp_bit_eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "f32", v: "0x00000000" } }],
+    }),
+    null,
+  );
+  assert.equal(v128ZeroSpec.ok, true);
+  if (v128ZeroSpec.ok) {
+    const v128Vcs = emitWasm32ProofVcs(v128LocalWasm, "f", v128ZeroSpec.spec, null, false, { fpModel: "ieee" });
+    assert.equal(v128Vcs.ok, true, v128Vcs.ok ? "" : v128Vcs.message);
+    if (v128Vcs.ok) {
+      const pVc = v128Vcs.vcs.find((v) => v.kind === "proof")!;
+      assert.ok(pVc.smt2.includes("((_ to_fp 8 24) RNE ((_ extract 31 0) "), "lane 0 must convert exact 32-bit extract, never full 128-bit v128");
+      assert.ok(pVc.smt2.includes("((_ to_fp 8 24) RNE ((_ extract 63 32) "), "lane 1 must convert exact 32-bit extract");
+      assert.ok(!pVc.smt2.includes("((_ to_fp 8 24) RNE we_t0)"), "must never pass bare 128-bit v128 symbol to to_fp");
+      if (avail.ok) {
+        assert.equal(solveAllVcs(v128Vcs.vcs).allUnsat, true, "zero v128 local lane 0 converts cleanly to 0.0f");
+      }
+    }
+  }
+
+  // (b) Negative control for 64-bit -> 32-bit lane conversion:
+  //     (param $x i64) (result f32): i64x2.splat; f32x4.convert_i32x4_s; f32x4.extract_lane 0
+  //     For x = 0x00000001_00000000 (2^32): low 32-bit lane is 0 -> result MUST be 0.0f (`0x00000000`),
+  //     and a false spec asserting `2^32` (`0x4f800000`) MUST BE REFUTED!
+  const wideLaneWasm = buildWasmSingleFunc(
+    [0x7e], // i64
+    [0x7d], // f32
+    [
+      0x20, 0x00,       // local.get 0
+      0xfd, 0x12,       // i64x2.splat
+      0xfd, 0xfa, 0x01, // f32x4.convert_i32x4_s (250)
+      0xfd, 0x1f, 0x00, // f32x4.extract_lane 0
+    ],
+  );
+  const wideLaneTrueSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [{ op: "eq", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: "0x100000000" } }],
+      ensures: [{ op: "fp_bit_eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "f32", v: "0x00000000" } }],
+    }),
+    null,
+  );
+  const wideLaneFalseSpec = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [{ name: "x", kind: "int", sort: "u64" }],
+      returns: [{ name: "r", sort: "f32" }],
+      requires: [{ op: "eq", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: "0x100000000" } }],
+      // Negative control: 2^32 (0x4f800000) only matches if the full 64-bit source were converted instead of its 32-bit lane!
+      ensures: [{ op: "fp_bit_eq", a: { op: "result", name: "r" }, b: { op: "lit", sort: "f32", v: "0x4f800000" } }],
+    }),
+    null,
+  );
+  assert.equal(wideLaneTrueSpec.ok, true, wideLaneTrueSpec.ok ? "" : wideLaneTrueSpec.message);
+  assert.equal(wideLaneFalseSpec.ok, true, wideLaneFalseSpec.ok ? "" : wideLaneFalseSpec.message);
+  if (wideLaneTrueSpec.ok && wideLaneFalseSpec.ok) {
+    const trueVcs = emitWasm32ProofVcs(wideLaneWasm, "f", wideLaneTrueSpec.spec, null, false, { fpModel: "ieee" });
+    const falseVcs = emitWasm32ProofVcs(wideLaneWasm, "f", wideLaneFalseSpec.spec, null, false, { fpModel: "ieee" });
+    assert.equal(trueVcs.ok, true, trueVcs.ok ? "" : trueVcs.message);
+    assert.equal(falseVcs.ok, true, falseVcs.ok ? "" : falseVcs.message);
+    if (trueVcs.ok && falseVcs.ok && avail.ok) {
+      assert.equal(solveAllVcs(trueVcs.vcs).allUnsat, true, "low 32-bit lane of 0x100000000 converts to 0.0f");
+      assert.equal(solveAllVcs(falseVcs.vcs).allUnsat, false, "false 64-bit conversion spec (2^32) MUST BE REFUTED");
+    }
+  }
+});

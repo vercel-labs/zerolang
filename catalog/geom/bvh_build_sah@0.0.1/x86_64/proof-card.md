@@ -1,4 +1,4 @@
-# geom/bvh_build_sah@0.0.0 proof card
+# geom/bvh_build_sah@0.0.1 proof card
 
 - Code size: 1490 bytes (373 instructions, 14 loop back-edges, 144 stack bytes), no `rodata.bin`.
 - Static verification: passes `zero catalog validate --dir` and `zero catalog verify --dir`.

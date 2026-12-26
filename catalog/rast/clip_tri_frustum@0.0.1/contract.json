@@ -1,7 +1,7 @@
 {
   "schema": "zerolang-contract-v2",
   "id": "rast/clip_tri_frustum",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "target": "linux-x86_64",
   "isa_profile": "zerolang-simd-v1",
   "verification_mode": "self_verified",

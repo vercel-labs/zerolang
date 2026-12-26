@@ -57,7 +57,7 @@ const SUM_LEAF_BYTES: Buffer = Buffer.from(SUM_LEAF_X64.replace(/\s+/g, ""), "he
 /** Catalog bundles pinned as audited L2 exceptions in `test/safe-default-phase3-catalog.test.ts`. */
 const AUDITED_CATALOG_EXCEPTIONS: ReadonlySet<string> = new Set([
   "core/fmt_u64_hex@0.0.0",
-  "geom/bvh_build_sah@0.0.0",
+  "geom/bvh_build_sah@0.0.1",
 ]);
 
 const MULTI_RANGE_CATALOG_BUNDLES: readonly string[] = [

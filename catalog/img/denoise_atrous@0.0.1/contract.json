@@ -1,12 +1,12 @@
 {
   "schema": "zerolang-contract-v2",
-  "id": "geom/bvh_build_sah",
-  "version": "0.0.0",
+  "id": "img/denoise_atrous",
+  "version": "0.0.1",
   "target": "linux-x86_64",
   "isa_profile": "zerolang-simd-v1",
   "verification_mode": "self_verified",
-  "code_sha256": "sha256:d0fa2fc0802dce2e203b341de738b7878ee89cf1c137bfef068d86a19142c911",
-  "code_bytes": 1490,
+  "code_sha256": "sha256:8eb74278016ae27ebfbd65738f6d30139f26b750f3c099f390705c20a1ccd413",
+  "code_bytes": 709,
   "rodata": null,
   "allowed_entry_offsets": [
     0
@@ -15,10 +15,35 @@
     "params": [
       {
         "reg": "rdi",
-        "name": "tris",
+        "name": "dst",
         "kind": "ptr",
-        "access": "readwrite",
+        "access": "write",
         "regions": [
+          "framebuf",
+          "scratch",
+          "arena"
+        ],
+        "span_bytes": {
+          "op": "mul",
+          "a": {
+            "op": "param",
+            "reg": "r9"
+          },
+          "b": {
+            "op": "const",
+            "value": 16
+          }
+        },
+        "align": 16,
+        "nullable": false
+      },
+      {
+        "reg": "rsi",
+        "name": "color_in",
+        "kind": "ptr",
+        "access": "read",
+        "regions": [
+          "framebuf",
           "buf",
           "scratch",
           "arena"
@@ -27,31 +52,24 @@
           "op": "mul",
           "a": {
             "op": "param",
-            "reg": "rsi"
+            "reg": "r9"
           },
           "b": {
             "op": "const",
-            "value": 48
+            "value": 16
           }
         },
         "align": 16,
         "nullable": false
       },
       {
-        "reg": "rsi",
-        "name": "n_tris",
-        "kind": "int",
-        "width": 32,
-        "signed": false,
-        "min": 0,
-        "max": 65535
-      },
-      {
         "reg": "rdx",
-        "name": "nodes_out",
+        "name": "normal_in",
         "kind": "ptr",
-        "access": "write",
+        "access": "read",
         "regions": [
+          "framebuf",
+          "buf",
           "scratch",
           "arena"
         ],
@@ -59,11 +77,11 @@
           "op": "mul",
           "a": {
             "op": "param",
-            "reg": "rsi"
+            "reg": "r9"
           },
           "b": {
             "op": "const",
-            "value": 64
+            "value": 16
           }
         },
         "align": 16,
@@ -71,36 +89,62 @@
       },
       {
         "reg": "rcx",
-        "name": "scratch",
+        "name": "depth_in",
         "kind": "ptr",
-        "access": "readwrite",
+        "access": "read",
         "regions": [
+          "framebuf",
+          "buf",
           "scratch",
           "arena"
         ],
         "span_bytes": {
-          "op": "const",
-          "value": 2048
+          "op": "mul",
+          "a": {
+            "op": "param",
+            "reg": "r9"
+          },
+          "b": {
+            "op": "const",
+            "value": 16
+          }
         },
         "align": 16,
         "nullable": false
-      }
-    ],
-    "returns": [
+      },
       {
-        "reg": "rax",
-        "name": "n_nodes",
+        "reg": "r8",
+        "name": "params",
+        "kind": "struct_ptr",
+        "struct_type": "atrous_params_v1",
+        "access": "read",
+        "regions": [
+          "buf",
+          "rodata",
+          "scratch",
+          "stack",
+          "arena"
+        ],
+        "span_bytes": {
+          "op": "const",
+          "value": 32
+        },
+        "align": 16,
+        "nullable": false
+      },
+      {
+        "reg": "r9",
+        "name": "n_pixels",
         "kind": "int",
         "width": 32,
         "signed": false,
         "min": 0,
-        "max": 131070
+        "max": 16777216
       }
     ],
+    "returns": [],
     "clobbers": [
       "rax",
-      "rsi",
-      "r8",
       "r9",
       "r10",
       "r11",
@@ -123,23 +167,29 @@
       "flags"
     ],
     "preserves": [
+      "rbx",
       "rcx",
       "rdx",
-      "rbx",
-      "rsp",
-      "rbp",
+      "rsi",
       "rdi",
+      "rbp",
+      "rsp",
+      "r8",
       "r12",
       "r13",
       "r14",
       "r15"
     ],
-    "stack_bytes": 144,
+    "stack_bytes": 96,
     "stack_align": 8
   },
   "memory": {
-    "side_effect_class": "stateful_arena",
+    "side_effect_class": "mem_write",
     "disjoint_pairs": [
+      [
+        "rdi",
+        "rsi"
+      ],
       [
         "rdi",
         "rdx"
@@ -149,8 +199,8 @@
         "rcx"
       ],
       [
-        "rdx",
-        "rcx"
+        "rdi",
+        "r8"
       ]
     ],
     "writes_only_declared_params": true
@@ -161,11 +211,11 @@
       "op": "mul",
       "a": {
         "op": "param",
-        "reg": "rsi"
+        "reg": "r9"
       },
       "b": {
         "op": "const",
-        "value": 128
+        "value": 25
       }
     }
   }

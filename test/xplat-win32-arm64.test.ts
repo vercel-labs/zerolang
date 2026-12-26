@@ -54,7 +54,7 @@ function mustHex(hex: string): number[] {
 const FRAMED_WRITE_CORE_ARM64: number[] = mustHex(`
 fd 7b bf a9                    ; 00: stp x29, x30, [sp, #-0x10]!
 fd 03 00 91                    ; 04: mov x29, sp
-01 0c 40 f9                    ; 08: ldr x1, [x0, #24]         ; rodata_ptr
+a1 00 00 90                    ; 08: adrp x1, #0x14000       ; 0x18000 (.rodata)
 20 00 80 d2                    ; 0c: mov x0, #1                ; STDOUT
 22 00 80 d2                    ; 10: mov x2, #1                ; len = 1
 ef ff ff 97                    ; 14: bl -0x44                  -> 0x3FD0 (host_write)
@@ -2505,7 +2505,7 @@ function buildArm64Fs12To25Program(baseDir: string): { coreBytes: number[]; roda
     emit((0x91000260 | ((s.at & 0xfff) << 10) | (regPtr & 31)) >>> 0);
     movImm(regLen, s.len);
   };
-  emit(0xf9400c13, 0xf9401415); // x19 = rodata_ptr, x21 = scratch_ptr
+  emit(0x900000b3, 0xf9401415); // adrp x19, #0x14000 (.rodata), ldr x21, [x0, #40] (scratch_ptr)
   // Zero-length host_getcwd(buf, 0) must return -34 (-ERANGE), never positive required length
   emit(0xaa1503e0); movImm(1, 0); callSlot(23); emit(0xb100881f, 0x54000060); fail(31); // cmn x0, #34; b.eq +12
   emit(0xaa1503e0); movImm(1, 128); callSlot(23); checkPos(1);

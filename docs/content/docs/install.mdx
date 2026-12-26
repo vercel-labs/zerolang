@@ -7,7 +7,7 @@ related:
   - /docs/cli
 ---
 
-Install `zero` to write, check, and run machine code. These instructions cover version `0.18.1`.
+Install `zero` to write, check, and run machine code. These instructions cover version `0.18.2`.
 Build the tools from source if you want to change `zero` itself.
 
 ## Install a release binary
@@ -24,7 +24,7 @@ into `$HOME/.zerolang/catalog`. On Linux `x86_64`, it also downloads and verifie
 
 | Environment variable | Default | Effect |
 | --- | --- | --- |
-| `ZEROLANG_VERSION` | latest release | Installs a specific release version without a leading `v` prefix (for example, `0.18.1`). |
+| `ZEROLANG_VERSION` | latest release | Installs a specific release version without a leading `v` prefix (for example, `0.18.2`). |
 | `ZEROLANG_PREFIX` | `$HOME/.zerolang` | Installs binaries into `$ZEROLANG_PREFIX/bin` and the routine catalog into `$ZEROLANG_PREFIX/catalog`. |
 | `ZERO_CATALOG_DIR` | unset | Runtime override for `zero`: resolves catalog bundles exclusively from this directory (never searches the current working directory). |
 | `ZEROLANG_REF` | unset | Clones the repository at that git ref and builds `dist/zero` from source instead of downloading a release. |
@@ -97,10 +97,10 @@ Verify the build:
 
 ```sh
 $ ./dist/zero --version --json
-{"name":"zero","version":"0.18.1","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
+{"name":"zero","version":"0.18.2","platform":"linux-x86_64","target":"linux-x86_64","leafAbi":"zerolang-leaf-v1","contract":"v1"}
 ```
 
-Without `--json`, `zero --version` prints `zero 0.18.1 (linux-x86_64)` and exits `0`, where the
+Without `--json`, `zero --version` prints `zero 0.18.2 (linux-x86_64)` and exits `0`, where the
 value in parentheses is the host platform the binary runs on. Place `dist/zero` (and
 `dist/guest-exec` on Linux) on `PATH`:
 
