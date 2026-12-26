@@ -744,7 +744,36 @@ function applyCatalogModifier(
   if (value.tag !== "int") return { tag: "other" };
   const bound = arm64ModifierBound({ lo: value.lo, hi: value.hi, align: value.align }, modifier, width);
   if (bound === null) return { tag: "other" };
-  return mkInt(bound.lo, bound.hi, null, null, bound.align);
+  let symExact: Poly | null = null;
+  let symMax: Poly | null = null;
+  let relReg: string | null = null;
+  let relMaxOff: number | null = null;
+  if (value.lo >= 0 && modifier.amount >= 0 && modifier.amount <= 24) {
+    let exactExtend = false;
+    if (modifier.kind === "shift") {
+      exactExtend = modifier.shift === "lsl";
+    } else {
+      const ext = modifier.extend;
+      if (ext === "uxtx" || ext === "sxtx") exactExtend = true;
+      else if (ext === "uxtw") exactExtend = value.hi <= 0xffffffff;
+      else if (ext === "uxth") exactExtend = value.hi <= 0xffff;
+      else if (ext === "uxtb") exactExtend = value.hi <= 0xff;
+      else if (ext === "sxtw") exactExtend = value.hi <= 0x7fffffff;
+      else if (ext === "sxth") exactExtend = value.hi <= 0x7fff;
+      else if (ext === "sxtb") exactExtend = value.hi <= 0x7f;
+    }
+    if (exactExtend) {
+      const f = Math.pow(2, modifier.amount);
+      symExact = value.symExact !== null ? polyScale(value.symExact, f) : null;
+      const vm = value.symMax ?? value.symExact;
+      symMax = vm !== null ? polyScale(vm, f) : symExact;
+      if (modifier.amount === 0) {
+        relReg = value.relReg;
+        relMaxOff = value.relMaxOff;
+      }
+    }
+  }
+  return mkInt(bound.lo, bound.hi, relReg, relMaxOff, bound.align, null, symExact, symMax);
 }
 
 function copyRegVal(v: CatRegVal): CatRegVal {
@@ -4388,10 +4417,11 @@ function stepCatalogInsn(
           changed = true;
           let step: number | null = null;
           if (insn.dstReg !== null && archNormalizeReg(arch, insn.dstReg) === walk.reg && (insn.dstSubReg === null || insn.dstSubReg === "full64" || insn.dstSubReg === "low32")) {
+            const sameSrc = insn.srcReg === null || (archNormalizeReg(arch, insn.srcReg) === walk.reg && insn.srcReg2 === null);
             if (insn.opName === "inc") step = 1;
             else if (insn.opName === "dec") step = -1;
-            else if (insn.opName === "add" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) step = insn.immediate;
-            else if (insn.opName === "sub" && insn.srcReg === null && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) step = -insn.immediate;
+            else if ((insn.opName === "add" || insn.opName === "adds") && sameSrc && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) step = insn.immediate;
+            else if ((insn.opName === "sub" || insn.opName === "subs") && sameSrc && insn.memAccess.length === 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate <= MAX_TRACKED) step = -insn.immediate;
           }
           if (step !== null) {
             const wIdx = gprIdx(arch, walk.reg);
@@ -5131,7 +5161,11 @@ function stepCatalogInsn(
       if (op === "sub" || op === "subs" || op === "eor" || op === "bic" || op === "bics") {
         res = mkInt(0, 0, null, null, MAX_ALIGN);
       } else if (op === "and" || op === "ands" || op === "orr") {
-        res = left;
+        if (width === 64) {
+          res = left;
+        } else if (left.tag !== "ptr") {
+          res = left;
+        }
       } else if ((op === "eon" || op === "orn") && width === 32) {
         res = mkInt(0xffffffff, 0xffffffff);
       }
@@ -5146,13 +5180,68 @@ function stepCatalogInsn(
     ) {
       res = andMaskCatalogInt(left, insn.immediate);
     } else if (left.tag === "ptr" || right.tag === "ptr") {
-      if (op === "add" || op === "adds") {
-        if (left.tag === "ptr" && rightExact !== null) {
-          res = shiftCatalogPtr(left, rightExact);
-        } else if (right.tag === "ptr" && left.tag === "int" && left.lo === left.hi) {
-          res = shiftCatalogPtr(right, left.lo);
+      if ((op === "add" || op === "adds") && width === 64) {
+        const ptrSide = left.tag === "ptr" ? left : (right.tag === "ptr" ? right : null);
+        const intSide = left.tag === "ptr" ? right : (right.tag === "ptr" ? left : null);
+        if (ptrSide !== null && intSide !== null && intSide.tag === "int" && intSide.lo >= 0) {
+          if (intSide.lo === intSide.hi) {
+            res = shiftCatalogPtr(ptrSide, intSide.lo);
+          } else if (!ptrSide.nullable) {
+            const offLo = ptrSide.offLo !== null ? ptrSide.offLo + intSide.lo : null;
+            const offHi =
+              ptrSide.offHi !== null && isFiniteHi(intSide.hi) && ptrSide.offHi + intSide.hi <= MAX_TRACKED
+                ? ptrSide.offHi + intSide.hi
+                : null;
+            const offPoly =
+              ptrSide.offPoly !== null && intSide.symExact !== null ? polyAdd(ptrSide.offPoly, intSide.symExact) : null;
+            const baseMaxP =
+              ptrSide.offMaxPoly ??
+              ptrSide.offPoly ??
+              (ptrSide.offHi !== null ? polyConst(ptrSide.offHi) : null);
+            const idxMaxP =
+              (intSide.symMax ?? intSide.symExact) ??
+              (isFiniteHi(intSide.hi) && intSide.hi <= MAX_TRACKED ? polyConst(intSide.hi) : null);
+            let offMaxPoly: Poly | null = null;
+            if (baseMaxP !== null && idxMaxP !== null) {
+              offMaxPoly = polyAdd(baseMaxP, idxMaxP);
+            }
+            if (offMaxPoly === null) offMaxPoly = offPoly;
+            let maxOffMinusSpan: number | null = null;
+            if (
+              ptrSide.offLo === 0 &&
+              ptrSide.offHi === 0 &&
+              intSide.relReg !== null &&
+              intSide.relMaxOff !== null &&
+              ptrSide.spanParamReg !== null &&
+              ptrSide.spanScale === 1
+            ) {
+              const pIdx = gprIdx(arch, ptrSide.spanParamReg);
+              const eqParam = pIdx >= 0 ? (state.paramEq[pIdx] ?? null) : null;
+              if (intSide.relReg === ptrSide.spanParamReg || (eqParam !== null && intSide.relReg === eqParam)) {
+                maxOffMinusSpan = intSide.relMaxOff;
+              }
+            }
+            res = {
+              ...copyRegVal(ptrSide) as PtrRegVal,
+              offLo,
+              offHi,
+              maxOffMinusSpan,
+              walks: [],
+              structType: null,
+              offPoly,
+              offMaxPoly,
+              symWalks: [],
+              symWalks2D: [],
+              arenaStructParam: null,
+              arenaCursorId: null,
+              arenaAlignMask: null,
+              arenaAlignOverflowOk: false,
+              offAlign: gcdAlign(ptrSide.offAlign, intSide.align),
+              absAlign: gcdAlign(ptrSide.absAlign, intSide.align),
+            };
+          }
         }
-      } else if ((op === "sub" || op === "subs") && left.tag === "ptr" && rightExact !== null) {
+      } else if ((op === "sub" || op === "subs") && width === 64 && left.tag === "ptr" && rightExact !== null) {
         res = shiftCatalogPtr(left, -rightExact);
       }
     } else if (left.tag === "int" && right.tag === "int") {
@@ -5164,7 +5253,32 @@ function stepCatalogInsn(
         sameSources,
       );
       if (bound !== null) {
-        res = mkInt(bound.lo, bound.hi, null, null, bound.align);
+        let symExact: Poly | null = null;
+        let symMax: Poly | null = null;
+        let relReg: string | null = null;
+        let relMaxOff: number | null = null;
+        if ((op === "add" || op === "adds") && left.lo >= 0 && right.lo >= 0) {
+          symExact = left.symExact !== null && right.symExact !== null ? polyAdd(left.symExact, right.symExact) : null;
+          const lm = left.symMax ?? left.symExact;
+          const rm = right.symMax ?? right.symExact;
+          symMax = (lm !== null && rm !== null ? polyAdd(lm, rm) : null) ?? symExact;
+          if (rightExact !== null && left.relReg !== null && left.relMaxOff !== null) {
+            relReg = left.relReg;
+            relMaxOff = left.relMaxOff + rightExact;
+          } else if (left.lo === left.hi && right.relReg !== null && right.relMaxOff !== null) {
+            relReg = right.relReg;
+            relMaxOff = right.relMaxOff + left.lo;
+          }
+        } else if ((op === "sub" || op === "subs") && rightExact !== null && left.lo >= rightExact) {
+          symExact = left.symExact !== null ? polyAddConst(left.symExact, -rightExact) : null;
+          const lm = left.symMax ?? left.symExact;
+          symMax = (lm !== null ? polyAddConst(lm, -rightExact) : null) ?? symExact;
+          if (left.relReg !== null && left.relMaxOff !== null) {
+            relReg = left.relReg;
+            relMaxOff = left.relMaxOff - rightExact;
+          }
+        }
+        res = mkInt(bound.lo, bound.hi, relReg, relMaxOff, bound.align, null, symExact, symMax);
       }
     }
     writeGpr(arch, next, insn.dstReg, insn.dstSubReg, res);
@@ -5220,6 +5334,35 @@ function stepCatalogInsn(
         addAffineCap(next, { kind: "digits", countReg: dstNorm, valReg: rName, valId: vId, maxSum: rv.maxDigits10, outerReg: null, outerCoeff: 0, awaitingNonZero: false, valClobbered: false });
       }
     }
+    return { ok: true, state: next };
+  }
+
+  if (
+    arch.id === "linux-aarch64" &&
+    op === "mul" &&
+    insn.dstReg !== null &&
+    insn.srcReg !== null &&
+    insn.srcReg2 !== null
+  ) {
+    const srcSub = insn.opWidth === 32 ? "low32" : null;
+    const left = readGprSub(arch, state, insn.srcReg, srcSub);
+    const right = readGprSub(arch, state, insn.srcReg2, srcSub);
+    let res: CatRegVal = insn.dstSubReg === "low32" ? mkInt(0, 0xffffffff) : { tag: "other" };
+    if (left.tag === "int" && right.tag === "int" && left.lo >= 0 && right.lo >= 0) {
+      const lo = left.lo * right.lo;
+      const hi = hiMul(left.hi, right.hi);
+      const wLimit = Math.min(MAX_TRACKED, widthMax(insn.opWidth));
+      if (Number.isSafeInteger(lo) && isFiniteHi(hi) && hi <= wLimit) {
+        const align = Math.min(MAX_ALIGN, left.align * right.align);
+        const symExact = left.symExact !== null && right.symExact !== null ? polyMul(left.symExact, right.symExact) : null;
+        const lm = left.symMax ?? left.symExact;
+        const rm = right.symMax ?? right.symExact;
+        const symMax = (lm !== null && rm !== null ? polyMul(lm, rm) : null) ?? symExact;
+        res = mkInt(lo, hi, null, null, align, null, symExact, symMax);
+      }
+    }
+    writeGpr(arch, next, insn.dstReg, insn.dstSubReg, res);
+    finishFlags();
     return { ok: true, state: next };
   }
 
@@ -5788,12 +5931,16 @@ function stepCatalogInsn(
     return { ok: true, state: next };
   }
 
-  if (op === "shl" && insn.dstReg !== null) {
-    const dv = readGprSub(arch, state, insn.dstReg, insn.dstSubReg);
+  if ((op === "shl" || (arch.id === "linux-aarch64" && op === "lsl")) && insn.dstReg !== null) {
+    const srcReg = arch.id === "linux-aarch64" && insn.srcReg !== null ? insn.srcReg : insn.dstReg;
+    const srcSub = arch.id === "linux-aarch64" && insn.opWidth === 32 ? "low32" : insn.dstSubReg;
+    const dv = readGprSub(arch, state, srcReg, srcSub);
     let res: CatRegVal = { tag: "other" };
     if (dv.tag === "int" && dv.lo >= 0 && insn.immediate !== null && insn.immediate >= 0 && insn.immediate < insn.opWidth) {
       const f = Math.pow(2, insn.immediate);
-      const wLimit = insn.opWidth === 64 ? UNBOUNDED_HI : widthMax(insn.opWidth);
+      const wLimit = arch.id === "linux-aarch64"
+        ? Math.min(MAX_TRACKED, widthMax(insn.opWidth))
+        : (insn.opWidth === 64 ? UNBOUNDED_HI : widthMax(insn.opWidth));
       const shiftedHi = hiMul(dv.hi, f);
       if (isFiniteHi(shiftedHi) && shiftedHi <= wLimit) {
         const align = Math.min(MAX_ALIGN, dv.align * f);

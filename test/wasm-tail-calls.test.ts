@@ -447,6 +447,44 @@ test("interpreter executes deep tail recursion in O(1) stack frames, matches V8,
   if (topHostRes.status === "returned") {
     assert.equal(topHostRes.values[0]!.a | 0, 42);
   }
+
+  // Regression: host tail call returning 2 values when leftover operands fill maxValueStack
+  // must discard outgoing frame leftovers (rewind sp = frame.stackBase) BEFORE pushing results.
+  const multiHostTailMod = Uint8Array.from([
+    0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+    ...section(1, [0x01, 0x60, 0x00, 0x02, T_I32, T_I32]), // type 0: () -> (i32, i32)
+    ...section(2, [0x01, ...str("env"), ...str("pair"), 0x00, 0x00]), // func 0: env.pair() -> (i32, i32)
+    ...section(3, [0x01, 0x00]), // func 1: () -> (i32, i32)
+    ...section(7, [0x01, ...str("f"), 0x00, 0x01]),
+    ...section(10, [
+      0x01,
+      // body: push 2 leftover i32s (filling maxValueStack=2), then return_call 0 (returns 2 i32s)
+      0x08, 0x00, 0x41, 0x01, 0x41, 0x02, 0x12, 0x00, 0x0b,
+    ]),
+  ]);
+  const decMultiHost = decodeInterpModule(multiHostTailMod, { features: TAIL_FEATURES });
+  assert.equal(decMultiHost.ok, true);
+  if (decMultiHost.ok) {
+    const pairHost: HostFunc = {
+      params: [],
+      results: [VAL_I32, VAL_I32],
+      call: () => ({ ok: true, values: [i32Val(11), i32Val(22)] }),
+    };
+    const mInst = instantiateModule(decMultiHost.module, {
+      limits: { fuel: 1000, maxValueStack: 2 },
+      imports: [{ module: "env", name: "pair", kind: "func", func: pairHost, memory: null, global: null, table: null }],
+      hooks: null,
+    });
+    assert.equal(mInst.ok, true);
+    if (mInst.ok) {
+      const mOut = callExport(mInst.instance, "f", []);
+      assert.equal(mOut.status, "returned", "host tail call must unwind outgoing leftovers before pushing results");
+      if (mOut.status === "returned") {
+        assert.equal(mOut.values[0]!.a | 0, 11);
+        assert.equal(mOut.values[1]!.a | 0, 22);
+      }
+    }
+  }
 });
 
 test("CLI tools, hex-index, trace, profile, fuzz, coverage, and prove enforce --wasm-features tail-call end-to-end", () => {

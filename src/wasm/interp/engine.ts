@@ -1839,6 +1839,12 @@ export function step(inst: WasmInstance): StepResult {
             if (v.tag !== calleeType.results[i]) {
               return makeTrap(inst, frame, insn, "host-trap", `host call return ${i} type mismatch`);
             }
+          }
+          if (isTail) {
+            inst.sp = frame.stackBase;
+          }
+          for (let i = 0; i < hostRes.values.length; i++) {
+            const v = hostRes.values[i] as WasmValue;
             if (!pushVal(inst, v.tag, v.a, v.b, v.c, v.d)) {
               return makeTrap(inst, frame, insn, "call-stack-exhausted", "value stack exhausted");
             }
