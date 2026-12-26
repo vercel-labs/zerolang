@@ -1610,4 +1610,73 @@ test("security regressions (round 5, findings 1-6): x86 ret escape, lodsq spill 
     assert.equal(res.ok, false, "loop mapping twice, unmapping newest, and leaking older pointer in spill must fail closed");
     if (!res.ok) assert.equal(res.code, "alloc-pointer-escape");
   }
+
+  // 7a. Review fix: full-width read-modify-write (`add qword [rsp+8], 8192`) on a tracked stack spill
+  //     MUST taint the slot instead of deleting its provenance!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));         // test rax, rax
+    const jsErr = code.length;
+    code.push(...hex("7800"));           // js err
+    code.push(...hex("4889442408"));     // mov [rsp+8], rax (spill tracked allocation)
+    code.push(...hex("488144240800200000")); // add qword [rsp+8], 0x2000 (full-width RMW on spill!)
+    code.push(...hex("488b5c2408"));     // mov rbx, [rsp+8] (reloaded pointer must remain tainted!)
+    code.push(...hex("8b03"));           // mov eax, [rbx] (OOB deref -> MUST refuse!)
+    const errOff = code.length;
+    code[jsErr + 1] = errOff - (jsErr + 2);
+    code.push(...hex("31c0c3"));
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false, "full-width RMW on tracked stack spill must preserve taint");
+    if (!res.ok) assert.equal(res.code, "alloc-ambiguous-base");
+  }
+
+  // 7b. Review fix: bounded `movsx eax, byte [rbx]` from a live mapping MUST be accepted
+  //     (not misclassified as an x86 `movs*` string instruction!).
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));     // test rax, rax
+    const jsErr = code.length;
+    code.push(...hex("7800"));       // js err
+    code.push(...hex("4889c3"));     // mov rbx, rax
+    code.push(...hex("0fbe03"));     // movsx eax, byte [rbx] (bounded 1-byte sign-extending load!)
+    code.push(...hex("4889df"));     // mov rdi, rbx
+    code.push(...hex("48c7c600100000")); // mov rsi, 4096
+    code.push(0xe8, ...rel32(MAIN_VA + code.length, 5, MUNMAP_VA));
+    const errOff = code.length;
+    code[jsErr + 1] = errOff - (jsErr + 2);
+    code.push(...hex("31c0c3"));
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, true, `bounded movsx from live mapping must succeed, got: ${JSON.stringify(res)}`);
+  }
+
+  // 7c. Review fix: unmodeled memory load (`add rcx, [r12]`) when `[r12]` may alias a tracked stack
+  //     spill MUST taint `rcx` instead of erasing provenance to Top!
+  {
+    const code: number[] = [];
+    code.push(...emitMmapSetup(MAIN_VA, { len: 4096, prot: 3 }));
+    code.push(...hex("4885c0"));     // test rax, rax
+    const jsErr = code.length;
+    code.push(...hex("7800"));       // js err
+    code.push(...hex("4889442408")); // mov [rsp+8], rax (spill tracked allocation)
+    code.push(...hex("31c9"));       // xor ecx, ecx
+    code.push(...hex("49030c24"));   // add rcx, [r12] (unmodeled memory load aliasing spill!)
+    code.push(...hex("8b8100200000")); // mov eax, [rcx+0x2000] (OOB if rcx untainted!)
+    const errOff = code.length;
+    code[jsErr + 1] = errOff - (jsErr + 2);
+    code.push(...hex("31c0c3"));
+    const res = verifyAllocLiveness(
+      [...baseCatalogSpans(), { span_id: "main", kind: "authored", vaddr: MAIN_VA, file_offset: 0x1000, bytes: code }],
+      X64,
+    );
+    assert.equal(res.ok, false, "unmodeled memory load aliasing tracked stack spill must taint destination");
+    if (!res.ok) assert.equal(res.code, "alloc-ambiguous-base");
+  }
 });

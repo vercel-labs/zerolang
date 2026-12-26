@@ -958,6 +958,7 @@ function updateSpillsOnFrameStore(
   frameReg: string,
   disp: number,
   width: number,
+  isReadWrite: boolean = false,
 ): void {
   const writeEnd = disp + width;
   const toDelete: string[] = [];
@@ -974,11 +975,11 @@ function updateSpillsOnFrameStore(
     const slotStart = sp.disp;
     const slotEnd = sp.disp + 8;
     if (disp < slotEnd && writeEnd > slotStart) {
-      if (disp <= slotStart && writeEnd >= slotEnd) {
-        // Full 8-byte overwrite replaces every byte of the previous slot.
+      if (!isReadWrite && disp <= slotStart && writeEnd >= slotEnd) {
+        // Pure full 8-byte overwrite (non-RMW) replaces every byte of the previous slot.
         toDelete.push(k);
       } else if (sp.val.kind === "alloc_ptr" || sp.val.kind === "alloc_result") {
-        // Partial byte-range overlap leaves corrupted pointer bits in the slot -> taint!
+        // Read-modify-write or partial byte-range overlap leaves pointer-derived bits in the slot -> taint!
         toTaint.push([k, { frameReg: sp.frameReg, disp: sp.disp, val: makeAmbiguousFrom(sp.val) }]);
       } else {
         toDelete.push(k);
@@ -1094,11 +1095,25 @@ function isStringInstruction(insn: DecodedInsn): boolean {
   if (insn.opClass === "string") return true;
   const op = insn.opName;
   return (
-    op.startsWith("movs") ||
-    op.startsWith("stos") ||
-    op.startsWith("lods") ||
-    op.startsWith("cmps") ||
-    op.startsWith("scas")
+    op === "movsb" ||
+    op === "movsw" ||
+    op === "movsq" ||
+    op === "stosb" ||
+    op === "stosw" ||
+    op === "stosd" ||
+    op === "stosq" ||
+    op === "lodsb" ||
+    op === "lodsw" ||
+    op === "lodsd" ||
+    op === "lodsq" ||
+    op === "cmpsb" ||
+    op === "cmpsw" ||
+    op === "cmpsd" ||
+    op === "cmpsq" ||
+    op === "scasb" ||
+    op === "scasw" ||
+    op === "scasd" ||
+    op === "scasq"
   );
 }
 
@@ -1904,7 +1919,13 @@ export function verifyAllocLiveness(
               (insn.opName === "mov" || insn.opName === "str");
 
             if (isKnownStackSlot && baseNorm !== null && slotKey !== null) {
-              updateSpillsOnFrameStore(state.spills, baseNorm, acc.disp, acc.width);
+              updateSpillsOnFrameStore(
+                state.spills,
+                baseNorm,
+                acc.disp,
+                acc.width,
+                acc.kind === "readwrite",
+              );
               if (isCleanSpillOp) {
                 state.spills.set(slotKey, { frameReg: baseNorm, disp: acc.disp, val: srcVal });
               } else if (storedValueAlloc !== null) {
@@ -2265,8 +2286,12 @@ export function verifyAllocLiveness(
         }
 
         // Taint-preserving conservative clobber: any unmodeled operation reading a tracked
-        // allocation marks its written destination(s) ambiguous rather than erasing to Top!
-        const taintedSrc = insnReadsTrackedAlloc(arch, insn, state);
+        // allocation (via register OR via a memory load that may alias a tracked stack spill)
+        // marks its written destination(s) ambiguous rather than erasing to Top!
+        let taintedSrc = insnReadsTrackedAlloc(arch, insn, state);
+        if (taintedSrc === null && !readMemCannotContainAlloc) {
+          taintedSrc = firstTrackedAllocInSpills(state.spills);
+        }
         if (taintedSrc !== null) {
           const amb = makeAmbiguousFrom(taintedSrc);
           if (dstNorm !== null) state.regs.set(dstNorm, amb);
