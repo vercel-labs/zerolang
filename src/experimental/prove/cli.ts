@@ -825,6 +825,13 @@ function proveVerifiedCallee(
       }
       scalarRequires.push(liftedReq);
     }
+    const scalarBoundsRes = buildCalleeScalarBoundObligations(cParsedSpec.spec, cHints, calleeTargetArch);
+    if (!scalarBoundsRes.ok) {
+      return { ok: false, result: jsonOut(EXIT_REFUSED, JSON.stringify({ ok: false, verdict: "ERROR", code: scalarBoundsRes.code, message: scalarBoundsRes.message })) };
+    }
+    for (let i = 0; i < scalarBoundsRes.obligations.length; i++) {
+      scalarRequires.push(scalarBoundsRes.obligations[i] as SpecExpr);
+    }
     for (let i = 0; i < cParsedSpec.spec.ensures.length; i++) {
       const en = cParsedSpec.spec.ensures[i] as SpecExpr;
       if (en.op === "mem_unchanged_all") continue;

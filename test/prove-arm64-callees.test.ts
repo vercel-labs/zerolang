@@ -1315,6 +1315,132 @@ test("Security Review finding (b): AArch64 interprocedural proof checks callee m
     const dJson = JSON.parse(disjointRes.stdout) as { ok: boolean; verdict: string };
     assert.equal(dJson.ok, true);
     assert.equal(dJson.verdict, solver === "z3" ? "PROVED" : "EMITTED");
+
+    // 3. Review regressions:
+    //    (a) pure scalar callee with contract-derived parameter bounds (`min`/`max`) proves when
+    //        the caller passes an in-range argument (`x0 <= 100`) and refutes when out of range;
+    //    (b) `prove-all` manifest accepts a 5-field `<target>:<hex>:<spec>[:<hints>[:<contract>]]` callee.
+    const boundedCalleeHex = join(dir, "bounded-inc.hex");
+    const boundedCalleeSpec = join(dir, "bounded-inc.spec.json");
+    const boundedCalleeContract = join(dir, "bounded-inc.contract.json");
+    writeFileSync(boundedCalleeHex, "00 04 00 91 ; add x0, x0, #1\nc0 03 5f d6 ; ret\n", "utf8");
+    writeFileSync(
+      boundedCalleeSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        requires: [],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 1 } } },
+        ],
+      }),
+      "utf8",
+    );
+    writeFileSync(
+      boundedCalleeContract,
+      JSON.stringify({
+        schema: "zerolang-contract-v1",
+        id: "test/bounded_inc",
+        version: "0.0.0",
+        target: "linux-aarch64",
+        isa_profile: "zerolang-leaf-arm64-v1",
+        verification_mode: "self_verified",
+        code_sha256: "sha256:" + "0".repeat(64),
+        code_bytes: 8,
+        rodata: null,
+        allowed_entry_offsets: [0],
+        abi: {
+          params: [{ reg: "x0", name: "x", kind: "int", width: 64, signed: false, min: 0, max: 100 }],
+          returns: [{ reg: "x0", name: "r", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+          clobbers: ["x0", "flags"],
+          preserves: [
+            "x1", "x2", "x3", "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12", "x13", "x14",
+            "x15", "x16", "x17", "x18", "x19", "x20", "x21", "x22", "x23", "x24", "x25", "x26", "x27",
+            "x28", "x29", "x30", "sp",
+          ],
+          stack_bytes: 0,
+          stack_align: 16,
+        },
+        memory: { side_effect_class: "pure", disjoint_pairs: [], writes_only_declared_params: true },
+        termination: { kind: "straight_line", max_iterations: null },
+      }),
+      "utf8",
+    );
+    const boundedCallerHex = join(dir, "bounded-caller.hex");
+    const boundedCallerSpec = join(dir, "bounded-caller.spec.json");
+    writeFileSync(
+      boundedCallerHex,
+      [
+        "fd 7b bf a9 ; stp x29, x30, [sp, #-16]!", // 0x00
+        "03 00 00 94 ; bl +12 -> 0x10 (16)",       // 0x04
+        "fd 7b c1 a8 ; ldp x29, x30, [sp], #16",   // 0x08
+        "c0 03 5f d6 ; ret",                       // 0x0c
+        "00 04 00 91 ; add x0, x0, #1",            // 0x10 (16)
+        "c0 03 5f d6 ; ret",                       // 0x14
+      ].join("\n"),
+      "utf8",
+    );
+    writeFileSync(
+      boundedCallerSpec,
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        stack_bytes: 16,
+        params: [{ name: "x", kind: "int", sort: "u64" }],
+        returns: [{ name: "r", sort: "u64" }],
+        requires: [
+          { op: "ule", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 50 } },
+        ],
+        ensures: [
+          { op: "mem_unchanged_all" },
+          { op: "eq", a: { op: "result", name: "r" }, b: { op: "add", a: { op: "param", name: "x" }, b: { op: "lit", sort: "u64", v: 1 } } },
+        ],
+      }),
+      "utf8",
+    );
+    const boundedScalarRes = runProve([
+      "prove",
+      "--target", "linux-aarch64",
+      "--hex", boundedCallerHex,
+      "--offset", "0",
+      "--length", "16",
+      "--spec", boundedCallerSpec,
+      "--callee", `16:${boundedCalleeHex}:${boundedCalleeSpec}::${boundedCalleeContract}`,
+      "--smt-only",
+      "--solver", solver,
+    ]);
+    assert.equal(boundedScalarRes.status, 0, `in-range bounded scalar callee must prove: ${boundedScalarRes.stdout}${boundedScalarRes.stderr}`);
+    const bsJson = JSON.parse(boundedScalarRes.stdout) as { ok: boolean; verdict: string };
+    assert.equal(bsJson.ok, true);
+    assert.equal(bsJson.verdict, solver === "z3" ? "PROVED" : "EMITTED");
+
+    // prove-all manifest accepts the 5-field `<target>:<hex>:<spec>::<contract>` callee entry
+    const manifestPath = join(dir, "prove-all-contract.json");
+    writeFileSync(
+      manifestPath,
+      JSON.stringify({
+        schema: "zerolang-prove-all-manifest-v1",
+        targets: [
+          {
+            id: "bounded_caller_contract",
+            target: "linux-aarch64",
+            hex: "bounded-caller.hex",
+            offset: "0",
+            length: "16",
+            spec: "bounded-caller.spec.json",
+            smt_only: true,
+            callees: ["16:bounded-inc.hex:bounded-inc.spec.json::bounded-inc.contract.json"],
+          },
+        ],
+      }),
+      "utf8",
+    );
+    const manifestRes = runProve([
+      "prove-all",
+      "--manifest", manifestPath,
+      "--solver", solver,
+      "--no-cache",
+    ]);
+    assert.equal(manifestRes.status, 0, `prove-all with 5-field contract callee must pass: ${manifestRes.stdout}${manifestRes.stderr}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

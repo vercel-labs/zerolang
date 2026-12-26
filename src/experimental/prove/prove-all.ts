@@ -818,11 +818,11 @@ export function loadProveAllManifest(
         const resolvedChain: string[] = [];
         for (let k = 0; k < chainParts.length; k++) {
           const seg = (chainParts[k] as string).split(":");
-          if (seg.length < 3 || seg.length > 4) {
+          if (seg.length < 3 || seg.length > 5) {
             return {
               ok: false,
               code: "prove-all-manifest-invalid",
-              message: `targets[${String(i)}].${fieldName}[${String(ci)}] expects <target>:<hex>:<spec>[:<hints>]`,
+              message: `targets[${String(i)}].${fieldName}[${String(ci)}] expects <target>:<hex>:<spec>[:<hints>[:<contract>]]`,
             };
           }
           const offToken = seg[0] as string;
@@ -837,10 +837,18 @@ export function loadProveAllManifest(
           if (!cHex.ok) return cHex;
           const cSpec = resolveContainedPath(rootReal, seg[2] as string, `targets[${String(i)}].${fieldName}[${String(ci)}].spec`);
           if (!cSpec.ok) return cSpec;
-          if (seg.length === 4 && (seg[3] as string).length > 0) {
+          let resolvedHints = "";
+          if (seg.length >= 4 && (seg[3] as string).length > 0) {
             const cHints = resolveContainedPath(rootReal, seg[3] as string, `targets[${String(i)}].${fieldName}[${String(ci)}].hints`);
             if (!cHints.ok) return cHints;
-            resolvedChain.push(`${offToken}:${cHex.absPath}:${cSpec.absPath}:${cHints.absPath}`);
+            resolvedHints = cHints.absPath;
+          }
+          if (seg.length === 5 && (seg[4] as string).length > 0) {
+            const cContract = resolveContainedPath(rootReal, seg[4] as string, `targets[${String(i)}].${fieldName}[${String(ci)}].contract`);
+            if (!cContract.ok) return cContract;
+            resolvedChain.push(`${offToken}:${cHex.absPath}:${cSpec.absPath}:${resolvedHints}:${cContract.absPath}`);
+          } else if (resolvedHints.length > 0) {
+            resolvedChain.push(`${offToken}:${cHex.absPath}:${cSpec.absPath}:${resolvedHints}`);
           } else {
             resolvedChain.push(`${offToken}:${cHex.absPath}:${cSpec.absPath}`);
           }
