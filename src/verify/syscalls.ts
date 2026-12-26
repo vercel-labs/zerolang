@@ -23,6 +23,7 @@
  */
 
 import { DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
+import { decodeForArch } from "../arch/dispatch.ts";
 import { decodeSpanMemoized, type SpanDecodeMemo } from "./span-decode-memo.ts";
 import type { DecodedInsn, MemAccess } from "../arch/insn.ts";
 import { toHex } from "./bytes.ts";

@@ -2199,6 +2199,7 @@ export function buildWasiPreview1Imports(
     };
   }
   const imports: ImportEntry[] = [];
+  const seenNames = new Set<string>();
   for (let i = 0; i < mod.imports.length; i++) {
     const imp = mod.imports[i]!;
     if (imp.module !== WASI_PREVIEW1_MODULE || imp.desc.kind !== "func") continue;
@@ -2216,6 +2217,7 @@ export function buildWasiPreview1Imports(
       host.closeAll();
       return { ok: false, code: checked.code, detail: checked.message };
     }
+    if (seenNames.has(imp.name)) continue;
     const fn = host.makeHostFunc(imp.name);
     if (fn === null) {
       host.closeAll();
@@ -2225,9 +2227,8 @@ export function buildWasiPreview1Imports(
         detail: `${imp.module}.${imp.name} is not enabled in the WASI preview1 host`,
       };
     }
-    if (host.importedFunctions.indexOf(imp.name) < 0) {
-      host.importedFunctions.push(imp.name);
-    }
+    seenNames.add(imp.name);
+    host.importedFunctions.push(imp.name);
     imports.push({
       module: imp.module,
       name: imp.name,

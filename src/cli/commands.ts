@@ -4051,6 +4051,30 @@ function wasmProfileCommand(args: Args): number {
     argValues.push(parsed);
   }
 
+  const argvValues = flagValues(args, "argv");
+  const fixtureDir = flagValue(args, "fixture-dir");
+  let wasiTestSeed: number | null = null;
+  const seedText = flagValue(args, "wasi-test-seed");
+  if (seedText !== null) {
+    const parsed = offsetNumber(seedText);
+    if (parsed === null) return usageError("invalid --wasi-test-seed value: " + seedText);
+    wasiTestSeed = parsed;
+  }
+  let stdoutCap: number | undefined;
+  const stdoutCapText = flagValue(args, "stdout-cap");
+  if (stdoutCapText !== null) {
+    const parsed = offsetNumber(stdoutCapText);
+    if (parsed === null || parsed > 65536) return usageError("invalid --stdout-cap value (must be 0..65536): " + stdoutCapText);
+    stdoutCap = parsed;
+  }
+  let stderrCap: number | undefined;
+  const stderrCapText = flagValue(args, "stderr-cap");
+  if (stderrCapText !== null) {
+    const parsed = offsetNumber(stderrCapText);
+    if (parsed === null || parsed > 65536) return usageError("invalid --stderr-cap value (must be 0..65536): " + stderrCapText);
+    stderrCap = parsed;
+  }
+
   const read = readWasmFileBounded(wasmPath, MAX_DECODE_MODULE_BYTES);
   if (read.ok === false) {
     if (read.kind === "too-large") {
@@ -4109,6 +4133,11 @@ function wasmProfileCommand(args: Args): number {
     maxMemoryBytes,
     maxCallDepth,
     features: parsedWasmFeatures.features,
+    argv: argvValues,
+    fixtureDir,
+    wasiTestSeed,
+    stdoutCap,
+    stderrCap,
   });
   emit(JSON.stringify(report, null, 2));
   return report.ok ? EXIT_OK : EXIT_REJECTED;
