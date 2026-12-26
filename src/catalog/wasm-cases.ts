@@ -9,13 +9,14 @@
 import { join } from "node:path";
 
 import {
+  DEFAULT_LIMITS,
   callExport,
   decodeWasmModule,
   instantiateModule,
   runCooperativeThreads,
   type WasmValue,
 } from "../wasm/interp/index.ts";
-import { parseWasmTypedArg, serializeWasmValue } from "../wasm/trace.ts";
+import { buildHostMemoryImports, parseWasmTypedArg, serializeWasmValue } from "../wasm/trace.ts";
 import type { CaseOutcome, CaseReport } from "./execute.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonObject } from "./json.ts";
 import { readContainedRegularFile } from "./validate.ts";
@@ -382,9 +383,10 @@ export function runWasmPublicCases(
       continue;
     }
 
+    const memImports = buildHostMemoryImports(mod, DEFAULT_LIMITS.maxMemoryBytes);
     const instRes = instantiateModule(mod, {
       limits: { fuel: remainingFuel, timeoutMs: remainingWallMs },
-      imports: null,
+      imports: memImports,
       hooks: null,
     });
     if (!instRes.ok) {
