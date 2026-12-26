@@ -648,7 +648,20 @@ function main(): number {
         {
           kind: "batch",
           name: "verify-catalog-all",
-          invocations: catalogBundles.map((dir) => ["catalog", "verify", "--dir", dir, "--json"]),
+          invocations: catalogBundles.map((dir) => {
+            const args = ["catalog", "verify", "--dir", dir, "--json"];
+            try {
+              const raw = JSON.parse(readFileSync(join(dir, "contract.json"), "utf8")) as {
+                wasm_features?: string[];
+              };
+              if (Array.isArray(raw.wasm_features) && raw.wasm_features.length > 0) {
+                args.push("--wasm-features", raw.wasm_features.join(","));
+              }
+            } catch {
+              // Ignore bundles without readable contract.json
+            }
+            return args;
+          }),
         },
       );
     }

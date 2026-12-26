@@ -39,7 +39,13 @@ import {
   type ElfLayout,
   type ElfVerifyResult,
 } from "./verify/elf.ts";
-import { verifyElfAgainstProject, type ElfProjectVerdict } from "./verify/elf-project.ts";
+import {
+  verifyElfAgainstProject,
+  verifyStandaloneElf,
+  type ElfProjectVerdict,
+} from "./verify/elf-project.ts";
+import { createVerifyCacheCapability } from "./verify/cache.ts";
+import { catalogRoot, createCatalogSnapshotRegistry } from "./catalog/place.ts";
 import { defaultAbiForTarget, isKnownTarget, KNOWN_TARGETS, loadProject } from "./project/project.ts";
 import { catalogPlaceCommand } from "./cli/commands.ts";
 import { readWasmFileBounded } from "./wasm/interp/io.ts";
@@ -1061,17 +1067,33 @@ function verifyCommand(args: readonly string[]): number {
     effectiveCallerStackBytes = resolvedAbi.callerStackBytes;
   }
 
-  const result: VerifyResult = verifyLeaf(
-    bytesToVerify,
-    profile,
-    callCtx,
-    contract,
-    sourceLines,
-    wordOrder,
-    null,
-    jumpTableCtx,
-    abiCtx,
-  );
+  const leafCacheDirArg = flagValue(args, "--cache-dir");
+  const leafFull = args.indexOf("--full") >= 0;
+  const leafVerifyCache = createVerifyCacheCapability({
+    command: "verify-leaf",
+    full: leafFull,
+    cacheDir: leafCacheDirArg,
+    toolVersion: VERSION,
+  });
+  let result: VerifyResult;
+  try {
+    result = verifyLeaf(
+      bytesToVerify,
+      profile,
+      callCtx,
+      contract,
+      sourceLines,
+      wordOrder,
+      null,
+      jumpTableCtx,
+      abiCtx,
+      null,
+      null,
+      leafVerifyCache,
+    );
+  } finally {
+    leafVerifyCache?.flush();
+  }
   const mode = resolveOutputMode(args);
   if (mode.ok === false) {
     return usageError(mode.detail);
@@ -1411,6 +1433,62 @@ function readElfFileBounded(path: string): ElfFileRead {
   }
 }
 
+const MAX_ELF_HEX_SOURCE_BYTES = 4 * MAX_IMAGE_BYTES;
+const MAX_INDIRECT_TARGETS = 1024;
+const ELF_HEX_OPEN_FLAGS: number = ELF_OPEN_FLAGS | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW);
+
+function readHexFileBoundedForElf(
+  path: string,
+): { ok: true; text: string } | { ok: false; detail: string } {
+  if (path.length === 0 || path.indexOf("\0") >= 0) {
+    return { ok: false, detail: `invalid path "${path}"` };
+  }
+  if (process.platform === "win32") {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return { ok: false, detail: `cannot read ${path}: symbolic link refused` };
+      }
+    } catch {
+      return { ok: false, detail: `cannot read ${path}` };
+    }
+  }
+  let fd = -1;
+  try {
+    fd = openSync(path, ELF_HEX_OPEN_FLAGS);
+  } catch {
+    return { ok: false, detail: `cannot read ${path} (missing, unreadable, or symlink)` };
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (stat.isFile() === false) {
+      return { ok: false, detail: `${path} is not a regular file` };
+    }
+    if (stat.size > MAX_ELF_HEX_SOURCE_BYTES) {
+      return { ok: false, detail: `${path} (${String(stat.size)} bytes) exceeds ${String(MAX_ELF_HEX_SOURCE_BYTES)}-byte bound` };
+    }
+    const limit = MAX_ELF_HEX_SOURCE_BYTES + 1;
+    const chunk = Buffer.alloc(65536);
+    const parts: Buffer[] = [];
+    let total = 0;
+    while (total < limit) {
+      const remaining = limit - total;
+      const want = remaining < chunk.length ? remaining : chunk.length;
+      const n = readSync(fd, chunk, 0, want, null);
+      if (n <= 0) break;
+      parts.push(Buffer.from(chunk.subarray(0, n)));
+      total += n;
+    }
+    if (total > MAX_ELF_HEX_SOURCE_BYTES) {
+      return { ok: false, detail: `${path} exceeds ${String(MAX_ELF_HEX_SOURCE_BYTES)}-byte bound` };
+    }
+    return { ok: true, text: Buffer.concat(parts, total).toString("utf8") };
+  } catch {
+    return { ok: false, detail: `cannot read ${path}` };
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function parseNonNegInt(raw: string): number | null {
   const hex = raw.startsWith("0x") || raw.startsWith("0X");
   const digits = hex ? raw.slice(2) : raw;
@@ -1425,23 +1503,33 @@ function parseNonNegInt(raw: string): number | null {
 
 function verifyElfCommand(args: readonly string[]): number {
   const elfArg = flagValue(args, "--elf");
+  const fileArg = flagValue(args, "--file");
   const projectArg = flagValue(args, "--project");
   const layoutArg = flagValue(args, "--layout");
+  const targetArg = flagValue(args, "--target");
+  const profileArg = flagValue(args, "--profile");
+  const allowSyscallsArg = flagValue(args, "--allow-syscalls");
   const maxBssArg = flagValue(args, "--max-bss-bytes");
   const cetArg = flagValue(args, "--cet");
   const btiPacArg = flagValue(args, "--bti-pac");
   const indirectArg = flagValue(args, "--indirect-targets");
   const requireGuardGaps = args.indexOf("--require-guard-gaps") >= 0;
-  if (elfArg === null) {
-    return usageError("verify-elf needs --elf <path>");
+  if (elfArg === null && fileArg === null) {
+    return usageError("verify-elf needs --elf <path> or --file <path.hex>");
   }
-  if (projectArg === null) {
-    return usageError("verify-elf needs --project <dir>");
+  if (elfArg !== null && fileArg !== null) {
+    return usageError("verify-elf accepts either --elf <path> or --file <path.hex>, not both");
   }
-  let layout: ElfLayout = "envelope";
+  if (projectArg !== null && (targetArg !== null || profileArg !== null || allowSyscallsArg !== null)) {
+    return usageError("verify-elf: --target, --profile, and --allow-syscalls cannot be combined with --project");
+  }
+  let layout: ElfLayout = projectArg !== null ? "envelope" : "standalone";
   if (layoutArg !== null) {
     if (layoutArg !== "envelope" && layoutArg !== "standalone") {
       return usageError(`unknown --layout "${layoutArg}"; expected "envelope" or "standalone"`);
+    }
+    if (projectArg === null && layoutArg === "envelope") {
+      return usageError("verify-elf --layout envelope requires --project <dir>");
     }
     layout = layoutArg;
   }
@@ -1472,6 +1560,11 @@ function verifyElfCommand(args: readonly string[]): number {
   const indirectTargets: number[] = [];
   if (indirectArg !== null && indirectArg.trim().length > 0) {
     const parts = indirectArg.split(",");
+    if (parts.length > MAX_INDIRECT_TARGETS) {
+      return usageError(
+        `--indirect-targets lists ${String(parts.length)} entries, past the ${String(MAX_INDIRECT_TARGETS)}-entry bound`,
+      );
+    }
     for (let i = 0; i < parts.length; i++) {
       const token = (parts[i] as string).trim();
       const parsedVa = parseNonNegInt(token);
@@ -1482,55 +1575,101 @@ function verifyElfCommand(args: readonly string[]): number {
     }
   }
 
-  const read = readElfFileBounded(elfArg);
-  if (read.ok === false) {
-    if (read.kind === "unreadable") {
-      return usageError(read.detail);
+  let imageBytes: number[];
+  if (fileArg !== null) {
+    const textRes = readHexFileBoundedForElf(fileArg);
+    if (textRes.ok === false) {
+      return usageError(textRes.detail);
     }
-    const refused: ElfVerifyResult = {
-      ok: false,
-      code: "elf-layout",
-      message: "the image is " + String(read.size) + " bytes, past the " + String(MAX_IMAGE_BYTES) + "-byte bound",
-      offset: null,
-      bytesHex: null,
-      violatedInvariant: "image bound",
-      elf: {
-        bytes: read.size,
-        sha256: "",
-        type: 0,
-        machine: 0,
-        entry: 0,
-        segments: [],
-        regions: [],
-        envelope: {
-          vaddr: ENVELOPE_VA,
-          file_offset: 0,
-          bytes: ENVELOPE_BYTES.length,
-          sha256: ENVELOPE_SHA256,
+    const parsedHex = parseHexInput(textRes.text);
+    if (parsedHex.ok === false) {
+      return usageError(`${fileArg}: ${parsedHex.error.message}`);
+    }
+    if (parsedHex.bytes.length > MAX_IMAGE_BYTES) {
+      return usageError(`${fileArg}: packed image (${String(parsedHex.bytes.length)} bytes) exceeds ${String(MAX_IMAGE_BYTES)}-byte bound`);
+    }
+    imageBytes = parsedHex.bytes;
+  } else {
+    const read = readElfFileBounded(elfArg as string);
+    if (read.ok === false) {
+      if (read.kind === "unreadable") {
+        return usageError(read.detail);
+      }
+      const refused: ElfVerifyResult = {
+        ok: false,
+        code: "elf-layout",
+        message: "the image is " + String(read.size) + " bytes, past the " + String(MAX_IMAGE_BYTES) + "-byte bound",
+        offset: null,
+        bytesHex: null,
+        violatedInvariant: "image bound",
+        elf: {
+          bytes: read.size,
+          sha256: "",
+          type: 0,
+          machine: 0,
+          entry: 0,
+          segments: [],
+          regions: [],
+          envelope: {
+            vaddr: ENVELOPE_VA,
+            file_offset: 0,
+            bytes: ENVELOPE_BYTES.length,
+            sha256: ENVELOPE_SHA256,
+          },
+          hardening: {
+            wx: false,
+            nx_stack: false,
+            guard_gaps: false,
+            cet_ibt: false,
+            cet_shstk: false,
+            entry_endbr64: false,
+          },
         },
-        hardening: {
-          wx: false,
-          nx_stack: false,
-          guard_gaps: false,
-          cet_ibt: false,
-          cet_shstk: false,
-          entry_endbr64: false,
-        },
-      },
-      syscalls: [],
-    };
-    process.stdout.write(JSON.stringify(refused, null, 2) + "\n");
-    return EXIT_REJECTED;
+        syscalls: [],
+      };
+      process.stdout.write(JSON.stringify(refused, null, 2) + "\n");
+      return EXIT_REJECTED;
+    }
+    imageBytes = read.bytes;
   }
 
-  const verdict: ElfProjectVerdict = verifyElfAgainstProject(read.bytes, projectArg, {
-    layout,
-    maxBssBytes,
-    cet,
-    btiPac,
-    requireGuardGaps,
-    indirectTargets,
-  });
+  let verdict: ElfProjectVerdict;
+  if (projectArg !== null) {
+    const cacheDirArg = flagValue(args, "--cache-dir");
+    const full = args.indexOf("--full") >= 0;
+    const verifyCache = createVerifyCacheCapability({
+      command: "verify-elf",
+      full,
+      cacheDir: cacheDirArg,
+      projectDir: projectArg,
+      toolVersion: VERSION,
+    });
+    const catalogRegistry = createCatalogSnapshotRegistry(catalogRoot(), verifyCache);
+    try {
+      verdict = verifyElfAgainstProject(imageBytes, projectArg, {
+        layout,
+        maxBssBytes,
+        cet,
+        btiPac,
+        requireGuardGaps,
+        indirectTargets,
+        catalogRegistry,
+      });
+    } finally {
+      verifyCache?.flush();
+    }
+  } else {
+    verdict = verifyStandaloneElf(imageBytes, {
+      target: targetArg,
+      profile: profileArg,
+      allowSyscalls: allowSyscallsArg,
+      maxBssBytes,
+      cet,
+      btiPac,
+      requireGuardGaps,
+      indirectTargets,
+    });
+  }
   if (verdict.status === "usage") {
     return usageError(verdict.message);
   }
@@ -1542,8 +1681,60 @@ function verifyElfCommand(args: readonly string[]): number {
   return verdict.status === "refused" ? EXIT_REJECTED : EXIT_OK;
 }
 
+function hasHelpFlag(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--help" || args[i] === "-h") return true;
+  }
+  return false;
+}
+
+function printCatalogHelp(sub: string): number {
+  const lines: string[] = [];
+  if (sub === "search") {
+    lines.push("Usage: zero catalog search [options]");
+    lines.push("  --q <query>            lexical / Rosetta-alias search terms");
+    lines.push("  --target <id>          filter by target (linux-x86_64, linux-aarch64, wasm32-core, ...)");
+    lines.push("  --profile <id>         filter by ISA profile");
+    lines.push("  --domain <domain>      filter by catalog domain");
+    lines.push("  --limit <1..20>        maximum matches to return (default 5)");
+    lines.push("  --catalog-dir <dir>    path to catalog root (defaults to ZERO_CATALOG_DIR, beside binary, checkout catalog/, or ~/.zerolang/catalog)");
+    lines.push("  --compact | --no-compact | --json");
+  } else if (sub === "show") {
+    lines.push("Usage: zero catalog show --id <domain/name[@version]> [options]");
+    lines.push("  --id <id>              routine identifier, e.g. core/crc32@0.0.0");
+    lines.push("  --target <id>          disambiguate multi-target bundles");
+    lines.push("  --hex                  include verbatim sealed hex source");
+    lines.push("  --out <file>           write sealed hex source to a file");
+    lines.push("  --catalog-dir <dir>    path to catalog root (defaults to ZERO_CATALOG_DIR, beside binary, checkout catalog/, or ~/.zerolang/catalog)");
+    lines.push("  --compact | --no-compact | --json");
+  } else if (sub === "validate") {
+    lines.push("Usage: zero catalog validate (--dir <bundle-dir> | --contract <contract.json>) [--json]");
+  } else if (sub === "verify") {
+    lines.push("Usage: zero catalog verify (--dir <bundle-dir> | --contract <contract.json> --hex <hex>) [--json]");
+  } else {
+    lines.push("Usage: zero catalog <subcommand> [options]");
+    lines.push("  search   [--q <query>] [--target <id>] [--profile <id>] [--domain <d>] [--limit N] [--catalog-dir <dir>]");
+    lines.push("  show     --id <domain/name[@ver]> [--target <id>] [--hex] [--out <file>] [--catalog-dir <dir>]");
+    lines.push("  place    --project <dir> (--bundle <dir> | --id <domain/name[@ver]>) --range <id> [--catalog-dir <dir>]");
+    lines.push("  validate (--dir <bundle-dir> | --contract <contract.json>)");
+    lines.push("  verify   (--dir <bundle-dir> | --contract <contract.json> --hex <hex>)");
+    lines.push("");
+    lines.push("Catalog discovery order (when --catalog-dir is omitted): ZERO_CATALOG_DIR, beside binary, checkout catalog/, or ~/.zerolang/catalog.");
+  }
+  process.stdout.write(lines.join("\n") + "\n");
+  return EXIT_OK;
+}
+
 function catalogCommand(args: readonly string[]): number {
   const sub: string = args.length > 0 ? (args[0] as string) : "";
+  if (sub === "--help" || sub === "-h" || sub === "help") {
+    return printCatalogHelp("");
+  }
+  if (hasHelpFlag(args.slice(1))) {
+    if (sub === "search" || sub === "show" || sub === "validate" || sub === "verify") {
+      return printCatalogHelp(sub);
+    }
+  }
   if (sub === "verify") {
     const rest: readonly string[] = args.slice(1);
     const dirArg = flagValue(rest, "--dir");
@@ -2294,6 +2485,21 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   if (subRegionsRes.ok === false) return subRegionsRes.status;
   const memorySubRegions = subRegionsRes.regions;
 
+  let hostImports: readonly BrowserHostImportSpec[] | undefined = undefined;
+  if (hostImportsFile !== null) {
+    const read = readRegularTextFileBounded(hostImportsFile, MAX_HOST_IMPORTS_FILE_BYTES);
+    if (read.ok === false) {
+      return usageError(
+        read.kind === "too-large"
+          ? `${hostImportsFile} exceeds host-imports file size cap`
+          : `cannot read --host-imports-file ${hostImportsFile}: ${read.detail}`,
+      );
+    }
+    const parsedHi = parseBrowserHostImportsJson(read.text, isWasm64);
+    if (parsedHi.ok === false) return usageError(`${hostImportsFile}: ${parsedHi.message}`);
+    hostImports = parsedHi.imports;
+  }
+
   const checkRaceFreedom = args.includes("--check-race-freedom");
   const ownershipArg = flagValue(args, "--ownership");
   let ownershipSpec: WasmOwnershipSpec | null = null;
@@ -2305,14 +2511,12 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     if (readOwn.ok === false) {
       return usageError(
         readOwn.kind === "too-large"
-          ? `${ownershipArg} exceeds ownership file size cap`
+          ? `${ownershipArg} exceeds size cap`
           : `cannot read --ownership ${ownershipArg}: ${readOwn.detail}`,
       );
     }
     const parsedOwn = parseWasmOwnershipJson(readOwn.text);
-    if (parsedOwn.ok === false) {
-      return usageError(parsedOwn.message);
-    }
+    if (parsedOwn.ok === false) return usageError(parsedOwn.message);
     ownershipSpec = parsedOwn.spec;
   } else if (checkRaceFreedom) {
     return usageError("verify-wasm-leaf --check-race-freedom requires --ownership <path.json>");
@@ -2328,21 +2532,6 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
         "verify-wasm-leaf --check-race-freedom and --ownership require --wasm <module.wasm>",
       );
     }
-  }
-
-  let hostImports: readonly BrowserHostImportSpec[] | undefined = undefined;
-  if (hostImportsFile !== null) {
-    const read = readRegularTextFileBounded(hostImportsFile, MAX_HOST_IMPORTS_FILE_BYTES);
-    if (read.ok === false) {
-      return usageError(
-        read.kind === "too-large"
-          ? `${hostImportsFile} exceeds host-imports file size cap`
-          : `cannot read --host-imports-file ${hostImportsFile}: ${read.detail}`,
-      );
-    }
-    const parsedHi = parseBrowserHostImportsJson(read.text, isWasm64);
-    if (parsedHi.ok === false) return usageError(`${hostImportsFile}: ${parsedHi.message}`);
-    hostImports = parsedHi.imports;
   }
 
   const builtModuleOpts = buildWasmModuleVerifyOptions({
@@ -2383,7 +2572,23 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     }
     const bytes: number[] = [];
     for (let i = 0; i < read.bytes.length; i++) bytes.push(read.bytes[i] as number);
-    const result = verifyWasmModuleLeaf(bytes, builtModuleOpts.options);
+    const wasmCacheDirArg = flagValue(args, "--cache-dir");
+    const wasmFull = args.indexOf("--full") >= 0;
+    const wasmVerifyCache = createVerifyCacheCapability({
+      command: "verify-wasm-leaf",
+      full: wasmFull,
+      cacheDir: wasmCacheDirArg,
+      toolVersion: VERSION,
+    });
+    let result: ReturnType<typeof verifyWasmModuleLeaf>;
+    try {
+      result = verifyWasmModuleLeaf(bytes, {
+        ...builtModuleOpts.options,
+        verifyCache: wasmVerifyCache,
+      });
+    } finally {
+      wasmVerifyCache?.flush();
+    }
     process.stdout.write(JSON.stringify(result, null, 2) + "\n");
     return result.ok ? EXIT_OK : EXIT_REJECTED;
   }
@@ -2783,25 +2988,41 @@ function projectVerifyCommand(args: readonly string[]): number {
   if (subRegionsRes.ok === false) return subRegionsRes.status;
   const jobsRes = parseJobsFlag(flagValue(args, "--jobs"));
   if (jobsRes.ok === false) return usageError(jobsRes.message);
-  const report = verifyProject({
-    projectDir: projectArg,
-    verifierVersion: VERSION,
-    layout,
-    maxBssBytes,
-    requireGuardGaps,
-    cet,
-    btiPac,
-    indirectTargets,
-    memorySubRegions: subRegionsRes.regions,
+  const cacheDirArg = flagValue(args, "--cache-dir");
+  const verifyCache = createVerifyCacheCapability({
+    command: "verify",
     full,
-    jobs: jobsRes.jobs,
-    sourceText,
-    sourceName: sourceArg,
-    sourceRangeId: rangeArg,
+    cacheDir: cacheDirArg,
+    projectDir: projectArg,
+    toolVersion: VERSION,
   });
+  const catalogRegistry = createCatalogSnapshotRegistry(catalogRoot(), verifyCache);
+  let report: ReturnType<typeof verifyProject>;
+  try {
+    report = verifyProject({
+      projectDir: projectArg,
+      verifierVersion: VERSION,
+      layout,
+      maxBssBytes,
+      requireGuardGaps,
+      cet,
+      btiPac,
+      indirectTargets,
+      memorySubRegions: subRegionsRes.regions,
+      full,
+      jobs: jobsRes.jobs,
+      sourceText,
+      sourceName: sourceArg,
+      sourceRangeId: rangeArg,
+      catalogRegistry,
+      verifyCache,
+    });
+  } finally {
+    verifyCache?.flush();
+  }
   if (compact) {
     if (report.ok) {
-      const ranges: { range_id: string; kind: "authored" | "catalog"; ok: boolean; bytes: number; cached: boolean }[] = [];
+      const ranges: { range_id: string; kind: "authored" | "catalog" | "data"; ok: boolean; bytes: number; cached: boolean }[] = [];
       for (let i = 0; i < report.ranges.length; i++) {
         const r = report.ranges[i]!;
         ranges.push({

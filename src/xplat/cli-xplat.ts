@@ -51,7 +51,7 @@ import {
   hostSlotByName,
   slotOffset,
 } from "./host-abi.ts";
-import { deriveLinuxPortableSyscallAllowlist } from "./host-summaries.ts";
+import { resolveXplatCapabilityPolicy } from "./capability-policy.ts";
 import {
   packDarwinArm64PortableMachO,
   verifyDarwinArm64MachORederivation,
@@ -1214,8 +1214,11 @@ function executePortableCoreOnce(opts: {
         message: "guest-exec sandbox helper not found in zero install directory (build dist/guest-exec before native Linux xplat execution)",
       };
     }
-    const allow = deriveLinuxPortableSyscallAllowlist(opts.slots);
-    if (!allow.ok) {
+    const policy = resolveXplatCapabilityPolicy({
+      target: opts.target,
+      allowedHostSlots: opts.slots,
+    });
+    if (!policy.ok || policy.linuxSyscalls === undefined) {
       return {
         ok: false,
         target: opts.target,
@@ -1226,10 +1229,11 @@ function executePortableCoreOnce(opts: {
         stderr: "",
         core_sha256: coreSha,
         verified_subject_digest: null,
-        code: allow.code,
-        message: allow.message,
+        code: policy.ok ? "syscall-policy-missing" : policy.code,
+        message: policy.ok ? "failed to resolve Linux xplat syscall allowlist" : policy.message,
       };
     }
+    const linuxAllowNames = policy.linuxSyscalls;
     const packed = packLinuxPortableElf({
       coreBytes: opts.coreBytes,
       rodataBytes: rodataArr,
@@ -1280,7 +1284,7 @@ function executePortableCoreOnce(opts: {
         "--stack-bytes",
         String(256 * 1024),
         "--allow-syscalls",
-        allow.names.join(","),
+        linuxAllowNames.join(","),
         "--require-namespaces",
       ];
       for (let ai = 0; ai < opts.argv.length; ai++) {
@@ -1362,7 +1366,12 @@ function executePortableCoreOnce(opts: {
       // A helper that refuses a syscall the packed contract allows did not run the program:
       // report it as a fail-closed refusal with the helper's own code rather than as an error.
       const helperError = typeof parsed.error === "string" ? parsed.error : undefined;
-      const refusedByHelper = helperError === "unknown-syscall" || helperError === "seccomp";
+      const refusedByHelper =
+        helperError === "unknown-syscall" ||
+        helperError === "seccomp" ||
+        helperError === "output-dir-required" ||
+        helperError === "net-grant-required" ||
+        helperError === "net-requires-namespaces";
       const reportedOutcome = refusedByHelper ? "refused" : outcome;
       const okFlag = parsed.ok === true && reportedOutcome === "exited" && isolated;
       return {

@@ -84,7 +84,10 @@ export type VcEmitResult =
       wasmFuncIndex?: number;
       atomicsCount?: number;
       sharedMemory?: boolean;
-      concurrencyModel?: "single-thread-atomics" | "interference-havoc";
+      concurrencyModel?: "single-thread-atomics" | "interference-havoc" | "disjoint-regions" | "rely-guarantee";
+      conditionalAssumptions?: readonly string[];
+      ownershipPartitionSha256?: string | null;
+      relyGuaranteeSha256?: string | null;
       pathCoveragePlan?: EntryWitnessPlan | null;
     }
   | {
@@ -2270,6 +2273,7 @@ function applyCalleeSummary(
       pathSnapshot: st.path.slice(),
     });
   }
+  const x64PtrIntervals = new Map<string, { base: string; span: string; end: string }>();
   if (summary.implicitParams !== undefined) {
     const readImplicitSpan64 = (
       spanReg: string | null,
@@ -2330,6 +2334,9 @@ function applyCalleeSummary(
         preGoals.push(
           "(or (bvule " + endExpr + " " + calleeStackLo + ") (bvuge " + argTerm + " " + calleeRetHi + ") (= " + spanTerm + " " + bv64Int(0) + "))",
         );
+        if (ip.name !== undefined) {
+          x64PtrIntervals.set(ip.name, { base: argTerm, span: spanTerm, end: endExpr });
+        }
         if (ip.access === "read" || ip.access === "readwrite") {
           st.memAccesses.push({
             addr: argTerm,
@@ -2355,6 +2362,23 @@ function applyCalleeSummary(
           });
         }
       }
+    }
+  }
+  if (summary.disjointPairs !== undefined && summary.disjointPairs.length > 0) {
+    for (let i = 0; i < summary.disjointPairs.length; i++) {
+      const pair = summary.disjointPairs[i] as [string, string];
+      const a = x64PtrIntervals.get(pair[0]);
+      const b = x64PtrIntervals.get(pair[1]);
+      if (a === undefined || b === undefined) {
+        return {
+          ok: false,
+          code: "prove-callee-binding-mismatch",
+          message: `callee memory.disjoint_pairs references unbound pointer '${pair[0]}' or '${pair[1]}'`,
+        };
+      }
+      preGoals.push(
+        "(or (= " + a.span + " " + bv64Int(0) + ") (= " + b.span + " " + bv64Int(0) + ") (bvule " + a.end + " " + b.base + ") (bvule " + b.end + " " + a.base + "))",
+      );
     }
   }
   if (preCallSink !== null) {
@@ -11033,6 +11057,11 @@ export function emitCalleeSummaryEntailmentVcs(
     termBudget,
   };
   const cCtxPost: LowerCtx = { ...cCtxPre, curState: cPost.st, vars: new Map<string, string>() };
+  const cPreVars = new Map<string, string>();
+  for (const [rName, rVal] of cEntry.st.regs) {
+    cPreVars.set("__pre_" + rName, rVal);
+  }
+  const cCtxClaim: LowerCtx = { ...cCtxPre, curState: cPost.st, vars: cPreVars };
   const cPreLines: string[] = [];
   for (let i = 0; i < calleeSpec.requires.length; i++) {
     const rq = lowerExprChecked(calleeSpec.requires[i] as SpecExpr, cCtxPre);
@@ -11047,7 +11076,7 @@ export function emitCalleeSummaryEntailmentVcs(
   }
   const claimedParts: string[] = [];
   for (let i = 0; i < claimedCalleeEnsures.length; i++) {
-    const cl = lowerExprChecked(claimedCalleeEnsures[i] as SpecExpr, cCtxPost);
+    const cl = lowerExprChecked(claimedCalleeEnsures[i] as SpecExpr, cCtxClaim);
     if (cl === null) return { ok: false, code: "prove-callee-summary-unentailed", message: "cannot lower claimed callee summary ensures" };
     claimedParts.push(cl.term);
   }

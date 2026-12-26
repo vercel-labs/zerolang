@@ -75,7 +75,26 @@ test("catalog bundles pass verifyCatalogBundle and CLI catalog verify except pin
   let refused = 0;
   for (const abs of bundles) {
     const rel = abs.slice(join(ROOT, "catalog").length + 1);
-    const rep = verifyCatalogBundle(abs);
+    let wasmFeats: string[] | null = null;
+    try {
+      const parsed = JSON.parse(readFileSync(join(abs, "contract.json"), "utf8")) as { wasm_features?: string[] };
+      if (Array.isArray(parsed.wasm_features) && parsed.wasm_features.length > 0) {
+        wasmFeats = parsed.wasm_features;
+      }
+    } catch {
+      // Ignore bundles without contract.json
+    }
+    if (wasmFeats !== null) {
+      const unauth = verifyCatalogBundle(abs);
+      assert.equal(unauth.ok, false, `${rel}: must fail closed without --wasm-features`);
+      assert.equal(unauth.code, "wasm-feature-unauthorized", `${rel}: got ${unauth.code}`);
+    }
+    const rep = wasmFeats !== null
+      ? verifyCatalogBundle(abs, true, {
+          tailCall: wasmFeats.includes("tail-call"),
+          relaxedSimd: wasmFeats.includes("relaxed-simd"),
+        })
+      : verifyCatalogBundle(abs);
     const expectedRefusal = AUDITED_L2_EXCEPTIONS.get(rel);
     if (expectedRefusal !== undefined) {
       assert.equal(rep.ok, false, `${rel}: must fail closed without exception`);

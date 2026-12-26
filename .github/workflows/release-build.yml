@@ -247,6 +247,40 @@ jobs:
   # Note: release.yml's `pattern: guest-exec-*` automatically collects and SHA-256 checksums
   # all guest-exec-* artifacts. `zero-win32-arm64.exe` awaits upstream `@scriptc/runtime-win32-arm64-msvc`;
   # on Windows ARM64, `zero-win32-x64.exe` runs under Prism alongside native `guest-exec-win32-arm64.exe`.
+  catalog:
+    name: Package catalog tarball
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Build deterministic catalog.tar.gz
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "$(find catalog -type l)" ]; then
+            echo "::error::catalog/ contains symlinks"
+            exit 1
+          fi
+          mkdir -p dist
+          tar --sort=name --mtime='UTC 1970-01-01' --owner=0 --group=0 --numeric-owner \
+            -czf dist/catalog.tar.gz catalog
+          test -s dist/catalog.tar.gz
+          catalog_listing="$(tar -tzf dist/catalog.tar.gz)"
+          grep -Fqx 'catalog/core/find_byte@0.0.0/manifest.json' <<< "$catalog_listing"
+          ls -lh dist/catalog.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catalog-tarball
+          path: dist/catalog.tar.gz
+          retention-days: ${{ inputs.retention_days }}
+          if-no-files-found: error
+
   guest-darwin-arm64:
     name: Build guest-exec-darwin-arm64
     runs-on: macos-15

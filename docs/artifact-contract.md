@@ -106,6 +106,14 @@ There is no parallel source tree, no per-module hex directory, and no build step
 - A project's ranges are disjoint slots. Two ranges that overlap, or two ranges with the
   same name, are refused: a write through one range may not change a byte another
   range's receipt covers.
+- On WebAssembly targets (`wasm32-*`, `wasm64-*`), a range may declare `"kind": "data"`
+  alongside `"wasm_data_segment"` (0-based Data section index), `"segment_mode"` (`"active"`
+  or `"passive"`), optional `"access"` (`"read"` or `"read_write"`), and for active segments
+  `"memory_offset"` (and optional `"memory_index"`, default `0`). Passive segments omit or set
+  `"memory_offset": null`. `verifyProject` proves that the full `[file_offset, file_offset +
+  capacity)` span lies inside the decoded Data segment payload, never overlaps any decoded code
+  body, matches the segment mode and active constant initializer offset, respects declared
+  `memory_subregions`, and still runs whole-module `verifyWasmModuleLeaf`.
 - A range's capacity is bounded by the profile the project's `abi` names: the leaf
   profile (`zerolang-leaf-v1`) reserves a 128-byte slot, the v2 function profile
   (`zerolang-func-v2`) reserves 4096 bytes, the SIMD profile
@@ -814,13 +822,34 @@ two are different runs with different reports.
   `unknown-syscall`, never a silently dropped entry. Permanently forbidden syscalls are
   always refused fail-closed with `syscall-permanently-forbidden`. With `--elf` the default
   is the `elf-static` profile, and `leaf` is the four syscalls a leaf may use.
-- `--grant <core-ext|ipc|threads>` opts into extended Linux syscall tiers for verified
+- `--grant <core-ext|ipc|threads|fs-rw|net>` opts into extended Linux syscall tiers for verified
   `zero run-elf --project` runs through `resolveExecutionPolicy`, intersecting proved image
-  syscalls with the operator-granted tier allowlists. On Linux, `guest-exec` enforces 64-bit
-  seccomp-BPF argument guards (`native/guest-seccomp-guards.h`) across both named profiles
-  and custom lists: non-exec `mmap`/`mprotect`, read-only `open`/`openat` when no
-  `--output-dir` is active, safe `fcntl`/`ioctl`/`prctl`/`madvise`/`arch_prctl` allowlists,
+  syscalls with the operator-granted tier allowlists. Passing `--fixture-dir`, `--output-dir`,
+  or `--net` automatically supplies the corresponding `fs-ro`, `fs-rw`, or `net` grant. On Linux,
+  `guest-exec` enforces 64-bit seccomp-BPF argument guards (`native/guest-seccomp-guards.h`)
+  across both named profiles and custom lists: non-exec `mmap`/`mprotect`, read-only
+  `open`/`openat` returning `EROFS` when no `--output-dir` is mounted, safe
+  `fcntl`/`ioctl`/`prctl`/`madvise`/`arch_prctl`/`socket`/`setsockopt` allowlists,
   `AF_UNIX`-only `socketpair`, thread-only `clone`, and self-process `tgkill`.
+- `--net <none|loopback|loopback-port=G[:H]>` enables isolated loopback networking inside a
+  mandatory `CLONE_NEWNET` namespace (`native/guest-net.h`, always refusing `--allow-no-namespaces`
+  with `net-requires-namespaces`). `loopback-port=G[:H]` binds `127.0.0.1:H` (ephemeral when `H=0`
+  or omitted) before `unshare`, forks a dedicated Landlock-deny-all minimal-seccomp relay child
+  that probes `/proc/self/net/tcp{,6}` for real `TCP_LISTEN` readiness on guest port `G`, emits
+  `{"event":"ready","hostPort":H,"guestPort":G,"guestListening":true}` to `--ready-file` (or
+  `--ready-fd` when invoking `guest-exec` directly), and relays up to 16 concurrent TCP
+  connections to IPv4 `127.0.0.1:G` or IPv6 `[::1]:G`. Inside the guest netns, `guest-exec`
+  enforces kernel socket-memory and backlog bounds (`somaxconn = 4`, `tcp_max_syn_backlog = 4`,
+  `tcp_abort_on_overflow = 1`, `tcp_rmem`/`tcp_wmem` capped at 16 KiB, `socket` restricted to
+  `AF_INET`/`AF_INET6` `SOCK_STREAM`, `setsockopt` trapping `SO_RCVBUF`/`SO_SNDBUF`,
+  `RLIMIT_NOFILE` defaulting to `16` and capped at `32`, and delegated cgroup v2 `memory.max`
+  accounting when available; when no memory cgroup is attached, the worst-case kernel socket
+  buffer memory `fds * (backlog + 2) * 2 * (rmem_max + wmem_max)` is deducted from the guest's
+  `RLIMIT_AS` budget and runs whose `--rss-bytes` cannot fit it fail closed with
+  `memory-budget-too-small`).
+- `--max-fds N` sets the guest `RLIMIT_NOFILE` ceiling (default `8`, clamped `[8, 1024]`;
+  under `--net`, defaults to `16` and capped at `32`).
+- `--layout <auto|envelope|standalone>` selects ELF project verification layout for `zero run-elf`.
 - `elf-static` is `read`, `write`, `writev`, `openat`, `close`, `lseek`, `fstat`, `dup`,
   `dup2`, `dup3`, `fcntl`, `newfstatat`, `getdents64`, `readlinkat`, `mmap`, `munmap`,
   `mprotect`, `brk`, `arch_prctl`, `set_tid_address`, `set_robust_list`, `rseq`,
@@ -837,6 +866,42 @@ two are different runs with different reports.
   beside the image, so an image cannot supply the ranges that decide whether it passes.
   `--unverified` runs it anyway, as lab work on bytes the verifier would refuse, and that report
   carries `verified: false`. `--project` and `--unverified` together are a usage error.
+
+### Cross-platform (`xplat`) capability policy and OS isolation boundaries
+
+Portable cores targeting `linux-x86_64`, `linux-aarch64`, `darwin-aarch64`, `darwin-x86_64`,
+`win32-x86_64`, and `win32-aarch64` map their declared `allowed_host_slots` (33 active Host ABI
+slots) through `resolveXplatCapabilityPolicy` (`src/xplat/capability-policy.ts`):
+
+- **Slot capability tiers:** core slots (`0..7, 9`), extended core (`host_sleep_ns`,
+  `host_sys_info`, `host_user_name` -> `core-ext`), poll/multiplexing (`host_poll_create`,
+  `host_poll_ctl`, `host_poll_wait` -> `ipc`), read-only filesystem metadata/listing (`host_stat`,
+  `host_fstat`, `host_dir_open`, `host_dir_read`, `host_dir_close`, `host_getcwd`, `host_seek` ->
+  `fs-ro`), writable filesystem open/mutation (`host_open`, `host_mkdir`, `host_unlink`,
+  `host_rename`, `host_link`, `host_utimes`, `host_chmod` -> `fs-rw`), and TCP networking
+  (`host_tcp_listen`, `host_tcp_accept`, `host_tcp_connect`, `host_tcp_shutdown` -> `net`).
+- **Linux (`seccomp-bpf+landlock+namespaces`):** On `linux-x86_64`,
+  `deriveLinuxPortableSyscallAllowlist` derives the exact per-slot syscall allowlist, rejects
+  permanently forbidden syscalls, enforces operator grants through `resolveExecutionPolicy` when
+  `enforceGrants` is set, and runs the packed ELF inside `guest-exec` with seccomp-BPF, Landlock,
+  and unprivileged namespaces. `linux-aarch64` fails closed with `target-policy-unsupported` until
+  a verified Linux AArch64 portable shim syscall allowlist exists.
+- **macOS (`hardened-runtime+seatbelt` / `hardened-runtime+rlimits-only`):**
+  `deriveDarwinSeatbeltOptions` and `buildDarwinSeatbeltProfile` derive a least-privilege
+  deny-default Seatbelt profile strictly from `allowed_host_slots` and explicit operator grants:
+  unused directory and loopback network allowances are stripped, read-only filesystem slots
+  receive `(allow file-read* (subpath "..."))` only (never `file-write*`), and ungranted
+  filesystem or network slots under `--sandbox` fail closed with `seatbelt-dir-grant-required`
+  or `seatbelt-net-grant-required`. Native macOS execution requires verified cores with
+  `CS_ADHOC | CS_RUNTIME` Hardened Runtime signatures and rejects lab-trace / entitlements.
+- **Windows (`job-object+acg+force-relocate-no-io-sandbox`):** `guest-exec-win32` enforces a
+  non-admin Job Object (memory/time/process limits), Arbitrary Code Guard (ACG / W^X dynamic code
+  prohibition), and `FORCE_RELOCATE_IMAGES` (ASLR). These are resource, code-integrity, and
+  relocation controls — **not** an OS-level filesystem or network I/O sandbox
+  (`enforcesOsIoSandbox: false`). I/O confinement for Windows portable binaries relies on the
+  verified host-table ABI seam (`verifyWin32X64AbiSeam` / `verifyWin32Arm64AbiSeam`) and static
+  core write-safety (`verifyCore`). Unverified native execution is refused on both macOS and
+  Windows.
 
 ### Crash triage
 

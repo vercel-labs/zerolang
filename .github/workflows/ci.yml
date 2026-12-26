@@ -488,6 +488,9 @@ jobs:
             --base-sha "$BASE_SHA"
 
           # Same-job base vs head hex latency gate with base A/A sanity check.
-          node "$BASE_DIR/bench/hex-regression-check.ts" --runtime node --iterations 15 --warmup 3 --write-baseline /tmp/base-hex.json >/dev/null
-          node "$BASE_DIR/bench/hex-regression-check.ts" --runtime node --iterations 15 --warmup 3 --baseline /tmp/base-hex.json --max-slowdown 1.05
+          # BASE_DIR lives under /tmp (mode 01777), which #959 refuses for auto-discovered catalogs,
+          # so select the base worktree's catalog explicitly via ZERO_CATALOG_DIR while keeping the
+          # head invocation on normal auto-discovery.
+          ZERO_CATALOG_DIR="$BASE_DIR/catalog" node "$BASE_DIR/bench/hex-regression-check.ts" --runtime node --iterations 15 --warmup 3 --write-baseline /tmp/base-hex.json >/dev/null
+          ZERO_CATALOG_DIR="$BASE_DIR/catalog" node "$BASE_DIR/bench/hex-regression-check.ts" --runtime node --iterations 15 --warmup 3 --baseline /tmp/base-hex.json --max-slowdown 1.05
           node bench/hex-regression-check.ts --runtime node --iterations 15 --warmup 3 --baseline /tmp/base-hex.json --max-slowdown 1.05

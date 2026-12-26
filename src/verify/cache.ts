@@ -41,6 +41,10 @@ export const IR_SHADOW_ENV = "ZERO_IR_SHADOW";
 export const DEFAULT_VERIFY_CACHE_MAX_KB = 512;
 export const MIN_VERIFY_CACHE_MAX_KB = 64;
 export const MAX_VERIFY_CACHE_MAX_KB = 4096;
+/** Hard upper bound on entries retained in a single run's pending write batch before FIFO trim. */
+export const MAX_PENDING_WRITES_PER_RUN = 4096;
+/** Lower-bound serialized JSON envelope overhead per entry (64-hex key + 64-hex mac + metadata). */
+const MIN_ENTRY_OVERHEAD_BYTES = 180;
 
 export type VerifyCacheCommand = "verify" | "verify-leaf" | "verify-elf" | "verify-wasm-leaf";
 export type VerifyCacheUnit = "catalog-v1" | "leaf-v1" | "wasm-mod-v1";
@@ -68,6 +72,12 @@ export type VerifyCacheStats = {
   bypasses: number;
   rejectedMacs: number;
   flushed: boolean;
+  /** Number of entries evicted (from pendingWrites or during flush) to stay within `maxBytes`. */
+  evictions: number;
+  /** Total entries serialized across all `flush()` calls (bounded to surviving entries + at most 1). */
+  serializedEntries: number;
+  /** Total full cache-file serializations across all `flush()` calls (at most 1 per flush). */
+  flushSerializations: number;
 };
 
 export type VerifyCacheAccessOptions = {
@@ -96,6 +106,7 @@ export type CreateVerifyCacheOptions = {
   readonly platform?: string;
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly fingerprintOverride?: string | null;
+  readonly toolVersion?: string;
 };
 
 export type VerifyCacheKeyInput = {
@@ -245,48 +256,85 @@ function parseAuthenticatedEntries(
   return { entries: valid, nextGen: maxGen + 1, rejected };
 }
 
-function serializeCacheFile(entries: readonly VerifyCacheEntry[]): Buffer {
-  const parts: string[] = [];
-  for (let i = 0; i < entries.length; i++) {
-    const e = entries[i] as VerifyCacheEntry;
-    parts.push(
-      '{"key":' + JSON.stringify(e.key) +
-      ',"unit":' + JSON.stringify(e.unit) +
-      ',"verifier_fp":' + JSON.stringify(e.verifier_fp) +
-      ',"gen":' + String(e.gen) +
-      ',"payload":' + JSON.stringify(e.payload) +
-      ',"mac":' + JSON.stringify(e.mac) + "}",
-    );
-  }
-  const text = '{"schema":' + JSON.stringify(VERIFY_CACHE_SCHEMA) + ',"entries":[' + parts.join(",") + "]}\n";
-  return Buffer.from(text, "utf8");
+const CACHE_HEADER = '{"schema":' + JSON.stringify(VERIFY_CACHE_SCHEMA) + ',"entries":[';
+const CACHE_FOOTER = "]}\n";
+const CACHE_ENVELOPE_BYTES =
+  Buffer.byteLength(CACHE_HEADER, "utf8") + Buffer.byteLength(CACHE_FOOTER, "utf8");
+
+function serializeCacheEntry(e: VerifyCacheEntry): string {
+  return (
+    '{"key":' + JSON.stringify(e.key) +
+    ',"unit":' + JSON.stringify(e.unit) +
+    ',"verifier_fp":' + JSON.stringify(e.verifier_fp) +
+    ',"gen":' + String(e.gen) +
+    ',"payload":' + JSON.stringify(e.payload) +
+    ',"mac":' + JSON.stringify(e.mac) + "}"
+  );
 }
 
-function evictToBudget(entries: VerifyCacheEntry[], capBytes: number): Buffer {
+export type EvictBudgetResult = {
+  readonly buf: Buffer;
+  readonly serializedEntries: number;
+  readonly evicted: number;
+};
+
+/**
+ * Evicts oldest entries (`gen` ascending) in a single bulk pass and serializes the cache file
+ * exactly once. Walks newest-first and stops as soon as `capBytes` is exceeded so older entries
+ * that cannot survive are never serialized at all; when eviction occurs, trims down to 85% of
+ * `capBytes` in O(1) per dropped entry.
+ */
+export function evictToBudget(entries: readonly VerifyCacheEntry[], capBytes: number): EvictBudgetResult {
   // Sort oldest-first (`gen` ascending) so FIFO eviction drops oldest entries first.
   const ordered = entries.slice().sort((a, b) => a.gen - b.gen);
-  let buf = serializeCacheFile(ordered);
-  if (buf.length <= capBytes) {
-    return buf;
+  const keptRev: string[] = [];
+  const keptLensRev: number[] = [];
+  let totalBytes = CACHE_ENVELOPE_BYTES;
+  let serializedEntries = 0;
+  let exceededCap = false;
+
+  for (let i = ordered.length - 1; i >= 0; i--) {
+    const e = ordered[i] as VerifyCacheEntry;
+    const encoded = serializeCacheEntry(e);
+    const encodedBytes = Buffer.byteLength(encoded, "utf8");
+    serializedEntries += 1;
+    const addBytes = keptRev.length === 0 ? encodedBytes : encodedBytes + 1;
+    if (totalBytes + addBytes > capBytes) {
+      exceededCap = true;
+      break;
+    }
+    keptRev.push(encoded);
+    keptLensRev.push(encodedBytes);
+    totalBytes += addBytes;
   }
-  const targetBytes = Math.max(256, Math.floor(capBytes * 0.85));
-  let start = 0;
-  while (start < ordered.length && buf.length > targetBytes) {
-    start += 1;
-    buf = serializeCacheFile(ordered.slice(start));
+
+  if (exceededCap) {
+    const targetBytes = Math.min(capBytes, Math.max(256, Math.floor(capBytes * 0.85)));
+    while (keptRev.length > 0 && totalBytes > targetBytes) {
+      const droppedBytes = keptLensRev.pop() as number;
+      keptRev.pop();
+      totalBytes -= keptRev.length === 0 ? droppedBytes : droppedBytes + 1;
+    }
   }
-  // Guarantee final output strictly obeys `capBytes` even if targetBytes < capBytes.
-  while (start < ordered.length && buf.length > capBytes) {
-    start += 1;
-    buf = serializeCacheFile(ordered.slice(start));
+
+  // Defensive guarantee: final output strictly obeys `capBytes`.
+  while (keptRev.length > 0 && totalBytes > capBytes) {
+    const droppedBytes = keptLensRev.pop() as number;
+    keptRev.pop();
+    totalBytes -= keptRev.length === 0 ? droppedBytes : droppedBytes + 1;
   }
-  return buf;
+
+  keptRev.reverse();
+  const buf = Buffer.from(CACHE_HEADER + keptRev.join(",") + CACHE_FOOTER, "utf8");
+  const evicted = ordered.length - keptRev.length;
+  return { buf, serializedEntries, evicted };
 }
 
 export class VerifyCacheCapability {
   readonly command: VerifyCacheCommand;
   readonly cacheDir: string;
   readonly verifierFp: string;
+  readonly toolVersion: string;
   readonly maxBytes: number;
   readonly stats: VerifyCacheStats;
   private readonly blockedRoots: readonly string[];
@@ -294,7 +342,8 @@ export class VerifyCacheCapability {
   private loaded: boolean = false;
   private hmacKey: string | null = null;
   private entries: Map<string, VerifyCacheEntry> = new Map<string, VerifyCacheEntry>();
-  private pendingWrites: Map<string, { unit: VerifyCacheUnit; payload: string }> = new Map();
+  private pendingWrites: Map<string, { unit: VerifyCacheUnit; payload: string; approxBytes: number }> = new Map();
+  private pendingApproxBytes: number = 0;
   private nextGen: number = 1;
 
   constructor(
@@ -304,10 +353,12 @@ export class VerifyCacheCapability {
     maxBytes: number,
     blockedRoots: readonly string[],
     keyPathOverride?: string,
+    toolVersion: string = "0.18.1",
   ) {
     this.command = command;
     this.cacheDir = cacheDir;
     this.verifierFp = verifierFp;
+    this.toolVersion = toolVersion;
     this.maxBytes = maxBytes;
     this.blockedRoots = blockedRoots;
     this.keyPathOverride = keyPathOverride;
@@ -318,6 +369,9 @@ export class VerifyCacheCapability {
       bypasses: 0,
       rejectedMacs: 0,
       flushed: false,
+      evictions: 0,
+      serializedEntries: 0,
+      flushSerializations: 0,
     };
   }
 
@@ -373,11 +427,37 @@ export class VerifyCacheCapability {
       return;
     }
     // Reject any single entry that could never fit inside `maxBytes`.
-    if (Buffer.byteLength(payload, "utf8") + 256 > this.maxBytes) {
+    const payloadBytes = Buffer.byteLength(payload, "utf8");
+    if (payloadBytes + 256 > this.maxBytes) {
       return;
     }
-    this.pendingWrites.set(key, { unit, payload });
+    const approxBytes = payloadBytes + MIN_ENTRY_OVERHEAD_BYTES;
+    const prev = this.pendingWrites.get(key);
+    if (prev !== undefined) {
+      this.pendingApproxBytes -= prev.approxBytes;
+      this.pendingWrites.delete(key);
+    }
+    this.pendingWrites.set(key, { unit, payload, approxBytes });
+    this.pendingApproxBytes += approxBytes;
     this.stats.writes += 1;
+
+    // Bound per-run pending memory & HMAC work in O(1) FIFO order so an untrusted project
+    // with thousands of ranges cannot accumulate unbounded pending entries before flush().
+    const pendingByteCap = this.maxBytes * 2;
+    while (
+      this.pendingWrites.size > 1 &&
+      (this.pendingApproxBytes > pendingByteCap || this.pendingWrites.size > MAX_PENDING_WRITES_PER_RUN)
+    ) {
+      let dropped = false;
+      for (const [oldKey, oldVal] of this.pendingWrites) {
+        this.pendingWrites.delete(oldKey);
+        this.pendingApproxBytes -= oldVal.approxBytes;
+        this.stats.evictions += 1;
+        dropped = true;
+        break;
+      }
+      if (!dropped) break;
+    }
   }
 
   /**
@@ -392,6 +472,7 @@ export class VerifyCacheCapability {
       this.hmacKey ?? openVerifyCacheKey(this.blockedRoots, this.keyPathOverride);
     if (key === null) {
       this.pendingWrites.clear();
+      this.pendingApproxBytes = 0;
       return false;
     }
     this.hmacKey = key;
@@ -431,15 +512,19 @@ export class VerifyCacheCapability {
         }
         this.nextGen = gen;
 
-        const outBuf = evictToBudget(Array.from(merged.values()), this.maxBytes);
-        if (outBuf.length <= this.maxBytes) {
-          wrote = writeSafeCacheAtomically(safeDir, outBuf);
+        const evictedRes = evictToBudget(Array.from(merged.values()), this.maxBytes);
+        this.stats.flushSerializations += 1;
+        this.stats.serializedEntries += evictedRes.serializedEntries;
+        this.stats.evictions += evictedRes.evicted;
+        if (evictedRes.buf.length <= this.maxBytes) {
+          wrote = writeSafeCacheAtomically(safeDir, evictedRes.buf);
         }
       },
       nowMs,
     );
 
     this.pendingWrites.clear();
+    this.pendingApproxBytes = 0;
     if (wrote) {
       this.stats.flushed = true;
     }
@@ -538,5 +623,6 @@ export function createVerifyCacheCapability(
     maxKb * 1024,
     blocked,
     opts.keyPathOverride,
+    opts.toolVersion ?? "0.18.1",
   );
 }

@@ -139,6 +139,12 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     reason: "multi-step triangle index walk (`stride 12`, `step 3`) and dynamic `12 * idx` gather/scatter",
   },
   {
+    id: "geom/ray_heightfield",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "nonlinear-product-span",
+    reason: "heightfield raymarcher indexes 2D grid cells via catalog-only nonlinear span tracking",
+  },
+  {
     id: "img/aa_resolve",
     irCode: "contract-unsupported",
     catalogOnlyFeature: "nonlinear-product-span",
@@ -161,6 +167,12 @@ export const CATALOG_CUTOVER_KNOWN_GAPS: readonly CatalogCutoverGap[] = [
     irCode: "non-monotone-back-edge",
     catalogOnlyFeature: "doubling-loop-counter",
     reason: "zlib/CRC stored-block encoder uses catalog-only nested loop counter tracking",
+  },
+  {
+    id: "img/write_png_stream",
+    irCode: "illegal-memory-access",
+    catalogOnlyFeature: "doubling-loop-counter",
+    reason: "streaming zlib/PNG encoder uses catalog-only chunk cursor span tracking",
   },
   {
     id: "core/fmt_u64_hex",
