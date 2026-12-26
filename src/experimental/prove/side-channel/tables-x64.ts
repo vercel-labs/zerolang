@@ -417,6 +417,11 @@ export const X64_LATENCY_TABLE: readonly LatencyRow[] = [
   { opClass: "evex_arith", opName: "vpmaxub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_arith", opName: "vpsadbw", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_arith", opName: "vpmulld", countForm: "any", doitm: "fixed_all", noMul: "variable" },
+  { opClass: "evex_arith", opName: "vpdpbusd", countForm: "any", doitm: "fixed_all", noMul: "variable" },
+  { opClass: "evex_cvt", opName: "vcvtph2ps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "evex_cvt", opName: "vcvtdq2ps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "evex_fp_arith", opName: "vmulps", countForm: "any", doitm: "variable", noMul: "variable" },
+  { opClass: "evex_fp_arith", opName: "vfmadd231ps", countForm: "any", doitm: "variable", noMul: "variable" },
   { opClass: "evex_cmp", opName: "vpcmpb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_cmp", opName: "vpcmpub", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
   { opClass: "evex_cmp", opName: "vpcmpeqb", countForm: "any", doitm: "fixed_all", noMul: "fixed_all" },
@@ -820,6 +825,7 @@ export function lookupX64FlagSpec(insn: DecodedInsn): FlagSpec | null {
     cls === "avx_bitmask" || cls === "avx_broadcast" || cls === "avx_extract" ||
     cls === "avx_vzero" ||
     cls === "evex_mov" || cls === "evex_bitwise" || cls === "evex_arith" ||
+    cls === "evex_cvt" || cls === "evex_fp_arith" ||
     cls === "evex_cmp" || cls === "evex_shift" || cls === "evex_shuffle" ||
     cls === "evex_broadcast" || cls === "evex_movmask"
   ) {

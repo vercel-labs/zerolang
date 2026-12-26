@@ -3959,7 +3959,7 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       return null;
     }
     case "vec_broadcast_eq": {
-      const width: 128 | 256 = expr.reg.startsWith("ymm") ? 256 : 128;
+      const width: IrVecWidth = expr.reg.startsWith("zmm") ? 512 : expr.reg.startsWith("ymm") ? 256 : 128;
       const vecTerm = readVecReg(ctx.curState, expr.reg, width);
       if (vecTerm === null) return null;
       const val = lowerExprChecked(expr.value, ctx);
@@ -3972,13 +3972,13 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       return { term: "(= " + vecTerm + " " + concatMsbToLsb(parts) + ")", safe: val.safe };
     }
     case "vec_eq": {
-      const width: 128 | 256 = expr.reg.startsWith("ymm") ? 256 : 128;
+      const width: IrVecWidth = expr.reg.startsWith("zmm") ? 512 : expr.reg.startsWith("ymm") ? 256 : 128;
       const vecTerm = readVecReg(ctx.curState, expr.reg, width);
       if (vecTerm === null) return null;
       return { term: "(= " + vecTerm + " #x" + expr.hex.toLowerCase() + ")", safe: "true" };
     }
     case "vec_lane": {
-      const width: 128 | 256 = expr.reg.startsWith("ymm") ? 256 : 128;
+      const width: IrVecWidth = expr.reg.startsWith("zmm") ? 512 : expr.reg.startsWith("ymm") ? 256 : 128;
       const vecTerm = readVecReg(ctx.curState, expr.reg, width);
       if (vecTerm === null) return null;
       const raw = extractLane(vecTerm, expr.laneBits, expr.index);
@@ -3986,7 +3986,7 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
       return { term: raw, safe: "true" };
     }
     case "vec_lane_sum": {
-      const width: 128 | 256 = expr.reg.startsWith("ymm") ? 256 : 128;
+      const width: IrVecWidth = expr.reg.startsWith("zmm") ? 512 : expr.reg.startsWith("ymm") ? 256 : 128;
       const vecTerm = readVecReg(ctx.curState, expr.reg, width);
       if (vecTerm === null) return null;
       const nLanes = width / expr.laneBits;
@@ -9140,14 +9140,15 @@ export function emitX64ProofVcs(
       }
     }
   }
-  function hintUsesVec(expr: SpecExpr): { vec: boolean; ymm: boolean } {
+  function hintUsesVec(expr: SpecExpr): { vec: boolean; ymm: boolean; zmm: boolean } {
     if (expr.op === "vec_broadcast_eq" || expr.op === "vec_eq" || expr.op === "vec_lane" || expr.op === "vec_lane_sum") {
-      return { vec: true, ymm: expr.reg.startsWith("ymm") };
+      const zmm = expr.reg.startsWith("zmm");
+      return { vec: true, ymm: zmm || expr.reg.startsWith("ymm"), zmm };
     }
     if (expr.op === "bin" || expr.op === "cmp") {
       const a = hintUsesVec(expr.a);
       const b = hintUsesVec(expr.b);
-      return { vec: a.vec || b.vec, ymm: a.ymm || b.ymm };
+      return { vec: a.vec || b.vec, ymm: a.ymm || b.ymm, zmm: a.zmm || b.zmm };
     }
     if (expr.op === "bitnot" || expr.op === "zext" || expr.op === "sext" || expr.op === "trunc" || expr.op === "not") {
       return hintUsesVec(expr.x);
@@ -9155,26 +9156,28 @@ export function emitX64ProofVcs(
     if (expr.op === "and" || expr.op === "or") {
       let vec = false;
       let ymm = false;
+      let zmm = false;
       for (let k = 0; k < expr.args.length; k++) {
         const sub = hintUsesVec(expr.args[k] as SpecExpr);
         if (sub.vec) vec = true;
         if (sub.ymm) ymm = true;
+        if (sub.zmm) zmm = true;
       }
-      return { vec, ymm };
+      return { vec, ymm, zmm };
     }
     if (expr.op === "ite") {
       const c = hintUsesVec(expr.cond);
       const t = hintUsesVec(expr.thenExpr);
       const e = hintUsesVec(expr.elseExpr);
-      return { vec: c.vec || t.vec || e.vec, ymm: c.ymm || t.ymm || e.ymm };
+      return { vec: c.vec || t.vec || e.vec, ymm: c.ymm || t.ymm || e.ymm, zmm: c.zmm || t.zmm || e.zmm };
     }
     if (expr.op === "quant") {
       const lo = hintUsesVec(expr.lo);
       const hi = hintUsesVec(expr.hi);
       const body = hintUsesVec(expr.body);
-      return { vec: lo.vec || hi.vec || body.vec, ymm: lo.ymm || hi.ymm || body.ymm };
+      return { vec: lo.vec || hi.vec || body.vec, ymm: lo.ymm || hi.ymm || body.ymm, zmm: lo.zmm || hi.zmm || body.zmm };
     }
-    return { vec: false, ymm: false };
+    return { vec: false, ymm: false, zmm: false };
   }
   if (hints !== null) {
     for (let h = 0; h < hints.invariants.length; h++) {
@@ -9182,10 +9185,20 @@ export function emitX64ProofVcs(
       const e = hintUsesVec(inv.expr);
       if (e.vec) usesVector = true;
       if (e.ymm) needsYmm256 = true;
+      if (e.zmm) needsZmm512 = true;
       if (inv.ranking !== null) {
         const r = hintUsesVec(inv.ranking);
         if (r.vec) usesVector = true;
         if (r.ymm) needsYmm256 = true;
+        if (r.zmm) needsZmm512 = true;
+      }
+    }
+    if (hints.retExprs !== undefined) {
+      for (let h = 0; h < hints.retExprs.length; h++) {
+        const re = hintUsesVec((hints.retExprs[h] as NonNullable<ProofHints["retExprs"]>[number]).expr);
+        if (re.vec) usesVector = true;
+        if (re.ymm) needsYmm256 = true;
+        if (re.zmm) needsZmm512 = true;
       }
     }
   }

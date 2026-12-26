@@ -19,8 +19,9 @@ import {
 import { profileById } from "../src/verify/isa-profile.ts";
 import { liftAndCheckX64 } from "../src/verify/lift-x64.ts";
 import { createConcreteState, evalX64Ir, evalX64Program } from "../src/verify/eval-x64-ir.ts";
-import { validateHintExprMachineRefs } from "../src/experimental/prove/hints.ts";
-import { emitX64DiffCheckSmt2, type X64DiffConcreteState } from "../src/experimental/prove/smt-x64.ts";
+import { parseProofHints, validateHintExprMachineRefs } from "../src/experimental/prove/hints.ts";
+import { parseAndValidateSpec } from "../src/experimental/prove/schema.ts";
+import { emitX64DiffCheckSmt2, emitX64ProofVcs, type X64DiffConcreteState } from "../src/experimental/prove/smt-x64.ts";
 import { runSmt2 } from "../src/experimental/prove/solver.ts";
 import { spawnSync } from "node:child_process";
 
@@ -367,4 +368,139 @@ test("Tier-2 Z3 SMT fragment proof verifies exact repack16 nibble-unpack + vpdpb
   for (let lane = 0; lane < 16; lane++) {
     assert.equal(zmmOut[3 * 16 + lane], 0xffffffea >>> 0, `lane ${lane} mismatch`);
   }
+});
+
+test("512-bit ZMM hints parse and lower at full 512-bit width in Z3 (checking upper 384 bits)", () => {
+  const makeSpec = (expectedPostVal: number) => {
+    const specText = JSON.stringify({
+      schema: "zerolang-spec-v1",
+      params: [],
+      returns: [{ name: "ok", sort: "u64" }],
+      requires: [],
+      ensures: [{ op: "eq", a: { op: "result", name: "ok" }, b: { op: "lit", sort: "u64", v: expectedPostVal } }],
+    });
+    const r = parseAndValidateSpec(specText, null);
+    if (!r.ok) throw new Error(r.message);
+    return r.spec;
+  };
+
+  // 512-bit broadcast: mov eax, 0x11111111; vpbroadcastd zmm0, eax; mov eax, 1; ret
+  const zmm512Leaf = parseHex(`
+    b8 11 11 11 11      ; mov eax, 0x11111111
+    62 f2 7d 48 7c c0   ; vpbroadcastd zmm0, eax (512-bit)
+    b8 01 00 00 00      ; mov eax, 1
+    c3                  ; ret
+  `);
+  // 128-bit broadcast (zeroes upper 384 bits of zmm0!): mov eax, 0x11111111; vpbroadcastd xmm0, eax; mov eax, 1; ret
+  const xmm128Leaf = parseHex(`
+    b8 11 11 11 11      ; mov eax, 0x11111111
+    62 f2 7d 08 7c c0   ; vpbroadcastd xmm0, eax (128-bit, upper 384 bits zeroed)
+    b8 01 00 00 00      ; mov eax, 1
+    c3                  ; ret
+  `);
+  // 512-bit broadcast of 1 across all 16 32-bit lanes: sum of lanes = 16 (not 4)
+  const zmmOnesLeaf = parseHex(`
+    b8 01 00 00 00      ; mov eax, 1
+    62 f2 7d 48 7c c0   ; vpbroadcastd zmm0, eax
+    b8 01 00 00 00      ; mov eax, 1
+    c3                  ; ret
+  `);
+
+  const checkZmmHint = (
+    leaf: number[],
+    retExpr: Record<string, unknown>,
+    expectedPostVal: number,
+  ): { parsedOk: boolean; z3Status: string | null } => {
+    const spec = makeSpec(expectedPostVal);
+    const hintsObj = {
+      schema: "zerolang-proof-hints-v1",
+      target: "linux-x86_64",
+      reg_bindings: {},
+      ret_bindings: {},
+      ret_exprs: { ok: retExpr },
+      invariants: [],
+    };
+    const hRes = parseProofHints(JSON.stringify(hintsObj), spec);
+    if (!hRes.ok) return { parsedOk: false, z3Status: null };
+    const vcs = emitX64ProofVcs(leaf, spec, hRes.hints);
+    assert.equal(vcs.ok, true, vcs.ok ? "" : vcs.message);
+    if (!vcs.ok) return { parsedOk: true, z3Status: null };
+    if (!HAS_Z3) return { parsedOk: true, z3Status: null };
+    for (const vc of vcs.vcs) {
+      const r = runSmt2("z3", vc.smt2, 15_000);
+      if (vc.name === "vc_non_vacuity") {
+        assert.equal(r.status, "sat", "non-vacuity VC must be SAT");
+        continue;
+      }
+      if (r.status !== "unsat") return { parsedOk: true, z3Status: r.status };
+    }
+    return { parsedOk: true, z3Status: "unsat" };
+  };
+
+  // 1. vec_eq (128 hex chars = 512 bits): positive passes, upper-384-bit mutation fails
+  const vecEqGood = checkZmmHint(
+    zmm512Leaf,
+    { op: "ite", cond: { op: "vec_eq", reg: "zmm0", hex: "11".repeat(64) }, then: { op: "lit", sort: "u64", v: 1 }, else: { op: "lit", sort: "u64", v: 0 } },
+    1,
+  );
+  assert.equal(vecEqGood.parsedOk, true);
+  if (HAS_Z3) assert.equal(vecEqGood.z3Status, "unsat");
+
+  const vecEqBadUpper = checkZmmHint(
+    zmm512Leaf,
+    { op: "ite", cond: { op: "vec_eq", reg: "zmm0", hex: "22" + "11".repeat(63) }, then: { op: "lit", sort: "u64", v: 1 }, else: { op: "lit", sort: "u64", v: 0 } },
+    1,
+  );
+  assert.equal(vecEqBadUpper.parsedOk, true);
+  if (HAS_Z3) assert.equal(vecEqBadUpper.z3Status, "sat", "vec_eq must check upper 384 bits");
+
+  // 2. vec_broadcast_eq: passes on 512-bit broadcast, fails on 128-bit broadcast (upper 384 bits zeroed)
+  const bcastGood = checkZmmHint(
+    zmm512Leaf,
+    { op: "ite", cond: { op: "vec_broadcast_eq", reg: "zmm0", value: { op: "lit", sort: "u8", v: 0x11 } }, then: { op: "lit", sort: "u64", v: 1 }, else: { op: "lit", sort: "u64", v: 0 } },
+    1,
+  );
+  assert.equal(bcastGood.parsedOk, true);
+  if (HAS_Z3) assert.equal(bcastGood.z3Status, "unsat");
+
+  const bcastBadUpper = checkZmmHint(
+    xmm128Leaf,
+    { op: "ite", cond: { op: "vec_broadcast_eq", reg: "zmm0", value: { op: "lit", sort: "u8", v: 0x11 } }, then: { op: "lit", sort: "u64", v: 1 }, else: { op: "lit", sort: "u64", v: 0 } },
+    1,
+  );
+  assert.equal(bcastBadUpper.parsedOk, true);
+  if (HAS_Z3) assert.equal(bcastBadUpper.z3Status, "sat", "vec_broadcast_eq on zmm0 must fail when upper 384 bits are zero");
+
+  // 3. vec_lane at index 15 (bits 511:480): passes on 512-bit broadcast, rejects out-of-range index 16
+  const lane15Good = checkZmmHint(
+    zmm512Leaf,
+    { op: "zext", target: "u64", x: { op: "vec_lane", reg: "zmm0", lane_bits: 32, index: 15 } },
+    0x11111111,
+  );
+  assert.equal(lane15Good.parsedOk, true);
+  if (HAS_Z3) assert.equal(lane15Good.z3Status, "unsat");
+
+  const lane16Bad = checkZmmHint(
+    zmm512Leaf,
+    { op: "zext", target: "u64", x: { op: "vec_lane", reg: "zmm0", lane_bits: 32, index: 16 } },
+    0x11111111,
+  );
+  assert.equal(lane16Bad.parsedOk, false, "vec_lane index 16 must be rejected for 512-bit 32-bit lanes");
+
+  // 4. vec_lane_sum over all 16 32-bit lanes: sum == 16 passes, old 128-bit sum == 4 fails
+  const sum16Good = checkZmmHint(
+    zmmOnesLeaf,
+    { op: "vec_lane_sum", reg: "zmm0", lane_bits: 32 },
+    16,
+  );
+  assert.equal(sum16Good.parsedOk, true);
+  if (HAS_Z3) assert.equal(sum16Good.z3Status, "unsat");
+
+  const sum4Bad = checkZmmHint(
+    zmmOnesLeaf,
+    { op: "vec_lane_sum", reg: "zmm0", lane_bits: 32 },
+    4,
+  );
+  assert.equal(sum4Bad.parsedOk, true);
+  if (HAS_Z3) assert.equal(sum4Bad.z3Status, "sat", "vec_lane_sum on zmm0 must sum all 16 lanes, not only low 4");
 });

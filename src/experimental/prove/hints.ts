@@ -426,6 +426,13 @@ export function validateHintExprMachineRefs(expr: SpecExpr, target: ProofTarget)
           return `vec_eq on '${expr.reg}' requires 128 hex chars (512 bits)`;
         }
       }
+      if (expr.op === "vec_lane") {
+        const totalBits = expr.reg.startsWith("zmm") ? 512 : expr.reg.startsWith("ymm") ? 256 : 128;
+        const maxLanes = totalBits / expr.laneBits;
+        if (!Number.isInteger(expr.index) || expr.index < 0 || expr.index >= maxLanes) {
+          return `vec_lane index ${String(expr.index)} out of range for '${expr.reg}' (${String(maxLanes)} lanes of ${String(expr.laneBits)} bits)`;
+        }
+      }
     } else if (target === "linux-aarch64") {
       const m = /^v(\d+)$/.exec(expr.reg);
       const n = m !== null ? Number.parseInt(m[1] as string, 10) : -1;
