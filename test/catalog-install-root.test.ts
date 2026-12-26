@@ -20,6 +20,7 @@ import { ROOT } from "./harness.ts";
 import {
   catalogDirCandidates,
   catalogModuleRoot,
+  checkTrustedPosixCatalogDir,
   isCatalogRootDir,
   resolveCatalogRoot,
 } from "../src/catalog/place.ts";
@@ -30,6 +31,20 @@ function sha256File(path: string): string {
 
 function makeTemp(prefix: string): string {
   return mkdtempSync(join(tmpdir(), prefix));
+}
+
+/**
+ * A scratch base whose ancestor chain the executable-adjacent catalog trust check accepts: the
+ * home directory or the checkout when either is trusted, `tmpdir()` otherwise (never trusted on
+ * POSIX, where a shared `/tmp` is world-writable).
+ */
+function trustedTempBase(): string {
+  if (process.platform !== "win32") {
+    for (const base of [homedir(), ROOT]) {
+      if (checkTrustedPosixCatalogDir(base).ok) return base;
+    }
+  }
+  return tmpdir();
 }
 
 function runBin(
@@ -79,7 +94,9 @@ test("catalogDirCandidates anchors to executable, skips unparseable build URL, a
 });
 
 test("catalogRoot skips an empty beside catalog dir and honors ZERO_CATALOG_DIR fail-closed", () => {
-  const tmp = makeTemp("zerolang-cat-root-");
+  // The beside-binary catalog is only auto-used when its whole ancestor chain is trusted, so the
+  // fixture has to live outside a shared world-writable directory such as /tmp.
+  const tmp = mkdtempSync(join(trustedTempBase(), "zerolang-cat-root-"));
   const saved = process.env.ZERO_CATALOG_DIR;
   try {
     const binDir = join(tmp, "prefix", "bin");
