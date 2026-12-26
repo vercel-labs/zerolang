@@ -34,6 +34,10 @@ export type CatalogRecord = {
   bundle_digest: string;
 };
 
+export type RangeKind = "code" | "data";
+export type WasmDataSegmentMode = "active" | "passive";
+export type WasmDataRangeAccess = "read" | "read_write";
+
 export type RangeSpec = {
   range_id: string;
   file_offset: number;
@@ -46,19 +50,27 @@ export type RangeSpec = {
   used_length: number;
   allowed_edges: number[];
   /**
-   * Optional range role (`"code"` default, or `"data"` for non-executable ELF headers,
-   * read-only tables, or container metadata). `"data"` ranges are never decoded as code,
-   * cannot carry `catalog` placements or `allowed_edges`, and are still checked against
-   * executable segment coverage by `verifyElf`.
-   */
-  kind?: "code" | "data";
-  /**
    * The catalog bundle placed into this range, when the range holds one. The bytes are the
    * bundle's and the record only names them: every command resolves the bundle from the
    * catalog and checks the digest before it reads a contract, so a hand-edited record
    * cannot loosen what a caller is held to.
    */
   catalog?: CatalogRecord;
+  /**
+   * Range kind (`"code"` by default; `"data"` for non-executable ELF headers/tables/metadata
+   * or a WebAssembly Data section payload).
+   */
+  kind?: RangeKind;
+  /** 0-based WebAssembly Data section segment index (required when `kind === "data"`). */
+  wasm_data_segment?: number;
+  /** WebAssembly data segment mode (`"active"` or `"passive"`; required when `kind === "data"`). */
+  segment_mode?: WasmDataSegmentMode;
+  /** Linear memory index for active WebAssembly data segments (defaults to `0`). */
+  memory_index?: number;
+  /** Linear-memory byte offset for active segments; `null` or omitted for passive segments. */
+  memory_offset?: number | null;
+  /** Optional access mode (`"read"` or `"read_write"`) checked against `memory_subregions`. */
+  access?: WasmDataRangeAccess;
 };
 
 export type ProjectFile = {
@@ -549,6 +561,107 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
     if (edges !== null) {
       return { ok: false, code: "project-invalid", message: `range ${range.range_id}: ${edges}` };
     }
+    const kind = range.kind;
+    if (kind !== undefined && kind !== "code" && kind !== "data") {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: `range ${range.range_id} has invalid kind "${String(kind)}"; expected "code" or "data"`,
+      };
+    }
+    if (kind === "data" && isWasmTarget(parsed.target)) {
+      if (range.catalog !== undefined) {
+        return {
+          ok: false,
+          code: "project-invalid",
+          message: `range ${range.range_id}: data ranges cannot carry a catalog placement`,
+        };
+      }
+      if (range.allowed_edges.length > 0) {
+        return {
+          ok: false,
+          code: "project-invalid",
+          message: `range ${range.range_id}: data ranges must have empty allowed_edges`,
+        };
+      }
+      if (
+        typeof range.wasm_data_segment !== "number" ||
+        Number.isSafeInteger(range.wasm_data_segment) === false ||
+        range.wasm_data_segment < 0
+      ) {
+        return {
+          ok: false,
+          code: "project-invalid",
+          message: `range ${range.range_id}: data range requires non-negative integer wasm_data_segment`,
+        };
+      }
+      if (range.segment_mode !== "active" && range.segment_mode !== "passive") {
+        return {
+          ok: false,
+          code: "project-invalid",
+          message: `range ${range.range_id}: data range requires segment_mode "active" or "passive"`,
+        };
+      }
+      if (range.segment_mode === "active") {
+        if (
+          range.memory_index !== undefined &&
+          (typeof range.memory_index !== "number" ||
+            Number.isSafeInteger(range.memory_index) === false ||
+            range.memory_index < 0)
+        ) {
+          return {
+            ok: false,
+            code: "project-invalid",
+            message: `range ${range.range_id}: active data range memory_index must be a non-negative integer`,
+          };
+        }
+        if (
+          typeof range.memory_offset !== "number" ||
+          Number.isSafeInteger(range.memory_offset) === false ||
+          range.memory_offset < 0
+        ) {
+          return {
+            ok: false,
+            code: "project-invalid",
+            message: `range ${range.range_id}: active data range requires non-negative integer memory_offset`,
+          };
+        }
+      } else {
+        if (range.memory_offset !== undefined && range.memory_offset !== null) {
+          return {
+            ok: false,
+            code: "project-invalid",
+            message: `range ${range.range_id}: passive data range cannot declare a numeric memory_offset`,
+          };
+        }
+        if (range.memory_index !== undefined) {
+          return {
+            ok: false,
+            code: "project-invalid",
+            message: `range ${range.range_id}: passive data range cannot declare memory_index`,
+          };
+        }
+      }
+      if (range.access !== undefined && range.access !== "read" && range.access !== "read_write") {
+        return {
+          ok: false,
+          code: "project-invalid",
+          message: `range ${range.range_id}: data range access must be "read" or "read_write"`,
+        };
+      }
+    } else if (
+      range.wasm_data_segment !== undefined ||
+      range.segment_mode !== undefined ||
+      range.memory_index !== undefined ||
+      range.memory_offset !== undefined ||
+      range.access !== undefined
+    ) {
+      return {
+        ok: false,
+        code: "project-invalid",
+        message: `range ${range.range_id}: data-segment fields require kind "data"`,
+      };
+    }
   }
   const overlap = rangeOverlap(parsed.ranges);
   if (overlap !== null) {
@@ -559,7 +672,7 @@ export function loadProject(dir: string): { ok: true; project: Project } | Probl
       return {
         ok: false,
         code: "project-invalid",
-        message: "memory_subregions is only supported on wasm32 targets",
+        message: "memory_subregions is only supported on WebAssembly targets",
       };
     }
     const strictDoc = parseJson(projectText);

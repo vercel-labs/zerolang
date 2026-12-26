@@ -239,10 +239,10 @@ function emptyByKind(): Record<string, number> {
 }
 
 function totalCodeBytesOf(project: Project): number {
-  const isElf = hasElfMagic(project.app);
+  const canExcludeData = hasElfMagic(project.app) || isWasmTarget(project.file.target);
   let total = 0;
   for (const range of project.file.ranges) {
-    if (isElf && range.kind === "data") continue;
+    if (canExcludeData && range.kind === "data") continue;
     total += range.used_length;
   }
   return total;
