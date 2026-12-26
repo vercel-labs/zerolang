@@ -193,6 +193,14 @@ test("subcommand --help never mutates disk, unknown commands stay exit 2, and te
     const searchRes = runCli(["search", "--file", "examples/wc/src/x86_64/wc.hex", "--query", "-h", "--raw"]);
     assert.equal(searchRes.status, 0, searchRes.stderr);
     assert.equal(searchRes.stdout.includes("Flags:"), false);
+
+    // `--argv` takes free-form guest arguments, so a `--help` there is argv[0] for the guest,
+    // not a request for zero's own help: the command runs and refuses for its missing project.
+    const argvHelp = runCli(["run-elf", "--elf", "examples/wc/src/x86_64/wc.hex", "--argv", "--help"]);
+    assert.equal(argvHelp.stdout.includes("Flags:"), false, "run-elf --argv --help must not print zero's help");
+    assert.equal(argvHelp.status, 2, argvHelp.stderr);
+    assert.ok((argvHelp.stdout + argvHelp.stderr).includes("no-project"), argvHelp.stdout + argvHelp.stderr);
+    assert.equal(maybeRunCommandHelp(["node", "zero", "run-elf", "--elf", "x", "--argv", "--help"]), null);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

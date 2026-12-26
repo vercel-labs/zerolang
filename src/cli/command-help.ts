@@ -126,6 +126,8 @@ const TEXT_VALUE_FLAGS: ReadonlySet<string> = new Set<string>([
   "--match",
   "--stdin",
   "--arg",
+  "--argv",
+  "--fuzz-argv",
   "--leaf",
   "--hex",
   "--code-hex",
