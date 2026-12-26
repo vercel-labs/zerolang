@@ -1,0 +1,192 @@
+{
+  "schema": "zerolang-catalog-cases-v2",
+  "cases": [
+    {
+      "name": "empty",
+      "buffers": {
+        "buf": ""
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 0
+        },
+        "len": 0
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "len_not_mult4",
+      "buffers": {
+        "buf": "59574a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 3
+        },
+        "len": 3
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "no_pad",
+      "buffers": {
+        "buf": "59574a6a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "one_pad",
+      "buffers": {
+        "buf": "5957493d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "two_pad",
+      "buffers": {
+        "buf": "59513d3d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "plus_slash",
+      "buffers": {
+        "buf": "612b622f3039415a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "valid": 1
+      }
+    },
+    {
+      "name": "three_pad_bad",
+      "buffers": {
+        "buf": "593d3d3d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "all_pad_bad",
+      "buffers": {
+        "buf": "3d3d3d3d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "char_after_pad_bad",
+      "buffers": {
+        "buf": "59513d41"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "invalid_char_bad",
+      "buffers": {
+        "buf": "59403d3d"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 4
+        },
+        "len": 4
+      },
+      "returns": {
+        "valid": 0
+      }
+    },
+    {
+      "name": "pad_in_first_block_bad",
+      "buffers": {
+        "buf": "59513d3d59574a6a"
+      },
+      "params": {
+        "buf": {
+          "buffer": "buf",
+          "offset": 0,
+          "len": 8
+        },
+        "len": 8
+      },
+      "returns": {
+        "valid": 0
+      }
+    }
+  ]
+}

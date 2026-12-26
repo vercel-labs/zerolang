@@ -31,6 +31,7 @@ import type { ByteSourceMap, SourceLine } from "../verify/source-map.ts";
 import { decodeWasmModule as decodePrimaryWasmModule, type WasmInsn as PrimaryWasmInsn } from "../wasm/decode.ts";
 import { decodeWasmModule as decodeInterpWasmModule } from "../wasm/interp/decode.ts";
 import { isWasm64Target, isWasmTarget, isWasmThreadsTarget, validateWasmTargetAndAbi, wasmTargetById } from "../wasm/targets.ts";
+import { EMPTY_WASM_FEATURES, normalizeWasmFeatures, type WasmFeatureSet } from "../wasm/types.ts";
 import { verifyWasmModuleLeaf } from "../wasm/verify-leaf.ts";
 import {
   COVERAGE_MAP_SCHEMA,
@@ -739,7 +740,9 @@ export function buildWasmCoverageMap(
   target: string,
   name: string,
   sourceMap: ByteSourceMap | null = null,
+  features: WasmFeatureSet = EMPTY_WASM_FEATURES,
 ): CoverageMapResult {
+  const normFeatures = normalizeWasmFeatures(features);
   if (!isWasmTarget(target)) {
     return { ok: false, code: "cov-target-unsupported", message: "unsupported WebAssembly target " + target, offset: null };
   }
@@ -765,7 +768,7 @@ export function buildWasmCoverageMap(
   }
 
   // Verify ALL defined function roots (no funcSelector) so module denominator is complete.
-  const verified = verifyWasmModuleLeaf(byteList, { profile: wasmAbi.profile });
+  const verified = verifyWasmModuleLeaf(byteList, { profile: wasmAbi.profile, features: normFeatures });
   if (verified.ok === false) {
     return {
       ok: false,
@@ -776,11 +779,11 @@ export function buildWasmCoverageMap(
   }
 
   const isMem64 = isWasm64Target(target);
-  const primary = decodePrimaryWasmModule(wasmBytes, { simd: true, memory64: isMem64 });
+  const primary = decodePrimaryWasmModule(wasmBytes, { simd: true, memory64: isMem64, features: normFeatures });
   if (primary.ok === false) {
     return { ok: false, code: primary.code, message: primary.message, offset: primary.offset };
   }
-  const interp = decodeInterpWasmModule(wasmBytes);
+  const interp = decodeInterpWasmModule(wasmBytes, { features: normFeatures });
   if (interp.ok === false) {
     return { ok: false, code: "cov-decoder-mismatch", message: interp.error, offset: interp.offset };
   }

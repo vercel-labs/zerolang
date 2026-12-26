@@ -39,7 +39,7 @@ import {
   type WasmModule,
   type WasmValue,
 } from "./interp/index.ts";
-import type { WasmFuncType } from "./types.ts";
+import { normalizeWasmFeatures, type WasmFeatureSet, type WasmFuncType } from "./types.ts";
 
 export const DEFAULT_WASM_FUZZ_ITERATIONS = 100;
 export const DEFAULT_WASM_FUZZ_SEED = 1;
@@ -90,6 +90,8 @@ export type WasmFuzzOptions = {
   coverageHooksFactory?: (() => DebugHooks | null) | null;
   /** Optional callback after each main iteration finishes with its outcome kind. */
   onCaseComplete?: ((outcome: string) => void) | null;
+  /** Opt-in WebAssembly extension authorizations (default empty). */
+  features?: WasmFeatureSet;
 };
 
 export type WasmFuzzFault = {
@@ -233,6 +235,7 @@ function resolveFuzzFaultMnemonic(
   funcIndex: number,
   pc: number,
   cache: Map<number, string>,
+  features: WasmFeatureSet,
 ): string {
   const body = mod.codes[funcIndex - mod.importedFuncCount];
   const insn = body !== undefined ? body.insns[pc] : undefined;
@@ -246,7 +249,7 @@ function resolveFuzzFaultMnemonic(
   } else if (insn.length > 0 && insn.length <= 64 && insn.byteOffset + insn.length <= rawBytes.length) {
     const slice: number[] = [];
     for (let i = 0; i < insn.length; i++) slice.push(rawBytes[insn.byteOffset + i] as number);
-    const dec = decodeWasmInstructions(slice, { simd: true, memory64: mod.memory0Is64, threads: true, requireEnd: false });
+    const dec = decodeWasmInstructions(slice, { simd: true, memory64: mod.memory0Is64, threads: true, features, requireEnd: false });
     if (dec.ok && dec.insns.length > 0) {
       mnem = dec.insns[0]!.mnemonic;
     }
@@ -439,7 +442,8 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
     }
   }
 
-  const decoded = decodeWasmModule(options.wasmBytes);
+  const features = normalizeWasmFeatures(options.features);
+  const decoded = decodeWasmModule(options.wasmBytes, { features });
   if (!decoded.ok) {
     return { kind: "refusal", code: "decode-error", detail: decoded.error, status: 1 };
   }
@@ -587,7 +591,7 @@ export function runWasmFuzz(options: WasmFuzzOptions): WasmFuzzResult {
       funcIndex: res.funcIndex,
       pc: res.pc,
       byteOffset: res.byteOffset,
-      mnemonic: resolveFuzzFaultMnemonic(options.wasmBytes, mod, res.funcIndex, res.pc, mnemonicCache),
+      mnemonic: resolveFuzzFaultMnemonic(options.wasmBytes, mod, res.funcIndex, res.pc, mnemonicCache, features),
       source: sourceMap !== null ? boundFuzzSource(sourceForOffset(sourceMap, res.byteOffset), seenCommentLines, seenContextLines) : null,
       sourceTruncated: false,
       input: inputHex(minimal, show),

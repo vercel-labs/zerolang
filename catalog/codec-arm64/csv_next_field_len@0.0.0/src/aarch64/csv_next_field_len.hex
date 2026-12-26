@@ -1,0 +1,50 @@
+0000: 02 00 80 d2 ; movz x2, #0
+0004: e1 01 00 b4 ; cbz x1, ret_x2
+0008: 03 00 40 39 ; ldrb w3, [x0, #0]
+000c: 7f 88 00 71 ; cmp w3, #0x22
+0010: c0 01 00 54 ; b.eq quoted
+0014: 5f 00 01 eb ; uloop: cmp x2, x1
+0018: 42 01 00 54 ; b.hs ret_x2
+001c: 03 68 62 38 ; ldrb w3, [x0, x2]
+0020: 7f b0 00 71 ; cmp w3, #0x2c
+0024: e0 00 00 54 ; b.eq ret_x2
+0028: 7f 28 00 71 ; cmp w3, #0x0a
+002c: a0 00 00 54 ; b.eq ret_x2
+0030: 7f 34 00 71 ; cmp w3, #0x0d
+0034: 60 00 00 54 ; b.eq ret_x2
+0038: 42 04 00 91 ; add x2, x2, #1
+003c: f6 ff ff 17 ; b uloop
+0040: e0 03 02 aa ; ret_x2: mov x0, x2
+0044: c0 03 5f d6 ; ret
+0048: 22 00 80 d2 ; quoted: movz x2, #1
+004c: 24 00 80 52 ; movz w4, #1
+0050: 5f 00 01 eb ; qloop: cmp x2, x1
+0054: a2 02 00 54 ; b.hs q_eof
+0058: 03 68 62 38 ; ldrb w3, [x0, x2]
+005c: 9f 04 00 71 ; cmp w4, #1
+0060: a1 00 00 54 ; b.ne after_q
+0064: 7f 88 00 71 ; cmp w3, #0x22
+0068: c1 01 00 54 ; b.ne q_next
+006c: 44 00 80 52 ; movz w4, #2
+0070: 0c 00 00 14 ; b q_next
+0074: 7f 88 00 71 ; after_q: cmp w3, #0x22
+0078: 61 00 00 54 ; b.ne chk_delim
+007c: 24 00 80 52 ; movz w4, #1
+0080: 08 00 00 14 ; b q_next
+0084: 7f b0 00 71 ; chk_delim: cmp w3, #0x2c
+0088: 80 01 00 54 ; b.eq ret_q
+008c: 7f 28 00 71 ; cmp w3, #0x0a
+0090: 40 01 00 54 ; b.eq ret_q
+0094: 7f 34 00 71 ; cmp w3, #0x0d
+0098: 00 01 00 54 ; b.eq ret_q
+009c: 09 00 00 14 ; b ret_err
+00a0: 42 04 00 91 ; q_next: add x2, x2, #1
+00a4: eb ff ff 17 ; b qloop
+00a8: 9f 08 00 71 ; q_eof: cmp w4, #2
+00ac: a1 00 00 54 ; b.ne ret_err
+00b0: e0 03 01 aa ; mov x0, x1
+00b4: c0 03 5f d6 ; ret
+00b8: e0 03 02 aa ; ret_q: mov x0, x2
+00bc: c0 03 5f d6 ; ret
+00c0: 00 00 80 92 ; ret_err: movn x0, #0
+00c4: c0 03 5f d6 ; ret

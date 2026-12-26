@@ -53,7 +53,7 @@ Five `wasm32` targets (eight profiles) and four `wasm64` targets (five profiles)
 `wasm32-browser` targets browser-embeddable modules with zero WASI dependency and bounded linear memory.
 
 - Every WASI import (`wasi_snapshot_preview1`, `wasi_unstable`, or any `wasi:*` module) is refused with `wasi-import-disallowed`.
-- All other imports are refused with `import-not-allowed`. Modules communicate through exported functions and linear memory only.
+- All other imports are refused by default with `import-not-allowed`. Modules communicate through exported functions and linear memory unless an operator explicitly supplies an attested `zerolang-wasm-host-imports-v1` manifest via `--host-imports-file <path>` declaring four independent effect axes (`memory_effect`, `global_effect`, `table_effect`, `reentry`) plus `declared_spans` for every host function. Verifier checks every declared buffer span at both direct `call` and `call_indirect`, refuses `table_effect: "write"` when `call_indirect` requires immutable tables, refuses `reentry: "may_reenter"`, records `hostImportAssumptions` in the verification report, and wraps runtime callbacks via `wrapBoundedBrowserHostCallback` so host code receives only isolated copies of its declared spans.
 - Linear memory must declare an explicit `max` limit (`limits.flags = 0x01`) with `0 <= min <= max <= 256` pages (16 MiB). `memory.grow` is refused by default, and may be enabled with `--allow-bounded-memory-grow` when every growth delta and cumulative growth across callees and `start` is statically proved within `max - min` (never inside loops).
 
 ### `wasm64-core` and `wasm64-browser`
@@ -132,7 +132,11 @@ offset C-1      : closing 0x0b (end) opcode
 - `fd_write` is permitted only on fd `1` and fd `2`. Writing to fd `3` or any descriptor opened beneath `/fixture` fails with `EBADF` or `EROFS`.
 - `path_open` refuses `O_CREAT`, `O_TRUNC`, any write right in `fs_rights_base` or `fs_rights_inheriting`, absolute paths, `..` traversal outside `/fixture`, and symbolic links in any component beneath `/fixture`.
 - In `zero trace --wasm`, modules importing from `wasi_snapshot_preview1` are bound only to the exact allowlisted functions they declare; `proc_exit(code)` ends execution cleanly with `status: "exited"` and an additive `wasi` summary object (`exited`, `exitCode`, `stdoutHex`, `stderrHex`, `stdoutTruncated`, `stderrTruncated`, `fixtureGranted`, `importedFunctions`). `random_get` uses host CSPRNG unless `--wasi-test-seed` is explicitly passed for deterministic tests.
-- All mutating filesystem calls (`path_create_directory`, `path_unlink_file`, `path_remove_directory`, `path_rename`, `path_symlink`, `path_link`, `fd_pwrite`, `fd_allocate`, `fd_sync`, `fd_datasync`, `fd_filestat_set_size`, `fd_filestat_set_times`, `fd_fdstat_set_flags`, `fd_fdstat_set_rights`, `fd_renumber`), socket calls (`sock_*`), and signal or scheduler calls (`proc_raise`, `poll_oneoff`, `sched_yield`) are excluded from the allowlist and refused at import validation.
+- Opt-in capability grants in `zero trace --wasm` (`--wasi-grant fs-write`, `--wasi-grant poll`, and `--output-dir <dir>` requiring `--wasi-grant fs-write`):
+  - `fs-write` preopens an isolated writable virtual `/output` directory at fd `4` (capped at 64 MiB total bytes, 256 inodes, and depth 32) and unlocks `fd_filestat_set_size`, `fd_sync`, `fd_datasync`, `path_create_directory`, `path_unlink_file`, `path_remove_directory`, and `path_rename` strictly inside `/output`. `/fixture` (fd `3`) remains immutable read-only (`EROFS` on any mutation). When `--output-dir <dir>` is supplied, the bounded `/output` tree is exported after clean completion via descriptor-relative Linux `/proc/self/fd` `O_CREAT | O_EXCL | O_NOFOLLOW` opens (refusing symlink roots and colliding files fail-closed).
+  - `poll` unlocks `poll_oneoff` (capped at 64 subscriptions) for virtual clock timeouts and fd readiness.
+  - When opt-in grants are active, the additive `wasi` summary records `outputGranted`, `outputBytesWritten`, `outputInodesCreated`, and `grants`.
+- All other mutating filesystem calls (`path_symlink`, `path_link`, `fd_pwrite`, `fd_allocate`, `fd_filestat_set_times`, `fd_fdstat_set_flags`, `fd_fdstat_set_rights`, `fd_renumber`), socket calls (`sock_*`), and signal or scheduler calls (`proc_raise`, `sched_yield`) remain excluded and refused at import validation.
 
 ## 5. Memory, safety, and resource bounds
 
@@ -217,6 +221,23 @@ This build implements:
   `prove-havoc-inconclusive` unless interference-injector replay reproduces a concrete trap).
   Constant-time checking (`--mode side-channel`) unconditionally refuses all shared-memory modules
   (`ct-shared-memory-unsupported`).
+- Opt-in WebAssembly Tail Calls (`--wasm-features tail-call`): disabled by default across every
+  decoder, validator, verifier, interpreter, catalog verifier, hex tool, and prover entrypoint
+  (refusing `0x12` and `0x13` with `wasm-unknown-opcode` and additive `requiredFeature: "tail-call"`
+  when omitted). When `--wasm-features tail-call` is explicitly supplied, `0x12 return_call` and
+  `0x13 return_call_indirect` are accepted across both independent decoders, all three validators
+  (requiring exact callee-result match against the enclosing function's return types even in
+  unreachable code), the static verifier, the stepping interpreter (performing O(1) in-place frame
+  replacement without consuming `maxCallDepth` and forwarding host tail calls to the predecessor
+  activation), hex tools, index/search/slice, trace/profile/fuzz/coverage, and catalog bundles that
+  declare `"wasm_features": ["tail-call"]`. Typed function references (`0x14 call_ref` and
+  `0x15 return_call_ref`) remain refused unconditionally. In the static leaf/module verifier,
+  tail-call edges participate in the unified call graph (`internallyCalled`, entry ABI eligibility,
+  start-function reachability, cumulative `memory.grow` accounting, and acyclicity), so verified
+  modules accept acyclic sibling/handoff tail calls while refusing cyclic tail recursion and
+  threaded dispatch loops (`call-cycle`). Functional proofs currently refuse tail calls with
+  `prove-unmodeled-insn`, and constant-time proofs (`--mode side-channel` and `--mode full` with
+  secrets) refuse tail calls with `ct-tail-call-unsupported`.
 
 This build does not wire any wasm target into the project commands. `zero new --template wasm32-*` /
 `wasm64-*`, `zero create --target wasm32-*` / `wasm64-*`, `zero write`, `zero edit`, `zero verify --project`,

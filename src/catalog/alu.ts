@@ -157,18 +157,47 @@ export function arm64ModifierBound(
   return applyExtend(bound, modifier.extend, modifier.amount, width);
 }
 
+const TWO32 = 4294967296;
+
 /** `a & b`, `a | b`, `a ^ b`, `a & ~b`, `a | ~b`, and `a ^ ~b` over tracked values. */
 function logicalExact(op: string, a: number, b: number, width: number): Arm64IntBound | null {
-  if (op === "and" || op === "ands") return exact((a & b) >>> 0);
-  if (op === "orr") return exact((a | b) >>> 0);
-  if (op === "eor") return exact((a ^ b) >>> 0);
-  if (op === "bic" || op === "bics") return exact((a & ~b) >>> 0);
-  // The complement of a tracked value has every bit above the top of the tracked range
-  // set, so only a 32-bit operation keeps a result this model can hold.
-  if (width !== 32) return null;
-  if (op === "orn") return exact((a | ~b) >>> 0);
-  if (op === "eon") return exact((a ^ ~b) >>> 0);
-  return null;
+  if (a < 0 || b < 0 || a > BOUND_LIMIT || b > BOUND_LIMIT) return null;
+  if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b)) return null;
+  const aLo = a % TWO32;
+  const bLo = b % TWO32;
+  if (width === 32) {
+    if (op === "and" || op === "ands") return exact((aLo & bLo) >>> 0);
+    if (op === "orr") return exact((aLo | bLo) >>> 0);
+    if (op === "eor") return exact((aLo ^ bLo) >>> 0);
+    if (op === "bic" || op === "bics") return exact((aLo & ~bLo) >>> 0);
+    if (op === "orn") return exact((aLo | ~bLo) >>> 0);
+    if (op === "eon") return exact((aLo ^ ~bLo) >>> 0);
+    return null;
+  }
+  if (width !== 64) return null;
+  const aHi = Math.floor(a / TWO32);
+  const bHi = Math.floor(b / TWO32);
+  let resLo = 0;
+  let resHi = 0;
+  if (op === "and" || op === "ands") {
+    resLo = (aLo & bLo) >>> 0;
+    resHi = (aHi & bHi) >>> 0;
+  } else if (op === "orr") {
+    resLo = (aLo | bLo) >>> 0;
+    resHi = (aHi | bHi) >>> 0;
+  } else if (op === "eor") {
+    resLo = (aLo ^ bLo) >>> 0;
+    resHi = (aHi ^ bHi) >>> 0;
+  } else if (op === "bic" || op === "bics") {
+    resLo = (aLo & ~bLo) >>> 0;
+    resHi = (aHi & ~bHi) >>> 0;
+  } else {
+    // 64-bit `orn` and `eon` invert bits above BOUND_LIMIT, leaving the tracked range.
+    return null;
+  }
+  const res = resHi * TWO32 + resLo;
+  if (res > BOUND_LIMIT) return null;
+  return exact(res);
 }
 
 /** The all-ones result of an operation whose sources name the same register, when tracked. */
@@ -194,13 +223,19 @@ export function arm64AluBound(
   if (sameRegister) {
     if (op === "sub" || op === "subs") return exact(0, ALIGN_CAP);
     if (op === "eor") return exact(0, ALIGN_CAP);
-    if (op === "and" || op === "ands" || op === "orr") return left;
+    if (op === "and" || op === "ands" || op === "orr") {
+      if (width === 32 && left.hi > 0xffffffff) {
+        return left.lo === left.hi ? exact(left.lo % TWO32) : { lo: 0, hi: 0xffffffff, align: 1 };
+      }
+      return left;
+    }
     if (op === "bic" || op === "bics") return exact(0, ALIGN_CAP);
     // `eon x, x, x` is NOT(x XOR x), and `orn x, x, x` is x OR NOT(x): every bit set.
     if (op === "eon" || op === "orn") return allOnes(width);
   }
   if (op === "add" || op === "adds") {
-    if (left.hi + right.hi > BOUND_LIMIT) return null;
+    const cap = width === 32 ? 0xffffffff : BOUND_LIMIT;
+    if (left.hi > cap || right.hi > cap || left.hi + right.hi > cap) return null;
     return {
       lo: left.lo + right.lo,
       hi: left.hi + right.hi,
@@ -208,8 +243,10 @@ export function arm64AluBound(
     };
   }
   if (op === "sub" || op === "subs") {
+    const cap = width === 32 ? 0xffffffff : BOUND_LIMIT;
+    if (left.hi > cap || right.hi > cap) return null;
     if (left.lo - right.hi < 0) return null;
-    if (left.hi - right.lo > BOUND_LIMIT) return null;
+    if (left.hi - right.lo > cap) return null;
     return { lo: left.lo - right.hi, hi: left.hi - right.lo, align: 1 };
   }
   if (left.lo === left.hi && right.lo === right.hi) {
