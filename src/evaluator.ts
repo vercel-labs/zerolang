@@ -939,7 +939,7 @@ function verifyCommand(args: readonly string[]): number {
       const known =
         arch.id === "linux-aarch64"
           ? "zerolang-leaf-arm64-v1, zerolang-func-arm64-v2, zerolang-neon-arm64-v1"
-          : "zerolang-leaf-v1, zerolang-func-v2, zerolang-func-v3, zerolang-simd-v1, zerolang-module-v1, zerolang-avx2-v1, zerolang-avx512-v1";
+          : "zerolang-leaf-v1, zerolang-func-v2, zerolang-func-v3, zerolang-simd-v1, zerolang-module-v1, zerolang-avx2-v1, zerolang-avx512-v1, zerolang-kernel-avx512-v1";
       return usageError(`unknown profile "${profileArg}"; known profiles are ${known}`);
     }
     profile = resolved;

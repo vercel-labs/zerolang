@@ -142,13 +142,20 @@ function x64ProfileRank(profileId: string): number {
 }
 
 function isKnownX64Base(profileId: string): boolean {
-  return profileId === "zerolang-func-v3" || x64ProfileRank(profileId) > 0;
+  return (
+    profileId === "zerolang-func-v3" ||
+    profileId === "zerolang-kernel-avx512-v1" ||
+    x64ProfileRank(profileId) > 0
+  );
 }
 
 /**
  * Base-profile lattice order on x86-64. `zerolang-func-v3` branches above `zerolang-func-v2`
  * (adding `bswap`) without altering any frozen v1/v2 profile (`simd-v1`, `sse4-v1`, `avx2-v1`,
  * `avx512-v1` do NOT admit `zerolang-func-v3`, and `zerolang-func-v3` does NOT admit vector profiles).
+ * `zerolang-kernel-avx512-v1` is a strict kernel subset of `zerolang-avx512-v1` that denies
+ * trapping integer division (`div`/`idiv`) and legacy SSE floating-point forms via per-profile
+ * `deniedForms`.
  */
 function x64BaseDominates(callerBase: string, calleeBase: string): boolean {
   if (callerBase === "zerolang-func-v3") {
@@ -161,6 +168,16 @@ function x64BaseDominates(callerBase: string, calleeBase: string): boolean {
   }
   if (calleeBase === "zerolang-func-v3") {
     return false;
+  }
+  if (callerBase === "zerolang-kernel-avx512-v1") {
+    return (
+      calleeBase === "zerolang-kernel-avx512-v1" ||
+      calleeBase === "zerolang-leaf-v1" ||
+      calleeBase === "zerolang-catalog-v1"
+    );
+  }
+  if (calleeBase === "zerolang-kernel-avx512-v1") {
+    return callerBase === "zerolang-avx512-v1";
   }
   return x64ProfileRank(callerBase) >= x64ProfileRank(calleeBase);
 }
@@ -279,10 +296,51 @@ export function requiredProfileSpecForForm(entry: FormPolicyEntry): string | nul
   return entry.verifyProfileMin + "+" + sorted.join("+");
 }
 
-/** True when `profileId` satisfies both the base profile and required feature set of `entry`. */
-export function formAdmittedByProfile(profileId: string, entry: FormPolicyEntry): boolean {
+const KERNEL_AVX512_DENIED_FORMS: ReadonlySet<string> = new Set([
+  // Integer division (`#DE` on zero divisor or INT_MIN / -1)
+  "base:div:reg", "base:div:mem", "base:idiv:reg", "base:idiv:mem",
+  // Legacy SSE scalar/packed FP forms (prevent unguarded FP divide and AVX/SSE transition stalls)
+  "sse:addps:reg", "sse:addps:mem", "sse:addss:reg", "sse:addss:mem", "sse:addsd:reg", "sse:addsd:mem",
+  "sse:subps:reg", "sse:subps:mem", "sse:subss:reg", "sse:subss:mem", "sse:subsd:reg", "sse:subsd:mem",
+  "sse:mulps:reg", "sse:mulps:mem", "sse:mulss:reg", "sse:mulss:mem", "sse:mulsd:reg", "sse:mulsd:mem",
+  "sse:divps:reg", "sse:divps:mem", "sse:divss:reg", "sse:divss:mem", "sse:divsd:reg", "sse:divsd:mem",
+  "sse:sqrtps:reg", "sse:sqrtps:mem", "sse:sqrtss:reg", "sse:sqrtss:mem", "sse:sqrtsd:reg", "sse:sqrtsd:mem",
+  "sse:rsqrtps:reg", "sse:rsqrtps:mem", "sse:rsqrtss:reg", "sse:rsqrtss:mem",
+  "sse:rcpps:reg", "sse:rcpps:mem", "sse:rcpss:reg", "sse:rcpss:mem",
+  "sse:minps:reg", "sse:minps:mem", "sse:minss:reg", "sse:minss:mem", "sse:minsd:reg", "sse:minsd:mem",
+  "sse:maxps:reg", "sse:maxps:mem", "sse:maxss:reg", "sse:maxss:mem", "sse:maxsd:reg", "sse:maxsd:mem",
+  "sse:comiss:reg", "sse:comiss:mem", "sse:ucomiss:reg", "sse:ucomiss:mem",
+  "sse:comisd:reg", "sse:comisd:mem", "sse:ucomisd:reg", "sse:ucomisd:mem",
+  "sse:cmpps:reg", "sse:cmpps:mem", "sse:cmpss:reg", "sse:cmpss:mem", "sse:cmpsd:reg", "sse:cmpsd:mem",
+  "sse:cvtsi2ss:reg", "sse:cvtsi2ss:mem", "sse:cvttss2si:reg", "sse:cvttss2si:mem", "sse:cvtss2si:reg", "sse:cvtss2si:mem",
+  "sse:cvtdq2ps:reg", "sse:cvtdq2ps:mem", "sse:cvtps2dq:reg", "sse:cvtps2dq:mem", "sse:cvttps2dq:reg", "sse:cvttps2dq:mem",
+  "sse:cvtsi2sd:reg", "sse:cvtsi2sd:mem", "sse:cvttsd2si:reg", "sse:cvttsd2si:mem", "sse:cvtsd2si:reg", "sse:cvtsd2si:mem",
+  "sse:cvtsd2ss:reg", "sse:cvtsd2ss:mem", "sse:cvtss2sd:reg", "sse:cvtss2sd:mem",
+]);
+
+/** True when `profileId`'s base profile explicitly denies `formKey` regardless of lattice rank. */
+export function isFormDeniedByProfile(profileId: string, formKey: string): boolean {
+  const parsed = parseProfileSpec(profileId);
+  if (parsed === null) return false;
+  if (parsed.base === "zerolang-kernel-avx512-v1") {
+    return KERNEL_AVX512_DENIED_FORMS.has(formKey);
+  }
+  return false;
+}
+
+/** True when `profileId` satisfies both the base profile and required feature set of `entry`, and does not deny `formKey`. */
+export function formAdmittedByProfile(profileId: string, entry: FormPolicyEntry, formKey?: string): boolean {
+  if (formKey !== undefined && isFormDeniedByProfile(profileId, formKey)) return false;
   const req = requiredProfileSpecForForm(entry);
   if (req === null) return false;
+  const parsed = parseProfileSpec(profileId);
+  if (parsed !== null && parsed.base === "zerolang-kernel-avx512-v1") {
+    const eff =
+      parsed.features.length === 0
+        ? "zerolang-avx512-v1"
+        : "zerolang-avx512-v1+" + parsed.features.join("+");
+    return profileAdmits(eff, req);
+  }
   return profileAdmits(profileId, req);
 }
 
@@ -297,6 +355,7 @@ export function profileAllowsVector(profileId: string | null): boolean {
     parsed.base === "zerolang-sse4-v1" ||
     parsed.base === "zerolang-avx2-v1" ||
     parsed.base === "zerolang-avx512-v1" ||
+    parsed.base === "zerolang-kernel-avx512-v1" ||
     parsed.base === "zerolang-neon-arm64-v1"
   );
 }
@@ -322,7 +381,7 @@ export function profileTracksVectorPartition(profileId: string | null): boolean 
 export function profileAllowsKmask(profileId: string | null): boolean {
   if (profileId === null) return false;
   const parsed = parseProfileSpec(profileId);
-  return parsed !== null && parsed.base === "zerolang-avx512-v1";
+  return parsed !== null && (parsed.base === "zerolang-avx512-v1" || parsed.base === "zerolang-kernel-avx512-v1");
 }
 
 /** Scope of a profile: all shipped ISA profiles (including `zerolang-avx512-v1`) support full verification, projects, ELF, and proving. */
@@ -893,6 +952,22 @@ function buildX64FormPolicy(): Map<string, FormPolicyEntry> {
     "vpcmpeqb", "vpcmpgtb", "vpcmpb", "vpcmpub", "vptestmb", "vptestnmb", "vptestmd", "vptestmq",
     "vpmovb2m",
   ], ["reg", "mem"], avx512Exact);
+  // AVX-512 VNNI exact integer dot-product accumulate (`+vnni` profile feature + `avx512_vnni` CPUID bit)
+  addForms(m, "evex", ["vpdpbusd"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-avx512-v1",
+    requiredProfileFeatures: ["vnni"],
+    requiredCpuLevel: "x86-64-v4",
+    requiredCpuFeatures: ["avx512_vnni"],
+    proveExact: true,
+    ctEligible: true,
+  });
+  // AVX-512 FP32/FP16 kernel conversion & arithmetic forms (havoc tier for integer proving; structurally verified)
+  addForms(m, "evex", ["vcvtph2ps", "vcvtdq2ps", "vmulps", "vfmadd231ps"], ["reg", "mem"], {
+    verifyProfileMin: "zerolang-avx512-v1",
+    requiredCpuLevel: "x86-64-v4",
+    proveExact: false,
+    ctEligible: true,
+  });
 
   // Explicitly decoded but refused in every profile (verifyProfileMin: null)
   const alwaysRefusedV1: FormPolicyEntry = {
@@ -1100,7 +1175,7 @@ export function minCpuLevelForProfile(profileId: string): CpuLevel {
   }
   if (base === "zerolang-sse4-v1") return "x86-64-v2";
   if (base === "zerolang-avx2-v1") return "x86-64-v3";
-  if (base === "zerolang-avx512-v1") return "x86-64-v4";
+  if (base === "zerolang-avx512-v1" || base === "zerolang-kernel-avx512-v1") return "x86-64-v4";
   return "x86-64-v1";
 }
 

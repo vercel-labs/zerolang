@@ -942,6 +942,8 @@ function vecExprNeedsYmm256(expr: IrVecExpr): boolean {
     case "vecBroadcast":
     case "vecZxwd":
       return expr.width >= 256 || vecExprNeedsYmm256(expr.a);
+    case "vecDpbusd":
+      return expr.width >= 256 || vecExprNeedsYmm256(expr.acc) || vecExprNeedsYmm256(expr.a) || vecExprNeedsYmm256(expr.b);
     case "vecBroadcastGpr":
       return expr.width >= 256;
     case "vecExtract128":
@@ -960,6 +962,8 @@ function vecExprNeedsZmm512(expr: IrVecExpr): boolean {
     case "vecBinOp":
     case "vecBinImmOp":
       return expr.width === 512 || vecExprNeedsZmm512(expr.a) || vecExprNeedsZmm512(expr.b);
+    case "vecDpbusd":
+      return expr.width === 512 || vecExprNeedsZmm512(expr.acc) || vecExprNeedsZmm512(expr.a) || vecExprNeedsZmm512(expr.b);
     case "vecImmOp":
     case "vecBroadcast":
     case "vecZxwd":
@@ -1102,6 +1106,27 @@ function lowerVecExpr(
       const parts: string[] = [];
       for (let i = nLanes - 1; i >= 0; i--) {
         parts.push("((_ zero_extend 16) " + extractLane(a, 16, i) + ")");
+      }
+      return bindBv(s, expr.width, concatMsbToLsb(parts));
+    }
+    case "vecDpbusd": {
+      const accRaw = lowerVecExpr(s, preFlags, tmps, expr.acc);
+      const aRaw = lowerVecExpr(s, preFlags, tmps, expr.a);
+      const bRaw = lowerVecExpr(s, preFlags, tmps, expr.b);
+      if (accRaw === null || aRaw === null || bRaw === null) return null;
+      const acc = bindBv(s, expr.width, accRaw);
+      const a = bindBv(s, expr.width, aRaw);
+      const b = bindBv(s, expr.width, bRaw);
+      const nLanes = expr.width / 32;
+      const parts: string[] = [];
+      for (let i = nLanes - 1; i >= 0; i--) {
+        let sum = extractLane(acc, 32, i);
+        for (let k = 0; k < 4; k++) {
+          const u = "((_ zero_extend 24) " + extractLane(a, 8, i * 4 + k) + ")";
+          const sv = "((_ sign_extend 24) " + extractLane(b, 8, i * 4 + k) + ")";
+          sum = "(bvadd " + sum + " (bvmul " + u + " " + sv + "))";
+        }
+        parts.push(bindBv(s, 32, sum));
       }
       return bindBv(s, expr.width, concatMsbToLsb(parts));
     }
