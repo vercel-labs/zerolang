@@ -814,6 +814,8 @@ function runScopedVerifyElf(args: readonly string[], scopeSpec: ScopeSpec): HexI
             guard_gaps: false,
             cet_ibt: false,
             cet_shstk: false,
+            cet_marker_present: false,
+            cet_runtime_enforced: "unverified",
             entry_endbr64: false,
           },
         },

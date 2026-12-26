@@ -116,7 +116,7 @@ import type { ForeignAbiVerifyContext } from "./verify/domain.ts";
 import { sha256TextHex } from "./foreign/subject.ts";
 
 const NAME: string = "zero";
-const VERSION: string = "0.18.2";
+const VERSION: string = "0.18.1";
 const TARGET: string = DEFAULT_ARCH_ID;
 const LEAF_ABI: string = "zerolang-leaf-v1";
 const CONTRACT: string = "v1";
@@ -1622,6 +1622,8 @@ function verifyElfCommand(args: readonly string[]): number {
             guard_gaps: false,
             cet_ibt: false,
             cet_shstk: false,
+            cet_marker_present: false,
+            cet_runtime_enforced: "unverified",
             entry_endbr64: false,
           },
         },

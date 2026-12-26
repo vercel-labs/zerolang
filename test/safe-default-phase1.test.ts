@@ -247,6 +247,8 @@ test("verifyElf enforces maxBssBytes, guard gaps, CET notes, entry endbr64, indi
     guard_gaps: true,
     cet_ibt: true,
     cet_shstk: true,
+    cet_marker_present: true,
+    cet_runtime_enforced: "unverified",
     entry_endbr64: true,
   });
 
@@ -401,6 +403,8 @@ test("elf64-pie-cet template passes verify-elf --require-guard-gaps --cet requir
     guard_gaps: true,
     cet_ibt: true,
     cet_shstk: true,
+    cet_marker_present: true,
+    cet_runtime_enforced: "unverified",
     entry_endbr64: true,
   });
 
