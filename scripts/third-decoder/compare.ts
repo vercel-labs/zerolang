@@ -336,7 +336,7 @@ function alignOperands(
     }
   }
   const isAccumulatorForm =
-    mine.opClass === "alu" || mine.opClass === "sbb" || mine.opClass === "cmp" || mine.opClass === "test";
+    mine.opClass === "alu" || mine.opClass === "adc" || mine.opClass === "sbb" || mine.opClass === "cmp" || mine.opClass === "test";
   if (isAccumulatorForm && aligned.length === theirList.length + 1) {
     const first = aligned[0] as OurOperand;
     const firstOutside = theirList[0];
