@@ -2135,6 +2135,8 @@ export function verifyCore(opts: VerifyCoreOptions): VerifyCoreResult {
               const provablyNonStack =
                 isa === "x86_64" &&
                 opts.entryMode === "leaf" &&
+                !isUnboundedBitTest &&
+                insn.opClass !== "bittest" &&
                 ((opts.provedNonStackStoreOffsets !== undefined &&
                   opts.provedNonStackStoreOffsets.has(insn.offset)) ||
                   (ma.indexSigned32 !== true && totalHi !== null));

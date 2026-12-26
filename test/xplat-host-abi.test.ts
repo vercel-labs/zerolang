@@ -1262,6 +1262,31 @@ test("verifyCore leaf nonStackPtrRegs preserves saved slots on caller-buffer sto
   });
   assert.equal(maskedShrWrapBad.ok, false);
   if (!maskedShrWrapBad.ok) assert.equal(maskedShrWrapBad.code, "core-callee-saved-clobbered");
+
+  // Negative 14: memory `bts`/`btr`/`btc [rbx], rax` adds a signed bit offset (`rax >> 3`) to
+  // the nominal base address and can overwrite saved stack slots -> MUST invalidate savedSlots.
+  for (const [label, opByte] of [
+    ["bts", 0xab],
+    ["btr", 0xb3],
+    ["btc", 0xbb],
+  ] as const) {
+    const bitTestStoreBad = verifyCore({
+      isa: "x86_64",
+      entryMode: "leaf",
+      nonStackPtrRegs: ["rdi"],
+      bytes: [
+        0x53,                                     // push rbx
+        0x48, 0x89, 0xfb,                         // mov rbx, rdi
+        0x48, 0xc7, 0xc0, 0xc0, 0xff, 0xff, 0xff, // mov rax, -64 (bit offset -> -8 bytes!)
+        0x48, 0x0f, opByte, 0x03,                 // bts/btr/btc qword ptr [rbx], rax
+        0x5b,                                     // pop rbx
+        0xc3,                                     // ret
+      ],
+      allowedHostSlots: [],
+    });
+    assert.equal(bitTestStoreBad.ok, false, `${label} [rbx], rax with negative bit offset must invalidate savedSlots`);
+    if (!bitTestStoreBad.ok) assert.equal(bitTestStoreBad.code, "core-callee-saved-clobbered");
+  }
 });
 
 test("verifyCore enforces closed per-instruction CPU level and feature allowlists across x86-64 and AArch64", () => {
