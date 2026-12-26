@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -5,7 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { ROOT, runCli } from "./harness.ts";
+import { buildGuest } from "../src/host/guest-exec.ts";
+import { ROOT, cli, runCli } from "./harness.ts";
 import {
   PORTABLE_CAT_ARM64,
   PORTABLE_CAT_X64,
@@ -385,7 +387,9 @@ test("promoted xplat CLI exposes uniform xplat-abi, xplat-verify, xplat-pack, xp
     assert.equal(testEmuJson.passed, 2);
     assert.equal(testEmuJson.failed, 0);
 
-    if (process.platform === "linux" && process.arch === "x64" && existsSync(join(ROOT, "dist", "guest-exec"))) {
+    if (process.platform === "linux" && process.arch === "x64") {
+      const built = buildGuest();
+      assert.equal(built.error, "", `building guest-exec failed: ${built.detail}`);
       const testLin = runCli([
             "xplat-test",
         "--target",
@@ -579,3 +583,169 @@ test("skills/zerolang-xplat/ is discoverable via zero skills while skills/zerola
   assert.ok(getXplat.stdout.includes("xplat-pack"));
   assert.ok(existsSync(join(ROOT, "skills", "zerolang-xplat", "references", "host-abi.md")));
 });
+
+test(
+  "Linux xplat-run and xplat-test execute inside guest-exec with scrubbed env, isolated fs, and seccomp slot enforcement",
+  { skip: process.platform !== "linux" || process.arch !== "x64" },
+  () => {
+    const built = buildGuest();
+    assert.equal(built.error, "", `building guest-exec failed: ${built.detail}`);
+
+    const workDir = mkdtempSync(join(tmpdir(), "zl-xplat-linux-sandbox-"));
+    try {
+      const secretMarker = "ZL_XPLAT_SECRET_TOKEN_987654";
+
+      // 1. Hand-authored x86-64 core that dumps ctx.envp[0..envc-1] via host_write and exits with envc.
+      const envProbeHex = join(workDir, "env-probe.hex");
+      writeFileSync(
+        envProbeHex,
+        [
+          "4c 8b 6f 18 ; mov r13, [rdi + 24] (envc)",
+          "4c 8b 77 20 ; mov r14, [rdi + 32] (envp_ptr)",
+          "31 db ; xor ebx, ebx",
+          "4c 39 eb ; cmp rbx, r13",
+          "73 25 ; jae +37 -> done",
+          "4d 8b 3c de ; mov r15, [r14 + rbx*8]",
+          "31 d2 ; xor edx, edx",
+          "41 80 3c 17 00 ; cmp byte [r15 + rdx], 0",
+          "74 05 ; je +5 -> write",
+          "48 ff c2 ; inc rdx",
+          "eb f4 ; jmp -12 -> strlen",
+          "bf 01 00 00 00 ; mov edi, 1",
+          "4c 89 fe ; mov rsi, r15",
+          "e8 a2 ff ff ff ; call -0x30 (host_write)",
+          "48 ff c3 ; inc rbx",
+          "eb d7 ; jmp -41 -> loop",
+          "90 ; nop",
+          "4c 89 ef ; mov rdi, r13",
+          "e8 b4 ff ff ff ; call -0x10 (host_exit)",
+        ].join("\n") + "\n",
+        "utf8",
+      );
+
+      const { file, prefix } = cli();
+      const envRun = spawnSync(
+        file,
+        [
+          ...prefix,
+          "xplat-run",
+          "--target",
+          "linux-x86_64",
+          "--mode",
+          "native",
+          "--file",
+          envProbeHex,
+          "--slots",
+          "host_exit,host_write",
+        ],
+        {
+          cwd: ROOT,
+          encoding: "utf8",
+          timeout: 30_000,
+          env: { ...process.env, ZL_XPLAT_SECRET: secretMarker },
+        },
+      );
+      assert.equal(envRun.status, 0, envRun.stdout + envRun.stderr);
+      const envRunJson = JSON.parse(envRun.stdout) as { ok: boolean; outcome: string; exit: number; stdout: string };
+      assert.equal(envRunJson.ok, true);
+      assert.equal(envRunJson.outcome, "exited");
+      assert.equal(envRunJson.exit, 0, `guest saw non-empty envp (envc=${String(envRunJson.exit)})`);
+      assert.equal(envRunJson.stdout.includes(secretMarker), false, "CLI environment secret leaked to guest stdout");
+      assert.equal(envRunJson.stdout, "");
+
+      // Same scrubbed-env guarantee under xplat-test.
+      const envCases = join(workDir, "env-cases.json");
+      writeFileSync(envCases, JSON.stringify({ cases: [{ name: "empty-env", stdin: "", stdout: "", exit: 0 }] }), "utf8");
+      const envTest = spawnSync(
+        file,
+        [
+          ...prefix,
+          "xplat-test",
+          "--target",
+          "linux-x86_64",
+          "--mode",
+          "native",
+          "--file",
+          envProbeHex,
+          "--slots",
+          "host_exit,host_write",
+          "--cases",
+          envCases,
+        ],
+        {
+          cwd: ROOT,
+          encoding: "utf8",
+          timeout: 30_000,
+          env: { ...process.env, ZL_XPLAT_SECRET: secretMarker },
+        },
+      );
+      assert.equal(envTest.status, 0, envTest.stdout + envTest.stderr);
+      const envTestJson = JSON.parse(envTest.stdout) as { ok: boolean; passed: number; failed: number };
+      assert.equal(envTestJson.ok, true);
+      assert.equal(envTestJson.passed, 1);
+      assert.equal(envTestJson.failed, 0);
+
+      // 2. Host filesystem escape via host_open("/etc/passwd") MUST be blocked inside guest-exec's isolated root.
+      const openHostHex = join(workDir, "open-host.hex");
+      writeFileSync(
+        openHostHex,
+        [
+          "48 8d 3d f9 3f 01 00 ; lea rdi, [rip + 0x13ff9] -> rodata (/etc/passwd)",
+          "be 0b 00 00 00 ; mov esi, 11",
+          "31 d2 ; xor edx, edx",
+          "31 c9 ; xor ecx, ecx",
+          "e8 1b ff ff ff ; call -0xd0 (host_open)",
+          "48 85 c0 ; test rax, rax",
+          "78 0a ; js +10 -> denied",
+          "bf 2a 00 00 00 ; mov edi, 42",
+          "e8 cc ff ff ff ; call -0x10 (host_exit)",
+          "31 ff ; xor edi, edi",
+          "e8 c5 ff ff ff ; call -0x10 (host_exit)",
+        ].join("\n") + "\n",
+        "utf8",
+      );
+      const openRes = runCli([
+        "xplat-run",
+        "--target",
+        "linux-x86_64",
+        "--mode",
+        "native",
+        "--file",
+        openHostHex,
+        "--rodata-hex",
+        Buffer.from("/etc/passwd", "utf8").toString("hex"),
+        "--slots",
+        "host_exit,host_open",
+      ]);
+      assert.equal(openRes.status, 0, openRes.stdout + openRes.stderr);
+      const openJson = JSON.parse(openRes.stdout) as { ok: boolean; outcome: string; exit: number };
+      assert.equal(openJson.ok, true);
+      assert.equal(openJson.outcome, "exited");
+      assert.equal(openJson.exit, 0, "guest opened host /etc/passwd outside sandbox");
+
+      // 3. Disallowed fs-mutating and net slots MUST be refused fail-closed by guest-exec's seccomp policy.
+      const exitZeroHex = join(workDir, "exit-zero.hex");
+      writeFileSync(exitZeroHex, "31 ff ; xor edi, edi\ne8 e9 ff ff ff ; call -0x10 (host_exit)\n", "utf8");
+      for (const badSlots of ["host_exit,host_mkdir", "host_exit,host_tcp_listen", "host_exit,host_tcp_connect"]) {
+        const refRes = runCli([
+          "xplat-run",
+          "--target",
+          "linux-x86_64",
+          "--mode",
+          "native",
+          "--file",
+          exitZeroHex,
+          "--slots",
+          badSlots,
+        ]);
+        assert.equal(refRes.status, 1, `expected refusal for ${badSlots}: ${refRes.stdout}`);
+        const refJson = JSON.parse(refRes.stdout) as { ok: boolean; outcome: string; code: string };
+        assert.equal(refJson.ok, false);
+        assert.equal(refJson.outcome, "refused");
+        assert.equal(refJson.code, "unknown-syscall");
+      }
+    } finally {
+      rmSync(workDir, { recursive: true, force: true });
+    }
+  },
+);

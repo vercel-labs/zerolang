@@ -704,10 +704,14 @@ export type SealedRoutineResolution =
   | {
       ok: true;
       rootReal: string;
+      bundleDigest: string | null;
       contract: RoutineContract;
       contractRelPath: string;
+      contractSha256: string;
       codeHexRelPath: string;
+      codeHexSha256: string;
       codeHexData: Buffer;
+      rodataSha256: string;
       intentSummary: string;
       sealedFiles: ReadonlySet<string>;
     }
@@ -816,6 +820,18 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
   if (cLoaded.ok === false) {
     return { ok: false, code: "contract-violation", message: cLoaded.message };
   }
+  const contractFileIdx = filesVal.keys.indexOf(contractRelPath);
+  const contractFileVal = contractFileIdx >= 0 ? filesVal.values[contractFileIdx] : undefined;
+  const expectedContractFileSha =
+    contractFileVal !== undefined && contractFileVal.kind === "str" ? contractFileVal.value : null;
+  const contractSha256 = sha256Buffer(cLoaded.data);
+  if (expectedContractFileSha === null || contractSha256 !== expectedContractFileSha) {
+    return {
+      ok: false,
+      code: "catalog-digest-mismatch",
+      message: `${contractRelPath} digest disagrees with manifest.files`,
+    };
+  }
   const contractParsed = parseJson(cLoaded.data.toString("utf8"));
   if (contractParsed.ok === false) {
     return { ok: false, code: "contract-violation", message: contractParsed.message };
@@ -873,13 +889,78 @@ export function resolveSealedRoutinePaths(dirPath: string): SealedRoutineResolut
     intentSummary = summaryRes.summary;
   }
 
+  const codeHexSha256 = expectedCodeFileSha;
+
+  // Bind any sealed rodata file digests in sorted path order (or "none" when absent).
+  const rodataPaths: string[] = [];
+  for (let i = 0; i < sealedPaths.length; i++) {
+    const p = sealedPaths[i] as string;
+    if (p.indexOf("rodata") >= 0) {
+      rodataPaths.push(p);
+    }
+  }
+  let rodataSha256 = "none";
+  if (rodataPaths.length > 0) {
+    rodataPaths.sort();
+    const roParts: string[] = [];
+    for (let i = 0; i < rodataPaths.length; i++) {
+      const rp = rodataPaths[i] as string;
+      const rLoaded = readContainedRegularFile(rootReal, join(dirPath, rp));
+      if (rLoaded.ok === false) {
+        return { ok: false, code: "contract-violation", message: rLoaded.message };
+      }
+      const rIdx = filesVal.keys.indexOf(rp);
+      const rVal = rIdx >= 0 ? filesVal.values[rIdx] : undefined;
+      const expectedRoSha = rVal !== undefined && rVal.kind === "str" ? rVal.value : null;
+      const actualRoSha = sha256Buffer(rLoaded.data);
+      if (expectedRoSha === null || actualRoSha !== expectedRoSha) {
+        return {
+          ok: false,
+          code: "catalog-digest-mismatch",
+          message: `${rp} digest disagrees with manifest.files`,
+        };
+      }
+      roParts.push(rp + ":" + actualRoSha);
+    }
+    rodataSha256 = sha256Buffer(Buffer.from(roParts.join("\0"), "utf8"));
+  }
+
+  const digestIdx = mObj.keys.indexOf("bundle_digest");
+  const digestVal = digestIdx >= 0 ? mObj.values[digestIdx] : undefined;
+  const manifestBundleDigest = digestVal !== undefined && digestVal.kind === "str" ? digestVal.value : null;
+  if (manifestBundleDigest !== null) {
+    const manifestEntries: ManifestFileEntry[] = [];
+    for (let i = 0; i < filesVal.keys.length; i++) {
+      const k = filesVal.keys[i] as string;
+      const v = filesVal.values[i];
+      if (v === undefined || v.kind !== "str") {
+        return { ok: false, code: "contract-violation", message: `invalid manifest.files entry for ${k}` };
+      }
+      manifestEntries.push({ path: k, sha256: v.value });
+    }
+    const recomputedBundleDigest = isV2
+      ? computeBundleDigest(manifestEntries, kind === "program" ? "program" : "routine")
+      : computeBundleDigest(manifestEntries);
+    if (recomputedBundleDigest !== manifestBundleDigest) {
+      return {
+        ok: false,
+        code: "catalog-digest-mismatch",
+        message: `manifest.bundle_digest (${manifestBundleDigest}) disagrees with manifest.files (${recomputedBundleDigest})`,
+      };
+    }
+  }
+
   return {
     ok: true,
     rootReal,
+    bundleDigest: manifestBundleDigest,
     contract,
     contractRelPath,
+    contractSha256,
     codeHexRelPath,
+    codeHexSha256,
     codeHexData: hLoaded.data,
+    rodataSha256,
     intentSummary,
     sealedFiles: new Set<string>(sealedPaths),
   };

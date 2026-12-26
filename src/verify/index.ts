@@ -25,7 +25,7 @@ import type { FlowState, ForeignAbiVerifyContext } from "./domain.ts";
 import type { CallContext, CallTarget } from "./calls.ts";
 import type { Disagreement } from "./cross-check.ts";
 import type { JumpTableContext } from "./jump-tables.ts";
-import { FUNC_V2_PROFILE, FUNC_V3_PROFILE, LEAF_PROFILE, SIMD_PROFILE, profileById, type LeafProfile } from "./isa-profile.ts";
+import { FUNC_V2_PROFILE, FUNC_V3_PROFILE, LEAF_PROFILE, SIMD_PROFILE, SSE4_PROFILE, profileById, type LeafProfile } from "./isa-profile.ts";
 import { profileScope, type ProfileScope } from "./isa-policy.ts";
 import type { HexLine, WordOrder } from "./parse-hex.ts";
 import { byteReversedWord, wordOrderMessage } from "./decode-arm64.ts";
@@ -440,6 +440,6 @@ export function verifyLeaf(
   ).result;
 }
 
-export { LEAF_PROFILE, FUNC_V2_PROFILE, FUNC_V3_PROFILE, SIMD_PROFILE, profileById };
+export { LEAF_PROFILE, FUNC_V2_PROFILE, FUNC_V3_PROFILE, SIMD_PROFILE, SSE4_PROFILE, profileById };
 export { contractEntryState, spanInterval, limitValue, MAX_LENGTH_VARS } from "./contract-check.ts";
 export type { LeafProfile, LeafFacts, DecodedInsn, Disagreement, CallContext, CallTarget, HexLine, SourceTargets };

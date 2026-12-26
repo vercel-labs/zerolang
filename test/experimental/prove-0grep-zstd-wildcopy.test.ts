@@ -40,7 +40,7 @@ test("0grep-zstd_wildcopy_overlap proves natively on x64-ir-v1 (18/18) and refut
     "--json",
     ...(hasZ3 ? ["--solver", "z3", "--timeout-ms", "60000"] : ["--solver", "none"]),
   ]);
-  assert.equal(res.status, 0, `0grep-zstd_wildcopy_overlap failed: ${res.stdout}\n${res.stderr}`);
+  assert.equal(res.status, hasZ3 ? 0 : 1, `0grep-zstd_wildcopy_overlap failed: ${res.stdout}\n${res.stderr}`);
   const j = JSON.parse(res.stdout) as {
     ok: boolean;
     verdict: string;
@@ -59,7 +59,8 @@ test("0grep-zstd_wildcopy_overlap proves natively on x64-ir-v1 (18/18) and refut
       }
     }
   } else {
-    assert.equal(j.verdict, "EMITTED");
+    assert.equal(j.ok, false);
+    assert.equal(j.verdict, "UNPROVED");
   }
 
   if (hasZ3) {

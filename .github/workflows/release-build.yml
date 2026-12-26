@@ -145,9 +145,8 @@ jobs:
           fs.writeFileSync(path, JSON.stringify(pack, null, 1) + "\n");
             '
           fi
-          # Build the command line directly instead of calling `pnpm run build`, which also
-          # compiles the Linux-only guest helper.
-          pnpm exec scriptc build --strict --no-keep-llvm src/cli.ts -o "dist/$ASSET"
+          # Build through the shared dev+release driver so every binary embeds VERIFIER_BUILD_FINGERPRINT.
+          node scripts/build-zero.ts --out "dist/$ASSET"
           if [ -z "$TARGET" ]; then
             cp "dist/$ASSET" dist/zero
           fi

@@ -579,6 +579,19 @@ function evalExpr(state: X64ConcreteState, tmps: Map<number, U64Word>, expr: IrE
       if (expr.width === 32) return u64FromLoHi(pop32(v.lo), 0);
       return u64FromLoHi(pop32(v.lo) + pop32(v.hi), 0);
     }
+    case "crc32": {
+      const acc = evalExpr(state, tmps, expr.acc);
+      const src = evalExpr(state, tmps, expr.src);
+      if (acc === null || src === null) return null;
+      // IEEE CRC-32C (Castagnoli, reflected polynomial 0x82f63b78). Bits [63:32] are zeroed.
+      let crc = acc.lo >>> 0;
+      for (let i = 0; i < expr.srcWidth; i++) {
+        const bit = i < 32 ? ((src.lo >>> i) & 1) : ((src.hi >>> (i - 32)) & 1);
+        const lsb = (crc ^ bit) & 1;
+        crc = ((crc >>> 1) ^ (lsb !== 0 ? 0x82f63b78 : 0)) >>> 0;
+      }
+      return u64FromLoHi(crc, 0);
+    }
     case "bitscan": {
       const x = evalExpr(state, tmps, expr.x);
       const fb = evalExpr(state, tmps, expr.fallback);
@@ -2183,6 +2196,246 @@ export function evalX64Ir(lifted: LiftedInsn, state: X64ConcreteState): EvalStep
         }
         next.regs[raxIdx] = u64FromLoHi(qLo, qHi);
         next.regs[rdxIdx] = u64FromLoHi(remLo, remHi);
+        break;
+      }
+      case "mulWide": {
+        const rhsVal = evalExpr(next, tmps, stmt.rhs);
+        if (rhsVal === null) {
+          return { ok: false, code: "ir-eval-fault", message: `unmodeled mulWide operand at offset ${String(lifted.offset)}` };
+        }
+        const raxIdx = gprIndex("rax");
+        const rdxIdx = gprIndex("rdx");
+        const raxCur = next.regs[raxIdx] as U64Word;
+        const rdxCur = next.regs[rdxIdx] as U64Word;
+        const w = stmt.width;
+        const mul64x64 = (a: U64Word, b: U64Word): { lo: U64Word; hi: U64Word } => {
+          const al = [a.lo & 0xffff, (a.lo >>> 16) & 0xffff, a.hi & 0xffff, (a.hi >>> 16) & 0xffff];
+          const bl = [b.lo & 0xffff, (b.lo >>> 16) & 0xffff, b.hi & 0xffff, (b.hi >>> 16) & 0xffff];
+          const p = [0, 0, 0, 0, 0, 0, 0, 0];
+          for (let i = 0; i < 4; i++) {
+            let carry = 0;
+            for (let j = 0; j < 4; j++) {
+              const sum = (p[i + j] as number) + (al[i] as number) * (bl[j] as number) + carry;
+              p[i + j] = sum & 0xffff;
+              carry = Math.floor(sum / 65536);
+            }
+            p[i + 4] = (p[i + 4] as number) + carry;
+          }
+          return {
+            lo: u64FromLoHi(((p[0] as number) | ((p[1] as number) << 16)) >>> 0, ((p[2] as number) | ((p[3] as number) << 16)) >>> 0),
+            hi: u64FromLoHi(((p[4] as number) | ((p[5] as number) << 16)) >>> 0, ((p[6] as number) | ((p[7] as number) << 16)) >>> 0),
+          };
+        };
+        let ofCf = false;
+        if (w === 8) {
+          const a = stmt.signed ? (((raxCur.lo & 0xff) << 24) >> 24) : (raxCur.lo & 0xff);
+          const b = stmt.signed ? (((rhsVal.lo & 0xff) << 24) >> 24) : (rhsVal.lo & 0xff);
+          const prod = a * b;
+          const prod16 = prod & 0xffff;
+          next.regs[raxIdx] = u64FromLoHi(((raxCur.lo & 0xffff0000) | prod16) >>> 0, raxCur.hi);
+          ofCf = stmt.signed ? (((prod16 << 24) >> 24) !== ((prod16 << 16) >> 16)) : ((prod16 >>> 8) !== 0);
+        } else if (w === 16) {
+          const a = stmt.signed ? (((raxCur.lo & 0xffff) << 16) >> 16) : (raxCur.lo & 0xffff);
+          const b = stmt.signed ? (((rhsVal.lo & 0xffff) << 16) >> 16) : (rhsVal.lo & 0xffff);
+          const prod = a * b;
+          const lo16 = prod & 0xffff;
+          const hi16 = (prod >>> 16) & 0xffff;
+          next.regs[raxIdx] = u64FromLoHi(((raxCur.lo & 0xffff0000) | lo16) >>> 0, raxCur.hi);
+          next.regs[rdxIdx] = u64FromLoHi(((rdxCur.lo & 0xffff0000) | hi16) >>> 0, rdxCur.hi);
+          ofCf = stmt.signed ? (((lo16 << 16) >> 16) !== (prod | 0)) : (hi16 !== 0);
+        } else if (w === 32) {
+          const aLo = raxCur.lo >>> 0;
+          const bLo = rhsVal.lo >>> 0;
+          const aExt = stmt.signed ? u64FromLoHi(aLo, (aLo & 0x80000000) !== 0 ? 0xffffffff : 0) : u64FromLoHi(aLo, 0);
+          const bExt = stmt.signed ? u64FromLoHi(bLo, (bLo & 0x80000000) !== 0 ? 0xffffffff : 0) : u64FromLoHi(bLo, 0);
+          const full = mul64x64(aExt, bExt);
+          const lo32 = full.lo.lo >>> 0;
+          const hi32 = full.lo.hi >>> 0;
+          next.regs[raxIdx] = u64FromLoHi(lo32, 0);
+          next.regs[rdxIdx] = u64FromLoHi(hi32, 0);
+          const expectedHi = stmt.signed && (lo32 & 0x80000000) !== 0 ? 0xffffffff : 0;
+          ofCf = hi32 !== expectedHi;
+        } else {
+          const full = mul64x64(raxCur, rhsVal);
+          let hi = full.hi;
+          if (stmt.signed) {
+            if ((raxCur.hi & 0x80000000) !== 0) hi = subU64(hi, rhsVal);
+            if ((rhsVal.hi & 0x80000000) !== 0) hi = subU64(hi, raxCur);
+          }
+          next.regs[raxIdx] = full.lo;
+          next.regs[rdxIdx] = hi;
+          const loNeg = stmt.signed && (full.lo.hi & 0x80000000) !== 0;
+          ofCf = loNeg ? (hi.lo !== 0xffffffff || hi.hi !== 0xffffffff) : (hi.lo !== 0 || hi.hi !== 0);
+        }
+        next.flags.cf = ofCf;
+        next.flags.of = ofCf;
+        break;
+      }
+      case "divWide": {
+        const d = evalExpr(next, tmps, stmt.divisor);
+        if (d === null) {
+          return { ok: false, code: "ir-eval-fault", message: `unmodeled divWide divisor at offset ${String(lifted.offset)}` };
+        }
+        const raxIdx = gprIndex("rax");
+        const rdxIdx = gprIndex("rdx");
+        const raxCur = next.regs[raxIdx] as U64Word;
+        const rdxCur = next.regs[rdxIdx] as U64Word;
+        const w = stmt.width;
+        const neg64 = (v: U64Word): U64Word => {
+          const invLo = (~v.lo) >>> 0;
+          const invHi = (~v.hi) >>> 0;
+          const lo = (invLo + 1) >>> 0;
+          const carry = lo === 0 ? 1 : 0;
+          return u64FromLoHi(lo, (invHi + carry) >>> 0);
+        };
+        if (w === 8) {
+          const denByte = d.lo & 0xff;
+          if (denByte === 0) {
+            return { ok: false, code: "ir-eval-fault", message: `division by zero in divWide(8) at offset ${String(lifted.offset)}` };
+          }
+          if (!stmt.signed) {
+            const num = raxCur.lo & 0xffff;
+            const q = Math.floor(num / denByte);
+            const r = num % denByte;
+            if (q > 0xff) {
+              return { ok: false, code: "ir-eval-fault", message: `quotient overflow in divWide(8) at offset ${String(lifted.offset)}` };
+            }
+            next.regs[raxIdx] = u64FromLoHi(((raxCur.lo & 0xffff0000) | ((r & 0xff) << 8) | (q & 0xff)) >>> 0, raxCur.hi);
+          } else {
+            const num = ((raxCur.lo & 0xffff) << 16) >> 16;
+            const den = (denByte << 24) >> 24;
+            const q = Math.trunc(num / den);
+            const r = num - q * den;
+            if (q < -128 || q > 127) {
+              return { ok: false, code: "ir-eval-fault", message: `quotient overflow in idiv(8) at offset ${String(lifted.offset)}` };
+            }
+            next.regs[raxIdx] = u64FromLoHi(((raxCur.lo & 0xffff0000) | ((r & 0xff) << 8) | (q & 0xff)) >>> 0, raxCur.hi);
+          }
+        } else if (w === 16) {
+          const denWord = d.lo & 0xffff;
+          if (denWord === 0) {
+            return { ok: false, code: "ir-eval-fault", message: `division by zero in divWide(16) at offset ${String(lifted.offset)}` };
+          }
+          if (!stmt.signed) {
+            const num = (rdxCur.lo & 0xffff) * 65536 + (raxCur.lo & 0xffff);
+            const q = Math.floor(num / denWord);
+            const r = num % denWord;
+            if (q > 0xffff) {
+              return { ok: false, code: "ir-eval-fault", message: `quotient overflow in divWide(16) at offset ${String(lifted.offset)}` };
+            }
+            next.regs[raxIdx] = u64FromLoHi(((raxCur.lo & 0xffff0000) | (q & 0xffff)) >>> 0, raxCur.hi);
+            next.regs[rdxIdx] = u64FromLoHi(((rdxCur.lo & 0xffff0000) | (r & 0xffff)) >>> 0, rdxCur.hi);
+          } else {
+            const num = ((rdxCur.lo & 0xffff) << 16) | (raxCur.lo & 0xffff);
+            const den = (denWord << 16) >> 16;
+            const q = Math.trunc(num / den);
+            const r = num - q * den;
+            if (q < -32768 || q > 32767) {
+              return { ok: false, code: "ir-eval-fault", message: `quotient overflow in idiv(16) at offset ${String(lifted.offset)}` };
+            }
+            next.regs[raxIdx] = u64FromLoHi(((raxCur.lo & 0xffff0000) | (q & 0xffff)) >>> 0, raxCur.hi);
+            next.regs[rdxIdx] = u64FromLoHi(((rdxCur.lo & 0xffff0000) | (r & 0xffff)) >>> 0, rdxCur.hi);
+          }
+        } else if (w === 32) {
+          const den32 = d.lo >>> 0;
+          if (den32 === 0) {
+            return { ok: false, code: "ir-eval-fault", message: `division by zero in divWide(32) at offset ${String(lifted.offset)}` };
+          }
+          const hi32 = rdxCur.lo >>> 0;
+          const lo32 = raxCur.lo >>> 0;
+          const numNeg = stmt.signed && (hi32 & 0x80000000) !== 0;
+          const denNeg = stmt.signed && (den32 & 0x80000000) !== 0;
+          const absNum = numNeg ? neg64(u64FromLoHi(lo32, hi32)) : u64FromLoHi(lo32, hi32);
+          const absDen = denNeg ? ((-den32) >>> 0) : den32;
+          if (absNum.hi >= absDen) {
+            return { ok: false, code: "ir-eval-fault", message: `quotient overflow in divWide(32) at offset ${String(lifted.offset)}` };
+          }
+          let rem = absNum.hi >>> 0;
+          let qAbs = 0;
+          for (let bit = 31; bit >= 0; bit--) {
+            const carry = (rem >>> 31) & 1;
+            const inBit = (absNum.lo >>> bit) & 1;
+            rem = (((rem << 1) | inBit) >>> 0);
+            if (carry !== 0 || rem >= absDen) {
+              rem = (rem - absDen) >>> 0;
+              qAbs = (qAbs | (1 << bit)) >>> 0;
+            }
+          }
+          if (stmt.signed) {
+            const qNeg = numNeg !== denNeg;
+            if (qNeg ? qAbs > 0x80000000 : qAbs > 0x7fffffff) {
+              return { ok: false, code: "ir-eval-fault", message: `quotient overflow in idiv(32) at offset ${String(lifted.offset)}` };
+            }
+            const qSigned = qNeg ? ((-qAbs) >>> 0) : qAbs;
+            const rSigned = numNeg ? ((-rem) >>> 0) : rem;
+            next.regs[raxIdx] = u64FromLoHi(qSigned, 0);
+            next.regs[rdxIdx] = u64FromLoHi(rSigned, 0);
+          } else {
+            next.regs[raxIdx] = u64FromLoHi(qAbs, 0);
+            next.regs[rdxIdx] = u64FromLoHi(rem, 0);
+          }
+        } else {
+          if (d.lo === 0 && d.hi === 0) {
+            return { ok: false, code: "ir-eval-fault", message: `division by zero in divWide(64) at offset ${String(lifted.offset)}` };
+          }
+          const numNeg = stmt.signed && (rdxCur.hi & 0x80000000) !== 0;
+          const denNeg = stmt.signed && (d.hi & 0x80000000) !== 0;
+          let absLo = raxCur;
+          let absHi = rdxCur;
+          if (numNeg) {
+            const invLo = u64FromLoHi((~raxCur.lo) >>> 0, (~raxCur.hi) >>> 0);
+            const invHi = u64FromLoHi((~rdxCur.lo) >>> 0, (~rdxCur.hi) >>> 0);
+            const lo0 = (invLo.lo + 1) >>> 0;
+            const c0 = lo0 === 0 ? 1 : 0;
+            const lo1 = (invLo.hi + c0) >>> 0;
+            const c1 = c0 !== 0 && lo1 === 0 ? 1 : 0;
+            const hi0 = (invHi.lo + c1) >>> 0;
+            const c2 = c1 !== 0 && hi0 === 0 ? 1 : 0;
+            const hi1 = (invHi.hi + c2) >>> 0;
+            absLo = u64FromLoHi(lo0, lo1);
+            absHi = u64FromLoHi(hi0, hi1);
+          }
+          const absD = denNeg ? neg64(d) : d;
+          if (absHi.hi > absD.hi || (absHi.hi === absD.hi && absHi.lo >= absD.lo)) {
+            return { ok: false, code: "ir-eval-fault", message: `quotient overflow in divWide(64) at offset ${String(lifted.offset)}` };
+          }
+          let remLo = absHi.lo >>> 0;
+          let remHi = absHi.hi >>> 0;
+          let qLo = 0;
+          let qHi = 0;
+          const dLo = absD.lo >>> 0;
+          const dHi = absD.hi >>> 0;
+          for (let bit = 63; bit >= 0; bit--) {
+            const carry = (remHi >>> 31) & 1;
+            const inBit = bit >= 32 ? ((absLo.hi >>> (bit - 32)) & 1) : ((absLo.lo >>> bit) & 1);
+            remHi = (((remHi << 1) | (remLo >>> 31)) >>> 0);
+            remLo = (((remLo << 1) | inBit) >>> 0);
+            const ge = carry !== 0 || remHi > dHi || (remHi === dHi && remLo >= dLo);
+            if (ge) {
+              const borrow = remLo < dLo ? 1 : 0;
+              remLo = (remLo - dLo) >>> 0;
+              remHi = (remHi - dHi - borrow) >>> 0;
+              if (bit >= 32) qHi = (qHi | (1 << (bit - 32))) >>> 0;
+              else qLo = (qLo | (1 << bit)) >>> 0;
+            }
+          }
+          const qAbsWord = u64FromLoHi(qLo, qHi);
+          const rAbsWord = u64FromLoHi(remLo, remHi);
+          if (stmt.signed) {
+            const qNeg = numNeg !== denNeg;
+            const tooBig = qNeg
+              ? (qAbsWord.hi > 0x80000000 || (qAbsWord.hi === 0x80000000 && qAbsWord.lo !== 0))
+              : (qAbsWord.hi >= 0x80000000);
+            if (tooBig) {
+              return { ok: false, code: "ir-eval-fault", message: `quotient overflow in idiv(64) at offset ${String(lifted.offset)}` };
+            }
+            next.regs[raxIdx] = qNeg ? neg64(qAbsWord) : qAbsWord;
+            next.regs[rdxIdx] = numNeg ? neg64(rAbsWord) : rAbsWord;
+          } else {
+            next.regs[raxIdx] = qAbsWord;
+            next.regs[rdxIdx] = rAbsWord;
+          }
+        }
         break;
       }
       case "nop":

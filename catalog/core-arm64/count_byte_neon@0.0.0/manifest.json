@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "core-arm64/count_byte_neon",
+  "version": "0.0.0",
+  "files": {
+    "aarch64/convention.md": "sha256:dacf41ca811b0907334e54793a0c9159e95b72de085ff73e06abbc7beb134b68",
+    "aarch64/proof-card.md": "sha256:26a0b1dd6aeeeabc49673f1a4fc60040e3e38a636c19bf144828e9c3785e8924",
+    "contract.json": "sha256:1de8a2949f1a35ff93bb3c38a3234ac7cdc2a1c6c322d90d0ec64611c861fbc5",
+    "intent.md": "sha256:910da8e1c92a90e1fe1271f26226fb3c69b785192c0b47d385f30458bdd3c847",
+    "src/aarch64/count_byte_neon.hex": "sha256:07ae610be564a5b4a82b3711235d03a9bd7fda2ef442d2742d9393ea70cdb9be",
+    "tests/public.json": "sha256:b426930f0a1d0860d69580eca779de1eb1059201ccc58bb60ee3e09ec69cb992"
+  },
+  "bundle_digest": "sha256:62218232d7e1bc9ec39276632c945c4c4a6a1a0dd996d04db9222f2939475a97",
+  "tests_digest": "sha256:ab3e9cd24ef89a54018e0a0a369fb049d6d8b87ce880e76d1640925668980c58"
+}

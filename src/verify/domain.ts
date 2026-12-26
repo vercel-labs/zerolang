@@ -15,6 +15,8 @@ export const MAX_TRACKED = 0xffffffff;
 export const MAX_STACK_SLOTS = 6;
 /** Maximum tracked non-callee-saved spill slots per FrameState (prevents state blowup on large module frames). */
 export const MAX_TRACKED_SPILL_SLOTS = 32;
+/** Maximum live synthetic `rodata#ret` regions per FlowState (prevents per-call region state blowup). */
+export const MAX_SYNTHETIC_RODATA_REGIONS = 16;
 export const WIDEN_CAP = 8192;
 export const MAX_WALKS = 6;
 export const WALK_CAP = 16777216;
@@ -143,13 +145,15 @@ export type IntVal = {
    * every wider slice `w2 >= w` is also non-zero, while any narrower slice `w2 < w` is not.
    */
   nonZeroWidth?: NonZeroWidth;
+  /** Upper bound on active bit width (`0..64`): proven `0 <= val < 2^maxBitWidth`. */
+  maxBitWidth?: number;
 };
 
 export type RegVal =
   | PtrVal
   | IntVal
   | { tag: "saved"; origReg: number }
-  | { tag: "top"; nonZeroWidth?: NonZeroWidth };
+  | { tag: "top"; nonZeroWidth?: NonZeroWidth; maxBitWidth?: number };
 
 /**
  * What an eight-byte stack slot holds. A slot that saved a callee-saved register keeps
@@ -567,6 +571,95 @@ export function regionLogicalId(id: string): string {
   return hash < 0 ? id : id.slice(0, hash);
 }
 
+/** True for synthetic anonymous read-only regions synthesized for `region: "rodata"` call returns. */
+export function isSyntheticRoRegionId(id: string): boolean {
+  return id.startsWith("rodata#ret");
+}
+
+/**
+ * Prunes unreferenced synthetic `rodata#ret` regions from `next.regions` and enforces
+ * `MAX_SYNTHETIC_RODATA_REGIONS`, soundly demoting any pointer referencing an evicted
+ * synthetic region to `top` so verifier state stays strictly bounded.
+ */
+export function pruneAndCapSyntheticRoRegions(next: FlowState): void {
+  let hasSynthetic = false;
+  for (let i = 0; i < next.regions.length; i++) {
+    if (isSyntheticRoRegionId(next.regions[i]!.id)) {
+      hasSynthetic = true;
+      break;
+    }
+  }
+  if (!hasSynthetic) {
+    return;
+  }
+  const referenced = new Set<string>();
+  const markPtr = (v: RegVal): void => {
+    if (v.tag !== "ptr") return;
+    if (v.bases !== undefined) {
+      for (let i = 0; i < v.bases.length; i++) {
+        const b = v.bases[i] as string;
+        if (isSyntheticRoRegionId(b)) referenced.add(b);
+      }
+    } else if (isSyntheticRoRegionId(v.base)) {
+      referenced.add(v.base);
+    }
+  };
+  for (let i = 0; i < next.regs.length; i++) {
+    markPtr(next.regs[i] as RegVal);
+  }
+  for (const slot of next.frame.slots.values()) {
+    if (slot.kind === "spill") {
+      markPtr(slot.value);
+    }
+  }
+
+  const kept: RegionState[] = [];
+  let syntheticKept = 0;
+  let evicted: Set<string> | null = null;
+  for (let i = 0; i < next.regions.length; i++) {
+    const reg = next.regions[i] as RegionState;
+    if (!isSyntheticRoRegionId(reg.id)) {
+      kept.push(reg);
+      continue;
+    }
+    if (!referenced.has(reg.id)) {
+      continue;
+    }
+    if (syntheticKept < MAX_SYNTHETIC_RODATA_REGIONS) {
+      kept.push(reg);
+      syntheticKept += 1;
+    } else {
+      if (evicted === null) evicted = new Set<string>();
+      evicted.add(reg.id);
+    }
+  }
+  if (kept.length !== next.regions.length) {
+    next.regions = kept;
+  }
+  if (evicted !== null) {
+    const hasEvicted = (v: RegVal): boolean => {
+      if (v.tag !== "ptr") return false;
+      if (v.bases !== undefined) {
+        for (let i = 0; i < v.bases.length; i++) {
+          if (evicted.has(v.bases[i] as string)) return true;
+        }
+        return false;
+      }
+      return evicted.has(v.base);
+    };
+    for (let i = 0; i < next.regs.length; i++) {
+      if (hasEvicted(next.regs[i] as RegVal)) {
+        next.regs[i] = topVal();
+      }
+    }
+    for (const [depth, slot] of next.frame.slots) {
+      if (slot.kind === "spill" && hasEvicted(slot.value)) {
+        next.frame.slots.set(depth, { kind: "local" });
+      }
+    }
+  }
+}
+
 function equalDrivers(a: readonly string[], b: readonly string[]): boolean {
   if (a.length !== b.length) return false;
   for (let i = 0; i < a.length; i++) {
@@ -690,6 +783,76 @@ export function tightenLowerRel(old: number | null, next: number): number {
   return next > old ? next : old;
 }
 
+/** Exact unsigned bit length of a non-negative 32-bit integer (`0..32`). */
+export function bitWidthOfNonNeg(n: number): number {
+  if (n <= 0) return 0;
+  if (n >= 0xffffffff) return 32;
+  let w = 0;
+  let cur = n >>> 0;
+  while (cur !== 0) {
+    w += 1;
+    cur >>>= 1;
+  }
+  return w;
+}
+
+/** Proven upper bound on active bit width (`0..64`) of `v`. */
+export function effectiveMaxBitWidth(v: RegVal): number {
+  if (v.tag === "int") {
+    const fromHi = bitWidthOfNonNeg(v.hi);
+    if (v.maxBitWidth !== undefined && v.maxBitWidth < fromHi) {
+      return v.maxBitWidth;
+    }
+    return fromHi;
+  }
+  if (v.tag === "top") {
+    return v.maxBitWidth !== undefined && v.maxBitWidth >= 0 && v.maxBitWidth < 64 ? v.maxBitWidth : 64;
+  }
+  return 64;
+}
+
+export function joinMaxBitWidth(a: number, b: number): number | undefined {
+  const m = a >= b ? a : b;
+  return m < 64 ? m : undefined;
+}
+
+/**
+ * Computes the sound result of a logical right shift (`shr` / `lsr`) by a constant shift count
+ * at `opWidth` (`32 | 64`). Only an **effective nonzero** shift count (`(k & 31) > 0` for 32-bit,
+ * `(k & 63) > 0` for 64-bit) reduces `maxBitWidth`. A zero or unknown shift never claims progress.
+ */
+export function shrConstVal(v: RegVal, rawCount: number, opWidth: 32 | 64): RegVal {
+  const eff = opWidth === 32 ? rawCount & 31 : rawCount & 63;
+  if (eff === 0) {
+    if (v.tag === "int") return v;
+    if (v.tag === "top") return topVal(v.nonZeroWidth);
+    return topVal();
+  }
+  if (v.tag === "int") {
+    const hi32 = opWidth === 32 && v.hi > 0xffffffff ? 0xffffffff : v.hi;
+    const lo32 = opWidth === 32 && v.hi > 0xffffffff ? 0 : v.lo;
+    const factor = Math.pow(2, eff);
+    const nextLo = Math.floor(lo32 / factor);
+    const nextHi = Math.floor(hi32 / factor);
+    const srcBits = opWidth === 32 ? Math.min(32, effectiveMaxBitWidth(v)) : effectiveMaxBitWidth(v);
+    const nextBits = srcBits > eff ? srcBits - eff : 0;
+    return intVal(nextLo, nextHi, null, null, 1, undefined, nextBits < 64 ? nextBits : undefined);
+  }
+  if (v.tag === "top" || v.tag === "ptr" || v.tag === "saved") {
+    const srcBits = opWidth === 32 ? Math.min(32, effectiveMaxBitWidth(v)) : effectiveMaxBitWidth(v);
+    const nextBits = srcBits > eff ? srcBits - eff : 0;
+    if (nextBits === 0) {
+      return intVal(0, 0, null, null, MAX_ALIGN, undefined, 0);
+    }
+    if (nextBits <= 32) {
+      const hi = nextBits === 32 ? 0xffffffff : Math.pow(2, nextBits) - 1;
+      return intVal(0, hi, null, null, 1, undefined, nextBits);
+    }
+    return topVal(undefined, nextBits);
+  }
+  return topVal();
+}
+
 export function intVal(
   lo: number,
   hi: number,
@@ -697,16 +860,32 @@ export function intVal(
   maxMinusLen: number | null,
   align: number = 1,
   nonZeroWidth?: NonZeroWidth,
+  maxBitWidth?: number,
 ): RegVal {
+  const fromHi = bitWidthOfNonNeg(hi);
+  const bw = maxBitWidth !== undefined && maxBitWidth < fromHi ? maxBitWidth : undefined;
+  if (nonZeroWidth !== undefined && bw !== undefined) {
+    return { tag: "int", lo, hi, minMinusLen, maxMinusLen, align, nonZeroWidth, maxBitWidth: bw };
+  }
   if (nonZeroWidth !== undefined) {
     return { tag: "int", lo, hi, minMinusLen, maxMinusLen, align, nonZeroWidth };
+  }
+  if (bw !== undefined) {
+    return { tag: "int", lo, hi, minMinusLen, maxMinusLen, align, maxBitWidth: bw };
   }
   return { tag: "int", lo, hi, minMinusLen, maxMinusLen, align };
 }
 
-export function topVal(nonZeroWidth?: NonZeroWidth): RegVal {
+export function topVal(nonZeroWidth?: NonZeroWidth, maxBitWidth?: number): RegVal {
+  const bw = maxBitWidth !== undefined && maxBitWidth >= 0 && maxBitWidth < 64 ? maxBitWidth : undefined;
+  if (nonZeroWidth !== undefined && bw !== undefined) {
+    return { tag: "top", nonZeroWidth, maxBitWidth: bw };
+  }
   if (nonZeroWidth !== undefined) {
     return { tag: "top", nonZeroWidth };
+  }
+  if (bw !== undefined) {
+    return { tag: "top", maxBitWidth: bw };
   }
   return { tag: "top" };
 }
@@ -747,12 +926,12 @@ export function withNonZeroWidth(v: RegVal, width: NonZeroWidth): RegVal {
   if (v.tag === "int") {
     const nextNz: NonZeroWidth =
       v.nonZeroWidth !== undefined && v.nonZeroWidth < width ? v.nonZeroWidth : width;
-    return intVal(v.lo, v.hi, v.minMinusLen, v.maxMinusLen, v.align, nextNz);
+    return intVal(v.lo, v.hi, v.minMinusLen, v.maxMinusLen, v.align, nextNz, v.maxBitWidth);
   }
   if (v.tag === "top") {
     const nextNz: NonZeroWidth =
       v.nonZeroWidth !== undefined && v.nonZeroWidth < width ? v.nonZeroWidth : width;
-    return topVal(nextNz);
+    return topVal(nextNz, v.maxBitWidth);
   }
   return v;
 }
@@ -1166,6 +1345,7 @@ export function normalizeStateInPlace(next: FlowState): FlowState {
       );
     }
   }
+  pruneAndCapSyntheticRoRegions(next);
   return next;
 }
 
@@ -1297,11 +1477,12 @@ export function equalVal(x: RegVal, y: RegVal): boolean {
       x.minMinusLen === y.minMinusLen &&
       x.maxMinusLen === y.maxMinusLen &&
       x.align === y.align &&
-      x.nonZeroWidth === y.nonZeroWidth
+      x.nonZeroWidth === y.nonZeroWidth &&
+      x.maxBitWidth === y.maxBitWidth
     );
   }
   if (x.tag === "top" && y.tag === "top") {
-    return x.nonZeroWidth === y.nonZeroWidth;
+    return x.nonZeroWidth === y.nonZeroWidth && x.maxBitWidth === y.maxBitWidth;
   }
   if (x.tag === "ptr" && y.tag === "ptr") {
     return (
@@ -1331,10 +1512,16 @@ export function joinVal(a: RegVal, b: RegVal): RegVal {
     return ptrWalking(a.offLo, a.offHi, a.maxOffMinusLen, a.walks, a.base, true, a.bases, a.align, ptrOffAlign(a), ptrAbsAlign(a));
   }
   if (a.tag !== b.tag) {
-    return topVal(joinNonZeroWidth(effectiveNonZeroWidth(a), effectiveNonZeroWidth(b)));
+    return topVal(
+      joinNonZeroWidth(effectiveNonZeroWidth(a), effectiveNonZeroWidth(b)),
+      joinMaxBitWidth(effectiveMaxBitWidth(a), effectiveMaxBitWidth(b)),
+    );
   }
   if (a.tag === "top" && b.tag === "top") {
-    return topVal(joinNonZeroWidth(a.nonZeroWidth, b.nonZeroWidth));
+    return topVal(
+      joinNonZeroWidth(a.nonZeroWidth, b.nonZeroWidth),
+      joinMaxBitWidth(effectiveMaxBitWidth(a), effectiveMaxBitWidth(b)),
+    );
   }
   if (a.tag === "saved" && b.tag === "saved") {
     return a.origReg === b.origReg ? a : topVal();
@@ -1567,6 +1754,9 @@ function widenRegVal(oldV: RegVal, incomingV: RegVal, limit: number): RegVal {
   if (oldV.tag === "int" && newV.tag === "int") {
     return widenInt(oldV, newV, limit);
   }
+  if (newV.tag === "top" && newV.maxBitWidth !== undefined && effectiveMaxBitWidth(newV) > effectiveMaxBitWidth(oldV)) {
+    return topVal(newV.nonZeroWidth);
+  }
   if (oldV.tag === "ptr" && newV.tag === "ptr" && equalPtrBases(oldV, newV)) {
     // Fail closed on loop back edges: never clamp a negative or unbounded pointer offset up to 0.
     if (oldV.offLo < 0 || newV.offLo < 0 || oldV.offHi > MAX_TRACKED || newV.offHi > MAX_TRACKED) {
@@ -1706,6 +1896,8 @@ export function widenState(
     if (oldV.tag === "int" && newV.tag === "int") {
       const regThresholds = thresholdsByReg === null ? null : (thresholdsByReg.get(i) ?? null);
       regs[i] = widenInt(oldV, newV, limit, regThresholds);
+    } else if (newV.tag === "top" && newV.maxBitWidth !== undefined && effectiveMaxBitWidth(newV) > effectiveMaxBitWidth(oldV)) {
+      regs[i] = topVal(newV.nonZeroWidth);
     } else if (oldV.tag === "ptr" && newV.tag === "ptr" && equalPtrBases(oldV, newV)) {
       regs[i] = newV;
     } else if (newV.tag === "ptr" && (newV.offLo < 0 || newV.offHi > MAX_TRACKED)) {
@@ -1789,6 +1981,9 @@ function profileLengthCap(): number {
 /** True when every concrete value represented by `a` is also represented by `b` (`a <= b`). */
 export function valLeq(a: RegVal, b: RegVal): boolean {
   if (b.tag === "top") {
+    if (b.maxBitWidth !== undefined && effectiveMaxBitWidth(a) > b.maxBitWidth) {
+      return false;
+    }
     if (b.nonZeroWidth === undefined) return true;
     const aNz = effectiveNonZeroWidth(a);
     return aNz !== undefined && aNz <= b.nonZeroWidth;

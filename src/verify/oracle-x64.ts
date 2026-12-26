@@ -480,6 +480,8 @@ function buildSseF3(): Map<number, SseEntry> {
   const m = new Map<number, SseEntry>();
   m.set(0x10, sseEntry("movss", "xmm,xm", 4));
   m.set(0x11, sseEntry("movss", "xm,xmm", 4));
+  m.set(0x12, sseEntry("movsldup", "xmm,xm", 16));
+  m.set(0x16, sseEntry("movshdup", "xmm,xm", 16));
   m.set(0x2a, sseEntry("cvtsi2ss", "xmm,gp", 4));
   m.set(0x2c, sseEntry("cvttss2si", "g,xm", 4));
   m.set(0x2d, sseEntry("cvtss2si", "g,xm", 4));
@@ -506,6 +508,7 @@ function buildSseF2(): Map<number, SseEntry> {
   const m = new Map<number, SseEntry>();
   m.set(0x10, sseEntry("movsd", "xmm,xm", 8));
   m.set(0x11, sseEntry("movsd", "xm,xmm", 8));
+  m.set(0x12, sseEntry("movddup", "xmm,xm", 8));
   m.set(0x2a, sseEntry("cvtsi2sd", "xmm,gp", 4));
   m.set(0x2c, sseEntry("cvttsd2si", "g,xm", 8));
   m.set(0x2d, sseEntry("cvtsd2si", "g,xm", 8));
@@ -519,6 +522,7 @@ function buildSseF2(): Map<number, SseEntry> {
   m.set(0x5f, sseEntry("maxsd", "xmm,xm", 8));
   m.set(0x70, sseEntry("pshuflw", "xmm,xm,i", 16));
   m.set(0xc2, sseEntry("cmpsd", "xmm,xm,i", 8));
+  m.set(0xf0, sseEntry("lddqu", "xmm,m128", 16));
   return m;
 }
 
@@ -641,12 +645,12 @@ function decodeSseOracle(
     const name = op2 === 0x12 ? (isReg ? "movhlps" : "movlps") : (isReg ? "movlhps" : "movhps");
     return finish(cur, offset, name, reg + "," + eff.value.text);
   }
-  if (layout === "xmm,m64") {
+  if (layout === "xmm,m64" || layout === "xmm,m128") {
     if (!need(cur, 1)) return fail(cur, cur.pos, "truncated ModRM byte");
     if (((cur.bytes[cur.pos] as number) >> 6) === 3) {
       return fail(cur, offset, entry.mnemonic + " load requires a memory operand");
     }
-    const eff = effective(cur, rex, 8, false);
+    const eff = effective(cur, rex, entry.memBytes, false);
     if (eff.ok === false) return eff;
     const reg = RXMM[(((cur.bytes[at + 1] as number) >> 3) & 7) | (rex.r ? 8 : 0)] as string;
     return finish(cur, offset, entry.mnemonic, reg + "," + eff.value.text);
@@ -1015,17 +1019,87 @@ const VECTOR_FORMS_O: readonly VecFormO[] = [
   { map: 2, opcode: 0x90, pp: 1, w: 0, mnemonic: "vpgatherdd", layout: "vgather_dd", encoding: "evex", ll: 0 },
 ];
 
-/** The 0F 38 three-byte map, of which pshufb is the one form this decoder reads. */
+/** The 0F 38 three-byte map: SSSE3, SSE4.1, and SSE4.2 (`crc32` under `F2`, packed ops under `66`). */
 function decodeThreeByteOracle(cur: Cursor, offset: number, rex: Rex): InsnOrFailure {
   if (!need(cur, 1)) {
     return fail(cur, offset, "truncated three-byte opcode");
   }
+  const at3 = cur.pos;
   const op3 = cur.bytes[cur.pos] as number;
   cur.pos += 1;
-  if (rex.op16 && !rex.w && op3 === 0x00) {
-    return decodeSseOracle(cur, offset, rex, cur.pos - 1, 0x00, sseEntry("pshufb", "xmm,xm", 16));
+  if (rex.f2 && !rex.f3 && (op3 === 0xf0 || op3 === 0xf1)) {
+    if (op3 === 0xf0 && rex.op16) {
+      return fail(cur, offset, "66 prefix is not valid on crc32 r, r/m8");
+    }
+    if (rex.op16 && rex.w) {
+      return fail(cur, offset, "a 66 prefix combined with REX.W is redundant");
+    }
+    const dstBytes = rex.w ? 8 : 4;
+    const srcBytes = op3 === 0xf0 ? 1 : rex.w ? 8 : rex.op16 ? 2 : 4;
+    const eff = effective(cur, rex, srcBytes);
+    if (eff.ok === false) return eff;
+    const reg = nameOf((((cur.bytes[at3 + 1] as number) >> 3) & 7) | (rex.r ? 8 : 0), dstBytes, rex.present);
+    return finish(cur, offset, "crc32", reg + "," + eff.value.text);
+  }
+  if (rex.op16 && !rex.f2 && !rex.f3 && !rex.w) {
+    let entry: SseEntry | null = null;
+    if (op3 === 0x00) entry = sseEntry("pshufb", "xmm,xm", 16);
+    else if (op3 === 0x01) entry = sseEntry("phaddw", "xmm,xm", 16);
+    else if (op3 === 0x02) entry = sseEntry("phaddd", "xmm,xm", 16);
+    else if (op3 === 0x04) entry = sseEntry("pmaddubsw", "xmm,xm", 16);
+    else if (op3 === 0x05) entry = sseEntry("phsubw", "xmm,xm", 16);
+    else if (op3 === 0x06) entry = sseEntry("phsubd", "xmm,xm", 16);
+    else if (op3 === 0x08) entry = sseEntry("psignb", "xmm,xm", 16);
+    else if (op3 === 0x09) entry = sseEntry("psignw", "xmm,xm", 16);
+    else if (op3 === 0x0a) entry = sseEntry("psignd", "xmm,xm", 16);
+    else if (op3 === 0x17) entry = sseEntry("ptest", "xmm,xm", 16);
+    else if (op3 === 0x1c) entry = sseEntry("pabsb", "xmm,xm", 16);
+    else if (op3 === 0x1d) entry = sseEntry("pabsw", "xmm,xm", 16);
+    else if (op3 === 0x1e) entry = sseEntry("pabsd", "xmm,xm", 16);
+    else if (op3 === 0x20) entry = sseEntry("pmovsxbw", "xmm,xm", 8);
+    else if (op3 === 0x21) entry = sseEntry("pmovsxbd", "xmm,xm", 4);
+    else if (op3 === 0x22) entry = sseEntry("pmovsxbq", "xmm,xm", 2);
+    else if (op3 === 0x23) entry = sseEntry("pmovsxwd", "xmm,xm", 8);
+    else if (op3 === 0x24) entry = sseEntry("pmovsxwq", "xmm,xm", 4);
+    else if (op3 === 0x25) entry = sseEntry("pmovsxdq", "xmm,xm", 8);
+    else if (op3 === 0x29) entry = sseEntry("pcmpeqq", "xmm,xm", 16);
+    else if (op3 === 0x2b) entry = sseEntry("packusdw", "xmm,xm", 16);
+    else if (op3 === 0x30) entry = sseEntry("pmovzxbw", "xmm,xm", 8);
+    else if (op3 === 0x31) entry = sseEntry("pmovzxbd", "xmm,xm", 4);
+    else if (op3 === 0x32) entry = sseEntry("pmovzxbq", "xmm,xm", 2);
+    else if (op3 === 0x33) entry = sseEntry("pmovzxwd", "xmm,xm", 8);
+    else if (op3 === 0x34) entry = sseEntry("pmovzxwq", "xmm,xm", 4);
+    else if (op3 === 0x35) entry = sseEntry("pmovzxdq", "xmm,xm", 8);
+    else if (op3 === 0x37) entry = sseEntry("pcmpgtq", "xmm,xm", 16);
+    else if (op3 === 0x38) entry = sseEntry("pminsb", "xmm,xm", 16);
+    else if (op3 === 0x39) entry = sseEntry("pminsd", "xmm,xm", 16);
+    else if (op3 === 0x3a) entry = sseEntry("pminuw", "xmm,xm", 16);
+    else if (op3 === 0x3b) entry = sseEntry("pminud", "xmm,xm", 16);
+    else if (op3 === 0x3c) entry = sseEntry("pmaxsb", "xmm,xm", 16);
+    else if (op3 === 0x3d) entry = sseEntry("pmaxsd", "xmm,xm", 16);
+    else if (op3 === 0x3e) entry = sseEntry("pmaxuw", "xmm,xm", 16);
+    else if (op3 === 0x3f) entry = sseEntry("pmaxud", "xmm,xm", 16);
+    else if (op3 === 0x40) entry = sseEntry("pmulld", "xmm,xm", 16);
+    if (entry !== null) {
+      return decodeSseOracle(cur, offset, rex, at3, op3, entry);
+    }
   }
   return fail(cur, offset, "three-byte opcode 0f 38 " + op3.toString(16) + " is not a form this decoder knows");
+}
+
+/** The 0F 3A three-byte map: SSSE3 `palignr` and SSE4.1 `pblendw`. */
+function decodeThreeByte3AOracle(cur: Cursor, offset: number, rex: Rex): InsnOrFailure {
+  if (!need(cur, 1)) {
+    return fail(cur, offset, "truncated three-byte opcode");
+  }
+  const at3 = cur.pos;
+  const op3 = cur.bytes[cur.pos] as number;
+  cur.pos += 1;
+  if (rex.op16 && !rex.f2 && !rex.f3 && !rex.w) {
+    if (op3 === 0x0e) return decodeSseOracle(cur, offset, rex, at3, op3, sseEntry("pblendw", "xmm,xm,i", 16));
+    if (op3 === 0x0f) return decodeSseOracle(cur, offset, rex, at3, op3, sseEntry("palignr", "xmm,xm,i", 16));
+  }
+  return fail(cur, offset, "three-byte opcode 0f 3a " + op3.toString(16) + " is not a form this decoder knows");
 }
 
 function decodeVectorOracle(cur: Cursor, offset: number, lead: number): InsnOrFailure {
@@ -1513,6 +1587,12 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
   cur.pos += 1;
 
   if (rex.f2) {
+    if (op2 === 0x38) {
+      return decodeThreeByteOracle(cur, offset, rex);
+    }
+    if (rex.op16) {
+      return fail(cur, offset, "66 prefix is not allowed on f2 0f forms");
+    }
     const sse = SSE_F2.get(op2);
     if (sse !== undefined) {
       return decodeSseOracle(cur, offset, rex, at, op2, sse);
@@ -1571,6 +1651,9 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
     if (group !== 0) {
       return fail(cur, offset, "two-byte opcode 0f 1f /" + String(group) + " is not a form this decoder knows");
     }
+    if (cur.pos - offset > 15) {
+      return fail(cur, offset, "instruction exceeds 15-byte x86-64 limit");
+    }
     return finish(cur, offset, "nop", "");
   }
 
@@ -1581,6 +1664,9 @@ function decodeTwoByteForm(cur: Cursor, offset: number, rex: Rex): InsnOrFailure
   }
   if (op2 === 0x38) {
     return decodeThreeByteOracle(cur, offset, rex);
+  }
+  if (op2 === 0x3a) {
+    return decodeThreeByte3AOracle(cur, offset, rex);
   }
   if (op2 === 0xa2) {
     return finish(cur, offset, "cpuid", "");
@@ -1704,13 +1790,13 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
   while (need(cur, 1)) {
     const byte = bytes[cur.pos] as number;
     if (byte === 0x66) {
-      if (rex.f2 || rex.present) {
+      if (rex.present) {
         return fail(cur, offset, "the 66 prefix is repeated or follows REX");
       }
+      if (cur.pos - offset >= 14) {
+        return fail(cur, offset, "instruction exceeds 15-byte x86-64 limit");
+      }
       if (rex.op16) {
-        if (rex.extraOp16) {
-          return fail(cur, offset, "the 66 prefix is repeated or follows REX");
-        }
         rex.extraOp16 = true;
       } else {
         rex.op16 = true;
@@ -1719,8 +1805,11 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
       continue;
     }
     if (byte === 0x2e) {
-      if (rex.csSeg || rex.present || rex.f3 || rex.f2 || rex.lock) {
+      if (rex.present || rex.f3 || rex.f2 || rex.lock) {
         return fail(cur, offset, "segment prefix is not allowed");
+      }
+      if (cur.pos - offset >= 14) {
+        return fail(cur, offset, "instruction exceeds 15-byte x86-64 limit");
       }
       rex.csSeg = true;
       cur.pos += 1;
@@ -1743,7 +1832,7 @@ function decodeAt(bytes: readonly number[], offset: number): InsnOrFailure {
       continue;
     }
     if (byte === 0xf2) {
-      if (rex.f2 || rex.f3 || rex.op16 || rex.present) {
+      if (rex.f2 || rex.f3 || rex.present) {
         return fail(cur, offset, "the f2 prefix is repeated or follows REX");
       }
       rex.f2 = true;

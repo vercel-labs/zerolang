@@ -1,0 +1,16 @@
+{
+  "schema": "zerolang-manifest-v2",
+  "kind": "routine",
+  "id": "compress-wasm/deflate_stored_decode",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:adfa0821c23566b50c97c074d97fc5a0f0514939a6db10713b3b40bdeb9b1d04",
+    "intent.md": "sha256:adc91665cdbd38397b74c1a323697b4891d613b8743647aa38c968f02f29d82b",
+    "src/wasm32/deflate_stored_decode.hex": "sha256:ac0237692153e6784cf098a3a6d1bcc8a0f80070ae940d5877bbdccc53debd7c",
+    "tests/public.json": "sha256:71ca54177c186eff44d04d88c1e0a5574a926a6d6483499cd101f5e036c7337f",
+    "wasm32/convention.md": "sha256:70f3cad66458e08806a46cc883020e6b6de6b6293b857b10ae8595f3e24b47db",
+    "wasm32/proof-card.md": "sha256:9e86df71ac28d2cc192ac6436821073487c7948c587a462120528e1b23ce5b4c"
+  },
+  "bundle_digest": "sha256:a15cf622867c6bcefb4b3cfce10f77c5c3f5b1608843628e9583ab86ba74ad59",
+  "tests_digest": "sha256:0c9d62823e29348c9d39b36ee02999b2cdb188288ebcc1c214042d03247892a7"
+}

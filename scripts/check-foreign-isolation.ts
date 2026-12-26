@@ -31,6 +31,7 @@ export const ALLOWED_FOREIGN_IMPORTERS: ReadonlySet<string> = new Set([
   "src/fuzz/runner.ts",
   "src/coverage/cli.ts",
   "src/coverage/map.ts",
+  "src/experimental/clobbers/index.ts",
   "src/experimental/prove/cli.ts",
 ]);
 

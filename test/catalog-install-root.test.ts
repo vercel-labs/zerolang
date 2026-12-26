@@ -87,13 +87,18 @@ test("catalogDirCandidates anchors to executable, skips unparseable build URL, a
       moduleUrl: "file:///home/runner/zero%2Fcat/src/catalog/place.ts",
       execPath: fakeExec,
     });
-    assert.deepEqual(candidates, [
-      resolve(join(dirname(fakeExec), "catalog")),
-      resolve(join(dirname(fakeExec), "..", "catalog")),
-      resolve(join(dirname(fakeExec), "..", "share", "zerolang", "catalog")),
-      resolve(join(homedir(), ".zerolang", "catalog")),
-    ]);
-    assert.equal(candidates.indexOf(resolve(join(process.cwd(), "catalog"))) < 0 || resolve(join(process.cwd(), "catalog")) === resolve(join(homedir(), ".zerolang", "catalog")), true);
+    if (process.platform === "win32") {
+      // Automatic catalog discovery is disabled on Windows (require explicit --catalog-dir / ZERO_CATALOG_DIR).
+      assert.deepEqual(candidates, []);
+    } else {
+      assert.deepEqual(candidates, [
+        resolve(join(dirname(fakeExec), "catalog")),
+        resolve(join(dirname(fakeExec), "..", "catalog")),
+        resolve(join(dirname(fakeExec), "..", "share", "zerolang", "catalog")),
+        resolve(join(homedir(), ".zerolang", "catalog")),
+      ]);
+      assert.equal(candidates.indexOf(resolve(join(process.cwd(), "catalog"))) < 0 || resolve(join(process.cwd(), "catalog")) === resolve(join(homedir(), ".zerolang", "catalog")), true);
+    }
   } finally {
     if (saved === undefined) delete process.env.ZERO_CATALOG_DIR;
     else process.env.ZERO_CATALOG_DIR = saved;
@@ -123,7 +128,11 @@ test("catalogRoot skips an empty beside catalog dir and honors ZERO_CATALOG_DIR 
       moduleUrl: "file:///nonexistent-build-host/src/catalog/place.ts",
       execPath: fakeBin,
     });
-    assert.equal(picked, resolve(parentCat));
+    if (process.platform === "win32") {
+      assert.equal(picked, "");
+    } else {
+      assert.equal(picked, resolve(parentCat));
+    }
 
     const emptyOverride = join(tmp, "empty-override");
     mkdirSync(emptyOverride, { recursive: true });

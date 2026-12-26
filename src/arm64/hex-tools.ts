@@ -1724,6 +1724,7 @@ function checkArm64CallClobbers(
   const flat: Arm64FlatInsn[] = [];
   const offsetToFlatIdx = new Map<number, number>();
   const blTargets = new Set<number>();
+  const allBranchTargets = new Set<number>();
 
   for (let si = 0; si < spans.length; si++) {
     const { span, insns } = spans[si] as Arm64SpanInsns;
@@ -1739,8 +1740,11 @@ function checkArm64CallClobbers(
       const lineNum = record !== null ? record.line : (lineOfSpanOffset(span, insn.offset) ?? 1);
       const authorComment = record !== null && record.startByte === absolute ? record.comment : "";
       const absBranchTarget = insn.branchTarget === null ? null : span.startByte + insn.branchTarget;
-      if (insn.branchKind === "call" && absBranchTarget !== null) {
-        blTargets.add(absBranchTarget);
+      if (absBranchTarget !== null) {
+        allBranchTargets.add(absBranchTarget);
+        if (insn.branchKind === "call") {
+          blTargets.add(absBranchTarget);
+        }
       }
       offsetToFlatIdx.set(absolute, flat.length);
       flat.push({
@@ -1770,227 +1774,56 @@ function checkArm64CallClobbers(
     return;
   }
 
-  // Discover routine entry indices: span starts, in-file `bl` targets, and labeled instructions
-  // after terminators that are not inside the forward-branch span of the current routine.
+  // Discover routine entry indices: index 0 and every in-file `bl` target.
+  // Non-`bl` blocks jumped to by `b`/`b.cond` (including out-of-line cold continuations
+  // placed in separate `; code:` spans) stay inside their caller's intra-procedural CFG
+  // rather than being split into fake routines that sever stack-save/restore pairing.
   const entryIdxSet = new Set<number>();
   entryIdxSet.add(0);
-  let maxForwardTarget = -1;
-  const updateForwardTarget = (rec: Arm64FlatInsn): void => {
-    if (
-      (rec.insn.branchKind === "jmp" || rec.insn.branchKind === "jcc") &&
-      rec.absBranchTarget !== null &&
-      rec.absBranchTarget > rec.absolute &&
-      !blTargets.has(rec.absBranchTarget)
-    ) {
-      const tgtIdx = offsetToFlatIdx.get(rec.absBranchTarget);
-      if (tgtIdx !== undefined && (flat[tgtIdx] as Arm64FlatInsn).spanIdx === rec.spanIdx) {
-        if (rec.absBranchTarget > maxForwardTarget) {
-          maxForwardTarget = rec.absBranchTarget;
-        }
-      }
-    }
-  };
-  updateForwardTarget(flat[0] as Arm64FlatInsn);
   for (let i = 1; i < flat.length; i++) {
     const cur = flat[i] as Arm64FlatInsn;
-    const prev = flat[i - 1] as Arm64FlatInsn;
-    if (cur.spanIdx !== prev.spanIdx) {
+    if (blTargets.has(cur.absolute)) {
       entryIdxSet.add(i);
-      maxForwardTarget = -1;
-    } else if (blTargets.has(cur.absolute)) {
-      entryIdxSet.add(i);
-      maxForwardTarget = -1;
-    } else if (
-      prev.insn.terminates &&
-      labelsByOffset.has(cur.absolute) &&
-      cur.absolute > maxForwardTarget
-    ) {
-      entryIdxSet.add(i);
-      maxForwardTarget = -1;
     }
-    updateForwardTarget(cur);
   }
   const entryIdxs = Array.from(entryIdxSet).sort((a, b) => a - b);
 
   type RoutineInfo = {
-    start: number;
-    end: number;
+    entryIdx: number;
     name: string;
-    preserved: Set<string>;
-    clobbers: Set<string>;
-    callCalleeRoutines: Set<number>;
-    tailCalleeRoutines: Set<number>;
+    nodes: number[];
+    succ: number[][];
+    pred: number[][];
+    callTargets: Int32Array;
+    tailTargets: Int32Array;
+    hasRet: boolean;
+    hasInFileBl: boolean;
+    callCallers: number[];
+    tailCallers: number[];
   };
 
   const entryOffsetToRoutine = new Map<number, number>();
+  const entryFlatToRoutine = new Map<number, number>();
   const routines: RoutineInfo[] = [];
   for (let r = 0; r < entryIdxs.length; r++) {
-    const start = entryIdxs[r] as number;
-    const end = r + 1 < entryIdxs.length ? (entryIdxs[r + 1] as number) : flat.length;
-    const first = flat[start] as Arm64FlatInsn;
+    const entryIdx = entryIdxs[r] as number;
+    const first = flat[entryIdx] as Arm64FlatInsn;
     const name = labelsByOffset.get(first.absolute) ?? at(origin + first.absolute);
     entryOffsetToRoutine.set(first.absolute, r);
+    entryFlatToRoutine.set(entryIdx, r);
     routines.push({
-      start,
-      end,
+      entryIdx,
       name,
-      preserved: new Set<string>(),
-      clobbers: new Set<string>(),
-      callCalleeRoutines: new Set<number>(),
-      tailCalleeRoutines: new Set<number>(),
+      nodes: [],
+      succ: [],
+      pred: [],
+      callTargets: new Int32Array(0),
+      tailTargets: new Int32Array(0),
+      hasRet: false,
+      hasInFileBl: false,
+      callCallers: [],
+      tailCallers: [],
     });
-  }
-
-  // Compute direct clobbers, stack-preserved registers, and intra-file callees per routine.
-  for (let r = 0; r < routines.length; r++) {
-    const routine = routines[r] as RoutineInfo;
-    const bbLeaders = new Set<number>();
-    bbLeaders.add((flat[routine.start] as Arm64FlatInsn).absolute);
-    for (let i = routine.start; i < routine.end; i++) {
-      const rec = flat[i] as Arm64FlatInsn;
-      if (rec.absBranchTarget !== null) {
-        bbLeaders.add(rec.absBranchTarget);
-      }
-      if ((rec.insn.branchKind !== null || rec.insn.terminates) && i + 1 < routine.end) {
-        bbLeaders.add((flat[i + 1] as Arm64FlatInsn).absolute);
-      }
-      if (labelsByOffset.has(rec.absolute)) {
-        bbLeaders.add(rec.absolute);
-      }
-    }
-
-    const savedOnEntry = new Set<string>();
-    const writtenBeforeSave = new Set<string>();
-    for (let i = routine.start; i < routine.end; i++) {
-      const rec = flat[i] as Arm64FlatInsn;
-      if (i > routine.start && bbLeaders.has(rec.absolute)) {
-        break;
-      }
-      const saved = arm64StackSaveRegs(rec.insn);
-      for (let k = 0; k < saved.length; k++) {
-        const reg = saved[k] as string;
-        if (reg !== "sp" && reg !== "xzr" && !writtenBeforeSave.has(reg)) {
-          savedOnEntry.add(reg);
-        }
-      }
-      const defs = arm64InsnDefRegs(rec.insn);
-      for (let k = 0; k < defs.length; k++) {
-        writtenBeforeSave.add(defs[k] as string);
-      }
-      if (rec.insn.branchKind !== null || rec.insn.terminates) {
-        break;
-      }
-    }
-
-    let preserved: Set<string> | null = null;
-    if (savedOnEntry.size > 0) {
-      for (let i = routine.start; i < routine.end; i++) {
-        const rec = flat[i] as Arm64FlatInsn;
-        const isTailExit =
-          (rec.insn.branchKind === "jmp" || rec.insn.branchKind === "jcc") &&
-          rec.absBranchTarget !== null &&
-          entryOffsetToRoutine.get(rec.absBranchTarget) !== undefined &&
-          entryOffsetToRoutine.get(rec.absBranchTarget) !== r;
-        if (rec.insn.opClass !== "ret" && !isTailExit) {
-          continue;
-        }
-        const restoredHere = new Set<string>();
-        const writtenAfter = new Set<string>();
-        for (let j = i - 1; j >= routine.start; j--) {
-          const prev = flat[j] as Arm64FlatInsn;
-          if (prev.insn.branchKind !== null || prev.insn.terminates) {
-            break;
-          }
-          const restored = arm64StackRestoreRegs(prev.insn);
-          for (let k = 0; k < restored.length; k++) {
-            const reg = restored[k] as string;
-            if (!writtenAfter.has(reg)) {
-              restoredHere.add(reg);
-            }
-          }
-          const defs = arm64InsnDefRegs(prev.insn);
-          for (let k = 0; k < defs.length; k++) {
-            const w = defs[k] as string;
-            if (restored.indexOf(w) < 0) {
-              writtenAfter.add(w);
-            }
-          }
-          if (bbLeaders.has(prev.absolute)) {
-            break;
-          }
-        }
-        if (preserved === null) {
-          preserved = new Set<string>();
-          for (const reg of savedOnEntry) {
-            if (restoredHere.has(reg)) {
-              preserved.add(reg);
-            }
-          }
-        } else {
-          for (const reg of Array.from(preserved)) {
-            if (!restoredHere.has(reg)) {
-              preserved.delete(reg);
-            }
-          }
-        }
-      }
-    }
-    routine.preserved = preserved ?? new Set<string>();
-
-    for (let i = routine.start; i < routine.end; i++) {
-      const rec = flat[i] as Arm64FlatInsn;
-      const defs = arm64InsnDefRegs(rec.insn);
-      for (let k = 0; k < defs.length; k++) {
-        const reg = defs[k] as string;
-        if (!routine.preserved.has(reg)) {
-          routine.clobbers.add(reg);
-        }
-      }
-      if (rec.absBranchTarget !== null) {
-        const targetR = entryOffsetToRoutine.get(rec.absBranchTarget);
-        if (targetR !== undefined) {
-          if (rec.insn.branchKind === "call") {
-            routine.callCalleeRoutines.add(targetR);
-          } else if ((rec.insn.branchKind === "jmp" || rec.insn.branchKind === "jcc") && targetR !== r) {
-            routine.tailCalleeRoutines.add(targetR);
-          }
-        }
-      }
-    }
-  }
-
-  // Transitive clobber closure across in-file calls and tail calls using a reverse-edge
-  // FIFO worklist over 64-bit register masks, bounded by `maxWork`.
-  const numRoutines = routines.length;
-  const clobberLo = new Uint32Array(numRoutines);
-  const clobberHi = new Uint32Array(numRoutines);
-  const preservedLo = new Uint32Array(numRoutines);
-  const preservedHi = new Uint32Array(numRoutines);
-  const callCallersOf: number[][] = [];
-  const tailCallersOf: number[][] = [];
-  for (let r = 0; r < numRoutines; r++) {
-    callCallersOf.push([]);
-    tailCallersOf.push([]);
-    const routine = routines[r] as RoutineInfo;
-    for (const reg of routine.clobbers) {
-      const b = arm64RegBit(reg);
-      if (b >= 0 && b < 32) clobberLo[r] = ((clobberLo[r] as number) | (1 << b)) >>> 0;
-      else if (b >= 32) clobberHi[r] = ((clobberHi[r] as number) | (1 << (b - 32))) >>> 0;
-    }
-    for (const reg of routine.preserved) {
-      const b = arm64RegBit(reg);
-      if (b >= 0 && b < 32) preservedLo[r] = ((preservedLo[r] as number) | (1 << b)) >>> 0;
-      else if (b >= 32) preservedHi[r] = ((preservedHi[r] as number) | (1 << (b - 32))) >>> 0;
-    }
-  }
-  for (let r = 0; r < numRoutines; r++) {
-    const routine = routines[r] as RoutineInfo;
-    for (const calleeR of routine.callCalleeRoutines) {
-      (callCallersOf[calleeR] as number[]).push(r);
-    }
-    for (const calleeR of routine.tailCalleeRoutines) {
-      (tailCallersOf[calleeR] as number[]).push(r);
-    }
   }
 
   let workSteps = 0;
@@ -2010,12 +1843,411 @@ function checkArm64CallClobbers(
     });
   };
 
+  // Build each routine's reachable intra-procedural CFG, following intra-file branches into
+  // non-entry blocks while recording calls and tail-calls to other routine entries.
+  const isUnknownTailExit = (rec: Arm64FlatInsn): boolean => {
+    if (rec.insn.branchKind !== "jmp" && rec.insn.branchKind !== "jcc") return false;
+    if (rec.absBranchTarget === null) return true;
+    return !offsetToFlatIdx.has(rec.absBranchTarget);
+  };
+
+  const visitedFlat = new Uint8Array(flat.length);
+  const buildRoutineCfg = (r: number): boolean => {
+    const routine = routines[r] as RoutineInfo;
+    const flatToLocal = new Map<number, number>();
+    const nodes: number[] = [];
+    const succ: number[][] = [];
+    const pred: number[][] = [];
+    const callTargetList: number[] = [];
+    const tailTargetList: number[] = [];
+    const callCalleeSet = new Set<number>();
+    const tailCalleeSet = new Set<number>();
+
+    const getOrAdd = (flatIdx: number): number => {
+      let local = flatToLocal.get(flatIdx);
+      if (local === undefined) {
+        local = nodes.length;
+        flatToLocal.set(flatIdx, local);
+        visitedFlat[flatIdx] = 1;
+        nodes.push(flatIdx);
+        succ.push([]);
+        pred.push([]);
+        callTargetList.push(-1);
+        tailTargetList.push(-1);
+      }
+      return local;
+    };
+
+    getOrAdd(routine.entryIdx);
+    let qHead = 0;
+    while (qHead < nodes.length) {
+      workSteps += 1;
+      if (workSteps > maxWork) {
+        emitBudgetWarning();
+        return false;
+      }
+      const u = qHead;
+      qHead += 1;
+      const flatIdx = nodes[u] as number;
+      const rec = flat[flatIdx] as Arm64FlatInsn;
+      const bk = rec.insn.branchKind;
+
+      if (rec.insn.opClass === "ret" || isUnknownTailExit(rec)) {
+        routine.hasRet = true;
+      }
+
+      if (bk === "call") {
+        if (rec.absBranchTarget !== null) {
+          const calleeR = entryOffsetToRoutine.get(rec.absBranchTarget);
+          if (calleeR !== undefined) {
+            callTargetList[u] = calleeR;
+            routine.hasInFileBl = true;
+            callCalleeSet.add(calleeR);
+          }
+        }
+        const nextFlat = flatIdx + 1;
+        if (
+          nextFlat < flat.length &&
+          (flat[nextFlat] as Arm64FlatInsn).spanIdx === rec.spanIdx
+        ) {
+          const nextEntry = entryFlatToRoutine.get(nextFlat);
+          if (nextEntry !== undefined && nextEntry !== r) {
+            tailTargetList[u] = nextEntry;
+            tailCalleeSet.add(nextEntry);
+          } else {
+            const v = getOrAdd(nextFlat);
+            (succ[u] as number[]).push(v);
+            (pred[v] as number[]).push(u);
+          }
+        }
+      } else if (bk === "jmp" || bk === "jcc") {
+        if (rec.absBranchTarget !== null) {
+          const tgtFlat = offsetToFlatIdx.get(rec.absBranchTarget);
+          if (tgtFlat !== undefined) {
+            const tgtEntry = entryFlatToRoutine.get(tgtFlat);
+            if (tgtEntry !== undefined && tgtEntry !== r) {
+              tailTargetList[u] = tgtEntry;
+              tailCalleeSet.add(tgtEntry);
+            } else {
+              const v = getOrAdd(tgtFlat);
+              (succ[u] as number[]).push(v);
+              (pred[v] as number[]).push(u);
+            }
+          }
+        }
+        if (bk === "jcc") {
+          const nextFlat = flatIdx + 1;
+          if (
+            nextFlat < flat.length &&
+            (flat[nextFlat] as Arm64FlatInsn).spanIdx === rec.spanIdx
+          ) {
+            const nextEntry = entryFlatToRoutine.get(nextFlat);
+            if (nextEntry !== undefined && nextEntry !== r) {
+              tailTargetList[u] = nextEntry;
+              tailCalleeSet.add(nextEntry);
+            } else {
+              const v = getOrAdd(nextFlat);
+              (succ[u] as number[]).push(v);
+              (pred[v] as number[]).push(u);
+            }
+          }
+        }
+      } else if (!rec.insn.terminates && !(
+        rec.insn.opName === "svc" &&
+        !allBranchTargets.has(rec.absolute) &&
+        !entryFlatToRoutine.has(flatIdx) &&
+        flatIdx > 0 &&
+        (flat[flatIdx - 1] as Arm64FlatInsn).spanIdx === rec.spanIdx &&
+        (flat[flatIdx - 1] as Arm64FlatInsn).insn.opName === "movz" &&
+        ((flat[flatIdx - 1] as Arm64FlatInsn).insn.dstReg === "x8" ||
+          (flat[flatIdx - 1] as Arm64FlatInsn).insn.dstReg === "w8") &&
+        ((flat[flatIdx - 1] as Arm64FlatInsn).insn.immediate === 93 ||
+          (flat[flatIdx - 1] as Arm64FlatInsn).insn.immediate === 94)
+      )) {
+        const nextFlat = flatIdx + 1;
+        if (
+          nextFlat < flat.length &&
+          (flat[nextFlat] as Arm64FlatInsn).spanIdx === rec.spanIdx
+        ) {
+          const nextEntry = entryFlatToRoutine.get(nextFlat);
+          if (nextEntry !== undefined && nextEntry !== r) {
+            tailTargetList[u] = nextEntry;
+            tailCalleeSet.add(nextEntry);
+          } else {
+            const v = getOrAdd(nextFlat);
+            (succ[u] as number[]).push(v);
+            (pred[v] as number[]).push(u);
+          }
+        }
+      }
+    }
+
+    routine.nodes = nodes;
+    routine.succ = succ;
+    routine.pred = pred;
+    routine.callTargets = Int32Array.from(callTargetList);
+    routine.tailTargets = Int32Array.from(tailTargetList);
+    for (const calleeR of callCalleeSet) {
+      (routines[calleeR] as RoutineInfo).callCallers.push(r);
+    }
+    for (const calleeR of tailCalleeSet) {
+      (routines[calleeR] as RoutineInfo).tailCallers.push(r);
+    }
+    return true;
+  };
+
+  for (let r = 0; r < routines.length; r++) {
+    if (!buildRoutineCfg(r)) return;
+  }
+
+  // Also discover separately exported routines with no in-file `bl` callers (unvisited span starts
+  // or labeled post-terminator blocks) without splitting out-of-line blocks already reached above.
+  for (let i = 1; i < flat.length; i++) {
+    if (visitedFlat[i] !== 0) continue;
+    const cur = flat[i] as Arm64FlatInsn;
+    const prev = flat[i - 1] as Arm64FlatInsn;
+    if (cur.spanIdx !== prev.spanIdx || (prev.insn.terminates && labelsByOffset.has(cur.absolute))) {
+      const r = routines.length;
+      const name = labelsByOffset.get(cur.absolute) ?? at(origin + cur.absolute);
+      entryOffsetToRoutine.set(cur.absolute, r);
+      entryFlatToRoutine.set(i, r);
+      routines.push({
+        entryIdx: i,
+        name,
+        nodes: [],
+        succ: [],
+        pred: [],
+        callTargets: new Int32Array(0),
+        tailTargets: new Int32Array(0),
+        hasRet: false,
+        hasInFileBl: false,
+        callCallers: [],
+        tailCallers: [],
+      });
+      if (!buildRoutineCfg(r)) return;
+    }
+  }
+  const numRoutines = routines.length;
+
+  // Determine which routines can return to their caller (`ret`, or tail-call to a returning routine).
+  // Routines with `canReturn === 0` (such as `sys_exit` / fatal OOM exits) never return, so paths
+  // ending in them do not clobber caller registers.
+  const canReturn = new Uint8Array(numRoutines);
+  const retQueue: number[] = [];
+  for (let r = 0; r < numRoutines; r++) {
+    if ((routines[r] as RoutineInfo).hasRet) {
+      canReturn[r] = 1;
+      retQueue.push(r);
+    }
+  }
+  let retHead = 0;
+  while (retHead < retQueue.length) {
+    const calleeR = retQueue[retHead] as number;
+    retHead += 1;
+    const callers = (routines[calleeR] as RoutineInfo).tailCallers;
+    for (let ci = 0; ci < callers.length; ci++) {
+      const callerR = callers[ci] as number;
+      if (canReturn[callerR] === 0) {
+        canReturn[callerR] = 1;
+        retQueue.push(callerR);
+      }
+    }
+  }
+
+  // Precompute per-instruction save, restore, and direct-def bitmasks once for every routine.
+  const x30Bit = arm64RegBit("x30");
+  const x30MaskLo = x30Bit >= 0 && x30Bit < 32 ? ((1 << x30Bit) >>> 0) : 0;
+  const flatSaveLo = new Uint32Array(flat.length);
+  const flatSaveHi = new Uint32Array(flat.length);
+  const flatRestLo = new Uint32Array(flat.length);
+  const flatRestHi = new Uint32Array(flat.length);
+  const flatDefLo = new Uint32Array(flat.length);
+  const flatDefHi = new Uint32Array(flat.length);
+  for (let fi = 0; fi < flat.length; fi++) {
+    const insn = (flat[fi] as Arm64FlatInsn).insn;
+    const saved = arm64StackSaveRegs(insn);
+    let sLo = 0;
+    let sHi = 0;
+    for (let k = 0; k < saved.length; k++) {
+      const b = arm64RegBit(saved[k] as string);
+      if (b >= 0 && b < 32) sLo = (sLo | (1 << b)) >>> 0;
+      else if (b >= 32) sHi = (sHi | (1 << (b - 32))) >>> 0;
+    }
+    flatSaveLo[fi] = sLo;
+    flatSaveHi[fi] = sHi;
+
+    const restored = arm64StackRestoreRegs(insn);
+    let rLo = 0;
+    let rHi = 0;
+    for (let k = 0; k < restored.length; k++) {
+      const b = arm64RegBit(restored[k] as string);
+      if (b >= 0 && b < 32) rLo = (rLo | (1 << b)) >>> 0;
+      else if (b >= 32) rHi = (rHi | (1 << (b - 32))) >>> 0;
+    }
+    flatRestLo[fi] = rLo;
+    flatRestHi[fi] = rHi;
+
+    const defs = arm64InsnDefRegs(insn);
+    let dLo = 0;
+    let dHi = 0;
+    for (let k = 0; k < defs.length; k++) {
+      const b = arm64RegBit(defs[k] as string);
+      if (b >= 0 && b < 32) dLo = (dLo | (1 << b)) >>> 0;
+      else if (b >= 32) dHi = (dHi | (1 << (b - 32))) >>> 0;
+    }
+    flatDefLo[fi] = dLo;
+    flatDefHi[fi] = dHi;
+  }
+
+  // Single-pass per-routine forward dataflow over 64-bit register bitmasks `(dirty, saved, blDirty)`:
+  // - `dirty`: registers directly written and not yet restored from a clean stack save (union at joins).
+  // - `saved`: registers whose clean entry value was saved to stack before any direct write or `bl` (intersection at joins).
+  // - `blDirty`: registers potentially clobbered by a returning `bl` and not yet restored from `saved` (union at joins).
+  // Paths ending in noreturn callees (`canReturn === 0`) do not return and contribute nothing to clobbers.
+  const clobberLo = new Uint32Array(numRoutines);
+  const clobberHi = new Uint32Array(numRoutines);
+  const preservedAcrossBlLo = new Uint32Array(numRoutines);
+  const preservedAcrossBlHi = new Uint32Array(numRoutines);
+
+  for (let r = 0; r < numRoutines; r++) {
+    const routine = routines[r] as RoutineInfo;
+    const len = routine.nodes.length;
+    if (len === 0 || canReturn[r] === 0) continue;
+
+    const visited = new Uint8Array(len);
+    const dirtyInLo = new Uint32Array(len);
+    const dirtyInHi = new Uint32Array(len);
+    const savedInLo = new Uint32Array(len);
+    const savedInHi = new Uint32Array(len);
+    const blDirtyInLo = new Uint32Array(len);
+    const blDirtyInHi = new Uint32Array(len);
+    const inQ = new Uint8Array(len);
+    const q: number[] = [0];
+    visited[0] = 1;
+    inQ[0] = 1;
+
+    let outClobLo = 0;
+    let outClobHi = 0;
+    let outNotPresBlLo = 0;
+    let outNotPresBlHi = 0;
+    let qh = 0;
+    while (qh < q.length) {
+      workSteps += 1;
+      if (workSteps > maxWork) {
+        emitBudgetWarning();
+        return;
+      }
+      const u = q[qh] as number;
+      qh += 1;
+      inQ[u] = 0;
+
+      const fi = routine.nodes[u] as number;
+      const rec = flat[fi] as Arm64FlatInsn;
+      let dLo = dirtyInLo[u] as number;
+      let dHi = dirtyInHi[u] as number;
+      let sLo = savedInLo[u] as number;
+      let sHi = savedInHi[u] as number;
+      let bLo = blDirtyInLo[u] as number;
+      let bHi = blDirtyInHi[u] as number;
+
+      // Stack saves record original entry values only for registers not yet dirtied directly or by a `bl`.
+      sLo = (sLo | ((flatSaveLo[fi] as number) & ~dLo & ~bLo)) >>> 0;
+      sHi = (sHi | ((flatSaveHi[fi] as number) & ~dHi & ~bHi)) >>> 0;
+
+      // Direct register writes dirty those registers, except full-width restores of saved entry values.
+      const cleanRestLo = ((flatRestLo[fi] as number) & sLo) >>> 0;
+      const cleanRestHi = ((flatRestHi[fi] as number) & sHi) >>> 0;
+      dLo = ((dLo | (flatDefLo[fi] as number)) & ~cleanRestLo) >>> 0;
+      dHi = ((dHi | (flatDefHi[fi] as number)) & ~cleanRestHi) >>> 0;
+      bLo = (bLo & ~cleanRestLo) >>> 0;
+      bHi = (bHi & ~cleanRestHi) >>> 0;
+
+      // Returning `bl` may clobber any register not subsequently restored from `saved`;
+      // noreturn `bl` terminates the path without returning.
+      const callTarget = routine.callTargets[u] as number;
+      let callStops = false;
+      if (callTarget >= 0) {
+        if (canReturn[callTarget] === 0) {
+          callStops = true;
+        } else {
+          dLo = (dLo | x30MaskLo) >>> 0;
+          bLo = 0xffffffff;
+          bHi = 0xffffffff;
+        }
+      }
+
+      const tailTarget = routine.tailTargets[u] as number;
+      if (
+        rec.insn.opClass === "ret" ||
+        isUnknownTailExit(rec) ||
+        (tailTarget >= 0 && canReturn[tailTarget] === 1)
+      ) {
+        outClobLo = (outClobLo | dLo) >>> 0;
+        outClobHi = (outClobHi | dHi) >>> 0;
+        outNotPresBlLo = (outNotPresBlLo | bLo) >>> 0;
+        outNotPresBlHi = (outNotPresBlHi | bHi) >>> 0;
+      }
+
+      if (callStops) continue;
+
+      const sList = routine.succ[u] as number[];
+      for (let si = 0; si < sList.length; si++) {
+        const v = sList[si] as number;
+        if (visited[v] === 0) {
+          visited[v] = 1;
+          dirtyInLo[v] = dLo;
+          dirtyInHi[v] = dHi;
+          savedInLo[v] = sLo;
+          savedInHi[v] = sHi;
+          blDirtyInLo[v] = bLo;
+          blDirtyInHi[v] = bHi;
+          q.push(v);
+          inQ[v] = 1;
+        } else {
+          const ndLo = ((dirtyInLo[v] as number) | dLo) >>> 0;
+          const ndHi = ((dirtyInHi[v] as number) | dHi) >>> 0;
+          const nsLo = ((savedInLo[v] as number) & sLo) >>> 0;
+          const nsHi = ((savedInHi[v] as number) & sHi) >>> 0;
+          const nbLo = ((blDirtyInLo[v] as number) | bLo) >>> 0;
+          const nbHi = ((blDirtyInHi[v] as number) | bHi) >>> 0;
+          if (
+            ndLo !== (dirtyInLo[v] as number) ||
+            ndHi !== (dirtyInHi[v] as number) ||
+            nsLo !== (savedInLo[v] as number) ||
+            nsHi !== (savedInHi[v] as number) ||
+            nbLo !== (blDirtyInLo[v] as number) ||
+            nbHi !== (blDirtyInHi[v] as number)
+          ) {
+            dirtyInLo[v] = ndLo;
+            dirtyInHi[v] = ndHi;
+            savedInLo[v] = nsLo;
+            savedInHi[v] = nsHi;
+            blDirtyInLo[v] = nbLo;
+            blDirtyInHi[v] = nbHi;
+            if (inQ[v] === 0) {
+              q.push(v);
+              inQ[v] = 1;
+            }
+          }
+        }
+      }
+    }
+
+    clobberLo[r] = outClobLo;
+    clobberHi[r] = outClobHi;
+    preservedAcrossBlLo[r] = (~outNotPresBlLo) >>> 0;
+    preservedAcrossBlHi[r] = (~outNotPresBlHi) >>> 0;
+  }
+
+  // Transitive clobber closure across returning calls and returning tail calls in O(E) worklist steps.
   const propQueue: number[] = [];
   const propInQueue = new Uint8Array(numRoutines);
   for (let r = 0; r < numRoutines; r++) {
+    const routine = routines[r] as RoutineInfo;
     if (
+      canReturn[r] === 1 &&
       ((clobberLo[r] as number) !== 0 || (clobberHi[r] as number) !== 0) &&
-      ((callCallersOf[r] as number[]).length > 0 || (tailCallersOf[r] as number[]).length > 0)
+      (routine.callCallers.length > 0 || routine.tailCallers.length > 0)
     ) {
       propQueue.push(r);
       propInQueue[r] = 1;
@@ -2028,19 +2260,20 @@ function checkArm64CallClobbers(
     propInQueue[calleeR] = 0;
     const cLo = clobberLo[calleeR] as number;
     const cHi = clobberHi[calleeR] as number;
+    const calleeRoutine = routines[calleeR] as RoutineInfo;
 
-    const callCallers = callCallersOf[calleeR] as number[];
-    for (let ci = 0; ci < callCallers.length; ci++) {
+    for (let ci = 0; ci < calleeRoutine.callCallers.length; ci++) {
       workSteps += 1;
       if (workSteps > maxWork) {
         emitBudgetWarning();
         return;
       }
-      const callerR = callCallers[ci] as number;
+      const callerR = calleeRoutine.callCallers[ci] as number;
+      if (canReturn[callerR] === 0) continue;
       const curLo = clobberLo[callerR] as number;
       const curHi = clobberHi[callerR] as number;
-      const nextLo = (curLo | (cLo & ~(preservedLo[callerR] as number))) >>> 0;
-      const nextHi = (curHi | (cHi & ~(preservedHi[callerR] as number))) >>> 0;
+      const nextLo = (curLo | (cLo & ~(preservedAcrossBlLo[callerR] as number))) >>> 0;
+      const nextHi = (curHi | (cHi & ~(preservedAcrossBlHi[callerR] as number))) >>> 0;
       if (nextLo !== curLo || nextHi !== curHi) {
         clobberLo[callerR] = nextLo;
         clobberHi[callerR] = nextHi;
@@ -2051,14 +2284,14 @@ function checkArm64CallClobbers(
       }
     }
 
-    const tailCallers = tailCallersOf[calleeR] as number[];
-    for (let ci = 0; ci < tailCallers.length; ci++) {
+    for (let ci = 0; ci < calleeRoutine.tailCallers.length; ci++) {
       workSteps += 1;
       if (workSteps > maxWork) {
         emitBudgetWarning();
         return;
       }
-      const callerR = tailCallers[ci] as number;
+      const callerR = calleeRoutine.tailCallers[ci] as number;
+      if (canReturn[callerR] === 0) continue;
       const curLo = clobberLo[callerR] as number;
       const curHi = clobberHi[callerR] as number;
       const nextLo = (curLo | cLo) >>> 0;
@@ -2078,22 +2311,8 @@ function checkArm64CallClobbers(
   let totalClobberFindings = 0;
   for (let r = 0; r < numRoutines; r++) {
     const routine = routines[r] as RoutineInfo;
-    const len = routine.end - routine.start;
-    if (len <= 0) continue;
-
-    let routineHasInFileBl = false;
-    for (let i = 0; i < len; i++) {
-      const rec = flat[routine.start + i] as Arm64FlatInsn;
-      if (
-        rec.insn.branchKind === "call" &&
-        rec.absBranchTarget !== null &&
-        entryOffsetToRoutine.has(rec.absBranchTarget)
-      ) {
-        routineHasInFileBl = true;
-        break;
-      }
-    }
-    if (!routineHasInFileBl) continue;
+    const len = routine.nodes.length;
+    if (len <= 0 || !routine.hasInFileBl) continue;
 
     workSteps += len;
     if (workSteps > maxWork) {
@@ -2101,8 +2320,8 @@ function checkArm64CallClobbers(
       return;
     }
 
-    const succ: number[][] = [];
-    const pred: number[][] = [];
+    const succ = routine.succ;
+    const pred = routine.pred;
     const useLo = new Uint32Array(len);
     const useHi = new Uint32Array(len);
     const defLo = new Uint32Array(len);
@@ -2117,9 +2336,8 @@ function checkArm64CallClobbers(
     const defOutHi = new Uint32Array(len);
 
     for (let i = 0; i < len; i++) {
-      succ.push([]);
-      pred.push([]);
-      const rec = flat[routine.start + i] as Arm64FlatInsn;
+      const fi = routine.nodes[i] as number;
+      const rec = flat[fi] as Arm64FlatInsn;
       const uList = arm64InsnUseRegs(rec.insn);
       let uLo = 0;
       let uHi = 0;
@@ -2130,38 +2348,8 @@ function checkArm64CallClobbers(
       }
       useLo[i] = uLo;
       useHi[i] = uHi;
-      const dList = arm64InsnDefRegs(rec.insn);
-      let dLo = 0;
-      let dHi = 0;
-      for (let k = 0; k < dList.length; k++) {
-        const b = arm64RegBit(dList[k] as string);
-        if (b >= 0 && b < 32) dLo = (dLo | (1 << b)) >>> 0;
-        else if (b >= 32) dHi = (dHi | (1 << (b - 32))) >>> 0;
-      }
-      defLo[i] = dLo;
-      defHi[i] = dHi;
-    }
-
-    for (let i = 0; i < len; i++) {
-      const rec = flat[routine.start + i] as Arm64FlatInsn;
-      const bk = rec.insn.branchKind;
-      if (bk === "jmp" || bk === "jcc") {
-        if (rec.absBranchTarget !== null) {
-          const tgtFlat = offsetToFlatIdx.get(rec.absBranchTarget);
-          if (tgtFlat !== undefined && tgtFlat >= routine.start && tgtFlat < routine.end) {
-            const localTgt = tgtFlat - routine.start;
-            (succ[i] as number[]).push(localTgt);
-            (pred[localTgt] as number[]).push(i);
-          }
-        }
-        if (bk === "jcc" && i + 1 < len) {
-          (succ[i] as number[]).push(i + 1);
-          (pred[i + 1] as number[]).push(i);
-        }
-      } else if (!rec.insn.terminates && i + 1 < len) {
-        (succ[i] as number[]).push(i + 1);
-        (pred[i + 1] as number[]).push(i);
-      }
+      defLo[i] = flatDefLo[fi] as number;
+      defHi[i] = flatDefHi[fi] as number;
     }
 
     // Backward liveness worklist over 64-bit masks (leaving `bl` transparent for non-x30 caller registers).
@@ -2238,7 +2426,7 @@ function checkArm64CallClobbers(
       defInLo[i] = inLo;
       defInHi[i] = inHi;
 
-      const rec = flat[routine.start + i] as Arm64FlatInsn;
+      const rec = flat[routine.nodes[i] as number] as Arm64FlatInsn;
       const nextOutLo = rec.insn.branchKind === "call" ? inLo : ((inLo | (defLo[i] as number)) >>> 0);
       const nextOutHi = rec.insn.branchKind === "call" ? inHi : ((inHi | (defHi[i] as number)) >>> 0);
       if (nextOutLo !== (defOutLo[i] as number) || nextOutHi !== (defOutHi[i] as number)) {
@@ -2266,7 +2454,7 @@ function checkArm64CallClobbers(
     for (let u = 0; u < len; u++) {
       const id = scc.sccId[u] as number;
       if (id < 0 || (scc.sccSize[id] as number) <= 1) continue;
-      const nRec = flat[routine.start + u] as Arm64FlatInsn;
+      const nRec = flat[routine.nodes[u] as number] as Arm64FlatInsn;
       const op = nRec.insn.opName;
       if (op === "add" || op === "adds" || op === "sub" || op === "subs") {
         const selfUpdate = ((useLo[u] as number) & (defLo[u] as number)) >>> 0;
@@ -2278,12 +2466,12 @@ function checkArm64CallClobbers(
     let routineFindings = 0;
     let routineOmitted = 0;
     for (let i = 0; i < len; i++) {
-      const rec = flat[routine.start + i] as Arm64FlatInsn;
+      const rec = flat[routine.nodes[i] as number] as Arm64FlatInsn;
       if (rec.insn.branchKind !== "call" || rec.absBranchTarget === null) {
         continue;
       }
       const calleeR = entryOffsetToRoutine.get(rec.absBranchTarget);
-      if (calleeR === undefined) {
+      if (calleeR === undefined || canReturn[calleeR] === 0) {
         continue;
       }
       const liveLo = liveOutLo[i] as number;
@@ -2360,7 +2548,7 @@ function checkArm64CallClobbers(
       }
     }
     if (routineOmitted > 0) {
-      const firstRec = flat[routine.start] as Arm64FlatInsn;
+      const firstRec = flat[routine.entryIdx] as Arm64FlatInsn;
       const routineLabel = truncateDiagText(routine.name, MAX_CALL_CLOBBER_LABEL_CHARS);
       advisories.push({
         severity: "advisory",

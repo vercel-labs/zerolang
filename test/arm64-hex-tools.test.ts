@@ -1196,3 +1196,219 @@ test("zero lint --target linux-aarch64 catches truncated add immediates and ldr 
   assert.equal(hugeRes.ok, true);
   assert.ok(elapsedMs < 1000, `100 KB malformed immediate comment took ${String(elapsedMs)}ms; expected fast linear completion`);
 });
+
+test("zero lint --target linux-aarch64 preserves callee-saved stp/ldp across noreturn tail exits, shrink-wrapped prologues, and out-of-line cold continuations", () => {
+  const dir = makeScratch("zl-arm64-clobber-preserved-");
+
+  // Positive 1: callee saves/restores x19/x20 on returning path and branches to a noreturn exit (`b sys_exit`) on error.
+  const noreturnTail = writeTemp(
+    dir,
+    "noreturn-tail.hex",
+    [
+      "; caller:",
+      "0000: fd 7b be a9 ; stp x29, x30, [sp, #-32]!",
+      "0004: f3 53 01 a9 ; stp x19, x20, [sp, #16]",
+      "0008: 93 00 80 d2 ; movz x19, #4",
+      "000c: 07 00 00 94 ; bl alloc_helper",
+      "0010: e0 03 13 aa ; mov x0, x19",
+      "0014: f3 53 41 a9 ; ldp x19, x20, [sp, #16]",
+      "0018: fd 7b c2 a8 ; ldp x29, x30, [sp], #32",
+      "001c: c0 03 5f d6 ; ret",
+      "; sys_exit:",
+      "0020: a8 0b 80 d2 ; movz x8, #93",
+      "0024: 01 00 00 d4 ; svc #0",
+      "; alloc_helper:",
+      "0028: fd 7b be a9 ; stp x29, x30, [sp, #-32]!",
+      "002c: f3 53 01 a9 ; stp x19, x20, [sp, #16]",
+      "0030: 33 01 80 d2 ; movz x19, #9",
+      "0034: 80 00 00 b4 ; cbz x0, ah_oom",
+      "0038: f3 53 41 a9 ; ldp x19, x20, [sp, #16]",
+      "003c: fd 7b c2 a8 ; ldp x29, x30, [sp], #32",
+      "0040: c0 03 5f d6 ; ret",
+      "; ah_oom:",
+      "0044: f7 ff ff 17 ; b sys_exit",
+      "",
+    ].join("\n"),
+  );
+  const noreturnRes = runCli(["lint", "--target", "linux-aarch64", "--file", noreturnTail]);
+  assert.equal(noreturnRes.status, 0, noreturnRes.stdout + noreturnRes.stderr);
+  assert.equal(parseJsonOut(noreturnRes.stdout).code, "lint-clean");
+
+  // Positive 2: shrink-wrapped callee returns early without touching x19/x20, and saves/restores x19/x20 in slow path.
+  const shrinkWrapped = writeTemp(
+    dir,
+    "shrink-wrapped.hex",
+    [
+      "; caller:",
+      "0000: fd 7b be a9 ; stp x29, x30, [sp, #-32]!",
+      "0004: f3 53 01 a9 ; stp x19, x20, [sp, #16]",
+      "0008: 93 00 80 d2 ; movz x19, #4",
+      "000c: 05 00 00 94 ; bl fast_or_slow",
+      "0010: e0 03 13 aa ; mov x0, x19",
+      "0014: f3 53 41 a9 ; ldp x19, x20, [sp, #16]",
+      "0018: fd 7b c2 a8 ; ldp x29, x30, [sp], #32",
+      "001c: c0 03 5f d6 ; ret",
+      "; fast_or_slow:",
+      "0020: 60 00 00 b5 ; cbnz x0, slow_path",
+      "0024: 00 00 80 d2 ; movz x0, #0",
+      "0028: c0 03 5f d6 ; ret",
+      "; slow_path:",
+      "002c: fd 7b be a9 ; stp x29, x30, [sp, #-32]!",
+      "0030: f3 53 01 a9 ; stp x19, x20, [sp, #16]",
+      "0034: 33 01 80 d2 ; movz x19, #9",
+      "0038: e0 03 13 aa ; mov x0, x19",
+      "003c: f3 53 41 a9 ; ldp x19, x20, [sp, #16]",
+      "0040: fd 7b c2 a8 ; ldp x29, x30, [sp], #32",
+      "0044: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const shrinkRes = runCli(["lint", "--target", "linux-aarch64", "--file", shrinkWrapped]);
+  assert.equal(shrinkRes.status, 0, shrinkRes.stdout + shrinkRes.stderr);
+  assert.equal(parseJsonOut(shrinkRes.stdout).code, "lint-clean");
+
+  // Positive 3: callee branches out-of-line across a data span into a cold block that jumps back to its restoring epilogue.
+  const outOfLine = writeTemp(
+    dir,
+    "out-of-line-cold.hex",
+    [
+      "; caller:",
+      "0000: fd 7b be a9 ; stp x29, x30, [sp, #-32]!",
+      "0004: f3 53 01 a9 ; stp x19, x20, [sp, #16]",
+      "0008: 93 00 80 d2 ; movz x19, #4",
+      "000c: 05 00 00 94 ; bl split_helper",
+      "0010: e0 03 13 aa ; mov x0, x19",
+      "0014: f3 53 41 a9 ; ldp x19, x20, [sp, #16]",
+      "0018: fd 7b c2 a8 ; ldp x29, x30, [sp], #32",
+      "001c: c0 03 5f d6 ; ret",
+      "; split_helper:",
+      "0020: fd 7b be a9 ; stp x29, x30, [sp, #-32]!",
+      "0024: f3 53 01 a9 ; stp x19, x20, [sp, #16]",
+      "0028: 07 00 00 14 ; b cold_body",
+      "; sh_done:",
+      "002c: f3 53 41 a9 ; ldp x19, x20, [sp, #16]",
+      "0030: fd 7b c2 a8 ; ldp x29, x30, [sp], #32",
+      "0034: c0 03 5f d6 ; ret",
+      "; data:",
+      "0038: 00 00 20 d4 00 00 20 d4 00 00 20 d4",
+      "; code:",
+      "; cold_body:",
+      "0044: 33 01 80 d2 ; movz x19, #9",
+      "0048: f9 ff ff 17 ; b sh_done",
+      "",
+    ].join("\n"),
+  );
+  const oolRes = runCli(["lint", "--target", "linux-aarch64", "--file", outOfLine]);
+  assert.equal(oolRes.status, 0, oolRes.stdout + oolRes.stderr);
+  assert.equal(parseJsonOut(oolRes.stdout).code, "lint-clean");
+
+  // Negative: modifying x19 before saving it in a shrink-wrapped slow path still reports call-clobbered-reg.
+  const dirtyBeforeSave = writeTemp(
+    dir,
+    "dirty-before-save.hex",
+    [
+      "; caller:",
+      "0000: fd 7b be a9 ; stp x29, x30, [sp, #-32]!",
+      "0004: f3 53 01 a9 ; stp x19, x20, [sp, #16]",
+      "0008: 93 00 80 d2 ; movz x19, #4",
+      "000c: 05 00 00 94 ; bl bad_helper",
+      "0010: e0 03 13 aa ; mov x0, x19",
+      "0014: f3 53 41 a9 ; ldp x19, x20, [sp, #16]",
+      "0018: fd 7b c2 a8 ; ldp x29, x30, [sp], #32",
+      "001c: c0 03 5f d6 ; ret",
+      "; bad_helper:",
+      "0020: 33 01 80 d2 ; movz x19, #9",
+      "0024: fd 7b be a9 ; stp x29, x30, [sp, #-32]!",
+      "0028: f3 53 01 a9 ; stp x19, x20, [sp, #16]",
+      "002c: f3 53 41 a9 ; ldp x19, x20, [sp, #16]",
+      "0030: fd 7b c2 a8 ; ldp x29, x30, [sp], #32",
+      "0034: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const dirtyRes = runCli(["lint", "--target", "linux-aarch64", "--file", dirtyBeforeSave]);
+  assert.equal(dirtyRes.status, 1, dirtyRes.stdout + dirtyRes.stderr);
+  assert.equal(parseJsonOut(dirtyRes.stdout).code, "call-clobbered-reg");
+  assert.match(String(parseJsonOut(dirtyRes.stdout).message), /bl bad_helper clobbers callee-saved x19/);
+
+  // Negative: separately exported routine with no in-file callers is still checked for bl clobbers.
+  const exportedUncalled = writeTemp(
+    dir,
+    "exported-uncalled.hex",
+    [
+      "; first_export:",
+      "0000: 00 00 80 d2 ; movz x0, #0",
+      "0004: c0 03 5f d6 ; ret",
+      "; helper:",
+      "0008: 29 01 80 d2 ; movz x9, #9",
+      "000c: c0 03 5f d6 ; ret",
+      "; second_export:",
+      "0010: fd 7b bf a9 ; stp x29, x30, [sp, #-16]!",
+      "0014: 29 00 80 d2 ; movz x9, #1",
+      "0018: fc ff ff 97 ; bl helper",
+      "001c: e0 03 09 aa ; mov x0, x9",
+      "0020: fd 7b c1 a8 ; ldp x29, x30, [sp], #16",
+      "0024: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const expRes = runCli(["lint", "--target", "linux-aarch64", "--file", exportedUncalled]);
+  assert.equal(expRes.status, 1, expRes.stdout + expRes.stderr);
+  assert.equal(parseJsonOut(expRes.stdout).code, "call-clobbered-reg");
+  assert.match(String(parseJsonOut(expRes.stdout).message), /bl helper clobbers caller-saved x9/);
+
+  // Negative: callee ending in an indirect tail jump (`br x16`) is treated as returning, so clobbers are flagged.
+  const indirectTail = writeTemp(
+    dir,
+    "indirect-tail-br.hex",
+    [
+      "; caller:",
+      "0000: fd 7b be a9 ; stp x29, x30, [sp, #-32]!",
+      "0004: f3 53 01 a9 ; stp x19, x20, [sp, #16]",
+      "0008: 93 00 80 d2 ; movz x19, #4",
+      "000c: 05 00 00 94 ; bl tail_br_callee",
+      "0010: e0 03 13 aa ; mov x0, x19",
+      "0014: f3 53 41 a9 ; ldp x19, x20, [sp, #16]",
+      "0018: fd 7b c2 a8 ; ldp x29, x30, [sp], #32",
+      "001c: c0 03 5f d6 ; ret",
+      "; tail_br_callee:",
+      "0020: 33 01 80 d2 ; movz x19, #9",
+      "0024: 00 02 1f d6 ; br x16",
+      "",
+    ].join("\n"),
+  );
+  const brRes = runCli(["lint", "--target", "linux-aarch64", "--file", indirectTail]);
+  assert.equal(brRes.status, 1, brRes.stdout + brRes.stderr);
+  assert.equal(parseJsonOut(brRes.stdout).code, "call-clobbered-reg");
+  assert.match(String(parseJsonOut(brRes.stdout).message), /bl tail_br_callee clobbers callee-saved x19/);
+
+  // Negative: branching directly to `svc #0` bypasses the preceding `movz x8, #93`, so the syscall can return and clobbers must be reported.
+  const bypassedMovzSvc = writeTemp(
+    dir,
+    "bypassed-movz-svc.hex",
+    [
+      "; caller:",
+      "0000: fd 7b be a9 ; stp x29, x30, [sp, #-32]!",
+      "0004: f3 53 01 a9 ; stp x19, x20, [sp, #16]",
+      "0008: 93 00 80 d2 ; movz x19, #4",
+      "000c: 05 00 00 94 ; bl sneaky_svc",
+      "0010: e0 03 13 aa ; mov x0, x19",
+      "0014: f3 53 41 a9 ; ldp x19, x20, [sp, #16]",
+      "0018: fd 7b c2 a8 ; ldp x29, x30, [sp], #32",
+      "001c: c0 03 5f d6 ; ret",
+      "; sneaky_svc:",
+      "0020: 33 01 80 d2 ; movz x19, #9",
+      "0024: 08 08 80 d2 ; movz x8, #64",
+      "0028: 02 00 00 14 ; b do_svc",
+      "002c: a8 0b 80 d2 ; movz x8, #93",
+      "; do_svc:",
+      "0030: 01 00 00 d4 ; svc #0",
+      "0034: c0 03 5f d6 ; ret",
+      "",
+    ].join("\n"),
+  );
+  const bypassRes = runCli(["lint", "--target", "linux-aarch64", "--file", bypassedMovzSvc]);
+  assert.equal(bypassRes.status, 1, bypassRes.stdout + bypassRes.stderr);
+  assert.equal(parseJsonOut(bypassRes.stdout).code, "call-clobbered-reg");
+  assert.match(String(parseJsonOut(bypassRes.stdout).message), /bl sneaky_svc clobbers callee-saved x19/);
+});
