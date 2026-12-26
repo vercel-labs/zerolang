@@ -297,6 +297,43 @@ test("standalone verify-elf fails closed on undeclared syscalls, forbidden sysca
       runCli(["verify-elf", "--elf", x64Elf, "--allow-syscalls", "socket", "--scope", "entry"]).status,
       2,
     );
+
+    // 12. Security regression: with no --allow-syscalls (default verify profile), a forged return
+    //     that redirects `ret` onto `int 0x80` (`cd 80`) hidden inside a `mov` immediate must fail closed!
+    //     00: mov eax, 0x80cd9090 (b8 90 90 cd 80) -> `cd 80` at +3
+    //     05: mov ebx, 0x401003   (bb 03 10 40 00) -> address of hidden `int 0x80`
+    //     0a: push rbx            (53)             -> forge return address on stack (allowed in leaf profile)
+    //     0b: ret                 (c3)
+    const forgedRetCode = [
+      0xb8, 0x90, 0x90, 0xcd, 0x80,
+      0xbb, 0x03, 0x10, 0x40, 0x00,
+      0x53,
+      0xc3,
+    ];
+    const forgedRetElf = join(dir, "forged-ret-int80.elf");
+    writeFileSync(forgedRetElf, Buffer.from(buildStandaloneElf64({ machine: 62, code: forgedRetCode })));
+    const forgedRetRes = runCli(["verify-elf", "--elf", forgedRetElf]);
+    assert.equal(forgedRetRes.status, 1, `forged return onto hidden int 0x80 must fail closed: ${forgedRetRes.stdout}${forgedRetRes.stderr}`);
+    const forgedRetReport = JSON.parse(forgedRetRes.stdout) as { ok: boolean; code: string; message: string };
+    assert.equal(forgedRetReport.ok, false);
+    assert.equal(forgedRetReport.code, "elf-syscall");
+    assert.match(forgedRetReport.message, /uncontrolled return/);
+
+    //     12b. Stack-slot overwrite `mov [rsp], rcx; ret` targeting hidden `int 0x80` without --allow-syscalls also fails closed.
+    const forgedOverwriteCode = [
+      0xb8, 0x90, 0x90, 0xcd, 0x80, // 00: mov eax, 0x80cd9090 (`cd 80` at +3)
+      0xb9, 0x03, 0x10, 0x40, 0x00, // 05: mov ecx, 0x401003
+      0x48, 0x89, 0x0c, 0x24,       // 0a: mov [rsp], rcx
+      0xc3,                         // 0e: ret
+    ];
+    const forgedOverwriteElf = join(dir, "forged-overwrite-int80.elf");
+    writeFileSync(forgedOverwriteElf, Buffer.from(buildStandaloneElf64({ machine: 62, code: forgedOverwriteCode })));
+    const forgedOverwriteRes = runCli(["verify-elf", "--elf", forgedOverwriteElf]);
+    assert.equal(forgedOverwriteRes.status, 1, `forged [rsp] overwrite + ret must fail closed: ${forgedOverwriteRes.stdout}${forgedOverwriteRes.stderr}`);
+    const forgedOverwriteReport = JSON.parse(forgedOverwriteRes.stdout) as { ok: boolean; code: string; message: string };
+    assert.equal(forgedOverwriteReport.ok, false);
+    assert.equal(forgedOverwriteReport.code, "elf-syscall");
+    assert.match(forgedOverwriteReport.message, /uncontrolled return/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

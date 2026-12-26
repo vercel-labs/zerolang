@@ -18,12 +18,19 @@ import { parseJson } from "../../src/catalog/json.ts";
 import { validateContract, type RoutineContract } from "../../src/catalog/schema.ts";
 import {
   FUNC_V2_PROFILE,
+  FUNC_V3_PROFILE,
   LEAF_PROFILE,
   SIMD_PROFILE,
   profileById,
   verifyLeafWithStates,
   type LeafProfile,
 } from "../../src/verify/index.ts";
+import {
+  X64_DOITM_V2_LIST_REVISION,
+  assumedCpuFeatureForModel,
+  doitmListRevisionForModel,
+  lookupX64Latency,
+} from "../../src/experimental/prove/side-channel/tables-x64.ts";
 import {
   evaluateCasesJson,
   formatSpecInfix,
@@ -1402,4 +1409,235 @@ test("security regression: AVX-512 masked memory access with secret opmask k1 is
     avx512Profile,
   );
   assert.equal(rPublic.ok, true, rPublic.ok ? "" : `public opmask should prove: ${rPublic.code}: ${rPublic.message}`);
+});
+
+test("x86_64-doitm-v2 proves bswap constant-time while doitm-v1 stays frozen and unknown models fail closed", () => {
+  // Secret 64-bit value in rdi -> `mov rax, rdi; bswap rax; xor edi, edi; ret`
+  const bytes = [0x48, 0x89, 0xf8, 0x48, 0x0f, 0xc8, 0x31, 0xff, 0xc3];
+  const contractJson = makeContract({
+    bytes,
+    profile: "zerolang-func-v3",
+    sideEffect: "pure",
+    params: [{ reg: "rdi", name: "x", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+    returns: [{ reg: "rax", name: "out", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_u64" }],
+    clobbers: ["rax", "rdi", "flags"],
+    preserves: ["rbx", "rbp", "r12", "r13", "r14", "r15"],
+  });
+  const cParsed = parseJson(contractJson);
+  assert.equal(cParsed.ok, true);
+  if (!cParsed.ok) return;
+  const cVal = validateContract(cParsed.value);
+  assert.equal(cVal.ok, true, cVal.ok ? "" : JSON.stringify(cVal.errors));
+  if (!cVal.ok) return;
+
+  const verified = verifyLeafWithStates(bytes, FUNC_V3_PROFILE, null, cVal.value);
+  assert.equal(verified.ok, true, verified.result.message);
+  if (!verified.ok) return;
+
+  const specRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: {
+        params: [{ name: "x", scope: "value" }],
+        returns: [{ name: "out", classification: "declassified", reason: "byte-swapped ciphertext output" }],
+        erase: { memory: [] },
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    contractJson,
+  );
+  assert.equal(specRes.ok, true, specRes.ok ? "" : specRes.message);
+  if (!specRes.ok) return;
+
+  // Frozen v1 models refuse `bswap` (absent from doitm-v1 / no-mul-v1).
+  const v1Res = verifySideChannelX64(verified.insns, verified.states, specRes.spec, cVal.value, null, FUNC_V3_PROFILE, "x86_64-doitm-v1");
+  assert.equal(v1Res.ok, false);
+  if (!v1Res.ok) assert.equal(v1Res.code, "ct-unclassified-insn");
+
+  // `x86_64-doitm-v2` (Intel ID 768547, rev 2026-02-23) proves secret `bswap` constant-time
+  // when the return is explicitly declassified, AND preserves secret taint through `bswap` so
+  // a public return fails closed with `ct-secret-return-leak` (both 64-bit and 32-bit forms).
+  const v2Res = verifySideChannelX64(verified.insns, verified.states, specRes.spec, cVal.value, null, FUNC_V3_PROFILE, "x86_64-doitm-v2");
+  assert.equal(v2Res.ok, true, v2Res.ok ? "" : `${v2Res.code}: ${v2Res.message}`);
+  if (v2Res.ok) {
+    assert.equal(v2Res.model, "x86_64-doitm-v2");
+    assert.equal(v2Res.doitmListRevision, X64_DOITM_V2_LIST_REVISION);
+    assert.notEqual(v2Res.latencyTableSha256, latencyTableSha256("x86_64-doitm-v1"));
+  }
+
+  const publicRetSpecRes = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: {
+        params: [{ name: "x", scope: "value" }],
+        returns: [{ name: "out", classification: "public" }],
+        erase: { memory: [] },
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    contractJson,
+  );
+  assert.equal(publicRetSpecRes.ok, true, publicRetSpecRes.ok ? "" : publicRetSpecRes.message);
+  if (!publicRetSpecRes.ok) return;
+  const leak64 = verifySideChannelX64(verified.insns, verified.states, publicRetSpecRes.spec, cVal.value, null, FUNC_V3_PROFILE, "x86_64-doitm-v2");
+  assert.equal(leak64.ok, false, "64-bit bswap must preserve secret taint and refuse public return");
+  if (!leak64.ok) assert.equal(leak64.code, "ct-secret-return-leak");
+
+  // 32-bit `mov eax, edi; bswap eax; xor edi, edi; ret` must also preserve secret taint.
+  const bytes32 = [0x89, 0xf8, 0x0f, 0xc8, 0x31, 0xff, 0xc3];
+  const contract32Json = makeContract({
+    bytes: bytes32,
+    profile: "zerolang-func-v3",
+    sideEffect: "pure",
+    params: [{ reg: "rdi", name: "x", kind: "int", width: 32, signed: false, min: 0, max: "profile.max_tracked" }],
+    returns: [{ reg: "rax", name: "out", kind: "int", width: 32, signed: false, min: 0, max: "profile.max_tracked" }],
+    clobbers: ["rax", "rdi", "flags"],
+    preserves: ["rbx", "rbp", "r12", "r13", "r14", "r15"],
+  });
+  const c32Parsed = parseJson(contract32Json);
+  assert.equal(c32Parsed.ok, true);
+  if (!c32Parsed.ok) return;
+  const c32Val = validateContract(c32Parsed.value);
+  assert.equal(c32Val.ok, true);
+  if (!c32Val.ok) return;
+  const v32 = verifyLeafWithStates(bytes32, FUNC_V3_PROFILE, null, c32Val.value);
+  assert.equal(v32.ok, true, v32.result.message);
+  if (!v32.ok) return;
+  const pubSpec32 = parseAndValidateSpec(
+    JSON.stringify({
+      schema: "zerolang-spec-v1",
+      secrets: {
+        params: [{ name: "x", scope: "value" }],
+        returns: [{ name: "out", classification: "public" }],
+        erase: { memory: [] },
+      },
+      requires: [],
+      ensures: [{ op: "lit", sort: "bool", v: true }],
+    }),
+    contract32Json,
+  );
+  assert.equal(pubSpec32.ok, true);
+  if (!pubSpec32.ok) return;
+  const leak32 = verifySideChannelX64(v32.insns, v32.states, pubSpec32.spec, c32Val.value, null, FUNC_V3_PROFILE, "x86_64-doitm-v2");
+  assert.equal(leak32.ok, false, "32-bit bswap must preserve secret taint and refuse public return");
+  if (!leak32.ok) assert.equal(leak32.code, "ct-secret-return-leak");
+
+  // Spot-check Intel ID 768547 classifications: DOIT ops are fixed_all/fixed_public_ctrl; non-DOIT ops stay variable.
+  const mk = (opClass: string, opName: string, isMem: boolean = false) =>
+    ({
+      ...verified.insns![1]!,
+      opClass,
+      opName,
+      memAccess: isMem ? [{ kind: "read" as const, base: "rdi", index: null, scale: 1, disp: 0, width: 8, ripRelative: false }] : [],
+    });
+  assert.equal(lookupX64Latency(mk("adc", "adc"), "x86_64-doitm-v2"), "fixed_all");
+  assert.equal(lookupX64Latency(mk("adc", "adc"), "x86_64-doitm-v1"), null);
+  assert.equal(lookupX64Latency(mk("sbb", "sbb"), "x86_64-doitm-v2"), "fixed_all");
+  assert.equal(lookupX64Latency(mk("sbb", "sbb"), "x86_64-doitm-v1"), null);
+  assert.equal(lookupX64Latency(mk("adx", "adcx"), "x86_64-doitm-v2"), "fixed_all");
+  assert.equal(lookupX64Latency(mk("bmi", "mulx"), "x86_64-doitm-v2"), "fixed_all");
+  assert.equal(lookupX64Latency(mk("bmi", "rorx"), "x86_64-doitm-v2"), "fixed_all");
+  assert.equal(lookupX64Latency(mk("bmi", "shrx"), "x86_64-doitm-v2"), "fixed_public_ctrl");
+  assert.equal(lookupX64Latency(mk("bmi", "sarx"), "x86_64-doitm-v2"), "variable");
+  assert.equal(lookupX64Latency(mk("bmi", "pdep"), "x86_64-doitm-v2"), "variable");
+  assert.equal(lookupX64Latency(mk("bmi", "pext"), "x86_64-doitm-v2"), "variable");
+  assert.equal(lookupX64Latency(mk("bittest", "bt", false), "x86_64-doitm-v2"), "fixed_all");
+  assert.equal(lookupX64Latency(mk("bittest", "bt", true), "x86_64-doitm-v2"), "variable");
+  assert.equal(lookupX64Latency(mk("crypto", "aesenc"), "x86_64-doitm-v2"), "fixed_all");
+  assert.equal(lookupX64Latency(mk("crypto", "pclmulqdq"), "x86_64-doitm-v2"), "fixed_all");
+  assert.equal(lookupX64Latency(mk("crypto", "sha256rnds2"), "x86_64-doitm-v2"), "fixed_all");
+
+  // Exhaustive dispatch fails closed on wrong-arch or unknown models (no silent fallback to no-mul).
+  const badModel = "aarch64-dit-v1" as CtModelId;
+  assert.throws(() => lookupX64Latency(verified.insns![1]!, badModel));
+  assert.throws(() => assumedCpuFeatureForModel(badModel));
+  assert.throws(() => doitmListRevisionForModel(badModel));
+  assert.throws(() => latencyTableSha256(badModel));
+});
+
+test("x86-64 adc/sbb and register-only bt/bts/btr/btc under x86_64-doitm-v2: CF taint, sbb self-non-clear, and bt upper-32 preservation", () => {
+  const hex = (s: string): number[] => s.trim().split(/\s+/).map((x) => parseInt(x, 16));
+  const runFuncV3Ct = (
+    codeHex: string,
+    retClass: "public" | "secret",
+    model: CtModelId,
+  ) => {
+    const bytes = hex(codeHex);
+    const ver = verifyLeafWithStates(bytes, FUNC_V3_PROFILE);
+    assert.equal(ver.ok, true, ver.result.code + ": " + ver.result.message);
+    if (!ver.ok) throw new Error("unreachable");
+    const cJson = makeContract({
+      bytes,
+      profile: "zerolang-func-v3",
+      sideEffect: "pure",
+      params: [
+        { reg: "rdi", name: "sec", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+        { reg: "rsi", name: "pub", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_input_bytes" },
+      ],
+      returns: [{ reg: "rax", name: "r", kind: "int", width: 64, signed: false, min: 0, max: "profile.max_tracked" }],
+      clobbers: ["rax", "rcx", "rdx", "rdi", "rsi", "flags"],
+      preserves: ["rbx", "rbp", "rsp", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"],
+    });
+    const parsedC = parseJson(cJson);
+    assert.equal(parsedC.ok, true);
+    if (!parsedC.ok) throw new Error("unreachable");
+    const cVal = validateContract(parsedC.value);
+    assert.equal(cVal.ok, true, cVal.ok ? "" : JSON.stringify(cVal.errors));
+    if (!cVal.ok) throw new Error("unreachable");
+    const sp = parseAndValidateSpec(
+      JSON.stringify({
+        schema: "zerolang-spec-v1",
+        secrets: {
+          params: [{ name: "sec", scope: "value" }],
+          returns: [{ name: "r", classification: retClass }],
+          erase: {},
+        },
+        requires: [],
+        ensures: [{ op: "lit", sort: "bool", v: true }],
+      }),
+      cJson,
+    );
+    assert.equal(sp.ok, true, sp.ok ? "" : sp.message);
+    if (!sp.ok) throw new Error("unreachable");
+    return verifySideChannelX64(ver.insns, ver.states, sp.spec, cVal.value, null, FUNC_V3_PROFILE, model);
+  };
+
+  // 1. Positive: `mov rax, rsi; add rdi, rsi; adc rax, rsi; xor edi, edi; sub edx, edx; ret`
+  //    Passes under `x86_64-doitm-v2` (secret return), stays refused under frozen `doitm-v1` and `no-mul-v1`!
+  const adcGoodHex = "48 89 f0 48 01 f7 48 11 f0 31 ff 29 d2 c3";
+  const okV2 = runFuncV3Ct(adcGoodHex, "secret", "x86_64-doitm-v2");
+  assert.equal(okV2.ok, true, okV2.ok ? "" : `${okV2.code}: ${okV2.message}`);
+  const badV1 = runFuncV3Ct(adcGoodHex, "secret", "x86_64-doitm-v1");
+  assert.equal(badV1.ok, false);
+  if (!badV1.ok) assert.equal(badV1.code, "ct-unclassified-insn");
+  const badNoMul = runFuncV3Ct(adcGoodHex, "secret", "x86_64-no-mul-v1");
+  assert.equal(badNoMul.ok, false);
+  if (!badNoMul.ok) assert.equal(badNoMul.code, "ct-unclassified-insn");
+
+  // 2. Negative (CF carry-in secret leak): `xor eax, eax; add rdi, rsi; adc rax, 0; xor edi, edi; sub edx, edx; ret`
+  const cfLeak = runFuncV3Ct("31 c0 48 01 f7 48 83 d0 00 31 ff 29 d2 c3", "public", "x86_64-doitm-v2");
+  assert.equal(cfLeak.ok, false, "adc must propagate secret CF taint into public return rax");
+  if (!cfLeak.ok) assert.equal(cfLeak.code, "ct-secret-return-leak");
+
+  // 3. Negative (`sbb rax, rax` is NOT self-clear because it reads CF!):
+  const sbbSelfLeak = runFuncV3Ct("48 01 f7 48 19 c0 31 ff 29 d2 c3", "public", "x86_64-doitm-v2");
+  assert.equal(sbbSelfLeak.ok, false, "sbb rax, rax must NOT clear secret CF taint");
+  if (!sbbSelfLeak.ok) assert.equal(sbbSelfLeak.code, "ct-secret-return-leak");
+
+  // 4. Negative (`bt` secret bit into `jc` branch): `bt rdi, rsi; jc +5; xor eax, eax; ret; mov eax, 1; ret`
+  const btBranch = runFuncV3Ct("48 0f a3 f7 72 03 31 c0 c3 b8 01 00 00 00 c3", "public", "x86_64-doitm-v2");
+  assert.equal(btBranch.ok, false, "bt on secret operand followed by jc must fail with ct-secret-branch");
+  if (!btBranch.ok) assert.equal(btBranch.code, "ct-secret-branch");
+
+  // 5. Negative (`bt eax, 0` MUST NOT zero upper-32 secret taint in `rax` because `bt` does not write dstReg!):
+  //    `mov rax, rdi; xor edi, edi; bt eax, 0; sub edx, edx; ret` (public return rax -> MUST FAIL!)
+  const btUpperLeak = runFuncV3Ct("48 89 f8 31 ff 0f ba e0 00 29 d2 c3", "public", "x86_64-doitm-v2");
+  assert.equal(btUpperLeak.ok, false, "bt eax, 0 must NOT clear secret taint in rax");
+  if (!btUpperLeak.ok) assert.equal(btUpperLeak.code, "ct-secret-return-leak");
+
+  // 6. Positive: register-only `bts`/`btr`/`btc` with secret operands and secret return passes under `x86_64-doitm-v2`!
+  const btModifyOk = runFuncV3Ct("48 89 f8 48 0f ab f0 48 0f b3 f0 48 0f ba f8 03 31 ff 29 d2 c3", "secret", "x86_64-doitm-v2");
+  assert.equal(btModifyOk.ok, true, btModifyOk.ok ? "" : `${btModifyOk.code}: ${btModifyOk.message}`);
 });

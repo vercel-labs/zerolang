@@ -1,0 +1,144 @@
+{
+  "schema": "zerolang-wasm-cases-v1",
+  "cases": [
+    {
+      "name": "empty",
+      "mem_writes": [],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:0"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "short_7",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "01020304050607"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:7"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "zero_8",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i64:0"
+        }
+      ]
+    },
+    {
+      "name": "seq_8",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0102030405060708"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i64:72623859790382856"
+        }
+      ]
+    },
+    {
+      "name": "deadbeef_extra",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "deadbeefcafebabeff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:9"
+          ],
+          "expected": "i64:-2401053089206453570"
+        }
+      ]
+    },
+    {
+      "name": "max_u64",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "ffffffffffffffff"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i64:-1"
+        }
+      ]
+    },
+    {
+      "name": "one_lsb",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "0000000000000001"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i64:1"
+        }
+      ]
+    },
+    {
+      "name": "msb_bit",
+      "mem_writes": [
+        {
+          "offset": 16,
+          "hex": "8000000000000000"
+        }
+      ],
+      "steps": [
+        {
+          "args": [
+            "i32:16",
+            "i32:8"
+          ],
+          "expected": "i64:-9223372036854775808"
+        }
+      ]
+    }
+  ]
+}

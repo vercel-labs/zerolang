@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "geom/mesh_aabb",
+  "version": "0.0.0",
+  "files": {
+    "contract.json": "sha256:62714c5d6b751f3204b85be979ff604cc430e6e008d75b9aab6ee3e949ca4f54",
+    "intent.md": "sha256:72e69b87236c72f59d22f84ac117a0f1fb2ce015391b90128e71ddc10ecc0950",
+    "tests/public.json": "sha256:c100f10f90987c3085cbd3fd7c8fc988c8977727880c07bfb3997911d7b3c393",
+    "x86_64/code.hex": "sha256:f2d42e1865c29957705db5a7422926d15a38864ec64a851aec92e3986e17658f",
+    "x86_64/convention.md": "sha256:4b56e1ef7b9d829f1657051066d7f6b590397f11e63924b651aeddf89cbb43de",
+    "x86_64/proof-card.md": "sha256:7daddfa6378c465b5df6bb79009a8965bdfc5559060956bd6d7de8df3118a5e4"
+  },
+  "bundle_digest": "sha256:a56460785adef4a48d36b838684ccc9c84f69dbeda02d8edf58d0462df2588a1",
+  "tests_digest": "sha256:c6950299696e6e27955dba0060d67782511d9efbf980efa18e191daf83f1e012"
+}

@@ -78,7 +78,13 @@ import {
   type WasmCalleeSpec,
   type WasmMemorySubRegion,
 } from "./wasm/verify-leaf.ts";
+import {
+  MAX_HOST_IMPORTS_FILE_BYTES,
+  parseBrowserHostImportsJson,
+  type BrowserHostImportSpec,
+} from "./wasm/host-imports.ts";
 import { validateWasmModuleBytes } from "./wasm/validate.ts";
+import { isWasiCapabilityGrant, type WasiCapabilityGrant } from "./wasm/wasi.ts";
 import {
   MAX_FOREIGN_ELF_BYTES,
   buildSymbolSubjectAndProvenance,
@@ -585,8 +591,8 @@ function verifyCommand(args: readonly string[]): number {
       }
       const known =
         arch.id === "linux-aarch64"
-          ? "zerolang-leaf-arm64-v1, zerolang-neon-arm64-v1"
-          : "zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1, zerolang-avx2-v1, zerolang-avx512-v1";
+          ? "zerolang-leaf-arm64-v1, zerolang-func-arm64-v2, zerolang-neon-arm64-v1"
+          : "zerolang-leaf-v1, zerolang-func-v2, zerolang-func-v3, zerolang-simd-v1, zerolang-module-v1, zerolang-avx2-v1, zerolang-avx512-v1";
       return usageError(`unknown profile "${profileArg}"; known profiles are ${known}`);
     }
     profile = resolved;
@@ -1066,7 +1072,7 @@ function readElfFileBounded(path: string): ElfFileRead {
 
 const MAX_ELF_HEX_SOURCE_BYTES = 4 * MAX_IMAGE_BYTES;
 const MAX_INDIRECT_TARGETS = 1024;
-const ELF_HEX_OPEN_FLAGS: number = ELF_OPEN_FLAGS | (typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0);
+const ELF_HEX_OPEN_FLAGS: number = ELF_OPEN_FLAGS | (process.platform === "win32" ? 0 : constants.O_NOFOLLOW);
 
 function readHexFileBoundedForElf(
   path: string,
@@ -1509,6 +1515,8 @@ function traceWasmCommand(args: readonly string[]): number {
   let abortOnTrap = false;
   let mainThreadNoWait = false;
   let fixtureDir: string | null = null;
+  let outputDir: string | null = null;
+  const wasiGrants: WasiCapabilityGrant[] = [];
   const wasiArgv: string[] = [];
   let wasiTestSeed: number | null = null;
 
@@ -1688,6 +1696,22 @@ function traceWasmCommand(args: readonly string[]): number {
       const v = takeVal();
       if (v === null) return usageError("trace: --fixture-dir requires a directory path");
       fixtureDir = v;
+    } else if (flag === "--output-dir") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --output-dir requires a directory path");
+      outputDir = v;
+    } else if (flag === "--wasi-grant") {
+      const v = takeVal();
+      if (v === null) return usageError("trace: --wasi-grant requires fs-write or poll");
+      const parts = v.split(",");
+      for (let gi = 0; gi < parts.length; gi++) {
+        const g = parts[gi]!.trim();
+        if (g.length === 0) continue;
+        if (!isWasiCapabilityGrant(g)) {
+          return usageError(`trace: unknown --wasi-grant "${g}" (expected fs-write or poll)`);
+        }
+        if (wasiGrants.indexOf(g) < 0) wasiGrants.push(g);
+      }
     } else if (flag === "--argv") {
       const v = takeVal();
       if (v === null) return usageError("trace: --argv requires a string value");
@@ -1841,6 +1865,8 @@ function traceWasmCommand(args: readonly string[]): number {
     recordMemoryEvents,
     stackTop,
     fixtureDir,
+    outputDir,
+    wasiGrants: wasiGrants.length > 0 ? wasiGrants : undefined,
     argv: wasiArgv.length > 0 ? ["program", ...wasiArgv] : undefined,
     wasiTestSeed,
   });
@@ -1975,6 +2001,8 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   const memPagesArg = flagValue(args, "--memory-pages");
   const assumeLeafAbi = args.includes("--assume-leaf-abi");
   const workerOnly = args.includes("--worker-only");
+  const allowBoundedMemoryGrow = args.includes("--allow-bounded-memory-grow");
+  const hostImportsFile = flagValue(args, "--host-imports-file");
   const ptrAlignArg = flagValue(args, "--ptr-align");
 
   let sources = 0;
@@ -2005,6 +2033,21 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
   if (subRegionsRes.ok === false) return subRegionsRes.status;
   const memorySubRegions = subRegionsRes.regions;
 
+  let hostImports: readonly BrowserHostImportSpec[] | undefined = undefined;
+  if (hostImportsFile !== null) {
+    const read = readRegularTextFileBounded(hostImportsFile, MAX_HOST_IMPORTS_FILE_BYTES);
+    if (read.ok === false) {
+      return usageError(
+        read.kind === "too-large"
+          ? `${hostImportsFile} exceeds host-imports file size cap`
+          : `cannot read --host-imports-file ${hostImportsFile}: ${read.detail}`,
+      );
+    }
+    const parsedHi = parseBrowserHostImportsJson(read.text, isWasm64);
+    if (parsedHi.ok === false) return usageError(`${hostImportsFile}: ${parsedHi.message}`);
+    hostImports = parsedHi.imports;
+  }
+
   const builtModuleOpts = buildWasmModuleVerifyOptions({
     profile,
     funcSelector: funcArg,
@@ -2012,6 +2055,8 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     assumeLeafAbi,
     ptrAlignArg,
     workerOnly,
+    allowBoundedMemoryGrow,
+    hostImports,
   });
   if (builtModuleOpts.ok === false) return usageError(builtModuleOpts.message);
 
@@ -2102,6 +2147,7 @@ function verifyWasmLeafCommand(args: readonly string[]): number {
     memoryPages,
     memorySubRegions,
     callContext,
+    allowBoundedMemoryGrow,
   });
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   return result.ok ? EXIT_OK : EXIT_REJECTED;
@@ -2115,6 +2161,8 @@ function validateWasmCommand(args: readonly string[]): number {
   const profileArg = flagValue(args, "--profile");
   const requirePadded = args.includes("--require-padded");
   const noSimd = args.includes("--no-simd");
+  const allowBoundedMemoryGrow = args.includes("--allow-bounded-memory-grow");
+  const hostImportsFile = flagValue(args, "--host-imports-file");
 
   let sources = 0;
   if (wasmArg !== null) sources += 1;
@@ -2203,12 +2251,29 @@ function validateWasmCommand(args: readonly string[]): number {
     rawBytes = parsed.bytes;
   }
 
+  let hostImports: readonly BrowserHostImportSpec[] | undefined = undefined;
+  if (hostImportsFile !== null) {
+    const read = readRegularTextFileBounded(hostImportsFile, MAX_HOST_IMPORTS_FILE_BYTES);
+    if (read.ok === false) {
+      return usageError(
+        read.kind === "too-large"
+          ? `${hostImportsFile} exceeds host-imports file size cap`
+          : `cannot read --host-imports-file ${hostImportsFile}: ${read.detail}`,
+      );
+    }
+    const parsedHi = parseBrowserHostImportsJson(read.text, profile !== null && profile.memory.addressType === "i64");
+    if (parsedHi.ok === false) return usageError(`${hostImportsFile}: ${parsedHi.message}`);
+    hostImports = parsedHi.imports;
+  }
+
   const simd = noSimd ? false : (profile !== null ? profile.simd : true);
   const result = validateWasmModuleBytes(rawBytes, {
     profile,
     simd,
     requirePadded,
     maxModuleBytes,
+    allowBoundedMemoryGrow,
+    hostImports,
   });
   process.stdout.write(JSON.stringify(result, null, 2) + "\n");
   return result.ok ? EXIT_OK : EXIT_REJECTED;

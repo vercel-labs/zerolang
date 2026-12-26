@@ -95,6 +95,12 @@ build_from_source() {
 
   mkdir -p "$bin"
   install -m 755 "$built" "$bin/zero" || fail "could not write $bin/zero"
+  if [ "$(uname -s)" = "Linux" ] && [ -f native/guest-exec.c ]; then
+    mkdir -p dist
+    if clang -std=c11 -O2 -Wall -Wextra -Werror -o dist/guest-exec native/guest-exec.c >/dev/null 2>&1; then
+      install -m 755 dist/guest-exec "$bin/guest-exec" || fail "could not write $bin/guest-exec"
+    fi
+  fi
   finish zero
 }
 

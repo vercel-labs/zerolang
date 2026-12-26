@@ -124,6 +124,7 @@ import {
 } from "../templates/templates.ts";
 import {
   catalogRangesFor,
+  createCatalogSnapshotRegistry,
   envelopeEntryPlacementProblem,
   catalogRoot,
   leafAbiProblem,
@@ -175,6 +176,13 @@ import { toHex } from "../verify/bytes.ts";
 import { LEAF_PROFILE, type LeafProfile } from "../verify/isa-profile.ts";
 import { parsePerfScript, PERF_BAD_IP, PERF_EMPTY } from "../profile/perf-script.ts";
 import { profileWithMap } from "../profile/sample-map.ts";
+import {
+  analyzeSchedEvents,
+  DEFAULT_STALL_THRESHOLD_US,
+  MAX_SCHED_FILE_BYTES,
+  parseSchedTrace,
+} from "../profile/sched-diag.ts";
+import { readHexFileBounded } from "../hex-index/parse.ts";
 import { runLspServer } from "../lsp/server.ts";
 import { offsetCommand } from "../offset/cli.ts";
 import { skillsCommand } from "../skills/skills.ts";
@@ -861,7 +869,8 @@ export function verifyRangesScoped(
       }
     }
   }
-  const placed = placementTargets(app, ranges);
+  const catalogRegistry = createCatalogSnapshotRegistry();
+  const placed = placementTargets(app, ranges, catalogRegistry);
   if (placed.ok === false) {
     return {
       refusal: {
@@ -882,7 +891,7 @@ export function verifyRangesScoped(
       if (range.catalog === undefined) {
         continue;
       }
-      const resolved = resolveBundle(range.catalog);
+      const resolved = resolveBundle(range.catalog, catalogRegistry);
       if (resolved.ok === false) {
         return {
           refusal: {
@@ -1183,7 +1192,7 @@ function createStart(args: Args, rangeTexts: readonly string[]): CreateStart | {
         return { ok: false, status: EXIT_REJECTED };
       }
       if (target === TARGET) {
-        usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-simd-v1, zerolang-module-v1");
+        usageError("unknown --abi " + abi + "; known profiles are zerolang-leaf-v1, zerolang-func-v2, zerolang-func-v3, zerolang-simd-v1, zerolang-module-v1");
       } else {
         usageError(bounds.message);
       }
@@ -1634,6 +1643,12 @@ function observeCommand(args: Args): number {
       };
     }
     acceptedRanges.push(spec);
+  }
+  if (isWasmTarget(revision.sealed.receipt.target)) {
+    return refuse(
+      "target-not-implemented",
+      "observe is not supported for WebAssembly target " + revision.sealed.receipt.target,
+    );
   }
   const receiptArch = archById(revision.sealed.receipt.target);
   const effectiveArch = receiptArch === null ? DEFAULT_ARCH : receiptArch;
@@ -3787,7 +3802,47 @@ function wasmProfileCommand(args: Args): number {
   return report.ok ? EXIT_OK : EXIT_REJECTED;
 }
 
+function schedProfileCommand(args: Args): number {
+  const schedPath = flagValue(args, "sched-input");
+  if (schedPath === null || schedPath.length === 0) {
+    return usageError("profile --sched-input needs a trace file path");
+  }
+  const workerFilter = flagValue(args, "worker-filter");
+  let stallThresholdUs = DEFAULT_STALL_THRESHOLD_US;
+  const stallRaw = flagValue(args, "stall-threshold-us");
+  if (stallRaw !== null) {
+    const parsed = /^[0-9]{1,9}$/.test(stallRaw) ? Number(stallRaw) : null;
+    if (parsed === null || !Number.isSafeInteger(parsed) || parsed < 1) {
+      return usageError("invalid --stall-threshold-us value: " + stallRaw);
+    }
+    stallThresholdUs = parsed;
+  }
+  const readRes = readHexFileBounded(schedPath, MAX_SCHED_FILE_BYTES);
+  if (readRes.ok === false) {
+    return usageError("cannot read " + schedPath + ": " + readRes.message);
+  }
+  const parsed = parseSchedTrace(readRes.text);
+  if (parsed.ok === false) {
+    emit(JSON.stringify({
+      ok: false,
+      code: parsed.code,
+      message: parsed.message,
+      line: parsed.line ?? null,
+    }, null, 2));
+    return EXIT_REJECTED;
+  }
+  const report = analyzeSchedEvents(parsed.events, parsed.format, {
+    workerFilter,
+    stallThresholdUs,
+  });
+  emit(JSON.stringify(report, null, 2));
+  return EXIT_OK;
+}
+
 function profileCommand(args: Args): number {
+  if (flagValue(args, "sched-input") !== null) {
+    return schedProfileCommand(args);
+  }
   if (flagValue(args, "wasm") !== null) {
     return wasmProfileCommand(args);
   }
