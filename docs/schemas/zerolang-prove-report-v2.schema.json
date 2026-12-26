@@ -367,6 +367,7 @@
             "PROVED",
             "FUNCTIONAL_PROVED",
             "SIDE_CHANNEL_PROVED",
+            "CONDITIONAL_PROVED",
             "UNPROVED",
             "EMITTED",
             "REFUTED",
@@ -472,7 +473,20 @@
           "type": "integer",
           "enum": [1, 2, 4, 8]
         },
-        "host_memory_model_unverified": { "const": true }
+        "host_memory_model_unverified": { "const": true },
+        "assumed_callees": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["func_index", "spec_sha256", "hints_sha256"],
+            "properties": {
+              "func_index": { "type": "integer", "minimum": 0 },
+              "spec_sha256": { "$ref": "#/$defs/sha256_digest" },
+              "hints_sha256": { "$ref": "#/$defs/nullable_sha256" }
+            }
+          }
+        }
       },
       "if": {
         "properties": {

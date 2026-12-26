@@ -1,4 +1,4 @@
-# rast/clip_tri_frustum@0.0.0 proof card
+# rast/clip_tri_frustum@0.0.1 proof card
 
 - Code size: 152 bytes (48 instructions, 1 loop, 0 stack bytes), no `rodata.bin`.
 - Static verification: passes `zero catalog validate --dir` and `zero catalog verify --dir`.

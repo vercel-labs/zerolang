@@ -1059,6 +1059,8 @@ export function packWin32X64PortablePe(opts: PackWin32X64Options): PackWin32X64R
     core_sha256: coreSha256,
     rodata_sha256: rodataSha256,
     write_safety: "proved-in-bounds",
+    load_safety: "unchecked",
+    memory_spatial: "stores-only",
     os_boundary: "host-table-only",
     launcher_policy: "not-run",
     template_digest: templateDigest,

@@ -1,4 +1,4 @@
-# img/denoise_atrous@0.0.0 convention
+# img/denoise_atrous@0.0.1 convention
 
 - Target: `linux-x86_64`, ISA profile `zerolang-simd-v1`, 709 bytes, no `rodata.bin`.
 - Inputs: `rdi` (`dst`, `n_pixels * 16` B write), `rsi` (`color_in`, `n_pixels * 16` B read), `rdx` (`normal_in`, `n_pixels * 16` B read), `rcx` (`depth_in`, `n_pixels * 16` B read), `r8` (`atrous_params_v1`, 32 B read), `r9d` (`n_pixels`, `0..16777216`).

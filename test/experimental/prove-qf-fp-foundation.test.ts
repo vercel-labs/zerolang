@@ -232,7 +232,9 @@ test("P4.3a fp-smt + solver routing: QF_FPBV is Bitwuzla-eligible, bypasses LIA,
   const smt2 = `(set-logic ${logic})\n${smtBody}\n`;
 
   assert.equal(smtUsesFloatingPointTheory(smt2), true);
-  assert.equal(isBitwuzlaEligible(smt2), true, "QF_FPBV query must be eligible for Bitwuzla");
+  assert.equal(isBitwuzlaEligible(smt2), false, "fp.to_ieee_bv is a Z3 extension and must route away from Bitwuzla");
+  const pureFpSmt2 = `(set-logic QF_FPBV)\n(declare-const a ${fpSortToSmt("f32")})\n(declare-const b ${fpSortToSmt("f32")})\n(declare-const c ${fpSortToSmt("f32")})\n(assert (= a ${aLit}))\n(assert (= b ${bLit}))\n(assert (= c ${cLit}))\n(assert (not (= ${fpFmaToSmt("a", "b", "c", "RNE")} ${expectedLit})))\n(check-sat)\n`;
+  assert.equal(isBitwuzlaEligible(pureFpSmt2), true, "pure standard SMT-LIB2 QF_FPBV query must be eligible for Bitwuzla");
   assert.equal(fpFromBvSmt("f32", "x"), "((_ to_fp 8 24) x)");
   assert.equal(fpBinOpToSmt("fp_add", "a", "b", "RTZ"), "(fp.add RTZ a b)");
   assert.equal(fpPredToSmt("is_finite", "a"), "(and (not (fp.isNaN a)) (not (fp.isInfinite a)))");

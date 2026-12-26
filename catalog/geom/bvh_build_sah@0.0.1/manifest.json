@@ -1,0 +1,15 @@
+{
+  "schema": "zerolang-manifest-v1",
+  "id": "geom/bvh_build_sah",
+  "version": "0.0.1",
+  "files": {
+    "contract.json": "sha256:532651e6958acd625c4619a147aa356054d6584fc9568962dea53dec7614a8c1",
+    "intent.md": "sha256:3cbd75ef245c16df6b53243345ff24c571a947f3f5c2d30e5456312c608704ae",
+    "tests/public.json": "sha256:46449474939cba9e7b0827991e407dd0e0a1edbcbe2d029115856bd5296918eb",
+    "x86_64/code.hex": "sha256:c5a0362d1281538d0a31887680936e854df87df50f93e599fd9e52f4b1edc185",
+    "x86_64/convention.md": "sha256:a71bdb2b85105adc2a8594ec8fe632eda6323fdbc45c9965d69810d1abbfca47",
+    "x86_64/proof-card.md": "sha256:8c4e718500823c082c229146ebfd32738a02ddb7a538aa0aee59905c84def461"
+  },
+  "bundle_digest": "sha256:5020c7506180a36bcc371b37db93ac3ca4d79ac375640e0c0b77180f497e16b3",
+  "tests_digest": "sha256:522681be8179986fdd5bbe73aaeebb68dfbdbdc9657271396bffc25ca58612f3"
+}

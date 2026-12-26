@@ -397,6 +397,11 @@ test("P3.3 zero trace-elf: tight AArch64 infinite loop stops on the CPU budget, 
     const elfPath = join(dir, "spin.elf");
     writeFileSync(elfPath, buildArm64ElfWithSymbols(spinArm64, [{ name: "_start", vaddr: 0x401000, size: 4 }]));
 
+    // The CPU budget is enforced by different mechanisms per backend: on the in-process
+    // arm64-emulator the step loop reports cpu-exceeded / trace-cpu-limit; on a native
+    // guest-debug host (Linux AArch64 with the helper built) CPU exhaustion kills the guest
+    // via RLIMIT_CPU, which surfaces as outcome "timeout" / code "trace-timeout". Both must
+    // stop the spin long before the 10 s wall timeout, never hit the wall or instruction cap.
     for (let i = 0; i < 3; i++) {
       const start = Date.now();
       const res = runZero([
@@ -408,13 +413,18 @@ test("P3.3 zero trace-elf: tight AArch64 infinite loop stops on the CPU budget, 
       ]);
       const wallMs = Date.now() - start;
       assert.equal(res.status, 1, res.stdout + res.stderr);
-      const parsed = JSON.parse(res.stdout) as { code: string; outcome: string };
-      assert.equal(parsed.code, "trace-cpu-limit", "infinite loop must stop on the CPU limit, not wall/instruction cap");
-      assert.equal(parsed.outcome, "cpu-exceeded");
-      assert.ok(wallMs < 8000, `CPU limit must stop a spin far before the 10 s wall timeout (took ${String(wallMs)} ms)`);
+      const parsed = JSON.parse(res.stdout) as { code: string; outcome: string; backend: string };
+      if (parsed.backend === "arm64-emu") {
+        assert.equal(parsed.code, "trace-cpu-limit", "arm64-emu must report trace-cpu-limit");
+        assert.equal(parsed.outcome, "cpu-exceeded");
+      } else {
+        assert.equal(parsed.backend, "guest-debug");
+        assert.equal(parsed.outcome, "timeout", "native guest-debug CPU exhaustion (RLIMIT_CPU) surfaces as timeout");
+      }
+      assert.ok(wallMs < 8000, `CPU budget must stop a spin far before the 10 s wall timeout (took ${String(wallMs)} ms)`);
     }
 
-    // Direct API: a caller-supplied small cpuMs stops the debugger with outcome cpu-exceeded.
+    // Direct API: a caller-supplied small cpuMs stops the debugger on the CPU budget.
     const direct = runTraceElf({
       elfPath,
       unverified: true,
@@ -422,8 +432,12 @@ test("P3.3 zero trace-elf: tight AArch64 infinite loop stops on the CPU budget, 
       timeoutMs: 10_000,
     });
     assert.equal(direct.ok, false);
-    assert.equal(direct.outcome, "cpu-exceeded");
-    assert.equal(direct.code, "trace-cpu-limit");
+    if (direct.backend === "arm64-emu") {
+      assert.equal(direct.outcome, "cpu-exceeded");
+      assert.equal(direct.code, "trace-cpu-limit");
+    } else {
+      assert.equal(direct.outcome, "timeout");
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

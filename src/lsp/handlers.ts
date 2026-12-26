@@ -21,7 +21,6 @@
  */
 import { archById, DEFAULT_ARCH, type ArchDescriptor } from "../arch/descriptor.ts";
 import { WASM_ARCHS } from "../arch/targets.ts";
-import { isWasmTarget } from "../wasm/targets.ts";
 import {
   decodeOracleForArch,
   defaultProfileForArch,
@@ -40,6 +39,16 @@ import { leafFlow, flowLines, type FlowReport } from "../verify/flow.ts";
 import { verifyLeaf } from "../verify/index.ts";
 import { commentIndex, parseHexInput, type ParseError } from "../verify/parse-hex.ts";
 import { parseHexWithMap, type ByteSourceMap, type SourceLine } from "../verify/source-map.ts";
+import { decodeWasmModule, type WasmDecodedSection, type WasmInsn } from "../wasm/decode.ts";
+import {
+  isWasm64Target,
+  isWasmTarget,
+  isWasmThreadsTarget,
+  WASM32_LEAF_PROFILE,
+  wasmProfilesForTarget,
+} from "../wasm/targets.ts";
+import type { WasmTargetId } from "../wasm/types.ts";
+import { verifyWasmModuleLeaf } from "../wasm/verify-leaf.ts";
 
 export type Position = { line: number; character: number };
 export type Range = { start: Position; end: Position };
@@ -130,6 +139,277 @@ export function unsupportedWasmTargetForDocument(text: string): UnsupportedDocum
     start = nl + 1;
     lineIdx += 1;
   }
+  return null;
+}
+
+/**
+ * Resolves a WebAssembly target name (canonical `wasm32-*` / `wasm64-*` or short `wasm32` / `wasm64`
+ * alias) to its canonical `WasmTargetId`, or `null` if not a WebAssembly target.
+ */
+export function resolveLspWasmTarget(value: string): WasmTargetId | null {
+  const trimmed = value.trim();
+  if (trimmed === "wasm32") return "wasm32-core";
+  if (trimmed === "wasm64") return "wasm64-core";
+  if (trimmed === "wasm32-threads") return "wasm32-core-threads";
+  if (trimmed === "wasm64-threads") return "wasm64-core-threads";
+  return isWasmTarget(trimmed) ? trimmed : null;
+}
+
+/**
+ * Resolves a document's WebAssembly target from a leading `; target: <id>` / `# target: <id>`
+ * header, falling back to `fallbackWasmTarget`, or auto-detecting raw WebAssembly binary magic
+ * (`00 61 73 6d`) when no explicit native target header is present.
+ */
+export function wasmTargetForDocument(
+  text: string,
+  fallbackWasmTarget: WasmTargetId | null = null,
+): WasmTargetId | null {
+  let start = 0;
+  while (start <= text.length) {
+    const nl = text.indexOf("\n", start);
+    const end = nl < 0 ? text.length : nl;
+    const trimmed = text.slice(start, end).trim();
+    if (trimmed !== "") {
+      if (trimmed.startsWith(";") || trimmed.startsWith("#")) {
+        const body = trimmed.slice(1).trim();
+        const lower = body.toLowerCase();
+        if (lower.startsWith("target:")) {
+          const value = body.slice("target:".length).trim();
+          const wasm = resolveLspWasmTarget(value);
+          if (wasm !== null) return wasm;
+          if (archById(value) !== null) return null;
+        }
+      } else {
+        break;
+      }
+    }
+    if (nl < 0) break;
+    start = nl + 1;
+  }
+  if (fallbackWasmTarget !== null) return fallbackWasmTarget;
+  // Auto-detect raw WASM magic (`00 61 73 6d`) when no explicit native target header was written.
+  const parsed = parseHexInput(text);
+  if (
+    parsed.ok &&
+    parsed.bytes.length >= 4 &&
+    parsed.bytes[0] === 0x00 &&
+    parsed.bytes[1] === 0x61 &&
+    parsed.bytes[2] === 0x73 &&
+    parsed.bytes[3] === 0x6d
+  ) {
+    return "wasm32-core";
+  }
+  return null;
+}
+
+function formatWasmInsnHover(insn: WasmInsn): string {
+  const imm = insn.imm;
+  switch (imm.kind) {
+    case "none":
+      return insn.mnemonic;
+    case "u32":
+      return insn.mnemonic + " " + String(imm.value);
+    case "i32":
+      return insn.mnemonic + " " + String(imm.value);
+    case "i64":
+      return insn.mnemonic + " 0x" + ((imm.hi >>> 0).toString(16).padStart(8, "0")) + ((imm.lo >>> 0).toString(16).padStart(8, "0"));
+    case "f32":
+      return insn.mnemonic + " 0x" + (imm.bits >>> 0).toString(16).padStart(8, "0");
+    case "f64":
+      return insn.mnemonic + " 0x" + (imm.hi >>> 0).toString(16).padStart(8, "0") + (imm.lo >>> 0).toString(16).padStart(8, "0");
+    case "blocktype":
+      return insn.mnemonic;
+    case "call_indirect":
+      return insn.mnemonic + " type=" + String(imm.typeIndex) + " table=" + String(imm.tableIndex);
+    case "memarg":
+      return insn.mnemonic + " align=" + String(imm.align) + " offset=" + String(imm.offset);
+    case "br_table":
+      return insn.mnemonic + " [" + imm.targets.join(", ") + "] default=" + String(imm.defaultTarget);
+    case "lane":
+      return insn.mnemonic + " " + String(imm.lane);
+    case "mem_copy":
+      return insn.mnemonic;
+    case "mem_init":
+      return insn.mnemonic + " " + String(imm.dataIndex);
+    default:
+      return insn.mnemonic;
+  }
+}
+
+function parseLineRulerOffset(rawText: string): number | null {
+  const comment = commentIndex(rawText);
+  const body = (comment < 0 ? rawText : rawText.slice(0, comment)).trim();
+  const colon = body.indexOf(":");
+  if (colon <= 0 || colon > 8) return null;
+  const head = body.slice(0, colon).trim();
+  const digits = head.startsWith("0x") || head.startsWith("0X") ? head.slice(2) : head;
+  if (digits.length === 0 || !/^[0-9a-fA-F]+$/.test(digits)) return null;
+  const val = parseInt(digits, 16);
+  return Number.isSafeInteger(val) && val >= 0 ? val : null;
+}
+
+/**
+ * Diagnostics for a WebAssembly `.hex` document: hex parse errors, ruler offset drift,
+ * WebAssembly binary decode errors, and `verifyWasmModuleLeaf` refusal diagnostics.
+ */
+export function wasmDiagnosticsFromMap(
+  text: string,
+  map: ByteSourceMap | null,
+  parseError: ParseError | null,
+  wasmTarget: WasmTargetId,
+): Diagnostic[] {
+  const out: Diagnostic[] = [];
+  if (parseError !== null) {
+    const line = parseError.line > 0 ? parseError.line - 1 : 0;
+    out.push({
+      range: rangeOfLine(text, line),
+      severity: 1,
+      source: SOURCE,
+      code: parseError.code,
+      message: parseError.message,
+    });
+    return out;
+  }
+  if (map === null) return out;
+
+  // Check rulers without decoding native branch comments.
+  const sourceLines = map.sourceLines;
+  let origin: number | null = null;
+  for (let i = 0; i < map.lines.length; i++) {
+    const rec = map.lines[i] as SourceLine;
+    const ruler = parseLineRulerOffset(rec.rawText);
+    if (ruler === null) continue;
+    if (origin === null) {
+      origin = ruler - rec.startByte;
+    }
+    const expected = origin + rec.startByte;
+    if (ruler !== expected) {
+      out.push({
+        range: rangeOfLineFromLines(sourceLines, rec.line - 1),
+        severity: 1,
+        source: SOURCE,
+        code: "ruler-mismatch",
+        message: "ruler says 0x" + ruler.toString(16) + ", bytes are at 0x" + expected.toString(16),
+      });
+    }
+  }
+
+  if (map.bytes.length === 0) return out;
+  const u8 = new Uint8Array(map.bytes.length);
+  for (let i = 0; i < map.bytes.length; i++) u8[i] = map.bytes[i] as number;
+
+  const decoded = decodeWasmModule(u8, {
+    memory64: isWasm64Target(wasmTarget),
+    threads: isWasmThreadsTarget(wasmTarget),
+  });
+  if (decoded.ok === false) {
+    const off = decoded.offset >= 0 && decoded.offset < map.bytes.length ? decoded.offset : 0;
+    out.push({
+      range: rangeOfBytes(map, off, 1),
+      severity: 1,
+      source: SOURCE,
+      code: "wasm-decode",
+      message: decoded.message,
+    });
+    return out;
+  }
+
+  const profiles = wasmProfilesForTarget(wasmTarget);
+  const profile = profiles.length > 0 ? profiles[0]! : WASM32_LEAF_PROFILE;
+  const verdict = verifyWasmModuleLeaf(map.bytes, { profile });
+  if (verdict.ok === false) {
+    const rawOff = verdict.offset === null ? 0 : verdict.offset;
+    const off = rawOff >= 0 && rawOff < map.bytes.length ? rawOff : 0;
+    out.push({
+      range: rangeOfBytes(map, off, 1),
+      severity: 1,
+      source: SOURCE,
+      code: verdict.code,
+      message: verdict.message,
+    });
+  }
+  return out;
+}
+
+/**
+ * Hover for a WebAssembly `.hex` document at `position`: shows the decoded WebAssembly
+ * instruction (with immediates, function index, offset, length, and line), or module
+ * header / section metadata when hovering outside a code body.
+ */
+export function wasmHoverAtMap(
+  map: ByteSourceMap | null,
+  position: Position,
+  wasmTarget: WasmTargetId,
+): Hover | null {
+  if (map === null || map.bytes.length === 0) return null;
+  const offset = offsetAt(map, position);
+  if (offset === null) return null;
+
+  const u8 = new Uint8Array(map.bytes.length);
+  for (let i = 0; i < map.bytes.length; i++) u8[i] = map.bytes[i] as number;
+  const decoded = decodeWasmModule(u8, {
+    memory64: isWasm64Target(wasmTarget),
+    threads: isWasmThreadsTarget(wasmTarget),
+  });
+  if (decoded.ok === false) return null;
+
+  const record = lineOfOffset(map, offset);
+  const line = record === null ? 0 : record.line;
+
+  if (offset < 8) {
+    const kind = offset < 4 ? "WebAssembly module magic (`\\0asm`)" : "WebAssembly binary version (`1`)";
+    const start = offset < 4 ? 0 : 4;
+    const len = 4;
+    return {
+      contents: {
+        kind: "markdown",
+        value: "`" + kind + "`\n\ntarget `" + wasmTarget + "`, offset " + String(start) + " (4 bytes), line " + String(line),
+      },
+      range: rangeOfBytes(map, start, len),
+    };
+  }
+
+  for (let c = 0; c < decoded.module.codes.length; c++) {
+    const body = decoded.module.codes[c]!;
+    for (let j = 0; j < body.insns.length; j++) {
+      const insn = body.insns[j] as WasmInsn;
+      if (offset >= insn.offset && offset < insn.offset + insn.length) {
+        const bytesHexParts: string[] = [];
+        for (let b = 0; b < insn.length && insn.offset + b < map.bytes.length; b++) {
+          bytesHexParts.push((map.bytes[insn.offset + b] as number).toString(16).padStart(2, "0"));
+        }
+        const disasm = formatWasmInsnHover(insn);
+        const insnRec = lineOfOffset(map, insn.offset);
+        const insnLine = insnRec === null ? line : insnRec.line;
+        const md =
+          "`" + disasm + "`\n\n" +
+          "bytes " + bytesHexParts.join(" ") +
+          " at offset " + String(insn.offset) +
+          " (" + String(insn.length) + (insn.length === 1 ? " byte" : " bytes") + "), " +
+          "func " + String(body.funcIndex) + ", target `" + wasmTarget + "`, line " + String(insnLine);
+        return {
+          contents: { kind: "markdown", value: md },
+          range: rangeOfBytes(map, insn.offset, insn.length),
+        };
+      }
+    }
+  }
+
+  for (let s = 0; s < decoded.module.sections.length; s++) {
+    const sec = decoded.module.sections[s] as WasmDecodedSection;
+    const secEnd = sec.payloadOffset + sec.payloadSize;
+    if (offset >= sec.offset && offset < secEnd) {
+      const md =
+        "`wasm section " + sec.name + " (id " + String(sec.id) + ")`\n\n" +
+        "payload offset " + String(sec.payloadOffset) + " (" + String(sec.payloadSize) + " bytes), " +
+        "target `" + wasmTarget + "`, line " + String(line);
+      return {
+        contents: { kind: "markdown", value: md },
+        range: rangeOfBytes(map, offset, 1),
+      };
+    }
+  }
+
   return null;
 }
 
