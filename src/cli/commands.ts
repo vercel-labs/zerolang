@@ -2710,6 +2710,57 @@ const DIFF_TEST_ONLY_FLAGS: readonly string[] = [
   "unverified", "allow-cmd-oracle", "target", "max-cases",
 ];
 
+type LoadedDiffRevision =
+  | { ok: true; label: string; rangeBytes: number[] }
+  | { ok: false; code: string; message: string };
+
+function loadProjectDiffRevision(
+  project: Project,
+  range: RangeSpec,
+  key: string,
+  exceptionsText: string | null,
+  spec: string,
+): LoadedDiffRevision {
+  if (spec === "working") {
+    return {
+      ok: true,
+      label: "working",
+      rangeBytes: usedBytes(project.app, range),
+    };
+  }
+  const digest = spec === "current" ? currentDigest(project.dir) : spec;
+  if (digest === null) {
+    return { ok: false, code: "revision-missing", message: "project has no published current revision to diff against" };
+  }
+  const rev = loadRevision(project.dir, digest);
+  if (rev.ok === false) return { ok: false, code: rev.code, message: rev.message };
+  const checked = checkReceipt(
+    rev.sealed,
+    { app: rev.app, intent: project.intent, tests: project.tests, exceptions: exceptionsText },
+    key,
+  );
+  if (checked.ok === false) return { ok: false, code: "receipt-untrusted", message: checked.message };
+  let off = range.file_offset;
+  let len = range.used_length;
+  for (let i = 0; i < rev.sealed.receipt.ranges.length; i++) {
+    const rr = rev.sealed.receipt.ranges[i]!;
+    if (rr.range_id === range.range_id) {
+      off = rr.file_offset;
+      len = rr.used_length;
+      break;
+    }
+  }
+  const slice: number[] = [];
+  for (let i = 0; i < len && off + i < rev.app.length; i++) {
+    slice.push(rev.app[off + i] as number);
+  }
+  return {
+    ok: true,
+    label: digest,
+    rangeBytes: slice,
+  };
+}
+
 function testDiffCommand(args: Args, compact: boolean): number {
   const opA = flagValue(args, "a");
   const opB = flagValue(args, "b");
@@ -2840,55 +2891,11 @@ function testDiffCommand(args: Args, compact: boolean): number {
   const exRes = projectExceptionsText(project.dir);
   if (exRes.ok === false) return refuse(exRes.code, exRes.message);
 
-  const loadRevApp = (
-    spec: string,
-  ): { ok: true; label: string; app: number[]; rangeBytes: number[] } | { ok: false; code: string; message: string } => {
-    if (spec === "working") {
-      return {
-        ok: true,
-        label: "working",
-        app: project.app,
-        rangeBytes: usedBytes(project.app, range),
-      };
-    }
-    const digest = spec === "current" ? currentDigest(project.dir) : spec;
-    if (digest === null) {
-      return { ok: false, code: "revision-missing", message: "project has no published current revision to diff against" };
-    }
-    const rev = loadRevision(project.dir, digest);
-    if (rev.ok === false) return { ok: false, code: rev.code, message: rev.message };
-    const checked = checkReceipt(
-      rev.sealed,
-      { app: rev.app, intent: project.intent, tests: project.tests, exceptions: exRes.text },
-      key,
-    );
-    if (checked.ok === false) return { ok: false, code: "receipt-untrusted", message: checked.message };
-    let recRange: RangeSpec = range;
-    for (let i = 0; i < rev.sealed.receipt.ranges.length; i++) {
-      const rr = rev.sealed.receipt.ranges[i]!;
-      if (rr.range_id === range.range_id) {
-        recRange = {
-          ...range,
-          file_offset: rr.file_offset,
-          capacity: rr.capacity,
-          used_length: rr.used_length,
-        };
-        break;
-      }
-    }
-    return {
-      ok: true,
-      label: digest,
-      app: rev.app,
-      rangeBytes: usedBytes(rev.app, recRange),
-    };
-  };
-
   const specA = revAArg ?? "current";
   const specB = revBArg ?? "working";
-  const resolvedA = loadRevApp(specA);
+  const resolvedA = loadProjectDiffRevision(project, range, key, exRes.text, specA);
   if (resolvedA.ok === false) return refuse(resolvedA.code, resolvedA.message);
-  const resolvedB = loadRevApp(specB);
+  const resolvedB = loadProjectDiffRevision(project, range, key, exRes.text, specB);
   if (resolvedB.ok === false) return refuse(resolvedB.code, resolvedB.message);
 
   const profile = projectProfile(project);

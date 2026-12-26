@@ -11,7 +11,7 @@
  *     `--unverified` is explicitly set.
  */
 import { spawnSync } from "node:child_process";
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 
 import { DEFAULT_ARCH, archById } from "../arch/descriptor.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson } from "../catalog/json.ts";
@@ -20,6 +20,11 @@ import { verifyElfAgainstProject } from "../verify/elf-project.ts";
 import { parseHexInput } from "../verify/parse-hex.ts";
 import {
   DEFAULT_LIMITS,
+  VAL_F32,
+  VAL_F64,
+  VAL_I32,
+  VAL_I64,
+  VAL_V128,
   decodeWasmModule,
   i32Val,
   i64Val,
@@ -145,10 +150,28 @@ type BoundedReadResult =
   | { readonly ok: true; readonly bytes: Uint8Array }
   | { readonly ok: false; readonly code: string; readonly detail: string };
 
+const DIFF_O_NONBLOCK: number = typeof constants.O_NONBLOCK === "number" ? constants.O_NONBLOCK : 0;
+const DIFF_O_NOFOLLOW: number =
+  process.platform === "win32" || typeof constants.O_NOFOLLOW !== "number" ? 0 : constants.O_NOFOLLOW;
+const DIFF_OPEN_FLAGS: number = constants.O_RDONLY | DIFF_O_NONBLOCK | DIFF_O_NOFOLLOW;
+
 function readFileBounded(path: string, maxBytes: number): BoundedReadResult {
+  if (path.length === 0 || path.indexOf("\0") >= 0) {
+    return { ok: false, code: "read-failed", detail: "invalid file path" };
+  }
+  if (process.platform === "win32") {
+    try {
+      if (lstatSync(path).isSymbolicLink()) {
+        return { ok: false, code: "symlink-refused", detail: path + ": symbolic link refused" };
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return { ok: false, code: "read-failed", detail: "cannot read " + path + ": " + msg };
+    }
+  }
   let fd = -1;
   try {
-    fd = openSync(path, "r");
+    fd = openSync(path, DIFF_OPEN_FLAGS);
     const st = fstatSync(fd);
     if (!st.isFile()) {
       return { ok: false, code: "not-a-file", detail: path + " is not a regular file" };
@@ -160,14 +183,27 @@ function readFileBounded(path: string, maxBytes: number): BoundedReadResult {
         detail: path + " (" + String(st.size) + " bytes) exceeds limit of " + String(maxBytes) + " bytes",
       };
     }
-    const buf = Buffer.allocUnsafe(st.size);
-    let off = 0;
-    while (off < st.size) {
-      const n = readSync(fd, buf, off, st.size - off, off);
+    const limit = maxBytes + 1;
+    const chunk = Buffer.alloc(65536);
+    const parts: Buffer[] = [];
+    let total = 0;
+    while (total < limit) {
+      const remaining = limit - total;
+      const want = remaining < chunk.length ? remaining : chunk.length;
+      const n = readSync(fd, chunk, 0, want, null);
       if (n <= 0) break;
-      off += n;
+      parts.push(Buffer.from(chunk.subarray(0, n)));
+      total += n;
     }
-    return { ok: true, bytes: new Uint8Array(buf.buffer, buf.byteOffset, off) };
+    if (total > maxBytes) {
+      return {
+        ok: false,
+        code: "file-too-large",
+        detail: path + " exceeds limit of " + String(maxBytes) + " bytes",
+      };
+    }
+    const merged = Buffer.concat(parts, total);
+    return { ok: true, bytes: new Uint8Array(merged.buffer, merged.byteOffset, merged.byteLength) };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     return { ok: false, code: "read-failed", detail: "cannot read " + path + ": " + msg };
@@ -180,6 +216,63 @@ function readFileBounded(path: string, maxBytes: number): BoundedReadResult {
       }
     }
   }
+}
+
+function hexU32(n: number): string {
+  return (n >>> 0).toString(16).padStart(8, "0");
+}
+
+/** Exact signed 64-bit decimal formatting from two unsigned 32-bit limbs `(lo, hi)` with zero BigInt. */
+function formatI64SignedDec(loRaw: number, hiRaw: number): string {
+  let lo = loRaw >>> 0;
+  let hi = hiRaw >>> 0;
+  const neg = (hi & 0x80000000) !== 0;
+  if (neg) {
+    // Two's complement negate 64-bit `(hi, lo)`
+    lo = (~lo + 1) >>> 0;
+    hi = (~hi + (lo === 0 ? 1 : 0)) >>> 0;
+  }
+  if (hi === 0) return neg ? "-" + String(lo) : String(lo);
+  // Repeated divide by 10 over 32-bit limbs `(hi, lo)`.
+  const digits: string[] = [];
+  while (hi !== 0 || lo !== 0) {
+    const qHi = Math.floor(hi / 10);
+    const rHi = hi - qHi * 10;
+    const mid = rHi * 4294967296 + lo;
+    const qLo = Math.floor(mid / 10);
+    const rem = mid - qLo * 10;
+    digits.push(String(rem));
+    hi = qHi;
+    lo = qLo;
+  }
+  digits.reverse();
+  return (neg ? "-" : "") + digits.join("");
+}
+
+function formatWasmValue(v: WasmValue): string {
+  if (v.tag === VAL_I32) return String(v.a | 0);
+  if (v.tag === VAL_I64) return formatI64SignedDec(v.a, v.b);
+  if (v.tag === VAL_F32) return "f32:0x" + hexU32(v.a);
+  if (v.tag === VAL_F64) return "f64:0x" + hexU32(v.b) + hexU32(v.a);
+  if (v.tag === VAL_V128) return "v128:0x" + hexU32(v.d) + hexU32(v.c) + hexU32(v.b) + hexU32(v.a);
+  return "ref:" + String(v.b) + ":" + String(v.a);
+}
+
+function numberToI64Val(v: number): WasmValue {
+  const hi = Math.floor(v / 4294967296);
+  const lo = (v - hi * 4294967296) >>> 0;
+  return i64Val(lo, hi | 0);
+}
+
+function isExecutionErrorStatus(status: string): boolean {
+  return (
+    status === "host-error" ||
+    status === "spawn-error" ||
+    status === "decode-error" ||
+    status === "instantiate-error" ||
+    status === "missing-export" ||
+    status === "call-error"
+  );
 }
 
 function bytesToHex(bytes: Uint8Array): string {
@@ -642,9 +735,7 @@ function runPreparedCase(
         for (let i = 0; i < ft.params.length; i++) {
           const v = tc.args[i] ?? 0;
           if (ft.params[i] === "i64") {
-            const lo = v >>> 0;
-            const hi = v < 0 ? -1 : 0;
-            callArgs.push(i64Val(lo, hi));
+            callArgs.push(numberToI64Val(v));
           } else {
             callArgs.push(i32Val(v));
           }
@@ -657,8 +748,16 @@ function runPreparedCase(
     }
     const ran = runWasm(inst.instance);
     if (ran.status === "returned") {
-      const first = ran.values[0];
-      const resStr = first !== undefined ? String(first.a | 0) : "0";
+      let resStr = "0";
+      if (ran.values.length === 1) {
+        resStr = formatWasmValue(ran.values[0]!);
+      } else if (ran.values.length > 1) {
+        const parts: string[] = [];
+        for (let vi = 0; vi < ran.values.length; vi++) {
+          parts.push(formatWasmValue(ran.values[vi]!));
+        }
+        resStr = parts.join(",");
+      }
       return {
         ok: true,
         status: "ok",
@@ -716,7 +815,7 @@ function runPreparedCase(
       status: ok ? "ok" : reply.run.outcome,
       exitCode: reply.run.exit,
       resultDec: String(reply.run.exit),
-      stdoutHex: bytesToHex(Uint8Array.from(Buffer.from(reply.run.stdout, "utf8"))),
+      stdoutHex: reply.run.stdout.toLowerCase(),
       detail: reply.run.outcome + " exit=" + String(reply.run.exit),
     };
   }
@@ -755,6 +854,9 @@ function runPreparedCase(
 }
 
 function compareOutcomes(a: DiffOutcome, b: DiffOutcome): { readonly match: boolean; readonly kind: string } {
+  if (isExecutionErrorStatus(a.status) || isExecutionErrorStatus(b.status)) {
+    return { match: false, kind: "execution-error" };
+  }
   if (a.status !== b.status) {
     if (a.status === "trapped" || b.status === "trapped") {
       return { match: false, kind: "trap-mismatch" };

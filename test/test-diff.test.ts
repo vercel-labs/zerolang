@@ -241,3 +241,60 @@ test("project revision diff classifies same_pass, regression, improvement, same_
   // Operand parser rejects bare string without scheme
   assert.equal(parseDiffOperand("plain-path").ok, false);
 });
+
+test("differential oracle preserves full 64-bit i64 arguments/returns and never counts mutual execution errors as a match", () => {
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-diff-i64-"));
+  try {
+    // Build two wasm modules: `id64(x: i64) -> i64 { return x; }` and `zero64(x: i64) -> i64 { return 0; }`
+    const buildI64Wasm = (body: number[]): Buffer => {
+      const typeSec = section(1, [0x01, 0x60, 0x01, 0x7e, 0x01, 0x7e]);
+      const funcSec = section(3, [0x01, 0x00]);
+      const memSec = section(5, [0x01, 0x01, 0x01, 0x01]);
+      const expSec = section(7, [0x02, ...strBytes("memory"), 0x02, 0x00, ...strBytes("f"), 0x00, 0x00]);
+      const fullBody = [0x00, ...body, 0x0b];
+      const codeSec = section(10, [0x01, ...uleb(fullBody.length), ...fullBody]);
+      return Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, ...typeSec, ...funcSec, ...memSec, ...expSec, ...codeSec]);
+    };
+    const id64Wasm = join(dir, "id64.wasm");
+    const zero64Wasm = join(dir, "zero64.wasm");
+    const casesPath = join(dir, "i64-cases.json");
+    writeFileSync(id64Wasm, buildI64Wasm([0x20, 0x00]));
+    writeFileSync(zero64Wasm, buildI64Wasm([0x42, 0x00]));
+    writeFileSync(casesPath, JSON.stringify([{ name: "hi-word", args: [4294967296] }]), "utf8");
+
+    // 4294967296 (2^32) vs 0 MUST NOT collide on low 32 bits!
+    const diffI64 = runCli([
+      "test", "--diff",
+      "--a", `wasm:${id64Wasm}:f`,
+      "--b", `wasm:${zero64Wasm}:f`,
+      "--cases-file", casesPath,
+    ]);
+    assert.equal(diffI64.status, 1, diffI64.stdout + diffI64.stderr);
+    const repI64 = JSON.parse(diffI64.stdout) as {
+      ok: boolean;
+      code: string;
+      first_mismatch: { a: { resultDec: string }; b: { resultDec: string } };
+    };
+    assert.equal(repI64.ok, false);
+    assert.equal(repI64.code, "return-mismatch");
+    assert.equal(repI64.first_mismatch.a.resultDec, "4294967296");
+    assert.equal(repI64.first_mismatch.b.resultDec, "0");
+
+    // Both operands failing to execute (non-existent binary -> spawn-error on both) MUST NOT match!
+    const bothErr = runCli([
+      "test", "--diff",
+      "--allow-cmd-oracle",
+      "--a", `cmd:${JSON.stringify([join(dir, "no-such-bin-a")])}`,
+      "--b", `cmd:${JSON.stringify([join(dir, "no-such-bin-b")])}`,
+      "--input", "x",
+    ]);
+    assert.equal(bothErr.status, 1, bothErr.stdout + bothErr.stderr);
+    const errRep = JSON.parse(bothErr.stdout) as { ok: boolean; code: string; matched: number; mismatched: number };
+    assert.equal(errRep.ok, false);
+    assert.equal(errRep.code, "execution-error");
+    assert.equal(errRep.matched, 0);
+    assert.equal(errRep.mismatched, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
