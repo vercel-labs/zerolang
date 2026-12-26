@@ -995,6 +995,20 @@ export function makeIrStepInsnX64(liftedList: readonly LiftedInsn[]): StepInsnFn
           newFlags = null;
           break;
         }
+        case "mulWide":
+        case "divWide": {
+          const raxI = archGprIndex(arch, "rax");
+          if (raxI >= 0) next.regs[raxI] = topVal();
+          writtenRegs.push("rax");
+          if (stmt.width !== 8) {
+            const rdxI = archGprIndex(arch, "rdx");
+            if (rdxI >= 0) next.regs[rdxI] = topVal();
+            writtenRegs.push("rdx");
+          }
+          flagsUpdated = true;
+          newFlags = null;
+          break;
+        }
         case "nop":
           break;
       }

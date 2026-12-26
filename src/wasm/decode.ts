@@ -1230,6 +1230,34 @@ function simdLaneInfo(op: number): { mnemonic: string; maxLane: number; hasMemAr
   }
 }
 
+/**
+ * Opt-in WebAssembly Relaxed SIMD (`0xfd 0x100..0x113`) mnemonics, pinned to the W3C
+ * Candidate Recommendation Draft of 11 December 2026 (WebAssembly Core 3.0 §§4.3.5.10,
+ * 4.3.6.8-4.3.6.9, post-WebAssembly/spec#2311). Decoded only when `features.relaxedSimd === true`.
+ */
+const RELAXED_SIMD_MNEMONICS: readonly string[] = [
+  "i8x16.relaxed_swizzle",             // 0x100
+  "i32x4.relaxed_trunc_f32x4_s",       // 0x101
+  "i32x4.relaxed_trunc_f32x4_u",       // 0x102
+  "i32x4.relaxed_trunc_f64x2_s_zero",  // 0x103
+  "i32x4.relaxed_trunc_f64x2_u_zero",  // 0x104
+  "f32x4.relaxed_madd",                // 0x105
+  "f32x4.relaxed_nmadd",               // 0x106
+  "f64x2.relaxed_madd",                // 0x107
+  "f64x2.relaxed_nmadd",               // 0x108
+  "i8x16.relaxed_laneselect",          // 0x109
+  "i16x8.relaxed_laneselect",          // 0x10a
+  "i32x4.relaxed_laneselect",          // 0x10b
+  "i64x2.relaxed_laneselect",          // 0x10c
+  "f32x4.relaxed_min",                 // 0x10d
+  "f32x4.relaxed_max",                 // 0x10e
+  "f64x2.relaxed_min",                 // 0x10f
+  "f64x2.relaxed_max",                 // 0x110
+  "i16x8.relaxed_q15mulr_s",           // 0x111
+  "i16x8.relaxed_dot_i8x16_i7x16_s",   // 0x112
+  "i32x4.relaxed_dot_i8x16_i7x16_add_s", // 0x113
+];
+
 function decodeFdPrefix(cur: Cursor, start: number, allowSimd: boolean): ReadVal<WasmInsn> {
   if (allowSimd === false) {
     return fail(cur.bytes, "simd-disallowed", start, `SIMD prefix 0xfd disallowed at offset ${String(start)}`);
@@ -1328,6 +1356,11 @@ function decodeFdPrefix(cur: Cursor, start: number, allowSimd: boolean): ReadVal
   const plain = simdNoImmMnemonic(op);
   if (plain !== null) {
     return { ok: true, value: makeInsn(cur, start, 0xfd, op, plain, "simd", true, { kind: "none" }) };
+  }
+
+  if (cur.features.relaxedSimd === true && op >= 0x100 && op <= 0x113) {
+    const rName = RELAXED_SIMD_MNEMONICS[op - 0x100] as string;
+    return { ok: true, value: makeInsn(cur, start, 0xfd, op, rName, "simd", true, { kind: "none" }) };
   }
 
   const reqFeat = requiredWasmFeatureForOpcode(0xfd, op);

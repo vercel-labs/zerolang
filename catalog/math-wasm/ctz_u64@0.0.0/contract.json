@@ -1,0 +1,37 @@
+{
+  "schema": "zerolang-wasm-contract-v1",
+  "id": "math-wasm/ctz_u64",
+  "version": "0.0.0",
+  "target": "wasm32-core",
+  "isa_profile": "zerolang-wasm32-leaf-v1",
+  "verification_mode": "self_verified",
+  "code_sha256": "sha256:11f7f77dc1c7ce7ce7f0e1ff14c4f35307f236add6741ae49398acca4aa380a4",
+  "code_bytes": 58,
+  "export": "ctz_u64",
+  "abi": {
+    "params": [
+      {
+        "index": 0,
+        "name": "x",
+        "type": "i64"
+      }
+    ],
+    "results": [
+      {
+        "index": 0,
+        "name": "count",
+        "type": "i64"
+      }
+    ]
+  },
+  "memory": {
+    "shared": false,
+    "min_pages": 1,
+    "max_pages": 1,
+    "side_effect_class": "pure"
+  },
+  "termination": {
+    "kind": "straight_line",
+    "max_iterations": null
+  }
+}
