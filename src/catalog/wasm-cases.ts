@@ -20,7 +20,7 @@ import { buildHostMemoryImports, parseWasmTypedArg, serializeWasmValue } from ".
 import type { CaseOutcome, CaseReport } from "./execute.ts";
 import { asArr, asObj, asSafeInt, asString, objGet, parseJson, type JsonObject } from "./json.ts";
 import { readContainedRegularFile } from "./validate.ts";
-import type { WasmRoutineContract } from "./wasm-contract.ts";
+import { contractWasmFeatures, type WasmRoutineContract } from "./wasm-contract.ts";
 
 export const WASM_CASES_SCHEMA = "zerolang-wasm-cases-v1";
 export const MAX_WASM_PUBLIC_CASES = 128;
@@ -289,7 +289,7 @@ export function runWasmPublicCases(
     return { ok: false, code: parsedSuite.code, message: parsedSuite.message, report: emptyReport };
   }
 
-  const dec = decodeWasmModule(Uint8Array.from(modBytes));
+  const dec = decodeWasmModule(Uint8Array.from(modBytes), { features: contractWasmFeatures(contract) });
   if (!dec.ok) {
     return { ok: false, code: "case-failed", message: `module decode failed: ${dec.error}`, report: emptyReport };
   }

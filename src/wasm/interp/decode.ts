@@ -429,9 +429,9 @@ function lowerFuncBody(
       }
       tbl[imm.targets.length] = imm.defaultTarget;
       insn.brTable = tbl;
-    } else if (op === 0x10 && imm.kind === "u32") {
+    } else if ((op === 0x10 || op === 0x12) && imm.kind === "u32") {
       insn.immA = imm.value;
-    } else if (op === 0x11 && imm.kind === "call_indirect") {
+    } else if ((op === 0x11 || op === 0x13) && imm.kind === "call_indirect") {
       insn.immA = imm.typeIndex;
       insn.immB = imm.tableIndex;
     } else if (op === 0x1c && imm.kind === "select_typed") {
