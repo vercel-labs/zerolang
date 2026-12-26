@@ -3101,6 +3101,15 @@ function exprSort(expr: SpecExpr, ctx: LowerCtx): SpecSort {
       return expr.sort;
     case "vec_lane_sum":
       return "u64";
+    case "fp_bin":
+    case "fp_fma":
+    case "fp_un":
+      return expr.sort;
+    case "fp_cmp":
+    case "fp_pred":
+      return "bool";
+    case "fp_cast":
+      return expr.toSort;
     case "ite": return exprSort(expr.thenExpr, ctx);
     case "load": return expr.width === 1 ? "u8" : "u64";
     case "fold_at": {
@@ -3153,6 +3162,18 @@ function substVar(expr: SpecExpr, name: string, replacement: SpecExpr): SpecExpr
     case "vec_lane":
     case "vec_lane_sum":
       return expr;
+    case "fp_bin":
+      return { op: "fp_bin", fpOp: expr.fpOp, sort: expr.sort, rm: expr.rm, a: substVar(expr.a, name, replacement), b: substVar(expr.b, name, replacement) };
+    case "fp_fma":
+      return { op: "fp_fma", sort: expr.sort, rm: expr.rm, a: substVar(expr.a, name, replacement), b: substVar(expr.b, name, replacement), c: substVar(expr.c, name, replacement) };
+    case "fp_un":
+      return { op: "fp_un", fpOp: expr.fpOp, sort: expr.sort, rm: expr.rm, x: substVar(expr.x, name, replacement) };
+    case "fp_cmp":
+      return { op: "fp_cmp", cmpOp: expr.cmpOp, sort: expr.sort, a: substVar(expr.a, name, replacement), b: substVar(expr.b, name, replacement) };
+    case "fp_pred":
+      return { op: "fp_pred", pred: expr.pred, sort: expr.sort, x: substVar(expr.x, name, replacement) };
+    case "fp_cast":
+      return { op: "fp_cast", kind: expr.kind, fromSort: expr.fromSort, toSort: expr.toSort, rm: expr.rm, x: substVar(expr.x, name, replacement) };
     case "bin":
       return { op: "bin", binOp: expr.binOp, a: substVar(expr.a, name, replacement), b: substVar(expr.b, name, replacement) };
     case "bitnot":
@@ -3676,6 +3697,12 @@ function lowerExprInner(expr: SpecExpr, ctx: LowerCtx): LoweredExpr | null {
     case "vec_eq":
     case "vec_lane":
     case "vec_lane_sum":
+    case "fp_bin":
+    case "fp_fma":
+    case "fp_un":
+    case "fp_cmp":
+    case "fp_pred":
+    case "fp_cast":
       return null;
     case "flag": {
       const ft = readFlagByName(ctx.curState, expr.name);
@@ -4378,7 +4405,7 @@ export function emitArm64ProofVcs(
     if (p.kind === "int") {
       if (p.min !== null) preAsserts.push("(bvuge " + pTerm + " " + u65ToSmt(p.min, p.sort) + ")");
       if (p.max !== null) preAsserts.push("(bvule " + pTerm + " " + u65ToSmt(p.max, p.sort) + ")");
-    } else {
+    } else if (p.kind === "ptr") {
       if (!p.nullable) preAsserts.push("(not (= " + pTerm + " " + bvZero(64) + "))");
       let spanTerm: string | null = null;
       if (p.spanExpr !== null) {
@@ -5765,6 +5792,7 @@ export function emitArm64CalleeSummaryEntailmentVcs(
         if (p.max !== null) hypLines.push("(assert (bvule " + pt + " " + u65ToSmt(p.max, p.sort) + "))");
         continue;
       }
+      if (p.kind !== "ptr") continue;
       if (!p.nullable) hypLines.push("(assert (not (= " + pt + " " + bv64Int(0) + ")))");
       if (p.spanParam !== null) {
         const sp = readParamAsU64(rEntry.st, callerSpec, rBindings.paramBindings, p.spanParam);

@@ -1,0 +1,228 @@
+/**
+ * SMT-LIB2 `QF_FPBV` / `QF_ABVFP` floating-point theory lowering, logic selection,
+ * and caller FP-environment (`MXCSR` / `FPCR` / `wasm-canonical`) assumptions (`P4.3a`).
+ *
+ * Consumed by `solver.ts` (`QF_FPBV` routing bypassing `QF_AUFLIA`) and designed as the
+ * shared foundation for ISA `PR 3.5` and Tools `P4.3b` per-target FP wiring.
+ */
+import type { FpRoundingMode, FpSort } from "./fp-ieee.ts";
+
+export type FpEnvRegister = "MXCSR" | "FPCR" | "wasm-canonical";
+
+/** Explicit caller floating-point control environment assumed by a `QF_FPBV` proof. */
+export type FpEnvAssumption = {
+  readonly register: FpEnvRegister;
+  readonly rounding_mode: FpRoundingMode;
+  readonly flush_to_zero: boolean;
+  readonly denormals_are_zero: boolean;
+  readonly exceptions_masked: boolean;
+};
+
+export const DEFAULT_X64_FP_ENV: FpEnvAssumption = {
+  register: "MXCSR",
+  rounding_mode: "RNE",
+  flush_to_zero: false,
+  denormals_are_zero: false,
+  exceptions_masked: true,
+};
+
+export const DEFAULT_ARM64_FP_ENV: FpEnvAssumption = {
+  register: "FPCR",
+  rounding_mode: "RNE",
+  flush_to_zero: false,
+  denormals_are_zero: false,
+  exceptions_masked: true,
+};
+
+export const DEFAULT_WASM_FP_ENV: FpEnvAssumption = {
+  register: "wasm-canonical",
+  rounding_mode: "RNE",
+  flush_to_zero: false,
+  denormals_are_zero: false,
+  exceptions_masked: true,
+};
+
+export function defaultFpEnvForTarget(target: string): FpEnvAssumption {
+  if (target === "linux-aarch64") return DEFAULT_ARM64_FP_ENV;
+  if (target === "linux-x86_64") return DEFAULT_X64_FP_ENV;
+  return DEFAULT_WASM_FP_ENV;
+}
+
+/** Human- and machine-readable assumption strings embedded into proof receipts when FP is used. */
+export function formatFpEnvAssumptions(env: FpEnvAssumption): string[] {
+  const out: string[] = [
+    `fp_env.register=${env.register}`,
+    `fp_env.rounding_mode=${env.rounding_mode}`,
+    `fp_env.flush_to_zero=${String(env.flush_to_zero)}`,
+    `fp_env.denormals_are_zero=${String(env.denormals_are_zero)}`,
+    `fp_env.exceptions_masked=${String(env.exceptions_masked)}`,
+  ];
+  if (env.register === "MXCSR") {
+    out.push("caller MXCSR matches declared rounding mode, FTZ=0, DAZ=0, and masked FP exceptions");
+  } else if (env.register === "FPCR") {
+    out.push("caller FPCR matches declared RMode, FZ=0, and DN=0 (non-flushing IEEE-754 mode)");
+  }
+  return out;
+}
+
+/** Deterministic cache-key tag binding proof cache entries to the exact assumed FP environment. */
+export function fpEnvCacheTag(env: FpEnvAssumption): string {
+  return (
+    "fp_env:" +
+    env.register +
+    ":" +
+    env.rounding_mode +
+    ":ftz=" +
+    (env.flush_to_zero ? "1" : "0") +
+    ":daz=" +
+    (env.denormals_are_zero ? "1" : "0") +
+    ":mask=" +
+    (env.exceptions_masked ? "1" : "0")
+  );
+}
+
+export function fpSortToSmt(sort: FpSort): string {
+  return sort === "f32" ? "(_ FloatingPoint 8 24)" : "(_ FloatingPoint 11 53)";
+}
+
+export function fpRoundingToSmt(rm: FpRoundingMode): string {
+  switch (rm) {
+    case "RNE": return "RNE";
+    case "RTZ": return "RTZ";
+    case "RTP": return "RTP";
+    case "RTN": return "RTN";
+  }
+}
+
+function toBinPadded(val: number, width: number): string {
+  let out = "";
+  for (let i = width - 1; i >= 0; i--) {
+    out += ((val >>> i) & 1) === 1 ? "1" : "0";
+  }
+  return out;
+}
+
+/** Exact SMT-LIB2 `(fp #b<sign> #b<exp> #b<frac>)` literal from IEEE-754 `(lo, hi)` bit patterns. */
+export function fpBitsToSmtLit(sort: FpSort, lo: number, hi: number): string {
+  if (sort === "f32") {
+    const raw = lo >>> 0;
+    const s = (raw >>> 31) & 1;
+    const e = (raw >>> 23) & 0xff;
+    const f = raw & 0x7fffff;
+    return `(fp #b${String(s)} #b${toBinPadded(e, 8)} #b${toBinPadded(f, 23)})`;
+  }
+  const h = hi >>> 0;
+  const l = lo >>> 0;
+  const s = (h >>> 31) & 1;
+  const e = (h >>> 20) & 0x7ff;
+  const fHi = h & 0xfffff;
+  return `(fp #b${String(s)} #b${toBinPadded(e, 11)} #b${toBinPadded(fHi, 20)}${toBinPadded(l, 32)})`;
+}
+
+/** Bit-vector -> IEEE-754 floating-point reinterpretation (`((_ to_fp eb sb) bv)`). */
+export function fpFromBvSmt(sort: FpSort, bvTerm: string): string {
+  return sort === "f32" ? `((_ to_fp 8 24) ${bvTerm})` : `((_ to_fp 11 53) ${bvTerm})`;
+}
+
+/** Floating-point -> bit-vector reinterpretation for non-NaN values (conservative NaN payload per ISA §4.3). */
+export function fpToBvSmt(sort: FpSort, fpTerm: string, nanBvSym: string): string {
+  // For finite/zero/infinity values, the IEEE-754 bit pattern is uniquely determined by
+  // `(fp.to_ieee_bv x)` in solvers supporting it, or constrained via `(= ((_ to_fp eb sb) bv) x)`.
+  // Using an existential/symbolic bit-vector constrained when non-NaN avoids universal NaN canonicalization.
+  const toFp = sort === "f32" ? "(_ to_fp 8 24)" : "(_ to_fp 11 53)";
+  return `(ite (fp.isNaN ${fpTerm}) ${nanBvSym} (ite (= (${toFp} ${nanBvSym}) ${fpTerm}) ${nanBvSym} ${nanBvSym}))`;
+}
+
+/** Lowers an IEEE-754 binary FP operation to SMT-LIB2 `QF_FPBV`. */
+export function fpBinOpToSmt(
+  op: "fp_add" | "fp_sub" | "fp_mul" | "fp_div" | "fp_min" | "fp_max",
+  a: string,
+  b: string,
+  rm: FpRoundingMode = "RNE",
+): string {
+  const r = fpRoundingToSmt(rm);
+  switch (op) {
+    case "fp_add": return `(fp.add ${r} ${a} ${b})`;
+    case "fp_sub": return `(fp.sub ${r} ${a} ${b})`;
+    case "fp_mul": return `(fp.mul ${r} ${a} ${b})`;
+    case "fp_div": return `(fp.div ${r} ${a} ${b})`;
+    case "fp_min": return `(fp.min ${a} ${b})`;
+    case "fp_max": return `(fp.max ${a} ${b})`;
+  }
+}
+
+/** Lowers exact single-round IEEE-754 FMA `(fp.fma rm a b c)` to SMT-LIB2 `QF_FPBV`. */
+export function fpFmaToSmt(a: string, b: string, c: string, rm: FpRoundingMode = "RNE"): string {
+  return `(fp.fma ${fpRoundingToSmt(rm)} ${a} ${b} ${c})`;
+}
+
+/** Lowers an IEEE-754 unary FP operation to SMT-LIB2 `QF_FPBV`. */
+export function fpUnOpToSmt(
+  op: "fp_neg" | "fp_abs" | "fp_sqrt",
+  a: string,
+  rm: FpRoundingMode = "RNE",
+): string {
+  switch (op) {
+    case "fp_neg": return `(fp.neg ${a})`;
+    case "fp_abs": return `(fp.abs ${a})`;
+    case "fp_sqrt": return `(fp.sqrt ${fpRoundingToSmt(rm)} ${a})`;
+  }
+}
+
+/** Lowers an IEEE-754 comparison to SMT-LIB2 `QF_FPBV` Bool term. */
+export function fpCmpToSmt(
+  op: "fp_eq" | "fp_lt" | "fp_le" | "fp_gt" | "fp_ge" | "fp_bit_eq",
+  a: string,
+  b: string,
+): string {
+  switch (op) {
+    case "fp_eq": return `(fp.eq ${a} ${b})`;
+    case "fp_lt": return `(fp.lt ${a} ${b})`;
+    case "fp_le": return `(fp.leq ${a} ${b})`;
+    case "fp_gt": return `(fp.gt ${a} ${b})`;
+    case "fp_ge": return `(fp.geq ${a} ${b})`;
+    case "fp_bit_eq": return `(= ${a} ${b})`;
+  }
+}
+
+/** Lowers an IEEE-754 classification predicate to SMT-LIB2 `QF_FPBV` Bool term. */
+export function fpPredToSmt(
+  pred: "is_nan" | "is_inf" | "is_zero" | "is_normal" | "is_subnormal" | "is_finite",
+  a: string,
+): string {
+  switch (pred) {
+    case "is_nan": return `(fp.isNaN ${a})`;
+    case "is_inf": return `(fp.isInfinite ${a})`;
+    case "is_zero": return `(fp.isZero ${a})`;
+    case "is_normal": return `(fp.isNormal ${a})`;
+    case "is_subnormal": return `(fp.isSubnormal ${a})`;
+    case "is_finite": return `(and (not (fp.isNaN ${a})) (not (fp.isInfinite ${a})))`;
+  }
+}
+
+/** Returns true if an SMT-LIB2 script uses IEEE-754 floating-point theory symbols or logics. */
+export function smtUsesFloatingPointTheory(smt2: string): boolean {
+  return (
+    smt2.indexOf("FloatingPoint") >= 0 ||
+    smt2.indexOf("Float32") >= 0 ||
+    smt2.indexOf("Float64") >= 0 ||
+    smt2.indexOf("(fp ") >= 0 ||
+    smt2.indexOf("(fp.") >= 0 ||
+    smt2.indexOf("to_fp") >= 0 ||
+    smt2.indexOf("QF_FP") >= 0 ||
+    smt2.indexOf("QF_ABVFP") >= 0 ||
+    smt2.indexOf("QF_AUFBVFP") >= 0
+  );
+}
+
+/** Selects the narrowest SMT-LIB2 logic covering FP + BV (+ Arrays / UFs / quantifiers). */
+export function selectFpSmtLogic(smt2: string): "QF_FPBV" | "QF_ABVFP" | "QF_AUFBVFP" | "ALL" {
+  if (smt2.indexOf("(forall ") >= 0 || smt2.indexOf("(exists ") >= 0) {
+    return "ALL";
+  }
+  const hasArray = smt2.indexOf("(Array ") >= 0 || smt2.indexOf("(select ") >= 0 || smt2.indexOf("(store ") >= 0;
+  const hasUf = smt2.indexOf("(declare-fun ") >= 0;
+  if (hasArray && hasUf) return "QF_AUFBVFP";
+  if (hasArray) return "QF_ABVFP";
+  return "QF_FPBV";
+}

@@ -24,6 +24,7 @@
 
 import { createHash } from "node:crypto";
 import { resolveAttestedSolverExecutable } from "./attestation.ts";
+import { smtUsesFloatingPointTheory } from "./fp-smt.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { accessSync, constants, realpathSync, statSync } from "node:fs";
 import { availableParallelism, tmpdir } from "node:os";
@@ -1380,6 +1381,9 @@ function checkBv64LinearExpr(
  * bit-width, quantifier, or 8-bit arithmetic/comparison appears.
  */
 function tryConvertQfBvToQfAuflia(smt: string): string | null {
+  if (smtUsesFloatingPointTheory(smt)) {
+    return null;
+  }
   if (
     /\b(?:bvand|bvor|bvxor|bvshl|bvlshr|bvashr|bvmul|bvudiv|bvurem|bvsdiv|bvsrem|bvslt|bvsle|bvsgt|bvsge|bvnot|bvneg|extract|concat|zero_extend|sign_extend|forall|exists|let)\b/.test(
       smt,
