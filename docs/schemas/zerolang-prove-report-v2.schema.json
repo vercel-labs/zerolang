@@ -367,6 +367,7 @@
             "PROVED",
             "FUNCTIONAL_PROVED",
             "SIDE_CHANNEL_PROVED",
+            "UNPROVED",
             "EMITTED",
             "REFUTED",
             "VACUOUS",
@@ -452,6 +453,8 @@
         "subject": { "$ref": "#/$defs/proof_subject" },
         "path_coverage": { "$ref": "#/$defs/proof_path_coverage" },
         "seal": { "$ref": "#/$defs/nullable_hmac_sha256" },
+        "message": { "type": "string" },
+        "hint": { "type": "string" },
         "experimental": { "const": "prove" },
         "concurrency_model": {
           "type": "string",
@@ -677,7 +680,7 @@
       "required": ["ok", "verdict", "code", "message"],
       "properties": {
         "ok": { "const": false },
-        "verdict": { "type": "string", "enum": ["UNMODELED", "ERROR"] },
+        "verdict": { "type": "string", "enum": ["UNMODELED", "UNPROVED", "ERROR"] },
         "code": { "type": "string", "minLength": 1 },
         "proof_mode": {
           "type": "string",
@@ -688,6 +691,7 @@
         "project_and_prove_supported": { "type": "boolean" },
         "contract_sha256": { "$ref": "#/$defs/nullable_sha256" },
         "message": { "type": "string" },
+        "hint": { "type": "string" },
         "experimental": { "const": "prove" }
       }
     },

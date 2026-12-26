@@ -1,0 +1,39 @@
+0000: 61 04 00 b4 ; cbz x1, ret_zero
+0004: 02 00 80 d2 ; movz x2, #0
+0008: 5f 40 00 f1 ; emit: cmp x2, #16
+000c: 82 01 00 54 ; b.hs rev_init
+0010: 61 01 00 b4 ; cbz x1, rev_init
+0014: 23 0c 00 12 ; and w3, w1, #0x0f
+0018: 7f 28 00 71 ; cmp w3, #10
+001c: 62 00 00 54 ; b.hs hex_alpha
+0020: 63 c0 00 11 ; add w3, w3, #0x30
+0024: 02 00 00 14 ; b store_dig
+0028: 63 5c 01 11 ; hex_alpha: add w3, w3, #0x57
+002c: 03 68 22 38 ; store_dig: strb w3, [x0, x2]
+0030: 21 fc 44 d3 ; lsr x1, x1, #4
+0034: 42 04 00 91 ; add x2, x2, #1
+0038: f4 ff ff 17 ; b emit
+003c: 82 02 00 b4 ; rev_init: cbz x2, ret_zero
+0040: 5f 08 00 f1 ; cmp x2, #2
+0044: 03 02 00 54 ; b.lo done
+0048: 03 00 80 d2 ; movz x3, #0
+004c: 44 04 00 d1 ; sub x4, x2, #1
+0050: 7f 00 04 eb ; rev: cmp x3, x4
+0054: 82 01 00 54 ; b.hs done
+0058: 7f 40 00 f1 ; cmp x3, #16
+005c: 42 01 00 54 ; b.hs done
+0060: 9f 40 00 f1 ; cmp x4, #16
+0064: 02 01 00 54 ; b.hs done
+0068: 05 68 63 38 ; ldrb w5, [x0, x3]
+006c: 06 68 64 38 ; ldrb w6, [x0, x4]
+0070: 06 68 23 38 ; strb w6, [x0, x3]
+0074: 05 68 24 38 ; strb w5, [x0, x4]
+0078: 63 04 00 91 ; add x3, x3, #1
+007c: 84 04 00 d1 ; sub x4, x4, #1
+0080: f4 ff ff 17 ; b rev
+0084: e0 03 02 aa ; done: mov x0, x2
+0088: c0 03 5f d6 ; ret
+008c: 03 06 80 52 ; ret_zero: movz w3, #0x30
+0090: 03 00 00 39 ; strb w3, [x0, #0]
+0094: 20 00 80 d2 ; movz x0, #1
+0098: c0 03 5f d6 ; ret

@@ -253,7 +253,7 @@ export function requiredAlignForX64Mem(opClass: string, opName: string, width: n
   if (opName === "movdqa" || opName === "movaps" || opName === "movapd") {
     return 16;
   }
-  if (opName === "movdqu" || opName === "movups" || opName === "movupd") {
+  if (opName === "movdqu" || opName === "movups" || opName === "movupd" || opName === "lddqu") {
     return 1;
   }
   if (opName === "vmovdqu" || opName === "vmovups" || opName === "vmovupd") {
@@ -723,6 +723,8 @@ function decodeSseTwoByte(
       // movss xmm, xmm preserves the upper 96 bits of dst (ModRM r/m), while movss m32, xmm stores 4 bytes.
       return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movss", 4, true, true, true, false, "none");
     }
+    if (op2 === 0x12) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "movsldup", 16, false, false, true, false, "none");
+    if (op2 === 0x16) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "movshdup", 16, false, false, true, false, "none");
     if (op2 === 0x2a) {
       const gw: RegisterWidth = pfx.rexW ? 64 : 32;
       return decodeSseXmmGpr(cur, offset, pfx, "sse_cvt", "cvtsi2ss", gw, false, widthBytes(gw), true, false);
@@ -2612,7 +2614,7 @@ function decodeSseShiftImm(
   });
 }
 
-/** The 0F 38 three-byte map, of which the profile reads pshufb. */
+/** The 0F 38 three-byte map: SSSE3, SSE4.1, and SSE4.2 (`crc32` under `F2`, packed ops under `66`). */
 function decodeThreeByteMap(
   cur: Cursor,
   offset: number,
@@ -2623,14 +2625,111 @@ function decodeThreeByteMap(
   }
   const op3 = cur.bytes[cur.pos] as number;
   cur.pos += 1;
-  if (pfx.op16 && !pfx.rexW && op3 === 0x00) {
-    return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "pshufb", 16, false, true, true, false, "none");
+  // SSE4.2 `crc32` (`F2 0F 38 F0` r/m8, `F2 0F 38 F1` r/m16|32|64)
+  if (pfx.f2 && !pfx.f3 && (op3 === 0xf0 || op3 === 0xf1)) {
+    if (op3 === 0xf0 && pfx.op16) {
+      return failure("opcode-not-allowed", offset, cur.bytes, "66 prefix is not valid on crc32 r, r/m8");
+    }
+    if (pfx.op16 && pfx.rexW) {
+      return failure("opcode-not-allowed", offset, cur.bytes, "a 66 prefix combined with REX.W is redundant");
+    }
+    const dstWidth: RegisterWidth = pfx.rexW ? 64 : 32;
+    const srcWidth: RegisterWidth = op3 === 0xf0 ? 8 : pfx.rexW ? 64 : pfx.op16 ? 16 : 32;
+    const op0r = readModRM(cur, pfx, widthBytes(srcWidth), "read");
+    if (op0r.ok === false) return op0r;
+    const op0 = op0r.op;
+    const dest = regName(op0.reg, dstWidth, pfx.rexPresent);
+    const src = op0.mod === 3 ? regName(op0.rm, srcWidth, pfx.rexPresent) : null;
+    const reads: string[] = [normalizeReg(dest)];
+    if (src !== null) {
+      const c = normalizeReg(src);
+      if (reads.indexOf(c) < 0) reads.push(c);
+    }
+    for (const r of memRegs(op0.mem)) {
+      const c = normalizeReg(r);
+      if (reads.indexOf(c) < 0) reads.push(c);
+    }
+    return readableInsn(offset, cur, "crc32", {
+      opName: "crc32",
+      dstReg: dest,
+      srcReg: src,
+      srcSubReg: src !== null ? subRegOf(src, srcWidth) : null,
+      opWidth: dstWidth,
+      srcWidth,
+      readsRegs: reads,
+      writesRegs: [normalizeReg(dest)],
+      memAccess: op0.mem === null ? [] : [op0.mem],
+      flagEffect: "none",
+    });
+  }
+  if (pfx.op16 && !pfx.f2 && !pfx.f3 && !pfx.rexW) {
+    if (op3 === 0x00) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "pshufb", 16, false, true, true, false, "none");
+    if (op3 === 0x01) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "phaddw", 16, false, true, true, false, "none");
+    if (op3 === 0x02) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "phaddd", 16, false, true, true, false, "none");
+    if (op3 === 0x04) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmaddubsw", 16, false, true, true, false, "none");
+    if (op3 === 0x05) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "phsubw", 16, false, true, true, false, "none");
+    if (op3 === 0x06) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "phsubd", 16, false, true, true, false, "none");
+    if (op3 === 0x08) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "psignb", 16, false, true, true, false, "none");
+    if (op3 === 0x09) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "psignw", 16, false, true, true, false, "none");
+    if (op3 === 0x0a) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "psignd", 16, false, true, true, false, "none");
+    if (op3 === 0x17) return decodeSseXmmRm(cur, offset, pfx, "sse_cmp", "ptest", 16, false, true, false, false, "clobber");
+    if (op3 === 0x1c) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pabsb", 16, false, false, true, false, "none");
+    if (op3 === 0x1d) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pabsw", 16, false, false, true, false, "none");
+    if (op3 === 0x1e) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pabsd", 16, false, false, true, false, "none");
+    if (op3 === 0x20) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovsxbw", 8, false, false, true, false, "none");
+    if (op3 === 0x21) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovsxbd", 4, false, false, true, false, "none");
+    if (op3 === 0x22) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovsxbq", 2, false, false, true, false, "none");
+    if (op3 === 0x23) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovsxwd", 8, false, false, true, false, "none");
+    if (op3 === 0x24) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovsxwq", 4, false, false, true, false, "none");
+    if (op3 === 0x25) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovsxdq", 8, false, false, true, false, "none");
+    if (op3 === 0x29) return decodeSseXmmRm(cur, offset, pfx, "sse_cmp", "pcmpeqq", 16, false, true, true, false, "none");
+    if (op3 === 0x2b) return decodeSseXmmRm(cur, offset, pfx, "sse_pack", "packusdw", 16, false, true, true, false, "none");
+    if (op3 === 0x30) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovzxbw", 8, false, false, true, false, "none");
+    if (op3 === 0x31) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovzxbd", 4, false, false, true, false, "none");
+    if (op3 === 0x32) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovzxbq", 2, false, false, true, false, "none");
+    if (op3 === 0x33) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovzxwd", 8, false, false, true, false, "none");
+    if (op3 === 0x34) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovzxwq", 4, false, false, true, false, "none");
+    if (op3 === 0x35) return decodeSseXmmRm(cur, offset, pfx, "sse_cvt", "pmovzxdq", 8, false, false, true, false, "none");
+    if (op3 === 0x37) return decodeSseXmmRm(cur, offset, pfx, "sse_cmp", "pcmpgtq", 16, false, true, true, false, "none");
+    if (op3 === 0x38) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pminsb", 16, false, true, true, false, "none");
+    if (op3 === 0x39) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pminsd", 16, false, true, true, false, "none");
+    if (op3 === 0x3a) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pminuw", 16, false, true, true, false, "none");
+    if (op3 === 0x3b) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pminud", 16, false, true, true, false, "none");
+    if (op3 === 0x3c) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmaxsb", 16, false, true, true, false, "none");
+    if (op3 === 0x3d) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmaxsd", 16, false, true, true, false, "none");
+    if (op3 === 0x3e) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmaxuw", 16, false, true, true, false, "none");
+    if (op3 === 0x3f) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmaxud", 16, false, true, true, false, "none");
+    if (op3 === 0x40) return decodeSseXmmRm(cur, offset, pfx, "sse_arith", "pmulld", 16, false, true, true, false, "none");
   }
   return failure(
     "undecodable",
     offset,
     cur.bytes,
     `three-byte opcode 0f 38 ${op3.toString(16)} is not a form this decoder knows`,
+    "unimplemented-opcode",
+  );
+}
+
+/** The 0F 3A three-byte map: SSSE3 `palignr` and SSE4.1 `pblendw`. */
+function decodeThreeByte3A(
+  cur: Cursor,
+  offset: number,
+  pfx: PrefixState,
+): DecodedInsn | DecodeFailure {
+  if (!need(cur, 1)) {
+    return failure("undecodable", offset, cur.bytes, "truncated three-byte opcode");
+  }
+  const op3 = cur.bytes[cur.pos] as number;
+  cur.pos += 1;
+  if (pfx.op16 && !pfx.f2 && !pfx.f3 && !pfx.rexW) {
+    if (op3 === 0x0e) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "pblendw", 16, false, true, true, true, "none");
+    if (op3 === 0x0f) return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "palignr", 16, false, true, true, true, "none");
+  }
+  return failure(
+    "undecodable",
+    offset,
+    cur.bytes,
+    `three-byte opcode 0f 3a ${op3.toString(16)} is not a form this decoder knows`,
     "unimplemented-opcode",
   );
 }
@@ -2647,6 +2746,12 @@ function decodeTwoByte(
   cur.pos += 1;
 
   if (pfx.f2) {
+    if (op2 === 0x38) {
+      return decodeThreeByteMap(cur, offset, pfx);
+    }
+    if (pfx.op16) {
+      return failure("opcode-not-allowed", offset, cur.bytes, "66 prefix is not allowed on f2 0f forms");
+    }
     if (op2 === 0x10) {
       // movsd xmm, xmm preserves the upper 64 bits of dst, while movsd xmm, m64 zeros them.
       const isReg = need(cur, 1) && ((cur.bytes[cur.pos] as number) >> 6) === 3;
@@ -2655,6 +2760,9 @@ function decodeTwoByte(
     if (op2 === 0x11) {
       // movsd xmm, xmm preserves the upper 64 bits of dst (ModRM r/m), while movsd m64, xmm stores 8 bytes.
       return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "movsd", 8, true, true, true, false, "none");
+    }
+    if (op2 === 0x12) {
+      return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "movddup", 8, false, false, true, false, "none");
     }
     if (op2 === 0x2a) {
       const gw: RegisterWidth = pfx.rexW ? 64 : 32;
@@ -2676,6 +2784,13 @@ function decodeTwoByte(
       return decodeSseXmmRm(cur, offset, pfx, "sse_shuffle", "pshuflw", 16, false, false, true, true, "none");
     }
     if (op2 === 0xc2) return decodeSseXmmRm(cur, offset, pfx, "sse_cmp", "cmpsd", 8, false, true, true, true, "none");
+    if (op2 === 0xf0) {
+      if (!need(cur, 1)) return failure("undecodable", offset, cur.bytes, "truncated ModRM byte");
+      if (((cur.bytes[cur.pos] as number) >> 6) === 3) {
+        return failure("opcode-not-allowed", offset, cur.bytes, "lddqu requires a memory operand");
+      }
+      return decodeSseXmmRm(cur, offset, pfx, "sse_mov", "lddqu", 16, false, false, true, false, "none");
+    }
     return failure(
       "undecodable",
       offset,
@@ -2723,11 +2838,14 @@ function decodeTwoByte(
   const width = operandWidth(pfx);
 
   if (op2 === 0x1f) {
-    // Multi-byte NOP (`0f 1f /0`, with optional 66/2e/REX padding prefixes).
+    // Multi-byte NOP (`0f 1f /0`, with optional 66/2e/REX padding prefixes up to 15 bytes).
     const op0r = readModRM(cur, pfx, widthBytes(width), "read");
     if (op0r.ok === false) return op0r;
     if ((op0r.op.reg & 7) !== 0) {
       return failure("opcode-not-allowed", offset, cur.bytes, `two-byte opcode 0f 1f /${op0r.op.reg & 7} is not a form this decoder knows`);
+    }
+    if (cur.pos - offset > 15) {
+      return failure("opcode-not-allowed", offset, cur.bytes, "instruction exceeds 15-byte x86-64 limit");
     }
     return readableInsn(offset, cur, "nop", { opName: "nop" });
   }
@@ -2758,6 +2876,9 @@ function decodeTwoByte(
 
   if (op2 === 0x38) {
     return decodeThreeByteMap(cur, offset, pfx);
+  }
+  if (op2 === 0x3a) {
+    return decodeThreeByte3A(cur, offset, pfx);
   }
 
   // cpuid reads eax and ecx and writes all four general registers, and xgetbv reads ecx
@@ -3097,6 +3218,7 @@ function decodeGroup3(
       opName,
       dstReg: null,
       srcReg: source,
+      srcSubReg: source !== null ? subRegOf(source, width) : null,
       opWidth: width,
       srcWidth: width,
       readsRegs: reads,
@@ -3235,16 +3357,13 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
     }
     const byte = bytes[cur.pos] as number;
     if (byte === 0x66) {
-      if (pfx.f2) {
-        return failure("opcode-not-allowed", offset, bytes, "redundant operand-size prefix");
-      }
       if (pfx.rexPresent) {
         return failure("opcode-not-allowed", offset, bytes, "a 66 prefix after REX is not a valid encoding");
       }
+      if (cur.pos - offset >= 14) {
+        return failure("opcode-not-allowed", offset, bytes, "instruction exceeds 15-byte x86-64 limit");
+      }
       if (pfx.op16) {
-        if (pfx.extraOp16) {
-          return failure("opcode-not-allowed", offset, bytes, "redundant operand-size prefix");
-        }
         pfx.extraOp16 = true;
       } else {
         pfx.op16 = true;
@@ -3253,8 +3372,11 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
       continue;
     }
     if (byte === 0x2e) {
-      if (pfx.csSeg || pfx.rexPresent || pfx.f3 || pfx.f2 || pfx.lockPrefix) {
+      if (pfx.rexPresent || pfx.f3 || pfx.f2 || pfx.lockPrefix) {
         return failure("opcode-not-allowed", offset, bytes, "segment prefixes are not allowed");
+      }
+      if (cur.pos - offset >= 14) {
+        return failure("opcode-not-allowed", offset, bytes, "instruction exceeds 15-byte x86-64 limit");
       }
       pfx.csSeg = true;
       cur.pos += 1;
@@ -3269,7 +3391,7 @@ function decodeOne(bytes: readonly number[], offset: number): DecodedInsn | Deco
       continue;
     }
     if (byte === 0xf2) {
-      if (pfx.f2 || pfx.f3 || pfx.op16 || pfx.rexPresent) {
+      if (pfx.f2 || pfx.f3 || pfx.rexPresent) {
         return failure("opcode-not-allowed", offset, bytes, "the f2 prefix is repeated or follows REX");
       }
       pfx.f2 = true;
@@ -3992,6 +4114,11 @@ function shapeOf(bytes: readonly number[], opcodeAt: number, insnStart: number):
     const hasF2 = hasPrefixBefore(bytes, opcodeAt, insnStart, 0xf2);
     const hasF3 = hasPrefixBefore(bytes, opcodeAt, insnStart, 0xf3);
     if (hasF2) {
+      if (op2 === 0x38) {
+        const op3 = opcodeAt + 2 < bytes.length ? (bytes[opcodeAt + 2] as number) : -1;
+        if (op3 === 0xf0) return shape(true, true, false, true, false, true, false, false);
+        if (op3 === 0xf1) return shape(true, true, false, true, false, false, false, false);
+      }
       if (op2 === 0x2a || op2 === 0x2c || op2 === 0x2d) {
         return shape(true, true, false, true, false, false, false, false);
       }
@@ -4038,7 +4165,14 @@ function shapeOf(bytes: readonly number[], opcodeAt: number, insnStart: number):
     if (op2 >= 0xc8 && op2 <= 0xcf) return shape(false, false, true, true, false, false, false);
     if (op2 === 0xa2) return SHAPE_NONE;
     if (op2 === 0x01) return shape(true, false, false, false, false, false, false);
-    if (op2 === 0x38) return shape(true, true, false, false, false, false, false, true);
+    if (op2 === 0x38) {
+      const op3 = opcodeAt + 2 < bytes.length ? (bytes[opcodeAt + 2] as number) : -1;
+      if (op3 === 0xf0) return shape(true, true, false, true, false, true, false, false);
+      if (op3 === 0xf1) return shape(true, true, false, true, false, false, false, false);
+      return shape(true, true, false, false, false, false, false, true);
+    }
+    if (op2 === 0x3a) return shape(true, true, false, false, false, false, false, true);
+    if (op2 === 0xf0) return shape(true, true, false, false, false, false, false, false);
     if (op2 === 0xb6 || op2 === 0xbe) return shape(true, true, false, true, false, true, false);
     if (op2 === 0xb7 || op2 === 0xbf) return shape(true, true, false, true, false, false, false);
     if (op2 === 0x1f) return shape(true, false, false, true, false, false, false);
@@ -4536,7 +4670,51 @@ const X64_BASE_FORMS: readonly X64DecodedForm[] = [
   { opClass: "sse_pack", opName: "packsswb", countForm: "any" },
   { opClass: "sse_pack", opName: "packuswb", countForm: "any" },
   { opClass: "sse_pack", opName: "packssdw", countForm: "any" },
+  { opClass: "sse_pack", opName: "packusdw", countForm: "any" },
   { opClass: "sse_bitmask", opName: "pmovmskb", countForm: "any" },
+  // SSE3 / SSSE3 / SSE4.1 / SSE4.2 forms
+  { opClass: "sse_mov", opName: "lddqu", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "movddup", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "movsldup", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "movshdup", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "palignr", countForm: "any" },
+  { opClass: "sse_shuffle", opName: "pblendw", countForm: "any" },
+  { opClass: "sse_arith", opName: "phaddw", countForm: "any" },
+  { opClass: "sse_arith", opName: "phaddd", countForm: "any" },
+  { opClass: "sse_arith", opName: "pmaddubsw", countForm: "any" },
+  { opClass: "sse_arith", opName: "phsubw", countForm: "any" },
+  { opClass: "sse_arith", opName: "phsubd", countForm: "any" },
+  { opClass: "sse_arith", opName: "psignb", countForm: "any" },
+  { opClass: "sse_arith", opName: "psignw", countForm: "any" },
+  { opClass: "sse_arith", opName: "psignd", countForm: "any" },
+  { opClass: "sse_arith", opName: "pabsb", countForm: "any" },
+  { opClass: "sse_arith", opName: "pabsw", countForm: "any" },
+  { opClass: "sse_arith", opName: "pabsd", countForm: "any" },
+  { opClass: "sse_arith", opName: "pminsb", countForm: "any" },
+  { opClass: "sse_arith", opName: "pminsd", countForm: "any" },
+  { opClass: "sse_arith", opName: "pminuw", countForm: "any" },
+  { opClass: "sse_arith", opName: "pminud", countForm: "any" },
+  { opClass: "sse_arith", opName: "pmaxsb", countForm: "any" },
+  { opClass: "sse_arith", opName: "pmaxsd", countForm: "any" },
+  { opClass: "sse_arith", opName: "pmaxuw", countForm: "any" },
+  { opClass: "sse_arith", opName: "pmaxud", countForm: "any" },
+  { opClass: "sse_arith", opName: "pmulld", countForm: "any" },
+  { opClass: "sse_cmp", opName: "ptest", countForm: "any" },
+  { opClass: "sse_cmp", opName: "pcmpeqq", countForm: "any" },
+  { opClass: "sse_cmp", opName: "pcmpgtq", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovsxbw", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovsxbd", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovsxbq", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovsxwd", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovsxwq", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovsxdq", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovzxbw", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovzxbd", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovzxbq", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovzxwd", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovzxwq", countForm: "any" },
+  { opClass: "sse_cvt", opName: "pmovzxdq", countForm: "any" },
+  { opClass: "crc32", opName: "crc32", countForm: "any" },
 ];
 
 /**

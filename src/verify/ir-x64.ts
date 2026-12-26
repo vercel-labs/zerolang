@@ -226,6 +226,7 @@ export type IrExpr =
   | { kind: "maskToGpr"; mask: IrMaskExpr; bits: IrMaskWidth; gprWidth: 32 | 64 }
   | { kind: "bzhi"; width: 32 | 64; src: IrExpr; index: IrExpr }
   | { kind: "popcnt"; width: 16 | 32 | 64; x: IrExpr }
+  | { kind: "crc32"; width: 32 | 64; srcWidth: RegisterWidth; acc: IrExpr; src: IrExpr }
   | { kind: "bitscan"; dir: "bsf" | "bsr" | "tzcnt" | "lzcnt"; width: 16 | 32 | 64; x: IrExpr; fallback: IrExpr }
   | { kind: "bmiUnary"; op: "blsr" | "blsi" | "blsmsk"; width: 32 | 64; x: IrExpr }
   | { kind: "tmp"; id: number; width: RegisterWidth };
@@ -284,6 +285,8 @@ export type IrStmt =
   | { kind: "ret" }
   | { kind: "repneScasb" }
   | { kind: "divU64"; divisor: IrExpr }
+  | { kind: "mulWide"; signed: boolean; width: RegisterWidth; rhs: IrExpr }
+  | { kind: "divWide"; signed: boolean; width: RegisterWidth; divisor: IrExpr }
   | { kind: "nop" }
   | { kind: "touch"; reads: readonly string[]; memReads: readonly MemAccess[] }
   | { kind: "havocReg"; place: IrRegPlace; reason: string }

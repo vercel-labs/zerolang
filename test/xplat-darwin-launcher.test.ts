@@ -196,6 +196,34 @@ test("verifyDarwinAbiSeam fails closed on all 7 adversarial AArch64 ABI-seam vio
   assert.equal(r12c.ok, false);
   if (!r12c.ok) assert.equal(r12c.code, "abi-seam-callee-clobber");
 
+  // 12d. Spilling an SP-derived pointer to stack and reloading it (`str x9, [sp]; ldr x10, [sp]; str xzr, [x10, #16]`)
+  //      MUST retain stack-alias provenance and invalidate saved x19 at `[sp+16]`!
+  const spStackSpillReload: DarwinShimChunk[] = [
+    {
+      name: "bad_sp_stack_spill_reload",
+      va: 0x1000,
+      slotIndex: -1,
+      hex: "ff 83 00 d1  f3 0b 00 f9  33 00 80 d2  e9 03 00 91  e9 03 00 f9  ea 03 40 f9  5f 09 00 f9  f3 0b 40 f9  ff 83 00 91  c0 03 5f d6",
+    },
+  ];
+  const r12d = verifyDarwinAbiSeam(spStackSpillReload);
+  assert.equal(r12d.ok, false);
+  if (!r12d.ok) assert.equal(r12d.code, "abi-seam-callee-clobber");
+
+  // 12e. Spilling an SP-derived pointer to non-stack memory and reloading it (`str x9, [x0]; ldr x10, [x0]; str xzr, [x10, #16]`)
+  //      MUST treat the reloaded pointer as potentially aliasing the frame and invalidate saved x19!
+  const spMemSpillReload: DarwinShimChunk[] = [
+    {
+      name: "bad_sp_mem_spill_reload",
+      va: 0x1000,
+      slotIndex: -1,
+      hex: "ff 83 00 d1  f3 0b 00 f9  33 00 80 d2  e9 03 00 91  09 00 00 f9  0a 00 40 f9  5f 09 00 f9  f3 0b 40 f9  ff 83 00 91  c0 03 5f d6",
+    },
+  ];
+  const r12e = verifyDarwinAbiSeam(spMemSpillReload);
+  assert.equal(r12e.ok, false);
+  if (!r12e.ok) assert.equal(r12e.code, "abi-seam-callee-clobber");
+
   // 13. Non-x30 `ret x0` (`0xd65f0000`) and `ret` with modified `x30` (`mov x30, x0; ret`) must both fail closed!
   const retX0: DarwinShimChunk[] = [
     { name: "bad_ret_x0", va: 0x1000, slotIndex: -1, hex: "00 00 5f d6" },
