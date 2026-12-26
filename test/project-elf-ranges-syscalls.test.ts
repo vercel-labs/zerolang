@@ -5,7 +5,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { readBundle } from "../src/catalog/place.ts";
+import {
+  MAX_CATALOG_PLACEMENTS,
+  findOverlappingCallTargets,
+  placementTargets,
+  readBundle,
+} from "../src/catalog/place.ts";
+import { verifyProject } from "../src/verify/project-verify.ts";
 import { resolveProjectRangeVa } from "../src/verify/elf.ts";
 import { buildProjectCoverageMap } from "../src/coverage/map.ts";
 import { loadProject } from "../src/project/project.ts";
@@ -885,6 +891,89 @@ test("security regression: ELF per-range call verification resolves caller and c
         );
       }
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("security regression: placementTargets and verifyProject bound catalog placement count and check VA overlaps in O(n log n)", () => {
+  const roBundle = readBundle(join(ROOT, "catalog", "core", "find_byte@0.0.0"));
+  assert.equal(roBundle.ok, true);
+  if (!roBundle.ok) return;
+
+  // 1. Over-cap catalog placements (MAX_CATALOG_PLACEMENTS + 500) fail closed immediately in O(n)
+  const overCapCount = MAX_CATALOG_PLACEMENTS + 500;
+  const dummyApp = new Array<number>(64).fill(0x90);
+  const overCapRanges = [];
+  for (let i = 0; i < overCapCount; i++) {
+    overCapRanges.push({
+      range_id: `p_${String(i)}`,
+      file_offset: i * 16,
+      capacity: 16,
+      used_length: 16,
+      allowed_edges: [] as number[],
+      catalog: {
+        id: roBundle.contract.id,
+        version: roBundle.contract.version,
+        bundle_digest: roBundle.bundle_digest,
+      },
+    });
+  }
+  const t0 = Date.now();
+  const capRes = placementTargets(dummyApp, overCapRanges);
+  const capMs = Date.now() - t0;
+  assert.equal(capRes.ok, false, "over-cap placements must fail closed");
+  if (!capRes.ok) {
+    assert.equal(capRes.code, "capacity-overflow");
+  }
+  assert.ok(capMs < 2000, `over-cap placement check must fail quickly, took ${String(capMs)}ms`);
+
+  // 2. O(n log n) sorted interval sweep handles 4000 non-overlapping placements rapidly and catches 1 overlap
+  const sweepCount = 4000;
+  const targets = [];
+  for (let i = sweepCount - 1; i >= 0; i--) {
+    targets.push({
+      rangeId: `t_${String(i)}`,
+      entryVa: 0x400000 + i * 64,
+      allowedOffsets: [0],
+      contract: roBundle.contract,
+      callees: [] as never[],
+    });
+  }
+  const t1 = Date.now();
+  const cleanSweep = findOverlappingCallTargets(targets);
+  const sweepMs = Date.now() - t1;
+  assert.equal(cleanSweep.firstOverlap, null, "4000 disjoint targets must have no overlap");
+  assert.equal(cleanSweep.overlappingIndices.size, 0);
+  assert.ok(sweepMs < 2000, `4000-target overlap sweep must complete quickly in O(n log n), took ${String(sweepMs)}ms`);
+
+  // Insert one overlapping target in the middle of the 4000 targets
+  targets.push({
+    rangeId: "t_overlap",
+    entryVa: 0x400000 + 2000 * 64 + 4,
+    allowedOffsets: [0],
+    contract: roBundle.contract,
+    callees: [] as never[],
+  });
+  const dirtySweep = findOverlappingCallTargets(targets);
+  assert.notEqual(dirtySweep.firstOverlap, null, "inserted overlapping target must be caught");
+  assert.equal(dirtySweep.firstOverlap?.rangeId, "t_overlap");
+
+  // 3. verifyProject also enforces MAX_CATALOG_PLACEMENTS before resolving/checking overlaps
+  const dir = mkdtempSync(join(tmpdir(), "zerolang-cap-proj-"));
+  try {
+    const pDir = join(dir, "proj");
+    assert.equal(runCli(["create", pDir, "--range", "entry:0:64", "--leaf", "31 c0 c3"]).status, 0);
+    const pf = JSON.parse(readFileSync(join(pDir, "project.json"), "utf8")) as { ranges: unknown[] };
+    pf.ranges = overCapRanges;
+    writeFileSync(join(pDir, "project.json"), JSON.stringify(pf), "utf8");
+    writeFileSync(join(pDir, "app.bin"), Buffer.alloc(overCapCount * 16, 0x90));
+    const tv0 = Date.now();
+    const vRes = verifyProject({ projectDir: pDir, verifierVersion: "0.0.0" });
+    const tvMs = Date.now() - tv0;
+    assert.equal(vRes.ok, false, "verifyProject must fail closed on over-cap catalog placements");
+    assert.equal(vRes.code, "capacity-overflow");
+    assert.ok(tvMs < 2000, `verifyProject over-cap refusal must be fast, took ${String(tvMs)}ms`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

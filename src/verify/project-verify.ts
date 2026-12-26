@@ -30,8 +30,10 @@ import {
   type ExceptionsLedger,
 } from "../audit/exceptions.ts";
 import {
+  MAX_CATALOG_PLACEMENTS,
   createCatalogSnapshotRegistry,
   envelopeEntryPlacementProblem,
+  findOverlappingCallTargets,
   placedRangeProblem,
   resolveBundle,
   type CatalogBundle,
@@ -662,86 +664,113 @@ export function verifyProject(options: ProjectVerifyOptions): ProjectVerifyRepor
     const inspectedEnv = layout === "envelope" ? inspectImageEnvelope(project.app) : null;
     const envelopeFileOffset =
       inspectedEnv !== null && inspectedEnv.kind === "pinned" && inspectedEnv.ok ? inspectedEnv.fileOffset : null;
+    let catalogCount = 0;
     for (let i = 0; i < project.file.ranges.length; i++) {
-      const range = project.file.ranges[i]!;
-      if (range.catalog === undefined) {
-        continue;
-      }
-      const resolved = resolveBundle(range.catalog, catalogRegistry);
-      if (resolved.ok === false) {
-        const outcome: CatalogRangeOutcome = {
-          ok: false,
-          code: resolved.code,
-          message: resolved.message,
-          offset: resolved.offset ?? null,
-        };
-        catalogOutcomes.set(range.range_id, outcome);
-        if (firstCatalogError === null) {
-          firstCatalogError = { code: resolved.code, message: resolved.message };
-        }
-        continue;
-      }
-      const problem =
-        placedRangeProblem(project.app, range, resolved) ??
-        (projectProf !== null
-          ? envelopeEntryPlacementProblem(envelopeFileOffset, range, resolved, projectProf)
-          : null);
-      if (problem !== null) {
-        const outcome: CatalogRangeOutcome = {
-          ok: false,
-          code: problem.code,
-          message: problem.message,
-          offset: problem.offset ?? null,
-        };
-        catalogOutcomes.set(range.range_id, outcome);
-        if (firstCatalogError === null) {
-          firstCatalogError = { code: problem.code, message: problem.message };
-        }
-        continue;
-      }
-      catalogOutcomes.set(range.range_id, { ok: true, bundle: resolved });
-      verifiedCatalogRanges.push({
-        range_id: range.range_id,
-        file_offset: range.file_offset,
-        capacity: range.capacity,
-        used_length: range.used_length,
-        verification_mode: resolved.contract.verification_mode,
-        side_effect_class: resolved.contract.memory.side_effect_class,
-      });
-      const allowedOffsets: number[] = [];
-      for (let j = 0; j < resolved.contract.allowed_entry_offsets.length; j++) {
-        allowedOffsets.push(resolved.contract.allowed_entry_offsets[j]!);
-      }
-      const targetVaRes = resolveProjectRangeVa(project.app, range.file_offset, resolved.bytes.length);
-      if (targetVaRes.ok === false) {
-        const msg = `${range.range_id}: ${targetVaRes.message}`;
-        catalogOutcomes.set(range.range_id, { ok: false, code: targetVaRes.code, message: msg, offset: range.file_offset });
-        if (firstCatalogError === null) firstCatalogError = { code: targetVaRes.code, message: msg };
-        continue;
-      }
-      let overlapErr: string | null = null;
-      const targetStart = targetVaRes.vaddr;
-      const targetEnd = targetStart + resolved.contract.code_bytes;
-      for (let ti = 0; ti < verifiedTargets.length; ti++) {
-        const prev = verifiedTargets[ti]!;
-        const prevEnd = prev.entryVa + prev.contract.code_bytes;
-        if (targetStart < prevEnd && prev.entryVa < targetEnd) {
-          overlapErr = `catalog targets ${prev.rangeId} and ${range.range_id} overlap at virtual address 0x${targetStart.toString(16)}`;
-          break;
+      if (project.file.ranges[i]!.catalog !== undefined) catalogCount += 1;
+    }
+    if (catalogCount > MAX_CATALOG_PLACEMENTS) {
+      const msg = `project declares ${String(catalogCount)} catalog placements, exceeding cap of ${String(MAX_CATALOG_PLACEMENTS)}`;
+      firstCatalogError = { code: "capacity-overflow", message: msg };
+      for (let i = 0; i < project.file.ranges.length; i++) {
+        const range = project.file.ranges[i]!;
+        if (range.catalog !== undefined) {
+          catalogOutcomes.set(range.range_id, {
+            ok: false,
+            code: "capacity-overflow",
+            message: msg,
+            offset: range.file_offset,
+          });
         }
       }
-      if (overlapErr !== null) {
-        catalogOutcomes.set(range.range_id, { ok: false, code: "elf-range-ambiguous", message: overlapErr, offset: range.file_offset });
-        if (firstCatalogError === null) firstCatalogError = { code: "elf-range-ambiguous", message: overlapErr };
-        continue;
+    } else {
+      const candidateTargetOffsets: number[] = [];
+      for (let i = 0; i < project.file.ranges.length; i++) {
+        const range = project.file.ranges[i]!;
+        if (range.catalog === undefined) {
+          continue;
+        }
+        const resolved = resolveBundle(range.catalog, catalogRegistry);
+        if (resolved.ok === false) {
+          const outcome: CatalogRangeOutcome = {
+            ok: false,
+            code: resolved.code,
+            message: resolved.message,
+            offset: resolved.offset ?? null,
+          };
+          catalogOutcomes.set(range.range_id, outcome);
+          if (firstCatalogError === null) {
+            firstCatalogError = { code: resolved.code, message: resolved.message };
+          }
+          continue;
+        }
+        const problem =
+          placedRangeProblem(project.app, range, resolved) ??
+          (projectProf !== null
+            ? envelopeEntryPlacementProblem(envelopeFileOffset, range, resolved, projectProf)
+            : null);
+        if (problem !== null) {
+          const outcome: CatalogRangeOutcome = {
+            ok: false,
+            code: problem.code,
+            message: problem.message,
+            offset: problem.offset ?? null,
+          };
+          catalogOutcomes.set(range.range_id, outcome);
+          if (firstCatalogError === null) {
+            firstCatalogError = { code: problem.code, message: problem.message };
+          }
+          continue;
+        }
+        catalogOutcomes.set(range.range_id, { ok: true, bundle: resolved });
+        verifiedCatalogRanges.push({
+          range_id: range.range_id,
+          file_offset: range.file_offset,
+          capacity: range.capacity,
+          used_length: range.used_length,
+          verification_mode: resolved.contract.verification_mode,
+          side_effect_class: resolved.contract.memory.side_effect_class,
+        });
+        const allowedOffsets: number[] = [];
+        for (let j = 0; j < resolved.contract.allowed_entry_offsets.length; j++) {
+          allowedOffsets.push(resolved.contract.allowed_entry_offsets[j]!);
+        }
+        const targetVaRes = resolveProjectRangeVa(project.app, range.file_offset, resolved.bytes.length);
+        if (targetVaRes.ok === false) {
+          const msg = `${range.range_id}: ${targetVaRes.message}`;
+          catalogOutcomes.set(range.range_id, { ok: false, code: targetVaRes.code, message: msg, offset: range.file_offset });
+          if (firstCatalogError === null) firstCatalogError = { code: targetVaRes.code, message: msg };
+          continue;
+        }
+        verifiedTargets.push({
+          rangeId: range.range_id,
+          entryVa: targetVaRes.vaddr,
+          allowedOffsets,
+          contract: resolved.contract,
+          callees: [],
+        });
+        candidateTargetOffsets.push(range.file_offset);
       }
-      verifiedTargets.push({
-        rangeId: range.range_id,
-        entryVa: targetStart,
-        allowedOffsets,
-        contract: resolved.contract,
-        callees: [],
-      });
+      const overlap = findOverlappingCallTargets(verifiedTargets);
+      if (overlap.firstOverlap !== null) {
+        const msg = `catalog targets ${overlap.firstOverlap.prevRangeId} and ${overlap.firstOverlap.rangeId} overlap at virtual address 0x${overlap.firstOverlap.vaddr.toString(16)}`;
+        if (firstCatalogError === null) firstCatalogError = { code: "elf-range-ambiguous", message: msg };
+        const keptTargets: CallTarget[] = [];
+        for (let ti = 0; ti < verifiedTargets.length; ti++) {
+          const t = verifiedTargets[ti]!;
+          if (overlap.overlappingIndices.has(ti)) {
+            catalogOutcomes.set(t.rangeId, {
+              ok: false,
+              code: "elf-range-ambiguous",
+              message: msg,
+              offset: candidateTargetOffsets[ti] ?? null,
+            });
+          } else {
+            keptTargets.push(t);
+          }
+        }
+        verifiedTargets.length = 0;
+        for (let ti = 0; ti < keptTargets.length; ti++) verifiedTargets.push(keptTargets[ti]!);
+      }
     }
   }
 

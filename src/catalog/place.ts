@@ -483,6 +483,56 @@ export function placedRangeProblem(
   return null;
 }
 
+/** Maximum number of catalog placements checked in a single project image. */
+export const MAX_CATALOG_PLACEMENTS = 4096;
+
+export type CallTargetOverlap = {
+  readonly prevRangeId: string;
+  readonly rangeId: string;
+  readonly vaddr: number;
+};
+
+/**
+ * Checks a list of resolved call targets for virtual-address overlaps in `O(n log n)` time via
+ * a single sorted interval sweep (never quadratic pairwise comparison).
+ */
+export function findOverlappingCallTargets(
+  targets: readonly CallTarget[],
+): { readonly firstOverlap: CallTargetOverlap | null; readonly overlappingIndices: Set<number> } {
+  const overlappingIndices = new Set<number>();
+  if (targets.length < 2) {
+    return { firstOverlap: null, overlappingIndices };
+  }
+  const spans: { idx: number; rangeId: string; start: number; end: number }[] = [];
+  for (let i = 0; i < targets.length; i++) {
+    const t = targets[i]!;
+    spans.push({
+      idx: i,
+      rangeId: t.rangeId,
+      start: t.entryVa,
+      end: t.entryVa + t.contract.code_bytes,
+    });
+  }
+  spans.sort((a, b) => (a.start !== b.start ? a.start - b.start : a.end - b.end));
+  let firstOverlap: CallTargetOverlap | null = null;
+  let active = spans[0]!;
+  for (let i = 1; i < spans.length; i++) {
+    const cur = spans[i]!;
+    if (cur.start < active.end) {
+      overlappingIndices.add(cur.idx);
+      if (firstOverlap === null) {
+        firstOverlap = { prevRangeId: active.rangeId, rangeId: cur.rangeId, vaddr: cur.start };
+      }
+      if (cur.end > active.end) {
+        active = cur;
+      }
+    } else {
+      active = cur;
+    }
+  }
+  return { firstOverlap, overlappingIndices };
+}
+
 /**
  * The call targets every placement in the image in hand names, checked against that image.
  * A caller resolves a `call rel32` against these, so a placement whose bytes moved, whose
@@ -494,6 +544,19 @@ export function placementTargets(
   ranges: readonly RangeSpec[],
   registry?: CatalogSnapshotRegistry,
 ): { ok: true; targets: CallTarget[] } | PlacementProblem {
+  let catalogCount = 0;
+  for (let i = 0; i < ranges.length; i++) {
+    if (ranges[i]!.catalog !== undefined) {
+      catalogCount += 1;
+      if (catalogCount > MAX_CATALOG_PLACEMENTS) {
+        return {
+          ok: false,
+          code: "capacity-overflow",
+          message: `project declares more than the maximum of ${String(MAX_CATALOG_PLACEMENTS)} catalog placements`,
+        };
+      }
+    }
+  }
   const reg = registry ?? createCatalogSnapshotRegistry();
   const targets: CallTarget[] = [];
   for (const range of ranges) {
@@ -516,26 +579,21 @@ export function placementTargets(
     if (vaRes.ok === false) {
       return { ok: false, code: vaRes.code, message: `${range.range_id}: ${vaRes.message}` };
     }
-    const targetStart = vaRes.vaddr;
-    const targetEnd = targetStart + resolved.contract.code_bytes;
-    for (let ti = 0; ti < targets.length; ti++) {
-      const prev = targets[ti]!;
-      const prevEnd = prev.entryVa + prev.contract.code_bytes;
-      if (targetStart < prevEnd && prev.entryVa < targetEnd) {
-        return {
-          ok: false,
-          code: "elf-range-ambiguous",
-          message: `catalog targets ${prev.rangeId} and ${range.range_id} overlap at virtual address 0x${targetStart.toString(16)}`,
-        };
-      }
-    }
     targets.push({
       rangeId: range.range_id,
-      entryVa: targetStart,
+      entryVa: vaRes.vaddr,
       allowedOffsets,
       contract: resolved.contract,
       callees: [],
     });
+  }
+  const overlap = findOverlappingCallTargets(targets);
+  if (overlap.firstOverlap !== null) {
+    return {
+      ok: false,
+      code: "elf-range-ambiguous",
+      message: `catalog targets ${overlap.firstOverlap.prevRangeId} and ${overlap.firstOverlap.rangeId} overlap at virtual address 0x${overlap.firstOverlap.vaddr.toString(16)}`,
+    };
   }
   return { ok: true, targets };
 }
