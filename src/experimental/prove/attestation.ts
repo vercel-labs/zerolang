@@ -96,6 +96,12 @@ export type ProofThreadsSealFields = {
   assumptions?: readonly string[];
 };
 
+export type ProofAssumedCalleeSeal = {
+  func_index: number;
+  spec_sha256: string;
+  hints_sha256: string | null;
+};
+
 export type ProofSealPayload = {
   schema: string;
   lowering: string;
@@ -122,6 +128,7 @@ export type ProofSealPayload = {
   subject: ProofSubject;
   path_coverage: ProofPathCoverage;
   threads?: ProofThreadsSealFields | null;
+  assumed_callees?: readonly ProofAssumedCalleeSeal[] | null;
 };
 
 const O_NOFOLLOW_FLAG: number = process.platform === "win32" ? 0 : constants.O_NOFOLLOW;
@@ -313,6 +320,26 @@ export function hashBinaryFileSha256(
  * or `~/.zerolang/solvers.json`. Refuses symlinks, non-regular files, and on POSIX
  * files owned by another user or writable by group/others.
  */
+function getMcpWorkspaceDirs(): string[] {
+  const out: string[] = [];
+  const a = process.env["ZERO_MCP_WORKSPACE_DIR"] ?? null;
+  if (a !== null && a.trim().length > 0) out.push(a.trim());
+  const b = process.env[MCP_WORKSPACE_DIR_ENV] ?? null;
+  if (b !== null && b.trim().length > 0 && out.indexOf(b.trim()) < 0) out.push(b.trim());
+  return out;
+}
+
+function isInsideAnyWorkspaceDir(targetAbs: string, targetReal: string, cwdAbs: string, cwdReal: string): boolean {
+  if (isWithinRoot(targetAbs, cwdAbs) || isWithinRoot(targetReal, cwdReal)) return true;
+  const wsDirs = getMcpWorkspaceDirs();
+  for (let i = 0; i < wsDirs.length; i++) {
+    const exclAbs = resolve(wsDirs[i] as string);
+    const exclReal = safeRealpath(exclAbs);
+    if (isWithinRoot(targetAbs, exclAbs) || isWithinRoot(targetReal, exclReal)) return true;
+  }
+  return false;
+}
+
 export function loadTrustedSolverConfig(
   explicitPath?: string | null,
 ): { ok: true; config: TrustedSolverConfig | null } | { ok: false; message: string } {
@@ -337,6 +364,17 @@ export function loadTrustedSolverConfig(
       return { ok: false, message: "ZEROLANG_SOLVER_CONFIG not readable: " + cfgPath };
     }
     return { ok: true, config: null };
+  }
+
+  const cwdAbs = resolve(process.cwd());
+  const cwdReal = safeRealpath(cwdAbs);
+  const cfgAbs = resolve(cfgPath);
+  const cfgReal = safeRealpath(cfgAbs);
+  if (isInsideAnyWorkspaceDir(cfgAbs, cfgReal, cwdAbs, cwdReal)) {
+    return {
+      ok: false,
+      message: "refusing solver config located inside workspace-controlled directory: " + cfgPath,
+    };
   }
 
   let fd = -1;
@@ -539,6 +577,19 @@ export function resolveAttestedSolverExecutable(
   }
   const pin = cfgRes.config !== null ? (solver === "z3" ? cfgRes.config.z3 : cfgRes.config.bitwuzla) : null;
   if (pin !== null) {
+    const cwdAbs = resolve(process.cwd());
+    const cwdReal = safeRealpath(cwdAbs);
+    const pinAbs = resolve(pin.path);
+    const pinReal = safeRealpath(pinAbs);
+    if (isInsideAnyWorkspaceDir(pinAbs, pinReal, cwdAbs, cwdReal)) {
+      return {
+        command: solver,
+        path: pin.path,
+        sha256: null,
+        trusted: false,
+        error: "refusing pinned solver binary inside workspace-controlled directory: " + pin.path,
+      };
+    }
     const hashed = hashBinaryFileSha256(pin.path);
     if (hashed.ok === false) {
       return { command: solver, path: pin.path, sha256: null, trusted: false, error: hashed.message };
@@ -692,6 +743,30 @@ function canonicalSealInput(p: ProofSealPayload): string {
     p.threads !== undefined && p.threads !== null
       ? ',"threads":' + canonicalThreadsJson(p.threads)
       : "";
+  let assumedPart = "";
+  if (p.assumed_callees !== undefined && p.assumed_callees !== null && p.assumed_callees.length > 0) {
+    const sorted = [...p.assumed_callees].sort((a, b) => {
+      if (a.func_index !== b.func_index) return a.func_index - b.func_index;
+      if (a.spec_sha256 !== b.spec_sha256) return a.spec_sha256 < b.spec_sha256 ? -1 : 1;
+      const ah = a.hints_sha256 ?? "";
+      const bh = b.hints_sha256 ?? "";
+      return ah < bh ? -1 : ah > bh ? 1 : 0;
+    });
+    const parts: string[] = [];
+    for (let i = 0; i < sorted.length; i++) {
+      const c = sorted[i] as ProofAssumedCalleeSeal;
+      parts.push(
+        '{"func_index":' +
+          String(c.func_index) +
+          ',"spec_sha256":' +
+          q(c.spec_sha256) +
+          ',"hints_sha256":' +
+          qn(c.hints_sha256) +
+          "}",
+      );
+    }
+    assumedPart = ',"assumed_callees":[' + parts.join(",") + "]";
+  }
   return (
     "{" +
     '"schema":' + q(p.schema) + "," +
@@ -727,6 +802,7 @@ function canonicalSealInput(p: ProofSealPayload): string {
       ',"infeasible_arms":' + armsJson(pc.infeasible_arms) +
       ',"unknown_arms":' + armsJson(pc.unknown_arms) + "}" +
     threadsPart +
+    assumedPart +
     "}"
   );
 }
